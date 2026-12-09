@@ -40,6 +40,10 @@ bool full=false, slideshow=false, dragging=false;
 LONG_PTR savedStyle{};
 WINDOWPLACEMENT savedPlacement{sizeof(WINDOWPLACEMENT)};
 HMENU savedMenu{};
+bool savedVisible=false;
+RECT savedBounds{};
+const char* fullStage="not started";
+DWORD fullError=0;
 UINT_PTR slideTimer=0;
 constexpr UINT slideIntervalMs=3000;
 UINT_PTR nextSlideTimer=100;
@@ -319,10 +323,19 @@ bool setStyle(HWND hwnd,LONG_PTR style){
     return SetWindowLongPtrW(hwnd,GWL_STYLE,style)!=0||GetLastError()==0;
 }
 bool restoreWindow(HWND hwnd){
-    bool ok=setStyle(hwnd,savedStyle);
-    if(!SetMenu(hwnd,savedMenu))ok=false;
-    if(!SetWindowPlacement(hwnd,&savedPlacement))ok=false;
-    if(!SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_NOACTIVATE))ok=false;
+    bool ok=true;
+    auto record=[&](const char* stage){if(ok){fullStage=stage;fullError=GetLastError();}ok=false;};
+    if(!setStyle(hwnd,savedStyle))record("restore style");
+    if(!SetMenu(hwnd,savedMenu))record("restore menu");
+    if(savedVisible){
+        if(!SetWindowPlacement(hwnd,&savedPlacement))record("restore placement");
+        if(!SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_NOACTIVATE))record("restore frame");
+    }else{
+        // SetWindowPlacement can make a hidden diagnostic window visible.
+        // Restore its actual screen rectangle without showing it.
+        if(!SetWindowPos(hwnd,nullptr,savedBounds.left,savedBounds.top,savedBounds.right-savedBounds.left,savedBounds.bottom-savedBounds.top,
+            SWP_FRAMECHANGED|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_NOACTIVATE|SWP_HIDEWINDOW))record("restore hidden bounds");
+    }
     return ok;
 }
 void refreshFullMode(HWND hwnd){
@@ -338,23 +351,35 @@ void refreshFullMode(HWND hwnd){
 }
 bool setFull(HWND hwnd,bool on){
     if(full==on)return true;
+    fullStage="begin";fullError=0;
     cancelDrag(hwnd);
 #ifdef CPV_EMBEDDED_GRAPHICS
     closeZoomPopup();
 #endif
     if(on){
         savedStyle=GetWindowLongPtrW(hwnd,GWL_STYLE);
+        savedVisible=(savedStyle&WS_VISIBLE)!=0;
         savedPlacement.length=sizeof(savedPlacement);
-        if(!GetWindowPlacement(hwnd,&savedPlacement))return false;
+        fullStage="save placement";
+        if(!GetWindowPlacement(hwnd,&savedPlacement)||!GetWindowRect(hwnd,&savedBounds)){fullError=GetLastError();return false;}
         MONITORINFO mi{sizeof(mi)};
-        if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi))return false;
+        fullStage="monitor info";
+        if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi)){fullError=GetLastError();return false;}
         savedMenu=GetMenu(hwnd);
         full=true;
         // Preserve visibility and other unrelated flags. Remove only frame chrome.
         auto style=savedStyle&~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW);
-        if(!SetMenu(hwnd,nullptr)||!setStyle(hwnd,style)||
-           !SetWindowPos(hwnd,HWND_TOP,mi.rcMonitor.left,mi.rcMonitor.top,mi.rcMonitor.right-mi.rcMonitor.left,mi.rcMonitor.bottom-mi.rcMonitor.top,SWP_FRAMECHANGED|SWP_NOOWNERZORDER|SWP_NOACTIVATE)){
-            full=false;restoreWindow(hwnd);
+        fullStage="remove menu";
+        bool entered=SetMenu(hwnd,nullptr)!=FALSE;
+        if(entered){fullStage="remove frame";entered=setStyle(hwnd,style);}
+        if(entered){
+            fullStage="position fullscreen";
+            entered=SetWindowPos(hwnd,HWND_TOP,mi.rcMonitor.left,mi.rcMonitor.top,mi.rcMonitor.right-mi.rcMonitor.left,mi.rcMonitor.bottom-mi.rcMonitor.top,SWP_FRAMECHANGED|SWP_NOOWNERZORDER|SWP_NOACTIVATE)!=FALSE;
+        }
+        if(!entered){
+            fullError=GetLastError();
+            const auto stage=fullStage;const auto error=fullError;
+            full=false;restoreWindow(hwnd);fullStage=stage;fullError=error;
             if(GetMenu(hwnd)==savedMenu)savedMenu=nullptr;
             refreshFullMode(hwnd);return false;
         }
@@ -362,9 +387,9 @@ bool setFull(HWND hwnd,bool on){
         stopSlide(hwnd);full=false;
         const bool ok=restoreWindow(hwnd);
         if(GetMenu(hwnd)==savedMenu)savedMenu=nullptr;
-        refreshFullMode(hwnd);return ok;
+        refreshFullMode(hwnd);if(ok)fullStage="exit PASS";return ok;
     }
-    refreshFullMode(hwnd);return true;
+    refreshFullMode(hwnd);fullStage="enter PASS";return true;
 }
 bool startSlide(HWND hwnd){
     if(slideshow)return true;
@@ -856,50 +881,73 @@ bool verifyZoomNavigation(HWND hwnd,const fs::path& dir,const fs::path& fixture,
 }
 bool verifyFullscreenSlideshow(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::ostream& log){
     auto first=dir/L"navigation-fixtures"/L"01.bmp",last=dir/L"navigation-fixtures"/L"03.bmp";
-    if(!load(hwnd,first.wstring(),true))return false;
+    auto check=[&](bool ok,const char* name){
+        log<<"Fullscreen test "<<name<<": "<<(ok?"PASS":"FAIL")<<"; stage="<<fullStage<<"; error="<<fullError<<"\n";
+        log.flush();return ok;
+    };
+    if(!check(load(hwnd,first.wstring(),true),"load fixture"))return false;
     auto menu=GetMenu(hwnd);auto style=GetWindowLongPtrW(hwnd,GWL_STYLE);
-    WINDOWPLACEMENT placement{sizeof(placement)};
-    if(!GetWindowPlacement(hwnd,&placement))return false;
+    WINDOWPLACEMENT placement{sizeof(placement)};RECT initialBounds{};
+    if(!check(GetWindowPlacement(hwnd,&placement)&&GetWindowRect(hwnd,&initialBounds),"initial geometry"))return false;
     auto sameRect=[](const RECT& a,const RECT& b){return a.left==b.left&&a.top==b.top&&a.right==b.right&&a.bottom==b.bottom;};
+    auto rectLog=[&](const char* name,const RECT& r){log<<name<<"="<<r.left<<","<<r.top<<","<<r.right<<","<<r.bottom<<"\n";};
     auto restored=[&](){
-        WINDOWPLACEMENT now{sizeof(now)};
-        if(full||slideshow||slideTimer||GetMenu(hwnd)!=menu||GetWindowLongPtrW(hwnd,GWL_STYLE)!=style||!GetWindowPlacement(hwnd,&now))return false;
-        if(!sameRect(now.rcNormalPosition,placement.rcNormalPosition))return false;
-        for(auto button:buttons)if(!(GetWindowLongPtrW(button,GWL_STYLE)&WS_VISIBLE))return false;
+        WINDOWPLACEMENT now{sizeof(now)};RECT bounds{};
+        if(!check(!full&&!slideshow&&!slideTimer,"stopped state"))return false;
+        if(!check(GetMenu(hwnd)==menu,"restored menu"))return false;
+        const auto actualStyle=GetWindowLongPtrW(hwnd,GWL_STYLE);
+        log<<"Window style expected="<<style<<" actual="<<actualStyle<<"\n";
+        if(!check(actualStyle==style,"restored style"))return false;
+        if(!check(GetWindowPlacement(hwnd,&now)&&GetWindowRect(hwnd,&bounds),"restored geometry query"))return false;
+        rectLog("initial bounds",initialBounds);rectLog("restored bounds",bounds);
+        rectLog("initial placement",placement.rcNormalPosition);rectLog("restored placement",now.rcNormalPosition);
+        if(!check((style&WS_VISIBLE)?sameRect(now.rcNormalPosition,placement.rcNormalPosition):sameRect(bounds,initialBounds),"restored geometry"))return false;
+        for(auto button:buttons)if(!check((GetWindowLongPtrW(button,GWL_STYLE)&WS_VISIBLE)!=0,"restored toolbar button"))return false;
         return true;
     };
     auto fullState=[&](){
-        if(!full||GetMenu(hwnd)||zoomPopup||zoomTrack)return false;
-        if(GetWindowLongPtrW(hwnd,GWL_STYLE)&WS_OVERLAPPEDWINDOW)return false;
-        for(auto button:buttons)if(GetWindowLongPtrW(button,GWL_STYLE)&WS_VISIBLE)return false;
+        if(!check(full,"fullscreen state")||!check(GetMenu(hwnd)==nullptr,"hidden menu")||!check(!zoomPopup&&!zoomTrack,"closed zoom popup"))return false;
+        if(!check((GetWindowLongPtrW(hwnd,GWL_STYLE)&WS_OVERLAPPEDWINDOW)==0,"removed frame"))return false;
+        for(auto button:buttons)if(!check((GetWindowLongPtrW(button,GWL_STYLE)&WS_VISIBLE)==0,"hidden toolbar button"))return false;
         RECT client{},view=viewRect(hwnd),bounds{};GetClientRect(hwnd,&client);
-        MONITORINFO mi{sizeof(mi)};if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi)||!GetWindowRect(hwnd,&bounds))return false;
-        return sameRect(client,view)&&sameRect(bounds,mi.rcMonitor);
+        MONITORINFO mi{sizeof(mi)};
+        if(!check(GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi)&&GetWindowRect(hwnd,&bounds),"monitor query"))return false;
+        rectLog("client",client);rectLog("view",view);rectLog("window",bounds);rectLog("monitor",mi.rcMonitor);
+        return check(sameRect(client,view),"full client canvas")&&check(sameRect(bounds,mi.rcMonitor),"monitor bounds");
     };
-    if(!createZoomPopup(hwnd,false))return false;
+    if(!check(createZoomPopup(hwnd,false),"zoom popup creation"))return false;
     SendMessageW(hwnd,WM_COMMAND,Full,0);
-    if(!fullState()||slideshow||slideTimer)return false;
+    if(!fullState()||!check(!slideshow&&!slideTimer,"manual fullscreen without timer"))return false;
     {RECT r{};GetClientRect(hwnd,&r);Surface shot(static_cast<unsigned>(r.right),static_cast<unsigned>(r.bottom));
      paintClient(hwnd,shot.dc);auto im=shot.read();
-     if(!hasSample(im)||im.pixels[0]||im.pixels[1]||im.pixels[2])return false;
-     saveBitmap(dir/L"fullscreen.bmp",im);}
+     saveBitmap(dir/L"fullscreen.bmp",im);
+     if(!check(hasSample(im)&&!im.pixels[0]&&!im.pixels[1]&&!im.pixels[2],"black canvas and image"))return false;}
     SendMessageW(hwnd,WM_COMMAND,CmdExitFullscreen,0);if(!restored())return false;
-    SendMessageW(hwnd,WM_COMMAND,Slide,0);if(!fullState()||!slideshow||!slideTimer)return false;
+    SendMessageW(hwnd,WM_COMMAND,Slide,0);if(!fullState()||!check(slideshow&&slideTimer,"start slideshow timer"))return false;
     auto oldTimer=slideTimer;
-    SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(fs::path(current)!=last)return false;
-    SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(fs::path(current)!=first)return false;
+    // Use actual WM_TIMER delivery once; remaining messages isolate state transitions.
+    auto start=GetTickCount64();bool delivered=false;
+    while(GetTickCount64()-start<6000&&!delivered){
+        MSG msg{};
+        if(PeekMessageW(&msg,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+            if(msg.wParam==oldTimer){DispatchMessageW(&msg);delivered=true;}
+        }else Sleep(10);
+    }
+    log<<"Timer elapsed ms="<<(GetTickCount64()-start)<<"\n";
+    if(!check(delivered&&fs::path(current)==last,"real timer and corrupt skip"))return false;
+    SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(!check(fs::path(current)==first,"cyclic wrap"))return false;
     SendMessageW(hwnd,WM_COMMAND,Slide,0);if(!restored())return false;
-    SendMessageW(hwnd,WM_COMMAND,Slide,0);if(!fullState()||!slideTimer||slideTimer==oldTimer)return false;
-    SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(fs::path(current)!=first)return false;
+    SendMessageW(hwnd,WM_COMMAND,Slide,0);if(!fullState()||!check(slideTimer&&slideTimer!=oldTimer,"new timer generation"))return false;
+    SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(!check(fs::path(current)==first,"reject stale timer"))return false;
     SendMessageW(hwnd,WM_COMMAND,Full,0);if(!restored())return false;
-    SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(fs::path(current)!=first)return false;
+    SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(!check(fs::path(current)==first,"ignore stopped timer"))return false;
     auto single=dir/L"single-fixture";fs::create_directories(single);
     auto only=single/L"only.bmp";saveBitmap(only,sampleImage());
-    if(!load(hwnd,only.wstring(),true)||!startSlide(hwnd)||!fullState())return false;
+    if(!check(load(hwnd,only.wstring(),true)&&startSlide(hwnd),"single image start")||!fullState())return false;
     SendMessageW(hwnd,WM_TIMER,slideTimer,0);
-    if(!restored()||fs::path(current)!=only)return false;
-    if(!load(hwnd,fixture.wstring(),true))return false;
-    log<<"Fullscreen/slideshow: monitor bounds, black canvas, hidden menu/buttons, popup close, restored placement, F5/F11/Escape commands, 3s timer creation, cyclic advance, corrupt skip, stale timer rejection and single-image stop PASS\n";
+    if(!restored()||!check(fs::path(current)==only,"single image stop"))return false;
+    if(!check(load(hwnd,fixture.wstring(),true),"restore reference fixture"))return false;
+    log<<"Fullscreen/slideshow: all state transitions and real WM_TIMER delivery PASS\n";
     return true;
 }
 int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
