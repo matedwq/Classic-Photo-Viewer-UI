@@ -3,7 +3,11 @@
 #include <fstream>
 #include <random>
 #include <stdexcept>
+#include <string>
 #include <string_view>
+#include <initializer_list>
+#include <cstddef>
+#include <cstdint>
 using namespace cpv::deflate;
 Bytes hex(std::string_view s){Bytes b;auto d=[](char c){return c<='9'?c-'0':c-'a'+10;};for(std::size_t i=0;i<s.size();i+=2)b.push_back(static_cast<std::uint8_t>(d(s[i])*16+d(s[i+1])));return b;}
 void check(bool b){if(!b)throw std::runtime_error("DEFLATE test failed");}
@@ -38,8 +42,24 @@ int main(int argc,char** argv){try{
         // Emit independent-interoperability corpus for the CI Python zlib oracle.
         Bytes raw(100000);for(std::size_t i=0;i<raw.size();++i)raw[i]=static_cast<std::uint8_t>((i*i+i/11)%251);
         auto write=[](const std::string& path,const Bytes& b){std::ofstream f(path,std::ios::binary);f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));if(!f)throw std::runtime_error("fixture write failed");};
-        std::string prefix=argv[1];write(prefix+".raw",raw);
-        for(auto mode:{BlockMode::stored,BlockMode::fixed,BlockMode::dynamic,BlockMode::adaptive})write(prefix+"."+std::to_string(static_cast<unsigned>(mode))+".z",encode_zlib(raw,128,mode));
+        const std::string prefix=argv[1];
+        auto emit=[&](const std::string& suffix,const Bytes& data){
+            const auto name=prefix+"."+suffix;
+            write(name+".raw",data);
+            for(auto mode:{BlockMode::stored,BlockMode::fixed,BlockMode::dynamic,BlockMode::adaptive}){
+                auto encoded=encode_zlib(data,128,mode);
+                check(inflate_zlib(encoded,data.size())==data);
+                write(name+"."+std::to_string(static_cast<unsigned>(mode))+".z",encoded);
+            }
+        };
+        emit("pattern",raw);
+        emit("empty",{});
+        emit("repeat",Bytes(70000,0x5a));
+        Bytes noise(131080);for(auto& v:noise)v=static_cast<std::uint8_t>(rng());
+        emit("random",noise);
+        Bytes alphabet;for(unsigned i=0;i<256;++i)alphabet.push_back(static_cast<std::uint8_t>(i));
+        emit("alphabet",alphabet);
+        emit("dynamic",dynamic);
     }
     std::cout<<"Native zlib stored/fixed/dynamic reference vectors, roundtrips and bounds PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}}
