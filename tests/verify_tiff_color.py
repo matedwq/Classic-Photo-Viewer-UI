@@ -5,6 +5,8 @@ import pathlib
 import struct
 import subprocess
 import sys
+from tiff_packbits_encoder import encode_row
+packbits=len(sys.argv)==4 and sys.argv[3]=='--packbits'
 probe=pathlib.Path(sys.argv[1]).resolve()
 out=pathlib.Path(sys.argv[2])
 out.mkdir(parents=True,exist_ok=True)
@@ -34,12 +36,13 @@ def build(endian,photo,depth,fill=1,omit_bits=False,change=None):
             else:r=g=b=scale(maximum-v if photo==0 else v,maximum)
             expected+=bytes((b,g,r,255))
     data=bytearray((b"II" if endian=="<" else b"MM")+pack("HI",42,0))
+    if packbits:raw=[encode_row(row) for row in raw]
     strips=[b"".join(raw[i:i+rows]) for i in range(0,h,rows)]
     offsets=[]
     for strip in strips:offsets.append(len(data));data+=strip
     if len(data)%2:data+=b"\0"
     ifd=len(data);data[4:8]=pack("I",ifd)
-    tags={256:(4,[w]),257:(4,[h]),258:(3,[depth]*spp),259:(3,[1]),262:(3,[photo]),266:(3,[fill]),273:(4,offsets),277:(3,[spp]),278:(4,[rows]),279:(4,[len(s) for s in strips]),284:(3,[1])}
+    tags={256:(4,[w]),257:(4,[h]),258:(3,[depth]*spp),259:(3,[32773 if packbits else 1]),262:(3,[photo]),266:(3,[fill]),273:(4,offsets),277:(3,[spp]),278:(4,[rows]),279:(4,[len(s) for s in strips]),284:(3,[1])}
     if photo==3:tags[320]=(3,sum(colors,[]))
     if omit_bits:tags.pop(258)
     for k,v in (change or {}).items():
@@ -84,5 +87,6 @@ for name,data in invalid.items():
     assert proc.returncode==1 and b"invalid or unsupported TIFF" in proc.stderr and not dest.exists(),name
     report["invalid"].append(name)
 assert len(report["valid"])==52
-print(f"Independent TIFF extended color: {len(report['valid'])}/52 exact; {len(report['invalid'])}/7 invalid rejected PASS",flush=True)
+report["compression"]="PackBits" if packbits else "None"
+print(f"Independent TIFF extended color ({report['compression']}): {len(report['valid'])}/52 exact; {len(report['invalid'])}/7 invalid rejected PASS",flush=True)
 (out/"report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")

@@ -1,4 +1,5 @@
 #include "tiff.hpp"
+#include "tiff_packbits.hpp"
 #include <algorithm>
 #include <array>
 #include <map>
@@ -80,7 +81,8 @@ Image decode_tiff(View bytes){
     }else if(spp!=channels)bad();
     const auto planar=scalar(284,1);
     if(planar!=1&&planar!=2)bad();
-    if(scalar(259,1)!=1||scalar(274,1)!=1||
+    const auto compression=scalar(259,1);
+    if((compression!=1&&compression!=32773)||scalar(274,1)!=1||
        scalar(317,1)!=1||entries.contains(322)||entries.contains(323)||
        entries.contains(324)||entries.contains(325))bad();
     const auto depths=entries.contains(258)?values(258,spp):std::vector<std::uint32_t>(spp,1);
@@ -116,8 +118,12 @@ Image decode_tiff(View bytes){
         const auto y=std::uint64_t(i%strips)*rows;
         const auto nr=std::min<std::uint64_t>(rows,h-y);
         const auto size=rowBytes*nr;
-        if(counts[i]!=size)bad();
-        (void)r.at(offsets[i],size);
+        if(compression==1){
+            if(counts[i]!=size)bad();
+        }else{
+            if(!counts[i]||size>limit/planes)bad();
+        }
+        (void)r.at(offsets[i],counts[i]);
     }
     Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
     auto scale=[](unsigned sample,unsigned maximum){
@@ -127,9 +133,14 @@ Image decode_tiff(View bytes){
     for(std::size_t s=0;s<strips;++s){
         const auto nr=std::min(rows,h-y);
         std::array<View,4> raw{};
+        std::array<std::vector<std::uint8_t>,4> decoded;
         for(unsigned p=0;p<planes;++p){
             const auto i=std::size_t(p)*strips+s;
             raw[p]=r.at(offsets[i],counts[i]);
+            if(compression==32773){
+                decoded[p]=decode_tiff_packbits(raw[p],rowBytes,nr);
+                raw[p]=decoded[p];
+            }
         }
         for(unsigned yy=0;yy<nr;++yy){
             std::array<View,4> line{};

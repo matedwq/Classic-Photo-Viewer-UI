@@ -11,6 +11,8 @@ import pathlib
 import struct
 import subprocess
 import sys
+from tiff_packbits_encoder import encode_row
+packbits=len(sys.argv)==4 and sys.argv[3]=='--packbits'
 
 probe=pathlib.Path(sys.argv[1]).resolve()
 out=pathlib.Path(sys.argv[2])
@@ -64,14 +66,16 @@ def build(endian,photo,depth,planar,alpha,rows,change=None,broken=False):
     strips=[]
     for p in range(planes):
         for y in range(0,h,rows):
-            strips.append(b"".join(encode(row_values(p,k),endian) for k in range(y,min(y+rows,h))))
+            rawrows=[encode(row_values(p,k),endian) for k in range(y,min(y+rows,h))]
+            if packbits:rawrows=[encode_row(row) for row in rawrows]
+            strips.append(b"".join(rawrows))
     data=bytearray((b"II" if endian=="<" else b"MM")+pack("HI",42,0))
     offsets=[0]*len(strips)
     for i in reversed(range(len(strips))):
         offsets[i]=len(data);data+=strips[i]
     if len(data)%2:data+=b"\0"
     ifd=len(data);data[4:8]=pack("I",ifd)
-    tags={256:(4,[w]),257:(4,[h]),258:(3,[depth]*spp),259:(3,[1]),262:(3,[photo]),
+    tags={256:(4,[w]),257:(4,[h]),258:(3,[depth]*spp),259:(3,[32773 if packbits else 1]),262:(3,[photo]),
           273:(4,offsets),277:(3,[spp]),278:(4,[rows]),279:(4,[len(s) for s in strips]),284:(3,[planar])}
     if alpha:tags[338]=(3,[alpha])
     for tag,v in (change or {}).items():
@@ -143,5 +147,6 @@ for name,data in invalid.items():
     report["invalid"].append(name)
 assert len(report["valid"])==128
 assert sum(x["libtiff_rgba"] for x in report["valid"])==8
-print("TIFF alpha/planar: 128/128 analytical exact, 128/128 independent libtiff scanlines exact, 8/8 opaque RGB8 libtiff RGBA exact; 10/10 invalid rejected PASS",flush=True)
+report["compression"]="PackBits" if packbits else "None"
+print(f"TIFF alpha/planar ({report['compression']}): 128/128 analytical exact, 128/128 independent libtiff scanlines exact, 8/8 opaque RGB8 libtiff RGBA exact; 10/10 invalid rejected PASS",flush=True)
 (out/"report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")

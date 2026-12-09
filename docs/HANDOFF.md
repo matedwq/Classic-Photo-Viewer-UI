@@ -95,3 +95,6 @@ Latest P2.4a.1 PASS 48354632617, 24/24 both, TIFF37/37 analytical, 496 prefixes 
 
 
 Latest P2.4a.2a PASS 48356621901, 24/24 both, TIFF37+52 exact, WIC6/6, 25 invalid and 496 truncated. P2.4a.2b alpha/planar plus mandatory test-only libtiff in CI; after PASS P2.4b.1 PackBits. Main remains 0.0.1.0.
+
+
+Latest P2.4a.2b PASS 48357994913, 24/24 both, TIFF217 exact, libtiff128 scanlines/8 raster, WIC6. P2.4b.1 native PackBits core CI pending; after PASS P2.4b.2 TIFF LZW. Main remains 0.0.1.0.

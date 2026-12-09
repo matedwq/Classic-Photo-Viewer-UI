@@ -129,3 +129,6 @@ P2.4a.2a existing 24 CTest plus 2 RGB analytical cases, mandatory Linux 52 exten
 
 
 P2.4a.2b mandatory Linux independent struct encoder128 analytical exact, libtiff128 native precision scanline exact, 8 opaque RGB8 RGBA raster exact, 10 invalid. No external full straight-alpha raster claim. libtiff availability mandatory; prior WIC6 and analytical89 preserved.
+
+
+P2.4b.1 25th CTest control bytes/mixed rows256 and malformed24, Linux mandatory PackBits52+128 analytical, libtiff128 scanlines/8 raster, 17 invalid, 8 libtiff-encoded TIFFs. Previous uncompressed gates preserved. CI pending.

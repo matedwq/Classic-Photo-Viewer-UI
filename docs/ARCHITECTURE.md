@@ -110,3 +110,6 @@ P2.4a.2a packed row-aligned grayscale 1/2/4/8/16, RGB8/16, indexed1/2/4/8, 16-bi
 
 
 P2.4a.2b planar strip index plane*strips+strip; source-depth unpremultiplication for associated RGB/BlackIsZero alpha8/16, straight WhiteIsZero alpha8/16. Explicit ExtraSamples required, associated values above alpha rejected, hidden straight RGB preserved; associated WhiteIsZero, packed and palette alpha deferred. No production libtiff.
+
+
+P2.4b.1 tiff_packbits.hpp/.cpp bounded row-exact decoder, literal/repeat/no-op; expanded strip-group cap256MiB. Decoded buffers feed existing TIFF color pipeline. Predictor1 only. No libtiff dependency in production.

@@ -97,3 +97,6 @@ P2.4a.1 TIFF baseline PASS; P2.4a.2a extended TIFF color and baseline WIC in qua
 
 
 P2.4a.2a extended TIFF color/WIC PASS; P2.4a.2b alpha and planar core in qualification. No TIFF GUI yet.
+
+
+P2.4a.2b TIFF alpha/planar/libtiff oracle PASS; P2.4b.1 native PackBits in qualification. No TIFF GUI yet.

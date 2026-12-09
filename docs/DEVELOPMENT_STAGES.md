@@ -130,3 +130,6 @@ P2.4a.1 PASS 48354632617. P2.4a.2a extended unsigned TIFF color and baseline WIC
 
 
 P2.4a.2a PASS 48356621901. P2.4a.2b alpha/planar and libtiff scanline/raster oracle CI pending; next P2.4b.1 PackBits.
+
+
+P2.4a.2b PASS 48357994913. P2.4b.1 PackBits Compression32773 CI pending; next native TIFF LZW.
