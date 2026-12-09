@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 #include <stdexcept>
+#include <cstddef>
 #ifdef CPV_VISUAL_PROBE
 #include <array>
 #include <iterator>
@@ -44,6 +45,18 @@ int px(int n){return MulDiv(n,dpi,96);}
 #ifdef CPV_EMBEDDED_GRAPHICS
 namespace art=cpv::toolbar;
 HWND hotButton=nullptr, tooltipWindow=nullptr;
+// Keep diagnostic data in memory; the production viewer writes no log files.
+const char* creationStage="not started";
+DWORD creationError=0;
+unsigned creationIndex=0;
+const char* tooltipStage="not started";
+DWORD tooltipError=0;
+unsigned tooltipIndex=0;
+UINT tooltipInfoSize=0;
+std::array<UINT,3> tooltipSizeAttempts{};
+std::array<DWORD,3> tooltipAttemptErrors{};
+std::array<unsigned,3> tooltipAttemptCounts{};
+unsigned tooltipAttempts=0;
 constexpr int originalIds[]={CmdZoomMenu,CmdToggleFit,Previous,Slide,Next,RotateBack,Rotate};
 art::Control controlFor(int id){
     switch(id){
@@ -98,22 +111,46 @@ const wchar_t* tooltipText(int id){
     }
 }
 TOOLINFOW toolInfo(HWND owner,HWND button){
-    TOOLINFOW t{};t.cbSize=sizeof(t);t.uFlags=TTF_IDISHWND|TTF_SUBCLASS;t.hwnd=owner;
+    TOOLINFOW t{};t.cbSize=tooltipInfoSize;t.uFlags=TTF_IDISHWND|TTF_SUBCLASS;t.hwnd=owner;
     t.uId=reinterpret_cast<UINT_PTR>(button);t.lpszText=const_cast<wchar_t*>(tooltipText(GetDlgCtrlID(button)));
     return t;
 }
 bool createTooltips(HWND hwnd){
-    tooltipWindow=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,
-        CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
-    if(!tooltipWindow)return false;
-    SendMessageW(tooltipWindow,TTM_SETMAXTIPWIDTH,0,px(320));
-    SendMessageW(tooltipWindow,TTM_SETDELAYTIME,TTDT_INITIAL,500);
-    SendMessageW(tooltipWindow,TTM_SETDELAYTIME,TTDT_AUTOPOP,5000);
-    for(auto b:buttons){
-        auto t=toolInfo(hwnd,b);
-        if(!SendMessageW(tooltipWindow,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&t)))return false;
+    // Common controls 5.x/6.x support different TOOLINFO structure versions.
+    // V2 excludes lpReserved; V1 excludes lParam as well.
+    constexpr UINT sizes[]={static_cast<UINT>(offsetof(TOOLINFOW,lpReserved)),
+                            static_cast<UINT>(offsetof(TOOLINFOW,lParam)),
+                            static_cast<UINT>(sizeof(TOOLINFOW))};
+    tooltipAttempts=0;
+    for(auto size:sizes){
+        const unsigned attempt=tooltipAttempts++;
+        tooltipInfoSize=size;tooltipSizeAttempts[attempt]=size;
+        tooltipStage="CreateWindowExW(TOOLTIPS_CLASSW)";tooltipIndex=0;
+        SetLastError(0);
+        tooltipWindow=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,
+            CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if(!tooltipWindow){tooltipError=GetLastError();tooltipAttemptErrors[attempt]=tooltipError;continue;}
+        SendMessageW(tooltipWindow,TTM_SETMAXTIPWIDTH,0,px(320));
+        SendMessageW(tooltipWindow,TTM_SETDELAYTIME,TTDT_INITIAL,500);
+        SendMessageW(tooltipWindow,TTM_SETDELAYTIME,TTDT_AUTOPOP,5000);
+        tooltipStage="TTM_ADDTOOLW";
+        bool ok=true;
+        for(unsigned i=0;i<buttons.size();++i){
+            tooltipIndex=i;
+            auto t=toolInfo(hwnd,buttons[i]);SetLastError(0);
+            if(!SendMessageW(tooltipWindow,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&t))){
+                tooltipError=GetLastError();ok=false;break;
+            }
+            ++tooltipAttemptCounts[attempt];
+        }
+        if(ok&&SendMessageW(tooltipWindow,TTM_GETTOOLCOUNT,0,0)==static_cast<LRESULT>(buttons.size())){
+            tooltipStage="PASS";tooltipError=0;return true;
+        }
+        if(ok){tooltipStage="TTM_GETTOOLCOUNT";tooltipError=0;}
+        tooltipAttemptErrors[attempt]=tooltipError;
+        DestroyWindow(tooltipWindow);tooltipWindow=nullptr;
     }
-    return true;
+    tooltipInfoSize=0;return false;
 }
 void refreshButtons(){
     for(auto b:buttons){
@@ -415,12 +452,15 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 #ifdef CPV_EMBEDDED_GRAPHICS
         const wchar_t* labels[]={L"Zoom",L"Actual size / Fit",L"Previous",L"Slide show",L"Next",L"Rotate left",L"Rotate right"};
         for(unsigned i=0;i<7;++i){
+            creationIndex=i;creationStage="CreateWindowW(BUTTON)";SetLastError(0);
             auto b=CreateWindowW(L"BUTTON",labels[i],WS_CHILD|WS_VISIBLE|BS_OWNERDRAW|WS_DISABLED,
                 0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(originalIds[i])),GetModuleHandleW(nullptr),nullptr);
-            if(!b||!SetWindowSubclass(b,buttonSubclass,1,0))return -1;
+            if(!b){creationError=GetLastError();return -1;}
+            creationStage="SetWindowSubclass";SetLastError(0);
+            if(!SetWindowSubclass(b,buttonSubclass,1,0)){creationError=GetLastError();return -1;}
             buttons.push_back(b);
         }
-        if(!createTooltips(hwnd))return -1;
+        creationStage="WM_CREATE PASS";creationError=0;
 #else
         const wchar_t* labels[]={L"Zoom out",L"Zoom in",L"Fit to window",L"Previous",L"Slide show",L"Next",L"Rotate left",L"Rotate right"};
         const int ids[]={ZoomOut,ZoomIn,Fit,Previous,Slide,Next,RotateBack,Rotate};
@@ -610,7 +650,9 @@ bool verifyUiContract(HWND hwnd,std::ostream& log){
         auto sub=GetSubMenu(menu,i);if(!sub||GetMenuItemCount(sub)!=counts[i])return false;
         for(int j=0;j<counts[i];++j)if(GetMenuItemID(sub,j)!=commands[i][j])return false;
     }
-    if(buttons.size()!=7||!tooltipWindow||SendMessageW(tooltipWindow,TTM_GETTOOLCOUNT,0,0)!=7)return false;
+    if(buttons.size()!=7||!tooltipWindow||SendMessageW(tooltipWindow,TTM_GETTOOLCOUNT,0,0)!=7){
+        log<<"UI contract: tooltip registration or toolbar count mismatch; buttons="<<buttons.size()<<"\n";return false;
+    }
     unsigned childCount=0;
     for(HWND child=GetWindow(hwnd,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)){
         if(std::find(buttons.begin(),buttons.end(),child)==buttons.end())return false;
@@ -626,7 +668,7 @@ bool verifyUiContract(HWND hwnd,std::ostream& log){
     };
     resetView();refreshButtons();
     for(unsigned i=0;i<7;++i){
-        if(GetDlgCtrlID(buttons[i])!=ids[i]||!checkTip(i,labels[i]))return false;
+        if(GetDlgCtrlID(buttons[i])!=ids[i]||!checkTip(i,labels[i])){log<<"UI contract: tooltip text or control ID mismatch at "<<i<<"\n";return false;}
     }
     zoom=1;refreshButtons();if(!checkTip(1,L"Fit to window"))return false;
     resetView();refreshButtons();if(!checkTip(1,L"Actual size"))return false;
@@ -639,6 +681,10 @@ int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
         std::ofstream log(dir/L"visual_report.txt");if(!log)return 31;
         auto fixture=dir/L"cpv-reference-fixture.bmp";
         saveBitmap(fixture,sampleImage());
+        log<<"Main window creation: "<<creationStage<<"; error="<<creationError<<"\n";
+        log<<"Tooltip initialization: "<<tooltipStage<<"; error="<<tooltipError<<"; index="<<tooltipIndex<<"; selected TOOLINFO size="<<tooltipInfoSize<<"\n";
+        for(unsigned i=0;i<tooltipAttempts;++i)
+            log<<"Tooltip attempt "<<i+1<<": cbSize="<<tooltipSizeAttempts[i]<<" registered="<<tooltipAttemptCounts[i]<<" error="<<tooltipAttemptErrors[i]<<"\n";
         if(!load(hwnd,fixture.wstring(),true))return 32;
         if(!verifyUiContract(hwnd,log)){log<<"UI contract FAIL\n";return 38;}
         for(int d:{96,120}){
@@ -725,7 +771,26 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     wc.hbrBackground=GetSysColorBrush(COLOR_WINDOW);
     if(!RegisterClassW(&wc)) return 1;
     HWND hwnd=CreateWindowW(wc.lpszClassName,app,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,650,nullptr,nullptr,inst,nullptr);
-    if(!hwnd) return 2;
+    if(!hwnd){
+#ifdef CPV_VISUAL_PROBE
+        const auto err=GetLastError();
+        int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+        if(argv&&argc==3){
+            try{
+                auto dir=fs::absolute(argv[1]);fs::create_directories(dir);
+                std::ofstream log(dir/L"visual_report.txt");
+                log<<"CreateWindowW failed: "<<err<<"; stage="<<creationStage<<"; stage error="<<creationError<<"; control index="<<creationIndex<<"\n";
+            }catch(...){}
+        }
+        if(argv)LocalFree(argv);
+#endif
+        return 2;
+    }
+#ifdef CPV_EMBEDDED_GRAPHICS
+    // Never make the main window dependent on an optional popup.
+    // CI still requires all seven tool registrations to succeed.
+    if(!createTooltips(hwnd))OutputDebugStringW(L"CPV: tooltip initialization failed; main viewer remains available.\n");
+#endif
 #ifdef CPV_VISUAL_PROBE
     int probeArgc=0;auto probeArgv=CommandLineToArgvW(GetCommandLineW(),&probeArgc);
     if(!probeArgv)return 30;
