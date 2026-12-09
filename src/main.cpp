@@ -40,6 +40,9 @@ bool full=false, slideshow=false, dragging=false;
 LONG_PTR savedStyle{};
 WINDOWPLACEMENT savedPlacement{sizeof(WINDOWPLACEMENT)};
 HMENU savedMenu{};
+UINT_PTR slideTimer=0;
+constexpr UINT slideIntervalMs=3000;
+UINT_PTR nextSlideTimer=100;
 POINT pan{}, lastMouse{};
 int dpi=96;
 int wheelRemainder=0;
@@ -303,26 +306,26 @@ void layout(HWND hwnd){
     }
 #endif
 }
-void stopSlide(HWND hwnd){if(slideshow){KillTimer(hwnd,1);slideshow=false;}}
-void setFull(HWND hwnd,bool on){
-    if(full==on)return;
-#ifdef CPV_EMBEDDED_GRAPHICS
-    closeZoomPopup();
-#endif
-    if(on){
-        savedStyle=GetWindowLongPtrW(hwnd,GWL_STYLE);
-        savedPlacement.length=sizeof(savedPlacement);
-        if(!GetWindowPlacement(hwnd,&savedPlacement))return;
-        MONITORINFO mi{sizeof(mi)};
-        if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi))return;
-        savedMenu=GetMenu(hwnd);full=true;SetMenu(hwnd,nullptr);
-        SetWindowLongPtrW(hwnd,GWL_STYLE,savedStyle&~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
-        SetWindowPos(hwnd,HWND_TOP,mi.rcMonitor.left,mi.rcMonitor.top,mi.rcMonitor.right-mi.rcMonitor.left,mi.rcMonitor.bottom-mi.rcMonitor.top,SWP_FRAMECHANGED|SWP_NOOWNERZORDER);
-    }else{
-        stopSlide(hwnd);full=false;SetWindowLongPtrW(hwnd,GWL_STYLE,savedStyle);SetMenu(hwnd,savedMenu);savedMenu=nullptr;
-        SetWindowPlacement(hwnd,&savedPlacement);
-        SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER);
-    }
+void stopSlide(HWND hwnd){
+    if(slideTimer)KillTimer(hwnd,slideTimer);
+    slideTimer=0;slideshow=false;
+}
+void cancelDrag(HWND hwnd){
+    dragging=false;
+    if(GetCapture()==hwnd)ReleaseCapture();
+}
+bool setStyle(HWND hwnd,LONG_PTR style){
+    SetLastError(0);
+    return SetWindowLongPtrW(hwnd,GWL_STYLE,style)!=0||GetLastError()==0;
+}
+bool restoreWindow(HWND hwnd){
+    bool ok=setStyle(hwnd,savedStyle);
+    if(!SetMenu(hwnd,savedMenu))ok=false;
+    if(!SetWindowPlacement(hwnd,&savedPlacement))ok=false;
+    if(!SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_NOACTIVATE))ok=false;
+    return ok;
+}
+void refreshFullMode(HWND hwnd){
     resetView();layout(hwnd);
 #ifdef CPV_EMBEDDED_GRAPHICS
     if(tooltipWindow){
@@ -332,6 +335,49 @@ void setFull(HWND hwnd,bool on){
     refreshButtons();
 #endif
     InvalidateRect(hwnd,nullptr,TRUE);
+}
+bool setFull(HWND hwnd,bool on){
+    if(full==on)return true;
+    cancelDrag(hwnd);
+#ifdef CPV_EMBEDDED_GRAPHICS
+    closeZoomPopup();
+#endif
+    if(on){
+        savedStyle=GetWindowLongPtrW(hwnd,GWL_STYLE);
+        savedPlacement.length=sizeof(savedPlacement);
+        if(!GetWindowPlacement(hwnd,&savedPlacement))return false;
+        MONITORINFO mi{sizeof(mi)};
+        if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi))return false;
+        savedMenu=GetMenu(hwnd);
+        full=true;
+        // Preserve visibility and other unrelated flags. Remove only frame chrome.
+        auto style=savedStyle&~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW);
+        if(!SetMenu(hwnd,nullptr)||!setStyle(hwnd,style)||
+           !SetWindowPos(hwnd,HWND_TOP,mi.rcMonitor.left,mi.rcMonitor.top,mi.rcMonitor.right-mi.rcMonitor.left,mi.rcMonitor.bottom-mi.rcMonitor.top,SWP_FRAMECHANGED|SWP_NOOWNERZORDER|SWP_NOACTIVATE)){
+            full=false;restoreWindow(hwnd);
+            if(GetMenu(hwnd)==savedMenu)savedMenu=nullptr;
+            refreshFullMode(hwnd);return false;
+        }
+    }else{
+        stopSlide(hwnd);full=false;
+        const bool ok=restoreWindow(hwnd);
+        if(GetMenu(hwnd)==savedMenu)savedMenu=nullptr;
+        refreshFullMode(hwnd);return ok;
+    }
+    refreshFullMode(hwnd);return true;
+}
+bool startSlide(HWND hwnd){
+    if(slideshow)return true;
+    if(!image.width)return false;
+    const bool wasFull=full;
+    if(!setFull(hwnd,true))return false;
+    // Unique timer IDs make already queued WM_TIMER messages harmless after restart.
+    const auto id=nextSlideTimer++;
+    if(nextSlideTimer<100)nextSlideTimer=100;
+    slideTimer=SetTimer(hwnd,id,slideIntervalMs,nullptr);
+    slideshow=slideTimer!=0;
+    if(!slideshow&&!wasFull)setFull(hwnd,false);
+    return slideshow;
 }
 
 #ifdef CPV_EMBEDDED_GRAPHICS
@@ -566,7 +612,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_LBUTTONUP:if(dragging){dragging=false;ReleaseCapture();}return 0;
     case WM_CAPTURECHANGED:dragging=false;return 0;
     case WM_TIMER:
-        if(wp==1 && slideshow && !navigate(hwnd,1,true,true))stopSlide(hwnd);
+        if(slideshow&&slideTimer&&wp==slideTimer){
+            if(!navigate(hwnd,1,true,true)){
+                stopSlide(hwnd);setFull(hwnd,false);
+            }
+        }
         return 0;
     case WM_DROPFILES: {
         auto drop=reinterpret_cast<HDROP>(wp);
@@ -593,7 +643,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         case Actual:zoom=1;pan={};InvalidateRect(hwnd,nullptr,TRUE);break;
         case Full:setFull(hwnd,!full);break;
         case CmdExitFullscreen:stopSlide(hwnd);setFull(hwnd,false);break;
-        case Slide:if(slideshow){stopSlide(hwnd);setFull(hwnd,false);}else if(image.width){setFull(hwnd,true);if(full)slideshow=SetTimer(hwnd,1,3000,nullptr)!=0;}break;
+        case Slide:if(slideshow){stopSlide(hwnd);setFull(hwnd,false);}else startSlide(hwnd);break;
         case ZoomIn:scale(hwnd,1.25);break;
         case ZoomOut:scale(hwnd,0.8);break;
         case Rotate:rotate(hwnd,true);break;
@@ -614,7 +664,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         closeZoomPopup();
         if(tooltipWindow){DestroyWindow(tooltipWindow);tooltipWindow=nullptr;}
 #endif
-        stopSlide(hwnd);if(savedMenu)DestroyMenu(savedMenu);PostQuitMessage(0);return 0;
+        stopSlide(hwnd);if(savedMenu&&savedMenu!=GetMenu(hwnd))DestroyMenu(savedMenu);PostQuitMessage(0);return 0;
     default:return DefWindowProcW(hwnd,msg,wp,lp);
     }
 }
@@ -804,6 +854,54 @@ bool verifyZoomNavigation(HWND hwnd,const fs::path& dir,const fs::path& fixture,
     log<<"Zoom/navigation: native trackbar 0/50/100, wheel accumulation, fit/actual, pan bounds, corrupt skip, edges, wrap, rotation reset, unchanged fixture bytes PASS\n";
     return true;
 }
+bool verifyFullscreenSlideshow(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::ostream& log){
+    auto first=dir/L"navigation-fixtures"/L"01.bmp",last=dir/L"navigation-fixtures"/L"03.bmp";
+    if(!load(hwnd,first.wstring(),true))return false;
+    auto menu=GetMenu(hwnd);auto style=GetWindowLongPtrW(hwnd,GWL_STYLE);
+    WINDOWPLACEMENT placement{sizeof(placement)};
+    if(!GetWindowPlacement(hwnd,&placement))return false;
+    auto sameRect=[](const RECT& a,const RECT& b){return a.left==b.left&&a.top==b.top&&a.right==b.right&&a.bottom==b.bottom;};
+    auto restored=[&](){
+        WINDOWPLACEMENT now{sizeof(now)};
+        if(full||slideshow||slideTimer||GetMenu(hwnd)!=menu||GetWindowLongPtrW(hwnd,GWL_STYLE)!=style||!GetWindowPlacement(hwnd,&now))return false;
+        if(!sameRect(now.rcNormalPosition,placement.rcNormalPosition))return false;
+        for(auto button:buttons)if(!(GetWindowLongPtrW(button,GWL_STYLE)&WS_VISIBLE))return false;
+        return true;
+    };
+    auto fullState=[&](){
+        if(!full||GetMenu(hwnd)||zoomPopup||zoomTrack)return false;
+        if(GetWindowLongPtrW(hwnd,GWL_STYLE)&WS_OVERLAPPEDWINDOW)return false;
+        for(auto button:buttons)if(GetWindowLongPtrW(button,GWL_STYLE)&WS_VISIBLE)return false;
+        RECT client{},view=viewRect(hwnd),bounds{};GetClientRect(hwnd,&client);
+        MONITORINFO mi{sizeof(mi)};if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi)||!GetWindowRect(hwnd,&bounds))return false;
+        return sameRect(client,view)&&sameRect(bounds,mi.rcMonitor);
+    };
+    if(!createZoomPopup(hwnd,false))return false;
+    SendMessageW(hwnd,WM_COMMAND,Full,0);
+    if(!fullState()||slideshow||slideTimer)return false;
+    {RECT r{};GetClientRect(hwnd,&r);Surface shot(static_cast<unsigned>(r.right),static_cast<unsigned>(r.bottom));
+     paintClient(hwnd,shot.dc);auto im=shot.read();
+     if(!hasSample(im)||im.pixels[0]||im.pixels[1]||im.pixels[2])return false;
+     saveBitmap(dir/L"fullscreen.bmp",im);}
+    SendMessageW(hwnd,WM_COMMAND,CmdExitFullscreen,0);if(!restored())return false;
+    SendMessageW(hwnd,WM_COMMAND,Slide,0);if(!fullState()||!slideshow||!slideTimer)return false;
+    auto oldTimer=slideTimer;
+    SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(fs::path(current)!=last)return false;
+    SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(fs::path(current)!=first)return false;
+    SendMessageW(hwnd,WM_COMMAND,Slide,0);if(!restored())return false;
+    SendMessageW(hwnd,WM_COMMAND,Slide,0);if(!fullState()||!slideTimer||slideTimer==oldTimer)return false;
+    SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(fs::path(current)!=first)return false;
+    SendMessageW(hwnd,WM_COMMAND,Full,0);if(!restored())return false;
+    SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(fs::path(current)!=first)return false;
+    auto single=dir/L"single-fixture";fs::create_directories(single);
+    auto only=single/L"only.bmp";saveBitmap(only,sampleImage());
+    if(!load(hwnd,only.wstring(),true)||!startSlide(hwnd)||!fullState())return false;
+    SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+    if(!restored()||fs::path(current)!=only)return false;
+    if(!load(hwnd,fixture.wstring(),true))return false;
+    log<<"Fullscreen/slideshow: monitor bounds, black canvas, hidden menu/buttons, popup close, restored placement, F5/F11/Escape commands, 3s timer creation, cyclic advance, corrupt skip, stale timer rejection and single-image stop PASS\n";
+    return true;
+}
 int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
     try{
         fs::create_directories(dir);
@@ -817,6 +915,7 @@ int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
         if(!load(hwnd,fixture.wstring(),true))return 32;
         if(!verifyUiContract(hwnd,log)){log<<"UI contract FAIL\n";return 38;}
         if(!verifyZoomNavigation(hwnd,dir,fixture,log)){log<<"Zoom/navigation FAIL\n";return 39;}
+        if(!verifyFullscreenSlideshow(hwnd,dir,fixture,log)){log<<"Fullscreen/slideshow FAIL\n";return 40;}
         for(int d:{96,120}){
             dpi=d;RECT wanted{0,0,px(900),px(600)};
             if(!AdjustWindowRectEx(&wanted,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),TRUE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE))))return 33;
@@ -940,7 +1039,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     HACCEL acc=CreateAcceleratorTableW(keys,static_cast<int>(sizeof(keys)/sizeof(keys[0])));
     MSG msg{};int result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0) {
-        if(!TranslateAcceleratorW(hwnd,acc,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+#ifdef CPV_EMBEDDED_GRAPHICS
+        const bool zoomInput=zoomPopup&&(msg.hwnd==zoomPopup||IsChild(zoomPopup,msg.hwnd));
+#else
+        const bool zoomInput=false;
+#endif
+        if(zoomInput||!TranslateAcceleratorW(hwnd,acc,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
     }
     if(acc) DestroyAcceleratorTable(acc);
     return result<0?3:static_cast<int>(msg.wParam);
