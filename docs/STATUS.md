@@ -1,12 +1,12 @@
 # Текущее состояние проекта
 
-**2026-12-09 — P2.1c.3a Native CMYK/YCCK core, CI pending.**
+**2026-12-09 — P2.1c.3b Independent CMYK/YCCK and GUI Qualification, CI pending.**
 
 Репозиторий matedwq/Classic-Photo-Viewer-UI; рабочая ветка P1_native_ui_bmp. [План](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тесты](TESTING.md) · [История](HISTORY.md) · [Handoff](HANDOFF.md).
 
 ## Последний успешный checkpoint
 
-[P2.1c.2b, run 48303223082](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48303223082) SUCCESS, source 9f67845da7d64a6fe758b650841af8ab500e0ae9b8a0bc1e90483452adecc90a. Windows/Linux 11/11; SOF1 12/12 equivalent BGRA, 6/6 analytical, 206 rejects, WIC extended 3/3, mixed multiscan/SOF1 read-only and ACL/ADS PASS, PE AMD64 PASS. EXE 732160 bytes (715 KiB), [artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48303223082/artifacts/16284722082). Previous gates PASS. Optional Linux oracle and manual visual/legacy OS pending.
+[P2.1c.3a, run 48305093327](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48305093327) SUCCESS, source baabf66e58c64dc4f6967de5f36b1fd607ca0cc1a0db2f604c49d9c7e64b99f4. Windows/Linux 12/12, CMYK/YCCK 40/40 analytical, 459 malformed rejected, existing WIC/UI/Read-Only/ACL/ADS and AMD64 PE32+ PASS. EXE 734208 bytes (717 KiB), [artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48305093327/artifacts/16285461383).
 
 ## Release
 
@@ -14,7 +14,7 @@
 
 ## Current work
 
-P2.1c.3a expands component arrays to four; Adobe APP14 transform 0 inverted CMYK and transform 2 YCCK, named non-Adobe CMYK with conventional polarity. Reject ambiguous non-Adobe identifiers/unsupported transforms. Existing sequential/progressive geometry and memory budgets reused. 40 analytical constant-plane cases across single/multiple scans and progressive modes; malformed prefix/transform cases. Export eight Adobe fixtures for subsequent independent comparison. CI pending. No independent four-component color oracle or CMYK-specific GUI ACL gate yet; next P2.1c.3b independent qualification before SIMD. ICC color management deferred P6; 12-bit JPEG and wide DQT SOF2 not supported.
+P2.1c.3b: mandatory portable independent RGB reference for two locally generated libjpeg JPEGs (13x9 Adobe CMYK SOF0, 19x15 Adobe YCCK SOF2 2x2 Y/K, restart interval 2); textured AC, odd sizes. Local Pillow 12.3.0 generated expected RGB, embedded zlib-compressed reference with FNV checks for JPEG/reference, fixed max/mean channel gates 4/1 and 8/2. Generator retained test-only. Both platforms run 13th CTest; no external runtime or runner dependency. Separate mixed CMYK/YCCK GUI read-only and ACL/ADS snapshots. CI pending, production decoder unchanged. Independent non-Adobe CMYK oracle and broad photo corpus remain open; ICC P6. Next P2.1d.1 AVX2 IDCT after PASS.
 
 ## Persistent constraints
 

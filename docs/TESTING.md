@@ -86,3 +86,5 @@ P2.1c.2a: native_jpeg_multiscan 10th CTest, 3 local libjpeg pairs (444 separate 
 P2.1c.2b adds 12 equivalent SOF1 native comparisons in multiscan CTest, 11th CTest native_jpeg_extended with six analytical cases (4 local Pillow oracle-confirmed, 2 extreme saturation safety cases) and malformed prefix/precision/selector tests. Windows mandatory WIC extended comparison and -Multiscan/-Multiscan -Acl separate snapshots. CI pending.
 
 P2.1c.3a adds 12th CTest native_jpeg_cmyk, 40 analytical cases and prefix/unsupported transform rejection. Exported fixtures for future independent oracle; no claim of independent parity yet.
+
+P2.1c.3b adds mandatory independent_jpeg_cmyk CTest using locally generated libjpeg files and Pillow RGB reference, no installed oracle required on runners. 13x9 CMYK and 19x15 progressive YCCK, fixed max/mean gates, FNV checks; separate -Cmyk/-Cmyk -Acl fixtures. CI pending.

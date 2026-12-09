@@ -183,3 +183,5 @@ Run 48301777438 SUCCESS Windows/Linux 10/10, native multiscan3/3 exact, WIC3/3 m
 
 ## P2.1c.2b acceptance / P2.1c.3a
 Run 48303223082 SUCCESS 11/11 both, SOF1 12/12 parity, 6/6 analytical, 206 rejects, WIC3/3 and mixed GUI ACL/ADS PASS. EXE732160 bytes artifact16284722082. P2.1c.3a four-component native core, Adobe inverted CMYK/YCCK, explicit named non-Adobe CMYK, 40 analytical tests across coding modes, prefix/transform rejection, fixture export. Independent color oracle and GUI ACL pending. No ICC color management. CI pending; main/release unchanged.
+
+P2.1c.3a acceptance / P2.1c.3b: run 48305093327 SUCCESS 12/12 both, 40/40 analytical, 459 rejects, EXE734208 bytes artifact16285461383. Locally generated two independent libjpeg JPEG fixtures with Pillow 12.3.0 RGB reference; 13x9 CMYK SOF0 and 19x15 YCCK progressive subsampled with restart2. Embedded reference and integrity gates, independent CTest, mixed GUI ACL/ADS. Fixed tolerances 4/1 and 8/2. CI pending; decoder unchanged, no runtime dependencies. Main/release unchanged.

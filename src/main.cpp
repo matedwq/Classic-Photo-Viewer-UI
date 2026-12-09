@@ -1078,7 +1078,7 @@ int accessProbe(const fs::path& dir,const fs::path& report,bool jpeg=false){
     std::ofstream log(report);
     return log&&verifyFixtureAccess(dir,false,log,jpeg)?0:67;
 }
-int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=false,bool jpeg=false,bool progressive=false,bool multiscan=false){
+int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=false,bool jpeg=false,bool progressive=false,bool multiscan=false,bool cmyk=false){
     try{
         std::ofstream log(report);if(!log)return 50;
         auto check=[&](bool ok,const char* name){log<<"Read-only "<<name<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();return ok;};
@@ -1094,7 +1094,7 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
         if(!check((GetFileAttributesW(first.c_str())&FILE_ATTRIBUTE_READONLY)!=0,"fixture read-only attribute")||
            !check(load(hwnd,first.wstring(),true),"open read-only file"))return 52;
         auto original=image.pixels;auto w=image.width,h=image.height;
-        if(jpeg&&!check(w==(multiscan?19u:progressive?17u:31u)&&h==(multiscan?17u:progressive?9u:29u),multiscan?"Multiscan signature dispatch and dimensions":progressive?"SOF2 signature dispatch and dimensions":"JPEG signature dispatch and dimensions"))return 69;
+        if(jpeg&&!check(w==(cmyk?13u:multiscan?19u:progressive?17u:31u)&&h==(cmyk?9u:multiscan?17u:progressive?9u:29u),cmyk?"CMYK signature dispatch and dimensions":multiscan?"Multiscan signature dispatch and dimensions":progressive?"SOF2 signature dispatch and dimensions":"JPEG signature dispatch and dimensions"))return 69;
         SendMessageW(hwnd,WM_COMMAND,Rotate,0);
         if(!check(image.width==h&&image.height==w,"memory rotation"))return 53;
         SendMessageW(hwnd,WM_COMMAND,ZoomIn,0);
@@ -1107,7 +1107,7 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
         if(!check(!load(hwnd,bad.wstring(),true)&&fs::path(current)==first&&image.pixels==rotated,"failed decode preserves image"))return 57;
         if(!check(navigate(hwnd,1,false,true)&&fs::path(current)==last,"navigate across corrupt source"))return 58;
         if(jpeg){
-            if(!check(image.width==(multiscan?23u:progressive?19u:31u)&&image.height==(multiscan?21u:progressive?17u:33u),multiscan?"SOF1 uppercase JPEG extension and dimensions":"uppercase JPEG extension and dimensions")||
+            if(!check(image.width==(cmyk?19u:multiscan?23u:progressive?19u:31u)&&image.height==(cmyk?15u:multiscan?21u:progressive?17u:33u),cmyk?"YCCK uppercase JPEG extension and dimensions":multiscan?"SOF1 uppercase JPEG extension and dimensions":"uppercase JPEG extension and dimensions")||
                !check(navigate(hwnd,1,false,true)&&fs::path(current)==mixed&&image.width==240&&image.height==160,"mixed JPEG to BMP")||
                !check(!navigate(hwnd,1,false,true),"mixed folder end")||
                !check(navigate(hwnd,-1,false,true)&&fs::path(current)==last,"mixed BMP to JPEG"))return 69;
@@ -1279,6 +1279,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
         resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,true,false,true);
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-multiscan-acl")==0)
         resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,true,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-cmyk")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,true,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-cmyk-acl")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,true,false,false,true);
     else if(probeArgc==3)resultProbe=visualProbe(hwnd,fs::absolute(probeArgv[1]),fs::absolute(probeArgv[2]));
     LocalFree(probeArgv);DestroyWindow(hwnd);return resultProbe;
 #endif

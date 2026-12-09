@@ -181,3 +181,7 @@ add_test(NAME native_jpeg_extended COMMAND jpeg_extended_tests)
 add_executable(jpeg_cmyk_tests tests/jpeg_cmyk_tests.cpp)
 target_link_libraries(jpeg_cmyk_tests PRIVATE cpv_codec)
 add_test(NAME native_jpeg_cmyk COMMAND jpeg_cmyk_tests)
+
+add_executable(jpeg_cmyk_oracle tests/jpeg_cmyk_oracle.cpp)
+target_link_libraries(jpeg_cmyk_oracle PRIVATE cpv_codec)
+add_test(NAME independent_jpeg_cmyk COMMAND jpeg_cmyk_oracle)

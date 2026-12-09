@@ -54,3 +54,5 @@ P2.1c.1b mandatory progressive qualification PASS (run 48300578446); P2.1c.2a na
 P2.1c.2a native multiscan PASS (run 48301777438); P2.1c.2b SOF1 8-bit sample precision with 16-bit DQT and GUI qualification in CI.
 
 P2.1c.2b SOF1 PASS run 48303223082; P2.1c.3a CMYK/YCCK core in qualification.
+
+P2.1c.3a PASS 48305093327; P2.1c.3b independent CMYK/YCCK qualification in CI.
