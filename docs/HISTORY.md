@@ -168,3 +168,6 @@ Run 48293809085 SUCCESS both 8/8, WIC 12/12, zlib24/24, JPEG mixed read-only sna
 
 ## P2.1c.1 — Progressive JPEG SOF2 and explicit x64
 0.0.1.0 private release published, run 48297251962 SUCCESS; docs regression 48297251841 SUCCESS. Implement progressive coefficient accumulation with DC/AC first/refinement scans, EOB runs, scan ordering and restart, final native IDCT and same color renderer. Add independent libjpeg-generated baseline/progressive paired fixtures (Pillow local, seeded 31, quality 78, optimize), malformed prefixes and scan parameter test; no runtime dependencies. x64 compile/configure guard plus PE verification. CI pending; main untouched. Progressive memory budget includes coefficients, planes and BGRA, 512 scan cap. Additional progressive restart and real photo qualification pending.
+
+## P2.1c.1a — fixture integrity correction
+48298444447 both 8/9 FAIL, JPEG expected marker. Confirmed malformed embedded color fixtures, not yet a proven codec defect. Regenerated 420/444 and added 422 restart interval1 pair via actual local Pillow, all four pairs independently decoded equal in Pillow. Validated 8 fixture lengths and FNV-1a before transfer; test checks both. Generator and pair-level diagnostics added. No changes to codec or prior test gates. CI pending; native output remains unverified.

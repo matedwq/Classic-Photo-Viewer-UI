@@ -77,3 +77,5 @@ P2.1b.1 PASS WIC 12/12, Pillow SKIP, run 48292809241. P2.1b.2 GUI integration in
 P2.1b.2 PASS run 48293809085. First limited milestone release 0.0.1.0 requested; main clean snapshot e8922a368d3a076131f7b6dbf511fbdc16b7f7b317fca5531c4031cb938abc87. Next P2.1c.1 Progressive JPEG SOF2.
 
 P2.1c.1 in CI: progressive core, paired independent fixtures, x64 enforcement. Next progressive independent oracle / restart and GUI regression, then sequential multiscan P2.1c.2.
+
+P2.1c.1 FAIL (8/9 each, malformed color fixture); P2.1c.1a corrected independently generated pairs, adds 422/restarts and fixture integrity checks. Await qualification before sequential multiscan.

@@ -76,3 +76,5 @@ P2.1a.1 passed run 48291868241. P2.1b.1 mandatory Windows cpv_verify_jpeg_wic, 1
 P2.1b.1 WIC oracle 12/12 PASS, Pillow SKIP run 48292809241. P2.1b.2 adds native_image_dispatch CTest, separate -Jpeg and -Jpeg -Acl scenarios in qualify_read_only.ps1 after WIC fixture generation. Full mixed folder SHA256 includes JPEG metadata; no additional disk writes. CI pending.
 
 P2.1c.1 adds native_jpeg_progressive CTest with independent locally generated libjpeg paired fixtures; prefix rejection and invalid progression. PE AMD64 / PE32+ verification on Windows. Progressive restart coverage and extended oracle pending.
+
+P2.1c.1a: optional fixture regeneration with tests/generate_jpeg_progressive_fixtures.py (Pillow 12.3.0). Runtime tests verify 8 vector lengths and FNV-1a before decoding, then native exact paired BGRA, prefix and invalid progression rejection. Independent local Pillow paired pixel equality verified. Restart interval1 in fourth pair. CI pending.
