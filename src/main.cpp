@@ -23,6 +23,11 @@
 #endif
 #include "bmp.hpp"
 #include "image_decode.hpp"
+#include "apng_playback.hpp"
+#include "version.hpp"
+#include "about_dialog.hpp"
+#include <memory>
+#include <utility>
 #include "read_only_input.hpp"
 #include "zoom_model.hpp"
 #ifdef CPV_EMBEDDED_GRAPHICS
@@ -31,7 +36,7 @@
 
 namespace {
 constexpr wchar_t app[] = L"Classic Photo Viewer UI";
-constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112, CmdZoomMenu=113, CmdToggleFit=114;
+constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112, CmdZoomMenu=113, CmdToggleFit=114, About=115;
 HACCEL createViewerAccelerators(){
     ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY,VK_LEFT,Previous},{FVIRTKEY,VK_RIGHT,Next},{FVIRTKEY,VK_ADD,ZoomIn},{FVIRTKEY,VK_SUBTRACT,ZoomOut},{FVIRTKEY,'0',Fit},{FVIRTKEY,'1',Actual},{FVIRTKEY,VK_F5,Slide},{FVIRTKEY,VK_F11,Full},{FVIRTKEY,VK_ESCAPE,CmdExitFullscreen}};
     return CreateAcceleratorTableW(keys,static_cast<int>(sizeof(keys)/sizeof(keys[0])));
@@ -59,7 +64,10 @@ const char* fullStage="not started";
 DWORD fullError=0;
 UINT_PTR slideTimer=0;
 constexpr UINT slideIntervalMs=3000;
-UINT_PTR nextSlideTimer=100;
+UINT_PTR nextSlideTimer=100; // shared monotonically increasing timer IDs
+UINT_PTR animationTimer=0;
+std::unique_ptr<cpv::ApngPlayback> animation;
+unsigned animationTurns=0;
 POINT pan{}, lastMouse{};
 int dpi=96;
 int wheelRemainder=0;
@@ -323,6 +331,43 @@ void layout(HWND hwnd){
     }
 #endif
 }
+UINT_PTR newViewerTimer(HWND hwnd,UINT interval){
+    const auto id=nextSlideTimer++;
+    if(nextSlideTimer<100)nextSlideTimer=100;
+    return SetTimer(hwnd,id,interval,nullptr);
+}
+void stopAnimationTimer(HWND hwnd) noexcept{
+    if(animationTimer)KillTimer(hwnd,animationTimer);
+    animationTimer=0;
+}
+void clearAnimation(HWND hwnd) noexcept{
+    stopAnimationTimer(hwnd);animation.reset();animationTurns=0;
+}
+cpv::Image oriented(const cpv::Image& source,unsigned turns){
+    turns%=4;if(!turns)return source;
+    cpv::Image out{turns%2?source.height:source.width,turns%2?source.width:source.height,std::vector<std::uint8_t>(source.pixels.size())};
+    for(std::uint32_t y=0;y<source.height;++y)for(std::uint32_t x=0;x<source.width;++x){
+        auto nx=turns==1?source.height-1-y:turns==2?source.width-1-x:y;
+        auto ny=turns==1?x:turns==2?source.height-1-y:source.width-1-x;
+        auto from=(std::size_t(y)*source.width+x)*4,to=(std::size_t(ny)*out.width+nx)*4;
+        std::copy_n(source.pixels.data()+from,4,out.pixels.data()+to);
+    }
+    return out;
+}
+void advanceAnimation(HWND hwnd){
+    stopAnimationTimer(hwnd);
+    if(!animation)return;
+    try{
+        if(!animation->advance())return;
+        auto next=oriented(animation->image(),animationTurns);
+        imageHasAlpha=hasTransparency(next);image=std::move(next);
+        animationTimer=newViewerTimer(hwnd,animation->delay_ms());
+        InvalidateRect(hwnd,nullptr,FALSE);
+    }catch(const std::exception&){
+        // Retain last displayed pixels if allocation or composition fails.
+        stopAnimationTimer(hwnd);
+    }
+}
 void stopSlide(HWND hwnd){
     if(slideTimer)KillTimer(hwnd,slideTimer);
     slideTimer=0;slideshow=false;
@@ -410,9 +455,7 @@ bool startSlide(HWND hwnd){
     const bool wasFull=full;
     if(!setFull(hwnd,true))return false;
     // Unique timer IDs make already queued WM_TIMER messages harmless after restart.
-    const auto id=nextSlideTimer++;
-    if(nextSlideTimer<100)nextSlideTimer=100;
-    slideTimer=SetTimer(hwnd,id,slideIntervalMs,nullptr);
+    slideTimer=newViewerTimer(hwnd,slideIntervalMs);
     slideshow=slideTimer!=0;
     if(!slideshow&&!wasFull)setFull(hwnd,false);
     return slideshow;
@@ -423,7 +466,7 @@ bool showGraphic(HWND hwnd,std::size_t index){
     try{
         auto next=cpv::embedded_graphics_image(index);
         auto title=L"Original graphics preview #"+std::to_wstring(index)+L" ("+std::to_wstring(next.width)+L"x"+std::to_wstring(next.height)+L") - "+app;
-        imageHasAlpha=hasTransparency(next);image=std::move(next);graphicsPreview=true;graphicIndex=index;current.clear();resetView();
+        clearAnimation(hwnd);imageHasAlpha=hasTransparency(next);image=std::move(next);graphicsPreview=true;graphicIndex=index;current.clear();resetView();
         SetWindowTextW(hwnd,title.c_str());refreshButtons();InvalidateRect(hwnd,nullptr,TRUE);return true;
     }catch(...){MessageBoxW(hwnd,L"Cannot decode embedded graphic.",app,MB_OK|MB_ICONWARNING);return false;}
 }
@@ -432,9 +475,17 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
     try {
         auto absolutePath=std::filesystem::absolute(path).wstring();
         auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath));
-        auto next=cpv::decode_image(data);
+        std::unique_ptr<cpv::ApngPlayback> pending;
+        cpv::Image next;
+        if(cpv::has_apng_control(data)){
+            pending=std::make_unique<cpv::ApngPlayback>(cpv::decode_apng(data));next=pending->image();
+        }else next=cpv::decode_image(data);
         auto title=std::filesystem::path(absolutePath).filename().wstring()+L" - "+app;
         const bool transparent=hasTransparency(next);
+        const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;
+        if(pending&&!timer)throw std::runtime_error("APNG timer");
+        // No state changes until decoding, title, first frame and timer succeed.
+        clearAnimation(hwnd);animation=std::move(pending);animationTimer=timer;
         image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
         graphicsPreview=false;closeZoomPopup();
@@ -445,20 +496,20 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
 #endif
         InvalidateRect(hwnd,nullptr,TRUE);return true;
     } catch(const std::exception&) {
-        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, and static PNG. The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
+        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, PNG and APNG. The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
         return false;
     }
 }
 void choose(HWND hwnd) {
     wchar_t path[32768]{};
     OPENFILENAMEW o{}; o.lStructSize=sizeof(o); o.hwndOwner=hwnd;
-    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg;*.png)\0*.bmp;*.jpg;*.jpeg;*.png\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG images (*.png)\0*.png\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
+    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg;*.png;*.apng)\0*.bmp;*.jpg;*.jpeg;*.png;*.apng\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
 }
 bool supportedExtension(const std::wstring& name){
     const auto ext=std::filesystem::path(name).extension().wstring();
-    for(const auto* value:{L".bmp",L".jpg",L".jpeg",L".png"})
+    for(const auto* value:{L".bmp",L".jpg",L".jpeg",L".png",L".apng"})
         if(CompareStringOrdinal(ext.c_str(),-1,value,-1,TRUE)==CSTR_EQUAL)return true;
     return false;
 }
@@ -540,7 +591,7 @@ void rotate(HWND hwnd,bool clockwise) {
             auto to=(std::size_t(ny)*out.width+nx)*4;
             std::copy_n(image.pixels.data()+from,4,out.pixels.data()+to);
         }
-        image=std::move(out); resetView();
+        image=std::move(out);if(animation)animationTurns=(animationTurns+(clockwise?1u:3u))%4;resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
         closeZoomPopup();refreshButtons();
 #endif
@@ -621,7 +672,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         auto view=CreatePopupMenu();
         AppendMenuW(view,MF_STRING,Fit,L"&Fit to window\t0");AppendMenuW(view,MF_STRING,Actual,L"Actual size\t1");
         AppendMenuW(view,MF_STRING,Full,L"Full screen\tF11");AppendMenuW(view,MF_STRING,Slide,L"Slide show\tF5");
-        AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(view),L"&View");DrawMenuBar(hwnd);
+        AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(view),L"&View");AppendMenuW(menu,MF_STRING,About,L"&About");DrawMenuBar(hwnd);
         HDC screen=GetDC(hwnd);if(screen){dpi=std::max(96,GetDeviceCaps(screen,LOGPIXELSX));ReleaseDC(hwnd,screen);}
 #ifdef CPV_EMBEDDED_GRAPHICS
         const wchar_t* labels[]={L"Zoom",L"Actual size / Fit",L"Previous",L"Slide show",L"Next",L"Rotate left",L"Rotate right"};
@@ -666,6 +717,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_LBUTTONUP:if(dragging){dragging=false;ReleaseCapture();}return 0;
     case WM_CAPTURECHANGED:dragging=false;return 0;
     case WM_TIMER:
+        if(animationTimer&&wp==animationTimer){advanceAnimation(hwnd);return 0;}
         if(slideshow&&slideTimer&&wp==slideTimer){
             if(!navigate(hwnd,1,true,true)){
                 stopSlide(hwnd);setFull(hwnd,false);
@@ -690,6 +742,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         case CmdZoomMenu:toggleZoomPopup(hwnd);return 0;
         case CmdToggleFit:if(image.width){if(zoom>0)resetView();else{zoom=1;pan={};}InvalidateRect(hwnd,nullptr,TRUE);}break;
 #endif
+        case About:if(!cpv::show_about(hwnd))MessageBoxW(hwnd,L"Unable to open About.",app,MB_OK|MB_ICONWARNING);break;
         case Open:choose(hwnd);break;
         case Previous:navigate(hwnd,-1);break;
         case Next:navigate(hwnd,1);break;
@@ -718,7 +771,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         closeZoomPopup();
         if(tooltipWindow){DestroyWindow(tooltipWindow);tooltipWindow=nullptr;}
 #endif
-        stopSlide(hwnd);if(savedMenu&&savedMenu!=GetMenu(hwnd))DestroyMenu(savedMenu);PostQuitMessage(0);return 0;
+        clearAnimation(hwnd);stopSlide(hwnd);if(savedMenu&&savedMenu!=GetMenu(hwnd))DestroyMenu(savedMenu);PostQuitMessage(0);return 0;
     default:return DefWindowProcW(hwnd,msg,wp,lp);
     }
 }
@@ -838,7 +891,10 @@ void tryReference(const fs::path& dir,const fs::path& dll,const fs::path& fixtur
     log<<"Original reference: CAPTURED "<<w<<"x"<<h<<"; comparison pending visual review\n";
 }
 bool verifyUiContract(HWND hwnd,std::ostream& log){
-    HMENU menu=GetMenu(hwnd);if(!menu||GetMenuItemCount(menu)!=2)return false;
+    HMENU menu=GetMenu(hwnd);if(!menu||GetMenuItemCount(menu)!=3)return false;
+    wchar_t aboutLabel[32]{};
+    if(!GetMenuStringW(menu,2,aboutLabel,32,MF_BYPOSITION)||std::wstring(aboutLabel)!=L"&About"||GetMenuItemID(menu,2)!=About||!cpv::show_about(hwnd,true))return false;
+    log<<"About native dialog: version/author/MIT license/read-only text/original icon PASS\n";
     constexpr const wchar_t* top[]={L"&File",L"&View"};
     constexpr UINT commands[][4]={{Open,0,0,0},{Fit,Actual,Full,Slide}};
     constexpr int counts[]={1,4};
@@ -870,7 +926,7 @@ bool verifyUiContract(HWND hwnd,std::ostream& log){
     }
     zoom=1;refreshButtons();if(!checkTip(1,L"Fit to window"))return false;
     resetView();refreshButtons();if(!checkTip(1,L"Actual size"))return false;
-    log<<"UI contract: File/View 2/2, allowed menu commands 5/5, toolbar 7/7, English tooltips 8/8 PASS\n";
+    log<<"UI contract: File/View/About 3/3, allowed menu commands 6/6, toolbar 7/7, English tooltips 8/8 PASS\n";
     return true;
 }
 bool verifyZoomNavigation(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::ostream& log){
@@ -1176,6 +1232,54 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
         return log?0:65;
     }catch(const std::exception&){return 66;}
 }
+int apngGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
+    try{
+        std::ofstream log(report);if(!log)return 80;
+        auto check=[&](bool ok,const char* s){log<<"APNG GUI "<<s<<": "<<(ok?"PASS":"FAIL")<<std::endl;if(!ok)throw std::runtime_error(s);};
+        const auto first=dir/L"01.png",last=dir/L"03.PNG",bad=dir/L"02.png",mixed=dir/L"04.bmp";
+        if(acl)check(verifyFixtureAccess(dir,true,log,false,true),"ACL denied handles");
+        check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&animation->index()==0,"open first animation");
+        auto initial=image.pixels;auto old=animationTimer;
+        // Actual delivery of one frame timer, not just a synthetic message.
+        const auto start=GetTickCount64();bool delivered=false;MSG msg{};
+        while(GetTickCount64()-start<3000){
+            if(PeekMessageW(&msg,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+                if(msg.wParam==old){DispatchMessageW(&msg);delivered=true;break;}
+                DispatchMessageW(&msg);
+            }else Sleep(1);
+        }
+        check(delivered&&animation->index()==1&&animationTimer&&animationTimer!=old,"real WM_TIMER advance");
+        auto second=image.pixels;
+        SendMessageW(hwnd,WM_TIMER,old,0);
+        check(animation->index()==1&&image.pixels==second,"stale animation timer ignored");
+        SendMessageW(hwnd,WM_COMMAND,Rotate,0);
+        check(image.width==5&&image.height==7&&animationTurns==1,"rotate animation");
+        auto timer=animationTimer;
+        check(!load(hwnd,bad.wstring(),true)&&animationTimer==timer&&animationTurns==1,"failed load preserves animation");
+        SendMessageW(hwnd,WM_TIMER,timer,0);
+        check(animation->index()==0&&animation->completed_plays()==1&&image.pixels==oriented(animation->image(),1).pixels,"loop reset preserves rotation");
+        SendMessageW(hwnd,WM_COMMAND,RotateBack,0);
+        check(image.pixels==initial&&animationTurns==0,"inverse rotation");
+        for(unsigned i=0;i<4;++i){check(animationTimer!=0,"finite loop timer");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
+        check(animation->finished()&&!animationTimer&&animation->index()==1,"finite playback retains final frame");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==last&&animation&&animationTimer,"skip corrupt, navigate APNG");
+        check(setFull(hwnd,true)&&full,"fullscreen animation");
+        timer=animationTimer;SendMessageW(hwnd,WM_TIMER,timer,0);
+        check(animation->index()==1&&full,"fullscreen frame advance");
+        check(setFull(hwnd,false)&&!full,"exit fullscreen");
+        timer=animationTimer;
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==mixed&&!animation&&!animationTimer,"navigate static cancels animation");
+        auto bmp=image.pixels;SendMessageW(hwnd,WM_TIMER,timer,0);
+        check(image.pixels==bmp,"old timer cannot change static image");
+        check(navigate(hwnd,-1,false,true)&&animation&&animationTimer,"navigate back starts animation");
+        check(startSlide(hwnd)&&slideTimer&&slideTimer!=animationTimer,"independent slideshow timer");
+        SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+        check(fs::path(current)==mixed&&!animation&&!animationTimer&&slideshow,"slideshow advances to static image");
+        stopSlide(hwnd);setFull(hwnd,false);
+        check(!slideTimer&&!animationTimer,"stop and cleanup");
+        return 0;
+    }catch(const std::exception&){clearAnimation(hwnd);stopSlide(hwnd);return 81;}
+}
 int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
     try{
         fs::create_directories(dir);
@@ -1333,6 +1437,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
         resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,false,false,true);
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-png-acl")==0)
         resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,false,false,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-apng")==0)
+        resultProbe=apngGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-apng-acl")==0)
+        resultProbe=apngGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
     else if(probeArgc==3)resultProbe=visualProbe(hwnd,fs::absolute(probeArgv[1]),fs::absolute(probeArgv[2]));
     LocalFree(probeArgv);DestroyWindow(hwnd);return resultProbe;
 #endif

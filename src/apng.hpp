@@ -20,5 +20,7 @@ struct Apng {
 };
 // Strict structure and rectangle decode. No playback or compositing.
 // Maximum 4096 frames and 128 MiB retained decoded rectangle/poster bytes.
+// Signature/chunk sniff only; full validation is performed by decode_apng.
+bool has_apng_control(std::span<const std::uint8_t> bytes) noexcept;
 Apng decode_apng(std::span<const std::uint8_t> bytes);
 }

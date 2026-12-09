@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
-project(ClassicPhotoViewer VERSION 0.0.1 LANGUAGES CXX)
+project(ClassicPhotoViewer VERSION 0.0.1.0 LANGUAGES CXX)
+configure_file(src/version.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/version.hpp" @ONLY)
+include_directories("${CMAKE_CURRENT_BINARY_DIR}/generated")
 # Native x64 (AMD64 / x86-64), not Win32/x86 or ARM64.
 include(CheckCXXSourceCompiles)
 check_cxx_source_compiles("
@@ -17,7 +19,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-add_library(cpv_codec STATIC src/bmp.cpp src/asset_pack.cpp src/asset_entropy.cpp src/deflate.cpp src/png.cpp src/apng.cpp src/apng_canvas.cpp src/toolbar_art.cpp src/jpeg.cpp src/image_decode.cpp src/jpeg_idct.cpp src/jpeg_idct_avx2.cpp src/jpeg_color.cpp src/jpeg_color_avx2.cpp)
+add_library(cpv_codec STATIC src/bmp.cpp src/asset_pack.cpp src/asset_entropy.cpp src/deflate.cpp src/png.cpp src/apng.cpp src/apng_canvas.cpp src/apng_playback.cpp src/toolbar_art.cpp src/jpeg.cpp src/image_decode.cpp src/jpeg_idct.cpp src/jpeg_idct_avx2.cpp src/jpeg_color.cpp src/jpeg_color_avx2.cpp)
 # Keep the baseline translation units free of AVX requirements.
 if(MSVC)
   set_source_files_properties(src/jpeg_idct_avx2.cpp src/jpeg_color_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2;/fp:strict")
@@ -232,3 +234,7 @@ target_link_libraries(apng_canvas_tests PRIVATE cpv_codec)
 add_test(NAME native_apng_canvas COMMAND apng_canvas_tests)
 add_executable(apng_canvas_probe tools/apng_canvas_probe.cpp)
 target_link_libraries(apng_canvas_probe PRIVATE cpv_codec)
+
+add_executable(apng_playback_tests tests/apng_playback_tests.cpp)
+target_link_libraries(apng_playback_tests PRIVATE cpv_codec)
+add_test(NAME native_apng_playback COMMAND apng_playback_tests)

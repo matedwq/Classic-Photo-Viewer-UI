@@ -104,3 +104,5 @@ P2.2b.1 adds 52 PNG signature dispatch checks in existing CTest; Windows -Png an
 P2.2c.1 18th CTest native_apng_frames, eight analytical combinations and invalid sequence/count/rect/stream/prefix cases. Exports fixtures on Windows. Independent APNG oracle pending composition step; no GUI playback claim.
 
 P2.2c.2 native_apng_canvas analytical sequences and 9 invalid cases. Linux mandatory independent Python zlib encoder/Fraction reference, 12 RGBA8 files, 9 frames each and two cycles (216 exact canvases). Mathematical oracle, not third-party decoder; no optional packages. Timing and GUI deferred.
+
+P2.2c.3a native_apng_playback 20th CTest for finite/infinite, delay, poster, reset/final frame; GUI APNG real WM_TIMER and synthetic state transitions, stale ID, rotate, invalid-load preservation, fullscreen/slideshow, separate normal/ACL snapshots. About automated native dialog text, icon/read-only edit style, updated menu contract. Actual desktop appearance and long-run timer drift pending.

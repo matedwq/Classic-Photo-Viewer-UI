@@ -6,7 +6,7 @@
 
 ```text
 ClassicPhotoViewer.exe (Win32, x64)
-  File / View + seven read-only buttons
+  File / View / About + seven read-only buttons
   Open / WM_DROPFILES / CLI -> read-only file input
   Format decoder -> bounded in-memory Image (top-down BGRA)
   View state -> fit / zoom / pan / rotate / slideshow
@@ -90,3 +90,5 @@ P2.2b.1 static PNG enters same strict read-only signature dispatcher. Alpha pres
 P2.2c.1 src/apng.hpp/.cpp parses APNG controls and reconstructs frame-sized PNG in memory for existing native decoder. Straight BGRA8 rectangles; separate poster, delays/plays/disposal/blend. 4096 frame and 128MiB retained decoded data limit; existing 64MiB individual PNG buffers. No runtime dependencies or GUI changes.
 
 P2.2c.2 ApngCanvas retains one BGRA8 canvas, applies previous frame disposal just before next show, saves only affected rectangle for PREVIOUS, starts every cycle transparent. SOURCE/OVER nearest integer straight alpha; zero-alpha OVER preserves destination. No per-frame full canvas cache. 64MiB canvas cap; transition can temporarily retain two backup rectangles.
+
+P2.2c.3a About direct top menu opens native modal dialog with original icon and read-only MIT text. CMake generates version header, stage label development. ApngPlayback owns decoded rectangles/canvas, finite/infinite loop model; unique Win32 timer IDs shared with slideshow allocator, relative delays >=10ms, preserve orientation, cancel on replacement/destroy. Separate poster excluded from playback.

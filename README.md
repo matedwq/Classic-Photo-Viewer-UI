@@ -8,7 +8,7 @@ Independent native recreation of the classic Windows Photo Viewer interface. No 
 - Own C++ image decoders compiled into the executable. No WIC, GDI+ decoding, system codec packs, third-party codec libraries, Qt, .NET, Python or external runtime. GDI is permitted for pixel display.
 - No networking or telemetry. No JPEGsnoop integration or recovery features.
 - Classic layout, keyboard navigation, zoom, fit, rotation, slideshow, file opening and folder navigation; Windows 10 classic Photo Viewer visual reference, original graphics preserved losslessly.
-- Top menu must contain only **File** and **View**; Open remains under File. No Print, E-mail, Burn or Delete commands or controls. All tooltips must be English only, independently of system language. The bottom toolbar has seven read-only controls: Zoom, Actual size/Fit, Previous, Slide show, Next, Rotate left, Rotate right.
+- Top menu contains **File**, **View**, and **About** (user-approved); Open remains under File. No Print, E-mail, Burn or Delete commands or controls. All tooltips must be English only, independently of system language. The bottom toolbar has seven read-only controls: Zoom, Actual size/Fit, Previous, Slide show, Next, Rotate left, Rotate right.
 - Current milestone: fully autonomous portable EXE. No installer, registry modifications, automatic file associations or changes to the original viewer. Default-viewer registration is deferred until the portable application is stable; use supported Windows mechanisms only. No legacy component removal is planned at this milestone.
 - Original graphics: preserve source icon frames, alpha and image bytes; generate C++ byte arrays and standard PE icon resources from local captures. No PhotoViewer.dll at application runtime. Compare lossless sizes and verify exact decoded pixels before adopting a native compression scheme.
 - Strict read-only invariant: source image handles are opened with read access only; no source image writes, replacement, deletion, rename, EXIF orientation updates, sidecars, save/export or automatic persistence of transformations. Rotate, mirror, zoom, ICC and HDR transforms operate only on memory/display state. Reopening restores original orientation. No delete or save controls.
@@ -72,3 +72,5 @@ P2.2a.2 Adam7 and static independent PNG qualification PASS. P2.2b.1 user static
 P2.2b.1 static PNG GUI/read-only PASS. P2.2c.1 APNG frame decoder in qualification; playback not enabled.
 
 P2.2c.1 APNG frame decoder PASS. P2.2c.2 APNG canvas composition in qualification; playback not enabled.
+
+P2.2c.2 composition PASS; P2.2c.3a user APNG playback and About (version, matedwq, MIT) in qualification.

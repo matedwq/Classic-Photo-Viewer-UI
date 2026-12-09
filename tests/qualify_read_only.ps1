@@ -6,13 +6,15 @@ param(
     [switch]$Progressive,
     [switch]$Multiscan,
     [switch]$Cmyk,
-    [switch]$Png
+    [switch]$Png,
+    [switch]$Apng
 )
 $ErrorActionPreference = 'Stop'
 if ($Progressive -and $Multiscan) { throw 'Select one JPEG fixture mode' }
 if ($Cmyk -and ($Progressive -or $Multiscan)) { throw 'Select one JPEG fixture mode' }
 if ($Progressive -or $Multiscan -or $Cmyk) { $Jpeg = $true }
-if ($Png -and $Jpeg) { throw 'Select one fixture mode' }
+if (($Png -or $Apng) -and $Jpeg) { throw 'Select one fixture mode' }
+if ($Png -and $Apng) { throw 'Select one PNG fixture mode' }
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $probe = Join-Path $build 'Release\cpv_visual_probe.exe'
 $sample = Join-Path $build 'visual\cpv-reference-fixture.bmp'
@@ -25,10 +27,15 @@ $first = Join-Path $photos '01.bmp'
 $last = Join-Path $photos '03.bmp'
 $bad = Join-Path $photos '02.bmp'
 if ($Jpeg) { $first = Join-Path $photos '01.jpg'; $last = Join-Path $photos '03.JPEG'; $bad = Join-Path $photos '02.jpeg' }
-if ($Png) { $first = Join-Path $photos '01.png'; $last = Join-Path $photos '03.PNG'; $bad = Join-Path $photos '02.png' }
+if ($Png -or $Apng) { $first = Join-Path $photos '01.png'; $last = Join-Path $photos '03.PNG'; $bad = Join-Path $photos '02.png' }
 [byte[]]$bytes = [IO.File]::ReadAllBytes($sample)
 if ($bytes.Length -lt 58 -or $bytes[0] -ne 66 -or $bytes[1] -ne 77) { throw 'Invalid generated BMP fixture' }
-if ($Png) {
+if ($Apng) {
+    [IO.File]::WriteAllBytes($first,[IO.File]::ReadAllBytes((Join-Path $build 'apng-frames\poster0-indexed0-adam0.png')))
+    [IO.File]::WriteAllBytes($last,[IO.File]::ReadAllBytes((Join-Path $build 'apng-frames\poster1-indexed1-adam1.png')))
+    [IO.File]::WriteAllBytes($bad,[byte[]]@(137,80,78,71,13,10,26,10))
+    [IO.File]::WriteAllBytes((Join-Path $photos '04.bmp'),$bytes)
+} elseif ($Png) {
     [IO.File]::WriteAllBytes($first,[IO.File]::ReadAllBytes((Join-Path $build 'png-static-wic\type6-depth8-trns0-adam0.png')))
     [IO.File]::WriteAllBytes($last,[IO.File]::ReadAllBytes((Join-Path $build 'png-static-wic\type3-depth4-trns1-adam1.png')))
     [IO.File]::WriteAllBytes($bad,[byte[]]@(137,80,78,71,13,10,26,10))
@@ -107,6 +114,7 @@ if ($Progressive) { $artifact = Join-Path $build 'readonly-progressive-report'; 
 if ($Multiscan) { $artifact = Join-Path $build 'readonly-multiscan-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-multiscan-acl-report' } }
 if ($Cmyk) { $artifact = Join-Path $build 'readonly-cmyk-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-cmyk-acl-report' } }
 if ($Png) { $artifact = Join-Path $build 'readonly-png-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-png-acl-report' } }
+if ($Apng) { $artifact = Join-Path $build 'readonly-apng-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-apng-acl-report' } }
 New-Item -ItemType Directory -Path $artifact -Force | Out-Null
 $savedAcls = @()
 try {
@@ -114,7 +122,7 @@ try {
         # Positive control: same token and same existing normal file/directory,
         # before adding deny rules. No actual write/delete operation.
         $control = Join-Path $reports 'access-control.txt'
-        $controlMode = if ($Png) { '--access-control-png' } elseif ($Jpeg) { '--access-control-jpeg' } else { '--access-control' }
+        $controlMode = if ($Png -or $Apng) { '--access-control-png' } elseif ($Jpeg) { '--access-control-jpeg' } else { '--access-control' }
         $p = Start-Process -FilePath $probe -WorkingDirectory $reports -ArgumentList @($controlMode,('"' + $photos + '"'),('"' + $control + '"')) -Wait -PassThru
         if (Test-Path -LiteralPath $control) { Get-Content -LiteralPath $control }
         if ($p.ExitCode -ne 0) { throw "ACL positive control failed: $($p.ExitCode)" }
@@ -151,6 +159,7 @@ try {
     if ($Multiscan) { $mode = if ($Acl) { '--readonly-multiscan-acl' } else { '--readonly-multiscan' } }
     if ($Cmyk) { $mode = if ($Acl) { '--readonly-cmyk-acl' } else { '--readonly-cmyk' } }
     if ($Png) { $mode = if ($Acl) { '--readonly-png-acl' } else { '--readonly-png' } }
+    if ($Apng) { $mode = if ($Acl) { '--readonly-apng-acl' } else { '--readonly-apng' } }
     $p = Start-Process -FilePath $probe -WorkingDirectory $reports -ArgumentList @($mode,('"' + $photos + '"'),('"' + $report + '"')) -Wait -PassThru
     if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report }
     $after = @(Get-Snapshot $photos)

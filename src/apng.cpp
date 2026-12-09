@@ -34,6 +34,16 @@ void chunk(Bytes& b,std::uint32_t tag,View data){
     put32(b,tag);b.insert(b.end(),data.begin(),data.end());put32(b,crc(View(b).subspan(start)));
 }
 }
+bool has_apng_control(View b) noexcept{
+    if(b.size()<sig.size()||!std::equal(sig.begin(),sig.end(),b.begin()))return false;
+    for(std::size_t p=8;p<=b.size()&&b.size()-p>=12;){
+        auto n=be32(b,p),t=be32(b,p+4);
+        if(t==ACTL||t==FCTL||t==FDAT)return true;
+        if(n>b.size()-p-12||t==IEND)return false;
+        p+=std::size_t(n)+12;
+    }
+    return false;
+}
 Apng decode_apng(View b){
     if(b.size()<sig.size()||b.size()>pack::limit||!std::equal(sig.begin(),sig.end(),b.begin()))bad();
     Apng result;
