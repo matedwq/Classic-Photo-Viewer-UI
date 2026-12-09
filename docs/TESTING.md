@@ -120,3 +120,6 @@ P2.3b.1 extends native_image_dispatch with GIF87a/89a and truncated signature; W
 
 
 P2.3c.1 23rd CTest 5000 cycles/20000 exact canvases. Mandatory Linux independent literal GIF encoder 17 static cases (16 palette/interlace + 3.15MP), 14 invalid, 4096-frame positive control, long playback RSS <128MiB. Windows 40 real infinite timer events and normal/fullscreen alpha paint; repeat read-only/ACL. No precision timing or GUI memory claim. CI pending.
+
+
+P2.4a.1 24th CTest gray II/MM, prefix truncations, mandatory Linux independent struct TIFF encoder 37 exact cases, 18 malformed/unsupported rejects; analytical pixel oracle, external decoder comparison deferred. All previous gates mandatory; CI pending.

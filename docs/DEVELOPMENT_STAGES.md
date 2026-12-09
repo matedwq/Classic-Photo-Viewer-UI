@@ -121,3 +121,6 @@ P2.3a.2b PASS run 48348979686. P2.3b.1 native GIF GUI playback and strict read-o
 
 
 P2.3b.1a PASS 48351040071. P2.3c.1 final GIF qualification CI pending; after PASS P2.4 TIFF.
+
+
+P2.3c.1 PASS 48352718226; GIF closed qualified scope. P2.4a.1 classic TIFF II/MM uncompressed 8-bit gray/RGB strips CI pending. P2.4a.2 baseline extensions and independent decoder; compressed strips, tiles, BigTIFF, JPEG compression and GUI/read-only staged thereafter. Multipage presentation P6.

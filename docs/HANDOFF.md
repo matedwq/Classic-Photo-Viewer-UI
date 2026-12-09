@@ -86,3 +86,6 @@ P2.3b.1 run 48350885534 rejected before jobs (duplicate artifact YAML key); P2.3
 
 
 Latest P2.3b.1a PASS 48351040071, 22/22 both, GIF GUI/ACL and 12/12 real events twice, EXE783360. P2.3c.1 final independent palette/interlace, limits, long playback, real timer and alpha paint CI pending; after PASS P2.4 TIFF. Main remains 0.0.1.0.
+
+
+Latest P2.3c.1 PASS 48352718226, 23/23 both, GIF17/17, 20000 canvases, RSS17152KiB, Windows real timer/alpha/ACL PASS. P2.4a.1 classic TIFF uncompressed grayscale/RGB core CI pending; check latest run, then P2.4a.2 baseline extensions and independent decoder. No TIFF GUI yet. Main remains 0.0.1.0.

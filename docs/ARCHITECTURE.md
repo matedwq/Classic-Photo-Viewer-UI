@@ -101,3 +101,6 @@ P2.3a.2b corrects prior background policy: initial transparent canvas clears tra
 
 
 P2.3b.1 ViewerPlayback variant shares existing APNG timer/rotation/replacement lifecycle with GIF; GIF signature and extension dispatch, static GIF no timer, original codec loop policy unchanged. Shared decode_image returns composed first GIF canvas. No UI layout changes.
+
+
+P2.4a.1 src/tiff.hpp/.cpp independent bounded classic TIFF first-IFD reader; II/MM, inline/external SHORT/LONG, uncompressed chunky 8-bit gray/RGB strips, opaque BGRA. 256MiB input/output, 4096 entries, 1048576 strips; no GUI dispatch. Other layouts explicitly rejected or deferred (further IFDs not decoded).

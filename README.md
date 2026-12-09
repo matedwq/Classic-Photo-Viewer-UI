@@ -88,3 +88,6 @@ P2.3a.2b GIF composition qualification PASS (24/24 exact). P2.3b.1 GIF GUI playb
 
 
 P2.3b.1a GIF GUI/read-only/ACL PASS; P2.3c.1 final GIF qualification in CI.
+
+
+P2.3c.1 GIF final qualification PASS. P2.4a.1 native classic TIFF uncompressed core in qualification; not enabled for user files.
