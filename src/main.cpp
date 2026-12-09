@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstring>
 #ifdef CPV_VISUAL_PROBE
+#include <shlobj.h> // DROPFILES, used only to construct the diagnostic HDROP.
 #include <array>
 #include <iterator>
 #endif
