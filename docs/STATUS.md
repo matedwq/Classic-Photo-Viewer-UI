@@ -16,3 +16,6 @@ Run 48255166034 reached both dedicated self-hosted runners but failed before com
 
 ## P1.1b — Native Windows checkout
 Run 48268124891: Ubuntu Git 2.43.0 verified exact SHA-256 HEAD, CMake/build passed, native_bmp passed 1/1. Windows failed before Git execution because bash was unavailable. Use Windows PowerShell for checkout, explicit native command exit-code checks and transient masked authorization; retain successful Linux path unchanged. Windows compilation and executable artifact remain unverified. P1.2 gated on Windows build and tests.
+
+## P1.1c — Windows CI process execution policy
+Run 48268639528: Linux passed exact checkout, GCC 13.3.0 build and native_bmp 1/1. Windows PowerShell launched but refused the runner-generated local .ps1 before Git execution (PSSecurityException, scripts disabled). Use explicit Windows PowerShell custom shell with process-scoped RemoteSigned, no profiles and noninteractive mode; no machine/user policy changes. Preserve higher-priority GPO restrictions. Explicitly propagate native CMake/CTest exit codes in custom shell. Windows build still pending. P1.2 remains gated on Windows success.

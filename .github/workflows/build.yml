@@ -15,11 +15,12 @@ jobs:
     runs-on: [self-hosted, Windows, X64, cpv]
     steps:
       - name: Checkout exact SHA-256 revision
-        shell: powershell
+        shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
         env:
           CPV_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
+          Get-ExecutionPolicy -List | Format-Table -AutoSize | Out-Host
           function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
           Invoke-GitChecked --version
           New-Item -ItemType Directory -Path $env:CPV_SOURCE -Force | Out-Null
@@ -44,17 +45,17 @@ jobs:
           Write-Output "Actual:   $actual"
           if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
       - name: Configure VS 2022
-        shell: powershell
+        shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
         working-directory: ${{ env.CPV_SOURCE }}
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64; exit $LASTEXITCODE
       - name: Build
-        shell: powershell
+        shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
         working-directory: ${{ env.CPV_SOURCE }}
-        run: cmake --build build --config Release --parallel
+        run: cmake --build build --config Release --parallel; exit $LASTEXITCODE
       - name: Test native decoder
-        shell: powershell
+        shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
         working-directory: ${{ env.CPV_SOURCE }}
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C Release --output-on-failure; exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         with:
           name: ClassicPhotoViewer-0.0.1.0-P1-windows-x64
