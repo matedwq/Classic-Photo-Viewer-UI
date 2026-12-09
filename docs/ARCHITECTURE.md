@@ -88,3 +88,5 @@ P2.2a.2 static PNG seven-pass Adam7 with independent row filtering and scatter, 
 P2.2b.1 static PNG enters same strict read-only signature dispatcher. Alpha presence detected at load, rotated straight BGRA preserved; only display copy composited over existing background (light/black). BMP/JPEG opaque. No change to toolbar/menu or OS integration.
 
 P2.2c.1 src/apng.hpp/.cpp parses APNG controls and reconstructs frame-sized PNG in memory for existing native decoder. Straight BGRA8 rectangles; separate poster, delays/plays/disposal/blend. 4096 frame and 128MiB retained decoded data limit; existing 64MiB individual PNG buffers. No runtime dependencies or GUI changes.
+
+P2.2c.2 ApngCanvas retains one BGRA8 canvas, applies previous frame disposal just before next show, saves only affected rectangle for PREVIOUS, starts every cycle transparent. SOURCE/OVER nearest integer straight alpha; zero-alpha OVER preserves destination. No per-frame full canvas cache. 64MiB canvas cap; transition can temporarily retain two backup rectangles.

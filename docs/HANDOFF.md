@@ -65,3 +65,5 @@ Latest P2.2a.1 PASS 48330094155, 17/17 both, native26/26 and independent zlib26/
 Latest P2.2a.2 PASS run 48332000308, 17/17 both, Adam7 156/156, WIC/zlib52/52. P2.2b.1 static PNG GUI and alpha read-only in CI; inspect latest results then APNG core. Main remains 0.0.1.0.
 
 Latest P2.2b.1 PASS 48333650034, static PNG GUI/alpha/read-only qualified. P2.2c.1 APNG rectangle decoder in CI; inspect latest results then composition/independent oracle. Main 0.0.1.0 unchanged.
+
+Latest P2.2c.1 PASS 48335380933, 18/18 both, APNG8/8 and 2789 rejects. P2.2c.2 composition in CI; inspect latest results, then P2.2c.3 animation/timing and GUI. Main 0.0.1.0 unchanged.

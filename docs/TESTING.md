@@ -102,3 +102,5 @@ P2.2a.2 adds 156 Adam7 native comparisons to existing CTest, including empty pas
 P2.2b.1 adds 52 PNG signature dispatch checks in existing CTest; Windows -Png and -Png -Acl generated fixtures RGBA, indexed Adam7, corrupt PNG, BMP/JPEG. Verify GDI pixels at actual size light/black backgrounds and unchanged BGRA, navigation/slideshow, snapshots and NTFS ACL/ADS. GUI CI pending; interactive drop/dialog not individually exercised.
 
 P2.2c.1 18th CTest native_apng_frames, eight analytical combinations and invalid sequence/count/rect/stream/prefix cases. Exports fixtures on Windows. Independent APNG oracle pending composition step; no GUI playback claim.
+
+P2.2c.2 native_apng_canvas analytical sequences and 9 invalid cases. Linux mandatory independent Python zlib encoder/Fraction reference, 12 RGBA8 files, 9 frames each and two cycles (216 exact canvases). Mathematical oracle, not third-party decoder; no optional packages. Timing and GUI deferred.

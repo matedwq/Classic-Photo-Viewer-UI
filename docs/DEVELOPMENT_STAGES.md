@@ -103,3 +103,5 @@ P2.2a.1 PASS 48330094155. P2.2a.2 Adam7 all static colors/depths and independent
 P2.2a.2 PASS 48332000308. P2.2b.1 user static PNG integration, alpha, mixed read-only/ACL CI pending. Next APNG core after PASS.
 
 P2.2b.1 PASS 48333650034. P2.2c.1 native APNG frame decoder CI pending; P2.2c.2 composition and independent oracle; P2.2c.3 animation/timing and GUI read-only; P2.2d final qualification.
+
+P2.2c.1 PASS 48335380933. P2.2c.2 native APNG canvas composition and independent mathematical oracle in CI; next P2.2c.3 playback/timing and GUI read-only.

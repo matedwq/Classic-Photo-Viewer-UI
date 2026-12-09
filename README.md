@@ -70,3 +70,5 @@ P2.2a.1 noninterlaced all colors/depths PASS; P2.2a.2 Adam7 static PNG in qualif
 P2.2a.2 Adam7 and static independent PNG qualification PASS. P2.2b.1 user static PNG opening, mixed navigation and alpha painting in CI; APNG pending.
 
 P2.2b.1 static PNG GUI/read-only PASS. P2.2c.1 APNG frame decoder in qualification; playback not enabled.
+
+P2.2c.1 APNG frame decoder PASS. P2.2c.2 APNG canvas composition in qualification; playback not enabled.
