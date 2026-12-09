@@ -66,3 +66,5 @@ src/jpeg.hpp/.cpp: decode_jpeg(span) -> Image. Single interleaved baseline SOF0 
 P2.1b.1 update: full component planes with actual ceil(width*h/maxh), ceil(height*v/maxv) extents; centered bilinear interpolation across MCU boundaries. Combined plane and output allocation limited to 256MiB, input separately 256MiB. No production dispatch. WIC and Pillow are independent test-only oracles.
 
 P2.1b.2: src/image_decode.hpp/.cpp dispatches BMP/JPEG by signature from read-only span; GUI load uses shared dispatch. Supported extensions .bmp/.jpg/.jpeg for navigation, case-insensitive lexical order, currently opened filename included even if unusual extension. Baseline JPEG only; no external codec. CI pending.
+
+P2.1c.1: native x64 only, build_architecture.hpp included by bmp.hpp, CMake checks architecture macro/pointer size, Windows CI validates PE machine AMD64 and PE32+. SOF2 coefficient arrays persist across scans and render once at EOI; 256MiB combined allocation and 512 scan limits. No runtime WIC/libjpeg.

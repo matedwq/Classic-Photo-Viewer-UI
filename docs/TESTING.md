@@ -74,3 +74,5 @@ P1.3c+d passed in run 48290102171. P2.1a.1 adds CTest native_jpeg_baseline with 
 P2.1a.1 passed run 48291868241. P2.1b.1 mandatory Windows cpv_verify_jpeg_wic, 12 independently encoded generated JPEGs, SOF sampling gate and max/mean channel error; Linux jpeg_decode_probe and tests/verify_jpeg_pillow.py, 12 independent cases if Pillow installed, explicit SKIP otherwise. No installing runner dependencies. Reports uploaded even on failure; thresholds in source and HISTORY. Actual camera photos remain future qualification.
 
 P2.1b.1 WIC oracle 12/12 PASS, Pillow SKIP run 48292809241. P2.1b.2 adds native_image_dispatch CTest, separate -Jpeg and -Jpeg -Acl scenarios in qualify_read_only.ps1 after WIC fixture generation. Full mixed folder SHA256 includes JPEG metadata; no additional disk writes. CI pending.
+
+P2.1c.1 adds native_jpeg_progressive CTest with independent locally generated libjpeg paired fixtures; prefix rejection and invalid progression. PE AMD64 / PE32+ verification on Windows. Progressive restart coverage and extended oracle pending.

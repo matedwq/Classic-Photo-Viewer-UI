@@ -1,5 +1,18 @@
 cmake_minimum_required(VERSION 3.24)
 project(ClassicPhotoViewer VERSION 0.0.1 LANGUAGES CXX)
+# Native x64 (AMD64 / x86-64), not Win32/x86 or ARM64.
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles("
+#if !defined(_M_X64) && !defined(__x86_64__) && !defined(__amd64__)
+#error x64 required
+#endif
+static_assert(sizeof(void*) == 8);
+int main(){return 0;}
+" CPV_TARGET_X64)
+if(NOT CPV_TARGET_X64 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "Classic Photo Viewer UI requires a native x64 (AMD64) target; use -A x64 with Visual Studio.")
+endif()
+message(STATUS "Classic Photo Viewer UI target architecture: x64")
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -136,3 +149,7 @@ endif()
 add_executable(image_decode_tests tests/image_decode_tests.cpp)
 target_link_libraries(image_decode_tests PRIVATE cpv_codec)
 add_test(NAME native_image_dispatch COMMAND image_decode_tests)
+
+add_executable(jpeg_progressive_tests tests/jpeg_progressive_tests.cpp)
+target_link_libraries(jpeg_progressive_tests PRIVATE cpv_codec)
+add_test(NAME native_jpeg_progressive COMMAND jpeg_progressive_tests)

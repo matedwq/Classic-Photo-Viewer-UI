@@ -1,4 +1,5 @@
 #pragma once
+#include "build_architecture.hpp"
 #include <cstdint>
 #include <span>
 #include <vector>

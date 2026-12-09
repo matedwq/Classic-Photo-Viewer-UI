@@ -44,3 +44,5 @@ Status: P1.2 automatic UI qualification passed (run 48286440692). P1 automatic U
 - [New chat handoff / Продолжение в новом чате](docs/HANDOFF.md)
 
 The current STATUS and roadmap take precedence over older historical proposals. The active development branch is P1_native_ui_bmp. No automatic merge to main or stable release.
+
+Development update: 0.0.1.0 published; P2.1c.1 progressive JPEG core in qualification. Native x64 (AMD64) compiler target enforced; 32-bit and ARM64 targets rejected.
