@@ -1,6 +1,7 @@
 #include "asset_pack.hpp"
 #include "deflate.hpp"
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -14,6 +15,68 @@ namespace fs=std::filesystem;
 using namespace cpv::pack;
 struct Entry{unsigned index;Bytes bytes;};
 struct Ref{std::size_t offset,size;};
+// Size-first, byte-exact ordering. Avoid GCC 13 vector spaceship/memcmp diagnostic.
+struct ByteLess{
+    bool operator()(const Bytes& a,const Bytes& b)const{
+        if(a.size()!=b.size())return a.size()<b.size();
+        for(std::size_t i=0;i<a.size();++i)if(a[i]!=b[i])return a[i]<b[i];
+        return false;
+    }
+};
+std::uint32_t be32(View b,std::size_t p){
+    if(p>b.size()||b.size()-p<4)throw std::runtime_error("truncated PNG integer");
+    return (std::uint32_t(b[p])<<24)|(std::uint32_t(b[p+1])<<16)|(std::uint32_t(b[p+2])<<8)|b[p+3];
+}
+std::uint32_t crc32(View b){
+    std::uint32_t c=0xffffffffu;
+    for(auto v:b){c^=v;for(unsigned i=0;i<8;++i)c=(c>>1)^((c&1)?0xedb88320u:0);}
+    return c^0xffffffffu;
+}
+struct PngStats{std::size_t compressed=0,filtered=0;std::array<std::size_t,5> filters{};};
+PngStats qualify_png(View b){
+    constexpr std::array<std::uint8_t,8> sig={137,80,78,71,13,10,26,10};
+    auto fail=[](){throw std::runtime_error("invalid PNG in original graphics corpus");};
+    if(b.size()<8||!std::equal(sig.begin(),sig.end(),b.begin()))fail();
+    std::size_t pos=8,w=0,h=0,channels=0;bool header=false,idat=false,closed=false,end=false;
+    Bytes stream;
+    while(pos<b.size()){
+        if(b.size()-pos<12)fail();
+        std::size_t n=be32(b,pos);
+        if(n>b.size()-pos-12)fail();
+        auto type=be32(b,pos+4);auto payload=b.subspan(pos+8,n);
+        if(crc32(b.subspan(pos+4,n+4))!=be32(b,pos+8+n))fail();
+        if(!header&&type!=0x49484452u)fail();
+        if(type==0x49484452u){
+            if(header||n!=13)fail();
+            w=be32(payload,0);h=be32(payload,4);
+            channels=payload[9]==2?3:payload[9]==6?4:0;
+            if(!w||!h||!channels||payload[8]!=8||payload[10]||payload[11]||payload[12])fail();
+            if(w>(limit-1)/channels)fail();
+            std::size_t stride=w*channels+1;
+            if(h>limit/stride)fail();
+            header=true;
+        }else if(type==0x49444154u){
+            if(closed||n>limit-stream.size())fail();
+            stream.insert(stream.end(),payload.begin(),payload.end());idat=true;
+        }else{
+            if(idat)closed=true;
+            if(type==0x49454e44u){
+                if(n||!idat||pos+12!=b.size())fail();
+                end=true;break;
+            }
+        }
+        pos+=n+12;
+    }
+    if(!header||!idat||!end)fail();
+    const auto stride=w*channels+1;
+    auto decoded=cpv::deflate::inflate_zlib(stream,h*stride);
+    PngStats stats;stats.compressed=stream.size();stats.filtered=decoded.size();
+    for(std::size_t y=0;y<h;++y){auto filter=decoded[y*stride];if(filter>4)fail();++stats.filters[filter];}
+    // This verifies filtered scanline bytes, not PNG unfiltering or rendered pixels.
+    auto recoded=cpv::deflate::encode_zlib(decoded,128);
+    if(cpv::deflate::inflate_zlib(recoded,decoded.size())!=decoded)fail();
+    return stats;
+}
 Bytes read(const fs::path& p){
     if(fs::file_size(p)>limit)throw std::runtime_error("asset file too large");
     std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("cannot read asset");
@@ -36,14 +99,19 @@ int main(int argc,char** argv){try{
     }
     std::sort(entries.begin(),entries.end(),[](const auto& a,const auto& b){return a.index<b.index;});
     if(entries.empty())throw std::runtime_error("no captured assets");
-    std::map<Bytes,Ref> unique;std::vector<Ref> refs;Bytes solid;
-    std::size_t raw=0,rleTotal=0,lzTotal=0,individualBest=0;
+    std::map<Bytes,Ref,ByteLess> unique;std::vector<Ref> refs;Bytes solid;
+    std::size_t raw=0,rleTotal=0,lzTotal=0,individualBest=0,pngCount=0,pngCompressed=0,pngFiltered=0;
+    std::array<std::size_t,5> filters{};
     std::ofstream report(dir/"compression.tsv");
     if(!report)throw std::runtime_error("report open failed");
     report<<"index\toriginal_bytes\tduplicate\tRLE_bytes\tLZSS16_bytes\tLZSS128_bytes\tLZSS512_bytes\tbest_bytes\n";
     for(std::size_t i=0;i<entries.size();++i){
         const auto& e=entries[i];
         if(e.index!=i)throw std::runtime_error("non-contiguous or duplicate asset index");
+        if(fs::exists(dir/("graphics_"+std::to_string(e.index)+".png"))){
+            auto stats=qualify_png(e.bytes);++pngCount;pngCompressed+=stats.compressed;pngFiltered+=stats.filtered;
+            for(std::size_t f=0;f<filters.size();++f)filters[f]+=stats.filters[f];
+        }
         raw+=e.bytes.size();auto found=unique.find(e.bytes);
         if(found!=unique.end()){refs.push_back(found->second);report<<e.index<<'\t'<<e.bytes.size()<<"\tyes\t0\t0\t0\t0\t0\n";continue;}
         if(e.bytes.size()>limit-solid.size())throw std::runtime_error("solid limit");
@@ -85,6 +153,8 @@ int main(int argc,char** argv){try{
     if(!summary)throw std::runtime_error("summary open failed");
     auto print=[&](std::ostream& o){
         o<<"Resources="<<entries.size()<<" unique="<<unique.size()<<"\n"
+         <<"Original PNG IDAT qualification: "<<pngCount<<"/"<<entries.size()<<" PNG files, CRC32/Adler32/scanline bounds/filter values PASS; compressed="<<pngCompressed<<" filtered="<<pngFiltered<<"\n"
+         <<"PNG filter counts: "<<filters[0]<<","<<filters[1]<<","<<filters[2]<<","<<filters[3]<<","<<filters[4]<<"\n"
          <<"Raw bytes="<<raw<<" deduplicated="<<solid.size()<<"\n"
          <<"Individual RLE="<<rleTotal<<" individual LZSS best="<<lzTotal<<" individual adaptive="<<individualBest<<"\n"
          <<"Solid RLE="<<r.size()<<" solid LZSS16="<<a.size()<<" solid LZSS128="<<b.size()<<" solid LZSS512="<<c.size()<<"\n"
