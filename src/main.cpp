@@ -14,6 +14,10 @@
 #include <string>
 #include <vector>
 #include <stdexcept>
+#ifdef CPV_VISUAL_PROBE
+#include <array>
+#include <iterator>
+#endif
 #include "bmp.hpp"
 #ifdef CPV_EMBEDDED_GRAPHICS
 #include "embedded_graphics.hpp"
@@ -313,6 +317,44 @@ void drawButton(const DRAWITEMSTRUCT& d){
     SelectObject(dc,oldBrush);SelectObject(dc,oldPen);DeleteObject(brush);DeleteObject(pen);
     if(d.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(dc,&r);}
 }
+void paintClient(HWND hwnd,HDC dc){
+        RECT r{}; GetClientRect(hwnd,&r); RECT view=viewRect(hwnd);
+        HBRUSH bg=CreateSolidBrush(full?RGB(0,0,0):RGB(238,243,249));FillRect(dc,&view,bg);DeleteObject(bg);
+        RECT toolbar=r;toolbar.top=view.bottom;FillRect(dc,&toolbar,GetSysColorBrush(COLOR_BTNFACE));
+#ifdef CPV_EMBEDDED_GRAPHICS
+        if(!full){
+            try{auto panel=panelBackground(dpi>=120,GetSysColor(COLOR_BTNFACE));paintPanel(dc,panel,panelRect(hwnd));}catch(...){}
+        }
+#endif
+        if(image.width && view.bottom>0) {
+            double z=zoom>0?zoom:fit(hwnd);
+            int w=std::max(1,int(std::min(100000000.0,image.width*z))), h=std::max(1,int(std::min(100000000.0,image.height*z)));
+            BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=static_cast<LONG>(image.width);
+            bi.bmiHeader.biHeight=-static_cast<LONG>(image.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+            int saved=SaveDC(dc);IntersectClipRect(dc,0,0,view.right,view.bottom);
+            SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
+            const auto* display=image.pixels.data();
+#ifdef CPV_EMBEDDED_GRAPHICS
+            std::vector<std::uint8_t> composite;
+            if(graphicsPreview){
+                try{
+                    composite=image.pixels;
+                    const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};
+                    for(std::size_t i=0;i<composite.size();i+=4){
+                        const unsigned alpha=composite[i+3];
+                        for(unsigned c=0;c<3;++c)composite[i+c]=static_cast<std::uint8_t>((unsigned(composite[i+c])*alpha+bg[c]*(255-alpha)+127)/255);
+                        composite[i+3]=255;
+                    }
+                    display=composite.data();
+                }catch(...){if(saved)RestoreDC(dc,saved);return;}
+            }
+#endif
+            StretchDIBits(dc,(view.right-w)/2+pan.x,(view.bottom-h)/2+pan.y,w,h,0,0,image.width,image.height,display,&bi,DIB_RGB_COLORS,SRCCOPY);
+            if(saved) RestoreDC(dc,saved);
+        } else { SetBkMode(dc,TRANSPARENT); DrawTextW(dc,L"Open or drop a BMP image",-1,&view,DT_CENTER|DT_VCENTER|DT_SINGLELINE); }
+        return;
+    }
+
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     switch(msg) {
     case WM_CREATE: {
@@ -383,47 +425,156 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 #endif
         SetFocus(hwnd);return 0;
     case WM_PAINT: {
-        PAINTSTRUCT ps{}; HDC dc=BeginPaint(hwnd,&ps);
-        RECT r{}; GetClientRect(hwnd,&r); RECT view=viewRect(hwnd);
-        HBRUSH bg=CreateSolidBrush(full?RGB(0,0,0):RGB(238,243,249));FillRect(dc,&view,bg);DeleteObject(bg);
-        RECT toolbar=r;toolbar.top=view.bottom;FillRect(dc,&toolbar,GetSysColorBrush(COLOR_BTNFACE));
-#ifdef CPV_EMBEDDED_GRAPHICS
-        if(!full){
-            try{auto panel=panelBackground(dpi>=120,GetSysColor(COLOR_BTNFACE));paintPanel(dc,panel,panelRect(hwnd));}catch(...){}
-        }
-#endif
-        if(image.width && view.bottom>0) {
-            double z=zoom>0?zoom:fit(hwnd);
-            int w=std::max(1,int(std::min(100000000.0,image.width*z))), h=std::max(1,int(std::min(100000000.0,image.height*z)));
-            BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=static_cast<LONG>(image.width);
-            bi.bmiHeader.biHeight=-static_cast<LONG>(image.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
-            int saved=SaveDC(dc);IntersectClipRect(dc,0,0,view.right,view.bottom);
-            SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
-            const auto* display=image.pixels.data();
-#ifdef CPV_EMBEDDED_GRAPHICS
-            std::vector<std::uint8_t> composite;
-            if(graphicsPreview){
-                try{
-                    composite=image.pixels;
-                    const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};
-                    for(std::size_t i=0;i<composite.size();i+=4){
-                        const unsigned alpha=composite[i+3];
-                        for(unsigned c=0;c<3;++c)composite[i+c]=static_cast<std::uint8_t>((unsigned(composite[i+c])*alpha+bg[c]*(255-alpha)+127)/255);
-                        composite[i+3]=255;
-                    }
-                    display=composite.data();
-                }catch(...){if(saved)RestoreDC(dc,saved);EndPaint(hwnd,&ps);return 0;}
-            }
-#endif
-            StretchDIBits(dc,(view.right-w)/2+pan.x,(view.bottom-h)/2+pan.y,w,h,0,0,image.width,image.height,display,&bi,DIB_RGB_COLORS,SRCCOPY);
-            if(saved) RestoreDC(dc,saved);
-        } else { SetBkMode(dc,TRANSPARENT); DrawTextW(dc,L"Open or drop a BMP image",-1,&view,DT_CENTER|DT_VCENTER|DT_SINGLELINE); }
-        EndPaint(hwnd,&ps);return 0;
+        PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);
+        paintClient(hwnd,dc);EndPaint(hwnd,&ps);return 0;
     }
+    case WM_PRINTCLIENT:paintClient(hwnd,reinterpret_cast<HDC>(wp));return 0;
     case WM_DESTROY:stopSlide(hwnd);if(savedMenu)DestroyMenu(savedMenu);PostQuitMessage(0);return 0;
     default:return DefWindowProcW(hwnd,msg,wp,lp);
     }
 }
+#ifdef CPV_VISUAL_PROBE
+namespace fs=std::filesystem;
+struct Surface{
+    HDC dc{};HBITMAP bitmap{};HGDIOBJ old{};std::uint8_t* pixels{};unsigned w,h;
+    Surface(unsigned width,unsigned height):w(width),h(height){
+        if(!w||!h||w>4096||h>4096)throw std::runtime_error("capture dimensions");
+        BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth=static_cast<LONG>(w);bi.bmiHeader.biHeight=-static_cast<LONG>(h);
+        bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+        dc=CreateCompatibleDC(nullptr);
+        if(!dc)throw std::runtime_error("memory DC");
+        void* ptr=nullptr;bitmap=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,&ptr,nullptr,0);
+        if(!bitmap||!ptr){if(bitmap)DeleteObject(bitmap);DeleteDC(dc);throw std::runtime_error("capture DIB");}
+        old=SelectObject(dc,bitmap);
+        if(!old||old==HGDI_ERROR){DeleteObject(bitmap);DeleteDC(dc);throw std::runtime_error("select DIB");}
+        pixels=static_cast<std::uint8_t*>(ptr);
+        std::fill_n(pixels,std::size_t(w)*h*4,0);
+    }
+    ~Surface(){SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);}
+    Surface(const Surface&)=delete;Surface& operator=(const Surface&)=delete;
+    cpv::Image read(){GdiFlush();cpv::Image im{w,h,std::vector<std::uint8_t>(pixels,pixels+std::size_t(w)*h*4)};
+        for(std::size_t i=3;i<im.pixels.size();i+=4)im.pixels[i]=255;return im;}
+};
+void saveBitmap(const fs::path& path,const cpv::Image& im){
+    BITMAPFILEHEADER f{};BITMAPINFOHEADER b{};
+    f.bfType=0x4d42;f.bfOffBits=sizeof(f)+sizeof(b);f.bfSize=f.bfOffBits+static_cast<DWORD>(im.pixels.size());
+    b.biSize=sizeof(b);b.biWidth=static_cast<LONG>(im.width);b.biHeight=-static_cast<LONG>(im.height);
+    b.biPlanes=1;b.biBitCount=32;b.biCompression=BI_RGB;b.biSizeImage=static_cast<DWORD>(im.pixels.size());
+    std::ofstream out(path,std::ios::binary|std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(&f),sizeof(f));out.write(reinterpret_cast<const char*>(&b),sizeof(b));
+    out.write(reinterpret_cast<const char*>(im.pixels.data()),static_cast<std::streamsize>(im.pixels.size()));
+    if(!out)throw std::runtime_error("write diagnostic bitmap");
+}
+cpv::Image sampleImage(){
+    cpv::Image im{240,160,std::vector<std::uint8_t>(240*160*4)};
+    constexpr std::array<std::array<unsigned,3>,4> colors{{{31,89,217},{193,142,37},{71,204,91},{211,63,154}}};
+    for(unsigned y=0;y<im.height;++y)for(unsigned x=0;x<im.width;++x){
+        auto c=colors[(y>=80?2:0)+(x>=120?1:0)];auto p=(std::size_t(y)*im.width+x)*4;
+        for(unsigned k=0;k<3;++k)im.pixels[p+k]=static_cast<std::uint8_t>(c[k]);im.pixels[p+3]=255;
+    }
+    return im;
+}
+bool hasSample(const cpv::Image& im){
+    constexpr std::array<std::array<int,3>,4> colors{{{31,89,217},{193,142,37},{71,204,91},{211,63,154}}};
+    std::array<unsigned,4> counts{};
+    for(std::size_t p=0;p<im.pixels.size();p+=4)for(unsigned i=0;i<4;++i){
+        bool match=true;for(unsigned k=0;k<3;++k)if(std::abs(int(im.pixels[p+k])-colors[i][k])>5)match=false;
+        if(match)++counts[i];
+    }
+    return std::all_of(counts.begin(),counts.end(),[](unsigned n){return n>=100;});
+}
+cpv::Image captureClient(HWND hwnd,unsigned mode,std::ostream& log){
+    RECT r{};GetClientRect(hwnd,&r);if(r.right<=0||r.bottom<=0)throw std::runtime_error("empty client");
+    Surface surface(static_cast<unsigned>(r.right),static_cast<unsigned>(r.bottom));
+    paintClient(hwnd,surface.dc);
+    if(buttons.size()!=7)throw std::runtime_error("unexpected control count");
+    const auto p=panelRect(hwnd);
+    for(unsigned i=0;i<buttons.size();++i){
+        auto b=buttons[i];RECT rect{},client{};GetWindowRect(b,&rect);GetClientRect(b,&client);
+        MapWindowPoints(nullptr,hwnd,reinterpret_cast<POINT*>(&rect),2);
+        if(rect.left<p.left||rect.top<p.top||rect.right>p.right||rect.bottom>p.bottom||
+           client.right<=0||client.bottom<=0)throw std::runtime_error("control outside panel");
+        if(mode==0)log<<"button "<<i<<" rect "<<rect.left<<","<<rect.top<<","<<rect.right<<","<<rect.bottom<<"\n";
+        hotButton=(mode==2&&i==3)?b:nullptr;
+        DRAWITEMSTRUCT item{};item.CtlType=ODT_BUTTON;item.CtlID=static_cast<UINT>(GetDlgCtrlID(b));
+        item.itemAction=ODA_DRAWENTIRE;item.itemState=mode==1?ODS_DISABLED:mode==3&&i==3?ODS_SELECTED:0;
+        item.hwndItem=b;item.hDC=surface.dc;item.rcItem=client;
+        int saved=SaveDC(surface.dc);if(!saved)throw std::runtime_error("save capture DC");
+        SetViewportOrgEx(surface.dc,rect.left,rect.top,nullptr);
+        bool ok=drawOriginal(item);RestoreDC(surface.dc,saved);hotButton=nullptr;
+        if(!ok)throw std::runtime_error("owner draw fallback in capture");
+    }
+    auto im=surface.read();if(!hasSample(im))throw std::runtime_error("fixture not rendered");
+    return im;
+}
+struct ReferenceWindow{DWORD pid;HWND hwnd{};};
+BOOL CALLBACK findReference(HWND hwnd,LPARAM context){
+    auto& ref=*reinterpret_cast<ReferenceWindow*>(context);DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);
+    if(pid!=ref.pid||!IsWindowVisible(hwnd)||GetWindow(hwnd,GW_OWNER))return TRUE;
+    wchar_t title[512]{};GetWindowTextW(hwnd,title,512);
+    if(std::wstring(title).find(L"cpv-reference-fixture")==std::wstring::npos)return TRUE;
+    ref.hwnd=hwnd;return FALSE;
+}
+struct ChildProcess{
+    PROCESS_INFORMATION p{};
+    ~ChildProcess(){if(p.hProcess){if(WaitForSingleObject(p.hProcess,500)==WAIT_TIMEOUT){TerminateProcess(p.hProcess,1);WaitForSingleObject(p.hProcess,1000);}CloseHandle(p.hProcess);}if(p.hThread)CloseHandle(p.hThread);}
+};
+void tryReference(const fs::path& dir,const fs::path& dll,const fs::path& fixture,std::ostream& log){
+    // Only the explicitly launched fixture process/window is eligible for capture.
+    wchar_t sys[MAX_PATH]{};if(!GetSystemDirectoryW(sys,MAX_PATH)){log<<"Original reference: SKIP (system directory)\n";return;}
+    auto exe=fs::path(sys)/L"rundll32.exe";
+    std::wstring cmd=L"\""+exe.wstring()+L"\" \""+dll.wstring()+L"\",ImageView_Fullscreen \""+fixture.wstring()+L"\"";
+    STARTUPINFOW si{};si.cb=sizeof(si);ChildProcess child;
+    DWORD session=0;ProcessIdToSessionId(GetCurrentProcessId(),&session);log<<"Runner session: "<<session<<"\n";
+    if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&si,&child.p)){
+        log<<"Original reference: SKIP (launch error "<<GetLastError()<<")\n";return;}
+    ReferenceWindow ref{child.p.dwProcessId};
+    for(unsigned i=0;i<60&&!ref.hwnd;++i){
+        EnumWindows(findReference,reinterpret_cast<LPARAM>(&ref));
+        if(!ref.hwnd)Sleep(100);
+        if(WaitForSingleObject(child.p.hProcess,0)==WAIT_OBJECT_0)break;
+    }
+    if(!ref.hwnd){log<<"Original reference: SKIP (matching window unavailable in runner session)\n";return;}
+    struct CloseWindow{HWND h;~CloseWindow(){PostMessageW(h,WM_CLOSE,0,0);}} close{ref.hwnd};
+    RECT r{};GetWindowRect(ref.hwnd,&r);int w=r.right-r.left,h=r.bottom-r.top;
+    if(w<=0||h<=0||w>4096||h>4096){log<<"Original reference: SKIP (window size)\n";return;}
+    Surface surface(static_cast<unsigned>(w),static_cast<unsigned>(h));DWORD_PTR result=0;
+    if(!SendMessageTimeoutW(ref.hwnd,WM_PRINT,reinterpret_cast<WPARAM>(surface.dc),PRF_NONCLIENT|PRF_CLIENT|PRF_ERASEBKGND|PRF_CHILDREN,SMTO_ABORTIFHUNG|SMTO_BLOCK,3000,&result)){
+        log<<"Original reference: SKIP (WM_PRINT timeout/error)\n";return;
+    }
+    auto im=surface.read();
+    if(!hasSample(im)){log<<"Original reference: SKIP (fixture not present in rendered window)\n";return;}
+    saveBitmap(dir/L"original-windows10.bmp",im);
+    log<<"Original reference: CAPTURED "<<w<<"x"<<h<<"; comparison pending visual review\n";
+}
+int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
+    try{
+        fs::create_directories(dir);
+        std::ofstream log(dir/L"visual_report.txt");if(!log)return 31;
+        auto fixture=dir/L"cpv-reference-fixture.bmp";
+        saveBitmap(fixture,sampleImage());
+        if(!load(hwnd,fixture.wstring(),true))return 32;
+        for(int d:{96,120}){
+            dpi=d;RECT wanted{0,0,px(900),px(600)};
+            if(!AdjustWindowRectEx(&wanted,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),TRUE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE))))return 33;
+            if(!SetWindowPos(hwnd,nullptr,0,0,wanted.right-wanted.left,wanted.bottom-wanted.top,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE))return 34;
+            layout(hwnd);
+            auto p=panelRect(hwnd);log<<"DPI "<<dpi<<" panel "<<p.left<<","<<p.top<<","<<p.right<<","<<p.bottom<<"\n";
+            std::array<cpv::Image,4> renders;
+            constexpr const wchar_t* names[]={L"normal",L"disabled",L"hover",L"pressed"};
+            for(unsigned mode=0;mode<4;++mode){
+                renders[mode]=captureClient(hwnd,mode,log);
+                saveBitmap(dir/(L"viewer-"+std::to_wstring(d)+L"-"+names[mode]+L".bmp"),renders[mode]);
+            }
+            for(unsigned i=0;i<4;++i)for(unsigned j=i+1;j<4;++j)if(renders[i].pixels==renders[j].pixels)return 35;
+            log<<"Viewer DPI "<<d<<": four distinct rendered states PASS\n";
+        }
+        try{tryReference(dir,dll,fixture,log);}catch(const std::exception& e){log<<"Original reference: SKIP ("<<e.what()<<")\n";}
+        log<<"Visual probe: 8/8 client render captures PASS; no pixel parity claim\n";return log?0:36;
+    }catch(const std::exception&){return 37;}
+}
+#endif
 }
 #ifdef CPV_PACK_PROBE
 int verifyEmbeddedAssets(const wchar_t* source) noexcept;
@@ -485,6 +636,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     if(!RegisterClassW(&wc)) return 1;
     HWND hwnd=CreateWindowW(wc.lpszClassName,app,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,650,nullptr,nullptr,inst,nullptr);
     if(!hwnd) return 2;
+#ifdef CPV_VISUAL_PROBE
+    int probeArgc=0;auto probeArgv=CommandLineToArgvW(GetCommandLineW(),&probeArgc);
+    if(!probeArgv)return 30;
+    int resultProbe=probeArgc==3?visualProbe(hwnd,fs::absolute(probeArgv[1]),fs::absolute(probeArgv[2])):30;
+    LocalFree(probeArgv);DestroyWindow(hwnd);return resultProbe;
+#endif
     ShowWindow(hwnd,show);
     int count=0; auto args=CommandLineToArgvW(GetCommandLineW(),&count);
     if(args){

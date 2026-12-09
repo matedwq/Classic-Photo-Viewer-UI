@@ -149,6 +149,18 @@ jobs:
           Write-Output "Standalone embedded PNG decode: 119/119 PASS; toolbar frames: 64/64 PASS; background: 2/2 PASS; composed states: 56/56 PASS; EXE bytes=$($exe.Length)"
           & .\build\Release\cpv_verify_png_pixels.exe $dir | Tee-Object -FilePath "$dir\pixel_verification.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Render visual qualification captures
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $PWD.Path 'build\visual'
+          $dll = Join-Path $env:ProgramFiles 'Windows Photo Viewer\PhotoViewer.dll'
+          $p = Start-Process -FilePath (Join-Path $PWD.Path 'build\Release\cpv_visual_probe.exe') -ArgumentList @(('"' + $out + '"'), ('"' + $dll + '"')) -Wait -PassThru
+          if (Test-Path -LiteralPath "$out\visual_report.txt") { Get-Content -LiteralPath "$out\visual_report.txt" }
+          if ($p.ExitCode -ne 0) { throw "Visual probe failed: $($p.ExitCode)" }
+          $captures = @(Get-ChildItem -LiteralPath $out -Filter 'viewer-*.bmp')
+          if ($captures.Count -ne 8) { throw "Expected 8 rendered client captures" }
       - name: Test native decoder
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
@@ -159,12 +171,12 @@ jobs:
         run: '.\build\Release\cpv_asset_capture.exe --verify .\build\Release\ClassicPhotoViewer.exe .\build\original_graphics\candidate.ico; exit $LASTEXITCODE'
       - uses: actions/upload-artifact@v4
         with:
-          name: ClassicPhotoViewer-0.0.1.0-P1.2b4c-windows-x64
+          name: ClassicPhotoViewer-0.0.1.0-P1.2b5a-windows-x64
           path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Windows10-graphics-inventory-P1.2b4c
+          name: Windows10-graphics-inventory-P1.2b5a
           path: |
             ${{ env.CPV_SOURCE }}/build/original_graphics/inventory.txt
             ${{ env.CPV_SOURCE }}/build/original_graphics/provenance.txt
@@ -174,6 +186,12 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/original_graphics/compression.tsv
             ${{ env.CPV_SOURCE }}/build/original_graphics/pixel_verification.txt
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Windows10-visual-qualification-P1.2b5a
+          path: ${{ env.CPV_SOURCE }}/build/visual/*
+          if-no-files-found: warn
   portable-codec:
     runs-on: [self-hosted, Linux, X64, cpv]
     steps:
