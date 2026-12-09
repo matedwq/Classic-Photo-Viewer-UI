@@ -14,5 +14,6 @@ Bytes encode_huffman(View input);
 Bytes decode_huffman(View input,std::size_t expected);
 Bytes wrap_lzss_huffman(View lzss);
 Bytes decode_lzss_huffman(View input,std::size_t expected);
+Bytes decode_lzss(View input,std::size_t expected);
 Bytes decode(Method method,View input,std::size_t expected);
 }

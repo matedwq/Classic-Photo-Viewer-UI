@@ -144,15 +144,26 @@ int main(int argc,char** argv){try{
         auto ref=refs[i];if(ref.offset>restored.size()||ref.size>restored.size()-ref.offset||
             !std::equal(entries[i].bytes.begin(),entries[i].bytes.end(),restored.begin()+ref.offset))throw std::runtime_error("asset reference mismatch");
     }
-    std::ofstream header(dir/"packed_graphics.hpp");
+    auto writeHeader=[&](const fs::path& path,Method selected,const Bytes& payload){
+    std::ofstream header(path);
     if(!header)throw std::runtime_error("header open failed");
     header<<"#pragma once\n#include <cstdint>\nnamespace cpv::packed_graphics {\n"
-          <<"inline constexpr std::uint8_t method="<<unsigned(method)<<";\n"
+          <<"inline constexpr std::uint8_t method="<<unsigned(selected)<<";\n"
           <<"inline constexpr std::uint32_t decoded_size="<<solid.size()<<";\n"
           <<"inline constexpr std::uint8_t data[]={\n";
-    for(std::size_t i=0;i<chosen->size();++i){header<<"0x"<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned((*chosen)[i])<<",";if(i%24==23)header<<"\n";}
+    for(std::size_t i=0;i<payload.size();++i){header<<"0x"<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(payload[i])<<",";if(i%24==23)header<<"\n";}
     header<<std::dec<<"\n};\nstruct Ref{std::uint32_t offset,size;};\ninline constexpr Ref assets[]={\n";
     for(auto ref:refs)header<<"{"<<ref.offset<<","<<ref.size<<"},\n";header<<"};\n}\n";
+    if(!header)throw std::runtime_error("packed header write failed");
+    };
+    writeHeader(dir/"packed_graphics.hpp",method,*chosen);
+    struct Candidate{const char* label;Method method;const Bytes* payload;};
+    const Candidate candidates[]={{"raw",Method::raw,&solid},{"lzss",Method::lzss,&b},{"hybrid",Method::lzss_huffman,&bh},{"fixed",Method::deflate,&d128},{"dynamic",Method::deflate,&y128}};
+    for(const auto& candidate:candidates){
+        auto target=dir/"variants"/candidate.label;
+        fs::create_directories(target);
+        writeHeader(target/"packed_graphics.hpp",candidate.method,*candidate.payload);
+    }
     std::ofstream summary(dir/"compression.txt");
     if(!summary)throw std::runtime_error("summary open failed");
     auto print=[&](std::ostream& o){
@@ -168,6 +179,6 @@ int main(int argc,char** argv){try{
          <<"Selected solid method="<<name(method)<<" bytes="<<chosen->size()<<" refs_bytes="<<refs.size()*8<<" total_payload_and_refs="<<chosen->size()+refs.size()*8<<"\n"
          <<"All original resource bytes and duplicate references: byte-exact PASS "<<entries.size()<<"/"<<entries.size()<<"\n";
     };print(std::cout);print(summary);
-    if(!report||!header||!summary)throw std::runtime_error("report write failed");
+    if(!report||!summary)throw std::runtime_error("report write failed");
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}}

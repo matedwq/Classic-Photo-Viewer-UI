@@ -236,7 +236,19 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     }
 }
 }
+#ifdef CPV_PACK_PROBE
+int verifyEmbeddedAssets(const wchar_t* source) noexcept;
+#endif
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
+#ifdef CPV_PACK_PROBE
+    int probeCount=0;auto probeArgs=CommandLineToArgvW(GetCommandLineW(),&probeCount);
+    if(!probeArgs)return 20;
+    if(probeCount==3 && lstrcmpW(probeArgs[1],L"--verify-embedded")==0){
+        const int result=verifyEmbeddedAssets(probeArgs[2]);LocalFree(probeArgs);return result;
+    }
+    LocalFree(probeArgs);
+    // Normal invocation retains the same viewer UI for comparable linking.
+#endif
     SetProcessDPIAware();
     WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=inst;wc.lpszClassName=L"CPVNativeWindow";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     #ifdef CPV_HAS_ORIGINAL_ICON

@@ -70,6 +70,6 @@ Bytes decode_lzss_huffman(View input,std::size_t expected){
     std::size_t n=0;for(unsigned i=0;i<4;++i)n|=std::size_t(input[i])<<(8*i);
     if(n>limit||n>expected+(expected+7)/8)invalid();
     auto lz=decode_huffman(input.subspan(4),n);
-    return decode(Method::lzss,lz,expected);
+    return decode_lzss(lz,expected);
 }
 }

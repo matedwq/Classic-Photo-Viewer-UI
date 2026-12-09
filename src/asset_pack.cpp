@@ -66,8 +66,26 @@ Bytes encode_lzss(View b,unsigned depth){
     }
     return out;
 }
+Bytes decode_lzss(View b,std::size_t expected){
+    bounded(expected);Bytes out;out.reserve(expected);std::size_t p=0;
+        while(p<b.size()&&out.size()<expected){
+            const auto flags=b[p++];unsigned bit=0;
+            for(;bit<8&&out.size()<expected;++bit){
+                if(flags&(1u<<bit)){
+                    if(b.size()-p<3)invalid();
+                    std::size_t d=std::size_t(b[p])|(std::size_t(b[p+1])<<8),n=std::size_t(b[p+2])+3;p+=3;
+                    if(!d||d>out.size()||n>expected-out.size())invalid();
+                    for(std::size_t j=0;j<n;++j)out.push_back(out[out.size()-d]);
+                }else{if(p==b.size())invalid();out.push_back(b[p++]);}
+            }
+            if(bit<8&&(unsigned(flags)>>bit)!=0)invalid();
+        }
+    if(p!=b.size()||out.size()!=expected)invalid();
+    return out;
+}
 Bytes decode(Method method,View b,std::size_t expected){
     bounded(expected);
+    if(method==Method::lzss)return decode_lzss(b,expected);
     if(method==Method::deflate)return deflate::inflate_zlib(b,expected);
     if(method==Method::huffman)return decode_huffman(b,expected);
     if(method==Method::lzss_huffman)return decode_lzss_huffman(b,expected);
@@ -80,19 +98,6 @@ Bytes decode(Method method,View b,std::size_t expected){
             if(n>expected-out.size())invalid();
             if(control<128){if(n>b.size()-p)invalid();out.insert(out.end(),b.begin()+p,b.begin()+p+n);p+=n;}
             else{if(p==b.size())invalid();out.insert(out.end(),n,b[p++]);}
-        }
-    }else if(method==Method::lzss){
-        while(p<b.size()&&out.size()<expected){
-            const auto flags=b[p++];unsigned bit=0;
-            for(;bit<8&&out.size()<expected;++bit){
-                if(flags&(1u<<bit)){
-                    if(b.size()-p<3)invalid();
-                    std::size_t d=std::size_t(b[p])|(std::size_t(b[p+1])<<8),n=std::size_t(b[p+2])+3;p+=3;
-                    if(!d||d>out.size()||n>expected-out.size())invalid();
-                    for(std::size_t j=0;j<n;++j)out.push_back(out[out.size()-d]);
-                }else{if(p==b.size())invalid();out.push_back(b[p++]);}
-            }
-            if(bit<8&&(unsigned(flags)>>bit)!=0)invalid();
         }
     }else invalid();
     if(p!=b.size()||out.size()!=expected)invalid();

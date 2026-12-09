@@ -79,3 +79,9 @@ Refactor LZ tokenization for fixed/dynamic sharing; build deterministic frequenc
 
 ## P1.2b.3b.2b result / P1.2b.3b.2b.1 — Cross-platform test header fix
 Run 48275751301: Linux 3/3, independent zlib 4/4 on a 100000-byte synthetic pattern (stored 100016, fixed 4000, dynamic/adaptive 3536). Windows failed compiling the test fixture writer because std::to_string lacked explicit <string>; no Windows benchmark or new artifact. Add required standard headers; preserve encoder and decoder unchanged. Expand independent Linux oracle to six deterministic fixtures (pattern, empty, repeated, random, full alphabet, dynamic sample), four modes each, exact outputs and forced block types. CI pending. Actual resource compression and linked EXE comparison still pending; no UI integration yet.
+
+## P1.2b.3b.2b.1 acceptance
+Run 48276222231: Windows/Linux 3/3; independent zlib 24/24; real PNG 119/119, resources 119/119 exact, icon 16/16. Dynamic DEFLATE depths 16/128/512: 342007/341952/341952 bytes; best 342904 with refs. Fixed 359975, hybrid 363166, LZSS 380691. No linked payload in previous app.
+
+## P1.2b.3c — Linked EXE compression selection
+Generate five byte-exact C++ asset packs (dedup raw, LZSS128, hybrid128, fixed DEFLATE128, dynamic DEFLATE128). Build diagnostic variants from same main.cpp/icon, static CRT and comparable compiler/linker options; use direct per-method decoding entry points, including split LZSS entry point. Each GUI EXE's diagnostic command reads original runner assets for verification only and compares embedded decoded bytes 119/119; verify icon 16/16 independently. Record actual uncompressed PE sizes versus baseline. Diagnostic EXEs stay on runner, only baseline and reports uploaded; UI still draws provisional buttons. This measures linked payload+decoder+common diagnostic overhead, not final polished production size. Prefer DEFLATE if smallest or near-smallest because PNG will share decoder. No registry changes. CI pending.
