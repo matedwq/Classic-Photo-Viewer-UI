@@ -61,3 +61,9 @@ Run 48273454811 passed Windows/Linux 2/2 each and all original assets 119/119 by
 
 ## P1.2b.3b.1 — Native Huffman and hybrid qualification
 Implement deterministic native Huffman tree encoding and bounded decoding, and LZSS+Huffman with explicit intermediate length. Compare standalone and hybrid streams against prior candidates, count all headers, verify every reconstructed byte, retain best solid method. Add malformed tree, duplicate symbol, padding, truncation, and intermediate-size checks. Both platforms test native roundtrips. Standard DEFLATE and decoder/EXE overhead comparison are next, not implemented in this iteration. Visual mapping remains pending. CI pending.
+
+## P1.2b.3b.1 acceptance
+Run 48273957293 passed Windows/Linux 2/2; 119/119 original payloads and 16/16 icon frames exact. Solid Huffman 635610 bytes, LZSS+Huffman depths 16/128/512 363218/363166/363166 bytes; selected 364118 bytes including refs, 17525 bytes smaller than LZSS alone. No application integration yet.
+
+## P1.2b.3b.2a — Native DEFLATE foundation
+Implement RFC1950 zlib wrapper and native RFC1951 stored/fixed/dynamic decoder, Adler32 verification, exact bounded output, fixed-Huffman encoder with stored fallback. Compare depths 16/128/512 on original corpus. Independent zlib-generated fixed/dynamic/stored vectors, roundtrip, malformed headers, truncation, checksums, lengths. No third-party runtime dependency. Dynamic-Huffman encoder, independent encoder interoperability and real PNG IDAT qualification remain next; current encoder cannot claim maximum DEFLATE compression. CI pending.

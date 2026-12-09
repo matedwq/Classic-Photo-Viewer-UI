@@ -1,4 +1,5 @@
 #include "asset_pack.hpp"
+#include "deflate.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -67,6 +68,7 @@ Bytes encode_lzss(View b,unsigned depth){
 }
 Bytes decode(Method method,View b,std::size_t expected){
     bounded(expected);
+    if(method==Method::deflate)return deflate::inflate_zlib(b,expected);
     if(method==Method::huffman)return decode_huffman(b,expected);
     if(method==Method::lzss_huffman)return decode_lzss_huffman(b,expected);
     if(method==Method::raw){if(b.size()!=expected)invalid();return Bytes(b.begin(),b.end());}
