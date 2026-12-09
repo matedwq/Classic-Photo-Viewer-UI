@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -78,6 +79,47 @@ bool png(const Bytes& b){
     constexpr std::uint8_t sig[]={137,80,78,71,13,10,26,10};
     return b.size()>=8&&std::equal(sig,sig+8,b.begin());
 }
+std::uint32_t be32(const Bytes& b,std::size_t p){
+    return (std::uint32_t(b.at(p))<<24)|(std::uint32_t(b.at(p+1))<<16)|(std::uint32_t(b.at(p+2))<<8)|b.at(p+3);
+}
+std::string htmlEscape(const std::string& s){
+    std::string out;
+    for(char c:s){switch(c){case '&':out+="&amp;";break;case '<':out+="&lt;";break;case '>':out+="&gt;";break;case '"':out+="&quot;";break;default:out+=c;}}
+    return out;
+}
+std::string base64(const Bytes& b){
+    constexpr char alphabet[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;out.reserve((b.size()+2)/3*4);
+    for(std::size_t i=0;i<b.size();i+=3){
+        unsigned n=(unsigned(b[i])<<16)|((i+1<b.size()?unsigned(b[i+1]):0u)<<8)|(i+2<b.size()?unsigned(b[i+2]):0u);
+        out+=alphabet[(n>>18)&63];out+=alphabet[(n>>12)&63];
+        out+=i+1<b.size()?alphabet[(n>>6)&63]:'=';
+        out+=i+2<b.size()?alphabet[n&63]:'=';
+    }
+    return out;
+}
+struct PngInfo{std::uint32_t width{},height{};unsigned depth{},color{},interlace{};std::size_t idat{};};
+PngInfo inspectPng(const Bytes& b){
+    if(!png(b)||b.size()<33||be32(b,8)!=13||std::string(b.begin()+12,b.begin()+16)!="IHDR")throw std::runtime_error("invalid PNG header");
+    PngInfo p{be32(b,16),be32(b,20),b[24],b[25],b[28],0};
+    if(!p.width||!p.height||p.width>32768||p.height>32768)throw std::runtime_error("PNG dimensions outside inventory limit");
+    bool end=false;
+    for(std::size_t i=8;i<b.size();){
+        if(b.size()-i<12)throw std::runtime_error("truncated PNG chunk");
+        const auto n=be32(b,i);
+        if(n>b.size()-i-12)throw std::runtime_error("PNG chunk outside resource");
+        std::string t(b.begin()+i+4,b.begin()+i+8);
+        if(t=="IDAT")p.idat+=n;
+        i+=12+n;
+        if(t=="IEND"){if(n!=0)throw std::runtime_error("invalid IEND");end=true;break;}
+    }
+    if(!end||!p.idat)throw std::runtime_error("missing PNG image data");
+    return p;
+}
+void htmlImage(std::ostream& f,const std::string& name,const Bytes& b){
+    auto p=inspectPng(b);
+    f<<"<article><strong>"<<htmlEscape(name)<<"</strong><p>"<<p.width<<" x "<<p.height<<" | "<<p.depth<<" bit | color "<<p.color<<" | "<<b.size()<<" bytes</p><div class='preview'><img alt='Original resource' src='data:image/png;base64,"<<base64(b)<<"'></div></article>\n";
+}
 Bytes ico(HMODULE h,const Name& group,std::ostream& log){
     auto g=read(h,RT_GROUP_ICON,group.ptr());
     if(g.size()<6||u16(g,0)!=0||u16(g,2)!=1)throw std::runtime_error("invalid icon group");
@@ -128,36 +170,63 @@ int wmain(int argc,wchar_t** argv){
         }
         if(argc!=3)throw std::runtime_error("usage: cpv_asset_capture <source DLL> <output directory>");
         fs::path out=argv[2];fs::create_directories(out);Module m(argv[1]);
-        std::ofstream log(out/L"inventory.txt"),header(out/L"original_graphics.hpp");
-        if(!log||!header)throw std::runtime_error("cannot write inventory");
+        std::ofstream log(out/L"inventory.txt"),header(out/L"original_graphics.hpp"),atlas(out/L"atlas.html"),catalog(out/L"catalog.tsv");
+        if(!log||!header||!atlas||!catalog)throw std::runtime_error("cannot write inventory");
+        atlas<<"<!doctype html><html lang='en'><meta charset='utf-8'><title>Windows 10 Photo Viewer resource atlas</title><style>body{font:14px Segoe UI,sans-serif;background:#fff;color:#222;margin:24px}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}article{border:1px solid #bbb;padding:12px;overflow:auto}p{font-size:12px}img{display:block;max-width:none} .preview{padding:8px;background:repeating-conic-gradient(#eee 0% 25%,#bbb 0% 50%) 0/16px 16px;overflow:auto}</style><h1>Original Windows 10 graphics</h1><p>Original PNG payloads; no resampling or re-encoding. Diagnostic browser preview only. Numeric resource IDs are not semantic button mappings.</p><h2>Icon groups (PNG frames)</h2><section>\n";
+        catalog<<"index\ttype\tname\tbytes\twidth\theight\tbit_depth\tcolor_type\tinterlace\tidat_bytes\tduplicate_of\n";
         header<<"#pragma once\n#include <cstdint>\nnamespace cpv::original_graphics {\n";
         auto groups=names(m.h,RT_GROUP_ICON);
         if(groups.empty())throw std::runtime_error("no icon groups found");
         log<<"Icon groups: "<<groups.size()<<"\n";
+        std::vector<Bytes> icons;
         for(std::size_t i=0;i<groups.size();++i){
             log<<"Group "<<i<<" "<<groups[i].label()<<"\n";
             auto b=ico(m.h,groups[i],log);
             save(out/(L"group_"+std::to_wstring(i)+L".ico"),b);
             array(header,"icon_group_"+std::to_string(i),b);
             if(i==0)save(out/L"candidate.ico",b);
+            auto n=u16(b,4);
+            for(unsigned j=0;j<n;++j){
+                auto pos=6+16*j;auto size=u32(b,pos+8),off=u32(b,pos+12);
+                Bytes frame(b.begin()+off,b.begin()+off+size);
+                if(png(frame))htmlImage(atlas,"Icon group "+std::to_string(i)+" "+groups[i].label()+" frame "+std::to_string(j),frame);
+            }
+            icons.push_back(std::move(b));
         }
+        for(std::size_t i=1;i<icons.size();++i)
+            log<<"Icon group 0 vs "<<i<<": "<<(frames(icons[0])==frames(icons[i])?"byte-exact equal":"different")<<"\n";
         log<<"Candidate: group 0 ("<<groups.front().label()<<"); visual selection pending.\n";
+        atlas<<"</section><h2>PNG resources</h2><section>\n";
         Names types;
         if(!EnumResourceTypesW(m.h,addType,reinterpret_cast<LONG_PTR>(&types))||types.failed)throw std::runtime_error("type enumeration failed");
-        std::size_t count=0;
+        std::size_t count=0,total=0,uniqueBytes=0;
+        std::map<Bytes,std::size_t> unique;
         for(const auto& t:types.v)for(const auto& n:names(m.h,t.ptr())){
             auto b=read(m.h,t.ptr(),n.ptr());
             log<<"Resource "<<t.label()<<"/"<<n.label()<<" bytes="<<b.size();
             if(png(b)||(t.numeric&&t.id==2)){
                 log<<" graphics_"<<count;
+                total+=b.size();
+                auto [it,inserted]=unique.emplace(b,count);
+                if(inserted)uniqueBytes+=b.size();else log<<" duplicate_of="<<it->second;
+                catalog<<count<<'\t'<<t.label()<<'\t'<<n.label()<<'\t'<<b.size();
+                if(png(b)){
+                    auto p=inspectPng(b);
+                    log<<" "<<p.width<<"x"<<p.height<<" depth="<<p.depth<<" color="<<p.color<<" interlace="<<p.interlace<<" IDAT="<<p.idat;
+                    catalog<<'\t'<<p.width<<'\t'<<p.height<<'\t'<<p.depth<<'\t'<<p.color<<'\t'<<p.interlace<<'\t'<<p.idat;
+                    htmlImage(atlas,"graphics_"+std::to_string(count)+" "+t.label()+"/"+n.label(),b);
+                }else catalog<<"\t\t\t\t\t\t";
+                catalog<<'\t';if(!inserted)catalog<<it->second;catalog<<'\n';
                 array(header,"graphics_"+std::to_string(count),b);
                 save(out/(L"graphics_"+std::to_wstring(count)+(png(b)?L".png":L".dib")),b);
                 ++count;
             }
             log<<"\n";
         }
-        header<<"}\n";log<<"Image resources captured: "<<count<<"\n";
-        if(!header||!log)throw std::runtime_error("inventory write failed");
+        header<<"}\n";atlas<<"</section></html>\n";
+        log<<"Image resources captured: "<<count<<"\n";
+        log<<"Unique byte payloads: "<<unique.size()<<"; raw bytes: "<<total<<"; unique bytes: "<<uniqueBytes<<"; exact dedup savings: "<<total-uniqueBytes<<"\n";
+        if(!header||!log||!atlas||!catalog)throw std::runtime_error("inventory write failed");
         std::cout<<"Icon groups: "<<groups.size()<<"; PNG/bitmap resources: "<<count<<"\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

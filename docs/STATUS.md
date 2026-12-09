@@ -43,3 +43,9 @@ Visual reference is Windows 10 classic Windows Photo Viewer, not Windows 7. Lega
 
 ## P1.2b.1 — Windows 10 graphics capture and icon embedding
 Native C++ build-only extractor maps local PhotoViewer.dll as data, enumerates icon groups and PNG/bitmap resources, produces original byte arrays and inventory with source OS/version/SHA256. Candidate group 0 is embedded as RT_GROUP_ICON/RT_ICON via generated RC and checked frame-by-frame against source bytes. Source artwork not committed; generated arrays remain in runner build directory. Candidate identity needs visual/ID qualification; toolbar assets are not yet integrated, and lossless compression optimization is pending. No runtime DLL dependency, no registry changes. CI pending.
+
+## P1.2b.1 acceptance
+Run 48272356730 passed both platforms, BMP 1/1 each; Windows 10 IoT Enterprise LTSC build 19044. Three icon groups (named 0, numeric 3005 and 3009), 16 frames per group, 119 PNG/bitmap payloads. Embedded candidate group 0 frame metadata and bytes verified exactly; artifact 16266943234. Visual identification and compression still pending.
+
+## P1.2b.2 — Original graphics identification
+Native capture tool adds strict PNG chunk bounds and IHDR inventory (dimensions, bit depth, color type, interlace, IDAT bytes), byte-exact icon group comparisons and duplicate byte accounting. Generate self-contained diagnostic HTML atlas from unchanged PNG payloads and TSV catalog with source IDs; uploaded only as private CI diagnostics, no new app dependencies. No semantic button mapping guessed from numeric IDs. Application sources unchanged; actual visual mapping and compression await atlas review and CI. No system integration or source photo modification.
