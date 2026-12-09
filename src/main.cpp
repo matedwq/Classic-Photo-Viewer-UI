@@ -43,7 +43,7 @@ int dpi=96;
 int px(int n){return MulDiv(n,dpi,96);}
 #ifdef CPV_EMBEDDED_GRAPHICS
 namespace art=cpv::toolbar;
-HWND hotButton=nullptr;
+HWND hotButton=nullptr, tooltipWindow=nullptr;
 constexpr int originalIds[]={CmdZoomMenu,CmdToggleFit,Previous,Slide,Next,RotateBack,Rotate};
 art::Control controlFor(int id){
     switch(id){
@@ -85,8 +85,46 @@ void paintPanel(HDC dc,const cpv::Image& pixels,RECT target){
     SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
     StretchDIBits(dc,target.left,target.top,target.right-target.left,target.bottom-target.top,0,0,pixels.width,pixels.height,pixels.pixels.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
 }
+const wchar_t* tooltipText(int id){
+    switch(id){
+    case CmdZoomMenu:return L"Zoom";
+    case CmdToggleFit:return zoom>0?L"Fit to window":L"Actual size";
+    case Previous:return L"Previous (Left arrow)";
+    case Slide:return L"Play slide show (F5)";
+    case Next:return L"Next (Right arrow)";
+    case RotateBack:return L"Rotate counterclockwise";
+    case Rotate:return L"Rotate clockwise";
+    default:return L"";
+    }
+}
+TOOLINFOW toolInfo(HWND owner,HWND button){
+    TOOLINFOW t{};t.cbSize=sizeof(t);t.uFlags=TTF_IDISHWND|TTF_SUBCLASS;t.hwnd=owner;
+    t.uId=reinterpret_cast<UINT_PTR>(button);t.lpszText=const_cast<wchar_t*>(tooltipText(GetDlgCtrlID(button)));
+    return t;
+}
+bool createTooltips(HWND hwnd){
+    tooltipWindow=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,
+        CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if(!tooltipWindow)return false;
+    SendMessageW(tooltipWindow,TTM_SETMAXTIPWIDTH,0,px(320));
+    SendMessageW(tooltipWindow,TTM_SETDELAYTIME,TTDT_INITIAL,500);
+    SendMessageW(tooltipWindow,TTM_SETDELAYTIME,TTDT_AUTOPOP,5000);
+    for(auto b:buttons){
+        auto t=toolInfo(hwnd,b);
+        if(!SendMessageW(tooltipWindow,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&t)))return false;
+    }
+    return true;
+}
 void refreshButtons(){
-    for(auto b:buttons){EnableWindow(b,image.width!=0);InvalidateRect(b,nullptr,FALSE);}
+    for(auto b:buttons){
+        const bool enabled=image.width!=0;
+        if((IsWindowEnabled(b)!=FALSE)!=enabled)EnableWindow(b,enabled?TRUE:FALSE);
+        if(tooltipWindow&&GetDlgCtrlID(b)==CmdToggleFit){
+            auto t=toolInfo(GetParent(b),b);
+            SendMessageW(tooltipWindow,TTM_UPDATETIPTEXTW,0,reinterpret_cast<LPARAM>(&t));
+        }
+        InvalidateRect(b,nullptr,FALSE);
+    }
 }
 LRESULT CALLBACK buttonSubclass(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
     if(msg==WM_MOUSEMOVE&&IsWindowEnabled(hwnd)&&hotButton!=hwnd){
@@ -177,7 +215,15 @@ void setFull(HWND hwnd,bool on){
         SetWindowPlacement(hwnd,&savedPlacement);
         SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER);
     }
-    resetView();layout(hwnd);InvalidateRect(hwnd,nullptr,TRUE);
+    resetView();layout(hwnd);
+#ifdef CPV_EMBEDDED_GRAPHICS
+    if(tooltipWindow){
+        SendMessageW(tooltipWindow,TTM_POP,0,0);
+        SendMessageW(tooltipWindow,TTM_ACTIVATE,!full,0);
+    }
+    refreshButtons();
+#endif
+    InvalidateRect(hwnd,nullptr,TRUE);
 }
 
 #ifdef CPV_EMBEDDED_GRAPHICS
@@ -374,6 +420,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             if(!b||!SetWindowSubclass(b,buttonSubclass,1,0))return -1;
             buttons.push_back(b);
         }
+        if(!createTooltips(hwnd))return -1;
 #else
         const wchar_t* labels[]={L"Zoom out",L"Zoom in",L"Fit to window",L"Previous",L"Slide show",L"Next",L"Rotate left",L"Rotate right"};
         const int ids[]={ZoomOut,ZoomIn,Fit,Previous,Slide,Next,RotateBack,Rotate};
@@ -429,7 +476,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         paintClient(hwnd,dc);EndPaint(hwnd,&ps);return 0;
     }
     case WM_PRINTCLIENT:paintClient(hwnd,reinterpret_cast<HDC>(wp));return 0;
-    case WM_DESTROY:stopSlide(hwnd);if(savedMenu)DestroyMenu(savedMenu);PostQuitMessage(0);return 0;
+    case WM_DESTROY:
+#ifdef CPV_EMBEDDED_GRAPHICS
+        if(tooltipWindow){DestroyWindow(tooltipWindow);tooltipWindow=nullptr;}
+#endif
+        stopSlide(hwnd);if(savedMenu)DestroyMenu(savedMenu);PostQuitMessage(0);return 0;
     default:return DefWindowProcW(hwnd,msg,wp,lp);
     }
 }
@@ -548,6 +599,40 @@ void tryReference(const fs::path& dir,const fs::path& dll,const fs::path& fixtur
     saveBitmap(dir/L"original-windows10.bmp",im);
     log<<"Original reference: CAPTURED "<<w<<"x"<<h<<"; comparison pending visual review\n";
 }
+bool verifyUiContract(HWND hwnd,std::ostream& log){
+    HMENU menu=GetMenu(hwnd);if(!menu||GetMenuItemCount(menu)!=2)return false;
+    constexpr const wchar_t* top[]={L"&File",L"&View"};
+    constexpr UINT commands[][4]={{Open,0,0,0},{Fit,Actual,Full,Slide}};
+    constexpr int counts[]={1,4};
+    for(int i=0;i<2;++i){
+        wchar_t label[128]{};
+        if(!GetMenuStringW(menu,i,label,128,MF_BYPOSITION)||std::wstring(label)!=top[i])return false;
+        auto sub=GetSubMenu(menu,i);if(!sub||GetMenuItemCount(sub)!=counts[i])return false;
+        for(int j=0;j<counts[i];++j)if(GetMenuItemID(sub,j)!=commands[i][j])return false;
+    }
+    if(buttons.size()!=7||!tooltipWindow||SendMessageW(tooltipWindow,TTM_GETTOOLCOUNT,0,0)!=7)return false;
+    unsigned childCount=0;
+    for(HWND child=GetWindow(hwnd,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)){
+        if(std::find(buttons.begin(),buttons.end(),child)==buttons.end())return false;
+        ++childCount;
+    }
+    if(childCount!=7)return false;
+    constexpr int ids[]={CmdZoomMenu,CmdToggleFit,Previous,Slide,Next,RotateBack,Rotate};
+    constexpr const wchar_t* labels[]={L"Zoom",L"Actual size",L"Previous (Left arrow)",L"Play slide show (F5)",L"Next (Right arrow)",L"Rotate counterclockwise",L"Rotate clockwise"};
+    auto checkTip=[&](unsigned i,const wchar_t* expected){
+        auto t=toolInfo(hwnd,buttons[i]);wchar_t text[128]{};t.lpszText=text;
+        SendMessageW(tooltipWindow,TTM_GETTEXTW,128,reinterpret_cast<LPARAM>(&t));
+        return std::wstring(text)==expected;
+    };
+    resetView();refreshButtons();
+    for(unsigned i=0;i<7;++i){
+        if(GetDlgCtrlID(buttons[i])!=ids[i]||!checkTip(i,labels[i]))return false;
+    }
+    zoom=1;refreshButtons();if(!checkTip(1,L"Fit to window"))return false;
+    resetView();refreshButtons();if(!checkTip(1,L"Actual size"))return false;
+    log<<"UI contract: File/View 2/2, allowed menu commands 5/5, toolbar 7/7, English tooltips 8/8 PASS\n";
+    return true;
+}
 int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
     try{
         fs::create_directories(dir);
@@ -555,6 +640,7 @@ int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
         auto fixture=dir/L"cpv-reference-fixture.bmp";
         saveBitmap(fixture,sampleImage());
         if(!load(hwnd,fixture.wstring(),true))return 32;
+        if(!verifyUiContract(hwnd,log)){log<<"UI contract FAIL\n";return 38;}
         for(int d:{96,120}){
             dpi=d;RECT wanted{0,0,px(900),px(600)};
             if(!AdjustWindowRectEx(&wanted,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),TRUE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE))))return 33;
@@ -625,6 +711,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     }
 #endif
     SetProcessDPIAware();
+#ifdef CPV_EMBEDDED_GRAPHICS
+    INITCOMMONCONTROLSEX icc{sizeof(icc),ICC_WIN95_CLASSES};
+    if(!InitCommonControlsEx(&icc))return 5;
+#endif
     WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=inst;wc.lpszClassName=L"CPVNativeWindow";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     #ifdef CPV_HAS_ORIGINAL_ICON
     wc.hIcon=LoadIconW(inst,MAKEINTRESOURCEW(101));
