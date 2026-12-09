@@ -458,18 +458,18 @@ jobs:
         with:
           name: APNG-ACL-P2.3b1
           path: ${{ env.CPV_SOURCE }}/build/readonly-apng-acl-report/*
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: GIF-readonly-P2.3b1
           path: ${{ env.CPV_SOURCE }}/build/readonly-gif-report/*
-          if-no-files-found: ignore
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: GIF-ACL-P2.3b1
           path: ${{ env.CPV_SOURCE }}/build/readonly-gif-acl-report/*
-          if-no-files-found: ignore
           if-no-files-found: warn
   portable-codec:
     runs-on: [self-hosted, Linux, X64, cpv]

@@ -80,3 +80,6 @@ P2.3a.2 run48346967930 FAIL independent finite oracle; both CTest22/22 PASS. P2.
 
 
 Latest P2.3a.2b PASS 48348979686, 22/22 both, independent GIF static2/2 and animated24/24 exact; P2.3b.1 GIF GUI/read-only/ACL in CI. Inspect actual run, fix confirmed failures, then P2.3c final GIF qualification. Main remains 0.0.1.0.
+
+
+P2.3b.1 run 48350885534 rejected before jobs (duplicate artifact YAML key); P2.3b.1a fixes workflow only, no codec or UI change. Qualification pending.
