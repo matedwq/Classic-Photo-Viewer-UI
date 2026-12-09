@@ -210,3 +210,9 @@ target_compile_definitions(cpv_jpeg_scalar_test PRIVATE CPV_JPEG_FORCE_SCALAR=1 
 add_executable(jpeg_final_tests tests/jpeg_final_tests.cpp)
 target_link_libraries(jpeg_final_tests PRIVATE cpv_codec cpv_jpeg_scalar_test)
 add_test(NAME native_jpeg_full_decode COMMAND jpeg_final_tests)
+
+add_executable(png_color_tests tests/png_color_tests.cpp)
+target_link_libraries(png_color_tests PRIVATE cpv_codec)
+add_test(NAME native_png_color_depth COMMAND png_color_tests)
+add_executable(png_decode_probe tools/png_decode_probe.cpp)
+target_link_libraries(png_decode_probe PRIVATE cpv_codec)

@@ -95,3 +95,5 @@ P2.1c.3b PASS. P2.1d.1a AVX2 IDCT runtime dispatch in CI; next SIMD color conver
 P2.1d.1a PASS run 48307844881. P2.1d.2a YCbCr SIMD conversion in CI; next final JPEG qualification and end-to-end benchmark after PASS.
 
 P2.1d.2a PASS 48315355415. P2.1d.3a final full decode qualification in CI; next P2.2 native PNG after mandatory gates pass (correct measured defects first).
+
+P2.1d.3a PASS 48317575233; P2.1 closed in qualified scope. P2.2a.1 all noninterlaced color/depth modes CI pending; P2.2a.2 Adam7 and independent decoder, P2.2b GUI read-only, P2.2c APNG.

@@ -57,3 +57,5 @@ Latest P2.1c.3b PASS 48306616029, 13/13 both, independent2/2 and CMYK/YCCK GUI/A
 Latest P2.1d.1a PASS 48307844881, 14/14 both, 8585/8585 exact, IDCT speedup Windows6.83x Linux5.93x. P2.1d.2a YCbCr AVX2 in CI; check latest run, then final JPEG qualification/whole-image benchmark and scalar fallback. Main remains 0.0.1.0.
 
 Latest P2.1d.2a PASS run 48315355415, 15/15 both, exhaustive color exact, Windows10.90x/Linux7.91x color kernel. P2.1d.3a final whole-image qualification in CI; inspect results and fix confirmed defects, then P2.2 PNG. Main remains 0.0.1.0.
+
+Latest P2.1d.3a PASS run 48317575233; JPEG closed qualified scope. P2.2a.1 noninterlaced PNG color/depth in CI; check results, then Adam7/independent decoder and GUI, APNG. Main 0.0.1.0 unchanged.

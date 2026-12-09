@@ -80,3 +80,5 @@ src/jpeg_idct.hpp/.cpp and jpeg_idct_avx2.cpp: native scalar and isolated AVX2, 
 src/jpeg_color.hpp/.cpp and jpeg_color_avx2.cpp: same full-range YCbCr math, double precision, no FMA, runtime AVX2 gate shared with IDCT, four-pixel kernel and scalar tail. Direct full-res plane rows or existing interpolation in bounded chunks. Other color modes unchanged.
 
 P2.1d.3a test-only CPV_JPEG_FORCE_SCALAR eliminates runtime detection and AVX2 calls in separately named scalar codec library; production target unaffected. Scalar test library does not contain AVX2 units.
+
+P2.2a.1 native PNG supports all legal noninterlaced color/depth modes, source-depth transparency, nearest BGRA8 reduction, packed sample reading and strict palette checks. Existing 64MiB per-buffer limit; no new runtime library. Adam7/APNG not enabled.

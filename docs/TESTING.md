@@ -94,3 +94,5 @@ P2.1d.1a adds 14th CTest native_jpeg_idct_dispatch, deterministic 8585 blocks in
 P2.1d.2a native_jpeg_color_dispatch exhaustively compares 256^3 YCbCr combinations, 258 unaligned/tail/guard cases, diagnostic benchmark 8*1048576 pixels. All previous gates preserved. Actual physical non-AVX2 machine not qualified.
 
 P2.1d.3a native_jpeg_full_decode 16th CTest: four deterministic synthetic large baseline/progressive pairs, up to 4033x3025, odd dimensions and restart23, exact auto/scalar plus coding-mode parity and truncated rejection. WIC large independent four cases, original absolute gates, and full-corpus comparison in Windows. Timings exclude I/O, no speed threshold. Synthetic, not real camera corpus. Physical non-AVX2 machine still pending.
+
+P2.2a.1 native_png_color_depth 17th CTest: 26 analytical cases plus invalid/truncation; Linux independent Python struct/zlib encoder 26 cases exact expected BGRA, all filters and split IDAT. Original graphics WIC gate retained. Independent user PNG decoder comparison pending.

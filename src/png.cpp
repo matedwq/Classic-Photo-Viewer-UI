@@ -25,10 +25,14 @@ unsigned paeth(int a,int b,int c){
 Image decode_png(View b){
     constexpr std::array<std::uint8_t,8> sig{137,80,78,71,13,10,26,10};
     if(b.size()<8||b.size()>pack::limit||!std::equal(sig.begin(),sig.end(),b.begin()))bad();
-    std::size_t p=8,w=0,h=0,channels=0;
+    std::size_t p=8,w=0,h=0,channels=0,row=0,filterBpp=0;
+    unsigned depth=0,color=0,maximum=0;
     bool header=false,idat=false,closed=false,end=false,palette=false,transparent=false;
     std::array<unsigned,3> transparent_rgb{};
+    std::array<std::array<std::uint8_t,4>,256> entries{};
+    std::size_t entryCount=0;
     Bytes stream;
+    auto word=[](View v,std::size_t i){return (unsigned(v[i])<<8)|v[i+1];};
     while(p<b.size()){
         if(b.size()-p<12)bad();
         std::size_t n=be32(b,p);if(n>b.size()-p-12)bad();
@@ -41,19 +45,42 @@ Image decode_png(View b){
         switch(t){
         case 0x49484452u:
             if(header||n!=13)bad();
-            w=be32(payload,0);h=be32(payload,4);channels=payload[9]==2?3:payload[9]==6?4:0;
-            if(!w||!h||!channels||payload[8]!=8||payload[10]||payload[11]||payload[12])bad();
-            if(w>(pack::limit-1)/channels||w>pack::limit/4||h>pack::limit/(w*channels+1)||h>pack::limit/(w*4))bad();
+            w=be32(payload,0);h=be32(payload,4);depth=payload[8];color=payload[9];
+            if(!w||!h||payload[10]||payload[11]||payload[12])bad();
+            switch(color){
+            case 0:channels=1;if(depth!=1&&depth!=2&&depth!=4&&depth!=8&&depth!=16)bad();break;
+            case 2:channels=3;if(depth!=8&&depth!=16)bad();break;
+            case 3:channels=1;if(depth!=1&&depth!=2&&depth!=4&&depth!=8)bad();break;
+            case 4:channels=2;if(depth!=8&&depth!=16)bad();break;
+            case 6:channels=4;if(depth!=8&&depth!=16)bad();break;
+            default:bad();
+            }
+            maximum=(1u<<depth)-1;
+            // x64 size_t; PNG dimensions are bounded before products.
+            if(w>pack::limit/4||h>pack::limit/(w*4))bad();
+            row=(w*channels*depth+7)/8;
+            filterBpp=(channels*depth+7)/8;
+            if(row>=pack::limit||h>pack::limit/(row+1))bad();
             header=true;break;
         case 0x504c5445u:
-            if(palette||idat||transparent||!n||n>768||n%3)bad();
+            if(palette||idat||transparent||color==0||color==4||!n||n>768||n%3)bad();
+            entryCount=n/3;
+            if(color==3&&entryCount>std::size_t(maximum)+1)bad();
+            for(std::size_t i=0;i<entryCount;++i)entries[i]={payload[3*i+2],payload[3*i+1],payload[3*i],255};
             palette=true;break;
         case 0x74524e53u:
-            if(channels!=3||transparent||idat||n!=6)bad();
-            for(unsigned i=0;i<3;++i){transparent_rgb[i]=(unsigned(payload[2*i])<<8)|payload[2*i+1];if(transparent_rgb[i]>255)bad();}
+            if(transparent||idat)bad();
+            if(color==0||color==2){
+                const unsigned count=color==0?1:3;
+                if(n!=2*count)bad();
+                for(unsigned i=0;i<count;++i){transparent_rgb[i]=word(payload,2*i);if(transparent_rgb[i]>maximum)bad();}
+            }else if(color==3){
+                if(!palette||!n||n>entryCount)bad();
+                for(std::size_t i=0;i<n;++i)entries[i][3]=payload[i];
+            }else bad();
             transparent=true;break;
         case 0x49444154u:
-            if(closed||n>pack::limit-stream.size())bad();
+            if(closed||(color==3&&!palette)||n>pack::limit-stream.size())bad();
             stream.insert(stream.end(),payload.begin(),payload.end());idat=true;break;
         case 0x49454e44u:
             if(n||!idat||p+12!=b.size())bad();end=true;break;
@@ -64,22 +91,41 @@ Image decode_png(View b){
         p+=n+12;
     }
     if(!header||!idat||!end)bad();
-    const std::size_t row=w*channels,stride=row+1;
+    const auto stride=row+1;
     auto filtered=deflate::inflate_zlib(stream,h*stride);
+    Bytes().swap(stream);
     Image image{static_cast<std::uint32_t>(w),static_cast<std::uint32_t>(h),Bytes(w*h*4)};
     Bytes prev(row),current(row);
+    auto scale=[&](unsigned v){return static_cast<std::uint8_t>((v*255u+maximum/2)/maximum);};
     for(std::size_t y=0;y<h;++y){
         const auto f=filtered[y*stride];if(f>4)bad();
         for(std::size_t x=0;x<row;++x){
-            const unsigned a=x>=channels?current[x-channels]:0,bv=prev[x],c=x>=channels?prev[x-channels]:0;
+            const unsigned a=x>=filterBpp?current[x-filterBpp]:0,bv=prev[x],c=x>=filterBpp?prev[x-filterBpp]:0;
             unsigned predictor=0;
             switch(f){case 1:predictor=a;break;case 2:predictor=bv;break;case 3:predictor=(a+bv)/2;break;case 4:predictor=paeth(a,bv,c);break;default:break;}
             current[x]=static_cast<std::uint8_t>(unsigned(filtered[y*stride+1+x])+predictor);
         }
+        auto sampleAt=[&](std::size_t i)->unsigned{
+            if(depth==8)return current[i];
+            if(depth==16)return word(current,i*2);
+            const auto bit=i*depth;
+            return (unsigned(current[bit/8])>>(8-depth-bit%8))&maximum;
+        };
         for(std::size_t x=0;x<w;++x){
             const auto s=x*channels,d=(y*w+x)*4;
-            image.pixels[d]=current[s+2];image.pixels[d+1]=current[s+1];image.pixels[d+2]=current[s];
-            image.pixels[d+3]=channels==4?current[s+3]:static_cast<std::uint8_t>(transparent&&current[s]==transparent_rgb[0]&&current[s+1]==transparent_rgb[1]&&current[s+2]==transparent_rgb[2]?0:255);
+            auto* out=image.pixels.data()+d;
+            if(color==3){
+                const auto index=sampleAt(s);if(index>=entryCount)bad();
+                std::copy(entries[index].begin(),entries[index].end(),out);
+            }else if(color==0||color==4){
+                const unsigned g=sampleAt(s);
+                out[0]=out[1]=out[2]=scale(g);
+                out[3]=color==4?scale(sampleAt(s+1)):static_cast<std::uint8_t>(transparent&&g==transparent_rgb[0]?0:255);
+            }else{
+                const unsigned r=sampleAt(s),g=sampleAt(s+1),bl=sampleAt(s+2);
+                out[0]=scale(bl);out[1]=scale(g);out[2]=scale(r);
+                out[3]=color==6?scale(sampleAt(s+3)):static_cast<std::uint8_t>(transparent&&r==transparent_rgb[0]&&g==transparent_rgb[1]&&bl==transparent_rgb[2]?0:255);
+            }
         }
         prev.swap(current);
     }
