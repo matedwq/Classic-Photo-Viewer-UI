@@ -90,3 +90,5 @@ P2.1c.3a adds 12th CTest native_jpeg_cmyk, 40 analytical cases and prefix/unsupp
 P2.1c.3b adds mandatory independent_jpeg_cmyk CTest using locally generated libjpeg files and Pillow RGB reference, no installed oracle required on runners. 13x9 CMYK and 19x15 progressive YCCK, fixed max/mean gates, FNV checks; separate -Cmyk/-Cmyk -Acl fixtures. CI pending.
 
 P2.1d.1a adds 14th CTest native_jpeg_idct_dispatch, deterministic 8585 blocks including DC, impulses and random dense/sparse, exact auto/scalar and direct supported AVX2 parity. Benchmark diagnostic only. No old CPU launch claim.
+
+P2.1d.2a native_jpeg_color_dispatch exhaustively compares 256^3 YCbCr combinations, 258 unaligned/tail/guard cases, diagnostic benchmark 8*1048576 pixels. All previous gates preserved. Actual physical non-AVX2 machine not qualified.

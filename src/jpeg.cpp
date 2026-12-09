@@ -1,5 +1,6 @@
 #include "jpeg.hpp"
 #include "jpeg_idct.hpp"
+#include "jpeg_color.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -432,6 +433,28 @@ struct Decoder {
                 fail("JPEG unsupported four-component color layout");
         }
         Image out{width,height,std::vector<Byte>(std::size_t(width)*height*4)};
+        if(ncomp==3&&!rgb){
+            // Full-resolution planes are converted directly. Subsampled
+            // planes use the existing centered interpolation in small
+            // chunks, without adding full-frame allocation.
+            constexpr unsigned chunk=256;
+            std::array<std::array<Byte,chunk>,3> scratch{};
+            for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;){
+                const unsigned count=std::min(chunk,width-x);
+                std::array<const Byte*,3> input{};
+                for(unsigned i=0;i<3;++i){
+                    const auto& p=comp[i];
+                    if(p.h==maxh&&p.v==maxv)input[i]=p.plane.data()+std::size_t(y)*p.sw+x;
+                    else{
+                        for(unsigned j=0;j<count;++j)scratch[i][j]=at(p,x+j,y);
+                        input[i]=scratch[i].data();
+                    }
+                }
+                jpeg_color::convert(input[0],input[1],input[2],out.pixels.data()+(std::size_t(y)*width+x)*4,count);
+                x+=count;
+            }
+            return out;
+        }
         for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x){
                     auto* d=out.pixels.data()+(std::size_t(y)*width+x)*4;
                     auto a=at(comp[0],x,y);
@@ -455,11 +478,7 @@ struct Decoder {
                         }
                     }else{
                         auto b=at(comp[1],x,y),z=at(comp[2],x,y);
-                        if(rgb){d[0]=z;d[1]=b;d[2]=a;}
-                        else{
-                            const int cb=int(b)-128,cr=int(z)-128;
-                            d[0]=sample(a+1.772*cb);d[1]=sample(a-0.344136*cb-0.714136*cr);d[2]=sample(a+1.402*cr);
-                        }
+                        d[0]=z;d[1]=b;d[2]=a; // RGB, YCbCr handled above
                     }
                     d[3]=255;
         }

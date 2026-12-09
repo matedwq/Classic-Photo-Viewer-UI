@@ -76,3 +76,5 @@ P2.1c.2b: SOF1 8-bit sample precision; wide quantization table values stored as 
 P2.1c.3a four-component arrays and APP14 polarity/transform handling, simple multiplicative CMYK-to-RGB, ICC deferred. Same bounded sample/coefficients allocation.
 
 src/jpeg_idct.hpp/.cpp and jpeg_idct_avx2.cpp: native scalar and isolated AVX2, shared transposed double basis, original sum order, CPUID/XGETBV runtime dispatch, no FMA. DC shortcut shared.
+
+src/jpeg_color.hpp/.cpp and jpeg_color_avx2.cpp: same full-range YCbCr math, double precision, no FMA, runtime AVX2 gate shared with IDCT, four-pixel kernel and scalar tail. Direct full-res plane rows or existing interpolation in bounded chunks. Other color modes unchanged.
