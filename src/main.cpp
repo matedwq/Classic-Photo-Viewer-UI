@@ -13,7 +13,7 @@
 
 namespace {
 constexpr wchar_t app[] = L"Classic Photo Viewer UI";
-constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, Escape=112;
+constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112;
 cpv::Image image;
 std::wstring current;
 double zoom=0;
@@ -206,7 +206,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         case Fit:resetView();InvalidateRect(hwnd,nullptr,TRUE);break;
         case Actual:zoom=1;pan={};InvalidateRect(hwnd,nullptr,TRUE);break;
         case Full:setFull(hwnd,!full);break;
-        case Escape:stopSlide(hwnd);setFull(hwnd,false);break;
+        case CmdExitFullscreen:stopSlide(hwnd);setFull(hwnd,false);break;
         case Slide:if(slideshow){stopSlide(hwnd);setFull(hwnd,false);}else if(image.width){setFull(hwnd,true);if(full)slideshow=SetTimer(hwnd,1,3000,nullptr)!=0;}break;
         case ZoomIn:scale(hwnd,1.25);break;
         case ZoomOut:scale(hwnd,0.8);break;
@@ -246,7 +246,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     ShowWindow(hwnd,show);
     int count=0; auto args=CommandLineToArgvW(GetCommandLineW(),&count);
     if(args){if(count>1) load(hwnd,args[1]);LocalFree(args);}
-    ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY,VK_LEFT,Previous},{FVIRTKEY,VK_RIGHT,Next},{FVIRTKEY,VK_ADD,ZoomIn},{FVIRTKEY,VK_SUBTRACT,ZoomOut},{FVIRTKEY,'0',Fit},{FVIRTKEY,'1',Actual},{FVIRTKEY,VK_F5,Slide},{FVIRTKEY,VK_F11,Full},{FVIRTKEY,VK_ESCAPE,Escape}};
+    ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY,VK_LEFT,Previous},{FVIRTKEY,VK_RIGHT,Next},{FVIRTKEY,VK_ADD,ZoomIn},{FVIRTKEY,VK_SUBTRACT,ZoomOut},{FVIRTKEY,'0',Fit},{FVIRTKEY,'1',Actual},{FVIRTKEY,VK_F5,Slide},{FVIRTKEY,VK_F11,Full},{FVIRTKEY,VK_ESCAPE,CmdExitFullscreen}};
     HACCEL acc=CreateAcceleratorTableW(keys,static_cast<int>(sizeof(keys)/sizeof(keys[0])));
     MSG msg{};int result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0) {

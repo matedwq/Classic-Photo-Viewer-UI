@@ -31,3 +31,6 @@ Run 48269636605 succeeded on Windows and Linux. MSVC 19.44.35230, CMake 3.31.6-m
 
 ## P1.2a — Classic interface baseline
 Own GDI-drawn icon buttons, centered bottom toolbar, DPI-scaled dimensions, View menu, actual size, fullscreen (F11/Esc), timed slideshow (F5, 3 seconds, wraps, stops on unavailable image), bounded drag panning. No save/delete or source mutation. Existing BMP scope unchanged. CI pending; interactive visual/keyboard/slideshow testing and exact visual parity are not yet qualified. Remaining P1.2 work includes hover/tooltips, visual polish and runtime smoke tests. P1.3 strict read-only acceptance follows.
+
+## P1.2a.1 — Win32 command identifier fix
+Run 48270312945: exact checkout and toolchain configuration passed on both platforms. Linux native_bmp passed 1/1. Windows MSVC compilation failed in main.cpp: C2872 ambiguous `Escape` (Win32 GDI function vs command ID) and follow-on C2070 in ACCEL array sizing. Rename the command ID to CmdExitFullscreen at its declaration, WM_COMMAND case and accelerator entry. No change in numeric ID, key binding, rendering, image access or decoder. Requalification pending; no new EXE or interactive GUI result from failed run.
