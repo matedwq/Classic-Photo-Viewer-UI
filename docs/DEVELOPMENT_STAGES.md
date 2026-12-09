@@ -99,3 +99,5 @@ P2.1d.2a PASS 48315355415. P2.1d.3a final full decode qualification in CI; next 
 P2.1d.3a PASS 48317575233; P2.1 closed in qualified scope. P2.2a.1 all noninterlaced color/depth modes CI pending; P2.2a.2 Adam7 and independent decoder, P2.2b GUI read-only, P2.2c APNG.
 
 P2.2a.1 PASS 48330094155. P2.2a.2 Adam7 all static colors/depths and independent decoder qualification CI pending. Next P2.2b PNG GUI/Read-Only then APNG.
+
+P2.2a.2 PASS 48332000308. P2.2b.1 user static PNG integration, alpha, mixed read-only/ACL CI pending. Next APNG core after PASS.

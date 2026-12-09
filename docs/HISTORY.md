@@ -195,3 +195,5 @@ P2.1d.2a PASS 48315355415, 15/15 both, all 16777216 YCbCr triples exact, 258 tai
 P2.1d.3a PASS run 48317575233, 16/16 both; 8/8 synthetic full-decode parity and 4/4 baseline/progressive pairs, Windows43/43 corpus parity, WIC large4/4 max3. Main unchanged. P2.1 closed within qualified scope. P2.2a.1 PNG all 15 noninterlaced color/depth combinations, 26 native cases and independent Python zlib26, original graphics regression. CI pending; 64MiB per-buffer budget, Adam7/APNG/GUI pending.
 
 P2.2a.1 PASS run 48330094155: 17/17 both, PNG26/26 and independent zlib26/26 exact, 5723 rejects, original graphics119/119, EXE740352. P2.2a.2 Adam7 seven passes, exact bounded size, reset filters, native156 interlace comparisons and malformed checks, independent zlib52 and mandatory WIC52. CI pending; main unchanged.
+
+P2.2a.2 PASS run 48332000308: 17/17 both, Adam7 156/156, 11569 rejects, WIC/zlib52/52 each, original119/119, EXE741376. P2.2b.1 PNG GUI signature dispatch, open/navigation, generalized alpha compositing on existing backgrounds, 52 dispatch tests, separate mixed PNG/BMP/JPEG read-only/ACL/ADS and actual-size GDI alpha paint. CI pending; main unchanged.

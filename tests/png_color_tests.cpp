@@ -1,4 +1,5 @@
 #include "png.hpp"
+#include "image_decode.hpp"
 #include "deflate.hpp"
 #include <array>
 #include <filesystem>
@@ -65,6 +66,8 @@ int main(int argc,char** argv){try{
     for(auto c:cases)for(bool trns:{false,true}){
         if(trns&&(c.color==4||c.color==6))continue;
         auto b=fixture(c,trns);auto im=cpv::decode_png(b);
+        auto dispatched=cpv::decode_image(b);
+        require(dispatched.width==im.width&&dispatched.height==im.height&&dispatched.pixels==im.pixels,"PNG signature dispatch");
         require(im.width==9&&im.height==5&&im.pixels.size()==180,"PNG dimensions");
         unsigned max=(1u<<c.depth)-1;
         auto scale=[&](unsigned v){return (v*255+max/2)/max;};
@@ -81,6 +84,8 @@ int main(int argc,char** argv){try{
         ++count;
         auto interlaced=fixture(c,trns,0,true);
         auto ai=cpv::decode_png(interlaced);
+        dispatched=cpv::decode_image(interlaced);
+        require(dispatched.width==ai.width&&dispatched.height==ai.height&&dispatched.pixels==ai.pixels,"Adam7 signature dispatch");
         require(ai.width==im.width&&ai.height==im.height&&ai.pixels==im.pixels,"Adam7 vs noninterlaced exact");
         ++adamCount;
         if(argc==2)for(bool adam:{false,true}){
@@ -107,6 +112,7 @@ int main(int argc,char** argv){try{
     reject(fixture({3,2,1},false,1,true));++rejected;
     reject(fixture({3,2,1},false,2,true));++rejected;
     require(adamCount==156,"Adam7 matrix count");
+    std::cout<<"Native PNG signature dispatch: 52/52 exact PASS\n";
     std::cout<<"Native Adam7: "<<adamCount<<"/156 exact PASS\n";
     std::cout<<"Native PNG color/depth: "<<count<<"/26 exact PASS; "<<rejected<<" invalid/truncated rejected\n";
     require(count==26,"PNG matrix count");return 0;

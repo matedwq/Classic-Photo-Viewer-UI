@@ -37,7 +37,12 @@ HACCEL createViewerAccelerators(){
     return CreateAcceleratorTableW(keys,static_cast<int>(sizeof(keys)/sizeof(keys[0])));
 }
 cpv::Image image;
+bool imageHasAlpha=false;
 std::wstring current;
+bool hasTransparency(const cpv::Image& im){
+    for(std::size_t i=3;i<im.pixels.size();i+=4)if(im.pixels[i]!=255)return true;
+    return false;
+}
 #ifdef CPV_EMBEDDED_GRAPHICS
 bool graphicsPreview=false;
 std::size_t graphicIndex=0;
@@ -418,7 +423,7 @@ bool showGraphic(HWND hwnd,std::size_t index){
     try{
         auto next=cpv::embedded_graphics_image(index);
         auto title=L"Original graphics preview #"+std::to_wstring(index)+L" ("+std::to_wstring(next.width)+L"x"+std::to_wstring(next.height)+L") - "+app;
-        image=std::move(next);graphicsPreview=true;graphicIndex=index;current.clear();resetView();
+        imageHasAlpha=hasTransparency(next);image=std::move(next);graphicsPreview=true;graphicIndex=index;current.clear();resetView();
         SetWindowTextW(hwnd,title.c_str());refreshButtons();InvalidateRect(hwnd,nullptr,TRUE);return true;
     }catch(...){MessageBoxW(hwnd,L"Cannot decode embedded graphic.",app,MB_OK|MB_ICONWARNING);return false;}
 }
@@ -429,7 +434,8 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath));
         auto next=cpv::decode_image(data);
         auto title=std::filesystem::path(absolutePath).filename().wstring()+L" - "+app;
-        image=std::move(next); current=std::move(absolutePath); resetView();
+        const bool transparent=hasTransparency(next);
+        image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
         graphicsPreview=false;closeZoomPopup();
 #endif
@@ -439,20 +445,20 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
 #endif
         InvalidateRect(hwnd,nullptr,TRUE);return true;
     } catch(const std::exception&) {
-        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), and progressive JPEG. The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
+        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, and static PNG. The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
         return false;
     }
 }
 void choose(HWND hwnd) {
     wchar_t path[32768]{};
     OPENFILENAMEW o{}; o.lStructSize=sizeof(o); o.hwndOwner=hwnd;
-    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg)\0*.bmp;*.jpg;*.jpeg\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
+    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg;*.png)\0*.bmp;*.jpg;*.jpeg;*.png\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG images (*.png)\0*.png\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
 }
 bool supportedExtension(const std::wstring& name){
     const auto ext=std::filesystem::path(name).extension().wstring();
-    for(const auto* value:{L".bmp",L".jpg",L".jpeg"})
+    for(const auto* value:{L".bmp",L".jpg",L".jpeg",L".png"})
         if(CompareStringOrdinal(ext.c_str(),-1,value,-1,TRUE)==CSTR_EQUAL)return true;
     return false;
 }
@@ -587,9 +593,8 @@ void paintClient(HWND hwnd,HDC dc){
             int saved=SaveDC(dc);IntersectClipRect(dc,0,0,view.right,view.bottom);
             SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
             const auto* display=image.pixels.data();
-#ifdef CPV_EMBEDDED_GRAPHICS
             std::vector<std::uint8_t> composite;
-            if(graphicsPreview){
+            if(imageHasAlpha){
                 try{
                     composite=image.pixels;
                     const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};
@@ -601,10 +606,9 @@ void paintClient(HWND hwnd,HDC dc){
                     display=composite.data();
                 }catch(...){if(saved)RestoreDC(dc,saved);return;}
             }
-#endif
             StretchDIBits(dc,(view.right-w)/2+pan.x,(view.bottom-h)/2+pan.y,w,h,0,0,image.width,image.height,display,&bi,DIB_RGB_COLORS,SRCCOPY);
             if(saved) RestoreDC(dc,saved);
-        } else { SetBkMode(dc,TRANSPARENT); DrawTextW(dc,L"Open or drop a BMP image",-1,&view,DT_CENTER|DT_VCENTER|DT_SINGLELINE); }
+        } else { SetBkMode(dc,TRANSPARENT); DrawTextW(dc,L"Open or drop an image",-1,&view,DT_CENTER|DT_VCENTER|DT_SINGLELINE); }
         return;
     }
 
@@ -1051,7 +1055,7 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
 }
 // Diagnostic only: request access to an existing fixture without performing
 // any write, rename, deletion, truncation or creation.
-bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool jpeg=false){
+bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool jpeg=false,bool png=false){
     auto check=[&](const fs::path& path,DWORD access,DWORD flags,const char* name){
         SetLastError(0);
         HANDLE h=CreateFileW(path.c_str(),access,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
@@ -1062,7 +1066,7 @@ bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool 
         log<<"ACL "<<name<<" expected="<<(denied?"denied":"allowed")<<" error="<<error<<" "<<(ok?"PASS":"FAIL")<<"\n";
         log.flush();return ok;
     };
-    const auto file=dir/(jpeg?L"03.JPEG":L"03.bmp");
+    const auto file=dir/(png?L"03.PNG":jpeg?L"03.JPEG":L"03.bmp");
     const DWORD attrs=GetFileAttributesW(file.c_str());
     if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&FILE_ATTRIBUTE_READONLY)){
         log<<"ACL control file must not have ReadOnly attribute\n";return false;
@@ -1074,16 +1078,16 @@ bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool 
            check(dir,FILE_ADD_SUBDIRECTORY,FILE_FLAG_BACKUP_SEMANTICS,"directory add-directory handle")&&
            check(dir,FILE_DELETE_CHILD,FILE_FLAG_BACKUP_SEMANTICS,"directory delete-child handle");
 }
-int accessProbe(const fs::path& dir,const fs::path& report,bool jpeg=false){
+int accessProbe(const fs::path& dir,const fs::path& report,bool jpeg=false,bool png=false){
     std::ofstream log(report);
-    return log&&verifyFixtureAccess(dir,false,log,jpeg)?0:67;
+    return log&&verifyFixtureAccess(dir,false,log,jpeg,png)?0:67;
 }
-int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=false,bool jpeg=false,bool progressive=false,bool multiscan=false,bool cmyk=false){
+int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=false,bool jpeg=false,bool progressive=false,bool multiscan=false,bool cmyk=false,bool png=false){
     try{
         std::ofstream log(report);if(!log)return 50;
         auto check=[&](bool ok,const char* name){log<<"Read-only "<<name<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();return ok;};
-        const auto first=dir/(jpeg?L"01.jpg":L"01.bmp"),bad=dir/(jpeg?L"02.jpeg":L"02.bmp"),last=dir/(jpeg?L"03.JPEG":L"03.bmp"),mixed=dir/L"04.bmp";
-        if(acl&&!verifyFixtureAccess(dir,true,log,jpeg))return 68;
+        const auto first=dir/(png?L"01.png":jpeg?L"01.jpg":L"01.bmp"),bad=dir/(png?L"02.png":jpeg?L"02.jpeg":L"02.bmp"),last=dir/(png?L"03.PNG":jpeg?L"03.JPEG":L"03.bmp"),mixed=dir/L"04.bmp",mixedJpeg=dir/L"05.jpg";
+        if(acl&&!verifyFixtureAccess(dir,true,log,jpeg,png))return 68;
         auto rejected=[&](const fs::path& p,std::size_t limit){
             try{(void)cpv::read_image_bytes(p,limit);return false;}catch(const std::runtime_error&){return true;}
         };
@@ -1095,6 +1099,31 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
            !check(load(hwnd,first.wstring(),true),"open read-only file"))return 52;
         auto original=image.pixels;auto w=image.width,h=image.height;
         if(jpeg&&!check(w==(cmyk?13u:multiscan?19u:progressive?17u:31u)&&h==(cmyk?9u:multiscan?17u:progressive?9u:29u),cmyk?"CMYK signature dispatch and dimensions":multiscan?"Multiscan signature dispatch and dimensions":progressive?"SOF2 signature dispatch and dimensions":"JPEG signature dispatch and dimensions"))return 69;
+        auto verifyAlphaPaint=[&](){
+            if(!imageHasAlpha||image.width!=9||image.height!=5)return false;
+            auto before=image.pixels;
+            SendMessageW(hwnd,WM_COMMAND,Actual,0);
+            RECT client{};GetClientRect(hwnd,&client);auto v=viewRect(hwnd);
+            if(client.right<9||client.bottom<5||v.bottom<5||zoom!=1.0||pan.x||pan.y)return false;
+            Surface shot(static_cast<unsigned>(client.right),static_cast<unsigned>(client.bottom));
+            paintClient(hwnd,shot.dc);auto captured=shot.read();
+            const int left=(v.right-9)/2,top=(v.bottom-5)/2;
+            if(left<0||top<0||left+9>client.right||top+5>client.bottom)return false;
+            const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};
+            bool partial=false;
+            for(unsigned y=0;y<5;++y)for(unsigned x=0;x<9;++x){
+                const std::size_t src=(y*9+x)*4,dst=(std::size_t(top+y)*captured.width+left+x)*4;
+                const unsigned alpha=before[src+3];partial|=alpha>0&&alpha<255;
+                for(unsigned k=0;k<3;++k){
+                    const unsigned expected=(unsigned(before[src+k])*alpha+bg[k]*(255-alpha)+127)/255;
+                    if(captured.pixels[dst+k]!=expected)return false;
+                }
+            }
+            SendMessageW(hwnd,WM_COMMAND,Fit,0);
+            return partial&&image.pixels==before;
+        };
+        if(png&&(!check(w==9&&h==5&&imageHasAlpha,"PNG signature dimensions and alpha")||
+                 !check(verifyAlphaPaint(),"PNG alpha normal background, source pixels unchanged")))return 70;
         SendMessageW(hwnd,WM_COMMAND,Rotate,0);
         if(!check(image.width==h&&image.height==w,"memory rotation"))return 53;
         SendMessageW(hwnd,WM_COMMAND,ZoomIn,0);
@@ -1112,9 +1141,18 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
                !check(!navigate(hwnd,1,false,true),"mixed folder end")||
                !check(navigate(hwnd,-1,false,true)&&fs::path(current)==last,"mixed BMP to JPEG"))return 69;
         }
+        if(png){
+            if(!check(image.width==9&&image.height==5&&imageHasAlpha,"Adam7 indexed PNG uppercase extension")||
+               !check(navigate(hwnd,1,false,true)&&fs::path(current)==mixed&&image.width==240&&image.height==160&&!imageHasAlpha,"mixed PNG to BMP")||
+               !check(navigate(hwnd,1,false,true)&&fs::path(current)==mixedJpeg&&image.width==31&&image.height==29&&!imageHasAlpha,"mixed BMP to JPEG")||
+               !check(!navigate(hwnd,1,false,true),"mixed folder end")||
+               !check(navigate(hwnd,-1,false,true)&&fs::path(current)==mixed,"mixed JPEG to BMP")||
+               !check(navigate(hwnd,-1,false,true)&&fs::path(current)==last&&imageHasAlpha,"mixed BMP to PNG"))return 70;
+        }
         if(!check(navigate(hwnd,-1,false,true)&&fs::path(current)==first&&image.pixels==original,"reopen restores original pixels"))return 58;
         SendMessageW(hwnd,WM_COMMAND,Full,0);
         if(!check(full,"fullscreen enter"))return 59;
+        if(png&&!check(verifyAlphaPaint(),"PNG alpha fullscreen black background, source pixels unchanged"))return 70;
         SendMessageW(hwnd,WM_COMMAND,CmdExitFullscreen,0);
         if(!check(!full,"fullscreen exit"))return 60;
         if(!check(startSlide(hwnd)&&slideTimer,"slideshow start"))return 61;
@@ -1123,6 +1161,12 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
         if(jpeg){
             SendMessageW(hwnd,WM_TIMER,slideTimer,0);
             if(!check(fs::path(current)==mixed,"mixed slideshow advance"))return 69;
+        }
+        if(png){
+            SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+            if(!check(fs::path(current)==mixed,"PNG slideshow BMP advance"))return 70;
+            SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+            if(!check(fs::path(current)==mixedJpeg,"PNG slideshow JPEG advance"))return 70;
         }
         SendMessageW(hwnd,WM_TIMER,slideTimer,0);
         if(!check(fs::path(current)==first&&image.pixels==original,"slideshow wrap"))return 63;
@@ -1283,6 +1327,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
         resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,true,false,false,true);
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-cmyk-acl")==0)
         resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,true,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control-png")==0)
+        resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-png")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-png-acl")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,false,false,false,false,true);
     else if(probeArgc==3)resultProbe=visualProbe(hwnd,fs::absolute(probeArgv[1]),fs::absolute(probeArgv[2]));
     LocalFree(probeArgv);DestroyWindow(hwnd);return resultProbe;
 #endif

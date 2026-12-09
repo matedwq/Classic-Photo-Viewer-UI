@@ -98,3 +98,5 @@ P2.1d.3a native_jpeg_full_decode 16th CTest: four deterministic synthetic large 
 P2.2a.1 native_png_color_depth 17th CTest: 26 analytical cases plus invalid/truncation; Linux independent Python struct/zlib encoder 26 cases exact expected BGRA, all filters and split IDAT. Original graphics WIC gate retained. Independent user PNG decoder comparison pending.
 
 P2.2a.2 adds 156 Adam7 native comparisons to existing CTest, including empty passes and narrow/odd dimensions; malformed sizes, filter, palette and truncations. Python/zlib independent 52 cases all filters; Windows WIC52 cases, <=8-bit visible RGB/alpha exact, 16-bit max1; transparent RGB diagnostic only (native exact still required). Original graphic WIC exact unchanged.
+
+P2.2b.1 adds 52 PNG signature dispatch checks in existing CTest; Windows -Png and -Png -Acl generated fixtures RGBA, indexed Adam7, corrupt PNG, BMP/JPEG. Verify GDI pixels at actual size light/black backgrounds and unchanged BGRA, navigation/slideshow, snapshots and NTFS ACL/ADS. GUI CI pending; interactive drop/dialog not individually exercised.

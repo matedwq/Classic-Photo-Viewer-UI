@@ -1,12 +1,12 @@
 # Текущее состояние проекта
 
-**2026-12-09 — P2.2a.2 Native PNG Adam7 & Independent Qualification, CI pending.**
+**2026-12-09 — P2.2b.1 Static PNG GUI Integration & Read-Only, CI pending.**
 
 Репозиторий matedwq/Classic-Photo-Viewer-UI; рабочая ветка P1_native_ui_bmp. [План](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тесты](TESTING.md) · [История](HISTORY.md) · [Handoff](HANDOFF.md).
 
 ## Последний успешный checkpoint
 
-[P2.2a.1, run 48330094155](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48330094155) SUCCESS, source 9f35d1a59f62ccb3080b0710baf63bb21f0ad65f872a1e501450fab2913256f4. Windows/Linux 17/17; native PNG26/26 exact, 5723 malformed/truncated rejected, independent Linux Python/zlib26/26 exact. Original WIC graphics119/119 exact, 2219888 channels, JPEG full parity and existing read-only/ACL/ADS gates PASS, AMD64 PE32+ PASS. EXE740352 bytes (723 KiB), [artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48330094155/artifacts/16299350633). [PNG oracle](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48330094155/artifacts/16296804396).
+[P2.2a.2, run 48332000308](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48332000308) SUCCESS, source bef4d8eed1b80af9cf7d32d5046e3104d64f536504c8bddecb57fec1f2548f89. Windows/Linux 17/17; native Adam7 156/156, noninterlaced26/26, 11569 invalid/truncated rejected, independent Linux zlib52/52 and Windows WIC52/52 PASS. Original graphic WIC119/119 exact, JPEG and read-only/ACL/ADS regressions PASS, PE AMD64 confirmed. EXE741376 bytes (724 KiB), [artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48332000308/artifacts/16300151402), [WIC](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48332000308/artifacts/16299122529).
 
 ## Release
 
@@ -14,8 +14,8 @@
 
 ## Current work
 
-P2.2a.2: Adam7 all legal static PNG colors/depths. Seven pass geometry with empty pass skip, exact cumulative filtered byte count bounded by 64MiB, per-pass independent previous rows and packed sample scatter into BGRA8. Existing noninterlaced path uses one pass. Native analytical 26 noninterlaced +156 Adam7 comparisons (six dimensions including 1x1,1x9,9x1,2x3,17x19), malformed pass size/filter/palette and prefix checks. Independent Linux stdlib zlib fixture matrix 52 (26 pairs) all filters. Mandatory Windows WIC independent decoder of 52 native-generated fixtures; visible channels and alpha exact for <=8-bit, max1 for 16-bit rounding; RGB hidden at alpha0 diagnostic only, exact native analytical gate preserved. Existing original graphics WIC119/119 unchanged. CI pending. 64MiB per-buffer limit remains, no user dispatch yet. Next P2.2b GUI/Read-Only, then APNG. ICC/gamma/HDR and real camera corpus deferred.
+P2.2b.1: PNG signature dispatch, .png case-insensitive navigation/open dialog, common read-only file input/CLI/drop path. Generalize existing alpha compositing from graphic preview to all loaded translucent images; detect alpha once per load, composite temporary display buffer over existing light background or black in fullscreen, leave straight BGRA source unchanged, rotations preserve alpha. No new menu controls or dependencies. 52 signature-dispatch checks for both interlace modes. Separate Windows PNG mixed fixture (RGBA8 noninterlaced, corrupt PNG, uppercase indexed Adam7 with tRNS, BMP, JPEG), operation/actual-size GDI alpha painting on light/black backgrounds, navigation/slideshow and read-only/ACL/ADS snapshots. CI pending. APNG still rejected, static PNG 64MiB per-buffer limit, BGRA8, no ICC/gamma/HDR. Alpha compositing allocates a temporary image-sized buffer only for translucent images. Interactive file dialog/drop/old OS and camera corpus not independently exercised yet. Next APNG core after static qualification.
 
 ## Persistent constraints
 
-C++23 native x64 AMD64, single EXE, static CRT, Win32/GDI display, no runtime external codec/WIC/GDI+/MFC. File/View and seven controls, English tooltips, strict read-only. Independent codec implementations, no JPEGSnoop source copying. Generated Microsoft artwork not committed; no public release before rights review. CLI commands one line. No user PNG support yet (internal native PNG exists). P1 qualified automatically; actual old OS launch, visible desktop parity and per-monitor DPI pending.
+C++23 native x64 AMD64, single EXE, static CRT, Win32/GDI display, no runtime external codec/WIC/GDI+/MFC. File/View and seven controls, English tooltips, strict read-only. Independent codec implementations, no JPEGSnoop source copying. Generated Microsoft artwork not committed; no public release before rights review. CLI commands one line. User static PNG enabled in development, pending GUI CI; APNG not yet supported. P1 qualified automatically; actual old OS launch, visible desktop parity and per-monitor DPI pending.

@@ -84,3 +84,5 @@ P2.1d.3a test-only CPV_JPEG_FORCE_SCALAR eliminates runtime detection and AVX2 c
 P2.2a.1 native PNG supports all legal noninterlaced color/depth modes, source-depth transparency, nearest BGRA8 reduction, packed sample reading and strict palette checks. Existing 64MiB per-buffer limit; no new runtime library. Adam7/APNG not enabled.
 
 P2.2a.2 static PNG seven-pass Adam7 with independent row filtering and scatter, exact cumulative inflate size under existing 64MiB per-buffer limit. Noninterlaced shares one-pass path. No runtime dependencies.
+
+P2.2b.1 static PNG enters same strict read-only signature dispatcher. Alpha presence detected at load, rotated straight BGRA preserved; only display copy composited over existing background (light/black). BMP/JPEG opaque. No change to toolbar/menu or OS integration.

@@ -61,3 +61,5 @@ Latest P2.1d.2a PASS run 48315355415, 15/15 both, exhaustive color exact, Window
 Latest P2.1d.3a PASS run 48317575233; JPEG closed qualified scope. P2.2a.1 noninterlaced PNG color/depth in CI; check results, then Adam7/independent decoder and GUI, APNG. Main 0.0.1.0 unchanged.
 
 Latest P2.2a.1 PASS 48330094155, 17/17 both, native26/26 and independent zlib26/26. P2.2a.2 Adam7 and independent WIC qualification in CI; inspect latest results, then P2.2b GUI/read-only, APNG later. Main remains 0.0.1.0.
+
+Latest P2.2a.2 PASS run 48332000308, 17/17 both, Adam7 156/156, WIC/zlib52/52. P2.2b.1 static PNG GUI and alpha read-only in CI; inspect latest results then APNG core. Main remains 0.0.1.0.
