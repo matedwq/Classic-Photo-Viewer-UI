@@ -22,3 +22,6 @@ Run 48268639528: Linux passed exact checkout, GCC 13.3.0 build and native_bmp 1/
 
 ## P1.1d — Runner script extension correction
 Run 48268962953: Linux exact checkout/build/native_bmp 1/1 passed. Windows failed before script execution because the custom shell token `powershell.exe` generated an extensionless temporary file rejected by `-File`. Verified upstream actions/runner ScriptHandlerHelpers.cs: the extension mapping recognizes `powershell` and `pwsh`, not `powershell.exe`. Use `powershell` with the same process-scoped RemoteSigned policy and quote the script path. No system policy or application source changes. Windows compilation and artifact remain pending.
+
+## P1.1e — Windows build-tool discovery
+Run 48269337730: both platforms passed exact SHA-256 checkout. Windows Git 2.56.1, PowerShell RemoteSigned process policy confirmed; CMake not resolved in service PATH. Linux build/native_bmp 1/1 passed. Discover installed CMake >= 3.24 and paired CTest via PATH, VS 2022 vswhere and common system/tool paths; invoke explicit executable paths and retain VS 2022 x64 generator. No automatic installs or system PATH changes. Windows compilation still pending. Other project workflow was unavailable for comparison.

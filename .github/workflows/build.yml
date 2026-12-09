@@ -44,18 +44,63 @@ jobs:
           Write-Output "Expected: $env:GITHUB_SHA"
           Write-Output "Actual:   $actual"
           if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
+      - name: Discover Windows build tools
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidates = @()
+          $existing = Get-Command cmake.exe -ErrorAction SilentlyContinue
+          if ($existing) { $candidates += $existing.Source }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (Test-Path -LiteralPath $vswhere) {
+            $instances = & $vswhere -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            foreach ($instance in $instances) {
+              Write-Output "VS 2022 instance: $instance"
+              $candidates += Join-Path $instance 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+            }
+          }
+          foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+            if ($root) {
+              $candidates += Join-Path $root 'CMake\bin\cmake.exe'
+              foreach ($edition in @('BuildTools','Community','Professional','Enterprise')) {
+                $candidates += Join-Path $root "Microsoft Visual Studio\2022\$edition\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+              }
+            }
+          }
+          foreach ($path in @('C:\Tools\CMake\bin\cmake.exe','C:\cmake\bin\cmake.exe','C:\msys64\ucrt64\bin\cmake.exe','C:\msys64\mingw64\bin\cmake.exe','C:\ProgramData\chocolatey\bin\cmake.exe')) { $candidates += $path }
+          $selected = $null
+          foreach ($candidate in ($candidates | Select-Object -Unique)) {
+            if (-not $candidate -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+            $ctest = Join-Path (Split-Path -Parent $candidate) 'ctest.exe'
+            if (-not (Test-Path -LiteralPath $ctest -PathType Leaf)) { continue }
+            $output = & $candidate --version
+            if ($LASTEXITCODE -ne 0) { continue }
+            if (($output | Select-Object -First 1) -match 'cmake version (\d+\.\d+\.\d+)') {
+              if ([version]$Matches[1] -ge [version]'3.24.0') { $selected = $candidate; break }
+            }
+          }
+          if (-not $selected) { throw 'CMake >= 3.24 and CTest not found. Install the VS 2022 CMake tools or standalone CMake for all users.' }
+          $bin = Split-Path -Parent $selected
+          Write-Output "Selected CMake: $selected"
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "CPV_CMAKE=$selected" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CPV_CTEST=$(Join-Path $bin 'ctest.exe')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & $selected --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $bin 'ctest.exe') --version
+          exit $LASTEXITCODE
       - name: Configure VS 2022
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64; exit $LASTEXITCODE
+        run: '& $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64; exit $LASTEXITCODE'
       - name: Build
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
-        run: cmake --build build --config Release --parallel; exit $LASTEXITCODE
+        run: '& $env:CPV_CMAKE --build build --config Release --parallel; exit $LASTEXITCODE'
       - name: Test native decoder
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
-        run: ctest --test-dir build -C Release --output-on-failure; exit $LASTEXITCODE
+        run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure; exit $LASTEXITCODE'
       - uses: actions/upload-artifact@v4
         with:
           name: ClassicPhotoViewer-0.0.1.0-P1-windows-x64
