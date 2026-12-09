@@ -21,6 +21,7 @@ namespace {
 std::uint8_t sample(double v){return static_cast<std::uint8_t>(std::lround(std::clamp(v,0.0,255.0)));}
 bool dc_only(const Block& c){return std::all_of(c.begin()+1,c.end(),[](int v){return v==0;});}
 Samples dc(const Block& c){Samples r{};r.fill(sample(128.0+c[0]/8.0));return r;}
+#ifndef CPV_JPEG_FORCE_SCALAR
 bool detect() noexcept{
 #if defined(_MSC_VER)
     int r[4]{};__cpuid(r,0);if(r[0]<7)return false;
@@ -38,8 +39,15 @@ bool detect() noexcept{
     __cpuid_count(7,0,a,b,c,d);return (b&32u)!=0;
 #endif
 }
+#endif
 }
-bool avx2_available() noexcept{static const bool available=detect();return available;}
+bool avx2_available() noexcept{
+#ifdef CPV_JPEG_FORCE_SCALAR
+    return false;
+#else
+    static const bool available=detect();return available;
+#endif
+}
 Samples scalar(const Block& c){
     if(dc_only(c))return dc(c);
     const auto& a=basis();Samples result{};
@@ -54,7 +62,9 @@ Samples scalar(const Block& c){
 }
 Samples transform(const Block& c){
     if(dc_only(c))return dc(c);
+#ifndef CPV_JPEG_FORCE_SCALAR
     if(avx2_available())return avx2_kernel(c,basis());
+#endif
     return scalar(c);
 }
 }

@@ -248,6 +248,18 @@ jobs:
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\build\Release\jpeg_color_tests.exe; exit $LASTEXITCODE'
+      - name: Independent large JPEG WIC oracle
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: '& .\build\Release\cpv_verify_jpeg_wic.exe .\build\jpeg-large-wic large; exit $LASTEXITCODE'
+      - name: Full JPEG decode scalar AVX2 parity and benchmark
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          & .\build\Release\jpeg_final_tests.exe | Tee-Object -FilePath .\build\jpeg-full-generated.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build\Release\jpeg_final_tests.exe .\build\jpeg-large-wic .\build\jpeg-wic .\build\jpeg-progressive .\build\jpeg-multiscan .\build\jpeg-cmyk | Tee-Object -FilePath .\build\jpeg-full-independent.txt
+          exit $LASTEXITCODE
       - name: Verify x64 PE architecture
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
@@ -262,12 +274,12 @@ jobs:
         run: '.\build\Release\cpv_asset_capture.exe --verify .\build\Release\ClassicPhotoViewer.exe .\build\original_graphics\candidate.ico; exit $LASTEXITCODE'
       - uses: actions/upload-artifact@v4
         with:
-          name: ClassicPhotoViewer-0.0.1.0-P2.1d2a-windows-x64
+          name: ClassicPhotoViewer-0.0.1.0-P2.1d3a-windows-x64
           path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Windows10-graphics-inventory-P2.1d2a
+          name: Windows10-graphics-inventory-P2.1d3a
           path: |
             ${{ env.CPV_SOURCE }}/build/original_graphics/inventory.txt
             ${{ env.CPV_SOURCE }}/build/original_graphics/provenance.txt
@@ -280,92 +292,100 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Windows10-visual-qualification-P2.1d2a
+          name: Windows10-visual-qualification-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/visual/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Read-only-qualification-P2.1d2a
+          name: Read-only-qualification-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/readonly-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: NTFS-ACL-qualification-P2.1d2a
+          name: NTFS-ACL-qualification-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/readonly-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: JPEG-WIC-oracle-P2.1d2a
+          name: JPEG-WIC-oracle-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/jpeg-wic/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: JPEG-readonly-P2.1d2a
+          name: JPEG-readonly-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/readonly-jpeg-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: JPEG-ACL-P2.1d2a
+          name: JPEG-ACL-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/readonly-jpeg-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Progressive-JPEG-oracle-P2.1d2a
+          name: Progressive-JPEG-oracle-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/jpeg-progressive/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Progressive-JPEG-readonly-P2.1d2a
+          name: Progressive-JPEG-readonly-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/readonly-progressive-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Progressive-JPEG-ACL-P2.1d2a
+          name: Progressive-JPEG-ACL-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/readonly-progressive-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Sequential-multiscan-oracle-P2.1d2a
+          name: Sequential-multiscan-oracle-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/jpeg-multiscan/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Multiscan-SOF1-readonly-P2.1d2a
+          name: Multiscan-SOF1-readonly-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/readonly-multiscan-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Multiscan-SOF1-ACL-P2.1d2a
+          name: Multiscan-SOF1-ACL-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/readonly-multiscan-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: CMYK-YCCK-fixtures-P2.1d2a
+          name: CMYK-YCCK-fixtures-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/jpeg-cmyk/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: CMYK-YCCK-readonly-P2.1d2a
+          name: CMYK-YCCK-readonly-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/readonly-cmyk-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: CMYK-YCCK-ACL-P2.1d2a
+          name: CMYK-YCCK-ACL-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/readonly-cmyk-acl-report/*
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JPEG-final-qualification-P2.1d3a
+          path: |
+            ${{ env.CPV_SOURCE }}/build/jpeg-large-wic/report.tsv
+            ${{ env.CPV_SOURCE }}/build/jpeg-full-*.txt
           if-no-files-found: warn
   portable-codec:
     runs-on: [self-hosted, Linux, X64, cpv]
@@ -410,6 +430,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: JPEG-Pillow-oracle-P2.1d2a
+          name: JPEG-Pillow-oracle-P2.1d3a
           path: ${{ env.CPV_SOURCE }}/build/jpeg-pillow/*
           if-no-files-found: warn

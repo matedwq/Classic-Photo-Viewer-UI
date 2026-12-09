@@ -93,3 +93,5 @@ P2.1c.3a PASS run 48305093327. P2.1c.3b independent CMYK/YCCK reference and GUI 
 P2.1c.3b PASS. P2.1d.1a AVX2 IDCT runtime dispatch in CI; next SIMD color conversion after exact parity.
 
 P2.1d.1a PASS run 48307844881. P2.1d.2a YCbCr SIMD conversion in CI; next final JPEG qualification and end-to-end benchmark after PASS.
+
+P2.1d.2a PASS 48315355415. P2.1d.3a final full decode qualification in CI; next P2.2 native PNG after mandatory gates pass (correct measured defects first).

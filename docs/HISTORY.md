@@ -189,3 +189,5 @@ P2.1c.3a acceptance / P2.1c.3b: run 48305093327 SUCCESS 12/12 both, 40/40 analyt
 P2.1c.3b PASS 48306616029 (13/13 both, independent CMYK/YCCK2/2 max0/2, GUI ACL PASS, EXE734208). P2.1d.1a native double-precision AVX2 IDCT isolated TU, runtime CPUID/XGETBV gate and scalar fallback, no FMA, exact 8585-block auto parity and direct AC parity, diagnostic benchmark. CI pending; no speedup claimed yet.
 
 P2.1d.1a PASS 48307844881, 14/14 both, IDCT 8585/8585 exact, Windows 6.82792x/Linux 5.92611x kernel speedup, EXE736256 bytes. P2.1d.2a isolated AVX2 YCbCr-to-BGRA, scalar fallback/tail, unchanged interpolation in bounded chunks, exhaustive 16,777,216 triples and 258 tail/guard tests, diagnostic benchmark; 15th CTest. CI pending. Main unchanged.
+
+P2.1d.2a PASS 48315355415, 15/15 both, all 16777216 YCbCr triples exact, 258 tails/guards, color Windows10.8961x/Linux7.90535x, EXE738816. P2.1d.3a adds separately compiled scalar-only codec test lib, large generated baseline/progressive pairs with restarts, exact full-image parity, WIC large oracle and existing exported corpus comparison, diagnostic timing. CI pending; main unchanged.

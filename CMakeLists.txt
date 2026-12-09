@@ -201,3 +201,12 @@ add_test(NAME native_jpeg_idct_dispatch COMMAND jpeg_idct_tests)
 add_executable(jpeg_color_tests tests/jpeg_color_tests.cpp)
 target_link_libraries(jpeg_color_tests PRIVATE cpv_codec)
 add_test(NAME native_jpeg_color_dispatch COMMAND jpeg_color_tests)
+
+# Test-only independent scalar build of the same codec source, with distinct
+# symbols and no AVX2 translation units. Not linked to ClassicPhotoViewer.
+add_library(cpv_jpeg_scalar_test STATIC src/jpeg.cpp src/jpeg_idct.cpp src/jpeg_color.cpp)
+target_include_directories(cpv_jpeg_scalar_test PRIVATE src)
+target_compile_definitions(cpv_jpeg_scalar_test PRIVATE CPV_JPEG_FORCE_SCALAR=1 decode_jpeg=decode_jpeg_scalar jpeg_idct=jpeg_idct_scalar jpeg_color=jpeg_color_scalar)
+add_executable(jpeg_final_tests tests/jpeg_final_tests.cpp)
+target_link_libraries(jpeg_final_tests PRIVATE cpv_codec cpv_jpeg_scalar_test)
+add_test(NAME native_jpeg_full_decode COMMAND jpeg_final_tests)

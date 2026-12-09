@@ -60,3 +60,5 @@ P2.1c.3a PASS 48305093327; P2.1c.3b independent CMYK/YCCK qualification in CI.
 P2.1c.3b PASS; P2.1d.1a optional runtime AVX2 IDCT in qualification, native x64 scalar fallback.
 
 P2.1d.1a AVX2 IDCT PASS; P2.1d.2a AVX2 YCbCr conversion in qualification, scalar fallback preserved.
+
+P2.1d.2a exhaustive AVX2 color PASS; P2.1d.3a final whole-image auto/scalar and independent large WIC qualification in CI.

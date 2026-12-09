@@ -55,3 +55,5 @@ Latest P2.1c.3a PASS 48305093327, 12/12 both, 40/40 analytical; P2.1c.3b indepen
 Latest P2.1c.3b PASS 48306616029, 13/13 both, independent2/2 and CMYK/YCCK GUI/ACL PASS. P2.1d.1a AVX2 IDCT in CI, check parity and timing, then P2.1d.2 SIMD color. Main unchanged.
 
 Latest P2.1d.1a PASS 48307844881, 14/14 both, 8585/8585 exact, IDCT speedup Windows6.83x Linux5.93x. P2.1d.2a YCbCr AVX2 in CI; check latest run, then final JPEG qualification/whole-image benchmark and scalar fallback. Main remains 0.0.1.0.
+
+Latest P2.1d.2a PASS run 48315355415, 15/15 both, exhaustive color exact, Windows10.90x/Linux7.91x color kernel. P2.1d.3a final whole-image qualification in CI; inspect results and fix confirmed defects, then P2.2 PNG. Main remains 0.0.1.0.

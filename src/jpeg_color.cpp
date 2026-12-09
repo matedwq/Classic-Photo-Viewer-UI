@@ -16,7 +16,9 @@ void scalar(const std::uint8_t* y,const std::uint8_t* cb,const std::uint8_t* cr,
     }
 }
 void convert(const std::uint8_t* y,const std::uint8_t* cb,const std::uint8_t* cr,std::uint8_t* dst,std::size_t n){
-    if(n>=4&&jpeg_idct::avx2_available())avx2_kernel(y,cb,cr,dst,n);
-    else scalar(y,cb,cr,dst,n);
+#ifndef CPV_JPEG_FORCE_SCALAR
+    if(n>=4&&jpeg_idct::avx2_available()){avx2_kernel(y,cb,cr,dst,n);return;}
+#endif
+    scalar(y,cb,cr,dst,n);
 }
 }

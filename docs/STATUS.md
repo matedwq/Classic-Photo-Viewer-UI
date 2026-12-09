@@ -1,12 +1,12 @@
 # Текущее состояние проекта
 
-**2026-12-09 — P2.1d.2a Native AVX2 YCbCr color conversion, CI pending.**
+**2026-12-09 — P2.1d.3a Final JPEG Whole-Image Qualification, CI pending.**
 
 Репозиторий matedwq/Classic-Photo-Viewer-UI; рабочая ветка P1_native_ui_bmp. [План](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тесты](TESTING.md) · [История](HISTORY.md) · [Handoff](HANDOFF.md).
 
 ## Последний успешный checkpoint
 
-[P2.1d.1a, run 48307844881](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48307844881) SUCCESS, source 4df997a966810ce4ae88d6fef7878e8d2580ae2435e27f4423cd6a90da78c0c8. Windows/Linux 14/14; auto/scalar IDCT 8585/8585 exact on both, AVX2 supported, benchmark Windows 70.514 -> 10.3273 ms (6.82792x), Linux 53.5844 -> 9.04209 ms (5.92611x), checksum 8375933 both. All independent JPEG, GUI/read-only/ACL/ADS, graphics and PE AMD64 gates PASS. EXE 736256 bytes (719 KiB), [artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48307844881/artifacts/16287701060).
+[P2.1d.2a, run 48315355415](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48315355415) SUCCESS, source 65ebf7c910f67ca6fbcfdaad53901d82209f7c8267427ca1cf43e8eca5b788b5. Windows/Linux 15/15; exhaustive YCbCr 16777216/16777216 exact, tails/guards258/258, Windows color 182.163 -> 16.7182 ms (10.8961x), Linux 131.487 -> 16.6327 ms (7.90535x), checksum817 both. IDCT Windows6.84642x/Linux5.92068x. All independent JPEG, GUI/read-only/ACL/ADS, graphics and AMD64 gates PASS. EXE738816 bytes (721.5 KiB), [artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48315355415/artifacts/16289503843).
 
 ## Release
 
@@ -14,7 +14,7 @@
 
 ## Current work
 
-P2.1d.2a: isolated AVX2 YCbCr-to-BGRA color conversion, same double precision and scalar operation order, no FMA, existing CPUID/XGETBV gate, scalar tail/fallback, exact four-byte plane reads. 444 direct planes, subsampled components use existing centered interpolation into bounded 256-pixel chunks (768 bytes scratch). Grayscale/RGB/CMYK/YCCK renderer unchanged. 15th CTest exhaustively compares all 16,777,216 YCbCr combinations auto/scalar, 258 unaligned lengths/tails and output guards, diagnostic 8Mi-pixel benchmark. Existing regression gates unchanged. CI pending; no new speedup claim until measurement. Next P2.1d.3 final JPEG qualification including end-to-end benchmark and fallback validation; consider optimizing subsampling only if measured bottleneck. Actual old CPU launch, large photo corpus, ICC P6, 12-bit precision and SOF2 wide DQT pending.
+P2.1d.3a: test-only scalar library with separate symbols, no AVX2 translation units, compile-time disabled detection and calls; linked only into jpeg_final_tests beside normal cpv_codec. Four deterministic large synthetic baseline/progressive pairs (gray,444,422,420 up to 4033x3025), AC texture, odd edges, restart interval23, exact whole-image BGRA across automatic and scalar plus coding modes, 8 truncation cases rejected in both; timing with input already in memory, alternating order, no speed threshold. 16th mandatory CTest. Additional Windows WIC independently encoded/decoded four large cases, existing pixel tolerances unchanged; compare auto/scalar across all previously exported JPEG corpora and new WIC files. Report artifacts, no new runtime dependency. CI pending. Actual non-AVX2 hardware and real camera photographs remain untested; 12-bit precision, SOF2 wide DQT, ICC deferred. Next P2.1d.3b if actual failure or measured bottleneck needs correction, otherwise P2.2 native user PNG.
 
 ## Persistent constraints
 

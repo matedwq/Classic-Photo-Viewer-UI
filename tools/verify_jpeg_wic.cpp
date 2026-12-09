@@ -11,6 +11,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <array>
 #include <cmath>
 using Microsoft::WRL::ComPtr;
@@ -36,7 +37,9 @@ unsigned sampling(const std::vector<std::uint8_t>& b,unsigned components){
     throw std::runtime_error("missing generated SOF0");
 }
 int wmain(int argc,wchar_t** argv){try{
-    if(argc!=2)throw std::runtime_error("usage: cpv_verify_jpeg_wic <directory>");
+    if(argc<2||argc>3)throw std::runtime_error("usage: cpv_verify_jpeg_wic <directory> [large]");
+    const bool large=argc==3;
+    if(large&&std::wstring_view(argv[2])!=L"large")throw std::runtime_error("invalid WIC mode");
     ComScope com;ComPtr<IWICImagingFactory> factory;
     hr(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(factory.GetAddressOf())));
     fs::path dir(argv[1]);fs::create_directories(dir);
@@ -48,10 +51,13 @@ int wmain(int argc,wchar_t** argv){try{
         {31,29,3,.95f,false,true},{64,48,3,.4f,false,true},{129,97,3,.85f,false,false},
         {33,19,2,.9f,false,false},{65,49,2,.5f,false,false},{31,33,1,.95f,false,false},
         {97,73,1,.75f,false,false},{1,19,1,.85f,false,false},{19,1,1,.85f,false,false}};
+    constexpr Case largeCases[]={{1025,769,3,.90f,true,true},{1921,1081,3,.95f,false,true},
+        {2561,1441,2,.90f,false,false},{4033,3025,1,.92f,false,false}};
+    const std::span<const Case> selected=large?std::span<const Case>(largeCases):std::span<const Case>(cases);
     unsigned passed=0,index=0;
     std::uint32_t random=20261209u;
     auto next=[&](){random=random*1664525u+1013904223u;return static_cast<std::uint8_t>(random>>24);};
-    for(const auto& c:cases){
+    for(const auto& c:selected){
         const unsigned bpp=c.gray?1:3;
         std::vector<std::uint8_t> pixels(std::size_t(c.w)*c.h*bpp);
         for(unsigned y=0;y<c.h;++y)for(unsigned x=0;x<c.w;++x){
@@ -111,6 +117,6 @@ int wmain(int argc,wchar_t** argv){try{
         report<<index++<<'\t'<<w<<'\t'<<h<<'\t'<<samp<<'\t'<<maximum<<'\t'<<mean<<'\t'<<limit<<'\t'<<meanLimit<<'\t'<<(ok?"PASS":"FAIL")<<'\n';report.flush();
         if(ok)++passed;
     }
-    std::cout<<"Independent WIC JPEG oracle: "<<passed<<"/"<<index<<" PASS\n";
+    std::cout<<(large?"Independent WIC large JPEG oracle: ":"Independent WIC JPEG oracle: ")<<passed<<"/"<<index<<" PASS\n";
     return passed==index?0:2;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

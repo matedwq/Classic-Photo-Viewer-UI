@@ -78,3 +78,5 @@ P2.1c.3a four-component arrays and APP14 polarity/transform handling, simple mul
 src/jpeg_idct.hpp/.cpp and jpeg_idct_avx2.cpp: native scalar and isolated AVX2, shared transposed double basis, original sum order, CPUID/XGETBV runtime dispatch, no FMA. DC shortcut shared.
 
 src/jpeg_color.hpp/.cpp and jpeg_color_avx2.cpp: same full-range YCbCr math, double precision, no FMA, runtime AVX2 gate shared with IDCT, four-pixel kernel and scalar tail. Direct full-res plane rows or existing interpolation in bounded chunks. Other color modes unchanged.
+
+P2.1d.3a test-only CPV_JPEG_FORCE_SCALAR eliminates runtime detection and AVX2 calls in separately named scalar codec library; production target unaffected. Scalar test library does not contain AVX2 units.
