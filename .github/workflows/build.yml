@@ -93,6 +93,27 @@ jobs:
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64; exit $LASTEXITCODE'
+      - name: Capture Windows 10 original graphics
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & $env:CPV_CMAKE --build build --config Release --target cpv_asset_capture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dll = Join-Path $env:ProgramFiles 'Windows Photo Viewer\PhotoViewer.dll'
+          if (-not (Test-Path -LiteralPath $dll)) { throw 'Windows 10 PhotoViewer.dll not found' }
+          $os = Get-CimInstance Win32_OperatingSystem
+          Write-Output "Source OS: $($os.Caption) $($os.Version) build $($os.BuildNumber)"
+          if ($os.Version -notlike '10.0.*' -or [int]$os.BuildNumber -ge 22000 -or $os.ProductType -ne 1) { throw 'Expected Windows 10 client as graphics reference' }
+          $hash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
+          $version = (Get-Item -LiteralPath $dll).VersionInfo.FileVersion
+          & .\build\Release\cpv_asset_capture.exe $dll (Join-Path $PWD.Path 'build\original_graphics')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "Source SHA256: $hash; version: $version; OS: $($os.Caption) $($os.Version)" | Out-File -FilePath build\original_graphics\provenance.txt -Encoding utf8
+          Get-Content build\original_graphics\inventory.txt
+          $icon = Join-Path $PWD.Path 'build\original_graphics\candidate.ico'
+          & $env:CPV_CMAKE -S . -B build "-DCPV_ORIGINAL_ICON=$icon"
+          exit $LASTEXITCODE
       - name: Build
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
@@ -101,10 +122,21 @@ jobs:
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure; exit $LASTEXITCODE'
+      - name: Verify original icon payload
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: '.\build\Release\cpv_asset_capture.exe --verify .\build\Release\ClassicPhotoViewer.exe .\build\original_graphics\candidate.ico; exit $LASTEXITCODE'
       - uses: actions/upload-artifact@v4
         with:
-          name: ClassicPhotoViewer-0.0.1.0-P1.2a-windows-x64
+          name: ClassicPhotoViewer-0.0.1.0-P1.2b1-windows-x64
           path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows10-graphics-inventory-P1.2b1
+          path: |
+            ${{ env.CPV_SOURCE }}/build/original_graphics/inventory.txt
+            ${{ env.CPV_SOURCE }}/build/original_graphics/provenance.txt
           if-no-files-found: error
   portable-codec:
     runs-on: [self-hosted, Linux, X64, cpv]

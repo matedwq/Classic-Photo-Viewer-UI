@@ -239,7 +239,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     SetProcessDPIAware();
     WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=inst;wc.lpszClassName=L"CPVNativeWindow";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
-    wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);wc.hbrBackground=GetSysColorBrush(COLOR_WINDOW);
+    #ifdef CPV_HAS_ORIGINAL_ICON
+    wc.hIcon=LoadIconW(inst,MAKEINTRESOURCEW(101));
+    if(!wc.hIcon)return 4;
+#else
+    wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+#endif
+    wc.hbrBackground=GetSysColorBrush(COLOR_WINDOW);
     if(!RegisterClassW(&wc)) return 1;
     HWND hwnd=CreateWindowW(wc.lpszClassName,app,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,650,nullptr,nullptr,inst,nullptr);
     if(!hwnd) return 2;

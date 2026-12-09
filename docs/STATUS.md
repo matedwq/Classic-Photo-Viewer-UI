@@ -34,3 +34,12 @@ Own GDI-drawn icon buttons, centered bottom toolbar, DPI-scaled dimensions, View
 
 ## P1.2a.1 — Win32 command identifier fix
 Run 48270312945: exact checkout and toolchain configuration passed on both platforms. Linux native_bmp passed 1/1. Windows MSVC compilation failed in main.cpp: C2872 ambiguous `Escape` (Win32 GDI function vs command ID) and follow-on C2070 in ACCEL array sizing. Rename the command ID to CmdExitFullscreen at its declaration, WM_COMMAND case and accelerator entry. No change in numeric ID, key binding, rendering, image access or decoder. Requalification pending; no new EXE or interactive GUI result from failed run.
+
+## P1.2a.1 acceptance
+Run 48271046711 passed Windows and Linux (native_bmp 1/1 each); Windows artifact 16266693119. Interactive GUI behavior is not yet qualified.
+
+## Scope revision (2026-12-09)
+Visual reference is Windows 10 classic Windows Photo Viewer, not Windows 7. Legacy OS compatibility targets remain unchanged. Current milestone is a portable single EXE only; default associations are deferred. No installer, registry changes or removal of the original viewer in current scope.
+
+## P1.2b.1 — Windows 10 graphics capture and icon embedding
+Native C++ build-only extractor maps local PhotoViewer.dll as data, enumerates icon groups and PNG/bitmap resources, produces original byte arrays and inventory with source OS/version/SHA256. Candidate group 0 is embedded as RT_GROUP_ICON/RT_ICON via generated RC and checked frame-by-frame against source bytes. Source artwork not committed; generated arrays remain in runner build directory. Candidate identity needs visual/ID qualification; toolbar assets are not yet integrated, and lossless compression optimization is pending. No runtime DLL dependency, no registry changes. CI pending.
