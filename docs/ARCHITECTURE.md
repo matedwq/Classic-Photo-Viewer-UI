@@ -59,3 +59,6 @@ File содержит Open (Ctrl+O). View содержит Fit (0), Actual (1), 
 ## Совместимость и безопасность
 
 NT 6.1 baseline, C++23 MSVC static CRT, Win32 system DLL разрешены для UI/IO, не для pixel decode. Реальный перечень imports и старые ОС ещё предстоит проверить. Параметры всех декодеров проверять до allocation и умножения; неизвестные/неподдерживаемые форматы отклонять явно; bounded loops и allocations; fuzzy/malformed corpora, reference oracle, SIMD parity. Никакой автоматической коррекции или экспорта файлов. No network/telemetry in viewer.
+
+## P2.1a.1 JPEG core
+src/jpeg.hpp/.cpp: decode_jpeg(span) -> Image. Single interleaved baseline SOF0 (or one grayscale scan), bounded marker/table parsing, canonical Huffman, restart, scalar separable IDCT, local MCU sample blocks, nearest chroma, opaque BGRA. Explicit unsupported errors for nonbaseline coding, multiple scans and unrecognized color layouts. No production dispatch yet. 256MiB input/output budgets. P1.3 ACL and ADS qualification passed; preserve read-only invariant for all future formats.

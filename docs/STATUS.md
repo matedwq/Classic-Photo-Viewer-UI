@@ -1,16 +1,16 @@
 # Текущее состояние проекта
 
-**Актуально на 2026-12-09, P1.3c+d в тестировании.** Это краткий текущий checkpoint; старые записи перенесены без потерь в [HISTORY.md](HISTORY.md). [План проекта](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тестирование](TESTING.md) · [Продолжение чата](HANDOFF.md).
+**Актуально на 2026-12-09, P2.1a.1 в тестировании.** Это краткий текущий checkpoint; старые записи перенесены без потерь в [HISTORY.md](HISTORY.md). [План проекта](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тестирование](TESTING.md) · [Продолжение чата](HANDOFF.md).
 
 ## 1. Точка продолжения
 
-**P1.2 и P1.3a+b завершены. Текущий этап: P1.3c+d — NTFS ACL / ADS & Final Read-Only Qualification.** Проверка 19/19 операций и 7/7 объектов прошла. Новые ACL/ADS тесты отправлены в CI. После PASS — P2.1a Native JPEG Decoder (baseline). Самостоятельная реализация; исследование JPEGSnoop уже проведено, код не импортирован.
+**P1 завершён в объёме автоматической квалификации. Текущий этап: P2.1a.1 Native JPEG Baseline Core.** P1.3c+d PASS: 19/19 операций в каждом сценарии, 7/7 объектов, ACL 12/12, ADS 3/3. Реализовано самостоятельное SOF0 ядро и синтетические тесты; CI pending. После PASS — независимые JPEG fixtures/oracle, улучшение chroma interpolation, затем GUI integration P2.1b. Самостоятельная реализация; исследование JPEGSnoop уже проведено, код не импортирован.
 
-Репозиторий private: matedwq/Classic-Photo-Viewer-UI. Рабочая ветка P1_native_ui_bmp. Main оставлен без переноса рабочих исходников (checkpoint main 6a3a110ef7a02c6f06ac5f98e5fe3b515d2297630abe40f51548f307d92f9aa9). Последний квалифицированный **исходный код**: [7134f60](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/7134f60f0a49cc8b07ad3e1f5c24c47d2e00b20b851e1bcb0628dc63ee2049f8). P1.3c+d пока не квалифицирован.
+Репозиторий private: matedwq/Classic-Photo-Viewer-UI. Рабочая ветка P1_native_ui_bmp. Main оставлен без переноса рабочих исходников (checkpoint main 6a3a110ef7a02c6f06ac5f98e5fe3b515d2297630abe40f51548f307d92f9aa9). Последний квалифицированный **исходный код**: [9146299](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/9146299ee5ac939bf96d3d55fc46f639e51318ebb3a24fb47effb6af19c5cc77). P2.1a.1 пока не квалифицирован.
 
 ## 2. Последний подтверждённый CI
 
-[Run 48289112342 — SUCCESS](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48289112342). Windows job 148251582424, Linux job 148251581885.
+[Run 48290102171 — SUCCESS](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48290102171). Windows job 148255012394, Linux job 148255011777.
 
 | Проверка | Результат |
 |---|---|
@@ -29,18 +29,19 @@
 | DPI/resize logical matrix | PASS 8/8, 100/125/150/200%, two sizes |
 | Repeated render GDI objects | 13 before, 13 after — PASS |
 | Fullscreen and slideshow transitions | PASS |
-| Real WM_TIMER | 3000 ms — PASS |
-| Read-only operations | PASS 19/19 |
+| Real WM_TIMER | 3031 ms — PASS |
+| Read-only operations | PASS 19/19 in each of two scenarios |
+| ACL positive/negative, named ADS | PASS 6/6 + 6/6, 3/3; SDDL unchanged |
 | Source snapshot | PASS 7/7, SHA256/size/header/attributes/creation/last-write/inventory exact |
 | Original viewer reference capture | SKIP (Session 0) |
 
 ## 3. Последняя сборка
 
-ClassicPhotoViewer-0.0.1.0-P1.3ab-windows-x64; EXE **701440 bytes = 685 KiB**, ZIP 553872 bytes. Не стабильный релиз.
+ClassicPhotoViewer-0.0.1.0-P1.3cd-windows-x64; EXE **701440 bytes = 685 KiB**, ZIP 553871 bytes. Не стабильный релиз.
 
-- [EXE artifact 16275097582](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48289112342/artifacts/16275097582).
-- [Visual captures/report artifact 16275491559](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48289112342/artifacts/16275491559).
-- [Graphics inventory/atlas artifact 16274178648](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48289112342/artifacts/16274178648).
+- [EXE artifact 16277780084](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48290102171/artifacts/16277780084).
+- [Visual captures/report artifact 16277160625](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48290102171/artifacts/16277160625).
+- [Graphics inventory/atlas artifact 16277120572](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48290102171/artifacts/16277120572).
 
 ## 4. Что работает сейчас
 
@@ -55,8 +56,8 @@ ClassicPhotoViewer-0.0.1.0-P1.3ab-windows-x64; EXE **701440 bytes = 685 KiB**, Z
 | Пункт | Состояние |
 |---|---|
 | Strict read-only SHA256/metadata qualification | P1.3a+b PASS 7/7 |
-| ACL deny-write/delete, alternate streams | P1.3c+d CI pending |
-| JPEG | Не реализован |
+| ACL deny-write/delete, alternate streams | PASS 12/12, ADS 3/3 |
+| JPEG | SOF0 core implemented, synthetic CI pending; GUI not enabled |
 | PNG/APNG как пользовательский формат | Не реализован; internal RGB/RGBA 8bit noninterlaced decode есть |
 | GIF/TIFF/RAW/HEIF/WebP/AVIF/JXL и прочие | Не реализованы |
 | DPI beyond 125% | Масштабирование; logical matrix прошла, per-monitor не квалифицирован |
@@ -71,4 +72,4 @@ ClassicPhotoViewer-0.0.1.0-P1.3ab-windows-x64; EXE **701440 bytes = 685 KiB**, Z
 
 Текущие memory limits: input 256 MiB, BMP pixels 256 MiB, internal PNG/DEFLATE 64 MiB. Это временные защитные бюджеты, не окончательные пределы. Полная дорожная карта — [DEVELOPMENT_STAGES.md](DEVELOPMENT_STAGES.md).
 
-Отчёт P1.3a+b: [artifact 16274607992](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48289112342/artifacts/16274607992). P1.3c+d: ACL применяется только к generated fixtures; положительный контроль 6 open requests до запрета, отрицательный контроль ERROR_ACCESS_DENIED после запрета, 3 ADS, SDDL и полный before/after. Restore ACL in finally. Без production changes; CI pending.
+Отчёт P1.3c+d: [ACL/ADS artifact 16277105659](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48290102171/artifacts/16277105659). P2.1a.1: src/jpeg.hpp/.cpp, tests/jpeg_tests.cpp, native_jpeg_baseline CTest (7th). Single scan SOF0, grayscale/3-component, DQT/DHT/DRI, DC/AC, scalar separable IDCT, nearest chroma, BGRA. No real-photo independent oracle yet; no production JPEG dispatch. SOF2/multiscan/CMYK, interpolation, performance and broad malformed/fuzz qualification pending.

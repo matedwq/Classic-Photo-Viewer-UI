@@ -24,11 +24,11 @@
 | P1.2d.1 | Вертикальный Zoom, 505 mappings, навигация, пропуск повреждённых BMP | PASS |
 | P1.2e.1 / .2 | Fullscreen/slideshow, таймер, сохранение окна | PASS после исправления |
 | P1.2f.1 / .1a | Empty state, Unicode drag/drop, поворот, accelerators, DPI 8/8, GDI lifetime | PASS |
-| P1.3 | Strict Read-Only Architecture | **P1.3a+b PASS; P1.3c+d тестирование** |
+| P1.3 | Strict Read-Only Architecture | **PASS — оба сценария, ACL 12/12, ADS 3/3** |
 
 Автоматический UI принят в имеющемся объёме. Ручной визуальный паритет, реальное наведение мыши, per-monitor DPI и старые Windows не приняты. Не возобновлять бесконечно исследования сжатия/пиксельного паритета без конкретного обнаруженного дефекта.
 
-## P1.3 — следующий этап (предлагаемая разбивка)
+## P1.3 — завершённые подэтапы
 
 | Подэтап | Результат / gate |
 |---|---|
@@ -66,3 +66,6 @@ P4.1 DNG/TIFF-RAW; P4.2 NEF/CR2/CR3/ARW/RAF и другие camera RAW; P4.3 PSD
 - P6: EXIF orientation, ICC, HDR/bit depth, полноценное отображение анимации и многостраничных файлов; исходники неизменны. Поддержку цветового преобразования и HDR квалифицировать отдельно от декодирования.
 - P7: опционально, после portable выпуска и явного согласования: поддерживаемые Windows механизмы ассоциаций/default app, без обхода UserChoice, без удаления/подмены системного PhotoViewer.dll. Системную интеграцию не включать сейчас.
 - P8: реальные Windows 7/10/11 и Server, проверка PE imports, launch, GUI, codec tests, malformed/fuzzing, performance, packaging, лицензии, стабильный portable релиз. Точный порядок P7/P8 не блокирует автономный выпуск; P7 отложен.
+
+### P2.1a.1 — текущий подэтап
+Independent scalar SOF0 core and synthetic fixtures; CI pending. Follow-up P2.1b.1 independent reference comparison and chroma interpolation, P2.1b.2 production GUI dispatch/read-only regression only after qualification. Preserve BMP support. Progressive/multiscan remain P2.1c.
