@@ -33,6 +33,7 @@ if ($bytes.Length -lt 58 -or $bytes[0] -ne 66 -or $bytes[1] -ne 77) { throw 'Inv
 if ($Apng) {
     [IO.File]::WriteAllBytes($first,[IO.File]::ReadAllBytes((Join-Path $build 'apng-frames\poster0-indexed0-adam0.png')))
     [IO.File]::WriteAllBytes($last,[IO.File]::ReadAllBytes((Join-Path $build 'apng-frames\poster1-indexed1-adam1.png')))
+    [IO.File]::WriteAllBytes((Join-Path $photos '05.APNG'),[IO.File]::ReadAllBytes((Join-Path $build 'apng-frames\poster0-indexed0-adam0.png')))
     [IO.File]::WriteAllBytes($bad,[byte[]]@(137,80,78,71,13,10,26,10))
     [IO.File]::WriteAllBytes((Join-Path $photos '04.bmp'),$bytes)
 } elseif ($Png) {

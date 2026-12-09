@@ -203,3 +203,5 @@ P2.2b.1 PASS 48333650034, 17/17 both, PNG dispatch52/52, actual-size alpha light
 P2.2c.1 PASS 48335380933, 18/18 both, APNG8/8 exact, 2789 rejected, EXE741376. P2.2c.2 stateful BGRA8 canvas SOURCE/OVER and all disposal modes, previous rectangle backup, transparent reset, 19th CTest and independent Python rational/zlib encoder oracle 12 files/216 full canvases. CI pending, no GUI playback yet.
 
 P2.2c.2 PASS 48336588018, 19/19 both, independent 216/216 canvases exact. P2.2c.3a adds native About (version 0.0.1.0 development, matedwq, MIT full text, icon), APNG playback controller and GUI timer, finite/infinite, rotation retention, cancellation, .apng extension and GUI/read-only/ACL tests. CI pending; main unchanged.
+
+P2.2c.3a PASS 48338843057, 20/20 both, About and APNG GUI/ACL qualified, EXE769536. P2.2d.1 final large PNG and stored independent Pillow APNG SHA256 oracle, seven invalid tests, three actual timed loops and .APNG extension, normal/ACL snapshot; no codec changes. CI pending; main unchanged.

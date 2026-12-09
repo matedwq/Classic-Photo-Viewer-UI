@@ -1277,6 +1277,25 @@ int apngGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         check(fs::path(current)==mixed&&!animation&&!animationTimer&&slideshow,"slideshow advances to static image");
         stopSlide(hwnd);setFull(hwnd,false);
         check(!slideTimer&&!animationTimer,"stop and cleanup");
+        // Use all six actual frame timers for a 3-play, two-frame
+        // animation (30ms + ceil(7000/30)=234ms per play).
+        const auto timed=dir/L"05.APNG";
+        check(supportedExtension(timed.wstring())&&load(hwnd,timed.wstring(),true)&&animation&&animationTimer,"uppercase APNG extension");
+        const auto timedStart=GetTickCount64();
+        unsigned deliveredFrames=0;
+        while(animationTimer&&GetTickCount64()-timedStart<5000){
+            MSG next{};
+            if(PeekMessageW(&next,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+                if(next.wParam==animationTimer)++deliveredFrames;
+                DispatchMessageW(&next);
+            }else Sleep(1);
+        }
+        const auto elapsed=GetTickCount64()-timedStart;
+        log<<"APNG real timer 3 plays: nominal_ms=792 elapsed_ms="<<elapsed<<" events="<<deliveredFrames<<std::endl;
+        check(animation&&animation->finished()&&animation->completed_plays()==3&&animation->index()==1&&!animationTimer&&deliveredFrames==6,"all six real timer events");
+        // Generous upper bound for a loaded runner; diagnostic drift
+        // reported, no claim of high precision or real-time guarantees.
+        check(elapsed>=730&&elapsed<=4000,"finite wall-clock duration");
         return 0;
     }catch(const std::exception&){clearAnimation(hwnd);stopSlide(hwnd);return 81;}
 }
