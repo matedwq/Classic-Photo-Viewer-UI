@@ -136,3 +136,6 @@ P2.4a.2b PASS 48357994913. P2.4b.1 PackBits Compression32773 CI pending; next na
 
 
 P2.4b.1 PASS 48359265819. P2.4b.2 LZW Compression5 CI pending; next DEFLATE/Predictor including LZW Predictor2.
+
+
+P2.4b.2 PASS 48360662362. P2.4b.3 DEFLATE8/32946 and Predictor2 for LZW/DEFLATE CI pending; next P2.4c tiles.

@@ -106,3 +106,6 @@ After the complete P2.4 TIFF/BigTIFF implementation and final mandatory qualific
 
 
 Latest P2.4b.1 PASS 48359265819, 25/25 both, PackBits188/188 TIFF and256/256 streams. P2.4b.2 native TIFF LZW in CI; after PASS P2.4b.3 DEFLATE/Predictor. Stable Windows x64 release after entire P2.4 per user decision; main unchanged.
+
+
+Latest P2.4b.2 PASS 48360662362, 26/26 both, LZW170 exact and14 streams,2363 malformed. P2.4b.3 DEFLATE8/32946 and Predictor2 LZW/DEFLATE in CI; next P2.4c tiles. Stable Windows x64 after entire P2.4; main unchanged.

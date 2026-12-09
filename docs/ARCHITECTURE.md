@@ -116,3 +116,6 @@ P2.4b.1 tiff_packbits.hpp/.cpp bounded row-exact decoder, literal/repeat/no-op; 
 
 
 P2.4b.2 tiff_lzw.hpp/.cpp MSB-first early-change 9–12-bit bounded dictionary, Clear/EOI/KwKwK, strip-exact output. Legacy bit-reversed streams, FillOrder2 and Predictor2 deferred. No external runtime decoder.
+
+
+P2.4b.3 reuses native inflate_zlib with 64MiB output cap per strip, exact checksum/length. tiff_predictor.hpp/.cpp source-depth row-local modulo addition 8/16-bit, II/MM, chunky/planar; Predictor3 and packed Predictor2 deferred.

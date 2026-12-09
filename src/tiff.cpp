@@ -1,6 +1,8 @@
 #include "tiff.hpp"
 #include "tiff_packbits.hpp"
 #include "tiff_lzw.hpp"
+#include "tiff_predictor.hpp"
+#include "deflate.hpp"
 #include <algorithm>
 #include <array>
 #include <map>
@@ -83,8 +85,10 @@ Image decode_tiff(View bytes){
     const auto planar=scalar(284,1);
     if(planar!=1&&planar!=2)bad();
     const auto compression=scalar(259,1);
-    if((compression!=1&&compression!=32773&&compression!=5)||scalar(274,1)!=1||
-       scalar(317,1)!=1||entries.contains(322)||entries.contains(323)||
+    const bool zlibCompression=compression==8||compression==32946;
+    const auto predictor=scalar(317,1);
+    if((compression!=1&&compression!=32773&&compression!=5&&!zlibCompression)||scalar(274,1)!=1||
+       (predictor!=1&&predictor!=2)||entries.contains(322)||entries.contains(323)||
        entries.contains(324)||entries.contains(325))bad();
     const auto depths=entries.contains(258)?values(258,spp):std::vector<std::uint32_t>(spp,1);
     const auto depth=depths.front();
@@ -92,10 +96,11 @@ Image decode_tiff(View bytes){
     if(photo==2){if(depth!=8&&depth!=16)bad();}
     else if(depth!=1&&depth!=2&&depth!=4&&depth!=8&&!(photo<=1&&depth==16))bad();
     if(alpha&&depth!=8&&depth!=16)bad();
+    if(predictor==2&&((depth!=8&&depth!=16)||(compression!=5&&!zlibCompression)))bad();
     // FillOrder=2 is supported for packed samples only; byte/word
     // bit-reversal semantics are deferred rather than silently ignored.
     const auto fill=scalar(266,1);
-    if(fill!=1&&!(fill==2&&depth<8&&compression!=5))bad();
+    if(fill!=1&&!(fill==2&&depth<8&&compression!=5&&!zlibCompression))bad();
     const auto maxSample=(1u<<depth)-1;
     std::vector<std::uint32_t> colors;
     if(photo==3){
@@ -122,7 +127,7 @@ Image decode_tiff(View bytes){
         if(compression==1){
             if(counts[i]!=size)bad();
         }else{
-            if(!counts[i]||size>limit/planes)bad();
+            if(!counts[i]||size>limit/planes||(zlibCompression&&size>pack::limit))bad();
         }
         (void)r.at(offsets[i],counts[i]);
     }
@@ -144,7 +149,12 @@ Image decode_tiff(View bytes){
             }else if(compression==5){
                 decoded[p]=decode_tiff_lzw(raw[p],rowBytes*nr);
                 raw[p]=decoded[p];
+            }else if(zlibCompression){
+                try{decoded[p]=deflate::inflate_zlib(raw[p],rowBytes*nr);}
+                catch(const std::runtime_error&){bad();}
+                raw[p]=decoded[p];
             }
+            if(predictor==2)undo_tiff_predictor2(decoded[p],rowBytes,depth,planar==2?1:spp,little);
         }
         for(unsigned yy=0;yy<nr;++yy){
             std::array<View,4> line{};

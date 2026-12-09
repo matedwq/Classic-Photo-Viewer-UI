@@ -135,3 +135,6 @@ P2.4b.1 25th CTest control bytes/mixed rows256 and malformed24, Linux mandatory 
 
 
 P2.4b.2 26th CTest 14 exact and malformed/truncated, Linux LZW34+128 analytical, libtiff128 scanlines/8 raster, 17 invalid, 8 libtiff-generated 4097x7 fixtures. Prior gates mandatory; CI pending.
+
+
+P2.4b.3 27th CTest predictor16/16 +8 invalid; Linux 68 color +640 alpha/planar analytical,640 libtiff scanlines/40 raster,40 libtiff-encoded TIFF, malformed zlib/predictor/truncated gates. Previous gates mandatory. CI pending.

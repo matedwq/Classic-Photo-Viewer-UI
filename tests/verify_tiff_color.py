@@ -5,6 +5,9 @@ import pathlib
 import struct
 import subprocess
 import sys
+import zlib
+mode=sys.argv[3] if len(sys.argv)==4 else ''
+zip_code=8 if mode=='--deflate' else 32946 if mode=='--adobe-deflate' else 0
 from tiff_packbits_encoder import encode_row
 from tiff_lzw_encoder import encode_strip
 lzw=len(sys.argv)==4 and sys.argv[3]=='--lzw'
@@ -41,11 +44,12 @@ def build(endian,photo,depth,fill=1,omit_bits=False,change=None):
     if packbits:raw=[encode_row(row) for row in raw]
     strips=[b"".join(raw[i:i+rows]) for i in range(0,h,rows)]
     if lzw:strips=[encode_strip(strip) for strip in strips]
+    if zip_code:strips=[zlib.compress(strip,(i%3)*4) for i,strip in enumerate(strips)]
     offsets=[]
     for strip in strips:offsets.append(len(data));data+=strip
     if len(data)%2:data+=b"\0"
     ifd=len(data);data[4:8]=pack("I",ifd)
-    tags={256:(4,[w]),257:(4,[h]),258:(3,[depth]*spp),259:(3,[32773 if packbits else 5 if lzw else 1]),262:(3,[photo]),266:(3,[fill]),273:(4,offsets),277:(3,[spp]),278:(4,[rows]),279:(4,[len(s) for s in strips]),284:(3,[1])}
+    tags={256:(4,[w]),257:(4,[h]),258:(3,[depth]*spp),259:(3,[zip_code or (32773 if packbits else 5 if lzw else 1)]),262:(3,[photo]),266:(3,[fill]),273:(4,offsets),277:(3,[spp]),278:(4,[rows]),279:(4,[len(s) for s in strips]),284:(3,[1])}
     if photo==3:tags[320]=(3,sum(colors,[]))
     if omit_bits:tags.pop(258)
     for k,v in (change or {}).items():
@@ -72,7 +76,7 @@ for endian in ("<",">"):
     order="II" if endian=="<" else "MM"
     for photo,depths in ((0,(1,2,4,8,16)),(1,(1,2,4,8,16)),(2,(8,16)),(3,(1,2,4,8))):
         for depth in depths:
-            for fill in ((1,2) if depth<8 and not lzw else (1,)):
+            for fill in ((1,2) if depth<8 and not lzw and not zip_code else (1,)):
                 valid(f"{order}-p{photo}-d{depth}-fill{fill}",*build(endian,photo,depth,fill))
     valid(order+"-default-bits",*build(endian,1,1,omit_bits=True))
 invalid={
@@ -89,7 +93,7 @@ for name,data in invalid.items():
     proc=subprocess.run([str(probe),str(p),str(dest)],capture_output=True,timeout=20)
     assert proc.returncode==1 and b"invalid or unsupported TIFF" in proc.stderr and not dest.exists(),name
     report["invalid"].append(name)
-assert len(report["valid"])==(34 if lzw else 52)
-report["compression"]="PackBits" if packbits else "LZW" if lzw else "None"
-print(f"Independent TIFF extended color ({report['compression']}): {len(report['valid'])}/{34 if lzw else 52} exact; {len(report['invalid'])}/7 invalid rejected PASS",flush=True)
+assert len(report["valid"])==(34 if lzw or zip_code else 52)
+report["compression"]=f"DEFLATE-{zip_code}" if zip_code else "PackBits" if packbits else "LZW" if lzw else "None"
+print(f"Independent TIFF extended color ({report['compression']}): {len(report['valid'])}/{34 if lzw or zip_code else 52} exact; {len(report['invalid'])}/7 invalid rejected PASS",flush=True)
 (out/"report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
