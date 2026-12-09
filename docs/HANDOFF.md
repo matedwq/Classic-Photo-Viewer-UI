@@ -71,3 +71,5 @@ Latest P2.2c.1 PASS 48335380933, 18/18 both, APNG8/8 and 2789 rejects. P2.2c.2 c
 Latest P2.2c.2 PASS 48336588018, 19/19 both and 216/216 independent canvases. P2.2c.3a APNG GUI and About in CI; inspect latest results, then final PNG/APNG qualification. User approved File/View/About; seven lower controls unchanged. Main 0.0.1.0 unchanged.
 
 Latest P2.2c.3a PASS 48338843057, 20/20 both, About and APNG playback/ACL PASS, EXE769536. P2.2d.1 final PNG/APNG corpus/timer tests in CI. Inspect actual results, correct failures, then P2.3 GIF. Main remains 0.0.1.0.
+
+Latest P2.2d.1 PASS 48340429836, 20/20 both, large PNG3/3, Pillow APNG16/16, real timers844/797ms, EXE769536. P2.3a.1 GIF LZW/core in CI; inspect actual results then composition and animated oracle. Main 0.0.1.0 unchanged.

@@ -205,3 +205,5 @@ P2.2c.1 PASS 48335380933, 18/18 both, APNG8/8 exact, 2789 rejected, EXE741376. P
 P2.2c.2 PASS 48336588018, 19/19 both, independent 216/216 canvases exact. P2.2c.3a adds native About (version 0.0.1.0 development, matedwq, MIT full text, icon), APNG playback controller and GUI timer, finite/infinite, rotation retention, cancellation, .apng extension and GUI/read-only/ACL tests. CI pending; main unchanged.
 
 P2.2c.3a PASS 48338843057, 20/20 both, About and APNG GUI/ACL qualified, EXE769536. P2.2d.1 final large PNG and stored independent Pillow APNG SHA256 oracle, seven invalid tests, three actual timed loops and .APNG extension, normal/ACL snapshot; no codec changes. CI pending; main unchanged.
+
+P2.2d.1 PASS run 48340429836, 20/20 both, large PNG3/3, Pillow APNG16/16, invalid7/7, actual six timers nominal792ms elapsed844/797ms. P2.2 closed qualified scope. P2.3a.1 native GIF87a/89a LZW/frame core, palettes, interlace, GCE and raw loop count, bounded output, 21st CTest and pinned independent Pillow static2/2 oracle. CI pending; GUI/composition pending.
