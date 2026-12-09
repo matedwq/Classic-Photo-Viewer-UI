@@ -29,4 +29,18 @@ Independent native recreation of the classic Windows Photo Viewer interface. No 
 | P7 | Deferred: optional supported default-viewer registration after portable release |
 | P8 | Windows compatibility matrix, hardening, stable release |
 
-Status: P1.2 in progress. Baseline builds on Windows/Linux passed; no stable release or verified legacy OS compatibility yet.
+Status: P1.2 automatic UI qualification passed (run 48286440692). Next P1.3 Strict Read-Only Architecture; no stable release or verified legacy OS compatibility yet.
+
+
+## Project documentation / Документация проекта
+
+- [Current status / Текущее состояние](docs/STATUS.md)
+- [Project plan / План проекта](docs/PROJECT_PLAN.md)
+- [Development stages / Этапы разработки](docs/DEVELOPMENT_STAGES.md)
+- [Architecture / Архитектура](docs/ARCHITECTURE.md)
+- [CI and testing / Тестирование](docs/TESTING.md)
+- [Decoder research / Аудит JPEGSnoop](docs/DECODER_REUSE_AUDIT.md)
+- [Development history / История](docs/HISTORY.md)
+- [New chat handoff / Продолжение в новом чате](docs/HANDOFF.md)
+
+The current STATUS and roadmap take precedence over older historical proposals. The active development branch is P1_native_ui_bmp. No automatic merge to main or stable release.

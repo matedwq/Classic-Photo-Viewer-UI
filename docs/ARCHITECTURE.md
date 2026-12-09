@@ -1,0 +1,61 @@
+# Архитектура и технические решения
+
+Редакция 2026-12-09. Фактическое состояние — [STATUS.md](STATUS.md). План — [PROJECT_PLAN.md](PROJECT_PLAN.md).
+
+## Рабочее приложение
+
+```text
+ClassicPhotoViewer.exe (Win32, x64)
+  File / View + seven read-only buttons
+  Open / WM_DROPFILES / CLI -> read-only file input
+  Format decoder -> bounded in-memory Image (top-down BGRA)
+  View state -> fit / zoom / pan / rotate / slideshow
+  GDI rendering
+  Embedded original assets -> native inflate -> native PNG -> toolbar
+```
+
+Целевой интерфейс декодера: bounded span<const uint8_t> -> Image либо контролируемая ошибка; текущий Image из src/bmp.hpp содержит width, height и vector<uint8_t> pixels, top-down straight BGRA. В дальнейшем нужен единый dispatch и memory budget для всех форматов. Не смешивать декодирование и вывод файлов.
+
+| Файл | Роль |
+|---|---|
+| src/main.cpp | Win32 UI, меню, открытие, навигация, zoom/rotate/pan, fullscreen, slideshow; условный диагностический код |
+| src/bmp.hpp/.cpp | Image и нативный BI_RGB BMP 24/32 bit |
+| src/deflate.hpp/.cpp | RFC1950/1951 native inflate; build-time encoder stored/fixed/dynamic/adaptive |
+| src/asset_pack.hpp/.cpp, asset_entropy.cpp | bounded raw/RLE/LZSS/Huffman и hybrid для сравнительных тестов |
+| src/png.hpp/.cpp | собственный noninterlaced RGB/RGBA PNG 8 bit, CRC/Adler, фильтры None/Sub/Up/Average/Paeth, RGB tRNS |
+| src/embedded_graphics.hpp/.cpp | lazy unpack выбранного массива, refs, PNG decoding |
+| src/toolbar_art.hpp/.cpp | точные sprite frames, alpha composition, background pieces, geometry 96/120 DPI |
+| src/zoom_model.hpp | fit-to-16x, 101 logarithmic positions, wheel bounds |
+| src/app_icon.rc.in | стандартный PE icon resource 101 |
+| tools/capture_graphics.cpp | build-only захват ресурсов из локального DLL Windows 10 |
+| tools/pack_benchmark.cpp | native packing benchmark и генерация C++ headers |
+| tools/verify_png_pixels.cpp | отдельный WIC oracle, не часть production EXE |
+| src/asset_probe.cpp | отдельный linked-size diagnostic |
+| tests/ | переносимые unit/regression tests |
+| CMakeLists.txt | C++23, static CRT, cpv_codec, viewer и test/tool targets |
+
+cpv_visual_probe компилируется из того же src/main.cpp с CPV_VISUAL_PROBE; пишет только диагностические BMP/отчёты и собственные fixtures. Не распространять этот инструмент в стабильном пользовательском архиве. Текущий viewer содержит --verify-graphics и --graphics-preview для разработки; перед стабильным выпуском отдельно решить, удалить ли диагностические режимы из production.
+
+## Графика
+
+Из локального Windows 10 PhotoViewer.dll извлечены 119 PNG (114 уникальных), 761262 байта raw; dedup 637023. Три icon groups одинаковы: 16 кадров с 16/24/32/48/64 px в различных глубинах и 256px PNG; PE icon сверяется побайтово. 119 PNG — 8-bit RGB/RGBA, noninterlaced. PNG pixel oracle: 554972 pixels, 2219888 BGRA sample bytes exact.
+
+Финальный выбор P1.2b.3c: **DEFLATE Dynamic depth 128** (341952 bytes + 952 bytes refs = 342904). Сравнение linked EXE: baseline 370176, raw 1015296, LZSS 761344, LZSS+Huffman 747008, fixed 751104, dynamic 732672 bytes. Это диагностические варианты, не текущий EXE. Иные compression methods остаются в исходниках и инструментах; не подключать в production без необходимости. Generated artwork хранится на раннере; не коммитить исходные изображения/ресурсные массивы Microsoft.
+
+Оригинальная панель использует семь кнопок и четыре состояния. Два нативных набора 96/120 DPI; иные DPI масштабируются. ID Zoom 4019/4239, Actual 4124/4245, Fit 4179/4248, Previous 4006/4227, Slide 4000/4221, Next 4003/4224, Rotate Left 4009/4230, Right 4012/4233. Фон 4146/4147/4148/4149/4178 и 4260/4263/4266/4269/4272. 26 mapping IDs, 64 cropped frames, 56 composed states. Точный visual parity оригинального окна не доказан.
+
+## UI и read-only
+
+File содержит Open (Ctrl+O). View содержит Fit (0), Actual (1), Full screen (F11), Slide show (F5). Нижняя панель: Zoom, Actual/Fit, Previous, Slide, Next, Rotate left/right. Английские literal tooltips: Zoom; Actual size; Fit to window; Previous (Left arrow); Play slide show (F5); Next (Right arrow); Rotate counterclockwise; Rotate clockwise. Tooltips delay 500ms. TOOLINFO V2 64 bytes прошла Windows runner; V1/full fallback. No Print, E-mail, Burn, Delete, Save, Export. Pan, wheel accumulation, arrow navigation, Escape. Slide interval 3000 ms, wrap; skip invalid BMP, stop when no alternative valid image. Manual navigation stops at edges. Sorting currently case-insensitive lexical.
+
+Сейчас загрузка синхронная, input max 256 MiB, BMP decoded-pixel budget 256 MiB, internal PNG/inflate 64 MiB bounds; это не окончательные пределы размеров изображений. Read-only открытие через ifstream; in-memory rotations reset upon reopening. Полный тест SHA-256, timestamps, metadata, ACL ещё не выполнен.
+
+Проверка DPI логическими значениями 96/120/144/192 при двух размерах окна, system-DPI aware. Per-monitor DPI и интерактивный original reference не квалифицированы. Минимальный client tracking размер 360x240 logical px — текущий выбранный default.
+
+## Декодеры: техническое исследование
+
+См. [DECODER_REUSE_AUDIT.md](DECODER_REUSE_AUDIT.md). JPEGSnoop main ee6e05fa57b52b21e4ed14e35a35f3d104d6d25a исследован без импорта кода. JPEG: scan Huffman, IDCT, YCbCr, AVX2; исходный legacy поддерживает SOF0/SOF1, SOF2 не поддерживает. PNG/RAW/TIFF в основном native structure + WIC; WebP libwebp; HEIF/AVIF WIC/libheif. Не копировать GPL-реализации в MIT-проект. Независимая реализация по спецификациям, формальным алгоритмам и собственным тестовым данным.
+
+## Совместимость и безопасность
+
+NT 6.1 baseline, C++23 MSVC static CRT, Win32 system DLL разрешены для UI/IO, не для pixel decode. Реальный перечень imports и старые ОС ещё предстоит проверить. Параметры всех декодеров проверять до allocation и умножения; неизвестные/неподдерживаемые форматы отклонять явно; bounded loops и allocations; fuzzy/malformed corpora, reference oracle, SIMD parity. Никакой автоматической коррекции или экспорта файлов. No network/telemetry in viewer.

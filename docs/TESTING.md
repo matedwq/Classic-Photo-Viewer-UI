@@ -1,0 +1,70 @@
+# Сборка, CI, тестирование и правила приёмки
+
+Редакция 2026-12-09. [GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions). Текущая ветка P1_native_ui_bmp.
+
+## Раннеры и build
+
+- Windows self-hosted: windows10-builder-01-cpv, labels self-hosted/Windows/X64/cpv, Windows 10 IoT Enterprise LTSC 21H2 build19044, VS2022 Build Tools C:\BuildTools2022, MSVC 19.44.35230, CMake 3.31.6-msvc6 (зафиксировано при первичной квалификации).
+- Linux self-hosted: ubuntu24-builder-01-cpv, labels self-hosted/Linux/X64/cpv, Ubuntu 24.04, GCC13.3, Git2.43 (зафиксировано при первичной квалификации).
+- SHA-256 Git repository: стандартный checkout ранее падал из-за SHA1/SHA256 mismatch. Workflow выполняет git init --object-format=sha256, exact triggering commit fetch, проверяет HEAD, использует отдельную source-<run_id>-<attempt> директорию, временную маскированную авторизацию.
+- Windows shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}". Не менять ExecutionPolicy системы. CMake discovery через PATH/vswhere и проверенные локальные пути. Не переносить секреты/токены в логи, файлы или документы.
+- Workflow .github/workflows/build.yml: push main/P1_native_ui_bmp и workflow_dispatch, concurrency на ref. Не использовать стандартный checkout без подтверждения SHA256 поддержки.
+- Windows рабочая сборка сначала собирает native capture/benchmark, захватывает ресурсы локального Windows 10 DLL, генерирует icon RC и packed_graphics.hpp из variants/dynamic, пересобирает viewer с CPV_ORIGINAL_ICON и CPV_EMBEDDED_GRAPHICS. Простой CMake build без generated assets — только baseline, не полноценная сборка с оригинальной графикой.
+
+## Команды (каждая строго в одну строку)
+
+Linux из корня checkout:
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+Windows из корня checkout, если CMake/VS доступны в PATH:
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+```
+
+Для полной оригинальной графики использовать проверенный workflow. Сборки с generated headers создаются на раннере. Не обещать готовую ссылку на новый EXE до завершения CI и проверки artifact ID.
+
+## Набор автоматических проверок
+
+| Проверка | Платформа |
+|---|---|
+| native_bmp | Windows / Linux |
+| native_asset_pack | Windows / Linux |
+| native_deflate | Windows / Linux |
+| native_png_rgb_rgba | Windows / Linux |
+| native_toolbar_art | Windows / Linux |
+| native_zoom_model | Windows / Linux |
+| tests/verify_deflate_interop.py — 6 datasets × 4 modes | Linux, Python stdlib zlib только test oracle |
+| Asset capture, dedup, packing, 119 PNG CRC/IDAT and pixel verification | Windows |
+| cpv_verify_png_pixels — независимый WIC BGRA oracle | Windows, отдельный EXE |
+| Standalone copied viewer --verify-graphics | Windows |
+| PE icon payload comparison | Windows |
+| cpv_visual_probe — UI contract, zoom, navigation, fullscreen, real timer, Unicode drop, accelerators, DPI matrix, GDI count | Windows |
+
+Тесты Release используют явные проверки/исключения, не отключаемый assert. Будущие тесты декодеров должны включать нормальные, редкие и некорректные файлы; сравнение с независимым эталоном, bounded input, memory safety. Test-only oracle не превращается в production dependency.
+
+## Правила работы по этапам
+
+1. Получить актуальную ветку/commit и Actions run, проверить conclusion обоих jobs и релевантные logs, не угадывать по предыдущему сообщению.
+2. Отдельно указать PASS, FAIL, SKIP, NOT RUN. Если провалена обязательная проверка, сначала локализовать и исправить, а не объявлять этап завершённым.
+3. Уточнить технические критерии следующего подэтапа, внести реальные изменения в код/тесты и STATUS/HISTORY. Предпочитать один атомарный commit с проверкой expected parent при обновлении ветки.
+4. Найти фактический новый run ID. Отдать ссылки на CI, commit, последний успешный EXE и status. Не публиковать ложный PASS для queued/in_progress.
+5. Сохранять полные предыдущие результаты, отклонённые гипотезы и открытые недостатки. Не раздувать активный STATUS: подробности в HISTORY.
+6. Не тратить итерации на повторное исследование закрытого вопроса без конкретного дефекта. Не убирать проверки ради зелёного CI. Не менять main, релизы, runner configuration или чужие проекты без согласованного основания.
+
+## Границы текущей квалификации
+
+Session 0: оригинальный viewer не удалось получить как видимое эталонное окно, original reference SKIP. Наши captures используют реальный HWND и production rendering functions, но offscreen. Проверка реального WM_TIMER выполнена; ручное взаимодействие и оригинальный pixel parity не доказаны. GDI lifetime — ограниченная проверка repeated render, не proof отсутствия любых утечек. Logical DPI matrix не равна per-monitor DPI. Не заявлять Windows 7/Server поддержку до фактической квалификации.
+
+## P1.3: обязательные будущие тесты
+
+Тестовые файлы создавать в изолированной директории. Сравнивать SHA-256, размер, LastWriteTime, атрибуты, метаданные и перечень содержимого до/после. Проверить write-denied ACL на тестовых объектах, отсутствие sidecars и дополнительных файлов. Не считать OS-managed LastAccessTime нарушением, но документировать факт. Проверка read-only должна покрывать открыть/ошибку открытия, rotation, zoom, pan, folder navigation, fullscreen, slideshow, закрытие, повторное открытие. Запись diagnostic BMP/отчётов разрешена только в отдельной тестовой области. Тесты и аудит P1.3 пока не выполнены.
+
+## Результаты и артефакты
+
+См. [STATUS.md](STATUS.md), [HISTORY.md](HISTORY.md). ZIP Actions artifacts имеют срок хранения и требуют доступ к private repo; сохранять нужные checkpoint builds на раннере/локально перед истечением, не объявлять сохранение без проверки. В рабочем релизе оставлять только согласованный EXE/исходники, без tool binaries и тестовых материалов.

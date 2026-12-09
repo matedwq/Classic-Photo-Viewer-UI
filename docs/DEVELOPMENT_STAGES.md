@@ -1,0 +1,68 @@
+# Этапы разработки и критерии приёмки
+
+Редакция 2026-12-09. Текущее состояние — [STATUS.md](STATUS.md). PASS ниже означает подтверждённую автоматическую квалификацию в заявленном объёме, а не все возможные сценарии.
+
+## P0 / P1 — фундамент
+
+| Подэтап | Задача / критерий | Состояние |
+|---|---|---|
+| P0 | Архитектура, репозиторий, требования, build baseline | PASS |
+| P1.1 / P1.1a–e | C++23, CMake, Win32, BI_RGB BMP 24/32 bit; SHA-256 checkout, Windows/Linux CI | PASS |
+| P1.2a / a.1 | Базовый UI, исправление идентификатора Escape | PASS |
+| P1.2b.1 | Локальный захват оригинальных ресурсов, 16 кадров иконки | PASS |
+| P1.2b.2 | Инвентаризация, 119 PNG, 114 уникальных, атлас | PASS |
+| P1.2b.3a | RLE/LZSS, dedup, roundtrip | PASS |
+| P1.2b.3b.1 | Huffman и LZSS+Huffman | PASS |
+| P1.2b.3b.2a / .1 | RFC1950/1951, native inflate, fixed/stored, реальные IDAT | PASS |
+| P1.2b.3b.2b / .1 | Native dynamic DEFLATE, 24 независимых zlib-проверки | PASS |
+| P1.2b.3c | Сравнение реальных EXE, выбор Dynamic depth128 | PASS, закрыто |
+| P1.2b.4a | Встроенный архив, RGB/RGBA PNG 8 bit, BGRA exact 119/119 | PASS |
+| P1.2b.4b | Оригинальные кнопки, 16 спрайтов, 64 кадра | PASS |
+| P1.2b.4c | 10 фрагментов фона, 26 ID, 56 композиций | PASS |
+| P1.2b.5a | Снимки и визуальная квалификация | PASS собственных снимков; оригинал SKIP |
+| P1.2b.5b / .1, P1.2c | File/View, семь кнопок, TOOLINFO V2, английские подсказки | PASS, 8/8 текстов |
+| P1.2d.1 | Вертикальный Zoom, 505 mappings, навигация, пропуск повреждённых BMP | PASS |
+| P1.2e.1 / .2 | Fullscreen/slideshow, таймер, сохранение окна | PASS после исправления |
+| P1.2f.1 / .1a | Empty state, Unicode drag/drop, поворот, accelerators, DPI 8/8, GDI lifetime | PASS |
+| P1.3 | Strict Read-Only Architecture | **Следующий** |
+
+Автоматический UI принят в имеющемся объёме. Ручной визуальный паритет, реальное наведение мыши, per-monitor DPI и старые Windows не приняты. Не возобновлять бесконечно исследования сжатия/пиксельного паритета без конкретного обнаруженного дефекта.
+
+## P1.3 — следующий этап (предлагаемая разбивка)
+
+| Подэтап | Результат / gate |
+|---|---|
+| P1.3a | Аудит всех путей чтения/записи. Единый ограниченный read-only вход в декодеры, безопасная работа с путями и отказами доступа. Проверить отсутствие производственных путей Save/Export/Repair/Delete/sidecar. |
+| P1.3b | Сгенерировать отдельный набор тестовых BMP; снимки файлов и каталогов до/после: SHA-256, размер, LastWriteTime, атрибуты, встроенные метаданные, имена/потоки при доступности. Выполнить открытие, навигацию, rotate, zoom/pan, fullscreen, slideshow, закрытие, повторное открытие. |
+| P1.3c | Отдельный сценарий read-only attribute и ACL deny write/delete (только одноразовые тестовые файлы/каталоги). Доказать, что тестовый доступ на запись действительно запрещён, а чтение работает. Не менять ACL пользовательских файлов, репозитория или системных каталогов. |
+| P1.3d | Итоговый Windows gate; документировать исключение OS last-access, отделить диагностические записи от production. Проверить регрессию всех шести CTest и UI. |
+
+Можно объединить подэтапы при небольшом объёме; не отмечать PASS до получения реальных результатов. Не использовать опасные проверки записи на настоящих фотографиях.
+
+## P2 — основные нативные декодеры
+
+| Подэтап | Реализация / gate |
+|---|---|
+| P2.1a | JPEG baseline SOF0, 8 bit Huffman; bounded marker parsing (SOI/EOI, DQT, DHT, SOF, SOS, DRI), bit stuffing, restart, zigzag, dequant, IDCT, grayscale, YCbCr subsampling, BGRA; независимая реализация без GPL-копирования |
+| P2.1b | Независимая сверка JPEG с тестовым эталоном: размеры, цвет, допуски округления IDCT, 4:4:4/4:2:2/4:2:0, odd dimensions, restart, некорректные таблицы, обрезанные файлы, лимиты; подключение открытия и навигации в GUI после gate |
+| P2.1c | Progressive SOF2, multiple scans, DC/AC first/refinement, EOBRUN; SOF1 и дополнительные цветовые варианты RGB/CMYK/YCCK, если подтверждены требованиями и fixtures |
+| P2.1d | Runtime-dispatched AVX2 (сначала IDCT), scalar fallback; CPUID/OSXSAVE/XGETBV, cross-platform parity, измерение скорости/памяти |
+| P2.2a | Расширение существующего PNG: grayscale, indexed palette, tRNS, bit depths 1/2/4/8/16, Adam7, input/output budgets |
+| P2.2b | APNG: acTL/fcTL/fdAT, frame bounds, blend/dispose, timing, default image; затем GUI playback и malformed tests |
+| P2.3 | GIF87a/89a, LZW, palettes, transparency, interlace, animation/disposal |
+| P2.4 | TIFF/BigTIFF: IFD, strips/tiles, endian, uncompressed/PackBits/LZW/DEFLATE/JPEG и варианты цвета поэтапно; multipage |
+
+Обязательные требования для каждого кодека: чистый вход bytes/span, результат в памяти, никакого MFC или вызовов OS codec, контролируемая арифметика, размеры/лимиты, некорректные файлы, независимый oracle только в тестах. Собственные декодеры не гарантируют побитового равенства JPEG между разными корректными IDCT; допуски должны быть заранее определены и документированы.
+
+## P3 / P4 — расширенные форматы
+
+P3.1 WebP (RIFF, VP8L, VP8, alpha, animation); P3.2 HEIF/HEIC (ISO BMFF, items/properties, HEVC); P3.3 AVIF (BMFF + AV1); P3.4 JPEG XL. Это крупные независимые кодеки; структурный парсер не равен пиксельному декодеру. Каждый разбивать на исследование спецификации, базовый decode, regression и GUI integration.
+
+P4.1 DNG/TIFF-RAW; P4.2 NEF/CR2/CR3/ARW/RAF и другие camera RAW; P4.3 PSD/EXR/JPEG 2000 и дополнительные форматы. Сначала bounded container parsing, embedded preview как явно обозначенный preview, затем реальное RAW decoding/demosaic. Не объявлять RAW supported только по наличию JPEG-превью. Точный список форматов, версии и профили уточняются при реализации.
+
+## P5–P8
+
+- P5: измеряемые SIMD/CPU-оптимизации, отдельные scalar paths, async worker + cancel/generation, bounded LRU/cache, большие изображения и контролируемый memory budget. Не повышать лимиты без расчётов и тестов.
+- P6: EXIF orientation, ICC, HDR/bit depth, полноценное отображение анимации и многостраничных файлов; исходники неизменны. Поддержку цветового преобразования и HDR квалифицировать отдельно от декодирования.
+- P7: опционально, после portable выпуска и явного согласования: поддерживаемые Windows механизмы ассоциаций/default app, без обхода UserChoice, без удаления/подмены системного PhotoViewer.dll. Системную интеграцию не включать сейчас.
+- P8: реальные Windows 7/10/11 и Server, проверка PE imports, launch, GUI, codec tests, malformed/fuzzing, performance, packaging, лицензии, стабильный portable релиз. Точный порядок P7/P8 не блокирует автономный выпуск; P7 отложен.
