@@ -98,3 +98,8 @@ Latest P2.4a.2a PASS 48356621901, 24/24 both, TIFF37+52 exact, WIC6/6, 25 invali
 
 
 Latest P2.4a.2b PASS 48357994913, 24/24 both, TIFF217 exact, libtiff128 scanlines/8 raster, WIC6. P2.4b.1 native PackBits core CI pending; after PASS P2.4b.2 TIFF LZW. Main remains 0.0.1.0.
+
+
+## Stable release checkpoint after P2.4 (user decision, 2026-12-09)
+
+After the complete P2.4 TIFF/BigTIFF implementation and final mandatory qualification, promote the qualified production sources to main and publish a new stable GitHub release with architecture explicitly identified as Windows x64 (AMD64). Proposed version: 0.0.2.0; suggested asset: ClassicPhotoViewer-0.0.2.0-windows-x64.exe, plus source archive. Update source/build version, About, PE metadata if present, README and release notes consistently. Keep production main clean: no test fixtures, diagnostic executables, reports or working artifacts in the release package; preserve development/test history on its working branch. Verify the final release build and mandatory regression/read-only gates, PE32+/AMD64 and imports; describe only qualified formats and OS support, preserve existing licensing/artwork distribution gate (do not publish unlicensed artwork). Existing stable 0.0.1.0 remains unchanged until this checkpoint. This decision does not authorize promotion or release before P2.4 final PASS.

@@ -47,3 +47,8 @@ Windows 7 SP1; Windows 10; Windows 11; Windows Server 2008 R2 SP1, 2012, 2012 R2
 ## 6. Управление проектом
 
 Пользователь определяет требования и проводит ручные проверки. Ассистент проверяет реальные логи GitHub Actions, вносит изменения и фиксирует результат документами. После каждого этапа обновлять STATUS, добавлять запись HISTORY с commit/run/artifact IDs и сохранять список нерешённых проблем. Не менять глобальную конфигурацию раннеров или рабочие ветки без необходимости. Не обещать фоновой работы.
+
+
+## Stable release checkpoint after P2.4 (user decision, 2026-12-09)
+
+After the complete P2.4 TIFF/BigTIFF implementation and final mandatory qualification, promote the qualified production sources to main and publish a new stable GitHub release with architecture explicitly identified as Windows x64 (AMD64). Proposed version: 0.0.2.0; suggested asset: ClassicPhotoViewer-0.0.2.0-windows-x64.exe, plus source archive. Update source/build version, About, PE metadata if present, README and release notes consistently. Keep production main clean: no test fixtures, diagnostic executables, reports or working artifacts in the release package; preserve development/test history on its working branch. Verify the final release build and mandatory regression/read-only gates, PE32+/AMD64 and imports; describe only qualified formats and OS support, preserve existing licensing/artwork distribution gate (do not publish unlicensed artwork). Existing stable 0.0.1.0 remains unchanged until this checkpoint. This decision does not authorize promotion or release before P2.4 final PASS.
