@@ -29,7 +29,7 @@ Independent native recreation of the classic Windows Photo Viewer interface. No 
 | P7 | Deferred: optional supported default-viewer registration after portable release |
 | P8 | Windows compatibility matrix, hardening, stable release |
 
-Status: P1.2 automatic UI qualification passed (run 48286440692). P1 automatic UI and strict read-only qualification PASS (run 48290102171); P2.1a.1 native JPEG SOF0 synthetic PASS (run 48291868241); P2.1b.1 WIC 12/12 PASS; P2.1b.2 JPEG/BMP GUI integration in qualification; no stable release or verified legacy OS compatibility yet.
+Status: P1.2 automatic UI qualification passed (run 48286440692). P1 automatic UI and strict read-only qualification PASS (run 48290102171); P2.1a.1 native JPEG SOF0 synthetic PASS (run 48291868241); P2.1b.1 WIC 12/12 PASS; P2.1b.2 JPEG/BMP GUI integration PASS (run 48293809085); first limited milestone release 0.0.1.0 publication requested; next P2.1c.1; no stable release or verified legacy OS compatibility yet.
 
 
 ## Project documentation / Документация проекта

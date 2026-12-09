@@ -1,0 +1,98 @@
+name: Publish 0.0.1.0 qualified checkpoint
+on:
+  push:
+    branches: [P1_native_ui_bmp]
+    paths: ['.github/workflows/release-0.0.1.0.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: cpv-release-0.0.1.0
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: [self-hosted, Linux, X64, cpv]
+    steps:
+      - name: Verify qualification and publish exact binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.error, hashlib, io, zipfile
+          repo = os.environ["GITHUB_REPOSITORY"]
+          if repo != "matedwq/Classic-Photo-Viewer-UI":
+              raise RuntimeError("unexpected repo")
+          root = "https://api.github.com/repos/" + repo
+          token = os.environ["GH_TOKEN"]
+          main = "e8922a368d3a076131f7b6dbf511fbdc16b7f7b317fca5531c4031cb938abc87"
+          qualified = "a778b4882d1a268773872f85d36989e3ffa88a71ce7068fc51ffabfbc702e4fa"
+          digest = "4d20f8b7c26069ae2465f958ee2e5ceb90d86e2d44dc397c0fc713bb198e47c9"
+          tag = "0.0.1.0"
+          def request(url, method="GET", payload=None, typ="application/json"):
+              headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Content-Type":typ,"User-Agent":"CPV-release"}
+              return urllib.request.urlopen(urllib.request.Request(url,data=payload,headers=headers,method=method),timeout=60)
+          def api(path, method="GET", data=None):
+              with request(root+path,method,None if data is None else json.dumps(data).encode()) as r:
+                  return json.load(r)
+          if not api("")["private"]:
+              raise RuntimeError("Original artwork redistribution rights unresolved; private release only")
+          if api("/branches/main")["commit"]["sha"] != main:
+              raise RuntimeError("main moved")
+          run=api("/actions/runs/48293809085")
+          if run["head_sha"]!=qualified or run["status"]!="completed" or run["conclusion"]!="success":
+              raise RuntimeError("qualification mismatch")
+          artifact=api("/actions/artifacts/16279552472")
+          if artifact["expired"] or artifact["workflow_run"]["id"]!=48293809085:
+              raise RuntimeError("artifact mismatch")
+          # Download redirect without forwarding GitHub Authorization to signed storage.
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          try:
+              resp=opener.open(urllib.request.Request(root+"/actions/artifacts/16279552472/zip",headers={"Authorization":"Bearer "+token,"User-Agent":"CPV-release"}),timeout=60)
+              with resp: raw=resp.read()
+          except urllib.error.HTTPError as e:
+              if e.code not in (301,302,303,307,308): raise
+              location=e.headers["Location"]
+              if not location.startswith("https://"): raise RuntimeError("unsafe artifact redirect")
+              with urllib.request.urlopen(location,timeout=60) as resp: raw=resp.read()
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              if z.namelist()!=["ClassicPhotoViewer.exe"]: raise RuntimeError("unexpected artifact contents")
+              exe=z.read("ClassicPhotoViewer.exe")
+          if len(exe)!=721408 or hashlib.sha256(exe).hexdigest()!=digest:
+              raise RuntimeError("EXE size/hash mismatch")
+          print("Qualified executable SHA256:",digest,flush=True)
+          # Never replace an existing release or tag.
+          for path in ("/releases/tags/"+tag,"/git/ref/tags/"+tag):
+              try: api(path)
+              except urllib.error.HTTPError as e:
+                  if e.code!=404: raise
+              else: raise RuntimeError("release/tag already exists: "+path)
+          body = """First portable milestone release: BMP and baseline JPEG (SOF0, 8-bit, single scan).
+          
+          - Native C++23 Win32/GDI, static CRT; one EXE, no external runtime codecs.
+          - Classic Windows 10 toolbar, English tooltips, File/View, zoom, rotate in memory, mixed navigation, fullscreen and slideshow.
+          - Read-only qualification including NTFS ACL and alternate streams.
+          - Windows/Linux 8/8, independent WIC JPEG 12/12, zlib 24/24; all mandatory checks passed.
+          
+          **Scope:** Progressive/multiscan JPEG, CMYK/YCCK, user PNG and other formats not supported yet. Legacy Windows launch and exact interactive visual parity not qualified. Pillow reference SKIP. Private checkpoint release; original artwork redistribution rights unresolved.
+          
+          Exact tested binary from [run 48293809085](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48293809085), source revision a778b4882d1a268773872f85d36989e3ffa88a71ce7068fc51ffabfbc702e4fa. Clean production source in main e8922a368d3a076131f7b6dbf511fbdc16b7f7b317fca5531c4031cb938abc87 (test-only branches removed; no newly rebuilt binary).
+          
+          EXE: 721408 bytes. SHA-256: 4d20f8b7c26069ae2465f958ee2e5ceb90d86e2d44dc397c0fc713bb198e47c9.
+          """
+          release=api("/releases","POST",{"tag_name":tag,"target_commitish":main,"name":"Classic Photo Viewer UI 0.0.1.0","body":body,"draft":True,"prerelease":False})
+          url=release["upload_url"].split("{")[0]+"?name=ClassicPhotoViewer.exe"
+          with request(url,"POST",exe,"application/octet-stream") as response: asset=json.load(response)
+          if asset["size"]!=len(exe) or asset["state"]!="uploaded":
+              raise RuntimeError("asset upload verification failed; draft retained")
+          if asset.get("digest") and asset["digest"]!="sha256:"+digest:
+              raise RuntimeError("uploaded asset digest mismatch; draft retained")
+          published=api("/releases/"+str(release["id"]),"PATCH",{"draft":False,"make_latest":"true"})
+          if published["draft"] or published["tag_name"]!=tag: raise RuntimeError("publication failed")
+          print("Published:",published["html_url"],flush=True)
+          print("Asset:",asset["browser_download_url"],flush=True)
+          PY

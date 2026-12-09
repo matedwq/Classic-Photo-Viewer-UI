@@ -34,3 +34,6 @@
 ## Следующий конкретный шаг
 
 P2.1b.1 WIC 12/12 PASS, Pillow SKIP. P2.1b.2 production signature dispatch and mixed-format read-only/ACL qualification in CI. Verify actual run; fix confirmed failures, then P2.1c progressive/multiscan, P2.1d SIMD. Real camera corpus and Pillow reference remain open.
+
+## Latest checkpoint superseding earlier text
+P2.1b.2 PASS run 48293809085; main clean snapshot e8922a368d3a076131f7b6dbf511fbdc16b7f7b317fca5531c4031cb938abc87 and private release 0.0.1.0 publication requested. Check actual GitHub release status. Next P2.1c.1 Progressive JPEG SOF2 on working branch; main only updated on explicitly approved releases.

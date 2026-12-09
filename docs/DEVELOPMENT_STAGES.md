@@ -73,3 +73,5 @@ Independent scalar SOF0 core and synthetic fixtures; CI pending. Follow-up P2.1b
 P2.1a.1 PASS run 48291868241 (7/7 both). P2.1b.1 in CI: centered bilinear reconstruction, independent WIC mandatory and Pillow optional; generated images only, real camera corpus and GUI gate remain. P2.1b.2 after independent validation.
 
 P2.1b.1 PASS WIC 12/12, Pillow SKIP, run 48292809241. P2.1b.2 GUI integration in CI: signature dispatch, JPEG/BMP navigation, read-only/ACL regression. P2.1c next after PASS.
+
+P2.1b.2 PASS run 48293809085. First limited milestone release 0.0.1.0 requested; main clean snapshot e8922a368d3a076131f7b6dbf511fbdc16b7f7b317fca5531c4031cb938abc87. Next P2.1c.1 Progressive JPEG SOF2.
