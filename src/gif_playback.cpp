@@ -53,9 +53,11 @@ const Image& GifCanvas::show(const GifFrame& f){
         for(std::uint32_t x=0;x<w;++x)if(src[4*x+3])std::copy_n(src+4*x,4,dst+4*x);
     }
     x_=f.x;y_=f.y;w_=w;h_=h;pending_=f.dispose;
-    // Transparent animations clear to transparent; opaque frames on an
-    // opaque initial screen restore the logical-screen background.
-    clear_=(f.transparent_index||initial_[3]==0)?Pixel{}:background_;
+    // Transparency in a later delta frame only skips source pixels.
+    // It must not turn an opaque logical screen into a transparent one.
+    // Preserve the initial screen policy: transparent animations clear to
+    // transparent; opaque animations restore the GLOBAL background color.
+    clear_=initial_[3]==0?Pixel{}:background_;
     previous_=std::move(saved);
     return canvas_;
 }

@@ -1,6 +1,10 @@
-"""Stored Pillow 12.3.0 encoder/decoder oracle, generated locally.
-BGRA hashes normalize fully transparent RGB only. Two canvas resets are
-compared independently of finite/infinite timing policy (portable CTest).
+"""Stored Pillow 12.3.0 GIF oracle plus independent GIF89a composition.
+For opaque screens Pillow's full-animation decoder differs in disposal
+to background when a delta frame declares transparency. Preserve its
+original hashes and require exact spec-policy hashes, independently derived
+by decoding isolated rectangles with Pillow and composing on the logical
+screen. Reproduce with reproduce_gif_canvas_oracle.py (Pillow test-only).
+Transparent RGB is normalized; no pixel tolerance or ignored regions.
 """
 import base64
 import hashlib
@@ -25,6 +29,14 @@ fixtures=[
 "R0lGODlhCQAHAIEBANwyRhS+UAAAAAAAACH5BAQDAAAALAAAAAAJAAcAAAgXAAEIHDgwgMEABAEcREhwYcKHECM+DAgAIfkECQcAAgAsAAABAAUABACB3DJGMlDcAAAAAAAACA8AAQQYGEAgQYMDBRAMEBAAIfkEDAQAAAAsAAAAAAkABwCB3DJGFL5QAAAAAAAACBcAAQgcSBBAgIMBCiJMSHBhwYcQIxIMCAAh+QQFCgACACwCAAEABQAEAIHcMkYyUNwAAAAAAAAIDwABBBgYQCBBgwMFEAwQEAA7",
 "6a7c626422dcc21677b6ef76293a91b5f73a3c58985dddca46e4b1218d7ba707",
 "bb69d3454eb1225e3278b1c81e845333cd702e14a17d9453ccc2124122066b82")]
+# Independently derived from original immutable GIF bytes, not native output.
+# Opaque logical screen: global palette index 1 = RGB(20,190,80).
+spec_hashes={
+    "finite":"7818d16b79f3e5a0259f767b26c0b54a01c83b9e929e1cfe4e7ed347169c9dc6",
+    "once":"228ad8e31325bedda4a845f00d79e21c9cc9a7185a5408d819aa76fe52c522c8",
+    "infinite":"ea99f38f04a0bba90ff6b85d4a446eb714bd17a47b811a04d181117f5540f408",
+}
+difference_coords=[(0,1),(1,1),(0,2),(1,2),(0,3),(1,3),(0,4),(1,4),(2,4)]
 report=[]
 for name,loop,b64,source_hash,pixel_hash in fixtures:
     data=base64.b64decode(b64,validate=True)
@@ -34,9 +46,23 @@ for name,loop,b64,source_hash,pixel_hash in fixtures:
     subprocess.run([str(probe),str(src),str(dst)],check=True)
     actual=dst.read_bytes()
     assert len(actual)==16+9*7*4*8 and struct.unpack("<IIII",actual[:16])==(9,7,4,loop),name+" metadata"
-    assert hashlib.sha256(actual).hexdigest()==pixel_hash,name+" independent canvas mismatch"
+    observed=hashlib.sha256(actual).hexdigest()
+    assert observed==spec_hashes[name],name+" independent GIF89a canvas mismatch: "+observed
+    # Independently require the original Pillow hash after EXACTLY the
+    # documented discrepancy, with all native values checked beforehand.
+    # No silent acceptance of new discrepancies.
+    pillow_equivalent=bytearray(actual)
+    differences=0
+    if name!="infinite":
+        for frame in (3,7):
+            for x,y in difference_coords:
+                i=16+(frame*9*7+y*9+x)*4
+                assert pillow_equivalent[i:i+4]==bytes((80,190,20,255)),name+" global background"
+                pillow_equivalent[i:i+4]=bytes((0,0,0,255))
+                differences+=1
+    assert hashlib.sha256(pillow_equivalent).hexdigest()==pixel_hash,name+" undocumented Pillow delta"
     dst.unlink()
-    report.append({"case":name,"loop":loop,"frames":4,"cycles_compared":2,"source_sha256":source_hash,"canvas_sha256":pixel_hash,"result":"PASS"})
-    print(f"Independent Pillow animated GIF {name}: 8/8 canvases exact (visible BGRA) PASS",flush=True)
+    report.append({"case":name,"loop":loop,"frames":4,"cycles_compared":2,"source_sha256":source_hash,"spec_canvas_sha256":observed,"original_pillow_canvas_sha256":pixel_hash,"documented_pillow_differing_pixels":differences,"result":"PASS"})
+    print(f"Independent GIF89a canvas {name}: 8/8 exact PASS; Pillow documented differing pixels={differences}",flush=True)
 (out/"report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
-print("Independent Pillow GIF canvas: 3/3 files, 24/24 canvases PASS")
+print("Independent GIF89a canvas: 3/3 files, 24/24 canvases exact PASS; original Pillow delta checks PASS")

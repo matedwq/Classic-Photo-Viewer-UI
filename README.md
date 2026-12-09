@@ -80,3 +80,5 @@ P2.2c.3a APNG GUI and About PASS. P2.2d.1 final independent large PNG/APNG and r
 P2.2 PNG/APNG final qualification PASS; P2.3a.1 native GIF LZW/frame decoder in qualification, not yet enabled for user files.
 
 P2.3a.1 GIF core PASS. P2.3a.2 automatic GIF cycle model and canvas qualification in CI; GUI playback next.
+
+P2.3a.2 independent canvas test found opaque-screen disposal mismatch; P2.3a.2b corrects global background and qualifies exact independent canvas hashes. GUI pending.

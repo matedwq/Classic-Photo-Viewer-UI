@@ -26,6 +26,14 @@ int main(){try{
     expect(c.show(frame(2,1,1,1,R,D)),{R,B,B,B,B,R});
     expect(c.show(frame(0,0,1,1,H,N)),{R,B,B,B,B,B});
     c.reset();expect(c.image(),{B,B,B,B,B,B});
+    // A later transparent delta on an opaque screen is not a request to
+    // erase the logical-screen background alpha (P2.3a.2 regression).
+    c.show(frame(0,0,3,2,R,K));
+    auto delta=frame(0,0,2,1,G,D);delta.transparent_index=0;
+    delta.image.pixels={0,255,0,255,11,22,33,0};
+    expect(c.show(delta),{G,R,R,R,R,R});
+    expect(c.show(frame(2,1,1,1,R,K)),{B,B,R,R,R,R});
+    std::cout<<"GIF opaque screen transparent delta disposal: exact PASS\n";
     g.frames={frame(0,0,1,1,H,K)};
     GifCanvas t(g);expect(t.image(),{T,T,T,T,T,T});
     expect(t.show(frame(0,0,1,1,R,K)),{R,T,T,T,T,T});
