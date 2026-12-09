@@ -72,3 +72,5 @@ P2.1c.1: native x64 only, build_architecture.hpp included by bmp.hpp, CMake chec
 P2.1c.2a sequential scan path accumulates sample planes, not coefficients. Each component must occur once, render only after EOI and all components complete; bounded memory preserved. SOF0 8-bit only for now. Progressive path unchanged.
 
 P2.1c.2b: SOF1 8-bit sample precision; wide quantization table values stored as unsigned, parsed big-endian, selected 16-bit tables only for supported SOF1; 12-bit samples and SOF2 wide DQT not enabled. Pre-rounding saturation. Sequential planes and limits unchanged.
+
+P2.1c.3a four-component arrays and APP14 polarity/transform handling, simple multiplicative CMYK-to-RGB, ICC deferred. Same bounded sample/coefficients allocation.

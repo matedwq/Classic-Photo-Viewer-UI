@@ -177,3 +177,7 @@ add_test(NAME native_jpeg_multiscan COMMAND jpeg_multiscan_tests)
 add_executable(jpeg_extended_tests tests/jpeg_extended_tests.cpp)
 target_link_libraries(jpeg_extended_tests PRIVATE cpv_codec)
 add_test(NAME native_jpeg_extended COMMAND jpeg_extended_tests)
+
+add_executable(jpeg_cmyk_tests tests/jpeg_cmyk_tests.cpp)
+target_link_libraries(jpeg_cmyk_tests PRIVATE cpv_codec)
+add_test(NAME native_jpeg_cmyk COMMAND jpeg_cmyk_tests)

@@ -85,3 +85,5 @@ P2.1c.1a PASS run 48299528024 (9/9 both, 4 pairs exact, AMD64 PE32+ verified). P
 P2.1c.1b PASS run 48300578446. P2.1c.2a SOF0 sequential multiscan core + independent paired oracle CI pending; later SOF1 subset and GUI/read-only regression as needed, then CMYK/YCCK.
 
 P2.1c.2a PASS 48301777438 (10/10 both, WIC3/3, 1324 rejects). P2.1c.2b SOF1 8-bit sample precision, 16-bit DQT, transformed pair/analytical/WIC and mixed multiscan/SOF1 GUI ACL qualification CI pending. Next CMYK/YCCK.
+
+P2.1c.2b PASS run 48303223082. P2.1c.3a CMYK/YCCK core CI pending; P2.1c.3b independent oracle and GUI before SIMD.

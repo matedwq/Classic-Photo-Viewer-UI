@@ -84,3 +84,5 @@ P2.1c.1a PASS run 48299528024. P2.1c.1b exports qualified pair fixtures; cpv_ver
 P2.1c.2a: native_jpeg_multiscan 10th CTest, 3 local libjpeg pairs (444 separate scans, 422 reverse+RST, 420 grouped+RST) with actual independently decoded Pillow pair equality, exact native parity and malformed gates. Windows WIC mode multiscan compares all three. Optional Linux system libjpeg/Pillow still unavailable; no installation. CI pending.
 
 P2.1c.2b adds 12 equivalent SOF1 native comparisons in multiscan CTest, 11th CTest native_jpeg_extended with six analytical cases (4 local Pillow oracle-confirmed, 2 extreme saturation safety cases) and malformed prefix/precision/selector tests. Windows mandatory WIC extended comparison and -Multiscan/-Multiscan -Acl separate snapshots. CI pending.
+
+P2.1c.3a adds 12th CTest native_jpeg_cmyk, 40 analytical cases and prefix/unsupported transform rejection. Exported fixtures for future independent oracle; no claim of independent parity yet.

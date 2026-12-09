@@ -127,8 +127,8 @@ struct Decoder {
     std::array<std::array<unsigned,64>,4> quant{};
     std::array<bool,4> haveQuant{},wideQuant{};
     std::array<Huffman,4> dc{},ac{};
-    std::array<Component,3> comp{};
-    std::array<unsigned,3> order{};
+    std::array<Component,4> comp{};
+    std::array<unsigned,4> order{};
     unsigned width=0,height=0,ncomp=0,maxh=0,maxv=0,restart=0;
     int adobe=-1;
     bool jfif=false,progressive=false,extended=false;
@@ -160,7 +160,7 @@ struct Decoder {
         Cursor s{payload};
         if(s.byte()!=8)fail("JPEG sample precision");
         height=s.word();width=s.word();ncomp=s.byte();
-        if(!width||!height||std::uint64_t(width)*height>budget/4||(ncomp!=1&&ncomp!=3))
+        if(!width||!height||std::uint64_t(width)*height>budget/4||(ncomp!=1&&ncomp!=3&&ncomp!=4))
             fail("JPEG frame dimensions or components");
         unsigned blocks=0;
         for(unsigned i=0;i<ncomp;++i){
@@ -314,7 +314,7 @@ struct Decoder {
         if(scans==1)prepareProgressive();
         Cursor s{payload};const auto ns=s.byte();
         if(!ns||ns>ncomp)fail("JPEG progressive scan components");
-        std::array<bool,3> seen{};
+        std::array<bool,4> seen{};
         for(unsigned i=0;i<ns;++i){
             auto id=s.byte(),selector=s.byte();unsigned j=0;
             while(j<ncomp&&comp[j].id!=id)++j;
@@ -402,7 +402,7 @@ struct Decoder {
         if(scans==1)prepareSequential();
         Cursor s{payload};const auto ns=s.byte();
         if(!ns||ns>ncomp)fail("JPEG sequential scan components");
-        std::array<bool,3> seen{};
+        std::array<bool,4> seen{};
         for(unsigned i=0;i<ns;++i){
             auto id=s.byte();auto selector=s.byte();unsigned j=0;
             while(j<ncomp&&comp[j].id!=id)++j;
@@ -443,14 +443,39 @@ struct Decoder {
             if(!comp[i].sequentialDone)fail("JPEG missing sequential component");
         return render();
     }
+    static Byte multiply(Byte a,Byte b){
+        return static_cast<Byte>((unsigned(a)*b+127)/255);
+    }
     Image render(){
         const bool rgb=rgbColor();
+        if(ncomp==4){
+            const bool named=comp[0].id=='C'&&comp[1].id=='M'&&comp[2].id=='Y'&&comp[3].id=='K';
+            if(adobe!=0&&adobe!=2&&!(adobe==-1&&named))
+                fail("JPEG unsupported four-component color layout");
+        }
         Image out{width,height,std::vector<Byte>(std::size_t(width)*height*4)};
         for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x){
                     auto* d=out.pixels.data()+(std::size_t(y)*width+x)*4;
                     auto a=at(comp[0],x,y);
                     if(ncomp==1)d[0]=d[1]=d[2]=a;
-                    else{
+                    else if(ncomp==4){
+                        auto b=at(comp[1],x,y),z=at(comp[2],x,y),k=at(comp[3],x,y);
+                        if(adobe==2){
+                            // Adobe YCCK: YCbCr reconstructs non-inverted
+                            // CMY; K is stored inverted.
+                            const int cb=int(b)-128,cr=int(z)-128;
+                            d[2]=multiply(static_cast<Byte>(255-sample(a+1.402*cr)),k);
+                            d[1]=multiply(static_cast<Byte>(255-sample(a-0.344136*cb-0.714136*cr)),k);
+                            d[0]=multiply(static_cast<Byte>(255-sample(a+1.772*cb)),k);
+                        }else if(adobe==0){
+                            d[2]=multiply(a,k);d[1]=multiply(b,k);d[0]=multiply(z,k);
+                        }else{
+                            const auto black=static_cast<Byte>(255-k);
+                            d[2]=multiply(static_cast<Byte>(255-a),black);
+                            d[1]=multiply(static_cast<Byte>(255-b),black);
+                            d[0]=multiply(static_cast<Byte>(255-z),black);
+                        }
+                    }else{
                         auto b=at(comp[1],x,y),z=at(comp[2],x,y);
                         if(rgb){d[0]=z;d[1]=b;d[2]=a;}
                         else{
