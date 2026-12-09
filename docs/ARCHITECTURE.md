@@ -68,3 +68,5 @@ P2.1b.1 update: full component planes with actual ceil(width*h/maxh), ceil(heigh
 P2.1b.2: src/image_decode.hpp/.cpp dispatches BMP/JPEG by signature from read-only span; GUI load uses shared dispatch. Supported extensions .bmp/.jpg/.jpeg for navigation, case-insensitive lexical order, currently opened filename included even if unusual extension. Baseline JPEG only; no external codec. CI pending.
 
 P2.1c.1: native x64 only, build_architecture.hpp included by bmp.hpp, CMake checks architecture macro/pointer size, Windows CI validates PE machine AMD64 and PE32+. SOF2 coefficient arrays persist across scans and render once at EOI; 256MiB combined allocation and 512 scan limits. No runtime WIC/libjpeg.
+
+P2.1c.2a sequential scan path accumulates sample planes, not coefficients. Each component must occur once, render only after EOI and all components complete; bounded memory preserved. SOF0 8-bit only for now. Progressive path unchanged.

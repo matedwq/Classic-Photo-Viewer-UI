@@ -120,7 +120,7 @@ struct Component {
     std::vector<Block> coefficients;
     std::array<int,64> approximation{};
     std::array<unsigned,64> progressiveQuant{};
-    bool quantLocked=false;
+    bool quantLocked=false,sequentialDone=false;
 };
 struct Decoder {
     Cursor c;
@@ -382,46 +382,59 @@ struct Decoder {
         }
         return rgb;
     }
-    Image scan(View payload){
-        if(!ncomp)fail("JPEG missing SOF");
-        Cursor s{payload};if(s.byte()!=ncomp)fail("JPEG multiscan unsupported");
-        std::array<bool,3> seen{};
-        for(unsigned i=0;i<ncomp;++i){
-            auto id=s.byte();auto selector=s.byte();unsigned j=0;
-            while(j<ncomp&&comp[j].id!=id)++j;
-            if(j==ncomp||seen[j]||(selector>>4)>3||(selector&15)>3)fail("JPEG scan selector");
-            seen[j]=true;order[i]=j;auto& p=comp[j];p.dc=selector>>4;p.ac=selector&15;
-            if(!haveQuant[p.q]||!dc[p.dc].ready||!ac[p.ac].ready)fail("JPEG missing table");
-        }
-        if(s.byte()!=0||s.byte()!=63||s.byte()!=0||!s.done())fail("JPEG non-baseline scan");
-        (void)rgbColor();
-        const auto outBytes=std::uint64_t(width)*height*4;
-        std::uint64_t total=outBytes;
+    void prepareSequential(){
+        std::uint64_t total=std::uint64_t(width)*height*4;
         for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];
             p.sw=(width*p.h+maxh-1)/maxh;p.sh=(height*p.v+maxv-1)/maxv;
             total+=std::uint64_t(p.sw)*p.sh;
         }
-        // Total decoded pixel storage (output + sample planes) stays bounded.
         if(total>budget)fail("JPEG combined pixel budget");
         for(unsigned i=0;i<ncomp;++i)comp[i].plane.resize(std::size_t(comp[i].sw)*comp[i].sh);
-        const unsigned mw=maxh*8,mh=maxv*8,cols=(width+mw-1)/mw,rows=(height+mh-1)/mh;
+    }
+    void sequentialScan(View payload){
+        if(!ncomp||++scans>ncomp)fail("JPEG sequential scan count");
+        if(scans==1)prepareSequential();
+        Cursor s{payload};const auto ns=s.byte();
+        if(!ns||ns>ncomp)fail("JPEG sequential scan components");
+        std::array<bool,3> seen{};
+        for(unsigned i=0;i<ns;++i){
+            auto id=s.byte();auto selector=s.byte();unsigned j=0;
+            while(j<ncomp&&comp[j].id!=id)++j;
+            if(j==ncomp||seen[j]||(selector>>4)>3||(selector&15)>3)fail("JPEG scan selector");
+            seen[j]=true;order[i]=j;auto& p=comp[j];
+            if(p.sequentialDone)fail("JPEG duplicate sequential component");
+            p.dc=selector>>4;p.ac=selector&15;p.predictor=0;
+            if(!haveQuant[p.q]||!dc[p.dc].ready||!ac[p.ac].ready)fail("JPEG missing table");
+        }
+        if(s.byte()!=0||s.byte()!=63||s.byte()!=0||!s.done())fail("JPEG non-sequential scan parameters");
+        const bool interleaved=ns>1;
+        const auto& single=comp[order[0]];
+        const unsigned cols=interleaved?(width+maxh*8-1)/(maxh*8):(single.sw+7)/8;
+        const unsigned rows=interleaved?(height+maxv*8-1)/(maxv*8):(single.sh+7)/8;
         Bits bits{c};unsigned mcu=0,rst=0;
         for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
             if(restart&&mcu&&mcu%restart==0){
                 bits.align();if(c.marker()!=0xd0+rst)fail("JPEG restart sequence");
-                rst=(rst+1)&7;for(auto& p:comp)p.predictor=0;
+                rst=(rst+1)&7;
+                for(unsigned i=0;i<ns;++i)comp[order[i]].predictor=0;
             }
-            for(unsigned i=0;i<ncomp;++i){
+            for(unsigned i=0;i<ns;++i){
                 auto& p=comp[order[i]];
-                for(unsigned by=0;by<p.v;++by)for(unsigned bx=0;bx<p.h;++bx){
+                const unsigned h=interleaved?p.h:1,v=interleaved?p.v:1;
+                for(unsigned by=0;by<v;++by)for(unsigned bx=0;bx<h;++bx){
                     Samples block{};readBlock(bits,p,block);
-                    store(p,block,mx*p.h+bx,my*p.v+by);
+                    store(p,block,mx*h+bx,my*v+by);
                 }
             }
         }
         bits.align();
-        if(c.marker()!=0xd9)fail("JPEG expected EOI after single scan");
+        for(unsigned i=0;i<ns;++i)comp[order[i]].sequentialDone=true;
+    }
+    Image finishSequential(){
+        if(!scans)fail("JPEG missing sequential scans");
+        for(unsigned i=0;i<ncomp;++i)
+            if(!comp[i].sequentialDone)fail("JPEG missing sequential component");
         return render();
     }
     Image render(){
@@ -447,7 +460,7 @@ struct Decoder {
         if(c.marker()!=0xd8)fail("JPEG missing SOI");
         while(!c.done()){
             auto m=c.marker();
-            if(m==0xd9){if(progressive)return finishProgressive();fail("JPEG unexpected EOI");}
+            if(m==0xd9)return progressive?finishProgressive():finishSequential();
             if(m==0xd8||(m>=0xd0&&m<=0xd7)||m==1)fail("JPEG unexpected marker");
             auto p=c.segment();
             switch(m){
@@ -456,7 +469,7 @@ struct Decoder {
                 case 0xc0:frame(p);break;
                 case 0xc2:progressive=true;frame(p);break;
                 case 0xdd:{Cursor s{p};restart=s.word();if(!s.done())fail("JPEG DRI length");break;}
-                case 0xda:if(progressive){progressiveScan(p);break;}return scan(p);
+                case 0xda:if(progressive)progressiveScan(p);else sequentialScan(p);break;
                 case 0xe0:if(p.size()>=5&&p[0]=='J'&&p[1]=='F'&&p[2]=='I'&&p[3]=='F'&&p[4]==0)jfif=true;break;
                 case 0xee:if(p.size()>=12&&p[0]=='A'&&p[1]=='d'&&p[2]=='o'&&p[3]=='b'&&p[4]=='e')adobe=p[11];break;
                 default:if(!(m>=0xe0&&m<=0xef)&&m!=0xfe)fail("JPEG unsupported marker or coding mode");

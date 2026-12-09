@@ -9,6 +9,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <algorithm>
 #include <cmath>
 using Microsoft::WRL::ComPtr;
@@ -30,15 +31,18 @@ std::vector<std::uint8_t> read(const fs::path& p){
     return {std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>()};
 }
 int wmain(int argc,wchar_t** argv){try{
-    if(argc!=2)throw std::runtime_error("usage: cpv_verify_progressive_wic fixture-directory");
+    if(argc<2||argc>3)throw std::runtime_error("usage: cpv_verify_progressive_wic fixture-directory [multiscan]");
+    const bool multi=argc==3;
+    if(multi&&std::wstring_view(argv[2])!=L"multiscan")throw std::runtime_error("invalid oracle mode");
+    const unsigned count=multi?3:4;
     ComScope scope;ComPtr<IWICImagingFactory> factory;
     hr(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(factory.GetAddressOf())));
-    fs::path dir(argv[1]);std::ofstream report(dir/"progressive-wic.tsv");
+    fs::path dir(argv[1]);std::ofstream report(dir/(multi?"multiscan-wic.tsv":"progressive-wic.tsv"));
     if(!report)throw std::runtime_error("report open");
     report<<"pair\twidth\theight\tmax_error\tmean_error\toracle_pair_exact\tnative_pair_exact\tabsolute_gate\tresult\n";
     unsigned passed=0;
-    for(unsigned i=0;i<4;++i){
-        auto base=dir/(std::to_string(i)+"-baseline.jpg"),prog=dir/(std::to_string(i)+"-progressive.jpg");
+    for(unsigned i=0;i<count;++i){
+        auto base=dir/(std::to_string(i)+"-baseline.jpg"),prog=dir/(std::to_string(i)+(multi?"-multiscan.jpg":"-progressive.jpg"));
         auto a=cpv::decode_jpeg(read(base)),b=cpv::decode_jpeg(read(prog));
         auto x=wic(factory.Get(),base),y=wic(factory.Get(),prog);
         if(a.width!=b.width||a.height!=b.height||x.width!=a.width||x.height!=a.height||y.width!=a.width||y.height!=a.height||a.pixels.size()!=x.pixels.size()||b.pixels.size()!=y.pixels.size())
@@ -53,11 +57,12 @@ int wmain(int argc,wchar_t** argv){try{
         // Noisy 420 is a diagnostic of differing chroma kernels, not an
         // absolute color fidelity gate; both independent decoders must still
         // produce exactly the same pixels across coding modes.
-        bool absolute=i==1?true:(i==3?maximum<=18&&mean<=4:maximum<=4&&mean<=1);
+        bool diagnostic=!multi&&i==1;
+        bool absolute=diagnostic?true:((multi?i>0:i==3)?maximum<=18&&mean<=4:maximum<=4&&mean<=1);
         bool ok=nativeExact&&oracleExact&&absolute;
-        std::cout<<"Progressive WIC pair "<<i<<": "<<b.width<<"x"<<b.height<<" max="<<maximum<<" mean="<<mean<<" WIC pair exact="<<oracleExact<<" native pair exact="<<nativeExact<<" absolute gate="<<(i==1?"diagnostic":absolute?"PASS":"FAIL")<<" "<<(ok?"PASS":"FAIL")<<"\n";
-        report<<i<<'\t'<<b.width<<'\t'<<b.height<<'\t'<<maximum<<'\t'<<mean<<'\t'<<oracleExact<<'\t'<<nativeExact<<'\t'<<(i==1?"diagnostic":absolute?"PASS":"FAIL")<<'\t'<<(ok?"PASS":"FAIL")<<'\n';report.flush();
+        std::cout<<(multi?"Multiscan WIC pair ":"Progressive WIC pair ")<<i<<": "<<b.width<<"x"<<b.height<<" max="<<maximum<<" mean="<<mean<<" WIC pair exact="<<oracleExact<<" native pair exact="<<nativeExact<<" absolute gate="<<(diagnostic?"diagnostic":absolute?"PASS":"FAIL")<<" "<<(ok?"PASS":"FAIL")<<"\n";
+        report<<i<<'\t'<<b.width<<'\t'<<b.height<<'\t'<<maximum<<'\t'<<mean<<'\t'<<oracleExact<<'\t'<<nativeExact<<'\t'<<(diagnostic?"diagnostic":absolute?"PASS":"FAIL")<<'\t'<<(ok?"PASS":"FAIL")<<'\n';report.flush();
         passed+=ok;
     }
-    std::cout<<"Independent WIC progressive JPEG: "<<passed<<"/4 PASS\n";return passed==4?0:2;
+    std::cout<<"Independent WIC "<<(multi?"multiscan":"progressive")<<" JPEG: "<<passed<<"/"<<count<<" PASS\n";return passed==count?0:2;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

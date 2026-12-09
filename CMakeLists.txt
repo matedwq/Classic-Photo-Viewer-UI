@@ -169,3 +169,7 @@ else()
     message(STATUS "Independent system libjpeg progressive: SKIP (development library unavailable)")
   endif()
 endif()
+
+add_executable(jpeg_multiscan_tests tests/jpeg_multiscan_tests.cpp)
+target_link_libraries(jpeg_multiscan_tests PRIVATE cpv_codec)
+add_test(NAME native_jpeg_multiscan COMMAND jpeg_multiscan_tests)
