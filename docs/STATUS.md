@@ -6,3 +6,7 @@ Initial safety budget: 256 MiB input and 256 MiB decoded pixels, not a final siz
 Rotation is display-only; source files are never modified.
 Build/test status: pending CI. No OS compatibility or release claim.
 Next: inspect CI, qualify P1.1 and start native PNG/DEFLATE and JPEG core after UI baseline.
+
+## Requirements revision
+P1.2: classic UI without save, export or delete controls. P1.3: strict read-only access, transient in-memory transformations, SHA-256/size/last-write/metadata/folder-content invariance tests and write-denied sources. OS-managed last-access timestamps are outside the viewer's control.
+P7.1–P7.6: supported legacy retirement investigation, native installer, all implemented file associations, Explorer integration, GPO/RDS, and post-Windows-update qualification. Physical removal of the original component remains unverified and must not rely on protected-file replacement. Current BMP rotation is already memory-only; full invariant qualification is pending.
