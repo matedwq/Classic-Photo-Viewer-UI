@@ -70,3 +70,5 @@ Session 0: оригинальный viewer не удалось получить 
 См. [STATUS.md](STATUS.md), [HISTORY.md](HISTORY.md). ZIP Actions artifacts имеют срок хранения и требуют доступ к private repo; сохранять нужные checkpoint builds на раннере/локально перед истечением, не объявлять сохранение без проверки. В рабочем релизе оставлять только согласованный EXE/исходники, без tool binaries и тестовых материалов.
 
 P1.3c+d passed in run 48290102171. P2.1a.1 adds CTest native_jpeg_baseline with analytically constructed grayscale/color/restart/AC fixtures and malformed/truncated input. Independent real-image oracle, sanitizer/fuzz and GUI tests remain pending; don't count synthetic PASS as full JPEG support.
+
+P2.1a.1 passed run 48291868241. P2.1b.1 mandatory Windows cpv_verify_jpeg_wic, 12 independently encoded generated JPEGs, SOF sampling gate and max/mean channel error; Linux jpeg_decode_probe and tests/verify_jpeg_pillow.py, 12 independent cases if Pillow installed, explicit SKIP otherwise. No installing runner dependencies. Reports uploaded even on failure; thresholds in source and HISTORY. Actual camera photos remain future qualification.

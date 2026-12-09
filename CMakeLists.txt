@@ -123,3 +123,12 @@ add_test(NAME native_zoom_model COMMAND zoom_tests)
 add_executable(jpeg_tests tests/jpeg_tests.cpp)
 target_link_libraries(jpeg_tests PRIVATE cpv_codec)
 add_test(NAME native_jpeg_baseline COMMAND jpeg_tests)
+
+# Test-only JPEG reference tools; never linked into the viewer.
+add_executable(jpeg_decode_probe tools/jpeg_decode_probe.cpp)
+target_link_libraries(jpeg_decode_probe PRIVATE cpv_codec)
+if(WIN32)
+  add_executable(cpv_verify_jpeg_wic tools/verify_jpeg_wic.cpp)
+  target_compile_definitions(cpv_verify_jpeg_wic PRIVATE UNICODE _UNICODE NOMINMAX WINVER=0x0601 _WIN32_WINNT=0x0601)
+  target_link_libraries(cpv_verify_jpeg_wic PRIVATE cpv_codec windowscodecs ole32 oleaut32)
+endif()

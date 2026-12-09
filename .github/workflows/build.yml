@@ -176,18 +176,22 @@ jobs:
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure; exit $LASTEXITCODE'
+      - name: Independent WIC JPEG oracle
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: '& .\build\Release\cpv_verify_jpeg_wic.exe .\build\jpeg-wic; exit $LASTEXITCODE'
       - name: Verify original icon payload
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '.\build\Release\cpv_asset_capture.exe --verify .\build\Release\ClassicPhotoViewer.exe .\build\original_graphics\candidate.ico; exit $LASTEXITCODE'
       - uses: actions/upload-artifact@v4
         with:
-          name: ClassicPhotoViewer-0.0.1.0-P2.1a1-windows-x64
+          name: ClassicPhotoViewer-0.0.1.0-P2.1b1-windows-x64
           path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Windows10-graphics-inventory-P2.1a1
+          name: Windows10-graphics-inventory-P2.1b1
           path: |
             ${{ env.CPV_SOURCE }}/build/original_graphics/inventory.txt
             ${{ env.CPV_SOURCE }}/build/original_graphics/provenance.txt
@@ -200,20 +204,26 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Windows10-visual-qualification-P2.1a1
+          name: Windows10-visual-qualification-P2.1b1
           path: ${{ env.CPV_SOURCE }}/build/visual/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Read-only-qualification-P2.1a1
+          name: Read-only-qualification-P2.1b1
           path: ${{ env.CPV_SOURCE }}/build/readonly-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: NTFS-ACL-qualification-P2.1a1
+          name: NTFS-ACL-qualification-P2.1b1
           path: ${{ env.CPV_SOURCE }}/build/readonly-acl-report/*
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JPEG-WIC-oracle-P2.1b1
+          path: ${{ env.CPV_SOURCE }}/build/jpeg-wic/*
           if-no-files-found: warn
   portable-codec:
     runs-on: [self-hosted, Linux, X64, cpv]
@@ -251,3 +261,13 @@ jobs:
           set -euo pipefail
           ./build/deflate_tests build/interop
           python3 tests/verify_deflate_interop.py build/interop
+
+      - name: Independent Pillow JPEG oracle (if installed)
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: python3 tests/verify_jpeg_pillow.py build/jpeg_decode_probe build/jpeg-pillow
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JPEG-Pillow-oracle-P2.1b1
+          path: ${{ env.CPV_SOURCE }}/build/jpeg-pillow/*
+          if-no-files-found: warn

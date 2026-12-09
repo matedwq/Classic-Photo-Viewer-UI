@@ -62,3 +62,5 @@ NT 6.1 baseline, C++23 MSVC static CRT, Win32 system DLL разрешены дл
 
 ## P2.1a.1 JPEG core
 src/jpeg.hpp/.cpp: decode_jpeg(span) -> Image. Single interleaved baseline SOF0 (or one grayscale scan), bounded marker/table parsing, canonical Huffman, restart, scalar separable IDCT, local MCU sample blocks, nearest chroma, opaque BGRA. Explicit unsupported errors for nonbaseline coding, multiple scans and unrecognized color layouts. No production dispatch yet. 256MiB input/output budgets. P1.3 ACL and ADS qualification passed; preserve read-only invariant for all future formats.
+
+P2.1b.1 update: full component planes with actual ceil(width*h/maxh), ceil(height*v/maxv) extents; centered bilinear interpolation across MCU boundaries. Combined plane and output allocation limited to 256MiB, input separately 256MiB. No production dispatch. WIC and Pillow are independent test-only oracles.

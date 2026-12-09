@@ -114,7 +114,8 @@ Samples idct(const Block& c){
 struct Component {
     unsigned id=0,h=0,v=0,q=0,dc=0,ac=0;
     int predictor=0;
-    std::array<Samples,16> blocks{};
+    unsigned sw=0,sh=0;
+    std::vector<Byte> plane;
 };
 struct Decoder {
     Cursor c;
@@ -183,11 +184,31 @@ struct Decoder {
         }
         out=idct(block);
     }
+    void store(Component& p,const Samples& block,unsigned bx,unsigned by){
+        for(unsigned y=0;y<8&&by*8+y<p.sh;++y)
+            for(unsigned x=0;x<8&&bx*8+x<p.sw;++x)
+                p.plane[std::size_t(by*8+y)*p.sw+bx*8+x]=block[y*8+x];
+    }
+    struct Axis{unsigned a,b,weight,den;};
+    static Axis axis(unsigned pos,unsigned factor,unsigned maximum,unsigned size){
+        // Sample centers: (pos + 0.5)*factor/maximum - 0.5.
+        // Clamp to valid, unpadded sample extents, including odd edges.
+        const int numerator=int((2*pos+1)*factor)-int(maximum);
+        const unsigned den=2*maximum;
+        if(numerator<=0)return {0,0,0,den};
+        const auto n=static_cast<unsigned>(numerator);
+        const unsigned a=n/den;
+        if(a>=size-1)return {size-1,size-1,0,den};
+        return {a,a+1,n%den,den};
+    }
     Byte at(const Component& p,unsigned x,unsigned y) const{
-        // Initial nearest-neighbor chroma reconstruction. Centered interpolation
-        // and independent color qualification are separate follow-up work.
-        x=x*p.h/maxh;y=y*p.v/maxv;
-        return p.blocks[(y/8)*p.h+x/8][(y%8)*8+x%8];
+        if(p.h==maxh&&p.v==maxv)return p.plane[std::size_t(y)*p.sw+x];
+        auto ax=axis(x,p.h,maxh,p.sw),ay=axis(y,p.v,maxv,p.sh);
+        auto s=[&](unsigned xx,unsigned yy){return unsigned(p.plane[std::size_t(yy)*p.sw+xx]);};
+        const auto top=s(ax.a,ay.a)*(ax.den-ax.weight)+s(ax.b,ay.a)*ax.weight;
+        const auto bottom=s(ax.a,ay.b)*(ax.den-ax.weight)+s(ax.b,ay.b)*ax.weight;
+        const auto den=ax.den*ay.den;
+        return static_cast<Byte>((top*(ay.den-ay.weight)+bottom*ay.weight+den/2)/den);
     }
     Image scan(View payload){
         if(!ncomp)fail("JPEG missing SOF");
@@ -212,7 +233,16 @@ struct Decoder {
             else if(rgbIds)rgb=true;
             else fail("JPEG unknown color component layout");
         }
-        Image out{width,height,std::vector<Byte>(std::size_t(width)*height*4)};
+        const auto outBytes=std::uint64_t(width)*height*4;
+        std::uint64_t total=outBytes;
+        for(unsigned i=0;i<ncomp;++i){
+            auto& p=comp[i];
+            p.sw=(width*p.h+maxh-1)/maxh;p.sh=(height*p.v+maxv-1)/maxv;
+            total+=std::uint64_t(p.sw)*p.sh;
+        }
+        // Total decoded pixel storage (output + sample planes) stays bounded.
+        if(total>budget)fail("JPEG combined pixel budget");
+        for(unsigned i=0;i<ncomp;++i)comp[i].plane.resize(std::size_t(comp[i].sw)*comp[i].sh);
         const unsigned mw=maxh*8,mh=maxv*8,cols=(width+mw-1)/mw,rows=(height+mh-1)/mh;
         Bits bits{c};unsigned mcu=0,rst=0;
         for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
@@ -222,11 +252,17 @@ struct Decoder {
             }
             for(unsigned i=0;i<ncomp;++i){
                 auto& p=comp[order[i]];
-                for(unsigned j=0;j<p.h*p.v;++j)readBlock(bits,p,p.blocks[j]);
+                for(unsigned by=0;by<p.v;++by)for(unsigned bx=0;bx<p.h;++bx){
+                    Samples block{};readBlock(bits,p,block);
+                    store(p,block,mx*p.h+bx,my*p.v+by);
+                }
             }
-            for(unsigned y=0;y<mh&&my*mh+y<height;++y)
-                for(unsigned x=0;x<mw&&mx*mw+x<width;++x){
-                    auto* d=out.pixels.data()+(std::size_t(my*mh+y)*width+mx*mw+x)*4;
+        }
+        bits.align();
+        if(c.marker()!=0xd9)fail("JPEG expected EOI after single scan");
+        Image out{width,height,std::vector<Byte>(static_cast<std::size_t>(outBytes))};
+        for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x){
+                    auto* d=out.pixels.data()+(std::size_t(y)*width+x)*4;
                     auto a=at(comp[0],x,y);
                     if(ncomp==1)d[0]=d[1]=d[2]=a;
                     else{
@@ -238,10 +274,7 @@ struct Decoder {
                         }
                     }
                     d[3]=255;
-                }
         }
-        bits.align();
-        if(c.marker()!=0xd9)fail("JPEG expected EOI after single scan");
         return out;
     }
     Image run(){
