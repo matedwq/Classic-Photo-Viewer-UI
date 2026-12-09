@@ -49,3 +49,9 @@ Run 48272356730 passed both platforms, BMP 1/1 each; Windows 10 IoT Enterprise L
 
 ## P1.2b.2 — Original graphics identification
 Native capture tool adds strict PNG chunk bounds and IHDR inventory (dimensions, bit depth, color type, interlace, IDAT bytes), byte-exact icon group comparisons and duplicate byte accounting. Generate self-contained diagnostic HTML atlas from unchanged PNG payloads and TSV catalog with source IDs; uploaded only as private CI diagnostics, no new app dependencies. No semantic button mapping guessed from numeric IDs. Application sources unchanged; actual visual mapping and compression await atlas review and CI. No system integration or source photo modification.
+
+## P1.2b.2 acceptance
+Run 48272857431 passed both platforms. 119 PNG assets, 114 unique, 761262 raw bytes, 637023 after exact deduplication (124239 saved). Three icon groups byte-identical, embedded icon frames 16/16 exact. All PNG 8-bit RGB/RGBA, noninterlaced. Atlas generated (artifact 16267388161); semantic visual mapping not yet reviewed.
+
+## P1.2b.3a — Native lossless packing benchmark
+Implement native raw/RLE/LZSS encoders and bounded decoders in portable C++23, no external codecs. Test roundtrip, random data, distance/length boundaries and malformed input on both platforms. Windows benchmarks per-asset and solid deduplicated streams at LZSS search depths 16/128/512, verifies all original byte payloads and references, generates packed_graphics.hpp locally and reports size including reference table. Icon PE resource stays unchanged. This is a benchmark, not a claim of maximum compression or integrated runtime artwork; Huffman/DEFLATE comparison, decoder overhead and semantic mapping remain pending. CI pending.
