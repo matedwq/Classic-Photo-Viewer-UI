@@ -41,3 +41,5 @@ P2.1b.2 PASS run 48293809085; main clean snapshot e8922a368d3a076131f7b6dbf511fb
 Current stage P2.1c.1 Progressive JPEG core and enforced x64 in CI. Check newest run; main stays 0.0.1.0. After PASS extend progressive oracle/restart and GUI read-only coverage, then sequential multiscan.
 
 Latest P2.1c.1a fixes malformed color fixture vectors after run 48298444447 failed 8/9 both. Decoder unchanged, four independent pairs including restart interval1; local Pillow equality and fixture transport validated. Check new CI before proceeding.
+
+Latest checkpoint superseding earlier sections: P2.1c.1a PASS run 48299528024, 9/9 both, 4/4 paired BGRA exact, x64 PE verified. P2.1c.1b WIC SOF2 oracle, progressive GUI/read-only/ACL and optional system libjpeg larger corpus in CI. Check actual newest run, fix confirmed failures, then P2.1c.2 sequential multiscan. Main and published 0.0.1.0 unchanged.

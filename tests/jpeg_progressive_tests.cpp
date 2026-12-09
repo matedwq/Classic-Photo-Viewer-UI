@@ -5,6 +5,8 @@
 #include <vector>
 #include <array>
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 using Bytes=std::vector<std::uint8_t>;
 Bytes decode64(std::string_view s){
     constexpr std::string_view alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -37,7 +39,9 @@ void verifyFixture(const Bytes& b,unsigned i){
     std::uint32_t hash=2166136261u;for(auto v:b)hash=(hash^v)*16777619u;
     require(b.size()==fixtureSizes[i]&&hash==fixtureHashes[i],"fixture transport integrity");
 }
-int main(){try{
+int main(int argc,char** argv){try{
+    if(argc>2)throw std::runtime_error("usage: jpeg_progressive_tests [fixture-export-directory]");
+    if(argc==2)std::filesystem::create_directories(argv[1]);
     unsigned passed=0,rejected=0;
     for(auto& p:pairs){
         std::cout<<"Progressive pair "<<passed<<" "<<p.w<<"x"<<p.h<<std::endl;
@@ -48,6 +52,15 @@ int main(){try{
         auto actual=cpv::decode_jpeg(bytes);
         require(actual.width==p.w&&actual.height==p.h&&expected.width==p.w&&expected.height==p.h,"progressive dimensions");
         require(actual.pixels==expected.pixels,"progressive vs baseline coefficient/pixel parity");
+        if(argc==2){
+            for(bool prog:{false,true}){
+                auto path=std::filesystem::path(argv[1])/(std::to_string(passed)+(prog?"-progressive.jpg":"-baseline.jpg"));
+                auto& data=prog?bytes:baseline;
+                std::ofstream out(path,std::ios::binary|std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(data.data()),static_cast<std::streamsize>(data.size()));
+                if(!out)throw std::runtime_error("fixture export");
+            }
+        }
         ++passed;
         for(std::size_t n=0;n<bytes.size();++n){reject(Bytes(bytes.begin(),bytes.begin()+n));++rejected;}
         auto bad=bytes;

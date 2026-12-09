@@ -79,3 +79,5 @@ P2.1b.2 PASS run 48293809085. First limited milestone release 0.0.1.0 requested;
 P2.1c.1 in CI: progressive core, paired independent fixtures, x64 enforcement. Next progressive independent oracle / restart and GUI regression, then sequential multiscan P2.1c.2.
 
 P2.1c.1 FAIL (8/9 each, malformed color fixture); P2.1c.1a corrected independently generated pairs, adds 422/restarts and fixture integrity checks. Await qualification before sequential multiscan.
+
+P2.1c.1a PASS run 48299528024 (9/9 both, 4 pairs exact, AMD64 PE32+ verified). P2.1c.1b mandatory WIC SOF2 and GUI/read-only/ACL tests, optional larger libjpeg matrix. After qualification P2.1c.2 sequential multiscan.

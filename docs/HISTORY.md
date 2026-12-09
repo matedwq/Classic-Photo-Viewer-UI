@@ -171,3 +171,6 @@ Run 48293809085 SUCCESS both 8/8, WIC 12/12, zlib24/24, JPEG mixed read-only sna
 
 ## P2.1c.1a — fixture integrity correction
 48298444447 both 8/9 FAIL, JPEG expected marker. Confirmed malformed embedded color fixtures, not yet a proven codec defect. Regenerated 420/444 and added 422 restart interval1 pair via actual local Pillow, all four pairs independently decoded equal in Pillow. Validated 8 fixture lengths and FNV-1a before transfer; test checks both. Generator and pair-level diagnostics added. No changes to codec or prior test gates. CI pending; native output remains unverified.
+
+## P2.1c.1a acceptance / P2.1c.1b
+Run 48299528024 SUCCESS Windows/Linux 9/9, four paired progressive fixtures exact (including restart1), baseline WIC12/12, zlib24/24, UI and both BMP/JPEG readonly/ACL/ADS regression PASS, AMD64 PE32+ PASS. EXE 731136 bytes artifact 16282641321; Pillow SKIP. P2.1c.1b adds mandatory WIC progressive pair oracle (absolute gate gray/444/smooth422; noisy420 diagnostic absolute, exact cross-mode equality mandatory), SOF2 GUI/read-only and ACL/ADS scenarios, optional system libjpeg 6 larger pairs including 1025x769 and restart intervals, explicit skip if unavailable. No codec changes or runtime dependencies, no runner package installation. CI pending. Main/release unchanged.
