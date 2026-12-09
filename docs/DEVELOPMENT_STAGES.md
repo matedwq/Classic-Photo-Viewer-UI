@@ -83,3 +83,5 @@ P2.1c.1 FAIL (8/9 each, malformed color fixture); P2.1c.1a corrected independent
 P2.1c.1a PASS run 48299528024 (9/9 both, 4 pairs exact, AMD64 PE32+ verified). P2.1c.1b mandatory WIC SOF2 and GUI/read-only/ACL tests, optional larger libjpeg matrix. After qualification P2.1c.2 sequential multiscan.
 
 P2.1c.1b PASS run 48300578446. P2.1c.2a SOF0 sequential multiscan core + independent paired oracle CI pending; later SOF1 subset and GUI/read-only regression as needed, then CMYK/YCCK.
+
+P2.1c.2a PASS 48301777438 (10/10 both, WIC3/3, 1324 rejects). P2.1c.2b SOF1 8-bit sample precision, 16-bit DQT, transformed pair/analytical/WIC and mixed multiscan/SOF1 GUI ACL qualification CI pending. Next CMYK/YCCK.

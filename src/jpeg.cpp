@@ -95,7 +95,7 @@ const auto& basis(){
     }();
     return t;
 }
-Byte sample(double v){return static_cast<Byte>(std::clamp(std::lround(v),0L,255L));}
+Byte sample(double v){return static_cast<Byte>(std::lround(std::clamp(v,0.0,255.0)));}
 Samples idct(const Block& c){
     Samples result{};
     if(std::all_of(c.begin()+1,c.end(),[](int v){return v==0;})){
@@ -125,21 +125,26 @@ struct Component {
 struct Decoder {
     Cursor c;
     std::array<std::array<unsigned,64>,4> quant{};
-    std::array<bool,4> haveQuant{};
+    std::array<bool,4> haveQuant{},wideQuant{};
     std::array<Huffman,4> dc{},ac{};
     std::array<Component,3> comp{};
     std::array<unsigned,3> order{};
     unsigned width=0,height=0,ncomp=0,maxh=0,maxv=0,restart=0;
     int adobe=-1;
-    bool jfif=false,progressive=false;
+    bool jfif=false,progressive=false,extended=false;
     unsigned scans=0;
     explicit Decoder(View b):c{b}{}
     void dqt(View payload){
         Cursor s{payload};if(s.done())fail("JPEG empty DQT");
         while(!s.done()){
-            auto spec=s.byte();if(spec>3)fail("JPEG unsupported quantization table");
-            for(auto index:zigzag){auto v=s.byte();if(!v)fail("JPEG zero quantizer");quant[spec][index]=v;}
-            haveQuant[spec]=true;
+            const auto spec=s.byte(),precision=spec>>4,id=spec&15;
+            if(precision>1||id>3)fail("JPEG unsupported quantization table");
+            for(auto index:zigzag){
+                const auto v=precision?s.word():s.byte();
+                if(!v)fail("JPEG zero quantizer");
+                quant[id][index]=v;
+            }
+            wideQuant[id]=precision!=0;haveQuant[id]=true;
         }
     }
     void dht(View payload){
@@ -321,7 +326,7 @@ struct Decoder {
             fail("JPEG progressive scan parameters");
         for(unsigned i=0;i<ns;++i){
             auto& p=comp[order[i]];
-            if(!haveQuant[p.q]||(!ss&&!ah&&!dc[p.dc].ready)||(ss&&!ac[p.ac].ready))
+            if(!haveQuant[p.q]||wideQuant[p.q]||(!ss&&!ah&&!dc[p.dc].ready)||(ss&&!ac[p.ac].ready))
                 fail("JPEG progressive missing table");
             if(!p.quantLocked){p.progressiveQuant=quant[p.q];p.quantLocked=true;}
             else if(p.progressiveQuant!=quant[p.q])fail("JPEG progressive quant changed");
@@ -406,6 +411,7 @@ struct Decoder {
             if(p.sequentialDone)fail("JPEG duplicate sequential component");
             p.dc=selector>>4;p.ac=selector&15;p.predictor=0;
             if(!haveQuant[p.q]||!dc[p.dc].ready||!ac[p.ac].ready)fail("JPEG missing table");
+            if(wideQuant[p.q]&&!extended)fail("JPEG 16-bit quantization requires supported extended sequential mode");
         }
         if(s.byte()!=0||s.byte()!=63||s.byte()!=0||!s.done())fail("JPEG non-sequential scan parameters");
         const bool interleaved=ns>1;
@@ -467,6 +473,7 @@ struct Decoder {
                 case 0xdb:dqt(p);break;
                 case 0xc4:dht(p);break;
                 case 0xc0:frame(p);break;
+                case 0xc1:extended=true;frame(p);break;
                 case 0xc2:progressive=true;frame(p);break;
                 case 0xdd:{Cursor s{p};restart=s.word();if(!s.done())fail("JPEG DRI length");break;}
                 case 0xda:if(progressive)progressiveScan(p);else sequentialScan(p);break;

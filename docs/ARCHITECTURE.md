@@ -70,3 +70,5 @@ P2.1b.2: src/image_decode.hpp/.cpp dispatches BMP/JPEG by signature from read-on
 P2.1c.1: native x64 only, build_architecture.hpp included by bmp.hpp, CMake checks architecture macro/pointer size, Windows CI validates PE machine AMD64 and PE32+. SOF2 coefficient arrays persist across scans and render once at EOI; 256MiB combined allocation and 512 scan limits. No runtime WIC/libjpeg.
 
 P2.1c.2a sequential scan path accumulates sample planes, not coefficients. Each component must occur once, render only after EOI and all components complete; bounded memory preserved. SOF0 8-bit only for now. Progressive path unchanged.
+
+P2.1c.2b: SOF1 8-bit sample precision; wide quantization table values stored as unsigned, parsed big-endian, selected 16-bit tables only for supported SOF1; 12-bit samples and SOF2 wide DQT not enabled. Pre-rounding saturation. Sequential planes and limits unchanged.

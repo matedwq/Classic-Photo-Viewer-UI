@@ -48,15 +48,56 @@ std::vector<std::size_t> scans(const Bytes& b){
     }
     return out;
 }
+// Rewrite the existing independently encoded SOF0 JPEG into an equivalent
+// SOF1 JPEG. Wide DQT changes representation only, not the coefficients.
+Bytes asExtended(const Bytes& b,bool wide){
+    Bytes out{255,216};std::size_t pos=2;bool sawFrame=false;
+    while(pos+1<b.size()){
+        require(b[pos]==255,"extended fixture marker");
+        auto m=b[pos+1];
+        if(m==217){out.insert(out.end(),{255,217});require(sawFrame,"extended fixture SOF");return out;}
+        require(pos+3<b.size(),"extended fixture segment");
+        const unsigned n=unsigned(b[pos+2])*256+b[pos+3];
+        require(n>=2&&n<=b.size()-pos-2,"extended fixture length");
+        if(m==192){m=193;sawFrame=true;}
+        out.insert(out.end(),{255,m});
+        if(m==219&&wide){
+            Bytes payload;std::size_t q=pos+4,end=pos+2+n;
+            while(q<end){
+                require(end-q>=65&&b[q]<=3,"fixture DQT");
+                payload.push_back(static_cast<std::uint8_t>(b[q++]|16));
+                for(unsigned i=0;i<64;++i){payload.push_back(0);payload.push_back(b[q++]);}
+            }
+            const auto len=payload.size()+2;
+            out.push_back(static_cast<std::uint8_t>(len>>8));out.push_back(static_cast<std::uint8_t>(len));
+            out.insert(out.end(),payload.begin(),payload.end());
+        }else out.insert(out.end(),b.begin()+pos+2,b.begin()+pos+2+n);
+        pos+=2+n;
+        if(m==218){
+            const auto start=pos;
+            while(pos+1<b.size()){
+                if(b[pos]!=255){++pos;continue;}
+                auto next=b[pos+1];if(next==0||(next>=208&&next<=215)){pos+=2;continue;}break;
+            }
+            out.insert(out.end(),b.begin()+start,b.begin()+pos);
+        }
+    }
+    throw std::runtime_error("extended fixture missing EOI");
+}
 int main(int argc,char** argv){try{
     require(argc<=2,"usage: jpeg_multiscan_tests [export-directory]");
     if(argc==2)std::filesystem::create_directories(argv[1]);
-    unsigned rejected=0;
+    unsigned rejected=0,extendedPassed=0;
     for(unsigned i=0;i<3;++i){
         auto base=fixture(i*2),multi=fixture(i*2+1);auto offsets=scans(multi);
         require(scans(base).size()==1&&offsets.size()==(i==2?2u:3u),"scan count");
         auto a=cpv::decode_jpeg(base),b=cpv::decode_jpeg(multi);
         require(a.width==19+i*2&&a.height==17+i*2&&b.width==a.width&&b.height==a.height&&b.pixels==a.pixels,"sequential parity");
+        for(const auto* input:{&base,&multi})for(bool wide:{false,true}){
+            auto ext=cpv::decode_jpeg(asExtended(*input,wide));
+            require(ext.width==a.width&&ext.height==a.height&&ext.pixels==a.pixels,"SOF1 sequential parity");
+            ++extendedPassed;
+        }
         std::cout<<"Sequential JPEG pair "<<i<<": "<<b.width<<"x"<<b.height<<" scans="<<offsets.size()<<" BGRA exact PASS\n";
         for(std::size_t n=0;n<multi.size();++n){reject(Bytes(multi.begin(),multi.begin()+n));++rejected;}
         auto missing=Bytes(multi.begin(),multi.begin()+offsets.back());missing.insert(missing.end(),{255,217});reject(missing);++rejected;
@@ -69,11 +110,19 @@ int main(int argc,char** argv){try{
             for(std::size_t j=offsets.front();j+1<wrong.size();++j)if(wrong[j]==255&&wrong[j+1]==208){wrong[j+1]=209;found=true;break;}
             require(found,"restart fixture");reject(wrong);++rejected;
         }
+        if(argc==2){
+            auto extended=asExtended(multi,true);
+            auto path=std::filesystem::path(argv[1])/(std::to_string(i)+"-extended.jpg");
+            std::ofstream out(path,std::ios::binary|std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(extended.data()),static_cast<std::streamsize>(extended.size()));require(bool(out),"SOF1 export");
+        }
         if(argc==2)for(bool m:{false,true}){
             auto path=std::filesystem::path(argv[1])/(std::to_string(i)+(m?"-multiscan.jpg":"-baseline.jpg"));
             const auto& bytes=m?multi:base;std::ofstream out(path,std::ios::binary|std::ios::trunc);
             out.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));require(bool(out),"export");
         }
     }
+    require(extendedPassed==12,"SOF1 parity count");
+    std::cout<<"SOF1 equivalent 8/16-bit DQT single/multiscan: "<<extendedPassed<<"/12 BGRA exact PASS\n";
     std::cout<<"Native sequential multiscan: 3/3 independently encoded pairs exact; "<<rejected<<" malformed/truncated rejected\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

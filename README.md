@@ -50,3 +50,5 @@ Development update: 0.0.1.0 published; P2.1c.1 progressive JPEG core in qualific
 P2.1c.1a progressive core passed Windows/Linux 9/9 (run 48299528024), PE AMD64 verified. P2.1c.1b extended progressive qualification in CI. Published release remains 0.0.1.0 baseline.
 
 P2.1c.1b mandatory progressive qualification PASS (run 48300578446); P2.1c.2a native sequential multiscan SOF0 in CI. x64 only.
+
+P2.1c.2a native multiscan PASS (run 48301777438); P2.1c.2b SOF1 8-bit sample precision with 16-bit DQT and GUI qualification in CI.
