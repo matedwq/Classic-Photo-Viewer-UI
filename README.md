@@ -85,3 +85,6 @@ P2.3a.2 independent canvas test found opaque-screen disposal mismatch; P2.3a.2b 
 
 
 P2.3a.2b GIF composition qualification PASS (24/24 exact). P2.3b.1 GIF GUI playback, navigation and read-only/ACL qualification in CI.
+
+
+P2.3b.1a GIF GUI/read-only/ACL PASS; P2.3c.1 final GIF qualification in CI.

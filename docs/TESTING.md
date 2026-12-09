@@ -117,3 +117,6 @@ P2.3a.2b preserves original three GIF bytes and Pillow whole-animation hashes; e
 
 
 P2.3b.1 extends native_image_dispatch with GIF87a/89a and truncated signature; Windows GIF GUI probe uses pinned independent fixtures with SHA256, real 12 timer events for three finite plays, infinite cycles, once and static, rotation, failed load, stale timer, mixed BMP/APNG and slideshow. Existing isolated read-only and NTFS ACL/ADS snapshots mandatory. CI pending.
+
+
+P2.3c.1 23rd CTest 5000 cycles/20000 exact canvases. Mandatory Linux independent literal GIF encoder 17 static cases (16 palette/interlace + 3.15MP), 14 invalid, 4096-frame positive control, long playback RSS <128MiB. Windows 40 real infinite timer events and normal/fullscreen alpha paint; repeat read-only/ACL. No precision timing or GUI memory claim. CI pending.

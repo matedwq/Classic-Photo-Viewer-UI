@@ -250,3 +250,8 @@ target_link_libraries(gif_playback_tests PRIVATE cpv_codec)
 add_test(NAME native_gif_playback COMMAND gif_playback_tests)
 add_executable(gif_canvas_probe tools/gif_canvas_probe.cpp)
 target_link_libraries(gif_canvas_probe PRIVATE cpv_codec)
+
+
+add_executable(gif_final_tests tests/gif_final_tests.cpp)
+target_link_libraries(gif_final_tests PRIVATE cpv_codec)
+add_test(NAME native_gif_final COMMAND gif_final_tests)

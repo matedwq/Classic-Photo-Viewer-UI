@@ -1347,6 +1347,44 @@ int gifGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         check(image.pixels==initial&&animationTurns==0,"inverse rotation");
         for(unsigned i=0;i<8;++i){check(animationTimer!=0,"repeat timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
         check(animation->completed_plays()==3&&animation->index()==0&&image.pixels==initial&&!animation->finished(),"infinite GIF continues cycling");
+        // Longer sequence of real Windows timer events: no synthetic advancement.
+        const auto longStart=GetTickCount64();unsigned longEvents=0;
+        while(longEvents<40&&GetTickCount64()-longStart<12000){
+            MSG next{};
+            if(PeekMessageW(&next,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+                if(next.wParam==animationTimer)++longEvents;
+                DispatchMessageW(&next);
+            }else Sleep(1);
+        }
+        const auto longElapsed=GetTickCount64()-longStart;
+        log<<"GIF real timer 10 infinite plays: nominal_ms=2400 elapsed_ms="<<longElapsed<<" events="<<longEvents<<std::endl;
+        check(longEvents==40&&animation&&animationTimer&&animation->completed_plays()==13&&animation->index()==0&&image.pixels==initial,"10 real infinite plays exact");
+        check(longElapsed>=2200&&longElapsed<=10000,"long timer duration");
+        // Binary-alpha paint at actual size: test both normal and full screen.
+        auto verifyGifPaint=[&](){
+            const auto before=image.pixels;
+            SendMessageW(hwnd,WM_COMMAND,Actual,0);
+            RECT client{};GetClientRect(hwnd,&client);auto v=viewRect(hwnd);
+            if(client.right<9||client.bottom<7||v.bottom<7||zoom!=1.0||pan.x||pan.y)return false;
+            Surface shot(static_cast<unsigned>(client.right),static_cast<unsigned>(client.bottom));
+            paintClient(hwnd,shot.dc);auto captured=shot.read();
+            const int left=(v.right-9)/2,top=(v.bottom-7)/2;
+            if(left<0||top<0||left+9>client.right||top+7>client.bottom)return false;
+            const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};
+            bool transparent=false,opaque=false;
+            for(unsigned y=0;y<7;++y)for(unsigned x=0;x<9;++x){
+                const std::size_t from=(y*9+x)*4,to=(std::size_t(top+y)*captured.width+left+x)*4;
+                const unsigned alpha=before[from+3];
+                if(alpha!=0&&alpha!=255)return false;
+                transparent|=alpha==0;opaque|=alpha==255;
+                for(unsigned k=0;k<3;++k)if(captured.pixels[to+k]!=(alpha?before[from+k]:bg[k]))return false;
+            }
+            SendMessageW(hwnd,WM_COMMAND,Fit,0);
+            return transparent&&opaque&&image.pixels==before;
+        };
+        check(verifyGifPaint(),"GIF alpha normal exact");
+        check(setFull(hwnd,true)&&full&&verifyGifPaint(),"GIF alpha fullscreen exact");
+        check(setFull(hwnd,false)&&!full,"leave transparent GIF fullscreen");
         check(navigate(hwnd,1,false,true)&&fs::path(current)==finite&&animation&&animationTimer&&!imageHasAlpha,"skip corrupt GIF and uppercase extension");
         check(setFull(hwnd,true)&&full,"fullscreen");
         const auto finiteStart=GetTickCount64();unsigned events=0;

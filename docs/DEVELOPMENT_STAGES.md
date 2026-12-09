@@ -118,3 +118,6 @@ P2.3a.2 independent oracle FAIL 48346967930. P2.3a.2b background disposal correc
 
 
 P2.3a.2b PASS run 48348979686. P2.3b.1 native GIF GUI playback and strict read-only/ACL CI pending; then P2.3c final GIF qualification.
+
+
+P2.3b.1a PASS 48351040071. P2.3c.1 final GIF qualification CI pending; after PASS P2.4 TIFF.

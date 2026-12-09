@@ -83,3 +83,6 @@ Latest P2.3a.2b PASS 48348979686, 22/22 both, independent GIF static2/2 and anim
 
 
 P2.3b.1 run 48350885534 rejected before jobs (duplicate artifact YAML key); P2.3b.1a fixes workflow only, no codec or UI change. Qualification pending.
+
+
+Latest P2.3b.1a PASS 48351040071, 22/22 both, GIF GUI/ACL and 12/12 real events twice, EXE783360. P2.3c.1 final independent palette/interlace, limits, long playback, real timer and alpha paint CI pending; after PASS P2.4 TIFF. Main remains 0.0.1.0.
