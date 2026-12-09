@@ -103,7 +103,7 @@ jobs:
         run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure; exit $LASTEXITCODE'
       - uses: actions/upload-artifact@v4
         with:
-          name: ClassicPhotoViewer-0.0.1.0-P1-windows-x64
+          name: ClassicPhotoViewer-0.0.1.0-P1.2a-windows-x64
           path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           if-no-files-found: error
   portable-codec:

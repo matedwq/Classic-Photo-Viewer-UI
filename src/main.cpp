@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <windowsx.h>
 #include <shellapi.h>
 #include <commdlg.h>
 #include <algorithm>
@@ -12,13 +13,51 @@
 
 namespace {
 constexpr wchar_t app[] = L"Classic Photo Viewer UI";
-constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108;
+constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, Escape=112;
 cpv::Image image;
 std::wstring current;
 double zoom=0;
 std::vector<HWND> buttons;
+bool full=false, slideshow=false, dragging=false;
+LONG_PTR savedStyle{};
+WINDOWPLACEMENT savedPlacement{sizeof(WINDOWPLACEMENT)};
+HMENU savedMenu{};
+POINT pan{}, lastMouse{};
+int dpi=96;
+int px(int n){return MulDiv(n,dpi,96);}
+RECT viewRect(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);if(!full)r.bottom=std::max(0L,r.bottom-px(66));return r;}
+void resetView(){zoom=0;pan={};}
+void layout(HWND hwnd){
+    RECT r{};GetClientRect(hwnd,&r);
+    int total=std::min<int>(r.right,px(360)),x=(r.right-total)/2;
+    for(std::size_t i=0;i<buttons.size();++i){
+        int left=x+MulDiv(total,static_cast<int>(i),8),right=x+MulDiv(total,static_cast<int>(i+1),8);
+        int h=px(i==4?46:36);
+        ShowWindow(buttons[i],full?SW_HIDE:SW_SHOWNA);
+        MoveWindow(buttons[i],left,std::max(0L,r.bottom-px(33)-h/2),std::max(1,right-left),h,TRUE);
+    }
+}
+void stopSlide(HWND hwnd){if(slideshow){KillTimer(hwnd,1);slideshow=false;}}
+void setFull(HWND hwnd,bool on){
+    if(full==on)return;
+    if(on){
+        savedStyle=GetWindowLongPtrW(hwnd,GWL_STYLE);
+        savedPlacement.length=sizeof(savedPlacement);
+        if(!GetWindowPlacement(hwnd,&savedPlacement))return;
+        MONITORINFO mi{sizeof(mi)};
+        if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi))return;
+        savedMenu=GetMenu(hwnd);full=true;SetMenu(hwnd,nullptr);
+        SetWindowLongPtrW(hwnd,GWL_STYLE,savedStyle&~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
+        SetWindowPos(hwnd,HWND_TOP,mi.rcMonitor.left,mi.rcMonitor.top,mi.rcMonitor.right-mi.rcMonitor.left,mi.rcMonitor.bottom-mi.rcMonitor.top,SWP_FRAMECHANGED|SWP_NOOWNERZORDER);
+    }else{
+        stopSlide(hwnd);full=false;SetWindowLongPtrW(hwnd,GWL_STYLE,savedStyle);SetMenu(hwnd,savedMenu);savedMenu=nullptr;
+        SetWindowPlacement(hwnd,&savedPlacement);
+        SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER);
+    }
+    resetView();layout(hwnd);InvalidateRect(hwnd,nullptr,TRUE);
+}
 
-void load(HWND hwnd,const std::wstring& path) {
+bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
     try {
         std::ifstream f(std::filesystem::path(path), std::ios::binary|std::ios::ate);
         if (!f) throw std::runtime_error("open");
@@ -28,12 +67,13 @@ void load(HWND hwnd,const std::wstring& path) {
         f.seekg(0);
         if(!f.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(data.size()))) throw std::runtime_error("read");
         auto next=cpv::decode_bmp(data);
-        image=std::move(next); current=path; zoom=0;
+        image=std::move(next); current=path; resetView();
         auto title=std::filesystem::path(path).filename().wstring()+L" - "+app;
         SetWindowTextW(hwnd,title.c_str());
-        InvalidateRect(hwnd,nullptr,TRUE);
+        InvalidateRect(hwnd,nullptr,TRUE);return true;
     } catch(const std::exception&) {
-        MessageBoxW(hwnd,L"Cannot open image. This preview supports uncompressed 24/32-bit BMP only (up to 256 MiB).",app,MB_OK|MB_ICONWARNING);
+        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. This preview supports uncompressed 24/32-bit BMP only (up to 256 MiB).",app,MB_OK|MB_ICONWARNING);
+        return false;
     }
 }
 void choose(HWND hwnd) {
@@ -43,35 +83,44 @@ void choose(HWND hwnd) {
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
 }
-void navigate(HWND hwnd,int delta) {
-    if(current.empty()) return;
+bool navigate(HWND hwnd,int delta,bool wrap=false,bool quiet=false) {
+    if(current.empty()) return false;
     try {
         auto path=std::filesystem::absolute(current);
         auto dir=path.parent_path();
         WIN32_FIND_DATAW fd{};
         HANDLE h=FindFirstFileW((dir/L"*.bmp").c_str(),&fd);
-        if(h==INVALID_HANDLE_VALUE) return;
+        if(h==INVALID_HANDLE_VALUE) return false;
         struct Guard { HANDLE h; ~Guard(){FindClose(h);} } guard{h};
         std::vector<std::wstring> list;
         do { if(!(fd.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)) list.emplace_back(fd.cFileName); } while(FindNextFileW(h,&fd));
-        if(list.empty()) return;
+        if(list.empty()) return false;
         auto less=[](const auto& a,const auto& b){return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN;};
         std::sort(list.begin(),list.end(),less);
         auto name=path.filename().wstring();
         auto it=std::find_if(list.begin(),list.end(),[&](const auto& n){return CompareStringOrdinal(n.c_str(),-1,name.c_str(),-1,TRUE)==CSTR_EQUAL;});
-        if(it==list.end()) return;
+        if(it==list.end()) return false;
         auto index=static_cast<std::ptrdiff_t>(it-list.begin())+delta;
-        if(index>=0 && index<static_cast<std::ptrdiff_t>(list.size())) load(hwnd,(dir/list[static_cast<std::size_t>(index)]).wstring());
-    } catch(const std::exception&) { MessageBoxW(hwnd,L"Cannot enumerate folder.",app,MB_OK|MB_ICONWARNING); }
+        const auto count=static_cast<std::ptrdiff_t>(list.size());
+        if(wrap)index=(index+count)%count;
+        if(index>=0 && index<count && index!=it-list.begin()) return load(hwnd,(dir/list[static_cast<std::size_t>(index)]).wstring(),quiet);
+    } catch(const std::exception&) { if(!quiet)MessageBoxW(hwnd,L"Cannot enumerate folder.",app,MB_OK|MB_ICONWARNING); }
+    return false;
 }
 double fit(HWND hwnd) {
-    RECT r{}; GetClientRect(hwnd,&r);
+    RECT r=viewRect(hwnd);
     if(!image.width) return 1;
-    return std::max(0.00001,std::min({1.0,double(std::max(1L,r.right))/image.width,double(std::max(1L,r.bottom-54))/image.height}));
+    return std::max(0.00001,std::min({1.0,double(std::max(1L,r.right))/image.width,double(std::max(1L,r.bottom))/image.height}));
+}
+void clampPan(HWND hwnd){
+    RECT r=viewRect(hwnd);double z=zoom>0?zoom:fit(hwnd);
+    LONG bx=static_cast<LONG>(std::max(0.0,(image.width*z-r.right)/2));
+    LONG by=static_cast<LONG>(std::max(0.0,(image.height*z-r.bottom)/2));
+    pan.x=std::clamp(pan.x,-bx,bx);pan.y=std::clamp(pan.y,-by,by);
 }
 void scale(HWND hwnd,double factor) {
     if(!image.width) return;
-    zoom=std::clamp((zoom>0?zoom:fit(hwnd))*factor,0.00001,16.0);
+    zoom=std::clamp((zoom>0?zoom:fit(hwnd))*factor,0.00001,16.0);clampPan(hwnd);
     InvalidateRect(hwnd,nullptr,TRUE);
 }
 void rotate(HWND hwnd,bool clockwise) {
@@ -85,8 +134,34 @@ void rotate(HWND hwnd,bool clockwise) {
             auto to=(std::size_t(ny)*out.width+nx)*4;
             std::copy_n(image.pixels.data()+from,4,out.pixels.data()+to);
         }
-        image=std::move(out); zoom=0; InvalidateRect(hwnd,nullptr,TRUE);
+        image=std::move(out); resetView(); InvalidateRect(hwnd,nullptr,TRUE);
     } catch(const std::exception&) { MessageBoxW(hwnd,L"Not enough memory to rotate.",app,MB_OK|MB_ICONWARNING); }
+}
+void drawButton(const DRAWITEMSTRUCT& d){
+    HDC dc=d.hDC;RECT r=d.rcItem;FillRect(dc,&r,GetSysColorBrush(COLOR_BTNFACE));
+    int cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
+    COLORREF ink=RGB(39,80,117);
+    HPEN pen=CreatePen(PS_SOLID,std::max(1,px(2)),ink);
+    HBRUSH brush=CreateSolidBrush((d.itemState&ODS_SELECTED)?RGB(189,211,230):RGB(232,241,250));
+    auto oldPen=SelectObject(dc,pen),oldBrush=SelectObject(dc,brush);
+    int rad=std::min<int>(px(d.CtlID==Slide?21:15),std::max(1L,(r.right-r.left)/2-1));
+    Ellipse(dc,cx-rad,cy-rad,cx+rad,cy+rad);
+    auto line=[&](int x1,int y1,int x2,int y2){MoveToEx(dc,cx+px(x1),cy+px(y1),nullptr);LineTo(dc,cx+px(x2),cy+px(y2));};
+    auto triangle=[&](int dir){POINT p[]={{cx+px(dir*7),cy},{cx-px(dir*5),cy-px(7)},{cx-px(dir*5),cy+px(7)}};HBRUSH fill=CreateSolidBrush(ink);auto old=SelectObject(dc,fill);Polygon(dc,p,3);SelectObject(dc,old);DeleteObject(fill);};
+    switch(d.CtlID){
+    case Previous:triangle(-1);break;
+    case Next:case Slide:triangle(1);break;
+    case ZoomIn:case ZoomOut:
+        SelectObject(dc,GetStockObject(NULL_BRUSH));Ellipse(dc,cx-px(8),cy-px(8),cx+px(4),cy+px(4));line(3,3,9,9);line(-6,-2,2,-2);if(d.CtlID==ZoomIn)line(-2,-6,-2,2);break;
+    case Fit:
+        SelectObject(dc,GetStockObject(NULL_BRUSH));Rectangle(dc,cx-px(9),cy-px(6),cx+px(9),cy+px(6));line(-9,-6,-5,-2);line(9,6,5,2);break;
+    case Rotate:case RotateBack:{
+        const int sign=d.CtlID==Rotate?1:-1;
+        Arc(dc,cx-px(8),cy-px(8),cx+px(8),cy+px(8),cx+px(sign*6),cy-px(5),cx+px(sign*8),cy+px(3));
+        line(sign*8,3,sign*8,-3);line(sign*8,3,sign*2,3);break;}
+    }
+    SelectObject(dc,oldBrush);SelectObject(dc,oldPen);DeleteObject(brush);DeleteObject(pen);
+    if(d.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(dc,&r);}
 }
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     switch(msg) {
@@ -94,18 +169,28 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         auto menu=CreateMenu(); auto file=CreatePopupMenu();
         AppendMenuW(file,MF_STRING,Open,L"&Open...\tCtrl+O");
         AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(file),L"&File"); SetMenu(hwnd,menu);
-        const wchar_t* labels[]={L"-",L"+",L"Fit",L"<",L">",L"Rotate left",L"Rotate right"};
-        const int ids[]={ZoomOut,ZoomIn,Fit,Previous,Next,RotateBack,Rotate};
-        for(int i=0;i<7;++i) buttons.push_back(CreateWindowW(L"BUTTON",labels[i],WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,
+        auto view=CreatePopupMenu();
+        AppendMenuW(view,MF_STRING,Fit,L"&Fit to window\t0");AppendMenuW(view,MF_STRING,Actual,L"Actual size\t1");
+        AppendMenuW(view,MF_STRING,Full,L"Full screen\tF11");AppendMenuW(view,MF_STRING,Slide,L"Slide show\tF5");
+        AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(view),L"&View");DrawMenuBar(hwnd);
+        HDC screen=GetDC(hwnd);if(screen){dpi=std::max(96,GetDeviceCaps(screen,LOGPIXELSX));ReleaseDC(hwnd,screen);}
+        const wchar_t* labels[]={L"Zoom out",L"Zoom in",L"Fit to window",L"Previous",L"Slide show",L"Next",L"Rotate left",L"Rotate right"};
+        const int ids[]={ZoomOut,ZoomIn,Fit,Previous,Slide,Next,RotateBack,Rotate};
+        for(int i=0;i<8;++i) buttons.push_back(CreateWindowW(L"BUTTON",labels[i],WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,
           0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ids[i])),GetModuleHandleW(nullptr),nullptr));
         DragAcceptFiles(hwnd,TRUE); return 0;
     }
-    case WM_SIZE: {
-        int widths[]={40,40,50,45,45,90,90};
-        RECT r{}; GetClientRect(hwnd,&r); int x=std::max(0L,(r.right-424)/2);
-        for(std::size_t i=0;i<buttons.size();++i){MoveWindow(buttons[i],x,std::max(0L,r.bottom-44),widths[i],32,TRUE);x+=widths[i]+4;}
-        InvalidateRect(hwnd,nullptr,TRUE);return 0;
-    }
+    case WM_SIZE:layout(hwnd);clampPan(hwnd);InvalidateRect(hwnd,nullptr,TRUE);return 0;
+    case WM_DRAWITEM:if(lp){drawButton(*reinterpret_cast<const DRAWITEMSTRUCT*>(lp));return TRUE;}return 0;
+    case WM_LBUTTONDOWN:
+        if(image.width && zoom>fit(hwnd) && GET_Y_LPARAM(lp)<viewRect(hwnd).bottom){dragging=true;lastMouse={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};SetCapture(hwnd);SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));}return 0;
+    case WM_MOUSEMOVE:
+        if(dragging){POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};pan.x+=p.x-lastMouse.x;pan.y+=p.y-lastMouse.y;lastMouse=p;clampPan(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;
+    case WM_LBUTTONUP:if(dragging){dragging=false;ReleaseCapture();}return 0;
+    case WM_CAPTURECHANGED:dragging=false;return 0;
+    case WM_TIMER:
+        if(wp==1 && slideshow && !navigate(hwnd,1,true,true))stopSlide(hwnd);
+        return 0;
     case WM_DROPFILES: {
         auto drop=reinterpret_cast<HDROP>(wp);
         UINT n=DragQueryFileW(drop,0,nullptr,0);
@@ -118,7 +203,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         case Open:choose(hwnd);break;
         case Previous:navigate(hwnd,-1);break;
         case Next:navigate(hwnd,1);break;
-        case Fit:zoom=0;InvalidateRect(hwnd,nullptr,TRUE);break;
+        case Fit:resetView();InvalidateRect(hwnd,nullptr,TRUE);break;
+        case Actual:zoom=1;pan={};InvalidateRect(hwnd,nullptr,TRUE);break;
+        case Full:setFull(hwnd,!full);break;
+        case Escape:stopSlide(hwnd);setFull(hwnd,false);break;
+        case Slide:if(slideshow){stopSlide(hwnd);setFull(hwnd,false);}else if(image.width){setFull(hwnd,true);if(full)slideshow=SetTimer(hwnd,1,3000,nullptr)!=0;}break;
         case ZoomIn:scale(hwnd,1.25);break;
         case ZoomOut:scale(hwnd,0.8);break;
         case Rotate:rotate(hwnd,true);break;
@@ -127,8 +216,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         } SetFocus(hwnd);return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps{}; HDC dc=BeginPaint(hwnd,&ps);
-        RECT r{}; GetClientRect(hwnd,&r); RECT view=r;view.bottom=std::max(0L,r.bottom-54);
-        HBRUSH bg=CreateSolidBrush(RGB(238,243,249));FillRect(dc,&view,bg);DeleteObject(bg);
+        RECT r{}; GetClientRect(hwnd,&r); RECT view=viewRect(hwnd);
+        HBRUSH bg=CreateSolidBrush(full?RGB(0,0,0):RGB(238,243,249));FillRect(dc,&view,bg);DeleteObject(bg);
         RECT toolbar=r;toolbar.top=view.bottom;FillRect(dc,&toolbar,GetSysColorBrush(COLOR_BTNFACE));
         if(image.width && view.bottom>0) {
             double z=zoom>0?zoom:fit(hwnd);
@@ -137,12 +226,12 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             bi.bmiHeader.biHeight=-static_cast<LONG>(image.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
             int saved=SaveDC(dc);IntersectClipRect(dc,0,0,view.right,view.bottom);
             SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
-            StretchDIBits(dc,(view.right-w)/2,(view.bottom-h)/2,w,h,0,0,image.width,image.height,image.pixels.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
+            StretchDIBits(dc,(view.right-w)/2+pan.x,(view.bottom-h)/2+pan.y,w,h,0,0,image.width,image.height,image.pixels.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
             if(saved) RestoreDC(dc,saved);
         } else { SetBkMode(dc,TRANSPARENT); DrawTextW(dc,L"Open or drop a BMP image",-1,&view,DT_CENTER|DT_VCENTER|DT_SINGLELINE); }
         EndPaint(hwnd,&ps);return 0;
     }
-    case WM_DESTROY:PostQuitMessage(0);return 0;
+    case WM_DESTROY:stopSlide(hwnd);if(savedMenu)DestroyMenu(savedMenu);PostQuitMessage(0);return 0;
     default:return DefWindowProcW(hwnd,msg,wp,lp);
     }
 }
@@ -157,8 +246,8 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     ShowWindow(hwnd,show);
     int count=0; auto args=CommandLineToArgvW(GetCommandLineW(),&count);
     if(args){if(count>1) load(hwnd,args[1]);LocalFree(args);}
-    ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY,VK_LEFT,Previous},{FVIRTKEY,VK_RIGHT,Next},{FVIRTKEY,VK_ADD,ZoomIn},{FVIRTKEY,VK_SUBTRACT,ZoomOut},{FVIRTKEY,'0',Fit}};
-    HACCEL acc=CreateAcceleratorTableW(keys,6);
+    ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY,VK_LEFT,Previous},{FVIRTKEY,VK_RIGHT,Next},{FVIRTKEY,VK_ADD,ZoomIn},{FVIRTKEY,VK_SUBTRACT,ZoomOut},{FVIRTKEY,'0',Fit},{FVIRTKEY,'1',Actual},{FVIRTKEY,VK_F5,Slide},{FVIRTKEY,VK_F11,Full},{FVIRTKEY,VK_ESCAPE,Escape}};
+    HACCEL acc=CreateAcceleratorTableW(keys,static_cast<int>(sizeof(keys)/sizeof(keys[0])));
     MSG msg{};int result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0) {
         if(!TranslateAcceleratorW(hwnd,acc,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}

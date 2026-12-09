@@ -4,7 +4,7 @@ Implemented: Win32 window, file dialog, command-line and drag/drop opening, BMP 
 Not yet implemented: exact classic toolbar artwork/layout, slideshow, panning, asynchronous load, DIB containers, other BMP variants, JPEG/PNG/etc., install/uninstall and associations, version resource, HDR, legacy OS qualification.
 Initial safety budget: 256 MiB input and 256 MiB decoded pixels, not a final size limit.
 Rotation is display-only; source files are never modified.
-Build/test status: Linux native BMP suite passed (1/1); Windows build pending. No OS compatibility or release claim.
+Build/test status: P1.1e baseline passed Windows and Linux (1/1 each); Windows EXE published. No OS compatibility or release claim.
 Next: inspect CI, qualify P1.1 and start native PNG/DEFLATE and JPEG core after UI baseline.
 
 ## Requirements revision
@@ -25,3 +25,9 @@ Run 48268962953: Linux exact checkout/build/native_bmp 1/1 passed. Windows faile
 
 ## P1.1e — Windows build-tool discovery
 Run 48269337730: both platforms passed exact SHA-256 checkout. Windows Git 2.56.1, PowerShell RemoteSigned process policy confirmed; CMake not resolved in service PATH. Linux build/native_bmp 1/1 passed. Discover installed CMake >= 3.24 and paired CTest via PATH, VS 2022 vswhere and common system/tool paths; invoke explicit executable paths and retain VS 2022 x64 generator. No automatic installs or system PATH changes. Windows compilation still pending. Other project workflow was unavailable for comparison.
+
+## P1.1e acceptance
+Run 48269636605 succeeded on Windows and Linux. MSVC 19.44.35230, CMake 3.31.6-msvc6 from C:\BuildTools2022; GCC 13.3.0. Exact SHA checkout, build and native_bmp 1/1 on both. Windows artifact 16266391884. GUI runtime and legacy OS not yet qualified.
+
+## P1.2a — Classic interface baseline
+Own GDI-drawn icon buttons, centered bottom toolbar, DPI-scaled dimensions, View menu, actual size, fullscreen (F11/Esc), timed slideshow (F5, 3 seconds, wraps, stops on unavailable image), bounded drag panning. No save/delete or source mutation. Existing BMP scope unchanged. CI pending; interactive visual/keyboard/slideshow testing and exact visual parity are not yet qualified. Remaining P1.2 work includes hover/tooltips, visual polish and runtime smoke tests. P1.3 strict read-only acceptance follows.
