@@ -10,3 +10,6 @@ Next: inspect CI, qualify P1.1 and start native PNG/DEFLATE and JPEG core after 
 ## Requirements revision
 P1.2: classic UI without save, export or delete controls. P1.3: strict read-only access, transient in-memory transformations, SHA-256/size/last-write/metadata/folder-content invariance tests and write-denied sources. OS-managed last-access timestamps are outside the viewer's control.
 P7.1–P7.6: supported legacy retirement investigation, native installer, all implemented file associations, Explorer integration, GPO/RDS, and post-Windows-update qualification. Physical removal of the original component remains unverified and must not rely on protected-file replacement. Current BMP rotation is already memory-only; full invariant qualification is pending.
+
+## P1.1a — SHA-256 checkout qualification
+Run 48255166034 reached both dedicated self-hosted runners but failed before compilation: `fatal: mismatched algorithms: client sha1; server sha256`. Replace checkout action with explicit SHA-256 initialization and authenticated exact-commit fetch, verify HEAD equals triggering SHA, use isolated run directory. No C++ results yet; P1.2 remains gated on build and decoder tests. New CI result pending.

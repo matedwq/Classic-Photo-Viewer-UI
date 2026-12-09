@@ -8,36 +8,74 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+env:
+  CPV_SOURCE: source-${{ github.run_id }}-${{ github.run_attempt }}
 jobs:
   windows:
     runs-on: [self-hosted, Windows, X64, cpv]
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_name }}
-          persist-credentials: false
-      - name: Record actual checkout revision
-        run: git rev-parse HEAD
+      - name: Checkout exact SHA-256 revision
+        shell: bash
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git --version
+          mkdir -p "$CPV_SOURCE"
+          git init --object-format=sha256 "$CPV_SOURCE"
+          cd "$CPV_SOURCE"
+          test "$(git rev-parse --show-object-format)" = sha256
+          auth=$(printf 'x-access-token:%s' "$CPV_TOKEN" | base64 | tr -d '\r\n')
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
+          git checkout --detach FETCH_HEAD
+          actual=$(git rev-parse HEAD)
+          echo "Expected: $GITHUB_SHA"
+          echo "Actual:   $actual"
+          test "$actual" = "$GITHUB_SHA"
       - name: Configure VS 2022
+        working-directory: ${{ env.CPV_SOURCE }}
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
       - name: Build
+        working-directory: ${{ env.CPV_SOURCE }}
         run: cmake --build build --config Release --parallel
       - name: Test native decoder
+        working-directory: ${{ env.CPV_SOURCE }}
         run: ctest --test-dir build -C Release --output-on-failure
       - uses: actions/upload-artifact@v4
         with:
           name: ClassicPhotoViewer-0.0.1.0-P1-windows-x64
-          path: build/Release/ClassicPhotoViewer.exe
+          path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           if-no-files-found: error
   portable-codec:
     runs-on: [self-hosted, Linux, X64, cpv]
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_name }}
-          persist-credentials: false
-      - name: Record actual checkout revision
-        run: git rev-parse HEAD
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-      - run: cmake --build build --parallel
-      - run: ctest --test-dir build --output-on-failure
+      - name: Checkout exact SHA-256 revision
+        shell: bash
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git --version
+          mkdir -p "$CPV_SOURCE"
+          git init --object-format=sha256 "$CPV_SOURCE"
+          cd "$CPV_SOURCE"
+          test "$(git rev-parse --show-object-format)" = sha256
+          auth=$(printf 'x-access-token:%s' "$CPV_TOKEN" | base64 | tr -d '\r\n')
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
+          git checkout --detach FETCH_HEAD
+          actual=$(git rev-parse HEAD)
+          echo "Expected: $GITHUB_SHA"
+          echo "Actual:   $actual"
+          test "$actual" = "$GITHUB_SHA"
+      - working-directory: ${{ env.CPV_SOURCE }}
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - working-directory: ${{ env.CPV_SOURCE }}
+        run: cmake --build build --parallel
+      - working-directory: ${{ env.CPV_SOURCE }}
+        run: ctest --test-dir build --output-on-failure
