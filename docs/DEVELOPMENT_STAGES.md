@@ -127,3 +127,6 @@ P2.3c.1 PASS 48352718226; GIF closed qualified scope. P2.4a.1 classic TIFF II/MM
 
 
 P2.4a.1 PASS 48354632617. P2.4a.2a extended unsigned TIFF color and baseline WIC CI pending; P2.4a.2b alpha/planar and broader external oracle next, then compression.
+
+
+P2.4a.2a PASS 48356621901. P2.4a.2b alpha/planar and libtiff scanline/raster oracle CI pending; next P2.4b.1 PackBits.

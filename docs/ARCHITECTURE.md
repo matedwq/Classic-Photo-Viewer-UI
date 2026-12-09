@@ -107,3 +107,6 @@ P2.4a.1 src/tiff.hpp/.cpp independent bounded classic TIFF first-IFD reader; II/
 
 
 P2.4a.2a packed row-aligned grayscale 1/2/4/8/16, RGB8/16, indexed1/2/4/8, 16-bit ColorMap and rounded BGRA8. FillOrder2 for packed only; mixed sample depths, alpha and planar deferred. Default BitsPerSample1. No production WIC.
+
+
+P2.4a.2b planar strip index plane*strips+strip; source-depth unpremultiplication for associated RGB/BlackIsZero alpha8/16, straight WhiteIsZero alpha8/16. Explicit ExtraSamples required, associated values above alpha rejected, hidden straight RGB preserved; associated WhiteIsZero, packed and palette alpha deferred. No production libtiff.

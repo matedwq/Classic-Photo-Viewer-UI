@@ -92,3 +92,6 @@ Latest P2.3c.1 PASS 48352718226, 23/23 both, GIF17/17, 20000 canvases, RSS17152K
 
 
 Latest P2.4a.1 PASS 48354632617, 24/24 both, TIFF37/37 analytical, 496 prefixes and 18 invalid rejected. P2.4a.2a extended grayscale/palette/RGB16 and baseline independent WIC in CI; after PASS P2.4a.2b alpha/planar and broader external oracle. Main remains 0.0.1.0.
+
+
+Latest P2.4a.2a PASS 48356621901, 24/24 both, TIFF37+52 exact, WIC6/6, 25 invalid and 496 truncated. P2.4a.2b alpha/planar plus mandatory test-only libtiff in CI; after PASS P2.4b.1 PackBits. Main remains 0.0.1.0.

@@ -94,3 +94,6 @@ P2.3c.1 GIF final qualification PASS. P2.4a.1 native classic TIFF uncompressed c
 
 
 P2.4a.1 TIFF baseline PASS; P2.4a.2a extended TIFF color and baseline WIC in qualification. No TIFF GUI yet.
+
+
+P2.4a.2a extended TIFF color/WIC PASS; P2.4a.2b alpha and planar core in qualification. No TIFF GUI yet.

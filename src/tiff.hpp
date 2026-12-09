@@ -1,9 +1,10 @@
 #pragma once
 #include "bmp.hpp"
 namespace cpv {
-// First IFD of classic TIFF, II/MM, uncompressed strips, chunky
+// First IFD of classic TIFF, II/MM, uncompressed strips, chunky/planar
 // grayscale 1/2/4/8/16-bit, indexed 1/2/4/8-bit, RGB 8/16-bit,
-// orientation 1. Unsigned samples, opaque BGRA8.
+// orientation 1. Unsigned samples, straight BGRA8; explicit associated/
+// unassociated alpha for 8/16-bit RGB or grayscale (WhiteIsZero straight only).
 // Unsupported layouts are explicitly rejected; no GUI dispatch yet.
 Image decode_tiff(std::span<const std::uint8_t> bytes);
 }

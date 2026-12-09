@@ -126,3 +126,6 @@ P2.4a.1 24th CTest gray II/MM, prefix truncations, mandatory Linux independent s
 
 
 P2.4a.2a existing 24 CTest plus 2 RGB analytical cases, mandatory Linux 52 extended color exact and 7 malformed, Windows WIC6/6 baseline decoder comparison. WIC not linked to viewer. Extended 16-bit/packed/palette external comparison deferred, analytical oracle mandatory now.
+
+
+P2.4a.2b mandatory Linux independent struct encoder128 analytical exact, libtiff128 native precision scanline exact, 8 opaque RGB8 RGBA raster exact, 10 invalid. No external full straight-alpha raster claim. libtiff availability mandatory; prior WIC6 and analytical89 preserved.

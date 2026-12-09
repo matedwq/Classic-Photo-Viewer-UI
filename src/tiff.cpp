@@ -67,15 +67,28 @@ Image decode_tiff(View bytes){
     const auto w=scalar(256,0,true),h=scalar(257,0,true);
     if(!w||!h||std::uint64_t(w)*h>limit/4)bad();
     const auto photo=scalar(262,0,true),spp=scalar(277,1);
-    if(!(((photo<=1||photo==3)&&spp==1)||(photo==2&&spp==3)))bad();
-    if(scalar(259,1)!=1||scalar(274,1)!=1||scalar(284,1)!=1||
-       scalar(317,1)!=1||entries.contains(338)||entries.contains(322)||entries.contains(323)||
+    if(photo>3)bad();
+    const unsigned channels=photo==2?3:1;
+    unsigned alpha=0;
+    if(entries.contains(338)){
+        if(photo==3||spp!=channels+1||entries.at(338).type!=3)bad();
+        alpha=values(338,1).front();
+        if(alpha!=1&&alpha!=2)bad();
+        // Associated WhiteIsZero has ambiguous inversion semantics for
+        // our straight BGRA contract; defer rather than guess.
+        if(photo==0&&alpha==1)bad();
+    }else if(spp!=channels)bad();
+    const auto planar=scalar(284,1);
+    if(planar!=1&&planar!=2)bad();
+    if(scalar(259,1)!=1||scalar(274,1)!=1||
+       scalar(317,1)!=1||entries.contains(322)||entries.contains(323)||
        entries.contains(324)||entries.contains(325))bad();
     const auto depths=entries.contains(258)?values(258,spp):std::vector<std::uint32_t>(spp,1);
     const auto depth=depths.front();
     for(auto bits:depths)if(bits!=depth)bad();
     if(photo==2){if(depth!=8&&depth!=16)bad();}
     else if(depth!=1&&depth!=2&&depth!=4&&depth!=8&&!(photo<=1&&depth==16))bad();
+    if(alpha&&depth!=8&&depth!=16)bad();
     // FillOrder=2 is supported for packed samples only; byte/word
     // bit-reversal semantics are deferred rather than silently ignored.
     const auto fill=scalar(266,1);
@@ -88,63 +101,79 @@ Image decode_tiff(View bytes){
         if(i==entries.end()||i->second.type!=3)bad();
         colors=values(320,count);
     }
-    const auto rowBytes=(std::uint64_t(w)*spp*depth+7)/8;
+    const auto rowBytes=(std::uint64_t(w)*(planar==2?1:spp)*depth+7)/8;
     if(rowBytes>limit)bad();
     if(entries.contains(339))for(auto format:values(339,spp))if(format!=1)bad();
     const auto rows=scalar(278,0xffffffffu);
     if(!rows)bad();
     const std::size_t strips=(std::uint64_t(h)+rows-1)/rows;
-    // Bound metadata allocations independently of the decoded pixel budget.
-    if(strips>1048576)bad();
-    const auto offsets=values(273,strips),counts=values(279,strips);
-    std::uint32_t y=0;
-    for(std::size_t s=0;s<strips;++s){
-        auto nr=std::min(rows,h-y);
+    const unsigned planes=planar==2?spp:1;
+    if(strips>1048576/planes)bad();
+    const auto totalStrips=strips*planes;
+    const auto offsets=values(273,totalStrips),counts=values(279,totalStrips);
+    // Validate every plane and strip before allocating output.
+    for(std::size_t i=0;i<totalStrips;++i){
+        const auto y=std::uint64_t(i%strips)*rows;
+        const auto nr=std::min<std::uint64_t>(rows,h-y);
         const auto size=rowBytes*nr;
-        if(counts[s]!=size)bad();
-        (void)r.at(offsets[s],size);
-        y+=nr;
+        if(counts[i]!=size)bad();
+        (void)r.at(offsets[i],size);
     }
     Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
-    y=0;
+    auto scale=[](unsigned sample,unsigned maximum){
+        return static_cast<std::uint8_t>((sample*255u+maximum/2)/maximum);
+    };
+    std::uint32_t y=0;
     for(std::size_t s=0;s<strips;++s){
         const auto nr=std::min(rows,h-y);
-        auto raw=r.at(offsets[s],counts[s]);
-        auto scale=[](unsigned sample,unsigned maximum){
-            return static_cast<std::uint8_t>((sample*255u+maximum/2)/maximum);
-        };
+        std::array<View,4> raw{};
+        for(unsigned p=0;p<planes;++p){
+            const auto i=std::size_t(p)*strips+s;
+            raw[p]=r.at(offsets[i],counts[i]);
+        }
         for(unsigned yy=0;yy<nr;++yy){
-            const auto line=raw.subspan(std::size_t(yy)*rowBytes,rowBytes);
-            auto sample=[&](std::size_t i)->unsigned{
-                if(depth==8)return line[i];
+            std::array<View,4> line{};
+            for(unsigned p=0;p<planes;++p)
+                line[p]=raw[p].subspan(std::size_t(yy)*rowBytes,rowBytes);
+            auto sample=[&](unsigned x,unsigned c)->unsigned{
+                const auto& bytes=line[planar==2?c:0];
+                const auto i=planar==2?std::size_t(x):std::size_t(x)*spp+c;
+                if(depth==8)return bytes[i];
                 if(depth==16){
-                    auto a=unsigned(line[2*i]),b=unsigned(line[2*i+1]);
+                    auto a=unsigned(bytes[2*i]),b=unsigned(bytes[2*i+1]);
                     return little?a|(b<<8):b|(a<<8);
                 }
                 const auto bit=i*depth;
                 unsigned v=0;
                 for(unsigned k=0;k<depth;++k){
                     auto pos=bit+k;
-                    v=(v<<1)|((line[pos/8]>>(fill==1?7-pos%8:pos%8))&1u);
+                    v=(v<<1)|((bytes[pos/8]>>(fill==1?7-pos%8:pos%8))&1u);
                 }
                 return v;
             };
             for(unsigned x=0;x<w;++x){
                 auto* d=out.pixels.data()+(std::size_t(y+yy)*w+x)*4;
+                const auto a=alpha?sample(x,channels):maxSample;
+                auto straight=[&](unsigned v)->unsigned{
+                    if(alpha!=1)return v;
+                    if(v>a)bad();
+                    if(!a)return 0;
+                    return static_cast<unsigned>((std::uint64_t(v)*maxSample+a/2)/a);
+                };
                 if(photo==2){
-                    d[0]=scale(sample(std::size_t(x)*3+2),maxSample);
-                    d[1]=scale(sample(std::size_t(x)*3+1),maxSample);
-                    d[2]=scale(sample(std::size_t(x)*3),maxSample);
+                    d[0]=scale(straight(sample(x,2)),maxSample);
+                    d[1]=scale(straight(sample(x,1)),maxSample);
+                    d[2]=scale(straight(sample(x,0)),maxSample);
                 }else if(photo==3){
-                    auto idx=sample(x),size=1u<<depth;
+                    auto idx=sample(x,0),size=1u<<depth;
                     d[0]=scale(colors[2*size+idx],65535);
                     d[1]=scale(colors[size+idx],65535);
                     d[2]=scale(colors[idx],65535);
                 }else{
-                    auto v=sample(x);if(photo==0)v=maxSample-v;
-                    d[0]=d[1]=d[2]=scale(v,maxSample);
+                    auto v=sample(x,0);if(photo==0)v=maxSample-v;
+                    d[0]=d[1]=d[2]=scale(straight(v),maxSample);
                 }
-                d[3]=255;
+                d[3]=scale(a,maxSample);
             }
         }
         y+=nr;
