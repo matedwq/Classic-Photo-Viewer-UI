@@ -164,6 +164,10 @@ jobs:
           $matrix = @(Get-ChildItem -LiteralPath $out -Filter 'matrix-*.bmp')
           if ($matrix.Count -ne 8) { throw "Expected 8 DPI/resize matrix captures" }
           if (!(Test-Path -LiteralPath "$out\empty-window.bmp") -or !(Test-Path -LiteralPath "$out\fullscreen.bmp")) { throw "Missing empty/fullscreen capture" }
+      - name: Strict read-only source qualification
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build'
       - name: Test native decoder
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
@@ -174,12 +178,12 @@ jobs:
         run: '.\build\Release\cpv_asset_capture.exe --verify .\build\Release\ClassicPhotoViewer.exe .\build\original_graphics\candidate.ico; exit $LASTEXITCODE'
       - uses: actions/upload-artifact@v4
         with:
-          name: ClassicPhotoViewer-0.0.1.0-P1.2f1a-windows-x64
+          name: ClassicPhotoViewer-0.0.1.0-P1.3ab-windows-x64
           path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Windows10-graphics-inventory-P1.2f1a
+          name: Windows10-graphics-inventory-P1.3ab
           path: |
             ${{ env.CPV_SOURCE }}/build/original_graphics/inventory.txt
             ${{ env.CPV_SOURCE }}/build/original_graphics/provenance.txt
@@ -192,8 +196,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Windows10-visual-qualification-P1.2f1a
+          name: Windows10-visual-qualification-P1.3ab
           path: ${{ env.CPV_SOURCE }}/build/visual/*
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Read-only-qualification-P1.3ab
+          path: ${{ env.CPV_SOURCE }}/build/readonly-report/*
           if-no-files-found: warn
   portable-codec:
     runs-on: [self-hosted, Linux, X64, cpv]

@@ -1,12 +1,12 @@
 # Текущее состояние проекта
 
-**Актуально на 2026-12-09, после завершения P1.2f.1a.** Это краткий текущий checkpoint; старые записи перенесены без потерь в [HISTORY.md](HISTORY.md). [План проекта](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тестирование](TESTING.md) · [Продолжение чата](HANDOFF.md).
+**Актуально на 2026-12-09, P1.3a+b в тестировании.** Это краткий текущий checkpoint; старые записи перенесены без потерь в [HISTORY.md](HISTORY.md). [План проекта](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тестирование](TESTING.md) · [Продолжение чата](HANDOFF.md).
 
 ## 1. Точка продолжения
 
-**P1.2 — автоматическая квалификация UI завершена. Следующий этап: P1.3 Strict Read-Only Architecture.** P1.3 код и новые тесты ещё не реализованы. После PASS переходить к P2.1a Native JPEG Decoder (baseline). Самостоятельная реализация; исследование JPEGSnoop уже проведено, код не импортирован.
+**P1.2 — автоматическая квалификация UI завершена. Текущий этап: P1.3a+b Strict Read-Only Input & Source Invariance.** Реализован отдельный модуль read-only входа, тестовый probe и внешняя сверка снимков исходной директории; CI ожидается. После PASS выполнить P1.3c/d (ACL deny write/delete и итоговая квалификация), затем P2.1a Native JPEG Decoder (baseline). Самостоятельная реализация; исследование JPEGSnoop уже проведено, код не импортирован.
 
-Репозиторий private: matedwq/Classic-Photo-Viewer-UI. Рабочая ветка P1_native_ui_bmp. Main оставлен без переноса рабочих исходников (checkpoint main 6a3a110ef7a02c6f06ac5f98e5fe3b515d2297630abe40f51548f307d92f9aa9). Последний квалифицированный **исходный код**: [c146d8b](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/c146d8bce32faa2ab0896a313888c9b812c0a145fdb572926b4877c3bfc97aad). Последующие изменения документации не являются новым этапом реализации. Не считать P1.3 запущенным только по docs-only CI.
+Репозиторий private: matedwq/Classic-Photo-Viewer-UI. Рабочая ветка P1_native_ui_bmp. Main оставлен без переноса рабочих исходников (checkpoint main 6a3a110ef7a02c6f06ac5f98e5fe3b515d2297630abe40f51548f307d92f9aa9). Последний квалифицированный **исходный код**: [c146d8b](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/c146d8bce32faa2ab0896a313888c9b812c0a145fdb572926b4877c3bfc97aad). Повторный docs-only CI [48288125096](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48288125096) SUCCESS (94f7e8f). Последний успешный EXE того запуска: [16276060882](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48288125096/artifacts/16276060882), 783872 bytes. P1.3a+b — новый исходный код, ещё не квалифицирован.
 
 ## 2. Последний подтверждённый CI
 
@@ -52,7 +52,8 @@ ClassicPhotoViewer-0.0.1.0-P1.2f1a-windows-x64; EXE **783872 bytes = 765.5 KiB**
 
 | Пункт | Состояние |
 |---|---|
-| Strict read-only SHA256/metadata/ACL qualification | Не выполнена; P1.3 |
+| Strict read-only SHA256/metadata qualification | Реализованы тесты; P1.3a+b CI pending |
+| ACL deny-write/delete, alternate streams | Следующий P1.3c/d |
 | JPEG | Не реализован |
 | PNG/APNG как пользовательский формат | Не реализован; internal RGB/RGBA 8bit noninterlaced decode есть |
 | GIF/TIFF/RAW/HEIF/WebP/AVIF/JXL и прочие | Не реализованы |

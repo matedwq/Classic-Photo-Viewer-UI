@@ -22,6 +22,7 @@
 #include <iterator>
 #endif
 #include "bmp.hpp"
+#include "read_only_input.hpp"
 #include "zoom_model.hpp"
 #ifdef CPV_EMBEDDED_GRAPHICS
 #include "embedded_graphics.hpp"
@@ -423,20 +424,14 @@ bool showGraphic(HWND hwnd,std::size_t index){
 #endif
 bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
     try {
-        std::ifstream f(std::filesystem::path(path), std::ios::binary|std::ios::ate);
-        if (!f) throw std::runtime_error("open");
-        auto end=f.tellg();
-        if(end<0 || end>std::streamoff(256ull*1024*1024)) throw std::runtime_error("size");
-        std::vector<std::uint8_t> data(static_cast<std::size_t>(end));
-        f.seekg(0);
-        if(!f.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(data.size()))) throw std::runtime_error("read");
-        auto next=cpv::decode_bmp(data);
         auto absolutePath=std::filesystem::absolute(path).wstring();
+        auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath));
+        auto next=cpv::decode_bmp(data);
+        auto title=std::filesystem::path(absolutePath).filename().wstring()+L" - "+app;
         image=std::move(next); current=std::move(absolutePath); resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
         graphicsPreview=false;closeZoomPopup();
 #endif
-        auto title=std::filesystem::path(path).filename().wstring()+L" - "+app;
         SetWindowTextW(hwnd,title.c_str());
 #ifdef CPV_EMBEDDED_GRAPHICS
         refreshButtons();
@@ -451,7 +446,7 @@ void choose(HWND hwnd) {
     wchar_t path[32768]{};
     OPENFILENAMEW o{}; o.lStructSize=sizeof(o); o.hwndOwner=hwnd;
     o.lpstrFilter=L"Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
-    o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+    o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
 }
 bool navigate(HWND hwnd,int delta,bool wrap=false,bool quiet=false) {
@@ -1040,6 +1035,48 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
     log<<"Final UI qualification: empty state, Unicode drop, failed open, exact rotation, accelerators, DPI/resize matrix and GDI lifetime PASS\n";
     return true;
 }
+int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report){
+    try{
+        std::ofstream log(report);if(!log)return 50;
+        auto check=[&](bool ok,const char* name){log<<"Read-only "<<name<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();return ok;};
+        const auto first=dir/L"01.bmp",bad=dir/L"02.bmp",last=dir/L"03.bmp";
+        auto rejected=[&](const fs::path& p,std::size_t limit){
+            try{(void)cpv::read_image_bytes(p,limit);return false;}catch(const std::runtime_error&){return true;}
+        };
+        if(!check(rejected(dir/L"not-present.bmp",cpv::image_input_limit),"missing source rejected without creation")||
+           !check(rejected(dir,cpv::image_input_limit),"directory rejected")||
+           !check(rejected(dir/L"zero.bin",cpv::image_input_limit),"empty file rejected")||
+           !check(rejected(first,1),"bounded read rejected"))return 51;
+        if(!check((GetFileAttributesW(first.c_str())&FILE_ATTRIBUTE_READONLY)!=0,"fixture read-only attribute")||
+           !check(load(hwnd,first.wstring(),true),"open read-only file"))return 52;
+        auto original=image.pixels;auto w=image.width,h=image.height;
+        SendMessageW(hwnd,WM_COMMAND,Rotate,0);
+        if(!check(image.width==h&&image.height==w,"memory rotation"))return 53;
+        SendMessageW(hwnd,WM_COMMAND,ZoomIn,0);
+        if(!check(zoom>fit(hwnd),"zoom"))return 54;
+        pan={10000,10000};clampPan(hwnd);
+        if(!check(pan.x<10000&&pan.y<10000,"pan clamp"))return 55;
+        SendMessageW(hwnd,WM_COMMAND,Actual,0);SendMessageW(hwnd,WM_COMMAND,Fit,0);
+        if(!check(zoom==0,"actual/fit"))return 56;
+        auto rotated=image.pixels;
+        if(!check(!load(hwnd,bad.wstring(),true)&&fs::path(current)==first&&image.pixels==rotated,"failed decode preserves image"))return 57;
+        if(!check(navigate(hwnd,1,false,true)&&fs::path(current)==last,"navigate across corrupt source")||
+           !check(navigate(hwnd,-1,false,true)&&fs::path(current)==first&&image.pixels==original,"reopen restores original pixels"))return 58;
+        SendMessageW(hwnd,WM_COMMAND,Full,0);
+        if(!check(full,"fullscreen enter"))return 59;
+        SendMessageW(hwnd,WM_COMMAND,CmdExitFullscreen,0);
+        if(!check(!full,"fullscreen exit"))return 60;
+        if(!check(startSlide(hwnd)&&slideTimer,"slideshow start"))return 61;
+        SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+        if(!check(fs::path(current)==last,"slideshow advance"))return 62;
+        SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+        if(!check(fs::path(current)==first&&image.pixels==original,"slideshow wrap"))return 63;
+        SendMessageW(hwnd,WM_COMMAND,CmdExitFullscreen,0);
+        if(!check(!full&&!slideshow&&!slideTimer,"slideshow stop"))return 64;
+        log<<"Read-only operation probe PASS; external snapshot comparison follows after process exit\n";
+        return log?0:65;
+    }catch(const std::exception&){return 66;}
+}
 int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
     try{
         fs::create_directories(dir);
@@ -1166,7 +1203,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
 #ifdef CPV_VISUAL_PROBE
     int probeArgc=0;auto probeArgv=CommandLineToArgvW(GetCommandLineW(),&probeArgc);
     if(!probeArgv)return 30;
-    int resultProbe=probeArgc==3?visualProbe(hwnd,fs::absolute(probeArgv[1]),fs::absolute(probeArgv[2])):30;
+    int resultProbe=30;
+    if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]));
+    else if(probeArgc==3)resultProbe=visualProbe(hwnd,fs::absolute(probeArgv[1]),fs::absolute(probeArgv[2]));
     LocalFree(probeArgv);DestroyWindow(hwnd);return resultProbe;
 #endif
     ShowWindow(hwnd,show);
