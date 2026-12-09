@@ -1,6 +1,9 @@
 #include "deflate.hpp"
 #include <algorithm>
 #include <array>
+#include <queue>
+#include <utility>
+#include <functional>
 #include <stdexcept>
 #include <vector>
 namespace cpv::deflate {
@@ -84,8 +87,9 @@ Bytes stored(View b){
     }while(p<b.size());return std::move(w.b);
 }
 unsigned hash3(View b,std::size_t p){return ((unsigned(b[p])*251u+unsigned(b[p+1]))*251u+b[p+2])&65535u;}
-Bytes fixed(View b,unsigned depth){
-    Writer w;w.put(1,1);w.put(1,2);
+struct Token {unsigned symbol, length=0, distance=0, dist_symbol=0;};
+std::vector<Token> tokenize(View b,unsigned depth){
+    std::vector<Token> tokens;
     std::vector<int> head(65536,-1),prev(b.size(),-1);
     auto insert=[&](std::size_t p){if(b.size()-p>=3){auto h=hash3(b,p);prev[p]=head[h];head[h]=static_cast<int>(p);}};
     for(std::size_t p=0;p<b.size();){
@@ -99,12 +103,96 @@ Bytes fixed(View b,unsigned depth){
         if(best>=4){
             unsigned l=28;while(lb[l]>best)--l;
             unsigned d=29;while(db[d]>dist)--d;
-            fixedCode(w,257+l);w.put(static_cast<unsigned>(best)-lb[l],le[l]);
-            w.code(d,5);w.put(static_cast<unsigned>(dist)-db[d],de[d]);
+            tokens.push_back({257+l,static_cast<unsigned>(best),static_cast<unsigned>(dist),d});
             for(std::size_t i=0;i<best;++i)insert(p+i);p+=best;
-        }else{fixedCode(w,b[p]);insert(p++);}
+        }else{tokens.push_back({b[p]});insert(p++);}
     }
-    fixedCode(w,256);return std::move(w.b);
+    tokens.push_back({256});return tokens;
+}
+Bytes fixed(const std::vector<Token>& tokens){
+    Writer w;w.put(1,1);w.put(1,2);
+    for(const auto& t:tokens){
+        fixedCode(w,t.symbol);
+        if(t.symbol>256){auto l=t.symbol-257,d=t.dist_symbol;w.put(t.length-lb[l],le[l]);w.code(d,5);w.put(t.distance-db[d],de[d]);}
+    }
+    return std::move(w.b);
+}
+// Build bounded, complete canonical lengths. Rescale weights only when a
+// normal Huffman tree exceeds the RFC limit; equal weights ensure termination.
+std::vector<unsigned> lengths(std::vector<std::uint64_t> freq,unsigned maxbits){
+    std::size_t active=0;for(auto f:freq)if(f)++active;
+    for(std::size_t i=0;active<2&&i<freq.size();++i)if(!freq[i]){freq[i]=1;++active;}
+    if(active<2||active>(std::size_t(1)<<maxbits))bad();
+    struct Node{int left,right,symbol;};
+    for(;;){
+        std::vector<Node> nodes;
+        using Item=std::pair<std::uint64_t,int>;
+        std::priority_queue<Item,std::vector<Item>,std::greater<Item>> q;
+        for(unsigned i=0;i<freq.size();++i)if(freq[i]){
+            q.emplace(freq[i],static_cast<int>(nodes.size()));nodes.push_back({-1,-1,static_cast<int>(i)});
+        }
+        while(q.size()>1){
+            auto a=q.top();q.pop();auto b=q.top();q.pop();
+            q.emplace(a.first+b.first,static_cast<int>(nodes.size()));nodes.push_back({a.second,b.second,-1});
+        }
+        std::vector<unsigned> result(freq.size());unsigned longest=0;
+        auto walk=[&](auto&& self,int i,unsigned depth)->void{
+            const auto& n=nodes[i];
+            if(n.symbol>=0){result[n.symbol]=depth;longest=std::max(longest,depth);}
+            else{self(self,n.left,depth+1);self(self,n.right,depth+1);}
+        };
+        walk(walk,q.top().second,0);
+        if(longest<=maxbits)return result;
+        for(auto& f:freq)if(f)f=(f+1)/2;
+    }
+}
+struct Codes{
+    std::vector<unsigned> len,code;
+    explicit Codes(std::vector<unsigned> lengths):len(std::move(lengths)),code(len.size()){
+        std::array<unsigned,16> count{},next{};
+        for(auto n:len)if(n)++count[n];
+        unsigned c=0;for(unsigned i=1;i<=15;++i){c=(c+count[i-1])*2;next[i]=c;}
+        for(std::size_t i=0;i<len.size();++i)if(len[i])code[i]=next[len[i]]++;
+    }
+    void emit(Writer& w,unsigned symbol)const{if(symbol>=len.size()||!len[symbol])bad();w.code(code[symbol],len[symbol]);}
+};
+struct Repeat{unsigned symbol,extra,bits;};
+std::vector<Repeat> encodeLengths(const std::vector<unsigned>& all){
+    std::vector<Repeat> out;
+    for(std::size_t p=0;p<all.size();){
+        unsigned v=all[p];std::size_t end=p+1;while(end<all.size()&&all[end]==v)++end;
+        auto n=end-p;
+        if(!v){
+            while(n>=11){unsigned k=static_cast<unsigned>(std::min<std::size_t>(138,n));out.push_back({18,k-11,7});n-=k;}
+            if(n>=3){unsigned k=static_cast<unsigned>(std::min<std::size_t>(10,n));out.push_back({17,k-3,3});n-=k;}
+        }else{
+            out.push_back({v,0,0});--n;
+            while(n>=3){unsigned k=static_cast<unsigned>(std::min<std::size_t>(6,n));out.push_back({16,k-3,2});n-=k;}
+        }
+        while(n){out.push_back({v,0,0});--n;}p=end;
+    }
+    return out;
+}
+Bytes dynamic(const std::vector<Token>& tokens){
+    std::vector<std::uint64_t> lf(286),df(30);
+    for(auto t:tokens){++lf[t.symbol];if(t.symbol>256)++df[t.dist_symbol];}
+    auto ll=lengths(lf,15),dl=lengths(df,15);
+    while(ll.size()>257&&!ll.back())ll.pop_back();
+    while(dl.size()>1&&!dl.back())dl.pop_back();
+    Codes lit(ll),dist(dl);
+    std::vector<unsigned> all=ll;all.insert(all.end(),dl.begin(),dl.end());
+    auto repeats=encodeLengths(all);
+    std::vector<std::uint64_t> cf(19);for(auto r:repeats)++cf[r.symbol];
+    Codes cl(lengths(cf,7));unsigned nc=19;while(nc>4&&!cl.len[order[nc-1]])--nc;
+    Writer w;w.put(1,1);w.put(2,2);
+    w.put(static_cast<unsigned>(ll.size()-257),5);w.put(static_cast<unsigned>(dl.size()-1),5);w.put(nc-4,4);
+    for(unsigned i=0;i<nc;++i)w.put(cl.len[order[i]],3);
+    for(auto r:repeats){cl.emit(w,r.symbol);w.put(r.extra,r.bits);}
+    for(auto t:tokens){
+        lit.emit(w,t.symbol);
+        if(t.symbol>256){auto l=t.symbol-257,d=t.dist_symbol;w.put(t.length-lb[l],le[l]);dist.emit(w,d);w.put(t.distance-db[d],de[d]);}
+    }
+    return std::move(w.b);
 }
 }
 Bytes inflate_zlib(View input,std::size_t expected){
@@ -125,9 +213,21 @@ Bytes inflate_zlib(View input,std::size_t expected){
     std::uint32_t checksum=0;for(auto v:input.last(4))checksum=(checksum<<8)|v;
     if(adler(out)!=checksum)bad();return out;
 }
-Bytes encode_zlib(View input,unsigned depth){
+Bytes encode_zlib(View input,unsigned depth,BlockMode mode){
     if(input.size()>pack::limit||!depth||depth>4096)bad();
-    auto a=fixed(input,depth),b=stored(input);auto& best=a.size()<=b.size()?a:b;
+    Bytes best;
+    if(mode==BlockMode::stored)best=stored(input);
+    else{
+        auto tokens=tokenize(input,depth);
+        if(mode==BlockMode::fixed)best=fixed(tokens);
+        else if(mode==BlockMode::dynamic)best=dynamic(tokens);
+        else if(mode==BlockMode::adaptive){
+            best=stored(input);
+            auto a=fixed(tokens),b=dynamic(tokens);
+            if(a.size()<best.size())best=std::move(a);
+            if(b.size()<best.size())best=std::move(b);
+        }else bad();
+    }
     Bytes out{0x78,0x01};out.insert(out.end(),best.begin(),best.end());
     auto sum=adler(input);for(int shift=24;shift>=0;shift-=8)out.push_back(static_cast<std::uint8_t>(sum>>shift));return out;
 }
