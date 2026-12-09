@@ -1035,11 +1035,41 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
     log<<"Final UI qualification: empty state, Unicode drop, failed open, exact rotation, accelerators, DPI/resize matrix and GDI lifetime PASS\n";
     return true;
 }
-int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report){
+// Diagnostic only: request access to an existing fixture without performing
+// any write, rename, deletion, truncation or creation.
+bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log){
+    auto check=[&](const fs::path& path,DWORD access,DWORD flags,const char* name){
+        SetLastError(0);
+        HANDLE h=CreateFileW(path.c_str(),access,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                             nullptr,OPEN_EXISTING,flags,nullptr);
+        const DWORD error=h==INVALID_HANDLE_VALUE?GetLastError():0;
+        if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);
+        const bool ok=denied?error==ERROR_ACCESS_DENIED:error==0;
+        log<<"ACL "<<name<<" expected="<<(denied?"denied":"allowed")<<" error="<<error<<" "<<(ok?"PASS":"FAIL")<<"\n";
+        log.flush();return ok;
+    };
+    const auto file=dir/L"03.bmp";
+    const DWORD attrs=GetFileAttributesW(file.c_str());
+    if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&FILE_ATTRIBUTE_READONLY)){
+        log<<"ACL control file must not have ReadOnly attribute\n";return false;
+    }
+    return check(file,GENERIC_WRITE,FILE_ATTRIBUTE_NORMAL,"file write handle")&&
+           check(file,DELETE,FILE_ATTRIBUTE_NORMAL,"file delete handle")&&
+           check(file,FILE_WRITE_ATTRIBUTES,FILE_ATTRIBUTE_NORMAL,"file attributes handle")&&
+           check(dir,FILE_ADD_FILE,FILE_FLAG_BACKUP_SEMANTICS,"directory add-file handle")&&
+           check(dir,FILE_ADD_SUBDIRECTORY,FILE_FLAG_BACKUP_SEMANTICS,"directory add-directory handle")&&
+           check(dir,FILE_DELETE_CHILD,FILE_FLAG_BACKUP_SEMANTICS,"directory delete-child handle");
+}
+int accessProbe(const fs::path& dir,const fs::path& report){
+    std::ofstream log(report);
+    return log&&verifyFixtureAccess(dir,false,log)?0:67;
+}
+int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=false){
     try{
         std::ofstream log(report);if(!log)return 50;
         auto check=[&](bool ok,const char* name){log<<"Read-only "<<name<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();return ok;};
         const auto first=dir/L"01.bmp",bad=dir/L"02.bmp",last=dir/L"03.bmp";
+        if(acl&&!verifyFixtureAccess(dir,true,log))return 68;
         auto rejected=[&](const fs::path& p,std::size_t limit){
             try{(void)cpv::read_image_bytes(p,limit);return false;}catch(const std::runtime_error&){return true;}
         };
@@ -1206,6 +1236,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     int resultProbe=30;
     if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly")==0)
         resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]));
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-acl")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control")==0)
+        resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]));
     else if(probeArgc==3)resultProbe=visualProbe(hwnd,fs::absolute(probeArgv[1]),fs::absolute(probeArgv[2]));
     LocalFree(probeArgv);DestroyWindow(hwnd);return resultProbe;
 #endif

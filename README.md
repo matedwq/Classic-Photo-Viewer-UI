@@ -29,7 +29,7 @@ Independent native recreation of the classic Windows Photo Viewer interface. No 
 | P7 | Deferred: optional supported default-viewer registration after portable release |
 | P8 | Windows compatibility matrix, hardening, stable release |
 
-Status: P1.2 automatic UI qualification passed (run 48286440692). P1.3a+b Strict Read-Only Input & Source Invariance in qualification; ACL gate pending; no stable release or verified legacy OS compatibility yet.
+Status: P1.2 automatic UI qualification passed (run 48286440692). P1.3a+b PASS (run 48289112342); P1.3c+d NTFS ACL/ADS in qualification; no stable release or verified legacy OS compatibility yet.
 
 
 ## Project documentation / Документация проекта

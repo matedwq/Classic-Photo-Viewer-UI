@@ -24,7 +24,7 @@
 | P1.2d.1 | Вертикальный Zoom, 505 mappings, навигация, пропуск повреждённых BMP | PASS |
 | P1.2e.1 / .2 | Fullscreen/slideshow, таймер, сохранение окна | PASS после исправления |
 | P1.2f.1 / .1a | Empty state, Unicode drag/drop, поворот, accelerators, DPI 8/8, GDI lifetime | PASS |
-| P1.3 | Strict Read-Only Architecture | **P1.3a+b тестирование** |
+| P1.3 | Strict Read-Only Architecture | **P1.3a+b PASS; P1.3c+d тестирование** |
 
 Автоматический UI принят в имеющемся объёме. Ручной визуальный паритет, реальное наведение мыши, per-monitor DPI и старые Windows не приняты. Не возобновлять бесконечно исследования сжатия/пиксельного паритета без конкретного обнаруженного дефекта.
 

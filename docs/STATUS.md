@@ -1,16 +1,16 @@
 # Текущее состояние проекта
 
-**Актуально на 2026-12-09, P1.3a+b в тестировании.** Это краткий текущий checkpoint; старые записи перенесены без потерь в [HISTORY.md](HISTORY.md). [План проекта](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тестирование](TESTING.md) · [Продолжение чата](HANDOFF.md).
+**Актуально на 2026-12-09, P1.3c+d в тестировании.** Это краткий текущий checkpoint; старые записи перенесены без потерь в [HISTORY.md](HISTORY.md). [План проекта](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тестирование](TESTING.md) · [Продолжение чата](HANDOFF.md).
 
 ## 1. Точка продолжения
 
-**P1.2 — автоматическая квалификация UI завершена. Текущий этап: P1.3a+b Strict Read-Only Input & Source Invariance.** Реализован отдельный модуль read-only входа, тестовый probe и внешняя сверка снимков исходной директории; CI ожидается. После PASS выполнить P1.3c/d (ACL deny write/delete и итоговая квалификация), затем P2.1a Native JPEG Decoder (baseline). Самостоятельная реализация; исследование JPEGSnoop уже проведено, код не импортирован.
+**P1.2 и P1.3a+b завершены. Текущий этап: P1.3c+d — NTFS ACL / ADS & Final Read-Only Qualification.** Проверка 19/19 операций и 7/7 объектов прошла. Новые ACL/ADS тесты отправлены в CI. После PASS — P2.1a Native JPEG Decoder (baseline). Самостоятельная реализация; исследование JPEGSnoop уже проведено, код не импортирован.
 
-Репозиторий private: matedwq/Classic-Photo-Viewer-UI. Рабочая ветка P1_native_ui_bmp. Main оставлен без переноса рабочих исходников (checkpoint main 6a3a110ef7a02c6f06ac5f98e5fe3b515d2297630abe40f51548f307d92f9aa9). Последний квалифицированный **исходный код**: [c146d8b](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/c146d8bce32faa2ab0896a313888c9b812c0a145fdb572926b4877c3bfc97aad). Повторный docs-only CI [48288125096](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48288125096) SUCCESS (94f7e8f). Последний успешный EXE того запуска: [16276060882](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48288125096/artifacts/16276060882), 783872 bytes. P1.3a+b — новый исходный код, ещё не квалифицирован.
+Репозиторий private: matedwq/Classic-Photo-Viewer-UI. Рабочая ветка P1_native_ui_bmp. Main оставлен без переноса рабочих исходников (checkpoint main 6a3a110ef7a02c6f06ac5f98e5fe3b515d2297630abe40f51548f307d92f9aa9). Последний квалифицированный **исходный код**: [7134f60](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/7134f60f0a49cc8b07ad3e1f5c24c47d2e00b20b851e1bcb0628dc63ee2049f8). P1.3c+d пока не квалифицирован.
 
 ## 2. Последний подтверждённый CI
 
-[Run 48286440692 — SUCCESS](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48286440692). Windows job 148242298806, Linux job 148242299313.
+[Run 48289112342 — SUCCESS](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48289112342). Windows job 148251582424, Linux job 148251581885.
 
 | Проверка | Результат |
 |---|---|
@@ -29,16 +29,18 @@
 | DPI/resize logical matrix | PASS 8/8, 100/125/150/200%, two sizes |
 | Repeated render GDI objects | 13 before, 13 after — PASS |
 | Fullscreen and slideshow transitions | PASS |
-| Real WM_TIMER | 3031 ms (target 3000 ms) — PASS |
+| Real WM_TIMER | 3000 ms — PASS |
+| Read-only operations | PASS 19/19 |
+| Source snapshot | PASS 7/7, SHA256/size/header/attributes/creation/last-write/inventory exact |
 | Original viewer reference capture | SKIP (Session 0) |
 
 ## 3. Последняя сборка
 
-ClassicPhotoViewer-0.0.1.0-P1.2f1a-windows-x64; EXE **783872 bytes = 765.5 KiB**, ZIP 596822 bytes. Не стабильный релиз.
+ClassicPhotoViewer-0.0.1.0-P1.3ab-windows-x64; EXE **701440 bytes = 685 KiB**, ZIP 553872 bytes. Не стабильный релиз.
 
-- [EXE artifact 16274388258](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48286440692/artifacts/16274388258).
-- [Visual captures/report artifact 16274527958](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48286440692/artifacts/16274527958).
-- [Graphics inventory/atlas artifact 16274483033](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48286440692/artifacts/16274483033).
+- [EXE artifact 16275097582](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48289112342/artifacts/16275097582).
+- [Visual captures/report artifact 16275491559](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48289112342/artifacts/16275491559).
+- [Graphics inventory/atlas artifact 16274178648](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48289112342/artifacts/16274178648).
 
 ## 4. Что работает сейчас
 
@@ -52,8 +54,8 @@ ClassicPhotoViewer-0.0.1.0-P1.2f1a-windows-x64; EXE **783872 bytes = 765.5 KiB**
 
 | Пункт | Состояние |
 |---|---|
-| Strict read-only SHA256/metadata qualification | Реализованы тесты; P1.3a+b CI pending |
-| ACL deny-write/delete, alternate streams | Следующий P1.3c/d |
+| Strict read-only SHA256/metadata qualification | P1.3a+b PASS 7/7 |
+| ACL deny-write/delete, alternate streams | P1.3c+d CI pending |
 | JPEG | Не реализован |
 | PNG/APNG как пользовательский формат | Не реализован; internal RGB/RGBA 8bit noninterlaced decode есть |
 | GIF/TIFF/RAW/HEIF/WebP/AVIF/JXL и прочие | Не реализованы |
@@ -68,3 +70,5 @@ ClassicPhotoViewer-0.0.1.0-P1.2f1a-windows-x64; EXE **783872 bytes = 765.5 KiB**
 | Stable release | Нет |
 
 Текущие memory limits: input 256 MiB, BMP pixels 256 MiB, internal PNG/DEFLATE 64 MiB. Это временные защитные бюджеты, не окончательные пределы. Полная дорожная карта — [DEVELOPMENT_STAGES.md](DEVELOPMENT_STAGES.md).
+
+Отчёт P1.3a+b: [artifact 16274607992](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48289112342/artifacts/16274607992). P1.3c+d: ACL применяется только к generated fixtures; положительный контроль 6 open requests до запрета, отрицательный контроль ERROR_ACCESS_DENIED после запрета, 3 ADS, SDDL и полный before/after. Restore ACL in finally. Без production changes; CI pending.
