@@ -207,3 +207,5 @@ P2.2c.2 PASS 48336588018, 19/19 both, independent 216/216 canvases exact. P2.2c.
 P2.2c.3a PASS 48338843057, 20/20 both, About and APNG GUI/ACL qualified, EXE769536. P2.2d.1 final large PNG and stored independent Pillow APNG SHA256 oracle, seven invalid tests, three actual timed loops and .APNG extension, normal/ACL snapshot; no codec changes. CI pending; main unchanged.
 
 P2.2d.1 PASS run 48340429836, 20/20 both, large PNG3/3, Pillow APNG16/16, invalid7/7, actual six timers nominal792ms elapsed844/797ms. P2.2 closed qualified scope. P2.3a.1 native GIF87a/89a LZW/frame core, palettes, interlace, GCE and raw loop count, bounded output, 21st CTest and pinned independent Pillow static2/2 oracle. CI pending; GUI/composition pending.
+
+P2.3a.1 PASS 48342046300, 21/21 both, LZW9/9, rectangles2/2, 116 rejected, Pillow2/2. P2.3a.2 canvas and cyclic playback (absent once, zero infinite, N extra repeats), transparency/background/previous, static no timer, short-delay policy, 22nd CTest, locally generated Pillow3/24 oracle. CI pending; GUI pending.

@@ -16,7 +16,7 @@ struct Gif {
     std::uint32_t width{},height{};
     std::optional<std::array<std::uint8_t,4>> background;
     // Raw NETSCAPE/ANIMEXTS loop field: absent, zero, and nonzero distinct.
-    // Playback policy is deliberately deferred.
+    // Nonzero counts denote additional repeats after the initial play.
     std::optional<std::uint16_t> loop_count;
     std::vector<GifFrame> frames;
 };

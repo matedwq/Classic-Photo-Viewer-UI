@@ -78,3 +78,5 @@ P2.2c.2 composition PASS; P2.2c.3a user APNG playback and About (version, matedw
 P2.2c.3a APNG GUI and About PASS. P2.2d.1 final independent large PNG/APNG and real-timer qualification in CI.
 
 P2.2 PNG/APNG final qualification PASS; P2.3a.1 native GIF LZW/frame decoder in qualification, not yet enabled for user files.
+
+P2.3a.1 GIF core PASS. P2.3a.2 automatic GIF cycle model and canvas qualification in CI; GUI playback next.
