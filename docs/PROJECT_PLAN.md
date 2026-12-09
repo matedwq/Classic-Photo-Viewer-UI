@@ -28,7 +28,7 @@ Windows 7 SP1; Windows 10; Windows 11; Windows Server 2008 R2 SP1, 2012, 2012 R2
 |---|---|---|
 | P0 | Требования, репозиторий, CI, baseline | Завершён |
 | P1 | Win32 UI, BMP/DIB, графика, строгий read-only | Автоматический UI и Read-Only PASS |
-| P2 | JPEG, PNG/APNG, GIF, TIFF | P2.1a.1 baseline JPEG core в CI; GUI ещё BMP-only, ограниченный внутренний PNG |
+| P2 | JPEG, PNG/APNG, GIF, TIFF | P2.1b.1 WIC 12/12 PASS; P2.1b.2 JPEG GUI integration в CI |
 | P3 | WebP, HEIF/HEIC, AVIF, JPEG XL | План |
 | P4 | Камерный RAW, PSD, EXR, JPEG 2000 и дополнительные форматы | План |
 | P5 | SIMD, асинхронное декодирование, ограниченный кэш, большие изображения | План |

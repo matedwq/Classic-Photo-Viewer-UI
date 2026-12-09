@@ -22,6 +22,7 @@
 #include <iterator>
 #endif
 #include "bmp.hpp"
+#include "image_decode.hpp"
 #include "read_only_input.hpp"
 #include "zoom_model.hpp"
 #ifdef CPV_EMBEDDED_GRAPHICS
@@ -426,7 +427,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
     try {
         auto absolutePath=std::filesystem::absolute(path).wstring();
         auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath));
-        auto next=cpv::decode_bmp(data);
+        auto next=cpv::decode_image(data);
         auto title=std::filesystem::path(absolutePath).filename().wstring()+L" - "+app;
         image=std::move(next); current=std::move(absolutePath); resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
@@ -438,16 +439,22 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
 #endif
         InvalidateRect(hwnd,nullptr,TRUE);return true;
     } catch(const std::exception&) {
-        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. This preview supports uncompressed 24/32-bit BMP only (up to 256 MiB).",app,MB_OK|MB_ICONWARNING);
+        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP and baseline JPEG (single scan). The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
         return false;
     }
 }
 void choose(HWND hwnd) {
     wchar_t path[32768]{};
     OPENFILENAMEW o{}; o.lStructSize=sizeof(o); o.hwndOwner=hwnd;
-    o.lpstrFilter=L"Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
+    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg)\0*.bmp;*.jpg;*.jpeg\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
+}
+bool supportedExtension(const std::wstring& name){
+    const auto ext=std::filesystem::path(name).extension().wstring();
+    for(const auto* value:{L".bmp",L".jpg",L".jpeg"})
+        if(CompareStringOrdinal(ext.c_str(),-1,value,-1,TRUE)==CSTR_EQUAL)return true;
+    return false;
 }
 bool navigate(HWND hwnd,int delta,bool wrap=false,bool quiet=false) {
     #ifdef CPV_EMBEDDED_GRAPHICS
@@ -464,16 +471,23 @@ bool navigate(HWND hwnd,int delta,bool wrap=false,bool quiet=false) {
         auto path=std::filesystem::absolute(current);
         auto dir=path.parent_path();
         WIN32_FIND_DATAW fd{};
-        HANDLE h=FindFirstFileW((dir/L"*.bmp").c_str(),&fd);
+        HANDLE h=FindFirstFileW((dir/L"*").c_str(),&fd);
         if(h==INVALID_HANDLE_VALUE) return false;
         struct Guard { HANDLE h; ~Guard(){FindClose(h);} } guard{h};
         std::vector<std::wstring> list;
-        do { if(!(fd.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)) list.emplace_back(fd.cFileName); } while(FindNextFileW(h,&fd));
+        const auto name=path.filename().wstring();
+        do {
+            if(!(fd.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)){
+                std::wstring candidate=fd.cFileName;
+                if(supportedExtension(candidate)||candidate==name)list.emplace_back(std::move(candidate));
+            }
+        } while(FindNextFileW(h,&fd));
+        if(GetLastError()!=ERROR_NO_MORE_FILES)return false;
         if(list.empty()) return false;
         auto less=[](const auto& a,const auto& b){return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN;};
         std::sort(list.begin(),list.end(),[&](const auto& a,const auto& b){return less(a,b)||(!less(b,a)&&a<b);});
-        auto name=path.filename().wstring();
-        auto it=std::find_if(list.begin(),list.end(),[&](const auto& n){return CompareStringOrdinal(n.c_str(),-1,name.c_str(),-1,TRUE)==CSTR_EQUAL;});
+        auto it=std::find(list.begin(),list.end(),name);
+        if(it==list.end())it=std::find_if(list.begin(),list.end(),[&](const auto& n){return CompareStringOrdinal(n.c_str(),-1,name.c_str(),-1,TRUE)==CSTR_EQUAL;});
         if(it==list.end()) return false;
         if(delta!=1&&delta!=-1)return false;
         const auto origin=static_cast<std::ptrdiff_t>(it-list.begin());
@@ -1037,7 +1051,7 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
 }
 // Diagnostic only: request access to an existing fixture without performing
 // any write, rename, deletion, truncation or creation.
-bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log){
+bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool jpeg=false){
     auto check=[&](const fs::path& path,DWORD access,DWORD flags,const char* name){
         SetLastError(0);
         HANDLE h=CreateFileW(path.c_str(),access,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
@@ -1048,7 +1062,7 @@ bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log){
         log<<"ACL "<<name<<" expected="<<(denied?"denied":"allowed")<<" error="<<error<<" "<<(ok?"PASS":"FAIL")<<"\n";
         log.flush();return ok;
     };
-    const auto file=dir/L"03.bmp";
+    const auto file=dir/(jpeg?L"03.JPEG":L"03.bmp");
     const DWORD attrs=GetFileAttributesW(file.c_str());
     if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&FILE_ATTRIBUTE_READONLY)){
         log<<"ACL control file must not have ReadOnly attribute\n";return false;
@@ -1060,16 +1074,16 @@ bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log){
            check(dir,FILE_ADD_SUBDIRECTORY,FILE_FLAG_BACKUP_SEMANTICS,"directory add-directory handle")&&
            check(dir,FILE_DELETE_CHILD,FILE_FLAG_BACKUP_SEMANTICS,"directory delete-child handle");
 }
-int accessProbe(const fs::path& dir,const fs::path& report){
+int accessProbe(const fs::path& dir,const fs::path& report,bool jpeg=false){
     std::ofstream log(report);
-    return log&&verifyFixtureAccess(dir,false,log)?0:67;
+    return log&&verifyFixtureAccess(dir,false,log,jpeg)?0:67;
 }
-int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=false){
+int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=false,bool jpeg=false){
     try{
         std::ofstream log(report);if(!log)return 50;
         auto check=[&](bool ok,const char* name){log<<"Read-only "<<name<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();return ok;};
-        const auto first=dir/L"01.bmp",bad=dir/L"02.bmp",last=dir/L"03.bmp";
-        if(acl&&!verifyFixtureAccess(dir,true,log))return 68;
+        const auto first=dir/(jpeg?L"01.jpg":L"01.bmp"),bad=dir/(jpeg?L"02.jpeg":L"02.bmp"),last=dir/(jpeg?L"03.JPEG":L"03.bmp"),mixed=dir/L"04.bmp";
+        if(acl&&!verifyFixtureAccess(dir,true,log,jpeg))return 68;
         auto rejected=[&](const fs::path& p,std::size_t limit){
             try{(void)cpv::read_image_bytes(p,limit);return false;}catch(const std::runtime_error&){return true;}
         };
@@ -1080,6 +1094,7 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
         if(!check((GetFileAttributesW(first.c_str())&FILE_ATTRIBUTE_READONLY)!=0,"fixture read-only attribute")||
            !check(load(hwnd,first.wstring(),true),"open read-only file"))return 52;
         auto original=image.pixels;auto w=image.width,h=image.height;
+        if(jpeg&&!check(w==31&&h==29,"JPEG signature dispatch and dimensions"))return 69;
         SendMessageW(hwnd,WM_COMMAND,Rotate,0);
         if(!check(image.width==h&&image.height==w,"memory rotation"))return 53;
         SendMessageW(hwnd,WM_COMMAND,ZoomIn,0);
@@ -1090,8 +1105,14 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
         if(!check(zoom==0,"actual/fit"))return 56;
         auto rotated=image.pixels;
         if(!check(!load(hwnd,bad.wstring(),true)&&fs::path(current)==first&&image.pixels==rotated,"failed decode preserves image"))return 57;
-        if(!check(navigate(hwnd,1,false,true)&&fs::path(current)==last,"navigate across corrupt source")||
-           !check(navigate(hwnd,-1,false,true)&&fs::path(current)==first&&image.pixels==original,"reopen restores original pixels"))return 58;
+        if(!check(navigate(hwnd,1,false,true)&&fs::path(current)==last,"navigate across corrupt source"))return 58;
+        if(jpeg){
+            if(!check(image.width==31&&image.height==33,"uppercase JPEG extension and dimensions")||
+               !check(navigate(hwnd,1,false,true)&&fs::path(current)==mixed&&image.width==240&&image.height==160,"mixed JPEG to BMP")||
+               !check(!navigate(hwnd,1,false,true),"mixed folder end")||
+               !check(navigate(hwnd,-1,false,true)&&fs::path(current)==last,"mixed BMP to JPEG"))return 69;
+        }
+        if(!check(navigate(hwnd,-1,false,true)&&fs::path(current)==first&&image.pixels==original,"reopen restores original pixels"))return 58;
         SendMessageW(hwnd,WM_COMMAND,Full,0);
         if(!check(full,"fullscreen enter"))return 59;
         SendMessageW(hwnd,WM_COMMAND,CmdExitFullscreen,0);
@@ -1099,6 +1120,10 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
         if(!check(startSlide(hwnd)&&slideTimer,"slideshow start"))return 61;
         SendMessageW(hwnd,WM_TIMER,slideTimer,0);
         if(!check(fs::path(current)==last,"slideshow advance"))return 62;
+        if(jpeg){
+            SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+            if(!check(fs::path(current)==mixed,"mixed slideshow advance"))return 69;
+        }
         SendMessageW(hwnd,WM_TIMER,slideTimer,0);
         if(!check(fs::path(current)==first&&image.pixels==original,"slideshow wrap"))return 63;
         SendMessageW(hwnd,WM_COMMAND,CmdExitFullscreen,0);
@@ -1240,6 +1265,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
         resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control")==0)
         resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]));
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control-jpeg")==0)
+        resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-jpeg")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-jpeg-acl")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,true);
     else if(probeArgc==3)resultProbe=visualProbe(hwnd,fs::absolute(probeArgv[1]),fs::absolute(probeArgv[2]));
     LocalFree(probeArgv);DestroyWindow(hwnd);return resultProbe;
 #endif

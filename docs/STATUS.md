@@ -1,16 +1,16 @@
 # Текущее состояние проекта
 
-**Актуально на 2026-12-09, P2.1b.1 в тестировании.** Это краткий текущий checkpoint; старые записи перенесены без потерь в [HISTORY.md](HISTORY.md). [План проекта](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тестирование](TESTING.md) · [Продолжение чата](HANDOFF.md).
+**Актуально на 2026-12-09, P2.1b.2 в тестировании.** Это краткий текущий checkpoint; старые записи перенесены без потерь в [HISTORY.md](HISTORY.md). [План проекта](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тестирование](TESTING.md) · [Продолжение чата](HANDOFF.md).
 
 ## 1. Точка продолжения
 
-**P1 завершён в объёме автоматической квалификации. Текущий этап: P2.1b.1 JPEG Independent Oracle & Chroma Reconstruction.** P1.3c+d PASS: 19/19 операций в каждом сценарии, 7/7 объектов, ACL 12/12, ADS 3/3. SOF0 ядро и synthetic tests PASS на обеих платформах. Реализованы centered bilinear chroma reconstruction и отдельные WIC/Pillow oracle tests; CI pending. После PASS — GUI integration P2.1b.2. Самостоятельная реализация; исследование JPEGSnoop уже проведено, код не импортирован.
+**P1 завершён в объёме автоматической квалификации. Текущий этап: P2.1b.2 — JPEG GUI Integration & Read-Only.** P1.3c+d PASS: 19/19 операций в каждом сценарии, 7/7 объектов, ACL 12/12, ADS 3/3. SOF0 synthetic PASS, WIC independent 12/12 (max channel error 4), Pillow SKIP (not installed). P2.1b.2 adds signature dispatch, JPEG/BMP navigation and mixed-format read-only/ACL tests. CI pending. Next P2.1c progressive and multiscan after PASS.
 
-Репозиторий private: matedwq/Classic-Photo-Viewer-UI. Рабочая ветка P1_native_ui_bmp. Main оставлен без переноса рабочих исходников (checkpoint main 6a3a110ef7a02c6f06ac5f98e5fe3b515d2297630abe40f51548f307d92f9aa9). Последний квалифицированный **исходный код**: [d11777c](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/d11777caa63be99a5e417de5709c60277e9bbf174a5e5a0c6fcb4d1d7b7c109e). P2.1b.1 пока не квалифицирован.
+Репозиторий private: matedwq/Classic-Photo-Viewer-UI. Рабочая ветка P1_native_ui_bmp. Main оставлен без переноса рабочих исходников (checkpoint main 6a3a110ef7a02c6f06ac5f98e5fe3b515d2297630abe40f51548f307d92f9aa9). Последний квалифицированный **исходный код**: [1e0c985](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/1e0c985fa09acdcb652b9f44f19387edc746e0a78153025e6bb4e5494ef1601a). P2.1b.2 пока не квалифицирован.
 
 ## 2. Последний подтверждённый CI
 
-[Run 48291868241 — SUCCESS](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48291868241). Windows job 148261150274, Linux job 148261150727.
+[Run 48292809241 — SUCCESS](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48292809241). Windows job 148264399231, Linux job 148264399782.
 
 | Проверка | Результат |
 |---|---|
@@ -38,11 +38,11 @@
 
 ## 3. Последняя сборка
 
-ClassicPhotoViewer-0.0.1.0-P2.1a1-windows-x64; EXE **701440 bytes = 685 KiB**, ZIP 553871 bytes. Не стабильный релиз.
+ClassicPhotoViewer-0.0.1.0-P2.1b1-windows-x64; EXE **701440 bytes = 685 KiB**, ZIP 553871 bytes. Не стабильный релиз.
 
-- [EXE artifact 16278815797](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48291868241/artifacts/16278815797).
-- [Visual captures/report artifact 16278771158](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48291868241/artifacts/16278771158).
-- [Graphics inventory/atlas artifact 16279630932](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48291868241/artifacts/16279630932).
+- [EXE artifact 16279497173](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48292809241/artifacts/16279497173).
+- [Visual captures/report artifact 16279322263](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48292809241/artifacts/16279322263).
+- [Graphics inventory/atlas artifact 16278907327](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48292809241/artifacts/16278907327).
 
 ## 4. Что работает сейчас
 
@@ -58,7 +58,7 @@ ClassicPhotoViewer-0.0.1.0-P2.1a1-windows-x64; EXE **701440 bytes = 685 KiB**, Z
 |---|---|
 | Strict read-only SHA256/metadata qualification | P1.3a+b PASS 7/7 |
 | ACL deny-write/delete, alternate streams | PASS 12/12, ADS 3/3 |
-| JPEG | SOF0 synthetic PASS; P2.1b.1 WIC/Pillow oracle pending; GUI not enabled |
+| JPEG | SOF0 WIC 12/12 PASS, Pillow SKIP; GUI P2.1b.2 CI pending |
 | PNG/APNG как пользовательский формат | Не реализован; internal RGB/RGBA 8bit noninterlaced decode есть |
 | GIF/TIFF/RAW/HEIF/WebP/AVIF/JXL и прочие | Не реализованы |
 | DPI beyond 125% | Масштабирование; logical matrix прошла, per-monitor не квалифицирован |
@@ -74,3 +74,5 @@ ClassicPhotoViewer-0.0.1.0-P2.1a1-windows-x64; EXE **701440 bytes = 685 KiB**, Z
 Текущие memory limits: input 256 MiB, BMP pixels 256 MiB, internal PNG/DEFLATE 64 MiB. Это временные защитные бюджеты, не окончательные пределы. Полная дорожная карта — [DEVELOPMENT_STAGES.md](DEVELOPMENT_STAGES.md).
 
 Отчёт P1.3c+d: [ACL/ADS artifact 16277105659](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48290102171/artifacts/16277105659). P2.1b.1: centered bilinear chroma across MCU boundaries, odd-edge clamp, full component planes + BGRA combined 256MiB budget (reduced max decoded dimensions compared to output-only cap). Mandatory WIC 12 independently encoded synthetic JPEG cases and optional Pillow/libjpeg 12 cases if installed; fixed max/mean thresholds per oracle. Real camera photo corpus, progressive, multiscan, CMYK, GUI integration and SIMD remain pending. No production WIC/Pillow dependencies.
+
+P2.1b.1 accepted: [WIC oracle artifact 16279536519](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48292809241/artifacts/16279536519), 12/12 PASS, grayscale max1, 444 max3, 422 max2, 420 max4. Pillow SKIP. P2.1b.2: src/image_decode signature dispatcher, GUI filter BMP/JPG/JPEG, mixed navigation, 8th portable CTest, separate generated JPEG/BMP folder read-only and ACL scenarios including uppercase extension, corrupt skip, fullscreen/slideshow, SHA256/ADS/SDDL. Existing BMP tests retained. Production JPEG single scan SOF0 only; real camera corpus and progressive/multiscan/CMYK remain open. CI pending.

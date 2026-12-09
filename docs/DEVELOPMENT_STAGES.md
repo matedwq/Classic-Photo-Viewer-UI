@@ -71,3 +71,5 @@ P4.1 DNG/TIFF-RAW; P4.2 NEF/CR2/CR3/ARW/RAF и другие camera RAW; P4.3 PSD
 Independent scalar SOF0 core and synthetic fixtures; CI pending. Follow-up P2.1b.1 independent reference comparison and chroma interpolation, P2.1b.2 production GUI dispatch/read-only regression only after qualification. Preserve BMP support. Progressive/multiscan remain P2.1c.
 
 P2.1a.1 PASS run 48291868241 (7/7 both). P2.1b.1 in CI: centered bilinear reconstruction, independent WIC mandatory and Pillow optional; generated images only, real camera corpus and GUI gate remain. P2.1b.2 after independent validation.
+
+P2.1b.1 PASS WIC 12/12, Pillow SKIP, run 48292809241. P2.1b.2 GUI integration in CI: signature dispatch, JPEG/BMP navigation, read-only/ACL regression. P2.1c next after PASS.
