@@ -61,6 +61,26 @@ const cpv::Image& getSheet(art::Sheet spec){
     if(i==cache.end())i=cache.emplace(spec.index,cpv::embedded_graphics_image(spec.index)).first;
     return i->second;
 }
+art::PanelLayout panelLayout(){return art::panel_layout(dpi>=120);}
+RECT panelRect(HWND hwnd){
+    RECT r{};GetClientRect(hwnd,&r);const auto l=panelLayout();
+    int w=std::min<int>(r.right,artPx(l.width)),h=artPx(l.height);
+    int x=(r.right-w)/2,y=std::max(0L,r.bottom-px(33)-h/2);
+    return {x,y,x+w,y+h};
+}
+cpv::Image panelBackground(bool largeDpi,COLORREF bg){
+    const auto& specs=largeDpi?art::panelLarge:art::panelStandard;
+    std::array<const cpv::Image*,5> pieces{};
+    for(unsigned i=0;i<5;++i)pieces[i]=&getSheet(specs[i]);
+    return art::panel_background(largeDpi,pieces,GetBValue(bg),GetGValue(bg),GetRValue(bg));
+}
+void paintPanel(HDC dc,const cpv::Image& pixels,RECT target){
+    if(target.right<=target.left||target.bottom<=target.top)return;
+    BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=static_cast<LONG>(pixels.width);
+    bi.bmiHeader.biHeight=-static_cast<LONG>(pixels.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+    SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
+    StretchDIBits(dc,target.left,target.top,target.right-target.left,target.bottom-target.top,0,0,pixels.width,pixels.height,pixels.pixels.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
+}
 void refreshButtons(){
     for(auto b:buttons){EnableWindow(b,image.width!=0);InvalidateRect(b,nullptr,FALSE);}
 }
@@ -93,15 +113,21 @@ bool drawOriginal(const DRAWITEMSTRUCT& d){
         auto spec=sheetFor(static_cast<int>(d.CtlID));
         auto state=(d.itemState&ODS_DISABLED)?art::State::disabled:(d.itemState&ODS_SELECTED)?art::State::pressed:hotButton==d.hwndItem?art::State::hover:art::State::normal;
         const auto frame=art::frame(getSheet(spec),spec,state);
-        COLORREF bg=GetSysColor(COLOR_BTNFACE);
-        const auto pixels=art::composite(frame,GetBValue(bg),GetGValue(bg),GetRValue(bg));
+        const auto l=panelLayout();
+        auto pixels=panelBackground(dpi>=120,GetSysColor(COLOR_BTNFACE));
+        unsigned i=0;while(i<7&&originalIds[i]!=static_cast<int>(d.CtlID))++i;
+        if(i>=7)return false;
+        auto pos=l.buttons[i];
+        if(frame.width!=pos.width||frame.height!=pos.height)return false;
+        art::blend_at(pixels,frame,pos.x,pos.y);
         RECT r=d.rcItem;
-        int w=std::min<int>(r.right-r.left,artPx(spec.width)),h=std::min<int>(r.bottom-r.top,artPx(spec.height));
-        if(w<=0||h<=0)return true;
-        BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=static_cast<LONG>(pixels.width);
-        bi.bmiHeader.biHeight=-static_cast<LONG>(pixels.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
-        SetStretchBltMode(d.hDC,HALFTONE);SetBrushOrgEx(d.hDC,0,0,nullptr);
-        StretchDIBits(d.hDC,r.left+(r.right-r.left-w)/2,r.top+(r.bottom-r.top-h)/2,w,h,0,0,pixels.width,pixels.height,pixels.pixels.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
+        auto target=panelRect(GetParent(d.hwndItem));
+        MapWindowPoints(GetParent(d.hwndItem),d.hwndItem,reinterpret_cast<POINT*>(&target),2);
+        int saved=SaveDC(d.hDC);
+        if(!saved)return false;
+        IntersectClipRect(d.hDC,r.left,r.top,r.right,r.bottom);
+        paintPanel(d.hDC,pixels,target);
+        RestoreDC(d.hDC,saved);
         if(d.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(d.hDC,&r);}
         return true;
     }catch(...){return false;}
@@ -112,15 +138,13 @@ void resetView(){zoom=0;pan={};}
 void layout(HWND hwnd){
     RECT r{};GetClientRect(hwnd,&r);
 #ifdef CPV_EMBEDDED_GRAPHICS
-    int wanted=0;
-    for(auto b:buttons)wanted+=artPx(sheetFor(GetDlgCtrlID(b)).width);
-    if(wanted<=0)return;
-    int total=std::min<int>(r.right,wanted),x=(r.right-total)/2,offset=0;
-    for(auto b:buttons){
-        auto s=sheetFor(GetDlgCtrlID(b));int left=x+MulDiv(offset,total,wanted);
-        offset+=artPx(s.width);int right=x+MulDiv(offset,total,wanted),h=artPx(s.height);
+    const auto l=panelLayout();const auto target=panelRect(hwnd);
+    for(std::size_t i=0;i<buttons.size()&&i<l.buttons.size();++i){
+        const auto b=buttons[i];const auto pos=l.buttons[i];
+        auto dx=[&](unsigned x){return target.left+MulDiv(static_cast<int>(x),target.right-target.left,static_cast<int>(l.width));};
+        auto dy=[&](unsigned y){return target.top+MulDiv(static_cast<int>(y),target.bottom-target.top,static_cast<int>(l.height));};
         ShowWindow(b,full?SW_HIDE:SW_SHOWNA);
-        MoveWindow(b,left,std::max(0L,r.bottom-px(33)-h/2),std::max(1,right-left),h,TRUE);
+        MoveWindow(b,dx(pos.x),dy(pos.y),std::max(1L,dx(pos.x+pos.width)-dx(pos.x)),std::max(1L,dy(pos.y+pos.height)-dy(pos.y)),TRUE);
     }
 #else
     int total=std::min<int>(r.right,px(360)),x=(r.right-total)/2;
@@ -363,6 +387,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         RECT r{}; GetClientRect(hwnd,&r); RECT view=viewRect(hwnd);
         HBRUSH bg=CreateSolidBrush(full?RGB(0,0,0):RGB(238,243,249));FillRect(dc,&view,bg);DeleteObject(bg);
         RECT toolbar=r;toolbar.top=view.bottom;FillRect(dc,&toolbar,GetSysColorBrush(COLOR_BTNFACE));
+#ifdef CPV_EMBEDDED_GRAPHICS
+        if(!full){
+            try{auto panel=panelBackground(dpi>=120,GetSysColor(COLOR_BTNFACE));paintPanel(dc,panel,panelRect(hwnd));}catch(...){}
+        }
+#endif
         if(image.width && view.bottom>0) {
             double z=zoom>0?zoom:fit(hwnd);
             int w=std::max(1,int(std::min(100000000.0,image.width*z))), h=std::max(1,int(std::min(100000000.0,image.height*z)));
@@ -426,6 +455,18 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
                 for(unsigned state=0;state<4;++state){
                     auto f=art::frame(source,spec,static_cast<art::State>(state));
                     if(f.width!=spec.width||f.height!=spec.height)return 24;
+                }
+            }
+            for(bool largeDpi:{false,true}){
+                const auto l=art::panel_layout(largeDpi);
+                auto background=panelBackground(largeDpi,RGB(240,240,240));
+                if(background.width!=l.width||background.height!=l.height)return 25;
+                const auto& specs=largeDpi?art::large:art::standard;
+                constexpr unsigned controls[]={0,1,3,4,5,6,7};
+                for(unsigned i=0;i<7;++i)for(unsigned state=0;state<4;++state){
+                    auto f=art::frame(getSheet(specs[controls[i]]),specs[controls[i]],static_cast<art::State>(state));
+                    auto panel=background;art::blend_at(panel,f,l.buttons[i].x,l.buttons[i].y);
+                    if(panel.pixels.size()!=background.pixels.size())return 26;
                 }
             }
             return 0;
