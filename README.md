@@ -106,3 +106,6 @@ P2.4b.1 TIFF PackBits PASS; P2.4b.2 native LZW in qualification. No TIFF GUI yet
 
 
 P2.4b.2 TIFF LZW PASS; P2.4b.3 native DEFLATE and horizontal Predictor2 in qualification. No TIFF GUI yet.
+
+
+P2.4b.3 native TIFF DEFLATE/Predictor2 PASS; P2.4c.1 native classic TIFF tiles in qualification. No TIFF GUI yet.

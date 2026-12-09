@@ -1,11 +1,11 @@
 #pragma once
 #include "bmp.hpp"
 namespace cpv {
-// First IFD of classic TIFF, II/MM, uncompressed/PackBits/LZW/DEFLATE strips, chunky/planar
+// First IFD of classic TIFF, II/MM, uncompressed/PackBits/LZW/DEFLATE strips/tiles, chunky/planar
 // grayscale 1/2/4/8/16-bit, indexed 1/2/4/8-bit, RGB 8/16-bit,
 // orientation 1. Unsigned samples, straight BGRA8; explicit associated/
 // unassociated alpha for 8/16-bit RGB or grayscale (WhiteIsZero straight only).
-// Predictor 2 for LZW/DEFLATE 8/16-bit; DEFLATE strip output <=64 MiB.
+// Predictor 2 for LZW/DEFLATE 8/16-bit; DEFLATE block output <=64 MiB.
 // Unsupported layouts are explicitly rejected; no GUI dispatch yet.
 Image decode_tiff(std::span<const std::uint8_t> bytes);
 }

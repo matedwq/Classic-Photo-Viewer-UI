@@ -139,3 +139,6 @@ P2.4b.1 PASS 48359265819. P2.4b.2 LZW Compression5 CI pending; next DEFLATE/Pred
 
 
 P2.4b.2 PASS 48360662362. P2.4b.3 DEFLATE8/32946 and Predictor2 for LZW/DEFLATE CI pending; next P2.4c tiles.
+
+
+P2.4b.3 PASS 48362028698. P2.4c.1 classic TIFF tiles in CI; next P2.4d BigTIFF.

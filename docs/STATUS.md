@@ -1,16 +1,16 @@
 # Текущее состояние проекта
 
-**2026-12-09 — P2.4b.3 Native TIFF DEFLATE & Predictor2, CI pending.**
+**2026-12-09 — P2.4c.1 Native Classic TIFF Tiles, CI pending.**
 
 Репозиторий matedwq/Classic-Photo-Viewer-UI; рабочая ветка P1_native_ui_bmp. [План](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тесты](TESTING.md) · [История](HISTORY.md) · [Handoff](HANDOFF.md).
 
 ## Последний успешный checkpoint
 
-[P2.4b.2 run 48360662362](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48360662362) SUCCESS, source 5b579c281c20cfe1599e869d301681bd6e21991355f34278eb47e46c226b8a3f. Windows/Linux 26/26, LZW14/14 streams and2363 malformed/truncated; LZW170/170 TIFF (34+128+8), libtiff128 scanlines/8 raster,17 invalid, previous405/405, WIC6/6. All mandatory prior gates PASS, optional Pillow JPEG SKIP. EXE783360 bytes, [artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48360662362/artifacts/16311279535), [LZW oracle](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48360662362/artifacts/16312303768).
+[P2.4b.3 run 48362028698](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48362028698) SUCCESS, source 832f8dc1f5a26fac17142accf2c7dd7476030c2828e267c4897a7bef17e1c8f6. Windows/Linux 27/27; Predictor16/16 +8 invalid; 748 new TIFF exact (68+640+40), libtiff640 scanlines/40 raster,25 malformed DEFLATE, previous575/575, WIC6/6. Total1323 TIFF. Prior mandatory gates PASS, optional Pillow JPEG SKIP. EXE783360 bytes, [artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48362028698/artifacts/16314370359), [DEFLATE oracle](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48362028698/artifacts/16313436104).
 
 ## Current work
 
-P2.4b.3 reuses native RFC1950 zlib/DEFLATE decoder for TIFF compression8/32946; exact strip output/checksum, 64MiB expanded single DEFLATE strip (existing pack::limit), 256MiB input/output and strip-group caps unchanged. Predictor2 horizontal differencing reversed per row and per sample at unsigned 8/16-bit source precision, II/MM, chunky/planar, LZW/DEFLATE. Predictor3, packed Predictor2, compressed FillOrder2 for LZW/DEFLATE, raw DEFLATE and legacy bit-reversed LZW deferred. New 27th CTest predictor16/16 and8 malformed; mandatory Linux 68 color +640 alpha/planar (5 modes) analytical with zlib/libtiff,640 libtiff scanlines and40 opaque raster; 40 libtiff-encoded TIFF; malformed zlib envelope/size/predictor/truncations and 64MiB cap; previous575 gates preserved. CI pending. Next P2.4c tiles, then BigTIFF/JPEG compression/GUI/final qualification. No production external codec and no TIFF GUI yet. CMYK/other outstanding layouts unchanged.
+P2.4c.1 classic TIFF TileWidth/Length/Offsets/ByteCounts, independent tiles, row-major plane-major indexing, full padded edge decoding then visible crop, shared strips/tiles color/compression/Predictor2 pipeline. Tile dimensions multiples of16; reject mixed strips/tiles, missing/invalid arrays and ranges. Per expanded block-group cap256MiB, DEFLATE64MiB per block, aggregate padded decode work512MiB (also applied to strips), max1048576 block entries. First IFD only. Mandatory Linux tile oracle284 analytical exact and independent libtiff decoded tile bytes,32 libtiff-encoded TIFFs,14 malformed. Includes two geometries, II/MM, all existing compression IDs, Predictor2, packed grayscale/palette/RGB/alpha/planar. Existing27 CTest and all1323 strip corpus gates remain mandatory. CI pending; next P2.4d BigTIFF, then JPEG compression/GUI/final qualification. No TIFF GUI yet; CMYK, orientation other than1, legacy LZW, Predictor3, compressed FillOrder2 and other previously deferred layouts remain open. No production external codec.
 
 ## Release and constraints
 

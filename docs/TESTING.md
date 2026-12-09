@@ -138,3 +138,6 @@ P2.4b.2 26th CTest 14 exact and malformed/truncated, Linux LZW34+128 analytical,
 
 
 P2.4b.3 27th CTest predictor16/16 +8 invalid; Linux 68 color +640 alpha/planar analytical,640 libtiff scanlines/40 raster,40 libtiff-encoded TIFF, malformed zlib/predictor/truncated gates. Previous gates mandatory. CI pending.
+
+
+P2.4c.1 Linux mandatory284 analytical/libtiff decoded tile comparisons,32 libtiff-encoded tile TIFF,14 malformed. Previous1323 strip corpus and27 CTest mandatory. CI pending.

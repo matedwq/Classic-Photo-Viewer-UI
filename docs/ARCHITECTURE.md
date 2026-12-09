@@ -119,3 +119,6 @@ P2.4b.2 tiff_lzw.hpp/.cpp MSB-first early-change 9–12-bit bounded dictionary, 
 
 
 P2.4b.3 reuses native inflate_zlib with 64MiB output cap per strip, exact checksum/length. tiff_predictor.hpp/.cpp source-depth row-local modulo addition 8/16-bit, II/MM, chunky/planar; Predictor3 and packed Predictor2 deferred.
+
+
+P2.4c.1 shared strip/tile block pipeline, plane-major and row-major indexing, full edge tile decode before crop. Multiple-of16 tile dimensions; 512MiB aggregate expanded work, 256MiB block group, 64MiB DEFLATE per block. Mixed strip/tile tags rejected.

@@ -109,3 +109,6 @@ Latest P2.4b.1 PASS 48359265819, 25/25 both, PackBits188/188 TIFF and256/256 str
 
 
 Latest P2.4b.2 PASS 48360662362, 26/26 both, LZW170 exact and14 streams,2363 malformed. P2.4b.3 DEFLATE8/32946 and Predictor2 LZW/DEFLATE in CI; next P2.4c tiles. Stable Windows x64 after entire P2.4; main unchanged.
+
+
+Latest P2.4b.3 PASS 48362028698, 27/27 both, 748 new TIFF exact, total1323. P2.4c.1 native classic tiles CI pending; next BigTIFF after PASS. Stable Windows x64 after entire P2.4; main unchanged.

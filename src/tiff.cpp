@@ -88,8 +88,9 @@ Image decode_tiff(View bytes){
     const bool zlibCompression=compression==8||compression==32946;
     const auto predictor=scalar(317,1);
     if((compression!=1&&compression!=32773&&compression!=5&&!zlibCompression)||scalar(274,1)!=1||
-       (predictor!=1&&predictor!=2)||entries.contains(322)||entries.contains(323)||
-       entries.contains(324)||entries.contains(325))bad();
+       (predictor!=1&&predictor!=2))bad();
+    const bool tiled=entries.contains(322)||entries.contains(323)||entries.contains(324)||entries.contains(325);
+    if(tiled&&(entries.contains(273)||entries.contains(279)||entries.contains(278)))bad();
     const auto depths=entries.contains(258)?values(258,spp):std::vector<std::uint32_t>(spp,1);
     const auto depth=depths.front();
     for(auto bits:depths)if(bits!=depth)bad();
@@ -109,39 +110,51 @@ Image decode_tiff(View bytes){
         if(i==entries.end()||i->second.type!=3)bad();
         colors=values(320,count);
     }
-    const auto rowBytes=(std::uint64_t(w)*(planar==2?1:spp)*depth+7)/8;
-    if(rowBytes>limit)bad();
     if(entries.contains(339))for(auto format:values(339,spp))if(format!=1)bad();
-    const auto rows=scalar(278,0xffffffffu);
-    if(!rows)bad();
-    const std::size_t strips=(std::uint64_t(h)+rows-1)/rows;
+    const auto blockWidth=tiled?scalar(322,0,true):w;
+    const auto blockHeight=tiled?scalar(323,0,true):scalar(278,0xffffffffu);
+    if(!blockWidth||!blockHeight||(tiled&&(blockWidth%16||blockHeight%16)))bad();
+    const auto rowBytes=(std::uint64_t(blockWidth)*(planar==2?1:spp)*depth+7)/8;
+    if(!rowBytes||rowBytes>limit)bad();
+    const std::uint64_t across=(std::uint64_t(w)+blockWidth-1)/blockWidth;
+    const std::uint64_t down=(std::uint64_t(h)+blockHeight-1)/blockHeight;
     const unsigned planes=planar==2?spp:1;
-    if(strips>1048576/planes)bad();
-    const auto totalStrips=strips*planes;
-    const auto offsets=values(273,totalStrips),counts=values(279,totalStrips);
-    // Validate every plane and strip before allocating output.
-    for(std::size_t i=0;i<totalStrips;++i){
-        const auto y=std::uint64_t(i%strips)*rows;
-        const auto nr=std::min<std::uint64_t>(rows,h-y);
+    if(across*down>1048576/planes)bad();
+    const std::size_t blocks=static_cast<std::size_t>(across*down);
+    const auto totalBlocks=blocks*planes;
+    const auto offsets=values(tiled?324:273,totalBlocks),counts=values(tiled?325:279,totalBlocks);
+    auto blockRows=[&](std::size_t i)->std::uint64_t{
+        return tiled?blockHeight:std::min<std::uint64_t>(blockHeight,h-(i/across)*blockHeight);
+    };
+    // Cap padded work as well as actual canvas size; malicious giant edge
+    // tiles must not amplify the decoded workload without bound.
+    constexpr std::uint64_t workLimit=512ull*1024*1024;
+    std::uint64_t work=0;
+    for(std::size_t i=0;i<totalBlocks;++i){
+        const auto nr=blockRows(i%blocks);
+        if(nr>limit/rowBytes)bad();
         const auto size=rowBytes*nr;
+        if(size>limit/planes||size>workLimit-work)bad();
+        work+=size;
         if(compression==1){
             if(counts[i]!=size)bad();
-        }else{
-            if(!counts[i]||size>limit/planes||(zlibCompression&&size>pack::limit))bad();
-        }
+        }else if(!counts[i]||(zlibCompression&&size>pack::limit))bad();
         (void)r.at(offsets[i],counts[i]);
     }
     Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
     auto scale=[](unsigned sample,unsigned maximum){
         return static_cast<std::uint8_t>((sample*255u+maximum/2)/maximum);
     };
-    std::uint32_t y=0;
-    for(std::size_t s=0;s<strips;++s){
-        const auto nr=std::min(rows,h-y);
+    for(std::size_t s=0;s<blocks;++s){
+        const auto x0=static_cast<std::uint32_t>((s%across)*blockWidth);
+        const auto y0=static_cast<std::uint32_t>((s/across)*blockHeight);
+        const auto nr=blockRows(s);
+        const auto visibleRows=std::min<std::uint64_t>(nr,h-y0);
+        const auto visibleWidth=std::min(blockWidth,w-x0);
         std::array<View,4> raw{};
         std::array<std::vector<std::uint8_t>,4> decoded;
         for(unsigned p=0;p<planes;++p){
-            const auto i=std::size_t(p)*strips+s;
+            const auto i=std::size_t(p)*blocks+s;
             raw[p]=r.at(offsets[i],counts[i]);
             if(compression==32773){
                 decoded[p]=decode_tiff_packbits(raw[p],rowBytes,nr);
@@ -156,7 +169,7 @@ Image decode_tiff(View bytes){
             }
             if(predictor==2)undo_tiff_predictor2(decoded[p],rowBytes,depth,planar==2?1:spp,little);
         }
-        for(unsigned yy=0;yy<nr;++yy){
+        for(unsigned yy=0;yy<visibleRows;++yy){
             std::array<View,4> line{};
             for(unsigned p=0;p<planes;++p)
                 line[p]=raw[p].subspan(std::size_t(yy)*rowBytes,rowBytes);
@@ -176,8 +189,8 @@ Image decode_tiff(View bytes){
                 }
                 return v;
             };
-            for(unsigned x=0;x<w;++x){
-                auto* d=out.pixels.data()+(std::size_t(y+yy)*w+x)*4;
+            for(unsigned x=0;x<visibleWidth;++x){
+                auto* d=out.pixels.data()+(std::size_t(y0+yy)*w+x0+x)*4;
                 const auto a=alpha?sample(x,channels):maxSample;
                 auto straight=[&](unsigned v)->unsigned{
                     if(alpha!=1)return v;
@@ -201,7 +214,6 @@ Image decode_tiff(View bytes){
                 d[3]=scale(a,maxSample);
             }
         }
-        y+=nr;
     }
     return out;
 }
