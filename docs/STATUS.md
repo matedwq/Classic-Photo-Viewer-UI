@@ -1,12 +1,12 @@
 # Текущее состояние проекта
 
-**2026-12-09 — P2.1c.3b Independent CMYK/YCCK and GUI Qualification, CI pending.**
+**2026-12-09 — P2.1d.1a Native AVX2 IDCT, CI pending.**
 
 Репозиторий matedwq/Classic-Photo-Viewer-UI; рабочая ветка P1_native_ui_bmp. [План](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тесты](TESTING.md) · [История](HISTORY.md) · [Handoff](HANDOFF.md).
 
 ## Последний успешный checkpoint
 
-[P2.1c.3a, run 48305093327](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48305093327) SUCCESS, source baabf66e58c64dc4f6967de5f36b1fd607ca0cc1a0db2f604c49d9c7e64b99f4. Windows/Linux 12/12, CMYK/YCCK 40/40 analytical, 459 malformed rejected, existing WIC/UI/Read-Only/ACL/ADS and AMD64 PE32+ PASS. EXE 734208 bytes (717 KiB), [artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48305093327/artifacts/16285461383).
+[P2.1c.3b, run 48306616029](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48306616029) SUCCESS, source dffc6898936fa6f5bb5c64aa2b91a94dbae008b290e608ca84734fe91927430e. Windows/Linux 13/13; CMYK/YCCK analytical 40/40, 459 rejects, independent stored libjpeg/Pillow 2/2 (CMYK max0, YCCK max2 mean0.122807), GUI read-only/ACL/ADS and prior gates PASS. EXE 734208 bytes (717 KiB), [artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48306616029/artifacts/16286515810).
 
 ## Release
 
@@ -14,7 +14,7 @@
 
 ## Current work
 
-P2.1c.3b: mandatory portable independent RGB reference for two locally generated libjpeg JPEGs (13x9 Adobe CMYK SOF0, 19x15 Adobe YCCK SOF2 2x2 Y/K, restart interval 2); textured AC, odd sizes. Local Pillow 12.3.0 generated expected RGB, embedded zlib-compressed reference with FNV checks for JPEG/reference, fixed max/mean channel gates 4/1 and 8/2. Generator retained test-only. Both platforms run 13th CTest; no external runtime or runner dependency. Separate mixed CMYK/YCCK GUI read-only and ACL/ADS snapshots. CI pending, production decoder unchanged. Independent non-Adobe CMYK oracle and broad photo corpus remain open; ICC P6. Next P2.1d.1 AVX2 IDCT after PASS.
+P2.1d.1a: separate scalar/AVX2 IDCT translation units, per-source compiler flags (no global AVX2), CPUID XSAVE/OSXSAVE/AVX/AVX2 and XGETBV XMM/YMM checks, cached runtime dispatch, shared DC-only shortcut, double precision and original sum order without FMA. 8585 deterministic blocks for exact auto/scalar parity, direct AVX2 AC parity on supported CPU, diagnostic timing/checksum. 14th CTest, existing decoder gates unchanged. CI pending; actual old CPU launch and whole-photo speedup not yet qualified. Next SIMD color conversion after parity. ICC P6, 12-bit samples, SOF2 wide DQT, larger photo corpus remain open.
 
 ## Persistent constraints
 

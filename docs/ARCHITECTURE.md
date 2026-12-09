@@ -74,3 +74,5 @@ P2.1c.2a sequential scan path accumulates sample planes, not coefficients. Each 
 P2.1c.2b: SOF1 8-bit sample precision; wide quantization table values stored as unsigned, parsed big-endian, selected 16-bit tables only for supported SOF1; 12-bit samples and SOF2 wide DQT not enabled. Pre-rounding saturation. Sequential planes and limits unchanged.
 
 P2.1c.3a four-component arrays and APP14 polarity/transform handling, simple multiplicative CMYK-to-RGB, ICC deferred. Same bounded sample/coefficients allocation.
+
+src/jpeg_idct.hpp/.cpp and jpeg_idct_avx2.cpp: native scalar and isolated AVX2, shared transposed double basis, original sum order, CPUID/XGETBV runtime dispatch, no FMA. DC shortcut shared.

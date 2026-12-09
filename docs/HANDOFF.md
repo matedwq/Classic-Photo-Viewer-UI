@@ -51,3 +51,5 @@ Latest P2.1c.2a PASS run 48301777438, 10/10 both, WIC multiscan3/3. P2.1c.2b SOF
 Latest P2.1c.2b PASS 48303223082 (11/11 both, WIC3/3); P2.1c.3a CMYK/YCCK core in CI. Check new run, then P2.1c.3b independent color/GUI tests before SIMD. Main 0.0.1.0 unchanged.
 
 Latest P2.1c.3a PASS 48305093327, 12/12 both, 40/40 analytical; P2.1c.3b independent CMYK/YCCK and read-only GUI in CI. Check latest run, then P2.1d.1 AVX2 IDCT with scalar fallback. Main remains 0.0.1.0.
+
+Latest P2.1c.3b PASS 48306616029, 13/13 both, independent2/2 and CMYK/YCCK GUI/ACL PASS. P2.1d.1a AVX2 IDCT in CI, check parity and timing, then P2.1d.2 SIMD color. Main unchanged.

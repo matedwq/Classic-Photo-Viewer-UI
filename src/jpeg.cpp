@@ -1,4 +1,5 @@
 #include "jpeg.hpp"
+#include "jpeg_idct.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -86,31 +87,8 @@ struct Huffman {
 };
 using Block=std::array<int,64>;
 using Samples=std::array<Byte,64>;
-const auto& basis(){
-    static const auto t=[]{
-        std::array<std::array<double,8>,8> a{};
-        for(unsigned x=0;x<8;++x)for(unsigned u=0;u<8;++u)
-            a[x][u]=(u?1.0:std::sqrt(0.5))*std::cos((2*x+1)*u*std::numbers::pi/16.0);
-        return a;
-    }();
-    return t;
-}
 Byte sample(double v){return static_cast<Byte>(std::lround(std::clamp(v,0.0,255.0)));}
-Samples idct(const Block& c){
-    Samples result{};
-    if(std::all_of(c.begin()+1,c.end(),[](int v){return v==0;})){
-        result.fill(sample(128.0+c[0]/8.0));return result;
-    }
-    const auto& a=basis();
-    std::array<std::array<double,8>,8> tmp{};
-    for(unsigned v=0;v<8;++v)for(unsigned x=0;x<8;++x)
-        for(unsigned u=0;u<8;++u)tmp[v][x]+=a[x][u]*c[v*8+u];
-    for(unsigned y=0;y<8;++y)for(unsigned x=0;x<8;++x){
-        double sum=0;for(unsigned v=0;v<8;++v)sum+=a[y][v]*tmp[v][x];
-        result[y*8+x]=sample(128.0+sum*0.25);
-    }
-    return result;
-}
+Samples idct(const Block& c){return jpeg_idct::transform(c);}
 struct Component {
     unsigned id=0,h=0,v=0,q=0,dc=0,ac=0;
     int predictor=0;

@@ -89,3 +89,5 @@ P2.1c.2a PASS 48301777438 (10/10 both, WIC3/3, 1324 rejects). P2.1c.2b SOF1 8-bi
 P2.1c.2b PASS run 48303223082. P2.1c.3a CMYK/YCCK core CI pending; P2.1c.3b independent oracle and GUI before SIMD.
 
 P2.1c.3a PASS run 48305093327. P2.1c.3b independent CMYK/YCCK reference and GUI ACL/ADS CI pending; next P2.1d.1 AVX2 IDCT.
+
+P2.1c.3b PASS. P2.1d.1a AVX2 IDCT runtime dispatch in CI; next SIMD color conversion after exact parity.
