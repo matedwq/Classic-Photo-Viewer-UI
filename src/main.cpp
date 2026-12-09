@@ -24,6 +24,8 @@
 #include "bmp.hpp"
 #include "image_decode.hpp"
 #include "apng_playback.hpp"
+#include "gif_playback.hpp"
+#include <variant>
 #include "version.hpp"
 #include "about_dialog.hpp"
 #include <memory>
@@ -66,7 +68,21 @@ UINT_PTR slideTimer=0;
 constexpr UINT slideIntervalMs=3000;
 UINT_PTR nextSlideTimer=100; // shared monotonically increasing timer IDs
 UINT_PTR animationTimer=0;
-std::unique_ptr<cpv::ApngPlayback> animation;
+// Both native codecs expose the same playback operations. Keep a single
+// timer/rotation lifecycle, without changing either codec's loop semantics.
+class ViewerPlayback {
+    std::variant<cpv::ApngPlayback,cpv::GifPlayback> model_;
+public:
+    explicit ViewerPlayback(cpv::Apng a):model_(std::in_place_type<cpv::ApngPlayback>,std::move(a)){}
+    explicit ViewerPlayback(cpv::Gif g):model_(std::in_place_type<cpv::GifPlayback>,std::move(g)){}
+    const cpv::Image& image() const noexcept{return std::visit([](const auto& p)->const cpv::Image&{return p.image();},model_);}
+    std::size_t index() const noexcept{return std::visit([](const auto& p){return p.index();},model_);}
+    std::uint64_t completed_plays() const noexcept{return std::visit([](const auto& p){return p.completed_plays();},model_);}
+    bool finished() const noexcept{return std::visit([](const auto& p){return p.finished();},model_);}
+    std::uint32_t delay_ms() const noexcept{return std::visit([](const auto& p){return p.delay_ms();},model_);}
+    bool advance(){return std::visit([](auto& p){return p.advance();},model_);}
+};
+std::unique_ptr<ViewerPlayback> animation;
 unsigned animationTurns=0;
 POINT pan{}, lastMouse{};
 int dpi=96;
@@ -475,15 +491,18 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
     try {
         auto absolutePath=std::filesystem::absolute(path).wstring();
         auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath));
-        std::unique_ptr<cpv::ApngPlayback> pending;
+        std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
         if(cpv::has_apng_control(data)){
-            pending=std::make_unique<cpv::ApngPlayback>(cpv::decode_apng(data));next=pending->image();
+            pending=std::make_unique<ViewerPlayback>(cpv::decode_apng(data));next=pending->image();
+        }else if(cpv::has_gif_signature(data)){
+            pending=std::make_unique<ViewerPlayback>(cpv::decode_gif(data));next=pending->image();
+            if(pending->finished())pending.reset(); // single-frame GIF: no timer
         }else next=cpv::decode_image(data);
         auto title=std::filesystem::path(absolutePath).filename().wstring()+L" - "+app;
         const bool transparent=hasTransparency(next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;
-        if(pending&&!timer)throw std::runtime_error("APNG timer");
+        if(pending&&!timer)throw std::runtime_error("Animation timer");
         // No state changes until decoding, title, first frame and timer succeed.
         clearAnimation(hwnd);animation=std::move(pending);animationTimer=timer;
         image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);resetView();
@@ -496,20 +515,20 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
 #endif
         InvalidateRect(hwnd,nullptr,TRUE);return true;
     } catch(const std::exception&) {
-        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, PNG and APNG. The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
+        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, PNG, APNG and GIF. The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
         return false;
     }
 }
 void choose(HWND hwnd) {
     wchar_t path[32768]{};
     OPENFILENAMEW o{}; o.lStructSize=sizeof(o); o.hwndOwner=hwnd;
-    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg;*.png;*.apng)\0*.bmp;*.jpg;*.jpeg;*.png;*.apng\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
+    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif)\0*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
 }
 bool supportedExtension(const std::wstring& name){
     const auto ext=std::filesystem::path(name).extension().wstring();
-    for(const auto* value:{L".bmp",L".jpg",L".jpeg",L".png",L".apng"})
+    for(const auto* value:{L".bmp",L".jpg",L".jpeg",L".png",L".apng",L".gif"})
         if(CompareStringOrdinal(ext.c_str(),-1,value,-1,TRUE)==CSTR_EQUAL)return true;
     return false;
 }
@@ -1111,7 +1130,7 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
 }
 // Diagnostic only: request access to an existing fixture without performing
 // any write, rename, deletion, truncation or creation.
-bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool jpeg=false,bool png=false){
+bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool jpeg=false,bool png=false,bool gif=false){
     auto check=[&](const fs::path& path,DWORD access,DWORD flags,const char* name){
         SetLastError(0);
         HANDLE h=CreateFileW(path.c_str(),access,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
@@ -1122,7 +1141,7 @@ bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool 
         log<<"ACL "<<name<<" expected="<<(denied?"denied":"allowed")<<" error="<<error<<" "<<(ok?"PASS":"FAIL")<<"\n";
         log.flush();return ok;
     };
-    const auto file=dir/(png?L"03.PNG":jpeg?L"03.JPEG":L"03.bmp");
+    const auto file=dir/(gif?L"03.GIF":png?L"03.PNG":jpeg?L"03.JPEG":L"03.bmp");
     const DWORD attrs=GetFileAttributesW(file.c_str());
     if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&FILE_ATTRIBUTE_READONLY)){
         log<<"ACL control file must not have ReadOnly attribute\n";return false;
@@ -1134,9 +1153,9 @@ bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool 
            check(dir,FILE_ADD_SUBDIRECTORY,FILE_FLAG_BACKUP_SEMANTICS,"directory add-directory handle")&&
            check(dir,FILE_DELETE_CHILD,FILE_FLAG_BACKUP_SEMANTICS,"directory delete-child handle");
 }
-int accessProbe(const fs::path& dir,const fs::path& report,bool jpeg=false,bool png=false){
+int accessProbe(const fs::path& dir,const fs::path& report,bool jpeg=false,bool png=false,bool gif=false){
     std::ofstream log(report);
-    return log&&verifyFixtureAccess(dir,false,log,jpeg,png)?0:67;
+    return log&&verifyFixtureAccess(dir,false,log,jpeg,png,gif)?0:67;
 }
 int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=false,bool jpeg=false,bool progressive=false,bool multiscan=false,bool cmyk=false,bool png=false){
     try{
@@ -1299,6 +1318,69 @@ int apngGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         return 0;
     }catch(const std::exception&){clearAnimation(hwnd);stopSlide(hwnd);return 81;}
 }
+int gifGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
+    try{
+        std::ofstream log(report);if(!log)return 82;
+        auto check=[&](bool ok,const char* name){log<<"GIF GUI "<<name<<": "<<(ok?"PASS":"FAIL")<<std::endl;if(!ok)throw std::runtime_error(name);};
+        const auto first=dir/L"01.gif",bad=dir/L"02.gif",finite=dir/L"03.GIF",bmp=dir/L"04.bmp",still=dir/L"05.gif",apng=dir/L"06.apng",once=dir/L"07.gif";
+        if(acl)check(verifyFixtureAccess(dir,true,log,false,false,true),"ACL denied handles");
+        check((GetFileAttributesW(first.c_str())&FILE_ATTRIBUTE_READONLY)!=0,"read-only attribute");
+        check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&image.width==9&&image.height==7&&imageHasAlpha,"open transparent infinite GIF");
+        const auto initial=image.pixels;auto old=animationTimer;
+        const auto start=GetTickCount64();bool delivered=false;MSG msg{};
+        while(GetTickCount64()-start<3000){
+            if(PeekMessageW(&msg,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+                if(msg.wParam==old){DispatchMessageW(&msg);delivered=true;break;}
+                DispatchMessageW(&msg);
+            }else Sleep(1);
+        }
+        check(delivered&&animation->index()==1&&animationTimer!=old&&animationTimer,"real WM_TIMER advance");
+        const auto second=image.pixels;SendMessageW(hwnd,WM_TIMER,old,0);
+        check(animation->index()==1&&image.pixels==second,"stale timer ignored");
+        SendMessageW(hwnd,WM_COMMAND,Rotate,0);
+        check(image.width==7&&image.height==9&&animationTurns==1,"rotate animated GIF");
+        const auto preserved=image.pixels;const auto timer=animationTimer;
+        check(!load(hwnd,bad.wstring(),true)&&animationTimer==timer&&image.pixels==preserved&&animationTurns==1&&fs::path(current)==first,"failed load preserves animation");
+        for(unsigned i=0;i<3;++i){check(animationTimer!=0,"infinite timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
+        check(animation->index()==0&&animation->completed_plays()==1&&image.pixels==oriented(animation->image(),1).pixels,"loop reset preserves rotation");
+        SendMessageW(hwnd,WM_COMMAND,RotateBack,0);
+        check(image.pixels==initial&&animationTurns==0,"inverse rotation");
+        for(unsigned i=0;i<8;++i){check(animationTimer!=0,"repeat timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
+        check(animation->completed_plays()==3&&animation->index()==0&&image.pixels==initial&&!animation->finished(),"infinite GIF continues cycling");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==finite&&animation&&animationTimer&&!imageHasAlpha,"skip corrupt GIF and uppercase extension");
+        check(setFull(hwnd,true)&&full,"fullscreen");
+        const auto finiteStart=GetTickCount64();unsigned events=0;
+        while(animationTimer&&GetTickCount64()-finiteStart<6000){
+            MSG next{};
+            if(PeekMessageW(&next,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+                if(next.wParam==animationTimer)++events;
+                DispatchMessageW(&next);
+            }else Sleep(1);
+        }
+        const auto elapsed=GetTickCount64()-finiteStart;
+        log<<"GIF real timer 3 plays: nominal_ms=720 elapsed_ms="<<elapsed<<" events="<<events<<std::endl;
+        check(animation&&animation->finished()&&!animationTimer&&animation->index()==3&&animation->completed_plays()==3&&events==12,"finite GIF retains final frame");
+        check(elapsed>=650&&elapsed<=5000,"finite wall-clock duration");
+        check(setFull(hwnd,false)&&!full,"exit fullscreen");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==bmp&&!animation&&!animationTimer,"GIF to BMP");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==still&&!animation&&!animationTimer&&image.width==7&&image.height==5&&imageHasAlpha,"static transparent GIF has no timer");
+        SendMessageW(hwnd,WM_COMMAND,Rotate,0);check(image.width==5&&image.height==7,"static GIF rotate");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==apng&&animation&&animationTimer,"GIF to APNG");
+        old=animationTimer;
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==once&&animation&&animationTimer&&animationTimer!=old,"APNG to once GIF");
+        SendMessageW(hwnd,WM_TIMER,old,0);check(animation->index()==0,"old APNG timer ignored");
+        for(unsigned i=0;i<4;++i){check(animationTimer!=0,"once timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
+        check(animation->finished()&&!animationTimer&&animation->completed_plays()==1&&animation->index()==3,"no loop extension plays once");
+        check(load(hwnd,first.wstring(),true)&&animationTimer&&animation->index()==0&&image.pixels==initial,"reopen resets GIF");
+        check(startSlide(hwnd)&&slideTimer&&slideTimer!=animationTimer,"independent slideshow timer");
+        old=animationTimer;SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+        check(fs::path(current)==finite&&animationTimer&&animationTimer!=old&&animation->index()==0&&slideshow,"slideshow replaces GIF");
+        SendMessageW(hwnd,WM_TIMER,old,0);check(animation->index()==0,"stale GIF timer ignored after replacement");
+        stopSlide(hwnd);setFull(hwnd,false);clearAnimation(hwnd);
+        check(!animation&&!animationTimer&&!slideTimer,"cleanup");
+        return 0;
+    }catch(const std::exception&){clearAnimation(hwnd);stopSlide(hwnd);return 83;}
+}
 int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
     try{
         fs::create_directories(dir);
@@ -1460,6 +1542,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
         resultProbe=apngGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false);
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-apng-acl")==0)
         resultProbe=apngGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control-gif")==0)
+        resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-gif")==0)
+        resultProbe=gifGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-gif-acl")==0)
+        resultProbe=gifGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
     else if(probeArgc==3)resultProbe=visualProbe(hwnd,fs::absolute(probeArgv[1]),fs::absolute(probeArgv[2]));
     LocalFree(probeArgv);DestroyWindow(hwnd);return resultProbe;
 #endif

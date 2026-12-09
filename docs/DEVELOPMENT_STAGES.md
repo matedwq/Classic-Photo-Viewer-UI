@@ -115,3 +115,6 @@ P2.2d.1 PASS 48340429836. P2.3a.1 GIF LZW/frame decoder CI pending; P2.3a.2 GIF 
 P2.3a.1 PASS 48342046300. P2.3a.2 composition/loop model and independent animated GIF qualification in CI; next P2.3b GUI/read-only.
 
 P2.3a.2 independent oracle FAIL 48346967930. P2.3a.2b background disposal correction and exact independent spec-policy qualification in CI. Do not advance GUI until PASS.
+
+
+P2.3a.2b PASS run 48348979686. P2.3b.1 native GIF GUI playback and strict read-only/ACL CI pending; then P2.3c final GIF qualification.

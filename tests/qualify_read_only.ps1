@@ -7,7 +7,8 @@ param(
     [switch]$Multiscan,
     [switch]$Cmyk,
     [switch]$Png,
-    [switch]$Apng
+    [switch]$Apng,
+    [switch]$Gif
 )
 $ErrorActionPreference = 'Stop'
 if ($Progressive -and $Multiscan) { throw 'Select one JPEG fixture mode' }
@@ -15,6 +16,7 @@ if ($Cmyk -and ($Progressive -or $Multiscan)) { throw 'Select one JPEG fixture m
 if ($Progressive -or $Multiscan -or $Cmyk) { $Jpeg = $true }
 if (($Png -or $Apng) -and $Jpeg) { throw 'Select one fixture mode' }
 if ($Png -and $Apng) { throw 'Select one PNG fixture mode' }
+if ($Gif -and ($Jpeg -or $Png -or $Apng)) { throw 'Select one fixture mode' }
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $probe = Join-Path $build 'Release\cpv_visual_probe.exe'
 $sample = Join-Path $build 'visual\cpv-reference-fixture.bmp'
@@ -28,9 +30,23 @@ $last = Join-Path $photos '03.bmp'
 $bad = Join-Path $photos '02.bmp'
 if ($Jpeg) { $first = Join-Path $photos '01.jpg'; $last = Join-Path $photos '03.JPEG'; $bad = Join-Path $photos '02.jpeg' }
 if ($Png -or $Apng) { $first = Join-Path $photos '01.png'; $last = Join-Path $photos '03.PNG'; $bad = Join-Path $photos '02.png' }
+if ($Gif) { $first = Join-Path $photos '01.gif'; $last = Join-Path $photos '03.GIF'; $bad = Join-Path $photos '02.gif' }
 [byte[]]$bytes = [IO.File]::ReadAllBytes($sample)
 if ($bytes.Length -lt 58 -or $bytes[0] -ne 66 -or $bytes[1] -ne 77) { throw 'Invalid generated BMP fixture' }
-if ($Apng) {
+if ($Gif) {
+    # Immutable fixtures shared with the independently qualified Pillow oracle.
+    function Write-GifFixture([string]$path,[string]$base64,[string]$expected) {
+        [IO.File]::WriteAllBytes($path,[Convert]::FromBase64String($base64))
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $expected) { throw 'GIF fixture hash mismatch' }
+    }
+    Write-GifFixture $first 'R0lGODlhCQAHAIEAAAAAABS+UAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQFAwAAACwAAAAACQAHAAAIFwABCBw4MIDBAAQBHERIcGHChxAjPgwIACH5BAkHAAAALAAAAQAFAAQAgQAAADJQ3AAAAAAAAAgOAAEEGBhAIEGDAxEGCAgAIfkEDQQAAAAsAgABAAQAAwCBAAAAFL5QAAAAAAAACAgAAwgcSFBgQAAh+QQFCgAAACwCAAEABQAEAIEAAAAyUNwAAAAAAAAIDgABBBgYQCBBgwMRBggIADs=' '800f2da0e71faba5e02aa2dbf60654f500514d02ff6e0a50e9a7e348b4490913'
+    Write-GifFixture $last 'R0lGODlhCQAHAIEBANwyRhS+UAAAAAAAACH/C05FVFNDQVBFMi4wAwECAAAh+QQEAwAAACwAAAAACQAHAAAIFwABCBw4MIDBAAQBHERIcGHChxAjPgwIACH5BAkHAAIALAAAAQAFAAQAgdwyRjJQ3AAAAAAAAAgPAAEEGBhAIEGDAwUQDBAQACH5BAwEAAAALAAAAAAJAAcAgdwyRhS+UAAAAAAAAAgXAAEIHEgQQICDAQoiTEhwYcGHECMSDAgAIfkEBQoAAgAsAgABAAUABACB3DJGMlDcAAAAAAAACA8AAQQYGEAgQYMDBRAMEBAAOw==' 'a05a35558faf7d4919a9a9d684aa9ce76b4c98799fc36a43be8cbfac701a742f'
+    Write-GifFixture (Join-Path $photos '07.gif') 'R0lGODlhCQAHAIEBANwyRhS+UAAAAAAAACH5BAQDAAAALAAAAAAJAAcAAAgXAAEIHDgwgMEABAEcREhwYcKHECM+DAgAIfkECQcAAgAsAAABAAUABACB3DJGMlDcAAAAAAAACA8AAQQYGEAgQYMDBRAMEBAAIfkEDAQAAAAsAAAAAAkABwCB3DJGFL5QAAAAAAAACBcAAQgcSBBAgIMBCiJMSHBhwYcQIxIMCAAh+QQFCgACACwCAAEABQAEAIHcMkYyUNwAAAAAAAAIDwABBBgYQCBBgwMFEAwQEAA7' '6a7c626422dcc21677b6ef76293a91b5f73a3c58985dddca46e4b1218d7ba707'
+    Write-GifFixture (Join-Path $photos '05.gif') 'R0lGODlhBwAFAIMAAAAAAB8RST4ikl0z23xEJJtVbbpmttl3/xeZkTaq2lW7I3TMbJPdtdH/RwAAAAAAACH5BAEAAAMALAAAAAAHAAUAAAgoAAEMMIBgQQMBBRAwCJCQQYIGBBAcWBCgQQEFCQBYJKBAgQABCBAEBAA7' '3e3f255856bfaf66005ec6164b6554376b9a0bc02b664bbcfa9ed5826534c69c'
+    [IO.File]::WriteAllBytes($bad,[byte[]]@(71,73,70,56,57,97))
+    [IO.File]::WriteAllBytes((Join-Path $photos '04.bmp'),$bytes)
+    [IO.File]::WriteAllBytes((Join-Path $photos '06.apng'),[IO.File]::ReadAllBytes((Join-Path $build 'apng-frames\poster0-indexed0-adam0.png')))
+} elseif ($Apng) {
     [IO.File]::WriteAllBytes($first,[IO.File]::ReadAllBytes((Join-Path $build 'apng-frames\poster0-indexed0-adam0.png')))
     [IO.File]::WriteAllBytes($last,[IO.File]::ReadAllBytes((Join-Path $build 'apng-frames\poster1-indexed1-adam1.png')))
     [IO.File]::WriteAllBytes((Join-Path $photos '05.APNG'),[IO.File]::ReadAllBytes((Join-Path $build 'apng-frames\poster0-indexed0-adam0.png')))
@@ -116,6 +132,7 @@ if ($Multiscan) { $artifact = Join-Path $build 'readonly-multiscan-report'; if (
 if ($Cmyk) { $artifact = Join-Path $build 'readonly-cmyk-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-cmyk-acl-report' } }
 if ($Png) { $artifact = Join-Path $build 'readonly-png-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-png-acl-report' } }
 if ($Apng) { $artifact = Join-Path $build 'readonly-apng-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-apng-acl-report' } }
+if ($Gif) { $artifact = Join-Path $build 'readonly-gif-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-gif-acl-report' } }
 New-Item -ItemType Directory -Path $artifact -Force | Out-Null
 $savedAcls = @()
 try {
@@ -123,7 +140,7 @@ try {
         # Positive control: same token and same existing normal file/directory,
         # before adding deny rules. No actual write/delete operation.
         $control = Join-Path $reports 'access-control.txt'
-        $controlMode = if ($Png -or $Apng) { '--access-control-png' } elseif ($Jpeg) { '--access-control-jpeg' } else { '--access-control' }
+        $controlMode = if ($Gif) { '--access-control-gif' } elseif ($Png -or $Apng) { '--access-control-png' } elseif ($Jpeg) { '--access-control-jpeg' } else { '--access-control' }
         $p = Start-Process -FilePath $probe -WorkingDirectory $reports -ArgumentList @($controlMode,('"' + $photos + '"'),('"' + $control + '"')) -Wait -PassThru
         if (Test-Path -LiteralPath $control) { Get-Content -LiteralPath $control }
         if ($p.ExitCode -ne 0) { throw "ACL positive control failed: $($p.ExitCode)" }
@@ -161,6 +178,7 @@ try {
     if ($Cmyk) { $mode = if ($Acl) { '--readonly-cmyk-acl' } else { '--readonly-cmyk' } }
     if ($Png) { $mode = if ($Acl) { '--readonly-png-acl' } else { '--readonly-png' } }
     if ($Apng) { $mode = if ($Acl) { '--readonly-apng-acl' } else { '--readonly-apng' } }
+    if ($Gif) { $mode = if ($Acl) { '--readonly-gif-acl' } else { '--readonly-gif' } }
     $p = Start-Process -FilePath $probe -WorkingDirectory $reports -ArgumentList @($mode,('"' + $photos + '"'),('"' + $report + '"')) -Wait -PassThru
     if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report }
     $after = @(Get-Snapshot $photos)

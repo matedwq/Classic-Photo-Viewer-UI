@@ -98,3 +98,6 @@ P2.3a.1 src/gif.hpp/.cpp independent native LZW and GIF rectangle parser. Fixed 
 P2.3a.2 GifCanvas retains one canvas and rectangle-only PREVIOUS backup. Transparent pixels preserve destination; disposal background uses transparent for transparent initial/frame, otherwise global background. GifPlayback interprets NETSCAPE count as extra repeats, absent once, zero infinite, static no timer, 0/1cs delays clamped to 100ms, user-input flag ignored. GUI integration next.
 
 P2.3a.2b corrects prior background policy: initial transparent canvas clears transparent, otherwise global background, even when later delta declares transparent index. GIF89a global background index and disposal2. Original Pillow whole-animation discrepancy is not used as decoder behavior.
+
+
+P2.3b.1 ViewerPlayback variant shares existing APNG timer/rotation/replacement lifecycle with GIF; GIF signature and extension dispatch, static GIF no timer, original codec loop policy unchanged. Shared decode_image returns composed first GIF canvas. No UI layout changes.

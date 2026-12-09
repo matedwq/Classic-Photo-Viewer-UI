@@ -77,3 +77,6 @@ Latest P2.2d.1 PASS 48340429836, 20/20 both, large PNG3/3, Pillow APNG16/16, rea
 Latest P2.3a.1 PASS 48342046300, 21/21 both, LZW9/9, independent static2/2. P2.3a.2 composition/loop CI; user wants automatic cyclic GIF. Inspect results then integrate GIF GUI/read-only using APNG timer architecture. Main 0.0.1.0 unchanged.
 
 P2.3a.2 run48346967930 FAIL independent finite oracle; both CTest22/22 PASS. P2.3a.2b correction committed, independent hashes and original Pillow discrepancy documented. Last qualified P2.3a.1 run48342046300. Check new CI; after exact24/24 and prior gates PASS, integrate GIF GUI. Main unchanged.
+
+
+Latest P2.3a.2b PASS 48348979686, 22/22 both, independent GIF static2/2 and animated24/24 exact; P2.3b.1 GIF GUI/read-only/ACL in CI. Inspect actual run, fix confirmed failures, then P2.3c final GIF qualification. Main remains 0.0.1.0.
