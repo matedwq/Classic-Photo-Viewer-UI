@@ -10,12 +10,19 @@
 #include <vector>
 #include <stdexcept>
 #include "bmp.hpp"
+#ifdef CPV_EMBEDDED_GRAPHICS
+#include "embedded_graphics.hpp"
+#endif
 
 namespace {
 constexpr wchar_t app[] = L"Classic Photo Viewer UI";
 constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112;
 cpv::Image image;
 std::wstring current;
+#ifdef CPV_EMBEDDED_GRAPHICS
+bool graphicsPreview=false;
+std::size_t graphicIndex=0;
+#endif
 double zoom=0;
 std::vector<HWND> buttons;
 bool full=false, slideshow=false, dragging=false;
@@ -57,6 +64,16 @@ void setFull(HWND hwnd,bool on){
     resetView();layout(hwnd);InvalidateRect(hwnd,nullptr,TRUE);
 }
 
+#ifdef CPV_EMBEDDED_GRAPHICS
+bool showGraphic(HWND hwnd,std::size_t index){
+    try{
+        auto next=cpv::embedded_graphics_image(index);
+        auto title=L"Original graphics preview #"+std::to_wstring(index)+L" ("+std::to_wstring(next.width)+L"x"+std::to_wstring(next.height)+L") - "+app;
+        image=std::move(next);graphicsPreview=true;graphicIndex=index;current.clear();resetView();
+        SetWindowTextW(hwnd,title.c_str());InvalidateRect(hwnd,nullptr,TRUE);return true;
+    }catch(...){MessageBoxW(hwnd,L"Cannot decode embedded graphic.",app,MB_OK|MB_ICONWARNING);return false;}
+}
+#endif
 bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
     try {
         std::ifstream f(std::filesystem::path(path), std::ios::binary|std::ios::ate);
@@ -68,6 +85,9 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         if(!f.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(data.size()))) throw std::runtime_error("read");
         auto next=cpv::decode_bmp(data);
         image=std::move(next); current=path; resetView();
+#ifdef CPV_EMBEDDED_GRAPHICS
+        graphicsPreview=false;
+#endif
         auto title=std::filesystem::path(path).filename().wstring()+L" - "+app;
         SetWindowTextW(hwnd,title.c_str());
         InvalidateRect(hwnd,nullptr,TRUE);return true;
@@ -84,6 +104,15 @@ void choose(HWND hwnd) {
     if(GetOpenFileNameW(&o)) load(hwnd,path);
 }
 bool navigate(HWND hwnd,int delta,bool wrap=false,bool quiet=false) {
+    #ifdef CPV_EMBEDDED_GRAPHICS
+    if(graphicsPreview){
+        const auto n=cpv::embedded_graphics_count();if(!n)return false;
+        auto i=static_cast<std::ptrdiff_t>(graphicIndex)+delta;
+        if(wrap)i=(i+static_cast<std::ptrdiff_t>(n))%static_cast<std::ptrdiff_t>(n);
+        if(i<0||i>=static_cast<std::ptrdiff_t>(n))return false;
+        return showGraphic(hwnd,static_cast<std::size_t>(i));
+    }
+    #endif
     if(current.empty()) return false;
     try {
         auto path=std::filesystem::absolute(current);
@@ -226,7 +255,23 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             bi.bmiHeader.biHeight=-static_cast<LONG>(image.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
             int saved=SaveDC(dc);IntersectClipRect(dc,0,0,view.right,view.bottom);
             SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
-            StretchDIBits(dc,(view.right-w)/2+pan.x,(view.bottom-h)/2+pan.y,w,h,0,0,image.width,image.height,image.pixels.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
+            const auto* display=image.pixels.data();
+#ifdef CPV_EMBEDDED_GRAPHICS
+            std::vector<std::uint8_t> composite;
+            if(graphicsPreview){
+                try{
+                    composite=image.pixels;
+                    const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};
+                    for(std::size_t i=0;i<composite.size();i+=4){
+                        const unsigned alpha=composite[i+3];
+                        for(unsigned c=0;c<3;++c)composite[i+c]=static_cast<std::uint8_t>((unsigned(composite[i+c])*alpha+bg[c]*(255-alpha)+127)/255);
+                        composite[i+3]=255;
+                    }
+                    display=composite.data();
+                }catch(...){if(saved)RestoreDC(dc,saved);EndPaint(hwnd,&ps);return 0;}
+            }
+#endif
+            StretchDIBits(dc,(view.right-w)/2+pan.x,(view.bottom-h)/2+pan.y,w,h,0,0,image.width,image.height,display,&bi,DIB_RGB_COLORS,SRCCOPY);
             if(saved) RestoreDC(dc,saved);
         } else { SetBkMode(dc,TRANSPARENT); DrawTextW(dc,L"Open or drop a BMP image",-1,&view,DT_CENTER|DT_VCENTER|DT_SINGLELINE); }
         EndPaint(hwnd,&ps);return 0;
@@ -249,6 +294,22 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     LocalFree(probeArgs);
     // Normal invocation retains the same viewer UI for comparable linking.
 #endif
+#ifdef CPV_EMBEDDED_GRAPHICS
+    int checkCount=0;auto checkArgs=CommandLineToArgvW(GetCommandLineW(),&checkCount);
+    if(!checkArgs)return 20;
+    const bool verify=checkCount==2&&lstrcmpW(checkArgs[1],L"--verify-graphics")==0;
+    LocalFree(checkArgs);
+    if(verify){
+        try{
+            if(cpv::embedded_graphics_count()!=119)return 21;
+            for(std::size_t i=0;i<cpv::embedded_graphics_count();++i){
+                auto decoded=cpv::embedded_graphics_image(i);
+                if(!decoded.width||!decoded.height||decoded.pixels.size()!=std::size_t(decoded.width)*decoded.height*4)return 22;
+            }
+            return 0;
+        }catch(...){return 23;}
+    }
+#endif
     SetProcessDPIAware();
     WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=inst;wc.lpszClassName=L"CPVNativeWindow";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     #ifdef CPV_HAS_ORIGINAL_ICON
@@ -263,7 +324,13 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     if(!hwnd) return 2;
     ShowWindow(hwnd,show);
     int count=0; auto args=CommandLineToArgvW(GetCommandLineW(),&count);
-    if(args){if(count>1) load(hwnd,args[1]);LocalFree(args);}
+    if(args){
+#ifdef CPV_EMBEDDED_GRAPHICS
+        if(count==2&&lstrcmpW(args[1],L"--graphics-preview")==0)showGraphic(hwnd,0);else
+#endif
+        if(count>1)load(hwnd,args[1]);
+        LocalFree(args);
+    }
     ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY,VK_LEFT,Previous},{FVIRTKEY,VK_RIGHT,Next},{FVIRTKEY,VK_ADD,ZoomIn},{FVIRTKEY,VK_SUBTRACT,ZoomOut},{FVIRTKEY,'0',Fit},{FVIRTKEY,'1',Actual},{FVIRTKEY,VK_F5,Slide},{FVIRTKEY,VK_F11,Full},{FVIRTKEY,VK_ESCAPE,CmdExitFullscreen}};
     HACCEL acc=CreateAcceleratorTableW(keys,static_cast<int>(sizeof(keys)/sizeof(keys[0])));
     MSG msg{};int result;

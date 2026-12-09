@@ -122,31 +122,25 @@ jobs:
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '.\build\Release\cpv_pack_benchmark.exe .\build\original_graphics; exit $LASTEXITCODE'
-      - name: Compare linked viewer EXE sizes
+      - name: Build viewer with selected embedded graphics
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = Join-Path $PWD.Path 'build\original_graphics'
-          & $env:CPV_CMAKE -S . -B build "-DCPV_PACK_VARIANTS=$dir\variants"
+          & $env:CPV_CMAKE -S . -B build "-DCPV_EMBEDDED_GRAPHICS=$dir\variants\dynamic"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $env:CPV_CMAKE --build build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $baseline = (Get-Item .\build\Release\ClassicPhotoViewer.exe).Length
-          $report = @("method`texe_bytes`tdelta_from_baseline`tbyte_exact")
-          $report += "baseline`t$baseline`t0`tnot_applicable"
-          foreach ($method in @('raw','lzss','hybrid','fixed','dynamic')) {
-            $exe = Get-Item ".\build\Release\cpv_probe_$method.exe"
-            $process = Start-Process -FilePath $exe.FullName -ArgumentList @('--verify-embedded', ('"' + $dir + '"')) -Wait -PassThru
-            if ($process.ExitCode -ne 0) { throw "Embedded resource check failed: $method, exit $($process.ExitCode)" }
-            & .\build\Release\cpv_asset_capture.exe --verify $exe.FullName "$dir\candidate.ico"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $delta = $exe.Length - $baseline
-            $report += "$method`t$($exe.Length)`t$delta`t119/119"
-            Write-Output "Linked EXE: $method bytes=$($exe.Length) delta=$delta embedded=119/119 PASS"
-          }
-          $report | Out-File -FilePath "$dir\linked_sizes.tsv" -Encoding utf8
-          Write-Output "Baseline EXE bytes=$baseline"
+          $exe = Get-Item .\build\Release\ClassicPhotoViewer.exe
+          $isolation = Join-Path $PWD.Path 'build\standalone-check'
+          New-Item -ItemType Directory -Path $isolation -Force | Out-Null
+          Copy-Item $exe.FullName (Join-Path $isolation 'ClassicPhotoViewer.exe')
+          $process = Start-Process -FilePath (Join-Path $isolation 'ClassicPhotoViewer.exe') -WorkingDirectory $isolation -ArgumentList '--verify-graphics' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Standalone embedded PNG decode failed: $($process.ExitCode)" }
+          Write-Output "Standalone embedded PNG decode: 119/119 PASS; EXE bytes=$($exe.Length)"
+          & .\build\Release\cpv_verify_png_pixels.exe $dir | Tee-Object -FilePath "$dir\pixel_verification.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test native decoder
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
@@ -157,12 +151,12 @@ jobs:
         run: '.\build\Release\cpv_asset_capture.exe --verify .\build\Release\ClassicPhotoViewer.exe .\build\original_graphics\candidate.ico; exit $LASTEXITCODE'
       - uses: actions/upload-artifact@v4
         with:
-          name: ClassicPhotoViewer-0.0.1.0-P1.2b3c-windows-x64
+          name: ClassicPhotoViewer-0.0.1.0-P1.2b4a-windows-x64
           path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Windows10-graphics-inventory-P1.2b3c
+          name: Windows10-graphics-inventory-P1.2b4a
           path: |
             ${{ env.CPV_SOURCE }}/build/original_graphics/inventory.txt
             ${{ env.CPV_SOURCE }}/build/original_graphics/provenance.txt
@@ -170,7 +164,7 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/original_graphics/atlas.html
             ${{ env.CPV_SOURCE }}/build/original_graphics/compression.txt
             ${{ env.CPV_SOURCE }}/build/original_graphics/compression.tsv
-            ${{ env.CPV_SOURCE }}/build/original_graphics/linked_sizes.tsv
+            ${{ env.CPV_SOURCE }}/build/original_graphics/pixel_verification.txt
           if-no-files-found: error
   portable-codec:
     runs-on: [self-hosted, Linux, X64, cpv]
