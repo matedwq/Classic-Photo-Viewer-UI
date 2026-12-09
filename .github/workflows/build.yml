@@ -15,33 +15,44 @@ jobs:
     runs-on: [self-hosted, Windows, X64, cpv]
     steps:
       - name: Checkout exact SHA-256 revision
-        shell: bash
+        shell: powershell
         env:
           CPV_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          git --version
-          mkdir -p "$CPV_SOURCE"
-          git init --object-format=sha256 "$CPV_SOURCE"
-          cd "$CPV_SOURCE"
-          test "$(git rev-parse --show-object-format)" = sha256
-          auth=$(printf 'x-access-token:%s' "$CPV_TOKEN" | base64 | tr -d '\r\n')
-          echo "::add-mask::$auth"
-          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
-          git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
-          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
-          git checkout --detach FETCH_HEAD
-          actual=$(git rev-parse HEAD)
-          echo "Expected: $GITHUB_SHA"
-          echo "Actual:   $actual"
-          test "$actual" = "$GITHUB_SHA"
+          $ErrorActionPreference = 'Stop'
+          function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+          Invoke-GitChecked --version
+          New-Item -ItemType Directory -Path $env:CPV_SOURCE -Force | Out-Null
+          Invoke-GitChecked init --object-format=sha256 $env:CPV_SOURCE
+          Set-Location $env:CPV_SOURCE
+          $format = Invoke-GitChecked rev-parse --show-object-format
+          if ($format -ne 'sha256') { throw 'Expected SHA-256 object format' }
+          $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+          Write-Output "::add-mask::$auth"
+          try {
+            $env:GIT_CONFIG_COUNT = '1'
+            $env:GIT_CONFIG_KEY_0 = 'http.extraheader'
+            $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+            Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+          } finally {
+            Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+            Remove-Variable auth -ErrorAction SilentlyContinue
+          }
+          Invoke-GitChecked checkout --detach FETCH_HEAD
+          $actual = Invoke-GitChecked rev-parse HEAD
+          Write-Output "Expected: $env:GITHUB_SHA"
+          Write-Output "Actual:   $actual"
+          if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
       - name: Configure VS 2022
+        shell: powershell
         working-directory: ${{ env.CPV_SOURCE }}
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
       - name: Build
+        shell: powershell
         working-directory: ${{ env.CPV_SOURCE }}
         run: cmake --build build --config Release --parallel
       - name: Test native decoder
+        shell: powershell
         working-directory: ${{ env.CPV_SOURCE }}
         run: ctest --test-dir build -C Release --output-on-failure
       - uses: actions/upload-artifact@v4

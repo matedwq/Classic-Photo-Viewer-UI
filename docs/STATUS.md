@@ -4,7 +4,7 @@ Implemented: Win32 window, file dialog, command-line and drag/drop opening, BMP 
 Not yet implemented: exact classic toolbar artwork/layout, slideshow, panning, asynchronous load, DIB containers, other BMP variants, JPEG/PNG/etc., install/uninstall and associations, version resource, HDR, legacy OS qualification.
 Initial safety budget: 256 MiB input and 256 MiB decoded pixels, not a final size limit.
 Rotation is display-only; source files are never modified.
-Build/test status: pending CI. No OS compatibility or release claim.
+Build/test status: Linux native BMP suite passed (1/1); Windows build pending. No OS compatibility or release claim.
 Next: inspect CI, qualify P1.1 and start native PNG/DEFLATE and JPEG core after UI baseline.
 
 ## Requirements revision
@@ -12,4 +12,7 @@ P1.2: classic UI without save, export or delete controls. P1.3: strict read-only
 P7.1–P7.6: supported legacy retirement investigation, native installer, all implemented file associations, Explorer integration, GPO/RDS, and post-Windows-update qualification. Physical removal of the original component remains unverified and must not rely on protected-file replacement. Current BMP rotation is already memory-only; full invariant qualification is pending.
 
 ## P1.1a — SHA-256 checkout qualification
-Run 48255166034 reached both dedicated self-hosted runners but failed before compilation: `fatal: mismatched algorithms: client sha1; server sha256`. Replace checkout action with explicit SHA-256 initialization and authenticated exact-commit fetch, verify HEAD equals triggering SHA, use isolated run directory. No C++ results yet; P1.2 remains gated on build and decoder tests. New CI result pending.
+Run 48255166034 reached both dedicated self-hosted runners but failed before compilation: `fatal: mismatched algorithms: client sha1; server sha256`. Replace checkout action with explicit SHA-256 initialization and authenticated exact-commit fetch, verify HEAD equals triggering SHA, use isolated run directory. 
+
+## P1.1b — Native Windows checkout
+Run 48268124891: Ubuntu Git 2.43.0 verified exact SHA-256 HEAD, CMake/build passed, native_bmp passed 1/1. Windows failed before Git execution because bash was unavailable. Use Windows PowerShell for checkout, explicit native command exit-code checks and transient masked authorization; retain successful Linux path unchanged. Windows compilation and executable artifact remain unverified. P1.2 gated on Windows build and tests.
