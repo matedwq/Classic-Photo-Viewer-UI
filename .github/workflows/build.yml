@@ -15,7 +15,7 @@ jobs:
     runs-on: [self-hosted, Windows, X64, cpv]
     steps:
       - name: Checkout exact SHA-256 revision
-        shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         env:
           CPV_TOKEN: ${{ github.token }}
         run: |
@@ -45,15 +45,15 @@ jobs:
           Write-Output "Actual:   $actual"
           if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
       - name: Configure VS 2022
-        shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64; exit $LASTEXITCODE
       - name: Build
-        shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: cmake --build build --config Release --parallel; exit $LASTEXITCODE
       - name: Test native decoder
-        shell: powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: ctest --test-dir build -C Release --output-on-failure; exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4

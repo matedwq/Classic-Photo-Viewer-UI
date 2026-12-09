@@ -19,3 +19,6 @@ Run 48268124891: Ubuntu Git 2.43.0 verified exact SHA-256 HEAD, CMake/build pass
 
 ## P1.1c — Windows CI process execution policy
 Run 48268639528: Linux passed exact checkout, GCC 13.3.0 build and native_bmp 1/1. Windows PowerShell launched but refused the runner-generated local .ps1 before Git execution (PSSecurityException, scripts disabled). Use explicit Windows PowerShell custom shell with process-scoped RemoteSigned, no profiles and noninteractive mode; no machine/user policy changes. Preserve higher-priority GPO restrictions. Explicitly propagate native CMake/CTest exit codes in custom shell. Windows build still pending. P1.2 remains gated on Windows success.
+
+## P1.1d — Runner script extension correction
+Run 48268962953: Linux exact checkout/build/native_bmp 1/1 passed. Windows failed before script execution because the custom shell token `powershell.exe` generated an extensionless temporary file rejected by `-File`. Verified upstream actions/runner ScriptHandlerHelpers.cs: the extension mapping recognizes `powershell` and `pwsh`, not `powershell.exe`. Use `powershell` with the same process-scoped RemoteSigned policy and quote the script path. No system policy or application source changes. Windows compilation and artifact remain pending.
