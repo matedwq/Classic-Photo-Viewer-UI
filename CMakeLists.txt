@@ -114,3 +114,7 @@ add_test(NAME native_png_rgb_rgba COMMAND png_tests)
 add_executable(toolbar_tests tests/toolbar_tests.cpp)
 target_link_libraries(toolbar_tests PRIVATE cpv_codec)
 add_test(NAME native_toolbar_art COMMAND toolbar_tests)
+
+add_executable(zoom_tests tests/zoom_tests.cpp)
+target_link_libraries(zoom_tests PRIVATE cpv_codec)
+add_test(NAME native_zoom_model COMMAND zoom_tests)

@@ -20,6 +20,7 @@
 #include <iterator>
 #endif
 #include "bmp.hpp"
+#include "zoom_model.hpp"
 #ifdef CPV_EMBEDDED_GRAPHICS
 #include "embedded_graphics.hpp"
 #endif
@@ -41,10 +42,14 @@ WINDOWPLACEMENT savedPlacement{sizeof(WINDOWPLACEMENT)};
 HMENU savedMenu{};
 POINT pan{}, lastMouse{};
 int dpi=96;
+int wheelRemainder=0;
+double fit(HWND hwnd);
+void clampPan(HWND hwnd);
 int px(int n){return MulDiv(n,dpi,96);}
 #ifdef CPV_EMBEDDED_GRAPHICS
 namespace art=cpv::toolbar;
 HWND hotButton=nullptr, tooltipWindow=nullptr;
+HWND zoomPopup=nullptr, zoomTrack=nullptr;
 // Keep diagnostic data in memory; the production viewer writes no log files.
 const char* creationStage="not started";
 DWORD creationError=0;
@@ -152,6 +157,9 @@ bool createTooltips(HWND hwnd){
     }
     tooltipInfoSize=0;return false;
 }
+void syncZoomTrack(HWND hwnd){
+    if(zoomTrack&&image.width)SendMessageW(zoomTrack,TBM_SETPOS,TRUE,cpv::zoom_model::to_position(zoom>0?zoom:fit(hwnd),fit(hwnd)));
+}
 void refreshButtons(){
     for(auto b:buttons){
         const bool enabled=image.width!=0;
@@ -162,6 +170,7 @@ void refreshButtons(){
         }
         InvalidateRect(b,nullptr,FALSE);
     }
+    if(!buttons.empty())syncZoomTrack(GetParent(buttons.front()));
 }
 LRESULT CALLBACK buttonSubclass(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
     if(msg==WM_MOUSEMOVE&&IsWindowEnabled(hwnd)&&hotButton!=hwnd){
@@ -175,17 +184,76 @@ LRESULT CALLBACK buttonSubclass(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR 
     }
     return DefSubclassProc(hwnd,msg,wp,lp);
 }
-void showZoomMenu(HWND hwnd){
-    if(!image.width||buttons.empty())return;
-    HMENU menu=CreatePopupMenu();if(!menu)return;
-    AppendMenuW(menu,MF_STRING,ZoomIn,L"Zoom in");
-    AppendMenuW(menu,MF_STRING,ZoomOut,L"Zoom out");
-    AppendMenuW(menu,MF_STRING,Actual,L"Actual size");
-    AppendMenuW(menu,MF_STRING,Fit,L"Fit to window");
-    RECT r{};GetWindowRect(buttons.front(),&r);
-    auto cmd=TrackPopupMenu(menu,TPM_LEFTALIGN|TPM_BOTTOMALIGN|TPM_RETURNCMD|TPM_NONOTIFY,r.left,r.top,0,hwnd,nullptr);
-    DestroyMenu(menu);
-    if(cmd)SendMessageW(hwnd,WM_COMMAND,cmd,0);
+void closeZoomPopup(){
+    if(zoomPopup)DestroyWindow(zoomPopup);
+}
+LRESULT CALLBACK zoomTrackSubclass(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+    if(msg==WM_KEYDOWN&&wp==VK_ESCAPE){
+        auto parent=GetParent(hwnd);auto owner=GetWindow(parent,GW_OWNER);
+        PostMessageW(parent,WM_CLOSE,0,0);if(owner)SetFocus(owner);return 0;
+    }
+    if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,zoomTrackSubclass,id);
+    return DefSubclassProc(hwnd,msg,wp,lp);
+}
+LRESULT CALLBACK zoomPopupProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+    switch(msg){
+    case WM_CREATE:{
+        RECT r{};GetClientRect(hwnd,&r);
+        zoomTrack=CreateWindowExW(0,TRACKBAR_CLASSW,L"Zoom",WS_CHILD|WS_VISIBLE|WS_TABSTOP|TBS_VERT|TBS_NOTICKS,
+            px(5),px(5),std::max(1L,r.right-px(10)),std::max(1L,r.bottom-px(10)),hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if(!zoomTrack)return -1;
+        if(!SetWindowSubclass(zoomTrack,zoomTrackSubclass,1,0))return -1;
+        SendMessageW(zoomTrack,TBM_SETRANGE,TRUE,MAKELPARAM(0,cpv::zoom_model::steps));
+        SendMessageW(zoomTrack,TBM_SETPAGESIZE,0,10);
+        SendMessageW(zoomTrack,TBM_SETLINESIZE,0,1);
+        return 0;
+    }
+    case WM_VSCROLL:
+        if(reinterpret_cast<HWND>(lp)==zoomTrack){
+            auto owner=GetWindow(hwnd,GW_OWNER);
+            if(owner&&image.width){
+                int pos=static_cast<int>(SendMessageW(zoomTrack,TBM_GETPOS,0,0));
+                zoom=pos==cpv::zoom_model::steps?0:cpv::zoom_model::from_position(pos,fit(owner));
+                clampPan(owner);refreshButtons();InvalidateRect(owner,nullptr,TRUE);
+            }
+            return 0;
+        }
+        break;
+    case WM_ACTIVATE:
+        if(LOWORD(wp)==WA_INACTIVE)PostMessageW(hwnd,WM_CLOSE,0,0);
+        return 0;
+    case WM_CLOSE:DestroyWindow(hwnd);return 0;
+    case WM_NCDESTROY:zoomTrack=nullptr;zoomPopup=nullptr;break;
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+bool createZoomPopup(HWND hwnd,bool visible){
+    if(!image.width||buttons.empty()||full)return false;
+    if(zoomPopup)return true;
+    WNDCLASSW wc{};wc.lpfnWndProc=zoomPopupProc;wc.hInstance=GetModuleHandleW(nullptr);
+    wc.lpszClassName=L"CPVNativeZoomPopup";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hbrBackground=GetSysColorBrush(COLOR_BTNFACE);
+    if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
+    RECT button{};if(!GetWindowRect(buttons.front(),&button))return false;
+    const int w=px(48),h=px(165);
+    int x=(button.left+button.right-w)/2,y=button.top-h-px(3);
+    MONITORINFO mi{sizeof(mi)};
+    if(GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi)){
+        x=std::clamp(x,static_cast<int>(mi.rcWork.left),std::max(static_cast<int>(mi.rcWork.left),static_cast<int>(mi.rcWork.right)-w));
+        if(y<mi.rcWork.top)y=button.bottom+px(3);
+        y=std::clamp(y,static_cast<int>(mi.rcWork.top),std::max(static_cast<int>(mi.rcWork.top),static_cast<int>(mi.rcWork.bottom)-h));
+    }
+    zoomPopup=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,wc.lpszClassName,L"Zoom",
+        WS_POPUP|WS_BORDER,x,y,w,h,hwnd,nullptr,wc.hInstance,nullptr);
+    if(!zoomPopup){zoomTrack=nullptr;return false;}
+    syncZoomTrack(hwnd);
+    if(visible){
+        if(tooltipWindow)SendMessageW(tooltipWindow,TTM_POP,0,0);
+        ShowWindow(zoomPopup,SW_SHOW);SetFocus(zoomTrack);
+    }
+    return true;
+}
+void toggleZoomPopup(HWND hwnd){
+    if(zoomPopup)closeZoomPopup();else createZoomPopup(hwnd,true);
 }
 bool drawOriginal(const DRAWITEMSTRUCT& d){
     try{
@@ -213,7 +281,7 @@ bool drawOriginal(const DRAWITEMSTRUCT& d){
 }
 #endif
 RECT viewRect(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);if(!full)r.bottom=std::max(0L,r.bottom-px(66));return r;}
-void resetView(){zoom=0;pan={};}
+void resetView(){zoom=0;pan={};wheelRemainder=0;}
 void layout(HWND hwnd){
     RECT r{};GetClientRect(hwnd,&r);
 #ifdef CPV_EMBEDDED_GRAPHICS
@@ -238,6 +306,9 @@ void layout(HWND hwnd){
 void stopSlide(HWND hwnd){if(slideshow){KillTimer(hwnd,1);slideshow=false;}}
 void setFull(HWND hwnd,bool on){
     if(full==on)return;
+#ifdef CPV_EMBEDDED_GRAPHICS
+    closeZoomPopup();
+#endif
     if(on){
         savedStyle=GetWindowLongPtrW(hwnd,GWL_STYLE);
         savedPlacement.length=sizeof(savedPlacement);
@@ -283,9 +354,10 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         f.seekg(0);
         if(!f.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(data.size()))) throw std::runtime_error("read");
         auto next=cpv::decode_bmp(data);
-        image=std::move(next); current=path; resetView();
+        auto absolutePath=std::filesystem::absolute(path).wstring();
+        image=std::move(next); current=std::move(absolutePath); resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
-        graphicsPreview=false;
+        graphicsPreview=false;closeZoomPopup();
 #endif
         auto title=std::filesystem::path(path).filename().wstring()+L" - "+app;
         SetWindowTextW(hwnd,title.c_str());
@@ -327,14 +399,20 @@ bool navigate(HWND hwnd,int delta,bool wrap=false,bool quiet=false) {
         do { if(!(fd.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)) list.emplace_back(fd.cFileName); } while(FindNextFileW(h,&fd));
         if(list.empty()) return false;
         auto less=[](const auto& a,const auto& b){return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN;};
-        std::sort(list.begin(),list.end(),less);
+        std::sort(list.begin(),list.end(),[&](const auto& a,const auto& b){return less(a,b)||(!less(b,a)&&a<b);});
         auto name=path.filename().wstring();
         auto it=std::find_if(list.begin(),list.end(),[&](const auto& n){return CompareStringOrdinal(n.c_str(),-1,name.c_str(),-1,TRUE)==CSTR_EQUAL;});
         if(it==list.end()) return false;
-        auto index=static_cast<std::ptrdiff_t>(it-list.begin())+delta;
+        if(delta!=1&&delta!=-1)return false;
+        const auto origin=static_cast<std::ptrdiff_t>(it-list.begin());
         const auto count=static_cast<std::ptrdiff_t>(list.size());
-        if(wrap)index=(index+count)%count;
-        if(index>=0 && index<count && index!=it-list.begin()) return load(hwnd,(dir/list[static_cast<std::size_t>(index)]).wstring(),quiet);
+        auto index=origin;
+        for(std::ptrdiff_t attempt=0;attempt<count-1;++attempt){
+            index+=delta;
+            if(wrap)index=(index+count)%count;
+            if(index<0||index>=count||index==origin)break;
+            if(load(hwnd,(dir/list[static_cast<std::size_t>(index)]).wstring(),true))return true;
+        }
     } catch(const std::exception&) { if(!quiet)MessageBoxW(hwnd,L"Cannot enumerate folder.",app,MB_OK|MB_ICONWARNING); }
     return false;
 }
@@ -351,7 +429,9 @@ void clampPan(HWND hwnd){
 }
 void scale(HWND hwnd,double factor) {
     if(!image.width) return;
-    zoom=std::clamp((zoom>0?zoom:fit(hwnd))*factor,0.00001,16.0);clampPan(hwnd);
+    const auto f=fit(hwnd);
+    const auto z=cpv::zoom_model::apply_factor(zoom>0?zoom:f,factor,f);
+    zoom=z==f?0:z;clampPan(hwnd);
 #ifdef CPV_EMBEDDED_GRAPHICS
     refreshButtons();
 #endif
@@ -368,7 +448,11 @@ void rotate(HWND hwnd,bool clockwise) {
             auto to=(std::size_t(ny)*out.width+nx)*4;
             std::copy_n(image.pixels.data()+from,4,out.pixels.data()+to);
         }
-        image=std::move(out); resetView(); InvalidateRect(hwnd,nullptr,TRUE);
+        image=std::move(out); resetView();
+#ifdef CPV_EMBEDDED_GRAPHICS
+        closeZoomPopup();refreshButtons();
+#endif
+        InvalidateRect(hwnd,nullptr,TRUE);
     } catch(const std::exception&) { MessageBoxW(hwnd,L"Not enough memory to rotate.",app,MB_OK|MB_ICONWARNING); }
 }
 void drawButton(const DRAWITEMSTRUCT& d){
@@ -469,7 +553,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         #endif
         layout(hwnd);DragAcceptFiles(hwnd,TRUE); return 0;
     }
-    case WM_SIZE:layout(hwnd);clampPan(hwnd);InvalidateRect(hwnd,nullptr,TRUE);return 0;
+    case WM_SIZE:
+#ifdef CPV_EMBEDDED_GRAPHICS
+        closeZoomPopup();
+#endif
+        layout(hwnd);clampPan(hwnd);InvalidateRect(hwnd,nullptr,TRUE);return 0;
     case WM_DRAWITEM:if(lp){drawButton(*reinterpret_cast<const DRAWITEMSTRUCT*>(lp));return TRUE;}return 0;
     case WM_LBUTTONDOWN:
         if(image.width && zoom>fit(hwnd) && GET_Y_LPARAM(lp)<viewRect(hwnd).bottom){dragging=true;lastMouse={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};SetCapture(hwnd);SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));}return 0;
@@ -486,11 +574,16 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         std::wstring path(n+1,L'\0'); DragQueryFileW(drop,0,path.data(),n+1); DragFinish(drop);
         path.resize(n); if(n) load(hwnd,path); return 0;
     }
-    case WM_MOUSEWHEEL: scale(hwnd,GET_WHEEL_DELTA_WPARAM(wp)>0?1.25:0.8);return 0;
+    case WM_MOUSEWHEEL:{
+        wheelRemainder+=GET_WHEEL_DELTA_WPARAM(wp);
+        const int notches=wheelRemainder/WHEEL_DELTA;wheelRemainder%=WHEEL_DELTA;
+        if(notches)scale(hwnd,std::pow(1.25,notches));
+        return 0;
+    }
     case WM_COMMAND:
         switch(LOWORD(wp)){
 #ifdef CPV_EMBEDDED_GRAPHICS
-        case CmdZoomMenu:showZoomMenu(hwnd);break;
+        case CmdZoomMenu:toggleZoomPopup(hwnd);return 0;
         case CmdToggleFit:if(image.width){if(zoom>0)resetView();else{zoom=1;pan={};}InvalidateRect(hwnd,nullptr,TRUE);}break;
 #endif
         case Open:choose(hwnd);break;
@@ -518,6 +611,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_PRINTCLIENT:paintClient(hwnd,reinterpret_cast<HDC>(wp));return 0;
     case WM_DESTROY:
 #ifdef CPV_EMBEDDED_GRAPHICS
+        closeZoomPopup();
         if(tooltipWindow){DestroyWindow(tooltipWindow);tooltipWindow=nullptr;}
 #endif
         stopSlide(hwnd);if(savedMenu)DestroyMenu(savedMenu);PostQuitMessage(0);return 0;
@@ -675,6 +769,41 @@ bool verifyUiContract(HWND hwnd,std::ostream& log){
     log<<"UI contract: File/View 2/2, allowed menu commands 5/5, toolbar 7/7, English tooltips 8/8 PASS\n";
     return true;
 }
+bool verifyZoomNavigation(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::ostream& log){
+    auto testdir=dir/L"navigation-fixtures";fs::create_directories(testdir);
+    auto first=testdir/L"01.bmp",bad=testdir/L"02.bmp",last=testdir/L"03.bmp";
+    auto source=sampleImage();saveBitmap(first,source);saveBitmap(last,source);
+    {std::ofstream f(bad,std::ios::binary);f<<"not a bitmap";if(!f)return false;}
+    auto read=[](const fs::path& p){std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("fixture read");return std::vector<char>(std::istreambuf_iterator<char>(f),{});};
+    auto firstBefore=read(first),lastBefore=read(last),badBefore=read(bad);
+    if(!load(hwnd,first.wstring(),true)||zoom!=0||pan.x||pan.y)return false;
+    if(navigate(hwnd,-1,false,true))return false;
+    if(!createZoomPopup(hwnd,false)||!zoomTrack)return false;
+    auto popup=zoomPopup;
+    auto position=[&](int p){SendMessageW(zoomTrack,TBM_SETPOS,TRUE,p);SendMessageW(popup,WM_VSCROLL,TB_THUMBTRACK,reinterpret_cast<LPARAM>(zoomTrack));};
+    if(SendMessageW(zoomTrack,TBM_GETPOS,0,0)!=100)return false;
+    position(0);if(zoom!=16)return false;
+    position(50);if(std::abs(zoom-cpv::zoom_model::from_position(50,fit(hwnd)))>1e-9)return false;
+    pan={100000,100000};clampPan(hwnd);
+    if(pan.x<0||pan.y<0||pan.x>=100000||pan.y>=100000)return false;
+    position(100);if(zoom!=0||pan.x||pan.y)return false;
+    closeZoomPopup();if(zoomPopup||zoomTrack)return false;
+    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,60),0);if(zoom!=0)return false;
+    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,60),0);if(std::abs(zoom-1.25*fit(hwnd))>1e-9)return false;
+    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(-120)),0);if(zoom!=0)return false;
+    SendMessageW(hwnd,WM_COMMAND,Actual,0);if(zoom!=1)return false;
+    SendMessageW(hwnd,WM_COMMAND,Fit,0);if(zoom!=0)return false;
+    rotate(hwnd,true);if(image.width!=source.height||image.height!=source.width)return false;
+    if(!navigate(hwnd,1,false,true)||fs::path(current)!=last||image.width!=source.width||zoom!=0)return false;
+    if(navigate(hwnd,1,false,true))return false;
+    if(!navigate(hwnd,1,true,true)||fs::path(current)!=first||image.pixels!=source.pixels)return false;
+    if(!navigate(hwnd,-1,true,true)||fs::path(current)!=last)return false;
+    if(!navigate(hwnd,-1,false,true)||fs::path(current)!=first)return false;
+    if(read(first)!=firstBefore||read(last)!=lastBefore||read(bad)!=badBefore)return false;
+    if(!load(hwnd,fixture.wstring(),true))return false;
+    log<<"Zoom/navigation: native trackbar 0/50/100, wheel accumulation, fit/actual, pan bounds, corrupt skip, edges, wrap, rotation reset, unchanged fixture bytes PASS\n";
+    return true;
+}
 int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
     try{
         fs::create_directories(dir);
@@ -687,6 +816,7 @@ int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
             log<<"Tooltip attempt "<<i+1<<": cbSize="<<tooltipSizeAttempts[i]<<" registered="<<tooltipAttemptCounts[i]<<" error="<<tooltipAttemptErrors[i]<<"\n";
         if(!load(hwnd,fixture.wstring(),true))return 32;
         if(!verifyUiContract(hwnd,log)){log<<"UI contract FAIL\n";return 38;}
+        if(!verifyZoomNavigation(hwnd,dir,fixture,log)){log<<"Zoom/navigation FAIL\n";return 39;}
         for(int d:{96,120}){
             dpi=d;RECT wanted{0,0,px(900),px(600)};
             if(!AdjustWindowRectEx(&wanted,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),TRUE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE))))return 33;
