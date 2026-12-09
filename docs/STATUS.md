@@ -55,3 +55,9 @@ Run 48272857431 passed both platforms. 119 PNG assets, 114 unique, 761262 raw by
 
 ## P1.2b.3a — Native lossless packing benchmark
 Implement native raw/RLE/LZSS encoders and bounded decoders in portable C++23, no external codecs. Test roundtrip, random data, distance/length boundaries and malformed input on both platforms. Windows benchmarks per-asset and solid deduplicated streams at LZSS search depths 16/128/512, verifies all original byte payloads and references, generates packed_graphics.hpp locally and reports size including reference table. Icon PE resource stays unchanged. This is a benchmark, not a claim of maximum compression or integrated runtime artwork; Huffman/DEFLATE comparison, decoder overhead and semantic mapping remain pending. CI pending.
+
+## P1.2b.3a acceptance
+Run 48273454811 passed Windows/Linux 2/2 each and all original assets 119/119 byte-exact. Raw 761262, dedup 637023, individual RLE 641204, individual LZSS 715436, solid RLE 641091, solid LZSS depths 16/128/512: 380738/380691/380691 bytes. Selected LZSS with reference table 381643 bytes. Icon 16/16 unchanged. Actual app does not yet link packed artwork.
+
+## P1.2b.3b.1 — Native Huffman and hybrid qualification
+Implement deterministic native Huffman tree encoding and bounded decoding, and LZSS+Huffman with explicit intermediate length. Compare standalone and hybrid streams against prior candidates, count all headers, verify every reconstructed byte, retain best solid method. Add malformed tree, duplicate symbol, padding, truncation, and intermediate-size checks. Both platforms test native roundtrips. Standard DEFLATE and decoder/EXE overhead comparison are next, not implemented in this iteration. Visual mapping remains pending. CI pending.

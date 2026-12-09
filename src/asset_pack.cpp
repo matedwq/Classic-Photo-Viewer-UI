@@ -67,6 +67,8 @@ Bytes encode_lzss(View b,unsigned depth){
 }
 Bytes decode(Method method,View b,std::size_t expected){
     bounded(expected);
+    if(method==Method::huffman)return decode_huffman(b,expected);
+    if(method==Method::lzss_huffman)return decode_lzss_huffman(b,expected);
     if(method==Method::raw){if(b.size()!=expected)invalid();return Bytes(b.begin(),b.end());}
     Bytes out;out.reserve(expected);std::size_t p=0;
     if(method==Method::rle){

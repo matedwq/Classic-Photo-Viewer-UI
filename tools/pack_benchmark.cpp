@@ -21,7 +21,7 @@ Bytes read(const fs::path& p){
 void verify(Method m,const Bytes& encoded,const Bytes& original){
     if(decode(m,encoded,original.size())!=original)throw std::runtime_error("roundtrip mismatch");
 }
-const char* name(Method m){switch(m){case Method::raw:return "raw";case Method::rle:return "rle";case Method::lzss:return "lzss";}return "?";}
+const char* name(Method m){switch(m){case Method::raw:return "raw";case Method::rle:return "rle";case Method::lzss:return "lzss";case Method::huffman:return "huffman";case Method::lzss_huffman:return "lzss+huffman";}return "?";}
 int main(int argc,char** argv){try{
     if(argc!=2)throw std::runtime_error("usage: cpv_pack_benchmark <capture directory>");
     fs::path dir=argv[1];std::vector<Entry> entries;
@@ -57,9 +57,12 @@ int main(int argc,char** argv){try{
     }
     auto r=encode_rle(solid),a=encode_lzss(solid,16),b=encode_lzss(solid,128),c=encode_lzss(solid,512);
     verify(Method::rle,r,solid);verify(Method::lzss,a,solid);verify(Method::lzss,b,solid);verify(Method::lzss,c,solid);
+    auto h=encode_huffman(solid),ah=wrap_lzss_huffman(a),bh=wrap_lzss_huffman(b),ch=wrap_lzss_huffman(c);
+    verify(Method::huffman,h,solid);verify(Method::lzss_huffman,ah,solid);verify(Method::lzss_huffman,bh,solid);verify(Method::lzss_huffman,ch,solid);
     Method method=Method::raw;const Bytes* chosen=&solid;
     auto choose=[&](Method m,const Bytes& v){if(v.size()<chosen->size()){chosen=&v;method=m;}};
     choose(Method::rle,r);choose(Method::lzss,a);choose(Method::lzss,b);choose(Method::lzss,c);
+    choose(Method::huffman,h);choose(Method::lzss_huffman,ah);choose(Method::lzss_huffman,bh);choose(Method::lzss_huffman,ch);
     auto restored=decode(method,*chosen,solid.size());
     for(std::size_t i=0;i<refs.size();++i){
         auto ref=refs[i];if(ref.offset>restored.size()||ref.size>restored.size()-ref.offset||
@@ -81,6 +84,7 @@ int main(int argc,char** argv){try{
          <<"Raw bytes="<<raw<<" deduplicated="<<solid.size()<<"\n"
          <<"Individual RLE="<<rleTotal<<" individual LZSS best="<<lzTotal<<" individual adaptive="<<individualBest<<"\n"
          <<"Solid RLE="<<r.size()<<" solid LZSS16="<<a.size()<<" solid LZSS128="<<b.size()<<" solid LZSS512="<<c.size()<<"\n"
+         <<"Solid Huffman="<<h.size()<<" LZSS16+Huffman="<<ah.size()<<" LZSS128+Huffman="<<bh.size()<<" LZSS512+Huffman="<<ch.size()<<"\n"
          <<"Selected solid method="<<name(method)<<" bytes="<<chosen->size()<<" refs_bytes="<<refs.size()*8<<" total_payload_and_refs="<<chosen->size()+refs.size()*8<<"\n"
          <<"All original resource bytes and duplicate references: byte-exact PASS "<<entries.size()<<"/"<<entries.size()<<"\n";
     };print(std::cout);print(summary);
