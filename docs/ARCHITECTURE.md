@@ -113,3 +113,6 @@ P2.4a.2b planar strip index plane*strips+strip; source-depth unpremultiplication
 
 
 P2.4b.1 tiff_packbits.hpp/.cpp bounded row-exact decoder, literal/repeat/no-op; expanded strip-group cap256MiB. Decoded buffers feed existing TIFF color pipeline. Predictor1 only. No libtiff dependency in production.
+
+
+P2.4b.2 tiff_lzw.hpp/.cpp MSB-first early-change 9–12-bit bounded dictionary, Clear/EOI/KwKwK, strip-exact output. Legacy bit-reversed streams, FillOrder2 and Predictor2 deferred. No external runtime decoder.

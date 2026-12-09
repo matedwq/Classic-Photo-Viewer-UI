@@ -19,7 +19,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-add_library(cpv_codec STATIC src/bmp.cpp src/asset_pack.cpp src/asset_entropy.cpp src/deflate.cpp src/png.cpp src/apng.cpp src/apng_canvas.cpp src/apng_playback.cpp src/gif.cpp src/gif_playback.cpp src/tiff.cpp src/tiff_packbits.cpp src/toolbar_art.cpp src/jpeg.cpp src/image_decode.cpp src/jpeg_idct.cpp src/jpeg_idct_avx2.cpp src/jpeg_color.cpp src/jpeg_color_avx2.cpp)
+add_library(cpv_codec STATIC src/bmp.cpp src/asset_pack.cpp src/asset_entropy.cpp src/deflate.cpp src/png.cpp src/apng.cpp src/apng_canvas.cpp src/apng_playback.cpp src/gif.cpp src/gif_playback.cpp src/tiff.cpp src/tiff_packbits.cpp src/tiff_lzw.cpp src/toolbar_art.cpp src/jpeg.cpp src/image_decode.cpp src/jpeg_idct.cpp src/jpeg_idct_avx2.cpp src/jpeg_color.cpp src/jpeg_color_avx2.cpp)
 # Keep the baseline translation units free of AVX requirements.
 if(MSVC)
   set_source_files_properties(src/jpeg_idct_avx2.cpp src/jpeg_color_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2;/fp:strict")
@@ -274,3 +274,8 @@ endif()
 add_executable(tiff_packbits_tests tests/tiff_packbits_tests.cpp)
 target_link_libraries(tiff_packbits_tests PRIVATE cpv_codec)
 add_test(NAME native_tiff_packbits COMMAND tiff_packbits_tests)
+
+
+add_executable(tiff_lzw_tests tests/tiff_lzw_tests.cpp)
+target_link_libraries(tiff_lzw_tests PRIVATE cpv_codec)
+add_test(NAME native_tiff_lzw COMMAND tiff_lzw_tests)

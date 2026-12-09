@@ -133,3 +133,6 @@ P2.4a.2a PASS 48356621901. P2.4a.2b alpha/planar and libtiff scanline/raster ora
 
 
 P2.4a.2b PASS 48357994913. P2.4b.1 PackBits Compression32773 CI pending; next native TIFF LZW.
+
+
+P2.4b.1 PASS 48359265819. P2.4b.2 LZW Compression5 CI pending; next DEFLATE/Predictor including LZW Predictor2.

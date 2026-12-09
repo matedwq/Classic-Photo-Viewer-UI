@@ -132,3 +132,6 @@ P2.4a.2b mandatory Linux independent struct encoder128 analytical exact, libtiff
 
 
 P2.4b.1 25th CTest control bytes/mixed rows256 and malformed24, Linux mandatory PackBits52+128 analytical, libtiff128 scanlines/8 raster, 17 invalid, 8 libtiff-encoded TIFFs. Previous uncompressed gates preserved. CI pending.
+
+
+P2.4b.2 26th CTest 14 exact and malformed/truncated, Linux LZW34+128 analytical, libtiff128 scanlines/8 raster, 17 invalid, 8 libtiff-generated 4097x7 fixtures. Prior gates mandatory; CI pending.
