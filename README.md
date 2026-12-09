@@ -1,31 +1,22 @@
-# Classic Photo Viewer UI
+# Classic Photo Viewer UI — 0.0.1.0
 
-Independent native recreation of the classic Windows Photo Viewer interface. No Microsoft binaries are distributed. Windows 10 original artwork is captured locally during development; redistribution rights must be checked before public release.
+Portable native Windows x64 image viewer, C++23, Win32/GDI, static CRT. This first milestone release supports uncompressed 24/32-bit BMP and 8-bit single-scan baseline JPEG (SOF0). Native decoding; no external codecs, installer, registry changes, or source-image writes. File/View, seven toolbar controls, English tooltips, zoom, rotate in memory, mixed folder navigation, fullscreen and slideshow.
 
-## Requirements
-- C++23, Windows x64, single statically linked executable, native Win32 UI.
-- Target Windows 7 SP1, 10, 11; Windows Server 2008 R2 SP1, 2012, 2012 R2, 2016, 2019, 2022 with GUI.
-- Own C++ image decoders compiled into the executable. No WIC, GDI+ decoding, system codec packs, third-party codec libraries, Qt, .NET, Python or external runtime. GDI is permitted for pixel display.
-- No networking or telemetry. No JPEGsnoop integration or recovery features.
-- Classic layout, keyboard navigation, zoom, fit, rotation, slideshow, file opening and folder navigation; Windows 10 classic Photo Viewer visual reference, original graphics preserved losslessly.
-- Current milestone: fully autonomous portable EXE. No installer, registry modifications, automatic file associations or changes to the original viewer. Default-viewer registration is deferred until the portable application is stable; use supported Windows mechanisms only. No legacy component removal is planned at this milestone.
-- Original graphics: preserve source icon frames, alpha and image bytes; generate C++ byte arrays and standard PE icon resources from local captures. No PhotoViewer.dll at application runtime. Compare lossless sizes and verify exact decoded pixels before adopting a native compression scheme.
-- Strict read-only invariant: source image handles are opened with read access only; no source image writes, replacement, deletion, rename, EXIF orientation updates, sidecars, save/export or automatic persistence of transformations. Rotate, mirror, zoom, ICC and HDR transforms operate only on memory/display state. Reopening restores original orientation. No delete or save controls.
-- Read-only acceptance: verify before/after SHA-256, file size, last-write timestamp, embedded metadata and folder contents across viewing, rotation, zoom, navigation, slideshow and exit; test read-only/ACL-denied-write sources. OS-managed last-access timestamps may change independently of the app. Installation/configuration writes are separate from source image access.
-- Baseline NT 6.1, SSE2, optional runtime-dispatched SIMD. VS 2022 toolset pinned and static CRT; actual legacy OS launch and imports must be qualified before claiming compatibility.
-- All decoders require bounded arithmetic, allocation limits, malformed-input tests, fuzzing and reference-image comparisons. No unsupported format registered as working.
+Qualification: [Windows/Linux 8/8, WIC JPEG 12/12, read-only and ACL/ADS tests](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48293809085). Qualified development revision: a778b4882d1a268773872f85d36989e3ffa88a71ce7068fc51ffabfbc702e4fa. The release executable is the exact tested binary, not a newly rebuilt binary from this cleaned tree. The main tree retains equivalent production source with inactive test-only preprocessor blocks removed, and a production-only CMake configuration. Compiled-in read-only graphics preview/self-check modes are retained to match the qualified executable.
 
-## Roadmap
-| Stage | Deliverable |
-|---|---|
-| P0 | Requirements, build and baseline |
-| P1 | Native classic UI, BMP/DIB, tests |
-| P2 | Native JPEG, PNG/DEFLATE, GIF, TIFF |
-| P3 | Native WebP, HEIF/HEIC, AVIF, JPEG XL |
-| P4 | Native RAW, PSD, EXR, JPEG 2000 and additional formats |
-| P5 | SIMD, asynchronous decode, bounded cache and large images |
-| P6 | ICC, EXIF, HDR, animation and multipage |
-| P7 | Deferred: optional supported default-viewer registration after portable release |
-| P8 | Windows compatibility matrix, hardening, stable release |
+Limitations: Progressive JPEG, multiple scans, CMYK/YCCK, user PNG/APNG, other formats and old Windows launch compatibility are not yet qualified. Windows 10 runner validated; original interactive visual comparison SKIP in Session 0. Pillow oracle SKIP (not installed). No claim of full stable product feature coverage.
 
-Status: P1.2 in progress. Baseline builds on Windows/Linux passed; no stable release or verified legacy OS compatibility yet.
+## Build
+
+CMake 3.24+, Visual Studio 2022 C++ build tools. A baseline source build without artwork is possible:
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release --target ClassicPhotoViewer
+```
+
+For the original toolbar/icon build, use locally generated candidate.ico and selected dynamic packed_graphics.hpp from the qualified development branch. Set CPV_ORIGINAL_ICON to the ICO file and CPV_EMBEDDED_GRAPHICS to the directory containing the header. Original artwork is not committed; obtain it only from your lawful local Windows installation. Redistribution rights remain unresolved for public distribution; keep this repository/release private.
+
+## Development
+
+The [working branch P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp) retains the full tests, build tooling, CI, research and project documentation. See its [STATUS](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/P1_native_ui_bmp/docs/STATUS.md) and [HANDOFF](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/P1_native_ui_bmp/docs/HANDOFF.md). Main contains only production source, build definition, license and README. MIT applies to the project's original source, not Microsoft artwork.

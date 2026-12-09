@@ -1,0 +1,305 @@
+#include "jpeg.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+#include <stdexcept>
+#include <cstddef>
+
+namespace cpv {
+namespace {
+using Byte=std::uint8_t;
+using View=std::span<const Byte>;
+constexpr std::size_t budget=256u*1024u*1024u;
+[[noreturn]] void fail(const char* why){throw std::runtime_error(why);}
+constexpr std::array<unsigned,64> zigzag={
+    0,1,8,16,9,2,3,10,17,24,32,25,18,11,4,5,
+    12,19,26,33,40,48,41,34,27,20,13,6,7,14,21,28,
+    35,42,49,56,57,50,43,36,29,22,15,23,30,37,44,51,
+    58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63};
+struct Cursor {
+    View data;
+    std::size_t p=0;
+    unsigned byte(){if(p>=data.size())fail("JPEG truncated");return data[p++];}
+    unsigned word(){const auto hi=byte();return (hi<<8)|byte();}
+    unsigned marker(){
+        if(byte()!=255)fail("JPEG expected marker");
+        unsigned m;do{m=byte();}while(m==255);
+        if(!m)fail("JPEG invalid marker");return m;
+    }
+    View segment(){
+        const auto n=word();
+        if(n<2||n-2>data.size()-p)fail("JPEG segment length");
+        auto result=data.subspan(p,n-2);p+=n-2;return result;
+    }
+    bool done() const{return p==data.size();}
+};
+struct Bits {
+    Cursor& c;
+    unsigned value=0,left=0;
+    unsigned bit(){
+        if(!left){
+            value=c.byte();
+            if(value==255&&c.byte()!=0)fail("JPEG unexpected entropy marker");
+            left=8;
+        }
+        return (value>>--left)&1u;
+    }
+    unsigned get(unsigned n){unsigned v=0;while(n--)v=(v<<1)|bit();return v;}
+    int receive(unsigned n){
+        if(!n)return 0;
+        auto v=get(n);
+        return v<(1u<<(n-1))?int(v)-int((1u<<n)-1):int(v);
+    }
+    void align(){
+        if(left&&((value&((1u<<left)-1))!=((1u<<left)-1)))fail("JPEG entropy padding");
+        left=0;
+    }
+};
+struct Huffman {
+    std::array<unsigned,17> first{},count{},offset{};
+    std::array<Byte,256> symbols{};
+    bool ready=false;
+    void read(Cursor& c){
+        unsigned total=0,code=0;
+        for(unsigned n=1;n<=16;++n){count[n]=c.byte();total+=count[n];}
+        if(!total||total>256)fail("JPEG Huffman size");
+        unsigned index=0;
+        for(unsigned n=1;n<=16;++n){
+            code<<=1;first[n]=code;offset[n]=index;
+            // JPEG reserves the all-ones code for entropy padding.
+            if(code+count[n]>=(1u<<n)&&count[n])fail("JPEG invalid Huffman tree");
+            code+=count[n];index+=count[n];
+        }
+        for(unsigned i=0;i<total;++i)symbols[i]=static_cast<Byte>(c.byte());
+        ready=true;
+    }
+    unsigned decode(Bits& b) const{
+        if(!ready)fail("JPEG missing Huffman table");
+        unsigned code=0;
+        for(unsigned n=1;n<=16;++n){
+            code=(code<<1)|b.bit();
+            if(code>=first[n]&&code-first[n]<count[n])return symbols[offset[n]+code-first[n]];
+        }
+        fail("JPEG invalid Huffman code");
+    }
+};
+using Block=std::array<int,64>;
+using Samples=std::array<Byte,64>;
+const auto& basis(){
+    static const auto t=[]{
+        std::array<std::array<double,8>,8> a{};
+        for(unsigned x=0;x<8;++x)for(unsigned u=0;u<8;++u)
+            a[x][u]=(u?1.0:std::sqrt(0.5))*std::cos((2*x+1)*u*std::numbers::pi/16.0);
+        return a;
+    }();
+    return t;
+}
+Byte sample(double v){return static_cast<Byte>(std::clamp(std::lround(v),0L,255L));}
+Samples idct(const Block& c){
+    Samples result{};
+    if(std::all_of(c.begin()+1,c.end(),[](int v){return v==0;})){
+        result.fill(sample(128.0+c[0]/8.0));return result;
+    }
+    const auto& a=basis();
+    std::array<std::array<double,8>,8> tmp{};
+    for(unsigned v=0;v<8;++v)for(unsigned x=0;x<8;++x)
+        for(unsigned u=0;u<8;++u)tmp[v][x]+=a[x][u]*c[v*8+u];
+    for(unsigned y=0;y<8;++y)for(unsigned x=0;x<8;++x){
+        double sum=0;for(unsigned v=0;v<8;++v)sum+=a[y][v]*tmp[v][x];
+        result[y*8+x]=sample(128.0+sum*0.25);
+    }
+    return result;
+}
+struct Component {
+    unsigned id=0,h=0,v=0,q=0,dc=0,ac=0;
+    int predictor=0;
+    unsigned sw=0,sh=0;
+    std::vector<Byte> plane;
+};
+struct Decoder {
+    Cursor c;
+    std::array<std::array<unsigned,64>,4> quant{};
+    std::array<bool,4> haveQuant{};
+    std::array<Huffman,4> dc{},ac{};
+    std::array<Component,3> comp{};
+    std::array<unsigned,3> order{};
+    unsigned width=0,height=0,ncomp=0,maxh=0,maxv=0,restart=0;
+    int adobe=-1;
+    bool jfif=false;
+    explicit Decoder(View b):c{b}{}
+    void dqt(View payload){
+        Cursor s{payload};if(s.done())fail("JPEG empty DQT");
+        while(!s.done()){
+            auto spec=s.byte();if(spec>3)fail("JPEG unsupported quantization table");
+            for(auto index:zigzag){auto v=s.byte();if(!v)fail("JPEG zero quantizer");quant[spec][index]=v;}
+            haveQuant[spec]=true;
+        }
+    }
+    void dht(View payload){
+        Cursor s{payload};if(s.done())fail("JPEG empty DHT");
+        while(!s.done()){
+            auto spec=s.byte();if((spec&0xef)>3)fail("JPEG Huffman selector");
+            auto& h=(spec&16)?ac[spec&3]:dc[spec&3];
+            h.read(s);
+        }
+    }
+    void frame(View payload){
+        if(ncomp)fail("JPEG duplicate SOF");
+        Cursor s{payload};
+        if(s.byte()!=8)fail("JPEG sample precision");
+        height=s.word();width=s.word();ncomp=s.byte();
+        if(!width||!height||std::uint64_t(width)*height>budget/4||(ncomp!=1&&ncomp!=3))
+            fail("JPEG frame dimensions or components");
+        unsigned blocks=0;
+        for(unsigned i=0;i<ncomp;++i){
+            auto& p=comp[i];p.id=s.byte();auto hv=s.byte();p.h=hv>>4;p.v=hv&15;p.q=s.byte();
+            if(!p.h||p.h>4||!p.v||p.v>4||p.q>3)fail("JPEG sampling or quant selector");
+            for(unsigned j=0;j<i;++j)if(comp[j].id==p.id)fail("JPEG duplicate component");
+            maxh=std::max(maxh,p.h);maxv=std::max(maxv,p.v);blocks+=p.h*p.v;
+        }
+        if(!s.done()||blocks>10)fail("JPEG frame layout");
+        // Noninterleaved grayscale MCU is one block regardless of frame sampling.
+        if(ncomp==1){comp[0].h=comp[0].v=maxh=maxv=1;}
+    }
+    void readBlock(Bits& b,Component& p,Samples& out){
+        Block block{};
+        auto n=dc[p.dc].decode(b);if(n>11)fail("JPEG DC category");
+        p.predictor+=b.receive(n);
+        // Bound predictor on corrupt input before multiplication.
+        if(p.predictor< -2048||p.predictor>2047)fail("JPEG DC predictor range");
+        block[0]=p.predictor*int(quant[p.q][0]);
+        unsigned k=1;
+        while(k<64){
+            auto sym=ac[p.ac].decode(b);
+            if(!sym)break;
+            auto run=sym>>4,size=sym&15;
+            if(!size){
+                if(run!=15||k+16>64)fail("JPEG invalid zero run");
+                k+=16;continue;
+            }
+            if(size>10||k+run>=64)fail("JPEG invalid AC run");
+            k+=run;auto pos=zigzag[k++];
+            block[pos]=b.receive(size)*int(quant[p.q][pos]);
+        }
+        out=idct(block);
+    }
+    void store(Component& p,const Samples& block,unsigned bx,unsigned by){
+        for(unsigned y=0;y<8&&by*8+y<p.sh;++y)
+            for(unsigned x=0;x<8&&bx*8+x<p.sw;++x)
+                p.plane[std::size_t(by*8+y)*p.sw+bx*8+x]=block[y*8+x];
+    }
+    struct Axis{unsigned a,b,weight,den;};
+    static Axis axis(unsigned pos,unsigned factor,unsigned maximum,unsigned size){
+        // Sample centers: (pos + 0.5)*factor/maximum - 0.5.
+        // Clamp to valid, unpadded sample extents, including odd edges.
+        const int numerator=int((2*pos+1)*factor)-int(maximum);
+        const unsigned den=2*maximum;
+        if(numerator<=0)return {0,0,0,den};
+        const auto n=static_cast<unsigned>(numerator);
+        const unsigned a=n/den;
+        if(a>=size-1)return {size-1,size-1,0,den};
+        return {a,a+1,n%den,den};
+    }
+    Byte at(const Component& p,unsigned x,unsigned y) const{
+        if(p.h==maxh&&p.v==maxv)return p.plane[std::size_t(y)*p.sw+x];
+        auto ax=axis(x,p.h,maxh,p.sw),ay=axis(y,p.v,maxv,p.sh);
+        auto s=[&](unsigned xx,unsigned yy){return unsigned(p.plane[std::size_t(yy)*p.sw+xx]);};
+        const auto top=s(ax.a,ay.a)*(ax.den-ax.weight)+s(ax.b,ay.a)*ax.weight;
+        const auto bottom=s(ax.a,ay.b)*(ax.den-ax.weight)+s(ax.b,ay.b)*ax.weight;
+        const auto den=ax.den*ay.den;
+        return static_cast<Byte>((top*(ay.den-ay.weight)+bottom*ay.weight+den/2)/den);
+    }
+    Image scan(View payload){
+        if(!ncomp)fail("JPEG missing SOF");
+        Cursor s{payload};if(s.byte()!=ncomp)fail("JPEG multiscan unsupported");
+        std::array<bool,3> seen{};
+        for(unsigned i=0;i<ncomp;++i){
+            auto id=s.byte();auto selector=s.byte();unsigned j=0;
+            while(j<ncomp&&comp[j].id!=id)++j;
+            if(j==ncomp||seen[j]||(selector>>4)>3||(selector&15)>3)fail("JPEG scan selector");
+            seen[j]=true;order[i]=j;auto& p=comp[j];p.dc=selector>>4;p.ac=selector&15;
+            if(!haveQuant[p.q]||!dc[p.dc].ready||!ac[p.ac].ready)fail("JPEG missing table");
+        }
+        if(s.byte()!=0||s.byte()!=63||s.byte()!=0||!s.done())fail("JPEG non-baseline scan");
+        bool rgb=false;
+        if(ncomp==3){
+            const bool rgbIds=comp[0].id=='R'&&comp[1].id=='G'&&comp[2].id=='B';
+            const bool yccIds=comp[0].id==1&&comp[1].id==2&&comp[2].id==3;
+            if(adobe==0)rgb=true;
+            else if(adobe==1)rgb=false;
+            else if(adobe!=-1)fail("JPEG unsupported Adobe transform");
+            else if(jfif||yccIds)rgb=false;
+            else if(rgbIds)rgb=true;
+            else fail("JPEG unknown color component layout");
+        }
+        const auto outBytes=std::uint64_t(width)*height*4;
+        std::uint64_t total=outBytes;
+        for(unsigned i=0;i<ncomp;++i){
+            auto& p=comp[i];
+            p.sw=(width*p.h+maxh-1)/maxh;p.sh=(height*p.v+maxv-1)/maxv;
+            total+=std::uint64_t(p.sw)*p.sh;
+        }
+        // Total decoded pixel storage (output + sample planes) stays bounded.
+        if(total>budget)fail("JPEG combined pixel budget");
+        for(unsigned i=0;i<ncomp;++i)comp[i].plane.resize(std::size_t(comp[i].sw)*comp[i].sh);
+        const unsigned mw=maxh*8,mh=maxv*8,cols=(width+mw-1)/mw,rows=(height+mh-1)/mh;
+        Bits bits{c};unsigned mcu=0,rst=0;
+        for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
+            if(restart&&mcu&&mcu%restart==0){
+                bits.align();if(c.marker()!=0xd0+rst)fail("JPEG restart sequence");
+                rst=(rst+1)&7;for(auto& p:comp)p.predictor=0;
+            }
+            for(unsigned i=0;i<ncomp;++i){
+                auto& p=comp[order[i]];
+                for(unsigned by=0;by<p.v;++by)for(unsigned bx=0;bx<p.h;++bx){
+                    Samples block{};readBlock(bits,p,block);
+                    store(p,block,mx*p.h+bx,my*p.v+by);
+                }
+            }
+        }
+        bits.align();
+        if(c.marker()!=0xd9)fail("JPEG expected EOI after single scan");
+        Image out{width,height,std::vector<Byte>(static_cast<std::size_t>(outBytes))};
+        for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x){
+                    auto* d=out.pixels.data()+(std::size_t(y)*width+x)*4;
+                    auto a=at(comp[0],x,y);
+                    if(ncomp==1)d[0]=d[1]=d[2]=a;
+                    else{
+                        auto b=at(comp[1],x,y),z=at(comp[2],x,y);
+                        if(rgb){d[0]=z;d[1]=b;d[2]=a;}
+                        else{
+                            const int cb=int(b)-128,cr=int(z)-128;
+                            d[0]=sample(a+1.772*cb);d[1]=sample(a-0.344136*cb-0.714136*cr);d[2]=sample(a+1.402*cr);
+                        }
+                    }
+                    d[3]=255;
+        }
+        return out;
+    }
+    Image run(){
+        if(c.marker()!=0xd8)fail("JPEG missing SOI");
+        while(!c.done()){
+            auto m=c.marker();
+            if(m==0xd9||m==0xd8||(m>=0xd0&&m<=0xd7)||m==1)fail("JPEG unexpected marker");
+            auto p=c.segment();
+            switch(m){
+                case 0xdb:dqt(p);break;
+                case 0xc4:dht(p);break;
+                case 0xc0:frame(p);break;
+                case 0xdd:{Cursor s{p};restart=s.word();if(!s.done())fail("JPEG DRI length");break;}
+                case 0xda:return scan(p);
+                case 0xe0:if(p.size()>=5&&p[0]=='J'&&p[1]=='F'&&p[2]=='I'&&p[3]=='F'&&p[4]==0)jfif=true;break;
+                case 0xee:if(p.size()>=12&&p[0]=='A'&&p[1]=='d'&&p[2]=='o'&&p[3]=='b'&&p[4]=='e')adobe=p[11];break;
+                default:if(!(m>=0xe0&&m<=0xef)&&m!=0xfe)fail("JPEG unsupported marker or coding mode");
+            }
+        }
+        fail("JPEG missing scan");
+    }
+};
+}
+Image decode_jpeg(std::span<const std::uint8_t> bytes){
+    if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
+    return Decoder(bytes).run();
+}
+}
