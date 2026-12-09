@@ -262,3 +262,10 @@ target_link_libraries(tiff_tests PRIVATE cpv_codec)
 add_test(NAME native_tiff_baseline COMMAND tiff_tests)
 add_executable(tiff_decode_probe tools/tiff_decode_probe.cpp)
 target_link_libraries(tiff_decode_probe PRIVATE cpv_codec)
+
+
+if(WIN32)
+  add_executable(cpv_verify_tiff_wic tools/verify_tiff_wic.cpp)
+  target_compile_definitions(cpv_verify_tiff_wic PRIVATE UNICODE _UNICODE NOMINMAX WINVER=0x0601 _WIN32_WINNT=0x0601)
+  target_link_libraries(cpv_verify_tiff_wic PRIVATE cpv_codec windowscodecs ole32)
+endif()

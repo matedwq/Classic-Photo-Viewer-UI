@@ -104,3 +104,6 @@ P2.3b.1 ViewerPlayback variant shares existing APNG timer/rotation/replacement l
 
 
 P2.4a.1 src/tiff.hpp/.cpp independent bounded classic TIFF first-IFD reader; II/MM, inline/external SHORT/LONG, uncompressed chunky 8-bit gray/RGB strips, opaque BGRA. 256MiB input/output, 4096 entries, 1048576 strips; no GUI dispatch. Other layouts explicitly rejected or deferred (further IFDs not decoded).
+
+
+P2.4a.2a packed row-aligned grayscale 1/2/4/8/16, RGB8/16, indexed1/2/4/8, 16-bit ColorMap and rounded BGRA8. FillOrder2 for packed only; mixed sample depths, alpha and planar deferred. Default BitsPerSample1. No production WIC.

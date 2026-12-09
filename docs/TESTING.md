@@ -123,3 +123,6 @@ P2.3c.1 23rd CTest 5000 cycles/20000 exact canvases. Mandatory Linux independent
 
 
 P2.4a.1 24th CTest gray II/MM, prefix truncations, mandatory Linux independent struct TIFF encoder 37 exact cases, 18 malformed/unsupported rejects; analytical pixel oracle, external decoder comparison deferred. All previous gates mandatory; CI pending.
+
+
+P2.4a.2a existing 24 CTest plus 2 RGB analytical cases, mandatory Linux 52 extended color exact and 7 malformed, Windows WIC6/6 baseline decoder comparison. WIC not linked to viewer. Extended 16-bit/packed/palette external comparison deferred, analytical oracle mandatory now.

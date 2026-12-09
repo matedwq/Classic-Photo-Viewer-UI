@@ -124,3 +124,6 @@ P2.3b.1a PASS 48351040071. P2.3c.1 final GIF qualification CI pending; after PAS
 
 
 P2.3c.1 PASS 48352718226; GIF closed qualified scope. P2.4a.1 classic TIFF II/MM uncompressed 8-bit gray/RGB strips CI pending. P2.4a.2 baseline extensions and independent decoder; compressed strips, tiles, BigTIFF, JPEG compression and GUI/read-only staged thereafter. Multipage presentation P6.
+
+
+P2.4a.1 PASS 48354632617. P2.4a.2a extended unsigned TIFF color and baseline WIC CI pending; P2.4a.2b alpha/planar and broader external oracle next, then compression.

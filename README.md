@@ -91,3 +91,6 @@ P2.3b.1a GIF GUI/read-only/ACL PASS; P2.3c.1 final GIF qualification in CI.
 
 
 P2.3c.1 GIF final qualification PASS. P2.4a.1 native classic TIFF uncompressed core in qualification; not enabled for user files.
+
+
+P2.4a.1 TIFF baseline PASS; P2.4a.2a extended TIFF color and baseline WIC in qualification. No TIFF GUI yet.
