@@ -15,6 +15,7 @@
 #include <vector>
 #include <stdexcept>
 #include <cstddef>
+#include <cstring>
 #ifdef CPV_VISUAL_PROBE
 #include <array>
 #include <iterator>
@@ -28,6 +29,10 @@
 namespace {
 constexpr wchar_t app[] = L"Classic Photo Viewer UI";
 constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112, CmdZoomMenu=113, CmdToggleFit=114;
+HACCEL createViewerAccelerators(){
+    ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY,VK_LEFT,Previous},{FVIRTKEY,VK_RIGHT,Next},{FVIRTKEY,VK_ADD,ZoomIn},{FVIRTKEY,VK_SUBTRACT,ZoomOut},{FVIRTKEY,'0',Fit},{FVIRTKEY,'1',Actual},{FVIRTKEY,VK_F5,Slide},{FVIRTKEY,VK_F11,Full},{FVIRTKEY,VK_ESCAPE,CmdExitFullscreen}};
+    return CreateAcceleratorTableW(keys,static_cast<int>(sizeof(keys)/sizeof(keys[0])));
+}
 cpv::Image image;
 std::wstring current;
 #ifdef CPV_EMBEDDED_GRAPHICS
@@ -624,6 +629,16 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         #endif
         layout(hwnd);DragAcceptFiles(hwnd,TRUE); return 0;
     }
+    case WM_GETMINMAXINFO:
+        if(!full&&lp){
+            RECT r{0,0,px(360),px(240)};
+            if(AdjustWindowRectEx(&r,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),GetMenu(hwnd)!=nullptr,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)))){
+                auto* info=reinterpret_cast<MINMAXINFO*>(lp);
+                info->ptMinTrackSize.x=std::max(info->ptMinTrackSize.x,r.right-r.left);
+                info->ptMinTrackSize.y=std::max(info->ptMinTrackSize.y,r.bottom-r.top);
+            }
+        }
+        return 0;
     case WM_SIZE:
 #ifdef CPV_EMBEDDED_GRAPHICS
         closeZoomPopup();
@@ -665,7 +680,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         case Previous:navigate(hwnd,-1);break;
         case Next:navigate(hwnd,1);break;
         case Fit:resetView();InvalidateRect(hwnd,nullptr,TRUE);break;
-        case Actual:zoom=1;pan={};InvalidateRect(hwnd,nullptr,TRUE);break;
+        case Actual:if(image.width){zoom=1;pan={};InvalidateRect(hwnd,nullptr,TRUE);}break;
         case Full:setFull(hwnd,!full);break;
         case CmdExitFullscreen:stopSlide(hwnd);setFull(hwnd,false);break;
         case Slide:if(slideshow){stopSlide(hwnd);setFull(hwnd,false);}else startSlide(hwnd);break;
@@ -744,7 +759,7 @@ bool hasSample(const cpv::Image& im){
     }
     return std::all_of(counts.begin(),counts.end(),[](unsigned n){return n>=100;});
 }
-cpv::Image captureClient(HWND hwnd,unsigned mode,std::ostream& log){
+cpv::Image captureClient(HWND hwnd,unsigned mode,std::ostream& log,bool requireSample=true){
     RECT r{};GetClientRect(hwnd,&r);if(r.right<=0||r.bottom<=0)throw std::runtime_error("empty client");
     Surface surface(static_cast<unsigned>(r.right),static_cast<unsigned>(r.bottom));
     paintClient(hwnd,surface.dc);
@@ -765,7 +780,7 @@ cpv::Image captureClient(HWND hwnd,unsigned mode,std::ostream& log){
         bool ok=drawOriginal(item);RestoreDC(surface.dc,saved);hotButton=nullptr;
         if(!ok)throw std::runtime_error("owner draw fallback in capture");
     }
-    auto im=surface.read();if(!hasSample(im))throw std::runtime_error("fixture not rendered");
+    auto im=surface.read();if(requireSample&&!hasSample(im))throw std::runtime_error("fixture not rendered");
     return im;
 }
 struct ReferenceWindow{DWORD pid;HWND hwnd{};};
@@ -950,6 +965,80 @@ bool verifyFullscreenSlideshow(HWND hwnd,const fs::path& dir,const fs::path& fix
     log<<"Fullscreen/slideshow: all state transitions and real WM_TIMER delivery PASS\n";
     return true;
 }
+bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::ostream& log){
+    auto check=[&](bool ok,const char* name){log<<"Final UI "<<name<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();return ok;};
+    if(!check(!image.width&&current.empty()&&zoom==0,"empty startup"))return false;
+    for(auto b:buttons)if(!check(!IsWindowEnabled(b),"empty toolbar disabled"))return false;
+    SendMessageW(hwnd,WM_COMMAND,Actual,0);
+    SendMessageW(hwnd,WM_COMMAND,Slide,0);
+    SendMessageW(hwnd,WM_COMMAND,CmdZoomMenu,0);
+    if(!check(!image.width&&zoom==0&&!slideshow&&!full&&!zoomPopup,"empty actions harmless"))return false;
+    saveBitmap(dir/L"empty-window.bmp",captureClient(hwnd,1,log,false));
+    // Load a Unicode filename through the actual WM_DROPFILES handler.
+    auto unicode=dir/L"test-\u0410\u043b\u044c\u0444\u0430.bmp";
+    saveBitmap(unicode,sampleImage());
+    auto name=unicode.wstring();const auto bytes=(name.size()+2)*sizeof(wchar_t);
+    HGLOBAL drop=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,sizeof(DROPFILES)+bytes);
+    if(!drop)return false;
+    auto ptr=static_cast<unsigned char*>(GlobalLock(drop));
+    if(!ptr){GlobalFree(drop);return false;}
+    auto header=reinterpret_cast<DROPFILES*>(ptr);header->pFiles=sizeof(DROPFILES);header->fWide=TRUE;
+    std::memcpy(ptr+sizeof(DROPFILES),name.c_str(),(name.size()+1)*sizeof(wchar_t));GlobalUnlock(drop);
+    SendMessageW(hwnd,WM_DROPFILES,reinterpret_cast<WPARAM>(drop),0); // handler owns and finishes HDROP
+    auto source=sampleImage();
+    if(!check(fs::path(current)==unicode&&image.pixels==source.pixels,"Unicode drag/drop handler"))return false;
+    for(auto b:buttons)if(!check(IsWindowEnabled(b)!=FALSE,"loaded toolbar enabled"))return false;
+    auto missing=dir/L"not-present.bmp";
+    auto old=current;auto oldPixels=image.pixels;
+    if(!check(!load(hwnd,missing.wstring(),true)&&current==old&&image.pixels==oldPixels,"failed open preserves image"))return false;
+    // Check the actual clockwise mapping, then four rotations must recover every sample.
+    SendMessageW(hwnd,WM_COMMAND,Rotate,0);
+    if(!check(image.width==source.height&&image.height==source.width,"rotate dimensions"))return false;
+    for(unsigned y=0;y<source.height;++y)for(unsigned x=0;x<source.width;++x){
+        auto from=(std::size_t(y)*source.width+x)*4;
+        auto to=(std::size_t(x)*image.width+(source.height-1-y))*4;
+        if(!std::equal(source.pixels.begin()+from,source.pixels.begin()+from+4,image.pixels.begin()+to))return check(false,"rotate pixel mapping");
+    }
+    for(int i=0;i<3;++i)SendMessageW(hwnd,WM_COMMAND,Rotate,0);
+    if(!check(image.width==source.width&&image.height==source.height&&image.pixels==source.pixels,"four rotations exact"))return false;
+    SendMessageW(hwnd,WM_COMMAND,RotateBack,0);SendMessageW(hwnd,WM_COMMAND,Rotate,0);
+    if(!check(image.pixels==source.pixels,"inverse rotations exact"))return false;
+    struct AccelGuard{HACCEL value;~AccelGuard(){if(value)DestroyAcceleratorTable(value);}} acc{createViewerAccelerators()};
+    if(!acc.value)return false;
+    auto key=[&](WPARAM vk){MSG msg{};msg.hwnd=hwnd;msg.message=WM_KEYDOWN;msg.wParam=vk;msg.lParam=1;return TranslateAcceleratorW(hwnd,acc.value,&msg)!=0;};
+    if(!check(key('1')&&zoom==1,"actual size accelerator")||!check(key('0')&&zoom==0,"fit accelerator"))return false;
+    if(!check(key(VK_ADD)&&zoom>fit(hwnd),"zoom accelerator")||!check(key(VK_SUBTRACT)&&zoom==0,"zoom out accelerator"))return false;
+    if(!check(key(VK_F11)&&full,"F11 accelerator")||!check(key(VK_ESCAPE)&&!full,"Escape accelerator"))return false;
+    if(!load(hwnd,fixture.wstring(),true))return false;
+    unsigned scenarios=0;
+    for(int d:{96,120,144,192}){
+        dpi=d;
+        for(int width:{420,900}){
+            RECT wanted{0,0,px(width),px(width==420?260:600)};
+            if(!AdjustWindowRectEx(&wanted,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),TRUE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE))))return false;
+            if(!SetWindowPos(hwnd,nullptr,0,0,wanted.right-wanted.left,wanted.bottom-wanted.top,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE))return false;
+            layout(hwnd);
+            RECT client{};GetClientRect(hwnd,&client);auto panel=panelRect(hwnd);auto view=viewRect(hwnd);
+            if(!check(panel.left>=0&&panel.right<=client.right&&panel.top>=view.bottom&&panel.bottom<=client.bottom,"DPI layout bounds"))return false;
+            MINMAXINFO limits{};SendMessageW(hwnd,WM_GETMINMAXINFO,0,reinterpret_cast<LPARAM>(&limits));
+            if(!check(limits.ptMinTrackSize.x>=px(360)&&limits.ptMinTrackSize.y>=px(240),"minimum window size"))return false;
+            auto im=captureClient(hwnd,0,log);
+            saveBitmap(dir/(L"matrix-"+std::to_wstring(d)+L"-"+std::to_wstring(width)+L".bmp"),im);
+            ++scenarios;
+        }
+    }
+    log<<"Final UI DPI/resize matrix: "<<scenarios<<"/8 PASS\n";
+    // Warm all render paths before measuring GDI object lifetime.
+    for(unsigned i=0;i<4;++i)captureClient(hwnd,i,log);
+    auto before=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+    for(unsigned i=0;i<16;++i)captureClient(hwnd,i%4,log);
+    auto after=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+    log<<"GDI objects before="<<before<<" after="<<after<<"\n";
+    if(!check(before!=0&&after<=before,"repeated render GDI lifetime"))return false;
+    dpi=96;layout(hwnd);
+    log<<"Final UI qualification: empty state, Unicode drop, failed open, exact rotation, accelerators, DPI/resize matrix and GDI lifetime PASS\n";
+    return true;
+}
 int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
     try{
         fs::create_directories(dir);
@@ -960,7 +1049,12 @@ int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
         log<<"Tooltip initialization: "<<tooltipStage<<"; error="<<tooltipError<<"; index="<<tooltipIndex<<"; selected TOOLINFO size="<<tooltipInfoSize<<"\n";
         for(unsigned i=0;i<tooltipAttempts;++i)
             log<<"Tooltip attempt "<<i+1<<": cbSize="<<tooltipSizeAttempts[i]<<" registered="<<tooltipAttemptCounts[i]<<" error="<<tooltipAttemptErrors[i]<<"\n";
+        if(!verifyFinalUi(hwnd,dir,fixture,log))return 41;
         if(!load(hwnd,fixture.wstring(),true))return 32;
+        // Return to standard geometry before existing navigation/fullscreen checks.
+        RECT initial{0,0,900,600};
+        if(!AdjustWindowRectEx(&initial,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),TRUE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)))||
+           !SetWindowPos(hwnd,nullptr,0,0,initial.right-initial.left,initial.bottom-initial.top,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE))return 42;
         if(!verifyUiContract(hwnd,log)){log<<"UI contract FAIL\n";return 38;}
         if(!verifyZoomNavigation(hwnd,dir,fixture,log)){log<<"Zoom/navigation FAIL\n";return 39;}
         if(!verifyFullscreenSlideshow(hwnd,dir,fixture,log)){log<<"Fullscreen/slideshow FAIL\n";return 40;}
@@ -1083,8 +1177,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
         if(count>1)load(hwnd,args[1]);
         LocalFree(args);
     }
-    ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY,VK_LEFT,Previous},{FVIRTKEY,VK_RIGHT,Next},{FVIRTKEY,VK_ADD,ZoomIn},{FVIRTKEY,VK_SUBTRACT,ZoomOut},{FVIRTKEY,'0',Fit},{FVIRTKEY,'1',Actual},{FVIRTKEY,VK_F5,Slide},{FVIRTKEY,VK_F11,Full},{FVIRTKEY,VK_ESCAPE,CmdExitFullscreen}};
-    HACCEL acc=CreateAcceleratorTableW(keys,static_cast<int>(sizeof(keys)/sizeof(keys[0])));
+    HACCEL acc=createViewerAccelerators();
     MSG msg{};int result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0) {
 #ifdef CPV_EMBEDDED_GRAPHICS
