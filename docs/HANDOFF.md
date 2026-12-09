@@ -59,3 +59,5 @@ Latest P2.1d.1a PASS 48307844881, 14/14 both, 8585/8585 exact, IDCT speedup Wind
 Latest P2.1d.2a PASS run 48315355415, 15/15 both, exhaustive color exact, Windows10.90x/Linux7.91x color kernel. P2.1d.3a final whole-image qualification in CI; inspect results and fix confirmed defects, then P2.2 PNG. Main remains 0.0.1.0.
 
 Latest P2.1d.3a PASS run 48317575233; JPEG closed qualified scope. P2.2a.1 noninterlaced PNG color/depth in CI; check results, then Adam7/independent decoder and GUI, APNG. Main 0.0.1.0 unchanged.
+
+Latest P2.2a.1 PASS 48330094155, 17/17 both, native26/26 and independent zlib26/26. P2.2a.2 Adam7 and independent WIC qualification in CI; inspect latest results, then P2.2b GUI/read-only, APNG later. Main remains 0.0.1.0.

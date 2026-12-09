@@ -64,3 +64,5 @@ P2.1d.1a AVX2 IDCT PASS; P2.1d.2a AVX2 YCbCr conversion in qualification, scalar
 P2.1d.2a exhaustive AVX2 color PASS; P2.1d.3a final whole-image auto/scalar and independent large WIC qualification in CI.
 
 P2.1 JPEG main qualification PASS; P2.2a.1 native PNG noninterlaced color/depth extension in CI (not yet enabled for user photos).
+
+P2.2a.1 noninterlaced all colors/depths PASS; P2.2a.2 Adam7 static PNG in qualification (user dispatch still pending).

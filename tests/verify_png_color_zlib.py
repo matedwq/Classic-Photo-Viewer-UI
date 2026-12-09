@@ -50,22 +50,9 @@ for color,depth,channels in matrix:
             png+=chunk(b"PLTE",bytes(v for rgb in palette for v in rgb))
         if transparent:
             png+=chunk(b"tRNS",bytes(alphas) if palette else struct.pack(">"+"H"*len(key),*key))
-        raw=bytearray()
         expected=bytearray(struct.pack("<II",w,h))
-        prev=bytes((w*channels*depth+7)//8)
-        bpp=(channels*depth+7)//8
         for y in range(h):
             row_pixels=[pixel(x,y) for x in range(w)]
-            row=packed([v for px in row_pixels for v in px],depth)
-            f=y%5
-            raw.append(f)
-            for i,v in enumerate(row):
-                a=row[i-bpp] if i>=bpp else 0
-                b=prev[i]
-                c=prev[i-bpp] if i>=bpp else 0
-                pred=(0,a,b,(a+b)//2,paeth(a,b,c))[f]
-                raw.append((v-pred)&255)
-            prev=row
             for px in row_pixels:
                 if color==3:
                     idx=px[0];r,g,b=palette[idx];a=alphas[idx] if idx<len(alphas) else 255
@@ -74,18 +61,41 @@ for color,depth,channels in matrix:
                 else:
                     r,g,b=map(scale,px[:3]);a=scale(px[3]) if color==6 else 0 if transparent and px==key else 255
                 expected.extend((b,g,r,a))
-        z=zlib.compress(raw,9)
-        png+=chunk(b"IDAT",z[:len(z)//2])+chunk(b"IDAT",z[len(z)//2:])+chunk(b"IEND",b"")
-        name=f"type{color}-depth{depth}-trns{int(transparent)}"
-        src=out/(name+".png");dest=out/(name+".bgra")
-        src.write_bytes(png)
-        subprocess.run([str(probe),str(src),str(dest)],check=True)
-        actual=dest.read_bytes()
-        if actual!=expected:
-            raise RuntimeError(f"{name} pixel mismatch")
-        dest.unlink()
-        report.append({"case":name,"width":w,"height":h,"sha256":hashlib.sha256(png).hexdigest(),"result":"PASS"})
-        print(f"Independent zlib PNG {name}: BGRA exact PASS",flush=True)
-assert len(report)==26
+        for adam in (False,True):
+            header=bytearray(png)
+            # Build IHDR with valid CRC instead of patching compressed bytes.
+            header=b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,depth,color,0,0,int(adam)))+png[33:]
+            raw=bytearray()
+            bpp=(channels*depth+7)//8
+            passes=((0,0,8,8),(4,0,8,8),(0,4,4,8),(2,0,4,4),(0,2,2,4),(1,0,2,2),(0,1,1,2)) if adam else ((0,0,1,1),)
+            for pi,(x0,y0,dx,dy) in enumerate(passes):
+                xs=list(range(x0,w,dx))
+                if not xs:
+                    continue
+                prev=bytes((len(xs)*channels*depth+7)//8)
+                for j,y in enumerate(range(y0,h,dy)):
+                    row=packed([v for x in xs for v in pixel(x,y)],depth)
+                    f=(pi+j)%5
+                    raw.append(f)
+                    for i,v in enumerate(row):
+                        a=row[i-bpp] if i>=bpp else 0
+                        b=prev[i]
+                        c=prev[i-bpp] if i>=bpp else 0
+                        pred=(0,a,b,(a+b)//2,paeth(a,b,c))[f]
+                        raw.append((v-pred)&255)
+                    prev=row
+            z=zlib.compress(raw,9)
+            encoded=header+chunk(b"IDAT",z[:len(z)//2])+chunk(b"IDAT",z[len(z)//2:])+chunk(b"IEND",b"")
+            name=f"type{color}-depth{depth}-trns{int(transparent)}-adam{int(adam)}"
+            src=out/(name+".png");dest=out/(name+".bgra")
+            src.write_bytes(encoded)
+            subprocess.run([str(probe),str(src),str(dest)],check=True)
+            actual=dest.read_bytes()
+            if actual!=expected:
+                raise RuntimeError(f"{name} pixel mismatch")
+            dest.unlink()
+            report.append({"case":name,"width":w,"height":h,"sha256":hashlib.sha256(encoded).hexdigest(),"result":"PASS"})
+            print(f"Independent zlib PNG {name}: BGRA exact PASS",flush=True)
+assert len(report)==52
 (out/"report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
-print("Independent zlib PNG color/depth: 26/26 PASS")
+print("Independent zlib PNG color/depth: 52/52 PASS")

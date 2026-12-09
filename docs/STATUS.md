@@ -1,12 +1,12 @@
 # Текущее состояние проекта
 
-**2026-12-09 — P2.2a.1 Native PNG Color & Bit Depth, CI pending.**
+**2026-12-09 — P2.2a.2 Native PNG Adam7 & Independent Qualification, CI pending.**
 
 Репозиторий matedwq/Classic-Photo-Viewer-UI; рабочая ветка P1_native_ui_bmp. [План](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тесты](TESTING.md) · [История](HISTORY.md) · [Handoff](HANDOFF.md).
 
 ## Последний успешный checkpoint
 
-[P2.1d.3a, run 48317575233](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48317575233) SUCCESS, source 41291d3256775c11199b706ee7bbff5f014153108f7daf41098fa54ebd541b1d. P2.1 JPEG closed in qualified scope: Windows/Linux 16/16; 8/8 generated full-image auto/scalar exact both, 4/4 large baseline/progressive pairs exact, Windows independent/exported corpus 43/43 auto/scalar exact plus WIC large4/4 (max error3). 4033x3025 baseline synthetic Windows 551.58 -> 302.005 ms, Linux405.514 ->227.506 ms; WIC large 446.437 ->272.148 ms Windows. Timings exclude IO/render. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48317575233/artifacts/16292236663), [report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48317575233/artifacts/16293975710). AMD64 confirmed. Physical old CPU/OS, camera corpus, 12-bit JPEG, wide DQT SOF2, ICC remain open; interpolation optimization deferred P5.
+[P2.2a.1, run 48330094155](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48330094155) SUCCESS, source 9f35d1a59f62ccb3080b0710baf63bb21f0ad65f872a1e501450fab2913256f4. Windows/Linux 17/17; native PNG26/26 exact, 5723 malformed/truncated rejected, independent Linux Python/zlib26/26 exact. Original WIC graphics119/119 exact, 2219888 channels, JPEG full parity and existing read-only/ACL/ADS gates PASS, AMD64 PE32+ PASS. EXE740352 bytes (723 KiB), [artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48330094155/artifacts/16299350633). [PNG oracle](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48330094155/artifacts/16296804396).
 
 ## Release
 
@@ -14,7 +14,7 @@
 
 ## Current work
 
-P2.2a.1 extends native PNG decoder to all 15 legal noninterlaced color/depth combinations: grayscale 1/2/4/8/16, RGB8/16, indexed1/2/4/8, gray-alpha8/16, RGBA8/16. Packed MSB-first samples, big-endian 16-bit samples scaled to BGRA8 with nearest integer, source-depth tRNS, palette alpha/default opacity, strict PLTE/tRNS order/size and index checks. Filters use byte-rounded pixel stride. Existing 64MiB per-buffer limit remains (not a combined peak guarantee); no user dispatch yet. 17th CTest 26 analytical combinations including transparency, malformed and prefix rejects. Mandatory Linux independent stdlib zlib PNG fixture encoder verifies 26 files, all five filters, odd packed rows and split IDAT, exact expected BGRA. Original graphic WIC119/119 regression retained. CI pending. Next P2.2a.2 Adam7 and independent decoder qualification, then P2.2b PNG GUI/Read-Only and P2.2c APNG. No ICC/gamma transforms or HDR preservation yet; APNG still rejected.
+P2.2a.2: Adam7 all legal static PNG colors/depths. Seven pass geometry with empty pass skip, exact cumulative filtered byte count bounded by 64MiB, per-pass independent previous rows and packed sample scatter into BGRA8. Existing noninterlaced path uses one pass. Native analytical 26 noninterlaced +156 Adam7 comparisons (six dimensions including 1x1,1x9,9x1,2x3,17x19), malformed pass size/filter/palette and prefix checks. Independent Linux stdlib zlib fixture matrix 52 (26 pairs) all filters. Mandatory Windows WIC independent decoder of 52 native-generated fixtures; visible channels and alpha exact for <=8-bit, max1 for 16-bit rounding; RGB hidden at alpha0 diagnostic only, exact native analytical gate preserved. Existing original graphics WIC119/119 unchanged. CI pending. 64MiB per-buffer limit remains, no user dispatch yet. Next P2.2b GUI/Read-Only, then APNG. ICC/gamma/HDR and real camera corpus deferred.
 
 ## Persistent constraints
 

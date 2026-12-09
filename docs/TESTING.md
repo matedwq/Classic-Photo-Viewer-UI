@@ -96,3 +96,5 @@ P2.1d.2a native_jpeg_color_dispatch exhaustively compares 256^3 YCbCr combinatio
 P2.1d.3a native_jpeg_full_decode 16th CTest: four deterministic synthetic large baseline/progressive pairs, up to 4033x3025, odd dimensions and restart23, exact auto/scalar plus coding-mode parity and truncated rejection. WIC large independent four cases, original absolute gates, and full-corpus comparison in Windows. Timings exclude I/O, no speed threshold. Synthetic, not real camera corpus. Physical non-AVX2 machine still pending.
 
 P2.2a.1 native_png_color_depth 17th CTest: 26 analytical cases plus invalid/truncation; Linux independent Python struct/zlib encoder 26 cases exact expected BGRA, all filters and split IDAT. Original graphics WIC gate retained. Independent user PNG decoder comparison pending.
+
+P2.2a.2 adds 156 Adam7 native comparisons to existing CTest, including empty passes and narrow/odd dimensions; malformed sizes, filter, palette and truncations. Python/zlib independent 52 cases all filters; Windows WIC52 cases, <=8-bit visible RGB/alpha exact, 16-bit max1; transparent RGB diagnostic only (native exact still required). Original graphic WIC exact unchanged.
