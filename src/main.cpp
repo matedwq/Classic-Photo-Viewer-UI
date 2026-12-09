@@ -2,6 +2,11 @@
 #include <windowsx.h>
 #include <shellapi.h>
 #include <commdlg.h>
+#ifdef CPV_EMBEDDED_GRAPHICS
+#include <commctrl.h>
+#include <map>
+#include "toolbar_art.hpp"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -16,7 +21,7 @@
 
 namespace {
 constexpr wchar_t app[] = L"Classic Photo Viewer UI";
-constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112;
+constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112, CmdZoomMenu=113, CmdToggleFit=114;
 cpv::Image image;
 std::wstring current;
 #ifdef CPV_EMBEDDED_GRAPHICS
@@ -32,10 +37,92 @@ HMENU savedMenu{};
 POINT pan{}, lastMouse{};
 int dpi=96;
 int px(int n){return MulDiv(n,dpi,96);}
+#ifdef CPV_EMBEDDED_GRAPHICS
+namespace art=cpv::toolbar;
+HWND hotButton=nullptr;
+constexpr int originalIds[]={CmdZoomMenu,CmdToggleFit,Previous,Slide,Next,RotateBack,Rotate};
+art::Control controlFor(int id){
+    switch(id){
+    case CmdZoomMenu:return art::Control::zoom;
+    case CmdToggleFit:return zoom>0?art::Control::fit:art::Control::actual;
+    case Previous:return art::Control::previous;
+    case Slide:return art::Control::slide;
+    case Next:return art::Control::next;
+    case RotateBack:return art::Control::rotate_left;
+    case Rotate:return art::Control::rotate_right;
+    default:throw std::runtime_error("unknown original toolbar control");
+    }
+}
+art::Sheet sheetFor(int id){return (dpi>=120?art::large:art::standard)[static_cast<unsigned>(controlFor(id))];}
+int artPx(unsigned n){return std::max(1,MulDiv(static_cast<int>(n),dpi,dpi>=120?120:96));}
+const cpv::Image& getSheet(art::Sheet spec){
+    static std::map<std::size_t,cpv::Image> cache;
+    auto i=cache.find(spec.index);
+    if(i==cache.end())i=cache.emplace(spec.index,cpv::embedded_graphics_image(spec.index)).first;
+    return i->second;
+}
+void refreshButtons(){
+    for(auto b:buttons){EnableWindow(b,image.width!=0);InvalidateRect(b,nullptr,FALSE);}
+}
+LRESULT CALLBACK buttonSubclass(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+    if(msg==WM_MOUSEMOVE&&IsWindowEnabled(hwnd)&&hotButton!=hwnd){
+        auto old=hotButton;hotButton=hwnd;
+        TRACKMOUSEEVENT t{sizeof(t),TME_LEAVE,hwnd,0};TrackMouseEvent(&t);
+        if(old)InvalidateRect(old,nullptr,FALSE);
+        InvalidateRect(hwnd,nullptr,FALSE);
+    }else if(msg==WM_MOUSELEAVE||msg==WM_ENABLE||msg==WM_NCDESTROY){
+        if(hotButton==hwnd){hotButton=nullptr;InvalidateRect(hwnd,nullptr,FALSE);}
+        if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,buttonSubclass,id);
+    }
+    return DefSubclassProc(hwnd,msg,wp,lp);
+}
+void showZoomMenu(HWND hwnd){
+    if(!image.width||buttons.empty())return;
+    HMENU menu=CreatePopupMenu();if(!menu)return;
+    AppendMenuW(menu,MF_STRING,ZoomIn,L"Zoom in");
+    AppendMenuW(menu,MF_STRING,ZoomOut,L"Zoom out");
+    AppendMenuW(menu,MF_STRING,Actual,L"Actual size");
+    AppendMenuW(menu,MF_STRING,Fit,L"Fit to window");
+    RECT r{};GetWindowRect(buttons.front(),&r);
+    auto cmd=TrackPopupMenu(menu,TPM_LEFTALIGN|TPM_BOTTOMALIGN|TPM_RETURNCMD|TPM_NONOTIFY,r.left,r.top,0,hwnd,nullptr);
+    DestroyMenu(menu);
+    if(cmd)SendMessageW(hwnd,WM_COMMAND,cmd,0);
+}
+bool drawOriginal(const DRAWITEMSTRUCT& d){
+    try{
+        auto spec=sheetFor(static_cast<int>(d.CtlID));
+        auto state=(d.itemState&ODS_DISABLED)?art::State::disabled:(d.itemState&ODS_SELECTED)?art::State::pressed:hotButton==d.hwndItem?art::State::hover:art::State::normal;
+        const auto frame=art::frame(getSheet(spec),spec,state);
+        COLORREF bg=GetSysColor(COLOR_BTNFACE);
+        const auto pixels=art::composite(frame,GetBValue(bg),GetGValue(bg),GetRValue(bg));
+        RECT r=d.rcItem;
+        int w=std::min<int>(r.right-r.left,artPx(spec.width)),h=std::min<int>(r.bottom-r.top,artPx(spec.height));
+        if(w<=0||h<=0)return true;
+        BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=static_cast<LONG>(pixels.width);
+        bi.bmiHeader.biHeight=-static_cast<LONG>(pixels.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+        SetStretchBltMode(d.hDC,HALFTONE);SetBrushOrgEx(d.hDC,0,0,nullptr);
+        StretchDIBits(d.hDC,r.left+(r.right-r.left-w)/2,r.top+(r.bottom-r.top-h)/2,w,h,0,0,pixels.width,pixels.height,pixels.pixels.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
+        if(d.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(d.hDC,&r);}
+        return true;
+    }catch(...){return false;}
+}
+#endif
 RECT viewRect(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);if(!full)r.bottom=std::max(0L,r.bottom-px(66));return r;}
 void resetView(){zoom=0;pan={};}
 void layout(HWND hwnd){
     RECT r{};GetClientRect(hwnd,&r);
+#ifdef CPV_EMBEDDED_GRAPHICS
+    int wanted=0;
+    for(auto b:buttons)wanted+=artPx(sheetFor(GetDlgCtrlID(b)).width);
+    if(wanted<=0)return;
+    int total=std::min<int>(r.right,wanted),x=(r.right-total)/2,offset=0;
+    for(auto b:buttons){
+        auto s=sheetFor(GetDlgCtrlID(b));int left=x+MulDiv(offset,total,wanted);
+        offset+=artPx(s.width);int right=x+MulDiv(offset,total,wanted),h=artPx(s.height);
+        ShowWindow(b,full?SW_HIDE:SW_SHOWNA);
+        MoveWindow(b,left,std::max(0L,r.bottom-px(33)-h/2),std::max(1,right-left),h,TRUE);
+    }
+#else
     int total=std::min<int>(r.right,px(360)),x=(r.right-total)/2;
     for(std::size_t i=0;i<buttons.size();++i){
         int left=x+MulDiv(total,static_cast<int>(i),8),right=x+MulDiv(total,static_cast<int>(i+1),8);
@@ -43,6 +130,7 @@ void layout(HWND hwnd){
         ShowWindow(buttons[i],full?SW_HIDE:SW_SHOWNA);
         MoveWindow(buttons[i],left,std::max(0L,r.bottom-px(33)-h/2),std::max(1,right-left),h,TRUE);
     }
+#endif
 }
 void stopSlide(HWND hwnd){if(slideshow){KillTimer(hwnd,1);slideshow=false;}}
 void setFull(HWND hwnd,bool on){
@@ -70,7 +158,7 @@ bool showGraphic(HWND hwnd,std::size_t index){
         auto next=cpv::embedded_graphics_image(index);
         auto title=L"Original graphics preview #"+std::to_wstring(index)+L" ("+std::to_wstring(next.width)+L"x"+std::to_wstring(next.height)+L") - "+app;
         image=std::move(next);graphicsPreview=true;graphicIndex=index;current.clear();resetView();
-        SetWindowTextW(hwnd,title.c_str());InvalidateRect(hwnd,nullptr,TRUE);return true;
+        SetWindowTextW(hwnd,title.c_str());refreshButtons();InvalidateRect(hwnd,nullptr,TRUE);return true;
     }catch(...){MessageBoxW(hwnd,L"Cannot decode embedded graphic.",app,MB_OK|MB_ICONWARNING);return false;}
 }
 #endif
@@ -90,6 +178,9 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
 #endif
         auto title=std::filesystem::path(path).filename().wstring()+L" - "+app;
         SetWindowTextW(hwnd,title.c_str());
+#ifdef CPV_EMBEDDED_GRAPHICS
+        refreshButtons();
+#endif
         InvalidateRect(hwnd,nullptr,TRUE);return true;
     } catch(const std::exception&) {
         if(!quiet)MessageBoxW(hwnd,L"Cannot open image. This preview supports uncompressed 24/32-bit BMP only (up to 256 MiB).",app,MB_OK|MB_ICONWARNING);
@@ -150,6 +241,9 @@ void clampPan(HWND hwnd){
 void scale(HWND hwnd,double factor) {
     if(!image.width) return;
     zoom=std::clamp((zoom>0?zoom:fit(hwnd))*factor,0.00001,16.0);clampPan(hwnd);
+#ifdef CPV_EMBEDDED_GRAPHICS
+    refreshButtons();
+#endif
     InvalidateRect(hwnd,nullptr,TRUE);
 }
 void rotate(HWND hwnd,bool clockwise) {
@@ -168,6 +262,9 @@ void rotate(HWND hwnd,bool clockwise) {
 }
 void drawButton(const DRAWITEMSTRUCT& d){
     HDC dc=d.hDC;RECT r=d.rcItem;FillRect(dc,&r,GetSysColorBrush(COLOR_BTNFACE));
+    #ifdef CPV_EMBEDDED_GRAPHICS
+    if(drawOriginal(d))return;
+    #endif
     int cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
     COLORREF ink=RGB(39,80,117);
     HPEN pen=CreatePen(PS_SOLID,std::max(1,px(2)),ink);
@@ -203,11 +300,21 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         AppendMenuW(view,MF_STRING,Full,L"Full screen\tF11");AppendMenuW(view,MF_STRING,Slide,L"Slide show\tF5");
         AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(view),L"&View");DrawMenuBar(hwnd);
         HDC screen=GetDC(hwnd);if(screen){dpi=std::max(96,GetDeviceCaps(screen,LOGPIXELSX));ReleaseDC(hwnd,screen);}
+#ifdef CPV_EMBEDDED_GRAPHICS
+        const wchar_t* labels[]={L"Zoom",L"Actual size / Fit",L"Previous",L"Slide show",L"Next",L"Rotate left",L"Rotate right"};
+        for(unsigned i=0;i<7;++i){
+            auto b=CreateWindowW(L"BUTTON",labels[i],WS_CHILD|WS_VISIBLE|BS_OWNERDRAW|WS_DISABLED,
+                0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(originalIds[i])),GetModuleHandleW(nullptr),nullptr);
+            if(!b||!SetWindowSubclass(b,buttonSubclass,1,0))return -1;
+            buttons.push_back(b);
+        }
+#else
         const wchar_t* labels[]={L"Zoom out",L"Zoom in",L"Fit to window",L"Previous",L"Slide show",L"Next",L"Rotate left",L"Rotate right"};
         const int ids[]={ZoomOut,ZoomIn,Fit,Previous,Slide,Next,RotateBack,Rotate};
         for(int i=0;i<8;++i) buttons.push_back(CreateWindowW(L"BUTTON",labels[i],WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,
           0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ids[i])),GetModuleHandleW(nullptr),nullptr));
-        DragAcceptFiles(hwnd,TRUE); return 0;
+        #endif
+        layout(hwnd);DragAcceptFiles(hwnd,TRUE); return 0;
     }
     case WM_SIZE:layout(hwnd);clampPan(hwnd);InvalidateRect(hwnd,nullptr,TRUE);return 0;
     case WM_DRAWITEM:if(lp){drawButton(*reinterpret_cast<const DRAWITEMSTRUCT*>(lp));return TRUE;}return 0;
@@ -229,6 +336,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_MOUSEWHEEL: scale(hwnd,GET_WHEEL_DELTA_WPARAM(wp)>0?1.25:0.8);return 0;
     case WM_COMMAND:
         switch(LOWORD(wp)){
+#ifdef CPV_EMBEDDED_GRAPHICS
+        case CmdZoomMenu:showZoomMenu(hwnd);break;
+        case CmdToggleFit:if(image.width){if(zoom>0)resetView();else{zoom=1;pan={};}InvalidateRect(hwnd,nullptr,TRUE);}break;
+#endif
         case Open:choose(hwnd);break;
         case Previous:navigate(hwnd,-1);break;
         case Next:navigate(hwnd,1);break;
@@ -242,7 +353,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         case Rotate:rotate(hwnd,true);break;
         case RotateBack:rotate(hwnd,false);break;
         default:return DefWindowProcW(hwnd,msg,wp,lp);
-        } SetFocus(hwnd);return 0;
+        }
+#ifdef CPV_EMBEDDED_GRAPHICS
+        refreshButtons();
+#endif
+        SetFocus(hwnd);return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps{}; HDC dc=BeginPaint(hwnd,&ps);
         RECT r{}; GetClientRect(hwnd,&r); RECT view=viewRect(hwnd);
@@ -305,6 +420,13 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
             for(std::size_t i=0;i<cpv::embedded_graphics_count();++i){
                 auto decoded=cpv::embedded_graphics_image(i);
                 if(!decoded.width||!decoded.height||decoded.pixels.size()!=std::size_t(decoded.width)*decoded.height*4)return 22;
+            }
+            for(const auto& group:{art::standard,art::large})for(auto spec:group){
+                const auto& source=getSheet(spec);
+                for(unsigned state=0;state<4;++state){
+                    auto f=art::frame(source,spec,static_cast<art::State>(state));
+                    if(f.width!=spec.width||f.height!=spec.height)return 24;
+                }
             }
             return 0;
         }catch(...){return 23;}

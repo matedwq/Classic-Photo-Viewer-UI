@@ -128,6 +128,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = Join-Path $PWD.Path 'build\original_graphics'
+          $catalog = Import-Csv -LiteralPath "$dir\catalog.tsv" -Delimiter ([char]9)
+          $expected = @('6,4019,148,25','7,4124,108,25','13,4179,108,25','2,4006,204,25','0,4000,176,48','1,4003,204,25','3,4009,100,25','4,4012,100,25','60,4239,184,31','63,4245,132,31','66,4248,132,31','48,4227,256,31','42,4221,204,60','45,4224,256,31','51,4230,124,31','54,4233,124,31')
+          foreach ($item in $expected) {
+            $v = $item.Split(',')
+            $row = $catalog | Where-Object { $_.index -eq $v[0] }
+            if (@($row).Count -ne 1 -or $row.type -ne 'PNG' -or $row.name -ne ('#' + $v[1]) -or $row.width -ne $v[2] -or $row.height -ne $v[3]) { throw "Original toolbar sheet mapping mismatch: $item" }
+          }
+          Write-Output "Original toolbar mapping: 16/16 resource IDs and dimensions PASS"
           & $env:CPV_CMAKE -S . -B build "-DCPV_EMBEDDED_GRAPHICS=$dir\variants\dynamic"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $env:CPV_CMAKE --build build --config Release --parallel
@@ -138,7 +146,7 @@ jobs:
           Copy-Item $exe.FullName (Join-Path $isolation 'ClassicPhotoViewer.exe')
           $process = Start-Process -FilePath (Join-Path $isolation 'ClassicPhotoViewer.exe') -WorkingDirectory $isolation -ArgumentList '--verify-graphics' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Standalone embedded PNG decode failed: $($process.ExitCode)" }
-          Write-Output "Standalone embedded PNG decode: 119/119 PASS; EXE bytes=$($exe.Length)"
+          Write-Output "Standalone embedded PNG decode: 119/119 PASS; toolbar frames: 64/64 PASS; EXE bytes=$($exe.Length)"
           & .\build\Release\cpv_verify_png_pixels.exe $dir | Tee-Object -FilePath "$dir\pixel_verification.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test native decoder
@@ -151,12 +159,12 @@ jobs:
         run: '.\build\Release\cpv_asset_capture.exe --verify .\build\Release\ClassicPhotoViewer.exe .\build\original_graphics\candidate.ico; exit $LASTEXITCODE'
       - uses: actions/upload-artifact@v4
         with:
-          name: ClassicPhotoViewer-0.0.1.0-P1.2b4a-windows-x64
+          name: ClassicPhotoViewer-0.0.1.0-P1.2b4b-windows-x64
           path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Windows10-graphics-inventory-P1.2b4a
+          name: Windows10-graphics-inventory-P1.2b4b
           path: |
             ${{ env.CPV_SOURCE }}/build/original_graphics/inventory.txt
             ${{ env.CPV_SOURCE }}/build/original_graphics/provenance.txt
