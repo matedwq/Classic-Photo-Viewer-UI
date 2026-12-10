@@ -1,0 +1,36 @@
+# Native Windows integration and high-performance thumbnails — P7
+
+2026-12-10: owner requests installed distribution, default image associations, fast Explorer thumbnails, and elimination of third-party image codec dependencies. Owner asks whether replacing six Win32 DLLs with C++ is worthwhile. Architecture decision/recommendation: retain supported OS APIs; do not reimplement, replace, distribute, remove, patch, or bypass system DLLs. Minimize imports and keep platform-neutral image core. System libraries are not external image codecs. No WIC/GDI+ decode, no third-party runtime codec. Maintain compatibility through documented APIs, native x64, static CRT, import audits, scalar/SIMD fallback.
+
+## Products and boundaries
+
+- Portable ClassicPhotoViewer.exe remains single self-contained executable, no required extra files, registry writes or installation.
+- Installed suite (proposed path C:\Program Files\Classic-Photo-Viewer-UI): ClassicPhotoViewer.exe, own ClassicPhotoThumbnail.dll (x64 COM server), uninstall component, LICENSE. One repository, version and native image core compiled statically into both binaries; no required shared decoder DLL or launching viewer per thumbnail.
+- Split codec/image core from GUI/artwork/Win32 stream adapters; common supported-format registry and versioned internal API. No UI or original artwork in thumbnail handler.
+- Shell extension implements IThumbnailProvider + IInitializeWithStream, returns requested-size 32-bit HBITMAP and correct WTS_ALPHATYPE; retain default COM process isolation (no DisableProcessIsolation). Bounded streams, independent per-request state, thread safety, no network, no source writes or arbitrary external executable launch. No installation/registration from portable viewer.
+- Explorer owns thumbnail cache; do not modify cache DB directly. No private sidecars or writes beside photos. Windows cache writes and installer-managed program/registry writes are separate from strict source-read-only invariant. Optional own in-process bounded cache only if benchmark justifies it.
+- User-selectable per-extension registration, only qualified formats. Register unique ProgIDs, OpenWithProgids, Capabilities/FileAssociations and RegisteredApplications, use quoted absolute open command, official default-app UI on Win10/11; do not bypass UserChoice or promise silent default assignment. Optional documented enterprise default associations XML/GPO for managed systems; not mandatory. Separate thumbnail registration, independent of default viewer. Save/restore previous thumbnail handler only when still owned by CPV; don't overwrite later third-party changes. Install/uninstall transactional and upgrade-safe, avoid replacing loaded DLL in place; notify shell; no forced Explorer termination or reboot by default.
+- Do not remove Windows inbox codecs, system DLLs, WIC, HEIF/AV1 components or modify System32. User can uninstall optional third-party codec packs after functional comparison; CPV can replace viewer/Explorer thumbnail workloads for qualified formats, not automatically codecs needed by other applications. Universal WIC codec interoperability is separate optional future research, not required for CPV thumbnail pipeline.
+
+## Performance work (P5 foundations, then P7)
+
+P5.T1 common size-aware decode API and bounded stream/random access; requested dimensions/limits/cancellation; avoid full-size BGRA where possible. P5.T2 codec-specific fast paths: embedded EXIF/RAW/HEIF preview when valid and suitable, orientation/quality checked; JPEG scaled IDCT (1/2,1/4,1/8) and streaming/downsampling; TIFF reduced IFD/tiles when safe; PNG/WebP and others codec-specific subsampling/streaming where practical. No promise all formats support partial decode. P5.T3 SIMD downscale (scalar reference, SSE2/AVX2 runtime dispatch), alpha and orientation/color consistency; bounded memory/work/decompression limits, no huge preview allocation. Embedded previews are explicitly previews, not full-format qualification.
+
+| Stage | Deliverable |
+|---|---|
+| P7.1 | Shared core target/format registry, thumbnail API and platform separation |
+| P7.2 | Native thumbnail rendering and benchmark harness, existing BMP/JPEG/PNG/GIF/TIFF pilot |
+| P7.3 | x64 isolated COM thumbnail provider, IStream adapter, correct bitmap/alpha/lifetime; qualified per-extension registry |
+| P7.4 | Installer/uninstaller, per-format choices, default-app registration and optional thumbnail handler; rollback/upgrade tests |
+| P7.5 | Explorer integration on physical desktop and throughput/latency/cache/memory benchmarks; malformed input isolation |
+| P7.6 | Extend handler to all subsequently qualified formats, final Windows compatibility/security/packaging |
+
+Execution: stable0.0.2.1 now; continue P3/P4 formats as planned. Define shared API while implementing new decoders; P5 thumbnail-specific performance work can be pulled forward if needed. Installed suite and P7 pilot after suitable core foundations, before final P8 qualification. This order avoids duplicating codecs or prematurely making unsupported associations. Exact installer technology and benchmark thresholds remain to be agreed after baseline; proposed test sets 100/1k/10k files, 96/256/512/1024 requested sizes, 12/24/48MP and large/malformed files, cold/warm system cache, p50/p95 latency, throughput, peak working set, cancellation/concurrency, Explorer responsiveness; compare Windows and selected third-party codecs with same inputs/sizes/cache conditions. No unsupported speed promises.
+
+Microsoft official references:
+- https://learn.microsoft.com/en-us/windows/win32/shell/building-thumbnail-providers
+- https://learn.microsoft.com/en-us/windows/win32/api/thumbcache/nn-thumbcache-ithumbnailprovider
+- https://learn.microsoft.com/en-us/windows/win32/api/thumbcache/nf-thumbcache-ithumbnailprovider-getthumbnail
+- https://learn.microsoft.com/en-us/windows/win32/shell/thumbnail-providers
+- https://learn.microsoft.com/en-us/windows/apps/develop/windows-integration/default-apps-platform
+- https://learn.microsoft.com/en-us/windows/win32/shell/default-programs

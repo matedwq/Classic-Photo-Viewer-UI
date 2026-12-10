@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI — план проекта
 
-**Редакция: 2026-12-09.** Владелец и руководитель требований: matedwq. Репозиторий: [matedwq/Classic-Photo-Viewer-UI](https://github.com/matedwq/Classic-Photo-Viewer-UI). Рабочая ветка: P1_native_ui_bmp. Актуальные результаты: [STATUS.md](STATUS.md). Исторические записи: [HISTORY.md](HISTORY.md).
+**Редакция: 2026-12-10.** Владелец и руководитель требований: matedwq. Репозиторий: [matedwq/Classic-Photo-Viewer-UI](https://github.com/matedwq/Classic-Photo-Viewer-UI). Рабочая ветка: P1_native_ui_bmp. Актуальные результаты: [STATUS.md](STATUS.md). Исторические записи: [HISTORY.md](HISTORY.md).
 
 ## 1. Цель
 
@@ -28,12 +28,12 @@ Windows 7 SP1; Windows 10; Windows 11; Windows Server 2008 R2 SP1, 2012, 2012 R2
 |---|---|---|
 | P0 | Требования, репозиторий, CI, baseline | Завершён |
 | P1 | Win32 UI, BMP/DIB, графика, строгий read-only | Автоматический UI и Read-Only PASS |
-| P2 | JPEG, PNG/APNG, GIF, TIFF | P2.1b.1 WIC 12/12 PASS; P2.1b.2 JPEG GUI integration в CI |
+| P2 | JPEG, PNG/APNG, GIF, TIFF | Завершён; 0.0.2.1 UI fix принят пользователем |
 | P3 | WebP, HEIF/HEIC, AVIF, JPEG XL | План |
 | P4 | Камерный RAW, PSD, EXR, JPEG 2000 и дополнительные форматы | План |
-| P5 | SIMD, асинхронное декодирование, ограниченный кэш, большие изображения | План |
+| P5 | SIMD, асинхронное декодирование, ограниченный кэш, большие изображения, size-aware thumbnail decode | План |
 | P6 | ICC, EXIF, HDR, анимация, multipage | План |
-| P7 | Опциональная регистрация приложением по умолчанию | Отложено до стабильного portable EXE; не блокирует его |
+| P7 | Установщик, ассоциации, собственный COM Thumbnail Provider, тесты Explorer | Запланировано; portable EXE сохраняется |
 | P8 | Матрица Windows, hardening, сборка стабильного portable релиза | План |
 
 Подэтапы и критерии приёмки — [DEVELOPMENT_STAGES.md](DEVELOPMENT_STAGES.md). Нумерация P2–P8 может детализироваться без изменения основных требований.
@@ -52,3 +52,8 @@ Windows 7 SP1; Windows 10; Windows 11; Windows Server 2008 R2 SP1, 2012, 2012 R2
 ## Stable release checkpoint after P2.4 (user decision, 2026-12-09)
 
 After the complete P2.4 TIFF/BigTIFF implementation and final mandatory qualification, promote the qualified production sources to main and publish a new stable GitHub release with architecture explicitly identified as Windows x64 (AMD64). Proposed version: 0.0.2.0; suggested asset: ClassicPhotoViewer-0.0.2.0-windows-x64.exe, plus source archive. Update source/build version, About, PE metadata if present, README and release notes consistently. Keep production main clean: no test fixtures, diagnostic executables, reports or working artifacts in the release package; preserve development/test history on its working branch. Verify the final release build and mandatory regression/read-only gates, PE32+/AMD64 and imports; describe only qualified formats and OS support, preserve existing licensing/artwork distribution gate (do not publish unlicensed artwork). Existing stable 0.0.1.0 remains unchanged until this checkpoint. This decision does not authorize promotion or release before P2.4 final PASS.
+
+
+## 7. Установленная версия и быстрые эскизы
+
+По запросу владельца 2026-12-10 расширен P7: единое ядро C++23, самостоятельный portable EXE и опциональный собственный x64 thumbnail-handler DLL. Системные DLL не заменяем; поддерживаемые Win32/COM API остаются платформенным слоем. Подробная архитектура и этапы — [WINDOWS_INTEGRATION.md](WINDOWS_INTEGRATION.md). P5 включает size-aware decode и измеряемые SIMD/thumbnail оптимизации. P3/P4 сохраняют приоритет, P7 не блокирует portable релизы.
