@@ -1,0 +1,60 @@
+// Test-only independent HEIC encoder and decoder via public libheif API.
+#include <libheif/heif.h>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+void ok(heif_error e){if(e.code!=heif_error_Ok)throw std::runtime_error(e.message?e.message:"libheif error");}
+int main(int argc,char** argv){try{
+    if(argc!=7)throw std::runtime_error("usage: oracle output w h depth alpha pattern");
+    const int w=std::stoi(argv[2]),h=std::stoi(argv[3]),depth=std::stoi(argv[4]),alpha=std::stoi(argv[5]),pattern=std::stoi(argv[6]);
+    if(w<64||h<64||w>512||h>512||w%2||h%2||(depth!=8&&depth!=10)||(alpha!=0&&alpha!=1))throw std::runtime_error("fixture geometry");
+    ok(heif_init(nullptr));struct Finish{~Finish(){heif_deinit();}} finish;
+    using Context=std::unique_ptr<heif_context,decltype(&heif_context_free)>;
+    using Image=std::unique_ptr<heif_image,decltype(&heif_image_release)>;
+    using Handle=std::unique_ptr<heif_image_handle,decltype(&heif_image_handle_release)>;
+    Context ctx(heif_context_alloc(),heif_context_free);
+    if(!ctx)throw std::runtime_error("context");
+    heif_encoder* enc=nullptr;ok(heif_context_get_encoder_for_format(ctx.get(),heif_compression_HEVC,&enc));
+    std::unique_ptr<heif_encoder,decltype(&heif_encoder_release)> encoder(enc,heif_encoder_release);
+    ok(heif_encoder_set_lossy_quality(enc,72));
+    // Optional encoder tuning; no change to the required codec/format.
+    (void)heif_encoder_set_parameter_string(enc,"preset","ultrafast");
+    (void)heif_encoder_set_parameter(enc,"x265:pools","none");
+    heif_image* im=nullptr;ok(heif_image_create(w,h,heif_colorspace_YCbCr,heif_chroma_420,&im));
+    Image image(im,heif_image_release);
+    for(int k=0;k<3+alpha;++k){
+        const auto ch=k==0?heif_channel_Y:k==1?heif_channel_Cb:k==2?heif_channel_Cr:heif_channel_Alpha;
+        const int pw=(k==1||k==2)?w/2:w,ph=(k==1||k==2)?h/2:h;
+        ok(heif_image_add_plane(im,ch,pw,ph,depth));
+        int stride=0;auto* dst=heif_image_get_plane(im,ch,&stride);
+        if(!dst||stride<pw*(depth>8?2:1))throw std::runtime_error("plane");
+        for(int y=0;y<ph;++y)for(int x=0;x<pw;++x){
+            const auto v=static_cast<std::uint16_t>((x*(pattern?19:3)+y*(pattern?7:5)+k*67+((x^y)&15)*pattern)&((1<<depth)-1));
+            auto* p=dst+y*stride+x*(depth>8?2:1);
+            if(depth==8)*p=static_cast<std::uint8_t>(v);else std::memcpy(p,&v,2);
+        }
+    }
+    heif_image_handle* encoded=nullptr;ok(heif_context_encode_image(ctx.get(),im,enc,nullptr,&encoded));
+    Handle eh(encoded,heif_image_handle_release);ok(heif_context_write_to_file(ctx.get(),argv[1]));
+    Context read(heif_context_alloc(),heif_context_free);
+    if(!read)throw std::runtime_error("read context");
+    ok(heif_context_read_from_file(read.get(),argv[1],nullptr));
+    heif_item_id id=0;ok(heif_context_get_primary_image_ID(read.get(),&id));
+    heif_image_handle* handle=nullptr;ok(heif_context_get_primary_image_handle(read.get(),&handle));
+    Handle rh(handle,heif_image_handle_release);
+    if(heif_image_handle_get_width(handle)!=w||heif_image_handle_get_height(handle)!=h||
+       heif_image_handle_get_luma_bits_per_pixel(handle)!=depth||bool(heif_image_handle_has_alpha_channel(handle))!=bool(alpha))
+        throw std::runtime_error("reference profile mismatch");
+    heif_image* decoded=nullptr;
+    ok(heif_decode_image(handle,&decoded,heif_colorspace_YCbCr,heif_chroma_420,nullptr));
+    Image di(decoded,heif_image_release);
+    if(heif_image_get_width(decoded,heif_channel_Y)!=w||heif_image_get_height(decoded,heif_channel_Y)!=h)
+        throw std::runtime_error("reference decoded geometry");
+    std::cout<<id<<' '<<heif_image_handle_get_ispe_width(handle)<<' '<<heif_image_handle_get_ispe_height(handle)<<' '
+        <<heif_image_handle_get_luma_bits_per_pixel(handle)<<' '<<heif_image_handle_get_chroma_bits_per_pixel(handle)<<' '
+        <<heif_image_handle_has_alpha_channel(handle)<<'\n';
+    return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

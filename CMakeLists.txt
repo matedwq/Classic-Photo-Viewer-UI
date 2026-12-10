@@ -393,3 +393,6 @@ target_link_libraries(heif_typed_tests PRIVATE cpv_codec)
 add_test(NAME native_heif_typed COMMAND heif_typed_tests)
 add_executable(heif_typed_probe tools/heif_typed_probe.cpp)
 target_link_libraries(heif_typed_probe PRIVATE cpv_codec)
+
+add_executable(heif_real_probe tools/heif_real_probe.cpp)
+target_link_libraries(heif_real_probe PRIVATE cpv_codec)
