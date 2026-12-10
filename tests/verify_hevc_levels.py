@@ -4,8 +4,13 @@ import pathlib
 import random
 import subprocess
 import sys
-probe,base,extended,out=map(lambda x:pathlib.Path(x).resolve(),sys.argv[1:5])
+probe,base_dir,extended_dir,out=map(lambda x:pathlib.Path(x).resolve(),sys.argv[1:5])
 out.mkdir(parents=True,exist_ok=True)
+# Validate the corpus paths before spending time on synthetic vectors.
+corpora=(base_dir,extended_dir)
+for corpus_dir in corpora:
+    if not (corpus_dir/"report.json").is_file():
+        raise FileNotFoundError(corpus_dir/"report.json")
 prior=pathlib.Path(__file__).with_name("verify_hevc_cabac.py").read_text()
 L=[list(map(int,line.split())) for line in prior.split('for line in """',1)[1].split('"""',1)[0].splitlines()]
 T=list(map(int,prior.split('T=list(map(int,"',1)[1].split('"',1)[0].split()))
@@ -111,10 +116,10 @@ for log,comp,mode,scan in combos:
             ops.extend(("b",s) for s in signs[:len(signs)-int(conceal)])
             rice=0
             for k,v in enumerate(vals):
-                base=1 if k>=8 or v==1 else 3 if k==first and v>=3 else 2
+                base_level=1 if k>=8 or v==1 else 3 if k==first and v>=3 else 2
                 needs=k>=8 or (k==first and v>=3) or (k!=first and v>=2)
                 if needs:
-                    rice_seen.add(rice);remainder(ops,v-base,rice)
+                    rice_seen.add(rice);remainder(ops,v-base_level,rice)
                     if v>3*(1<<rice):rice=min(4,rice+1)
                 x,y=order[positions[k]];raster[y*n+x]=(-v if signs[k] else v)
         raw,bits=encode(qp,ops)
@@ -135,8 +140,15 @@ for mag,sign in [(32768,0),(32769,1),(65536,0)]:
     q=run("fixture",inp=f"22 2 0 0 0 {raw.hex()}\n")
     assert q.returncode==1 and not q.stdout,(mag,q.stdout,q.stderr)
     invalid.append(str(mag))
+# Keep synthetic results even if the subsequent real-file gate fails.
+assert len(report)==352 and len(invalid)==12
+synthetic_summary={"status":"PASS","scope":"synthetic only; real-file gate not yet evaluated",
+                   "synthetic":report,"groups":total_groups,"nonzero":total_nz,
+                   "hidden":total_hide,"rice_parameters":sorted(rice_seen),"invalid":len(invalid)}
+(out/"synthetic-report.json").write_text(json.dumps(synthetic_summary,indent=2))
+print(f"HEVC residual synthetic gate: {len(report)} blocks / {total_groups} groups / {total_nz} signed coefficients / {total_hide} hidden signs exact, {len(invalid)} rejected; Rice 0..4 PASS",flush=True)
 real=[];files=prefix=zero=skip=0
-for directory in (base,extended):
+for directory in corpora:
     for entry in json.loads((directory/"report.json").read_text()):
         p=directory/(entry["name"]+".heic");raw=p.read_bytes();q=run("heif",p)
         assert q.returncode==0 and raw==p.read_bytes(),(p,q.stderr)
