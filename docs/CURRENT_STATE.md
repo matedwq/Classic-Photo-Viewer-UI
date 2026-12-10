@@ -4,12 +4,12 @@ Updated 2026-12-10. This is the canonical resume checkpoint for a new chat. Read
 
 ## Current stage
 
-**P3.2c.6 — Native HEVC Significant Groups / Coefficient Flags — implemented, CI pending.**
+**P3.2c.7 — Native HEVC Coefficient Levels / Signs — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
-[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.6).
-P3.2c.5 PASS [48573950275](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48573950275), qualified 4ae4f4aefb07db33f4806bf704117d99b9103ffe86f2dab638d34e605409f5aa. Windows/Linux57/57;2512 coordinates/22 combinations/1520 permutation entries exact,9 rejected;48 HEIC/48 first coefficient prefix smoke/0 zero CBF/24 deferred. Mandatory prior gates PASS, TIFF3412 exact+237 malformed, GUI buffered30/30, PE AMD64 0.0.3 894464 bytes six imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48573950275/artifacts/16420105094) · [Last coefficient report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48573950275/artifacts/16420085061).
+[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.7).
+P3.2c.6 PASS [48576541197](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48576541197), qualified c438bf883a310e0da7a08304e64fd9471bcc2c4b548b2e2301ec8b49c2a3b9fb. Windows/Linux58/58;10048 bounded context checks,352 synthetic maps/1397 groups/3817 nonzero ranks/13 inferred DC exact,10 rejected;48 HEIC/48 first group smoke/0 zero CBF/24 deferred. Mandatory prior gates PASS, TIFF3412 exact+237 malformed, GUI buffered30/30, PE AMD64 0.0.3 894464 bytes six imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48576541197/artifacts/16420860823) · [Significance report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48576541197/artifacts/16418819260).
 
-P3.2c.6 adds baseline I-slice significant_coeff_group_flag and significant_coeff_flag (4+42 contexts), reverse group traversal, right/below neighbour context selection, implicit last/origin groups, implicit last rank and middle group DC inference, explicit origin DC, empty group handling. Consumer must consume interleaved levels/signs before continuing; synthetic streams omit those by design; actual HEIC stops at first coded TU component's last group's significance. 58th CTest,352 synthetic maps (22 combinations x16),10 negatives,48 HEIC/48 candidate first group smoke or zero CBF/24 deferred. Context derivation and normative values checked against https://www.ffmpeg.org/doxygen/8.1/hevc_2cabac_8c_source.html ; no source copied as implementation or runtime linked. No coefficient levels/signs, transform skip/bypass, real independent syntax trace or pixels. Next P3.2c.7 greater1/greater2, Rice remainder, signs/sign hiding and integrated residual syntax. Full local build not performed; CI pending.
+P3.2c.7 adds baseline I-slice greater1/greater2 (24+6 contexts), group context carry, Rice/escape remainder, bounded signed 16-bit levels and sign data hiding. Integrates last position, significance, levels and signs in correct interleaved group order into a complete quantized residual block, raster output. 59th CTest,352 synthetic full residual blocks,12 negatives including level bounds, all Rice parameters 0..4; real 48 HEIC/48 candidate first TU first coded component residual smoke or zero CBF/24 deferred. Real smoke NOT independent coefficient trace or pixel comparison; no full CTU/slice, inverse quantization, transform, reconstruction or GUI yet. Scope excludes transform skip/bypass, extended precision and persistent Rice. Normative syntax and context constants checked against FFmpeg HEVC CABAC documentation https://ffmpeg.org/doxygen/trunk/hevc_2cabac_8c_source.html ; no runtime linkage. Next P3.2c.8 integrated CU/TU residual traversal and QP groups, independent real residual trace qualification before pixel reconstruction. Full local build not performed; CI pending.
 
 ## Roadmap
 
@@ -27,7 +27,8 @@ P3.2c.6 adds baseline I-slice significant_coeff_group_flag and significant_coeff
 | P3.2c.3 CU quadtree / intra leaf | PASS |
 | P3.2c.4 Transform tree / CBF / QP delta | PASS |
 | P3.2c.5 Last coefficient / scan | PASS |
-| P3.2c.6 Significant groups / coefficient flags | Current — CI pending |
+| P3.2c.6 Significant groups / coefficient flags | PASS |
+| P3.2c.7 Coefficient levels / signs | Current — CI pending |
 | P3.2c Native HEVC CABAC/CTU/CU/TU/intra/filter reconstruction | Pending |
 | P3.2d Main/Main10 pixels & independent oracle | Pending |
 | P3.2e Grid/alpha/derived/orientation | Pending |
