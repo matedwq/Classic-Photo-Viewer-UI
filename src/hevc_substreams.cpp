@@ -1,0 +1,70 @@
+#include "hevc_substreams.hpp"
+#include <algorithm>
+#include <stdexcept>
+namespace cpv {
+namespace {
+[[noreturn]] void fail(const char* s){throw std::runtime_error(s);}
+bool signals(const HevcProfile& p,unsigned id){
+    return p.idc==id||(p.compatibility&(std::uint32_t{1}<<(31-id)));
+}
+}
+std::vector<HevcSubstream> map_hevc_substreams(const HevcNal& n,const HevcIdrSlice& s){
+    if((n.type!=19&&n.type!=20)||n.rbsp.empty()||n.rbsp.size()>64u*1024u*1024u||
+       n.prevention_offsets.size()>4u*1024u*1024u||s.entry_sizes_ebsp.size()>65535)
+        fail("HEVC subset arguments/budget");
+    const auto end=n.rbsp.size()+n.prevention_offsets.size();
+    std::size_t previous=0;bool first=true;
+    for(auto pos:n.prevention_offsets){
+        if(pos<2||pos>=end||(!first&&pos<=previous))fail("HEVC subset EPB order/range");
+        previous=pos;first=false;
+    }
+    auto rb=[&](std::size_t e){
+        const auto skipped=static_cast<std::size_t>(std::lower_bound(n.prevention_offsets.begin(),n.prevention_offsets.end(),e)-n.prevention_offsets.begin());
+        if(skipped>e)fail("HEVC subset EPB range");
+        return e-skipped;
+    };
+    std::size_t e=s.data_ebsp_offset,r=s.data_rbsp_offset;
+    if(e>=end||r>=n.rbsp.size()||rb(e)!=r)fail("HEVC subset header offsets");
+    std::vector<HevcSubstream> out;out.reserve(s.entry_sizes_ebsp.size()+1);
+    auto append=[&](std::size_t next){
+        const auto nr=rb(next);
+        if(next<=e||nr<=r||nr>n.rbsp.size())fail("HEVC empty subset");
+        out.push_back({e,next-e,r,nr-r});e=next;r=nr;
+    };
+    for(auto len:s.entry_sizes_ebsp){
+        if(!len||len>=end-e)fail("HEVC subset entry range");
+        append(e+static_cast<std::size_t>(len));
+    }
+    append(end);
+    return out;
+}
+HevcDecodeScope inspect_hevc_scope(const HevcPicture& p) noexcept{
+    const auto& s=p.sps.core;const auto& x=s.prefix;const auto& q=p.pps;
+    HevcDecodeScope out;auto& f=out.deferred_flags;
+    if(!x.separate_plane&&x.chroma==1&&x.luma_depth==x.chroma_depth){
+        if(x.luma_depth==8)out.sample=HevcSampleClass::yuv420_8;
+        if(x.luma_depth==10)out.sample=HevcSampleClass::yuv420_10;
+    }else if(!x.separate_plane&&x.chroma==0){
+        if(x.luma_depth==8)out.sample=HevcSampleClass::mono8;
+        if(x.luma_depth==10)out.sample=HevcSampleClass::mono10;
+    }
+    if(out.sample==HevcSampleClass::outside)f|=scope_sample;
+    const auto& pr=x.ptl.general;
+    const bool mono=x.chroma==0;
+    // Main/Main10/Main Still Picture family; monochrome RExt is a separate target.
+    // Compatibility signaling alone is not proof of profile conformance.
+    const bool profile=mono?signals(pr,4):signals(pr,2)||(x.luma_depth==8&&(signals(pr,1)||signals(pr,3)));
+    if(pr.space||!profile)f|=scope_profile;
+    if(x.sublayers!=1||p.vps.prefix.sublayers!=1||p.vps.prefix.layers!=1)f|=scope_sublayers;
+    if(s.pcm)f|=scope_pcm;
+    if(s.scaling_enabled||q.scaling_present)f|=scope_scaling;
+    if(q.transform_skip)f|=scope_transform_skip;
+    if(q.transquant_bypass)f|=scope_bypass;
+    if(p.sps.range_flags||q.cross_component||q.chroma_qp_list||q.sao_luma_scale||q.sao_chroma_scale||q.transform_skip_log2!=2)f|=scope_range_tools;
+    if(q.tiles)f|=scope_tiles;
+    if(q.wpp)f|=scope_wpp;
+    if(p.slices.size()!=1)f|=scope_multi_slice;
+    if(p.sps.vui&&p.sps.vui->field_seq)f|=scope_field;
+    return out;
+}
+}
