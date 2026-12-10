@@ -11,7 +11,9 @@ def run(exe,*args):
     return subprocess.run([str(exe),*map(str,args)],capture_output=True,text=True,timeout=120)
 def save():
     (out/"report.json").write_text(json.dumps(rows,indent=2))
-for w,h in ((64,64),(96,80),(192,128)):
+sizes=((64,64),(96,80),(192,128)) if len(sys.argv)==4 else ((66,70),(130,98),(320,240))
+assert len(sys.argv)==4 or sys.argv[4]=='extended'
+for w,h in sizes:
     for depth in (8,10):
         for alpha in (0,1):
             for pattern in (0,1):
