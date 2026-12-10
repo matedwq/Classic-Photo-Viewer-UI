@@ -144,3 +144,6 @@ P2.4c.1 Linux mandatory284 analytical/libtiff decoded tile comparisons,32 libtif
 
 
 P2.4d.1 28th CTest2 exact/436 truncated; Linux449 analytical converted BigTIFF,64 independent libtiff BigTIFF writer,32 malformed/high-bit truncation checks. Prior1639 classic TIFF mandatory. CI pending.
+
+
+P2.4d.1 run 48449186950 FAILED at empty-input diagnostic probe; positive BigTIFF513/513 and CTest28/28 both passed. P2.4d.1a corrects probe to exercise decoder on zero bytes; all32 malformed assertions remain mandatory. Full regression CI pending; P2.4e only after PASS. Main unchanged.

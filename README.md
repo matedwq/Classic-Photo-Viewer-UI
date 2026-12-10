@@ -112,3 +112,6 @@ P2.4b.3 native TIFF DEFLATE/Predictor2 PASS; P2.4c.1 native classic TIFF tiles i
 
 
 P2.4c.1 classic TIFF Tiles PASS; P2.4d.1 native BigTIFF container in qualification, within256MiB input cap. No TIFF GUI yet.
+
+
+P2.4d.1 run 48449186950 FAILED at empty-input diagnostic probe; positive BigTIFF513/513 and CTest28/28 both passed. P2.4d.1a corrects probe to exercise decoder on zero bytes; all32 malformed assertions remain mandatory. Full regression CI pending; P2.4e only after PASS. Main unchanged.

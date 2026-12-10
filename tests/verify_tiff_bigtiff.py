@@ -63,6 +63,7 @@ for folder,key in (("tiff-baseline","valid"),("tiff-zip-lzw-predictor-alpha","va
         verify(path,entry["sha256"])
         report["converted"].append({"file":path.name,"sha256":entry["sha256"]})
 assert len(report["converted"])==449
+print("BigTIFF analytical conversion: 449/449 exact PASS",flush=True)
 
 lib=C.CDLL(ctypes.util.find_library("tiff") or "libtiff.so.6")
 lib.TIFFOpen.argtypes=[C.c_char_p,C.c_char_p];lib.TIFFOpen.restype=C.c_void_p
@@ -108,6 +109,7 @@ for order in ("l","b"):
                 verify(path,digest)
                 report["libtiff_writer"].append({"file":path.name,"sha256":digest})
 assert len(report["libtiff_writer"])==64
+print("BigTIFF independent libtiff writer: 64/64 exact PASS",flush=True)
 
 # Corrupt a real converted little-endian strip file, including high-bit
 # values whose low 32 bits point at valid data.
@@ -150,7 +152,7 @@ for k in range(16):invalid[f"header-prefix-{k}"]=good[:k]
 for name,data in invalid.items():
     path=out/(name+".invalid");path.write_bytes(data);dest=out/"invalid.tmp"
     proc=subprocess.run([str(probe),str(path),str(dest)],capture_output=True,timeout=20)
-    assert proc.returncode==1 and b"invalid or unsupported TIFF" in proc.stderr and not dest.exists(),name
+    assert proc.returncode==1 and b"invalid or unsupported TIFF" in proc.stderr and not dest.exists(),(name,proc.returncode,proc.stderr.decode(errors="replace"),dest.exists())
     report["invalid"].append(name)
 assert len(report["invalid"])==32
 print("BigTIFF: 449/449 analytical conversion hashes exact, 64/64 libtiff-encoded files exact, 32/32 malformed rejected PASS",flush=True)
