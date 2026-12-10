@@ -9,7 +9,8 @@ param(
     [switch]$Png,
     [switch]$Apng,
     [switch]$Gif,
-    [switch]$Tiff
+    [switch]$Tiff,
+    [switch]$Webp
 )
 $ErrorActionPreference = 'Stop'
 if ($Progressive -and $Multiscan) { throw 'Select one JPEG fixture mode' }
@@ -19,6 +20,7 @@ if (($Png -or $Apng) -and $Jpeg) { throw 'Select one fixture mode' }
 if ($Png -and $Apng) { throw 'Select one PNG fixture mode' }
 if ($Gif -and ($Jpeg -or $Png -or $Apng)) { throw 'Select one fixture mode' }
 if ($Tiff -and ($Jpeg -or $Png -or $Apng -or $Gif)) { throw 'Select one fixture mode' }
+if ($Webp -and ($Jpeg -or $Png -or $Apng -or $Gif -or $Tiff)) { throw 'Select one fixture mode' }
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $probe = Join-Path $build 'Release\cpv_visual_probe.exe'
 $sample = Join-Path $build 'visual\cpv-reference-fixture.bmp'
@@ -34,9 +36,20 @@ if ($Jpeg) { $first = Join-Path $photos '01.jpg'; $last = Join-Path $photos '03.
 if ($Png -or $Apng) { $first = Join-Path $photos '01.png'; $last = Join-Path $photos '03.PNG'; $bad = Join-Path $photos '02.png' }
 if ($Gif) { $first = Join-Path $photos '01.gif'; $last = Join-Path $photos '03.GIF'; $bad = Join-Path $photos '02.gif' }
 if ($Tiff) { $first = Join-Path $photos '01.tif'; $last = Join-Path $photos '03.BTF'; $bad = Join-Path $photos '02.tiff' }
+if ($Webp) { $first = Join-Path $photos '01.webp'; $last = Join-Path $photos '03.WEBP'; $bad = Join-Path $photos '02.webp' }
 [byte[]]$bytes = [IO.File]::ReadAllBytes($sample)
 if ($bytes.Length -lt 58 -or $bytes[0] -ne 66 -or $bytes[1] -ne 77) { throw 'Invalid generated BMP fixture' }
-if ($Tiff) {
+if ($Webp) {
+    # Independently qualified 2x2 VP8L constant straight BGRA (10,20,30,128).
+    # Hand-assembled ANMF with 6x4 canvas, two offset rectangles, 30/40ms.
+    [IO.File]::WriteAllBytes($first,[byte[]]@(82,73,70,70,136,0,0,0,87,69,66,80,86,80,56,88,10,0,0,0,18,0,0,0,5,0,0,3,0,0,65,78,73,77,6,0,0,0,9,8,7,6,0,0,65,78,77,70,42,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,30,0,0,2,86,80,56,76,17,0,0,0,47,1,64,0,16,7,80,138,122,84,161,128,129,136,232,127,0,0,65,78,77,70,42,0,0,0,1,0,0,1,0,0,1,0,0,1,0,0,40,0,0,3,86,80,56,76,17,0,0,0,47,1,64,0,16,7,80,138,122,84,161,128,129,136,232,127,0,0))
+    [IO.File]::WriteAllBytes($last,[byte[]]@(82,73,70,70,136,0,0,0,87,69,66,80,86,80,56,88,10,0,0,0,18,0,0,0,5,0,0,3,0,0,65,78,73,77,6,0,0,0,9,8,7,6,2,0,65,78,77,70,42,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,30,0,0,2,86,80,56,76,17,0,0,0,47,1,64,0,16,7,80,138,122,84,161,128,129,136,232,127,0,0,65,78,77,70,42,0,0,0,1,0,0,1,0,0,1,0,0,1,0,0,40,0,0,3,86,80,56,76,17,0,0,0,47,1,64,0,16,7,80,138,122,84,161,128,129,136,232,127,0,0))
+    [IO.File]::WriteAllBytes($bad,[byte[]]@(82,73,70,70,4,0,0,0,87,69,66,80))
+    [IO.File]::WriteAllBytes((Join-Path $photos '04.bmp'),$bytes)
+    [IO.File]::WriteAllBytes((Join-Path $photos '05.webp'),[byte[]]@(82,73,70,70,30,0,0,0,87,69,66,80,86,80,56,76,17,0,0,0,47,1,64,0,16,7,80,138,122,84,161,128,129,136,232,127,0,0))
+    [IO.File]::WriteAllBytes((Join-Path $photos '06.webp'),[byte[]]@(82,73,70,70,86,0,0,0,87,69,66,80,86,80,56,88,10,0,0,0,18,0,0,0,5,0,0,3,0,0,65,78,73,77,6,0,0,0,9,8,7,6,0,0,65,78,77,70,42,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,30,0,0,2,86,80,56,76,17,0,0,0,47,1,64,0,16,7,80,138,122,84,161,128,129,136,232,127,0,0))
+    [IO.File]::WriteAllBytes((Join-Path $photos '07.gif'),[byte[]]@(71,73,70,56,55,97,1,0,1,0,128,0,0,41,23,17,0,0,0,44,0,0,0,0,1,0,1,0,0,2,2,68,1,0,59))
+} elseif ($Tiff) {
     # Independently constructed 9x5 straight RGBA classic TIFF, and 5x9
     # BigTIFF with orientation 6; both display as 9x5, distinct pixels.
     [IO.File]::WriteAllBytes($first,[Convert]::FromBase64String('SUkqAAgAAAAMAAABBAABAAAACQAAAAEBBAABAAAABQAAAAIBAwAEAAAAngAAAAMBAwABAAAAAQAAAAYBAwABAAAAAgAAABEBBAABAAAApgAAABIBAwABAAAAAQAAABUBAwABAAAABAAAABYBBAABAAAABQAAABcBBAABAAAAtAAAABwBAwABAAAAAQAAAFIBAwABAAAAAgAAAAAAAAAIAAgACAAIABEpU4AYLlalHzNZyiY4XO8tPV8UNEJiOTtHZV5CTGiDSVFrqBQrV5MbMFq4IjVd3Sk6YAIwP2MnN0RmTD5JaXFFTmyWTFNvuxctW6YeMl7LJTdh8Cw8ZBUzQWc6OkZqX0FLbYRIUHCpT1VzzhovX7khNGLeKDllAy8+aCg2Q2tNPUhuckRNcZdLUnS8Uld34R0xY8wkNmbxKztpFjJAbDs5RW9gQEpyhUdPdapOVHjPVVl79A=='))
@@ -145,6 +158,7 @@ if ($Png) { $artifact = Join-Path $build 'readonly-png-report'; if ($Acl) { $art
 if ($Apng) { $artifact = Join-Path $build 'readonly-apng-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-apng-acl-report' } }
 if ($Gif) { $artifact = Join-Path $build 'readonly-gif-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-gif-acl-report' } }
 if ($Tiff) { $artifact = Join-Path $build 'readonly-tiff-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-tiff-acl-report' } }
+if ($Webp) { $artifact = Join-Path $build 'readonly-webp-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-webp-acl-report' } }
 New-Item -ItemType Directory -Path $artifact -Force | Out-Null
 $savedAcls = @()
 try {
@@ -152,7 +166,7 @@ try {
         # Positive control: same token and same existing normal file/directory,
         # before adding deny rules. No actual write/delete operation.
         $control = Join-Path $reports 'access-control.txt'
-        $controlMode = if ($Tiff) { '--access-control-tiff' } elseif ($Gif) { '--access-control-gif' } elseif ($Png -or $Apng) { '--access-control-png' } elseif ($Jpeg) { '--access-control-jpeg' } else { '--access-control' }
+        $controlMode = if ($Webp) { '--access-control-webp' } elseif ($Tiff) { '--access-control-tiff' } elseif ($Gif) { '--access-control-gif' } elseif ($Png -or $Apng) { '--access-control-png' } elseif ($Jpeg) { '--access-control-jpeg' } else { '--access-control' }
         $p = Start-Process -FilePath $probe -WorkingDirectory $reports -ArgumentList @($controlMode,('"' + $photos + '"'),('"' + $control + '"')) -Wait -PassThru
         if (Test-Path -LiteralPath $control) { Get-Content -LiteralPath $control }
         if ($p.ExitCode -ne 0) { throw "ACL positive control failed: $($p.ExitCode)" }
@@ -192,10 +206,11 @@ try {
     if ($Apng) { $mode = if ($Acl) { '--readonly-apng-acl' } else { '--readonly-apng' } }
     if ($Gif) { $mode = if ($Acl) { '--readonly-gif-acl' } else { '--readonly-gif' } }
     if ($Tiff) { $mode = if ($Acl) { '--readonly-tiff-acl' } else { '--readonly-tiff' } }
+    if ($Webp) { $mode = if ($Acl) { '--readonly-webp-acl' } else { '--readonly-webp' } }
     $p = Start-Process -FilePath $probe -WorkingDirectory $reports -ArgumentList @($mode,('"' + $photos + '"'),('"' + $report + '"')) -Wait -PassThru
     if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report }
     if ($p.ExitCode -ne 0) { throw "Read-only operation probe failed: $($p.ExitCode)" }
-    if ($Tiff) {
+    if ($Tiff -or $Webp) {
         # Test-only Win32 enumeration on the runner's own window station/desktop.
         # Process.MainWindowHandle ignores invisible/owned windows and can
         # miss a real top-level viewer in a noninteractive runner session.
@@ -300,6 +315,7 @@ public static class CpvQualificationWindows {
     if ($Multiscan) { Write-Output 'SOF0 multiscan and SOF1 wide-DQT mixed-format read-only qualification PASS' }
     if ($Cmyk) { Write-Output 'CMYK/YCCK mixed-format read-only qualification PASS' }
     if ($Png) { Write-Output 'Static PNG and Adam7 mixed BMP/JPEG read-only and alpha painting qualification PASS' }
+    if ($Webp) { Write-Output 'WebP GUI animation and strict read-only qualification PASS' }
     Write-Output 'LastAccessTime excluded by design.'
 } finally {
     # Restore original test ACLs, directory first. Never touch any user paths.

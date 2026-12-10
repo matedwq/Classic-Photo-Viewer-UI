@@ -26,6 +26,7 @@
 #include "image_decode.hpp"
 #include "apng_playback.hpp"
 #include "gif_playback.hpp"
+#include "webp_playback.hpp"
 #include <variant>
 #include "version.hpp"
 #include "about_dialog.hpp"
@@ -72,13 +73,14 @@ UINT_PTR slideTimer=0;
 constexpr UINT slideIntervalMs=3000;
 UINT_PTR nextSlideTimer=100; // shared monotonically increasing timer IDs
 UINT_PTR animationTimer=0;
-// Both native codecs expose the same playback operations. Keep a single
+// All three native animation codecs expose the same playback operations. Keep a single
 // timer/rotation lifecycle, without changing either codec's loop semantics.
 class ViewerPlayback {
-    std::variant<cpv::ApngPlayback,cpv::GifPlayback> model_;
+    std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback> model_;
 public:
     explicit ViewerPlayback(cpv::Apng a):model_(std::in_place_type<cpv::ApngPlayback>,std::move(a)){}
     explicit ViewerPlayback(cpv::Gif g):model_(std::in_place_type<cpv::GifPlayback>,std::move(g)){}
+    explicit ViewerPlayback(cpv::WebpAnimation a):model_(std::in_place_type<cpv::WebpPlayback>,std::move(a)){}
     const cpv::Image& image() const noexcept{return std::visit([](const auto& p)->const cpv::Image&{return p.image();},model_);}
     std::size_t index() const noexcept{return std::visit([](const auto& p){return p.index();},model_);}
     std::uint64_t completed_plays() const noexcept{return std::visit([](const auto& p){return p.completed_plays();},model_);}
@@ -505,6 +507,12 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         }else if(cpv::has_gif_signature(data)){
             pending=std::make_unique<ViewerPlayback>(cpv::decode_gif(data));next=pending->image();
             if(pending->finished())pending.reset(); // single-frame GIF: no timer
+        }else if(cpv::has_webp_signature(data)){
+            const auto c=cpv::parse_webp(data);
+            if(c.animated){
+                pending=std::make_unique<ViewerPlayback>(cpv::decode_webp_animation(data));next=pending->image();
+                if(pending->finished())pending.reset();
+            }else next=cpv::decode_webp_frame(data,c.frames.front());
         }else next=cpv::decode_image(data);
         auto title=std::filesystem::path(absolutePath).filename().wstring()+L" - "+app;
         const bool transparent=hasTransparency(next);
@@ -522,20 +530,20 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
 #endif
         InvalidateRect(hwnd,nullptr,FALSE);return true;
     } catch(const std::exception&) {
-        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, PNG, APNG, GIF, TIFF and BigTIFF (supported profiles). The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
+        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, PNG, APNG, GIF, WebP, TIFF and BigTIFF (supported profiles). The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
         return false;
     }
 }
 void choose(HWND hwnd) {
     wchar_t path[32768]{};
     OPENFILENAMEW o{}; o.lStructSize=sizeof(o); o.hwndOwner=hwnd;
-    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
+    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.webp;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.webp;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
 }
 bool supportedExtension(const std::wstring& name){
     const auto ext=std::filesystem::path(name).extension().wstring();
-    for(const auto* value:{L".bmp",L".jpg",L".jpeg",L".png",L".apng",L".gif",L".tif",L".tiff",L".btf",L".tf8",L".bigtiff"})
+    for(const auto* value:{L".bmp",L".jpg",L".jpeg",L".png",L".apng",L".gif",L".webp",L".tif",L".tiff",L".btf",L".tf8",L".bigtiff"})
         if(CompareStringOrdinal(ext.c_str(),-1,value,-1,TRUE)==CSTR_EQUAL)return true;
     return false;
 }
@@ -1249,7 +1257,7 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
 }
 // Diagnostic only: request access to an existing fixture without performing
 // any write, rename, deletion, truncation or creation.
-bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool jpeg=false,bool png=false,bool gif=false,bool tiff=false){
+bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool jpeg=false,bool png=false,bool gif=false,bool tiff=false,bool webp=false){
     auto check=[&](const fs::path& path,DWORD access,DWORD flags,const char* name){
         SetLastError(0);
         HANDLE h=CreateFileW(path.c_str(),access,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
@@ -1260,7 +1268,7 @@ bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool 
         log<<"ACL "<<name<<" expected="<<(denied?"denied":"allowed")<<" error="<<error<<" "<<(ok?"PASS":"FAIL")<<"\n";
         log.flush();return ok;
     };
-    const auto file=dir/(tiff?L"03.BTF":gif?L"03.GIF":png?L"03.PNG":jpeg?L"03.JPEG":L"03.bmp");
+    const auto file=dir/(webp?L"03.WEBP":tiff?L"03.BTF":gif?L"03.GIF":png?L"03.PNG":jpeg?L"03.JPEG":L"03.bmp");
     const DWORD attrs=GetFileAttributesW(file.c_str());
     if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&FILE_ATTRIBUTE_READONLY)){
         log<<"ACL control file must not have ReadOnly attribute\n";return false;
@@ -1272,9 +1280,9 @@ bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool 
            check(dir,FILE_ADD_SUBDIRECTORY,FILE_FLAG_BACKUP_SEMANTICS,"directory add-directory handle")&&
            check(dir,FILE_DELETE_CHILD,FILE_FLAG_BACKUP_SEMANTICS,"directory delete-child handle");
 }
-int accessProbe(const fs::path& dir,const fs::path& report,bool jpeg=false,bool png=false,bool gif=false,bool tiff=false){
+int accessProbe(const fs::path& dir,const fs::path& report,bool jpeg=false,bool png=false,bool gif=false,bool tiff=false,bool webp=false){
     std::ofstream log(report);
-    return log&&verifyFixtureAccess(dir,false,log,jpeg,png,gif,tiff)?0:67;
+    return log&&verifyFixtureAccess(dir,false,log,jpeg,png,gif,tiff,webp)?0:67;
 }
 int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=false,bool jpeg=false,bool progressive=false,bool multiscan=false,bool cmyk=false,bool png=false,bool tiff=false){
     try{
@@ -1547,6 +1555,63 @@ int gifGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         return 0;
     }catch(const std::exception&){clearAnimation(hwnd);stopSlide(hwnd);return 83;}
 }
+int webpGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
+    try{
+        std::ofstream log(report);if(!log)return 84;
+        auto check=[&](bool ok,const char* name){log<<"WebP GUI "<<name<<": "<<(ok?"PASS":"FAIL")<<std::endl;if(!ok)throw std::runtime_error(name);};
+        const auto first=dir/L"01.webp",bad=dir/L"02.webp",finite=dir/L"03.WEBP",bmp=dir/L"04.bmp",still=dir/L"05.webp",single=dir/L"06.webp",gif=dir/L"07.gif";
+        if(acl)check(verifyFixtureAccess(dir,true,log,false,false,false,false,true),"ACL denied handles");
+        check((GetFileAttributesW(first.c_str())&FILE_ATTRIBUTE_READONLY)!=0,"read-only attribute");
+        check(supportedExtension(finite.wstring()),"uppercase extension");
+        check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&animation->index()==0&&image.width==6&&image.height==4&&imageHasAlpha,"open transparent infinite WebP");
+        const auto initial=image.pixels;auto old=animationTimer;
+        const auto start=GetTickCount64();bool delivered=false;MSG msg{};
+        while(GetTickCount64()-start<3000){
+            if(PeekMessageW(&msg,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+                if(msg.wParam==old){DispatchMessageW(&msg);delivered=true;break;}
+                DispatchMessageW(&msg);
+            }else Sleep(1);
+        }
+        check(delivered&&animation->index()==1&&animationTimer&&animationTimer!=old,"real WM_TIMER advance");
+        const auto second=image.pixels;check(second!=initial,"changed canvas");
+        SendMessageW(hwnd,WM_TIMER,old,0);check(animation->index()==1&&image.pixels==second,"stale timer ignored");
+        SendMessageW(hwnd,WM_COMMAND,Rotate,0);check(image.width==4&&image.height==6&&animationTurns==1,"rotate animated WebP");
+        const auto preserved=image.pixels;const auto timer=animationTimer;
+        check(!load(hwnd,bad.wstring(),true)&&animationTimer==timer&&image.pixels==preserved&&animationTurns==1&&fs::path(current)==first,"failed load preserves animation");
+        SendMessageW(hwnd,WM_TIMER,animationTimer,0);
+        SendMessageW(hwnd,WM_COMMAND,RotateBack,0);
+        check(animation->index()==0&&animation->completed_plays()==1&&image.pixels==initial&&animationTurns==0,"loop reset and inverse rotation");
+        for(unsigned j=0;j<6;++j){check(animationTimer!=0,"infinite timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
+        check(animation->index()==0&&animation->completed_plays()==4&&image.pixels==initial&&!animation->finished(),"infinite repeated canvases");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==finite&&animation&&animationTimer,"skip corrupt and uppercase WebP");
+        check(setFull(hwnd,true)&&full,"fullscreen WebP");
+        const auto finiteStart=GetTickCount64();unsigned events=0;
+        while(animationTimer&&GetTickCount64()-finiteStart<5000){
+            if(PeekMessageW(&msg,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+                if(msg.wParam==animationTimer)++events;
+                DispatchMessageW(&msg);
+            }else Sleep(1);
+        }
+        const auto elapsed=GetTickCount64()-finiteStart;
+        log<<"WebP real timer 2 plays: nominal_ms=140 elapsed_ms="<<elapsed<<" events="<<events<<std::endl;
+        check(animation&&animation->finished()&&!animationTimer&&animation->index()==1&&animation->completed_plays()==2&&events==4,"finite two total plays and last frame");
+        check(elapsed>=120&&elapsed<=4500,"finite wall-clock duration");
+        check(setFull(hwnd,false)&&!full,"exit fullscreen");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==bmp&&!animation&&!animationTimer,"WebP to BMP");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==still&&!animation&&!animationTimer&&image.width==2&&image.height==2&&imageHasAlpha,"static alpha WebP");
+        check(image.pixels==std::vector<std::uint8_t>({10,20,30,128,10,20,30,128,10,20,30,128,10,20,30,128}),"static BGRA exact");
+        SendMessageW(hwnd,WM_COMMAND,Actual,0);SendMessageW(hwnd,WM_COMMAND,Fit,0);
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==single&&!animation&&!animationTimer&&image.width==6&&image.height==4,"single ANMF static");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==gif&&!animation&&!animationTimer,"WebP to static GIF");
+        check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&animation->index()==0&&image.pixels==initial,"reopen resets");
+        check(startSlide(hwnd)&&slideTimer&&slideTimer!=animationTimer,"independent slideshow timer");
+        old=animationTimer;SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+        check(fs::path(current)==finite&&animation&&animationTimer&&animationTimer!=old&&animation->index()==0&&slideshow,"slideshow replaces WebP");
+        SendMessageW(hwnd,WM_TIMER,old,0);check(animation->index()==0,"old timer ignored after replacement");
+        stopSlide(hwnd);clearAnimation(hwnd);check(!animation&&!animationTimer&&!slideTimer,"cleanup");
+        return 0;
+    }catch(const std::exception&){clearAnimation(hwnd);stopSlide(hwnd);return 85;}
+}
 int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
     try{
         fs::create_directories(dir);
@@ -1715,6 +1780,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
         resultProbe=gifGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false);
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-gif-acl")==0)
         resultProbe=gifGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control-webp")==0)
+        resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-webp")==0)
+        resultProbe=webpGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-webp-acl")==0)
+        resultProbe=webpGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control-tiff")==0)
         resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,true);
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-tiff")==0)

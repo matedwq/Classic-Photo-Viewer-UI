@@ -3,6 +3,7 @@
 #include "tiff.hpp"
 #include "png.hpp"
 #include "gif_playback.hpp"
+#include "webp_playback.hpp"
 #include <array>
 #include <algorithm>
 #include <stdexcept>
@@ -23,6 +24,11 @@ Image decode_image(std::span<const std::uint8_t> b){
     constexpr std::array<std::uint8_t,8> png{137,80,78,71,13,10,26,10};
     if(b.size()>=png.size()&&std::equal(png.begin(),png.end(),b.begin()))return decode_png(b);
     if(has_gif_signature(b)){GifPlayback p(decode_gif(b));return p.image();}
+    if(has_webp_signature(b)){
+        const auto c=parse_webp(b);
+        if(c.animated){WebpPlayback p(decode_webp_animation(b));return p.image();}
+        return decode_webp_frame(b,c.frames.front());
+    }
     throw std::runtime_error("Unsupported image signature");
 }
 }

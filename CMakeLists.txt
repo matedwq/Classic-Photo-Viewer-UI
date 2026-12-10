@@ -363,3 +363,6 @@ target_link_libraries(webp_playback_tests PRIVATE cpv_codec)
 add_test(NAME native_webp_playback COMMAND webp_playback_tests)
 add_executable(webp_playback_probe tools/webp_playback_probe.cpp)
 target_link_libraries(webp_playback_probe PRIVATE cpv_codec)
+
+add_executable(webp_dispatch_probe tools/webp_dispatch_probe.cpp)
+target_link_libraries(webp_dispatch_probe PRIVATE cpv_codec)
