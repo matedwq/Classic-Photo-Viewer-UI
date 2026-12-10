@@ -136,3 +136,6 @@ P2.4e.4a PASS 48457621434,29/29 both, JPEG separated96/96 max1 worst mean0.0102,
 
 
 Latest P2.4e.4b PASS 48458489598,29/29 both, FillOrder448, total3412. P2.4e.4c supported-profile review recorded TIFF_SCOPE.md. P2.4f.1 GUI/strict read-only CI pending; final P2.4g next. Stable Windows x64 after entire P2.4; main unchanged.
+
+
+P2.4f.1 PASS 48459633511: TIFF/BigTIFF GUI, alpha, navigation and strict read-only. P2.4g.1 0.0.2.0 Windows x64 candidate final qualification: 3412 direct/dispatch parity, malformed corpus, actual EXE normal/ACL launch, PE version/import audit and full regression CI pending. Public artwork rights gate remains; main and stable0.0.1.0 unchanged.

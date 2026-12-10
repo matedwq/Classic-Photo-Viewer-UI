@@ -165,3 +165,6 @@ P2.4e.4b Linux440 independent libtiff lossless FillOrder2,8 JPEG,4 invalid. Corr
 
 
 P2.4f.1 native TIFF/BigTIFF positive dispatch, four truncated magic cases; Windows TIFF and oriented BigTIFF RGBA mixed folder probe, exact first pixel, alpha normal/fullscreen, rotate/zoom/pan, preserve failed load, mixed navigation/slideshow, snapshot/ACL/ADS. Prior3412 and29 CTest mandatory. CI pending.
+
+
+P2.4f.1 PASS 48459633511: TIFF/BigTIFF GUI, alpha, navigation and strict read-only. P2.4g.1 0.0.2.0 Windows x64 candidate final qualification: 3412 direct/dispatch parity, malformed corpus, actual EXE normal/ACL launch, PE version/import audit and full regression CI pending. Public artwork rights gate remains; main and stable0.0.1.0 unchanged.

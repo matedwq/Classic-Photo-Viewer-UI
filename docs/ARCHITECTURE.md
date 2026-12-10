@@ -143,3 +143,6 @@ P2.4e.4b normalizes raw block bytes for FillOrder2 before uncompressed/PackBits/
 
 
 P2.4f.1 TIFF/BigTIFF static dispatch via decode_image; same transactional load, memory-only transform/alpha compositor and read-only handles as other formats. First IFD only, supported profile in TIFF_SCOPE.md.
+
+
+P2.4f.1 PASS 48459633511: TIFF/BigTIFF GUI, alpha, navigation and strict read-only. P2.4g.1 0.0.2.0 Windows x64 candidate final qualification: 3412 direct/dispatch parity, malformed corpus, actual EXE normal/ACL launch, PE version/import audit and full regression CI pending. Public artwork rights gate remains; main and stable0.0.1.0 unchanged.

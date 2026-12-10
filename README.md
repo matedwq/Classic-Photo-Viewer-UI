@@ -133,3 +133,6 @@ P2.4e.4a JPEG CMYK and planar RGB/CMYK PASS; P2.4e.4b FillOrder2 interoperabilit
 
 
 P2.4e.4b FillOrder2 PASS; P2.4e.4c scope review in [TIFF_SCOPE.md](docs/TIFF_SCOPE.md). P2.4f.1 native TIFF/BigTIFF GUI dispatch and strict read-only in qualification. Stable release still 0.0.1.0.
+
+
+P2.4f.1 PASS 48459633511: TIFF/BigTIFF GUI, alpha, navigation and strict read-only. P2.4g.1 0.0.2.0 Windows x64 candidate final qualification: 3412 direct/dispatch parity, malformed corpus, actual EXE normal/ACL launch, PE version/import audit and full regression CI pending. Public artwork rights gate remains; main and stable0.0.1.0 unchanged.

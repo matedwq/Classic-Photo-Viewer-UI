@@ -166,3 +166,6 @@ P2.4e.4a PASS 48457621434. P2.4e.4b FillOrder2 interoperability CI pending; next
 
 
 P2.4e.4b PASS 48458489598. P2.4e.4c scope review documented TIFF_SCOPE.md. P2.4f.1 native TIFF/BigTIFF signature dispatch, open/navigation and read-only CI pending; next P2.4g final qualification.
+
+
+P2.4f.1 PASS 48459633511: TIFF/BigTIFF GUI, alpha, navigation and strict read-only. P2.4g.1 0.0.2.0 Windows x64 candidate final qualification: 3412 direct/dispatch parity, malformed corpus, actual EXE normal/ACL launch, PE version/import audit and full regression CI pending. Public artwork rights gate remains; main and stable0.0.1.0 unchanged.

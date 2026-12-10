@@ -194,6 +194,34 @@ try {
     if ($Tiff) { $mode = if ($Acl) { '--readonly-tiff-acl' } else { '--readonly-tiff' } }
     $p = Start-Process -FilePath $probe -WorkingDirectory $reports -ArgumentList @($mode,('"' + $photos + '"'),('"' + $report + '"')) -Wait -PassThru
     if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report }
+    if ($p.ExitCode -ne 0) { throw "Read-only operation probe failed: $($p.ExitCode)" }
+    if ($Tiff) {
+        # Exercise the real distributable executable, not only the visual probe.
+        # The source snapshot below also covers these launches under denied ACLs.
+        $viewer = Join-Path $build 'Release\ClassicPhotoViewer.exe'
+        foreach ($path in @($first,$last)) {
+            $expected = [IO.Path]::GetFileName($path) + ' - Classic Photo Viewer UI'
+            $process = Start-Process -FilePath $viewer -WorkingDirectory $reports -ArgumentList ('"' + $path + '"') -PassThru
+            try {
+                $ready = $false
+                $clock = [Diagnostics.Stopwatch]::StartNew()
+                while ($clock.ElapsedMilliseconds -lt 15000) {
+                    $process.Refresh()
+                    if ($process.HasExited) { throw "Production viewer exited prematurely: $($process.ExitCode)" }
+                    if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -ceq $expected) { $ready = $true; break }
+                    Start-Sleep -Milliseconds 100
+                }
+                if (!$ready) { throw "Production viewer did not open $expected" }
+                if (!$process.CloseMainWindow() -or !$process.WaitForExit(10000)) { throw 'Production viewer failed graceful close' }
+                if ($process.ExitCode -ne 0) { throw "Production viewer exit $($process.ExitCode)" }
+                "Production EXE launch/close: $expected PASS" | Add-Content -LiteralPath $report
+                Write-Output "Production EXE launch/close: $expected PASS"
+            } finally {
+                if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
+                $process.Dispose()
+            }
+        }
+    }
     $after = @(Get-Snapshot $photos)
     $afterJson = ConvertTo-Json -InputObject $after -Depth 8
     $afterJson | Set-Content -LiteralPath (Join-Path $reports 'after.json') -Encoding UTF8
