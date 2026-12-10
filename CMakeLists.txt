@@ -19,7 +19,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-add_library(cpv_codec STATIC src/bmp.cpp src/asset_pack.cpp src/asset_entropy.cpp src/deflate.cpp src/png.cpp src/apng.cpp src/apng_canvas.cpp src/apng_playback.cpp src/gif.cpp src/gif_playback.cpp src/webp_container.cpp src/webp_lossless.cpp src/webp_vp8.cpp src/webp_vp8_residual.cpp src/webp_vp8_reconstruct.cpp src/webp_vp8_filter.cpp src/webp_vp8_color.cpp src/webp_alpha.cpp src/webp_animation.cpp src/webp_canvas.cpp src/webp_playback.cpp src/tiff.cpp src/tiff_packbits.cpp src/tiff_lzw.cpp src/tiff_predictor.cpp src/tiff_fax.cpp src/toolbar_art.cpp src/jpeg.cpp src/image_decode.cpp src/jpeg_idct.cpp src/jpeg_idct_avx2.cpp src/jpeg_color.cpp src/jpeg_color_avx2.cpp)
+add_library(cpv_codec STATIC src/bmff.cpp src/bmp.cpp src/asset_pack.cpp src/asset_entropy.cpp src/deflate.cpp src/png.cpp src/apng.cpp src/apng_canvas.cpp src/apng_playback.cpp src/gif.cpp src/gif_playback.cpp src/webp_container.cpp src/webp_lossless.cpp src/webp_vp8.cpp src/webp_vp8_residual.cpp src/webp_vp8_reconstruct.cpp src/webp_vp8_filter.cpp src/webp_vp8_color.cpp src/webp_alpha.cpp src/webp_animation.cpp src/webp_canvas.cpp src/webp_playback.cpp src/tiff.cpp src/tiff_packbits.cpp src/tiff_lzw.cpp src/tiff_predictor.cpp src/tiff_fax.cpp src/toolbar_art.cpp src/jpeg.cpp src/image_decode.cpp src/jpeg_idct.cpp src/jpeg_idct_avx2.cpp src/jpeg_color.cpp src/jpeg_color_avx2.cpp)
 # Keep the baseline translation units free of AVX requirements.
 if(MSVC)
   set_source_files_properties(src/jpeg_idct_avx2.cpp src/jpeg_color_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2;/fp:strict")
@@ -369,3 +369,9 @@ target_link_libraries(webp_dispatch_probe PRIVATE cpv_codec)
 
 add_executable(webp_benchmark tools/webp_benchmark.cpp)
 target_link_libraries(webp_benchmark PRIVATE cpv_codec)
+
+add_executable(bmff_tests tests/bmff_tests.cpp)
+target_link_libraries(bmff_tests PRIVATE cpv_codec)
+add_test(NAME native_bmff COMMAND bmff_tests)
+add_executable(bmff_probe tools/bmff_probe.cpp)
+target_link_libraries(bmff_probe PRIVATE cpv_codec)
