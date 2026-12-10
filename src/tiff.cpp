@@ -9,11 +9,19 @@
 #include <array>
 #include <map>
 #include <stdexcept>
+#include <utility>
 namespace cpv {
 namespace {
 using View=std::span<const std::uint8_t>;
 constexpr std::size_t limit=256u*1024u*1024u;
 [[noreturn]] void bad(){throw std::runtime_error("invalid or unsupported TIFF");}
+constexpr std::uint8_t reverseBits(std::uint8_t v){
+    unsigned x=v;
+    x=((x&0x55u)<<1)|((x>>1)&0x55u);
+    x=((x&0x33u)<<2)|((x>>2)&0x33u);
+    return static_cast<std::uint8_t>((x<<4)|(x>>4));
+}
+static_assert(reverseBits(0x12)==0x48&&reverseBits(0x80)==1);
 struct Reader {
     View b;bool little;
     View at(std::uint64_t p,std::uint64_t n) const {
@@ -132,10 +140,10 @@ Image decode_tiff(View bytes){
     const auto faxOptions=compression==3?scalar(292,0):compression==4?scalar(293,0):0u;
     if(fax&&(compression==3?(faxOptions&~5u)!=0:faxOptions!=0))bad();
     if(predictor==2&&((depth!=8&&depth!=16)||(compression!=5&&!zlibCompression)))bad();
-    // FillOrder=2 is supported for packed samples only; byte/word
-    // bit-reversal semantics are deferred rather than silently ignored.
+    // Normalize raw storage bytes before byte-oriented codecs.
+    // Fax reads the declared bit order itself; JPEG markers stay unchanged.
     const auto fill=scalar(266,1);
-    if(fill!=1&&!(fill==2&&depth<8&&compression!=5&&!zlibCompression))bad();
+    if(fill!=1&&fill!=2)bad();
     unsigned hsub=1,vsub=1;
     View jpegTables{};
     if(jpeg){
@@ -289,6 +297,12 @@ Image decode_tiff(View bytes){
         for(unsigned p=0;p<planes;++p){
             const auto i=std::size_t(p)*blocks+s;
             raw[p]=r.at(offsets[i],counts[i]);
+            std::vector<std::uint8_t> normalized;
+            if(fill==2&&!fax){
+                normalized.resize(raw[p].size());
+                std::transform(raw[p].begin(),raw[p].end(),normalized.begin(),reverseBits);
+                raw[p]=normalized;
+            }
             if(fax){
                 decoded[p]=decode_tiff_fax(raw[p],blockWidth,static_cast<unsigned>(nr),compression,faxOptions,fill);
                 raw[p]=decoded[p];
@@ -301,6 +315,9 @@ Image decode_tiff(View bytes){
             }else if(zlibCompression){
                 try{decoded[p]=deflate::inflate_zlib(raw[p],rowBytes*nr);}
                 catch(const std::runtime_error&){bad();}
+                raw[p]=decoded[p];
+            }else if(fill==2){
+                decoded[p]=std::move(normalized);
                 raw[p]=decoded[p];
             }
             if(predictor==2)undo_tiff_predictor2(decoded[p],rowBytes,depth,planar==2?1:spp,little);
@@ -321,7 +338,7 @@ Image decode_tiff(View bytes){
                 unsigned v=0;
                 for(unsigned k=0;k<depth;++k){
                     auto pos=bit+k;
-                    v=(v<<1)|((bytes[pos/8]>>(fill==1||fax?7-pos%8:pos%8))&1u);
+                    v=(v<<1)|((bytes[pos/8]>>(7-pos%8))&1u);
                 }
                 return v;
             };

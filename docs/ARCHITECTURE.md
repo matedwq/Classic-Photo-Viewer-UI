@@ -137,3 +137,6 @@ P2.4e.3 tiff_fax.hpp/.cpp native T.4 Huffman trie, row-independent MH, reference
 
 
 P2.4e.4a TIFF JPEG7 normal-ink CMYK and monochrome separate plane reconstruction, TIFF orientation applied once; YCbCr planar remains unsupported.
+
+
+P2.4e.4b normalizes raw block bytes for FillOrder2 before uncompressed/PackBits/LZW/DEFLATE; canonical MSB samples, fax handles bit order internally, JPEG bytes unchanged.

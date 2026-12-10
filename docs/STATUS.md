@@ -1,20 +1,20 @@
 # Текущее состояние проекта
 
-**2026-12-10 — P2.4e.4a TIFF JPEG CMYK & Planar RGB/CMYK, CI pending.**
+**2026-12-10 — P2.4e.4b TIFF FillOrder Interoperability, CI pending.**
 
 Репозиторий matedwq/Classic-Photo-Viewer-UI; рабочая ветка P1_native_ui_bmp. [План](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тесты](TESTING.md) · [История](HISTORY.md) · [Handoff](HANDOFF.md).
 
 ## Последний успешный checkpoint
 
-[P2.4e.3 run 48456606840](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48456606840) SUCCESS, source 0fd72f35b151e94dff4f79db9fedd3519dd2e6c9c746570c057c1e543a3a85b7. Windows/Linux29/29, native fax12/12 and10 malformed, independent libtiff writer/sample204/204 exact,6 malformed; previous2664 TIFF gates PASS, total2868 main corpus. WIC6/6; mandatory gates PASS, optional Pillow JPEG SKIP. EXE784384 bytes, [artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48456606840/artifacts/16360405042). No separately surfaced fax report artifact in queried listing.
+[P2.4e.4a run 48457621434](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48457621434) SUCCESS, source 96f5a0f00335a0cb8922d6b1a44a342ac847e97e9aa9d885e236644b56a26d30. Windows/Linux29/29, JPEG RGB planar/CMYK chunky/planar96/96, max1 worst mean0.0102,6 malformed; previous2868 corpus PASS, total2964. Optional Pillow JPEG SKIP; all mandatory gates PASS. [Windows x64 artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48457621434/artifacts/16359629009), [JPEG separated oracle](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48457621434/artifacts/16359244988).
 
 ## Current work
 
-P2.4e.4a adds JPEG7 8-bit baseline conventional four-ink CMYK chunky and planar RGB/CMYK (also single-component grayscale separate layout). TIFF controls normal ink polarity, not standalone Adobe APP14 convention. Planar segments decode individually with fresh tables/state, then combine by TIFF plane order into oriented BGRA; existing block-group cap includes four-byte grayscale intermediate per plane. All existing JPEG tags/geometry/budgets retained. Independent Linux96 libtiff-generated files across II/MM, classic/BigTIFF, strips/tiles, RGB planar + CMYK chunky/planar, four JPEGTables modes; libtiff decoded samples used for expected BGRA, max channel5 and mean<=1,6 malformed. Existing29 CTest and2868 corpus retained. CI pending. JPEG YCbCr planar deferred for distinct subsampled-plane geometry and upsampling; old JPEG6, arbitrary ink sets, JPEG alpha, progressive/extended JPEG-in-TIFF not supported. Previous malformed CMYK test renamed to non-JPEG payload; invalid bytes unchanged.
+P2.4e.4b fixes FillOrder2 at storage-block boundary. Local independent libtiff experiment: 11 matched pairs at 8/16 bits (uncompressed, PackBits, LZW, both DEFLATE IDs; JPEG8): raw storage reversed bytewise for first10, JPEG unchanged. Reference https://libtiff.gitlab.io/libtiff/api/group__libtiff__private__image__transfers.html . Independently implemented bit reversal before decompression, canonical MSB output for all sample depths, fax consumes FillOrder itself, JPEG markers unchanged. Correct 18 prior synthetic PackBits FillOrder2 fixtures (reverse compressed bytes rather than pre-compression samples), keep counts and expected pixels, replace obsolete invalid16-bit FillOrder2 assertion with reserved0. Previous corpus2964 retained with corrected encoding. New Linux440 lossless libtiff-generated FillOrder2 fixtures, full native sample/analytical BGRA oracle,8 JPEG fixtures max5 mean1,4 malformed. CI pending. No external production codec. Existing29 CTest retained. Existing bounds retained; normalization uses one bounded raw-block scratch.
 
 ## Scope review before GUI/release
 
-CCITT MH/Group3/Group4 now PASS (no uncompressed extension). Remaining: old JPEG6, planar YCbCr and non-JPEG YCbCr/non-default JPEG color ranges, compressed FillOrder2 for other codecs (audit PackBits synthetic fixtures against independent writer), legacy reversed LZW, associated WhiteIsZero/palette/packed alpha, signed/float/Predictor3. Next P2.4e.4b FillOrder interoperability and scope closure; assess remaining YCbCr/OJPEG/other variants explicitly, document unsupported in release rather than claim universal support. ICC/HDR and multipage P6, >256MiB random access P5. No TIFF GUI yet, no external production codec.
+CCITT and JPEG CMYK/planar RGB/CMYK PASS. Remaining: old JPEG6, planar YCbCr and non-JPEG YCbCr/non-default JPEG color ranges, legacy reversed LZW, associated WhiteIsZero/palette/packed alpha, signed/float/Predictor3. Next P2.4e.4c remaining compatibility review; explicit release scope, not universal TIFF support. ICC/HDR and multipage P6, >256MiB random access P5. No TIFF GUI yet; P2.4f then final qualification.
 
 ## Release and constraints
 

@@ -159,3 +159,6 @@ P2.4e.3 29th CTest12 exact/10 malformed, Linux204 independent libtiff writer/nat
 
 
 P2.4e.4a Linux96 libtiff JPEG fixtures compared with decoded samples, max5 mean1,6 malformed; prior2868 and29 CTest mandatory. CI pending.
+
+
+P2.4e.4b Linux440 independent libtiff lossless FillOrder2,8 JPEG,4 invalid. Correct prior PackBits fixture encoding; 18 affected fixtures retain expected pixels and corpus size. Existing29 CTest and2964 corpus mandatory. CI pending.

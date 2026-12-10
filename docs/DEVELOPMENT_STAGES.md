@@ -160,3 +160,6 @@ P2.4e.2 PASS 48455405925. P2.4e.3 native CCITT Compression2/3/4 in CI; remaining
 
 
 P2.4e.3 PASS 48456606840. P2.4e.4a JPEG CMYK and planar RGB/CMYK CI pending; next P2.4e.4b FillOrder interoperability.
+
+
+P2.4e.4a PASS 48457621434. P2.4e.4b FillOrder2 interoperability CI pending; next P2.4e.4c scope review.

@@ -127,3 +127,6 @@ P2.4e.2 TIFF orientation and CMYK PASS; P2.4e.3 native CCITT 2/3/4 in qualificat
 
 
 P2.4e.3 native TIFF CCITT PASS; P2.4e.4a JPEG CMYK and planar RGB/CMYK in qualification. No TIFF GUI yet.
+
+
+P2.4e.4a JPEG CMYK and planar RGB/CMYK PASS; P2.4e.4b FillOrder2 interoperability in qualification. No TIFF GUI yet.

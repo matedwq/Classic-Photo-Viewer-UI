@@ -30,7 +30,6 @@ def build(endian,photo,depth,fill=1,omit_bits=False,change=None):
         if depth<8:
             bits="".join(format(v,f"0{depth}b") for v in samples)
             bits=bits.ljust((len(bits)+7)//8*8,"0")
-            if fill==2:bits="".join(bits[i:i+8][::-1] for i in range(0,len(bits),8))
             raw.append(bytes(int(bits[i:i+8],2) for i in range(0,len(bits),8)))
         elif depth==8:raw.append(bytes(samples))
         else:raw.append(pack("H"*len(samples),*samples))
@@ -45,6 +44,9 @@ def build(endian,photo,depth,fill=1,omit_bits=False,change=None):
     strips=[b"".join(raw[i:i+rows]) for i in range(0,h,rows)]
     if lzw:strips=[encode_strip(strip) for strip in strips]
     if zip_code:strips=[zlib.compress(strip,(i%3)*4) for i,strip in enumerate(strips)]
+    if fill==2:
+        reverse=bytes(int(f"{v:08b}"[::-1],2) for v in range(256))
+        strips=[strip.translate(reverse) for strip in strips]
     offsets=[]
     for strip in strips:offsets.append(len(data));data+=strip
     if len(data)%2:data+=b"\0"
@@ -84,7 +86,7 @@ invalid={
     "short-colormap":build("<",3,4,change={320:(3,[0]*47)})[0],
     "wrong-colormap-type":build("<",3,4,change={320:(4,[0]*48)})[0],
     "bad-fill":build("<",1,4,change={266:(3,[3])})[0],
-    "unsupported-fill16":build(">",1,16,change={266:(3,[2])})[0],
+    "invalid-fill16":build(">",1,16,change={266:(3,[0])})[0],
     "rgb-packed":build("<",2,4)[0],
     "mixed-depth":build("<",2,8,change={258:(3,[8,16,8])})[0],
 }

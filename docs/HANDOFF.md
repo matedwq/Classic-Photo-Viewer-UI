@@ -130,3 +130,6 @@ P2.4e.2 PASS 48455405925,28/28 both,352 new images,2664 total. P2.4e.3 CCITT MH/
 
 
 Latest P2.4e.3 PASS 48456606840,29/29 both, fax204 exact, total2868. P2.4e.4a JPEG CMYK chunky/planar and RGB planar CI pending; next FillOrder audit. Stable Windows x64 after entire P2.4; main unchanged.
+
+
+P2.4e.4a PASS 48457621434,29/29 both, JPEG separated96/96 max1 worst mean0.0102, total2964. P2.4e.4b FillOrder2 raw-block correction CI pending; next scope review. Stable Windows x64 after entire P2.4; main unchanged.

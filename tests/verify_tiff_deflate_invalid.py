@@ -30,7 +30,7 @@ invalid={
     "predictor-packed":fixture(zlib.compress(b"\0\0"),predictor=2,depth=4),
     "predictor-uncompressed":fixture(raw,compression=1,predictor=2),
     "predictor-packbits":fixture(b"\x02\x01\x02\x03\x02\x01\x02\x03",compression=32773,predictor=2),
-    "fill2":fixture(good,fill=2),
+    "fill2-unreversed-stream":fixture(good,fill=2),
     "oversize-strip":fixture(good,width=16777217,height=4),
 }
 # The last case must have legal BGRA budget but exceed the 64 MiB zlib strip cap.
