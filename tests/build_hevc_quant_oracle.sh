@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Test-only FFmpeg 7.1.1, fixed archive hash, no install or runtime dependency.
+set -euo pipefail
+[[ $# == 1 ]]
+build=$(realpath "$1")
+root=$(pwd)
+sdk="$build/hevc-quant-sdk"
+mkdir -p "$sdk"
+cd "$sdk"
+version=7.1.1
+archive="ffmpeg-$version.tar.xz"
+url="https://ffmpeg.org/releases/$archive"
+hash=733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1
+curl --fail --location --retry 3 --connect-timeout 20 --max-time 300 "$url" -o "$archive"
+printf '%s  %s\n' "$hash" "$archive" | sha256sum --check
+printf '%s\n%s  %s\n' "$url" "$hash" "$archive" > provenance.txt
+tar -xf "$archive"
+cd "ffmpeg-$version"
+# Only trace signed levels after sign hiding and before inverse quantization.
+# A changed upstream anchor fails explicitly rather than fabricating an oracle.
+python3 - <<'PY'
+from pathlib import Path
+p=Path("libavcodec/hevc/cabac.c")
+s=p.read_text()
+anchor="coeff_sign_flag <<= 1;"
+assert s.count(anchor)==1, "unexpected reference trace anchor"
+s="#include <stdio.h>\n"+s.replace(anchor,anchor+'''
+            fprintf(stderr, "CPVQ %d %d %d %d %d %d %lld\\n",
+                    c_idx, x0, y0, log2_trafo_size, x_c, y_c,
+                    (long long)trans_coeff_level);
+''')
+p.write_text(s)
+PY
+sha256sum libavcodec/hevc/cabac.c >> "$sdk/provenance.txt"
+./configure --disable-everything --disable-programs --disable-doc --disable-debug \
+  --disable-network --disable-autodetect --disable-x86asm --disable-shared --enable-static \
+  --disable-avdevice --disable-avformat --disable-avfilter --disable-swscale \
+  --disable-swresample --disable-postproc --enable-decoder=hevc
+make -j4 libavcodec/libavcodec.a libavutil/libavutil.a
+cc -std=c11 -O2 -I. "$root/tests/hevc_ffmpeg_trace_driver.c" \
+  libavcodec/libavcodec.a libavutil/libavutil.a -lm -pthread -ldl -latomic \
+  -o "$build/hevc_ffmpeg_quant_oracle"
+ldd "$build/hevc_ffmpeg_quant_oracle" | tee "$sdk/oracle-ldd.txt"
+! grep -F 'not found' "$sdk/oracle-ldd.txt"
+sha256sum "$build/hevc_ffmpeg_quant_oracle" >> "$sdk/provenance.txt"

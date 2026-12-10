@@ -495,3 +495,6 @@ target_link_libraries(hevc_integrated_probe PRIVATE cpv_codec)
 
 add_executable(hevc_full_slice_probe tools/hevc_full_slice_probe.cpp)
 target_link_libraries(hevc_full_slice_probe PRIVATE cpv_codec)
+
+add_executable(hevc_quant_trace_probe tools/hevc_quant_trace_probe.cpp)
+target_link_libraries(hevc_quant_trace_probe PRIVATE cpv_codec)
