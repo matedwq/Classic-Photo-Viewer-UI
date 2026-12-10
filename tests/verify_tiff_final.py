@@ -20,6 +20,7 @@ folders=[
     *[f"tiff-zip-{mode}-{kind}" for mode in ("deflate","adobe-deflate","deflate-predictor","adobe-deflate-predictor","lzw-predictor") for kind in ("alpha",)],
     *[f"tiff-zip-{mode}-color" for mode in ("deflate","adobe-deflate")],
     *[f"tiff-zip-libtiff-{c}-{p}" for c in (8,32946) for p in (1,2)],
+    "tiff-zip-libtiff-5-2",
     "tiff-zip-invalid","tiff-tiles","tiff-bigtiff","tiff-jpeg","tiff-orientation-cmyk",
     "tiff-fax","tiff-jpeg-separated","tiff-fillorder"
 ]
@@ -49,7 +50,7 @@ for name in folders:
     report["valid"]+=len(good);report["invalid"]+=len(bad)
     report["groups"].append({"name":name,"valid":len(good),"invalid":len(bad),"raster_digest":digest.hexdigest()})
     print(f"Final TIFF dispatch {name}: {len(good)} exact, {len(bad)} rejected",flush=True)
-assert report["valid"]==3412,report
-assert report["invalid"]>=100,report
 (out/"report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+assert report["valid"]==3412,report
+assert report["invalid"]==237,report
 print(f"Final TIFF dispatch: {report['valid']}/3412 exact, {report['invalid']} malformed rejected, source hashes unchanged PASS",flush=True)

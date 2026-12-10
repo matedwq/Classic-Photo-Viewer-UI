@@ -196,23 +196,89 @@ try {
     if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report }
     if ($p.ExitCode -ne 0) { throw "Read-only operation probe failed: $($p.ExitCode)" }
     if ($Tiff) {
-        # Exercise the real distributable executable, not only the visual probe.
-        # The source snapshot below also covers these launches under denied ACLs.
+        # Test-only Win32 enumeration on the runner's own window station/desktop.
+        # Process.MainWindowHandle ignores invisible/owned windows and can
+        # miss a real top-level viewer in a noninteractive runner session.
+        if (-not ('CpvQualificationWindows' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class CpvQualificationWindows {
+    private delegate bool EnumCallback(IntPtr hwnd, IntPtr lParam);
+    [DllImport("user32.dll", SetLastError=true)]
+    private static extern bool EnumWindows(EnumCallback callback, IntPtr lParam);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int size);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll", SetLastError=true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+    public sealed class Window {
+        public IntPtr Handle;
+        public string ClassName;
+        public string Title;
+        public bool Visible;
+    }
+    public static Window[] ForProcess(uint pid) {
+        var windows = new List<Window>();
+        EnumCallback cb = delegate(IntPtr hwnd, IntPtr ignored) {
+            uint owner;
+            GetWindowThreadProcessId(hwnd, out owner);
+            if (owner == pid) {
+                var cls = new StringBuilder(256);
+                var title = new StringBuilder(32768);
+                GetClassName(hwnd, cls, cls.Capacity);
+                GetWindowText(hwnd, title, title.Capacity);
+                windows.Add(new Window {Handle=hwnd, ClassName=cls.ToString(), Title=title.ToString(), Visible=IsWindowVisible(hwnd)});
+            }
+            return true;
+        };
+        if (!EnumWindows(cb, IntPtr.Zero))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        GC.KeepAlive(cb);
+        return windows.ToArray();
+    }
+    public static bool Close(IntPtr hwnd, uint pid) {
+        uint owner;
+        GetWindowThreadProcessId(hwnd, out owner);
+        return owner == pid && PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
+}
+'@
+        }
         $viewer = Join-Path $build 'Release\ClassicPhotoViewer.exe'
         foreach ($path in @($first,$last)) {
             $expected = [IO.Path]::GetFileName($path) + ' - Classic Photo Viewer UI'
-            $process = Start-Process -FilePath $viewer -WorkingDirectory $reports -ArgumentList ('"' + $path + '"') -PassThru
+            $process = Start-Process -FilePath $viewer -WorkingDirectory $reports -WindowStyle Normal -ArgumentList ('"' + $path + '"') -PassThru
             try {
-                $ready = $false
+                $window = $null
                 $clock = [Diagnostics.Stopwatch]::StartNew()
+                $lastState = ''
                 while ($clock.ElapsedMilliseconds -lt 15000) {
                     $process.Refresh()
                     if ($process.HasExited) { throw "Production viewer exited prematurely: $($process.ExitCode)" }
-                    if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -ceq $expected) { $ready = $true; break }
+                    $windows = @([CpvQualificationWindows]::ForProcess([uint32]$process.Id))
+                    $state = ($windows | ForEach-Object { "handle=$($_.Handle) class=$($_.ClassName) title='$($_.Title)' visible=$($_.Visible)" }) -join '; '
+                    if ($state -cne $lastState) {
+                        $diagnostic = "Production EXE PID=$($process.Id) session=$($process.SessionId): $state"
+                        Add-Content -LiteralPath $report -Value $diagnostic
+                        Write-Output $diagnostic
+                        $lastState = $state
+                    }
+                    $matches = @($windows | Where-Object { $_.ClassName -ceq 'CPVNativeWindow' -and $_.Title -ceq $expected })
+                    if ($matches.Count -eq 1) { $window = $matches[0]; break }
+                    if ($matches.Count -gt 1) { throw 'Ambiguous production window' }
                     Start-Sleep -Milliseconds 100
                 }
-                if (!$ready) { throw "Production viewer did not open $expected" }
-                if (!$process.CloseMainWindow() -or !$process.WaitForExit(10000)) { throw 'Production viewer failed graceful close' }
+                if ($null -eq $window) { throw "Production viewer did not open $expected; PID=$($process.Id), session=$($process.SessionId), last windows=$lastState" }
+                if (![CpvQualificationWindows]::Close($window.Handle,[uint32]$process.Id) -or !$process.WaitForExit(10000)) { throw 'Production viewer failed graceful WM_CLOSE' }
                 if ($process.ExitCode -ne 0) { throw "Production viewer exit $($process.ExitCode)" }
                 "Production EXE launch/close: $expected PASS" | Add-Content -LiteralPath $report
                 Write-Output "Production EXE launch/close: $expected PASS"
