@@ -99,7 +99,7 @@ Image decode_tiff(View bytes){
     const bool fax=compression==2||compression==3||compression==4;
     const bool cmyk=photo==5;
     if(photo>3&&!cmyk&&!(jpeg&&photo==6))bad();
-    if(jpeg&&(photo==3||cmyk))bad();
+    if(jpeg&&photo==3)bad();
     const unsigned channels=cmyk?4:photo==2||photo==6?3:1;
     // Conventional four-ink CMYK, not arbitrary separated spot colors.
     if(cmyk&&(scalar(332,1)!=1||scalar(334,4)!=4||entries.contains(333)))bad();
@@ -127,7 +127,7 @@ Image decode_tiff(View bytes){
     if(photo==2||cmyk){if(depth!=8&&depth!=16)bad();}
     else if(depth!=1&&depth!=2&&depth!=4&&depth!=8&&!(photo<=1&&depth==16))bad();
     if(alpha&&depth!=8&&depth!=16)bad();
-    if(jpeg&&(depth!=8||alpha||planar!=1||predictor!=1))bad();
+    if(jpeg&&(depth!=8||alpha||predictor!=1||(planar==2&&photo==6)))bad();
     if(fax&&(depth!=1||photo>1||spp!=1||alpha||predictor!=1))bad();
     const auto faxOptions=compression==3?scalar(292,0):compression==4?scalar(293,0):0u;
     if(fax&&(compression==3?(faxOptions&~5u)!=0:faxOptions!=0))bad();
@@ -246,6 +246,29 @@ Image decode_tiff(View bytes){
         const auto nr=blockRows(s);
         const auto visibleRows=std::min<std::uint64_t>(nr,h-y0);
         const auto visibleWidth=std::min(blockWidth,w-x0);
+        if(jpeg&&planar==2){
+            // Independent monochrome JPEG per sample plane. Keep only one
+            // tile/strip group in memory; TIFF determines component order.
+            std::array<Image,4> samples;
+            for(unsigned p=0;p<planes;++p){
+                const auto i=std::size_t(p)*blocks+s;
+                try{samples[p]=decode_jpeg_tiff(r.at(offsets[i],counts[i]),jpegTables,blockWidth,static_cast<unsigned>(nr),1,1,1);}
+                catch(const std::runtime_error&){bad();}
+            }
+            for(unsigned yy=0;yy<visibleRows;++yy)for(unsigned x=0;x<visibleWidth;++x){
+                const auto pos=(std::size_t(yy)*blockWidth+x)*4;
+                auto* d=pixelAt(x0+x,y0+yy);
+                auto v=[&](unsigned p){return unsigned(samples[p].pixels[pos]);};
+                if(cmyk){
+                    const auto k=255-v(3);
+                    for(unsigned c=0;c<3;++c)d[2-c]=static_cast<std::uint8_t>(((255-v(c))*k+127)/255);
+                }else if(photo==2){
+                    for(unsigned c=0;c<3;++c)d[2-c]=static_cast<std::uint8_t>(v(c));
+                }else d[0]=d[1]=d[2]=static_cast<std::uint8_t>(photo==0?255-v(0):v(0));
+                d[3]=255;
+            }
+            continue;
+        }
         if(jpeg){
             Image im;
             try{im=decode_jpeg_tiff(r.at(offsets[s],counts[s]),jpegTables,blockWidth,static_cast<unsigned>(nr),photo,hsub,vsub);}

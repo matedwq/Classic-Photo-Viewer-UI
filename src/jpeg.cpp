@@ -163,7 +163,7 @@ struct Decoder {
         }
         if(!s.done()||blocks>10)fail("JPEG frame layout");
         if(tiff){
-            const unsigned expectedComponents=tiffPhoto==2||tiffPhoto==6?3:1;
+            const unsigned expectedComponents=tiffPhoto==5?4:tiffPhoto==2||tiffPhoto==6?3:1;
             if(width!=tiffWidth||height!=tiffHeight||ncomp!=expectedComponents)fail("TIFF JPEG frame mismatch");
             for(unsigned i=0;i<ncomp;++i){
                 if(comp[i].h!=(i==0?tiffH:1)||comp[i].v!=(i==0?tiffV:1))fail("TIFF JPEG sampling mismatch");
@@ -448,7 +448,7 @@ struct Decoder {
     }
     Image render(){
         const bool rgb=rgbColor();
-        if(ncomp==4){
+        if(ncomp==4&&!tiff){
             const bool named=comp[0].id=='C'&&comp[1].id=='M'&&comp[2].id=='Y'&&comp[3].id=='K';
             if(adobe!=0&&adobe!=2&&!(adobe==-1&&named))
                 fail("JPEG unsupported four-component color layout");
@@ -482,7 +482,13 @@ struct Decoder {
                     if(ncomp==1)d[0]=d[1]=d[2]=a;
                     else if(ncomp==4){
                         auto b=at(comp[1],x,y),z=at(comp[2],x,y),k=at(comp[3],x,y);
-                        if(adobe==2){
+                        if(tiff&&tiffPhoto==5){
+                            // TIFF Separated uses normal ink amounts, independent of APP14.
+                            const auto black=static_cast<Byte>(255-k);
+                            d[2]=multiply(static_cast<Byte>(255-a),black);
+                            d[1]=multiply(static_cast<Byte>(255-b),black);
+                            d[0]=multiply(static_cast<Byte>(255-z),black);
+                        }else if(adobe==2){
                             // Adobe YCCK: YCbCr reconstructs non-inverted
                             // CMY; K is stored inverted.
                             const int cb=int(b)-128,cr=int(z)-128;

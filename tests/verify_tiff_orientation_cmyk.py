@@ -163,7 +163,7 @@ def patch(tag,v):
     return bytes(b)
 invalid={"orientation-zero":patch(274,0),"orientation-nine":patch(274,9),
          "inkset-other":patch(332,2),"ink-count-three":patch(334,3),
-         "sample-count-three":patch(277,3),"jpeg-cmyk-deferred":patch(259,7)}
+         "sample-count-three":patch(277,3),"non-jpeg-payload":patch(259,7)}
 for name,data in invalid.items():
     path=out/(name+".invalid");path.write_bytes(data);dest=out/"invalid.tmp"
     p=subprocess.run([str(probe),str(path),str(dest)],capture_output=True,timeout=20)

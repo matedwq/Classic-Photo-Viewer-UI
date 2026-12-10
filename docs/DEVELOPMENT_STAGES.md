@@ -157,3 +157,6 @@ P2.4e.1 PASS 48454010603. Added P2.4e.2 orientation1–8 and conventional CMYK8/
 
 
 P2.4e.2 PASS 48455405925. P2.4e.3 native CCITT Compression2/3/4 in CI; remaining compatibility scope before GUI.
+
+
+P2.4e.3 PASS 48456606840. P2.4e.4a JPEG CMYK and planar RGB/CMYK CI pending; next P2.4e.4b FillOrder interoperability.

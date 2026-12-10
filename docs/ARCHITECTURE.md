@@ -134,3 +134,6 @@ P2.4e.2 direct storage-to-display orientation mapping for all supported compress
 
 
 P2.4e.3 tiff_fax.hpp/.cpp native T.4 Huffman trie, row-independent MH, reference-based pass/horizontal/vertical for Group3/4, FillOrder1/2 normalized to packed MSB; 128Mi padded pixel budget. Uncompressed fax extension rejected.
+
+
+P2.4e.4a TIFF JPEG7 normal-ink CMYK and monochrome separate plane reconstruction, TIFF orientation applied once; YCbCr planar remains unsupported.

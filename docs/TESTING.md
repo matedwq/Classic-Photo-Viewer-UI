@@ -156,3 +156,6 @@ P2.4e.2 mandatory Linux64 RGB orientation,256 CMYK native libtiff sample/analyti
 
 
 P2.4e.3 29th CTest12 exact/10 malformed, Linux204 independent libtiff writer/native sample/analytical BGRA and6 malformed; prior2664 corpus mandatory. CI pending.
+
+
+P2.4e.4a Linux96 libtiff JPEG fixtures compared with decoded samples, max5 mean1,6 malformed; prior2868 and29 CTest mandatory. CI pending.
