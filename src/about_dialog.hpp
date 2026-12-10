@@ -35,18 +35,25 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_INITDIALOG){
         auto& c=*reinterpret_cast<Context*>(lp);
         SendDlgItemMessageW(dlg,Icon,STM_SETICON,reinterpret_cast<WPARAM>(c.icon),0);
+        // The license remains selectable by the user, but never receives
+        // initial keyboard focus or an automatic full-text selection.
+        auto edit=GetDlgItem(dlg,License);
+        SendMessageW(edit,EM_SETSEL,0,0);
+        SendMessageW(edit,EM_SCROLLCARET,0,0);
+        SetFocus(GetDlgItem(dlg,IDOK));
         if(c.probe){
             wchar_t title[128]{},v[128]{},author[128]{},text[2048]{};
             GetDlgItemTextW(dlg,Name,title,128);GetDlgItemTextW(dlg,Version,v,128);
             GetDlgItemTextW(dlg,Author,author,128);GetDlgItemTextW(dlg,License,text,2048);
-            auto edit=GetDlgItem(dlg,License);
-            c.valid=std::wstring(title)==L"Classic Photo Viewer UI"&&std::wstring(v)==version()&&std::wstring(author)==copyright_text&&
+            DWORD start=1,end=2;
+            SendMessageW(edit,EM_GETSEL,reinterpret_cast<WPARAM>(&start),reinterpret_cast<LPARAM>(&end));
+            c.valid=start==0&&end==0&&GetFocus()==GetDlgItem(dlg,IDOK)&&std::wstring(title)==L"Classic Photo Viewer UI"&&std::wstring(v)==version()&&std::wstring(author)==copyright_text&&
                 std::wstring(text).find(L"Copyright (c) 2026 matedwq")!=std::wstring::npos&&
                 std::wstring(text).find(L"WITHOUT WARRANTY")!=std::wstring::npos&&edit&&
                 (GetWindowLongPtrW(edit,GWL_STYLE)&ES_READONLY)&&SendDlgItemMessageW(dlg,Icon,STM_GETICON,0,0)!=0;
             PostMessageW(dlg,WM_COMMAND,IDOK,0);
         }
-        return TRUE;
+        return FALSE; // explicit initial focus already assigned
     }
     if(msg==WM_COMMAND&&(LOWORD(wp)==IDOK||LOWORD(wp)==IDCANCEL)){EndDialog(dlg,IDOK);return TRUE;}
     if(msg==WM_CLOSE){EndDialog(dlg,IDCANCEL);return TRUE;}

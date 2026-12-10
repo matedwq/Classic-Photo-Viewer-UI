@@ -1,10 +1,12 @@
-# Classic Photo Viewer UI — 0.0.2.0 — Windows x64 (AMD64)
+# Classic Photo Viewer UI — 0.0.2.1 — Windows x64 (AMD64)
 
 Portable native C++23 Windows image viewer. One EXE, static CRT, Win32/GDI, no external runtime codecs, no installer or automatic registry/file association changes. File/View/About, seven toolbar controls, English tooltips, zoom, memory-only rotation, mixed-folder navigation, fullscreen and slideshow. Author: matedwq. MIT covers original source, not Microsoft artwork.
 
 Supported: uncompressed 24/32-bit BMP; 8-bit sequential/progressive JPEG (including CMYK/YCCK); PNG/APNG; GIF/animated GIF; Classic TIFF/BigTIFF in the qualified profiles below. Strict read-only: source files are not saved, renamed, deleted or modified; no sidecars. Reopening restores original pixels.
 
-Qualification: [run 48470178512](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48470178512), qualified revision 48b7bf121eea3786fcb49057a7c65dc0dd3ca05f2f1dff7edbe92ef1ce6fb107. Windows/Linux 29/29; TIFF3412/3412 core/dispatcher exact,237 malformed rejected; production TIFF launches4/4, ACL6/6 allowed+6/6 denied, ADS3/3, source snapshots exact. PE32+ AMD64 GUI, version0.0.2.0, 817152 bytes, six system DLL imports only. Exact qualified private binary, not a newly rebuilt binary from cleaned tree. Optional Pillow JPEG oracle SKIP; Windows WIC mandatory reference PASS. Session0 automated GUI qualification, not a claim of physical interactive parity or legacy Windows launch.
+Qualification: [run 48473012214](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48473012214), qualified revision be78c160c9df04f7373a2b250465db32e56e39c02848d1743af3cf77c9d97670. Windows/Linux 29/29; TIFF3412/3412 core/dispatcher exact,237 malformed rejected; production TIFF launches4/4, ACL6/6 allowed+6/6 denied, ADS3/3, source snapshots exact. PE32+ AMD64 GUI, version0.0.2.1, 819200 bytes, six system DLL imports only. Exact qualified private binary, not a newly rebuilt binary from cleaned tree. Optional Pillow JPEG oracle SKIP; Windows WIC mandatory reference PASS. Session0 automated GUI qualification, not a claim of physical interactive parity or legacy Windows launch.
+
+UI hotfix: initial About focus on OK, no automatic license selection; persistent off-screen double buffering, viewport-only repaint and alpha composition cache. Automated About and 30/30 buffered frame tests PASS; owner manual acceptance 2026-12-10. Physical desktop parity across other systems and frame timing are not generally qualified.
 
 ## Build
 

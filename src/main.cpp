@@ -8,6 +8,7 @@
 #include "toolbar_art.hpp"
 #endif
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -40,6 +41,9 @@ HACCEL createViewerAccelerators(){
 }
 cpv::Image image;
 bool imageHasAlpha=false;
+std::vector<std::uint8_t> alphaDisplay;
+bool alphaDisplayFull=false;
+void resetAlphaDisplay() noexcept{std::vector<std::uint8_t>().swap(alphaDisplay);}
 std::wstring current;
 bool hasTransparency(const cpv::Image& im){
     for(std::size_t i=3;i<im.pixels.size();i+=4)if(im.pixels[i]!=255)return true;
@@ -84,6 +88,7 @@ int dpi=96;
 int wheelRemainder=0;
 double fit(HWND hwnd);
 void clampPan(HWND hwnd);
+void invalidateView(HWND hwnd);
 int px(int n){return MulDiv(n,dpi,96);}
 #ifdef CPV_EMBEDDED_GRAPHICS
 namespace art=cpv::toolbar;
@@ -252,8 +257,9 @@ LRESULT CALLBACK zoomPopupProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             auto owner=GetWindow(hwnd,GW_OWNER);
             if(owner&&image.width){
                 int pos=static_cast<int>(SendMessageW(zoomTrack,TBM_GETPOS,0,0));
+                const bool wasFit=zoom==0;
                 zoom=pos==cpv::zoom_model::steps?0:cpv::zoom_model::from_position(pos,fit(owner));
-                clampPan(owner);refreshButtons();InvalidateRect(owner,nullptr,TRUE);
+                clampPan(owner);if(wasFit!=(zoom==0))refreshButtons();invalidateView(owner);
             }
             return 0;
         }
@@ -320,6 +326,7 @@ bool drawOriginal(const DRAWITEMSTRUCT& d){
 }
 #endif
 RECT viewRect(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);if(!full)r.bottom=std::max(0L,r.bottom-px(66));return r;}
+void invalidateView(HWND hwnd){const RECT view=viewRect(hwnd);InvalidateRect(hwnd,&view,FALSE);}
 void resetView(){zoom=0;pan={};wheelRemainder=0;}
 void layout(HWND hwnd){
     RECT r{};GetClientRect(hwnd,&r);
@@ -371,9 +378,9 @@ void advanceAnimation(HWND hwnd){
     try{
         if(!animation->advance())return;
         auto next=oriented(animation->image(),animationTurns);
-        imageHasAlpha=hasTransparency(next);image=std::move(next);
+        resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);
         animationTimer=newViewerTimer(hwnd,animation->delay_ms());
-        InvalidateRect(hwnd,nullptr,FALSE);
+        invalidateView(hwnd);
     }catch(const std::exception&){
         // Retain last displayed pixels if allocation or composition fails.
         stopAnimationTimer(hwnd);
@@ -416,7 +423,7 @@ void refreshFullMode(HWND hwnd){
     }
     refreshButtons();
 #endif
-    InvalidateRect(hwnd,nullptr,TRUE);
+    InvalidateRect(hwnd,nullptr,FALSE);
 }
 bool setFull(HWND hwnd,bool on){
     if(full==on)return true;
@@ -477,8 +484,8 @@ bool showGraphic(HWND hwnd,std::size_t index){
     try{
         auto next=cpv::embedded_graphics_image(index);
         auto title=L"Original graphics preview #"+std::to_wstring(index)+L" ("+std::to_wstring(next.width)+L"x"+std::to_wstring(next.height)+L") - "+app;
-        clearAnimation(hwnd);imageHasAlpha=hasTransparency(next);image=std::move(next);graphicsPreview=true;graphicIndex=index;current.clear();resetView();
-        SetWindowTextW(hwnd,title.c_str());refreshButtons();InvalidateRect(hwnd,nullptr,TRUE);return true;
+        clearAnimation(hwnd);resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);graphicsPreview=true;graphicIndex=index;current.clear();resetView();
+        SetWindowTextW(hwnd,title.c_str());refreshButtons();InvalidateRect(hwnd,nullptr,FALSE);return true;
     }catch(...){MessageBoxW(hwnd,L"Cannot decode embedded graphic.",app,MB_OK|MB_ICONWARNING);return false;}
 }
 #endif
@@ -500,7 +507,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         if(pending&&!timer)throw std::runtime_error("Animation timer");
         // No state changes until decoding, title, first frame and timer succeed.
         clearAnimation(hwnd);animation=std::move(pending);animationTimer=timer;
-        image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);resetView();
+        resetAlphaDisplay();image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
         graphicsPreview=false;closeZoomPopup();
 #endif
@@ -508,7 +515,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
 #ifdef CPV_EMBEDDED_GRAPHICS
         refreshButtons();
 #endif
-        InvalidateRect(hwnd,nullptr,TRUE);return true;
+        InvalidateRect(hwnd,nullptr,FALSE);return true;
     } catch(const std::exception&) {
         if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, PNG, APNG, GIF, TIFF and BigTIFF (supported profiles). The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
         return false;
@@ -588,11 +595,12 @@ void scale(HWND hwnd,double factor) {
     if(!image.width) return;
     const auto f=fit(hwnd);
     const auto z=cpv::zoom_model::apply_factor(zoom>0?zoom:f,factor,f);
+    const bool wasFit=zoom==0;
     zoom=z==f?0:z;clampPan(hwnd);
 #ifdef CPV_EMBEDDED_GRAPHICS
-    refreshButtons();
+    if(wasFit!=(zoom==0))refreshButtons();else syncZoomTrack(hwnd);
 #endif
-    InvalidateRect(hwnd,nullptr,TRUE);
+    invalidateView(hwnd);
 }
 void rotate(HWND hwnd,bool clockwise) {
     if(!image.width) return;
@@ -605,11 +613,11 @@ void rotate(HWND hwnd,bool clockwise) {
             auto to=(std::size_t(ny)*out.width+nx)*4;
             std::copy_n(image.pixels.data()+from,4,out.pixels.data()+to);
         }
-        image=std::move(out);if(animation)animationTurns=(animationTurns+(clockwise?1u:3u))%4;resetView();
+        resetAlphaDisplay();image=std::move(out);if(animation)animationTurns=(animationTurns+(clockwise?1u:3u))%4;resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
         closeZoomPopup();refreshButtons();
 #endif
-        InvalidateRect(hwnd,nullptr,TRUE);
+        InvalidateRect(hwnd,nullptr,FALSE);
     } catch(const std::exception&) { MessageBoxW(hwnd,L"Not enough memory to rotate.",app,MB_OK|MB_ICONWARNING); }
 }
 void drawButton(const DRAWITEMSTRUCT& d){
@@ -644,12 +652,14 @@ void drawButton(const DRAWITEMSTRUCT& d){
 void paintClient(HWND hwnd,HDC dc){
         RECT r{}; GetClientRect(hwnd,&r); RECT view=viewRect(hwnd);
         HBRUSH bg=CreateSolidBrush(full?RGB(0,0,0):RGB(238,243,249));FillRect(dc,&view,bg);DeleteObject(bg);
-        RECT toolbar=r;toolbar.top=view.bottom;FillRect(dc,&toolbar,GetSysColorBrush(COLOR_BTNFACE));
+        RECT toolbar=r;toolbar.top=view.bottom;
+        if(RectVisible(dc,&toolbar))FillRect(dc,&toolbar,GetSysColorBrush(COLOR_BTNFACE));
 #ifdef CPV_EMBEDDED_GRAPHICS
-        if(!full){
+        if(!full&&RectVisible(dc,&toolbar)){
             try{auto panel=panelBackground(dpi>=120,GetSysColor(COLOR_BTNFACE));paintPanel(dc,panel,panelRect(hwnd));}catch(...){}
         }
 #endif
+        if(!RectVisible(dc,&view))return;
         if(image.width && view.bottom>0) {
             double z=zoom>0?zoom:fit(hwnd);
             int w=std::max(1,int(std::min(100000000.0,image.width*z))), h=std::max(1,int(std::min(100000000.0,image.height*z)));
@@ -658,24 +668,79 @@ void paintClient(HWND hwnd,HDC dc){
             int saved=SaveDC(dc);IntersectClipRect(dc,0,0,view.right,view.bottom);
             SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
             const auto* display=image.pixels.data();
-            std::vector<std::uint8_t> composite;
             if(imageHasAlpha){
                 try{
-                    composite=image.pixels;
-                    const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};
-                    for(std::size_t i=0;i<composite.size();i+=4){
-                        const unsigned alpha=composite[i+3];
-                        for(unsigned c=0;c<3;++c)composite[i+c]=static_cast<std::uint8_t>((unsigned(composite[i+c])*alpha+bg[c]*(255-alpha)+127)/255);
-                        composite[i+3]=255;
+                    if(alphaDisplay.empty()||alphaDisplayFull!=full){
+                        alphaDisplay=image.pixels;
+                        const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};
+                        for(std::size_t i=0;i<alphaDisplay.size();i+=4){
+                            const unsigned alpha=alphaDisplay[i+3];
+                            for(unsigned c=0;c<3;++c)alphaDisplay[i+c]=static_cast<std::uint8_t>((unsigned(alphaDisplay[i+c])*alpha+bg[c]*(255-alpha)+127)/255);
+                            alphaDisplay[i+3]=255;
+                        }
+                        alphaDisplayFull=full;
                     }
-                    display=composite.data();
-                }catch(...){if(saved)RestoreDC(dc,saved);return;}
+                    display=alphaDisplay.data();
+                }catch(...){resetAlphaDisplay();if(saved)RestoreDC(dc,saved);return;}
             }
             StretchDIBits(dc,(view.right-w)/2+pan.x,(view.bottom-h)/2+pan.y,w,h,0,0,image.width,image.height,display,&bi,DIB_RGB_COLORS,SRCCOPY);
             if(saved) RestoreDC(dc,saved);
         } else { SetBkMode(dc,TRANSPARENT); DrawTextW(dc,L"Open or drop an image",-1,&view,DT_CENTER|DT_VCENTER|DT_SINGLELINE); }
         return;
     }
+
+class ClientBackBuffer {
+    HDC dc_{};
+    HBITMAP bitmap_{};
+    HGDIOBJ old_{};
+    LONG width_{},height_{};
+public:
+    ClientBackBuffer()=default;
+    ClientBackBuffer(const ClientBackBuffer&)=delete;
+    ClientBackBuffer& operator=(const ClientBackBuffer&)=delete;
+    ~ClientBackBuffer(){reset();}
+    void reset() noexcept{
+        if(dc_&&old_)SelectObject(dc_,old_);
+        if(bitmap_)DeleteObject(bitmap_);
+        if(dc_)DeleteDC(dc_);
+        dc_=nullptr;bitmap_=nullptr;old_=nullptr;width_=height_=0;
+    }
+    bool ensure(LONG w,LONG h) noexcept{
+        if(w<=0||h<=0||std::uint64_t(w)*h>256u*1024u*1024u/4)return false;
+        if(dc_&&w==width_&&h==height_)return true;
+        reset();
+        dc_=CreateCompatibleDC(nullptr);
+        if(!dc_)return false;
+        BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth=w;bi.bmiHeader.biHeight=-h;
+        bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+        void* pixels=nullptr;
+        bitmap_=CreateDIBSection(dc_,&bi,DIB_RGB_COLORS,&pixels,nullptr,0);
+        if(!bitmap_||!pixels){reset();return false;}
+        auto old=SelectObject(dc_,bitmap_);
+        if(!old||old==HGDI_ERROR){reset();return false;}
+        old_=old;width_=w;height_=h;
+        return true;
+    }
+    HDC dc() const noexcept{return dc_;}
+    HBITMAP bitmap() const noexcept{return bitmap_;}
+};
+ClientBackBuffer clientBackBuffer;
+bool paintBuffered(HWND hwnd,HDC destination,const RECT& dirty){
+    RECT client{},area{};GetClientRect(hwnd,&client);
+    if(!IntersectRect(&area,&client,&dirty))return true;
+    if(!clientBackBuffer.ensure(client.right,client.bottom))return false;
+    HDC memory=clientBackBuffer.dc();
+    const int saved=SaveDC(memory);
+    if(!saved)return false;
+    if(IntersectClipRect(memory,area.left,area.top,area.right,area.bottom)==ERROR){
+        RestoreDC(memory,saved);return false;
+    }
+    paintClient(hwnd,memory);
+    RestoreDC(memory,saved);
+    return BitBlt(destination,area.left,area.top,area.right-area.left,area.bottom-area.top,
+                  memory,area.left,area.top,SRCCOPY)!=FALSE;
+}
 
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     switch(msg) {
@@ -722,12 +787,12 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 #ifdef CPV_EMBEDDED_GRAPHICS
         closeZoomPopup();
 #endif
-        layout(hwnd);clampPan(hwnd);InvalidateRect(hwnd,nullptr,TRUE);return 0;
+        layout(hwnd);clampPan(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;
     case WM_DRAWITEM:if(lp){drawButton(*reinterpret_cast<const DRAWITEMSTRUCT*>(lp));return TRUE;}return 0;
     case WM_LBUTTONDOWN:
         if(image.width && zoom>fit(hwnd) && GET_Y_LPARAM(lp)<viewRect(hwnd).bottom){dragging=true;lastMouse={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};SetCapture(hwnd);SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));}return 0;
     case WM_MOUSEMOVE:
-        if(dragging){POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};pan.x+=p.x-lastMouse.x;pan.y+=p.y-lastMouse.y;lastMouse=p;clampPan(hwnd);InvalidateRect(hwnd,nullptr,FALSE);}return 0;
+        if(dragging){POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};const POINT before=pan;pan.x+=p.x-lastMouse.x;pan.y+=p.y-lastMouse.y;lastMouse=p;clampPan(hwnd);if(pan.x!=before.x||pan.y!=before.y)invalidateView(hwnd);}return 0;
     case WM_LBUTTONUP:if(dragging){dragging=false;ReleaseCapture();}return 0;
     case WM_CAPTURECHANGED:dragging=false;return 0;
     case WM_TIMER:
@@ -754,14 +819,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         switch(LOWORD(wp)){
 #ifdef CPV_EMBEDDED_GRAPHICS
         case CmdZoomMenu:toggleZoomPopup(hwnd);return 0;
-        case CmdToggleFit:if(image.width){if(zoom>0)resetView();else{zoom=1;pan={};}InvalidateRect(hwnd,nullptr,TRUE);}break;
+        case CmdToggleFit:if(image.width){if(zoom>0)resetView();else{zoom=1;pan={};}invalidateView(hwnd);}break;
 #endif
         case About:if(!cpv::show_about(hwnd))MessageBoxW(hwnd,L"Unable to open About.",app,MB_OK|MB_ICONWARNING);break;
         case Open:choose(hwnd);break;
         case Previous:navigate(hwnd,-1);break;
         case Next:navigate(hwnd,1);break;
-        case Fit:resetView();InvalidateRect(hwnd,nullptr,TRUE);break;
-        case Actual:if(image.width){zoom=1;pan={};InvalidateRect(hwnd,nullptr,TRUE);}break;
+        case Fit:resetView();invalidateView(hwnd);break;
+        case Actual:if(image.width){zoom=1;pan={};invalidateView(hwnd);}break;
         case Full:setFull(hwnd,!full);break;
         case CmdExitFullscreen:stopSlide(hwnd);setFull(hwnd,false);break;
         case Slide:if(slideshow){stopSlide(hwnd);setFull(hwnd,false);}else startSlide(hwnd);break;
@@ -775,9 +840,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         refreshButtons();
 #endif
         SetFocus(hwnd);return 0;
+    case WM_ERASEBKGND:return 1; // WM_PAINT supplies the complete background and image together.
     case WM_PAINT: {
         PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);
-        paintClient(hwnd,dc);EndPaint(hwnd,&ps);return 0;
+        if(dc&&!paintBuffered(hwnd,dc,ps.rcPaint))paintClient(hwnd,dc);
+        EndPaint(hwnd,&ps);return 0;
     }
     case WM_PRINTCLIENT:paintClient(hwnd,reinterpret_cast<HDC>(wp));return 0;
     case WM_DESTROY:
@@ -785,7 +852,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         closeZoomPopup();
         if(tooltipWindow){DestroyWindow(tooltipWindow);tooltipWindow=nullptr;}
 #endif
-        clearAnimation(hwnd);stopSlide(hwnd);if(savedMenu&&savedMenu!=GetMenu(hwnd))DestroyMenu(savedMenu);PostQuitMessage(0);return 0;
+        clientBackBuffer.reset();resetAlphaDisplay();clearAnimation(hwnd);stopSlide(hwnd);if(savedMenu&&savedMenu!=GetMenu(hwnd))DestroyMenu(savedMenu);PostQuitMessage(0);return 0;
     default:return DefWindowProcW(hwnd,msg,wp,lp);
     }
 }
@@ -838,7 +905,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
 #else
     wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
 #endif
-    wc.hbrBackground=GetSysColorBrush(COLOR_WINDOW);
+    wc.hbrBackground=nullptr; // no separate window-class background erase
     if(!RegisterClassW(&wc)) return 1;
     HWND hwnd=CreateWindowW(wc.lpszClassName,app,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,650,nullptr,nullptr,inst,nullptr);
     if(!hwnd){
