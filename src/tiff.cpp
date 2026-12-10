@@ -14,54 +14,75 @@ constexpr std::size_t limit=256u*1024u*1024u;
 [[noreturn]] void bad(){throw std::runtime_error("invalid or unsupported TIFF");}
 struct Reader {
     View b;bool little;
-    View at(std::size_t p,std::size_t n) const {
+    View at(std::uint64_t p,std::uint64_t n) const {
         if(p>b.size()||n>b.size()-p)bad();
-        return b.subspan(p,n);
+        return b.subspan(static_cast<std::size_t>(p),static_cast<std::size_t>(n));
     }
-    std::uint16_t u16(std::size_t p) const {
+    std::uint16_t u16(std::uint64_t p) const {
         auto v=at(p,2);
         return static_cast<std::uint16_t>(little?(unsigned(v[0])|(unsigned(v[1])<<8)):(unsigned(v[1])|(unsigned(v[0])<<8)));
     }
-    std::uint32_t u32(std::size_t p) const {
+    std::uint32_t u32(std::uint64_t p) const {
         auto v=at(p,4);std::uint32_t result=0;
         for(unsigned i=0;i<4;++i)result|=std::uint32_t(v[little?i:3-i])<<(8*i);
         return result;
     }
+    std::uint64_t u64(std::uint64_t p) const {
+        auto v=at(p,8);std::uint64_t result=0;
+        for(unsigned i=0;i<8;++i)result|=std::uint64_t(v[little?i:7-i])<<(8*i);
+        return result;
+    }
 };
-struct Entry {unsigned type;std::uint32_t count;std::size_t value;};
+struct Entry {unsigned type;std::uint64_t count;std::uint64_t value;};
 }
 Image decode_tiff(View bytes){
     if(bytes.size()<8||bytes.size()>limit)bad();
     const bool little=bytes[0]=='I'&&bytes[1]=='I';
     if(!little&&!(bytes[0]=='M'&&bytes[1]=='M'))bad();
     const Reader r{bytes,little};
-    if(r.u16(2)!=42)bad(); // BigTIFF is a separate planned step.
-    const std::size_t ifd=r.u32(4);
-    if(ifd<8||ifd%2)bad();
-    const auto n=r.u16(ifd);
+    const auto magic=r.u16(2);
+    const bool big=magic==43;
+    if(magic!=42&&!big)bad();
+    if(big&&(r.u16(4)!=8||r.u16(6)!=0))bad();
+    const std::uint64_t header=big?16:8, countBytes=big?8:2, entryBytes=big?20:12, fieldBytes=big?8:4;
+    const auto ifd=big?r.u64(8):r.u32(4);
+    // Accept even IFD offsets for interoperability; all actual ranges
+    // are checked with 64-bit arithmetic before converting to span indices.
+    if(ifd<header||ifd%2)bad();
+    const auto n=big?r.u64(ifd):r.u16(ifd);
     if(!n||n>4096)bad();
-    (void)r.at(ifd+2,std::size_t(n)*12+4);
+    (void)r.at(ifd+countBytes,n*entryBytes+fieldBytes);
     std::map<unsigned,Entry> entries;
-    for(unsigned i=0;i<n;++i){
-        const auto p=ifd+2+std::size_t(i)*12;
+    for(std::uint64_t i=0;i<n;++i){
+        const auto p=ifd+countBytes+i*entryBytes;
         const auto tag=r.u16(p);
-        if(!entries.emplace(tag,Entry{r.u16(p+2),r.u32(p+4),p+8}).second)bad();
+        if(!entries.emplace(tag,Entry{r.u16(p+2),big?r.u64(p+4):r.u32(p+4),p+4+fieldBytes}).second)bad();
     }
-    // First page only; do not follow or allocate further IFDs.
-    const auto next=r.u32(ifd+2+std::size_t(n)*12);
-    if(next&&(next<8||next%2||next==ifd||std::size_t(next)>bytes.size()-2))bad();
-    auto values=[&](unsigned tag,std::size_t count)->std::vector<std::uint32_t>{
+    // First IFD only; validate the next directory pointer without following it.
+    const auto nextField=ifd+countBytes+n*entryBytes;
+    const auto next=big?r.u64(nextField):r.u32(nextField);
+    if(next){
+        if(next<header||next%2||next==ifd)bad();
+        (void)r.at(next,countBytes);
+    }
+    auto values64=[&](unsigned tag,std::size_t count)->std::vector<std::uint64_t>{
         const auto i=entries.find(tag);
         if(i==entries.end())bad();
         const auto& e=i->second;
-        if(!count||e.count!=count||(e.type!=3&&e.type!=4))bad();
-        const std::size_t size=e.type==3?2:4;
+        if(!count||e.count!=count||(e.type!=3&&e.type!=4&&!(big&&e.type==16)))bad();
+        const std::size_t size=e.type==3?2:e.type==4?4:8;
         if(count>limit/size)bad();
         const auto total=count*size;
-        const std::size_t p=total<=4?e.value:r.u32(e.value);
+        const auto p=total<=fieldBytes?e.value:(big?r.u64(e.value):r.u32(e.value));
         (void)r.at(p,total);
+        std::vector<std::uint64_t> v;v.reserve(count);
+        for(std::size_t k=0;k<count;++k)v.push_back(size==2?r.u16(p+k*size):size==4?r.u32(p+k*size):r.u64(p+k*size));
+        return v;
+    };
+    auto values=[&](unsigned tag,std::size_t count)->std::vector<std::uint32_t>{
+        const auto wide=values64(tag,count);
         std::vector<std::uint32_t> v;v.reserve(count);
-        for(std::size_t k=0;k<count;++k)v.push_back(size==2?r.u16(p+k*size):r.u32(p+k*size));
+        for(auto x:wide){if(x>0xffffffffull)bad();v.push_back(static_cast<std::uint32_t>(x));}
         return v;
     };
     auto scalar=[&](unsigned tag,std::uint32_t fallback,bool required=false){
@@ -122,7 +143,7 @@ Image decode_tiff(View bytes){
     if(across*down>1048576/planes)bad();
     const std::size_t blocks=static_cast<std::size_t>(across*down);
     const auto totalBlocks=blocks*planes;
-    const auto offsets=values(tiled?324:273,totalBlocks),counts=values(tiled?325:279,totalBlocks);
+    const auto offsets=values64(tiled?324:273,totalBlocks),counts=values64(tiled?325:279,totalBlocks);
     auto blockRows=[&](std::size_t i)->std::uint64_t{
         return tiled?blockHeight:std::min<std::uint64_t>(blockHeight,h-(i/across)*blockHeight);
     };

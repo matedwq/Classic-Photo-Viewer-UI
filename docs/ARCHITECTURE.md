@@ -122,3 +122,6 @@ P2.4b.3 reuses native inflate_zlib with 64MiB output cap per strip, exact checks
 
 
 P2.4c.1 shared strip/tile block pipeline, plane-major and row-major indexing, full edge tile decode before crop. Multiple-of16 tile dimensions; 512MiB aggregate expanded work, 256MiB block group, 64MiB DEFLATE per block. Mixed strip/tile tags rejected.
+
+
+P2.4d.1 shared classic/BigTIFF IFD parser with 64-bit checked offset/count/field reads, 8-byte inline data, LONG8 arrays, checked scalar narrowing. No >4GiB input support: current256MiB cap retained, random access deferred to P5.

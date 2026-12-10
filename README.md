@@ -109,3 +109,6 @@ P2.4b.2 TIFF LZW PASS; P2.4b.3 native DEFLATE and horizontal Predictor2 in quali
 
 
 P2.4b.3 native TIFF DEFLATE/Predictor2 PASS; P2.4c.1 native classic TIFF tiles in qualification. No TIFF GUI yet.
+
+
+P2.4c.1 classic TIFF Tiles PASS; P2.4d.1 native BigTIFF container in qualification, within256MiB input cap. No TIFF GUI yet.

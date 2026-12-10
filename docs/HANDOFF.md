@@ -112,3 +112,6 @@ Latest P2.4b.2 PASS 48360662362, 26/26 both, LZW170 exact and14 streams,2363 mal
 
 
 Latest P2.4b.3 PASS 48362028698, 27/27 both, 748 new TIFF exact, total1323. P2.4c.1 native classic tiles CI pending; next BigTIFF after PASS. Stable Windows x64 after entire P2.4; main unchanged.
+
+
+Latest P2.4c.1 PASS 48363268538, 27/27 both, tiles316 exact, total1639 TIFF. P2.4d.1 BigTIFF 64-bit container in CI; after PASS P2.4e JPEG compression. Input remains256MiB; >4GiB random access P5. Stable Windows x64 after entire P2.4; main unchanged.

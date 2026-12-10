@@ -284,3 +284,8 @@ add_test(NAME native_tiff_lzw COMMAND tiff_lzw_tests)
 add_executable(tiff_predictor_tests tests/tiff_predictor_tests.cpp)
 target_link_libraries(tiff_predictor_tests PRIVATE cpv_codec)
 add_test(NAME native_tiff_predictor COMMAND tiff_predictor_tests)
+
+
+add_executable(tiff_big_tests tests/tiff_big_tests.cpp)
+target_link_libraries(tiff_big_tests PRIVATE cpv_codec)
+add_test(NAME native_tiff_big COMMAND tiff_big_tests)

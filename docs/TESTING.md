@@ -141,3 +141,6 @@ P2.4b.3 27th CTest predictor16/16 +8 invalid; Linux 68 color +640 alpha/planar a
 
 
 P2.4c.1 Linux mandatory284 analytical/libtiff decoded tile comparisons,32 libtiff-encoded tile TIFF,14 malformed. Previous1323 strip corpus and27 CTest mandatory. CI pending.
+
+
+P2.4d.1 28th CTest2 exact/436 truncated; Linux449 analytical converted BigTIFF,64 independent libtiff BigTIFF writer,32 malformed/high-bit truncation checks. Prior1639 classic TIFF mandatory. CI pending.
