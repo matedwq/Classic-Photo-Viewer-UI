@@ -4,12 +4,12 @@ Updated 2026-12-10. This is the canonical resume checkpoint for a new chat. Read
 
 ## Current stage
 
-**P3.2c.1 — Native HEVC CABAC Arithmetic Engine — implemented, CI pending.**
+**P3.2c.2 — Native HEVC Syntax Contexts / First CTU Prefix — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
-[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.1).
-P3.2b.5 PASS [48542887846](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48542887846), qualified a88fbd81e8a6d206ecdae1a6225638dd57caf1cd6262cb49ae8d906e168252cc. Windows/Linux52/52; substreams32 positive+32 invalid+48 HEIC/72 pictures, 112/112; 2096 cumulative structural comparisons/rejections (not unique images). Scope YUV420 8/10-bit24 each, mono8/10-bit12 each,48 initial candidates. TIFF3412 exact+237 malformed, GUI buffered30/30, strict read-only/ACL and PE AMD64 0.0.3 894464 bytes six imports PASS. Optional Pillow JPEG/system libjpeg and original window comparison skipped. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48542887846/artifacts/16403572317) · [substreams oracle](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48542887846/artifacts/16404331980).
+[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.2).
+P3.2c.1 PASS [48544853065](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48544853065), qualified 62aeef94bb3dfad7838c23b3279e8692d3d19bae1f5b30a1ae40a526e9ef040e. Windows/Linux53/53, CABAC19456 init values/QPs,384 streams/37632 bins,8 rejected. All mandatory earlier gates PASS; TIFF3412 exact+237 malformed, buffered GUI30/30, AMD64 PE0.0.3 894464 bytes six system imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48544853065/artifacts/16405358009) · [CABAC oracle](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48544853065/artifacts/16404338775).
 
-P3.2c.1 introduces native bitwise CABAC arithmetic engine (9-bit offset, regular/MPS/LPS, bypass, termination, state transitions, bounded reads and generic initValue/QP mapping). Independent Python integer interval encoder shares normative probability tables but not decoder logic; expected 19456 context initializations, 384 synthetic streams/37632 bins with per-bin state/range/bit position/termination, 8 malformed fixtures. New 53rd CTest on both runners; preserve every prior mandatory gate. No actual HEVC syntax-context tables, CTU, coefficient, trailing-bit conformance or pixels yet. Next P3.2c.2 syntax-element context initialization and first CTU syntax, after CI PASS. No local full compile or Windows qualification; CI pending. Reference ITU-T H.265 clause 9.3.
+P3.2c.2 adds initial I-slice syntax context families (not all HEVC contexts), first picture CTU prefix SAO off/band/edge, truncated unary magnitudes, sign, band/edge position, Cr inheritance, root split context0 or boundary inference. Connect owned slice RBSP through scope/substream checks. Test-only multi-context interval encoder with 288 synthetic exact prefix/bit-count vectors,12 invalid; actual 48 HEIC/72 items expected 48 prefix smoke/24 deferred, NOT independent real syntax trace. 54th CTest Windows/Linux. No full CTU, CU traversal, reconstruction, trailing bits or pixel output; no GUI dispatch. Next P3.2c.3 CU quadtree traversal and intra leaf syntax, after all mandatory gates PASS. Reference H.265 01/2026 clauses 7.3.8, 9.3; no external code linked. No local full build; CI pending.
 
 ## Roadmap
 
@@ -22,7 +22,8 @@ P3.2c.1 introduces native bitwise CABAC arithmetic engine (9-bit offset, regular
 | P3.2b.4.1 IDR slice headers | PASS |
 | P3.2b.4.2 Picture linkage | PASS |
 | P3.2b.5 Bitstream qualification | PASS (initial IDR scope) |
-| P3.2c.1 CABAC arithmetic engine | Current — CI pending |
+| P3.2c.1 CABAC arithmetic engine | PASS |
+| P3.2c.2 First CTU prefix | Current — CI pending |
 | P3.2c Native HEVC CABAC/CTU/CU/TU/intra/filter reconstruction | Pending |
 | P3.2d Main/Main10 pixels & independent oracle | Pending |
 | P3.2e Grid/alpha/derived/orientation | Pending |
