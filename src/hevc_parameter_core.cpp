@@ -51,6 +51,7 @@ HevcShortTerm short_term(HevcBits& b,const std::vector<HevcShortTerm>& previous)
     return x;
 }
 }
+std::vector<HevcScalingSyntax> read_hevc_scaling_lists(HevcBits& bits){return scaling(bits);}
 HevcVps parse_hevc_vps(const HevcNal& nal){
     HevcVps v;v.prefix=parse_hevc_vps_prefix(nal);
     HevcBits b(nal.rbsp);skip(b,v.prefix.consumed_bits);
@@ -69,7 +70,7 @@ HevcSpsCore parse_hevc_sps_core(const HevcNal& nal){
     HevcSpsCore s;s.prefix=parse_hevc_sps_prefix(nal);
     HevcBits b(nal.rbsp);skip(b,s.prefix.consumed_bits);
     s.scaling_enabled=b.flag();
-    if(s.scaling_enabled){s.scaling_present=b.flag();if(s.scaling_present)s.scaling=scaling(b);}
+    if(s.scaling_enabled){s.scaling_present=b.flag();if(s.scaling_present)s.scaling=read_hevc_scaling_lists(b);}
     s.amp=b.flag();s.sao=b.flag();s.pcm=b.flag();
     if(s.pcm){
         s.pcm_luma_depth=b.read(4)+1;s.pcm_chroma_depth=b.read(4)+1;

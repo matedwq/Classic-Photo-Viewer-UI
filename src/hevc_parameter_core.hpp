@@ -12,6 +12,7 @@ struct HevcScalingSyntax {
     int dc_minus8{};
     std::vector<int> deltas;
 };
+std::vector<HevcScalingSyntax> read_hevc_scaling_lists(HevcBits& bits);
 struct HevcRefDelta {int delta{};bool used{};};
 struct HevcShortTerm {
     bool predicted{};
