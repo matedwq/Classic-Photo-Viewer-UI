@@ -50,7 +50,16 @@ for w,h in ((1,1),(1,33),(33,1),(17,19),(65,33),(257,129)):
                 row["status"]="PASS" if actual==expected else "FAIL"
                 if actual!=expected:
                     first=next(i for i,(x,y) in enumerate(zip(actual,expected)) if x!=y)
-                    row["first_mismatch"]={"offset":first,"native":actual[first],"oracle":expected[first]}
+                    pos=first-8
+                    plane,width,height="Y",w,h
+                    if pos>=w*h:
+                        pos-=w*h;plane,width,height="U",cw,ch
+                        if pos>=cw*ch:pos-=cw*ch;plane="V"
+                    x,y=pos%width,pos//width
+                    row["first_mismatch"]={"offset":first,"plane":plane,"x":x,"y":y,
+                        "macroblock_x":x//(16 if plane=="Y" else 8),
+                        "macroblock_y":y//(16 if plane=="Y" else 8),
+                        "native":actual[first],"oracle":expected[first]}
                     print(name,row["planes"],row["first_mismatch"],flush=True)
             except Exception as ex:
                 row["status"]="FAIL";row["error"]=str(ex);print(name,str(ex),flush=True)

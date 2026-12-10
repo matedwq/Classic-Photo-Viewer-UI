@@ -17,7 +17,8 @@ Line dct_line(const Line& x){
 }
 Line wht_line(const Line& x){
     const auto a=x[0]+x[3],b=x[1]+x[2],c=x[1]-x[2],d=x[0]-x[3];
-    return {a+b,d+c,d-c,a-b};
+    // RFC 6386 section 14.3: output indices 2 and 3 are a-b and d-c.
+    return {a+b,d+c,a-b,d-c};
 }
 template<typename F> Vp8TransformBlock transform(const Vp8TransformBlock& in,F fn,int rounding){
     std::array<Wide,16> work{};
