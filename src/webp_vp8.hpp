@@ -47,4 +47,21 @@ struct Vp8KeyframeModes {
     std::vector<Vp8Macroblock> macroblocks;
 };
 Vp8KeyframeModes read_vp8_modes(std::span<const std::uint8_t> payload);
+using Vp8Coefficients=std::array<std::int16_t,16>;
+struct Vp8QuantMatrix {
+    unsigned y_dc{},y_ac{},y2_dc{},y2_ac{},uv_dc{},uv_ac{};
+};
+struct Vp8Residual {
+    bool has_y2{};
+    // Raster order within each block (zig-zag unpacked); Y2, Y[16], U[4], V[4].
+    std::array<Vp8Coefficients,25> blocks{};
+};
+struct Vp8ResidualFrame {
+    Vp8KeyframeModes modes;
+    std::array<Vp8QuantMatrix,4> quant;
+    std::vector<Vp8Residual> residuals;
+};
+Vp8QuantMatrix vp8_quant_matrix(const Vp8Header& h,unsigned segment);
+std::array<std::int32_t,16> vp8_dequantize(const Vp8Coefficients& block,unsigned dc,unsigned ac);
+Vp8ResidualFrame read_vp8_residuals(std::span<const std::uint8_t> payload);
 }
