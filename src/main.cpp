@@ -21,6 +21,7 @@
 #include "image_decode.hpp"
 #include "apng_playback.hpp"
 #include "gif_playback.hpp"
+#include "webp_playback.hpp"
 #include <variant>
 #include "version.hpp"
 #include "about_dialog.hpp"
@@ -67,13 +68,14 @@ UINT_PTR slideTimer=0;
 constexpr UINT slideIntervalMs=3000;
 UINT_PTR nextSlideTimer=100; // shared monotonically increasing timer IDs
 UINT_PTR animationTimer=0;
-// Both native codecs expose the same playback operations. Keep a single
+// All three native animation codecs expose the same playback operations. Keep a single
 // timer/rotation lifecycle, without changing either codec's loop semantics.
 class ViewerPlayback {
-    std::variant<cpv::ApngPlayback,cpv::GifPlayback> model_;
+    std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback> model_;
 public:
     explicit ViewerPlayback(cpv::Apng a):model_(std::in_place_type<cpv::ApngPlayback>,std::move(a)){}
     explicit ViewerPlayback(cpv::Gif g):model_(std::in_place_type<cpv::GifPlayback>,std::move(g)){}
+    explicit ViewerPlayback(cpv::WebpAnimation a):model_(std::in_place_type<cpv::WebpPlayback>,std::move(a)){}
     const cpv::Image& image() const noexcept{return std::visit([](const auto& p)->const cpv::Image&{return p.image();},model_);}
     std::size_t index() const noexcept{return std::visit([](const auto& p){return p.index();},model_);}
     std::uint64_t completed_plays() const noexcept{return std::visit([](const auto& p){return p.completed_plays();},model_);}
@@ -500,6 +502,12 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         }else if(cpv::has_gif_signature(data)){
             pending=std::make_unique<ViewerPlayback>(cpv::decode_gif(data));next=pending->image();
             if(pending->finished())pending.reset(); // single-frame GIF: no timer
+        }else if(cpv::has_webp_signature(data)){
+            const auto c=cpv::parse_webp(data);
+            if(c.animated){
+                pending=std::make_unique<ViewerPlayback>(cpv::decode_webp_animation(data));next=pending->image();
+                if(pending->finished())pending.reset();
+            }else next=cpv::decode_webp_frame(data,c.frames.front());
         }else next=cpv::decode_image(data);
         auto title=std::filesystem::path(absolutePath).filename().wstring()+L" - "+app;
         const bool transparent=hasTransparency(next);
@@ -517,20 +525,20 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
 #endif
         InvalidateRect(hwnd,nullptr,FALSE);return true;
     } catch(const std::exception&) {
-        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, PNG, APNG, GIF, TIFF and BigTIFF (supported profiles). The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
+        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, PNG, APNG, GIF, WebP, TIFF and BigTIFF (supported profiles). The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
         return false;
     }
 }
 void choose(HWND hwnd) {
     wchar_t path[32768]{};
     OPENFILENAMEW o{}; o.lStructSize=sizeof(o); o.hwndOwner=hwnd;
-    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
+    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.webp;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.webp;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
 }
 bool supportedExtension(const std::wstring& name){
     const auto ext=std::filesystem::path(name).extension().wstring();
-    for(const auto* value:{L".bmp",L".jpg",L".jpeg",L".png",L".apng",L".gif",L".tif",L".tiff",L".btf",L".tf8",L".bigtiff"})
+    for(const auto* value:{L".bmp",L".jpg",L".jpeg",L".png",L".apng",L".gif",L".webp",L".tif",L".tiff",L".btf",L".tf8",L".bigtiff"})
         if(CompareStringOrdinal(ext.c_str(),-1,value,-1,TRUE)==CSTR_EQUAL)return true;
     return false;
 }

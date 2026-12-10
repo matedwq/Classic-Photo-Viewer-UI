@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ClassicPhotoViewer VERSION 0.0.2.1 LANGUAGES CXX)
+project(ClassicPhotoViewer VERSION 0.0.3 LANGUAGES CXX)
 configure_file(src/version.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/version.hpp" @ONLY)
 include_directories("${CMAKE_CURRENT_BINARY_DIR}/generated")
 # Native x64 (AMD64 / x86-64), not Win32/x86 or ARM64.
@@ -19,7 +19,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-add_library(cpv_codec STATIC src/bmp.cpp src/asset_pack.cpp src/asset_entropy.cpp src/deflate.cpp src/png.cpp src/apng.cpp src/apng_canvas.cpp src/apng_playback.cpp src/gif.cpp src/gif_playback.cpp src/tiff.cpp src/tiff_packbits.cpp src/tiff_lzw.cpp src/tiff_predictor.cpp src/tiff_fax.cpp src/toolbar_art.cpp src/jpeg.cpp src/image_decode.cpp src/jpeg_idct.cpp src/jpeg_idct_avx2.cpp src/jpeg_color.cpp src/jpeg_color_avx2.cpp)
+add_library(cpv_codec STATIC src/bmp.cpp src/asset_pack.cpp src/asset_entropy.cpp src/deflate.cpp src/png.cpp src/apng.cpp src/apng_canvas.cpp src/apng_playback.cpp src/gif.cpp src/gif_playback.cpp src/webp_container.cpp src/webp_lossless.cpp src/webp_vp8.cpp src/webp_vp8_residual.cpp src/webp_vp8_reconstruct.cpp src/webp_vp8_filter.cpp src/webp_vp8_color.cpp src/webp_alpha.cpp src/webp_animation.cpp src/webp_canvas.cpp src/webp_playback.cpp src/tiff.cpp src/tiff_packbits.cpp src/tiff_lzw.cpp src/tiff_predictor.cpp src/tiff_fax.cpp src/toolbar_art.cpp src/jpeg.cpp src/image_decode.cpp src/jpeg_idct.cpp src/jpeg_idct_avx2.cpp src/jpeg_color.cpp src/jpeg_color_avx2.cpp)
 # Keep the baseline translation units free of AVX requirements.
 if(MSVC)
   set_source_files_properties(src/jpeg_idct_avx2.cpp src/jpeg_color_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2;/fp:strict")

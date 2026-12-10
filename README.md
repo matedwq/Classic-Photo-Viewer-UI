@@ -1,10 +1,10 @@
-# Classic Photo Viewer UI — 0.0.2.1 — Windows x64 (AMD64)
+# Classic Photo Viewer UI — 0.0.3 — Windows x64 (AMD64)
 
 Portable native C++23 Windows image viewer. One EXE, static CRT, Win32/GDI, no external runtime codecs, no installer or automatic registry/file association changes. File/View/About, seven toolbar controls, English tooltips, zoom, memory-only rotation, mixed-folder navigation, fullscreen and slideshow. Author: matedwq. MIT covers original source, not Microsoft artwork.
 
-Supported: uncompressed 24/32-bit BMP; 8-bit sequential/progressive JPEG (including CMYK/YCCK); PNG/APNG; GIF/animated GIF; Classic TIFF/BigTIFF in the qualified profiles below. Strict read-only: source files are not saved, renamed, deleted or modified; no sidecars. Reopening restores original pixels.
+Supported: uncompressed 24/32-bit BMP; 8-bit sequential/progressive JPEG (including CMYK/YCCK); PNG/APNG; GIF/animated GIF; native WebP (VP8/VP8L, ALPH, animated VP8/VP8L); Classic TIFF/BigTIFF in the qualified profiles below. Strict read-only: source files are not saved, renamed, deleted or modified; no sidecars. Reopening restores original pixels.
 
-Qualification: [run 48473012214](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48473012214), qualified revision be78c160c9df04f7373a2b250465db32e56e39c02848d1743af3cf77c9d97670. Windows/Linux 29/29; TIFF3412/3412 core/dispatcher exact,237 malformed rejected; production TIFF launches4/4, ACL6/6 allowed+6/6 denied, ADS3/3, source snapshots exact. PE32+ AMD64 GUI, version0.0.2.1, 819200 bytes, six system DLL imports only. Exact qualified private binary, not a newly rebuilt binary from cleaned tree. Optional Pillow JPEG oracle SKIP; Windows WIC mandatory reference PASS. Session0 automated GUI qualification, not a claim of physical interactive parity or legacy Windows launch.
+Qualification: [run 48513150691](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48513150691), qualified revision 957f2c3881bb301880e9e8f7cbe735fbda2ee17256ced6b3aba9b2495a248bcd. Windows/Linux 40/40; WebP 1359 exact comparisons across decoder/dispatcher/playback paths (not unique images), 19/19 actual 2/4/8 VP8 partitions, 288/288 production dispatch and72 malformed, TIFF3412/3412 and237 malformed, strict read-only/ACL/ADS, real timer, exact alpha paint and About PASS. PE32+ AMD64 GUI, version0.0.3 (fixed 0.0.3.0), 894464 bytes, six system DLL imports only. Optional Pillow JPEG oracle SKIP, mandatory Windows WIC PASS. Session0 automated GUI qualification, not physical desktop or legacy OS certification. Exact qualified private binary, not rebuilt fallback. MIT project source; [third-party BSD notices](THIRD_PARTY_NOTICES.txt) also in About.
 
 UI hotfix: initial About focus on OK, no automatic license selection; persistent off-screen double buffering, viewport-only repaint and alpha composition cache. Automated About and 30/30 buffered frame tests PASS; owner manual acceptance 2026-12-10. Physical desktop parity across other systems and frame timing are not generally qualified.
 
@@ -18,6 +18,10 @@ cmake --build build --config Release --target ClassicPhotoViewer
 ```
 
 Original toolbar/icon build requires locally generated candidate.ico and packed_graphics.hpp from the working branch; set CPV_ORIGINAL_ICON and CPV_EMBEDDED_GRAPHICS. No artwork committed. Original Windows artwork rights unresolved: keep original-artwork release private, do not redistribute publicly. Baseline build uses fallback interface; exact original-artwork styling is not claimed for that build.
+
+## WebP scope
+
+Native VP8/VP8L static and animated, ALPH raw/compressed, blend/disposal, loop timing and transparent-background compatibility. 10 ms presentation floor; one-frame animation static. 256 MiB input/canvas, 128 MiB retained animation rectangles, 4096 frames. ICC/EXIF interpretation, optional alpha dithering, expanded real-photo corpus, fuzz and SIMD optimization deferred. No runtime libwebp. Original artwork public rights unresolved; private checkpoint only.
 
 ## TIFF profile and limitations
 
@@ -41,4 +45,4 @@ Explicitly unsupported/deferred:
 
 ## Development
 
-[Working branch P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp) retains all tests, CI, research and [STATUS](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/P1_native_ui_bmp/docs/STATUS.md). Main contains production source, build definition, MIT license and README only. Next development stage: P3.1 Native WebP.
+[Working branch P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp) retains all tests, CI, research and [STATUS](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/P1_native_ui_bmp/docs/STATUS.md). Main contains production source, build definition, MIT license, third-party notices and README only. WebP complete; next codec only after stable 0.0.3 publication.
