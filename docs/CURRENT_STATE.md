@@ -4,12 +4,12 @@ Updated 2026-12-10. This is the canonical resume checkpoint for a new chat. Read
 
 ## Current stage
 
-**P3.2c.10 — Native HEVC Integer Inverse Transform — implemented, CI pending.**
+**P3.2c.10b — Independent HEVC Transform Basis / Stress Qualification — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
-[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.10).
-P3.2c.9b PASS [#134 / 48596942410](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48596942410), qualified 745c300850f601cae1398ef829a6fe5ab61db948d0cef96276e665c9018c9906. Both OS61/61;6800 QP wrap,11368 chroma QP,32 analytic QG/CTU blocks; FFmpeg 48/48 items/328 CTUs/25043 effective QPs and 617520 inverse-quantized nonzero coefficients exact,9 comparator negatives,24 deferred. Real corpus has only two distinct effective QP values and one unbiased luma QP; add multi-quality and varying-QP real corpus before final qualification, do not claim broad real QP coverage. Mandatory regressions PASS, TIFF3412 exact+237 malformed, GUI30/30, AMD64 PE0.0.3 894464 bytes six imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48596942410/artifacts/16430086370) · [QP report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48596942410/artifacts/16428548505).
+[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.10b).
+P3.2c.10 PASS [#135 / 48599414264](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48599414264), qualified 50c039588293192dfa2b4e7fae5e83248f213fa591c23894d842312048522d62. Both OS62/62;19072 analytic samples,5 invalid rejected; FFmpeg7.1.1 48/48 exact items/328 CTUs/25043 blocks/1354016 spatial residual samples,0 mismatches/24 deferred. DCT32=120,DCT16=1177,DCT8=11456,DCT4=12290; no real DST4 blocks in current corpus. Quantized/dequantized 617520 coefficients and 25043 QPs remain exact. TIFF3412 exact+237 malformed,GUI30/30, AMD64 PE0.0.3 894464 bytes six imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48599414264/artifacts/16429418562) · [Transform report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48599414264/artifacts/16432245139).
 
-P3.2c.10 native integer inverse DCT 4/8/16/32 and intra luma DST4, Main/Main10: compact normative cosine-phase constants and 4x4 sine basis, two separable integer passes (vertical first), shift7 then20-bitdepth, signed rounded and clipped intermediates/final, DCT DC-only shortcut, bounded block sizes. Scalar baseline, no SIMD yet. 62nd CTest, 19072 analytic samples (7 DC values*1360 positions*2 depths +32 DST),5 invalid configurations. Independent FFmpeg7.1.1 instrumentation before add_residual, full dense spatial residual comparison including zero samples, absolute coordinates, component and size; all prior quant/dequant/QP gates retained. Mandatory48 items/328 CTUs/25043 blocks/24 deferred; 5 comparator negatives, histogram per transform kind. No pixel reconstruction or intra prediction yet. Independent full range stress vectors and additional real QP/size coverage may be needed before final HEVC qualification. References https://ffmpeg.org/doxygen/7.1/hevc_2dsp_8c_source.html and https://ffmpeg.org/doxygen/7.1/hevc_2dsp__template_8c_source.html and https://ffmpeg.org/doxygen/7.1/hevc_2cabac_8c_source.html. No full local build; CI pending; 117 unique executable targets checked.
+P3.2c.10b independent basis/stress transform vectors: test-only driver invokes FFmpeg 7.1.1 internal HEVCDSPContext initialized for depth8/10, CPU flags forced to scalar, full column-limit IDCT and 4x4 luma DST. Reference API https://ffmpeg.org/doxygen/7.1/hevc_2dsp_8h_source.html; https://ffmpeg.org/doxygen/7.1/hevc_2dsp__template_8c_source.html. Compare 3392 vectors / 2413568 dense spatial samples /10 combinations; every coefficient location impulse (2752 vectors) plus 640 zero/DC, saturation, alternating, near-rounding, sparse and dense signed int16 stress vectors. Strict ordered record/length/range and exact samples; report first mismatch per vector and coverage. Keep all prior 62 CTests and real trace gates. No native decoder changes. Real DST coverage still absent until expanded corpus; real QP variation remains pending for final qualification. No local full build; CI pending. After PASS proceed P3.2c.11 intra prediction. Production HEIF dispatch disabled; main unchanged.
 
 ## Roadmap
 
@@ -34,7 +34,8 @@ P3.2c.10 native integer inverse DCT 4/8/16/32 and intra luma DST4, Main/Main10: 
 | P3.2c.8c Independent quantized coefficient trace | PASS |
 | P3.2c.9a QP prediction / inverse quantization | PASS |
 | P3.2c.9b Independent effective QP qualification | PASS |
-| P3.2c.10 Integer inverse DCT/DST | Current — CI pending |
+| P3.2c.10 Integer inverse DCT/DST | PASS for real DCT and analytic DST |
+| P3.2c.10b Independent transform basis/stress qualification | Current — CI pending |
 | P3.2c Native HEVC CABAC/CTU/CU/TU/intra/filter reconstruction | Pending |
 | P3.2d Main/Main10 pixels & independent oracle | Pending |
 | P3.2e Grid/alpha/derived/orientation | Pending |

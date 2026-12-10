@@ -58,3 +58,9 @@ cc -std=c11 -O2 -I. "$root/tests/hevc_ffmpeg_trace_driver.c" \
 ldd "$build/hevc_ffmpeg_quant_oracle" | tee "$sdk/oracle-ldd.txt"
 ! grep -F 'not found' "$sdk/oracle-ldd.txt"
 sha256sum "$build/hevc_ffmpeg_quant_oracle" >> "$sdk/provenance.txt"
+
+# Separate reference DSP driver: no instrumentation required in transform routines.
+cc -std=c11 -O2 -I. "$root/tests/hevc_ffmpeg_transform_vectors.c" \
+  libavcodec/libavcodec.a libavutil/libavutil.a -lm -pthread -ldl -latomic \
+  -o "$build/hevc_ffmpeg_transform_vectors"
+sha256sum "$build/hevc_ffmpeg_transform_vectors" >> "$sdk/provenance.txt"

@@ -510,3 +510,6 @@ target_link_libraries(hevc_inverse_transform_tests PRIVATE cpv_codec)
 add_test(NAME native_hevc_inverse_transform COMMAND hevc_inverse_transform_tests)
 add_executable(hevc_inverse_transform_probe tools/hevc_inverse_transform_probe.cpp)
 target_link_libraries(hevc_inverse_transform_probe PRIVATE cpv_codec)
+
+add_executable(hevc_transform_vectors_probe tools/hevc_transform_vectors_probe.cpp)
+target_link_libraries(hevc_transform_vectors_probe PRIVATE cpv_codec)
