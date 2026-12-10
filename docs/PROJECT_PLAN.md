@@ -57,3 +57,10 @@ After the complete P2.4 TIFF/BigTIFF implementation and final mandatory qualific
 ## 7. Установленная версия и быстрые эскизы
 
 По запросу владельца 2026-12-10 расширен P7: единое ядро C++23, самостоятельный portable EXE и опциональный собственный x64 thumbnail-handler DLL. Системные DLL не заменяем; поддерживаемые Win32/COM API остаются платформенным слоем. Подробная архитектура и этапы — [WINDOWS_INTEGRATION.md](WINDOWS_INTEGRATION.md). P5 включает size-aware decode и измеряемые SIMD/thumbnail оптимизации. P3/P4 сохраняют приоритет, P7 не блокирует portable релизы.
+
+
+# P3.1a — Native RIFF/WebP container
+
+P3.1a implementation pending CI: native C++23 structural parser, offsets into immutable bytes, simple VP8/VP8L, VP8X, ICC/EXIF/XMP ranges, ALPH, ANIM/ANMF geometry, durations, loop count, blend/dispose. 256MiB input/canvas, 4096 frames, 65536 chunks. Checked sizes, little-endian arithmetic, zero padding, known reconstruction ordering, no duplicate images, dimensions/canvas checks. Conservative strict policy rejects trailing bytes and nonzero reserved fields; VP8L alpha hint advisory. No entropy/pixel validation, no WebP dispatch/UI extensions yet. Test-only libwebp encoder 24 static files, native synthetic structural/truncation/limit tests; 30 CTest expected and prior regression mandatory. Reference libraries not linked in production. Independent animation writer qualification later. Specs: https://developers.google.com/speed/webp/docs/riff_container and https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification . Next P3.1b VP8L native lossless decode, then VP8 lossy, alpha, animation, GUI/read-only and final. Main stable0.0.2.1 untouched.
+
+Owner explicit agreement 2026-12-10: ALL planned codecs in portable EXE first, then thumbnail module and installed suite. No system DLL reimplementation, no early COM/installer work. P5 performance foundations may support portable codecs; P7 integration only after codec scope complete.
