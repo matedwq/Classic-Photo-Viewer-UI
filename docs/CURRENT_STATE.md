@@ -4,12 +4,12 @@ Updated 2026-12-10. This is the canonical resume checkpoint for a new chat. Read
 
 ## Current stage
 
-**P3.2c.2 — Native HEVC Syntax Contexts / First CTU Prefix — implemented, CI pending.**
+**P3.2c.3 — Native HEVC CU Quadtree / Intra Leaf Syntax — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
-[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.2).
-P3.2c.1 PASS [48544853065](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48544853065), qualified 62aeef94bb3dfad7838c23b3279e8692d3d19bae1f5b30a1ae40a526e9ef040e. Windows/Linux53/53, CABAC19456 init values/QPs,384 streams/37632 bins,8 rejected. All mandatory earlier gates PASS; TIFF3412 exact+237 malformed, buffered GUI30/30, AMD64 PE0.0.3 894464 bytes six system imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48544853065/artifacts/16405358009) · [CABAC oracle](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48544853065/artifacts/16404338775).
+[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.3).
+P3.2c.2 PASS [48546482133](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48546482133), qualified 6b93cd0b0f09e373fa6eb30ed19ce80575a4b7a49e97a050b5c7e5f33a3606d4. Windows/Linux54/54; 288 exact synthetic first CTU prefixes,12 rejected,48 HEIC/48 first CTU prefix smoke/24 deferred. CABAC19456 init/384 streams/37632 bins/8 rejected; TIFF3412 exact+237 malformed, GUI buffered30/30, PE AMD64 0.0.3 894464 bytes six imports. All mandatory prior gates PASS. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48546482133/artifacts/16405449609) · [CTU report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48546482133/artifacts/16405609933).
 
-P3.2c.2 adds initial I-slice syntax context families (not all HEVC contexts), first picture CTU prefix SAO off/band/edge, truncated unary magnitudes, sign, band/edge position, Cr inheritance, root split context0 or boundary inference. Connect owned slice RBSP through scope/substream checks. Test-only multi-context interval encoder with 288 synthetic exact prefix/bit-count vectors,12 invalid; actual 48 HEIC/72 items expected 48 prefix smoke/24 deferred, NOT independent real syntax trace. 54th CTest Windows/Linux. No full CTU, CU traversal, reconstruction, trailing bits or pixel output; no GUI dispatch. Next P3.2c.3 CU quadtree traversal and intra leaf syntax, after all mandatory gates PASS. Reference H.265 01/2026 clauses 7.3.8, 9.3; no external code linked. No local full build; CI pending.
+P3.2c.3 adds first CTU coding quadtree, Z traversal, boundary-inferred split and three split contexts from decoded neighbour depth, I-slice 2Nx2N/NxN, MPM flag/index, remaining luma mode, 420 chroma derived/explicit mode and monochrome, min-PU local grid. Leaf consumer must read transform/residual before continuing; synthetic fixtures intentionally omit it, real HEIC stop before first CU transform syntax. 55th CTest,39200 complement checks,192 independently generated synthetic trees,8 negatives,48 HEIC expected48 first CU smoke/24 deferred. No independent actual CU trace, full actual CTU, pixels or GUI. Initial context values inherited from P3.2c.2; remaining syntax context families pending. Reference H.265 7.3.8.4/5,8.4.2/3,9.3; cross-check FFmpeg behavior, no source copied or runtime linked. Next P3.2c.4 transform quadtree/CBF/QP syntax; coefficient entropy follows. No local full build; CI pending.
 
 ## Roadmap
 
@@ -23,7 +23,8 @@ P3.2c.2 adds initial I-slice syntax context families (not all HEVC contexts), fi
 | P3.2b.4.2 Picture linkage | PASS |
 | P3.2b.5 Bitstream qualification | PASS (initial IDR scope) |
 | P3.2c.1 CABAC arithmetic engine | PASS |
-| P3.2c.2 First CTU prefix | Current — CI pending |
+| P3.2c.2 First CTU prefix | PASS |
+| P3.2c.3 CU quadtree / intra leaf | Current — CI pending |
 | P3.2c Native HEVC CABAC/CTU/CU/TU/intra/filter reconstruction | Pending |
 | P3.2d Main/Main10 pixels & independent oracle | Pending |
 | P3.2e Grid/alpha/derived/orientation | Pending |
