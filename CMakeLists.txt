@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ClassicPhotoViewer VERSION 0.0.2.0 LANGUAGES CXX)
+project(ClassicPhotoViewer VERSION 0.0.2.1 LANGUAGES CXX)
 configure_file(src/version.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/version.hpp" @ONLY)
 include_directories("${CMAKE_CURRENT_BINARY_DIR}/generated")
 # Native x64 (AMD64 / x86-64), not Win32/x86 or ARM64.
