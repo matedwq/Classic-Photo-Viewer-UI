@@ -1583,6 +1583,31 @@ int webpGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         check(animation->index()==0&&animation->completed_plays()==1&&image.pixels==initial&&animationTurns==0,"loop reset and inverse rotation");
         for(unsigned j=0;j<6;++j){check(animationTimer!=0,"infinite timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
         check(animation->index()==0&&animation->completed_plays()==4&&image.pixels==initial&&!animation->finished(),"infinite repeated canvases");
+        auto verifyWebpPaint=[&](){
+            const auto before=image.pixels;const unsigned w=image.width,h=image.height;
+            SendMessageW(hwnd,WM_COMMAND,Actual,0);
+            RECT client{};GetClientRect(hwnd,&client);auto v=viewRect(hwnd);
+            if(client.right<int(w)||client.bottom<int(h)||v.bottom<int(h)||zoom!=1.0||pan.x||pan.y)return false;
+            Surface shot(static_cast<unsigned>(client.right),static_cast<unsigned>(client.bottom));
+            paintClient(hwnd,shot.dc);auto captured=shot.read();
+            const int left=(v.right-int(w))/2,top=(v.bottom-int(h))/2;
+            if(left<0||top<0||left+int(w)>client.right||top+int(h)>client.bottom)return false;
+            const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};
+            bool partial=false;
+            for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+                const std::size_t from=(std::size_t(y)*w+x)*4,to=(std::size_t(top+y)*captured.width+left+x)*4;
+                const unsigned alpha=before[from+3];partial|=alpha>0&&alpha<255;
+                for(unsigned k=0;k<3;++k){
+                    const unsigned expected=(unsigned(before[from+k])*alpha+bg[k]*(255-alpha)+127)/255;
+                    if(captured.pixels[to+k]!=expected)return false;
+                }
+            }
+            SendMessageW(hwnd,WM_COMMAND,Fit,0);
+            return partial&&image.pixels==before;
+        };
+        check(verifyWebpPaint(),"animated alpha normal exact");
+        check(setFull(hwnd,true)&&full&&verifyWebpPaint(),"animated alpha fullscreen exact");
+        check(setFull(hwnd,false)&&!full,"leave alpha fullscreen");
         check(navigate(hwnd,1,false,true)&&fs::path(current)==finite&&animation&&animationTimer,"skip corrupt and uppercase WebP");
         check(setFull(hwnd,true)&&full,"fullscreen WebP");
         const auto finiteStart=GetTickCount64();unsigned events=0;
@@ -1600,7 +1625,9 @@ int webpGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         check(navigate(hwnd,1,false,true)&&fs::path(current)==bmp&&!animation&&!animationTimer,"WebP to BMP");
         check(navigate(hwnd,1,false,true)&&fs::path(current)==still&&!animation&&!animationTimer&&image.width==2&&image.height==2&&imageHasAlpha,"static alpha WebP");
         check(image.pixels==std::vector<std::uint8_t>({10,20,30,128,10,20,30,128,10,20,30,128,10,20,30,128}),"static BGRA exact");
-        SendMessageW(hwnd,WM_COMMAND,Actual,0);SendMessageW(hwnd,WM_COMMAND,Fit,0);
+        check(verifyWebpPaint(),"static alpha normal exact");
+        check(setFull(hwnd,true)&&full&&verifyWebpPaint(),"static alpha fullscreen exact");
+        check(setFull(hwnd,false)&&!full,"leave static fullscreen");
         check(navigate(hwnd,1,false,true)&&fs::path(current)==single&&!animation&&!animationTimer&&image.width==6&&image.height==4,"single ANMF static");
         check(navigate(hwnd,1,false,true)&&fs::path(current)==gif&&!animation&&!animationTimer,"WebP to static GIF");
         check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&animation->index()==0&&image.pixels==initial,"reopen resets");

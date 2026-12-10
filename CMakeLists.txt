@@ -366,3 +366,6 @@ target_link_libraries(webp_playback_probe PRIVATE cpv_codec)
 
 add_executable(webp_dispatch_probe tools/webp_dispatch_probe.cpp)
 target_link_libraries(webp_dispatch_probe PRIVATE cpv_codec)
+
+add_executable(webp_benchmark tools/webp_benchmark.cpp)
+target_link_libraries(webp_benchmark PRIVATE cpv_codec)
