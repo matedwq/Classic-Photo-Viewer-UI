@@ -6,6 +6,7 @@ struct WebpAnimationFrame {
     std::uint32_t x{},y{},duration_ms{};
     bool dispose_background{},no_blend{};
     WebpCodec codec{};
+    bool alpha_hint{}; // bitstream feature used for independent full-frame optimization
 };
 struct WebpAnimation {
     std::uint32_t width{},height{};

@@ -18,7 +18,7 @@ WebpAnimation decode_webp_animation(std::span<const std::uint8_t> bytes){
     for(const auto& f:parsed.frames){
         auto im=decode_webp_frame(bytes,f);
         out.frames.push_back({std::move(im),f.x,f.y,f.duration_ms,
-                              f.dispose_background,f.no_blend,f.codec});
+                              f.dispose_background,f.no_blend,f.codec,f.alpha_hint});
     }
     return out;
 }
