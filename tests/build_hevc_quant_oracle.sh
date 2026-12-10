@@ -29,6 +29,13 @@ s="#include <stdio.h>\n"+s.replace(anchor,anchor+'''
                     c_idx, x0, y0, log2_trafo_size, x_c, y_c,
                     (long long)trans_coeff_level);
 ''')
+anchor2="coeffs[y_c * trafo_size + x_c] = trans_coeff_level;"
+assert s.count(anchor2)==1, "unexpected reference dequant trace anchor"
+s=s.replace(anchor2,anchor2+'''
+            fprintf(stderr, "CPVD %d %d %d %d %d %d %lld %d\\n",
+                    c_idx, x0, y0, log2_trafo_size, x_c, y_c,
+                    (long long)trans_coeff_level, qp);
+''')
 p.write_text(s)
 PY
 sha256sum libavcodec/hevc/cabac.c >> "$sdk/provenance.txt"

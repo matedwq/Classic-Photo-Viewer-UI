@@ -4,12 +4,12 @@ Updated 2026-12-10. This is the canonical resume checkpoint for a new chat. Read
 
 ## Current stage
 
-**P3.2c.8c — Independent HEVC Quantized Coefficient Qualification — implemented, CI pending.**
+**P3.2c.9a — Native HEVC QP Prediction / Inverse Quantization — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
-[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.8c).
-P3.2c.8b-R1 PASS [#131 / 48591135285](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48591135285), qualified a82508aea7f501d89dfcaa2550773ceee55f1b8505d62bc2797c3e4cdb99aead. Both OS60/60;96 synthetic slices/1310 CTUs/167 left/181 up SAO merges;8 truncated rejected. Real48/48 complete slices/328 CTUs/0 failed/24 deferred. Restored header gate and all mandatory prior gates PASS, TIFF3412 exact+237 malformed, GUI30/30, AMD64 PE0.0.3 894464 bytes six imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48591135285/artifacts/16425449626) · [Full slice report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48591135285/artifacts/16426652144).
+[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.9a).
+P3.2c.8c PASS [#132 / 48593084016](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48593084016), qualified 22a733d1cb4104e5e1812dabb982475c01cae75538b0a599e163ae3784decd2f. Both OS60/60; FFmpeg7.1.1 pinned archive verified,48/48 exact items/328 CTUs/25043 blocks/617520 signed nonzero coefficients,0 mismatches/24 deferred;5 comparator negatives. All mandatory prior gates PASS, TIFF3412 exact+237 malformed, GUI30/30, AMD64 PE0.0.3 894464 bytes six imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48593084016/artifacts/16428226370) · [Quantized trace](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48593084016/artifacts/16428581426).
 
-P3.2c.8c independent quantized coefficient trace qualification: test-only FFmpeg 7.1.1 source tarball pinned SHA256, minimal isolated static HEVC decoder build on Linux, instrument cabac.c after sign application and before inverse quantization (reference https://ffmpeg.org/doxygen/7.1/hevc_2cabac_8c_source.html). No reference code linked into CPV or shipped. Reference driver requires exactly one decoded non-corrupt frame. Compare native and reference sparse signed coefficient maps with component, absolute luma-grid block origin, log2 transform size, intra-block coordinate and signed value; all omitted positions implicitly zero, exact nonzero block keys/counts. Identical Annex B parameter sets/sample bytes independently extracted using qualified HEIF range probes; source hashes unchanged. Mandatory 48 exact items/328 CTUs/24 deferred; 5 comparator negative checks; no mismatch tolerated; reports first differing coefficient, reference archive and binary provenance. 60 existing CTests and all prior gates retained; 113 unique literal executable targets checked. No independent pixel or QP equality claim; no full local build or verified reference build yet; CI pending. Reference source fetch/build failure blocks gate (no skip). Next inverse quantization / QP prediction only after trace gate passes.
+P3.2c.9a Native QP prediction / inverse quantization: slice-QP initialization, previous QG carry across CTUs, within-CTU left/above QP, signed depth-aware wrap, 4:2:0 chroma mapping with PPS and slice offsets, flat scaling factor16, signed integer rounding and saturation, 8/10-bit and 4/8/16/32 transforms. Stream dequant blocks from existing CTU callback; no pixel output. Reference FFmpeg7.1.1 same build additionally traces after dequant/clipping, quantized trace gate retained; dequant map comparison exact for nonzero coefficients, implicit zeros, 48 items/328 CTUs/24 deferred. 61st CTest, 6800 QP wrap cases (52*52+64*64), explicit mapping/saturation checks. Direct per-block effective QP parity is not yet independently gated (reference logs QP but compares dequant outputs); add explicit QP trace and broader QG coverage before closing full P3.2c.9 if needed. Flat scaling and initial subset only, no scaling lists, bypass, transform skip, WPP/tiles or inverse transform. FFmpeg references https://ffmpeg.org/doxygen/7.1/hevc_2filter_8c_source.html and https://ffmpeg.org/doxygen/7.1/hevc_2cabac_8c_source.html. No full local build; CI pending. No production dispatch.
 
 ## Roadmap
 
@@ -31,7 +31,8 @@ P3.2c.8c independent quantized coefficient trace qualification: test-only FFmpeg
 | P3.2c.7 Coefficient levels / signs / R1 | PASS |
 | P3.2c.8a Integrated first CTU / QG / R1 | PASS |
 | P3.2c.8b Multi-CTU / slice traversal / R1 | PASS |
-| P3.2c.8c Independent quantized coefficient trace | Current — CI pending |
+| P3.2c.8c Independent quantized coefficient trace | PASS |
+| P3.2c.9a QP prediction / inverse quantization | Current — CI pending |
 | P3.2c Native HEVC CABAC/CTU/CU/TU/intra/filter reconstruction | Pending |
 | P3.2d Main/Main10 pixels & independent oracle | Pending |
 | P3.2e Grid/alpha/derived/orientation | Pending |
