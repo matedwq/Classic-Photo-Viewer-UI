@@ -5,18 +5,20 @@
 #include <iostream>
 #include <stdexcept>
 #include <vector>
+#include <string_view>
 struct Decoder {
     WebPDecoderConfig c{};
     Decoder(){if(!WebPInitDecoderConfig(&c))throw std::runtime_error("ABI");}
     ~Decoder(){WebPFreeDecBuffer(&c.output);}
 };
 int main(int argc,char** argv){try{
-    if(argc!=3)throw std::runtime_error("usage: oracle file.webp out.yuv");
+    const bool filtered=argc==4&&std::string_view(argv[3])=="--filtered";
+    if(argc!=3&&!filtered)throw std::runtime_error("usage: oracle file.webp out.yuv [--filtered]");
     std::ifstream in(argv[1],std::ios::binary|std::ios::ate);if(!in)throw std::runtime_error("open");
     auto n=in.tellg();if(n<=0||n>std::streamoff(256u*1024u*1024u))throw std::runtime_error("size");
     std::vector<std::uint8_t> b(static_cast<std::size_t>(n));in.seekg(0);
     if(!in.read(reinterpret_cast<char*>(b.data()),static_cast<std::streamsize>(b.size())))throw std::runtime_error("read");
-    Decoder d;d.c.options.bypass_filtering=1;d.c.options.no_fancy_upsampling=1;d.c.output.colorspace=MODE_YUV;
+    Decoder d;d.c.options.bypass_filtering=filtered?0:1;d.c.options.no_fancy_upsampling=1;d.c.output.colorspace=MODE_YUV;
     if(WebPDecode(b.data(),b.size(),&d.c)!=VP8_STATUS_OK)throw std::runtime_error("reference decode");
     const unsigned w=d.c.output.width,h=d.c.output.height,cw=(w+1)/2,ch=(h+1)/2;
     const auto& yuv=d.c.output.u.YUVA;

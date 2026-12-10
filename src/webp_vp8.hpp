@@ -79,4 +79,8 @@ struct Vp8Yuv {
 // Reconstruction BEFORE loop filtering. Planes retain macroblock padding.
 Vp8Yuv reconstruct_vp8(const Vp8ResidualFrame& frame);
 Vp8Yuv decode_vp8_unfiltered(std::span<const std::uint8_t> payload);
+struct Vp8FilterStrength {unsigned level{},interior{},limit{},hev{};};
+Vp8FilterStrength vp8_filter_strength(const Vp8Header& header,unsigned segment,bool intra4);
+void vp8_loop_filter(Vp8Yuv& yuv,const Vp8ResidualFrame& frame);
+Vp8Yuv decode_vp8_filtered(std::span<const std::uint8_t> payload);
 }

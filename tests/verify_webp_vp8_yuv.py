@@ -10,6 +10,8 @@ import subprocess
 import sys
 probe,oracle=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:3])
 out=pathlib.Path(sys.argv[3]);out.mkdir(parents=True,exist_ok=True)
+filtered=len(sys.argv)>4 and sys.argv[4]=="--filtered"
+extra=["--filtered"] if filtered else []
 lib=C.CDLL(ctypes.util.find_library("webp") or "libwebp.so.7")
 lib.WebPEncodeRGB.argtypes=[C.c_void_p,C.c_int,C.c_int,C.c_int,C.c_float,C.POINTER(C.c_void_p)]
 lib.WebPEncodeRGB.restype=C.c_size_t
@@ -34,7 +36,7 @@ for w,h in ((1,1),(1,33),(33,1),(17,19),(65,33),(257,129)):
             row={"name":name,"source_sha256":hashlib.sha256(raw).hexdigest()}
             try:
                 for exe,dest in ((oracle,b),(probe,a)):
-                    res=subprocess.run([str(exe),str(path),str(dest)],capture_output=True,text=True,timeout=30)
+                    res=subprocess.run([str(exe),str(path),str(dest)]+extra,capture_output=True,text=True,timeout=30)
                     if res.returncode:raise RuntimeError(f"{exe.name}: {res.stderr.strip()}")
                 actual,expected=a.read_bytes(),b.read_bytes()
                 cw,ch=(w+1)//2,(h+1)//2
@@ -68,5 +70,5 @@ for w,h in ((1,1),(1,33),(33,1),(17,19),(65,33),(257,129)):
 for p in (out/"native.tmp",out/"oracle.tmp"):
     if p.exists():p.unlink()
 good=sum(r["status"]=="PASS" for r in report)
-print(f"VP8 unfiltered YUV oracle: {good}/96 exact Y/U/V (loop filter bypassed)")
+print(f"VP8 {'filtered' if filtered else 'unfiltered'} YUV oracle: {good}/96 exact Y/U/V (loop filter {'enabled' if filtered else 'bypassed'})")
 assert len(report)==96 and good==96
