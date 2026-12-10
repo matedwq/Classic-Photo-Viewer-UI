@@ -64,4 +64,19 @@ struct Vp8ResidualFrame {
 Vp8QuantMatrix vp8_quant_matrix(const Vp8Header& h,unsigned segment);
 std::array<std::int32_t,16> vp8_dequantize(const Vp8Coefficients& block,unsigned dc,unsigned ac);
 Vp8ResidualFrame read_vp8_residuals(std::span<const std::uint8_t> payload);
+using Vp8TransformBlock=std::array<std::int32_t,16>;
+Vp8TransformBlock vp8_inverse_dct(const Vp8TransformBlock& block);
+Vp8TransformBlock vp8_inverse_wht(const Vp8TransformBlock& block);
+std::array<std::uint8_t,16> vp8_predict4(unsigned mode,
+    const std::array<std::uint8_t,8>& top,const std::array<std::uint8_t,4>& left,std::uint8_t corner);
+struct Vp8Plane {
+    unsigned width{},height{},stride{},padded_height{};
+    std::vector<std::uint8_t> pixels;
+};
+struct Vp8Yuv {
+    Vp8Plane y,u,v;
+};
+// Reconstruction BEFORE loop filtering. Planes retain macroblock padding.
+Vp8Yuv reconstruct_vp8(const Vp8ResidualFrame& frame);
+Vp8Yuv decode_vp8_unfiltered(std::span<const std::uint8_t> payload);
 }
