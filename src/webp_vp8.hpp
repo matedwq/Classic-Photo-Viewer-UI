@@ -28,4 +28,23 @@ struct Vp8Header {
 // Read only key-frame control prefix through refresh_entropy and partition bounds.
 // Probability updates, macroblock syntax, coefficients and pixels are deferred.
 Vp8Header read_vp8_header(std::span<const std::uint8_t> payload);
+// RFC 6386 enum ordering; 4 = per-4x4 luma prediction.
+enum class Vp8Mode : std::uint8_t { dc=0,vertical=1,horizontal=2,true_motion=3,blocks=4 };
+struct Vp8Macroblock {
+    std::uint8_t segment{};
+    bool skip{};
+    Vp8Mode y{},uv{};
+    // RFC 4x4 ordering: DC, TM, VE, HE, LD, RD, VR, VL, HD, HU.
+    std::array<std::uint8_t,16> subblock{};
+};
+struct Vp8KeyframeModes {
+    Vp8Header header;
+    unsigned mb_width{},mb_height{};
+    // Flattened [type][band][context][node] = [4][8][3][11].
+    std::array<std::uint8_t,1056> coefficient_probabilities{};
+    bool use_skip{};
+    unsigned skip_probability{};
+    std::vector<Vp8Macroblock> macroblocks;
+};
+Vp8KeyframeModes read_vp8_modes(std::span<const std::uint8_t> payload);
 }

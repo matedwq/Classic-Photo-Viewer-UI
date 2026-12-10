@@ -1,4 +1,6 @@
 #include "webp_vp8.hpp"
+#include "webp_vp8_tables.hpp"
+#include <utility>
 #include <stdexcept>
 namespace cpv {
 namespace {
@@ -32,7 +34,8 @@ unsigned Vp8Bool::literal(unsigned n){
 int Vp8Bool::signed_literal(unsigned n){
     const int v=static_cast<int>(literal(n));return read()?-v:v;
 }
-Vp8Header read_vp8_header(std::span<const std::uint8_t> b){
+namespace {
+Vp8Header read_prefix(std::span<const std::uint8_t> b,std::optional<Vp8Bool>* continuation){
     if(b.size()<11||b.size()>256u*1024u*1024u)fail("VP8 frame size");
     const auto tag=little(b,0,3);
     if((tag&1)||!(tag&16)||((tag>>1)&7)>3||b[3]!=0x9d||b[4]!=1||b[5]!=0x2a)
@@ -80,6 +83,77 @@ Vp8Header read_vp8_header(std::span<const std::uint8_t> b){
         if(n>b.size()-p)fail("VP8 coefficient partition bounds");
         h.coefficients.push_back({p,n});p+=n;
     }
+    if(continuation)*continuation=rd;
     return h;
+}
+template<std::size_t N,std::size_t P>
+unsigned read_tree(Vp8Bool& rd,const std::array<int,N>& tree,const std::array<std::uint8_t,P>& prob){
+    unsigned node=0;
+    for(unsigned depth=0;depth<P;++depth){
+        if(node/2>=P||node+1>=N)fail("VP8 tree bounds");
+        const int next=tree[node+unsigned(rd.read(prob[node/2]))];
+        if(next<=0)return static_cast<unsigned>(-next);
+        node=static_cast<unsigned>(next);
+    }
+    fail("VP8 tree cycle");
+}
+}
+Vp8Header read_vp8_header(std::span<const std::uint8_t> b){return read_prefix(b,nullptr);}
+Vp8KeyframeModes read_vp8_modes(std::span<const std::uint8_t> b){
+    std::optional<Vp8Bool> continuation;
+    Vp8KeyframeModes out;
+    out.header=read_prefix(b,&continuation);
+    auto& rd=*continuation;
+    for(std::size_t i=0;i<out.coefficient_probabilities.size();++i){
+        const unsigned p=rd.read(vp8_tables::coefficient_updates[i])?
+            rd.literal(8):vp8_tables::coefficient_defaults[i];
+        out.coefficient_probabilities[i]=static_cast<std::uint8_t>(p);
+    }
+    out.use_skip=rd.read();
+    if(out.use_skip)out.skip_probability=rd.literal(8);
+    out.mb_width=(out.header.width+15)/16;
+    out.mb_height=(out.header.height+15)/16;
+    const std::size_t count=std::size_t(out.mb_width)*out.mb_height;
+    if(count>524288)fail("VP8 macroblock budget");
+    out.macroblocks.reserve(count);
+    constexpr std::array<int,8> ytree{-4,2,4,6,0,-1,-2,-3};
+    constexpr std::array<std::uint8_t,4> yp{145,156,163,128};
+    constexpr std::array<int,6> uvtree{0,2,-1,4,-2,-3};
+    constexpr std::array<std::uint8_t,3> uvp{142,114,183};
+    constexpr std::array<int,18> btree{0,2,-1,4,-2,6,8,12,-3,10,-5,-6,-4,14,-7,16,-8,-9};
+    constexpr std::array<std::uint8_t,4> whole_to_sub{0,2,3,1};
+    std::vector<std::uint8_t> above(std::size_t(out.mb_width)*4,0);
+    for(unsigned y=0;y<out.mb_height;++y){
+        std::array<std::uint8_t,4> left{};
+        for(unsigned x=0;x<out.mb_width;++x){
+            Vp8Macroblock mb;
+            if(out.header.segmented&&out.header.update_map){
+                const auto& p=out.header.segment_prob;
+                const bool high=rd.read(p[0]);
+                mb.segment=static_cast<std::uint8_t>((high?2:0)+unsigned(rd.read(p[high?2:1])));
+            }
+            mb.skip=out.use_skip&&rd.read(out.skip_probability);
+            const unsigned mode=read_tree(rd,ytree,yp);
+            mb.y=static_cast<Vp8Mode>(mode);
+            if(mode==4){
+                for(unsigned sy=0;sy<4;++sy)for(unsigned sx=0;sx<4;++sx){
+                    const auto a=above[4*x+sx],l=left[sy];
+                    const auto start=(unsigned(a)*10+l)*9;
+                    std::array<std::uint8_t,9> p{};
+                    for(unsigned k=0;k<9;++k)p[k]=vp8_tables::subblock_probabilities[start+k];
+                    const auto v=static_cast<std::uint8_t>(read_tree(rd,btree,p));
+                    mb.subblock[sy*4+sx]=v;
+                    above[4*x+sx]=left[sy]=v;
+                }
+            }else{
+                const auto v=whole_to_sub[mode];
+                mb.subblock.fill(v);
+                for(unsigned k=0;k<4;++k)above[4*x+k]=left[k]=v;
+            }
+            mb.uv=static_cast<Vp8Mode>(read_tree(rd,uvtree,uvp));
+            out.macroblocks.push_back(mb);
+        }
+    }
+    return out;
 }
 }
