@@ -1,5 +1,6 @@
 #pragma once
 #include "webp_container.hpp"
+#include "bmp.hpp"
 namespace cpv {
 // RFC 6386 boolean arithmetic decoder, bounded to one partition.
 class Vp8Bool {
@@ -83,4 +84,7 @@ struct Vp8FilterStrength {unsigned level{},interior{},limit{},hev{};};
 Vp8FilterStrength vp8_filter_strength(const Vp8Header& header,unsigned segment,bool intra4);
 void vp8_loop_filter(Vp8Yuv& yuv,const Vp8ResidualFrame& frame);
 Vp8Yuv decode_vp8_filtered(std::span<const std::uint8_t> payload);
+// Centered chroma interpolation and opaque BGRA (studio-range BT.601).
+Image vp8_to_bgra(const Vp8Yuv& yuv);
+Image decode_vp8(std::span<const std::uint8_t> payload);
 }
