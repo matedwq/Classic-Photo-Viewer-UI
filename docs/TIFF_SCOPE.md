@@ -23,3 +23,5 @@ Explicitly unsupported/deferred:
 P2.4e.4c scope review complete; P2.4f GUI and strict read-only mandatory; P2.4g final release qualification mandatory. User requested stable 0.0.2.0 Windows x64 after P2.4; no main promotion or release until complete. This scope decision is a development boundary, not user confirmation of every deferred format.
 
 P2.4f.1 GUI and strict read-only PASS (run48459633511). Final P2.4g.1 candidate pending.
+
+P2.4g.1a final qualification PASS (48470178512), 3412/3412 direct/dispatcher exact,237 malformed. P2.4 complete within declared profile. Private 0.0.2.0 release preparation.

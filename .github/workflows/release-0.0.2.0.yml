@@ -1,0 +1,202 @@
+name: Publish 0.0.2.0 qualified private checkpoint
+on:
+  push:
+    branches: [P1_native_ui_bmp]
+    paths: ['.github/workflows/release-0.0.2.0.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: cpv-release-0.0.2.0
+  cancel-in-progress: false
+env:
+  CPV_SOURCE: release-source-${{ github.run_id }}-${{ github.run_attempt }}
+  CPV_MAIN: 6a5dcf11c22fb1dc8e994b77b4cdd652cfbb71e12a8feda9598d9778b5482328
+jobs:
+  clean-main-build:
+    runs-on: [self-hosted, Windows, X64, cpv]
+    steps:
+      - name: Checkout exact SHA-256 revision
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-ExecutionPolicy -List | Format-Table -AutoSize | Out-Host
+          function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+          Invoke-GitChecked --version
+          New-Item -ItemType Directory -Path $env:CPV_SOURCE -Force | Out-Null
+          Invoke-GitChecked init --object-format=sha256 $env:CPV_SOURCE
+          Set-Location $env:CPV_SOURCE
+          $format = Invoke-GitChecked rev-parse --show-object-format
+          if ($format -ne 'sha256') { throw 'Expected SHA-256 object format' }
+          $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+          Write-Output "::add-mask::$auth"
+          try {
+            $env:GIT_CONFIG_COUNT = '1'
+            $env:GIT_CONFIG_KEY_0 = 'http.extraheader'
+            $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+            Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:CPV_MAIN
+          } finally {
+            Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+            Remove-Variable auth -ErrorAction SilentlyContinue
+          }
+          Invoke-GitChecked checkout --detach FETCH_HEAD
+          $actual = Invoke-GitChecked rev-parse HEAD
+          Write-Output "Expected: $env:CPV_MAIN"
+          Write-Output "Actual:   $actual"
+          if ($actual -ne $env:CPV_MAIN) { throw 'Checkout revision mismatch' }
+      - name: Discover Windows build tools
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidates = @()
+          $existing = Get-Command cmake.exe -ErrorAction SilentlyContinue
+          if ($existing) { $candidates += $existing.Source }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (Test-Path -LiteralPath $vswhere) {
+            $instances = & $vswhere -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            foreach ($instance in $instances) {
+              Write-Output "VS 2022 instance: $instance"
+              $candidates += Join-Path $instance 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+            }
+          }
+          foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+            if ($root) {
+              $candidates += Join-Path $root 'CMake\bin\cmake.exe'
+              foreach ($edition in @('BuildTools','Community','Professional','Enterprise')) {
+                $candidates += Join-Path $root "Microsoft Visual Studio\2022\$edition\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+              }
+            }
+          }
+          foreach ($path in @('C:\Tools\CMake\bin\cmake.exe','C:\cmake\bin\cmake.exe','C:\msys64\ucrt64\bin\cmake.exe','C:\msys64\mingw64\bin\cmake.exe','C:\ProgramData\chocolatey\bin\cmake.exe')) { $candidates += $path }
+          $selected = $null
+          foreach ($candidate in ($candidates | Select-Object -Unique)) {
+            if (-not $candidate -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+            $ctest = Join-Path (Split-Path -Parent $candidate) 'ctest.exe'
+            if (-not (Test-Path -LiteralPath $ctest -PathType Leaf)) { continue }
+            $output = & $candidate --version
+            if ($LASTEXITCODE -ne 0) { continue }
+            if (($output | Select-Object -First 1) -match 'cmake version (\d+\.\d+\.\d+)') {
+              if ([version]$Matches[1] -ge [version]'3.24.0') { $selected = $candidate; break }
+            }
+          }
+          if (-not $selected) { throw 'CMake >= 3.24 and CTest not found. Install the VS 2022 CMake tools or standalone CMake for all users.' }
+          $bin = Split-Path -Parent $selected
+          Write-Output "Selected CMake: $selected"
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "CPV_CMAKE=$selected" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CPV_CTEST=$(Join-Path $bin 'ctest.exe')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & $selected --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $bin 'ctest.exe') --version
+          exit $LASTEXITCODE
+      - name: Configure VS 2022
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: '& $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64; exit $LASTEXITCODE'
+      - name: Build clean main without locally captured artwork
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(git ls-files)
+          if ($LASTEXITCODE -ne 0) { throw 'git ls-files failed' }
+          if ($files.Count -ne 56 -or @($files | Where-Object { $_ -notmatch '^(src/|CMakeLists\.txt$|LICENSE$|README\.md$|\.gitignore$)' }).Count) { throw 'Unexpected clean main inventory' }
+          & $env:CPV_CMAKE --build build --config Release --target ClassicPhotoViewer --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'Clean production build failed' }
+          $exe = Get-Item .\build\Release\ClassicPhotoViewer.exe
+          $v = $exe.VersionInfo
+          if ($v.FileVersion -ne '0.0.2.0' -or $v.ProductVersion -ne '0.0.2.0') { throw 'Clean main version mismatch' }
+          $bytes = [IO.File]::ReadAllBytes($exe.FullName)
+          $pe = [BitConverter]::ToInt32($bytes,60)
+          if ([BitConverter]::ToUInt32($bytes,$pe) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes,$pe+4) -ne 0x8664 -or [BitConverter]::ToUInt16($bytes,$pe+24) -ne 0x20b) { throw 'Clean main architecture mismatch' }
+          Write-Output 'Clean production main: 56 files, source build, 0.0.2.0 AMD64 PE32+ PASS'
+  publish:
+    needs: clean-main-build
+    runs-on: [self-hosted, Linux, X64, cpv]
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Verify original qualified artifact and publish private stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,hashlib,io,zipfile
+          repo=os.environ["GITHUB_REPOSITORY"]
+          if repo!="matedwq/Classic-Photo-Viewer-UI": raise RuntimeError("unexpected repo")
+          root="https://api.github.com/repos/"+repo
+          token=os.environ["GH_TOKEN"]
+          main="6a5dcf11c22fb1dc8e994b77b4cdd652cfbb71e12a8feda9598d9778b5482328"
+          qualified="48b7bf121eea3786fcb49057a7c65dc0dd3ca05f2f1dff7edbe92ef1ce6fb107"
+          run_id=48470178512
+          tag="0.0.2.0"
+          def request(url,method="GET",payload=None,typ="application/json"):
+              headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Content-Type":typ,"User-Agent":"CPV-release"}
+              return urllib.request.urlopen(urllib.request.Request(url,data=payload,headers=headers,method=method),timeout=60)
+          def api(path,method="GET",data=None):
+              with request(root+path,method,None if data is None else json.dumps(data).encode()) as response:
+                  return json.load(response)
+          def guard():
+              if not api("")["private"]: raise RuntimeError("Original artwork rights unresolved: private repository only")
+              if api("/branches/main")["commit"]["sha"]!=main: raise RuntimeError("main moved")
+          guard()
+          run=api("/actions/runs/"+str(run_id))
+          if run["head_sha"]!=qualified or run["status"]!="completed" or run["conclusion"]!="success": raise RuntimeError("qualification mismatch")
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          def artifact(aid,expected_digest,filename):
+              meta=api("/actions/artifacts/"+str(aid))
+              if meta["expired"] or meta["workflow_run"]["id"]!=run_id or meta.get("digest")!=expected_digest: raise RuntimeError("artifact metadata mismatch")
+              try:
+                  response=opener.open(urllib.request.Request(root+"/actions/artifacts/"+str(aid)+"/zip",headers={"Authorization":"Bearer "+token,"User-Agent":"CPV-release"}),timeout=60)
+                  with response: raw=response.read()
+              except urllib.error.HTTPError as err:
+                  if err.code not in (301,302,303,307,308): raise
+                  location=err.headers["Location"]
+                  if not location.startswith("https://"): raise RuntimeError("unsafe redirect")
+                  with urllib.request.urlopen(location,timeout=60) as response: raw=response.read()
+              if "sha256:"+hashlib.sha256(raw).hexdigest()!=expected_digest: raise RuntimeError("artifact archive hash mismatch")
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  if z.namelist()!=[filename]: raise RuntimeError("unexpected artifact contents")
+                  return z.read(filename)
+          exe=artifact(16365771262,"sha256:975bef5a136974de257497178d6bf719e9dc2bf11f0e38928fe30ce6b29af319","ClassicPhotoViewer.exe")
+          pe=json.loads(artifact(16366540033,"sha256:e10bc14c158aef82627cb9c7c349b49e7ca881b5634583b4a46d9fc3f036688b","release-pe.json").decode("utf-8-sig"))
+          final=json.loads(artifact(16364938684,"sha256:96b1324019d11d0540d18d134324015c8049ebc107cf0eebb41e7770e7317bec","report.json"))
+          digest=hashlib.sha256(exe).hexdigest()
+          if len(exe)!=817152 or pe["bytes"]!=len(exe) or pe["sha256"].lower()!=digest or pe["version"]!="0.0.2.0" or pe["architecture"]!="AMD64" or pe["status"]!="PASS": raise RuntimeError("qualified EXE or PE report mismatch")
+          if final["valid"]!=3412 or final["invalid"]!=237: raise RuntimeError("TIFF report mismatch")
+          for path in ("/releases/tags/"+tag,"/git/ref/tags/"+tag):
+              try: api(path)
+              except urllib.error.HTTPError as err:
+                  if err.code!=404: raise
+              else: raise RuntimeError("release/tag already exists: "+path)
+          guard()
+          body="""Stable private milestone: native C++23 Windows x64 (AMD64) portable viewer, version 0.0.2.0.
+          
+          Supports BMP, sequential/progressive JPEG including CMYK/YCCK, PNG/APNG, animated GIF, and qualified Classic TIFF/BigTIFF profiles. TIFF: uncompressed, PackBits, LZW, DEFLATE, JPEG7, CCITT MH/Group3/Group4, orientation and FillOrder, strips/tiles and supported planar/alpha/color layouts.
+          
+          Full Windows/Linux 29/29; 3412 TIFF direct/dispatcher exact; 237 malformed rejected; production TIFF launches4/4; strict read-only ACL/ADS/snapshot PASS. PE32+ AMD64, static CRT, six Windows system DLL imports, no external runtime codecs. Source archive from clean main.
+          
+          Scope: first TIFF IFD only, 256MiB input and canvas limits, OJPEG/legacy variants, ICC/HDR and advanced sample layouts deferred. Windows 10 runner Session 0 qualification; physical desktop parity, per-monitor DPI and legacy OS launch not qualified. Optional Pillow JPEG reference skipped. Original Windows artwork redistribution rights unresolved; PRIVATE release only. MIT covers project source, not Microsoft artwork.
+          
+          Exact qualified EXE, not the fallback source-build binary: [run 48470178512](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48470178512), revision 48b7bf121eea3786fcb49057a7c65dc0dd3ca05f2f1dff7edbe92ef1ce6fb107. Clean main 6a5dcf11c22fb1dc8e994b77b4cdd652cfbb71e12a8feda9598d9778b5482328. EXE 817152 bytes. SHA-256: """+digest
+          release=api("/releases","POST",{"tag_name":tag,"target_commitish":main,"name":"Classic Photo Viewer UI 0.0.2.0 — Windows x64 (AMD64)","body":body,"draft":True,"prerelease":False})
+          name="ClassicPhotoViewer-0.0.2.0-windows-x64.exe"
+          url=release["upload_url"].split("{")[0]+"?name="+name
+          with request(url,"POST",exe,"application/octet-stream") as response: asset=json.load(response)
+          if asset["size"]!=len(exe) or asset["state"]!="uploaded": raise RuntimeError("asset verification failed; draft retained")
+          if asset.get("digest") and asset["digest"]!="sha256:"+digest: raise RuntimeError("uploaded asset digest mismatch; draft retained")
+          guard()
+          published=api("/releases/"+str(release["id"]),"PATCH",{"draft":False,"make_latest":"true"})
+          if published["draft"] or published["tag_name"]!=tag: raise RuntimeError("publication failed")
+          print("Published:",published["html_url"],flush=True)
+          print("Asset:",asset["browser_download_url"],flush=True)
+          print("Qualified SHA256:",digest,flush=True)
+          PY
