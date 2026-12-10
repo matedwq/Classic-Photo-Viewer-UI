@@ -150,3 +150,6 @@ P2.4d.1 run 48449186950 FAILED at empty-input diagnostic probe; positive BigTIFF
 
 
 P2.4e.1 mandatory Linux160 libtiff JPEG TIFFs, max channel error5 mean<=1 (lossy), 11 malformed. Existing28 CTest and2152 TIFF corpus mandatory. CI pending.
+
+
+P2.4e.2 mandatory Linux64 RGB orientation,256 CMYK native libtiff sample/analytical exact,32 JPEG orientation metamorphic exact,6 malformed. Prior orientation-invalid case changed from6 to9 because6 becomes supported. Existing28 CTest and2312 corpus mandatory. CI pending.

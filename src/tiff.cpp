@@ -95,12 +95,15 @@ Image decode_tiff(View bytes){
     const auto photo=scalar(262,0,true),spp=scalar(277,1);
     const auto compression=scalar(259,1);
     const bool jpeg=compression==7;
-    if(photo>3&&!(jpeg&&photo==6))bad();
-    if(jpeg&&photo==3)bad();
-    const unsigned channels=photo==2||photo==6?3:1;
+    const bool cmyk=photo==5;
+    if(photo>3&&!cmyk&&!(jpeg&&photo==6))bad();
+    if(jpeg&&(photo==3||cmyk))bad();
+    const unsigned channels=cmyk?4:photo==2||photo==6?3:1;
+    // Conventional four-ink CMYK, not arbitrary separated spot colors.
+    if(cmyk&&(scalar(332,1)!=1||scalar(334,4)!=4||entries.contains(333)))bad();
     unsigned alpha=0;
     if(entries.contains(338)){
-        if(photo==3||spp!=channels+1||entries.at(338).type!=3)bad();
+        if(photo==3||cmyk||spp!=channels+1||entries.at(338).type!=3)bad();
         alpha=values(338,1).front();
         if(alpha!=1&&alpha!=2)bad();
         // Associated WhiteIsZero has ambiguous inversion semantics for
@@ -111,14 +114,15 @@ Image decode_tiff(View bytes){
     if(planar!=1&&planar!=2)bad();
     const bool zlibCompression=compression==8||compression==32946;
     const auto predictor=scalar(317,1);
-    if((compression!=1&&compression!=32773&&compression!=5&&!zlibCompression&&!jpeg)||scalar(274,1)!=1||
-       (predictor!=1&&predictor!=2))bad();
+    const auto orientation=scalar(274,1);
+    if((compression!=1&&compression!=32773&&compression!=5&&!zlibCompression&&!jpeg)||
+       orientation<1||orientation>8||(predictor!=1&&predictor!=2))bad();
     const bool tiled=entries.contains(322)||entries.contains(323)||entries.contains(324)||entries.contains(325);
     if(tiled&&(entries.contains(273)||entries.contains(279)||entries.contains(278)))bad();
     const auto depths=entries.contains(258)?values(258,spp):std::vector<std::uint32_t>(spp,1);
     const auto depth=depths.front();
     for(auto bits:depths)if(bits!=depth)bad();
-    if(photo==2){if(depth!=8&&depth!=16)bad();}
+    if(photo==2||cmyk){if(depth!=8&&depth!=16)bad();}
     else if(depth!=1&&depth!=2&&depth!=4&&depth!=8&&!(photo<=1&&depth==16))bad();
     if(alpha&&depth!=8&&depth!=16)bad();
     if(jpeg&&(depth!=8||alpha||planar!=1||predictor!=1))bad();
@@ -204,7 +208,24 @@ Image decode_tiff(View bytes){
         }else if(!counts[i]||(zlibCompression&&size>pack::limit))bad();
         (void)r.at(offsets[i],counts[i]);
     }
-    Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
+    const bool transpose=orientation>=5;
+    Image out{transpose?h:w,transpose?w:h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
+    // Map storage coordinates directly to display coordinates, without a
+    // second full-size raster. TIFF orientation is applied exactly once.
+    auto pixelAt=[&](std::uint32_t x,std::uint32_t y){
+        std::uint32_t dx=x,dy=y;
+        switch(orientation){
+            case 2:dx=w-1-x;break;
+            case 3:dx=w-1-x;dy=h-1-y;break;
+            case 4:dy=h-1-y;break;
+            case 5:dx=y;dy=x;break;
+            case 6:dx=h-1-y;dy=x;break;
+            case 7:dx=h-1-y;dy=w-1-x;break;
+            case 8:dx=y;dy=w-1-x;break;
+            default:break;
+        }
+        return out.pixels.data()+(std::size_t(dy)*out.width+dx)*4;
+    };
     auto scale=[](unsigned sample,unsigned maximum){
         return static_cast<std::uint8_t>((sample*255u+maximum/2)/maximum);
     };
@@ -219,10 +240,13 @@ Image decode_tiff(View bytes){
             try{im=decode_jpeg_tiff(r.at(offsets[s],counts[s]),jpegTables,blockWidth,static_cast<unsigned>(nr),photo,hsub,vsub);}
             catch(const std::runtime_error&){bad();}
             for(unsigned yy=0;yy<visibleRows;++yy){
-                auto* d=out.pixels.data()+(std::size_t(y0+yy)*w+x0)*4;
                 const auto* p=im.pixels.data()+std::size_t(yy)*blockWidth*4;
-                std::copy_n(p,std::size_t(visibleWidth)*4,d);
-                if(photo==0)for(unsigned x=0;x<visibleWidth;++x)for(unsigned c=0;c<3;++c)d[x*4+c]=255-d[x*4+c];
+                if(orientation==1&&photo!=0)std::copy_n(p,std::size_t(visibleWidth)*4,pixelAt(x0,y0+yy));
+                else for(unsigned x=0;x<visibleWidth;++x){
+                    auto* d=pixelAt(x0+x,y0+yy);
+                    std::copy_n(p+std::size_t(x)*4,4,d);
+                    if(photo==0)for(unsigned c=0;c<3;++c)d[c]=255-d[c];
+                }
             }
             continue;
         }
@@ -265,7 +289,7 @@ Image decode_tiff(View bytes){
                 return v;
             };
             for(unsigned x=0;x<visibleWidth;++x){
-                auto* d=out.pixels.data()+(std::size_t(y0+yy)*w+x0+x)*4;
+                auto* d=pixelAt(x0+x,y0+yy);
                 const auto a=alpha?sample(x,channels):maxSample;
                 auto straight=[&](unsigned v)->unsigned{
                     if(alpha!=1)return v;
@@ -273,7 +297,16 @@ Image decode_tiff(View bytes){
                     if(!a)return 0;
                     return static_cast<unsigned>((std::uint64_t(v)*maxSample+a/2)/a);
                 };
-                if(photo==2){
+                if(cmyk){
+                    // Unprofiled subtractive conversion, at source precision.
+                    // ICC color management is a separate feature.
+                    const auto k=maxSample-sample(x,3);
+                    auto channel=[&](unsigned c){
+                        const auto denominator=std::uint64_t(maxSample)*maxSample;
+                        return static_cast<std::uint8_t>((std::uint64_t(maxSample-sample(x,c))*k*255+denominator/2)/denominator);
+                    };
+                    d[0]=channel(2);d[1]=channel(1);d[2]=channel(0);
+                }else if(photo==2){
                     d[0]=scale(straight(sample(x,2)),maxSample);
                     d[1]=scale(straight(sample(x,1)),maxSample);
                     d[2]=scale(straight(sample(x,0)),maxSample);

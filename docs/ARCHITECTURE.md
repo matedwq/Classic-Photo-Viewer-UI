@@ -128,3 +128,6 @@ P2.4d.1 shared classic/BigTIFF IFD parser with 64-bit checked offset/count/field
 
 
 P2.4e.1 native JPEG decoder receives TIFF color, dimensions, sampling and global tables; fresh state per segment, no global table redefinition, APP/COM ignored. JPEG7 chunky baseline8-bit grayscale/RGB/full-range YCbCr. No external production codec.
+
+
+P2.4e.2 direct storage-to-display orientation mapping for all supported compression paths, no second raster. Conventional four-ink unprofiled CMYK subtractive source-depth conversion; ICC deferred, arbitrary inks rejected.

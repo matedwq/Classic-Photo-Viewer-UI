@@ -151,3 +151,6 @@ P2.4d.1 run 48449186950 FAILED at empty-input diagnostic probe; positive BigTIFF
 
 
 P2.4d.1a PASS 48452059996. P2.4e.1 baseline JPEG Compression7 strips/tiles and JPEGTables CI pending. Old JPEG6 and planar JPEG deferred; next GUI/read-only after scope review.
+
+
+P2.4e.1 PASS 48454010603. Added P2.4e.2 orientation1–8 and conventional CMYK8/16-bit; scope review in STATUS. Next P2.4f after CI PASS and scope closure.

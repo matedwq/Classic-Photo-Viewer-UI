@@ -118,3 +118,6 @@ P2.4d.1 run 48449186950 FAILED at empty-input diagnostic probe; positive BigTIFF
 
 
 P2.4d.1a BigTIFF PASS; P2.4e.1 JPEG Compression7 in qualification. No TIFF GUI yet.
+
+
+P2.4e.1 TIFF JPEG Compression7 PASS; P2.4e.2 orientation1–8 and conventional CMYK8/16-bit in qualification. No TIFF GUI yet.

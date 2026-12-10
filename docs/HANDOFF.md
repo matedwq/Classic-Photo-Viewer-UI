@@ -121,3 +121,6 @@ P2.4d.1 run 48449186950 FAILED at empty-input diagnostic probe; positive BigTIFF
 
 
 Latest P2.4d.1a PASS 48452059996, 28/28 both, BigTIFF513 exact, total2152. P2.4e.1 native JPEG Compression7 CI pending; GUI/read-only after PASS and scope review. Stable Windows x64 after entire P2.4; main unchanged.
+
+
+Latest P2.4e.1 PASS 48454010603,28/28 both, JPEG160/160 max1 worst mean0.0098, total2312. P2.4e.2 orientation1–8 + conventional CMYK8/16-bit lossless in CI; scope review remaining gaps before GUI. Stable Windows x64 after entire P2.4; main unchanged.
