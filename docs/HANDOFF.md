@@ -118,3 +118,6 @@ Latest P2.4c.1 PASS 48363268538, 27/27 both, tiles316 exact, total1639 TIFF. P2.
 
 
 P2.4d.1 run 48449186950 FAILED at empty-input diagnostic probe; positive BigTIFF513/513 and CTest28/28 both passed. P2.4d.1a corrects probe to exercise decoder on zero bytes; all32 malformed assertions remain mandatory. Full regression CI pending; P2.4e only after PASS. Main unchanged.
+
+
+Latest P2.4d.1a PASS 48452059996, 28/28 both, BigTIFF513 exact, total2152. P2.4e.1 native JPEG Compression7 CI pending; GUI/read-only after PASS and scope review. Stable Windows x64 after entire P2.4; main unchanged.

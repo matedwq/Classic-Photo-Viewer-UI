@@ -112,12 +112,19 @@ struct Decoder {
     int adobe=-1;
     bool jfif=false,progressive=false,extended=false;
     unsigned scans=0;
+    bool tiff=false,loadingTables=false;
+    unsigned tiffWidth=0,tiffHeight=0,tiffPhoto=0,tiffH=1,tiffV=1;
+    unsigned globalQ=0,globalDC=0,globalAC=0;
     explicit Decoder(View b):c{b}{}
     void dqt(View payload){
         Cursor s{payload};if(s.done())fail("JPEG empty DQT");
         while(!s.done()){
             const auto spec=s.byte(),precision=spec>>4,id=spec&15;
             if(precision>1||id>3)fail("JPEG unsupported quantization table");
+            if(tiff){
+                if(precision||(!loadingTables&&(globalQ&(1u<<id))))fail("TIFF JPEG quantization table");
+                if(loadingTables)globalQ|=1u<<id;
+            }
             for(auto index:zigzag){
                 const auto v=precision?s.word():s.byte();
                 if(!v)fail("JPEG zero quantizer");
@@ -130,6 +137,12 @@ struct Decoder {
         Cursor s{payload};if(s.done())fail("JPEG empty DHT");
         while(!s.done()){
             auto spec=s.byte();if((spec&0xef)>3)fail("JPEG Huffman selector");
+            if(tiff){
+                auto& mask=(spec&16)?globalAC:globalDC;
+                const auto bit=1u<<(spec&3);
+                if(!loadingTables&&(mask&bit))fail("TIFF JPEG global Huffman redefinition");
+                if(loadingTables)mask|=bit;
+            }
             auto& h=(spec&16)?ac[spec&3]:dc[spec&3];
             h.read(s);
         }
@@ -149,6 +162,13 @@ struct Decoder {
             maxh=std::max(maxh,p.h);maxv=std::max(maxv,p.v);blocks+=p.h*p.v;
         }
         if(!s.done()||blocks>10)fail("JPEG frame layout");
+        if(tiff){
+            const unsigned expectedComponents=tiffPhoto==2||tiffPhoto==6?3:1;
+            if(width!=tiffWidth||height!=tiffHeight||ncomp!=expectedComponents)fail("TIFF JPEG frame mismatch");
+            for(unsigned i=0;i<ncomp;++i){
+                if(comp[i].h!=(i==0?tiffH:1)||comp[i].v!=(i==0?tiffV:1))fail("TIFF JPEG sampling mismatch");
+            }
+        }
         // Noninterleaved grayscale MCU is one block regardless of frame sampling.
         if(ncomp==1){comp[0].h=comp[0].v=maxh=maxv=1;}
     }
@@ -353,6 +373,7 @@ struct Decoder {
         return render();
     }
     bool rgbColor() const{
+        if(tiff)return tiffPhoto==2;
         bool rgb=false;
         if(ncomp==3){
             const bool rgbIds=comp[0].id=='R'&&comp[1].id=='G'&&comp[2].id=='B';
@@ -484,13 +505,37 @@ struct Decoder {
         }
         return out;
     }
+    void loadTiffTables(View data){
+        if(data.empty())return;
+        Cursor t{data};
+        if(t.marker()!=0xd8)fail("TIFF JPEG tables SOI");
+        loadingTables=true;
+        while(!t.done()){
+            const auto m=t.marker();
+            if(m==0xd9){
+                if(!t.done())fail("TIFF JPEG trailing table data");
+                loadingTables=false;return;
+            }
+            auto p=t.segment();
+            if(m==0xdb)dqt(p);
+            else if(m==0xc4)dht(p);
+            else if(m==0xdd||m==0xcc||(m>=0xe0&&m<=0xef)||m==0xfe){}
+            else fail("TIFF JPEG invalid tables marker");
+        }
+        fail("TIFF JPEG missing tables EOI");
+    }
     Image run(){
         if(c.marker()!=0xd8)fail("JPEG missing SOI");
         while(!c.done()){
             auto m=c.marker();
-            if(m==0xd9)return progressive?finishProgressive():finishSequential();
+            if(m==0xd9){
+                if(tiff&&!c.done())fail("TIFF JPEG trailing segment data");
+                return progressive?finishProgressive():finishSequential();
+            }
             if(m==0xd8||(m>=0xd0&&m<=0xd7)||m==1)fail("JPEG unexpected marker");
             auto p=c.segment();
+            if(tiff&&((m>=0xe0&&m<=0xef)||m==0xfe))continue;
+            if(tiff&&(m==0xc1||m==0xc2))fail("TIFF JPEG nonbaseline frame");
             switch(m){
                 case 0xdb:dqt(p);break;
                 case 0xc4:dht(p);break;
@@ -511,5 +556,12 @@ struct Decoder {
 Image decode_jpeg(std::span<const std::uint8_t> bytes){
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
     return Decoder(bytes).run();
+}
+Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
+                       unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub){
+    if(bytes.size()<4||bytes.size()>budget||tables.size()>1024u*1024u)fail("TIFF JPEG input");
+    Decoder d(bytes);d.tiff=true;d.tiffWidth=width;d.tiffHeight=height;d.tiffPhoto=photo;
+    d.tiffH=hsub;d.tiffV=vsub;d.loadTiffTables(tables);
+    return d.run();
 }
 }

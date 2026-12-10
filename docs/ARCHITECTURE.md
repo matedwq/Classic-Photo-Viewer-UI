@@ -125,3 +125,6 @@ P2.4c.1 shared strip/tile block pipeline, plane-major and row-major indexing, fu
 
 
 P2.4d.1 shared classic/BigTIFF IFD parser with 64-bit checked offset/count/field reads, 8-byte inline data, LONG8 arrays, checked scalar narrowing. No >4GiB input support: current256MiB cap retained, random access deferred to P5.
+
+
+P2.4e.1 native JPEG decoder receives TIFF color, dimensions, sampling and global tables; fresh state per segment, no global table redefinition, APP/COM ignored. JPEG7 chunky baseline8-bit grayscale/RGB/full-range YCbCr. No external production codec.

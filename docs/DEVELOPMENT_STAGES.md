@@ -148,3 +148,6 @@ P2.4c.1 PASS 48363268538. P2.4d.1 BigTIFF64-bit IFD and offsets CI pending; next
 
 
 P2.4d.1 run 48449186950 FAILED at empty-input diagnostic probe; positive BigTIFF513/513 and CTest28/28 both passed. P2.4d.1a corrects probe to exercise decoder on zero bytes; all32 malformed assertions remain mandatory. Full regression CI pending; P2.4e only after PASS. Main unchanged.
+
+
+P2.4d.1a PASS 48452059996. P2.4e.1 baseline JPEG Compression7 strips/tiles and JPEGTables CI pending. Old JPEG6 and planar JPEG deferred; next GUI/read-only after scope review.

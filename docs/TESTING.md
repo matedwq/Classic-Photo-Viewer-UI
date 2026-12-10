@@ -147,3 +147,6 @@ P2.4d.1 28th CTest2 exact/436 truncated; Linux449 analytical converted BigTIFF,6
 
 
 P2.4d.1 run 48449186950 FAILED at empty-input diagnostic probe; positive BigTIFF513/513 and CTest28/28 both passed. P2.4d.1a corrects probe to exercise decoder on zero bytes; all32 malformed assertions remain mandatory. Full regression CI pending; P2.4e only after PASS. Main unchanged.
+
+
+P2.4e.1 mandatory Linux160 libtiff JPEG TIFFs, max channel error5 mean<=1 (lossy), 11 malformed. Existing28 CTest and2152 TIFF corpus mandatory. CI pending.

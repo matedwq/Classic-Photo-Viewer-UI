@@ -3,6 +3,7 @@
 #include "tiff_lzw.hpp"
 #include "tiff_predictor.hpp"
 #include "deflate.hpp"
+#include "jpeg.hpp"
 #include <algorithm>
 #include <array>
 #include <map>
@@ -92,8 +93,11 @@ Image decode_tiff(View bytes){
     const auto w=scalar(256,0,true),h=scalar(257,0,true);
     if(!w||!h||std::uint64_t(w)*h>limit/4)bad();
     const auto photo=scalar(262,0,true),spp=scalar(277,1);
-    if(photo>3)bad();
-    const unsigned channels=photo==2?3:1;
+    const auto compression=scalar(259,1);
+    const bool jpeg=compression==7;
+    if(photo>3&&!(jpeg&&photo==6))bad();
+    if(jpeg&&photo==3)bad();
+    const unsigned channels=photo==2||photo==6?3:1;
     unsigned alpha=0;
     if(entries.contains(338)){
         if(photo==3||spp!=channels+1||entries.at(338).type!=3)bad();
@@ -105,10 +109,9 @@ Image decode_tiff(View bytes){
     }else if(spp!=channels)bad();
     const auto planar=scalar(284,1);
     if(planar!=1&&planar!=2)bad();
-    const auto compression=scalar(259,1);
     const bool zlibCompression=compression==8||compression==32946;
     const auto predictor=scalar(317,1);
-    if((compression!=1&&compression!=32773&&compression!=5&&!zlibCompression)||scalar(274,1)!=1||
+    if((compression!=1&&compression!=32773&&compression!=5&&!zlibCompression&&!jpeg)||scalar(274,1)!=1||
        (predictor!=1&&predictor!=2))bad();
     const bool tiled=entries.contains(322)||entries.contains(323)||entries.contains(324)||entries.contains(325);
     if(tiled&&(entries.contains(273)||entries.contains(279)||entries.contains(278)))bad();
@@ -118,11 +121,45 @@ Image decode_tiff(View bytes){
     if(photo==2){if(depth!=8&&depth!=16)bad();}
     else if(depth!=1&&depth!=2&&depth!=4&&depth!=8&&!(photo<=1&&depth==16))bad();
     if(alpha&&depth!=8&&depth!=16)bad();
+    if(jpeg&&(depth!=8||alpha||planar!=1||predictor!=1))bad();
     if(predictor==2&&((depth!=8&&depth!=16)||(compression!=5&&!zlibCompression)))bad();
     // FillOrder=2 is supported for packed samples only; byte/word
     // bit-reversal semantics are deferred rather than silently ignored.
     const auto fill=scalar(266,1);
     if(fill!=1&&!(fill==2&&depth<8&&compression!=5&&!zlibCompression))bad();
+    unsigned hsub=1,vsub=1;
+    View jpegTables{};
+    if(jpeg){
+        if(entries.contains(347)){
+            const auto& t=entries.at(347);
+            if(t.type!=7||t.count<4||t.count>1024u*1024u)bad();
+            jpegTables=r.at(t.count<=fieldBytes?t.value:(big?r.u64(t.value):r.u32(t.value)),t.count);
+        }
+        if(photo==6){
+            const auto sub=entries.contains(530)?values(530,2):std::vector<std::uint32_t>{2,2};
+            hsub=sub[0];vsub=sub[1];
+            if(!((hsub==1&&vsub==1)||(hsub==2&&(vsub==1||vsub==2)))||scalar(531,1)!=1)bad();
+            // Support the full-range JFIF-compatible conversion only.
+            auto rational=[&](unsigned tag,std::span<const double> expected){
+                const auto& t=entries.at(tag);
+                if(t.type!=5||t.count!=expected.size())bad();
+                const auto size=t.count*8;
+                const auto p=size<=fieldBytes?t.value:(big?r.u64(t.value):r.u32(t.value));
+                (void)r.at(p,size);
+                for(std::size_t i=0;i<expected.size();++i){
+                    const auto a=r.u32(p+i*8),b=r.u32(p+i*8+4);
+                    if(!b)bad();
+                    const auto delta=double(a)/b-expected[i];
+                    if(delta< -0.00001||delta>0.00001)bad();
+                }
+            };
+            constexpr std::array<double,3> coeff{0.299,0.587,0.114};
+            constexpr std::array<double,6> range{0,255,128,255,128,255};
+            if(entries.contains(529))rational(529,coeff);
+            if(!entries.contains(532))bad();
+            rational(532,range);
+        }
+    }
     const auto maxSample=(1u<<depth)-1;
     std::vector<std::uint32_t> colors;
     if(photo==3){
@@ -135,7 +172,12 @@ Image decode_tiff(View bytes){
     const auto blockWidth=tiled?scalar(322,0,true):w;
     const auto blockHeight=tiled?scalar(323,0,true):scalar(278,0xffffffffu);
     if(!blockWidth||!blockHeight||(tiled&&(blockWidth%16||blockHeight%16)))bad();
-    const auto rowBytes=(std::uint64_t(blockWidth)*(planar==2?1:spp)*depth+7)/8;
+    if(jpeg){
+        if(tiled&&(blockWidth%(8*hsub)||blockHeight%(8*vsub)))bad();
+        if(!tiled&&blockHeight<h&&blockHeight%(8*vsub))bad();
+        if(blockWidth>65535||(tiled&&blockHeight>65535))bad();
+    }
+    const auto rowBytes=jpeg?std::uint64_t(blockWidth)*4:(std::uint64_t(blockWidth)*(planar==2?1:spp)*depth+7)/8;
     if(!rowBytes||rowBytes>limit)bad();
     const std::uint64_t across=(std::uint64_t(w)+blockWidth-1)/blockWidth;
     const std::uint64_t down=(std::uint64_t(h)+blockHeight-1)/blockHeight;
@@ -153,7 +195,7 @@ Image decode_tiff(View bytes){
     std::uint64_t work=0;
     for(std::size_t i=0;i<totalBlocks;++i){
         const auto nr=blockRows(i%blocks);
-        if(nr>limit/rowBytes)bad();
+        if(nr>limit/rowBytes||(jpeg&&nr>65535))bad();
         const auto size=rowBytes*nr;
         if(size>limit/planes||size>workLimit-work)bad();
         work+=size;
@@ -172,6 +214,18 @@ Image decode_tiff(View bytes){
         const auto nr=blockRows(s);
         const auto visibleRows=std::min<std::uint64_t>(nr,h-y0);
         const auto visibleWidth=std::min(blockWidth,w-x0);
+        if(jpeg){
+            Image im;
+            try{im=decode_jpeg_tiff(r.at(offsets[s],counts[s]),jpegTables,blockWidth,static_cast<unsigned>(nr),photo,hsub,vsub);}
+            catch(const std::runtime_error&){bad();}
+            for(unsigned yy=0;yy<visibleRows;++yy){
+                auto* d=out.pixels.data()+(std::size_t(y0+yy)*w+x0)*4;
+                const auto* p=im.pixels.data()+std::size_t(yy)*blockWidth*4;
+                std::copy_n(p,std::size_t(visibleWidth)*4,d);
+                if(photo==0)for(unsigned x=0;x<visibleWidth;++x)for(unsigned c=0;c<3;++c)d[x*4+c]=255-d[x*4+c];
+            }
+            continue;
+        }
         std::array<View,4> raw{};
         std::array<std::vector<std::uint8_t>,4> decoded;
         for(unsigned p=0;p<planes;++p){

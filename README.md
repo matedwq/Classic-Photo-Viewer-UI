@@ -115,3 +115,6 @@ P2.4c.1 classic TIFF Tiles PASS; P2.4d.1 native BigTIFF container in qualificati
 
 
 P2.4d.1 run 48449186950 FAILED at empty-input diagnostic probe; positive BigTIFF513/513 and CTest28/28 both passed. P2.4d.1a corrects probe to exercise decoder on zero bytes; all32 malformed assertions remain mandatory. Full regression CI pending; P2.4e only after PASS. Main unchanged.
+
+
+P2.4d.1a BigTIFF PASS; P2.4e.1 JPEG Compression7 in qualification. No TIFF GUI yet.
