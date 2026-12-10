@@ -2,6 +2,7 @@
 #include "hevc_substreams.hpp"
 #include <algorithm>
 #include <stdexcept>
+#include <string>
 namespace cpv {
 std::array<unsigned,2> hevc_qg_origin(unsigned x,unsigned y,unsigned ctb,unsigned dep,unsigned min){
     if(min<3||ctb>6||min>ctb||dep>ctb-min||x>=(1u<<ctb)||y>=(1u<<ctb))
@@ -41,7 +42,7 @@ HevcIntegratedCtu read_hevc_integrated_first_ctu(HevcCabac& a,int slice_qp,const
             cover(cover_y,tu.x,tu.y,tu.log2_size,w,h);
             if(tu.chroma_log2)cover(cover_c,tu.chroma_x,tu.chroma_y,tu.chroma_log2,w/2,h/2);
             auto decode=[&](unsigned component,unsigned log,unsigned mode){
-                auto z=read_hevc_residual(a,l,s,levels,log,component,hevc_intra_scan(log,mode),cfg.sign_hiding);
+                auto z=read_hevc_residual(a,l,s,levels,log,component,hevc_intra_scan_420(log,mode,component),cfg.sign_hiding);
                 ++out.coded_blocks;out.nonzero+=z.nonzero;u.residual[component]=std::move(z);
             };
             if(tu.y_cbf)decode(0,tu.log2_size,u.luma_mode);
@@ -58,7 +59,10 @@ HevcIntegratedCtu read_hevc_integrated_first_ctu(HevcCabac& a,int slice_qp,const
     if(x.chroma)for(unsigned j=0;j<h/2;j+=4)for(unsigned i=0;i<w/2;i+=4)
         if(cover_c[j/4*16+i/4]!=1)throw std::runtime_error("HEVC incomplete chroma coverage");
     out.bits=a.bits_read();out.end_slice=a.terminate();
-    if(out.end_slice!=cfg.expect_end)throw std::runtime_error("HEVC first CTU end_of_slice_segment_flag mismatch");
+    if(out.end_slice!=cfg.expect_end)throw std::runtime_error("HEVC first CTU end_of_slice_segment_flag mismatch: expected="+
+            std::to_string(cfg.expect_end)+" actual="+std::to_string(out.end_slice)+" bits="+std::to_string(out.bits)+
+            " CUs="+std::to_string(out.cus.size())+" residuals="+std::to_string(out.coded_blocks)+
+            " nonzero="+std::to_string(out.nonzero));
     return out;
 }
 HevcIntegratedCtu inspect_hevc_integrated_first_ctu(const HevcPicture& p){

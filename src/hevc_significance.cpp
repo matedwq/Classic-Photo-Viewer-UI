@@ -79,8 +79,8 @@ std::optional<HevcFirstSignificance> inspect_hevc_first_significance(const HevcP
             found=true;
             if(v.y_cbf){
                 unsigned pu=0;if(cu.nxn){unsigned half=1u<<(cu.log2_size-1);pu=unsigned(v.x-cu.x>=half)+2*unsigned(v.y-cu.y>=half);}
-                out=read_hevc_last_coeff(a,k,v.log2_size,0,hevc_intra_scan(v.log2_size,cu.luma[pu]));
-            }else if(v.cb_cbf||v.cr_cbf)out=read_hevc_last_coeff(a,k,v.chroma_log2,v.cb_cbf?1u:2u,hevc_intra_scan(v.chroma_log2,cu.chroma_mode));
+                out=read_hevc_last_coeff(a,k,v.log2_size,0,hevc_intra_scan_420(v.log2_size,cu.luma[pu],0));
+            }else if(v.cb_cbf||v.cr_cbf)out=read_hevc_last_coeff(a,k,v.chroma_log2,v.cb_cbf?1u:2u,hevc_intra_scan_420(v.chroma_log2,cu.chroma_mode,v.cb_cbf?1u:2u));
             if(out)(void)read_hevc_significance(a,sig,*out,[&](const HevcSignificantGroup& g,HevcCabac&){result=HevcFirstSignificance{*out,g};return false;});
             return false;
         });return false;

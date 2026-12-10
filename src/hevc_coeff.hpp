@@ -9,6 +9,8 @@ struct HevcLastContexts {
 };
 HevcLastContexts init_hevc_last_contexts(int qp);
 HevcScan hevc_intra_scan(unsigned log2_size,unsigned mode);
+// Component-aware scan selection for the supported monochrome / 4:2:0 subset.
+HevcScan hevc_intra_scan_420(unsigned log2_size,unsigned mode,unsigned component);
 unsigned hevc_last_context_index(unsigned log2_size,unsigned component,unsigned prefix_bin);
 // Ascending grouped scan, each 4x4 group contiguous.
 std::vector<HevcCoeffPos> hevc_coefficient_scan(unsigned log2_size,HevcScan scan);

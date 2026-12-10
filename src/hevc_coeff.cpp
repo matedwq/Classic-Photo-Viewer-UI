@@ -37,6 +37,12 @@ HevcScan hevc_intra_scan(unsigned log,unsigned mode){
     }
     return HevcScan::diagonal;
 }
+HevcScan hevc_intra_scan_420(unsigned log,unsigned mode,unsigned component){
+    check_log(log);
+    if(component>2||(component&&log==5)||mode>34)throw std::runtime_error("HEVC intra scan component");
+    if(component&&log>=3)return HevcScan::diagonal;
+    return hevc_intra_scan(log,mode);
+}
 unsigned hevc_last_context_index(unsigned log,unsigned component,unsigned bin){
     check_log(log);
     if(component>2||(component&&log==5)||bin>=2*log-1)throw std::runtime_error("HEVC coefficient context");
@@ -83,8 +89,8 @@ std::optional<HevcLastCoeff> inspect_hevc_first_last_coeff(const HevcPicture& p,
             found=true;
             if(v.y_cbf){
                 unsigned pu=0;if(cu.nxn){unsigned half=1u<<(cu.log2_size-1);pu=unsigned(v.x-cu.x>=half)+2*unsigned(v.y-cu.y>=half);}
-                out=read_hevc_last_coeff(a,k,v.log2_size,0,hevc_intra_scan(v.log2_size,cu.luma[pu]));
-            }else if(v.cb_cbf||v.cr_cbf)out=read_hevc_last_coeff(a,k,v.chroma_log2,v.cb_cbf?1u:2u,hevc_intra_scan(v.chroma_log2,cu.chroma_mode));
+                out=read_hevc_last_coeff(a,k,v.log2_size,0,hevc_intra_scan_420(v.log2_size,cu.luma[pu],0));
+            }else if(v.cb_cbf||v.cr_cbf)out=read_hevc_last_coeff(a,k,v.chroma_log2,v.cb_cbf?1u:2u,hevc_intra_scan_420(v.chroma_log2,cu.chroma_mode,v.cb_cbf?1u:2u));
             return false;
         });return false;
     });

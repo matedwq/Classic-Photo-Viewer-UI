@@ -155,9 +155,46 @@ for i in range(192):
         assert len(bad)==2
         q=run("fixture",inp=" 0 ".join(bad))
         assert q.returncode==1 and not q.stdout and "end_of_slice" in q.stderr,(i,q.stderr)
+
+# Explicit angular chroma, rank-one AC coefficient. In 4:2:0, an 8x8
+# chroma TB must use diagonal scan even when its intra mode is angular.
+# For 4x4 the angular scan remains enabled. Exercise both components.
+angular=[]
+for log in (3,4,5):
+    for mode,code in ((10,2),(26,1)):
+        for comp in (1,2):
+            qp=22;side=1<<log;clog=log-1;n=1<<clog
+            ops=[]
+            if log>3:ops.append((112,0)) # root not split
+            else:ops.append((115,1)) # 2Nx2N
+            ops.extend([(116,1),("b",1),("b",0),(117,1)])
+            fixed(ops,code,2)
+            # Intra transform depth zero, max TU equals CU: no split bin.
+            ops.extend([(125,int(comp==1)),(125,int(comp==2)),(122,0)])
+            scan=0 if clog>=3 else 2 if mode==10 else 1
+            # Diagonal and vertical physical rank 1=(0,1); horizontal=(1,0).
+            x,y=(1,0) if scan==1 else (0,1)
+            sx,sy=(y,x) if scan==2 else (x,y)
+            tab=C[clog]
+            for off,pos in ((46,sx),(64,sy)):
+                ops.extend((off+tab[k],1) for k in range(pos))
+                ops.append((off+tab[pos],0))
+            ops.extend([(31,0),(99,0),("b",0)]) # origin not significant, magnitude 1, positive
+            raw,bits=encode(qp,ops)
+            inp=f"{qp} {side} {side} 3 {log} 1 8 2 {log} 0 0 0 0 1 {raw.hex()}\n"
+            q=run("fixture",inp=inp)
+            raster=[0]*(n*n);raster[y*n+x]=1
+            expected=[["CTU",1,1,0,1,1,bits,1],["CU",0,0,log,0,0,1],
+                      ["TU",0,0,log,0,0,0,clog,0,int(comp==1),int(comp==2),0,0,0,0,1,mode],
+                      ["R",comp,clog,*raster]]
+            assert q.returncode==0 and [l.split() for l in q.stdout.splitlines()]==[list(map(str,l)) for l in expected],(log,mode,comp,q.stderr,q.stdout,expected)
+            angular.append({"luma_log2":log,"chroma_log2":clog,"component":comp,"mode":mode,"scan":scan,"status":"PASS"})
+assert len(angular)==12
+print("HEVC integrated angular chroma: 12 AC vectors exact PASS",flush=True)
+
 totals={k:sum(z[k] for z in reports) for k in ("cus","tus","qgs","qp_reads","blocks")}
 assert len(reports)==192 and totals["qp_reads"]>0 and totals["blocks"]>0
-(out/"synthetic-report.json").write_text(json.dumps({"status":"PASS","synthetic":reports,"totals":totals,"negative_termination":8},indent=2))
+(out/"synthetic-report.json").write_text(json.dumps({"status":"PASS","synthetic":reports,"totals":totals,"negative_termination":8,"angular_chroma":angular},indent=2))
 print(f"HEVC integrated synthetic: {len(reports)} CTUs / {totals} exact; 8 wrong termination expectations rejected PASS",flush=True)
 real=[];files=passed=failed=skip=0
 for directory in corpora:
@@ -177,7 +214,7 @@ for directory in corpora:
                 assert cols[1]=="FAIL",line;failed+=1;real.append({"file":p.name,"item":int(cols[0]),"kind":"FAIL","error":" ".join(cols[2:])})
         files+=1
 status="PASS" if (files,passed,failed,skip)==(48,48,0,24) else "FAIL"
-(out/"report.json").write_text(json.dumps({"status":status,"synthetic":totals,"files":files,"passed":passed,"failed":failed,"deferred":skip,"real_first_ctu":real},indent=2))
+(out/"report.json").write_text(json.dumps({"status":status,"synthetic":totals,"angular_chroma":angular,"files":files,"passed":passed,"failed":failed,"deferred":skip,"real_first_ctu":real},indent=2))
 print(f"HEVC integrated first CTU gate: {files} HEIC / {passed} complete first CTU / {failed} failed / {skip} deferred {status}",flush=True)
 if status!="PASS":
     for z in real:
