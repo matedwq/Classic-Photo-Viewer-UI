@@ -8,6 +8,7 @@ namespace cpv {
 // Predictor 2 for LZW/DEFLATE 8/16-bit; DEFLATE block output <=64 MiB.
 // BigTIFF uses checked 64-bit offsets/counts; input still <=256 MiB.
 // Compression7 baseline JPEG (chunky gray/RGB/YCbCr), shared JPEGTables.
+// CCITT 2/3/4 bilevel, Group3 1D/mixed2D and Group4 2D, both FillOrder values.
 // Unsupported layouts are explicitly rejected; no GUI dispatch yet.
 Image decode_tiff(std::span<const std::uint8_t> bytes);
 }

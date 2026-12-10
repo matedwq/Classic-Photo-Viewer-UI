@@ -124,3 +124,6 @@ Latest P2.4d.1a PASS 48452059996, 28/28 both, BigTIFF513 exact, total2152. P2.4e
 
 
 Latest P2.4e.1 PASS 48454010603,28/28 both, JPEG160/160 max1 worst mean0.0098, total2312. P2.4e.2 orientation1–8 + conventional CMYK8/16-bit lossless in CI; scope review remaining gaps before GUI. Stable Windows x64 after entire P2.4; main unchanged.
+
+
+P2.4e.2 PASS 48455405925,28/28 both,352 new images,2664 total. P2.4e.3 CCITT MH/T.4/T.6 CI pending; remaining compatibility scope review then GUI/read-only. Stable Windows x64 after P2.4; main unchanged.

@@ -154,3 +154,6 @@ P2.4d.1a PASS 48452059996. P2.4e.1 baseline JPEG Compression7 strips/tiles and J
 
 
 P2.4e.1 PASS 48454010603. Added P2.4e.2 orientation1–8 and conventional CMYK8/16-bit; scope review in STATUS. Next P2.4f after CI PASS and scope closure.
+
+
+P2.4e.2 PASS 48455405925. P2.4e.3 native CCITT Compression2/3/4 in CI; remaining compatibility scope before GUI.

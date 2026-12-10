@@ -153,3 +153,6 @@ P2.4e.1 mandatory Linux160 libtiff JPEG TIFFs, max channel error5 mean<=1 (lossy
 
 
 P2.4e.2 mandatory Linux64 RGB orientation,256 CMYK native libtiff sample/analytical exact,32 JPEG orientation metamorphic exact,6 malformed. Prior orientation-invalid case changed from6 to9 because6 becomes supported. Existing28 CTest and2312 corpus mandatory. CI pending.
+
+
+P2.4e.3 29th CTest12 exact/10 malformed, Linux204 independent libtiff writer/native sample/analytical BGRA and6 malformed; prior2664 corpus mandatory. CI pending.

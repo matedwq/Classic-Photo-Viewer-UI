@@ -1,20 +1,20 @@
 # Текущее состояние проекта
 
-**2026-12-10 — P2.4e.2 TIFF Orientation & Conventional CMYK, CI pending.**
+**2026-12-10 — P2.4e.3 Native CCITT Fax (MH/T.4/T.6), CI pending.**
 
 Репозиторий matedwq/Classic-Photo-Viewer-UI; рабочая ветка P1_native_ui_bmp. [План](PROJECT_PLAN.md) · [Этапы](DEVELOPMENT_STAGES.md) · [Архитектура](ARCHITECTURE.md) · [Тесты](TESTING.md) · [История](HISTORY.md) · [Handoff](HANDOFF.md).
 
 ## Последний успешный checkpoint
 
-[P2.4e.1 run 48454010603](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48454010603) SUCCESS, source e35ddeb84e865b41ed5eda7693e198b56581e7d64ceeba05ca5325114d2bbe12. Windows/Linux28/28; JPEG TIFF160/160 within max5/mean1, observed max1 and worst mean0.0098; 11 invalid rejected. Previous2152 TIFF exact, total2312 corpus; WIC6/6, mandatory gates PASS, optional Pillow JPEG SKIP. EXE784384 bytes, [artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48454010603/artifacts/16358552001), [JPEG oracle](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48454010603/artifacts/16356839587).
+[P2.4e.2 run 48455405925](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48455405925) SUCCESS, source 860e43e2b5d3cb7929f01067c3b585be059b3c8909752ade8ae52f3bf45f6567. Windows/Linux28/28, RGB orientations64, JPEG orientations32, CMYK256 exact,6 malformed. Previous2312 TIFF, total2664, WIC6/6. Mandatory gates PASS; optional Pillow JPEG SKIP. EXE784384 bytes, [artifact](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48455405925/artifacts/16358751762), [oracle](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48455405925/artifacts/16358193523).
 
 ## Current work
 
-P2.4e.2 scope review found TIFF orientation2–8 and conventional CMYK as practical pre-GUI gaps. Implement orientation1–8 direct coordinate mapping for all supported codecs, no additional full raster; swap dimensions for5–8. Add Separated photometric5 four-ink CMYK unsigned8/16-bit, chunky/planar, existing lossless compressions and Predictor2, classic/BigTIFF strips/tiles; rounded unprofiled subtractive conversion at source precision; explicit InkSet1/NumberOfInks4, reject spot names and alpha. Mandatory Linux64 RGB orientation exact,256 CMYK analytical/native libtiff samples exact (8-bit orientation1 additionally independent RGBA tolerance2),32 JPEG orientation metamorphic exact,6 malformed. Baseline orientation-invalid fixture now9 rather than newly supported6. Existing28 CTest and2312 corpus gates retained. CI pending.
+P2.4e.3 native CCITT Compression2 Modified Huffman, Compression3 Group3 1D/mixed2D with optional EOL alignment, Compression4 Group4 2D, both compressed FillOrder values; canonical packed MSB-first output, photometric0/1, strips/tiles and classic/BigTIFF. Standard terminating/makeup tables from TIFF Rev4 https://cool.culturalheritage.org/bytopic/imaging/std/tiff4.html ; fresh reference per block, pass/horizontal/vertical modes, bounded exact rows, optional end markers with zero byte padding, reject extension/uncompressed fax mode and invalid options. Width<=262144, aggregate padded fax pixels<=128Mi, existing256MiB input/canvas and512MiB expanded-work limits retained. No copied decoder implementation. New 29th CTest12 hand-built exact,10 malformed; Linux204 independent libtiff encoded files and sample oracle,6 malformed; 2664 prior corpus mandatory. CI pending.
 
 ## Scope review before GUI/release
 
-P2.4e.2 is an added compatibility substage; do not call TIFF universally supported. Remaining gaps for explicit evaluation before final qualification: legacy OJPEG6, JPEG CMYK and planar, non-JPEG YCbCr and non-default JPEG color ranges/positioning, compressed FillOrder2, old reversed LZW, associated WhiteIsZero/palette/packed alpha, bilevel fax CCITT, signed/float samples and Predictor3. These are not silently declared PASS; prioritize practical compatibility and record unsupported variants in final release notes. ICC/HDR, multipage presentation remain P6; large random-access >256MiB P5. No TIFF GUI yet; next scope closure/GUI P2.4f after CI PASS, then final qualification. No production external codec.
+Orientation1–8 and conventional unprofiled CMYK8/16 lossless now PASS. Remaining after CCITT: old JPEG6, JPEG CMYK/planar, non-JPEG YCbCr and non-default JPEG color ranges/positioning, compressed FillOrder2 for other codecs, legacy reversed LZW, associated WhiteIsZero/palette/packed alpha, signed/float and Predictor3. Explicitly assess remaining practical compatibility before GUI; unsupported variants must be documented. ICC/HDR and multipage P6, >256MiB random access P5. No TIFF GUI yet, no external production codec.
 
 ## Release and constraints
 

@@ -2,6 +2,7 @@
 #include "tiff_packbits.hpp"
 #include "tiff_lzw.hpp"
 #include "tiff_predictor.hpp"
+#include "tiff_fax.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
 #include <algorithm>
@@ -95,6 +96,7 @@ Image decode_tiff(View bytes){
     const auto photo=scalar(262,0,true),spp=scalar(277,1);
     const auto compression=scalar(259,1);
     const bool jpeg=compression==7;
+    const bool fax=compression==2||compression==3||compression==4;
     const bool cmyk=photo==5;
     if(photo>3&&!cmyk&&!(jpeg&&photo==6))bad();
     if(jpeg&&(photo==3||cmyk))bad();
@@ -115,7 +117,7 @@ Image decode_tiff(View bytes){
     const bool zlibCompression=compression==8||compression==32946;
     const auto predictor=scalar(317,1);
     const auto orientation=scalar(274,1);
-    if((compression!=1&&compression!=32773&&compression!=5&&!zlibCompression&&!jpeg)||
+    if((compression!=1&&compression!=32773&&compression!=5&&!zlibCompression&&!jpeg&&!fax)||
        orientation<1||orientation>8||(predictor!=1&&predictor!=2))bad();
     const bool tiled=entries.contains(322)||entries.contains(323)||entries.contains(324)||entries.contains(325);
     if(tiled&&(entries.contains(273)||entries.contains(279)||entries.contains(278)))bad();
@@ -126,6 +128,9 @@ Image decode_tiff(View bytes){
     else if(depth!=1&&depth!=2&&depth!=4&&depth!=8&&!(photo<=1&&depth==16))bad();
     if(alpha&&depth!=8&&depth!=16)bad();
     if(jpeg&&(depth!=8||alpha||planar!=1||predictor!=1))bad();
+    if(fax&&(depth!=1||photo>1||spp!=1||alpha||predictor!=1))bad();
+    const auto faxOptions=compression==3?scalar(292,0):compression==4?scalar(293,0):0u;
+    if(fax&&(compression==3?(faxOptions&~5u)!=0:faxOptions!=0))bad();
     if(predictor==2&&((depth!=8&&depth!=16)||(compression!=5&&!zlibCompression)))bad();
     // FillOrder=2 is supported for packed samples only; byte/word
     // bit-reversal semantics are deferred rather than silently ignored.
@@ -196,11 +201,17 @@ Image decode_tiff(View bytes){
     // Cap padded work as well as actual canvas size; malicious giant edge
     // tiles must not amplify the decoded workload without bound.
     constexpr std::uint64_t workLimit=512ull*1024*1024;
-    std::uint64_t work=0;
+    std::uint64_t work=0,faxWork=0;
+    if(fax&&blockWidth>262144)bad();
     for(std::size_t i=0;i<totalBlocks;++i){
         const auto nr=blockRows(i%blocks);
         if(nr>limit/rowBytes||(jpeg&&nr>65535))bad();
         const auto size=rowBytes*nr;
+        if(fax){
+            constexpr std::uint64_t faxLimit=128ull*1024*1024;
+            if(nr>(faxLimit-faxWork)/blockWidth)bad();
+            faxWork+=nr*blockWidth;
+        }
         if(size>limit/planes||size>workLimit-work)bad();
         work+=size;
         if(compression==1){
@@ -255,7 +266,10 @@ Image decode_tiff(View bytes){
         for(unsigned p=0;p<planes;++p){
             const auto i=std::size_t(p)*blocks+s;
             raw[p]=r.at(offsets[i],counts[i]);
-            if(compression==32773){
+            if(fax){
+                decoded[p]=decode_tiff_fax(raw[p],blockWidth,static_cast<unsigned>(nr),compression,faxOptions,fill);
+                raw[p]=decoded[p];
+            }else if(compression==32773){
                 decoded[p]=decode_tiff_packbits(raw[p],rowBytes,nr);
                 raw[p]=decoded[p];
             }else if(compression==5){
@@ -284,7 +298,7 @@ Image decode_tiff(View bytes){
                 unsigned v=0;
                 for(unsigned k=0;k<depth;++k){
                     auto pos=bit+k;
-                    v=(v<<1)|((bytes[pos/8]>>(fill==1?7-pos%8:pos%8))&1u);
+                    v=(v<<1)|((bytes[pos/8]>>(fill==1||fax?7-pos%8:pos%8))&1u);
                 }
                 return v;
             };

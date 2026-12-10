@@ -131,3 +131,6 @@ P2.4e.1 native JPEG decoder receives TIFF color, dimensions, sampling and global
 
 
 P2.4e.2 direct storage-to-display orientation mapping for all supported compression paths, no second raster. Conventional four-ink unprofiled CMYK subtractive source-depth conversion; ICC deferred, arbitrary inks rejected.
+
+
+P2.4e.3 tiff_fax.hpp/.cpp native T.4 Huffman trie, row-independent MH, reference-based pass/horizontal/vertical for Group3/4, FillOrder1/2 normalized to packed MSB; 128Mi padded pixel budget. Uncompressed fax extension rejected.
