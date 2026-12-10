@@ -36,6 +36,14 @@ s=s.replace(anchor2,anchor2+'''
                     c_idx, x0, y0, log2_trafo_size, x_c, y_c,
                     (long long)trans_coeff_level, qp);
 ''')
+anchor3="s->hevcdsp.add_residual[log2_trafo_size-2](dst, coeffs, stride);"
+assert s.count(anchor3)==1, "unexpected reference spatial residual anchor"
+s=s.replace(anchor3,'''
+    fprintf(stderr, "CPVT %d %d %d %d", c_idx, x0, y0, log2_trafo_size);
+    for (int cpv_i=0; cpv_i<trafo_size*trafo_size; ++cpv_i)
+        fprintf(stderr, " %d", (int)coeffs[cpv_i]);
+    fputc('\\n', stderr);
+    '''+anchor3)
 p.write_text(s)
 PY
 sha256sum libavcodec/hevc/cabac.c >> "$sdk/provenance.txt"

@@ -4,12 +4,12 @@ Updated 2026-12-10. This is the canonical resume checkpoint for a new chat. Read
 
 ## Current stage
 
-**P3.2c.9b — Independent HEVC Effective QP Qualification — implemented, CI pending.**
+**P3.2c.10 — Native HEVC Integer Inverse Transform — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
-[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.9b).
-P3.2c.9a PASS [#133 / 48595108079](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48595108079), qualified 1652121c20c7285a29bb60f1fc6a46ac22d0e6e800de4e48ebd1a89395717273. Both OS61/61;6800 QP wrap cases; FFmpeg7.1.1 quantized AND inverse-quantized trace48/48 exact items/328 CTUs/25043 blocks/617520 signed nonzero coefficients each,0 mismatches/24 deferred. Mandatory regressions PASS, TIFF3412 exact+237 malformed, GUI30/30, AMD64 PE0.0.3 894464 bytes six imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48595108079/artifacts/16429238344) · [Inverse quant trace](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48595108079/artifacts/16427023963).
+[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.10).
+P3.2c.9b PASS [#134 / 48596942410](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48596942410), qualified 745c300850f601cae1398ef829a6fe5ab61db948d0cef96276e665c9018c9906. Both OS61/61;6800 QP wrap,11368 chroma QP,32 analytic QG/CTU blocks; FFmpeg 48/48 items/328 CTUs/25043 effective QPs and 617520 inverse-quantized nonzero coefficients exact,9 comparator negatives,24 deferred. Real corpus has only two distinct effective QP values and one unbiased luma QP; add multi-quality and varying-QP real corpus before final qualification, do not claim broad real QP coverage. Mandatory regressions PASS, TIFF3412 exact+237 malformed, GUI30/30, AMD64 PE0.0.3 894464 bytes six imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48596942410/artifacts/16430086370) · [QP report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48596942410/artifacts/16428548505).
 
-P3.2c.9b explicit effective QP qualification: existing dequant probe adds QP record per coded block, independent FFmpeg CPVD trace already emits effective QP for each coefficient; strict per-block map equality (including zero dequant positions), missing/extra blocks, duplicate/inconsistent reference records rejected. All 25043 QPs and 617520 dequant nonzeros exact mandatory, 48/48 items/328 CTUs/24 deferred. QP histograms by component and distinct luma values retained. Nine comparator negatives. Extend existing 61st CTest with 11368 chroma QP mapping checks (116 luma values*49 offsets*2 components) and 32 analytical QG/CTU blocks at 8/10-bit (delayed first delta, no delta group, left/above prediction, carry to next CTU). No production algorithm changes. Direct effective-QP comparison is new; unbiased luma QP only independently checked by analytic vectors, not FFmpeg per-CU trace. Existing flat-scaling subset only. No local full build; CI pending. Next P3.2c.10 native integer inverse DCT/DST, independent residual sample oracle.
+P3.2c.10 native integer inverse DCT 4/8/16/32 and intra luma DST4, Main/Main10: compact normative cosine-phase constants and 4x4 sine basis, two separable integer passes (vertical first), shift7 then20-bitdepth, signed rounded and clipped intermediates/final, DCT DC-only shortcut, bounded block sizes. Scalar baseline, no SIMD yet. 62nd CTest, 19072 analytic samples (7 DC values*1360 positions*2 depths +32 DST),5 invalid configurations. Independent FFmpeg7.1.1 instrumentation before add_residual, full dense spatial residual comparison including zero samples, absolute coordinates, component and size; all prior quant/dequant/QP gates retained. Mandatory48 items/328 CTUs/25043 blocks/24 deferred; 5 comparator negatives, histogram per transform kind. No pixel reconstruction or intra prediction yet. Independent full range stress vectors and additional real QP/size coverage may be needed before final HEVC qualification. References https://ffmpeg.org/doxygen/7.1/hevc_2dsp_8c_source.html and https://ffmpeg.org/doxygen/7.1/hevc_2dsp__template_8c_source.html and https://ffmpeg.org/doxygen/7.1/hevc_2cabac_8c_source.html. No full local build; CI pending; 117 unique executable targets checked.
 
 ## Roadmap
 
@@ -33,7 +33,8 @@ P3.2c.9b explicit effective QP qualification: existing dequant probe adds QP rec
 | P3.2c.8b Multi-CTU / slice traversal / R1 | PASS |
 | P3.2c.8c Independent quantized coefficient trace | PASS |
 | P3.2c.9a QP prediction / inverse quantization | PASS |
-| P3.2c.9b Independent effective QP qualification | Current — CI pending |
+| P3.2c.9b Independent effective QP qualification | PASS |
+| P3.2c.10 Integer inverse DCT/DST | Current — CI pending |
 | P3.2c Native HEVC CABAC/CTU/CU/TU/intra/filter reconstruction | Pending |
 | P3.2d Main/Main10 pixels & independent oracle | Pending |
 | P3.2e Grid/alpha/derived/orientation | Pending |
