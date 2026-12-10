@@ -28,7 +28,7 @@ int main(){try{
     auto mutate=[&](B b,std::size_t i,unsigned x){b.at(i)=static_cast<std::uint8_t>(x);reject(b);};
     mutate(l,20,0);mutate(l,24,0xe0);mutate(v,23,0);mutate(v,20,0x31);
     mutate(extended,20,0xc1);mutate(extended,21,1);mutate(extended,extended.size()-1,1);
-    mutate(animated,20,0);mutate(animated,44,255); // ANMF x offset outside canvas
+    mutate(animated,20,0);mutate(animated,52,255); // ANMF x offset outside canvas
     B a=lossless(2,2);append(a,lossless(2,2));reject(riff(a));
     reject(riff(ext(0,2,2)));a=ext(0,2,2);append(a,lossless(3,2));reject(riff(a));
     a=ext(16,2,2);append(a,chunk("ALPH",{0,1}));append(a,lossy(2,2));reject(riff(a));
