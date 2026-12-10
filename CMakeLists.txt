@@ -492,3 +492,6 @@ target_link_libraries(hevc_integrated_tests PRIVATE cpv_codec)
 add_test(NAME native_hevc_integrated_first_ctu COMMAND hevc_integrated_tests)
 add_executable(hevc_integrated_probe tools/hevc_integrated_probe.cpp)
 target_link_libraries(hevc_integrated_probe PRIVATE cpv_codec)
+
+add_executable(hevc_slice_probe tools/hevc_slice_probe.cpp)
+target_link_libraries(hevc_slice_probe PRIVATE cpv_codec)

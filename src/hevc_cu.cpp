@@ -28,6 +28,7 @@ unsigned fixed(HevcCabac& a,unsigned n){unsigned v=0;while(n--)v=2*v+a.bypass();
 struct Tree {
     HevcCabac& a;HevcIntraContexts& c;const HevcFirstCtuConfig& cfg;const HevcCuConsumer& consume;
     std::array<unsigned char,256> depths,modes;
+    const HevcCuBoundary* left;const HevcCuBoundary* above;
     unsigned get(const std::array<unsigned char,256>& grid,unsigned x,unsigned y)const{return grid[(y/4)*16+x/4];}
     void fill(std::array<unsigned char,256>& grid,unsigned x,unsigned y,unsigned size,unsigned v){
         for(unsigned j=y;j<y+size;j+=4)for(unsigned i=x;i<x+size;i+=4)grid[(j/4)*16+i/4]=static_cast<unsigned char>(v);
@@ -41,7 +42,10 @@ struct Tree {
         for(unsigned i=0;i<count;++i)prev[i]=a.regular(c.prev_intra_luma);
         for(unsigned i=0;i<count;++i){
             unsigned px=x+(i%2)*pu,py=y+(i/2)*pu;
-            auto cand=hevc_intra_candidates(px?candidate(px-1,py):1,py?candidate(px,py-1):1);
+            unsigned lm=px?candidate(px-1,py):left?left->right_mode[py/4]:1;
+            if(lm==255)lm=1;
+            // The above MPM is DC at the top CTU boundary, independently of split-depth availability.
+            auto cand=hevc_intra_candidates(lm,py?candidate(px,py-1):1);
             if(prev[i]){
                 unsigned k=0;if(a.bypass())k=1+unsigned(a.bypass());out.luma[i]=cand[k];
             }else out.luma[i]=hevc_intra_remaining(cand,fixed(a,5));
@@ -62,7 +66,9 @@ struct Tree {
             else if(x+size>cfg.width||y+size>cfg.height)split=true;
             else{
                 auto deeper=[&](unsigned v){return v!=255&&v>depth;};
-                unsigned inc=unsigned(x&&deeper(get(depths,x-1,y)))+unsigned(y&&deeper(get(depths,x,y-1)));
+                unsigned ld=x?get(depths,x-1,y):left?left->right_depth[y/4]:255;
+                unsigned ud=y?get(depths,x,y-1):above?above->bottom_depth[x/4]:255;
+                unsigned inc=unsigned(deeper(ld))+unsigned(deeper(ud));
                 split=a.regular(c.split[inc]);
             }
         }
@@ -76,8 +82,9 @@ struct Tree {
     }
 };
 }
-bool read_hevc_first_cu_tree(HevcCabac& a,HevcIntraContexts& c,const HevcFirstCtuConfig& cfg,
-                             const HevcFirstCtu& prefix,const HevcCuConsumer& consume){
+bool read_hevc_cu_tree(HevcCabac& a,HevcIntraContexts& c,const HevcFirstCtuConfig& cfg,
+    const HevcFirstCtu& prefix,const HevcCuBoundary* left,const HevcCuBoundary* above,
+    HevcCuBoundary& output,const HevcCuConsumer& consume){
     if(!consume||!cfg.width||!cfg.height||cfg.min_cb_log2<3||cfg.ctb_log2>6||
        cfg.min_cb_log2>cfg.ctb_log2||cfg.chroma>1)throw std::runtime_error("HEVC CU config");
     const auto min=1u<<cfg.min_cb_log2,size=1u<<cfg.ctb_log2;
@@ -85,8 +92,19 @@ bool read_hevc_first_cu_tree(HevcCabac& a,HevcIntraContexts& c,const HevcFirstCt
     const bool coded=size>min&&cfg.width>=size&&cfg.height>=size;
     if(prefix.root_split_coded!=coded||(!coded&&prefix.root_split!=(size>min)))
         throw std::runtime_error("HEVC root split consistency");
-    Tree t{a,c,cfg,consume,{},{}};t.depths.fill(255);t.modes.fill(255);
-    return t.walk(0,0,cfg.ctb_log2,0,true,prefix.root_split);
+    Tree t{a,c,cfg,consume,{},{},left,above};t.depths.fill(255);t.modes.fill(255);
+    if(!t.walk(0,0,cfg.ctb_log2,0,true,prefix.root_split))return false;
+    output=HevcCuBoundary{};
+    const unsigned w=std::min(cfg.width,size)/4,h=std::min(cfg.height,size)/4;
+    for(unsigned i=0;i<h;++i){
+        output.right_depth[i]=t.depths[i*16+w-1];output.right_mode[i]=t.modes[i*16+w-1];
+    }
+    for(unsigned i=0;i<w;++i)output.bottom_depth[i]=t.depths[(h-1)*16+i];
+    return true;
+}
+bool read_hevc_first_cu_tree(HevcCabac& a,HevcIntraContexts& c,const HevcFirstCtuConfig& cfg,
+    const HevcFirstCtu& prefix,const HevcCuConsumer& consume){
+    HevcCuBoundary out;return read_hevc_cu_tree(a,c,cfg,prefix,nullptr,nullptr,out,consume);
 }
 HevcIntraCu inspect_hevc_first_cu(const HevcPicture& p,std::size_t& bits){
     if(!inspect_hevc_scope(p).initial_candidate()||p.slices.size()!=1)

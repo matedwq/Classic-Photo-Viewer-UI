@@ -18,12 +18,15 @@ struct HevcSaoComponent {
 };
 struct HevcFirstCtu {
     std::array<HevcSaoComponent,3> sao;
-    bool root_split{},root_split_coded{};
+    bool root_split{},root_split_coded{},merge_left{},merge_up{};
 };
 struct HevcFirstCtuConfig {
     unsigned width{},height{},min_cb_log2{},ctb_log2{},chroma{},luma_depth{},chroma_depth{};
     bool sao_luma{},sao_chroma{};
 };
+// Local CTU geometry; neighbour pointers are available in one raster-order slice.
+HevcFirstCtu read_hevc_ctu_prefix(HevcCabac& a,HevcIntraContexts& c,const HevcFirstCtuConfig& cfg,
+    const HevcFirstCtu* left,const HevcFirstCtu* above,unsigned root_context);
 // First picture CTU only: no left/up neighbours or merge flags.
 HevcFirstCtu read_hevc_first_ctu(HevcCabac& a,HevcIntraContexts& c,const HevcFirstCtuConfig& cfg);
 // Scope-gated integration with existing owned RBSP and slice records.
