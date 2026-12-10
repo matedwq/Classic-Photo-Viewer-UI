@@ -304,12 +304,9 @@ void inverse(Image& im,const Transform& tr){
     }
 }
 }
-Image decode_webp_lossless(std::span<const std::uint8_t> payload){
-    if(payload.size()<6||payload.size()>limit||payload[0]!=0x2f)bad("VP8L header");
-    Bits bits(payload.subspan(1));
-    const auto w=bits.read(14)+1,h=bits.read(14)+1;
-    (void)bits.read(1); // alpha hint, not a decoder switch
-    if(bits.read(3))bad("VP8L version");
+namespace {
+Image decode_stream(Bits& bits,unsigned w,unsigned h){
+    if(!w||!h||w>16384||h>16384)bad("VP8L stream geometry");
     if(std::uint64_t(w)*h>limit/4)bad("VP8L canvas budget");
     std::vector<Transform> transforms;
     unsigned current_width=w,seen=0;
@@ -338,5 +335,19 @@ Image decode_webp_lossless(std::span<const std::uint8_t> payload){
     for(auto i=transforms.rbegin();i!=transforms.rend();++i)inverse(out,*i);
     if(out.width!=w||out.height!=h)bad("VP8L reconstructed dimensions");
     return out;
+}
+}
+Image decode_webp_lossless(std::span<const std::uint8_t> payload){
+    if(payload.size()<6||payload.size()>limit||payload[0]!=0x2f)bad("VP8L header");
+    Bits bits(payload.subspan(1));
+    const auto w=bits.read(14)+1,h=bits.read(14)+1;
+    (void)bits.read(1); // alpha hint, not a decoder switch
+    if(bits.read(3))bad("VP8L version");
+    return decode_stream(bits,w,h);
+}
+Image decode_webp_lossless_stream(std::span<const std::uint8_t> payload,unsigned w,unsigned h){
+    if(payload.empty()||payload.size()>limit)bad("VP8L stream size");
+    Bits bits(payload);
+    return decode_stream(bits,w,h);
 }
 }
