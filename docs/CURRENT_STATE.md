@@ -4,12 +4,12 @@ Updated 2026-12-10. This is the canonical resume checkpoint for a new chat. Read
 
 ## Current stage
 
-**P3.2c.9a — Native HEVC QP Prediction / Inverse Quantization — implemented, CI pending.**
+**P3.2c.9b — Independent HEVC Effective QP Qualification — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
-[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.9a).
-P3.2c.8c PASS [#132 / 48593084016](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48593084016), qualified 22a733d1cb4104e5e1812dabb982475c01cae75538b0a599e163ae3784decd2f. Both OS60/60; FFmpeg7.1.1 pinned archive verified,48/48 exact items/328 CTUs/25043 blocks/617520 signed nonzero coefficients,0 mismatches/24 deferred;5 comparator negatives. All mandatory prior gates PASS, TIFF3412 exact+237 malformed, GUI30/30, AMD64 PE0.0.3 894464 bytes six imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48593084016/artifacts/16428226370) · [Quantized trace](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48593084016/artifacts/16428581426).
+[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.9b).
+P3.2c.9a PASS [#133 / 48595108079](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48595108079), qualified 1652121c20c7285a29bb60f1fc6a46ac22d0e6e800de4e48ebd1a89395717273. Both OS61/61;6800 QP wrap cases; FFmpeg7.1.1 quantized AND inverse-quantized trace48/48 exact items/328 CTUs/25043 blocks/617520 signed nonzero coefficients each,0 mismatches/24 deferred. Mandatory regressions PASS, TIFF3412 exact+237 malformed, GUI30/30, AMD64 PE0.0.3 894464 bytes six imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48595108079/artifacts/16429238344) · [Inverse quant trace](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48595108079/artifacts/16427023963).
 
-P3.2c.9a Native QP prediction / inverse quantization: slice-QP initialization, previous QG carry across CTUs, within-CTU left/above QP, signed depth-aware wrap, 4:2:0 chroma mapping with PPS and slice offsets, flat scaling factor16, signed integer rounding and saturation, 8/10-bit and 4/8/16/32 transforms. Stream dequant blocks from existing CTU callback; no pixel output. Reference FFmpeg7.1.1 same build additionally traces after dequant/clipping, quantized trace gate retained; dequant map comparison exact for nonzero coefficients, implicit zeros, 48 items/328 CTUs/24 deferred. 61st CTest, 6800 QP wrap cases (52*52+64*64), explicit mapping/saturation checks. Direct per-block effective QP parity is not yet independently gated (reference logs QP but compares dequant outputs); add explicit QP trace and broader QG coverage before closing full P3.2c.9 if needed. Flat scaling and initial subset only, no scaling lists, bypass, transform skip, WPP/tiles or inverse transform. FFmpeg references https://ffmpeg.org/doxygen/7.1/hevc_2filter_8c_source.html and https://ffmpeg.org/doxygen/7.1/hevc_2cabac_8c_source.html. No full local build; CI pending. No production dispatch.
+P3.2c.9b explicit effective QP qualification: existing dequant probe adds QP record per coded block, independent FFmpeg CPVD trace already emits effective QP for each coefficient; strict per-block map equality (including zero dequant positions), missing/extra blocks, duplicate/inconsistent reference records rejected. All 25043 QPs and 617520 dequant nonzeros exact mandatory, 48/48 items/328 CTUs/24 deferred. QP histograms by component and distinct luma values retained. Nine comparator negatives. Extend existing 61st CTest with 11368 chroma QP mapping checks (116 luma values*49 offsets*2 components) and 32 analytical QG/CTU blocks at 8/10-bit (delayed first delta, no delta group, left/above prediction, carry to next CTU). No production algorithm changes. Direct effective-QP comparison is new; unbiased luma QP only independently checked by analytic vectors, not FFmpeg per-CU trace. Existing flat-scaling subset only. No local full build; CI pending. Next P3.2c.10 native integer inverse DCT/DST, independent residual sample oracle.
 
 ## Roadmap
 
@@ -32,7 +32,8 @@ P3.2c.9a Native QP prediction / inverse quantization: slice-QP initialization, p
 | P3.2c.8a Integrated first CTU / QG / R1 | PASS |
 | P3.2c.8b Multi-CTU / slice traversal / R1 | PASS |
 | P3.2c.8c Independent quantized coefficient trace | PASS |
-| P3.2c.9a QP prediction / inverse quantization | Current — CI pending |
+| P3.2c.9a QP prediction / inverse quantization | PASS |
+| P3.2c.9b Independent effective QP qualification | Current — CI pending |
 | P3.2c Native HEVC CABAC/CTU/CU/TU/intra/filter reconstruction | Pending |
 | P3.2d Main/Main10 pixels & independent oracle | Pending |
 | P3.2e Grid/alpha/derived/orientation | Pending |

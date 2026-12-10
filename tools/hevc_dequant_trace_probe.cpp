@@ -24,6 +24,7 @@ int main(int argc,char** argv){try{
             std::uint64_t count=0,blocks=0;
             auto summary=inspect_hevc_dequant_slice(p,[&](const HevcDequantBlock& z){
                 unsigned n=1u<<z.log2_size;++blocks;
+                std::cout<<"QP "<<i.id<<' '<<z.component<<' '<<z.x<<' '<<z.y<<' '<<z.log2_size<<' '<<z.effective_qp<<' '<<z.luma_qp<<'\n';
                 // Include every position, even quantized values that become zero.
                 for(unsigned y=0;y<n;++y)for(unsigned x=0;x<n;++x){
                     int v=z.coefficients[y*n+x];
