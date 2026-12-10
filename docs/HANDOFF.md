@@ -544,3 +544,12 @@ P3.2c.7 initial run [#126 / 48578665455](https://github.com/matedwq/Classic-Phot
 P3.2c.7-R1 fixes test variable collision with base_dir/extended_dir/corpora and base_level. Preflight both corpus manifests before synthetic phase, assert exact synthetic/negative counts, emit synthetic-only summary JSON and CI artifact before real gate. Existing final report is still written only after real 48 HEIC /48 candidate first residual or zero CBF /24 deferred assertions. No changes to C++/production codec, no reduced assertions or optionalized mandatory gate. Full Windows/Linux CI requested by push; local full build not performed. Do not advance P3.2c.8 until full residual oracle and all mandatory regression gates PASS. Real smoke remains not independent residual trace.
 
 0.0.4 Stable remains gated on full P3.2; main unchanged.
+
+
+## P3.2c.8a — Integrated first CTU / QP groups (CI pending)
+
+P3.2c.7-R1 PASS [48580781852](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48580781852), qualified c3351b567e9cafd9bd8b97dfa47efced08d4e31b584a308632e41c208c90a039. Windows/Linux59/59;352 residual blocks/1469 groups/5535 signed coefficients/493 hidden signs exact,12 rejected,Rice0..4;48 HEIC/48 first residual smoke/0 zero CBF/24 deferred. All mandatory prior gates PASS, TIFF3412 exact+237 malformed, GUI buffered30/30, PE AMD64 0.0.3 894464 bytes six imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48580781852/artifacts/16420629285) · [Residual report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48580781852/artifacts/16422293742).
+
+P3.2c.8a integrates all CU/TU and Y/Cb/Cr residual blocks within FIRST CTU only, persistent slice CABAC contexts, QG-origin reset and delta syntax state, per-TU coverage and expected end_of_slice_segment_flag based on picture CTB count. QP predictor/derived QP and pixel math not implemented. 60th CTest;192 synthetic complete CTUs (DC-only residuals to isolate integration),8 wrong termination expectation negatives; real 48 HEIC/48 initial candidates must pass complete first CTU structural+termination gate/24 deferred. Failure diagnostic JSON is retained; no lowering of mandatory gate. Real structural success not coefficient equality; independent real trace and multi-CTU neighbour/SAO/slice traversal remain P3.2c.8b onward. Existing initial scope only; production GUI unchanged. Full local build not performed; CI pending.
+
+0.0.4 Stable after full P3.2; main unchanged.
