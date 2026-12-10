@@ -8,7 +8,8 @@ param(
     [switch]$Cmyk,
     [switch]$Png,
     [switch]$Apng,
-    [switch]$Gif
+    [switch]$Gif,
+    [switch]$Tiff
 )
 $ErrorActionPreference = 'Stop'
 if ($Progressive -and $Multiscan) { throw 'Select one JPEG fixture mode' }
@@ -17,6 +18,7 @@ if ($Progressive -or $Multiscan -or $Cmyk) { $Jpeg = $true }
 if (($Png -or $Apng) -and $Jpeg) { throw 'Select one fixture mode' }
 if ($Png -and $Apng) { throw 'Select one PNG fixture mode' }
 if ($Gif -and ($Jpeg -or $Png -or $Apng)) { throw 'Select one fixture mode' }
+if ($Tiff -and ($Jpeg -or $Png -or $Apng -or $Gif)) { throw 'Select one fixture mode' }
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $probe = Join-Path $build 'Release\cpv_visual_probe.exe'
 $sample = Join-Path $build 'visual\cpv-reference-fixture.bmp'
@@ -31,9 +33,18 @@ $bad = Join-Path $photos '02.bmp'
 if ($Jpeg) { $first = Join-Path $photos '01.jpg'; $last = Join-Path $photos '03.JPEG'; $bad = Join-Path $photos '02.jpeg' }
 if ($Png -or $Apng) { $first = Join-Path $photos '01.png'; $last = Join-Path $photos '03.PNG'; $bad = Join-Path $photos '02.png' }
 if ($Gif) { $first = Join-Path $photos '01.gif'; $last = Join-Path $photos '03.GIF'; $bad = Join-Path $photos '02.gif' }
+if ($Tiff) { $first = Join-Path $photos '01.tif'; $last = Join-Path $photos '03.BTF'; $bad = Join-Path $photos '02.tiff' }
 [byte[]]$bytes = [IO.File]::ReadAllBytes($sample)
 if ($bytes.Length -lt 58 -or $bytes[0] -ne 66 -or $bytes[1] -ne 77) { throw 'Invalid generated BMP fixture' }
-if ($Gif) {
+if ($Tiff) {
+    # Independently constructed 9x5 straight RGBA classic TIFF, and 5x9
+    # BigTIFF with orientation 6; both display as 9x5, distinct pixels.
+    [IO.File]::WriteAllBytes($first,[Convert]::FromBase64String('SUkqAAgAAAAMAAABBAABAAAACQAAAAEBBAABAAAABQAAAAIBAwAEAAAAngAAAAMBAwABAAAAAQAAAAYBAwABAAAAAgAAABEBBAABAAAApgAAABIBAwABAAAAAQAAABUBAwABAAAABAAAABYBBAABAAAABQAAABcBBAABAAAAtAAAABwBAwABAAAAAQAAAFIBAwABAAAAAgAAAAAAAAAIAAgACAAIABEpU4AYLlalHzNZyiY4XO8tPV8UNEJiOTtHZV5CTGiDSVFrqBQrV5MbMFq4IjVd3Sk6YAIwP2MnN0RmTD5JaXFFTmyWTFNvuxctW6YeMl7LJTdh8Cw8ZBUzQWc6OkZqX0FLbYRIUHCpT1VzzhovX7khNGLeKDllAy8+aCg2Q2tNPUhuckRNcZdLUnS8Uld34R0xY8wkNmbxKztpFjJAbDs5RW9gQEpyhUdPdapOVHjPVVl79A=='))
+    [IO.File]::WriteAllBytes($last,[Convert]::FromBase64String('SUkrAAgAAAAQAAAAAAAAAAwAAAAAAAAAAAEEAAEAAAAAAAAABQAAAAAAAAABAQQAAQAAAAAAAAAJAAAAAAAAAAIBAwAEAAAAAAAAAAgACAAIAAgAAwEDAAEAAAAAAAAAAQAAAAAAAAAGAQMAAQAAAAAAAAACAAAAAAAAABEBEAABAAAAAAAAABABAAAAAAAAEgEDAAEAAAAAAAAABgAAAAAAAAAVAQMAAQAAAAAAAAAEAAAAAAAAABYBBAABAAAAAAAAAAkAAAAAAAAAFwEQAAEAAAAAAAAAtAAAAAAAAAAcAQMAAQAAAAAAAAABAAAAAAAAAFIBAwABAAAAAAAAAAIAAAAAAAAAAAAAAAAAAABVXXmoWF99u1thgc5eY4XhYWWJ9E5YdoNRWnqWVFx+qVdegrxaYIbPR1NzXkpVd3FNV3uEUFl/l1Nbg6pATnA5Q1B0TEZSeF9JVHxyTFaAhTlJbRQ8S3EnP011OkJPeU1FUX1gMkRq7zVGbgI4SHIVO0p2KD5MejsrP2fKLkFr3TFDb/A0RXMDN0d3FiQ6ZKUnPGi4Kj5syy1AcN4wQnTxHTVhgCA3ZZMjOWmmJjttuSk9ccw='))
+    [IO.File]::WriteAllBytes($bad,[byte[]]@(73,73,43,0,8,0,0,0))
+    [IO.File]::WriteAllBytes((Join-Path $photos '04.bmp'),$bytes)
+    [IO.File]::WriteAllBytes((Join-Path $photos '05.jpg'),[IO.File]::ReadAllBytes((Join-Path $build 'jpeg-wic\3.jpg')))
+} elseif ($Gif) {
     # Immutable fixtures shared with the independently qualified Pillow oracle.
     function Write-GifFixture([string]$path,[string]$base64,[string]$expected) {
         [IO.File]::WriteAllBytes($path,[Convert]::FromBase64String($base64))
@@ -133,6 +144,7 @@ if ($Cmyk) { $artifact = Join-Path $build 'readonly-cmyk-report'; if ($Acl) { $a
 if ($Png) { $artifact = Join-Path $build 'readonly-png-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-png-acl-report' } }
 if ($Apng) { $artifact = Join-Path $build 'readonly-apng-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-apng-acl-report' } }
 if ($Gif) { $artifact = Join-Path $build 'readonly-gif-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-gif-acl-report' } }
+if ($Tiff) { $artifact = Join-Path $build 'readonly-tiff-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-tiff-acl-report' } }
 New-Item -ItemType Directory -Path $artifact -Force | Out-Null
 $savedAcls = @()
 try {
@@ -140,7 +152,7 @@ try {
         # Positive control: same token and same existing normal file/directory,
         # before adding deny rules. No actual write/delete operation.
         $control = Join-Path $reports 'access-control.txt'
-        $controlMode = if ($Gif) { '--access-control-gif' } elseif ($Png -or $Apng) { '--access-control-png' } elseif ($Jpeg) { '--access-control-jpeg' } else { '--access-control' }
+        $controlMode = if ($Tiff) { '--access-control-tiff' } elseif ($Gif) { '--access-control-gif' } elseif ($Png -or $Apng) { '--access-control-png' } elseif ($Jpeg) { '--access-control-jpeg' } else { '--access-control' }
         $p = Start-Process -FilePath $probe -WorkingDirectory $reports -ArgumentList @($controlMode,('"' + $photos + '"'),('"' + $control + '"')) -Wait -PassThru
         if (Test-Path -LiteralPath $control) { Get-Content -LiteralPath $control }
         if ($p.ExitCode -ne 0) { throw "ACL positive control failed: $($p.ExitCode)" }
@@ -179,6 +191,7 @@ try {
     if ($Png) { $mode = if ($Acl) { '--readonly-png-acl' } else { '--readonly-png' } }
     if ($Apng) { $mode = if ($Acl) { '--readonly-apng-acl' } else { '--readonly-apng' } }
     if ($Gif) { $mode = if ($Acl) { '--readonly-gif-acl' } else { '--readonly-gif' } }
+    if ($Tiff) { $mode = if ($Acl) { '--readonly-tiff-acl' } else { '--readonly-tiff' } }
     $p = Start-Process -FilePath $probe -WorkingDirectory $reports -ArgumentList @($mode,('"' + $photos + '"'),('"' + $report + '"')) -Wait -PassThru
     if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report }
     $after = @(Get-Snapshot $photos)

@@ -1,4 +1,5 @@
 #include "tiff.hpp"
+#include "image_decode.hpp"
 #include <iostream>
 #include <stdexcept>
 using Bytes=std::vector<std::uint8_t>;
@@ -20,7 +21,7 @@ Bytes fixture(bool little){
 int main(){try{
     unsigned good=0,bad=0;
     for(bool little:{false,true}){
-        auto b=fixture(little);auto im=cpv::decode_tiff(b);
+        auto b=fixture(little);auto im=cpv::decode_image(b);
         require(im.width==2&&im.height==1&&im.pixels==Bytes{17,17,17,255,205,205,205,255},"BigTIFF exact");++good;
         for(std::size_t n=0;n<b.size();++n){
             bool rejected=false;try{(void)cpv::decode_tiff(std::span(b).first(n));}

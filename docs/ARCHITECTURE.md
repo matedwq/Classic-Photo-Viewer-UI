@@ -140,3 +140,6 @@ P2.4e.4a TIFF JPEG7 normal-ink CMYK and monochrome separate plane reconstruction
 
 
 P2.4e.4b normalizes raw block bytes for FillOrder2 before uncompressed/PackBits/LZW/DEFLATE; canonical MSB samples, fax handles bit order internally, JPEG bytes unchanged.
+
+
+P2.4f.1 TIFF/BigTIFF static dispatch via decode_image; same transactional load, memory-only transform/alpha compositor and read-only handles as other formats. First IFD only, supported profile in TIFF_SCOPE.md.

@@ -10,6 +10,6 @@ namespace cpv {
 // Compression7 baseline JPEG (gray/RGB/CMYK chunky/planar; chunky YCbCr), shared JPEGTables.
 // CCITT 2/3/4 bilevel, Group3 1D/mixed2D and Group4 2D, both FillOrder values.
 // FillOrder1/2 normalized at raw block boundary; fax handles bits, JPEG unchanged.
-// Unsupported layouts are explicitly rejected; no GUI dispatch yet.
+// Unsupported layouts are explicitly rejected; signature dispatch via decode_image.
 Image decode_tiff(std::span<const std::uint8_t> bytes);
 }

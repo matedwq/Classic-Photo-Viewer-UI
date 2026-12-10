@@ -304,6 +304,14 @@ jobs:
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\build\Release\cpv_verify_tiff_wic.exe .\build\tiff-wic; exit $LASTEXITCODE'
+      - name: TIFF and BigTIFF GUI read-only qualification
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Tiff'
+      - name: TIFF and BigTIFF GUI NTFS ACL and ADS qualification
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Tiff -Acl'
       - name: Verify x64 PE architecture
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
@@ -318,12 +326,12 @@ jobs:
         run: '.\build\Release\cpv_asset_capture.exe --verify .\build\Release\ClassicPhotoViewer.exe .\build\original_graphics\candidate.ico; exit $LASTEXITCODE'
       - uses: actions/upload-artifact@v4
         with:
-          name: ClassicPhotoViewer-0.0.1.0-P2.4e4b-windows-x64
+          name: ClassicPhotoViewer-0.0.1.0-P2.4f1-windows-x64
           path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Windows10-graphics-inventory-P2.4e4b
+          name: Windows10-graphics-inventory-P2.4f1
           path: |
             ${{ env.CPV_SOURCE }}/build/original_graphics/inventory.txt
             ${{ env.CPV_SOURCE }}/build/original_graphics/provenance.txt
@@ -336,97 +344,97 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Windows10-visual-qualification-P2.4e4b
+          name: Windows10-visual-qualification-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/visual/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Read-only-qualification-P2.4e4b
+          name: Read-only-qualification-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: NTFS-ACL-qualification-P2.4e4b
+          name: NTFS-ACL-qualification-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: JPEG-WIC-oracle-P2.4e4b
+          name: JPEG-WIC-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/jpeg-wic/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: JPEG-readonly-P2.4e4b
+          name: JPEG-readonly-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-jpeg-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: JPEG-ACL-P2.4e4b
+          name: JPEG-ACL-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-jpeg-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Progressive-JPEG-oracle-P2.4e4b
+          name: Progressive-JPEG-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/jpeg-progressive/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Progressive-JPEG-readonly-P2.4e4b
+          name: Progressive-JPEG-readonly-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-progressive-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Progressive-JPEG-ACL-P2.4e4b
+          name: Progressive-JPEG-ACL-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-progressive-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Sequential-multiscan-oracle-P2.4e4b
+          name: Sequential-multiscan-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/jpeg-multiscan/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Multiscan-SOF1-readonly-P2.4e4b
+          name: Multiscan-SOF1-readonly-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-multiscan-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Multiscan-SOF1-ACL-P2.4e4b
+          name: Multiscan-SOF1-ACL-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-multiscan-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: CMYK-YCCK-fixtures-P2.4e4b
+          name: CMYK-YCCK-fixtures-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/jpeg-cmyk/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: CMYK-YCCK-readonly-P2.4e4b
+          name: CMYK-YCCK-readonly-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-cmyk-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: CMYK-YCCK-ACL-P2.4e4b
+          name: CMYK-YCCK-ACL-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-cmyk-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: JPEG-final-qualification-P2.4e4b
+          name: JPEG-final-qualification-P2.4f1
           path: |
             ${{ env.CPV_SOURCE }}/build/jpeg-large-wic/report.tsv
             ${{ env.CPV_SOURCE }}/build/jpeg-full-*.txt
@@ -434,56 +442,68 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: PNG-static-WIC-P2.4e4b
+          name: PNG-static-WIC-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/png-static-wic/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: PNG-readonly-P2.4e4b
+          name: PNG-readonly-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-png-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: PNG-ACL-P2.4e4b
+          name: PNG-ACL-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-png-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: APNG-frame-fixtures-P2.4e4b
+          name: APNG-frame-fixtures-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/apng-frames/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: APNG-readonly-P2.4e4b
+          name: APNG-readonly-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-apng-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: APNG-ACL-P2.4e4b
+          name: APNG-ACL-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-apng-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GIF-readonly-P2.4e4b
+          name: GIF-readonly-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-gif-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GIF-ACL-P2.4e4b
+          name: GIF-ACL-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/readonly-gif-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: TIFF-WIC-oracle-P2.4e4b
+          name: TIFF-WIC-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/tiff-wic/*
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TIFF-readonly-P2.4f1
+          path: ${{ env.CPV_SOURCE }}/build/readonly-tiff-report/*
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TIFF-ACL-P2.4f1
+          path: ${{ env.CPV_SOURCE }}/build/readonly-tiff-acl-report/*
           if-no-files-found: warn
   portable-codec:
     runs-on: [self-hosted, Linux, X64, cpv]
@@ -528,7 +548,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: PNG-color-depth-oracle-P2.4e4b
+          name: PNG-color-depth-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/png-color/*
           if-no-files-found: warn
       - name: Independent APNG rational canvas oracle
@@ -537,7 +557,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: APNG-canvas-oracle-P2.4e4b
+          name: APNG-canvas-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/apng-canvas/*
           if-no-files-found: warn
       - name: Final independent PNG and APNG qualification
@@ -546,7 +566,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: PNG-APNG-final-oracle-P2.4e4b
+          name: PNG-APNG-final-oracle-P2.4f1
           path: |
             ${{ env.CPV_SOURCE }}/build/png-apng-final/report.json
             ${{ env.CPV_SOURCE }}/build/png-apng-final/pillow-*.apng
@@ -558,7 +578,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GIF-Pillow-oracle-P2.4e4b
+          name: GIF-Pillow-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/gif-oracle/*
           if-no-files-found: warn
       - name: Independent animated GIF Pillow stored oracle
@@ -567,7 +587,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GIF-canvas-Pillow-P2.4e4b
+          name: GIF-canvas-Pillow-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/gif-canvas/*
           if-no-files-found: warn
       - name: Final GIF independent palette corpus, limits and long playback
@@ -576,7 +596,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GIF-final-qualification-P2.4e4b
+          name: GIF-final-qualification-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/gif-final/report.json
           if-no-files-found: warn
       - name: Independent classic TIFF uncompressed strip oracle
@@ -585,7 +605,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: TIFF-baseline-oracle-P2.4e4b
+          name: TIFF-baseline-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/tiff-baseline/report.json
           if-no-files-found: warn
       - name: Independent TIFF extended color oracle
@@ -594,7 +614,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: TIFF-color-oracle-P2.4e4b
+          name: TIFF-color-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/tiff-color/report.json
           if-no-files-found: warn
       - name: Independent TIFF alpha planar and libtiff oracle
@@ -603,7 +623,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: TIFF-alpha-planar-oracle-P2.4e4b
+          name: TIFF-alpha-planar-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/tiff-alpha-planar/report.json
           if-no-files-found: warn
       - name: TIFF PackBits color and alpha planar qualification
@@ -615,7 +635,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: TIFF-PackBits-oracle-P2.4e4b
+          name: TIFF-PackBits-oracle-P2.4f1
           path: |
             ${{ env.CPV_SOURCE }}/build/tiff-packbits-color/report.json
             ${{ env.CPV_SOURCE }}/build/tiff-packbits-alpha/report.json
@@ -630,7 +650,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: TIFF-LZW-oracle-P2.4e4b
+          name: TIFF-LZW-oracle-P2.4f1
           path: |
             ${{ env.CPV_SOURCE }}/build/tiff-lzw-color/report.json
             ${{ env.CPV_SOURCE }}/build/tiff-lzw-alpha/report.json
@@ -656,7 +676,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: TIFF-DEFLATE-Predictor-oracle-P2.4e4b
+          name: TIFF-DEFLATE-Predictor-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/tiff-zip-*/report.json
           if-no-files-found: warn
       - name: Native TIFF tiles and independent libtiff tile encoder
@@ -665,7 +685,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: TIFF-tiles-oracle-P2.4e4b
+          name: TIFF-tiles-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/tiff-tiles/report.json
           if-no-files-found: warn
       - name: Native BigTIFF and independent libtiff BigTIFF encoder
@@ -674,7 +694,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: BigTIFF-oracle-P2.4e4b
+          name: BigTIFF-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/tiff-bigtiff/report.json
           if-no-files-found: warn
       - name: TIFF baseline JPEG and independent libtiff JPEG oracle
@@ -683,7 +703,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: TIFF-JPEG-oracle-P2.4e4b
+          name: TIFF-JPEG-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/tiff-jpeg/report.json
           if-no-files-found: warn
       - name: TIFF orientation and conventional CMYK qualification
@@ -692,7 +712,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: TIFF-orientation-CMYK-oracle-P2.4e4b
+          name: TIFF-orientation-CMYK-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/tiff-orientation-cmyk/report.json
           if-no-files-found: warn
       - name: TIFF native CCITT fax qualification
@@ -701,7 +721,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: TIFF-CCITT-oracle-P2.4e4b
+          name: TIFF-CCITT-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/tiff-fax/report.json
           if-no-files-found: warn
       - name: TIFF JPEG planar RGB and CMYK qualification
@@ -710,7 +730,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: TIFF-JPEG-separated-oracle-P2.4e4b
+          name: TIFF-JPEG-separated-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/tiff-jpeg-separated/report.json
           if-no-files-found: warn
       - name: TIFF FillOrder2 independent writer and sample qualification
@@ -719,7 +739,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: TIFF-FillOrder-oracle-P2.4e4b
+          name: TIFF-FillOrder-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/tiff-fillorder/report.json
           if-no-files-found: warn
       - name: Independent Pillow JPEG oracle (if installed)
@@ -728,6 +748,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: JPEG-Pillow-oracle-P2.4e4b
+          name: JPEG-Pillow-oracle-P2.4f1
           path: ${{ env.CPV_SOURCE }}/build/jpeg-pillow/*
           if-no-files-found: warn

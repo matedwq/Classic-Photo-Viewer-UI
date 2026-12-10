@@ -162,3 +162,6 @@ P2.4e.4a Linux96 libtiff JPEG fixtures compared with decoded samples, max5 mean1
 
 
 P2.4e.4b Linux440 independent libtiff lossless FillOrder2,8 JPEG,4 invalid. Correct prior PackBits fixture encoding; 18 affected fixtures retain expected pixels and corpus size. Existing29 CTest and2964 corpus mandatory. CI pending.
+
+
+P2.4f.1 native TIFF/BigTIFF positive dispatch, four truncated magic cases; Windows TIFF and oriented BigTIFF RGBA mixed folder probe, exact first pixel, alpha normal/fullscreen, rotate/zoom/pan, preserve failed load, mixed navigation/slideshow, snapshot/ACL/ADS. Prior3412 and29 CTest mandatory. CI pending.

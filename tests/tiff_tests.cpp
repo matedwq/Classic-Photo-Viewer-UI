@@ -1,4 +1,5 @@
 #include "tiff.hpp"
+#include "image_decode.hpp"
 #include <iostream>
 #include <filesystem>
 #include <fstream>
@@ -25,7 +26,7 @@ Bytes fixture(bool little,unsigned photo){
 int main(int argc,char** argv){try{
     unsigned good=0,bad=0;
     for(bool little:{false,true})for(unsigned photo:{0u,1u}){
-        auto b=fixture(little,photo);auto im=cpv::decode_tiff(b);
+        auto b=fixture(little,photo);auto im=cpv::decode_image(b);
         auto a=static_cast<std::uint8_t>(photo?17:238),c=static_cast<std::uint8_t>(photo?205:50);
         require(im.width==2&&im.height==1&&im.pixels==Bytes{a,a,a,255,c,c,c,255},"gray TIFF exact");++good;
         for(std::size_t n=0;n<b.size();++n){
@@ -34,7 +35,7 @@ int main(int argc,char** argv){try{
         }
     }
     for(bool little:{false,true}){
-        auto im=cpv::decode_tiff(fixture(little,2));
+        auto im=cpv::decode_image(fixture(little,2));
         require(im.width==2&&im.height==1&&im.pixels==Bytes{83,41,17,255,33,123,205,255},"RGB TIFF exact");
     }
     if(argc==2){

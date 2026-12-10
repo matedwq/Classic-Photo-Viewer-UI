@@ -13,9 +13,9 @@ int main(){try{
     if(!cpv::has_gif_signature(gif)||g.width!=1||g.height!=1||g.pixels!=std::vector<std::uint8_t>{17,23,41,255})throw std::runtime_error("GIF87a dispatch");
     gif[4]='9';if(cpv::decode_image(gif).pixels!=g.pixels)throw std::runtime_error("GIF89a dispatch");
     unsigned rejected=0;
-    for(const auto& invalid:std::vector<std::vector<std::uint8_t>>{{},{'P','N','G'},{255,216,255,217},{'B','M'},{137,80,78,71,13,10,26,10},{'G','I','F','8','9','a'}}){
+    for(const auto& invalid:std::vector<std::vector<std::uint8_t>>{{},{'P','N','G'},{255,216,255,217},{'B','M'},{137,80,78,71,13,10,26,10},{'G','I','F','8','9','a'},{'I','I',42,0},{'M','M',0,42},{'I','I',43,0},{'M','M',0,43}}){
         try{(void)cpv::decode_image(invalid);}catch(const std::runtime_error&){++rejected;}
     }
-    if(rejected!=6)throw std::runtime_error("invalid dispatch");
+    if(rejected!=10)throw std::runtime_error("invalid dispatch");
     std::cout<<"Image dispatch BMP, GIF87a/89a and invalid signatures PASS; valid JPEG dispatch covered by Windows integration probe\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

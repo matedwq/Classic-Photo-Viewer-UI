@@ -133,3 +133,6 @@ Latest P2.4e.3 PASS 48456606840,29/29 both, fax204 exact, total2868. P2.4e.4a JP
 
 
 P2.4e.4a PASS 48457621434,29/29 both, JPEG separated96/96 max1 worst mean0.0102, total2964. P2.4e.4b FillOrder2 raw-block correction CI pending; next scope review. Stable Windows x64 after entire P2.4; main unchanged.
+
+
+Latest P2.4e.4b PASS 48458489598,29/29 both, FillOrder448, total3412. P2.4e.4c supported-profile review recorded TIFF_SCOPE.md. P2.4f.1 GUI/strict read-only CI pending; final P2.4g next. Stable Windows x64 after entire P2.4; main unchanged.

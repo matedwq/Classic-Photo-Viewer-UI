@@ -130,3 +130,6 @@ P2.4e.3 native TIFF CCITT PASS; P2.4e.4a JPEG CMYK and planar RGB/CMYK in qualif
 
 
 P2.4e.4a JPEG CMYK and planar RGB/CMYK PASS; P2.4e.4b FillOrder2 interoperability in qualification. No TIFF GUI yet.
+
+
+P2.4e.4b FillOrder2 PASS; P2.4e.4c scope review in [TIFF_SCOPE.md](docs/TIFF_SCOPE.md). P2.4f.1 native TIFF/BigTIFF GUI dispatch and strict read-only in qualification. Stable release still 0.0.1.0.

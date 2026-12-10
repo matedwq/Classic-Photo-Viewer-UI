@@ -515,20 +515,20 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
 #endif
         InvalidateRect(hwnd,nullptr,TRUE);return true;
     } catch(const std::exception&) {
-        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, PNG, APNG and GIF. The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
+        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, PNG, APNG, GIF, TIFF and BigTIFF (supported profiles). The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
         return false;
     }
 }
 void choose(HWND hwnd) {
     wchar_t path[32768]{};
     OPENFILENAMEW o{}; o.lStructSize=sizeof(o); o.hwndOwner=hwnd;
-    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif)\0*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
+    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
 }
 bool supportedExtension(const std::wstring& name){
     const auto ext=std::filesystem::path(name).extension().wstring();
-    for(const auto* value:{L".bmp",L".jpg",L".jpeg",L".png",L".apng",L".gif"})
+    for(const auto* value:{L".bmp",L".jpg",L".jpeg",L".png",L".apng",L".gif",L".tif",L".tiff",L".btf",L".tf8",L".bigtiff"})
         if(CompareStringOrdinal(ext.c_str(),-1,value,-1,TRUE)==CSTR_EQUAL)return true;
     return false;
 }
@@ -1130,7 +1130,7 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
 }
 // Diagnostic only: request access to an existing fixture without performing
 // any write, rename, deletion, truncation or creation.
-bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool jpeg=false,bool png=false,bool gif=false){
+bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool jpeg=false,bool png=false,bool gif=false,bool tiff=false){
     auto check=[&](const fs::path& path,DWORD access,DWORD flags,const char* name){
         SetLastError(0);
         HANDLE h=CreateFileW(path.c_str(),access,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
@@ -1141,7 +1141,7 @@ bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool 
         log<<"ACL "<<name<<" expected="<<(denied?"denied":"allowed")<<" error="<<error<<" "<<(ok?"PASS":"FAIL")<<"\n";
         log.flush();return ok;
     };
-    const auto file=dir/(gif?L"03.GIF":png?L"03.PNG":jpeg?L"03.JPEG":L"03.bmp");
+    const auto file=dir/(tiff?L"03.BTF":gif?L"03.GIF":png?L"03.PNG":jpeg?L"03.JPEG":L"03.bmp");
     const DWORD attrs=GetFileAttributesW(file.c_str());
     if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&FILE_ATTRIBUTE_READONLY)){
         log<<"ACL control file must not have ReadOnly attribute\n";return false;
@@ -1153,16 +1153,16 @@ bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool 
            check(dir,FILE_ADD_SUBDIRECTORY,FILE_FLAG_BACKUP_SEMANTICS,"directory add-directory handle")&&
            check(dir,FILE_DELETE_CHILD,FILE_FLAG_BACKUP_SEMANTICS,"directory delete-child handle");
 }
-int accessProbe(const fs::path& dir,const fs::path& report,bool jpeg=false,bool png=false,bool gif=false){
+int accessProbe(const fs::path& dir,const fs::path& report,bool jpeg=false,bool png=false,bool gif=false,bool tiff=false){
     std::ofstream log(report);
-    return log&&verifyFixtureAccess(dir,false,log,jpeg,png,gif)?0:67;
+    return log&&verifyFixtureAccess(dir,false,log,jpeg,png,gif,tiff)?0:67;
 }
-int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=false,bool jpeg=false,bool progressive=false,bool multiscan=false,bool cmyk=false,bool png=false){
+int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=false,bool jpeg=false,bool progressive=false,bool multiscan=false,bool cmyk=false,bool png=false,bool tiff=false){
     try{
         std::ofstream log(report);if(!log)return 50;
         auto check=[&](bool ok,const char* name){log<<"Read-only "<<name<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();return ok;};
-        const auto first=dir/(png?L"01.png":jpeg?L"01.jpg":L"01.bmp"),bad=dir/(png?L"02.png":jpeg?L"02.jpeg":L"02.bmp"),last=dir/(png?L"03.PNG":jpeg?L"03.JPEG":L"03.bmp"),mixed=dir/L"04.bmp",mixedJpeg=dir/L"05.jpg";
-        if(acl&&!verifyFixtureAccess(dir,true,log,jpeg,png))return 68;
+        const auto first=dir/(tiff?L"01.tif":png?L"01.png":jpeg?L"01.jpg":L"01.bmp"),bad=dir/(tiff?L"02.tiff":png?L"02.png":jpeg?L"02.jpeg":L"02.bmp"),last=dir/(tiff?L"03.BTF":png?L"03.PNG":jpeg?L"03.JPEG":L"03.bmp"),mixed=dir/L"04.bmp",mixedJpeg=dir/L"05.jpg";
+        if(acl&&!verifyFixtureAccess(dir,true,log,jpeg,png,false,tiff))return 68;
         auto rejected=[&](const fs::path& p,std::size_t limit){
             try{(void)cpv::read_image_bytes(p,limit);return false;}catch(const std::runtime_error&){return true;}
         };
@@ -1197,8 +1197,16 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
             SendMessageW(hwnd,WM_COMMAND,Fit,0);
             return partial&&image.pixels==before;
         };
-        if(png&&(!check(w==9&&h==5&&imageHasAlpha,"PNG signature dimensions and alpha")||
-                 !check(verifyAlphaPaint(),"PNG alpha normal background, source pixels unchanged")))return 70;
+        if((png||tiff)&&(!check(w==9&&h==5&&imageHasAlpha,tiff?"TIFF signature dimensions and alpha":"PNG signature dimensions and alpha")||
+                 !check(verifyAlphaPaint(),tiff?"TIFF alpha normal background, source pixels unchanged":"PNG alpha normal background, source pixels unchanged")))return 70;
+        if(tiff){
+            if(!check(!animation&&!animationTimer&&original.size()==9*5*4&&
+                original[0]==83&&original[1]==41&&original[2]==17&&original[3]==128,
+                "TIFF exact first pixel and no animation timer")||
+               !check(supportedExtension(L"sample.TIFF")&&supportedExtension(L"sample.TF8")&&
+                      supportedExtension(L"sample.BIGTIFF")&&supportedExtension(L"sample.BTF"),
+                      "TIFF case-insensitive extension inventory"))return 71;
+        }
         SendMessageW(hwnd,WM_COMMAND,Rotate,0);
         if(!check(image.width==h&&image.height==w,"memory rotation"))return 53;
         SendMessageW(hwnd,WM_COMMAND,ZoomIn,0);
@@ -1216,18 +1224,19 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
                !check(!navigate(hwnd,1,false,true),"mixed folder end")||
                !check(navigate(hwnd,-1,false,true)&&fs::path(current)==last,"mixed BMP to JPEG"))return 69;
         }
-        if(png){
-            if(!check(image.width==9&&image.height==5&&imageHasAlpha,"Adam7 indexed PNG uppercase extension")||
-               !check(navigate(hwnd,1,false,true)&&fs::path(current)==mixed&&image.width==240&&image.height==160&&!imageHasAlpha,"mixed PNG to BMP")||
+        if(png||tiff){
+            if(tiff&&!check(!animation&&!animationTimer&&image.pixels.size()==9*5*4&&image.pixels[0]==97&&image.pixels[1]==53&&image.pixels[2]==29&&image.pixels[3]==128,"BigTIFF exact first pixel and no animation timer"))return 71;
+            if(!check(image.width==9&&image.height==5&&imageHasAlpha,tiff?"BigTIFF uppercase extension and alpha":"Adam7 indexed PNG uppercase extension")||
+               !check(navigate(hwnd,1,false,true)&&fs::path(current)==mixed&&image.width==240&&image.height==160&&!imageHasAlpha,tiff?"mixed TIFF to BMP":"mixed PNG to BMP")||
                !check(navigate(hwnd,1,false,true)&&fs::path(current)==mixedJpeg&&image.width==31&&image.height==29&&!imageHasAlpha,"mixed BMP to JPEG")||
                !check(!navigate(hwnd,1,false,true),"mixed folder end")||
                !check(navigate(hwnd,-1,false,true)&&fs::path(current)==mixed,"mixed JPEG to BMP")||
-               !check(navigate(hwnd,-1,false,true)&&fs::path(current)==last&&imageHasAlpha,"mixed BMP to PNG"))return 70;
+               !check(navigate(hwnd,-1,false,true)&&fs::path(current)==last&&imageHasAlpha,tiff?"mixed BMP to TIFF":"mixed BMP to PNG"))return 70;
         }
         if(!check(navigate(hwnd,-1,false,true)&&fs::path(current)==first&&image.pixels==original,"reopen restores original pixels"))return 58;
         SendMessageW(hwnd,WM_COMMAND,Full,0);
         if(!check(full,"fullscreen enter"))return 59;
-        if(png&&!check(verifyAlphaPaint(),"PNG alpha fullscreen black background, source pixels unchanged"))return 70;
+        if((png||tiff)&&!check(verifyAlphaPaint(),tiff?"TIFF alpha fullscreen black background, source pixels unchanged":"PNG alpha fullscreen black background, source pixels unchanged"))return 70;
         SendMessageW(hwnd,WM_COMMAND,CmdExitFullscreen,0);
         if(!check(!full,"fullscreen exit"))return 60;
         if(!check(startSlide(hwnd)&&slideTimer,"slideshow start"))return 61;
@@ -1237,11 +1246,11 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
             SendMessageW(hwnd,WM_TIMER,slideTimer,0);
             if(!check(fs::path(current)==mixed,"mixed slideshow advance"))return 69;
         }
-        if(png){
+        if(png||tiff){
             SendMessageW(hwnd,WM_TIMER,slideTimer,0);
-            if(!check(fs::path(current)==mixed,"PNG slideshow BMP advance"))return 70;
+            if(!check(fs::path(current)==mixed,tiff?"TIFF slideshow BMP advance":"PNG slideshow BMP advance"))return 70;
             SendMessageW(hwnd,WM_TIMER,slideTimer,0);
-            if(!check(fs::path(current)==mixedJpeg,"PNG slideshow JPEG advance"))return 70;
+            if(!check(fs::path(current)==mixedJpeg,tiff?"TIFF slideshow JPEG advance":"PNG slideshow JPEG advance"))return 70;
         }
         SendMessageW(hwnd,WM_TIMER,slideTimer,0);
         if(!check(fs::path(current)==first&&image.pixels==original,"slideshow wrap"))return 63;
@@ -1586,6 +1595,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
         resultProbe=gifGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false);
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-gif-acl")==0)
         resultProbe=gifGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control-tiff")==0)
+        resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-tiff")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,false,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-tiff-acl")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,false,false,false,false,false,true);
     else if(probeArgc==3)resultProbe=visualProbe(hwnd,fs::absolute(probeArgv[1]),fs::absolute(probeArgv[2]));
     LocalFree(probeArgv);DestroyWindow(hwnd);return resultProbe;
 #endif
