@@ -1,6 +1,8 @@
 #include "webp_lossless.hpp"
 #include <algorithm>
 #include <array>
+#include <cstdlib>
+#include <utility>
 #include <stdexcept>
 namespace cpv {
 namespace {
@@ -207,6 +209,100 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
     }
     return out;
 }
+// All intermediate and final rasters use the same top-down straight BGRA layout.
+using Pixel=std::array<int,4>;
+Pixel at(const Image& im,std::size_t i){
+    Pixel p{};for(unsigned k=0;k<4;++k)p[k]=im.pixels[i*4+k];return p;
+}
+void store(Image& im,std::size_t i,const Pixel& p){
+    for(unsigned k=0;k<4;++k)im.pixels[i*4+k]=static_cast<std::uint8_t>(p[k]);
+}
+Pixel average(const Pixel& a,const Pixel& b){
+    Pixel p{};for(unsigned k=0;k<4;++k)p[k]=(a[k]+b[k])/2;return p;
+}
+Pixel predict(unsigned mode,const Pixel& l,const Pixel& t,const Pixel& tl,const Pixel& tr){
+    switch(mode){
+    case 0:return {0,0,0,255};
+    case 1:return l;case 2:return t;case 3:return tr;case 4:return tl;
+    case 5:return average(average(l,tr),t);
+    case 6:return average(l,tl);
+    case 7:return average(l,t);
+    case 8:return average(tl,t);
+    case 9:return average(t,tr);
+    case 10:return average(average(l,tl),average(t,tr));
+    case 11:{
+        int dl=0,dt=0;
+        for(unsigned k=0;k<4;++k){dl+=std::abs(t[k]-tl[k]);dt+=std::abs(l[k]-tl[k]);}
+        return dl<dt?l:t;
+    }
+    case 12:{
+        Pixel p{};for(unsigned k=0;k<4;++k)p[k]=std::clamp(l[k]+t[k]-tl[k],0,255);return p;
+    }
+    case 13:{
+        auto p=average(l,t);
+        for(unsigned k=0;k<4;++k)p[k]=std::clamp(p[k]+(p[k]-tl[k])/2,0,255);
+        return p;
+    }
+    default:bad("VP8L predictor mode");
+    }
+}
+int signed_byte(int x){return x<128?x:x-256;}
+int delta(int coefficient,int value){
+    const int p=signed_byte(coefficient)*signed_byte(value);
+    // Explicit floor division, independent of signed shift implementation.
+    return p>=0?p/32:-((-p+31)/32);
+}
+struct Transform{
+    unsigned type{},width{},bits{};
+    Image data;
+};
+void inverse(Image& im,const Transform& tr){
+    const auto w=im.width,h=im.height;
+    if(tr.type==3){
+        const unsigned bundle=1u<<tr.bits;
+        const unsigned index_bits=8u/bundle,mask=(1u<<index_bits)-1;
+        if(w!=(tr.width+bundle-1)/bundle)bad("VP8L palette width");
+        Image expanded{tr.width,h,std::vector<std::uint8_t>(std::size_t(tr.width)*h*4)};
+        for(unsigned y=0;y<h;++y)for(unsigned x=0;x<tr.width;++x){
+            const unsigned packed=im.pixels[(std::size_t(y)*w+(x>>tr.bits))*4+1];
+            const unsigned id=(packed>>((x&(bundle-1))*index_bits))&mask;
+            // Out-of-range entries are transparent black by specification.
+            if(id<tr.data.width)store(expanded,std::size_t(y)*tr.width+x,at(tr.data,id));
+        }
+        im=std::move(expanded);
+        return;
+    }
+    if(w!=tr.width)bad("VP8L transform width");
+    if(tr.type==2){
+        for(std::size_t i=0;i<im.pixels.size();i+=4){
+            im.pixels[i]=static_cast<std::uint8_t>(im.pixels[i]+im.pixels[i+1]);
+            im.pixels[i+2]=static_cast<std::uint8_t>(im.pixels[i+2]+im.pixels[i+1]);
+        }
+        return;
+    }
+    for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+        const auto i=std::size_t(y)*w+x;
+        const auto m=at(tr.data,std::size_t(y>>tr.bits)*tr.data.width+(x>>tr.bits));
+        auto p=at(im,i);
+        if(tr.type==1){
+            const auto red=static_cast<std::uint8_t>(p[2]+delta(m[0],p[1]));
+            p[0]+=delta(m[1],p[1])+delta(m[2],red);p[2]=red;
+        }else{
+            Pixel q;
+            if(!x&&!y)q={0,0,0,255};
+            else if(!y)q=at(im,i-1);
+            else if(!x)q=at(im,i-w);
+            else{
+                // The rightmost column uses the already reconstructed first
+                // pixel of the current row as its top-right neighbor.
+                const auto right=x+1<w?i-w+1:std::size_t(y)*w;
+                q=predict(static_cast<unsigned>(m[1]),at(im,i-1),at(im,i-w),at(im,i-w-1),at(im,right));
+            }
+            for(unsigned k=0;k<4;++k)p[k]+=q[k];
+        }
+        store(im,i,p);
+    }
+}
 }
 Image decode_webp_lossless(std::span<const std::uint8_t> payload){
     if(payload.size()<6||payload.size()>limit||payload[0]!=0x2f)bad("VP8L header");
@@ -215,7 +311,32 @@ Image decode_webp_lossless(std::span<const std::uint8_t> payload){
     (void)bits.read(1); // alpha hint, not a decoder switch
     if(bits.read(3))bad("VP8L version");
     if(std::uint64_t(w)*h>limit/4)bad("VP8L canvas budget");
-    if(bits.read(1))bad("VP8L transforms deferred");
-    return entropy(bits,w,h,true);
+    std::vector<Transform> transforms;
+    unsigned current_width=w,seen=0;
+    while(bits.read(1)){
+        const unsigned type=bits.read(2);
+        if(seen&(1u<<type))bad("VP8L duplicate transform");
+        seen|=1u<<type;
+        Transform tr;tr.type=type;tr.width=current_width;
+        if(type<2){
+            tr.bits=2+bits.read(3);
+            const unsigned block=1u<<tr.bits;
+            tr.data=entropy(bits,(current_width+block-1)/block,(h+block-1)/block,false);
+            if(type==0)for(std::size_t i=1;i<tr.data.pixels.size();i+=4)
+                if(tr.data.pixels[i]>13)bad("VP8L predictor mode");
+        }else if(type==3){
+            const unsigned colors=1+bits.read(8);
+            tr.bits=colors<=2?3:colors<=4?2:colors<=16?1:0;
+            tr.data=entropy(bits,colors,1,false);
+            for(std::size_t i=4;i<tr.data.pixels.size();++i)
+                tr.data.pixels[i]=static_cast<std::uint8_t>(tr.data.pixels[i]+tr.data.pixels[i-4]);
+            current_width=(current_width+(1u<<tr.bits)-1)>>tr.bits;
+        }
+        transforms.push_back(std::move(tr));
+    }
+    auto out=entropy(bits,current_width,h,true);
+    for(auto i=transforms.rbegin();i!=transforms.rend();++i)inverse(out,*i);
+    if(out.width!=w||out.height!=h)bad("VP8L reconstructed dimensions");
+    return out;
 }
 }

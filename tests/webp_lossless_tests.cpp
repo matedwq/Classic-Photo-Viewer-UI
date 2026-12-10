@@ -47,6 +47,21 @@ int main(){try{
     tooMany.bits(0,1);tooMany.bits(0,1);tooMany.bits(1,1);tooMany.bits(0,3);
     tooMany.bits(0,1);tooMany.single(0);tooMany.single(16);tooMany.single(0);tooMany.single(255);tooMany.single(0);
     reject(tooMany.b); // entropy id 4096 -> 4097 groups, over policy budget
+    Writer sg;sg.bits(2,14);sg.bits(1,14);sg.bits(1,1);sg.bits(0,3);
+    sg.bits(1,1);sg.bits(2,2);sg.bits(0,1);sg.bits(0,1);sg.bits(0,1);
+    sg.single(200);sg.single(100);sg.single(130);sg.single(128);sg.single(0);
+    auto restored=cpv::decode_webp_lossless(sg.b);
+    require(restored.width==3&&restored.height==2,"subtract green dimensions");
+    for(std::size_t i=0;i<restored.pixels.size();i+=4)
+        require(restored.pixels[i]==74&&restored.pixels[i+1]==200&&restored.pixels[i+2]==44&&restored.pixels[i+3]==128,"subtract green modulo");
+    Writer dup;dup.bits(0,14);dup.bits(0,14);dup.bits(0,1);dup.bits(0,3);
+    dup.bits(1,1);dup.bits(2,2);dup.bits(1,1);dup.bits(2,2);
+    reject(dup.b);
+    Writer reserved;reserved.bits(0,14);reserved.bits(0,14);reserved.bits(0,1);reserved.bits(0,3);
+    reserved.bits(1,1);reserved.bits(0,2);reserved.bits(0,3);reserved.bits(0,1);
+    reserved.single(14);reserved.single(0);reserved.single(0);reserved.single(255);reserved.single(0);
+    reject(reserved.b);
+    std::cout<<"Native VP8L transform: subtract-green exact; duplicate and invalid predictor rejected PASS\n";
     std::cout<<"Native VP8L spatial entropy: 45/45 pixels exact, group budget and truncation rejection PASS\n";
     std::cout<<"Native VP8L entropy: "<<valid<<" exact constants, "<<invalid<<" malformed/truncated/unsupported rejected PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
