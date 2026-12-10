@@ -131,6 +131,12 @@ unsigned distance(unsigned code,unsigned width){
     if(code>120)return code-120;
     return static_cast<unsigned>(std::max(1,xy[code-1][0]+xy[code-1][1]*static_cast<int>(width)));
 }
+struct PrefixGroup {
+    Prefix green,red,blue,alpha,distances;
+    PrefixGroup(Bits& bits,unsigned cache_size):
+        green(read_prefix(bits,280+cache_size)),red(read_prefix(bits,256)),
+        blue(read_prefix(bits,256)),alpha(read_prefix(bits,256)),distances(read_prefix(bits,40)){}
+};
 Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
     const std::size_t total=std::size_t(w)*h;
     if(!w||!h||total>limit/4)bad("VP8L raster budget");
@@ -140,12 +146,33 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
         if(!cache_bits||cache_bits>11)bad("VP8L color cache bits");
     }
     const unsigned cache_size=cache_bits?1u<<cache_bits:0;
-    if(main_image&&bits.read(1))bad("VP8L multiple prefix groups deferred");
-    auto green=read_prefix(bits,280+cache_size);
-    auto red=read_prefix(bits,256);
-    auto blue=read_prefix(bits,256);
-    auto alpha=read_prefix(bits,256);
-    auto distances=read_prefix(bits,40);
+    unsigned prefix_bits=0,map_width=0,group_count=1;
+    std::vector<std::uint16_t> group_map;
+    if(main_image&&bits.read(1)){
+        prefix_bits=2+bits.read(3);
+        const unsigned block=1u<<prefix_bits;
+        map_width=(w+block-1)/block;
+        const unsigned map_height=(h+block-1)/block;
+        // Entropy images contain no transform or meta-prefix marker.
+        // This recursion is one level only: main_image=false.
+        auto map=entropy(bits,map_width,map_height,false);
+        group_map.resize(std::size_t(map_width)*map_height);
+        for(std::size_t i=0;i<group_map.size();++i){
+            const unsigned id=(unsigned(map.pixels[4*i+2])<<8)|map.pixels[4*i+1];
+            group_map[i]=static_cast<std::uint16_t>(id);
+            group_count=std::max(group_count,id+1);
+        }
+    }
+    // Conservative implementation budget; the format permits 65536 groups.
+    // Bound all declared groups, including unused indices, before allocation.
+    constexpr unsigned max_groups=4096;
+    constexpr std::uint64_t max_alphabet_work=16u*1024u*1024u;
+    if(group_count>max_groups||
+       std::uint64_t(group_count)*(280+cache_size+3*256+40)>max_alphabet_work)
+        bad("VP8L prefix group budget");
+    std::vector<PrefixGroup> groups;
+    groups.reserve(group_count);
+    for(unsigned i=0;i<group_count;++i)groups.emplace_back(bits,cache_size);
     std::vector<std::uint32_t> cache(cache_size);
     Image out{w,h,std::vector<std::uint8_t>(total*4)};
     std::size_t pos=0;
@@ -161,13 +188,15 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
         return v;
     };
     while(pos<total){
-        const auto g=green.get(bits);
+        const unsigned id=group_map.empty()?0:group_map[(pos/w>>prefix_bits)*map_width+((pos%w)>>prefix_bits)];
+        const auto& group=groups[id];
+        const auto g=group.green.get(bits);
         if(g<256){
-            const auto r=red.get(bits),b=blue.get(bits),a=alpha.get(bits);
+            const auto r=group.red.get(bits),b=group.blue.get(bits),a=group.alpha.get(bits);
             emit((a<<24)|(r<<16)|(g<<8)|b);
         }else if(g<280){
             const auto count=prefix_value(bits,g-256);
-            const auto dist=distance(prefix_value(bits,distances.get(bits)),w);
+            const auto dist=distance(prefix_value(bits,group.distances.get(bits)),w);
             if(dist>pos||count>total-pos)bad("VP8L backward reference bounds");
             for(unsigned i=0;i<count;++i)emit(previous(pos-dist));
         }else{

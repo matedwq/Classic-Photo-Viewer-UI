@@ -24,5 +24,29 @@ int main(){try{
     Writer f;f.header(1,1);f.single(7);f.single(1);f.single(2);f.single(255);f.single(0);
     auto bad=f.b;bad[4]|=0x20;reject(bad);bad=f.b;bad[5]|=1;reject(bad);bad=f.b;bad[5]|=4;reject(bad);
     bad=f.b;bad[5]=2;reject(bad); // enabled cache, invalid size 0
+    // A separate entropy image selects one of two groups in four-pixel blocks.
+    Writer multi;
+    multi.bits(8,14);multi.bits(4,14);multi.bits(1,1);multi.bits(0,3);
+    multi.bits(0,1);multi.bits(0,1);multi.bits(1,1);multi.bits(0,3);
+    multi.bits(0,1); // entropy image cache absent, no meta marker
+    multi.bits(1,1);multi.bits(1,1);multi.bits(0,1);multi.bits(0,1);multi.bits(1,8);
+    multi.single(0);multi.single(0);multi.single(255);multi.single(0);
+    for(unsigned i=0;i<6;++i)multi.bits(i%2,1);
+    for(unsigned group=0;group<2;++group){
+        multi.single(9+group*20);multi.single(71);multi.single(19);multi.single(128);multi.single(0);
+    }
+    auto m=cpv::decode_webp_lossless(multi.b);
+    require(m.width==9&&m.height==5,"spatial dimensions");
+    for(unsigned y=0;y<5;++y)for(unsigned x=0;x<9;++x){
+        const auto at=(y*9+x)*4,id=((y/4)*3+x/4)%2;
+        require(m.pixels[at]==19&&m.pixels[at+1]==9+id*20&&m.pixels[at+2]==71&&m.pixels[at+3]==128,"spatial selection");
+    }
+    for(std::size_t k=0;k<multi.b.size();++k)reject(B(multi.b.begin(),multi.b.begin()+k));
+    Writer tooMany;
+    tooMany.bits(0,14);tooMany.bits(0,14);tooMany.bits(1,1);tooMany.bits(0,3);
+    tooMany.bits(0,1);tooMany.bits(0,1);tooMany.bits(1,1);tooMany.bits(0,3);
+    tooMany.bits(0,1);tooMany.single(0);tooMany.single(16);tooMany.single(0);tooMany.single(255);tooMany.single(0);
+    reject(tooMany.b); // entropy id 4096 -> 4097 groups, over policy budget
+    std::cout<<"Native VP8L spatial entropy: 45/45 pixels exact, group budget and truncation rejection PASS\n";
     std::cout<<"Native VP8L entropy: "<<valid<<" exact constants, "<<invalid<<" malformed/truncated/unsupported rejected PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

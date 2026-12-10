@@ -17,12 +17,12 @@ lib.WebPDecodeBGRA.restype=C.c_void_p
 lib.WebPFree.argtypes=[C.c_void_p]
 lib.WebPFree.restype=None
 class Writer:
-    def __init__(self,w,h,cache=0):
+    def __init__(self,w,h,cache=0,spatial=False):
         self.data=bytearray();self.pos=0
         self.bits(w-1,14);self.bits(h-1,14);self.bits(1,1);self.bits(0,3)
         self.bits(0,1);self.bits(bool(cache),1)
         if cache:self.bits(cache,4)
-        self.bits(0,1)
+        self.bits(spatial,1)
     def bits(self,v,n):
         for i in range(n):
             if self.pos%8==0:self.data.append(0)
