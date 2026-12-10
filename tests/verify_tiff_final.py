@@ -17,7 +17,7 @@ folders=[
     "tiff-baseline","tiff-color","tiff-alpha-planar",
     "tiff-packbits-color","tiff-packbits-alpha","tiff-packbits-libtiff",
     "tiff-lzw-color","tiff-lzw-alpha","tiff-lzw-libtiff",
-    *[f"tiff-zip-{mode}-{kind}" for mode in ("deflate","adobe-deflate","deflate-predictor","adobe-deflate-predictor") for kind in ("alpha",)],
+    *[f"tiff-zip-{mode}-{kind}" for mode in ("deflate","adobe-deflate","deflate-predictor","adobe-deflate-predictor","lzw-predictor") for kind in ("alpha",)],
     *[f"tiff-zip-{mode}-color" for mode in ("deflate","adobe-deflate")],
     *[f"tiff-zip-libtiff-{c}-{p}" for c in (8,32946) for p in (1,2)],
     "tiff-zip-invalid","tiff-tiles","tiff-bigtiff","tiff-jpeg","tiff-orientation-cmyk",
