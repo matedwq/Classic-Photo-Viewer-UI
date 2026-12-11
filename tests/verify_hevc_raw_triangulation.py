@@ -198,12 +198,12 @@ def diff(a,b):
 rows=[]
 def save(status):
     (out/"report.json").write_text(json.dumps(dict(status=status,libde265=version().decode(),libpath=str(libpath),
-        counts={g:sum(r["status"]=="PASS" and r["group"]==g for r in rows) for g in ("known-colour","original8","candidate10")},cases=rows),indent=2))
+        counts={g:sum(r["status"]=="PASS" and r["group"]==g for r in rows) for g in ("known-colour","original8","main10-intra")},cases=rows),indent=2))
 for folder in ("heif-real","heif-real-extended","heif-color-active"):
     entries=json.loads((build/folder/"report.json").read_text());assert len(entries)==24
     for e in entries:
         p=build/folder/(e["name"]+".heic");raw=p.read_bytes()
-        g="known-colour" if folder=="heif-color-active" else "original8" if e["depth"]==8 else "candidate10"
+        g="known-colour" if folder=="heif-color-active" else "original8" if e["depth"]==8 else "main10-intra"
         row=dict(file=p.name,folder=folder,group=g,status="FAIL",sha256=hashlib.sha256(raw).hexdigest())
         try:
             assert e["status"]=="PASS" and row["sha256"]==e["sha256"]
@@ -215,8 +215,10 @@ for folder in ("heif-real","heif-real-extended","heif-color-active"):
             row["reference_difference"]=diff(f,dp)
             q=subprocess.run([str(visible),str(p),"--profile-audit"],capture_output=True,text=True,timeout=90,check=True)
             native,audits,skips=native_records(q.stdout);row["audit"]=audits[primary]
-            assert audits[primary]["mask"]==(1 if g=="candidate10" else 0)
-            assert audits[primary]["trial"]==int(g=="candidate10")
+            assert audits[primary]["mask"]==0
+            assert audits[primary]["trial"]==0
+            if g=="main10-intra":
+                assert audits[primary]["profile"]==4 and audits[primary]["compatibility"]==0x08000000 and audits[primary]["constraints"]=="0x9db800000000"
             nd,np=native[primary];assert nd==d
             row["native_ffmpeg_difference"]=diff(np,f)
             row["native_de265_difference"]=diff(np,dp)
@@ -229,7 +231,7 @@ for folder in ("heif-real","heif-real-extended","heif-color-active"):
         row["unchanged"]=p.read_bytes()==raw
         if not row["unchanged"]:row["status"]="FAIL"
         rows.append(row);save("IN_PROGRESS");print("HEVC raw triangulation:",json.dumps(row),flush=True)
-okall=len(rows)==72 and all(r["status"]=="PASS" for r in rows) and all(sum(r["group"]==g for r in rows)==24 for g in ("known-colour","original8","candidate10"))
+okall=len(rows)==72 and all(r["status"]=="PASS" for r in rows) and all(sum(r["group"]==g for r in rows)==24 for g in ("known-colour","original8","main10-intra"))
 save("PASS" if okall else "FAIL")
 print("HEVC raw triangulation:",sum(r["status"]=="PASS" for r in rows),"/72","PASS" if okall else "FAIL",flush=True)
 if not okall:raise SystemExit(1)

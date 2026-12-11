@@ -170,7 +170,8 @@ for directory in (base,extended):
         except Exception as e:
             failed+=1;row={"file":p.name,"status":"FAIL","error":str(e)};rows.append(row);print(row,flush=True)
         save("IN_PROGRESS")
-status="PASS" if (files,passed,failed,skipped,ctus,blocks,coded)==(48,48,0,24,328,25205,25043) and samples>0 and set(components)=={"0","1","2"} and set(bit_depths)=={"8","10"} else "FAIL"
+legacy=[r for r in rows if r["status"]=="PASS" and not ("-d10-" in r["file"] and r["item"]==1)]
+status="PASS" if (files,passed,failed,skipped)==(48,72,0,0) and len(legacy)==48 and sum(r["ctus"] for r in legacy)==328 and sum(r["blocks"] for r in legacy)==25205 and sum(r["coded_blocks"] for r in legacy)==25043 and sum(r["samples"] for r in legacy)==1356800 and samples>1356800 and set(components)=={"0","1","2"} and set(bit_depths)=={"8","10"} else "FAIL"
 save(status)
 print(f"HEVC independent pre-filter reconstruction: {files} HEIC / {passed} exact items / {ctus} CTUs / {blocks} blocks / {coded} coded / {blocks-coded} zero CBF / {samples} reconstructed samples / {failed} failed / {skipped} deferred {status}",flush=True)
 if status!="PASS":raise SystemExit(1)

@@ -223,7 +223,8 @@ if active_mode:
     ok=ok and all(a[0]>0 and a[1]>0 and a[2]>0 for a in totals.values())
     status="PASS" if ok else "FAIL"
 else:
-    status="PASS" if (files,passed,failed,skipped,samples)==(48,48,0,24,1356800) and set(depths)=={"8","10"} else "FAIL"
+    legacy=[r for r in rows if r["status"]=="PASS" and not ("-d10-" in r["file"] and r["item"]==1)]
+    status="PASS" if (files,passed,failed,skipped)==(48,72,0,0) and len(legacy)==48 and sum(r["samples"] for r in legacy)==1356800 and samples>1356800 and set(depths)=={"8","10"} else "FAIL"
 save(status)
-print(f"HEVC independent deblocked planes: {passed}/{24 if active_mode else 48} items / {samples} samples / {failed} failed / {skipped} deferred / stats={totals} / {disabled} disabled / active={active_items} / reference_changes={active_depths} / QPs={sorted(actual_qps)} / DST={dst_blocks} {status}",flush=True)
+print(f"HEVC independent deblocked planes: {passed}/{24 if active_mode else 72} items / {samples} samples / {failed} failed / {skipped} deferred / stats={totals} / {disabled} disabled / active={active_items} / reference_changes={active_depths} / QPs={sorted(actual_qps)} / DST={dst_blocks} {status}",flush=True)
 if status!="PASS":raise SystemExit(1)

@@ -53,7 +53,12 @@ HevcDecodeScope inspect_hevc_scope(const HevcPicture& p) noexcept{
     const bool mono=x.chroma==0;
     // Main/Main10/Main Still Picture family; monochrome RExt is a separate target.
     // Compatibility signaling alone is not proof of profile conformance.
-    const bool profile=mono?signals(pr,4):signals(pr,2)||(x.luma_depth==8&&(signals(pr,1)||signals(pr,3)));
+    // Narrow Main10 Intra RExt subset independently qualified on 24 real
+    // original libheif/x265 files. Match the observed PTL signature rather
+    // than admitting all RExt streams. All tool/slice/sample gates below remain.
+    const bool main10_intra=out.sample==HevcSampleClass::yuv420_10&&
+        pr.idc==4&&pr.compatibility==0x08000000u&&pr.constraints==0x9db800000000ULL;
+    const bool profile=mono?signals(pr,4):signals(pr,2)||(x.luma_depth==8&&(signals(pr,1)||signals(pr,3)))||main10_intra;
     if(pr.space||!profile)f|=scope_profile;
     if(x.sublayers!=1||p.vps.prefix.sublayers!=1||p.vps.prefix.layers!=1)f|=scope_sublayers;
     if(s.pcm)f|=scope_pcm;

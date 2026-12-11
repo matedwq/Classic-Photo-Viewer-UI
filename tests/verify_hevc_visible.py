@@ -107,12 +107,12 @@ rows=[];summary={}
 def save(status):
     (out/"report.json").write_text(json.dumps(dict(status=status,groups=summary,items=rows),indent=2))
 for name,directory,expected,expected_skip in (
-        ("base",base,24,12),("extended",extended,24,12),("deblock",active,24,0),
+        ("base",base,36,0),("extended",extended,36,0),("deblock",active,24,0),
         ("sao",sao,36,0),("crop",crop,8,0)):
     g=dict(files=0,passed=0,deferred=0,failed=0,samples=0,real_crop=0,crop_depths=[])
     summary[name]=g
     manifest=json.loads((directory/"report.json").read_text())
-    assert len(manifest)==expected and all(e["status"]=="PASS" for e in manifest)
+    assert len(manifest)==(24 if name in ("base","extended") else expected) and all(e["status"]=="PASS" for e in manifest)
     for entry in manifest:
         path=directory/(entry["name"]+".heic");raw=path.read_bytes();g["files"]+=1
         try:
@@ -150,7 +150,8 @@ for name,directory,expected,expected_skip in (
     g["pass"]=g["passed"]==expected and g["deferred"]==expected_skip and not g["failed"]
     print("HEVC visible group:",name,g,flush=True)
 g=summary["crop"]
-status="PASS" if all(v["pass"] for v in summary.values()) and g["real_crop"]==8 and set(g["crop_depths"])=={8,10} and g["samples"]==104160 else "FAIL"
+legacy=[r for r in rows if r["status"]=="PASS" and r["group"] in ("base","extended") and not ("-d10-" in r["file"] and r["item"]==1)]
+status="PASS" if len(legacy)==48 and sum(r["samples"] for r in legacy)==1305120 and all(v["pass"] for v in summary.values()) and g["real_crop"]==8 and set(g["crop_depths"])=={8,10} and g["samples"]==104160 else "FAIL"
 save(status)
-print(f"HEVC independent visible planes: {sum(g['passed'] for g in summary.values())}/116 items / {sum(g['samples'] for g in summary.values())} samples / {g['real_crop']} new cropped items {status}",flush=True)
+print(f"HEVC independent visible planes: {sum(g['passed'] for g in summary.values())}/140 items / {sum(g['samples'] for g in summary.values())} samples / {g['real_crop']} new cropped items {status}",flush=True)
 if status!="PASS":raise SystemExit(1)

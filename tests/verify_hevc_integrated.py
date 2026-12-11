@@ -213,7 +213,7 @@ for directory in corpora:
             else:
                 assert cols[1]=="FAIL",line;failed+=1;real.append({"file":p.name,"item":int(cols[0]),"kind":"FAIL","error":" ".join(cols[2:])})
         files+=1
-status="PASS" if (files,passed,failed,skip)==(48,48,0,24) else "FAIL"
+status="PASS" if (files,passed,failed,skip)==(48,72,0,0) else "FAIL"
 (out/"report.json").write_text(json.dumps({"status":status,"synthetic":totals,"angular_chroma":angular,"files":files,"passed":passed,"failed":failed,"deferred":skip,"real_first_ctu":real},indent=2))
 print(f"HEVC integrated first CTU gate: {files} HEIC / {passed} complete first CTU / {failed} failed / {skip} deferred {status}",flush=True)
 if status!="PASS":

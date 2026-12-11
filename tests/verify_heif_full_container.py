@@ -97,7 +97,7 @@ def alpha_differential(row,ps,ds,native_raster,ref_raster):
 
 def save():
     (out/"report.json").write_text(json.dumps(dict(
-        stage="P3.2e.3a-R1",scope="full-container discovery, exact known-colour direct baseline; discrepancies remain open",
+        stage="P3.2e.3a-R3",scope="full-container discovery, exact known-colour direct baseline; discrepancies remain open",
         cases=rows),indent=2))
 def check(group,path,expected_hash=None,config=None,expected_alpha=None):
     raw=path.read_bytes();digest=hashlib.sha256(raw).hexdigest()
@@ -201,7 +201,10 @@ for g,rs in groups.items():
 # known-colour direct images must also match the independent full-container
 # samples under the established H.273/siting policy exactly.
 baseline=groups["known-colour-direct"]
-ok=all(r.get("unchanged") and r.get("visible_exit")==0 and "error" not in r for r in rows) and all(
+originals=groups["encoder-original"]
+original_gate=len(originals)==48 and all(r.get("native_exit")==0 and r.get("same_geometry") and r.get("reference_alpha_expected") for r in originals)
+print("HEIF native original profile/geometry gate:",sum(r.get("native_exit")==0 and r.get("same_geometry",False) and r.get("reference_alpha_expected",False) for r in originals),"/48","PASS" if original_gate else "FAIL",flush=True)
+ok=original_gate and all(r.get("unchanged") and r.get("visible_exit")==0 and "error" not in r for r in rows) and all(
     s["reference_ok"]>0 and s["same_geometry"]>0 for s in summary.values()) and all(
     r.get("exact_policy",{}).get("different")==0 and bool(r.get("raw_vs_native_planes")) and all(p.get("different")==0 and p.get("native_depth")==p.get("reference_depth") for p in r["raw_vs_native_planes"].values()) and r.get("reference_alpha_expected") and r.get("same_geometry") for r in baseline)
 status="PASS_DISCOVERY" if ok else "FAIL_DISCOVERY"

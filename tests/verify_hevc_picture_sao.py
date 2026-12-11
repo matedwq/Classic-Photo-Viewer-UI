@@ -138,13 +138,13 @@ rows=[];summary={}
 def save(status):
     (out/"report.json").write_text(json.dumps(dict(status=status,groups=summary,items=rows),indent=2))
 for name,directory,expected,expected_skip,expected_samples in (
-        ("base",base,24,12,None),("extended",extended,24,12,None),
+        ("base",base,36,0,None),("extended",extended,36,0,None),
         ("deblock",active,24,0,294912),("sao",sao,36,0,442368)):
     group=dict(files=0,passed=0,deferred=0,failed=0,samples=0,active_items=0,
                changed_by_depth={},mode_changed=[0,0],mode_ctus=[0,0],merges=[0,0])
     summary[name]=group
     manifest=json.loads((directory/"report.json").read_text())
-    assert len(manifest)==expected and all(e["status"]=="PASS" for e in manifest)
+    assert len(manifest)==(24 if name in ("base","extended") else expected) and all(e["status"]=="PASS" for e in manifest)
     for entry in manifest:
         path=directory/(entry["name"]+".heic");raw=path.read_bytes();group["files"]+=1
         try:
@@ -204,7 +204,8 @@ active_gate=(g["active_items"]>=6 and set(g["changed_by_depth"])=={"8","10"} and
              all(n>0 for n in g["mode_changed"]))
 # Both merge directions are mandatory in synthetic tests; record real
 # merge coverage separately. A later expanded corpus can require each.
-status="PASS" if all(g["pass"] for g in summary.values()) and summary["base"]["samples"]+summary["extended"]["samples"]==1356800 and active_gate else "FAIL"
+legacy=[r for r in rows if r["status"]=="PASS" and r["group"] in ("base","extended") and not ("-d10-" in r["file"] and r["item"]==1)]
+status="PASS" if all(g["pass"] for g in summary.values()) and len(legacy)==48 and sum(r["samples"] for r in legacy)==1356800 and active_gate else "FAIL"
 save(status)
-print(f"HEVC independent final filtered planes: {sum(g['passed'] for g in summary.values())}/108 items / {sum(g['samples'] for g in summary.values())} samples / active SAO gate={active_gate} {status}",flush=True)
+print(f"HEVC independent final filtered planes: {sum(g['passed'] for g in summary.values())}/132 items / {sum(g['samples'] for g in summary.values())} samples / active SAO gate={active_gate} {status}",flush=True)
 if status!="PASS":raise SystemExit(1)

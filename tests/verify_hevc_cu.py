@@ -109,7 +109,7 @@ for directory in (base,extended):
                 assert cols[1]=="SKIP",line;skip+=1
             real.append({"file":p.name,"item":int(cols[0]),"kind":cols[1],"fields":list(map(int,cols[2:]))})
         files+=1
-assert (files,prefix,skip)==(48,48,24)
+assert (files,prefix,skip)==(48,72,0)
 assert set.union(*(set(x["split_contexts"]) for x in report))=={0,1,2}
 leaves=sum(x["leaves"] for x in report)
 (out/"report.json").write_text(json.dumps({"synthetic":report,"leaves":leaves,"invalid":len(invalid),"real_prefix_smoke":real},indent=2))

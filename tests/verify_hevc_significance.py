@@ -105,6 +105,6 @@ for directory in (base,extended):
             else:assert cols[1]=="SKIP",line;skip+=1
             real.append({"file":p.name,"item":int(cols[0]),"kind":cols[1],"fields":list(map(int,cols[2:]))})
         files+=1
-assert (files,prefix+zero,skip)==(48,48,24) and prefix>0
+assert (files,prefix+zero,skip)==(48,72,0) and prefix>0
 (out/"report.json").write_text(json.dumps({"synthetic":report,"groups":total_groups,"nonzero":total_nz,"inferred_dc":total_inferred,"invalid":len(invalid),"real_prefix_smoke":real},indent=2))
 print(f"HEVC significance oracle: {len(report)} synthetic maps / {total_groups} groups / {total_nz} nonzero ranks / {total_inferred} inferred DC exact, {len(invalid)} rejected; {files} HEIC / {prefix} first group smoke / {zero} zero CBF / {skip} deferred PASS")

@@ -21,10 +21,8 @@ int main(int argc,char** argv){try{
         auto p=parse_hevc_picture(b,i,*cfg);auto scope=inspect_hevc_scope(p);
         if(audit){
             const auto& x=p.sps.core.prefix;const auto& pr=x.ptl.general;
-            const bool trial=scope.deferred_flags==scope_profile&&scope.sample==HevcSampleClass::yuv420_10&&pr.space==0&&pr.idc==4;
-            std::cout<<"AUDIT "<<i.id<<' '<<pr.idc<<' '<<pr.compatibility<<' '<<pr.constraints<<' '<<scope.deferred_flags<<' '<<trial<<'\n';
-            // Test-only candidate: no NAL rewrite or production flag relaxation.
-            if(trial){p.sps.core.prefix.ptl.general.idc=2;scope=inspect_hevc_scope(p);}
+            // Report actual production scope; no profile mutation.
+            std::cout<<"AUDIT "<<i.id<<' '<<pr.idc<<' '<<pr.compatibility<<' '<<pr.constraints<<' '<<scope.deferred_flags<<' '<<0<<'\n';
         }
         if(!scope.initial_candidate()){std::cout<<"SKIP "<<i.id<<' '<<scope.deferred_flags<<'\n';continue;}
         auto image=reconstruct_hevc_visible(p);

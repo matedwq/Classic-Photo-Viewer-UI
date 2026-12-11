@@ -113,6 +113,6 @@ for directory in (base,extended):
             else:skipped+=1
             real.append({"file":p.name,"item":int(cols[0]),"kind":cols[1],"fields":list(map(int,cols[2:]))})
         files+=1
-assert (files,prefixes,skipped)==(48,48,24),(files,prefixes,skipped)
+assert (files,prefixes,skipped)==(48,72,0),(files,prefixes,skipped)
 (out/"report.json").write_text(json.dumps({"synthetic":report,"invalid":len(invalid),"real_prefix_smoke":real},indent=2))
 print(f"HEVC first CTU oracle: {len(report)} synthetic exact, {len(invalid)} rejected, {files} HEIC / {prefixes} prefix smoke / {skipped} deferred PASS")

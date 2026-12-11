@@ -177,7 +177,8 @@ for directory in (base,extended):
         except Exception as e:
             failed+=1;row={"file":p.name,"status":"FAIL","error":str(e)};rows.append(row);print(row,flush=True)
         save("IN_PROGRESS")
-status="PASS" if (files,passed,failed,skipped,ctus)==(48,48,0,24,328) and blocks==qp_blocks==25043 and coeff==617520 else "FAIL"
+legacy=[r for r in rows if r["status"]=="PASS" and not ("-d10-" in r["file"] and r["item"]==1)]
+status="PASS" if (files,passed,failed,skipped)==(48,72,0,0) and len(legacy)==48 and sum(r["ctus"] for r in legacy)==328 and sum(r["blocks"] for r in legacy)==25043 and sum(r["qp_blocks"] for r in legacy)==25043 and sum(r["nonzero"] for r in legacy)==617520 and blocks==qp_blocks and blocks>25043 and coeff>617520 else "FAIL"
 save(status)
 print(f"HEVC effective QP trace: {qp_blocks} blocks / {len(qp_hist)} distinct effective QP values / {len(luma_values)} distinct luma QP values / 9 comparator negatives {status}",flush=True)
 print(f"HEVC independent inverse quantized trace: {files} HEIC / {passed} exact items / {ctus} CTUs / {blocks} blocks / {coeff} signed nonzero coefficients / {failed} failed / {skipped} deferred {status}",flush=True)

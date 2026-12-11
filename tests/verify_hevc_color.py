@@ -96,12 +96,12 @@ rows=[];summary={}
 def save(status):
     (out/"report.json").write_text(json.dumps(dict(status=status,groups=summary,items=rows),indent=2))
 for name,directory,expected,expected_skip in (
-        ("base",base,24,12),("extended",extended,24,12),("deblock",active,24,0),
+        ("base",base,36,0),("extended",extended,36,0),("deblock",active,24,0),
         ("sao",sao,36,0),("crop",crop,8,0),("color",color,24,0)):
     g=dict(files=0,passed=0,deferred=0,failed=0,pixels=0,bytes=0,max_error=0,nonexact=0,configs=[])
     summary[name]=g
     manifest=json.loads((directory/"report.json").read_text())
-    assert len(manifest)==expected and all(e["status"]=="PASS" for e in manifest)
+    assert len(manifest)==(24 if name in ("base","extended") else expected) and all(e["status"]=="PASS" for e in manifest)
     for entry in manifest:
         path=directory/(entry["name"]+".heic");raw=path.read_bytes();g["files"]+=1
         try:
@@ -155,7 +155,8 @@ g=summary["color"]
 cover=all({c[1] for c in g["configs"] if c[0]==d}=={1,6,9} and
           {c[2] for c in g["configs"] if c[0]==d}=={0,1} and
           {c[3] for c in g["configs"] if c[0]==d}==set(range(6)) for d in (8,10))
-status="PASS" if all(v["pass"] for v in summary.values()) and cover and g["pixels"]==104592 else "FAIL"
+legacy=[r for r in rows if r["status"]=="PASS" and r["group"] in ("base","extended") and not ("-d10-" in r["file"] and r["item"]==1)]
+status="PASS" if len(legacy)==48 and sum(r["pixels"] for r in legacy)==1044096 and all(v["pass"] for v in summary.values()) and cover and g["pixels"]==104592 else "FAIL"
 save(status)
-print(f"HEVC independent BGRA pictures: {sum(g['passed'] for g in summary.values())}/140 items / {sum(g['pixels'] for g in summary.values())} pixels / {sum(g['nonexact'] for g in summary.values())} rounding differences / metadata coverage={cover} {status}",flush=True)
+print(f"HEVC independent BGRA pictures: {sum(g['passed'] for g in summary.values())}/164 items / {sum(g['pixels'] for g in summary.values())} pixels / {sum(g['nonexact'] for g in summary.values())} rounding differences / metadata coverage={cover} {status}",flush=True)
 if status!="PASS":raise SystemExit(1)

@@ -100,7 +100,7 @@ for directory in (base,extended):
             else:assert cols[1]=="SKIP",line;skip+=1
             real.append({"file":p.name,"item":int(cols[0]),"kind":cols[1],"fields":list(map(int,cols[2:]))})
         files+=1
-assert (files,prefix,skip)==(48,48,24)
+assert (files,prefix,skip)==(48,72,0)
 leaves=sum(x["leaves"] for x in report);qps=sum(x["qp_reads"] for x in report)
 assert qps>0
 (out/"report.json").write_text(json.dumps({"synthetic":report,"leaves":leaves,"qp_reads":qps,"invalid":len(invalid),"real_prefix_smoke":real},indent=2))

@@ -131,7 +131,7 @@ for directory in corpora:
                 skip+=1;real.append({"file":p.name,"item":int(cols[0]),"kind":"SKIP","flags":int(cols[2])})
             else:
                 assert cols[1]=="FAIL",line;failed+=1;real.append({"file":p.name,"item":int(cols[0]),"kind":"FAIL","error":" ".join(cols[2:])})
-status="PASS" if (files,passed,failed,skip)==(48,48,0,24) else "FAIL"
+status="PASS" if (files,passed,failed,skip)==(48,72,0,0) else "FAIL"
 (out/"report.json").write_text(json.dumps({"status":status,"files":files,"passed":passed,"failed":failed,"deferred":skip,"ctus":ctus,"real_slice":real},indent=2))
 print(f"HEVC full slice gate: {files} HEIC / {passed} complete slices / {ctus} CTUs / {failed} failed / {skip} deferred {status}",flush=True)
 if status!="PASS":

@@ -87,6 +87,6 @@ for directory in (base,extended):
             else:assert cols[1]=="SKIP",line;skip+=1
             real.append({"file":p.name,"item":int(cols[0]),"kind":cols[1],"fields":list(map(int,cols[2:]))})
         files+=1
-assert (files,prefix+zero,skip)==(48,48,24) and prefix>0
+assert (files,prefix+zero,skip)==(48,72,0) and prefix>0
 (out/"report.json").write_text(json.dumps({"synthetic":report,"coordinates":len(expected),"invalid":len(invalid),"prefix":prefix,"zero":zero,"real_prefix_smoke":real},indent=2))
 print(f"HEVC last coefficient oracle: {len(expected)} coordinates exact, {len(report)} component/size/scan combinations, {len(invalid)} rejected; {files} HEIC / {prefix} first coefficient smoke / {zero} zero CBF / {skip} deferred PASS")
