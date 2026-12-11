@@ -70,3 +70,4 @@ std::vector<int> hevc_intra_predict(unsigned log,unsigned depth,unsigned compone
     }
     return pixels;
 }
+} // namespace cpv

@@ -25,10 +25,11 @@ int main(void){
         uint8_t* top=step==1?edge8[0]+1:(uint8_t*)(edge16[0]+1);
         uint8_t* left=step==1?edge8[1]+1:(uint8_t*)(edge16[1]+1);
         uint8_t* dst=step==1?dst8:(uint8_t*)dst16;
+        /* The scalar HEVC prediction kernels take stride in samples, not bytes. */
         HEVCPredContext* p=&ctx[depth==10];
-        if(mode==0)p->pred_planar[log-2](dst,top,left,n*step);
-        else if(mode==1)p->pred_dc(dst,top,left,n*step,log,comp);
-        else p->pred_angular[log-2](dst,top,left,n*step,comp,mode);
+        if(mode==0)p->pred_planar[log-2](dst,top,left,n);
+        else if(mode==1)p->pred_dc(dst,top,left,n,log,comp);
+        else p->pred_angular[log-2](dst,top,left,n,comp,mode);
         printf("%u",id);
         for(int j=0;j<n*n;++j)printf(" %u",(unsigned)(step==1?dst8[j]:dst16[j]));
         putchar('\n');
