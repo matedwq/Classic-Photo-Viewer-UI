@@ -10,17 +10,11 @@ template<class T>void once(const T*& p,const T* value){
     if(p)malformed("HEIF duplicate selected property");p=value;
 }
 }
-HeifDirectProperties select_heif_direct(const HeifTyped& h,std::uint32_t id){
+HeifDirectProperties select_heif_image_properties(const HeifTyped& h,std::uint32_t id,bool grid){
     const auto* item=h.graph.items.find(id);
     if(!item||!item->located)malformed("HEIF selected item missing/location");
-    if(item->type!=fourcc('h','v','c','1'))unsupported("HEIF selected item not direct hvc1");
+    if(item->type!=(grid?fourcc('g','r','i','d'):fourcc('h','v','c','1')))unsupported("HEIF selected item type");
     if(h.values.size()!=h.graph.properties.size())malformed("HEIF property table mismatch");
-    for(const auto& r:h.graph.references){
-        const bool target=std::find(r.to.begin(),r.to.end(),id)!=r.to.end();
-        if((r.type==fourcc('a','u','x','l')&&target)||
-           ((r.type==fourcc('d','i','m','g')||r.type==fourcc('p','r','e','m'))&&(r.from==id||target)))
-            unsupported("HEIF dependency composition pending");
-    }
     HeifDirectProperties p;const HeifAspect* aspect=nullptr;
     bool rotation=false,mirror=false,crop=false;
     for(const auto& a:h.graph.associations)if(a.item_id==id){
@@ -44,8 +38,21 @@ HeifDirectProperties select_heif_direct(const HeifTyped& h,std::uint32_t id){
         }else if(std::holds_alternative<HeifAux>(v))unsupported("HEIF auxiliary item pending");
         else if(a.essential)unsupported("HEIF unknown essential property");
     }
-    if(!p.config||!p.spatial)malformed("HEIF missing hvcC/ispe");
+    if(!p.spatial||(!grid&&!p.config)||(grid&&p.config))malformed("HEIF missing/invalid hvcC/ispe");
     return p;
+}
+HeifDirectProperties select_heif_direct(const HeifTyped& h,std::uint32_t id){
+    const auto* item=h.graph.items.find(id);
+    if(!item||!item->located)malformed("HEIF selected item missing/location");
+    if(item->type!=fourcc('h','v','c','1'))unsupported("HEIF selected item not direct hvc1");
+    if(h.values.size()!=h.graph.properties.size())malformed("HEIF property table mismatch");
+    for(const auto& r:h.graph.references){
+        const bool target=std::find(r.to.begin(),r.to.end(),id)!=r.to.end();
+        if((r.type==fourcc('a','u','x','l')&&target)||
+           ((r.type==fourcc('d','i','m','g')||r.type==fourcc('p','r','e','m'))&&(r.from==id||target)))
+            unsupported("HEIF dependency composition pending");
+    }
+    return select_heif_image_properties(h,id,false);
 }
 HevcColorConfig resolve_heif_color(const std::optional<HevcVui>& vui,const HeifColor* nclx){
     auto out=hevc_vui_color(vui);
@@ -88,6 +95,9 @@ Image decode_heif_direct(std::span<const std::uint8_t> bytes,const HeifTyped& h,
     validate_heif_direct_geometry(p,coded.sps.core.prefix);
     auto color=resolve_heif_color(coded.sps.vui,p.nclx);
     auto im=hevc_to_bgra(reconstruct_hevc_visible(coded),color);
+    return apply_heif_transforms(std::move(im),p);
+}
+Image apply_heif_transforms(Image im,const HeifDirectProperties& p){
     for(auto* v:p.transforms){
         if(auto* q=std::get_if<HeifAperture>(v))im=heif_crop(std::move(im),*q);
         else if(auto* q=std::get_if<HeifRotation>(v))im=heif_rotate(std::move(im),*q);
