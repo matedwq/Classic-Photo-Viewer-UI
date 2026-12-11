@@ -4,12 +4,12 @@ Updated 2026-12-10. This is the canonical resume checkpoint for a new chat. Read
 
 ## Current stage
 
-**P3.2c.10b — Independent HEVC Transform Basis / Stress Qualification — implemented, CI pending.**
+**P3.2c.11a — Native HEVC Prepared-reference Intra Prediction — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
-[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.10b).
-P3.2c.10 PASS [#135 / 48599414264](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48599414264), qualified 50c039588293192dfa2b4e7fae5e83248f213fa591c23894d842312048522d62. Both OS62/62;19072 analytic samples,5 invalid rejected; FFmpeg7.1.1 48/48 exact items/328 CTUs/25043 blocks/1354016 spatial residual samples,0 mismatches/24 deferred. DCT32=120,DCT16=1177,DCT8=11456,DCT4=12290; no real DST4 blocks in current corpus. Quantized/dequantized 617520 coefficients and 25043 QPs remain exact. TIFF3412 exact+237 malformed,GUI30/30, AMD64 PE0.0.3 894464 bytes six imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48599414264/artifacts/16429418562) · [Transform report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48599414264/artifacts/16432245139).
+[GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — identify the push run for current branch HEAD (commit message P3.2c.11a).
+P3.2c.10b PASS [#136 / 48603769161](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48603769161), qualified a2d7bc59a111d8cd5b8b8eb659ae8f3bb38efa3512399d6934975391543fda0b. Both OS62/62;3392/3392 independent transform vectors/2413568 exact spatial samples/10 depth-transform combinations,0 failed. Real DCT48/48 items/328 CTUs/25043 blocks/1354016 samples exact;24 deferred, no real DST block in existing corpus. All mandatory gates PASS, TIFF3412 exact+237 malformed, GUI30/30, AMD64 PE0.0.3 894464 bytes six imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48603769161/artifacts/16433605959) · [Stress report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48603769161/artifacts/16430994784).
 
-P3.2c.10b independent basis/stress transform vectors: test-only driver invokes FFmpeg 7.1.1 internal HEVCDSPContext initialized for depth8/10, CPU flags forced to scalar, full column-limit IDCT and 4x4 luma DST. Reference API https://ffmpeg.org/doxygen/7.1/hevc_2dsp_8h_source.html; https://ffmpeg.org/doxygen/7.1/hevc_2dsp__template_8c_source.html. Compare 3392 vectors / 2413568 dense spatial samples /10 combinations; every coefficient location impulse (2752 vectors) plus 640 zero/DC, saturation, alternating, near-rounding, sparse and dense signed int16 stress vectors. Strict ordered record/length/range and exact samples; report first mismatch per vector and coverage. Keep all prior 62 CTests and real trace gates. No native decoder changes. Real DST coverage still absent until expanded corpus; real QP variation remains pending for final qualification. No local full build; CI pending. After PASS proceed P3.2c.11 intra prediction. Production HEIF dispatch disabled; main unchanged.
+P3.2c.11a native prepared-reference intra prediction kernels: planar, DC with luma boundary correction, 33 angular modes with signed fractional interpolation and inverse-angle extension, horizontal/vertical luma edge correction, 4/8/16/32 blocks, 8/10-bit, Y/Cb/Cr. Bounded input sample validation, fixed-size scratch buffer, integer arithmetic. Caller supplies already prepared top/left 2N and shared corner; no neighbour gathering, unavailable-sample substitution or reference smoothing yet. FFmpeg7.1.1 HEVCPredContext direct scalar oracle, 10080 vectors/3427200 samples/840 depth-size-component-mode combinations,12 patterns per combination. Chroma32 tested as generic kernel only, not supported 4:2:0 TU size claim. 63rd CTest: 862240 constant and axis analytic samples,9 invalid rejected. Keep all existing quant/dequant/transform and regression gates. Reference API https://ffmpeg.org/doxygen/7.1/pred_8h_source.html and normative prediction behavior https://ffmpeg.org/doxygen/7.1/pred__template_8c_source.html. No production dispatch or pixel reconstruction. No full local build; CI pending. Next P3.2c.11b reference substitution/smoothing then gather available reconstructed references and integrate residual addition. Expanded real QP and DST corpus remains required before final qualification.
 
 ## Roadmap
 
@@ -35,7 +35,8 @@ P3.2c.10b independent basis/stress transform vectors: test-only driver invokes F
 | P3.2c.9a QP prediction / inverse quantization | PASS |
 | P3.2c.9b Independent effective QP qualification | PASS |
 | P3.2c.10 Integer inverse DCT/DST | PASS for real DCT and analytic DST |
-| P3.2c.10b Independent transform basis/stress qualification | Current — CI pending |
+| P3.2c.10b Independent transform basis/stress qualification | PASS |
+| P3.2c.11a Native prepared-reference intra prediction | Current — CI pending |
 | P3.2c Native HEVC CABAC/CTU/CU/TU/intra/filter reconstruction | Pending |
 | P3.2d Main/Main10 pixels & independent oracle | Pending |
 | P3.2e Grid/alpha/derived/orientation | Pending |

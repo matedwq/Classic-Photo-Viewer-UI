@@ -64,3 +64,9 @@ cc -std=c11 -O2 -I. "$root/tests/hevc_ffmpeg_transform_vectors.c" \
   libavcodec/libavcodec.a libavutil/libavutil.a -lm -pthread -ldl -latomic \
   -o "$build/hevc_ffmpeg_transform_vectors"
 sha256sum "$build/hevc_ffmpeg_transform_vectors" >> "$sdk/provenance.txt"
+
+# Prepared-edge intra reference kernels, same pinned test SDK.
+cc -std=c11 -O2 -I. "$root/tests/hevc_ffmpeg_intra_vectors.c" \
+  libavcodec/libavcodec.a libavutil/libavutil.a -lm -pthread -ldl -latomic \
+  -o "$build/hevc_ffmpeg_intra_vectors"
+sha256sum "$build/hevc_ffmpeg_intra_vectors" >> "$sdk/provenance.txt"
