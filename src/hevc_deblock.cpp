@@ -77,4 +77,35 @@ HevcDeblockPatch hevc_deblock_edge(const HevcDeblockPatch& in,const HevcDeblockC
     }
     return out;
 }
+unsigned hevc_intra_edge_strength(unsigned w,unsigned h,unsigned x,unsigned y,
+    bool vertical,bool edge,bool disabled){
+    if(!w||!h||w>30000||h>30000||w%4||h%4||x>w||y>h||x%4||y%4)
+        throw std::runtime_error("HEVC deblock edge geometry");
+    unsigned normal=vertical?x:y,along=vertical?y:x;
+    unsigned limit=vertical?w:h,span=vertical?h:w;
+    if(along>=span||span-along<4)throw std::runtime_error("HEVC deblock segment extent");
+    return edge&&!disabled&&normal>0&&normal<limit&&normal%8==0?2u:0u;
+}
+HevcDeblockThresholds hevc_deblock_thresholds(unsigned depth,unsigned component,
+    int qp_p,int qp_q,unsigned strength,int beta_div2,int tc_div2,int chroma_offset){
+    if((depth!=8&&depth!=10)||component>2||strength>2||
+       beta_div2< -6||beta_div2>6||tc_div2< -6||tc_div2>6||
+       chroma_offset< -12||chroma_offset>12||(!component&&chroma_offset))
+        throw std::runtime_error("HEVC deblock threshold configuration");
+    const int lower=-6*(int(depth)-8);
+    if(qp_p<lower||qp_p>51||qp_q<lower||qp_q>51)throw std::runtime_error("HEVC deblock QP range");
+    if(!strength||(component&&strength!=2))return {};
+    const int average=shift_floor(qp_p+qp_q+1,1);
+    int q=average;
+    if(component){
+        q=std::clamp(q+chroma_offset,0,57);
+        constexpr int map[]={29,30,31,32,33,33,34,34,35,35,36,36,37,37};
+        if(q>=30&&q<=43)q=map[q-30];else if(q>43)q-=6;
+    }
+    // H.265 numerical threshold table, nonzero suffix.
+    constexpr unsigned tc[]={1,1,1,1,1,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,5,5,6,6,7,8,9,10,11,13,14,16,18,20,22,24};
+    const int ti=std::clamp(q+2*(int(strength)-1)+2*tc_div2,0,53);
+    const int bi=std::clamp(average+2*beta_div2,0,51);
+    return {component||bi<16?0u:unsigned(bi<=28?bi-10:18+2*(bi-28)),ti<18?0u:tc[ti-18]};
+}
 } // namespace cpv
