@@ -645,3 +645,8 @@ if(WIN32)
   target_link_libraries(file_checksum_tests PRIVATE cpv_codec)
   add_test(NAME native_checksum_file_snapshot COMMAND file_checksum_tests)
 endif()
+
+if(WIN32)
+  add_executable(file_checksum_probe tools/file_checksum_probe.cpp)
+  target_link_libraries(file_checksum_probe PRIVATE cpv_codec psapi)
+endif()

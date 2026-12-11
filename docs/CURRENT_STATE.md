@@ -1,5 +1,12 @@
 # Classic Photo Viewer — CURRENT STATE
 
+## P3.2h.1c — Full native file checksum qualification — CI pending (2026-12-11)
+
+P3.2h.1b combined PASS [Actions 48821439323](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48821439323), qualified 529ac93c7b73b0f81655d65eccf4a1f450740f5d8bf5e0381fc1743068532806; Linux job 150111058707 77/77 CTests, Windows 150125040888 78/78 incl native_checksum_file_snapshot (0.10s), both independent 316/316 checksum cases, HEIF 12/12 and all prior codec/GUI/read-only/ACL/ADS gates. [Linux checksum report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48821439323/artifacts/16543396188), [Windows report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48821439323/artifacts/16546025098), [qualified EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48821439323/artifacts/16545820403). HEIF cumulative large speedup Linux 1.581781x, Windows 1.520211x, repeated. .1b closed. Snapshot/cancellation/ordinary sharing qualified; >4GiB only size/early cancellation so far.
+
+.1c test-only final core/I/O qualification before h.2: independent Python hashlib/zlib zero-stream oracle for 4294967313 bytes, small manifest only; Windows test-only native probe creates sparse fixture explicitly then separately hashes entire logical stream using actual checksum_file API, on worker, with progress checkpoints, maximum 256KiB chunk, elapsed ms, peak working set (64MiB guard) and caller polling counts. Compare all five digests and byte count against independent oracle. Also actual Windows file API for all 33 independently qualified small/binary fixtures and one explicit denied-write ACL/ADS fixture, verify real write denial and compare original size/hash/timestamps/attributes/ACL/ADS/directory before and after, restore fixture ACL in finally. 35 native file qualification rows, existing 316 cases and all prior gates retained. No production source changes, no external shipping dependencies. Full blocked-I/O cancellation, actual GUI responsiveness/navigation and visual checks remain h.3; worker polling is not GUI latency. CI pending; no local Windows execution or full-stream throughput claim. After .1c PASS close h.1 and start h.2 common properties model, format/EXIF coverage before h.3. Main unchanged.
+
+
 ## P3.2h.1b — Stable native Windows file checksum streaming — CI pending (2026-12-11)
 
 P3.2h.1a combined PASS [Actions 48813518236](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48813518236), qualified 1455db62008e167e3d8e6f6b012394325f950022b1e2993c78c4c8c9560b4919, Linux job 150082927662 and Windows 150096582212 all success. Both 77/77 CTests, 316/316 independent checksum cases per platform (3160 matching digest results total), 12/12 HEIF performance and prior codec/GUI/read-only/ACL/ADS gates. [Linux checksum report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48813518236/artifacts/16535979004), [Windows report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48813518236/artifacts/16540226461), [qualified EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48813518236/artifacts/16538033984). Repeated HEIF cumulative large speedup Linux 1.607271x, Windows 1.525269x; no new codec optimization. .1a closed.
@@ -59,7 +66,7 @@ Updated 2026-12-11. This is the canonical resume checkpoint for a new chat. Read
 
 ## Current stage
 
-**P3.2h.1b — Stable native Windows file checksum streaming — implemented, CI pending.**
+**P3.2h.1c — Full native file checksum qualification — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
 [GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — inspect current HEAD push run.
 
@@ -187,7 +194,8 @@ P3.2g.1 measures actual production decode_image in isolated native benchmark pro
 | P3.2f GUI/strict read-only | Pending |
 | P3.2g Final qualification/performance/regressions | Pending |
 | P3.2h.1a Native streaming checksum core | PASS — 316/316 each OS |
-| P3.2h.1b Stable file streaming and cancellation | Current — CI pending |
+| P3.2h.1b Stable file streaming and cancellation | PASS — Windows 78/78 |
+| P3.2h.1c Full stream and ACL/ADS qualification | Current — CI pending |
 | P3.2h.2 Common image properties | Pending — required before RC |
 | P3.2h.3 Classic-style context menu/dialogs and read-only qualification | Pending — required before RC |
 | 0.0.4 RC, clean main, stable release | Owner-approved after FULL P3.2 AND P3.2h |
