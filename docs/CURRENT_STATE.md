@@ -4,13 +4,13 @@ Updated 2026-12-11. This is the canonical resume checkpoint for a new chat. Read
 
 ## Current stage
 
-**P3.2c.12b.2a — Native deblocking boundary eligibility and QP thresholds — implemented, CI pending.**
+**P3.2c.12b.2b — Native HEVC picture deblocking integration — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
 [GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — inspect current HEAD push run.
 
-P3.2c.12b.1 PASS [#141 / 48699354426](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48699354426), qualified dfb0e201d0d81cb4a037de1830b7b54525d488d5c9bca0742c451f7df65a6218. Both OS66/66;1536 analytical samples and6 invalid rejected; FFmpeg7.1.1 6144/6144 vectors/393216 samples/4236 changed patches/12 combinations/0 failed. Prior reconstruction48/48,1356800 exact samples,24 deferred; TIFF3412 exact+237 malformed, GUI30/30, AMD64 PE0.0.3 894464 bytes six imports. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48699354426/artifacts/16479244674) · [Deblock report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48699354426/artifacts/16481855248). Optional Pillow JPEG and original-window comparison skipped.
+P3.2c.12b.2a PASS [#142 / 48701064344](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48701064344), qualified 05df54f35488475ea9582f95bb609bafa0082945f867c9c2074fef952e1cdde3. Windows/Linux67/67; 8160 geometry cases,8 threshold anchors,12 invalid rejected,550212/550212 independent thresholds exact. 6144/6144 DSP vectors,393216 samples; real pre-filter48/48,1356800 samples,24 deferred. TIFF3412 exact+237 malformed,GUI30/30,AMD64 PE0.0.3 894464 bytes six system imports; optional Pillow JPEG and original-window comparison SKIP. [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48701064344/artifacts/16481962843) · [Threshold report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48701064344/artifacts/16481493059).
 
-P3.2c.12b.2a — Native deblocking boundary eligibility and QP thresholds (CI pending). Split .12b.2 into reviewable steps. Native all-intra four-line luma edge eligibility (8-grid normal, interior, caller-provided prediction/transform boundary, disabled gate), unbiased neighboring QP averaging, clipped beta/tc indices, PPS-only 4:2:0 chroma mapping. Threshold scaling remains in qualified kernel. Normative numerical values; test-only oracle reads tables from hash-pinned FFmpeg7.1.1 filter.c and independently computes thresholds. New 67th CTest geometry/threshold anchors/invalid rejection and 550212 planned threshold vectors; previous gates retained. No actual CU/TU map derivation, picture scheduling or filter application yet. Next .12b.2b metadata and scheduling, then independent filtered plane parity and SAO. No local full build, CI pending. HEIF production dispatch disabled; main0.0.3 unchanged, 0.0.4 gated on full P3.2.
+P3.2c.12b.2b native initial-scope picture deblocking integration: optional reconstruction metadata captures unbiased final CU QP on 8x8 cells (including zero-CBF CUs), marks luma TU top/left boundaries on 4x4 segments with 8-grid eligibility; no duplicate reconstruction or external input. Reuse qualified thresholds and patch kernel; vertical picture pass then horizontal, mono and 4:2:0 8/10-bit, PPS chroma offsets and slice disable/beta/tc flags. Full sample/plane/map validation, explicit coded geometry multiple of8, per-component filter and changed-write counters. 68th CTest synthetic directional 32x32 pictures, both depths, mono and chroma, disabled identity and6 malformed inputs. Independent FFmpeg7.1.1 reference uses opt-in SAO suppression after syntax parsing and uncropped plane dump, all48 initial-scope items/1356800 coded samples exact mandatory,24 deferred;3 comparator negatives and source hashes unchanged. Prior regression gates unchanged. Real QP diversity and actual nonzero filter coverage need review after run; synthetic tests require changed samples but real corpus might be low-QP. No SAO, RGB, production dispatch, full local build or verified new result yet. Next SAO if real parity and coverage adequate, otherwise expanded filter corpus or repair. Reference https://ffmpeg.org/doxygen/7.1/hevc_2filter_8c_source.html. Main0.0.3 unchanged; stable0.0.4 after full P3.2.
 
 ## Roadmap
 
@@ -41,7 +41,8 @@ P3.2c.12b.2a — Native deblocking boundary eligibility and QP thresholds (CI pe
 | P3.2c.11b Reference substitution / smoothing | PASS |
 | P3.2c.12a Native pre-filter pixel reconstruction | PASS |
 | P3.2c.12b.1 Native deblocking kernels | PASS |
-| P3.2c.12b.2a Native boundary eligibility and QP thresholds | Current — CI pending |
+| P3.2c.12b.2a Native boundary eligibility and QP thresholds | PASS |
+| P3.2c.12b.2b Native picture deblocking integration | Current — CI pending |
 | P3.2c Native HEVC CABAC/CTU/CU/TU/intra/filter reconstruction | Pending |
 | P3.2d Main/Main10 pixels & independent oracle | Pending |
 | P3.2e Grid/alpha/derived/orientation | Pending |

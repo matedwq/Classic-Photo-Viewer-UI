@@ -36,7 +36,7 @@ HevcQpState::HevcQpState(HevcQpConfig cfg):cfg_(cfg),previous_(cfg.slice_qp){
        (!cfg.delta_enabled&&cfg.qp_delta_depth))throw std::runtime_error("HEVC QP configuration");
     (void)hevc_qg_origin(0,0,cfg.ctb_log2,cfg.qp_delta_depth,cfg.min_cb_log2);
 }
-void HevcQpState::consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,const HevcDequantConsumer& callback){
+void HevcQpState::consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,const HevcDequantConsumer& callback,const HevcCuQpConsumer& cu_qp){
     if(!callback||ctu.cus.empty())throw std::runtime_error("HEVC QP consumer");
     // Neighbours used in the QG predictor are restricted to the current CTU.
     constexpr int unset=1000;
@@ -70,6 +70,7 @@ void HevcQpState::consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,c
                 callback(block);
             }
         }
+        if(cu_qp)cu_qp(ox+c.x,oy+c.y,c.log2_size,current);
         unsigned size=1u<<c.log2_size;
         for(unsigned y=c.y;y<c.y+size;y+=8)for(unsigned x=c.x;x<c.x+size;x+=8)
             map[y/8*8+x/8]=current;

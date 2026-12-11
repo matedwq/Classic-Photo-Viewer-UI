@@ -4,16 +4,41 @@
 #include <libavcodec/avcodec.h>
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
+#include <libavutil/pixdesc.h>
+#include <string.h>
+static int dump_planes;
+static int print_planes(const AVFrame *f){
+    const AVPixFmtDescriptor *d=av_pix_fmt_desc_get(f->format);
+    if(!d||(d->flags&AV_PIX_FMT_FLAG_BE)||(d->nb_components!=1&&d->nb_components!=3))return AVERROR_INVALIDDATA;
+    if(d->nb_components==3&&(d->log2_chroma_w!=1||d->log2_chroma_h!=1))return AVERROR_INVALIDDATA;
+    for(int c=0;c<d->nb_components;++c){
+        int depth=d->comp[c].depth,step=d->comp[c].step;
+        int w=c?(f->width+1)/2:f->width,h=c?(f->height+1)/2:f->height;
+        if((depth!=8&&depth!=10)||step!=(depth>8?2:1)||d->comp[c].plane!=c||
+            d->comp[c].offset||d->comp[c].shift||!f->data[c]||f->linesize[c]<w*step)return AVERROR_INVALIDDATA;
+        printf("PLANE %d %d %d",c,w,h);
+        for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+            const uint8_t *v=f->data[c]+(ptrdiff_t)y*f->linesize[c]+x*step;
+            unsigned sample=v[0];if(step==2)sample|=(unsigned)v[1]<<8;
+            if(sample>=(1u<<depth))return AVERROR_INVALIDDATA;
+            printf(" %u",sample);
+        }
+        putchar('\n');
+    }
+    return 0;
+}
 static int receive(AVCodecContext *c, AVFrame *f, int *frames){
     int err;
     while((err=avcodec_receive_frame(c,f))>=0){
         if((f->flags&AV_FRAME_FLAG_CORRUPT)||f->decode_error_flags)return AVERROR_INVALIDDATA;
+        if(dump_planes&&(err=print_planes(f))<0)return err;
         ++*frames;av_frame_unref(f);
     }
     return err==AVERROR(EAGAIN)||err==AVERROR_EOF?0:err;
 }
 int main(int argc,char **argv){
-    if(argc!=2)return 2;
+    if(argc!=2&&(argc!=3||strcmp(argv[2],"planes")))return 2;
+    dump_planes=argc==3;
     FILE *in=fopen(argv[1],"rb");if(!in)return 2;
     if(fseek(in,0,SEEK_END))return 2;
     long n=ftell(in);if(n<=0||n>64*1024*1024||fseek(in,0,SEEK_SET))return 2;
@@ -23,6 +48,7 @@ int main(int argc,char **argv){
     if(!c||!p||!f||av_new_packet(p,(int)n)<0)return 2;
     if(fread(p->data,1,(size_t)n,in)!=(size_t)n)return 2;
     fclose(in);c->thread_count=1;c->thread_type=0;c->err_recognition=AV_EF_EXPLODE|AV_EF_BITSTREAM;
+    if(dump_planes)c->apply_cropping=0;
     int frames=0,err=avcodec_open2(c,codec,NULL);
     if(err>=0)err=avcodec_send_packet(c,p);
     if(err>=0)err=receive(c,f,&frames);

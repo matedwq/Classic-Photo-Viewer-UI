@@ -12,11 +12,12 @@ struct HevcDequantBlock {
     std::vector<int> coefficients;
 };
 using HevcDequantConsumer=std::function<void(const HevcDequantBlock&)>;
+using HevcCuQpConsumer=std::function<void(unsigned,unsigned,unsigned,int)>;
 class HevcQpState {
 public:
     explicit HevcQpState(HevcQpConfig cfg);
     // Raster CTUs, local CU/TU geometry. Carry final QG QP across CTU boundaries.
-    void consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,const HevcDequantConsumer& callback);
+    void consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,const HevcDequantConsumer& callback,const HevcCuQpConsumer& cu_qp={});
 private:
     HevcQpConfig cfg_;
     int previous_{};

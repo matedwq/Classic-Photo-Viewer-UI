@@ -1,4 +1,5 @@
 #include "hevc_reconstruct.hpp"
+#include "hevc_picture_deblock.hpp"
 #include "hevc_substreams.hpp"
 #include "hevc_intra_prediction.hpp"
 #include <algorithm>
@@ -27,7 +28,7 @@ std::vector<int> hevc_add_residual(std::span<const int> pred,std::span<const int
     }
     return out;
 }
-HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcReconstructedConsumer& consume){
+HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcReconstructedConsumer& consume,HevcDeblockMap* deblock){
     if(!inspect_hevc_scope(p).initial_candidate()||p.slices.size()!=1)
         throw std::runtime_error("HEVC reconstruction scope");
     const auto& x=p.sps.core.prefix;const auto& h=p.slices.front().header;
@@ -44,15 +45,18 @@ HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcRecon
         plane.width=x.width/scale;plane.height=x.height/scale;
         plane.samples.assign(std::size_t(plane.width)*plane.height,unavailable);
     }
+    if(deblock)*deblock=HevcDeblockMap(x.width,x.height,x.luma_depth);
     HevcQpState qp({h.qp,p.pps.cb_offset+h.cb_delta,p.pps.cr_offset+h.cr_delta,x.luma_depth,
                        x.ctb_log2,x.min_cb_log2,p.pps.qp_delta_depth,p.pps.cu_qp_delta});
     out.syntax=inspect_hevc_integrated_slice(p,[&](unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu){
         // Reuse the qualified QP engine once per CTU, then consume its output
         // in exactly the TU/component order used by reconstruction.
         std::vector<HevcDequantBlock> dequant;
-        qp.consume(ox,oy,ctu,[&](const HevcDequantBlock& z){dequant.push_back(z);});
+        qp.consume(ox,oy,ctu,[&](const HevcDequantBlock& z){dequant.push_back(z);},
+            [&](unsigned px,unsigned py,unsigned log,int q){if(deblock)deblock->set_cu_qp(px,py,log,q);});
         std::size_t cursor=0;
         for(const auto& cu:ctu.cus)for(const auto& tu:cu.tus){
+            if(deblock)deblock->mark_tu(ox+tu.syntax.x,oy+tu.syntax.y,tu.syntax.log2_size);
             for(unsigned c=0;c<(x.chroma?3u:1u);++c){
                 const auto& t=tu.syntax;
                 unsigned log=c?t.chroma_log2:t.log2_size;

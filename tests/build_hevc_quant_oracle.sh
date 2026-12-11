@@ -83,8 +83,17 @@ s=s.replace(anchor3,'''
     fputc('\\n', stderr);
 '''+anchor3)
 p.write_text(s)
+# Only the opt-in picture deblock oracle suppresses SAO, after syntax parsing.
+# Ordinary reference runs retain original SAO and all previous trace gates.
+import re
+p=Path("libavcodec/hevc/filter.c")
+s=p.read_text()
+pattern=r"(static void sao_filter_CTB\s*\([^{}]*\)\s*\{)"
+assert len(re.findall(pattern,s))==1,"unexpected SAO function anchor"
+s="#include <stdlib.h>\n"+re.sub(pattern,lambda m:m[0]+'\n    if (getenv("CPV_TEST_SKIP_SAO")) return;\n',s,count=1)
+p.write_text(s)
 PY
-sha256sum libavcodec/hevc/cabac.c libavcodec/hevc/pred_template.c >> "$sdk/provenance.txt"
+sha256sum libavcodec/hevc/cabac.c libavcodec/hevc/pred_template.c libavcodec/hevc/filter.c >> "$sdk/provenance.txt"
 ./configure --disable-everything --disable-programs --disable-doc --disable-debug \
   --disable-network --disable-autodetect --disable-x86asm --disable-shared --enable-static \
   --disable-avdevice --disable-avformat --disable-avfilter --disable-swscale \
