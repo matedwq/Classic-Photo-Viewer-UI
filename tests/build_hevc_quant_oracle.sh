@@ -45,8 +45,37 @@ s=s.replace(anchor3,'''
     fputc('\\n', stderr);
     '''+anchor3)
 p.write_text(s)
+p=Path("libavcodec/hevc/pred_template.c")
+s=p.read_text()
+anchor="// Filtering process"
+assert s.count(anchor)==1,"unexpected prediction filtering anchor"
+before,after=s.split(anchor,1)
+anchor2="switch (mode) {"
+assert anchor2 in after,"unexpected prediction dispatch anchor"
+s="#include <stdio.h>\n"+before+'''
+    fprintf(stderr, "CPVE %d %d %d %d %d %d %d %d", BIT_DEPTH, log2_size,
+            c_idx, mode, sps->strong_intra_smoothing_enabled,
+            sps->intra_smoothing_disabled, x0, y0);
+    for (int cpv_j = 2*size-1; cpv_j >= 0; --cpv_j)
+        fprintf(stderr, " %d", (int)left[cpv_j]);
+    fprintf(stderr, " %d", (int)top[-1]);
+    for (int cpv_j = 0; cpv_j < 2*size; ++cpv_j)
+        fprintf(stderr, " %d", (int)top[cpv_j]);
+    fputc('\\n', stderr);
+'''+anchor+after.replace(anchor2,'''
+    fprintf(stderr, "CPVF %d %d %d %d %d %d %d %d", BIT_DEPTH, log2_size,
+            c_idx, mode, sps->strong_intra_smoothing_enabled,
+            sps->intra_smoothing_disabled, x0, y0);
+    for (int cpv_j = 2*size-1; cpv_j >= 0; --cpv_j)
+        fprintf(stderr, " %d", (int)left[cpv_j]);
+    fprintf(stderr, " %d", (int)top[-1]);
+    for (int cpv_j = 0; cpv_j < 2*size; ++cpv_j)
+        fprintf(stderr, " %d", (int)top[cpv_j]);
+    fputc('\\n', stderr);
+'''+anchor2,1)
+p.write_text(s)
 PY
-sha256sum libavcodec/hevc/cabac.c >> "$sdk/provenance.txt"
+sha256sum libavcodec/hevc/cabac.c libavcodec/hevc/pred_template.c >> "$sdk/provenance.txt"
 ./configure --disable-everything --disable-programs --disable-doc --disable-debug \
   --disable-network --disable-autodetect --disable-x86asm --disable-shared --enable-static \
   --disable-avdevice --disable-avformat --disable-avfilter --disable-swscale \
