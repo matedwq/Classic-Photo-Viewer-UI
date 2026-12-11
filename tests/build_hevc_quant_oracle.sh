@@ -123,3 +123,9 @@ cc -std=c11 -O2 -I. "$root/tests/hevc_ffmpeg_deblock_vectors.c" \
   libavcodec/libavcodec.a libavutil/libavutil.a -lm -pthread -ldl -latomic \
   -o "$build/hevc_ffmpeg_deblock_vectors"
 sha256sum "$build/hevc_ffmpeg_deblock_vectors" >> "$sdk/provenance.txt"
+
+# Test-only SAO DSP adapter.
+cc -std=c11 -O2 -I. "$root/tests/hevc_ffmpeg_sao_vectors.c" \
+  libavcodec/libavcodec.a libavutil/libavutil.a -lm -pthread -ldl -latomic \
+  -o "$build/hevc_ffmpeg_sao_vectors"
+sha256sum "$build/hevc_ffmpeg_sao_vectors" >> "$sdk/provenance.txt"
