@@ -165,48 +165,49 @@ def expected(b,exact=False):
     return width,height,values,dict(primary=primary,alpha=aid,graphs=graphs,transforms=ops,config=cfg,
         decoded_items=len(cache),codec_samples=sum(sum(len(v) for _,_,v in p.values()) for p,d,c,pr in cache.values()))
 
-rows=[]
-def save(status):
-    groups={}
-    for row in rows:
-        g=groups.setdefault(row["group"],dict(cases=0,passed=0,pixels=0,codec_samples=0))
-        g["cases"]+=1
-        if row["status"]=="PASS":
-            g["passed"]+=1;g["pixels"]+=row["pixels"];g["codec_samples"]+=row["codec_samples"]
-    (out/"report.json").write_text(json.dumps(dict(status=status,groups=groups,cases=rows),indent=2))
-def check(group,path,digest):
-    b=path.read_bytes();row=dict(group=group,file=path.name,sha256=hashlib.sha256(b).hexdigest(),status="FAIL")
-    try:
-        if digest is not None:assert row["sha256"]==digest
-        w,h,want,info=expected(b)
-        row.update(info)
-        aw,ah,got=raw.raster(path)
-        row["expected_size"]=[w,h];row["actual_size"]=[aw,ah]
-        assert (aw,ah)==(w,h)
-        if got!=want:
-            w,h,want,info=expected(b,True)
-        assert len(got)==len(want)==w*h*4
-        row["different_bytes"]=sum(a!=b for a,b in zip(got,want))
-        if row["different_bytes"]:
-            j=next(i for i,(a,b) in enumerate(zip(got,want)) if a!=b)
-            row["first_difference"]=[j//4%w,j//4//w,j%4,got[j],want[j]]
-        assert row["different_bytes"]==0,"exact final BGRA mismatch"
-        row["native_raster_sha256"]=hashlib.sha256(bytes(got)).hexdigest()
-        row["expected_raster_sha256"]=hashlib.sha256(bytes(want)).hexdigest()
-        row["pixels"]=w*h;row["status"]="PASS"
-    except Exception as e:row["error"]=repr(e)
-    row["unchanged"]=path.read_bytes()==b
-    if not row["unchanged"]:row["status"]="FAIL"
-    rows.append(row);save("IN_PROGRESS");print("HEIF independent graph:",json.dumps(row),flush=True)
-for folder,group,count in (("heif-real","encoder-original",24),("heif-real-extended","encoder-original",24),("heif-color-active","known-colour-direct",24),("heif-direct","oriented-direct",48),("heif-grid","flat-grid",12),("heif-alpha","alpha-graph",24)):
-    entries=json.loads((build/folder/"report.json").read_text())
-    if isinstance(entries,dict):
-        entries=[e for e in entries["items"] if e["expected_exit"]==0 and e["case"]!="original"]
-    assert len(entries)==count and all(e["status"]=="PASS" for e in entries)
-    for e in entries:
-        name=e["file"] if "file" in e else e["name"]+".heic"
-        check(group,build/folder/name,e.get("sha256"))
-ok=len(rows)==156 and all(r["status"]=="PASS" for r in rows)
-save("PASS" if ok else "FAIL")
-print("HEIF independent complete graph:",sum(r["status"]=="PASS" for r in rows),"/156", "PASS" if ok else "FAIL",flush=True)
-if not ok:raise SystemExit(1)
+if __name__=="__main__":
+    rows=[]
+    def save(status):
+        groups={}
+        for row in rows:
+            g=groups.setdefault(row["group"],dict(cases=0,passed=0,pixels=0,codec_samples=0))
+            g["cases"]+=1
+            if row["status"]=="PASS":
+                g["passed"]+=1;g["pixels"]+=row["pixels"];g["codec_samples"]+=row["codec_samples"]
+        (out/"report.json").write_text(json.dumps(dict(status=status,groups=groups,cases=rows),indent=2))
+    def check(group,path,digest):
+        b=path.read_bytes();row=dict(group=group,file=path.name,sha256=hashlib.sha256(b).hexdigest(),status="FAIL")
+        try:
+            if digest is not None:assert row["sha256"]==digest
+            w,h,want,info=expected(b)
+            row.update(info)
+            aw,ah,got=raw.raster(path)
+            row["expected_size"]=[w,h];row["actual_size"]=[aw,ah]
+            assert (aw,ah)==(w,h)
+            if got!=want:
+                w,h,want,info=expected(b,True)
+            assert len(got)==len(want)==w*h*4
+            row["different_bytes"]=sum(a!=b for a,b in zip(got,want))
+            if row["different_bytes"]:
+                j=next(i for i,(a,b) in enumerate(zip(got,want)) if a!=b)
+                row["first_difference"]=[j//4%w,j//4//w,j%4,got[j],want[j]]
+            assert row["different_bytes"]==0,"exact final BGRA mismatch"
+            row["native_raster_sha256"]=hashlib.sha256(bytes(got)).hexdigest()
+            row["expected_raster_sha256"]=hashlib.sha256(bytes(want)).hexdigest()
+            row["pixels"]=w*h;row["status"]="PASS"
+        except Exception as e:row["error"]=repr(e)
+        row["unchanged"]=path.read_bytes()==b
+        if not row["unchanged"]:row["status"]="FAIL"
+        rows.append(row);save("IN_PROGRESS");print("HEIF independent graph:",json.dumps(row),flush=True)
+    for folder,group,count in (("heif-real","encoder-original",24),("heif-real-extended","encoder-original",24),("heif-color-active","known-colour-direct",24),("heif-direct","oriented-direct",48),("heif-grid","flat-grid",12),("heif-alpha","alpha-graph",24)):
+        entries=json.loads((build/folder/"report.json").read_text())
+        if isinstance(entries,dict):
+            entries=[e for e in entries["items"] if e["expected_exit"]==0 and e["case"]!="original"]
+        assert len(entries)==count and all(e["status"]=="PASS" for e in entries)
+        for e in entries:
+            name=e["file"] if "file" in e else e["name"]+".heic"
+            check(group,build/folder/name,e.get("sha256"))
+    ok=len(rows)==156 and all(r["status"]=="PASS" for r in rows)
+    save("PASS" if ok else "FAIL")
+    print("HEIF independent complete graph:",sum(r["status"]=="PASS" for r in rows),"/156", "PASS" if ok else "FAIL",flush=True)
+    if not ok:raise SystemExit(1)
