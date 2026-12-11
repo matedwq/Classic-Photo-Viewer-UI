@@ -108,3 +108,9 @@ cc -std=c11 -O2 -I. "$root/tests/hevc_ffmpeg_intra_vectors.c" \
   libavcodec/libavcodec.a libavutil/libavutil.a -lm -pthread -ldl -latomic \
   -o "$build/hevc_ffmpeg_intra_vectors"
 sha256sum "$build/hevc_ffmpeg_intra_vectors" >> "$sdk/provenance.txt"
+
+# Scalar deblock DSP oracle; canonical test vectors, no native code linked.
+cc -std=c11 -O2 -I. "$root/tests/hevc_ffmpeg_deblock_vectors.c" \
+  libavcodec/libavcodec.a libavutil/libavutil.a -lm -pthread -ldl -latomic \
+  -o "$build/hevc_ffmpeg_deblock_vectors"
+sha256sum "$build/hevc_ffmpeg_deblock_vectors" >> "$sdk/provenance.txt"
