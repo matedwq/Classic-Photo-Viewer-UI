@@ -1257,7 +1257,7 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
 }
 // Diagnostic only: request access to an existing fixture without performing
 // any write, rename, deletion, truncation or creation.
-bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool jpeg=false,bool png=false,bool gif=false,bool tiff=false,bool webp=false){
+bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool jpeg=false,bool png=false,bool gif=false,bool tiff=false,bool webp=false,bool heif=false){
     auto check=[&](const fs::path& path,DWORD access,DWORD flags,const char* name){
         SetLastError(0);
         HANDLE h=CreateFileW(path.c_str(),access,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
@@ -1268,7 +1268,7 @@ bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool 
         log<<"ACL "<<name<<" expected="<<(denied?"denied":"allowed")<<" error="<<error<<" "<<(ok?"PASS":"FAIL")<<"\n";
         log.flush();return ok;
     };
-    const auto file=dir/(webp?L"03.WEBP":tiff?L"03.BTF":gif?L"03.GIF":png?L"03.PNG":jpeg?L"03.JPEG":L"03.bmp");
+    const auto file=dir/(heif?L"03.HEIF":webp?L"03.WEBP":tiff?L"03.BTF":gif?L"03.GIF":png?L"03.PNG":jpeg?L"03.JPEG":L"03.bmp");
     const DWORD attrs=GetFileAttributesW(file.c_str());
     if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&FILE_ATTRIBUTE_READONLY)){
         log<<"ACL control file must not have ReadOnly attribute\n";return false;
@@ -1280,9 +1280,77 @@ bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool 
            check(dir,FILE_ADD_SUBDIRECTORY,FILE_FLAG_BACKUP_SEMANTICS,"directory add-directory handle")&&
            check(dir,FILE_DELETE_CHILD,FILE_FLAG_BACKUP_SEMANTICS,"directory delete-child handle");
 }
-int accessProbe(const fs::path& dir,const fs::path& report,bool jpeg=false,bool png=false,bool gif=false,bool tiff=false,bool webp=false){
+int accessProbe(const fs::path& dir,const fs::path& report,bool jpeg=false,bool png=false,bool gif=false,bool tiff=false,bool webp=false,bool heif=false){
     std::ofstream log(report);
-    return log&&verifyFixtureAccess(dir,false,log,jpeg,png,gif,tiff,webp)?0:67;
+    return log&&verifyFixtureAccess(dir,false,log,jpeg,png,gif,tiff,webp,heif)?0:67;
+}
+int heifGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
+    try{
+        std::ofstream log(report);if(!log)return 100;
+        auto check=[&](bool ok,const char* s){log<<"HEIF GUI "<<s<<": "<<(ok?"PASS":"FAIL")<<std::endl;if(!ok)throw std::runtime_error(s);};
+        const auto first=dir/L"01.heic",bad=dir/L"02.heic",last=dir/L"03.HEIF",bmp=dir/L"04.bmp",jpg=dir/L"05.jpg";
+        if(acl)check(verifyFixtureAccess(dir,true,log,false,false,false,false,false,true),"ACL denied handles");
+        auto expected=[&](const wchar_t* name){
+            std::ifstream in(report.parent_path()/name,std::ios::binary);
+            auto u32=[&](){std::uint32_t v=0;for(unsigned i=0;i<4;++i){const int c=in.get();if(c<0)throw std::runtime_error("fixture header");v|=std::uint32_t(c)<<(i*8);}return v;};
+            const auto w=u32(),h=u32();if(!w||!h||w>2048||h>2048)throw std::runtime_error("fixture size");
+            cpv::Image im;im.width=w;im.height=h;im.pixels.resize(std::size_t(w)*h*4);
+            if(!in.read(reinterpret_cast<char*>(im.pixels.data()),static_cast<std::streamsize>(im.pixels.size()))||in.get()!=EOF)throw std::runtime_error("fixture raster");
+            return im;
+        };
+        const auto a=expected(L"01.bgra"),b=expected(L"03.bgra");
+        auto same=[&](const cpv::Image& im){return image.width==im.width&&image.height==im.height&&image.pixels==im.pixels&&!animation&&!animationTimer;};
+        auto rejected=[&](const fs::path& p,std::size_t limit){
+            try{(void)cpv::read_image_bytes(p,limit);return false;}catch(const std::runtime_error&){return true;}
+        };
+        check(rejected(dir/L"not-present.heic",cpv::image_input_limit)&&rejected(dir,cpv::image_input_limit)&&
+              rejected(dir/L"zero.bin",cpv::image_input_limit)&&rejected(first,1),"bounded missing empty directory reads rejected");
+        check((GetFileAttributesW(first.c_str())&FILE_ATTRIBUTE_READONLY)!=0,"read-only attribute");
+        check(supportedExtension(L"x.HEIC")&&supportedExtension(L"x.HeIf")&&!supportedExtension(L"x.avif"),"extension inventory");
+        check(load(hwnd,first.wstring(),true)&&same(a)&&imageHasAlpha,"8-bit rotated alpha grid exact independent raster");
+        auto paintAlpha=[&](){
+            auto before=image.pixels;const unsigned w=image.width,h=image.height;
+            SendMessageW(hwnd,WM_COMMAND,Actual,0);
+            RECT client{};GetClientRect(hwnd,&client);auto v=viewRect(hwnd);
+            if(client.right<=0||client.bottom<=0||v.right<static_cast<LONG>(w)||v.bottom<static_cast<LONG>(h)||zoom!=1.0||pan.x||pan.y)return false;
+            Surface shot(static_cast<unsigned>(client.right),static_cast<unsigned>(client.bottom));
+            paintClient(hwnd,shot.dc);auto captured=shot.read();
+            const int left=(v.right-static_cast<int>(w))/2,top=(v.bottom-static_cast<int>(h))/2;
+            if(left<0||top<0||left+static_cast<int>(w)>client.right||top+static_cast<int>(h)>client.bottom)return false;
+            const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};bool partial=false;
+            for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+                const std::size_t src=(std::size_t(y)*w+x)*4,dst=(std::size_t(top+y)*captured.width+left+x)*4;
+                const unsigned alpha=before[src+3];partial|=alpha>0&&alpha<255;
+                for(unsigned k=0;k<3;++k)
+                    if(captured.pixels[dst+k]!=(unsigned(before[src+k])*alpha+bg[k]*(255-alpha)+127)/255)return false;
+            }
+            SendMessageW(hwnd,WM_COMMAND,Fit,0);return partial&&image.pixels==before;
+        };
+        check(paintAlpha(),"normal alpha paint exact");
+        SendMessageW(hwnd,WM_COMMAND,Rotate,0);check(same(oriented(a,1)),"memory rotation exact");
+        SendMessageW(hwnd,WM_COMMAND,RotateBack,0);check(same(a),"inverse rotation exact");
+        SendMessageW(hwnd,WM_COMMAND,ZoomIn,0);check(zoom>fit(hwnd),"zoom");
+        pan={10000,10000};clampPan(hwnd);check(pan.x<10000&&pan.y<10000,"pan clamp");
+        SendMessageW(hwnd,WM_COMMAND,Actual,0);SendMessageW(hwnd,WM_COMMAND,Fit,0);check(zoom==0,"actual and fit");
+        check(!load(hwnd,bad.wstring(),true)&&fs::path(current)==first&&same(a),"corrupt load rollback");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==last&&same(b)&&imageHasAlpha,"skip corrupt uppercase 10-bit alpha exact");
+        check(paintAlpha(),"10-bit alpha normal paint exact");
+        check(setFull(hwnd,true)&&full&&paintAlpha()&&same(b),"10-bit alpha fullscreen paint exact");
+        check(setFull(hwnd,false)&&!full,"exit fullscreen");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==bmp&&!imageHasAlpha&&!animation&&!animationTimer,"HEIF to BMP");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==jpg&&!imageHasAlpha&&!animation&&!animationTimer,"BMP to JPEG");
+        check(!navigate(hwnd,1,false,true),"mixed folder end");
+        check(navigate(hwnd,-1,false,true)&&fs::path(current)==bmp,"JPEG to BMP");
+        check(navigate(hwnd,-1,false,true)&&fs::path(current)==last&&same(b),"BMP to HEIF exact");
+        check(navigate(hwnd,-1,false,true)&&fs::path(current)==first&&same(a),"reopen original orientation exact");
+        check(startSlide(hwnd)&&slideTimer,"slideshow start");
+        SendMessageW(hwnd,WM_TIMER,slideTimer,0);check(fs::path(current)==last&&same(b),"slideshow HEIF advance");
+        SendMessageW(hwnd,WM_TIMER,slideTimer,0);check(fs::path(current)==bmp,"slideshow BMP advance");
+        SendMessageW(hwnd,WM_TIMER,slideTimer,0);check(fs::path(current)==jpg,"slideshow JPEG advance");
+        SendMessageW(hwnd,WM_TIMER,slideTimer,0);check(fs::path(current)==first&&same(a),"slideshow wrap exact");
+        SendMessageW(hwnd,WM_COMMAND,CmdExitFullscreen,0);check(!full&&!slideshow&&!slideTimer,"slideshow stop");
+        log<<"HEIF GUI operation qualification PASS\n";return log?0:101;
+    }catch(const std::exception&){return 102;}
 }
 int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=false,bool jpeg=false,bool progressive=false,bool multiscan=false,bool cmyk=false,bool png=false,bool tiff=false){
     try{
@@ -1807,6 +1875,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
         resultProbe=gifGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false);
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-gif-acl")==0)
         resultProbe=gifGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control-heif")==0)
+        resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-heif")==0)
+        resultProbe=heifGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-heif-acl")==0)
+        resultProbe=heifGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control-webp")==0)
         resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,false,true);
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-webp")==0)

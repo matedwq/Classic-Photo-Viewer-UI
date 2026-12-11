@@ -10,7 +10,8 @@ param(
     [switch]$Apng,
     [switch]$Gif,
     [switch]$Tiff,
-    [switch]$Webp
+    [switch]$Webp,
+    [switch]$Heif
 )
 $ErrorActionPreference = 'Stop'
 if ($Progressive -and $Multiscan) { throw 'Select one JPEG fixture mode' }
@@ -21,6 +22,7 @@ if ($Png -and $Apng) { throw 'Select one PNG fixture mode' }
 if ($Gif -and ($Jpeg -or $Png -or $Apng)) { throw 'Select one fixture mode' }
 if ($Tiff -and ($Jpeg -or $Png -or $Apng -or $Gif)) { throw 'Select one fixture mode' }
 if ($Webp -and ($Jpeg -or $Png -or $Apng -or $Gif -or $Tiff)) { throw 'Select one fixture mode' }
+if ($Heif -and ($Webp -or $Tiff -or $Gif -or $Png -or $Apng -or $Jpeg)) { throw 'Select one fixture mode' }
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $probe = Join-Path $build 'Release\cpv_visual_probe.exe'
 $sample = Join-Path $build 'visual\cpv-reference-fixture.bmp'
@@ -37,9 +39,25 @@ if ($Png -or $Apng) { $first = Join-Path $photos '01.png'; $last = Join-Path $ph
 if ($Gif) { $first = Join-Path $photos '01.gif'; $last = Join-Path $photos '03.GIF'; $bad = Join-Path $photos '02.gif' }
 if ($Tiff) { $first = Join-Path $photos '01.tif'; $last = Join-Path $photos '03.BTF'; $bad = Join-Path $photos '02.tiff' }
 if ($Webp) { $first = Join-Path $photos '01.webp'; $last = Join-Path $photos '03.WEBP'; $bad = Join-Path $photos '02.webp' }
+if ($Heif) { $first = Join-Path $photos '01.heic'; $last = Join-Path $photos '03.HEIF'; $bad = Join-Path $photos '02.heic' }
 [byte[]]$bytes = [IO.File]::ReadAllBytes($sample)
 if ($bytes.Length -lt 58 -or $bytes[0] -ne 66 -or $bytes[1] -ne 77) { throw 'Invalid generated BMP fixture' }
-if ($Webp) {
+if ($Heif) {
+    $fixtures = Join-Path $build 'heif-windows-fixtures'
+    $manifest = Get-Content -LiteralPath (Join-Path $fixtures 'manifest.json') -Raw | ConvertFrom-Json
+    if ($manifest.revision -cne $env:GITHUB_SHA -or @($manifest.files).Count -ne 4) { throw 'HEIF fixture provenance mismatch' }
+    foreach ($entry in $manifest.files) {
+        if ($entry.name -notin @('01.heic','03.HEIF','01.bgra','03.bgra')) { throw 'Unexpected HEIF fixture' }
+        if ((Get-FileHash -LiteralPath (Join-Path $fixtures $entry.name) -Algorithm SHA256).Hash -ine $entry.sha256) { throw 'HEIF fixture hash mismatch' }
+    }
+    Copy-Item -LiteralPath (Join-Path $fixtures '01.heic') -Destination $first
+    Copy-Item -LiteralPath (Join-Path $fixtures '03.HEIF') -Destination $last
+    Copy-Item -LiteralPath (Join-Path $fixtures '01.bgra') -Destination $reports
+    Copy-Item -LiteralPath (Join-Path $fixtures '03.bgra') -Destination $reports
+    [IO.File]::WriteAllBytes($bad,[byte[]]@(0,0,0,16,102,116,121,112,104,101,105,99,0,0,0,0))
+    [IO.File]::WriteAllBytes((Join-Path $photos '04.bmp'),$bytes)
+    [IO.File]::WriteAllBytes((Join-Path $photos '05.jpg'),[IO.File]::ReadAllBytes((Join-Path $build 'jpeg-wic\3.jpg')))
+} elseif ($Webp) {
     # Independently qualified 2x2 VP8L constant straight BGRA (10,20,30,128).
     # Hand-assembled ANMF with 6x4 canvas, two offset rectangles, 30/40ms.
     [IO.File]::WriteAllBytes($first,[byte[]]@(82,73,70,70,136,0,0,0,87,69,66,80,86,80,56,88,10,0,0,0,18,0,0,0,5,0,0,3,0,0,65,78,73,77,6,0,0,0,9,8,7,6,0,0,65,78,77,70,42,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,30,0,0,2,86,80,56,76,17,0,0,0,47,1,64,0,16,7,80,138,122,84,161,128,129,136,232,127,0,0,65,78,77,70,42,0,0,0,1,0,0,1,0,0,1,0,0,1,0,0,40,0,0,3,86,80,56,76,17,0,0,0,47,1,64,0,16,7,80,138,122,84,161,128,129,136,232,127,0,0))
@@ -159,6 +177,7 @@ if ($Apng) { $artifact = Join-Path $build 'readonly-apng-report'; if ($Acl) { $a
 if ($Gif) { $artifact = Join-Path $build 'readonly-gif-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-gif-acl-report' } }
 if ($Tiff) { $artifact = Join-Path $build 'readonly-tiff-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-tiff-acl-report' } }
 if ($Webp) { $artifact = Join-Path $build 'readonly-webp-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-webp-acl-report' } }
+if ($Heif) { $artifact = Join-Path $build 'readonly-heif-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-heif-acl-report' } }
 New-Item -ItemType Directory -Path $artifact -Force | Out-Null
 $savedAcls = @()
 try {
@@ -166,7 +185,7 @@ try {
         # Positive control: same token and same existing normal file/directory,
         # before adding deny rules. No actual write/delete operation.
         $control = Join-Path $reports 'access-control.txt'
-        $controlMode = if ($Webp) { '--access-control-webp' } elseif ($Tiff) { '--access-control-tiff' } elseif ($Gif) { '--access-control-gif' } elseif ($Png -or $Apng) { '--access-control-png' } elseif ($Jpeg) { '--access-control-jpeg' } else { '--access-control' }
+        $controlMode = if ($Heif) { '--access-control-heif' } elseif ($Webp) { '--access-control-webp' } elseif ($Tiff) { '--access-control-tiff' } elseif ($Gif) { '--access-control-gif' } elseif ($Png -or $Apng) { '--access-control-png' } elseif ($Jpeg) { '--access-control-jpeg' } else { '--access-control' }
         $p = Start-Process -FilePath $probe -WorkingDirectory $reports -ArgumentList @($controlMode,('"' + $photos + '"'),('"' + $control + '"')) -Wait -PassThru
         if (Test-Path -LiteralPath $control) { Get-Content -LiteralPath $control }
         if ($p.ExitCode -ne 0) { throw "ACL positive control failed: $($p.ExitCode)" }
@@ -207,10 +226,11 @@ try {
     if ($Gif) { $mode = if ($Acl) { '--readonly-gif-acl' } else { '--readonly-gif' } }
     if ($Tiff) { $mode = if ($Acl) { '--readonly-tiff-acl' } else { '--readonly-tiff' } }
     if ($Webp) { $mode = if ($Acl) { '--readonly-webp-acl' } else { '--readonly-webp' } }
+    if ($Heif) { $mode = if ($Acl) { '--readonly-heif-acl' } else { '--readonly-heif' } }
     $p = Start-Process -FilePath $probe -WorkingDirectory $reports -ArgumentList @($mode,('"' + $photos + '"'),('"' + $report + '"')) -Wait -PassThru
     if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report }
     if ($p.ExitCode -ne 0) { throw "Read-only operation probe failed: $($p.ExitCode)" }
-    if ($Tiff -or $Webp) {
+    if ($Tiff -or $Webp -or $Heif) {
         # Test-only Win32 enumeration on the runner's own window station/desktop.
         # Process.MainWindowHandle ignores invisible/owned windows and can
         # miss a real top-level viewer in a noninteractive runner session.
@@ -316,6 +336,7 @@ public static class CpvQualificationWindows {
     if ($Cmyk) { Write-Output 'CMYK/YCCK mixed-format read-only qualification PASS' }
     if ($Png) { Write-Output 'Static PNG and Adam7 mixed BMP/JPEG read-only and alpha painting qualification PASS' }
     if ($Webp) { Write-Output 'WebP GUI animation and strict read-only qualification PASS' }
+    if ($Heif) { Write-Output 'HEIF exact raster, mixed GUI and strict read-only qualification PASS' }
     Write-Output 'LastAccessTime excluded by design.'
 } finally {
     # Restore original test ACLs, directory first. Never touch any user paths.
