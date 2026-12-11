@@ -608,7 +608,7 @@ endif()
 
 # Test-only A/B control: explicit old transform object resolves the same symbol
 # before cpv_codec's static archive. No baseline code in the shipping viewer.
-add_executable(heif_benchmark_baseline tools/heif_benchmark.cpp tests/hevc_inverse_transform_g2a.cpp)
+add_executable(heif_benchmark_baseline tools/heif_benchmark.cpp tests/hevc_inverse_transform_g2a.cpp tests/hevc_picture_sao_g2b1.cpp)
 target_compile_definitions(heif_benchmark_baseline PRIVATE CPV_HEVC_BASELINE=1)
 target_link_libraries(heif_benchmark_baseline PRIVATE cpv_codec)
 if(MSVC)
@@ -619,3 +619,17 @@ if(WIN32)
 endif()
 add_executable(heif_phase_probe tools/heif_phase_probe.cpp)
 target_link_libraries(heif_phase_probe PRIVATE cpv_codec)
+
+# Incremental control: current inverse transform, previous picture SAO.
+add_executable(heif_benchmark_previous tools/heif_benchmark.cpp tests/hevc_picture_sao_g2b1.cpp)
+target_compile_definitions(heif_benchmark_previous PRIVATE CPV_HEVC_PREVIOUS=1)
+target_link_libraries(heif_benchmark_previous PRIVATE cpv_codec)
+add_executable(heif_phase_probe_previous tools/heif_phase_probe.cpp tests/hevc_picture_sao_g2b1.cpp)
+target_link_libraries(heif_phase_probe_previous PRIVATE cpv_codec)
+if(MSVC)
+  target_compile_options(heif_benchmark_previous PRIVATE /W4 /utf-8 /Gy /Gw)
+  target_compile_options(heif_phase_probe_previous PRIVATE /W4 /utf-8 /Gy /Gw)
+endif()
+if(WIN32)
+  target_link_libraries(heif_benchmark_previous PRIVATE psapi)
+endif()

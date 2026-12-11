@@ -1,5 +1,6 @@
 #include "hevc_picture_sao.hpp"
 #include <iostream>
+#include <algorithm>
 #include <stdexcept>
 int main(){try{
     using namespace cpv;unsigned cases=0,bad=0;
@@ -52,6 +53,44 @@ int main(){try{
         reject(ctus,false,bool(chroma));reject(ctus,true,bool(chroma),7);
         ++cases;
     }
+    // Compare fused picture path against the unchanged bounded region kernel:
+    // all EO directions, BO wrap, partial CTUs, degenerate planes, both depths
+    // and chroma geometries, and exact change counters.
+    unsigned extra=0;
+    for(unsigned depth:{8u,10u})for(unsigned chroma:{0u,1u})
+    for(unsigned w:{2u,18u,66u})for(unsigned h:{2u,14u,70u})
+    for(unsigned type:{1u,2u})for(unsigned edge=0;edge<4;++edge){
+        HevcReconstruction src;src.bit_depth=depth;src.chroma=chroma;
+        unsigned cols=(w+63)/64,rows=(h+63)/64;
+        std::vector<HevcFirstCtu> ctus(cols*rows);
+        for(unsigned c=0;c<(chroma?3u:1u);++c){
+            auto& p=src.planes[c];unsigned scale=c?2:1;
+            p.width=w/scale;p.height=h/scale;
+            for(unsigned y=0;y<p.height;++y)for(unsigned x=0;x<p.width;++x)
+                p.samples.push_back(static_cast<std::uint16_t>((x*73+y*131+x*y*17+c*29)&((1u<<depth)-1)));
+            for(auto& t:ctus)t.sao[c]={type,31,edge,{3,2,-2,-3}};
+        }
+        auto actual=src;
+        auto stats=hevc_sao_picture(actual,6,true,bool(chroma),ctus);
+        for(unsigned c=0;c<(chroma?3u:1u);++c){
+            const auto& p=src.planes[c];unsigned step=c?32:64;
+            std::uint64_t changed=0;
+            for(unsigned cy=0;cy<rows;++cy)for(unsigned cx=0;cx<cols;++cx){
+                unsigned x=cx*step,y=cy*step,rw=std::min(step,p.width-x),rh=std::min(step,p.height-y);
+                auto expected=hevc_sao_region(p.samples,p.width,p.height,x,y,rw,rh,depth,ctus[cy*cols+cx].sao[c]);
+                for(unsigned j=0;j<rh;++j)for(unsigned i=0;i<rw;++i){
+                    auto pos=std::size_t(y+j)*p.width+x+i;
+                    auto v=expected[j*rw+i];changed+=v!=p.samples[pos];
+                    if(actual.planes[c].samples[pos]!=v)throw std::runtime_error("fused SAO pixel mismatch");
+                }
+            }
+            if((type==1?stats.band_changed[c]:stats.edge_changed[c])!=changed)
+                throw std::runtime_error("fused SAO change count");
+        }
+        ++extra;
+    }
+    if(extra!=288)throw std::runtime_error("fused SAO coverage");
+    std::cout<<"HEVC fused SAO "<<extra<<" exact differential cases PASS\n";
     std::cout<<"HEVC picture SAO "<<cases<<" format/merge/halo cases; "<<bad<<" invalid rejected PASS\n";
     return cases==4&&bad==28?0:1;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -30,24 +30,31 @@ def compare(path,expected,kind,d):
         checksum=14695981039346656037
         for c in raster[8:]:checksum=((checksum^c)*1099511628211)&0xffffffffffffffff
         # Two independent isolated processes, alternating A/B order by fixture.
-        names=("heif_benchmark_baseline","heif_benchmark") if len(rows)%2==0 else ("heif_benchmark","heif_benchmark_baseline")
+        names=("heif_benchmark_baseline","heif_benchmark_previous","heif_benchmark") if len(rows)%2==0 else ("heif_benchmark","heif_benchmark_previous","heif_benchmark_baseline")
         results={name:json.loads(run(build/name,path)) for name in names}
-        q=results["heif_benchmark"];control=results["heif_benchmark_baseline"]
-        for measurement,variant in ((q,"candidate"),(control,"g2a_transform")):
+        q=results["heif_benchmark"];control=results["heif_benchmark_baseline"];previous=results["heif_benchmark_previous"]
+        for measurement,variant in ((q,"candidate"),(control,"g2a_transform"),(previous,"g2b1_sao")):
+            assert measurement["warm_repeats"]==(64 if w*h<=65536 else 1)
             assert measurement["variant"]==variant
             assert (measurement["width"],measurement["height"])==(w,h) and measurement["fnv64"]==str(checksum)
             assert len(measurement["decode_ms"])==5 and measurement["median_ms"]>0 and measurement["peak_rss_kib"]>0 and measurement["memory_metric"]=="linux_vm_hwm"
         row["baseline"]=control
-        row["speedup"]=control["median_ms"]/q["median_ms"]
+        row["previous"]=previous
+        row["cumulative_speedup"]=control["median_ms"]/q["median_ms"]
+        row["speedup"]=previous["median_ms"]/q["median_ms"]
         row["ab_order"]=names
         if kind=="direct" and w>=3840:
             phase=json.loads(run(build/"heif_phase_probe",path))
+            prev_phase=json.loads(run(build/"heif_phase_probe_previous",path))
             assert phase["fnv64"]==str(checksum) and phase["width"]==w and phase["height"]==h
             from math import isfinite
             keys=("parse_ms","visible_ms","color_ms","transform_ms","reconstruction_ms","deblock_ms","sao_ms","crop_ms")
             assert all(isfinite(phase[k]) and phase[k]>=0 for k in keys)
             assert abs(sum(phase[k] for k in keys[4:])-phase["visible_ms"])<=0.01
-            row["phase"]=phase
+            assert prev_phase["fnv64"]==str(checksum) and prev_phase["width"]==w and prev_phase["height"]==h
+            assert all(isfinite(prev_phase[k]) and prev_phase[k]>=0 for k in keys)
+            assert abs(sum(prev_phase[k] for k in keys[4:])-prev_phase["visible_ms"])<=0.01
+            row["phase"]=phase;row["previous_phase"]=prev_phase
         assert (q["width"],q["height"])==(w,h) and q["fnv64"]==str(checksum)
         assert len(q["decode_ms"])==5 and q["median_ms"]>0 and q["peak_rss_kib"]>0 and q["memory_metric"]=="linux_vm_hwm"
         assert path.read_bytes()==b
@@ -107,7 +114,7 @@ if len(large)==4:
     from math import prod
     speedup=prod(r["speedup"] for r in large)**0.25
     minimum=min(r["speedup"] for r in large)
-    ab_summary=dict(geomean_speedup=speedup,min_speedup=minimum,status="PASS" if speedup>=1.02 and minimum>=1/1.10 else "REVIEW",count=len(large))
+    ab_summary=dict(geomean_speedup=speedup,min_speedup=minimum,status="PASS" if speedup>=1.02 and minimum>=1/1.10 else "REVIEW",count=len(large),cumulative_geomean_speedup=prod(r["cumulative_speedup"] for r in large)**0.25)
     print("HEIF same-run large A/B:",json.dumps(ab_summary),flush=True)
 else:ok=False
 save("PASS" if ok else "FAIL")

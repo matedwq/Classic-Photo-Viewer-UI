@@ -27,14 +27,22 @@ int main(int argc,char** argv){try{
     if(!in.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())))throw std::runtime_error("read");
     in.close();const double read_ms=ms(start,Clock::now());
     std::vector<double> timings;std::uint64_t checksum=0;unsigned w=0,h=0;
+    unsigned repeats=1;
     for(unsigned i=0;i<5;++i){
+        double total=0;
+        const unsigned batch=i?repeats:1;
+        for(unsigned j=0;j<batch;++j){
         const auto a=Clock::now();auto im=cpv::decode_image(bytes);const auto b=Clock::now();
-        timings.push_back(ms(a,b));
-        if(timings.back()<=0||timings.back()>120000)throw std::runtime_error("decode duration guard");
+        const double elapsed=ms(a,b);
+        if(elapsed<=0||elapsed>120000)throw std::runtime_error("decode duration guard");
+        total+=elapsed;
         std::uint64_t v=14695981039346656037ull;
         for(auto c:im.pixels){v^=c;v*=1099511628211ull;}
         if(i&&(v!=checksum||w!=im.width||h!=im.height))throw std::runtime_error("non-deterministic decode");
         w=im.width;h=im.height;checksum=v;
+        }
+        timings.push_back(total/batch);
+        if(!i&&std::uint64_t(w)*h<=65536)repeats=64;
     }
     std::uint64_t rss=0;
     const char* memory_metric="unsupported";
@@ -63,11 +71,13 @@ int main(int argc,char** argv){try{
     const double median=(sorted[1]+sorted[2])/2;
 #ifdef CPV_HEVC_BASELINE
     constexpr const char* variant="g2a_transform";
+#elif defined(CPV_HEVC_PREVIOUS)
+    constexpr const char* variant="g2b1_sao";
 #else
     constexpr const char* variant="candidate";
 #endif
     std::cout<<std::setprecision(12)<<"{\"width\":"<<w<<",\"height\":"<<h<<",\"read_ms\":"<<read_ms
-             <<",\"first_decode_ms\":"<<timings[0]<<",\"median_ms\":"<<median
+             <<",\"warm_repeats\":"<<repeats<<",\"first_decode_ms\":"<<timings[0]<<",\"median_ms\":"<<median
              <<",\"min_ms\":"<<sorted.front()<<",\"max_ms\":"<<sorted.back()
              <<",\"variant\":\""<<variant<<"\",\"peak_rss_kib\":"<<rss<<",\"memory_metric\":\""<<memory_metric<<"\",\"megapixels_per_second\":"<<(double(w)*h/1000/median)
              <<",\"fnv64\":\""<<checksum<<"\",\"decode_ms\":[";

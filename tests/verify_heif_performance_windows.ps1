@@ -74,20 +74,33 @@ foreach ($e in $m.files) {
         $controlLog=Join-Path $out ($e.name+'.baseline.json')
         $controlExe=Join-Path $build 'Release\heif_benchmark_baseline.exe'
         $argsFile=@(('"' + $path + '"'))
+        $previousLog=Join-Path $out ($e.name+'.previous.json')
+        $previousExe=Join-Path $build 'Release\heif_benchmark_previous.exe'
         if ($rows.Count % 2 -eq 0) {
             Run-Bounded $controlExe $argsFile $controlLog (Join-Path $out ($e.name+'.baseline.error.log'))
+            Run-Bounded $previousExe $argsFile $previousLog (Join-Path $out ($e.name+'.previous.error.log'))
             Run-Bounded $benchmark $argsFile $log (Join-Path $out ($e.name+'.error.log'))
-            $row.ab_order=@('baseline','candidate')
+            $row.ab_order=@('baseline','previous','candidate')
         } else {
             Run-Bounded $benchmark $argsFile $log (Join-Path $out ($e.name+'.error.log'))
+            Run-Bounded $previousExe $argsFile $previousLog (Join-Path $out ($e.name+'.previous.error.log'))
             Run-Bounded $controlExe $argsFile $controlLog (Join-Path $out ($e.name+'.baseline.error.log'))
-            $row.ab_order=@('candidate','baseline')
+            $row.ab_order=@('candidate','previous','baseline')
         }
         $q=Get-Content -LiteralPath $log -Raw | ConvertFrom-Json
         $control=Get-Content -LiteralPath $controlLog -Raw | ConvertFrom-Json
         if ($q.variant -cne 'candidate' -or $control.variant -cne 'g2a_transform' -or $control.width -ne $e.width -or $control.height -ne $e.height -or $control.fnv64 -cne $e.fnv64 -or @($control.decode_ms).Count -ne 5 -or $control.median_ms -le 0 -or $control.peak_rss_kib -le 0 -or $control.memory_metric -cne 'windows_peak_working_set') { throw 'Baseline raster/timing' }
+        $previous=Get-Content -LiteralPath $previousLog -Raw | ConvertFrom-Json
+        if ($previous.variant -cne 'g2b1_sao' -or $previous.width -ne $e.width -or $previous.height -ne $e.height -or $previous.fnv64 -cne $e.fnv64 -or @($previous.decode_ms).Count -ne 5 -or $previous.median_ms -le 0 -or $previous.peak_rss_kib -le 0 -or $previous.memory_metric -cne 'windows_peak_working_set') { throw 'Previous raster/timing' }
+        $expectedRepeats=1
+        if ([long]$e.width*$e.height -le 65536) { $expectedRepeats=64 }
+        foreach ($v in @($q,$control,$previous)) {
+            if ($v.warm_repeats -ne $expectedRepeats -or $v.median_ms -le 0) { throw 'Warm repeat contract' }
+        }
         $row.baseline=$control
-        $row.speedup=$control.median_ms/$q.median_ms
+        $row.previous=$previous
+        $row.cumulative_speedup=$control.median_ms/$q.median_ms
+        $row.speedup=$previous.median_ms/$q.median_ms
         if ($e.width -ge 3840) {
             $phaseLog=Join-Path $out ($e.name+'.phase.json')
             Run-Bounded (Join-Path $build 'Release\heif_phase_probe.exe') $argsFile $phaseLog (Join-Path $out ($e.name+'.phase.error.log'))
@@ -99,7 +112,17 @@ foreach ($e in $m.files) {
             $phaseSum=$phase.reconstruction_ms+$phase.deblock_ms+$phase.sao_ms+$phase.crop_ms
             if ([Math]::Abs($phaseSum-$phase.visible_ms) -gt 0.01) { throw 'Phase sum mismatch' }
             if ($phase.fnv64 -cne $e.fnv64 -or $phase.width -ne $e.width -or $phase.height -ne $e.height -or $phase.parse_ms -lt 0 -or $phase.visible_ms -lt 0 -or $phase.color_ms -lt 0 -or $phase.transform_ms -lt 0) { throw 'Phase profile raster/timing' }
+            $previousPhaseLog=Join-Path $out ($e.name+'.previous.phase.json')
+            Run-Bounded (Join-Path $build 'Release\heif_phase_probe_previous.exe') $argsFile $previousPhaseLog (Join-Path $out ($e.name+'.previous.phase.error.log'))
+            $previousPhase=Get-Content -LiteralPath $previousPhaseLog -Raw | ConvertFrom-Json
+            if ($previousPhase.fnv64 -cne $e.fnv64 -or $previousPhase.width -ne $e.width -or $previousPhase.height -ne $e.height) { throw 'Previous phase raster' }
+            foreach ($key in @('parse_ms','visible_ms','color_ms','transform_ms','reconstruction_ms','deblock_ms','sao_ms','crop_ms')) {
+                $v=$previousPhase.PSObject.Properties[$key]
+                if ($null -eq $v -or $null -eq $v.Value -or [double]::IsNaN([double]$v.Value) -or [double]::IsInfinity([double]$v.Value) -or [double]$v.Value -lt 0) { throw "Invalid previous phase metric $key" }
+            }
+            if ([Math]::Abs($previousPhase.reconstruction_ms+$previousPhase.deblock_ms+$previousPhase.sao_ms+$previousPhase.crop_ms-$previousPhase.visible_ms) -gt 0.01) { throw 'Previous phase sum mismatch' }
             $row.phase=$phase
+            $row.previous_phase=$previousPhase
         }
         if ($q.width -ne $e.width -or $q.height -ne $e.height -or $q.fnv64 -cne $e.fnv64 -or @($q.decode_ms).Count -ne 5 -or $q.median_ms -le 0 -or $q.peak_rss_kib -le 0 -or $q.memory_metric -cne 'windows_peak_working_set') { throw 'Benchmark raster/timing' }
         if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $e.sha256) { throw 'Source modified' }
@@ -141,6 +164,9 @@ try {
     if ($check['status'] -ne 'REVIEW' -or [Math]::Abs($check['min_speedup']-0.8) -gt 1e-9) { throw 'A/B summary synthetic REVIEW contract' }
     Write-Output 'HEIF Windows A/B aggregation contract: PASS'
     $abSummary=Get-LargeAbSummary $rows
+    $cum=1.0
+    foreach ($r in @($rows | Where-Object { $_['measurement'].width -ge 3840 })) { $cum*=[double]$r['cumulative_speedup'] }
+    $abSummary['cumulative_geomean_speedup']=[Math]::Pow($cum,0.25)
     Write-Output ("HEIF same-run large A/B: " + (ConvertTo-Json -Compress -InputObject $abSummary))
     Save-Report 'PASS'
 } catch {

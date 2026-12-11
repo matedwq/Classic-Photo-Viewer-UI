@@ -1,11 +1,53 @@
 #include "hevc_picture_sao.hpp"
 #include <algorithm>
+#include <cstdlib>
+#include <cstddef>
 #include <stdexcept>
 namespace cpv {
 namespace {
 [[noreturn]] void fail(const char* s){throw std::runtime_error(s);}
 bool equal(const HevcSaoComponent& a,const HevcSaoComponent& b){
     return a.type==b.type&&a.band==b.band&&a.edge==b.edge&&a.offsets==b.offsets;
+}
+// Caller has validated the complete immutable plane and every CTU parameter.
+// Destination starts as a copy; missing picture-edge neighbours stay unchanged.
+// Fuse filtering, output and change counting without per-CTU allocations.
+std::uint64_t filter_region(const HevcSamplePlane& p,std::vector<std::uint16_t>& dst,
+    unsigned x,unsigned y,unsigned rw,unsigned rh,unsigned depth,const HevcSaoComponent& z){
+    const int max=(1<<depth)-1;
+    std::uint64_t changed=0;
+    if(z.type==1){
+        std::array<int,32> offsets{};
+        for(unsigned k=0;k<4;++k)offsets[(z.band+k)&31]=z.offsets[k];
+        for(unsigned j=y;j<y+rh;++j){
+            auto pos=std::size_t(j)*p.width+x;
+            const auto* src=p.samples.data()+pos;auto* out=dst.data()+pos;
+            for(unsigned i=0;i<rw;++i){
+                int v=src[i],q=std::clamp(v+offsets[v>>(depth-5)],0,max);
+                out[i]=static_cast<std::uint16_t>(q);changed+=v!=q;
+            }
+        }
+    }else{
+        constexpr int dx[]{1,0,1,-1},dy[]{0,1,1,1};
+        const auto ax=unsigned(std::abs(dx[z.edge])),ay=unsigned(dy[z.edge]);
+        const unsigned x0=std::max(x,ax),x1=std::min(x+rw,p.width-ax);
+        const unsigned y0=std::max(y,ay),y1=std::min(y+rh,p.height-ay);
+        if(x0>=x1||y0>=y1)return 0;
+        const auto delta=std::ptrdiff_t(dy[z.edge])*p.width+dx[z.edge];
+        const int offsets[]{z.offsets[0],z.offsets[1],0,z.offsets[2],z.offsets[3]};
+        for(unsigned j=y0;j<y1;++j){
+            auto pos=std::size_t(j)*p.width+x0;
+            const auto* src=p.samples.data()+pos;
+            const auto* a=src-delta;const auto* b=src+delta;auto* out=dst.data()+pos;
+            for(unsigned i=0;i<x1-x0;++i){
+                int v=src[i],av=a[i],bv=b[i];
+                int cls=(v>av)-(v<av)+(v>bv)-(v<bv);
+                int q=std::clamp(v+offsets[cls+2],0,max);
+                out[i]=static_cast<std::uint16_t>(q);changed+=v!=q;
+            }
+        }
+    }
+    return changed;
 }
 }
 HevcPictureSaoStats hevc_sao_picture(HevcReconstruction& image,unsigned log,
@@ -63,12 +105,8 @@ HevcPictureSaoStats hevc_sao_picture(HevcReconstruction& image,unsigned log,
             const auto& z=ctus[std::size_t(cy)*cols+cx].sao[c];
             if(!z.type)continue;
             unsigned x=cx*step,y=cy*step,rw=std::min(step,p.width-x),rh=std::min(step,p.height-y);
-            auto region=hevc_sao_region(p.samples,p.width,p.height,x,y,rw,rh,depth,z);
             auto& changed=z.type==1?stats.band_changed[c]:stats.edge_changed[c];
-            for(unsigned j=0;j<rh;++j)for(unsigned i=0;i<rw;++i){
-                auto pos=std::size_t(y+j)*p.width+x+i;
-                auto v=region[std::size_t(j)*rw+i];changed+=v!=p.samples[pos];dst[pos]=v;
-            }
+            changed+=filter_region(p,dst,x,y,rw,rh,depth,z);
         }
         p.samples.swap(dst);
     }
