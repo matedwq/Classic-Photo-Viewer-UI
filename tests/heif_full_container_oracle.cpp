@@ -10,9 +10,9 @@ void check(heif_error e){
     if(e.code!=heif_error_Ok)throw std::runtime_error(e.message?e.message:"libheif");
 }
 int main(int argc,char**argv){try{
-    if(argc!=3)throw std::runtime_error("usage: oracle file rgba|planes");
+    if(argc!=3)throw std::runtime_error("usage: oracle file rgba|planes|raw");
     const std::string mode=argv[2];
-    if(mode!="rgba"&&mode!="planes")throw std::runtime_error("mode");
+    if(mode!="rgba"&&mode!="planes"&&mode!="raw")throw std::runtime_error("mode");
     check(heif_init(nullptr));struct Finish{~Finish(){heif_deinit();}} finish;
     std::unique_ptr<heif_context,decltype(&heif_context_free)> ctx(heif_context_alloc(),heif_context_free);
     if(!ctx)throw std::runtime_error("context");
@@ -24,10 +24,10 @@ int main(int argc,char**argv){try{
     const bool alpha=heif_image_handle_has_alpha_channel(h);
     std::unique_ptr<heif_decoding_options,decltype(&heif_decoding_options_free)> opts(heif_decoding_options_alloc(),heif_decoding_options_free);
     if(!opts)throw std::runtime_error("options");
-    opts->ignore_transformations=mode=="planes";
+    opts->ignore_transformations=mode!="rgba";
     heif_image* im=nullptr;
-    check(heif_decode_image(h,&im,mode=="rgba"?heif_colorspace_RGB:heif_colorspace_YCbCr,
-          mode=="rgba"?heif_chroma_interleaved_RGBA:heif_chroma_420,opts.get()));
+    check(heif_decode_image(h,&im,mode=="rgba"?heif_colorspace_RGB:(mode=="raw"?heif_colorspace_undefined:heif_colorspace_YCbCr),
+          mode=="rgba"?heif_chroma_interleaved_RGBA:(mode=="raw"?heif_chroma_undefined:heif_chroma_420),opts.get()));
     std::unique_ptr<heif_image,decltype(&heif_image_release)> image(im,heif_image_release);
     if(mode=="rgba"){
         int stride=0;auto p=heif_image_get_plane_readonly(im,heif_channel_interleaved,&stride);
@@ -39,6 +39,7 @@ int main(int argc,char**argv){try{
         }
         std::cout<<'\n';
     }else{
+        if(heif_image_get_colorspace(im)!=heif_colorspace_YCbCr||heif_image_get_chroma_format(im)!=heif_chroma_420)throw std::runtime_error("reference native format is not YCbCr420");
         const heif_channel channels[]={heif_channel_Y,heif_channel_Cb,heif_channel_Cr,heif_channel_Alpha};
         for(int c=0;c<4;++c){
             if(c==3&&!alpha)continue;

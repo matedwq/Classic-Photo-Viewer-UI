@@ -1,4 +1,4 @@
-"""P3.2e.3a: independent full-container discovery and exact baseline qualification.
+"""P3.2e.3a-R1: independent full-container discovery and exact baseline qualification.
 Do not treat different RGB interpolation or diagnostic exclusions as full PASS.
 The oracle receives complete HEIC files, not native-extracted NALs.
 """
@@ -9,7 +9,7 @@ import subprocess
 import sys
 from hevc_color_reference import bgra
 
-native,oracle,build,out=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:])
+native,oracle,visible,items,build,out=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:])
 out.mkdir(parents=True,exist_ok=True)
 rows=[]
 def run(exe,*args):
@@ -33,47 +33,128 @@ def planes(s):
         result[c]=(w,h,v);depths[c]=d
     assert set(result) in ({0,1,2},{0,1,2,3}) and depths[0]==depths[1]==depths[2]
     return result,depths
+FLAGS=("profile","sublayers","pcm","scaling","transform_skip","bypass","range_tools","tiles","wpp","multi_slice","field","sample")
+def scope_records(s):
+    data={};skips={};item=None
+    for line in s.splitlines():
+        tag,*p=line.split()
+        if tag=="SKIP":
+            i,mask=map(int,p)
+            assert item is None and i not in data and i not in skips and mask
+            skips[i]=dict(mask=mask,flags=[name for bit,name in enumerate(FLAGS) if mask&(1<<bit)])
+        elif tag=="ITEM":
+            i,d,ch,*geometry=map(int,p)
+            assert item is None and i not in data and i not in skips
+            item=i;data[i]=dict(depth=d,chroma=ch,geometry=geometry,planes={})
+        elif tag=="PLANE":
+            c,w,h,*v=map(int,p)
+            assert item is not None and c not in data[item]["planes"] and len(v)==w*h
+            data[item]["planes"][c]=(w,h,v)
+        elif tag=="END":
+            assert item is not None and p==[str(item)]
+            assert set(data[item]["planes"])==({0,1,2} if data[item]["chroma"] else {0})
+            item=None
+        else:raise AssertionError(tag)
+    assert item is None
+    return data,skips
+def plane_stats(a,b,ad,bd):
+    result={}
+    for c in sorted(set(a)|set(b)):
+        if c not in a or c not in b:
+            result[str(c)]={"missing":"native" if c not in a else "reference"};continue
+        w,h,v=a[c];rw,rh,q=b[c]
+        entry=dict(native_size=[w,h],reference_size=[rw,rh],native_depth=ad[c],reference_depth=bd[c])
+        if (w,h)==(rw,rh):
+            entry.update(stats(v,q))
+            if v!=q:
+                i=next(i for i,(x,y) in enumerate(zip(v,q)) if x!=y)
+                entry["first"]=[i%w,i//w,v[i],q[i]]
+        result[str(c)]=entry
+    return result
+def rotate_values(values,w,h,turn):
+    r=[values[y*w:(y+1)*w] for y in range(h)]
+    for _ in range(turn):r=[list(x) for x in zip(*r)][::-1]
+    return len(r[0]),len(r),[x for row in r for x in row]
+def alpha_differential(row,ps,ds,native_raster,ref_raster):
+    if 3 not in ps:return
+    w,h,a=ps[3];maximum=(1<<ds[3])-1
+    rounded=[(v*255+maximum//2)//maximum for v in a]
+    truncated=[v*255//maximum for v in a]
+    turn=0
+    if row["group"]=="alpha-graph":
+        f=row["file"]
+        turn=3 if "-grid-direct." in f else 1 if "-direct-grid." in f or "-grid-grid." in f else 0
+    row["alpha_expected_turn"]=turn
+    for name,ras in (("native",native_raster),("reference",ref_raster)):
+        if ras is None:continue
+        rw,rh,rv=ras
+        for rounding,values in (("rounded",rounded),("truncated",truncated)):
+            ew,eh,v=rotate_values(values,w,h,turn)
+            if (rw,rh)==(ew,eh):
+                row[name+"_alpha_rotated_"+rounding]=stats(rv[3::4],v)
+            if (rw,rh)==(w,h):
+                row[name+"_alpha_unrotated_"+rounding]=stats(rv[3::4],values)
+
 def save():
     (out/"report.json").write_text(json.dumps(dict(
-        stage="P3.2e.3a",scope="full-container discovery, exact known-colour direct baseline; discrepancies remain open",
+        stage="P3.2e.3a-R1",scope="full-container discovery, exact known-colour direct baseline; discrepancies remain open",
         cases=rows),indent=2))
 def check(group,path,expected_hash=None,config=None,expected_alpha=None):
     raw=path.read_bytes();digest=hashlib.sha256(raw).hexdigest()
     if expected_hash:assert digest==expected_hash
     row=dict(group=group,file=path.name,sha256=digest,bytes=len(raw),baseline=config is not None)
     try:
+        native_raster=ref_raster=None
+        vi=run(visible,path);row["visible_exit"]=vi.returncode
+        if vi.returncode:row["visible_error"]=vi.stderr[-1500:]
+        else:
+            coded,skips=scope_records(vi.stdout);row["scope_deferred"]=skips
+        ip=run(items,path);assert ip.returncode==0,ip.stderr
+        primary=int(ip.stdout.splitlines()[0].split()[0]);row["primary_id"]=primary
         q=run(oracle,path,"rgba");row["reference_exit"]=q.returncode
         n=run(native,path);row["native_exit"]=n.returncode
         if q.returncode:row["reference_error"]=q.stderr[-1500:]
         if n.returncode:row["native_error"]=n.stderr[-1500:]
         if not q.returncode:
-            rw,rh,rv=raster(q.stdout,True);has_alpha=int(q.stdout.split()[2])
+            rw,rh,rv=raster(q.stdout,True);ref_raster=(rw,rh,rv);has_alpha=int(q.stdout.split()[2])
             assert has_alpha in (0,1)
             row.update(reference_size=[rw,rh],reference_alpha=has_alpha)
             if expected_alpha is not None:row["reference_alpha_expected"]=has_alpha==expected_alpha
             row["reference_alpha_range"]=[min(rv[3::4]),max(rv[3::4])]
         if not n.returncode:
-            nw,nh,nv=raster(n.stdout);row["native_size"]=[nw,nh]
+            nw,nh,nv=raster(n.stdout);native_raster=(nw,nh,nv);row["native_size"]=[nw,nh]
         if not q.returncode and not n.returncode:
             row["same_geometry"]=(rw,rh)==(nw,nh)
             if row["same_geometry"]:
                 row["rgb"]=stats([v for i,v in enumerate(nv) if i%4!=3],[v for i,v in enumerate(rv) if i%4!=3])
                 row["alpha"]=stats(nv[3::4],rv[3::4])
-        # Independent raw samples are from the complete HEIF graph, with transforms
-        # disabled. RGBA output above still exercises the library's transforms.
-        p=run(oracle,path,"planes");row["planes_exit"]=p.returncode
-        if p.returncode:row["planes_error"]=p.stderr[-1500:]
-        else:
-            ps,ds=planes(p.stdout)
-            row["raw_planes"]={str(c):[v[0],v[1],ds[c]] for c,v in ps.items()}
+        # Forced and codec-native decode are separate observations. Neither
+        # a conversion failure nor a RGB policy difference is silently waived.
+        reference_planes={}
+        for mode in ("planes","raw"):
+            p=run(oracle,path,mode);row[mode+"_exit"]=p.returncode
+            if p.returncode:
+                row[mode+"_error"]=p.stderr[-1500:];continue
+            ps,ds=planes(p.stdout);reference_planes[mode]=(ps,ds)
+            row[mode+"_geometry"]={str(c):[v[0],v[1],ds[c]] for c,v in ps.items()}
             if 3 in ps:
-                a=ps[3][2];row["raw_alpha_range"]=[min(a),max(a)]
-            if config is not None and not n.returncode:
+                a=ps[3][2];row[mode+"_alpha_range"]=[min(a),max(a)]
+            if not vi.returncode and primary in coded:
+                cp=coded[primary];native_planes=cp["planes"]
+                row[mode+"_vs_native_planes"]=plane_stats(native_planes,{c:v for c,v in ps.items() if c!=3},
+                    {c:cp["depth"] for c in native_planes},ds)
+            if config is not None and native_raster is not None:
                 assert set(ps)=={0,1,2} and ps[0][:2]==(nw,nh)
                 d,m,r,l=config;assert ds[0]==d
                 expect=bgra(ps,d,m,r,l)
                 if nv!=expect:expect=bgra(ps,d,m,r,l,True)
-                row["exact_policy"]=stats(nv,expect)
+                row["exact_policy" if mode=="raw" else "forced_exact_policy"]=stats(nv,expect)
+        if len(reference_planes)==2:
+            a,ad=reference_planes["raw"];b,bd=reference_planes["planes"]
+            row["raw_vs_forced"]=plane_stats(a,b,ad,bd)
+        if "raw" in reference_planes:
+            ps,ds=reference_planes["raw"]
+            alpha_differential(row,ps,ds,native_raster,ref_raster)
         row["unchanged"]=path.read_bytes()==raw
     except Exception as e:
         row["error"]=repr(e)
@@ -110,16 +191,19 @@ for g,rs in groups.items():
         same_geometry=sum(r.get("same_geometry",False) for r in rs),
         alpha_exact=sum(r.get("alpha",{}).get("different")==0 for r in rs),
         rgb_exact=sum(r.get("rgb",{}).get("different")==0 for r in rs),
-        raw_ok=sum(r.get("planes_exit")==0 for r in rs),
+        forced_ok=sum(r.get("planes_exit")==0 for r in rs),
+        raw_ok=sum(r.get("raw_exit")==0 for r in rs),
+        forced_exact_policy=sum(r.get("forced_exact_policy",{}).get("different")==0 for r in rs),
+        raw_direct_plane_exact=sum(bool(r.get("raw_vs_native_planes")) and all(p.get("different")==0 and p.get("native_depth")==p.get("reference_depth") for p in r["raw_vs_native_planes"].values()) for r in rs),
         exact_policy=sum(r.get("exact_policy",{}).get("different")==0 for r in rs))
 # Discovery is a separately named gate: preserve every discrepancy and require
 # independent successful full-container decoding in each category. The 24
 # known-colour direct images must also match the independent full-container
 # samples under the established H.273/siting policy exactly.
 baseline=groups["known-colour-direct"]
-ok=all(r.get("unchanged") and "error" not in r for r in rows) and all(
+ok=all(r.get("unchanged") and r.get("visible_exit")==0 and "error" not in r for r in rows) and all(
     s["reference_ok"]>0 and s["same_geometry"]>0 for s in summary.values()) and all(
-    r.get("exact_policy",{}).get("different")==0 and r.get("reference_alpha_expected") and r.get("same_geometry") for r in baseline)
+    r.get("exact_policy",{}).get("different")==0 and bool(r.get("raw_vs_native_planes")) and all(p.get("different")==0 and p.get("native_depth")==p.get("reference_depth") for p in r["raw_vs_native_planes"].values()) and r.get("reference_alpha_expected") and r.get("same_geometry") for r in baseline)
 status="PASS_DISCOVERY" if ok else "FAIL_DISCOVERY"
 (out/"report.json").write_text(json.dumps(dict(status=status,full_qualification="PENDING",
     summary=summary,cases=rows),indent=2))

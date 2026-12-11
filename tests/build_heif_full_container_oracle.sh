@@ -17,4 +17,4 @@ ldd "$build/heif_full_container_oracle" | tee "$build/heif-full-container/oracle
 grep -F "libheif.so.1 => $lib/libheif.so.1" "$build/heif-full-container/oracle-ldd.txt"
 ! grep -F 'not found' "$build/heif-full-container/oracle-ldd.txt"
 cp "$sdk/package-sha256.txt" "$build/heif-full-container/package-sha256.txt"
-python3 tests/verify_heif_full_container.py "$build/heif_alpha_probe" "$build/heif_full_container_oracle" "$build" "$build/heif-full-container"
+python3 tests/verify_heif_full_container.py "$build/heif_alpha_probe" "$build/heif_full_container_oracle" "$build/hevc_visible_probe" "$build/heif_items_probe" "$build" "$build/heif-full-container"
