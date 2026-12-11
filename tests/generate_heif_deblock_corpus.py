@@ -19,7 +19,21 @@ for w,h in ((64,64),(128,96)):
                     v=list(map(int,ref.stdout.split()))
                     assert len(v)==6 and v[3]==depth and v[5]==0
                     raw=path.read_bytes()
-                    row.update(sha256=hashlib.sha256(raw).hexdigest(),bytes=len(raw),reference=v)
+                    # Only generated fixture files are inspected here; verify
+                    # the real encoder's hvcC profile before claiming coverage.
+                    assert raw.count(b"hvcC")==1,"unexpected config count"
+                    offset=raw.index(b"hvcC")
+                    size=int.from_bytes(raw[offset-4:offset],"big")
+                    assert 31<=size<=len(raw)-(offset-4)
+                    hv=raw[offset+4:offset+size-4]
+                    assert hv[0]==1 and len(hv)>=23
+                    profile=hv[1]&31
+                    compatibility=int.from_bytes(hv[2:6],"big")
+                    row.update(sha256=hashlib.sha256(raw).hexdigest(),bytes=len(raw),reference=v,
+                               profile=profile,compatibility=compatibility)
+                    # Record without stopping the corpus here: the mandatory
+                    # independent picture gate also checks actual SPS scope.
+                    row["expected_profile"]=3 if depth==8 else 2
                     native=subprocess.run([str(probe),str(path)],capture_output=True,text=True,timeout=120,check=True)
                     got=list(map(int,native.stdout.split()))
                     assert len(got)==7 and got[:6]==v and got[6]==1,(got,v)

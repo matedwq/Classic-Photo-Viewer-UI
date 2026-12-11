@@ -34,6 +34,22 @@ int main(int argc,char** argv){try{
         ok(heif_encoder_set_parameter(enc,"x265:aq-mode","0"));
         ok(heif_encoder_set_parameter(enc,"x265:cutree","0"));
         ok(heif_encoder_set_parameter(enc,"x265:deblock","0:0"));
+        // x265 CQP normally biases I pictures by -6*log2(ipFactor).
+        // Set it explicitly so the requested luma QP is the actual I QP.
+        ok(heif_encoder_set_parameter(enc,"x265:ipratio","1.0"));
+        if(depth==10){
+            // libheif 1.17.6 applies main10-intra and totalFrames=1.
+            // x265 3.5 chooses RExt when either intra-only constraint applies.
+            // Override both signaling inputs, not the emitted headers.
+            // Still supply exactly one picture; no inter frames are generated.
+            ok(heif_encoder_set_parameter(enc,"x265:total-frames","2"));
+            ok(heif_encoder_set_parameter(enc,"x265:keyint","2"));
+            ok(heif_encoder_set_parameter(enc,"x265:min-keyint","1"));
+            ok(heif_encoder_set_parameter(enc,"x265:bframes","0"));
+            ok(heif_encoder_set_parameter(enc,"x265:rc-lookahead","0"));
+            ok(heif_encoder_set_parameter(enc,"x265:open-gop","0"));
+            ok(heif_encoder_set_parameter(enc,"x265:scenecut","0"));
+        }
     }
     heif_image* im=nullptr;ok(heif_image_create(w,h,heif_colorspace_YCbCr,heif_chroma_420,&im));
     Image image(im,heif_image_release);

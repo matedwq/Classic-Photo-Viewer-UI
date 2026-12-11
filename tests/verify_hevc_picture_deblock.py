@@ -161,9 +161,18 @@ for directory in ((base,) if active_mode else (base,extended)):
             native_data,skip=native_records(run(native,p).stdout)
             streams=annexb(p,raw);assert set(streams)==set(native_data)|set(skip)
             for i,flag in skip.items():
-                rows.append(dict(file=p.name,item=i,status="DEFERRED",flags=flag));skipped+=1
+                row=dict(file=p.name,item=i,status="DEFERRED",flags=flag)
+                if active_mode:
+                    row.update(depth=entry["depth"],requested_qp=entry["requested_qp"],
+                               profile=entry.get("profile"),expected_profile=entry.get("expected_profile"))
+                    print("HEVC active scope:",row,flush=True)
+                rows.append(row);skipped+=1
             for i,d in native_data.items():
-                row=dict(file=p.name,item=i,status="FAIL",input_sha256=digest)
+                row=dict(file=p.name,item=i,status="FAIL",input_sha256=digest,
+                         depth=d["depth"],chroma=d["chroma"],disabled=d["disabled"],stats=d["stats"])
+                if active_mode:
+                    row.update(profile=entry["profile"],expected_profile=entry["expected_profile"],
+                               requested_qp=entry["requested_qp"])
                 try:
                     sample=out/"reference-input.hevc";sample.write_bytes(streams[i])
                     ref,trace=reference_planes(sample)
@@ -171,16 +180,16 @@ for directory in ((base,) if active_mode else (base,extended)):
                     # Compare all coded planes, not synthesized chroma.
                     if d["chroma"]:assert set(ref)=={0,1,2}
                     mismatch=difference(d["planes"],ref)
-                    if mismatch:
-                        row["first_mismatch"]=mismatch
-                        raise AssertionError("deblocked plane mismatch")
+                    if mismatch:row["first_mismatch"]=mismatch
                     if active_mode:
                         changes,qps,dst=prefilter_from_trace(trace,ref,d["depth"])
+                        row.update(reference_changed=changes,actual_qps=sorted(qps),dst_blocks=dst)
+                        assert not mismatch,"deblocked plane mismatch"
+                        assert entry["profile"]==entry["expected_profile"],("fixture profile mismatch",entry["profile"],entry["expected_profile"])
                         assert qps and all(-6*(d["depth"]-8)<=q<=51 for q in qps)
-                        assert entry["requested_qp"] in qps,("requested QP absent in actual luma trace",entry["requested_qp"],sorted(qps))
+                        assert qps=={entry["requested_qp"]},("actual CQP mismatch",entry["requested_qp"],sorted(qps))
                         for c in changes:
                             assert bool(changes[c])==bool(d["stats"][c][2]),("native/reference activity mismatch",c,changes[c],d["stats"][c])
-                        row.update(reference_changed=changes,actual_qps=sorted(qps),dst_blocks=dst,requested_qp=entry["requested_qp"])
                         actual_qps.update(qps);dst_blocks+=dst
                         if any(changes.values()):
                             active_items+=1
@@ -188,6 +197,8 @@ for directory in ((base,) if active_mode else (base,extended)):
                         key=str(d["depth"])
                         acc=active_depths.setdefault(key,[0,0,0])
                         for c,value in changes.items():acc[c]+=value
+                    elif mismatch:
+                        raise AssertionError("deblocked plane mismatch")
                     n=sum(len(v[2]) for v in d["planes"].values())
                     row.update(status="PASS",samples=n,depth=d["depth"],chroma=d["chroma"],disabled=d["disabled"],stats=d["stats"])
                     passed+=1;samples+=n;disabled+=d["disabled"]
@@ -196,6 +207,7 @@ for directory in ((base,) if active_mode else (base,extended)):
                         totals[str(c)]=[x+y for x,y in zip(totals[str(c)],stats)]
                 except Exception as e:
                     row["error"]=str(e);failed+=1;print(row,flush=True)
+                if active_mode:print("HEVC active item:",row,flush=True)
                 rows.append(row);save("IN_PROGRESS")
             assert p.read_bytes()==raw
         except Exception as e:
