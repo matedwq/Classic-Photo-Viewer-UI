@@ -6,7 +6,7 @@ $fixtures=Join-Path $build 'heif-performance-fixtures'
 $out=Join-Path $build 'heif-performance-windows'
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 $m=Get-Content -LiteralPath (Join-Path $fixtures 'manifest.json') -Raw | ConvertFrom-Json
-if ($m.revision -cne $env:GITHUB_SHA -or @($m.files).Count -ne 8) { throw 'Fixture revision/count' }
+if ($m.revision -cne $env:GITHUB_SHA -or @($m.files).Count -ne 12 -or $m.expected_count -ne 12) { throw 'Fixture revision/count' }
 $rows=@()
 function Save-Report([string]$status) {
     $cpu=(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)
@@ -80,6 +80,6 @@ foreach ($e in $m.files) {
     Write-Output ("HEIF Windows performance: " + (ConvertTo-Json -InputObject $row -Depth 8 -Compress))
 }
 if (Test-Path -LiteralPath (Join-Path $out 'native.tmp')) { Remove-Item -LiteralPath (Join-Path $out 'native.tmp') }
-if (@($rows | Where-Object {$_.status -eq 'PASS'}).Count -ne 8) { Save-Report 'FAIL';throw 'HEIF Windows baseline failed' }
+if (@($rows | Where-Object {$_.status -eq 'PASS'}).Count -ne 12) { Save-Report 'FAIL';throw 'HEIF Windows baseline failed' }
 Save-Report 'PASS'
-Write-Output 'HEIF Windows performance baseline: 8/8 PASS'
+Write-Output 'HEIF Windows performance baseline: 12/12 PASS'

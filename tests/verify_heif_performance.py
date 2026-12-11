@@ -1,12 +1,17 @@
 """Independent exact large-picture baseline plus same-run Windows fixture handoff."""
 import hashlib,json,os,platform,struct,subprocess
 from pathlib import Path
+from array import array
+import sys
+from heif_large_reference import binary_planes, exact_bgra
 import verify_hevc_raw_triangulation as raw
 import verify_heif_independent_graph as graph
 from heif_direct_main10 import encode_main10
 build,out=raw.build,raw.out
 fixtures=out/"fixtures";fixtures.mkdir(exist_ok=True)
 rows=[];manifest=[]
+sizes=((640,480),(1280,720),(1920,1080),(3840,2160),(4000,3000))
+expected_count=2*len(sizes)+2
 def sha(b):return hashlib.sha256(b).hexdigest()
 def save(status):
     (out/"report.json").write_text(json.dumps(dict(status=status,revision=os.environ["GITHUB_SHA"],
@@ -32,26 +37,39 @@ def compare(path,expected,kind,d):
         manifest.append(dict(name=path.name,sha256=sha(b),raster_sha256=sha(raster),width=w,height=h,fnv64=str(checksum)))
     except Exception as e:row["error"]=repr(e)
     rows.append(row);save("IN_PROGRESS");print("HEIF performance:",json.dumps(row),flush=True)
-for w,h in ((640,480),(1280,720),(1920,1080)):
+for w,h in sizes:
     for d in (8,10):
         path=fixtures/f"{w}x{h}-d{d}.heic"
         try:
             encode_main10(build/"heif-test-sdk/extracted/usr/bin/x265",path,w,h,32,4,d,True)
             b=path.read_bytes();i,stream=raw.extract(b)
             _,_,props=raw.extract(b,i,raw_parts=True)
-            f=raw.ffmpeg(stream,out/"reference-input.hevc");dd,p=raw.de265(stream)
-            assert dd==d and f[0][:2]==(w,h) and raw.diff(f,p) is None
-            q=run(build/"hevc_visible_probe",path,"--profile-audit")
-            n,a,s=raw.native_records(q)
-            assert not s and set(n)=={i} and n[i][0]==d and raw.diff(n[i][1],f) is None
-            del n,p,q
+            # Compact test-only sample transport: both independent decoders and
+            # the native visible reconstruction must agree on every sample.
+            source=out/"reference-input.hevc";source.write_bytes(stream)
+            env=dict(os.environ);env.pop("CPV_TEST_SKIP_SAO",None)
+            ff=subprocess.run([str(raw.reference),str(source),"cropped-binary"],env=env,capture_output=True,timeout=180,check=True)
+            fd,f=binary_planes(ff.stdout,w,h)
+            del ff
+            dd,p=raw.de265(stream,compact=True,max_dimension=4000)
+            assert fd==dd==d and raw.diff(f,p) is None,"FFmpeg/libde265 sample mismatch"
+            del p
+            q=subprocess.run([str(raw.visible),str(path),"--binary"],capture_output=True,timeout=180,check=True)
+            nd,n=binary_planes(q.stdout,w,h)
+            del q
+            assert nd==d and raw.diff(n,f) is None,"native visible sample mismatch"
+            del n
             cfg,rd=graph.config(stream,props,[]);assert rd==d
-            want=bytes(raw.bgra(f,d,*cfg[:3]))
+            want=exact_bgra(f,d,*cfg[:3])
+            if w<=1920:
+                # Preserve the previous independently authored reference on all six old sizes.
+                legacy=bytes(raw.bgra(f,d,*cfg[:3]))
+                if legacy!=want:legacy=bytes(raw.bgra(f,d,*cfg[:3],True))
+                assert legacy==want,"large reference parity"
+                del legacy
             dest=out/"native.tmp";run(build/"webp_dispatch_probe",path,dest)
             actual=dest.read_bytes()
-            if actual!=struct.pack("<II",w,h)+want:
-                want=bytes(raw.bgra(f,d,*cfg[:3],True))
-            assert actual==struct.pack("<II",w,h)+want
+            assert actual[:8]==struct.pack("<II",w,h) and actual[8:]==want,"exact BGRA mismatch"
             assert path.read_bytes()==b
             compare(path,[w,h,sha(want)],"direct",d)
             del f,want,actual
@@ -65,11 +83,11 @@ for name,d in (("c8-a8-grid-grid.heic",8),("c10-a10-direct-direct.heic",10)):
     b=(build/"heif-alpha"/name).read_bytes();assert sha(b)==e["sha256"]
     p=fixtures/name;p.write_bytes(b)
     compare(p,[*e["expected_size"],e["expected_raster_sha256"]],"alpha",d)
-ok=len(rows)==8 and len(manifest)==8 and all(r["status"]=="PASS" for r in rows)
+ok=len(rows)==expected_count and len(manifest)==expected_count and all(r["status"]=="PASS" for r in rows)
 save("PASS" if ok else "FAIL")
-if ok:(fixtures/"manifest.json").write_text(json.dumps(dict(revision=os.environ["GITHUB_SHA"],files=manifest),indent=2))
+if ok:(fixtures/"manifest.json").write_text(json.dumps(dict(revision=os.environ["GITHUB_SHA"],files=manifest,expected_count=expected_count),indent=2))
 # Keep encoded fixture, encoder log and evidence; remove temporary raw output.
 for p in list(fixtures.glob("*.hevc"))+list(fixtures.glob("*.yuv"))+[out/"native.tmp",out/"reference-input.hevc",out/"reference-color.hevc"]:
     if p.exists():p.unlink()
-print("HEIF performance baseline:",sum(r["status"]=="PASS" for r in rows),"/8","PASS" if ok else "FAIL",flush=True)
+print("HEIF performance baseline:",sum(r["status"]=="PASS" for r in rows),f"/{expected_count}","PASS" if ok else "FAIL",flush=True)
 if not ok:raise SystemExit(1)

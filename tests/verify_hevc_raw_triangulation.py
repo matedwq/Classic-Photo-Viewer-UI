@@ -2,6 +2,7 @@
 No native container probes, no changes to encoded NALs, no production scope override.
 """
 import ctypes as C
+from array import array
 import hashlib
 import json
 import os
@@ -34,7 +35,7 @@ plane=api("get_image_plane",P,[P,I,IP])
 error=api("get_error_text",C.c_char_p,[I])
 def ok(e):
     if e!=0:raise RuntimeError(f"libde265 {e}: {error(e).decode()}")
-def de265(stream,mono=False):
+def de265(stream,mono=False,*,compact=False,max_dimension=2048):
     ctx=new();assert ctx
     frames=[]
     try:
@@ -53,11 +54,12 @@ def de265(stream,mono=False):
                     for c in range(1 if mono else 3):
                         w,h=width(im,c),height(im,c);stride=I()
                         p=plane(im,c,C.byref(stride));n=1 if d==8 else 2
-                        assert p and 0<w<=2048 and 0<h<=2048 and depth(im,c)==d and stride.value>=w*n
-                        values=[]
+                        assert p and 0<w<=max_dimension and 0<h<=max_dimension and depth(im,c)==d and stride.value>=w*n
+                        values=array('H') if compact else []
                         for y in range(h):
                             line=C.string_at(p+y*stride.value,w*n)
                             if n==1:values.extend(line)
+                            elif compact:values.frombytes(line)
                             else:values.extend(int.from_bytes(line[i:i+2],sys.byteorder) for i in range(0,len(line),2))
                         assert all(v<2**d for v in values)
                         result[c]=(w,h,values)
