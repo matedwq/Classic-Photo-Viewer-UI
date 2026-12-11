@@ -1,0 +1,59 @@
+// Test-only isolated production decode timing. No GUI or external codecs.
+#include "image_decode.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#elif defined(__linux__)
+#include <sys/resource.h>
+#endif
+int main(int argc,char** argv){try{
+    using Clock=std::chrono::steady_clock;
+    auto ms=[](auto a,auto b){return std::chrono::duration<double,std::milli>(b-a).count();};
+    if(argc!=2)throw std::runtime_error("usage: heif_benchmark input");
+    const auto start=Clock::now();
+    std::ifstream in(argv[1],std::ios::binary|std::ios::ate);if(!in)throw std::runtime_error("open");
+    const auto n=in.tellg();if(n<=0||n>std::streamoff(256u*1024u*1024u))throw std::runtime_error("size");
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(n));in.seekg(0);
+    if(!in.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())))throw std::runtime_error("read");
+    in.close();const double read_ms=ms(start,Clock::now());
+    std::vector<double> timings;std::uint64_t checksum=0;unsigned w=0,h=0;
+    for(unsigned i=0;i<5;++i){
+        const auto a=Clock::now();auto im=cpv::decode_image(bytes);const auto b=Clock::now();
+        timings.push_back(ms(a,b));
+        if(timings.back()<=0||timings.back()>120000)throw std::runtime_error("decode duration guard");
+        std::uint64_t v=14695981039346656037ull;
+        for(auto c:im.pixels){v^=c;v*=1099511628211ull;}
+        if(i&&(v!=checksum||w!=im.width||h!=im.height))throw std::runtime_error("non-deterministic decode");
+        w=im.width;h=im.height;checksum=v;
+    }
+    std::uint64_t rss=0;
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS c{};c.cb=sizeof(c);
+    if(!GetProcessMemoryInfo(GetCurrentProcess(),&c,sizeof(c)))throw std::runtime_error("working set");
+    rss=c.PeakWorkingSetSize/1024;
+#elif defined(__linux__)
+    rusage u{};if(getrusage(RUSAGE_SELF,&u))throw std::runtime_error("getrusage");
+    rss=static_cast<std::uint64_t>(u.ru_maxrss);
+#endif
+    if(!rss||rss>2ull*1024*1024)throw std::runtime_error("peak memory guard");
+    auto sorted=timings;sorted.erase(sorted.begin());std::sort(sorted.begin(),sorted.end());
+    const double median=(sorted[1]+sorted[2])/2;
+    std::cout<<std::setprecision(12)<<"{\"width\":"<<w<<",\"height\":"<<h<<",\"read_ms\":"<<read_ms
+             <<",\"first_decode_ms\":"<<timings[0]<<",\"median_ms\":"<<median
+             <<",\"min_ms\":"<<sorted.front()<<",\"max_ms\":"<<sorted.back()
+             <<",\"peak_rss_kib\":"<<rss<<",\"megapixels_per_second\":"<<(double(w)*h/1000/median)
+             <<",\"fnv64\":\""<<checksum<<"\",\"decode_ms\":[";
+    for(unsigned i=0;i<timings.size();++i)std::cout<<(i?",":"")<<timings[i];
+    std::cout<<"]}\n";return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

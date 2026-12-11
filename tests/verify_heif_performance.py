@@ -1,0 +1,75 @@
+"""Independent exact large-picture baseline plus same-run Windows fixture handoff."""
+import hashlib,json,os,platform,struct,subprocess
+from pathlib import Path
+import verify_hevc_raw_triangulation as raw
+import verify_heif_independent_graph as graph
+from heif_direct_main10 import encode_main10
+build,out=raw.build,raw.out
+fixtures=out/"fixtures";fixtures.mkdir(exist_ok=True)
+rows=[];manifest=[]
+def sha(b):return hashlib.sha256(b).hexdigest()
+def save(status):
+    (out/"report.json").write_text(json.dumps(dict(status=status,revision=os.environ["GITHUB_SHA"],
+        platform=platform.platform(),cpu=next((x.split(":",1)[1].strip() for x in Path("/proc/cpuinfo").read_text().splitlines() if x.startswith("model name")),"unknown"),items=rows),indent=2))
+def run(exe,*args):
+    return subprocess.run([str(exe),*map(str,args)],capture_output=True,text=True,timeout=660,check=True).stdout
+def compare(path,expected,kind,d):
+    b=path.read_bytes();row=dict(file=path.name,kind=kind,depth=d,bytes=len(b),sha256=sha(b),status="FAIL")
+    try:
+        dest=out/"native.tmp"
+        if dest.exists():dest.unlink()
+        run(build/"webp_dispatch_probe",path,dest)
+        raster=dest.read_bytes();w,h=struct.unpack_from("<II",raster)
+        assert len(raster)==8+w*h*4
+        assert (w,h)==tuple(expected[:2]) and sha(raster[8:])==expected[2],"exact raster mismatch"
+        checksum=14695981039346656037
+        for c in raster[8:]:checksum=((checksum^c)*1099511628211)&0xffffffffffffffff
+        q=json.loads(run(build/"heif_benchmark",path))
+        assert (q["width"],q["height"])==(w,h) and q["fnv64"]==str(checksum)
+        assert len(q["decode_ms"])==5 and q["median_ms"]>0 and q["peak_rss_kib"]>0
+        assert path.read_bytes()==b
+        row.update(q,raster_sha256=sha(raster),status="PASS")
+        manifest.append(dict(name=path.name,sha256=sha(b),raster_sha256=sha(raster),width=w,height=h,fnv64=str(checksum)))
+    except Exception as e:row["error"]=repr(e)
+    rows.append(row);save("IN_PROGRESS");print("HEIF performance:",json.dumps(row),flush=True)
+for w,h in ((640,480),(1280,720),(1920,1080)):
+    for d in (8,10):
+        path=fixtures/f"{w}x{h}-d{d}.heic"
+        try:
+            encode_main10(build/"heif-test-sdk/extracted/usr/bin/x265",path,w,h,32,4,d,True)
+            b=path.read_bytes();i,stream=raw.extract(b)
+            _,_,props=raw.extract(b,i,raw_parts=True)
+            f=raw.ffmpeg(stream,out/"reference-input.hevc");dd,p=raw.de265(stream)
+            assert dd==d and f[0][:2]==(w,h) and raw.diff(f,p) is None
+            q=run(build/"hevc_visible_probe",path,"--profile-audit")
+            n,a,s=raw.native_records(q)
+            assert not s and set(n)=={i} and n[i][0]==d and raw.diff(n[i][1],f) is None
+            del n,p,q
+            cfg,rd=graph.config(stream,props,[]);assert rd==d
+            want=bytes(raw.bgra(f,d,*cfg[:3]))
+            dest=out/"native.tmp";run(build/"webp_dispatch_probe",path,dest)
+            actual=dest.read_bytes()
+            if actual!=struct.pack("<II",w,h)+want:
+                want=bytes(raw.bgra(f,d,*cfg[:3],True))
+            assert actual==struct.pack("<II",w,h)+want
+            assert path.read_bytes()==b
+            compare(path,[w,h,sha(want)],"direct",d)
+            del f,want,actual
+        except Exception as e:
+            rows.append(dict(file=path.name,kind="direct",depth=d,status="FAIL",error=repr(e)))
+            save("IN_PROGRESS");print("HEIF performance:",json.dumps(rows[-1]),flush=True)
+g=json.loads((build/"heif-independent-graph/report.json").read_text());assert g["status"]=="PASS"
+for name,d in (("c8-a8-grid-grid.heic",8),("c10-a10-direct-direct.heic",10)):
+    e=next(x for x in g["cases"] if x["group"]=="alpha-graph" and x["file"]==name)
+    assert e["status"]=="PASS" and e["different_bytes"]==0
+    b=(build/"heif-alpha"/name).read_bytes();assert sha(b)==e["sha256"]
+    p=fixtures/name;p.write_bytes(b)
+    compare(p,[*e["expected_size"],e["expected_raster_sha256"]],"alpha",d)
+ok=len(rows)==8 and len(manifest)==8 and all(r["status"]=="PASS" for r in rows)
+save("PASS" if ok else "FAIL")
+if ok:(fixtures/"manifest.json").write_text(json.dumps(dict(revision=os.environ["GITHUB_SHA"],files=manifest),indent=2))
+# Keep encoded fixture, encoder log and evidence; remove temporary raw output.
+for p in list(fixtures.glob("*.hevc"))+list(fixtures.glob("*.yuv"))+[out/"native.tmp",out/"reference-input.hevc",out/"reference-color.hevc"]:
+    if p.exists():p.unlink()
+print("HEIF performance baseline:",sum(r["status"]=="PASS" for r in rows),"/8","PASS" if ok else "FAIL",flush=True)
+if not ok:raise SystemExit(1)
