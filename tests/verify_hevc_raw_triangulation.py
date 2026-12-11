@@ -88,7 +88,7 @@ def boxes(b,start=0,end=None):
 def one(bs,t):
     v=[(a,z) for k,a,z in bs if k==t];assert len(v)==1,(t,v)
     return v[0]
-def extract(b,item=None,opacity=False):
+def extract(b,item=None,opacity=False,raw_parts=False):
     # Direct primary only. Independent test parser for generated files, not a general HEIF decoder.
     top=list(boxes(b));a,z=one(top,b"meta")
     meta=list(boxes(b,a+4,z))
@@ -140,6 +140,7 @@ def extract(b,item=None,opacity=False):
         assert p==z
     assert all(0<i<=len(props) for i in indices)
     selected_props=[props[i-1] for i in indices]
+    if raw_parts:return primary,sample,[(t,b[a:z]) for t,a,z in selected_props]
     if opacity:
         a,z=one(selected_props,b"auxC")
         assert b[a+4:z] in (b"urn:mpeg:hevc:2015:auxid:1\0",b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha\0")
@@ -228,71 +229,72 @@ def diff(a,b):
             j=next(i for i,(x,y) in enumerate(zip(v,q)) if x!=y)
             return dict(component=c,x=j%w,y=j//w,a=v[j],b=q[j],different=sum(x!=y for x,y in zip(v,q)))
     return None
-rows=[]
-def save(status):
-    (out/"report.json").write_text(json.dumps(dict(status=status,libde265=version().decode(),libpath=str(libpath),
-        counts={g:sum(r["status"]=="PASS" and r["group"]==g for r in rows) for g in ("known-colour","original8","main10-intra")},cases=rows),indent=2))
-for folder in ("heif-real","heif-real-extended","heif-color-active"):
-    entries=json.loads((build/folder/"report.json").read_text());assert len(entries)==24
-    for e in entries:
-        p=build/folder/(e["name"]+".heic");raw=p.read_bytes()
-        g="known-colour" if folder=="heif-color-active" else "original8" if e["depth"]==8 else "main10-intra"
-        row=dict(file=p.name,folder=folder,group=g,status="FAIL",sha256=hashlib.sha256(raw).hexdigest())
-        try:
-            assert e["status"]=="PASS" and row["sha256"]==e["sha256"]
-            primary,stream=extract(raw);row["primary"]=primary
-            row["annexb_sha256"]=hashlib.sha256(stream).hexdigest()
-            f=ffmpeg(stream,out/"reference-input.hevc")
-            d,dp=de265(stream)
-            assert d==e["depth"]
-            row["reference_difference"]=diff(f,dp)
-            q=subprocess.run([str(visible),str(p),"--profile-audit"],capture_output=True,text=True,timeout=90,check=True)
-            native,audits,skips=native_records(q.stdout);row["audit"]=audits[primary]
-            assert audits[primary]["mask"]==0
-            assert audits[primary]["trial"]==0
-            if g=="main10-intra":
-                assert audits[primary]["profile"]==4 and audits[primary]["compatibility"]==0x08000000 and audits[primary]["constraints"]=="0x9db800000000"
-            nd,np=native[primary];assert nd==d
-            row["native_ffmpeg_difference"]=diff(np,f)
-            row["native_de265_difference"]=diff(np,dp)
-            row["samples"]=sum(len(v) for w,h,v in f.values())
-            assert all(row[k] is None for k in ("reference_difference","native_ffmpeg_difference","native_de265_difference"))
-            # Independently locate auxiliary alpha by actual HEIF reference.
-            # Compare both codecs in raw sample domain, then final native opacity.
-            w,h,pixels=raster(p)
-            assert (w,h)==f[0][:2]
-            aid=alpha_item(raw,primary);row["alpha_item"]=aid
-            assert bool(aid)==bool(e.get("alpha",0))
-            if aid is not None:
-                _,astream=extract(raw,aid,True)
-                af=ffmpeg(astream,out/"reference-alpha.hevc",True)
-                ad,ap=de265(astream,True)
-                andepth,anative=native[aid]
-                assert ad==andepth and ad in (8,10) and af[0][:2]==(w,h)
-                row["alpha_reference_difference"]=diff(af,ap)
-                row["alpha_native_difference"]=diff(anative,af)
-                assert row["alpha_reference_difference"] is None and row["alpha_native_difference"] is None
-                maximum=(1<<ad)-1
-                alpha=[(v*255+maximum//2)//maximum for v in af[0][2]]
-            else:alpha=[255]*(w*h)
-            row["alpha_pixels"]=len(alpha)
-            row["alpha_differences"]=sum(a!=b for a,b in zip(alpha,pixels[3::4]))
-            assert row["alpha_differences"]==0
-            if g=="known-colour":
-                want=bgra(f,d,e["matrix"],e["full_range"],e["location"])
-                if want!=pixels:want=bgra(f,d,e["matrix"],e["full_range"],e["location"],True)
-                row["bgra_differences"]=sum(a!=b for a,b in zip(want,pixels))
-                row["bgra_pixels"]=w*h
-                assert len(want)==len(pixels) and row["bgra_differences"]==0
-            row["status"]="PASS"
-        except Exception as ex:
-            row["error"]=repr(ex)
-            if isinstance(ex,subprocess.CalledProcessError):row["stderr"]=ex.stderr[-1500:]
-        row["unchanged"]=p.read_bytes()==raw
-        if not row["unchanged"]:row["status"]="FAIL"
-        rows.append(row);save("IN_PROGRESS");print("HEVC raw triangulation:",json.dumps(row),flush=True)
-okall=len(rows)==72 and all(r["status"]=="PASS" for r in rows) and all(sum(r["group"]==g for r in rows)==24 for g in ("known-colour","original8","main10-intra"))
-okall=okall and sum(r.get("alpha_item") is not None for r in rows)==24 and sum(r.get("bgra_differences")==0 for r in rows)==24 and all(r.get("alpha_differences")==0 for r in rows)
-save("PASS" if okall else "FAIL")
-print("HEVC raw triangulation:",sum(r["status"]=="PASS" for r in rows),"/72","PASS" if okall else "FAIL",flush=True)
-if not okall:raise SystemExit(1)
+if __name__=="__main__":
+    rows=[]
+    def save(status):
+        (out/"report.json").write_text(json.dumps(dict(status=status,libde265=version().decode(),libpath=str(libpath),
+            counts={g:sum(r["status"]=="PASS" and r["group"]==g for r in rows) for g in ("known-colour","original8","main10-intra")},cases=rows),indent=2))
+    for folder in ("heif-real","heif-real-extended","heif-color-active"):
+        entries=json.loads((build/folder/"report.json").read_text());assert len(entries)==24
+        for e in entries:
+            p=build/folder/(e["name"]+".heic");raw=p.read_bytes()
+            g="known-colour" if folder=="heif-color-active" else "original8" if e["depth"]==8 else "main10-intra"
+            row=dict(file=p.name,folder=folder,group=g,status="FAIL",sha256=hashlib.sha256(raw).hexdigest())
+            try:
+                assert e["status"]=="PASS" and row["sha256"]==e["sha256"]
+                primary,stream=extract(raw);row["primary"]=primary
+                row["annexb_sha256"]=hashlib.sha256(stream).hexdigest()
+                f=ffmpeg(stream,out/"reference-input.hevc")
+                d,dp=de265(stream)
+                assert d==e["depth"]
+                row["reference_difference"]=diff(f,dp)
+                q=subprocess.run([str(visible),str(p),"--profile-audit"],capture_output=True,text=True,timeout=90,check=True)
+                native,audits,skips=native_records(q.stdout);row["audit"]=audits[primary]
+                assert audits[primary]["mask"]==0
+                assert audits[primary]["trial"]==0
+                if g=="main10-intra":
+                    assert audits[primary]["profile"]==4 and audits[primary]["compatibility"]==0x08000000 and audits[primary]["constraints"]=="0x9db800000000"
+                nd,np=native[primary];assert nd==d
+                row["native_ffmpeg_difference"]=diff(np,f)
+                row["native_de265_difference"]=diff(np,dp)
+                row["samples"]=sum(len(v) for w,h,v in f.values())
+                assert all(row[k] is None for k in ("reference_difference","native_ffmpeg_difference","native_de265_difference"))
+                # Independently locate auxiliary alpha by actual HEIF reference.
+                # Compare both codecs in raw sample domain, then final native opacity.
+                w,h,pixels=raster(p)
+                assert (w,h)==f[0][:2]
+                aid=alpha_item(raw,primary);row["alpha_item"]=aid
+                assert bool(aid)==bool(e.get("alpha",0))
+                if aid is not None:
+                    _,astream=extract(raw,aid,True)
+                    af=ffmpeg(astream,out/"reference-alpha.hevc",True)
+                    ad,ap=de265(astream,True)
+                    andepth,anative=native[aid]
+                    assert ad==andepth and ad in (8,10) and af[0][:2]==(w,h)
+                    row["alpha_reference_difference"]=diff(af,ap)
+                    row["alpha_native_difference"]=diff(anative,af)
+                    assert row["alpha_reference_difference"] is None and row["alpha_native_difference"] is None
+                    maximum=(1<<ad)-1
+                    alpha=[(v*255+maximum//2)//maximum for v in af[0][2]]
+                else:alpha=[255]*(w*h)
+                row["alpha_pixels"]=len(alpha)
+                row["alpha_differences"]=sum(a!=b for a,b in zip(alpha,pixels[3::4]))
+                assert row["alpha_differences"]==0
+                if g=="known-colour":
+                    want=bgra(f,d,e["matrix"],e["full_range"],e["location"])
+                    if want!=pixels:want=bgra(f,d,e["matrix"],e["full_range"],e["location"],True)
+                    row["bgra_differences"]=sum(a!=b for a,b in zip(want,pixels))
+                    row["bgra_pixels"]=w*h
+                    assert len(want)==len(pixels) and row["bgra_differences"]==0
+                row["status"]="PASS"
+            except Exception as ex:
+                row["error"]=repr(ex)
+                if isinstance(ex,subprocess.CalledProcessError):row["stderr"]=ex.stderr[-1500:]
+            row["unchanged"]=p.read_bytes()==raw
+            if not row["unchanged"]:row["status"]="FAIL"
+            rows.append(row);save("IN_PROGRESS");print("HEVC raw triangulation:",json.dumps(row),flush=True)
+    okall=len(rows)==72 and all(r["status"]=="PASS" for r in rows) and all(sum(r["group"]==g for r in rows)==24 for g in ("known-colour","original8","main10-intra"))
+    okall=okall and sum(r.get("alpha_item") is not None for r in rows)==24 and sum(r.get("bgra_differences")==0 for r in rows)==24 and all(r.get("alpha_differences")==0 for r in rows)
+    save("PASS" if okall else "FAIL")
+    print("HEVC raw triangulation:",sum(r["status"]=="PASS" for r in rows),"/72","PASS" if okall else "FAIL",flush=True)
+    if not okall:raise SystemExit(1)
