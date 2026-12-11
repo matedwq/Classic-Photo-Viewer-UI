@@ -3,9 +3,11 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 int main(int argc,char** argv){try{
     using namespace cpv;
-    if(argc!=2)throw std::runtime_error("file argument");
+    const bool audit=argc==3&&std::string_view(argv[2])=="--profile-audit";
+    if(argc!=2&&!audit)throw std::runtime_error("file argument");
     std::ifstream in(argv[1],std::ios::binary|std::ios::ate);if(!in)throw std::runtime_error("open");
     auto size=in.tellg();if(size<=0||size>std::streamoff(64u*1024u*1024u))throw std::runtime_error("size");
     std::vector<std::uint8_t> b(static_cast<std::size_t>(size));in.seekg(0);
@@ -17,6 +19,13 @@ int main(int argc,char** argv){try{
             if(auto* v=std::get_if<HevcConfig>(&h.values[assoc.property_index-1])){if(cfg)throw std::runtime_error("duplicate config");cfg=v;}
         if(!cfg)throw std::runtime_error("config");
         auto p=parse_hevc_picture(b,i,*cfg);auto scope=inspect_hevc_scope(p);
+        if(audit){
+            const auto& x=p.sps.core.prefix;const auto& pr=x.ptl.general;
+            const bool trial=scope.deferred_flags==scope_profile&&scope.sample==HevcSampleClass::yuv420_10&&pr.space==0&&pr.idc==4;
+            std::cout<<"AUDIT "<<i.id<<' '<<pr.idc<<' '<<pr.compatibility<<' '<<pr.constraints<<' '<<scope.deferred_flags<<' '<<trial<<'\n';
+            // Test-only candidate: no NAL rewrite or production flag relaxation.
+            if(trial){p.sps.core.prefix.ptl.general.idc=2;scope=inspect_hevc_scope(p);}
+        }
         if(!scope.initial_candidate()){std::cout<<"SKIP "<<i.id<<' '<<scope.deferred_flags<<'\n';continue;}
         auto image=reconstruct_hevc_visible(p);
         const auto& x=p.sps.core.prefix;

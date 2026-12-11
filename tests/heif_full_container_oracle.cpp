@@ -39,7 +39,7 @@ int main(int argc,char**argv){try{
         }
         std::cout<<'\n';
     }else{
-        if(heif_image_get_colorspace(im)!=heif_colorspace_YCbCr||heif_image_get_chroma_format(im)!=heif_chroma_420)throw std::runtime_error("reference native format is not YCbCr420");
+        if(heif_image_get_colorspace(im)!=heif_colorspace_YCbCr||heif_image_get_chroma_format(im)!=heif_chroma_420)throw std::runtime_error("reference native format is not YCbCr420: colorspace="+std::to_string(heif_image_get_colorspace(im))+" chroma="+std::to_string(heif_image_get_chroma_format(im)));
         const heif_channel channels[]={heif_channel_Y,heif_channel_Cb,heif_channel_Cr,heif_channel_Alpha};
         for(int c=0;c<4;++c){
             if(c==3&&!alpha)continue;
