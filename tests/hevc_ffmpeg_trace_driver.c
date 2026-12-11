@@ -37,7 +37,7 @@ static int receive(AVCodecContext *c, AVFrame *f, int *frames){
     return err==AVERROR(EAGAIN)||err==AVERROR_EOF?0:err;
 }
 int main(int argc,char **argv){
-    if(argc!=2&&(argc!=3||strcmp(argv[2],"planes")))return 2;
+    if(argc!=2&&(argc!=3||(strcmp(argv[2],"planes")&&strcmp(argv[2],"cropped"))))return 2;
     dump_planes=argc==3;
     FILE *in=fopen(argv[1],"rb");if(!in)return 2;
     if(fseek(in,0,SEEK_END))return 2;
@@ -48,7 +48,10 @@ int main(int argc,char **argv){
     if(!c||!p||!f||av_new_packet(p,(int)n)<0)return 2;
     if(fread(p->data,1,(size_t)n,in)!=(size_t)n)return 2;
     fclose(in);c->thread_count=1;c->thread_type=0;c->err_recognition=AV_EF_EXPLODE|AV_EF_BITSTREAM;
-    if(dump_planes)c->apply_cropping=0;
+    if(dump_planes){
+        c->apply_cropping=!strcmp(argv[2],"cropped");
+        if(c->apply_cropping)c->flags|=AV_CODEC_FLAG_UNALIGNED;
+    }
     int frames=0,err=avcodec_open2(c,codec,NULL);
     if(err>=0)err=avcodec_send_packet(c,p);
     if(err>=0)err=receive(c,f,&frames);
