@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-oracle,probe,out=map(lambda x:Path(x).resolve(),sys.argv[1:])
+from heif_direct_main10 import encode_main10
+oracle,probe,x265,out=map(lambda x:Path(x).resolve(),sys.argv[1:])
 out.mkdir(parents=True,exist_ok=True)
 rows=[]
 for w,h in ((64,64),(128,96)):
@@ -15,7 +16,14 @@ for w,h in ((64,64),(128,96)):
                 path=out/(name+".heic")
                 row=dict(name=name,width=w,height=h,depth=depth,requested_qp=qp,alpha=0,pattern=pattern,status="FAIL")
                 try:
-                    ref=subprocess.run([str(oracle),str(path),str(w),str(h),str(depth),"0",str(pattern),str(qp)],capture_output=True,text=True,timeout=120,check=True)
+                    if depth==10:
+                        row["encoder"]="direct-x265-main10"
+                        row["encoder_args"]=encode_main10(x265,path,w,h,qp,pattern)
+                        mode="inspect"
+                    else:
+                        row["encoder"]="libheif-x265-mainstillpicture"
+                        mode=str(qp)
+                    ref=subprocess.run([str(oracle),str(path),str(w),str(h),str(depth),"0",str(pattern),mode],capture_output=True,text=True,timeout=120,check=True)
                     v=list(map(int,ref.stdout.split()))
                     assert len(v)==6 and v[3]==depth and v[5]==0
                     raw=path.read_bytes()
@@ -34,6 +42,7 @@ for w,h in ((64,64),(128,96)):
                     # Record without stopping the corpus here: the mandatory
                     # independent picture gate also checks actual SPS scope.
                     row["expected_profile"]=3 if depth==8 else 2
+                    assert profile==row["expected_profile"],("unexpected emitted profile",profile)
                     native=subprocess.run([str(probe),str(path)],capture_output=True,text=True,timeout=120,check=True)
                     got=list(map(int,native.stdout.split()))
                     assert len(got)==7 and got[:6]==v and got[6]==1,(got,v)
