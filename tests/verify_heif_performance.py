@@ -29,7 +29,22 @@ def compare(path,expected,kind,d):
         assert (w,h)==tuple(expected[:2]) and sha(raster[8:])==expected[2],"exact raster mismatch"
         checksum=14695981039346656037
         for c in raster[8:]:checksum=((checksum^c)*1099511628211)&0xffffffffffffffff
-        q=json.loads(run(build/"heif_benchmark",path))
+        # Two independent isolated processes, alternating A/B order by fixture.
+        names=("heif_benchmark_baseline","heif_benchmark") if len(rows)%2==0 else ("heif_benchmark","heif_benchmark_baseline")
+        results={name:json.loads(run(build/name,path)) for name in names}
+        q=results["heif_benchmark"];control=results["heif_benchmark_baseline"]
+        for measurement,variant in ((q,"candidate"),(control,"g2a_transform")):
+            assert measurement["variant"]==variant
+            assert (measurement["width"],measurement["height"])==(w,h) and measurement["fnv64"]==str(checksum)
+            assert len(measurement["decode_ms"])==5 and measurement["median_ms"]>0 and measurement["peak_rss_kib"]>0 and measurement["memory_metric"]=="linux_vm_hwm"
+        row["baseline"]=control
+        row["speedup"]=control["median_ms"]/q["median_ms"]
+        row["ab_order"]=names
+        if kind=="direct" and w>=3840:
+            phase=json.loads(run(build/"heif_phase_probe",path))
+            assert phase["fnv64"]==str(checksum) and phase["width"]==w and phase["height"]==h
+            assert all(phase[k]>=0 for k in ("parse_ms","visible_ms","color_ms","transform_ms"))
+            row["phase"]=phase
         assert (q["width"],q["height"])==(w,h) and q["fnv64"]==str(checksum)
         assert len(q["decode_ms"])==5 and q["median_ms"]>0 and q["peak_rss_kib"]>0 and q["memory_metric"]=="linux_vm_hwm"
         assert path.read_bytes()==b
@@ -84,6 +99,11 @@ for name,d in (("c8-a8-grid-grid.heic",8),("c10-a10-direct-direct.heic",10)):
     p=fixtures/name;p.write_bytes(b)
     compare(p,[*e["expected_size"],e["expected_raster_sha256"]],"alpha",d)
 ok=len(rows)==expected_count and len(manifest)==expected_count and all(r["status"]=="PASS" for r in rows)
+large=[r for r in rows if r.get("kind")=="direct" and r.get("width",0)>=3840 and r["status"]=="PASS"]
+if len(large)==4:
+    from math import prod
+    speedup=prod(r["speedup"] for r in large)**0.25
+    print("HEIF same-run large A/B:",json.dumps(dict(geomean_speedup=speedup,min_speedup=min(r["speedup"] for r in large),status="PASS" if speedup>=1.02 and min(r["speedup"] for r in large)>=1/1.10 else "REVIEW")),flush=True)
 save("PASS" if ok else "FAIL")
 if ok:(fixtures/"manifest.json").write_text(json.dumps(dict(revision=os.environ["GITHUB_SHA"],files=manifest,expected_count=expected_count),indent=2))
 # Keep encoded fixture, encoder log and evidence; remove temporary raw output.

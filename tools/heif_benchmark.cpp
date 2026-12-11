@@ -61,10 +61,15 @@ int main(int argc,char** argv){try{
     if(!rss||rss>2ull*1024*1024)throw std::runtime_error("peak memory guard");
     auto sorted=timings;sorted.erase(sorted.begin());std::sort(sorted.begin(),sorted.end());
     const double median=(sorted[1]+sorted[2])/2;
+#ifdef CPV_HEVC_BASELINE
+    constexpr const char* variant="g2a_transform";
+#else
+    constexpr const char* variant="candidate";
+#endif
     std::cout<<std::setprecision(12)<<"{\"width\":"<<w<<",\"height\":"<<h<<",\"read_ms\":"<<read_ms
              <<",\"first_decode_ms\":"<<timings[0]<<",\"median_ms\":"<<median
              <<",\"min_ms\":"<<sorted.front()<<",\"max_ms\":"<<sorted.back()
-             <<",\"peak_rss_kib\":"<<rss<<",\"memory_metric\":\""<<memory_metric<<"\",\"megapixels_per_second\":"<<(double(w)*h/1000/median)
+             <<",\"variant\":\""<<variant<<"\",\"peak_rss_kib\":"<<rss<<",\"memory_metric\":\""<<memory_metric<<"\",\"megapixels_per_second\":"<<(double(w)*h/1000/median)
              <<",\"fnv64\":\""<<checksum<<"\",\"decode_ms\":[";
     for(unsigned i=0;i<timings.size();++i)std::cout<<(i?",":"")<<timings[i];
     std::cout<<"]}\n";return 0;

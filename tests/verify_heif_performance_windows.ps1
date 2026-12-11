@@ -70,8 +70,30 @@ foreach ($e in $m.files) {
         Run-Bounded (Join-Path $build 'Release\webp_dispatch_probe.exe') @(('"' + $path + '"'),('"' + $dest + '"')) (Join-Path $out ($e.name+'.dispatch.log')) (Join-Path $out ($e.name+'.dispatch-error.log'))
         if ((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -ine $e.raster_sha256) { throw 'Exact raster hash' }
         $log=Join-Path $out ($e.name+'.json')
-        Run-Bounded (Join-Path $build 'Release\heif_benchmark.exe') @(('"' + $path + '"')) $log (Join-Path $out ($e.name+'.error.log'))
+        $controlLog=Join-Path $out ($e.name+'.baseline.json')
+        $controlExe=Join-Path $build 'Release\heif_benchmark_baseline.exe'
+        $argsFile=@(('"' + $path + '"'))
+        if ($rows.Count % 2 -eq 0) {
+            Run-Bounded $controlExe $argsFile $controlLog (Join-Path $out ($e.name+'.baseline.error.log'))
+            Run-Bounded $benchmark $argsFile $log (Join-Path $out ($e.name+'.error.log'))
+            $row.ab_order=@('baseline','candidate')
+        } else {
+            Run-Bounded $benchmark $argsFile $log (Join-Path $out ($e.name+'.error.log'))
+            Run-Bounded $controlExe $argsFile $controlLog (Join-Path $out ($e.name+'.baseline.error.log'))
+            $row.ab_order=@('candidate','baseline')
+        }
         $q=Get-Content -LiteralPath $log -Raw | ConvertFrom-Json
+        $control=Get-Content -LiteralPath $controlLog -Raw | ConvertFrom-Json
+        if ($q.variant -cne 'candidate' -or $control.variant -cne 'g2a_transform' -or $control.width -ne $e.width -or $control.height -ne $e.height -or $control.fnv64 -cne $e.fnv64 -or @($control.decode_ms).Count -ne 5 -or $control.median_ms -le 0 -or $control.peak_rss_kib -le 0 -or $control.memory_metric -cne 'windows_peak_working_set') { throw 'Baseline raster/timing' }
+        $row.baseline=$control
+        $row.speedup=$control.median_ms/$q.median_ms
+        if ($e.width -ge 3840) {
+            $phaseLog=Join-Path $out ($e.name+'.phase.json')
+            Run-Bounded (Join-Path $build 'Release\heif_phase_probe.exe') $argsFile $phaseLog (Join-Path $out ($e.name+'.phase.error.log'))
+            $phase=Get-Content -LiteralPath $phaseLog -Raw | ConvertFrom-Json
+            if ($phase.fnv64 -cne $e.fnv64 -or $phase.width -ne $e.width -or $phase.height -ne $e.height -or $phase.parse_ms -lt 0 -or $phase.visible_ms -lt 0 -or $phase.color_ms -lt 0 -or $phase.transform_ms -lt 0) { throw 'Phase profile raster/timing' }
+            $row.phase=$phase
+        }
         if ($q.width -ne $e.width -or $q.height -ne $e.height -or $q.fnv64 -cne $e.fnv64 -or @($q.decode_ms).Count -ne 5 -or $q.median_ms -le 0 -or $q.peak_rss_kib -le 0 -or $q.memory_metric -cne 'windows_peak_working_set') { throw 'Benchmark raster/timing' }
         if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $e.sha256) { throw 'Source modified' }
         $row.status='PASS';$row.measurement=$q
@@ -81,5 +103,14 @@ foreach ($e in $m.files) {
 }
 if (Test-Path -LiteralPath (Join-Path $out 'native.tmp')) { Remove-Item -LiteralPath (Join-Path $out 'native.tmp') }
 if (@($rows | Where-Object {$_.status -eq 'PASS'}).Count -ne 12) { Save-Report 'FAIL';throw 'HEIF Windows baseline failed' }
+$large=@($rows | Where-Object {$_.measurement.width -ge 3840})
+if ($large.Count -ne 4) { Save-Report 'FAIL';throw 'Large A/B count' }
+$product=1.0
+foreach ($r in $large) { $product*=$r.speedup }
+$geomean=[Math]::Pow($product,0.25)
+$minimum=($large | Measure-Object -Property speedup -Minimum).Minimum
+$decision='REVIEW'
+if ($geomean -ge 1.02 -and $minimum -ge (1/1.10)) { $decision='PASS' }
+Write-Output ("HEIF same-run large A/B: " + (ConvertTo-Json -Compress -InputObject @{geomean_speedup=$geomean;min_speedup=$minimum;status=$decision}))
 Save-Report 'PASS'
 Write-Output 'HEIF Windows performance baseline: 12/12 PASS'

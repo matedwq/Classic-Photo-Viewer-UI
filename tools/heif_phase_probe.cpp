@@ -1,0 +1,40 @@
+// Test-only direct HEIC coarse phase timings, never linked into viewer.
+#include "heif_direct.hpp"
+#include "hevc_substreams.hpp"
+#include <chrono>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <utility>
+int main(int argc,char** argv){try{
+    using namespace cpv;
+    using Clock=std::chrono::steady_clock;
+    auto ms=[](auto a,auto b){return std::chrono::duration<double,std::milli>(b-a).count();};
+    if(argc!=2)throw std::runtime_error("usage: heif_phase_probe input");
+    std::ifstream in(argv[1],std::ios::binary|std::ios::ate);
+    if(!in)throw std::runtime_error("open");
+    auto size=in.tellg();
+    if(size<=0||size>std::streamoff(256u*1024u*1024u))throw std::runtime_error("size");
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));in.seekg(0);
+    if(!in.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())))throw std::runtime_error("read");
+    auto a=Clock::now();
+    auto h=parse_heif_typed(bytes);auto id=h.graph.items.primary_id;
+    auto p=select_heif_direct(h,id);
+    auto coded=parse_hevc_picture(bytes,*h.graph.items.find(id),*p.config);
+    if(!inspect_hevc_scope(coded).initial_candidate())throw std::runtime_error("scope");
+    validate_heif_direct_geometry(p,coded.sps.core.prefix);
+    auto color=resolve_heif_color(coded.sps.vui,p.nclx);
+    auto b=Clock::now();
+    auto visible=reconstruct_hevc_visible(coded);
+    auto c=Clock::now();
+    auto im=hevc_to_bgra(visible,color);
+    auto d=Clock::now();
+    im=apply_heif_transforms(std::move(im),p);
+    auto e=Clock::now();
+    std::uint64_t hash=14695981039346656037ull;
+    for(auto v:im.pixels){hash^=v;hash*=1099511628211ull;}
+    std::cout<<std::setprecision(12)<<"{\"width\":"<<im.width<<",\"height\":"<<im.height
+        <<",\"parse_ms\":"<<ms(a,b)<<",\"visible_ms\":"<<ms(b,c)
+        <<",\"color_ms\":"<<ms(c,d)<<",\"transform_ms\":"<<ms(d,e)
+        <<",\"fnv64\":\""<<hash<<"\"}\n";return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
