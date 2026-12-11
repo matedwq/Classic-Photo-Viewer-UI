@@ -1,5 +1,12 @@
 # Classic Photo Viewer — CURRENT STATE
 
+## P3.2h.2a — Common native image properties model and source-format overview — CI pending (2026-12-11)
+
+P3.2h.1c combined PASS [Actions 48827587321](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48827587321), qualified bfed77a1453807bbff366c9ca8aee1cae2bd4f44808a9e69f29039d3ea640708; Linux job 150132937721 77/77 CTests, Windows 150146565937 78/78; both checksum independent 316/316, actual Windows file API 35/35, HEIF performance 12/12 and all prior gates PASS. [File qualification](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48827587321/artifacts/16548465897), [Linux checksum report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48827587321/artifacts/16544559860), [Windows checksum report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48827587321/artifacts/16547945666), [qualified EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48827587321/artifacts/16548551048). Full 4294967313-byte sparse zero stream: all five exact independent digests, 58442.206ms, 3444KiB peak working set, 16386 progress calls, 262144 max chunk, 3741 worker polls. 16MiB+17 bytes 237.124ms/3460KiB, denied-write ACL+ADS 236.061ms/3448KiB; source checks PASS. Sparse throughput ~70.1MiB/s, not physical disk benchmark. HEIF cumulative Linux 1.597204x, Windows 1.527782x. Close h.1 core and file I/O. Owner reconfirmed Checksums only on explicit dialog open: never during viewing, navigation, slideshow, Properties or prefetch; no cache. Actual UI and responsiveness/navigation remain h.3.
+
+h.2a adds portable C++23 common ordered property model, UTF-8 single-line values, first valid value wins, blank/duplicate/control rejection, no empty group, exact Copy All CRLF, IEC formatting and 64-bit exact bytes, source/display dimensions separated, no metadata read or hashing on existing viewer load path. On-demand API takes already-qualified immutable image bytes and unrotated display geometry; no decode or file I/O inside. Initial format overview: BMP (stored bpp vs color sample depth), JPEG SOF0/1/2, PNG/APNG IHDR, GIF logical screen, TIFF/BigTIFF signatures only, native WebP container parser, HEIF typed graph and direct config, available grid metadata. Optional malformed metadata is omitted; no claim of exhaustive metadata or independent format matrix yet. Header/model CTest with IEC boundaries, order, zero/negative/false, absent/duplicate/control, Copy All, misleading extension, source/display difference and truncations. New API not wired to viewer; no existing decode-path changes. Next h.2b bounded TIFF/BigTIFF/EXIF directory parser and camera fields; h.2c container EXIF and GPS/timestamps, complete supported format properties, independent fixture matrix and coverage report; refine substage count as needed. h.3 UI mandatory. Unknown proprietary MakerNotes remain omitted until supported layout validated. No local compilation; CI pending. Main unchanged.
+
+
 ## P3.2h.1c — Full native file checksum qualification — CI pending (2026-12-11)
 
 P3.2h.1b combined PASS [Actions 48821439323](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48821439323), qualified 529ac93c7b73b0f81655d65eccf4a1f450740f5d8bf5e0381fc1743068532806; Linux job 150111058707 77/77 CTests, Windows 150125040888 78/78 incl native_checksum_file_snapshot (0.10s), both independent 316/316 checksum cases, HEIF 12/12 and all prior codec/GUI/read-only/ACL/ADS gates. [Linux checksum report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48821439323/artifacts/16543396188), [Windows report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48821439323/artifacts/16546025098), [qualified EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48821439323/artifacts/16545820403). HEIF cumulative large speedup Linux 1.581781x, Windows 1.520211x, repeated. .1b closed. Snapshot/cancellation/ordinary sharing qualified; >4GiB only size/early cancellation so far.
@@ -66,7 +73,7 @@ Updated 2026-12-11. This is the canonical resume checkpoint for a new chat. Read
 
 ## Current stage
 
-**P3.2h.1c — Full native file checksum qualification — implemented, CI pending.**
+**P3.2h.2a — Common native image properties model and source-format overview — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
 [GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — inspect current HEAD push run.
 
@@ -195,8 +202,11 @@ P3.2g.1 measures actual production decode_image in isolated native benchmark pro
 | P3.2g Final qualification/performance/regressions | Pending |
 | P3.2h.1a Native streaming checksum core | PASS — 316/316 each OS |
 | P3.2h.1b Stable file streaming and cancellation | PASS — Windows 78/78 |
-| P3.2h.1c Full stream and ACL/ADS qualification | Current — CI pending |
-| P3.2h.2 Common image properties | Pending — required before RC |
+| P3.2h.1c Full stream and ACL/ADS qualification | PASS — 35/35 |
+| P3.2h.1 Checksums core and file I/O | PASS |
+| P3.2h.2a Common properties model and overview | Current — CI pending |
+| P3.2h.2b TIFF/BigTIFF and EXIF directory parser | Pending |
+| P3.2h.2c Container metadata and format qualification | Pending |
 | P3.2h.3 Classic-style context menu/dialogs and read-only qualification | Pending — required before RC |
 | 0.0.4 RC, clean main, stable release | Owner-approved after FULL P3.2 AND P3.2h |
 | P3.3 AVIF, P3.4 JPEG XL, P4 RAW/additional, P5 performance, P6 metadata/color/HDR, P7 Windows integration | Pending |
