@@ -4,8 +4,9 @@ import json
 import pathlib
 import subprocess
 import sys
-native,reference,items,graph,base,extended,out=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:8])
-out.mkdir(parents=True,exist_ok=True)
+if __name__=="__main__":
+    native,reference,items,graph,base,extended,out=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:8])
+    out.mkdir(parents=True,exist_ok=True)
 def run(exe,*args):
     q=subprocess.run([str(exe),*map(str,args)],capture_output=True,text=True,timeout=90)
     if q.returncode:
@@ -92,48 +93,49 @@ try:
     add(dict(one),[0,0,0,2]+[0]*16)
 except AssertionError:pass
 else:raise AssertionError("duplicate accepted")
-rows=[];files=passed=failed=skipped=ctus=blocks=samples=0
-kinds={}
-def save(status):
-    (out/"report.json").write_text(json.dumps({"status":status,"files":files,"passed":passed,"failed":failed,
-        "deferred":skipped,"ctus":ctus,"blocks":blocks,"samples":samples,"transform_histogram":kinds,
-        "comparator_negative":5,"items":rows},indent=2))
-for directory in (base,extended):
-    manifest=json.loads((directory/"report.json").read_text())
-    assert len(manifest)==24 and all(x["status"]=="PASS" for x in manifest)
-    for entry in manifest:
-        p=directory/(entry["name"]+".heic");raw=p.read_bytes();files+=1
-        try:
-            digest=hashlib.sha256(raw).hexdigest();assert digest==entry["sha256"]
-            a,skip,ends=parse_native(run(native,"heif",p).stdout)
-            streams=annexb(p,raw);assert set(streams)==set(a)|set(skip)
-            for id,flag in skip.items():
-                rows.append({"file":p.name,"item":id,"status":"DEFERRED","flags":flag});skipped+=1
-            for id,actual in a.items():
-                row={"file":p.name,"item":id,"status":"FAIL","input_sha256":digest}
-                try:
-                    sample=out/"reference-input.hevc";sample.write_bytes(streams[id])
-                    q=run(reference,sample);assert q.stdout.strip()=="FRAMES 1"
-                    expected=parse_reference(q.stderr)
-                    mismatch=difference(actual,expected)
-                    if mismatch is not None:
-                        row["first_mismatch"]=mismatch
-                        raise AssertionError("spatial residual mismatch")
-                    for key in actual:
-                        c,x,y,log=key
-                        kind=("DST" if c==0 and log==2 else "DCT")+str(1<<log)
-                        kinds[kind]=kinds.get(kind,0)+1
-                    row["ctus"],row["blocks"],row["samples"]=ends[id]
-                    row["status"]="PASS";passed+=1;ctus+=ends[id][0];blocks+=ends[id][1];samples+=ends[id][2]
-                except Exception as e:
-                    row["error"]=str(e);failed+=1;print(row,flush=True)
-                rows.append(row);save("IN_PROGRESS")
-            assert p.read_bytes()==raw
-        except Exception as e:
-            failed+=1;row={"file":p.name,"status":"FAIL","error":str(e)};rows.append(row);print(row,flush=True)
-        save("IN_PROGRESS")
-legacy=[r for r in rows if r["status"]=="PASS" and not ("-d10-" in r["file"] and r["item"]==1)]
-status="PASS" if (files,passed,failed,skipped)==(48,72,0,0) and len(legacy)==48 and sum(r["ctus"] for r in legacy)==328 and sum(r["blocks"] for r in legacy)==25043 and sum(r["samples"] for r in legacy)==1354016 and samples>1354016 else "FAIL"
-save(status)
-print(f"HEVC independent inverse transform: {files} HEIC / {passed} exact items / {ctus} CTUs / {blocks} blocks / {samples} spatial residual samples / {kinds} / {failed} failed / {skipped} deferred {status}",flush=True)
-if status!="PASS":raise SystemExit(1)
+if __name__=="__main__":
+    rows=[];files=passed=failed=skipped=ctus=blocks=samples=0
+    kinds={}
+    def save(status):
+        (out/"report.json").write_text(json.dumps({"status":status,"files":files,"passed":passed,"failed":failed,
+            "deferred":skipped,"ctus":ctus,"blocks":blocks,"samples":samples,"transform_histogram":kinds,
+            "comparator_negative":5,"items":rows},indent=2))
+    for directory in (base,extended):
+        manifest=json.loads((directory/"report.json").read_text())
+        assert len(manifest)==24 and all(x["status"]=="PASS" for x in manifest)
+        for entry in manifest:
+            p=directory/(entry["name"]+".heic");raw=p.read_bytes();files+=1
+            try:
+                digest=hashlib.sha256(raw).hexdigest();assert digest==entry["sha256"]
+                a,skip,ends=parse_native(run(native,"heif",p).stdout)
+                streams=annexb(p,raw);assert set(streams)==set(a)|set(skip)
+                for id,flag in skip.items():
+                    rows.append({"file":p.name,"item":id,"status":"DEFERRED","flags":flag});skipped+=1
+                for id,actual in a.items():
+                    row={"file":p.name,"item":id,"status":"FAIL","input_sha256":digest}
+                    try:
+                        sample=out/"reference-input.hevc";sample.write_bytes(streams[id])
+                        q=run(reference,sample);assert q.stdout.strip()=="FRAMES 1"
+                        expected=parse_reference(q.stderr)
+                        mismatch=difference(actual,expected)
+                        if mismatch is not None:
+                            row["first_mismatch"]=mismatch
+                            raise AssertionError("spatial residual mismatch")
+                        for key in actual:
+                            c,x,y,log=key
+                            kind=("DST" if c==0 and log==2 else "DCT")+str(1<<log)
+                            kinds[kind]=kinds.get(kind,0)+1
+                        row["ctus"],row["blocks"],row["samples"]=ends[id]
+                        row["status"]="PASS";passed+=1;ctus+=ends[id][0];blocks+=ends[id][1];samples+=ends[id][2]
+                    except Exception as e:
+                        row["error"]=str(e);failed+=1;print(row,flush=True)
+                    rows.append(row);save("IN_PROGRESS")
+                assert p.read_bytes()==raw
+            except Exception as e:
+                failed+=1;row={"file":p.name,"status":"FAIL","error":str(e)};rows.append(row);print(row,flush=True)
+            save("IN_PROGRESS")
+    legacy=[r for r in rows if r["status"]=="PASS" and not ("-d10-" in r["file"] and r["item"]==1)]
+    status="PASS" if (files,passed,failed,skipped)==(48,72,0,0) and len(legacy)==48 and sum(r["ctus"] for r in legacy)==328 and sum(r["blocks"] for r in legacy)==25043 and sum(r["samples"] for r in legacy)==1354016 and samples>1354016 else "FAIL"
+    save(status)
+    print(f"HEVC independent inverse transform: {files} HEIC / {passed} exact items / {ctus} CTUs / {blocks} blocks / {samples} spatial residual samples / {kinds} / {failed} failed / {skipped} deferred {status}",flush=True)
+    if status!="PASS":raise SystemExit(1)

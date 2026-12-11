@@ -7,8 +7,9 @@ import json
 import pathlib
 import subprocess
 import sys
-native,reference,items,graph,base,extended,out=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:8])
-out.mkdir(parents=True,exist_ok=True)
+if __name__=="__main__":
+    native,reference,items,graph,base,extended,out=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:8])
+    out.mkdir(parents=True,exist_ok=True)
 def run(exe,*args):
     q=subprocess.run([str(exe),*map(str,args)],capture_output=True,text=True,timeout=90)
     if q.returncode:
@@ -128,50 +129,51 @@ for tag in one:
 other={t:dict(v) for t,v in one.items()}
 other["R"][k]=(0,[1]+[0]*15)
 assert difference(one,other)["sample"]==0
-rows=[];files=passed=failed=skipped=ctus=blocks=samples=coded=0
-components={};bit_depths={}
-def save(status):
-    (out/"report.json").write_text(json.dumps({"status":status,"files":files,"passed":passed,"failed":failed,
-        "deferred":skipped,"ctus":ctus,"blocks":blocks,"coded_blocks":coded,"zero_cbf_blocks":blocks-coded,
-        "samples":samples,"components":components,"bit_depths":bit_depths,"comparator_negative":4,"items":rows},indent=2))
-for directory in (base,extended):
-    manifest=json.loads((directory/"report.json").read_text())
-    assert len(manifest)==24 and all(x["status"]=="PASS" for x in manifest)
-    for entry in manifest:
-        p=directory/(entry["name"]+".heic");raw=p.read_bytes();files+=1
-        try:
-            digest=hashlib.sha256(raw).hexdigest();assert digest==entry["sha256"]
-            a,skip,ends=native_records(run(native,"heif",p).stdout)
-            streams=annexb(p,raw);assert set(streams)==set(a)|set(skip)
-            for id,flag in skip.items():
-                rows.append({"file":p.name,"item":id,"status":"DEFERRED","flags":flag});skipped+=1
-            for id,actual in a.items():
-                row={"file":p.name,"item":id,"status":"FAIL","input_sha256":digest}
-                try:
-                    sample=out/"reference-input.hevc";sample.write_bytes(streams[id])
-                    q=run(reference,sample);assert q.stdout.strip()=="FRAMES 1"
-                    expected,depth=reference_records(q.stderr)
-                    assert depth==ends[id][4]
-                    mismatch=difference(actual,expected)
-                    if mismatch is not None:
-                        row["first_mismatch"]=mismatch
-                        raise AssertionError("pre-filter reconstruction mismatch")
-                    ctu,nblocks,nsamples,ncoded,d,chroma,w,h=ends[id]
-                    row.update({"ctus":ctu,"blocks":nblocks,"samples":nsamples,"coded_blocks":ncoded,
-                                "depth":d,"chroma":chroma,"width":w,"height":h,"status":"PASS"})
-                    for key,(_,v) in actual["R"].items():
-                        name=str(key[0]);components[name]=components.get(name,0)+len(v)
-                    bit_depths[str(d)]=bit_depths.get(str(d),0)+nsamples
-                    passed+=1;ctus+=ctu;blocks+=nblocks;samples+=nsamples;coded+=ncoded
-                except Exception as e:
-                    row["error"]=str(e);failed+=1;print(row,flush=True)
-                rows.append(row);save("IN_PROGRESS")
-            assert p.read_bytes()==raw
-        except Exception as e:
-            failed+=1;row={"file":p.name,"status":"FAIL","error":str(e)};rows.append(row);print(row,flush=True)
-        save("IN_PROGRESS")
-legacy=[r for r in rows if r["status"]=="PASS" and not ("-d10-" in r["file"] and r["item"]==1)]
-status="PASS" if (files,passed,failed,skipped)==(48,72,0,0) and len(legacy)==48 and sum(r["ctus"] for r in legacy)==328 and sum(r["blocks"] for r in legacy)==25205 and sum(r["coded_blocks"] for r in legacy)==25043 and sum(r["samples"] for r in legacy)==1356800 and samples>1356800 and set(components)=={"0","1","2"} and set(bit_depths)=={"8","10"} else "FAIL"
-save(status)
-print(f"HEVC independent pre-filter reconstruction: {files} HEIC / {passed} exact items / {ctus} CTUs / {blocks} blocks / {coded} coded / {blocks-coded} zero CBF / {samples} reconstructed samples / {failed} failed / {skipped} deferred {status}",flush=True)
-if status!="PASS":raise SystemExit(1)
+if __name__=="__main__":
+    rows=[];files=passed=failed=skipped=ctus=blocks=samples=coded=0
+    components={};bit_depths={}
+    def save(status):
+        (out/"report.json").write_text(json.dumps({"status":status,"files":files,"passed":passed,"failed":failed,
+            "deferred":skipped,"ctus":ctus,"blocks":blocks,"coded_blocks":coded,"zero_cbf_blocks":blocks-coded,
+            "samples":samples,"components":components,"bit_depths":bit_depths,"comparator_negative":4,"items":rows},indent=2))
+    for directory in (base,extended):
+        manifest=json.loads((directory/"report.json").read_text())
+        assert len(manifest)==24 and all(x["status"]=="PASS" for x in manifest)
+        for entry in manifest:
+            p=directory/(entry["name"]+".heic");raw=p.read_bytes();files+=1
+            try:
+                digest=hashlib.sha256(raw).hexdigest();assert digest==entry["sha256"]
+                a,skip,ends=native_records(run(native,"heif",p).stdout)
+                streams=annexb(p,raw);assert set(streams)==set(a)|set(skip)
+                for id,flag in skip.items():
+                    rows.append({"file":p.name,"item":id,"status":"DEFERRED","flags":flag});skipped+=1
+                for id,actual in a.items():
+                    row={"file":p.name,"item":id,"status":"FAIL","input_sha256":digest}
+                    try:
+                        sample=out/"reference-input.hevc";sample.write_bytes(streams[id])
+                        q=run(reference,sample);assert q.stdout.strip()=="FRAMES 1"
+                        expected,depth=reference_records(q.stderr)
+                        assert depth==ends[id][4]
+                        mismatch=difference(actual,expected)
+                        if mismatch is not None:
+                            row["first_mismatch"]=mismatch
+                            raise AssertionError("pre-filter reconstruction mismatch")
+                        ctu,nblocks,nsamples,ncoded,d,chroma,w,h=ends[id]
+                        row.update({"ctus":ctu,"blocks":nblocks,"samples":nsamples,"coded_blocks":ncoded,
+                                    "depth":d,"chroma":chroma,"width":w,"height":h,"status":"PASS"})
+                        for key,(_,v) in actual["R"].items():
+                            name=str(key[0]);components[name]=components.get(name,0)+len(v)
+                        bit_depths[str(d)]=bit_depths.get(str(d),0)+nsamples
+                        passed+=1;ctus+=ctu;blocks+=nblocks;samples+=nsamples;coded+=ncoded
+                    except Exception as e:
+                        row["error"]=str(e);failed+=1;print(row,flush=True)
+                    rows.append(row);save("IN_PROGRESS")
+                assert p.read_bytes()==raw
+            except Exception as e:
+                failed+=1;row={"file":p.name,"status":"FAIL","error":str(e)};rows.append(row);print(row,flush=True)
+            save("IN_PROGRESS")
+    legacy=[r for r in rows if r["status"]=="PASS" and not ("-d10-" in r["file"] and r["item"]==1)]
+    status="PASS" if (files,passed,failed,skipped)==(48,72,0,0) and len(legacy)==48 and sum(r["ctus"] for r in legacy)==328 and sum(r["blocks"] for r in legacy)==25205 and sum(r["coded_blocks"] for r in legacy)==25043 and sum(r["samples"] for r in legacy)==1356800 and samples>1356800 and set(components)=={"0","1","2"} and set(bit_depths)=={"8","10"} else "FAIL"
+    save(status)
+    print(f"HEVC independent pre-filter reconstruction: {files} HEIC / {passed} exact items / {ctus} CTUs / {blocks} blocks / {coded} coded / {blocks-coded} zero CBF / {samples} reconstructed samples / {failed} failed / {skipped} deferred {status}",flush=True)
+    if status!="PASS":raise SystemExit(1)
