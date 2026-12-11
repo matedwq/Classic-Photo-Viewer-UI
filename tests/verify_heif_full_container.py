@@ -97,7 +97,7 @@ def alpha_differential(row,ps,ds,native_raster,ref_raster):
 
 def save():
     (out/"report.json").write_text(json.dumps(dict(
-        stage="P3.2e.3a-R3.1",scope="full-container discovery, exact known-colour direct baseline; discrepancies remain open",
+        stage="P3.2e.3a-R5",scope="full-container discovery, exact known-colour direct baseline; discrepancies remain open",
         cases=rows),indent=2))
 def check(group,path,expected_hash=None,config=None,expected_alpha=None):
     raw=path.read_bytes();digest=hashlib.sha256(raw).hexdigest()
@@ -122,7 +122,7 @@ def check(group,path,expected_hash=None,config=None,expected_alpha=None):
             if expected_alpha is not None:row["reference_alpha_expected"]=has_alpha==expected_alpha
             row["reference_alpha_range"]=[min(rv[3::4]),max(rv[3::4])]
         if not n.returncode:
-            nw,nh,nv=raster(n.stdout);native_raster=(nw,nh,nv);row["native_size"]=[nw,nh]
+            nw,nh,nv=raster(n.stdout);native_raster=(nw,nh,nv);row["native_size"]=[nw,nh];row["native_raster_sha256"]=hashlib.sha256(bytes(nv)).hexdigest()
         if not q.returncode and not n.returncode:
             row["same_geometry"]=(rw,rh)==(nw,nh)
             if row["same_geometry"]:
@@ -213,8 +213,62 @@ print("HEIF native original profile/geometry gate:",sum(r.get("native_exit")==0 
 ok=original_gate and all(r.get("unchanged") and r.get("visible_exit")==0 and "error" not in r for r in rows) and all(
     s["reference_ok"]>0 and s["same_geometry"]>0 for s in summary.values()) and all(
     r.get("exact_policy",{}).get("different")==0 and bool(r.get("raw_vs_native_planes")) and all(p.get("different")==0 and p.get("native_depth")==p.get("reference_depth") for p in r["raw_vs_native_planes"].values()) and r.get("reference_alpha_expected") and r.get("same_geometry") for r in baseline)
-status="PASS_DISCOVERY" if ok else "FAIL_DISCOVERY"
-(out/"report.json").write_text(json.dumps(dict(status=status,full_qualification="PENDING",
-    summary=summary,cases=rows),indent=2))
-print("HEIF full-container discovery:",json.dumps(summary),status,flush=True)
+legacy_status="PASS_DISCOVERY" if ok else "FAIL_DISCOVERY"
+# Mandatory exact independent graph evidence replaces the invalid assertion
+# that converted libheif RGB444 is original HEVC YCbCr420. Do NOT turn a
+# reference disagreement into a native PASS without same-input exact evidence.
+errors=[]
+try:
+    graph=json.loads((build/"heif-independent-graph/report.json").read_text())
+    assert graph["status"]=="PASS"
+    exact={(r["group"],r["file"]):r for r in graph["cases"]}
+    assert len(exact)==len(graph["cases"])==156
+    assert sum(r["pixels"] for r in exact.values())==1915652
+    assert sum(r["codec_samples"] for r in exact.values())==3459976
+    pinned=json.loads((pathlib.Path(__file__).parent/"heif_libheif_r4_baseline.json").read_text())
+    assert pinned["run"]==48753678927
+    baseline=pinned["cases"];assert len(baseline)==156
+    for r in rows:
+        key=(r["group"],r["file"]);b=baseline["/".join(key)];e=exact[key]
+        problems=[]
+        if not (e["status"]=="PASS" and e["different_bytes"]==0 and e["unchanged"] and r.get("unchanged") and e["sha256"]==r["sha256"]==b["sha256"]):
+            problems.append("independent exact graph/input mismatch")
+        if not (r.get("native_exit")==0 and r.get("visible_exit")==0 and not r.get("scope_deferred") and "error" not in r and r.get("native_size")==e["actual_size"]==e["expected_size"] and r.get("native_raster_sha256")==e.get("native_raster_sha256")==e.get("expected_raster_sha256")):
+            problems.append("native final raster/scope mismatch")
+        differences=[k for k,v in b.items() if r.get(k)!=v]
+        if differences:problems.append("libheif pinned R4 differential changed: "+", ".join(differences))
+        classifications=[]
+        if r.get("reference_exit")!=0:
+            message=r.get("reference_error","")
+            if "Can currently only mirror images with 8 bits per pixel" in message and r["group"]=="oriented-direct":
+                classifications.append("LIBHEIF_10BIT_MIRROR_UNSUPPORTED")
+            elif "'iref' has double references" in message and r["group"]=="flat-grid":
+                classifications.append("LIBHEIF_REPEATED_DIMG_REJECTED")
+            elif "Unsupported color conversion" in message and r["group"]=="alpha-graph":
+                classifications.append("LIBHEIF_MIXED_DEPTH_CONVERSION_UNSUPPORTED")
+            else:problems.append("unknown reference failure")
+        else:
+            if not (r.get("same_geometry") and r.get("reference_alpha_expected")):problems.append("reference geometry or alpha presence mismatch")
+            if r.get("rgb",{}).get("different",0):classifications.append("RGB_DISPLAY_POLICY_DIFFERENTIAL")
+            alpha=r.get("alpha",{})
+            if alpha.get("different",0):
+                if alpha.get("max_abs")==1:classifications.append("ALPHA_DEPTH_QUANTIZATION_DIFFERENTIAL")
+                elif r["group"]=="alpha-graph" and any(op[0]=="irot" for op in e["transforms"]):
+                    classifications.append("ROTATED_ALPHA_DIFFERENTIAL")
+                else:problems.append("unclassified alpha discrepancy")
+        message=r.get("raw_error","")
+        if "colorspace=1 chroma=3" in message:classifications.append("RAW_REQUEST_RETURNED_RGB444")
+        elif "'iref' has double references" in message and r["group"]=="flat-grid":classifications.append("RAW_REPEATED_DIMG_REJECTED")
+        elif r.get("raw_exit")!=0:problems.append("unclassified raw failure")
+        r["reconciliation"]=dict(status="PASS" if not problems else "FAIL",classifications=classifications,problems=problems,
+            independent_graph_sha256=e.get("expected_raster_sha256"))
+        if problems:errors.append(dict(file=r["file"],group=r["group"],problems=problems))
+        print("HEIF differential reconciliation:",r["group"],r["file"],json.dumps(r["reconciliation"]),flush=True)
+except Exception as ex:errors.append(dict(error=repr(ex)))
+passed=sum(r.get("reconciliation",{}).get("status")=="PASS" for r in rows)
+ok=original_gate and not errors and passed==156
+status="PASS_RECONCILIATION" if ok else "FAIL_RECONCILIATION"
+(out/"report.json").write_text(json.dumps(dict(status=status,legacy_raw_status=legacy_status,full_qualification="PENDING",
+    baseline_run=48753678927,exact_independent_cases=passed,errors=errors,summary=summary,cases=rows),indent=2))
+print("HEIF full-container reconciliation:",passed,"/156",status,"legacy raw criterion:",legacy_status,flush=True)
 if not ok:raise SystemExit(1)

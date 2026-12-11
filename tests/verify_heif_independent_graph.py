@@ -191,6 +191,8 @@ def check(group,path,digest):
             j=next(i for i,(a,b) in enumerate(zip(got,want)) if a!=b)
             row["first_difference"]=[j//4%w,j//4//w,j%4,got[j],want[j]]
         assert row["different_bytes"]==0,"exact final BGRA mismatch"
+        row["native_raster_sha256"]=hashlib.sha256(bytes(got)).hexdigest()
+        row["expected_raster_sha256"]=hashlib.sha256(bytes(want)).hexdigest()
         row["pixels"]=w*h;row["status"]="PASS"
     except Exception as e:row["error"]=repr(e)
     row["unchanged"]=path.read_bytes()==b
