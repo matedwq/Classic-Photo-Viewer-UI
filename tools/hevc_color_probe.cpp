@@ -19,10 +19,10 @@ int main(int argc,char** argv){try{
         auto p=parse_hevc_picture(b,i,*cfg);auto scope=inspect_hevc_scope(p);
         if(!scope.initial_candidate()){std::cout<<"SKIP "<<i.id<<' '<<scope.deferred_flags<<'\n';continue;}
         auto image=reconstruct_hevc_visible(p);
-        auto cfg=hevc_vui_color(image.vui);
-        auto rgb=hevc_to_bgra(image,cfg);
+        auto color=hevc_vui_color(image.vui);
+        auto rgb=hevc_to_bgra(image,color);
         std::cout<<"ITEM "<<i.id<<' '<<image.bit_depth<<' '<<image.chroma<<' '<<rgb.width<<' '<<rgb.height
-            <<' '<<cfg.matrix<<' '<<unsigned(cfg.full_range)<<' '<<cfg.location<<' '<<cfg.primaries<<' '<<cfg.transfer<<'\n';
+            <<' '<<color.matrix<<' '<<unsigned(color.full_range)<<' '<<color.location<<' '<<color.primaries<<' '<<color.transfer<<'\n';
         std::cout<<"BGRA";for(auto v:rgb.pixels)std::cout<<' '<<unsigned(v);std::cout<<'\n';
         std::cout<<"END "<<i.id<<'\n';
     }
