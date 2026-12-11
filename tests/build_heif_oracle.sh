@@ -42,3 +42,5 @@ grep -F "libheif.so.1 => $lib/libheif.so.1" "$sdk/oracle-ldd.txt"
 python3 tests/verify_heif_real.py "$build/heif_container_oracle" "$build/heif_real_probe" "$build/heif-real"
 python3 tests/verify_heif_real.py "$build/heif_container_oracle" "$build/heif_real_probe" "$build/heif-real-extended" extended
 python3 tests/verify_heif_real_negative.py "$build/heif_real_probe" "$build/heif-real" "$build/heif-real-extended" "$build/heif-real-negative"
+
+python3 tests/generate_heif_deblock_corpus.py "$build/heif_container_oracle" "$build/heif_real_probe" "$build/heif-deblock-active"
