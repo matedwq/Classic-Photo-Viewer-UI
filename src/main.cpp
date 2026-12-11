@@ -51,6 +51,7 @@ std::vector<std::uint8_t> alphaDisplay;
 bool alphaDisplayFull=false;
 void resetAlphaDisplay() noexcept{std::vector<std::uint8_t>().swap(alphaDisplay);}
 std::wstring current;
+std::optional<cpv::FileSnapshot> currentSnapshot;
 bool hasTransparency(const cpv::Image& im){
     for(std::size_t i=3;i<im.pixels.size();i+=4)if(im.pixels[i]!=255)return true;
     return false;
@@ -491,7 +492,7 @@ bool showGraphic(HWND hwnd,std::size_t index){
     try{
         auto next=cpv::embedded_graphics_image(index);
         auto title=L"Original graphics preview #"+std::to_wstring(index)+L" ("+std::to_wstring(next.width)+L"x"+std::to_wstring(next.height)+L") - "+app;
-        clearAnimation(hwnd);resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);graphicsPreview=true;graphicIndex=index;current.clear();resetView();
+        clearAnimation(hwnd);resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);graphicsPreview=true;graphicIndex=index;current.clear();currentSnapshot.reset();resetView();
         SetWindowTextW(hwnd,title.c_str());refreshButtons();InvalidateRect(hwnd,nullptr,FALSE);return true;
     }catch(...){MessageBoxW(hwnd,L"Cannot decode embedded graphic.",app,MB_OK|MB_ICONWARNING);return false;}
 }
@@ -499,7 +500,8 @@ bool showGraphic(HWND hwnd,std::size_t index){
 bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
     try {
         auto absolutePath=std::filesystem::absolute(path).wstring();
-        auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath));
+        cpv::FileSnapshot nextSnapshot;
+        auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
         if(cpv::has_apng_control(data)){
@@ -520,7 +522,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         if(pending&&!timer)throw std::runtime_error("Animation timer");
         // No state changes until decoding, title, first frame and timer succeed.
         clearAnimation(hwnd);animation=std::move(pending);animationTimer=timer;
-        resetAlphaDisplay();image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);resetView();
+        resetAlphaDisplay();image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);currentSnapshot=nextSnapshot;resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
         graphicsPreview=false;closeZoomPopup();
 #endif
