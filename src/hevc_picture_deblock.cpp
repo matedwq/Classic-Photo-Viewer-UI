@@ -96,9 +96,9 @@ HevcPictureDeblockStats hevc_deblock_planes(HevcReconstruction& image,const Hevc
     }
     return stats;
 }
-HevcReconstruction reconstruct_hevc_deblocked(const HevcPicture& picture,HevcPictureDeblockStats* stats){
+HevcReconstruction reconstruct_hevc_deblocked(const HevcPicture& picture,HevcPictureDeblockStats* stats,const HevcCtuConsumer& consume_ctu){
     HevcDeblockMap map;
-    auto image=reconstruct_hevc_picture(picture,{},&map);
+    auto image=reconstruct_hevc_picture(picture,{},&map,consume_ctu);
     const auto& h=picture.slices.front().header;
     auto result=hevc_deblock_planes(image,map,{h.deblock_disabled,h.beta_div2,h.tc_div2,
         picture.pps.cb_offset,picture.pps.cr_offset});

@@ -13,7 +13,7 @@ int main(int argc,char** argv){try{
     if(w<64||h<64||w>512||h>512||w%2||h%2||(depth!=8&&depth!=10)||(alpha!=0&&alpha!=1))throw std::runtime_error("fixture geometry");
     const bool inspect=argc==8&&std::string(argv[7])=="inspect";
     const int qp=argc==8&&!inspect?std::stoi(argv[7]):-1;
-    if(argc==8&&((!inspect&&(qp<0||qp>51))||alpha||pattern<2||pattern>3))
+    if(argc==8&&((!inspect&&(qp<0||qp>51))||alpha||pattern<2||pattern>(inspect?4:3)))
         throw std::runtime_error("filter fixture configuration");
     ok(heif_init(nullptr));struct Finish{~Finish(){heif_deinit();}} finish;
     using Context=std::unique_ptr<heif_context,decltype(&heif_context_free)>;

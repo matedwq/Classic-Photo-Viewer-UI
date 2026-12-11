@@ -28,7 +28,7 @@ std::vector<int> hevc_add_residual(std::span<const int> pred,std::span<const int
     }
     return out;
 }
-HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcReconstructedConsumer& consume,HevcDeblockMap* deblock){
+HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcReconstructedConsumer& consume,HevcDeblockMap* deblock,const HevcCtuConsumer& consume_ctu){
     if(!inspect_hevc_scope(p).initial_candidate()||p.slices.size()!=1)
         throw std::runtime_error("HEVC reconstruction scope");
     const auto& x=p.sps.core.prefix;const auto& h=p.slices.front().header;
@@ -49,6 +49,7 @@ HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcRecon
     HevcQpState qp({h.qp,p.pps.cb_offset+h.cb_delta,p.pps.cr_offset+h.cr_delta,x.luma_depth,
                        x.ctb_log2,x.min_cb_log2,p.pps.qp_delta_depth,p.pps.cu_qp_delta});
     out.syntax=inspect_hevc_integrated_slice(p,[&](unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu){
+        if(consume_ctu)consume_ctu(ox,oy,ctu);
         // Reuse the qualified QP engine once per CTU, then consume its output
         // in exactly the TU/component order used by reconstruction.
         std::vector<HevcDequantBlock> dequant;

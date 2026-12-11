@@ -30,5 +30,5 @@ struct HevcPictureDeblockStats {
 HevcPictureDeblockStats hevc_deblock_planes(HevcReconstruction& image,const HevcDeblockMap& map,
     const HevcPictureDeblockConfig& cfg);
 HevcReconstruction reconstruct_hevc_deblocked(const HevcPicture& picture,
-    HevcPictureDeblockStats* stats=nullptr);
+    HevcPictureDeblockStats* stats=nullptr,const HevcCtuConsumer& consume_ctu={});
 } // namespace cpv

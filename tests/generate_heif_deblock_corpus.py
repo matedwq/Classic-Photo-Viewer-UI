@@ -5,20 +5,22 @@ from pathlib import Path
 import subprocess
 import sys
 from heif_direct_main10 import encode_main10
-oracle,probe,x265,out=map(lambda x:Path(x).resolve(),sys.argv[1:])
+oracle,probe,x265,out=map(lambda x:Path(x).resolve(),sys.argv[1:5])
+sao_mode=len(sys.argv)==6 and sys.argv[5]=="sao"
+assert len(sys.argv)==5 or sao_mode
 out.mkdir(parents=True,exist_ok=True)
 rows=[]
 for w,h in ((64,64),(128,96)):
     for depth in (8,10):
         for qp in (22,32,42):
-            for pattern in (2,3):
+            for pattern in ((2,3,4) if sao_mode else (2,3)):
                 name=f"{w}x{h}-d{depth}-qp{qp}-p{pattern}"
                 path=out/(name+".heic")
                 row=dict(name=name,width=w,height=h,depth=depth,requested_qp=qp,alpha=0,pattern=pattern,status="FAIL")
                 try:
-                    if depth==10:
-                        row["encoder"]="direct-x265-main10"
-                        row["encoder_args"]=encode_main10(x265,path,w,h,qp,pattern)
+                    if depth==10 or sao_mode:
+                        row["encoder"]="direct-x265-main10" if depth==10 else "direct-x265-main"
+                        row["encoder_args"]=encode_main10(x265,path,w,h,qp,pattern,depth,sao_mode)
                         mode="inspect"
                     else:
                         row["encoder"]="libheif-x265-mainstillpicture"
@@ -41,7 +43,7 @@ for w,h in ((64,64),(128,96)):
                                profile=profile,compatibility=compatibility)
                     # Record without stopping the corpus here: the mandatory
                     # independent picture gate also checks actual SPS scope.
-                    row["expected_profile"]=3 if depth==8 else 2
+                    row["expected_profile"]=(1 if sao_mode else 3) if depth==8 else 2
                     assert profile==row["expected_profile"],("unexpected emitted profile",profile)
                     native=subprocess.run([str(probe),str(path)],capture_output=True,text=True,timeout=120,check=True)
                     got=list(map(int,native.stdout.split()))
@@ -54,4 +56,4 @@ for w,h in ((64,64),(128,96)):
                 rows.append(row)
                 (out/"report.json").write_text(json.dumps(rows,indent=2)+"\n")
                 print("HEIF lossy deblock fixture:",row,flush=True)
-assert len(rows)==24 and all(r["status"]=="PASS" for r in rows)
+assert len(rows)==(36 if sao_mode else 24) and all(r["status"]=="PASS" for r in rows)

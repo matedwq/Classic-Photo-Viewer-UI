@@ -24,5 +24,5 @@ using HevcReconstructedConsumer=std::function<void(const HevcReconstructedBlock&
 std::vector<int> hevc_add_residual(std::span<const int> prediction,std::span<const int> residual,unsigned depth);
 class HevcDeblockMap;
 HevcReconstruction reconstruct_hevc_picture(const HevcPicture& picture,
-    const HevcReconstructedConsumer& consume={},HevcDeblockMap* deblock=nullptr);
+    const HevcReconstructedConsumer& consume={},HevcDeblockMap* deblock=nullptr,const HevcCtuConsumer& consume_ctu={});
 } // namespace cpv
