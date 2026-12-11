@@ -6,7 +6,7 @@ def be(v,n):return v.to_bytes(n,"big")
 def box(t,d):return be(8+len(d),4)+t+d
 def full(v=0,f=0):return bytes([v])+be(f,3)
 
-def wrap_main10(stream,w,h,depth=10):
+def wrap_main10(stream,w,h,depth=10,extra_properties=()):
     units=[n for n in re.split(rb"\x00\x00\x00\x01|\x00\x00\x01",stream) if n]
     params={};idr=None;later=0
     for n in units:
@@ -35,7 +35,13 @@ def wrap_main10(stream,w,h,depth=10):
     pitm=box(b"pitm",full()+be(1,2))
     inf=box(b"iinf",full()+be(1,2)+box(b"infe",full(2)+be(1,2)+be(0,2)+b"hvc1\0"))
     props=box(b"hvcC",hv)+box(b"ispe",full()+be(w,4)+be(h,4))+box(b"pixi",full()+bytes([3,depth,depth,depth]))
-    assoc=box(b"ipma",full()+be(1,4)+be(1,2)+bytes([3,0x81,0x82,3]))
+    flags=[0x81,0x82,3]
+    for t,payload,essential in extra_properties:
+        props+=box(t,payload)
+        index=len(flags)+1
+        assert index<128
+        flags.append(index|(128 if essential else 0))
+    assoc=box(b"ipma",full()+be(1,4)+be(1,2)+bytes([len(flags),*flags]))
     iprp=box(b"iprp",box(b"ipco",props)+assoc)
     def meta(offset):
         loc=box(b"iloc",full()+b"\x44\x00"+be(1,2)+be(1,2)+be(0,2)+be(1,2)+be(offset,4)+be(len(sample),4))
