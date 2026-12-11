@@ -73,6 +73,15 @@ s="#include <stdio.h>\n"+before+'''
         fprintf(stderr, " %d", (int)top[cpv_j]);
     fputc('\\n', stderr);
 '''+anchor2,1)
+anchor3="\n}\n\n#define INTRA_PRED(size)"
+assert s.count(anchor3)==1,"unexpected prediction output anchor"
+s=s.replace(anchor3,'''
+    fprintf(stderr, "CPVP %d %d %d %d %d %d", BIT_DEPTH, log2_size, c_idx, mode, x0, y0);
+    for (int cpv_y=0; cpv_y<size; ++cpv_y)
+        for (int cpv_x=0; cpv_x<size; ++cpv_x)
+            fprintf(stderr, " %d", (int)src[cpv_y*stride+cpv_x]);
+    fputc('\\n', stderr);
+'''+anchor3)
 p.write_text(s)
 PY
 sha256sum libavcodec/hevc/cabac.c libavcodec/hevc/pred_template.c >> "$sdk/provenance.txt"
