@@ -7,6 +7,7 @@
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -14,8 +15,6 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
-#elif defined(__linux__)
-#include <sys/resource.h>
 #endif
 int main(int argc,char** argv){try{
     using Clock=std::chrono::steady_clock;
@@ -38,13 +37,26 @@ int main(int argc,char** argv){try{
         w=im.width;h=im.height;checksum=v;
     }
     std::uint64_t rss=0;
+    const char* memory_metric="unsupported";
 #ifdef _WIN32
     PROCESS_MEMORY_COUNTERS c{};c.cb=sizeof(c);
     if(!GetProcessMemoryInfo(GetCurrentProcess(),&c,sizeof(c)))throw std::runtime_error("working set");
     rss=c.PeakWorkingSetSize/1024;
+    memory_metric="windows_peak_working_set";
 #elif defined(__linux__)
-    rusage u{};if(getrusage(RUSAGE_SELF,&u))throw std::runtime_error("getrusage");
-    rss=static_cast<std::uint64_t>(u.ru_maxrss);
+    // VmHWM belongs to the current executable's address space. A fork/exec
+    // child can otherwise inherit the parent's ru_maxrss accounting.
+    std::ifstream status("/proc/self/status");
+    std::string key,unit,line;
+    while(status>>key){
+        if(key=="VmHWM:"){
+            if(!(status>>rss>>unit)||unit!="kB")throw std::runtime_error("VmHWM format");
+            break;
+        }
+        std::getline(status,line);
+    }
+    if(!rss)throw std::runtime_error("VmHWM unavailable");
+    memory_metric="linux_vm_hwm";
 #endif
     if(!rss||rss>2ull*1024*1024)throw std::runtime_error("peak memory guard");
     auto sorted=timings;sorted.erase(sorted.begin());std::sort(sorted.begin(),sorted.end());
@@ -52,7 +64,7 @@ int main(int argc,char** argv){try{
     std::cout<<std::setprecision(12)<<"{\"width\":"<<w<<",\"height\":"<<h<<",\"read_ms\":"<<read_ms
              <<",\"first_decode_ms\":"<<timings[0]<<",\"median_ms\":"<<median
              <<",\"min_ms\":"<<sorted.front()<<",\"max_ms\":"<<sorted.back()
-             <<",\"peak_rss_kib\":"<<rss<<",\"megapixels_per_second\":"<<(double(w)*h/1000/median)
+             <<",\"peak_rss_kib\":"<<rss<<",\"memory_metric\":\""<<memory_metric<<"\",\"megapixels_per_second\":"<<(double(w)*h/1000/median)
              <<",\"fnv64\":\""<<checksum<<"\",\"decode_ms\":[";
     for(unsigned i=0;i<timings.size();++i)std::cout<<(i?",":"")<<timings[i];
     std::cout<<"]}\n";return 0;

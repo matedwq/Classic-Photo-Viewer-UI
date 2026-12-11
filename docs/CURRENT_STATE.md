@@ -1,12 +1,21 @@
 # Classic Photo Viewer — CURRENT STATE
 
+## P3.2g.1-R1 — Repair Windows process accounting and Linux peak memory baseline — CI pending (2026-12-11)
+
+P3.2g.1 combined FAIL [Actions run 48772560232](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48772560232), exact revision 145af2f17ee66618678105e2c948af5ddca66fa18fe3d6a194d9271e0fbdb2b8. [Linux job](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48772560232/job/149940154002): 76/76 CTests and 8/8 exact production HEIF benchmark fixtures PASS; all independent pixel and existing format gates PASS. [Windows job](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48772560232/job/149946696985): build, existing regressions, HEIF GUI read-only and ACL/ADS PASS, performance 0/8; all fail with blank 'Process failed:  ' before recorded timing. [Linux performance evidence](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48772560232/artifacts/16518535126), [Windows failure evidence](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48772560232/artifacts/16519480212). Last successful full Windows/Linux run [48768873031](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48768873031), [EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48768873031/artifacts/16516971217).
+
+Linux warm decode medians (8/10-bit): 640x480 29.009/27.690 ms; 1280x720 84.831/79.069 ms; 1920x1080 185.030/184.465 ms; about 10.59–11.66 MP/s. Alpha grid 127x125 3.000 ms, direct alpha 64x64 0.742 ms. Linux prior peak RSS data unreliable: both small alpha files report exactly 537308 KiB after Full HD, consistent with inherited fork/exec ru_maxrss accounting. Do not use those values as production memory baseline. Windows blank exit code consistent with PowerShell 5.1 Start-Process handle lifetime; decoder failure is not established, exact root cause awaits rerun.
+
+R1 test-only repair: use explicit System.Diagnostics.Process with retained process handle, concurrent async pipe drains, bounded wait, numeric exit verification, per-fixture separate stdout/stderr, and native negative usage exit-code/stderr contract. Linux benchmark reads own address-space VmHWM from /proc/self/status instead of getrusage; Windows retains PeakWorkingSetSize; report explicit memory metric and require expected platform metric. Same 8 fixture manifest/hash/exact raster and repeated decode checks; unchanged 120 s per-decode, 660 s process and 2 GiB safety guards. No production decoder or Main changes, no dependencies added to shipping EXE, no threshold relaxation. No local Windows execution or build in this turn. R1 CI pending; require Linux and Windows 8/8 and all regressions plus credible per-process memory before P3.2g.2 4K/12MP profiling and optimization. P3.2h.1–h.3 remain mandatory before 0.0.4 RC, then clean Main/Stable, then P3.3 AVIF.
+
+
 Updated 2026-12-11. This is the canonical resume checkpoint for a new chat. Read this file, then inspect branch HEAD and latest GitHub Actions; the CI status below is at commit creation, not live.
 
 **Owner instruction (2026-12-11): GitHub is the sole canonical project state.** Completed chats may be deleted at any time. Never depend on previous conversations, memory, or prior assistant messages to determine project status. On every new task read this checkpoint and HANDOFF.md, inspect the actual working branch HEAD, latest Actions jobs/logs/artifacts, and use the repository's documented requirements. In each implementation or repair commit update CURRENT_STATE.md, HANDOFF.md, STATUS.md, HISTORY.md and the relevant phase plan: confirmed prior commit/run and artifact links, measured results including skips/coverage gaps, changes, explicit decisions and constraints, current stage/CI pending, mandatory gates, next stage and release conditions. Store reproducible evidence in GitHub/runner artifacts, not in chat. Do not confuse CI pending or an identity-only comparison with full qualification. If repository access is unavailable, report the blocker instead of guessing.
 
 ## Current stage
 
-**P3.2g.1 — HEIF cross-platform performance and memory baseline — implemented, CI pending.**
+**P3.2g.1-R1 — HEIF benchmark process and memory measurement repair — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
 [GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — inspect current HEAD push run.
 
@@ -123,7 +132,9 @@ P3.2g.1 measures actual production decode_image in isolated native benchmark pro
 | P3.2e.3b.2-R1 Orientation fixture encoder build repair | PASS |
 | P3.2f.1 Production HEIC/HEIF dispatch and viewer integration | PASS |
 | P3.2f.2 Windows HEIF GUI strict read-only | PASS |
-| P3.2g.1 HEIF cross-platform performance baseline | Current — CI pending |
+| P3.2g.1 HEIF cross-platform performance baseline | Linux 8/8; Windows 0/8; combined FAIL |
+| P3.2g.1-R1 Process and memory measurement repair | Current — CI pending |
+| P3.2g.2 4K/12MP and optimization | Pending — after R1 PASS |
 | P3.2e.3b Resolve discrepancies / full derived/alpha/orientation qualification | Pending |
 | P3.2f GUI/strict read-only | Pending |
 | P3.2g Final qualification/performance/regressions | Pending |

@@ -26,7 +26,7 @@ def compare(path,expected,kind,d):
         for c in raster[8:]:checksum=((checksum^c)*1099511628211)&0xffffffffffffffff
         q=json.loads(run(build/"heif_benchmark",path))
         assert (q["width"],q["height"])==(w,h) and q["fnv64"]==str(checksum)
-        assert len(q["decode_ms"])==5 and q["median_ms"]>0 and q["peak_rss_kib"]>0
+        assert len(q["decode_ms"])==5 and q["median_ms"]>0 and q["peak_rss_kib"]>0 and q["memory_metric"]=="linux_vm_hwm"
         assert path.read_bytes()==b
         row.update(q,raster_sha256=sha(raster),status="PASS")
         manifest.append(dict(name=path.name,sha256=sha(b),raster_sha256=sha(raster),width=w,height=h,fnv64=str(checksum)))
