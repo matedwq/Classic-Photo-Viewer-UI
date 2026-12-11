@@ -9,6 +9,10 @@ struct HeifGridPlan {
     std::vector<std::uint32_t> tiles;
 };
 HeifGridPlan select_heif_grid(std::span<const std::uint8_t> bytes,const HeifTyped& typed,std::uint32_t id);
+struct HeifGridSamples {HevcVisiblePicture picture;HevcColorConfig color;};
+// plan must come from select_heif_grid for the same immutable typed graph.
+HeifGridSamples decode_heif_grid_samples(std::span<const std::uint8_t> bytes,const HeifTyped& typed,
+    const HeifGridPlan& plan,bool opacity=false);
 Image decode_heif_grid(std::span<const std::uint8_t> bytes,const HeifTyped& typed,std::uint32_t id);
 Image decode_heif_grid_primary(std::span<const std::uint8_t> bytes);
 } // namespace cpv

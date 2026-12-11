@@ -83,8 +83,8 @@ HeifGridPlan select_heif_grid(std::span<const std::uint8_t> bytes,const HeifType
         bad("HEIF grid coverage");
     return {g,std::move(p),relation->to};
 }
-Image decode_heif_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id){
-    const auto plan=select_heif_grid(bytes,h,id);
+HeifGridSamples decode_heif_grid_samples(std::span<const std::uint8_t> bytes,const HeifTyped& h,
+    const HeifGridPlan& plan,bool opacity){
     const auto& g=plan.grid;
     HevcVisiblePicture canvas;HevcColorConfig color;
     unsigned tw=0,th=0;
@@ -95,7 +95,8 @@ Image decode_heif_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,st
         if(!inspect_hevc_scope(coded).initial_candidate())defer("HEIF grid tile HEVC scope");
         const auto& s=coded.sps.core.prefix;
         validate_heif_direct_geometry(p,s);
-        const auto cfg=resolve_heif_color(coded.sps.vui,p.nclx?p.nclx:plan.properties.nclx);
+        if(opacity&&s.chroma!=0)defer("HEIF opacity grid must be monochrome");
+        const auto cfg=opacity?HevcColorConfig{}:resolve_heif_color(coded.sps.vui,p.nclx?p.nclx:plan.properties.nclx);
         if(k==0){
             tw=s.display_width;th=s.display_height;canvas.chroma=s.chroma;canvas.bit_depth=s.luma_depth;
             color=cfg;canvas.vui=coded.sps.vui;
@@ -123,7 +124,12 @@ Image decode_heif_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,st
                     dst.samples.data()+std::size_t(y+j)*dst.width+x);
         }
     }
-    return apply_heif_transforms(hevc_to_bgra(canvas,color),plan.properties);
+    return {std::move(canvas),color};
+}
+Image decode_heif_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id){
+    const auto plan=select_heif_grid(bytes,h,id);
+    auto v=decode_heif_grid_samples(bytes,h,plan);
+    return apply_heif_transforms(hevc_to_bgra(v.picture,v.color),plan.properties);
 }
 Image decode_heif_grid_primary(std::span<const std::uint8_t> bytes){
     const auto h=parse_heif_typed(bytes);
