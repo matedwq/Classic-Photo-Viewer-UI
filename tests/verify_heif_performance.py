@@ -9,13 +9,13 @@ import verify_heif_independent_graph as graph
 from heif_direct_main10 import encode_main10
 build,out=raw.build,raw.out
 fixtures=out/"fixtures";fixtures.mkdir(exist_ok=True)
-rows=[];manifest=[]
+rows=[];manifest=[];ab_summary=None
 sizes=((640,480),(1280,720),(1920,1080),(3840,2160),(4000,3000))
 expected_count=2*len(sizes)+2
 def sha(b):return hashlib.sha256(b).hexdigest()
 def save(status):
     (out/"report.json").write_text(json.dumps(dict(status=status,revision=os.environ["GITHUB_SHA"],
-        platform=platform.platform(),cpu=next((x.split(":",1)[1].strip() for x in Path("/proc/cpuinfo").read_text().splitlines() if x.startswith("model name")),"unknown"),items=rows),indent=2))
+        platform=platform.platform(),cpu=next((x.split(":",1)[1].strip() for x in Path("/proc/cpuinfo").read_text().splitlines() if x.startswith("model name")),"unknown"),items=rows,ab_summary=ab_summary),indent=2))
 def run(exe,*args):
     return subprocess.run([str(exe),*map(str,args)],capture_output=True,text=True,timeout=660,check=True).stdout
 def compare(path,expected,kind,d):
@@ -43,7 +43,10 @@ def compare(path,expected,kind,d):
         if kind=="direct" and w>=3840:
             phase=json.loads(run(build/"heif_phase_probe",path))
             assert phase["fnv64"]==str(checksum) and phase["width"]==w and phase["height"]==h
-            assert all(phase[k]>=0 for k in ("parse_ms","visible_ms","color_ms","transform_ms"))
+            from math import isfinite
+            keys=("parse_ms","visible_ms","color_ms","transform_ms","reconstruction_ms","deblock_ms","sao_ms","crop_ms")
+            assert all(isfinite(phase[k]) and phase[k]>=0 for k in keys)
+            assert abs(sum(phase[k] for k in keys[4:])-phase["visible_ms"])<=0.01
             row["phase"]=phase
         assert (q["width"],q["height"])==(w,h) and q["fnv64"]==str(checksum)
         assert len(q["decode_ms"])==5 and q["median_ms"]>0 and q["peak_rss_kib"]>0 and q["memory_metric"]=="linux_vm_hwm"
@@ -103,7 +106,10 @@ large=[r for r in rows if r.get("kind")=="direct" and r.get("width",0)>=3840 and
 if len(large)==4:
     from math import prod
     speedup=prod(r["speedup"] for r in large)**0.25
-    print("HEIF same-run large A/B:",json.dumps(dict(geomean_speedup=speedup,min_speedup=min(r["speedup"] for r in large),status="PASS" if speedup>=1.02 and min(r["speedup"] for r in large)>=1/1.10 else "REVIEW")),flush=True)
+    minimum=min(r["speedup"] for r in large)
+    ab_summary=dict(geomean_speedup=speedup,min_speedup=minimum,status="PASS" if speedup>=1.02 and minimum>=1/1.10 else "REVIEW",count=len(large))
+    print("HEIF same-run large A/B:",json.dumps(ab_summary),flush=True)
+else:ok=False
 save("PASS" if ok else "FAIL")
 if ok:(fixtures/"manifest.json").write_text(json.dumps(dict(revision=os.environ["GITHUB_SHA"],files=manifest,expected_count=expected_count),indent=2))
 # Keep encoded fixture, encoder log and evidence; remove temporary raw output.

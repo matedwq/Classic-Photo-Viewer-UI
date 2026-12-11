@@ -1,5 +1,14 @@
 # Classic Photo Viewer — CURRENT STATE
 
+## P3.2g.2b.1-R1 — Repair Windows A/B aggregation; split visible phase profile — CI pending (2026-12-11)
+
+P3.2g.2b.1 [Actions 48784583038](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48784583038), tested revision 4aeeefafb691b5c22d9a79d161f02c3a5daeecc1a83750810f33dcce62a0a640: Linux job 149981510594 PASS; Windows job 149992447575 FAIL solely at final PowerShell Measure-Object -Property speedup on OrderedDictionary rows, AFTER all 12/12 fixture results PASS. Both 76/76 CTests; all independent exact raster and prior codec gates, production dispatch 500/500, Windows GUI/read-only/ACL/ADS and build PASS. [Linux evidence](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48784583038/artifacts/16524720453), [Windows evidence](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48784583038/artifacts/16522859782), [candidate EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48784583038/artifacts/16523583089). Last fully green [g.2a EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48779698895/artifacts/16521093491). Do not mark combined CI green yet.
+
+Same-run median ms baseline->candidate (8/10-bit): Linux 480p 28.851->21.067/27.704->19.926; 720p 84.796->61.870/79.277->56.444; 1080p 186.107->134.737/185.487->133.319; 4K 779.862->565.900/770.268->556.599; 12MP 1135.872->841.422/1104.025->801.578. Large geomean 1.372245x, minimum 1.349943x (PASS). Windows 480p 42.420->31.396/40.817->29.898; 720p 120.404->91.266/114.846->85.181; 1080p 268.547->201.501/264.600->196.315; 4K 1083.058->814.629/1074.714->802.702; 12MP 1569.563->1183.428/1543.197->1164.016. Recomputed large geomean about 1.330x, minimum 1.325752x; all four satisfy provisional criterion. Peak memory essentially unchanged. Windows 64x64 direct-alpha 1.126->1.353 ms (~0.23 ms slower), tiny timing REVIEW only; grid-alpha 5.172->4.092 ms. Repeat before attributing tiny-case difference. Linux both alpha cases faster. Windows 12MP10 phase parse1.502 ms, visible1003.655 ms (~87.7%), color138.972 ms, transform0.0008 ms; Linux 12MP10 visible676.010/color144.775 ms. Coarse visible phase dominates, not proof of a specific inner hotspot.
+
+R1 changes only tests/docs/CI artifact names: explicit dictionary-key minimum and product loop with finite positive ratio checks, synthetic OrderedDictionary PASS/REVIEW aggregation contracts, persist separate ab_summary in both JSON reports; fail/report if final aggregation cannot be formed, retain correctness vs timing REVIEW distinction. Split diagnostic visible phase using existing production reconstruct_hevc_picture, deblock, SAO, conformance crop primitives in unchanged order; exact expected final raster FNV, finite nonnegative times, visible=sum of four within 0.01ms. No instrumentation in shipping EXE, no production changes since .2b.1. All 12 exact cases and A/B retained; new artifact suffix P3.2g2b1R1. R1 CI pending, no local Windows compilation or execution. Next choose targeted optimization based on detailed measured phases only after successful combined qualification; P3.2h.1–h.3 mandatory before 0.0.4 RC/clean Main/Stable, then AVIF. Main unchanged.
+
+
 ## P3.2g.2b.1 — Bit-exact inverse transform optimization and same-run A/B — CI pending (2026-12-11)
 
 P3.2g.2a combined PASS [Actions 48779698895](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48779698895), qualified c977e83cfa51f653dad176d0ee7bb2f82d61b17204d389e454cdc77affd507b2; Linux job 149964603168, Windows 149975424983 all steps success. Both 76/76 CTests, 12/12 independent exact performance fixtures, production dispatch 500/500, GUI strict read-only/ACL/ADS and all existing formats PASS. [Linux report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48779698895/artifacts/16520843424), [Windows report](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48779698895/artifacts/16521754077), [qualified EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48779698895/artifacts/16521093491). Median ms Linux 8/10-bit 480p 28.946/28.009, 720p 85.778/79.739, 1080p 186.470/185.995, 4K 781.267/770.715, 12MP 1141.217/1115.712. Windows 41.275/40.277,119.754/114.402,269.499/263.656,1081.973/1078.837,1566.099/1546.124. Peak KiB 4K Linux 78368/78352, Windows 60760/60768; 12MP Linux 111692/111676, Windows 86236/86164. Exact FFmpeg/libde265/native visible planes and independent H.273 BGRA, source unchanged, same-run Windows raster hashes. Baseline speed roughly 10.5–11.6 MP/s Linux and 7.4–8.1 MP/s Windows direct samples; different runner hardware, no cross-OS performance claim.
@@ -29,7 +38,7 @@ Updated 2026-12-11. This is the canonical resume checkpoint for a new chat. Read
 
 ## Current stage
 
-**P3.2g.2b.1 — HEIF inverse transform optimization and same-run A/B — implemented, CI pending.**
+**P3.2g.2b.1-R1 — Windows A/B reporting repair and detailed phase profile — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
 [GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — inspect current HEAD push run.
 
@@ -149,7 +158,8 @@ P3.2g.1 measures actual production decode_image in isolated native benchmark pro
 | P3.2g.1 HEIF cross-platform performance baseline | Linux 8/8; Windows 0/8; combined FAIL |
 | P3.2g.1-R1 Process and memory measurement repair | PASS — both 8/8 |
 | P3.2g.2a 4K/12MP exact baseline | PASS — both 12/12 |
-| P3.2g.2b.1 Transform optimization and same-run A/B | Current — CI pending |
+| P3.2g.2b.1 Transform optimization and same-run A/B | Both 12/12 exact; Windows summary FAIL |
+| P3.2g.2b.1-R1 Report repair and detailed profile | Current — CI pending |
 | P3.2g.2b Further optimization | Pending — review measured results |
 | P3.2e.3b Resolve discrepancies / full derived/alpha/orientation qualification | Pending |
 | P3.2f GUI/strict read-only | Pending |

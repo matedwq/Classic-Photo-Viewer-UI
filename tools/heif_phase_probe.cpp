@@ -1,6 +1,7 @@
 // Test-only direct HEIC coarse phase timings, never linked into viewer.
 #include "heif_direct.hpp"
 #include "hevc_substreams.hpp"
+#include "hevc_picture_sao.hpp"
 #include <chrono>
 #include <fstream>
 #include <iomanip>
@@ -25,7 +26,25 @@ int main(int argc,char** argv){try{
     validate_heif_direct_geometry(p,coded.sps.core.prefix);
     auto color=resolve_heif_color(coded.sps.vui,p.nclx);
     auto b=Clock::now();
-    auto visible=reconstruct_hevc_visible(coded);
+    // Same production primitives and order as reconstruct_hevc_visible,
+    // with the boundaries exposed only in this diagnostic executable.
+    HevcDeblockMap map;
+    std::vector<HevcFirstCtu> ctus;
+    const auto& x=coded.sps.core.prefix;
+    auto reconstructed=reconstruct_hevc_picture(coded,{},&map,[&](unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu){
+        unsigned side=1u<<x.ctb_log2;
+        if(ox%side||oy%side||std::size_t(oy/side)*coded.ctb_width+ox/side!=ctus.size())
+            throw std::runtime_error("phase CTU raster order");
+        ctus.push_back(ctu.prefix);
+    });
+    auto r=Clock::now();
+    const auto& sh=coded.slices.front().header;
+    (void)hevc_deblock_planes(reconstructed,map,{sh.deblock_disabled,sh.beta_div2,sh.tc_div2,
+        coded.pps.cb_offset,coded.pps.cr_offset});
+    auto db=Clock::now();
+    (void)hevc_sao_picture(reconstructed,x.ctb_log2,sh.sao_luma,sh.sao_chroma,ctus);
+    auto sa=Clock::now();
+    auto visible=hevc_conformance_crop(std::move(reconstructed),coded.sps);
     auto c=Clock::now();
     auto im=hevc_to_bgra(visible,color);
     auto d=Clock::now();
@@ -35,6 +54,9 @@ int main(int argc,char** argv){try{
     for(auto v:im.pixels){hash^=v;hash*=1099511628211ull;}
     std::cout<<std::setprecision(12)<<"{\"width\":"<<im.width<<",\"height\":"<<im.height
         <<",\"parse_ms\":"<<ms(a,b)<<",\"visible_ms\":"<<ms(b,c)
+        <<",\"reconstruction_ms\":"<<ms(b,r)
+        <<",\"deblock_ms\":"<<ms(r,db)<<",\"sao_ms\":"<<ms(db,sa)
+        <<",\"crop_ms\":"<<ms(sa,c)
         <<",\"color_ms\":"<<ms(c,d)<<",\"transform_ms\":"<<ms(d,e)
         <<",\"fnv64\":\""<<hash<<"\"}\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -8,9 +8,10 @@ New-Item -ItemType Directory -Path $out -Force | Out-Null
 $m=Get-Content -LiteralPath (Join-Path $fixtures 'manifest.json') -Raw | ConvertFrom-Json
 if ($m.revision -cne $env:GITHUB_SHA -or @($m.files).Count -ne 12 -or $m.expected_count -ne 12) { throw 'Fixture revision/count' }
 $rows=@()
+$abSummary=$null
 function Save-Report([string]$status) {
     $cpu=(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)
-    [ordered]@{status=$status; revision=$env:GITHUB_SHA; platform=[Environment]::OSVersion.VersionString; cpu=$cpu; items=$rows} |
+    [ordered]@{status=$status; revision=$env:GITHUB_SHA; platform=[Environment]::OSVersion.VersionString; cpu=$cpu; items=$rows; ab_summary=$abSummary} |
       ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'report.json') -Encoding UTF8
 }
 # Keep a real Process handle and drain both pipes concurrently; Start-Process on
@@ -91,6 +92,12 @@ foreach ($e in $m.files) {
             $phaseLog=Join-Path $out ($e.name+'.phase.json')
             Run-Bounded (Join-Path $build 'Release\heif_phase_probe.exe') $argsFile $phaseLog (Join-Path $out ($e.name+'.phase.error.log'))
             $phase=Get-Content -LiteralPath $phaseLog -Raw | ConvertFrom-Json
+            foreach ($key in @('parse_ms','visible_ms','color_ms','transform_ms','reconstruction_ms','deblock_ms','sao_ms','crop_ms')) {
+                $v=$phase.PSObject.Properties[$key]
+                if ($null -eq $v -or $null -eq $v.Value -or [double]::IsNaN([double]$v.Value) -or [double]::IsInfinity([double]$v.Value) -or [double]$v.Value -lt 0) { throw "Invalid phase metric $key" }
+            }
+            $phaseSum=$phase.reconstruction_ms+$phase.deblock_ms+$phase.sao_ms+$phase.crop_ms
+            if ([Math]::Abs($phaseSum-$phase.visible_ms) -gt 0.01) { throw 'Phase sum mismatch' }
             if ($phase.fnv64 -cne $e.fnv64 -or $phase.width -ne $e.width -or $phase.height -ne $e.height -or $phase.parse_ms -lt 0 -or $phase.visible_ms -lt 0 -or $phase.color_ms -lt 0 -or $phase.transform_ms -lt 0) { throw 'Phase profile raster/timing' }
             $row.phase=$phase
         }
@@ -103,14 +110,41 @@ foreach ($e in $m.files) {
 }
 if (Test-Path -LiteralPath (Join-Path $out 'native.tmp')) { Remove-Item -LiteralPath (Join-Path $out 'native.tmp') }
 if (@($rows | Where-Object {$_.status -eq 'PASS'}).Count -ne 12) { Save-Report 'FAIL';throw 'HEIF Windows baseline failed' }
-$large=@($rows | Where-Object {$_.measurement.width -ge 3840})
-if ($large.Count -ne 4) { Save-Report 'FAIL';throw 'Large A/B count' }
-$product=1.0
-foreach ($r in $large) { $product*=$r.speedup }
-$geomean=[Math]::Pow($product,0.25)
-$minimum=($large | Measure-Object -Property speedup -Minimum).Minimum
-$decision='REVIEW'
-if ($geomean -ge 1.02 -and $minimum -ge (1/1.10)) { $decision='PASS' }
-Write-Output ("HEIF same-run large A/B: " + (ConvertTo-Json -Compress -InputObject @{geomean_speedup=$geomean;min_speedup=$minimum;status=$decision}))
-Save-Report 'PASS'
+# Windows PowerShell 5.1 Measure-Object does not reliably enumerate
+# OrderedDictionary keys as object properties. Use explicit key access.
+function Get-LargeAbSummary($items) {
+    $large=@($items | Where-Object { $_['status'] -eq 'PASS' -and $_['measurement'].width -ge 3840 })
+    if ($large.Count -ne 4) { throw 'Large A/B count' }
+    $product=1.0
+    $minimum=[double]::PositiveInfinity
+    foreach ($r in $large) {
+        $ratio=[double]$r['speedup']
+        if ($ratio -le 0 -or [double]::IsNaN($ratio) -or [double]::IsInfinity($ratio)) { throw 'Invalid A/B ratio' }
+        $product*=$ratio
+        $minimum=[Math]::Min($minimum,$ratio)
+    }
+    $geomean=[Math]::Pow($product,0.25)
+    $decision='REVIEW'
+    if ($geomean -ge 1.02 -and $minimum -ge (1/1.10)) { $decision='PASS' }
+    return [ordered]@{geomean_speedup=$geomean;min_speedup=$minimum;status=$decision;count=$large.Count}
+}
+try {
+    # Regression of actual OrderedDictionary shape, including REVIEW.
+    $synthetic=@()
+    foreach ($v in @(2.0,2.0,2.0,2.0)) {
+        $synthetic+= [ordered]@{status='PASS';measurement=[pscustomobject]@{width=4000};speedup=$v}
+    }
+    $check=Get-LargeAbSummary $synthetic
+    if ($check['status'] -ne 'PASS' -or [Math]::Abs($check['geomean_speedup']-2.0) -gt 1e-9 -or $check['min_speedup'] -ne 2.0) { throw 'A/B summary synthetic PASS contract' }
+    $synthetic[0]['speedup']=0.8
+    $check=Get-LargeAbSummary $synthetic
+    if ($check['status'] -ne 'REVIEW' -or [Math]::Abs($check['min_speedup']-0.8) -gt 1e-9) { throw 'A/B summary synthetic REVIEW contract' }
+    Write-Output 'HEIF Windows A/B aggregation contract: PASS'
+    $abSummary=Get-LargeAbSummary $rows
+    Write-Output ("HEIF same-run large A/B: " + (ConvertTo-Json -Compress -InputObject $abSummary))
+    Save-Report 'PASS'
+} catch {
+    Save-Report 'FAIL'
+    throw
+}
 Write-Output 'HEIF Windows performance baseline: 12/12 PASS'
