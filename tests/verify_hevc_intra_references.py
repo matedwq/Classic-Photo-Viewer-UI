@@ -117,6 +117,8 @@ def mismatch(row):
     if stats["failed"]<=20:print(row,flush=True)
 def record_filter(hist,kind):
     name=("none","weak","strong")[kind];hist[name]=hist.get(name,0)+1
+legacy={"items":0,"vectors":0,"samples":0,"histogram":{}}
+stats["legacy"]=legacy
 actual=native_batch(cases)
 for i,((meta,edge),got) in enumerate(zip(cases,actual)):
     want=oracle(meta,edge);stats["synthetic_samples"]+=len(edge)
@@ -154,6 +156,8 @@ for directory in (base,extended):
             stats["deferred"]+=len(skipped)
             for id in sorted(chosen):
                 stats["items"]+=1
+                old_cohort=not ("-d10-" in p.name and id==1)
+                if old_cohort:legacy["items"]+=1
                 sample=out/"reference-input.hevc";sample.write_bytes(streams[id])
                 q=run(reference,sample);assert q.stdout.strip()=="FRAMES 1"
                 before,after=traces(q.stderr)
@@ -163,11 +167,14 @@ for directory in (base,extended):
                     kind=oracle(meta[:6],edge)[0]
                     stats["real_vectors"]+=1;stats["real_samples"]+=len(edge)
                     record_filter(stats["real_filter_histogram"],kind)
+                    if old_cohort:
+                        legacy["vectors"]+=1;legacy["samples"]+=len(edge)
+                        record_filter(legacy["histogram"],kind)
                     if got!=(kind,expected):mismatch({"type":"real","file":p.name,"item":id,"meta":meta,"input":edge,"native":got,"reference":expected})
             assert p.read_bytes()==raw
         except Exception as e:mismatch({"type":"file","file":p.name,"error":str(e)})
         save("IN_PROGRESS")
-status="PASS" if (stats["files"],stats["items"],stats["deferred"],stats["failed"])==(48,48,24,0) and stats["real_vectors"]>=25043 and stats["real_samples"]>0 else "FAIL"
+status="PASS" if (stats["files"],stats["items"],stats["deferred"],stats["failed"])==(48,72,0,0) and (stats["real_vectors"],stats["real_samples"])==(34589,978653) and stats["real_filter_histogram"]=={"strong":124,"none":31988,"weak":2477} and legacy=={"items":48,"vectors":25205,"samples":681781,"histogram":{"strong":48,"none":23614,"weak":1543}} and stats["synthetic_samples"]==1352328 and stats["synthetic_filter_histogram"]=={"none":20392,"weak":1280,"strong":256} else "FAIL"
 save(status)
 print(f"HEVC intra reference preparation: {stats['synthetic_vectors']} synthetic vectors / {stats['synthetic_samples']} samples / {stats['synthetic_filter_histogram']}; {stats['items']} real items / {stats['real_vectors']} reference blocks / {stats['real_samples']} samples / {stats['real_filter_histogram']} / {stats['failed']} failed / {stats['deferred']} deferred {status}",flush=True)
 if status!="PASS":raise SystemExit(1)

@@ -97,7 +97,7 @@ def alpha_differential(row,ps,ds,native_raster,ref_raster):
 
 def save():
     (out/"report.json").write_text(json.dumps(dict(
-        stage="P3.2e.3a-R3",scope="full-container discovery, exact known-colour direct baseline; discrepancies remain open",
+        stage="P3.2e.3a-R3.1",scope="full-container discovery, exact known-colour direct baseline; discrepancies remain open",
         cases=rows),indent=2))
 def check(group,path,expected_hash=None,config=None,expected_alpha=None):
     raw=path.read_bytes();digest=hashlib.sha256(raw).hexdigest()
@@ -162,7 +162,13 @@ def check(group,path,expected_hash=None,config=None,expected_alpha=None):
     rows.append(row);save();print("HEIF full-container:",json.dumps(row),flush=True)
 
 def manifest(folder):
-    return json.loads((build/folder/"report.json").read_text())
+    path=build/folder/"report.json"
+    if not path.is_file():
+        missing=[str(build/f/"report.json") for f in ("heif-real","heif-real-extended","heif-color-active","heif-direct","heif-grid","heif-alpha") if not (build/f/"report.json").is_file()]
+        (out/"report.json").write_text(json.dumps(dict(status="BLOCKED_MISSING_CORPUS",full_qualification="PENDING",missing=missing,completed_cases=len(rows),cases=rows),indent=2))
+        print("HEIF full-container BLOCKED_MISSING_CORPUS:",json.dumps(missing),"completed",len(rows),flush=True)
+        raise SystemExit(1)
+    return json.loads(path.read_text())
 
 for folder in ("heif-real","heif-real-extended"):
     entries=manifest(folder);assert len(entries)==24
