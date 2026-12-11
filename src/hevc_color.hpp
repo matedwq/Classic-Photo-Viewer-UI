@@ -1,0 +1,15 @@
+#pragma once
+#include "hevc_visible.hpp"
+#include "bmp.hpp"
+namespace cpv {
+// CICP matrix/range and HEVC chroma_sample_loc_type (0..5).
+// Unspecified matrix uses explicit BT.601 fallback; unspecified siting uses left.
+// This converts nonlinear Y'CbCr to nonlinear R'G'B', not ICC/gamut/transfer mapping.
+struct HevcColorConfig {
+    unsigned matrix{2},location{},primaries{2},transfer{2};
+    bool full_range{};
+};
+HevcColorConfig hevc_vui_color(const std::optional<HevcVui>& vui);
+Image hevc_to_bgra(const HevcVisiblePicture& picture,const HevcColorConfig& cfg);
+Image hevc_to_bgra(const HevcVisiblePicture& picture);
+} // namespace cpv

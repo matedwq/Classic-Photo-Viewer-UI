@@ -1,0 +1,48 @@
+#include "hevc_color.hpp"
+#include <iostream>
+#include <stdexcept>
+int main(){try{
+    using namespace cpv;unsigned cases=0,bad=0;
+    for(unsigned depth:{8u,10u})for(bool full:{false,true}){
+        unsigned s=1u<<(depth-8),max=(1u<<depth)-1,mid=1u<<(depth-1);
+        unsigned black=full?0:16*s,white=full?max:235*s;
+        for(unsigned matrix:{1u,2u,5u,6u,9u})for(unsigned loc=0;loc<6;++loc){
+            HevcVisiblePicture p;p.bit_depth=depth;p.chroma=1;
+            p.planes[0]={2,2,{static_cast<std::uint16_t>(black),static_cast<std::uint16_t>(white),
+                             static_cast<std::uint16_t>(black),static_cast<std::uint16_t>(white)}};
+            p.planes[1]={1,1,{static_cast<std::uint16_t>(mid)}};p.planes[2]=p.planes[1];
+            HevcColorConfig c{matrix,loc,2,2,full};
+            auto im=hevc_to_bgra(p,c);
+            for(unsigned i=0;i<4;++i){
+                for(unsigned j=0;j<3;++j)if(im.pixels[i*4+j]!=(i%2?255:0))return 1;
+                if(im.pixels[i*4+3]!=255)return 1;
+            }
+            p.chroma=0;p.planes[1]={};p.planes[2]={};
+            if(hevc_to_bgra(p,c).pixels!=im.pixels)return 1;
+            ++cases;
+        }
+    }
+    HevcVisiblePicture p;p.bit_depth=8;p.chroma=1;
+    p.planes[0]={4,2,{128,128,128,128,128,128,128,128}};
+    p.planes[1]={2,1,{16,240}};p.planes[2]={2,1,{128,128}};
+    auto l=hevc_to_bgra(p,{6,0,2,2,false}),c=hevc_to_bgra(p,{6,1,2,2,false});
+    if(l.pixels==c.pixels||l.pixels[4]<=c.pixels[4]||l.pixels[0]!=0||l.pixels[12]!=255)return 1;
+    auto cfg=hevc_vui_color({});if(cfg.matrix!=2||cfg.full_range||cfg.location)return 1;
+    HevcVui v;v.signal_present=v.color_present=v.full_range=v.chroma_location_present=true;
+    v.matrix=9;v.transfer=14;v.primaries=9;v.chroma_top=v.chroma_bottom=5;
+    cfg=hevc_vui_color(v);
+    if(cfg.matrix!=9||!cfg.full_range||cfg.location!=5||cfg.transfer!=14||cfg.primaries!=9)return 1;
+    auto reject=[&](auto f){try{f();}catch(const std::runtime_error&){++bad;return;}throw std::runtime_error("bad color accepted");};
+    reject([&]{hevc_to_bgra(p,{10,0,2,2,false});});
+    reject([&]{hevc_to_bgra(p,{1,6,2,2,false});});
+    reject([&]{hevc_to_bgra(p,{9,0,9,16,false});});
+    reject([&]{hevc_to_bgra(p,{9,0,9,18,false});});
+    reject([&]{auto q=p;q.bit_depth=12;hevc_to_bgra(q);});
+    reject([&]{auto q=p;q.planes[1].samples.pop_back();hevc_to_bgra(q);});
+    reject([&]{auto q=p;q.planes[0].samples[0]=256;hevc_to_bgra(q);});
+    reject([&]{auto q=p;q.chroma=0;hevc_to_bgra(q);});
+    reject([&]{auto q=v;q.chroma_top=1;hevc_vui_color(q);});
+    reject([&]{auto q=v;q.field_seq=true;hevc_vui_color(q);});
+    std::cout<<"HEVC BGRA "<<cases<<" range/matrix/depth/siting cases; 10 invalid rejected PASS\n";
+    return cases==120&&bad==10?0:1;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -6,11 +6,12 @@
 #include <libavutil/frame.h>
 #include <libavutil/pixdesc.h>
 #include <string.h>
-static int dump_planes;
+static int dump_planes,dump_color;
 static int print_planes(const AVFrame *f){
     const AVPixFmtDescriptor *d=av_pix_fmt_desc_get(f->format);
     if(!d||(d->flags&AV_PIX_FMT_FLAG_BE)||(d->nb_components!=1&&d->nb_components!=3))return AVERROR_INVALIDDATA;
     if(d->nb_components==3&&(d->log2_chroma_w!=1||d->log2_chroma_h!=1))return AVERROR_INVALIDDATA;
+    if(dump_color)printf("COLOR %d %d %d %d %d %d\n",f->colorspace,f->color_range,f->chroma_location,f->color_primaries,f->color_trc,d->comp[0].depth);
     for(int c=0;c<d->nb_components;++c){
         int depth=d->comp[c].depth,step=d->comp[c].step;
         int w=c?(f->width+1)/2:f->width,h=c?(f->height+1)/2:f->height;
@@ -37,8 +38,8 @@ static int receive(AVCodecContext *c, AVFrame *f, int *frames){
     return err==AVERROR(EAGAIN)||err==AVERROR_EOF?0:err;
 }
 int main(int argc,char **argv){
-    if(argc!=2&&(argc!=3||(strcmp(argv[2],"planes")&&strcmp(argv[2],"cropped"))))return 2;
-    dump_planes=argc==3;
+    if(argc!=2&&(argc!=3||(strcmp(argv[2],"planes")&&strcmp(argv[2],"cropped")&&strcmp(argv[2],"color"))))return 2;
+    dump_planes=argc==3;dump_color=dump_planes&&!strcmp(argv[2],"color");
     FILE *in=fopen(argv[1],"rb");if(!in)return 2;
     if(fseek(in,0,SEEK_END))return 2;
     long n=ftell(in);if(n<=0||n>64*1024*1024||fseek(in,0,SEEK_SET))return 2;
@@ -49,7 +50,7 @@ int main(int argc,char **argv){
     if(fread(p->data,1,(size_t)n,in)!=(size_t)n)return 2;
     fclose(in);c->thread_count=1;c->thread_type=0;c->err_recognition=AV_EF_EXPLODE|AV_EF_BITSTREAM;
     if(dump_planes){
-        c->apply_cropping=!strcmp(argv[2],"cropped");
+        c->apply_cropping=strcmp(argv[2],"planes")!=0;
         if(c->apply_cropping)c->flags|=AV_CODEC_FLAG_UNALIGNED;
     }
     int frames=0,err=avcodec_open2(c,codec,NULL);

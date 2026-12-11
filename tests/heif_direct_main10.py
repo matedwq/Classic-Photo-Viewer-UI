@@ -43,7 +43,7 @@ def wrap_main10(stream,w,h,depth=10):
     m=meta(len(ft)+len(meta(0))+8)
     return ft+m+box(b"mdat",sample)
 
-def encode_main10(x265,path,w,h,qp,pattern,depth=10,sao=False):
+def encode_main10(x265,path,w,h,qp,pattern,depth=10,sao=False,color_args=()):
     # Two identical input frames deliberately prevent still/intra-only profile
     # selection. Only the first IDR is packaged; the second P frame is discarded.
     yuv=path.with_suffix(".yuv");stream=path.with_suffix(".hevc")
@@ -73,6 +73,7 @@ def encode_main10(x265,path,w,h,qp,pattern,depth=10,sao=False):
          "--qp",str(qp),"--ipratio","1.0","--aq-mode","0","--no-cutree",
          "--ctu","64","--min-cu-size","8","--no-wpp","--no-tskip",
          "--repeat-headers","--no-info","--deblock","0:0","--sao" if sao else "--no-sao"]
+    cmd.extend(color_args)
     q=subprocess.run(cmd,capture_output=True,text=True,timeout=120)
     path.with_suffix(".encoder.log").write_text(q.stdout+"\n"+q.stderr)
     q.check_returncode()
