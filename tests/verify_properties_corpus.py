@@ -1,0 +1,127 @@
+"""Independent file encoders/previously qualified actual files, no production metadata oracle.
+Expectations come from encoder parameters, not the candidate output.
+"""
+import hashlib, json, os, pathlib, shutil, struct, subprocess, sys, zlib
+build=pathlib.Path(sys.argv[1]).resolve()
+out=build/"properties-corpus"
+out.mkdir(parents=True,exist_ok=True)
+rows={}
+def add(name,data,fmt,w,h,**fields):
+    assert name not in rows
+    (out/name).write_bytes(data)
+    rows[name]={"Format":fmt,"Resolution":f"{w} x {h}",**fields}
+def absent():
+    return {"Manufacturer":"@absent","Capture date":"@absent"}
+def chunk(t,b):
+    return struct.pack(">I",len(b))+t+b+struct.pack(">I",zlib.crc32(t+b))
+sig=b"\x89PNG\r\n\x1a\n"
+w,h=8,4
+rgb=bytes([11,44,90])*w
+rgba=bytes([11,44,90,123])*w
+def pnghead(depth=8,color=2):
+    return sig+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,depth,color,0,0,0))
+def data(row):
+    return zlib.compress((b"\0"+row)*h)
+def exif(make=b"Fixture Camera\0",model=b"Fixture Model\0"):
+    # Classic LE IFD0 with two ASCII strings; an opaque unknown MakerNote
+    # is in a separate ExifIFD. No camera timestamps are invented.
+    exifoff=50+len(make)+len(model)
+    root=struct.pack("<H",3)
+    root+=struct.pack("<HHII",271,2,len(make),50)
+    root+=struct.pack("<HHII",272,2,len(model),50+len(make))
+    root+=struct.pack("<HHII",34665,4,1,exifoff)+struct.pack("<I",0)
+    assert len(root)==42
+    note=b"UnknownMakerNote"
+    ed=struct.pack("<H",1)+struct.pack("<HHII",37500,7,len(note),exifoff+18)+struct.pack("<I",0)+note
+    return b"II"+struct.pack("<HI",42,8)+root+make+model+ed
+camera={"Manufacturer":"Fixture Camera","Model":"Fixture Model","Capture date":"@absent"}
+p=pnghead()+chunk(b"pHYs",struct.pack(">IIB",11811,11811,1))+chunk(b"sRGB",b"\0")+chunk(b"eXIf",exif())+chunk(b"IDAT",data(rgb))+chunk(b"IEND",b"")
+add("png-exif.wrong",p,"PNG",w,h,**{"Codec":"DEFLATE","Bit depth":"8 bits per sample","Color model":"RGB","DPI":"299.9994 x 299.9994","Color profile":"sRGB","Compression":"Lossless",**camera})
+p=pnghead(8,6)+chunk(b"eXIf",b"II\x2a\0\xff\xff\xff\xff")+chunk(b"IDAT",data(rgba))+chunk(b"IEND",b"")
+add("png-malformed-exif.wrong",p,"PNG",w,h,**{"Alpha":"Alpha channel","Bit depth":"8 bits per sample",**absent()})
+p=pnghead(16,6)+chunk(b"IDAT",data(struct.pack(">HHHH",1234,3456,4567,30000)*w))+chunk(b"IEND",b"")
+add("png-rgba16.wrong",p,"PNG",w,h,**{"Alpha":"Alpha channel","Bit depth":"16 bits per sample",**absent()})
+ctl=lambda seq,delay:chunk(b"fcTL",struct.pack(">IIIIIHHBB",seq,w,h,0,0,delay,100,0,0))
+p=pnghead(8,6)+chunk(b"acTL",struct.pack(">II",2,3))+ctl(0,10)+chunk(b"IDAT",data(rgba))+ctl(1,20)+chunk(b"fdAT",struct.pack(">I",2)+data(bytes([70,8,50,200])*w))+chunk(b"IEND",b"")
+add("apng.wrong",p,"APNG",w,h,**{"Frames":"2","Duration":"300 ms per play","Loop count":"3 total plays","Alpha":"Alpha channel",**absent()})
+# BMP 24-bit, padded rows, 300 DPI declaration.
+stride=(w*3+3)&~3
+r=bytes([90,44,11])*w+b"\0"*(stride-w*3)
+dib=struct.pack("<IiiHHIIiiII",40,w,h,1,24,0,stride*h,11811,11811,0,0)
+bmp=struct.pack("<2sIHHI",b"BM",54+stride*h,0,0,54)+dib+r*h
+add("bmp.wrong",bmp,"BMP",w,h,**{"Codec":"BI_RGB","Stored bits per pixel":"24","Alpha":"None","DPI":"299.9994 x 299.9994",**absent()})
+# Real classic TIFF grayscale strips: Compression/SamplesPerPixel omitted,
+# both have defined defaults; explicit bit depth and photometric.
+for endian,name in [("<","tiff-le.wrong"),(">","tiff-be.wrong")]:
+    def pack(fmt,*a):return struct.pack(endian+fmt,*a)
+    off=8+2+7*12+4
+    tags=[(256,4,w),(257,4,h),(258,3,8),(262,3,1),(273,4,off),(278,4,h),(279,4,w*h)]
+    t=(b"II" if endian=="<" else b"MM")+pack("HI",42,8)+pack("H",len(tags))
+    for tag,typ,val in tags:
+        t+=pack("HHI",tag,typ,1)+(pack("H",val)+b"\0\0" if typ==3 else pack("I",val))
+    t+=pack("I",0)+bytes(range(w*h))
+    add(name,t,"TIFF",w,h,**{"Codec":"Uncompressed","Compression":"Uncompressed","Channels":"1","Bit depth":"8 bits per sample","Pages":"1",**absent()})
+# Reuse independent libjpeg pairs with pinned integrity and dimensions.
+jdir=out/"jpeg-export"
+subprocess.run([str(build/"jpeg_progressive_tests"),str(jdir)],check=True,timeout=120)
+for n,scan in [("1-baseline.jpg","Baseline sequential"),("1-progressive.jpg","Progressive")]:
+    j=(jdir/n).read_bytes()
+    payload=b"Exif\0\0"+exif()
+    j=j[:2]+b"\xff\xe1"+struct.pack(">H",len(payload)+2)+payload+j[2:]
+    add(n+".wrong",j,"JPEG",17,9,**{"Codec":"JPEG","Scan mode":scan,"Chroma subsampling":"4:2:0","Color model":"YCbCr","Alpha":"None",**camera})
+shutil.rmtree(jdir)
+# Independently encoded stored GIFs qualified by the prior GIF oracle.
+for name,w,h in [("transparent89a",7,5),("interlaced87a",33,19)]:
+    g=(build/"gif-oracle"/(name+".gif")).read_bytes()
+    add(name+".wrong",g,"GIF",w,h,**{"Codec":"LZW","Frames":"1","Alpha":"Transparent index declared" if name=="transparent89a" else "None",**absent()})
+# Actual independently generated GIF animation: read only block boundaries,
+# delays and loop extension for an independent expected count/duration.
+g=(build/"gif-canvas"/"finite.gif").read_bytes()
+gw,gh=struct.unpack_from("<HH",g,6)
+pos=13+(3*(2<<(g[10]&7)) if g[10]&128 else 0)
+frames=duration=pending=0;repeat=None
+def blocks(pos):
+    result=[]
+    while g[pos]:
+        n=g[pos];pos+=1;result.append(g[pos:pos+n]);pos+=n
+    return result,pos+1
+while g[pos]!=0x3b:
+    if g[pos]==0x21:
+        kind=g[pos+1];parts,pos=blocks(pos+2)
+        if kind==0xf9:pending=struct.unpack_from("<H",parts[0],1)[0]*10
+        if kind==0xff and parts[0]==b"NETSCAPE2.0":repeat=struct.unpack_from("<H",parts[1],1)[0]
+    else:
+        assert g[pos]==0x2c
+        flag=g[pos+9];pos+=10
+        if flag&128:pos+=3*(2<<(flag&7))
+        _,pos=blocks(pos+1);frames+=1;duration+=pending;pending=0
+assert frames==4 and repeat==2
+add("gif-animation.wrong",g,"GIF",gw,gh,**{"Frames":str(frames),"Duration":f"{duration} ms per play","Loop count":"2 additional repeats",**absent()})
+# Actual libtiff BigTIFF LE/BE generated and raster-qualified earlier in CI.
+for order in ("l","b"):
+    b=(build/"tiff-bigtiff"/f"libtiff-big-{order}-1-1-1-0.tif").read_bytes()
+    add(f"bigtiff-{order}.wrong",b,"BigTIFF",35,19,**{"Codec":"Uncompressed","Color model":"RGB","Channels":"3","Bit depth":"8 bits per sample","Pages":"1",**absent()})
+# Native-format properties checked against known external libwebp encoder parameters.
+for alpha in (0,1):
+    b=(build/"webp-lossless-full"/f"65x33-gradient-a{alpha}-p4.webp").read_bytes()
+    fields={"Codec":"VP8L","Compression":"Lossless","Bit depth":"8 bits per sample","Color model":"RGB",**absent()}
+    if alpha:fields["Alpha"]="Declared"
+    add(f"webp-lossless-{alpha}.wrong",b,"WebP",65,33,**fields)
+b=(build/"webp-vp8-final"/"valid"/"129x67-t1-p0.webp").read_bytes()
+add("webp-lossy.wrong",b,"WebP",129,67,**{"Codec":"VP8","Compression":"Lossy","Color model":"YCbCr","Chroma subsampling":"4:2:0","Alpha":"None",**absent()})
+# Same-run independent exact HEIF graph/raster oracle: both alpha variants.
+manifest=json.loads((build/"heif-windows-fixtures"/"manifest.json").read_text())
+assert manifest["revision"]==os.environ["GITHUB_SHA"]
+for source,name,w,h,depth,grid in [("01.heic","heif-grid.wrong",127,125,8,True),("03.HEIF","heif-direct.wrong",64,64,10,False)]:
+    b=(build/"heif-windows-fixtures"/source).read_bytes()
+    assert hashlib.sha256(b).hexdigest()==next(x["sha256"] for x in manifest["files"] if x["name"]==source)
+    fields={"Codec":"HEVC","Alpha":"Auxiliary alpha","Bit depth":f"{depth} bits per sample","Color model":"YCbCr","Chroma subsampling":"4:2:0","Compression":"@absent",**absent()}
+    if not grid:fields["Visible resolution"]="64 x 64"
+    add(name,b,"HEIF / HEIC",w,h,**fields)
+(out/"expect.tsv").write_text("".join(f"{name}\t{k}\t{v}\n" for name,fields in rows.items() for k,v in fields.items()),encoding="ascii")
+hashes={name:hashlib.sha256((out/name).read_bytes()).hexdigest() for name in rows}
+(out/"sha256.tsv").write_text("".join(f"{name}\t{digest}\n" for name,digest in hashes.items()),encoding="ascii")
+result=subprocess.run([str(build/"properties_corpus_probe"),str(out)],check=True,capture_output=True,text=True,timeout=180)
+print(result.stdout,flush=True)
+assert all(hashlib.sha256((out/name).read_bytes()).hexdigest()==digest for name,digest in hashes.items())
+(out/"report.json").write_text(json.dumps({"revision":os.environ["GITHUB_SHA"],"status":"PASS","fixtures":len(rows),"expectations":sum(map(len,rows.values())),"sha256":hashes,"expected":rows},indent=2))

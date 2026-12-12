@@ -1,5 +1,12 @@
 # P3.2h — Image Checksums and Properties
 
+## P3.2h.2c.3a — Independent actual image properties matrix — CI pending (2026-12-12)
+
+P3.2h.2c.2 combined PASS [Actions 48933208413](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48933208413), qualified d044a53eea2eedaebc55d73e05d785476ab6233869c55c5cdabaafc25c3001c3; Linux job 150500246514 81/81 CTests, 659 bounded technical metadata cases; Windows job 150506435058 82/82, Windows checksum oracle 316/316 and native file qualification 35/35, HEIF Windows 12/12 and all prior workflow gates PASS. HEIF cumulative large speedup Linux 1.587920x, Windows 1.523716x (repeat, no new codec optimization). [Qualified EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48933208413/artifacts/16600405168). .2c.2 closed.
+
+Split .2c.3 into .3a independent actual decodable image corpus and .3b remaining meaningful standard EXIF/interoperability fields, documented MakerNote support/omission and final coverage review before .3 GUI. .3a is test-only: independent Python stdlib encoders and known external encoder fixtures covering BMP, baseline/progressive JPEG, PNG 8/16-bit, APNG, static and animated GIF, TIFF LE/BE defaults, BigTIFF LE/BE, WebP lossy/lossless and HEIF grid/direct alpha; on-demand native model checked against known parameters, actual decode, exact expected rows, absence, section/order/Copy All, misleading extension, distinct supplied file dates, malformed embedded EXIF and unknown MakerNote omission; same-run manifest and hashes on Windows. No new decoder, checksum or viewer path changes, no new runtime dependency. No local compilation or result for this new stage yet. This is a representative matrix, not exhaustive tag coverage, filesystem timestamp adapter, or GUI qualification. Main unchanged.
+
+
 ## P3.2h.2c.2 — Native technical format properties — CI pending (2026-12-12)
 
 P3.2h.2c.1 combined PASS [Actions 48929970927](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48929970927), qualified 2585119cbd2fcd64c2796fde70ba1b1d35587eb6c7960069f914f51a488b2bdb; Linux job 150489557682 80/80 CTests, 5058 bounded EXIF/GPS cases; Windows job 150495859520 81/81, both 316/316 checksum and Windows 35/35 file qualification, 12/12 HEIF and all prior gates PASS. HEIF cumulative large speedup Linux 1.588701x, Windows 1.513854x (repeat, no codec modification). [Qualified EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48929970927/artifacts/16599075355). .2c.1 closed.

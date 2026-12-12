@@ -666,3 +666,6 @@ add_test(NAME native_container_exif_gps COMMAND container_metadata_tests)
 add_executable(format_metadata_tests tests/format_metadata_tests.cpp)
 target_link_libraries(format_metadata_tests PRIVATE cpv_codec)
 add_test(NAME native_technical_format_metadata COMMAND format_metadata_tests)
+
+add_executable(properties_corpus_probe tools/properties_corpus_probe.cpp)
+target_link_libraries(properties_corpus_probe PRIVATE cpv_codec)
