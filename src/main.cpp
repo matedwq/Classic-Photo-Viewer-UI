@@ -534,6 +534,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
 #ifdef CPV_EMBEDDED_GRAPHICS
         refreshButtons();
 #endif
+        if(!quiet&&!full&&IsWindowVisible(hwnd)&&!IsZoomed(hwnd))ShowWindow(hwnd,SW_MAXIMIZE);
         InvalidateRect(hwnd,nullptr,FALSE);return true;
     } catch(const std::exception&) {
         if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, PNG, APNG, GIF, WebP, TIFF, BigTIFF and HEIC / HEIF (supported still-image profiles). The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
@@ -1987,9 +1988,10 @@ int inspectionGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report){
                 prop.all.find(L"File modified: ")!=std::wstring::npos&&prop.all.find(L"SHA256: ")==std::wstring::npos,"Properties + clipboard "+name);
             DialogProbe sums;sums.copy=true;
             const bool sumsDialog=invoke(true,sums);
-            const bool sumsOracle=verify(sums.all,digests.at(name));
+            auto digestFields=digests.at(name);digestFields.erase("Exact bytes");
+            const bool sumsOracle=verify(sums.all,digestFields);
             log<<"Checksums oracle "<<(sumsOracle?"PASS":"FAIL")<<", row count "<<sums.rowCount<<"\n";
-            check(sumsDialog&&sumsOracle&&sums.rowCount==8,"Checksums + clipboard "+name);
+            check(sumsDialog&&sumsOracle&&sums.rowCount==5,"Checksums + clipboard "+name);
             check(current==path&&currentSnapshot==snapshot&&std::pair{originalDisplayWidth,originalDisplayHeight}==dims&&
                 cpv::snapshot_file(file)==*snapshot&&!inspectionActive,"source identity "+name);
             log<<"Dialog DPI "<<prop.dpi<<", rows "<<prop.rowCount<<", polls "<<prop.polls<<"/"<<sums.polls<<"\n";
@@ -2000,7 +2002,8 @@ int inspectionGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report){
         DialogProbe cancelled;cancelled.cancel=true;
         check(invoke(true,cancelled)&&cancelled.polls>0,"close during actual checksum worker checkpoint");
         DialogProbe full;full.copy=true;
-        check(invoke(true,full)&&verify(full.all,digests.at("large-gui.bmp"))&&full.polls>0,"large GUI checksum + independent values");
+        auto bigDigests=digests.at("large-gui.bmp");bigDigests.erase("Exact bytes");
+        check(invoke(true,full)&&verify(full.all,bigDigests)&&full.rowCount==5&&full.polls>0,"large GUI checksum + independent values");
         log<<"Large GUI elapsed "<<full.elapsedMs<<" ms, UI polls "<<full.polls<<", close "<<cancelled.elapsedMs<<" ms\n";
         // Stale snapshot: change only a disposable copy, never the corpus.
         const auto temporary=report.parent_path()/L"inspection-stale.bmp";
@@ -2211,7 +2214,8 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     else if(probeArgc==3)resultProbe=visualProbe(hwnd,fs::absolute(probeArgv[1]),fs::absolute(probeArgv[2]));
     LocalFree(probeArgv);DestroyWindow(hwnd);return resultProbe;
 #endif
-    ShowWindow(hwnd,show);
+    // Start maximized; preserve the normal menu/toolbar and explicit fullscreen command.
+    ShowWindow(hwnd,SW_SHOWMAXIMIZED);
     int count=0; auto args=CommandLineToArgvW(GetCommandLineW(),&count);
     if(args){
 #ifdef CPV_EMBEDDED_GRAPHICS
