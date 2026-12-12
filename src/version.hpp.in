@@ -1,0 +1,5 @@
+#pragma once
+namespace cpv {
+inline constexpr wchar_t version_text[]=L"@PROJECT_VERSION@";
+inline constexpr wchar_t build_text[]=L"Windows x64 (AMD64)";
+}

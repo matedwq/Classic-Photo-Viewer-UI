@@ -1,0 +1,2239 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <shellapi.h>
+#include <commdlg.h>
+#ifdef CPV_EMBEDDED_GRAPHICS
+#include <commctrl.h>
+#include <map>
+#include "toolbar_art.hpp"
+#endif
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+#include <stdexcept>
+#include <cstddef>
+#include <cstring>
+#ifdef CPV_VISUAL_PROBE
+#include <shlobj.h> // DROPFILES, used only to construct the diagnostic HDROP.
+#include <array>
+#include <iterator>
+#include <map>
+#endif
+#include "bmp.hpp"
+#include "image_decode.hpp"
+#include "apng_playback.hpp"
+#include "gif_playback.hpp"
+#include "webp_playback.hpp"
+#include <variant>
+#include "version.hpp"
+#include "about_dialog.hpp"
+#include <memory>
+#include <utility>
+#include "read_only_input.hpp"
+#include "zoom_model.hpp"
+#include "inspection_dialog.hpp"
+#ifdef CPV_EMBEDDED_GRAPHICS
+#include "embedded_graphics.hpp"
+#endif
+
+namespace {
+constexpr wchar_t app[] = L"Classic Photo Viewer UI";
+constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112, CmdZoomMenu=113, CmdToggleFit=114, About=115, CmdChecksums=116, CmdProperties=117;
+HACCEL createViewerAccelerators(){
+    ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY,VK_LEFT,Previous},{FVIRTKEY,VK_RIGHT,Next},{FVIRTKEY,VK_ADD,ZoomIn},{FVIRTKEY,VK_SUBTRACT,ZoomOut},{FVIRTKEY,'0',Fit},{FVIRTKEY,'1',Actual},{FVIRTKEY,VK_F5,Slide},{FVIRTKEY,VK_F11,Full},{FVIRTKEY,VK_ESCAPE,CmdExitFullscreen}};
+    return CreateAcceleratorTableW(keys,static_cast<int>(sizeof(keys)/sizeof(keys[0])));
+}
+cpv::Image image;
+bool imageHasAlpha=false;
+std::vector<std::uint8_t> alphaDisplay;
+bool alphaDisplayFull=false;
+void resetAlphaDisplay() noexcept{std::vector<std::uint8_t>().swap(alphaDisplay);}
+std::wstring current;
+std::optional<cpv::FileSnapshot> currentSnapshot;
+unsigned originalDisplayWidth=0,originalDisplayHeight=0;
+bool inspectionActive=false;
+bool hasTransparency(const cpv::Image& im){
+    for(std::size_t i=3;i<im.pixels.size();i+=4)if(im.pixels[i]!=255)return true;
+    return false;
+}
+#ifdef CPV_EMBEDDED_GRAPHICS
+bool graphicsPreview=false;
+std::size_t graphicIndex=0;
+#endif
+double zoom=0;
+std::vector<HWND> buttons;
+bool full=false, slideshow=false, dragging=false;
+LONG_PTR savedStyle{};
+WINDOWPLACEMENT savedPlacement{sizeof(WINDOWPLACEMENT)};
+HMENU savedMenu{};
+bool savedVisible=false;
+RECT savedBounds{};
+const char* fullStage="not started";
+DWORD fullError=0;
+UINT_PTR slideTimer=0;
+constexpr UINT slideIntervalMs=3000;
+UINT_PTR nextSlideTimer=100; // shared monotonically increasing timer IDs
+UINT_PTR animationTimer=0;
+// All three native animation codecs expose the same playback operations. Keep a single
+// timer/rotation lifecycle, without changing either codec's loop semantics.
+class ViewerPlayback {
+    std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback> model_;
+public:
+    explicit ViewerPlayback(cpv::Apng a):model_(std::in_place_type<cpv::ApngPlayback>,std::move(a)){}
+    explicit ViewerPlayback(cpv::Gif g):model_(std::in_place_type<cpv::GifPlayback>,std::move(g)){}
+    explicit ViewerPlayback(cpv::WebpAnimation a):model_(std::in_place_type<cpv::WebpPlayback>,std::move(a)){}
+    const cpv::Image& image() const noexcept{return std::visit([](const auto& p)->const cpv::Image&{return p.image();},model_);}
+    std::size_t index() const noexcept{return std::visit([](const auto& p){return p.index();},model_);}
+    std::uint64_t completed_plays() const noexcept{return std::visit([](const auto& p){return p.completed_plays();},model_);}
+    bool finished() const noexcept{return std::visit([](const auto& p){return p.finished();},model_);}
+    std::uint32_t delay_ms() const noexcept{return std::visit([](const auto& p){return p.delay_ms();},model_);}
+    bool advance(){return std::visit([](auto& p){return p.advance();},model_);}
+};
+std::unique_ptr<ViewerPlayback> animation;
+unsigned animationTurns=0;
+cpv::zoom_model::Point pan{};
+POINT lastMouse{};
+int dpi=96;
+int wheelRemainder=0;
+double fit(HWND hwnd);
+void clampPan(HWND hwnd);
+void setZoom(HWND hwnd,double target,std::optional<cpv::zoom_model::Point> cursor={});
+void invalidateView(HWND hwnd);
+int px(int n){return MulDiv(n,dpi,96);}
+#ifdef CPV_EMBEDDED_GRAPHICS
+namespace art=cpv::toolbar;
+HWND hotButton=nullptr, tooltipWindow=nullptr;
+HWND zoomPopup=nullptr, zoomTrack=nullptr;
+// Keep diagnostic data in memory; the production viewer writes no log files.
+const char* creationStage="not started";
+DWORD creationError=0;
+unsigned creationIndex=0;
+const char* tooltipStage="not started";
+DWORD tooltipError=0;
+unsigned tooltipIndex=0;
+UINT tooltipInfoSize=0;
+std::array<UINT,3> tooltipSizeAttempts{};
+std::array<DWORD,3> tooltipAttemptErrors{};
+std::array<unsigned,3> tooltipAttemptCounts{};
+unsigned tooltipAttempts=0;
+constexpr int originalIds[]={CmdZoomMenu,CmdToggleFit,Previous,Slide,Next,RotateBack,Rotate};
+art::Control controlFor(int id){
+    switch(id){
+    case CmdZoomMenu:return art::Control::zoom;
+    case CmdToggleFit:return zoom>0?art::Control::fit:art::Control::actual;
+    case Previous:return art::Control::previous;
+    case Slide:return art::Control::slide;
+    case Next:return art::Control::next;
+    case RotateBack:return art::Control::rotate_left;
+    case Rotate:return art::Control::rotate_right;
+    default:throw std::runtime_error("unknown original toolbar control");
+    }
+}
+art::Sheet sheetFor(int id){return (dpi>=120?art::large:art::standard)[static_cast<unsigned>(controlFor(id))];}
+int artPx(unsigned n){return std::max(1,MulDiv(static_cast<int>(n),dpi,dpi>=120?120:96));}
+const cpv::Image& getSheet(art::Sheet spec){
+    static std::map<std::size_t,cpv::Image> cache;
+    auto i=cache.find(spec.index);
+    if(i==cache.end())i=cache.emplace(spec.index,cpv::embedded_graphics_image(spec.index)).first;
+    return i->second;
+}
+art::PanelLayout panelLayout(){return art::panel_layout(dpi>=120);}
+RECT panelRect(HWND hwnd){
+    RECT r{};GetClientRect(hwnd,&r);const auto l=panelLayout();
+    int w=std::min<int>(r.right,artPx(l.width)),h=artPx(l.height);
+    int x=(r.right-w)/2,y=std::max(0L,r.bottom-px(33)-h/2);
+    return {x,y,x+w,y+h};
+}
+cpv::Image panelBackground(bool largeDpi,COLORREF bg){
+    const auto& specs=largeDpi?art::panelLarge:art::panelStandard;
+    std::array<const cpv::Image*,5> pieces{};
+    for(unsigned i=0;i<5;++i)pieces[i]=&getSheet(specs[i]);
+    return art::panel_background(largeDpi,pieces,GetBValue(bg),GetGValue(bg),GetRValue(bg));
+}
+void paintPanel(HDC dc,const cpv::Image& pixels,RECT target){
+    if(target.right<=target.left||target.bottom<=target.top)return;
+    BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=static_cast<LONG>(pixels.width);
+    bi.bmiHeader.biHeight=-static_cast<LONG>(pixels.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+    SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
+    StretchDIBits(dc,target.left,target.top,target.right-target.left,target.bottom-target.top,0,0,pixels.width,pixels.height,pixels.pixels.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
+}
+const wchar_t* tooltipText(int id){
+    switch(id){
+    case CmdZoomMenu:return L"Zoom";
+    case CmdToggleFit:return zoom>0?L"Fit to window":L"Actual size";
+    case Previous:return L"Previous (Left arrow)";
+    case Slide:return L"Play slide show (F5)";
+    case Next:return L"Next (Right arrow)";
+    case RotateBack:return L"Rotate counterclockwise";
+    case Rotate:return L"Rotate clockwise";
+    default:return L"";
+    }
+}
+TOOLINFOW toolInfo(HWND owner,HWND button){
+    TOOLINFOW t{};t.cbSize=tooltipInfoSize;t.uFlags=TTF_IDISHWND|TTF_SUBCLASS;t.hwnd=owner;
+    t.uId=reinterpret_cast<UINT_PTR>(button);t.lpszText=const_cast<wchar_t*>(tooltipText(GetDlgCtrlID(button)));
+    return t;
+}
+bool createTooltips(HWND hwnd){
+    // Common controls 5.x/6.x support different TOOLINFO structure versions.
+    // V2 excludes lpReserved; V1 excludes lParam as well.
+    constexpr UINT sizes[]={static_cast<UINT>(offsetof(TOOLINFOW,lpReserved)),
+                            static_cast<UINT>(offsetof(TOOLINFOW,lParam)),
+                            static_cast<UINT>(sizeof(TOOLINFOW))};
+    tooltipAttempts=0;
+    for(auto size:sizes){
+        const unsigned attempt=tooltipAttempts++;
+        tooltipInfoSize=size;tooltipSizeAttempts[attempt]=size;
+        tooltipStage="CreateWindowExW(TOOLTIPS_CLASSW)";tooltipIndex=0;
+        SetLastError(0);
+        tooltipWindow=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,
+            CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if(!tooltipWindow){tooltipError=GetLastError();tooltipAttemptErrors[attempt]=tooltipError;continue;}
+        SendMessageW(tooltipWindow,TTM_SETMAXTIPWIDTH,0,px(320));
+        SendMessageW(tooltipWindow,TTM_SETDELAYTIME,TTDT_INITIAL,500);
+        SendMessageW(tooltipWindow,TTM_SETDELAYTIME,TTDT_AUTOPOP,5000);
+        tooltipStage="TTM_ADDTOOLW";
+        bool ok=true;
+        for(unsigned i=0;i<buttons.size();++i){
+            tooltipIndex=i;
+            auto t=toolInfo(hwnd,buttons[i]);SetLastError(0);
+            if(!SendMessageW(tooltipWindow,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&t))){
+                tooltipError=GetLastError();ok=false;break;
+            }
+            ++tooltipAttemptCounts[attempt];
+        }
+        if(ok&&SendMessageW(tooltipWindow,TTM_GETTOOLCOUNT,0,0)==static_cast<LRESULT>(buttons.size())){
+            tooltipStage="PASS";tooltipError=0;return true;
+        }
+        if(ok){tooltipStage="TTM_GETTOOLCOUNT";tooltipError=0;}
+        tooltipAttemptErrors[attempt]=tooltipError;
+        DestroyWindow(tooltipWindow);tooltipWindow=nullptr;
+    }
+    tooltipInfoSize=0;return false;
+}
+void syncZoomTrack(HWND hwnd){
+    if(zoomTrack&&image.width)SendMessageW(zoomTrack,TBM_SETPOS,TRUE,cpv::zoom_model::to_position(zoom>0?zoom:fit(hwnd),fit(hwnd)));
+}
+void refreshButtons(){
+    for(auto b:buttons){
+        const bool enabled=image.width!=0;
+        if((IsWindowEnabled(b)!=FALSE)!=enabled)EnableWindow(b,enabled?TRUE:FALSE);
+        if(tooltipWindow&&GetDlgCtrlID(b)==CmdToggleFit){
+            auto t=toolInfo(GetParent(b),b);
+            SendMessageW(tooltipWindow,TTM_UPDATETIPTEXTW,0,reinterpret_cast<LPARAM>(&t));
+        }
+        InvalidateRect(b,nullptr,FALSE);
+    }
+    if(!buttons.empty())syncZoomTrack(GetParent(buttons.front()));
+}
+LRESULT CALLBACK buttonSubclass(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+    if(msg==WM_MOUSEMOVE&&IsWindowEnabled(hwnd)&&hotButton!=hwnd){
+        auto old=hotButton;hotButton=hwnd;
+        TRACKMOUSEEVENT t{sizeof(t),TME_LEAVE,hwnd,0};TrackMouseEvent(&t);
+        if(old)InvalidateRect(old,nullptr,FALSE);
+        InvalidateRect(hwnd,nullptr,FALSE);
+    }else if(msg==WM_MOUSELEAVE||msg==WM_ENABLE||msg==WM_NCDESTROY){
+        if(hotButton==hwnd){hotButton=nullptr;InvalidateRect(hwnd,nullptr,FALSE);}
+        if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,buttonSubclass,id);
+    }
+    return DefSubclassProc(hwnd,msg,wp,lp);
+}
+void closeZoomPopup(){
+    if(zoomPopup)DestroyWindow(zoomPopup);
+}
+LRESULT CALLBACK zoomTrackSubclass(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+    if(msg==WM_KEYDOWN&&wp==VK_ESCAPE){
+        auto parent=GetParent(hwnd);auto owner=GetWindow(parent,GW_OWNER);
+        PostMessageW(parent,WM_CLOSE,0,0);if(owner)SetFocus(owner);return 0;
+    }
+    if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,zoomTrackSubclass,id);
+    return DefSubclassProc(hwnd,msg,wp,lp);
+}
+LRESULT CALLBACK zoomPopupProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+    switch(msg){
+    case WM_CREATE:{
+        RECT r{};GetClientRect(hwnd,&r);
+        zoomTrack=CreateWindowExW(0,TRACKBAR_CLASSW,L"Zoom",WS_CHILD|WS_VISIBLE|WS_TABSTOP|TBS_VERT|TBS_NOTICKS,
+            px(5),px(5),std::max(1L,r.right-px(10)),std::max(1L,r.bottom-px(10)),hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if(!zoomTrack)return -1;
+        if(!SetWindowSubclass(zoomTrack,zoomTrackSubclass,1,0))return -1;
+        SendMessageW(zoomTrack,TBM_SETRANGE,TRUE,MAKELPARAM(0,cpv::zoom_model::steps));
+        SendMessageW(zoomTrack,TBM_SETPAGESIZE,0,10);
+        SendMessageW(zoomTrack,TBM_SETLINESIZE,0,1);
+        return 0;
+    }
+    case WM_VSCROLL:
+        if(reinterpret_cast<HWND>(lp)==zoomTrack){
+            auto owner=GetWindow(hwnd,GW_OWNER);
+            if(owner&&image.width){
+                int pos=static_cast<int>(SendMessageW(zoomTrack,TBM_GETPOS,0,0));
+                setZoom(owner,cpv::zoom_model::from_position(pos,fit(owner)));
+            }
+            return 0;
+        }
+        break;
+    case WM_ACTIVATE:
+        if(LOWORD(wp)==WA_INACTIVE)PostMessageW(hwnd,WM_CLOSE,0,0);
+        return 0;
+    case WM_CLOSE:DestroyWindow(hwnd);return 0;
+    case WM_NCDESTROY:zoomTrack=nullptr;zoomPopup=nullptr;break;
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+bool createZoomPopup(HWND hwnd,bool visible){
+    if(!image.width||buttons.empty()||full)return false;
+    if(zoomPopup)return true;
+    WNDCLASSW wc{};wc.lpfnWndProc=zoomPopupProc;wc.hInstance=GetModuleHandleW(nullptr);
+    wc.lpszClassName=L"CPVNativeZoomPopup";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hbrBackground=GetSysColorBrush(COLOR_BTNFACE);
+    if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
+    RECT button{};if(!GetWindowRect(buttons.front(),&button))return false;
+    const int w=px(48),h=px(165);
+    int x=(button.left+button.right-w)/2,y=button.top-h-px(3);
+    MONITORINFO mi{sizeof(mi)};
+    if(GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi)){
+        x=std::clamp(x,static_cast<int>(mi.rcWork.left),std::max(static_cast<int>(mi.rcWork.left),static_cast<int>(mi.rcWork.right)-w));
+        if(y<mi.rcWork.top)y=button.bottom+px(3);
+        y=std::clamp(y,static_cast<int>(mi.rcWork.top),std::max(static_cast<int>(mi.rcWork.top),static_cast<int>(mi.rcWork.bottom)-h));
+    }
+    zoomPopup=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,wc.lpszClassName,L"Zoom",
+        WS_POPUP|WS_BORDER,x,y,w,h,hwnd,nullptr,wc.hInstance,nullptr);
+    if(!zoomPopup){zoomTrack=nullptr;return false;}
+    syncZoomTrack(hwnd);
+    if(visible){
+        if(tooltipWindow)SendMessageW(tooltipWindow,TTM_POP,0,0);
+        ShowWindow(zoomPopup,SW_SHOW);SetFocus(zoomTrack);
+    }
+    return true;
+}
+void toggleZoomPopup(HWND hwnd){
+    if(zoomPopup)closeZoomPopup();else createZoomPopup(hwnd,true);
+}
+bool drawOriginal(const DRAWITEMSTRUCT& d){
+    try{
+        auto spec=sheetFor(static_cast<int>(d.CtlID));
+        auto state=(d.itemState&ODS_DISABLED)?art::State::disabled:(d.itemState&ODS_SELECTED)?art::State::pressed:hotButton==d.hwndItem?art::State::hover:art::State::normal;
+        const auto frame=art::frame(getSheet(spec),spec,state);
+        const auto l=panelLayout();
+        auto pixels=panelBackground(dpi>=120,GetSysColor(COLOR_BTNFACE));
+        unsigned i=0;while(i<7&&originalIds[i]!=static_cast<int>(d.CtlID))++i;
+        if(i>=7)return false;
+        auto pos=l.buttons[i];
+        if(frame.width!=pos.width||frame.height!=pos.height)return false;
+        art::blend_at(pixels,frame,pos.x,pos.y);
+        RECT r=d.rcItem;
+        auto target=panelRect(GetParent(d.hwndItem));
+        MapWindowPoints(GetParent(d.hwndItem),d.hwndItem,reinterpret_cast<POINT*>(&target),2);
+        int saved=SaveDC(d.hDC);
+        if(!saved)return false;
+        IntersectClipRect(d.hDC,r.left,r.top,r.right,r.bottom);
+        paintPanel(d.hDC,pixels,target);
+        RestoreDC(d.hDC,saved);
+        if(d.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(d.hDC,&r);}
+        return true;
+    }catch(...){return false;}
+}
+#endif
+RECT viewRect(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);if(!full)r.bottom=std::max(0L,r.bottom-px(66));return r;}
+void invalidateView(HWND hwnd){const RECT view=viewRect(hwnd);InvalidateRect(hwnd,&view,FALSE);}
+void resetView(){zoom=0;pan={};wheelRemainder=0;}
+void layout(HWND hwnd){
+    RECT r{};GetClientRect(hwnd,&r);
+#ifdef CPV_EMBEDDED_GRAPHICS
+    const auto l=panelLayout();const auto target=panelRect(hwnd);
+    for(std::size_t i=0;i<buttons.size()&&i<l.buttons.size();++i){
+        const auto b=buttons[i];const auto pos=l.buttons[i];
+        auto dx=[&](unsigned x){return target.left+MulDiv(static_cast<int>(x),target.right-target.left,static_cast<int>(l.width));};
+        auto dy=[&](unsigned y){return target.top+MulDiv(static_cast<int>(y),target.bottom-target.top,static_cast<int>(l.height));};
+        ShowWindow(b,full?SW_HIDE:SW_SHOWNA);
+        MoveWindow(b,dx(pos.x),dy(pos.y),std::max(1L,dx(pos.x+pos.width)-dx(pos.x)),std::max(1L,dy(pos.y+pos.height)-dy(pos.y)),TRUE);
+    }
+#else
+    int total=std::min<int>(r.right,px(360)),x=(r.right-total)/2;
+    for(std::size_t i=0;i<buttons.size();++i){
+        int left=x+MulDiv(total,static_cast<int>(i),8),right=x+MulDiv(total,static_cast<int>(i+1),8);
+        int h=px(i==4?46:36);
+        ShowWindow(buttons[i],full?SW_HIDE:SW_SHOWNA);
+        MoveWindow(buttons[i],left,std::max(0L,r.bottom-px(33)-h/2),std::max(1,right-left),h,TRUE);
+    }
+#endif
+}
+UINT_PTR newViewerTimer(HWND hwnd,UINT interval){
+    const auto id=nextSlideTimer++;
+    if(nextSlideTimer<100)nextSlideTimer=100;
+    return SetTimer(hwnd,id,interval,nullptr);
+}
+void stopAnimationTimer(HWND hwnd) noexcept{
+    if(animationTimer)KillTimer(hwnd,animationTimer);
+    animationTimer=0;
+}
+void clearAnimation(HWND hwnd) noexcept{
+    stopAnimationTimer(hwnd);animation.reset();animationTurns=0;
+}
+cpv::Image oriented(const cpv::Image& source,unsigned turns){
+    turns%=4;if(!turns)return source;
+    cpv::Image out{turns%2?source.height:source.width,turns%2?source.width:source.height,std::vector<std::uint8_t>(source.pixels.size())};
+    for(std::uint32_t y=0;y<source.height;++y)for(std::uint32_t x=0;x<source.width;++x){
+        auto nx=turns==1?source.height-1-y:turns==2?source.width-1-x:y;
+        auto ny=turns==1?x:turns==2?source.height-1-y:source.width-1-x;
+        auto from=(std::size_t(y)*source.width+x)*4,to=(std::size_t(ny)*out.width+nx)*4;
+        std::copy_n(source.pixels.data()+from,4,out.pixels.data()+to);
+    }
+    return out;
+}
+void advanceAnimation(HWND hwnd){
+    stopAnimationTimer(hwnd);
+    if(!animation)return;
+    try{
+        if(!animation->advance())return;
+        auto next=oriented(animation->image(),animationTurns);
+        resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);
+        animationTimer=newViewerTimer(hwnd,animation->delay_ms());
+        invalidateView(hwnd);
+    }catch(const std::exception&){
+        // Retain last displayed pixels if allocation or composition fails.
+        stopAnimationTimer(hwnd);
+    }
+}
+void stopSlide(HWND hwnd){
+    if(slideTimer)KillTimer(hwnd,slideTimer);
+    slideTimer=0;slideshow=false;
+}
+void cancelDrag(HWND hwnd){
+    dragging=false;
+    if(GetCapture()==hwnd)ReleaseCapture();
+}
+bool setStyle(HWND hwnd,LONG_PTR style){
+    SetLastError(0);
+    return SetWindowLongPtrW(hwnd,GWL_STYLE,style)!=0||GetLastError()==0;
+}
+bool restoreWindow(HWND hwnd){
+    bool ok=true;
+    auto record=[&](const char* stage){if(ok){fullStage=stage;fullError=GetLastError();}ok=false;};
+    if(!setStyle(hwnd,savedStyle))record("restore style");
+    if(!SetMenu(hwnd,savedMenu))record("restore menu");
+    if(savedVisible){
+        if(!SetWindowPlacement(hwnd,&savedPlacement))record("restore placement");
+        if(!SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_NOACTIVATE))record("restore frame");
+    }else{
+        // SetWindowPlacement can make a hidden diagnostic window visible.
+        // Restore its actual screen rectangle without showing it.
+        if(!SetWindowPos(hwnd,nullptr,savedBounds.left,savedBounds.top,savedBounds.right-savedBounds.left,savedBounds.bottom-savedBounds.top,
+            SWP_FRAMECHANGED|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_NOACTIVATE|SWP_HIDEWINDOW))record("restore hidden bounds");
+    }
+    return ok;
+}
+void refreshFullMode(HWND hwnd){
+    resetView();layout(hwnd);
+#ifdef CPV_EMBEDDED_GRAPHICS
+    if(tooltipWindow){
+        SendMessageW(tooltipWindow,TTM_POP,0,0);
+        SendMessageW(tooltipWindow,TTM_ACTIVATE,!full,0);
+    }
+    refreshButtons();
+#endif
+    InvalidateRect(hwnd,nullptr,FALSE);
+}
+bool setFull(HWND hwnd,bool on){
+    if(full==on)return true;
+    fullStage="begin";fullError=0;
+    cancelDrag(hwnd);
+#ifdef CPV_EMBEDDED_GRAPHICS
+    closeZoomPopup();
+#endif
+    if(on){
+        savedStyle=GetWindowLongPtrW(hwnd,GWL_STYLE);
+        savedVisible=(savedStyle&WS_VISIBLE)!=0;
+        savedPlacement.length=sizeof(savedPlacement);
+        fullStage="save placement";
+        if(!GetWindowPlacement(hwnd,&savedPlacement)||!GetWindowRect(hwnd,&savedBounds)){fullError=GetLastError();return false;}
+        MONITORINFO mi{sizeof(mi)};
+        fullStage="monitor info";
+        if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi)){fullError=GetLastError();return false;}
+        savedMenu=GetMenu(hwnd);
+        full=true;
+        // Preserve visibility and other unrelated flags. Remove only frame chrome.
+        auto style=savedStyle&~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW);
+        fullStage="remove menu";
+        bool entered=SetMenu(hwnd,nullptr)!=FALSE;
+        if(entered){fullStage="remove frame";entered=setStyle(hwnd,style);}
+        if(entered){
+            fullStage="position fullscreen";
+            entered=SetWindowPos(hwnd,HWND_TOP,mi.rcMonitor.left,mi.rcMonitor.top,mi.rcMonitor.right-mi.rcMonitor.left,mi.rcMonitor.bottom-mi.rcMonitor.top,SWP_FRAMECHANGED|SWP_NOOWNERZORDER|SWP_NOACTIVATE)!=FALSE;
+        }
+        if(!entered){
+            fullError=GetLastError();
+            const auto stage=fullStage;const auto error=fullError;
+            full=false;restoreWindow(hwnd);fullStage=stage;fullError=error;
+            if(GetMenu(hwnd)==savedMenu)savedMenu=nullptr;
+            refreshFullMode(hwnd);return false;
+        }
+    }else{
+        stopSlide(hwnd);full=false;
+        const bool ok=restoreWindow(hwnd);
+        if(GetMenu(hwnd)==savedMenu)savedMenu=nullptr;
+        refreshFullMode(hwnd);if(ok)fullStage="exit PASS";return ok;
+    }
+    refreshFullMode(hwnd);fullStage="enter PASS";return true;
+}
+bool startSlide(HWND hwnd){
+    if(slideshow)return true;
+    if(!image.width)return false;
+    const bool wasFull=full;
+    if(!setFull(hwnd,true))return false;
+    // Unique timer IDs make already queued WM_TIMER messages harmless after restart.
+    slideTimer=newViewerTimer(hwnd,slideIntervalMs);
+    slideshow=slideTimer!=0;
+    if(!slideshow&&!wasFull)setFull(hwnd,false);
+    return slideshow;
+}
+
+#ifdef CPV_EMBEDDED_GRAPHICS
+bool showGraphic(HWND hwnd,std::size_t index){
+    try{
+        auto next=cpv::embedded_graphics_image(index);
+        auto title=L"Original graphics preview #"+std::to_wstring(index)+L" ("+std::to_wstring(next.width)+L"x"+std::to_wstring(next.height)+L") - "+app;
+        clearAnimation(hwnd);resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);graphicsPreview=true;graphicIndex=index;current.clear();currentSnapshot.reset();resetView();
+        SetWindowTextW(hwnd,title.c_str());refreshButtons();InvalidateRect(hwnd,nullptr,FALSE);return true;
+    }catch(...){MessageBoxW(hwnd,L"Cannot decode embedded graphic.",app,MB_OK|MB_ICONWARNING);return false;}
+}
+#endif
+bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
+    try {
+        auto absolutePath=std::filesystem::absolute(path).wstring();
+        cpv::FileSnapshot nextSnapshot;
+        auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
+        std::unique_ptr<ViewerPlayback> pending;
+        cpv::Image next;
+        if(cpv::has_apng_control(data)){
+            pending=std::make_unique<ViewerPlayback>(cpv::decode_apng(data));next=pending->image();
+        }else if(cpv::has_gif_signature(data)){
+            pending=std::make_unique<ViewerPlayback>(cpv::decode_gif(data));next=pending->image();
+            if(pending->finished())pending.reset(); // single-frame GIF: no timer
+        }else if(cpv::has_webp_signature(data)){
+            const auto c=cpv::parse_webp(data);
+            if(c.animated){
+                pending=std::make_unique<ViewerPlayback>(cpv::decode_webp_animation(data));next=pending->image();
+                if(pending->finished())pending.reset();
+            }else next=cpv::decode_webp_frame(data,c.frames.front());
+        }else next=cpv::decode_image(data);
+        auto title=std::filesystem::path(absolutePath).filename().wstring()+L" - "+app;
+        const bool transparent=hasTransparency(next);
+        const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;
+        if(pending&&!timer)throw std::runtime_error("Animation timer");
+        // No state changes until decoding, title, first frame and timer succeed.
+        clearAnimation(hwnd);animation=std::move(pending);animationTimer=timer;
+        resetAlphaDisplay();image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);currentSnapshot=nextSnapshot;originalDisplayWidth=image.width;originalDisplayHeight=image.height;resetView();
+#ifdef CPV_EMBEDDED_GRAPHICS
+        graphicsPreview=false;closeZoomPopup();
+#endif
+        SetWindowTextW(hwnd,title.c_str());
+#ifdef CPV_EMBEDDED_GRAPHICS
+        refreshButtons();
+#endif
+        if(!quiet&&!full&&IsWindowVisible(hwnd)&&!IsZoomed(hwnd))ShowWindow(hwnd,SW_MAXIMIZE);
+        InvalidateRect(hwnd,nullptr,FALSE);return true;
+    } catch(const std::exception&) {
+        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, PNG, APNG, GIF, WebP, TIFF, BigTIFF and HEIC / HEIF (supported still-image profiles). The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
+        return false;
+    }
+}
+void choose(HWND hwnd) {
+    wchar_t path[32768]{};
+    OPENFILENAMEW o{}; o.lStructSize=sizeof(o); o.hwndOwner=hwnd;
+    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.webp;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff;*.heic;*.heif)\0*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.webp;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff;*.heic;*.heif\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
+    o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
+    if(GetOpenFileNameW(&o)) load(hwnd,path);
+}
+bool supportedExtension(const std::wstring& name){
+    const auto ext=std::filesystem::path(name).extension().wstring();
+    for(const auto* value:{L".bmp",L".jpg",L".jpeg",L".png",L".apng",L".gif",L".webp",L".tif",L".tiff",L".btf",L".tf8",L".bigtiff",L".heic",L".heif"})
+        if(CompareStringOrdinal(ext.c_str(),-1,value,-1,TRUE)==CSTR_EQUAL)return true;
+    return false;
+}
+bool navigate(HWND hwnd,int delta,bool wrap=false,bool quiet=false) {
+    #ifdef CPV_EMBEDDED_GRAPHICS
+    if(graphicsPreview){
+        const auto n=cpv::embedded_graphics_count();if(!n)return false;
+        auto i=static_cast<std::ptrdiff_t>(graphicIndex)+delta;
+        if(wrap)i=(i+static_cast<std::ptrdiff_t>(n))%static_cast<std::ptrdiff_t>(n);
+        if(i<0||i>=static_cast<std::ptrdiff_t>(n))return false;
+        return showGraphic(hwnd,static_cast<std::size_t>(i));
+    }
+    #endif
+    if(current.empty()) return false;
+    try {
+        auto path=std::filesystem::absolute(current);
+        auto dir=path.parent_path();
+        WIN32_FIND_DATAW fd{};
+        HANDLE h=FindFirstFileW((dir/L"*").c_str(),&fd);
+        if(h==INVALID_HANDLE_VALUE) return false;
+        struct Guard { HANDLE h; ~Guard(){FindClose(h);} } guard{h};
+        std::vector<std::wstring> list;
+        const auto name=path.filename().wstring();
+        do {
+            if(!(fd.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)){
+                std::wstring candidate=fd.cFileName;
+                if(supportedExtension(candidate)||candidate==name)list.emplace_back(std::move(candidate));
+            }
+        } while(FindNextFileW(h,&fd));
+        if(GetLastError()!=ERROR_NO_MORE_FILES)return false;
+        if(list.empty()) return false;
+        auto less=[](const auto& a,const auto& b){return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN;};
+        std::sort(list.begin(),list.end(),[&](const auto& a,const auto& b){return less(a,b)||(!less(b,a)&&a<b);});
+        auto it=std::find(list.begin(),list.end(),name);
+        if(it==list.end())it=std::find_if(list.begin(),list.end(),[&](const auto& n){return CompareStringOrdinal(n.c_str(),-1,name.c_str(),-1,TRUE)==CSTR_EQUAL;});
+        if(it==list.end()) return false;
+        if(delta!=1&&delta!=-1)return false;
+        const auto origin=static_cast<std::ptrdiff_t>(it-list.begin());
+        const auto count=static_cast<std::ptrdiff_t>(list.size());
+        auto index=origin;
+        for(std::ptrdiff_t attempt=0;attempt<count-1;++attempt){
+            index+=delta;
+            if(wrap)index=(index+count)%count;
+            if(index<0||index>=count||index==origin)break;
+            if(load(hwnd,(dir/list[static_cast<std::size_t>(index)]).wstring(),true))return true;
+        }
+    } catch(const std::exception&) { if(!quiet)MessageBoxW(hwnd,L"Cannot enumerate folder.",app,MB_OK|MB_ICONWARNING); }
+    return false;
+}
+double fit(HWND hwnd) {
+    RECT r=viewRect(hwnd);
+    if(!image.width) return 1;
+    return std::max(0.00001,std::min({1.0,double(std::max(1L,r.right))/image.width,double(std::max(1L,r.bottom))/image.height}));
+}
+void clampPan(HWND hwnd){
+    const auto r=viewRect(hwnd);
+    if(!image.width||!image.height){pan={};return;}
+    pan=cpv::zoom_model::clamp_pan(r.right,r.bottom,image.width,image.height,zoom>0?zoom:fit(hwnd),pan);
+}
+cpv::zoom_model::Rect photoRect(HWND hwnd){
+    const auto r=viewRect(hwnd);
+    return cpv::zoom_model::draw_rect(r.right,r.bottom,image.width,image.height,zoom>0?zoom:fit(hwnd),pan);
+}
+void setZoom(HWND hwnd,double target,std::optional<cpv::zoom_model::Point> cursor){
+    if(!image.width||!image.height)return;
+    const auto f=fit(hwnd),oldZ=zoom>0?zoom:f;
+    const auto z=std::clamp(target,f,cpv::zoom_model::maximum);
+    const auto next=z<=f*(1+1e-12)?0:z;
+    if(zoom==next)return;
+    const auto r=viewRect(hwnd);
+    const bool wasFit=zoom==0;
+    if(next==0)pan={};
+    else pan=cpv::zoom_model::anchored_pan(r.right,r.bottom,image.width,image.height,oldZ,z,pan,cursor);
+    zoom=next;
+#ifdef CPV_EMBEDDED_GRAPHICS
+    if(wasFit!=(zoom==0))refreshButtons();else syncZoomTrack(hwnd);
+#endif
+    invalidateView(hwnd);
+}
+void scale(HWND hwnd,double factor,std::optional<cpv::zoom_model::Point> cursor={}){
+    if(!image.width)return;
+    const auto f=fit(hwnd);
+    setZoom(hwnd,cpv::zoom_model::apply_factor(zoom>0?zoom:f,factor,f),cursor);
+}
+void rotate(HWND hwnd,bool clockwise) {
+    if(!image.width) return;
+    try {
+        cpv::Image out{image.height,image.width,std::vector<std::uint8_t>(image.pixels.size())};
+        for(std::uint32_t y=0;y<image.height;++y) for(std::uint32_t x=0;x<image.width;++x) {
+            auto nx=clockwise?image.height-1-y:y;
+            auto ny=clockwise?x:image.width-1-x;
+            auto from=(std::size_t(y)*image.width+x)*4;
+            auto to=(std::size_t(ny)*out.width+nx)*4;
+            std::copy_n(image.pixels.data()+from,4,out.pixels.data()+to);
+        }
+        resetAlphaDisplay();image=std::move(out);if(animation)animationTurns=(animationTurns+(clockwise?1u:3u))%4;resetView();
+#ifdef CPV_EMBEDDED_GRAPHICS
+        closeZoomPopup();refreshButtons();
+#endif
+        InvalidateRect(hwnd,nullptr,FALSE);
+    } catch(const std::exception&) { MessageBoxW(hwnd,L"Not enough memory to rotate.",app,MB_OK|MB_ICONWARNING); }
+}
+void drawButton(const DRAWITEMSTRUCT& d){
+    HDC dc=d.hDC;RECT r=d.rcItem;FillRect(dc,&r,GetSysColorBrush(COLOR_BTNFACE));
+    #ifdef CPV_EMBEDDED_GRAPHICS
+    if(drawOriginal(d))return;
+    #endif
+    int cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
+    COLORREF ink=RGB(39,80,117);
+    HPEN pen=CreatePen(PS_SOLID,std::max(1,px(2)),ink);
+    HBRUSH brush=CreateSolidBrush((d.itemState&ODS_SELECTED)?RGB(189,211,230):RGB(232,241,250));
+    auto oldPen=SelectObject(dc,pen),oldBrush=SelectObject(dc,brush);
+    int rad=std::min<int>(px(d.CtlID==Slide?21:15),std::max(1L,(r.right-r.left)/2-1));
+    Ellipse(dc,cx-rad,cy-rad,cx+rad,cy+rad);
+    auto line=[&](int x1,int y1,int x2,int y2){MoveToEx(dc,cx+px(x1),cy+px(y1),nullptr);LineTo(dc,cx+px(x2),cy+px(y2));};
+    auto triangle=[&](int dir){POINT p[]={{cx+px(dir*7),cy},{cx-px(dir*5),cy-px(7)},{cx-px(dir*5),cy+px(7)}};HBRUSH fill=CreateSolidBrush(ink);auto old=SelectObject(dc,fill);Polygon(dc,p,3);SelectObject(dc,old);DeleteObject(fill);};
+    switch(d.CtlID){
+    case Previous:triangle(-1);break;
+    case Next:case Slide:triangle(1);break;
+    case ZoomIn:case ZoomOut:
+        SelectObject(dc,GetStockObject(NULL_BRUSH));Ellipse(dc,cx-px(8),cy-px(8),cx+px(4),cy+px(4));line(3,3,9,9);line(-6,-2,2,-2);if(d.CtlID==ZoomIn)line(-2,-6,-2,2);break;
+    case Fit:
+        SelectObject(dc,GetStockObject(NULL_BRUSH));Rectangle(dc,cx-px(9),cy-px(6),cx+px(9),cy+px(6));line(-9,-6,-5,-2);line(9,6,5,2);break;
+    case Rotate:case RotateBack:{
+        const int sign=d.CtlID==Rotate?1:-1;
+        Arc(dc,cx-px(8),cy-px(8),cx+px(8),cy+px(8),cx+px(sign*6),cy-px(5),cx+px(sign*8),cy+px(3));
+        line(sign*8,3,sign*8,-3);line(sign*8,3,sign*2,3);break;}
+    }
+    SelectObject(dc,oldBrush);SelectObject(dc,oldPen);DeleteObject(brush);DeleteObject(pen);
+    if(d.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(dc,&r);}
+}
+void paintClient(HWND hwnd,HDC dc){
+        RECT r{}; GetClientRect(hwnd,&r); RECT view=viewRect(hwnd);
+        HBRUSH bg=CreateSolidBrush(full?RGB(0,0,0):RGB(238,243,249));FillRect(dc,&view,bg);DeleteObject(bg);
+        RECT toolbar=r;toolbar.top=view.bottom;
+        if(RectVisible(dc,&toolbar))FillRect(dc,&toolbar,GetSysColorBrush(COLOR_BTNFACE));
+#ifdef CPV_EMBEDDED_GRAPHICS
+        if(!full&&RectVisible(dc,&toolbar)){
+            try{auto panel=panelBackground(dpi>=120,GetSysColor(COLOR_BTNFACE));paintPanel(dc,panel,panelRect(hwnd));}catch(...){}
+        }
+#endif
+        if(!RectVisible(dc,&view))return;
+        if(image.width && view.bottom>0) {
+            const auto photo=photoRect(hwnd);
+            const int w=photo.right-photo.left,h=photo.bottom-photo.top;
+            BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=static_cast<LONG>(image.width);
+            bi.bmiHeader.biHeight=-static_cast<LONG>(image.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+            int saved=SaveDC(dc);IntersectClipRect(dc,0,0,view.right,view.bottom);
+            SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
+            const auto* display=image.pixels.data();
+            if(imageHasAlpha){
+                try{
+                    if(alphaDisplay.empty()||alphaDisplayFull!=full){
+                        alphaDisplay=image.pixels;
+                        const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};
+                        for(std::size_t i=0;i<alphaDisplay.size();i+=4){
+                            const unsigned alpha=alphaDisplay[i+3];
+                            for(unsigned c=0;c<3;++c)alphaDisplay[i+c]=static_cast<std::uint8_t>((unsigned(alphaDisplay[i+c])*alpha+bg[c]*(255-alpha)+127)/255);
+                            alphaDisplay[i+3]=255;
+                        }
+                        alphaDisplayFull=full;
+                    }
+                    display=alphaDisplay.data();
+                }catch(...){resetAlphaDisplay();if(saved)RestoreDC(dc,saved);return;}
+            }
+            StretchDIBits(dc,photo.left,photo.top,w,h,0,0,image.width,image.height,display,&bi,DIB_RGB_COLORS,SRCCOPY);
+            if(saved) RestoreDC(dc,saved);
+        } else { SetBkMode(dc,TRANSPARENT); DrawTextW(dc,L"Open or drop an image",-1,&view,DT_CENTER|DT_VCENTER|DT_SINGLELINE); }
+        return;
+    }
+
+class ClientBackBuffer {
+    HDC dc_{};
+    HBITMAP bitmap_{};
+    HGDIOBJ old_{};
+    LONG width_{},height_{};
+public:
+    ClientBackBuffer()=default;
+    ClientBackBuffer(const ClientBackBuffer&)=delete;
+    ClientBackBuffer& operator=(const ClientBackBuffer&)=delete;
+    ~ClientBackBuffer(){reset();}
+    void reset() noexcept{
+        if(dc_&&old_)SelectObject(dc_,old_);
+        if(bitmap_)DeleteObject(bitmap_);
+        if(dc_)DeleteDC(dc_);
+        dc_=nullptr;bitmap_=nullptr;old_=nullptr;width_=height_=0;
+    }
+    bool ensure(LONG w,LONG h) noexcept{
+        if(w<=0||h<=0||std::uint64_t(w)*h>256u*1024u*1024u/4)return false;
+        if(dc_&&w==width_&&h==height_)return true;
+        reset();
+        dc_=CreateCompatibleDC(nullptr);
+        if(!dc_)return false;
+        BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth=w;bi.bmiHeader.biHeight=-h;
+        bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+        void* pixels=nullptr;
+        bitmap_=CreateDIBSection(dc_,&bi,DIB_RGB_COLORS,&pixels,nullptr,0);
+        if(!bitmap_||!pixels){reset();return false;}
+        auto old=SelectObject(dc_,bitmap_);
+        if(!old||old==HGDI_ERROR){reset();return false;}
+        old_=old;width_=w;height_=h;
+        return true;
+    }
+    HDC dc() const noexcept{return dc_;}
+    HBITMAP bitmap() const noexcept{return bitmap_;}
+};
+ClientBackBuffer clientBackBuffer;
+bool paintBuffered(HWND hwnd,HDC destination,const RECT& dirty){
+    RECT client{},area{};GetClientRect(hwnd,&client);
+    if(!IntersectRect(&area,&client,&dirty))return true;
+    if(!clientBackBuffer.ensure(client.right,client.bottom))return false;
+    HDC memory=clientBackBuffer.dc();
+    const int saved=SaveDC(memory);
+    if(!saved)return false;
+    if(IntersectClipRect(memory,area.left,area.top,area.right,area.bottom)==ERROR){
+        RestoreDC(memory,saved);return false;
+    }
+    paintClient(hwnd,memory);
+    RestoreDC(memory,saved);
+    return BitBlt(destination,area.left,area.top,area.right-area.left,area.bottom-area.top,
+                  memory,area.left,area.top,SRCCOPY)!=FALSE;
+}
+
+bool canInspect(){return image.width&&image.height&&!current.empty()&&currentSnapshot.has_value();}
+HMENU inspectionMenu(){
+    auto menu=CreatePopupMenu();if(!menu)return nullptr;
+    if(!AppendMenuW(menu,MF_STRING,CmdChecksums,L"Checksums")||
+       !AppendMenuW(menu,MF_STRING,CmdProperties,L"Properties")){
+        DestroyMenu(menu);return nullptr;
+    }
+    return menu;
+}
+bool inspectionPoint(HWND hwnd,WPARAM wp,LPARAM lp,POINT& screen){
+    if(!canInspect()||inspectionActive||reinterpret_cast<HWND>(wp)!=hwnd)return false;
+    auto view=viewRect(hwnd);
+    if(view.right<=view.left||view.bottom<=view.top)return false;
+    if(lp==static_cast<LPARAM>(-1)){
+        screen={(view.left+view.right)/2,(view.top+view.bottom)/2};
+        return ClientToScreen(hwnd,&screen)!=FALSE;
+    }
+    screen={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+    auto client=screen;
+    return ScreenToClient(hwnd,&client)&&PtInRect(&view,client);
+}
+bool inspectCurrent(HWND hwnd,bool checksums,bool probe=false){
+    if(!canInspect()||inspectionActive)return false;
+    struct Guard{Guard(){inspectionActive=true;}~Guard(){inspectionActive=false;}} guard;
+    cpv::InspectionTarget target{std::filesystem::path(current),*currentSnapshot,originalDisplayWidth,originalDisplayHeight};
+    return cpv::show_inspection(hwnd,std::move(target),checksums,probe);
+}
+LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
+    switch(msg) {
+    case WM_CREATE: {
+        auto menu=CreateMenu(); auto file=CreatePopupMenu();
+        AppendMenuW(file,MF_STRING,Open,L"&Open...\tCtrl+O");
+        AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(file),L"&File"); SetMenu(hwnd,menu);
+        auto view=CreatePopupMenu();
+        AppendMenuW(view,MF_STRING,Fit,L"&Fit to window\t0");AppendMenuW(view,MF_STRING,Actual,L"Actual size\t1");
+        AppendMenuW(view,MF_STRING,Full,L"Full screen\tF11");AppendMenuW(view,MF_STRING,Slide,L"Slide show\tF5");
+        AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(view),L"&View");AppendMenuW(menu,MF_STRING,About,L"&About");DrawMenuBar(hwnd);
+        HDC screen=GetDC(hwnd);if(screen){dpi=std::max(96,GetDeviceCaps(screen,LOGPIXELSX));ReleaseDC(hwnd,screen);}
+#ifdef CPV_EMBEDDED_GRAPHICS
+        const wchar_t* labels[]={L"Zoom",L"Actual size / Fit",L"Previous",L"Slide show",L"Next",L"Rotate left",L"Rotate right"};
+        for(unsigned i=0;i<7;++i){
+            creationIndex=i;creationStage="CreateWindowW(BUTTON)";SetLastError(0);
+            auto b=CreateWindowW(L"BUTTON",labels[i],WS_CHILD|WS_VISIBLE|BS_OWNERDRAW|WS_DISABLED,
+                0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(originalIds[i])),GetModuleHandleW(nullptr),nullptr);
+            if(!b){creationError=GetLastError();return -1;}
+            creationStage="SetWindowSubclass";SetLastError(0);
+            if(!SetWindowSubclass(b,buttonSubclass,1,0)){creationError=GetLastError();return -1;}
+            buttons.push_back(b);
+        }
+        creationStage="WM_CREATE PASS";creationError=0;
+#else
+        const wchar_t* labels[]={L"Zoom out",L"Zoom in",L"Fit to window",L"Previous",L"Slide show",L"Next",L"Rotate left",L"Rotate right"};
+        const int ids[]={ZoomOut,ZoomIn,Fit,Previous,Slide,Next,RotateBack,Rotate};
+        for(int i=0;i<8;++i) buttons.push_back(CreateWindowW(L"BUTTON",labels[i],WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,
+          0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ids[i])),GetModuleHandleW(nullptr),nullptr));
+        #endif
+        layout(hwnd);DragAcceptFiles(hwnd,TRUE); return 0;
+    }
+    case WM_GETMINMAXINFO:
+        if(!full&&lp){
+            RECT r{0,0,px(360),px(240)};
+            if(AdjustWindowRectEx(&r,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),GetMenu(hwnd)!=nullptr,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)))){
+                auto* info=reinterpret_cast<MINMAXINFO*>(lp);
+                info->ptMinTrackSize.x=std::max(info->ptMinTrackSize.x,r.right-r.left);
+                info->ptMinTrackSize.y=std::max(info->ptMinTrackSize.y,r.bottom-r.top);
+            }
+        }
+        return 0;
+    case WM_SIZE:
+#ifdef CPV_EMBEDDED_GRAPHICS
+        closeZoomPopup();
+#endif
+        layout(hwnd);clampPan(hwnd);InvalidateRect(hwnd,nullptr,FALSE);return 0;
+    case WM_DRAWITEM:if(lp){drawButton(*reinterpret_cast<const DRAWITEMSTRUCT*>(lp));return TRUE;}return 0;
+    case WM_LBUTTONDOWN:
+        if(image.width && zoom>fit(hwnd) && GET_Y_LPARAM(lp)<viewRect(hwnd).bottom){dragging=true;lastMouse={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};SetCapture(hwnd);SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));}return 0;
+    case WM_MOUSEMOVE:
+        if(dragging){POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};const auto before=pan;pan.x+=p.x-lastMouse.x;pan.y+=p.y-lastMouse.y;lastMouse=p;clampPan(hwnd);if(pan.x!=before.x||pan.y!=before.y)invalidateView(hwnd);}return 0;
+    case WM_LBUTTONUP:if(dragging){dragging=false;ReleaseCapture();}return 0;
+    case WM_CAPTURECHANGED:dragging=false;return 0;
+    case WM_TIMER:
+        if(inspectionActive&&slideTimer&&wp==slideTimer)return 0;
+        if(animationTimer&&wp==animationTimer){advanceAnimation(hwnd);return 0;}
+        if(slideshow&&slideTimer&&wp==slideTimer){
+            if(!navigate(hwnd,1,true,true)){
+                stopSlide(hwnd);setFull(hwnd,false);
+            }
+        }
+        return 0;
+    case WM_DROPFILES: {
+        auto drop=reinterpret_cast<HDROP>(wp);
+        UINT n=DragQueryFileW(drop,0,nullptr,0);
+        std::wstring path(n+1,L'\0'); DragQueryFileW(drop,0,path.data(),n+1); DragFinish(drop);
+        path.resize(n); if(n&&!inspectionActive) load(hwnd,path); return 0;
+    }
+    case WM_MOUSEWHEEL:{
+        wheelRemainder+=GET_WHEEL_DELTA_WPARAM(wp);
+        const int notches=wheelRemainder/WHEEL_DELTA;wheelRemainder%=WHEEL_DELTA;
+        if(notches){
+            // Wheel lParam is signed screen coordinates, unlike WM_MOUSEMOVE.
+            POINT screen{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)},client=screen;
+            std::optional<cpv::zoom_model::Point> cursor;
+            if(ScreenToClient(hwnd,&client)){
+                bool onViewer=true;
+#ifdef CPV_EMBEDDED_GRAPHICS
+                if(zoomPopup&&IsWindowVisible(zoomPopup)){
+                    RECT popup{};if(GetWindowRect(zoomPopup,&popup)&&PtInRect(&popup,screen))onViewer=false;
+                }
+#endif
+                if(IsWindowVisible(hwnd)&&WindowFromPoint(screen)!=hwnd)onViewer=false;
+                if(onViewer)cursor=cpv::zoom_model::Point{double(client.x),double(client.y)};
+            }
+            scale(hwnd,std::pow(1.25,notches),cursor);
+        }
+        return 0;
+    }
+    case WM_CONTEXTMENU:{
+        POINT screen{};
+        if(!inspectionPoint(hwnd,wp,lp,screen))return 0;
+        if(auto menu=inspectionMenu()){
+            inspectionActive=true;
+            auto command=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,screen.x,screen.y,0,hwnd,nullptr);
+            inspectionActive=false;
+            DestroyMenu(menu);
+            if(command==CmdChecksums||command==CmdProperties)SendMessageW(hwnd,WM_COMMAND,command,0);
+        }
+        return 0;
+    }
+    case WM_COMMAND:
+        if(inspectionActive)return 0;
+        switch(LOWORD(wp)){
+        case CmdChecksums:case CmdProperties:
+            if(canInspect()&&!inspectCurrent(hwnd,LOWORD(wp)==CmdChecksums))
+                MessageBoxW(hwnd,L"Unable to open image inspection.",app,MB_OK|MB_ICONWARNING);
+            return 0;
+#ifdef CPV_EMBEDDED_GRAPHICS
+        case CmdZoomMenu:toggleZoomPopup(hwnd);return 0;
+        case CmdToggleFit:if(image.width){if(zoom>0)resetView();else{zoom=1;pan={};}invalidateView(hwnd);}break;
+#endif
+        case About:if(!cpv::show_about(hwnd))MessageBoxW(hwnd,L"Unable to open About.",app,MB_OK|MB_ICONWARNING);break;
+        case Open:choose(hwnd);break;
+        case Previous:navigate(hwnd,-1);break;
+        case Next:navigate(hwnd,1);break;
+        case Fit:resetView();invalidateView(hwnd);break;
+        case Actual:if(image.width){zoom=1;pan={};invalidateView(hwnd);}break;
+        case Full:setFull(hwnd,!full);break;
+        case CmdExitFullscreen:stopSlide(hwnd);setFull(hwnd,false);break;
+        case Slide:if(slideshow){stopSlide(hwnd);setFull(hwnd,false);}else startSlide(hwnd);break;
+        case ZoomIn:scale(hwnd,1.25);break;
+        case ZoomOut:scale(hwnd,0.8);break;
+        case Rotate:rotate(hwnd,true);break;
+        case RotateBack:rotate(hwnd,false);break;
+        default:return DefWindowProcW(hwnd,msg,wp,lp);
+        }
+#ifdef CPV_EMBEDDED_GRAPHICS
+        refreshButtons();
+#endif
+        SetFocus(hwnd);return 0;
+    case WM_CLOSE:if(inspectionActive)return 0;return DefWindowProcW(hwnd,msg,wp,lp);
+    case WM_ERASEBKGND:return 1; // WM_PAINT supplies the complete background and image together.
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);
+        if(dc&&!paintBuffered(hwnd,dc,ps.rcPaint))paintClient(hwnd,dc);
+        EndPaint(hwnd,&ps);return 0;
+    }
+    case WM_PRINTCLIENT:paintClient(hwnd,reinterpret_cast<HDC>(wp));return 0;
+    case WM_DESTROY:
+#ifdef CPV_EMBEDDED_GRAPHICS
+        closeZoomPopup();
+        if(tooltipWindow){DestroyWindow(tooltipWindow);tooltipWindow=nullptr;}
+#endif
+        clientBackBuffer.reset();resetAlphaDisplay();clearAnimation(hwnd);stopSlide(hwnd);if(savedMenu&&savedMenu!=GetMenu(hwnd))DestroyMenu(savedMenu);PostQuitMessage(0);return 0;
+    default:return DefWindowProcW(hwnd,msg,wp,lp);
+    }
+}
+#ifdef CPV_VISUAL_PROBE
+namespace fs=std::filesystem;
+struct Surface{
+    HDC dc{};HBITMAP bitmap{};HGDIOBJ old{};std::uint8_t* pixels{};unsigned w,h;
+    Surface(unsigned width,unsigned height):w(width),h(height){
+        if(!w||!h||w>4096||h>4096)throw std::runtime_error("capture dimensions");
+        BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth=static_cast<LONG>(w);bi.bmiHeader.biHeight=-static_cast<LONG>(h);
+        bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+        dc=CreateCompatibleDC(nullptr);
+        if(!dc)throw std::runtime_error("memory DC");
+        void* ptr=nullptr;bitmap=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,&ptr,nullptr,0);
+        if(!bitmap||!ptr){if(bitmap)DeleteObject(bitmap);DeleteDC(dc);throw std::runtime_error("capture DIB");}
+        old=SelectObject(dc,bitmap);
+        if(!old||old==HGDI_ERROR){DeleteObject(bitmap);DeleteDC(dc);throw std::runtime_error("select DIB");}
+        pixels=static_cast<std::uint8_t*>(ptr);
+        std::fill_n(pixels,std::size_t(w)*h*4,0);
+    }
+    ~Surface(){SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);}
+    Surface(const Surface&)=delete;Surface& operator=(const Surface&)=delete;
+    cpv::Image read(){GdiFlush();cpv::Image im{w,h,std::vector<std::uint8_t>(pixels,pixels+std::size_t(w)*h*4)};
+        for(std::size_t i=3;i<im.pixels.size();i+=4)im.pixels[i]=255;return im;}
+};
+void saveBitmap(const fs::path& path,const cpv::Image& im){
+    BITMAPFILEHEADER f{};BITMAPINFOHEADER b{};
+    f.bfType=0x4d42;f.bfOffBits=sizeof(f)+sizeof(b);f.bfSize=f.bfOffBits+static_cast<DWORD>(im.pixels.size());
+    b.biSize=sizeof(b);b.biWidth=static_cast<LONG>(im.width);b.biHeight=-static_cast<LONG>(im.height);
+    b.biPlanes=1;b.biBitCount=32;b.biCompression=BI_RGB;b.biSizeImage=static_cast<DWORD>(im.pixels.size());
+    std::ofstream out(path,std::ios::binary|std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(&f),sizeof(f));out.write(reinterpret_cast<const char*>(&b),sizeof(b));
+    out.write(reinterpret_cast<const char*>(im.pixels.data()),static_cast<std::streamsize>(im.pixels.size()));
+    if(!out)throw std::runtime_error("write diagnostic bitmap");
+}
+cpv::Image sampleImage(){
+    cpv::Image im{240,160,std::vector<std::uint8_t>(240*160*4)};
+    constexpr std::array<std::array<unsigned,3>,4> colors{{{31,89,217},{193,142,37},{71,204,91},{211,63,154}}};
+    for(unsigned y=0;y<im.height;++y)for(unsigned x=0;x<im.width;++x){
+        auto c=colors[(y>=80?2:0)+(x>=120?1:0)];auto p=(std::size_t(y)*im.width+x)*4;
+        for(unsigned k=0;k<3;++k)im.pixels[p+k]=static_cast<std::uint8_t>(c[k]);im.pixels[p+3]=255;
+    }
+    return im;
+}
+bool hasSample(const cpv::Image& im){
+    constexpr std::array<std::array<int,3>,4> colors{{{31,89,217},{193,142,37},{71,204,91},{211,63,154}}};
+    std::array<unsigned,4> counts{};
+    for(std::size_t p=0;p<im.pixels.size();p+=4)for(unsigned i=0;i<4;++i){
+        bool match=true;for(unsigned k=0;k<3;++k)if(std::abs(int(im.pixels[p+k])-colors[i][k])>5)match=false;
+        if(match)++counts[i];
+    }
+    return std::all_of(counts.begin(),counts.end(),[](unsigned n){return n>=100;});
+}
+cpv::Image captureClient(HWND hwnd,unsigned mode,std::ostream& log,bool requireSample=true){
+    RECT r{};GetClientRect(hwnd,&r);if(r.right<=0||r.bottom<=0)throw std::runtime_error("empty client");
+    Surface surface(static_cast<unsigned>(r.right),static_cast<unsigned>(r.bottom));
+    paintClient(hwnd,surface.dc);
+    if(buttons.size()!=7)throw std::runtime_error("unexpected control count");
+    const auto p=panelRect(hwnd);
+    for(unsigned i=0;i<buttons.size();++i){
+        auto b=buttons[i];RECT rect{},client{};GetWindowRect(b,&rect);GetClientRect(b,&client);
+        MapWindowPoints(nullptr,hwnd,reinterpret_cast<POINT*>(&rect),2);
+        if(rect.left<p.left||rect.top<p.top||rect.right>p.right||rect.bottom>p.bottom||
+           client.right<=0||client.bottom<=0)throw std::runtime_error("control outside panel");
+        if(mode==0)log<<"button "<<i<<" rect "<<rect.left<<","<<rect.top<<","<<rect.right<<","<<rect.bottom<<"\n";
+        hotButton=(mode==2&&i==3)?b:nullptr;
+        DRAWITEMSTRUCT item{};item.CtlType=ODT_BUTTON;item.CtlID=static_cast<UINT>(GetDlgCtrlID(b));
+        item.itemAction=ODA_DRAWENTIRE;item.itemState=mode==1?ODS_DISABLED:mode==3&&i==3?ODS_SELECTED:0;
+        item.hwndItem=b;item.hDC=surface.dc;item.rcItem=client;
+        int saved=SaveDC(surface.dc);if(!saved)throw std::runtime_error("save capture DC");
+        SetViewportOrgEx(surface.dc,rect.left,rect.top,nullptr);
+        bool ok=drawOriginal(item);RestoreDC(surface.dc,saved);hotButton=nullptr;
+        if(!ok)throw std::runtime_error("owner draw fallback in capture");
+    }
+    auto im=surface.read();if(requireSample&&!hasSample(im))throw std::runtime_error("fixture not rendered");
+    return im;
+}
+struct ReferenceWindow{DWORD pid;HWND hwnd{};};
+BOOL CALLBACK findReference(HWND hwnd,LPARAM context){
+    auto& ref=*reinterpret_cast<ReferenceWindow*>(context);DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);
+    if(pid!=ref.pid||!IsWindowVisible(hwnd)||GetWindow(hwnd,GW_OWNER))return TRUE;
+    wchar_t title[512]{};GetWindowTextW(hwnd,title,512);
+    if(std::wstring(title).find(L"cpv-reference-fixture")==std::wstring::npos)return TRUE;
+    ref.hwnd=hwnd;return FALSE;
+}
+struct ChildProcess{
+    PROCESS_INFORMATION p{};
+    ~ChildProcess(){if(p.hProcess){if(WaitForSingleObject(p.hProcess,500)==WAIT_TIMEOUT){TerminateProcess(p.hProcess,1);WaitForSingleObject(p.hProcess,1000);}CloseHandle(p.hProcess);}if(p.hThread)CloseHandle(p.hThread);}
+};
+void tryReference(const fs::path& dir,const fs::path& dll,const fs::path& fixture,std::ostream& log){
+    // Only the explicitly launched fixture process/window is eligible for capture.
+    wchar_t sys[MAX_PATH]{};if(!GetSystemDirectoryW(sys,MAX_PATH)){log<<"Original reference: SKIP (system directory)\n";return;}
+    auto exe=fs::path(sys)/L"rundll32.exe";
+    std::wstring cmd=L"\""+exe.wstring()+L"\" \""+dll.wstring()+L"\",ImageView_Fullscreen \""+fixture.wstring()+L"\"";
+    STARTUPINFOW si{};si.cb=sizeof(si);ChildProcess child;
+    DWORD session=0;ProcessIdToSessionId(GetCurrentProcessId(),&session);log<<"Runner session: "<<session<<"\n";
+    if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&si,&child.p)){
+        log<<"Original reference: SKIP (launch error "<<GetLastError()<<")\n";return;}
+    ReferenceWindow ref{child.p.dwProcessId};
+    for(unsigned i=0;i<60&&!ref.hwnd;++i){
+        EnumWindows(findReference,reinterpret_cast<LPARAM>(&ref));
+        if(!ref.hwnd)Sleep(100);
+        if(WaitForSingleObject(child.p.hProcess,0)==WAIT_OBJECT_0)break;
+    }
+    if(!ref.hwnd){log<<"Original reference: SKIP (matching window unavailable in runner session)\n";return;}
+    struct CloseWindow{HWND h;~CloseWindow(){PostMessageW(h,WM_CLOSE,0,0);}} close{ref.hwnd};
+    RECT r{};GetWindowRect(ref.hwnd,&r);int w=r.right-r.left,h=r.bottom-r.top;
+    if(w<=0||h<=0||w>4096||h>4096){log<<"Original reference: SKIP (window size)\n";return;}
+    Surface surface(static_cast<unsigned>(w),static_cast<unsigned>(h));DWORD_PTR result=0;
+    if(!SendMessageTimeoutW(ref.hwnd,WM_PRINT,reinterpret_cast<WPARAM>(surface.dc),PRF_NONCLIENT|PRF_CLIENT|PRF_ERASEBKGND|PRF_CHILDREN,SMTO_ABORTIFHUNG|SMTO_BLOCK,3000,&result)){
+        log<<"Original reference: SKIP (WM_PRINT timeout/error)\n";return;
+    }
+    auto im=surface.read();
+    if(!hasSample(im)){log<<"Original reference: SKIP (fixture not present in rendered window)\n";return;}
+    saveBitmap(dir/L"original-windows10.bmp",im);
+    log<<"Original reference: CAPTURED "<<w<<"x"<<h<<"; comparison pending visual review\n";
+}
+bool verifyUiContract(HWND hwnd,std::ostream& log){
+    HMENU menu=GetMenu(hwnd);if(!menu||GetMenuItemCount(menu)!=3)return false;
+    wchar_t aboutLabel[32]{};
+    if(!GetMenuStringW(menu,2,aboutLabel,32,MF_BYPOSITION)||std::wstring(aboutLabel)!=L"&About"||GetMenuItemID(menu,2)!=About||!cpv::show_about(hwnd,true))return false;
+    log<<"About native dialog: version/author/MIT license/read-only text/original icon, initial OK focus and empty selection PASS\n";
+    constexpr const wchar_t* top[]={L"&File",L"&View"};
+    constexpr UINT commands[][4]={{Open,0,0,0},{Fit,Actual,Full,Slide}};
+    constexpr int counts[]={1,4};
+    for(int i=0;i<2;++i){
+        wchar_t label[128]{};
+        if(!GetMenuStringW(menu,i,label,128,MF_BYPOSITION)||std::wstring(label)!=top[i])return false;
+        auto sub=GetSubMenu(menu,i);if(!sub||GetMenuItemCount(sub)!=counts[i])return false;
+        for(int j=0;j<counts[i];++j)if(GetMenuItemID(sub,j)!=commands[i][j])return false;
+    }
+    if(buttons.size()!=7||!tooltipWindow||SendMessageW(tooltipWindow,TTM_GETTOOLCOUNT,0,0)!=7){
+        log<<"UI contract: tooltip registration or toolbar count mismatch; buttons="<<buttons.size()<<"\n";return false;
+    }
+    unsigned childCount=0;
+    for(HWND child=GetWindow(hwnd,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)){
+        if(std::find(buttons.begin(),buttons.end(),child)==buttons.end())return false;
+        ++childCount;
+    }
+    if(childCount!=7)return false;
+    constexpr int ids[]={CmdZoomMenu,CmdToggleFit,Previous,Slide,Next,RotateBack,Rotate};
+    constexpr const wchar_t* labels[]={L"Zoom",L"Actual size",L"Previous (Left arrow)",L"Play slide show (F5)",L"Next (Right arrow)",L"Rotate counterclockwise",L"Rotate clockwise"};
+    auto checkTip=[&](unsigned i,const wchar_t* expected){
+        auto t=toolInfo(hwnd,buttons[i]);wchar_t text[128]{};t.lpszText=text;
+        SendMessageW(tooltipWindow,TTM_GETTEXTW,128,reinterpret_cast<LPARAM>(&t));
+        return std::wstring(text)==expected;
+    };
+    resetView();refreshButtons();
+    for(unsigned i=0;i<7;++i){
+        if(GetDlgCtrlID(buttons[i])!=ids[i]||!checkTip(i,labels[i])){log<<"UI contract: tooltip text or control ID mismatch at "<<i<<"\n";return false;}
+    }
+    zoom=1;refreshButtons();if(!checkTip(1,L"Fit to window"))return false;
+    resetView();refreshButtons();if(!checkTip(1,L"Actual size"))return false;
+    log<<"UI contract: File/View/About 3/3, allowed menu commands 6/6, toolbar 7/7, English tooltips 8/8 PASS\n";
+    return true;
+}
+bool verifyBufferedInteraction(HWND hwnd,const fs::path& fixture,std::ostream& log){
+    if(!load(hwnd,fixture.wstring(),true))return false;
+    RECT r{};GetClientRect(hwnd,&r);
+    if(r.right<=0||r.bottom<=0)return false;
+    Surface reference(static_cast<unsigned>(r.right),static_cast<unsigned>(r.bottom));
+    Surface presented(static_cast<unsigned>(r.right),static_cast<unsigned>(r.bottom));
+    const auto source=image.pixels;
+    auto checkFrame=[&](){
+        paintClient(hwnd,reference.dc);
+        if(!paintBuffered(hwnd,presented.dc,r))return false;
+        return reference.read().pixels==presented.read().pixels&&image.pixels==source;
+    };
+    if(!checkFrame()||!clientBackBuffer.bitmap())return false;
+    const auto buffer=clientBackBuffer.bitmap();
+    const auto before=presented.read().pixels;
+    if(SendMessageW(hwnd,WM_ERASEBKGND,reinterpret_cast<WPARAM>(presented.dc),0)!=1||
+       presented.read().pixels!=before)return false;
+    const auto styleBrush=GetClassLongPtrW(hwnd,GCLP_HBRBACKGROUND);
+    if(styleBrush)return false;
+    unsigned frames=1;
+    // Wheel zoom and drag messages exercise the production state changes.
+    for(unsigned i=0;i<12;++i){
+        SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,120),MAKELPARAM(-30000,-30000));
+        if(!checkFrame()||clientBackBuffer.bitmap()!=buffer)return false;
+        ++frames;
+    }
+    const auto view=viewRect(hwnd);
+    const int x=view.right/2,y=view.bottom/2;
+    SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,y));
+    if(!dragging)return false;
+    const auto initialPan=pan;
+    for(unsigned i=1;i<=16;++i){
+        SendMessageW(hwnd,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(x+int(i)*3,y+int(i)*2));
+        if(!checkFrame()||clientBackBuffer.bitmap()!=buffer){SendMessageW(hwnd,WM_LBUTTONUP,0,0);return false;}
+        ++frames;
+    }
+    SendMessageW(hwnd,WM_LBUTTONUP,0,0);
+    if(dragging||(pan.x==initialPan.x&&pan.y==initialPan.y))return false;
+    // A view-only presentation must not touch pixels in the toolbar.
+    const auto prior=presented.read();
+    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(-120)),MAKELPARAM(-30000,-30000));
+    paintClient(hwnd,reference.dc);
+    if(!paintBuffered(hwnd,presented.dc,view))return false;
+    const auto actual=presented.read(),expected=reference.read();
+    const auto offset=std::size_t(view.bottom)*r.right*4;
+    if(!std::equal(actual.pixels.begin(),actual.pixels.begin()+offset,expected.pixels.begin())||
+       !std::equal(actual.pixels.begin()+offset,actual.pixels.end(),prior.pixels.begin()+offset))return false;
+    ++frames;
+    if(!load(hwnd,fixture.wstring(),true))return false;
+    log<<"Buffered interaction: "<<frames<<"/30 exact frames; no separate erase; reused DIB; view-only blit leaves toolbar unchanged; source pixels unchanged PASS\n";
+    return frames==30;
+}
+bool verifyZoomNavigation(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::ostream& log){
+    auto testdir=dir/L"navigation-fixtures";fs::create_directories(testdir);
+    auto first=testdir/L"01.bmp",bad=testdir/L"02.bmp",last=testdir/L"03.bmp";
+    auto source=sampleImage();saveBitmap(first,source);saveBitmap(last,source);
+    {std::ofstream f(bad,std::ios::binary);f<<"not a bitmap";if(!f)return false;}
+    auto read=[](const fs::path& p){std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("fixture read");return std::vector<char>(std::istreambuf_iterator<char>(f),{});};
+    auto firstBefore=read(first),lastBefore=read(last),badBefore=read(bad);
+    if(!load(hwnd,first.wstring(),true)||zoom!=0||pan.x||pan.y)return false;
+    if(navigate(hwnd,-1,false,true))return false;
+    if(!createZoomPopup(hwnd,false)||!zoomTrack)return false;
+    auto popup=zoomPopup;
+    auto position=[&](int p){SendMessageW(zoomTrack,TBM_SETPOS,TRUE,p);SendMessageW(popup,WM_VSCROLL,TB_THUMBTRACK,reinterpret_cast<LPARAM>(zoomTrack));};
+    if(SendMessageW(zoomTrack,TBM_GETPOS,0,0)!=100)return false;
+    position(0);if(zoom!=16)return false;
+    position(50);if(std::abs(zoom-cpv::zoom_model::from_position(50,fit(hwnd)))>1e-9)return false;
+    pan={100000,100000};clampPan(hwnd);
+    if(pan.x<0||pan.y<0||pan.x>=100000||pan.y>=100000)return false;
+    position(100);if(zoom!=0||pan.x||pan.y)return false;
+    closeZoomPopup();if(zoomPopup||zoomTrack)return false;
+    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,60),MAKELPARAM(-30000,-30000));if(zoom!=0)return false;
+    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,60),MAKELPARAM(-30000,-30000));if(std::abs(zoom-1.25*fit(hwnd))>1e-9)return false;
+    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(-120)),MAKELPARAM(-30000,-30000));if(zoom!=0)return false;
+    SendMessageW(hwnd,WM_COMMAND,Actual,0);if(zoom!=1)return false;
+    SendMessageW(hwnd,WM_COMMAND,Fit,0);if(zoom!=0)return false;
+    rotate(hwnd,true);if(image.width!=source.height||image.height!=source.width)return false;
+    if(!navigate(hwnd,1,false,true)||fs::path(current)!=last||image.width!=source.width||zoom!=0)return false;
+    if(navigate(hwnd,1,false,true))return false;
+    if(!navigate(hwnd,1,true,true)||fs::path(current)!=first||image.pixels!=source.pixels)return false;
+    if(!navigate(hwnd,-1,true,true)||fs::path(current)!=last)return false;
+    if(!navigate(hwnd,-1,false,true)||fs::path(current)!=first)return false;
+    if(read(first)!=firstBefore||read(last)!=lastBefore||read(bad)!=badBefore)return false;
+    if(!load(hwnd,fixture.wstring(),true))return false;
+    log<<"Zoom/navigation: native trackbar 0/50/100, wheel accumulation, fit/actual, pan bounds, corrupt skip, edges, wrap, rotation reset, unchanged fixture bytes PASS\n";
+    return true;
+}
+bool verifyAnchoredZoom(HWND hwnd,const fs::path& fixture,std::ostream& log){
+    auto check=[&](bool ok,const char* what){log<<"Anchored zoom "<<what<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();return ok;};
+    if(!load(hwnd,fixture.wstring(),true))return false;
+    const auto source=image.pixels;const auto snapshot=currentSnapshot;
+    auto view=viewRect(hwnd);
+    // Start at a scale where both axes exceed the viewport with room to pan.
+    // Use a larger independent image if the runner desktop is exceptionally large.
+    const auto z=std::max(double(view.right)/image.width,double(view.bottom)/image.height)*1.6;
+    if(z>10||z<=fit(hwnd))return check(false,"test viewport range");
+    setZoom(hwnd,z);
+    const int x=view.right/2,y=view.bottom/2;
+    SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,y));
+    SendMessageW(hwnd,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(x+31,y-23));
+    SendMessageW(hwnd,WM_LBUTTONUP,0,0);
+    if(!check(std::abs(pan.x)>0&&std::abs(pan.y)>0&&!dragging,"actual drag"))return false;
+    auto sendWheel=[&](int delta,int cx,int cy){
+        POINT pt{cx,cy};if(!ClientToScreen(hwnd,&pt))return false;
+        SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(delta)),MAKELPARAM(pt.x,pt.y));return true;
+    };
+    auto sameRect=[](const auto& a,const auto& b){return a.left==b.left&&a.top==b.top&&a.right==b.right&&a.bottom==b.bottom;};
+    auto errorAt=[](const auto& old,const auto& now,double ax,double ay){
+        return std::max(std::abs(now.left+(ax-old.left)*double(now.right-now.left)/(old.right-old.left)-ax),
+                        std::abs(now.top+(ay-old.top)*double(now.bottom-now.top)/(old.bottom-old.top)-ay));
+    };
+    const int ax=x+view.right/9,ay=y-view.bottom/10;
+    const auto start=photoRect(hwnd);const auto startPan=pan;const double startZoom=zoom;
+    if(!sendWheel(60,ax,ay)||!check(zoom==startZoom&&sameRect(start,photoRect(hwnd)),"partial wheel no movement"))return false;
+    if(!sendWheel(60,ax,ay)||!check(std::abs(zoom-startZoom*1.25)<1e-9&&errorAt(start,photoRect(hwnd),ax,ay)<=1.0,"cursor anchor after pan"))return false;
+    if(!sendWheel(-120,ax,ay)||!check(std::abs(zoom-startZoom)<1e-9&&sameRect(start,photoRect(hwnd)),"cursor round trip"))return false;
+    for(int i=0;i<30;++i)if(!sendWheel(120,ax,ay)||!sendWheel(-120,ax,ay))return false;
+    if(!check(sameRect(start,photoRect(hwnd))&&std::abs(pan.x-startPan.x)<1e-7&&std::abs(pan.y-startPan.y)<1e-7,"30 cycles no drift"))return false;
+    const auto before=photoRect(hwnd);
+    if(!sendWheel(120,x,view.bottom+5)||!check(errorAt(before,photoRect(hwnd),view.right/2.0,view.bottom/2.0)<=1.0,"outside photo visible centre"))return false;
+    if(!sendWheel(-120,x,view.bottom+5)||!check(sameRect(before,photoRect(hwnd)),"outside round trip"))return false;
+    if(!sendWheel(240,ax,ay)||!check(std::abs(zoom-std::min(16.0,startZoom*1.5625))<1e-9,"multi-notch wheel"))return false;
+    setZoom(hwnd,16);
+    const auto maximumRect=photoRect(hwnd);const auto maximumPan=pan;
+    if(!sendWheel(120,ax,ay)||!check(zoom==16&&sameRect(maximumRect,photoRect(hwnd))&&pan.x==maximumPan.x&&pan.y==maximumPan.y,"maximum no jump"))return false;
+    pan={1e8,-1e8};clampPan(hwnd);
+    const auto edge=photoRect(hwnd);
+    if(!check(edge.left<=0&&edge.top<=0&&edge.right>=view.right&&edge.bottom>=view.bottom,"edge clamp no blank"))return false;
+    SendMessageW(hwnd,WM_COMMAND,Fit,0);
+    if(!check(zoom==0&&pan.x==0&&pan.y==0,"fit resets"))return false;
+    SendMessageW(hwnd,WM_COMMAND,Actual,0);
+    if(!check(zoom==1&&pan.x==0&&pan.y==0,"actual resets"))return false;
+    if(!check(image.pixels==source&&currentSnapshot==snapshot&&snapshot&&cpv::snapshot_file(fixture)==*snapshot,"source bytes identity and pixels"))return false;
+    resetView();return true;
+}
+// RC: same production wheel path under fullscreen, simulated layout DPI,
+// mixed letterboxing, odd-size/portrait source and signed screen coordinates.
+bool verifyRcZoom(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::ostream& log){
+    auto check=[&](bool ok,const char* what){log<<"RC zoom "<<what<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();return ok;};
+    const auto file=dir/L"rc-anchor-portrait.bmp";
+    cpv::Image portrait{801,1201,std::vector<std::uint8_t>(801u*1201u*4u)};
+    for(std::size_t i=0;i<portrait.pixels.size();i+=4){
+        portrait.pixels[i]=static_cast<std::uint8_t>(i/4);
+        portrait.pixels[i+1]=static_cast<std::uint8_t>(i/(4*801));
+        portrait.pixels[i+2]=89;portrait.pixels[i+3]=255;
+    }
+    saveBitmap(file,portrait);
+    const auto oldDpi=dpi;
+    struct Restore{HWND hwnd;int d;~Restore(){if(full)setFull(hwnd,false);dpi=d;layout(hwnd);}} restore{hwnd,oldDpi};
+    auto wheel=[&](int delta,int x,int y){
+        POINT pt{x,y};if(!ClientToScreen(hwnd,&pt))return false;
+        SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(delta)),MAKELPARAM(pt.x,pt.y));return true;
+    };
+    auto error=[](const auto& a,const auto& b,double x,double y){
+        return std::max(std::abs(b.left+(x-a.left)*double(b.right-b.left)/(a.right-a.left)-x),
+                        std::abs(b.top+(y-a.top)*double(b.bottom-b.top)/(a.bottom-a.top)-y));
+    };
+    auto same=[](const auto& a,const auto& b){return a.left==b.left&&a.top==b.top&&a.right==b.right&&a.bottom==b.bottom;};
+    unsigned cases=0;
+    for(int d:{96,120,144,192}){
+        dpi=d;layout(hwnd);
+        for(bool fullscreen:{false,true}){
+            if(!setFull(hwnd,fullscreen)||!load(hwnd,file.wstring(),true))return false;
+            const auto v=viewRect(hwnd);const auto saved=currentSnapshot;
+            if(v.right<100||v.bottom<100)return check(false,"viewport size");
+            const double z=std::max(double(v.right)/image.width,double(v.bottom)/image.height)*1.6;
+            if(z>10)return check(false,"viewport exceeds fixture range");
+            setZoom(hwnd,z);
+            pan={21,-19};clampPan(hwnd);
+            const int x=v.right*3/5,y=v.bottom*2/5;
+            const auto before=photoRect(hwnd);
+            if(!wheel(120,x,y)||!check(error(before,photoRect(hwnd),x,y)<=1,"portrait cursor"))return false;
+            if(!wheel(-120,x,y)||!check(same(before,photoRect(hwnd)),"portrait round trip"))return false;
+            // Outside viewer (including signed negative screen coordinates).
+            SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,120),MAKELPARAM(-30000,-30000));
+            if(!check(error(before,photoRect(hwnd),v.right/2.0,v.bottom/2.0)<=1,"outside visible centre"))return false;
+            SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(-120)),MAKELPARAM(-30000,-30000));
+            if(!check(same(before,photoRect(hwnd)),"outside round trip"))return false;
+            resetView();
+            auto photo=photoRect(hwnd);
+            const auto anchor=cpv::zoom_model::choose_anchor(v.right,v.bottom,photo);
+            // At fit, the portrait may have letterbox. Compare fallback
+            // with the independently specified visible-centre anchor.
+            const auto oldZ=fit(hwnd);
+            if(!wheel(120,-5,-5)||!check(std::abs(zoom-oldZ*1.25)<1e-9,"fit outside wheel"))return false;
+            const auto expected=cpv::zoom_model::draw_rect(v.right,v.bottom,image.width,image.height,zoom,
+                cpv::zoom_model::anchored_pan(v.right,v.bottom,image.width,image.height,oldZ,zoom,{},anchor));
+            if(!check(same(expected,photoRect(hwnd)),"letterbox centre and clamp"))return false;
+            if(!check(image.pixels==portrait.pixels&&saved&&cpv::snapshot_file(file)==*saved,"portrait source unchanged"))return false;
+            if(!setFull(hwnd,false))return false;
+            ++cases;
+        }
+    }
+    dpi=oldDpi;layout(hwnd);
+    if(!load(hwnd,fixture.wstring(),true))return false;
+    log<<"RC zoom: "<<cases<<"/8 fullscreen/window and layout DPI cases PASS (simulated layout DPI; actual monitor DPI not changed)\n";
+    return cases==8;
+}
+bool verifyFullscreenSlideshow(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::ostream& log){
+    auto first=dir/L"navigation-fixtures"/L"01.bmp",last=dir/L"navigation-fixtures"/L"03.bmp";
+    auto check=[&](bool ok,const char* name){
+        log<<"Fullscreen test "<<name<<": "<<(ok?"PASS":"FAIL")<<"; stage="<<fullStage<<"; error="<<fullError<<"\n";
+        log.flush();return ok;
+    };
+    if(!check(load(hwnd,first.wstring(),true),"load fixture"))return false;
+    auto menu=GetMenu(hwnd);auto style=GetWindowLongPtrW(hwnd,GWL_STYLE);
+    WINDOWPLACEMENT placement{sizeof(placement)};RECT initialBounds{};
+    if(!check(GetWindowPlacement(hwnd,&placement)&&GetWindowRect(hwnd,&initialBounds),"initial geometry"))return false;
+    auto sameRect=[](const RECT& a,const RECT& b){return a.left==b.left&&a.top==b.top&&a.right==b.right&&a.bottom==b.bottom;};
+    auto rectLog=[&](const char* name,const RECT& r){log<<name<<"="<<r.left<<","<<r.top<<","<<r.right<<","<<r.bottom<<"\n";};
+    auto restored=[&](){
+        WINDOWPLACEMENT now{sizeof(now)};RECT bounds{};
+        if(!check(!full&&!slideshow&&!slideTimer,"stopped state"))return false;
+        if(!check(GetMenu(hwnd)==menu,"restored menu"))return false;
+        const auto actualStyle=GetWindowLongPtrW(hwnd,GWL_STYLE);
+        log<<"Window style expected="<<style<<" actual="<<actualStyle<<"\n";
+        if(!check(actualStyle==style,"restored style"))return false;
+        if(!check(GetWindowPlacement(hwnd,&now)&&GetWindowRect(hwnd,&bounds),"restored geometry query"))return false;
+        rectLog("initial bounds",initialBounds);rectLog("restored bounds",bounds);
+        rectLog("initial placement",placement.rcNormalPosition);rectLog("restored placement",now.rcNormalPosition);
+        if(!check((style&WS_VISIBLE)?sameRect(now.rcNormalPosition,placement.rcNormalPosition):sameRect(bounds,initialBounds),"restored geometry"))return false;
+        for(auto button:buttons)if(!check((GetWindowLongPtrW(button,GWL_STYLE)&WS_VISIBLE)!=0,"restored toolbar button"))return false;
+        return true;
+    };
+    auto fullState=[&](){
+        if(!check(full,"fullscreen state")||!check(GetMenu(hwnd)==nullptr,"hidden menu")||!check(!zoomPopup&&!zoomTrack,"closed zoom popup"))return false;
+        if(!check((GetWindowLongPtrW(hwnd,GWL_STYLE)&WS_OVERLAPPEDWINDOW)==0,"removed frame"))return false;
+        for(auto button:buttons)if(!check((GetWindowLongPtrW(button,GWL_STYLE)&WS_VISIBLE)==0,"hidden toolbar button"))return false;
+        RECT client{},view=viewRect(hwnd),bounds{};GetClientRect(hwnd,&client);
+        MONITORINFO mi{sizeof(mi)};
+        if(!check(GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi)&&GetWindowRect(hwnd,&bounds),"monitor query"))return false;
+        rectLog("client",client);rectLog("view",view);rectLog("window",bounds);rectLog("monitor",mi.rcMonitor);
+        return check(sameRect(client,view),"full client canvas")&&check(sameRect(bounds,mi.rcMonitor),"monitor bounds");
+    };
+    if(!check(createZoomPopup(hwnd,false),"zoom popup creation"))return false;
+    SendMessageW(hwnd,WM_COMMAND,Full,0);
+    if(!fullState()||!check(!slideshow&&!slideTimer,"manual fullscreen without timer"))return false;
+    {RECT r{};GetClientRect(hwnd,&r);Surface shot(static_cast<unsigned>(r.right),static_cast<unsigned>(r.bottom));
+     paintClient(hwnd,shot.dc);auto im=shot.read();
+     saveBitmap(dir/L"fullscreen.bmp",im);
+     if(!check(hasSample(im)&&!im.pixels[0]&&!im.pixels[1]&&!im.pixels[2],"black canvas and image"))return false;}
+    SendMessageW(hwnd,WM_COMMAND,CmdExitFullscreen,0);if(!restored())return false;
+    SendMessageW(hwnd,WM_COMMAND,Slide,0);if(!fullState()||!check(slideshow&&slideTimer,"start slideshow timer"))return false;
+    auto oldTimer=slideTimer;
+    // Use actual WM_TIMER delivery once; remaining messages isolate state transitions.
+    auto start=GetTickCount64();bool delivered=false;
+    while(GetTickCount64()-start<6000&&!delivered){
+        MSG msg{};
+        if(PeekMessageW(&msg,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+            if(msg.wParam==oldTimer){DispatchMessageW(&msg);delivered=true;}
+        }else Sleep(10);
+    }
+    log<<"Timer elapsed ms="<<(GetTickCount64()-start)<<"\n";
+    if(!check(delivered&&fs::path(current)==last,"real timer and corrupt skip"))return false;
+    SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(!check(fs::path(current)==first,"cyclic wrap"))return false;
+    SendMessageW(hwnd,WM_COMMAND,Slide,0);if(!restored())return false;
+    SendMessageW(hwnd,WM_COMMAND,Slide,0);if(!fullState()||!check(slideTimer&&slideTimer!=oldTimer,"new timer generation"))return false;
+    SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(!check(fs::path(current)==first,"reject stale timer"))return false;
+    SendMessageW(hwnd,WM_COMMAND,Full,0);if(!restored())return false;
+    SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(!check(fs::path(current)==first,"ignore stopped timer"))return false;
+    auto single=dir/L"single-fixture";fs::create_directories(single);
+    auto only=single/L"only.bmp";saveBitmap(only,sampleImage());
+    if(!check(load(hwnd,only.wstring(),true)&&startSlide(hwnd),"single image start")||!fullState())return false;
+    SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+    if(!restored()||!check(fs::path(current)==only,"single image stop"))return false;
+    if(!check(load(hwnd,fixture.wstring(),true),"restore reference fixture"))return false;
+    log<<"Fullscreen/slideshow: all state transitions and real WM_TIMER delivery PASS\n";
+    return true;
+}
+bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::ostream& log){
+    auto check=[&](bool ok,const char* name){log<<"Final UI "<<name<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();return ok;};
+    if(!check(!image.width&&current.empty()&&zoom==0,"empty startup"))return false;
+    for(auto b:buttons)if(!check(!IsWindowEnabled(b),"empty toolbar disabled"))return false;
+    SendMessageW(hwnd,WM_COMMAND,Actual,0);
+    SendMessageW(hwnd,WM_COMMAND,Slide,0);
+    SendMessageW(hwnd,WM_COMMAND,CmdZoomMenu,0);
+    if(!check(!image.width&&zoom==0&&!slideshow&&!full&&!zoomPopup,"empty actions harmless"))return false;
+    saveBitmap(dir/L"empty-window.bmp",captureClient(hwnd,1,log,false));
+    // Load a Unicode filename through the actual WM_DROPFILES handler.
+    auto unicode=dir/L"test-\u0410\u043b\u044c\u0444\u0430.bmp";
+    saveBitmap(unicode,sampleImage());
+    auto name=unicode.wstring();const auto bytes=(name.size()+2)*sizeof(wchar_t);
+    HGLOBAL drop=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,sizeof(DROPFILES)+bytes);
+    if(!drop)return false;
+    auto ptr=static_cast<unsigned char*>(GlobalLock(drop));
+    if(!ptr){GlobalFree(drop);return false;}
+    auto header=reinterpret_cast<DROPFILES*>(ptr);header->pFiles=sizeof(DROPFILES);header->fWide=TRUE;
+    std::memcpy(ptr+sizeof(DROPFILES),name.c_str(),(name.size()+1)*sizeof(wchar_t));GlobalUnlock(drop);
+    SendMessageW(hwnd,WM_DROPFILES,reinterpret_cast<WPARAM>(drop),0); // handler owns and finishes HDROP
+    auto source=sampleImage();
+    if(!check(fs::path(current)==unicode&&image.pixels==source.pixels,"Unicode drag/drop handler"))return false;
+    for(auto b:buttons)if(!check(IsWindowEnabled(b)!=FALSE,"loaded toolbar enabled"))return false;
+    // Same production dialog code, auto-close only in the diagnostic probe.
+    auto menu=inspectionMenu();if(!menu)return false;
+    wchar_t firstLabel[32]{},secondLabel[32]{};
+    const bool menuOK=GetMenuItemCount(menu)==2&&GetMenuItemID(menu,0)==CmdChecksums&&GetMenuItemID(menu,1)==CmdProperties&&
+        GetMenuStringW(menu,0,firstLabel,32,MF_BYPOSITION)&&GetMenuStringW(menu,1,secondLabel,32,MF_BYPOSITION)&&
+        std::wstring(firstLabel)==L"Checksums"&&std::wstring(secondLabel)==L"Properties";
+    DestroyMenu(menu);
+    POINT screen{};
+    if(!check(menuOK&&inspectionPoint(hwnd,reinterpret_cast<WPARAM>(hwnd),-1,screen),"inspection menu two commands and keyboard anchor"))return false;
+    auto beforeInspect=image.pixels;
+    if(!check(inspectCurrent(hwnd,false,true)&&inspectCurrent(hwnd,true,true)&&image.pixels==beforeInspect&&!inspectionActive,"native Properties and Checksums dialog smoke"))return false;
+    log<<"Inspection context menu and native dialogs: worker completion, no initial selection, exact text and unchanged image PASS\n";
+    auto missing=dir/L"not-present.bmp";
+    auto old=current;auto oldPixels=image.pixels;
+    if(!check(!load(hwnd,missing.wstring(),true)&&current==old&&image.pixels==oldPixels,"failed open preserves image"))return false;
+    // Check the actual clockwise mapping, then four rotations must recover every sample.
+    SendMessageW(hwnd,WM_COMMAND,Rotate,0);
+    if(!check(image.width==source.height&&image.height==source.width,"rotate dimensions"))return false;
+    for(unsigned y=0;y<source.height;++y)for(unsigned x=0;x<source.width;++x){
+        auto from=(std::size_t(y)*source.width+x)*4;
+        auto to=(std::size_t(x)*image.width+(source.height-1-y))*4;
+        if(!std::equal(source.pixels.begin()+from,source.pixels.begin()+from+4,image.pixels.begin()+to))return check(false,"rotate pixel mapping");
+    }
+    for(int i=0;i<3;++i)SendMessageW(hwnd,WM_COMMAND,Rotate,0);
+    if(!check(image.width==source.width&&image.height==source.height&&image.pixels==source.pixels,"four rotations exact"))return false;
+    SendMessageW(hwnd,WM_COMMAND,RotateBack,0);SendMessageW(hwnd,WM_COMMAND,Rotate,0);
+    if(!check(image.pixels==source.pixels,"inverse rotations exact"))return false;
+    struct AccelGuard{HACCEL value;~AccelGuard(){if(value)DestroyAcceleratorTable(value);}} acc{createViewerAccelerators()};
+    if(!acc.value)return false;
+    auto key=[&](WPARAM vk){MSG msg{};msg.hwnd=hwnd;msg.message=WM_KEYDOWN;msg.wParam=vk;msg.lParam=1;return TranslateAcceleratorW(hwnd,acc.value,&msg)!=0;};
+    if(!check(key('1')&&zoom==1,"actual size accelerator")||!check(key('0')&&zoom==0,"fit accelerator"))return false;
+    if(!check(key(VK_ADD)&&zoom>fit(hwnd),"zoom accelerator")||!check(key(VK_SUBTRACT)&&zoom==0,"zoom out accelerator"))return false;
+    if(!check(key(VK_F11)&&full,"F11 accelerator")||!check(key(VK_ESCAPE)&&!full,"Escape accelerator"))return false;
+    if(!load(hwnd,fixture.wstring(),true))return false;
+    unsigned scenarios=0;
+    for(int d:{96,120,144,192}){
+        dpi=d;
+        for(int width:{420,900}){
+            RECT wanted{0,0,px(width),px(width==420?260:600)};
+            if(!AdjustWindowRectEx(&wanted,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),TRUE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE))))return false;
+            if(!SetWindowPos(hwnd,nullptr,0,0,wanted.right-wanted.left,wanted.bottom-wanted.top,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE))return false;
+            layout(hwnd);
+            RECT client{};GetClientRect(hwnd,&client);auto panel=panelRect(hwnd);auto view=viewRect(hwnd);
+            if(!check(panel.left>=0&&panel.right<=client.right&&panel.top>=view.bottom&&panel.bottom<=client.bottom,"DPI layout bounds"))return false;
+            MINMAXINFO limits{};SendMessageW(hwnd,WM_GETMINMAXINFO,0,reinterpret_cast<LPARAM>(&limits));
+            if(!check(limits.ptMinTrackSize.x>=px(360)&&limits.ptMinTrackSize.y>=px(240),"minimum window size"))return false;
+            auto im=captureClient(hwnd,0,log);
+            saveBitmap(dir/(L"matrix-"+std::to_wstring(d)+L"-"+std::to_wstring(width)+L".bmp"),im);
+            ++scenarios;
+        }
+    }
+    log<<"Final UI DPI/resize matrix: "<<scenarios<<"/8 PASS\n";
+    // Warm all render paths before measuring GDI object lifetime.
+    for(unsigned i=0;i<4;++i)captureClient(hwnd,i,log);
+    auto before=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+    for(unsigned i=0;i<16;++i)captureClient(hwnd,i%4,log);
+    auto after=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+    log<<"GDI objects before="<<before<<" after="<<after<<"\n";
+    if(!check(before!=0&&after<=before,"repeated render GDI lifetime"))return false;
+    dpi=96;layout(hwnd);
+    log<<"Final UI qualification: empty state, Unicode drop, failed open, exact rotation, accelerators, DPI/resize matrix and GDI lifetime PASS\n";
+    return true;
+}
+// Diagnostic only: request access to an existing fixture without performing
+// any write, rename, deletion, truncation or creation.
+bool verifyFixtureAccess(const fs::path& dir,bool denied,std::ostream& log,bool jpeg=false,bool png=false,bool gif=false,bool tiff=false,bool webp=false,bool heif=false){
+    auto check=[&](const fs::path& path,DWORD access,DWORD flags,const char* name){
+        SetLastError(0);
+        HANDLE h=CreateFileW(path.c_str(),access,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                             nullptr,OPEN_EXISTING,flags,nullptr);
+        const DWORD error=h==INVALID_HANDLE_VALUE?GetLastError():0;
+        if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);
+        const bool ok=denied?error==ERROR_ACCESS_DENIED:error==0;
+        log<<"ACL "<<name<<" expected="<<(denied?"denied":"allowed")<<" error="<<error<<" "<<(ok?"PASS":"FAIL")<<"\n";
+        log.flush();return ok;
+    };
+    const auto file=dir/(heif?L"03.HEIF":webp?L"03.WEBP":tiff?L"03.BTF":gif?L"03.GIF":png?L"03.PNG":jpeg?L"03.JPEG":L"03.bmp");
+    const DWORD attrs=GetFileAttributesW(file.c_str());
+    if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&FILE_ATTRIBUTE_READONLY)){
+        log<<"ACL control file must not have ReadOnly attribute\n";return false;
+    }
+    return check(file,GENERIC_WRITE,FILE_ATTRIBUTE_NORMAL,"file write handle")&&
+           check(file,DELETE,FILE_ATTRIBUTE_NORMAL,"file delete handle")&&
+           check(file,FILE_WRITE_ATTRIBUTES,FILE_ATTRIBUTE_NORMAL,"file attributes handle")&&
+           check(dir,FILE_ADD_FILE,FILE_FLAG_BACKUP_SEMANTICS,"directory add-file handle")&&
+           check(dir,FILE_ADD_SUBDIRECTORY,FILE_FLAG_BACKUP_SEMANTICS,"directory add-directory handle")&&
+           check(dir,FILE_DELETE_CHILD,FILE_FLAG_BACKUP_SEMANTICS,"directory delete-child handle");
+}
+int accessProbe(const fs::path& dir,const fs::path& report,bool jpeg=false,bool png=false,bool gif=false,bool tiff=false,bool webp=false,bool heif=false){
+    std::ofstream log(report);
+    return log&&verifyFixtureAccess(dir,false,log,jpeg,png,gif,tiff,webp,heif)?0:67;
+}
+int heifGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
+    try{
+        std::ofstream log(report);if(!log)return 100;
+        auto check=[&](bool ok,const char* s){log<<"HEIF GUI "<<s<<": "<<(ok?"PASS":"FAIL")<<std::endl;if(!ok)throw std::runtime_error(s);};
+        const auto first=dir/L"01.heic",bad=dir/L"02.heic",last=dir/L"03.HEIF",bmp=dir/L"04.bmp",jpg=dir/L"05.jpg";
+        if(acl)check(verifyFixtureAccess(dir,true,log,false,false,false,false,false,true),"ACL denied handles");
+        auto expected=[&](const wchar_t* name){
+            std::ifstream in(report.parent_path()/name,std::ios::binary);
+            auto u32=[&](){std::uint32_t v=0;for(unsigned i=0;i<4;++i){const int c=in.get();if(c<0)throw std::runtime_error("fixture header");v|=std::uint32_t(c)<<(i*8);}return v;};
+            const auto w=u32(),h=u32();if(!w||!h||w>2048||h>2048)throw std::runtime_error("fixture size");
+            cpv::Image im;im.width=w;im.height=h;im.pixels.resize(std::size_t(w)*h*4);
+            if(!in.read(reinterpret_cast<char*>(im.pixels.data()),static_cast<std::streamsize>(im.pixels.size()))||in.get()!=EOF)throw std::runtime_error("fixture raster");
+            return im;
+        };
+        const auto a=expected(L"01.bgra"),b=expected(L"03.bgra");
+        auto same=[&](const cpv::Image& im){return image.width==im.width&&image.height==im.height&&image.pixels==im.pixels&&!animation&&!animationTimer;};
+        auto rejected=[&](const fs::path& p,std::size_t limit){
+            try{(void)cpv::read_image_bytes(p,limit);return false;}catch(const std::runtime_error&){return true;}
+        };
+        check(rejected(dir/L"not-present.heic",cpv::image_input_limit)&&rejected(dir,cpv::image_input_limit)&&
+              rejected(dir/L"zero.bin",cpv::image_input_limit)&&rejected(first,1),"bounded missing empty directory reads rejected");
+        check((GetFileAttributesW(first.c_str())&FILE_ATTRIBUTE_READONLY)!=0,"read-only attribute");
+        check(supportedExtension(L"x.HEIC")&&supportedExtension(L"x.HeIf")&&!supportedExtension(L"x.avif"),"extension inventory");
+        check(load(hwnd,first.wstring(),true)&&same(a)&&imageHasAlpha,"8-bit rotated alpha grid exact independent raster");
+        auto paintAlpha=[&](){
+            auto before=image.pixels;const unsigned w=image.width,h=image.height;
+            SendMessageW(hwnd,WM_COMMAND,Actual,0);
+            RECT client{};GetClientRect(hwnd,&client);auto v=viewRect(hwnd);
+            if(client.right<=0||client.bottom<=0||v.right<static_cast<LONG>(w)||v.bottom<static_cast<LONG>(h)||zoom!=1.0||pan.x||pan.y)return false;
+            Surface shot(static_cast<unsigned>(client.right),static_cast<unsigned>(client.bottom));
+            paintClient(hwnd,shot.dc);auto captured=shot.read();
+            const int left=(v.right-static_cast<int>(w))/2,top=(v.bottom-static_cast<int>(h))/2;
+            if(left<0||top<0||left+static_cast<int>(w)>client.right||top+static_cast<int>(h)>client.bottom)return false;
+            const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};bool partial=false;
+            for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+                const std::size_t src=(std::size_t(y)*w+x)*4,dst=(std::size_t(top+y)*captured.width+left+x)*4;
+                const unsigned alpha=before[src+3];partial|=alpha>0&&alpha<255;
+                for(unsigned k=0;k<3;++k)
+                    if(captured.pixels[dst+k]!=(unsigned(before[src+k])*alpha+bg[k]*(255-alpha)+127)/255)return false;
+            }
+            SendMessageW(hwnd,WM_COMMAND,Fit,0);return partial&&image.pixels==before;
+        };
+        check(paintAlpha(),"normal alpha paint exact");
+        SendMessageW(hwnd,WM_COMMAND,Rotate,0);check(same(oriented(a,1)),"memory rotation exact");
+        SendMessageW(hwnd,WM_COMMAND,RotateBack,0);check(same(a),"inverse rotation exact");
+        SendMessageW(hwnd,WM_COMMAND,ZoomIn,0);check(zoom>fit(hwnd),"zoom");
+        pan={10000,10000};clampPan(hwnd);check(pan.x<10000&&pan.y<10000,"pan clamp");
+        SendMessageW(hwnd,WM_COMMAND,Actual,0);SendMessageW(hwnd,WM_COMMAND,Fit,0);check(zoom==0,"actual and fit");
+        check(!load(hwnd,bad.wstring(),true)&&fs::path(current)==first&&same(a),"corrupt load rollback");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==last&&same(b)&&imageHasAlpha,"skip corrupt uppercase 10-bit alpha exact");
+        check(paintAlpha(),"10-bit alpha normal paint exact");
+        check(setFull(hwnd,true)&&full&&paintAlpha()&&same(b),"10-bit alpha fullscreen paint exact");
+        check(setFull(hwnd,false)&&!full,"exit fullscreen");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==bmp&&!imageHasAlpha&&!animation&&!animationTimer,"HEIF to BMP");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==jpg&&!imageHasAlpha&&!animation&&!animationTimer,"BMP to JPEG");
+        check(!navigate(hwnd,1,false,true),"mixed folder end");
+        check(navigate(hwnd,-1,false,true)&&fs::path(current)==bmp,"JPEG to BMP");
+        check(navigate(hwnd,-1,false,true)&&fs::path(current)==last&&same(b),"BMP to HEIF exact");
+        check(navigate(hwnd,-1,false,true)&&fs::path(current)==first&&same(a),"reopen original orientation exact");
+        check(startSlide(hwnd)&&slideTimer,"slideshow start");
+        SendMessageW(hwnd,WM_TIMER,slideTimer,0);check(fs::path(current)==last&&same(b),"slideshow HEIF advance");
+        SendMessageW(hwnd,WM_TIMER,slideTimer,0);check(fs::path(current)==bmp,"slideshow BMP advance");
+        SendMessageW(hwnd,WM_TIMER,slideTimer,0);check(fs::path(current)==jpg,"slideshow JPEG advance");
+        SendMessageW(hwnd,WM_TIMER,slideTimer,0);check(fs::path(current)==first&&same(a),"slideshow wrap exact");
+        SendMessageW(hwnd,WM_COMMAND,CmdExitFullscreen,0);check(!full&&!slideshow&&!slideTimer,"slideshow stop");
+        log<<"HEIF GUI operation qualification PASS\n";return log?0:101;
+    }catch(const std::exception&){return 102;}
+}
+int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=false,bool jpeg=false,bool progressive=false,bool multiscan=false,bool cmyk=false,bool png=false,bool tiff=false){
+    try{
+        std::ofstream log(report);if(!log)return 50;
+        auto check=[&](bool ok,const char* name){log<<"Read-only "<<name<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();return ok;};
+        const auto first=dir/(tiff?L"01.tif":png?L"01.png":jpeg?L"01.jpg":L"01.bmp"),bad=dir/(tiff?L"02.tiff":png?L"02.png":jpeg?L"02.jpeg":L"02.bmp"),last=dir/(tiff?L"03.BTF":png?L"03.PNG":jpeg?L"03.JPEG":L"03.bmp"),mixed=dir/L"04.bmp",mixedJpeg=dir/L"05.jpg";
+        if(acl&&!verifyFixtureAccess(dir,true,log,jpeg,png,false,tiff))return 68;
+        auto rejected=[&](const fs::path& p,std::size_t limit){
+            try{(void)cpv::read_image_bytes(p,limit);return false;}catch(const std::runtime_error&){return true;}
+        };
+        if(!check(rejected(dir/L"not-present.bmp",cpv::image_input_limit),"missing source rejected without creation")||
+           !check(rejected(dir,cpv::image_input_limit),"directory rejected")||
+           !check(rejected(dir/L"zero.bin",cpv::image_input_limit),"empty file rejected")||
+           !check(rejected(first,1),"bounded read rejected"))return 51;
+        if(!check((GetFileAttributesW(first.c_str())&FILE_ATTRIBUTE_READONLY)!=0,"fixture read-only attribute")||
+           !check(load(hwnd,first.wstring(),true),"open read-only file"))return 52;
+        auto original=image.pixels;auto w=image.width,h=image.height;
+        if(!check(inspectCurrent(hwnd,false,true)&&inspectCurrent(hwnd,true,true)&&image.pixels==original,"inspection dialogs on read-only fixture"))return 72;
+        if(jpeg&&!check(w==(cmyk?13u:multiscan?19u:progressive?17u:31u)&&h==(cmyk?9u:multiscan?17u:progressive?9u:29u),cmyk?"CMYK signature dispatch and dimensions":multiscan?"Multiscan signature dispatch and dimensions":progressive?"SOF2 signature dispatch and dimensions":"JPEG signature dispatch and dimensions"))return 69;
+        auto verifyAlphaPaint=[&](){
+            if(!imageHasAlpha||image.width!=9||image.height!=5)return false;
+            auto before=image.pixels;
+            SendMessageW(hwnd,WM_COMMAND,Actual,0);
+            RECT client{};GetClientRect(hwnd,&client);auto v=viewRect(hwnd);
+            if(client.right<9||client.bottom<5||v.bottom<5||zoom!=1.0||pan.x||pan.y)return false;
+            Surface shot(static_cast<unsigned>(client.right),static_cast<unsigned>(client.bottom));
+            paintClient(hwnd,shot.dc);auto captured=shot.read();
+            const int left=(v.right-9)/2,top=(v.bottom-5)/2;
+            if(left<0||top<0||left+9>client.right||top+5>client.bottom)return false;
+            const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};
+            bool partial=false;
+            for(unsigned y=0;y<5;++y)for(unsigned x=0;x<9;++x){
+                const std::size_t src=(y*9+x)*4,dst=(std::size_t(top+y)*captured.width+left+x)*4;
+                const unsigned alpha=before[src+3];partial|=alpha>0&&alpha<255;
+                for(unsigned k=0;k<3;++k){
+                    const unsigned expected=(unsigned(before[src+k])*alpha+bg[k]*(255-alpha)+127)/255;
+                    if(captured.pixels[dst+k]!=expected)return false;
+                }
+            }
+            SendMessageW(hwnd,WM_COMMAND,Fit,0);
+            return partial&&image.pixels==before;
+        };
+        if((png||tiff)&&(!check(w==9&&h==5&&imageHasAlpha,tiff?"TIFF signature dimensions and alpha":"PNG signature dimensions and alpha")||
+                 !check(verifyAlphaPaint(),tiff?"TIFF alpha normal background, source pixels unchanged":"PNG alpha normal background, source pixels unchanged")))return 70;
+        if(tiff){
+            if(!check(!animation&&!animationTimer&&original.size()==9*5*4&&
+                original[0]==83&&original[1]==41&&original[2]==17&&original[3]==128,
+                "TIFF exact first pixel and no animation timer")||
+               !check(supportedExtension(L"sample.TIFF")&&supportedExtension(L"sample.TF8")&&
+                      supportedExtension(L"sample.BIGTIFF")&&supportedExtension(L"sample.BTF"),
+                      "TIFF case-insensitive extension inventory"))return 71;
+        }
+        SendMessageW(hwnd,WM_COMMAND,Rotate,0);
+        if(!check(image.width==h&&image.height==w,"memory rotation"))return 53;
+        SendMessageW(hwnd,WM_COMMAND,ZoomIn,0);
+        if(!check(zoom>fit(hwnd),"zoom"))return 54;
+        pan={10000,10000};clampPan(hwnd);
+        if(!check(pan.x<10000&&pan.y<10000,"pan clamp"))return 55;
+        SendMessageW(hwnd,WM_COMMAND,Actual,0);SendMessageW(hwnd,WM_COMMAND,Fit,0);
+        if(!check(zoom==0,"actual/fit"))return 56;
+        auto rotated=image.pixels;
+        if(!check(!load(hwnd,bad.wstring(),true)&&fs::path(current)==first&&image.pixels==rotated,"failed decode preserves image"))return 57;
+        if(!check(navigate(hwnd,1,false,true)&&fs::path(current)==last,"navigate across corrupt source"))return 58;
+        if(jpeg){
+            if(!check(image.width==(cmyk?19u:multiscan?23u:progressive?19u:31u)&&image.height==(cmyk?15u:multiscan?21u:progressive?17u:33u),cmyk?"YCCK uppercase JPEG extension and dimensions":multiscan?"SOF1 uppercase JPEG extension and dimensions":"uppercase JPEG extension and dimensions")||
+               !check(navigate(hwnd,1,false,true)&&fs::path(current)==mixed&&image.width==240&&image.height==160,"mixed JPEG to BMP")||
+               !check(!navigate(hwnd,1,false,true),"mixed folder end")||
+               !check(navigate(hwnd,-1,false,true)&&fs::path(current)==last,"mixed BMP to JPEG"))return 69;
+        }
+        if(png||tiff){
+            if(tiff&&!check(!animation&&!animationTimer&&image.pixels.size()==9*5*4&&image.pixels[0]==97&&image.pixels[1]==53&&image.pixels[2]==29&&image.pixels[3]==128,"BigTIFF exact first pixel and no animation timer"))return 71;
+            if(!check(image.width==9&&image.height==5&&imageHasAlpha,tiff?"BigTIFF uppercase extension and alpha":"Adam7 indexed PNG uppercase extension")||
+               !check(navigate(hwnd,1,false,true)&&fs::path(current)==mixed&&image.width==240&&image.height==160&&!imageHasAlpha,tiff?"mixed TIFF to BMP":"mixed PNG to BMP")||
+               !check(navigate(hwnd,1,false,true)&&fs::path(current)==mixedJpeg&&image.width==31&&image.height==29&&!imageHasAlpha,"mixed BMP to JPEG")||
+               !check(!navigate(hwnd,1,false,true),"mixed folder end")||
+               !check(navigate(hwnd,-1,false,true)&&fs::path(current)==mixed,"mixed JPEG to BMP")||
+               !check(navigate(hwnd,-1,false,true)&&fs::path(current)==last&&imageHasAlpha,tiff?"mixed BMP to TIFF":"mixed BMP to PNG"))return 70;
+        }
+        if(!check(navigate(hwnd,-1,false,true)&&fs::path(current)==first&&image.pixels==original,"reopen restores original pixels"))return 58;
+        SendMessageW(hwnd,WM_COMMAND,Full,0);
+        if(!check(full,"fullscreen enter"))return 59;
+        if((png||tiff)&&!check(verifyAlphaPaint(),tiff?"TIFF alpha fullscreen black background, source pixels unchanged":"PNG alpha fullscreen black background, source pixels unchanged"))return 70;
+        SendMessageW(hwnd,WM_COMMAND,CmdExitFullscreen,0);
+        if(!check(!full,"fullscreen exit"))return 60;
+        if(!check(startSlide(hwnd)&&slideTimer,"slideshow start"))return 61;
+        SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+        if(!check(fs::path(current)==last,"slideshow advance"))return 62;
+        if(jpeg){
+            SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+            if(!check(fs::path(current)==mixed,"mixed slideshow advance"))return 69;
+        }
+        if(png||tiff){
+            SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+            if(!check(fs::path(current)==mixed,tiff?"TIFF slideshow BMP advance":"PNG slideshow BMP advance"))return 70;
+            SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+            if(!check(fs::path(current)==mixedJpeg,tiff?"TIFF slideshow JPEG advance":"PNG slideshow JPEG advance"))return 70;
+        }
+        SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+        if(!check(fs::path(current)==first&&image.pixels==original,"slideshow wrap"))return 63;
+        SendMessageW(hwnd,WM_COMMAND,CmdExitFullscreen,0);
+        if(!check(!full&&!slideshow&&!slideTimer,"slideshow stop"))return 64;
+        log<<"Read-only operation probe PASS; external snapshot comparison follows after process exit\n";
+        return log?0:65;
+    }catch(const std::exception&){return 66;}
+}
+int apngGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
+    try{
+        std::ofstream log(report);if(!log)return 80;
+        auto check=[&](bool ok,const char* s){log<<"APNG GUI "<<s<<": "<<(ok?"PASS":"FAIL")<<std::endl;if(!ok)throw std::runtime_error(s);};
+        const auto first=dir/L"01.png",last=dir/L"03.PNG",bad=dir/L"02.png",mixed=dir/L"04.bmp";
+        if(acl)check(verifyFixtureAccess(dir,true,log,false,true),"ACL denied handles");
+        check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&animation->index()==0,"open first animation");
+        auto initial=image.pixels;auto old=animationTimer;
+        // Actual delivery of one frame timer, not just a synthetic message.
+        const auto start=GetTickCount64();bool delivered=false;MSG msg{};
+        while(GetTickCount64()-start<3000){
+            if(PeekMessageW(&msg,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+                if(msg.wParam==old){DispatchMessageW(&msg);delivered=true;break;}
+                DispatchMessageW(&msg);
+            }else Sleep(1);
+        }
+        check(delivered&&animation->index()==1&&animationTimer&&animationTimer!=old,"real WM_TIMER advance");
+        auto second=image.pixels;
+        SendMessageW(hwnd,WM_TIMER,old,0);
+        check(animation->index()==1&&image.pixels==second,"stale animation timer ignored");
+        SendMessageW(hwnd,WM_COMMAND,Rotate,0);
+        check(image.width==5&&image.height==7&&animationTurns==1,"rotate animation");
+        auto timer=animationTimer;
+        check(!load(hwnd,bad.wstring(),true)&&animationTimer==timer&&animationTurns==1,"failed load preserves animation");
+        SendMessageW(hwnd,WM_TIMER,timer,0);
+        check(animation->index()==0&&animation->completed_plays()==1&&image.pixels==oriented(animation->image(),1).pixels,"loop reset preserves rotation");
+        SendMessageW(hwnd,WM_COMMAND,RotateBack,0);
+        check(image.pixels==initial&&animationTurns==0,"inverse rotation");
+        for(unsigned i=0;i<4;++i){check(animationTimer!=0,"finite loop timer");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
+        check(animation->finished()&&!animationTimer&&animation->index()==1,"finite playback retains final frame");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==last&&animation&&animationTimer,"skip corrupt, navigate APNG");
+        check(setFull(hwnd,true)&&full,"fullscreen animation");
+        timer=animationTimer;SendMessageW(hwnd,WM_TIMER,timer,0);
+        check(animation->index()==1&&full,"fullscreen frame advance");
+        check(setFull(hwnd,false)&&!full,"exit fullscreen");
+        timer=animationTimer;
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==mixed&&!animation&&!animationTimer,"navigate static cancels animation");
+        auto bmp=image.pixels;SendMessageW(hwnd,WM_TIMER,timer,0);
+        check(image.pixels==bmp,"old timer cannot change static image");
+        check(navigate(hwnd,-1,false,true)&&animation&&animationTimer,"navigate back starts animation");
+        check(startSlide(hwnd)&&slideTimer&&slideTimer!=animationTimer,"independent slideshow timer");
+        SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+        check(fs::path(current)==mixed&&!animation&&!animationTimer&&slideshow,"slideshow advances to static image");
+        stopSlide(hwnd);setFull(hwnd,false);
+        check(!slideTimer&&!animationTimer,"stop and cleanup");
+        // Use all six actual frame timers for a 3-play, two-frame
+        // animation (30ms + ceil(7000/30)=234ms per play).
+        const auto timed=dir/L"05.APNG";
+        check(supportedExtension(timed.wstring())&&load(hwnd,timed.wstring(),true)&&animation&&animationTimer,"uppercase APNG extension");
+        const auto timedStart=GetTickCount64();
+        unsigned deliveredFrames=0;
+        while(animationTimer&&GetTickCount64()-timedStart<5000){
+            MSG next{};
+            if(PeekMessageW(&next,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+                if(next.wParam==animationTimer)++deliveredFrames;
+                DispatchMessageW(&next);
+            }else Sleep(1);
+        }
+        const auto elapsed=GetTickCount64()-timedStart;
+        log<<"APNG real timer 3 plays: nominal_ms=792 elapsed_ms="<<elapsed<<" events="<<deliveredFrames<<std::endl;
+        check(animation&&animation->finished()&&animation->completed_plays()==3&&animation->index()==1&&!animationTimer&&deliveredFrames==6,"all six real timer events");
+        // Generous upper bound for a loaded runner; diagnostic drift
+        // reported, no claim of high precision or real-time guarantees.
+        check(elapsed>=730&&elapsed<=4000,"finite wall-clock duration");
+        return 0;
+    }catch(const std::exception&){clearAnimation(hwnd);stopSlide(hwnd);return 81;}
+}
+int gifGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
+    try{
+        std::ofstream log(report);if(!log)return 82;
+        auto check=[&](bool ok,const char* name){log<<"GIF GUI "<<name<<": "<<(ok?"PASS":"FAIL")<<std::endl;if(!ok)throw std::runtime_error(name);};
+        const auto first=dir/L"01.gif",bad=dir/L"02.gif",finite=dir/L"03.GIF",bmp=dir/L"04.bmp",still=dir/L"05.gif",apng=dir/L"06.apng",once=dir/L"07.gif";
+        if(acl)check(verifyFixtureAccess(dir,true,log,false,false,true),"ACL denied handles");
+        check((GetFileAttributesW(first.c_str())&FILE_ATTRIBUTE_READONLY)!=0,"read-only attribute");
+        check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&image.width==9&&image.height==7&&imageHasAlpha,"open transparent infinite GIF");
+        const auto initial=image.pixels;auto old=animationTimer;
+        const auto start=GetTickCount64();bool delivered=false;MSG msg{};
+        while(GetTickCount64()-start<3000){
+            if(PeekMessageW(&msg,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+                if(msg.wParam==old){DispatchMessageW(&msg);delivered=true;break;}
+                DispatchMessageW(&msg);
+            }else Sleep(1);
+        }
+        check(delivered&&animation->index()==1&&animationTimer!=old&&animationTimer,"real WM_TIMER advance");
+        const auto second=image.pixels;SendMessageW(hwnd,WM_TIMER,old,0);
+        check(animation->index()==1&&image.pixels==second,"stale timer ignored");
+        SendMessageW(hwnd,WM_COMMAND,Rotate,0);
+        check(image.width==7&&image.height==9&&animationTurns==1,"rotate animated GIF");
+        const auto preserved=image.pixels;const auto timer=animationTimer;
+        check(!load(hwnd,bad.wstring(),true)&&animationTimer==timer&&image.pixels==preserved&&animationTurns==1&&fs::path(current)==first,"failed load preserves animation");
+        for(unsigned i=0;i<3;++i){check(animationTimer!=0,"infinite timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
+        check(animation->index()==0&&animation->completed_plays()==1&&image.pixels==oriented(animation->image(),1).pixels,"loop reset preserves rotation");
+        SendMessageW(hwnd,WM_COMMAND,RotateBack,0);
+        check(image.pixels==initial&&animationTurns==0,"inverse rotation");
+        for(unsigned i=0;i<8;++i){check(animationTimer!=0,"repeat timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
+        check(animation->completed_plays()==3&&animation->index()==0&&image.pixels==initial&&!animation->finished(),"infinite GIF continues cycling");
+        // Longer sequence of real Windows timer events: no synthetic advancement.
+        const auto longStart=GetTickCount64();unsigned longEvents=0;
+        while(longEvents<40&&GetTickCount64()-longStart<12000){
+            MSG next{};
+            if(PeekMessageW(&next,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+                if(next.wParam==animationTimer)++longEvents;
+                DispatchMessageW(&next);
+            }else Sleep(1);
+        }
+        const auto longElapsed=GetTickCount64()-longStart;
+        log<<"GIF real timer 10 infinite plays: nominal_ms=2400 elapsed_ms="<<longElapsed<<" events="<<longEvents<<std::endl;
+        check(longEvents==40&&animation&&animationTimer&&animation->completed_plays()==13&&animation->index()==0&&image.pixels==initial,"10 real infinite plays exact");
+        check(longElapsed>=2200&&longElapsed<=10000,"long timer duration");
+        // Binary-alpha paint at actual size: test both normal and full screen.
+        auto verifyGifPaint=[&](){
+            const auto before=image.pixels;
+            SendMessageW(hwnd,WM_COMMAND,Actual,0);
+            RECT client{};GetClientRect(hwnd,&client);auto v=viewRect(hwnd);
+            if(client.right<9||client.bottom<7||v.bottom<7||zoom!=1.0||pan.x||pan.y)return false;
+            Surface shot(static_cast<unsigned>(client.right),static_cast<unsigned>(client.bottom));
+            paintClient(hwnd,shot.dc);auto captured=shot.read();
+            const int left=(v.right-9)/2,top=(v.bottom-7)/2;
+            if(left<0||top<0||left+9>client.right||top+7>client.bottom)return false;
+            const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};
+            bool transparent=false,opaque=false;
+            for(unsigned y=0;y<7;++y)for(unsigned x=0;x<9;++x){
+                const std::size_t from=(y*9+x)*4,to=(std::size_t(top+y)*captured.width+left+x)*4;
+                const unsigned alpha=before[from+3];
+                if(alpha!=0&&alpha!=255)return false;
+                transparent|=alpha==0;opaque|=alpha==255;
+                for(unsigned k=0;k<3;++k)if(captured.pixels[to+k]!=(alpha?before[from+k]:bg[k]))return false;
+            }
+            SendMessageW(hwnd,WM_COMMAND,Fit,0);
+            return transparent&&opaque&&image.pixels==before;
+        };
+        check(verifyGifPaint(),"GIF alpha normal exact");
+        check(setFull(hwnd,true)&&full&&verifyGifPaint(),"GIF alpha fullscreen exact");
+        check(setFull(hwnd,false)&&!full,"leave transparent GIF fullscreen");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==finite&&animation&&animationTimer&&!imageHasAlpha,"skip corrupt GIF and uppercase extension");
+        check(setFull(hwnd,true)&&full,"fullscreen");
+        const auto finiteStart=GetTickCount64();unsigned events=0;
+        while(animationTimer&&GetTickCount64()-finiteStart<6000){
+            MSG next{};
+            if(PeekMessageW(&next,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+                if(next.wParam==animationTimer)++events;
+                DispatchMessageW(&next);
+            }else Sleep(1);
+        }
+        const auto elapsed=GetTickCount64()-finiteStart;
+        log<<"GIF real timer 3 plays: nominal_ms=720 elapsed_ms="<<elapsed<<" events="<<events<<std::endl;
+        check(animation&&animation->finished()&&!animationTimer&&animation->index()==3&&animation->completed_plays()==3&&events==12,"finite GIF retains final frame");
+        check(elapsed>=650&&elapsed<=5000,"finite wall-clock duration");
+        check(setFull(hwnd,false)&&!full,"exit fullscreen");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==bmp&&!animation&&!animationTimer,"GIF to BMP");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==still&&!animation&&!animationTimer&&image.width==7&&image.height==5&&imageHasAlpha,"static transparent GIF has no timer");
+        SendMessageW(hwnd,WM_COMMAND,Rotate,0);check(image.width==5&&image.height==7,"static GIF rotate");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==apng&&animation&&animationTimer,"GIF to APNG");
+        old=animationTimer;
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==once&&animation&&animationTimer&&animationTimer!=old,"APNG to once GIF");
+        SendMessageW(hwnd,WM_TIMER,old,0);check(animation->index()==0,"old APNG timer ignored");
+        for(unsigned i=0;i<4;++i){check(animationTimer!=0,"once timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
+        check(animation->finished()&&!animationTimer&&animation->completed_plays()==1&&animation->index()==3,"no loop extension plays once");
+        check(load(hwnd,first.wstring(),true)&&animationTimer&&animation->index()==0&&image.pixels==initial,"reopen resets GIF");
+        check(startSlide(hwnd)&&slideTimer&&slideTimer!=animationTimer,"independent slideshow timer");
+        old=animationTimer;SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+        check(fs::path(current)==finite&&animationTimer&&animationTimer!=old&&animation->index()==0&&slideshow,"slideshow replaces GIF");
+        SendMessageW(hwnd,WM_TIMER,old,0);check(animation->index()==0,"stale GIF timer ignored after replacement");
+        stopSlide(hwnd);setFull(hwnd,false);clearAnimation(hwnd);
+        check(!animation&&!animationTimer&&!slideTimer,"cleanup");
+        return 0;
+    }catch(const std::exception&){clearAnimation(hwnd);stopSlide(hwnd);return 83;}
+}
+int webpGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
+    try{
+        std::ofstream log(report);if(!log)return 84;
+        auto check=[&](bool ok,const char* name){log<<"WebP GUI "<<name<<": "<<(ok?"PASS":"FAIL")<<std::endl;if(!ok)throw std::runtime_error(name);};
+        const auto first=dir/L"01.webp",bad=dir/L"02.webp",finite=dir/L"03.WEBP",bmp=dir/L"04.bmp",still=dir/L"05.webp",single=dir/L"06.webp",gif=dir/L"07.gif";
+        if(acl)check(verifyFixtureAccess(dir,true,log,false,false,false,false,true),"ACL denied handles");
+        check((GetFileAttributesW(first.c_str())&FILE_ATTRIBUTE_READONLY)!=0,"read-only attribute");
+        check(supportedExtension(finite.wstring()),"uppercase extension");
+        check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&animation->index()==0&&image.width==6&&image.height==4&&imageHasAlpha,"open transparent infinite WebP");
+        const auto initial=image.pixels;auto old=animationTimer;
+        const auto start=GetTickCount64();bool delivered=false;MSG msg{};
+        while(GetTickCount64()-start<3000){
+            if(PeekMessageW(&msg,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+                if(msg.wParam==old){DispatchMessageW(&msg);delivered=true;break;}
+                DispatchMessageW(&msg);
+            }else Sleep(1);
+        }
+        check(delivered&&animation->index()==1&&animationTimer&&animationTimer!=old,"real WM_TIMER advance");
+        const auto second=image.pixels;check(second!=initial,"changed canvas");
+        SendMessageW(hwnd,WM_TIMER,old,0);check(animation->index()==1&&image.pixels==second,"stale timer ignored");
+        SendMessageW(hwnd,WM_COMMAND,Rotate,0);check(image.width==4&&image.height==6&&animationTurns==1,"rotate animated WebP");
+        const auto preserved=image.pixels;const auto timer=animationTimer;
+        check(!load(hwnd,bad.wstring(),true)&&animationTimer==timer&&image.pixels==preserved&&animationTurns==1&&fs::path(current)==first,"failed load preserves animation");
+        SendMessageW(hwnd,WM_TIMER,animationTimer,0);
+        SendMessageW(hwnd,WM_COMMAND,RotateBack,0);
+        check(animation->index()==0&&animation->completed_plays()==1&&image.pixels==initial&&animationTurns==0,"loop reset and inverse rotation");
+        for(unsigned j=0;j<6;++j){check(animationTimer!=0,"infinite timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
+        check(animation->index()==0&&animation->completed_plays()==4&&image.pixels==initial&&!animation->finished(),"infinite repeated canvases");
+        auto verifyWebpPaint=[&](){
+            const auto before=image.pixels;const unsigned w=image.width,h=image.height;
+            SendMessageW(hwnd,WM_COMMAND,Actual,0);
+            RECT client{};GetClientRect(hwnd,&client);auto v=viewRect(hwnd);
+            if(client.right<int(w)||client.bottom<int(h)||v.bottom<int(h)||zoom!=1.0||pan.x||pan.y)return false;
+            Surface shot(static_cast<unsigned>(client.right),static_cast<unsigned>(client.bottom));
+            paintClient(hwnd,shot.dc);auto captured=shot.read();
+            const int left=(v.right-int(w))/2,top=(v.bottom-int(h))/2;
+            if(left<0||top<0||left+int(w)>client.right||top+int(h)>client.bottom)return false;
+            const unsigned bg[]={full?0u:249u,full?0u:243u,full?0u:238u};
+            bool partial=false;
+            for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+                const std::size_t from=(std::size_t(y)*w+x)*4,to=(std::size_t(top+y)*captured.width+left+x)*4;
+                const unsigned alpha=before[from+3];partial|=alpha>0&&alpha<255;
+                for(unsigned k=0;k<3;++k){
+                    const unsigned expected=(unsigned(before[from+k])*alpha+bg[k]*(255-alpha)+127)/255;
+                    if(captured.pixels[to+k]!=expected)return false;
+                }
+            }
+            SendMessageW(hwnd,WM_COMMAND,Fit,0);
+            return partial&&image.pixels==before;
+        };
+        check(verifyWebpPaint(),"animated alpha normal exact");
+        check(setFull(hwnd,true)&&full&&verifyWebpPaint(),"animated alpha fullscreen exact");
+        check(setFull(hwnd,false)&&!full,"leave alpha fullscreen");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==finite&&animation&&animationTimer,"skip corrupt and uppercase WebP");
+        check(setFull(hwnd,true)&&full,"fullscreen WebP");
+        const auto finiteStart=GetTickCount64();unsigned events=0;
+        while(animationTimer&&GetTickCount64()-finiteStart<5000){
+            if(PeekMessageW(&msg,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
+                if(msg.wParam==animationTimer)++events;
+                DispatchMessageW(&msg);
+            }else Sleep(1);
+        }
+        const auto elapsed=GetTickCount64()-finiteStart;
+        log<<"WebP real timer 2 plays: nominal_ms=140 elapsed_ms="<<elapsed<<" events="<<events<<std::endl;
+        check(animation&&animation->finished()&&!animationTimer&&animation->index()==1&&animation->completed_plays()==2&&events==4,"finite two total plays and last frame");
+        check(elapsed>=120&&elapsed<=4500,"finite wall-clock duration");
+        check(setFull(hwnd,false)&&!full,"exit fullscreen");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==bmp&&!animation&&!animationTimer,"WebP to BMP");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==still&&!animation&&!animationTimer&&image.width==2&&image.height==2&&imageHasAlpha,"static alpha WebP");
+        check(image.pixels==std::vector<std::uint8_t>({10,20,30,128,10,20,30,128,10,20,30,128,10,20,30,128}),"static BGRA exact");
+        check(verifyWebpPaint(),"static alpha normal exact");
+        check(setFull(hwnd,true)&&full&&verifyWebpPaint(),"static alpha fullscreen exact");
+        check(setFull(hwnd,false)&&!full,"leave static fullscreen");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==single&&!animation&&!animationTimer&&image.width==6&&image.height==4,"single ANMF static");
+        check(navigate(hwnd,1,false,true)&&fs::path(current)==gif&&!animation&&!animationTimer,"WebP to static GIF");
+        check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&animation->index()==0&&image.pixels==initial,"reopen resets");
+        check(startSlide(hwnd)&&slideTimer&&slideTimer!=animationTimer,"independent slideshow timer");
+        old=animationTimer;SendMessageW(hwnd,WM_TIMER,slideTimer,0);
+        check(fs::path(current)==finite&&animation&&animationTimer&&animationTimer!=old&&animation->index()==0&&slideshow,"slideshow replaces WebP");
+        SendMessageW(hwnd,WM_TIMER,old,0);check(animation->index()==0,"old timer ignored after replacement");
+        stopSlide(hwnd);clearAnimation(hwnd);check(!animation&&!animationTimer&&!slideTimer,"cleanup");
+        return 0;
+    }catch(const std::exception&){clearAnimation(hwnd);stopSlide(hwnd);return 85;}
+}
+int inspectionGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report){
+    using namespace cpv::inspection_detail;
+    try{
+        std::ofstream log(report);if(!log)return 110;
+        auto check=[&](bool ok,const std::string& name){
+            log<<name<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();
+            if(!ok)throw std::runtime_error(name);
+        };
+        using Matrix=std::map<std::string,std::map<std::string,std::string>>;
+        auto read=[&](const wchar_t* name){
+            Matrix rows;std::ifstream f(dir/name);std::string line;
+            while(std::getline(f,line)){
+                if(!line.empty()&&line.back()=='\r')line.pop_back();
+                auto a=line.find('\t'),b=line.find('\t',a+1);
+                if(a==std::string::npos||b==std::string::npos)throw std::runtime_error("bad manifest");
+                if(!rows[line.substr(0,a)].emplace(line.substr(a+1,b-a-1),line.substr(b+1)).second)throw std::runtime_error("duplicate");
+            }
+            return rows;
+        };
+        auto expected=read(L"expect.tsv"),digests=read(L"gui-digests.tsv");
+        check(expected.size()==23&&digests.size()==24,"same-run matrix size incl large BMP");
+        POINT screen{};
+        check(!inspectionPoint(hwnd,reinterpret_cast<WPARAM>(hwnd),-1,screen),"empty menu disabled");
+        auto invoke=[&](bool sums,DialogProbe& probe){
+            struct Guard{Guard(DialogProbe& p){activeProbe=&p;}~Guard(){activeProbe=nullptr;}} guard(probe);
+            const bool ok=inspectCurrent(hwnd,sums,true);
+            log<<(sums?"Checksums":"Properties")<<" dialog "<<(ok?"PASS":"FAIL")<<": "<<probe.diagnostics
+                <<", polls="<<probe.polls<<", elapsedMs="<<probe.elapsedMs<<"\n";
+            log.flush();
+            return ok;
+        };
+        auto verify=[&](const std::wstring& text,const std::map<std::string,std::string>& e){
+            std::map<std::wstring,std::wstring> rows;
+            std::size_t pos=0;unsigned camera=0;bool inCamera=false;
+            while(pos<text.size()){
+                auto end=text.find(L"\r\n",pos);if(end==std::wstring::npos)return false;
+                auto line=text.substr(pos,end-pos);pos=end+2;
+                if(line==L"Camera information"){inCamera=true;continue;}
+                auto sep=line.find(L": ");if(sep==std::wstring::npos)continue;
+                if(!rows.emplace(line.substr(0,sep),line.substr(sep+2)).second)return false;
+                if(inCamera)++camera;
+            }
+            for(const auto& [key,value]:e){
+                if(key=="@camera_rows"){if(camera!=std::stoul(value)){log<<"camera rows expected "<<value<<" got "<<camera<<"\n";return false;}continue;}
+                auto it=rows.find(wide(key));
+                if(value=="@absent"){if(it!=rows.end()){log<<"unexpected field "<<key<<"\n";return false;}}
+                else if(it==rows.end()||it->second!=wide(value)){
+                    log<<"field "<<key<<" expected "<<value<<" actual ";
+                    if(it==rows.end())log<<"@absent";
+                    else for(auto c:it->second)log<<(c<128?static_cast<char>(c):'?');
+                    log<<"\n";return false;
+                }
+            }
+            return true;
+        };
+        unsigned cases=0;
+        for(const auto& [name,e]:expected){
+            const auto file=dir/fs::path(name);
+            check(load(hwnd,file.wstring(),true),"load "+name);
+            const auto path=current;auto snapshot=currentSnapshot;
+            const auto dims=std::pair{originalDisplayWidth,originalDisplayHeight};
+            auto view=viewRect(hwnd);
+            POINT inside{view.right/2,view.bottom/2},outside{view.right/2,view.bottom+2};
+            ClientToScreen(hwnd,&inside);ClientToScreen(hwnd,&outside);
+            check(inspectionPoint(hwnd,reinterpret_cast<WPARAM>(hwnd),MAKELPARAM(inside.x,inside.y),screen)&&
+                !inspectionPoint(hwnd,reinterpret_cast<WPARAM>(hwnd),MAKELPARAM(outside.x,outside.y),screen),"mouse viewport boundary "+name);
+            // Explicitly rotate before inspecting. Original oriented dimensions
+            // (before interactive rotation) must remain the qualified dimensions.
+            rotate(hwnd,true);
+            DialogProbe prop;prop.copy=true;
+            const bool propDialog=invoke(false,prop);
+            const bool propOracle=verify(prop.all,e);
+            check(propDialog&&propOracle&&prop.all.find(L"File created: ")!=std::wstring::npos&&
+                prop.all.find(L"File modified: ")!=std::wstring::npos&&prop.all.find(L"SHA256: ")==std::wstring::npos,"Properties + clipboard "+name);
+            DialogProbe sums;sums.copy=true;
+            const bool sumsDialog=invoke(true,sums);
+            auto digestFields=digests.at(name);digestFields.erase("Exact bytes");
+            const bool sumsOracle=verify(sums.all,digestFields);
+            log<<"Checksums oracle "<<(sumsOracle?"PASS":"FAIL")<<", row count "<<sums.rowCount<<"\n";
+            check(sumsDialog&&sumsOracle&&sums.rowCount==5,"Checksums + clipboard "+name);
+            check(current==path&&currentSnapshot==snapshot&&std::pair{originalDisplayWidth,originalDisplayHeight}==dims&&
+                cpv::snapshot_file(file)==*snapshot&&!inspectionActive,"source identity "+name);
+            log<<"Dialog DPI "<<prop.dpi<<", rows "<<prop.rowCount<<", polls "<<prop.polls<<"/"<<sums.polls<<"\n";
+            ++cases;
+        }
+        const auto big=dir/L"large-gui.bmp";
+        check(load(hwnd,big.wstring(),true),"large decodable BMP");
+        DialogProbe cancelled;cancelled.cancel=true;
+        check(invoke(true,cancelled)&&cancelled.polls>0,"close during actual checksum worker checkpoint");
+        DialogProbe full;full.copy=true;
+        auto bigDigests=digests.at("large-gui.bmp");bigDigests.erase("Exact bytes");
+        check(invoke(true,full)&&verify(full.all,bigDigests)&&full.rowCount==5&&full.polls>0,"large GUI checksum + independent values");
+        log<<"Large GUI elapsed "<<full.elapsedMs<<" ms, UI polls "<<full.polls<<", close "<<cancelled.elapsedMs<<" ms\n";
+        // Stale snapshot: change only a disposable copy, never the corpus.
+        const auto temporary=report.parent_path()/L"inspection-stale.bmp";
+        fs::copy_file(big,temporary,fs::copy_options::overwrite_existing);
+        check(load(hwnd,temporary.wstring(),true),"load disposable stale fixture");
+        {std::ofstream append(temporary,std::ios::binary|std::ios::app);append.put('x');if(!append)throw std::runtime_error("fixture change");}
+        for(bool sums:{false,true}){
+            DialogProbe stale;stale.expectError=true;
+            check(invoke(sums,stale)&&stale.all.empty(),sums?"stale Checksums rejected":"stale Properties rejected");
+        }
+        fs::remove(temporary);
+        check(cases==23,"23/23 actual-image GUI matrix");
+        log<<"Inspection GUI qualification PASS\n";return 0;
+    }catch(const std::exception& e){
+        std::ofstream log(report,std::ios::app);log<<"Inspection GUI failure: "<<e.what()<<"\n";return 111;
+    }
+}
+int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
+    try{
+        fs::create_directories(dir);
+        std::ofstream log(dir/L"visual_report.txt");if(!log)return 31;
+        auto fixture=dir/L"cpv-reference-fixture.bmp";
+        saveBitmap(fixture,sampleImage());
+        log<<"Main window creation: "<<creationStage<<"; error="<<creationError<<"\n";
+        log<<"Tooltip initialization: "<<tooltipStage<<"; error="<<tooltipError<<"; index="<<tooltipIndex<<"; selected TOOLINFO size="<<tooltipInfoSize<<"\n";
+        for(unsigned i=0;i<tooltipAttempts;++i)
+            log<<"Tooltip attempt "<<i+1<<": cbSize="<<tooltipSizeAttempts[i]<<" registered="<<tooltipAttemptCounts[i]<<" error="<<tooltipAttemptErrors[i]<<"\n";
+        if(!verifyFinalUi(hwnd,dir,fixture,log))return 41;
+        if(!load(hwnd,fixture.wstring(),true))return 32;
+        // Return to standard geometry before existing navigation/fullscreen checks.
+        RECT initial{0,0,900,600};
+        if(!AdjustWindowRectEx(&initial,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),TRUE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)))||
+           !SetWindowPos(hwnd,nullptr,0,0,initial.right-initial.left,initial.bottom-initial.top,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE))return 42;
+        if(!verifyUiContract(hwnd,log)){log<<"UI contract FAIL\n";return 38;}
+        if(!verifyBufferedInteraction(hwnd,fixture,log)){log<<"Buffered interaction FAIL\n";return 43;}
+        if(!verifyZoomNavigation(hwnd,dir,fixture,log)){log<<"Zoom/navigation FAIL\n";return 39;}
+        if(!verifyAnchoredZoom(hwnd,fixture,log)){log<<"Anchored zoom FAIL\n";return 44;}
+        if(!verifyRcZoom(hwnd,dir,fixture,log)){log<<"RC zoom FAIL\n";return 45;}
+        if(!verifyFullscreenSlideshow(hwnd,dir,fixture,log)){log<<"Fullscreen/slideshow FAIL\n";return 40;}
+        for(int d:{96,120}){
+            dpi=d;RECT wanted{0,0,px(900),px(600)};
+            if(!AdjustWindowRectEx(&wanted,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),TRUE,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE))))return 33;
+            if(!SetWindowPos(hwnd,nullptr,0,0,wanted.right-wanted.left,wanted.bottom-wanted.top,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE))return 34;
+            layout(hwnd);
+            auto p=panelRect(hwnd);log<<"DPI "<<dpi<<" panel "<<p.left<<","<<p.top<<","<<p.right<<","<<p.bottom<<"\n";
+            std::array<cpv::Image,4> renders;
+            constexpr const wchar_t* names[]={L"normal",L"disabled",L"hover",L"pressed"};
+            for(unsigned mode=0;mode<4;++mode){
+                renders[mode]=captureClient(hwnd,mode,log);
+                saveBitmap(dir/(L"viewer-"+std::to_wstring(d)+L"-"+names[mode]+L".bmp"),renders[mode]);
+            }
+            for(unsigned i=0;i<4;++i)for(unsigned j=i+1;j<4;++j)if(renders[i].pixels==renders[j].pixels)return 35;
+            log<<"Viewer DPI "<<d<<": four distinct rendered states PASS\n";
+        }
+        try{tryReference(dir,dll,fixture,log);}catch(const std::exception& e){log<<"Original reference: SKIP ("<<e.what()<<")\n";}
+        log<<"Visual probe: 8/8 client render captures PASS; no pixel parity claim\n";return log?0:36;
+    }catch(const std::exception&){return 37;}
+}
+#endif
+}
+#ifdef CPV_PACK_PROBE
+int verifyEmbeddedAssets(const wchar_t* source) noexcept;
+#endif
+int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
+#ifdef CPV_PACK_PROBE
+    int probeCount=0;auto probeArgs=CommandLineToArgvW(GetCommandLineW(),&probeCount);
+    if(!probeArgs)return 20;
+    if(probeCount==3 && lstrcmpW(probeArgs[1],L"--verify-embedded")==0){
+        const int result=verifyEmbeddedAssets(probeArgs[2]);LocalFree(probeArgs);return result;
+    }
+    LocalFree(probeArgs);
+    // Normal invocation retains the same viewer UI for comparable linking.
+#endif
+#ifdef CPV_EMBEDDED_GRAPHICS
+    int checkCount=0;auto checkArgs=CommandLineToArgvW(GetCommandLineW(),&checkCount);
+    if(!checkArgs)return 20;
+    const bool verify=checkCount==2&&lstrcmpW(checkArgs[1],L"--verify-graphics")==0;
+    LocalFree(checkArgs);
+    if(verify){
+        try{
+            if(cpv::embedded_graphics_count()!=119)return 21;
+            for(std::size_t i=0;i<cpv::embedded_graphics_count();++i){
+                auto decoded=cpv::embedded_graphics_image(i);
+                if(!decoded.width||!decoded.height||decoded.pixels.size()!=std::size_t(decoded.width)*decoded.height*4)return 22;
+            }
+            for(const auto& group:{art::standard,art::large})for(auto spec:group){
+                const auto& source=getSheet(spec);
+                for(unsigned state=0;state<4;++state){
+                    auto f=art::frame(source,spec,static_cast<art::State>(state));
+                    if(f.width!=spec.width||f.height!=spec.height)return 24;
+                }
+            }
+            for(bool largeDpi:{false,true}){
+                const auto l=art::panel_layout(largeDpi);
+                auto background=panelBackground(largeDpi,RGB(240,240,240));
+                if(background.width!=l.width||background.height!=l.height)return 25;
+                const auto& specs=largeDpi?art::large:art::standard;
+                constexpr unsigned controls[]={0,1,3,4,5,6,7};
+                for(unsigned i=0;i<7;++i)for(unsigned state=0;state<4;++state){
+                    auto f=art::frame(getSheet(specs[controls[i]]),specs[controls[i]],static_cast<art::State>(state));
+                    auto panel=background;art::blend_at(panel,f,l.buttons[i].x,l.buttons[i].y);
+                    if(panel.pixels.size()!=background.pixels.size())return 26;
+                }
+            }
+            return 0;
+        }catch(...){return 23;}
+    }
+#endif
+    SetProcessDPIAware();
+#ifdef CPV_EMBEDDED_GRAPHICS
+    INITCOMMONCONTROLSEX icc{sizeof(icc),ICC_WIN95_CLASSES};
+    if(!InitCommonControlsEx(&icc))return 5;
+#endif
+    WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=inst;wc.lpszClassName=L"CPVNativeWindow";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+    #ifdef CPV_HAS_ORIGINAL_ICON
+    wc.hIcon=LoadIconW(inst,MAKEINTRESOURCEW(101));
+    if(!wc.hIcon)return 4;
+#else
+    wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+#endif
+    wc.hbrBackground=nullptr; // no separate window-class background erase
+    if(!RegisterClassW(&wc)) return 1;
+    HWND hwnd=CreateWindowW(wc.lpszClassName,app,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,650,nullptr,nullptr,inst,nullptr);
+    if(!hwnd){
+#ifdef CPV_VISUAL_PROBE
+        const auto err=GetLastError();
+        int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+        if(argv&&argc==3){
+            try{
+                auto dir=fs::absolute(argv[1]);fs::create_directories(dir);
+                std::ofstream log(dir/L"visual_report.txt");
+                log<<"CreateWindowW failed: "<<err<<"; stage="<<creationStage<<"; stage error="<<creationError<<"; control index="<<creationIndex<<"\n";
+            }catch(...){}
+        }
+        if(argv)LocalFree(argv);
+#endif
+        return 2;
+    }
+#ifdef CPV_EMBEDDED_GRAPHICS
+    // Never make the main window dependent on an optional popup.
+    // CI still requires all seven tool registrations to succeed.
+    if(!createTooltips(hwnd))OutputDebugStringW(L"CPV: tooltip initialization failed; main viewer remains available.\n");
+#endif
+#ifdef CPV_VISUAL_PROBE
+    int probeArgc=0;auto probeArgv=CommandLineToArgvW(GetCommandLineW(),&probeArgc);
+    if(!probeArgv)return 30;
+    int resultProbe=30;
+    if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--inspection-gui")==0)
+        resultProbe=inspectionGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]));
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]));
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-acl")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control")==0)
+        resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]));
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control-jpeg")==0)
+        resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-jpeg")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-jpeg-acl")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-progressive")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,true,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-progressive-acl")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,true,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-multiscan")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,true,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-multiscan-acl")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,true,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-cmyk")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,true,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-cmyk-acl")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,true,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control-png")==0)
+        resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-png")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-png-acl")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,false,false,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-apng")==0)
+        resultProbe=apngGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-apng-acl")==0)
+        resultProbe=apngGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control-gif")==0)
+        resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-gif")==0)
+        resultProbe=gifGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-gif-acl")==0)
+        resultProbe=gifGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control-heif")==0)
+        resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-heif")==0)
+        resultProbe=heifGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-heif-acl")==0)
+        resultProbe=heifGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control-webp")==0)
+        resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-webp")==0)
+        resultProbe=webpGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-webp-acl")==0)
+        resultProbe=webpGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--access-control-tiff")==0)
+        resultProbe=accessProbe(fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-tiff")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,false,false,false,true);
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-tiff-acl")==0)
+        resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,false,false,false,false,false,true);
+    else if(probeArgc==3)resultProbe=visualProbe(hwnd,fs::absolute(probeArgv[1]),fs::absolute(probeArgv[2]));
+    LocalFree(probeArgv);DestroyWindow(hwnd);return resultProbe;
+#endif
+    // Start maximized; preserve the normal menu/toolbar and explicit fullscreen command.
+    ShowWindow(hwnd,SW_SHOWMAXIMIZED);
+    int count=0; auto args=CommandLineToArgvW(GetCommandLineW(),&count);
+    if(args){
+#ifdef CPV_EMBEDDED_GRAPHICS
+        if(count==2&&lstrcmpW(args[1],L"--graphics-preview")==0)showGraphic(hwnd,0);else
+#endif
+        if(count>1)load(hwnd,args[1]);
+        LocalFree(args);
+    }
+    HACCEL acc=createViewerAccelerators();
+    MSG msg{};int result;
+    while((result=GetMessageW(&msg,nullptr,0,0))>0) {
+#ifdef CPV_EMBEDDED_GRAPHICS
+        const bool zoomInput=zoomPopup&&(msg.hwnd==zoomPopup||IsChild(zoomPopup,msg.hwnd));
+#else
+        const bool zoomInput=false;
+#endif
+        if(zoomInput||!TranslateAcceleratorW(hwnd,acc,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+    }
+    if(acc) DestroyAcceleratorTable(acc);
+    return result<0?3:static_cast<int>(msg.wParam);
+}

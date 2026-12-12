@@ -1,0 +1,138 @@
+#include "heif_grid.hpp"
+#include "hevc_substreams.hpp"
+#include <algorithm>
+#include <set>
+#include <utility>
+namespace cpv {
+namespace {
+constexpr std::uint64_t budget=256ULL*1024*1024;
+constexpr auto dimg=fourcc('d','i','m','g'),auxl=fourcc('a','u','x','l'),prem=fourcc('p','r','e','m');
+[[noreturn]] void bad(const char* s){throw std::runtime_error(s);}
+[[noreturn]] void defer(const char* s){throw HeifUnsupported(s);}
+bool has(const HeifReference& r,std::uint32_t id){return std::find(r.to.begin(),r.to.end(),id)!=r.to.end();}
+HeifGrid read_grid(std::span<const std::uint8_t> bytes,const HeifItem& item){
+    if(item.total_size!=8&&item.total_size!=12)bad("HEIF grid item payload size");
+    std::vector<std::uint8_t> payload;payload.reserve(item.total_size);
+    for(const auto& e:item.extents){
+        if(e.offset>bytes.size()||e.size>bytes.size()-e.offset||e.size>item.total_size-payload.size())
+            bad("HEIF grid extent bounds");
+        auto part=bytes.subspan(e.offset,e.size);payload.insert(payload.end(),part.begin(),part.end());
+    }
+    if(payload.size()!=item.total_size)bad("HEIF grid extent total");
+    return parse_heif_grid(payload);
+}
+bool same_color(const HevcColorConfig& a,const HevcColorConfig& b){
+    return a.matrix==b.matrix&&a.location==b.location&&a.primaries==b.primaries&&
+           a.transfer==b.transfer&&a.full_range==b.full_range;
+}
+bool same_nclx(const HeifColor& a,const HeifColor& b){
+    return a.type==b.type&&a.matrix==b.matrix&&a.primaries==b.primaries&&
+           a.transfer==b.transfer&&a.full_range==b.full_range;
+}
+void check_pixi(const HeifPixelInfo* pix,unsigned depth,unsigned chroma){
+    if(!pix)return;
+    if(pix->depths.size()!=(chroma?3u:1u)||
+       !std::all_of(pix->depths.begin(),pix->depths.end(),[&](auto v){return v==depth;}))
+        bad("HEIF grid pixi format mismatch");
+}
+}
+HeifGridPlan select_heif_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id){
+    auto p=select_heif_image_properties(h,id,true);
+    auto g=read_grid(bytes,*h.graph.items.find(id));
+    if(p.spatial->width!=g.width||p.spatial->height!=g.height)bad("HEIF grid ispe mismatch");
+    const HeifReference* relation=nullptr;
+    for(const auto& r:h.graph.references){
+        const bool target=has(r,id);
+        if(r.type==dimg&&r.from==id){
+            if(relation)bad("HEIF duplicate grid dimg");relation=&r;
+        }
+        if(r.type==dimg&&target)bad("HEIF primary grid incoming dimg/cycle");
+        if((r.type==auxl||r.type==prem)&&(r.from==id||target))defer("HEIF grid alpha/prem dependency pending");
+    }
+    if(!relation||relation->to.size()!=std::size_t(g.rows)*g.columns)bad("HEIF grid dimg count");
+    // All selected dependencies checked before decoding any tile. Flat
+    // traversal makes recursion impossible. Repeated tile IDs are allowed.
+    std::set<std::uint32_t> checked;
+    unsigned tw=0,th=0;
+    for(auto tile:relation->to){
+        if(tile==id)bad("HEIF grid self reference");
+        if(!checked.insert(tile).second)continue;
+        const auto* item=h.graph.items.find(tile);
+        if(!item||!item->located)bad("HEIF grid tile location");
+        if(item->type!=fourcc('h','v','c','1'))defer("HEIF nested/non-hvc1 grid tile pending");
+        auto t=select_heif_image_properties(h,tile,false);
+        if(!t.transforms.empty())defer("HEIF tile-local transforms pending");
+        if(!tw){tw=t.spatial->width;th=t.spatial->height;}
+        if(t.spatial->width!=tw||t.spatial->height!=th)bad("HEIF grid tile geometry");
+        if(t.nclx&&p.nclx&&!same_nclx(*t.nclx,*p.nclx))defer("HEIF grid/tile nclx conflict");
+    }
+    for(const auto& r:h.graph.references){
+        if(r.type!=dimg&&r.type!=auxl&&r.type!=prem)continue;
+        bool from=checked.contains(r.from),target=false;
+        for(auto i:r.to)if(checked.contains(i)){target=true;break;}
+        if(r.type==dimg){
+            if(from)bad("HEIF direct grid tile dimg");
+            if(target&&r.from!=id)defer("HEIF grid tile shared across derived parents");
+        }else if(from||target)defer("HEIF grid tile auxiliary/prem dependency pending");
+    }
+    // Bounded total tile work (including repeated IDs) and exact edge coverage.
+    if(!tw||!th||tw>30000||th>30000||
+       std::uint64_t(tw)*th>budget/4/relation->to.size())bad("HEIF grid tile work budget");
+    if(std::uint64_t(tw)*(g.columns-1)>=g.width||std::uint64_t(tw)*g.columns<g.width||
+       std::uint64_t(th)*(g.rows-1)>=g.height||std::uint64_t(th)*g.rows<g.height)
+        bad("HEIF grid coverage");
+    return {g,std::move(p),relation->to};
+}
+HeifGridSamples decode_heif_grid_samples(std::span<const std::uint8_t> bytes,const HeifTyped& h,
+    const HeifGridPlan& plan,bool opacity){
+    const auto& g=plan.grid;
+    HevcVisiblePicture canvas;HevcColorConfig color;
+    unsigned tw=0,th=0;
+    for(std::size_t k=0;k<plan.tiles.size();++k){
+        auto tile=plan.tiles[k];
+        auto p=select_heif_image_properties(h,tile,false);
+        auto coded=parse_hevc_picture(bytes,*h.graph.items.find(tile),*p.config);
+        if(!inspect_hevc_scope(coded).initial_candidate())defer("HEIF grid tile HEVC scope");
+        const auto& s=coded.sps.core.prefix;
+        validate_heif_direct_geometry(p,s);
+        if(opacity&&s.chroma!=0)defer("HEIF opacity grid must be monochrome");
+        const auto cfg=opacity?HevcColorConfig{}:resolve_heif_color(coded.sps.vui,p.nclx?p.nclx:plan.properties.nclx);
+        if(k==0){
+            tw=s.display_width;th=s.display_height;canvas.chroma=s.chroma;canvas.bit_depth=s.luma_depth;
+            color=cfg;canvas.vui=coded.sps.vui;
+            if(canvas.chroma&&(tw%2||th%2))defer("HEIF unaligned 420 grid tiles");
+            check_pixi(plan.properties.pixel_info,canvas.bit_depth,canvas.chroma);
+            // Preserve native plane depth; compose before one global chroma
+            // upsampling/conversion, so interpolation crosses tile boundaries.
+            for(unsigned c=0;c<(canvas.chroma?3u:1u);++c){
+                auto& q=canvas.planes[c];unsigned scale=c?2:1;
+                q.width=(g.width+scale-1)/scale;q.height=(g.height+scale-1)/scale;
+                q.samples.resize(std::size_t(q.width)*q.height);
+            }
+        }else if(s.display_width!=tw||s.display_height!=th||s.chroma!=canvas.chroma||
+                 s.luma_depth!=canvas.bit_depth||!same_color(cfg,color))
+            defer("HEIF mixed grid tile format/colour");
+        auto v=reconstruct_hevc_visible(coded);
+        for(unsigned c=0;c<(canvas.chroma?3u:1u);++c){
+            auto& dst=canvas.planes[c];const auto& src=v.planes[c];unsigned scale=c?2:1;
+            unsigned x=unsigned(k%g.columns)*tw/scale,y=unsigned(k/g.columns)*th/scale;
+            if(x>=dst.width||y>=dst.height||src.width!=tw/scale||src.height!=th/scale)
+                bad("HEIF grid plane placement");
+            unsigned w=std::min(src.width,dst.width-x),ht=std::min(src.height,dst.height-y);
+            for(unsigned j=0;j<ht;++j)
+                std::copy_n(src.samples.data()+std::size_t(j)*src.width,w,
+                    dst.samples.data()+std::size_t(y+j)*dst.width+x);
+        }
+    }
+    return {std::move(canvas),color};
+}
+Image decode_heif_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id){
+    const auto plan=select_heif_grid(bytes,h,id);
+    auto v=decode_heif_grid_samples(bytes,h,plan);
+    return apply_heif_transforms(hevc_to_bgra(v.picture,v.color),plan.properties);
+}
+Image decode_heif_grid_primary(std::span<const std::uint8_t> bytes){
+    const auto h=parse_heif_typed(bytes);
+    return decode_heif_grid(bytes,h,h.graph.items.primary_id);
+}
+} // namespace cpv
