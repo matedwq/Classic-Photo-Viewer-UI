@@ -1238,6 +1238,69 @@ bool verifyAnchoredZoom(HWND hwnd,const fs::path& fixture,std::ostream& log){
     if(!check(image.pixels==source&&currentSnapshot==snapshot&&snapshot&&cpv::snapshot_file(fixture)==*snapshot,"source bytes identity and pixels"))return false;
     resetView();return true;
 }
+// RC: same production wheel path under fullscreen, simulated layout DPI,
+// mixed letterboxing, odd-size/portrait source and signed screen coordinates.
+bool verifyRcZoom(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::ostream& log){
+    auto check=[&](bool ok,const char* what){log<<"RC zoom "<<what<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();return ok;};
+    const auto file=dir/L"rc-anchor-portrait.bmp";
+    cpv::Image portrait{801,1201,std::vector<std::uint8_t>(801u*1201u*4u)};
+    for(std::size_t i=0;i<portrait.pixels.size();i+=4){
+        portrait.pixels[i]=static_cast<std::uint8_t>(i/4);
+        portrait.pixels[i+1]=static_cast<std::uint8_t>(i/(4*801));
+        portrait.pixels[i+2]=89;portrait.pixels[i+3]=255;
+    }
+    saveBitmap(file,portrait);
+    const auto oldDpi=dpi;
+    struct Restore{HWND hwnd;int d;~Restore(){if(full)setFull(hwnd,false);dpi=d;layout(hwnd);}} restore{hwnd,oldDpi};
+    auto wheel=[&](int delta,int x,int y){
+        POINT pt{x,y};if(!ClientToScreen(hwnd,&pt))return false;
+        SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(delta)),MAKELPARAM(pt.x,pt.y));return true;
+    };
+    auto error=[](const auto& a,const auto& b,double x,double y){
+        return std::max(std::abs(b.left+(x-a.left)*double(b.right-b.left)/(a.right-a.left)-x),
+                        std::abs(b.top+(y-a.top)*double(b.bottom-b.top)/(a.bottom-a.top)-y));
+    };
+    auto same=[](const auto& a,const auto& b){return a.left==b.left&&a.top==b.top&&a.right==b.right&&a.bottom==b.bottom;};
+    unsigned cases=0;
+    for(int d:{96,120,144,192}){
+        dpi=d;layout(hwnd);
+        for(bool fullscreen:{false,true}){
+            if(!setFull(hwnd,fullscreen)||!load(hwnd,file.wstring(),true))return false;
+            const auto v=viewRect(hwnd);const auto saved=currentSnapshot;
+            if(v.right<100||v.bottom<100)return check(false,"viewport size");
+            const double z=std::max(double(v.right)/image.width,double(v.bottom)/image.height)*1.6;
+            if(z>10)return check(false,"viewport exceeds fixture range");
+            setZoom(hwnd,z);
+            pan={21,-19};clampPan(hwnd);
+            const int x=v.right*3/5,y=v.bottom*2/5;
+            const auto before=photoRect(hwnd);
+            if(!wheel(120,x,y)||!check(error(before,photoRect(hwnd),x,y)<=1,"portrait cursor"))return false;
+            if(!wheel(-120,x,y)||!check(same(before,photoRect(hwnd)),"portrait round trip"))return false;
+            // Outside viewer (including signed negative screen coordinates).
+            SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,120),MAKELPARAM(-30000,-30000));
+            if(!check(error(before,photoRect(hwnd),v.right/2.0,v.bottom/2.0)<=1,"outside visible centre"))return false;
+            SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(-120)),MAKELPARAM(-30000,-30000));
+            if(!check(same(before,photoRect(hwnd)),"outside round trip"))return false;
+            resetView();
+            auto photo=photoRect(hwnd);
+            const auto anchor=cpv::zoom_model::choose_anchor(v.right,v.bottom,photo);
+            // At fit, the portrait may have letterbox. Compare fallback
+            // with the independently specified visible-centre anchor.
+            const auto oldZ=fit(hwnd);
+            if(!wheel(120,-5,-5)||!check(std::abs(zoom-oldZ*1.25)<1e-9,"fit outside wheel"))return false;
+            const auto expected=cpv::zoom_model::draw_rect(v.right,v.bottom,image.width,image.height,zoom,
+                cpv::zoom_model::anchored_pan(v.right,v.bottom,image.width,image.height,oldZ,zoom,{},anchor));
+            if(!check(same(expected,photoRect(hwnd)),"letterbox centre and clamp"))return false;
+            if(!check(image.pixels==portrait.pixels&&saved&&cpv::snapshot_file(file)==*saved,"portrait source unchanged"))return false;
+            if(!setFull(hwnd,false))return false;
+            ++cases;
+        }
+    }
+    dpi=oldDpi;layout(hwnd);
+    if(!load(hwnd,fixture.wstring(),true))return false;
+    log<<"RC zoom: "<<cases<<"/8 fullscreen/window and layout DPI cases PASS (simulated layout DPI; actual monitor DPI not changed)\n";
+    return cases==8;
+}
 bool verifyFullscreenSlideshow(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::ostream& log){
     auto first=dir/L"navigation-fixtures"/L"01.bmp",last=dir/L"navigation-fixtures"/L"03.bmp";
     auto check=[&](bool ok,const char* name){
@@ -1975,6 +2038,7 @@ int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
         if(!verifyBufferedInteraction(hwnd,fixture,log)){log<<"Buffered interaction FAIL\n";return 43;}
         if(!verifyZoomNavigation(hwnd,dir,fixture,log)){log<<"Zoom/navigation FAIL\n";return 39;}
         if(!verifyAnchoredZoom(hwnd,fixture,log)){log<<"Anchored zoom FAIL\n";return 44;}
+        if(!verifyRcZoom(hwnd,dir,fixture,log)){log<<"RC zoom FAIL\n";return 45;}
         if(!verifyFullscreenSlideshow(hwnd,dir,fixture,log)){log<<"Fullscreen/slideshow FAIL\n";return 40;}
         for(int d:{96,120}){
             dpi=d;RECT wanted{0,0,px(900),px(600)};

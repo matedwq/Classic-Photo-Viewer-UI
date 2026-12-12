@@ -1,5 +1,10 @@
 # Classic Photo Viewer UI
 
+## 0.0.4 release candidate
+
+Version 0.0.4 RC1 is undergoing full regression qualification on the development branch. Includes native still HEIC/HEIF decoding for the qualified HEVC profiles, on-demand file Checksums (CRC32, MD5, SHA1, SHA256, SHA512), native Properties with available image/EXIF/camera metadata, and cursor-anchored zoom with visible-centre fallback. No AVIF support yet. Windows AMD64 portable single EXE, read-only viewing. Original artwork redistribution rights remain unresolved; no public release authorization is implied by CI artifacts.
+
+
 Independent native recreation of the classic Windows Photo Viewer interface. No Microsoft binaries are distributed. Windows 10 original artwork is captured locally during development; redistribution rights must be checked before public release.
 
 ## Requirements
