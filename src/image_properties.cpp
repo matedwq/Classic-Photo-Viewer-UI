@@ -74,6 +74,7 @@ constexpr FieldSpec specs[]{
     {"Flash",G::camera},
     {"White balance",G::camera},
     {"Body serial number",G::camera},
+    {"Firmware version",G::camera},
     {"Lens serial number",G::camera},
     {"Camera owner",G::camera},
     {"Artist",G::camera},

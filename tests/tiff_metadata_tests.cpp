@@ -124,5 +124,44 @@ int main(){try{
     for(auto field:{F::flash_mode,F::flash_return,F::flash_function,F::red_eye,F::flash_energy,F::exposure_index,F::focal_plane_resolution,F::subject_distance_range,F::gain_control,F::custom_rendered,F::file_source,F::scene_type,F::interoperability_index,F::interoperability_version})
         require(value(omitted,field).empty(),"invalid extended value omitted");
     ++cases;
+
+    // Canon note offsets are relative to the enclosing TIFF, not to note.
+    // Independently construct entries and verify strict omission/precedence.
+    for(bool little:{false,true}){
+        Fixture f(little,false);
+        auto note=f.dir({f.ascii(7,"Firmware Version 1.2.3"),f.ascii(9,"ABC"),
+            f.ascii(0x95,"Fixture lens"),f.ascii(0x99,"Unknown")});
+        const auto size=f.b.size()-note;
+        std::vector<std::uint8_t> copy(f.b.begin()+note,f.b.end());
+        auto ex=f.dir({{37500,7,size,copy},f.ascii(42036,"Standard lens")});
+        // Point the ExifIFD to the original note; its offsets refer to it.
+        f.put(ex+f.cb+4+f.field,note,f.field);
+        auto root=f.dir({f.ascii(271,"Canon"),f.number(34665,ex,4)});
+        f.root(root);
+        auto check=[&]{ImageProperties p;inspect_tiff_metadata(p,f.b);return p;};
+        auto valid=check();
+        require(value(valid,F::firmware)=="Firmware Version 1.2.3"&&value(valid,F::owner)=="ABC"&&
+            value(valid,F::lens_model)=="Standard lens","Canon note and standard precedence");
+        ++cases;
+        for(std::size_t n=0;n<f.b.size();++n){ImageProperties p;inspect_tiff_metadata(p,std::span<const std::uint8_t>(f.b).first(n));++cases;}
+        auto original=f.b;
+        auto fwptr=note+2+8;
+        // Offset to bytes outside the note, into the table, or beyond TIFF.
+        for(U off:{U(root),U(note+2),U(0xffffffffu)}){
+            f.b=original;f.put(fwptr,off,4);
+            auto p=check();require(value(p,F::firmware).empty()&&value(p,F::owner)=="ABC","Canon note bounds");++cases;
+        }
+        f.b=original;f.put(note+2+12,7,2);
+        auto dup=check();require(value(dup,F::firmware).empty()&&value(dup,F::owner).empty(),"Canon duplicate");++cases;
+        f.b=original;f.put(note+2+4*12,root,4);
+        require(value(check(),F::firmware).empty(),"Canon next IFD omitted");++cases;
+        f.b=original;f.put(note,513,2);
+        require(value(check(),F::firmware).empty(),"Canon count bound");++cases;
+        f.b=original;f.put(note+2+2,7,2);
+        require(value(check(),F::firmware).empty(),"Canon wrong type");++cases;
+        f.b=original;
+        auto foreign=f.dir({f.ascii(271,"NIKON"),f.number(34665,ex,4)});f.root(foreign);
+        require(value(check(),F::firmware).empty()&&value(check(),F::owner).empty(),"Canon make guard");++cases;
+    }
     std::cout<<"Native TIFF/BigTIFF EXIF metadata "<<cases+2<<" bounded cases PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -209,6 +209,62 @@ void interoperability(ImageProperties& p,const Reader& r,const Directory& d){
         p.add(F::interoperability_version,std::string(e->data.begin(),e->data.end()));
 }
 
+ // Canon classic headerless MakerNote IFD, outer TIFF byte order and
+// TIFF-relative offsets. Only three documented ASCII tags are admitted.
+// Unlike a general TIFF directory, never read a value outside this note.
+void canon_makernote(ImageProperties& p,const Reader& r,const Directory& root,const Directory& exif){
+    if(r.big||r.ascii(root,271)!="Canon")return;
+    if(exif.seen.contains(271)&&r.ascii(exif,271)!="Canon")return;
+    auto e=r.entry(exif,37500);
+    if(!e||e->type!=7||e->count<6||e->count>max_value)return;
+    B note=e->data;
+    auto start=static_cast<U>(note.data()-r.b.data());
+    if(start<r.header||(start&1))return;
+    const auto end=start+note.size();
+    auto n=r.number(note,2);
+    if(!n||n>512||n>(note.size()-6)/12)return;
+    const U table_size=2+n*12+4;
+    // Nonzero next IFD occurs in some other Canon variants; not supported.
+    if(r.number(note.subspan(static_cast<std::size_t>(table_size-4)),4)!=0)return;
+    // Reject aliases into either enclosing directory's table. Offsets are
+    // never chased into a different TIFF directory or unrelated payload.
+    auto intersects=[&](U off){
+        auto count=r.get(off,2);
+        U size=2+count*12+4;
+        return start<off+size&&off<end;
+    };
+    auto exif_off=r.pointer(root,34665);
+    if(!exif_off||intersects(r.first)||intersects(*exif_off))return;
+    std::array<unsigned,3> seen{};
+    std::array<std::string,3> values{};
+    for(U i=0;i<n;++i){
+        auto entry=note.subspan(static_cast<std::size_t>(2+i*12),12);
+        auto tag=r.number(entry,2);
+        unsigned k=tag==7?0:tag==9?1:tag==0x95?2:3;
+        if(k==3)continue;
+        if(++seen[k]!=1){values[k].clear();continue;}
+        auto count=r.number(entry.subspan(4),4);
+        if(r.number(entry.subspan(2),2)!=2||count<2||count>max_text)continue;
+        B bytes;
+        if(count<=4)bytes=entry.subspan(8,static_cast<std::size_t>(count));
+        else{
+            U off=r.number(entry.subspan(8),4);
+            if(off<start+table_size||off>end||count>end-off)continue;
+            bytes=note.subspan(static_cast<std::size_t>(off-start),static_cast<std::size_t>(count));
+        }
+        if(bytes.back()!=0)continue;
+        auto zero=std::find(bytes.begin(),bytes.end(),0);
+        if(std::any_of(zero,bytes.end(),[](auto c){return c!=0;})||
+           std::any_of(bytes.begin(),zero,[](auto c){return c<32||c>126;}))continue;
+        values[k]=std::string(bytes.begin(),zero);
+    }
+    // Standard EXIF has already been parsed; ImageProperties is first-valid
+    // wins, so owner/lens never replace a valid standard field.
+    p.add(F::firmware,values[0]);
+    p.add(F::owner,values[1]);
+    p.add(F::lens_model,values[2]);
+}
+
 void gps(ImageProperties& p,const Reader& r,const Directory& d){
     auto rational=[&](unsigned tag,U i=0,U n=1)->std::optional<long double>{
         auto e=r.entry(d,tag);if(!e||e->type!=5)return {};
@@ -311,6 +367,7 @@ void inspect_tiff_metadata(ImageProperties& p,B b,bool standalone,unsigned dw,un
         if(exif){
             camera(p,r,*exif);
             extended_camera(p,r,*exif);
+            canon_makernote(p,r,root,*exif);
             auto interop=r.pointer(*exif,40965);
             // Only a distinct, bounded directory linked by ExifIFD; never
             // follow the interoperability next-IFD pointer or MakerNote bytes.

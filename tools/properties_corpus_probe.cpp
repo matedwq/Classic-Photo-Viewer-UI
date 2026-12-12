@@ -34,7 +34,7 @@ int main(int argc,char** argv){try{
         auto a=split(line);require(a.size()==3&&!a[0].empty()&&!a[1].empty(),"manifest row");
         require(expectations[a[0]].emplace(a[1],a[2]).second,"duplicate expectation");
     }
-    require(expectations.size()==19,"fixture matrix incomplete");
+    require(expectations.size()==23,"fixture matrix incomplete");
     unsigned checks=0,failedChecks=0,passedFixtures=0,failedFixtures=0;
     for(const auto& [name,expected]:expectations){
         std::cout<<"Inspecting "<<name<<std::endl;

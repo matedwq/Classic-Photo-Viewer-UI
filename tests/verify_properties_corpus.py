@@ -88,6 +88,48 @@ for n,scan in [("1-baseline.jpg","Baseline sequential"),("1-progressive.jpg","Pr
     payload=b"Exif\0\0"+exif()
     j=j[:2]+b"\xff\xe1"+struct.pack(">H",len(payload)+2)+payload+j[2:]
     add(n+".wrong",j,"JPEG",17,9,**{"Codec":"JPEG","Scan mode":scan,"Chroma subsampling":"4:2:0","Color model":"YCbCr","Alpha":"None",**camera})
+# Separate decodable JPEGs with independently authored Canon-style IFDs;
+# not camera-original samples. Keep the existing 19-image matrix unchanged.
+def canon_exif(endian,mode):
+    def pack(fmt,*args):return struct.pack(endian+fmt,*args)
+    def entry(tag,typ,count,val):
+        return pack("HHI",tag,typ,count)+(val if isinstance(val,bytes) else pack("I",val))
+    make=b"Canon\0" if mode!="foreign" else b"NIKON\0"
+    # IFD0: make and ExifIFD pointer. Make payload at 38, EXIF at 44.
+    exifoff=44
+    direct=b"Standard lens\0"
+    exifcount=2 if mode=="precedence" else 1
+    exifsize=2+12*exifcount+4
+    directoff=exifoff+exifsize
+    noteoff=directoff+(len(direct)+(len(direct)%2) if exifcount==2 else 0)
+    tags=[(7,b"Firmware Version 1.2.3\0"),(9,b"ABC\0"),(0x95,b"Fixture lens\0"),(0x99,b"Ignored\0")]
+    table=2+12*len(tags)+4
+    entries=[];payload=b""
+    for tag,value in tags:
+        if len(value)<=4:val=value.ljust(4,b"\0")
+        else:
+            val=noteoff+table+len(payload)
+            if mode=="bad-offset" and tag==7:val=0xffffffff
+            payload+=value+b"\0"*(len(value)%2)
+        entries.append(entry(tag,2,len(value),val))
+    note=pack("H",len(tags))+b"".join(entries)+pack("I",0)+payload
+    root=pack("H",2)+entry(271,2,len(make),38)+entry(34665,4,1,exifoff)+pack("I",0)+make
+    ex=pack("H",exifcount)+entry(37500,7,len(note),noteoff)
+    if exifcount==2:ex+=entry(42036,2,len(direct),directoff)
+    ex+=pack("I",0)
+    if exifcount==2:ex+=direct+b"\0"*(len(direct)%2)
+    header=(b"II" if endian=="<" else b"MM")+pack("HI",42,8)
+    assert len(header+root)==exifoff and len(header+root+ex)==noteoff
+    return header+root+ex+note
+for order,mode in [("<","valid"),(">","precedence"),("<","bad-offset"),(">","foreign")]:
+    j=(jdir/"1-baseline.jpg").read_bytes()
+    payload=b"Exif\0\0"+canon_exif(order,mode)
+    j=j[:2]+b"\xff\xe1"+struct.pack(">H",len(payload)+2)+payload+j[2:]
+    known=mode!="foreign"
+    fields={"Manufacturer":"Canon" if known else "NIKON","Firmware version":"Firmware Version 1.2.3" if known and mode!="bad-offset" else "@absent",
+        "Camera owner":"ABC" if known else "@absent","Lens model":("Standard lens" if mode=="precedence" else "Fixture lens") if known else "@absent",
+        "Capture date":"@absent","@camera_rows":str(4 if known and mode!="bad-offset" else 3 if known else 1)}
+    add("canon-"+mode+".wrong",j,"JPEG",17,9,**fields)
 shutil.rmtree(jdir)
 # Independently encoded stored GIFs qualified by the prior GIF oracle.
 for name,w,h in [("transparent89a",7,5),("interlaced87a",33,19)]:
@@ -140,7 +182,7 @@ for source,name,w,h,depth,grid in [("01.heic","heif-grid.wrong",127,125,8,True),
 (out/"expect.tsv").write_text("".join(f"{name}\t{k}\t{v}\n" for name,fields in rows.items() for k,v in fields.items()),encoding="ascii")
 hashes={name:hashlib.sha256((out/name).read_bytes()).hexdigest() for name in rows}
 (out/"sha256.tsv").write_text("".join(f"{name}\t{digest}\n" for name,digest in hashes.items()),encoding="ascii")
-assert len(rows)==19, f"Expected exactly 19 fixtures, got {len(rows)}"
+assert len(rows)==23, f"Expected exactly 23 fixtures, got {len(rows)}"
 # Always retain expectations, exit status, stdout and stderr. In particular
 # do not raise CalledProcessError before printing captured diagnostics.
 report={"revision":os.environ["GITHUB_SHA"],"status":"IN_PROGRESS","fixtures":len(rows),"expectations":sum(map(len,rows.values())),"sha256":hashes,"expected":rows}
