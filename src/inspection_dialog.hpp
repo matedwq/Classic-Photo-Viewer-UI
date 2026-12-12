@@ -423,30 +423,42 @@ inline bool icon_installed(HWND dlg,Context& c){
     if(ii.hbmColor)DeleteObject(ii.hbmColor);if(ii.hbmMask)DeleteObject(ii.hbmMask);
     return ok;
 }
-inline bool copy_visual_ok(HWND dlg,Context& c,HWND button){
-    if(!button||(GetWindowLongPtrW(button,GWL_STYLE)&BS_TYPEMASK)!=BS_OWNERDRAW)return false;
-    RECT r{};GetClientRect(button,&r);if(r.right<8||r.bottom<8)return false;
-    auto dc=GetDC(dlg);if(!dc)return false;
-    auto mem=CreateCompatibleDC(dc);auto bmp=CreateCompatibleBitmap(dc,r.right,r.bottom);ReleaseDC(dlg,dc);
+inline bool copy_visual_ok(HWND dlg,HWND button,DialogProbe& probe){
+    if(!button||(GetWindowLongPtrW(button,GWL_STYLE)&BS_TYPEMASK)!=BS_OWNERDRAW){probe.diagnostics+=" copyStyle=0";return false;}
+    RECT r{};GetClientRect(button,&r);if(r.right<8||r.bottom<8){probe.diagnostics+=" copySize=0";return false;}
+    // A 32-bit DIB avoids display-format quantization in the independent pixel checks.
+    BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth=r.right;bi.bmiHeader.biHeight=-r.bottom;
+    bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+    void* pixels=nullptr;
+    auto mem=CreateCompatibleDC(nullptr);auto bmp=CreateDIBSection(nullptr,&bi,DIB_RGB_COLORS,&pixels,nullptr,0);
     bool ok=false;
-    if(mem&&bmp){
+    if(mem&&bmp&&pixels){
         auto old=SelectObject(mem,bmp);
         DRAWITEMSTRUCT di{};di.CtlType=ODT_BUTTON;di.CtlID=static_cast<UINT>(GetDlgCtrlID(button));
         di.itemAction=ODA_DRAWENTIRE;di.hwndItem=button;di.hDC=mem;di.rcItem=r;
         bool states=true;
         for(UINT state:{0u,static_cast<UINT>(ODS_SELECTED),static_cast<UINT>(ODS_DISABLED)}){
             di.itemState=state;
+            // Seed every state independently: a no-op or partial paint cannot inherit prior pixels.
+            fill(mem,r,RGB(255,0,255));
             const bool painted=SendMessageW(dlg,WM_DRAWITEM,di.CtlID,reinterpret_cast<LPARAM>(&di))!=0;
+            GdiFlush();
             const auto bg=state==ODS_SELECTED?RGB(216,216,216):RGB(235,235,235);
             const auto border=state==ODS_DISABLED?RGB(192,192,192):RGB(162,162,162);
             const auto ink=state==ODS_DISABLED?RGB(155,155,155):RGB(77,77,77);
             int strokes=0;
             for(int y=1;y<r.bottom-1;++y)for(int x=1;x<r.right-1;++x)
                 if(GetPixel(mem,x,y)==ink)++strokes;
-            states=states&&painted&&GetPixel(mem,0,0)==border&&GetPixel(mem,1,1)==bg&&strokes>=8;
+            const auto actualBorder=GetPixel(mem,0,0),actualBg=GetPixel(mem,1,1);
+            const bool pass=painted&&actualBorder==border&&actualBg==bg&&strokes>=8;
+            if(!pass)probe.diagnostics+=" copyPixel[id="+std::to_string(di.CtlID)+",state="+std::to_string(state)+
+                ",paint="+std::to_string(painted)+",border="+std::to_string(actualBorder)+"/"+std::to_string(border)+
+                ",bg="+std::to_string(actualBg)+"/"+std::to_string(bg)+",strokes="+std::to_string(strokes)+"]";
+            states=states&&pass;
         }
         ok=states;SelectObject(mem,old);
-    }
+    }else probe.diagnostics+=" copyDIB=0";
     if(bmp)DeleteObject(bmp);if(mem)DeleteDC(mem);
     return ok;
 }
@@ -467,7 +479,7 @@ inline bool geometry_ok(HWND dlg,Context& c,DialogProbe& probe){
             MapWindowPoints(list,dlg,reinterpret_cast<POINT*>(&rr),2);
             MapWindowPoints(nullptr,dlg,reinterpret_cast<POINT*>(&br),2);
             ok=ok&&br.top>=rr.top&&br.bottom<=rr.bottom&&br.right<=bounds.right&&br.bottom<=bounds.bottom&&IsWindowEnabled(button);
-            buttonsOk=copy_visual_ok(dlg,c,button)&&buttonsOk;
+            buttonsOk=copy_visual_ok(dlg,button,probe)&&buttonsOk;
         }
     }
     ok=ok&&!(GetWindowLongPtrW(dlg,GWL_STYLE)&WS_THICKFRAME)&&!IsWindowVisible(GetDlgItem(dlg,Value));
@@ -516,7 +528,17 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(!c)return FALSE;
     if(msg==WM_SIZE){layout(dlg,*c);return TRUE;}
     if(msg==WM_MEASUREITEM){auto d=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(d->CtlID==Rows){d->itemHeight=c->row;return TRUE;}}
-    if(msg==WM_DRAWITEM){auto d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(d->CtlID==Rows||d->CtlID==Heading||d->CtlID==Columns){draw_row(dlg,*c,*d);return TRUE;}if(d->CtlID==Status){draw_status(dlg,*c,*d);return TRUE;}if(d->CtlID>=CopyFirst&&d->CtlID<CopyFirst+5){draw_copy_icon(*c,*d);return TRUE;}}
+    if(msg==WM_DRAWITEM){
+        auto d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+        if(d->CtlID==Rows||d->CtlID==Heading||d->CtlID==Columns)draw_row(dlg,*c,*d);
+        else if(d->CtlID==Status)draw_status(dlg,*c,*d);
+        else if(d->CtlID>=CopyFirst&&d->CtlID<CopyFirst+5)draw_copy_icon(*c,*d);
+        else return FALSE;
+        // Dialog procedures return TRUE for handled messages, with the message result
+        // separately stored in DWLP_MSGRESULT (WM_DRAWITEM requires TRUE).
+        SetWindowLongPtrW(dlg,DWLP_MSGRESULT,TRUE);
+        return TRUE;
+    }
     if(msg==WM_DESTROY){if(c->bold){DeleteObject(c->bold);c->bold=nullptr;}return FALSE;}
     if(msg==WM_TIMER&&wp==Poll&&c->job){
 #ifdef CPV_VISUAL_PROBE
