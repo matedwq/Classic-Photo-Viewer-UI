@@ -12,6 +12,7 @@
 #include <memory>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -146,9 +147,8 @@ struct Context {
     bool checksums{},probe{},valid{},published{};
     std::shared_ptr<Job> job;
     std::chrono::steady_clock::time_point started;
-    int dpi{96},line{16},row{18},maxGlyph{9},split{0},column{0},copyWidth{0},minW{0},minH{0};
-    bool sizing{},dragColumn{};
-    WNDPROC oldColumns{};
+    int dpi{96},line{16},row{18},maxGlyph{9},column{0},copyWidth{0};
+    bool sizing{};
     HFONT bold{};
 };
 inline int px(const Context& c,int n){return MulDiv(n,c.dpi,96);}
@@ -167,7 +167,7 @@ inline void metrics(HWND dlg,Context& c){
     ReleaseDC(dlg,dc);
     LOGFONTW lf{};
     if(font&&GetObjectW(font,sizeof(lf),&lf)){lf.lfWeight=FW_BOLD;c.bold=CreateFontIndirectW(&lf);}
-    c.copyWidth=px(c,48);
+    c.copyWidth=px(c,30);
 }
 inline int chars_per_line(const Context& c,int w){
     return std::max(1,(w-c.column-c.copyWidth-px(c,12))/std::max(1,c.maxGlyph));
@@ -176,7 +176,7 @@ inline int row_height(const Context& c,const Row& row,int w){
     if(!c.checksums||row.group)return c.row;
     const auto n=chars_per_line(c,w);
     const auto lines=std::max(1,int((row.value.size()+n-1)/n));
-    return lines*c.line+std::max(1,px(c,2));
+    return lines*c.row;
 }
 inline void fill(HDC dc,RECT r,COLORREF color){
     HBRUSH brush=CreateSolidBrush(color);if(brush){FillRect(dc,&r,brush);DeleteObject(brush);}
@@ -186,6 +186,37 @@ inline void text(HDC dc,RECT r,const std::wstring& s,COLORREF color,UINT flags=D
     DrawTextW(dc,s.c_str(),static_cast<int>(s.size()),&r,flags);
 }
 inline void gridline(HDC dc,RECT r){fill(dc,r,RGB(208,208,208));}
+inline void draw_copy_icon(Context& c,const DRAWITEMSTRUCT& d){
+    auto r=d.rcItem;auto dc=d.hDC;
+    DrawFrameControl(dc,&r,DFC_BUTTON,DFCS_BUTTONPUSH|
+        ((d.itemState&ODS_SELECTED)?DFCS_PUSHED:0)|((d.itemState&ODS_DISABLED)?DFCS_INACTIVE:0));
+    const int n=std::max(2,px(c,7)),off=std::max(1,px(c,2));
+    const int x=(r.left+r.right-n-off)/2,y=(r.top+r.bottom-n-off)/2;
+    auto pen=CreatePen(PS_SOLID,1,GetSysColor((d.itemState&ODS_DISABLED)?COLOR_GRAYTEXT:COLOR_BTNTEXT));
+    auto oldPen=SelectObject(dc,pen);auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
+    Rectangle(dc,x+off,y,x+off+n,y+n);
+    SelectObject(dc,GetSysColorBrush(COLOR_BTNFACE));
+    Rectangle(dc,x,y+off,x+n,y+off+n);
+    SelectObject(dc,oldBrush);SelectObject(dc,oldPen);DeleteObject(pen);
+    if(d.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(dc,&r);}
+}
+inline void draw_status(HWND dlg,Context& c,const DRAWITEMSTRUCT& d){
+    auto r=d.rcItem;auto dc=d.hDC;
+    FillRect(dc,&r,GetSysColorBrush(COLOR_BTNFACE));
+    wchar_t label[512]{};GetWindowTextW(d.hwndItem,label,512);
+    if(c.checksums&&std::wstring_view(label)==L"Calculation complete"){
+        const int n=px(c,12),x=r.left+1,y=(r.top+r.bottom-n)/2;
+        auto pen=CreatePen(PS_SOLID,std::max(1,px(c,1)),RGB(29,133,67));
+        auto oldPen=SelectObject(dc,pen);auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
+        Ellipse(dc,x,y,x+n,y+n);
+        MoveToEx(dc,x+n/4,y+n/2,nullptr);LineTo(dc,x+n*2/5,y+n*3/4);LineTo(dc,x+n*3/4,y+n/4);
+        SelectObject(dc,oldBrush);SelectObject(dc,oldPen);DeleteObject(pen);
+        r.left+=n+px(c,5);
+    }
+    auto font=reinterpret_cast<HFONT>(SendMessageW(dlg,WM_GETFONT,0,0));auto old=font?SelectObject(dc,font):nullptr;
+    text(dc,r,label,GetSysColor(COLOR_BTNTEXT));
+    if(old)SelectObject(dc,old);
+}
 inline void draw_row(HWND dlg,Context& c,const DRAWITEMSTRUCT& d){
     const auto r=d.rcItem;auto dc=d.hDC;
     auto font=reinterpret_cast<HFONT>(SendMessageW(dlg,WM_GETFONT,0,0));
@@ -193,7 +224,7 @@ inline void draw_row(HWND dlg,Context& c,const DRAWITEMSTRUCT& d){
     if(d.CtlID==Heading||d.CtlID==Columns){
         fill(dc,r,d.CtlID==Heading?RGB(204,225,245):RGB(233,233,233));
         auto a=r;a.left+=px(c,6);a.right-=px(c,4);
-        if(c.bold)SelectObject(dc,c.bold);
+        if(d.CtlID==Heading&&c.bold)SelectObject(dc,c.bold);
         if(d.CtlID==Heading)text(dc,a,L"Checksums — "+c.target.path.filename().wstring(),RGB(23,75,131));
         else{
             const int x=r.left+c.column;
@@ -206,23 +237,25 @@ inline void draw_row(HWND dlg,Context& c,const DRAWITEMSTRUCT& d){
         gridline(dc,{r.left,r.bottom-1,r.right,r.bottom});
     }else if(d.CtlID==Rows&&c.published&&c.job&&d.itemID<c.job->result.rows.size()){
         const auto& row=c.job->result.rows[d.itemID];
-        const bool selected=(d.itemState&ODS_SELECTED)&&!row.group;
+        const bool selected=!c.checksums&&(d.itemState&ODS_SELECTED)&&!row.group;
         fill(dc,r,row.group?RGB(204,225,245):selected?RGB(180,216,247):d.itemID%2?RGB(243,245,248):RGB(255,255,255));
         auto a=r;a.left+=px(c,6);a.right-=px(c,4);
         if(row.group){if(c.bold)SelectObject(dc,c.bold);text(dc,a,row.label,RGB(23,75,131));}
         else{
             const int x=r.left+c.column;
             auto b=a;b.right=x-px(c,3);
+            if(c.checksums&&c.bold)SelectObject(dc,c.bold);
             text(dc,b,row.label,RGB(34,34,34));
+            if(font)SelectObject(dc,font);
             b=a;b.left=x+px(c,6);
             if(c.checksums){
                 const int right=r.right-c.copyWidth;
                 b.right=right-px(c,4);
                 const auto n=chars_per_line(c,r.right-r.left);
-                b.top=r.top+std::max(0,(px(c,2)-1)/2);b.bottom=b.top+c.line;
+                b.top=r.top;b.bottom=b.top+c.row;
                 for(std::size_t i=0;i<row.value.size();i+=n){
                     text(dc,b,row.value.substr(i,n),RGB(17,17,17),DT_SINGLELINE|DT_NOPREFIX|DT_VCENTER);
-                    b.top+=c.line;b.bottom+=c.line;
+                    b.top+=c.row;b.bottom+=c.row;
                 }
                 gridline(dc,{right,r.top,right+1,r.bottom});
             }else text(dc,b,row.value,RGB(17,17,17));
@@ -239,21 +272,18 @@ inline void layout(HWND dlg,Context& c){
     RECT b{};GetClientRect(dlg,&b);
     const int w=b.right,h=b.bottom,m=px(c,10),gap=px(c,6),btnH=px(c,25),btnW=px(c,94);
     const int tableW=std::max(1,w-2*m);
-    const int top=m+(c.checksums?c.row+gap:0);
-    const int bottom=h-m-btnH-gap-c.row-gap-(c.checksums?0:c.row+gap);
+    const int top=m+(c.checksums?c.row:0);
+    const int bottom=h-m-btnH-gap-c.row-gap;
     const int listTop=top+c.row;
     auto move=[&](int id,int x,int y,int cw,int ch){if(auto child=GetDlgItem(dlg,id))MoveWindow(child,x,y,std::max(1,cw),std::max(1,ch),TRUE);};
-    if(!c.split)c.split=tableW*(c.checksums?21:43)/100;
     auto list=GetDlgItem(dlg,Rows);
     move(Rows,m,listTop,tableW,std::max(1,bottom-listTop));
     RECT lr{};GetClientRect(list,&lr);
     const int usable=std::max(1,int(lr.right));
-    const int maxColumn=std::max(px(c,70),usable-(c.checksums?c.copyWidth+px(c,12)+32*c.maxGlyph:px(c,100)));
-    c.column=std::clamp(c.split,px(c,70),maxColumn);
-    move(Heading,m,m,tableW,c.row);
+    c.column=usable*(c.checksums?21:43)/100;
+    move(Heading,m,m,usable,c.row);
     move(Columns,m,top,usable,c.row);
     move(Status,m,h-m-btnH-gap-c.row,tableW,c.row);
-    if(!c.checksums)move(Value,m,bottom+gap,tableW,c.row);
     move(IDCANCEL,w-m-btnW,h-m-btnH,btnW,btnH);
     move(CopyAll,w-m-2*btnW-gap,h-m-btnH,btnW,btnH);
     if(!c.checksums)move(CopyValue,w-m-3*btnW-2*gap,h-m-btnH,btnW,btnH);
@@ -268,8 +298,8 @@ inline void layout(HWND dlg,Context& c){
                 const bool ok=button&&SendMessageW(list,LB_GETITEMRECT,i,reinterpret_cast<LPARAM>(&rr))!=LB_ERR;
                 if(ok){
                     MapWindowPoints(list,dlg,reinterpret_cast<POINT*>(&rr),2);
-                    const int ch=std::max(1,c.row-2);
-                    SetWindowPos(button,HWND_TOP,m+usable-c.copyWidth+px(c,3),rr.top+(rr.bottom-rr.top-ch)/2,c.copyWidth-px(c,6),ch,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+                    const int ch=std::max(1,c.row-px(c,2));
+                    SetWindowPos(button,HWND_TOP,rr.right-c.copyWidth+px(c,3),rr.top+(rr.bottom-rr.top-ch)/2,c.copyWidth-px(c,6),ch,SWP_NOACTIVATE|SWP_SHOWWINDOW);
                 }
             }
         }
@@ -277,20 +307,6 @@ inline void layout(HWND dlg,Context& c){
     }
     InvalidateRect(GetDlgItem(dlg,Columns),nullptr,TRUE);
     c.sizing=false;
-}
-inline LRESULT CALLBACK columns_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
-    auto dlg=GetParent(hwnd);auto c=reinterpret_cast<Context*>(GetWindowLongPtrW(dlg,DWLP_USER));
-    if(!c||!c->oldColumns)return DefWindowProcW(hwnd,msg,wp,lp);
-    if(msg==WM_LBUTTONDOWN){
-        const int x=static_cast<short>(LOWORD(lp));
-        if(std::abs(x-c->column)<=px(*c,6)){c->dragColumn=true;SetCapture(hwnd);return 0;}
-    }
-    if(msg==WM_MOUSEMOVE&&c->dragColumn){c->split=static_cast<short>(LOWORD(lp));layout(dlg,*c);return 0;}
-    if(msg==WM_LBUTTONUP&&c->dragColumn){c->dragColumn=false;ReleaseCapture();return 0;}
-    if(msg==WM_CAPTURECHANGED)c->dragColumn=false;
-    if(msg==WM_SETCURSOR){POINT p{};GetCursorPos(&p);ScreenToClient(hwnd,&p);
-        if(c->dragColumn||std::abs(p.x-c->column)<=px(*c,6)){SetCursor(LoadCursorW(nullptr,IDC_SIZEWE));return TRUE;}}
-    return CallWindowProcW(c->oldColumns,hwnd,msg,wp,lp);
 }
 inline void selection(HWND dlg,Context& c){
     const auto i=SendDlgItemMessageW(dlg,Rows,LB_GETCURSEL,0,0);
@@ -301,8 +317,6 @@ inline void selection(HWND dlg,Context& c){
         else SendDlgItemMessageW(dlg,Rows,LB_SETCURSEL,static_cast<WPARAM>(-1),0);
     }
     if(!c.checksums){
-        SetDlgItemTextW(dlg,Value,value?value->c_str():L"");
-        SendDlgItemMessageW(dlg,Value,EM_SETSEL,0,0);
         EnableWindow(GetDlgItem(dlg,CopyValue),value&&!value->empty());
     }
 }
@@ -316,7 +330,9 @@ inline bool publish(HWND dlg,Context& c){
     SendMessageW(list,WM_SETREDRAW,TRUE,0);
     if(!ok){SendMessageW(list,LB_RESETCONTENT,0,0);SetDlgItemTextW(dlg,Status,L"Unable to display inspection results.");return false;}
     SendMessageW(list,LB_SETCURSEL,static_cast<WPARAM>(-1),0);
-    SetDlgItemTextW(dlg,Status,c.checksums?L"Calculation complete.":L"Complete.");
+    SetDlgItemTextW(dlg,Status,c.checksums?L"Calculation complete":L"Complete.");
+    InvalidateRect(GetDlgItem(dlg,Status),nullptr,TRUE);
+    if(!c.checksums)ShowWindow(GetDlgItem(dlg,Status),SW_HIDE);
     c.published=true;EnableWindow(GetDlgItem(dlg,CopyAll),TRUE);
     if(c.checksums)for(int i=0;i<5;++i)EnableWindow(GetDlgItem(dlg,CopyFirst+i),TRUE);
     layout(dlg,c);selection(dlg,c);
@@ -340,7 +356,8 @@ inline bool geometry_ok(HWND dlg,Context& c,DialogProbe& probe){
             ok=ok&&br.top>=rr.top&&br.bottom<=rr.bottom&&br.right<=bounds.right&&br.bottom<=bounds.bottom&&IsWindowEnabled(button);
         }
     }
-    if(!c.checksums)ok=ok&&(GetWindowLongPtrW(GetDlgItem(dlg,Value),GWL_STYLE)&ES_READONLY)!=0;
+    ok=ok&&!(GetWindowLongPtrW(dlg,GWL_STYLE)&WS_THICKFRAME)&&!IsWindowVisible(GetDlgItem(dlg,Value));
+    ok=ok&&c.column==lr.right*(c.checksums?21:43)/100;
     probe.diagnostics+=" fontHeight="+std::to_string(c.line)+", rowHeight="+std::to_string(c.row)+", dpi="+std::to_string(c.dpi)+", geometry="+std::to_string(ok);
     return ok;
 }
@@ -350,20 +367,13 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         auto& c=*reinterpret_cast<Context*>(lp);
         SetWindowLongPtrW(dlg,DWLP_USER,reinterpret_cast<LONG_PTR>(&c));
         EnableWindow(GetDlgItem(dlg,CopyAll),FALSE);
+        ShowWindow(GetDlgItem(dlg,Value),SW_HIDE);
         if(c.checksums){
             ShowWindow(GetDlgItem(dlg,Value),SW_HIDE);ShowWindow(GetDlgItem(dlg,CopyValue),SW_HIDE);
             EnableWindow(GetDlgItem(dlg,CopyValue),FALSE);
             for(int i=0;i<5;++i){EnableWindow(GetDlgItem(dlg,CopyFirst+i),FALSE);ShowWindow(GetDlgItem(dlg,CopyFirst+i),SW_HIDE);}
         }else{ShowWindow(GetDlgItem(dlg,Heading),SW_HIDE);EnableWindow(GetDlgItem(dlg,CopyValue),FALSE);}
         metrics(dlg,c);
-        c.oldColumns=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(GetDlgItem(dlg,Columns),GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(columns_proc)));
-        c.minW=c.checksums?px(c,100)+32*c.maxGlyph+c.copyWidth+px(c,40):px(c,430);
-        c.minH=c.checksums?12*c.line+px(c,125):px(c,260);
-        RECT frame{0,0,c.minW,c.minH};
-        AdjustWindowRectEx(&frame,static_cast<DWORD>(GetWindowLongPtrW(dlg,GWL_STYLE)),FALSE,static_cast<DWORD>(GetWindowLongPtrW(dlg,GWL_EXSTYLE)));
-        c.minW=frame.right-frame.left;c.minH=frame.bottom-frame.top;
-        RECT current{};GetWindowRect(dlg,&current);
-        SetWindowPos(dlg,nullptr,0,0,std::max(c.minW,int(current.right-current.left)),std::max(c.minH,int(current.bottom-current.top)),SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
         layout(dlg,c);
         SetFocus(GetDlgItem(dlg,IDCANCEL));
         c.started=std::chrono::steady_clock::now();
@@ -388,9 +398,8 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     auto c=reinterpret_cast<Context*>(GetWindowLongPtrW(dlg,DWLP_USER));
     if(!c)return FALSE;
     if(msg==WM_SIZE){layout(dlg,*c);return TRUE;}
-    if(msg==WM_GETMINMAXINFO){auto mm=reinterpret_cast<MINMAXINFO*>(lp);mm->ptMinTrackSize={c->minW,c->minH};return TRUE;}
     if(msg==WM_MEASUREITEM){auto d=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(d->CtlID==Rows){d->itemHeight=c->row;return TRUE;}}
-    if(msg==WM_DRAWITEM){auto d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(d->CtlID==Rows||d->CtlID==Heading||d->CtlID==Columns){draw_row(dlg,*c,*d);return TRUE;}}
+    if(msg==WM_DRAWITEM){auto d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(d->CtlID==Rows||d->CtlID==Heading||d->CtlID==Columns){draw_row(dlg,*c,*d);return TRUE;}if(d->CtlID==Status){draw_status(dlg,*c,*d);return TRUE;}if(d->CtlID>=CopyFirst&&d->CtlID<CopyFirst+5){draw_copy_icon(*c,*d);return TRUE;}}
     if(msg==WM_DESTROY){if(c->bold){DeleteObject(c->bold);c->bold=nullptr;}return FALSE;}
     if(msg==WM_TIMER&&wp==Poll&&c->job){
 #ifdef CPV_VISUAL_PROBE
@@ -450,11 +459,8 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                                     const auto index=static_cast<WPARAM>(r.rows.size()-1-(it-r.rows.rbegin()));
                                     SendMessageW(list,LB_SETCURSEL,index,0);
                                     SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(Rows,LBN_SELCHANGE),reinterpret_cast<LPARAM>(list));
-                                    std::wstring selected(it->value.size()+1,L'\0');auto edit=GetDlgItem(dlg,Value);
-                                    selected.resize(GetWindowTextW(edit,selected.data(),static_cast<int>(selected.size())));
-                                    DWORD a=1,b=1;SendMessageW(edit,EM_GETSEL,reinterpret_cast<WPARAM>(&a),reinterpret_cast<LPARAM>(&b));
                                     SendMessageW(dlg,WM_COMMAND,CopyValue,0);
-                                    const bool copied=selected==it->value&&a==0&&b==0&&clipboard_equals(dlg,it->value);
+                                    const bool copied=IsWindowEnabled(GetDlgItem(dlg,CopyValue))&&clipboard_equals(dlg,it->value);
                                     c->valid=c->valid&&copied;
                                     RECT client{};GetClientRect(list,&client);
                                     if(r.rows.size()*static_cast<std::size_t>(c->row)>static_cast<std::size_t>(client.bottom)){
@@ -470,7 +476,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                             SendMessageW(GetDlgItem(dlg,Columns),WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(oldColumn,2));
                             SendMessageW(GetDlgItem(dlg,Columns),WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(oldColumn-px(*c,12),2));
                             SendMessageW(GetDlgItem(dlg,Columns),WM_LBUTTONUP,0,MAKELPARAM(oldColumn-px(*c,12),2));
-                            c->valid=c->valid&&geometry_ok(dlg,*c,probe);
+                            c->valid=c->valid&&c->column==oldColumn&&geometry_ok(dlg,*c,probe);
                         }
                     }
                 }
@@ -479,7 +485,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             }
         }else if(c->checksums){
             auto text=L"Calculating... "+std::to_wstring(c->job->progress.load(std::memory_order_relaxed))+L" / "+std::to_wstring(c->target.snapshot.size)+L" bytes";
-            SetDlgItemTextW(dlg,Status,text.c_str());
+            SetDlgItemTextW(dlg,Status,text.c_str());InvalidateRect(GetDlgItem(dlg,Status),nullptr,TRUE);
         }
         if(c->probe&&std::chrono::steady_clock::now()-c->started>std::chrono::seconds(20))
             PostMessageW(dlg,WM_COMMAND,IDCANCEL,0);
@@ -493,7 +499,6 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             const auto i=static_cast<std::size_t>(id-CopyFirst);
             const auto& rows=c->job->result.rows;
             if(i<rows.size()){
-                SendDlgItemMessageW(dlg,Rows,LB_SETCURSEL,i,0);
                 if(!clipboard(dlg,rows[i].value))SetDlgItemTextW(dlg,Status,L"Unable to copy the selected text.");
             }
             return TRUE;
@@ -503,7 +508,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             std::wstring text;
             if(id==CopyAll)text=r.all;
             else{auto i=SendDlgItemMessageW(dlg,Rows,LB_GETCURSEL,0,0);if(i>=0&&static_cast<std::size_t>(i)<r.rows.size())text=r.rows[static_cast<std::size_t>(i)].value;}
-            if(!clipboard(dlg,text))SetDlgItemTextW(dlg,Status,L"Unable to copy the selected text.");
+            if(!clipboard(dlg,text)){SetDlgItemTextW(dlg,Status,L"Unable to copy the selected text.");ShowWindow(GetDlgItem(dlg,Status),SW_SHOW);InvalidateRect(GetDlgItem(dlg,Status),nullptr,TRUE);}
             return TRUE;
         }
     }
@@ -518,7 +523,7 @@ inline bool show_inspection(HWND owner,InspectionTarget target,bool checksums,bo
         auto word=[&](WORD n){b.push_back(n);};
         auto dword=[&](DWORD n){word(static_cast<WORD>(n));word(static_cast<WORD>(n>>16));};
         auto str=[&](const wchar_t* s){while(*s)word(static_cast<WORD>(*s++));word(0);};
-        dword(WS_POPUP|WS_CAPTION|WS_SYSMENU|WS_THICKFRAME|WS_CLIPCHILDREN|DS_SETFONT|DS_CENTER);dword(0);
+        dword(WS_POPUP|WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN|DS_SETFONT|DS_CENTER);dword(0);
         word(checksums?13:8);word(0);word(0);word(checksums?440:365);word(checksums?184:290);word(0);word(0);
         str(checksums?L"Checksums":L"Properties");word(9);str(L"Segoe UI");
         auto item=[&](DWORD style,WORD x,WORD y,WORD w,WORD h,WORD id,WORD cls,const wchar_t* text){
@@ -526,15 +531,15 @@ inline bool show_inspection(HWND owner,InspectionTarget target,bool checksums,bo
             dword(style|WS_CHILD|WS_VISIBLE);dword(0);word(x);word(y);word(w);word(h);word(id);
             word(0xffff);word(cls);str(text);word(0);
         };
-        item(SS_LEFT,8,8,299,22,Status,0x82,checksums?L"Calculating...":L"Reading image properties...");
+        item(SS_OWNERDRAW,8,8,299,22,Status,0x82,checksums?L"Calculating...":L"Reading image properties...");
         item(WS_BORDER|WS_CLIPSIBLINGS|WS_TABSTOP|LBS_NOTIFY|LBS_HASSTRINGS|LBS_OWNERDRAWVARIABLE|LBS_NOINTEGRALHEIGHT|(checksums?0:WS_VSCROLL),8,32,299,133,Rows,0x83,L"");
         item(WS_BORDER|WS_TABSTOP|ES_AUTOHSCROLL|ES_READONLY,8,171,299,14,Value,0x81,L"");
         item(BS_PUSHBUTTON|WS_TABSTOP,8,194,62,16,CopyValue,0x80,L"Copy Value");
         item(BS_PUSHBUTTON|WS_TABSTOP,76,194,62,16,CopyAll,0x80,L"Copy All");
         item(BS_DEFPUSHBUTTON|WS_TABSTOP,245,194,62,16,IDCANCEL,0x80,L"Close");
-        item(SS_OWNERDRAW|SS_NOTIFY,8,8,299,12,Columns,0x82,L"");
+        item(SS_OWNERDRAW,8,8,299,12,Columns,0x82,L"");
         item(SS_OWNERDRAW,8,8,299,12,Heading,0x82,L"");
-        if(checksums)for(int i=0;i<5;++i)item(BS_PUSHBUTTON|WS_TABSTOP|WS_CLIPSIBLINGS,8,8,30,12,static_cast<WORD>(CopyFirst+i),0x80,L"Copy");
+        if(checksums)for(int i=0;i<5;++i)item(BS_OWNERDRAW|WS_TABSTOP|WS_CLIPSIBLINGS,8,8,30,12,static_cast<WORD>(CopyFirst+i),0x80,L"Copy");
         Context c{std::move(target),checksums,probe};
         const auto result=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),reinterpret_cast<const DLGTEMPLATE*>(b.data()),owner,proc,reinterpret_cast<LPARAM>(&c));
         if(c.job)c.job->stop.request_stop();
