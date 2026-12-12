@@ -21,6 +21,7 @@
 #include <shlobj.h> // DROPFILES, used only to construct the diagnostic HDROP.
 #include <array>
 #include <iterator>
+#include <map>
 #endif
 #include "bmp.hpp"
 #include "image_decode.hpp"
@@ -1431,6 +1432,7 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
         if(!check((GetFileAttributesW(first.c_str())&FILE_ATTRIBUTE_READONLY)!=0,"fixture read-only attribute")||
            !check(load(hwnd,first.wstring(),true),"open read-only file"))return 52;
         auto original=image.pixels;auto w=image.width,h=image.height;
+        if(!check(inspectCurrent(hwnd,false,true)&&inspectCurrent(hwnd,true,true)&&image.pixels==original,"inspection dialogs on read-only fixture"))return 72;
         if(jpeg&&!check(w==(cmyk?13u:multiscan?19u:progressive?17u:31u)&&h==(cmyk?9u:multiscan?17u:progressive?9u:29u),cmyk?"CMYK signature dispatch and dimensions":multiscan?"Multiscan signature dispatch and dimensions":progressive?"SOF2 signature dispatch and dimensions":"JPEG signature dispatch and dimensions"))return 69;
         auto verifyAlphaPaint=[&](){
             if(!imageHasAlpha||image.width!=9||image.height!=5)return false;
@@ -1770,6 +1772,99 @@ int webpGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         return 0;
     }catch(const std::exception&){clearAnimation(hwnd);stopSlide(hwnd);return 85;}
 }
+int inspectionGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report){
+    using namespace cpv::inspection_detail;
+    try{
+        std::ofstream log(report);if(!log)return 110;
+        auto check=[&](bool ok,const std::string& name){
+            log<<name<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();
+            if(!ok)throw std::runtime_error(name);
+        };
+        using Matrix=std::map<std::string,std::map<std::string,std::string>>;
+        auto read=[&](const wchar_t* name){
+            Matrix rows;std::ifstream f(dir/name);std::string line;
+            while(std::getline(f,line)){
+                if(!line.empty()&&line.back()=='\r')line.pop_back();
+                auto a=line.find('\t'),b=line.find('\t',a+1);
+                if(a==std::string::npos||b==std::string::npos)throw std::runtime_error("bad manifest");
+                if(!rows[line.substr(0,a)].emplace(line.substr(a+1,b-a-1),line.substr(b+1)).second)throw std::runtime_error("duplicate");
+            }
+            return rows;
+        };
+        auto expected=read(L"expect.tsv"),digests=read(L"gui-digests.tsv");
+        check(expected.size()==23&&digests.size()==24,"same-run matrix size incl large BMP");
+        POINT screen{};
+        check(!inspectionPoint(hwnd,reinterpret_cast<WPARAM>(hwnd),-1,screen),"empty menu disabled");
+        auto invoke=[&](bool sums,DialogProbe& probe){
+            struct Guard{Guard(DialogProbe& p){activeProbe=&p;}~Guard(){activeProbe=nullptr;}} guard(probe);
+            return inspectCurrent(hwnd,sums,true);
+        };
+        auto verify=[&](const std::wstring& text,const std::map<std::string,std::string>& e){
+            std::map<std::wstring,std::wstring> rows;
+            std::size_t pos=0;unsigned camera=0;bool inCamera=false;
+            while(pos<text.size()){
+                auto end=text.find(L"\r\n",pos);if(end==std::wstring::npos)return false;
+                auto line=text.substr(pos,end-pos);pos=end+2;
+                if(line==L"Camera information"){inCamera=true;continue;}
+                auto sep=line.find(L": ");if(sep==std::wstring::npos)continue;
+                if(!rows.emplace(line.substr(0,sep),line.substr(sep+2)).second)return false;
+                if(inCamera)++camera;
+            }
+            for(const auto& [key,value]:e){
+                if(key=="@camera_rows"){if(camera!=std::stoul(value))return false;continue;}
+                auto it=rows.find(wide(key));
+                if(value=="@absent"){if(it!=rows.end())return false;}
+                else if(it==rows.end()||it->second!=wide(value))return false;
+            }
+            return true;
+        };
+        unsigned cases=0;
+        for(const auto& [name,e]:expected){
+            const auto file=dir/fs::path(name);
+            check(load(hwnd,file.wstring(),true),"load "+name);
+            const auto path=current;auto snapshot=currentSnapshot;
+            const auto dims=std::pair{originalDisplayWidth,originalDisplayHeight};
+            auto view=viewRect(hwnd);
+            POINT inside{view.right/2,view.bottom/2},outside{view.right/2,view.bottom+2};
+            ClientToScreen(hwnd,&inside);ClientToScreen(hwnd,&outside);
+            check(inspectionPoint(hwnd,reinterpret_cast<WPARAM>(hwnd),MAKELPARAM(inside.x,inside.y),screen)&&
+                !inspectionPoint(hwnd,reinterpret_cast<WPARAM>(hwnd),MAKELPARAM(outside.x,outside.y),screen),"mouse viewport boundary "+name);
+            // Explicitly rotate before inspecting. Original oriented dimensions
+            // (before interactive rotation) must remain the qualified dimensions.
+            rotate(hwnd,true);
+            DialogProbe prop;prop.copy=true;
+            check(invoke(false,prop)&&verify(prop.all,e)&&prop.all.find(L"File created: ")!=std::wstring::npos&&
+                prop.all.find(L"File modified: ")!=std::wstring::npos&&prop.all.find(L"SHA256: ")==std::wstring::npos,"Properties + clipboard "+name);
+            DialogProbe sums;sums.copy=true;
+            check(invoke(true,sums)&&verify(sums.all,digests.at(name))&&sums.rowCount==8,"Checksums + clipboard "+name);
+            check(current==path&&currentSnapshot==snapshot&&std::pair{originalDisplayWidth,originalDisplayHeight}==dims&&
+                cpv::snapshot_file(file)==*snapshot&&!inspectionActive,"source identity "+name);
+            log<<"Dialog DPI "<<prop.dpi<<", rows "<<prop.rowCount<<", polls "<<prop.polls<<"/"<<sums.polls<<"\n";
+            ++cases;
+        }
+        const auto big=dir/L"large-gui.bmp";
+        check(load(hwnd,big.wstring(),true),"large decodable BMP");
+        DialogProbe cancelled;cancelled.cancel=true;
+        check(invoke(true,cancelled)&&cancelled.polls>0,"close during actual checksum worker checkpoint");
+        DialogProbe full;full.copy=true;
+        check(invoke(true,full)&&verify(full.all,digests.at("large-gui.bmp"))&&full.polls>0,"large GUI checksum + independent values");
+        log<<"Large GUI elapsed "<<full.elapsedMs<<" ms, UI polls "<<full.polls<<", close "<<cancelled.elapsedMs<<" ms\n";
+        // Stale snapshot: change only a disposable copy, never the corpus.
+        const auto temporary=report.parent_path()/L"inspection-stale.bmp";
+        fs::copy_file(big,temporary,fs::copy_options::overwrite_existing);
+        check(load(hwnd,temporary.wstring(),true),"load disposable stale fixture");
+        {std::ofstream append(temporary,std::ios::binary|std::ios::app);append.put('x');if(!append)throw std::runtime_error("fixture change");}
+        for(bool sums:{false,true}){
+            DialogProbe stale;stale.expectError=true;
+            check(invoke(sums,stale)&&stale.all.empty(),sums?"stale Checksums rejected":"stale Properties rejected");
+        }
+        fs::remove(temporary);
+        check(cases==23,"23/23 actual-image GUI matrix");
+        log<<"Inspection GUI qualification PASS\n";return 0;
+    }catch(const std::exception& e){
+        std::ofstream log(report,std::ios::app);log<<"Inspection GUI failure: "<<e.what()<<"\n";return 111;
+    }
+}
 int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
     try{
         fs::create_directories(dir);
@@ -1898,7 +1993,9 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     int probeArgc=0;auto probeArgv=CommandLineToArgvW(GetCommandLineW(),&probeArgc);
     if(!probeArgv)return 30;
     int resultProbe=30;
-    if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly")==0)
+    if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--inspection-gui")==0)
+        resultProbe=inspectionGuiProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]));
+    else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly")==0)
         resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]));
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-acl")==0)
         resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true);

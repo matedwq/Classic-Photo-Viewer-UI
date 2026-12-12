@@ -183,6 +183,24 @@ for source,name,w,h,depth,grid in [("01.heic","heif-grid.wrong",127,125,8,True),
 hashes={name:hashlib.sha256((out/name).read_bytes()).hexdigest() for name in rows}
 (out/"sha256.tsv").write_text("".join(f"{name}\t{digest}\n" for name,digest in hashes.items()),encoding="ascii")
 assert len(rows)==23, f"Expected exactly 23 fixtures, got {len(rows)}"
+# Separate large, valid 24-bit BMP, 4096 x 4096; compact artifact due to
+# constant rows. All digest expectations computed independently.
+large_w=large_h=4096
+large_stride=large_w*3
+large_dib=struct.pack("<IiiHHIIiiII",40,large_w,large_h,1,24,0,large_stride*large_h,0,0,0,0)
+large_path=out/"large-gui.bmp"
+with large_path.open("wb") as f:
+    f.write(struct.pack("<2sIHHI",b"BM",54+large_stride*large_h,0,0,54)+large_dib)
+    row=bytes([17,61,113])*large_w
+    for _ in range(large_h):f.write(row)
+with (out/"gui-digests.tsv").open("w",encoding="ascii") as f:
+    for name in [*rows,"large-gui.bmp"]:
+        content=(out/name).read_bytes()
+        fields={"File name":name,"Exact bytes":str(len(content)),"CRC32":f"{zlib.crc32(content):08x}"}
+        fields.update({k.upper():hashlib.new(k,content).hexdigest() for k in ("md5","sha1","sha256","sha512")})
+        for key,value in fields.items():f.write(f"{name}\t{key}\t{value}\n")
+with (out/"sha256.tsv").open("a",encoding="ascii") as f:
+    f.write(f"large-gui.bmp\t{hashlib.sha256(large_path.read_bytes()).hexdigest()}\n")
 # Always retain expectations, exit status, stdout and stderr. In particular
 # do not raise CalledProcessError before printing captured diagnostics.
 report={"revision":os.environ["GITHUB_SHA"],"status":"IN_PROGRESS","fixtures":len(rows),"expectations":sum(map(len,rows.values())),"sha256":hashes,"expected":rows}

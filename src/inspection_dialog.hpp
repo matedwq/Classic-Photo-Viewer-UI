@@ -56,11 +56,25 @@ inline void append(Result& out,std::wstring label,std::wstring value){
     out.rows.push_back({text,std::move(value)});
     out.all+=text+L"\r\n";
 }
+#ifdef CPV_VISUAL_PROBE
+// Test-only controls, absent in the shipping viewer.
+struct DialogProbe {
+    bool copy{},cancel{},expectError{};
+    std::wstring all;
+    unsigned rowCount{},polls{},dpi{};
+    std::uint64_t elapsedMs{};
+};
+inline DialogProbe* activeProbe=nullptr; // GUI thread only, scoped by caller
+#endif
 struct Job {
     std::stop_source stop;
     std::atomic<bool> done{false};
     std::atomic<std::uint64_t> progress{0};
     Result result;
+#ifdef CPV_VISUAL_PROBE
+    bool holdForCancel{};
+    std::atomic<bool> checkpoint{false};
+#endif
 };
 inline std::weak_ptr<Job> previousJob; // UI thread only; no HWND in worker.
 inline void run(const std::shared_ptr<Job>& job,const InspectionTarget& target,bool checksums) noexcept{
@@ -68,7 +82,16 @@ inline void run(const std::shared_ptr<Job>& job,const InspectionTarget& target,b
     try{
         auto token=job->stop.get_token();
         if(checksums){
-            auto r=checksum_file(target.path,target.snapshot,token,[&](auto n,auto){job->progress.store(n,std::memory_order_relaxed);return !token.stop_requested();});
+            auto r=checksum_file(target.path,target.snapshot,token,[&](auto n,auto){
+                job->progress.store(n,std::memory_order_relaxed);
+#ifdef CPV_VISUAL_PROBE
+                if(job->holdForCancel&&n>0){
+                    job->checkpoint.store(true,std::memory_order_release);
+                    while(!token.stop_requested())std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+#endif
+                return !token.stop_requested();
+            });
             if(r.status==ChecksumStatus::success&&r.values){
                 const auto& v=*r.values;
                 append(out,L"File name",target.path.filename().wstring());
@@ -111,6 +134,30 @@ inline bool clipboard(HWND owner,const std::wstring& text){
     const bool ok=EmptyClipboard()&&SetClipboardData(CF_UNICODETEXT,memory)!=nullptr;
     CloseClipboard();if(!ok)GlobalFree(memory);return ok;
 }
+#ifdef CPV_VISUAL_PROBE
+inline bool clipboard_equals(HWND dlg,const std::wstring& expected){
+    if(!OpenClipboard(dlg))return false;
+    auto h=GetClipboardData(CF_UNICODETEXT);
+    auto ptr=h?static_cast<const wchar_t*>(GlobalLock(h)):nullptr;
+    const bool ok=ptr&&GlobalSize(h)>=(expected.size()+1)*sizeof(wchar_t)&&
+        std::memcmp(ptr,expected.c_str(),(expected.size()+1)*sizeof(wchar_t))==0;
+    if(ptr)GlobalUnlock(h);CloseClipboard();return ok;
+}
+inline bool geometry_ok(HWND dlg){
+    RECT bounds{};if(!GetClientRect(dlg,&bounds))return false;
+    RECT prev{};bool first=true;
+    for(int id:{Status,Rows,Value,CopyValue,CopyAll,IDCANCEL}){
+        RECT r{};auto child=GetDlgItem(dlg,id);
+        if(!child||!GetWindowRect(child,&r))return false;
+        MapWindowPoints(nullptr,dlg,reinterpret_cast<POINT*>(&r),2);
+        if(r.left<0||r.top<0||r.right>bounds.right||r.bottom>bounds.bottom||r.right<=r.left||r.bottom<=r.top)return false;
+        if(!first&&r.top<prev.top)return false;
+        prev=r;first=false;
+    }
+    return (GetWindowLongPtrW(GetDlgItem(dlg,Value),GWL_STYLE)&ES_READONLY)!=0&&
+        (GetWindowLongPtrW(GetDlgItem(dlg,Rows),GWL_STYLE)&(WS_VSCROLL|WS_HSCROLL))==(WS_VSCROLL|WS_HSCROLL);
+}
+#endif
 struct Context {
     InspectionTarget target;
     bool checksums{},probe{},valid{},published{};
@@ -159,6 +206,9 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                 throw std::runtime_error("previous inspection cancelling");
             c.job=std::make_shared<Job>();
             previousJob=c.job;
+#ifdef CPV_VISUAL_PROBE
+            if(c.probe&&activeProbe)c.job->holdForCancel=activeProbe->cancel;
+#endif
             if(!SetTimer(dlg,Poll,50,nullptr))throw std::runtime_error("timer");
             std::thread worker([job=c.job,target=c.target,checksums=c.checksums]{run(job,target,checksums);});
             worker.detach();
@@ -172,6 +222,16 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     auto c=reinterpret_cast<Context*>(GetWindowLongPtrW(dlg,DWLP_USER));
     if(!c)return FALSE;
     if(msg==WM_TIMER&&wp==Poll&&c->job){
+#ifdef CPV_VISUAL_PROBE
+        if(c->probe&&activeProbe){
+            ++activeProbe->polls;
+            if(activeProbe->cancel&&c->job->checkpoint.load(std::memory_order_acquire)){
+                c->valid=!c->job->done.load(std::memory_order_acquire)&&!c->published&&
+                    !IsWindowEnabled(GetDlgItem(dlg,CopyAll))&&!IsWindowEnabled(GetDlgItem(dlg,CopyValue));
+                SendMessageW(dlg,WM_CLOSE,0,0);return TRUE;
+            }
+        }
+#endif
         if(c->job->done.load(std::memory_order_acquire)){
             KillTimer(dlg,Poll);
             const bool ok=publish(dlg,*c);
@@ -193,6 +253,44 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                     value.resize(static_cast<std::size_t>(n));
                     if(value!=r.rows[i].text){c->valid=false;break;}
                 }
+#ifdef CPV_VISUAL_PROBE
+                if(activeProbe){
+                    auto& probe=*activeProbe;
+                    probe.all=r.all;probe.rowCount=static_cast<unsigned>(r.rows.size());
+                    if(auto dc=GetDC(dlg)){probe.dpi=GetDeviceCaps(dc,LOGPIXELSX);ReleaseDC(dlg,dc);}
+                    if(probe.expectError)c->valid=!ok&&!c->published&&r.rows.empty()&&r.all.empty()&&!r.error.empty()&&
+                        !IsWindowEnabled(GetDlgItem(dlg,CopyAll))&&!IsWindowEnabled(GetDlgItem(dlg,CopyValue));
+                    else if(probe.cancel)c->valid=false;
+                    else if(c->valid){
+                        std::wstring reconstructed;
+                        for(const auto& row:r.rows)reconstructed+=row.text+L"\r\n";
+                        c->valid=reconstructed==r.all&&geometry_ok(dlg)&&probe.dpi>0;
+                        if(c->valid&&probe.copy){
+                            auto i=std::find_if(r.rows.rbegin(),r.rows.rend(),[](const Row& row){return !row.value.empty();});
+                            if(i==r.rows.rend())c->valid=false;
+                            else{
+                                const auto index=static_cast<WPARAM>(r.rows.size()-1-(i-r.rows.rbegin()));
+                                SendMessageW(list,LB_SETCURSEL,index,0);
+                                SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(Rows,LBN_SELCHANGE),reinterpret_cast<LPARAM>(list));
+                                auto edit=GetDlgItem(dlg,Value);
+                                std::wstring selected(i->value.size()+1,L'\0');
+                                const int n=GetWindowTextW(edit,selected.data(),static_cast<int>(selected.size()));
+                                selected.resize(n);
+                                DWORD a=1,b=1;
+                                SendMessageW(edit,EM_GETSEL,reinterpret_cast<WPARAM>(&a),reinterpret_cast<LPARAM>(&b));
+                                SendMessageW(dlg,WM_COMMAND,CopyValue,0);
+                                c->valid=selected==i->value&&a==0&&b==0&&IsWindowEnabled(GetDlgItem(dlg,CopyValue))&&clipboard_equals(dlg,i->value);
+                                SendMessageW(dlg,WM_COMMAND,CopyAll,0);
+                                c->valid=c->valid&&clipboard_equals(dlg,r.all);
+                                if(r.rows.size()>12){
+                                    SendMessageW(list,LB_SETTOPINDEX,index,0);
+                                    c->valid=c->valid&&SendMessageW(list,LB_GETTOPINDEX,0,0)>0;
+                                }
+                            }
+                        }
+                    }
+                }
+#endif
                 PostMessageW(dlg,WM_COMMAND,IDCANCEL,0);
             }
         }else if(c->checksums){
@@ -244,6 +342,19 @@ inline bool show_inspection(HWND owner,InspectionTarget target,bool checksums,bo
         Context c{std::move(target),checksums,probe};
         const auto result=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),reinterpret_cast<const DLGTEMPLATE*>(b.data()),owner,proc,reinterpret_cast<LPARAM>(&c));
         if(c.job)c.job->stop.request_stop();
+#ifdef CPV_VISUAL_PROBE
+        if(probe&&activeProbe){
+            activeProbe->elapsedMs=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now()-c.started).count());
+            if(activeProbe->cancel){
+                const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+                while(c.job&&!c.job->done.load(std::memory_order_acquire)&&std::chrono::steady_clock::now()<deadline)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                c.valid=c.valid&&c.job&&c.job->done.load(std::memory_order_acquire)&&
+                    c.job->result.all.empty()&&c.job->result.rows.empty()&&c.job->result.error==L"Cancelled."&&activeProbe->elapsedMs<2000;
+            }
+        }
+#endif
         return result!=-1&&(!probe||c.valid);
     }catch(...){return false;}
 }
