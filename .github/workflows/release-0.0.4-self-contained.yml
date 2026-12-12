@@ -47,6 +47,14 @@ jobs:
           Write-Output "Expected: $env:GITHUB_SHA"
           Write-Output "Actual:   $actual"
           if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
+      - name: Validate freeze script before compilation
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & python -m py_compile tools/freeze_graphics_sources.py
+          if ($LASTEXITCODE -ne 0) { throw 'Freeze script syntax invalid' }
+          Write-Output 'Freeze script syntax PASS'
       - name: Discover Windows build tools
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         run: |
@@ -120,21 +128,31 @@ jobs:
           $source = Join-Path $PWD.Path 'clean-source'
           $assetDir = Join-Path $PWD.Path 'build\freeze-assets'
           Invoke-Checked $env:CPV_CMAKE @('--build','build','--config','Release','--target','cpv_asset_capture','cpv_pack_benchmark','--parallel')
-          & .\tools\restore_runner_graphics.ps1 -CaptureTool (Join-Path $PWD.Path 'build\Release\cpv_asset_capture.exe') -Destination $assetDir
-          $second = Join-Path $PWD.Path 'build\freeze-assets-hit'
-          # Deliberately pass a nonexistent capture tool: a cache hit must not execute it.
-          & .\tools\restore_runner_graphics.ps1 -CaptureTool (Join-Path $PWD.Path 'no-capture-tool.exe') -Destination $second
-          $firstManifest = (Get-FileHash -LiteralPath (Join-Path $assetDir 'sha256-manifest.json') -Algorithm SHA256).Hash
-          $secondManifest = (Get-FileHash -LiteralPath (Join-Path $second 'sha256-manifest.json') -Algorithm SHA256).Hash
-          if ($firstManifest -ne $secondManifest) { throw 'Bootstrap/cache-hit manifest mismatch' }
-          Write-Output 'Second independent restore without capture executable: PASS'
-          $assetDir = $second
+          # One-time materialization only: use the already qualified direct capture path.
+          $dll = Join-Path $env:ProgramFiles 'Windows Photo Viewer\PhotoViewer.dll'
+          if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw 'Qualified reference DLL not found' }
+          $os = Get-CimInstance Win32_OperatingSystem
+          if ($os.Version -notlike '10.0.*' -or [int]$os.BuildNumber -ge 22000 -or $os.ProductType -ne 1) { throw 'Expected Windows 10 reference client' }
+          $dllHash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
+          $dllVersion = (Get-Item -LiteralPath $dll).VersionInfo.FileVersion
+          Invoke-Checked (Join-Path $PWD.Path 'build\Release\cpv_asset_capture.exe') @($dll,$assetDir)
+          "Source SHA256: $dllHash; version: $dllVersion; OS: $($os.Caption) $($os.Version)" | Set-Content -LiteralPath (Join-Path $assetDir 'provenance.txt') -Encoding utf8
+          $images = @(Get-ChildItem -LiteralPath $assetDir -File | Where-Object { $_.Name -match '^graphics_\d+\.(png|dib)$' })
+          if ($images.Count -ne 119) { throw "Expected 119 original image resources; got $($images.Count)" }
+          Write-Output 'Direct capture: 119/119 resources PASS'
           Invoke-Checked (Join-Path $PWD.Path 'build\Release\cpv_pack_benchmark.exe') @($assetDir)
           Invoke-Checked python @('tools/freeze_graphics_sources.py',$source,$assetDir)
-          # The next configure/build gets only the clean source tree and standard build tools.
+          # Source-only configure/build: temporarily move all captured inputs aside.
           if (@(Get-ChildItem -LiteralPath $source -Recurse -File -Force).Count -ne 163) { throw 'Unexpected self-contained source inventory' }
-          Invoke-Checked $env:CPV_CMAKE @('-S',$source,'-B','self-contained-output','-G','Visual Studio 17 2022','-A','x64')
-          Invoke-Checked $env:CPV_CMAKE @('--build','self-contained-output','--config','Release','--target','ClassicPhotoViewer','--parallel')
+          $hiddenAssets = Join-Path $PWD.Path 'verification-inputs-only'
+          Move-Item -LiteralPath $assetDir -Destination $hiddenAssets
+          try {
+              Invoke-Checked $env:CPV_CMAKE @('-S',$source,'-B','self-contained-output','-G','Visual Studio 17 2022','-A','x64')
+              Invoke-Checked $env:CPV_CMAKE @('--build','self-contained-output','--config','Release','--target','ClassicPhotoViewer','--parallel')
+          } finally {
+              Move-Item -LiteralPath $hiddenAssets -Destination $assetDir
+          }
+          Write-Output 'Source-only configure and build without original capture directory: PASS'
           $exe = Join-Path $PWD.Path 'self-contained-output\Release\ClassicPhotoViewer.exe'
           $ico = Join-Path $PWD.Path 'self-contained-output\embedded-app.ico'
           if ((Get-FileHash -LiteralPath $ico -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $assetDir 'candidate.ico') -Algorithm SHA256).Hash) { throw 'Source-only build ICO mismatch' }
@@ -153,6 +171,7 @@ jobs:
           Copy-Item -LiteralPath $source -Destination (Join-Path $out 'source') -Recurse
           Copy-Item -LiteralPath $exe -Destination (Join-Path $out 'ClassicPhotoViewer.exe')
           Copy-Item -LiteralPath (Join-Path $PWD.Path 'self-contained-pe.json') -Destination $out
+          Copy-Item -LiteralPath (Join-Path $assetDir 'provenance.txt') -Destination $out
           $rows = @(Get-ChildItem -LiteralPath (Join-Path $out 'source') -File -Recurse -Force | Sort-Object FullName | ForEach-Object { [pscustomobject]@{ path=$_.FullName.Substring((Join-Path $out 'source').Length+1); bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash } })
           $rows | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $out 'source-sha256.json') -Encoding utf8
           Write-Output "Self-contained local source and EXE PASS: $out"
