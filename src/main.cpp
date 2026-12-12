@@ -1025,47 +1025,6 @@ cpv::Image captureClient(HWND hwnd,unsigned mode,std::ostream& log,bool requireS
     auto im=surface.read();if(requireSample&&!hasSample(im))throw std::runtime_error("fixture not rendered");
     return im;
 }
-struct ReferenceWindow{DWORD pid;HWND hwnd{};};
-BOOL CALLBACK findReference(HWND hwnd,LPARAM context){
-    auto& ref=*reinterpret_cast<ReferenceWindow*>(context);DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);
-    if(pid!=ref.pid||!IsWindowVisible(hwnd)||GetWindow(hwnd,GW_OWNER))return TRUE;
-    wchar_t title[512]{};GetWindowTextW(hwnd,title,512);
-    if(std::wstring(title).find(L"cpv-reference-fixture")==std::wstring::npos)return TRUE;
-    ref.hwnd=hwnd;return FALSE;
-}
-struct ChildProcess{
-    PROCESS_INFORMATION p{};
-    ~ChildProcess(){if(p.hProcess){if(WaitForSingleObject(p.hProcess,500)==WAIT_TIMEOUT){TerminateProcess(p.hProcess,1);WaitForSingleObject(p.hProcess,1000);}CloseHandle(p.hProcess);}if(p.hThread)CloseHandle(p.hThread);}
-};
-void tryReference(const fs::path& dir,const fs::path& dll,const fs::path& fixture,std::ostream& log){
-    // Only the explicitly launched fixture process/window is eligible for capture.
-    if(!fs::is_regular_file(dll)){log<<"Original reference: SKIP (runner-local assets; no system DLL access requested)\n";return;}
-    wchar_t sys[MAX_PATH]{};if(!GetSystemDirectoryW(sys,MAX_PATH)){log<<"Original reference: SKIP (system directory)\n";return;}
-    auto exe=fs::path(sys)/L"rundll32.exe";
-    std::wstring cmd=L"\""+exe.wstring()+L"\" \""+dll.wstring()+L"\",ImageView_Fullscreen \""+fixture.wstring()+L"\"";
-    STARTUPINFOW si{};si.cb=sizeof(si);ChildProcess child;
-    DWORD session=0;ProcessIdToSessionId(GetCurrentProcessId(),&session);log<<"Runner session: "<<session<<"\n";
-    if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&si,&child.p)){
-        log<<"Original reference: SKIP (launch error "<<GetLastError()<<")\n";return;}
-    ReferenceWindow ref{child.p.dwProcessId};
-    for(unsigned i=0;i<60&&!ref.hwnd;++i){
-        EnumWindows(findReference,reinterpret_cast<LPARAM>(&ref));
-        if(!ref.hwnd)Sleep(100);
-        if(WaitForSingleObject(child.p.hProcess,0)==WAIT_OBJECT_0)break;
-    }
-    if(!ref.hwnd){log<<"Original reference: SKIP (matching window unavailable in runner session)\n";return;}
-    struct CloseWindow{HWND h;~CloseWindow(){PostMessageW(h,WM_CLOSE,0,0);}} close{ref.hwnd};
-    RECT r{};GetWindowRect(ref.hwnd,&r);int w=r.right-r.left,h=r.bottom-r.top;
-    if(w<=0||h<=0||w>4096||h>4096){log<<"Original reference: SKIP (window size)\n";return;}
-    Surface surface(static_cast<unsigned>(w),static_cast<unsigned>(h));DWORD_PTR result=0;
-    if(!SendMessageTimeoutW(ref.hwnd,WM_PRINT,reinterpret_cast<WPARAM>(surface.dc),PRF_NONCLIENT|PRF_CLIENT|PRF_ERASEBKGND|PRF_CHILDREN,SMTO_ABORTIFHUNG|SMTO_BLOCK,3000,&result)){
-        log<<"Original reference: SKIP (WM_PRINT timeout/error)\n";return;
-    }
-    auto im=surface.read();
-    if(!hasSample(im)){log<<"Original reference: SKIP (fixture not present in rendered window)\n";return;}
-    saveBitmap(dir/L"original-windows10.bmp",im);
-    log<<"Original reference: CAPTURED "<<w<<"x"<<h<<"; comparison pending visual review\n";
-}
 bool verifyUiContract(HWND hwnd,std::ostream& log){
     HMENU menu=GetMenu(hwnd);if(!menu||GetMenuItemCount(menu)!=3)return false;
     wchar_t aboutLabel[32]{};
@@ -2022,7 +1981,7 @@ int inspectionGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report){
         std::ofstream log(report,std::ios::app);log<<"Inspection GUI failure: "<<e.what()<<"\n";return 111;
     }
 }
-int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
+int visualProbe(HWND hwnd,const fs::path& dir){
     try{
         fs::create_directories(dir);
         std::ofstream log(dir/L"visual_report.txt");if(!log)return 31;
@@ -2059,7 +2018,6 @@ int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
             for(unsigned i=0;i<4;++i)for(unsigned j=i+1;j<4;++j)if(renders[i].pixels==renders[j].pixels)return 35;
             log<<"Viewer DPI "<<d<<": four distinct rendered states PASS\n";
         }
-        try{tryReference(dir,dll,fixture,log);}catch(const std::exception& e){log<<"Original reference: SKIP ("<<e.what()<<")\n";}
         log<<"Visual probe: 8/8 client render captures PASS; no pixel parity claim\n";return log?0:36;
     }catch(const std::exception&){return 37;}
 }
@@ -2212,7 +2170,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
         resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,false,false,false,true);
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-tiff-acl")==0)
         resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,false,false,false,false,false,true);
-    else if(probeArgc==3)resultProbe=visualProbe(hwnd,fs::absolute(probeArgv[1]),fs::absolute(probeArgv[2]));
+    else if(probeArgc==2)resultProbe=visualProbe(hwnd,fs::absolute(probeArgv[1]));
     LocalFree(probeArgv);DestroyWindow(hwnd);return resultProbe;
 #endif
     // Start maximized; preserve the normal menu/toolbar and explicit fullscreen command.

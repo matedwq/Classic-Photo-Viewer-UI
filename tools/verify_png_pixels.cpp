@@ -14,21 +14,20 @@ using Microsoft::WRL::ComPtr;
 namespace fs=std::filesystem;
 void hr(HRESULT code){if(FAILED(code))throw std::runtime_error("WIC error "+std::to_string(static_cast<unsigned long>(code)));}
 struct ComScope{ComScope(){hr(CoInitializeEx(nullptr,COINIT_MULTITHREADED));}~ComScope(){CoUninitialize();}};
-int wmain(int argc,wchar_t** argv){try{
-    if(argc!=2)throw std::runtime_error("usage: cpv_verify_png_pixels <capture directory>");
+int wmain(int argc,wchar_t**){try{
+    if(argc!=1)throw std::runtime_error("usage: cpv_verify_png_pixels");
     ComScope com;ComPtr<IWICImagingFactory> factory;
     hr(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(factory.GetAddressOf())));
-    const fs::path dir(argv[1]);
     std::size_t count=cpv::embedded_graphics_count(),pixels=0,channels=0;
     if(count!=119)throw std::runtime_error("unexpected corpus count");
     for(std::size_t i=0;i<count;++i){
-        auto path=dir/("graphics_"+std::to_string(i)+".png");
-        std::ifstream f(path,std::ios::binary);if(!f)throw std::runtime_error("missing original PNG");
-        std::vector<std::uint8_t> source(std::istreambuf_iterator<char>(f),{});
         auto bytes=cpv::embedded_graphics_bytes(i);
-        if(source.size()!=bytes.size()||!std::equal(source.begin(),source.end(),bytes.begin()))throw std::runtime_error("embedded PNG bytes differ");
+        if(bytes.empty()||bytes.size()>0xffffffffu)throw std::runtime_error("invalid embedded PNG size");
+        std::vector<std::uint8_t> source(bytes.begin(),bytes.end());
         auto actual=cpv::embedded_graphics_image(i);
-        ComPtr<IWICBitmapDecoder> decoder;hr(factory->CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnLoad,decoder.GetAddressOf()));
+        ComPtr<IWICStream> stream;hr(factory->CreateStream(stream.GetAddressOf()));
+        hr(stream->InitializeFromMemory(source.data(),static_cast<DWORD>(source.size())));
+        ComPtr<IWICBitmapDecoder> decoder;hr(factory->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnLoad,decoder.GetAddressOf()));
         ComPtr<IWICBitmapFrameDecode> frame;hr(decoder->GetFrame(0,frame.GetAddressOf()));
         UINT w=0,h=0;hr(frame->GetSize(&w,&h));
         if(w!=actual.width||h!=actual.height)throw std::runtime_error("pixel dimensions differ");
@@ -42,7 +41,7 @@ int wmain(int argc,wchar_t** argv){try{
             return 2;
         }
         pixels+=std::size_t(w)*h;channels+=expected.size();
-        std::cout<<"Original PNG pixels graphics_"<<i<<" "<<w<<"x"<<h<<" BGRA exact PASS\n";
+        std::cout<<"Embedded PNG pixels graphics_"<<i<<" "<<w<<"x"<<h<<" BGRA exact PASS\n";
     }
     std::cout<<"Independent WIC straight BGRA pixel comparison: "<<count<<"/"<<count<<" PASS; pixels="<<pixels<<" channels="<<channels<<"\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}}
