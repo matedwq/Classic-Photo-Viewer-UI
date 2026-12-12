@@ -1,4 +1,5 @@
 #include "image_properties.hpp"
+#include "tiff_metadata.hpp"
 #include "image_decode.hpp"
 #include "apng.hpp"
 #include "webp_container.hpp"
@@ -63,6 +64,26 @@ constexpr FieldSpec specs[]{
     {"Exposure compensation",G::camera},
     {"Flash",G::camera},
     {"White balance",G::camera},
+    {"Body serial number",G::camera},
+    {"Lens serial number",G::camera},
+    {"Camera owner",G::camera},
+    {"Artist",G::camera},
+    {"Lens specification",G::camera},
+    {"35 mm equivalent",G::camera},
+    {"Exposure program",G::camera},
+    {"Exposure mode",G::camera},
+    {"Metering mode",G::camera},
+    {"Brightness",G::camera},
+    {"Maximum aperture",G::camera},
+    {"Subject distance",G::camera},
+    {"Light source",G::camera},
+    {"Scene capture type",G::camera},
+    {"Digital zoom",G::camera},
+    {"Contrast",G::camera},
+    {"Saturation",G::camera},
+    {"Sharpness",G::camera},
+    {"Sensing method",G::camera},
+    {"EXIF version",G::camera},
     {"GPS latitude",G::camera},
     {"GPS longitude",G::camera},
     {"GPS altitude",G::camera},
@@ -253,6 +274,7 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
         }else if(b.size()>=4&&((match(b,0,"II")&&(number(b,2,2,true)==42||number(b,2,2,true)==43))||
             (match(b,0,"MM")&&(number(b,2,2)==42||number(b,2,2)==43)))){
             p.add(F::format,(b[2]==43||b[3]==43)?"BigTIFF":"TIFF");
+            inspect_tiff_metadata(p,b,true,dw,dh);
         }else if(has_webp_signature(b))webp(p,b,dw,dh);
         else if(match(b,4,"ftyp"))heif(p,b,dw,dh);
     }catch(const std::runtime_error&){/* Optional inspection must not invalidate the viewed image. */}
