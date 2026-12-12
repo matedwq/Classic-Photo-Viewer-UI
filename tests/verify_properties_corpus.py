@@ -11,7 +11,7 @@ def add(name,data,fmt,w,h,**fields):
     (out/name).write_bytes(data)
     rows[name]={"Format":fmt,"Resolution":f"{w} x {h}",**fields}
 def absent():
-    return {"Manufacturer":"@absent","Capture date":"@absent"}
+    return {"Manufacturer":"@absent","Capture date":"@absent","@camera_rows":"0"}
 def chunk(t,b):
     return struct.pack(">I",len(b))+t+b+struct.pack(">I",zlib.crc32(t+b))
 sig=b"\x89PNG\r\n\x1a\n"
@@ -25,16 +25,24 @@ def data(row):
 def exif(make=b"Fixture Camera\0",model=b"Fixture Model\0"):
     # Classic LE IFD0 with two ASCII strings; an opaque unknown MakerNote
     # is in a separate ExifIFD. No camera timestamps are invented.
-    exifoff=50+len(make)+len(model)
+    # Align both out-of-line ASCII values and the nested IFD to word boundaries.
+    makepad=b"\0"*(len(make)%2)
+    modeloff=50+len(make)+len(makepad)
+    modelpad=b"\0"*(len(model)%2)
+    exifoff=modeloff+len(model)+len(modelpad)
+    assert modeloff%2==exifoff%2==0
     root=struct.pack("<H",3)
     root+=struct.pack("<HHII",271,2,len(make),50)
-    root+=struct.pack("<HHII",272,2,len(model),50+len(make))
+    root+=struct.pack("<HHII",272,2,len(model),modeloff)
     root+=struct.pack("<HHII",34665,4,1,exifoff)+struct.pack("<I",0)
     assert len(root)==42
     note=b"UnknownMakerNote"
-    ed=struct.pack("<H",1)+struct.pack("<HHII",37500,7,len(note),exifoff+18)+struct.pack("<I",0)+note
-    return b"II"+struct.pack("<HI",42,8)+root+make+model+ed
-camera={"Manufacturer":"Fixture Camera","Model":"Fixture Model","Capture date":"@absent"}
+    # An independently known EXIF version proves that the nested directory
+    # was actually visited, while the unknown MakerNote must not produce rows.
+    ed=struct.pack("<H",2)+struct.pack("<HHI4s",36864,7,4,b"0232")
+    ed+=struct.pack("<HHII",37500,7,len(note),exifoff+30)+struct.pack("<I",0)+note
+    return b"II"+struct.pack("<HI",42,8)+root+make+makepad+model+modelpad+ed
+camera={"Manufacturer":"Fixture Camera","Model":"Fixture Model","EXIF version":"0232","Capture date":"@absent","@camera_rows":"3"}
 p=pnghead()+chunk(b"pHYs",struct.pack(">IIB",11811,11811,1))+chunk(b"sRGB",b"\0")+chunk(b"eXIf",exif())+chunk(b"IDAT",data(rgb))+chunk(b"IEND",b"")
 add("png-exif.wrong",p,"PNG",w,h,**{"Codec":"DEFLATE","Bit depth":"8 bits per sample","Color model":"RGB","DPI":"299.9994 x 299.9994","Color profile":"sRGB","Compression":"Lossless",**camera})
 p=pnghead(8,6)+chunk(b"eXIf",b"II\x2a\0\xff\xff\xff\xff")+chunk(b"IDAT",data(rgba))+chunk(b"IEND",b"")
@@ -121,7 +129,29 @@ for source,name,w,h,depth,grid in [("01.heic","heif-grid.wrong",127,125,8,True),
 (out/"expect.tsv").write_text("".join(f"{name}\t{k}\t{v}\n" for name,fields in rows.items() for k,v in fields.items()),encoding="ascii")
 hashes={name:hashlib.sha256((out/name).read_bytes()).hexdigest() for name in rows}
 (out/"sha256.tsv").write_text("".join(f"{name}\t{digest}\n" for name,digest in hashes.items()),encoding="ascii")
-result=subprocess.run([str(build/"properties_corpus_probe"),str(out)],check=True,capture_output=True,text=True,timeout=180)
-print(result.stdout,flush=True)
-assert all(hashlib.sha256((out/name).read_bytes()).hexdigest()==digest for name,digest in hashes.items())
-(out/"report.json").write_text(json.dumps({"revision":os.environ["GITHUB_SHA"],"status":"PASS","fixtures":len(rows),"expectations":sum(map(len,rows.values())),"sha256":hashes,"expected":rows},indent=2))
+assert len(rows)==19, f"Expected exactly 19 fixtures, got {len(rows)}"
+# Always retain expectations, exit status, stdout and stderr. In particular
+# do not raise CalledProcessError before printing captured diagnostics.
+report={"revision":os.environ["GITHUB_SHA"],"status":"IN_PROGRESS","fixtures":len(rows),"expectations":sum(map(len,rows.values())),"sha256":hashes,"expected":rows}
+def save():
+    (out/"report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+save()
+try:
+    result=subprocess.run([str(build/"properties_corpus_probe"),str(out)],check=False,capture_output=True,text=True,timeout=180)
+    (out/"probe.stdout.txt").write_text(result.stdout,encoding="utf-8")
+    (out/"probe.stderr.txt").write_text(result.stderr,encoding="utf-8")
+    print(result.stdout,flush=True)
+    print(result.stderr,file=sys.stderr,flush=True)
+    report["exit_code"]=result.returncode
+    report["stdout"]=result.stdout
+    report["stderr"]=result.stderr
+    report["source_hashes_unchanged"]=all(hashlib.sha256((out/name).read_bytes()).hexdigest()==digest for name,digest in hashes.items())
+    report["status"]="PASS" if result.returncode==0 and report["source_hashes_unchanged"] else "FAIL"
+except Exception as exc:
+    report["status"]="FAIL"
+    report["exception"]=repr(exc)
+    raise
+finally:
+    save()
+if report["status"]!="PASS":
+    raise SystemExit("Independent properties corpus FAIL; see per-fixture diagnostics above")

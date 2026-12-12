@@ -1,5 +1,12 @@
 # Текущее состояние проекта
 
+## P3.2h.2c.3a-R1 — Actual properties corpus diagnostic and fixture repair — CI pending (2026-12-12)
+
+P3.2h.2c.3a combined FAIL [Actions 48937437321](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48937437321), revision 6bfc39ec196b0e1fed41b36c5c044dfe5348ab7df5764b4ae54134148a348113; Linux job 150514062874 compiled all targets, 81/81 CTests, checksum independent oracle 316/316, HEIF performance 12/12 and all earlier Linux oracle steps PASS, cumulative HEIF large speedup 1.570813x (repeat, no codec change). New properties probe returned 1; Python check=True/capture_output hid both output streams, so exact failing field/fixture not established. Windows job 150519830575 skipped due to required Linux gate. Do not advance to .3b or GUI.
+
+R1 test-only: expose stdout/stderr, collect all per-fixture property mismatches and phase-specific exceptions instead of aborting first, preserve FAIL report and fixture artifact even on failure, assert all 19 cases and exact expected values. Fix independently identified odd-offset test ExifIFD by aligning ASCII payloads and nested IFD, add EXIF version 0232 and exact three camera rows to demonstrate traversal and unknown MakerNote omission. Follow actual APNG animation admission path without requiring unrelated static decode first. No expectations weakened, no production code or main changes; no local compile/run (repository unavailable to local runtime). This repairs diagnostics and definite fixture defect, not a claim of root-cause resolution; remaining mismatches, if any, must be corrected before .3a PASS. Windows same-run hashes and full prior gates remain mandatory. Next .3b after combined PASS.
+
+
 ## P3.2h.2c.3a — Independent actual image properties matrix — CI pending (2026-12-12)
 
 P3.2h.2c.2 combined PASS [Actions 48933208413](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48933208413), qualified d044a53eea2eedaebc55d73e05d785476ab6233869c55c5cdabaafc25c3001c3; Linux job 150500246514 81/81 CTests, 659 bounded technical metadata cases; Windows job 150506435058 82/82, Windows checksum oracle 316/316 and native file qualification 35/35, HEIF Windows 12/12 and all prior workflow gates PASS. HEIF cumulative large speedup Linux 1.587920x, Windows 1.523716x (repeat, no new codec optimization). [Qualified EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48933208413/artifacts/16600405168). .2c.2 closed.
