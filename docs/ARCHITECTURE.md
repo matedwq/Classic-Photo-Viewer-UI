@@ -45,7 +45,7 @@ cpv_visual_probe компилируется из того же src/main.cpp с C
 
 ## Графика
 
-Из локального Windows 10 PhotoViewer.dll извлечены 119 PNG (114 уникальных), 761262 байта raw; dedup 637023. Три icon groups одинаковы: 16 кадров с 16/24/32/48/64 px в различных глубинах и 256px PNG; PE icon сверяется побайтово. 119 PNG — 8-bit RGB/RGBA, noninterlaced. PNG pixel oracle: 554972 pixels, 2219888 BGRA sample bytes exact.
+Из локального Windows 10 historical Windows reference module извлечены 119 PNG (114 уникальных), 761262 байта raw; dedup 637023. Три icon groups одинаковы: 16 кадров с 16/24/32/48/64 px в различных глубинах и 256px PNG; PE icon сверяется побайтово. 119 PNG — 8-bit RGB/RGBA, noninterlaced. PNG pixel oracle: 554972 pixels, 2219888 BGRA sample bytes exact.
 
 Финальный выбор P1.2b.3c: **DEFLATE Dynamic depth 128** (341952 bytes + 952 bytes refs = 342904). Сравнение linked EXE: baseline 370176, raw 1015296, LZSS 761344, LZSS+Huffman 747008, fixed 751104, dynamic 732672 bytes. Это диагностические варианты, не текущий EXE. Иные compression methods остаются в исходниках и инструментах; не подключать в production без необходимости. Generated artwork хранится на раннере; не коммитить исходные изображения/ресурсные массивы Microsoft.
 
