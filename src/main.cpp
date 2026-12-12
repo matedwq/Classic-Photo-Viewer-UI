@@ -95,11 +95,13 @@ public:
 };
 std::unique_ptr<ViewerPlayback> animation;
 unsigned animationTurns=0;
-POINT pan{}, lastMouse{};
+cpv::zoom_model::Point pan{};
+POINT lastMouse{};
 int dpi=96;
 int wheelRemainder=0;
 double fit(HWND hwnd);
 void clampPan(HWND hwnd);
+void setZoom(HWND hwnd,double target,std::optional<cpv::zoom_model::Point> cursor={});
 void invalidateView(HWND hwnd);
 int px(int n){return MulDiv(n,dpi,96);}
 #ifdef CPV_EMBEDDED_GRAPHICS
@@ -269,9 +271,7 @@ LRESULT CALLBACK zoomPopupProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             auto owner=GetWindow(hwnd,GW_OWNER);
             if(owner&&image.width){
                 int pos=static_cast<int>(SendMessageW(zoomTrack,TBM_GETPOS,0,0));
-                const bool wasFit=zoom==0;
-                zoom=pos==cpv::zoom_model::steps?0:cpv::zoom_model::from_position(pos,fit(owner));
-                clampPan(owner);if(wasFit!=(zoom==0))refreshButtons();invalidateView(owner);
+                setZoom(owner,cpv::zoom_model::from_position(pos,fit(owner)));
             }
             return 0;
         }
@@ -605,21 +605,34 @@ double fit(HWND hwnd) {
     return std::max(0.00001,std::min({1.0,double(std::max(1L,r.right))/image.width,double(std::max(1L,r.bottom))/image.height}));
 }
 void clampPan(HWND hwnd){
-    RECT r=viewRect(hwnd);double z=zoom>0?zoom:fit(hwnd);
-    LONG bx=static_cast<LONG>(std::max(0.0,(image.width*z-r.right)/2));
-    LONG by=static_cast<LONG>(std::max(0.0,(image.height*z-r.bottom)/2));
-    pan.x=std::clamp(pan.x,-bx,bx);pan.y=std::clamp(pan.y,-by,by);
+    const auto r=viewRect(hwnd);
+    if(!image.width||!image.height){pan={};return;}
+    pan=cpv::zoom_model::clamp_pan(r.right,r.bottom,image.width,image.height,zoom>0?zoom:fit(hwnd),pan);
 }
-void scale(HWND hwnd,double factor) {
-    if(!image.width) return;
-    const auto f=fit(hwnd);
-    const auto z=cpv::zoom_model::apply_factor(zoom>0?zoom:f,factor,f);
+cpv::zoom_model::Rect photoRect(HWND hwnd){
+    const auto r=viewRect(hwnd);
+    return cpv::zoom_model::draw_rect(r.right,r.bottom,image.width,image.height,zoom>0?zoom:fit(hwnd),pan);
+}
+void setZoom(HWND hwnd,double target,std::optional<cpv::zoom_model::Point> cursor){
+    if(!image.width||!image.height)return;
+    const auto f=fit(hwnd),oldZ=zoom>0?zoom:f;
+    const auto z=std::clamp(target,f,cpv::zoom_model::maximum);
+    const auto next=z<=f*(1+1e-12)?0:z;
+    if(zoom==next)return;
+    const auto r=viewRect(hwnd);
     const bool wasFit=zoom==0;
-    zoom=z==f?0:z;clampPan(hwnd);
+    if(next==0)pan={};
+    else pan=cpv::zoom_model::anchored_pan(r.right,r.bottom,image.width,image.height,oldZ,z,pan,cursor);
+    zoom=next;
 #ifdef CPV_EMBEDDED_GRAPHICS
     if(wasFit!=(zoom==0))refreshButtons();else syncZoomTrack(hwnd);
 #endif
     invalidateView(hwnd);
+}
+void scale(HWND hwnd,double factor,std::optional<cpv::zoom_model::Point> cursor={}){
+    if(!image.width)return;
+    const auto f=fit(hwnd);
+    setZoom(hwnd,cpv::zoom_model::apply_factor(zoom>0?zoom:f,factor,f),cursor);
 }
 void rotate(HWND hwnd,bool clockwise) {
     if(!image.width) return;
@@ -680,8 +693,8 @@ void paintClient(HWND hwnd,HDC dc){
 #endif
         if(!RectVisible(dc,&view))return;
         if(image.width && view.bottom>0) {
-            double z=zoom>0?zoom:fit(hwnd);
-            int w=std::max(1,int(std::min(100000000.0,image.width*z))), h=std::max(1,int(std::min(100000000.0,image.height*z)));
+            const auto photo=photoRect(hwnd);
+            const int w=photo.right-photo.left,h=photo.bottom-photo.top;
             BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=static_cast<LONG>(image.width);
             bi.bmiHeader.biHeight=-static_cast<LONG>(image.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
             int saved=SaveDC(dc);IntersectClipRect(dc,0,0,view.right,view.bottom);
@@ -702,7 +715,7 @@ void paintClient(HWND hwnd,HDC dc){
                     display=alphaDisplay.data();
                 }catch(...){resetAlphaDisplay();if(saved)RestoreDC(dc,saved);return;}
             }
-            StretchDIBits(dc,(view.right-w)/2+pan.x,(view.bottom-h)/2+pan.y,w,h,0,0,image.width,image.height,display,&bi,DIB_RGB_COLORS,SRCCOPY);
+            StretchDIBits(dc,photo.left,photo.top,w,h,0,0,image.width,image.height,display,&bi,DIB_RGB_COLORS,SRCCOPY);
             if(saved) RestoreDC(dc,saved);
         } else { SetBkMode(dc,TRANSPARENT); DrawTextW(dc,L"Open or drop an image",-1,&view,DT_CENTER|DT_VCENTER|DT_SINGLELINE); }
         return;
@@ -838,7 +851,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_LBUTTONDOWN:
         if(image.width && zoom>fit(hwnd) && GET_Y_LPARAM(lp)<viewRect(hwnd).bottom){dragging=true;lastMouse={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};SetCapture(hwnd);SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));}return 0;
     case WM_MOUSEMOVE:
-        if(dragging){POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};const POINT before=pan;pan.x+=p.x-lastMouse.x;pan.y+=p.y-lastMouse.y;lastMouse=p;clampPan(hwnd);if(pan.x!=before.x||pan.y!=before.y)invalidateView(hwnd);}return 0;
+        if(dragging){POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};const auto before=pan;pan.x+=p.x-lastMouse.x;pan.y+=p.y-lastMouse.y;lastMouse=p;clampPan(hwnd);if(pan.x!=before.x||pan.y!=before.y)invalidateView(hwnd);}return 0;
     case WM_LBUTTONUP:if(dragging){dragging=false;ReleaseCapture();}return 0;
     case WM_CAPTURECHANGED:dragging=false;return 0;
     case WM_TIMER:
@@ -859,7 +872,22 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_MOUSEWHEEL:{
         wheelRemainder+=GET_WHEEL_DELTA_WPARAM(wp);
         const int notches=wheelRemainder/WHEEL_DELTA;wheelRemainder%=WHEEL_DELTA;
-        if(notches)scale(hwnd,std::pow(1.25,notches));
+        if(notches){
+            // Wheel lParam is signed screen coordinates, unlike WM_MOUSEMOVE.
+            POINT screen{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)},client=screen;
+            std::optional<cpv::zoom_model::Point> cursor;
+            if(ScreenToClient(hwnd,&client)){
+                bool onViewer=true;
+#ifdef CPV_EMBEDDED_GRAPHICS
+                if(zoomPopup&&IsWindowVisible(zoomPopup)){
+                    RECT popup{};if(GetWindowRect(zoomPopup,&popup)&&PtInRect(&popup,screen))onViewer=false;
+                }
+#endif
+                if(IsWindowVisible(hwnd)&&WindowFromPoint(screen)!=hwnd)onViewer=false;
+                if(onViewer)cursor=cpv::zoom_model::Point{double(client.x),double(client.y)};
+            }
+            scale(hwnd,std::pow(1.25,notches),cursor);
+        }
         return 0;
     }
     case WM_CONTEXTMENU:{
@@ -1097,7 +1125,7 @@ bool verifyBufferedInteraction(HWND hwnd,const fs::path& fixture,std::ostream& l
     unsigned frames=1;
     // Wheel zoom and drag messages exercise the production state changes.
     for(unsigned i=0;i<12;++i){
-        SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,120),0);
+        SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,120),MAKELPARAM(-30000,-30000));
         if(!checkFrame()||clientBackBuffer.bitmap()!=buffer)return false;
         ++frames;
     }
@@ -1105,7 +1133,7 @@ bool verifyBufferedInteraction(HWND hwnd,const fs::path& fixture,std::ostream& l
     const int x=view.right/2,y=view.bottom/2;
     SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,y));
     if(!dragging)return false;
-    POINT initialPan=pan;
+    const auto initialPan=pan;
     for(unsigned i=1;i<=16;++i){
         SendMessageW(hwnd,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(x+int(i)*3,y+int(i)*2));
         if(!checkFrame()||clientBackBuffer.bitmap()!=buffer){SendMessageW(hwnd,WM_LBUTTONUP,0,0);return false;}
@@ -1115,7 +1143,7 @@ bool verifyBufferedInteraction(HWND hwnd,const fs::path& fixture,std::ostream& l
     if(dragging||(pan.x==initialPan.x&&pan.y==initialPan.y))return false;
     // A view-only presentation must not touch pixels in the toolbar.
     const auto prior=presented.read();
-    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(-120)),0);
+    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(-120)),MAKELPARAM(-30000,-30000));
     paintClient(hwnd,reference.dc);
     if(!paintBuffered(hwnd,presented.dc,view))return false;
     const auto actual=presented.read(),expected=reference.read();
@@ -1146,9 +1174,9 @@ bool verifyZoomNavigation(HWND hwnd,const fs::path& dir,const fs::path& fixture,
     if(pan.x<0||pan.y<0||pan.x>=100000||pan.y>=100000)return false;
     position(100);if(zoom!=0||pan.x||pan.y)return false;
     closeZoomPopup();if(zoomPopup||zoomTrack)return false;
-    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,60),0);if(zoom!=0)return false;
-    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,60),0);if(std::abs(zoom-1.25*fit(hwnd))>1e-9)return false;
-    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(-120)),0);if(zoom!=0)return false;
+    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,60),MAKELPARAM(-30000,-30000));if(zoom!=0)return false;
+    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,60),MAKELPARAM(-30000,-30000));if(std::abs(zoom-1.25*fit(hwnd))>1e-9)return false;
+    SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(-120)),MAKELPARAM(-30000,-30000));if(zoom!=0)return false;
     SendMessageW(hwnd,WM_COMMAND,Actual,0);if(zoom!=1)return false;
     SendMessageW(hwnd,WM_COMMAND,Fit,0);if(zoom!=0)return false;
     rotate(hwnd,true);if(image.width!=source.height||image.height!=source.width)return false;
@@ -1161,6 +1189,54 @@ bool verifyZoomNavigation(HWND hwnd,const fs::path& dir,const fs::path& fixture,
     if(!load(hwnd,fixture.wstring(),true))return false;
     log<<"Zoom/navigation: native trackbar 0/50/100, wheel accumulation, fit/actual, pan bounds, corrupt skip, edges, wrap, rotation reset, unchanged fixture bytes PASS\n";
     return true;
+}
+bool verifyAnchoredZoom(HWND hwnd,const fs::path& fixture,std::ostream& log){
+    auto check=[&](bool ok,const char* what){log<<"Anchored zoom "<<what<<": "<<(ok?"PASS":"FAIL")<<"\n";log.flush();return ok;};
+    if(!load(hwnd,fixture.wstring(),true))return false;
+    const auto source=image.pixels;const auto snapshot=currentSnapshot;
+    auto view=viewRect(hwnd);
+    // Start at a scale where both axes exceed the viewport with room to pan.
+    // Use a larger independent image if the runner desktop is exceptionally large.
+    const auto z=std::max(double(view.right)/image.width,double(view.bottom)/image.height)*1.6;
+    if(z>10||z<=fit(hwnd))return check(false,"test viewport range");
+    setZoom(hwnd,z);
+    const int x=view.right/2,y=view.bottom/2;
+    SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,y));
+    SendMessageW(hwnd,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(x+31,y-23));
+    SendMessageW(hwnd,WM_LBUTTONUP,0,0);
+    if(!check(std::abs(pan.x)>0&&std::abs(pan.y)>0&&!dragging,"actual drag"))return false;
+    auto sendWheel=[&](int delta,int cx,int cy){
+        POINT pt{cx,cy};if(!ClientToScreen(hwnd,&pt))return false;
+        SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(delta)),MAKELPARAM(pt.x,pt.y));return true;
+    };
+    auto sameRect=[](const auto& a,const auto& b){return a.left==b.left&&a.top==b.top&&a.right==b.right&&a.bottom==b.bottom;};
+    auto errorAt=[](const auto& old,const auto& now,double ax,double ay){
+        return std::max(std::abs(now.left+(ax-old.left)*double(now.right-now.left)/(old.right-old.left)-ax),
+                        std::abs(now.top+(ay-old.top)*double(now.bottom-now.top)/(old.bottom-old.top)-ay));
+    };
+    const int ax=x+view.right/9,ay=y-view.bottom/10;
+    const auto start=photoRect(hwnd);const auto startPan=pan;const double startZoom=zoom;
+    if(!sendWheel(60,ax,ay)||!check(zoom==startZoom&&sameRect(start,photoRect(hwnd)),"partial wheel no movement"))return false;
+    if(!sendWheel(60,ax,ay)||!check(std::abs(zoom-startZoom*1.25)<1e-9&&errorAt(start,photoRect(hwnd),ax,ay)<=1.0,"cursor anchor after pan"))return false;
+    if(!sendWheel(-120,ax,ay)||!check(std::abs(zoom-startZoom)<1e-9&&sameRect(start,photoRect(hwnd)),"cursor round trip"))return false;
+    for(int i=0;i<30;++i)if(!sendWheel(120,ax,ay)||!sendWheel(-120,ax,ay))return false;
+    if(!check(sameRect(start,photoRect(hwnd))&&std::abs(pan.x-startPan.x)<1e-7&&std::abs(pan.y-startPan.y)<1e-7,"30 cycles no drift"))return false;
+    const auto before=photoRect(hwnd);
+    if(!sendWheel(120,x,view.bottom+5)||!check(errorAt(before,photoRect(hwnd),view.right/2.0,view.bottom/2.0)<=1.0,"outside photo visible centre"))return false;
+    if(!sendWheel(-120,x,view.bottom+5)||!check(sameRect(before,photoRect(hwnd)),"outside round trip"))return false;
+    if(!sendWheel(240,ax,ay)||!check(std::abs(zoom-std::min(16.0,startZoom*1.5625))<1e-9,"multi-notch wheel"))return false;
+    setZoom(hwnd,16);
+    const auto maximumRect=photoRect(hwnd);const auto maximumPan=pan;
+    if(!sendWheel(120,ax,ay)||!check(zoom==16&&sameRect(maximumRect,photoRect(hwnd))&&pan.x==maximumPan.x&&pan.y==maximumPan.y,"maximum no jump"))return false;
+    pan={1e8,-1e8};clampPan(hwnd);
+    const auto edge=photoRect(hwnd);
+    if(!check(edge.left<=0&&edge.top<=0&&edge.right>=view.right&&edge.bottom>=view.bottom,"edge clamp no blank"))return false;
+    SendMessageW(hwnd,WM_COMMAND,Fit,0);
+    if(!check(zoom==0&&pan.x==0&&pan.y==0,"fit resets"))return false;
+    SendMessageW(hwnd,WM_COMMAND,Actual,0);
+    if(!check(zoom==1&&pan.x==0&&pan.y==0,"actual resets"))return false;
+    if(!check(image.pixels==source&&currentSnapshot==snapshot&&snapshot&&cpv::snapshot_file(fixture)==*snapshot,"source bytes identity and pixels"))return false;
+    resetView();return true;
 }
 bool verifyFullscreenSlideshow(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::ostream& log){
     auto first=dir/L"navigation-fixtures"/L"01.bmp",last=dir/L"navigation-fixtures"/L"03.bmp";
@@ -1898,6 +1974,7 @@ int visualProbe(HWND hwnd,const fs::path& dir,const fs::path& dll){
         if(!verifyUiContract(hwnd,log)){log<<"UI contract FAIL\n";return 38;}
         if(!verifyBufferedInteraction(hwnd,fixture,log)){log<<"Buffered interaction FAIL\n";return 43;}
         if(!verifyZoomNavigation(hwnd,dir,fixture,log)){log<<"Zoom/navigation FAIL\n";return 39;}
+        if(!verifyAnchoredZoom(hwnd,fixture,log)){log<<"Anchored zoom FAIL\n";return 44;}
         if(!verifyFullscreenSlideshow(hwnd,dir,fixture,log)){log<<"Fullscreen/slideshow FAIL\n";return 40;}
         for(int d:{96,120}){
             dpi=d;RECT wanted{0,0,px(900),px(600)};
