@@ -6,7 +6,7 @@ A native portable image viewer recreating the familiar classic Windows Photo Vie
 
 - Open or drag and drop images, navigate mixed-format folders with keyboard and toolbar, fit/actual size, memory-only rotation, fullscreen and slideshow.
 - Cursor-anchored wheel zoom up to 16x, current visible-centre fallback outside the photograph, precise panning and buffered rendering.
-- Right-click the photo viewport for **Checksums** and **Properties**. Five native file digests (CRC32, MD5, SHA1, SHA256, SHA512) calculated only on request; progress, cancellation, Copy Value and Copy All.
+- Right-click the photo viewport for **Checksums** and **Properties**. Five native file digests (CRC32, MD5, SHA1, SHA256, SHA512) calculated only on request; progress, cancellation, individual digest copy and Copy All. The fixed-size Checksums dialog uses equal-height rows, neutral filename heading and blue verification icons; Properties provides Copy Value and Copy All.
 - On-demand file, image and camera properties: actual format and codec, dimensions, bit depth, available compression/colour/alpha information, embedded EXIF and GPS, available lens/capture data, separate filesystem and embedded timestamps, and a bounded subset of Canon MakerNote. Absent or invalid fields are omitted. Metadata support is not exhaustive and other vendor MakerNotes are not decoded.
 - Read-only source access: no save, rename, delete, source modification, metadata editing, sidecars or persistence of transformations. Reopening restores original display orientation; checksum/inspection rejects a changed source snapshot. Checksums are not precomputed during viewing.
 - Native animation playback for supported APNG, GIF and WebP. Alpha compositing for qualified formats.
@@ -60,4 +60,4 @@ Explicitly unsupported/deferred:
 
 ## License
 
-Original project code: MIT, author matedwq. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) for applicable WebP BSD terms. Development and qualification materials remain on [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp). This source candidate does not itself constitute a published stable binary.
+Original project code: MIT, author matedwq. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) for applicable WebP BSD terms. Development and qualification materials remain on [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp). This clean source tree excludes captured Windows artwork and test fixtures. See the development branch for qualification records.
