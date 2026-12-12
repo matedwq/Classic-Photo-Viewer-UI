@@ -1,7 +1,7 @@
-name: P1 native viewer build
+name: P3.3 Native AVIF development and regression
 on:
   push:
-    branches: [main, P1_native_ui_bmp]
+    branches: [P3.3_native_avif]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
