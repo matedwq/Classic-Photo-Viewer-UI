@@ -1,0 +1,71 @@
+name: Archive retired development branches
+on:
+  push:
+    branches: [P3.3_native_avif]
+    paths: ['.github/workflows/release-archive-branches.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: read
+concurrency:
+  group: cpv-retire-branches-once
+  cancel-in-progress: false
+jobs:
+  archive:
+    runs-on: [self-hosted, Windows, X64, cpv]
+    steps:
+      - name: Preserve old references and remove only approved obsolete branches
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -ne 'matedwq/Classic-Photo-Viewer-UI' -or $env:GITHUB_REF -ne 'refs/heads/P3.3_native_avif') { throw 'Wrong repository or branch' }
+          $api = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY"
+          $headers = @{Authorization="Bearer $env:CPV_TOKEN"; Accept='application/vnd.github+json'; 'X-GitHub-Api-Version'='2022-11-28'}
+          function Get-Api([string]$path) { Invoke-RestMethod -Uri "$api$path" -Headers $headers }
+          function Find-Ref([string]$path) {
+              try { Get-Api $path }
+              catch { if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { return $null }; throw }
+          }
+          $old = '97a78e98729cead64935c2582be655e4dda9b7c7bcefbbe9f3b45f4231cee059'
+          $starter = '66b688e1acfc9e9d4478d41625890eef6ecb3cd7a89ccb421fcaddebcb0a3f95'
+          $archive = '2fafaf9e159dc4b5c37e6caa06523b784714defec8108273d4eb56a746cc9fb4'
+          $tag = 'archive/0.0.4-before-self-contained'
+          $stable = (Get-Api '/git/ref/tags/0.0.4').object.sha
+          $main = (Get-Api '/git/ref/heads/main').object.sha
+          $next = (Get-Api '/git/ref/heads/P3.3_native_avif').object.sha
+          if ($next -ne $env:GITHUB_SHA) { throw 'New branch moved' }
+          $tip = Get-Api "/git/commits/$next"
+          $parent = Get-Api "/git/commits/$starter"
+          if ($tip.parents.Count -ne 1 -or $tip.parents[0].sha -ne $starter -or $parent.parents.Count -ne 1 -or $parent.parents[0].sha -ne $old) { throw 'Expected exact development ancestry' }
+          $obsolete = @{
+            'P1_native_ui_bmp' = $old
+            'release-candidate-0.0.4' = $archive
+            'archive/main-before-0.0.4-self-contained' = $archive
+          }
+          foreach ($name in $obsolete.Keys) {
+              $r = Find-Ref "/git/ref/heads/$name"
+              if ($null -ne $r -and $r.object.sha -ne $obsolete[$name]) { throw "Obsolete branch moved: $name" }
+          }
+          $pulls = Get-Api '/pulls?state=open&per_page=100'
+          foreach ($pr in $pulls) {
+              if ($obsolete.ContainsKey($pr.head.ref) -or $obsolete.ContainsKey($pr.base.ref)) { throw "Open pull request uses obsolete branch: $($pr.number)" }
+          }
+          $existing = Find-Ref "/git/ref/tags/$tag"
+          if ($null -eq $existing) {
+              $payload = @{ref="refs/tags/$tag";sha=$archive} | ConvertTo-Json
+              $null = Invoke-RestMethod -Method Post -Uri "$api/git/refs" -Headers $headers -ContentType 'application/json' -Body $payload
+          }
+          if ((Get-Api "/git/ref/tags/$tag").object.sha -ne $archive) { throw 'Archival ref mismatch' }
+          Write-Output "Old clean candidate preserved under $tag"
+          foreach ($name in $obsolete.Keys) {
+              $r = Find-Ref "/git/ref/heads/$name"
+              if ($null -eq $r) { continue }
+              if ($r.object.sha -ne $obsolete[$name]) { throw "Ref moved immediately before deletion: $name" }
+              $null = Invoke-RestMethod -Method Delete -Uri "$api/git/refs/heads/$name" -Headers $headers
+              if ($null -ne (Find-Ref "/git/ref/heads/$name")) { throw "Deletion failed: $name" }
+              Write-Output "Retired branch: $name"
+          }
+          if ((Get-Api '/git/ref/heads/main').object.sha -ne $main -or (Get-Api '/git/ref/tags/0.0.4').object.sha -ne $stable -or (Get-Api '/git/ref/heads/P3.3_native_avif').object.sha -ne $next) { throw 'Protected reference changed during maintenance' }
+          Write-Output 'Main, stable tag and active development ref unchanged; retired branches removed'

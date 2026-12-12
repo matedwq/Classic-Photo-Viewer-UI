@@ -13,3 +13,6 @@ Added native bounded AV1 low-overhead OBU framing (src/av1_obu.hpp/.cpp, tests/a
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.
+
+## Branch maintenance
+One-time guarded maintenance workflow retires P1_native_ui_bmp (history reachable from P3.3_native_avif) and both duplicate old candidate/backup branch refs after preserving their exact commit under archive/0.0.4-before-self-contained. It checks open PRs, exact SHA values, new branch ancestry and preserves Main and 0.0.4 release tag. Execution pending at commit creation. New P3.3a1 CI: [49013897040](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49013897040).
