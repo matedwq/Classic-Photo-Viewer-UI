@@ -60,4 +60,4 @@ Explicitly unsupported/deferred:
 
 ## License
 
-Original project code: MIT, author matedwq. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) for applicable WebP BSD terms. Development and qualification materials remain on [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp). This source tree contains compressed graphics arrays and excludes test fixtures. See the development branch for qualification records.
+Original project code: MIT, author matedwq. See [LICENSE](LICENSE) for applicable WebP BSD terms. Development and qualification materials remain on [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp). This source tree contains compressed graphics arrays and excludes test fixtures. See the development branch for qualification records.
