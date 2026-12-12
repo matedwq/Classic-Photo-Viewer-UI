@@ -1,4 +1,4 @@
-name: Verify 0.0.4 clean source candidate (no publication)
+name: Final 0.0.4 R3 qualification and clean Main promotion
 on:
   push:
     branches: [P1_native_ui_bmp]
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 env:
   CPV_SOURCE: release-source-${{ github.run_id }}-${{ github.run_attempt }}
-  CPV_MAIN: 624ce79aabdad4a8f799ee1a617bcbcd9a5f99073b8e889444fd8365b25d15b1
+  CPV_MAIN: 2fafaf9e159dc4b5c37e6caa06523b784714defec8108273d4eb56a746cc9fb4
 jobs:
   clean-main-build:
     runs-on: [self-hosted, Windows, X64, cpv]
@@ -121,10 +121,115 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $headers = @{ Authorization = "Bearer $env:CPV_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
           $root = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY"
-          $run = Invoke-RestMethod -Headers $headers -Uri "$root/actions/runs/48989549560"
-          if ($run.head_sha -ne '4fbe18c2af31113e9464b0400e6ce8adebb8a0ea9ac2de40bd578786b7f53548' -or $run.status -ne 'completed' -or $run.conclusion -ne 'success') { throw 'RC qualification mismatch' }
-          $artifact = Invoke-RestMethod -Headers $headers -Uri "$root/actions/artifacts/16623894787"
-          if ($artifact.expired -or $artifact.workflow_run.id -ne 48989549560 -or $artifact.digest -ne 'sha256:3556491095fddb0e649b7c371b42fc0de040c8c138bd364ffb0fdc97ac8acd42') { throw 'RC artifact mismatch' }
+          $run = Invoke-RestMethod -Headers $headers -Uri "$root/actions/runs/48996141143"
+          if ($run.head_sha -ne '1d65ed022867ee0dbadd034ddfd5ceac85602f53bc1dcbce751d24a8c8bd23c5' -or $run.status -ne 'completed' -or $run.conclusion -ne 'success') { throw 'RC qualification mismatch' }
+          $artifact = Invoke-RestMethod -Headers $headers -Uri "$root/actions/artifacts/16627530240"
+          if ($artifact.expired -or $artifact.workflow_run.id -ne 48996141143 -or $artifact.digest -ne 'sha256:dc95be262200d57b9ac2013ef0eba76a26646e9af0ce08bfaa9e954210d017c4') { throw 'RC artifact mismatch' }
           $repo = Invoke-RestMethod -Headers $headers -Uri $root
           Write-Output "RC artifact metadata PASS; repository private=$($repo.private); no release or artwork downloaded/published."
-
+  exact-binary:
+    needs: clean-main-build
+    runs-on: [self-hosted, Linux, X64, cpv]
+    steps:
+      - name: Verify qualified artifact bytes, PE report and clean source provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,hashlib,io,zipfile,base64,struct
+          repo=os.environ["GITHUB_REPOSITORY"]
+          if repo!="matedwq/Classic-Photo-Viewer-UI": raise RuntimeError("unexpected repo")
+          root="https://api.github.com/repos/"+repo
+          token=os.environ["GH_TOKEN"]
+          candidate="2fafaf9e159dc4b5c37e6caa06523b784714defec8108273d4eb56a746cc9fb4"
+          qualified="1d65ed022867ee0dbadd034ddfd5ceac85602f53bc1dcbce751d24a8c8bd23c5"
+          run_id=48996141143
+          def request(url,method="GET",payload=None,typ="application/json"):
+              headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Content-Type":typ,"User-Agent":"CPV-release"}
+              return urllib.request.urlopen(urllib.request.Request(url,data=payload,headers=headers,method=method),timeout=60)
+          def api(path,method="GET",data=None):
+              with request(root+path,method,None if data is None else json.dumps(data).encode()) as response:
+                  return json.load(response)
+          run=api("/actions/runs/"+str(run_id))
+          if run["head_sha"]!=qualified or run["status"]!="completed" or run["conclusion"]!="success": raise RuntimeError("qualification mismatch")
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          def artifact(aid,expected_digest,filename,multiple=False):
+              meta=api("/actions/artifacts/"+str(aid))
+              if meta["expired"] or meta["workflow_run"]["id"]!=run_id or meta.get("digest")!=expected_digest: raise RuntimeError("artifact metadata mismatch")
+              try:
+                  response=opener.open(urllib.request.Request(root+"/actions/artifacts/"+str(aid)+"/zip",headers={"Authorization":"Bearer "+token,"User-Agent":"CPV-release"}),timeout=60)
+                  with response: raw=response.read()
+              except urllib.error.HTTPError as err:
+                  if err.code not in (301,302,303,307,308): raise
+                  location=err.headers["Location"]
+                  if not location.startswith("https://"): raise RuntimeError("unsafe redirect")
+                  with urllib.request.urlopen(location,timeout=60) as response: raw=response.read()
+              if "sha256:"+hashlib.sha256(raw).hexdigest()!=expected_digest: raise RuntimeError("artifact archive hash mismatch")
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  if (not multiple and z.namelist()!=[filename]) or z.namelist().count(filename)!=1: raise RuntimeError("unexpected artifact contents")
+                  return z.read(filename)
+          # Same-run dependency requires successful clean-main-build before this job.
+          if api("/branches/release-candidate-0.0.4")["commit"]["sha"]!=candidate: raise RuntimeError("source candidate moved")
+          def tree(revision):
+              t=api("/git/trees/"+revision+"?recursive=1")
+              if t["truncated"]: raise RuntimeError("truncated tree")
+              return {x["path"]:x for x in t["tree"] if x["type"]=="blob"}
+          original,source=tree(qualified),tree(candidate)
+          src={k:v for k,v in source.items() if k.startswith("src/")}
+          if len(source)!=160 or len(src)!=155 or any(original[k]["sha"]!=v["sha"] for k,v in src.items()): raise RuntimeError("source inventory or identity mismatch")
+          if set(source)-set(src)!={".gitignore","CMakeLists.txt","README.md","LICENSE","THIRD_PARTY_NOTICES.txt"}: raise RuntimeError("unexpected source inventory")
+          exe=artifact(16627530240,"sha256:dc95be262200d57b9ac2013ef0eba76a26646e9af0ce08bfaa9e954210d017c4","ClassicPhotoViewer.exe")
+          pe=json.loads(artifact(16627555424,"sha256:6c9dff312969a9f0b132408e3d5adde99f14f697b4ae8ce70491059d443a5434","release-pe.json").decode("utf-8-sig"))
+          digest=hashlib.sha256(exe).hexdigest()
+          if len(exe)!=1400320 or pe["bytes"]!=len(exe) or pe["sha256"].lower()!=digest or pe["version"]!="0.0.4" or pe["product_version"]!="0.0.4" or pe["architecture"]!="AMD64" or pe["status"]!="PASS" or pe["author"]!="matedwq" or pe["delay_imports"]!=0: raise RuntimeError("qualified EXE or PE report mismatch")
+          offset=struct.unpack_from("<I",exe,60)[0]
+          if exe[:2]!=b"MZ" or exe[offset:offset+4]!=b"PE\0\0" or struct.unpack_from("<H",exe,offset+4)[0]!=0x8664 or struct.unpack_from("<H",exe,offset+24)[0]!=0x20b or struct.unpack_from("<H",exe,offset+24+68)[0]!=2: raise RuntimeError("independent PE header mismatch")
+          if set(pe["imports"])!={"COMCTL32.DLL","USER32.DLL","GDI32.DLL","SHELL32.DLL","COMDLG32.DLL","KERNEL32.DLL"}: raise RuntimeError("unexpected import set")
+          notice=base64.b64decode(api("/contents/THIRD_PARTY_NOTICES.txt?ref="+candidate)["content"])
+          if b"Copyright (c) 2010, Google Inc." not in notice or b"POSSIBILITY OF SUCH DAMAGE." not in notice: raise RuntimeError("BSD notice missing")
+          print("Exact RC EXE SHA256:",digest,flush=True)
+          print("Exact RC EXE bytes:",len(exe),flush=True)
+          print("Clean source identity: 155/155; total 160 files PASS",flush=True)
+          print("Archive hashes, EXE hash vs independent PE report, architecture, version, six OS imports and notices PASS",flush=True)
+          print("Repository private:",api("")["private"],flush=True)
+          print("Current main:",api("/branches/main")["commit"]["sha"],flush=True)
+          print("Exact binary and source integrity PASS; no publication by this job",flush=True)
+          PY
+  promote-clean-main:
+    needs: [clean-main-build, exact-binary]
+    runs-on: [self-hosted, Linux, X64, cpv]
+    permissions:
+      contents: write
+    steps:
+      - name: Promote exact clean source candidate after both required checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,json,urllib.request
+          repo=os.environ["GITHUB_REPOSITORY"]
+          if repo!="matedwq/Classic-Photo-Viewer-UI": raise RuntimeError("unexpected repo")
+          root="https://api.github.com/repos/"+repo
+          candidate="2fafaf9e159dc4b5c37e6caa06523b784714defec8108273d4eb56a746cc9fb4"
+          old="6be34b856d3c4c1b508a40219fef53bbff5122bfdd28ac6171ecaf85b0b3edab"
+          def api(path,method="GET",data=None):
+              req=urllib.request.Request(root+path,data=None if data is None else json.dumps(data).encode(),method=method,headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json","User-Agent":"CPV-release"})
+              with urllib.request.urlopen(req,timeout=60) as response: return json.load(response)
+          if api("/git/ref/heads/release-candidate-0.0.4")["object"]["sha"]!=candidate: raise RuntimeError("candidate moved")
+          current=api("/git/ref/heads/main")["object"]["sha"]
+          if current!=candidate:
+              if current!=old: raise RuntimeError("main moved unexpectedly")
+              compare=api("/compare/"+old+"..."+candidate)
+              if compare["status"]!="ahead" or compare["behind_by"]!=0: raise RuntimeError("not a fast-forward")
+              updated=api("/git/refs/heads/main","PATCH",{"sha":candidate,"force":False})
+              if updated["object"]["sha"]!=candidate: raise RuntimeError("main update failed")
+          if api("/git/ref/heads/main")["object"]["sha"]!=candidate: raise RuntimeError("main verification failed")
+          print("Clean main 0.0.4 promoted:",candidate,flush=True)
+          print("Binary release not published: original Windows artwork redistribution gate remains unresolved. Repository visibility unchanged.",flush=True)
+          PY
