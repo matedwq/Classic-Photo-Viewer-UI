@@ -1,0 +1,151 @@
+name: Publish 0.0.4 self-contained stable from clean root
+on:
+  push:
+    branches: [P1_native_ui_bmp]
+    paths: ['.github/workflows/release-0.0.4-publish.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: cpv-publish-0.0.4
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: [self-hosted, Windows, X64, cpv]
+    steps:
+      - name: Verify qualified local snapshot and publish exact clean root
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          if ($env:GITHUB_REPOSITORY -ne 'matedwq/Classic-Photo-Viewer-UI') { throw 'Unexpected repository' }
+          $qualified = '9ca2bf5104911097188ee82ac44617bf1530ab535a4721ab2c2c3900baa790e2'
+          $previous = '2fafaf9e159dc4b5c37e6caa06523b784714defec8108273d4eb56a746cc9fb4'
+          $expectedExe = '54C2EE58BF5AC0E610B4D207F9BE2401635C1E8E4A693DE8BC8BA0E2E3FCB3E2'
+          $tag = '0.0.4'
+          $backup = 'archive/main-before-0.0.4-self-contained'
+          $api = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY"
+          $headers = @{Authorization="Bearer $env:CPV_TOKEN"; Accept='application/vnd.github+json'; 'X-GitHub-Api-Version'='2022-11-28'}
+          function Get-Api([string]$path) { Invoke-RestMethod -Uri "$api$path" -Headers $headers }
+          function Assert-Absent([string]$path) {
+              try { $null = Get-Api $path }
+              catch { if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { return }; throw }
+              throw "Already exists: $path"
+          }
+          function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+          foreach ($id in @(49005224530,49005224547)) {
+              $r = Get-Api "/actions/runs/$id"
+              if ($r.head_sha -ne $qualified -or $r.status -ne 'completed' -or $r.conclusion -ne 'success') { throw "Required qualification failed: $id" }
+          }
+          if ((Get-Api '/git/ref/heads/main').object.sha -ne $previous) { throw 'Main moved; do not overwrite' }
+          Assert-Absent "/git/ref/tags/$tag"
+          Assert-Absent "/releases/tags/$tag"
+          Assert-Absent "/git/ref/heads/$backup"
+          $drafts = @(Get-Api '/releases?per_page=100' | ForEach-Object { $_ } | Where-Object { $_.tag_name -eq $tag })
+          if ($drafts.Count) { throw 'Release/draft already exists' }
+          $snapshot = Join-Path $env:LOCALAPPDATA 'ClassicPhotoViewer\self-contained-sources\0.0.4\49005224530-1'
+          $src = Join-Path $snapshot 'source'
+          $exe = Join-Path $snapshot 'ClassicPhotoViewer.exe'
+          $pe = Get-Content -LiteralPath (Join-Path $snapshot 'self-contained-pe.json') -Raw | ConvertFrom-Json
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $expectedExe -or (Get-Item -LiteralPath $exe).Length -ne 1400320 -or $pe.sha256 -ine $expectedExe -or $pe.status -ne 'PASS' -or $pe.version -ne '0.0.4' -or $pe.architecture -ne 'AMD64') { throw 'Qualified local EXE mismatch' }
+          $rows = ConvertFrom-Json -InputObject (Get-Content -LiteralPath (Join-Path $snapshot 'source-sha256.json') -Raw)
+          $expected = @{}
+          foreach ($r in $rows) {
+              if ($expected.ContainsKey($r.path)) { throw "Duplicate source path: $($r.path)" }
+              $expected.Add($r.path,$r)
+          }
+          $files = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force)
+          if ($expected.Count -ne 163 -or $files.Count -ne 163) { throw "Expected 163 source files; manifest=$($expected.Count) actual=$($files.Count)" }
+          foreach ($f in $files) {
+              $rel = $f.FullName.Substring($src.Length+1)
+              if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected reparse point: $rel" }
+              if (-not $expected.ContainsKey($rel)) { throw "Unexpected source file: $rel" }
+              $r = $expected[$rel]
+              if ($f.Length -ne $r.bytes -or (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash -ine $r.sha256) { throw "Source hash mismatch: $rel" }
+              if ($rel.Replace('\','/') -notmatch '^(src/[^/]+|CMakeLists\.txt|README\.md|LICENSE|THIRD_PARTY_NOTICES\.txt|\.gitignore)$') { throw "Unexpected production path: $rel" }
+          }
+          foreach ($required in @('src\packed_graphics.hpp','src\packed_app_icon.hpp','src\emit_app_icon.cpp')) {
+              if (-not $expected.ContainsKey($required)) { throw "Missing permanent C++ source: $required" }
+          }
+          Write-Output 'Qualified local snapshot: 163/163 source SHA256 and exact EXE PASS'
+          $work = Join-Path $env:GITHUB_WORKSPACE "stable-root-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if (Test-Path -LiteralPath $work) { throw 'Fresh publication directory required' }
+          Copy-Item -LiteralPath $src -Destination $work -Recurse
+          $readmePath = Join-Path $work 'README.md'
+          $readme = [IO.File]::ReadAllText($readmePath)
+          $readme = $readme.Replace('Build this self-contained local source snapshot:','Build this self-contained source tree:')
+          $readme = $readme.Replace('This snapshot is retained locally pending separate public redistribution clearance.','The repository owner authorized publication of the graphics-containing snapshot; the graphics retain their recorded Windows reference provenance. No independent determination of third-party rights is represented.')
+          $readme = $readme.Replace('This local source tree contains compressed graphics arrays','This source tree contains compressed graphics arrays')
+          [IO.File]::WriteAllText($readmePath,$readme,(New-Object Text.UTF8Encoding($false)))
+          $noticePath = Join-Path $work 'THIRD_PARTY_NOTICES.txt'
+          $notice = [IO.File]::ReadAllText($noticePath)
+          $provenance = (Get-Content -LiteralPath (Join-Path $snapshot 'provenance.txt') -Raw).Trim()
+          $notice += [Environment]::NewLine + [Environment]::NewLine + 'Graphical resources: the packed toolbar and application icon arrays retain the Windows Photo Viewer reference provenance. The project MIT license is for the original project code and does not assert a license over third-party graphics. Publication was requested by the repository owner, who stated the images are not copyright-protected; this is not independent verification of rights.' + [Environment]::NewLine + $provenance + [Environment]::NewLine
+          [IO.File]::WriteAllText($noticePath,$notice,(New-Object Text.UTF8Encoding($false)))
+          Set-Location $work
+          Invoke-GitChecked init --object-format=sha256
+          Invoke-GitChecked config user.name 'matedwq'
+          Invoke-GitChecked config user.email 'matedwq@users.noreply.github.com'
+          Invoke-GitChecked config core.autocrlf false
+          Invoke-GitChecked add -f --all
+          $tracked = @(Invoke-GitChecked ls-files)
+          if ($tracked.Count -ne 163) { throw 'Clean root inventory mismatch' }
+          Invoke-GitChecked commit -m 'Classic Photo Viewer UI 0.0.4 Stable - self-contained source'
+          $commit = (Invoke-GitChecked rev-parse HEAD).Trim()
+          if ((Invoke-GitChecked rev-list --count HEAD).Trim() -ne '1') { throw 'Expected parentless root commit' }
+          $archive = Join-Path $env:GITHUB_WORKSPACE "ClassicPhotoViewer-0.0.4-source-$env:GITHUB_RUN_ID.zip"
+          Invoke-GitChecked archive --format=zip "--output=$archive" HEAD
+          $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksums = Join-Path $env:GITHUB_WORKSPACE "SHA256SUMS-$env:GITHUB_RUN_ID.txt"
+          [IO.File]::WriteAllText($checksums,($expectedExe.ToLowerInvariant()+"  ClassicPhotoViewer-0.0.4-windows-x64.exe"+[Environment]::NewLine+$archiveHash+"  ClassicPhotoViewer-0.0.4-source.zip"+[Environment]::NewLine),(New-Object Text.UTF8Encoding($false)))
+          Write-Output "Prepared root commit: $commit; files=163; source ZIP SHA256=$archiveHash"
+          $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+          Write-Output "::add-mask::$auth"
+          $remote = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git"
+          try {
+              $env:GIT_CONFIG_COUNT = '1'
+              $env:GIT_CONFIG_KEY_0 = 'http.extraheader'
+              $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+              Invoke-GitChecked fetch --no-tags --depth=1 $remote $previous
+              if ((Invoke-GitChecked rev-parse FETCH_HEAD).Trim() -ne $previous) { throw 'Prior main backup fetch mismatch' }
+              Invoke-GitChecked push $remote "$($previous):refs/heads/$backup"
+              if ((Get-Api "/git/ref/heads/$backup").object.sha -ne $previous) { throw 'Backup ref verification failed' }
+              if ((Get-Api '/git/ref/heads/main').object.sha -ne $previous) { throw 'Main moved after backup' }
+              Invoke-GitChecked push "--force-with-lease=refs/heads/main:$previous" $remote "$($commit):refs/heads/main"
+          } finally {
+              Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0 -ErrorAction SilentlyContinue
+          }
+          if ((Get-Api '/git/ref/heads/main').object.sha -ne $commit) { throw 'New Main ref verification failed' }
+          $tree = Get-Api ("/git/trees/"+$commit+"?recursive=1")
+          $blobs = @($tree.tree | Where-Object { $_.type -eq 'blob' })
+          if ($tree.truncated -or $blobs.Count -ne 163) { throw 'Published tree inventory mismatch' }
+          Write-Output "Clean parentless Main published: $commit (163 files; backup $backup)"
+          $body = @(
+            'Classic Photo Viewer UI 0.0.4 Stable, Windows x64 (AMD64), native C++23, portable single EXE. Self-contained source with compressed C++ graphics and native icon build helper. No external codec DLL, Python, PhotoViewer.dll or runner asset store required for ordinary builds. Includes native HEIC/HEIF, read-only file inspection, five on-demand checksums, and the approved compact GUI.'
+            'Linux 81/81 and Windows 82/82 regression tests; all 119 graphics and icon frames byte-exact, standalone source build PASS. EXE 1,400,320 bytes. Original project code MIT; see third-party notices and recorded artwork provenance. Owner authorized publication; independent artwork rights verification is not represented. AVIF not yet supported. Legacy OS and physical desktop DPI qualification not claimed.'
+            "Source revision: $commit"
+            "EXE SHA256: $($expectedExe.ToLowerInvariant())"
+            "Source ZIP SHA256: $archiveHash"
+            "Qualification: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/49005224530 and https://github.com/$env:GITHUB_REPOSITORY/actions/runs/49005224547"
+          ) -join ([Environment]::NewLine+[Environment]::NewLine)
+          $payload = @{tag_name=$tag; target_commitish=$commit; name='Classic Photo Viewer UI 0.0.4 Stable - Windows x64 (AMD64)'; body=$body; draft=$true; prerelease=$false} | ConvertTo-Json -Depth 4
+          $release = Invoke-RestMethod -Method Post -Uri "$api/releases" -Headers $headers -ContentType 'application/json' -Body $payload
+          function Upload-Asset([string]$path,[string]$name,[string]$type) {
+              $url = ($release.upload_url -split '\{')[0] + '?name=' + [Uri]::EscapeDataString($name)
+              $asset = Invoke-RestMethod -Method Post -Uri $url -Headers $headers -ContentType $type -InFile $path
+              $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($asset.state -ne 'uploaded' -or $asset.size -ne (Get-Item -LiteralPath $path).Length -or ($asset.digest -and $asset.digest -ne "sha256:$hash")) { throw "Release upload verification failed: $name" }
+              Write-Output "Uploaded $name SHA256=$hash"
+          }
+          Upload-Asset $exe 'ClassicPhotoViewer-0.0.4-windows-x64.exe' 'application/octet-stream'
+          Upload-Asset $archive 'ClassicPhotoViewer-0.0.4-source.zip' 'application/zip'
+          Upload-Asset $checksums 'SHA256SUMS.txt' 'text/plain'
+          Upload-Asset $noticePath 'THIRD_PARTY_NOTICES.txt' 'text/plain'
+          if ((Get-Api '/git/ref/heads/main').object.sha -ne $commit) { throw 'Main moved before publishing release' }
+          $published = Invoke-RestMethod -Method Patch -Uri "$api/releases/$($release.id)" -Headers $headers -ContentType 'application/json' -Body '{"draft":false,"make_latest":"true"}'
+          if ($published.draft -or $published.prerelease -or $published.tag_name -ne $tag) { throw 'Stable release publication failed' }
+          if ((Get-Api "/git/ref/tags/$tag").object.sha -ne $commit) { throw 'Release tag points to wrong commit' }
+          Write-Output "Published stable: $($published.html_url)"
