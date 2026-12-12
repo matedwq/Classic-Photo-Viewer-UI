@@ -1,0 +1,85 @@
+name: Verify 0.0.4 exact RC binary (no publication)
+on:
+  push:
+    branches: [P1_native_ui_bmp]
+    paths: ['.github/workflows/release-0.0.4-integrity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: cpv-verify-0.0.4-integrity
+  cancel-in-progress: false
+jobs:
+  exact-binary:
+    runs-on: [self-hosted, Linux, X64, cpv]
+    steps:
+      - name: Verify qualified artifact bytes, PE report and clean source provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,hashlib,io,zipfile,base64,struct
+          repo=os.environ["GITHUB_REPOSITORY"]
+          if repo!="matedwq/Classic-Photo-Viewer-UI": raise RuntimeError("unexpected repo")
+          root="https://api.github.com/repos/"+repo
+          token=os.environ["GH_TOKEN"]
+          candidate="198681c4566960c82734b97af9f4a13cdb8f720416209ba69f7d165d8f0b92ca"
+          qualified="baddbcc0f1e15b7823ba46ed79f6a2e8f9bb9ae49758fd5ff114d3ace21bd8bd"
+          run_id=48965674909
+          def request(url,method="GET",payload=None,typ="application/json"):
+              headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Content-Type":typ,"User-Agent":"CPV-release"}
+              return urllib.request.urlopen(urllib.request.Request(url,data=payload,headers=headers,method=method),timeout=60)
+          def api(path,method="GET",data=None):
+              with request(root+path,method,None if data is None else json.dumps(data).encode()) as response:
+                  return json.load(response)
+          run=api("/actions/runs/"+str(run_id))
+          if run["head_sha"]!=qualified or run["status"]!="completed" or run["conclusion"]!="success": raise RuntimeError("qualification mismatch")
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          def artifact(aid,expected_digest,filename,multiple=False):
+              meta=api("/actions/artifacts/"+str(aid))
+              if meta["expired"] or meta["workflow_run"]["id"]!=run_id or meta.get("digest")!=expected_digest: raise RuntimeError("artifact metadata mismatch")
+              try:
+                  response=opener.open(urllib.request.Request(root+"/actions/artifacts/"+str(aid)+"/zip",headers={"Authorization":"Bearer "+token,"User-Agent":"CPV-release"}),timeout=60)
+                  with response: raw=response.read()
+              except urllib.error.HTTPError as err:
+                  if err.code not in (301,302,303,307,308): raise
+                  location=err.headers["Location"]
+                  if not location.startswith("https://"): raise RuntimeError("unsafe redirect")
+                  with urllib.request.urlopen(location,timeout=60) as response: raw=response.read()
+              if "sha256:"+hashlib.sha256(raw).hexdigest()!=expected_digest: raise RuntimeError("artifact archive hash mismatch")
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  if (not multiple and z.namelist()!=[filename]) or z.namelist().count(filename)!=1: raise RuntimeError("unexpected artifact contents")
+                  return z.read(filename)
+          clean=api("/actions/runs/48973708847")
+          if clean["head_sha"]!="04ace468d75d348963d4c5de77dba557e4afca37834d3bf5d01dda4cb8e68ef1" or clean["status"]!="completed" or clean["conclusion"]!="success": raise RuntimeError("clean source qualification mismatch")
+          if api("/branches/release-candidate-0.0.4")["commit"]["sha"]!=candidate: raise RuntimeError("source candidate moved")
+          def tree(revision):
+              t=api("/git/trees/"+revision+"?recursive=1")
+              if t["truncated"]: raise RuntimeError("truncated tree")
+              return {x["path"]:x for x in t["tree"] if x["type"]=="blob"}
+          original,source=tree(qualified),tree(candidate)
+          src={k:v for k,v in source.items() if k.startswith("src/")}
+          if len(source)!=160 or len(src)!=155 or any(original[k]["sha"]!=v["sha"] for k,v in src.items()): raise RuntimeError("source inventory or identity mismatch")
+          if set(source)-set(src)!={".gitignore","CMakeLists.txt","README.md","LICENSE","THIRD_PARTY_NOTICES.txt"}: raise RuntimeError("unexpected source inventory")
+          exe=artifact(16614580373,"sha256:981be336c9af6e02df23985eb468b766b5b7b75f07963b7284f8afb5b326f6be","ClassicPhotoViewer.exe")
+          pe=json.loads(artifact(16613728737,"sha256:c54e7fc8f946e2e9ca7f492a7a304472841407e891ab1e4303ca26fe6c7078b2","release-pe.json").decode("utf-8-sig"))
+          digest=hashlib.sha256(exe).hexdigest()
+          if len(exe)!=1382912 or pe["bytes"]!=len(exe) or pe["sha256"].lower()!=digest or pe["version"]!="0.0.4" or pe["product_version"]!="0.0.4" or pe["architecture"]!="AMD64" or pe["status"]!="PASS" or pe["author"]!="matedwq" or pe["delay_imports"]!=0: raise RuntimeError("qualified EXE or PE report mismatch")
+          offset=struct.unpack_from("<I",exe,60)[0]
+          if exe[:2]!=b"MZ" or exe[offset:offset+4]!=b"PE\0\0" or struct.unpack_from("<H",exe,offset+4)[0]!=0x8664 or struct.unpack_from("<H",exe,offset+24)[0]!=0x20b or struct.unpack_from("<H",exe,offset+24+68)[0]!=2: raise RuntimeError("independent PE header mismatch")
+          if set(pe["imports"])!={"COMCTL32.DLL","USER32.DLL","GDI32.DLL","SHELL32.DLL","COMDLG32.DLL","KERNEL32.DLL"}: raise RuntimeError("unexpected import set")
+          notice=base64.b64decode(api("/contents/THIRD_PARTY_NOTICES.txt?ref="+candidate)["content"])
+          if b"Copyright (c) 2010, Google Inc." not in notice or b"POSSIBILITY OF SUCH DAMAGE." not in notice: raise RuntimeError("BSD notice missing")
+          print("Exact RC EXE SHA256:",digest,flush=True)
+          print("Exact RC EXE bytes:",len(exe),flush=True)
+          print("Clean source identity: 155/155; total 160 files PASS",flush=True)
+          print("Archive hashes, EXE hash vs independent PE report, architecture, version, six OS imports and notices PASS",flush=True)
+          print("Repository private:",api("")["private"],flush=True)
+          print("Current main:",api("/branches/main")["commit"]["sha"],flush=True)
+          print("Read-only integrity verification only; no release, tag, upload or main change",flush=True)
+          PY
