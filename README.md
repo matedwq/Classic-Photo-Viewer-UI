@@ -1,27 +1,42 @@
-# Classic Photo Viewer UI — 0.0.3 — Windows x64 (AMD64)
+# Classic Photo Viewer UI — 0.0.4 — Windows x64 (AMD64)
 
-Portable native C++23 Windows image viewer. One EXE, static CRT, Win32/GDI, no external runtime codecs, no installer or automatic registry/file association changes. File/View/About, seven toolbar controls, English tooltips, zoom, memory-only rotation, mixed-folder navigation, fullscreen and slideshow. Author: matedwq. MIT covers original source, not Microsoft artwork.
+A native portable image viewer recreating the familiar classic Windows Photo Viewer interface. Designed for fast, read-only examination of local photographs and mixed-format image folders. Written in C++23 by matedwq, built as a single AMD64 executable with static CRT and native Win32/GDI display. No external runtime codec libraries, installer, telemetry, networking, or automatic registry/file-association changes.
 
-Supported: uncompressed 24/32-bit BMP; 8-bit sequential/progressive JPEG (including CMYK/YCCK); PNG/APNG; GIF/animated GIF; native WebP (VP8/VP8L, ALPH, animated VP8/VP8L); Classic TIFF/BigTIFF in the qualified profiles below. Strict read-only: source files are not saved, renamed, deleted or modified; no sidecars. Reopening restores original pixels.
+## Features
 
-Qualification: [run 48513150691](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48513150691), qualified revision 957f2c3881bb301880e9e8f7cbe735fbda2ee17256ced6b3aba9b2495a248bcd. Windows/Linux 40/40; WebP 1359 exact comparisons across decoder/dispatcher/playback paths (not unique images), 19/19 actual 2/4/8 VP8 partitions, 288/288 production dispatch and72 malformed, TIFF3412/3412 and237 malformed, strict read-only/ACL/ADS, real timer, exact alpha paint and About PASS. PE32+ AMD64 GUI, version0.0.3 (fixed 0.0.3.0), 894464 bytes, six system DLL imports only. Optional Pillow JPEG oracle SKIP, mandatory Windows WIC PASS. Session0 automated GUI qualification, not physical desktop or legacy OS certification. Exact qualified private binary, not rebuilt fallback. MIT project source; [third-party BSD notices](THIRD_PARTY_NOTICES.txt) also in About.
+- Open or drag and drop images, navigate mixed-format folders with keyboard and toolbar, fit/actual size, memory-only rotation, fullscreen and slideshow.
+- Cursor-anchored wheel zoom up to 16x, current visible-centre fallback outside the photograph, precise panning and buffered rendering.
+- Right-click the photo viewport for **Checksums** and **Properties**. Five native file digests (CRC32, MD5, SHA1, SHA256, SHA512) calculated only on request; progress, cancellation, Copy Value and Copy All.
+- On-demand file, image and camera properties: actual format and codec, dimensions, bit depth, available compression/colour/alpha information, embedded EXIF and GPS, available lens/capture data, separate filesystem and embedded timestamps, and a bounded subset of Canon MakerNote. Absent or invalid fields are omitted. Metadata support is not exhaustive and other vendor MakerNotes are not decoded.
+- Read-only source access: no save, rename, delete, source modification, metadata editing, sidecars or persistence of transformations. Reopening restores original display orientation; checksum/inspection rejects a changed source snapshot. Checksums are not precomputed during viewing.
+- Native animation playback for supported APNG, GIF and WebP. Alpha compositing for qualified formats.
 
-UI hotfix: initial About focus on OK, no automatic license selection; persistent off-screen double buffering, viewport-only repaint and alpha composition cache. Automated About and 30/30 buffered frame tests PASS; owner manual acceptance 2026-12-10. Physical desktop parity across other systems and frame timing are not generally qualified.
+## Supported formats
 
-## Build
+| Format | Implemented scope |
+| --- | --- |
+| BMP | Uncompressed 24/32-bit |
+| JPEG | Qualified 8-bit sequential/progressive, including CMYK/YCCK |
+| PNG / APNG | Qualified static and animated profiles |
+| GIF | Static and animated GIF |
+| WebP | VP8/VP8L, ALPH, static and animated |
+| TIFF / BigTIFF | First IFD, qualified strip/tile, colour and compression profiles below |
+| HEIC / HEIF | Still HEVC Main/Main Still Picture/Main10 and narrow qualified Main10 Intra RExt, 8/10-bit 4:2:0 or monochrome, direct/grid and qualified auxiliary alpha/orientation layouts |
 
-CMake 3.24+, Visual Studio 2022 C++ build tools. Baseline source build without original artwork:
+AVIF, HEVC sequences/video, arbitrary HEVC profiles, complete ICC colour management and HDR display transformations, multi-page navigation and unqualified vendor metadata remain outside the current scope. Native decoders enforce bounded input, raster, animation and work limits; not every file using a listed extension is supported. Typical input/canvas limit is 256 MiB; BigTIFF syntax does not imply support for >4 GiB viewing. Streaming file checksum core has independent large-file tests.
+
+## Platform and build
+
+Target Windows AMD64 (x86-64), not x86 or ARM64. Development and automated GUI qualification use Windows 10; Windows 7 SP1/Windows 11 and supported Windows Server GUI compatibility are targets, not individually certified OS builds. Linux is used for portable codec qualification, not a supported viewer GUI platform.
+
+CMake 3.24+, Visual Studio 2022 C++ build tools. Build the clean source without captured Windows artwork:
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release --target ClassicPhotoViewer
 ```
 
-Original toolbar/icon build requires locally generated candidate.ico and packed_graphics.hpp from the working branch; set CPV_ORIGINAL_ICON and CPV_EMBEDDED_GRAPHICS. No artwork committed. Original Windows artwork rights unresolved: keep original-artwork release private, do not redistribute publicly. Baseline build uses fallback interface; exact original-artwork styling is not claimed for that build.
-
-## WebP scope
-
-Native VP8/VP8L static and animated, ALPH raw/compressed, blend/disposal, loop timing and transparent-background compatibility. 10 ms presentation floor; one-frame animation static. 256 MiB input/canvas, 128 MiB retained animation rectangles, 4096 frames. ICC/EXIF interpretation, optional alpha dithering, expanded real-photo corpus, fuzz and SIMD optimization deferred. No runtime libwebp. Original artwork public rights unresolved; private checkpoint only.
+Optional locally generated candidate.ico and packed_graphics.hpp can be supplied with CPV_ORIGINAL_ICON and CPV_EMBEDDED_GRAPHICS. No captured artwork is included in this source tree. The fallback build has different visual styling from the artwork-enabled qualified candidate. The original Windows artwork is not covered by the project MIT license; do not publicly redistribute it without appropriate rights. HEVC patent/licensing considerations are separate.
 
 ## TIFF profile and limitations
 
@@ -43,6 +58,6 @@ Explicitly unsupported/deferred:
 - >256MiB input and >256MiB BGRA canvas not supported; BigTIFF syntax does not imply >4GiB file support. P5 random access/memory budget. Existing per-block/group, expanded-work, fax and JPEG limits remain.
 - Physical desktop visual parity, legacy OS launch, per-monitor DPI and artwork rights remain separate qualification/distribution gates.
 
-## Development
+## License
 
-[Working branch P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp) retains all tests, CI, research and [STATUS](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/P1_native_ui_bmp/docs/STATUS.md). Main contains production source, build definition, MIT license, third-party notices and README only. WebP complete; next codec only after stable 0.0.3 publication.
+Original project code: MIT, author matedwq. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) for applicable WebP BSD terms. Development and qualification materials remain on [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp). This source candidate does not itself constitute a published stable binary.

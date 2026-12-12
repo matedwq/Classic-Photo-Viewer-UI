@@ -1,0 +1,11 @@
+#pragma once
+#include "heif_grid.hpp"
+namespace cpv {
+// Validates exactly one recognized straight-alpha dependency, if present.
+// No image decoding; returns zero for an opaque master.
+std::uint32_t select_heif_alpha(const HeifTyped& typed,std::uint32_t master);
+// Direct hvc1 or flat grid, optionally with matching direct/flat-grid opacity.
+// Read-only. Called by the production signature dispatcher for supported still HEIF.
+Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& typed,std::uint32_t id);
+Image decode_heif_image_primary(std::span<const std::uint8_t> bytes);
+}

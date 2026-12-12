@@ -1,0 +1,24 @@
+#pragma once
+#include "heif_raster.hpp"
+#include "hevc_color.hpp"
+#include <stdexcept>
+namespace cpv {
+struct HeifDirectProperties {
+    const HevcConfig* config{};
+    const HeifSpatial* spatial{};
+    const HeifPixelInfo* pixel_info{};
+    const HeifColor* nclx{};
+    std::vector<const HeifValue*> transforms; // association order, borrowed
+};
+// A valid but unsupported feature is distinct from malformed input.
+struct HeifUnsupported : std::runtime_error {using std::runtime_error::runtime_error;};
+// Shared property selection only; caller must validate item dependencies.
+HeifDirectProperties select_heif_image_properties(const HeifTyped& typed,std::uint32_t id,bool grid);
+Image apply_heif_transforms(Image image,const HeifDirectProperties& props);
+// Select one direct hvc1 item. No derived/auxiliary composition yet.
+HeifDirectProperties select_heif_direct(const HeifTyped& typed,std::uint32_t id);
+HevcColorConfig resolve_heif_color(const std::optional<HevcVui>& vui,const HeifColor* nclx);
+void validate_heif_direct_geometry(const HeifDirectProperties& props,const HevcSpsPrefix& sps);
+Image decode_heif_direct(std::span<const std::uint8_t> bytes,const HeifTyped& typed,std::uint32_t id);
+Image decode_heif_direct_primary(std::span<const std::uint8_t> bytes);
+} // namespace cpv
