@@ -1,5 +1,12 @@
 # Classic Photo Viewer — CURRENT STATE
 
+## P3.2h.2c.2 — Native technical format properties — CI pending (2026-12-12)
+
+P3.2h.2c.1 combined PASS [Actions 48929970927](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48929970927), qualified 2585119cbd2fcd64c2796fde70ba1b1d35587eb6c7960069f914f51a488b2bdb; Linux job 150489557682 80/80 CTests, 5058 bounded EXIF/GPS cases; Windows job 150495859520 81/81, both 316/316 checksum and Windows 35/35 file qualification, 12/12 HEIF and all prior gates PASS. HEIF cumulative large speedup Linux 1.588701x, Windows 1.513854x (repeat, no codec modification). [Qualified EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48929970927/artifacts/16599075355). .2c.1 closed.
+
+.2c.2 adds metadata-only PNG/APNG optional CRC-checked pHYs/gAMA/sRGB/tRNS/iCCP declaration, animation acTL/fcTL counts/sequence/duration and loop semantics; GIF frame block scan, palette index depth, interlace, transparency declaration, delays and Netscape additional-repeat semantics without LZW decode; JPEG pre-SOS JFIF density, Adobe/component color model, YCbCr sampling, bounded ordered multipart ICC header validation; BMP pixels/m DPI; WebP ICC header validation; TIFF specified defaults only for absent not malformed tags; HEIF qualified alpha projection, grid tile config consensus, SPS-header coded/visible size for direct images and explicit VUI/nclx fields, no entropy decoding or lossy guess. Header/structural fixture tests for PNG/APNG, JPEG/ICC, GIF and truncation; prior model and EXIF/GPS tests retained. ICC header check is not complete profile validation or rendering; compressed PNG iCCP is labelled declaration, not validated profile. APNG control validation is metadata-only, not redundant full decoder validation. All production changes confined to properties modules; no viewer/codec/checksum invocation or runtime dependencies. Need independent actual decodable fixture matrix including HEIF grid/direct alpha, GIF/APNG, TIFF defaults, additional capture fields and documented MakerNote coverage; split final qualification to .2c.3 rather than claiming coverage now. No local compilation/CI result yet. Main unchanged. Actual GUI qualification .3 mandatory.
+
+
 ## P3.2h.2c.1 — Native container EXIF extraction and GPS metadata — CI pending (2026-12-12)
 
 P3.2h.2b combined PASS [Actions 48926725276](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48926725276), qualified 704064479f42986324b88a82d5dff29eb531e1d94c76256d927bd0a399acc2a4; Linux job 150478920166 79/79 CTests, 2834 bounded TIFF/EXIF cases; Windows job 150485287065 80/80 incl native_tiff_exif_metadata; checksum oracle 316/316 each, Windows file 35/35, HEIF 12/12 and prior codec/GUI/read-only/ACL/ADS gates PASS. HEIF cumulative large speedup Linux 1.593350x, Windows 1.494570x (repeat, not new optimization). [Qualified EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48926725276/artifacts/16596399091). .2b closed.
@@ -87,7 +94,7 @@ Updated 2026-12-11. This is the canonical resume checkpoint for a new chat. Read
 
 ## Current stage
 
-**P3.2h.2c.1 — Native container EXIF extraction and GPS metadata — implemented, CI pending.**
+**P3.2h.2c.2 — Native technical format properties — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
 [GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — inspect current HEAD push run.
 
@@ -220,8 +227,9 @@ P3.2g.1 measures actual production decode_image in isolated native benchmark pro
 | P3.2h.1 Checksums core and file I/O | PASS |
 | P3.2h.2a Common properties model and overview | PASS — both platforms |
 | P3.2h.2b TIFF/BigTIFF and EXIF directory parser | PASS — both platforms |
-| P3.2h.2c.1 Container EXIF and GPS | Current — CI pending |
-| P3.2h.2c.2 Remaining format properties and independent qualification | Pending |
+| P3.2h.2c.1 Container EXIF and GPS | PASS — both platforms |
+| P3.2h.2c.2 Technical format properties | Current — CI pending |
+| P3.2h.2c.3 Independent metadata qualification and remaining coverage | Pending |
 | P3.2h.3 Classic-style context menu/dialogs and read-only qualification | Pending — required before RC |
 | 0.0.4 RC, clean main, stable release | Owner-approved after FULL P3.2 AND P3.2h |
 | P3.3 AVIF, P3.4 JPEG XL, P4 RAW/additional, P5 performance, P6 metadata/color/HDR, P7 Windows integration | Pending |

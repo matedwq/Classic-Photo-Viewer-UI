@@ -5,6 +5,8 @@
 #include "apng.hpp"
 #include "webp_container.hpp"
 #include "heif_alpha.hpp"
+#include "hevc_sps.hpp"
+#include "format_metadata.hpp"
 #include <algorithm>
 #include <cstring>
 #include <iomanip>
@@ -49,6 +51,12 @@ constexpr FieldSpec specs[]{
     {"Codec profile",G::image},
     {"Color range",G::image},
     {"Color matrix",G::image},
+    {"Gamma",G::image},
+    {"Color primaries",G::image},
+    {"Transfer characteristics",G::image},
+    {"Coded resolution",G::image},
+    {"Visible resolution",G::image},
+    {"Chroma location",G::image},
     {"Software",G::image},
     {"Copyright",G::image},
     {"File created",G::image},
@@ -132,7 +140,7 @@ void png(ImageProperties& p,B b,unsigned dw,unsigned dh){
     basic(p,F::channels,c==6?4:c==2?3:c==4?2:1);
     p.add(F::compression,"Lossless");p.add(F::scan,b[28]?"Adam7 interlaced":"Non-interlaced");
     if(c==4||c==6)p.add(F::alpha,"Alpha channel");
-    // Optional chunks are deferred to a separate CRC-checked metadata pass.
+    // Optional chunks are handled by inspect_format_metadata.
 }
 void jpeg(ImageProperties& p,B b,unsigned dw,unsigned dh){
     p.add(F::format,"JPEG");p.add(F::codec,"JPEG");
@@ -173,7 +181,7 @@ void webp(ImageProperties& p,B b,unsigned dw,unsigned dh){
     // VP8L alpha hint is not proof that pixels are non-opaque.
     if(alpha||c.alpha_flag)p.add(F::alpha,"Declared");
     else if(lossy&&!lossless&&!c.animated)p.add(F::alpha,"None");
-    if(c.icc)p.add(F::profile,"ICC profile embedded");
+    if(c.icc&&valid_icc_header(b.subspan(c.icc->offset,c.icc->size)))p.add(F::profile,"ICC profile embedded");
     source(p,c.width,c.height,dw,dh);
     if(c.animated){
         basic(p,F::frame_count,static_cast<unsigned>(c.frames.size()));
@@ -190,27 +198,99 @@ void heif(ImageProperties& p,B b,unsigned dw,unsigned dh){
     bool grid=item->type==fourcc('g','r','i','d');
     if(!grid&&item->type!=fourcc('h','v','c','1'))return;
     p.add(F::format,"HEIF / HEIC");basic(p,F::primary_item,id);
+    auto alpha=select_heif_alpha(h,id);
+    p.add(F::alpha,alpha?"Auxiliary alpha":"None");
+    if(alpha){
+        // Same projection as production alpha composition, only local graph.
+        std::erase_if(h.graph.references,[&](const auto& r){
+            return r.type==fourcc('a','u','x','l')&&r.from==alpha&&r.to.size()==1&&r.to.front()==id;
+        });
+        std::erase_if(h.graph.associations,[&](const auto& a){
+            return a.item_id==alpha&&a.property_index&&
+                std::holds_alternative<HeifAux>(h.values[a.property_index-1]);
+        });
+    }
     auto props=select_heif_image_properties(h,id,grid);
     if(props.spatial)source(p,props.spatial->width,props.spatial->height,dw,dh);
-    if(!grid&&props.config){
-        const auto& cfg=*props.config;
-        p.add(F::codec,"HEVC");p.add(F::bit_depth,std::to_string(cfg.luma_depth)+" bits per sample");
-        if(cfg.chroma_format==0)p.add(F::color_model,"Grayscale");
-        if(cfg.chroma_format==1){p.add(F::color_model,"YCbCr");p.add(F::chroma,"4:2:0");}
-        basic(p,F::codec_profile,cfg.profile_idc);
-    }else if(grid){
-        // Grid dimensions/config from the existing qualified graph selector
-        // are deferred when auxiliary dependencies require projection.
-        try{auto plan=select_heif_grid(b,h,id);
-            p.add(F::codec,"HEVC");p.add(F::grid,dims(plan.grid.columns,plan.grid.rows));
-        }catch(const std::runtime_error&){}
+    std::vector<std::uint32_t> tiles{id};
+    if(grid){
+        auto plan=select_heif_grid(b,h,id);
+        p.add(F::grid,dims(plan.grid.columns,plan.grid.rows));
+        tiles=std::move(plan.tiles);
+        std::sort(tiles.begin(),tiles.end());tiles.erase(std::unique(tiles.begin(),tiles.end()),tiles.end());
+    }
+    p.add(F::codec,"HEVC");
+    std::string transform;
+    for(auto v:props.transforms){
+        std::string part;
+        if(auto q=std::get_if<HeifRotation>(v))part=std::to_string(q->quarter_turns_ccw*90)+" deg CCW";
+        else if(auto q=std::get_if<HeifMirror>(v))part=q->axis?"Horizontal-axis mirror":"Vertical-axis mirror";
+        if(!part.empty()){if(!transform.empty())transform+="; ";transform+=part;}
+    }
+    p.add(F::orientation,transform);
+    // Do not infer lossy/lossless from codec or profile alone.
+    const HevcConfig* first=nullptr;
+    bool same=true;std::optional<HevcSps> first_sps;bool same_sps=true;
+    for(auto tile:tiles){
+        auto t=select_heif_image_properties(h,tile,false);
+        auto cfg=t.config;
+        if(!first)first=cfg;
+        else if(first->luma_depth!=cfg->luma_depth||first->chroma_depth!=cfg->chroma_depth||
+            first->chroma_format!=cfg->chroma_format||first->profile_idc!=cfg->profile_idc||first->profile_space!=cfg->profile_space)same=false;
+        // hvcC SPS header only; never parse or decode slice entropy.
+        std::optional<HevcSps> parsed;
+        unsigned count=0;
+        for(const auto& ar:cfg->arrays)if(ar.type==33)for(const auto& n:ar.units){
+            ++count;
+            if(count==1&&n.offset<=b.size()&&n.size<=b.size()-n.offset&&n.size<=1024*1024)
+                parsed=parse_hevc_sps(decode_hevc_nal(b.subspan(n.offset,n.size)));
+        }
+        if(count!=1||!parsed){same_sps=false;continue;}
+        auto& x=parsed->core.prefix;
+        if(x.chroma!=cfg->chroma_format||x.luma_depth!=cfg->luma_depth||
+            (x.chroma&&x.chroma_depth!=cfg->chroma_depth)){same_sps=false;continue;}
+        if(!first_sps)first_sps=std::move(parsed);
+        else{
+            const auto& y=first_sps->core.prefix;
+            if(x.width!=y.width||x.height!=y.height||x.display_width!=y.display_width||x.display_height!=y.display_height)same_sps=false;
+            const auto& a=first_sps->vui;const auto& c=parsed->vui;
+            if(bool(a)!=bool(c)||(a&&c&&(a->signal_present!=c->signal_present||a->full_range!=c->full_range||
+                a->color_present!=c->color_present||a->primaries!=c->primaries||a->transfer!=c->transfer||a->matrix!=c->matrix||
+                a->chroma_location_present!=c->chroma_location_present||a->chroma_top!=c->chroma_top||a->chroma_bottom!=c->chroma_bottom)))same_sps=false;
+        }
+    }
+    if(first&&same){
+        if(!first->chroma_format||first->luma_depth==first->chroma_depth)
+            p.add(F::bit_depth,std::to_string(first->luma_depth)+" bits per sample");
+        if(first->chroma_format==0)p.add(F::color_model,"Grayscale");
+        if(first->chroma_format==1){p.add(F::color_model,"YCbCr");p.add(F::chroma,"4:2:0");}
+        if(first->profile_space==0&&first->profile_idc)basic(p,F::codec_profile,first->profile_idc);
     }
     if(props.nclx){
         p.add(F::profile,"nclx");p.add(F::color_range,props.nclx->full_range?"Full":"Limited");
-        basic(p,F::color_matrix,props.nclx->matrix);
+        if(props.nclx->matrix!=2)basic(p,F::color_matrix,props.nclx->matrix);
+        if(props.nclx->primaries!=2)basic(p,F::color_primaries,props.nclx->primaries);
+        if(props.nclx->transfer!=2)basic(p,F::transfer,props.nclx->transfer);
     }
-    p.add(F::alpha,select_heif_alpha(h,id)?"Auxiliary alpha":"None");
+    if(first_sps&&same_sps){
+        auto& x=first_sps->core.prefix;
+        if(!grid){
+            p.add(F::coded_resolution,dims(x.width,x.height));
+            p.add(F::visible_resolution,dims(x.display_width,x.display_height));
+        }
+        if(auto& v=first_sps->vui;v){
+            if(v->signal_present)p.add(F::color_range,v->full_range?"Full":"Limited");
+            if(v->color_present){
+                if(v->matrix!=2)basic(p,F::color_matrix,v->matrix);
+                if(v->primaries!=2)basic(p,F::color_primaries,v->primaries);
+                if(v->transfer!=2)basic(p,F::transfer,v->transfer);
+            }
+            if(v->chroma_location_present&&x.chroma==1)p.add(F::chroma_location,
+                std::to_string(v->chroma_top)+" (top), "+std::to_string(v->chroma_bottom)+" (bottom)");
+        }
+    }
 }
+
 }
 bool ImageProperties::add(F f,std::string value){
     auto i=static_cast<unsigned>(f);
@@ -287,6 +367,7 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
         }else if(has_webp_signature(b))webp(p,b,dw,dh);
         else if(match(b,4,"ftyp"))heif(p,b,dw,dh);
     }catch(const std::runtime_error&){/* Optional inspection must not invalidate the viewed image. */}
+    inspect_format_metadata(p,b);
     inspect_container_metadata(p,b);
     return p;
 }

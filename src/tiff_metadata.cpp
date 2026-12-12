@@ -18,7 +18,7 @@ using F=PropertyField;using B=std::span<const std::uint8_t>;using U=std::uint64_
 constexpr U max_entries=4096,max_pages=1024,max_text=4096,max_value=16u*1024u*1024u;
 struct Bad {};
 struct Entry {unsigned type;U count;B data;};
-struct Directory {std::map<unsigned,Entry> tags;U next{};};
+struct Directory {std::map<unsigned,Entry> tags;std::set<unsigned> seen;U next{};};
 struct Reader {
     B b;bool little{},big{};U first{},header{},count_bytes{},entry_bytes{},field_bytes{};
     B at(U p,U n)const{if(p>b.size()||n>b.size()-p)throw Bad{};return b.subspan(static_cast<std::size_t>(p),static_cast<std::size_t>(n));}
@@ -41,11 +41,11 @@ struct Reader {
         auto n=get(off,static_cast<unsigned>(count_bytes));
         if(n>max_entries)throw Bad{};
         at(off+count_bytes,n*entry_bytes+field_bytes);
-        Directory d;std::set<unsigned> seen;
+        Directory d;
         for(U i=0;i<n;++i){
             auto p=off+count_bytes+i*entry_bytes;
             unsigned tag=static_cast<unsigned>(get(p,2)),type=static_cast<unsigned>(get(p+2,2));
-            if(!seen.insert(tag).second){d.tags.erase(tag);continue;}
+            if(!d.seen.insert(tag).second){d.tags.erase(tag);continue;}
             U count=get(p+4,static_cast<unsigned>(field_bytes)),value=p+4+field_bytes;
             constexpr unsigned widths[]{0,1,1,2,4,8,1,1,2,4,8,4,8,4,0,0,8,8,8};
             if(type>=std::size(widths)||!widths[type]||(!big&&type>=16)||!count||count>max_value/widths[type])continue;
@@ -211,7 +211,7 @@ void gps(ImageProperties& p,const Reader& r,const Directory& d){
 void geometry(ImageProperties& p,const Reader& r,const Directory& d,unsigned dw,unsigned dh){
     auto w=r.integer(d,256),h=r.integer(d,257);
     if(w&&h&&*w&&*h&&(*w!=dw||*h!=dh))p.add(F::source_resolution,std::to_string(*w)+" x "+std::to_string(*h));
-    auto spp=r.integer(d,277);
+    auto spp=r.integer(d,277);if(!d.seen.contains(277))spp=1;
     if(spp&&*spp&&*spp<=16)p.add(F::channels,std::to_string(*spp));
     if(auto e=r.entry(d,258);e&&e->type==3&&e->count<=16&&(!spp||e->count==*spp)){
         std::string bits;bool valid=true;
@@ -219,15 +219,16 @@ void geometry(ImageProperties& p,const Reader& r,const Directory& d,unsigned dw,
         if(valid){auto slash=bits.find('/');bool same=true;auto first=r.integer(d,258,0,e->count);for(U i=1;i<e->count;++i)same&=r.integer(d,258,i,e->count)==first;
             if(same&&slash!=std::string::npos)bits.resize(slash);p.add(F::bit_depth,bits+" bits per sample");}
     }
-    auto compression=r.integer(d,259);
+    else if(!d.seen.contains(258))p.add(F::bit_depth,"1 bits per sample");
+    auto compression=r.integer(d,259);if(!d.seen.contains(259))compression=1;
     choice(p,F::codec,compression,{{1,"Uncompressed"},{2,"CCITT RLE"},{3,"CCITT Group 3"},{4,"CCITT Group 4"},{5,"LZW"},{7,"JPEG"},{8,"DEFLATE"},{32946,"DEFLATE"},{32773,"PackBits"}});
     if(compression){if(*compression==7)p.add(F::compression,"Lossy");else if(*compression==1)p.add(F::compression,"Uncompressed");else if(*compression==2||*compression==3||*compression==4||*compression==5||*compression==8||*compression==32946||*compression==32773)p.add(F::compression,"Lossless");}
     auto photo=r.integer(d,262);
     choice(p,F::color_model,photo,{{0,"Grayscale (WhiteIsZero)"},{1,"Grayscale (BlackIsZero)"},{2,"RGB"},{3,"Indexed"},{5,"CMYK"},{6,"YCbCr"}});
-    if(photo&&*photo==6){auto x=r.integer(d,530,0,2),y=r.integer(d,530,1,2);
+    if(photo&&*photo==6){auto x=r.integer(d,530,0,2),y=r.integer(d,530,1,2);if(!d.seen.contains(530)){x=2;y=2;}
         if(x&&y){if(*x==1&&*y==1)p.add(F::chroma,"4:4:4");if(*x==2&&*y==1)p.add(F::chroma,"4:2:2");if(*x==2&&*y==2)p.add(F::chroma,"4:2:0");}}
     choice(p,F::alpha,r.integer(d,338),{{1,"Associated alpha"},{2,"Unassociated alpha"}});
-    if(!r.entry(d,338)&&photo&&spp&&((*photo<=1&&*spp==1)||(*photo==2&&*spp==3)||(*photo==3&&*spp==1)||(*photo==5&&*spp==4)||(*photo==6&&*spp==3)))p.add(F::alpha,"None");
+    if(!d.seen.contains(338)&&photo&&spp&&((*photo<=1&&*spp==1)||(*photo==2&&*spp==3)||(*photo==3&&*spp==1)||(*photo==5&&*spp==4)||(*photo==6&&*spp==3)))p.add(F::alpha,"None");
     if(auto icc=r.entry(d,34675);icc&&icc->type==7&&icc->data.size()>=128){
         // ICC length is always big-endian, irrespective of TIFF byte order.
         auto b=icc->data;U n=0;for(unsigned i=0;i<4;++i)n=(n<<8)|b[i];
