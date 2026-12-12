@@ -1,5 +1,6 @@
 #include "image_properties.hpp"
 #include "tiff_metadata.hpp"
+#include "container_metadata.hpp"
 #include "image_decode.hpp"
 #include "apng.hpp"
 #include "webp_container.hpp"
@@ -87,6 +88,14 @@ constexpr FieldSpec specs[]{
     {"GPS latitude",G::camera},
     {"GPS longitude",G::camera},
     {"GPS altitude",G::camera},
+    {"GPS camera direction",G::camera},
+    {"GPS travel direction",G::camera},
+    {"GPS speed",G::camera},
+    {"GPS horizontal positioning error",G::camera},
+    {"GPS map datum",G::camera},
+    {"GPS status",G::camera},
+    {"GPS measurement mode",G::camera},
+    {"GPS dilution of precision",G::camera},
     {"Capture date",G::camera},
     {"Digitized date",G::camera},
     {"GPS date and time",G::camera}
@@ -278,6 +287,7 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
         }else if(has_webp_signature(b))webp(p,b,dw,dh);
         else if(match(b,4,"ftyp"))heif(p,b,dw,dh);
     }catch(const std::runtime_error&){/* Optional inspection must not invalidate the viewed image. */}
+    inspect_container_metadata(p,b);
     return p;
 }
 }

@@ -1,5 +1,12 @@
 # Classic Photo Viewer — CURRENT STATE
 
+## P3.2h.2c.1 — Native container EXIF extraction and GPS metadata — CI pending (2026-12-12)
+
+P3.2h.2b combined PASS [Actions 48926725276](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48926725276), qualified 704064479f42986324b88a82d5dff29eb531e1d94c76256d927bd0a399acc2a4; Linux job 150478920166 79/79 CTests, 2834 bounded TIFF/EXIF cases; Windows job 150485287065 80/80 incl native_tiff_exif_metadata; checksum oracle 316/316 each, Windows file 35/35, HEIF 12/12 and prior codec/GUI/read-only/ACL/ADS gates PASS. HEIF cumulative large speedup Linux 1.593350x, Windows 1.494570x (repeat, not new optimization). [Qualified EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48926725276/artifacts/16596399091). .2b closed.
+
+.2c.1 adds metadata-only JPEG pre-first-SOS APP1 Exif, PNG/APNG eXIf with independent native CRC validation, native WebP EXIF range (TIFF or Exif prefix), HEIF Exif item linked by cdsc to primary, checked extents including fragmented item and 32-bit BE TIFF offset relative to after offset field. Ambiguous multiple metadata blocks/items, invalid ranges or checksums omitted; no guessed metadata, no thumbnail override. GPS IFD bounded by existing reader; coordinates with hemisphere and range, altitude with explicit reference, separate true/magnetic camera/travel direction, speed units, horizontal positioning error, datum/status/mode/DOP, calendar-validated UTC date/time with fractions; no network access. Tests use constructed classic TIFF in both byte orders for JPEG/PNG/WebP/HEIF, direct BigTIFF GPS, duplicate/bad CRC/wrong association/offset, truncation prefixes and invalid coordinates/dates; structural header fixtures not pixel decode or independent oracle. No changes to viewing/decoding/Checksums path. .2c split into .2c.1 container EXIF/GPS and .2c.2 remaining technical fields (GIF/APNG animation, PNG optional chunks, JPEG color/subsampling, TIFF defaults, HEIF grid/tile config incl alpha), extra standard metadata and supported MakerNote inventory, independent format/metadata qualification before .3. Unknown MakerNotes remain omitted. Existing file-open path never invokes metadata/hash; UI integration remains .3. No local compilation; CI pending. Main unchanged.
+
+
 ## P3.2h.2b — Bounded TIFF/BigTIFF and standard EXIF directory metadata — CI pending (2026-12-12)
 
 P3.2h.2a combined PASS [Actions 48834219576](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48834219576), qualified 53ab27369edf434a0825ebb26ca989ec2cf936b178ef086d9154a9be265ab7d8; Linux job 150156458702 78/78 CTests, Windows 150170223049 79/79; model order, omission, IEC size, signature, bounded headers PASS; 316/316 checksum oracle each, 35/35 Windows file qualification, 12/12 HEIF and all prior codec/GUI/read-only/ACL/ADS gates. Cumulative HEIF large speedup Linux 1.601049x, Windows 1.517511x (repeat, no new codec change). [Qualified EXE](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/48834219576/artifacts/16551514592). .2a closed.
@@ -80,7 +87,7 @@ Updated 2026-12-11. This is the canonical resume checkpoint for a new chat. Read
 
 ## Current stage
 
-**P3.2h.2b — Bounded TIFF/BigTIFF and standard EXIF directory metadata — implemented, CI pending.**
+**P3.2h.2c.1 — Native container EXIF extraction and GPS metadata — implemented, CI pending.**
 Development branch: [P1_native_ui_bmp](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P1_native_ui_bmp).
 [GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions) — inspect current HEAD push run.
 
@@ -212,8 +219,9 @@ P3.2g.1 measures actual production decode_image in isolated native benchmark pro
 | P3.2h.1c Full stream and ACL/ADS qualification | PASS — 35/35 |
 | P3.2h.1 Checksums core and file I/O | PASS |
 | P3.2h.2a Common properties model and overview | PASS — both platforms |
-| P3.2h.2b TIFF/BigTIFF and EXIF directory parser | Current — CI pending |
-| P3.2h.2c Container metadata and format qualification | Pending |
+| P3.2h.2b TIFF/BigTIFF and EXIF directory parser | PASS — both platforms |
+| P3.2h.2c.1 Container EXIF and GPS | Current — CI pending |
+| P3.2h.2c.2 Remaining format properties and independent qualification | Pending |
 | P3.2h.3 Classic-style context menu/dialogs and read-only qualification | Pending — required before RC |
 | 0.0.4 RC, clean main, stable release | Owner-approved after FULL P3.2 AND P3.2h |
 | P3.3 AVIF, P3.4 JPEG XL, P4 RAW/additional, P5 performance, P6 metadata/color/HDR, P7 Windows integration | Pending |

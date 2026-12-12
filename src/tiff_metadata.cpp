@@ -3,6 +3,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <chrono>
 #include <iomanip>
 #include <locale>
 #include <map>
@@ -152,6 +153,61 @@ void camera(ImageProperties& p,const Reader& r,const Directory& d){
     for(unsigned i=0;i<4;++i){auto q=r.rational(d,42034,i,4);if(!q||q->a<=0){valid=false;break;}lens[i]=decimal(static_cast<long double>(q->a)/q->b);}
     if(valid)p.add(F::lens_spec,lens[0]+"-"+lens[1]+" mm, f/"+lens[2]+"-"+lens[3]);
 }
+
+void gps(ImageProperties& p,const Reader& r,const Directory& d){
+    auto rational=[&](unsigned tag,U i=0,U n=1)->std::optional<long double>{
+        auto e=r.entry(d,tag);if(!e||e->type!=5)return {};
+        auto q=r.rational(d,tag,i,n);if(!q||q->a<0)return {};
+        return static_cast<long double>(q->a)/q->b;
+    };
+    auto ref=[&](unsigned tag){return r.ascii(d,tag);};
+    auto coordinate=[&](F field,unsigned tag,unsigned ref_tag,unsigned limit,char positive,char negative){
+        auto a=rational(tag,0,3),m=rational(tag,1,3),sec=rational(tag,2,3);
+        auto direction=ref(ref_tag);
+        if(!a||!m||!sec||*a>limit||*m>=60||*sec>=60||direction.size()!=1||
+            (direction[0]!=positive&&direction[0]!=negative))return;
+        if(*a==limit&&(*m!=0||*sec!=0))return;
+        auto v=*a+*m/60+*sec/3600;if(v>limit)return;
+        if(direction[0]==negative)v=-v;
+        p.add(field,decimal(v,8));
+    };
+    coordinate(F::gps_latitude,2,1,90,'N','S');
+    coordinate(F::gps_longitude,4,3,180,'E','W');
+    if(auto altitude=rational(6);altitude){
+        auto e=r.entry(d,5);auto sign=r.integer(d,5);
+        if(e&&e->type==1&&sign&&*sign<=1)p.add(F::gps_altitude,decimal(*sign?-*altitude:*altitude)+" m");
+    }
+    auto angle=[&](F field,unsigned tag,unsigned ref_tag){
+        auto a=rational(tag);auto dir=ref(ref_tag);
+        if(a&&*a<360&&(dir=="T"||dir=="M"))p.add(field,decimal(*a)+" deg ("+(dir=="T"?"true":"magnetic")+")");
+    };
+    angle(F::gps_direction,17,16);angle(F::gps_track,15,14);
+    if(auto speed=rational(13);speed){
+        auto unit=ref(12);
+        if(unit=="K"||unit=="M"||unit=="N")p.add(F::gps_speed,decimal(*speed)+(unit=="K"?" km/h":unit=="M"?" mph":" knots"));
+    }
+    if(auto accuracy=rational(31);accuracy)p.add(F::gps_accuracy,decimal(*accuracy)+" m");
+    if(auto dop=rational(11);dop)p.add(F::gps_dop,decimal(*dop));
+    p.add(F::gps_datum,ref(18));
+    auto status=ref(9);if(status=="A"||status=="V")p.add(F::gps_status,status=="A"?"Measurement active":"Measurement void");
+    auto mode=ref(10);if(mode=="2"||mode=="3")p.add(F::gps_mode,mode+"D");
+    auto day=ref(29);
+    auto digits=[](std::string_view s){return std::all_of(s.begin(),s.end(),[](char c){return c>='0'&&c<='9';});};
+    if(day.size()!=10||day[4]!=':'||day[7]!=':'||!digits(std::string_view(day).substr(0,4))||
+        !digits(std::string_view(day).substr(5,2))||!digits(std::string_view(day).substr(8,2)))return;
+    using namespace std::chrono;
+    auto y=std::stoi(day.substr(0,4));auto m=std::stoi(day.substr(5,2));auto date=std::stoi(day.substr(8,2));
+    if(!y||!year_month_day{year{y},month{static_cast<unsigned>(m)},std::chrono::day{static_cast<unsigned>(date)}}.ok())return;
+    auto h=rational(7,0,3),min=rational(7,1,3),sec=rational(7,2,3);
+    if(!h||!min||!sec||*h>=24||*min>=60||*sec>=60||std::floor(*h)!=*h||std::floor(*min)!=*min)return;
+    auto seconds=decimal(*sec,8);
+    // Do not round into a different minute.
+    if(seconds=="60")return;
+    auto two=[](unsigned n){return (n<10?"0":"")+std::to_string(n);};
+    day[4]=day[7]='-';
+    p.add(F::gps_date,day+" "+two(static_cast<unsigned>(*h))+":"+two(static_cast<unsigned>(*min))+":"+((seconds.size()==1||seconds[1]=='.')?"0":"")+seconds+" UTC");
+}
+
 void geometry(ImageProperties& p,const Reader& r,const Directory& d,unsigned dw,unsigned dh){
     auto w=r.integer(d,256),h=r.integer(d,257);
     if(w&&h&&*w&&*h&&(*w!=dw||*h!=dh))p.add(F::source_resolution,std::to_string(*w)+" x "+std::to_string(*h));
@@ -196,6 +252,10 @@ void inspect_tiff_metadata(ImageProperties& p,B b,bool standalone,unsigned dw,un
         auto off=r.pointer(root,34665);
         if(off&&*off!=r.first&&*off!=root.next){try{exif=r.directory(*off);}catch(const Bad&){}}
         if(exif)camera(p,r,*exif);
+        auto gps_off=r.pointer(root,34853);
+        if(gps_off&&*gps_off!=r.first&&*gps_off!=root.next&&(!off||*gps_off!=*off)){
+            try{gps(p,r,r.directory(*gps_off));}catch(const Bad&){}
+        }
         // Capture dates belong to ExifIFD. IFD0 modification date is separate.
         if(exif){p.add(F::capture_date,date(r,*exif,36867,37521,36881));p.add(F::digitized_date,date(r,*exif,36868,37522,36882));}
         auto modified=date(r,root,306,37520,36880);
