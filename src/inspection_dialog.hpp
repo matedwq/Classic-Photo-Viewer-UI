@@ -151,6 +151,8 @@ struct Context {
     bool sizing{};
     HFONT bold{};
     HICON titleSmall{},titleLarge{};
+    int checksumRow{};
+    std::vector<std::vector<std::wstring>> checksumLines;
 };
 inline int px(const Context& c,int n){return MulDiv(n,c.dpi,96);}
 // Original compact pictograms, embedded as lossless 16x16 masks; no external artwork.
@@ -175,34 +177,36 @@ inline HICON inspection_icon(bool checksums,int w,int h){
     };
     static constexpr const char* document[]{
         "................",
-        "....BBBBBB......",
-        "...BB....BB.....",
-        "...B.....B.B....",
-        "...B.....BBBB...",
-        "...B........B...",
-        "...B........B...",
-        "...B......B.B...",
-        "...B.....B..B...",
-        "...B..B.B...B...",
-        "...B...B....B...",
-        "...B........B...",
-        "...B........B...",
-        "...BBBBBBBBBB...",
-        "................",
-        "................"
+        "..BBBBBBB.......",
+        "..BWWWWWBB......",
+        "..BWWWWWBWB.....",
+        "..BWWWWWBBBB....",
+        "..BWWBWWBWWB....",
+        "..BWBBBBBBWB....",
+        "..BWWBWWBWWB....",
+        "..BWWBWWBWWBB...",
+        "..BWBBBBBBBWWBB.",
+        "..BWWBWWBBWWWWB.",
+        "..BWWWWWBBWWWBWB",
+        "..BWWWWWBWBWBWWB",
+        "..BBBBBBBBWBWWB.",
+        ".........BBWWBB.",
+        "...........BB..."
     };
     if(w<=0||h<=0||w>256||h>256)return nullptr;
     BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
     bi.bmiHeader.biWidth=w;bi.bmiHeader.biHeight=-h;
     bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
-    // CreateIconIndirect copies both bitmaps. Alpha is premultiplied (opaque blue or transparent).
+    // CreateIconIndirect copies both bitmaps. Alpha is premultiplied (opaque blue/white or transparent).
     void* bits=nullptr;
     auto color=CreateDIBSection(nullptr,&bi,DIB_RGB_COLORS,&bits,nullptr,0);
     if(!color||!bits){if(color)DeleteObject(color);return nullptr;}
     auto pixels=static_cast<DWORD*>(bits);
     const auto& art=checksums?document:photo;
-    for(int y=0;y<h;++y)for(int x=0;x<w;++x)
-        pixels[y*w+x]=art[y*16/h][x*16/w]=='B'?0xff2a6597u:0u;
+    for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+        const auto p=art[y*16/h][x*16/w];
+        pixels[y*w+x]=p=='B'?0xff2a6597u:p=='W'?0xffffffffu:0u;
+    }
     // A fully cleared AND mask is conventional for 32-bit alpha icons.
     std::vector<BYTE> zeros(static_cast<std::size_t>(((w+15)/16)*2)*h,0);
     auto mask=CreateBitmap(w,h,1,1,zeros.data());
@@ -237,11 +241,32 @@ inline void metrics(HWND dlg,Context& c){
 inline int chars_per_line(const Context& c,int w){
     return std::max(1,(w-c.column-c.copyWidth-px(c,12))/std::max(1,c.maxGlyph));
 }
-inline int row_height(const Context& c,const Row& row,int w){
-    if(!c.checksums||row.group)return c.row;
-    const auto n=chars_per_line(c,w);
-    const auto lines=std::max(1,int((row.value.size()+n-1)/n));
-    return lines*c.row;
+// Wrap using actual Segoe UI extents; reserve the tallest digest height for every row.
+inline void prepare_checksum_rows(HWND dlg,Context& c,int w){
+    c.checksumLines.clear();c.checksumRow=c.row;
+    const int available=std::max(1,w-c.column-c.copyWidth-px(c,12));
+    auto dc=GetDC(dlg);
+    auto font=reinterpret_cast<HFONT>(SendMessageW(dlg,WM_GETFONT,0,0));
+    auto old=dc&&font?SelectObject(dc,font):nullptr;
+    for(const auto& row:c.job->result.rows){
+        std::vector<std::wstring> lines;
+        for(std::size_t pos=0;pos<row.value.size();){
+            const auto remain=row.value.size()-pos;
+            int count=0;SIZE measured{};
+            if(!dc||!GetTextExtentExPointW(dc,row.value.data()+pos,static_cast<int>(remain),available,&count,nullptr,&measured))
+                count=chars_per_line(c,w);
+            const auto take=std::min(remain,static_cast<std::size_t>(std::max(1,count)));
+            lines.push_back(row.value.substr(pos,take));pos+=take;
+        }
+        if(lines.empty())lines.emplace_back();
+        c.checksumRow=std::max(c.checksumRow,static_cast<int>(lines.size())*c.row);
+        c.checksumLines.push_back(std::move(lines));
+    }
+    if(old)SelectObject(dc,old);
+    if(dc)ReleaseDC(dlg,dc);
+}
+inline int row_height(const Context& c,const Row& row,int){
+    return c.checksums&&!row.group?std::max(c.row,c.checksumRow):c.row;
 }
 inline void fill(HDC dc,RECT r,COLORREF color){
     HBRUSH brush=CreateSolidBrush(color);if(brush){FillRect(dc,&r,brush);DeleteObject(brush);}
@@ -280,7 +305,7 @@ inline void draw_status(HWND dlg,Context& c,const DRAWITEMSTRUCT& d){
     wchar_t label[512]{};GetWindowTextW(d.hwndItem,label,512);
     if(c.checksums&&std::wstring_view(label)==L"Calculation complete"){
         const int n=px(c,12),x=r.left+1,y=(r.top+r.bottom-n)/2;
-        auto pen=CreatePen(PS_SOLID,std::max(1,px(c,1)),RGB(29,133,67));
+        auto pen=CreatePen(PS_SOLID,std::max(1,px(c,1)),RGB(42,101,151));
         auto oldPen=SelectObject(dc,pen);auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
         Ellipse(dc,x,y,x+n,y+n);
         MoveToEx(dc,x+n/4,y+n/2,nullptr);LineTo(dc,x+n*2/5,y+n*3/4);LineTo(dc,x+n*3/4,y+n/4);
@@ -296,10 +321,10 @@ inline void draw_row(HWND dlg,Context& c,const DRAWITEMSTRUCT& d){
     auto font=reinterpret_cast<HFONT>(SendMessageW(dlg,WM_GETFONT,0,0));
     auto old=font?SelectObject(dc,font):nullptr;
     if(d.CtlID==Heading||d.CtlID==Columns){
-        fill(dc,r,d.CtlID==Heading?RGB(204,225,245):RGB(233,233,233));
+        fill(dc,r,d.CtlID==Heading?RGB(240,240,240):RGB(233,233,233));
         auto a=r;a.left+=px(c,6);a.right-=px(c,4);
         if(d.CtlID==Heading&&c.bold)SelectObject(dc,c.bold);
-        if(d.CtlID==Heading)text(dc,a,L"Checksums — "+c.target.path.filename().wstring(),RGB(23,75,131));
+        if(d.CtlID==Heading)text(dc,a,L"Checksums — "+c.target.path.filename().wstring(),RGB(34,34,34));
         else{
             const int x=r.left+c.column;
             auto b=a;b.right=x-px(c,3);text(dc,b,c.checksums?L"Algorithm":L"Property",RGB(34,34,34));
@@ -325,11 +350,14 @@ inline void draw_row(HWND dlg,Context& c,const DRAWITEMSTRUCT& d){
             if(c.checksums){
                 const int right=r.right-c.copyWidth;
                 b.right=right-px(c,4);
-                const auto n=chars_per_line(c,r.right-r.left);
-                b.top=r.top;b.bottom=b.top+c.row;
-                for(std::size_t i=0;i<row.value.size();i+=n){
-                    text(dc,b,row.value.substr(i,n),RGB(17,17,17),DT_SINGLELINE|DT_NOPREFIX|DT_VCENTER);
-                    b.top+=c.row;b.bottom+=c.row;
+                if(d.itemID<c.checksumLines.size()){
+                    const auto& lines=c.checksumLines[d.itemID];
+                    b.top=r.top+(r.bottom-r.top-static_cast<int>(lines.size())*c.row)/2;
+                    b.bottom=b.top+c.row;
+                    for(const auto& line:lines){
+                        text(dc,b,line,RGB(17,17,17),DT_SINGLELINE|DT_NOPREFIX|DT_VCENTER);
+                        b.top+=c.row;b.bottom+=c.row;
+                    }
                 }
                 gridline(dc,{right,r.top,right+1,r.bottom});
             }else text(dc,b,row.value,RGB(17,17,17));
@@ -364,6 +392,7 @@ inline void layout(HWND dlg,Context& c){
     if(c.published&&c.job){
         SendMessageW(list,WM_SETREDRAW,FALSE,0);
         const auto& rows=c.job->result.rows;
+        if(c.checksums)prepare_checksum_rows(dlg,c,usable);
         for(std::size_t i=0;i<rows.size();++i)SendMessageW(list,LB_SETITEMHEIGHT,i,row_height(c,rows[i],usable));
         SendMessageW(list,WM_SETREDRAW,TRUE,0);
         if(c.checksums){
@@ -467,12 +496,13 @@ inline bool geometry_ok(HWND dlg,Context& c,DialogProbe& probe){
     GetClientRect(list,&lr);GetClientRect(dlg,&bounds);
     const auto& rows=c.job->result.rows;
     const bool titleOk=icon_installed(dlg,c);
-    bool buttonsOk=true;
+    bool buttonsOk=true,uniformOk=true;
     bool ok=titleOk&&c.row==c.line+std::max(1,MulDiv(2,c.dpi,96));
     for(std::size_t i=0;i<rows.size();++i){
         const auto actual=SendMessageW(list,LB_GETITEMHEIGHT,i,0);
         ok=ok&&actual==row_height(c,rows[i],lr.right);
-        if(!c.checksums||rows[i].value.size()<=static_cast<std::size_t>(chars_per_line(c,lr.right)))ok=ok&&actual==c.row;
+        if(!c.checksums)ok=ok&&actual==c.row;
+        else ok=ok&&actual==c.checksumRow;
         if(c.checksums){
             RECT rr{},br{};auto button=GetDlgItem(dlg,CopyFirst+int(i));
             ok=ok&&button&&GetWindowRect(button,&br)&&SendMessageW(list,LB_GETITEMRECT,i,reinterpret_cast<LPARAM>(&rr))!=LB_ERR;
@@ -482,6 +512,30 @@ inline bool geometry_ok(HWND dlg,Context& c,DialogProbe& probe){
             buttonsOk=copy_visual_ok(dlg,button,probe)&&buttonsOk;
         }
     }
+    if(c.checksums){
+        int tallest=0;
+        uniformOk=rows.size()==5&&c.checksumLines.size()==rows.size();
+        auto dc=GetDC(dlg);
+        auto font=reinterpret_cast<HFONT>(SendMessageW(dlg,WM_GETFONT,0,0));
+        auto old=dc&&font?SelectObject(dc,font):nullptr;
+        const int available=std::max(1,int(lr.right)-c.column-c.copyWidth-px(c,12));
+        for(std::size_t i=0;i<c.checksumLines.size()&&i<rows.size();++i){
+            std::wstring combined;
+            for(const auto& line:c.checksumLines[i]){
+                combined+=line;SIZE extent{};
+                uniformOk=uniformOk&&dc&&GetTextExtentPoint32W(dc,line.c_str(),static_cast<int>(line.size()),&extent)&&extent.cx<=available;
+            }
+            uniformOk=uniformOk&&combined==rows[i].value;
+            tallest=std::max(tallest,static_cast<int>(c.checksumLines[i].size())*c.row);
+            RECT rr{};const bool got=SendMessageW(list,LB_GETITEMRECT,i,reinterpret_cast<LPARAM>(&rr))!=LB_ERR;
+            uniformOk=uniformOk&&got&&rr.top>=0&&rr.bottom<=lr.bottom&&rr.bottom-rr.top==c.checksumRow;
+        }
+        if(old)SelectObject(dc,old);
+        if(dc)ReleaseDC(dlg,dc);
+        uniformOk=uniformOk&&tallest==c.checksumRow&&static_cast<int>(rows.size())*c.checksumRow<=lr.bottom;
+        probe.diagnostics+=" uniformRows="+std::to_string(uniformOk)+", checksumRow="+std::to_string(c.checksumRow)+", listHeight="+std::to_string(lr.bottom);
+    }
+    ok=ok&&uniformOk;
     ok=ok&&!(GetWindowLongPtrW(dlg,GWL_STYLE)&WS_THICKFRAME)&&!IsWindowVisible(GetDlgItem(dlg,Value));
     ok=ok&&c.column==lr.right*(c.checksums?21:43)/100;
     ok=ok&&buttonsOk;
