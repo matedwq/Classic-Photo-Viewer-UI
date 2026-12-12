@@ -121,6 +121,14 @@ jobs:
           $assetDir = Join-Path $PWD.Path 'build\freeze-assets'
           Invoke-Checked $env:CPV_CMAKE @('--build','build','--config','Release','--target','cpv_asset_capture','cpv_pack_benchmark','--parallel')
           & .\tools\restore_runner_graphics.ps1 -CaptureTool (Join-Path $PWD.Path 'build\Release\cpv_asset_capture.exe') -Destination $assetDir
+          $second = Join-Path $PWD.Path 'build\freeze-assets-hit'
+          # Deliberately pass a nonexistent capture tool: a cache hit must not execute it.
+          & .\tools\restore_runner_graphics.ps1 -CaptureTool (Join-Path $PWD.Path 'no-capture-tool.exe') -Destination $second
+          $firstManifest = (Get-FileHash -LiteralPath (Join-Path $assetDir 'sha256-manifest.json') -Algorithm SHA256).Hash
+          $secondManifest = (Get-FileHash -LiteralPath (Join-Path $second 'sha256-manifest.json') -Algorithm SHA256).Hash
+          if ($firstManifest -ne $secondManifest) { throw 'Bootstrap/cache-hit manifest mismatch' }
+          Write-Output 'Second independent restore without capture executable: PASS'
+          $assetDir = $second
           Invoke-Checked (Join-Path $PWD.Path 'build\Release\cpv_pack_benchmark.exe') @($assetDir)
           Invoke-Checked python @('tools/freeze_graphics_sources.py',$source,$assetDir)
           # The next configure/build gets only the clean source tree and standard build tools.

@@ -55,26 +55,24 @@ s = cm.read_text(encoding="utf-8")
 old = '''  set(CPV_ORIGINAL_ICON "" CACHE FILEPATH "Locally generated original ICO")
   set(CPV_EMBEDDED_GRAPHICS "" CACHE PATH "Directory containing generated packed_graphics.hpp")
   if(CPV_ORIGINAL_ICON)
-    if(NOT EXISTS "\${CPV_ORIGINAL_ICON}")
+    if(NOT EXISTS "${CPV_ORIGINAL_ICON}")
       message(FATAL_ERROR "Original icon file does not exist")
     endif()
 '''
-# CMake expressions must remain literal.
-old = old.replace("\\$", "$")
 new = '''  # Both graphical payloads are permanent compressed C++ source arrays.
-  set(CPV_ORIGINAL_ICON "\${CMAKE_CURRENT_BINARY_DIR}/embedded-app.ico")
-  set(CPV_EMBEDDED_GRAPHICS "\${CMAKE_CURRENT_SOURCE_DIR}/src")
+  set(CPV_ORIGINAL_ICON "${CMAKE_CURRENT_BINARY_DIR}/embedded-app.ico")
+  set(CPV_EMBEDDED_GRAPHICS "${CMAKE_CURRENT_SOURCE_DIR}/src")
   add_executable(cpv_emit_app_icon src/emit_app_icon.cpp)
   target_link_libraries(cpv_emit_app_icon PRIVATE cpv_codec)
-  add_custom_command(OUTPUT "\${CPV_ORIGINAL_ICON}"
-    COMMAND $<TARGET_FILE:cpv_emit_app_icon> "\${CPV_ORIGINAL_ICON}"
-    COMMAND "\${CMAKE_COMMAND}" -E touch "\${CMAKE_CURRENT_BINARY_DIR}/app_icon.rc"
+  add_custom_command(OUTPUT "${CPV_ORIGINAL_ICON}"
+    COMMAND $<TARGET_FILE:cpv_emit_app_icon> "${CPV_ORIGINAL_ICON}"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_CURRENT_BINARY_DIR}/app_icon.rc"
     DEPENDS cpv_emit_app_icon src/packed_app_icon.hpp
     VERBATIM)
-  add_custom_target(cpv_icon_resource DEPENDS "\${CPV_ORIGINAL_ICON}")
+  add_custom_target(cpv_icon_resource DEPENDS "${CPV_ORIGINAL_ICON}")
   add_dependencies(ClassicPhotoViewer cpv_icon_resource)
   if(CPV_ORIGINAL_ICON)
-'''.replace("\\$", "$")
+'''
 if s.count(old)!=1:
     raise RuntimeError("clean CMake anchor mismatch")
 s=s.replace(old,new)
