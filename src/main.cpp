@@ -1039,6 +1039,7 @@ struct ChildProcess{
 };
 void tryReference(const fs::path& dir,const fs::path& dll,const fs::path& fixture,std::ostream& log){
     // Only the explicitly launched fixture process/window is eligible for capture.
+    if(!fs::is_regular_file(dll)){log<<"Original reference: SKIP (runner-local assets; no system DLL access requested)\n";return;}
     wchar_t sys[MAX_PATH]{};if(!GetSystemDirectoryW(sys,MAX_PATH)){log<<"Original reference: SKIP (system directory)\n";return;}
     auto exe=fs::path(sys)/L"rundll32.exe";
     std::wstring cmd=L"\""+exe.wstring()+L"\" \""+dll.wstring()+L"\",ImageView_Fullscreen \""+fixture.wstring()+L"\"";
