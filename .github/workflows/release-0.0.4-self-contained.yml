@@ -47,23 +47,6 @@ jobs:
           Write-Output "Expected: $env:GITHUB_SHA"
           Write-Output "Actual:   $actual"
           if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
-      - name: Set up Python for one-time source materialization
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          architecture: x64
-      - name: Validate freeze script before compilation
-        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
-        working-directory: ${{ env.CPV_SOURCE }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $python = (Get-Command python.exe -CommandType Application -ErrorAction Stop).Source
-          & $python --version
-          if ($LASTEXITCODE -ne 0) { throw 'Python executable unavailable' }
-          & $python -m py_compile tools/freeze_graphics_sources.py
-          if ($LASTEXITCODE -ne 0) { throw 'Freeze script syntax invalid' }
-          "CPV_FREEZE_PYTHON=$python" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Output 'Freeze script syntax PASS'
       - name: Discover Windows build tools
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         run: |
@@ -149,8 +132,16 @@ jobs:
           $images = @(Get-ChildItem -LiteralPath $assetDir -File | Where-Object { $_.Name -match '^graphics_\d+\.(png|dib)$' })
           if ($images.Count -ne 119) { throw "Expected 119 original image resources; got $($images.Count)" }
           Write-Output 'Direct capture: 119/119 resources PASS'
-          Invoke-Checked (Join-Path $PWD.Path 'build\Release\cpv_pack_benchmark.exe') @($assetDir)
-          Invoke-Checked $env:CPV_FREEZE_PYTHON @('tools/freeze_graphics_sources.py',$source,$assetDir)
+          Invoke-Checked (Join-Path $PWD.Path 'build\Release\cpv_pack_benchmark.exe') @($assetDir,$source)
+          $templates = Join-Path $PWD.Path 'tools\self-contained'
+          Copy-Item -LiteralPath (Join-Path $templates 'CMakeLists.txt') -Destination (Join-Path $source 'CMakeLists.txt') -Force
+          Copy-Item -LiteralPath (Join-Path $templates 'README.md') -Destination (Join-Path $source 'README.md') -Force
+          Copy-Item -LiteralPath (Join-Path $templates 'emit_app_icon.cpp') -Destination (Join-Path $source 'src\emit_app_icon.cpp')
+          foreach ($name in @('packed_graphics.hpp','packed_app_icon.hpp','emit_app_icon.cpp')) {
+              if (-not (Test-Path -LiteralPath (Join-Path $source "src\$name") -PathType Leaf)) { throw "Missing self-contained source $name" }
+          }
+          if ((Get-FileHash -LiteralPath (Join-Path $source 'src\packed_graphics.hpp') -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $assetDir 'variants\dynamic\packed_graphics.hpp') -Algorithm SHA256).Hash) { throw 'Packed header mismatch' }
+          Write-Output 'Native-only freeze and packed source SHA256 parity PASS'
           # Source-only configure/build: temporarily move all captured inputs aside.
           if (@(Get-ChildItem -LiteralPath $source -Recurse -File -Force).Count -ne 163) { throw 'Unexpected self-contained source inventory' }
           $hiddenAssets = Join-Path $PWD.Path 'verification-inputs-only'

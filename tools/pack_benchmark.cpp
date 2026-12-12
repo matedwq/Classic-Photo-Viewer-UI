@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <utility>
 namespace fs=std::filesystem;
 using namespace cpv::pack;
 struct Entry{unsigned index;Bytes bytes;};
@@ -87,7 +88,7 @@ void verify(Method m,const Bytes& encoded,const Bytes& original){
 }
 const char* name(Method m){switch(m){case Method::raw:return "raw";case Method::rle:return "rle";case Method::lzss:return "lzss";case Method::huffman:return "huffman";case Method::lzss_huffman:return "lzss+huffman";case Method::deflate:return "deflate";}return "?";}
 int main(int argc,char** argv){try{
-    if(argc!=2)throw std::runtime_error("usage: cpv_pack_benchmark <capture directory>");
+    if(argc!=2&&argc!=3)throw std::runtime_error("usage: cpv_pack_benchmark <capture directory> [clean source directory]");
     fs::path dir=argv[1];std::vector<Entry> entries;
     for(const auto& item:fs::directory_iterator(dir)){
         if(!item.is_regular_file())continue;
@@ -163,6 +164,54 @@ int main(int argc,char** argv){try{
         auto target=dir/"variants"/candidate.label;
         fs::create_directories(target);
         writeHeader(target/"packed_graphics.hpp",candidate.method,*candidate.payload);
+    }
+    if(argc==3){
+        // Preserve the previously qualified dynamic-128 toolbar byte stream.
+        if(entries.size()!=119||pngCount!=119)throw std::runtime_error("freeze requires the 119-image qualified corpus");
+        const fs::path src=fs::path(argv[2])/"src";
+        if(!fs::is_directory(src)||!fs::is_regular_file(src/"embedded_graphics.cpp")||
+           fs::exists(src/"packed_graphics.hpp")||fs::exists(src/"packed_app_icon.hpp"))
+            throw std::runtime_error("expected fresh clean source tree");
+        const auto dynamic=cpv::deflate::inflate_zlib(y128,solid.size());
+        for(std::size_t i=0;i<refs.size();++i){
+            const auto ref=refs[i];
+            if(ref.offset>dynamic.size()||ref.size>dynamic.size()-ref.offset||
+               ref.size!=entries[i].bytes.size()||
+               !std::equal(entries[i].bytes.begin(),entries[i].bytes.end(),dynamic.begin()+ref.offset))
+                throw std::runtime_error("frozen dynamic asset reference mismatch");
+        }
+        const auto ico=read(dir/"candidate.ico");
+        auto le16=[&](std::size_t p)->std::uint32_t{
+            if(p>ico.size()||ico.size()-p<2)throw std::runtime_error("truncated ICO");
+            return std::uint32_t(ico[p])|(std::uint32_t(ico[p+1])<<8);
+        };
+        auto le32=[&](std::size_t p)->std::uint32_t{return le16(p)|(le16(p+2)<<16);};
+        const auto count=le16(4);
+        if(le16(0)!=0||le16(2)!=1||count==0||6+16*count>ico.size())throw std::runtime_error("invalid ICO");
+        for(std::size_t i=0;i<count;++i){
+            const auto n=le32(6+16*i+8),o=le32(6+16*i+12);
+            if(n==0||o<6+16*count||o>ico.size()||n>ico.size()-o)throw std::runtime_error("invalid ICO frame");
+        }
+        auto compressed=cpv::deflate::encode_zlib(ico,128,BlockMode::adaptive);
+        auto deeper=cpv::deflate::encode_zlib(ico,512,BlockMode::adaptive);
+        if(deeper.size()<compressed.size())compressed=std::move(deeper);
+        verify(Method::deflate,compressed,ico);
+        writeHeader(src/"packed_graphics.hpp",Method::deflate,y128);
+        if(read(src/"packed_graphics.hpp")!=read(dir/"variants"/"dynamic"/"packed_graphics.hpp"))
+            throw std::runtime_error("frozen header differs from qualified variant");
+        std::ofstream icon(src/"packed_app_icon.hpp");
+        if(!icon)throw std::runtime_error("icon header open failed");
+        icon<<"#pragma once\n#include <cstdint>\nnamespace cpv::packed_app_icon {\n"
+            <<"inline constexpr std::uint32_t decoded_size="<<ico.size()<<";\n"
+            <<"inline constexpr std::uint8_t data[]={\n";
+        for(std::size_t i=0;i<compressed.size();++i){
+            icon<<"0x"<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(compressed[i])<<",";
+            if(i%24==23)icon<<"\n";
+        }
+        icon<<"\n};\n}\n";icon.close();
+        if(!icon)throw std::runtime_error("icon header write failed");
+        std::cout<<"Frozen dynamic graphics: 119/119 byte-exact PASS; compressed="<<y128.size()
+                 <<"; ICO="<<ico.size()<<" -> "<<compressed.size()<<" bytes, exact roundtrip PASS\n";
     }
     std::ofstream summary(dir/"compression.txt");
     if(!summary)throw std::runtime_error("summary open failed");
