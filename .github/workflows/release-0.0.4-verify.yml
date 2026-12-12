@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 env:
   CPV_SOURCE: release-source-${{ github.run_id }}-${{ github.run_attempt }}
-  CPV_MAIN: 1419f7113ef861707462b99431cbcaecc1d94c7c636eec8ded1f0e9f2a945fa7
+  CPV_MAIN: 624ce79aabdad4a8f799ee1a617bcbcd9a5f99073b8e889444fd8365b25d15b1
 jobs:
   clean-main-build:
     runs-on: [self-hosted, Windows, X64, cpv]
@@ -121,10 +121,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $headers = @{ Authorization = "Bearer $env:CPV_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
           $root = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY"
-          $run = Invoke-RestMethod -Headers $headers -Uri "$root/actions/runs/48980194728"
-          if ($run.head_sha -ne 'd295a22cbf1e493afdb61b0f0f4473583af6f008a5e200cd64dd39e040464c98' -or $run.status -ne 'completed' -or $run.conclusion -ne 'success') { throw 'RC qualification mismatch' }
-          $artifact = Invoke-RestMethod -Headers $headers -Uri "$root/actions/artifacts/16619713803"
-          if ($artifact.expired -or $artifact.workflow_run.id -ne 48980194728 -or $artifact.digest -ne 'sha256:f50b67c9e65d52935a68cdc7e0873a8197a715154f416be8671496854c321998') { throw 'RC artifact mismatch' }
+          $run = Invoke-RestMethod -Headers $headers -Uri "$root/actions/runs/48989549560"
+          if ($run.head_sha -ne '4fbe18c2af31113e9464b0400e6ce8adebb8a0ea9ac2de40bd578786b7f53548' -or $run.status -ne 'completed' -or $run.conclusion -ne 'success') { throw 'RC qualification mismatch' }
+          $artifact = Invoke-RestMethod -Headers $headers -Uri "$root/actions/artifacts/16623894787"
+          if ($artifact.expired -or $artifact.workflow_run.id -ne 48989549560 -or $artifact.digest -ne 'sha256:3556491095fddb0e649b7c371b42fc0de040c8c138bd364ffb0fdc97ac8acd42') { throw 'RC artifact mismatch' }
           $repo = Invoke-RestMethod -Headers $headers -Uri $root
           Write-Output "RC artifact metadata PASS; repository private=$($repo.private); no release or artwork downloaded/published."
 
