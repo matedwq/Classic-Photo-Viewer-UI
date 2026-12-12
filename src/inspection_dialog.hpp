@@ -150,8 +150,73 @@ struct Context {
     int dpi{96},line{16},row{18},maxGlyph{9},column{0},copyWidth{0};
     bool sizing{};
     HFONT bold{};
+    HICON titleSmall{},titleLarge{};
 };
 inline int px(const Context& c,int n){return MulDiv(n,c.dpi,96);}
+// Original compact pictograms, embedded as lossless 16x16 masks; no external artwork.
+inline HICON inspection_icon(bool checksums,int w,int h){
+    static constexpr const char* photo[]{
+        "................",
+        "................",
+        "..BBBBBBBBBBBB..",
+        "..B..........B..",
+        "..B..BB......B..",
+        "..B..BB......B..",
+        "..B..........B..",
+        "..B......B...B..",
+        "..B.....B.B..B..",
+        "..B..B.B...B.B..",
+        "..B.B.B.....BB..",
+        "..BB.........B..",
+        "..B..........B..",
+        "..BBBBBBBBBBBB..",
+        "................",
+        "................"
+    };
+    static constexpr const char* document[]{
+        "................",
+        "....BBBBBB......",
+        "...BB....BB.....",
+        "...B.....B.B....",
+        "...B.....BBBB...",
+        "...B........B...",
+        "...B........B...",
+        "...B......B.B...",
+        "...B.....B..B...",
+        "...B..B.B...B...",
+        "...B...B....B...",
+        "...B........B...",
+        "...B........B...",
+        "...BBBBBBBBBB...",
+        "................",
+        "................"
+    };
+    if(w<=0||h<=0||w>256||h>256)return nullptr;
+    BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth=w;bi.bmiHeader.biHeight=-h;
+    bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+    // CreateIconIndirect copies both bitmaps. Alpha is premultiplied (opaque blue or transparent).
+    void* bits=nullptr;
+    auto color=CreateDIBSection(nullptr,&bi,DIB_RGB_COLORS,&bits,nullptr,0);
+    if(!color||!bits){if(color)DeleteObject(color);return nullptr;}
+    auto pixels=static_cast<DWORD*>(bits);
+    const auto& art=checksums?document:photo;
+    for(int y=0;y<h;++y)for(int x=0;x<w;++x)
+        pixels[y*w+x]=art[y*16/h][x*16/w]=='B'?0xff2a6597u:0u;
+    // A fully cleared AND mask is conventional for 32-bit alpha icons.
+    std::vector<BYTE> zeros(static_cast<std::size_t>(((w+15)/16)*2)*h,0);
+    auto mask=CreateBitmap(w,h,1,1,zeros.data());
+    ICONINFO ii{};ii.fIcon=TRUE;ii.hbmColor=color;ii.hbmMask=mask;
+    auto icon=mask?CreateIconIndirect(&ii):nullptr;
+    if(mask)DeleteObject(mask);DeleteObject(color);
+    return icon;
+}
+inline void set_inspection_icons(HWND dlg,Context& c){
+    c.titleSmall=inspection_icon(c.checksums,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON));
+    c.titleLarge=inspection_icon(c.checksums,GetSystemMetrics(SM_CXICON),GetSystemMetrics(SM_CYICON));
+    if(c.titleSmall)SendMessageW(dlg,WM_SETICON,ICON_SMALL,reinterpret_cast<LPARAM>(c.titleSmall));
+    if(c.titleLarge)SendMessageW(dlg,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(c.titleLarge));
+}
 inline void metrics(HWND dlg,Context& c){
     auto dc=GetDC(dlg);if(!dc)return;
     c.dpi=GetDeviceCaps(dc,LOGPIXELSX);
@@ -186,18 +251,27 @@ inline void text(HDC dc,RECT r,const std::wstring& s,COLORREF color,UINT flags=D
     DrawTextW(dc,s.c_str(),static_cast<int>(s.size()),&r,flags);
 }
 inline void gridline(HDC dc,RECT r){fill(dc,r,RGB(208,208,208));}
+// Flat Windows 10-like reference button: fine grey border, two rounded overlapping sheets.
 inline void draw_copy_icon(Context& c,const DRAWITEMSTRUCT& d){
     auto r=d.rcItem;auto dc=d.hDC;
-    DrawFrameControl(dc,&r,DFC_BUTTON,DFCS_BUTTONPUSH|
-        ((d.itemState&ODS_SELECTED)?DFCS_PUSHED:0)|((d.itemState&ODS_DISABLED)?DFCS_INACTIVE:0));
-    const int n=std::max(2,px(c,7)),off=std::max(1,px(c,2));
+    const bool pressed=(d.itemState&ODS_SELECTED)!=0,disabled=(d.itemState&ODS_DISABLED)!=0;
+    const COLORREF bg=pressed?RGB(216,216,216):RGB(235,235,235);
+    const COLORREF border=disabled?RGB(192,192,192):RGB(162,162,162);
+    const COLORREF ink=disabled?RGB(155,155,155):RGB(77,77,77);
+    fill(dc,r,border);
+    RECT inner=r;InflateRect(&inner,-1,-1);fill(dc,inner,bg);
+    const int n=std::max(2,px(c,8)),off=std::max(1,px(c,3));
     const int x=(r.left+r.right-n-off)/2,y=(r.top+r.bottom-n-off)/2;
-    auto pen=CreatePen(PS_SOLID,1,GetSysColor((d.itemState&ODS_DISABLED)?COLOR_GRAYTEXT:COLOR_BTNTEXT));
-    auto oldPen=SelectObject(dc,pen);auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
-    Rectangle(dc,x+off,y,x+off+n,y+n);
-    SelectObject(dc,GetSysColorBrush(COLOR_BTNFACE));
-    Rectangle(dc,x,y+off,x+n,y+off+n);
-    SelectObject(dc,oldBrush);SelectObject(dc,oldPen);DeleteObject(pen);
+    const int radius=std::max(2,px(c,3));
+    auto pen=CreatePen(PS_SOLID,std::max(1,px(c,1)),ink);
+    auto brush=CreateSolidBrush(bg);
+    if(pen&&brush){
+        auto oldPen=SelectObject(dc,pen);auto oldBrush=SelectObject(dc,brush);
+        RoundRect(dc,x+off,y,x+off+n,y+n,radius,radius);
+        RoundRect(dc,x,y+off,x+n,y+off+n,radius,radius);
+        SelectObject(dc,oldBrush);SelectObject(dc,oldPen);
+    }
+    if(brush)DeleteObject(brush);if(pen)DeleteObject(pen);
     if(d.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(dc,&r);}
 }
 inline void draw_status(HWND dlg,Context& c,const DRAWITEMSTRUCT& d){
@@ -339,11 +413,50 @@ inline bool publish(HWND dlg,Context& c){
     return true;
 }
 #ifdef CPV_VISUAL_PROBE
+inline bool icon_installed(HWND dlg,Context& c){
+    if(!c.titleSmall||!c.titleLarge||
+        reinterpret_cast<HICON>(SendMessageW(dlg,WM_GETICON,ICON_SMALL,0))!=c.titleSmall||
+        reinterpret_cast<HICON>(SendMessageW(dlg,WM_GETICON,ICON_BIG,0))!=c.titleLarge)return false;
+    ICONINFO ii{};if(!GetIconInfo(c.titleSmall,&ii))return false;
+    BITMAP bm{};const bool ok=ii.fIcon&&ii.hbmColor&&GetObjectW(ii.hbmColor,sizeof(bm),&bm)!=0&&
+        bm.bmWidth==GetSystemMetrics(SM_CXSMICON)&&bm.bmHeight==GetSystemMetrics(SM_CYSMICON);
+    if(ii.hbmColor)DeleteObject(ii.hbmColor);if(ii.hbmMask)DeleteObject(ii.hbmMask);
+    return ok;
+}
+inline bool copy_visual_ok(HWND dlg,Context& c,HWND button){
+    if(!button||(GetWindowLongPtrW(button,GWL_STYLE)&BS_TYPEMASK)!=BS_OWNERDRAW)return false;
+    RECT r{};GetClientRect(button,&r);if(r.right<8||r.bottom<8)return false;
+    auto dc=GetDC(dlg);if(!dc)return false;
+    auto mem=CreateCompatibleDC(dc);auto bmp=CreateCompatibleBitmap(dc,r.right,r.bottom);ReleaseDC(dlg,dc);
+    bool ok=false;
+    if(mem&&bmp){
+        auto old=SelectObject(mem,bmp);
+        DRAWITEMSTRUCT di{};di.CtlType=ODT_BUTTON;di.CtlID=static_cast<UINT>(GetDlgCtrlID(button));
+        di.itemAction=ODA_DRAWENTIRE;di.hwndItem=button;di.hDC=mem;di.rcItem=r;
+        bool states=true;
+        for(UINT state:{0u,static_cast<UINT>(ODS_SELECTED),static_cast<UINT>(ODS_DISABLED)}){
+            di.itemState=state;
+            const bool painted=SendMessageW(dlg,WM_DRAWITEM,di.CtlID,reinterpret_cast<LPARAM>(&di))!=0;
+            const auto bg=state==ODS_SELECTED?RGB(216,216,216):RGB(235,235,235);
+            const auto border=state==ODS_DISABLED?RGB(192,192,192):RGB(162,162,162);
+            const auto ink=state==ODS_DISABLED?RGB(155,155,155):RGB(77,77,77);
+            int strokes=0;
+            for(int y=1;y<r.bottom-1;++y)for(int x=1;x<r.right-1;++x)
+                if(GetPixel(mem,x,y)==ink)++strokes;
+            states=states&&painted&&GetPixel(mem,0,0)==border&&GetPixel(mem,1,1)==bg&&strokes>=8;
+        }
+        ok=states;SelectObject(mem,old);
+    }
+    if(bmp)DeleteObject(bmp);if(mem)DeleteDC(mem);
+    return ok;
+}
 inline bool geometry_ok(HWND dlg,Context& c,DialogProbe& probe){
     auto list=GetDlgItem(dlg,Rows);RECT lr{},bounds{};
     GetClientRect(list,&lr);GetClientRect(dlg,&bounds);
     const auto& rows=c.job->result.rows;
-    bool ok=c.row==c.line+std::max(1,MulDiv(2,c.dpi,96));
+    const bool titleOk=icon_installed(dlg,c);
+    bool buttonsOk=true;
+    bool ok=titleOk&&c.row==c.line+std::max(1,MulDiv(2,c.dpi,96));
     for(std::size_t i=0;i<rows.size();++i){
         const auto actual=SendMessageW(list,LB_GETITEMHEIGHT,i,0);
         ok=ok&&actual==row_height(c,rows[i],lr.right);
@@ -354,10 +467,13 @@ inline bool geometry_ok(HWND dlg,Context& c,DialogProbe& probe){
             MapWindowPoints(list,dlg,reinterpret_cast<POINT*>(&rr),2);
             MapWindowPoints(nullptr,dlg,reinterpret_cast<POINT*>(&br),2);
             ok=ok&&br.top>=rr.top&&br.bottom<=rr.bottom&&br.right<=bounds.right&&br.bottom<=bounds.bottom&&IsWindowEnabled(button);
+            buttonsOk=copy_visual_ok(dlg,c,button)&&buttonsOk;
         }
     }
     ok=ok&&!(GetWindowLongPtrW(dlg,GWL_STYLE)&WS_THICKFRAME)&&!IsWindowVisible(GetDlgItem(dlg,Value));
     ok=ok&&c.column==lr.right*(c.checksums?21:43)/100;
+    ok=ok&&buttonsOk;
+    probe.diagnostics+=" titleIcon="+std::to_string(titleOk)+", copyVisual="+std::to_string(buttonsOk);
     probe.diagnostics+=" fontHeight="+std::to_string(c.line)+", rowHeight="+std::to_string(c.row)+", dpi="+std::to_string(c.dpi)+", geometry="+std::to_string(ok);
     return ok;
 }
@@ -374,6 +490,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             for(int i=0;i<5;++i){EnableWindow(GetDlgItem(dlg,CopyFirst+i),FALSE);ShowWindow(GetDlgItem(dlg,CopyFirst+i),SW_HIDE);}
         }else{ShowWindow(GetDlgItem(dlg,Heading),SW_HIDE);EnableWindow(GetDlgItem(dlg,CopyValue),FALSE);}
         metrics(dlg,c);
+        set_inspection_icons(dlg,c);
         layout(dlg,c);
         SetFocus(GetDlgItem(dlg,IDCANCEL));
         c.started=std::chrono::steady_clock::now();
@@ -542,6 +659,8 @@ inline bool show_inspection(HWND owner,InspectionTarget target,bool checksums,bo
         if(checksums)for(int i=0;i<5;++i)item(BS_OWNERDRAW|WS_TABSTOP|WS_CLIPSIBLINGS,8,8,30,12,static_cast<WORD>(CopyFirst+i),0x80,L"Copy");
         Context c{std::move(target),checksums,probe};
         const auto result=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),reinterpret_cast<const DLGTEMPLATE*>(b.data()),owner,proc,reinterpret_cast<LPARAM>(&c));
+        if(c.titleSmall)DestroyIcon(c.titleSmall);
+        if(c.titleLarge)DestroyIcon(c.titleLarge);
         if(c.job)c.job->stop.request_stop();
 #ifdef CPV_VISUAL_PROBE
         if(probe&&activeProbe){
