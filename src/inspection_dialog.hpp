@@ -61,6 +61,7 @@ inline void append(Result& out,std::wstring label,std::wstring value){
 struct DialogProbe {
     bool copy{},cancel{},expectError{};
     std::wstring all;
+    std::string diagnostics;
     unsigned rowCount{},polls{},dpi{};
     std::uint64_t elapsedMs{};
 };
@@ -143,7 +144,7 @@ inline bool clipboard_equals(HWND dlg,const std::wstring& expected){
         std::memcmp(ptr,expected.c_str(),(expected.size()+1)*sizeof(wchar_t))==0;
     if(ptr)GlobalUnlock(h);CloseClipboard();return ok;
 }
-inline bool geometry_ok(HWND dlg){
+inline bool geometry_ok(HWND dlg,DialogProbe& probe){
     RECT bounds{};if(!GetClientRect(dlg,&bounds))return false;
     RECT prev{};bool first=true;
     for(int id:{Status,Rows,Value,CopyValue,CopyAll,IDCANCEL}){
@@ -154,8 +155,24 @@ inline bool geometry_ok(HWND dlg){
         if(!first&&r.top<prev.top)return false;
         prev=r;first=false;
     }
-    return (GetWindowLongPtrW(GetDlgItem(dlg,Value),GWL_STYLE)&ES_READONLY)!=0&&
-        (GetWindowLongPtrW(GetDlgItem(dlg,Rows),GWL_STYLE)&(WS_VSCROLL|WS_HSCROLL))==(WS_VSCROLL|WS_HSCROLL);
+    // Win32 list boxes hide a scrollbar when the content fits. Do not
+    // require WS_VSCROLL/WS_HSCROLL unconditionally for a short list.
+    auto list=GetDlgItem(dlg,Rows);
+    RECT client{};if(!GetClientRect(list,&client))return false;
+    const auto count=SendMessageW(list,LB_GETCOUNT,0,0);
+    const auto itemHeight=SendMessageW(list,LB_GETITEMHEIGHT,0,0);
+    const auto extent=SendMessageW(list,LB_GETHORIZONTALEXTENT,0,0);
+    const auto style=GetWindowLongPtrW(list,GWL_STYLE);
+    if(count<=0||itemHeight<=0||extent<=0)return false;
+    const bool needV=count*itemHeight>client.bottom-client.top;
+    const bool needH=extent>client.right-client.left;
+    const bool vOK=!needV||(style&WS_VSCROLL)!=0;
+    const bool hOK=!needH||(style&WS_HSCROLL)!=0;
+    probe.diagnostics+=" geometry rows="+std::to_string(count)+", itemHeight="+std::to_string(itemHeight)+
+        ", client="+std::to_string(client.right-client.left)+"x"+std::to_string(client.bottom-client.top)+
+        ", extent="+std::to_string(extent)+", V needed/present="+std::to_string(needV)+"/"+std::to_string((style&WS_VSCROLL)!=0)+
+        ", H needed/present="+std::to_string(needH)+"/"+std::to_string((style&WS_HSCROLL)!=0);
+    return (GetWindowLongPtrW(GetDlgItem(dlg,Value),GWL_STYLE)&ES_READONLY)!=0&&vOK&&hOK;
 }
 #endif
 struct Context {
@@ -257,6 +274,9 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                 if(activeProbe){
                     auto& probe=*activeProbe;
                     probe.all=r.all;probe.rowCount=static_cast<unsigned>(r.rows.size());
+                    probe.diagnostics+=" publish="+std::to_string(ok)+", base="+std::to_string(c->valid)+
+                        ", focusClose="+std::to_string(GetFocus()==GetDlgItem(dlg,IDCANCEL))+
+                        ", count="+std::to_string(probe.rowCount)+", error="+std::to_string(!r.error.empty());
                     if(auto dc=GetDC(dlg)){probe.dpi=GetDeviceCaps(dc,LOGPIXELSX);ReleaseDC(dlg,dc);}
                     if(probe.expectError)c->valid=!ok&&!c->published&&r.rows.empty()&&r.all.empty()&&!r.error.empty()&&
                         !IsWindowEnabled(GetDlgItem(dlg,CopyAll))&&!IsWindowEnabled(GetDlgItem(dlg,CopyValue));
@@ -264,8 +284,12 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                     else if(c->valid){
                         std::wstring reconstructed;
                         for(const auto& row:r.rows)reconstructed+=row.text+L"\r\n";
-                        c->valid=reconstructed==r.all&&geometry_ok(dlg)&&probe.dpi>0;
-                        if(c->valid&&probe.copy){
+                        const bool textOK=reconstructed==r.all;
+                        const bool geometry=geometry_ok(dlg,probe);
+                        probe.diagnostics+=" exactText="+std::to_string(textOK)+", geometryOK="+std::to_string(geometry)+", dpi="+std::to_string(probe.dpi);
+                        c->valid=textOK&&geometry&&probe.dpi>0;
+                        // Collect clipboard diagnostics even when geometry fails.
+                        if(probe.copy){
                             auto i=std::find_if(r.rows.rbegin(),r.rows.rend(),[](const Row& row){return !row.value.empty();});
                             if(i==r.rows.rend())c->valid=false;
                             else{
@@ -279,12 +303,24 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                                 DWORD a=1,b=1;
                                 SendMessageW(edit,EM_GETSEL,reinterpret_cast<WPARAM>(&a),reinterpret_cast<LPARAM>(&b));
                                 SendMessageW(dlg,WM_COMMAND,CopyValue,0);
-                                c->valid=selected==i->value&&a==0&&b==0&&IsWindowEnabled(GetDlgItem(dlg,CopyValue))&&clipboard_equals(dlg,i->value);
+                                const bool selectedOK=selected==i->value;
+                                const bool unselected=a==0&&b==0;
+                                const bool enabled=IsWindowEnabled(GetDlgItem(dlg,CopyValue))!=FALSE;
+                                const bool copiedValue=clipboard_equals(dlg,i->value);
                                 SendMessageW(dlg,WM_COMMAND,CopyAll,0);
-                                c->valid=c->valid&&clipboard_equals(dlg,r.all);
-                                if(r.rows.size()>12){
+                                const bool copiedAll=clipboard_equals(dlg,r.all);
+                                probe.diagnostics+=" selected="+std::to_string(selectedOK)+", selectionClear="+std::to_string(unselected)+
+                                    ", copyEnabled="+std::to_string(enabled)+", clipboardValue="+std::to_string(copiedValue)+
+                                    ", clipboardAll="+std::to_string(copiedAll)+", selectedChars="+std::to_string(selected.size())+
+                                    ", expectedChars="+std::to_string(i->value.size());
+                                c->valid=c->valid&&selectedOK&&unselected&&enabled&&copiedValue&&copiedAll;
+                                RECT client{};GetClientRect(list,&client);
+                                const auto itemHeight=SendMessageW(list,LB_GETITEMHEIGHT,0,0);
+                                if(itemHeight>0&&r.rows.size()*static_cast<std::size_t>(itemHeight)>static_cast<std::size_t>(client.bottom-client.top)){
                                     SendMessageW(list,LB_SETTOPINDEX,index,0);
-                                    c->valid=c->valid&&SendMessageW(list,LB_GETTOPINDEX,0,0)>0;
+                                    const bool scroll=SendMessageW(list,LB_GETTOPINDEX,0,0)>0;
+                                    probe.diagnostics+=" verticalScroll="+std::to_string(scroll);
+                                    c->valid=c->valid&&scroll;
                                 }
                             }
                         }

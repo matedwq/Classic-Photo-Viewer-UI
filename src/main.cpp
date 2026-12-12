@@ -1797,7 +1797,11 @@ int inspectionGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report){
         check(!inspectionPoint(hwnd,reinterpret_cast<WPARAM>(hwnd),-1,screen),"empty menu disabled");
         auto invoke=[&](bool sums,DialogProbe& probe){
             struct Guard{Guard(DialogProbe& p){activeProbe=&p;}~Guard(){activeProbe=nullptr;}} guard(probe);
-            return inspectCurrent(hwnd,sums,true);
+            const bool ok=inspectCurrent(hwnd,sums,true);
+            log<<(sums?"Checksums":"Properties")<<" dialog "<<(ok?"PASS":"FAIL")<<": "<<probe.diagnostics
+                <<", polls="<<probe.polls<<", elapsedMs="<<probe.elapsedMs<<"\n";
+            log.flush();
+            return ok;
         };
         auto verify=[&](const std::wstring& text,const std::map<std::string,std::string>& e){
             std::map<std::wstring,std::wstring> rows;
@@ -1811,10 +1815,15 @@ int inspectionGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report){
                 if(inCamera)++camera;
             }
             for(const auto& [key,value]:e){
-                if(key=="@camera_rows"){if(camera!=std::stoul(value))return false;continue;}
+                if(key=="@camera_rows"){if(camera!=std::stoul(value)){log<<"camera rows expected "<<value<<" got "<<camera<<"\n";return false;}continue;}
                 auto it=rows.find(wide(key));
-                if(value=="@absent"){if(it!=rows.end())return false;}
-                else if(it==rows.end()||it->second!=wide(value))return false;
+                if(value=="@absent"){if(it!=rows.end()){log<<"unexpected field "<<key<<"\n";return false;}}
+                else if(it==rows.end()||it->second!=wide(value)){
+                    log<<"field "<<key<<" expected "<<value<<" actual ";
+                    if(it==rows.end())log<<"@absent";
+                    else for(auto c:it->second)log<<(c<128?static_cast<char>(c):'?');
+                    log<<"\n";return false;
+                }
             }
             return true;
         };
@@ -1833,10 +1842,15 @@ int inspectionGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report){
             // (before interactive rotation) must remain the qualified dimensions.
             rotate(hwnd,true);
             DialogProbe prop;prop.copy=true;
-            check(invoke(false,prop)&&verify(prop.all,e)&&prop.all.find(L"File created: ")!=std::wstring::npos&&
+            const bool propDialog=invoke(false,prop);
+            const bool propOracle=verify(prop.all,e);
+            check(propDialog&&propOracle&&prop.all.find(L"File created: ")!=std::wstring::npos&&
                 prop.all.find(L"File modified: ")!=std::wstring::npos&&prop.all.find(L"SHA256: ")==std::wstring::npos,"Properties + clipboard "+name);
             DialogProbe sums;sums.copy=true;
-            check(invoke(true,sums)&&verify(sums.all,digests.at(name))&&sums.rowCount==8,"Checksums + clipboard "+name);
+            const bool sumsDialog=invoke(true,sums);
+            const bool sumsOracle=verify(sums.all,digests.at(name));
+            log<<"Checksums oracle "<<(sumsOracle?"PASS":"FAIL")<<", row count "<<sums.rowCount<<"\n";
+            check(sumsDialog&&sumsOracle&&sums.rowCount==8,"Checksums + clipboard "+name);
             check(current==path&&currentSnapshot==snapshot&&std::pair{originalDisplayWidth,originalDisplayHeight}==dims&&
                 cpv::snapshot_file(file)==*snapshot&&!inspectionActive,"source identity "+name);
             log<<"Dialog DPI "<<prop.dpi<<", rows "<<prop.rowCount<<", polls "<<prop.polls<<"/"<<sums.polls<<"\n";
