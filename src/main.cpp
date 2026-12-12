@@ -34,13 +34,14 @@
 #include <utility>
 #include "read_only_input.hpp"
 #include "zoom_model.hpp"
+#include "inspection_dialog.hpp"
 #ifdef CPV_EMBEDDED_GRAPHICS
 #include "embedded_graphics.hpp"
 #endif
 
 namespace {
 constexpr wchar_t app[] = L"Classic Photo Viewer UI";
-constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112, CmdZoomMenu=113, CmdToggleFit=114, About=115;
+constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112, CmdZoomMenu=113, CmdToggleFit=114, About=115, CmdChecksums=116, CmdProperties=117;
 HACCEL createViewerAccelerators(){
     ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY,VK_LEFT,Previous},{FVIRTKEY,VK_RIGHT,Next},{FVIRTKEY,VK_ADD,ZoomIn},{FVIRTKEY,VK_SUBTRACT,ZoomOut},{FVIRTKEY,'0',Fit},{FVIRTKEY,'1',Actual},{FVIRTKEY,VK_F5,Slide},{FVIRTKEY,VK_F11,Full},{FVIRTKEY,VK_ESCAPE,CmdExitFullscreen}};
     return CreateAcceleratorTableW(keys,static_cast<int>(sizeof(keys)/sizeof(keys[0])));
@@ -52,6 +53,8 @@ bool alphaDisplayFull=false;
 void resetAlphaDisplay() noexcept{std::vector<std::uint8_t>().swap(alphaDisplay);}
 std::wstring current;
 std::optional<cpv::FileSnapshot> currentSnapshot;
+unsigned originalDisplayWidth=0,originalDisplayHeight=0;
+bool inspectionActive=false;
 bool hasTransparency(const cpv::Image& im){
     for(std::size_t i=3;i<im.pixels.size();i+=4)if(im.pixels[i]!=255)return true;
     return false;
@@ -522,7 +525,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         if(pending&&!timer)throw std::runtime_error("Animation timer");
         // No state changes until decoding, title, first frame and timer succeed.
         clearAnimation(hwnd);animation=std::move(pending);animationTimer=timer;
-        resetAlphaDisplay();image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);currentSnapshot=nextSnapshot;resetView();
+        resetAlphaDisplay();image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);currentSnapshot=nextSnapshot;originalDisplayWidth=image.width;originalDisplayHeight=image.height;resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
         graphicsPreview=false;closeZoomPopup();
 #endif
@@ -757,6 +760,33 @@ bool paintBuffered(HWND hwnd,HDC destination,const RECT& dirty){
                   memory,area.left,area.top,SRCCOPY)!=FALSE;
 }
 
+bool canInspect(){return image.width&&image.height&&!current.empty()&&currentSnapshot.has_value();}
+HMENU inspectionMenu(){
+    auto menu=CreatePopupMenu();if(!menu)return nullptr;
+    if(!AppendMenuW(menu,MF_STRING,CmdChecksums,L"Checksums")||
+       !AppendMenuW(menu,MF_STRING,CmdProperties,L"Properties")){
+        DestroyMenu(menu);return nullptr;
+    }
+    return menu;
+}
+bool inspectionPoint(HWND hwnd,WPARAM wp,LPARAM lp,POINT& screen){
+    if(!canInspect()||inspectionActive||reinterpret_cast<HWND>(wp)!=hwnd)return false;
+    auto view=viewRect(hwnd);
+    if(view.right<=view.left||view.bottom<=view.top)return false;
+    if(lp==static_cast<LPARAM>(-1)){
+        screen={(view.left+view.right)/2,(view.top+view.bottom)/2};
+        return ClientToScreen(hwnd,&screen)!=FALSE;
+    }
+    screen={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+    auto client=screen;
+    return ScreenToClient(hwnd,&client)&&PtInRect(&view,client);
+}
+bool inspectCurrent(HWND hwnd,bool checksums,bool probe=false){
+    if(!canInspect()||inspectionActive)return false;
+    struct Guard{Guard(){inspectionActive=true;}~Guard(){inspectionActive=false;}} guard;
+    cpv::InspectionTarget target{std::filesystem::path(current),*currentSnapshot,originalDisplayWidth,originalDisplayHeight};
+    return cpv::show_inspection(hwnd,std::move(target),checksums,probe);
+}
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     switch(msg) {
     case WM_CREATE: {
@@ -811,6 +841,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_LBUTTONUP:if(dragging){dragging=false;ReleaseCapture();}return 0;
     case WM_CAPTURECHANGED:dragging=false;return 0;
     case WM_TIMER:
+        if(inspectionActive&&slideTimer&&wp==slideTimer)return 0;
         if(animationTimer&&wp==animationTimer){advanceAnimation(hwnd);return 0;}
         if(slideshow&&slideTimer&&wp==slideTimer){
             if(!navigate(hwnd,1,true,true)){
@@ -822,7 +853,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         auto drop=reinterpret_cast<HDROP>(wp);
         UINT n=DragQueryFileW(drop,0,nullptr,0);
         std::wstring path(n+1,L'\0'); DragQueryFileW(drop,0,path.data(),n+1); DragFinish(drop);
-        path.resize(n); if(n) load(hwnd,path); return 0;
+        path.resize(n); if(n&&!inspectionActive) load(hwnd,path); return 0;
     }
     case WM_MOUSEWHEEL:{
         wheelRemainder+=GET_WHEEL_DELTA_WPARAM(wp);
@@ -830,8 +861,25 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         if(notches)scale(hwnd,std::pow(1.25,notches));
         return 0;
     }
+    case WM_CONTEXTMENU:{
+        POINT screen{};
+        if(!inspectionPoint(hwnd,wp,lp,screen))return 0;
+        if(auto menu=inspectionMenu()){
+            inspectionActive=true;
+            auto command=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,screen.x,screen.y,0,hwnd,nullptr);
+            inspectionActive=false;
+            DestroyMenu(menu);
+            if(command==CmdChecksums||command==CmdProperties)SendMessageW(hwnd,WM_COMMAND,command,0);
+        }
+        return 0;
+    }
     case WM_COMMAND:
+        if(inspectionActive)return 0;
         switch(LOWORD(wp)){
+        case CmdChecksums:case CmdProperties:
+            if(canInspect()&&!inspectCurrent(hwnd,LOWORD(wp)==CmdChecksums))
+                MessageBoxW(hwnd,L"Unable to open image inspection.",app,MB_OK|MB_ICONWARNING);
+            return 0;
 #ifdef CPV_EMBEDDED_GRAPHICS
         case CmdZoomMenu:toggleZoomPopup(hwnd);return 0;
         case CmdToggleFit:if(image.width){if(zoom>0)resetView();else{zoom=1;pan={};}invalidateView(hwnd);}break;
@@ -855,6 +903,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         refreshButtons();
 #endif
         SetFocus(hwnd);return 0;
+    case WM_CLOSE:if(inspectionActive)return 0;return DefWindowProcW(hwnd,msg,wp,lp);
     case WM_ERASEBKGND:return 1; // WM_PAINT supplies the complete background and image together.
     case WM_PAINT: {
         PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);
@@ -1206,6 +1255,18 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
     auto source=sampleImage();
     if(!check(fs::path(current)==unicode&&image.pixels==source.pixels,"Unicode drag/drop handler"))return false;
     for(auto b:buttons)if(!check(IsWindowEnabled(b)!=FALSE,"loaded toolbar enabled"))return false;
+    // Same production dialog code, auto-close only in the diagnostic probe.
+    auto menu=inspectionMenu();if(!menu)return false;
+    wchar_t firstLabel[32]{},secondLabel[32]{};
+    const bool menuOK=GetMenuItemCount(menu)==2&&GetMenuItemID(menu,0)==CmdChecksums&&GetMenuItemID(menu,1)==CmdProperties&&
+        GetMenuStringW(menu,0,firstLabel,32,MF_BYPOSITION)&&GetMenuStringW(menu,1,secondLabel,32,MF_BYPOSITION)&&
+        std::wstring(firstLabel)==L"Checksums"&&std::wstring(secondLabel)==L"Properties";
+    DestroyMenu(menu);
+    POINT screen{};
+    if(!check(menuOK&&inspectionPoint(hwnd,reinterpret_cast<WPARAM>(hwnd),-1,screen),"inspection menu two commands and keyboard anchor"))return false;
+    auto beforeInspect=image.pixels;
+    if(!check(inspectCurrent(hwnd,false,true)&&inspectCurrent(hwnd,true,true)&&image.pixels==beforeInspect&&!inspectionActive,"native Properties and Checksums dialog smoke"))return false;
+    log<<"Inspection context menu and native dialogs: worker completion, no initial selection, exact text and unchanged image PASS\n";
     auto missing=dir/L"not-present.bmp";
     auto old=current;auto oldPixels=image.pixels;
     if(!check(!load(hwnd,missing.wstring(),true)&&current==old&&image.pixels==oldPixels,"failed open preserves image"))return false;
