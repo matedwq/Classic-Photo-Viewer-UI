@@ -86,5 +86,43 @@ int main(){try{
     Fixture e(true,false);auto x=e.dir({e.ascii(36867,"2025:02:29 12:00:00"),e.ascii(36868,"2024:02:29 12:00:00"),e.ascii(36882,"+99:99")});e.root(e.dir({e.number(34665,x,4)}));
     ImageProperties dates;inspect_tiff_metadata(dates,e.b);
     require(value(dates,F::capture_date).empty()&&value(dates,F::digitized_date)=="2024-02-29 12:00:00","invalid date and zone");
+
+    // Standard extended tags, both byte orders and classic/BigTIFF.
+    for(bool little:{false,true})for(bool big:{false,true}){
+        Fixture f(little,big);
+        auto io=f.dir({f.ascii(1,"R98"),{2,7,4,{'0','1','0','0'}}});
+        auto ex=f.dir({f.rat(37377,3,1,true),f.rat(37378,4,1),f.number(37385,95),
+            f.rat(41483,0,1),f.rat(41493,200,1),f.rat(41486,6000,1),f.rat(41487,4000,1),f.number(41488,3),
+            f.number(41996,1),f.number(41991,0),f.number(41985,0),
+            {41728,7,1,{3}},{41729,7,1,{1}},f.number(40965,io,big?18:4),
+            {37500,7,12,{'U','n','k','n','o','w','n',' ','n','o','t','e'}}});
+        f.root(f.dir({f.ascii(271,"Fixture"),f.number(34665,ex,big?18:4)}));
+        ImageProperties p;inspect_tiff_metadata(p,f.b);
+        require(value(p,F::exposure)=="~0.125 s (APEX)"&&value(p,F::aperture)=="~f/4 (APEX)","APEX fallback");
+        require(value(p,F::flash)=="Fired"&&value(p,F::flash_mode)=="Auto"&&value(p,F::flash_return)=="Detected"&&
+            value(p,F::flash_function)=="Present"&&value(p,F::red_eye)=="Yes","flash flags");
+        require(value(p,F::flash_energy)=="0 BCPS"&&value(p,F::exposure_index)=="200"&&value(p,F::focal_plane_resolution)=="6000 x 4000 pixels/cm","capture measurements");
+        require(value(p,F::subject_distance_range)=="Macro"&&value(p,F::gain_control)=="None"&&value(p,F::custom_rendered)=="Normal process","zero enums");
+        require(value(p,F::file_source)=="Digital still camera"&&value(p,F::scene_type)=="Directly photographed"&&
+            value(p,F::interoperability_index)=="R98"&&value(p,F::interoperability_version)=="0100","interop");
+        ++cases;
+        for(std::size_t n=0;n<f.b.size();++n){ImageProperties truncated;inspect_tiff_metadata(truncated,std::span<const std::uint8_t>(f.b).first(n));++cases;}
+        // The ExifIFD must never be reinterpreted as its own interop IFD.
+        f.put(ex+f.cb+13*f.entry+4+f.field,ex,f.field);
+        ImageProperties cyclic;inspect_tiff_metadata(cyclic,f.b);
+        require(value(cyclic,F::interoperability_index).empty()&&value(cyclic,F::interoperability_version).empty()&&value(cyclic,F::exposure_index)=="200","interop cycle");
+        ++cases;
+    }
+    Fixture bad(true,false);
+    auto io=bad.dir({bad.ascii(1,"R98"),bad.ascii(1,"R03"),{2,7,4,{'0','x','0','0'}}});
+    auto ex=bad.dir({bad.rat(33434,1,250),bad.rat(33437,28,10),bad.rat(37377,3,1,true),bad.rat(37378,4,1),
+        bad.number(37385,127),bad.rat(41483,1,0),bad.rat(41493,0,1),bad.rat(41486,10,1),bad.rat(41487,10,1),bad.number(41488,1),
+        bad.number(41996,0),bad.number(41991,0,4),bad.number(41985,99),{41728,1,1,{3}},{41729,7,2,{1,1}},bad.number(40965,io,4)});
+    bad.root(bad.dir({bad.number(34665,ex,4)}));
+    ImageProperties omitted;inspect_tiff_metadata(omitted,bad.b);
+    require(value(omitted,F::exposure)=="1/250 s"&&value(omitted,F::aperture)=="f/2.8","direct values win");
+    for(auto field:{F::flash_mode,F::flash_return,F::flash_function,F::red_eye,F::flash_energy,F::exposure_index,F::focal_plane_resolution,F::subject_distance_range,F::gain_control,F::custom_rendered,F::file_source,F::scene_type,F::interoperability_index,F::interoperability_version})
+        require(value(omitted,field).empty(),"invalid extended value omitted");
+    ++cases;
     std::cout<<"Native TIFF/BigTIFF EXIF metadata "<<cases+2<<" bounded cases PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

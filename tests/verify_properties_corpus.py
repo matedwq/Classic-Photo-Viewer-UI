@@ -39,10 +39,21 @@ def exif(make=b"Fixture Camera\0",model=b"Fixture Model\0"):
     note=b"UnknownMakerNote"
     # An independently known EXIF version proves that the nested directory
     # was actually visited, while the unknown MakerNote must not produce rows.
-    ed=struct.pack("<H",2)+struct.pack("<HHI4s",36864,7,4,b"0232")
-    ed+=struct.pack("<HHII",37500,7,len(note),exifoff+30)+struct.pack("<I",0)+note
+    # Six entries, followed by opaque MakerNote and a distinct aligned
+    # interoperability directory. Exact values come from the encoder here.
+    noteoff=exifoff+2+6*12+4
+    notepad=b"\0"*(len(note)%2)
+    interopoff=noteoff+len(note)+len(notepad)
+    ed=struct.pack("<H",6)+struct.pack("<HHI4s",36864,7,4,b"0232")
+    ed+=struct.pack("<HHI",37385,3,1)+struct.pack("<H",95)+b"\0\0"
+    ed+=struct.pack("<HHII",37500,7,len(note),noteoff)
+    ed+=struct.pack("<HHII",40965,4,1,interopoff)
+    ed+=struct.pack("<HHI",41985,3,1)+b"\0"*4
+    ed+=struct.pack("<HHI",41996,3,1)+struct.pack("<H",1)+b"\0\0"
+    ed+=struct.pack("<I",0)+note+notepad
+    ed+=struct.pack("<H",2)+struct.pack("<HHI4s",1,2,4,b"R98\0")+struct.pack("<HHI4s",2,7,4,b"0100")+struct.pack("<I",0)
     return b"II"+struct.pack("<HI",42,8)+root+make+makepad+model+modelpad+ed
-camera={"Manufacturer":"Fixture Camera","Model":"Fixture Model","EXIF version":"0232","Capture date":"@absent","@camera_rows":"3"}
+camera={"Manufacturer":"Fixture Camera","Model":"Fixture Model","EXIF version":"0232","Flash":"Fired","Flash mode":"Auto","Flash return detection":"Detected","Flash function":"Present","Red-eye reduction":"Yes","Custom rendering":"Normal process","Subject distance range":"Macro","Interoperability index":"R98","Interoperability version":"0100","Capture date":"@absent","@camera_rows":"12"}
 p=pnghead()+chunk(b"pHYs",struct.pack(">IIB",11811,11811,1))+chunk(b"sRGB",b"\0")+chunk(b"eXIf",exif())+chunk(b"IDAT",data(rgb))+chunk(b"IEND",b"")
 add("png-exif.wrong",p,"PNG",w,h,**{"Codec":"DEFLATE","Bit depth":"8 bits per sample","Color model":"RGB","DPI":"299.9994 x 299.9994","Color profile":"sRGB","Compression":"Lossless",**camera})
 p=pnghead(8,6)+chunk(b"eXIf",b"II\x2a\0\xff\xff\xff\xff")+chunk(b"IDAT",data(rgba))+chunk(b"IEND",b"")

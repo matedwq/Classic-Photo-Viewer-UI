@@ -154,6 +154,61 @@ void camera(ImageProperties& p,const Reader& r,const Directory& d){
     if(valid)p.add(F::lens_spec,lens[0]+"-"+lens[1]+" mm, f/"+lens[2]+"-"+lens[3]);
 }
 
+ // Additional standard ExifIFD fields; exact declared TIFF types only.
+std::optional<U> typed_integer(const Reader& r,const Directory& d,unsigned tag,unsigned type){
+    auto e=r.entry(d,tag);
+    return e&&e->type==type?r.integer(d,tag):std::nullopt;
+}
+std::optional<Reader::Rational> typed_rational(const Reader& r,const Directory& d,unsigned tag,unsigned type){
+    auto e=r.entry(d,tag);
+    return e&&e->type==type?r.rational(d,tag):std::nullopt;
+}
+void extended_camera(ImageProperties& p,const Reader& r,const Directory& d){
+    auto short_tag=[&](unsigned tag){return typed_integer(r,d,tag,3);};
+    auto rational=[&](unsigned tag,unsigned type=5){return typed_rational(r,d,tag,type);};
+    // Prefer directly recorded ExposureTime and FNumber. Only if the tags
+    // are absent, use the standard APEX relationship and mark the conversion.
+    if(!d.seen.contains(33434))if(auto q=rational(37377,10);q){
+        auto v=static_cast<long double>(q->a)/q->b;
+        if(v>=-24&&v<=24)p.add(F::exposure,"~"+decimal(std::exp2(-v),12)+" s (APEX)");
+    }
+    if(!d.seen.contains(33437))if(auto q=rational(37378);q){
+        auto v=static_cast<long double>(q->a)/q->b;
+        if(v>=0&&v<=32)p.add(F::aperture,"~f/"+decimal(std::exp2(v/2))+" (APEX)");
+    }
+    // Interpret the standardized flash codes only, not reserved bit patterns.
+    if(auto v=short_tag(37385);v){
+        constexpr unsigned codes[]{0,1,5,7,8,9,13,15,16,20,24,25,29,31,32,48,65,69,71,73,77,79,80,88,89,93,95};
+        if(std::find(std::begin(codes),std::end(codes),*v)!=std::end(codes)){
+            auto mode=(*v>>3)&3,ret=(*v>>1)&3;
+            if(mode)p.add(F::flash_mode,mode==1?"Compulsory firing":mode==2?"Compulsory suppression":"Auto");
+            if(ret==2||ret==3)p.add(F::flash_return,ret==2?"Not detected":"Detected");
+            p.add(F::flash_function,(*v&32)?"Not present":"Present");
+            if(!(*v&32))p.add(F::red_eye,(*v&64)?"Yes":"No");
+        }
+    }
+    if(auto q=rational(41483);q&&q->a>=0)p.add(F::flash_energy,decimal(static_cast<long double>(q->a)/q->b,8)+" BCPS");
+    if(auto q=rational(41493);q&&q->a>0)p.add(F::exposure_index,decimal(static_cast<long double>(q->a)/q->b,8));
+    auto x=rational(41486),y=rational(41487);auto unit=short_tag(41488);
+    if(x&&y&&x->a>0&&y->a>0&&unit&&(*unit==2||*unit==3))
+        p.add(F::focal_plane_resolution,decimal(static_cast<long double>(x->a)/x->b,8)+" x "+decimal(static_cast<long double>(y->a)/y->b,8)+(*unit==2?" pixels/in":" pixels/cm"));
+    choice(p,F::subject_distance_range,short_tag(41996),{{1,"Macro"},{2,"Close view"},{3,"Distant view"}});
+    choice(p,F::gain_control,short_tag(41991),{{0,"None"},{1,"Low gain up"},{2,"High gain up"},{3,"Low gain down"},{4,"High gain down"}});
+    choice(p,F::custom_rendered,short_tag(41985),{{0,"Normal process"},{1,"Custom process"}});
+    auto undefined_byte=[&](unsigned tag)->std::optional<U>{
+        auto e=r.entry(d,tag);if(!e||e->type!=7||e->count!=1)return {};return e->data[0];
+    };
+    choice(p,F::file_source,undefined_byte(41728),{{3,"Digital still camera"}});
+    choice(p,F::scene_type,undefined_byte(41729),{{1,"Directly photographed"}});
+}
+void interoperability(ImageProperties& p,const Reader& r,const Directory& d){
+    auto index=r.ascii(d,1);
+    if(index=="R98"||index=="R03"||index=="THM")p.add(F::interoperability_index,index);
+    if(auto e=r.entry(d,2);e&&e->type==7&&e->count==4&&
+       std::all_of(e->data.begin(),e->data.end(),[](auto c){return c>='0'&&c<='9';}))
+        p.add(F::interoperability_version,std::string(e->data.begin(),e->data.end()));
+}
+
 void gps(ImageProperties& p,const Reader& r,const Directory& d){
     auto rational=[&](unsigned tag,U i=0,U n=1)->std::optional<long double>{
         auto e=r.entry(d,tag);if(!e||e->type!=5)return {};
@@ -252,8 +307,18 @@ void inspect_tiff_metadata(ImageProperties& p,B b,bool standalone,unsigned dw,un
         std::optional<Directory> exif;
         auto off=r.pointer(root,34665);
         if(off&&*off!=r.first&&*off!=root.next){try{exif=r.directory(*off);}catch(const Bad&){}}
-        if(exif)camera(p,r,*exif);
         auto gps_off=r.pointer(root,34853);
+        if(exif){
+            camera(p,r,*exif);
+            extended_camera(p,r,*exif);
+            auto interop=r.pointer(*exif,40965);
+            // Only a distinct, bounded directory linked by ExifIFD; never
+            // follow the interoperability next-IFD pointer or MakerNote bytes.
+            if(interop&&*interop!=r.first&&*interop!=root.next&&*interop!=*off&&
+               *interop!=exif->next&&(!gps_off||*interop!=*gps_off)){
+                try{auto d=r.directory(*interop);if(d.next==0)interoperability(p,r,d);}catch(const Bad&){}
+            }
+        }
         if(gps_off&&*gps_off!=r.first&&*gps_off!=root.next&&(!off||*gps_off!=*off)){
             try{gps(p,r,r.directory(*gps_off));}catch(const Bad&){}
         }
