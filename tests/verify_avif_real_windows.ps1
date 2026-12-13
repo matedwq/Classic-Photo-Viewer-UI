@@ -114,7 +114,14 @@ foreach ($row in $manifest.positive) {
     if ($LASTEXITCODE -ne 0) { throw "$src partition probe failed" }
     $partitionGot = $partitionRaw | ConvertFrom-Json
     if ($null -eq $row.partition_expected -or (ConvertTo-Json -InputObject $partitionGot.roots -Depth 6 -Compress) -ne (ConvertTo-Json -InputObject $row.partition_expected.roots -Depth 6 -Compress)) { throw "$src partition roots differ" }
-    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot;quantization=$quantGot;filter_header=$filterGot;grain_header=$grainGot;tile_groups=$groupsGot;range=$rangeGot;partition=$partitionGot}
+    $restProbe = Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_restoration_probe.exe'
+    $restRaw = & $restProbe $out
+    if ($LASTEXITCODE -ne 0) { throw "$src restoration probe failed" }
+    $restGot = $restRaw | ConvertFrom-Json
+    foreach ($name in @('roots','units')) {
+        if ($null -eq $row.restoration_expected -or (ConvertTo-Json -InputObject $restGot.$name -Depth 6 -Compress) -ne (ConvertTo-Json -InputObject $row.restoration_expected.$name -Depth 6 -Compress)) { throw "$src restoration $name differs" }
+    }
+    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot;quantization=$quantGot;filter_header=$filterGot;grain_header=$grainGot;tile_groups=$groupsGot;range=$rangeGot;partition=$partitionGot;restoration=$restGot}
 }
 foreach ($row in $manifest.negative) {
     $src = Source $row
@@ -126,4 +133,4 @@ foreach ($row in $manifest.negative) {
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
 @{revision=$env:GITHUB_SHA;positive=31;negative=30;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
-Write-Output 'Real AVIF Windows direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS'
+Write-Output 'Real AVIF Windows direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS'

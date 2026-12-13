@@ -1,5 +1,11 @@
 # P1.1 — Native UI and BMP baseline (0.0.1.0 development)
 
+## P3.3c.2b.1 — Loop restoration syntax and tile root after LR — CI pending (2026-12-13)
+
+P3.3c.2a FAST PASS (49112929461), exact SHA 806306922b49227ca615afa7b672e7917217cd54e873f9c7ceece12b5be5ed8f, Linux 151076631518 and Windows 151077029818 both 11/11 focused CTests, 20 partition CDF rows and 31/31 real AVIF, 30/30 classified negatives per OS. 43 tiles: 36 coded roots match the spec-derived independent arithmetic model, zero inferred roots, seven LR-deferred. Run wall time 4m30s; full-only steps skipped (192 Linux, 88 Windows). Last FULL remains 49106869943.
+
+P3.3c.2b.1 implements first-superblock loop restoration syntax preceding partition: normative three LR CDFs, per-tile/per-plane references, Wiener and SGRPROJ coefficients, bounded arithmetic NS/subexp/recentering, geometry of unit rows/columns, subsampling and superres. New probe reads LR then root partition at every tile origin, retains earlier probe and all 31 positives/30 negatives. Mandatory independent Python spec arithmetic comparison of LR units, coefficients, CDF counts and range states before/after root, requires nonempty real LR unit coverage. Synthetic Wiener/chroma/SGR, frozen/adaptive isolation, geometry, malformed contexts. No external decoder symbol instrumentation or pixel restoration yet; all-unit coverage and closure of seven deferred roots await CI. Native compilation not performed locally. FAST mode, no shared code or production dispatch changes. Further CDF banks/first block syntax follow after PASS; full qualification cadence unchanged.
+
 ## P3.3c.2a — Normative partition CDF bank and first tile root — CI pending (2026-12-13)
 
 P3.3c.1 FAST PASS (49112099883), exact SHA 44fe540b3076a2f2dd83426d7e23fc35e0ade48766b47b7f8119a4c319fc9fab, Linux 151074019419 and Windows 151074490892 both 10/10 focused CTests, 40 spec-derived range/CDF vectors, 31/31 real AVIF arithmetic/header/extent parity, 30/30 classified negatives per OS. FAST selected explicitly, 192 Linux + 88 Windows full-only steps skipped, not certified for this SHA. Run wall time 4m42s vs previous FULL 46m26s (~9.9x), Linux log span 64s, Windows 169s. Last FULL PASS remains 49106869943, not advanced.

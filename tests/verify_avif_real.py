@@ -622,6 +622,97 @@ def native_partition_expected(groups, payload, seq, frame, filters):
         roots.append([idx,1,part,hr,hc,symbols,width,value,remaining,pos,counter,first])
     return {"roots":roots}
 
+def native_restoration_expected(groups,payload,seq,frame,filters):
+    # Independent spec arithmetic model, no instrumented external decoder trace.
+    roots=[];units=[]
+    bsl=5 if seq["sb128"] else 4
+    sb=1<<bsl
+    partition=([27899,28219,28529,32484,32539,32619,32639,32768] if bsl==5
+               else [20137,21547,23078,29566,29837,30261,30524,30892,31724,32768])
+    for tile in groups["tiles"]:
+        tid,_,_,x,_,y,_,off,size=tile
+        raw=payload[off:off+size]
+        bits="".join(f"{v:08b}" for v in raw)
+        pos=min(15,len(bits));remain=len(bits)-15
+        value=32767^(int(bits[:pos],2)<<(15-pos));width=32768;symbols=0
+        def symbol(cdf,adapt=False):
+            nonlocal value,width,pos,remain,symbols
+            n=len(cdf)-1
+            bounds=[width]+[((width//256)*((32768-v)//64)//2)+4*(n-i-1) for i,v in enumerate(cdf[:-1])]
+            k=next(i for i,v in enumerate(bounds[1:]) if value>=v)
+            value-=bounds[k+1];width=bounds[k]-bounds[k+1]
+            shift=16-width.bit_length();take=min(shift,max(0,remain))
+            value=(((value+1)<<shift)-1)^(int(bits[pos:pos+take] or "0",2)<<(shift-take))
+            width<<=shift;remain-=shift;pos+=take;symbols+=1
+            require(remain>=-14,"restoration oracle overread")
+            if adapt and not frame["disable_cdf"]:
+                rate=3+int(cdf[-1]>15)+int(cdf[-1]>31)+min(2,n.bit_length()-1)
+                for i in range(n-1):
+                    v=cdf[i]
+                    cdf[i]=v-(v>>rate) if i<k else v+((32768-v)>>rate)
+                cdf[-1]=min(32,cdf[-1]+1)
+            return k
+        def literal(n):
+            v=0
+            for _ in range(n):v=2*v+symbol([16384,32768,0])
+            return v
+        def recenter(r,v):
+            return v if v>2*r else r-(v+1)//2 if v%2 else r+v//2
+        def coeff(lo,hi,k,ref):
+            n=hi-lo;offset=0;i=0
+            while True:
+                b=k if i==0 else k+i-1;a=1<<b
+                if n<=offset+3*a:
+                    count=n-offset;w=count.bit_length();m=(1<<w)-count
+                    v=literal(w-1)
+                    v=offset+(v if v<m else 2*v-m+literal(1))
+                    break
+                if not literal(1):
+                    v=offset+literal(b);break
+                offset+=a;i+=1
+            r=ref-lo
+            return lo+(recenter(r,v) if 2*r<=n else n-1-recenter(n-1-r,v))
+        wiener=[11570,32768,0];sgr=[16855,32768,0];switch=[9413,22581,32768,0]
+        wr=[[3,-7,15]*2 for _ in range(3)]
+        sr=[[-32,31] for _ in range(3)]
+        first=len(units)
+        if not frame["intrabc"]:
+            for plane in range(1 if seq["mono"] else 3):
+                wire=filters["restoration_type"][plane]
+                if not wire:continue
+                u=filters["restoration_size"][plane]
+                sx=seq["sx"] if plane else 0;sy=seq["sy"] if plane else 0
+                w=(frame["upscaled_width"]+sx)>>sx;h=(frame["height"]+sy)>>sy
+                dx=(4>>sx)*(frame["superres_denom"] if frame["use_superres"] else 8);dy=4>>sy
+                ys=range(-(-y*dy//u),min(max(1,(h+u//2)//u),-(-(y+sb)*dy//u)))
+                xs=range(-(-x*dx//(8*u)),min(max(1,(w+u//2)//u),-(-(x+sb)*dx//(8*u))))
+                for row in ys:
+                    for col in xs:
+                        kind=symbol(switch,True) if wire==1 else symbol(wiener,True) if wire==2 else 2*symbol(sgr,True)
+                        taps=[0]*6;weights=[0]*2;setting=0
+                        if kind==1:
+                            for j in range(6):
+                                if plane and j%3==0:continue
+                                i=j%3
+                                taps[j]=wr[plane][j]=coeff([-5,-23,-17][i],[11,9,47][i],i+1,wr[plane][j])
+                        elif kind==2:
+                            setting=literal(4)
+                            for i in range(2):
+                                active=(setting<14 if i else setting<10 or setting>=14)
+                                v=coeff([-96,-32][i],[32,96][i],4,sr[plane][i]) if active else (max(-32,min(95,128-sr[plane][0])) if i else 0)
+                                weights[i]=sr[plane][i]=v
+                        units.append([tid,plane,row,col,kind,setting,*taps,*weights])
+        prefix=[tid,len(units)-first,symbols,width,value,remain,pos,wiener[-1],sgr[-1],switch[-1]]
+        hr=y+sb//2<frame["mi_rows"];hc=x+sb//2<frame["mi_cols"]
+        if not hr and not hc:part=3
+        elif hr and hc:part=symbol(partition+[0])
+        else:
+            weights=[b-a for a,b in zip([0]+partition,partition)]
+            folded=([2,3,4,6,7]+([9] if bsl!=5 else []) if hc else [1,3,4,5,6]+([8] if bsl!=5 else []))
+            part=3 if symbol([32768-sum(weights[i] for i in folded),32768,0]) else 1 if hc else 2
+        roots.append(prefix+[part,symbols,width,value,remain,pos])
+    return {"roots":roots,"units":units}
+
 def extradata_evidence(stream, conf, payload, version):
     # FFmpeg 6.1 MOV still-AVIF demux path does not parse iprp/ipco;
     # find_stream_info can instead derive extradata from the packet.
@@ -763,7 +854,10 @@ def main():
                 partition_expected=native_partition_expected(groups_expected,payload,sequence_expected,frame_expected,filter_expected)
                 native_partition=json.loads(run([probe.with_name("av1_partition_probe"),output]))
                 require(native_partition==partition_expected,f"{stem} native partition roots differ: {native_partition} != {partition_expected}")
-                report["positive"].append({"partition_expected":partition_expected,"range_expected":range_expected,"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
+                restoration_expected=native_restoration_expected(groups_expected,payload,sequence_expected,frame_expected,filter_expected)
+                native_restoration=json.loads(run([probe.with_name("av1_restoration_probe"),output]))
+                require(native_restoration==restoration_expected,f"{stem} native restoration differs: {native_restoration} != {restoration_expected}")
+                report["positive"].append({"restoration_expected":restoration_expected,"partition_expected":partition_expected,"range_expected":range_expected,"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
                     "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
@@ -799,7 +893,11 @@ def main():
         root_rows=[v for row in report["positive"] for v in row["partition_expected"]["roots"]]
         require(any(v[1]==1 and v[5]==1 for v in root_rows),"real coded partition root coverage")
         print("Partition roots: coded",sum(v[1]==1 and v[5]==1 for v in root_rows),"inferred",sum(v[1]==1 and v[5]==0 for v in root_rows),"LR deferred",sum(v[1]==0 for v in root_rows),flush=True)
-        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS",flush=True)
+        lr_rows=[v for row in report["positive"] for v in row["restoration_expected"]["roots"]]
+        lr_units=[u for row in report["positive"] for u in row["restoration_expected"]["units"]]
+        require(len(lr_rows)==len(root_rows) and lr_units,"mandatory real restoration coverage")
+        print("Restoration roots:",len(lr_rows),"units:",len(lr_units),"active units:",sum(u[4]!=0 for u in lr_units),flush=True)
+        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
         raise
