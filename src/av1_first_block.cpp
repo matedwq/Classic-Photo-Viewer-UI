@@ -1,4 +1,5 @@
 #include "av1_first_block.hpp"
+#include "av1_block_state.hpp"
 #include <algorithm>
 namespace cpv {
 Av1FirstBlock read_av1_first_block(Av1RangeDecoder& d,const Av1Sequence& s,const Av1FramePrefix& f,
@@ -29,33 +30,10 @@ Av1FirstBlock read_av1_first_block(Av1RangeDecoder& d,const Av1Sequence& s,const
         break;
     }
     if(!b.mi_width||!b.mi_height)throw std::runtime_error("AV1 invalid leaf size");
-    std::array<std::uint16_t,3> skip_cdf{31671,32768,0};
-    std::array<std::uint16_t,9> seg_cdf{5622,7893,16093,18233,27809,28373,32533,32768,0};
-    auto segment=[&](){
-        if(q.segmentation&&!b.skip)b.segment=d.symbol(seg_cdf);
-        if(b.segment>q.last_active)throw std::runtime_error("AV1 invalid segment ID");
-    };
-    if(q.pre_skip)segment();
-    b.skip=(q.pre_skip&&q.segmentation&&q.feature_enabled[b.segment*8+6])?1:d.symbol(skip_cdf);
-    if(!q.pre_skip)segment();
-    b.lossless=q.lossless[b.segment];
-    if(!b.skip&&!q.coded_lossless&&s.cdef&&!f.intrabc)b.cdef_index=static_cast<int>(d.literal(h.cdef_bits));
-    b.qindex=q.base_q;
-    if(q.delta_q_present&&!(b.skip&&b.mi_width==sb&&b.mi_height==sb)){
-        auto delta=[&](unsigned res,unsigned& count){
-            std::array<std::uint16_t,5> cdf{28160,32120,32677,32768,0};
-            unsigned n=d.symbol(cdf);++count;
-            if(n==3){const auto bits=d.literal(3)+1;n=d.literal(bits)+(1u<<bits)+1;}
-            const int v=static_cast<int>(n*(1u<<res));
-            return n&&d.boolean()?-v:v;
-        };
-        b.qindex=static_cast<unsigned>(std::clamp(static_cast<int>(q.base_q)+delta(q.delta_q_res,b.delta_q_count),1,255));
-        if(q.delta_lf_present){
-            const unsigned n=q.delta_lf_multi?(s.mono?2:4):1;
-            for(unsigned i=0;i<n;++i)b.delta_lf[i]=std::clamp(delta(q.delta_lf_res,b.delta_lf_count),-63,63);
-        }
-    }
-    b.skip_count=skip_cdf.back();b.segment_count=seg_cdf.back();
-    return b;
+    Av1BlockState state(s,f,q,h,y,f.mi_rows,x,f.mi_cols);
+    state.begin_sb(y,x);
+    auto out=state.read(d,{y,x,b.mi_width,b.mi_height,std::min(b.mi_width,f.mi_cols-x),std::min(b.mi_height,f.mi_rows-y)});
+    out.partition_path=std::move(b.partition_path);
+    return out;
 }
 }
