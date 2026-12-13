@@ -1,5 +1,7 @@
 #include "av1_intrabc.hpp"
 #include <iostream>
+#include <vector>
+#include <algorithm>
 namespace {
 void check(bool v){if(!v)throw std::runtime_error("AV1 IntraBC mismatch");}
 struct Expected {int row,col;unsigned symbols,range,value;int remaining;unsigned pos;};
@@ -38,7 +40,58 @@ constexpr Case cases[]={
     {{106,230,146,74,222,18,139,209,176,168,35,116,159,149,102,84,63,99,173,142,154,26,99,201,167,65,241,16,251,230,90,125},true,{{{8,0,4,47660,8823,237,19},{5136,-8,19,40604,22726,212,44}}}}
 };
 }
+namespace {
+void stacks(){
+    using namespace cpv;
+    constexpr unsigned rows=64,cols=128;
+    std::vector<Av1IntrabcNeighbor> grid(rows*cols,{true,false,1,1,{}});
+    auto set=[&](unsigned r,unsigned c,Av1Displacement mv,unsigned w=1,unsigned h=1){
+        grid[r*cols+c]={true,true,w,h,mv};
+    };
+    auto lookup=[&](unsigned r,unsigned c){check(r<rows&&c<cols);return grid[r*cols+c];};
+    auto same=[](Av1Displacement a,Av1Displacement b){return a.row==b.row&&a.col==b.col;};
+    const Av1Displacement a{0,-2560},b{-512,0},c{-1024,0},d{-512,-256};
+    Av1IntrabcGeometry g{16,80,16,16,0,rows,0,cols,false,false,false,false};
+    auto stack=av1_intrabc_stack(g,rows,cols,lookup);
+    check(stack.count==0&&stack.nearest==0&&same(stack.entries[0].mv,{}));
+    set(15,80,a);set(15,81,a);set(15,82,b);set(15,83,b);
+    set(16,79,b);set(17,79,c);set(18,79,c);set(19,79,c);
+    set(15,84,c);set(15,79,d);set(13,81,a);
+    stack=av1_intrabc_stack(g,rows,cols,lookup);
+    check(stack.count==4&&stack.nearest==3);
+    check(same(stack.entries[0].mv,c)&&stack.entries[0].weight==650);
+    check(same(stack.entries[1].mv,a)&&stack.entries[1].weight==648);
+    check(same(stack.entries[2].mv,b)&&stack.entries[2].weight==646);
+    check(same(stack.entries[3].mv,d)&&stack.entries[3].weight==4);
+    check(same(av1_intrabc_predictor(g,stack.entries[0].mv,stack.entries[1].mv),c));
+    // Stable ties, and an unavailable top-right point must not be considered.
+    std::fill(grid.begin(),grid.end(),Av1IntrabcNeighbor{true,false,1,1,{}});
+    set(15,80,a);set(16,79,b);grid[15*cols+84]={};
+    stack=av1_intrabc_stack(g,rows,cols,lookup);
+    check(stack.count==2&&stack.nearest==2&&same(stack.entries[0].mv,a)&&same(stack.entries[1].mv,b));
+    // Far candidates may never overtake an immediate candidate.
+    set(13,81,d);set(13,83,d);set(11,81,d);set(11,83,d);
+    stack=av1_intrabc_stack(g,rows,cols,lookup);
+    check(stack.count==3&&stack.nearest==2&&same(stack.entries[2].mv,d)&&stack.entries[2].weight==16);
+    // Tile boundaries: no access outside tile, including top-left and far scans.
+    g.row_start=16;g.col_start=80;
+    stack=av1_intrabc_stack(g,rows,cols,[&](unsigned r,unsigned c){check(r>=16&&c>=80);return lookup(r,c);});
+    check(stack.count==0);
+    // Odd MI offsets in farther rows/columns, and frame-relative clamping.
+    std::fill(grid.begin(),grid.end(),Av1IntrabcNeighbor{true,false,1,1,{}});
+    g={17,81,8,8,0,rows,0,cols,false,false,false,false};
+    set(15,81,{-16000,-16000}); // -3 adjusted to -2, no horizontal shift
+    stack=av1_intrabc_stack(g,rows,cols,lookup);
+    check(stack.nearest==0&&stack.count==1&&stack.entries[0].weight==4);
+    check(stack.entries[0].mv.row==-736&&stack.entries[0].mv.col==-2784);
+    // Unwritten scan cells are rejected, rather than guessed.
+    grid[16*cols+81]={};bool rejected=false;
+    try{(void)av1_intrabc_stack(g,rows,cols,lookup);}catch(const std::runtime_error&){rejected=true;}
+    check(rejected);
+}
+}
 int main(){try{
+    stacks();
     for(const auto& c:cases){
         cpv::Av1RangeDecoder d(c.bytes,c.adapt);cpv::Av1IntrabcCdf bank;
         for(const auto& e:c.expected){
@@ -67,5 +120,5 @@ int main(){try{
     bad=false;try{(void)cpv::av1_intrabc_add({0,0},{0,1});}catch(const std::runtime_error&){bad=true;}check(bad);
     std::array<std::uint8_t,16> ones;ones.fill(255);cpv::Av1RangeDecoder d(ones,false,1);cpv::Av1IntrabcCdf bank;
     bad=false;try{(void)cpv::read_av1_intrabc_difference(d,bank);}catch(const std::runtime_error&){bad=true;}check(bad);
-    std::cout<<"AV1 IntraBC integer differences, persistent CDF, predictor and source bounds PASS\n";return 0;
+    std::cout<<"AV1 IntraBC integer differences, persistent CDF, predictor, source bounds and spatial candidate stack PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

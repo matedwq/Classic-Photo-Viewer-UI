@@ -1,6 +1,7 @@
 #pragma once
 #include "av1_range.hpp"
 #include <array>
+#include <functional>
 namespace cpv {
 // Motion vectors in eighth-luma-pixel units, row then column.
 struct Av1Displacement { int row{},col{}; };
@@ -18,6 +19,23 @@ struct Av1IntrabcGeometry {
     unsigned row_start{},row_end{},col_start{},col_end{}; // tile MI bounds
     bool sb128{},has_chroma{},sx{},sy{};
 };
+// The lookup exposes only already decoded MI records. Nominal block sizes are
+// in MI units; an unavailable record has decoded=false.
+struct Av1IntrabcNeighbor {
+    bool decoded{},intrabc{};
+    unsigned width{},height{};
+    Av1Displacement mv{};
+};
+struct Av1IntrabcCandidate { Av1Displacement mv{};unsigned weight{}; };
+struct Av1IntrabcStack {
+    std::array<Av1IntrabcCandidate,8> entries{};
+    unsigned count{},nearest{};
+};
+using Av1IntrabcLookup=std::function<Av1IntrabcNeighbor(unsigned row,unsigned col)>;
+// Keyframe-only specialization of AV1 find_mv_stack(0), INTRA_FRAME reference.
+// No temporal/foreign-reference candidates; global vector is zero. The lookup
+// must not expose future partitions. Frame dimensions are MI, not tile dimensions.
+Av1IntrabcStack av1_intrabc_stack(const Av1IntrabcGeometry&,unsigned frame_rows,unsigned frame_cols,const Av1IntrabcLookup&);
 // Persistent tile CDF bank; caller supplies candidate stack entries from traversal.
 Av1Displacement read_av1_intrabc_difference(Av1RangeDecoder&,Av1IntrabcCdf&);
 Av1Displacement av1_intrabc_predictor(const Av1IntrabcGeometry&,Av1Displacement nearest,Av1Displacement near);

@@ -25,6 +25,77 @@ int component(Av1RangeDecoder& d,Av1IntrabcCdf::Component& c){
     return sign?-static_cast<int>(mag):static_cast<int>(mag);
 }
 }
+Av1IntrabcStack av1_intrabc_stack(const Av1IntrabcGeometry& g,unsigned rows,unsigned cols,const Av1IntrabcLookup& lookup){
+    if(!geometry(g)||!lookup||rows<g.row_end||cols<g.col_end||rows>16384||cols>16384)
+        throw std::runtime_error("AV1 IntraBC stack geometry");
+    const unsigned bw=g.width/4,bh=g.height/4;
+    const int r=static_cast<int>(g.row),c=static_cast<int>(g.col);
+    Av1IntrabcStack out;
+    auto inside=[&](int y,int x){
+        return y>=static_cast<int>(g.row_start)&&y<static_cast<int>(g.row_end)&&
+               x>=static_cast<int>(g.col_start)&&x<static_cast<int>(g.col_end);
+    };
+    auto get=[&](int y,int x){
+        auto n=lookup(static_cast<unsigned>(y),static_cast<unsigned>(x));
+        if(n.decoded&&(!std::has_single_bit(n.width)||!std::has_single_bit(n.height)||
+           n.width>32||n.height>32||std::max(n.width,n.height)>4*std::min(n.width,n.height)||
+           (n.intrabc&&(!integer(n.mv)||!in_range(n.mv)||!nonzero(n.mv)))))
+            throw std::runtime_error("AV1 IntraBC neighbor record");
+        return n;
+    };
+    auto add=[&](const Av1IntrabcNeighbor& n,unsigned weight){
+        if(!n.decoded||!n.intrabc)return;
+        for(unsigned i=0;i<out.count;++i){
+            auto& e=out.entries[i];
+            if(e.mv.row==n.mv.row&&e.mv.col==n.mv.col){e.weight+=weight;return;}
+        }
+        if(out.count<out.entries.size())out.entries[out.count++]={n.mv,weight};
+    };
+    auto point=[&](int dy,int dx){
+        if(inside(r+dy,c+dx))add(get(r+dy,c+dx),4);
+    };
+    auto scan=[&](bool row,int delta){
+        int cross=0;
+        if(delta< -1){
+            delta+=row?r&1:c&1;
+            cross=1-(row?c&1:r&1);
+        }
+        const unsigned extent=row?bw:bh;
+        const unsigned end=std::min({extent,row?cols-g.col:rows-g.row,16u});
+        for(unsigned i=0;i<end;){
+            const int step=cross+static_cast<int>(i);
+            const int y=r+(row?delta:step),x=c+(row?step:delta);
+            if(!inside(y,x))break;
+            const auto n=get(y,x);
+            if(!n.decoded)throw std::runtime_error("AV1 IntraBC missing scanned neighbor");
+            unsigned len=std::min(extent,row?n.width:n.height);
+            if(delta< -1)len=std::max(2u,len);
+            if(extent>=16)len=std::max(4u,len);
+            add(n,2*len);i+=len;
+        }
+    };
+    scan(true,-1);scan(false,-1);
+    if(std::max(bw,bh)<=16)point(-1,static_cast<int>(bw));
+    out.nearest=out.count;
+    for(unsigned i=0;i<out.nearest;++i)out.entries[i].weight+=640;
+    point(-1,-1);scan(true,-3);scan(false,-3);
+    if(bh>1)scan(true,-5);
+    if(bw>1)scan(false,-5);
+    auto sort=[&](unsigned first,unsigned last){
+        std::stable_sort(out.entries.begin()+first,out.entries.begin()+last,
+                         [](const auto& a,const auto& b){return a.weight>b.weight;});
+    };
+    sort(0,out.nearest);sort(out.nearest,out.count);
+    // Extra search can only add foreign-reference inter candidates. IntraBC
+    // references INTRA_FRAME, so a keyframe has none. Unfilled entries stay zero.
+    const int rb=128+static_cast<int>(g.height)*8,cb=128+static_cast<int>(g.width)*8;
+    for(unsigned i=0;i<out.count;++i){
+        auto& mv=out.entries[i].mv;
+        mv.row=std::clamp(mv.row,-r*32-rb,(static_cast<int>(rows)-static_cast<int>(bh)-r)*32+rb);
+        mv.col=std::clamp(mv.col,-c*32-cb,(static_cast<int>(cols)-static_cast<int>(bw)-c)*32+cb);
+    }
+    return out;
+}
 Av1Displacement read_av1_intrabc_difference(Av1RangeDecoder& d,Av1IntrabcCdf& c){
     const unsigned joint=d.symbol(c.joint);
     Av1Displacement out;
