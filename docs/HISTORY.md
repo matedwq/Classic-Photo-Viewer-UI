@@ -1,5 +1,11 @@
 # P1.1 — Native UI and BMP baseline (0.0.1.0 development)
 
+## P3.3c.2b.2 — First tile block syntax — CI pending (2026-12-13)
+
+P3.3c.2b.1 FAST PASS (49115441192), exact SHA e0b62b62372c7832d349812caf8c83f3faf4988769cee52cd7afa16ae6997b3b, Linux 151084556548 and Windows 151084981676 both 12/12 focused CTests, 31/31 real AVIF, 30/30 classified negatives per OS. 43 tile roots after LR matched spec-derived mathematical model, 6 active units; no LR-deferred roots in new probe. Run wall time 4m35s; 192 Linux and 88 Windows full-only steps skipped. Last FULL remains 49106869943.
+
+P3.3c.2b.2 implements the first leaf block of each independent tile, after initial LR: bounded top-left recursive partition descent using the normative size-specific CDFs, nominal rectangular leaf dimensions, context-zero Segment ID/Skip, pre-skip and feature inference, segment lossless flag, CDEF index, Delta Q/LF signed escape coding and normative clipping. First leaf only; later neighbors, sibling traversal, persistent block contexts, use_intrabc and intra prediction are not consumed. Synthetic zero/frozen/inferred/segmentation/delta/geometry tests plus continued spec-derived Python arithmetic model and Windows same-run comparison of every tile's first block path/geometry/values/range state. Preserve all 31 positives/30 negatives and earlier probes. Not an instrumented external decoder trace or full entropy/pixel decode. New module not locally compiled/executed; CI pending. Additional CDF banks here cover only the initial tile-origin contexts; full banks and general context tracking remain. FAST mode, no shared code or production dispatch changes. Next first-block intra prediction syntax, then interleaved partition/block/residual traversal as dependencies permit.
+
 ## P3.3c.2b.1 — Loop restoration syntax and tile root after LR — CI pending (2026-12-13)
 
 P3.3c.2a FAST PASS (49112929461), exact SHA 806306922b49227ca615afa7b672e7917217cd54e873f9c7ceece12b5be5ed8f, Linux 151076631518 and Windows 151077029818 both 11/11 focused CTests, 20 partition CDF rows and 31/31 real AVIF, 30/30 classified negatives per OS. 43 tiles: 36 coded roots match the spec-derived independent arithmetic model, zero inferred roots, seven LR-deferred. Run wall time 4m30s; full-only steps skipped (192 Linux, 88 Windows). Last FULL remains 49106869943.
