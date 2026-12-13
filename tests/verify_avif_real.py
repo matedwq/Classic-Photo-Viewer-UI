@@ -300,6 +300,66 @@ def native_tile_expected(log, seq, frame):
     return dict(uniform=uniform,sb_cols=cols,sb_rows=rows,cols_log2=cl,rows_log2=rl,context_id=cid,size_bytes=size,
         col_starts=cs,row_starts=rs,quant_bit_offset=frame["tile_info_bit_offset"]+fields["base_q_idx"][0]-fields["uniform_tile_spacing_flag"][0])
 
+def native_quant_expected(log, seq, frame, tile):
+    fields={}
+    active=False
+    boundary=None
+    for line in log.read_text().splitlines():
+        m=re.search(r"\]\s+(\d+)\s+([\w.\[\]]+)\s+[01]+\s*=\s*(-?\d+)\s*$",line)
+        if not m:continue
+        off,k,v=m.groups()
+        if k=="base_q_idx":active=True
+        if not active:continue
+        if not (k in {"base_q_idx","diff_uv_delta","using_qmatrix","qm_y","qm_u","qm_v","segmentation_enabled",
+                     "delta_q_present","delta_q_res","delta_lf_present","delta_lf_res","delta_lf_multi"}
+                or re.fullmatch(r"delta_q_[yuv]_[da]c\.(delta_coded|delta_q)",k)
+                or re.fullmatch(r"feature_(enabled|value)\[\d+\]\[\d+\]",k)):
+            boundary=int(off)
+            break
+        require(k not in fields,"duplicate quantization trace "+k)
+        fields[k]=(int(off),int(v))
+    def val(k,default=None):
+        if k in fields:return fields[k][1]
+        require(default is not None,"missing quantization trace "+k)
+        return default
+    def delta(k):
+        return val(k+".delta_q") if val(k+".delta_coded") else 0
+    base=val("base_q_idx")
+    y=delta("delta_q_y_dc")
+    diff=val("diff_uv_delta") if not seq["mono"] and seq["separate_uv_delta_q"] else 0
+    u_dc=delta("delta_q_u_dc") if not seq["mono"] else 0
+    u_ac=delta("delta_q_u_ac") if not seq["mono"] else 0
+    v_dc=delta("delta_q_v_dc") if diff else u_dc
+    v_ac=delta("delta_q_v_ac") if diff else u_ac
+    matrix=val("using_qmatrix")
+    my=val("qm_y") if matrix else 0
+    mu=val("qm_u") if matrix else 0
+    mv=val("qm_v") if matrix and seq["separate_uv_delta_q"] else mu
+    seg=val("segmentation_enabled")
+    enabled=[];data=[]
+    limits=[255,63,63,63,63,7,0,0]
+    for i in range(8):
+        for j in range(8):
+            e=val(f"feature_enabled[{i}][{j}]") if seg else 0
+            raw=val(f"feature_value[{i}][{j}]") if e and j<6 else 0
+            enabled.append(e);data.append(max(-limits[j] if j<5 else 0,min(limits[j],raw)))
+    dq=val("delta_q_present") if base else 0
+    dqr=val("delta_q_res") if dq else 0
+    lf=val("delta_lf_present") if dq and not frame["intrabc"] else 0
+    lfr=val("delta_lf_res") if lf else 0
+    lfm=val("delta_lf_multi") if lf else 0
+    sq=[max(0,min(255,base+data[i*8])) for i in range(8)]
+    loss=[int(not(q or y or u_dc or u_ac or v_dc or v_ac)) for q in sq]
+    coded=int(all(loss))
+    require(boundary is not None and boundary>fields["base_q_idx"][0],"missing next header bit boundary")
+    return dict(base_q=base,diff_uv=diff,using_qmatrix=matrix,qm_y=my,qm_u=mu,qm_v=mv,
+        y_dc=y,u_dc=u_dc,u_ac=u_ac,v_dc=v_dc,v_ac=v_ac,segmentation=seg,update_map=seg,temporal_update=0,update_data=seg,
+        pre_skip=int(any(e and k%8>=5 for k,e in enumerate(enabled))),
+        last_active=max([k//8 for k,e in enumerate(enabled) if e]+[0]),feature_enabled=enabled,feature_data=data,
+        delta_q_present=dq,delta_q_res=dqr,delta_lf_present=lf,delta_lf_res=lfr,delta_lf_multi=lfm,
+        segment_q=sq,lossless=loss,coded_lossless=coded,all_lossless=int(coded and frame["width"]==frame["upscaled_width"]),
+        filter_bit_offset=tile["quant_bit_offset"]+boundary-fields["base_q_idx"][0])
+
 def extradata_evidence(stream, conf, payload, version):
     # FFmpeg 6.1 MOV still-AVIF demux path does not parse iprp/ipco;
     # find_stream_info can instead derive extradata from the packet.
@@ -353,13 +413,14 @@ def main():
         variants=[(still,fmt,63 if still else 96,47 if still else 64,"") for still in (1,0) for fmt in formats]
         variants += [(1,"yuv420p",321,257,"2x2"),(0,"yuv444p10le",513,385,"4x2"),
                      (1,"gray",257,321,"1x2"),(0,"yuv422p12le",385,193,"2x1")]
-        for still,fmt,w,h,tiles in variants:
+        variants=[(*row,"") for row in variants]+[(1,"gray",63,47,"","lossless"),(0,"yuv420p",320,256,"","segqm")]
+        for still,fmt,w,h,tiles,mode in variants:
             if True: # retain shared qualification body for all cases
-                stem = f"{fmt}-still{still}"+("-tiles"+tiles if tiles else "")
+                stem = f"{fmt}-still{still}"+("-tiles"+tiles if tiles else "")+("-"+mode if mode else "")
                 src = fixtures/(stem+".avif")
-                encode = [ff,"-v","error","-y","-f","lavfi","-i",f"testsrc=size={w}x{h}:rate=1",
-                          "-frames:v","1","-pix_fmt",fmt,"-c:v","libaom-av1","-cpu-used","8",
-                          "-threads","1","-still-picture",str(still)]+(["-tiles",tiles] if tiles else [])+["-f","avif",src]
+                encode = [ff,"-v","error","-y","-f","lavfi","-i",f"{'testsrc2' if mode=='segqm' else 'testsrc'}=size={w}x{h}:rate=1",
+                          "-frames:v","1","-pix_fmt",fmt,"-c:v","libaom-av1","-cpu-used","6" if mode=="segqm" else "8",
+                          "-threads","1","-still-picture",str(still)]+(["-tiles",tiles] if tiles else [])+({"lossless":["-crf","0","-b:v","0","-aom-params","lossless=1"],"segqm":["-aq-mode","1","-aom-params","enable-qm=1"]}.get(mode,[]))+["-f","avif",src]
                 run(encode)
                 data = src.read_bytes()
                 ref = json.loads(run([fp,"-v","error","-select_streams","v:0","-show_streams",
@@ -418,14 +479,19 @@ def main():
                 if tiles:
                     tc,tr=map(int,tiles.split("x"))
                     require((len(native_tile["col_starts"])-1,len(native_tile["row_starts"])-1)==(tc,tr),stem+" multi-tile coverage")
-                report["positive"].append({"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
+                quant_expected=native_quant_expected(root/(stem+"-trace.log"),sequence_expected,frame_expected,tile_expected)
+                native_quant=json.loads(run([probe.with_name("av1_quantization_probe"),output]))
+                require(native_quant==quant_expected,f"{stem} native quantization differs: {native_quant} != {quant_expected}")
+                if mode=="lossless":require(native_quant["coded_lossless"] and native_quant["all_lossless"],stem+" lossless coverage")
+                if mode=="segqm":require(native_quant["segmentation"] and native_quant["using_qmatrix"] and any(native_quant["feature_data"]),stem+" active segmentation and matrix coverage")
+                report["positive"].append({"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
                     "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
                 save()
                 print(stem,"container/packet/config/OBU PASS",flush=True)
                 # Negatives derived from genuine encoded input, not invented positive samples.
-                if not tiles and fmt in ("yuv420p","yuv444p10le","gray12le"):
+                if not tiles and not mode and fmt in ("yuv420p","yuv444p10le","gray12le"):
                     cases = []
                     def mutation(label,offset,value,code):
                         changed = bytearray(data)
@@ -445,13 +511,13 @@ def main():
                                 f"{bad.name}: expected exit {code}, got {p.returncode}: {p.stderr!r}")
                         report["negative"].append({"file":bad.name,"sha256":sha(changed),"exit":code})
                         save()
-        require(len(report["positive"])==28 and len(report["negative"])==30,"coverage count")
+        require(len(report["positive"])==30 and len(report["negative"])==30,"coverage count")
         # Lock same-run tool identities: no unnoticed tool replacement during corpus generation.
         require(all(fingerprint(n)==tools[n] for n in tools),"oracle tooling changed during run")
         manifest = {k:report[k] for k in ("revision","positive","negative")}
         (fixtures/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
         report["status"]="PASS"
-        print("Real AVIF direct primary: 28/28 exact; 30/30 classified negatives PASS; native sequence 28/28 PASS; native frame prefix 28/28 PASS; native tile layout 28/28 PASS",flush=True)
+        print("Real AVIF direct primary: 30/30 exact; 30/30 classified negatives PASS; native sequence 30/30 PASS; native frame prefix 30/30 PASS; native tile layout 30/30 PASS; native quantization 30/30 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
         raise

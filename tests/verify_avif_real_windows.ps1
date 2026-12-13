@@ -4,7 +4,7 @@ $root = Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-fixtures'
 $probe = Join-Path (Resolve-Path $BuildDirectory).Path 'Release\avif_container_probe.exe'
 $manifest = Get-Content -LiteralPath (Join-Path $root 'manifest.json') -Raw | ConvertFrom-Json
 if ($manifest.revision -ne $env:GITHUB_SHA) { throw 'AVIF fixture revision mismatch' }
-if (@($manifest.positive).Count -ne 28 -or @($manifest.negative).Count -ne 30) { throw 'AVIF fixture coverage mismatch' }
+if (@($manifest.positive).Count -ne 30 -or @($manifest.negative).Count -ne 30) { throw 'AVIF fixture coverage mismatch' }
 function Digest([string]$path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
 function Source($row) {
     if ($row.file -notmatch '^[a-z0-9-]+\.avif$') { throw 'Invalid fixture name' }
@@ -56,7 +56,17 @@ foreach ($row in $manifest.positive) {
         $actual=$tileGot.($property.Name)
         if ($null -eq $tileGot.PSObject.Properties[$property.Name] -or (ConvertTo-Json -InputObject $actual -Compress) -ne (ConvertTo-Json -InputObject $property.Value -Compress)) { throw "$src tile field $($property.Name) differs" }
     }
-    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot}
+    $quantProbe = Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_quantization_probe.exe'
+    $quantRaw = & $quantProbe $out
+    if ($LASTEXITCODE -ne 0) { throw "$src quantization probe failed" }
+    $quantGot = $quantRaw | ConvertFrom-Json
+    $quantWant = $row.quant_expected
+    if ($null -eq $quantWant -or @($quantGot.PSObject.Properties).Count -ne @($quantWant.PSObject.Properties).Count) { throw "$src quantization field count mismatch" }
+    foreach ($property in $quantWant.PSObject.Properties) {
+        $actual=$quantGot.($property.Name)
+        if ($null -eq $quantGot.PSObject.Properties[$property.Name] -or (ConvertTo-Json -InputObject $actual -Compress) -ne (ConvertTo-Json -InputObject $property.Value -Compress)) { throw "$src quantization field $($property.Name) differs" }
+    }
+    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot;quantization=$quantGot}
 }
 foreach ($row in $manifest.negative) {
     $src = Source $row
@@ -67,5 +77,5 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=28;negative=30;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
-Write-Output 'Real AVIF Windows direct primary: 28/28 exact; 30/30 classified negatives PASS; native sequence 28/28 PASS; native frame prefix 28/28 PASS; native tile layout 28/28 PASS'
+@{revision=$env:GITHUB_SHA;positive=30;negative=30;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+Write-Output 'Real AVIF Windows direct primary: 30/30 exact; 30/30 classified negatives PASS; native sequence 30/30 PASS; native frame prefix 30/30 PASS; native tile layout 30/30 PASS; native quantization 30/30 PASS'
