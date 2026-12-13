@@ -1,0 +1,43 @@
+param([Parameter(Mandatory=$true)][string]$BuildDirectory)
+$ErrorActionPreference = 'Stop'
+$root = Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-fixtures'
+$probe = Join-Path (Resolve-Path $BuildDirectory).Path 'Release\avif_container_probe.exe'
+$manifest = Get-Content -LiteralPath (Join-Path $root 'manifest.json') -Raw | ConvertFrom-Json
+if ($manifest.revision -ne $env:GITHUB_SHA) { throw 'AVIF fixture revision mismatch' }
+if (@($manifest.positive).Count -ne 24 -or @($manifest.negative).Count -ne 30) { throw 'AVIF fixture coverage mismatch' }
+function Digest([string]$path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Source($row) {
+    if ($row.file -notmatch '^[a-z0-9-]+\.avif$') { throw 'Invalid fixture name' }
+    $path = Join-Path $root $row.file
+    if ((Digest $path) -ne $row.sha256) { throw "Fixture hash mismatch: $path" }
+    return $path
+}
+$out = Join-Path (Resolve-Path $BuildDirectory).Path 'avif-native.obu'
+$rows = @()
+foreach ($row in $manifest.positive) {
+    $src = Source $row
+    Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+    $raw = & $probe $src $out
+    if ($LASTEXITCODE -ne 0) { throw "AVIF native probe failed: $src" }
+    $got = $raw | ConvertFrom-Json
+    $want = $row.expected
+    foreach ($field in @('id','width','height','profile','level','depth','monochrome','subsampling_x','subsampling_y','bytes')) {
+        if ($got.$field -ne $want.$field) { throw "$src field $field differs" }
+    }
+    foreach ($field in @('extents','obus')) {
+        if ((ConvertTo-Json -InputObject $got.$field -Depth 8 -Compress) -ne (ConvertTo-Json -InputObject $want.$field -Depth 8 -Compress)) { throw "$src array $field differs" }
+    }
+    if ((Digest $out) -ne $row.obu_sha256 -or (Digest $src) -ne $row.sha256) { throw "$src payload/source mismatch" }
+    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256}
+}
+foreach ($row in $manifest.negative) {
+    $src = Source $row
+    Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+    # Capture expected stderr without treating native nonzero exit as a PowerShell terminating error.
+    $proc = Start-Process -FilePath $probe -ArgumentList @(('"{0}"' -f $src),('"{0}"' -f $out)) -Wait -PassThru -NoNewWindow
+    if ($proc.ExitCode -ne $row.exit -or (Test-Path -LiteralPath $out) -or (Digest $src) -ne $row.sha256) { throw "$src negative classification/source mismatch" }
+    $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
+}
+Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+@{revision=$env:GITHUB_SHA;positive=24;negative=30;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+Write-Output 'Real AVIF Windows direct primary: 24/24 exact; 30/30 classified negatives PASS'
