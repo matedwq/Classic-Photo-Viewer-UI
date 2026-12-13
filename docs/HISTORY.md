@@ -1,5 +1,9 @@
 # P1.1 — Native UI and BMP baseline (0.0.1.0 development)
 
+## P3.3c.1 — Native AV1 range decoder — CI pending (2026-12-13)
+
+P3.3c.1 adds original C++23 bounded AV1 Q15 range decoder (spec section 8.2), forward CDF adaptation/counter saturation, frozen CDF, boolean/literal operations, explicit symbol budget, state introspection, monotonic overread limit and trailing-one/zero validation. 40 deterministic spec-derived arithmetic state/CDF vectors, invalid CDF and budget/termination tests. Independent Python arithmetic-only four uniform boolean decisions on every real tile, state comparison Linux/Windows same-run; not actual AV1 syntax symbols or pixel reconstruction. Existing 31 real and 30 negatives retained. Next c.2 normative initial CDF banks/first real tile syntax. Correct Linux exact checkout to use GITHUB_SHA after fetching full baseline. New native module and workflow not locally executed; CI pending. No dispatch, GUI, Main or runtime dependency changes.
+
 ## FAST/FULL CI cadence (2026-12-13)
 
 P3.3b.3a.2 FULL PASS (49106869943), exact source 48fab6aa74f5b4d557c8021c2d76d22dd899da520faad8358ae0a4b931f0b828, Linux 151057411209 90/90 CTests, Windows 151064078711 91/91, all steps success. 31/31 real AVIF and 30/30 classified negatives per OS; all header and tile-group offsets/lengths exact, Windows tile hashes PASS. WIC 119/119, checksums 316/316 per OS, file 35/35, previous gates PASS. EXE 1400320 bytes AMD64 0.0.4 six OS imports. HEIF cumulative 1.588324x Linux/1.508226x Windows. Log span 46m14s; Linux AVIF complete at 58s.

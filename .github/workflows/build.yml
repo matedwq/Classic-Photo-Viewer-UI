@@ -724,7 +724,7 @@ jobs:
           git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" 48fab6aa74f5b4d557c8021c2d76d22dd899da520faad8358ae0a4b931f0b828 || true
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
-          git checkout --detach FETCH_HEAD
+          git checkout --detach "$GITHUB_SHA"
           actual=$(git rev-parse HEAD)
           echo "Expected: $GITHUB_SHA"
           echo "Actual:   $actual"

@@ -549,6 +549,32 @@ def native_groups_expected(log, tile, grain, payload):
     require(cursor==end,"reference tile byte coverage")
     return dict(groups=[[0,count-1,0,begin,end-begin,header]],tiles=tiles)
 
+def native_range_expected(groups, payload):
+    # Arithmetic-only probe, not actual tile syntax symbols.
+    states=[]
+    for v in groups["tiles"]:
+        tile=payload[v[-2]:v[-2]+v[-1]]
+        bits="".join(f"{x:08b}" for x in tile[:4])
+        pos=min(15,len(bits))
+        value=32767 ^ (int(bits[:pos],2) << (15-pos))
+        remaining=len(tile)*8-15
+        initial=[v[0],32768,value,remaining,pos]
+        width=32768;literal=0
+        for _ in range(4):
+            split=(width//256)*256//2+4
+            k=int(value<split)
+            literal=2*literal+k
+            if k:width=split
+            else:value-=split;width-=split
+            shift=15-(width.bit_length()-1)
+            take=min(shift,max(0,remaining))
+            incoming=int(bits[pos:pos+take] or "0",2) << (shift-take)
+            pos+=take;remaining-=shift
+            value=incoming ^ ((value+1)*(1<<shift)-1)
+            width*=1<<shift
+        states.append(initial+[literal,width,value,remaining,pos])
+    return {"states":states}
+
 def extradata_evidence(stream, conf, payload, version):
     # FFmpeg 6.1 MOV still-AVIF demux path does not parse iprp/ipco;
     # find_stream_info can instead derive extradata from the packet.
@@ -684,7 +710,10 @@ def main():
                 native_groups=json.loads(run([probe.with_name("av1_tile_group_probe"),output]))
                 require(native_groups==groups_expected,f"{stem} native tile group differs: {native_groups} != {groups_expected}")
                 tile_hashes=[sha(payload[v[-2]:v[-2]+v[-1]]) for v in groups_expected["tiles"]]
-                report["positive"].append({"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
+                range_expected=native_range_expected(groups_expected,payload)
+                native_range=json.loads(run([probe.with_name("av1_range_probe"),output]))
+                require(native_range==range_expected,f"{stem} native range arithmetic differs: {native_range} != {range_expected}")
+                report["positive"].append({"range_expected":range_expected,"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
                     "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
@@ -717,7 +746,7 @@ def main():
         manifest = {k:report[k] for k in ("revision","positive","negative")}
         (fixtures/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
         report["status"]="PASS"
-        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS",flush=True)
+        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
         raise
