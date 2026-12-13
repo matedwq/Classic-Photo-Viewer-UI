@@ -43,6 +43,23 @@ int main(int argc,char** argv){try{
                 last_row=p.row;last_col=p.col;++leaves;
                 std::cout<<"LEAF "<<p.row<<' '<<p.col<<' '<<p.width<<' '<<p.height<<' '
                          <<l.block.skip<<' '<<l.tools.y.size()<<' '<<l.tools.u.size()<<'\n';
+                auto palette=[&](unsigned plane,const std::vector<unsigned>& colors,unsigned cache,unsigned used){
+                    if(colors.empty())return;
+                    std::cout<<"PAL "<<plane<<' '<<p.row<<' '<<p.col<<' '<<colors.size()<<' '<<cache<<' '<<used;
+                    for(auto v:colors)std::cout<<' '<<v;
+                    std::cout<<'\n';
+                };
+                auto map=[&](unsigned plane,const cpv::Av1PaletteMap& m){
+                    if(m.indices.empty())return;
+                    std::cout<<"MAP "<<plane<<' '<<p.row<<' '<<p.col<<' '<<m.visible_width<<' '<<m.visible_height;
+                    for(unsigned y=0;y<m.visible_height;++y)for(unsigned x=0;x<m.visible_width;++x)
+                        std::cout<<' '<<m.indices[y*m.width+x];
+                    std::cout<<'\n';
+                };
+                palette(0,l.tools.y,l.tools.y_cache_size,l.tools.y_cache_used);
+                palette(1,l.tools.u,l.tools.u_cache_size,l.tools.u_cache_used);
+                palette(2,l.tools.v,0,0);
+                map(0,l.maps.y);map(1,l.maps.uv);
             }
             if(u.skipped)return;
             const auto& t=u.geometry;const auto& c=u.coeff;

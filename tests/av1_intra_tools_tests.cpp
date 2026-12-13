@@ -24,6 +24,16 @@ int main(){try{
         v=cpv::read_av1_intra_tools(z,s,f,b,m);
         check(v.y.size()==8&&v.u.size()==8&&v.v.size()==8&&v.v[0]==(1u<<depth)-1&&v.filter_mode==-1);
     }
+    // All-one symbols select the entire available cache before any new colors.
+    const std::array<unsigned,8> cache{0,1,2,3,4,5,6,7};
+    cpv::Av1IntraToolCdfs bank;
+    cpv::Av1RangeDecoder cached(ones,false);
+    v=cpv::read_av1_intra_tools(cached,bank,s,f,b,m,1,{cache,{},cache,{}});
+    check(v.y_cache_size==8&&v.y_cache_used==8&&v.u_cache_size==8&&v.u_cache_used==8);
+    check(v.y==std::vector<unsigned>(cache.begin(),cache.end())&&v.u==v.y);
+    cpv::Av1RangeDecoder boundary(ones,false);
+    v=cpv::read_av1_intra_tools(boundary,bank,s,f,b,m,16,{cache,{},cache,{}});
+    check(v.y_cache_size==0&&v.y_cache_used==0&&v.u_cache_size==0&&v.u_cache_used==0);
     m.use_intrabc=1;
     cpv::Av1RangeDecoder c(zero,false);
     v=cpv::read_av1_intra_tools(c,s,f,b,m);check(v.deferred_intrabc&&c.state().symbols==0);

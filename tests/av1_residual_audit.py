@@ -67,8 +67,29 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
     replace(anchor, "                cpv_values[rc] = sign ? -(int)tok : (int)tok;\n" + anchor)
     anchor = "    return eob;\n}"
     replace(anchor, "    cpv_trace(t, plane, t_dim, *txtp, eob + 1, cpv_values);\n" + anchor)
+    anchor = '    if (DEBUG_BLOCK_INFO) {\n        printf("Post-pal[pl=%d,sz=%d,cache_size=%d,used_cache=%d]: r=%d, cache=",'
+    replace(anchor, """    printf("PAL %d %d %d %d %d %d", pl, t->by, t->bx, pal_sz, n_cache, n_used_cache);
+    for (int j = 0; j < pal_sz; j++) printf(" %u", (unsigned)pal[j]);
+    putchar('\\n');
+""" + anchor)
+    anchor = '    if (DEBUG_BLOCK_INFO) {\n        printf("Post-pal[pl=2]: r=%d ", ts->msac.rng);'
+    replace(anchor, """    printf("PAL 2 %d %d %d 0 0", t->by, t->bx, b->pal_sz[1]);
+    for (int j = 0; j < b->pal_sz[1]; j++) printf(" %u", (unsigned)pal[j]);
+    putchar('\\n');
+""" + anchor)
     path.write_text(s)
-    return digest(path.read_bytes())
+    recon_hash = digest(path.read_bytes())
+    path = src / "src/decode.c"
+    s = path.read_text()
+    anchor = "    t->c->pal_dsp.pal_idx_finish(pal_idx, pal_tmp, bw4 * 4, bh4 * 4,"
+    replace(anchor, """    printf("MAP %d %d %d %d %d", pl, t->by, t->bx, w4 * 4, h4 * 4);
+    for (int y = 0; y < h4 * 4; y++)
+        for (int x = 0; x < w4 * 4; x++)
+            printf(" %u", (unsigned)pal_tmp[y * stride + x]);
+    putchar('\\n');
+""" + anchor)
+    path.write_text(s)
+    return {"recon_tmpl.c": recon_hash, "decode.c": digest(path.read_bytes())}
 
 def build_reference(root):
     src, build = root / "dav1d-source", root / "dav1d-build"
@@ -105,6 +126,8 @@ def build_reference(root):
 def trace(raw, reference=False):
     rows = []
     for line in raw.decode("ascii").splitlines():
+        if line.startswith(("PAL ", "MAP ")):
+            continue
         if not line.startswith("TX "):
             if reference:
                 raise RuntimeError("unexpected reference stdout: " + line[:120])
@@ -181,8 +204,8 @@ def native_coverage(raw, expected_tiles, complete):
             counts["skipped_leaves"] += skip
             counts["y_palettes"] += bool(ny)
             counts["uv_palettes"] += bool(nu)
-        elif kind == "TX":
-            require(active is not None and leaves, "transform outside leaf")
+        elif kind in ("TX", "PAL", "MAP"):
+            require(active is not None and leaves, "transform or palette outside leaf")
         elif kind == "END":
             require(active is not None and len(fields) == 5, "tile end")
             tile, n, sbs, symbols = map(int, fields[1:])
@@ -202,7 +225,71 @@ def native_coverage(raw, expected_tiles, complete):
         require(not done, "failed trace marked complete")
     return counts
 
+def palettes(raw):
+    colors, maps = {}, {}
+    for line in raw.decode("ascii").splitlines():
+        fields = line.split()
+        if not fields or fields[0] not in ("PAL","MAP"):
+            continue
+        vals = list(map(int, fields[1:]))
+        require(len(vals) >= 5, "palette record")
+        p,r,c = vals[:3]
+        key = (p,r,c)
+        require(0 <= p <= 2 and r >= 0 and c >= 0, "palette coordinates")
+        if fields[0] == "PAL":
+            n, cache, used = vals[3:6]
+            require(2 <= n <= 8 and 0 <= used <= min(cache,n) and cache <= 16
+                    and len(vals) == 6+n and all(0 <= x <= 4095 for x in vals[6:]),
+                    "palette values/cache")
+            require(p != 2 or cache == used == 0, "V cache")
+            require(key not in colors, "duplicate palette")
+            colors[key] = vals[3:]
+        else:
+            w,h = vals[3:5]
+            require(p < 2 and 0 < w <= 64 and 0 < h <= 64
+                    and len(vals) == 5+w*h, "palette map extent")
+            require(key not in maps, "duplicate palette map")
+            maps[key] = vals[3:]
+    require(set(maps) == {k for k in colors if k[0] < 2}, "palette map presence")
+    require({(1,r,c) for p,r,c in colors if p == 2} ==
+            {k for k in colors if k[0] == 1}, "UV palette presence")
+    for k,v in maps.items():
+        require(all(0 <= i < colors[k][0] for i in v[2:]), "palette index bounds")
+    for p,r,c in colors:
+        if p == 1:
+            require(colors[(2,r,c)][0] == colors[(1,r,c)][0], "UV palette size")
+    return colors,maps
+
+def palette_compare(native, reference):
+    a,b = palettes(native),palettes(reference)
+    first = None
+    for label,aa,bb in zip(("colors","indices"),a,b):
+        for key in sorted(aa.keys() | bb.keys()):
+            if aa.get(key) != bb.get(key):
+                x,y = aa.get(key),bb.get(key)
+                index = next((i for i,(v,w) in enumerate(zip(x,y)) if v!=w),None) if x is not None and y is not None else None
+                first = {"kind":label,"location":key,"index":index,
+                         "native":x[index] if index is not None else None,
+                         "reference":y[index] if index is not None else None,
+                         "native_length":len(x) if x is not None else None,
+                         "reference_length":len(y) if y is not None else None}
+                break
+        if first is not None:
+            break
+    return {"exact":first is None,"first_difference":first,
+            "color_records":len(b[0]),"maps":len(b[1]),
+            "indices":sum(len(x)-2 for x in b[1].values()),
+            "y_cache_used":sum(v[2] for k,v in b[0].items() if k[0]==0),
+            "u_cache_used":sum(v[2] for k,v in b[0].items() if k[0]==1),
+            "y_cache_only":sum(v[2]==v[0] for k,v in b[0].items() if k[0]==0),
+            "u_cache_only":sum(v[2]==v[0] for k,v in b[0].items() if k[0]==1)}
+
 def comparator_self_test():
+    sample = b"PAL 0 0 0 2 2 1 10 20\nMAP 0 0 0 2 1 0 1\n"
+    require(palette_compare(sample,sample)["exact"], "palette comparator exact")
+    require(not palette_compare(sample,sample.replace(b"10 20",b"10 21"))["exact"], "palette comparator colors")
+    require(not palette_compare(sample,sample.replace(b"2 1 0 1",b"2 1 1 0"))["exact"], "palette comparator indices")
+    require(not palette_compare(sample,sample.replace(b"2 2 1 10",b"2 2 2 10"))["exact"], "palette comparator cache")
     a = [0,0,0,4,4,0,1,1] + [0]*15
     b = a.copy()
     b[7] = -1
@@ -274,7 +361,8 @@ def main():
                            "native_error":native.stderr.decode(errors="replace")[-1000:],
                            "native_sha256":digest(native.stdout),
                            "reference_sha256":digest(ref.stdout)})
-            result["status"] = "EXACT" if native.returncode == 0 and result["first_difference"] is None else "MISMATCH"
+            result["palette"] = palette_compare(native.stdout,ref.stdout)
+            result["status"] = "EXACT" if native.returncode == 0 and result["first_difference"] is None and result["palette"]["exact"] else "MISMATCH"
             item["residual_audit"] = {"exit":native.returncode,"sha256":result["native_sha256"],"status":result["status"],
                                       "transforms":result["exact"],"coverage":result["coverage"]}
             report["rows"].append(result)
@@ -291,8 +379,11 @@ def main():
         report["reference_transforms"] = sum(x["reference_transforms"] for x in report["rows"])
         report["coverage"] = {k:sum(x["coverage"][k] for x in report["rows"])
                               for k in report["rows"][0]["coverage"]}
+        report["palette"] = {k:sum(x["palette"][k] for x in report["rows"])
+                             for k in ("color_records","maps","indices","y_cache_used","u_cache_used","y_cache_only","u_cache_only")}
         report["status"] = "MISMATCH"
         save()
+        print("Independent palette qualification:",json.dumps(report["palette"],sort_keys=True),flush=True)
         print("Residual qualification coverage:", json.dumps(report["coverage"],sort_keys=True), flush=True)
         print("Residual qualification:", report["exact_files"], "/31 exact files;",
               report["exact_transforms"], "/", report["reference_transforms"], "exact transforms", flush=True)
@@ -303,6 +394,10 @@ def main():
                 "tile termination coverage")
         require(report["coverage"]["y_palettes"] > 0 and report["coverage"]["uv_palettes"] > 0,
                 "real palette coverage")
+        require(report["palette"]["y_cache_used"] > 0 and report["palette"]["u_cache_used"] > 0,
+                "real palette cache selection coverage")
+        require(report["palette"]["maps"] == report["coverage"]["y_palettes"] + report["coverage"]["uv_palettes"],
+                "palette map count")
         report["status"] = "PASS"
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

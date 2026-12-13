@@ -5,6 +5,7 @@ struct Av1IntraTools {
     bool deferred_intrabc{};
     std::vector<unsigned> y,u,v;
     int filter_mode{-1};
+    unsigned y_cache_size{},y_cache_used{},u_cache_size{},u_cache_used{};
 };
 struct Av1PaletteNeighbors {
     // Available adjacent palettes (sorted, duplicates permitted), empty if absent.

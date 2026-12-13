@@ -13,7 +13,7 @@ void validate(std::span<const unsigned> p,unsigned max){
     if(p.size()>8||p.size()==1||!std::is_sorted(p.begin(),p.end())||(!p.empty()&&p.back()>max))
         throw std::runtime_error("AV1 palette neighbor");
 }
-std::vector<unsigned> colors(Av1RangeDecoder& d,unsigned n,unsigned depth,bool y,std::span<const unsigned> above,std::span<const unsigned> left){
+std::vector<unsigned> colors(Av1RangeDecoder& d,unsigned n,unsigned depth,bool y,std::span<const unsigned> above,std::span<const unsigned> left,unsigned& cache_size,unsigned& cache_used){
     const unsigned max=(1u<<depth)-1;
     std::vector<unsigned> cache;cache.reserve(16);
     cache.insert(cache.end(),above.begin(),above.end());cache.insert(cache.end(),left.begin(),left.end());
@@ -21,6 +21,7 @@ std::vector<unsigned> colors(Av1RangeDecoder& d,unsigned n,unsigned depth,bool y
     std::vector<unsigned> out;out.reserve(n);
     for(unsigned v:cache){if(out.size()==n)break;if(d.boolean())out.push_back(v);}
     const auto cached=out.size();
+    cache_size=static_cast<unsigned>(cache.size());cache_used=static_cast<unsigned>(cached);
     if(out.size()<n)out.push_back(d.literal(depth));
     if(out.size()<n){
         unsigned bits=depth-3+d.literal(2);
@@ -58,10 +59,10 @@ Av1IntraTools read_av1_intra_tools(Av1RangeDecoder& d,Av1IntraToolCdfs& bank,con
         const unsigned pc=unsigned(!nb.above_y.empty())+unsigned(!nb.left_y.empty());
         const auto ay=row%16?nb.above_y:std::span<const unsigned>{};
         const auto au=row%16?nb.above_u:std::span<const unsigned>{};
-        if(m.y_mode==0&&d.symbol(bank.y_mode[ctx][pc]))out.y=colors(d,d.symbol(bank.y_size[ctx])+2,s.depth,true,ay,nb.left_y);
+        if(m.y_mode==0&&d.symbol(bank.y_mode[ctx][pc]))out.y=colors(d,d.symbol(bank.y_size[ctx])+2,s.depth,true,ay,nb.left_y,out.y_cache_size,out.y_cache_used);
         if(m.has_chroma&&m.uv_mode==0&&d.symbol(bank.uv_mode[!out.y.empty()])){
             const auto n=d.symbol(bank.uv_size[ctx])+2;
-            out.u=colors(d,n,s.depth,false,au,nb.left_u);out.v.reserve(n);
+            out.u=colors(d,n,s.depth,false,au,nb.left_u,out.u_cache_size,out.u_cache_used);out.v.reserve(n);
             if(d.boolean()){
                 const unsigned bits=s.depth-4+d.literal(2),mod=1u<<s.depth;
                 out.v.push_back(d.literal(s.depth));
