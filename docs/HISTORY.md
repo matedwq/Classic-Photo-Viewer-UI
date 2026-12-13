@@ -1,5 +1,11 @@
 # P1.1 — Native UI and BMP baseline (0.0.1.0 development)
 
+## FAST/FULL CI cadence (2026-12-13)
+
+P3.3b.3a.2 FULL PASS (49106869943), exact source 48fab6aa74f5b4d557c8021c2d76d22dd899da520faad8358ae0a4b931f0b828, Linux 151057411209 90/90 CTests, Windows 151064078711 91/91, all steps success. 31/31 real AVIF and 30/30 classified negatives per OS; all header and tile-group offsets/lengths exact, Windows tile hashes PASS. WIC 119/119, checksums 316/316 per OS, file 35/35, previous gates PASS. EXE 1400320 bytes AMD64 0.0.4 six OS imports. HEIF cumulative 1.588324x Linux/1.508226x Windows. Log span 46m14s; Linux AVIF complete at 58s.
+
+Owner-approved CI cadence: FAST for isolated AV1 changes, builds AV1/AVIF targets and common static core on Linux/Windows, runs all native AV1/AVIF CTests and mandatory independent real corpus/negatives with same-run Windows parity. FULL on manual workflow_dispatch, shared/unclassified path or non-AV1 CMake changes, missing baseline history or classification failure. Cumulative diff against last FULL PASS 48fab6aa74f5b4d557c8021c2d76d22dd899da520faad8358ae0a4b931f0b828. Every prior full test and artifact preserved behind mode guards. Mandatory FULL at shared-core/dispatch integration, end P3.3 and exact RC/release qualification. FAST does not certify GUI, old-format performance or release EXE. Do not report skipped steps as PASS; baseline advances only after full qualification. Speedup not yet measured.
+
 ## P3.3b.3a.2 — Native tile group and payload extents — CI pending (2026-12-13)
 
 P3.3b.2b.2 PASS [49102759844](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49102759844), exact source 82fe4e819787d0f6d95244e9ccc0ba2a01ec8199b9c482a28e62746bb6d3f950, Linux 151044408056 89/89 CTests, Windows 151050770553 90/90, all steps success. 31/31 real AVIF container/sequence/frame prefix/tile/quantization/filter/grain header parity including active film grain; 30/30 classified negatives per OS. Synthetic point/AR/bounded termination checks PASS. WIC 119/119, checksums 316/316 each, file 35/35, previous gates PASS. EXE 1400320 bytes AMD64 version 0.0.4 six OS imports. HEIF cumulative 1.590113x Linux / 1.516423x Windows (repeat).

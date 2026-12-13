@@ -117,8 +117,20 @@ jobs:
       - name: Build directly from self-contained C++ sources
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
-        run: '& $env:CPV_CMAKE --build build --config Release --parallel; exit $LASTEXITCODE'
+        env:
+          CPV_MODE: ${{ needs.portable-codec.outputs.mode }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:CPV_MODE -eq 'fast') {
+            $targets = @(Get-Content CMakeLists.txt | ForEach-Object {
+              if ($_ -match '^add_executable\((av1_[a-z0-9_]+|avif_container_[a-z0-9_]+) ') { $Matches[1] }
+            })
+            if ($targets.Count -lt 10) { throw 'Missing AV1 build targets' }
+            & $env:CPV_CMAKE --build build --config Release --parallel --target @targets
+          } else { & $env:CPV_CMAKE --build build --config Release --parallel }
+          exit $LASTEXITCODE
       - name: Verify embedded graphics and independent WIC pixels
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
@@ -133,6 +145,7 @@ jobs:
           & .\build\Release\cpv_verify_png_pixels.exe | Tee-Object -FilePath build\pixel_verification.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Render visual qualification captures
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
@@ -147,17 +160,25 @@ jobs:
           if ($matrix.Count -ne 8) { throw "Expected 8 DPI/resize matrix captures" }
           if (!(Test-Path -LiteralPath "$out\empty-window.bmp") -or !(Test-Path -LiteralPath "$out\fullscreen.bmp")) { throw "Missing empty/fullscreen capture" }
       - name: Strict read-only source qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build'
       - name: NTFS ACL and alternate-stream qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Acl'
       - name: Test native decoder
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
-        run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure; exit $LASTEXITCODE'
+        env:
+          CPV_MODE: ${{ needs.portable-codec.outputs.mode }}
+        run: |
+          if ($env:CPV_MODE -eq 'fast') {
+            & $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -R '^(native_av1_|native_avif_)'
+          } else { & $env:CPV_CTEST --test-dir build -C Release --output-on-failure }
+          exit $LASTEXITCODE
       - uses: actions/download-artifact@v4
         with:
           name: AVIF-real-fixtures-P3.3a2.2
@@ -173,43 +194,50 @@ jobs:
           path: ${{ env.CPV_SOURCE }}/build/avif-real-windows.json
           if-no-files-found: warn
       - uses: actions/download-artifact@v4
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Checksum-fixtures-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/checksum-fixtures
       - name: Independent native file checksum oracle (Windows)
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           & .\tests\verify_checksums_windows.ps1 build
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Checksums-Windows-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/checksum-report.json
           if-no-files-found: warn
       - name: Native file checksum large stream and ACL qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_file_checksums.ps1 build'
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Checksums-File-Qualification-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/checksum-file-qualification/report.json
           if-no-files-found: warn
       - name: Independent WIC JPEG oracle
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\build\Release\cpv_verify_jpeg_wic.exe .\build\jpeg-wic; exit $LASTEXITCODE'
       - name: JPEG mixed-format read-only qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Jpeg'
       - name: JPEG NTFS ACL and ADS qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Jpeg -Acl'
       - name: Independent progressive JPEG WIC oracle
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
@@ -218,14 +246,17 @@ jobs:
           & .\build\Release\cpv_verify_progressive_wic.exe .\build\jpeg-progressive
           exit $LASTEXITCODE
       - name: Progressive JPEG mixed-format read-only qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Progressive'
       - name: Progressive JPEG NTFS ACL and ADS qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Progressive -Acl'
       - name: Independent sequential multiscan WIC oracle
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
@@ -234,46 +265,57 @@ jobs:
           & .\build\Release\cpv_verify_progressive_wic.exe .\build\jpeg-multiscan multiscan
           exit $LASTEXITCODE
       - name: Independent extended sequential WIC oracle
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\build\Release\cpv_verify_progressive_wic.exe .\build\jpeg-multiscan extended; exit $LASTEXITCODE'
       - name: Multiscan and SOF1 mixed-format read-only qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Multiscan'
       - name: Multiscan and SOF1 NTFS ACL and ADS qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Multiscan -Acl'
       - name: Export CMYK YCCK analytical fixtures
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\build\Release\jpeg_cmyk_tests.exe .\build\jpeg-cmyk; exit $LASTEXITCODE'
       - name: Independent CMYK YCCK pixel reference
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\build\Release\jpeg_cmyk_oracle.exe .\build\jpeg-cmyk; exit $LASTEXITCODE'
       - name: CMYK YCCK mixed-format read-only qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Cmyk'
       - name: CMYK YCCK NTFS ACL and ADS qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Cmyk -Acl'
       - name: Native IDCT parity and benchmark
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\build\Release\jpeg_idct_tests.exe; exit $LASTEXITCODE'
       - name: Native YCbCr color parity and benchmark
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\build\Release\jpeg_color_tests.exe; exit $LASTEXITCODE'
       - name: Independent large JPEG WIC oracle
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\build\Release\cpv_verify_jpeg_wic.exe .\build\jpeg-large-wic large; exit $LASTEXITCODE'
       - name: Full JPEG decode scalar AVX2 parity and benchmark
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
@@ -282,6 +324,7 @@ jobs:
           & .\build\Release\jpeg_final_tests.exe .\build\jpeg-large-wic .\build\jpeg-wic .\build\jpeg-progressive .\build\jpeg-multiscan .\build\jpeg-cmyk | Tee-Object -FilePath .\build\jpeg-full-independent.txt
           exit $LASTEXITCODE
       - name: Independent static PNG Adam7 WIC oracle
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
@@ -290,58 +333,72 @@ jobs:
           & .\build\Release\cpv_verify_png_static_wic.exe .\build\png-static-wic
           exit $LASTEXITCODE
       - name: Static PNG mixed-format read-only and alpha qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Png'
       - name: Static PNG NTFS ACL and ADS qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Png -Acl'
       - name: APNG frame decoder fixture export
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\build\Release\apng_tests.exe .\build\apng-frames; exit $LASTEXITCODE'
       - name: APNG GUI timing and read-only qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Apng'
       - name: APNG GUI timing NTFS ACL and ADS qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Apng -Acl'
       - name: GIF GUI timing and read-only qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Gif'
       - name: GIF GUI timing NTFS ACL and ADS qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Gif -Acl'
       - name: TIFF baseline fixture export
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\build\Release\tiff_tests.exe .\build\tiff-wic; exit $LASTEXITCODE'
       - name: Independent WIC TIFF baseline decoder
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\build\Release\cpv_verify_tiff_wic.exe .\build\tiff-wic; exit $LASTEXITCODE'
       - name: TIFF and BigTIFF GUI read-only qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Tiff'
       - name: TIFF and BigTIFF GUI NTFS ACL and ADS qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Tiff -Acl'
       - name: WebP GUI timing and read-only qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Webp'
       - name: WebP GUI NTFS ACL and ADS qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Webp -Acl'
       - name: Verify x64 PE architecture
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
@@ -350,115 +407,119 @@ jobs:
           if ([BitConverter]::ToUInt32($exe,$pe) -ne 0x4550 -or [BitConverter]::ToUInt16($exe,$pe+4) -ne 0x8664 -or [BitConverter]::ToUInt16($exe,$pe+24) -ne 0x20b) { throw 'Expected x64 PE32+ AMD64 executable' }
           Write-Output 'Target architecture: AMD64 0x8664 / PE32+ 0x20b PASS'
       - name: Release candidate PE version and native import qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoViewer.exe -Report .\build\release-pe.json'
       - name: Verify original icon payload
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '.\build\Release\cpv_verify_icon.exe .\build\Release\ClassicPhotoViewer.exe .\build\embedded-app.ico; exit $LASTEXITCODE'
       - uses: actions/upload-artifact@v4
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: ClassicPhotoViewer-0.0.4-RC2-UI-windows-x64
           path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Embedded-graphics-pixel-qualification-0.0.4
           path: ${{ env.CPV_SOURCE }}/build/pixel_verification.txt
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Windows10-visual-qualification-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/visual/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Read-only-qualification-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: NTFS-ACL-qualification-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: JPEG-WIC-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/jpeg-wic/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: JPEG-readonly-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-jpeg-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: JPEG-ACL-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-jpeg-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Progressive-JPEG-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/jpeg-progressive/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Progressive-JPEG-readonly-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-progressive-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Progressive-JPEG-ACL-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-progressive-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Sequential-multiscan-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/jpeg-multiscan/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Multiscan-SOF1-readonly-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-multiscan-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Multiscan-SOF1-ACL-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-multiscan-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: CMYK-YCCK-fixtures-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/jpeg-cmyk/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: CMYK-YCCK-readonly-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-cmyk-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: CMYK-YCCK-ACL-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-cmyk-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: JPEG-final-qualification-0.0.4-RC2-UI
           path: |
@@ -466,132 +527,139 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/jpeg-full-*.txt
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: PNG-static-WIC-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/png-static-wic/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: PNG-readonly-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-png-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: PNG-ACL-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-png-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: APNG-frame-fixtures-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/apng-frames/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: APNG-readonly-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-apng-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: APNG-ACL-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-apng-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: GIF-readonly-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-gif-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: GIF-ACL-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-gif-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: TIFF-WIC-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/tiff-wic/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: TIFF-readonly-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-tiff-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: TIFF-ACL-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-tiff-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: WebP-readonly-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-webp-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: WebP-ACL-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-webp-acl-report/*
           if-no-files-found: warn
       - uses: actions/download-artifact@v4
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: HEIF-windows-fixtures-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/heif-windows-fixtures
       - name: HEIF GUI strict read-only qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Heif'
       - name: HEIF GUI NTFS denied write ACL and ADS qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Heif -Acl'
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: HEIF-readonly-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-heif-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: HEIF-ACL-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/readonly-heif-acl-report/*
           if-no-files-found: warn
       - uses: actions/download-artifact@v4
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: HEIF-performance-fixtures-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/heif-performance-fixtures
       - name: Windows HEIF production performance baseline
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\verify_heif_performance_windows.ps1 -BuildDirectory .\build'
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: HEIF-performance-Windows-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/heif-performance-windows/
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Release-PE-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/release-pe.json
           if-no-files-found: warn
       - uses: actions/download-artifact@v4
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Properties-corpus-Linux-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/properties-corpus
       - name: Independent native properties same-run fixture qualification (Windows)
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
@@ -623,19 +691,21 @@ jobs:
             Verify-Corpus
           }
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Inspection-GUI-Windows-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/inspection-gui.txt
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
           name: Properties-corpus-Windows-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/properties-corpus-windows.txt
           if-no-files-found: warn
   portable-codec:
     runs-on: [self-hosted, Linux, X64, cpv]
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
     steps:
       - name: Checkout exact SHA-256 revision
         shell: bash
@@ -652,18 +722,49 @@ jobs:
           echo "::add-mask::$auth"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" 48fab6aa74f5b4d557c8021c2d76d22dd899da520faad8358ae0a4b931f0b828 || true
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
           git checkout --detach FETCH_HEAD
           actual=$(git rev-parse HEAD)
           echo "Expected: $GITHUB_SHA"
           echo "Actual:   $actual"
           test "$actual" = "$GITHUB_SHA"
+      - name: Select FAST or FULL qualification
+        id: scope
+        working-directory: ${{ env.CPV_SOURCE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mode=$(python3 tests/av1_ci_scope.py "$GITHUB_EVENT_NAME") || mode=full
+          case "$mode" in fast|full) ;; *) mode=full ;; esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Qualification mode: $mode"
       - working-directory: ${{ env.CPV_SOURCE }}
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - working-directory: ${{ env.CPV_SOURCE }}
-        run: cmake --build build --parallel
+        env:
+          CPV_MODE: ${{ steps.scope.outputs.mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$CPV_MODE" == fast ]]; then
+            mapfile -t targets < <(sed -nE 's/^add_executable\((av1_[a-z0-9_]+|avif_container_[a-z0-9_]+) .*/\1/p' CMakeLists.txt)
+            test "${#targets[@]}" -ge 10
+            cmake --build build --parallel --target "${targets[@]}"
+          else
+            cmake --build build --parallel
+          fi
       - working-directory: ${{ env.CPV_SOURCE }}
-        run: ctest --test-dir build --output-on-failure -V
+        env:
+          CPV_MODE: ${{ steps.scope.outputs.mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$CPV_MODE" == fast ]]; then
+            ctest --test-dir build --output-on-failure --no-tests=error -V -R '^(native_av1_|native_avif_)'
+          else
+            ctest --test-dir build --output-on-failure -V
+          fi
       - name: Independent real AVIF container qualification
         working-directory: ${{ env.CPV_SOURCE }}
         run: bash tests/build_avif_reference_sdk.sh build
@@ -691,22 +792,25 @@ jobs:
           path: ${{ env.CPV_SOURCE }}/build/avif-real/fixtures/
           if-no-files-found: error
       - name: Independent native file checksum oracle
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           python3 tests/verify_checksums.py build/checksum_probe build/checksum-oracle
           python3 tests/checksum_large_oracle.py build/checksum-oracle/fixtures/large.json
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: Checksums-Linux-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/checksum-oracle/report.json
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         with:
           name: Checksum-fixtures-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/checksum-oracle/fixtures/
           if-no-files-found: error
       - name: Independent zlib encoder interoperability
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           set -euo pipefail
@@ -714,28 +818,31 @@ jobs:
           python3 tests/verify_deflate_interop.py build/interop
 
       - name: Independent PNG color and depth zlib oracle
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_png_color_zlib.py build/png_decode_probe build/png-color
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: PNG-color-depth-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/png-color/*
           if-no-files-found: warn
       - name: Independent APNG rational canvas oracle
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_apng_canvas.py build/apng_canvas_probe build/apng-canvas
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: APNG-canvas-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/apng-canvas/*
           if-no-files-found: warn
       - name: Final independent PNG and APNG qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_png_apng_final.py build/png_decode_probe build/apng_canvas_probe build/png-apng-final
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: PNG-APNG-final-oracle-0.0.4-RC2-UI
           path: |
@@ -744,67 +851,74 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/png-apng-final/*.invalid
           if-no-files-found: warn
       - name: Independent GIF Pillow stored oracle
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_gif_pillow.py build/gif_decode_probe build/gif-oracle
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: GIF-Pillow-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/gif-oracle/*
           if-no-files-found: warn
       - name: Independent animated GIF Pillow stored oracle
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_gif_canvas_pillow.py build/gif_canvas_probe build/gif-canvas
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: GIF-canvas-Pillow-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/gif-canvas/*
           if-no-files-found: warn
       - name: Final GIF independent palette corpus, limits and long playback
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_gif_final.py build/gif_decode_probe build/gif_canvas_probe build/gif_final_tests build/gif-final
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: GIF-final-qualification-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/gif-final/report.json
           if-no-files-found: warn
       - name: Independent classic TIFF uncompressed strip oracle
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_tiff_baseline.py build/tiff_decode_probe build/tiff-baseline
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: TIFF-baseline-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/tiff-baseline/report.json
           if-no-files-found: warn
       - name: Independent TIFF extended color oracle
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_tiff_color.py build/tiff_decode_probe build/tiff-color
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: TIFF-color-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/tiff-color/report.json
           if-no-files-found: warn
       - name: Independent TIFF alpha planar and libtiff oracle
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_tiff_alpha_planar.py build/tiff_decode_probe build/tiff-alpha-planar
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: TIFF-alpha-planar-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/tiff-alpha-planar/report.json
           if-no-files-found: warn
       - name: TIFF PackBits color and alpha planar qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           python3 tests/verify_tiff_color.py build/tiff_decode_probe build/tiff-packbits-color --packbits
           python3 tests/verify_tiff_alpha_planar.py build/tiff_decode_probe build/tiff-packbits-alpha --packbits
           python3 tests/verify_tiff_packbits_libtiff.py build/tiff_decode_probe build/tiff-packbits-libtiff
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: TIFF-PackBits-oracle-0.0.4-RC2-UI
           path: |
@@ -813,13 +927,14 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/tiff-packbits-libtiff/report.json
           if-no-files-found: warn
       - name: TIFF LZW color and independent encoder qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           python3 tests/verify_tiff_color.py build/tiff_decode_probe build/tiff-lzw-color --lzw
           python3 tests/verify_tiff_alpha_planar.py build/tiff_decode_probe build/tiff-lzw-alpha --lzw
           python3 tests/verify_tiff_lzw_libtiff.py build/tiff_decode_probe build/tiff-lzw-libtiff
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: TIFF-LZW-oracle-0.0.4-RC2-UI
           path: |
@@ -828,6 +943,7 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/tiff-lzw-libtiff/report.json
           if-no-files-found: warn
       - name: TIFF DEFLATE and horizontal predictor qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           set -e
@@ -845,127 +961,140 @@ jobs:
           done
           python3 tests/verify_tiff_deflate_invalid.py build/tiff_decode_probe build/tiff-zip-invalid
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: TIFF-DEFLATE-Predictor-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/tiff-zip-*/report.json
           if-no-files-found: warn
       - name: Native TIFF tiles and independent libtiff tile encoder
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_tiff_tiles.py build/tiff_decode_probe build/tiff-tiles
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: TIFF-tiles-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/tiff-tiles/report.json
           if-no-files-found: warn
       - name: Native BigTIFF and independent libtiff BigTIFF encoder
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_tiff_bigtiff.py build/tiff_decode_probe build build/tiff-bigtiff
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: BigTIFF-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/tiff-bigtiff/report.json
           if-no-files-found: warn
       - name: TIFF baseline JPEG and independent libtiff JPEG oracle
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_tiff_jpeg.py build/tiff_decode_probe build/tiff-jpeg
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: TIFF-JPEG-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/tiff-jpeg/report.json
           if-no-files-found: warn
       - name: TIFF orientation and conventional CMYK qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_tiff_orientation_cmyk.py build/tiff_decode_probe build/tiff-orientation-cmyk
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: TIFF-orientation-CMYK-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/tiff-orientation-cmyk/report.json
           if-no-files-found: warn
       - name: TIFF native CCITT fax qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_tiff_fax.py build/tiff_decode_probe build/tiff-fax
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: TIFF-CCITT-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/tiff-fax/report.json
           if-no-files-found: warn
       - name: TIFF JPEG planar RGB and CMYK qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_tiff_jpeg_separated.py build/tiff_decode_probe build/tiff-jpeg-separated
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: TIFF-JPEG-separated-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/tiff-jpeg-separated/report.json
           if-no-files-found: warn
       - name: TIFF FillOrder2 independent writer and sample qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_tiff_fillorder.py build/tiff_decode_probe build/tiff-fillorder
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: TIFF-FillOrder-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/tiff-fillorder/report.json
           if-no-files-found: warn
       - name: Final TIFF production dispatch corpus qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_tiff_final.py build/tiff_decode_probe build build/tiff-final
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: TIFF-final-qualification-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/tiff-final/report.json
           if-no-files-found: warn
       - name: Independent libwebp container qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_webp_container.py build/webp_container_probe build/webp-container
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-container-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/webp-container/report.json
           if-no-files-found: warn
       - name: Independent libwebp VP8L entropy pixel qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_webp_entropy.py build/webp_lossless_probe build/webp-entropy
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-entropy-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/webp-entropy/report.json
           if-no-files-found: warn
       - name: Independent libwebp VP8L spatial group qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_webp_spatial.py build/webp_lossless_probe build/webp-spatial
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-spatial-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/webp-spatial/report.json
           if-no-files-found: warn
       - name: Independent libwebp VP8L inverse transform qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_webp_transforms.py build/webp_lossless_probe build/webp-transforms
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-transform-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/webp-transforms/report.json
           if-no-files-found: warn
       - name: Independent libwebp actual lossless encoder qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           set -euo pipefail
           bash tests/build_webp_lossless_encoder.sh build
           python3 tests/verify_webp_lossless_full.py build/webp_lossless_probe build/webp_lossless_encoder build/webp-lossless-full
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-lossless-full-oracle-0.0.4-RC2-UI
           path: |
@@ -973,33 +1102,37 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/webp-lossless-full/*.webp
           if-no-files-found: warn
       - name: VP8 boolean decoder and independent lossy control prefix qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_webp_vp8_header.py build/webp_vp8_probe build/webp-vp8-header
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-VP8-header-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/webp-vp8-header/report.json
           if-no-files-found: warn
       - name: VP8 keyframe mode and coefficient probability qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_webp_vp8_modes.py build/webp_vp8_modes_probe build/webp-vp8-modes
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-VP8-modes-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/webp-vp8-modes/report.json
           if-no-files-found: warn
       - name: VP8 native coefficient entropy and dequantization qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_webp_vp8_residual.py build/webp_vp8_residual_probe build/webp-vp8-residual
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-VP8-residual-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/webp-vp8-residual/report.json
           if-no-files-found: warn
       - name: VP8 unfiltered YUV reconstruction qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           set -euo pipefail
@@ -1010,30 +1143,33 @@ jobs:
           c++ -std=c++17 -O2 "${headers[@]}" tests/webp_yuv_oracle.cpp -Wl,-l:libwebp.so.7 -o build/webp_yuv_oracle
           python3 tests/verify_webp_vp8_yuv.py build/webp_vp8_yuv_probe build/webp_yuv_oracle build/webp-vp8-yuv
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-VP8-YUV-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/webp-vp8-yuv/report.json
           if-no-files-found: warn
       - name: VP8 filtered YUV qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_webp_vp8_yuv.py build/webp_vp8_yuv_probe build/webp_yuv_oracle build/webp-vp8-filtered --filtered
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-VP8-filtered-YUV-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/webp-vp8-filtered/report.json
           if-no-files-found: warn
       - name: VP8 default BGRA pixel qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_webp_vp8_color.py build/webp_vp8_color_probe build/webp-vp8-filtered build/webp-vp8-color
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-VP8-BGRA-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/webp-vp8-color/report.json
           if-no-files-found: warn
       - name: Final native VP8 lossy encoder and malformed qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           headers=()
@@ -1043,7 +1179,7 @@ jobs:
           c++ -std=c++17 -O2 "${headers[@]}" tests/webp_lossy_encoder.cpp -Wl,-l:libwebp.so.7 -o build/webp_lossy_encoder
           python3 tests/verify_webp_vp8_final.py build/webp_lossy_encoder build/webp_vp8_probe build/webp_vp8_color_probe build/webp-vp8-final
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-VP8-final-oracle-0.0.4-RC2-UI
           path: |
@@ -1053,15 +1189,17 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/webp-vp8-final/invalid/*.webp
           if-no-files-found: warn
       - name: Independent raw and compressed WebP alpha qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_webp_alpha.py build/webp_frame_probe build/webp-alpha
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-alpha-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/webp-alpha/report.json
           if-no-files-found: warn
       - name: Final WebP alpha encoder profiles and unified frame qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           headers=()
@@ -1071,7 +1209,7 @@ jobs:
           c++ -std=c++17 -O2 "${headers[@]}" tests/webp_alpha_encoder.cpp -Wl,-l:libwebp.so.7 -o build/webp_alpha_encoder
           python3 tests/verify_webp_alpha_final.py build/webp_alpha_encoder build/webp_lossless_encoder build/webp_frame_probe build/webp-alpha-final
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-alpha-final-oracle-0.0.4-RC2-UI
           path: |
@@ -1079,10 +1217,11 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/webp-alpha-final/valid/*.webp
           if-no-files-found: warn
       - name: Independent WebP animated frame rectangle qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_webp_animation_frames.py build/webp_animation_probe build/webp-animation
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-animation-frames-oracle-0.0.4-RC2-UI
           path: |
@@ -1090,12 +1229,13 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/webp-animation/*.webp
           if-no-files-found: warn
       - name: Independent WebP animation full canvas qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           bash tests/build_webp_canvas_oracle.sh build
           python3 tests/verify_webp_canvas.py build/webp_canvas_probe build/webp_canvas_oracle build/webp-animation build/webp-canvas
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-animation-canvas-oracle-0.0.4-RC2-UI
           path: |
@@ -1104,24 +1244,27 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/webp-test-sdk/demux/oracle-ldd.txt
           if-no-files-found: warn
       - name: Independent WebP repeated playback qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_webp_playback.py build/webp_playback_probe build/webp_canvas_oracle build/webp-animation build/webp-playback
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-animation-playback-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/webp-playback/report.json
           if-no-files-found: warn
       - name: Independent production WebP signature dispatch
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_webp_dispatch.py build/webp_dispatch_probe build/webp_canvas_oracle build build/webp-dispatch
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-dispatch-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/webp-dispatch/report.json
           if-no-files-found: warn
       - name: Final WebP multi-partition and performance qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           headers=()
@@ -1131,7 +1274,7 @@ jobs:
           c++ -std=c++17 -O2 "${headers[@]}" tests/webp_partition_encoder.cpp -Wl,-l:libwebp.so.7 -o build/webp_partition_encoder
           python3 tests/verify_webp_release.py build/webp_partition_encoder build/webp_vp8_probe build/webp_dispatch_probe build/webp_benchmark build build/webp-release
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: WebP-release-qualification-0.0.4-RC2-UI
           path: |
@@ -1139,10 +1282,11 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/webp-release/valid/*.webp
           if-no-files-found: warn
       - name: Independent BMFF structure qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_bmff_structure.py build/bmff_probe build/bmff-structure
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: BMFF-structure-oracle-0.0.4-RC2-UI
           path: |
@@ -1150,10 +1294,11 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/bmff-structure/*.bmff
           if-no-files-found: warn
       - name: Independent HEIF item identity and extent qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_heif_items.py build/heif_items_probe build/heif-items
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-items-oracle-0.0.4-RC2-UI
           path: |
@@ -1161,10 +1306,11 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/heif-items/*.heif
           if-no-files-found: warn
       - name: Independent HEIF property association and reference qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_heif_properties.py build/heif_properties_probe build/heif-properties
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-properties-oracle-0.0.4-RC2-UI
           path: |
@@ -1172,10 +1318,11 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/heif-properties/*.heif
           if-no-files-found: warn
       - name: Independent HEIF typed property qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_heif_typed.py build/heif_typed_probe build/heif-typed
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-typed-oracle-0.0.4-RC2-UI
           path: |
@@ -1183,10 +1330,11 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/heif-typed/*.heif
           if-no-files-found: warn
       - name: Independent actual encoded HEIC container qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: bash tests/build_heif_oracle.sh build
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-real-container-oracle-0.0.4-RC2-UI
           path: |
@@ -1200,191 +1348,210 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/heif-test-sdk/oracle-ldd.txt
           if-no-files-found: warn
       - name: Independent HEVC NAL and RBSP qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_nal.py build/hevc_nal_probe build/heif_items_probe build/heif_properties_probe build/heif-real build/heif-real-extended build/hevc-nal
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-nal-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-nal/report.json
           if-no-files-found: warn
       - name: Independent HEVC VPS SPS prefix qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_parameters.py build/hevc_parameters_probe build/hevc_nal_probe build/heif-real build/heif-real-extended build/hevc-parameters
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-parameters-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-parameters/report.json
           if-no-files-found: warn
       - name: Independent HEVC VPS and SPS core qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_core.py build/hevc_core_probe build/hevc_parameters_probe build/hevc_nal_probe build/heif-real build/heif-real-extended build/hevc-core
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-core-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-core/report.json
           if-no-files-found: warn
       - name: Independent HEVC SPS VUI and extension qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_sps.py build/hevc_sps_probe build/hevc_core_probe build/hevc_nal_probe build/heif-real build/heif-real-extended build/hevc-sps
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-sps-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-sps/report.json
           if-no-files-found: warn
       - name: Independent HEVC PPS qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_pps.py build/hevc_pps_probe build/hevc_parameters_probe build/hevc_nal_probe build/heif-real build/heif-real-extended build/hevc-pps
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-pps-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-pps/report.json
           if-no-files-found: warn
       - name: Independent HEVC IDR slice header qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_slice.py build/hevc_slice_probe build/hevc_parameters_probe build/hevc_core_probe build/hevc_pps_probe build/hevc_nal_probe build/heif-real build/heif-real-extended build/hevc-slice
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-slice-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-slice/report.json
           if-no-files-found: warn
       - name: HEVC picture linkage qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_picture.py build/hevc_picture_probe build/hevc_parameters_probe build/hevc_nal_probe build/heif-real build/heif-real-extended build/hevc-slice/report.json build/hevc-picture
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-picture-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-picture/report.json
           if-no-files-found: warn
       - name: Independent HEVC substream mapping and scope qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_substreams.py build/hevc_substreams_probe build/hevc_parameters_probe build/hevc_nal_probe build/heif-real build/heif-real-extended build/hevc-slice/report.json build/hevc-substreams
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-substreams-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-substreams/report.json
           if-no-files-found: warn
       - name: Independent Pillow JPEG oracle (if installed)
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_jpeg_pillow.py build/jpeg_decode_probe build/jpeg-pillow
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: JPEG-Pillow-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/jpeg-pillow/*
           if-no-files-found: warn
 
       - name: Independent HEVC CABAC integer interval qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_cabac.py build/hevc_cabac_probe build/hevc-cabac
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-CABAC-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-cabac/report.json
           if-no-files-found: warn
 
       - name: Independent HEVC first CTU syntax and real prefix smoke
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_ctu.py build/hevc_ctu_probe build/heif-real build/heif-real-extended build/hevc-ctu
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-first-CTU-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-ctu/report.json
           if-no-files-found: warn
 
       - name: Independent HEVC CU quadtree and intra prediction syntax
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_cu.py build/hevc_cu_probe build/heif-real build/heif-real-extended build/hevc-cu
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-CU-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-cu/report.json
           if-no-files-found: warn
 
       - name: Independent HEVC transform tree CBF and QP delta syntax
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_tu.py build/hevc_tu_probe build/heif-real build/heif-real-extended build/hevc-tu
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-TU-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-tu/report.json
           if-no-files-found: warn
 
       - name: Independent HEVC last significant coefficient and grouped scan
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_coeff.py build/hevc_coeff_probe build/heif-real build/heif-real-extended build/hevc-coeff
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-last-coeff-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-coeff/report.json
           if-no-files-found: warn
 
       - name: Independent HEVC significant group and coefficient flags
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_significance.py build/hevc_significance_probe build/heif-real build/heif-real-extended build/hevc-significance
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-significance-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-significance/report.json
           if-no-files-found: warn
 
       - name: Independent HEVC full residual syntax and signed levels
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_levels.py build/hevc_levels_probe build/heif-real build/heif-real-extended build/hevc-levels
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-residual-oracle-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-levels/report.json
           if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-residual-synthetic-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-levels/synthetic-report.json
           if-no-files-found: warn
 
       - name: Independent HEVC integrated first CTU and QP group traversal
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_integrated.py build/hevc_integrated_probe build/heif-real build/heif-real-extended build/hevc-integrated
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-integrated-CTU-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-integrated/*.json
           if-no-files-found: warn
 
       - name: Independent HEVC full raster slice traversal
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_full_slice.py build/hevc_full_slice_probe build/heif-real build/heif-real-extended build/hevc-full-slice
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-full-slice-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-full-slice/*.json
           if-no-files-found: warn
 
       - name: Independent FFmpeg HEVC quantized coefficient trace
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           bash tests/build_hevc_quant_oracle.sh build
           python3 tests/verify_hevc_quant_trace.py build/hevc_quant_trace_probe build/hevc_ffmpeg_quant_oracle build/heif_items_probe build/heif_properties_probe build/heif-real build/heif-real-extended build/hevc-quant-trace
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-quantized-trace-0.0.4-RC2-UI
           path: |
@@ -1394,103 +1561,114 @@ jobs:
           if-no-files-found: warn
 
       - name: Independent FFmpeg HEVC inverse quantization trace
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_dequant_trace.py build/hevc_dequant_trace_probe build/hevc_ffmpeg_quant_oracle build/heif_items_probe build/heif_properties_probe build/heif-real build/heif-real-extended build/hevc-dequant-trace
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-inverse-quant-trace-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-dequant-trace/report.json
           if-no-files-found: warn
 
       - name: Independent FFmpeg HEVC integer inverse transform
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_inverse_transform.py build/hevc_inverse_transform_probe build/hevc_ffmpeg_quant_oracle build/heif_items_probe build/heif_properties_probe build/heif-real build/heif-real-extended build/hevc-inverse-transform
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-inverse-transform-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-inverse-transform/report.json
           if-no-files-found: warn
 
       - name: Independent FFmpeg HEVC inverse transform basis and stress vectors
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_transform_vectors.py build/hevc_transform_vectors_probe build/hevc_ffmpeg_transform_vectors build/hevc-transform-vectors
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-transform-vectors-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-transform-vectors/report.json
           if-no-files-found: warn
 
       - name: Independent FFmpeg HEVC prepared-edge intra prediction
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_intra_vectors.py build/hevc_intra_prediction_probe build/hevc_ffmpeg_intra_vectors build/hevc-intra-vectors
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-intra-vectors-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-intra-vectors/report.json
           if-no-files-found: warn
 
       - name: HEVC intra reference substitution and independent FFmpeg smoothing
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_intra_references.py build/hevc_intra_reference_probe build/hevc_ffmpeg_quant_oracle build/hevc_full_slice_probe build/heif_items_probe build/heif_properties_probe build/heif-real build/heif-real-extended build/hevc-intra-references
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-intra-references-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-intra-references/report.json
           if-no-files-found: warn
 
       - name: Independent FFmpeg HEVC pre-filter pixel reconstruction
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_reconstruct.py build/hevc_reconstruct_probe build/hevc_ffmpeg_quant_oracle build/heif_items_probe build/heif_properties_probe build/heif-real build/heif-real-extended build/hevc-reconstruction
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-reconstruction-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-reconstruction/report.json
           if-no-files-found: warn
 
       - name: Independent FFmpeg HEVC deblocking kernels
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_deblock_vectors.py build/hevc_deblock_probe build/hevc_ffmpeg_deblock_vectors build/hevc-deblock-vectors
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-deblock-vectors-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-deblock-vectors/report.json
           if-no-files-found: warn
 
       - name: Independent HEVC deblocking QP thresholds
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_deblock_thresholds.py build/hevc_deblock_threshold_probe build/hevc-quant-sdk/ffmpeg-7.1.1/libavcodec/hevc/filter.c build/hevc-deblock-thresholds
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-deblock-thresholds-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-deblock-thresholds/report.json
           if-no-files-found: warn
 
       - name: Independent FFmpeg HEVC deblocked picture planes
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_picture_deblock.py build/hevc_picture_deblock_probe build/hevc_ffmpeg_quant_oracle build/heif_items_probe build/heif_properties_probe build/heif-real build/heif-real-extended build/hevc-picture-deblock
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-picture-deblock-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-picture-deblock/report.json
           if-no-files-found: warn
 
       - name: Generate independent direct Main10 and Main Still Picture fixtures
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: bash tests/build_heif_deblock_corpus.sh build
       - name: Active lossy HEVC Deblocking qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_picture_deblock.py build/hevc_picture_deblock_probe build/hevc_ffmpeg_quant_oracle build/heif_items_probe build/heif_properties_probe build/heif-deblock-active build/heif-deblock-active build/hevc-picture-deblock-active active
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-active-deblock-0.0.4-RC2-UI
           path: |
@@ -1503,23 +1681,26 @@ jobs:
           if-no-files-found: warn
 
       - name: Independent FFmpeg HEVC SAO kernel qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_sao.py build/hevc_sao_probe build/hevc_ffmpeg_sao_vectors build/hevc-sao
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-SAO-kernels-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-sao/report.json
           if-no-files-found: warn
 
       - name: Generate independent SAO-enabled Main and Main10 fixtures
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: bash tests/build_heif_sao_corpus.sh build
       - name: Independent FFmpeg HEVC final deblock and SAO picture planes
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_picture_sao.py build/hevc_picture_sao_probe build/hevc_picture_deblock_probe build/hevc_ffmpeg_quant_oracle build/heif_items_probe build/heif_properties_probe build/heif-real build/heif-real-extended build/heif-deblock-active build/heif-sao-active build/hevc-picture-sao
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-picture-SAO-0.0.4-RC2-UI
           path: |
@@ -1532,13 +1713,15 @@ jobs:
           if-no-files-found: warn
 
       - name: Generate independent cropped Main and Main10 fixtures
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: bash tests/build_heif_crop_corpus.sh build
       - name: Independent FFmpeg HEVC SPS conformance cropped planes
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_visible.py build/hevc_visible_probe build/hevc_ffmpeg_quant_oracle build/heif_items_probe build/heif_properties_probe build/heif-real build/heif-real-extended build/heif-deblock-active build/heif-sao-active build/heif-crop-active build/hevc-visible
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-visible-0.0.4-RC2-UI
           path: |
@@ -1551,23 +1734,26 @@ jobs:
           if-no-files-found: warn
 
       - name: Independent exact rational HEVC colour vectors
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_color_vectors.py build/hevc_color_vectors_probe build/hevc-color-vectors
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-color-vectors-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/hevc-color-vectors/report.json
           if-no-files-found: warn
 
       - name: Generate independent Main and Main10 VUI colour fixtures
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: bash tests/build_heif_color_corpus.sh build
       - name: Independent HEVC final BGRA pictures and VUI qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_hevc_color.py build/hevc_color_probe build/hevc_ffmpeg_quant_oracle build/heif_items_probe build/heif_properties_probe build/heif-real build/heif-real-extended build/heif-deblock-active build/heif-sao-active build/heif-crop-active build/heif-color-active build/hevc-color
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-BGRA-0.0.4-RC2-UI
           path: |
@@ -1580,20 +1766,22 @@ jobs:
           if-no-files-found: warn
 
       - name: Independent HEIF raster composition and orientation
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_heif_raster.py build/heif_raster_probe build/heif-raster
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-raster-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/heif-raster/report.json
           if-no-files-found: warn
 
       - name: HEIF direct selected item property and transformed raster qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_heif_direct.py build/heif_direct_probe build/hevc_color_probe build/heif-color-active build/heif-direct
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-direct-0.0.4-RC2-UI
           path: |
@@ -1602,10 +1790,11 @@ jobs:
           if-no-files-found: warn
 
       - name: HEIF grid graph and independent composed YUV to BGRA qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_heif_grid.py build/heif_grid_probe build/hevc_ffmpeg_quant_oracle build/heif-sao-active build/heif-grid
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-grid-0.0.4-RC2-UI
           path: |
@@ -1614,10 +1803,11 @@ jobs:
           if-no-files-found: warn
 
       - name: HEIF straight alpha graph and independent raw opacity qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_heif_alpha.py build/heif_alpha_probe build/hevc_ffmpeg_quant_oracle build/heif_items_probe build/heif_properties_probe build/heif-real build/heif-sao-active build/heif-alpha
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-alpha-0.0.4-RC2-UI
           path: |
@@ -1626,12 +1816,13 @@ jobs:
           if-no-files-found: warn
 
       - name: Independent HEVC raw sample triangulation and production Main10 Intra admission
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           export LD_LIBRARY_PATH="$PWD/build/heif-test-sdk/extracted/usr/lib/x86_64-linux-gnu"
           python3 tests/verify_hevc_raw_triangulation.py build/hevc_visible_probe build/hevc_ffmpeg_quant_oracle build build/hevc-raw-triangulation
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-raw-triangulation-0.0.4-RC2-UI
           path: |
@@ -1639,23 +1830,24 @@ jobs:
           if-no-files-found: warn
 
       - name: Independent complete HEIF graph and exact BGRA qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           export LD_LIBRARY_PATH="$PWD/build/heif-test-sdk/extracted/usr/lib/x86_64-linux-gnu"
           python3 tests/verify_heif_independent_graph.py build/hevc_visible_probe build/hevc_ffmpeg_quant_oracle build build/heif-independent-graph
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-independent-graph-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/heif-independent-graph/report.json
           if-no-files-found: warn
 
       - name: Independent HEIF full-container differential reconciliation against exact graph evidence
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: bash tests/build_heif_full_container_oracle.sh build
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-full-container-0.0.4-RC2-UI
           path: |
@@ -1663,12 +1855,13 @@ jobs:
           if-no-files-found: warn
 
       - name: Real active DST4 and spatially variable QP qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           export LD_LIBRARY_PATH="$PWD/build/heif-test-sdk/extracted/usr/lib/x86_64-linux-gnu"
           python3 tests/verify_hevc_active_dst_qp.py build/hevc_visible_probe build/hevc_ffmpeg_quant_oracle build build/hevc-active-dst-qp
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEVC-active-DST4-QP-0.0.4-RC2-UI
           path: |
@@ -1678,10 +1871,11 @@ jobs:
           if-no-files-found: warn
 
       - name: Independently authored HEIF orientation qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: bash tests/build_heif_external_orientation.sh build
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-external-orientation-0.0.4-RC2-UI
           path: |
@@ -1689,31 +1883,35 @@ jobs:
           if-no-files-found: warn
 
       - name: Production HEIC HEIF signature dispatch exact qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_heif_dispatch.py build/webp_dispatch_probe build/heif_alpha_probe build build/heif-dispatch
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-production-dispatch-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/heif-dispatch/report.json
           if-no-files-found: warn
 
       - name: Prepare independently qualified same-run Windows HEIF fixtures
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/prepare_heif_windows_fixtures.py build
       - uses: actions/upload-artifact@v4
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-windows-fixtures-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/heif-windows-fixtures/
           if-no-files-found: error
 
       - name: Independent 4K and 12MP HEIF exact raster and performance baseline
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           export LD_LIBRARY_PATH="$PWD/build/heif-test-sdk/extracted/usr/lib/x86_64-linux-gnu"
           python3 tests/verify_heif_performance.py build/hevc_visible_probe build/hevc_ffmpeg_quant_oracle build build/heif-performance
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-performance-Linux-0.0.4-RC2-UI
           path: |
@@ -1721,6 +1919,7 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/heif-performance/fixtures/*.log
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         with:
           name: HEIF-performance-fixtures-0.0.4-RC2-UI
           path: |
@@ -1728,10 +1927,11 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/heif-performance/fixtures/manifest.json
           if-no-files-found: error
       - name: Independent actual image properties corpus
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/verify_properties_corpus.py build
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
           name: Properties-corpus-Linux-0.0.4-RC2-UI
           path: ${{ env.CPV_SOURCE }}/build/properties-corpus/
