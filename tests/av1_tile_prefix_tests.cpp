@@ -77,7 +77,46 @@ void fixture(unsigned sb,unsigned variant,unsigned kind,bool adapt,unsigned& lea
     leaves+=static_cast<unsigned>(index);sbs+=static_cast<unsigned>(sbi);
 }
 }
+namespace {
+// Frozen and adaptive arithmetic fixtures independently encoded from the
+// normative symbol path: five normal blocks, a split IntraBC, a skipped
+// IntraBC using its left candidate, then a normal block.
+void intrabc_prefix(){
+    using namespace cpv;
+    struct Case{std::array<std::uint8_t,16> raw;bool adapt;std::array<unsigned,5> state;};
+    constexpr Case cases[]={
+        {{0,0,2,74,39,195,235,121,112,0,0,0,0,0,0,0},false,{49,61232,30616,60,68}},
+        {{0,0,15,172,150,73,62,56,0,0,0,0,0,0,0,0},true,{49,34362,17181,65,63}}
+    };
+    for(const auto& v:cases){
+        Av1Sequence s;s.depth=8;s.mono=1;
+        Av1FramePrefix f;f.intrabc=1;f.screen_tools=1;f.mi_rows=16;f.mi_cols=128;f.height=64;f.width=f.upscaled_width=512;
+        Av1Quantization q;q.base_q=100;Av1FilterHeader h;h.tx_mode=2;
+        Av1RangeDecoder d(v.raw,v.adapt);Av1TilePrefixReader reader(d,s,f,q,h,0,16,0,128);
+        unsigned leaves=0;
+        while(reader.next([&](Av1RangeDecoder&,const Av1LeafPrefix& p){
+            check(p.geometry.row==0&&p.geometry.col==leaves*16&&p.geometry.width==16&&p.geometry.height==16);
+            const bool active=leaves==5||leaves==6;
+            check(p.modes.use_intrabc==unsigned(active)&&p.block.skip==unsigned(leaves==6));
+            check(p.modes.y_mode==0&&p.tools.y.empty());
+            if(active){
+                check(p.predictor.row==0&&p.predictor.col==-2560&&p.displacement.row==0&&p.displacement.col==-2560);
+                check(p.inter_tx.sizes.size()==256);
+                check(p.inter_tx.leaves.size()==(leaves==5?4u:1u));
+                check(p.inter_tx.coded_splits==(leaves==5?5u:0u));
+                check(std::all_of(p.inter_tx.sizes.begin(),p.inter_tx.sizes.end(),[&](int t){return t==(leaves==5?3:4);}));
+                check(p.tx.size==(leaves==5?3u:4u)&&p.modes.uv_mode==0);
+            }else check(p.inter_tx.sizes.empty()&&p.tx.size==4);
+            ++leaves;
+        })){}
+        check(leaves==8&&reader.stats().leaves==8);
+        const auto st=d.state();
+        check(st.symbols==v.state[0]&&st.range==v.state[1]&&st.value==v.state[2]&&st.remaining==v.state[3]&&st.input_bits==v.state[4]);
+    }
+}
+}
 int main(){try{
+    intrabc_prefix();
     unsigned leaves=0,sbs=0,palettes=0,restorations=0;
     for(unsigned sb:{16u,32u})for(unsigned variant=0;variant<3;++variant)for(unsigned kind:{0u,2u})for(bool adapt:{false,true})
         fixture(sb,variant,kind,adapt,leaves,sbs,palettes,restorations);
@@ -89,6 +128,7 @@ int main(){try{
     reject([&]{reader.next([](auto&,const auto&){throw std::runtime_error("residual failure");});});
     const auto failed=d.state();reject([&]{reader.next([](auto&,const auto&){});});check(d.state().symbols==failed.symbols);
     raw.fill(255);f.intrabc=1;cpv::Av1RangeDecoder e(raw,false);cpv::Av1TilePrefixReader ibc(e,s,f,q,h,0,16,0,16);
-    bool unsupported=false;try{ibc.next([](auto&,const auto&){throw std::runtime_error("unexpected residual callback");});}catch(const cpv::Av1FrameUnsupported&){unsupported=true;}check(unsupported);
-    std::cout<<"AV1 tile prefix: 24 orchestration fixtures, "<<sbs<<" SBs, "<<leaves<<" leaves, "<<palettes<<" palettes, "<<restorations<<" restoration units, full-grid parity and mandatory residual callback PASS\n";return 0;
+    unsigned invalid_callbacks=0;
+    reject([&]{ibc.next([&](auto&,const auto&){++invalid_callbacks;});});check(!invalid_callbacks);
+    std::cout<<"AV1 tile prefix: 24 orchestration fixtures, "<<sbs<<" SBs, "<<leaves<<" leaves, "<<palettes<<" palettes, "<<restorations<<" restoration units, full-grid parity, active IntraBC prefix and mandatory residual callback PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
