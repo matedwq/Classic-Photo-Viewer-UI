@@ -622,9 +622,9 @@ def native_partition_expected(groups, payload, seq, frame, filters):
         roots.append([idx,1,part,hr,hc,symbols,width,value,remaining,pos,counter,first])
     return {"roots":roots}
 
-def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intra=False,tools=False,tool_coverage=None,maps=False):
+def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intra=False,tools=False,tool_coverage=None,maps=False,tx_sizes=False):
     # Independent spec arithmetic model, no instrumented external decoder trace.
-    roots=[];units=[];blocks=[];modes=[];tool_rows=[];map_rows=[]
+    roots=[];units=[];blocks=[];modes=[];tool_rows=[];map_rows=[];tx_rows=[]
     bsl=5 if seq["sb128"] else 4
     sb=1<<bsl
     partition=([27899,28219,28529,32484,32539,32619,32639,32768] if bsl==5
@@ -849,6 +849,27 @@ def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intr
                         if ch<4:ch+=2;cvh+=2
                         uvmapping=map_plane(len(ucolors),cw,ch,cvw,cvh,1)
                         map_rows.append([tid,ibc,symbols,width,value,remain,pos,*ymapping,*uvmapping])
+                        if tx_sizes:
+                            tx_id=tw=th=tx_depth=coded=0
+                            if not ibc:
+                                # Normative geometry and first-leaf context zero.
+                                dims_tx=[(4,4),(8,8),(16,16),(32,32),(64,64),(4,8),(8,4),(8,16),(16,8),(16,32),(32,16),(32,64),(64,32),(4,16),(16,4),(8,32),(32,8),(16,64),(64,16)]
+                                loss=quant["lossless"][seg]
+                                tw,th=(4,4) if loss else (64,64) if max(bw,bh)>16 else (4*bw,4*bh)
+                                if not loss:
+                                    require(filters["tx_mode"] in (1,2),"nonlossless transform mode")
+                                    max_depth=max(tw,th).bit_length()-3
+                                    if max_depth and filters["tx_mode"]==2:
+                                        row={1:[19968],2:[12272,30172],3:[12986,15180],4:[5782,11475]}[max_depth]
+                                        tx_depth=symbol(row+[32768,0],True)
+                                        coded=1
+                                        for _ in range(tx_depth):
+                                            if tw==th:tw//=2;th//=2
+                                            elif tw>th:tw//=2
+                                            else:th//=2
+                                tx_id=dims_tx.index((tw,th))
+                            tx_rows.append([tid,ibc,tx_id,tw,th,tx_depth,coded,symbols,width,value,remain,pos])
+    if tx_sizes:return {"tx":tx_rows}
     if maps:return {"maps":map_rows}
     if tools:return {"tools":tool_rows}
     if intra:return {"intra":modes}
@@ -1011,7 +1032,10 @@ def main():
                 maps_expected=native_restoration_expected(groups_expected,payload,sequence_expected,frame_expected,filter_expected,quant_expected,True,True,maps=True)
                 native_maps=json.loads(run([probe.with_name("av1_palette_map_probe"),output]))
                 require(native_maps==maps_expected,f"{stem} palette maps differ")
-                report["positive"].append({"maps_expected":maps_expected,"tools_expected":tools_expected,"intra_expected":intra_expected,"first_block_expected":block_expected,"restoration_expected":restoration_expected,"partition_expected":partition_expected,"range_expected":range_expected,"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
+                tx_expected=native_restoration_expected(groups_expected,payload,sequence_expected,frame_expected,filter_expected,quant_expected,True,True,maps=True,tx_sizes=True)
+                native_tx=json.loads(run([probe.with_name("av1_first_tx_size_probe"),output]))
+                require(native_tx==tx_expected,f"{stem} first TX size differs: {native_tx} != {tx_expected}")
+                report["positive"].append({"tx_expected":tx_expected,"maps_expected":maps_expected,"tools_expected":tools_expected,"intra_expected":intra_expected,"first_block_expected":block_expected,"restoration_expected":restoration_expected,"partition_expected":partition_expected,"range_expected":range_expected,"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
                     "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
@@ -1062,13 +1086,17 @@ def main():
         uv_count=sum(v[11+v[7]*v[8]]>0 for v in map_rows)
         require(y_count>0 and uv_count>0,"mandatory actual Y and UV maps")
         print("Palette maps:",len(map_rows),"Y:",y_count,"UV:",uv_count,flush=True)
+        tx_rows=[v for row in report["positive"] for v in row["tx_expected"]["tx"]]
+        require(len(tx_rows)==len(map_rows),"first TX size tile coverage")
+        require(any(v[6] for v in tx_rows),"mandatory actual coded TX depth")
+        print("First TX sizes:",len(tx_rows),"coded:",sum(v[6] for v in tx_rows),"split:",sum(v[5]>0 for v in tx_rows),"deferred IntraBC:",sum(v[1] for v in tx_rows),flush=True)
         require(report["intra_tool_coverage"]["uv_v_delta"]>0,"mandatory real UV V-delta palette regression coverage")
         print("UV V palette coding:",report["intra_tool_coverage"],flush=True)
         print("Intra tools:",len(tool_rows),"Y palettes:",sum(v[8]>0 for v in tool_rows),"UV palettes:",sum(v[9+v[8]]>0 for v in tool_rows),"Filter Intra:",sum(v[2]>=0 for v in tool_rows),"IntraBC deferred:",sum(v[1] for v in tool_rows),flush=True)
         manifest = {k:report[k] for k in ("revision","positive","negative")}
         (fixtures/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
         report["status"]="PASS"
-        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS; first block model 31/31 PASS; intra prefix model 31/31 PASS; intra tools model 31/31 PASS; palette map model 31/31 PASS",flush=True)
+        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS; first block model 31/31 PASS; intra prefix model 31/31 PASS; intra tools model 31/31 PASS; palette map model 31/31 PASS; first TX size model 31/31 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
         raise
