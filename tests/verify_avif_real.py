@@ -26,11 +26,11 @@ def fingerprint(name):
     require(exe, f"Required test-only tool {name} missing; no skip or installation")
     exe = Path(exe).resolve()
     version = run([exe, "-version"]).decode()
-    deps = run(["ldd", exe]).decode()
+    deps = re.sub(r"\s+\(0x[0-9a-fA-F]+\)", "", run(["ldd", exe]).decode())
     require("not found" not in deps, f"{name}: missing dependency")
     libraries = {}
     for line in deps.splitlines():
-        match = re.search(r"=>\s+(/\S+)\s+\(", line)
+        match = re.search(r"=>\s+(/\S+)(?:\s|$)", line)
         if match and re.search(r"lib(?:aom|dav1d|avcodec|avformat|avutil|swscale)\.", line):
             p = Path(match.group(1)).resolve()
             libraries[str(p)] = sha(p.read_bytes())
