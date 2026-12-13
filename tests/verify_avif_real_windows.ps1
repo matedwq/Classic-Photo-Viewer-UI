@@ -146,8 +146,8 @@ foreach ($row in $manifest.positive) {
     if ($LASTEXITCODE -ne 0) { throw "$src first TX size probe failed" }
     $txGot = $txRaw | ConvertFrom-Json
     if ($null -eq $row.tx_expected -or (ConvertTo-Json -InputObject $txGot.tx -Depth 6 -Compress) -ne (ConvertTo-Json -InputObject $row.tx_expected.tx -Depth 6 -Compress)) { throw "$src first TX size differs" }
-    # Audit parity only: compare exact diagnostic output and exit status to Linux.
-    if ($null -eq $row.residual_audit) { throw "$src missing residual audit" }
+    # Strict reference qualification must have passed on Linux; require identical native trace.
+    if ($null -eq $row.residual_audit -or $row.residual_audit.status -ne 'EXACT' -or $row.residual_audit.exit -ne 0 -or $row.residual_audit.coverage.tiles -ne @($row.tx_expected.tx).Count) { throw "$src missing exact residual qualification" }
     $resProbe = Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_residual_trace_probe.exe'
     $resOut = Join-Path (Resolve-Path $BuildDirectory).Path 'av1-residual-native.txt'
     $resErr = Join-Path (Resolve-Path $BuildDirectory).Path 'av1-residual-error.txt'
@@ -156,7 +156,7 @@ foreach ($row in $manifest.positive) {
     $hash = [Security.Cryptography.SHA256]::Create()
     try { $resDigest = ([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($normalized)))).Replace('-','').ToLowerInvariant() }
     finally { $hash.Dispose() }
-    if ($proc.ExitCode -ne $row.residual_audit.exit -or $resDigest -ne $row.residual_audit.sha256) { throw "$src residual diagnostic parity mismatch" }
+    if ($proc.ExitCode -ne 0 -or $resDigest -ne $row.residual_audit.sha256) { throw "$src strict residual parity mismatch" }
     Remove-Item -LiteralPath $resOut,$resErr -Force
     $rows += [pscustomobject]@{file=$row.file;status='PASS';residual_audit=$row.residual_audit;sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot;quantization=$quantGot;filter_header=$filterGot;grain_header=$grainGot;tile_groups=$groupsGot;range=$rangeGot;partition=$partitionGot;restoration=$restGot;first_block=$blockGot;intra=$intraGot;intra_tools=$toolsGot;palette_maps=$mapsGot;first_tx_size=$txGot}
 }
@@ -170,4 +170,5 @@ foreach ($row in $manifest.negative) {
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
 @{revision=$env:GITHUB_SHA;positive=31;negative=30;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+Write-Output 'Strict real residual parity and tile termination: 31/31 same-run traces PASS'
 Write-Output 'Real AVIF Windows direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS; first block model 31/31 PASS; intra prefix model 31/31 PASS; intra tools model 31/31 PASS; palette map model 31/31 PASS; first TX size model 31/31 PASS'

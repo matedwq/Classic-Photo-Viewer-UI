@@ -36,7 +36,14 @@ int main(int argc,char** argv){try{
         std::cout<<"TILE "<<v.id<<'\n';
         cpv::Av1RangeDecoder decoder(data.subspan(v.offset,v.size),!a.disable_cdf);
         cpv::Av1TileResidualReader reader(decoder,s,a,q,fheader,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
-        while(reader.next([&](const cpv::Av1LeafPrefix&,const cpv::Av1ResidualUnit& u){
+        unsigned last_row=~0u,last_col=~0u,leaves=0;
+        while(reader.next([&](const cpv::Av1LeafPrefix& l,const cpv::Av1ResidualUnit& u){
+            const auto& p=l.geometry;
+            if(p.row!=last_row||p.col!=last_col){
+                last_row=p.row;last_col=p.col;++leaves;
+                std::cout<<"LEAF "<<p.row<<' '<<p.col<<' '<<p.width<<' '<<p.height<<' '
+                         <<l.block.skip<<' '<<l.tools.y.size()<<' '<<l.tools.u.size()<<'\n';
+            }
             if(u.skipped)return;
             const auto& t=u.geometry;const auto& c=u.coeff;
             const auto geo=cpv::av1_coeff_geometry(t.size);
@@ -44,7 +51,9 @@ int main(int argc,char** argv){try{
             for(auto x:c.values)std::cout<<' '<<x;
             std::cout<<'\n';
         })){}
+        if(leaves!=reader.stats().leaves)throw std::runtime_error("AV1 residual trace leaf coverage");
         const auto st=decoder.state();
+        decoder.finish(); // normative exit_symbol, including the trailing one and zero padding
         std::cout<<"END "<<v.id<<' '<<reader.stats().leaves<<' '<<reader.stats().superblocks<<' '<<st.symbols<<'\n';
     }
     std::cout<<"DONE\n";

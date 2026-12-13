@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Diagnostic only: compare exact quantized coefficients with a pinned dav1d.
-No native pixel claim; mismatches remain recorded as MISMATCH, never PASS.
+"""Strict residual qualification against pinned dav1d pre-dequant traces.
+Preserve mismatch diagnostics but fail CI on any divergence or incomplete tile.
 Only the test build tree contains the external decoder or instrumentation.
 """
 import hashlib
@@ -108,7 +108,7 @@ def trace(raw, reference=False):
         if not line.startswith("TX "):
             if reference:
                 raise RuntimeError("unexpected reference stdout: " + line[:120])
-            require(line.startswith(("TILE ", "END ")) or line == "DONE", "native trace format")
+            require(line.startswith(("TILE ", "LEAF ", "END ")) or line == "DONE", "native trace format")
             continue
         vals = list(map(int, line.split()[1:]))
         require(len(vals) >= 7, "trace header")
@@ -146,7 +146,92 @@ def compare(native, reference):
             "first_difference": first, "native_only": len(a.keys()-b.keys()),
             "reference_only": len(b.keys()-a.keys())}
 
+def native_coverage(raw, expected_tiles, complete):
+    """Validate ordered native tile/leaf markers, separately from coefficient equality."""
+    seen = []
+    active = None
+    leaves = set()
+    counts = {"tiles": 0, "leaves": 0, "skipped_leaves": 0,
+              "y_palettes": 0, "uv_palettes": 0,
+              "later_y_palettes": 0, "later_uv_palettes": 0}
+    done = False
+    for line in raw.decode("ascii").splitlines():
+        require(not done, "data after native DONE")
+        fields = line.split()
+        require(fields, "empty native trace row")
+        kind = fields[0]
+        if kind == "TILE":
+            require(len(fields) == 2 and active is None, "tile begin")
+            active = int(fields[1])
+            require(active not in seen, "duplicate tile")
+            seen.append(active)
+            leaves = set()
+        elif kind == "LEAF":
+            require(active is not None and len(fields) == 8, "leaf marker")
+            row, col, w, h, skip, ny, nu = map(int, fields[1:])
+            require(row >= 0 and col >= 0 and w in (1,2,4,8,16,32)
+                    and h in (1,2,4,8,16,32) and skip in (0,1)
+                    and ny in (0,2,3,4,5,6,7,8) and nu in (0,2,3,4,5,6,7,8),
+                    "leaf fields")
+            require((row,col) not in leaves, "duplicate leaf")
+            counts["later_y_palettes"] += bool(leaves and ny)
+            counts["later_uv_palettes"] += bool(leaves and nu)
+            leaves.add((row,col))
+            counts["leaves"] += 1
+            counts["skipped_leaves"] += skip
+            counts["y_palettes"] += bool(ny)
+            counts["uv_palettes"] += bool(nu)
+        elif kind == "TX":
+            require(active is not None and leaves, "transform outside leaf")
+        elif kind == "END":
+            require(active is not None and len(fields) == 5, "tile end")
+            tile, n, sbs, symbols = map(int, fields[1:])
+            require(tile == active and n == len(leaves) and n > 0 and sbs > 0
+                    and symbols > 0, "tile end counts")
+            counts["tiles"] += 1
+            active = None
+        elif kind == "DONE":
+            require(len(fields) == 1 and active is None, "tile completion")
+            done = True
+        else:
+            raise RuntimeError("unknown trace marker: " + kind)
+    if complete:
+        require(done and seen == list(range(expected_tiles))
+                and counts["tiles"] == expected_tiles, "incomplete tile coverage")
+    else:
+        require(not done, "failed trace marked complete")
+    return counts
+
+def comparator_self_test():
+    a = [0,0,0,4,4,0,1,1] + [0]*15
+    b = a.copy()
+    b[7] = -1
+    require(compare([a],[a])["first_difference"] is None, "comparator exact")
+    require(compare([a],[b])["first_difference"]["coefficient_index"] == 0,
+            "comparator coefficient mismatch")
+    require(compare([], [a])["reference_only"] == 1, "comparator missing transform")
+    require(compare([a], [])["native_only"] == 1, "comparator extra transform")
+    try:
+        compare([a,a],[a])
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError("comparator accepted duplicate")
+    good = b"TILE 0\nLEAF 0 0 1 1 1 0 0\nEND 0 1 1 2\nDONE\n"
+    require(native_coverage(good,1,True)["tiles"] == 1, "coverage self-test")
+    for bad in (good.replace(b"END 0 1", b"END 0 2"),
+                good.replace(b"END 0 1 1 2\n", b""),
+                good.replace(b"TILE 0", b"TILE 1"),
+                good + b"DONE\n"):
+        try:
+            native_coverage(bad,1,True)
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError("coverage accepted malformed trace")
+
 def main():
+    comparator_self_test()
     build = Path(sys.argv[1]).resolve()
     root = build / "av1-residual-audit"
     root.mkdir()
@@ -182,12 +267,16 @@ def main():
             require((native.stdout.rstrip().endswith(b"DONE")) == (native.returncode == 0), "native completion flag")
             nrows = trace(native.stdout)
             result = compare(nrows,reference)
+            # Existing first-origin trace supplies the independently modeled tile count.
+            expected_tiles = len(item["tx_expected"]["tx"])
+            result["coverage"] = native_coverage(native.stdout, expected_tiles, native.returncode == 0)
             result.update({"file":name,"native_exit":native.returncode,
                            "native_error":native.stderr.decode(errors="replace")[-1000:],
                            "native_sha256":digest(native.stdout),
                            "reference_sha256":digest(ref.stdout)})
             result["status"] = "EXACT" if native.returncode == 0 and result["first_difference"] is None else "MISMATCH"
-            item["residual_audit"] = {"exit":native.returncode,"sha256":result["native_sha256"],"status":result["status"]}
+            item["residual_audit"] = {"exit":native.returncode,"sha256":result["native_sha256"],"status":result["status"],
+                                      "transforms":result["exact"],"coverage":result["coverage"]}
             report["rows"].append(result)
             stem.with_suffix(".native.txt").write_bytes(native.stdout)
             stem.with_suffix(".reference.txt").write_bytes(ref.stdout)
@@ -198,9 +287,25 @@ def main():
             print(name, result["status"], result["exact"], "/", result["reference_transforms"], flush=True)
         require(len(report["rows"]) == 31, "incomplete audit")
         report["exact_files"] = sum(x["status"] == "EXACT" for x in report["rows"])
-        report["status"] = "AUDIT_COMPLETE"  # infrastructure only, not qualification
+        report["exact_transforms"] = sum(x["exact"] for x in report["rows"])
+        report["reference_transforms"] = sum(x["reference_transforms"] for x in report["rows"])
+        report["coverage"] = {k:sum(x["coverage"][k] for x in report["rows"])
+                              for k in report["rows"][0]["coverage"]}
+        report["status"] = "MISMATCH"
+        save()
+        print("Residual qualification coverage:", json.dumps(report["coverage"],sort_keys=True), flush=True)
+        print("Residual qualification:", report["exact_files"], "/31 exact files;",
+              report["exact_transforms"], "/", report["reference_transforms"], "exact transforms", flush=True)
+        require(report["exact_files"] == 31 and
+                report["exact_transforms"] == report["reference_transforms"] and
+                report["reference_transforms"] > 0, "strict real residual parity")
+        require(report["coverage"]["tiles"] == sum(len(x["tx_expected"]["tx"]) for x in manifest["positive"]),
+                "tile termination coverage")
+        require(report["coverage"]["y_palettes"] > 0 and report["coverage"]["uv_palettes"] > 0,
+                "real palette coverage")
+        report["status"] = "PASS"
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
-        print("Residual audit complete:", report["exact_files"], "/31 exact files; mismatch is not qualification PASS", flush=True)
+        print("Strict real residual parity and tile termination PASS", flush=True)
     except Exception as e:
         report["error"] = str(e)
         raise
