@@ -575,6 +575,53 @@ def native_range_expected(groups, payload):
         states.append(initial+[literal,width,value,remaining,pos])
     return {"states":states}
 
+def native_partition_expected(groups, payload, seq, frame, filters):
+    # Independent spec model of the first actual partition decision only.
+    # No read_lr parsing or subsequent block traversal at this stage.
+    roots=[]
+    bsl=5 if seq["sb128"] else 4
+    original=([27899,28219,28529,32484,32539,32619,32639,32768] if bsl==5
+              else [20137,21547,23078,29566,29837,30261,30524,30892,31724,32768])
+    for tile in groups["tiles"]:
+        idx,_,_,x,_,y,_,off,size=tile
+        if any(filters["restoration_type"]):
+            roots.append([idx,0]);continue
+        hr=int(y+(1<<(bsl-1))<frame["mi_rows"])
+        hc=int(x+(1<<(bsl-1))<frame["mi_cols"])
+        data=payload[off:off+min(4,size)]
+        stream=int.from_bytes(data,"big")
+        length=len(data)*8
+        n=min(15,length)
+        pos=n;remaining=size*8-15
+        value=32767^((stream>>(length-n))<<(15-n))
+        width=32768;symbols=counter=0;first=original[0]
+        if not hr and not hc:
+            part=3
+        else:
+            cdf=original
+            if not (hr and hc):
+                weights=[v-u for u,v in zip([0]+original,original)]
+                folded=([2,3,4,6,7]+([9] if bsl!=5 else []) if hc else
+                        [1,3,4,5,6]+([8] if bsl!=5 else []))
+                cdf=[32768-sum(weights[i] for i in folded),32768]
+            bounds=[32768]+[((32768-v)//64)*64+4*(len(cdf)-i-1) for i,v in enumerate(cdf)]
+            # Initial range=32768, so the normative split reduces to this formula.
+            k=next(i for i,lower in enumerate(bounds[1:]) if value>=lower)
+            value-=bounds[k+1];width=bounds[k]-bounds[k+1]
+            shift=16-width.bit_length()
+            take=min(shift,max(0,remaining))
+            incoming=((stream>>(length-pos-take))&((1<<take)-1)) if take else 0
+            value=(incoming<<(shift-take))^(((value+1)<<shift)-1)
+            width<<=shift;remaining-=shift;pos+=take;symbols=1
+            if hr and hc:
+                part=k
+                if not frame["disable_cdf"]:
+                    counter=1;first=first+(32768-first)//32 if k==0 else first-first//32
+            else:
+                part=3 if k else 1 if hc else 2
+        roots.append([idx,1,part,hr,hc,symbols,width,value,remaining,pos,counter,first])
+    return {"roots":roots}
+
 def extradata_evidence(stream, conf, payload, version):
     # FFmpeg 6.1 MOV still-AVIF demux path does not parse iprp/ipco;
     # find_stream_info can instead derive extradata from the packet.
@@ -713,7 +760,10 @@ def main():
                 range_expected=native_range_expected(groups_expected,payload)
                 native_range=json.loads(run([probe.with_name("av1_range_probe"),output]))
                 require(native_range==range_expected,f"{stem} native range arithmetic differs: {native_range} != {range_expected}")
-                report["positive"].append({"range_expected":range_expected,"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
+                partition_expected=native_partition_expected(groups_expected,payload,sequence_expected,frame_expected,filter_expected)
+                native_partition=json.loads(run([probe.with_name("av1_partition_probe"),output]))
+                require(native_partition==partition_expected,f"{stem} native partition roots differ: {native_partition} != {partition_expected}")
+                report["positive"].append({"partition_expected":partition_expected,"range_expected":range_expected,"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
                     "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
@@ -746,7 +796,10 @@ def main():
         manifest = {k:report[k] for k in ("revision","positive","negative")}
         (fixtures/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
         report["status"]="PASS"
-        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS",flush=True)
+        root_rows=[v for row in report["positive"] for v in row["partition_expected"]["roots"]]
+        require(any(v[1]==1 and v[5]==1 for v in root_rows),"real coded partition root coverage")
+        print("Partition roots: coded",sum(v[1]==1 and v[5]==1 for v in root_rows),"inferred",sum(v[1]==1 and v[5]==0 for v in root_rows),"LR deferred",sum(v[1]==0 for v in root_rows),flush=True)
+        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
         raise
