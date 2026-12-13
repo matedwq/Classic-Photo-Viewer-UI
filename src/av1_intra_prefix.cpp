@@ -4,7 +4,34 @@
 namespace cpv {
 namespace {
 // AV1 specification section 9.3: normative integer probability tables.
-constexpr std::array<std::uint16_t,14> y_default{15588,17027,19338,20218,20682,21110,21825,23244,24189,28165,29093,30466,32768,0};
+constexpr std::array<std::array<std::uint16_t,14>,25> y_default{{
+    {15588,17027,19338,20218,20682,21110,21825,23244,24189,28165,29093,30466,32768,0},
+    {12016,18066,19516,20303,20719,21444,21888,23032,24434,28658,30172,31409,32768,0},
+    {10052,10771,22296,22788,23055,23239,24133,25620,26160,29336,29929,31567,32768,0},
+    {14091,15406,16442,18808,19136,19546,19998,22096,24746,29585,30958,32462,32768,0},
+    {12122,13265,15603,16501,18609,20033,22391,25583,26437,30261,31073,32475,32768,0},
+    {10023,19585,20848,21440,21832,22760,23089,24023,25381,29014,30482,31436,32768,0},
+    {5983,24099,24560,24886,25066,25795,25913,26423,27610,29905,31276,31794,32768,0},
+    {7444,12781,20177,20728,21077,21607,22170,23405,24469,27915,29090,30492,32768,0},
+    {8537,14689,15432,17087,17408,18172,18408,19825,24649,29153,31096,32210,32768,0},
+    {7543,14231,15496,16195,17905,20717,21984,24516,26001,29675,30981,31994,32768,0},
+    {12613,13591,21383,22004,22312,22577,23401,25055,25729,29538,30305,32077,32768,0},
+    {9687,13470,18506,19230,19604,20147,20695,22062,23219,27743,29211,30907,32768,0},
+    {6183,6505,26024,26252,26366,26434,27082,28354,28555,30467,30794,32086,32768,0},
+    {10718,11734,14954,17224,17565,17924,18561,21523,23878,28975,30287,32252,32768,0},
+    {9194,9858,16501,17263,18424,19171,21563,25961,26561,30072,30737,32463,32768,0},
+    {12602,14399,15488,18381,18778,19315,19724,21419,25060,29696,30917,32409,32768,0},
+    {8203,13821,14524,17105,17439,18131,18404,19468,25225,29485,31158,32342,32768,0},
+    {8451,9731,15004,17643,18012,18425,19070,21538,24605,29118,30078,32018,32768,0},
+    {7714,9048,9516,16667,16817,16994,17153,18767,26743,30389,31536,32528,32768,0},
+    {8843,10280,11496,15317,16652,17943,19108,22718,25769,29953,30983,32485,32768,0},
+    {12578,13671,15979,16834,19075,20913,22989,25449,26219,30214,31150,32477,32768,0},
+    {9563,13626,15080,15892,17756,20863,22207,24236,25380,29653,31143,32277,32768,0},
+    {8356,8901,17616,18256,19350,20106,22598,25947,26466,29900,30523,32261,32768,0},
+    {10835,11815,13124,16042,17018,18039,18947,22753,24615,29489,30883,32482,32768,0},
+    {7618,8288,9859,10509,15386,18657,22903,28776,29180,31355,31802,32593,32768,0}
+}};
+constexpr unsigned mode_context[]{0,1,2,3,4,4,4,4,3,0,1,2,0};
 constexpr std::array<std::array<std::uint16_t,8>,8> angle_default{{
     {2180,5032,7567,22776,26989,30217,32768,0},
     {2301,5608,8801,23487,26974,30330,32768,0},
@@ -56,40 +83,38 @@ constexpr std::array<std::array<std::uint16_t,17>,6> cfl_alpha{{
 }};
 
 }
-Av1IntraPrefix read_av1_intra_prefix(Av1RangeDecoder& d,const Av1Sequence& s,const Av1FramePrefix& f,
-    const Av1FirstBlock& b,unsigned r,unsigned c){
+Av1IntraModeCdfs::Av1IntraModeCdfs():y(y_default),angles(angle_default),uv0(uv_no_cfl),uv1(uv_cfl),sign(cfl_sign),alpha(cfl_alpha){}
+Av1IntraPrefix read_av1_intra_modes(Av1RangeDecoder& d,Av1IntraModeCdfs& bank,const Av1Sequence& s,const Av1FramePrefix& f,
+    const Av1FirstBlock& b,unsigned r,unsigned c,int above,int left){
     const unsigned bw=b.mi_width,bh=b.mi_height,sb=s.sb128?32:16;
     if(s.sb128>1||s.mono>1||s.sx>1||s.sy>1||f.intrabc>1||b.lossless>1||
        !std::has_single_bit(bw)||!std::has_single_bit(bh)||bw>sb||bh>sb||
        std::max(bw,bh)>4*std::min(bw,bh)||
-       r>=f.mi_rows||c>=f.mi_cols||r%sb||c%sb||f.frame_type||!f.show_frame||f.show_existing)
+       r>=f.mi_rows||c>=f.mi_cols||above< -1||above>12||left< -1||left>12||f.frame_type||!f.show_frame||f.show_existing)
         throw std::runtime_error("AV1 first intra context");
     Av1IntraPrefix out;
     out.has_chroma=!s.mono&&!(s.sy&&bh==1&&!(r&1))&&!(s.sx&&bw==1&&!(c&1));
     if(f.intrabc){
-        std::array<std::uint16_t,3> cdf{30531,32768,0};
-        out.use_intrabc=d.symbol(cdf);
+        out.use_intrabc=d.symbol(bank.intrabc);
         if(out.use_intrabc)return out;
     }
-    auto ycdf=y_default;
-    auto angles=angle_default;
+    auto& ycdf=bank.y[5*mode_context[std::max(0,above)]+mode_context[std::max(0,left)]];
     const bool angle_allowed=!(std::min(bw,bh)==1&&std::max(bw,bh)<=2);
     auto read_angle=[&](int mode){
-        return angle_allowed&&mode>=1&&mode<=8?static_cast<int>(d.symbol(angles[mode-1]))-3:0;
+        return angle_allowed&&mode>=1&&mode<=8?static_cast<int>(d.symbol(bank.angles[mode-1]))-3:0;
     };
     out.y_mode=static_cast<int>(d.symbol(ycdf));out.angle_y=read_angle(out.y_mode);
     if(out.has_chroma){
         const unsigned pw=std::max(1u,bw>>s.sx),ph=std::max(1u,bh>>s.sy);
         out.cfl_allowed=b.lossless?(pw==1&&ph==1):std::max(bw,bh)<=8;
-        if(out.cfl_allowed){auto cdf=uv_cfl[out.y_mode];out.uv_mode=static_cast<int>(d.symbol(cdf));}
-        else{auto cdf=uv_no_cfl[out.y_mode];out.uv_mode=static_cast<int>(d.symbol(cdf));}
+        if(out.cfl_allowed){out.uv_mode=static_cast<int>(d.symbol(bank.uv1[out.y_mode]));}
+        else{out.uv_mode=static_cast<int>(d.symbol(bank.uv0[out.y_mode]));}
         if(out.uv_mode==13){
-            auto signcdf=cfl_sign;auto acdf=cfl_alpha;
-            const auto joint=d.symbol(signcdf)+1;
+            const auto joint=d.symbol(bank.sign)+1;
             const unsigned su=joint/3,sv=joint%3;
             auto read_alpha=[&](unsigned sign,unsigned other){
                 if(!sign)return 0;
-                const int v=static_cast<int>(d.symbol(acdf[(sign-1)*3+other]))+1;
+                const int v=static_cast<int>(d.symbol(bank.alpha[(sign-1)*3+other]))+1;
                 return sign==1?-v:v;
             };
             out.alpha_u=read_alpha(su,sv);out.alpha_v=read_alpha(sv,su);
@@ -97,5 +122,12 @@ Av1IntraPrefix read_av1_intra_prefix(Av1RangeDecoder& d,const Av1Sequence& s,con
         out.angle_uv=read_angle(out.uv_mode);
     }
     return out;
+}
+Av1IntraPrefix read_av1_intra_prefix(Av1RangeDecoder& d,const Av1Sequence& s,const Av1FramePrefix& f,
+    const Av1FirstBlock& b,unsigned r,unsigned c){
+    const unsigned sb=s.sb128?32:16;
+    if(r%sb||c%sb)throw std::runtime_error("AV1 first intra context");
+    Av1IntraModeCdfs bank;
+    return read_av1_intra_modes(d,bank,s,f,b,r,c,-1,-1);
 }
 }
