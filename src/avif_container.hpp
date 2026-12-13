@@ -1,0 +1,28 @@
+#pragma once
+#include "av1_obu.hpp"
+#include "heif_typed.hpp"
+#include <stdexcept>
+namespace cpv {
+struct AvifUnsupported : std::runtime_error {using std::runtime_error::runtime_error;};
+struct Av1Config {
+    std::uint8_t profile{},level{},depth{},chroma_position{},delay_minus_one{};
+    bool tier{},monochrome{},subsampling_x{},subsampling_y{},delay_present{};
+    std::vector<Av1Obu> obus; // offsets relative to configOBUs, after 4-byte record
+};
+// Record syntax only; matching the sequence header is a later gate.
+Av1Config parse_av1_config(std::span<const std::uint8_t> bytes);
+struct AvifPrimary {
+    std::uint32_t id{},width{},height{};
+    Av1Config config;
+    std::vector<HeifExtent> extents;
+    std::vector<std::uint8_t> data;
+    std::vector<Av1Obu> obus; // offsets into assembled data
+    std::vector<std::uint8_t> pixel_depths;
+    std::vector<HeifColor> colors; // ICC ranges borrow original input
+    std::vector<HeifValue> transforms; // recorded, not executed
+};
+// Structural direct-primary AVIF subset. No sequence header semantics or pixels.
+// Unsupported features throw AvifUnsupported; malformed syntax throws runtime_error.
+// Shared HEIF graph parser retains its existing syntax/scope exceptions.
+AvifPrimary parse_avif_primary(std::span<const std::uint8_t> bytes);
+}

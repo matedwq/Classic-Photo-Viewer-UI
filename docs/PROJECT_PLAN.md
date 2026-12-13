@@ -15,7 +15,8 @@ Updated 2026-12-13. Active branch: P3.3_native_avif. Stable 0.0.4 remains untouc
 | Stage | Deliverable | Mandatory exit gate |
 | --- | --- | --- |
 | P3.3a1 | Bounded AV1 low-overhead OBU framing | C++ unit tests on Linux/Windows, header/extension/LEB128/offset/count and truncation tests; no dispatch |
-| P3.3a2 | AVIF item graph, av01, av1C configuration, ispe/pixi/colr/iloc/ipma, extent assembly and essential properties | Real independent AVIF corpora, exact item/extent/config checks, malformed and unsupported separation; HEIF regressions |
+| P3.3a2.1 | Direct av01 primary, av1C, ispe/pixi/colr, ordered extent assembly, essential property gate and probe | Native CTest: synthetic split mdat/idat, configuration and malformed/unsupported cases; regressions |
+| P3.3a2.2 | Independent real AVIF container qualification and compatibility fixes | Real independent AVIF corpora, exact item/extent/config checks, malformed and unsupported separation; HEIF regressions |
 | P3.3b | AV1 sequence header, frame header, tile layout, operating points, quantization and segmentation | Reduced AND ordinary still-keyframe syntax, real oracle field comparisons, bounds and invalid inputs |
 | P3.3c | Range decoder, CDF initialization/update, tile syntax, partition, intra mode, coefficient and scan logic | Independent symbol/coeff traces, exact values across block sizes and tile boundaries |
 | P3.3d | Intra prediction, palette, CfL, intra block copy where valid, inverse quantization and integer transforms | Exact prediction/transform vectors, pre-filter YUV plane parity including lossless |
@@ -38,4 +39,4 @@ First release targets still AVIF, not general AV1 video. Animated AVIF/avis, arb
 - Plan independent encoders libavif/avifenc, libaom and decoders dav1d/libaom; use test-only external tools, record command line/version/hash, known-answer YUV planes before BGRA conversion. No oracle dependency in production. Tool availability not yet confirmed. Add AVIF probe and generators in P3.3a2 only as needed. No installation or system policy changes now.
 
 ## Current work
-P3.3a1 is the first code increment; new parser intentionally structural only. No AVIF pixel decoding or UI dispatch yet. See CURRENT_STATE.md for exact stage.
+P3.3a1 PASS (49013897040); P3.3a2.1 direct primary container core TESTING. P3.3a2.2 real AVIF reference corpus required before closing a2. No AVIF pixel decoding or UI dispatch yet. See CURRENT_STATE.md for exact stage.
