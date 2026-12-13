@@ -2,6 +2,7 @@
 #include "av1_first_tx_size.hpp"
 #include "av1_tile_residual.hpp"
 #include "av1_coeff_scan.hpp"
+#include "av1_dequant.hpp"
 #include "av1_restoration.hpp"
 #include "av1_tile_group.hpp"
 #include "av1_obu.hpp"
@@ -69,6 +70,10 @@ int main(int argc,char** argv){try{
             const auto geo=cpv::av1_coeff_geometry(t.size);
             std::cout<<"TX "<<t.plane<<' '<<t.row<<' '<<t.col<<' '<<geo.width<<' '<<geo.height<<' '<<c.tx_type<<' '<<c.eob;
             for(auto x:c.values)std::cout<<' '<<x;
+            std::cout<<'\n';
+            const auto dq=cpv::av1_dequantize(s,q,l.block,t.plane,c);
+            std::cout<<"DQ "<<t.plane<<' '<<t.row<<' '<<t.col<<' '<<geo.width<<' '<<geo.height<<' '<<c.tx_type<<' '<<c.eob;
+            for(auto x:dq)std::cout<<' '<<x;
             std::cout<<'\n';
         })){}
         if(leaves!=reader.stats().leaves)throw std::runtime_error("AV1 residual trace leaf coverage");

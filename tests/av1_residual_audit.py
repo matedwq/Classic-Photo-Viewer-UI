@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Strict residual qualification against pinned dav1d pre-dequant traces.
+"""Strict residual and dequantization qualification against pinned dav1d traces.
 Preserve mismatch diagnostics but fail CI on any divergence or incomplete tile.
 Only the test build tree contains the external decoder or instrumentation.
 """
@@ -42,12 +42,12 @@ def patch(src):
     helper = """/* Test-only CPV coefficient trace, column-major dav1d to AV1 raster. */
 static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
                       const TxfmInfo *const dim, const int type, const int eob,
-                      const int *const values) {
+                      const int *const values, const char *const kind) {
     const int sx = plane && t->f->cur.p.layout != DAV1D_PIXEL_LAYOUT_I444;
     const int sy = plane && t->f->cur.p.layout == DAV1D_PIXEL_LAYOUT_I420;
     const int w = dim->w * 4, h = dim->h * 4;
     const int cw = imin(w, 32), ch = imin(h, 32);
-    printf("TX %d %d %d %d %d %d %d", plane, t->by >> sy, t->bx >> sx,
+    printf("%s %d %d %d %d %d %d %d", kind, plane, t->by >> sy, t->bx >> sx,
            w, h, type == WHT_WHT ? DCT_DCT : type, eob);
     for (int y = 0; y < ch; y++)
         for (int x = 0; x < cw; x++)
@@ -58,17 +58,17 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
 """
     replace(anchor, helper + anchor)
     anchor = "    const int tx_ctx = t_dim->ctx * 2 + chroma;"
-    replace(anchor, anchor + "\n    int cpv_values[1024] = {0};")
+    replace(anchor, anchor + "\n    int cpv_values[1024] = {0}, cpv_dq[1024] = {0};")
     anchor = "        return -1;\n    }\n\n    // transform type"
-    replace(anchor, "        cpv_trace(t, plane, t_dim, DCT_DCT, 0, cpv_values);\n" + anchor)
+    replace(anchor, "        cpv_trace(t, plane, t_dim, DCT_DCT, 0, cpv_values, \"TX\");\n        cpv_trace(t, plane, t_dim, DCT_DCT, 0, cpv_dq, \"DQ\");\n" + anchor)
     anchor = "        cf[0] = (coef) apply_sign_bool(dc_dq, dc_sign);"
-    replace(anchor, "        cpv_values[0] = dc_sign ? -(int)dc_tok : (int)dc_tok;\n" + anchor, 2)
+    replace(anchor, "        cpv_values[0] = dc_sign ? -(int)dc_tok : (int)dc_tok;\n" + anchor + "\n        cpv_dq[0] = (int)cf[0];", 2)
     anchor = "                cf[rc] = (coef) apply_sign_bool(dq_sat, sign);"
-    replace(anchor, "                cpv_values[rc] = sign ? -(int)tok : (int)tok;\n" + anchor)
+    replace(anchor, "                cpv_values[rc] = sign ? -(int)tok : (int)tok;\n" + anchor + "\n                cpv_dq[rc] = (int)cf[rc];")
     anchor = "                cf[rc] = (coef) apply_sign_bool(dq, sign);"
-    replace(anchor, "                cpv_values[rc] = sign ? -(int)tok : (int)tok;\n" + anchor)
+    replace(anchor, "                cpv_values[rc] = sign ? -(int)tok : (int)tok;\n" + anchor + "\n                cpv_dq[rc] = (int)cf[rc];")
     anchor = "    return eob;\n}"
-    replace(anchor, "    cpv_trace(t, plane, t_dim, *txtp, eob + 1, cpv_values);\n" + anchor)
+    replace(anchor, "    cpv_trace(t, plane, t_dim, *txtp, eob + 1, cpv_values, \"TX\");\n    cpv_trace(t, plane, t_dim, *txtp, eob + 1, cpv_dq, \"DQ\");\n" + anchor)
     anchor = '    if (DEBUG_BLOCK_INFO) {\n        printf("Post-pal[pl=%d,sz=%d,cache_size=%d,used_cache=%d]: r=%d, cache=",'
     replace(anchor, """    printf("PAL %d %d %d %d %d %d", pl, t->by, t->bx, pal_sz, n_cache, n_used_cache);
     for (int j = 0; j < pal_sz; j++) printf(" %u", (unsigned)pal[j]);
@@ -134,12 +134,14 @@ def build_reference(root):
     return exe, {"commit": PIN, "instrumented_source_sha256": patched,
                  "executable_sha256": digest(exe.read_bytes())}
 
-def trace(raw, reference=False):
+def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
         if line.startswith(("PAL ", "MAP ", "BLOCK ")):
             continue
-        if not line.startswith("TX "):
+        if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
+            continue
+        if not line.startswith(kind + " "):
             if reference:
                 raise RuntimeError("unexpected reference stdout: " + line[:120])
             require(line.startswith(("TILE ", "LEAF ", "END ")) or line == "DONE", "native trace format")
@@ -150,7 +152,8 @@ def trace(raw, reference=False):
         require(0 <= p <= 2 and r >= 0 and c >= 0 and w in (4,8,16,32,64) and h in (4,8,16,32,64)
                 and 0 <= t <= 15 and 0 <= eob <= min(w,32)*min(h,32), "trace bounds")
         require(len(vals) == 7 + min(w,32)*min(h,32), "coefficient extent")
-        require(all(-1048575 <= v <= 1048575 for v in vals[7:]), "coefficient magnitude")
+        lo, hi = (-524288, 524287) if kind == "DQ" else (-1048575, 1048575)
+        require(all(lo <= v <= hi for v in vals[7:]), "coefficient magnitude")
         rows.append(vals)
     return rows
 
@@ -179,6 +182,17 @@ def compare(native, reference):
     return {"native_transforms": len(a), "reference_transforms": len(b), "exact": match,
             "first_difference": first, "native_only": len(a.keys()-b.keys()),
             "reference_only": len(b.keys()-a.keys())}
+
+def dequant_compare(native, reference):
+    n, r = trace(native, kind="DQ"), trace(reference, True, "DQ")
+    for raw, dq, is_ref in ((native,n,False),(reference,r,True)):
+        signed = trace(raw, is_ref)
+        require([v[:7] for v in signed] == [v[:7] for v in dq],
+                "missing, extra or reordered dequant transform")
+    result = compare(n,r)
+    result["coefficient_slots"] = sum(len(v)-7 for v in r)
+    result["nonzero"] = sum(x != 0 for v in r for x in v[7:])
+    return result
 
 def native_coverage(raw, expected_tiles, complete):
     """Validate ordered native tile/leaf markers, separately from coefficient equality."""
@@ -215,7 +229,7 @@ def native_coverage(raw, expected_tiles, complete):
             counts["skipped_leaves"] += skip
             counts["y_palettes"] += bool(ny)
             counts["uv_palettes"] += bool(nu)
-        elif kind in ("TX", "PAL", "MAP", "BLOCK"):
+        elif kind in ("TX", "DQ", "PAL", "MAP", "BLOCK"):
             require(active is not None and leaves, "transform or palette outside leaf")
         elif kind == "END":
             require(active is not None and len(fields) == 5, "tile end")
@@ -464,12 +478,14 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
         entry["blocks"]=blocks
         try:
             entry["coefficients"]=compare(trace(native.stdout),trace(ref.stdout,True))
+            entry["dequant"]=dequant_compare(native.stdout,ref.stdout)
             entry["palettes"]=palette_compare(native.stdout,ref.stdout)
             entry["coverage"]=native_coverage(native.stdout,1,native.returncode==0)
             exact=(native.returncode==0 and blocks["exact"] and
                    entry["coverage"]["leaves"]==blocks["reference_leaves"] and
                    entry["coverage"]["skipped_leaves"]==blocks["skipped"] and
-                   entry["coefficients"]["first_difference"] is None and entry["palettes"]["exact"])
+                   entry["coefficients"]["first_difference"] is None and
+                   entry["dequant"]["first_difference"] is None and entry["palettes"]["exact"])
         except RuntimeError as e:
             if native.returncode==0:
                 raise
@@ -478,7 +494,7 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
         entry["status"]="EXACT" if exact else "MISMATCH"
         report["intrabc_qualification"].append(entry)
         manifest["intrabc_qualification"].append({k:entry[k] for k in
-            ("file","format","sb","sha256","obu_sha256","native_sha256","exit","status","blocks")})
+            ("file","format","sb","sha256","obu_sha256","native_sha256","exit","status","blocks","dequant")})
         obu.unlink()
         ivf.unlink()
         save()
@@ -497,6 +513,9 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
           report["intrabc_exact_files"],"/",len(rows),"exact files;",
           report["intrabc_exact_transforms"],"/",report["intrabc_reference_transforms"],"exact transforms",flush=True)
     screen_gate(rows)
+    require(all(v["dequant"]["first_difference"] is None and
+                v["dequant"]["exact"]==v["coefficients"]["reference_transforms"] and
+                v["dequant"]["nonzero"]>0 for v in rows), "strict screen dequant parity")
     report["intrabc_status"]="PASS"
     manifest["intrabc_status"]="PASS"
     manifest["intrabc_coverage"]=counts
@@ -545,6 +564,17 @@ def comparator_self_test():
         pass
     else:
         raise RuntimeError("comparator accepted duplicate")
+    tx = ("TX " + " ".join(map(str,a)) + "\n").encode()
+    dq = tx.replace(b"TX ",b"DQ ",1)
+    require(dequant_compare(tx+dq,tx+dq)["exact"]==1,"dequant comparator exact")
+    different = ("DQ " + " ".join(map(str,b)) + "\n").encode()
+    require(dequant_compare(tx+dq,tx+different)["first_difference"] is not None,"dequant comparator mismatch")
+    try:
+        dequant_compare(tx,tx+dq)
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError("dequant comparator accepted missing transform")
     good = b"TILE 0\nLEAF 0 0 1 1 1 0 0\nEND 0 1 1 2\nDONE\n"
     require(native_coverage(good,1,True)["tiles"] == 1, "coverage self-test")
     for bad in (good.replace(b"END 0 1", b"END 0 2"),
@@ -595,6 +625,7 @@ def main():
             require((native.stdout.rstrip().endswith(b"DONE")) == (native.returncode == 0), "native completion flag")
             nrows = trace(native.stdout)
             result = compare(nrows,reference)
+            result["dequant"] = dequant_compare(native.stdout,ref.stdout)
             # Existing first-origin trace supplies the independently modeled tile count.
             expected_tiles = len(item["tx_expected"]["tx"])
             result["coverage"] = native_coverage(native.stdout, expected_tiles, native.returncode == 0)
@@ -605,9 +636,9 @@ def main():
             result["palette"] = palette_compare(native.stdout,ref.stdout)
             result["blocks"] = block_compare(native.stdout,ref.stdout)
             require(result["blocks"]["reference_leaves"]>0,"empty reference block trace")
-            result["status"] = "EXACT" if native.returncode == 0 and result["first_difference"] is None and result["palette"]["exact"] and result["blocks"]["exact"] else "MISMATCH"
+            result["status"] = "EXACT" if native.returncode == 0 and result["first_difference"] is None and result["dequant"]["first_difference"] is None and result["palette"]["exact"] and result["blocks"]["exact"] else "MISMATCH"
             item["residual_audit"] = {"exit":native.returncode,"sha256":result["native_sha256"],"status":result["status"],
-                                      "transforms":result["exact"],"coverage":result["coverage"]}
+                                      "transforms":result["exact"],"coverage":result["coverage"],"dequant":result["dequant"]}
             report["rows"].append(result)
             stem.with_suffix(".native.txt").write_bytes(native.stdout)
             stem.with_suffix(".reference.txt").write_bytes(ref.stdout)
@@ -642,6 +673,21 @@ def main():
         require(report["palette"]["maps"] == report["coverage"]["y_palettes"] + report["coverage"]["uv_palettes"],
                 "palette map count")
         targeted(build,root,fixtures,manifest,exe,report,save)
+        all_dq = [x["dequant"] for x in report["rows"] + report["intrabc_qualification"]]
+        require(len(all_dq)==36 and all(x["first_difference"] is None and
+                x["exact"]==x["reference_transforms"]==x["native_transforms"] and
+                x["reference_transforms"]>0 for x in all_dq),"strict real dequant coverage")
+        for mode in ("segqm","lossless"):
+            selected=[x for x in report["rows"] if x["file"].endswith("-"+mode+".avif")]
+            require(len(selected)==1 and selected[0]["dequant"]["nonzero"]>0,
+                    "real dequant mode coverage: "+mode)
+        report["dequant"] = {"files":len(all_dq), **{k:sum(v[k] for v in all_dq)
+            for k in ("exact","reference_transforms","coefficient_slots","nonzero")}}
+        require(report["dequant"]["exact"]==report["exact_transforms"]+report["intrabc_exact_transforms"],
+                "signed/dequant transform count mismatch")
+        manifest["dequant_status"]="PASS"
+        manifest["dequant"]=report["dequant"]
+        print("Strict real dequant qualification: 36/36 PASS",json.dumps(report["dequant"],sort_keys=True),flush=True)
         report["status"] = "PASS"  # strict baseline and strict screen corpus
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
