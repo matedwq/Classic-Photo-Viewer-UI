@@ -198,9 +198,15 @@ Native coefficient geometry, transform class and scan generator, capped 32x32 co
 
 P3.3c.3b.1a FAST FAIL [49132786081](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49132786081), 46d03c22d54e1121c6353a93e757f3977868141596014d88acf25a31e0a70bc2; Linux 151139577054 PASS, 27/27 CTests, 92 scan selections, 24 EOB fixtures and 31/30 real gates. Windows 151140100130 FAIL in build at src/av1_coeff_scan.cpp:125 (MSVC C2397, narrowing std::bit_width result from int to unsigned in aggregate initialization). Windows CTests/real gates not executed. Wall 3m06s.
 
-## P3.3c.3b.1a-R1 — TESTING
+## P3.3c.3b.1a-R1 — FAST PASS
 
 Minimal MSVC portability fix: explicitly convert bit_width results to unsigned before subtracting unsigned constants, compute EOB group in a named unsigned variable. Geometry is validated before bit_width; widths/heights >=4 and coded area >=16, so no underflow. No probability, scan, EOB or fixture changes; all previous regression gates retained. FAST expected 27/27 each OS, 92 scan selections, 24 EOB streams and 31/30 real gates. No local native execution or Windows PASS claim until CI. Next .1b only after both platforms pass. Main, GUI, version unchanged.
+
+P3.3c.3b.1a-R1 FAST PASS [49133294022](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49133294022), d5e192b14437df2e642b192d5d4be45e3e4e92b0dfd6e603d51c6a4117379536; Linux 151141203108 and Windows 151141713829 both 27/27 CTests, 92 scans, 24 EOB fixtures, 31/30 real gates. Wall 5m21s, 192/88 full-only steps skipped. Last FULL 49106869943.
+
+## P3.3c.3b.1b — TESTING
+
+Native coefficient prefix all_zero, intra transform type and EOB orchestration. Normative AV1 5.11 coeff/transform_type/get_tx_set/compute_tx_type, 8.3 all_zero/intra_tx_type and 9 additional tables fetched from AOMediaCodec/av1-spec: 65 all_zero CDF rows per frame Q band, 26 set1 and 39 set2 rows, persistent adaptation. Context from caller-supplied clipped above/left level/DC spans and plane residual block dimensions. Intra luma type with filter-intra mode remap and syntax Q gating, chroma inferred type, lossless forced DCT, zero short-circuit and existing EOB reader. 24 fixed synthetic streams, 23712 all_zero requests, 47424 luma type requests, all 65 context rows in independent arithmetic model; exact bank/result digest and final arithmetic state. Full zero/nonzero prefix smoke, no local native execution. Caller owns residual geometry and context update, block skip, segment syntax Q and leaf integration; no actual level decode or active IntraBC here. FAST expected 28/28 each OS, unchanged 31/30 first-origin gates. Next .3b.2a coefficient context and base/EOB/BR banks, then signs/Golomb. Nonempty integrated palettes and independent external real symbol traces remain mandatory. Main, GUI, version unchanged.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.
