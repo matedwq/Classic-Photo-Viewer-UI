@@ -24,5 +24,7 @@ struct Av1ResidualCdfs {
     Av1CoeffSignCdfs signs;
     explicit Av1ResidualCdfs(unsigned base_q):prefix(base_q),levels(base_q){}
     Av1SignedCoefficients read(Av1RangeDecoder&,const Av1CoeffContext&,bool reduced,bool lossless,unsigned syntax_q,unsigned y_mode,int filter_mode,unsigned uv_mode);
+    // Chroma inherits the collocated luma type, subject to its own allowed set.
+    Av1SignedCoefficients read_inter(Av1RangeDecoder&,const Av1CoeffContext&,bool reduced,bool lossless,unsigned syntax_q,unsigned luma_type);
 };
 } // namespace cpv

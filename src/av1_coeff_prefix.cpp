@@ -19,6 +19,10 @@ constexpr std::uint16_t set2_defaults[3][13][6]={
     {{1127,12814,22772,27483,32768,0},{145,6761,11980,26667,32768,0},{362,5887,11678,16725,32768,0},{385,15213,18587,30693,32768,0},{25,2914,23134,27903,32768,0},{60,4470,11749,23991,32768,0},{37,3332,14511,21448,32768,0},{157,6320,13036,17439,32768,0},{119,6719,12906,29396,32768,0},{47,5537,12576,21499,32768,0},{269,6076,11258,23115,32768,0},{83,5615,12001,17228,32768,0},{1968,5556,12023,18547,32768,0}}
 };
 constexpr unsigned inv1[]{9,0,10,11,3,1,2},inv2[]{9,0,3,1,2};
+constexpr unsigned inter_inv1[]{9,10,11,12,13,14,15,0,1,2,4,5,3,6,7,8},inter_inv2[]{9,10,11,0,1,2,4,5,3,6,7,8},inter_inv3[]{9,0};
+constexpr std::uint16_t inter1_defaults[2][17]={{4458,5560,7695,9709,13330,14789,17537,20266,21504,22848,23934,25474,27727,28915,30631,32768,0},{1645,2573,4778,5711,7807,8622,10522,15357,17674,20408,22517,25010,27116,28856,30749,32768,0}};
+constexpr std::uint16_t inter2_defaults[13]={770,2421,5225,12907,15819,18927,21561,24089,26595,28526,30529,32768,0};
+constexpr std::uint16_t inter3_defaults[4][3]={{16384,32768,0},{4167,32768,0},{1998,32768,0},{748,32768,0}};
 constexpr unsigned uv_types[]{0,1,2,0,3,1,2,2,1,3,1,2,3,0};
 constexpr unsigned filter_dirs[]{0,1,2,6,0};
 bool allowed(unsigned set,unsigned t){return t==0||(set&&(t<=3||t==9||(set==1&&(t==10||t==11))));}
@@ -53,7 +57,22 @@ unsigned av1_chroma_tx_type(unsigned sz,bool reduced,bool lossless,unsigned uv){
     const unsigned set=av1_intra_tx_set(sz,reduced);
     return !lossless&&allowed(set,uv_types[uv])?uv_types[uv]:0u;
 }
+unsigned av1_inter_tx_set(unsigned sz,bool reduced){
+    const auto g=av1_coeff_geometry(sz);
+    if(std::max(g.width,g.height)>32)return 0;
+    if(reduced||std::max(g.width,g.height)==32)return 3;
+    return std::min(g.width,g.height)==16?2u:1u;
+}
+unsigned av1_inter_chroma_tx_type(unsigned sz,bool reduced,bool lossless,unsigned t){
+    if(t>15)throw std::runtime_error("AV1 inter chroma TX type");
+    const unsigned set=av1_inter_tx_set(sz,reduced);
+    if(lossless||!set)return 0;
+    return (set==1||(set==2&&t<12)||(set==3&&(t==0||t==9)))?t:0u;
+}
 Av1CoeffPrefixCdfs::Av1CoeffPrefixCdfs(unsigned q):eob_(q){
+    for(unsigned i=0;i<2;++i)std::copy_n(inter1_defaults[i],17,inter1_[i].begin());
+    std::copy_n(inter2_defaults,13,inter2_.begin());
+    for(unsigned i=0;i<4;++i)std::copy_n(inter3_defaults[i],3,inter3_[i].begin());
     const unsigned band=q<=20?0:q<=60?1:q<=120?2:3;
     for(unsigned i=0;i<5;++i)for(unsigned j=0;j<13;++j)zero_[i][j]={zero_defaults[band][i][j],32768,0};
     for(unsigned i=0;i<2;++i)for(unsigned j=0;j<13;++j)std::copy_n(set1_defaults[i][j],8,set1_[i][j].begin());
@@ -71,6 +90,16 @@ unsigned Av1CoeffPrefixCdfs::luma_type(Av1RangeDecoder& d,unsigned sz,bool reduc
     const unsigned sq=static_cast<unsigned>(std::bit_width(std::min(g.width,g.height)))-3u;
     const unsigned dir=filter<0?y:filter_dirs[filter];
     return set==1?inv1[d.symbol(set1_[sq][dir])]:inv2[d.symbol(set2_[sq][dir])];
+}
+unsigned Av1CoeffPrefixCdfs::inter_luma_type(Av1RangeDecoder& d,unsigned sz,bool reduced,unsigned q){
+    if(q>255)throw std::runtime_error("AV1 inter TX Q");
+    const unsigned set=av1_inter_tx_set(sz,reduced);
+    if(!q||!set)return 0;
+    const auto g=av1_coeff_geometry(sz);
+    const unsigned sq=static_cast<unsigned>(std::bit_width(std::min(g.width,g.height)))-3u;
+    if(set==1)return inter_inv1[d.symbol(inter1_[sq])];
+    if(set==2)return inter_inv2[d.symbol(inter2_)];
+    return inter_inv3[d.symbol(inter3_[sq])];
 }
 Av1CoeffPrefix read_av1_coeff_prefix(Av1RangeDecoder& d,Av1CoeffPrefixCdfs& bank,const Av1CoeffContext& c,bool reduced,bool lossless,unsigned q,unsigned y,int filter,unsigned uv){
     if(q>255||y>12||filter< -1||filter>4||(c.plane&&uv>13))throw std::runtime_error("AV1 coefficient prefix mode");

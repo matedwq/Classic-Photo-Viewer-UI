@@ -90,11 +90,64 @@ void integrated(unsigned sb,bool mono,bool ff,unsigned& leaves,unsigned& txs){
     leaves+=reader.stats().leaves;txs+=n;
     const auto st=d.state();check(!reader.next({}));check(d.state().symbols==st.symbols);
 }
+void inter_residual(){
+    // Mixed split: four 16x16 leaves in the top-left quadrant, then
+    // three 32x32 leaves. Chroma follows luma within the same chunk.
+    Av1Sequence s;s.depth=8;s.sx=s.sy=1;
+    Av1FramePrefix f;f.mi_rows=f.mi_cols=16;f.width=f.height=f.upscaled_width=64;
+    auto l=leaf(s,f,0,0,16,16,2);l.modes.use_intrabc=1;
+    l.inter_tx.width=l.inter_tx.height=16;l.inter_tx.sizes.assign(256,3);
+    for(unsigned y=0;y<8;++y)for(unsigned x=0;x<8;++x)l.inter_tx.sizes[y*16+x]=2;
+    const auto plan=av1_residual_plan(s,f,l);
+    check(plan.size()==9);
+    const unsigned rows[]{0,0,4,4,0,8,8},cols[]{0,4,0,4,8,0,8};
+    for(unsigned i=0;i<7;++i)same_tx(plan[i],{0,rows[i],cols[i],i<4?2u:3u,i<4?4u:8u,i<4?4u:8u,64,64});
+    same_tx(plan[7],{1,0,0,3,8,8,32,32});same_tx(plan[8],{2,0,0,3,8,8,32,32});
+    Av1Quantization q;q.base_q=100;Av1FilterHeader h;h.tx_mode=2;
+    std::array<std::uint8_t,8192> raw{};Av1RangeDecoder d(raw,false);
+    Av1ResidualState state(s,f,q,h,0,16,0,16);state.begin_sb(0,0);
+    unsigned n=0;
+    state.read(d,l,[&](const Av1LeafPrefix&,const Av1ResidualUnit& u){
+        same_tx(u.geometry,plan.at(n++));check(!u.skipped&&u.coeff.tx_type==9&&u.coeff.eob==1&&u.coeff.values[0]==1);
+    });check(n==9&&d.state().symbols==45);
+    l.block.skip=1;l.inter_tx.sizes.assign(256,4);l.tx={false,4,64,64,0,0};
+    Av1RangeDecoder z(raw,false);Av1ResidualState skip(s,f,q,h,0,16,0,16);skip.begin_sb(0,0);n=0;
+    skip.read(z,l,[&](const Av1LeafPrefix&,const Av1ResidualUnit& u){check(u.skipped&&!u.coeff.eob&&!u.coeff.neighbor.level&&!u.coeff.neighbor.dc);++n;});
+    check(n==3&&z.state().symbols==0);
+    l.inter_tx.sizes.pop_back();reject([&]{(void)av1_residual_plan(s,f,l);});
+}
+void inter_tile(){
+    struct Case{std::array<std::uint8_t,32> raw;bool adapt;std::array<unsigned,5> state;};
+    constexpr Case cases[]={
+        {{10,208,212,235,84,52,86,16,0,0,0,0,0,7,131,241,44,223,128,0,0,0,0,0,0,0,0,0,0,0,0,0},false,{75,56192,28096,111,145}},
+        {{10,208,135,198,106,202,88,0,0,0,0,79,81,198,22,192,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},true,{75,41368,20684,134,122}}
+    };
+    for(const auto& v:cases){
+        Av1Sequence s;s.depth=8;s.mono=1;
+        Av1FramePrefix f;f.intrabc=1;f.screen_tools=1;f.mi_rows=16;f.mi_cols=128;f.height=64;f.width=f.upscaled_width=512;
+        Av1Quantization q;q.base_q=100;Av1FilterHeader h;h.tx_mode=2;
+        Av1RangeDecoder d(v.raw,v.adapt);Av1TileResidualReader reader(d,s,f,q,h,0,16,0,128);
+        unsigned n=0,active=0,skipped=0;
+        while(reader.next([&](const Av1LeafPrefix& l,const Av1ResidualUnit& u){
+            const unsigned sb=l.geometry.col/16;
+            check(l.modes.use_intrabc==unsigned(sb==5||sb==6));
+            if(sb==5){
+                check(u.geometry.size==3&&u.coeff.eob==1&&u.coeff.tx_type==9&&u.coeff.values[0]==1);
+                check(std::count_if(u.coeff.values.begin(),u.coeff.values.end(),[](auto x){return x!=0;})==1);++active;
+            }else check(!u.coeff.eob&&u.coeff.tx_type==0);
+            check(u.skipped==(sb==6));if(u.skipped)++skipped;++n;
+        })){}
+        check(reader.stats().leaves==8&&n==11&&active==4&&skipped==1);
+        const auto st=d.state();
+        check(st.symbols==v.state[0]&&st.range==v.state[1]&&st.value==v.state[2]&&st.remaining==v.state[3]&&st.input_bits==v.state[4]);
+    }
+}
 } // namespace
 int main(){try{
+    inter_residual();inter_tile();
     geometry();unsigned units=0,coded=0,skipped=0,leaves=0,txs=0;
     for(unsigned sb:{16u,32u})for(unsigned mode=0;mode<3;++mode)for(bool adapt:{false,true})rolling(sb,mode,adapt,units,coded,skipped);
     for(unsigned sb:{16u,32u})for(bool mono:{false,true})for(bool ff:{false,true})integrated(sb,mono,ff,leaves,txs);
     check(coded>0&&skipped>0&&units==coded+skipped);
-    std::cout<<"AV1 residual traversal: 12 rolling fixtures, "<<units<<" transforms ("<<coded<<" coded, "<<skipped<<" skipped), 8 integrated tiles, "<<leaves<<" leaves, "<<txs<<" tile transforms PASS\n";return 0;
+    std::cout<<"AV1 residual traversal: 12 rolling fixtures, "<<units<<" transforms ("<<coded<<" coded, "<<skipped<<" skipped), 8 integrated tiles, "<<leaves<<" leaves, "<<txs<<" tile transforms, inter residual geometry and active IntraBC tiles PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

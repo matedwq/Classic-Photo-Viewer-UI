@@ -32,7 +32,7 @@ public:
     void read(Av1RangeDecoder&,const Av1LeafPrefix&,const Visitor&);
 };
 // Same range decoder for partition, leaf prefix and residual. No reconstruction
-// or tile termination claim; active IntraBC remains explicitly unsupported.
+// or tile termination claim. IntraBC syntax and residuals are supported.
 class Av1TileResidualReader {
     Av1TilePrefixReader prefix_;
     Av1ResidualState residual_;

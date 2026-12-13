@@ -32,7 +32,42 @@ constexpr Fixture cases[]={
     {{22038552,2,1,255},{1773848912u,1690,38388,1753,63185,2351}}
 };
 }
+namespace {
+void inter_types(){
+    struct Case{std::array<unsigned,3> args;std::array<std::int64_t,6> expected;};
+    constexpr Case cases[]={
+        {{0,0,918273},{606895077u,448,64528,64527,64115,1421}},
+        {{1,0,1836546},{1972659429u,448,62894,0,64835,701}},
+        {{2,0,2754819},{2745504450u,448,36576,27415,64784,752}},
+        {{0,1,3673092},{1846059848u,448,41069,41068,65209,327}},
+        {{1,1,4591365},{78251081u,448,42592,0,65313,223}},
+        {{2,1,5509638},{3319778196u,448,56844,31414,64715,821}}
+    };
+    for(const auto& f:cases){
+        const auto [kind,adapt,seed]=f.args;
+        std::vector<std::uint8_t> raw(8192);std::uint32_t rng=seed,hash=2166136261u;
+        for(auto& x:raw){rng=rng*1664525u+1013904223u;x=static_cast<std::uint8_t>(kind==0?0:kind==1?255:rng>>24);}
+        cpv::Av1RangeDecoder d(raw,adapt!=0);cpv::Av1CoeffPrefixCdfs bank(100);
+        auto add=[&](unsigned v){hash=(hash^v)*16777619u;};
+        for(unsigned rep=0;rep<16;++rep)for(unsigned sz=0;sz<19;++sz)for(bool reduced:{false,true})for(unsigned q:{0u,100u})
+            add(bank.inter_luma_type(d,sz,reduced,q));
+        for(const auto& row:bank.inter1_rows())for(auto v:row)add(v);
+        for(auto v:bank.inter2_row())add(v);
+        for(const auto& row:bank.inter3_rows())for(auto v:row)add(v);
+        const auto st=d.state();
+        const std::array<std::int64_t,6> actual{hash,static_cast<std::int64_t>(st.symbols),st.range,st.value,st.remaining,static_cast<std::int64_t>(st.input_bits)};
+        check(actual==f.expected);
+    }
+    for(unsigned sz=0;sz<19;++sz)for(bool reduced:{false,true})for(unsigned type=0;type<16;++type){
+        const unsigned w=dims[sz][0],h=dims[sz][1],mx=std::max(w,h),mn=std::min(w,h);
+        const bool allowed=type==0||(mx<=32&&((reduced||mx==32)?type==9:mn==16?type<12:true));
+        check(cpv::av1_inter_chroma_tx_type(sz,reduced,false,type)==(allowed?type:0));
+        check(cpv::av1_inter_chroma_tx_type(sz,reduced,true,type)==0);
+    }
+}
+}
 int main(){try{
+    inter_types();
     unsigned id=0;
     for(const auto& f:cases){
         ++id;const auto [seed,kind,adapt,q]=f.args;
@@ -74,5 +109,5 @@ int main(){try{
     raw.fill(255);cpv::Av1RangeDecoder e(raw,false);cpv::Av1CoeffPrefixCdfs b(100);
     p=cpv::read_av1_coeff_prefix(e,b,c,false,false,100,0,-1,0);
     check(p.all_zero&&p.tx_type==0&&p.eob==0&&e.state().symbols==1);
-    std::cout<<"AV1 coefficient prefix: "<<std::size(cases)<<" streams, all 65 zero contexts, intra TX sets and EOB gating PASS\n";return 0;
+    std::cout<<"AV1 coefficient prefix: "<<std::size(cases)<<" streams, all 65 zero contexts, intra/inter TX sets and EOB gating PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -57,4 +57,12 @@ Av1SignedCoefficients Av1ResidualCdfs::read(Av1RangeDecoder& d,const Av1CoeffCon
     const auto p=read_av1_coeff_prefix(d,prefix,c,reduced,lossless,q,y,filter,uv);
     return signs.read(d,c,levels.read(d,c.tx_size,p.tx_type,c.plane,p.eob));
 }
+Av1SignedCoefficients Av1ResidualCdfs::read_inter(Av1RangeDecoder& d,const Av1CoeffContext& c,bool reduced,bool lossless,unsigned q,unsigned luma_type){
+    if(q>255||luma_type>15)throw std::runtime_error("AV1 inter coefficient mode");
+    if(prefix.all_zero(d,c))return signs.read(d,c,levels.read(d,c.tx_size,0,c.plane,0));
+    unsigned type=c.plane?av1_inter_chroma_tx_type(c.tx_size,reduced,lossless,luma_type):prefix.inter_luma_type(d,c.tx_size,reduced,q);
+    if(lossless)type=0;
+    const unsigned eob=prefix.eob(d,c.tx_size,type,c.plane);
+    return signs.read(d,c,levels.read(d,c.tx_size,type,c.plane,eob));
+}
 } // namespace cpv

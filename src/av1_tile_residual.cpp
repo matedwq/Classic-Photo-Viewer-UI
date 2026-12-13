@@ -25,7 +25,7 @@ std::vector<Av1ResidualTx> av1_residual_plan(const Av1Sequence& s,const Av1Frame
     if(s.sx>1||s.sy>1||s.mono>1||s.sb128>1||!f.mi_rows||!f.mi_cols||f.mi_rows>16384||f.mi_cols>16384||
        p.row>=f.mi_rows||p.col>=f.mi_cols||p.width!=b.mi_width||p.height!=b.mi_height||
        p.visible_width!=std::min(p.width,f.mi_cols-p.col)||p.visible_height!=std::min(p.height,f.mi_rows-p.row)||
-       l.modes.use_intrabc||l.tx.deferred_intrabc||b.lossless>1||b.skip>1)
+       l.modes.use_intrabc>1||l.tx.deferred_intrabc||b.lossless>1||b.skip>1)
         throw std::runtime_error("AV1 residual leaf geometry");
     const unsigned block=block_size(p.width,p.height),sb=s.sb128?32:16;
     if(p.width>sb||p.height>sb||p.row%sb+p.height>sb||p.col%sb+p.width>sb)
@@ -35,6 +35,10 @@ std::vector<Av1ResidualTx> av1_residual_plan(const Av1Sequence& s,const Av1Frame
     const auto y=av1_coeff_geometry(l.tx.size);
     if(y.width!=l.tx.width||y.height!=l.tx.height||(b.lossless&&l.tx.size!=0))
         throw std::runtime_error("AV1 residual luma TX geometry");
+    const bool inter=l.modes.use_intrabc!=0;
+    if(inter&&(l.inter_tx.width!=p.width||l.inter_tx.height!=p.height||
+              l.inter_tx.sizes.size()!=p.width*p.height))
+        throw std::runtime_error("AV1 residual inter TX map");
     const unsigned nx=std::max(1u,p.width/16),ny=std::max(1u,p.height/16);
     const unsigned chunk=nx>1||ny>1?12u:block;
     std::vector<Av1ResidualTx> out;
@@ -44,8 +48,34 @@ std::vector<Av1ResidualTx> av1_residual_plan(const Av1Sequence& s,const Av1Frame
         const unsigned sz=b.lossless?0u:plane?chroma_tx(pb):l.tx.size;
         const auto g=av1_coeff_geometry(sz);
         const unsigned tw=g.width/4,th=g.height/4,cw=blocks[pc][0],ch=blocks[pc][1];
-        if(tw>cw||th>ch||cw%tw||ch%th)throw std::runtime_error("AV1 residual TX tiling");
         const unsigned r0=(p.row+16*cy)>>sy,c0=(p.col+16*cx)>>sx,r1=f.mi_rows>>sy,c1=f.mi_cols>>sx;
+        if(inter&&!plane&&!b.lossless){
+            // transform_tree starts at the entire chunk, not a raster scan of
+            // the smallest leaves. Split the long dimension first, then quads.
+            auto walk=[&](auto&& self,unsigned r,unsigned c,unsigned w,unsigned h)->void{
+                if(r0+r>=r1||c0+c>=c1)return;
+                const unsigned ry=16*cy+r,cx0=16*cx+c;
+                const int id=l.inter_tx.sizes.at(ry*p.width+cx0);
+                if(id<0)throw std::runtime_error("AV1 residual unwritten inter TX");
+                const auto g=av1_coeff_geometry(static_cast<unsigned>(id));
+                if(w<=g.width/4&&h<=g.height/4){
+                    unsigned tx=0;
+                    for(;tx<19;++tx){const auto v=av1_coeff_geometry(tx);if(v.width==4*w&&v.height==4*h)break;}
+                    if(tx>=19)throw std::runtime_error("AV1 residual inter tree size");
+                    const unsigned vw=std::min(w,c1-c0-c),vh=std::min(h,r1-r0-r);
+                    for(unsigned y=0;y<vh;++y)for(unsigned x=0;x<vw;++x)
+                        if(l.inter_tx.sizes.at((ry+y)*p.width+cx0+x)!=id)throw std::runtime_error("AV1 residual inter map mismatch");
+                    out.push_back({0,r0+r,c0+c,tx,vw,vh,p.width*4,p.height*4});
+                }else if(w>h){self(self,r,c,w/2,h);self(self,r,c+w/2,w/2,h);}
+                else if(h>w){self(self,r,c,w,h/2);self(self,r+h/2,c,w,h/2);}
+                else if(w>1){self(self,r,c,w/2,h/2);self(self,r,c+w/2,w/2,h/2);
+                    self(self,r+h/2,c,w/2,h/2);self(self,r+h/2,c+w/2,w/2,h/2);}
+                else throw std::runtime_error("AV1 residual inter tree depth");
+            };
+            walk(walk,0,0,cw,ch);
+            continue;
+        }
+        if(tw>cw||th>ch||cw%tw||ch%th)throw std::runtime_error("AV1 residual TX tiling");
         for(unsigned r=0;r<ch;r+=th)for(unsigned c=0;c<cw;c+=tw){
             const unsigned row=r0+r,col=c0+c;
             if(row>=r1||col>=c1)continue;
@@ -88,6 +118,10 @@ void Av1ResidualState::read(Av1RangeDecoder& d,const Av1LeafPrefix& l,const Visi
             throw std::runtime_error("AV1 residual leaf outside SB");
         const auto plan=av1_residual_plan(s_,f_,l);
         const unsigned q=av1_residual_qindex(q_,l.block,true);
+        const bool inter=l.modes.use_intrabc!=0;
+        // Transform types are local to this leaf; chroma references luma
+        // already decoded in the current chunk (shared 4x4 chroma clamped).
+        std::vector<int> types(inter?p.width*p.height:0,-1);
         for(const auto& t:plan){
             auto& a=planes_[t.plane];
             if(t.row<a.sb_row||t.col<a.col0||t.row>=a.row1||t.col>=a.col1||t.row-a.sb_row+t.visible_height>a.left.size()||
@@ -99,9 +133,23 @@ void Av1ResidualState::read(Av1RangeDecoder& d,const Av1LeafPrefix& l,const Visi
             Av1ResidualUnit u;u.geometry=t;u.skipped=l.block.skip!=0;
             if(u.skipped){
                 u.coeff={t.size,0,0,std::vector<std::int32_t>(av1_coeff_geometry(t.size).count),{}};
+            }else if(inter){
+                unsigned inherited=0;
+                if(t.plane){
+                    const unsigned y=std::max(p.row,t.row<<s_.sy)-p.row,x=std::max(p.col,t.col<<s_.sx)-p.col;
+                    if(y>=p.visible_height||x>=p.visible_width||types[y*p.width+x]<0)
+                        throw std::runtime_error("AV1 residual missing luma type");
+                    inherited=static_cast<unsigned>(types[y*p.width+x]);
+                }
+                u.coeff=bank_.read_inter(d,c,h_.reduced_tx_set!=0,l.block.lossless!=0,q,inherited);
             }else{
                 u.coeff=bank_.read(d,c,h_.reduced_tx_set!=0,l.block.lossless!=0,q,
                     static_cast<unsigned>(l.modes.y_mode),l.tools.filter_mode,t.plane?static_cast<unsigned>(l.modes.uv_mode):0u);
+            }
+            if(inter&&!t.plane){
+                for(unsigned y=t.row-p.row;y<t.row-p.row+t.visible_height;++y)
+                    for(unsigned x=t.col-p.col;x<t.col-p.col+t.visible_width;++x)
+                        types.at(y*p.width+x)=static_cast<int>(u.coeff.tx_type);
             }
             std::fill(above.begin(),above.end(),u.coeff.neighbor);
             std::fill(left.begin(),left.end(),u.coeff.neighbor);
