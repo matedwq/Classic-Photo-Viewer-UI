@@ -1,5 +1,6 @@
 #include "av1_grain_header.hpp"
 #include "av1_first_tx_size.hpp"
+#include "av1_intrabc.hpp"
 #include "av1_restoration.hpp"
 #include "av1_tile_group.hpp"
 #include "av1_obu.hpp"
@@ -39,6 +40,15 @@ int main(int argc,char** argv){try{
         (void)cpv::read_av1_restoration(decoder,lr,s,a,fheader,v.mi_y0,v.mi_x0);
         const auto b=cpv::read_av1_first_block(decoder,s,a,q,fheader,v.mi_y0,v.mi_x0);
         const auto m=cpv::read_av1_intra_prefix(decoder,s,a,b,v.mi_y0,v.mi_x0);
+        if(m.use_intrabc){
+            // The first leaf has no earlier decoded block in this tile.
+            const cpv::Av1IntrabcGeometry geo{v.mi_y0,v.mi_x0,b.mi_width*4,b.mi_height*4,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1,bool(s.sb128),bool(m.has_chroma),bool(s.sx),bool(s.sy)};
+            cpv::Av1IntrabcCdf cdf;
+            const auto pred=cpv::av1_intrabc_predictor(geo,{},{});
+            const auto mv=cpv::av1_intrabc_add(pred,cpv::read_av1_intrabc_difference(decoder,cdf));
+            if(!cpv::av1_intrabc_valid(geo,mv))throw std::runtime_error("AV1 invalid first-tile IntraBC source");
+            throw std::runtime_error("AV1 first-tile IntraBC invariant");
+        }
         const auto z=cpv::read_av1_intra_tools(decoder,s,a,b,m);
         const auto maps=cpv::read_av1_palette_maps(decoder,s,a,b,z,v.mi_y0,v.mi_x0);
         const auto tx=cpv::read_av1_first_tx_size(decoder,b,fheader,maps);

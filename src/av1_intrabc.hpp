@@ -1,0 +1,26 @@
+#pragma once
+#include "av1_range.hpp"
+#include <array>
+namespace cpv {
+// Motion vectors in eighth-luma-pixel units, row then column.
+struct Av1Displacement { int row{},col{}; };
+struct Av1IntrabcCdf {
+    std::array<std::uint16_t,5> joint{4096,11264,19328,32768,0};
+    struct Component {
+        std::array<std::uint16_t,3> sign{16384,32768,0},class0{27648,32768,0};
+        std::array<std::uint16_t,12> cls{28672,30976,31858,32320,32551,32656,32740,32757,32762,32767,32768,0};
+        std::array<std::array<std::uint16_t,3>,10> bits{{{17408,32768,0},{17920,32768,0},{18944,32768,0},{20480,32768,0},{22528,32768,0},{24576,32768,0},{28672,32768,0},{29952,32768,0},{29952,32768,0},{30720,32768,0}}};
+    };
+    std::array<Component,2> component{};
+};
+struct Av1IntrabcGeometry {
+    unsigned row{},col{},width{},height{}; // row/col in MI units; block size in pixels
+    unsigned row_start{},row_end{},col_start{},col_end{}; // tile MI bounds
+    bool sb128{},has_chroma{},sx{},sy{};
+};
+// Persistent tile CDF bank; caller supplies candidate stack entries from traversal.
+Av1Displacement read_av1_intrabc_difference(Av1RangeDecoder&,Av1IntrabcCdf&);
+Av1Displacement av1_intrabc_predictor(const Av1IntrabcGeometry&,Av1Displacement nearest,Av1Displacement near);
+Av1Displacement av1_intrabc_add(Av1Displacement predictor,Av1Displacement difference);
+bool av1_intrabc_valid(const Av1IntrabcGeometry&,Av1Displacement) noexcept;
+}

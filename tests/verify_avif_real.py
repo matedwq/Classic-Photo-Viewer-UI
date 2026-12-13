@@ -850,6 +850,7 @@ def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intr
                         uvmapping=map_plane(len(ucolors),cw,ch,cvw,cvh,1)
                         map_rows.append([tid,ibc,symbols,width,value,remain,pos,*ymapping,*uvmapping])
                         if tx_sizes:
+                            require(not ibc,"invalid first-tile IntraBC: no previous source")
                             tx_id=tw=th=tx_depth=coded=0
                             if not ibc:
                                 # Normative geometry and first-leaf context zero.
@@ -1089,7 +1090,9 @@ def main():
         tx_rows=[v for row in report["positive"] for v in row["tx_expected"]["tx"]]
         require(len(tx_rows)==len(map_rows),"first TX size tile coverage")
         require(any(v[6] for v in tx_rows),"mandatory actual coded TX depth")
+        require(not any(v[1] for v in tx_rows),"first-tile IntraBC conformance")
         print("First TX sizes:",len(tx_rows),"coded:",sum(v[6] for v in tx_rows),"split:",sum(v[5]>0 for v in tx_rows),"deferred IntraBC:",sum(v[1] for v in tx_rows),flush=True)
+        print("IntraBC frame permission:",sum(bool(row["frame_prefix_expected"]["intrabc"]) for row in report["positive"]),"first-leaf active: 0 (no legal reference)",flush=True)
         require(report["intra_tool_coverage"]["uv_v_delta"]>0,"mandatory real UV V-delta palette regression coverage")
         print("UV V palette coding:",report["intra_tool_coverage"],flush=True)
         print("Intra tools:",len(tool_rows),"Y palettes:",sum(v[8]>0 for v in tool_rows),"UV palettes:",sum(v[9+v[8]]>0 for v in tool_rows),"Filter Intra:",sum(v[2]>=0 for v in tool_rows),"IntraBC deferred:",sum(v[1] for v in tool_rows),flush=True)
