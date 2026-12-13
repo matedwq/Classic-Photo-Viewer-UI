@@ -109,7 +109,7 @@ void inter_residual(){
     unsigned n=0;
     state.read(d,l,[&](const Av1LeafPrefix&,const Av1ResidualUnit& u){
         same_tx(u.geometry,plan.at(n++));check(!u.skipped&&u.coeff.tx_type==9&&u.coeff.eob==1&&u.coeff.values[0]==1);
-    });check(n==9&&d.state().symbols==45);
+    });check(n==9&&d.state().symbols==43); // 7 luma * 5 + 2 chroma * 4
     l.block.skip=1;l.inter_tx.sizes.assign(256,4);l.tx={false,4,64,64,0,0};
     Av1RangeDecoder z(raw,false);Av1ResidualState skip(s,f,q,h,0,16,0,16);skip.begin_sb(0,0);n=0;
     skip.read(z,l,[&](const Av1LeafPrefix&,const Av1ResidualUnit& u){check(u.skipped&&!u.coeff.eob&&!u.coeff.neighbor.level&&!u.coeff.neighbor.dc);++n;});
