@@ -85,6 +85,78 @@ def obus(data):
         pos += size
     return rows
 
+def primary_id(data):
+    m,e = one(data,0,len(data),b"meta")
+    p,e = one(data,m+4,e,b"pitm")
+    raw = data[p:e]
+    require(len(raw)>=4 and raw[1:4]==b"\0\0\0", "oracle pitm flags")
+    require((raw[0]==0 and len(raw)==6) or (raw[0]==1 and len(raw)==8), "oracle pitm version/size")
+    item = int.from_bytes(raw[4:],"big")
+    require(item>0,"oracle pitm id")
+    return item
+
+def trace_sequence(ff, src, log, still, conf, fmt, profile):
+    # Compare against the independent FFmpeg coded-bitstream reader, not
+    # its demuxer's potentially synthesized codec extradata.
+    cmd = [ff,"-hide_banner","-loglevel","info","-i",str(src),"-map","0:v:0",
+           "-c:v","copy","-bsf:v","trace_headers","-f","null","-"]
+    result = subprocess.run(cmd,capture_output=True,timeout=90)
+    trace = result.stderr.decode(errors="replace")
+    log.write_text(trace)
+    require(result.returncode==0,src.name+" trace_headers failed")
+    fields = {}
+    for k,v in re.findall(r"\]\s+\d+\s+(\w+(?:\[\d+\])?)\s+[01]+\s*=\s*(\d+)\s*$",trace,re.M):
+        fields.setdefault(k,set()).add(int(v))
+    def exact(key, value, default=None):
+        actual=fields.get(key,{default} if default is not None else set())
+        require(actual=={value},f"{src.name} trace {key}: {actual} != {value}")
+    depth,mono,sx,sy = pixel_format(fmt)
+    require(len(conf)>=4 and conf[0]==0x81,src.name+" av1C marker/version")
+    require(conf[1]>>5==profile,src.name+" av1C profile vs decoder")
+    require(((conf[2]>>4)&1,(conf[2]>>3)&1,(conf[2]>>2)&1)==(mono,sx,sy),
+            src.name+" av1C monochrome/subsampling vs decoder")
+    require(((conf[2]>>6)&1,(conf[2]>>5)&1)==(int(depth>8),int(depth==12)),
+            src.name+" av1C depth vs decoder")
+    require(conf[3]&0xe0==0 and (conf[3]&0x10 or not conf[3]&15),
+            src.name+" av1C delay/reserved bits")
+    exact("seq_profile",profile)
+    exact("seq_level_idx[0]",conf[1]&31)
+    exact("seq_tier[0]",conf[2]>>7,0)
+    exact("high_bitdepth",int(depth>8))
+    exact("twelve_bit",int(depth==12),0)
+    exact("mono_chrome",mono,0 if profile==1 else None)
+    exact("subsampling_x",sx,sx) # omitted where implied by profile/color config
+    exact("subsampling_y",sy,sy)
+    exact("chroma_sample_position",conf[2]&3,0)
+    exact("reduced_still_picture_header",still)
+    if still:
+        exact("still_picture",1)
+    return {k:sorted(v) for k,v in fields.items() if k in {
+        "seq_profile","seq_level_idx[0]","seq_tier[0]","high_bitdepth","twelve_bit",
+        "mono_chrome","subsampling_x","subsampling_y","chroma_sample_position",
+        "still_picture","reduced_still_picture_header"}}
+
+def extradata_evidence(stream, conf, payload, version):
+    # FFmpeg 6.1 MOV still-AVIF demux path does not parse iprp/ipco;
+    # find_stream_info can instead derive extradata from the packet.
+    # Newer versions expose av1C itself. Do not compare different objects.
+    rows = obus(payload)
+    sequences = [payload[start:pos+size] for kind,start,pos,size in rows if kind==1]
+    require(len(sequences)==1,"oracle expected exactly one sequence header")
+    actual = stream.get("extradata_hash","").lower()
+    size = int(stream.get("extradata_size",0))
+    if actual=="sha256:"+sha(conf) and size==len(conf):
+        mode="av1C"
+    elif actual=="sha256:"+sha(sequences[0]) and size==len(sequences[0]):
+        mode="packet_sequence_obu"
+    elif len(conf)>4 and actual=="sha256:"+sha(conf[4:]) and size==len(conf)-4:
+        mode="config_obus"
+    elif version.startswith("6.1.") and not actual and size==0:
+        mode="not_exported_by_6.1"
+    else:
+        raise RuntimeError(f"unexpected ffprobe extradata: version={version}, size={size}, hash={actual}, av1C={conf.hex()}, sequence={sequences[0].hex()}")
+    return {"mode":mode,"size":size,"hash":actual,"sequence_sha256":sha(sequences[0])}
+
 def pixel_format(fmt):
     if fmt.startswith("gray"):
         return (int(re.search(r"\d+",fmt).group()) if fmt != "gray" else 8,1,1,1)
@@ -139,12 +211,20 @@ def main():
                 require(packet["data_hash"].lower()=="sha256:"+digest,stem+" reference packet hash")
                 cp,ce = config_location(data)
                 conf = data[cp:ce]
-                require(len(conf)>=4 and stream["extradata_hash"].lower()=="sha256:"+sha(conf),
-                        stem+" reference configuration bytes")
+                version=tools["ffprobe"]["version"].splitlines()[0].split()[2]
+                (root/(stem+"-ffprobe.json")).write_text(json.dumps(ref,indent=2)+"\n")
+                (root/(stem+"-av1C.hex")).write_text(conf.hex()+"\n")
                 depth,mono,sx,sy = pixel_format(fmt)
                 profile = {"Main":0,"High":1,"Professional":2}[stream["profile"]]
-                expected = {"id":int(stream["id"],0),"width":w,"height":h,
-                            "profile":profile,"level":conf[1]&31,"depth":depth,"monochrome":mono,
+                trace=trace_sequence(ff,src,root/(stem+"-trace.log"),still,conf,fmt,profile)
+                extra=extradata_evidence(stream,conf,payload,version)
+                item_id=primary_id(data)
+                # FFmpeg 6.1 assigns sequential stream IDs rather than
+                # container item IDs; compare to the independent pitm walker.
+                if not version.startswith("6.1."):
+                    require(int(stream["id"],0)==item_id,stem+" ffprobe primary id")
+                expected = {"id":item_id,"width":w,"height":h,
+                            "profile":profile,"level":trace["seq_level_idx[0]"][0],"depth":depth,"monochrome":mono,
                             "subsampling_x":sx,"subsampling_y":sy,"bytes":n,
                             "extents":[[pos,n]],"obus":obus(payload)}
                 # Actual decodability triangulated by independent decoders.
@@ -163,6 +243,7 @@ def main():
                 require(output.read_bytes()==payload and src.read_bytes()==data,stem+" native bytes/source")
                 report["positive"].append({"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
+                    "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
                 save()
                 print(stem,"container/packet/config/OBU PASS",flush=True)

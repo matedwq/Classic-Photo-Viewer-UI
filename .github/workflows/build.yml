@@ -678,7 +678,12 @@ jobs:
         if: always()
         with:
           name: AVIF-real-Linux-P3.3a2.2
-          path: ${{ env.CPV_SOURCE }}/build/avif-real/report.json
+          path: |
+            ${{ env.CPV_SOURCE }}/build/avif-real/report.json
+            ${{ env.CPV_SOURCE }}/build/avif-real/*-ffprobe.json
+            ${{ env.CPV_SOURCE }}/build/avif-real/*-av1C.hex
+            ${{ env.CPV_SOURCE }}/build/avif-real/*-trace.log
+            ${{ env.CPV_SOURCE }}/build/avif-real/fixtures/*.avif
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
