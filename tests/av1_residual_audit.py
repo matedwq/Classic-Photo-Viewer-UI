@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import random
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -359,16 +360,37 @@ def screen_tools(build,revision):
     print("Screen diagnostic: verified extracted FFmpeg/ffprobe SDK",flush=True)
     return (*tools,env)
 
+def screen_cross_rows(raw,sb):
+    require(sb in (64,128),"screen superblock size")
+    # Coordinates are MI units and displacement is in eighth-pixel units.
+    # Count references whose entire nominal source block ends before the
+    # destination superblock row; a negative vertical vector alone is not enough.
+    return sum(ibc and (r*4+dy//8+h*4 <= (r*4//sb)*sb)
+               for (r,c),(w,h,skip,ibc,dy,dx) in block_records(raw).items())
+
+def screen_gate(rows):
+    require(len(rows)==5 and len({v["file"] for v in rows})==5,"screen qualification fixture count")
+    require(all(v["status"]=="EXACT" and v["exit"]==0 and
+                v["coverage"]["tiles"]==1 and v["blocks"]["intrabc"]>0 and
+                v["blocks"]["exact"] and v["coefficients"]["reference_transforms"]>0 and
+                v["coefficients"]["exact"]==v["coefficients"]["reference_transforms"] and
+                v["palettes"]["exact"] for v in rows),"strict screen coefficient/block/palette parity")
+    for fmt in ("gray","yuv420p"):
+        subset=[v for v in rows if v["format"]==fmt]
+        require(subset and all(sum(v["blocks"][k] for v in subset)>0 for k in
+                    ("intrabc","intrabc_skipped","intrabc_coded","cross_sb_row")),
+                "screen active coded/skip/cross-row coverage: "+fmt)
+
 def targeted(build,root,fixtures,manifest,exe,report,save):
-    """Separate exploratory corpus: retain every case, including no-coverage or mismatch.
-    Never call a diagnostic a qualification PASS. Existing 31 strict files stay strict.
+    """Strict separate screen corpus; preserve mismatch reports before rejecting.
+    Existing 31-file baseline is unchanged.
     """
     ff,fp,ff_env=screen_tools(build,manifest["revision"])
     cases=[("mono-repeat", "gray",1,20,0),("mono-lossless","gray",1,0,0),
            ("mono-edited","gray",0,20,1),("color-repeat","yuv420p",1,20,0),
            ("color-edited","yuv420p",0,26,1)]
-    manifest["intrabc_diagnostic"]=[]
-    report["intrabc_diagnostic"]=[]
+    manifest["intrabc_qualification"]=[]
+    report["intrabc_qualification"]=[]
     for name,fmt,still,crf,edited in cases:
         w,h=512,256
         rng=random.Random(42)
@@ -391,7 +413,7 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
         cmd=[ff,"-v","error","-y","-f","rawvideo","-pixel_format",fmt,
              "-video_size",f"{w}x{h}","-framerate","1","-i",raw,
              "-frames:v","1","-pix_fmt",fmt,"-c:v","libaom-av1","-usage","allintra",
-             "-cpu-used","2","-threads","1","-still-picture",str(still),
+             "-cpu-used","2","-threads","1","-tiles","1x1","-still-picture",str(still),
              "-crf",str(crf),"-b:v","0","-aom-params",
              "tune-content=screen:enable-intrabc=1"+(":lossless=1" if not crf else ""),
              "-f","avif",src]
@@ -404,6 +426,15 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
         stream,packet=info["streams"][0],info["packets"][0]
         require(stream["codec_name"]=="av1" and stream["pix_fmt"]==fmt and
                 (stream["width"],stream["height"])==(w,h),"screen format")
+        # Independently check the coded sequence superblock flag and frame
+        # permission, not just the encoder options or native parser result.
+        header=run([ff,"-hide_banner","-loglevel","info","-i",src,"-map","0:v:0",
+                    "-c:v","copy","-bsf:v","trace_headers","-f","null","-"],
+                   env=ff_env).stderr.decode(errors="replace")
+        flags=set(re.findall(r"\buse_128x128_superblock\s+[01]+\s*=\s*([01])\s*$",header,re.M))
+        permission=set(re.findall(r"\ballow_intrabc\s+[01]+\s*=\s*([01])\s*$",header,re.M))
+        require(len(flags)==1 and permission=={"1"},"screen header coverage: "+src.name)
+        sb=128 if flags=={"1"} else 64
         pos,size=int(packet["pos"]),int(packet["size"])
         payload=data[pos:pos+size]
         require(len(payload)==size and packet["data_hash"].lower()=="sha256:"+digest(payload),"screen packet hash")
@@ -423,17 +454,21 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
         stem.with_suffix(".reference.txt").write_bytes(ref.stdout)
         stem.with_suffix(".native-error.txt").write_bytes(native.stderr)
         # Parse partial traces only where structurally valid, preserving output and error.
-        entry={"file":src.name,"sha256":digest(data),"obu_sha256":digest(payload),
+        entry={"file":src.name,"format":fmt,"sb":sb,"sha256":digest(data),"obu_sha256":digest(payload),
                "native_sha256":digest(native.stdout),"reference_sha256":digest(ref.stdout),
                "exit":native.returncode,"native_error":native.stderr.decode(errors="replace")[-1000:],
                "encoder_command":[str(v) for v in cmd]}
         blocks=block_compare(native.stdout,ref.stdout)
+        blocks["cross_sb_row"]=screen_cross_rows(ref.stdout,sb)
         require(blocks["reference_leaves"]>0,"empty screen reference")
         entry["blocks"]=blocks
         try:
             entry["coefficients"]=compare(trace(native.stdout),trace(ref.stdout,True))
             entry["palettes"]=palette_compare(native.stdout,ref.stdout)
+            entry["coverage"]=native_coverage(native.stdout,1,native.returncode==0)
             exact=(native.returncode==0 and blocks["exact"] and
+                   entry["coverage"]["leaves"]==blocks["reference_leaves"] and
+                   entry["coverage"]["skipped_leaves"]==blocks["skipped"] and
                    entry["coefficients"]["first_difference"] is None and entry["palettes"]["exact"])
         except RuntimeError as e:
             if native.returncode==0:
@@ -441,30 +476,56 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
             entry["partial_trace_error"]=str(e)
             exact=False
         entry["status"]="EXACT" if exact else "MISMATCH"
-        report["intrabc_diagnostic"].append(entry)
-        manifest["intrabc_diagnostic"].append({k:entry[k] for k in
-            ("file","sha256","obu_sha256","native_sha256","exit","status","blocks")})
+        report["intrabc_qualification"].append(entry)
+        manifest["intrabc_qualification"].append({k:entry[k] for k in
+            ("file","format","sb","sha256","obu_sha256","native_sha256","exit","status","blocks")})
         obu.unlink()
         ivf.unlink()
         save()
-        print("Screen diagnostic:",src.name,entry["status"],json.dumps(blocks,sort_keys=True),
+        print("Screen qualification:",src.name,entry["status"],json.dumps(blocks,sort_keys=True),
               "native error:",entry["native_error"],flush=True)
-    rows=report["intrabc_diagnostic"]
+    rows=report["intrabc_qualification"]
     counts={k:sum(v["blocks"][k] for v in rows) for k in
-            ("intrabc","skipped","intrabc_skipped","intrabc_coded","intrabc_nonzero_row")}
+            ("intrabc","skipped","intrabc_skipped","intrabc_coded","intrabc_nonzero_row","cross_sb_row")}
     report["intrabc_coverage"]=counts
-    report["intrabc_diagnostic_status"]="DIAGNOSTIC_COMPLETE" if counts["intrabc"] and counts["skipped"] else "INSUFFICIENT_COVERAGE"
+    report["intrabc_status"]="FAIL"
     report["intrabc_exact_files"]=sum(v["status"]=="EXACT" for v in rows)
-    print("Screen diagnostic summary:",report["intrabc_diagnostic_status"],
-          json.dumps(counts,sort_keys=True),report["intrabc_exact_files"],"/",len(rows),"exact; not qualification PASS",flush=True)
-    require(len(rows)==len(cases),"screen diagnostic incomplete")
-    require(counts["intrabc"]>0 and counts["skipped"]>0,"screen corpus lacks active IntraBC or skip")
+    report["intrabc_exact_transforms"]=sum(v.get("coefficients",{}).get("exact",0) for v in rows)
+    report["intrabc_reference_transforms"]=sum(v.get("coefficients",{}).get("reference_transforms",0) for v in rows)
+    save()
+    print("Screen qualification summary:",json.dumps(counts,sort_keys=True),
+          report["intrabc_exact_files"],"/",len(rows),"exact files;",
+          report["intrabc_exact_transforms"],"/",report["intrabc_reference_transforms"],"exact transforms",flush=True)
+    screen_gate(rows)
+    report["intrabc_status"]="PASS"
+    manifest["intrabc_status"]="PASS"
+    manifest["intrabc_coverage"]=counts
+    print("Strict real IntraBC / Skip qualification: 5/5 PASS",flush=True)
 
 def comparator_self_test():
     blk=b"BLOCK 0 16 4 4 1 1 0 -512\n"
     require(block_compare(blk,blk)["exact"],"block comparator exact")
     require(not block_compare(blk,blk.replace(b"-512",b"-520"))["exact"],"block comparator vector")
     require(not block_compare(blk,blk.replace(b"4 4 1 1",b"4 4 0 1"))["exact"],"block comparator skip")
+    cross=b"BLOCK 16 0 4 4 1 1 -512 0\nBLOCK 24 0 4 4 1 1 -128 0\n"
+    require(screen_cross_rows(cross,64)==1 and screen_cross_rows(cross,128)==0,
+            "cross-superblock-row coverage")
+    gate_rows=[]
+    for i in range(5):
+        gate_rows.append({"file":str(i),"format":"gray" if i<3 else "yuv420p",
+                          "status":"EXACT","exit":0,"coverage":{"tiles":1},
+                          "blocks":{"intrabc":2,"intrabc_skipped":1,"intrabc_coded":1,"cross_sb_row":1,"exact":True},
+                          "coefficients":{"reference_transforms":1,"exact":1},"palettes":{"exact":True}})
+    screen_gate(gate_rows)
+    for key,value in (("status","MISMATCH"),("exit",2)):
+        bad=[dict(v) for v in gate_rows]
+        bad[0][key]=value
+        try:
+            screen_gate(bad)
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError("strict screen gate accepted "+key)
     sample = b"PAL 0 0 0 2 2 1 10 20\nMAP 0 0 0 2 1 0 1\n"
     require(palette_compare(sample,sample)["exact"], "palette comparator exact")
     require(not palette_compare(sample,sample.replace(b"10 20",b"10 21"))["exact"], "palette comparator colors")
@@ -581,7 +642,7 @@ def main():
         require(report["palette"]["maps"] == report["coverage"]["y_palettes"] + report["coverage"]["uv_palettes"],
                 "palette map count")
         targeted(build,root,fixtures,manifest,exe,report,save)
-        report["status"] = "PASS"  # strict baseline + completed diagnostic, not targeted exact parity
+        report["status"] = "PASS"  # strict baseline and strict screen corpus
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
     except Exception as e:

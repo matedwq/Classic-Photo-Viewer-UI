@@ -160,8 +160,17 @@ foreach ($row in $manifest.positive) {
     Remove-Item -LiteralPath $resOut,$resErr -Force
     $rows += [pscustomobject]@{file=$row.file;status='PASS';residual_audit=$row.residual_audit;sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot;quantization=$quantGot;filter_header=$filterGot;grain_header=$grainGot;tile_groups=$groupsGot;range=$rangeGot;partition=$partitionGot;restoration=$restGot;first_block=$blockGot;intra=$intraGot;intra_tools=$toolsGot;palette_maps=$mapsGot;first_tx_size=$txGot}
 }
-if (@($manifest.intrabc_diagnostic).Count -ne 5) { throw 'Screen diagnostic fixture count' }
-foreach ($row in $manifest.intrabc_diagnostic) {
+if ($manifest.intrabc_status -ne 'PASS' -or @($manifest.intrabc_qualification).Count -ne 5) { throw 'Screen strict qualification missing' }
+foreach ($fmt in @('gray','yuv420p')) {
+    $subset = @($manifest.intrabc_qualification | Where-Object { $_.format -eq $fmt })
+    if ($subset.Count -eq 0) { throw "Screen format missing: $fmt" }
+    foreach ($key in @('intrabc','intrabc_skipped','intrabc_coded','cross_sb_row')) {
+        $total = ($subset | ForEach-Object { $_.blocks.$key } | Measure-Object -Sum).Sum
+        if ($total -le 0) { throw "Screen coverage missing: $fmt $key" }
+    }
+}
+foreach ($row in $manifest.intrabc_qualification) {
+    if ($row.status -ne 'EXACT' -or $row.exit -ne 0 -or -not $row.blocks.exact -or $row.blocks.intrabc -le 0) { throw 'Screen reference mismatch' }
     $src = Source $row
     Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
     $raw = & $probe $src $out
@@ -171,11 +180,11 @@ foreach ($row in $manifest.intrabc_diagnostic) {
     $hash = [Security.Cryptography.SHA256]::Create()
     try { $resDigest = ([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($normalized)))).Replace('-','').ToLowerInvariant() }
     finally { $hash.Dispose() }
-    if ($proc.ExitCode -ne $row.exit -or $resDigest -ne $row.native_sha256) { throw "$src screen diagnostic parity mismatch" }
+    if ($proc.ExitCode -ne 0 -or $resDigest -ne $row.native_sha256) { throw "$src screen strict parity mismatch" }
     Remove-Item -LiteralPath $resOut,$resErr -Force
-    $rows += [pscustomobject]@{file=$row.file;status='DIAGNOSTIC_PARITY';reference_status=$row.status;exit=$row.exit;blocks=$row.blocks;sha256=$row.sha256}
+    $rows += [pscustomobject]@{file=$row.file;status='PASS';reference_status=$row.status;exit=$row.exit;blocks=$row.blocks;sha256=$row.sha256}
 }
-Write-Output 'Screen diagnostic: 5/5 same-run native exit and trace parity (not reference qualification PASS)'
+Write-Output 'Strict real IntraBC / Skip qualification: 5/5 same-run traces PASS'
 foreach ($row in $manifest.negative) {
     $src = Source $row
     Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
@@ -185,6 +194,6 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=31;negative=30;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
 Write-Output 'Strict real residual parity and tile termination: 31/31 same-run traces PASS'
 Write-Output 'Real AVIF Windows direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS; first block model 31/31 PASS; intra prefix model 31/31 PASS; intra tools model 31/31 PASS; palette map model 31/31 PASS; first TX size model 31/31 PASS'
