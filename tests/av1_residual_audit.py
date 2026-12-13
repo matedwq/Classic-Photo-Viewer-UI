@@ -6,6 +6,7 @@ Only the test build tree contains the external decoder or instrumentation.
 import hashlib
 import json
 import os
+import random
 from pathlib import Path
 import shutil
 import struct
@@ -88,6 +89,15 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
             printf(" %u", (unsigned)pal_tmp[y * stride + x]);
     putchar('\\n');
 """ + anchor)
+    # Independent block modes, actual selected displacement and skip.
+    anchor = "        // reconstruction\n        if (t->frame_thread.pass == 1) {\n            f->bd_fn.read_coef_blocks(t, bs, b);\n        } else {\n            f->bd_fn.recon_b_intra(t, bs, intra_edge_flags, b);"
+    replace(anchor, """        printf("BLOCK %d %d %d %d %d 0 0 0", t->by, t->bx, bw4, bh4, b->skip);
+        putchar('\\n');
+""" + anchor)
+    anchor = "        read_vartx_tree(t, b, bs, bx4, by4);\n\n        // reconstruction\n        if (t->frame_thread.pass == 1) {\n            f->bd_fn.read_coef_blocks(t, bs, b);\n            b->filter2d = FILTER_2D_BILINEAR;"
+    replace(anchor, """        printf("BLOCK %d %d %d %d %d 1 %d %d", t->by, t->bx, bw4, bh4, b->skip, b->mv[0].y, b->mv[0].x);
+        putchar('\\n');
+""" + anchor)
     path.write_text(s)
     return {"recon_tmpl.c": recon_hash, "decode.c": digest(path.read_bytes())}
 
@@ -126,7 +136,7 @@ def build_reference(root):
 def trace(raw, reference=False):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ")):
+        if line.startswith(("PAL ", "MAP ", "BLOCK ")):
             continue
         if not line.startswith("TX "):
             if reference:
@@ -204,7 +214,7 @@ def native_coverage(raw, expected_tiles, complete):
             counts["skipped_leaves"] += skip
             counts["y_palettes"] += bool(ny)
             counts["uv_palettes"] += bool(nu)
-        elif kind in ("TX", "PAL", "MAP"):
+        elif kind in ("TX", "PAL", "MAP", "BLOCK"):
             require(active is not None and leaves, "transform or palette outside leaf")
         elif kind == "END":
             require(active is not None and len(fields) == 5, "tile end")
@@ -284,7 +294,140 @@ def palette_compare(native, reference):
             "y_cache_only":sum(v[2]==v[0] for k,v in b[0].items() if k[0]==0),
             "u_cache_only":sum(v[2]==v[0] for k,v in b[0].items() if k[0]==1)}
 
+def block_records(raw):
+    blocks = {}
+    for line in raw.decode("ascii").splitlines():
+        if not line.startswith("BLOCK "):
+            continue
+        vals = list(map(int,line.split()[1:]))
+        require(len(vals)==8,"block record length")
+        r,c,w,h,skip,ibc,dy,dx = vals
+        require(r>=0 and c>=0 and w in (1,2,4,8,16,32) and h in (1,2,4,8,16,32)
+                and skip in (0,1) and ibc in (0,1), "block record fields")
+        require((ibc and (dy or dx) and dy%8==dx%8==0) or
+                (not ibc and dy==dx==0), "block displacement")
+        require((r,c) not in blocks, "duplicate block")
+        blocks[(r,c)] = vals[2:]
+    return blocks
+
+def block_compare(native, reference):
+    a,b=block_records(native),block_records(reference)
+    first=next(({"location":k,"native":a.get(k),"reference":b.get(k)}
+                for k in sorted(a.keys()|b.keys()) if a.get(k)!=b.get(k)),None)
+    return {"exact":first is None,"first_difference":first,"reference_leaves":len(b),
+            "native_leaves":len(a),"intrabc":sum(v[3] for v in b.values()),
+            "skipped":sum(v[2] for v in b.values()),
+            "intrabc_skipped":sum(v[2] and v[3] for v in b.values()),
+            "intrabc_coded":sum(not v[2] and v[3] for v in b.values()),
+            "intrabc_nonzero_row":sum(v[3] and v[4]!=0 for v in b.values())}
+
+def targeted(build,root,fixtures,manifest,exe,report,save):
+    """Separate exploratory corpus: retain every case, including no-coverage or mismatch.
+    Never call a diagnostic a qualification PASS. Existing 31 strict files stay strict.
+    """
+    ff,fp=shutil.which("ffmpeg"),shutil.which("ffprobe")
+    require(ff and fp,"screen-content encoding tools")
+    cases=[("mono-repeat", "gray",1,20,0),("mono-lossless","gray",1,0,0),
+           ("mono-edited","gray",0,20,1),("color-repeat","yuv420p",1,20,0),
+           ("color-edited","yuv420p",0,26,1)]
+    manifest["intrabc_diagnostic"]=[]
+    report["intrabc_diagnostic"]=[]
+    for name,fmt,still,crf,edited in cases:
+        w,h=512,256
+        rng=random.Random(42)
+        tile=bytes(rng.randrange(16,240) for _ in range(128*64))
+        y=bytearray(tile[(j%64)*128+i%128] for j in range(h) for i in range(w))
+        if edited:
+            for j in range(64,h,64):
+                for i in range(128,w,128):
+                    for yy in range(j,j+12):
+                        for xx in range(i,i+16):
+                            k=yy*w+xx
+                            y[k]=min(235,y[k]+12)
+        if fmt!="gray":
+            for p in range(2):
+                chroma=bytes(rng.randrange(32,224) for _ in range(64*32))
+                y.extend(chroma[(j%32)*64+i%64] for j in range(h//2) for i in range(w//2))
+        raw=root/(name+".yuv")
+        raw.write_bytes(y)
+        src=fixtures/("intrabc-"+name+".avif")
+        cmd=[ff,"-v","error","-y","-f","rawvideo","-pixel_format",fmt,
+             "-video_size",f"{w}x{h}","-framerate","1","-i",raw,
+             "-frames:v","1","-pix_fmt",fmt,"-c:v","libaom-av1","-usage","allintra",
+             "-cpu-used","2","-threads","1","-still-picture",str(still),
+             "-crf",str(crf),"-b:v","0","-aom-params",
+             "tune-content=screen:enable-intrabc=1"+(":lossless=1" if not crf else ""),
+             "-f","avif",src]
+        run(cmd,timeout=180)
+        raw.unlink()
+        data=src.read_bytes()
+        info=json.loads(run([fp,"-v","error","-select_streams","v:0","-show_streams",
+                             "-show_packets","-show_data_hash","sha256","-of","json",src]).stdout)
+        require(len(info["streams"])==len(info["packets"])==1,"screen single packet")
+        stream,packet=info["streams"][0],info["packets"][0]
+        require(stream["codec_name"]=="av1" and stream["pix_fmt"]==fmt and
+                (stream["width"],stream["height"])==(w,h),"screen format")
+        pos,size=int(packet["pos"]),int(packet["size"])
+        payload=data[pos:pos+size]
+        require(len(payload)==size and packet["data_hash"].lower()=="sha256:"+digest(payload),"screen packet hash")
+        stem=root/src.stem
+        obu=stem.with_suffix(".obu")
+        run([build/"avif_container_probe",src,obu])
+        require(obu.read_bytes()==payload and src.read_bytes()==data,"screen native payload")
+        ivf=stem.with_suffix(".ivf")
+        ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",w,h,1,1,1,0)
+                        +struct.pack("<IQ",len(payload),0)+payload)
+        ref=run([exe,"--threads","1","--framedelay","1","--demuxer","ivf",
+                 "--muxer","null","-i",ivf,"-o","/dev/null"],timeout=90)
+        native=run([build/"av1_residual_trace_probe",obu],check=False,timeout=90)
+        require(native.returncode in (0,2,3),"screen native crash")
+        require((native.stdout.rstrip().endswith(b"DONE"))==(native.returncode==0),"screen completion")
+        stem.with_suffix(".native.txt").write_bytes(native.stdout)
+        stem.with_suffix(".reference.txt").write_bytes(ref.stdout)
+        stem.with_suffix(".native-error.txt").write_bytes(native.stderr)
+        # Parse partial traces only where structurally valid, preserving output and error.
+        entry={"file":src.name,"sha256":digest(data),"obu_sha256":digest(payload),
+               "native_sha256":digest(native.stdout),"reference_sha256":digest(ref.stdout),
+               "exit":native.returncode,"native_error":native.stderr.decode(errors="replace")[-1000:],
+               "encoder_command":[str(v) for v in cmd]}
+        blocks=block_compare(native.stdout,ref.stdout)
+        require(blocks["reference_leaves"]>0,"empty screen reference")
+        entry["blocks"]=blocks
+        try:
+            entry["coefficients"]=compare(trace(native.stdout),trace(ref.stdout,True))
+            entry["palettes"]=palette_compare(native.stdout,ref.stdout)
+            exact=(native.returncode==0 and blocks["exact"] and
+                   entry["coefficients"]["first_difference"] is None and entry["palettes"]["exact"])
+        except RuntimeError as e:
+            if native.returncode==0:
+                raise
+            entry["partial_trace_error"]=str(e)
+            exact=False
+        entry["status"]="EXACT" if exact else "MISMATCH"
+        report["intrabc_diagnostic"].append(entry)
+        manifest["intrabc_diagnostic"].append({k:entry[k] for k in
+            ("file","sha256","obu_sha256","native_sha256","exit","status","blocks")})
+        obu.unlink()
+        ivf.unlink()
+        save()
+        print("Screen diagnostic:",src.name,entry["status"],json.dumps(blocks,sort_keys=True),
+              "native error:",entry["native_error"],flush=True)
+    rows=report["intrabc_diagnostic"]
+    counts={k:sum(v["blocks"][k] for v in rows) for k in
+            ("intrabc","skipped","intrabc_skipped","intrabc_coded","intrabc_nonzero_row")}
+    report["intrabc_coverage"]=counts
+    report["intrabc_diagnostic_status"]="DIAGNOSTIC_COMPLETE" if counts["intrabc"] and counts["skipped"] else "INSUFFICIENT_COVERAGE"
+    report["intrabc_exact_files"]=sum(v["status"]=="EXACT" for v in rows)
+    print("Screen diagnostic summary:",report["intrabc_diagnostic_status"],
+          json.dumps(counts,sort_keys=True),report["intrabc_exact_files"],"/",len(rows),"exact; not qualification PASS",flush=True)
+    require(len(rows)==len(cases),"screen diagnostic incomplete")
+    require(counts["intrabc"]>0 and counts["skipped"]>0,"screen corpus lacks active IntraBC or skip")
+
 def comparator_self_test():
+    blk=b"BLOCK 0 16 4 4 1 1 0 -512\n"
+    require(block_compare(blk,blk)["exact"],"block comparator exact")
+    require(not block_compare(blk,blk.replace(b"-512",b"-520"))["exact"],"block comparator vector")
+    require(not block_compare(blk,blk.replace(b"4 4 1 1",b"4 4 0 1"))["exact"],"block comparator skip")
     sample = b"PAL 0 0 0 2 2 1 10 20\nMAP 0 0 0 2 1 0 1\n"
     require(palette_compare(sample,sample)["exact"], "palette comparator exact")
     require(not palette_compare(sample,sample.replace(b"10 20",b"10 21"))["exact"], "palette comparator colors")
@@ -362,7 +505,9 @@ def main():
                            "native_sha256":digest(native.stdout),
                            "reference_sha256":digest(ref.stdout)})
             result["palette"] = palette_compare(native.stdout,ref.stdout)
-            result["status"] = "EXACT" if native.returncode == 0 and result["first_difference"] is None and result["palette"]["exact"] else "MISMATCH"
+            result["blocks"] = block_compare(native.stdout,ref.stdout)
+            require(result["blocks"]["reference_leaves"]>0,"empty reference block trace")
+            result["status"] = "EXACT" if native.returncode == 0 and result["first_difference"] is None and result["palette"]["exact"] and result["blocks"]["exact"] else "MISMATCH"
             item["residual_audit"] = {"exit":native.returncode,"sha256":result["native_sha256"],"status":result["status"],
                                       "transforms":result["exact"],"coverage":result["coverage"]}
             report["rows"].append(result)
@@ -398,7 +543,8 @@ def main():
                 "real palette cache selection coverage")
         require(report["palette"]["maps"] == report["coverage"]["y_palettes"] + report["coverage"]["uv_palettes"],
                 "palette map count")
-        report["status"] = "PASS"
+        targeted(build,root,fixtures,manifest,exe,report,save)
+        report["status"] = "PASS"  # strict baseline + completed diagnostic, not targeted exact parity
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
     except Exception as e:

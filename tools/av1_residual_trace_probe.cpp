@@ -43,6 +43,9 @@ int main(int argc,char** argv){try{
                 last_row=p.row;last_col=p.col;++leaves;
                 std::cout<<"LEAF "<<p.row<<' '<<p.col<<' '<<p.width<<' '<<p.height<<' '
                          <<l.block.skip<<' '<<l.tools.y.size()<<' '<<l.tools.u.size()<<'\n';
+                std::cout<<"BLOCK "<<p.row<<' '<<p.col<<' '<<p.width<<' '<<p.height<<' '
+                         <<l.block.skip<<' '<<l.modes.use_intrabc<<' '
+                         <<l.displacement.row<<' '<<l.displacement.col<<'\n';
                 auto palette=[&](unsigned plane,const std::vector<unsigned>& colors,unsigned cache,unsigned used){
                     if(colors.empty())return;
                     std::cout<<"PAL "<<plane<<' '<<p.row<<' '<<p.col<<' '<<colors.size()<<' '<<cache<<' '<<used;

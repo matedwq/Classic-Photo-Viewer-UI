@@ -160,6 +160,22 @@ foreach ($row in $manifest.positive) {
     Remove-Item -LiteralPath $resOut,$resErr -Force
     $rows += [pscustomobject]@{file=$row.file;status='PASS';residual_audit=$row.residual_audit;sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot;quantization=$quantGot;filter_header=$filterGot;grain_header=$grainGot;tile_groups=$groupsGot;range=$rangeGot;partition=$partitionGot;restoration=$restGot;first_block=$blockGot;intra=$intraGot;intra_tools=$toolsGot;palette_maps=$mapsGot;first_tx_size=$txGot}
 }
+if (@($manifest.intrabc_diagnostic).Count -ne 5) { throw 'Screen diagnostic fixture count' }
+foreach ($row in $manifest.intrabc_diagnostic) {
+    $src = Source $row
+    Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+    $raw = & $probe $src $out
+    if ($LASTEXITCODE -ne 0 -or (Digest $out) -ne $row.obu_sha256 -or (Digest $src) -ne $row.sha256) { throw "$src screen payload mismatch" }
+    $proc = Start-Process -FilePath $resProbe -ArgumentList ('"{0}"' -f $out) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $resOut -RedirectStandardError $resErr
+    $normalized = [IO.File]::ReadAllText($resOut).Replace([string][char]13+[char]10,[string][char]10)
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $resDigest = ([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($normalized)))).Replace('-','').ToLowerInvariant() }
+    finally { $hash.Dispose() }
+    if ($proc.ExitCode -ne $row.exit -or $resDigest -ne $row.native_sha256) { throw "$src screen diagnostic parity mismatch" }
+    Remove-Item -LiteralPath $resOut,$resErr -Force
+    $rows += [pscustomobject]@{file=$row.file;status='DIAGNOSTIC_PARITY';reference_status=$row.status;exit=$row.exit;blocks=$row.blocks;sha256=$row.sha256}
+}
+Write-Output 'Screen diagnostic: 5/5 same-run native exit and trace parity (not reference qualification PASS)'
 foreach ($row in $manifest.negative) {
     $src = Source $row
     Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
