@@ -321,12 +321,49 @@ def block_compare(native, reference):
             "intrabc_coded":sum(not v[2] and v[3] for v in b.values()),
             "intrabc_nonzero_row":sum(v[3] and v[4]!=0 for v in b.values())}
 
+def screen_tools(build,revision):
+    """Reuse the exact extracted SDK from the prior workflow step, not host PATH.
+    Scope its loader environment to FFmpeg/ffprobe subprocesses only.
+    """
+    sdk=build/"avif-reference-sdk"
+    extracted=(sdk/"extracted").resolve()
+    baseline=json.loads((build/"avif-real/report.json").read_text())
+    require(baseline["revision"]==revision and baseline["status"]=="PASS",
+            "screen SDK baseline qualification")
+    loader=(sdk/"loader-path.txt").read_text().strip()
+    require(loader and all(Path(p).is_absolute() and Path(p).resolve().is_relative_to(extracted)
+                           for p in loader.split(os.pathsep)), "screen SDK loader paths")
+    env=os.environ.copy()
+    env["PATH"]=str(extracted/"usr/bin")+os.pathsep+env.get("PATH","")
+    env["LD_LIBRARY_PATH"]=loader
+    env["LC_ALL"]="C"
+    tools=[]
+    for name in ("ffmpeg","ffprobe"):
+        exe=(extracted/"usr/bin"/name).resolve()
+        record=baseline["tools"][name]
+        require(exe.is_relative_to(extracted) and exe.is_file() and os.access(exe,os.X_OK)
+                and exe==Path(record["path"]).resolve() and digest(exe.read_bytes())==record["sha256"],
+                "screen SDK executable identity: "+name)
+        require(run([exe,"-version"],env=env).stdout.decode()==record["version"],
+                "screen SDK version: "+name)
+        # Verify the same selected codec libraries actually resolve with this
+        # process environment, rather than merely checking recorded files.
+        deps=run(["ldd",exe],env=env).stdout.decode()
+        require("not found" not in deps,"screen SDK dependency resolution: "+name)
+        resolved={str(Path(line.split("=>",1)[1].strip().split()[0]).resolve())
+                  for line in deps.splitlines() if "=>" in line}
+        for path,sha in record["linked_libraries"].items():
+            require(path in resolved and digest(Path(path).read_bytes())==sha,
+                    "screen SDK library identity: "+path)
+        tools.append(exe)
+    print("Screen diagnostic: verified extracted FFmpeg/ffprobe SDK",flush=True)
+    return (*tools,env)
+
 def targeted(build,root,fixtures,manifest,exe,report,save):
     """Separate exploratory corpus: retain every case, including no-coverage or mismatch.
     Never call a diagnostic a qualification PASS. Existing 31 strict files stay strict.
     """
-    ff,fp=shutil.which("ffmpeg"),shutil.which("ffprobe")
-    require(ff and fp,"screen-content encoding tools")
+    ff,fp,ff_env=screen_tools(build,manifest["revision"])
     cases=[("mono-repeat", "gray",1,20,0),("mono-lossless","gray",1,0,0),
            ("mono-edited","gray",0,20,1),("color-repeat","yuv420p",1,20,0),
            ("color-edited","yuv420p",0,26,1)]
@@ -358,11 +395,11 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
              "-crf",str(crf),"-b:v","0","-aom-params",
              "tune-content=screen:enable-intrabc=1"+(":lossless=1" if not crf else ""),
              "-f","avif",src]
-        run(cmd,timeout=180)
+        run(cmd,env=ff_env,timeout=180)
         raw.unlink()
         data=src.read_bytes()
         info=json.loads(run([fp,"-v","error","-select_streams","v:0","-show_streams",
-                             "-show_packets","-show_data_hash","sha256","-of","json",src]).stdout)
+                             "-show_packets","-show_data_hash","sha256","-of","json",src],env=ff_env).stdout)
         require(len(info["streams"])==len(info["packets"])==1,"screen single packet")
         stream,packet=info["streams"][0],info["packets"][0]
         require(stream["codec_name"]=="av1" and stream["pix_fmt"]==fmt and
