@@ -121,8 +121,9 @@ constexpr std::uint16_t extra_defaults[4][90]={
 Av1CoeffGeometry av1_coeff_geometry(unsigned t){
     if(t>=19)throw std::runtime_error("AV1 coefficient TX size");
     const unsigned w=dims[t][0],h=dims[t][1],cw=std::min(32u,w),ch=std::min(32u,h);
-    const unsigned lw=std::bit_width(w)-3,lh=std::bit_width(h)-3;
-    return {w,h,cw,ch,cw*ch,(lw+lh+1)/2,std::bit_width(cw*ch)-5};
+    const unsigned lw=static_cast<unsigned>(std::bit_width(w))-3u,lh=static_cast<unsigned>(std::bit_width(h))-3u;
+    const unsigned group=static_cast<unsigned>(std::bit_width(cw*ch))-5u;
+    return {w,h,cw,ch,cw*ch,(lw+lh+1u)/2u,group};
 }
 Av1TxClass av1_tx_class(unsigned t){
     if(t>15)throw std::runtime_error("AV1 coefficient TX type");
