@@ -168,9 +168,15 @@ Persistent intra prediction mode bank, AV1 spec 8.3.2 and 9.3: 25 default keyfra
 
 P3.3c.3a.2b.1 FAST PASS [49127007637](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49127007637), cd39c7f162628ff782d5acf168aa5bed1309927dab993a63edd44cfa10306dc0; Linux 151121022435 and Windows 151121537189 each 22/22 CTests, 20 fixtures, 2000 prefixes, 25 luma contexts, 31/31 real and 30/30 negatives. Wall 5m15s, 192/88 full-only steps skipped. Last FULL 49106869943.
 
-## P3.3c.3a.2b.2a — TESTING
+## P3.3c.3a.2b.2a — FAST PASS
 
 Persistent palette map index CDF bank per tile, retaining all 70 plane/size/context rows across blocks. Existing first-leaf wrapper delegates to the same implementation with fresh state, no production dispatch. Independent deterministic JS forward arithmetic fixtures compare 672 ordered maps and entire final bank digest and arithmetic state over 12 streams, all palette sizes 2..8, 444/422/420, clipped edges and frozen/adaptive paths; 68/70 rows exercised in model. FAST expected 23/23 per OS, previous 31/30 real regression gates retained. No local native execution. Next .2b.2b persistent palette mode/size/filter CDF and neighbor color cache, followed by .2b.2c persistent intra TX context. Complete leaf integration and real later-block traces remain pending; no claim of pixel decode or active real IntraBC. Main/GUI/version unchanged.
+
+P3.3c.3a.2b.2a FAST PASS [49127773294](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49127773294), 7585bea7b5908b6b86ec1e05f6622674b07da8d0b7d908e8ffb046b4f8ed3c51; Linux 151123474325 and Windows 151123948201 each 23/23 CTests, 12 fixtures, 672 maps, 64992 coded indices, 68/70 contexts, 31/31 real and 30/30 negatives. Wall 5m14s, 192/88 full-only steps skipped. Last FULL 49106869943.
+
+## P3.3c.3a.2b.2b — TESTING
+
+Persistent palette Y mode CDF (7 block size x 3 neighbor contexts), UV mode, Y/UV size and filter-intra CDFs. Caller-supplied sorted neighbor Y/U palette spans, merge and dedup cache, exclude above cache on 64-pixel row boundary but retain neighbor mode context, select cached colors before fresh literal/delta colors, sort combined colors; V syntax retained. Normative AV1 palette_mode_info/get_palette_cache and default CDFs. First-leaf wrapper uses same implementation with empty neighbors. 12 deterministic synthetic streams, 1008 prefixes, 2776 selected cache colors, 317 cache-only palettes, 70 filter modes, 18/21 Y mode contexts in mathematical oracle. Exact final bank/output digest and arithmetic state. FAST expected 24/24 per OS, 31/30 and 43 first-leaf gates retained. No local C++ execution. Neighbor spans still supplied by caller; integration of rolling neighbor storage and actual later-block traces pending. Two uncovered palette map contexts remain outstanding. Next .2b.2c persistent intra TX context. Main, GUI, version and production dispatch unchanged.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.
