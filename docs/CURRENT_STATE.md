@@ -210,9 +210,15 @@ Native coefficient prefix all_zero, intra transform type and EOB orchestration. 
 
 P3.3c.3b.1b FAST FAIL [49134210399](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49134210399), 4d38282eaba743e35e2606de3c468c6e5947121c4061efccf7ddd8f73f70bb8f; Linux 151144111826 failed building src/av1_coeff_prefix.cpp:83 (missing closing namespace brace), Windows 151144269559 skipped by dependency. CTests and real gates did not execute. Wall 30s.
 
-## P3.3c.3b.1b-R1 — TESTING
+## P3.3c.3b.1b-R1 — FAST PASS
 
 Append missing closing namespace cpv brace in src/av1_coeff_prefix.cpp. Source delimiter balance verified by lexical check; no arithmetic, CDF, transform context, test fixture, or build configuration changes. Local native compile unavailable because container cannot resolve GitHub; authoritative compile/test remains CI. FAST expected 28/28 per OS, 24 fixed streams, 23712 all_zero requests, 47424 transform type requests, 31/30 real gates. Next .3b.2a only after both platforms pass. Main, GUI, version unchanged.
+
+P3.3c.3b.1b-R1 FAST PASS [49134514337](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49134514337), 33f7f624b8dde4aadc9d0431b33848b5bdb0c415c0b2fb5f832fdb74d180dac0; Linux 151145050242 and Windows 151145568141 both 28/28 CTests, 24 streams, 65 zero contexts and 31/30 real gates. Wall 5m26s, 192/88 full-only steps skipped. Last FULL 49106869943.
+
+## P3.3c.3b.2a — TESTING
+
+Native unsigned pre-Golomb coefficient levels, reverse scan, 4 EOB base contexts, 42 base contexts, 21 BR contexts and persistent default CDFs from AOMediaCodec/av1-spec additional tables and parsing process. Four base-Q bands, 5 size contexts, 2 plane types. BR uses size context capped at TX_32X32, four bounded increments of at most 3; level 15 is a sentinel for next forward sign/Golomb pass. Zero EOB consumes no symbols. Coded rectangle and class-dependent reference offsets, explicit bounds checks. 16 fixed streams, 8880 requests, 599856 coefficient positions decoded; 151940 level-15 sentinels. Independent JS model using normative scan tables and exact arithmetic/CDF digests. Active context counts in model EOB 4/4, base 41/42, BR 21/21 (unused contexts remain explicitly unqualified). Test includes invalid bounds, no-symbol zero EOB and saturated BR smoke. No local native compilation; FAST expected 29/29 per OS, previous real 31/30 first-origin gates retained. Next .3b.2b forward sign/Golomb and DC context, then integrated residual traversal and external real symbol traces. No full decode, active IntraBC or pixel claim. Main, GUI, version unchanged.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.
