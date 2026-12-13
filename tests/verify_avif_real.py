@@ -622,9 +622,9 @@ def native_partition_expected(groups, payload, seq, frame, filters):
         roots.append([idx,1,part,hr,hc,symbols,width,value,remaining,pos,counter,first])
     return {"roots":roots}
 
-def native_restoration_expected(groups,payload,seq,frame,filters,quant=None):
+def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intra=False):
     # Independent spec arithmetic model, no instrumented external decoder trace.
-    roots=[];units=[];blocks=[]
+    roots=[];units=[];blocks=[];modes=[]
     bsl=5 if seq["sb128"] else 4
     sb=1<<bsl
     partition=([27899,28219,28529,32484,32539,32619,32639,32768] if bsl==5
@@ -758,6 +758,31 @@ def native_restoration_expected(groups,payload,seq,frame,filters,quant=None):
                     for i in range((2 if seq["mono"] else 4) if quant["delta_lf_multi"] else 1):
                         lf[i]=max(-63,min(63,delta(quant["delta_lf_res"])))
             blocks.append([tid,bw,bh,seg,skip,quant["lossless"][seg],qi,cdef,*lf,symbols,width,value,remain,pos,len(path),*path])
+            if intra:
+                # AV1 section 9.3 normative data; separate Python arithmetic model.
+                y_default=[15588,17027,19338,20218,20682,21110,21825,23244,24189,28165,29093,30466,32768,0]
+                angles=[[2180,5032,7567,22776,26989,30217,32768,0],[2301,5608,8801,23487,26974,30330,32768,0],[3780,11018,13699,19354,23083,31286,32768,0],[4581,11226,15147,17138,21834,28397,32768,0],[1737,10927,14509,19588,22745,28823,32768,0],[2664,10176,12485,17650,21600,30495,32768,0],[2240,11096,15453,20341,22561,28917,32768,0],[3605,10428,12459,17676,21244,30655,32768,0]]
+                uv0=[[22631,24152,25378,25661,25986,26520,27055,27923,28244,30059,30941,31961,32768,0],[9513,26881,26973,27046,27118,27664,27739,27824,28359,29505,29800,31796,32768,0],[9845,9915,28663,28704,28757,28780,29198,29822,29854,30764,31777,32029,32768,0],[13639,13897,14171,25331,25606,25727,25953,27148,28577,30612,31355,32493,32768,0],[9764,9835,9930,9954,25386,27053,27958,28148,28243,31101,31744,32363,32768,0],[11825,13589,13677,13720,15048,29213,29301,29458,29711,31161,31441,32550,32768,0],[14175,14399,16608,16821,17718,17775,28551,30200,30245,31837,32342,32667,32768,0],[12885,13038,14978,15590,15673,15748,16176,29128,29267,30643,31961,32461,32768,0],[12026,13661,13874,15305,15490,15726,15995,16273,28443,30388,30767,32416,32768,0],[19052,19840,20579,20916,21150,21467,21885,22719,23174,28861,30379,32175,32768,0],[18627,19649,20974,21219,21492,21816,22199,23119,23527,27053,31397,32148,32768,0],[17026,19004,19997,20339,20586,21103,21349,21907,22482,25896,26541,31819,32768,0],[12124,13759,14959,14992,15007,15051,15078,15166,15255,15753,16039,16606,32768,0]]
+                uv1=[[10407,11208,12900,13181,13823,14175,14899,15656,15986,20086,20995,22455,24212,32768,0],[4532,19780,20057,20215,20428,21071,21199,21451,22099,24228,24693,27032,29472,32768,0],[5273,5379,20177,20270,20385,20439,20949,21695,21774,23138,24256,24703,26679,32768,0],[6740,7167,7662,14152,14536,14785,15034,16741,18371,21520,22206,23389,24182,32768,0],[4987,5368,5928,6068,19114,20315,21857,22253,22411,24911,25380,26027,26376,32768,0],[5370,6889,7247,7393,9498,21114,21402,21753,21981,24780,25386,26517,27176,32768,0],[4816,4961,7204,7326,8765,8930,20169,20682,20803,23188,23763,24455,24940,32768,0],[6608,6740,8529,9049,9257,9356,9735,18827,19059,22336,23204,23964,24793,32768,0],[5998,7419,7781,8933,9255,9549,9753,10417,18898,22494,23139,24764,25989,32768,0],[10660,11298,12550,12957,13322,13624,14040,15004,15534,20714,21789,23443,24861,32768,0],[10522,11530,12552,12963,13378,13779,14245,15235,15902,20102,22696,23774,25838,32768,0],[10099,10691,12639,13049,13386,13665,14125,15163,15636,19676,20474,23519,25208,32768,0],[3144,5087,7382,7504,7593,7690,7801,8064,8232,9248,9875,10521,29048,32768,0]]
+                alphas=[[7637,20719,31401,32481,32657,32688,32692,32696,32700,32704,32708,32712,32716,32720,32724,32768,0],[14365,23603,28135,31168,32167,32395,32487,32573,32620,32647,32668,32672,32676,32680,32684,32768,0],[11532,22380,28445,31360,32349,32523,32584,32649,32673,32677,32681,32685,32689,32693,32697,32768,0],[26990,31402,32282,32571,32692,32696,32700,32704,32708,32712,32716,32720,32724,32728,32732,32768,0],[17248,26058,28904,30608,31305,31877,32126,32321,32394,32464,32516,32560,32576,32593,32622,32768,0],[14738,21678,25779,27901,29024,30302,30980,31843,32144,32413,32520,32594,32622,32656,32660,32768,0]]
+                signs=[1418,2123,13340,18405,26972,28343,32294,32768,0]
+                chroma=int(not seq["mono"] and not(seq["sy"] and bh==1 and not(y&1)) and not(seq["sx"] and bw==1 and not(x&1)))
+                ibc=symbol([30531,32768,0]) if frame["intrabc"] else 0
+                allowed=ay=au=av=auv=0;ym=uv=-1
+                if not ibc:
+                    ym=symbol(y_default,True)
+                    angle_allowed=not(min(bw,bh)==1 and max(bw,bh)<=2)
+                    ay=symbol(angles[ym-1],True)-3 if angle_allowed and 1<=ym<=8 else 0
+                    if chroma:
+                        allowed=int(max(1,bw>>seq["sx"])==max(1,bh>>seq["sy"])==1 if quant["lossless"][seg] else max(bw,bh)<=8)
+                        uv=symbol((uv1 if allowed else uv0)[ym],True)
+                        if uv==13:
+                            su,sv=divmod(symbol(signs,True)+1,3)
+                            au=(symbol(alphas[(su-1)*3+sv],True)+1)*(-1 if su==1 else 1) if su else 0
+                            av=(symbol(alphas[(sv-1)*3+su],True)+1)*(-1 if sv==1 else 1) if sv else 0
+                        auv=symbol(angles[uv-1],True)-3 if angle_allowed and 1<=uv<=8 else 0
+                modes.append([tid,ibc,chroma,allowed,ym,uv,ay,auv,au,av,symbols,width,value,remain,pos])
+    if intra:return {"intra":modes}
     return {"blocks":blocks} if quant is not None else {"roots":roots,"units":units}
 
 def extradata_evidence(stream, conf, payload, version):
@@ -907,7 +932,10 @@ def main():
                 block_expected=native_restoration_expected(groups_expected,payload,sequence_expected,frame_expected,filter_expected,quant_expected)
                 native_block=json.loads(run([probe.with_name("av1_first_block_probe"),output]))
                 require(native_block==block_expected,f"{stem} first block differs: {native_block} != {block_expected}")
-                report["positive"].append({"first_block_expected":block_expected,"restoration_expected":restoration_expected,"partition_expected":partition_expected,"range_expected":range_expected,"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
+                intra_expected=native_restoration_expected(groups_expected,payload,sequence_expected,frame_expected,filter_expected,quant_expected,True)
+                native_intra=json.loads(run([probe.with_name("av1_intra_prefix_probe"),output]))
+                require(native_intra==intra_expected,f"{stem} first intra differs: {native_intra} != {intra_expected}")
+                report["positive"].append({"intra_expected":intra_expected,"first_block_expected":block_expected,"restoration_expected":restoration_expected,"partition_expected":partition_expected,"range_expected":range_expected,"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
                     "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
@@ -950,7 +978,10 @@ def main():
         first_blocks=[v for row in report["positive"] for v in row["first_block_expected"]["blocks"]]
         require(len(first_blocks)==len(lr_rows),"first block coverage")
         print("First blocks:",len(first_blocks),"split paths:",sum(v[17]>1 for v in first_blocks),"skip:",sum(v[4] for v in first_blocks),flush=True)
-        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS; first block model 31/31 PASS",flush=True)
+        intra_rows=[v for row in report["positive"] for v in row["intra_expected"]["intra"]]
+        require(len(intra_rows)==len(first_blocks) and any(v[4]>=0 for v in intra_rows),"first intra coverage")
+        print("Intra prefixes:",len(intra_rows),"Y modes:",sum(v[4]>=0 for v in intra_rows),"UV modes:",sum(v[5]>=0 for v in intra_rows),"CfL:",sum(v[5]==13 for v in intra_rows),"IntraBC deferred:",sum(v[1] for v in intra_rows),flush=True)
+        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS; first block model 31/31 PASS; intra prefix model 31/31 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
         raise
