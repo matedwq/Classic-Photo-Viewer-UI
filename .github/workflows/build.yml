@@ -666,7 +666,14 @@ jobs:
         run: ctest --test-dir build --output-on-failure -V
       - name: Independent real AVIF container qualification
         working-directory: ${{ env.CPV_SOURCE }}
-        run: python3 tests/verify_avif_real.py build/avif_container_probe build/avif-real
+        run: bash tests/build_avif_reference_sdk.sh build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: AVIF-reference-sdk-P3.3a2.2
+          path: |
+            ${{ env.CPV_SOURCE }}/build/avif-reference-sdk/*.txt
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
