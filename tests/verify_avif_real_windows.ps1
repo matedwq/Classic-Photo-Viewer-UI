@@ -4,7 +4,7 @@ $root = Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-fixtures'
 $probe = Join-Path (Resolve-Path $BuildDirectory).Path 'Release\avif_container_probe.exe'
 $manifest = Get-Content -LiteralPath (Join-Path $root 'manifest.json') -Raw | ConvertFrom-Json
 if ($manifest.revision -ne $env:GITHUB_SHA) { throw 'AVIF fixture revision mismatch' }
-if (@($manifest.positive).Count -ne 30 -or @($manifest.negative).Count -ne 30) { throw 'AVIF fixture coverage mismatch' }
+if (@($manifest.positive).Count -ne 31 -or @($manifest.negative).Count -ne 30) { throw 'AVIF fixture coverage mismatch' }
 function Digest([string]$path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
 function Source($row) {
     if ($row.file -notmatch '^[a-z0-9-]+\.avif$') { throw 'Invalid fixture name' }
@@ -76,7 +76,17 @@ foreach ($row in $manifest.positive) {
         $actual=$filterGot.($property.Name)
         if ($null -eq $filterGot.PSObject.Properties[$property.Name] -or (ConvertTo-Json -InputObject $actual -Compress) -ne (ConvertTo-Json -InputObject $property.Value -Compress)) { throw "$src filter field $($property.Name) differs" }
     }
-    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot;quantization=$quantGot;filter_header=$filterGot}
+    $grainProbe = Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_grain_header_probe.exe'
+    $grainRaw = & $grainProbe $out
+    if ($LASTEXITCODE -ne 0) { throw "$src grain probe failed" }
+    $grainGot = $grainRaw | ConvertFrom-Json
+    $grainWant = $row.grain_expected
+    if ($null -eq $grainWant -or @($grainGot.PSObject.Properties).Count -ne @($grainWant.PSObject.Properties).Count) { throw "$src grain field count mismatch" }
+    foreach ($property in $grainWant.PSObject.Properties) {
+        $actual=$grainGot.($property.Name)
+        if ($null -eq $grainGot.PSObject.Properties[$property.Name] -or (ConvertTo-Json -InputObject $actual -Compress) -ne (ConvertTo-Json -InputObject $property.Value -Compress)) { throw "$src grain field $($property.Name) differs" }
+    }
+    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot;quantization=$quantGot;filter_header=$filterGot;grain_header=$grainGot}
 }
 foreach ($row in $manifest.negative) {
     $src = Source $row
@@ -87,5 +97,5 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=30;negative=30;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
-Write-Output 'Real AVIF Windows direct primary: 30/30 exact; 30/30 classified negatives PASS; native sequence 30/30 PASS; native frame prefix 30/30 PASS; native tile layout 30/30 PASS; native quantization 30/30 PASS; native filter header 30/30 PASS'
+@{revision=$env:GITHUB_SHA;positive=31;negative=30;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+Write-Output 'Real AVIF Windows direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS'

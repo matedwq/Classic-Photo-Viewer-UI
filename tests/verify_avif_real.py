@@ -434,6 +434,76 @@ def native_filter_expected(log, seq, frame, quant, payload):
         restoration_type=rt,restoration_size=rs,restoration_shift=shift,restoration_uv_shift=uvshift,
         tx_mode=tx,reduced_tx_set=reduced,grain_bit_offset=fields["reduced_tx_set"][0]+1-8*(pos-offset))
 
+def native_grain_expected(log, seq, filter_header, payload):
+    frames=[row for row in obus(payload) if row[0] in (3,6)]
+    require(len(frames)==1,"one reference frame OBU")
+    kind,offset,pos,size=frames[0]
+    origin=8*(pos-offset)
+    begin=origin+filter_header["grain_bit_offset"]
+    fields={};padding=[];in_frame=False;seen_group=False
+    for line in log.read_text().splitlines():
+        if re.search(r"\]\s+Frame Header\s*$",line):in_frame=True
+        if not in_frame:continue
+        if re.search(r"\]\s+Tile Group\s*$",line):
+            seen_group=True
+            break
+        m=re.search(r"\]\s+(\d+)\s+([\w.\[\]]+)\s+([01]+)\s*=\s*(-?\d+)\s*$",line)
+        if not m:continue
+        off,k,bits,v=m.groups();off=int(off);v=int(v)
+        if off<begin:continue
+        if k in ("zero_bit","trailing_one_bit","trailing_zero_bit"):
+            padding.append((off,k,v))
+        else:
+            require(not padding and k not in fields,"unexpected grain trace "+k)
+            fields[k]=(off,len(bits),v)
+    def value(k):
+        require(k in fields,"missing grain trace "+k)
+        return fields[k][2]
+    result=dict(apply=0,seed=0,chroma_from_luma=0,scaling_minus8=0,lag=0,coeff_shift_minus6=0,scale_shift=0,
+        cb_mult=0,cb_luma_mult=0,cb_offset=0,cr_mult=0,cr_luma_mult=0,cr_offset=0,overlap=0,clip=0,
+        y_values=[],y_scaling=[],cb_values=[],cb_scaling=[],cr_values=[],cr_scaling=[],ar_y=[],ar_cb=[],ar_cr=[])
+    if seq["film_grain"]:
+        result["apply"]=value("apply_grain")
+    if result["apply"]:
+        result["seed"]=value("grain_seed")
+        def points(channel,limit):
+            count=value(f"num_{channel}_points")
+            require(count<=limit,"grain reference point count")
+            result[channel+"_values"]=[value(f"point_{channel}_value[{i}]") for i in range(count)]
+            result[channel+"_scaling"]=[value(f"point_{channel}_scaling[{i}]") for i in range(count)]
+        points("y",14)
+        if not seq["mono"]:result["chroma_from_luma"]=value("chroma_scaling_from_luma")
+        if not seq["mono"] and not result["chroma_from_luma"] and not (seq["sx"] and seq["sy"] and not result["y_values"]):
+            points("cb",10);points("cr",10)
+        result["scaling_minus8"]=value("grain_scaling_minus_8")
+        result["lag"]=value("ar_coeff_lag")
+        ny=2*result["lag"]*(result["lag"]+1);nc=ny+int(bool(result["y_values"]))
+        for c,n in (("y",ny if result["y_values"] else 0),
+                    ("cb",nc if result["chroma_from_luma"] or result["cb_values"] else 0),
+                    ("cr",nc if result["chroma_from_luma"] or result["cr_values"] else 0)):
+            result["ar_"+c]=[value(f"ar_coeffs_{c}_plus_128[{i}]")-128 for i in range(n)]
+        result["coeff_shift_minus6"]=value("ar_coeff_shift_minus_6")
+        result["scale_shift"]=value("grain_scale_shift")
+        for c in ("cb","cr"):
+            if result[c+"_values"]:
+                for suffix in ("mult","luma_mult","offset"):result[c+"_"+suffix]=value(c+"_"+suffix)
+        result["overlap"]=value("overlap_flag");result["clip"]=value("clip_to_restricted_range")
+    cursor=begin
+    for off,n,_ in fields.values():
+        require(off==cursor,"noncontiguous grain syntax trace")
+        cursor+=n
+    result["syntax_end_bit"]=cursor-origin
+    if kind==6:
+        require(seen_group,"missing reference tile group")
+        aligned=(cursor+7)//8*8
+        require(padding==[(i,"zero_bit",0) for i in range(cursor,aligned)],"reference frame zero alignment")
+        require(aligned-origin<size*8,"reference tile payload missing")
+        result["header_bytes"]=(aligned-origin)//8
+    else:
+        require(padding==[(cursor,"trailing_one_bit",1)]+[(i,"trailing_zero_bit",0) for i in range(cursor+1,origin+size*8)],"reference header trailing bits")
+        result["header_bytes"]=size
+    return result
+
 def extradata_evidence(stream, conf, payload, version):
     # FFmpeg 6.1 MOV still-AVIF demux path does not parse iprp/ipco;
     # find_stream_info can instead derive extradata from the packet.
@@ -487,14 +557,14 @@ def main():
         variants=[(still,fmt,63 if still else 96,47 if still else 64,"") for still in (1,0) for fmt in formats]
         variants += [(1,"yuv420p",321,257,"2x2"),(0,"yuv444p10le",513,385,"4x2"),
                      (1,"gray",257,321,"1x2"),(0,"yuv422p12le",385,193,"2x1")]
-        variants=[(*row,"") for row in variants]+[(1,"gray",63,47,"","lossless"),(0,"yuv420p",320,256,"","segqm")]
+        variants=[(*row,"") for row in variants]+[(1,"gray",63,47,"","lossless"),(0,"yuv420p",320,256,"","segqm"),(1,"yuv420p",128,96,"","grain")]
         for still,fmt,w,h,tiles,mode in variants:
             if True: # retain shared qualification body for all cases
                 stem = f"{fmt}-still{still}"+("-tiles"+tiles if tiles else "")+("-"+mode if mode else "")
                 src = fixtures/(stem+".avif")
-                encode = [ff,"-v","error","-y","-f","lavfi","-i",f"{'testsrc2' if mode=='segqm' else 'testsrc'}=size={w}x{h}:rate=1",
+                encode = [ff,"-v","error","-y","-f","lavfi","-i",f"{'testsrc2' if mode in ('segqm','grain') else 'testsrc'}=size={w}x{h}:rate=1",
                           "-frames:v","1","-pix_fmt",fmt,"-c:v","libaom-av1","-cpu-used","6" if mode=="segqm" else "8",
-                          "-threads","1","-still-picture",str(still)]+(["-tiles",tiles] if tiles else [])+({"lossless":["-crf","0","-b:v","0","-aom-params","lossless=1"],"segqm":["-aq-mode","1","-aom-params","enable-qm=1"]}.get(mode,[]))+["-f","avif",src]
+                          "-threads","1","-still-picture",str(still)]+(["-tiles",tiles] if tiles else [])+({"lossless":["-crf","0","-b:v","0","-aom-params","lossless=1"],"segqm":["-aq-mode","1","-aom-params","enable-qm=1"],"grain":["-aom-params","film-grain-test=1"]}.get(mode,[]))+["-f","avif",src]
                 run(encode)
                 data = src.read_bytes()
                 ref = json.loads(run([fp,"-v","error","-select_streams","v:0","-show_streams",
@@ -561,7 +631,11 @@ def main():
                 filter_expected=native_filter_expected(root/(stem+"-trace.log"),sequence_expected,frame_expected,quant_expected,payload)
                 native_filter=json.loads(run([probe.with_name("av1_filter_header_probe"),output]))
                 require(native_filter==filter_expected,f"{stem} native filter header differs: {native_filter} != {filter_expected}")
-                report["positive"].append({"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
+                grain_expected=native_grain_expected(root/(stem+"-trace.log"),sequence_expected,filter_expected,payload)
+                native_grain=json.loads(run([probe.with_name("av1_grain_header_probe"),output]))
+                require(native_grain==grain_expected,f"{stem} native grain header differs: {native_grain} != {grain_expected}")
+                if mode=="grain":require(native_grain["apply"] and native_grain["y_values"] and native_grain["cb_values"] and native_grain["cr_values"],stem+" active grain coverage")
+                report["positive"].append({"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
                     "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
@@ -588,13 +662,13 @@ def main():
                                 f"{bad.name}: expected exit {code}, got {p.returncode}: {p.stderr!r}")
                         report["negative"].append({"file":bad.name,"sha256":sha(changed),"exit":code})
                         save()
-        require(len(report["positive"])==30 and len(report["negative"])==30,"coverage count")
+        require(len(report["positive"])==31 and len(report["negative"])==30,"coverage count")
         # Lock same-run tool identities: no unnoticed tool replacement during corpus generation.
         require(all(fingerprint(n)==tools[n] for n in tools),"oracle tooling changed during run")
         manifest = {k:report[k] for k in ("revision","positive","negative")}
         (fixtures/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
         report["status"]="PASS"
-        print("Real AVIF direct primary: 30/30 exact; 30/30 classified negatives PASS; native sequence 30/30 PASS; native frame prefix 30/30 PASS; native tile layout 30/30 PASS; native quantization 30/30 PASS; native filter header 30/30 PASS",flush=True)
+        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
         raise
