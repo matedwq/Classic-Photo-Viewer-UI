@@ -253,6 +253,53 @@ def native_frame_prefix_expected(log, seq, payload):
         render_different=render,render_width=rw,render_height=rh,mi_cols=2*((width+7)//8),mi_rows=2*((height+7)//8),
         intrabc=intrabc,disable_end_cdf=end_cdf,tile_info_bit_offset=prefix)
 
+def native_tile_expected(log, seq, frame):
+    fields={}
+    active=False
+    for line in log.read_text().splitlines():
+        m=re.search(r"\]\s+(\d+)\s+(\w+(?:\[\d+\])?)\s+[01]+\s*=\s*(\d+)\s*$",line)
+        if not m:continue
+        offset,k,v=m.groups()
+        if k=="uniform_tile_spacing_flag":active=True
+        if active:
+            require(k not in fields,"duplicate tile trace "+k)
+            fields[k]=(int(offset),int(v))
+            if k=="base_q_idx":break
+    def value(k,default=None):
+        if k in fields:return fields[k][1]
+        require(default is not None,"missing tile trace "+k)
+        return default
+    uniform=value("uniform_tile_spacing_flag")
+    unit=32 if seq["sb128"] else 16
+    cols=(frame["mi_cols"]+unit-1)//unit
+    rows=(frame["mi_rows"]+unit-1)//unit
+    def axis(n,mi,key,stem):
+        if uniform:
+            log2=value(key,0 if n==1 else None)
+            size=(n+(1<<log2)-1)>>log2
+            return log2,[i*unit for i in range(0,n,size)]+[mi]
+        starts=[0]
+        i=0
+        total=0
+        while total<n:
+            # ns(1) has zero coded bits and may not produce a trace row.
+            name=f"{stem}[{i}]"
+            if name not in fields:
+                require(n-total==1,"missing nonuniform tile trace "+name)
+            total+=value(name,0)+1
+            require(total<=n and i<64,"reference tile extent")
+            starts.append(mi if total==n else total*unit)
+            i+=1
+        return (i-1).bit_length(),starts
+    cl,cs=axis(cols,frame["mi_cols"],"tile_cols_log2","width_in_sbs_minus_1")
+    rl,rs=axis(rows,frame["mi_rows"],"tile_rows_log2","height_in_sbs_minus_1")
+    cid=value("context_update_tile_id") if cl+rl else 0
+    size=value("tile_size_bytes_minus1")+1 if cl+rl else 0
+    require(cid<(len(cs)-1)*(len(rs)-1),"reference context tile ID")
+    require("base_q_idx" in fields,"reference quant boundary")
+    return dict(uniform=uniform,sb_cols=cols,sb_rows=rows,cols_log2=cl,rows_log2=rl,context_id=cid,size_bytes=size,
+        col_starts=cs,row_starts=rs,quant_bit_offset=frame["tile_info_bit_offset"]+fields["base_q_idx"][0]-fields["uniform_tile_spacing_flag"][0])
+
 def extradata_evidence(stream, conf, payload, version):
     # FFmpeg 6.1 MOV still-AVIF demux path does not parse iprp/ipco;
     # find_stream_info can instead derive extradata from the packet.
@@ -303,15 +350,16 @@ def main():
                 "reference libaom/dav1d linkage not confirmed")
         formats = [f"yuv{c}p{d}" for c in ("420","422","444") for d in ("","10le","12le")]
         formats += ["gray","gray10le","gray12le"]
-        for still in (1,0):
-            for fmt in formats:
-                # Odd dimensions in reduced headers, even geometry in ordinary keyframes.
-                w,h = (63,47) if still else (96,64)
-                stem = f"{fmt}-still{still}"
+        variants=[(still,fmt,63 if still else 96,47 if still else 64,"") for still in (1,0) for fmt in formats]
+        variants += [(1,"yuv420p",321,257,"2x2"),(0,"yuv444p10le",513,385,"4x2"),
+                     (1,"gray",257,321,"1x2"),(0,"yuv422p12le",385,193,"2x1")]
+        for still,fmt,w,h,tiles in variants:
+            if True: # retain shared qualification body for all cases
+                stem = f"{fmt}-still{still}"+("-tiles"+tiles if tiles else "")
                 src = fixtures/(stem+".avif")
                 encode = [ff,"-v","error","-y","-f","lavfi","-i",f"testsrc=size={w}x{h}:rate=1",
                           "-frames:v","1","-pix_fmt",fmt,"-c:v","libaom-av1","-cpu-used","8",
-                          "-threads","1","-still-picture",str(still),"-f","avif",src]
+                          "-threads","1","-still-picture",str(still)]+(["-tiles",tiles] if tiles else [])+["-f","avif",src]
                 run(encode)
                 data = src.read_bytes()
                 ref = json.loads(run([fp,"-v","error","-select_streams","v:0","-show_streams",
@@ -364,14 +412,20 @@ def main():
                 frame_expected=native_frame_prefix_expected(root/(stem+"-trace.log"),sequence_expected,payload)
                 native_frame=json.loads(run([probe.with_name("av1_frame_prefix_probe"),output]))
                 require(native_frame==frame_expected,f"{stem} native frame prefix differs: {native_frame} != {frame_expected}")
-                report["positive"].append({"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
+                tile_expected=native_tile_expected(root/(stem+"-trace.log"),sequence_expected,frame_expected)
+                native_tile=json.loads(run([probe.with_name("av1_tile_layout_probe"),output]))
+                require(native_tile==tile_expected,f"{stem} native tile layout differs: {native_tile} != {tile_expected}")
+                if tiles:
+                    tc,tr=map(int,tiles.split("x"))
+                    require((len(native_tile["col_starts"])-1,len(native_tile["row_starts"])-1)==(tc,tr),stem+" multi-tile coverage")
+                report["positive"].append({"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
                     "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
                 save()
                 print(stem,"container/packet/config/OBU PASS",flush=True)
                 # Negatives derived from genuine encoded input, not invented positive samples.
-                if fmt in ("yuv420p","yuv444p10le","gray12le"):
+                if not tiles and fmt in ("yuv420p","yuv444p10le","gray12le"):
                     cases = []
                     def mutation(label,offset,value,code):
                         changed = bytearray(data)
@@ -391,13 +445,13 @@ def main():
                                 f"{bad.name}: expected exit {code}, got {p.returncode}: {p.stderr!r}")
                         report["negative"].append({"file":bad.name,"sha256":sha(changed),"exit":code})
                         save()
-        require(len(report["positive"])==24 and len(report["negative"])==30,"coverage count")
+        require(len(report["positive"])==28 and len(report["negative"])==30,"coverage count")
         # Lock same-run tool identities: no unnoticed tool replacement during corpus generation.
         require(all(fingerprint(n)==tools[n] for n in tools),"oracle tooling changed during run")
         manifest = {k:report[k] for k in ("revision","positive","negative")}
         (fixtures/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
         report["status"]="PASS"
-        print("Real AVIF direct primary: 24/24 exact; 30/30 classified negatives PASS; native sequence 24/24 PASS; native frame prefix 24/24 PASS",flush=True)
+        print("Real AVIF direct primary: 28/28 exact; 30/30 classified negatives PASS; native sequence 28/28 PASS; native frame prefix 28/28 PASS; native tile layout 28/28 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
         raise
