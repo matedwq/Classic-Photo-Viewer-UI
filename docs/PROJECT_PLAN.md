@@ -3,10 +3,76 @@
 Updated 2026-12-13. Active branch: P3.3_native_avif. Stable 0.0.4 remains untouched. Target after qualification: 0.0.5 Stable. This document supersedes prior milestone plans; history remains in Git and docs/HISTORY.md.
 
 ## Non-negotiable project requirements
-- Native C++23, Windows AMD64, single EXE, static CRT, no external runtime codecs or Windows codec fallback. Linux portable core qualification. Only self-contained production sources: permanent compressed C++ graphics, no extraction from external binaries, no external asset store.
+- Native C++23, Windows AMD64, standalone single-EXE viewer, static CRT, no external runtime codecs or Windows codec fallback. The owner-approved 0.1.2 shell integration is a separate first-party native COM DLL, never a viewer runtime dependency; the optional native installer embeds its own payloads. Linux portable core qualification. Only self-contained production sources: permanent compressed C++ graphics, no extraction from external binaries, no external asset store.
 - Preserve approved UI, read-only source access (ACL, ADS, no side effects), on-demand checksums, existing metadata, all supported formats and performance. Obtain owner approval before changing UI.
 - Third-party decoders/encoders only for independent development/test oracle, never linked into production. Keep notices and provenance accurate. Bounds for all untrusted inputs, checked arithmetic, bounded memory/work, explicit unsupported or invalid result, never a fabricated image.
 - No Main or Releases changes during P3.3. Version remains 0.0.4 in the development build until a dedicated version/RC step; do not advertise AVIF until production decoding is proven.
+
+## Owner-approved release roadmap through 0.1.2
+
+Each version has its own development stages, independent qualification, RC and owner-approved stable release. The roadmap defines intended scope, not a claim of current support. Detailed format variants, camera models, feature limits and performance targets must be specified and verified before each release. Do not silently substitute third-party production codecs or advertise unqualified features.
+
+| Release | Milestone | Scope | Status |
+| --- | --- | --- | --- |
+| 0.0.4 | Native HEIF / HEIC | Existing qualified viewer, native codecs, properties and on-demand checksums | STABLE |
+| 0.0.5 | P3.3 — Native AVIF | Native AV1 still-image decoding, AVIF item graph, alpha, color and transforms, integration, optimization and qualification | DEVELOPMENT |
+| 0.0.6 | P3.4 — Native JPEG XL | Native Modular and VarDCT decoding, lossless/lossy, color/HDR and animation as independently qualified | PLANNED |
+| 0.0.7 | P4.1 — Native DNG / RAW | Reusable native RAW core: DNG/TIFF structures, raw samples, CFA/Bayer, demosaicing, black/white levels, white balance, color, lossless JPEG and qualified compression variants | PLANNED |
+| 0.0.8 | P4.2 — Camera RAW expansion | Extend RAW core to Canon CR2/CR3, Nikon NEF/NRW, Sony ARW, Fujifilm RAF, Olympus ORF, Panasonic RW2, Pentax PEF, Samsung SRW and other independently qualified camera formats | PLANNED |
+| 0.0.9 | P4.3 — Professional formats | Candidate scope: PSD/PSB, OpenEXR, Radiance HDR, TGA, DPX/Cineon; exact format and feature list requires owner approval before implementation | PLANNED |
+| 0.1.0 | P5 — Optimization and stabilization | Whole-core performance, SIMD dispatch and scalar parity, threading, memory, executable size, malformed-input safety, complete regression and large-image qualification | PLANNED |
+| 0.1.1 | P6 — Native installer | Self-contained native C++ installer, Windows registration, supported file associations, default-app selection, repair/upgrade/uninstall; preserve portable viewer | PLANNED |
+| 0.1.2 | P7 — Native Windows Thumbnail Provider | First-party C++23 COM DLL, shared native codec source, fast bounded thumbnail paths, Windows cache and isolated shell integration | PLANNED |
+
+### 0.1.0 — Whole-project optimization
+Measure cold/warm open time, decode and display latency, peak memory, throughput and binary size on reproducible corpora including 4K, 8K, 12/24/48/100 MP where applicable. Optimize scalar paths and dispatch to SSE2/SSE4.1/AVX2/AVX-512 only where supported and beneficial; never require a newer ISA unconditionally. Keep scalar/SIMD equivalence, bounded parallelism, native format parity, no change to the approved interface, read-only access, and checksums only on demand. Full Windows/Linux regressions and applicable sanitizers required before RC.
+
+### 0.1.1 — Native installer and Windows registration
+- Preserve the standalone portable `ClassicPhotoViewer.exe` (no installed DLL required for viewing). Offer separate `ClassicPhotoViewerSetup.exe`, written in native C++23 with static CRT and embedded first-party payloads.
+- Register application capabilities, ProgIDs, supported extensions and Open With entries via documented Windows APIs/registry conventions. Offer the supported Windows default-app selection flow; never forge UserChoice hashes, bypass protected default associations, or overwrite another app's user choice without consent.
+- Install only appropriate architecture payloads; provide upgrade/repair/uninstall with accurate ownership, rollback of partial registration, and safe removal of only our files/keys. Test clean installation, user/default association behavior, uninstall, upgrade, portable operation, and supported Windows configurations. No persistent service required.
+
+### 0.1.2 — Native Windows Thumbnail Provider (owner-approved architecture)
+
+The shell module is a separate **first-party native C++23 COM DLL**, not a third-party dependency. The single-EXE viewer requirement remains unchanged. Reuse the same maintained native codec source statically compiled into both binaries; no dependency of the viewer on the shell DLL and no duplicate independent codec implementation. Only documented Windows system APIs and static CRT; no third-party runtime codecs, WIC decoding fallback, .NET, Qt, MFC or ATL required.
+
+Planned distribution:
+- `ClassicPhotoViewer.exe` — independent portable viewer.
+- `ClassicPhotoThumbnail.dll` — independent native COM thumbnail handler, installed only for shell integration.
+- `ClassicPhotoViewerSetup.exe` — native self-contained installer embedding the viewer and the matching DLL payload(s).
+
+COM contract and integration:
+- Implement `IThumbnailProvider::GetThumbnail`, `IInitializeWithStream`, `IUnknown`, `IClassFactory`, and exports `DllGetClassObject` and `DllCanUnloadNow`. Use a project-owned CLSID and documented thumbnail-handler registration. Installation and uninstallation own registration; no requirement for a self-registering DLL.
+- Read the supplied stream without modifying the original file, its ACL or ADS. Return a correctly sized HBITMAP and WTS_ALPHATYPE, preserving aspect ratio, orientation and transparency as applicable. Handle stream failures, COM lifetime, concurrent requests, cancellation where available, and unsupported/corrupt files explicitly.
+- Preserve Windows' default isolated thumbnail-handler hosting (normally dllhost.exe); do not opt out of isolation or load the handler directly into Explorer by design. No always-running project-owned background process or service. Use the Windows thumbnail cache rather than a duplicate custom cache.
+- AMD64 initial qualification; design for native ARM64 builds and corresponding shell architecture registration, with actual ARM64 support only advertised after independent native tests. Do not assume an AMD64 DLL can load into an ARM64 shell host.
+- Register only independently qualified formats and only with user consent; preserve unrelated handlers and associations, including on upgrade/rollback/uninstall.
+
+Fast thumbnail decode policy:
+| Format family | Intended fast path |
+| --- | --- |
+| JPEG | Reduced IDCT / resolution-aware decode |
+| PNG / APNG | Bounded streaming decode and resize; first appropriate frame |
+| TIFF / DNG | Qualified embedded thumbnail or reduced-resolution IFD |
+| WebP | Resolution-aware reconstruction/resize and appropriate first frame |
+| HEIF / AVIF | Qualified embedded thumbnail item when available; native decode otherwise within budgets |
+| JPEG XL | Native reduced/partial decode where valid and useful |
+| Camera RAW | Validated embedded JPEG/preview, avoiding demosaicing when adequate |
+| PSD / PSB | Qualified embedded preview or composite |
+| Other formats | Native bounded thumbnail path as independently qualified |
+
+Prefer the smallest suitable validated embedded preview; correct orientation/color/alpha and avoid full-resolution work when a safe fast path is available. Enforce checked geometry, bounded memory, input, work and concurrency, and release temporary resources on error. No on-demand checksum calculation during thumbnail generation. Never fabricate an image on failure; return an appropriate COM failure and let Windows handle fallback.
+
+Proposed qualification stages (refine at P7 start):
+| Stage | Deliverable | Mandatory gate |
+| --- | --- | --- |
+| P7.1 | Shared thumbnail core and bounded stream adapter | Native exact/reference thumbnail tests, dimensions/orientation/alpha, malformed files and resource budgets |
+| P7.2 | Native COM DLL and class factory | ABI, reference counting, HBITMAP ownership, concurrent requests, unload, architecture and PE import checks |
+| P7.3 | Fast paths by format | Embedded-preview validation, reduced decode parity, measured latency and memory on real and large images |
+| P7.4 | Installer and Explorer registration | Real Windows isolated-host testing, cache, install/upgrade/uninstall/rollback, coexistence with other handlers |
+| P7.5 | Security, performance and RC | Malformed corpus, isolation, no Explorer crashes/hangs, no source writes, no regression of portable viewer; owner approval before stable |
+
+Numeric latency and memory thresholds are to be established from reproducible measurements before P7 performance qualification. All above are planned features, not claims of implemented or certified functionality.
 
 ## Baseline and reuse
 0.0.4 Stable release and self-contained build: runs 49005224530, 49005224547, publication 49009096882. Post-release build migration 49010120928: Linux 81/81, Windows 82/82, 119/119 WIC pixel parity, source arrays 2/2 exact, icon exact, GUI/inspection PASS, EXE 1400320 bytes. HEIF large A/B cumulative geometric mean 1.593625 Linux and 1.514169 Windows relative to g2a baseline. All graphics unchanged. Existing bounded BMFF parser already recognizes avif/avis brands; item locations, properties, references, transforms, raster composition and metadata utilities are reusable after semantic audit. HEVC codec logic is not AV1 logic. Production image_decode currently explicitly rejects AV1 and sequences.
@@ -29,9 +95,7 @@ Updated 2026-12-13. Active branch: P3.3_native_avif. Stable 0.0.4 remains untouc
 | P3.3i | Performance, memory, scalar/SIMD equivalence and malformed corpus | 4K/12MP 8/10-bit measurements and reproducible hashes, ASan/UBSan, no old-format regressions; report limitations |
 | P3.3j | Scope/RC qualification | Mandatory native Windows/Linux regressions, independent real corpus, exact PE version/imports, single EXE and self-contained source archive; owner GUI review |
 | 0.0.5 RC / Stable | Release | Only after owner approval; clean source tree, exact qualified binary, SHA256; separate release workflow |
-| P3.4 | Native JPEG XL | Planned after AVIF; separate plan |
-| P4 | Native DNG/RAW | Planned |
-| P5 | Further performance / memory | Planned |
+| P3.4 onward | Subsequent releases | See owner-approved release roadmap through 0.1.2 above |
 
 First release targets still AVIF, not general AV1 video. Animated AVIF/avis, arbitrary inter-frame references, progressive/multilayer sequences and full ICC/HDR tone mapping need separate explicit qualification; do not silently accept unsupported features. Plan to assess sequence/animation as P3.3 follow-up or separate milestone after still qualification. Scope expanded only when independently proven.
 

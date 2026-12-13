@@ -1,5 +1,9 @@
 # P1.1 — Native UI and BMP baseline (0.0.1.0 development)
 
+## Roadmap through 0.1.2 — Owner-approved native shell architecture (2026-12-13)
+
+Owner approved the release roadmap through 0.1.2 and first-party native Windows Thumbnail Provider architecture on 2026-12-13. 0.0.5 AVIF (in development), 0.0.6 JPEG XL, 0.0.7 DNG/RAW, 0.0.8 Camera RAW expansion, 0.0.9 professional formats (exact list pending approval), 0.1.0 optimization/stabilization, 0.1.1 native installer/default-app registration, 0.1.2 native C++23 COM thumbnail DLL. Viewer remains standalone single EXE; optional installer embeds viewer and shell DLL. Shared native codec source, static CRT, no third-party production codecs, documented Windows COM/registry interfaces, default shell isolation, Windows cache, bounded fast preview/thumbnail paths, no source writes or automatic checksums. AMD64 first, ARM64 planned subject to native qualification. Full architecture, requirements and proposed P7 gates in PROJECT_PLAN.md. Documentation-only decision; active P3.3b.1 and its qualification gates unchanged. No release or production implementation implied.
+
 ## P3.3b.1 — Native AV1 Sequence Header — CI pending (2026-12-13)
 
 P3.3a2.2-R3 combined PASS [49079036302](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49079036302) on 77e07edf4ce7077b2de979333f200d5e6082a39f1b7011ba99e6502b90fae35f; Linux 150969609214 83/83, Windows 150975363750 84/84; 24/24 actual direct AVIF and 30/30 classified negatives on each platform, exact two-reference-decoder raw parity Linux. All old gates PASS, WIC 119/119, checksum 316/316 each, file 35/35, unchanged EXE 1400320 bytes, AMD64 version 0.0.4 six system imports, HEIF cumulative 1.593706x Linux/1.516020x Windows (repeat). Close a2 for direct primary scope; external muxer and real fragmented extents not independently qualified beyond synthetic split extents, extend at later graph qualification.
