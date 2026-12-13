@@ -622,9 +622,9 @@ def native_partition_expected(groups, payload, seq, frame, filters):
         roots.append([idx,1,part,hr,hc,symbols,width,value,remaining,pos,counter,first])
     return {"roots":roots}
 
-def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intra=False):
+def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intra=False,tools=False):
     # Independent spec arithmetic model, no instrumented external decoder trace.
-    roots=[];units=[];blocks=[];modes=[]
+    roots=[];units=[];blocks=[];modes=[];tool_rows=[]
     bsl=5 if seq["sb128"] else 4
     sb=1<<bsl
     partition=([27899,28219,28529,32484,32539,32619,32639,32768] if bsl==5
@@ -782,6 +782,42 @@ def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intr
                             av=(symbol(alphas[(sv-1)*3+su],True)+1)*(-1 if sv==1 else 1) if sv else 0
                         auv=symbol(angles[uv-1],True)-3 if angle_allowed and 1<=uv<=8 else 0
                 modes.append([tid,ibc,chroma,allowed,ym,uv,ay,auv,au,av,symbols,width,value,remain,pos])
+                if tools:
+                    dims=[[1,1],[1,2],[2,1],[2,2],[2,4],[4,2],[4,4],[4,8],[8,4],[8,8],[8,16],[16,8],[16,16],[16,32],[32,16],[32,32],[1,4],[4,1],[2,8],[8,2],[4,16],[16,4]]
+                    ym_probs=[31676,31912,31823,32030,32309,32265,32450]
+                    y_sizes=[[7952,13000,18149,21478,25527,29241],[7139,11421,16195,19544,23666,28073],[7788,12741,17325,20500,24315,28530],[8271,14064,18246,21564,25071,28533],[12725,19180,21863,24839,27535,30120],[9711,14888,16923,21052,25661,27875],[14940,20797,21678,24186,27033,28999]]
+                    uv_sizes=[[8713,19979,27128,29609,31331,32272],[5839,15573,23581,26947,29848,31700],[4426,11260,17999,21483,25863,29430],[3228,9464,14993,18089,22523,27420],[3768,8886,13091,17852,22495,27207],[2464,8451,12861,21632,25525,28555],[1269,5435,10433,18963,21700,25865]]
+                    filter_probs=[4621,6743,5893,7866,12551,9394,12408,14301,12756,22343,16384,16384,16384,16384,16384,16384,12770,10368,20229,18101,16384,16384]
+                    ycolors=[];ucolors=[];vcolors=[];filter_mode=-1
+                    idx=dims.index([bw,bh])
+                    depth=seq["depth"];mod=1<<depth
+                    def read_colors(n,is_y):
+                        out=[literal(depth)]
+                        bits=depth-3+literal(2)
+                        for _ in range(n-1):
+                            out.append(min(mod-1,out[-1]+literal(bits)+int(is_y)))
+                            remaining=mod-out[-1]-int(is_y)
+                            bits=min(bits,max(0,remaining-1).bit_length())
+                        return out
+                    if not ibc:
+                        if frame["screen_tools"] and idx>=3 and max(bw,bh)<=16:
+                            ctx=bw.bit_length()+bh.bit_length()-4
+                            if ym==0 and symbol([ym_probs[ctx],32768,0]):
+                                ycolors=read_colors(symbol(y_sizes[ctx]+[32768,0])+2,True)
+                            if chroma and uv==0 and symbol([21488 if ycolors else 32461,32768,0]):
+                                n=symbol(uv_sizes[ctx]+[32768,0])+2
+                                ucolors=read_colors(n,False)
+                                if literal(1):
+                                    bits=depth-4+literal(2)
+                                    vcolors=[literal(depth)]
+                                    for _ in range(n-1):
+                                        delta=literal(bits)
+                                        vcolors.append((vcolors[-1]+(-delta if delta and literal(1) else delta))%mod)
+                                else:vcolors=[literal(depth) for _ in range(n)]
+                        if seq["filter_intra"] and ym==0 and not ycolors and max(bw,bh)<=8 and symbol([filter_probs[idx],32768,0]):
+                            filter_mode=symbol([8949,12776,17211,29558,32768,0])
+                    tool_rows.append([tid,ibc,filter_mode,symbols,width,value,remain,pos,len(ycolors),*ycolors,len(ucolors),*ucolors,len(vcolors),*vcolors])
+    if tools:return {"tools":tool_rows}
     if intra:return {"intra":modes}
     return {"blocks":blocks} if quant is not None else {"roots":roots,"units":units}
 
@@ -935,7 +971,10 @@ def main():
                 intra_expected=native_restoration_expected(groups_expected,payload,sequence_expected,frame_expected,filter_expected,quant_expected,True)
                 native_intra=json.loads(run([probe.with_name("av1_intra_prefix_probe"),output]))
                 require(native_intra==intra_expected,f"{stem} first intra differs: {native_intra} != {intra_expected}")
-                report["positive"].append({"intra_expected":intra_expected,"first_block_expected":block_expected,"restoration_expected":restoration_expected,"partition_expected":partition_expected,"range_expected":range_expected,"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
+                tools_expected=native_restoration_expected(groups_expected,payload,sequence_expected,frame_expected,filter_expected,quant_expected,True,True)
+                native_tools=json.loads(run([probe.with_name("av1_intra_tools_probe"),output]))
+                require(native_tools==tools_expected,f"{stem} intra tools differs: {native_tools} != {tools_expected}")
+                report["positive"].append({"tools_expected":tools_expected,"intra_expected":intra_expected,"first_block_expected":block_expected,"restoration_expected":restoration_expected,"partition_expected":partition_expected,"range_expected":range_expected,"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
                     "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
@@ -981,7 +1020,10 @@ def main():
         intra_rows=[v for row in report["positive"] for v in row["intra_expected"]["intra"]]
         require(len(intra_rows)==len(first_blocks) and any(v[4]>=0 for v in intra_rows),"first intra coverage")
         print("Intra prefixes:",len(intra_rows),"Y modes:",sum(v[4]>=0 for v in intra_rows),"UV modes:",sum(v[5]>=0 for v in intra_rows),"CfL:",sum(v[5]==13 for v in intra_rows),"IntraBC deferred:",sum(v[1] for v in intra_rows),flush=True)
-        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS; first block model 31/31 PASS; intra prefix model 31/31 PASS",flush=True)
+        tool_rows=[v for row in report["positive"] for v in row["tools_expected"]["tools"]]
+        require(len(tool_rows)==len(intra_rows),"intra tools coverage")
+        print("Intra tools:",len(tool_rows),"Y palettes:",sum(v[8]>0 for v in tool_rows),"UV palettes:",sum(v[9+v[8]]>0 for v in tool_rows),"Filter Intra:",sum(v[2]>=0 for v in tool_rows),"IntraBC deferred:",sum(v[1] for v in tool_rows),flush=True)
+        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS; first block model 31/31 PASS; intra prefix model 31/31 PASS; intra tools model 31/31 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
         raise
