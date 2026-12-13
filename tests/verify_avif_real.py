@@ -622,7 +622,7 @@ def native_partition_expected(groups, payload, seq, frame, filters):
         roots.append([idx,1,part,hr,hc,symbols,width,value,remaining,pos,counter,first])
     return {"roots":roots}
 
-def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intra=False,tools=False):
+def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intra=False,tools=False,tool_coverage=None):
     # Independent spec arithmetic model, no instrumented external decoder trace.
     roots=[];units=[];blocks=[];modes=[];tool_rows=[]
     bsl=5 if seq["sb128"] else 4
@@ -632,9 +632,9 @@ def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intr
     for tile in groups["tiles"]:
         tid,_,_,x,_,y,_,off,size=tile
         raw=payload[off:off+size]
-        bits="".join(f"{v:08b}" for v in raw)
-        pos=min(15,len(bits));remain=len(bits)-15
-        value=32767^(int(bits[:pos],2)<<(15-pos));width=32768;symbols=0
+        stream_bits="".join(f"{v:08b}" for v in raw)
+        pos=min(15,len(stream_bits));remain=len(stream_bits)-15
+        value=32767^(int(stream_bits[:pos],2)<<(15-pos));width=32768;symbols=0
         def symbol(cdf,adapt=False):
             nonlocal value,width,pos,remain,symbols
             n=len(cdf)-1
@@ -642,7 +642,7 @@ def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intr
             k=next(i for i,v in enumerate(bounds[1:]) if value>=v)
             value-=bounds[k+1];width=bounds[k]-bounds[k+1]
             shift=16-width.bit_length();take=min(shift,max(0,remain))
-            value=(((value+1)<<shift)-1)^(int(bits[pos:pos+take] or "0",2)<<(shift-take))
+            value=(((value+1)<<shift)-1)^(int(stream_bits[pos:pos+take] or "0",2)<<(shift-take))
             width<<=shift;remain-=shift;pos+=take;symbols+=1
             require(remain>=-14,"restoration oracle overread")
             if adapt and not frame["disable_cdf"]:
@@ -808,12 +808,15 @@ def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intr
                                 n=symbol(uv_sizes[ctx]+[32768,0])+2
                                 ucolors=read_colors(n,False)
                                 if literal(1):
-                                    bits=depth-4+literal(2)
+                                    v_delta_bits=depth-4+literal(2)
                                     vcolors=[literal(depth)]
                                     for _ in range(n-1):
-                                        delta=literal(bits)
-                                        vcolors.append((vcolors[-1]+(-delta if delta and literal(1) else delta))%mod)
-                                else:vcolors=[literal(depth) for _ in range(n)]
+                                        v_delta=literal(v_delta_bits)
+                                        vcolors.append((vcolors[-1]+(-v_delta if v_delta and literal(1) else v_delta))%mod)
+                                    if tool_coverage is not None:tool_coverage["uv_v_delta"]+=1
+                                else:
+                                    vcolors=[literal(depth) for _ in range(n)]
+                                    if tool_coverage is not None:tool_coverage["uv_v_direct"]+=1
                         if seq["filter_intra"] and ym==0 and not ycolors and max(bw,bh)<=8 and symbol([filter_probs[idx],32768,0]):
                             filter_mode=symbol([8949,12776,17211,29558,32768,0])
                     tool_rows.append([tid,ibc,filter_mode,symbols,width,value,remain,pos,len(ycolors),*ycolors,len(ucolors),*ucolors,len(vcolors),*vcolors])
@@ -856,7 +859,8 @@ def main():
     fixtures = root/"fixtures"
     fixtures.mkdir(exist_ok=True)
     report = {"revision":os.environ.get("GITHUB_SHA") or run(["git","rev-parse","HEAD"]).decode().strip(),
-              "status":"FAIL","positive":[],"negative":[]}
+              "status":"FAIL","positive":[],"negative":[],
+              "intra_tool_coverage":{"uv_v_delta":0,"uv_v_direct":0}}
     def save():
         (root/"report.json").write_text(json.dumps(report,indent=2)+"\n")
     try:
@@ -971,7 +975,7 @@ def main():
                 intra_expected=native_restoration_expected(groups_expected,payload,sequence_expected,frame_expected,filter_expected,quant_expected,True)
                 native_intra=json.loads(run([probe.with_name("av1_intra_prefix_probe"),output]))
                 require(native_intra==intra_expected,f"{stem} first intra differs: {native_intra} != {intra_expected}")
-                tools_expected=native_restoration_expected(groups_expected,payload,sequence_expected,frame_expected,filter_expected,quant_expected,True,True)
+                tools_expected=native_restoration_expected(groups_expected,payload,sequence_expected,frame_expected,filter_expected,quant_expected,True,True,tool_coverage=report["intra_tool_coverage"])
                 native_tools=json.loads(run([probe.with_name("av1_intra_tools_probe"),output]))
                 require(native_tools==tools_expected,f"{stem} intra tools differs: {native_tools} != {tools_expected}")
                 report["positive"].append({"tools_expected":tools_expected,"intra_expected":intra_expected,"first_block_expected":block_expected,"restoration_expected":restoration_expected,"partition_expected":partition_expected,"range_expected":range_expected,"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
@@ -1004,9 +1008,6 @@ def main():
         require(len(report["positive"])==31 and len(report["negative"])==30,"coverage count")
         # Lock same-run tool identities: no unnoticed tool replacement during corpus generation.
         require(all(fingerprint(n)==tools[n] for n in tools),"oracle tooling changed during run")
-        manifest = {k:report[k] for k in ("revision","positive","negative")}
-        (fixtures/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
-        report["status"]="PASS"
         root_rows=[v for row in report["positive"] for v in row["partition_expected"]["roots"]]
         require(any(v[1]==1 and v[5]==1 for v in root_rows),"real coded partition root coverage")
         print("Partition roots: coded",sum(v[1]==1 and v[5]==1 for v in root_rows),"inferred",sum(v[1]==1 and v[5]==0 for v in root_rows),"LR deferred",sum(v[1]==0 for v in root_rows),flush=True)
@@ -1022,7 +1023,12 @@ def main():
         print("Intra prefixes:",len(intra_rows),"Y modes:",sum(v[4]>=0 for v in intra_rows),"UV modes:",sum(v[5]>=0 for v in intra_rows),"CfL:",sum(v[5]==13 for v in intra_rows),"IntraBC deferred:",sum(v[1] for v in intra_rows),flush=True)
         tool_rows=[v for row in report["positive"] for v in row["tools_expected"]["tools"]]
         require(len(tool_rows)==len(intra_rows),"intra tools coverage")
+        require(report["intra_tool_coverage"]["uv_v_delta"]>0,"mandatory real UV V-delta palette regression coverage")
+        print("UV V palette coding:",report["intra_tool_coverage"],flush=True)
         print("Intra tools:",len(tool_rows),"Y palettes:",sum(v[8]>0 for v in tool_rows),"UV palettes:",sum(v[9+v[8]]>0 for v in tool_rows),"Filter Intra:",sum(v[2]>=0 for v in tool_rows),"IntraBC deferred:",sum(v[1] for v in tool_rows),flush=True)
+        manifest = {k:report[k] for k in ("revision","positive","negative")}
+        (fixtures/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
+        report["status"]="PASS"
         print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS; first block model 31/31 PASS; intra prefix model 31/31 PASS; intra tools model 31/31 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
