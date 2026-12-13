@@ -136,6 +136,60 @@ def trace_sequence(ff, src, log, still, conf, fmt, profile):
         "mono_chrome","subsampling_x","subsampling_y","chroma_sample_position",
         "still_picture","reduced_still_picture_header"}}
 
+def native_sequence_expected(log, conf, fmt, profile, still):
+    # Independent trace, only sequence-header records (not frame fields).
+    fields={}
+    active=False
+    for line in log.read_text().splitlines():
+        if "Sequence Header" in line:
+            active=True
+        elif any(marker in line for marker in ("Frame Header","Temporal Delimiter","Tile Group","Metadata OBU","Padding OBU")):
+            active=False
+        if active:
+            match=re.search(r"\]\s+\d+\s+(\w+(?:\[\d+\])?)\s+[01]+\s*=\s*(\d+)\s*$",line)
+            if match:
+                k,v=match.groups()
+                fields.setdefault(k,set()).add(int(v))
+    def value(name,default=None):
+        v=fields.get(name)
+        if v is None:
+            require(default is not None,"missing sequence trace field "+name)
+            return default
+        require(len(v)==1,"ambiguous sequence trace field "+name)
+        return next(iter(v))
+    depth,mono,sx,sy=pixel_format(fmt)
+    reduced=value("reduced_still_picture_header")
+    require(reduced==still,"sequence reduced flag")
+    if not reduced:
+        require(value("timing_info_present_flag")==0 and value("operating_points_cnt_minus_1")==0 and value("operating_point_idc[0]")==0,"sequence oracle scope")
+    frame_id=value("frame_id_numbers_present_flag",0 if reduced else None)
+    delta=value("delta_frame_id_length_minus_2")+2 if frame_id else 0
+    length=delta+value("additional_frame_id_length_minus_1")+1 if frame_id else 0
+    order=value("enable_order_hint",0 if reduced else None)
+    screen=2 if reduced or value("seq_choose_screen_content_tools") else value("seq_force_screen_content_tools")
+    integer=2 if reduced or not screen or value("seq_choose_integer_mv") else value("seq_force_integer_mv")
+    desc=value("color_description_present_flag")
+    cp,tc,mc=(value("color_primaries"),value("transfer_characteristics"),value("matrix_coefficients")) if desc else (2,2,2)
+    rgb=(not mono and (cp,tc,mc)==(1,13,0))
+    delay=value("initial_display_delay_present_for_this_op[0]",0)
+    return dict(profile=profile,level=value("seq_level_idx[0]"),tier=value("seq_tier[0]",0),
+        still_picture=value("still_picture"),reduced=reduced,width_bits=value("frame_width_bits_minus_1")+1,
+        height_bits=value("frame_height_bits_minus_1")+1,max_width=value("max_frame_width_minus_1")+1,
+        max_height=value("max_frame_height_minus_1")+1,initial_delay_present=delay,
+        initial_delay_minus_one=value("initial_display_delay_minus_1[0]") if delay else 0,
+        frame_id_present=frame_id,delta_frame_id_length=delta,frame_id_length=length,
+        sb128=value("use_128x128_superblock"),filter_intra=value("enable_filter_intra"),
+        intra_edge_filter=value("enable_intra_edge_filter"),interintra=value("enable_interintra_compound",0 if reduced else None),
+        masked_compound=value("enable_masked_compound",0 if reduced else None),
+        warped_motion=value("enable_warped_motion",0 if reduced else None),dual_filter=value("enable_dual_filter",0 if reduced else None),
+        order_hint=order,jnt_comp=value("enable_jnt_comp",0 if not order else None),
+        ref_frame_mvs=value("enable_ref_frame_mvs",0 if not order else None),screen_tools=screen,integer_mv=integer,
+        order_hint_bits=value("order_hint_bits_minus_1")+1 if order else 0,superres=value("enable_superres"),
+        cdef=value("enable_cdef"),restoration=value("enable_restoration"),depth=depth,mono=mono,
+        color_description=desc,primaries=cp,transfer=tc,matrix=mc,full_range=1 if rgb else value("color_range"),
+        sx=sx,sy=sy,chroma_position=conf[2]&3,separate_uv_delta_q=0 if mono else value("separate_uv_delta_q"),
+        film_grain=value("film_grain_params_present"))
+
 def extradata_evidence(stream, conf, payload, version):
     # FFmpeg 6.1 MOV still-AVIF demux path does not parse iprp/ipco;
     # find_stream_info can instead derive extradata from the packet.
@@ -241,7 +295,10 @@ def main():
                 got = json.loads(run([probe,src,output]))
                 require(got==expected, f"{stem} native metadata differs: {got} != {expected}")
                 require(output.read_bytes()==payload and src.read_bytes()==data,stem+" native bytes/source")
-                report["positive"].append({"file":src.name,"sha256":sha(data),"expected":expected,
+                sequence_expected=native_sequence_expected(root/(stem+"-trace.log"),conf,fmt,profile,still)
+                native_sequence=json.loads(run([probe.with_name("av1_sequence_probe"),output]))
+                require(native_sequence==sequence_expected,f"{stem} native sequence differs: {native_sequence} != {sequence_expected}")
+                report["positive"].append({"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
                     "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
@@ -274,7 +331,7 @@ def main():
         manifest = {k:report[k] for k in ("revision","positive","negative")}
         (fixtures/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
         report["status"]="PASS"
-        print("Real AVIF direct primary: 24/24 exact; 30/30 classified negatives PASS",flush=True)
+        print("Real AVIF direct primary: 24/24 exact; 30/30 classified negatives PASS; native sequence 24/24 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
         raise

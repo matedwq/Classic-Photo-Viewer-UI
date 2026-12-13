@@ -28,7 +28,16 @@ foreach ($row in $manifest.positive) {
         if ((ConvertTo-Json -InputObject $got.$field -Depth 8 -Compress) -ne (ConvertTo-Json -InputObject $want.$field -Depth 8 -Compress)) { throw "$src array $field differs" }
     }
     if ((Digest $out) -ne $row.obu_sha256 -or (Digest $src) -ne $row.sha256) { throw "$src payload/source mismatch" }
-    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256}
+    $sequenceProbe = Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_sequence_probe.exe'
+    $seqRaw = & $sequenceProbe $out
+    if ($LASTEXITCODE -ne 0) { throw "AV1 sequence probe failed: $src" }
+    $seqGot = $seqRaw | ConvertFrom-Json
+    $seqWant = $row.sequence_expected
+    if ($null -eq $seqWant -or @($seqGot.PSObject.Properties).Count -ne @($seqWant.PSObject.Properties).Count) { throw "$src sequence field count mismatch" }
+    foreach ($property in $seqWant.PSObject.Properties) {
+        if ($null -eq $seqGot.PSObject.Properties[$property.Name] -or $seqGot.($property.Name) -ne $property.Value) { throw "$src sequence field $($property.Name) differs" }
+    }
+    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot}
 }
 foreach ($row in $manifest.negative) {
     $src = Source $row
@@ -40,4 +49,4 @@ foreach ($row in $manifest.negative) {
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
 @{revision=$env:GITHUB_SHA;positive=24;negative=30;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
-Write-Output 'Real AVIF Windows direct primary: 24/24 exact; 30/30 classified negatives PASS'
+Write-Output 'Real AVIF Windows direct primary: 24/24 exact; 30/30 classified negatives PASS; native sequence 24/24 PASS'
