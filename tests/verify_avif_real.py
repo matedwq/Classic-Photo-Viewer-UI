@@ -504,6 +504,51 @@ def native_grain_expected(log, seq, filter_header, payload):
         result["header_bytes"]=size
     return result
 
+def native_groups_expected(log, tile, grain, payload):
+    # Reference AVIF corpus has a single OBU_FRAME. FFmpeg independently
+    # parses the group header; Python reads its opaque little-endian lengths.
+    frames=[row for row in obus(payload) if row[0] in (3,6)]
+    require(len(frames)==1 and frames[0][0]==6,"reference embedded frame scope")
+    _,offset,pos,size=frames[0]
+    begin=pos+grain["header_bytes"]
+    end=pos+size
+    cols=len(tile["col_starts"])-1;rows=len(tile["row_starts"])-1
+    count=cols*rows
+    active=False;found=0;trace=[]
+    for line in log.read_text().splitlines():
+        if re.search(r"\]\s+Tile Group\s*$",line):
+            found+=1;active=True;continue
+        if not active:continue
+        m=re.search(r"\]\s+(\d+)\s+([\w.\[\]]+)\s+([01]+)\s*=\s*(-?\d+)\s*$",line)
+        if m:
+            off,k,bits,v=m.groups()
+            if k not in ("tile_start_and_end_present_flag","zero_bit"):break
+            trace.append((int(off),k,int(v)))
+    require(found==1,"one reference tile group")
+    cursor=begin
+    if count>1:
+        require(cursor<end and payload[cursor]==0,"embedded group flag/alignment")
+        bit=8*(cursor-offset)
+        require(trace==[(bit,"tile_start_and_end_present_flag",0)]+[(i,"zero_bit",0) for i in range(bit+1,bit+8)],"independent tile group header trace")
+        cursor+=1
+    else:require(not trace,"single tile has no group header")
+    header=cursor-begin
+    tiles=[]
+    for i in range(count):
+        if i==count-1:n=end-cursor
+        else:
+            width=tile["size_bytes"]
+            require(1<=width<=4 and cursor+width<=end,"reference tile length prefix")
+            n=int.from_bytes(payload[cursor:cursor+width],"little")+1
+            cursor+=width
+        require(0<n<=end-cursor,"reference tile bounds")
+        row,col=divmod(i,cols)
+        tiles.append([i,row,col,tile["col_starts"][col],tile["col_starts"][col+1],
+                      tile["row_starts"][row],tile["row_starts"][row+1],cursor,n])
+        cursor+=n
+    require(cursor==end,"reference tile byte coverage")
+    return dict(groups=[[0,count-1,0,begin,end-begin,header]],tiles=tiles)
+
 def extradata_evidence(stream, conf, payload, version):
     # FFmpeg 6.1 MOV still-AVIF demux path does not parse iprp/ipco;
     # find_stream_info can instead derive extradata from the packet.
@@ -635,7 +680,11 @@ def main():
                 native_grain=json.loads(run([probe.with_name("av1_grain_header_probe"),output]))
                 require(native_grain==grain_expected,f"{stem} native grain header differs: {native_grain} != {grain_expected}")
                 if mode=="grain":require(native_grain["apply"] and native_grain["y_values"] and native_grain["cb_values"] and native_grain["cr_values"],stem+" active grain coverage")
-                report["positive"].append({"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
+                groups_expected=native_groups_expected(root/(stem+"-trace.log"),tile_expected,grain_expected,payload)
+                native_groups=json.loads(run([probe.with_name("av1_tile_group_probe"),output]))
+                require(native_groups==groups_expected,f"{stem} native tile group differs: {native_groups} != {groups_expected}")
+                tile_hashes=[sha(payload[v[-2]:v[-2]+v[-1]]) for v in groups_expected["tiles"]]
+                report["positive"].append({"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
                     "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
@@ -668,7 +717,7 @@ def main():
         manifest = {k:report[k] for k in ("revision","positive","negative")}
         (fixtures/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
         report["status"]="PASS"
-        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS",flush=True)
+        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
         raise
