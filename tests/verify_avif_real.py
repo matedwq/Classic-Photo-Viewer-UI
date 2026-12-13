@@ -622,9 +622,9 @@ def native_partition_expected(groups, payload, seq, frame, filters):
         roots.append([idx,1,part,hr,hc,symbols,width,value,remaining,pos,counter,first])
     return {"roots":roots}
 
-def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intra=False,tools=False,tool_coverage=None):
+def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intra=False,tools=False,tool_coverage=None,maps=False):
     # Independent spec arithmetic model, no instrumented external decoder trace.
-    roots=[];units=[];blocks=[];modes=[];tool_rows=[]
+    roots=[];units=[];blocks=[];modes=[];tool_rows=[];map_rows=[]
     bsl=5 if seq["sb128"] else 4
     sb=1<<bsl
     partition=([27899,28219,28529,32484,32539,32619,32639,32768] if bsl==5
@@ -820,6 +820,36 @@ def native_restoration_expected(groups,payload,seq,frame,filters,quant=None,intr
                         if seq["filter_intra"] and ym==0 and not ycolors and max(bw,bh)<=8 and symbol([filter_probs[idx],32768,0]):
                             filter_mode=symbol([8949,12776,17211,29558,32768,0])
                     tool_rows.append([tid,ibc,filter_mode,symbols,width,value,remain,pos,len(ycolors),*ycolors,len(ucolors),*ucolors,len(vcolors),*vcolors])
+                    if maps:
+                        palette_cdfs=[[[[28710],[16384],[10553],[27036],[31603]],[[27877,30490],[11532,25697],[6544,30234],[23018,28072],[31915,32385]],[[25572,28046,30045],[9478,21590,27256],[7248,26837,29824],[19167,24486,28349],[31400,31825,32250]],[[24779,26955,28576,30282],[8669,20364,24073,28093],[4255,27565,29377,31067],[19864,23674,26716,29530],[31646,31893,32147,32426]],[[23132,25407,26970,28435,30073],[7443,17242,20717,24762,27982],[6300,24862,26944,28784,30671],[18916,22895,25267,27435,29652],[31270,31550,31808,32059,32353]],[[23105,25199,26464,27684,28931,30318],[6950,15447,18952,22681,25567,28563],[7560,23474,25490,27203,28921,30708],[18544,22373,24457,26195,28119,30045],[31198,31451,31670,31882,32123,32391]],[[21689,23883,25163,26352,27506,28827,30195],[6892,15385,17840,21606,24287,26753,29204],[5651,23182,25042,26518,27982,29392,30900],[19349,22578,24418,25994,27524,29031,30448],[31028,31270,31504,31705,31927,32153,32392]]],[[[29089],[16384],[8713],[29257],[31610]],[[25257,29145],[12287,27293],[7033,27960],[20145,25405],[30608,31639]],[[24210,27175,29903],[9888,22386,27214],[5901,26053,29293],[18318,22152,28333],[30459,31136,31926]],[[22980,25479,27781,29986],[8413,21408,24859,28874],[2257,29449,30594,31598],[19189,21202,25915,28620],[31844,32044,32281,32518]],[[22217,24567,26637,28683,30548],[7307,16406,19636,24632,28424],[4441,25064,26879,28942,30919],[17210,20528,23319,26750,29582],[30674,30953,31396,31735,32207]],[[21239,23168,25044,26962,28705,30506],[6545,15012,18004,21817,25503,28701],[3448,26295,27437,28704,30126,31442],[15889,18323,21704,24698,26976,29690],[30988,31204,31479,31734,31983,32325]],[[21442,23288,24758,26246,27649,28980,30563],[5863,14933,17552,20668,23683,26411,29273],[3415,25810,26877,27990,29223,30394,31618],[17965,20084,22232,23974,26274,28402,30390],[31190,31329,31516,31679,31825,32026,32322]]]]
+                        def map_plane(n,w,h,vw,vh,plane):
+                            if not n:return [0,0,0,0]
+                            require(2<=n<=8 and 0<vw<=w<=64 and 0<vh<=h<=64,"palette map geometry")
+                            bank=[r+[32768,0] for r in palette_cdfs[plane][n-2]]
+                            k=n.bit_length();cut=(1<<k)-n
+                            first=literal(k-1)
+                            values={(0,0):first if first<cut else 2*first-cut+literal(1)}
+                            for diagonal in range(1,vw+vh-1):
+                                for c in reversed(range(max(0,diagonal-vh+1),min(diagonal,vw-1)+1)):
+                                    r=diagonal-c
+                                    scores=[0]*n
+                                    for dy,dx,weight in ((0,-1,2),(-1,0,2),(-1,-1,1)):
+                                        if (r+dy,c+dx) in values:scores[values[r+dy,c+dx]]+=weight
+                                    order=sorted(range(n),key=lambda i:(-scores[i],i))
+                                    ranked=sorted(scores,reverse=True)+[0]*3
+                                    ctx={2:0,8:1,7:2,6:3,5:4}[ranked[0]+2*ranked[1]+2*ranked[2]]
+                                    values[r,c]=order[symbol(bank[ctx],True)]
+                            return [w,h,vw,vh]+[values[min(r,vh-1),min(c,vw-1)] for r in range(h) for c in range(w)]
+                        w,h=bw*4,bh*4
+                        vw,vh=min(bw,frame["mi_cols"]-x)*4,min(bh,frame["mi_rows"]-y)*4
+                        ymapping=map_plane(len(ycolors),w,h,vw,vh,0)
+                        cw,ch=w>>seq["sx"],h>>seq["sy"]
+                        cvw,cvh=vw>>seq["sx"],vh>>seq["sy"]
+                        if cw<4:cw+=2;cvw+=2
+                        if ch<4:ch+=2;cvh+=2
+                        uvmapping=map_plane(len(ucolors),cw,ch,cvw,cvh,1)
+                        map_rows.append([tid,ibc,symbols,width,value,remain,pos,*ymapping,*uvmapping])
+    if maps:return {"maps":map_rows}
     if tools:return {"tools":tool_rows}
     if intra:return {"intra":modes}
     return {"blocks":blocks} if quant is not None else {"roots":roots,"units":units}
@@ -978,7 +1008,10 @@ def main():
                 tools_expected=native_restoration_expected(groups_expected,payload,sequence_expected,frame_expected,filter_expected,quant_expected,True,True,tool_coverage=report["intra_tool_coverage"])
                 native_tools=json.loads(run([probe.with_name("av1_intra_tools_probe"),output]))
                 require(native_tools==tools_expected,f"{stem} intra tools differs: {native_tools} != {tools_expected}")
-                report["positive"].append({"tools_expected":tools_expected,"intra_expected":intra_expected,"first_block_expected":block_expected,"restoration_expected":restoration_expected,"partition_expected":partition_expected,"range_expected":range_expected,"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
+                maps_expected=native_restoration_expected(groups_expected,payload,sequence_expected,frame_expected,filter_expected,quant_expected,True,True,maps=True)
+                native_maps=json.loads(run([probe.with_name("av1_palette_map_probe"),output]))
+                require(native_maps==maps_expected,f"{stem} palette maps differ")
+                report["positive"].append({"maps_expected":maps_expected,"tools_expected":tools_expected,"intra_expected":intra_expected,"first_block_expected":block_expected,"restoration_expected":restoration_expected,"partition_expected":partition_expected,"range_expected":range_expected,"groups_expected":groups_expected,"tile_sha256":tile_hashes,"grain_expected":grain_expected,"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
                     "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
@@ -1023,13 +1056,19 @@ def main():
         print("Intra prefixes:",len(intra_rows),"Y modes:",sum(v[4]>=0 for v in intra_rows),"UV modes:",sum(v[5]>=0 for v in intra_rows),"CfL:",sum(v[5]==13 for v in intra_rows),"IntraBC deferred:",sum(v[1] for v in intra_rows),flush=True)
         tool_rows=[v for row in report["positive"] for v in row["tools_expected"]["tools"]]
         require(len(tool_rows)==len(intra_rows),"intra tools coverage")
+        map_rows=[v for row in report["positive"] for v in row["maps_expected"]["maps"]]
+        require(len(map_rows)==len(tool_rows)==43,"palette map tile coverage")
+        y_count=sum(v[7]>0 for v in map_rows)
+        uv_count=sum(v[11+v[7]*v[8]]>0 for v in map_rows)
+        require(y_count>0 and uv_count>0,"mandatory actual Y and UV maps")
+        print("Palette maps:",len(map_rows),"Y:",y_count,"UV:",uv_count,flush=True)
         require(report["intra_tool_coverage"]["uv_v_delta"]>0,"mandatory real UV V-delta palette regression coverage")
         print("UV V palette coding:",report["intra_tool_coverage"],flush=True)
         print("Intra tools:",len(tool_rows),"Y palettes:",sum(v[8]>0 for v in tool_rows),"UV palettes:",sum(v[9+v[8]]>0 for v in tool_rows),"Filter Intra:",sum(v[2]>=0 for v in tool_rows),"IntraBC deferred:",sum(v[1] for v in tool_rows),flush=True)
         manifest = {k:report[k] for k in ("revision","positive","negative")}
         (fixtures/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
         report["status"]="PASS"
-        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS; first block model 31/31 PASS; intra prefix model 31/31 PASS; intra tools model 31/31 PASS",flush=True)
+        print("Real AVIF direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS; first block model 31/31 PASS; intra prefix model 31/31 PASS; intra tools model 31/31 PASS; palette map model 31/31 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
         raise

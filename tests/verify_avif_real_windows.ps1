@@ -136,7 +136,12 @@ foreach ($row in $manifest.positive) {
     if ($LASTEXITCODE -ne 0) { throw "$src intra tools probe failed" }
     $toolsGot = $toolsRaw | ConvertFrom-Json
     if ($null -eq $row.tools_expected -or (ConvertTo-Json -InputObject $toolsGot.tools -Depth 6 -Compress) -ne (ConvertTo-Json -InputObject $row.tools_expected.tools -Depth 6 -Compress)) { throw "$src intra tools differs" }
-    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot;quantization=$quantGot;filter_header=$filterGot;grain_header=$grainGot;tile_groups=$groupsGot;range=$rangeGot;partition=$partitionGot;restoration=$restGot;first_block=$blockGot;intra=$intraGot;intra_tools=$toolsGot}
+    $mapsProbe = Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_palette_map_probe.exe'
+    $mapsRaw = & $mapsProbe $out
+    if ($LASTEXITCODE -ne 0) { throw "$src palette maps probe failed" }
+    $mapsGot = $mapsRaw | ConvertFrom-Json
+    if ($null -eq $row.maps_expected -or (ConvertTo-Json -InputObject $mapsGot.maps -Depth 6 -Compress) -ne (ConvertTo-Json -InputObject $row.maps_expected.maps -Depth 6 -Compress)) { throw "$src palette maps differ" }
+    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot;quantization=$quantGot;filter_header=$filterGot;grain_header=$grainGot;tile_groups=$groupsGot;range=$rangeGot;partition=$partitionGot;restoration=$restGot;first_block=$blockGot;intra=$intraGot;intra_tools=$toolsGot;palette_maps=$mapsGot}
 }
 foreach ($row in $manifest.negative) {
     $src = Source $row
@@ -148,4 +153,4 @@ foreach ($row in $manifest.negative) {
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
 @{revision=$env:GITHUB_SHA;positive=31;negative=30;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
-Write-Output 'Real AVIF Windows direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS; first block model 31/31 PASS; intra prefix model 31/31 PASS; intra tools model 31/31 PASS'
+Write-Output 'Real AVIF Windows direct primary: 31/31 exact; 30/30 classified negatives PASS; native sequence 31/31 PASS; native frame prefix 31/31 PASS; native tile layout 31/31 PASS; native quantization 31/31 PASS; native filter header 31/31 PASS; native grain header 31/31 PASS; native tile group 31/31 PASS; native range arithmetic 31/31 PASS; partition root model 31/31 PASS; restoration/root model 31/31 PASS; first block model 31/31 PASS; intra prefix model 31/31 PASS; intra tools model 31/31 PASS; palette map model 31/31 PASS'

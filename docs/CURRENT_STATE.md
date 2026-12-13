@@ -114,9 +114,15 @@ P3.3c.2b.3b implements first-leaf palette Y/UV selection and sizes, bounded 8/10
 
 P3.3c.2b.3b FAST FAIL [49118087198](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49118087198), exact SHA 5a1b1eaef27d375c285b1ab2d3d92f5ca24cb752e98ca26eb62575c077930a71. Linux build and 15/15 focused CTests PASS, 12 real AVIF completed before the Python oracle crashed (TypeError: 'int' object is not subscriptable, lines 811/645; V-palette delta bit width overwrote the arithmetic stream variable). Windows SKIPPED. No native palette parity verdict for the complete corpus; no new qualification or pixel decoding claimed. Run wall time 75s. Last FAST PASS c.2b.3a (49117198433); last FULL PASS 49106869943.
 
-## P3.3c.2b.3b-R1 — TESTING
+## P3.3c.2b.3b-R1 — FAST PASS
 
 Test-only repair: distinct stream_bits / v_delta_bits / v_delta names prevent the Python closure from reading an integer as a stream; no C++ changes. Require and report actual real UV V-delta coverage (also count direct V palettes); publish manifest/PASS only after all coverage gates. Retain exact native comparison, 31 positives, 30 negatives, all 43 tile origins and Windows same-run replay. FAST scope unchanged. R1 not yet executed; after PASS proceed to c.2b.3c (palette indices / transform boundary; outstanding IntraBC). No shared code, production dispatch, Main, version or release changes.
+
+R1 FAST PASS [49118715837](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49118715837), bd6075b1ba267ca1dd9c3ff9723adc810776b224dad74d7d3a12ca677336901e; Linux 151094858011 and Windows 151095354411 each 15/15 CTests, 31/31 real AVIF and 30/30 negatives. All 43 tool states matched; 34 Y palettes, 23 UV palettes (4 V delta, 19 direct), zero real Filter Intra / IntraBC (synthetic coverage). Wall 4m51s, 192/88 full-only steps skipped. Last FULL remains 49106869943.
+
+## P3.3c.2b.3c.1 — TESTING
+
+Original native first-leaf palette index maps: arithmetic NS initial index, diagonal scan, weighted left/above/diagonal context, stable color order, 70 normative Y/UV default CDF rows and adaptation within each map; frame MI edge clipping, chroma subsampling and edge replication. Explicit IntraBC deferral; stop at read_block_tx_size, no transform syntax consumed. New CTest with all palette sizes, adaptive/frozen paths, geometry, bounds and padding; mandatory exact Python spec-model map and range-state comparison for all 43 tile origins and real active Y/UV maps, same-run Windows replay of 31/30 corpus, prior gates retained. Not external symbol trace or reconstructed pixels. No local execution; FAST CI pending. Split c.2b.3c into .1 maps and .2 transform size / outstanding IntraBC (separate substeps as necessary); external actual decoder symbol trace remains mandatory. No shared codec changes, production dispatch, Main or release changes.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.
