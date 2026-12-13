@@ -2,8 +2,12 @@
 #include <iostream>
 #include <vector>
 #include <algorithm>
+#include <source_location>
+#include <string>
 namespace {
-void check(bool v){if(!v)throw std::runtime_error("AV1 IntraBC mismatch");}
+void check(bool v,const std::source_location loc=std::source_location::current()){
+    if(!v)throw std::runtime_error("AV1 IntraBC mismatch at line "+std::to_string(loc.line()));
+}
 struct Expected {int row,col;unsigned symbols,range,value;int remaining;unsigned pos;};
 struct Case {std::array<std::uint8_t,32> bytes;bool adapt;std::array<Expected,2> expected;};
 // Fixed independent forward-interval arithmetic vectors; two reads per tile bank.
@@ -59,11 +63,14 @@ void stacks(){
     set(15,84,c);set(15,79,d);set(13,81,a);
     stack=av1_intrabc_stack(g,rows,cols,lookup);
     check(stack.count==4&&stack.nearest==3);
-    check(same(stack.entries[0].mv,c)&&stack.entries[0].weight==650);
+    // The top-ranked candidate's raw row (-1024) is clipped at
+    // -MiRow*32 - (MV_BORDER + Block_Height*8) = -768.
+    const Av1Displacement clipped_c{-768,0};
+    check(same(stack.entries[0].mv,clipped_c)&&stack.entries[0].weight==650);
     check(same(stack.entries[1].mv,a)&&stack.entries[1].weight==648);
     check(same(stack.entries[2].mv,b)&&stack.entries[2].weight==646);
     check(same(stack.entries[3].mv,d)&&stack.entries[3].weight==4);
-    check(same(av1_intrabc_predictor(g,stack.entries[0].mv,stack.entries[1].mv),c));
+    check(same(av1_intrabc_predictor(g,stack.entries[0].mv,stack.entries[1].mv),clipped_c));
     // Stable ties, and an unavailable top-right point must not be considered.
     std::fill(grid.begin(),grid.end(),Av1IntrabcNeighbor{true,false,1,1,{}});
     set(15,80,a);set(16,79,b);grid[15*cols+84]={};
