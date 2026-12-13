@@ -204,9 +204,15 @@ Minimal MSVC portability fix: explicitly convert bit_width results to unsigned b
 
 P3.3c.3b.1a-R1 FAST PASS [49133294022](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49133294022), d5e192b14437df2e642b192d5d4be45e3e4e92b0dfd6e603d51c6a4117379536; Linux 151141203108 and Windows 151141713829 both 27/27 CTests, 92 scans, 24 EOB fixtures, 31/30 real gates. Wall 5m21s, 192/88 full-only steps skipped. Last FULL 49106869943.
 
-## P3.3c.3b.1b — TESTING
+## P3.3c.3b.1b — FAST FAIL (compilation)
 
 Native coefficient prefix all_zero, intra transform type and EOB orchestration. Normative AV1 5.11 coeff/transform_type/get_tx_set/compute_tx_type, 8.3 all_zero/intra_tx_type and 9 additional tables fetched from AOMediaCodec/av1-spec: 65 all_zero CDF rows per frame Q band, 26 set1 and 39 set2 rows, persistent adaptation. Context from caller-supplied clipped above/left level/DC spans and plane residual block dimensions. Intra luma type with filter-intra mode remap and syntax Q gating, chroma inferred type, lossless forced DCT, zero short-circuit and existing EOB reader. 24 fixed synthetic streams, 23712 all_zero requests, 47424 luma type requests, all 65 context rows in independent arithmetic model; exact bank/result digest and final arithmetic state. Full zero/nonzero prefix smoke, no local native execution. Caller owns residual geometry and context update, block skip, segment syntax Q and leaf integration; no actual level decode or active IntraBC here. FAST expected 28/28 each OS, unchanged 31/30 first-origin gates. Next .3b.2a coefficient context and base/EOB/BR banks, then signs/Golomb. Nonempty integrated palettes and independent external real symbol traces remain mandatory. Main, GUI, version unchanged.
+
+P3.3c.3b.1b FAST FAIL [49134210399](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49134210399), 4d38282eaba743e35e2606de3c468c6e5947121c4061efccf7ddd8f73f70bb8f; Linux 151144111826 failed building src/av1_coeff_prefix.cpp:83 (missing closing namespace brace), Windows 151144269559 skipped by dependency. CTests and real gates did not execute. Wall 30s.
+
+## P3.3c.3b.1b-R1 — TESTING
+
+Append missing closing namespace cpv brace in src/av1_coeff_prefix.cpp. Source delimiter balance verified by lexical check; no arithmetic, CDF, transform context, test fixture, or build configuration changes. Local native compile unavailable because container cannot resolve GitHub; authoritative compile/test remains CI. FAST expected 28/28 per OS, 24 fixed streams, 23712 all_zero requests, 47424 transform type requests, 31/30 real gates. Next .3b.2a only after both platforms pass. Main, GUI, version unchanged.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.

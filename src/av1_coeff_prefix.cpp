@@ -81,3 +81,4 @@ Av1CoeffPrefix read_av1_coeff_prefix(Av1RangeDecoder& d,Av1CoeffPrefixCdfs& bank
     if(lossless)type=0;
     return {false,type,bank.eob(d,c.tx_size,type,c.plane)};
 }
+} // namespace cpv
