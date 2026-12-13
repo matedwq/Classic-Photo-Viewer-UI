@@ -37,7 +37,16 @@ foreach ($row in $manifest.positive) {
     foreach ($property in $seqWant.PSObject.Properties) {
         if ($null -eq $seqGot.PSObject.Properties[$property.Name] -or $seqGot.($property.Name) -ne $property.Value) { throw "$src sequence field $($property.Name) differs" }
     }
-    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot}
+    $frameProbe = Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_frame_prefix_probe.exe'
+    $frameRaw = & $frameProbe $out
+    if ($LASTEXITCODE -ne 0) { throw "AV1 frame prefix probe failed: $src" }
+    $frameGot = $frameRaw | ConvertFrom-Json
+    $frameWant = $row.frame_prefix_expected
+    if ($null -eq $frameWant -or @($frameGot.PSObject.Properties).Count -ne @($frameWant.PSObject.Properties).Count) { throw "$src frame prefix field count mismatch" }
+    foreach ($property in $frameWant.PSObject.Properties) {
+        if ($null -eq $frameGot.PSObject.Properties[$property.Name] -or $frameGot.($property.Name) -ne $property.Value) { throw "$src frame prefix field $($property.Name) differs" }
+    }
+    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot}
 }
 foreach ($row in $manifest.negative) {
     $src = Source $row
@@ -49,4 +58,4 @@ foreach ($row in $manifest.negative) {
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
 @{revision=$env:GITHUB_SHA;positive=24;negative=30;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
-Write-Output 'Real AVIF Windows direct primary: 24/24 exact; 30/30 classified negatives PASS; native sequence 24/24 PASS'
+Write-Output 'Real AVIF Windows direct primary: 24/24 exact; 30/30 classified negatives PASS; native sequence 24/24 PASS; native frame prefix 24/24 PASS'

@@ -190,6 +190,69 @@ def native_sequence_expected(log, conf, fmt, profile, still):
         sx=sx,sy=sy,chroma_position=conf[2]&3,separate_uv_delta_q=0 if mono else value("separate_uv_delta_q"),
         film_grain=value("film_grain_params_present"))
 
+def native_frame_prefix_expected(log, seq, payload):
+    # FFmpeg trace bit positions are relative to the start of this OBU.
+    # The difference from the first frame field to uniform_tile_spacing_flag
+    # is an independent exact bit cursor, irrespective of header/LEB size.
+    fields={}
+    active=False
+    headers=0
+    for line in log.read_text().splitlines():
+        if re.search(r"\]\s+Frame Header\s*$",line):
+            active=True
+            headers+=1
+        elif re.search(r"\]\s+(Sequence Header|Tile Group|Temporal Delimiter|Metadata OBU|Padding OBU)\s*$",line):
+            active=False
+        if active:
+            m=re.search(r"\]\s+(\d+)\s+(\w+)\s+[01]+\s*=\s*(\d+)\s*$",line)
+            if m:
+                offset,k,v=m.groups()
+                if k=="uniform_tile_spacing_flag":
+                    fields[k]=(int(offset),int(v))
+                    active=False
+                else:
+                    require(k not in fields,"duplicate frame prefix trace "+k)
+                    fields[k]=(int(offset),int(v))
+    require(headers==1,"one independent frame header trace required")
+    def value(k, default=None):
+        if k in fields:return fields[k][1]
+        require(default is not None,"missing frame trace field "+k)
+        return default
+    reduced=seq["reduced"]
+    show_existing=value("show_existing_frame",0 if reduced else None)
+    frame_type=value("frame_type",0 if reduced else None)
+    show=value("show_frame",1 if reduced else None)
+    require((show_existing,frame_type,show)==(0,0,1),"reference shown keyframe")
+    disable=value("disable_cdf_update")
+    screen=value("allow_screen_content_tools") if seq["screen_tools"]==2 else seq["screen_tools"]
+    integer=(value("force_integer_mv") if seq["integer_mv"]==2 else seq["integer_mv"]) if screen else 0
+    override=value("frame_size_override_flag",0 if reduced else None)
+    upscaled=value("frame_width_minus_1")+1 if override else seq["max_width"]
+    height=value("frame_height_minus_1")+1 if override else seq["max_height"]
+    superres=value("use_superres") if seq["superres"] else 0
+    denom=value("coded_denom")+9 if superres else 8
+    width=(upscaled*8+denom//2)//denom
+    render=value("render_and_frame_size_different")
+    rw=value("render_width_minus_1")+1 if render else upscaled
+    rh=value("render_height_minus_1")+1 if render else height
+    intrabc=value("allow_intrabc") if screen and upscaled==width else 0
+    end_cdf=1 if reduced or disable else value("disable_frame_end_update_cdf")
+    start="disable_cdf_update" if reduced else "show_existing_frame"
+    require(start in fields and "uniform_tile_spacing_flag" in fields,"frame bit boundary missing")
+    frames=[row for row in obus(payload) if row[0] in (3,6)]
+    require(len(frames)==1,"one frame OBU expected")
+    kind,offset,pos,size=frames[0]
+    require(fields[start][0]==8*(pos-offset),"reference first bit vs OBU payload offset")
+    prefix=fields["uniform_tile_spacing_flag"][0]-fields[start][0]
+    require(0<prefix<size*8,"reference tile info boundary")
+    return dict(show_existing=show_existing,frame_type=frame_type,show_frame=show,showable=0,error_resilient=1,
+        disable_cdf=disable,screen_tools=screen,integer_mv_signaled=integer,integer_mv=1,
+        current_frame_id=value("current_frame_id") if seq["frame_id_present"] else 0,size_override=override,
+        order_hint=value("order_hint") if seq["order_hint_bits"] else 0,primary_ref=7,refresh_flags=255,
+        upscaled_width=upscaled,width=width,height=height,use_superres=superres,superres_denom=denom,
+        render_different=render,render_width=rw,render_height=rh,mi_cols=2*((width+7)//8),mi_rows=2*((height+7)//8),
+        intrabc=intrabc,disable_end_cdf=end_cdf,tile_info_bit_offset=prefix)
+
 def extradata_evidence(stream, conf, payload, version):
     # FFmpeg 6.1 MOV still-AVIF demux path does not parse iprp/ipco;
     # find_stream_info can instead derive extradata from the packet.
@@ -298,7 +361,10 @@ def main():
                 sequence_expected=native_sequence_expected(root/(stem+"-trace.log"),conf,fmt,profile,still)
                 native_sequence=json.loads(run([probe.with_name("av1_sequence_probe"),output]))
                 require(native_sequence==sequence_expected,f"{stem} native sequence differs: {native_sequence} != {sequence_expected}")
-                report["positive"].append({"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
+                frame_expected=native_frame_prefix_expected(root/(stem+"-trace.log"),sequence_expected,payload)
+                native_frame=json.loads(run([probe.with_name("av1_frame_prefix_probe"),output]))
+                require(native_frame==frame_expected,f"{stem} native frame prefix differs: {native_frame} != {frame_expected}")
+                report["positive"].append({"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
                     "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
@@ -331,7 +397,7 @@ def main():
         manifest = {k:report[k] for k in ("revision","positive","negative")}
         (fixtures/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
         report["status"]="PASS"
-        print("Real AVIF direct primary: 24/24 exact; 30/30 classified negatives PASS; native sequence 24/24 PASS",flush=True)
+        print("Real AVIF direct primary: 24/24 exact; 30/30 classified negatives PASS; native sequence 24/24 PASS; native frame prefix 24/24 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
         raise
