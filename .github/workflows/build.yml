@@ -768,6 +768,18 @@ jobs:
       - name: Independent real AVIF container qualification
         working-directory: ${{ env.CPV_SOURCE }}
         run: bash tests/build_avif_reference_sdk.sh build
+      - name: Independent signed coefficient trace diagnostic (dav1d)
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: python3 tests/av1_residual_audit.py build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: AV1-residual-audit
+          path: |
+            ${{ env.CPV_SOURCE }}/build/av1-residual-audit/report.json
+            ${{ env.CPV_SOURCE }}/build/av1-residual-audit/*.txt
+            ${{ env.CPV_SOURCE }}/build/av1-residual-audit/build.log
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:

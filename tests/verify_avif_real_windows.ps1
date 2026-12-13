@@ -146,7 +146,19 @@ foreach ($row in $manifest.positive) {
     if ($LASTEXITCODE -ne 0) { throw "$src first TX size probe failed" }
     $txGot = $txRaw | ConvertFrom-Json
     if ($null -eq $row.tx_expected -or (ConvertTo-Json -InputObject $txGot.tx -Depth 6 -Compress) -ne (ConvertTo-Json -InputObject $row.tx_expected.tx -Depth 6 -Compress)) { throw "$src first TX size differs" }
-    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot;quantization=$quantGot;filter_header=$filterGot;grain_header=$grainGot;tile_groups=$groupsGot;range=$rangeGot;partition=$partitionGot;restoration=$restGot;first_block=$blockGot;intra=$intraGot;intra_tools=$toolsGot;palette_maps=$mapsGot;first_tx_size=$txGot}
+    # Audit parity only: compare exact diagnostic output and exit status to Linux.
+    if ($null -eq $row.residual_audit) { throw "$src missing residual audit" }
+    $resProbe = Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_residual_trace_probe.exe'
+    $resOut = Join-Path (Resolve-Path $BuildDirectory).Path 'av1-residual-native.txt'
+    $resErr = Join-Path (Resolve-Path $BuildDirectory).Path 'av1-residual-error.txt'
+    $proc = Start-Process -FilePath $resProbe -ArgumentList ('"{0}"' -f $out) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $resOut -RedirectStandardError $resErr
+    $normalized = [IO.File]::ReadAllText($resOut).Replace("`r`n","`n")
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $resDigest = ([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($normalized)))).Replace('-','').ToLowerInvariant() }
+    finally { $hash.Dispose() }
+    if ($proc.ExitCode -ne $row.residual_audit.exit -or $resDigest -ne $row.residual_audit.sha256) { throw "$src residual diagnostic parity mismatch" }
+    Remove-Item -LiteralPath $resOut,$resErr -Force
+    $rows += [pscustomobject]@{file=$row.file;status='PASS';residual_audit=$row.residual_audit;sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot;quantization=$quantGot;filter_header=$filterGot;grain_header=$grainGot;tile_groups=$groupsGot;range=$rangeGot;partition=$partitionGot;restoration=$restGot;first_block=$blockGot;intra=$intraGot;intra_tools=$toolsGot;palette_maps=$mapsGot;first_tx_size=$txGot}
 }
 foreach ($row in $manifest.negative) {
     $src = Source $row
