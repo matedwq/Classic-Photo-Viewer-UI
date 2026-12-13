@@ -360,6 +360,80 @@ def native_quant_expected(log, seq, frame, tile):
         segment_q=sq,lossless=loss,coded_lossless=coded,all_lossless=int(coded and frame["width"]==frame["upscaled_width"]),
         filter_bit_offset=tile["quant_bit_offset"]+boundary-fields["base_q_idx"][0])
 
+def native_filter_expected(log, seq, frame, quant, payload):
+    fields={}
+    frames=[row for row in obus(payload) if row[0] in (3,6)]
+    require(len(frames)==1,"one frame OBU for filter reference")
+    kind,offset,pos,size=frames[0]
+    start=8*(pos-offset)+quant["filter_bit_offset"]
+    # Read reference trace fields between independent quant boundary and reduced_tx_set.
+    in_frame=False
+    for line in log.read_text().splitlines():
+        if re.search(r"\]\s+Frame Header\s*$",line):in_frame=True
+        if not in_frame:continue
+        m=re.search(r"\]\s+(\d+)\s+([\w.\[\]]+)\s+[01]+\s*=\s*(-?\d+)\s*$",line)
+        if not m:continue
+        off,key,value=m.groups()
+        off=int(off)
+        if off<start:continue
+        require(key not in fields,"duplicate filter trace "+key)
+        fields[key]=(off,int(value))
+        if key=="reduced_tx_set":break
+    require(fields and next(iter(fields.values()))[0]==start,"reference filter start bit")
+    def val(k,default=None):
+        if k in fields:return fields[k][1]
+        require(default is not None,"missing filter trace "+k)
+        return default
+    coded=quant["coded_lossless"]
+    all_lossless=quant["all_lossless"]
+    intrabc=frame["intrabc"]
+    mono=seq["mono"]
+    levels=[0]*4
+    sharp=enabled=update=0
+    ru=[0]*8;rd=[1,0,0,0,-1,0,-1,-1]
+    mu=[0]*2;md=[0]*2
+    if not coded and not intrabc:
+        levels[:2]=[val(f"loop_filter_level[{i}]") for i in range(2)]
+        if not mono and any(levels[:2]):levels[2:]=[val(f"loop_filter_level[{i}]") for i in range(2,4)]
+        sharp=val("loop_filter_sharpness")
+        enabled=val("loop_filter_delta_enabled")
+        update=val("loop_filter_delta_update") if enabled else 0
+        if update:
+            for i in range(8):
+                ru[i]=val(f"update_ref_delta[{i}]")
+                if ru[i]:rd[i]=val(f"loop_filter_ref_deltas[{i}]")
+            for i in range(2):
+                mu[i]=val(f"update_mode_delta[{i}]")
+                if mu[i]:md[i]=val(f"loop_filter_mode_deltas[{i}]")
+    damping=3;bits=0
+    yp=[0]*8;ys=[0]*8;up=[0]*8;us=[0]*8
+    if not coded and not intrabc and seq["cdef"]:
+        damping=val("cdef_damping_minus_3")+3
+        bits=val("cdef_bits")
+        for i in range(1<<bits):
+            yp[i]=val(f"cdef_y_pri_strength[{i}]")
+            ys[i]=val(f"cdef_y_sec_strength[{i}]")
+            if ys[i]==3:ys[i]=4
+            if not mono:
+                up[i]=val(f"cdef_uv_pri_strength[{i}]")
+                us[i]=val(f"cdef_uv_sec_strength[{i}]")
+                if us[i]==3:us[i]=4
+    rt=[0]*3;rs=[0]*3;shift=uvshift=0
+    if not all_lossless and not intrabc and seq["restoration"]:
+        for i in range(1 if mono else 3):rt[i]=val(f"lr_type[{i}]")
+        if any(rt):
+            # FFmpeg trace prints the decoded increment value, not the first bit.
+            shift=val("lr_unit_shift")
+            if seq["sx"] and seq["sy"] and any(rt[1:]):uvshift=val("lr_uv_shift")
+            rs=[64<<shift,(64<<shift)>>uvshift,(64<<shift)>>uvshift]
+    tx=0 if coded else val("tx_mode")
+    reduced=val("reduced_tx_set")
+    return dict(levels=levels,sharpness=sharp,delta_enabled=enabled,delta_update=update,
+        ref_update=ru,ref_delta=rd,mode_update=mu,mode_delta=md,cdef_damping=damping,cdef_bits=bits,
+        cdef_y_primary=yp,cdef_y_secondary=ys,cdef_uv_primary=up,cdef_uv_secondary=us,
+        restoration_type=rt,restoration_size=rs,restoration_shift=shift,restoration_uv_shift=uvshift,
+        tx_mode=tx,reduced_tx_set=reduced,grain_bit_offset=fields["reduced_tx_set"][0]+1-8*(pos-offset))
+
 def extradata_evidence(stream, conf, payload, version):
     # FFmpeg 6.1 MOV still-AVIF demux path does not parse iprp/ipco;
     # find_stream_info can instead derive extradata from the packet.
@@ -484,7 +558,10 @@ def main():
                 require(native_quant==quant_expected,f"{stem} native quantization differs: {native_quant} != {quant_expected}")
                 if mode=="lossless":require(native_quant["coded_lossless"] and native_quant["all_lossless"],stem+" lossless coverage")
                 if mode=="segqm":require(native_quant["segmentation"] and native_quant["using_qmatrix"] and any(native_quant["feature_data"]),stem+" active segmentation and matrix coverage")
-                report["positive"].append({"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
+                filter_expected=native_filter_expected(root/(stem+"-trace.log"),sequence_expected,frame_expected,quant_expected,payload)
+                native_filter=json.loads(run([probe.with_name("av1_filter_header_probe"),output]))
+                require(native_filter==filter_expected,f"{stem} native filter header differs: {native_filter} != {filter_expected}")
+                report["positive"].append({"filter_expected":filter_expected,"quant_expected":quant_expected,"tile_expected":tile_expected,"frame_prefix_expected":frame_expected,"sequence_expected":sequence_expected,"file":src.name,"sha256":sha(data),"expected":expected,
                     "obu_sha256":digest,"reference_config_sha256":sha(conf),
                     "reference_extradata":extra,"sequence_trace":trace,
                     "reference_yuv_sha256":sha(raw[0]),"encoder_command":[str(x) for x in encode]})
@@ -517,7 +594,7 @@ def main():
         manifest = {k:report[k] for k in ("revision","positive","negative")}
         (fixtures/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
         report["status"]="PASS"
-        print("Real AVIF direct primary: 30/30 exact; 30/30 classified negatives PASS; native sequence 30/30 PASS; native frame prefix 30/30 PASS; native tile layout 30/30 PASS; native quantization 30/30 PASS",flush=True)
+        print("Real AVIF direct primary: 30/30 exact; 30/30 classified negatives PASS; native sequence 30/30 PASS; native frame prefix 30/30 PASS; native tile layout 30/30 PASS; native quantization 30/30 PASS; native filter header 30/30 PASS",flush=True)
     except Exception as e:
         report["error"]=str(e)
         raise

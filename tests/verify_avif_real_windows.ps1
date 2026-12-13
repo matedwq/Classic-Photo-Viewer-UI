@@ -66,7 +66,17 @@ foreach ($row in $manifest.positive) {
         $actual=$quantGot.($property.Name)
         if ($null -eq $quantGot.PSObject.Properties[$property.Name] -or (ConvertTo-Json -InputObject $actual -Compress) -ne (ConvertTo-Json -InputObject $property.Value -Compress)) { throw "$src quantization field $($property.Name) differs" }
     }
-    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot;quantization=$quantGot}
+    $filterProbe = Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_filter_header_probe.exe'
+    $filterRaw = & $filterProbe $out
+    if ($LASTEXITCODE -ne 0) { throw "$src filter probe failed" }
+    $filterGot = $filterRaw | ConvertFrom-Json
+    $filterWant = $row.filter_expected
+    if ($null -eq $filterWant -or @($filterGot.PSObject.Properties).Count -ne @($filterWant.PSObject.Properties).Count) { throw "$src filter field count mismatch" }
+    foreach ($property in $filterWant.PSObject.Properties) {
+        $actual=$filterGot.($property.Name)
+        if ($null -eq $filterGot.PSObject.Properties[$property.Name] -or (ConvertTo-Json -InputObject $actual -Compress) -ne (ConvertTo-Json -InputObject $property.Value -Compress)) { throw "$src filter field $($property.Name) differs" }
+    }
+    $rows += [pscustomobject]@{file=$row.file;status='PASS';sha256=$row.sha256;obu_sha256=$row.obu_sha256;sequence=$seqGot;frame_prefix=$frameGot;tile=$tileGot;quantization=$quantGot;filter_header=$filterGot}
 }
 foreach ($row in $manifest.negative) {
     $src = Source $row
@@ -78,4 +88,4 @@ foreach ($row in $manifest.negative) {
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
 @{revision=$env:GITHUB_SHA;positive=30;negative=30;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
-Write-Output 'Real AVIF Windows direct primary: 30/30 exact; 30/30 classified negatives PASS; native sequence 30/30 PASS; native frame prefix 30/30 PASS; native tile layout 30/30 PASS; native quantization 30/30 PASS'
+Write-Output 'Real AVIF Windows direct primary: 30/30 exact; 30/30 classified negatives PASS; native sequence 30/30 PASS; native frame prefix 30/30 PASS; native tile layout 30/30 PASS; native quantization 30/30 PASS; native filter header 30/30 PASS'
