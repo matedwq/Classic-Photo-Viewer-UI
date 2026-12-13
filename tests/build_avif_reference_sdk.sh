@@ -51,18 +51,49 @@ PY
   done
 ) | tee "$sdk/package-metadata.txt"
 bin="$sdk/extracted/usr/bin"
-lib="$sdk/extracted/usr/lib/x86_64-linux-gnu:$sdk/extracted/lib/x86_64-linux-gnu"
 test -x "$bin/ffmpeg"
 test -x "$bin/ffprobe"
+# Some distro packages have private shared libraries in subdirectories
+# (e.g. libpulsecommon in .../pulseaudio). The host ld.so.cache does not
+# describe our extracted SDK. Collect only directories containing ELF
+# shared-library names under the extracted library roots, not host paths.
+roots=()
+for dir in "$sdk/extracted/usr/lib" "$sdk/extracted/lib"; do
+  if [[ -d "$dir" ]]; then roots+=("$dir"); fi
+done
+[[ ${#roots[@]} -gt 0 ]]
+find "${roots[@]}" -type f -name '*.so*' -printf '%h\n' > "$sdk/library-dirs-unsorted.txt"
+find "${roots[@]}" -type l -name '*.so*' -printf '%h\n' >> "$sdk/library-dirs-unsorted.txt"
+sort -u "$sdk/library-dirs-unsorted.txt" > "$sdk/library-dirs.txt"
+# Prefer the ordinary multiarch directories before private subdirectories.
+lib="$sdk/extracted/usr/lib/x86_64-linux-gnu:$sdk/extracted/lib/x86_64-linux-gnu"
+while IFS= read -r dir; do
+  [[ -n "$dir" && "$dir" != *:* ]]
+  case ":$lib:" in
+    *":$dir:"*) ;;
+    *) lib="$lib:$dir" ;;
+  esac
+done < "$sdk/library-dirs.txt"
+printf '%s\n' "$lib" > "$sdk/loader-path.txt"
 export PATH="$bin:$PATH"
 export LD_LIBRARY_PATH="$lib"
+# Resolve both dependency graphs before executing either program. Keep
+# diagnostics even when resolution fails. Explicit if avoids the set -e
+# exception for negated commands.
+{
+  printf '%s\n' '=== ffmpeg ==='
+  ldd "$bin/ffmpeg"
+  printf '%s\n' '=== ffprobe ==='
+  ldd "$bin/ffprobe"
+} | tee "$sdk/loader-preflight.txt"
+if grep -F 'not found' "$sdk/loader-preflight.txt"; then
+  echo 'AVIF reference SDK: unresolved shared libraries' >&2
+  exit 1
+fi
 {
   ffmpeg -version
   ffprobe -version
-  ldd "$bin/ffmpeg"
-  ldd "$bin/ffprobe"
 } | tee "$sdk/toolchain.txt"
-! grep -F 'not found' "$sdk/toolchain.txt"
 ffmpeg -hide_banner -encoders > "$sdk/encoders.txt"
 ffmpeg -hide_banner -decoders > "$sdk/decoders.txt"
 ffmpeg -hide_banner -muxers > "$sdk/muxers.txt"
