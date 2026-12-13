@@ -162,9 +162,15 @@ Persistent intra/keyframe leaf prefix (AV1 5.11, 8.3, 9.3): three skip and segme
 
 P3.3c.3a.2a FAST PASS [49126125233](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49126125233), ff693b3f370f28492cd58ff227d2b70f30f67c641a40e7b599956c67693193e8; Linux 151118178483 and Windows 151118672424 each 21/21 CTests, 48 state fixtures, 4224 synthetic blocks, 31/31 real and 30/30 negatives, 43 first-leaf states. Wall 5m09s, 192/88 full-only steps skipped. Last FULL 49106869943.
 
-## P3.3c.3a.2b.1 — TESTING
+## P3.3c.3a.2b.1 — FAST PASS
 
 Persistent intra prediction mode bank, AV1 spec 8.3.2 and 9.3: 25 default keyframe Y mode CDFs selected from supplied above/left luma modes, persistent UV (with/without CfL), shared Y/UV angle, CfL sign/alpha and IntraBC permission CDF. First-leaf wrapper delegates to the same implementation. 20 deterministic synthetic streams, 2000 mode prefixes, exact ordered output/CDF digest and arithmetic state from independent JS forward model, all 25 Y contexts, monochrome/444/422/420, lossless, adaptive/frozen and synthetic IntraBC flag. Caller must supply valid adjacent modes and consume intervening syntax; no claim of full real traversal. FAST expected 22/22 per OS; real 31/30 first-leaf regression gates unchanged. No local native execution. Next .2b.2 persistent palette and TX context; actual candidate stack, residuals, active real IntraBC and external trace remain mandatory. Main, GUI, version and production dispatch unchanged.
+
+P3.3c.3a.2b.1 FAST PASS [49127007637](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49127007637), cd39c7f162628ff782d5acf168aa5bed1309927dab993a63edd44cfa10306dc0; Linux 151121022435 and Windows 151121537189 each 22/22 CTests, 20 fixtures, 2000 prefixes, 25 luma contexts, 31/31 real and 30/30 negatives. Wall 5m15s, 192/88 full-only steps skipped. Last FULL 49106869943.
+
+## P3.3c.3a.2b.2a — TESTING
+
+Persistent palette map index CDF bank per tile, retaining all 70 plane/size/context rows across blocks. Existing first-leaf wrapper delegates to the same implementation with fresh state, no production dispatch. Independent deterministic JS forward arithmetic fixtures compare 672 ordered maps and entire final bank digest and arithmetic state over 12 streams, all palette sizes 2..8, 444/422/420, clipped edges and frozen/adaptive paths; 68/70 rows exercised in model. FAST expected 23/23 per OS, previous 31/30 real regression gates retained. No local native execution. Next .2b.2b persistent palette mode/size/filter CDF and neighbor color cache, followed by .2b.2c persistent intra TX context. Complete leaf integration and real later-block traces remain pending; no claim of pixel decode or active real IntraBC. Main/GUI/version unchanged.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.
