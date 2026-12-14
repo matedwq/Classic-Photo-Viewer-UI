@@ -68,8 +68,12 @@ std::vector<Av1DeblockBoundary> Av1DeblockMap::finish(){
     std::vector<Av1DeblockBoundary> out;
     for(unsigned p=0;p<(s_.mono?1u:3u);++p){
         const auto& a=planes_[p];
+        const unsigned sx=p?s_.sx:0,sy=p?s_.sy:0;
+        const unsigned vw=f_.width?((f_.width+4*(1u<<sx)-1)>>(2+sx)):a.w;
+        const unsigned vh=f_.height?((f_.height+4*(1u<<sy)-1)>>(2+sy)):a.h;
+        if(!vw||!vh||vw>a.w||vh>a.h)throw std::runtime_error("AV1 deblock visible geometry");
         for(unsigned dir=0;dir<2;++dir){
-            for(unsigned y=0;y<a.h;++y)for(unsigned x=0;x<a.w;++x){
+            for(unsigned y=0;y<vh;++y)for(unsigned x=0;x<vw;++x){
                 if(dir?!y:!x)continue;
                 const auto& q=a.cells[std::size_t(y)*a.w+x];
                 const auto& b=a.cells[std::size_t(y-(dir?1:0))*a.w+x-(dir?0:1)];

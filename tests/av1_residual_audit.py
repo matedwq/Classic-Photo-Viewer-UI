@@ -718,10 +718,54 @@ int cpv_deblock_levels_case(int mono,int disabled,int seg,int multi,int ref_on,c
     return 0;
 }
 """)
+    mask_hash=digest(path.read_bytes())
+    path=src/"src/lf_apply_tmpl.c"
+    s=path.read_text()
+    anchor="static inline void filter_plane_cols_y("
+    replace(anchor,r"""
+#include <stdio.h>
+/* Test-only observation of actual scalar DSP dispatch masks after tile
+ * boundary reconciliation. Level-cache offset identifies plane MI origin. */
+static void cpv_lf_edges(const Dav1dFrameContext *const f, const int plane,
+                        const int dir, const uint32_t *const mask,
+                        const uint8_t (*const lvl)[2], const ptrdiff_t stride)
+{
+    const uint8_t *const base=(const uint8_t*)f->lf.level[!!plane];
+    const ptrdiff_t off=((const uint8_t*)lvl-base)/2;
+    const int x=off%stride, y=off/stride;
+    const int classes=plane?2:3;
+    for(unsigned k=0;k<32;k++){
+        const uint32_t bit=UINT32_C(1)<<k;
+        int cls=-1;
+        for(int j=0;j<classes;j++)if(mask[j]&bit)cls=j;
+        if(cls<0)continue;
+        const uint8_t (*const l)[2]=lvl+(dir?k:k*stride);
+        const int level=l[0][0]?l[0][0]:l[dir?-stride:-1][0];
+        if(!level)continue;
+        const int width=plane?4+2*cls:4<<cls;
+        printf("LF %d %d %d %d %d %d\n",plane,dir,4*(y+(dir?0:k)),4*(x+(dir?k:0)),width,level);
+    }
+}
+"""+anchor)
+    for old,new in (
+        ("        loop_filter_sb(&dst[x * 4], ls, hmask, &lvl[x], b4_stride,",
+         "        cpv_lf_edges(f,0,0,hmask,&lvl[x],b4_stride);\n        loop_filter_sb(&dst[x * 4], ls, hmask, &lvl[x], b4_stride,"),
+        ("        loop_filter_sb(dst, ls, vmask, (const uint8_t(*)[2]) &lvl[0][1],",
+         "        cpv_lf_edges(f,0,1,vmask,(const uint8_t(*)[2]) &lvl[0][1],b4_stride);\n        loop_filter_sb(dst, ls, vmask, (const uint8_t(*)[2]) &lvl[0][1],"),
+        ("        loop_filter_sb(&u[x * 4], ls, hmask, &lvl[x], b4_stride,",
+         "        cpv_lf_edges(f,1,0,hmask,&lvl[x],b4_stride);\n        loop_filter_sb(&u[x * 4], ls, hmask, &lvl[x], b4_stride,"),
+        ("        loop_filter_sb(&v[x * 4], ls, hmask, (const uint8_t(*)[2]) &lvl[x][1],",
+         "        cpv_lf_edges(f,2,0,hmask,(const uint8_t(*)[2]) &lvl[x][1],b4_stride);\n        loop_filter_sb(&v[x * 4], ls, hmask, (const uint8_t(*)[2]) &lvl[x][1],"),
+        ("        loop_filter_sb(&u[off_l], ls, vmask, lvl, b4_stride,",
+         "        cpv_lf_edges(f,1,1,vmask,lvl,b4_stride);\n        loop_filter_sb(&u[off_l], ls, vmask, lvl, b4_stride,"),
+        ("        loop_filter_sb(&v[off_l], ls, vmask, (const uint8_t(*)[2]) &lvl[0][1],",
+         "        cpv_lf_edges(f,2,1,vmask,(const uint8_t(*)[2]) &lvl[0][1],b4_stride);\n        loop_filter_sb(&v[off_l], ls, vmask, (const uint8_t(*)[2]) &lvl[0][1],")):
+        replace(old,new)
+    path.write_text(s)
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
             "itx_tmpl.c": itx_hash, "ipred_tmpl.c":ipred_hash,
             "ipred_prepare_tmpl.c":prepare_hash,"mc_tmpl.c":mc_hash,
-            "loopfilter_tmpl.c":lf_hash,"lf_mask.c":digest(path.read_bytes())}
+            "loopfilter_tmpl.c":lf_hash,"lf_mask.c":mask_hash,"lf_apply_tmpl.c":digest(path.read_bytes())}
 
 def build_reference(root):
     src, build = root / "dav1d-source", root / "dav1d-build"
@@ -2181,6 +2225,76 @@ def prefilter_reference(records,w,h,d,mono,sx,sy):
         total+=pw*ph;visible+=vw*vh
     return "".join(lines+["DONE\n"]).encode("ascii"),total,visible
 
+def deblock_map_records(raw,native=False):
+    records={}
+    lines=raw.decode("ascii").splitlines()
+    if native:require(lines and lines[-1]=="DONE" and lines.count("DONE")==1,"Deblock map completion")
+    for line in lines:
+        if not line.startswith("LF "):
+            if native:require(line=="DONE","Deblock map unexpected marker")
+            continue
+        v=tuple(map(int,line.split()[1:]))
+        require(len(v)==6,"Deblock map record size")
+        p,d,y,x,w,l=v
+        require(p in (0,1,2) and d in (0,1) and min(x,y)>=0 and (x|y)%4==0 and
+                (y if d else x)>0 and w in ((4,6) if p else (4,8,16)) and 1<=l<=63,
+                "Deblock map record geometry")
+        key=v[:4]
+        require(key not in records,"Deblock map duplicate edge "+str(key))
+        records[key]=v
+    return records
+
+def real_deblock_map(build,root,fixtures,rows,report,save):
+    result={"status":"MISMATCH","corpus":len(rows),"files":0,"active_files":0,"inactive_files":0,
+            "edges":0,"multi_tile_active":0,"planes":[],"directions":[],"widths":[],"levels":[],"rows":[]}
+    report["real_deblock_map"]=result
+    require(len(rows)>=51 and len({reconstruction_identity(row) for row in rows})==len(rows),"Deblock map corpus")
+    planes=set();directions=set();widths=set();levels=set()
+    for row in rows:
+        src=fixtures/row["file"];stem=root/src.stem
+        raw=stem.with_suffix(".reference.txt").read_bytes()
+        require(digest(raw)==row["reference_sha256"] and digest(src.read_bytes())==row["sha256"],
+                "Deblock map fixture identity")
+        ref=deblock_map_records(raw)
+        canonical=("".join("LF "+" ".join(map(str,v))+"\n" for _,v in sorted(ref.items()))+"DONE\n").encode("ascii")
+        obu=stem.with_suffix(".deblock-map.obu")
+        run([build/"avif_container_probe",src,obu])
+        require(digest(obu.read_bytes())==row["obu_sha256"],"Deblock map payload identity")
+        native=run([build/"av1_residual_trace_probe",obu,"--deblock-map"],timeout=90,check=False)
+        obu.unlink()
+        stem.with_suffix(".deblock-map-reference.txt").write_bytes(canonical)
+        stem.with_suffix(".deblock-map-native.txt").write_bytes(native.stdout)
+        stem.with_suffix(".deblock-map-error.txt").write_bytes(native.stderr)
+        entry={"file":src.name,"sha256":row["sha256"],"obu_sha256":row["obu_sha256"],
+               "status":"MISMATCH","exit":native.returncode,"edges":len(ref),
+               "native_sha256":digest(native.stdout),"reference_sha256":digest(canonical),
+               "error":native.stderr.decode(errors="replace")[-2000:]}
+        result["rows"].append(entry);save()
+        require(native.returncode==0,"native Deblock map failed: "+src.name+" "+entry["error"])
+        got=deblock_map_records(native.stdout,True)
+        if got!=ref or native.stdout!=canonical:
+            keys=sorted(set(got)|set(ref))
+            key=next((k for k in keys if got.get(k)!=ref.get(k)),None)
+            entry["first_difference"]={"key":key,"native":got.get(key),"reference":ref.get(key),
+                "native_count":len(got),"reference_count":len(ref)}
+            save()
+            raise RuntimeError("Deblock map mismatch: "+src.name+" "+str(entry["first_difference"]))
+        entry["status"]="EXACT";result["files"]+=1;result["edges"]+=len(ref)
+        result["active_files"]+=bool(ref);result["inactive_files"]+=not ref
+        result["multi_tile_active"]+=bool(ref) and row["coverage"]["tiles"]>1
+        for p,d,y,x,w,l in ref.values():
+            planes.add(p);directions.add(d);widths.add(w);levels.add(l)
+        save()
+        print("Native real Deblock map",src.name,"EXACT",len(ref),flush=True)
+    result.update(planes=sorted(planes),directions=sorted(directions),widths=sorted(widths),levels=sorted(levels))
+    save()
+    require(result["files"]==len(rows) and result["active_files"]>0 and result["inactive_files"]>0 and
+            result["multi_tile_active"]>0 and planes=={0,1,2} and directions=={0,1} and
+            widths=={4,6,8,16} and len(levels)>1,"Deblock map real coverage")
+    result["status"]="PASS"
+    print("Strict real Deblock map qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
+    return result
+
 def real_prefilter_frames(build,root,fixtures,manifest,rows,report,save):
     _,fp,env=screen_tools(build,manifest["revision"])
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"samples":0,
@@ -2294,7 +2408,7 @@ def real_palette_prediction(root,rows,report,save):
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "PX ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
+        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "PX ", "LF ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -3951,6 +4065,7 @@ def main():
         manifest["real_prefilter_frames"]=real_prefilter_frames(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         report["deblock_kernel"]=manifest["deblock_kernel"]=independent_deblock(build,root,fixtures)
         report["deblock_levels"]=manifest["deblock_levels"]=independent_deblock_levels(build,root,fixtures)
+        manifest["real_deblock_map"]=real_deblock_map(build,root,fixtures,[*edge_rows,*half_rows],report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

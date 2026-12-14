@@ -7,6 +7,8 @@
 #include "av1_intrabc_prediction.hpp"
 #include "av1_reconstruct.hpp"
 #include "av1_prefilter_frame.hpp"
+#include "av1_deblock_map.hpp"
+#include <tuple>
 #include <algorithm>
 #include <string>
 #include "av1_coeff_scan.hpp"
@@ -21,7 +23,8 @@
 int main(int argc,char** argv){try{
     const bool reconstruct=argc==3&&std::string(argv[2])=="--reconstruct";
     const bool prefilter=argc==3&&std::string(argv[2])=="--prefilter-frame";
-    if(argc!=2&&!reconstruct&&!prefilter)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame]");
+    const bool deblock_map=argc==3&&std::string(argv[2])=="--deblock-map";
+    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map]");
     std::ifstream f(std::filesystem::path(argv[1]),std::ios::binary|std::ios::ate);
     if(!f)throw std::runtime_error("input open");
     const auto n=f.tellg();
@@ -59,6 +62,20 @@ int main(int argc,char** argv){try{
     const auto fheader=cpv::parse_av1_filter_header(data.subspan(frame->payload_offset,frame->payload_size),s,a,q);
     const auto g=cpv::parse_av1_grain_header(data.subspan(frame->payload_offset,frame->payload_size),s,a,fheader,frame->type);
     const auto groups=cpv::collect_av1_tile_groups(data,t,g.header_bytes);
+    if(deblock_map){
+        cpv::Av1DeblockMap map(s,a,q,fheader);
+        for(const auto& group:groups)for(const auto& v:group.tiles){
+            cpv::Av1RangeDecoder decoder(data.subspan(v.offset,v.size),!a.disable_cdf);
+            cpv::Av1TileResidualReader reader(decoder,s,a,q,fheader,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
+            while(reader.next([&](const cpv::Av1LeafPrefix& l,const cpv::Av1ResidualUnit& u){map.add(l,u.geometry);})){}
+            decoder.finish();
+        }
+        auto edges=map.finish();
+        auto key=[](const auto& e){return std::tuple(e.plane,static_cast<unsigned>(e.edge),e.y,e.x);};
+        std::sort(edges.begin(),edges.end(),[&](const auto& l,const auto& r){return key(l)<key(r);});
+        for(const auto& e:edges)std::cout<<"LF "<<e.plane<<' '<<static_cast<unsigned>(e.edge)<<' '<<e.y<<' '<<e.x<<' '<<e.width<<' '<<e.level<<'\n';
+        std::cout<<"DONE\n";return 0;
+    }
     for(const auto& group:groups)for(const auto& v:group.tiles){
         if(!reconstruct)std::cout<<"TILE "<<v.id<<'\n';
         cpv::Av1RangeDecoder decoder(data.subspan(v.offset,v.size),!a.disable_cdf);

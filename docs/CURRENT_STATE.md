@@ -456,9 +456,15 @@ Native C++ scalar four-sample edge filtering, 4/6/8/16 classes, 8/10/12-bit, ver
 
 FAST PASS [49270158796](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49270158796), source bf88da1efc881822afab4f7a8be30254436e77237b1e191a5e63f3405165da81, Linux 151586047190 and Windows 151589062243 43/43 each. 18432 independent Deblock vectors, 1179648 samples exact, 7425 changed/11007 unchanged, all widths/depths/directions, same-run SHA256 41bc10cdd09b33e64efe1e5ae87286e57f00934163cb27d244aada4ca4ae4aa6. Prior 51 full native prefilter frames and all earlier gates PASS.
 
-## P3.3e.1b.1 — TESTING (decoded Deblock levels and native TX ownership map)
+## P3.3e.1b.1 — PASS (decoded Deblock levels and native TX ownership map)
 
 Native keyframe level derivation with ordered clipping, segment feature ALT_LF, single/multi delta LF, intra reference delta scaling, mono/chroma zero levels, coded-lossless and IntraBC bypass. Independent pinned actual level calculator: 16384 cases/65536 levels, all 64 base levels, segmentation, delta, reference, disabled paths, Windows same-run hash. Frame-wide per-plane TX ownership map and initial candidate boundary enumeration, width by minimum adjacent TX perpendicular extent, current level then neighbor fallback. Synthetic tests for clipping, invalid/duplicate/missing TX and boundary extent; real decoded map qualification and actual filter scheduling remain P3.3e.1b.2/c. Map not yet wired to production frame decode; no full-frame Deblock claim. No local build. Prior 51 AVIF and Deblock kernel gate retained, Main/stable/UI unchanged.
+
+FAST PASS [49273126492](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49273126492), source 6aa9fcf5b6c2e1da8a6fbd82705a80603cdd0fc6c6cc34173bea4e941e287b3c, Linux 151596245784 and Windows 151600027889 44/44 each. Independent levels 16384 cases, 65536 exact values, 6362 active and 10022 zero, same-run SHA256 e2924673cee8c3a12986a48f85499f931c74ec2f0815d0fb9b6cae700983ed78. Deblock kernel and 51 full prefilter AVIF unchanged and PASS.
+
+## P3.3e.1b.2 — TESTING (real decoded Deblock edge map)
+
+Native map probe decodes all actual TX and verifies range termination; padded cells are validated but boundary enumeration is restricted to visible MI extents. Pinned independent lf_apply scalar dispatch instrumentation records actual active edge coordinates, direction, width and selected level after tile boundary reconciliation. Strict canonical equality over all 51 existing AVIF, including inactive maps, requires all planes/directions/widths, active multi-tile and level diversity, Windows same-run hash. Reports first missing/extra/different edge. No actual frame filtering yet, no local build; additional targeted coverage may be needed if real corpus lacks active chroma or widths. Prior gates unchanged. Main/stable/UI untouched.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.
