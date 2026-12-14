@@ -15,6 +15,30 @@ unsigned av1_cdef_chroma_direction(unsigned direction,unsigned sx,unsigned sy){
     constexpr unsigned remap[8]={7,0,2,4,5,6,6,6};
     return sx&&!sy?remap[direction]:direction;
 }
+Av1CdefParameters av1_cdef_parameters(const Av1CdefBlock& b,const Av1Sequence& s,
+    std::span<const std::uint16_t> luma,unsigned stride,unsigned padded_height){
+    if((s.depth!=8&&s.depth!=10&&s.depth!=12)||s.mono>1||s.sx>1||s.sy>s.sx||
+       !stride||!padded_height||(stride|padded_height|b.x|b.y)%8||
+       luma.size()!=std::size_t(stride)*padded_height||b.x>=stride||b.y>=padded_height||
+       b.index>7||b.y_primary>15u*(1u<<(s.depth-8))||b.uv_primary>15u*(1u<<(s.depth-8))||
+       (s.mono&&(b.uv_primary||b.uv_secondary))||
+       (!b.y_primary&&!b.y_secondary&&!b.uv_primary&&!b.uv_secondary))
+        throw std::runtime_error("AV1 CDEF parameters context");
+    Av1CdefParameters out;
+    out.edges=(b.x?1u:0u)|(b.x+8<stride?2u:0u)|(b.y?4u:0u)|(b.y+8<padded_height?8u:0u);
+    for(unsigned y=0;y<8;++y)for(unsigned x=0;x<8;++x){
+        const auto v=luma[std::size_t(b.y+y)*stride+b.x+x];
+        if(v>=(1u<<s.depth))throw std::runtime_error("AV1 CDEF input sample");
+        out.luma[y*8+x]=v;
+    }
+    if(b.y_primary||b.uv_primary){
+        const auto d=av1_cdef_direction(out.luma,s.depth);out.direction=d.direction;out.variance=d.variance;
+    }
+    out.y_primary=av1_cdef_adjust_primary(b.y_primary,out.variance);
+    out.y_direction=b.y_primary?out.direction:0;
+    out.uv_direction=b.uv_primary?av1_cdef_chroma_direction(out.direction,s.sx,s.sy):0;
+    return out;
+}
 Av1CdefMap::Av1CdefMap(const Av1Sequence& s,const Av1FramePrefix& f,
     const Av1Quantization& q,const Av1FilterHeader& h):s_(s),f_(f),h_(h){
     if((s.depth!=8&&s.depth!=10&&s.depth!=12)||s.mono>1||s.sx>1||s.sy>s.sx||

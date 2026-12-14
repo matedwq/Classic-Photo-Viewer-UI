@@ -27,13 +27,25 @@ int main(int argc,char** argv){try{
     const bool deblock_map=argc==3&&std::string(argv[2])=="--deblock-map";
     const bool deblocked=argc==3&&std::string(argv[2])=="--deblocked-frame";
     const bool cdef_map=argc==3&&std::string(argv[2])=="--cdef-map";
-    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map]");
+    const bool cdef_params=argc==3&&std::string(argv[2])=="--cdef-params";
+    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map&&!cdef_params)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map|--cdef-params]");
     std::ifstream f(std::filesystem::path(argv[1]),std::ios::binary|std::ios::ate);
     if(!f)throw std::runtime_error("input open");
     const auto n=f.tellg();
     if(n<=0||n>std::streamoff(256u*1024u*1024u))throw std::runtime_error("input bounds");
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(n));f.seekg(0);
     if(!f.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())))throw std::runtime_error("input read");
+    if(cdef_params){
+        const auto input=cpv::decode_av1_cdef_input(bytes);
+        const auto& a=input.raster.planes[0];
+        for(const auto& b:input.blocks){
+            const auto p=cpv::av1_cdef_parameters(b,input.raster.sequence,a.pixels,a.stride,a.padded_height);
+            std::cout<<"CA "<<b.y<<' '<<b.x<<' '<<p.direction<<' '<<p.variance<<' '<<p.y_primary<<' '<<p.y_direction<<' '<<p.uv_direction<<' '<<p.edges;
+            for(auto v:p.luma)std::cout<<' '<<v;
+            std::cout<<'\n';
+        }
+        std::cout<<"DONE\n";return 0;
+    }
     if(deblocked){
         const auto frame=cpv::decode_av1_deblocked_frame(bytes);
         const auto& s=frame.sequence;const auto& f=frame.frame;

@@ -2,6 +2,7 @@
 #include "av1_reconstruct.hpp"
 #include "av1_tile_group.hpp"
 #include "av1_deblock_map.hpp"
+#include "av1_cdef_map.hpp"
 namespace cpv {
 // Full coded frame before Deblock/CDEF/Restoration, super-resolution and
 // grain. Width/height are visible; stride/padded_height are the MI raster.
@@ -36,4 +37,11 @@ void av1_deblock_frame(Av1PrefilterFrame&,std::vector<Av1DeblockBoundary>,unsign
 // Decode once, collect map during reconstruction, then Deblock.
 // CDEF, superres, restoration and grain application remain deferred.
 Av1PrefilterFrame decode_av1_deblocked_frame(std::span<const std::uint8_t> item);
+struct Av1CdefInput {
+    Av1PrefilterFrame raster;
+    std::vector<Av1CdefBlock> blocks;
+};
+// Same native entropy pass for pixels, Deblock and CDEF metadata.
+// Pixel raster is fully deblocked, not yet CDEF-filtered.
+Av1CdefInput decode_av1_cdef_input(std::span<const std::uint8_t> item);
 }

@@ -810,6 +810,17 @@ int cpv_cdef_case_16(int kind,int d,int w,int h,int dir,int p,int s,int dam,int 
                 printf("CM %d %d %d %d %d %d %d %d\n",by*4,bx*4,cdef_idx,
                     y_pri_lvl,y_sec_lvl,uv_pri_lvl,uv_sec_lvl,damping);
 """+anchor)
+    replace("                int dir;\n                unsigned variance;",
+            "                int dir=0;\n                unsigned variance=0;")
+    anchor="                if (y_lvl) {\n                    const int adj_y_pri_lvl"
+    replace(anchor,r"""
+                printf("CA %d %d %d %u %d %d %d %d",by*4,bx*4,dir,variance,
+                    y_pri_lvl?adjust_strength(y_pri_lvl,variance):0,y_pri_lvl?dir:0,
+                    uv_pri_lvl?uv_dir[dir]:0,b_edges);
+                for(int cy=0;cy<8;cy++)for(int cx=0;cx<8;cx++)
+                    printf(" %u",(unsigned)bptrs[0][cy*y_stride+cx]);
+                putchar(10);
+"""+anchor)
     path.write_text(s)
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
             "itx_tmpl.c": itx_hash, "ipred_tmpl.c":ipred_hash,
@@ -2460,6 +2471,86 @@ def real_cdef_map(build,root,fixtures,manifest,rows,report,save):
     print("Strict real CDEF map qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
     return result
 
+def cdef_parameter_records(raw,native=False):
+    records={}
+    lines=raw.decode("ascii").splitlines()
+    if native:require(lines and lines[-1]=="DONE" and lines.count("DONE")==1,"CDEF params completion")
+    for line in lines:
+        if not line.startswith("CA "):
+            if native:require(line=="DONE","CDEF params marker")
+            continue
+        v=tuple(map(int,line.split()[1:]))
+        require(len(v)==72,"CDEF params extent")
+        y,x,d,var,pri,yd,ud,edges=v[:8]
+        require(min(y,x)>=0 and (y|x)%8==0 and all(0<=z<8 for z in (d,yd,ud)) and
+                var>=0 and 0<=pri<=240 and 0<=edges<16 and all(0<=z<=4095 for z in v[8:]),
+                "CDEF params range")
+        require(v[:2] not in records,"CDEF params duplicate "+str(v[:2]))
+        records[v[:2]]=v
+    return records
+
+def real_cdef_params(build,root,fixtures,manifest,rows,report,save):
+    result={"status":"MISMATCH","corpus":len(rows),"files":0,"blocks":0,"samples":0,
+            "active_files":0,"inactive_files":0,"padded_samples":0,"adjusted":0,"zero_variance":0,
+            "direction_modes":[],"edge_masks":[],"rows":[]}
+    report["real_cdef_params"]=result
+    require(len(rows)==51 and len({reconstruction_identity(r) for r in rows})==len(rows),"CDEF params corpus")
+    pre={r["file"]:r for r in manifest["real_prefilter_frames"]["rows"]}
+    maps={r["file"]:r for r in manifest["real_cdef_map"]["rows"]}
+    directions=set();masks=set()
+    for row in rows:
+        src=fixtures/reconstruction_identity(row);stem=root/src.stem
+        raw=stem.with_suffix(".reference.txt").read_bytes()
+        require(digest(raw)==row["reference_sha256"] and digest(src.read_bytes())==row["sha256"],"CDEF params fixture identity")
+        ref=cdef_parameter_records(raw);cm=cdef_map_records(raw)
+        require(ref.keys()==cm.keys() and len(ref)==maps[src.name]["blocks"],"CDEF params map identity")
+        canonical=("".join("CA "+" ".join(map(str,v))+"\n" for _,v in sorted(ref.items()))+"DONE\n").encode("ascii")
+        obu=stem.with_suffix(".cdef-params.obu")
+        run([build/"avif_container_probe",src,obu])
+        require(digest(obu.read_bytes())==row["obu_sha256"],"CDEF params OBU identity")
+        native=run([build/"av1_residual_trace_probe",obu,"--cdef-params"],timeout=90,check=False);obu.unlink()
+        stem.with_suffix(".cdef-params-reference.txt").write_bytes(canonical)
+        stem.with_suffix(".cdef-params-native.txt").write_bytes(native.stdout)
+        stem.with_suffix(".cdef-params-error.txt").write_bytes(native.stderr)
+        entry={"file":src.name,"sha256":row["sha256"],"obu_sha256":row["obu_sha256"],
+               "status":"MISMATCH","exit":native.returncode,"blocks":len(ref),"samples":64*len(ref),
+               "native_sha256":digest(native.stdout),"reference_sha256":digest(canonical),
+               "error":native.stderr.decode(errors="replace")[-2000:]}
+        result["rows"].append(entry);save()
+        require(native.returncode==0,"native CDEF params failed: "+src.name+" "+entry["error"])
+        got=cdef_parameter_records(native.stdout,True)
+        if got!=ref or native.stdout!=canonical:
+            key=next((k for k in sorted(set(got)|set(ref)) if got.get(k)!=ref.get(k)),None)
+            a=got.get(key);b=ref.get(key)
+            idx=next((i for i,(u,v) in enumerate(zip(a,b)) if u!=v),None) if a and b else None
+            entry["first_difference"]={"key":key,"field":idx,"native":a,"reference":b}
+            save();raise RuntimeError("CDEF params mismatch: "+src.name+" "+str(entry["first_difference"]))
+        w,h,fmt=pre[src.name]["width"],pre[src.name]["height"],pre[src.name]["format"]
+        depth=12 if fmt.endswith("12le") else 10 if fmt.endswith("10le") else 8
+        for key,v in ref.items():
+            y,x,d,var,pri,yd,ud,edges=v[:8]
+            yp,up=cm[key][3],cm[key][5]
+            require(all(z<(1<<depth) for z in v[8:]) and pri<=yp and
+                    (yp or yd==0) and (up or ud==0),"CDEF params depth/strength")
+            result["padded_samples"]+=64-min(8,w-x)*min(8,h-y)
+            result["adjusted"]+=pri!=yp;result["zero_variance"]+=var==0
+            if yp or up:directions.add(d)
+            masks.add(edges)
+        entry["status"]="EXACT";result["files"]+=1;result["blocks"]+=len(ref)
+        result["samples"]+=64*len(ref);result["active_files"]+=bool(ref);result["inactive_files"]+=not ref
+        save()
+        print("Native real CDEF parameters",src.name,"EXACT",len(ref),flush=True)
+    result.update(direction_modes=sorted(directions),edge_masks=sorted(masks))
+    save()
+    require(result["files"]==len(rows) and result["blocks"]==manifest["real_cdef_map"]["blocks"] and
+            result["samples"]==64*result["blocks"] and result["active_files"]==manifest["real_cdef_map"]["active_files"] and
+            result["inactive_files"]==manifest["real_cdef_map"]["inactive_files"] and
+            result["padded_samples"]>0 and result["adjusted"]>0 and directions==set(range(8)) and len(masks)>1,
+            "CDEF adaptive real coverage")
+    result["status"]="PASS"
+    print("Strict real CDEF parameters qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
+    return result
+
 def real_deblock_map(build,root,fixtures,rows,report,save):
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"active_files":0,"inactive_files":0,
             "edges":0,"multi_tile_active":0,"planes":[],"directions":[],"widths":[],"levels":[],"rows":[]}
@@ -2718,7 +2809,7 @@ def real_palette_prediction(root,rows,report,save):
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "PX ", "LF ", "CM ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
+        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "PX ", "LF ", "CM ", "CA ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -4379,6 +4470,7 @@ def main():
         manifest["real_deblocked_frames"]=real_deblocked_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         report["cdef_kernels"]=manifest["cdef_kernels"]=independent_cdef(build,root,fixtures)
         manifest["real_cdef_map"]=real_cdef_map(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
+        manifest["real_cdef_params"]=real_cdef_params(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

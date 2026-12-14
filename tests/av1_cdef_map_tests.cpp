@@ -27,6 +27,12 @@ void run(){
     check(av1_cdef_chroma_direction(0,1,0)==7&&av1_cdef_chroma_direction(3,1,0)==4&&
           av1_cdef_chroma_direction(3,1,1)==3);
     reject([&]{av1_cdef_chroma_direction(8,1,0);});
+    std::array<std::uint16_t,128> samples{};
+    for(unsigned y=0;y<8;++y)for(unsigned x=0;x<16;++x)samples[y*16+x]=static_cast<std::uint16_t>(y*80);
+    auto p=av1_cdef_parameters(a,s,samples,16,8);
+    check(p.direction==2&&p.y_direction==2&&p.uv_direction==0&&p.y_primary>0&&p.edges==2);
+    auto right=a;right.x=8;p=av1_cdef_parameters(right,s,samples,16,8);check(p.edges==1);
+    right.x=16;reject([&]{av1_cdef_parameters(right,s,samples,16,8);});
 }
 }
 int main(){try{run();std::cout<<"AV1 CDEF decoded map and strength helpers PASS\n";return 0;}

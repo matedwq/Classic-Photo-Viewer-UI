@@ -110,7 +110,7 @@ void av1_deblock_frame(Av1PrefilterFrame& frame,std::vector<Av1DeblockBoundary> 
     }
 }
 namespace {
-Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock){
+Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,std::vector<Av1CdefBlock>* cdef_blocks=nullptr){
     const auto obus=parse_av1_obus(data);
     const Av1Obu* seq=nullptr;const Av1Obu* frame=nullptr;
     for(const auto& o:obus){
@@ -130,12 +130,18 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock){
     Av1PrefilterAssembler result(s,f,t);
     std::unique_ptr<Av1DeblockMap> map;
     if(deblock)map=std::make_unique<Av1DeblockMap>(s,f,q,fh);
+    std::unique_ptr<Av1CdefMap> cdef;
+    if(cdef_blocks){if(!deblock)throw std::runtime_error("AV1 CDEF requires Deblock");cdef=std::make_unique<Av1CdefMap>(s,f,q,fh);}
     for(const auto& group:groups)for(const auto& v:group.tiles){
         Av1RangeDecoder decoder(data.subspan(v.offset,v.size),!f.disable_cdf);
         Av1TileResidualReader reader(decoder,s,f,q,fh,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
         Av1TileReconstruction tile(s,f,q,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
+        unsigned last_row=~0u,last_col=~0u;
         while(reader.next([&](const Av1LeafPrefix& l,const Av1ResidualUnit& u){
             tile.write(l,u);if(map)map->add(l,u.geometry);
+            if(cdef&&(last_row!=l.geometry.row||last_col!=l.geometry.col)){
+                cdef->add(l);last_row=l.geometry.row;last_col=l.geometry.col;
+            }
         })){}
 
         tile.finish();decoder.finish();
@@ -143,9 +149,13 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock){
     }
     auto frame_result=result.finish();
     if(map)av1_deblock_frame(frame_result,map->finish(),fh.sharpness);
+    if(cdef)*cdef_blocks=cdef->finish();
     return frame_result;
 }
 }
 Av1PrefilterFrame decode_av1_prefilter_frame(std::span<const std::uint8_t> data){return decode_frame(data,false);}
 Av1PrefilterFrame decode_av1_deblocked_frame(std::span<const std::uint8_t> data){return decode_frame(data,true);}
+Av1CdefInput decode_av1_cdef_input(std::span<const std::uint8_t> data){
+    Av1CdefInput out;out.raster=decode_frame(data,true,&out.blocks);return out;
+}
 }

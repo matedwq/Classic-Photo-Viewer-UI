@@ -480,9 +480,15 @@ Native direction search using normalized 8-bit line sums and weighted costs, exa
 
 FAST PASS [49284624790](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49284624790), source 386f771145a9118a76000e129f84cbfe7d2e640be904db757f0efbfaa9057c5d, Linux 151635953845 and Windows 151639295629 45/45 each. CDEF 1152 direction/variance cases and 24192 filter cases, 903168 exact samples, 19667 changed/4525 unchanged, all 8 directions, 16 masks, 3 shapes/depths, same-run SHA256 62cd716e7a2305597dba6b7acef1fb7e26f9ea55057cd00a7cca762c5984dd66. Deblock and all previous gates PASS.
 
-## P3.3e.2b.1 — TESTING (decoded CDEF index and active block map)
+## P3.3e.2b.1 — PASS (decoded CDEF index and active block map)
 
 Native map collects each decoded leaf once, verifies full padded MI coverage and consistent 64x64 indices, excludes all-skip 8x8 blocks and zero strength, handles lossless/IntraBC bypass, depth-scaled primary/secondary strengths and damping. Includes native variance-adjustment and chroma direction remap helpers with synthetic checks. Independent pinned CDEF application trace records active 8x8 locations, index and raw scaled strengths/damping before directional adaptation. Exact 51 existing AVIF maps required, active Y/UV and multi-tile, inactive cases, Windows same-run SHA256. Actual direction/variance adaptation and full post-CDEF raster parity deferred to next stage, including independently qualified padded Deblock input as needed. No local build; Main/stable/UI/runtime dependencies unchanged.
+
+FAST PASS [49290280484](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49290280484), source 90579ded1c7d2945116f0e14fb430e49ee91f18cf6c09ce38756867736ad453a, Linux 151655629288 and Windows 151659380618 46/46 each. 51/51 real CDEF maps exact, 10316 active blocks in 30 files, 21 inactive, 9356 Y and 7779 UV blocks, four active multi-tile, indices 0/1, damping 5/7/9, all twelve layout/depth combinations, same-run SHA256 and all previous gates PASS.
+
+## P3.3e.2b.2 — TESTING (real adaptive CDEF parameters and padded luma input)
+
+Single native entropy pass reconstructs raster, collects Deblock and CDEF maps, applies Deblock, then extracts actual immutable padded 8x8 luma inputs. Native direction/variance, adjusted Y primary, luma/chroma effective direction, picture-edge availability. Independent pinned CDEF application trace compares all 64 luma input samples and adaptive parameters per active block, including padding at odd picture edges. Strict 51 AVIF and full map coverage, all eight observed directions, nonzero adjustment and padding, same-run Windows hash. No CDEF pixel application yet; halo/chroma padding and full raster parity remain subsequent qualification. No local build, prior gates retained; Main/stable/UI/runtime dependencies unchanged.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.
