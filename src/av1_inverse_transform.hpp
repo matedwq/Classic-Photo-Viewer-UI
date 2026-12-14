@@ -15,4 +15,9 @@ std::array<std::int32_t,16> av1_inverse_transform4(
 void av1_inverse_transform8(unsigned depth,unsigned tx_size,unsigned tx_type,
                             std::span<const std::int32_t> coefficients,
                             std::span<std::int32_t> residual);
+// 16x16 (2), 8x16 (7), 16x8 (8), 4x16 (13), 16x4 (14).
+// 16x16 permits types 0..11; rectangles permit all 16 types.
+void av1_inverse_transform16(unsigned depth,unsigned tx_size,unsigned tx_type,
+                             std::span<const std::int32_t> coefficients,
+                             std::span<std::int32_t> residual);
 }

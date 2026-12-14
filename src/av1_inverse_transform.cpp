@@ -91,6 +91,87 @@ void small_axis(Vec8& v,unsigned n,Axis a,unsigned bits){
     const auto r=apply({v[0],v[1],v[2],v[3]},a,bits,0);
     std::copy(r.begin(),r.end(),v.begin());
 }
+// 16-point AV1 integer transform, split into even DCT and odd rotations,
+// or staged ADST butterflies. All products are signed 64-bit.
+using Vec16=std::array<std::int64_t,16>;
+Vec16 apply16(const Vec16& v,Axis axis,unsigned bits){
+    auto clip=[&](std::int64_t x){return clamp_bits(x,bits);};
+    auto rot=[](std::int64_t x,std::int64_t y,int c,int d){
+        return std::array<std::int64_t,2>{rnd(c*x+d*y,12),rnd(d*x-c*y,12)};
+    };
+    if(axis==I){
+        Vec16 out{};
+        for(unsigned i=0;i<16;++i)out[i]=rnd(v[i]*11586,12);
+        return out;
+    }
+    if(axis==D){
+        Vec8 ev{};for(unsigned i=0;i<8;++i)ev[i]=v[2*i];
+        const auto even=apply8(ev,D,bits);
+        const auto p=rot(v[1],-v[15],401,4076);
+        const auto q=rot(v[9],-v[7],3166,2598);
+        const auto r=rot(v[5],-v[11],1931,3612);
+        const auto s=rot(v[13],-v[3],3920,1189);
+        const Vec8 a{clip(p[0]+q[0]),clip(p[0]-q[0]),
+                     clip(s[0]-r[0]),clip(s[0]+r[0]),
+                     clip(s[1]+r[1]),clip(s[1]-r[1]),
+                     clip(p[1]-q[1]),clip(p[1]+q[1])};
+        const auto b=rot(a[6],-a[1],1567,3784);
+        const auto c=rot(a[5],-a[2],-3784,1567);
+        const Vec8 d{clip(a[0]+a[3]),clip(b[0]+c[0]),
+                     clip(b[0]-c[0]),clip(a[0]-a[3]),
+                     clip(a[7]-a[4]),clip(b[1]-c[1]),
+                     clip(b[1]+c[1]),clip(a[7]+a[4])};
+        const Vec8 odd{d[7],d[6],rnd((d[5]+d[2])*2896,12),
+                       rnd((d[4]+d[3])*2896,12),rnd((d[4]-d[3])*2896,12),
+                       rnd((d[5]-d[2])*2896,12),d[1],d[0]};
+        Vec16 out{};
+        for(unsigned i=0;i<8;++i){out[i]=clip(even[i]+odd[i]);out[15-i]=clip(even[i]-odd[i]);}
+        return out;
+    }
+    constexpr int cs[8]={4091,3973,3703,3290,2751,2106,1380,601};
+    constexpr int sn[8]={201,995,1751,2440,3035,3513,3857,4052};
+    Vec16 x{};
+    for(unsigned i=0;i<8;++i){
+        const auto r=rot(v[15-2*i],v[2*i],cs[i],sn[i]);
+        x[2*i]=r[0];x[2*i+1]=r[1];
+    }
+    auto butterfly=[&](unsigned base,unsigned n){
+        for(unsigned i=base;i<base+n;++i){
+            const auto a=x[i],b=x[i+n];
+            x[i]=clip(a+b);x[i+n]=clip(a-b);
+        }
+    };
+    auto pair=[&](unsigned i,bool swap,int c,int d){
+        const auto r=swap?rot(x[i+1],-x[i],c,d):rot(x[i],x[i+1],c,d);
+        x[i]=r[0];x[i+1]=r[1];
+    };
+    butterfly(0,8);
+    pair(8,false,4017,799);pair(10,false,2276,3406);
+    pair(12,true,4017,799);pair(14,true,2276,3406);
+    butterfly(0,4);butterfly(8,4);
+    for(unsigned b:{4u,12u}){pair(b,false,3784,1567);pair(b+2,true,3784,1567);}
+    Vec16 out{};
+    // Output order is the AV1 signed ADST permutation.
+    constexpr unsigned order[4][4]={{0,15,7,8},{3,12,4,11},{1,14,6,9},{2,13,5,10}};
+    constexpr int signs[4]={1,-1,-1,1};
+    for(unsigned j=0;j<4;++j){
+        const unsigned b=4*j;
+        const auto a=clip(x[b]+x[b+2]),c=clip(x[b+1]+x[b+3]);
+        const auto d=clip(x[b]-x[b+2]),e=clip(x[b+1]-x[b+3]);
+        const int sign=signs[j];
+        out[order[j][0]]=sign*a;
+        out[order[j][1]]=-sign*c;
+        out[order[j][2]]=-sign*rnd((d+e)*2896,12);
+        out[order[j][3]]=sign*rnd((d-e)*2896,12);
+    }
+    if(axis==F)std::reverse(out.begin(),out.end());
+    return out;
+}
+void medium_axis(Vec16& v,unsigned n,Axis a,unsigned bits){
+    if(n==16){v=apply16(v,a,bits);return;}
+    Vec8 x{};std::copy_n(v.begin(),n,x.begin());
+    small_axis(x,n,a,bits);std::copy_n(x.begin(),n,v.begin());
+}
 }
 std::array<std::int32_t,16> av1_inverse_transform4(
     unsigned depth,unsigned size,unsigned type,bool lossless,
@@ -138,6 +219,39 @@ void av1_inverse_transform8(unsigned depth,unsigned size,unsigned type,
     for(unsigned x=0;x<w;++x){
         Vec8 v{};for(unsigned y=0;y<h;++y)v[y]=rows[y][x];
         small_axis(v,h,vertical[type],cb);
+        for(unsigned y=0;y<h;++y)out[y*w+x]=static_cast<std::int32_t>(rnd(v[y],4));
+    }
+}
+void av1_inverse_transform16(unsigned depth,unsigned size,unsigned type,
+                             std::span<const std::int32_t> c,
+                             std::span<std::int32_t> out){
+    unsigned w=0,h=0;
+    switch(size){
+        case 2:w=h=16;break;
+        case 7:w=8;h=16;break;
+        case 8:w=16;h=8;break;
+        case 13:w=4;h=16;break;
+        case 14:w=16;h=4;break;
+        default:throw std::runtime_error("AV1 inverse medium size");
+    }
+    if((depth!=8&&depth!=10&&depth!=12)||type>15||(size==2&&type>11))
+        throw std::runtime_error("AV1 inverse medium parameters");
+    if(c.size()!=w*h||out.size()!=w*h)throw std::runtime_error("AV1 inverse medium extent");
+    const auto lim=std::int64_t{1}<<(depth+7);
+    for(auto x:c)if(x< -lim||x>=lim)throw std::runtime_error("AV1 inverse coefficient range");
+    const auto rb=depth+8,cb=std::max(depth+6,16u);
+    const bool rect2=w==2*h||h==2*w;
+    const unsigned shift=size==2?2:1;
+    std::array<Vec16,16> rows{};
+    for(unsigned y=0;y<h;++y){
+        Vec16 v{};
+        for(unsigned x=0;x<w;++x)v[x]=rect2?rnd(std::int64_t{c[y*w+x]}*2896,12):c[y*w+x];
+        medium_axis(v,w,horizontal[type],rb);
+        for(unsigned x=0;x<w;++x)rows[y][x]=clamp_bits(rnd(v[x],shift),cb);
+    }
+    for(unsigned x=0;x<w;++x){
+        Vec16 v{};for(unsigned y=0;y<h;++y)v[y]=rows[y][x];
+        medium_axis(v,h,vertical[type],cb);
         for(unsigned y=0;y<h;++y)out[y*w+x]=static_cast<std::int32_t>(rnd(v[y],4));
     }
 }
