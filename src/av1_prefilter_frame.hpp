@@ -1,0 +1,32 @@
+#pragma once
+#include "av1_reconstruct.hpp"
+#include "av1_tile_group.hpp"
+namespace cpv {
+// Full coded frame before Deblock/CDEF/Restoration, super-resolution and
+// grain. Width/height are visible; stride/padded_height are the MI raster.
+struct Av1PrefilterPlane {
+    unsigned width{},height{},stride{},padded_height{};
+    std::vector<std::uint16_t> pixels;
+};
+struct Av1PrefilterFrame {
+    Av1Sequence sequence;
+    Av1FramePrefix frame;
+    std::array<Av1PrefilterPlane,3> planes;
+    unsigned plane_count{};
+};
+class Av1PrefilterAssembler {
+    Av1PrefilterFrame result_;
+    Av1TileLayout layout_;
+    unsigned next_{},count_{};
+    bool finished_{};
+public:
+    Av1PrefilterAssembler(const Av1Sequence&,const Av1FramePrefix&,const Av1TileLayout&);
+    Av1PrefilterAssembler(const Av1PrefilterAssembler&)=delete;
+    Av1PrefilterAssembler& operator=(const Av1PrefilterAssembler&)=delete;
+    void add(const Av1TileExtent&,const Av1TileReconstruction&);
+    Av1PrefilterFrame finish();
+};
+// Native coded keyframe item decode. Every tile must complete entropy
+// termination before being copied. No container or GUI dispatch here.
+Av1PrefilterFrame decode_av1_prefilter_frame(std::span<const std::uint8_t> item);
+}

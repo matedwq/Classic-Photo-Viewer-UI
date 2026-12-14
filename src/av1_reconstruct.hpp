@@ -29,6 +29,7 @@ public:
     Av1TileReconstruction& operator=(const Av1TileReconstruction&)=delete;
     void write(const Av1LeafPrefix&,const Av1ResidualUnit&);
     void finish();
+    [[nodiscard]] bool finished()const noexcept{return finished_&&!failed_;}
     [[nodiscard]] Av1PredictionPlane plane(unsigned p) const;
 };
 }

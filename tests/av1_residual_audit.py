@@ -1945,6 +1945,97 @@ def real_reconstruction(build,root,fixtures,rows,report,save):
     print("Strict native prefilter reconstruction PASS",result["files"],result["blocks"],result["samples"],flush=True)
     return result
 
+def prefilter_reference(records,w,h,d,mono,sx,sy):
+    # Independent frame assembly from completed oracle leaves. Coordinates
+    # and extents are checked against external stream metadata, not native
+    # frame output. Every padded MI sample must be owned exactly once.
+    require(w>0 and h>0 and d in (8,10,12) and mono in (0,1) and
+            (sx,sy) in ((0,0),(1,0),(1,1)),"prefilter reference geometry")
+    n=1 if mono else 3
+    lines=[f"PF {d} {mono} {sx} {sy} {w} {h} {n}\n"]
+    total=visible=0
+    require({key[0] for key in records}==set(range(n)),"prefilter plane coverage")
+    for p in range(n):
+        px,py=(sx,sy) if p else (0,0)
+        vw=(w+(1<<px)-1)>>px;vh=(h+(1<<py)-1)>>py
+        pw=(8*((w+7)//8))>>px;ph=(8*((h+7)//8))>>py
+        raster=[65535]*(pw*ph)
+        for (pl,r,c),v in records.items():
+            if pl!=p:continue
+            _,_,_,bw,bh=v[:5]
+            x=4*(c>>px);y=4*(r>>py)
+            require(x+bw<=pw and y+bh<=ph,"prefilter oracle leaf bounds")
+            for j in range(bh):
+                start=(y+j)*pw+x
+                samples=v[5+j*bw:5+(j+1)*bw]
+                require(all(z==65535 for z in raster[start:start+bw]) and
+                        all(0<=z<(1<<d) for z in samples),"prefilter overlap or sample range")
+                raster[start:start+bw]=samples
+        require(65535 not in raster,"prefilter oracle missing sample")
+        lines.append(f"PL {p} {vw} {vh} {pw} {ph}\n")
+        lines.extend(f"PR {p} {y} "+" ".join(map(str,raster[y*pw:(y+1)*pw]))+"\n" for y in range(ph))
+        total+=pw*ph;visible+=vw*vh
+    return "".join(lines+["DONE\n"]).encode("ascii"),total,visible
+
+def real_prefilter_frames(build,root,fixtures,manifest,rows,report,save):
+    _,fp,env=screen_tools(build,manifest["revision"])
+    result={"status":"MISMATCH","corpus":len(rows),"files":0,"samples":0,
+            "visible_samples":0,"padding_samples":0,"odd_dimensions":0,
+            "multi_tile":0,"depths":[],"layouts":[],"rows":[]}
+    report["real_prefilter_frames"]=result
+    require(len(rows)>=51 and len({reconstruction_identity(row) for row in rows})==len(rows),
+            "prefilter corpus extent")
+    depths=set();layouts=set()
+    for row in rows:
+        src=fixtures/row["file"];stem=root/src.stem
+        raw=stem.with_suffix(".reference.txt").read_bytes()
+        require(digest(raw)==row["reference_sha256"] and digest(src.read_bytes())==row["sha256"],
+                "prefilter original fixture identity")
+        info=json.loads(run([fp,"-v","error","-select_streams","v:0","-show_streams","-of","json",src],env=env).stdout)
+        require(len(info["streams"])==1,"prefilter independent stream")
+        st=info["streams"][0];fmt=st["pix_fmt"]
+        formats={"gray":(1,0,0),"yuv420p":(0,1,1),"yuv422p":(0,1,0),"yuv444p":(0,0,0)}
+        d=12 if fmt.endswith("12le") else 10 if fmt.endswith("10le") else 8
+        base=fmt[:-4] if d!=8 else fmt
+        require(st["codec_name"]=="av1" and base in formats,"prefilter independent pixel format")
+        mono,sx,sy=formats[base];w,h=st["width"],st["height"]
+        expected,total,visible=prefilter_reference(reconstruction_records(raw),w,h,d,mono,sx,sy)
+        obu=stem.with_suffix(".prefilter.obu")
+        run([build/"avif_container_probe",src,obu])
+        require(digest(obu.read_bytes())==row["obu_sha256"],"prefilter OBU identity")
+        native=run([build/"av1_residual_trace_probe",obu,"--prefilter-frame"],timeout=90,check=False)
+        obu.unlink()
+        stem.with_suffix(".prefilter-reference.txt").write_bytes(expected)
+        stem.with_suffix(".prefilter-native.txt").write_bytes(native.stdout)
+        stem.with_suffix(".prefilter-error.txt").write_bytes(native.stderr)
+        entry={"file":src.name,"sha256":row["sha256"],"obu_sha256":row["obu_sha256"],
+               "status":"MISMATCH","exit":native.returncode,"width":w,"height":h,"format":fmt,
+               "samples":total,"visible_samples":visible,"padding_samples":total-visible,
+               "native_sha256":digest(native.stdout),"reference_sha256":digest(expected),
+               "error":native.stderr.decode(errors="replace")[-2000:]}
+        result["rows"].append(entry);save()
+        require(native.returncode==0,"native prefilter frame failed: "+src.name+" "+entry["error"])
+        if native.stdout!=expected:
+            a=native.stdout.splitlines();b=expected.splitlines()
+            i=next((i for i,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)))
+            entry["first_difference"]={"line":i,"native":a[i:i+1][0][:160].decode(errors="replace") if i<len(a) else "",
+                                       "reference":b[i:i+1][0][:160].decode(errors="replace") if i<len(b) else ""}
+            save()
+            raise RuntimeError("native prefilter frame mismatch: "+src.name+" "+str(entry["first_difference"]))
+        entry["status"]="EXACT";result["files"]+=1;result["samples"]+=total
+        result["visible_samples"]+=visible;result["padding_samples"]+=total-visible
+        result["odd_dimensions"]+=bool(w%2 or h%2)
+        result["multi_tile"]+=row["coverage"]["tiles"]>1
+        depths.add(d);layouts.add((mono,sx,sy));save()
+        print("Native complete prefilter frame",src.name,"EXACT",w,h,total,visible,flush=True)
+    result.update(depths=sorted(depths),layouts=[list(x) for x in sorted(layouts)])
+    require(result["files"]==len(rows) and depths=={8,10,12} and len(layouts)==4 and
+            result["odd_dimensions"]>0 and result["multi_tile"]>=4 and result["padding_samples"]>0,
+            "prefilter full-frame coverage")
+    result["status"]="PASS"
+    print("Strict complete prefilter frame qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
+    return result
+
 def real_palette_prediction(root,rows,report,save):
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"blocks":0,"samples":0,
             "visible_samples":0,"padded_samples":0,"tx":0}
@@ -3329,6 +3420,19 @@ def comparator_self_test():
             pass
         else:
             raise RuntimeError("coverage accepted malformed IntraBC marker")
+    # Independent assembly tests include odd dimensions, MI padding and
+    # rejection of holes/overlaps. A real frame never uses the sentinel.
+    tiny={(0,0,0):[0,0,0,8,8]+[17]*64}
+    raw,total,visible=prefilter_reference(tiny,5,7,8,1,0,0)
+    require(total==64 and visible==35 and raw.startswith(b"PF 8 1 0 0 5 7 1\nPL 0 5 7 8 8\n"),"prefilter assembly self-test")
+    for bad in ({},dict(tiny,**{}) | {(0,0,1):[0,0,1,4,4]+[17]*16},
+                {(0,0,0):[0,0,0,4,4]+[17]*16}):
+        try:
+            prefilter_reference(bad,5,7,8,1,0,0)
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError("prefilter assembly accepted bad coverage")
     identity={"file":"fixture.avif","sha256":"a"*64,"obu_sha256":"b"*64,"reference_sha256":"c"*64}
     require(reconstruction_identity(identity)=="fixture.avif","reconstruction identity self-test")
     for k in ("sha256","obu_sha256","reference_sha256"):
@@ -3640,6 +3744,7 @@ def main():
         half_rows=intrabc_fractional_targets(build,root,fixtures,manifest,exe,report,save)
         manifest["real_intrabc_raster"]=real_intrabc_raster(build,root,fixtures,edge_rows,report,save,half_rows)
         manifest["real_reconstruction"]=real_reconstruction(build,root,fixtures,[*edge_rows,*half_rows],report,save)
+        manifest["real_prefilter_frames"]=real_prefilter_frames(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
