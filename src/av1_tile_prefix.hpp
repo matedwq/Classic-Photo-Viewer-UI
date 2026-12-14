@@ -13,6 +13,7 @@ struct Av1LeafPrefix {
     Av1FirstTxSize tx;
     Av1Displacement displacement{},predictor{};
     Av1VarTxResult inter_tx; // authoritative luma TX map for IntraBC
+    bool smooth_y{},smooth_uv{}; // neighbor context before this leaf updates it
 };
 // Keyframe tile prefix orchestration. Not a complete decoder.
 // A real residual reader must consume ALL remaining leaf syntax before returning.
@@ -38,6 +39,9 @@ class Av1TilePrefixReader {
     Av1IntrabcCdf dv_;
     Av1VarTxCdf var_tx_;
     std::vector<Edge> above_,left_;
+    // Chroma context is indexed in chroma MI units, not luma units.
+    // Non-chroma leaves must not overwrite shared chroma context.
+    std::vector<std::uint8_t> smooth_uv_above_,smooth_uv_left_;
     // Current SB row plus five prior MI rows. Only allocated when IntraBC is allowed.
     std::vector<Av1IntrabcNeighbor> mv_band_;
     Av1IntrabcNeighbor& mv_cell(unsigned row,unsigned col);

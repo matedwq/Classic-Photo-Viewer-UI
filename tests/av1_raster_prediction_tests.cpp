@@ -62,6 +62,31 @@ void self_test(){
     reject([&]{av1_predict_raster_intra(f.plane,8,f.x,f.y,4,4,0,0,false,false,false,false,std::span(out).first(15));});
     auto bad=f.plane;bad.stride=0;
     reject([&]{av1_predict_raster_intra(bad,8,f.x,f.y,4,4,0,0,false,false,false,false,out);});
+    // Decoded-leaf adapter: compare direct and metadata-routed pixels,
+    // including chroma-specific smooth state and zero-alpha CfL fallback.
+    cpv::Av1Sequence seq;seq.depth=8;seq.intra_edge_filter=1;seq.sx=seq.sy=1;
+    Fixture h(8,4,4,4,3);
+    cpv::Av1LeafPrefix leaf;leaf.geometry={2,2,1,1,1,1,63};
+    leaf.modes.y_mode=8;leaf.modes.angle_y=1;leaf.smooth_y=true;
+    cpv::Av1ResidualTx tx{0,2,2,0,1,1,4,4};
+    std::array<std::uint16_t,16> direct{},adapted{};
+    auto m=cpv::av1_raster_intra_params(seq,leaf,tx);
+    check(m.coded_mode==8&&m.delta==1&&m.filter&&m.smooth&&m.top_right&&m.bottom_left);
+    av1_predict_raster_intra(h.plane,8,8,8,4,4,8,1,true,true,true,true,direct);
+    cpv::av1_predict_decoded_intra(h.plane,seq,leaf,tx,adapted);check(direct==adapted);
+    leaf.geometry={5,5,1,1,1,1,63};leaf.modes.has_chroma=1;leaf.modes.uv_mode=13;
+    leaf.modes.alpha_u=0;leaf.modes.alpha_v=1;leaf.smooth_uv=false;
+    tx={1,2,2,0,1,1,4,4};
+    m=cpv::av1_raster_intra_params(seq,leaf,tx);
+    check(m.coded_mode==0&&m.delta==0&&!m.smooth&&m.filter);
+    av1_predict_raster_intra(h.plane,8,8,8,4,4,0,0,true,true,true,false,direct);
+    cpv::av1_predict_decoded_intra(h.plane,seq,leaf,tx,adapted);check(direct==adapted);
+    tx.plane=2;reject([&]{cpv::av1_raster_intra_params(seq,leaf,tx);});
+    tx.plane=1;leaf.tools.u={1,2};reject([&]{cpv::av1_raster_intra_params(seq,leaf,tx);});leaf.tools.u.clear();
+    leaf.modes.use_intrabc=1;reject([&]{cpv::av1_raster_intra_params(seq,leaf,tx);});leaf.modes.use_intrabc=0;
+    tx={0,5,5,0,1,1,4,4};leaf.tools.filter_mode=0;
+    reject([&]{cpv::av1_raster_intra_params(seq,leaf,tx);});
+    std::cout<<"AV1 decoded intra adapter: luma/chroma context and special-path rejection PASS\n";
     std::cout<<"AV1 raster prediction: tile bounds and unready reference rejection PASS\n";
 }
 void external(const char* in,const char* out){

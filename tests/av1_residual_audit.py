@@ -82,18 +82,20 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
     putchar('\\n');
 """ + anchor)
     anchor = "                    dsp->ipred.intra_pred[m](dst, f->cur.stride[0], edge,"
-    replace(anchor, """                    printf("PE 0 %d %d %d %d %d %d %d %d %d\\n",
+    replace(anchor, """                    printf("PE 0 %d %d %d %d %d %d %d %d %d %d %d\\n",
                            t->by, t->bx, t_dim->w * 4, t_dim->h * 4,
                            !!(edge_flags & EDGE_I444_TOP_HAS_RIGHT),
                            !!(edge_flags & EDGE_I444_LEFT_HAS_BOTTOM),
-                           t->by > ts->tiling.row_start, t->bx > ts->tiling.col_start, !!b->skip);
+                           t->by > ts->tiling.row_start, t->bx > ts->tiling.col_start,
+                           !!(intra_flags & ANGLE_SMOOTH_EDGE_FLAG), !!intra_edge_filter_flag, !!b->skip);
 """ + anchor)
     anchor = "                        angle |= intra_edge_filter_flag;\n                        dsp->ipred.intra_pred[m](dst, stride, edge,"
-    replace(anchor, """                        printf("PE %d %d %d %d %d %d %d %d %d %d\\n",
+    replace(anchor, """                        printf("PE %d %d %d %d %d %d %d %d %d %d %d %d\\n",
                                pl + 1, ypos, xpos, uv_t_dim->w * 4, uv_t_dim->h * 4,
                                !!(edge_flags & EDGE_I444_TOP_HAS_RIGHT),
                                !!(edge_flags & EDGE_I444_LEFT_HAS_BOTTOM),
-                               ypos > ystart, xpos > xstart, !!b->skip);
+                               ypos > ystart, xpos > xstart,
+                               !!sm_uv_fl, !!intra_edge_filter_flag, !!b->skip);
 """ + anchor)
     path.write_text(s)
     recon_hash = digest(path.read_bytes())
@@ -1357,7 +1359,7 @@ def prediction_edge_records(raw):
     for line in raw.decode("ascii").splitlines():
         if not line.startswith("PE "):continue
         v=list(map(int,line.split()[1:]))
-        require(len(v)==10 and 0<=v[0]<=2 and v[1]>=0 and v[2]>=0 and
+        require(len(v)==12 and 0<=v[0]<=2 and v[1]>=0 and v[2]>=0 and
                 v[3] in (4,8,16,32,64) and v[4] in (4,8,16,32,64) and
                 all(x in (0,1) for x in v[5:]),"prediction edge fields")
         key=tuple(v[:3])
@@ -1380,6 +1382,10 @@ def block_compare(native, reference, strict_edges=False):
             "prediction_edge_exact":pred_first is None,"prediction_edge_first_difference":pred_first,
             "prediction_edges":len(pb),"prediction_edge_planes":sorted({k[0] for k in pb}),
             "prediction_edge_skipped":sum(v[-1] for v in pb.values()),
+            "prediction_smooth":sum(v[6] for v in pb.values()),
+            "prediction_smooth_planes":sorted({k[0] for k,v in pb.items() if v[6]}),
+            "prediction_filtered":sum(v[7] for v in pb.values()),
+            "prediction_smooth_filtered":sum(v[6] and v[7] for v in pb.values()),
             "prediction_edge_pairs":sorted({v[2]+2*v[3] for v in pb.values()}),
             "prediction_edge_availability":sorted({v[4]+2*v[5] for v in pb.values()}),
             "edge_exact":edge_exact,"edge_first_difference":edge_first,
@@ -2004,9 +2010,10 @@ def comparator_self_test():
     require(block_compare(edge,edge,True)["exact"],"edge comparator exact")
     require(not block_compare(edge,edge.replace(b"16 7\n",b"16 0\n"),True)["exact"],"edge comparator mismatch")
     require(not block_compare(blk,blk,True)["exact"],"edge comparator missing coverage")
-    pe=edge+b"PE 0 0 16 4 4 1 0 0 1 1\n"
+    pe=edge+b"PE 0 0 16 4 4 1 0 0 1 1 1 1\n"
     require(block_compare(pe,pe,True)["exact"],"prediction edge comparator exact")
     require(not block_compare(pe,edge,True)["exact"],"prediction edge comparator missing")
+    require(not block_compare(pe,pe.replace(b"0 1 1 1 1\n",b"0 1 0 1 1\n"),True)["exact"],"smooth context comparator mismatch")
     require(not block_compare(pe,pe.replace(b"4 4 1 0",b"4 4 0 0"),True)["exact"],"prediction edge comparator mismatch")
     require(not block_compare(blk,blk.replace(b"-512",b"-520"))["exact"],"block comparator vector")
     require(not block_compare(blk,blk.replace(b"4 4 1 1",b"4 4 0 1"))["exact"],"block comparator skip")
@@ -2370,6 +2377,21 @@ def main():
                 and pred_summary["availability_pairs"]==[0,1,2,3],"prediction edge coverage diversity")
         report["prediction_edges"]=manifest["prediction_edges"]=pred_summary
         print("Strict real transform edge qualification PASS",json.dumps(pred_summary,sort_keys=True),flush=True)
+        smooth_summary={"status":"COVERAGE_FAIL","files":len(edge_rows),"predictions":pred_summary["transforms"],
+                        "smooth":sum(x["blocks"]["prediction_smooth"] for x in edge_rows),
+                        "filtered":sum(x["blocks"]["prediction_filtered"] for x in edge_rows),
+                        "smooth_filtered":sum(x["blocks"]["prediction_smooth_filtered"] for x in edge_rows),
+                        "smooth_planes":sorted({p for x in edge_rows for p in x["blocks"]["prediction_smooth_planes"]})}
+        report["smooth_context"]=smooth_summary
+        save()
+        print("Smooth context coverage observed",json.dumps(smooth_summary,sort_keys=True),flush=True)
+        require(smooth_summary["predictions"]>smooth_summary["smooth"]>0 and
+                smooth_summary["predictions"]>smooth_summary["filtered"]>0 and
+                smooth_summary["smooth_filtered"]>0 and smooth_summary["smooth_planes"]==[0,1,2],
+                "smooth context coverage diversity")
+        smooth_summary["status"]="PASS"
+        manifest["smooth_context"]=smooth_summary
+        print("Strict real smooth neighbor qualification PASS",json.dumps(smooth_summary,sort_keys=True),flush=True)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

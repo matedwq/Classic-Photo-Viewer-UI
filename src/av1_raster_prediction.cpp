@@ -70,4 +70,27 @@ Av1RasterPredictionResult av1_predict_raster_intra(const Av1PredictionPlane& p,
     }
     return {e.mode,e.angle};
 }
+Av1RasterIntraParams av1_raster_intra_params(const Av1Sequence& s,const Av1LeafPrefix& l,const Av1ResidualTx& t){
+    if(t.plane>2||l.modes.use_intrabc||(t.plane?!l.tools.u.empty():!l.tools.y.empty())||
+       (!t.plane&&l.tools.filter_mode>=0)||
+       (t.plane&&l.modes.uv_mode==13&&(t.plane==1?l.modes.alpha_u:l.modes.alpha_v)!=0))
+        throw std::runtime_error("AV1 special intra prediction requires separate kernel");
+    const auto e=av1_transform_edges(s,l,t);
+    const int m=t.plane?l.modes.uv_mode:l.modes.y_mode;
+    if(m<0||m>(t.plane?13:12))throw std::runtime_error("AV1 decoded intra mode");
+    return {static_cast<unsigned>(m==13?0:m),m==13?0:t.plane?l.modes.angle_uv:l.modes.angle_y,
+            e.top_right,e.bottom_left,s.intra_edge_filter!=0,t.plane?l.smooth_uv:l.smooth_y};
+}
+Av1RasterPredictionResult av1_predict_decoded_intra(const Av1PredictionPlane& p,
+    const Av1Sequence& s,const Av1LeafPrefix& l,const Av1ResidualTx& t,std::span<std::uint16_t> dst){
+    const auto a=av1_raster_intra_params(s,l,t);
+    const auto g=av1_coeff_geometry(t.size);
+    if(t.col>=p.tile_x1/4||t.row>=p.tile_y1/4||
+       t.visible_width!=std::min(g.width/4,p.tile_x1/4-t.col)||
+       t.visible_height!=std::min(g.height/4,p.tile_y1/4-t.row))
+        throw std::runtime_error("AV1 decoded intra visible extent");
+    return av1_predict_raster_intra(p,s.depth,4*t.col,4*t.row,g.width,g.height,
+        a.coded_mode,a.delta,a.top_right,a.bottom_left,a.filter,a.smooth,dst);
+}
+
 }

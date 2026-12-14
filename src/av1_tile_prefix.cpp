@@ -2,10 +2,17 @@
 #include "av1_coeff_scan.hpp"
 #include <algorithm>
 namespace cpv {
+namespace {
+constexpr bool smooth_mode(int m){return m>=9&&m<=11;}
+}
 Av1TilePrefixReader::Av1TilePrefixReader(Av1RangeDecoder& d,const Av1Sequence& s,const Av1FramePrefix& f,const Av1Quantization& q,const Av1FilterHeader& h,unsigned r0,unsigned r1,unsigned c0,unsigned c1):
     d_(d),s_(s),f_(f),h_(h),r0_(r0),r1_(r1),c0_(c0),c1_(c1),sb_(s.sb128?32:16),sr_(r0),
     walker_(r0,r1,c0,c1,s.sb128!=0),blocks_(s,f,q,h,r0,r1,c0,c1),
     above_(c1-c0),left_(sb_){
+    if(!s_.mono){
+        smooth_uv_above_.resize((c1_-c0_)>>s_.sx);
+        smooth_uv_left_.resize(sb_>>s_.sy);
+    }
     if(f_.intrabc)mv_band_.resize(static_cast<std::size_t>(sb_+5)*(c1_-c0_));
 }
 Av1IntrabcNeighbor& Av1TilePrefixReader::mv_cell(unsigned row,unsigned col){
@@ -18,6 +25,7 @@ bool Av1TilePrefixReader::next(const ResidualReader& residual,const RestorationV
     return walker_.next(d_,[&](unsigned r,unsigned c){
         if(c==c0_){
             std::fill(left_.begin(),left_.end(),Edge{});sr_=r;
+            std::fill(smooth_uv_left_.begin(),smooth_uv_left_.end(),0);
             if(!mv_band_.empty())for(unsigned y=r;y<std::min(r+sb_,r1_);++y)
                 std::fill_n(&mv_cell(y,c0_),c1_-c0_,Av1IntrabcNeighbor{});
         }
@@ -32,6 +40,11 @@ bool Av1TilePrefixReader::next(const ResidualReader& residual,const RestorationV
         Av1LeafPrefix p;p.geometry=l;
         p.block=blocks_.read(d_,l);
         p.modes=read_av1_intra_modes(d_,modes_,s_,f_,p.block,r,c,a.mode,b.mode);
+        p.smooth_y=smooth_mode(a.mode)||smooth_mode(b.mode);
+        if(p.modes.has_chroma){
+            const unsigned cx=(c-c0_)>>s_.sx,cy=(r-sr_)>>s_.sy;
+            p.smooth_uv=smooth_uv_above_.at(cx)||smooth_uv_left_.at(cy);
+        }
         if(p.modes.use_intrabc){
             const Av1IntrabcGeometry g{r,c,4*l.width,4*l.height,r0_,r1_,c0_,c1_,
                 s_.sb128!=0,p.modes.has_chroma!=0,s_.sx!=0,s_.sy!=0};
@@ -60,6 +73,16 @@ bool Av1TilePrefixReader::next(const ResidualReader& residual,const RestorationV
         }
         // Never advance to the next partition before the caller consumes residual syntax.
         residual(d_,p);
+        if(p.modes.has_chroma){
+            const unsigned cx=(c-c0_)>>s_.sx,cy=(r-sr_)>>s_.sy;
+            const unsigned cw=std::max(1u,l.visible_width>>s_.sx);
+            const unsigned ch=std::max(1u,l.visible_height>>s_.sy);
+            if(cx+cw>smooth_uv_above_.size()||cy+ch>smooth_uv_left_.size())
+                throw std::runtime_error("AV1 chroma smooth context bounds");
+            const std::uint8_t v=!p.modes.use_intrabc&&smooth_mode(p.modes.uv_mode);
+            std::fill_n(smooth_uv_above_.begin()+cx,cw,v);
+            std::fill_n(smooth_uv_left_.begin()+cy,ch,v);
+        }
         Edge e;e.mode=p.modes.y_mode;e.ny=static_cast<unsigned>(p.tools.y.size());e.nu=static_cast<unsigned>(p.tools.u.size());
         if(e.ny>8||e.nu>8||e.mode<0||e.mode>12||p.tx.deferred_intrabc)throw std::runtime_error("AV1 tile prefix output");
         std::copy(p.tools.y.begin(),p.tools.y.end(),e.y.begin());std::copy(p.tools.u.begin(),p.tools.u.end(),e.u.begin());

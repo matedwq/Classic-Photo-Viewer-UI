@@ -1,6 +1,7 @@
 #include "av1_grain_header.hpp"
 #include "av1_first_tx_size.hpp"
 #include "av1_tile_residual.hpp"
+#include "av1_raster_prediction.hpp"
 #include "av1_coeff_scan.hpp"
 #include "av1_dequant.hpp"
 #include "av1_inverse_transform.hpp"
@@ -76,9 +77,18 @@ int main(int argc,char** argv){try{
             if(!l.modes.use_intrabc&&!cfl&&(t.plane?l.tools.u.empty():l.tools.y.empty())){
                 const auto e=cpv::av1_transform_edges(s,l,t);
                 const unsigned sx=t.plane?s.sx:0,sy=t.plane?s.sy:0;
+                const bool smooth=t.plane?l.smooth_uv:l.smooth_y;
+                // Exercise the exact raster adapter metadata on each eligible
+                // decoded TX, even though actual pixels are reconstructed later.
+                if(t.plane||l.tools.filter_mode<0){
+                    const auto a=cpv::av1_raster_intra_params(s,l,t);
+                    if(a.top_right!=e.top_right||a.bottom_left!=e.bottom_left||a.smooth!=smooth)
+                        throw std::runtime_error("AV1 intra adapter metadata mismatch");
+                }
                 std::cout<<"PE "<<t.plane<<' '<<t.row<<' '<<t.col<<' '<<geo.width<<' '<<geo.height<<' '
                          <<e.top_right<<' '<<e.bottom_left<<' '
-                         <<(t.row>(v.mi_y0>>sy))<<' '<<(t.col>(v.mi_x0>>sx))<<' '<<u.skipped<<'\n';
+                         <<(t.row>(v.mi_y0>>sy))<<' '<<(t.col>(v.mi_x0>>sx))<<' '
+                         <<smooth<<' '<<(s.intra_edge_filter!=0)<<' '<<u.skipped<<'\n';
             }
             if(u.skipped)return;
             std::cout<<"TX "<<t.plane<<' '<<t.row<<' '<<t.col<<' '<<geo.width<<' '<<geo.height<<' '<<c.tx_type<<' '<<c.eob;
