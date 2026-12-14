@@ -48,6 +48,7 @@ int main(int argc,char** argv){try{
                 std::cout<<"BLOCK "<<p.row<<' '<<p.col<<' '<<p.width<<' '<<p.height<<' '
                          <<l.block.skip<<' '<<l.modes.use_intrabc<<' '
                          <<l.displacement.row<<' '<<l.displacement.col<<'\n';
+                std::cout<<"EDGE "<<p.row<<' '<<p.col<<' '<<p.intra_edges<<'\n';
                 auto palette=[&](unsigned plane,const std::vector<unsigned>& colors,unsigned cache,unsigned used){
                     if(colors.empty())return;
                     std::cout<<"PAL "<<plane<<' '<<p.row<<' '<<p.col<<' '<<colors.size()<<' '<<cache<<' '<<used;

@@ -96,10 +96,12 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
     anchor = "        // reconstruction\n        if (t->frame_thread.pass == 1) {\n            f->bd_fn.read_coef_blocks(t, bs, b);\n        } else {\n            f->bd_fn.recon_b_intra(t, bs, intra_edge_flags, b);"
     replace(anchor, """        printf("BLOCK %d %d %d %d %d 0 0 0", t->by, t->bx, bw4, bh4, b->skip);
         putchar('\\n');
+        printf("EDGE %d %d %u\\n", t->by, t->bx, (unsigned)intra_edge_flags);
 """ + anchor)
     anchor = "        read_vartx_tree(t, b, bs, bx4, by4);\n\n        // reconstruction\n        if (t->frame_thread.pass == 1) {\n            f->bd_fn.read_coef_blocks(t, bs, b);\n            b->filter2d = FILTER_2D_BILINEAR;"
     replace(anchor, """        printf("BLOCK %d %d %d %d %d 1 %d %d", t->by, t->bx, bw4, bh4, b->skip, b->mv[0].y, b->mv[0].x);
         putchar('\\n');
+        printf("EDGE %d %d %u\\n", t->by, t->bx, (unsigned)intra_edge_flags);
 """ + anchor)
     path.write_text(s)
     decode_hash = digest(path.read_bytes())
@@ -957,7 +959,7 @@ int main(int argc,char **argv){
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "BLOCK ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
+        if line.startswith(("PAL ", "MAP ", "BLOCK ", "EDGE ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -1229,7 +1231,7 @@ def native_coverage(raw, expected_tiles, complete):
             counts["skipped_leaves"] += skip
             counts["y_palettes"] += bool(ny)
             counts["uv_palettes"] += bool(nu)
-        elif kind in ("TX", "DQ", "R4", "R8", "R16", "R32", "R64", "PAL", "MAP", "BLOCK"):
+        elif kind in ("TX", "DQ", "R4", "R8", "R16", "R32", "R64", "PAL", "MAP", "BLOCK", "EDGE"):
             require(active is not None and leaves, "transform or palette outside leaf")
         elif kind == "END":
             require(active is not None and len(fields) == 5, "tile end")
@@ -1325,11 +1327,28 @@ def block_records(raw):
         blocks[(r,c)] = vals[2:]
     return blocks
 
-def block_compare(native, reference):
+def edge_records(raw):
+    out={}
+    for line in raw.decode("ascii").splitlines():
+        if not line.startswith("EDGE "):continue
+        v=list(map(int,line.split()[1:]))
+        require(len(v)==3 and v[0]>=0 and v[1]>=0 and 0<=v[2]<64,"partition edge record")
+        key=tuple(v[:2])
+        require(key not in out,"duplicate partition edge")
+        out[key]=v[2]
+    return out
+
+def block_compare(native, reference, strict_edges=False):
     a,b=block_records(native),block_records(reference)
     first=next(({"location":k,"native":a.get(k),"reference":b.get(k)}
                 for k in sorted(a.keys()|b.keys()) if a.get(k)!=b.get(k)),None)
-    return {"exact":first is None,"first_difference":first,"reference_leaves":len(b),
+    ea,eb=edge_records(native),edge_records(reference)
+    edge_first=next(({"location":k,"native":ea.get(k),"reference":eb.get(k)}
+                     for k in sorted(ea.keys()|eb.keys()) if ea.get(k)!=eb.get(k)),None)
+    edge_exact=edge_first is None and (not strict_edges or (ea.keys()==a.keys() and eb.keys()==b.keys()))
+    return {"exact":first is None and edge_exact,"first_difference":first,"reference_leaves":len(b),
+            "edge_exact":edge_exact,"edge_first_difference":edge_first,
+            "edge_records":len(eb),"edge_masks":sorted(set(eb.values())),
             "native_leaves":len(a),"intrabc":sum(v[3] for v in b.values()),
             "skipped":sum(v[2] for v in b.values()),
             "intrabc_skipped":sum(v[2] and v[3] for v in b.values()),
@@ -1472,7 +1491,7 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
                "native_sha256":digest(native.stdout),"reference_sha256":digest(ref.stdout),
                "exit":native.returncode,"native_error":native.stderr.decode(errors="replace")[-1000:],
                "encoder_command":[str(v) for v in cmd]}
-        blocks=block_compare(native.stdout,ref.stdout)
+        blocks=block_compare(native.stdout,ref.stdout,strict_edges=True)
         blocks["cross_sb_row"]=screen_cross_rows(ref.stdout,sb)
         require(blocks["reference_leaves"]>0,"empty screen reference")
         entry["blocks"]=blocks
@@ -1766,7 +1785,7 @@ def inverse_real_targets(build,root,fixtures,manifest,exe,report,save):
                     "target native completion: "+name)
             entry["coefficients"]=compare(trace(native.stdout),trace(ref.stdout,True))
             entry["dequant"]=dequant_compare(native.stdout,ref.stdout)
-            entry["blocks"]=block_compare(native.stdout,ref.stdout)
+            entry["blocks"]=block_compare(native.stdout,ref.stdout,strict_edges=True)
             entry["palettes"]=palette_compare(native.stdout,ref.stdout)
             entry["coverage"]=native_coverage(native.stdout,1,True)
             for side,fn in ((4,inverse4_compare),(8,inverse8_compare),(16,inverse16_compare),
@@ -1826,6 +1845,10 @@ def comparator_self_test():
     require(hits=={(4,16),(8,32)} and ids=={(8,32)},"target coverage must be actual nonzero coded blocks")
     blk=b"BLOCK 0 16 4 4 1 1 0 -512\n"
     require(block_compare(blk,blk)["exact"],"block comparator exact")
+    edge=blk+b"EDGE 0 16 7\n"
+    require(block_compare(edge,edge,True)["exact"],"edge comparator exact")
+    require(not block_compare(edge,edge.replace(b"16 7\n",b"16 0\n"),True)["exact"],"edge comparator mismatch")
+    require(not block_compare(blk,blk,True)["exact"],"edge comparator missing coverage")
     require(not block_compare(blk,blk.replace(b"-512",b"-520"))["exact"],"block comparator vector")
     require(not block_compare(blk,blk.replace(b"4 4 1 1",b"4 4 0 1"))["exact"],"block comparator skip")
     cross=b"BLOCK 16 0 4 4 1 1 -512 0\nBLOCK 24 0 4 4 1 1 -128 0\n"
@@ -2000,7 +2023,7 @@ def main():
                            "native_sha256":digest(native.stdout),
                            "reference_sha256":digest(ref.stdout)})
             result["palette"] = palette_compare(native.stdout,ref.stdout)
-            result["blocks"] = block_compare(native.stdout,ref.stdout)
+            result["blocks"] = block_compare(native.stdout,ref.stdout,strict_edges=True)
             require(result["blocks"]["reference_leaves"]>0,"empty reference block trace")
             result["status"] = "EXACT" if native.returncode == 0 and result["first_difference"] is None and result["dequant"]["first_difference"] is None and result["inverse4"]["first_difference"] is None and result["inverse8"]["first_difference"] is None and result["inverse16"]["first_difference"] is None and result["inverse32"]["first_difference"] is None and result["inverse64"]["first_difference"] is None and result["palette"]["exact"] and result["blocks"]["exact"] else "MISMATCH"
             item["residual_audit"] = {"exit":native.returncode,"sha256":result["native_sha256"],"status":result["status"],
@@ -2158,6 +2181,16 @@ def main():
         manifest["edge_preparation"]=report["edge_preparation"]
         report["raster_prediction"]=independent_raster_prediction(build,root,fixtures)
         manifest["raster_prediction"]=report["raster_prediction"]
+        edge_rows=report["rows"]+report["intrabc_qualification"]+report["inverse_target_search"]["selected"]
+        require(len(edge_rows)==47 and all(x["blocks"]["edge_exact"] and
+                x["blocks"]["edge_records"]==x["blocks"]["reference_leaves"]>0 for x in edge_rows),
+                "strict real partition edge coverage")
+        edge_summary={"status":"PASS","files":len(edge_rows),
+                      "leaves":sum(x["blocks"]["edge_records"] for x in edge_rows),
+                      "masks":sorted({m for x in edge_rows for m in x["blocks"]["edge_masks"]})}
+        require(edge_summary["leaves"]>0 and len(edge_summary["masks"])>=4,"partition edge mask diversity")
+        report["partition_edges"]=manifest["partition_edges"]=edge_summary
+        print("Strict real partition edge qualification PASS",json.dumps(edge_summary,sort_keys=True),flush=True)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

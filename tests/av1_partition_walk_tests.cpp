@@ -60,7 +60,7 @@ constexpr Fixture fixtures[]={
 };
 }
 int main(){try{
-    unsigned id=0;std::array<unsigned,10> types{};std::array<unsigned,4> contexts{};
+    unsigned id=0;std::array<unsigned,64> edge_masks{};std::array<unsigned,10> types{};std::array<unsigned,4> contexts{};
     for(const auto& f:fixtures){
         ++id;
         const auto [seed,kind,adapt,sb,r0,r1,c0,c1,interleave]=f.args;
@@ -74,6 +74,7 @@ int main(){try{
         auto leaf=[&](const cpv::Av1PartitionLeaf& l){
             check(l.row>=r0&&l.col>=c0&&l.row+l.visible_height<=r1&&l.col+l.visible_width<=c1);
             for(unsigned r=l.row;r<l.row+l.visible_height;++r)for(unsigned c=l.col;c<l.col+l.visible_width;++c)check(++covered[(r-r0)*(c1-c0)+c-c0]==1);
+            check(l.intra_edges<64);++edge_masks[l.intra_edges];
             for(unsigned v:{l.row,l.col,l.width,l.height,l.visible_width,l.visible_height})add(v);
             add(interleave?d.literal(3):0);
         };
@@ -87,6 +88,8 @@ int main(){try{
         check(!walker.next(d,before,leaf)&&d.state().symbols==s.symbols);
     }
     check(std::all_of(types.begin(),types.end(),[](unsigned x){return x>0;})&&std::all_of(contexts.begin(),contexts.end(),[](unsigned x){return x>0;}));
+    check(edge_masks[0]>0&&edge_masks[7]>0&&edge_masks[56]>0&&edge_masks[63]>0);
+    std::cout<<"AV1 partition edge masks: "<<std::count_if(edge_masks.begin(),edge_masks.end(),[](unsigned n){return n>0;})<<" distinct synthetic masks\n";
     reject([]{cpv::Av1PartitionWalker w(1,16,0,16,false);});
     reject([]{cpv::Av1PartitionWalker w(0,15,0,16,false);});
     reject([]{cpv::Av1PartitionWalker w(0,16386,0,16,false);});
