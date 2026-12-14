@@ -911,7 +911,14 @@ int cpv_wiener_case_16(int d,int w,int h,int edges,const int *c,const int *input
             }
             putchar(10);
         }
-"""+anchor)
+"""+anchor+r"""
+        if(lr->type==DAV1D_RESTORATION_WIENER){
+            printf("RO %d %d %d %d %d %d",plane,y,x,unit_w,stripe_h,edges);
+            for(int j=0;j<stripe_h;j++)for(int i=0;i<unit_w;i++)
+                printf(" %u",(unsigned)p[j*PXSTRIDE(stride)+i]);
+            putchar(10);
+        }
+""")
     path.write_text(s)
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
             "itx_tmpl.c": itx_hash, "ipred_tmpl.c":ipred_hash,
@@ -3259,6 +3266,124 @@ def real_cdef_frames(build,root,fixtures,exe,manifest,rows,report,save):
     print("Strict integrated CDEF frame qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
     return result
 
+def real_wiener_frames(build,root,fixtures,exe,manifest,rows,report,save):
+    targets=manifest["wiener_extended_targets"]["rows"]
+    result={"status":"MISMATCH","corpus":len(rows)+len(targets),"files":0,"samples":0,
+            "stripes":0,"filtered_samples":0,"changed_samples":0,"changed_files":0,
+            "unchanged_files":0,"active_files":0,"inactive_files":0,"sgr_deferred_files":0,
+            "full_oracle_files":0,"plane_changed":[0,0,0],"depths":[],"layouts":[],"rows":[]}
+    report["real_wiener_frames"]=result
+    pf={x["file"]:x for x in manifest["real_prefilter_frames"]["rows"]}
+    cf={x["file"]:x for x in manifest["real_cdef_frames"]["rows"]}
+    maps={x["file"]:x for x in manifest["real_restoration_map"]["rows"]}
+    require(len(rows)==len(pf)==len(cf)==len(maps)==51 and len(targets)>0,"Wiener frame corpus")
+    depths=set();layouts=set()
+    for row in [*rows,*targets]:
+        target=row["file"] not in pf
+        src=fixtures/row["file"];stem=root/src.stem
+        pre=row if target else pf[src.name]
+        require(digest(src.read_bytes())==row["sha256"],"Wiener frame fixture identity")
+        raw=stem.with_suffix(".reference.txt").read_bytes()
+        require(digest(raw)==row["reference_trace_sha256" if target else "reference_sha256"],
+                "Wiener frame original trace identity")
+        rm=restoration_map_records(raw)
+        stripes={k[1:]:v for k,v in rm.items() if k[0]=="RW"}
+        sgr=sum(v[3]==2 for k,v in rm.items() if k[0]=="RU")
+        if target:
+            require(row["status"]=="EXACT" and row["stripes"]==len(stripes),"Wiener target identity")
+        else:
+            require(maps[src.name]["status"]=="EXACT" and maps[src.name]["stripes"]==len(stripes) and
+                    maps[src.name]["sgr_units"]==sgr,"Wiener map identity")
+        out={}
+        for line in raw.decode("ascii").splitlines():
+            if not line.startswith("RO "):continue
+            v=tuple(map(int,line.split()[1:]))
+            require(len(v)>=6 and v[:3] not in out,"Wiener output trace duplicate")
+            out[v[:3]]=v
+        require(out.keys()==stripes.keys() and all(v[:6]==stripes[k][:6] and
+                len(v)==6+v[3]*v[4] for k,v in out.items()),"Wiener output trace identity")
+        w,h,fmt=pre["width"],pre["height"],pre["format"]
+        d=12 if fmt.endswith("12le") else 10 if fmt.endswith("10le") else 8
+        formats={"gray":(1,0,0),"yuv420p":(0,1,1),"yuv422p":(0,1,0),"yuv444p":(0,0,0)}
+        mono,sx,sy=formats[fmt[:-4] if d!=8 else fmt]
+        obu=stem.with_suffix(".wiener-frame.obu");ivf=stem.with_suffix(".wiener-frame.ivf")
+        run([build/"avif_container_probe",src,obu]);payload=obu.read_bytes()
+        require(digest(payload)==row["obu_sha256"],"Wiener frame OBU identity")
+        ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",w,h,1,1,1,0)+
+                        struct.pack("<IQ",len(payload),0)+payload)
+        # Independent CDEF-only visible raster, then overlay the actual
+        # independently filtered Wiener outputs (never SGR outputs).
+        yuv=stem.with_suffix(".wiener-base.yuv")
+        run([exe,"--threads","1","--framedelay","1","--demuxer","ivf","--muxer","yuv",
+             "--filmgrain","0","--inloopfilters","norestoration","-i",ivf,"-o",yuv],timeout=90)
+        before,base=deblocked_reference(yuv.read_bytes(),w,h,d,mono,sx,sy);yuv.unlink()
+        if not target:require(digest(before)==cf[src.name]["reference_sha256"],"Wiener CDEF baseline identity")
+        sizes=[((w+(sx if p else 0))>>(sx if p else 0),
+                (h+(sy if p else 0))>>(sy if p else 0)) for p in range(1 if mono else 3)]
+        offsets=[sum(a*b for a,b in sizes[:p]) for p in range(len(sizes))]
+        after=base.copy();seen=bytearray(len(base));plane_changed=[0,0,0]
+        for p,y,x,sw,sh,e,*v in out.values():
+            require(0<=p<len(sizes),"Wiener output plane")
+            pw,ph=sizes[p]
+            require(min(x,y)>=0 and sw>0 and sh>0 and x+sw<=pw and y+sh<=ph and
+                    all(0<=n<(1<<d) for n in v),"Wiener output bounds")
+            for j in range(sh):
+                for i in range(sw):
+                    k=offsets[p]+(y+j)*pw+x+i
+                    require(not seen[k],"Wiener output overlap")
+                    seen[k]=1;after[k]=v[j*sw+i];plane_changed[p]+=after[k]!=base[k]
+        packed=bytes(after) if d==8 else struct.pack("<"+"H"*len(after),*after)
+        expected,_=deblocked_reference(packed,w,h,d,mono,sx,sy)
+        # A second independent full output check for every frame without
+        # SGR; SGR frames use the explicit Wiener-only composition above.
+        if not sgr:
+            yuv=stem.with_suffix(".wiener-full.yuv")
+            run([exe,"--threads","1","--framedelay","1","--demuxer","ivf","--muxer","yuv",
+                 "--filmgrain","0","-i",ivf,"-o",yuv],timeout=90)
+            require(yuv.read_bytes()==packed,"Wiener independent full YUV mismatch: "+src.name);yuv.unlink()
+            result["full_oracle_files"]+=1
+        native=run([build/"av1_residual_trace_probe",obu,"--wiener-frame"],timeout=90,check=False)
+        obu.unlink();ivf.unlink()
+        stem.with_suffix(".wiener-frame-reference.txt").write_bytes(expected)
+        stem.with_suffix(".wiener-frame-native.txt").write_bytes(native.stdout)
+        stem.with_suffix(".wiener-frame-error.txt").write_bytes(native.stderr)
+        entry={"file":src.name,"sha256":row["sha256"],"obu_sha256":row["obu_sha256"],"status":"MISMATCH",
+               "exit":native.returncode,"samples":len(after),"stripes":len(stripes),"filtered_samples":sum(seen),
+               "changed_samples":sum(plane_changed),"plane_changed":plane_changed,"sgr_units":sgr,
+               "native_sha256":digest(native.stdout),"reference_sha256":digest(expected),
+               "cdef_sha256":digest(before),"error":native.stderr.decode(errors="replace")[-2000:]}
+        result["rows"].append(entry);save()
+        require(native.returncode==0,"native Wiener frame failed: "+src.name+" "+entry["error"])
+        if native.stdout!=expected:
+            a=native.stdout.splitlines();b=expected.splitlines()
+            i=next((i for i,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)))
+            av=a[i].split() if i<len(a) else [];bv=b[i].split() if i<len(b) else []
+            j=next((j for j,(x,y) in enumerate(zip(av,bv)) if x!=y),min(len(av),len(bv)))
+            entry["first_difference"]={"line":i,"token":j,"native":[v.decode() for v in av[j:j+1]],
+                                       "reference":[v.decode() for v in bv[j:j+1]]}
+            save();raise RuntimeError("Wiener frame mismatch: "+src.name+" "+str(entry["first_difference"]))
+        entry["status"]="EXACT";result["files"]+=1
+        for k in ("samples","stripes","filtered_samples","changed_samples"):result[k]+=entry[k]
+        result["active_files"]+=bool(stripes);result["inactive_files"]+=not stripes
+        result["changed_files"]+=bool(entry["changed_samples"]);result["unchanged_files"]+=not entry["changed_samples"]
+        result["sgr_deferred_files"]+=bool(sgr)
+        result["plane_changed"]=[a+b for a,b in zip(result["plane_changed"],plane_changed)]
+        depths.add(d);layouts.add((mono,sx,sy));save()
+        print("Native integrated Wiener",src.name,"EXACT",entry["samples"],entry["changed_samples"],flush=True)
+    result.update(depths=sorted(depths),layouts=[list(v) for v in sorted(layouts)])
+    m=manifest["real_restoration_map"];t=manifest["wiener_extended_targets"]
+    require(result["files"]==result["corpus"] and result["samples"]==manifest["real_prefilter_frames"]["visible_samples"]+
+            sum(r["width"]*r["height"] for r in targets) and result["stripes"]==m["stripes"]+t["stripes"] and
+            result["filtered_samples"]==m["samples"]+t["center_samples"] and
+            result["active_files"]==m["wiener_files"]+t["files"] and result["inactive_files"]==51-m["wiener_files"] and
+            result["full_oracle_files"]+result["sgr_deferred_files"]==result["files"] and
+            result["changed_samples"]>0 and result["changed_files"]>0 and result["unchanged_files"]>0 and
+            all(v>0 for v in result["plane_changed"]) and depths=={8,10,12} and len(layouts)==4,
+            "Wiener frame exact coverage")
+    result["status"]="PASS"
+    print("Strict integrated Wiener frame qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
+    return result
+
 def real_prefilter_frames(build,root,fixtures,manifest,rows,report,save):
     _,fp,env=screen_tools(build,manifest["revision"])
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"samples":0,
@@ -3372,7 +3497,7 @@ def real_palette_prediction(root,rows,report,save):
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "PX ", "LF ", "CM ", "CA ", "RU ", "RW ", "RH ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
+        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "PX ", "LF ", "CM ", "CA ", "RU ", "RW ", "RH ", "RO ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -5039,6 +5164,7 @@ def main():
         manifest["real_restoration_map"]=real_restoration_map(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         manifest["real_wiener_halo"]=real_wiener_halo(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         manifest["wiener_extended_targets"]=wiener_extended_targets(build,root,fixtures,manifest,exe,report,save)
+        manifest["real_wiener_frames"]=real_wiener_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

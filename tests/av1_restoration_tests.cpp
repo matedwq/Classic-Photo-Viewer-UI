@@ -1,6 +1,7 @@
 #include "av1_restoration.hpp"
 #include "av1_prefilter_frame.hpp"
 #include <iostream>
+#include <algorithm>
 namespace {
 void check(bool v){if(!v)throw std::runtime_error("AV1 restoration mismatch");}
 template<class F>void reject(F f){try{f();}catch(const std::runtime_error&){return;}throw std::runtime_error("AV1 restoration accepted invalid input");}
@@ -52,5 +53,14 @@ int main(){try{
     stripe.y=56;stripe.height=1;stripe.edges=5;halo=cpv::av1_wiener_halo(in,stripe);
     check(halo[0]==59&&halo[14]==59&&halo[28]==60&&halo[42]==161&&halo[84]==161);
     stripe.edges=4;reject([&]{cpv::av1_wiener_halo(in,stripe);});
+    const auto original=in.cdef.planes[0].pixels;
+    check(cpv::av1_wiener_frame(in).planes[0].pixels==original);
+    in.wiener={{0,0,0,8,56,10,{3,-7,15,3,-7,15}},{0,8,0,8,56,9,{3,-7,15,3,-7,15}}};
+    const auto filtered=cpv::av1_wiener_frame(in).planes[0].pixels;
+    check(filtered!=original&&in.cdef.planes[0].pixels==original);
+    for(unsigned y=56;y<64;++y)for(unsigned x=0;x<16;++x)check(filtered[y*16+x]==original[y*16+x]);
+    std::reverse(in.wiener.begin(),in.wiener.end());
+    check(cpv::av1_wiener_frame(in).planes[0].pixels==filtered);
+    in.wiener.push_back(in.wiener.front());reject([&]{cpv::av1_wiener_frame(in);});
     std::cout<<"AV1 restoration: CDF isolation, Wiener/SGR coefficients, unit geometry and bounds PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -1,4 +1,5 @@
 #include "av1_prefilter_frame.hpp"
+#include "av1_wiener.hpp"
 #include "av1_grain_header.hpp"
 #include <algorithm>
 #include <utility>
@@ -278,5 +279,57 @@ std::vector<std::uint16_t> av1_wiener_halo(const Av1RestorationInput& input,cons
         }
     }
     return halo;
+}
+Av1PrefilterFrame av1_wiener_frame(const Av1RestorationInput& input){
+    const auto& src=input.cdef;const auto& s=src.sequence;const auto& f=src.frame;
+    if((s.depth!=8&&s.depth!=10&&s.depth!=12)||s.mono>1||s.sx>1||s.sy>s.sx||
+       src.plane_count!=(s.mono?1u:3u)||!f.width||!f.height||f.width>65536||f.height>65536||
+       f.use_superres||f.upscaled_width!=f.width)
+        throw std::runtime_error("AV1 Wiener frame context");
+    std::uint64_t total=0;
+    for(unsigned p=0;p<src.plane_count;++p){
+        const auto& a=src.planes[p];const unsigned sx=p?s.sx:0,sy=p?s.sy:0;
+        if(a.width!=((f.width+sx)>>sx)||a.height!=((f.height+sy)>>sy)||
+           a.stride<a.width||a.padded_height<a.height||
+           a.pixels.size()!=std::uint64_t(a.stride)*a.padded_height)
+            throw std::runtime_error("AV1 Wiener frame plane");
+        total+=a.pixels.size();
+    }
+    if(total>128ull*1024*1024||input.wiener.size()>8ull*1024*1024)
+        throw std::runtime_error("AV1 Wiener frame budget");
+    // The halo helper validates the full source context and stripe extent.
+    // Sorting a small index list gives deterministic nonoverlap validation
+    // without a per-pixel ownership allocation.
+    std::vector<const Av1WienerStripe*> order;
+    order.reserve(input.wiener.size());
+    for(const auto& b:input.wiener){
+        if(b.plane>=src.plane_count||!b.width||!b.height||
+           b.x>=src.planes[b.plane].width||b.y>=src.planes[b.plane].height||
+           b.width>src.planes[b.plane].width-b.x||b.height>src.planes[b.plane].height-b.y)
+            throw std::runtime_error("AV1 Wiener frame stripe extent");
+        order.push_back(&b);
+    }
+    std::sort(order.begin(),order.end(),[](auto a,auto b){
+        return std::tuple(a->plane,a->y,a->x)<std::tuple(b->plane,b->y,b->x);
+    });
+    // Legal vertical stripe starts/heights are fixed by the halo helper;
+    // consequently only equal-y stripes can overlap after validation.
+    auto dst=src;
+    const Av1WienerStripe* prev=nullptr;
+    for(const auto* b:order){
+        if(prev&&prev->plane==b->plane&&prev->y==b->y&&prev->x+prev->width>b->x)
+            throw std::runtime_error("AV1 Wiener frame overlapping stripes");
+        const auto halo=av1_wiener_halo(input,*b);
+        const auto filtered=av1_wiener_filter(halo,b->width,b->height,s.depth,b->plane!=0,b->coefficients);
+        auto& a=dst.planes[b->plane];
+        for(unsigned j=0;j<b->height;++j)
+            std::copy_n(filtered.begin()+std::size_t(j)*b->width,b->width,
+                a.pixels.begin()+std::size_t(b->y+j)*a.stride+b->x);
+        prev=b;
+    }
+    return dst;
+}
+Av1PrefilterFrame decode_av1_wiener_frame(std::span<const std::uint8_t> data){
+    return av1_wiener_frame(decode_av1_restoration_input(data));
 }
 }
