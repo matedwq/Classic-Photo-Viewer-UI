@@ -171,6 +171,32 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
                     putchar(10);
                 }
 """)
+    # Capture the actual scalar MC source immediately before prediction and
+    # actual destination immediately after it, before residual addition.
+    anchor = """            f->dsp->mc.mc[filter_2d](dst8, dst_stride, ref, ref_stride, bw4 * h_mul,
+                                     bh4 * v_mul, mx << !ss_hor, my << !ss_ver
+                                     HIGHBD_CALL_SUFFIX);"""
+    replace(anchor, """            const int cpv_ib = refp->p.data[0] == f->cur.data[0] &&
+                IS_KEY_OR_INTRA(f->frame_hdr) && filter_2d == FILTER_2D_BILINEAR;
+            const int cpv_w=bw4*h_mul,cpv_h=bh4*v_mul;
+            if(cpv_ib){
+                printf("IB %d %d %d %d %d %d %d %d %d %d %d %d %d %d",
+                       pl,t->by,t->bx,BITDEPTH==8?8:f->cur.p.bpc,ss_hor,ss_ver,
+                       bx*h_mul,by*v_mul,cpv_w,cpv_h,dx,dy,!!mx,!!my);
+                putchar(10);
+                printf("IS %d %d %d",pl,t->by,t->bx);
+                for(int j=0;j<cpv_h+!!my;j++)for(int i=0;i<cpv_w+!!mx;i++)
+                    printf(" %u",(unsigned)ref[j*PXSTRIDE(ref_stride)+i]);
+                putchar(10);
+            }
+""" + anchor + """
+            if(cpv_ib){
+                printf("IP %d %d %d",pl,t->by,t->bx);
+                for(int j=0;j<cpv_h;j++)for(int i=0;i<cpv_w;i++)
+                    printf(" %u",(unsigned)dst8[j*PXSTRIDE(dst_stride)+i]);
+                putchar(10);
+            }
+""")
     path.write_text(s)
     recon_hash = digest(path.read_bytes())
     path = src / "src/decode.c"
@@ -1618,6 +1644,95 @@ def real_cfl_raster(build,root,fixtures,rows,report,save):
     require(actual==ref,"real CfL AC/pixel parity")
     result.update(status="PASS",input_sha256=digest(inp.read_bytes()),output_sha256=digest(actual))
     print("Strict real CfL raster qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def intrabc_records(raw,tag):
+    out={}
+    for line in raw.decode("ascii").splitlines():
+        if not line.startswith(tag+" "):continue
+        v=list(map(int,line.split()[1:]))
+        require(len(v)>=3 and tuple(v[:3]) not in out,"duplicate "+tag+" record")
+        out[tuple(v[:3])]=v
+    return out
+
+def real_intrabc_raster(build,root,fixtures,rows,report,save):
+    inputs,outputs=[],[]
+    planes,depths,layouts,phases,sizes=set(),set(),set(),set(),set()
+    result={"status":"COVERAGE_FAIL","corpus":len(rows),"files":0,"cases":0,
+            "samples":0,"integer":0,"fractional":0,"skip":0,"coded":0,"cross_sb_row":0,
+            "shared_chroma":0}
+    report["real_intrabc_raster"]=result
+    for row in rows:
+        stem=root/Path(row["file"]).stem
+        native=stem.with_suffix(".native.txt").read_bytes()
+        raw=stem.with_suffix(".reference.txt").read_bytes()
+        require(digest(native)==row["native_sha256"] and digest(raw)==row["reference_sha256"],"IntraBC trace identity")
+        a,b=intrabc_records(native,"IB"),intrabc_records(raw,"IB")
+        leaf=intrabc_records(native,"IL")
+        src=intrabc_records(raw,"IS");pred=intrabc_records(raw,"IP")
+        require(a==b and a.keys()==leaf.keys()==src.keys()==pred.keys(),
+                "IntraBC geometry/source record mismatch: "+row["file"]+" "+
+                str(next((k for k in a.keys()|b.keys() if a.get(k)!=b.get(k)),None)))
+        blocks=block_records(native)
+        ordered=list(blocks)
+        # Every active decoded luma block must have exactly one actual MC call.
+        require({(r,c) for p,r,c in a if p==0}=={k for k,v in blocks.items() if v[3]},
+                "IntraBC active luma coverage")
+        order={key:i for i,key in enumerate(ordered)}
+        for key,v in a.items():
+            require(len(v)==14 and len(leaf[key])==15,"IntraBC metadata extent")
+            p,r,c,d,sx,sy,x,y,w,h,rx,ry,hx,hy=v
+            _,_,_,ssx,ssy,sb,bw,bh,ch,dy,dx,x0,y0,x1,y1=leaf[key]
+            require(p in (0,1,2) and d in (8,10,12) and (ssx,ssy) in ((0,0),(1,0),(1,1)) and
+                    (sx,sy)==((ssx,ssy) if p else (0,0)) and hx in (0,1) and hy in (0,1) and
+                    w in (4,8,16,32,64,128) and h in (4,8,16,32,64,128) and
+                    x0<=rx and y0<=ry and rx+w+hx<=x1 and ry+h+hy<=y1 and
+                    blocks[(r,c)][:2]==[bw,bh] and blocks[(r,c)][3:]==[1,dy,dx],
+                    "IntraBC replay metadata")
+            require({k[0] for k in a if k[1:]==(r,c)}==({0,1,2} if ch else {0}),
+                    "IntraBC chroma call coverage")
+            # Source readiness from preceding native leaves, not the oracle's
+            # predicted output. Shared chroma is owned only by its legal leaf.
+            needed={(j,i) for j in range(ry//4,(ry+h+hy-1)//4+1)
+                           for i in range(rx//4,(rx+w+hx-1)//4+1)}
+            for pr,pc in ordered[:order[(r,c)]]:
+                pw,ph=blocks[(pr,pc)][:2]
+                if p and ((pw<=sx and not(pc&1)) or (ph<=sy and not(pr&1))):continue
+                px,py=pc>>sx,pr>>sy
+                if not (x0//4<=px<x1//4 and y0//4<=py<y1//4):continue
+                needed.difference_update((j,i) for j in range(py,min(y1//4,py+((ph+sy)>>sy)))
+                                               for i in range(px,min(x1//4,px+((pw+sx)>>sx))))
+                if not needed:break
+            require(not needed,"IntraBC source not covered by prior native leaves: "+row["file"]+" "+str(key))
+            samples=src[key][3:];expected=pred[key][3:]
+            require(len(samples)==(w+hx)*(h+hy) and len(expected)==w*h and
+                    all(0<=i<(1<<d) for i in samples+expected),"IntraBC sample extent")
+            inputs.append(" ".join(map(str,(*v,*leaf[key][3:],*samples)))+"\n")
+            outputs.append(" ".join(map(str,("B",*expected)))+"\n")
+            planes.add(p);depths.add(d);layouts.add((ssx,ssy));phases.add((hx,hy));sizes.add((w,h))
+            result["samples"]+=w*h;result["integer"]+=not(hx or hy);result["fractional"]+=bool(hx or hy)
+            skip=blocks[(r,c)][2];result["skip"]+=skip;result["coded"]+=1-skip
+            result["cross_sb_row"]+=((ry<<sy)//(128 if sb else 64)<(r*4)//(128 if sb else 64))
+            result["shared_chroma"]+=bool(p and ((r&sy) or (c&sx)))
+        result["files"]+=bool(a);result["cases"]+=len(a)
+    result.update(planes=sorted(planes),depths=sorted(depths),layouts=[list(x) for x in sorted(layouts)],
+                  phases=[list(x) for x in sorted(phases)],sizes=[list(x) for x in sorted(sizes)])
+    save()
+    print("Real IntraBC raster coverage observed",json.dumps(result,sort_keys=True),flush=True)
+    require(len(rows)==50 and result["files"]>=5 and planes=={0,1,2} and
+            all(result[k]>0 for k in ("samples","integer","skip","coded","cross_sb_row")),
+            "real IntraBC coverage")
+    inp=fixtures/"real-intrabc-vectors.txt";inp.write_bytes("".join(inputs).encode("ascii"))
+    ref="".join(outputs).encode("ascii");(root/"real-intrabc-reference.txt").write_bytes(ref)
+    out=root/"real-intrabc-native.txt"
+    run([build/"av1_intrabc_prediction_tests","--real-intrabc",inp,out],timeout=180)
+    actual=out.read_bytes()
+    require(actual==ref,"real IntraBC predicted pixel parity")
+    # Missing fractional coverage requires targeted real fixture qualification,
+    # not a silent substitution by the independent synthetic vectors.
+    require(result["fractional"]>0,"real half-chroma IntraBC coverage missing")
+    result.update(status="PASS",input_sha256=digest(inp.read_bytes()),output_sha256=digest(actual))
+    print("Strict real IntraBC raster qualification PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def real_palette_prediction(root,rows,report,save):
@@ -3253,6 +3368,7 @@ def main():
         manifest["real_filter_raster"]=real_filter_raster(build,root,fixtures,edge_rows,report,save)
         manifest["real_palette_prediction"]=real_palette_prediction(root,edge_rows,report,save)
         manifest["real_cfl_raster"]=real_cfl_raster(build,root,fixtures,edge_rows,report,save)
+        manifest["real_intrabc_raster"]=real_intrabc_raster(build,root,fixtures,edge_rows,report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

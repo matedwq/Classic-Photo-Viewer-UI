@@ -130,6 +130,14 @@ if ((Digest $ibpInput) -ne $ibp.input_sha256) { throw 'IntraBC prediction input 
 if ($LASTEXITCODE -ne 0 -or (Digest $ibpOutput) -ne $ibp.output_sha256) { throw 'IntraBC prediction output mismatch' }
 Remove-Item -LiteralPath $ibpOutput -Force
 Write-Output "Strict independent IntraBC prediction: $($ibp.cases) cases, $($ibp.samples) samples, same-run SHA256 PASS"
+$rib=$manifest.real_intrabc_raster
+if ($null -eq $rib -or $rib.status -ne 'PASS' -or $rib.corpus -ne 50 -or $rib.files -lt 5 -or $rib.cases -le 0 -or $rib.samples -le 0 -or $rib.integer -le 0 -or $rib.fractional -le 0 -or $rib.skip -le 0 -or $rib.coded -le 0 -or $rib.cross_sb_row -le 0 -or @($rib.planes).Count -ne 3) { throw 'Real IntraBC qualification missing' }
+$ribInput=Join-Path $root 'real-intrabc-vectors.txt'
+$ribOutput=Join-Path (Resolve-Path $BuildDirectory).Path 'real-intrabc-windows.txt'
+if ((Digest $ribInput) -ne $rib.input_sha256) { throw 'Real IntraBC input hash mismatch' }
+& $ibpProbe --real-intrabc $ribInput $ribOutput
+if ($LASTEXITCODE -ne 0 -or (Digest $ribOutput) -ne $rib.output_sha256) { throw 'Real IntraBC output mismatch' }
+Write-Output "Strict real IntraBC raster qualification: $($rib.files) files, $($rib.cases) cases, $($rib.samples) samples, same-run SHA256 PASS"
 $rcf=$manifest.real_cfl_raster
 if ($null -eq $rcf -or $rcf.status -ne 'PASS' -or $rcf.corpus -ne 50 -or $rcf.files -le 0 -or $rcf.cases -le 0 -or $rcf.samples -le 0 -or @($rcf.planes).Count -ne 2) { throw 'Real CfL qualification missing' }
 $rcfInput=Join-Path $root 'real-cfl-vectors.txt'

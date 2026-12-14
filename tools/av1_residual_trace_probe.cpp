@@ -4,6 +4,7 @@
 #include "av1_raster_prediction.hpp"
 #include "av1_palette_prediction.hpp"
 #include "av1_cfl_prediction.hpp"
+#include "av1_intrabc_prediction.hpp"
 #include "av1_coeff_scan.hpp"
 #include "av1_dequant.hpp"
 #include "av1_inverse_transform.hpp"
@@ -53,6 +54,20 @@ int main(int argc,char** argv){try{
                          <<l.block.skip<<' '<<l.modes.use_intrabc<<' '
                          <<l.displacement.row<<' '<<l.displacement.col<<'\n';
                 std::cout<<"EDGE "<<p.row<<' '<<p.col<<' '<<p.intra_edges<<'\n';
+                if(l.modes.use_intrabc)for(unsigned plane=0;plane<3;++plane){
+                    if(plane&&(s.mono||!l.modes.has_chroma))continue;
+                    const unsigned sx=plane?s.sx:0,sy=plane?s.sy:0;
+                    const unsigned x0=4*(v.mi_x0>>sx),y0=4*(v.mi_y0>>sy);
+                    const unsigned x1=4*(v.mi_x1>>sx),y1=4*(v.mi_y1>>sy);
+                    const auto m=cpv::av1_intrabc_prediction_params(s,l,plane,x0,y0,x1,y1);
+                    std::cout<<"IB "<<plane<<' '<<p.row<<' '<<p.col<<' '<<s.depth<<' '<<sx<<' '<<sy<<' '
+                             <<m.x<<' '<<m.y<<' '<<m.w<<' '<<m.h<<' '<<m.source_x<<' '<<m.source_y<<' '
+                             <<m.half_x<<' '<<m.half_y<<'\n';
+                    std::cout<<"IL "<<plane<<' '<<p.row<<' '<<p.col<<' '<<s.sx<<' '<<s.sy<<' '<<s.sb128<<' '
+                             <<p.width<<' '<<p.height<<' '<<l.modes.has_chroma<<' '
+                             <<l.displacement.row<<' '<<l.displacement.col<<' '
+                             <<x0<<' '<<y0<<' '<<x1<<' '<<y1<<'\n';
+                }
                 auto palette=[&](unsigned plane,const std::vector<unsigned>& colors,unsigned cache,unsigned used){
                     if(colors.empty())return;
                     std::cout<<"PAL "<<plane<<' '<<p.row<<' '<<p.col<<' '<<colors.size()<<' '<<cache<<' '<<used;
