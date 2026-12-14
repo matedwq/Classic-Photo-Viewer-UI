@@ -20,9 +20,19 @@ constexpr int taps[5][8][7]={
      {-10,12,0,0,0,0,14},{-9,1,12,0,0,0,12},{-8,0,0,12,0,1,11},{-7,0,0,1,12,1,9}}
 };
 constexpr bool dimension(unsigned v){return v==4||v==8||v==16||v==32;}
-static_assert([]{for(const auto& filter:taps)for(const auto& row:filter){
-    int sum=0;for(int v:row)sum+=v;if(sum!=16)return false;
-}return true;}());
+// Use explicit indices in constant evaluation: MSVC 14.44 mis-evaluated
+// the nested range-for over the multidimensional array in a lambda.
+// Keep the compile-time normalization check for every one of the 40 rows.
+constexpr bool normalized_filter(unsigned mode){
+    for(unsigned row=0;row<8;++row){
+        int sum=0;
+        for(unsigned k=0;k<7;++k)sum+=taps[mode][row][k];
+        if(sum!=16)return false;
+    }
+    return true;
+}
+static_assert(normalized_filter(0)&&normalized_filter(1)&&normalized_filter(2)&&
+              normalized_filter(3)&&normalized_filter(4));
 }
 void av1_predict_filter_intra(unsigned depth,unsigned w,unsigned h,unsigned mode,
     std::span<const std::uint16_t> top,std::span<const std::uint16_t> left,
