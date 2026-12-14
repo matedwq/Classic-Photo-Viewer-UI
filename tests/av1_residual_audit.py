@@ -970,33 +970,68 @@ def inverse_real_targets(build,root,fixtures,manifest,exe,report,save):
             for crf in (12,28):
                 cases.append((w,h,pattern,True,crf))
     # Reproduce the first 66 cases with their original numbers/seeds/settings.
-    # Extend with explicit slow RD, 1:4 partitions and largest transform mode.
+    # Extend with slow RD at two supported speed settings and 1:4 partitions.
     extra=[]
     common="enable-rect-partitions=1:enable-1to4-partitions=1:enable-rect-tx=1:sb-size=64:max-partition-size=64"
     for vertical in (True,False):
         for short,long in ((16,64),(32,128),(64,64),(128,128)):
             w,h=(short,long) if vertical else (long,short)
             for texture in (3,4,5):
-                for search in (0,1):
+                for speed in (0,1):
                     extra.append((w,h,texture,False,18 if texture==5 else 34,
-                                  "enable-intrabc=0:enable-tx64=1:"+common+
-                                  ":enable-tx-size-search="+str(search),0,"allintra",
+                                  "enable-intrabc=0:enable-tx64=1:"+common,
+                                  speed,"allintra",
                                   (16,64) if vertical else (64,16)))
     # Spatially sparse, stronger residuals in repeated blocks favor IDTX.
     # Vary transform search, quality and usage; no claim that the encoder
     # will actually emit the requested geometry/type until dav1d sees it.
     for bw,bh in sorted(TARGET_IDTX):
         for crf in (8,22,38):
-            for search in (0,1):
+            for speed in (0,1):
                 for usage in ("allintra","good"):
                     extra.append((256,192,6,True,crf,
                                   "tune-content=screen:enable-intrabc=1:enable-flip-idtx=1:"
                                   "use-inter-dct-only=0:use-intra-dct-only=0:use-intra-default-tx-only=0:"
-                                  "reduced-tx-type-set=0:enable-tx64=0:"+common+
-                                  ":enable-tx-size-search="+str(search),
-                                  0,usage,(bw,bh)))
+                                  "reduced-tx-type-set=0:enable-tx64=0:"+common,
+                                  speed,usage,(bw,bh)))
     cases=[(*case,None,2,"allintra",None) for case in cases]+extra
     report["inverse_target_search"]["candidate_limit"]=len(cases)
+
+    def encoder_command(raw,src,w,h,crf,params,speed,usage):
+        cmd=[ff,"-v","error","-y","-f","rawvideo","-pixel_format","gray",
+             "-video_size",f"{w}x{h}","-framerate","1","-i",raw,
+             "-frames:v","1","-pix_fmt","gray","-c:v","libaom-av1","-usage",usage,
+             "-cpu-used",str(speed),"-threads","1","-tiles","1x1","-still-picture","1",
+             "-crf",str(crf),"-b:v","0","-aom-params",params]
+        if usage=="good":
+            cmd.extend(("-lag-in-frames","0","-g","1"))
+        return cmd+["-f","avif",src]
+
+    # Validate all extended option/usage/speed groups on the actual SDK.
+    # aomenc CLI options and FFmpeg's aom_codec_set_option API may differ.
+    preflight=[]
+    report["inverse_target_search"]["encoder_preflight"]=preflight
+    groups=sorted({(params,speed,usage) for _,_,_,_,_,params,speed,usage,_ in extra})
+    require(len(groups)==6,"unexpected extended encoder option groups")
+    probe_raw=work/"encoder-preflight.yuv"
+    probe_raw.write_bytes(bytes(48+((x//4+y//4)%4)*48 for y in range(64) for x in range(64)))
+    try:
+        for i,(params,speed,usage) in enumerate(groups):
+            probe=work/f"encoder-preflight-{i}.avif"
+            cmd=encoder_command(probe_raw,probe,64,64,28,params,speed,usage)
+            result=run(cmd,env=env,timeout=90,check=False)
+            entry={"params":params,"speed":speed,"usage":usage,"exit":result.returncode,
+                   "error":result.stderr.decode(errors="replace")[-8000:],
+                   "bytes":probe.stat().st_size if probe.is_file() else 0}
+            preflight.append(entry)
+            probe.unlink(missing_ok=True)
+            save()
+            print("Target encoder preflight",i+1,"/6",json.dumps(entry,sort_keys=True),flush=True)
+            require(entry["exit"]==0 and entry["bytes"]>0,
+                    "target encoder preflight failed; actual SDK option group rejected")
+    finally:
+        probe_raw.unlink(missing_ok=True)
+    print("Target encoder preflight: 6/6 PASS",flush=True)
     for num,(w,h,pattern,screen,crf,overrides,speed,usage,goal) in enumerate(cases):
         if covered==TARGET_SHAPES and identity==TARGET_IDTX:
             break
@@ -1077,14 +1112,7 @@ def inverse_real_targets(build,root,fixtures,manifest,exe,report,save):
         raw.write_bytes(data)
         params=overrides if overrides is not None else (
             "tune-content=screen:enable-intrabc=1" if screen else "enable-intrabc=0")
-        cmd=[ff,"-v","error","-y","-f","rawvideo","-pixel_format","gray",
-             "-video_size",f"{w}x{h}","-framerate","1","-i",raw,
-             "-frames:v","1","-pix_fmt","gray","-c:v","libaom-av1","-usage",usage,
-             "-cpu-used",str(speed),"-threads","1","-tiles","1x1","-still-picture","1",
-             "-crf",str(crf),"-b:v","0","-aom-params",params]
-        if usage=="good":
-            cmd.extend(("-lag-in-frames","0","-g","1"))
-        cmd.extend(("-f","avif",src))
+        cmd=encoder_command(raw,src,w,h,crf,params,speed,usage)
         attempt={"case":name,"width":w,"height":h,"pattern":pattern,"screen":screen,"crf":crf,
                  "encoder_command":[str(x) for x in cmd],
                  "goal":list(goal) if goal else None,"speed":speed,"usage":usage}
@@ -1092,7 +1120,8 @@ def inverse_real_targets(build,root,fixtures,manifest,exe,report,save):
         try:
             enc=run(cmd,env=env,timeout=90,check=False)
             if enc.returncode:
-                attempt.update(status="ENCODER_REJECTED",error=enc.stderr.decode(errors="replace")[-2000:])
+                attempt.update(status="ENCODER_REJECTED",error=enc.stderr.decode(errors="replace")[-8000:])
+                print("Target encoder rejected",name,attempt["error"],flush=True)
                 continue
             data=src.read_bytes()
             info=json.loads(run([fp,"-v","error","-select_streams","v:0","-show_streams",
