@@ -589,6 +589,28 @@ foreach ($row in $wh.rows) {
     Remove-Item -LiteralPath $resOut,$resErr -Force
 }
 Write-Output "Strict real Wiener halo qualification: $($wh.files) files, $($wh.stripes) stripes, $($wh.samples) samples, same-run SHA256 PASS"
+$wt=$manifest.wiener_extended_targets
+if ($null -eq $wt -or $wt.status -ne 'PASS' -or $wt.candidate_limit -ne 54 -or @($wt.attempts).Count -gt $wt.candidate_limit -or $wt.files -lt 1 -or @($wt.rows).Count -ne $wt.files -or $wt.y_stripes -le 0 -or $wt.y_left -le 0 -or $wt.y_right -le 0 -or $wt.horizontal_pairs -le 0 -or $wt.halo_samples -le $wt.center_samples -or $wt.center_samples -le 0) { throw 'Extended Wiener coverage missing' }
+foreach ($feature in @('y','y-left','y-right','y-horizontal-pair')) { if ($feature -notin $wt.coverage) { throw "Missing Wiener feature $feature" } }
+foreach ($row in $wt.rows) {
+    if ($row.status -ne 'EXACT' -or $row.y_stripes -le 0 -or $row.format -ne 'gray') { throw 'Extended Wiener fixture qualification missing' }
+    $src=Source $row
+    Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+    $raw=& $probe $src $out
+    if ($LASTEXITCODE -ne 0 -or (Digest $out) -ne $row.obu_sha256) { throw "$src extended Wiener payload mismatch" }
+    foreach ($mode in @('restoration-map','wiener-halo')) {
+        $pr=$row.probes.($mode.Replace('-','_'))
+        if ($null -eq $pr -or $pr.status -ne 'EXACT' -or $pr.exit -ne 0 -or $pr.native_sha256 -ne $pr.reference_sha256) { throw "$src extended Wiener reference mismatch" }
+        $proc=Start-Process -FilePath $resProbe -ArgumentList @(('"{0}"' -f $out),("--"+$mode)) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $resOut -RedirectStandardError $resErr
+        $normalized=[IO.File]::ReadAllText($resOut).Replace([string][char]13+[char]10,[string][char]10)
+        $hash=[Security.Cryptography.SHA256]::Create()
+        try { $resDigest=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($normalized)))).Replace('-','').ToLowerInvariant() }
+        finally { $hash.Dispose() }
+        if ($proc.ExitCode -ne 0 -or $resDigest -ne $pr.reference_sha256) { throw "$src extended Wiener $mode mismatch" }
+        Remove-Item -LiteralPath $resOut,$resErr -Force
+    }
+}
+Write-Output "Strict extended real Wiener coverage: $($wt.files) files, $($wt.y_stripes) Y stripes, $($wt.horizontal_pairs) horizontal pairs, $($wt.halo_samples) halo samples, same-run SHA256 PASS"
 if (@($manifest.ordinary_intra_skip).Count -ne 2) { throw 'Ordinary intra skip fixture count' }
 foreach ($row in $manifest.ordinary_intra_skip) {
     $expectedPred=if ($row.format -eq 'gray') { 256 } elseif ($row.format -eq 'yuv420p') { 384 } else { throw 'Ordinary skip format' }
@@ -643,7 +665,7 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;filter_intra=$manifest.filter_intra;filter_raster=$manifest.filter_raster;real_filter_raster=$manifest.real_filter_raster;palette_prediction=$manifest.palette_prediction;cfl_prediction=$manifest.cfl_prediction;intrabc_prediction=$manifest.intrabc_prediction;real_intrabc_raster=$manifest.real_intrabc_raster;real_reconstruction=$manifest.real_reconstruction;real_prefilter_frames=$manifest.real_prefilter_frames;deblock_kernel=$manifest.deblock_kernel;deblock_levels=$manifest.deblock_levels;real_deblock_map=$manifest.real_deblock_map;real_deblocked_frames=$manifest.real_deblocked_frames;cdef_kernels=$manifest.cdef_kernels;real_cdef_map=$manifest.real_cdef_map;real_cdef_params=$manifest.real_cdef_params;real_cdef_frames=$manifest.real_cdef_frames;wiener_kernel=$manifest.wiener_kernel;real_restoration_map=$manifest.real_restoration_map;real_wiener_halo=$manifest.real_wiener_halo;intrabc_fractional_search=$manifest.intrabc_fractional_search;real_cfl_raster=$manifest.real_cfl_raster;real_palette_prediction=$manifest.real_palette_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;filter_intra=$manifest.filter_intra;filter_raster=$manifest.filter_raster;real_filter_raster=$manifest.real_filter_raster;palette_prediction=$manifest.palette_prediction;cfl_prediction=$manifest.cfl_prediction;intrabc_prediction=$manifest.intrabc_prediction;real_intrabc_raster=$manifest.real_intrabc_raster;real_reconstruction=$manifest.real_reconstruction;real_prefilter_frames=$manifest.real_prefilter_frames;deblock_kernel=$manifest.deblock_kernel;deblock_levels=$manifest.deblock_levels;real_deblock_map=$manifest.real_deblock_map;real_deblocked_frames=$manifest.real_deblocked_frames;cdef_kernels=$manifest.cdef_kernels;real_cdef_map=$manifest.real_cdef_map;real_cdef_params=$manifest.real_cdef_params;real_cdef_frames=$manifest.real_cdef_frames;wiener_kernel=$manifest.wiener_kernel;real_restoration_map=$manifest.real_restoration_map;real_wiener_halo=$manifest.real_wiener_halo;wiener_extended_targets=$manifest.wiener_extended_targets;intrabc_fractional_search=$manifest.intrabc_fractional_search;real_cfl_raster=$manifest.real_cfl_raster;real_palette_prediction=$manifest.real_palette_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
 Write-Output "Strict real palette prediction: $($rpPal.files) files, $($rpPal.blocks) blocks, $($rpPal.samples) samples, $($rpPal.tx) TX, same-run traces PASS"
 Write-Output "Strict real partition edge qualification: $($pe.files) files, $($pe.leaves) leaves, same-run traces PASS"
 Write-Output "Strict real transform edge qualification: $($te.files) files, $($te.transforms) predictions including $($te.skipped) skipped blocks, same-run traces PASS"

@@ -2895,6 +2895,143 @@ def real_wiener_halo(build,root,fixtures,manifest,rows,report,save):
     print("Strict real Wiener halo qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
     return result
 
+def wiener_extended_targets(build,root,fixtures,manifest,exe,report,save):
+    # Keep the established 51-file gates unchanged. Selection is based
+    # exclusively on independent decoded Wiener dispatch, never native PASS.
+    ff,fp,env=screen_tools(build,manifest["revision"])
+    work=root/"wiener-target-search";work.mkdir()
+    result={"status":"MISMATCH","attempts":[],"rows":[],"files":0,"units":0,"stripes":0,
+            "halo_samples":0,"center_samples":0,"y_stripes":0,"y_left":0,"y_right":0,
+            "y_internal":0,"horizontal_pairs":0,"coverage":[]}
+    report["wiener_extended_targets"]=result
+    wanted={"y","y-left","y-right","y-horizontal-pair"}
+    covered=set();identities=set()
+    # Wider than the largest nominal unit plus its half-size threshold.
+    # Deterministic natural-like correlated texture, edges and noise;
+    # vary RD speed and quantization instead of assuming encoder decisions.
+    cases=[(w,h,pattern,crf,speed,usage) for usage,speed in (("allintra",0),("allintra",2),("good",0))
+           for w,h in ((385,193),(513,257))
+           for crf in (32,44,22)
+           for pattern in (0,1,2)]
+    result["candidate_limit"]=len(cases)
+    for i,(w,h,pattern,crf,speed,usage) in enumerate(cases):
+        if wanted<=covered:break
+        name=f"wiener-target-{i:03d}";src=work/(name+".avif");raw=work/(name+".yuv")
+        obu=work/(name+".obu");ivf=work/(name+".ivf")
+        rng=random.Random(0x57494e52+i)
+        # Same seed and integer source generation on each run.
+        coarse=[[rng.randrange(-24,25) for x in range((w+15)//16+1)] for y in range((h+15)//16+1)]
+        data=bytearray()
+        for y in range(h):
+            for x in range(w):
+                gx,gy=x//16,y//16;fx,fy=x%16,y%16
+                a=coarse[gy][gx]*(16-fx)+coarse[gy][gx+1]*fx
+                b=coarse[gy+1][gx]*(16-fx)+coarse[gy+1][gx+1]*fx
+                texture=(a*(16-fy)+b*fy)//256
+                if pattern==0:
+                    z=100+(x*83//w)+(y*39//h)+texture+rng.randrange(-7,8)
+                elif pattern==1:
+                    z=35+((x//27+2*(y//35))%4)*53+texture//3+rng.randrange(-10,11)
+                else:
+                    z=128+texture+((x+y)%17-8)*2+rng.randrange(-18,19)
+                data.append(max(16,min(235,z)))
+        raw.write_bytes(data)
+        cmd=[ff,"-v","error","-y","-f","rawvideo","-pixel_format","gray",
+             "-video_size",f"{w}x{h}","-framerate","1","-i",raw,
+             "-frames:v","1","-pix_fmt","gray","-c:v","libaom-av1","-usage",usage,
+             "-cpu-used",str(speed),"-threads","1","-tiles","1x1","-still-picture","1",
+             "-crf",str(crf),"-b:v","0","-aom-params","enable-restoration=1:enable-intrabc=0:sb-size=64"]
+        if usage=="good":cmd.extend(("-lag-in-frames","0","-g","1"))
+        cmd.extend(("-f","avif",src))
+        attempt={"case":name,"width":w,"height":h,"pattern":pattern,"crf":crf,"speed":speed,"usage":usage,
+                 "source_sha256":digest(data),"encoder_command":[str(v) for v in cmd]}
+        result["attempts"].append(attempt)
+        try:
+            enc=run(cmd,env=env,timeout=120,check=False)
+            if enc.returncode:
+                attempt.update(status="ENCODER_REJECTED",error=enc.stderr.decode(errors="replace")[-4000:])
+                continue
+            coded=src.read_bytes()
+            info=json.loads(run([fp,"-v","error","-select_streams","v:0","-show_streams",
+                                 "-show_packets","-show_data_hash","sha256","-of","json",src],env=env).stdout)
+            require(len(info["streams"])==len(info["packets"])==1,"Wiener target single packet")
+            st,pkt=info["streams"][0],info["packets"][0]
+            require(st["codec_name"]=="av1" and st["pix_fmt"]=="gray" and
+                    (st["width"],st["height"])==(w,h),"Wiener target format")
+            pos,size=int(pkt["pos"]),int(pkt["size"]);payload=coded[pos:pos+size]
+            require(len(payload)==size and pkt["data_hash"].lower()=="sha256:"+digest(payload),
+                    "Wiener target packet hash")
+            ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",w,h,1,1,1,0)
+                            +struct.pack("<IQ",len(payload),0)+payload)
+            oracle=run([exe,"--threads","1","--framedelay","1","--demuxer","ivf",
+                        "--muxer","null","-i",ivf,"-o","/dev/null"],timeout=90)
+            rm=restoration_map_records(oracle.stdout);rh=wiener_halo_records(oracle.stdout)
+            stripes={k[1:]:v for k,v in rm.items() if k[0]=="RW"}
+            require(rh.keys()==stripes.keys() and all(v[:6]==stripes[k][:6] for k,v in rh.items()),
+                    "Wiener target oracle stripe/halo identity")
+            ys=[v for v in stripes.values() if v[0]==0]
+            pairs=sum((0,v[1],v[2]+v[3]) in stripes for v in ys if v[5]&2)
+            features=set()
+            if ys:features.add("y")
+            if any(v[5]&1 for v in ys):features.add("y-left")
+            if any(v[5]&2 for v in ys):features.add("y-right")
+            if pairs:features.add("y-horizontal-pair")
+            attempt.update(wiener_stripes=len(stripes),y_stripes=len(ys),horizontal_pairs=pairs,
+                           coverage=sorted(features))
+            print("Wiener target candidate",name,len(stripes),sorted(features),flush=True)
+            if not (features-covered):
+                attempt["status"]="NO_NEW_COVERAGE";continue
+            require(digest(coded) not in identities,"duplicate selected Wiener target")
+            identities.add(digest(coded))
+            dst=fixtures/src.name;dst.write_bytes(coded)
+            (root/(name+".reference.txt")).write_bytes(oracle.stdout)
+            entry={"file":dst.name,"sha256":digest(coded),"obu_sha256":digest(payload),
+                   "reference_trace_sha256":digest(oracle.stdout),"format":"gray","width":w,"height":h,
+                   "status":"MISMATCH","coverage":sorted(features),"probes":{}}
+            result["rows"].append(entry);attempt["status"]="SELECTED";save()
+            run([build/"avif_container_probe",dst,obu])
+            require(obu.read_bytes()==payload and dst.read_bytes()==coded,"Wiener target native payload")
+            # Strict reconstruction/filter pipeline is exercised by the halo
+            # probe. Compare both independent decoded maps and actual inputs.
+            expected_map=("".join(k[0]+" "+" ".join(map(str,v))+"\n" for k,v in sorted(rm.items()))+"DONE\n").encode("ascii")
+            expected_halo=("".join("RH "+" ".join(map(str,v))+"\n" for _,v in sorted(rh.items()))+"DONE\n").encode("ascii")
+            for mode,expected in (("restoration-map",expected_map),("wiener-halo",expected_halo)):
+                native=run([build/"av1_residual_trace_probe",obu,"--"+mode],timeout=90,check=False)
+                (root/(name+"."+mode+"-reference.txt")).write_bytes(expected)
+                (root/(name+"."+mode+"-native.txt")).write_bytes(native.stdout)
+                (root/(name+"."+mode+"-error.txt")).write_bytes(native.stderr)
+                pr={"mode":mode,"exit":native.returncode,"native_sha256":digest(native.stdout),
+                    "reference_sha256":digest(expected),"status":"MISMATCH",
+                    "error":native.stderr.decode(errors="replace")[-2000:]}
+                entry["probes"][mode.replace("-","_")]=pr;save()
+                require(native.returncode==0,"Wiener target native failed: "+name+" "+mode+" "+pr["error"])
+                if native.stdout!=expected:
+                    aa=native.stdout.splitlines();bb=expected.splitlines()
+                    j=next((j for j,(x,y) in enumerate(zip(aa,bb)) if x!=y),min(len(aa),len(bb)))
+                    av=aa[j].split() if j<len(aa) else [];bv=bb[j].split() if j<len(bb) else []
+                    k=next((k for k,(x,y) in enumerate(zip(av,bv)) if x!=y),min(len(av),len(bv)))
+                    pr["first_difference"]={"line":j,"token":k,"native":[x.decode() for x in av[k:k+1]],
+                                            "reference":[x.decode() for x in bv[k:k+1]]};save()
+                    raise RuntimeError("Wiener target mismatch: "+name+" "+mode+" "+str(pr["first_difference"]))
+                pr["status"]="EXACT";save()
+            entry.update(status="EXACT",units=sum(k[0]=="RU" for k in rm),stripes=len(stripes),
+                         halo_samples=sum(len(v)-6 for v in rh.values()),center_samples=sum(v[3]*v[4] for v in stripes.values()),
+                         y_stripes=len(ys),y_left=sum(bool(v[5]&1) for v in ys),y_right=sum(bool(v[5]&2) for v in ys),
+                         y_internal=sum((v[5]&3)==3 for v in ys),horizontal_pairs=pairs)
+            for k in ("units","stripes","halo_samples","center_samples","y_stripes","y_left","y_right","y_internal","horizontal_pairs"):
+                result[k]+=entry[k]
+            result["files"]+=1;covered.update(features);result["coverage"]=sorted(covered);save()
+        finally:
+            for p in (src,raw,obu,ivf):p.unlink(missing_ok=True)
+            save()
+    require(wanted<=covered and result["files"]==len(result["rows"]) and result["y_stripes"]>0 and
+            result["y_left"]>0 and result["y_right"]>0 and result["horizontal_pairs"]>0 and
+            result["halo_samples"]>result["center_samples"]>0,
+            "Wiener extended coverage exhausted: "+str(sorted(wanted-covered)))
+    result["status"]="PASS"
+    print("Strict extended real Wiener coverage PASS",json.dumps({k:v for k,v in result.items() if k not in ("rows","attempts")},sort_keys=True),flush=True)
+    return result
+
 def real_deblock_map(build,root,fixtures,rows,report,save):
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"active_files":0,"inactive_files":0,
             "edges":0,"multi_tile_active":0,"planes":[],"directions":[],"widths":[],"levels":[],"rows":[]}
@@ -4901,6 +5038,7 @@ def main():
         report["wiener_kernel"]=manifest["wiener_kernel"]=independent_wiener(build,root,fixtures)
         manifest["real_restoration_map"]=real_restoration_map(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         manifest["real_wiener_halo"]=real_wiener_halo(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
+        manifest["wiener_extended_targets"]=wiener_extended_targets(build,root,fixtures,manifest,exe,report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
