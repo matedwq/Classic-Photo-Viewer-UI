@@ -7,6 +7,14 @@ struct Av1RestorationUnit {
     std::array<int,6> wiener{};
     std::array<int,2> sgr{};
 };
+// Physical plane coordinates, active Wiener stripes only. The 8-luma-row
+// offset applies to restoration-unit ownership as well as stripe boundaries.
+struct Av1WienerStripe {
+    unsigned plane{},x{},y{},width{},height{},edges{};
+    std::array<int,6> coefficients{};
+};
+std::vector<Av1WienerStripe> av1_wiener_stripes(const Av1Sequence&,const Av1FramePrefix&,
+    const Av1FilterHeader&,std::span<const Av1RestorationUnit>);
 class Av1RestorationState {
     std::array<std::uint16_t,3> wiener_{11570,32768,0},sgr_{16855,32768,0};
     std::array<std::uint16_t,4> switchable_{9413,22581,32768,0};

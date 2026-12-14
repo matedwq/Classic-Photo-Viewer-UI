@@ -244,6 +244,18 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
         putchar('\\n');
         printf("EDGE %d %d %u\\n", t->by, t->bx, (unsigned)intra_edge_flags);
 """ + anchor)
+    # Actual decoded unit selection and Wiener coefficients, not a second parser.
+    anchor="                read_restoration_info(t, lr, p, frame_type);\n            }\n        }\n        if (decode_sb"
+    replace(anchor,r"""
+                read_restoration_info(t, lr, p, frame_type);
+                const int cpv_type=lr->type==DAV1D_RESTORATION_NONE?0:lr->type==DAV1D_RESTORATION_WIENER?1:2;
+                printf("RU %d %d %d %d",p,y/unit_size,x/unit_size,cpv_type);
+                for(int k=0;k<3;k++)printf(" %d",cpv_type==1?lr->filter_v[k]:0);
+                for(int k=0;k<3;k++)printf(" %d",cpv_type==1?lr->filter_h[k]:0);
+                putchar(10);
+            }
+        }
+        if (decode_sb""")
     path.write_text(s)
     decode_hash = digest(path.read_bytes())
     # Observe the actual inverse-transform output, BEFORE prediction addition
@@ -867,12 +879,27 @@ int cpv_wiener_case_16(int d,int w,int h,int edges,const int *c,const int *input
     putchar(10);return 0;
 }
 """)
+    lr_hash=digest(path.read_bytes())
+    path=src/"src/lr_apply_tmpl.c"
+    s=path.read_text()
+    anchor="static void lr_stripe("
+    replace(anchor,"#include <stdio.h>\n"+anchor)
+    anchor="        lr_fn(p, stride, left, lpf, unit_w, stripe_h, &params, edges HIGHBD_CALL_SUFFIX);"
+    replace(anchor,r"""
+        if(lr->type==DAV1D_RESTORATION_WIENER){
+            printf("RW %d %d %d %d %d %d",plane,y,x,unit_w,stripe_h,edges);
+            for(int k=0;k<3;k++)printf(" %d",lr->filter_v[k]);
+            for(int k=0;k<3;k++)printf(" %d",lr->filter_h[k]);
+            putchar(10);
+        }
+"""+anchor)
+    path.write_text(s)
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
             "itx_tmpl.c": itx_hash, "ipred_tmpl.c":ipred_hash,
             "ipred_prepare_tmpl.c":prepare_hash,"mc_tmpl.c":mc_hash,
             "loopfilter_tmpl.c":lf_hash,"lf_mask.c":mask_hash,"lf_apply_tmpl.c":apply_hash,
             "cdef_tmpl.c":cdef_hash,"cdef_apply_tmpl.c":cdef_apply_hash,
-            "looprestoration_tmpl.c":digest(path.read_bytes())}
+            "looprestoration_tmpl.c":lr_hash,"lr_apply_tmpl.c":digest(path.read_bytes())}
 
 def build_reference(root):
     src, build = root / "dav1d-source", root / "dav1d-build"
@@ -2692,6 +2719,79 @@ def real_cdef_params(build,root,fixtures,manifest,rows,report,save):
     print("Strict real CDEF parameters qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
     return result
 
+def restoration_map_records(raw,native=False):
+    records={}
+    lines=raw.decode("ascii").splitlines()
+    if native:require(lines and lines[-1]=="DONE" and lines.count("DONE")==1,"restoration map completion")
+    for line in lines:
+        if not line.startswith(("RU ","RW ")):
+            if native:require(line=="DONE","restoration map marker")
+            continue
+        tag,*v=line.split();v=tuple(map(int,v))
+        require(len(v)==(10 if tag=="RU" else 12),"restoration map extent")
+        p,y,x=v[:3]
+        require(0<=p<3 and min(y,x)>=0,"restoration map location")
+        if tag=="RU":require(0<=v[3]<=2,"restoration map unit type")
+        else:require(0<v[3]<=384 and 0<v[4]<=64 and 0<=v[5]<16,"Wiener stripe geometry")
+        key=(tag,p,y,x)
+        require(key not in records,"restoration map duplicate "+str(key))
+        records[key]=v
+    return records
+
+def real_restoration_map(build,root,fixtures,manifest,rows,report,save):
+    result={"status":"MISMATCH","corpus":len(rows),"files":0,"units":0,"wiener_units":0,"sgr_units":0,
+            "none_units":0,"stripes":0,"samples":0,"active_files":0,"inactive_files":0,
+            "wiener_files":0,"planes":[],"depths":[],"edge_masks":[],"rows":[]}
+    report["real_restoration_map"]=result
+    require(len(rows)==51 and len({reconstruction_identity(r) for r in rows})==len(rows),"restoration map corpus")
+    pre={r["file"]:r for r in manifest["real_prefilter_frames"]["rows"]}
+    planes=set();depths=set();masks=set()
+    for row in rows:
+        src=fixtures/reconstruction_identity(row);stem=root/src.stem
+        raw=stem.with_suffix(".reference.txt").read_bytes()
+        require(digest(raw)==row["reference_sha256"] and digest(src.read_bytes())==row["sha256"],"restoration map fixture identity")
+        ref=restoration_map_records(raw)
+        canonical=("".join(k[0]+" "+" ".join(map(str,v))+"\n" for k,v in sorted(ref.items()))+"DONE\n").encode("ascii")
+        obu=stem.with_suffix(".restoration-map.obu")
+        run([build/"avif_container_probe",src,obu])
+        require(digest(obu.read_bytes())==row["obu_sha256"],"restoration map OBU identity")
+        native=run([build/"av1_residual_trace_probe",obu,"--restoration-map"],timeout=90,check=False);obu.unlink()
+        stem.with_suffix(".restoration-map-reference.txt").write_bytes(canonical)
+        stem.with_suffix(".restoration-map-native.txt").write_bytes(native.stdout)
+        stem.with_suffix(".restoration-map-error.txt").write_bytes(native.stderr)
+        entry={"file":src.name,"sha256":row["sha256"],"obu_sha256":row["obu_sha256"],
+               "status":"MISMATCH","exit":native.returncode,
+               "native_sha256":digest(native.stdout),"reference_sha256":digest(canonical),
+               "error":native.stderr.decode(errors="replace")[-2000:]}
+        result["rows"].append(entry);save()
+        require(native.returncode==0,"native restoration map failed: "+src.name+" "+entry["error"])
+        got=restoration_map_records(native.stdout,True)
+        if got!=ref or native.stdout!=canonical:
+            key=next((k for k in sorted(set(got)|set(ref)) if got.get(k)!=ref.get(k)),None)
+            entry["first_difference"]={"key":key,"native":got.get(key),"reference":ref.get(key)}
+            save();raise RuntimeError("restoration map mismatch: "+src.name+" "+str(entry["first_difference"]))
+        units=[v for k,v in ref.items() if k[0]=="RU"]
+        stripes=[v for k,v in ref.items() if k[0]=="RW"]
+        nw=sum(v[3]==1 for v in units);ns=sum(v[3]==2 for v in units)
+        entry.update(status="EXACT",units=len(units),wiener_units=nw,sgr_units=ns,stripes=len(stripes))
+        result["files"]+=1;result["units"]+=len(units);result["wiener_units"]+=nw
+        result["sgr_units"]+=ns;result["none_units"]+=len(units)-nw-ns
+        result["stripes"]+=len(stripes);result["samples"]+=sum(v[3]*v[4] for v in stripes)
+        result["active_files"]+=bool(units);result["inactive_files"]+=not units;result["wiener_files"]+=bool(stripes)
+        if stripes:
+            fmt=pre[src.name]["format"];depths.add(12 if fmt.endswith("12le") else 10 if fmt.endswith("10le") else 8)
+            planes.update(v[0] for v in stripes);masks.update(v[5] for v in stripes)
+        save()
+        print("Native real restoration map",src.name,"EXACT",len(units),len(stripes),flush=True)
+    result.update(planes=sorted(planes),depths=sorted(depths),edge_masks=sorted(masks))
+    save()
+    require(result["files"]==len(rows) and result["wiener_units"]>0 and result["stripes"]>0 and
+            result["samples"]>0 and result["wiener_files"]>0 and result["inactive_files"]>0,
+            "restoration map real coverage; targeted Wiener corpus required if absent")
+    result["status"]="PASS"
+    print("Strict real restoration map qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
+    return result
+
 def real_deblock_map(build,root,fixtures,rows,report,save):
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"active_files":0,"inactive_files":0,
             "edges":0,"multi_tile_active":0,"planes":[],"directions":[],"widths":[],"levels":[],"rows":[]}
@@ -3032,7 +3132,7 @@ def real_palette_prediction(root,rows,report,save):
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "PX ", "LF ", "CM ", "CA ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
+        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "PX ", "LF ", "CM ", "CA ", "RU ", "RW ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -4696,6 +4796,7 @@ def main():
         manifest["real_cdef_params"]=real_cdef_params(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         manifest["real_cdef_frames"]=real_cdef_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         report["wiener_kernel"]=manifest["wiener_kernel"]=independent_wiener(build,root,fixtures)
+        manifest["real_restoration_map"]=real_restoration_map(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

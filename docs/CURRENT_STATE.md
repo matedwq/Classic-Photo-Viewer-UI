@@ -504,9 +504,15 @@ Native separable integer horizontal/vertical Wiener convolution with normative i
 
 FAST FAIL [49318562367](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49318562367), source b5d31174f3435ea72ab3caf4edeb54d7263720c163874d3682839ea6df043639, Linux job 151755162049 CTest 47/47, prior real CDEF/Deblock and mandatory gates PASS; independent Wiener mismatch case 42 (depth 8, width 1, height 4, luma, bottom-only mask 8, pattern 2). Windows 151759316153 SKIPPED. The pinned scalar oracle's no-top startup path exits via v3 on height 4/5, bypassing saved bottom rows. This synthetic stripe is outside real AV1 dispatch (nonfinal first stripe 56/28 rows, later 64/32). Cause is a test domain mismatch hypothesis supported by code inspection, not yet a qualified kernel result.
 
-## P3.3e.3a-R1 — TESTING (corrected and expanded Wiener oracle coverage)
+## P3.3e.3a-R1 — PASS (corrected and expanded Wiener oracle coverage)
 
 Keep production Wiener unchanged. Full 16 masks on 12 supported primitive geometries (height >=6), add seven short terminal geometries including heights 1/2/3 and preserve original short widths/heights with all eight no-bottom masks. Explicitly reject short stripes with bottom flag in both vector readers; compare every generated output, no mismatch exemption. Real stripe heights 28/32/56/64 included, full luma/chroma and depth coverage. 7440 cases, 9184800 samples, 19 geometries, 1680 short terminal cases, Windows same-run hashes required. First differing sample logged. Existing gates unchanged, no local compilation; no next stage until CI passes.
+
+FAST PASS [49320666267](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49320666267), source 5482a0bfa2b4192bb98b70e7684332b34392c65921195c435763bf3db1935d07, Linux 151762727664 and Windows 151767279921 47/47 each. 7440 Wiener cases/9184800 exact samples, 5560 changed/1880 unchanged, 1680 terminal cases, 19 geometries, all masks/taps/depths, same-run SHA256 cdbe1b0ceb856335bf17bf743c1e55f915649509316df614d120d0f79c3f6b8b. All prior gates PASS.
+
+## P3.3e.3b.1 — TESTING (decoded restoration unit and Wiener stripe map)
+
+Native single entropy-pass unit collection with full tile termination; validate plane/unit ownership, rounded half-unit merging, complete coverage, unique units, type and Wiener coefficients, 8-luma-row offset, visible stripe bounds and edge flags. Independent pinned decode trace compares all unit locations/types and Wiener coefficients (SGR coefficients deferred), actual Wiener dispatch trace compares stripe geometry/flags/coefficients. Strict 51 AVIF and nonzero actual Wiener coverage, inactive cases, same-run Windows hashes. Existing corpus may need targeted additions if insufficient Wiener activity; no empty corpus PASS. Superres deferred; stripe geometry synthetic tests extended, no pixel application/local build. Main/stable/UI unchanged.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.

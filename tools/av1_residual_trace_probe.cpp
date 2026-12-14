@@ -29,7 +29,8 @@ int main(int argc,char** argv){try{
     const bool cdef_map=argc==3&&std::string(argv[2])=="--cdef-map";
     const bool cdef_params=argc==3&&std::string(argv[2])=="--cdef-params";
     const bool cdef_frame=argc==3&&std::string(argv[2])=="--cdef-frame";
-    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map&&!cdef_params&&!cdef_frame)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map|--cdef-params|--cdef-frame]");
+    const bool restoration_map=argc==3&&std::string(argv[2])=="--restoration-map";
+    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map&&!cdef_params&&!cdef_frame&&!restoration_map)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map|--cdef-params|--cdef-frame|--restoration-map]");
     std::ifstream f(std::filesystem::path(argv[1]),std::ios::binary|std::ios::ate);
     if(!f)throw std::runtime_error("input open");
     const auto n=f.tellg();
@@ -92,6 +93,30 @@ int main(int argc,char** argv){try{
     const auto fheader=cpv::parse_av1_filter_header(data.subspan(frame->payload_offset,frame->payload_size),s,a,q);
     const auto g=cpv::parse_av1_grain_header(data.subspan(frame->payload_offset,frame->payload_size),s,a,fheader,frame->type);
     const auto groups=cpv::collect_av1_tile_groups(data,t,g.header_bytes);
+    if(restoration_map){
+        std::vector<cpv::Av1RestorationUnit> units;
+        for(const auto& group:groups)for(const auto& v:group.tiles){
+            cpv::Av1RangeDecoder decoder(data.subspan(v.offset,v.size),!a.disable_cdf);
+            cpv::Av1TileResidualReader reader(decoder,s,a,q,fheader,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
+            while(reader.next([](const cpv::Av1LeafPrefix&,const cpv::Av1ResidualUnit&){},
+                [&](unsigned,unsigned,std::span<const cpv::Av1RestorationUnit> u){units.insert(units.end(),u.begin(),u.end());})){}
+            decoder.finish();
+        }
+        std::sort(units.begin(),units.end(),[](const auto& l,const auto& r){
+            return std::tuple(l.plane,l.row,l.col)<std::tuple(r.plane,r.row,r.col);});
+        const auto stripes=cpv::av1_wiener_stripes(s,a,fheader,units);
+        for(const auto& u:units){
+            std::cout<<"RU "<<u.plane<<' '<<u.row<<' '<<u.col<<' '<<u.type;
+            for(auto v:u.wiener)std::cout<<' '<<(u.type==1?v:0);
+            std::cout<<'\n';
+        }
+        for(const auto& v:stripes){
+            std::cout<<"RW "<<v.plane<<' '<<v.y<<' '<<v.x<<' '<<v.width<<' '<<v.height<<' '<<v.edges;
+            for(auto c:v.coefficients)std::cout<<' '<<c;
+            std::cout<<'\n';
+        }
+        std::cout<<"DONE\n";return 0;
+    }
     if(cdef_map){
         cpv::Av1CdefMap map(s,a,q,fheader);
         for(const auto& group:groups)for(const auto& v:group.tiles){

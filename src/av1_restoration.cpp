@@ -28,6 +28,64 @@ int signed_ref(Av1RangeDecoder& d,int lo,int hi,unsigned k,int ref){
 }
 unsigned ceildiv(unsigned x,unsigned y){return (x+y-1)/y;}
 }
+std::vector<Av1WienerStripe> av1_wiener_stripes(const Av1Sequence& s,const Av1FramePrefix& f,
+    const Av1FilterHeader& h,std::span<const Av1RestorationUnit> units){
+    if(s.mono>1||s.sx>1||s.sy>s.sx||s.sb128>1||!f.width||!f.height||
+       f.width>65536||f.height>65536||f.use_superres||f.upscaled_width!=f.width)
+        throw std::runtime_error("AV1 Wiener stripe geometry (superres deferred)");
+    struct Plane {unsigned w{},h{},size{},cols{},rows{};std::vector<const Av1RestorationUnit*> grid;};
+    std::array<Plane,3> planes{};
+    const unsigned count=s.mono?1:3;
+    for(unsigned p=0;p<3;++p){
+        const unsigned wire=h.restoration_type[p],size=h.restoration_size[p];
+        if(wire>3||(wire&&(p>=count||f.intrabc||(size!=32&&size!=64&&size!=128&&size!=256))))
+            throw std::runtime_error("AV1 restoration plane context");
+        if(!wire)continue;
+        auto& a=planes[p];const unsigned sx=p?s.sx:0,sy=p?s.sy:0;
+        a.w=(f.width+sx)>>sx;a.h=(f.height+sy)>>sy;a.size=size;
+        a.cols=std::max(1u,(a.w+size/2)/size);a.rows=std::max(1u,(a.h+size/2)/size);
+        if(std::uint64_t(a.cols)*a.rows>4ull*1024*1024)throw std::runtime_error("AV1 restoration map budget");
+        a.grid.resize(std::size_t(a.cols)*a.rows);
+    }
+    for(const auto& u:units){
+        if(u.plane>=count||u.type>2)throw std::runtime_error("AV1 restoration unit type");
+        auto& a=planes[u.plane];const unsigned wire=h.restoration_type[u.plane];
+        if(!wire||u.row>=a.rows||u.col>=a.cols||(wire==2&&u.type==2)||(wire==3&&u.type==1))
+            throw std::runtime_error("AV1 restoration unit position/type");
+        auto& slot=a.grid[std::size_t(u.row)*a.cols+u.col];
+        if(slot)throw std::runtime_error("AV1 restoration duplicate unit");
+        if(u.type==1){
+            constexpr int lo[3]={-5,-23,-17},hi[3]={10,8,46};
+            for(unsigned j=0;j<6;++j)if(u.wiener[j]<lo[j%3]||u.wiener[j]>hi[j%3]||
+                    (u.plane&&j%3==0&&u.wiener[j]))
+                throw std::runtime_error("AV1 restoration Wiener coefficient");
+        }
+        slot=&u;
+    }
+    std::vector<Av1WienerStripe> out;
+    for(unsigned p=0;p<count;++p){
+        const auto& a=planes[p];if(!a.size)continue;
+        if(std::any_of(a.grid.begin(),a.grid.end(),[](auto u){return u==nullptr;}))
+            throw std::runtime_error("AV1 restoration missing unit");
+        const unsigned sy=p?s.sy:0,step=64u>>sy,offset=8u>>sy;
+        // Stripe starts 0, step-offset, 2*step-offset, ... . The
+        // nominal unit row is evaluated before subtracting the offset.
+        for(unsigned y=0;y<a.h;){
+            const unsigned nominal=y?y+offset:0;
+            const unsigned row=std::min(a.rows-1,nominal/a.size);
+            const unsigned height=std::min(a.h-y,y?step:step-offset);
+            for(unsigned col=0;col<a.cols;++col){
+                const auto& u=*a.grid[std::size_t(row)*a.cols+col];if(u.type!=1)continue;
+                const unsigned x=col*a.size,width=col+1==a.cols?a.w-x:a.size;
+                if(out.size()>=8ull*1024*1024)throw std::runtime_error("AV1 restoration stripe budget");
+                out.push_back({p,x,y,width,height,(x?1u:0u)|(x+width<a.w?2u:0u)|
+                    (y?4u:0u)|(y+height<a.h?8u:0u),u.wiener});
+            }
+            y+=height;
+        }
+    }
+    return out;
+}
 Av1RestorationState::Av1RestorationState(){
     for(auto& p:ref_wiener_)p={3,-7,15,3,-7,15};
     for(auto& p:ref_sgr_)p={-32,31};
