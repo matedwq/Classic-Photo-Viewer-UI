@@ -1892,10 +1892,24 @@ def reconstruction_records(raw,native=False):
     require(out,"empty reconstruction trace")
     return out
 
+def reconstruction_identity(row):
+    # All corpus sources must carry the original container and OBU hashes,
+    # not a recomputed substitute that could mask a changed fixture.
+    name=row.get("file")
+    require(isinstance(name,str) and Path(name).name==name and name.endswith(".avif"),
+            "reconstruction fixture name")
+    for k in ("sha256","obu_sha256","reference_sha256"):
+        v=row.get(k)
+        require(isinstance(v,str) and len(v)==64 and all(c in "0123456789abcdef" for c in v),
+                "reconstruction fixture identity missing or invalid: "+name+" "+k)
+    return name
+
 def real_reconstruction(build,root,fixtures,rows,report,save):
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"blocks":0,"samples":0,"rows":[]}
     report["real_reconstruction"]=result
     require(len(rows)>=51,"reconstruction corpus extent")
+    names=[reconstruction_identity(row) for row in rows]
+    require(len(set(names))==len(names),"duplicate reconstruction fixture")
     for row in rows:
         src=fixtures/row["file"];stem=root/src.stem
         reference=stem.with_suffix(".reference.txt").read_bytes()
@@ -3315,6 +3329,19 @@ def comparator_self_test():
             pass
         else:
             raise RuntimeError("coverage accepted malformed IntraBC marker")
+    identity={"file":"fixture.avif","sha256":"a"*64,"obu_sha256":"b"*64,"reference_sha256":"c"*64}
+    require(reconstruction_identity(identity)=="fixture.avif","reconstruction identity self-test")
+    for k in ("sha256","obu_sha256","reference_sha256"):
+        for missing in (True,False):
+            bad=dict(identity)
+            if missing:del bad[k]
+            else:bad[k]="invalid"
+            try:
+                reconstruction_identity(bad)
+            except RuntimeError:
+                pass
+            else:
+                raise RuntimeError("reconstruction identity accepted "+k)
     for ref_mode in (False,True):
         try:
             trace(b"UNKNOWN 0\n",ref_mode)
@@ -3382,7 +3409,8 @@ def main():
             # Existing first-origin trace supplies the independently modeled tile count.
             expected_tiles = len(item["tx_expected"]["tx"])
             result["coverage"] = native_coverage(native.stdout, expected_tiles, native.returncode == 0)
-            result.update({"file":name,"native_exit":native.returncode,
+            result.update({"file":name,"sha256":item["sha256"],"obu_sha256":item["obu_sha256"],
+                           "native_exit":native.returncode,
                            "native_error":native.stderr.decode(errors="replace")[-1000:],
                            "native_sha256":digest(native.stdout),
                            "reference_sha256":digest(ref.stdout)})
