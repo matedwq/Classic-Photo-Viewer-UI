@@ -659,9 +659,42 @@ int cpv_intrabc_pred_16(int d,int w,int h,int hx,int hy,const int *input){
     return 0;
 }
 """)
+    mc_hash=digest(path.read_bytes())
+    path=src/"src/loopfilter_tmpl.c"
+    with path.open("a") as stream:
+        stream.write(r"""
+#include <stdio.h>
+#if BITDEPTH == 8
+int cpv_deblock_8(int,int,int,int,int,const int*);
+int cpv_deblock_8(int d,int w,int l,int s,int dir,const int *input){
+    if(d!=8)return 1;
+#else
+int cpv_deblock_16(int,int,int,int,int,const int*);
+int cpv_deblock_16(int d,int w,int l,int s,int dir,const int *input){
+    if(d!=10&&d!=12)return 1;
+#endif
+    pixel buf[16*16]={0};
+    for(int k=0;k<4;k++)for(int j=0;j<16;j++)
+        buf[dir?j*16+k:k*16+j]=(pixel)input[k*16+j];
+    Av1FilterLUT lut={0};
+    dav1d_calc_eih(&lut,s);
+    const int E=lut.e[l],I=lut.i[l],H=l>>4;
+    if(l)loop_filter(buf+(dir?8*16:8),E,I,H,dir?1:16,dir?16:1,w
+#if BITDEPTH != 8
+        ,(1<<d)-1
+#endif
+    );
+    printf("B %d %d %d",E,I,H);
+    for(int k=0;k<4;k++)for(int j=0;j<16;j++)
+        printf(" %u",(unsigned)buf[dir?j*16+k:k*16+j]);
+    putchar(10);
+    return 0;
+}
+""")
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
             "itx_tmpl.c": itx_hash, "ipred_tmpl.c":ipred_hash,
-            "ipred_prepare_tmpl.c":prepare_hash,"mc_tmpl.c":digest(path.read_bytes())}
+            "ipred_prepare_tmpl.c":prepare_hash,"mc_tmpl.c":mc_hash,
+            "loopfilter_tmpl.c":digest(path.read_bytes())}
 
 def build_reference(root):
     src, build = root / "dav1d-source", root / "dav1d-build"
@@ -1378,6 +1411,87 @@ def real_filter_raster(build,root,fixtures,rows,report,save):
     require(actual==ref,"real Filter Intra raster prediction mismatch")
     result.update(status="PASS",input_sha256=digest(inp.read_bytes()),output_sha256=digest(actual))
     print("Strict real filter raster qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def independent_deblock(build,root,fixtures):
+    source=root/"deblock-oracle-main.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern int cpv_deblock_8(int,int,int,int,int,const int*);
+extern int cpv_deblock_16(int,int,int,int,int,const int*);
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *f=fopen(argv[1],"r");
+    if(!f)return 2;
+    int d,w,l,s,dir,v[64],n=0;
+    while(fscanf(f,"%d",&d)==1){
+        if(fscanf(f,"%d%d%d%d",&w,&l,&s,&dir)!=4||
+           (w!=4&&w!=6&&w!=8&&w!=16)||l<0||l>63||s<0||s>7||dir<0||dir>1)return 3;
+        for(int i=0;i<64;i++)if(fscanf(f,"%d",v+i)!=1)return 4;
+        if(d==8?cpv_deblock_8(d,w,l,s,dir,v):cpv_deblock_16(d,w,l,s,dir,v))return 5;
+        n++;
+    }
+    if(!n||!feof(f)||ferror(stdout))return 6;
+    return fclose(f)!=0;
+}
+""")
+    oracle=root/"deblock-oracle"
+    link=run(["cc","-O2",source,root/"dav1d-build/src/libdav1d.a","-pthread","-lm","-o",oracle],check=False)
+    (root/"deblock-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"Deblock oracle link: "+link.stderr.decode(errors="replace")[-12000:])
+    inp=fixtures/"deblock-vectors.txt";rng=random.Random(0x44424c4b)
+    levels=(0,1,2,3,7,8,15,16,31,32,47,63)
+    meta=[]
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for d in (8,10,12):
+            scale=1<<(d-8);mx=(1<<d)-1
+            for w in (4,6,8,16):
+                for l in levels:
+                    for s in range(8):
+                        for direction in (0,1):
+                            for pattern in range(8):
+                                v=[]
+                                for k in range(4):
+                                    base=(64+16*k)*scale
+                                    step=max(1,l//2)*scale
+                                    for j in range(16):
+                                        side=0 if j<8 else 1
+                                        if pattern==0:z=base
+                                        elif pattern==1:z=base+side*step
+                                        elif pattern==2:z=base+side*step+(j%3)*scale//2
+                                        elif pattern==3:z=base+side*step+((j<5 or j>10)*3*scale)
+                                        elif pattern==4:z=base+side*step+(j%2)*max(2,l//3)*scale
+                                        elif pattern==5:z=mx if side else 0
+                                        elif pattern==6:z=base+side*step+rng.randint(-3*scale,3*scale)
+                                        else:z=rng.randrange(mx+1)
+                                        v.append(max(0,min(mx,z)))
+                                meta.append((d,w,l,s,direction,pattern,v))
+                                stream.write(" ".join(map(str,(d,w,l,s,direction,*v)))+"\n")
+    require(len(meta)==18432,"Deblock vector count")
+    ref=run([oracle,inp],timeout=180)
+    (root/"deblock-reference.txt").write_bytes(ref.stdout)
+    out=root/"deblock-native.txt"
+    run([build/"av1_deblock_tests","--external-vectors",inp,out],timeout=180)
+    actual=out.read_bytes();a,b=actual.splitlines(),ref.stdout.splitlines()
+    require(len(a)==len(b)==len(meta),"Deblock vector record count")
+    changed=0;unchanged=0;active_widths=set();active_depths=set();active_dirs=set()
+    for i,(x,y,case) in enumerate(zip(a,b,meta)):
+        d,w,l,s,direction,pattern,v=case
+        require(len(x.split())==len(y.split())==68 and x.startswith(b"B "),"Deblock record extent")
+        require(x==y,f"Deblock mismatch {i}: {case[:6]}")
+        got=list(map(int,x.split()[4:]))
+        if got!=v:
+            require(l>0,"Deblock modified zero-level edge")
+            changed+=1;active_widths.add(w);active_depths.add(d);active_dirs.add(direction)
+        else:unchanged+=1
+    require(actual==ref.stdout and changed>0 and unchanged>0 and
+            active_widths=={4,6,8,16} and active_depths=={8,10,12} and active_dirs=={0,1},
+            "Deblock strict parity/coverage")
+    result={"status":"PASS","cases":len(meta),"samples":64*len(meta),"widths":4,
+            "depths":[8,10,12],"levels":len(levels),"sharpness":8,"directions":2,"patterns":8,
+            "changed":changed,"unchanged":unchanged,"input_sha256":digest(inp.read_bytes()),
+            "output_sha256":digest(actual),"oracle_sha256":digest(oracle.read_bytes())}
+    print("Strict independent Deblock kernel PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def independent_intrabc_prediction(build,root,fixtures):
@@ -3745,6 +3859,7 @@ def main():
         manifest["real_intrabc_raster"]=real_intrabc_raster(build,root,fixtures,edge_rows,report,save,half_rows)
         manifest["real_reconstruction"]=real_reconstruction(build,root,fixtures,[*edge_rows,*half_rows],report,save)
         manifest["real_prefilter_frames"]=real_prefilter_frames(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
+        report["deblock_kernel"]=manifest["deblock_kernel"]=independent_deblock(build,root,fixtures)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
