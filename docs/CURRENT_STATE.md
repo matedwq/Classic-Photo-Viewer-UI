@@ -474,9 +474,15 @@ Native single-pass tile reconstruction plus decoded edge-map collection, validat
 
 FAST PASS [49280506789](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49280506789), source f99390c2f9be254d5c92c0c213386d35208272c9657c9e73d50564c76170f327, Linux 151621785446 and Windows 151624916832 44/44 each. 51/51 visible Deblock frames exact, 2694029 samples, 29653 changed in 23 files, 28 unchanged, four multi-tile changed, all depths/layouts; same-run SHA256 and all prior gates PASS. Deblock closed for visible current corpus; padded samples not independently qualified after filtering.
 
-## P3.3e.2a — TESTING (native CDEF direction and block kernels)
+## P3.3e.2a — PASS (native CDEF direction and block kernels)
 
 Native direction search using normalized 8-bit line sums and weighted costs, exact tie rule and variance; immutable two-pixel halo block filter, primary/secondary taps, constrain, signed rounding, conditional clipping, missing-edge sentinel and sample validation. 8x8/4x8/4x4, 8/10/12-bit, all eight directions and 16 edge masks. Independent pinned scalar CDEF oracle: 1152 direction cases and 24192 filter cases, 903168 output samples; active/no-op and all shape/depth/edge coverage required, Windows same-run hashes. CDEF frame strengths/index map, variance adjustment, chroma direction remapping and frame scheduling deferred to subsequent substeps. Prior 51 AVIF/Deblock and all gates retained. New CTest, no local compilation; Main/stable/UI/runtime dependencies unchanged.
+
+FAST PASS [49284624790](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49284624790), source 386f771145a9118a76000e129f84cbfe7d2e640be904db757f0efbfaa9057c5d, Linux 151635953845 and Windows 151639295629 45/45 each. CDEF 1152 direction/variance cases and 24192 filter cases, 903168 exact samples, 19667 changed/4525 unchanged, all 8 directions, 16 masks, 3 shapes/depths, same-run SHA256 62cd716e7a2305597dba6b7acef1fb7e26f9ea55057cd00a7cca762c5984dd66. Deblock and all previous gates PASS.
+
+## P3.3e.2b.1 — TESTING (decoded CDEF index and active block map)
+
+Native map collects each decoded leaf once, verifies full padded MI coverage and consistent 64x64 indices, excludes all-skip 8x8 blocks and zero strength, handles lossless/IntraBC bypass, depth-scaled primary/secondary strengths and damping. Includes native variance-adjustment and chroma direction remap helpers with synthetic checks. Independent pinned CDEF application trace records active 8x8 locations, index and raw scaled strengths/damping before directional adaptation. Exact 51 existing AVIF maps required, active Y/UV and multi-tile, inactive cases, Windows same-run SHA256. Actual direction/variance adaptation and full post-CDEF raster parity deferred to next stage, including independently qualified padded Deblock input as needed. No local build; Main/stable/UI/runtime dependencies unchanged.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.

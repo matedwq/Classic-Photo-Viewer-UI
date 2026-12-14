@@ -8,6 +8,7 @@
 #include "av1_reconstruct.hpp"
 #include "av1_prefilter_frame.hpp"
 #include "av1_deblock_map.hpp"
+#include "av1_cdef_map.hpp"
 #include <tuple>
 #include <algorithm>
 #include <string>
@@ -25,7 +26,8 @@ int main(int argc,char** argv){try{
     const bool prefilter=argc==3&&std::string(argv[2])=="--prefilter-frame";
     const bool deblock_map=argc==3&&std::string(argv[2])=="--deblock-map";
     const bool deblocked=argc==3&&std::string(argv[2])=="--deblocked-frame";
-    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame]");
+    const bool cdef_map=argc==3&&std::string(argv[2])=="--cdef-map";
+    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map]");
     std::ifstream f(std::filesystem::path(argv[1]),std::ios::binary|std::ios::ate);
     if(!f)throw std::runtime_error("input open");
     const auto n=f.tellg();
@@ -77,6 +79,20 @@ int main(int argc,char** argv){try{
     const auto fheader=cpv::parse_av1_filter_header(data.subspan(frame->payload_offset,frame->payload_size),s,a,q);
     const auto g=cpv::parse_av1_grain_header(data.subspan(frame->payload_offset,frame->payload_size),s,a,fheader,frame->type);
     const auto groups=cpv::collect_av1_tile_groups(data,t,g.header_bytes);
+    if(cdef_map){
+        cpv::Av1CdefMap map(s,a,q,fheader);
+        for(const auto& group:groups)for(const auto& v:group.tiles){
+            cpv::Av1RangeDecoder decoder(data.subspan(v.offset,v.size),!a.disable_cdf);
+            cpv::Av1TileResidualReader reader(decoder,s,a,q,fheader,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
+            unsigned row=~0u,col=~0u;
+            while(reader.next([&](const cpv::Av1LeafPrefix& l,const cpv::Av1ResidualUnit&){
+                if(row!=l.geometry.row||col!=l.geometry.col){row=l.geometry.row;col=l.geometry.col;map.add(l);}
+            })){}
+            decoder.finish();
+        }
+        for(const auto& e:map.finish())std::cout<<"CM "<<e.y<<' '<<e.x<<' '<<e.index<<' '<<e.y_primary<<' '<<e.y_secondary<<' '<<e.uv_primary<<' '<<e.uv_secondary<<' '<<e.damping<<'\n';
+        std::cout<<"DONE\n";return 0;
+    }
     if(deblock_map){
         cpv::Av1DeblockMap map(s,a,q,fheader);
         for(const auto& group:groups)for(const auto& v:group.tiles){
