@@ -210,8 +210,48 @@ int cpv_inverse_case_16(int depth, int w, int h, int type, int loss,
 }
 """
     path.write_text(s)
+    itx_hash=digest(path.read_bytes())
+    path=src/"src/ipred_tmpl.c"
+    s=path.read_text()
+    s+="""
+#include <stdio.h>
+/* Test-only invocation of the real prepared-edge scalar prediction DSP. */
+#if BITDEPTH == 8
+int cpv_basic_pred_8(int depth,int w,int h,int mode,int corner,const int *top,const int *left);
+int cpv_basic_pred_8(int depth,int w,int h,int mode,int corner,const int *top,const int *left) {
+    if (depth != 8) return 1;
+#else
+int cpv_basic_pred_16(int depth,int w,int h,int mode,int corner,const int *top,const int *left);
+int cpv_basic_pred_16(int depth,int w,int h,int mode,int corner,const int *top,const int *left) {
+    if (depth != 10 && depth != 12) return 1;
+#endif
+    if (w<4 || w>64 || h<4 || h>64 || mode<0 || mode>=10) return 2;
+    const int modes[10]={DC_PRED,TOP_DC_PRED,LEFT_DC_PRED,DC_128_PRED,
+        VERT_PRED,HOR_PRED,PAETH_PRED,SMOOTH_PRED,SMOOTH_V_PRED,SMOOTH_H_PRED};
+    Dav1dIntraPredDSPContext dsp={0};
+    bitfn(dav1d_intra_pred_dsp_init)(&dsp);
+    pixel edges[257]={0};
+    pixel *tl=&edges[128];
+    tl[0]=(pixel)corner;
+    for(int i=0;i<w;i++)tl[i+1]=(pixel)top[i];
+    for(int i=0;i<h;i++)tl[-i-1]=(pixel)left[i];
+    /* Aligned output: the reference DC splat uses wide aligned stores. */
+    _Alignas(16) pixel dst[64*64];
+    memset(dst,0,sizeof(dst));
+#if BITDEPTH == 8
+    dsp.intra_pred[modes[mode]](dst,w*sizeof(pixel),tl,w,h,0,w,h);
+#else
+    dsp.intra_pred[modes[mode]](dst,w*sizeof(pixel),tl,w,h,0,w,h,(1<<depth)-1);
+#endif
+    printf("P");
+    for(int i=0;i<w*h;i++)printf(" %u",(unsigned)dst[i]);
+    putchar(10);
+    return 0;
+}
+"""
+    path.write_text(s)
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
-            "itx_tmpl.c": digest(path.read_bytes())}
+            "itx_tmpl.c": itx_hash, "ipred_tmpl.c":digest(path.read_bytes())}
 
 def build_reference(root):
     src, build = root / "dav1d-source", root / "dav1d-build"
@@ -362,6 +402,85 @@ int main(int argc,char **argv) {
             "blocks":len(expected),"samples":samples,"input_sha256":digest(inp.read_bytes()),
             "output_sha256":digest(native),"oracle_sha256":digest(oracle.read_bytes())}
     print("Strict independent inverse vector qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def independent_basic_prediction(build,root,fixtures):
+    """Compare native prepared-edge predictors to actual pinned dav1d DSP."""
+    source=root/"basic-pred-oracle-main.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern int cpv_basic_pred_8(int,int,int,int,int,const int*,const int*);
+extern int cpv_basic_pred_16(int,int,int,int,int,const int*,const int*);
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *f=fopen(argv[1],"r");
+    if(!f)return 2;
+    int d,w,h,m,c,n=0,t[64],l[64];
+    while(fscanf(f,"%d",&d)==1){
+        if(fscanf(f,"%d%d%d%d",&w,&h,&m,&c)!=4||w<4||w>64||h<4||h>64)return 3;
+        for(int i=0;i<w;i++)if(fscanf(f,"%d",t+i)!=1)return 4;
+        for(int i=0;i<h;i++)if(fscanf(f,"%d",l+i)!=1)return 4;
+        int rc=d==8?cpv_basic_pred_8(d,w,h,m,c,t,l):cpv_basic_pred_16(d,w,h,m,c,t,l);
+        if(rc){fprintf(stderr,"prediction case %d: %d\n",n,rc);return 5;}
+        n++;
+    }
+    if(!feof(f)||!n||ferror(stdout))return 6;
+    return fclose(f)!=0;
+}
+""")
+    oracle=root/"basic-pred-oracle"
+    library=root/"dav1d-build/src/libdav1d.a"
+    require(library.is_file(),"prediction reference static library")
+    link=run(["cc","-O2",source,library,"-pthread","-lm","-o",oracle],check=False)
+    (root/"basic-pred-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"prediction oracle link: "+link.stderr.decode(errors="replace")[-12000:])
+    inp=fixtures/"basic-pred-vectors.txt"
+    rng=random.Random(0x50524544)
+    meta=[]
+    combos=set()
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for d in (8,10,12):
+            mx=(1<<d)-1
+            for w,h in ITX_DIMS:
+                patterns=[(v,[v]*w,[v]*h) for v in (0,mx//2,mx)]
+                patterns.extend([
+                    (0,[mx]*w,[0]*h),(mx,[0]*w,[mx]*h),
+                    (mx//2,[x*mx//(w-1) for x in range(w)],[y*mx//(h-1) for y in range(h)]),
+                    (mx//2,[mx if x%2 else 0 for x in range(w)],[0 if y%2 else mx for y in range(h)]),
+                    (mx//2,[mx//2+1]*w,[mx//2-1]*h)])
+                for k in range(16):
+                    patterns.append((rng.randrange(mx+1),[rng.randrange(mx+1) for _ in range(w)],
+                                     [rng.randrange(mx+1) for _ in range(h)]))
+                for m in range(10):
+                    combos.add((d,w,h,m))
+                    for c,t,l in patterns:
+                        stream.write(" ".join(map(str,(d,w,h,m,c,*t,*l)))+"\n")
+                        meta.append((d,w,h,m))
+    require(len(combos)==570 and len(meta)==13680,"basic prediction vector coverage")
+    ref=run([oracle,inp],timeout=180,check=False)
+    (root/"basic-pred-reference.txt").write_bytes(ref.stdout)
+    (root/"basic-pred-reference-error.txt").write_bytes(ref.stderr)
+    require(ref.returncode==0,"prediction oracle runtime: "+ref.stderr.decode(errors="replace")[-12000:])
+    out=root/"basic-pred-native.txt"
+    run([build/"av1_intra_prediction_tests","--external-vectors",inp,out],timeout=180)
+    native=out.read_bytes()
+    a,b=native.splitlines(),ref.stdout.splitlines()
+    require(len(a)==len(b)==len(meta),"prediction vector record count")
+    samples=0
+    for i,(x,y,case) in enumerate(zip(a,b,meta)):
+        d,w,h,m=case
+        xt,yt=x.split(),y.split()
+        require(len(xt)==len(yt)==1+w*h and xt[0]==yt[0]==b"P",
+                f"prediction extent {i}: {case}")
+        if x!=y:
+            j=next((j for j,(u,v) in enumerate(zip(xt,yt)) if u!=v),-1)
+            raise RuntimeError(f"prediction mismatch {i}: {case}; sample {j-1}; native={xt[j]} reference={yt[j]}")
+        samples+=w*h
+    require(native==ref.stdout,"canonical prediction byte parity")
+    result={"status":"PASS","combinations":len(combos),"blocks":len(meta),"samples":samples,
+            "sizes":19,"modes":10,"depths":[8,10,12],"input_sha256":digest(inp.read_bytes()),
+            "output_sha256":digest(native),"oracle_sha256":digest(oracle.read_bytes())}
+    print("Strict independent basic prediction qualification PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def trace(raw, reference=False, kind="TX"):
@@ -1558,7 +1677,9 @@ def main():
         report["inverse_vectors"]=independent_inverse_vectors(build,root,fixtures)
         manifest["inverse_vectors"]=report["inverse_vectors"]
         inverse_real_targets(build,root,fixtures,manifest,exe,report,save)
-        report["status"] = "PASS"  # strict real corpus, independent vectors and targeted coverage
+        report["basic_prediction"]=independent_basic_prediction(build,root,fixtures)
+        manifest["basic_prediction"]=report["basic_prediction"]
+        report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and basic prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
     except Exception as e:
