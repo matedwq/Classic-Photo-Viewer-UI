@@ -1789,7 +1789,7 @@ def real_palette_prediction(root,rows,report,save):
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
+        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -2063,6 +2063,12 @@ def native_coverage(raw, expected_tiles, complete):
             counts["uv_palettes"] += bool(nu)
         elif kind in ("TX", "DQ", "R4", "R8", "R16", "R32", "R64", "PAL", "MAP", "PP", "PT", "BLOCK", "EDGE", "PE", "FI", "CF"):
             require(active is not None and leaves, "transform or palette outside leaf")
+        elif kind in ("IB", "IL"):
+            require(active is not None and leaves and len(fields)==(15 if kind=="IB" else 16),
+                    "IntraBC native marker extent or placement")
+            v=list(map(int,fields[1:]))
+            require(v[0] in (0,1,2) and tuple(v[1:3]) in leaves,
+                    "IntraBC native marker leaf")
         elif kind == "END":
             require(active is not None and len(fields) == 5, "tile end")
             tile, n, sbs, symbols = map(int, fields[1:])
@@ -3084,6 +3090,42 @@ def comparator_self_test():
             raise RuntimeError("inverse64 accepted missing/orphan/duplicate")
     good = b"TILE 0\nLEAF 0 0 1 1 1 0 0\nEND 0 1 1 2\nDONE\n"
     require(native_coverage(good,1,True)["tiles"] == 1, "coverage self-test")
+    ib=b"IB 0 0 0 8 0 0 0 0 4 4 0 0 0 0\n"
+    il=b"IL 0 0 0 0 0 0 1 1 0 -512 0 0 0 512 256\n"
+    source=b"IS 0 0 0 "+b"1 "*15+b"1\n"
+    pred=source.replace(b"IS ",b"IP ",1)
+    extended=good.replace(b"END ",ib+il+b"END ",1)
+    require(native_coverage(extended,1,True)==native_coverage(good,1,True),
+            "IntraBC marker coverage regression")
+    for kind,record in (("IB",ib),("IL",il),("IS",source),("IP",pred)):
+        require(len(intrabc_records(record,kind))==1,"IntraBC marker parser self-test")
+        try:
+            intrabc_records(record+record,kind)
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError("duplicate IntraBC marker accepted")
+    for tag in ("TX","DQ"):
+        coeff=tx if tag=="TX" else dq
+        require(trace(extended.replace(b"END ",coeff+b"END ",1),kind=tag)==trace(coeff,kind=tag),
+                "native coefficient reader rejects IntraBC marker")
+        require(trace(ib+source+pred+coeff,True,kind=tag)==trace(coeff,True,kind=tag),
+                "reference coefficient reader rejects IntraBC marker")
+    for bad in (extended.replace(ib,b"IB 0 0 0\n"),extended.replace(il,b"IL 0 1 1\n"),
+                good.replace(b"END ",b"UNKNOWN 0\nEND ",1),ib+good):
+        try:
+            native_coverage(bad,1,True)
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError("coverage accepted malformed IntraBC marker")
+    for ref_mode in (False,True):
+        try:
+            trace(b"UNKNOWN 0\n",ref_mode)
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError("coefficient trace accepted unknown marker")
     for bad in (good.replace(b"END 0 1", b"END 0 2"),
                 good.replace(b"END 0 1 1 2\n", b""),
                 good.replace(b"TILE 0", b"TILE 1"),
@@ -3097,6 +3139,9 @@ def comparator_self_test():
 
 def main():
     comparator_self_test()
+    if sys.argv[1:] == ["--self-test"]:
+        print("Residual audit comparator and trace marker self-test PASS")
+        return
     build = Path(sys.argv[1]).resolve()
     root = build / "av1-residual-audit"
     root.mkdir()
