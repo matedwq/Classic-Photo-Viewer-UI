@@ -197,6 +197,31 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
                 putchar(10);
             }
 """)
+    # Test-only pre-loop-filter reconstructed leaf samples. Observe after
+    # residual addition (including skip), before returning to the tile walker.
+    anchor = "void bytefn(dav1d_recon_b_intra)(Dav1dTaskContext *const t, const enum BlockSize bs,"
+    replace(anchor, """static void cpv_recon_leaf(const Dav1dTaskContext *const t,
+                           const int w4,const int h4,const int chroma){
+    const Dav1dFrameContext *const f=t->f;
+    for(int pl=0;pl<(chroma?3:1);pl++){
+        const int sx=pl&&f->cur.p.layout!=DAV1D_PIXEL_LAYOUT_I444;
+        const int sy=pl&&f->cur.p.layout==DAV1D_PIXEL_LAYOUT_I420;
+        const int w=4*((w4+sx)>>sx),h=4*((h4+sy)>>sy);
+        const ptrdiff_t stride=PXSTRIDE(f->cur.stride[!!pl]);
+        const pixel *src=(const pixel *)f->cur.data[pl]+4*((t->by>>sy)*stride+(t->bx>>sx));
+        printf("PX %d %d %d %d %d",pl,t->by,t->bx,w,h);
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++)printf(" %u",(unsigned)src[y*stride+x]);
+        putchar(10);
+    }
+}
+
+""" + anchor)
+    anchor = "    }\n}\n\nint bytefn(dav1d_recon_b_inter)"
+    replace(anchor, "    }\n    cpv_recon_leaf(t,w4,h4,has_chroma);\n}\n\nint bytefn(dav1d_recon_b_inter)")
+    anchor = "        return 0;\n    }\n\n    const TxfmInfo *const uvtx = &dav1d_txfm_dimensions[b->uvtx];"
+    replace(anchor, "        if(IS_KEY_OR_INTRA(f->frame_hdr))cpv_recon_leaf(t,w4,h4,has_chroma);\n"+anchor)
+    anchor = "    return 0;\n}\n\nvoid bytefn(dav1d_filter_sbrow_deblock_cols)"
+    replace(anchor, "    if(IS_KEY_OR_INTRA(f->frame_hdr))cpv_recon_leaf(t,w4,h4,has_chroma);\n"+anchor)
     path.write_text(s)
     recon_hash = digest(path.read_bytes())
     path = src / "src/decode.c"
@@ -1849,6 +1874,63 @@ def real_intrabc_raster(build,root,fixtures,rows,report,save,extra=()):
     print("Strict real IntraBC raster qualification PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
+def reconstruction_records(raw,native=False):
+    out={}
+    lines=raw.decode("ascii").splitlines()
+    if native:require(lines and lines[-1]=="DONE","native reconstruction completion")
+    for line in lines:
+        if not line.startswith("PX "):
+            if native:require(line=="DONE","native reconstruction marker")
+            continue
+        v=list(map(int,line.split()[1:]))
+        require(len(v)>=5,"reconstructed leaf header")
+        p,r,c,w,h=v[:5];key=(p,r,c)
+        require(p in (0,1,2) and r>=0 and c>=0 and 0<w<=128 and 0<h<=128 and
+                not((w|h)%4) and len(v)==5+w*h and key not in out and
+                all(0<=x<=4095 for x in v[5:]),"reconstructed leaf fields")
+        out[key]=v
+    require(out,"empty reconstruction trace")
+    return out
+
+def real_reconstruction(build,root,fixtures,rows,report,save):
+    result={"status":"MISMATCH","corpus":len(rows),"files":0,"blocks":0,"samples":0,"rows":[]}
+    report["real_reconstruction"]=result
+    require(len(rows)>=51,"reconstruction corpus extent")
+    for row in rows:
+        src=fixtures/row["file"];stem=root/src.stem
+        reference=stem.with_suffix(".reference.txt").read_bytes()
+        require(digest(reference)==row["reference_sha256"] and digest(src.read_bytes())==row["sha256"],
+                "reconstruction fixture identity")
+        expected=reconstruction_records(reference)
+        obu=stem.with_suffix(".reconstruct.obu")
+        run([build/"avif_container_probe",src,obu])
+        require(digest(obu.read_bytes())==row["obu_sha256"],"reconstruction payload identity")
+        native=run([build/"av1_residual_trace_probe",obu,"--reconstruct"],timeout=90,check=False)
+        obu.unlink()
+        stem.with_suffix(".reconstructed.txt").write_bytes(native.stdout)
+        stem.with_suffix(".reconstruct-error.txt").write_bytes(native.stderr)
+        entry={"file":row["file"],"sha256":row["sha256"],"obu_sha256":row["obu_sha256"],
+               "status":"MISMATCH","exit":native.returncode,"error":native.stderr.decode(errors="replace")[-2000:],
+               "native_sha256":digest(native.stdout),"blocks":len(expected),
+               "samples":sum(v[3]*v[4] for v in expected.values())}
+        result["rows"].append(entry);save()
+        require(native.returncode==0,"native reconstruction failed: "+row["file"]+" "+entry["error"])
+        got=reconstruction_records(native.stdout,True)
+        require(got.keys()==expected.keys(),"reconstructed leaf coverage: "+row["file"])
+        for key,v in expected.items():
+            a=got[key]
+            if a!=v:
+                index=next((i for i,(x,y) in enumerate(zip(a,v)) if x!=y),min(len(a),len(v)))
+                entry["first_difference"]={"key":key,"index":index,"native":a[index:index+1],"reference":v[index:index+1]}
+                save()
+                raise RuntimeError("reconstructed pixel mismatch: "+row["file"]+" "+str(entry["first_difference"]))
+        entry["status"]="EXACT";result["files"]+=1;result["blocks"]+=entry["blocks"];result["samples"]+=entry["samples"]
+        save()
+        print("Native prefilter reconstruction",row["file"],"EXACT",entry["blocks"],entry["samples"],flush=True)
+    result["status"]="PASS"
+    print("Strict native prefilter reconstruction PASS",result["files"],result["blocks"],result["samples"],flush=True)
+    return result
+
 def real_palette_prediction(root,rows,report,save):
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"blocks":0,"samples":0,
             "visible_samples":0,"padded_samples":0,"tx":0}
@@ -1903,7 +1985,7 @@ def real_palette_prediction(root,rows,report,save):
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
+        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "PX ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -3529,6 +3611,7 @@ def main():
         manifest["real_cfl_raster"]=real_cfl_raster(build,root,fixtures,edge_rows,report,save)
         half_rows=intrabc_fractional_targets(build,root,fixtures,manifest,exe,report,save)
         manifest["real_intrabc_raster"]=real_intrabc_raster(build,root,fixtures,edge_rows,report,save,half_rows)
+        manifest["real_reconstruction"]=real_reconstruction(build,root,fixtures,[*edge_rows,*half_rows],report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

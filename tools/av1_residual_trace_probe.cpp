@@ -5,6 +5,9 @@
 #include "av1_palette_prediction.hpp"
 #include "av1_cfl_prediction.hpp"
 #include "av1_intrabc_prediction.hpp"
+#include "av1_reconstruct.hpp"
+#include <algorithm>
+#include <string>
 #include "av1_coeff_scan.hpp"
 #include "av1_dequant.hpp"
 #include "av1_inverse_transform.hpp"
@@ -15,7 +18,8 @@
 #include <fstream>
 #include <iostream>
 int main(int argc,char** argv){try{
-    if(argc!=2)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU");
+    const bool reconstruct=argc==3&&std::string(argv[2])=="--reconstruct";
+    if(argc!=2&&!reconstruct)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct]");
     std::ifstream f(std::filesystem::path(argv[1]),std::ios::binary|std::ios::ate);
     if(!f)throw std::runtime_error("input open");
     const auto n=f.tellg();
@@ -39,9 +43,33 @@ int main(int argc,char** argv){try{
     const auto g=cpv::parse_av1_grain_header(data.subspan(frame->payload_offset,frame->payload_size),s,a,fheader,frame->type);
     const auto groups=cpv::collect_av1_tile_groups(data,t,g.header_bytes);
     for(const auto& group:groups)for(const auto& v:group.tiles){
-        std::cout<<"TILE "<<v.id<<'\n';
+        if(!reconstruct)std::cout<<"TILE "<<v.id<<'\n';
         cpv::Av1RangeDecoder decoder(data.subspan(v.offset,v.size),!a.disable_cdf);
         cpv::Av1TileResidualReader reader(decoder,s,a,q,fheader,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
+        if(reconstruct){
+            cpv::Av1TileReconstruction raster(s,a,q,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
+            cpv::Av1PartitionLeaf prev{};bool have=false,has_chroma=false;
+            auto emit=[&](){
+                if(!have)return;
+                for(unsigned p=0;p<(has_chroma?3u:1u);++p){
+                    const auto view=raster.plane(p);const unsigned sx=p?s.sx:0,sy=p?s.sy:0;
+                    const unsigned x=4*(prev.col>>sx),y=4*(prev.row>>sy);
+                    const unsigned w=4*((prev.visible_width+sx)>>sx),h=4*((prev.visible_height+sy)>>sy);
+                    std::cout<<"PX "<<p<<' '<<prev.row<<' '<<prev.col<<' '<<w<<' '<<h;
+                    for(unsigned j=0;j<h;++j)for(unsigned i=0;i<w;++i)
+                        std::cout<<' '<<view.pixels[std::size_t(y+j)*view.stride+x+i];
+                    std::cout<<'\n';
+                }
+            };
+            while(reader.next([&](const cpv::Av1LeafPrefix& l,const cpv::Av1ResidualUnit& u){
+                if(!have||prev.row!=l.geometry.row||prev.col!=l.geometry.col){
+                    emit();prev=l.geometry;have=true;has_chroma=l.modes.has_chroma!=0;
+                }
+                raster.write(l,u);
+            })){}
+            raster.finish();emit();decoder.finish();
+            continue;
+        }
         unsigned last_row=~0u,last_col=~0u,leaves=0;
         std::array<std::array<std::uint16_t,4096>,3> palette_pixels{};
         while(reader.next([&](const cpv::Av1LeafPrefix& l,const cpv::Av1ResidualUnit& u){
