@@ -97,6 +97,33 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
                                ypos > ystart, xpos > xstart,
                                !!sm_uv_fl, !!intra_edge_filter_flag, !!b->skip);
 """ + anchor)
+    anchor = """                    dsp->ipred.intra_pred[m](dst, f->cur.stride[0], edge,
+                                             t_dim->w * 4, t_dim->h * 4,
+                                             angle | intra_flags,
+                                             4 * f->bw - 4 * t->bx,
+                                             4 * f->bh - 4 * t->by
+                                             HIGHBD_CALL_SUFFIX);"""
+    replace(anchor, anchor + """
+                    if (m == FILTER_PRED) {
+                        const int w = t_dim->w * 4, h = t_dim->h * 4;
+                        const int ht = t->by > ts->tiling.row_start;
+                        const int hl = t->bx > ts->tiling.col_start;
+                        const int aw = imin(w, 4 * (ts->tiling.col_end - t->bx));
+                        const int ah = imin(h, 4 * (ts->tiling.row_end - t->by));
+                        const ptrdiff_t ps = PXSTRIDE(f->cur.stride[0]);
+                        const pixel *raw_top = ht ? (top_sb_edge ? top_sb_edge + 4 * t->bx : dst - ps) : NULL;
+                        printf("FI %d %d %d %d %d\\n", t->by, t->bx, w, h, angle & 511);
+                        printf("FR %d %d %d %d %d %d %d %d %d %d %d %u",
+                               t->by, t->bx, BITDEPTH == 8 ? 8 : f->cur.p.bpc,
+                               w, h, angle & 511, ht, hl, aw, ah, ht && !!top_sb_edge,
+                               (unsigned)(ht && hl ? raw_top[-1] : 0));
+                        if (ht) for (int i = 0; i < aw; i++) printf(" %u", (unsigned)raw_top[i]);
+                        if (hl) for (int i = 0; i < ah; i++) printf(" %u", (unsigned)dst[i * ps - 1]);
+                        for (int j = 0; j < h; j++)
+                            for (int i = 0; i < w; i++) printf(" %u", (unsigned)dst[j * ps + i]);
+                        putchar(10);
+                    }
+""")
     path.write_text(s)
     recon_hash = digest(path.read_bytes())
     path = src / "src/decode.c"
@@ -415,7 +442,7 @@ int cpv_raster_pred_16(int d,int w,int h,int m,int delta,int k,int filter,int sm
 int cpv_raster_pred_16(int d,int w,int h,int m,int delta,int k,int filter,int sm,unsigned seed) {
     if(d!=10&&d!=12)return 1;
 #endif
-    if(w<4||w>64||h<4||h>64||m<0||m>12||k<0||k>7)return 2;
+    if(w<4||w>64||h<4||h>64||m<0||m>13||k<0||k>7)return 2;
     enum { SIDE=144,STRIDE=152 };
     pixel raster[SIDE*STRIDE],saved[SIDE],edges[257]={0};
     for(int py=0;py<SIDE;py++)for(int px=0;px<SIDE;px++)
@@ -1082,10 +1109,100 @@ int main(int argc,char **argv){
     print("Strict independent raster prediction qualification PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
+def independent_filter_raster(build,root,fixtures):
+    # Reuse the already built independent composed edge/prediction oracle.
+    oracle=root/"raster-pred-oracle"
+    inp=fixtures/"filter-raster-vectors.txt"
+    rng=random.Random(0x46495241)
+    meta=[]
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for d in (8,10,12):
+            for w,h in ITX_DIMS:
+                if max(w,h)>32:continue
+                for mode in range(5):
+                    for k in range(8):
+                        for flag in (0,1):
+                            case=(d,w,h,13,mode,k,flag,(k+flag)%2,rng.randrange(65536))
+                            stream.write(" ".join(map(str,case))+"\n")
+                            meta.append(case)
+    require(len(meta)==3360,"filter raster vector count")
+    ref=run([oracle,inp],timeout=180)
+    (root/"filter-raster-reference.txt").write_bytes(ref.stdout)
+    out=root/"filter-raster-native.txt"
+    run([build/"av1_raster_prediction_tests","--external-vectors",inp,out])
+    a,b=out.read_bytes().splitlines(),ref.stdout.splitlines()
+    require(len(a)==len(b)==len(meta),"filter raster record count")
+    samples=0
+    for i,(x,y,case) in enumerate(zip(a,b,meta)):
+        d,w,h,_,m,*_=case
+        require(len(x.split())==len(y.split())==3+w*h and
+                x.startswith(f"P 13 {m} ".encode()),"filter raster record extent")
+        require(x==y,f"filter raster mismatch {i}: {case}")
+        samples+=w*h
+    require(samples==802560 and out.read_bytes()==ref.stdout,"filter raster exact sample count")
+    result={"status":"PASS","cases":len(meta),"samples":samples,"sizes":14,"modes":5,
+            "depths":[8,10,12],"raster_cases":8,"filter_cases":2,
+            "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(out.read_bytes()),
+            "oracle_sha256":digest(oracle.read_bytes())}
+    print("Strict independent filter raster qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def real_filter_raster(build,root,fixtures,rows,report,save):
+    inputs,outputs=[],[]
+    modes,depths,sizes,availability=set(),set(),set(),set()
+    samples=0
+    files=0
+    saved_rows=0
+    for row in rows:
+        raw=(root/(Path(row["file"]).stem+".reference.txt")).read_bytes()
+        require(digest(raw)==row["reference_sha256"],"filter replay reference identity")
+        fi=filter_mode_records(raw)
+        require(row["blocks"]["filter_intra_exact"] and len(fi)==row["blocks"]["filter_intra_calls"],
+                "filter replay decoded mode coverage")
+        seen=set()
+        for line in raw.decode("ascii").splitlines():
+            if not line.startswith("FR "):continue
+            v=list(map(int,line.split()[1:]))
+            require(len(v)>=12,"filter replay header")
+            r,c,d,w,h,m,ht,hl,aw,ah,saved,corner=v[:12]
+            require((r,c) not in seen and fi.get((r,c))==[w,h,m] and d in (8,10,12) and
+                    ht in (0,1) and hl in (0,1) and 4<=aw<=w and 4<=ah<=h and
+                    aw%4==ah%4==0 and saved in (0,1) and saved<=ht and
+                    0<=corner<(1<<d),"filter replay metadata")
+            n=ht*aw+hl*ah
+            require(len(v)==12+n+w*h and all(0<=x<(1<<d) for x in v[12:]),
+                    "filter replay sample extent/range")
+            inputs.append(" ".join(map(str,v[2:12+n]))+"\n")
+            outputs.append(" ".join(map(str,("P",13,m,*v[12+n:])))+"\n")
+            seen.add((r,c));modes.add(m);depths.add(d);sizes.add((w,h))
+            availability.add(ht+2*hl);samples+=w*h;saved_rows+=saved
+        require(seen==fi.keys(),"filter replay missing reference pixel records")
+        files+=bool(fi)
+    result={"status":"COVERAGE_FAIL","corpus":len(rows),"files":files,"cases":len(inputs),
+            "samples":samples,"modes":sorted(modes),"depths":sorted(depths),
+            "sizes":[list(x) for x in sorted(sizes)],"availability":sorted(availability),
+            "saved_top_rows":saved_rows}
+    report["real_filter_raster"]=result
+    save()
+    print("Real filter raster coverage observed",json.dumps(result,sort_keys=True),flush=True)
+    require(len(rows)==50 and files>0 and len(inputs)>0 and samples>0,
+            "real Filter Intra coverage absent")
+    inp=fixtures/"real-filter-raster-vectors.txt"
+    inp.write_bytes("".join(inputs).encode("ascii"))
+    ref="".join(outputs).encode("ascii")
+    (root/"real-filter-raster-reference.txt").write_bytes(ref)
+    out=root/"real-filter-raster-native.txt"
+    run([build/"av1_raster_prediction_tests","--real-filter",inp,out])
+    actual=out.read_bytes()
+    require(actual==ref,"real Filter Intra raster prediction mismatch")
+    result.update(status="PASS",input_sha256=digest(inp.read_bytes()),output_sha256=digest(actual))
+    print("Strict real filter raster qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "BLOCK ", "EDGE ", "PE ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
+        if line.startswith(("PAL ", "MAP ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -1357,7 +1474,7 @@ def native_coverage(raw, expected_tiles, complete):
             counts["skipped_leaves"] += skip
             counts["y_palettes"] += bool(ny)
             counts["uv_palettes"] += bool(nu)
-        elif kind in ("TX", "DQ", "R4", "R8", "R16", "R32", "R64", "PAL", "MAP", "BLOCK", "EDGE", "PE"):
+        elif kind in ("TX", "DQ", "R4", "R8", "R16", "R32", "R64", "PAL", "MAP", "BLOCK", "EDGE", "PE", "FI"):
             require(active is not None and leaves, "transform or palette outside leaf")
         elif kind == "END":
             require(active is not None and len(fields) == 5, "tile end")
@@ -1477,6 +1594,17 @@ def prediction_edge_records(raw):
         out[key]=v[3:]
     return out
 
+def filter_mode_records(raw):
+    out={}
+    for line in raw.decode("ascii").splitlines():
+        if not line.startswith("FI "):continue
+        r,c,w,h,m=map(int,line.split()[1:])
+        require(r>=0 and c>=0 and (w,h) in ITX_DIMS and max(w,h)<=32 and 0<=m<5,
+                "filter intra mode fields")
+        require((r,c) not in out,"duplicate filter intra mode")
+        out[r,c]=[w,h,m]
+    return out
+
 def block_compare(native, reference, strict_edges=False):
     a,b=block_records(native),block_records(reference)
     first=next(({"location":k,"native":a.get(k),"reference":b.get(k)}
@@ -1488,7 +1616,12 @@ def block_compare(native, reference, strict_edges=False):
     pa,pb=prediction_edge_records(native),prediction_edge_records(reference)
     pred_first=next(({"location":k,"native":pa.get(k),"reference":pb.get(k)}
                      for k in sorted(pa.keys()|pb.keys()) if pa.get(k)!=pb.get(k)),None)
-    return {"exact":first is None and edge_exact and pred_first is None,"first_difference":first,"reference_leaves":len(b),
+    fa,fb=filter_mode_records(native),filter_mode_records(reference)
+    fi_first=next(({"location":k,"native":fa.get(k),"reference":fb.get(k)}
+                   for k in sorted(fa.keys()|fb.keys()) if fa.get(k)!=fb.get(k)),None)
+    return {"exact":first is None and edge_exact and pred_first is None and fi_first is None,
+            "filter_intra_exact":fi_first is None,"filter_intra_first_difference":fi_first,
+            "filter_intra_calls":len(fb),"filter_intra_modes":sorted({v[2] for v in fb.values()}),"first_difference":first,"reference_leaves":len(b),
             "prediction_edge_exact":pred_first is None,"prediction_edge_first_difference":pred_first,
             "prediction_edges":len(pb),"prediction_edge_planes":sorted({k[0] for k in pb}),
             "prediction_edge_skipped":sum(v[-1] for v in pb.values()),
@@ -2246,6 +2379,10 @@ def comparator_self_test():
     pe=edge+b"PE 0 0 16 4 4 1 0 0 1 1 1 1\n"
     require(block_compare(pe,pe,True)["exact"],"prediction edge comparator exact")
     require(not block_compare(pe,edge,True)["exact"],"prediction edge comparator missing")
+    fi=pe+b"FI 0 16 4 4 2\n"
+    require(block_compare(fi,fi,True)["exact"],"filter mode comparator exact")
+    require(not block_compare(fi,pe,True)["exact"],"filter mode comparator missing")
+    require(not block_compare(fi,fi.replace(b"4 4 2\n",b"4 4 3\n"),True)["exact"],"filter mode comparator mismatch")
     require(not block_compare(pe,pe.replace(b"0 1 1 1 1\n",b"0 1 0 1 1\n"),True)["exact"],"smooth context comparator mismatch")
     require(not block_compare(pe,pe.replace(b"4 4 1 0",b"4 4 0 0"),True)["exact"],"prediction edge comparator mismatch")
     require(not block_compare(blk,blk.replace(b"-512",b"-520"))["exact"],"block comparator vector")
@@ -2582,6 +2719,8 @@ def main():
         manifest["edge_preparation"]=report["edge_preparation"]
         report["raster_prediction"]=independent_raster_prediction(build,root,fixtures)
         manifest["raster_prediction"]=report["raster_prediction"]
+        report["filter_raster"]=independent_filter_raster(build,root,fixtures)
+        manifest["filter_raster"]=report["filter_raster"]
         edge_rows=report["rows"]+report["intrabc_qualification"]+report["inverse_target_search"]["selected"]
         require(len(edge_rows)==47 and all(x["blocks"]["edge_exact"] and
                 x["blocks"]["edge_records"]==x["blocks"]["reference_leaves"]>0 for x in edge_rows),
@@ -2633,6 +2772,7 @@ def main():
         smooth_summary["status"]="PASS"
         manifest["smooth_context"]=smooth_summary
         print("Strict real smooth neighbor qualification PASS",json.dumps(smooth_summary,sort_keys=True),flush=True)
+        manifest["real_filter_raster"]=real_filter_raster(build,root,fixtures,edge_rows,report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

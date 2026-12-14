@@ -80,11 +80,11 @@ int main(int argc,char** argv){try{
                 const bool smooth=t.plane?l.smooth_uv:l.smooth_y;
                 // Exercise the exact raster adapter metadata on each eligible
                 // decoded TX, even though actual pixels are reconstructed later.
-                if(t.plane||l.tools.filter_mode<0){
-                    const auto a=cpv::av1_raster_intra_params(s,l,t);
-                    if(a.top_right!=e.top_right||a.bottom_left!=e.bottom_left||a.smooth!=smooth)
-                        throw std::runtime_error("AV1 intra adapter metadata mismatch");
-                }
+                const auto a=cpv::av1_raster_intra_params(s,l,t);
+                if(a.top_right!=e.top_right||a.bottom_left!=e.bottom_left||a.smooth!=smooth)
+                    throw std::runtime_error("AV1 intra adapter metadata mismatch");
+                if(a.coded_mode==13)
+                    std::cout<<"FI "<<t.row<<' '<<t.col<<' '<<geo.width<<' '<<geo.height<<' '<<a.delta<<'\n';
                 std::cout<<"PE "<<t.plane<<' '<<t.row<<' '<<t.col<<' '<<geo.width<<' '<<geo.height<<' '
                          <<e.top_right<<' '<<e.bottom_left<<' '
                          <<(t.row>(v.mi_y0>>sy))<<' '<<(t.col>(v.mi_x0>>sx))<<' '

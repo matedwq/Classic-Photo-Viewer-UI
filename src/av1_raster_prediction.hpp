@@ -24,7 +24,8 @@ Av1RasterPredictionResult av1_predict_raster_intra(const Av1PredictionPlane& pla
     int delta,bool top_right,bool bottom_left,bool filter,bool smooth,
     std::span<std::uint16_t> dst);
 // Metadata adapter for ordinary decoded TX. CfL with zero alpha uses DC.
-// Filter intra, palette, active CfL and IntraBC must use their own kernels.
+// Filter Intra uses coded mode 13 for luma only. Palette, active CfL and
+// IntraBC must use their own kernels.
 struct Av1RasterIntraParams {
     unsigned coded_mode{};
     int delta{};

@@ -82,6 +82,24 @@ if ((Digest $fiInput) -ne $fi.input_sha256) { throw 'Filter intra input hash mis
 if ($LASTEXITCODE -ne 0 -or (Digest $fiOutput) -ne $fi.output_sha256) { throw 'Independent filter intra Windows mismatch' }
 Remove-Item -LiteralPath $fiOutput -Force
 Write-Output "Strict independent filter intra qualification: $($fi.combinations) combinations, $($fi.blocks) blocks, $($fi.samples) samples, same-run SHA256 PASS"
+$fr=$manifest.filter_raster
+if ($null -eq $fr -or $fr.status -ne 'PASS' -or $fr.cases -ne 3360 -or $fr.samples -ne 802560 -or $fr.sizes -ne 14 -or $fr.modes -ne 5 -or $fr.raster_cases -ne 8 -or $fr.filter_cases -ne 2) { throw 'Independent filter raster missing' }
+$frInput=Join-Path $root 'filter-raster-vectors.txt'
+$frOutput=Join-Path (Resolve-Path $BuildDirectory).Path 'filter-raster-windows.txt'
+if ((Digest $frInput) -ne $fr.input_sha256) { throw 'Filter raster input hash mismatch' }
+& $rasterProbe --external-vectors $frInput $frOutput
+if ($LASTEXITCODE -ne 0 -or (Digest $frOutput) -ne $fr.output_sha256) { throw 'Independent filter raster Windows mismatch' }
+Remove-Item -LiteralPath $frOutput -Force
+Write-Output "Strict independent filter raster qualification: $($fr.cases) cases, $($fr.samples) samples, same-run SHA256 PASS"
+$rf=$manifest.real_filter_raster
+if ($null -eq $rf -or $rf.status -ne 'PASS' -or $rf.corpus -ne 50 -or $rf.files -le 0 -or $rf.cases -le 0 -or $rf.samples -le 0) { throw 'Real filter raster qualification missing' }
+$rfInput=Join-Path $root 'real-filter-raster-vectors.txt'
+$rfOutput=Join-Path (Resolve-Path $BuildDirectory).Path 'real-filter-raster-windows.txt'
+if ((Digest $rfInput) -ne $rf.input_sha256) { throw 'Real filter raster input hash mismatch' }
+& $rasterProbe --real-filter $rfInput $rfOutput
+if ($LASTEXITCODE -ne 0 -or (Digest $rfOutput) -ne $rf.output_sha256) { throw 'Real filter raster Windows mismatch' }
+Remove-Item -LiteralPath $rfOutput -Force
+Write-Output "Strict real filter raster qualification: $($rf.files) files, $($rf.cases) cases, $($rf.samples) samples, same-run SHA256 PASS"
 $pe=$manifest.partition_edges
 if ($null -eq $pe -or $pe.status -ne 'PASS' -or $pe.files -ne 47 -or $pe.leaves -le 0 -or @($pe.masks).Count -lt 4) { throw 'Strict real partition edge qualification missing' }
 $te=$manifest.prediction_edges
@@ -361,7 +379,7 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;filter_intra=$manifest.filter_intra;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;filter_intra=$manifest.filter_intra;filter_raster=$manifest.filter_raster;real_filter_raster=$manifest.real_filter_raster;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
 Write-Output "Strict real partition edge qualification: $($pe.files) files, $($pe.leaves) leaves, same-run traces PASS"
 Write-Output "Strict real transform edge qualification: $($te.files) files, $($te.transforms) predictions including $($te.skipped) skipped blocks, same-run traces PASS"
 Write-Output "Strict real smooth neighbor qualification: $($sm.predictions) predictions, $($sm.smooth) smooth contexts, $($sm.smooth_filtered) smooth+filter, same-run traces PASS"
