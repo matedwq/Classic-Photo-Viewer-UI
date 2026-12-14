@@ -233,6 +233,65 @@ void large_axis(Vec32& v,unsigned n,Axis a,unsigned bits){
     Vec16 x{};std::copy_n(v.begin(),n,x.begin());
     medium_axis(x,n,a,bits);std::copy_n(x.begin(),n,v.begin());
 }
+// AV1 64-point inverse DCT has only 32 coded frequencies.
+// The even branch is a zero-extended 32-point DCT; the odd branch
+// uses the normative sparse initial rotations and staged butterflies.
+using Vec64=std::array<std::int64_t,64>;
+Vec64 apply64(const Vec64& v,unsigned bits){
+    auto clip=[&](std::int64_t x){return clamp_bits(x,bits);};
+    Vec32 ev{};for(unsigned i=0;i<16;++i)ev[i]=v[2*i];
+    const auto even=apply32(ev,D,bits);
+    constexpr unsigned index[16]={1,31,17,15,9,23,25,7,5,27,21,11,13,19,29,3};
+    constexpr int low[16]={101,-2824,1660,-1474,897,-2191,2359,-700,
+                           501,-2520,2019,-1092,1285,-1842,2675,-301};
+    constexpr int high[16]={4095,2967,3745,3822,3996,3461,3349,4036,
+                            4065,3229,3564,3948,3889,3659,3102,4085};
+    Vec32 odd{};
+    for(unsigned i=0;i<16;++i){
+        odd[i]=rnd(v[index[i]]*low[i],12);
+        odd[31-i]=rnd(v[index[i]]*high[i],12);
+    }
+    auto mix=[&](unsigned length){
+        Vec32 next{};
+        for(unsigned b=0;b<32;b+=length)for(unsigned i=0;i<length/2;++i){
+            const unsigned l=b+i,r=b+length-1-i;
+            const auto x=odd[l],y=odd[r];
+            if((b/length)&1){next[l]=clip(y-x);next[r]=clip(y+x);}
+            else{next[l]=clip(x+y);next[r]=clip(x-y);}
+        }
+        odd=next;
+    };
+    auto turn=[&](unsigned i,int c,int d){
+        const auto x=odd[31-i],y=odd[i];
+        odd[i]=rnd(c*x-d*y,12);odd[31-i]=rnd(d*x+c*y,12);
+    };
+    mix(2);
+    turn(1,401,4076);turn(2,-4076,401);
+    turn(5,3166,2598);turn(6,-2598,3166);
+    turn(9,1931,3612);turn(10,-3612,1931);
+    turn(13,3920,1189);turn(14,-1189,3920);
+    mix(4);
+    for(unsigned i:{2u,3u})turn(i,799,4017);
+    for(unsigned i:{4u,5u})turn(i,-4017,799);
+    for(unsigned i:{10u,11u})turn(i,3406,2276);
+    for(unsigned i:{12u,13u})turn(i,-2276,3406);
+    mix(8);
+    for(unsigned i=4;i<8;++i)turn(i,1567,3784);
+    for(unsigned i=8;i<12;++i)turn(i,-3784,1567);
+    mix(16);
+    for(unsigned i=8;i<16;++i)turn(i,2896,2896);
+    Vec64 out{};
+    for(unsigned i=0;i<32;++i){
+        out[i]=clip(even[i]+odd[31-i]);
+        out[63-i]=clip(even[i]-odd[31-i]);
+    }
+    return out;
+}
+void full_axis(Vec64& v,unsigned n,unsigned bits){
+    if(n==64){v=apply64(v,bits);return;}
+    Vec32 x{};std::copy_n(v.begin(),n,x.begin());
+    large_axis(x,n,D,bits);std::copy_n(x.begin(),n,v.begin());
+}
 }
 std::array<std::int32_t,16> av1_inverse_transform4(
     unsigned depth,unsigned size,unsigned type,bool lossless,
@@ -347,6 +406,42 @@ void av1_inverse_transform32(unsigned depth,unsigned size,unsigned type,
     for(unsigned x=0;x<w;++x){
         Vec32 v{};for(unsigned y=0;y<h;++y)v[y]=rows[y][x];
         large_axis(v,h,axis,cb);
+        for(unsigned y=0;y<h;++y)out[y*w+x]=static_cast<std::int32_t>(rnd(v[y],4));
+    }
+}
+void av1_inverse_transform64(unsigned depth,unsigned size,unsigned type,
+                             std::span<const std::int32_t> c,
+                             std::span<std::int32_t> out){
+    unsigned w=0,h=0;
+    switch(size){
+        case 4:w=h=64;break;
+        case 11:w=32;h=64;break;
+        case 12:w=64;h=32;break;
+        case 17:w=16;h=64;break;
+        case 18:w=64;h=16;break;
+        default:throw std::runtime_error("AV1 inverse 64 size");
+    }
+    if((depth!=8&&depth!=10&&depth!=12)||type!=0)
+        throw std::runtime_error("AV1 inverse 64 parameters");
+    const unsigned cw=std::min(w,32u),ch=std::min(h,32u);
+    if(c.size()!=cw*ch||out.size()!=w*h)throw std::runtime_error("AV1 inverse 64 extent");
+    const auto lim=std::int64_t{1}<<(depth+7);
+    for(auto x:c)if(x< -lim||x>=lim)throw std::runtime_error("AV1 inverse coefficient range");
+    const auto rb=depth+8,cb=std::max(depth+6,16u);
+    const bool rect2=w==2*h||h==2*w;
+    const unsigned shift=rect2?1:2;
+    // Only the first ch rows contain frequency data; the other rows
+    // are identically zero before the vertical transform.
+    std::array<Vec64,32> rows{};
+    for(unsigned y=0;y<ch;++y){
+        Vec64 v{};
+        for(unsigned x=0;x<cw;++x)v[x]=rect2?rnd(std::int64_t{c[y*cw+x]}*2896,12):c[y*cw+x];
+        full_axis(v,w,rb);
+        for(unsigned x=0;x<w;++x)rows[y][x]=clamp_bits(rnd(v[x],shift),cb);
+    }
+    for(unsigned x=0;x<w;++x){
+        Vec64 v{};for(unsigned y=0;y<ch;++y)v[y]=rows[y][x];
+        full_axis(v,h,cb);
         for(unsigned y=0;y<h;++y)out[y*w+x]=static_cast<std::int32_t>(rnd(v[y],4));
     }
 }

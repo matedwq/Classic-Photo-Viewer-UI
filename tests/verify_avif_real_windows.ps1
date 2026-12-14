@@ -147,6 +147,7 @@ foreach ($row in $manifest.positive) {
     $txGot = $txRaw | ConvertFrom-Json
     if ($null -eq $row.tx_expected -or (ConvertTo-Json -InputObject $txGot.tx -Depth 6 -Compress) -ne (ConvertTo-Json -InputObject $row.tx_expected.tx -Depth 6 -Compress)) { throw "$src first TX size differs" }
     # Strict reference qualification must have passed on Linux; require identical native trace.
+    if ($null -eq $row.residual_audit.inverse64 -or $null -ne $row.residual_audit.inverse64.first_difference -or $row.residual_audit.inverse64.exact -ne $row.residual_audit.inverse64.reference_transforms) { throw "$src inverse64 reference mismatch" }
     if ($null -eq $row.residual_audit.inverse32 -or $null -ne $row.residual_audit.inverse32.first_difference -or $row.residual_audit.inverse32.exact -ne $row.residual_audit.inverse32.reference_transforms) { throw "$src inverse32 reference mismatch" }
     if ($null -eq $row.residual_audit.inverse16 -or $null -ne $row.residual_audit.inverse16.first_difference -or $row.residual_audit.inverse16.exact -ne $row.residual_audit.inverse16.reference_transforms) { throw "$src inverse16 reference mismatch" }
     if ($null -eq $row.residual_audit.inverse8 -or $null -ne $row.residual_audit.inverse8.first_difference -or $row.residual_audit.inverse8.exact -ne $row.residual_audit.inverse8.reference_transforms) { throw "$src inverse8 reference mismatch" }
@@ -167,6 +168,7 @@ foreach ($row in $manifest.positive) {
 }
 if ($manifest.dequant_status -ne 'PASS' -or $manifest.dequant.files -ne 36 -or $manifest.dequant.exact -ne $manifest.dequant.reference_transforms -or $manifest.dequant.nonzero -le 0) { throw 'Strict dequant qualification missing' }
 if ($manifest.inverse4_status -ne 'PASS' -or $manifest.inverse4.exact -ne $manifest.inverse4.reference_transforms -or $manifest.inverse4.exact -le 0 -or $manifest.inverse4.lossless -le 0) { throw 'Strict inverse4 qualification missing' }
+if ($manifest.inverse64_status -ne 'PASS' -or $manifest.inverse64.exact -ne $manifest.inverse64.reference_transforms -or $manifest.inverse64.exact -le 0) { throw 'Strict inverse64 qualification missing' }
 if ($manifest.inverse32_status -ne 'PASS' -or $manifest.inverse32.exact -ne $manifest.inverse32.reference_transforms -or $manifest.inverse32.exact -le 0) { throw 'Strict inverse32 qualification missing' }
 if ($manifest.inverse16_status -ne 'PASS' -or $manifest.inverse16.exact -ne $manifest.inverse16.reference_transforms -or $manifest.inverse16.exact -le 0) { throw 'Strict inverse16 qualification missing' }
 if ($manifest.inverse8_status -ne 'PASS' -or $manifest.inverse8.exact -ne $manifest.inverse8.reference_transforms -or $manifest.inverse8.exact -le 0) { throw 'Strict inverse8 qualification missing' }
@@ -181,6 +183,7 @@ foreach ($fmt in @('gray','yuv420p')) {
 }
 foreach ($row in $manifest.intrabc_qualification) {
     if ($row.status -ne 'EXACT' -or $row.exit -ne 0 -or -not $row.blocks.exact -or $row.blocks.intrabc -le 0) { throw 'Screen reference mismatch' }
+    if ($null -eq $row.inverse64 -or $null -ne $row.inverse64.first_difference -or $row.inverse64.exact -ne $row.inverse64.reference_transforms) { throw 'Screen inverse64 reference mismatch' }
     if ($null -eq $row.inverse32 -or $null -ne $row.inverse32.first_difference -or $row.inverse32.exact -ne $row.inverse32.reference_transforms) { throw 'Screen inverse32 reference mismatch' }
     if ($null -eq $row.inverse16 -or $null -ne $row.inverse16.first_difference -or $row.inverse16.exact -ne $row.inverse16.reference_transforms) { throw 'Screen inverse16 reference mismatch' }
     if ($null -eq $row.inverse8 -or $null -ne $row.inverse8.first_difference -or $row.inverse8.exact -ne $row.inverse8.reference_transforms) { throw 'Screen inverse8 reference mismatch' }
@@ -197,7 +200,7 @@ foreach ($row in $manifest.intrabc_qualification) {
     finally { $hash.Dispose() }
     if ($proc.ExitCode -ne 0 -or $resDigest -ne $row.native_sha256) { throw "$src screen strict parity mismatch" }
     Remove-Item -LiteralPath $resOut,$resErr -Force
-    $rows += [pscustomobject]@{file=$row.file;status='PASS';reference_status=$row.status;exit=$row.exit;blocks=$row.blocks;dequant=$row.dequant;inverse4=$row.inverse4;inverse8=$row.inverse8;inverse16=$row.inverse16;inverse32=$row.inverse32;sha256=$row.sha256}
+    $rows += [pscustomobject]@{file=$row.file;status='PASS';reference_status=$row.status;exit=$row.exit;blocks=$row.blocks;dequant=$row.dequant;inverse4=$row.inverse4;inverse8=$row.inverse8;inverse16=$row.inverse16;inverse32=$row.inverse32;inverse64=$row.inverse64;sha256=$row.sha256}
 }
 Write-Output 'Strict real IntraBC / Skip qualification: 5/5 same-run traces PASS'
 foreach ($row in $manifest.negative) {
@@ -209,7 +212,8 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+Write-Output 'Strict real inverse 64-side qualification: same-run traces PASS'
 Write-Output 'Strict real inverse large qualification: same-run traces PASS'
 Write-Output 'Strict real inverse medium qualification: same-run traces PASS'
 Write-Output 'Strict real inverse 8x8/4x8/8x4 qualification: same-run traces PASS'

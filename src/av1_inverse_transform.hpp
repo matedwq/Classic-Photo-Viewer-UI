@@ -25,4 +25,9 @@ void av1_inverse_transform16(unsigned depth,unsigned tx_size,unsigned tx_type,
 void av1_inverse_transform32(unsigned depth,unsigned tx_size,unsigned tx_type,
                              std::span<const std::int32_t> coefficients,
                              std::span<std::int32_t> residual);
+// 64x64 (4), 32x64 (11), 64x32 (12), 16x64 (17), 64x16 (18).
+// DCT_DCT only. Input is min(w,32)*min(h,32); output is w*h.
+void av1_inverse_transform64(unsigned depth,unsigned tx_size,unsigned tx_type,
+                             std::span<const std::int32_t> coefficients,
+                             std::span<std::int32_t> residual);
 }
