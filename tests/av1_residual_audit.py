@@ -1655,14 +1655,128 @@ def intrabc_records(raw,tag):
         out[tuple(v[:3])]=v
     return out
 
-def real_intrabc_raster(build,root,fixtures,rows,report,save):
+def intrabc_fractional_targets(build,root,fixtures,manifest,exe,report,save):
+    ff,fp,env=screen_tools(build,manifest["revision"])
+    work=root/"intrabc-fractional-search";work.mkdir()
+    attempts=[];selected=[];observed=set()
+    result={"status":"TESTING","attempts":attempts,"selected":selected}
+    report["intrabc_fractional_search"]=result
+    # Exact luma repetition at odd offsets; constant or low-amplitude
+    # chroma avoids penalizing the desired half-chroma displacement.
+    # Keep the original 50-file corpus untouched.
+    periods=((64,65),(65,64),(65,65),(127,63),(129,65),(63,127))
+    cases=[(px,py,pattern,speed,crf) for speed in (2,0) for crf in (22,10)
+           for px,py in periods for pattern in (0,1)]
+    result["candidate_limit"]=len(cases)
+    for num,(px,py,pattern,speed,crf) in enumerate(cases):
+        if observed:break
+        w,h=512,256
+        name=f"intrabc-half-{num:03d}"
+        raw=work/(name+".yuv");src=work/(name+".avif")
+        obu=work/(name+".obu");ivf=work/(name+".ivf")
+        rng=random.Random(0x494243+num)
+        base=[rng.randrange(24,232) if pattern==0 else
+              40+((x//4+3*(y//4))%4)*48+rng.randrange(-7,8)
+              for y in range(py) for x in range(px)]
+        data=bytearray(base[(y%py)*px+x%px] for y in range(h) for x in range(w))
+        for p in range(2):
+            data.extend((96+64*p if pattern==0 else
+                         96+64*p+((x//32+y//32)%3)*4)
+                        for y in range(h//2) for x in range(w//2))
+        raw.write_bytes(data)
+        cmd=[ff,"-v","error","-y","-f","rawvideo","-pixel_format","yuv420p",
+             "-video_size",f"{w}x{h}","-framerate","1","-i",raw,
+             "-frames:v","1","-pix_fmt","yuv420p","-c:v","libaom-av1","-usage","allintra",
+             "-cpu-used",str(speed),"-threads","1","-tiles","1x1","-still-picture","1",
+             "-crf",str(crf),"-b:v","0","-aom-params","tune-content=screen:enable-intrabc=1",
+             "-f","avif",src]
+        attempt={"case":name,"period":[px,py],"pattern":pattern,"speed":speed,"crf":crf,
+                 "source_sha256":digest(data),"encoder_command":[str(v) for v in cmd]}
+        attempts.append(attempt)
+        try:
+            enc=run(cmd,env=env,timeout=120,check=False)
+            if enc.returncode:
+                attempt.update(status="ENCODER_REJECTED",error=enc.stderr.decode(errors="replace")[-8000:])
+                continue
+            coded=src.read_bytes()
+            info=json.loads(run([fp,"-v","error","-select_streams","v:0","-show_streams",
+                                 "-show_packets","-show_data_hash","sha256","-of","json",src],env=env).stdout)
+            require(len(info["streams"])==len(info["packets"])==1,"half-chroma single packet")
+            st,pkt=info["streams"][0],info["packets"][0]
+            require(st["codec_name"]=="av1" and st["pix_fmt"]=="yuv420p" and
+                    (st["width"],st["height"])==(w,h),"half-chroma format")
+            pos,size=int(pkt["pos"]),int(pkt["size"])
+            payload=coded[pos:pos+size]
+            require(len(payload)==size and pkt["data_hash"].lower()=="sha256:"+digest(payload),
+                    "half-chroma packet hash")
+            ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",w,h,1,1,1,0)
+                            +struct.pack("<IQ",len(payload),0)+payload)
+            oracle=run([exe,"--threads","1","--framedelay","1","--demuxer","ivf",
+                        "--muxer","null","-i",ivf,"-o","/dev/null"],timeout=90)
+            ib=intrabc_records(oracle.stdout,"IB")
+            require(all(len(v)==14 for v in ib.values()),"half-chroma reference metadata")
+            phases={tuple(v[12:14]) for v in ib.values() if v[0] in (1,2) and any(v[12:14])}
+            attempt.update(active=len(ib),fractional=sum(v[0] in (1,2) and any(v[12:14]) for v in ib.values()),
+                           phases=[list(v) for v in sorted(phases)])
+            print("IntraBC half-chroma candidate",name,attempt["active"],attempt["fractional"],attempt["phases"],flush=True)
+            if not phases:
+                attempt["status"]="NO_FRACTIONAL_COVERAGE"
+                continue
+            # Independent coverage selects the fixture before the native run.
+            # A native failure must not cause a qualifying input to be discarded.
+            dst=fixtures/src.name;dst.write_bytes(coded)
+            (root/(name+".reference.txt")).write_bytes(oracle.stdout)
+            run([build/"avif_container_probe",dst,obu])
+            require(obu.read_bytes()==payload and dst.read_bytes()==coded,"half-chroma native payload")
+            native=run([build/"av1_residual_trace_probe",obu],timeout=90,check=False)
+            (root/(name+".native.txt")).write_bytes(native.stdout)
+            (root/(name+".native-error.txt")).write_bytes(native.stderr)
+            entry={"file":dst.name,"sha256":digest(coded),"obu_sha256":digest(payload),
+                   "native_sha256":digest(native.stdout),"reference_sha256":digest(oracle.stdout),
+                   "exit":native.returncode,"status":"MISMATCH","fractional":attempt["fractional"],
+                   "phases":attempt["phases"]}
+            selected.append(entry);attempt["status"]="SELECTED";save()
+            require(native.returncode==0 and native.stdout.rstrip().endswith(b"DONE"),
+                    "half-chroma native completion: "+name)
+            entry["blocks"]=block_compare(native.stdout,oracle.stdout,strict_edges=True)
+            entry["coverage"]=native_coverage(native.stdout,1,True)
+            entry["palettes"]=palette_compare(native.stdout,oracle.stdout)
+            entry["coefficients"]=compare(trace(native.stdout),trace(oracle.stdout,True))
+            entry["dequant"]=dequant_compare(native.stdout,oracle.stdout)
+            for side,fn in ((4,inverse4_compare),(8,inverse8_compare),(16,inverse16_compare),
+                            (32,inverse32_compare),(64,inverse64_compare)):
+                entry[f"inverse{side}"]=fn(native.stdout,oracle.stdout)
+            require(entry["blocks"]["exact"] and entry["palettes"]["exact"] and
+                    entry["coverage"]["leaves"]==entry["blocks"]["reference_leaves"] and
+                    entry["coverage"]["skipped_leaves"]==entry["blocks"]["skipped"] and
+                    all(entry[k]["first_difference"] is None and
+                        entry[k]["exact"]==entry[k]["reference_transforms"]==entry[k]["native_transforms"]
+                        for k in ("coefficients","dequant","inverse4","inverse8","inverse16","inverse32","inverse64")),
+                    "half-chroma strict syntax/residual parity: "+name)
+            entry["status"]="EXACT";observed.update(phases)
+        except Exception as e:
+            attempt.update(status="FAIL",error=str(e));save();raise
+        finally:
+            for p in (raw,src,obu,ivf):p.unlink(missing_ok=True)
+            save()
+    result.update(status="PASS" if observed else "COVERAGE_FAIL",
+                  files=len(selected),phases=[list(v) for v in sorted(observed)])
+    save()
+    print("IntraBC fractional search",result["status"],len(attempts),"attempts",result["phases"],flush=True)
+    require(observed,"targeted real half-chroma IntraBC coverage missing")
+    manifest["intrabc_fractional_search"]={"status":"PASS","files":len(selected),
+        "attempts":len(attempts),"phases":result["phases"],"selected":selected}
+    return selected
+
+def real_intrabc_raster(build,root,fixtures,rows,report,save,extra=()):
     inputs,outputs=[],[]
     planes,depths,layouts,phases,sizes=set(),set(),set(),set(),set()
     result={"status":"COVERAGE_FAIL","corpus":len(rows),"files":0,"cases":0,
             "samples":0,"integer":0,"fractional":0,"skip":0,"coded":0,"cross_sb_row":0,
             "shared_chroma":0}
+    result["targeted_files"]=len(extra)
     report["real_intrabc_raster"]=result
-    for row in rows:
+    for row in [*rows,*extra]:
         stem=root/Path(row["file"]).stem
         native=stem.with_suffix(".native.txt").read_bytes()
         raw=stem.with_suffix(".reference.txt").read_bytes()
@@ -3413,7 +3527,8 @@ def main():
         manifest["real_filter_raster"]=real_filter_raster(build,root,fixtures,edge_rows,report,save)
         manifest["real_palette_prediction"]=real_palette_prediction(root,edge_rows,report,save)
         manifest["real_cfl_raster"]=real_cfl_raster(build,root,fixtures,edge_rows,report,save)
-        manifest["real_intrabc_raster"]=real_intrabc_raster(build,root,fixtures,edge_rows,report,save)
+        half_rows=intrabc_fractional_targets(build,root,fixtures,manifest,exe,report,save)
+        manifest["real_intrabc_raster"]=real_intrabc_raster(build,root,fixtures,edge_rows,report,save,half_rows)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
