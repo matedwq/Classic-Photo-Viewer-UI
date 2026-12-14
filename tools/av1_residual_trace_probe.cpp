@@ -30,13 +30,24 @@ int main(int argc,char** argv){try{
     const bool cdef_params=argc==3&&std::string(argv[2])=="--cdef-params";
     const bool cdef_frame=argc==3&&std::string(argv[2])=="--cdef-frame";
     const bool restoration_map=argc==3&&std::string(argv[2])=="--restoration-map";
-    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map&&!cdef_params&&!cdef_frame&&!restoration_map)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map|--cdef-params|--cdef-frame|--restoration-map]");
+    const bool wiener_halo=argc==3&&std::string(argv[2])=="--wiener-halo";
+    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map&&!cdef_params&&!cdef_frame&&!restoration_map&&!wiener_halo)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map|--cdef-params|--cdef-frame|--restoration-map|--wiener-halo]");
     std::ifstream f(std::filesystem::path(argv[1]),std::ios::binary|std::ios::ate);
     if(!f)throw std::runtime_error("input open");
     const auto n=f.tellg();
     if(n<=0||n>std::streamoff(256u*1024u*1024u))throw std::runtime_error("input bounds");
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(n));f.seekg(0);
     if(!f.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())))throw std::runtime_error("input read");
+    if(wiener_halo){
+        const auto input=cpv::decode_av1_restoration_input(bytes);
+        for(const auto& b:input.wiener){
+            const auto halo=cpv::av1_wiener_halo(input,b);
+            std::cout<<"RH "<<b.plane<<' '<<b.y<<' '<<b.x<<' '<<b.width<<' '<<b.height<<' '<<b.edges;
+            for(auto v:halo)std::cout<<' '<<v;
+            std::cout<<'\n';
+        }
+        std::cout<<"DONE\n";return 0;
+    }
     if(cdef_params){
         const auto input=cpv::decode_av1_cdef_input(bytes);
         const auto& a=input.raster.planes[0];

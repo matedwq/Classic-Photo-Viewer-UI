@@ -1,4 +1,5 @@
 #include "av1_restoration.hpp"
+#include "av1_prefilter_frame.hpp"
 #include <iostream>
 namespace {
 void check(bool v){if(!v)throw std::runtime_error("AV1 restoration mismatch");}
@@ -35,5 +36,21 @@ int main(){try{
           stripes[1].y==56&&stripes[1].height==64&&stripes[1].edges==4&&stripes[1].coefficients==mu[1].wiener);
     mu.pop_back();reject([&]{cpv::av1_wiener_stripes(ms,mf,mh,mu);});
     mu.push_back(mu[0]);reject([&]{cpv::av1_wiener_stripes(ms,mf,mh,mu);});
+    // Different pre/post pixels, horizontal unit edge, first stripe
+    // with a single visible row below it (must duplicate that row).
+    cpv::Av1RestorationInput in;
+    auto& pre=in.deblocked;pre.sequence.depth=8;pre.sequence.mono=1;pre.plane_count=1;
+    pre.frame.width=pre.frame.upscaled_width=16;pre.frame.height=57;
+    auto& plane=pre.planes[0];plane.width=16;plane.height=57;plane.stride=16;plane.padded_height=64;
+    plane.pixels.resize(16*64,250);
+    for(unsigned y=0;y<57;++y)for(unsigned x=0;x<16;++x)plane.pixels[y*16+x]=y+x;
+    in.cdef=pre;for(unsigned y=0;y<57;++y)for(unsigned x=0;x<16;++x)in.cdef.planes[0].pixels[y*16+x]+=100;
+    cpv::Av1WienerStripe stripe{0,8,0,8,56,9,{}};
+    auto halo=cpv::av1_wiener_halo(in,stripe);check(halo.size()==14*62);
+    check(halo[0]==105&&halo[3]==108&&halo[13]==115);
+    check(halo[59*14]==61&&halo[60*14]==61&&halo[61*14]==61);
+    stripe.y=56;stripe.height=1;stripe.edges=5;halo=cpv::av1_wiener_halo(in,stripe);
+    check(halo[0]==59&&halo[14]==59&&halo[28]==60&&halo[42]==161&&halo[84]==161);
+    stripe.edges=4;reject([&]{cpv::av1_wiener_halo(in,stripe);});
     std::cout<<"AV1 restoration: CDF isolation, Wiener/SGR coefficients, unit geometry and bounds PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

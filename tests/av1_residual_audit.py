@@ -891,6 +891,25 @@ int cpv_wiener_case_16(int d,int w,int h,int edges,const int *c,const int *input
             for(int k=0;k<3;k++)printf(" %d",lr->filter_v[k]);
             for(int k=0;k<3;k++)printf(" %d",lr->filter_h[k]);
             putchar(10);
+            /* Observe actual saved boundary/left buffers and current
+               input before invoking the independently built Wiener DSP. */
+            const ptrdiff_t st=PXSTRIDE(stride);
+            printf("RH %d %d %d %d %d %d",plane,y,x,unit_w,stripe_h,edges);
+            for(int j=-3;j<stripe_h+3;j++)for(int i=-3;i<unit_w+3;i++){
+                int xx=i,yy=j;
+                if(xx<0&&!(edges&LR_HAVE_LEFT))xx=0;
+                if(xx>=unit_w&&!(edges&LR_HAVE_RIGHT))xx=unit_w-1;
+                const pixel *line=NULL;
+                if(j<0&&(edges&LR_HAVE_TOP))line=lpf+(j==-1)*st;
+                else if(j>=stripe_h&&(edges&LR_HAVE_BOTTOM))line=lpf+(6+(j>stripe_h))*st;
+                else{
+                    if(yy<0)yy=0;
+                    if(yy>=stripe_h)yy=stripe_h-1;
+                }
+                unsigned v=line?line[xx]:xx<0?left[yy][4+xx]:p[yy*st+xx];
+                printf(" %u",v);
+            }
+            putchar(10);
         }
 """+anchor)
     path.write_text(s)
@@ -2792,6 +2811,90 @@ def real_restoration_map(build,root,fixtures,manifest,rows,report,save):
     print("Strict real restoration map qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
     return result
 
+def wiener_halo_records(raw,native=False):
+    records={}
+    lines=raw.decode("ascii").splitlines()
+    if native:require(lines and lines[-1]=="DONE" and lines.count("DONE")==1,"Wiener halo completion")
+    for line in lines:
+        if not line.startswith("RH "):
+            if native:require(line=="DONE","Wiener halo marker")
+            continue
+        v=tuple(map(int,line.split()[1:]))
+        require(len(v)>=6,"Wiener halo extent")
+        p,y,x,w,h,e=v[:6]
+        require(0<=p<3 and min(y,x)>=0 and 0<w<=384 and 0<h<=64 and 0<=e<16 and
+                len(v)==6+(w+6)*(h+6),"Wiener halo geometry")
+        require(v[:3] not in records,"Wiener halo duplicate")
+        records[v[:3]]=v
+    return records
+
+def real_wiener_halo(build,root,fixtures,manifest,rows,report,save):
+    result={"status":"MISMATCH","corpus":len(rows),"files":0,"active_files":0,"inactive_files":0,
+            "stripes":0,"samples":0,"center_samples":0,"saved_rows_samples":0,"edge_replication_samples":0,
+            "planes":[],"depths":[],"masks":[],"rows":[]}
+    report["real_wiener_halo"]=result
+    pre={r["file"]:r for r in manifest["real_prefilter_frames"]["rows"]}
+    maps={r["file"]:r for r in manifest["real_restoration_map"]["rows"]}
+    require(len(rows)==len(pre)==len(maps)==51,"Wiener halo corpus identity")
+    planes=set();depths=set();masks=set()
+    for row in rows:
+        src=fixtures/reconstruction_identity(row);stem=root/src.stem
+        raw=stem.with_suffix(".reference.txt").read_bytes()
+        require(digest(raw)==row["reference_sha256"] and digest(src.read_bytes())==row["sha256"] and
+                maps[src.name]["status"]=="EXACT","Wiener halo fixture identity")
+        ref=wiener_halo_records(raw)
+        stripes={k[1:]:v for k,v in restoration_map_records(raw).items() if k[0]=="RW"}
+        require(ref.keys()==stripes.keys() and len(ref)==maps[src.name]["stripes"] and
+                all(v[:6]==stripes[k][:6] for k,v in ref.items()),"Wiener halo stripe identity")
+        canonical=("".join("RH "+" ".join(map(str,v))+"\n" for _,v in sorted(ref.items()))+"DONE\n").encode("ascii")
+        obu=stem.with_suffix(".wiener-halo.obu")
+        run([build/"avif_container_probe",src,obu])
+        require(digest(obu.read_bytes())==row["obu_sha256"],"Wiener halo OBU identity")
+        native=run([build/"av1_residual_trace_probe",obu,"--wiener-halo"],timeout=90,check=False);obu.unlink()
+        stem.with_suffix(".wiener-halo-reference.txt").write_bytes(canonical)
+        stem.with_suffix(".wiener-halo-native.txt").write_bytes(native.stdout)
+        stem.with_suffix(".wiener-halo-error.txt").write_bytes(native.stderr)
+        entry={"file":src.name,"sha256":row["sha256"],"obu_sha256":row["obu_sha256"],
+               "status":"MISMATCH","exit":native.returncode,"stripes":len(ref),"samples":sum(len(v)-6 for v in ref.values()),
+               "native_sha256":digest(native.stdout),"reference_sha256":digest(canonical),
+               "error":native.stderr.decode(errors="replace")[-2000:]}
+        result["rows"].append(entry);save()
+        require(native.returncode==0,"native Wiener halo failed: "+src.name+" "+entry["error"])
+        got=wiener_halo_records(native.stdout,True)
+        if got!=ref or native.stdout!=canonical:
+            k=next((k for k in sorted(set(got)|set(ref)) if got.get(k)!=ref.get(k)),None)
+            a,b=got.get(k),ref.get(k)
+            i=next((i for i,(u,v) in enumerate(zip(a,b)) if u!=v),None) if a and b else None
+            entry["first_difference"]={"key":k,"token":i,"native":a[i:i+1] if a and i is not None else None,
+                                       "reference":b[i:i+1] if b and i is not None else None}
+            save();raise RuntimeError("Wiener halo mismatch: "+src.name+" "+str(entry["first_difference"]))
+        fmt=pre[src.name]["format"];d=12 if fmt.endswith("12le") else 10 if fmt.endswith("10le") else 8
+        for p,y,x,w,h,e,*v in ref.values():
+            require(all(0<=n<(1<<d) for n in v),"Wiener halo sample range")
+            planes.add(p);depths.add(d);masks.add(e)
+            result["center_samples"]+=w*h
+            result["saved_rows_samples"]+=3*(w+6)*(bool(e&4)+bool(e&8))
+            # Count replicated edge positions once, not separate axes.
+            result["edge_replication_samples"]+=sum(
+                (j<0 and not e&4) or (j>=h and not e&8) or
+                (i<0 and not e&1) or (i>=w and not e&2)
+                for j in range(-3,h+3) for i in range(-3,w+3))
+        entry["status"]="EXACT";result["files"]+=1;result["stripes"]+=len(ref);result["samples"]+=entry["samples"]
+        result["active_files"]+=bool(ref);result["inactive_files"]+=not ref
+        save()
+        print("Native real Wiener halo",src.name,"EXACT",entry["stripes"],entry["samples"],flush=True)
+    result.update(planes=sorted(planes),depths=sorted(depths),masks=sorted(masks))
+    save()
+    require(result["files"]==len(rows) and result["stripes"]==manifest["real_restoration_map"]["stripes"] and
+            result["center_samples"]==manifest["real_restoration_map"]["samples"] and
+            result["active_files"]==manifest["real_restoration_map"]["wiener_files"] and
+            result["samples"]>result["center_samples"]>0 and result["saved_rows_samples"]>0 and
+            result["edge_replication_samples"]>0 and depths=={8,10,12} and {1,2}<=planes,
+            "Wiener halo real coverage")
+    result["status"]="PASS"
+    print("Strict real Wiener halo qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
+    return result
+
 def real_deblock_map(build,root,fixtures,rows,report,save):
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"active_files":0,"inactive_files":0,
             "edges":0,"multi_tile_active":0,"planes":[],"directions":[],"widths":[],"levels":[],"rows":[]}
@@ -3132,7 +3235,7 @@ def real_palette_prediction(root,rows,report,save):
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "PX ", "LF ", "CM ", "CA ", "RU ", "RW ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
+        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "PX ", "LF ", "CM ", "CA ", "RU ", "RW ", "RH ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -4797,6 +4900,7 @@ def main():
         manifest["real_cdef_frames"]=real_cdef_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         report["wiener_kernel"]=manifest["wiener_kernel"]=independent_wiener(build,root,fixtures)
         manifest["real_restoration_map"]=real_restoration_map(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
+        manifest["real_wiener_halo"]=real_wiener_halo(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

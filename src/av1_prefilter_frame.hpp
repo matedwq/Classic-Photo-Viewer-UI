@@ -3,6 +3,7 @@
 #include "av1_tile_group.hpp"
 #include "av1_deblock_map.hpp"
 #include "av1_cdef_map.hpp"
+#include "av1_restoration.hpp"
 namespace cpv {
 // Full coded frame before Deblock/CDEF/Restoration, super-resolution and
 // grain. Width/height are visible; stride/padded_height are the MI raster.
@@ -49,4 +50,14 @@ Av1CdefInput decode_av1_cdef_input(std::span<const std::uint8_t> item);
 Av1PrefilterFrame av1_cdef_frame(const Av1CdefInput&);
 // Native single-pass decode, Deblock and CDEF. Restoration/superres/grain deferred.
 Av1PrefilterFrame decode_av1_cdef_frame(std::span<const std::uint8_t> item);
+struct Av1RestorationInput {
+    Av1PrefilterFrame deblocked,cdef;
+    std::vector<Av1WienerStripe> wiener;
+};
+// Single entropy pass; retain the two distinct immutable filter sources.
+// No restoration is applied by this function.
+Av1RestorationInput decode_av1_restoration_input(std::span<const std::uint8_t> item);
+// Explicit three-sample halo, with picture-edge replication and saved
+// two-row pre-CDEF stripe boundaries. Coordinates are plane pixels.
+std::vector<std::uint16_t> av1_wiener_halo(const Av1RestorationInput&,const Av1WienerStripe&);
 }
