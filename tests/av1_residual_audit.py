@@ -2295,6 +2295,100 @@ def real_deblock_map(build,root,fixtures,rows,report,save):
     print("Strict real Deblock map qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
     return result
 
+def deblocked_reference(raw,w,h,d,mono,sx,sy):
+    n=1 if mono else 3
+    sizes=[((w+(1<<(sx if p else 0))-1)>>(sx if p else 0),
+            (h+(1<<(sy if p else 0))-1)>>(sy if p else 0)) for p in range(n)]
+    samples=sum(a*b for a,b in sizes)
+    require(len(raw)==samples*(1 if d==8 else 2),"Deblock independent YUV extent")
+    values=list(raw) if d==8 else list(struct.unpack("<"+"H"*samples,raw))
+    require(all(0<=v<(1<<d) for v in values),"Deblock independent sample range")
+    lines=[f"DF {d} {mono} {sx} {sy} {w} {h} {n}\n"];offset=0
+    for p,(vw,vh) in enumerate(sizes):
+        for y in range(vh):
+            lines.append(f"DR {p} {y} "+" ".join(map(str,values[offset:offset+vw]))+"\n")
+            offset+=vw
+    return "".join(lines+["DONE\n"]).encode("ascii"),values
+
+def real_deblocked_frames(build,root,fixtures,exe,manifest,rows,report,save):
+    result={"status":"MISMATCH","corpus":len(rows),"files":0,"samples":0,"changed_samples":0,
+            "changed_files":0,"unchanged_files":0,"active_files":0,"inactive_files":0,
+            "multi_tile_changed":0,"depths":[],"layouts":[],"rows":[]}
+    report["real_deblocked_frames"]=result
+    pf={x["file"]:x for x in manifest["real_prefilter_frames"]["rows"]}
+    dm={x["file"]:x for x in manifest["real_deblock_map"]["rows"]}
+    require(len(rows)==len(pf)==len(dm)==51,"Deblock frame corpus identity")
+    depths=set();layouts=set()
+    for row in rows:
+        src=fixtures/reconstruction_identity(row);stem=root/src.stem
+        pre=pf[src.name];edge=dm[src.name]
+        require(pre["status"]==edge["status"]=="EXACT" and
+                pre["sha256"]==edge["sha256"]==row["sha256"]==digest(src.read_bytes()) and
+                pre["obu_sha256"]==edge["obu_sha256"]==row["obu_sha256"],"Deblock original identity")
+        w,h,fmt=pre["width"],pre["height"],pre["format"]
+        d=12 if fmt.endswith("12le") else 10 if fmt.endswith("10le") else 8
+        formats={"gray":(1,0,0),"yuv420p":(0,1,1),"yuv422p":(0,1,0),"yuv444p":(0,0,0)}
+        mono,sx,sy=formats[fmt[:-4] if d!=8 else fmt]
+        obu=stem.with_suffix(".deblocked.obu");ivf=stem.with_suffix(".deblocked.ivf")
+        run([build/"avif_container_probe",src,obu]);payload=obu.read_bytes()
+        require(digest(payload)==row["obu_sha256"],"Deblock frame payload identity")
+        ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",w,h,1,1,1,0)+
+                        struct.pack("<IQ",len(payload),0)+payload)
+        # Independently decoded visible YUV, with grain disabled and only
+        # Deblock enabled. Verify the filters-off baseline independently too.
+        refs=[]
+        for mode in ("none","deblock"):
+            yuv=stem.with_suffix("."+mode+".yuv")
+            run([exe,"--threads","1","--framedelay","1","--demuxer","ivf","--muxer","yuv",
+                 "--filmgrain","0","--inloopfilters",mode,"-i",ivf,"-o",yuv],timeout=90)
+            refs.append(deblocked_reference(yuv.read_bytes(),w,h,d,mono,sx,sy));yuv.unlink()
+        before,base=refs[0];expected,after=refs[1]
+        raw=stem.with_suffix(".prefilter-reference.txt").read_bytes()
+        require(digest(raw)==pre["reference_sha256"],"Deblock prefilter trace identity")
+        visible=[];dims={}
+        for line in raw.decode("ascii").splitlines():
+            v=line.split()
+            if v[0]=="PL":p,vw,vh,_,_=map(int,v[1:]);dims[p]=(vw,vh)
+            elif v[0]=="PR":
+                p,y=map(int,v[1:3]);vw,vh=dims[p]
+                if y<vh:visible.extend(map(int,v[3:3+vw]))
+        require(visible==base and len(base)==pre["visible_samples"],"independent unfiltered YUV mismatch: "+src.name)
+        changed=sum(x!=y for x,y in zip(base,after))
+        require(edge["edges"] or not changed,"inactive Deblock oracle changed samples")
+        native=run([build/"av1_residual_trace_probe",obu,"--deblocked-frame"],timeout=90,check=False)
+        obu.unlink();ivf.unlink()
+        stem.with_suffix(".deblocked-reference.txt").write_bytes(expected)
+        stem.with_suffix(".deblocked-native.txt").write_bytes(native.stdout)
+        stem.with_suffix(".deblocked-error.txt").write_bytes(native.stderr)
+        entry={"file":src.name,"sha256":row["sha256"],"obu_sha256":row["obu_sha256"],"status":"MISMATCH",
+               "exit":native.returncode,"samples":len(after),"changed_samples":changed,"edges":edge["edges"],
+               "native_sha256":digest(native.stdout),"reference_sha256":digest(expected),
+               "unfiltered_sha256":digest(before),"error":native.stderr.decode(errors="replace")[-2000:]}
+        result["rows"].append(entry);save()
+        require(native.returncode==0,"native Deblock frame failed: "+src.name+" "+entry["error"])
+        if native.stdout!=expected:
+            a=native.stdout.decode("ascii").splitlines();b=expected.decode("ascii").splitlines()
+            i=next((i for i,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)))
+            av=a[i].split() if i<len(a) else [];bv=b[i].split() if i<len(b) else []
+            j=next((j for j,(x,y) in enumerate(zip(av,bv)) if x!=y),min(len(av),len(bv)))
+            entry["first_difference"]={"line":i,"plane_row":bv[:3],"token":j,"native":av[j:j+1],"reference":bv[j:j+1]}
+            save();raise RuntimeError("Deblock frame mismatch: "+src.name+" "+str(entry["first_difference"]))
+        entry["status"]="EXACT";result["files"]+=1;result["samples"]+=len(after)
+        result["changed_samples"]+=changed;result["changed_files"]+=bool(changed)
+        result["unchanged_files"]+=not changed;result["active_files"]+=bool(edge["edges"])
+        result["inactive_files"]+=not edge["edges"];result["multi_tile_changed"]+=bool(changed) and row["coverage"]["tiles"]>1
+        depths.add(d);layouts.add((mono,sx,sy));save()
+        print("Native integrated Deblock",src.name,"EXACT",len(after),changed,flush=True)
+    result.update(depths=sorted(depths),layouts=[list(x) for x in sorted(layouts)])
+    require(result["files"]==len(rows) and result["samples"]==manifest["real_prefilter_frames"]["visible_samples"] and
+            result["active_files"]==manifest["real_deblock_map"]["active_files"] and
+            result["inactive_files"]==manifest["real_deblock_map"]["inactive_files"] and
+            result["changed_files"]>0 and result["unchanged_files"]>0 and result["changed_samples"]>0 and
+            result["multi_tile_changed"]>0 and depths=={8,10,12} and len(layouts)==4,"Deblock integrated coverage")
+    result["status"]="PASS"
+    print("Strict integrated Deblock frame qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
+    return result
+
 def real_prefilter_frames(build,root,fixtures,manifest,rows,report,save):
     _,fp,env=screen_tools(build,manifest["revision"])
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"samples":0,
@@ -4066,6 +4160,7 @@ def main():
         report["deblock_kernel"]=manifest["deblock_kernel"]=independent_deblock(build,root,fixtures)
         report["deblock_levels"]=manifest["deblock_levels"]=independent_deblock_levels(build,root,fixtures)
         manifest["real_deblock_map"]=real_deblock_map(build,root,fixtures,[*edge_rows,*half_rows],report,save)
+        manifest["real_deblocked_frames"]=real_deblocked_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

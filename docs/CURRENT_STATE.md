@@ -462,9 +462,15 @@ Native keyframe level derivation with ordered clipping, segment feature ALT_LF, 
 
 FAST PASS [49273126492](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49273126492), source 6aa9fcf5b6c2e1da8a6fbd82705a80603cdd0fc6c6cc34173bea4e941e287b3c, Linux 151596245784 and Windows 151600027889 44/44 each. Independent levels 16384 cases, 65536 exact values, 6362 active and 10022 zero, same-run SHA256 e2924673cee8c3a12986a48f85499f931c74ec2f0815d0fb9b6cae700983ed78. Deblock kernel and 51 full prefilter AVIF unchanged and PASS.
 
-## P3.3e.1b.2 — TESTING (real decoded Deblock edge map)
+## P3.3e.1b.2 — PASS (real decoded Deblock edge map)
 
 Native map probe decodes all actual TX and verifies range termination; padded cells are validated but boundary enumeration is restricted to visible MI extents. Pinned independent lf_apply scalar dispatch instrumentation records actual active edge coordinates, direction, width and selected level after tile boundary reconciliation. Strict canonical equality over all 51 existing AVIF, including inactive maps, requires all planes/directions/widths, active multi-tile and level diversity, Windows same-run hash. Reports first missing/extra/different edge. No actual frame filtering yet, no local build; additional targeted coverage may be needed if real corpus lacks active chroma or widths. Prior gates unchanged. Main/stable/UI untouched.
+
+FAST PASS [49276595978](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49276595978), source 5146efc7ac32c658d562e5c64f393a605d776cc17bfe6025b2b68c3b5eb9ec4f, Linux 151608253206 and Windows 151611313318 44/44 each. 51/51 real map exact, 41564 active edges, 23 active/28 inactive files, 4 active multi-tile, all planes/directions/widths, 19 observed levels; Windows same-run SHA256 and all prior gates PASS.
+
+## P3.3e.1c — TESTING (integrated native Deblock frame)
+
+Native single-pass tile reconstruction plus decoded edge-map collection, validated frame and edge preflight, per-plane SB-row scheduling (vertical then horizontal), scalar native filtering over padded MI storage. No second native entropy decode. Independent pinned dav1d raw YUV with only Deblock enabled, film grain disabled, CDEF/restoration disabled; all-filters-off visible output checked against qualified prefilter raster. 51 real AVIF, visible samples exact required, changed/unchanged and active multi-tile coverage, Windows same-run hashes; padding after Deblock not independently qualified, superres remains deferred. Existing CTest extended with edge ordering/duplicate/bounds and no-op checks. No local compilation; CI pending. No GUI integration, Main/stable/runtime dependencies unchanged.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.

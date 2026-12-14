@@ -2,6 +2,8 @@
 #include "av1_grain_header.hpp"
 #include <algorithm>
 #include <utility>
+#include <memory>
+#include <tuple>
 namespace cpv {
 namespace {
 void validate_axis(const std::vector<unsigned>& starts,unsigned end,unsigned sb){
@@ -66,7 +68,49 @@ Av1PrefilterFrame Av1PrefilterAssembler::finish(){
     if(finished_||next_!=count_)throw std::runtime_error("AV1 prefilter incomplete frame");
     finished_=true;return std::move(result_);
 }
-Av1PrefilterFrame decode_av1_prefilter_frame(std::span<const std::uint8_t> data){
+void av1_deblock_frame(Av1PrefilterFrame& frame,std::vector<Av1DeblockBoundary> edges,unsigned sharpness){
+    const auto& s=frame.sequence;const auto& f=frame.frame;
+    if((s.depth!=8&&s.depth!=10&&s.depth!=12)||s.mono>1||s.sx>1||s.sy>s.sx||s.sb128>1||
+       frame.plane_count!=(s.mono?1u:3u)||sharpness>7||!f.width||!f.height||
+       f.width>65536||f.height>65536||f.mi_cols!=2*((f.width+7)/8)||f.mi_rows!=2*((f.height+7)/8))
+        throw std::runtime_error("AV1 deblock frame geometry");
+    for(unsigned p=0;p<frame.plane_count;++p){
+        const auto& a=frame.planes[p];const unsigned sx=p?s.sx:0,sy=p?s.sy:0;
+        if(a.width!=((f.width+(1u<<sx)-1)>>sx)||a.height!=((f.height+(1u<<sy)-1)>>sy)||
+           a.stride!=(4*f.mi_cols>>sx)||a.padded_height!=(4*f.mi_rows>>sy)||
+           a.pixels.size()!=std::size_t(a.stride)*a.padded_height||
+           std::any_of(a.pixels.begin(),a.pixels.end(),[&](auto v){return v>=(1u<<s.depth);}))
+            throw std::runtime_error("AV1 deblock frame plane");
+    }
+    // Preflight before mutating; MI padding supplies the filter support.
+    for(const auto& e:edges){
+        if(e.plane>=frame.plane_count||!e.level||e.level>63||
+           (e.edge!=Av1DeblockEdge::vertical&&e.edge!=Av1DeblockEdge::horizontal)||
+           (e.width!=4&&(e.plane?e.width!=6:(e.width!=8&&e.width!=16)))||(e.x|e.y)%4)
+            throw std::runtime_error("AV1 deblock frame edge");
+        const auto& a=frame.planes[e.plane];const unsigned radius=e.width==16?7:e.width/2;
+        if(e.x>=a.width||e.y>=a.height||
+           (e.edge==Av1DeblockEdge::vertical?
+            (e.x<radius||a.stride-e.x<radius||a.padded_height-e.y<4):
+            (e.y<radius||a.padded_height-e.y<radius||a.stride-e.x<4)))
+            throw std::runtime_error("AV1 deblock frame edge extent");
+    }
+    auto key=[&](const Av1DeblockBoundary& e){
+        const unsigned sbheight=(64u<<s.sb128)>>(e.plane?s.sy:0);
+        const bool hor=e.edge==Av1DeblockEdge::horizontal;
+        return std::tuple(e.plane,e.y/sbheight,hor,hor?e.y:e.x,hor?e.x:e.y);
+    };
+    std::sort(edges.begin(),edges.end(),[&](const auto& a,const auto& b){return key(a)<key(b);});
+    for(std::size_t i=1;i<edges.size();++i)
+        if(key(edges[i-1])==key(edges[i]))throw std::runtime_error("AV1 deblock frame duplicate edge");
+    for(const auto& e:edges){
+        auto& a=frame.planes[e.plane];
+        av1_deblock_edge(a.pixels,a.stride,a.padded_height,a.stride,e.x,e.y,e.edge,
+                         s.depth,e.width,e.level,sharpness);
+    }
+}
+namespace {
+Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock){
     const auto obus=parse_av1_obus(data);
     const Av1Obu* seq=nullptr;const Av1Obu* frame=nullptr;
     for(const auto& o:obus){
@@ -84,14 +128,24 @@ Av1PrefilterFrame decode_av1_prefilter_frame(std::span<const std::uint8_t> data)
     const auto g=parse_av1_grain_header(payload,s,f,fh,frame->type);
     const auto groups=collect_av1_tile_groups(data,t,g.header_bytes);
     Av1PrefilterAssembler result(s,f,t);
+    std::unique_ptr<Av1DeblockMap> map;
+    if(deblock)map=std::make_unique<Av1DeblockMap>(s,f,q,fh);
     for(const auto& group:groups)for(const auto& v:group.tiles){
         Av1RangeDecoder decoder(data.subspan(v.offset,v.size),!f.disable_cdf);
         Av1TileResidualReader reader(decoder,s,f,q,fh,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
         Av1TileReconstruction tile(s,f,q,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
-        while(reader.next([&](const Av1LeafPrefix& l,const Av1ResidualUnit& u){tile.write(l,u);})){}
+        while(reader.next([&](const Av1LeafPrefix& l,const Av1ResidualUnit& u){
+            tile.write(l,u);if(map)map->add(l,u.geometry);
+        })){}
+
         tile.finish();decoder.finish();
         result.add(v,tile);
     }
-    return result.finish();
+    auto frame_result=result.finish();
+    if(map)av1_deblock_frame(frame_result,map->finish(),fh.sharpness);
+    return frame_result;
 }
+}
+Av1PrefilterFrame decode_av1_prefilter_frame(std::span<const std::uint8_t> data){return decode_frame(data,false);}
+Av1PrefilterFrame decode_av1_deblocked_frame(std::span<const std::uint8_t> data){return decode_frame(data,true);}
 }

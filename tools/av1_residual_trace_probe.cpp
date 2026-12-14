@@ -24,13 +24,28 @@ int main(int argc,char** argv){try{
     const bool reconstruct=argc==3&&std::string(argv[2])=="--reconstruct";
     const bool prefilter=argc==3&&std::string(argv[2])=="--prefilter-frame";
     const bool deblock_map=argc==3&&std::string(argv[2])=="--deblock-map";
-    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map]");
+    const bool deblocked=argc==3&&std::string(argv[2])=="--deblocked-frame";
+    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame]");
     std::ifstream f(std::filesystem::path(argv[1]),std::ios::binary|std::ios::ate);
     if(!f)throw std::runtime_error("input open");
     const auto n=f.tellg();
     if(n<=0||n>std::streamoff(256u*1024u*1024u))throw std::runtime_error("input bounds");
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(n));f.seekg(0);
     if(!f.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())))throw std::runtime_error("input read");
+    if(deblocked){
+        const auto frame=cpv::decode_av1_deblocked_frame(bytes);
+        const auto& s=frame.sequence;const auto& f=frame.frame;
+        std::cout<<"DF "<<s.depth<<' '<<s.mono<<' '<<(s.mono?0:s.sx)<<' '<<(s.mono?0:s.sy)<<' '<<f.width<<' '<<f.height<<' '<<frame.plane_count<<'\n';
+        for(unsigned p=0;p<frame.plane_count;++p){
+            const auto& a=frame.planes[p];
+            for(unsigned y=0;y<a.height;++y){
+                std::cout<<"DR "<<p<<' '<<y;
+                for(unsigned x=0;x<a.width;++x)std::cout<<' '<<a.pixels[std::size_t(y)*a.stride+x];
+                std::cout<<'\n';
+            }
+        }
+        std::cout<<"DONE\n";return 0;
+    }
     if(prefilter){
         const auto frame=cpv::decode_av1_prefilter_frame(bytes);
         const auto& s=frame.sequence;const auto& f=frame.frame;

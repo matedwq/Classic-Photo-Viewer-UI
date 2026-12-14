@@ -1,6 +1,7 @@
 #pragma once
 #include "av1_reconstruct.hpp"
 #include "av1_tile_group.hpp"
+#include "av1_deblock_map.hpp"
 namespace cpv {
 // Full coded frame before Deblock/CDEF/Restoration, super-resolution and
 // grain. Width/height are visible; stride/padded_height are the MI raster.
@@ -29,4 +30,10 @@ public:
 // Native coded keyframe item decode. Every tile must complete entropy
 // termination before being copied. No container or GUI dispatch here.
 Av1PrefilterFrame decode_av1_prefilter_frame(std::span<const std::uint8_t> item);
+// In-place Deblock of a complete coded raster, unique active edges.
+// Schedule per SB row: vertical before horizontal.
+void av1_deblock_frame(Av1PrefilterFrame&,std::vector<Av1DeblockBoundary>,unsigned sharpness);
+// Decode once, collect map during reconstruction, then Deblock.
+// CDEF, superres, restoration and grain application remain deferred.
+Av1PrefilterFrame decode_av1_deblocked_frame(std::span<const std::uint8_t> item);
 }
