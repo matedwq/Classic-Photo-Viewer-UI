@@ -1602,7 +1602,7 @@ int main(int argc,char **argv){
     FILE *f=fopen(argv[1],"r");if(!f)return 2;
     int d,w,h,chroma,edges,c[6],v[70*390],n=0;
     while(fscanf(f,"%d%d%d%d%d",&d,&w,&h,&chroma,&edges)==5){
-        if((d!=8&&d!=10&&d!=12)||w<1||w>384||h<1||h>64||chroma<0||chroma>1||edges<0||edges>15)return 3;
+        if((d!=8&&d!=10&&d!=12)||w<1||w>384||h<1||h>64||chroma<0||chroma>1||edges<0||edges>15||(h<6&&(edges&8)))return 3;
         for(int i=0;i<6;i++)if(fscanf(f,"%d",c+i)!=1)return 4;
         for(int i=0;i<(w+6)*(h+6);i++)if(fscanf(f,"%d",v+i)!=1)return 5;
         if(d==8?cpv_wiener_case_8(d,w,h,edges,c,v):cpv_wiener_case_16(d,w,h,edges,c,v))return 6;
@@ -1617,15 +1617,21 @@ int main(int argc,char **argv){
     (root/"wiener-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
     require(link.returncode==0,"Wiener oracle link: "+link.stderr.decode(errors="replace")[-12000:])
     rng=random.Random(0x5749454E);inp=fixtures/"wiener-vectors.txt";meta=[]
-    # Cover small widths, odd extents, 32/56/64 stripe heights,
-    # merged units >256 wide, all availability masks and coefficient extremes.
-    shapes=((1,4),(3,5),(4,4),(5,7),(8,8),(17,9),(32,28),(64,56),(128,64),(256,8),(383,4))
+    # The scalar oracle's startup/short-stripe exit does not consume bottom
+    # saved rows for heights below six when there is no top. Real AV1 never
+    # dispatches a non-final stripe that short: first stripes are 56/28 rows,
+    # later stripes 64/32. Keep full mask coverage on supported primitive
+    # extents; explicitly test short terminal stripes with all 8 legal masks.
+    # No production kernel changes and no mismatch exemptions.
+    shapes=((1,6),(3,6),(4,6),(5,7),(8,8),(17,9),(32,28),(64,56),(128,64),(256,8),(383,6),(32,32))
+    short_shapes=((1,1),(3,2),(4,3),(1,4),(3,5),(4,4),(383,4))
+    geometry_masks=[(w,h,range(16)) for w,h in shapes]+[(w,h,range(8)) for w,h in short_shapes]
     with inp.open("w",encoding="ascii",newline="\n") as stream:
         for d in (8,10,12):
             scale=1<<(d-8);mx=(1<<d)-1
             for chroma in (0,1):
-                for w,h in shapes:
-                    for edges in range(16):
+                for w,h,edge_masks in geometry_masks:
+                    for edges in edge_masks:
                         for pattern in range(5):
                             c=([0]*6 if pattern==0 else [-5,-23,-17,10,8,46] if pattern==1 else
                                [10,8,46,-5,-23,-17] if pattern==2 else
@@ -1650,9 +1656,17 @@ int main(int argc,char **argv){
     a,b=actual.splitlines(),expected.splitlines()
     require(len(a)==len(b)==len(meta),"Wiener vector count")
     changed=unchanged=samples=0;depths=set();masks=set();tap_modes=set();geometries=set()
+    short_cases=0;short_masks=set();short_geometries=set()
     for i,(x,y,case) in enumerate(zip(a,b,meta)):
-        require(x==y,"Wiener mismatch "+str(i)+" "+str(case[:6]))
+        if x!=y:
+            av=x.split();bv=y.split()
+            j=next((j for j,(u,v) in enumerate(zip(av,bv)) if u!=v),min(len(av),len(bv)))
+            raise RuntimeError("Wiener mismatch "+str(i)+" "+str(case[:6])+
+                               " sample "+str(j-1)+" native "+str(av[j:j+1])+" oracle "+str(bv[j:j+1]))
         d,w,h,chroma,edges,pattern,center=case
+        if h<6:
+            require(not edges&8,"invalid short stripe bottom")
+            short_cases+=1;short_masks.add(edges);short_geometries.add((w,h))
         v=x.split();require(len(v)==1+w*h and v[0]==b"W","Wiener record extent")
         got=list(map(int,v[1:]));require(all(0<=z<(1<<d) for z in got),"Wiener range")
         if got!=center:
@@ -1660,10 +1674,13 @@ int main(int argc,char **argv){
             changed+=1;depths.add(d);masks.add(edges);tap_modes.add(chroma);geometries.add((w,h))
         else:unchanged+=1
         samples+=w*h
-    require(actual==expected and len(meta)==5280 and changed and unchanged and depths=={8,10,12} and
-            len(masks)==16 and tap_modes=={0,1} and len(geometries)==len(shapes),"Wiener exact coverage")
+    require(actual==expected and len(meta)==7440 and samples==9184800 and changed and unchanged and depths=={8,10,12} and
+            len(masks)==16 and tap_modes=={0,1} and len(geometries)==19 and
+            short_cases==1680 and short_masks==set(range(8)) and short_geometries==set(short_shapes),
+            "Wiener exact coverage")
     result={"status":"PASS","cases":len(meta),"samples":samples,"changed":changed,"unchanged":unchanged,
-            "depths":[8,10,12],"edge_masks":16,"tap_modes":2,"geometries":len(shapes),
+            "depths":[8,10,12],"edge_masks":16,"tap_modes":2,"geometries":19,
+            "short_cases":short_cases,"short_edge_masks":len(short_masks),"short_geometries":len(short_geometries),
             "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(actual),
             "oracle_sha256":digest(exe.read_bytes())}
     print("Strict independent Wiener kernel PASS",json.dumps(result,sort_keys=True),flush=True)

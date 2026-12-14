@@ -498,9 +498,15 @@ Native CDEF frame function consumes the single-pass decoded Deblock raster and a
 
 FAST PASS [49300557321](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49300557321), source f77b4717bf5ae21cf7c6e32ae6e1e8b7b854b485c037d93ddd5c63f754450bcb, Linux 151691429458 and Windows 151695148709 46/46 each. 51/51 integrated CDEF frames exact, 2694029 visible samples, 71618 changed (Y 31838, U 19865, V 19915), 30 changed/21 unchanged, four multi-tile changed, all depths/layouts, same-run hashes and all prior gates PASS. CDEF closed for current visible corpus.
 
-## P3.3e.3a — TESTING (native Wiener stripe kernel)
+## P3.3e.3a — FAIL (independent oracle stripe-domain mismatch) (native Wiener stripe kernel)
 
 Native separable integer horizontal/vertical Wiener convolution with normative intermediate offset, depth-specific shifts, intermediate clipping and final clipping, bitstream V/H coefficient order and 5/7-tap validation. Immutable explicit three-pixel halo, independent stripe tests use duplicated outer rows and picture-edge replication. Pinned scalar Wiener oracle, 5280 cases, 7938720 output samples, 11 geometries, all 16 edge masks, 8/10/12 bit, luma/chroma and identity/active cases, same-run Windows hashes. No frame restoration scheduling or decoded coefficient integration yet. Large text vector artifacts are test-only. New CTest, no local compile; prior gates retained, Main/stable/UI unchanged.
+
+FAST FAIL [49318562367](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49318562367), source b5d31174f3435ea72ab3caf4edeb54d7263720c163874d3682839ea6df043639, Linux job 151755162049 CTest 47/47, prior real CDEF/Deblock and mandatory gates PASS; independent Wiener mismatch case 42 (depth 8, width 1, height 4, luma, bottom-only mask 8, pattern 2). Windows 151759316153 SKIPPED. The pinned scalar oracle's no-top startup path exits via v3 on height 4/5, bypassing saved bottom rows. This synthetic stripe is outside real AV1 dispatch (nonfinal first stripe 56/28 rows, later 64/32). Cause is a test domain mismatch hypothesis supported by code inspection, not yet a qualified kernel result.
+
+## P3.3e.3a-R1 — TESTING (corrected and expanded Wiener oracle coverage)
+
+Keep production Wiener unchanged. Full 16 masks on 12 supported primitive geometries (height >=6), add seven short terminal geometries including heights 1/2/3 and preserve original short widths/heights with all eight no-bottom masks. Explicitly reject short stripes with bottom flag in both vector readers; compare every generated output, no mismatch exemption. Real stripe heights 28/32/56/64 included, full luma/chroma and depth coverage. 7440 cases, 9184800 samples, 19 geometries, 1680 short terminal cases, Windows same-run hashes required. First differing sample logged. Existing gates unchanged, no local compilation; no next stage until CI passes.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.

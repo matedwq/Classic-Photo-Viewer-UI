@@ -546,7 +546,7 @@ foreach ($row in $cf.rows) {
 }
 Write-Output "Strict integrated CDEF frame qualification: $($cf.files) files, $($cf.samples) samples, $($cf.changed_samples) changed, same-run SHA256 PASS"
 $wk=$manifest.wiener_kernel
-if ($null -eq $wk -or $wk.status -ne 'PASS' -or $wk.cases -ne 5280 -or $wk.samples -ne 7938720 -or $wk.changed -le 0 -or $wk.unchanged -le 0 -or ($wk.changed+$wk.unchanged) -ne $wk.cases -or @($wk.depths).Count -ne 3 -or $wk.edge_masks -ne 16 -or $wk.tap_modes -ne 2 -or $wk.geometries -ne 11) { throw 'Independent Wiener kernel qualification missing' }
+if ($null -eq $wk -or $wk.status -ne 'PASS' -or $wk.cases -ne 7440 -or $wk.samples -ne 9184800 -or $wk.changed -le 0 -or $wk.unchanged -le 0 -or ($wk.changed+$wk.unchanged) -ne $wk.cases -or @($wk.depths).Count -ne 3 -or $wk.edge_masks -ne 16 -or $wk.tap_modes -ne 2 -or $wk.geometries -ne 19 -or $wk.short_cases -ne 1680 -or $wk.short_edge_masks -ne 8 -or $wk.short_geometries -ne 7) { throw 'Independent Wiener kernel qualification missing' }
 $wkIn=Join-Path $root 'wiener-vectors.txt'
 $wkOut=Join-Path (Resolve-Path $BuildDirectory).Path 'wiener-windows.txt'
 $wkProbe=Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_wiener_tests.exe'
