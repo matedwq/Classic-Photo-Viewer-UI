@@ -822,11 +822,57 @@ int cpv_cdef_case_16(int kind,int d,int w,int h,int dir,int p,int s,int dam,int 
                 putchar(10);
 """+anchor)
     path.write_text(s)
+    cdef_apply_hash=digest(path.read_bytes())
+    path=src/"src/looprestoration_tmpl.c"
+    with path.open("a") as stream:
+        stream.write(r"""
+#include <stdio.h>
+#if BITDEPTH == 8
+int cpv_wiener_case_8(int,int,int,int,const int*,const int*);
+int cpv_wiener_case_8(int d,int w,int h,int edges,const int *c,const int *input){
+    if(d!=8)return 1;
+#else
+int cpv_wiener_case_16(int,int,int,int,const int*,const int*);
+int cpv_wiener_case_16(int d,int w,int h,int edges,const int *c,const int *input){
+    if(d!=10&&d!=12)return 1;
+#endif
+    const int stride=w+6;
+    pixel a[70*390],lpf[8*390],left[64][4];
+    pixel *dst=a+3*stride+3,*lp=lpf+3;
+    for(int i=0;i<(h+6)*stride;i++)a[i]=(pixel)input[i];
+    for(int y=0;y<h;y++)for(int x=0;x<4;x++)
+        left[y][x]=dst[y*stride+(x==0?-3:x-4)];
+    /* left[y][1..3] are x=-3,-2,-1; index zero unused. */
+    for(int y=0;y<8;y++){
+        int src_y=y<2?y+1:y>=6?h+3+y-6:0;
+        for(int x=0;x<stride;x++)lpf[y*stride+x]=(pixel)input[src_y*stride+x];
+    }
+    LooprestorationParams params={0};
+    for(int pass=0;pass<2;pass++){
+        const int *v=c+(pass?0:3);
+        int16_t *f=params.filter[pass];
+        for(int k=0;k<3;k++)f[k]=f[6-k]=v[k];
+        f[3]=128-2*(v[0]+v[1]+v[2]);
+#if BITDEPTH == 8
+        if(!pass)f[3]-=128;
+#endif
+    }
+    wiener_c(dst,stride*sizeof(pixel),left,lp,w,h,&params,(enum LrEdgeFlags)edges
+#if BITDEPTH != 8
+        ,(1<<d)-1
+#endif
+    );
+    printf("W");
+    for(int y=0;y<h;y++)for(int x=0;x<w;x++)printf(" %u",(unsigned)dst[y*stride+x]);
+    putchar(10);return 0;
+}
+""")
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
             "itx_tmpl.c": itx_hash, "ipred_tmpl.c":ipred_hash,
             "ipred_prepare_tmpl.c":prepare_hash,"mc_tmpl.c":mc_hash,
             "loopfilter_tmpl.c":lf_hash,"lf_mask.c":mask_hash,"lf_apply_tmpl.c":apply_hash,
-            "cdef_tmpl.c":cdef_hash,"cdef_apply_tmpl.c":digest(path.read_bytes())}
+            "cdef_tmpl.c":cdef_hash,"cdef_apply_tmpl.c":cdef_apply_hash,
+            "looprestoration_tmpl.c":digest(path.read_bytes())}
 
 def build_reference(root):
     src, build = root / "dav1d-source", root / "dav1d-build"
@@ -1543,6 +1589,84 @@ def real_filter_raster(build,root,fixtures,rows,report,save):
     require(actual==ref,"real Filter Intra raster prediction mismatch")
     result.update(status="PASS",input_sha256=digest(inp.read_bytes()),output_sha256=digest(actual))
     print("Strict real filter raster qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def independent_wiener(build,root,fixtures):
+    source=root/"wiener-oracle.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern int cpv_wiener_case_8(int,int,int,int,const int*,const int*);
+extern int cpv_wiener_case_16(int,int,int,int,const int*,const int*);
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *f=fopen(argv[1],"r");if(!f)return 2;
+    int d,w,h,chroma,edges,c[6],v[70*390],n=0;
+    while(fscanf(f,"%d%d%d%d%d",&d,&w,&h,&chroma,&edges)==5){
+        if((d!=8&&d!=10&&d!=12)||w<1||w>384||h<1||h>64||chroma<0||chroma>1||edges<0||edges>15)return 3;
+        for(int i=0;i<6;i++)if(fscanf(f,"%d",c+i)!=1)return 4;
+        for(int i=0;i<(w+6)*(h+6);i++)if(fscanf(f,"%d",v+i)!=1)return 5;
+        if(d==8?cpv_wiener_case_8(d,w,h,edges,c,v):cpv_wiener_case_16(d,w,h,edges,c,v))return 6;
+        n++;
+    }
+    if(!n||!feof(f)||ferror(stdout))return 7;
+    return fclose(f)!=0;
+}
+""")
+    exe=root/"wiener-oracle"
+    link=run(["cc","-O2",source,root/"dav1d-build/src/libdav1d.a","-pthread","-lm","-o",exe],check=False)
+    (root/"wiener-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"Wiener oracle link: "+link.stderr.decode(errors="replace")[-12000:])
+    rng=random.Random(0x5749454E);inp=fixtures/"wiener-vectors.txt";meta=[]
+    # Cover small widths, odd extents, 32/56/64 stripe heights,
+    # merged units >256 wide, all availability masks and coefficient extremes.
+    shapes=((1,4),(3,5),(4,4),(5,7),(8,8),(17,9),(32,28),(64,56),(128,64),(256,8),(383,4))
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for d in (8,10,12):
+            scale=1<<(d-8);mx=(1<<d)-1
+            for chroma in (0,1):
+                for w,h in shapes:
+                    for edges in range(16):
+                        for pattern in range(5):
+                            c=([0]*6 if pattern==0 else [-5,-23,-17,10,8,46] if pattern==1 else
+                               [10,8,46,-5,-23,-17] if pattern==2 else
+                               [rng.randint(-5,10),rng.randint(-23,8),rng.randint(-17,46),
+                                rng.randint(-5,10),rng.randint(-23,8),rng.randint(-17,46)])
+                            if chroma:c[0]=c[3]=0
+                            values=[]
+                            for y in range(h+6):
+                                for x in range(w+6):
+                                    z=(rng.randrange(mx+1) if pattern==0 or pattern==4 else
+                                       mx*((x+y)%2) if pattern==1 else
+                                       min(mx,(x*13+y*7)*scale) if pattern==2 else
+                                       (128+(x//4+y//3)%12)*scale)
+                                    values.append(z)
+                            stream.write(" ".join(map(str,(d,w,h,chroma,edges,*c,*values)))+"\n")
+                            center=[values[(y+3)*(w+6)+x+3] for y in range(h) for x in range(w)]
+                            meta.append((d,w,h,chroma,edges,pattern,center))
+    expected=run([exe,inp],timeout=180).stdout
+    out=root/"wiener-native.txt"
+    run([build/"av1_wiener_tests","--external-vectors",inp,out],timeout=180)
+    actual=out.read_bytes();(root/"wiener-reference.txt").write_bytes(expected)
+    a,b=actual.splitlines(),expected.splitlines()
+    require(len(a)==len(b)==len(meta),"Wiener vector count")
+    changed=unchanged=samples=0;depths=set();masks=set();tap_modes=set();geometries=set()
+    for i,(x,y,case) in enumerate(zip(a,b,meta)):
+        require(x==y,"Wiener mismatch "+str(i)+" "+str(case[:6]))
+        d,w,h,chroma,edges,pattern,center=case
+        v=x.split();require(len(v)==1+w*h and v[0]==b"W","Wiener record extent")
+        got=list(map(int,v[1:]));require(all(0<=z<(1<<d) for z in got),"Wiener range")
+        if got!=center:
+            require(pattern!=0,"Wiener identity changed")
+            changed+=1;depths.add(d);masks.add(edges);tap_modes.add(chroma);geometries.add((w,h))
+        else:unchanged+=1
+        samples+=w*h
+    require(actual==expected and len(meta)==5280 and changed and unchanged and depths=={8,10,12} and
+            len(masks)==16 and tap_modes=={0,1} and len(geometries)==len(shapes),"Wiener exact coverage")
+    result={"status":"PASS","cases":len(meta),"samples":samples,"changed":changed,"unchanged":unchanged,
+            "depths":[8,10,12],"edge_masks":16,"tap_modes":2,"geometries":len(shapes),
+            "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(actual),
+            "oracle_sha256":digest(exe.read_bytes())}
+    print("Strict independent Wiener kernel PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def independent_cdef(build,root,fixtures):
@@ -4554,6 +4678,7 @@ def main():
         manifest["real_cdef_map"]=real_cdef_map(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         manifest["real_cdef_params"]=real_cdef_params(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         manifest["real_cdef_frames"]=real_cdef_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
+        report["wiener_kernel"]=manifest["wiener_kernel"]=independent_wiener(build,root,fixtures)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

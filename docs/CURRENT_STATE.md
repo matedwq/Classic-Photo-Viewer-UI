@@ -492,9 +492,15 @@ Single native entropy pass reconstructs raster, collects Deblock and CDEF maps, 
 
 FAST PASS [49294241388](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49294241388), source db30c1459376231d48f1e875607b9cb9ea273c6cf73cdbb100ce043ad68d138c, Linux 151669302730 and Windows 151672786750 46/46 each. 51/51 real adaptive maps exact, 10316 active blocks, 660224 input samples including 19952 padding, 8070 adjusted strengths, 6779 zero variance, all eight directions, nine observed edge masks, 30 active/21 inactive files; same-run SHA256 and prior gates PASS.
 
-## P3.3e.2c — TESTING (integrated native CDEF raster)
+## P3.3e.2c — PASS (integrated native CDEF raster)
 
 Native CDEF frame function consumes the single-pass decoded Deblock raster and active map, validates picture/blocks, uses immutable full padded source and separate destination, adaptive Y/UV parameters and two-sample halos (including across tiles), absent picture-edge samples marked unavailable. Native order-independence/no-op/duplicate/bounds synthetic checks. Independent pinned raw YUV with Deblock+CDEF enabled (norestoration), film grain disabled, compared to prior independent Deblock-only raster and native complete visible output. Strict 51 AVIF, 2694029 visible samples exact required, changed and unchanged cases, all planes/depths/layouts, changed multi-tile, Windows same-run hashes. Full source copy is a correctness-first implementation; optimize memory later. Chroma halo effect tested via final visible pixel parity, individual halo and post-CDEF padded outputs not independently traced yet. No local compilation, GUI integration, superres/restoration/grain application; Main/stable unchanged.
+
+FAST PASS [49300557321](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49300557321), source f77b4717bf5ae21cf7c6e32ae6e1e8b7b854b485c037d93ddd5c63f754450bcb, Linux 151691429458 and Windows 151695148709 46/46 each. 51/51 integrated CDEF frames exact, 2694029 visible samples, 71618 changed (Y 31838, U 19865, V 19915), 30 changed/21 unchanged, four multi-tile changed, all depths/layouts, same-run hashes and all prior gates PASS. CDEF closed for current visible corpus.
+
+## P3.3e.3a — TESTING (native Wiener stripe kernel)
+
+Native separable integer horizontal/vertical Wiener convolution with normative intermediate offset, depth-specific shifts, intermediate clipping and final clipping, bitstream V/H coefficient order and 5/7-tap validation. Immutable explicit three-pixel halo, independent stripe tests use duplicated outer rows and picture-edge replication. Pinned scalar Wiener oracle, 5280 cases, 7938720 output samples, 11 geometries, all 16 edge masks, 8/10/12 bit, luma/chroma and identity/active cases, same-run Windows hashes. No frame restoration scheduling or decoded coefficient integration yet. Large text vector artifacts are test-only. New CTest, no local compile; prior gates retained, Main/stable/UI unchanged.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.
