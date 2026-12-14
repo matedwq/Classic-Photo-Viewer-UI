@@ -75,9 +75,9 @@ Write-Output "Strict independent raster prediction qualification: $($rp.cases) c
 $pe=$manifest.partition_edges
 if ($null -eq $pe -or $pe.status -ne 'PASS' -or $pe.files -ne 47 -or $pe.leaves -le 0 -or @($pe.masks).Count -lt 4) { throw 'Strict real partition edge qualification missing' }
 $te=$manifest.prediction_edges
-if ($null -eq $te -or $te.status -ne 'PASS' -or $te.files -ne 49 -or $te.ordinary_skip_files -ne 2 -or $te.files_with_prediction -le 0 -or $te.transforms -le $te.skipped -or $te.skipped -lt 640 -or @($te.planes).Count -ne 3 -or @($te.extension_pairs).Count -ne 4 -or @($te.availability_pairs).Count -ne 4) { throw 'Strict real transform edge qualification missing' }
+if ($null -eq $te -or $te.status -ne 'PASS' -or $te.files -ne 50 -or $te.ordinary_skip_files -ne 2 -or $te.edge_filter_disabled_files -ne 1 -or $te.files_with_prediction -le 0 -or $te.transforms -le $te.skipped -or $te.skipped -lt 640 -or @($te.planes).Count -ne 3 -or @($te.extension_pairs).Count -ne 4 -or @($te.availability_pairs).Count -ne 4) { throw 'Strict real transform edge qualification missing' }
 $sm=$manifest.smooth_context
-if ($null -eq $sm -or $sm.status -ne 'PASS' -or $sm.files -ne 49 -or $sm.predictions -ne $te.transforms -or $sm.smooth -le 0 -or $sm.smooth -ge $sm.predictions -or $sm.filtered -le 0 -or $sm.filtered -ge $sm.predictions -or $sm.smooth_filtered -le 0 -or @($sm.smooth_planes).Count -ne 3) { throw 'Strict real smooth neighbor qualification missing' }
+if ($null -eq $sm -or $sm.status -ne 'PASS' -or $sm.files -ne 50 -or $sm.predictions -ne $te.transforms -or $sm.smooth -le 0 -or $sm.smooth -ge $sm.predictions -or $sm.filtered -le 0 -or $sm.filtered -ge $sm.predictions -or $sm.smooth_filtered -le 0 -or $sm.unfiltered -ne 62 -or $sm.smooth_unfiltered -ne 8 -or @($sm.smooth_planes).Count -ne 3) { throw 'Strict real smooth neighbor qualification missing' }
 $out = Join-Path (Resolve-Path $BuildDirectory).Path 'avif-native.obu'
 $rows = @()
 foreach ($row in $manifest.positive) {
@@ -320,6 +320,28 @@ foreach ($row in $manifest.ordinary_intra_skip) {
 }
 if (@($manifest.ordinary_intra_skip | Where-Object { $_.format -eq 'gray' }).Count -ne 1 -or @($manifest.ordinary_intra_skip | Where-Object { $_.format -eq 'yuv420p' }).Count -ne 1) { throw 'Ordinary skip format coverage' }
 Write-Output 'Strict ordinary intra skip qualification: 2/2 AVIF, 640 predictions, same-run SHA256 PASS'
+if (@($manifest.edge_filter_disabled).Count -ne 1) { throw 'Edge filter disabled fixture count' }
+foreach ($row in $manifest.edge_filter_disabled) {
+    if ($row.status -ne 'EXACT' -or $row.exit -ne 0 -or -not $row.blocks.exact -or
+        $row.sequence_flag -ne 0 -or $row.changed_bits -ne 1 -or $row.blocks.prediction_edges -ne 62 -or
+        $row.blocks.prediction_filtered -ne 0 -or $row.blocks.prediction_smooth -ne 8 -or
+        @($row.blocks.prediction_smooth_planes).Count -ne 3 -or
+        $row.pixel_sha256.libdav1d -ne 'a73ac266945e5a920f5df3d2ad0f0ac60d18354a43747c70d35de8c30d0adfd6' -or
+        $row.pixel_sha256.'libaom-av1' -ne $row.pixel_sha256.libdav1d) { throw 'Edge filter disabled reference mismatch' }
+    $src=Source $row
+    Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+    $raw=& $probe $src $out
+    if ($LASTEXITCODE -ne 0 -or (Digest $out) -ne $row.obu_sha256 -or (Digest $src) -ne $row.sha256) { throw "$src filter disabled payload mismatch" }
+    $proc=Start-Process -FilePath $resProbe -ArgumentList ('"{0}"' -f $out) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $resOut -RedirectStandardError $resErr
+    $normalized=[IO.File]::ReadAllText($resOut).Replace([string][char]13+[char]10,[string][char]10)
+    $hash=[Security.Cryptography.SHA256]::Create()
+    try { $resDigest=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($normalized)))).Replace('-','').ToLowerInvariant() }
+    finally { $hash.Dispose() }
+    if ($proc.ExitCode -ne 0 -or $resDigest -ne $row.native_sha256) { throw "$src filter disabled trace mismatch" }
+    Remove-Item -LiteralPath $resOut,$resErr -Force
+    $rows += [pscustomobject]@{file=$row.file;status='PASS';reference_status=$row.status;exit=$row.exit;sha256=$row.sha256;prediction_edges=62}
+}
+Write-Output 'Strict edge filter disabled fixture: 62 predictions, 8 smooth, same-run SHA256 PASS'
 foreach ($row in $manifest.negative) {
     $src = Source $row
     Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
@@ -329,7 +351,7 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
 Write-Output "Strict real partition edge qualification: $($pe.files) files, $($pe.leaves) leaves, same-run traces PASS"
 Write-Output "Strict real transform edge qualification: $($te.files) files, $($te.transforms) predictions including $($te.skipped) skipped blocks, same-run traces PASS"
 Write-Output "Strict real smooth neighbor qualification: $($sm.predictions) predictions, $($sm.smooth) smooth contexts, $($sm.smooth_filtered) smooth+filter, same-run traces PASS"

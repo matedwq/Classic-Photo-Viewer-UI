@@ -2000,6 +2000,129 @@ def ordinary_intra_skip_qualification(build,root,fixtures,manifest,exe,report,sa
     manifest["ordinary_intra_skip"]=rows
     return rows
 
+def edge_filter_disabled_qualification(build,root,fixtures,manifest,exe,report,save):
+    """Paired one-bit sequence-header variant of an already qualified coded AVIF.
+
+    Fixed parent hash and packet coordinates are intentional: never silently
+    mutate a guessed bit in a different encoder output. FFmpeg trace_headers
+    independently identifies bit 73 of the sequence OBU (including OBU
+    header and size) as enable_intra_edge_filter. No tile bytes are changed.
+    Both independent decoders must decode the modified AVIF and agree on
+    the full raster, as verified locally with the same source hash.
+    """
+    parent=next(x for x in report["intrabc_qualification"]
+                if x["file"]=="intrabc-color-edited.avif")
+    original=(fixtures/parent["file"]).read_bytes()
+    require(parent["status"]=="EXACT" and parent["blocks"]["prediction_edges"]==62 and
+            parent["blocks"]["prediction_smooth"]==8 and
+            parent["blocks"]["prediction_smooth_planes"]==[0,1,2] and
+            parent["blocks"]["prediction_filtered"]==62 and
+            digest(original)==parent["sha256"]==
+            "c1e6d81b69de91a24884a2c8f63a676cad9301c97daedf841d336dd5e52f7243",
+            "edge-filter-off parent identity/coverage")
+    ff,fp,env=screen_tools(build,manifest["revision"])
+    def packet_info(src,data):
+        info=json.loads(run([fp,"-v","error","-select_streams","v:0","-show_streams",
+                             "-show_packets","-show_data_hash","sha256","-of","json",src],env=env).stdout)
+        require(len(info["streams"])==len(info["packets"])==1,"filter variant single packet")
+        st,pkt=info["streams"][0],info["packets"][0]
+        require(st["codec_name"]=="av1" and st["pix_fmt"]=="yuv420p" and
+                (st["width"],st["height"])==(512,256),"filter variant format")
+        pos,size=int(pkt["pos"]),int(pkt["size"])
+        require(pos==289 and size==19399 and pos+size==len(data),"filter variant packet bounds")
+        payload=data[pos:pos+size]
+        require(pkt["data_hash"].lower()=="sha256:"+digest(payload),"filter variant packet hash")
+        return payload
+    def header(src):
+        log=run([ff,"-hide_banner","-loglevel","info","-i",src,"-map","0:v:0",
+                 "-c:v","copy","-bsf:v","trace_headers","-f","null","-"],env=env).stderr.decode(errors="replace")
+        return set(re.findall(r"\]\s*(\d+)\s+enable_intra_edge_filter\s+[01]+\s*=\s*([01])\s*$",log,re.M))
+    payload=packet_info(fixtures/parent["file"],original)
+    require(digest(payload)==parent["obu_sha256"]==
+            "b5eb52bde568cbe85282114700c8d66bec64d39f221abaa2d67fd954f8518951" and
+            payload[:13]==bytes.fromhex("0a0b000000043ffffcfff88040") and
+            header(fixtures/parent["file"])=={("73","1")},"filter variant exact source header")
+    # av1C has only its four-byte configuration record, no duplicate sequence OBU.
+    require(original[:289].count(b"av1C")==1,"filter variant av1C count")
+    config=original.index(b"av1C")
+    require(original[config-4:config+8]==bytes.fromhex("0000000c6176314381000c00"),
+            "filter variant av1C identity")
+    bit=73
+    offset=289+bit//8
+    mask=1<<(7-bit%8)
+    require(original[offset]&mask,"filter variant flag initially enabled")
+    data=bytearray(original)
+    data[offset]^=mask
+    data=bytes(data)
+    require(sum((a^b).bit_count() for a,b in zip(original,data))==1 and len(data)==len(original) and
+            digest(data)=="350fcd4c1344f1e99b19dbee0634ffcf8a0a308c99947b38bafe5124ffcdabfc",
+            "filter variant fixed one-bit hash")
+    src=fixtures/"intra-edge-filter-off.avif"
+    src.write_bytes(data)
+    payload=packet_info(src,data)
+    require(digest(payload)=="6d891dd29b3e6a12893d16a3644078a471e67d0e6225efa5b4c92227632086f5" and
+            header(src)=={("73","0")},"filter variant independent disabled header")
+    decoded={}
+    for codec in ("libdav1d","libaom-av1"):
+        pixels=run([ff,"-v","error","-xerror","-err_detect","explode","-c:v",codec,
+                    "-i",src,"-frames:v","1","-pix_fmt","yuv420p","-f","rawvideo","-"],env=env).stdout
+        require(len(pixels)==512*256*3//2,"filter variant decoded raster extent")
+        decoded[codec]=digest(pixels)
+    require(set(decoded.values())=={"a73ac266945e5a920f5df3d2ad0f0ac60d18354a43747c70d35de8c30d0adfd6"},
+            "filter variant independent decoder pixel parity")
+    stem=root/src.stem
+    obu=stem.with_suffix(".obu")
+    ivf=stem.with_suffix(".ivf")
+    run([build/"avif_container_probe",src,obu])
+    require(obu.read_bytes()==payload and src.read_bytes()==data,"filter variant native payload")
+    ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",512,256,1,1,1,0)
+                    +struct.pack("<IQ",len(payload),0)+payload)
+    ref=run([exe,"--threads","1","--framedelay","1","--demuxer","ivf",
+             "--muxer","null","-i",ivf,"-o","/dev/null"],timeout=90)
+    native=run([build/"av1_residual_trace_probe",obu],timeout=90,check=False)
+    stem.with_suffix(".reference.txt").write_bytes(ref.stdout)
+    stem.with_suffix(".native.txt").write_bytes(native.stdout)
+    stem.with_suffix(".native-error.txt").write_bytes(native.stderr)
+    entry={"file":src.name,"format":"yuv420p","sha256":digest(data),"obu_sha256":digest(payload),
+           "parent":parent["file"],"parent_sha256":parent["sha256"],"changed_bits":1,
+           "sequence_flag":0,"pixel_sha256":decoded,"native_sha256":digest(native.stdout),
+           "reference_sha256":digest(ref.stdout),"exit":native.returncode,"status":"MISMATCH"}
+    report["edge_filter_disabled"]=[entry]
+    save()
+    require(native.returncode==0 and native.stdout.rstrip().endswith(b"DONE"),"filter variant native completion")
+    entry["blocks"]=block_compare(native.stdout,ref.stdout,strict_edges=True)
+    entry["coverage"]=native_coverage(native.stdout,1,True)
+    entry["coefficients"]=compare(trace(native.stdout),trace(ref.stdout,True))
+    entry["dequant"]=dequant_compare(native.stdout,ref.stdout)
+    entry["palettes"]=palette_compare(native.stdout,ref.stdout)
+    for side,fn in ((4,inverse4_compare),(8,inverse8_compare),(16,inverse16_compare),
+                    (32,inverse32_compare),(64,inverse64_compare)):
+        entry[f"inverse{side}"]=fn(native.stdout,ref.stdout)
+    save()
+    prior=(root/Path(parent["file"]).stem).with_suffix(".reference.txt").read_bytes()
+    require(digest(prior)==parent["reference_sha256"],"filter variant parent reference identity")
+    pe=prediction_edge_records(ref.stdout)
+    expected={k:v[:7]+[0]+v[8:] for k,v in prediction_edge_records(prior).items()}
+    require(pe==expected and len(pe)==62,"filter variant exact paired prediction metadata")
+    b=entry["blocks"]
+    require(b["exact"] and b["prediction_filtered"]==0 and b["prediction_smooth"]==8 and
+            b["prediction_smooth_filtered"]==0 and b["prediction_smooth_planes"]==[0,1,2] and
+            b["reference_leaves"]==entry["coverage"]["leaves"]==parent["blocks"]["reference_leaves"] and
+            b["skipped"]==entry["coverage"]["skipped_leaves"] and
+            entry["coefficients"]["reference_transforms"]==parent["coefficients"]["reference_transforms"]>0 and
+            entry["coefficients"]["first_difference"] is None and
+            entry["dequant"]["first_difference"] is None and
+            entry["palettes"]["exact"] and
+            all(entry[f"inverse{side}"]["first_difference"] is None for side in (4,8,16,32,64)),
+            "strict disabled edge filter parity")
+    entry["status"]="EXACT"
+    manifest["edge_filter_disabled"]=[entry]
+    obu.unlink()
+    ivf.unlink()
+    save()
+    print("Strict edge filter disabled fixture PASS: 62 predictions, 8 smooth, Y/U/V, dual decoder raster SHA256",flush=True)
+    return [entry]
+
 def comparator_self_test():
     hits,ids=inverse_target_keys([[0,0,0,4,16,0,1,1],[0,0,0,8,32,9,1,-1],
                                    [0,0,0,64,16,0,0,0],[0,0,0,32,8,9,1,0]])
@@ -2359,7 +2482,9 @@ def main():
         print("Strict real partition edge qualification PASS",json.dumps(edge_summary,sort_keys=True),flush=True)
         skip_rows=ordinary_intra_skip_qualification(build,root,fixtures,manifest,exe,report,save)
         edge_rows=edge_rows+skip_rows
-        require(len(edge_rows)==49 and all(x["blocks"]["prediction_edge_exact"] for x in edge_rows),
+        off_rows=edge_filter_disabled_qualification(build,root,fixtures,manifest,exe,report,save)
+        edge_rows=edge_rows+off_rows
+        require(len(edge_rows)==50 and all(x["blocks"]["prediction_edge_exact"] for x in edge_rows),
                 "strict real prediction edge coverage")
         pred_summary={"status":"PASS","files":len(edge_rows),
                       "files_with_prediction":sum(x["blocks"]["prediction_edges"]>0 for x in edge_rows),
@@ -2369,6 +2494,7 @@ def main():
                       "extension_pairs":sorted({p for x in edge_rows for p in x["blocks"]["prediction_edge_pairs"]}),
                       "availability_pairs":sorted({p for x in edge_rows for p in x["blocks"]["prediction_edge_availability"]})}
         pred_summary["ordinary_skip_files"]=len(skip_rows)
+        pred_summary["edge_filter_disabled_files"]=len(off_rows)
         report["prediction_edges"]=pred_summary
         save()
         print("Transform edge coverage observed",json.dumps(pred_summary,sort_keys=True),flush=True)
@@ -2381,13 +2507,16 @@ def main():
                         "smooth":sum(x["blocks"]["prediction_smooth"] for x in edge_rows),
                         "filtered":sum(x["blocks"]["prediction_filtered"] for x in edge_rows),
                         "smooth_filtered":sum(x["blocks"]["prediction_smooth_filtered"] for x in edge_rows),
+                        "unfiltered":sum(x["blocks"]["prediction_edges"]-x["blocks"]["prediction_filtered"] for x in edge_rows),
+                        "smooth_unfiltered":sum(x["blocks"]["prediction_smooth"]-x["blocks"]["prediction_smooth_filtered"] for x in edge_rows),
                         "smooth_planes":sorted({p for x in edge_rows for p in x["blocks"]["prediction_smooth_planes"]})}
         report["smooth_context"]=smooth_summary
         save()
         print("Smooth context coverage observed",json.dumps(smooth_summary,sort_keys=True),flush=True)
         require(smooth_summary["predictions"]>smooth_summary["smooth"]>0 and
                 smooth_summary["predictions"]>smooth_summary["filtered"]>0 and
-                smooth_summary["smooth_filtered"]>0 and smooth_summary["smooth_planes"]==[0,1,2],
+                smooth_summary["smooth_filtered"]>0 and smooth_summary["unfiltered"]==62 and
+                smooth_summary["smooth_unfiltered"]==8 and smooth_summary["smooth_planes"]==[0,1,2],
                 "smooth context coverage diversity")
         smooth_summary["status"]="PASS"
         manifest["smooth_context"]=smooth_summary
