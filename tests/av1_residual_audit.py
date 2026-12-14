@@ -314,6 +314,36 @@ int cpv_basic_pred_16(int depth,int w,int h,int mode,int corner,const int *top,c
     return 0;
 }
 #if BITDEPTH == 8
+int cpv_cfl_8(int,int,int,int,int,int,int,int,int,const int*,const int*,const int*);
+int cpv_cfl_8(int d,int sx,int sy,int w,int h,int vw,int vh,int mode,int alpha,const int *y,const int *top,const int *left){
+    if(d!=8)return 1;
+#else
+int cpv_cfl_16(int,int,int,int,int,int,int,int,int,const int*,const int*,const int*);
+int cpv_cfl_16(int d,int sx,int sy,int w,int h,int vw,int vh,int mode,int alpha,const int *y,const int *top,const int *left){
+    if(d!=10&&d!=12)return 1;
+#endif
+    Dav1dIntraPredDSPContext dsp={0};
+    bitfn(dav1d_intra_pred_dsp_init)(&dsp);
+    _Alignas(16) pixel luma[64*64],dst[32*32],edge[129]={0};
+    _Alignas(16) int16_t ac[32*32];
+    pixel *tl=&edge[64];
+    for(int i=0;i<(vw<<sx)*(vh<<sy);i++)luma[i]=(pixel)y[i];
+    for(int i=0;i<w;i++)tl[i+1]=(pixel)top[i];
+    for(int i=0;i<h;i++)tl[-i-1]=(pixel)left[i];
+    dsp.cfl_ac[sx?(sy?0:1):2](ac,luma,(vw<<sx)*sizeof(pixel),(w-vw)/4,(h-vh)/4,w,h);
+    const int modes[4]={DC_128_PRED,TOP_DC_PRED,LEFT_DC_PRED,DC_PRED};
+#if BITDEPTH == 8
+    dsp.cfl_pred[modes[mode]](dst,w*sizeof(pixel),tl,w,h,ac,alpha);
+#else
+    dsp.cfl_pred[modes[mode]](dst,w*sizeof(pixel),tl,w,h,ac,alpha,(1<<d)-1);
+#endif
+    printf("C");
+    for(int i=0;i<w*h;i++)printf(" %d",(int)ac[i]);
+    for(int i=0;i<w*h;i++)printf(" %u",(unsigned)dst[i]);
+    putchar(10);
+    return 0;
+}
+#if BITDEPTH == 8
 int cpv_palette_pred_8(int d,int w,int h,int n,const int *colors,const int *idx);
 int cpv_palette_pred_8(int d,int w,int h,int n,const int *colors,const int *idx){
     if(d!=8)return 1;
@@ -1240,6 +1270,84 @@ def real_filter_raster(build,root,fixtures,rows,report,save):
     require(actual==ref,"real Filter Intra raster prediction mismatch")
     result.update(status="PASS",input_sha256=digest(inp.read_bytes()),output_sha256=digest(actual))
     print("Strict real filter raster qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def independent_cfl_prediction(build,root,fixtures):
+    source=root/"cfl-oracle-main.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern int cpv_cfl_8(int,int,int,int,int,int,int,int,int,const int*,const int*,const int*);
+extern int cpv_cfl_16(int,int,int,int,int,int,int,int,int,const int*,const int*,const int*);
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *f=fopen(argv[1],"r");
+    if(!f)return 2;
+    int d,sx,sy,w,h,vw,vh,mode,alpha,y[4096],top[32],left[32],count=0;
+    while(fscanf(f,"%d",&d)==1){
+        if(fscanf(f,"%d%d%d%d%d%d%d%d",&sx,&sy,&w,&h,&vw,&vh,&mode,&alpha)!=8||
+           sx<0||sx>1||sy<0||sy>sx||w<4||w>32||h<4||h>32||
+           vw<4||vw>w||vh<4||vh>h||mode<0||mode>3||alpha<-16||alpha>16)return 3;
+        for(int i=0;i<(vw<<sx)*(vh<<sy);i++)if(fscanf(f,"%d",y+i)!=1)return 4;
+        for(int i=0;i<w;i++)if(fscanf(f,"%d",top+i)!=1)return 4;
+        for(int i=0;i<h;i++)if(fscanf(f,"%d",left+i)!=1)return 4;
+        int rc=d==8?cpv_cfl_8(d,sx,sy,w,h,vw,vh,mode,alpha,y,top,left):
+                    cpv_cfl_16(d,sx,sy,w,h,vw,vh,mode,alpha,y,top,left);
+        if(rc)return 5;
+        count++;
+    }
+    if(!feof(f)||!count||ferror(stdout))return 6;
+    return fclose(f)!=0;
+}
+""")
+    oracle=root/"cfl-oracle"
+    link=run(["cc","-O2",source,root/"dav1d-build/src/libdav1d.a","-pthread","-lm","-o",oracle],check=False)
+    (root/"cfl-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"CfL oracle link: "+link.stderr.decode(errors="replace")[-12000:])
+    inp=fixtures/"cfl-vectors.txt"
+    rng=random.Random(0x43464c)
+    meta=[]
+    core=(-16,-15,-8,-1,0,1,8,15,16)
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for d in (8,10,12):
+            mx=(1<<d)-1
+            for sx,sy in ((1,1),(1,0),(0,0)):
+                for w,h in ITX_DIMS:
+                    if max(w,h)>32: continue
+                    for mode in range(4):
+                        alphas=range(-16,17) if (w,h)==(4,4) else core
+                        for k,alpha in enumerate(alphas):
+                            vw=max(4,w//2) if k%4 in (1,3) else w
+                            vh=max(4,h//2) if k%4 in (2,3) else h
+                            lw,lh=vw<<sx,vh<<sy
+                            pattern=(k+mode)%6
+                            y=[(0 if pattern==0 else mx if pattern==1 else
+                                mx*((x+r)%2) if pattern==2 else
+                                (x*71+r*53)%(mx+1) if pattern==3 else
+                                (mx if x==0 and r==0 else 0) if pattern==4 else rng.randrange(mx+1))
+                               for r in range(lh) for x in range(lw)]
+                            top=[rng.randrange(mx+1) for _ in range(w)]
+                            left=[rng.randrange(mx+1) for _ in range(h)]
+                            stream.write(" ".join(map(str,(d,sx,sy,w,h,vw,vh,mode,alpha,*y,*top,*left)))+"\n")
+                            meta.append((d,sx,sy,w,h,vw,vh,mode,alpha))
+    require(len(meta)==5400,"CfL case count")
+    ref=run([oracle,inp],timeout=180)
+    (root/"cfl-reference.txt").write_bytes(ref.stdout)
+    out=root/"cfl-native.txt"
+    run([build/"av1_cfl_prediction_tests","--external-vectors",inp,out],timeout=180)
+    actual=out.read_bytes()
+    a,b=actual.splitlines(),ref.stdout.splitlines()
+    require(len(a)==len(b)==len(meta),"CfL record count")
+    samples=0
+    for i,(x,y,case) in enumerate(zip(a,b,meta)):
+        _,_,_,w,h,*_=case
+        require(len(x.split())==len(y.split())==1+2*w*h and x.startswith(b"C "),"CfL record extent")
+        require(x==y,f"CfL mismatch {i}: {case}")
+        samples+=w*h
+    require(actual==ref.stdout,"CfL byte parity")
+    result={"status":"PASS","cases":len(meta),"ac_samples":samples,"prediction_samples":samples,
+            "sizes":14,"depths":[8,10,12],"layouts":["420","422","444"],"alpha_values":33,"dc_modes":4,
+            "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(actual),"oracle_sha256":digest(oracle.read_bytes())}
+    print("Strict independent CfL prediction PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def independent_palette_prediction(build,root,fixtures):
@@ -2899,6 +3007,8 @@ def main():
         manifest["filter_raster"]=report["filter_raster"]
         report["palette_prediction"]=independent_palette_prediction(build,root,fixtures)
         manifest["palette_prediction"]=report["palette_prediction"]
+        report["cfl_prediction"]=independent_cfl_prediction(build,root,fixtures)
+        manifest["cfl_prediction"]=report["cfl_prediction"]
         edge_rows=report["rows"]+report["intrabc_qualification"]+report["inverse_target_search"]["selected"]
         require(len(edge_rows)==47 and all(x["blocks"]["edge_exact"] and
                 x["blocks"]["edge_records"]==x["blocks"]["reference_leaves"]>0 for x in edge_rows),
