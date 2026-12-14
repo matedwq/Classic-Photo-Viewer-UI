@@ -450,9 +450,15 @@ New native item-level decode API joins completed tiles into a single padded code
 
 FAST PASS [49267108781](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49267108781), source bc6f773e1a3cc472dc88caf114b8fe6f00b44ccef378b429318f7aa2a2f802e3, Linux 151575596221 and Windows 151578705273 42/42 each. Full prefilter frame 51/51 exact, 2733280 samples including 2694029 visible and 39251 padding, 17 odd dimensions, four multi-tile files, all depths/layouts, same-run SHA256. All previous gates PASS. P3.3d closed for current corpus; still not FULL release qualification.
 
-## P3.3e.1a — TESTING (native AV1 Deblock edge kernel)
+## P3.3e.1a — PASS (native AV1 Deblock edge kernel)
 
 Native C++ scalar four-sample edge filtering, 4/6/8/16 classes, 8/10/12-bit, vertical/horizontal, sharpness thresholds, scaled mask/flat/HEV, signed rounding/clipping, validated raster extents and zero-level bypass. New CTest and independent pinned scalar loopfilter oracle; 18432 cases, 1179648 output samples plus threshold parity, 12 levels, 8 sharpness, 8 patterns, two orientations; requires changed/unchanged and active all widths/depths/directions, Windows same-run SHA256. Prior 51 AVIF and all earlier gates retained. This is a kernel only, not decoded edge map/level derivation or frame filtering; P3.3e.1b will implement those, then real Deblock parity. No local compilation, CI pending. Main/stable/UI/runtime dependencies unchanged.
+
+FAST PASS [49270158796](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49270158796), source bf88da1efc881822afab4f7a8be30254436e77237b1e191a5e63f3405165da81, Linux 151586047190 and Windows 151589062243 43/43 each. 18432 independent Deblock vectors, 1179648 samples exact, 7425 changed/11007 unchanged, all widths/depths/directions, same-run SHA256 41bc10cdd09b33e64efe1e5ae87286e57f00934163cb27d244aada4ca4ae4aa6. Prior 51 full native prefilter frames and all earlier gates PASS.
+
+## P3.3e.1b.1 — TESTING (decoded Deblock levels and native TX ownership map)
+
+Native keyframe level derivation with ordered clipping, segment feature ALT_LF, single/multi delta LF, intra reference delta scaling, mono/chroma zero levels, coded-lossless and IntraBC bypass. Independent pinned actual level calculator: 16384 cases/65536 levels, all 64 base levels, segmentation, delta, reference, disabled paths, Windows same-run hash. Frame-wide per-plane TX ownership map and initial candidate boundary enumeration, width by minimum adjacent TX perpendicular extent, current level then neighbor fallback. Synthetic tests for clipping, invalid/duplicate/missing TX and boundary extent; real decoded map qualification and actual filter scheduling remain P3.3e.1b.2/c. Map not yet wired to production frame decode; no full-frame Deblock claim. No local build. Prior 51 AVIF and Deblock kernel gate retained, Main/stable/UI unchanged.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.

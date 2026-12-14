@@ -691,10 +691,37 @@ int cpv_deblock_16(int d,int w,int l,int s,int dir,const int *input){
     return 0;
 }
 """)
+    lf_hash=digest(path.read_bytes())
+    path=src/"src/lf_mask.c"
+    with path.open("a") as stream:
+        stream.write(r"""
+#include <stdio.h>
+int cpv_deblock_levels_case(int,int,int,int,int,const int*);
+int cpv_deblock_levels_case(int mono,int disabled,int seg,int multi,int ref_on,const int *v){
+    Dav1dFrameHeader h={0};
+    h.segmentation.enabled=seg;
+    h.delta.lf.multi=multi;
+    h.loopfilter.mode_ref_delta_enabled=ref_on;
+    h.loopfilter.level_y[0]=disabled?0:v[0];
+    h.loopfilter.level_y[1]=disabled?0:v[1];
+    h.loopfilter.level_u=mono?0:v[2];
+    h.loopfilter.level_v=mono?0:v[3];
+    h.loopfilter.mode_ref_deltas.ref_delta[0]=v[12];
+    const int idx=seg?3:0;
+    Dav1dSegmentationData *a=&h.segmentation.seg_data.d[idx];
+    a->delta_lf_y_v=v[8];a->delta_lf_y_h=v[9];a->delta_lf_u=v[10];a->delta_lf_v=v[11];
+    int8_t delta[4]={v[4],v[5],v[6],v[7]};
+    uint8_t levels[8][4][8][2]={0};
+    dav1d_calc_lf_values(levels,&h,delta);
+    printf("L %u %u %u %u\n",(unsigned)levels[idx][0][0][0],(unsigned)levels[idx][1][0][0],
+        (unsigned)levels[idx][2][0][0],(unsigned)levels[idx][3][0][0]);
+    return 0;
+}
+""")
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
             "itx_tmpl.c": itx_hash, "ipred_tmpl.c":ipred_hash,
             "ipred_prepare_tmpl.c":prepare_hash,"mc_tmpl.c":mc_hash,
-            "loopfilter_tmpl.c":digest(path.read_bytes())}
+            "loopfilter_tmpl.c":lf_hash,"lf_mask.c":digest(path.read_bytes())}
 
 def build_reference(root):
     src, build = root / "dav1d-source", root / "dav1d-build"
@@ -1492,6 +1519,69 @@ int main(int argc,char **argv){
             "changed":changed,"unchanged":unchanged,"input_sha256":digest(inp.read_bytes()),
             "output_sha256":digest(actual),"oracle_sha256":digest(oracle.read_bytes())}
     print("Strict independent Deblock kernel PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def independent_deblock_levels(build,root,fixtures):
+    source=root/"deblock-level-oracle.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern int cpv_deblock_levels_case(int,int,int,int,int,const int*);
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *f=fopen(argv[1],"r");if(!f)return 2;
+    int mono,disabled,seg,multi,ref_on,v[13],n=0;
+    while(fscanf(f,"%d",&mono)==1){
+        if(fscanf(f,"%d%d%d%d",&disabled,&seg,&multi,&ref_on)!=4)return 3;
+        for(int i=0;i<13;i++)if(fscanf(f,"%d",v+i)!=1)return 4;
+        if(cpv_deblock_levels_case(mono,disabled,seg,multi,ref_on,v))return 5;
+        n++;
+    }
+    if(!n||!feof(f)||ferror(stdout))return 6;
+    return fclose(f)!=0;
+}
+""")
+    exe=root/"deblock-level-oracle"
+    link=run(["cc","-O2",source,root/"dav1d-build/src/libdav1d.a","-pthread","-lm","-o",exe],check=False)
+    (root/"deblock-level-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"Deblock levels oracle link: "+link.stderr.decode(errors="replace")[-12000:])
+    inp=fixtures/"deblock-level-vectors.txt";rng=random.Random(0x4c464d50);meta=[]
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for mono in (0,1):
+            for disabled in (0,1):
+                for seg in (0,1):
+                    for multi in (0,1):
+                        for ref_on in (0,1):
+                            for base in range(64):
+                                for pattern in range(8):
+                                    levels=[base,base,base,base] if pattern<3 else [base,rng.randrange(64),rng.randrange(64),rng.randrange(64)]
+                                    if mono:levels[2:]=[0,0]
+                                    ds=[0]*4 if pattern==0 else [63]*4 if pattern==1 else [-63]*4 if pattern==2 else [rng.randint(-63,63) for _ in range(4)]
+                                    ss=[rng.randint(-63,63) for _ in range(4)] if seg else [0]*4
+                                    ref=0 if not ref_on else rng.randint(-64,63)
+                                    case=(mono,disabled,seg,multi,ref_on,*levels,*ds,*ss,ref)
+                                    meta.append(case);stream.write(" ".join(map(str,case))+"\n")
+    require(len(meta)==16384,"Deblock level vector count")
+    expected=run([exe,inp],timeout=180).stdout
+    out=root/"deblock-level-native.txt"
+    run([build/"av1_deblock_map_tests","--external-vectors",inp,out],timeout=180)
+    actual=out.read_bytes()
+    (root/"deblock-level-reference.txt").write_bytes(expected)
+    a,b=actual.splitlines(),expected.splitlines()
+    require(len(a)==len(b)==len(meta),"Deblock level record count")
+    zero=0;active=0
+    for i,(x,y,case) in enumerate(zip(a,b,meta)):
+        require(x==y and x.startswith(b"L ") and len(x.split())==5,
+                "Deblock level mismatch "+str(i)+" "+str(case))
+        v=list(map(int,x.split()[1:]))
+        require(all(0<=z<=63 for z in v) and (not case[0] or v[2:]==[0,0]) and
+                (not case[1] or not any(v)),"Deblock level output range")
+        if any(v):active+=1
+        else:zero+=1
+    require(actual==expected and zero and active,"Deblock level strict parity")
+    result={"status":"PASS","cases":len(meta),"values":4*len(meta),"active":active,"zero":zero,
+            "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(actual),
+            "oracle_sha256":digest(exe.read_bytes())}
+    print("Strict independent Deblock levels PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def independent_intrabc_prediction(build,root,fixtures):
@@ -3860,6 +3950,7 @@ def main():
         manifest["real_reconstruction"]=real_reconstruction(build,root,fixtures,[*edge_rows,*half_rows],report,save)
         manifest["real_prefilter_frames"]=real_prefilter_frames(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         report["deblock_kernel"]=manifest["deblock_kernel"]=independent_deblock(build,root,fixtures)
+        report["deblock_levels"]=manifest["deblock_levels"]=independent_deblock_levels(build,root,fixtures)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
