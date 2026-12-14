@@ -1874,6 +1874,126 @@ def inverse_real_targets(build,root,fixtures,manifest,exe,report,save):
     print("Target inverse qualification",json.dumps(result,sort_keys=True),flush=True)
     require(result["status"]=="PASS","target real coverage incomplete (see exact missing shapes and IDTX)")
 
+def ordinary_intra_skip_qualification(build,root,fixtures,manifest,exe,report,save):
+    """Two fixed, purpose-built conforming AVIF bitstreams, not encoder guesses.
+
+    Container and sequence/frame header templates generated with FFmpeg 7.1.5
+    / libaom on constant 64x64 gray and yuv420p, lossless, 64 SB, reduced still
+    header, no screen tools/filter-intra/CDEF/restoration. The tile payload
+    was replaced using the normative arithmetic intervals for PARTITION_NONE,
+    skip=1, DC luma (and DC chroma for 420), followed by exit_one/zero padding.
+    Original container lengths are unchanged. Both locally decode with
+    FFmpeg's dav1d and libaom; exact neutral 128 raster with dav1d.
+    The pinned CI decoder, not the construction assumption, must confirm
+    actual ordinary skip, complete predictor coordinates and no residual.
+    """
+    cases=[
+        ("intra-skip-gray.avif","gray",256,
+         "00000020667479706176696600000000617669666d6966316d6961664d413141"
+         "000000f76d657461000000000000002f68646c72000000000000000070696374"
+         "0000000000000000000000005069637475726548616e646c6572000000000e70"
+         "69746d0000000000010000001e696c6f63000000004400000100010000000100"
+         "00011f0000000e0000002869696e660000000000010000001a696e6665020000"
+         "000001000061763031436f6c6f72000000006869707270000000496970636f00"
+         "000014697370650000000000000040000000400000000e706978690000000001"
+         "080000000c6176314381001c0000000013636f6c726e636c7800020002000280"
+         "0000001769706d61000000000000000100010401028304000000166d646174"
+         "0a0618157ffc8540320410009900",
+         "0a0618157ffc8540320410009900",
+         "1b57f66ca9d60f533f0d0c6546b394f44636b0608fda06d494e2b0c2631da708"),
+        ("intra-skip-yuv420p.avif","yuv420p",384,
+         "00000020667479706176696600000000617669666d6966316d6961664d413142"
+         "000000f96d657461000000000000002f68646c72000000000000000070696374"
+         "0000000000000000000000005069637475726548616e646c6572000000000e70"
+         "69746d0000000000010000001e696c6f63000000004400000100010000000100"
+         "000121000000110000002869696e660000000000010000001a696e6665020000"
+         "000001000061763031436f6c6f72000000006a697072700000004b6970636f00"
+         "0000146973706500000000000000400000004000000010706978690000000003"
+         "0808080000000c6176314381000c0000000013636f6c726e636c780002000200"
+         "02000000001769706d61000000000000000100010401028304000000196d646174"
+         "0a0618157ffc8008320710000098800000",
+         "0a0618157ffc8008320710000098800000",
+         "5222394f7685bcd423258071039fdaddd9cb90d73f436d7b9a3bfd242c79059e")]
+    ff,fp,env=screen_tools(build,manifest["revision"])
+    rows=[]
+    report["ordinary_intra_skip"]=rows
+    for name,fmt,count,hexdata,hexobu,sha in cases:
+        data,payload=bytes.fromhex(hexdata),bytes.fromhex(hexobu)
+        require(digest(data)==sha and data.endswith(payload),"fixed intra skip fixture hash")
+        src=fixtures/name
+        src.write_bytes(data)
+        stem=root/src.stem
+        obu=stem.with_suffix(".obu")
+        ivf=stem.with_suffix(".ivf")
+        info=json.loads(run([fp,"-v","error","-select_streams","v:0","-show_streams",
+                             "-show_packets","-show_data_hash","sha256","-of","json",src],env=env).stdout)
+        require(len(info["streams"])==len(info["packets"])==1,"intra skip single packet")
+        st,pkt=info["streams"][0],info["packets"][0]
+        require(st["codec_name"]=="av1" and st["pix_fmt"]==fmt and
+                (st["width"],st["height"])==(64,64),"intra skip independent format")
+        pos,size=int(pkt["pos"]),int(pkt["size"])
+        require(data[pos:pos+size]==payload and pkt["data_hash"].lower()=="sha256:"+digest(payload),
+                "intra skip independent payload")
+        # Independently decode actual samples, not a fabricated trace.
+        pixels=run([ff,"-v","error","-xerror","-err_detect","explode","-c:v","libdav1d",
+                    "-i",src,"-frames:v","1","-pix_fmt",fmt,"-f","rawvideo","-"],env=env).stdout
+        require(pixels==bytes([128])*(4096 if fmt=="gray" else 6144),
+                "intra skip neutral reference raster")
+        run([build/"avif_container_probe",src,obu])
+        require(obu.read_bytes()==payload,"intra skip native container payload")
+        ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",64,64,1,1,1,0)
+                        +struct.pack("<IQ",len(payload),0)+payload)
+        ref=run([exe,"--threads","1","--framedelay","1","--demuxer","ivf",
+                 "--muxer","null","-i",ivf,"-o","/dev/null"],timeout=90)
+        native=run([build/"av1_residual_trace_probe",obu],timeout=90,check=False)
+        stem.with_suffix(".reference.txt").write_bytes(ref.stdout)
+        stem.with_suffix(".native.txt").write_bytes(native.stdout)
+        stem.with_suffix(".native-error.txt").write_bytes(native.stderr)
+        entry={"file":name,"format":fmt,"sha256":sha,"obu_sha256":digest(payload),
+               "native_sha256":digest(native.stdout),"reference_sha256":digest(ref.stdout),
+               "pixel_sha256":digest(pixels),"exit":native.returncode,"status":"MISMATCH",
+               "expected_predictions":count}
+        rows.append(entry)
+        save()
+        require(native.returncode==0 and native.stdout.rstrip().endswith(b"DONE"),
+                "intra skip native completion: "+name)
+        entry["blocks"]=block_compare(native.stdout,ref.stdout,strict_edges=True)
+        entry["coverage"]=native_coverage(native.stdout,1,True)
+        entry["coefficients"]=compare(trace(native.stdout),trace(ref.stdout,True))
+        entry["dequant"]=dequant_compare(native.stdout,ref.stdout)
+        entry["palettes"]=palette_compare(native.stdout,ref.stdout)
+        for side,fn in ((4,inverse4_compare),(8,inverse8_compare),(16,inverse16_compare),
+                        (32,inverse32_compare),(64,inverse64_compare)):
+            entry[f"inverse{side}"]=fn(native.stdout,ref.stdout)
+        save()
+        require(block_records(ref.stdout)=={(0,0):[16,16,1,0,0,0]},
+                "fixture did not decode as one ordinary skipped intra leaf: "+name)
+        pe=prediction_edge_records(ref.stdout)
+        expected={(p,r,c) for p in range(1 if fmt=="gray" else 3)
+                  for r in range(16 if p==0 else 8)
+                  for c in range(16 if p==0 else 8)}
+        require(len(pe)==count and set(pe)==expected and
+                all(v[:2]==[4,4] and v[-1]==1 for v in pe.values()),
+                "fixture actual skipped prediction coverage: "+name)
+        require(entry["blocks"]["exact"] and entry["blocks"]["edge_records"]==1 and
+                entry["blocks"]["prediction_edges"]==entry["blocks"]["prediction_edge_skipped"]==count and
+                entry["coverage"]["leaves"]==entry["coverage"]["skipped_leaves"]==1 and
+                entry["coefficients"]["exact"]==entry["coefficients"]["native_transforms"]==entry["coefficients"]["reference_transforms"]==0 and
+                entry["dequant"]["exact"]==entry["dequant"]["native_transforms"]==entry["dequant"]["reference_transforms"]==0 and
+                entry["palettes"]["exact"] and entry["palettes"]["color_records"]==entry["palettes"]["maps"]==0 and
+                all(entry[f"inverse{side}"]["first_difference"] is None and
+                    entry[f"inverse{side}"]["exact"]==entry[f"inverse{side}"]["all_zero"]==0 for side in (4,8,16,32,64)),
+                "strict ordinary intra skip parity: "+name)
+        entry["status"]="EXACT"
+        obu.unlink()
+        ivf.unlink()
+        save()
+        print("Ordinary intra skip fixture:",name,count,"predictions EXACT",flush=True)
+    require(len(rows)==2 and sum(x["blocks"]["prediction_edge_skipped"] for x in rows)==640,
+            "ordinary intra skip coverage incomplete")
+    manifest["ordinary_intra_skip"]=rows
+    return rows
+
 def comparator_self_test():
     hits,ids=inverse_target_keys([[0,0,0,4,16,0,1,1],[0,0,0,8,32,9,1,-1],
                                    [0,0,0,64,16,0,0,0],[0,0,0,32,8,9,1,0]])
@@ -2230,7 +2350,9 @@ def main():
         require(edge_summary["leaves"]>0 and len(edge_summary["masks"])>=4,"partition edge mask diversity")
         report["partition_edges"]=manifest["partition_edges"]=edge_summary
         print("Strict real partition edge qualification PASS",json.dumps(edge_summary,sort_keys=True),flush=True)
-        require(all(x["blocks"]["prediction_edge_exact"] for x in edge_rows),
+        skip_rows=ordinary_intra_skip_qualification(build,root,fixtures,manifest,exe,report,save)
+        edge_rows=edge_rows+skip_rows
+        require(len(edge_rows)==49 and all(x["blocks"]["prediction_edge_exact"] for x in edge_rows),
                 "strict real prediction edge coverage")
         pred_summary={"status":"PASS","files":len(edge_rows),
                       "files_with_prediction":sum(x["blocks"]["prediction_edges"]>0 for x in edge_rows),
@@ -2239,7 +2361,11 @@ def main():
                       "planes":sorted({p for x in edge_rows for p in x["blocks"]["prediction_edge_planes"]}),
                       "extension_pairs":sorted({p for x in edge_rows for p in x["blocks"]["prediction_edge_pairs"]}),
                       "availability_pairs":sorted({p for x in edge_rows for p in x["blocks"]["prediction_edge_availability"]})}
-        require(pred_summary["files_with_prediction"]>0 and pred_summary["transforms"]>pred_summary["skipped"]>0
+        pred_summary["ordinary_skip_files"]=len(skip_rows)
+        report["prediction_edges"]=pred_summary
+        save()
+        print("Transform edge coverage observed",json.dumps(pred_summary,sort_keys=True),flush=True)
+        require(pred_summary["files_with_prediction"]>0 and pred_summary["transforms"]>pred_summary["skipped"]>=640
                 and pred_summary["planes"]==[0,1,2] and pred_summary["extension_pairs"]==[0,1,2,3]
                 and pred_summary["availability_pairs"]==[0,1,2,3],"prediction edge coverage diversity")
         report["prediction_edges"]=manifest["prediction_edges"]=pred_summary
