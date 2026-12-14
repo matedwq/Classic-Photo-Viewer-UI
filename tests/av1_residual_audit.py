@@ -936,7 +936,183 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
     manifest["intrabc_coverage"]=counts
     print("Strict real IntraBC / Skip qualification: 5/5 PASS",flush=True)
 
+# Missing real coded geometries after the immutable 36-file baseline.
+# The IDTX kernel is legal for 32-side inter transforms (including IntraBC);
+# normal intra 32-side transforms are DCT-only. Require actual decoded
+# IDTX evidence, not merely a requested encoder setting.
+TARGET_SHAPES={(4,16),(16,4),(8,32),(32,8),(16,64),(64,16),(32,64),(64,32)}
+TARGET_IDTX={(8,32),(32,8),(16,32),(32,16),(32,32)}
+
+def inverse_target_keys(rows):
+    return ({(v[3],v[4]) for v in rows if v[6]>0 and any(v[7:])} & TARGET_SHAPES,
+            {(v[3],v[4]) for v in rows if v[5]==9 and v[6]>0 and any(v[7:])} & TARGET_IDTX)
+
+def inverse_real_targets(build,root,fixtures,manifest,exe,report,save):
+    ff,fp,env=screen_tools(build,manifest["revision"])
+    work=root/"inverse-target-search"
+    work.mkdir()
+    attempts=[]
+    selected=[]
+    covered=set()
+    identity=set()
+    report["inverse_target_search"]={"status":"TESTING","attempts":attempts,"selected":selected}
+    cases=[]
+    for w,h in sorted(TARGET_SHAPES):
+        # Exact slender frames and a repeated wider frame; three distinct
+        # textures from smooth gradients to structured high-frequency bands.
+        for scale in (1,2):
+            for pattern in (0,1,2):
+                cases.append((w*scale,h*scale,pattern,False,18 if pattern==2 else 30))
+    # IntraBC-enabled content with correlated repeated blocks and sparse
+    # edits. Probe IDTX independently rather than assuming encoder choice.
+    for w,h in ((256,128),(256,256),(512,256)):
+        for pattern in (0,1,2):
+            for crf in (12,28):
+                cases.append((w,h,pattern,True,crf))
+    for num,(w,h,pattern,screen,crf) in enumerate(cases):
+        if covered==TARGET_SHAPES and identity==TARGET_IDTX:
+            break
+        name=f"itx-target-{num:03d}"
+        src=work/(name+".avif")
+        raw=work/(name+".yuv")
+        obu=work/(name+".obu")
+        ivf=work/(name+".ivf")
+        rng=random.Random(0x495458+num)
+        if screen:
+            tw,th=64,64
+            base=[rng.randrange(32,224) if pattern==2 else
+                  48+((x//(4 if pattern==0 else 8)+y//8)%4)*48
+                  for y in range(th) for x in range(tw)]
+            data=bytearray(base[(y%th)*tw+x%tw] for y in range(h) for x in range(w))
+            for by in range(0,h,th):
+                for bx in range(0,w,tw):
+                    if bx==0 and by==0:continue
+                    # Change one localized stripe in repeated regions.
+                    bw,bh=((8,32),(32,8),(32,32))[pattern]
+                    for y in range(by,min(h,by+bh)):
+                        for x in range(bx,min(w,bx+bw)):
+                            p=y*w+x
+                            data[p]=min(250,max(5,data[p]+(12 if (bx+by)%128 else -12)))
+        else:
+            data=bytearray()
+            for y in range(h):
+                for x in range(w):
+                    if pattern==0:
+                        v=48+(x*96//max(1,w-1))+(y*64//max(1,h-1))
+                    elif pattern==1:
+                        v=40+((x//max(1,w//4)+y//max(1,h//4))%4)*55
+                    else:
+                        v=96+(x*31//max(1,w-1))+(y*31//max(1,h-1))+rng.randrange(-24,25)
+                    data.append(v)
+        raw.write_bytes(data)
+        params="tune-content=screen:enable-intrabc=1" if screen else "enable-intrabc=0"
+        cmd=[ff,"-v","error","-y","-f","rawvideo","-pixel_format","gray",
+             "-video_size",f"{w}x{h}","-framerate","1","-i",raw,
+             "-frames:v","1","-pix_fmt","gray","-c:v","libaom-av1","-usage","allintra",
+             "-cpu-used","2","-threads","1","-tiles","1x1","-still-picture","1",
+             "-crf",str(crf),"-b:v","0","-aom-params",params,"-f","avif",src]
+        attempt={"case":name,"width":w,"height":h,"pattern":pattern,"screen":screen,"crf":crf,
+                 "encoder_command":[str(x) for x in cmd]}
+        attempts.append(attempt)
+        try:
+            enc=run(cmd,env=env,timeout=90,check=False)
+            if enc.returncode:
+                attempt.update(status="ENCODER_REJECTED",error=enc.stderr.decode(errors="replace")[-2000:])
+                continue
+            data=src.read_bytes()
+            info=json.loads(run([fp,"-v","error","-select_streams","v:0","-show_streams",
+                                 "-show_packets","-show_data_hash","sha256","-of","json",src],env=env).stdout)
+            require(len(info["streams"])==len(info["packets"])==1,"target single packet")
+            st,pkt=info["streams"][0],info["packets"][0]
+            require(st["codec_name"]=="av1" and st["pix_fmt"]=="gray" and
+                    (st["width"],st["height"])==(w,h),"target coded dimensions")
+            pos,size=int(pkt["pos"]),int(pkt["size"])
+            payload=data[pos:pos+size]
+            require(len(payload)==size and pkt["data_hash"].lower()=="sha256:"+digest(payload),
+                    "target independent packet hash")
+            ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",w,h,1,1,1,0)
+                            +struct.pack("<IQ",len(payload),0)+payload)
+            ref=run([exe,"--threads","1","--framedelay","1","--demuxer","ivf",
+                     "--muxer","null","-i",ivf,"-o","/dev/null"],timeout=90)
+            ref_dq=trace(ref.stdout,True,"DQ")
+            shape_hits,id_hits=inverse_target_keys(ref_dq)
+            attempt["coded_shapes"]=[f"{a}x{b}" for a,b in sorted(shape_hits)]
+            attempt["idtx_shapes"]=[f"{a}x{b}" for a,b in sorted(id_hits)]
+            if not (shape_hits-covered or id_hits-identity):
+                attempt["status"]="NO_NEW_COVERAGE"
+                continue
+            # Select exclusively by independent reference coverage, BEFORE
+            # running the native decoder. A native mismatch cannot discard
+            # an otherwise qualifying fixture.
+            dst=fixtures/src.name
+            dst.write_bytes(data)
+            (root/(name+".reference.txt")).write_bytes(ref.stdout)
+            run([build/"avif_container_probe",dst,obu])
+            require(obu.read_bytes()==payload and dst.read_bytes()==data,"target native payload")
+            native=run([build/"av1_residual_trace_probe",obu],timeout=90,check=False)
+            (root/(name+".native.txt")).write_bytes(native.stdout)
+            (root/(name+".native-error.txt")).write_bytes(native.stderr)
+            entry={"file":dst.name,"sha256":digest(data),"obu_sha256":digest(payload),
+                   "native_sha256":digest(native.stdout),"reference_sha256":digest(ref.stdout),
+                   "exit":native.returncode,"status":"MISMATCH",
+                   "coded_shapes":attempt["coded_shapes"],"idtx_shapes":attempt["idtx_shapes"]}
+            selected.append(entry)
+            attempt["status"]="SELECTED"
+            save()
+            require(native.returncode==0 and native.stdout.rstrip().endswith(b"DONE"),
+                    "target native completion: "+name)
+            entry["coefficients"]=compare(trace(native.stdout),trace(ref.stdout,True))
+            entry["dequant"]=dequant_compare(native.stdout,ref.stdout)
+            entry["blocks"]=block_compare(native.stdout,ref.stdout)
+            entry["palettes"]=palette_compare(native.stdout,ref.stdout)
+            entry["coverage"]=native_coverage(native.stdout,1,True)
+            for side,fn in ((4,inverse4_compare),(8,inverse8_compare),(16,inverse16_compare),
+                            (32,inverse32_compare),(64,inverse64_compare)):
+                entry[f"inverse{side}"]=fn(native.stdout,ref.stdout)
+            save()
+            require(entry["coefficients"]["first_difference"] is None and
+                    entry["dequant"]["first_difference"] is None and entry["blocks"]["exact"] and
+                    entry["palettes"]["exact"] and entry["coverage"]["leaves"]==entry["blocks"]["reference_leaves"] and
+                    entry["coverage"]["skipped_leaves"]==entry["blocks"]["skipped"] and
+                    all(entry[f"inverse{side}"]["first_difference"] is None for side in (4,8,16,32,64)),
+                    "target strict parity: "+name)
+            groups=[entry[f"inverse{side}"] for side in (4,8,16,32,64)]
+            require(sum(x["exact"]+x["all_zero"] for x in groups)==entry["dequant"]["exact"],
+                    "target transform accounting: "+name)
+            entry["status"]="EXACT"
+            covered.update(shape_hits)
+            identity.update(id_hits)
+            print("Target inverse fixture:",dst.name,"EXACT",entry["coded_shapes"],entry["idtx_shapes"],flush=True)
+        except Exception as e:
+            attempt["status"]="FAIL"
+            attempt["error"]=str(e)
+            save()
+            raise
+        finally:
+            for p in (raw,src,obu,ivf):
+                p.unlink(missing_ok=True)
+            save()
+    result={"status":"PASS" if covered==TARGET_SHAPES and identity==TARGET_IDTX else "COVERAGE_FAIL",
+            "attempts":len(attempts),"files":len(selected),
+            "coded_shapes":[f"{a}x{b}" for a,b in sorted(covered)],
+            "idtx_shapes":[f"{a}x{b}" for a,b in sorted(identity)],
+            "missing_shapes":[f"{a}x{b}" for a,b in sorted(TARGET_SHAPES-covered)],
+            "missing_idtx":[f"{a}x{b}" for a,b in sorted(TARGET_IDTX-identity)],
+            "exact_transforms":sum(x["dequant"]["exact"] for x in selected),
+            "coded_transforms":sum(x[f"inverse{side}"]["exact"] for x in selected for side in (4,8,16,32,64)),
+            "samples":sum(x[f"inverse{side}"]["samples"] for x in selected for side in (4,8,16,32,64))}
+    report["inverse_target_search"]["status"]=result["status"]
+    report["inverse_targets"]=result
+    manifest["inverse_targets"]=result
+    manifest["inverse_target_files"]=selected
+    save()
+    print("Target inverse qualification",json.dumps(result,sort_keys=True),flush=True)
+    require(result["status"]=="PASS","target real coverage incomplete (see exact missing shapes and IDTX)")
+
 def comparator_self_test():
+    hits,ids=inverse_target_keys([[0,0,0,4,16,0,1,1],[0,0,0,8,32,9,1,-1],
+                                   [0,0,0,64,16,0,0,0],[0,0,0,32,8,9,1,0]])
+    require(hits=={(4,16),(8,32)} and ids=={(8,32)},"target coverage must be actual nonzero coded blocks")
     blk=b"BLOCK 0 16 4 4 1 1 0 -512\n"
     require(block_compare(blk,blk)["exact"],"block comparator exact")
     require(not block_compare(blk,blk.replace(b"-512",b"-520"))["exact"],"block comparator vector")
@@ -1260,7 +1436,8 @@ def main():
         print("Strict real inverse 64-side qualification PASS",json.dumps(full,sort_keys=True),flush=True)
         report["inverse_vectors"]=independent_inverse_vectors(build,root,fixtures)
         manifest["inverse_vectors"]=report["inverse_vectors"]
-        report["status"] = "PASS"  # strict real corpus and independent vectors
+        inverse_real_targets(build,root,fixtures,manifest,exe,report,save)
+        report["status"] = "PASS"  # strict real corpus, independent vectors and targeted coverage
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
     except Exception as e:

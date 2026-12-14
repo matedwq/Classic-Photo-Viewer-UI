@@ -213,6 +213,34 @@ foreach ($row in $manifest.intrabc_qualification) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';reference_status=$row.status;exit=$row.exit;blocks=$row.blocks;dequant=$row.dequant;inverse4=$row.inverse4;inverse8=$row.inverse8;inverse16=$row.inverse16;inverse32=$row.inverse32;inverse64=$row.inverse64;sha256=$row.sha256}
 }
 Write-Output 'Strict real IntraBC / Skip qualification: 5/5 same-run traces PASS'
+$t = $manifest.inverse_targets
+if ($null -eq $t -or $t.status -ne 'PASS' -or $t.files -le 0 -or @($manifest.inverse_target_files).Count -ne $t.files -or @($t.coded_shapes).Count -ne 8 -or @($t.idtx_shapes).Count -ne 5 -or @($t.missing_shapes).Count -ne 0 -or @($t.missing_idtx).Count -ne 0) { throw 'Strict target inverse coverage missing' }
+foreach ($shape in @('4x16','16x4','8x32','32x8','16x64','64x16','32x64','64x32')) {
+    if ($shape -notin @($t.coded_shapes)) { throw "Target coded shape missing: $shape" }
+}
+foreach ($shape in @('8x32','32x8','16x32','32x16','32x32')) {
+    if ($shape -notin @($t.idtx_shapes)) { throw "Target IDTX shape missing: $shape" }
+}
+foreach ($row in $manifest.inverse_target_files) {
+    if ($row.status -ne 'EXACT' -or $row.exit -ne 0 -or -not $row.blocks.exact -or -not $row.palettes.exact) { throw 'Target reference mismatch' }
+    foreach ($key in @('coefficients','dequant','inverse4','inverse8','inverse16','inverse32','inverse64')) {
+        $g=$row.$key
+        if ($null -eq $g -or $null -ne $g.first_difference -or $g.exact -ne $g.reference_transforms -or $g.exact -ne $g.native_transforms) { throw "Target $key reference mismatch" }
+    }
+    $src=Source $row
+    Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+    $raw=& $probe $src $out
+    if ($LASTEXITCODE -ne 0 -or (Digest $out) -ne $row.obu_sha256 -or (Digest $src) -ne $row.sha256) { throw "$src target payload mismatch" }
+    $proc=Start-Process -FilePath $resProbe -ArgumentList ('"{0}"' -f $out) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $resOut -RedirectStandardError $resErr
+    $normalized=[IO.File]::ReadAllText($resOut).Replace([string][char]13+[char]10,[string][char]10)
+    $hash=[Security.Cryptography.SHA256]::Create()
+    try { $resDigest=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($normalized)))).Replace('-','').ToLowerInvariant() }
+    finally { $hash.Dispose() }
+    if ($proc.ExitCode -ne 0 -or $resDigest -ne $row.native_sha256) { throw "$src target trace mismatch" }
+    Remove-Item -LiteralPath $resOut,$resErr -Force
+    $rows += [pscustomobject]@{file=$row.file;status='PASS';reference_status=$row.status;exit=$row.exit;sha256=$row.sha256;coded_shapes=$row.coded_shapes;idtx_shapes=$row.idtx_shapes}
+}
+Write-Output "Strict target inverse qualification: $($t.files) files, eight coded shapes, five IDTX shapes, same-run SHA256 PASS"
 foreach ($row in $manifest.negative) {
     $src = Source $row
     Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
@@ -222,7 +250,7 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
 Write-Output 'Strict real inverse 64-side qualification: same-run traces PASS'
 Write-Output 'Strict real inverse large qualification: same-run traces PASS'
 Write-Output 'Strict real inverse medium qualification: same-run traces PASS'
