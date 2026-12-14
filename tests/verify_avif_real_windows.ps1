@@ -72,6 +72,16 @@ if ((Digest $rasterInput) -ne $rp.input_sha256) { throw 'Raster prediction input
 if ($LASTEXITCODE -ne 0 -or (Digest $rasterOutput) -ne $rp.output_sha256) { throw 'Independent raster prediction Windows mismatch' }
 Remove-Item -LiteralPath $rasterOutput -Force
 Write-Output "Strict independent raster prediction qualification: $($rp.cases) cases, $($rp.samples) samples, same-run SHA256 PASS"
+$fi=$manifest.filter_intra
+if ($null -eq $fi -or $fi.status -ne 'PASS' -or $fi.combinations -ne 210 -or $fi.blocks -ne 5040 -or $fi.samples -ne 1203840 -or $fi.sizes -ne 14 -or $fi.modes -ne 5 -or @($fi.depths).Count -ne 3) { throw 'Independent filter intra missing' }
+$fiInput=Join-Path $root 'filter-intra-vectors.txt'
+$fiOutput=Join-Path (Resolve-Path $BuildDirectory).Path 'filter-intra-windows.txt'
+$fiProbe=Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_filter_intra_tests.exe'
+if ((Digest $fiInput) -ne $fi.input_sha256) { throw 'Filter intra input hash mismatch' }
+& $fiProbe --external-vectors $fiInput $fiOutput
+if ($LASTEXITCODE -ne 0 -or (Digest $fiOutput) -ne $fi.output_sha256) { throw 'Independent filter intra Windows mismatch' }
+Remove-Item -LiteralPath $fiOutput -Force
+Write-Output "Strict independent filter intra qualification: $($fi.combinations) combinations, $($fi.blocks) blocks, $($fi.samples) samples, same-run SHA256 PASS"
 $pe=$manifest.partition_edges
 if ($null -eq $pe -or $pe.status -ne 'PASS' -or $pe.files -ne 47 -or $pe.leaves -le 0 -or @($pe.masks).Count -lt 4) { throw 'Strict real partition edge qualification missing' }
 $te=$manifest.prediction_edges
@@ -351,7 +361,7 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;filter_intra=$manifest.filter_intra;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
 Write-Output "Strict real partition edge qualification: $($pe.files) files, $($pe.leaves) leaves, same-run traces PASS"
 Write-Output "Strict real transform edge qualification: $($te.files) files, $($te.transforms) predictions including $($te.skipped) skipped blocks, same-run traces PASS"
 Write-Output "Strict real smooth neighbor qualification: $($sm.predictions) predictions, $($sm.smooth) smooth contexts, $($sm.smooth_filtered) smooth+filter, same-run traces PASS"

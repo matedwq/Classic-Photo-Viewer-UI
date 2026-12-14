@@ -267,6 +267,36 @@ int cpv_basic_pred_16(int depth,int w,int h,int mode,int corner,const int *top,c
     return 0;
 }
 #if BITDEPTH == 8
+int cpv_filter_intra_8(int depth,int w,int h,int mode,int corner,const int *top,const int *left);
+int cpv_filter_intra_8(int depth,int w,int h,int mode,int corner,const int *top,const int *left) {
+    if (depth != 8) return 1;
+#else
+int cpv_filter_intra_16(int depth,int w,int h,int mode,int corner,const int *top,const int *left);
+int cpv_filter_intra_16(int depth,int w,int h,int mode,int corner,const int *top,const int *left) {
+    if (depth != 10 && depth != 12) return 1;
+#endif
+    if (w<4 || w>32 || h<4 || h>32 || mode<0 || mode>=5) return 2;
+    Dav1dIntraPredDSPContext dsp={0};
+    bitfn(dav1d_intra_pred_dsp_init)(&dsp);
+    pixel edges[257]={0};
+    pixel *tl=&edges[128];
+    tl[0]=(pixel)corner;
+    for(int i=0;i<w;i++)tl[i+1]=(pixel)top[i];
+    for(int i=0;i<h;i++)tl[-i-1]=(pixel)left[i];
+    /* Aligned output: the reference DC splat uses wide aligned stores. */
+    _Alignas(16) pixel dst[64*64];
+    memset(dst,0,sizeof(dst));
+#if BITDEPTH == 8
+    dsp.intra_pred[FILTER_PRED](dst,w*sizeof(pixel),tl,w,h,mode,w,h);
+#else
+    dsp.intra_pred[FILTER_PRED](dst,w*sizeof(pixel),tl,w,h,mode,w,h,(1<<depth)-1);
+#endif
+    printf("I");
+    for(int i=0;i<w*h;i++)printf(" %u",(unsigned)dst[i]);
+    putchar(10);
+    return 0;
+}
+#if BITDEPTH == 8
 int cpv_angle_pred_8(int depth,int w,int h,int angle,int corner,const int *top,const int *left);
 int cpv_angle_pred_8(int depth,int w,int h,int angle,int corner,const int *top,const int *left) {
     if(depth!=8)return 1;
@@ -653,6 +683,86 @@ int main(int argc,char **argv){
             "sizes":19,"modes":10,"depths":[8,10,12],"input_sha256":digest(inp.read_bytes()),
             "output_sha256":digest(native),"oracle_sha256":digest(oracle.read_bytes())}
     print("Strict independent basic prediction qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def independent_filter_intra(build,root,fixtures):
+    """Compare normative recursive 4x2 Filter Intra to pinned scalar DSP."""
+    source=root/"filter-intra-oracle-main.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern int cpv_filter_intra_8(int,int,int,int,int,const int*,const int*);
+extern int cpv_filter_intra_16(int,int,int,int,int,const int*,const int*);
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *f=fopen(argv[1],"r");
+    if(!f)return 2;
+    int d,w,h,m,c,n=0,t[64],l[64];
+    while(fscanf(f,"%d",&d)==1){
+        if(fscanf(f,"%d%d%d%d",&w,&h,&m,&c)!=4||w<4||w>32||h<4||h>32)return 3;
+        for(int i=0;i<w;i++)if(fscanf(f,"%d",t+i)!=1)return 4;
+        for(int i=0;i<h;i++)if(fscanf(f,"%d",l+i)!=1)return 4;
+        int rc=d==8?cpv_filter_intra_8(d,w,h,m,c,t,l):cpv_filter_intra_16(d,w,h,m,c,t,l);
+        if(rc){fprintf(stderr,"prediction case %d: %d\n",n,rc);return 5;}
+        n++;
+    }
+    if(!feof(f)||!n||ferror(stdout))return 6;
+    return fclose(f)!=0;
+}
+""")
+    oracle=root/"filter-intra-oracle"
+    library=root/"dav1d-build/src/libdav1d.a"
+    require(library.is_file(),"prediction reference static library")
+    link=run(["cc","-O2",source,library,"-pthread","-lm","-o",oracle],check=False)
+    (root/"filter-intra-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"prediction oracle link: "+link.stderr.decode(errors="replace")[-12000:])
+    inp=fixtures/"filter-intra-vectors.txt"
+    rng=random.Random(0x46494e54)
+    meta=[]
+    combos=set()
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for d in (8,10,12):
+            mx=(1<<d)-1
+            for w,h in ITX_DIMS:
+                if max(w,h)>32:continue
+                patterns=[(v,[v]*w,[v]*h) for v in (0,mx//2,mx)]
+                patterns.extend([
+                    (0,[mx]*w,[0]*h),(mx,[0]*w,[mx]*h),
+                    (mx//2,[x*mx//(w-1) for x in range(w)],[y*mx//(h-1) for y in range(h)]),
+                    (mx//2,[mx if x%2 else 0 for x in range(w)],[0 if y%2 else mx for y in range(h)]),
+                    (mx//2,[mx//2+1]*w,[mx//2-1]*h)])
+                for k in range(16):
+                    patterns.append((rng.randrange(mx+1),[rng.randrange(mx+1) for _ in range(w)],
+                                     [rng.randrange(mx+1) for _ in range(h)]))
+                for m in range(5):
+                    combos.add((d,w,h,m))
+                    for c,t,l in patterns:
+                        stream.write(" ".join(map(str,(d,w,h,m,c,*t,*l)))+"\n")
+                        meta.append((d,w,h,m))
+    require(len(combos)==210 and len(meta)==5040,"basic prediction vector coverage")
+    ref=run([oracle,inp],timeout=180,check=False)
+    (root/"filter-intra-reference.txt").write_bytes(ref.stdout)
+    (root/"filter-intra-reference-error.txt").write_bytes(ref.stderr)
+    require(ref.returncode==0,"prediction oracle runtime: "+ref.stderr.decode(errors="replace")[-12000:])
+    out=root/"filter-intra-native.txt"
+    run([build/"av1_filter_intra_tests","--external-vectors",inp,out],timeout=180)
+    native=out.read_bytes()
+    a,b=native.splitlines(),ref.stdout.splitlines()
+    require(len(a)==len(b)==len(meta),"prediction vector record count")
+    samples=0
+    for i,(x,y,case) in enumerate(zip(a,b,meta)):
+        d,w,h,m=case
+        xt,yt=x.split(),y.split()
+        require(len(xt)==len(yt)==1+w*h and xt[0]==yt[0]==b"I",
+                f"prediction extent {i}: {case}")
+        if x!=y:
+            j=next((j for j,(u,v) in enumerate(zip(xt,yt)) if u!=v),-1)
+            raise RuntimeError(f"prediction mismatch {i}: {case}; sample {j-1}; native={xt[j]} reference={yt[j]}")
+        samples+=w*h
+    require(native==ref.stdout and samples==1203840,"canonical filter intra byte parity and sample count")
+    result={"status":"PASS","combinations":len(combos),"blocks":len(meta),"samples":samples,
+            "sizes":14,"modes":5,"depths":[8,10,12],"input_sha256":digest(inp.read_bytes()),
+            "output_sha256":digest(native),"oracle_sha256":digest(oracle.read_bytes())}
+    print("Strict independent filter intra qualification PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def independent_directional_prediction(build,root,fixtures):
@@ -2462,6 +2572,8 @@ def main():
         inverse_real_targets(build,root,fixtures,manifest,exe,report,save)
         report["basic_prediction"]=independent_basic_prediction(build,root,fixtures)
         manifest["basic_prediction"]=report["basic_prediction"]
+        report["filter_intra"]=independent_filter_intra(build,root,fixtures)
+        manifest["filter_intra"]=report["filter_intra"]
         report["directional_prediction"]=independent_directional_prediction(build,root,fixtures)
         manifest["directional_prediction"]=report["directional_prediction"]
         report["filtered_prediction"]=independent_filtered_prediction(build,root,fixtures)
