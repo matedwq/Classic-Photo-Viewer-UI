@@ -120,6 +120,16 @@ if ((Digest $cfInput) -ne $cf.input_sha256) { throw 'CfL input hash mismatch' }
 if ($LASTEXITCODE -ne 0 -or (Digest $cfOutput) -ne $cf.output_sha256) { throw 'CfL output mismatch' }
 Remove-Item -LiteralPath $cfOutput -Force
 Write-Output "Strict independent CfL prediction: $($cf.cases) cases, $($cf.ac_samples) AC and $($cf.prediction_samples) pixel samples, same-run SHA256 PASS"
+$ibp=$manifest.intrabc_prediction
+if ($null -eq $ibp -or $ibp.status -ne 'PASS' -or $ibp.cases -ne 1584 -or $ibp.samples -ne 3337344 -or $ibp.sizes -ne 22 -or $ibp.phases -ne 4 -or @($ibp.depths).Count -ne 3) { throw 'Independent IntraBC prediction qualification missing' }
+$ibpInput=Join-Path $root 'intrabc-pred-vectors.txt'
+$ibpOutput=Join-Path (Resolve-Path $BuildDirectory).Path 'intrabc-pred-windows.txt'
+$ibpProbe=Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_intrabc_prediction_tests.exe'
+if ((Digest $ibpInput) -ne $ibp.input_sha256) { throw 'IntraBC prediction input hash mismatch' }
+& $ibpProbe --external-vectors $ibpInput $ibpOutput
+if ($LASTEXITCODE -ne 0 -or (Digest $ibpOutput) -ne $ibp.output_sha256) { throw 'IntraBC prediction output mismatch' }
+Remove-Item -LiteralPath $ibpOutput -Force
+Write-Output "Strict independent IntraBC prediction: $($ibp.cases) cases, $($ibp.samples) samples, same-run SHA256 PASS"
 $rcf=$manifest.real_cfl_raster
 if ($null -eq $rcf -or $rcf.status -ne 'PASS' -or $rcf.corpus -ne 50 -or $rcf.files -le 0 -or $rcf.cases -le 0 -or $rcf.samples -le 0 -or @($rcf.planes).Count -ne 2) { throw 'Real CfL qualification missing' }
 $rcfInput=Join-Path $root 'real-cfl-vectors.txt'
@@ -410,7 +420,7 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;filter_intra=$manifest.filter_intra;filter_raster=$manifest.filter_raster;real_filter_raster=$manifest.real_filter_raster;palette_prediction=$manifest.palette_prediction;cfl_prediction=$manifest.cfl_prediction;real_cfl_raster=$manifest.real_cfl_raster;real_palette_prediction=$manifest.real_palette_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;filter_intra=$manifest.filter_intra;filter_raster=$manifest.filter_raster;real_filter_raster=$manifest.real_filter_raster;palette_prediction=$manifest.palette_prediction;cfl_prediction=$manifest.cfl_prediction;intrabc_prediction=$manifest.intrabc_prediction;real_cfl_raster=$manifest.real_cfl_raster;real_palette_prediction=$manifest.real_palette_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
 Write-Output "Strict real palette prediction: $($rpPal.files) files, $($rpPal.blocks) blocks, $($rpPal.samples) samples, $($rpPal.tx) TX, same-run traces PASS"
 Write-Output "Strict real partition edge qualification: $($pe.files) files, $($pe.leaves) leaves, same-run traces PASS"
 Write-Output "Strict real transform edge qualification: $($te.files) files, $($te.transforms) predictions including $($te.skipped) skipped blocks, same-run traces PASS"

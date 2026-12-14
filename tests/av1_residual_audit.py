@@ -578,9 +578,39 @@ int cpv_raster_pred_16(int d,int w,int h,int m,int delta,int k,int filter,int sm
 }
 """
     path.write_text(s)
+    prepare_hash=digest(path.read_bytes())
+    path=src/"src/mc_tmpl.c"
+    with path.open("a") as stream:
+        stream.write(r"""
+#include <stdio.h>
+#if BITDEPTH == 8
+int cpv_intrabc_pred_8(int,int,int,int,int,const int*);
+int cpv_intrabc_pred_8(int d,int w,int h,int hx,int hy,const int *input){
+    if(d!=8)return 1;
+#else
+int cpv_intrabc_pred_16(int,int,int,int,int,const int*);
+int cpv_intrabc_pred_16(int d,int w,int h,int hx,int hy,const int *input){
+    if(d!=10&&d!=12)return 1;
+#endif
+    const int sw=w+hx,sh=h+hy;
+    _Alignas(16) pixel src[129*129],dst[128*128];
+    for(int i=0;i<sw*sh;i++)src[i]=(pixel)input[i];
+    Dav1dMCDSPContext dsp={0};
+    bitfn(dav1d_mc_dsp_init)(&dsp);
+#if BITDEPTH == 8
+    dsp.mc[FILTER_2D_BILINEAR](dst,w*sizeof(pixel),src,sw*sizeof(pixel),w,h,hx*8,hy*8);
+#else
+    dsp.mc[FILTER_2D_BILINEAR](dst,w*sizeof(pixel),src,sw*sizeof(pixel),w,h,hx*8,hy*8,(1<<d)-1);
+#endif
+    printf("B");
+    for(int i=0;i<w*h;i++)printf(" %u",(unsigned)dst[i]);
+    putchar(10);
+    return 0;
+}
+""")
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
             "itx_tmpl.c": itx_hash, "ipred_tmpl.c":ipred_hash,
-            "ipred_prepare_tmpl.c":digest(path.read_bytes())}
+            "ipred_prepare_tmpl.c":prepare_hash,"mc_tmpl.c":digest(path.read_bytes())}
 
 def build_reference(root):
     src, build = root / "dav1d-source", root / "dav1d-build"
@@ -1297,6 +1327,72 @@ def real_filter_raster(build,root,fixtures,rows,report,save):
     require(actual==ref,"real Filter Intra raster prediction mismatch")
     result.update(status="PASS",input_sha256=digest(inp.read_bytes()),output_sha256=digest(actual))
     print("Strict real filter raster qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def independent_intrabc_prediction(build,root,fixtures):
+    source=root/"intrabc-pred-oracle-main.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern int cpv_intrabc_pred_8(int,int,int,int,int,const int*);
+extern int cpv_intrabc_pred_16(int,int,int,int,int,const int*);
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *f=fopen(argv[1],"r");
+    if(!f)return 2;
+    int d,w,h,hx,hy,input[129*129],count=0;
+    while(fscanf(f,"%d",&d)==1){
+        if(fscanf(f,"%d%d%d%d",&w,&h,&hx,&hy)!=4||
+           w<4||w>128||h<4||h>128||hx<0||hx>1||hy<0||hy>1)return 3;
+        for(int i=0;i<(w+hx)*(h+hy);i++)if(fscanf(f,"%d",input+i)!=1)return 4;
+        int rc=d==8?cpv_intrabc_pred_8(d,w,h,hx,hy,input):
+                    cpv_intrabc_pred_16(d,w,h,hx,hy,input);
+        if(rc)return 5;
+        count++;
+    }
+    if(!feof(f)||!count||ferror(stdout))return 6;
+    return fclose(f)!=0;
+}
+""")
+    oracle=root/"intrabc-pred-oracle"
+    link=run(["cc","-O2",source,root/"dav1d-build/src/libdav1d.a","-pthread","-lm","-o",oracle],check=False)
+    (root/"intrabc-pred-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"IntraBC prediction oracle link: "+link.stderr.decode(errors="replace")[-12000:])
+    inp=fixtures/"intrabc-pred-vectors.txt"
+    rng=random.Random(0x49424350)
+    shapes=((4,4),(4,8),(8,4),(8,8),(8,16),(16,8),(16,16),(16,32),(32,16),(32,32),
+            (32,64),(64,32),(64,64),(64,128),(128,64),(128,128),(4,16),(16,4),(8,32),(32,8),(16,64),(64,16))
+    meta=[]
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for d in (8,10,12):
+            mx=(1<<d)-1
+            for w,h in shapes:
+                for hx,hy in ((0,0),(1,0),(0,1),(1,1)):
+                    for k in range(6):
+                        a=[(0 if k==0 else mx if k==1 else mx*((x+y)%2) if k==2 else
+                            (x*73+y*151+x*y*17)%(mx+1) if k==3 else
+                            ((mx//2+x+3*y)% (mx+1)) if k==4 else rng.randrange(mx+1))
+                           for y in range(h+hy) for x in range(w+hx)]
+                        stream.write(" ".join(map(str,(d,w,h,hx,hy,*a)))+"\n")
+                        meta.append((d,w,h,hx,hy,k))
+    require(len(meta)==1584,"IntraBC vector count")
+    ref=run([oracle,inp],timeout=180)
+    (root/"intrabc-pred-reference.txt").write_bytes(ref.stdout)
+    out=root/"intrabc-pred-native.txt"
+    run([build/"av1_intrabc_prediction_tests","--external-vectors",inp,out],timeout=180)
+    actual=out.read_bytes()
+    a,b=actual.splitlines(),ref.stdout.splitlines()
+    require(len(a)==len(b)==len(meta),"IntraBC vector record count")
+    samples=0
+    for i,(x,y,case) in enumerate(zip(a,b,meta)):
+        _,w,h,*_=case
+        require(len(x.split())==len(y.split())==1+w*h and x.startswith(b"B "),"IntraBC output extent")
+        require(x==y,f"IntraBC prediction mismatch {i}: {case}")
+        samples+=w*h
+    require(actual==ref.stdout,"IntraBC prediction byte parity")
+    result={"status":"PASS","cases":len(meta),"samples":samples,"sizes":22,"depths":[8,10,12],
+            "phases":4,"patterns":6,"input_sha256":digest(inp.read_bytes()),
+            "output_sha256":digest(actual),"oracle_sha256":digest(oracle.read_bytes())}
+    print("Strict independent IntraBC prediction PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def independent_cfl_prediction(build,root,fixtures):
@@ -3101,6 +3197,8 @@ def main():
         manifest["palette_prediction"]=report["palette_prediction"]
         report["cfl_prediction"]=independent_cfl_prediction(build,root,fixtures)
         manifest["cfl_prediction"]=report["cfl_prediction"]
+        report["intrabc_prediction"]=independent_intrabc_prediction(build,root,fixtures)
+        manifest["intrabc_prediction"]=report["intrabc_prediction"]
         edge_rows=report["rows"]+report["intrabc_qualification"]+report["inverse_target_search"]["selected"]
         require(len(edge_rows)==47 and all(x["blocks"]["edge_exact"] and
                 x["blocks"]["edge_records"]==x["blocks"]["reference_leaves"]>0 for x in edge_rows),
