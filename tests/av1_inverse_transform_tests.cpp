@@ -1,6 +1,8 @@
 #include "av1_inverse_transform.hpp"
 #include <algorithm>
 #include <iostream>
+#include <fstream>
+#include <filesystem>
 #include <stdexcept>
 #include <source_location>
 #include <string>
@@ -291,8 +293,54 @@ void boundaries(){
     a[0]=32768;reject([&]{(void)av1_inverse_transform4(8,0,0,false,a);});
     a[0]=-32769;reject([&]{(void)av1_inverse_transform4(8,0,0,false,a);});
 }
+
+// Test-only transport: exact native residuals, canonical ASCII LF on both OSes.
+// Reference inputs are generated independently in Python, not in this kernel.
+void external_vectors(const char* input_path,const char* output_path){
+    std::ifstream input(std::filesystem::path(input_path),std::ios::binary);
+    std::ofstream output(std::filesystem::path(output_path),std::ios::binary|std::ios::trunc);
+    if(!input||!output)throw std::runtime_error("AV1 vector file open");
+    constexpr unsigned dims[19][2]={{4,4},{8,8},{16,16},{32,32},{64,64},
+        {4,8},{8,4},{8,16},{16,8},{16,32},{32,16},{32,64},{64,32},
+        {4,16},{16,4},{8,32},{32,8},{16,64},{64,16}};
+    unsigned count=0,depth=0,size=0,type=0,loss=0;
+    std::array<std::int32_t,1024> coeff{};
+    std::array<std::int32_t,4096> residual{};
+    while(input>>depth){
+        if(!(input>>size>>type>>loss)||size>=19||type>15||loss>1||(loss&&(size||type)))
+            throw std::runtime_error("AV1 vector header");
+        const unsigned w=dims[size][0],h=dims[size][1],side=std::max(w,h);
+        const unsigned n=std::min(w,32u)*std::min(h,32u);
+        for(unsigned i=0;i<n;++i)if(!(input>>coeff[i]))throw std::runtime_error("AV1 vector coefficient");
+        auto src=std::span<const std::int32_t>(coeff).first(n);
+        auto dst=std::span<std::int32_t>(residual).first(w*h);
+        switch(side){
+            case 4:{const auto a=av1_inverse_transform4(depth,size,type,loss!=0,src);
+                    std::copy(a.begin(),a.end(),dst.begin());break;}
+            case 8:av1_inverse_transform8(depth,size,type,src,dst);break;
+            case 16:av1_inverse_transform16(depth,size,type,src,dst);break;
+            case 32:av1_inverse_transform32(depth,size,type,src,dst);break;
+            case 64:av1_inverse_transform64(depth,size,type,src,dst);break;
+            default:throw std::runtime_error("AV1 vector size");
+        }
+        output<<"R"<<side;
+        if(side==4)output<<' '<<loss;
+        for(auto v:dst)output<<' '<<v;
+        output<<'\n';
+        ++count;
+    }
+    if(!input.eof()||!output||!count)throw std::runtime_error("AV1 vector stream");
+    output.close();
+    if(!output)throw std::runtime_error("AV1 vector output");
+    std::cout<<"AV1 external inverse vectors: "<<count<<" blocks\n";
 }
-int main(){try{vectors();boundaries();small_vectors();medium_vectors();large_vectors();full_vectors();
+}
+int main(int argc,char** argv){try{
+    if(argc==4&&std::string(argv[1])=="--external-vectors"){
+        external_vectors(argv[2],argv[3]);return 0;
+    }
+    if(argc!=1)throw std::runtime_error("AV1 inverse test arguments");
+    vectors();boundaries();small_vectors();medium_vectors();large_vectors();full_vectors();
     std::cout<<"AV1 inverse small: 8x8/4x8/8x4, 16 types, three depths, signed basis/dense/identity/flip/bounds PASS\n";
     std::cout<<"AV1 inverse 4x4: 16 types + lossless WHT, 3 depths, 13056 blocks, 208896 residual samples PASS\n";
     return 0;

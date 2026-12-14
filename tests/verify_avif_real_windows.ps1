@@ -12,6 +12,16 @@ function Source($row) {
     if ((Digest $path) -ne $row.sha256) { throw "Fixture hash mismatch: $path" }
     return $path
 }
+$v = $manifest.inverse_vectors
+if ($null -eq $v -or $v.status -ne 'PASS' -or $v.combinations -ne 468 -or $v.sizes -ne 19 -or $v.blocks -le 0 -or $v.samples -le 0) { throw 'Independent inverse vectors missing' }
+$vectorInput = Join-Path $root 'inverse-vectors.txt'
+$vectorOutput = Join-Path (Resolve-Path $BuildDirectory).Path 'inverse-vectors-windows.txt'
+if ((Digest $vectorInput) -ne $v.input_sha256) { throw 'Inverse vector input hash mismatch' }
+$vectorProbe = Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_inverse_transform_tests.exe'
+& $vectorProbe --external-vectors $vectorInput $vectorOutput
+if ($LASTEXITCODE -ne 0 -or (Digest $vectorOutput) -ne $v.output_sha256) { throw 'Independent inverse vector Windows mismatch' }
+Remove-Item -LiteralPath $vectorOutput -Force
+Write-Output "Strict independent inverse vector qualification: $($v.combinations) combinations, $($v.blocks) blocks, $($v.samples) samples, same-run SHA256 PASS"
 $out = Join-Path (Resolve-Path $BuildDirectory).Path 'avif-native.obu'
 $rows = @()
 foreach ($row in $manifest.positive) {
@@ -212,7 +222,7 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
 Write-Output 'Strict real inverse 64-side qualification: same-run traces PASS'
 Write-Output 'Strict real inverse large qualification: same-run traces PASS'
 Write-Output 'Strict real inverse medium qualification: same-run traces PASS'

@@ -162,6 +162,44 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
     for (int i = 0; i < 16; i++) printf(" %d", tmp[i]);
     putchar('\\n');
 """ + anchor)
+    s += """
+/* CPV test-only direct invocation of the real scalar inverse DSP.
+ * The R4/R8/R16/R32/R64 hooks above emit actual pre-add residuals.
+ * Full EOB deliberately exercises all coded coefficients, even zeros.
+ */
+#if BITDEPTH == 8
+int cpv_inverse_case_8(int depth, int w, int h, int type, int loss,
+                       const int32_t *values) {
+    if (depth != 8) return 1;
+#else
+int cpv_inverse_case_16(int depth, int w, int h, int type, int loss,
+                        const int32_t *values) {
+    if (depth != 10 && depth != 12) return 1;
+#endif
+    int tx = -1;
+    for (int i = 0; i < N_RECT_TX_SIZES; ++i)
+        if (dav1d_txfm_dimensions[i].w * 4 == w &&
+            dav1d_txfm_dimensions[i].h * 4 == h) tx = i;
+    if (tx < 0 || type < 0 || type >= 16 || (loss && (w != 4 || h != 4 || type)))
+        return 2;
+    Dav1dInvTxfmDSPContext dsp = {0};
+    bitfn(dav1d_itx_dsp_init)(&dsp, depth);
+    const int t = loss ? WHT_WHT : type;
+    if (!dsp.itxfm_add[tx][t]) return 3;
+    const int cw = imin(w,32), ch = imin(h,32);
+    coef coeff[1024] = {0};
+    pixel dst[4096] = {0};
+    for (int y = 0; y < ch; ++y)
+        for (int x = 0; x < cw; ++x)
+            coeff[x * ch + y] = (coef)values[y * cw + x];
+#if BITDEPTH == 8
+    dsp.itxfm_add[tx][t](dst, w * sizeof(pixel), coeff, cw*ch-1);
+#else
+    dsp.itxfm_add[tx][t](dst, w * sizeof(pixel), coeff, cw*ch-1, (1 << depth)-1);
+#endif
+    return 0;
+}
+"""
     path.write_text(s)
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
             "itx_tmpl.c": digest(path.read_bytes())}
@@ -197,6 +235,118 @@ def build_reference(root):
     require(exe.is_file(), "reference executable")
     return exe, {"commit": PIN, "instrumented_source_sha256": patched,
                  "executable_sha256": digest(exe.read_bytes())}
+
+# Independent synthetic reference qualification. Keep generated files and
+# reference dispatcher outside the production source tree.
+ITX_DIMS = ((4,4),(8,8),(16,16),(32,32),(64,64),(4,8),(8,4),(8,16),(16,8),
+            (16,32),(32,16),(32,64),(64,32),(4,16),(16,4),(8,32),(32,8),(16,64),(64,16))
+
+def independent_inverse_vectors(build, root, fixtures):
+    source = root / "inverse-oracle-main.c"
+    source.write_text(r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+extern int cpv_inverse_case_8(int,int,int,int,int,const int32_t*);
+extern int cpv_inverse_case_16(int,int,int,int,int,const int32_t*);
+static const int dims[19][2]={{4,4},{8,8},{16,16},{32,32},{64,64},{4,8},{8,4},
+    {8,16},{16,8},{16,32},{32,16},{32,64},{64,32},{4,16},{16,4},{8,32},{32,8},{16,64},{64,16}};
+int main(int argc,char **argv) {
+    if (argc != 2) return 1;
+    FILE *f = fopen(argv[1], "r");
+    if (!f) return 2;
+    int depth,size,type,loss,n=0;
+    while (fscanf(f,"%d",&depth)==1) {
+        if (fscanf(f,"%d%d%d",&size,&type,&loss)!=3 || size<0 || size>=19) return 3;
+        const int w=dims[size][0],h=dims[size][1],cw=w<32?w:32,ch=h<32?h:32;
+        int32_t a[1024];
+        for (int i=0;i<cw*ch;++i) {
+            int v;
+            if (fscanf(f,"%d",&v)!=1) return 4;
+            a[i]=v;
+        }
+        int rc=depth==8?cpv_inverse_case_8(depth,w,h,type,loss,a):
+                         cpv_inverse_case_16(depth,w,h,type,loss,a);
+        if (rc) { fprintf(stderr,"case %d: %d\n",n,rc); return 5; }
+        ++n;
+    }
+    if (!feof(f)||!n||ferror(stdout)) return 6;
+    return fclose(f)!=0;
+}
+""")
+    oracle = root / "inverse-oracle"
+    library = root / "dav1d-build/src/libdav1d.a"
+    require(library.is_file(),"independent static reference library missing")
+    run(["cc","-O2",source,library,"-pthread","-lm","-o",oracle])
+    inp=fixtures/"inverse-vectors.txt"
+    expected=[]
+    rng=random.Random(0x415631)
+    combos=set()
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for depth in (8,10,12):
+            for size,(w,h) in enumerate(ITX_DIMS):
+                side=max(w,h)
+                types=range(16) if side<=16 and size!=2 else range(12) if size==2 else (0,9) if side==32 else (0,)
+                cases=[(t,0) for t in types]+([(0,1)] if size==0 else [])
+                cw,ch=min(w,32),min(h,32)
+                n=cw*ch
+                for t,loss in cases:
+                    combos.add((depth,size,t,loss))
+                    # Zero, signed DC/AC impulses at corners and interior,
+                    # sparse and dense signed inputs, near-rounding ties.
+                    # Moderate magnitude avoids non-conformant overflow tests
+                    # in the reference C implementation; boundary rejection
+                    # and saturation are separate native tests.
+                    patterns=[[0]*n]
+                    positions=sorted({0,1,cw-1,cw,min(n-1,cw+1),n//2,
+                                      min(n-1,(ch//2)*cw+cw//2),n-cw,n-1})
+                    for pos in positions:
+                        for amplitude in (257,-257,511,-511):
+                            a=[0]*n
+                            a[pos]=amplitude
+                            patterns.append(a)
+                    for k in range(12):
+                        a=[rng.randint(-1024,1024) if k>=6 or rng.randrange(8)==0 else 0 for _ in range(n)]
+                        patterns.append(a)
+                    patterns += [[(i%5)-2 for i in range(n)],
+                                 [(-1 if i%2 else 1)*127 for i in range(n)]]
+                    for a in patterns:
+                        if loss:
+                            a=[v*4 for v in a]
+                        stream.write(" ".join(map(str,(depth,size,t,loss,*a)))+"\n")
+                        expected.append((depth,size,t,loss,w,h))
+    require(len(combos)==468,"inverse vector combination count")
+    # The oracle uses its unmodified scalar transform dispatch, with the
+    # trace hooks observing output before prediction addition and clipping.
+    ref=run([oracle,inp],timeout=180)
+    native_out=root/"inverse-vectors-native.txt"
+    run([build/"av1_inverse_transform_tests","--external-vectors",inp,native_out],timeout=180)
+    ref_out=root/"inverse-vectors-reference.txt"
+    ref_out.write_bytes(ref.stdout)
+    native=native_out.read_bytes()
+    nlines=native.splitlines()
+    rlines=ref.stdout.splitlines()
+    require(len(nlines)==len(rlines)==len(expected),"inverse vector record count")
+    samples=0
+    for i,(a,b,meta) in enumerate(zip(nlines,rlines,expected)):
+        depth,size,t,loss,w,h=meta
+        prefix=["R"+str(max(w,h))]+([str(loss)] if max(w,h)==4 else [])
+        a_tokens=a.decode("ascii").split()
+        b_tokens=b.decode("ascii").split()
+        require(a_tokens[:len(prefix)]==b_tokens[:len(prefix)]==prefix and
+                len(a_tokens)==len(b_tokens)==len(prefix)+w*h,
+                f"inverse vector header/extent {i}: {meta}")
+        if a!=b:
+            j=next((j for j,(x,y) in enumerate(zip(a_tokens,b_tokens)) if x!=y),-1)
+            raise RuntimeError(f"inverse vector mismatch {i}: {meta}; sample {j-len(prefix)}; "
+                               f"native={a_tokens[j]} reference={b_tokens[j]}")
+        samples+=w*h
+    require(native==ref.stdout,"canonical inverse vector byte parity")
+    result={"status":"PASS","combinations":len(combos),"sizes":19,"depths":[8,10,12],
+            "blocks":len(expected),"samples":samples,"input_sha256":digest(inp.read_bytes()),
+            "output_sha256":digest(native),"oracle_sha256":digest(oracle.read_bytes())}
+    print("Strict independent inverse vector qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
 
 def trace(raw, reference=False, kind="TX"):
     rows = []
@@ -1092,7 +1242,9 @@ def main():
         manifest["inverse64_status"]="PASS"
         manifest["inverse64"]=full
         print("Strict real inverse 64-side qualification PASS",json.dumps(full,sort_keys=True),flush=True)
-        report["status"] = "PASS"  # strict baseline and strict screen corpus
+        report["inverse_vectors"]=independent_inverse_vectors(build,root,fixtures)
+        manifest["inverse_vectors"]=report["inverse_vectors"]
+        report["status"] = "PASS"  # strict real corpus and independent vectors
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
     except Exception as e:
