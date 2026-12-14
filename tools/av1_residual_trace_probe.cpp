@@ -81,6 +81,13 @@ int main(int argc,char** argv){try{
                 std::cout<<"R4 "<<l.block.lossless;
                 for(auto x:residual)std::cout<<' '<<x;
                 std::cout<<'\n';
+            }else if((t.size==1||t.size==5||t.size==6)&&c.eob){
+                std::array<std::int32_t,64> residual{};
+                auto dst=std::span<std::int32_t>(residual).first(geo.count);
+                cpv::av1_inverse_transform8(s.depth,t.size,c.tx_type,dq,dst);
+                std::cout<<"R8";
+                for(auto x:dst)std::cout<<' '<<x;
+                std::cout<<'\n';
             }
         })){}
         if(leaves!=reader.stats().leaves)throw std::runtime_error("AV1 residual trace leaf coverage");

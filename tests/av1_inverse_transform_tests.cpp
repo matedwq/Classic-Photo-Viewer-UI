@@ -40,6 +40,72 @@ void vectors(){
             throw std::runtime_error("AV1 inverse hash depth "+std::to_string(depth)+": "+std::to_string(h));
     }
 }
+void small_vectors(){
+    const auto rnd=[](std::int64_t x,unsigned bits){return (x+(std::int64_t{1}<<(bits-1)))>>bits;};
+    for(unsigned depth:{8u,10u,12u})for(unsigned size:{1u,5u,6u}){
+        const unsigned w=size==5?4:8,h=size==6?4:8,n=w*h;
+        const auto lim=std::int32_t{1}<<(depth+7);
+        std::array<std::int32_t,64> a{},b{},c{},d{},e{};
+        auto input=std::span<const std::int32_t>(a).first(n);
+        auto calc=[&](unsigned type,auto& dest){
+            av1_inverse_transform8(depth,size,type,input,std::span<std::int32_t>(dest).first(n));
+        };
+        for(unsigned type=0;type<16;++type){
+            b.fill(99);calc(type,b);
+            check(std::all_of(b.begin(),b.begin()+n,[](auto v){return v==0;}));
+            check(std::all_of(b.begin()+n,b.end(),[](auto v){return v==99;}));
+        }
+        for(auto dc:{-512,128,512}){
+            a[0]=dc;calc(0,b);
+            auto v=std::int64_t{dc};
+            if(w!=h)v=rnd(v*2896,12);
+            v=rnd(v*2896,12);
+            if(w==h)v=rnd(v,1);
+            v=rnd(rnd(v*2896,12),4);
+            check(std::all_of(b.begin(),b.begin()+n,[&](auto x){return x==v;}));
+        }
+        for(unsigned k=0;k<2*n+64;++k){
+            a.fill(0);
+            for(unsigned i=0;i<n;++i){
+                if(k<2*n){if(i==k%n)a[i]=k<n?257:-257;}
+                else a[i]=static_cast<std::int32_t>((k*7919+i*104729+size*31+depth)%2049)-1024;
+            }
+            // Identity has an independent pointwise oracle (no cross terms).
+            calc(9,b);
+            for(unsigned i=0;i<n;++i){
+                auto v=std::int64_t{a[i]};
+                if(w!=h)v=rnd(v*2896,12);
+                v=w==8?2*v:rnd(v*5793,12);
+                if(w==h)v=rnd(v,1);
+                v=h==8?2*v:rnd(v*5793,12);
+                check(b[i]==rnd(v,4));
+            }
+            // FlipADST is spatial reversal of ADST, not coefficient reversal.
+            calc(3,b);calc(7,c);calc(8,d);calc(6,e);
+            for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+                check(c[y*w+x]==b[y*w+w-1-x]);
+                check(d[y*w+x]==b[(h-1-y)*w+x]);
+                check(e[y*w+x]==b[(h-1-y)*w+w-1-x]);
+            }
+            // Check the same property for one-dimensional and mixed types.
+            for(const auto pair:std::array<std::array<unsigned,3>,4>{{{1,4,0},{2,5,1},{12,14,0},{13,15,1}}}){
+                calc(pair[0],b);calc(pair[1],c);
+                for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)
+                    check(c[y*w+x]==b[pair[2]?y*w+w-1-x:(h-1-y)*w+x]);
+            }
+            // Exercise all types at each signed basis/dense input.
+            for(unsigned type=0;type<16;++type)calc(type,b);
+        }
+        for(unsigned i=0;i<n;++i)a[i]=i%2?lim-1:-lim;
+        for(unsigned type=0;type<16;++type)calc(type,b);
+        a[0]=lim;reject([&]{calc(0,b);});
+        a[0]=0;
+        reject([&]{av1_inverse_transform8(depth,2,0,input,std::span<std::int32_t>(b).first(n));});
+        reject([&]{av1_inverse_transform8(depth,size,16,input,std::span<std::int32_t>(b).first(n));});
+        reject([&]{av1_inverse_transform8(depth,size,0,input.first(n-1),std::span<std::int32_t>(b).first(n));});
+        reject([&]{av1_inverse_transform8(depth,size,0,input,std::span<std::int32_t>(b).first(n-1));});
+    }
+}
 void boundaries(){
     Block a{};a[0]=128;
     auto r=av1_inverse_transform4(8,0,0,false,a);
@@ -67,7 +133,8 @@ void boundaries(){
     a[0]=-32769;reject([&]{(void)av1_inverse_transform4(8,0,0,false,a);});
 }
 }
-int main(){try{vectors();boundaries();
+int main(){try{vectors();boundaries();small_vectors();
+    std::cout<<"AV1 inverse small: 8x8/4x8/8x4, 16 types, three depths, signed basis/dense/identity/flip/bounds PASS\n";
     std::cout<<"AV1 inverse 4x4: 16 types + lossless WHT, 3 depths, 13056 blocks, 208896 residual samples PASS\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

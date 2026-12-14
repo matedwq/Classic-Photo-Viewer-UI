@@ -112,12 +112,20 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
             printf("R4 0");
             for (int i = 0; i < 16; i++) printf(" %d", dc);
             putchar('\\n');
+        } else if ((w == 8 && h == 8) || (w == 4 && h == 8) || (w == 8 && h == 4)) {
+            printf("R8");
+            for (int i = 0; i < w*h; i++) printf(" %d", dc);
+            putchar('\\n');
         }
 """ + anchor)
     anchor = "    c = tmp;\n    for (int y = 0; y < h; y++, dst += PXSTRIDE(stride))"
     replace(anchor, """    if (w == 4 && h == 4) {
         printf("R4 0");
         for (int i = 0; i < 16; i++) printf(" %d", (tmp[i] + 8) >> 4);
+        putchar('\\n');
+    } else if ((w == 8 && h == 8) || (w == 4 && h == 8) || (w == 8 && h == 4)) {
+        printf("R8");
+        for (int i = 0; i < w*h; i++) printf(" %d", (tmp[i] + 8) >> 4);
         putchar('\\n');
     }
 """ + anchor)
@@ -165,7 +173,7 @@ def build_reference(root):
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "BLOCK ", "R4 ")):
+        if line.startswith(("PAL ", "MAP ", "BLOCK ", "R4 ", "R8 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -262,6 +270,41 @@ def inverse4_compare(native,reference):
                    "planes":sorted({v[0] for v in b})})
     return result
 
+def inverse8_records(raw):
+    rows,zero=[],0
+    pending=None
+    for line in raw.decode("ascii").splitlines():
+        if line.startswith("DQ "):
+            require(pending is None,"missing small inverse output before next DQ")
+            v=list(map(int,line.split()[1:]))
+            if tuple(v[3:5]) in ((8,8),(4,8),(8,4)):
+                if v[6]:
+                    pending=v[:7]
+                else:
+                    require(not any(v[7:]),"nonzero DQ in all-zero small TX")
+                    zero+=1
+        elif line.startswith("R8 ") or line=="R8":
+            v=list(map(int,line.split()[1:]))
+            require(pending is not None and len(v)==pending[3]*pending[4],
+                    "orphan or malformed small inverse output")
+            require(all(-4194304 <= x <= 4194304 for x in v),"small residual range")
+            rows.append(pending+v)
+            pending=None
+    require(pending is None,"missing final small inverse output")
+    return rows,zero
+
+def inverse8_compare(native,reference):
+    a,za=inverse8_records(native)
+    b,zb=inverse8_records(reference)
+    require(za==zb,"all-zero small TX count mismatch")
+    result=compare(a,b)
+    result.update({"all_zero":zb,"samples":sum(v[3]*v[4] for v in b),
+                   "nonzero":sum(x!=0 for v in b for x in v[7:]),
+                   "sizes":{f"{w}x{h}":sum(v[3:5]==[w,h] for v in b)
+                            for w,h in ((8,8),(4,8),(8,4))},
+                   "types":sorted({v[5] for v in b}),"planes":sorted({v[0] for v in b})})
+    return result
+
 def native_coverage(raw, expected_tiles, complete):
     """Validate ordered native tile/leaf markers, separately from coefficient equality."""
     seen = []
@@ -297,7 +340,7 @@ def native_coverage(raw, expected_tiles, complete):
             counts["skipped_leaves"] += skip
             counts["y_palettes"] += bool(ny)
             counts["uv_palettes"] += bool(nu)
-        elif kind in ("TX", "DQ", "R4", "PAL", "MAP", "BLOCK"):
+        elif kind in ("TX", "DQ", "R4", "R8", "PAL", "MAP", "BLOCK"):
             require(active is not None and leaves, "transform or palette outside leaf")
         elif kind == "END":
             require(active is not None and len(fields) == 5, "tile end")
@@ -548,13 +591,14 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
             entry["coefficients"]=compare(trace(native.stdout),trace(ref.stdout,True))
             entry["dequant"]=dequant_compare(native.stdout,ref.stdout)
             entry["inverse4"]=inverse4_compare(native.stdout,ref.stdout)
+            entry["inverse8"]=inverse8_compare(native.stdout,ref.stdout)
             entry["palettes"]=palette_compare(native.stdout,ref.stdout)
             entry["coverage"]=native_coverage(native.stdout,1,native.returncode==0)
             exact=(native.returncode==0 and blocks["exact"] and
                    entry["coverage"]["leaves"]==blocks["reference_leaves"] and
                    entry["coverage"]["skipped_leaves"]==blocks["skipped"] and
                    entry["coefficients"]["first_difference"] is None and
-                   entry["dequant"]["first_difference"] is None and entry["inverse4"]["first_difference"] is None and entry["palettes"]["exact"])
+                   entry["dequant"]["first_difference"] is None and entry["inverse4"]["first_difference"] is None and entry["inverse8"]["first_difference"] is None and entry["palettes"]["exact"])
         except RuntimeError as e:
             if native.returncode==0:
                 raise
@@ -563,7 +607,7 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
         entry["status"]="EXACT" if exact else "MISMATCH"
         report["intrabc_qualification"].append(entry)
         manifest["intrabc_qualification"].append({k:entry[k] for k in
-            ("file","format","sb","sha256","obu_sha256","native_sha256","exit","status","blocks","dequant","inverse4")})
+            ("file","format","sb","sha256","obu_sha256","native_sha256","exit","status","blocks","dequant","inverse4","inverse8")})
         obu.unlink()
         ivf.unlink()
         save()
@@ -655,6 +699,18 @@ def comparator_self_test():
             pass
         else:
             raise RuntimeError("inverse4 accepted missing/orphan/duplicate record")
+    dq8=b"DQ 0 0 0 4 8 0 1 1 "+b"0 "*31+b"\n"
+    r8=b"R8 "+b"1 "*32+b"\n"
+    require(inverse8_compare(dq8+r8,dq8+r8)["exact"]==1,"inverse8 comparator exact")
+    require(inverse8_compare(dq8+r8,dq8+r8.replace(b"1 ",b"2 ",1))["first_difference"] is not None,
+            "inverse8 comparator mismatch")
+    for bad in (dq8,r8,dq8+r8+r8):
+        try:
+            inverse8_records(bad)
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError("inverse8 accepted missing/orphan/duplicate")
     good = b"TILE 0\nLEAF 0 0 1 1 1 0 0\nEND 0 1 1 2\nDONE\n"
     require(native_coverage(good,1,True)["tiles"] == 1, "coverage self-test")
     for bad in (good.replace(b"END 0 1", b"END 0 2"),
@@ -707,6 +763,7 @@ def main():
             result = compare(nrows,reference)
             result["dequant"] = dequant_compare(native.stdout,ref.stdout)
             result["inverse4"] = inverse4_compare(native.stdout,ref.stdout)
+            result["inverse8"] = inverse8_compare(native.stdout,ref.stdout)
             # Existing first-origin trace supplies the independently modeled tile count.
             expected_tiles = len(item["tx_expected"]["tx"])
             result["coverage"] = native_coverage(native.stdout, expected_tiles, native.returncode == 0)
@@ -717,9 +774,9 @@ def main():
             result["palette"] = palette_compare(native.stdout,ref.stdout)
             result["blocks"] = block_compare(native.stdout,ref.stdout)
             require(result["blocks"]["reference_leaves"]>0,"empty reference block trace")
-            result["status"] = "EXACT" if native.returncode == 0 and result["first_difference"] is None and result["dequant"]["first_difference"] is None and result["inverse4"]["first_difference"] is None and result["palette"]["exact"] and result["blocks"]["exact"] else "MISMATCH"
+            result["status"] = "EXACT" if native.returncode == 0 and result["first_difference"] is None and result["dequant"]["first_difference"] is None and result["inverse4"]["first_difference"] is None and result["inverse8"]["first_difference"] is None and result["palette"]["exact"] and result["blocks"]["exact"] else "MISMATCH"
             item["residual_audit"] = {"exit":native.returncode,"sha256":result["native_sha256"],"status":result["status"],
-                                      "transforms":result["exact"],"coverage":result["coverage"],"dequant":result["dequant"],"inverse4":result["inverse4"]}
+                                      "transforms":result["exact"],"coverage":result["coverage"],"dequant":result["dequant"],"inverse4":result["inverse4"],"inverse8":result["inverse8"]}
             report["rows"].append(result)
             stem.with_suffix(".native.txt").write_bytes(native.stdout)
             stem.with_suffix(".reference.txt").write_bytes(ref.stdout)
@@ -785,6 +842,23 @@ def main():
         manifest["inverse4_status"]="PASS"
         manifest["inverse4"]=summary
         print("Strict real inverse 4x4 qualification PASS",json.dumps(summary,sort_keys=True),flush=True)
+        all_i8=[x["inverse8"] for x in report["rows"]+report["intrabc_qualification"]]
+        require(len(all_i8)==36 and all(v["first_difference"] is None and
+                v["exact"]==v["reference_transforms"]==v["native_transforms"] for v in all_i8),
+                "strict small inverse parity")
+        small={k:sum(v[k] for v in all_i8) for k in
+               ("exact","reference_transforms","samples","nonzero","all_zero")}
+        small["sizes"]={k:sum(v["sizes"][k] for v in all_i8) for k in ("8x8","4x8","8x4")}
+        small["types"]=sorted({t for v in all_i8 for t in v["types"]})
+        small["planes"]=sorted({p for v in all_i8 for p in v["planes"]})
+        small["files_with_coded_small"]=sum(v["exact"]>0 for v in all_i8)
+        require(small["nonzero"]>0 and all(small["sizes"].values()) and
+                len(small["types"])>1 and small["planes"]==[0,1,2],
+                "mandatory real small inverse coverage")
+        report["inverse8"]=small
+        manifest["inverse8_status"]="PASS"
+        manifest["inverse8"]=small
+        print("Strict real inverse 8x8/4x8/8x4 qualification PASS",json.dumps(small,sort_keys=True),flush=True)
         report["status"] = "PASS"  # strict baseline and strict screen corpus
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

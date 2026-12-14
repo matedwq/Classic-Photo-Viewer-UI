@@ -44,6 +44,53 @@ Vec apply(Vec v,Axis a,unsigned bits,unsigned shift){
     if(a==F)std::reverse(out.begin(),out.end());
     return out;
 }
+// Eight-point integer transforms, staged rotations and butterflies.
+// Use wide intermediates for the normative fixed-point constants.
+using Vec8=std::array<std::int64_t,8>;
+Vec8 apply8(const Vec8& v,Axis a,unsigned bits){
+    auto clip=[&](std::int64_t x){return clamp_bits(x,bits);};
+    auto rot=[](std::int64_t x,std::int64_t y,int c,int d){
+        return std::array<std::int64_t,2>{rnd(c*x+d*y,12),rnd(d*x-c*y,12)};
+    };
+    if(a==I){
+        Vec8 out{};for(unsigned i=0;i<8;++i)out[i]=2*v[i];return out;
+    }
+    if(a==D){
+        const auto e=apply({v[0],v[2],v[4],v[6]},D,bits,0);
+        const auto x=rot(v[1],-v[7],799,4017);
+        const auto y=rot(v[5],-v[3],3406,2276);
+        const auto a0=clip(x[0]+y[0]),a1=clip(x[0]-y[0]);
+        const auto a2=clip(x[1]-y[1]),a3=clip(x[1]+y[1]);
+        const auto m0=rnd((a2-a1)*2896,12),m1=rnd((a2+a1)*2896,12);
+        const Vec odd{a3,m1,m0,a0};
+        Vec8 out{};
+        for(unsigned i=0;i<4;++i){out[i]=clip(e[i]+odd[i]);out[7-i]=clip(e[i]-odd[i]);}
+        return out;
+    }
+    // ADST first stage pairs opposite frequency indices.
+    const auto p=rot(v[7],v[0],4076,401);
+    const auto q=rot(v[5],v[2],3612,1931);
+    const auto r=rot(v[3],v[4],2598,3166);
+    const auto t=rot(v[1],v[6],1189,3920);
+    const Vec8 x{p[0],p[1],q[0],q[1],r[0],r[1],t[0],t[1]};
+    Vec8 u{};
+    for(unsigned i=0;i<4;++i){u[i]=clip(x[i]+x[i+4]);u[i+4]=clip(x[i]-x[i+4]);}
+    const auto f=rot(u[4],u[5],3784,1567);
+    const auto g=rot(u[7],-u[6],3784,1567);
+    const auto a0=clip(u[0]-u[2]),a1=clip(u[1]-u[3]);
+    const auto b0=clip(f[0]-g[0]),b1=clip(f[1]-g[1]);
+    Vec8 out{clip(u[0]+u[2]),-clip(f[0]+g[0]),
+             rnd((b0+b1)*2896,12),-rnd((a0+a1)*2896,12),
+             rnd((a0-a1)*2896,12),-rnd((b0-b1)*2896,12),
+             clip(f[1]+g[1]),-clip(u[1]+u[3])};
+    if(a==F)std::reverse(out.begin(),out.end());
+    return out;
+}
+void small_axis(Vec8& v,unsigned n,Axis a,unsigned bits){
+    if(n==8){v=apply8(v,a,bits);return;}
+    const auto r=apply({v[0],v[1],v[2],v[3]},a,bits,0);
+    std::copy(r.begin(),r.end(),v.begin());
+}
 }
 std::array<std::int32_t,16> av1_inverse_transform4(
     unsigned depth,unsigned size,unsigned type,bool lossless,
@@ -68,5 +115,30 @@ std::array<std::int32_t,16> av1_inverse_transform4(
             out[4*y+x]=static_cast<std::int32_t>(lossless?v[y]:rnd(v[y],4));
     }
     return out;
+}
+void av1_inverse_transform8(unsigned depth,unsigned size,unsigned type,
+                            std::span<const std::int32_t> c,
+                            std::span<std::int32_t> out){
+    if((depth!=8&&depth!=10&&depth!=12)||type>15||
+       (size!=1&&size!=5&&size!=6))
+        throw std::runtime_error("AV1 inverse small parameters");
+    const unsigned w=size==5?4:8,h=size==6?4:8,n=w*h;
+    if(c.size()!=n||out.size()!=n)throw std::runtime_error("AV1 inverse small extent");
+    const auto lim=std::int64_t{1}<<(depth+7);
+    for(auto x:c)if(x< -lim||x>=lim)throw std::runtime_error("AV1 inverse coefficient range");
+    const auto rb=depth+8,cb=std::max(depth+6,16u);
+    const bool rect=w!=h;
+    std::array<Vec8,8> rows{};
+    for(unsigned y=0;y<h;++y){
+        Vec8 v{};
+        for(unsigned x=0;x<w;++x)v[x]=rect?rnd(std::int64_t{c[y*w+x]}*2896,12):c[y*w+x];
+        small_axis(v,w,horizontal[type],rb);
+        for(unsigned x=0;x<w;++x)rows[y][x]=clamp_bits(rect?v[x]:rnd(v[x],1),cb);
+    }
+    for(unsigned x=0;x<w;++x){
+        Vec8 v{};for(unsigned y=0;y<h;++y)v[y]=rows[y][x];
+        small_axis(v,h,vertical[type],cb);
+        for(unsigned y=0;y<h;++y)out[y*w+x]=static_cast<std::int32_t>(rnd(v[y],4));
+    }
 }
 }

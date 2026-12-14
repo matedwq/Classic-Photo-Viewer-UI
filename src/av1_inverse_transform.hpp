@@ -10,4 +10,9 @@ namespace cpv {
 std::array<std::int32_t,16> av1_inverse_transform4(
     unsigned depth,unsigned tx_size,unsigned tx_type,bool lossless,
     std::span<const std::int32_t> coefficients);
+// 8x8 (1), 4x8 (5), 8x4 (6), all 16 lossy types. Exact row-major
+// extents for input/output. No allocation; lossless remains 4x4 only.
+void av1_inverse_transform8(unsigned depth,unsigned tx_size,unsigned tx_type,
+                            std::span<const std::int32_t> coefficients,
+                            std::span<std::int32_t> residual);
 }
