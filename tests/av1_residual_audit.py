@@ -762,10 +762,49 @@ static void cpv_lf_edges(const Dav1dFrameContext *const f, const int plane,
          "        cpv_lf_edges(f,2,1,vmask,(const uint8_t(*)[2]) &lvl[0][1],b4_stride);\n        loop_filter_sb(&v[off_l], ls, vmask, (const uint8_t(*)[2]) &lvl[0][1],")):
         replace(old,new)
     path.write_text(s)
+    apply_hash=digest(path.read_bytes())
+    path=src/"src/cdef_tmpl.c"
+    with path.open("a") as stream:
+        stream.write(r"""
+#include <stdio.h>
+#if BITDEPTH == 8
+int cpv_cdef_case_8(int,int,int,int,int,int,int,int,int,const int*);
+int cpv_cdef_case_8(int kind,int d,int w,int h,int dir,int p,int s,int dam,int edges,const int *input){
+    if(d!=8)return 1;
+#else
+int cpv_cdef_case_16(int,int,int,int,int,int,int,int,int,const int*);
+int cpv_cdef_case_16(int kind,int d,int w,int h,int dir,int p,int s,int dam,int edges,const int *input){
+    if(d!=10&&d!=12)return 1;
+#endif
+    if(kind==0){
+        pixel a[64];for(int i=0;i<64;i++)a[i]=(pixel)input[i];
+        unsigned var=0;
+        int best=cdef_find_dir_c(a,8*sizeof(pixel),&var
+#if BITDEPTH != 8
+            ,(1<<d)-1
+#endif
+        );
+        printf("D %d %u\n",best,var);return 0;
+    }
+    pixel a[144],left[8][2];const int stride=w+4;
+    for(int i=0;i<(w+4)*(h+4);i++)a[i]=(pixel)input[i];
+    pixel *dst=a+2*stride+2;
+    for(int y=0;y<h;y++)for(int x=0;x<2;x++)left[y][x]=dst[y*stride+x-2];
+    if(p||s)cdef_filter_block_c(dst,stride*sizeof(pixel),left,a+2,dst+h*stride,
+         p,s,dir,dam,w,h,(enum CdefEdgeFlags)edges
+#if BITDEPTH != 8
+         ,(1<<d)-1
+#endif
+    );
+    printf("F");for(int y=0;y<h;y++)for(int x=0;x<w;x++)printf(" %u",(unsigned)dst[y*stride+x]);
+    putchar(10);return 0;
+}
+""")
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
             "itx_tmpl.c": itx_hash, "ipred_tmpl.c":ipred_hash,
             "ipred_prepare_tmpl.c":prepare_hash,"mc_tmpl.c":mc_hash,
-            "loopfilter_tmpl.c":lf_hash,"lf_mask.c":mask_hash,"lf_apply_tmpl.c":digest(path.read_bytes())}
+            "loopfilter_tmpl.c":lf_hash,"lf_mask.c":mask_hash,"lf_apply_tmpl.c":apply_hash,
+            "cdef_tmpl.c":digest(path.read_bytes())}
 
 def build_reference(root):
     src, build = root / "dav1d-source", root / "dav1d-build"
@@ -1482,6 +1521,99 @@ def real_filter_raster(build,root,fixtures,rows,report,save):
     require(actual==ref,"real Filter Intra raster prediction mismatch")
     result.update(status="PASS",input_sha256=digest(inp.read_bytes()),output_sha256=digest(actual))
     print("Strict real filter raster qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def independent_cdef(build,root,fixtures):
+    source=root/"cdef-oracle.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern int cpv_cdef_case_8(int,int,int,int,int,int,int,int,int,const int*);
+extern int cpv_cdef_case_16(int,int,int,int,int,int,int,int,int,const int*);
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *f=fopen(argv[1],"r");if(!f)return 2;
+    char kind;int d,w,h,dir,p,s,dam,edges,v[144],n=0;
+    while(fscanf(f," %c%d",&kind,&d)==2){
+        w=h=8;dir=p=s=dam=edges=0;
+        if(kind=='F'){
+            if(fscanf(f,"%d%d%d%d%d%d%d",&w,&h,&dir,&p,&s,&dam,&edges)!=7)return 3;
+            if((w!=4&&w!=8)||(h!=4&&h!=8))return 4;
+        }else if(kind!='D')return 5;
+        for(int i=0;i<(kind=='D'?64:(w+4)*(h+4));i++)if(fscanf(f,"%d",v+i)!=1)return 6;
+        if(d==8?cpv_cdef_case_8(kind=='F',d,w,h,dir,p,s,dam,edges,v):
+                cpv_cdef_case_16(kind=='F',d,w,h,dir,p,s,dam,edges,v))return 7;
+        n++;
+    }
+    if(!n||!feof(f)||ferror(stdout))return 8;
+    return fclose(f)!=0;
+}
+""")
+    exe=root/"cdef-oracle"
+    link=run(["cc","-O2",source,root/"dav1d-build/src/libdav1d.a","-pthread","-lm","-o",exe],check=False)
+    (root/"cdef-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"CDEF oracle link: "+link.stderr.decode(errors="replace")[-12000:])
+    inp=fixtures/"cdef-vectors.txt";rng=random.Random(0x43444546);meta=[]
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for d in (8,10,12):
+            scale=1<<(d-8);mx=(1<<d)-1
+            for pattern in range(12):
+                for k in range(32):
+                    v=[]
+                    for y in range(8):
+                        for x in range(8):
+                            axes=(y+x,y+x//2,y,3+y-x//2,7+y-x,3+x-y//2,x,x+y//2)
+                            z=(axes[pattern]*17+k*7)%256 if pattern<8 else (
+                                k*8 if pattern==8 else 255*((x+y)%2) if pattern==9 else
+                                (x*19+y*37+k*11)%256 if pattern==10 else rng.randrange(256))
+                            v.append(min(mx,z*scale+rng.randrange(scale)))
+                    stream.write("D "+" ".join(map(str,(d,*v)))+"\n");meta.append(("D",d,pattern,k))
+            for w,h in ((8,8),(4,8),(4,4)):
+                for direction in range(8):
+                    for edges in range(16):
+                        for primary,secondary in ((0,0),(0,2),(1,0),(2,1),(7,4),(15,0),(15,4)):
+                            # Effective damping is at least log2 of secondary.
+                            dam=3+(d-8)+(edges%4)
+                            for pattern in range(3):
+                                v=[]
+                                for y in range(h+4):
+                                    for x in range(w+4):
+                                        z=(128+(x//2+y//3)*2)*scale if pattern==0 else (
+                                            128*scale+rng.randint(-12*scale,12*scale) if pattern==1 else rng.randrange(mx+1))
+                                        v.append(max(0,min(mx,z)))
+                                stream.write("F "+" ".join(map(str,(d,w,h,direction,primary*scale,secondary*scale,dam,edges,*v)))+"\n")
+                                center=[v[(y+2)*(w+4)+x+2] for y in range(h) for x in range(w)]
+                                meta.append(("F",d,w,h,direction,edges,primary,secondary,dam,pattern,center))
+    expected=run([exe,inp],timeout=180).stdout
+    out=root/"cdef-native.txt"
+    run([build/"av1_cdef_tests","--external-vectors",inp,out],timeout=180)
+    actual=out.read_bytes();(root/"cdef-reference.txt").write_bytes(expected)
+    a,b=actual.splitlines(),expected.splitlines()
+    require(len(a)==len(b)==len(meta),"CDEF vector count")
+    directions=set();shapes=set();depths=set();edge_masks=set();changed=0;unchanged=0;samples=0;nd=0;nf=0
+    for i,(x,y,case) in enumerate(zip(a,b,meta)):
+        require(x==y,"CDEF mismatch "+str(i)+" "+str(case[:10]))
+        v=x.split()
+        if case[0]=="D":
+            require(len(v)==3 and v[0]==b"D" and 0<=int(v[1])<8 and int(v[2])>=0,"CDEF direction record")
+            directions.add(int(v[1]));nd+=1
+        else:
+            _,d,w,h,direction,edges,p,s,dam,pattern,center=case
+            require(len(v)==1+w*h and v[0]==b"F","CDEF filter record")
+            got=list(map(int,v[1:]))
+            require(all(0<=z<(1<<d) for z in got),"CDEF filter range")
+            if got!=center:
+                require(p or s,"zero-strength CDEF changed")
+                changed+=1;shapes.add((w,h));depths.add(d);edge_masks.add(edges)
+            else:unchanged+=1
+            samples+=w*h;nf+=1
+    require(actual==expected and nd==1152 and nf==24192 and directions==set(range(8)) and
+            shapes=={(8,8),(4,8),(4,4)} and depths=={8,10,12} and len(edge_masks)==16 and changed and unchanged,
+            "CDEF strict parity/coverage")
+    result={"status":"PASS","directions":nd,"filters":nf,"samples":samples,"changed":changed,"unchanged":unchanged,
+            "direction_modes":8,"shapes":3,"depths":[8,10,12],"edge_masks":16,
+            "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(actual),
+            "oracle_sha256":digest(exe.read_bytes())}
+    print("Strict independent CDEF kernels PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def independent_deblock(build,root,fixtures):
@@ -4161,6 +4293,7 @@ def main():
         report["deblock_levels"]=manifest["deblock_levels"]=independent_deblock_levels(build,root,fixtures)
         manifest["real_deblock_map"]=real_deblock_map(build,root,fixtures,[*edge_rows,*half_rows],report,save)
         manifest["real_deblocked_frames"]=real_deblocked_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
+        report["cdef_kernels"]=manifest["cdef_kernels"]=independent_cdef(build,root,fixtures)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

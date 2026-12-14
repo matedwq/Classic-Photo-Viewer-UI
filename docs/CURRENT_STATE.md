@@ -468,9 +468,15 @@ Native map probe decodes all actual TX and verifies range termination; padded ce
 
 FAST PASS [49276595978](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49276595978), source 5146efc7ac32c658d562e5c64f393a605d776cc17bfe6025b2b68c3b5eb9ec4f, Linux 151608253206 and Windows 151611313318 44/44 each. 51/51 real map exact, 41564 active edges, 23 active/28 inactive files, 4 active multi-tile, all planes/directions/widths, 19 observed levels; Windows same-run SHA256 and all prior gates PASS.
 
-## P3.3e.1c — TESTING (integrated native Deblock frame)
+## P3.3e.1c — PASS (integrated native Deblock frame)
 
 Native single-pass tile reconstruction plus decoded edge-map collection, validated frame and edge preflight, per-plane SB-row scheduling (vertical then horizontal), scalar native filtering over padded MI storage. No second native entropy decode. Independent pinned dav1d raw YUV with only Deblock enabled, film grain disabled, CDEF/restoration disabled; all-filters-off visible output checked against qualified prefilter raster. 51 real AVIF, visible samples exact required, changed/unchanged and active multi-tile coverage, Windows same-run hashes; padding after Deblock not independently qualified, superres remains deferred. Existing CTest extended with edge ordering/duplicate/bounds and no-op checks. No local compilation; CI pending. No GUI integration, Main/stable/runtime dependencies unchanged.
+
+FAST PASS [49280506789](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49280506789), source f99390c2f9be254d5c92c0c213386d35208272c9657c9e73d50564c76170f327, Linux 151621785446 and Windows 151624916832 44/44 each. 51/51 visible Deblock frames exact, 2694029 samples, 29653 changed in 23 files, 28 unchanged, four multi-tile changed, all depths/layouts; same-run SHA256 and all prior gates PASS. Deblock closed for visible current corpus; padded samples not independently qualified after filtering.
+
+## P3.3e.2a — TESTING (native CDEF direction and block kernels)
+
+Native direction search using normalized 8-bit line sums and weighted costs, exact tie rule and variance; immutable two-pixel halo block filter, primary/secondary taps, constrain, signed rounding, conditional clipping, missing-edge sentinel and sample validation. 8x8/4x8/4x4, 8/10/12-bit, all eight directions and 16 edge masks. Independent pinned scalar CDEF oracle: 1152 direction cases and 24192 filter cases, 903168 output samples; active/no-op and all shape/depth/edge coverage required, Windows same-run hashes. CDEF frame strengths/index map, variance adjustment, chroma direction remapping and frame scheduling deferred to subsequent substeps. Prior 51 AVIF/Deblock and all gates retained. New CTest, no local compilation; Main/stable/UI/runtime dependencies unchanged.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.
