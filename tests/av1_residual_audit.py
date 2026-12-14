@@ -969,7 +969,35 @@ def inverse_real_targets(build,root,fixtures,manifest,exe,report,save):
         for pattern in (0,1,2):
             for crf in (12,28):
                 cases.append((w,h,pattern,True,crf))
-    for num,(w,h,pattern,screen,crf) in enumerate(cases):
+    # Reproduce the first 66 cases with their original numbers/seeds/settings.
+    # Extend with explicit slow RD, 1:4 partitions and largest transform mode.
+    extra=[]
+    common="enable-rect-partitions=1:enable-1to4-partitions=1:enable-rect-tx=1:sb-size=64:max-partition-size=64"
+    for vertical in (True,False):
+        for short,long in ((16,64),(32,128),(64,64),(128,128)):
+            w,h=(short,long) if vertical else (long,short)
+            for texture in (3,4,5):
+                for search in (0,1):
+                    extra.append((w,h,texture,False,18 if texture==5 else 34,
+                                  "enable-intrabc=0:enable-tx64=1:"+common+
+                                  ":enable-tx-size-search="+str(search),0,"allintra",
+                                  (16,64) if vertical else (64,16)))
+    # Spatially sparse, stronger residuals in repeated blocks favor IDTX.
+    # Vary transform search, quality and usage; no claim that the encoder
+    # will actually emit the requested geometry/type until dav1d sees it.
+    for bw,bh in sorted(TARGET_IDTX):
+        for crf in (8,22,38):
+            for search in (0,1):
+                for usage in ("allintra","good"):
+                    extra.append((256,192,6,True,crf,
+                                  "tune-content=screen:enable-intrabc=1:enable-flip-idtx=1:"
+                                  "use-inter-dct-only=0:use-intra-dct-only=0:use-intra-default-tx-only=0:"
+                                  "reduced-tx-type-set=0:enable-tx64=0:"+common+
+                                  ":enable-tx-size-search="+str(search),
+                                  0,usage,(bw,bh)))
+    cases=[(*case,None,2,"allintra",None) for case in cases]+extra
+    report["inverse_target_search"]["candidate_limit"]=len(cases)
+    for num,(w,h,pattern,screen,crf,overrides,speed,usage,goal) in enumerate(cases):
         if covered==TARGET_SHAPES and identity==TARGET_IDTX:
             break
         name=f"itx-target-{num:03d}"
@@ -978,7 +1006,49 @@ def inverse_real_targets(build,root,fixtures,manifest,exe,report,save):
         obu=work/(name+".obu")
         ivf=work/(name+".ivf")
         rng=random.Random(0x495458+num)
-        if screen:
+        if pattern==6:
+            bw,bh=goal
+            # Build a strong repeated source across superblock rows, with
+            # matching 64x64 patches and localized non-DC changes. Alternate
+            # stripe textures, sparse impulses and small dense edits.
+            base=[]
+            for y in range(64):
+                for x in range(64):
+                    base.append(64+((x//bw+y//bh)%3)*48+
+                                rng.randrange(-14,15))
+            data=bytearray(base[(y%64)*64+x%64] for y in range(h) for x in range(w))
+            for by in range(64,h,64):
+                for bx in range(0,w,64):
+                    for oy in range(0,64,bh):
+                        for ox in range(0,64,bw):
+                            mode=(bx//64+by//64+ox//bw+oy//bh)%3
+                            if mode==0:
+                                points=[(bw//2,bh//2),(1,1),(bw-2,bh-2)]
+                            elif mode==1:
+                                points=[(rng.randrange(bw),rng.randrange(bh)) for _ in range(8)]
+                            else:
+                                points=[(xx,yy) for yy in range(0,bh,4) for xx in range(0,bw,4)]
+                            for xx,yy in points:
+                                p=(by+oy+yy)*w+bx+ox+xx
+                                data[p]=max(4,min(251,data[p]+(96 if rng.randrange(2) else -96)))
+        elif pattern>=3:
+            # 16-wide/16-high bands aligned with 4:1 partition boundaries.
+            # Long-axis smooth gradients or low-frequency waves; abrupt
+            # differences across stripes make square partitions less useful.
+            vertical=goal==(16,64)
+            data=bytearray()
+            for y in range(h):
+                for x in range(w):
+                    u,v=(x,y) if vertical else (y,x)
+                    band=u//16
+                    if pattern==3:
+                        z=40+(band%4)*44+(v%64)//4
+                    elif pattern==4:
+                        z=48+(band%3)*56+abs((v%64)-32)
+                    else:
+                        z=48+(band%4)*43+(v%64)//4+rng.randrange(-5,6)
+                    data.append(z)
+        elif screen:
             tw,th=64,64
             base=[rng.randrange(32,224) if pattern==2 else
                   48+((x//(4 if pattern==0 else 8)+y//8)%4)*48
@@ -1005,14 +1075,19 @@ def inverse_real_targets(build,root,fixtures,manifest,exe,report,save):
                         v=96+(x*31//max(1,w-1))+(y*31//max(1,h-1))+rng.randrange(-24,25)
                     data.append(v)
         raw.write_bytes(data)
-        params="tune-content=screen:enable-intrabc=1" if screen else "enable-intrabc=0"
+        params=overrides if overrides is not None else (
+            "tune-content=screen:enable-intrabc=1" if screen else "enable-intrabc=0")
         cmd=[ff,"-v","error","-y","-f","rawvideo","-pixel_format","gray",
              "-video_size",f"{w}x{h}","-framerate","1","-i",raw,
-             "-frames:v","1","-pix_fmt","gray","-c:v","libaom-av1","-usage","allintra",
-             "-cpu-used","2","-threads","1","-tiles","1x1","-still-picture","1",
-             "-crf",str(crf),"-b:v","0","-aom-params",params,"-f","avif",src]
+             "-frames:v","1","-pix_fmt","gray","-c:v","libaom-av1","-usage",usage,
+             "-cpu-used",str(speed),"-threads","1","-tiles","1x1","-still-picture","1",
+             "-crf",str(crf),"-b:v","0","-aom-params",params]
+        if usage=="good":
+            cmd.extend(("-lag-in-frames","0","-g","1"))
+        cmd.extend(("-f","avif",src))
         attempt={"case":name,"width":w,"height":h,"pattern":pattern,"screen":screen,"crf":crf,
-                 "encoder_command":[str(x) for x in cmd]}
+                 "encoder_command":[str(x) for x in cmd],
+                 "goal":list(goal) if goal else None,"speed":speed,"usage":usage}
         attempts.append(attempt)
         try:
             enc=run(cmd,env=env,timeout=90,check=False)
@@ -1035,6 +1110,15 @@ def inverse_real_targets(build,root,fixtures,manifest,exe,report,save):
             ref=run([exe,"--threads","1","--framedelay","1","--demuxer","ivf",
                      "--muxer","null","-i",ivf,"-o","/dev/null"],timeout=90)
             ref_dq=trace(ref.stdout,True,"DQ")
+            # Preserve all actual nonzero shape/type evidence, including
+            # small IDTX and IntraBC usage, even for unselected candidates.
+            histogram={}
+            for v in ref_dq:
+                if v[6]>0 and any(v[7:]):
+                    key=f"{v[3]}x{v[4]}:type{v[5]}"
+                    histogram[key]=histogram.get(key,0)+1
+            attempt["coded_histogram"]=histogram
+            attempt["intrabc_blocks"]=sum(ibc for w0,h0,skip,ibc,dy,dx in block_records(ref.stdout).values())
             shape_hits,id_hits=inverse_target_keys(ref_dq)
             attempt["coded_shapes"]=[f"{a}x{b}" for a,b in sorted(shape_hits)]
             attempt["idtx_shapes"]=[f"{a}x{b}" for a,b in sorted(id_hits)]
@@ -1092,6 +1176,10 @@ def inverse_real_targets(build,root,fixtures,manifest,exe,report,save):
             for p in (raw,src,obu,ivf):
                 p.unlink(missing_ok=True)
             save()
+        # Periodic diagnostics without dumping every full trace.
+        if (num+1)%12==0:
+            print("Target inverse search progress",num+1,"/",len(cases),
+                  "shapes",len(covered),"/8 IDTX",len(identity),"/5",flush=True)
     result={"status":"PASS" if covered==TARGET_SHAPES and identity==TARGET_IDTX else "COVERAGE_FAIL",
             "attempts":len(attempts),"files":len(selected),
             "coded_shapes":[f"{a}x{b}" for a,b in sorted(covered)],
@@ -1101,6 +1189,10 @@ def inverse_real_targets(build,root,fixtures,manifest,exe,report,save):
             "exact_transforms":sum(x["dequant"]["exact"] for x in selected),
             "coded_transforms":sum(x[f"inverse{side}"]["exact"] for x in selected for side in (4,8,16,32,64)),
             "samples":sum(x[f"inverse{side}"]["samples"] for x in selected for side in (4,8,16,32,64))}
+    result["encoder_rejected"]=sum(a["status"]=="ENCODER_REJECTED" for a in attempts)
+    result["screen_attempts_with_intrabc"]=sum(a.get("intrabc_blocks",0)>0 for a in attempts)
+    result["all_observed_idtx_shapes"]=sorted({key.split(":")[0] for a in attempts
+                            for key in a.get("coded_histogram",{}) if key.endswith(":type9")})
     report["inverse_target_search"]["status"]=result["status"]
     report["inverse_targets"]=result
     manifest["inverse_targets"]=result
