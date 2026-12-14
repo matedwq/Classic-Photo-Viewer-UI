@@ -24,8 +24,10 @@ def require(ok, why):
 def run(args, *, cwd=None, env=None, timeout=180, check=True):
     p = subprocess.run([str(a) for a in args], cwd=cwd, env=env,
                        capture_output=True, timeout=timeout)
-    if check:
-        require(p.returncode == 0, f"{args}: {p.returncode}: {p.stderr.decode(errors='replace')[-4000:]}")
+    if check and p.returncode:
+        raise RuntimeError(f"{args}: {p.returncode}:\n"
+                           f"stdout:\n{p.stdout.decode(errors='replace')[-12000:]}\n"
+                           f"stderr:\n{p.stderr.decode(errors='replace')[-12000:]}")
     return p
 
 def digest(data):
@@ -167,11 +169,18 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
  * The R4/R8/R16/R32/R64 hooks above emit actual pre-add residuals.
  * Full EOB deliberately exercises all coded coefficients, even zeros.
  */
+/* dav1d enables -Werror=missing-prototypes. Keep explicit declarations
+ * for the test-only external entry points before their definitions.
+ */
 #if BITDEPTH == 8
+int cpv_inverse_case_8(int depth, int w, int h, int type, int loss,
+                       const int32_t *values);
 int cpv_inverse_case_8(int depth, int w, int h, int type, int loss,
                        const int32_t *values) {
     if (depth != 8) return 1;
 #else
+int cpv_inverse_case_16(int depth, int w, int h, int type, int loss,
+                        const int32_t *values);
 int cpv_inverse_case_16(int depth, int w, int h, int type, int loss,
                         const int32_t *values) {
     if (depth != 10 && depth != 12) return 1;
@@ -229,8 +238,12 @@ def build_reference(root):
     run(["meson", "setup", build, src, "-Denable_asm=false", "-Denable_tests=false",
          "-Denable_tools=true", "-Ddefault_library=static", "-Dxxhash_muxer=disabled"],
         env=env, timeout=180)
-    p = run(["meson", "compile", "-C", build, "-j", "4"], env=env, timeout=360)
-    (root / "build.log").write_bytes(p.stdout + p.stderr)
+    p = run(["meson", "compile", "-C", build, "-j", "4"], env=env, timeout=360, check=False)
+    (root / "build.log").write_bytes(p.stdout + b"\n--- stderr ---\n" + p.stderr)
+    if p.returncode:
+        print(p.stdout.decode(errors="replace")[-24000:], flush=True)
+        print(p.stderr.decode(errors="replace")[-24000:], file=sys.stderr, flush=True)
+        raise RuntimeError(f"reference build failed ({p.returncode}); full build.log retained")
     exe = build / "tools/dav1d"
     require(exe.is_file(), "reference executable")
     return exe, {"commit": PIN, "instrumented_source_sha256": patched,
@@ -277,7 +290,9 @@ int main(int argc,char **argv) {
     oracle = root / "inverse-oracle"
     library = root / "dav1d-build/src/libdav1d.a"
     require(library.is_file(),"independent static reference library missing")
-    run(["cc","-O2",source,library,"-pthread","-lm","-o",oracle])
+    link=run(["cc","-O2",source,library,"-pthread","-lm","-o",oracle],check=False)
+    (root/"inverse-oracle-link.txt").write_bytes(link.stdout+b"\n--- stderr ---\n"+link.stderr)
+    require(link.returncode==0, "inverse oracle link failed: "+link.stderr.decode(errors="replace")[-12000:])
     inp=fixtures/"inverse-vectors.txt"
     expected=[]
     rng=random.Random(0x415631)
@@ -318,11 +333,12 @@ int main(int argc,char **argv) {
     require(len(combos)==468,"inverse vector combination count")
     # The oracle uses its unmodified scalar transform dispatch, with the
     # trace hooks observing output before prediction addition and clipping.
-    ref=run([oracle,inp],timeout=180)
+    ref=run([oracle,inp],timeout=180,check=False)
+    (root/"inverse-vectors-reference.txt").write_bytes(ref.stdout)
+    (root/"inverse-oracle-stderr.txt").write_bytes(ref.stderr)
+    require(ref.returncode==0,"independent inverse oracle failed: "+ref.stderr.decode(errors="replace")[-12000:])
     native_out=root/"inverse-vectors-native.txt"
     run([build/"av1_inverse_transform_tests","--external-vectors",inp,native_out],timeout=180)
-    ref_out=root/"inverse-vectors-reference.txt"
-    ref_out.write_bytes(ref.stdout)
     native=native_out.read_bytes()
     nlines=native.splitlines()
     rlines=ref.stdout.splitlines()
