@@ -124,6 +124,33 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
                         putchar(10);
                     }
 """)
+    anchor = """                    dsp->ipred.cfl_pred[m](uv_dst[pl], stride, edge,
+                                           uv_t_dim->w * 4,
+                                           uv_t_dim->h * 4,
+                                           ac, b->cfl_alpha[pl]
+                                           HIGHBD_CALL_SUFFIX);"""
+    replace(anchor, anchor+"""
+                    {
+                        const int w=uv_t_dim->w*4,h=uv_t_dim->h*4;
+                        const int vw=(furthest_r>>ss_hor)*4,vh=(furthest_b>>ss_ver)*4;
+                        const int aw=imin(w,( (ts->tiling.col_end>>ss_hor)-xpos)*4);
+                        const int ah=imin(h,( (ts->tiling.row_end>>ss_ver)-ypos)*4);
+                        const int ht=ypos>ystart,hl=xpos>xstart;
+                        const ptrdiff_t ys=PXSTRIDE(f->cur.stride[0]),us=PXSTRIDE(stride);
+                        const pixel *raw_top=ht?(top_sb_edge?top_sb_edge+4*xpos:uv_dst[pl]-us):NULL;
+                        printf("CF %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\\n",
+                               pl+1,t->by,t->bx,BITDEPTH==8?8:f->cur.p.bpc,ss_hor,ss_ver,
+                               w,h,vw,vh,aw,ah,b->cfl_alpha[pl],bw4,bh4,w4,h4,t_dim->w*4,t_dim->h*4,ht,hl,ht&&!!top_sb_edge);
+                        printf("CR %d %d %d",pl+1,t->by,t->bx);
+                        for(int j=0;j<(vh<<ss_ver);j++)for(int i=0;i<(vw<<ss_hor);i++)
+                            printf(" %u",(unsigned)y_src[j*ys+i]);
+                        if(ht)for(int i=0;i<aw;i++)printf(" %u",(unsigned)raw_top[i]);
+                        if(hl)for(int j=0;j<ah;j++)printf(" %u",(unsigned)uv_dst[pl][j*us-1]);
+                        for(int i=0;i<w*h;i++)printf(" %d",(int)ac[i]);
+                        for(int j=0;j<h;j++)for(int i=0;i<w;i++)printf(" %u",(unsigned)uv_dst[pl][j*us+i]);
+                        putchar(10);
+                    }
+""")
     anchor = """                f->dsp->ipred.pal_pred(dst, f->cur.stride[0], pal,
                                        pal_idx, bw4 * 4, bh4 * 4);"""
     replace(anchor, anchor+"""
@@ -1432,6 +1459,71 @@ def palette_pixel_records(raw):
         out[p,r,c]=v[3:]
     return out
 
+def cfl_records(raw):
+    out={}
+    for line in raw.decode("ascii").splitlines():
+        if not line.startswith("CF "):continue
+        v=list(map(int,line.split()[1:]))
+        require(len(v)==22,"CfL metadata extent")
+        key=tuple(v[:3])
+        require(key not in out,"duplicate CfL predictor")
+        out[key]=v
+    return out
+
+def real_cfl_raster(build,root,fixtures,rows,report,save):
+    inputs,outputs=[],[]
+    planes,depths,layouts,alphas,sizes,availability=set(),set(),set(),set(),set(),set()
+    result={"status":"COVERAGE_FAIL","corpus":len(rows),"files":0,"cases":0,"samples":0,
+            "padded":0,"shared_luma":0,"saved_top_rows":0}
+    report["real_cfl_raster"]=result
+    for row in rows:
+        stem=root/Path(row["file"]).stem
+        native=stem.with_suffix(".native.txt").read_bytes()
+        raw=stem.with_suffix(".reference.txt").read_bytes()
+        require(digest(native)==row["native_sha256"] and digest(raw)==row["reference_sha256"],
+                "CfL trace identity")
+        a,b=cfl_records(native),cfl_records(raw)
+        require(a==b,"CfL decoded geometry/alpha mismatch: "+row["file"]+" "+
+                str(next((k for k in a.keys()|b.keys() if a.get(k)!=b.get(k)),None)))
+        seen=set()
+        for line in raw.decode("ascii").splitlines():
+            if not line.startswith("CR "):continue
+            v=list(map(int,line.split()[1:]));key=tuple(v[:3])
+            require(key in b and key not in seen,"CfL replay key")
+            p,r,c,d,sx,sy,w,h,vw,vh,aw,ah,alpha,pw,ph,pvw,pvh,tw,th,ht,hl,saved=b[key]
+            require(p in (1,2) and d in (8,10,12) and (sx,sy) in ((0,0),(1,0),(1,1)) and
+                    (w,h) in ITX_DIMS and max(w,h)<=32 and 4<=vw<=w and 4<=vh<=h and
+                    4<=aw<=w and 4<=ah<=h and not((vw|vh|aw|ah)%4) and
+                    -16<=alpha<=16 and alpha!=0 and ht in (0,1) and hl in (0,1) and saved in (0,1) and saved<=ht,
+                    "CfL replay metadata")
+            count=(vw<<sx)*(vh<<sy)+ht*aw+hl*ah
+            require(len(v)==3+count+2*w*h and all(0<=x<(1<<d) for x in v[3:3+count]) and
+                    all(-8*((1<<d)-1)<=x<=8*((1<<d)-1) for x in v[3+count:3+count+w*h]) and
+                    all(0<=x<(1<<d) for x in v[3+count+w*h:]),"CfL replay samples")
+            inputs.append(" ".join(map(str,(*b[key],*v[3:3+count])))+"\n")
+            outputs.append(" ".join(map(str,("C",*v[3+count:])))+"\n")
+            seen.add(key);planes.add(p);depths.add(d);layouts.add((sx,sy));alphas.add(alpha)
+            sizes.add((w,h));availability.add(ht+2*hl)
+            result["samples"]+=w*h;result["padded"]+=bool(vw<w or vh<h)
+            result["shared_luma"]+=bool((r&sy) or (c&sx));result["saved_top_rows"]+=saved
+        require(seen==b.keys(),"missing CfL replay records")
+        result["files"]+=bool(b);result["cases"]+=len(seen)
+    result.update(planes=sorted(planes),depths=sorted(depths),layouts=[list(x) for x in sorted(layouts)],
+                  alphas=sorted(alphas),sizes=[list(x) for x in sorted(sizes)],availability=sorted(availability))
+    save()
+    print("Real CfL raster coverage observed",json.dumps(result,sort_keys=True),flush=True)
+    require(len(rows)==50 and result["files"]>0 and result["cases"]>0 and result["samples"]>0 and
+            planes=={1,2} and min(alphas)<0<max(alphas),"real CfL U/V and signed alpha coverage")
+    inp=fixtures/"real-cfl-vectors.txt";inp.write_bytes("".join(inputs).encode("ascii"))
+    ref="".join(outputs).encode("ascii");(root/"real-cfl-reference.txt").write_bytes(ref)
+    out=root/"real-cfl-native.txt"
+    run([build/"av1_cfl_prediction_tests","--real-cfl",inp,out])
+    actual=out.read_bytes()
+    require(actual==ref,"real CfL AC/pixel parity")
+    result.update(status="PASS",input_sha256=digest(inp.read_bytes()),output_sha256=digest(actual))
+    print("Strict real CfL raster qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
 def real_palette_prediction(root,rows,report,save):
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"blocks":0,"samples":0,
             "visible_samples":0,"padded_samples":0,"tx":0}
@@ -1486,7 +1578,7 @@ def real_palette_prediction(root,rows,report,save):
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
+        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -1758,7 +1850,7 @@ def native_coverage(raw, expected_tiles, complete):
             counts["skipped_leaves"] += skip
             counts["y_palettes"] += bool(ny)
             counts["uv_palettes"] += bool(nu)
-        elif kind in ("TX", "DQ", "R4", "R8", "R16", "R32", "R64", "PAL", "MAP", "PP", "PT", "BLOCK", "EDGE", "PE", "FI"):
+        elif kind in ("TX", "DQ", "R4", "R8", "R16", "R32", "R64", "PAL", "MAP", "PP", "PT", "BLOCK", "EDGE", "PE", "FI", "CF"):
             require(active is not None and leaves, "transform or palette outside leaf")
         elif kind == "END":
             require(active is not None and len(fields) == 5, "tile end")
@@ -3062,6 +3154,7 @@ def main():
         print("Strict real smooth neighbor qualification PASS",json.dumps(smooth_summary,sort_keys=True),flush=True)
         manifest["real_filter_raster"]=real_filter_raster(build,root,fixtures,edge_rows,report,save)
         manifest["real_palette_prediction"]=real_palette_prediction(root,edge_rows,report,save)
+        manifest["real_cfl_raster"]=real_cfl_raster(build,root,fixtures,edge_rows,report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

@@ -3,6 +3,7 @@
 #include "av1_tile_residual.hpp"
 #include "av1_raster_prediction.hpp"
 #include "av1_palette_prediction.hpp"
+#include "av1_cfl_prediction.hpp"
 #include "av1_coeff_scan.hpp"
 #include "av1_dequant.hpp"
 #include "av1_inverse_transform.hpp"
@@ -100,6 +101,16 @@ int main(int argc,char** argv){try{
             // Palette and nonzero-alpha CfL have their own prediction paths.
             const bool cfl=t.plane&&l.modes.uv_mode==13&&
                 (t.plane==1?l.modes.alpha_u:l.modes.alpha_v)!=0;
+            if(cfl){
+                const auto cf=cpv::av1_cfl_params(s,l,t);
+                const bool ht=t.row>(v.mi_y0>>s.sy),hl=t.col>(v.mi_x0>>s.sx);
+                const bool saved=ht&&((p.row&~s.sy)%(s.sb128?32u:16u)==0);
+                std::cout<<"CF "<<t.plane<<' '<<p.row<<' '<<p.col<<' '<<s.depth<<' '<<s.sx<<' '<<s.sy<<' '
+                         <<cf.w<<' '<<cf.h<<' '<<cf.vw<<' '<<cf.vh<<' '
+                         <<4*t.visible_width<<' '<<4*t.visible_height<<' '<<cf.alpha<<' '
+                         <<p.width<<' '<<p.height<<' '<<p.visible_width<<' '<<p.visible_height<<' '
+                         <<l.tx.width<<' '<<l.tx.height<<' '<<ht<<' '<<hl<<' '<<saved<<'\n';
+            }
             if(!l.modes.use_intrabc&&!cfl&&(t.plane?l.tools.u.empty():l.tools.y.empty())){
                 const auto e=cpv::av1_transform_edges(s,l,t);
                 const unsigned sx=t.plane?s.sx:0,sy=t.plane?s.sy:0;
