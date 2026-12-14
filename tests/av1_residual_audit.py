@@ -248,6 +248,39 @@ int cpv_basic_pred_16(int depth,int w,int h,int mode,int corner,const int *top,c
     putchar(10);
     return 0;
 }
+#if BITDEPTH == 8
+int cpv_angle_pred_8(int depth,int w,int h,int angle,int corner,const int *top,const int *left);
+int cpv_angle_pred_8(int depth,int w,int h,int angle,int corner,const int *top,const int *left) {
+    if(depth!=8)return 1;
+#else
+int cpv_angle_pred_16(int depth,int w,int h,int angle,int corner,const int *top,const int *left);
+int cpv_angle_pred_16(int depth,int w,int h,int angle,int corner,const int *top,const int *left) {
+    if(depth!=10&&depth!=12)return 1;
+#endif
+    if(w<4||w>64||h<4||h>64||angle<36||angle>212)return 2;
+    const int mode=angle<90?Z1_PRED:angle==90?VERT_PRED:
+                   angle<180?Z2_PRED:angle==180?HOR_PRED:Z3_PRED;
+    Dav1dIntraPredDSPContext dsp={0};
+    bitfn(dav1d_intra_pred_dsp_init)(&dsp);
+    pixel edges[257]={0};
+    pixel *tl=&edges[128];
+    tl[0]=(pixel)corner;
+    const int ext=w<h?w:h;
+    for(int i=0;i<w+ext;i++)tl[i+1]=(pixel)top[i];
+    for(int i=0;i<h+ext;i++)tl[-i-1]=(pixel)left[i];
+    _Alignas(16) pixel dst[64*64];
+    memset(dst,0,sizeof(dst));
+    /* Raw angle only: flags for edge filter and smooth neighbor disabled. */
+#if BITDEPTH == 8
+    dsp.intra_pred[mode](dst,w*sizeof(pixel),tl,w,h,angle,w,h);
+#else
+    dsp.intra_pred[mode](dst,w*sizeof(pixel),tl,w,h,angle,w,h,(1<<depth)-1);
+#endif
+    printf("A");
+    for(int i=0;i<w*h;i++)printf(" %u",(unsigned)dst[i]);
+    putchar(10);
+    return 0;
+}
 """
     path.write_text(s)
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
@@ -481,6 +514,86 @@ int main(int argc,char **argv){
             "sizes":19,"modes":10,"depths":[8,10,12],"input_sha256":digest(inp.read_bytes()),
             "output_sha256":digest(native),"oracle_sha256":digest(oracle.read_bytes())}
     print("Strict independent basic prediction qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def independent_directional_prediction(build,root,fixtures):
+    source=root/"angle-pred-oracle-main.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern int cpv_angle_pred_8(int,int,int,int,int,const int*,const int*);
+extern int cpv_angle_pred_16(int,int,int,int,int,const int*,const int*);
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *f=fopen(argv[1],"r");
+    if(!f)return 2;
+    int d,w,h,a,c,n=0,t[128],l[128];
+    while(fscanf(f,"%d",&d)==1){
+        if(fscanf(f,"%d%d%d%d",&w,&h,&a,&c)!=4||w<4||w>64||h<4||h>64)return 3;
+        const int ext=w<h?w:h;
+        for(int i=0;i<w+ext;i++)if(fscanf(f,"%d",t+i)!=1)return 4;
+        for(int i=0;i<h+ext;i++)if(fscanf(f,"%d",l+i)!=1)return 4;
+        int rc=d==8?cpv_angle_pred_8(d,w,h,a,c,t,l):cpv_angle_pred_16(d,w,h,a,c,t,l);
+        if(rc){fprintf(stderr,"angle case %d: %d\n",n,rc);return 5;}
+        n++;
+    }
+    if(!feof(f)||!n||ferror(stdout))return 6;
+    return fclose(f)!=0;
+}
+""")
+    oracle=root/"angle-pred-oracle"
+    library=root/"dav1d-build/src/libdav1d.a"
+    link=run(["cc","-O2",source,library,"-pthread","-lm","-o",oracle],check=False)
+    (root/"angle-pred-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"angle oracle link: "+link.stderr.decode(errors="replace")[-12000:])
+    inp=fixtures/"angle-pred-vectors.txt"
+    rng=random.Random(0x414e474c)
+    meta=[]
+    combos=set()
+    angles=sorted({base+3*delta for base in (45,67,90,113,135,157,180,203) for delta in range(-3,4)})
+    require(len(angles)==56,"directional angle set")
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for d in (8,10,12):
+            mx=(1<<d)-1
+            for w,h in ITX_DIMS:
+                nt,nl=w+min(w,h),h+min(w,h)
+                patterns=[(0,[0]*nt,[0]*nl),(mx,[mx]*nt,[mx]*nl),
+                    (mx//2,[i*mx//(nt-1) for i in range(nt)],[(nl-1-i)*mx//(nl-1) for i in range(nl)]),
+                    (mx//2,[mx if i%2 else 0 for i in range(nt)],[0 if i%2 else mx for i in range(nl)])]
+                for k in range(2):
+                    patterns.append((rng.randrange(mx+1),[rng.randrange(mx+1) for _ in range(nt)],
+                                     [rng.randrange(mx+1) for _ in range(nl)]))
+                for a in angles:
+                    combos.add((d,w,h,a))
+                    for c,t,l in patterns:
+                        stream.write(" ".join(map(str,(d,w,h,a,c,*t,*l)))+"\n")
+                        meta.append((d,w,h,a))
+    require(len(combos)==3192 and len(meta)==19152,"directional prediction coverage")
+    # Stream reference output to disk instead of retaining all pixels in RAM.
+    refout=root/"angle-pred-reference.txt"
+    with refout.open("wb") as dest:
+        ref=subprocess.run([str(oracle),str(inp)],stdout=dest,stderr=subprocess.PIPE,timeout=180)
+    (root/"angle-pred-reference-error.txt").write_bytes(ref.stderr)
+    require(ref.returncode==0,"angle oracle runtime: "+ref.stderr.decode(errors="replace")[-12000:])
+    out=root/"angle-pred-native.txt"
+    run([build/"av1_directional_prediction_tests","--external-vectors",inp,out],timeout=180)
+    samples=0
+    with out.open("rb") as ns,refout.open("rb") as rs:
+        for i,case in enumerate(meta):
+            d,w,h,a=case
+            x,y=ns.readline(),rs.readline()
+            xt,yt=x.split(),y.split()
+            require(len(xt)==len(yt)==1+w*h and xt[0]==yt[0]==b"A",
+                    f"angle prediction extent {i}: {case}")
+            if x!=y:
+                j=next((j for j,(u,v) in enumerate(zip(xt,yt)) if u!=v),-1)
+                raise RuntimeError(f"angle prediction mismatch {i}: {case}; sample {j-1}; native={xt[j]} reference={yt[j]}")
+            samples+=w*h
+        require(not ns.read(1) and not rs.read(1),"extra directional records")
+    result={"status":"PASS","combinations":len(combos),"blocks":len(meta),"samples":samples,
+            "sizes":19,"angles":56,"depths":[8,10,12],"edge_filter":False,
+            "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(out.read_bytes()),
+            "oracle_sha256":digest(oracle.read_bytes())}
+    print("Strict independent directional prediction qualification PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def trace(raw, reference=False, kind="TX"):
@@ -1679,7 +1792,9 @@ def main():
         inverse_real_targets(build,root,fixtures,manifest,exe,report,save)
         report["basic_prediction"]=independent_basic_prediction(build,root,fixtures)
         manifest["basic_prediction"]=report["basic_prediction"]
-        report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and basic prediction
+        report["directional_prediction"]=independent_directional_prediction(build,root,fixtures)
+        manifest["directional_prediction"]=report["directional_prediction"]
+        report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
     except Exception as e:
