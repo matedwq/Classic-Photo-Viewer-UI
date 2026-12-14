@@ -124,6 +124,26 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
                         putchar(10);
                     }
 """)
+    anchor = """                f->dsp->ipred.pal_pred(dst, f->cur.stride[0], pal,
+                                       pal_idx, bw4 * 4, bh4 * 4);"""
+    replace(anchor, anchor+"""
+                printf("PP 0 %d %d %d %d %d", t->by, t->bx, BITDEPTH == 8 ? 8 : f->cur.p.bpc, bw4*4, bh4*4);
+                for(int yy=0;yy<bh4*4;yy++) for(int xx=0;xx<bw4*4;xx++)
+                    printf(" %u",(unsigned)dst[yy*PXSTRIDE(f->cur.stride[0])+xx]);
+                putchar(10);
+""")
+    anchor = """                f->dsp->ipred.pal_pred(((pixel *) f->cur.data[2]) + uv_dstoff,
+                                       f->cur.stride[1], pal[2],
+                                       pal_idx, cbw4 * 4, cbh4 * 4);"""
+    replace(anchor, anchor+"""
+                for(int pl=1;pl<=2;pl++){
+                    const pixel *pred=((pixel *)f->cur.data[pl])+uv_dstoff;
+                    printf("PP %d %d %d %d %d %d",pl,t->by,t->bx,BITDEPTH == 8 ? 8 : f->cur.p.bpc,cbw4*4,cbh4*4);
+                    for(int yy=0;yy<cbh4*4;yy++) for(int xx=0;xx<cbw4*4;xx++)
+                        printf(" %u",(unsigned)pred[yy*PXSTRIDE(f->cur.stride[1])+xx]);
+                    putchar(10);
+                }
+""")
     path.write_text(s)
     recon_hash = digest(path.read_bytes())
     path = src / "src/decode.c"
@@ -288,6 +308,29 @@ int cpv_basic_pred_16(int depth,int w,int h,int mode,int corner,const int *top,c
 #else
     dsp.intra_pred[modes[mode]](dst,w*sizeof(pixel),tl,w,h,0,w,h,(1<<depth)-1);
 #endif
+    printf("P");
+    for(int i=0;i<w*h;i++)printf(" %u",(unsigned)dst[i]);
+    putchar(10);
+    return 0;
+}
+#if BITDEPTH == 8
+int cpv_palette_pred_8(int d,int w,int h,int n,const int *colors,const int *idx);
+int cpv_palette_pred_8(int d,int w,int h,int n,const int *colors,const int *idx){
+    if(d!=8)return 1;
+#else
+int cpv_palette_pred_16(int d,int w,int h,int n,const int *colors,const int *idx);
+int cpv_palette_pred_16(int d,int w,int h,int n,const int *colors,const int *idx){
+    if(d!=10&&d!=12)return 1;
+#endif
+    if(w<4||w>64||h<4||h>64||(w&1)||n<2||n>8)return 2;
+    Dav1dIntraPredDSPContext dsp={0};
+    bitfn(dav1d_intra_pred_dsp_init)(&dsp);
+    pixel pal[8]={0};
+    uint8_t packed[64*64/2];
+    _Alignas(16) pixel dst[64*64];
+    for(int i=0;i<n;i++)pal[i]=(pixel)colors[i];
+    for(int i=0;i<w*h;i+=2)packed[i/2]=(uint8_t)(idx[i]|(idx[i+1]<<4));
+    dsp.pal_pred(dst,w*sizeof(pixel),pal,packed,w,h);
     printf("P");
     for(int i=0;i<w*h;i++)printf(" %u",(unsigned)dst[i]);
     putchar(10);
@@ -1199,10 +1242,143 @@ def real_filter_raster(build,root,fixtures,rows,report,save):
     print("Strict real filter raster qualification PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
+def independent_palette_prediction(build,root,fixtures):
+    source=root/"palette-pred-oracle-main.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern int cpv_palette_pred_8(int,int,int,int,const int*,const int*);
+extern int cpv_palette_pred_16(int,int,int,int,const int*,const int*);
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *f=fopen(argv[1],"r");
+    if(!f)return 2;
+    int d,w,h,vw,vh,n,colors[8],idx[4096],count=0;
+    while(fscanf(f,"%d",&d)==1){
+        if(fscanf(f,"%d%d%d%d%d",&w,&h,&vw,&vh,&n)!=5||
+           w<4||w>64||h<4||h>64||n<2||n>8)return 3;
+        for(int i=0;i<n;i++)if(fscanf(f,"%d",colors+i)!=1)return 4;
+        for(int i=0;i<w*h;i++)if(fscanf(f,"%d",idx+i)!=1||idx[i]<0||idx[i]>=n)return 4;
+        int rc=d==8?cpv_palette_pred_8(d,w,h,n,colors,idx):cpv_palette_pred_16(d,w,h,n,colors,idx);
+        if(rc)return 5;
+        count++;
+    }
+    if(!feof(f)||!count||ferror(stdout))return 6;
+    return fclose(f)!=0;
+}
+""")
+    oracle=root/"palette-pred-oracle"
+    library=root/"dav1d-build/src/libdav1d.a"
+    link=run(["cc","-O2",source,library,"-pthread","-lm","-o",oracle],check=False)
+    (root/"palette-pred-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"palette prediction oracle link: "+link.stderr.decode(errors="replace")[-12000:])
+    inp=fixtures/"palette-pred-vectors.txt"
+    rng=random.Random(0x50414c50)
+    meta=[]
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for d in (8,10,12):
+            for w,h in ITX_DIMS:
+                for n in range(2,9):
+                    for k in range(4):
+                        vw=w if k<2 else max(4,w//2)
+                        vh=h if k<2 else max(4,h//2)
+                        colors=[(n-1-i)*((1<<d)-1)//(n-1) for i in range(n)] if k%2==0 else [rng.randrange(1<<d) for _ in range(n)]
+                        visible=[(x+y*3)%n if k%2==0 else rng.randrange(n)
+                                 for y in range(vh) for x in range(vw)]
+                        idx=[visible[min(y,vh-1)*vw+min(x,vw-1)] for y in range(h) for x in range(w)]
+                        stream.write(" ".join(map(str,(d,w,h,vw,vh,n,*colors,*idx)))+"\n")
+                        meta.append((d,w,h,n,k))
+    require(len(meta)==1596,"palette prediction case count")
+    ref=run([oracle,inp],timeout=180)
+    (root/"palette-pred-reference.txt").write_bytes(ref.stdout)
+    out=root/"palette-pred-native.txt"
+    run([build/"av1_palette_prediction_tests","--external-vectors",inp,out],timeout=180)
+    actual=out.read_bytes()
+    a,b=actual.splitlines(),ref.stdout.splitlines()
+    require(len(a)==len(b)==len(meta),"palette prediction record count")
+    samples=0
+    for i,(x,y,case) in enumerate(zip(a,b,meta)):
+        _,w,h,*_=case
+        require(len(x.split())==len(y.split())==1+w*h and x.startswith(b"P "),
+                "palette prediction record extent")
+        require(x==y,f"palette prediction mismatch {i}: {case}")
+        samples+=w*h
+    require(actual==ref.stdout,"palette prediction byte parity")
+    result={"status":"PASS","cases":len(meta),"samples":samples,"sizes":19,
+            "palette_sizes":list(range(2,9)),"depths":[8,10,12],"patterns":4,
+            "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(actual),
+            "oracle_sha256":digest(oracle.read_bytes())}
+    print("Strict independent palette prediction PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def palette_pixel_records(raw):
+    out={}
+    for line in raw.decode("ascii").splitlines():
+        if not line.startswith("PP "):continue
+        v=list(map(int,line.split()[1:]))
+        require(len(v)>=6,"palette pixel header")
+        p,r,c,d,w,h=v[:6]
+        require(0<=p<=2 and r>=0 and c>=0 and d in (8,10,12) and
+                w in (4,8,16,32,64) and h in (4,8,16,32,64) and
+                len(v)==6+w*h and all(0<=x<(1<<d) for x in v[6:]),"palette pixel fields")
+        require((p,r,c) not in out,"duplicate palette pixel record")
+        out[p,r,c]=v[3:]
+    return out
+
+def real_palette_prediction(root,rows,report,save):
+    result={"status":"MISMATCH","corpus":len(rows),"files":0,"blocks":0,"samples":0,
+            "visible_samples":0,"padded_samples":0,"tx":0}
+    planes,depths,sizes=set(),set(),set()
+    report["real_palette_prediction"]=result
+    for row in rows:
+        stem=root/Path(row["file"]).stem
+        native=stem.with_suffix(".native.txt").read_bytes()
+        reference=stem.with_suffix(".reference.txt").read_bytes()
+        require(digest(native)==row["native_sha256"] and digest(reference)==row["reference_sha256"],
+                "palette prediction trace identity")
+        a,b=palette_pixel_records(native),palette_pixel_records(reference)
+        colors,maps=palettes(reference)
+        require(a.keys()==b.keys()==colors.keys(),"palette predictor block coverage: "+row["file"])
+        result["files"]+=bool(b)
+        coverage={}
+        for key,v in b.items():
+            p,r,c=key
+            d,w,h=v[:3]
+            require(a[key]==v,"palette prediction pixel mismatch: "+row["file"]+" "+str(key))
+            vw,vh=maps[min(p,1),r,c][:2]
+            require(vw<=w and vh<=h,"palette predictor visible extent")
+            coverage[key]=[vw,vh,set()]
+            result["blocks"]+=1;result["samples"]+=w*h
+            result["visible_samples"]+=vw*vh;result["padded_samples"]+=w*h-vw*vh
+            planes.add(p);depths.add(d);sizes.add(colors[key][0])
+        for line in native.decode("ascii").splitlines():
+            if not line.startswith("PT "):continue
+            p,r,c,x,y,w,h,vw,vh=map(int,line.split()[1:])
+            key=(p,r,c)
+            require(key in coverage,"palette TX without block")
+            bw,bh,seen=coverage[key]
+            _,nw,nh=b[key][:3]
+            require(x>=0 and y>=0 and x<bw and y<bh and (w,h) in ITX_DIMS and
+                    x+w<=nw and y+h<=nh and vw==min(w,bw-x) and vh==min(h,bh-y),
+                    "palette TX geometry")
+            region={(xx,yy) for yy in range(y,y+vh) for xx in range(x,x+vw)}
+            require(not (region&seen),"overlapping palette TX")
+            seen.update(region);result["tx"]+=1
+        require(all(len(seen)==vw*vh for vw,vh,seen in coverage.values()),"palette TX visible coverage")
+        save()
+    result.update(planes=sorted(planes),depths=sorted(depths),palette_sizes=sorted(sizes))
+    save()
+    print("Real palette prediction coverage observed",json.dumps(result,sort_keys=True),flush=True)
+    require(len(rows)==50 and result["files"]>0 and result["blocks"]>0 and
+            result["samples"]>=result["visible_samples"]>0 and result["tx"]>0 and
+            result["planes"]==[0,1,2],"real palette prediction coverage")
+    result["status"]="PASS"
+    print("Strict real palette prediction PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
+        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -1474,7 +1650,7 @@ def native_coverage(raw, expected_tiles, complete):
             counts["skipped_leaves"] += skip
             counts["y_palettes"] += bool(ny)
             counts["uv_palettes"] += bool(nu)
-        elif kind in ("TX", "DQ", "R4", "R8", "R16", "R32", "R64", "PAL", "MAP", "BLOCK", "EDGE", "PE", "FI"):
+        elif kind in ("TX", "DQ", "R4", "R8", "R16", "R32", "R64", "PAL", "MAP", "PP", "PT", "BLOCK", "EDGE", "PE", "FI"):
             require(active is not None and leaves, "transform or palette outside leaf")
         elif kind == "END":
             require(active is not None and len(fields) == 5, "tile end")
@@ -2721,6 +2897,8 @@ def main():
         manifest["raster_prediction"]=report["raster_prediction"]
         report["filter_raster"]=independent_filter_raster(build,root,fixtures)
         manifest["filter_raster"]=report["filter_raster"]
+        report["palette_prediction"]=independent_palette_prediction(build,root,fixtures)
+        manifest["palette_prediction"]=report["palette_prediction"]
         edge_rows=report["rows"]+report["intrabc_qualification"]+report["inverse_target_search"]["selected"]
         require(len(edge_rows)==47 and all(x["blocks"]["edge_exact"] and
                 x["blocks"]["edge_records"]==x["blocks"]["reference_leaves"]>0 for x in edge_rows),
@@ -2773,6 +2951,7 @@ def main():
         manifest["smooth_context"]=smooth_summary
         print("Strict real smooth neighbor qualification PASS",json.dumps(smooth_summary,sort_keys=True),flush=True)
         manifest["real_filter_raster"]=real_filter_raster(build,root,fixtures,edge_rows,report,save)
+        manifest["real_palette_prediction"]=real_palette_prediction(root,edge_rows,report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

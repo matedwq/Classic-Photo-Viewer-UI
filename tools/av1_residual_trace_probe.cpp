@@ -2,6 +2,7 @@
 #include "av1_first_tx_size.hpp"
 #include "av1_tile_residual.hpp"
 #include "av1_raster_prediction.hpp"
+#include "av1_palette_prediction.hpp"
 #include "av1_coeff_scan.hpp"
 #include "av1_dequant.hpp"
 #include "av1_inverse_transform.hpp"
@@ -40,6 +41,7 @@ int main(int argc,char** argv){try{
         cpv::Av1RangeDecoder decoder(data.subspan(v.offset,v.size),!a.disable_cdf);
         cpv::Av1TileResidualReader reader(decoder,s,a,q,fheader,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
         unsigned last_row=~0u,last_col=~0u,leaves=0;
+        std::array<std::array<std::uint16_t,4096>,3> palette_pixels{};
         while(reader.next([&](const cpv::Av1LeafPrefix& l,const cpv::Av1ResidualUnit& u){
             const auto& p=l.geometry;
             if(p.row!=last_row||p.col!=last_col){
@@ -67,9 +69,33 @@ int main(int argc,char** argv){try{
                 palette(1,l.tools.u,l.tools.u_cache_size,l.tools.u_cache_used);
                 palette(2,l.tools.v,0,0);
                 map(0,l.maps.y);map(1,l.maps.uv);
+                for(unsigned plane=0;plane<3;++plane){
+                    const auto& colors=plane==0?l.tools.y:plane==1?l.tools.u:l.tools.v;
+                    if(colors.empty())continue;
+                    const auto& m=plane?l.maps.uv:l.maps.y;
+                    if(m.width>64||m.height>64)throw std::runtime_error("AV1 palette trace geometry");
+                    auto dst=std::span(palette_pixels[plane]).first(m.width*m.height);
+                    cpv::av1_predict_palette(s.depth,colors,m,0,0,m.width,m.height,dst);
+                    std::cout<<"PP "<<plane<<' '<<p.row<<' '<<p.col<<' '<<s.depth<<' '<<m.width<<' '<<m.height;
+                    for(auto v:dst)std::cout<<' '<<v;
+                    std::cout<<'\n';
+                }
             }
             const auto& t=u.geometry;const auto& c=u.coeff;
             const auto geo=cpv::av1_coeff_geometry(t.size);
+            if(t.plane?!l.tools.u.empty():!l.tools.y.empty()){
+                std::array<std::uint16_t,4096> predicted{};
+                auto dst=std::span(predicted).first(geo.width*geo.height);
+                cpv::av1_predict_decoded_palette(s,l,t,dst);
+                const unsigned x=4*(t.col-(p.col>>(t.plane?s.sx:0)));
+                const unsigned y=4*(t.row-(p.row>>(t.plane?s.sy:0)));
+                const auto& m=t.plane?l.maps.uv:l.maps.y;
+                for(unsigned r=0;r<geo.height;++r)for(unsigned c=0;c<geo.width;++c)
+                    if(dst[r*geo.width+c]!=palette_pixels[t.plane][(y+r)*m.width+x+c])
+                        throw std::runtime_error("AV1 palette TX prediction mismatch");
+                std::cout<<"PT "<<t.plane<<' '<<p.row<<' '<<p.col<<' '<<x<<' '<<y<<' '
+                         <<geo.width<<' '<<geo.height<<' '<<4*t.visible_width<<' '<<4*t.visible_height<<'\n';
+            }
             // Match actual ordinary intra prediction calls, including skip.
             // Palette and nonzero-alpha CfL have their own prediction paths.
             const bool cfl=t.plane&&l.modes.uv_mode==13&&
