@@ -161,6 +161,60 @@ void medium_vectors(){
     }
     std::cout<<"AV1 inverse medium: five geometries, legal types, 3 depths, "<<blocks<<" blocks PASS\n";
 }
+void large_vectors(){
+    const auto rnd=[](std::int64_t x,unsigned bits){return (x+(std::int64_t{1}<<(bits-1)))>>bits;};
+    constexpr std::array<std::array<unsigned,3>,5> sizes{{{3,32,32},{9,16,32},{10,32,16},{15,8,32},{16,32,8}}};
+    unsigned blocks=0;
+    for(unsigned depth:{8u,10u,12u})for(auto shape:sizes){
+        const unsigned size=shape[0],w=shape[1],h=shape[2],n=w*h;
+        const bool rect2=w==2*h||h==2*w;
+        const unsigned shift=rect2?1:2;
+        std::array<std::int32_t,1024> a{},b{},c{};
+        auto input=std::span<const std::int32_t>(a).first(n);
+        auto calc=[&](unsigned type,auto& dest){
+            av1_inverse_transform32(depth,size,type,input,std::span<std::int32_t>(dest).first(n));
+            ++blocks;
+        };
+        for(unsigned t:{0u,9u}){
+            b.fill(99);calc(t,b);
+            check(std::all_of(b.begin(),b.begin()+n,[](auto v){return v==0;}));
+            check(std::all_of(b.begin()+n,b.end(),[](auto v){return v==99;}));
+        }
+        for(auto dc:{-512,128,512}){
+            a[0]=dc;calc(0,b);
+            auto v=std::int64_t{dc};if(rect2)v=rnd(v*2896,12);
+            v=rnd(rnd(v*2896,12),shift);v=rnd(rnd(v*2896,12),4);
+            check(std::all_of(b.begin(),b.begin()+n,[&](auto x){return x==v;}));
+        }
+        auto id=[&](std::int64_t x,unsigned m){return m==8?2*x:m==16?rnd(x*11586,12):4*x;};
+        for(unsigned k=0;k<2*n+64;++k){
+            a.fill(0);
+            for(unsigned i=0;i<n;++i){
+                if(k<2*n){if(i==k%n)a[i]=k<n?257:-257;}
+                else a[i]=static_cast<std::int32_t>((k*7919+i*104729+size*31+depth)%2049)-1024;
+            }
+            calc(9,b);
+            for(unsigned i=0;i<n;++i){
+                auto v=std::int64_t{a[i]};if(rect2)v=rnd(v*2896,12);
+                check(b[i]==rnd(id(rnd(id(v,w),shift),h),4));
+            }
+            calc(0,b);
+            // Even-frequency-only input must be exactly symmetric.
+            for(unsigned y=0;y<h;++y)for(unsigned x=1;x<w;x+=2)a[y*w+x]=0;
+            calc(0,c);
+            for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)
+                check(c[y*w+x]==c[y*w+w-1-x]);
+        }
+        const auto lim=std::int32_t{1}<<(depth+7);
+        for(unsigned i=0;i<n;++i)a[i]=i%2?lim-1:-lim;
+        calc(0,b);calc(9,b);
+        a[0]=lim;reject([&]{calc(0,b);});a[0]=0;
+        reject([&]{calc(1,b);});
+        reject([&]{av1_inverse_transform32(depth,size,0,input.first(n-1),std::span<std::int32_t>(b).first(n));});
+        reject([&]{av1_inverse_transform32(depth,size,0,input,std::span<std::int32_t>(b).first(n-1));});
+    }
+    std::cout<<"AV1 inverse large: five geometries, DCT/IDTX, 3 depths, "<<blocks<<" blocks PASS\n";
+}
 void boundaries(){
     Block a{};a[0]=128;
     auto r=av1_inverse_transform4(8,0,0,false,a);
@@ -188,7 +242,7 @@ void boundaries(){
     a[0]=-32769;reject([&]{(void)av1_inverse_transform4(8,0,0,false,a);});
 }
 }
-int main(){try{vectors();boundaries();small_vectors();medium_vectors();
+int main(){try{vectors();boundaries();small_vectors();medium_vectors();large_vectors();
     std::cout<<"AV1 inverse small: 8x8/4x8/8x4, 16 types, three depths, signed basis/dense/identity/flip/bounds PASS\n";
     std::cout<<"AV1 inverse 4x4: 16 types + lossless WHT, 3 depths, 13056 blocks, 208896 residual samples PASS\n";
     return 0;

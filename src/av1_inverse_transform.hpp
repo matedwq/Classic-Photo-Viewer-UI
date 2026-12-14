@@ -20,4 +20,9 @@ void av1_inverse_transform8(unsigned depth,unsigned tx_size,unsigned tx_type,
 void av1_inverse_transform16(unsigned depth,unsigned tx_size,unsigned tx_type,
                              std::span<const std::int32_t> coefficients,
                              std::span<std::int32_t> residual);
+// 32x32 (3), 16x32 (9), 32x16 (10), 8x32 (15), 32x8 (16).
+// DCT_DCT (0) and IDTX (9) only, full row-major coefficient raster.
+void av1_inverse_transform32(unsigned depth,unsigned tx_size,unsigned tx_type,
+                             std::span<const std::int32_t> coefficients,
+                             std::span<std::int32_t> residual);
 }

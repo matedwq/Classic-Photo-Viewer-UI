@@ -172,6 +172,67 @@ void medium_axis(Vec16& v,unsigned n,Axis a,unsigned bits){
     Vec8 x{};std::copy_n(v.begin(),n,x.begin());
     small_axis(x,n,a,bits);std::copy_n(x.begin(),n,v.begin());
 }
+// AV1 32-point inverse DCT: even-frequency recursion and an
+// odd-frequency staged rotation network, with saturation at butterflies.
+using Vec32=std::array<std::int64_t,32>;
+Vec32 apply32(const Vec32& v,Axis axis,unsigned bits){
+    if(axis==I){
+        Vec32 out{};for(unsigned i=0;i<32;++i)out[i]=4*v[i];return out;
+    }
+    auto clip=[&](std::int64_t x){return clamp_bits(x,bits);};
+    auto rot=[](std::int64_t x,std::int64_t y,int c,int d){
+        return std::array<std::int64_t,2>{rnd(c*x+d*y,12),rnd(d*x-c*y,12)};
+    };
+    Vec16 ev{};for(unsigned i=0;i<16;++i)ev[i]=v[2*i];
+    const auto even=apply16(ev,D,bits);
+    constexpr unsigned left[8]={1,17,9,25,5,21,13,29};
+    constexpr unsigned right[8]={31,15,23,7,27,11,19,3};
+    constexpr int cs[8]={201,3035,1751,3857,995,3513,2440,4052};
+    constexpr int sn[8]={4091,2751,3703,1380,3973,2106,3290,601};
+    Vec16 odd{};
+    for(unsigned i=0;i<8;++i){
+        const auto p=rot(v[left[i]],-v[right[i]],cs[i],sn[i]);
+        odd[i]=p[0];odd[15-i]=p[1];
+    }
+    // Alternating mirrored sum/difference stages. Separate arrays preserve
+    // the inputs of each stage until all of its butterflies have completed.
+    auto mix=[&](unsigned length){
+        Vec16 next{};
+        for(unsigned b=0;b<16;b+=length)for(unsigned i=0;i<length/2;++i){
+            const unsigned l=b+i,r=b+length-1-i;
+            const auto x=odd[l],y=odd[r];
+            if((b/length)&1){next[l]=clip(y-x);next[r]=clip(y+x);}
+            else{next[l]=clip(x+y);next[r]=clip(x-y);}
+        }
+        odd=next;
+    };
+    auto turn=[&](unsigned i,int c,int d){
+        const auto p=rot(odd[15-i],-odd[i],c,d);
+        odd[i]=p[0];odd[15-i]=p[1];
+    };
+    mix(2);
+    turn(1,799,4017);turn(2,-4017,799);
+    turn(5,3406,2276);turn(6,-2276,3406);
+    mix(4);
+    turn(2,1567,3784);turn(3,1567,3784);
+    turn(4,-3784,1567);turn(5,-3784,1567);
+    mix(8);
+    for(unsigned i=4;i<8;++i){
+        const auto p=rot(odd[15-i],-odd[i],2896,2896);
+        odd[i]=p[0];odd[15-i]=p[1];
+    }
+    Vec32 out{};
+    for(unsigned i=0;i<16;++i){
+        out[i]=clip(even[i]+odd[15-i]);
+        out[31-i]=clip(even[i]-odd[15-i]);
+    }
+    return out;
+}
+void large_axis(Vec32& v,unsigned n,Axis a,unsigned bits){
+    if(n==32){v=apply32(v,a,bits);return;}
+    Vec16 x{};std::copy_n(v.begin(),n,x.begin());
+    medium_axis(x,n,a,bits);std::copy_n(x.begin(),n,v.begin());
+}
 }
 std::array<std::int32_t,16> av1_inverse_transform4(
     unsigned depth,unsigned size,unsigned type,bool lossless,
@@ -252,6 +313,40 @@ void av1_inverse_transform16(unsigned depth,unsigned size,unsigned type,
     for(unsigned x=0;x<w;++x){
         Vec16 v{};for(unsigned y=0;y<h;++y)v[y]=rows[y][x];
         medium_axis(v,h,vertical[type],cb);
+        for(unsigned y=0;y<h;++y)out[y*w+x]=static_cast<std::int32_t>(rnd(v[y],4));
+    }
+}
+void av1_inverse_transform32(unsigned depth,unsigned size,unsigned type,
+                             std::span<const std::int32_t> c,
+                             std::span<std::int32_t> out){
+    unsigned w=0,h=0;
+    switch(size){
+        case 3:w=h=32;break;
+        case 9:w=16;h=32;break;
+        case 10:w=32;h=16;break;
+        case 15:w=8;h=32;break;
+        case 16:w=32;h=8;break;
+        default:throw std::runtime_error("AV1 inverse large size");
+    }
+    if((depth!=8&&depth!=10&&depth!=12)||(type!=0&&type!=9))
+        throw std::runtime_error("AV1 inverse large parameters");
+    if(c.size()!=w*h||out.size()!=w*h)throw std::runtime_error("AV1 inverse large extent");
+    const auto lim=std::int64_t{1}<<(depth+7);
+    for(auto x:c)if(x< -lim||x>=lim)throw std::runtime_error("AV1 inverse coefficient range");
+    const auto rb=depth+8,cb=std::max(depth+6,16u);
+    const bool rect2=w==2*h||h==2*w;
+    const unsigned shift=rect2?1:2;
+    std::array<Vec32,32> rows{};
+    const auto axis=type==0?D:I;
+    for(unsigned y=0;y<h;++y){
+        Vec32 v{};
+        for(unsigned x=0;x<w;++x)v[x]=rect2?rnd(std::int64_t{c[y*w+x]}*2896,12):c[y*w+x];
+        large_axis(v,w,axis,rb);
+        for(unsigned x=0;x<w;++x)rows[y][x]=clamp_bits(rnd(v[x],shift),cb);
+    }
+    for(unsigned x=0;x<w;++x){
+        Vec32 v{};for(unsigned y=0;y<h;++y)v[y]=rows[y][x];
+        large_axis(v,h,axis,cb);
         for(unsigned y=0;y<h;++y)out[y*w+x]=static_cast<std::int32_t>(rnd(v[y],4));
     }
 }

@@ -121,6 +121,11 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
             printf("R16");
             for (int i = 0; i < w*h; i++) printf(" %d", dc);
             putchar('\\n');
+        } else if ((w == 32 && (h == 8 || h == 16 || h == 32)) ||
+                       (h == 32 && (w == 8 || w == 16))) {
+            printf("R32");
+            for (int i = 0; i < w*h; i++) printf(" %d", dc);
+            putchar('\\n');
         }
 """ + anchor)
     anchor = "    c = tmp;\n    for (int y = 0; y < h; y++, dst += PXSTRIDE(stride))"
@@ -135,6 +140,11 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
     } else if ((w == 16 && (h == 4 || h == 8 || h == 16)) ||
                    (h == 16 && (w == 4 || w == 8))) {
         printf("R16");
+        for (int i = 0; i < w*h; i++) printf(" %d", (tmp[i] + 8) >> 4);
+        putchar('\\n');
+    } else if ((w == 32 && (h == 8 || h == 16 || h == 32)) ||
+                   (h == 32 && (w == 8 || w == 16))) {
+        printf("R32");
         for (int i = 0; i < w*h; i++) printf(" %d", (tmp[i] + 8) >> 4);
         putchar('\\n');
     }
@@ -183,7 +193,7 @@ def build_reference(root):
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "BLOCK ", "R4 ", "R8 ", "R16 ")):
+        if line.startswith(("PAL ", "MAP ", "BLOCK ", "R4 ", "R8 ", "R16 ", "R32 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -350,6 +360,41 @@ def inverse16_compare(native,reference):
                    "types":sorted({v[5] for v in b}),"planes":sorted({v[0] for v in b})})
     return result
 
+def inverse32_records(raw):
+    rows,zero=[],0
+    pending=None
+    for line in raw.decode("ascii").splitlines():
+        if line.startswith("DQ "):
+            require(pending is None,"missing large inverse output before next DQ")
+            v=list(map(int,line.split()[1:]))
+            if tuple(v[3:5]) in ((32,32),(16,32),(32,16),(8,32),(32,8)):
+                if v[6]:
+                    pending=v[:7]
+                else:
+                    require(not any(v[7:]),"nonzero DQ in all-zero large TX")
+                    zero+=1
+        elif line.startswith("R32 ") or line=="R32":
+            v=list(map(int,line.split()[1:]))
+            require(pending is not None and len(v)==pending[3]*pending[4],
+                    "orphan or malformed large inverse output")
+            require(all(-4194304 <= x <= 4194304 for x in v),"large residual range")
+            rows.append(pending+v)
+            pending=None
+    require(pending is None,"missing final large inverse output")
+    return rows,zero
+
+def inverse32_compare(native,reference):
+    a,za=inverse32_records(native)
+    b,zb=inverse32_records(reference)
+    require(za==zb,"all-zero large TX count mismatch")
+    result=compare(a,b)
+    result.update({"all_zero":zb,"samples":sum(v[3]*v[4] for v in b),
+                   "nonzero":sum(x!=0 for v in b for x in v[7:]),
+                   "sizes":{f"{w}x{h}":sum(v[3:5]==[w,h] for v in b)
+                            for w,h in ((32,32),(16,32),(32,16),(8,32),(32,8))},
+                   "types":sorted({v[5] for v in b}),"planes":sorted({v[0] for v in b})})
+    return result
+
 def native_coverage(raw, expected_tiles, complete):
     """Validate ordered native tile/leaf markers, separately from coefficient equality."""
     seen = []
@@ -385,7 +430,7 @@ def native_coverage(raw, expected_tiles, complete):
             counts["skipped_leaves"] += skip
             counts["y_palettes"] += bool(ny)
             counts["uv_palettes"] += bool(nu)
-        elif kind in ("TX", "DQ", "R4", "R8", "R16", "PAL", "MAP", "BLOCK"):
+        elif kind in ("TX", "DQ", "R4", "R8", "R16", "R32", "PAL", "MAP", "BLOCK"):
             require(active is not None and leaves, "transform or palette outside leaf")
         elif kind == "END":
             require(active is not None and len(fields) == 5, "tile end")
@@ -638,13 +683,14 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
             entry["inverse4"]=inverse4_compare(native.stdout,ref.stdout)
             entry["inverse8"]=inverse8_compare(native.stdout,ref.stdout)
             entry["inverse16"]=inverse16_compare(native.stdout,ref.stdout)
+            entry["inverse32"]=inverse32_compare(native.stdout,ref.stdout)
             entry["palettes"]=palette_compare(native.stdout,ref.stdout)
             entry["coverage"]=native_coverage(native.stdout,1,native.returncode==0)
             exact=(native.returncode==0 and blocks["exact"] and
                    entry["coverage"]["leaves"]==blocks["reference_leaves"] and
                    entry["coverage"]["skipped_leaves"]==blocks["skipped"] and
                    entry["coefficients"]["first_difference"] is None and
-                   entry["dequant"]["first_difference"] is None and entry["inverse4"]["first_difference"] is None and entry["inverse8"]["first_difference"] is None and entry["inverse16"]["first_difference"] is None and entry["palettes"]["exact"])
+                   entry["dequant"]["first_difference"] is None and entry["inverse4"]["first_difference"] is None and entry["inverse8"]["first_difference"] is None and entry["inverse16"]["first_difference"] is None and entry["inverse32"]["first_difference"] is None and entry["palettes"]["exact"])
         except RuntimeError as e:
             if native.returncode==0:
                 raise
@@ -653,7 +699,7 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
         entry["status"]="EXACT" if exact else "MISMATCH"
         report["intrabc_qualification"].append(entry)
         manifest["intrabc_qualification"].append({k:entry[k] for k in
-            ("file","format","sb","sha256","obu_sha256","native_sha256","exit","status","blocks","dequant","inverse4","inverse8","inverse16")})
+            ("file","format","sb","sha256","obu_sha256","native_sha256","exit","status","blocks","dequant","inverse4","inverse8","inverse16","inverse32")})
         obu.unlink()
         ivf.unlink()
         save()
@@ -769,6 +815,18 @@ def comparator_self_test():
             pass
         else:
             raise RuntimeError("inverse16 accepted missing/orphan/duplicate")
+    dq32=b"DQ 0 0 0 8 32 0 1 1 "+b"0 "*255+b"\n"
+    r32=b"R32 "+b"1 "*256+b"\n"
+    require(inverse32_compare(dq32+r32,dq32+r32)["exact"]==1,"inverse32 comparator exact")
+    require(inverse32_compare(dq32+r32,dq32+r32.replace(b"1 ",b"2 ",1))["first_difference"] is not None,
+            "inverse32 comparator mismatch")
+    for bad in (dq32,r32,dq32+r32+r32):
+        try:
+            inverse32_records(bad)
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError("inverse32 accepted missing/orphan/duplicate")
     good = b"TILE 0\nLEAF 0 0 1 1 1 0 0\nEND 0 1 1 2\nDONE\n"
     require(native_coverage(good,1,True)["tiles"] == 1, "coverage self-test")
     for bad in (good.replace(b"END 0 1", b"END 0 2"),
@@ -823,6 +881,7 @@ def main():
             result["inverse4"] = inverse4_compare(native.stdout,ref.stdout)
             result["inverse8"] = inverse8_compare(native.stdout,ref.stdout)
             result["inverse16"] = inverse16_compare(native.stdout,ref.stdout)
+            result["inverse32"] = inverse32_compare(native.stdout,ref.stdout)
             # Existing first-origin trace supplies the independently modeled tile count.
             expected_tiles = len(item["tx_expected"]["tx"])
             result["coverage"] = native_coverage(native.stdout, expected_tiles, native.returncode == 0)
@@ -833,9 +892,9 @@ def main():
             result["palette"] = palette_compare(native.stdout,ref.stdout)
             result["blocks"] = block_compare(native.stdout,ref.stdout)
             require(result["blocks"]["reference_leaves"]>0,"empty reference block trace")
-            result["status"] = "EXACT" if native.returncode == 0 and result["first_difference"] is None and result["dequant"]["first_difference"] is None and result["inverse4"]["first_difference"] is None and result["inverse8"]["first_difference"] is None and result["inverse16"]["first_difference"] is None and result["palette"]["exact"] and result["blocks"]["exact"] else "MISMATCH"
+            result["status"] = "EXACT" if native.returncode == 0 and result["first_difference"] is None and result["dequant"]["first_difference"] is None and result["inverse4"]["first_difference"] is None and result["inverse8"]["first_difference"] is None and result["inverse16"]["first_difference"] is None and result["inverse32"]["first_difference"] is None and result["palette"]["exact"] and result["blocks"]["exact"] else "MISMATCH"
             item["residual_audit"] = {"exit":native.returncode,"sha256":result["native_sha256"],"status":result["status"],
-                                      "transforms":result["exact"],"coverage":result["coverage"],"dequant":result["dequant"],"inverse4":result["inverse4"],"inverse8":result["inverse8"],"inverse16":result["inverse16"]}
+                                      "transforms":result["exact"],"coverage":result["coverage"],"dequant":result["dequant"],"inverse4":result["inverse4"],"inverse8":result["inverse8"],"inverse16":result["inverse16"],"inverse32":result["inverse32"]}
             report["rows"].append(result)
             stem.with_suffix(".native.txt").write_bytes(native.stdout)
             stem.with_suffix(".reference.txt").write_bytes(ref.stdout)
@@ -936,6 +995,24 @@ def main():
         manifest["inverse16_status"]="PASS"
         manifest["inverse16"]=medium
         print("Strict real inverse medium qualification PASS",json.dumps(medium,sort_keys=True),flush=True)
+        all_i32=[x["inverse32"] for x in report["rows"]+report["intrabc_qualification"]]
+        require(len(all_i32)==36 and all(v["first_difference"] is None and
+                v["exact"]==v["reference_transforms"]==v["native_transforms"] for v in all_i32),
+                "strict large inverse parity")
+        large={k:sum(v[k] for v in all_i32) for k in
+               ("exact","reference_transforms","samples","nonzero","all_zero")}
+        large["sizes"]={k:sum(v["sizes"][k] for v in all_i32)
+                         for k in ("32x32","16x32","32x16","8x32","32x8")}
+        large["types"]=sorted({t for v in all_i32 for t in v["types"]})
+        large["planes"]=sorted({p for v in all_i32 for p in v["planes"]})
+        large["files_with_coded_large"]=sum(v["exact"]>0 for v in all_i32)
+        large["missing_real_sizes"]=[k for k,v in large["sizes"].items() if not v]
+        require(large["nonzero"]>0 and large["sizes"]["32x32"]>0,
+                "mandatory real large inverse coverage")
+        report["inverse32"]=large
+        manifest["inverse32_status"]="PASS"
+        manifest["inverse32"]=large
+        print("Strict real inverse large qualification PASS",json.dumps(large,sort_keys=True),flush=True)
         report["status"] = "PASS"  # strict baseline and strict screen corpus
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
