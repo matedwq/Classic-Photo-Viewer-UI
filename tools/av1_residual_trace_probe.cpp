@@ -67,9 +67,20 @@ int main(int argc,char** argv){try{
                 palette(2,l.tools.v,0,0);
                 map(0,l.maps.y);map(1,l.maps.uv);
             }
-            if(u.skipped)return;
             const auto& t=u.geometry;const auto& c=u.coeff;
             const auto geo=cpv::av1_coeff_geometry(t.size);
+            // Match actual ordinary intra prediction calls, including skip.
+            // Palette and nonzero-alpha CfL have their own prediction paths.
+            const bool cfl=t.plane&&l.modes.uv_mode==13&&
+                (t.plane==1?l.modes.alpha_u:l.modes.alpha_v)!=0;
+            if(!l.modes.use_intrabc&&!cfl&&(t.plane?l.tools.u.empty():l.tools.y.empty())){
+                const auto e=cpv::av1_transform_edges(s,l,t);
+                const unsigned sx=t.plane?s.sx:0,sy=t.plane?s.sy:0;
+                std::cout<<"PE "<<t.plane<<' '<<t.row<<' '<<t.col<<' '<<geo.width<<' '<<geo.height<<' '
+                         <<e.top_right<<' '<<e.bottom_left<<' '
+                         <<(t.row>(v.mi_y0>>sy))<<' '<<(t.col>(v.mi_x0>>sx))<<' '<<u.skipped<<'\n';
+            }
+            if(u.skipped)return;
             std::cout<<"TX "<<t.plane<<' '<<t.row<<' '<<t.col<<' '<<geo.width<<' '<<geo.height<<' '<<c.tx_type<<' '<<c.eob;
             for(auto x:c.values)std::cout<<' '<<x;
             std::cout<<'\n';

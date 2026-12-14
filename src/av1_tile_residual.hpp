@@ -8,6 +8,10 @@ struct Av1ResidualTx {
     unsigned block_width{},block_height{}; // complete plane block, in pixels
 };
 std::vector<Av1ResidualTx> av1_residual_plan(const Av1Sequence&,const Av1FramePrefix&,const Av1LeafPrefix&);
+// Nominal extension permissions for an ordinary intra prediction TX.
+// The raster layer separately checks tile boundaries and readiness.
+struct Av1TransformEdges {bool top_right{},bottom_left{};};
+Av1TransformEdges av1_transform_edges(const Av1Sequence&,const Av1LeafPrefix&,const Av1ResidualTx&);
 unsigned av1_residual_qindex(const Av1Quantization&,const Av1FirstBlock&,bool ignore_delta);
 struct Av1ResidualUnit {
     Av1ResidualTx geometry;

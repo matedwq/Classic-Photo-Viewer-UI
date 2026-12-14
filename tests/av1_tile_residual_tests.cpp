@@ -44,6 +44,43 @@ void geometry(){
     Av1Quantization q;q.base_q=100;q.delta_q_present=1;q.segmentation=1;q.feature_enabled[8]=1;q.feature_data[8]=-80;
     Av1FirstBlock b;b.segment=1;b.qindex=50;check(av1_residual_qindex(q,b,true)==20&&av1_residual_qindex(q,b,false)==0);
 }
+void transform_edges(){
+    Av1Sequence s;s.depth=8;s.sb128=1;s.sx=s.sy=1;
+    Av1FramePrefix f;f.mi_rows=f.mi_cols=32;
+    auto l=leaf(s,f,0,0,32,32,4);
+    l.geometry.intra_edges=7;
+    auto plan=av1_residual_plan(s,f,l);
+    for(unsigned i=0;i<plan.size();++i){
+        const auto e=av1_transform_edges(s,l,plan[i]);
+        check(e.top_right==(i/3!=3)&&e.bottom_left==(i/3==0));
+    }
+    f.mi_rows=26;f.mi_cols=22;l=leaf(s,f,0,0,32,32,4);
+    l.geometry.intra_edges=0;
+    plan=av1_residual_plan(s,f,l);
+    for(unsigned i=0;i<plan.size();++i){
+        const auto e=av1_transform_edges(s,l,plan[i]);
+        check(e.top_right==(i/3==0||i/3==2)&&e.bottom_left==(i/3==0));
+    }
+    f.mi_rows=f.mi_cols=32;
+    l=leaf(s,f,1,1,1,1,0);l.geometry.intra_edges=4|32;
+    plan=av1_residual_plan(s,f,l);
+    check(plan.size()==3);
+    for(const auto& t:plan){
+        const auto e=av1_transform_edges(s,l,t);
+        check(e.top_right==bool(t.plane)&&e.bottom_left==bool(t.plane));
+    }
+    s.sx=s.sy=0;l=leaf(s,f,0,0,2,2,0);l.geometry.intra_edges=0;
+    plan=av1_residual_plan(s,f,l);
+    for(unsigned i=0;i<4;++i){
+        const auto e=av1_transform_edges(s,l,plan[i]);
+        check(e.top_right==(i%2==0)&&e.bottom_left==(i==0));
+    }
+    auto bad=plan.front();bad.row=32;
+    reject([&]{(void)av1_transform_edges(s,l,bad);});
+    l.modes.use_intrabc=1;
+    reject([&]{(void)av1_transform_edges(s,l,plan.front());});
+    std::cout<<"AV1 transform edge permissions: chunk, clipped frame, shared chroma and interior TX PASS\n";
+}
 void rolling(unsigned sb,unsigned mode,bool adapt,unsigned& units,unsigned& coded,unsigned& skipped){
     Av1Sequence s;s.depth=8;s.sb128=sb==32;s.mono=mode==0;s.sx=s.sy=mode==1;
     Av1FramePrefix f;f.mi_rows=f.mi_cols=sb*3;f.width=f.height=f.upscaled_width=f.mi_cols*4;
@@ -145,7 +182,7 @@ void inter_tile(){
 } // namespace
 int main(){try{
     inter_residual();inter_tile();
-    geometry();unsigned units=0,coded=0,skipped=0,leaves=0,txs=0;
+    geometry();transform_edges();unsigned units=0,coded=0,skipped=0,leaves=0,txs=0;
     for(unsigned sb:{16u,32u})for(unsigned mode=0;mode<3;++mode)for(bool adapt:{false,true})rolling(sb,mode,adapt,units,coded,skipped);
     for(unsigned sb:{16u,32u})for(bool mono:{false,true})for(bool ff:{false,true})integrated(sb,mono,ff,leaves,txs);
     check(coded>0&&skipped>0&&units==coded+skipped);

@@ -81,6 +81,20 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
     for (int j = 0; j < b->pal_sz[1]; j++) printf(" %u", (unsigned)pal[j]);
     putchar('\\n');
 """ + anchor)
+    anchor = "                    dsp->ipred.intra_pred[m](dst, f->cur.stride[0], edge,"
+    replace(anchor, """                    printf("PE 0 %d %d %d %d %d %d %d %d %d\\n",
+                           t->by, t->bx, t_dim->w * 4, t_dim->h * 4,
+                           !!(edge_flags & EDGE_I444_TOP_HAS_RIGHT),
+                           !!(edge_flags & EDGE_I444_LEFT_HAS_BOTTOM),
+                           t->by > ts->tiling.row_start, t->bx > ts->tiling.col_start, !!b->skip);
+""" + anchor)
+    anchor = "                        angle |= intra_edge_filter_flag;\n                        dsp->ipred.intra_pred[m](dst, stride, edge,"
+    replace(anchor, """                        printf("PE %d %d %d %d %d %d %d %d %d %d\\n",
+                               pl + 1, ypos, xpos, uv_t_dim->w * 4, uv_t_dim->h * 4,
+                               !!(edge_flags & EDGE_I444_TOP_HAS_RIGHT),
+                               !!(edge_flags & EDGE_I444_LEFT_HAS_BOTTOM),
+                               ypos > ystart, xpos > xstart, !!b->skip);
+""" + anchor)
     path.write_text(s)
     recon_hash = digest(path.read_bytes())
     path = src / "src/decode.c"
@@ -959,7 +973,7 @@ int main(int argc,char **argv){
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "BLOCK ", "EDGE ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
+        if line.startswith(("PAL ", "MAP ", "BLOCK ", "EDGE ", "PE ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -1231,7 +1245,7 @@ def native_coverage(raw, expected_tiles, complete):
             counts["skipped_leaves"] += skip
             counts["y_palettes"] += bool(ny)
             counts["uv_palettes"] += bool(nu)
-        elif kind in ("TX", "DQ", "R4", "R8", "R16", "R32", "R64", "PAL", "MAP", "BLOCK", "EDGE"):
+        elif kind in ("TX", "DQ", "R4", "R8", "R16", "R32", "R64", "PAL", "MAP", "BLOCK", "EDGE", "PE"):
             require(active is not None and leaves, "transform or palette outside leaf")
         elif kind == "END":
             require(active is not None and len(fields) == 5, "tile end")
@@ -1338,6 +1352,19 @@ def edge_records(raw):
         out[key]=v[2]
     return out
 
+def prediction_edge_records(raw):
+    out={}
+    for line in raw.decode("ascii").splitlines():
+        if not line.startswith("PE "):continue
+        v=list(map(int,line.split()[1:]))
+        require(len(v)==10 and 0<=v[0]<=2 and v[1]>=0 and v[2]>=0 and
+                v[3] in (4,8,16,32,64) and v[4] in (4,8,16,32,64) and
+                all(x in (0,1) for x in v[5:]),"prediction edge fields")
+        key=tuple(v[:3])
+        require(key not in out,"duplicate prediction edge")
+        out[key]=v[3:]
+    return out
+
 def block_compare(native, reference, strict_edges=False):
     a,b=block_records(native),block_records(reference)
     first=next(({"location":k,"native":a.get(k),"reference":b.get(k)}
@@ -1346,7 +1373,15 @@ def block_compare(native, reference, strict_edges=False):
     edge_first=next(({"location":k,"native":ea.get(k),"reference":eb.get(k)}
                      for k in sorted(ea.keys()|eb.keys()) if ea.get(k)!=eb.get(k)),None)
     edge_exact=edge_first is None and (not strict_edges or (ea.keys()==a.keys() and eb.keys()==b.keys()))
-    return {"exact":first is None and edge_exact,"first_difference":first,"reference_leaves":len(b),
+    pa,pb=prediction_edge_records(native),prediction_edge_records(reference)
+    pred_first=next(({"location":k,"native":pa.get(k),"reference":pb.get(k)}
+                     for k in sorted(pa.keys()|pb.keys()) if pa.get(k)!=pb.get(k)),None)
+    return {"exact":first is None and edge_exact and pred_first is None,"first_difference":first,"reference_leaves":len(b),
+            "prediction_edge_exact":pred_first is None,"prediction_edge_first_difference":pred_first,
+            "prediction_edges":len(pb),"prediction_edge_planes":sorted({k[0] for k in pb}),
+            "prediction_edge_skipped":sum(v[-1] for v in pb.values()),
+            "prediction_edge_pairs":sorted({v[2]+2*v[3] for v in pb.values()}),
+            "prediction_edge_availability":sorted({v[4]+2*v[5] for v in pb.values()}),
             "edge_exact":edge_exact,"edge_first_difference":edge_first,
             "edge_records":len(eb),"edge_masks":sorted(set(eb.values())),
             "native_leaves":len(a),"intrabc":sum(v[3] for v in b.values()),
@@ -1849,6 +1884,10 @@ def comparator_self_test():
     require(block_compare(edge,edge,True)["exact"],"edge comparator exact")
     require(not block_compare(edge,edge.replace(b"16 7\n",b"16 0\n"),True)["exact"],"edge comparator mismatch")
     require(not block_compare(blk,blk,True)["exact"],"edge comparator missing coverage")
+    pe=edge+b"PE 0 0 16 4 4 1 0 0 1 1\n"
+    require(block_compare(pe,pe,True)["exact"],"prediction edge comparator exact")
+    require(not block_compare(pe,edge,True)["exact"],"prediction edge comparator missing")
+    require(not block_compare(pe,pe.replace(b"4 4 1 0",b"4 4 0 0"),True)["exact"],"prediction edge comparator mismatch")
     require(not block_compare(blk,blk.replace(b"-512",b"-520"))["exact"],"block comparator vector")
     require(not block_compare(blk,blk.replace(b"4 4 1 1",b"4 4 0 1"))["exact"],"block comparator skip")
     cross=b"BLOCK 16 0 4 4 1 1 -512 0\nBLOCK 24 0 4 4 1 1 -128 0\n"
@@ -2191,6 +2230,20 @@ def main():
         require(edge_summary["leaves"]>0 and len(edge_summary["masks"])>=4,"partition edge mask diversity")
         report["partition_edges"]=manifest["partition_edges"]=edge_summary
         print("Strict real partition edge qualification PASS",json.dumps(edge_summary,sort_keys=True),flush=True)
+        require(all(x["blocks"]["prediction_edge_exact"] for x in edge_rows),
+                "strict real prediction edge coverage")
+        pred_summary={"status":"PASS","files":len(edge_rows),
+                      "files_with_prediction":sum(x["blocks"]["prediction_edges"]>0 for x in edge_rows),
+                      "transforms":sum(x["blocks"]["prediction_edges"] for x in edge_rows),
+                      "skipped":sum(x["blocks"]["prediction_edge_skipped"] for x in edge_rows),
+                      "planes":sorted({p for x in edge_rows for p in x["blocks"]["prediction_edge_planes"]}),
+                      "extension_pairs":sorted({p for x in edge_rows for p in x["blocks"]["prediction_edge_pairs"]}),
+                      "availability_pairs":sorted({p for x in edge_rows for p in x["blocks"]["prediction_edge_availability"]})}
+        require(pred_summary["files_with_prediction"]>0 and pred_summary["transforms"]>pred_summary["skipped"]>0
+                and pred_summary["planes"]==[0,1,2] and pred_summary["extension_pairs"]==[0,1,2,3]
+                and pred_summary["availability_pairs"]==[0,1,2,3],"prediction edge coverage diversity")
+        report["prediction_edges"]=manifest["prediction_edges"]=pred_summary
+        print("Strict real transform edge qualification PASS",json.dumps(pred_summary,sort_keys=True),flush=True)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

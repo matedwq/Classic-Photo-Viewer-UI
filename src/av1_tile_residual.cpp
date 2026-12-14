@@ -84,6 +84,34 @@ std::vector<Av1ResidualTx> av1_residual_plan(const Av1Sequence& s,const Av1Frame
     }
     return out;
 }
+Av1TransformEdges av1_transform_edges(const Av1Sequence& s,const Av1LeafPrefix& l,const Av1ResidualTx& t){
+    const auto& p=l.geometry;
+    if(t.plane>2||s.sx>1||s.sy>1||(s.sy&&!s.sx)||p.intra_edges>=64||
+       l.modes.use_intrabc||!p.visible_width||!p.visible_height||
+       p.visible_width>p.width||p.visible_height>p.height||
+       (t.plane&&(s.mono||!l.modes.has_chroma)))
+        throw std::runtime_error("AV1 transform edge parameters");
+    const unsigned sx=t.plane?s.sx:0,sy=t.plane?s.sy:0;
+    const unsigned row0=p.row>>sy,col0=p.col>>sx;
+    const unsigned vw=(p.visible_width+sx)>>sx,vh=(p.visible_height+sy)>>sy;
+    const unsigned nx=16u>>sx,ny=16u>>sy;
+    if(t.row<row0||t.col<col0||t.row-row0>=vh||t.col-col0>=vw)
+        throw std::runtime_error("AV1 transform edge origin");
+    const unsigned x=t.col-col0,y=t.row-row0;
+    const unsigned cx=(x/nx)*nx,cy=(y/ny)*ny;
+    const unsigned endx=std::min(vw,cx+nx),endy=std::min(vh,cy+ny);
+    const auto g=av1_coeff_geometry(t.size);
+    const unsigned tw=g.width/4,th=g.height/4;
+    if((x-cx)%tw||(y-cy)%th||x+tw>cx+nx||y+th>cy+ny||
+       t.visible_width!=std::min(tw,vw-x)||t.visible_height!=std::min(th,vh-y))
+        throw std::runtime_error("AV1 transform edge geometry");
+    // Layout bits: 444=0, 422=1, 420=2. Luma always uses 444.
+    const unsigned bit=t.plane?sx+sy:0;
+    const bool chunk_tr=cx+nx<vw||(cy==0&&(p.intra_edges&(1u<<bit)));
+    const bool chunk_bl=cx==0&&(cy+ny<vh||(p.intra_edges&(8u<<bit)));
+    return {x+tw<endx||(y==cy&&chunk_tr),
+            x==cx&&(y+th<endy||chunk_bl)};
+}
 unsigned av1_residual_qindex(const Av1Quantization& q,const Av1FirstBlock& b,bool ignore){
     if(q.base_q>255||b.qindex>255||b.segment>7)throw std::runtime_error("AV1 residual Q index");
     const int alt=q.segmentation&&q.feature_enabled[b.segment*8]?q.feature_data[b.segment*8]:0;
