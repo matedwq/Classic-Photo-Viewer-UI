@@ -62,6 +62,16 @@ if ((Digest $edgeInput) -ne $e.input_sha256) { throw 'Edge preparation input has
 if ($LASTEXITCODE -ne 0 -or (Digest $edgeOutput) -ne $e.output_sha256) { throw 'Independent edge preparation Windows mismatch' }
 Remove-Item -LiteralPath $edgeOutput -Force
 Write-Output "Strict independent edge preparation qualification: $($e.cases) cases, $($e.edge_samples) edge samples, same-run SHA256 PASS"
+$rp = $manifest.raster_prediction
+if ($null -eq $rp -or $rp.status -ne 'PASS' -or $rp.cases -ne 55632 -or $rp.mode_angle_cases -ne 61 -or $rp.sizes -ne 19 -or $rp.raster_cases -ne 8 -or $rp.filter_cases -ne 2 -or $rp.samples -le 0) { throw 'Independent raster prediction missing' }
+$rasterInput=Join-Path $root 'raster-pred-vectors.txt'
+$rasterOutput=Join-Path (Resolve-Path $BuildDirectory).Path 'raster-pred-windows.txt'
+$rasterProbe=Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_raster_prediction_tests.exe'
+if ((Digest $rasterInput) -ne $rp.input_sha256) { throw 'Raster prediction input hash mismatch' }
+& $rasterProbe --external-vectors $rasterInput $rasterOutput
+if ($LASTEXITCODE -ne 0 -or (Digest $rasterOutput) -ne $rp.output_sha256) { throw 'Independent raster prediction Windows mismatch' }
+Remove-Item -LiteralPath $rasterOutput -Force
+Write-Output "Strict independent raster prediction qualification: $($rp.cases) cases, $($rp.samples) samples, same-run SHA256 PASS"
 $out = Join-Path (Resolve-Path $BuildDirectory).Path 'avif-native.obu'
 $rows = @()
 foreach ($row in $manifest.positive) {
@@ -290,7 +300,7 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
 Write-Output 'Strict real inverse 64-side qualification: same-run traces PASS'
 Write-Output 'Strict real inverse large qualification: same-run traces PASS'
 Write-Output 'Strict real inverse medium qualification: same-run traces PASS'

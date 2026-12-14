@@ -357,6 +357,50 @@ int cpv_edges_16(int d,int w,int h,int m,int delta,int ht,int hl,int tr,int bl,i
     putchar(10);
     return 0;
 }
+#include "src/ipred.h"
+#if BITDEPTH == 8
+int cpv_raster_pred_8(int d,int w,int h,int m,int delta,int k,int filter,int sm,unsigned seed);
+int cpv_raster_pred_8(int d,int w,int h,int m,int delta,int k,int filter,int sm,unsigned seed) {
+    if(d!=8)return 1;
+#else
+int cpv_raster_pred_16(int d,int w,int h,int m,int delta,int k,int filter,int sm,unsigned seed);
+int cpv_raster_pred_16(int d,int w,int h,int m,int delta,int k,int filter,int sm,unsigned seed) {
+    if(d!=10&&d!=12)return 1;
+#endif
+    if(w<4||w>64||h<4||h>64||m<0||m>12||k<0||k>7)return 2;
+    enum { SIDE=144,STRIDE=152 };
+    pixel raster[SIDE*STRIDE],saved[SIDE],edges[257]={0};
+    for(int py=0;py<SIDE;py++)for(int px=0;px<SIDE;px++)
+        raster[py*STRIDE+px]=(pixel)((px*73+py*151+px*py*17+seed*29)&((1u<<d)-1));
+    const int x=k==0||k==1?4:8,y=k==0||k==2?4:8;
+    for(int px=0;px<SIDE;px++)
+        saved[px]=(pixel)((px*73+(y-1)*151+px*(y-1)*17+seed*29+53)&((1u<<d)-1));
+    const int aw=k==5?imax(4,w/2):k==6?imin(2*w,w+4):2*w;
+    const int ah=k==5?imax(4,h/2):k==6?imin(2*h,h+4):2*h;
+    const int tr=k==4||k==6||k==7,bl=k==4||k==6;
+    const enum EdgeFlags flags=(tr?EDGE_I444_TOP_HAS_RIGHT:0)|(bl?EDGE_I444_LEFT_HAS_BOTTOM:0);
+    pixel *tl=&edges[128];
+    const int mode=bytefn(dav1d_prepare_intra_edges)(x/4,x>4,y/4,y>4,
+        (x+aw)/4,(y+ah)/4,flags,&raster[y*STRIDE+x],STRIDE*sizeof(pixel),
+        k==7?saved:NULL,(enum IntraPredMode)m,&delta,w/4,h/4,filter,tl
+#if BITDEPTH == 16
+        ,(1<<d)-1
+#endif
+    );
+    Dav1dIntraPredDSPContext dsp={0};
+    bitfn(dav1d_intra_pred_dsp_init)(&dsp);
+    _Alignas(16) pixel dst[64*64];
+    const int angle=delta|(filter<<10)|(sm<<9);
+#if BITDEPTH == 8
+    dsp.intra_pred[mode](dst,w*sizeof(pixel),tl,w,h,angle,imin(w,aw),imin(h,ah));
+#else
+    dsp.intra_pred[mode](dst,w*sizeof(pixel),tl,w,h,angle,imin(w,aw),imin(h,ah),(1<<d)-1);
+#endif
+    printf("P %d %d",mode,delta);
+    for(int i=0;i<w*h;i++)printf(" %u",(unsigned)dst[i]);
+    putchar(10);
+    return 0;
+}
 """
     path.write_text(s)
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
@@ -837,6 +881,77 @@ int main(int argc,char **argv){
             "filter_cases":2,"extent_cases":3,"input_sha256":digest(inp.read_bytes()),
             "output_sha256":digest(out.read_bytes()),"oracle_sha256":digest(oracle.read_bytes())}
     print("Strict independent edge preparation qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def independent_raster_prediction(build,root,fixtures):
+    source=root/"raster-pred-oracle-main.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern int cpv_raster_pred_8(int,int,int,int,int,int,int,int,unsigned);
+extern int cpv_raster_pred_16(int,int,int,int,int,int,int,int,unsigned);
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *f=fopen(argv[1],"r");
+    if(!f)return 2;
+    int d,w,h,m,delta,k,filter,sm,n=0;
+    unsigned seed;
+    while(fscanf(f,"%d",&d)==1){
+        if(fscanf(f,"%d%d%d%d%d%d%d%u",&w,&h,&m,&delta,&k,&filter,&sm,&seed)!=8)return 3;
+        int rc=d==8?cpv_raster_pred_8(d,w,h,m,delta,k,filter,sm,seed):
+                    cpv_raster_pred_16(d,w,h,m,delta,k,filter,sm,seed);
+        if(rc){fprintf(stderr,"raster case %d: %d\n",n,rc);return 5;}
+        n++;
+    }
+    if(!feof(f)||!n||ferror(stdout))return 6;
+    return fclose(f)!=0;
+}
+""")
+    oracle=root/"raster-pred-oracle"
+    library=root/"dav1d-build/src/libdav1d.a"
+    link=run(["cc","-O2",source,library,"-pthread","-lm","-o",oracle],check=False)
+    (root/"raster-pred-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"raster prediction oracle link: "+link.stderr.decode(errors="replace")[-12000:])
+    inp=fixtures/"raster-pred-vectors.txt"
+    rng=random.Random(0x52415354)
+    meta=[]
+    modes=[(0,0)]+[(m,a) for m in range(1,9) for a in range(-3,4)]+[(m,0) for m in range(9,13)]
+    require(len(modes)==61,"raster prediction modes")
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for d in (8,10,12):
+            for w,h in ITX_DIMS:
+                for m,delta in modes:
+                    for k in range(8):
+                        for filter in (0,1):
+                            sm=(k+filter)%2
+                            case=(d,w,h,m,delta,k,filter,sm,rng.randrange(65536))
+                            stream.write(" ".join(map(str,case))+"\n")
+                            meta.append(case)
+    require(len(meta)==55632,"raster prediction case count")
+    refout=root/"raster-pred-reference.txt"
+    with refout.open("wb") as dest:
+        ref=subprocess.run([str(oracle),str(inp)],stdout=dest,stderr=subprocess.PIPE,timeout=180)
+    (root/"raster-pred-reference-error.txt").write_bytes(ref.stderr)
+    require(ref.returncode==0,"raster prediction oracle runtime: "+ref.stderr.decode(errors="replace")[-12000:])
+    out=root/"raster-pred-native.txt"
+    run([build/"av1_raster_prediction_tests","--external-vectors",inp,out],timeout=180)
+    samples=0
+    with out.open("rb") as ns,refout.open("rb") as rs:
+        for i,case in enumerate(meta):
+            d,w,h,*_=case
+            x,y=ns.readline(),rs.readline()
+            xt,yt=x.split(),y.split()
+            require(len(xt)==len(yt)==3+w*h and xt[0]==yt[0]==b"P",
+                    f"raster prediction extent {i}: {case}")
+            if x!=y:
+                j=next((j for j,(u,v) in enumerate(zip(xt,yt)) if u!=v),-1)
+                raise RuntimeError(f"raster prediction mismatch {i}: {case}; field {j}; native={xt[j]} reference={yt[j]}")
+            samples+=w*h
+        require(not ns.read(1) and not rs.read(1),"extra raster prediction records")
+    result={"status":"PASS","cases":len(meta),"samples":samples,"mode_angle_cases":61,
+            "sizes":19,"depths":[8,10,12],"raster_cases":8,"filter_cases":2,
+            "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(out.read_bytes()),
+            "oracle_sha256":digest(oracle.read_bytes())}
+    print("Strict independent raster prediction qualification PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def trace(raw, reference=False, kind="TX"):
@@ -2041,6 +2156,8 @@ def main():
         manifest["filtered_prediction"]=report["filtered_prediction"]
         report["edge_preparation"]=independent_edge_preparation(build,root,fixtures)
         manifest["edge_preparation"]=report["edge_preparation"]
+        report["raster_prediction"]=independent_raster_prediction(build,root,fixtures)
+        manifest["raster_prediction"]=report["raster_prediction"]
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
