@@ -316,8 +316,52 @@ int cpv_filtered_pred_16(int depth,int w,int h,int angle,int corner,int smooth,i
 }
 """
     path.write_text(s)
+    ipred_hash=digest(path.read_bytes())
+    path=src/"src/ipred_prepare_tmpl.c"
+    s=path.read_text()
+    s+="""
+#include <stdio.h>
+/* Independent preparation from a synthetic reconstructed raster. */
+#if BITDEPTH == 8
+int cpv_edges_8(int d,int w,int h,int m,int delta,int ht,int hl,int tr,int bl,int filter,
+                int aw,int ah,int c,const int *t,const int *l);
+int cpv_edges_8(int d,int w,int h,int m,int delta,int ht,int hl,int tr,int bl,int filter,
+                int aw,int ah,int c,const int *t,const int *l) {
+    if(d!=8)return 1;
+#else
+int cpv_edges_16(int d,int w,int h,int m,int delta,int ht,int hl,int tr,int bl,int filter,
+                 int aw,int ah,int c,const int *t,const int *l);
+int cpv_edges_16(int d,int w,int h,int m,int delta,int ht,int hl,int tr,int bl,int filter,
+                 int aw,int ah,int c,const int *t,const int *l) {
+    if(d!=10&&d!=12)return 1;
+#endif
+    if(w<4||w>64||h<4||h>64||aw<4||aw>2*w||ah<4||ah>2*h||
+       aw%4||ah%4||m<0||m>13)return 2;
+    enum { STRIDE=144 };
+    pixel raster[STRIDE*STRIDE]={0};
+    pixel edges[257]={0};
+    pixel *dst=&raster[4*STRIDE+4],*tl=&edges[128];
+    dst[-STRIDE-1]=(pixel)c;
+    for(int i=0;i<aw;i++)dst[-STRIDE+i]=(pixel)t[i];
+    for(int i=0;i<ah;i++)dst[i*STRIDE-1]=(pixel)l[i];
+    const enum EdgeFlags flags=(tr?EDGE_I444_TOP_HAS_RIGHT:0)|(bl?EDGE_I444_LEFT_HAS_BOTTOM:0);
+    const int mode=bytefn(dav1d_prepare_intra_edges)(1,hl,1,ht,1+aw/4,1+ah/4,flags,
+        dst,STRIDE*sizeof(pixel),NULL,(enum IntraPredMode)m,&delta,w/4,h/4,filter,tl
+#if BITDEPTH == 16
+        ,(1<<d)-1
+#endif
+    );
+    printf("E %d %d %u",mode,delta,(unsigned)tl[0]);
+    for(int i=1;i<=2*w;i++)printf(" %u",(unsigned)tl[i]);
+    for(int i=1;i<=2*h;i++)printf(" %u",(unsigned)tl[-i]);
+    putchar(10);
+    return 0;
+}
+"""
+    path.write_text(s)
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
-            "itx_tmpl.c": itx_hash, "ipred_tmpl.c":digest(path.read_bytes())}
+            "itx_tmpl.c": itx_hash, "ipred_tmpl.c":ipred_hash,
+            "ipred_prepare_tmpl.c":digest(path.read_bytes())}
 
 def build_reference(root):
     src, build = root / "dav1d-source", root / "dav1d-build"
@@ -712,6 +756,87 @@ int main(int argc,char **argv){
             "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(out.read_bytes()),
             "oracle_sha256":digest(oracle.read_bytes())}
     print("Strict independent filtered prediction qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def independent_edge_preparation(build,root,fixtures):
+    source=root/"edges-oracle-main.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern int cpv_edges_8(int,int,int,int,int,int,int,int,int,int,int,int,int,const int*,const int*);
+extern int cpv_edges_16(int,int,int,int,int,int,int,int,int,int,int,int,int,const int*,const int*);
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *f=fopen(argv[1],"r");
+    if(!f)return 2;
+    int d,w,h,m,delta,ht,hl,tr,bl,filter,aw,ah,c,n=0,t[128],l[128];
+    while(fscanf(f,"%d",&d)==1){
+        if(fscanf(f,"%d%d%d%d%d%d%d%d%d%d%d%d",&w,&h,&m,&delta,&ht,&hl,&tr,&bl,&filter,&aw,&ah,&c)!=12||
+           aw<4||aw>128||ah<4||ah>128)return 3;
+        for(int i=0;i<aw;i++)if(fscanf(f,"%d",t+i)!=1)return 4;
+        for(int i=0;i<ah;i++)if(fscanf(f,"%d",l+i)!=1)return 4;
+        int rc=d==8?cpv_edges_8(d,w,h,m,delta,ht,hl,tr,bl,filter,aw,ah,c,t,l):
+                    cpv_edges_16(d,w,h,m,delta,ht,hl,tr,bl,filter,aw,ah,c,t,l);
+        if(rc){fprintf(stderr,"edges case %d: %d\n",n,rc);return 5;}
+        n++;
+    }
+    if(!feof(f)||!n||ferror(stdout))return 6;
+    return fclose(f)!=0;
+}
+""")
+    oracle=root/"edges-oracle"
+    library=root/"dav1d-build/src/libdav1d.a"
+    link=run(["cc","-O2",source,library,"-pthread","-lm","-o",oracle],check=False)
+    (root/"edges-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"edge oracle link: "+link.stderr.decode(errors="replace")[-12000:])
+    inp=fixtures/"edge-prep-vectors.txt"
+    rng=random.Random(0x45444745)
+    meta=[]
+    modes=[(0,0)]+[(m,a) for m in range(1,9) for a in range(-3,4)]+[(m,0) for m in range(9,13)]+[(13,a) for a in range(5)]
+    require(len(modes)==66,"edge mode coverage")
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for d in (8,10,12):
+            mx=(1<<d)-1
+            for w,h in ITX_DIMS:
+                # Four top/left states, four extension flag states, two
+                # corner-filter states and three actual raster extents.
+                extents=((max(4,w//2),max(4,h//2)),(w,h),(2*w,2*h))
+                for m,delta in modes:
+                    for ht,hl in ((0,0),(0,1),(1,0),(1,1)):
+                        for tr,bl in ((0,0),(0,1),(1,0),(1,1)):
+                            for filter in (0,1):
+                                for aw,ah in extents:
+                                    c=rng.randrange(mx+1)
+                                    t=[rng.randrange(mx+1) for _ in range(aw)]
+                                    l=[rng.randrange(mx+1) for _ in range(ah)]
+                                    case=(d,w,h,m,delta,ht,hl,tr,bl,filter,aw,ah)
+                                    stream.write(" ".join(map(str,(*case,c,*t,*l)))+"\n")
+                                    meta.append(case)
+    require(len(meta)==361152,"edge preparation case count")
+    refout=root/"edges-reference.txt"
+    with refout.open("wb") as dest:
+        ref=subprocess.run([str(oracle),str(inp)],stdout=dest,stderr=subprocess.PIPE,timeout=180)
+    (root/"edges-reference-error.txt").write_bytes(ref.stderr)
+    require(ref.returncode==0,"edge oracle runtime: "+ref.stderr.decode(errors="replace")[-12000:])
+    out=root/"edges-native.txt"
+    run([build/"av1_intra_edges_tests","--external-vectors",inp,out],timeout=180)
+    samples=0
+    with out.open("rb") as ns,refout.open("rb") as rs:
+        for i,case in enumerate(meta):
+            d,w,h,*_=case
+            x,y=ns.readline(),rs.readline()
+            xt,yt=x.split(),y.split()
+            require(len(xt)==len(yt)==4+2*w+2*h and xt[0]==yt[0]==b"E",
+                    f"edge extent {i}: {case}")
+            if x!=y:
+                j=next((j for j,(u,v) in enumerate(zip(xt,yt)) if u!=v),-1)
+                raise RuntimeError(f"edge preparation mismatch {i}: {case}; field {j}; native={xt[j]} reference={yt[j]}")
+            samples+=1+2*w+2*h
+        require(not ns.read(1) and not rs.read(1),"extra edge records")
+    result={"status":"PASS","cases":len(meta),"edge_samples":samples,"mode_angle_cases":66,
+            "sizes":19,"depths":[8,10,12],"availability_cases":4,"extension_cases":4,
+            "filter_cases":2,"extent_cases":3,"input_sha256":digest(inp.read_bytes()),
+            "output_sha256":digest(out.read_bytes()),"oracle_sha256":digest(oracle.read_bytes())}
+    print("Strict independent edge preparation qualification PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def trace(raw, reference=False, kind="TX"):
@@ -1914,6 +2039,8 @@ def main():
         manifest["directional_prediction"]=report["directional_prediction"]
         report["filtered_prediction"]=independent_filtered_prediction(build,root,fixtures)
         manifest["filtered_prediction"]=report["filtered_prediction"]
+        report["edge_preparation"]=independent_edge_preparation(build,root,fixtures)
+        manifest["edge_preparation"]=report["edge_preparation"]
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
