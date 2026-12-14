@@ -1,11 +1,31 @@
 #include "av1_cdef_map.hpp"
+#include "av1_prefilter_frame.hpp"
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 namespace {
 using namespace cpv;
 void check(bool b){if(!b)throw std::runtime_error("AV1 CDEF map test");}
 template<class F>void reject(F f){try{f();}catch(const std::runtime_error&){return;}throw std::runtime_error("invalid CDEF map accepted");}
+void frame_test(){
+    Av1CdefInput in;auto& f=in.raster;
+    f.sequence.depth=8;f.sequence.cdef=1;f.sequence.mono=1;
+    f.frame.width=15;f.frame.height=7;f.frame.mi_cols=4;f.frame.mi_rows=2;f.plane_count=1;
+    auto& a=f.planes[0];a.width=15;a.height=7;a.stride=16;a.padded_height=8;a.pixels.resize(128);
+    for(unsigned y=0;y<8;++y)for(unsigned x=0;x<16;++x)a.pixels[y*16+x]=100+(x+y)%7;
+    const auto original=a.pixels;
+    check(av1_cdef_frame(in).planes[0].pixels==original);
+    in.blocks={{0,0,0,7,2,0,0,5},{8,0,0,7,2,0,0,5}};
+    const auto filtered=av1_cdef_frame(in).planes[0].pixels;
+    check(a.pixels==original&&filtered!=original);
+    std::reverse(in.blocks.begin(),in.blocks.end());
+    check(av1_cdef_frame(in).planes[0].pixels==filtered);
+    in.blocks.push_back(in.blocks.front());reject([&]{av1_cdef_frame(in);});
+    in.blocks.pop_back();in.blocks[0].x=16;reject([&]{av1_cdef_frame(in);});
+    check(a.pixels==original);
+}
 void run(){
+    frame_test();
     Av1Sequence s;s.depth=10;s.cdef=1;s.sx=s.sy=1;
     Av1FramePrefix f;f.width=9;f.height=7;f.mi_cols=4;f.mi_rows=2;
     Av1Quantization q;Av1FilterHeader h;h.cdef_bits=1;h.cdef_y_primary[1]=7;h.cdef_uv_secondary[1]=4;

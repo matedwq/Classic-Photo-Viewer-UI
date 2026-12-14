@@ -44,4 +44,9 @@ struct Av1CdefInput {
 // Same native entropy pass for pixels, Deblock and CDEF metadata.
 // Pixel raster is fully deblocked, not yet CDEF-filtered.
 Av1CdefInput decode_av1_cdef_input(std::span<const std::uint8_t> item);
+// Immutable deblocked source, separate output raster. Only active blocks
+// are filtered; missing picture-edge halo uses the CDEF sentinel.
+Av1PrefilterFrame av1_cdef_frame(const Av1CdefInput&);
+// Native single-pass decode, Deblock and CDEF. Restoration/superres/grain deferred.
+Av1PrefilterFrame decode_av1_cdef_frame(std::span<const std::uint8_t> item);
 }

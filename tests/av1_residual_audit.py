@@ -2696,6 +2696,88 @@ def real_deblocked_frames(build,root,fixtures,exe,manifest,rows,report,save):
     print("Strict integrated Deblock frame qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
     return result
 
+def real_cdef_frames(build,root,fixtures,exe,manifest,rows,report,save):
+    result={"status":"MISMATCH","corpus":len(rows),"files":0,"samples":0,"changed_samples":0,
+            "changed_files":0,"unchanged_files":0,"active_files":0,"inactive_files":0,
+            "multi_tile_changed":0,"depths":[],"layouts":[],"plane_changed":[0,0,0],"rows":[]}
+    report["real_cdef_frames"]=result
+    pf={x["file"]:x for x in manifest["real_prefilter_frames"]["rows"]}
+    df={x["file"]:x for x in manifest["real_deblocked_frames"]["rows"]}
+    cm={x["file"]:x for x in manifest["real_cdef_map"]["rows"]}
+    ca={x["file"]:x for x in manifest["real_cdef_params"]["rows"]}
+    require(len(rows)==len(pf)==len(df)==len(cm)==len(ca)==51,"CDEF frame corpus identity")
+    depths=set();layouts=set()
+    for row in rows:
+        src=fixtures/reconstruction_identity(row);stem=root/src.stem
+        pre,deb,edge,params=pf[src.name],df[src.name],cm[src.name],ca[src.name]
+        require(all(x["status"]=="EXACT" and x["sha256"]==row["sha256"] and
+                    x["obu_sha256"]==row["obu_sha256"] for x in (pre,deb,edge,params)) and
+                edge["blocks"]==params["blocks"] and digest(src.read_bytes())==row["sha256"],
+                "CDEF frame source identity")
+        w,h,fmt=pre["width"],pre["height"],pre["format"]
+        d=12 if fmt.endswith("12le") else 10 if fmt.endswith("10le") else 8
+        formats={"gray":(1,0,0),"yuv420p":(0,1,1),"yuv422p":(0,1,0),"yuv444p":(0,0,0)}
+        mono,sx,sy=formats[fmt[:-4] if d!=8 else fmt]
+        obu=stem.with_suffix(".cdef-frame.obu");ivf=stem.with_suffix(".cdef-frame.ivf")
+        run([build/"avif_container_probe",src,obu]);payload=obu.read_bytes()
+        require(digest(payload)==row["obu_sha256"],"CDEF frame payload identity")
+        ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",w,h,1,1,1,0)+
+                        struct.pack("<IQ",len(payload),0)+payload)
+        # norestoration enables both Deblock and CDEF; the existing
+        # independently qualified Deblock-only raster is the baseline.
+        yuv=stem.with_suffix(".cdef-frame.yuv")
+        run([exe,"--threads","1","--framedelay","1","--demuxer","ivf","--muxer","yuv",
+             "--filmgrain","0","--inloopfilters","norestoration","-i",ivf,"-o",yuv],timeout=90)
+        expected,after=deblocked_reference(yuv.read_bytes(),w,h,d,mono,sx,sy);yuv.unlink()
+        raw=stem.with_suffix(".deblocked-reference.txt").read_bytes()
+        require(digest(raw)==deb["reference_sha256"],"CDEF independent Deblock baseline identity")
+        base=[];plane_changed=[0,0,0]
+        for line in raw.decode("ascii").splitlines():
+            v=line.split()
+            if v[0]=="DR":
+                p=int(v[1]);old=list(map(int,v[3:]));offset=len(base)
+                plane_changed[p]+=sum(x!=y for x,y in zip(old,after[offset:offset+len(old)]))
+                base.extend(old)
+        require(len(base)==len(after)==pre["visible_samples"],"CDEF frame baseline extent")
+        changed=sum(plane_changed)
+        require(edge["blocks"] or not changed,"inactive CDEF oracle changed samples")
+        native=run([build/"av1_residual_trace_probe",obu,"--cdef-frame"],timeout=90,check=False)
+        obu.unlink();ivf.unlink()
+        stem.with_suffix(".cdef-frame-reference.txt").write_bytes(expected)
+        stem.with_suffix(".cdef-frame-native.txt").write_bytes(native.stdout)
+        stem.with_suffix(".cdef-frame-error.txt").write_bytes(native.stderr)
+        entry={"file":src.name,"sha256":row["sha256"],"obu_sha256":row["obu_sha256"],"status":"MISMATCH",
+               "exit":native.returncode,"samples":len(after),"changed_samples":changed,
+               "plane_changed":plane_changed,"blocks":edge["blocks"],
+               "native_sha256":digest(native.stdout),"reference_sha256":digest(expected),
+               "deblocked_sha256":digest(raw),"error":native.stderr.decode(errors="replace")[-2000:]}
+        result["rows"].append(entry);save()
+        require(native.returncode==0,"native CDEF frame failed: "+src.name+" "+entry["error"])
+        if native.stdout!=expected:
+            a=native.stdout.decode("ascii").splitlines();b=expected.decode("ascii").splitlines()
+            i=next((i for i,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)))
+            av=a[i].split() if i<len(a) else [];bv=b[i].split() if i<len(b) else []
+            j=next((j for j,(x,y) in enumerate(zip(av,bv)) if x!=y),min(len(av),len(bv)))
+            entry["first_difference"]={"line":i,"plane_row":bv[:3],"token":j,"native":av[j:j+1],"reference":bv[j:j+1]}
+            save();raise RuntimeError("CDEF frame mismatch: "+src.name+" "+str(entry["first_difference"]))
+        entry["status"]="EXACT";result["files"]+=1;result["samples"]+=len(after)
+        result["changed_samples"]+=changed;result["changed_files"]+=bool(changed)
+        result["unchanged_files"]+=not changed;result["active_files"]+=bool(edge["blocks"])
+        result["inactive_files"]+=not edge["blocks"];result["multi_tile_changed"]+=bool(changed) and row["coverage"]["tiles"]>1
+        result["plane_changed"]=[a+b for a,b in zip(result["plane_changed"],plane_changed)]
+        depths.add(d);layouts.add((mono,sx,sy));save()
+        print("Native integrated CDEF",src.name,"EXACT",len(after),changed,flush=True)
+    result.update(depths=sorted(depths),layouts=[list(x) for x in sorted(layouts)])
+    require(result["files"]==len(rows) and result["samples"]==manifest["real_prefilter_frames"]["visible_samples"] and
+            result["active_files"]==manifest["real_cdef_map"]["active_files"] and
+            result["inactive_files"]==manifest["real_cdef_map"]["inactive_files"] and
+            result["changed_files"]>0 and result["unchanged_files"]>0 and result["changed_samples"]>0 and
+            result["multi_tile_changed"]>0 and all(x>0 for x in result["plane_changed"]) and
+            depths=={8,10,12} and len(layouts)==4,"CDEF integrated coverage")
+    result["status"]="PASS"
+    print("Strict integrated CDEF frame qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
+    return result
+
 def real_prefilter_frames(build,root,fixtures,manifest,rows,report,save):
     _,fp,env=screen_tools(build,manifest["revision"])
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"samples":0,
@@ -4471,6 +4553,7 @@ def main():
         report["cdef_kernels"]=manifest["cdef_kernels"]=independent_cdef(build,root,fixtures)
         manifest["real_cdef_map"]=real_cdef_map(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         manifest["real_cdef_params"]=real_cdef_params(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
+        manifest["real_cdef_frames"]=real_cdef_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

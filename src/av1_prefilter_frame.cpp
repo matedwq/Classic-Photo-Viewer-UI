@@ -158,4 +158,67 @@ Av1PrefilterFrame decode_av1_deblocked_frame(std::span<const std::uint8_t> data)
 Av1CdefInput decode_av1_cdef_input(std::span<const std::uint8_t> data){
     Av1CdefInput out;out.raster=decode_frame(data,true,&out.blocks);return out;
 }
+Av1PrefilterFrame av1_cdef_frame(const Av1CdefInput& input){
+    const auto& src=input.raster;const auto& s=src.sequence;const auto& f=src.frame;
+    if((s.depth!=8&&s.depth!=10&&s.depth!=12)||s.mono>1||s.sx>1||s.sy>s.sx||
+       s.cdef>1||f.intrabc>1||!f.width||!f.height||f.width>65536||f.height>65536||
+       f.mi_cols!=2*((f.width+7)/8)||f.mi_rows!=2*((f.height+7)/8)||
+       src.plane_count!=(s.mono?1u:3u)||((!s.cdef||f.intrabc)&&!input.blocks.empty()))
+        throw std::runtime_error("AV1 CDEF frame geometry");
+    std::uint64_t total=0;
+    for(unsigned p=0;p<src.plane_count;++p){
+        const auto& a=src.planes[p];const unsigned sx=p?s.sx:0,sy=p?s.sy:0;
+        if(a.width!=((f.width+(1u<<sx)-1)>>sx)||a.height!=((f.height+(1u<<sy)-1)>>sy)||
+           a.stride!=(4*f.mi_cols>>sx)||a.padded_height!=(4*f.mi_rows>>sy)||
+           a.pixels.size()!=std::size_t(a.stride)*a.padded_height||
+           std::any_of(a.pixels.begin(),a.pixels.end(),[&](auto v){return v>=(1u<<s.depth);}))
+            throw std::runtime_error("AV1 CDEF frame plane");
+        total+=a.pixels.size();
+    }
+    if(total>128ull*1024*1024)throw std::runtime_error("AV1 CDEF frame budget");
+    const unsigned scale=1u<<(s.depth-8),cols=f.mi_cols/2,rows=f.mi_rows/2;
+    const auto valid_secondary=[&](unsigned v){return v==0||v==scale||v==2*scale||v==4*scale;};
+    std::vector<std::uint8_t> seen(std::size_t(cols)*rows);
+    for(const auto& b:input.blocks){
+        if((b.x|b.y)%8||b.x>=f.width||b.y>=f.height||b.index>7||
+           b.y_primary>15*scale||b.uv_primary>15*scale||
+           !valid_secondary(b.y_secondary)||!valid_secondary(b.uv_secondary)||
+           b.damping<3+s.depth-8||b.damping>6+s.depth-8||
+           (s.mono&&(b.uv_primary||b.uv_secondary))||
+           (!b.y_primary&&!b.y_secondary&&!b.uv_primary&&!b.uv_secondary))
+            throw std::runtime_error("AV1 CDEF frame block");
+        auto& flag=seen[std::size_t(b.y/8)*cols+b.x/8];
+        if(flag)throw std::runtime_error("AV1 CDEF duplicate frame block");
+        flag=1;
+    }
+    // Separate destination is deliberate: every direction and halo reads
+    // the original deblocked raster, even across tile and SB boundaries.
+    auto dst=src;
+    const auto& luma=src.planes[0];
+    for(const auto& b:input.blocks){
+        const auto params=av1_cdef_parameters(b,s,luma.pixels,luma.stride,luma.padded_height);
+        for(unsigned p=0;p<src.plane_count;++p){
+            const unsigned primary=p?b.uv_primary:params.y_primary,secondary=p?b.uv_secondary:b.y_secondary;
+            if(!primary&&!secondary)continue;
+            const unsigned sx=p?s.sx:0,sy=p?s.sy:0,w=8u>>sx,h=8u>>sy;
+            const unsigned x=b.x>>sx,y=b.y>>sy;
+            const auto& a=src.planes[p];
+            std::array<std::uint16_t,144> halo{};
+            for(unsigned j=0;j<h+4;++j)for(unsigned i=0;i<w+4;++i){
+                const int xx=int(x)+int(i)-2,yy=int(y)+int(j)-2;
+                halo[j*(w+4)+i]=(xx<0||yy<0||xx>=int(a.stride)||yy>=int(a.padded_height))?
+                    65535:a.pixels[std::size_t(yy)*a.stride+unsigned(xx)];
+            }
+            const auto pixels=av1_cdef_filter(std::span<const std::uint16_t>(halo).first((w+4)*(h+4)),
+                w,h,s.depth,p?params.uv_direction:params.y_direction,primary,secondary,b.damping-(p?1u:0u));
+            auto& d=dst.planes[p];
+            for(unsigned j=0;j<h;++j)
+                std::copy_n(pixels.begin()+j*w,w,d.pixels.begin()+std::size_t(y+j)*d.stride+x);
+        }
+    }
+    return dst;
+}
+Av1PrefilterFrame decode_av1_cdef_frame(std::span<const std::uint8_t> data){
+    return av1_cdef_frame(decode_av1_cdef_input(data));
+}
 }

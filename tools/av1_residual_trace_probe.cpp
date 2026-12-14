@@ -28,7 +28,8 @@ int main(int argc,char** argv){try{
     const bool deblocked=argc==3&&std::string(argv[2])=="--deblocked-frame";
     const bool cdef_map=argc==3&&std::string(argv[2])=="--cdef-map";
     const bool cdef_params=argc==3&&std::string(argv[2])=="--cdef-params";
-    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map&&!cdef_params)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map|--cdef-params]");
+    const bool cdef_frame=argc==3&&std::string(argv[2])=="--cdef-frame";
+    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map&&!cdef_params&&!cdef_frame)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map|--cdef-params|--cdef-frame]");
     std::ifstream f(std::filesystem::path(argv[1]),std::ios::binary|std::ios::ate);
     if(!f)throw std::runtime_error("input open");
     const auto n=f.tellg();
@@ -46,8 +47,8 @@ int main(int argc,char** argv){try{
         }
         std::cout<<"DONE\n";return 0;
     }
-    if(deblocked){
-        const auto frame=cpv::decode_av1_deblocked_frame(bytes);
+    if(deblocked||cdef_frame){
+        const auto frame=cdef_frame?cpv::decode_av1_cdef_frame(bytes):cpv::decode_av1_deblocked_frame(bytes);
         const auto& s=frame.sequence;const auto& f=frame.frame;
         std::cout<<"DF "<<s.depth<<' '<<s.mono<<' '<<(s.mono?0:s.sx)<<' '<<(s.mono?0:s.sy)<<' '<<f.width<<' '<<f.height<<' '<<frame.plane_count<<'\n';
         for(unsigned p=0;p<frame.plane_count;++p){
