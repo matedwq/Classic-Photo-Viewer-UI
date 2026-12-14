@@ -42,6 +42,16 @@ if ((Digest $angleInput) -ne $a.input_sha256) { throw 'Directional prediction in
 if ($LASTEXITCODE -ne 0 -or (Digest $angleOutput) -ne $a.output_sha256) { throw 'Independent directional prediction Windows mismatch' }
 Remove-Item -LiteralPath $angleOutput -Force
 Write-Output "Strict independent directional prediction qualification: $($a.combinations) combinations, $($a.blocks) blocks, $($a.samples) samples, same-run SHA256 PASS"
+$f = $manifest.filtered_prediction
+if ($null -eq $f -or $f.status -ne 'PASS' -or $f.combinations -ne 12768 -or $f.blocks -ne 38304 -or $f.sizes -ne 19 -or $f.angles -ne 56 -or $f.edge_filter -ne $true -or $f.smooth_contexts -ne 2 -or $f.extent_cases -ne 2 -or $f.samples -le 0) { throw 'Independent filtered prediction missing' }
+$filteredInput=Join-Path $root 'filtered-pred-vectors.txt'
+$filteredOutput=Join-Path (Resolve-Path $BuildDirectory).Path 'filtered-pred-windows.txt'
+$filteredProbe=Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_directional_prediction_tests.exe'
+if ((Digest $filteredInput) -ne $f.input_sha256) { throw 'Filtered prediction input hash mismatch' }
+& $filteredProbe --filtered-vectors $filteredInput $filteredOutput
+if ($LASTEXITCODE -ne 0 -or (Digest $filteredOutput) -ne $f.output_sha256) { throw 'Independent filtered prediction Windows mismatch' }
+Remove-Item -LiteralPath $filteredOutput -Force
+Write-Output "Strict independent filtered prediction qualification: $($f.combinations) combinations, $($f.blocks) blocks, $($f.samples) samples, same-run SHA256 PASS"
 $out = Join-Path (Resolve-Path $BuildDirectory).Path 'avif-native.obu'
 $rows = @()
 foreach ($row in $manifest.positive) {
@@ -270,7 +280,7 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;directional_prediction=$manifest.directional_prediction;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
 Write-Output 'Strict real inverse 64-side qualification: same-run traces PASS'
 Write-Output 'Strict real inverse large qualification: same-run traces PASS'
 Write-Output 'Strict real inverse medium qualification: same-run traces PASS'
