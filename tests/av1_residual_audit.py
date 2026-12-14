@@ -100,7 +100,35 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
         putchar('\\n');
 """ + anchor)
     path.write_text(s)
-    return {"recon_tmpl.c": recon_hash, "decode.c": digest(path.read_bytes())}
+    decode_hash = digest(path.read_bytes())
+    # Observe the actual inverse-transform output, BEFORE prediction addition
+    # and pixel clipping. No substitute transform calculation in the oracle.
+    path = src / "src/itx_tmpl.c"
+    s = path.read_text()
+    anchor = "#include <stdint.h>"
+    replace(anchor, anchor + "\n#include <stdio.h>")
+    anchor = "        for (int y = 0; y < h; y++, dst += PXSTRIDE(stride))"
+    replace(anchor, """        if (w == 4 && h == 4) {
+            printf("R4 0");
+            for (int i = 0; i < 16; i++) printf(" %d", dc);
+            putchar('\\n');
+        }
+""" + anchor)
+    anchor = "    c = tmp;\n    for (int y = 0; y < h; y++, dst += PXSTRIDE(stride))"
+    replace(anchor, """    if (w == 4 && h == 4) {
+        printf("R4 0");
+        for (int i = 0; i < 16; i++) printf(" %d", (tmp[i] + 8) >> 4);
+        putchar('\\n');
+    }
+""" + anchor)
+    anchor = "    c = tmp;\n    for (int y = 0; y < 4; y++, dst += PXSTRIDE(stride))"
+    replace(anchor, """    printf("R4 1");
+    for (int i = 0; i < 16; i++) printf(" %d", tmp[i]);
+    putchar('\\n');
+""" + anchor)
+    path.write_text(s)
+    return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
+            "itx_tmpl.c": digest(path.read_bytes())}
 
 def build_reference(root):
     src, build = root / "dav1d-source", root / "dav1d-build"
@@ -137,7 +165,7 @@ def build_reference(root):
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "BLOCK ")):
+        if line.startswith(("PAL ", "MAP ", "BLOCK ", "R4 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -194,6 +222,46 @@ def dequant_compare(native, reference):
     result["nonzero"] = sum(x != 0 for v in r for x in v[7:])
     return result
 
+def inverse4_records(raw):
+    # Pinned one-thread/one-frame-delay decoder emits DQ before the actual
+    # transform; insist on one R4 for each coded 4x4 and no orphan markers.
+    rows = []
+    pending = None
+    zero = 0
+    for line in raw.decode("ascii").splitlines():
+        if line.startswith("DQ "):
+            require(pending is None,"missing 4x4 inverse output before next DQ")
+            v = list(map(int,line.split()[1:]))
+            if v[3:5] == [4,4]:
+                if v[6]:
+                    pending = v[:7]
+                else:
+                    require(not any(v[7:]),"nonzero DQ in all-zero transform")
+                    zero += 1
+        elif line.startswith("R4 "):
+            v = list(map(int,line.split()[1:]))
+            require(pending is not None and len(v)==17 and v[0] in (0,1),
+                    "orphan or malformed 4x4 inverse output")
+            require(not v[0] or pending[5]==0,"lossless transform type")
+            require(all(-4194304 <= x <= 4194304 for x in v[1:]),
+                    "4x4 residual range")
+            rows.append(pending+v)
+            pending = None
+    require(pending is None,"missing final 4x4 inverse output")
+    return rows,zero
+
+def inverse4_compare(native,reference):
+    a,za = inverse4_records(native)
+    b,zb = inverse4_records(reference)
+    require(za==zb,"all-zero 4x4 count mismatch")
+    result = compare(a,b)
+    result.update({"all_zero":zb,"samples":16*len(b),
+                   "nonzero":sum(x!=0 for v in b for x in v[8:]),
+                   "lossless":sum(v[7] for v in b),
+                   "types":sorted({v[5] for v in b if not v[7]}),
+                   "planes":sorted({v[0] for v in b})})
+    return result
+
 def native_coverage(raw, expected_tiles, complete):
     """Validate ordered native tile/leaf markers, separately from coefficient equality."""
     seen = []
@@ -229,7 +297,7 @@ def native_coverage(raw, expected_tiles, complete):
             counts["skipped_leaves"] += skip
             counts["y_palettes"] += bool(ny)
             counts["uv_palettes"] += bool(nu)
-        elif kind in ("TX", "DQ", "PAL", "MAP", "BLOCK"):
+        elif kind in ("TX", "DQ", "R4", "PAL", "MAP", "BLOCK"):
             require(active is not None and leaves, "transform or palette outside leaf")
         elif kind == "END":
             require(active is not None and len(fields) == 5, "tile end")
@@ -479,13 +547,14 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
         try:
             entry["coefficients"]=compare(trace(native.stdout),trace(ref.stdout,True))
             entry["dequant"]=dequant_compare(native.stdout,ref.stdout)
+            entry["inverse4"]=inverse4_compare(native.stdout,ref.stdout)
             entry["palettes"]=palette_compare(native.stdout,ref.stdout)
             entry["coverage"]=native_coverage(native.stdout,1,native.returncode==0)
             exact=(native.returncode==0 and blocks["exact"] and
                    entry["coverage"]["leaves"]==blocks["reference_leaves"] and
                    entry["coverage"]["skipped_leaves"]==blocks["skipped"] and
                    entry["coefficients"]["first_difference"] is None and
-                   entry["dequant"]["first_difference"] is None and entry["palettes"]["exact"])
+                   entry["dequant"]["first_difference"] is None and entry["inverse4"]["first_difference"] is None and entry["palettes"]["exact"])
         except RuntimeError as e:
             if native.returncode==0:
                 raise
@@ -494,7 +563,7 @@ def targeted(build,root,fixtures,manifest,exe,report,save):
         entry["status"]="EXACT" if exact else "MISMATCH"
         report["intrabc_qualification"].append(entry)
         manifest["intrabc_qualification"].append({k:entry[k] for k in
-            ("file","format","sb","sha256","obu_sha256","native_sha256","exit","status","blocks","dequant")})
+            ("file","format","sb","sha256","obu_sha256","native_sha256","exit","status","blocks","dequant","inverse4")})
         obu.unlink()
         ivf.unlink()
         save()
@@ -575,6 +644,17 @@ def comparator_self_test():
         pass
     else:
         raise RuntimeError("dequant comparator accepted missing transform")
+    r4 = b"R4 0 " + b"1 "*15 + b"1\n"
+    require(inverse4_compare(dq+r4,dq+r4)["exact"]==1,"inverse4 comparator exact")
+    require(inverse4_compare(dq+r4,dq+r4.replace(b"1\n",b"2\n"))["first_difference"] is not None,
+            "inverse4 sample mismatch")
+    for bad in (dq, r4, dq+r4+r4):
+        try:
+            inverse4_records(bad)
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError("inverse4 accepted missing/orphan/duplicate record")
     good = b"TILE 0\nLEAF 0 0 1 1 1 0 0\nEND 0 1 1 2\nDONE\n"
     require(native_coverage(good,1,True)["tiles"] == 1, "coverage self-test")
     for bad in (good.replace(b"END 0 1", b"END 0 2"),
@@ -626,6 +706,7 @@ def main():
             nrows = trace(native.stdout)
             result = compare(nrows,reference)
             result["dequant"] = dequant_compare(native.stdout,ref.stdout)
+            result["inverse4"] = inverse4_compare(native.stdout,ref.stdout)
             # Existing first-origin trace supplies the independently modeled tile count.
             expected_tiles = len(item["tx_expected"]["tx"])
             result["coverage"] = native_coverage(native.stdout, expected_tiles, native.returncode == 0)
@@ -636,9 +717,9 @@ def main():
             result["palette"] = palette_compare(native.stdout,ref.stdout)
             result["blocks"] = block_compare(native.stdout,ref.stdout)
             require(result["blocks"]["reference_leaves"]>0,"empty reference block trace")
-            result["status"] = "EXACT" if native.returncode == 0 and result["first_difference"] is None and result["dequant"]["first_difference"] is None and result["palette"]["exact"] and result["blocks"]["exact"] else "MISMATCH"
+            result["status"] = "EXACT" if native.returncode == 0 and result["first_difference"] is None and result["dequant"]["first_difference"] is None and result["inverse4"]["first_difference"] is None and result["palette"]["exact"] and result["blocks"]["exact"] else "MISMATCH"
             item["residual_audit"] = {"exit":native.returncode,"sha256":result["native_sha256"],"status":result["status"],
-                                      "transforms":result["exact"],"coverage":result["coverage"],"dequant":result["dequant"]}
+                                      "transforms":result["exact"],"coverage":result["coverage"],"dequant":result["dequant"],"inverse4":result["inverse4"]}
             report["rows"].append(result)
             stem.with_suffix(".native.txt").write_bytes(native.stdout)
             stem.with_suffix(".reference.txt").write_bytes(ref.stdout)
@@ -688,6 +769,22 @@ def main():
         manifest["dequant_status"]="PASS"
         manifest["dequant"]=report["dequant"]
         print("Strict real dequant qualification: 36/36 PASS",json.dumps(report["dequant"],sort_keys=True),flush=True)
+        all_i4 = [x["inverse4"] for x in report["rows"]+report["intrabc_qualification"]]
+        require(len(all_i4)==36 and all(v["first_difference"] is None and
+                v["exact"]==v["reference_transforms"]==v["native_transforms"] for v in all_i4),
+                "strict 4x4 inverse parity")
+        summary = {k:sum(v[k] for v in all_i4) for k in
+                   ("exact","reference_transforms","samples","nonzero","lossless","all_zero")}
+        summary["types"]=sorted({t for v in all_i4 for t in v["types"]})
+        summary["planes"]=sorted({p for v in all_i4 for p in v["planes"]})
+        summary["files_with_coded_4x4"]=sum(v["exact"]>0 for v in all_i4)
+        require(summary["exact"]>0 and summary["nonzero"]>0 and summary["lossless"]>0
+                and summary["all_zero"]>0 and len(summary["types"])>1
+                and summary["planes"]==[0,1,2],"mandatory real 4x4 coverage")
+        report["inverse4"]=summary
+        manifest["inverse4_status"]="PASS"
+        manifest["inverse4"]=summary
+        print("Strict real inverse 4x4 qualification PASS",json.dumps(summary,sort_keys=True),flush=True)
         report["status"] = "PASS"  # strict baseline and strict screen corpus
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

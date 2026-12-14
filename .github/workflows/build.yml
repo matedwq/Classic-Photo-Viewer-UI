@@ -768,7 +768,7 @@ jobs:
       - name: Independent real AVIF container qualification
         working-directory: ${{ env.CPV_SOURCE }}
         run: bash tests/build_avif_reference_sdk.sh build
-      - name: Strict independent signed and dequantized coefficient qualification (dav1d)
+      - name: Strict independent signed, dequantized and 4x4 inverse qualification (dav1d)
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/av1_residual_audit.py build
       - uses: actions/upload-artifact@v4

@@ -3,6 +3,7 @@
 #include "av1_tile_residual.hpp"
 #include "av1_coeff_scan.hpp"
 #include "av1_dequant.hpp"
+#include "av1_inverse_transform.hpp"
 #include "av1_restoration.hpp"
 #include "av1_tile_group.hpp"
 #include "av1_obu.hpp"
@@ -75,6 +76,12 @@ int main(int argc,char** argv){try{
             std::cout<<"DQ "<<t.plane<<' '<<t.row<<' '<<t.col<<' '<<geo.width<<' '<<geo.height<<' '<<c.tx_type<<' '<<c.eob;
             for(auto x:dq)std::cout<<' '<<x;
             std::cout<<'\n';
+            if(t.size==0&&c.eob){
+                const auto residual=cpv::av1_inverse_transform4(s.depth,t.size,c.tx_type,l.block.lossless!=0,dq);
+                std::cout<<"R4 "<<l.block.lossless;
+                for(auto x:residual)std::cout<<' '<<x;
+                std::cout<<'\n';
+            }
         })){}
         if(leaves!=reader.stats().leaves)throw std::runtime_error("AV1 residual trace leaf coverage");
         const auto st=decoder.state();
