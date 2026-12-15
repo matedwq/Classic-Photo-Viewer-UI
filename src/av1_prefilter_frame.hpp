@@ -16,6 +16,7 @@ struct Av1PrefilterFrame {
     Av1FramePrefix frame;
     std::array<Av1PrefilterPlane,3> planes;
     unsigned plane_count{};
+    bool upscaled{}; // planes have display width; frame retains coded geometry
 };
 class Av1PrefilterAssembler {
     Av1PrefilterFrame result_;
@@ -77,7 +78,8 @@ Av1PrefilterFrame av1_restored_frame(const Av1RestorationInput&);
 Av1PrefilterFrame decode_av1_restored_frame(std::span<const std::uint8_t> item);
 // Public planar still-keyframe contract: no MI padding, no RGB conversion.
 // Active grain is rejected by default; reference-only callers must opt in
-// to ungrained samples and can inspect grain_pending. Superres is rejected.
+// to ungrained samples and can inspect grain_pending. Single-tile superres
+// without restoration is admitted; superres with restoration remains deferred.
 enum class Av1RasterMode { display, ungrained_reference };
 struct Av1NativePlane {
     unsigned width{},height{};
@@ -90,6 +92,8 @@ struct Av1NativeRaster {
     bool grain_pending{};
     std::array<Av1NativePlane,3> planes;
 };
+// Upscale an immutable coded CDEF raster into tight visible planes.
+Av1PrefilterFrame av1_upscale_cdef_frame(const Av1PrefilterFrame& frame);
 Av1NativeRaster av1_compact_raster(Av1PrefilterFrame frame,bool grain_pending);
 Av1NativeRaster decode_av1_native_raster(std::span<const std::uint8_t> item,
     Av1RasterMode mode=Av1RasterMode::display);

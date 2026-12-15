@@ -1710,6 +1710,149 @@ def real_filter_raster(build,root,fixtures,rows,report,save):
     return result
 
 
+
+def real_superres_frames(build,root,fixtures,exe,manifest,report,save):
+    # Test-only independent encoder. Use the C API because FFmpeg's
+    # aom-params does not expose the fixed-superres configuration fields.
+    ff,_,env=screen_tools(build,manifest["revision"])
+    source=root/"superres-encoder.c"
+    source.write_text(r"""
+#include <aom/aom_encoder.h>
+#include <aom/aomcx.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#define TRY(x) do { if((x)!=AOM_CODEC_OK){fprintf(stderr,"%s: %s\n",#x,aom_codec_error(&ctx));return 1;} }while(0)
+int main(int argc,char**argv){
+    if(argc!=7)return 2;
+    unsigned w=atoi(argv[1]),h=atoi(argv[2]),d=atoi(argv[3]),den=atoi(argv[4]),fmt=atoi(argv[5]);
+    aom_codec_ctx_t ctx={0};aom_codec_enc_cfg_t cfg;
+    TRY(aom_codec_enc_config_default(aom_codec_av1_cx(),&cfg,AOM_USAGE_GOOD_QUALITY));
+    cfg.g_w=w;cfg.g_h=h;cfg.g_timebase.num=1;cfg.g_timebase.den=1;cfg.g_threads=1;
+    cfg.g_lag_in_frames=0;cfg.g_limit=1;cfg.g_error_resilient=0;
+    cfg.g_profile=fmt==2&&d<12?1:d==12||fmt==1?2:0;
+    cfg.g_bit_depth=(aom_bit_depth_t)d;cfg.g_input_bit_depth=d;cfg.monochrome=fmt==3;
+    cfg.rc_end_usage=AOM_Q;cfg.rc_min_quantizer=30;cfg.rc_max_quantizer=30;
+    cfg.rc_superres_mode=AOM_SUPERRES_FIXED;cfg.rc_superres_denominator=den;cfg.rc_superres_kf_denominator=den;
+    TRY(aom_codec_enc_init(&ctx,aom_codec_av1_cx(),&cfg,d>8?AOM_CODEC_USE_HIGHBITDEPTH:0));
+    TRY(aom_codec_control(&ctx,AOME_SET_CPUUSED,6));
+    TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_SUPERRES,1));
+    TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_RESTORATION,0));
+    TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_CDEF,1));
+    TRY(aom_codec_control(&ctx,AV1E_SET_TILE_COLUMNS,0));
+    TRY(aom_codec_control(&ctx,AV1E_SET_TILE_ROWS,0));
+    TRY(aom_codec_control(&ctx,AOME_SET_CQ_LEVEL,30));
+    aom_image_t img;
+    const aom_img_fmt_t form=fmt==1?AOM_IMG_FMT_I422:fmt==2?AOM_IMG_FMT_I444:AOM_IMG_FMT_I420;
+    if(!aom_img_alloc(&img,form|(d>8?AOM_IMG_FMT_HIGHBITDEPTH:0),w,h,32))return 3;
+    img.bit_depth=d;img.monochrome=fmt==3;
+    for(unsigned p=0;p<(fmt==3?1:3);p++){
+        unsigned pw=(w+(p?img.x_chroma_shift:0))>>(p?img.x_chroma_shift:0);
+        unsigned ph=(h+(p?img.y_chroma_shift:0))>>(p?img.y_chroma_shift:0);
+        for(unsigned y=0;y<ph;y++)for(unsigned x=0;x<pw;x++){
+            unsigned v=(32+((x*3+y*5+((x/13+y/9)%3)*37+p*39)%190))<<(d-8);
+            if(d>8)((uint16_t*)(img.planes[p]+y*img.stride[p]))[x]=v;
+            else img.planes[p][y*img.stride[p]+x]=v;
+        }
+    }
+    TRY(aom_codec_encode(&ctx,&img,0,1,AOM_EFLAG_FORCE_KF));
+    aom_codec_iter_t it=NULL;const aom_codec_cx_pkt_t* pkt;
+    FILE*f=fopen(argv[6],"wb");if(!f)return 4;unsigned count=0;
+    while((pkt=aom_codec_get_cx_data(&ctx,&it)))if(pkt->kind==AOM_CODEC_CX_FRAME_PKT){
+        if(fwrite(pkt->data.frame.buf,1,pkt->data.frame.sz,f)!=pkt->data.frame.sz)return 5;
+        count++;
+    }
+    if(fclose(f))return 6;
+    printf("%s\n",aom_codec_version_str());
+    aom_img_free(&img);aom_codec_destroy(&ctx);return count==1?0:7;
+}
+""")
+    encoder=root/"superres-encoder"
+    enc_env=os.environ.copy()
+    link=run(["cc","-O2",source,"-laom","-o",encoder],check=False)
+    if link.returncode:
+        # Extract reference-only development/runtime packages locally;
+        # never modify the runner or link the product against libaom.
+        sdk=root/"superres-encoder-sdk";sdk.mkdir()
+        run(["apt-get","download","libaom-dev","libaom3"],cwd=sdk,timeout=180)
+        packages=sorted(sdk.glob("*.deb"))
+        require(len(packages)==2,"superres encoder package count")
+        for package in packages:run(["dpkg-deb","-x",package,sdk/"extracted"])
+        inc=sdk/"extracted/usr/include";lib=sdk/"extracted/usr/lib/x86_64-linux-gnu"
+        enc_env["LD_LIBRARY_PATH"]=str(lib)
+        link=run(["cc","-O2","-I",inc,source,"-L",lib,"-laom","-o",encoder],check=False)
+    (root/"superres-encoder-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"superres encoder build: "+link.stderr.decode(errors="replace"))
+    result={"status":"MISMATCH","files":0,"samples":0,"dual_oracle_files":0,
+            "depths":[],"denominators":[],"layouts":[],"rows":[],"encoder_sha256":digest(encoder.read_bytes())}
+    report["real_superres_frames"]=result
+    depths=set();denominators=set();layouts=set();versions=set()
+    cases=((131,97,8,9,0),(133,99,10,10,0),(135,101,12,11,0),(137,103,8,12,3),
+           (139,105,10,13,2),(141,107,12,14,1),(143,109,8,15,1),(145,111,12,16,2))
+    for w,h,d,den,fmt in cases:
+        name=f"superres-real-{den:02d}.obu";obu=fixtures/name
+        versions.add(run([encoder,w,h,d,den,fmt,obu],env=enc_env).stdout.decode().strip())
+        payload=obu.read_bytes();ivf=root/f"superres-real-{den:02d}.ivf";yuv=ivf.with_suffix(".yuv")
+        ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",w,h,1,1,1,0)+struct.pack("<IQ",len(payload),0)+payload)
+        try:
+            seq=json.loads(run([build/"av1_sequence_probe",obu]).stdout)
+            frame=json.loads(run([build/"av1_frame_prefix_probe",obu]).stdout)
+            grain=json.loads(run([build/"av1_grain_header_probe",obu]).stdout)
+            fh=json.loads(run([build/"av1_filter_header_probe",obu]).stdout)
+            tiles=json.loads(run([build/"av1_tile_layout_probe",obu]).stdout)
+            mono,sx,sy=((0,1,1),(0,1,0),(0,0,0),(1,0,0))[fmt]
+            require(seq["superres"] and frame["use_superres"] and frame["superres_denom"]==den and
+                    frame["width"]==(w*8+den//2)//den and frame["upscaled_width"]==w and frame["height"]==h and
+                    seq["depth"]==d and seq["mono"]==mono and (mono or (seq["sx"],seq["sy"])==(sx,sy)) and
+                    not grain["apply"] and not any(fh["restoration_type"]) and
+                    len(tiles["col_starts"])==len(tiles["row_starts"])==2,"real superres fixture header "+name)
+            # Independent bitstream trace confirms active superres rather
+            # than trusting only the encoder or native header parser.
+            trace=run([ff,"-hide_banner","-i",ivf,"-c","copy","-bsf:v","trace_headers","-f","null","-"],env=env).stderr.decode(errors="replace")
+            require(re.search(r"\buse_superres\s+1\s*=\s*1\b",trace) and
+                    re.search(r"\bcoded_denom\s+[01]{3}\s*=\s*"+str(den-9)+r"\b",trace),"independent active superres header "+name)
+            run([exe,"--threads","1","--framedelay","1","--demuxer","ivf","--muxer","yuv","--filmgrain","0","-i",ivf,"-o",yuv],timeout=90)
+            expected,values=deblocked_reference(yuv.read_bytes(),w,h,d,mono,sx,sy)
+            pix=("yuv420p","yuv422p","yuv444p","gray")[fmt]+(str(d)+"le" if d>8 else "")
+            aomraw=run([ff,"-v","error","-xerror","-err_detect","explode","-c:v","libaom-av1","-i",ivf,
+                        "-frames:v","1","-pix_fmt",pix,"-f","rawvideo","-"],env=env,timeout=90).stdout
+            aom,_=deblocked_reference(aomraw,w,h,d,mono,sx,sy)
+            require(aom==expected,"superres independent decoder disagreement "+name)
+            nr="NR "+" ".join(map(str,[0,seq["profile"],seq["primaries"],seq["transfer"],seq["matrix"],
+                                      seq["full_range"],seq["chroma_position"],frame["render_width"],frame["render_height"]]))+"\n"
+            expected=nr.encode("ascii")+expected
+            native=run([build/"av1_residual_trace_probe",obu,"--native-raster"],timeout=90,check=False)
+            stem=root/Path(name).stem
+            stem.with_suffix(".reference.txt").write_bytes(expected)
+            stem.with_suffix(".native.txt").write_bytes(native.stdout)
+            stem.with_suffix(".error.txt").write_bytes(native.stderr)
+            entry={"file":name,"sha256":digest(payload),"status":"MISMATCH","exit":native.returncode,
+                   "samples":len(values),"width":w,"coded_width":frame["width"],"height":h,"depth":d,
+                   "denominator":den,"layout":[mono,sx,sy],"native_sha256":digest(native.stdout),
+                   "reference_sha256":digest(expected),"dual_oracle":True,
+                   "error":native.stderr.decode(errors="replace")[-2000:]}
+            result["rows"].append(entry);save()
+            if native.stdout!=expected:
+                a,b=native.stdout.splitlines(),expected.splitlines()
+                i=next((i for i,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)))
+                av=a[i].split() if i<len(a) else [];bv=b[i].split() if i<len(b) else []
+                j=next((j for j,(x,y) in enumerate(zip(av,bv)) if x!=y),min(len(av),len(bv)))
+                entry["first_difference"]={"line":i,"token":j,"native":[x.decode() for x in av[j:j+1]],
+                                           "reference":[x.decode() for x in bv[j:j+1]]};save()
+            require(native.returncode==0 and native.stdout==expected,"superres native raster mismatch "+name+" "+str(entry.get("first_difference",entry["error"])))
+            require(obu.read_bytes()==payload,"superres source modified")
+            entry["status"]="EXACT";result["files"]+=1;result["samples"]+=len(values);result["dual_oracle_files"]+=1
+            depths.add(d);denominators.add(den);layouts.add((mono,sx,sy));save()
+            print("Native real superres",name,"EXACT",len(values),frame["width"],w,flush=True)
+        finally:
+            ivf.unlink(missing_ok=True);yuv.unlink(missing_ok=True)
+    require(result["files"]==result["dual_oracle_files"]==len(cases)==8 and depths=={8,10,12} and
+            denominators==set(range(9,17)) and len(layouts)==4 and len(versions)==1,"real superres coverage")
+    result.update(status="PASS",depths=sorted(depths),denominators=sorted(denominators),
+                  layouts=[list(x) for x in sorted(layouts)],encoder_version=next(iter(versions)))
+    print("Strict real superres frame qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
+    return result
+
 def independent_superres(build,root,fixtures):
     source=root/"superres-oracle.c"
     source.write_text(r"""
@@ -6060,6 +6203,7 @@ def main():
         manifest["real_restored_frames"]=real_restored_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         manifest["real_native_rasters"]=real_native_rasters(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         report["superres_kernel"]=manifest["superres_kernel"]=independent_superres(build,root,fixtures)
+        manifest["real_superres_frames"]=real_superres_frames(build,root,fixtures,exe,manifest,report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

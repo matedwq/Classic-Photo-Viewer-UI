@@ -152,5 +152,14 @@ int main(){try{
     padded.planes[1].pixels[0]=1024;reject([&]{cpv::av1_compact_raster(padded,false);});
     padded.planes[1].pixels[0]=100;padded.planes[1].stride=2;reject([&]{cpv::av1_compact_raster(padded,false);});
     reject([&]{cpv::decode_av1_native_raster({});});
+    // Coded 5x3 420 -> 9x3 display, with poisoned MI padding.
+    padded.planes[1].stride=8;padded.sequence.superres=1;
+    padded.frame.use_superres=1;padded.frame.superres_denom=14;padded.frame.upscaled_width=9;
+    const auto up=cpv::av1_upscale_cdef_frame(padded);
+    check(up.upscaled&&up.frame.width==5&&up.frame.upscaled_width==9&&up.planes[0].width==9&&up.planes[1].width==5);
+    const auto out=cpv::av1_compact_raster(up,false);
+    check(out.planes[0].samples.size()==27&&out.planes[1].samples.size()==10);
+    reject([&]{cpv::av1_upscale_cdef_frame(up);});
+    reject([&]{cpv::av1_compact_raster(padded,false);});
     std::cout<<"AV1 restoration: CDF isolation, Wiener/SGR coefficients, unit geometry and bounds PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

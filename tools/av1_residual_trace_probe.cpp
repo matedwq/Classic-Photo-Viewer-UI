@@ -49,7 +49,7 @@ int main(int argc,char** argv){try{
         const auto raster=cpv::decode_av1_native_raster(bytes,ungrained?cpv::Av1RasterMode::ungrained_reference:cpv::Av1RasterMode::display);
         const auto& s=raster.sequence;const auto& f=raster.frame;
         std::cout<<"NR "<<raster.grain_pending<<' '<<s.profile<<' '<<s.primaries<<' '<<s.transfer<<' '<<s.matrix<<' '<<s.full_range<<' '<<s.chroma_position<<' '<<f.render_width<<' '<<f.render_height<<'\n';
-        std::cout<<"DF "<<s.depth<<' '<<s.mono<<' '<<(s.mono?0:s.sx)<<' '<<(s.mono?0:s.sy)<<' '<<f.width<<' '<<f.height<<' '<<raster.plane_count<<'\n';
+        std::cout<<"DF "<<s.depth<<' '<<s.mono<<' '<<(s.mono?0:s.sx)<<' '<<(s.mono?0:s.sy)<<' '<<raster.planes[0].width<<' '<<raster.planes[0].height<<' '<<raster.plane_count<<'\n';
         for(unsigned p=0;p<raster.plane_count;++p){
             const auto& a=raster.planes[p];
             for(unsigned y=0;y<a.height;++y){

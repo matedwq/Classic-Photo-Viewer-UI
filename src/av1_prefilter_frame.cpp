@@ -1,6 +1,7 @@
 #include "av1_prefilter_frame.hpp"
 #include "av1_wiener.hpp"
 #include "av1_sgr.hpp"
+#include "av1_superres.hpp"
 #include "av1_grain_header.hpp"
 #include <algorithm>
 #include <utility>
@@ -114,7 +115,7 @@ void av1_deblock_frame(Av1PrefilterFrame& frame,std::vector<Av1DeblockBoundary> 
 namespace {
 Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,std::vector<Av1CdefBlock>* cdef_blocks=nullptr,
     Av1RestorationStripes* stripes=nullptr,bool* grain_pending=nullptr,
-    bool strict_display=false){
+    bool strict_display=false,bool allow_superres_no_lr=false){
     const auto obus=parse_av1_obus(data);
     const Av1Obu* seq=nullptr;const Av1Obu* frame=nullptr;
     for(const auto& o:obus){
@@ -126,10 +127,16 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
     const auto s=parse_av1_sequence(data.subspan(seq->payload_offset,seq->payload_size));
     const auto payload=data.subspan(frame->payload_offset,frame->payload_size);
     const auto f=parse_av1_frame_prefix(payload,s);
-    if(grain_pending&&f.use_superres)throw Av1FrameUnsupported("AV1 native raster super-resolution deferred");
+    if(grain_pending&&f.use_superres&&!allow_superres_no_lr)throw Av1FrameUnsupported("AV1 native raster super-resolution deferred");
     const auto t=parse_av1_tile_layout(payload,s,f);
     const auto q=parse_av1_quantization(payload,s,f,t);
     const auto fh=parse_av1_filter_header(payload,s,f,q);
+    if(f.use_superres&&allow_superres_no_lr){
+        if(t.col_starts.size()!=2||t.row_starts.size()!=2)
+            throw Av1FrameUnsupported("AV1 super-resolution multi-tile deferred");
+        if(std::any_of(fh.restoration_type.begin(),fh.restoration_type.end(),[](auto v){return v!=0;}))
+            throw Av1FrameUnsupported("AV1 super-resolution with restoration deferred");
+    }
     const auto g=parse_av1_grain_header(payload,s,f,fh,frame->type);
     if(grain_pending)*grain_pending=g.apply!=0;
     if(strict_display&&g.apply)throw Av1FrameUnsupported("AV1 native raster film grain deferred");
@@ -164,7 +171,11 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
     auto frame_result=result.finish();
     if(map)av1_deblock_frame(frame_result,map->finish(),fh.sharpness);
     if(cdef)*cdef_blocks=cdef->finish();
-    if(stripes)*stripes=av1_restoration_stripes(s,f,fh,units);
+    if(stripes){
+        if(f.use_superres&&allow_superres_no_lr){
+            if(!units.empty())throw std::runtime_error("AV1 superres unexpected restoration units");
+        }else *stripes=av1_restoration_stripes(s,f,fh,units);
+    }
     return frame_result;
 }
 }
@@ -237,10 +248,10 @@ Av1PrefilterFrame decode_av1_cdef_frame(std::span<const std::uint8_t> data){
     return av1_cdef_frame(decode_av1_cdef_input(data));
 }
 namespace {
-Av1RestorationInput restoration_input(std::span<const std::uint8_t> data,bool* grain_pending=nullptr,bool strict_display=false){
+Av1RestorationInput restoration_input(std::span<const std::uint8_t> data,bool* grain_pending=nullptr,bool strict_display=false,bool allow_superres_no_lr=false){
     Av1RestorationInput out;Av1CdefInput input;
     Av1RestorationStripes stripes;
-    input.raster=decode_frame(data,true,&input.blocks,&stripes,grain_pending,strict_display);
+    input.raster=decode_frame(data,true,&input.blocks,&stripes,grain_pending,strict_display,allow_superres_no_lr);
     out.wiener=std::move(stripes.wiener);out.sgr=std::move(stripes.sgr);
     out.cdef=av1_cdef_frame(input);out.deblocked=std::move(input.raster);
     return out;
@@ -391,17 +402,58 @@ Av1PrefilterFrame decode_av1_sgr_frame(std::span<const std::uint8_t> data){
 Av1PrefilterFrame decode_av1_wiener_frame(std::span<const std::uint8_t> data){
     return av1_wiener_frame(decode_av1_restoration_input(data));
 }
+Av1PrefilterFrame av1_upscale_cdef_frame(const Av1PrefilterFrame& frame){
+    const auto& s=frame.sequence;const auto& f=frame.frame;
+    if(frame.upscaled||!f.use_superres||!s.superres||f.superres_denom<9||f.superres_denom>16||
+       !f.width||!f.height||f.width>65536||f.height>65536||f.upscaled_width>65536||
+       f.upscaled_width<=f.width||f.width!=(f.upscaled_width*8+f.superres_denom/2)/f.superres_denom||
+       (s.depth!=8&&s.depth!=10&&s.depth!=12)||s.mono>1||s.sx>1||s.sy>s.sx||
+       frame.plane_count!=(s.mono?1u:3u))
+        throw std::runtime_error("AV1 superres frame context");
+    Av1PrefilterFrame dst;dst.sequence=s;dst.frame=f;dst.plane_count=frame.plane_count;dst.upscaled=true;
+    std::uint64_t total=0;
+    for(unsigned p=0;p<frame.plane_count;++p){
+        const auto& a=frame.planes[p];auto& b=dst.planes[p];
+        const unsigned sx=p?s.sx:0,sy=p?s.sy:0;
+        if(a.width!=((f.width+sx)>>sx)||a.height!=((f.height+sy)>>sy)||
+           a.stride<a.width||a.padded_height<a.height||
+           a.pixels.size()!=std::uint64_t(a.stride)*a.padded_height)
+            throw std::runtime_error("AV1 superres frame plane");
+        b.width=b.stride=(f.upscaled_width+sx)>>sx;b.height=b.padded_height=a.height;
+        total+=std::uint64_t(b.width)*b.height;
+    }
+    if(total>128ull*1024*1024)throw std::runtime_error("AV1 superres frame budget");
+    for(unsigned p=0;p<frame.plane_count;++p){
+        const auto& a=frame.planes[p];auto& b=dst.planes[p];
+        b.pixels.resize(std::size_t(b.width)*b.height);
+        for(unsigned y=0;y<a.height;++y){
+            const auto row=std::span<const std::uint16_t>(a.pixels).subspan(std::size_t(y)*a.stride,a.width);
+            auto out=b.pixels.begin()+std::size_t(y)*b.width;
+            if(a.width==b.width){
+                if(std::any_of(row.begin(),row.end(),[&](auto v){return v>=(1u<<s.depth);}))
+                    throw std::runtime_error("AV1 superres sample");
+                std::copy(row.begin(),row.end(),out);
+            }else{
+                const auto scaled=av1_superres_row(row,b.width,s.depth);
+                std::copy(scaled.begin(),scaled.end(),out);
+            }
+        }
+    }
+    return dst;
+}
 Av1NativeRaster av1_compact_raster(Av1PrefilterFrame frame,bool grain_pending){
     const auto& s=frame.sequence;const auto& f=frame.frame;
     if((s.depth!=8&&s.depth!=10&&s.depth!=12)||s.mono>1||s.sx>1||s.sy>s.sx||
        frame.plane_count!=(s.mono?1u:3u)||!f.width||!f.height||f.width>65536||f.height>65536||
-       f.use_superres||f.upscaled_width!=f.width||f.frame_type||!f.show_frame||f.show_existing||
+       (frame.upscaled?(!f.use_superres||!s.superres||f.upscaled_width<=f.width||f.upscaled_width>65536):
+           (f.use_superres||f.upscaled_width!=f.width))||f.frame_type||!f.show_frame||f.show_existing||
        (grain_pending&&!s.film_grain))
         throw std::runtime_error("AV1 native raster context");
+    const unsigned visible_width=frame.upscaled?f.upscaled_width:f.width;
     std::uint64_t total=0;
     for(unsigned p=0;p<frame.plane_count;++p){
         const auto& a=frame.planes[p];const unsigned sx=p?s.sx:0,sy=p?s.sy:0;
-        if(a.width!=((f.width+sx)>>sx)||a.height!=((f.height+sy)>>sy)||
+        if(a.width!=((visible_width+sx)>>sx)||a.height!=((f.height+sy)>>sy)||
            a.stride<a.width||a.padded_height<a.height||
            a.pixels.size()!=std::uint64_t(a.stride)*a.padded_height)
             throw std::runtime_error("AV1 native raster plane");
@@ -431,7 +483,11 @@ Av1NativeRaster decode_av1_native_raster(std::span<const std::uint8_t> data,Av1R
     if(mode!=Av1RasterMode::display&&mode!=Av1RasterMode::ungrained_reference)
         throw std::runtime_error("AV1 native raster mode");
     bool grain_pending=false;
-    const auto input=restoration_input(data,&grain_pending,mode==Av1RasterMode::display);
+    const auto input=restoration_input(data,&grain_pending,mode==Av1RasterMode::display,true);
+    if(input.cdef.frame.use_superres){
+        if(!input.wiener.empty()||!input.sgr.empty())throw std::runtime_error("AV1 superres unexpected active restoration");
+        return av1_compact_raster(av1_upscale_cdef_frame(input.cdef),grain_pending);
+    }
     return av1_compact_raster(av1_restored_frame(input),grain_pending);
 }
 }
