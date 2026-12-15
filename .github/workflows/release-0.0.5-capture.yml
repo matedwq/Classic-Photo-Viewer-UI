@@ -1,0 +1,85 @@
+name: Capture original 0.0.5 candidate for qualification continuation
+on:
+  push:
+    branches: [P3.3_native_avif]
+    paths: ['.github/workflows/release-0.0.5-capture.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: cpv-capture-0.0.5
+  cancel-in-progress: false
+jobs:
+  capture:
+    runs-on: [self-hosted, Windows, X64, cpv]
+    steps:
+      - name: Verify and capture the retained original candidate
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'matedwq/Classic-Photo-Viewer-UI' -or $env:RUNNER_NAME -cne 'windows10-builder-01-cpv') { throw 'Original repository and Windows runner required' }
+          $revision='b8a8989d97452575c0f789f05d8ec92d5fe2b728d379b852f08a4a7401bc6888'
+          $exeHash='d28a61d24a8f77394aab5941b76f0b205e24a72ea84e4cd11f196764c66caa87'
+          $base=Join-Path $env:GITHUB_WORKSPACE 'source-49601673456-1'
+          $old=Join-Path $base 'build/stable-source'
+          function Plain([string]$path,[bool]$directory=$false) {
+            $item=Get-Item -LiteralPath $path -Force
+            if ([bool]$item.PSIsContainer -ne $directory -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Indirect or unexpected capture input' }
+            return $item
+          }
+          function Digest([string]$path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
+          foreach ($path in @($base,(Join-Path $base 'build'),$old,(Join-Path $old 'source'),(Join-Path $old 'source/src'))) { [void](Plain $path $true) }
+          foreach ($name in @('candidate.json','source-manifest.json','release-pe.json','ClassicPhotoViewer.exe')) { [void](Plain (Join-Path $old $name)) }
+          $candidate=Get-Content -LiteralPath (Join-Path $old 'candidate.json') -Raw | ConvertFrom-Json
+          $pe=Get-Content -LiteralPath (Join-Path $old 'release-pe.json') -Raw | ConvertFrom-Json
+          $manifest=@(Get-Content -LiteralPath (Join-Path $old 'source-manifest.json') -Raw | ConvertFrom-Json)
+          if ($candidate.revision -cne $revision -or [string]$candidate.run_id -cne '49601673456' -or [string]$candidate.run_attempt -cne '1' -or $candidate.version -cne '0.0.5' -or $candidate.source_files -ne 267 -or $candidate.status -cne 'BUILT_FOR_FULL_QUALIFICATION' -or $candidate.exe_sha256 -cne $exeHash -or $candidate.exe_bytes -ne 1892864) { throw 'Original candidate identity mismatch' }
+          $originalExe=Join-Path $old 'ClassicPhotoViewer.exe'
+          if ((Digest $originalExe) -cne $exeHash -or (Get-Item -LiteralPath $originalExe).Length -ne 1892864 -or $pe.sha256 -ine $exeHash -or $pe.bytes -ne 1892864 -or $pe.version -cne '0.0.5' -or $pe.status -cne 'PASS' -or $pe.architecture -cne 'AMD64') { throw 'Original logged EXE and PE report disagree' }
+          if ($manifest.Count -ne 267) { throw 'Expected exactly 267 source entries' }
+          $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+          $source=Join-Path $old 'source'
+          $sourceBytes=0L
+          foreach ($row in $manifest) {
+            if ($row.path -isnot [string] -or $row.path -cnotmatch '^(src/[A-Za-z0-9][A-Za-z0-9_.-]*|CMakeLists\.txt|README\.md|LICENSE|\.gitignore)$' -or !$seen.Add($row.path) -or $row.sha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid or duplicate source-manifest path/hash' }
+            $file=Plain (Join-Path $source $row.path)
+            if ($file.Length -ne $row.bytes -or (Digest $file.FullName) -cne $row.sha256) { throw ('Retained source identity mismatch: '+$row.path) }
+            $sourceBytes+=$file.Length
+          }
+          $actual=@(Get-ChildItem -LiteralPath $source -Recurse -Force -File)
+          if ($actual.Count -ne 267) { throw 'Unexpected retained source files' }
+          foreach ($file in $actual) {
+            if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or !$seen.Contains($file.FullName.Substring($source.Length+1).Replace('\','/'))) { throw 'Unexpected retained source path' }
+          }
+          $out=Join-Path $env:GITHUB_WORKSPACE ('retained-0.0.5-'+$env:GITHUB_RUN_ID+'-'+$env:GITHUB_RUN_ATTEMPT)
+          if (Test-Path -LiteralPath $out) { throw 'Fresh capture output required' }
+          New-Item -ItemType Directory -Path $out | Out-Null
+          Copy-Item -LiteralPath $source -Destination (Join-Path $out 'source') -Recurse
+          foreach ($name in @('candidate.json','source-manifest.json','release-pe.json','ClassicPhotoViewer.exe')) {
+            Copy-Item -LiteralPath (Join-Path $old $name) -Destination (Join-Path $out $name)
+            if ((Digest (Join-Path $old $name)) -cne (Digest (Join-Path $out $name))) { throw 'Capture metadata/EXE copy mismatch' }
+          }
+          foreach ($row in $manifest) { if ((Digest (Join-Path (Join-Path $out 'source') $row.path)) -cne $row.sha256) { throw 'Capture source copy mismatch' } }
+          $report=[ordered]@{schema_version=1;status='RETAINED_INPUT_CAPTURED';release_qualified=$false;subject_revision=$revision;original_run_id='49601673456';original_run_attempt='1';original_windows_job_id='152775547605';capture_run_id=$env:GITHUB_RUN_ID;capture_run_attempt=$env:GITHUB_RUN_ATTEMPT;capture_revision=$env:GITHUB_SHA;runner_name=$env:RUNNER_NAME;source_files=267;source_bytes=$sourceBytes;exe_bytes=1892864;exe_sha256=$exeHash;source_manifest_sha256=(Digest (Join-Path $out 'source-manifest.json'));candidate_sha256=(Digest (Join-Path $out 'candidate.json'));release_pe_sha256=(Digest (Join-Path $out 'release-pe.json'));scope='Retained bytes and manifest only; Git provenance and complete qualification remain required'}
+          [IO.File]::WriteAllText((Join-Path $env:GITHUB_WORKSPACE 'retained-0.0.5-report.json'),(ConvertTo-Json -InputObject $report -Depth 5),(New-Object Text.UTF8Encoding($false)))
+          Write-Output ('Captured original EXE '+$exeHash+' and 267 source files; not a qualification PASS')
+      - name: Archive original source and EXE bytes
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClassicPhotoViewer-0.0.5-retained-input
+          path: |
+            ${{ github.workspace }}/retained-0.0.5-${{ github.run_id }}-${{ github.run_attempt }}/source/**
+            ${{ github.workspace }}/retained-0.0.5-${{ github.run_id }}-${{ github.run_attempt }}/candidate.json
+            ${{ github.workspace }}/retained-0.0.5-${{ github.run_id }}-${{ github.run_attempt }}/source-manifest.json
+            ${{ github.workspace }}/retained-0.0.5-${{ github.run_id }}-${{ github.run_attempt }}/release-pe.json
+            ${{ github.workspace }}/retained-0.0.5-${{ github.run_id }}-${{ github.run_attempt }}/ClassicPhotoViewer.exe
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Archive capture identity
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClassicPhotoViewer-0.0.5-capture-report
+          path: ${{ github.workspace }}/retained-0.0.5-report.json
+          if-no-files-found: warn
