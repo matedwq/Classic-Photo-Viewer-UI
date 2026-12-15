@@ -27,7 +27,7 @@ void vectors(const char* in,const char* out){
     std::ofstream dst(std::filesystem::path(out),std::ios::binary|std::ios::trunc);
     check(bool(src)&&bool(dst));unsigned d,w,h,set,edges,count=0;
     while(src>>d){
-        check(bool(src>>w>>h>>set>>edges)&&(d==8||d==10||d==12)&&w&&w<=384&&h&&h<=64&&set<16&&edges<16&&!(h<6&&(edges&8)));
+        check(bool(src>>w>>h>>set>>edges)&&(d==8||d==10||d==12)&&w&&w<=384&&h&&h<=64&&set<16&&edges<16&&!((h<6||(h&1))&&(edges&8)));
         std::array<int,2> c{};for(auto& x:c)check(bool(src>>x));
         std::vector<std::uint16_t> raw(std::size_t(w+6)*(h+6)),halo(raw.size());
         for(auto& x:raw){unsigned v;check(bool(src>>v)&&v<(1u<<d));x=static_cast<std::uint16_t>(v);}

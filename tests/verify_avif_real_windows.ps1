@@ -629,7 +629,7 @@ foreach ($row in $wf.rows) {
 }
 Write-Output "Strict integrated Wiener frame qualification: $($wf.files) files, $($wf.samples) samples, $($wf.filtered_samples) filtered, $($wf.changed_samples) changed, $($wf.full_oracle_files) full oracle, same-run SHA256 PASS"
 $sg=$manifest.sgr_kernel
-if ($null -eq $sg -or $sg.status -ne 'PASS' -or $sg.cases -ne 20736 -or $sg.samples -ne 26665344 -or $sg.short_cases -ne 4608 -or $sg.changed -le 0 -or $sg.unchanged -le 0 -or ($sg.changed+$sg.unchanged) -ne $sg.cases -or @($sg.depths).Count -ne 3 -or @($sg.sets).Count -ne 16 -or @($sg.changed_sets).Count -ne 16 -or $sg.edge_masks -ne 16 -or $sg.geometries -ne 11) { throw 'Independent SGR kernel qualification missing' }
+if ($null -eq $sg -or $sg.status -ne 'PASS' -or $sg.cases -ne 26496 -or $sg.samples -ne 31732992 -or $sg.short_cases -ne 4608 -or $sg.odd_cases -ne 6912 -or $sg.odd_masks -ne 8 -or $sg.odd_geometries -ne 6 -or $sg.full_masks -ne 16 -or $sg.changed -le 0 -or $sg.unchanged -le 0 -or ($sg.changed+$sg.unchanged) -ne $sg.cases -or @($sg.depths).Count -ne 3 -or @($sg.sets).Count -ne 16 -or @($sg.changed_sets).Count -ne 16 -or $sg.edge_masks -ne 16 -or $sg.geometries -ne 15) { throw 'Independent SGR kernel qualification missing' }
 $sgIn=Join-Path $root 'sgr-vectors.txt'
 $sgOut=Join-Path (Resolve-Path $BuildDirectory).Path 'sgr-windows.txt'
 $sgProbe=Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_sgr_tests.exe'

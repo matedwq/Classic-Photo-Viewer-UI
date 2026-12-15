@@ -1687,7 +1687,7 @@ int main(int argc,char **argv){
     FILE *f=fopen(argv[1],"r");if(!f)return 2;
     int d,w,h,set,e,c[2],v[70*390],n=0;
     while(fscanf(f,"%d%d%d%d%d",&d,&w,&h,&set,&e)==5){
-        if((d!=8&&d!=10&&d!=12)||w<1||w>384||h<1||h>64||set<0||set>15||e<0||e>15||(h<6&&(e&8)))return 3;
+        if((d!=8&&d!=10&&d!=12)||w<1||w>384||h<1||h>64||set<0||set>15||e<0||e>15||((h<6||(h&1))&&(e&8)))return 3;
         for(int i=0;i<2;i++)if(fscanf(f,"%d",c+i)!=1)return 4;
         for(int i=0;i<(w+6)*(h+6);i++)if(fscanf(f,"%d",v+i)!=1)return 5;
         if(d==8?cpv_sgr_case_8(d,w,h,e,set,c,v):cpv_sgr_case_16(d,w,h,e,set,c,v))return 6;
@@ -1702,9 +1702,16 @@ int main(int argc,char **argv){
     (root/"sgr-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
     require(link.returncode==0,"SGR oracle link: "+link.stderr.decode(errors="replace")[-12000:])
     rng=random.Random(0x534752);inp=fixtures/"sgr-vectors.txt";meta=[]
-    shapes=((4,6),(7,9),(16,28),(64,56),(129,8),(64,64),(383,6))
+    # AV1 nonfinal restoration stripes have even height (28/32/56/64).
+    # The pinned scalar radius-two and mixed kernels' odd exit duplicates
+    # the last row and does not consume the saved bottom buffer. An odd
+    # height with HAVE_BOTTOM is therefore outside the actual dispatch
+    # domain. Keep every odd geometry with all eight terminal masks, add
+    # an even 7x10 counterpart and actual 32-row chroma stripes.
+    shapes=((4,6),(7,10),(16,28),(64,56),(129,8),(64,64),(383,6),(32,32))
     short_shapes=((1,1),(3,2),(5,3),(7,5))
-    geometry_masks=[(w,h,range(16)) for w,h in shapes]+[(w,h,range(8)) for w,h in short_shapes]
+    odd_shapes=((7,9),(17,27),(33,55))
+    geometry_masks=[(w,h,range(16)) for w,h in shapes]+[(w,h,range(8)) for w,h in (*short_shapes,*odd_shapes)]
     with inp.open("w",encoding="ascii",newline="\n") as stream:
         for d in (8,10,12):
             scale=1<<(d-8);mx=(1<<d)-1
@@ -1731,10 +1738,15 @@ int main(int argc,char **argv){
     actual=out.read_bytes();(root/"sgr-reference.txt").write_bytes(expected)
     a,b=actual.splitlines(),expected.splitlines()
     require(len(a)==len(b)==len(meta),"SGR vector count")
-    changed=unchanged=samples=short_cases=0;depths=set();sets=set();masks=set();geometries=set();changed_sets=set()
+    changed=unchanged=samples=short_cases=odd_cases=0;depths=set();sets=set();masks=set();geometries=set();changed_sets=set()
+    odd_masks=set();odd_geometries=set();full_masks=set()
     with inp.open("r",encoding="ascii") as stream:
         for i,(x,y,case,line) in enumerate(zip(a,b,meta,stream)):
             d,w,h,set_id,e,pattern=case
+            require(not ((h<6 or h&1) and e&8),"SGR invalid terminal geometry")
+            if h&1:
+                odd_cases+=1;odd_masks.add(e);odd_geometries.add((w,h))
+            if h>=6 and not h&1:full_masks.add(e)
             if x!=y:
                 av=x.split();bv=y.split()
                 j=next((j for j,(u,v) in enumerate(zip(av,bv)) if u!=v),min(len(av),len(bv)))
@@ -1748,12 +1760,15 @@ int main(int argc,char **argv){
             else:unchanged+=1
             depths.add(d);sets.add(set_id);masks.add(e);geometries.add((w,h))
             samples+=w*h;short_cases+=h<6
-    require(actual==expected and len(meta)==20736 and samples==26665344 and short_cases==4608 and changed and unchanged and
+    require(actual==expected and len(meta)==26496 and samples==31732992 and short_cases==4608 and changed and unchanged and
             depths=={8,10,12} and sets==set(range(16)) and changed_sets==sets and masks==set(range(16)) and
-            len(geometries)==11,"SGR exact coverage")
+            len(geometries)==15 and odd_cases==6912 and odd_masks==set(range(8)) and
+            odd_geometries=={(w,h) for w,h in (*short_shapes,*odd_shapes) if h&1} and full_masks==set(range(16)),
+            "SGR exact coverage")
     result={"status":"PASS","cases":len(meta),"samples":samples,"changed":changed,"unchanged":unchanged,
             "depths":sorted(depths),"sets":sorted(sets),"changed_sets":sorted(changed_sets),"edge_masks":len(masks),
-            "geometries":len(geometries),"short_cases":short_cases,
+            "geometries":len(geometries),"short_cases":short_cases,"odd_cases":odd_cases,
+            "odd_masks":len(odd_masks),"odd_geometries":len(odd_geometries),"full_masks":len(full_masks),
             "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(actual),"oracle_sha256":digest(exe.read_bytes())}
     print("Strict independent SGR kernel PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
