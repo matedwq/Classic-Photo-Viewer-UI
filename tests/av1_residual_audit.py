@@ -1842,11 +1842,12 @@ def real_superres_frames(build,root,fixtures,exe,manifest,report,save):
 #include <stdint.h>
 #define TRY(x) do { if((x)!=AOM_CODEC_OK){fprintf(stderr,"%s: %s\n",#x,aom_codec_error(&ctx));return 1;} }while(0)
 int main(int argc,char**argv){
-    if(argc!=7&&argc!=11&&argc!=14)return 2;
+    if(argc!=7&&argc!=11&&argc!=14&&argc!=15)return 2;
     unsigned w=atoi(argv[1]),h=atoi(argv[2]),d=atoi(argv[3]),den=atoi(argv[4]),fmt=atoi(argv[5]);
-    const int custom=argc>=11,lr=argc==14?atoi(argv[13]):custom;
+    const int custom=argc>=11,lr=argc>=14?atoi(argv[13]):custom;
     const int pattern=custom?atoi(argv[7]):0,q=custom?atoi(argv[8]):30,speed=custom?atoi(argv[9]):6,seed=custom?atoi(argv[10]):0;
-    const int cols=argc==14?atoi(argv[11]):0,rows=argc==14?atoi(argv[12]):0;
+    const int cols=argc>=14?atoi(argv[11]):0,rows=argc>=14?atoi(argv[12]):0;
+    const int grain=argc==15?atoi(argv[14]):0;
     aom_codec_ctx_t ctx={0};aom_codec_enc_cfg_t cfg;
     TRY(aom_codec_enc_config_default(aom_codec_av1_cx(),&cfg,AOM_USAGE_GOOD_QUALITY));
     cfg.g_w=w;cfg.g_h=h;cfg.g_timebase.num=1;cfg.g_timebase.den=1;cfg.g_threads=1;
@@ -1854,10 +1855,11 @@ int main(int argc,char**argv){
     cfg.g_profile=fmt==2&&d<12?1:d==12||fmt==1?2:0;
     cfg.g_bit_depth=(aom_bit_depth_t)d;cfg.g_input_bit_depth=d;cfg.monochrome=fmt==3;
     cfg.rc_end_usage=AOM_Q;cfg.rc_min_quantizer=q;cfg.rc_max_quantizer=q;
-    cfg.rc_superres_mode=AOM_SUPERRES_FIXED;cfg.rc_superres_denominator=den;cfg.rc_superres_kf_denominator=den;
+    cfg.rc_superres_mode=den==8?AOM_SUPERRES_NONE:AOM_SUPERRES_FIXED;cfg.rc_superres_denominator=den;cfg.rc_superres_kf_denominator=den;
     TRY(aom_codec_enc_init(&ctx,aom_codec_av1_cx(),&cfg,d>8?AOM_CODEC_USE_HIGHBITDEPTH:0));
     TRY(aom_codec_control(&ctx,AOME_SET_CPUUSED,speed));
-    TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_SUPERRES,1));
+    TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_SUPERRES,den!=8));
+    if(grain)TRY(aom_codec_control(&ctx,AV1E_SET_FILM_GRAIN_TEST_VECTOR,grain));
     TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_RESTORATION,lr));
     if(lr||cols||rows){TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_INTRABC,0));TRY(aom_codec_control(&ctx,AV1E_SET_SUPERBLOCK_SIZE,AOM_SUPERBLOCK_SIZE_64X64));}
     TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_CDEF,1));
@@ -2358,6 +2360,119 @@ int main(int argc,char**argv){
     result={"status":"PASS","cases":len(meta),"samples":samples,"changed":changed,"regions":regions,"coverage":sorted(coverage),
             "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(actual),"oracle_sha256":digest(exe.read_bytes())}
     print("Strict independent grain application PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+
+def real_grain_frames(build,root,fixtures,exe,manifest,report,save):
+    ff,_,env=screen_tools(build,manifest["revision"])
+    encoder=root/"superres-encoder"
+    enc_env=os.environ.copy()
+    sdk=root/"superres-encoder-sdk/extracted/usr/lib/x86_64-linux-gnu"
+    if sdk.is_dir():enc_env["LD_LIBRARY_PATH"]=str(sdk)
+    result={"status":"MISMATCH","files":0,"samples":0,"changed":0,"dual_oracle_files":0,
+            "coverage":[],"rows":[],"attempts":[]}
+    report["real_grain_frames"]=result
+    covered=set()
+    # Every previously qualified grain-bearing AVIF must be replayed.
+    baseline=[x for x in manifest["real_native_rasters"]["rows"] if x["grain_pending"]]
+    require(len(baseline)==manifest["real_native_rasters"]["grain_reference_files"] and baseline,"grain baseline")
+    wanted={"baseline","depth-8","depth-10","depth-12","layout-00","layout-10","layout-11","mono",
+            "overlap","superres","multi-tile","active-lr","no-superres"}
+    # Explicit encoder test vectors (not post-decode noise). The fixed
+    # superres C API is the same already qualified reference-only encoder.
+    cases=[
+        (131,97,8,8,0,0,32,6,0,0,0,1),
+        (133,99,10,8,0,0,32,6,0,0,0,1),
+        (135,101,12,8,0,0,32,6,0,0,0,1),
+        (137,103,8,8,3,0,32,6,0,0,0,1),
+        (139,105,10,8,2,0,32,6,0,0,0,1),
+        (141,107,12,8,1,0,32,6,0,0,0,1),
+        (145,111,12,16,2,0,30,6,0,0,0,2),
+        (641,321,8,9,0,0,32,0,1,1,1,1),
+        (641,321,10,9,0,0,32,0,1,1,1,2),
+        (641,321,12,13,0,1,44,0,1,1,1,3),
+        (385,193,8,9,3,0,32,0,0,0,1,1),
+        (385,193,12,13,0,1,44,0,0,0,1,4),
+    ]
+    result["candidate_limit"]=len(cases)
+    def qualify(obu,name,prior=None):
+        payload=obu.read_bytes()
+        seq=json.loads(run([build/"av1_sequence_probe",obu]).stdout)
+        frame=json.loads(run([build/"av1_frame_prefix_probe",obu]).stdout)
+        grain=json.loads(run([build/"av1_grain_header_probe",obu]).stdout)
+        fh=json.loads(run([build/"av1_filter_header_probe",obu]).stdout)
+        tiles=json.loads(run([build/"av1_tile_layout_probe",obu]).stdout)
+        require(grain["apply"]==1 and seq["film_grain"]==1,"inactive film grain "+name)
+        d,mono=seq["depth"],seq["mono"];sx,sy=(0,0) if mono else (seq["sx"],seq["sy"])
+        w,h=frame["upscaled_width"],frame["height"]
+        fmt=("gray" if mono else {(0,0):"yuv444p",(1,0):"yuv422p",(1,1):"yuv420p"}[(sx,sy)])+(str(d)+"le" if d>8 else "")
+        stem=root/Path(name).stem;ivf=stem.with_suffix(".ivf")
+        ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",w,h,1,1,1,0)+struct.pack("<IQ",len(payload),0)+payload)
+        trace=run([ff,"-hide_banner","-i",ivf,"-c","copy","-bsf:v","trace_headers","-f","null","-"],env=env).stderr.decode(errors="replace")
+        require(re.search(r"\bapply_grain\s+1\s*=\s*1\b",trace) and
+                re.search(r"\bgrain_seed\s+[01]{16}\s*=\s*"+str(grain["seed"])+r"\b",trace),"independent grain header "+name)
+        raw=[];ref=[];native=[];hashes={}
+        for enabled,mode in ((0,"--native-raster-ungrained"),(1,"--native-raster")):
+            yuv=stem.with_suffix(".grain"+str(enabled)+".yuv")
+            log=run([exe,"--threads","1","--framedelay","1","--demuxer","ivf","--muxer","yuv","--filmgrain",str(enabled),"-i",ivf,"-o",yuv],timeout=120)
+            canonical,values=deblocked_reference(yuv.read_bytes(),w,h,d,mono,sx,sy)
+            if prior is not None and not enabled:
+                require(digest(canonical)==prior["reference_sha256"],"grain prior prefilter identity "+name)
+            nr="NR "+" ".join(map(str,[int(not enabled),seq["profile"],seq["primaries"],seq["transfer"],seq["matrix"],
+                         seq["full_range"],seq["chroma_position"],frame["render_width"],frame["render_height"]]))+"\n"
+            expected=nr.encode("ascii")+canonical
+            p=run([build/"av1_residual_trace_probe",obu,mode],timeout=120,check=False)
+            stem.with_suffix(".grain"+str(enabled)+".reference.txt").write_bytes(expected)
+            stem.with_suffix(".grain"+str(enabled)+".native.txt").write_bytes(p.stdout)
+            stem.with_suffix(".grain"+str(enabled)+".error.txt").write_bytes(p.stderr)
+            if p.returncode or p.stdout!=expected:
+                a,b=p.stdout.splitlines(),expected.splitlines()
+                i=next((i for i,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)))
+                av=a[i].split() if i<len(a) else [];bv=b[i].split() if i<len(b) else []
+                j=next((j for j,(x,y) in enumerate(zip(av,bv)) if x!=y),min(len(av),len(bv)))
+                raise RuntimeError("native grain mismatch "+name+" "+mode+" line "+str(i)+" token "+str(j)+" native "+str(av[j:j+1])+" ref "+str(bv[j:j+1])+" "+p.stderr.decode(errors="replace")[-1500:])
+            raw.append(values);ref.append(canonical);hashes[mode]=digest(expected)
+            # Independent actual restoration dispatch from grain-off trace.
+            if not enabled:lr=any(k[0]=="RW" for k in restoration_map_records(log.stdout)) or any(k[0]=="RS" for k in sgr_map_records(log.stdout))
+        # A second independent decoder must agree on the displayed grain.
+        aomraw=run([ff,"-v","error","-xerror","-err_detect","explode","-c:v","libaom-av1","-i",ivf,
+                    "-frames:v","1","-pix_fmt",fmt,"-f","rawvideo","-"],env=env,timeout=120).stdout
+        aom,_=deblocked_reference(aomraw,w,h,d,mono,sx,sy)
+        require(aom==ref[1],"grain-on independent decoder disagreement "+name)
+        changed=sum(a!=b for a,b in zip(*raw))
+        require(changed>0 and obu.read_bytes()==payload,"grain inactive output or source modified "+name)
+        features={"depth-"+str(d),"mono" if mono else "layout-"+str(sx)+str(sy),
+                  "superres" if frame["use_superres"] else "no-superres"}
+        if grain["overlap"]:features.add("overlap")
+        if (len(tiles["col_starts"])-1)*(len(tiles["row_starts"])-1)>1:features.add("multi-tile")
+        if lr:features.add("active-lr")
+        if prior is not None:features.add("baseline")
+        covered.update(features)
+        result["rows"].append({"file":name,"sha256":digest(payload),"status":"EXACT","samples":len(raw[0]),"changed":changed,
+                  "depth":d,"layout":[mono,sx,sy],"width":w,"height":h,"grain":grain,"dual_oracle":True,
+                  "evidence":hashes,"coverage":sorted(features)})
+        result["files"]+=1;result["samples"]+=len(raw[0]);result["changed"]+=changed;result["dual_oracle_files"]+=1
+        result["coverage"]=sorted(covered);save()
+        print("Native integrated grain",name,"EXACT",len(raw[0]),changed,sorted(features),flush=True)
+    prior={x["file"]:x for x in manifest["real_restored_frames"]["rows"]}
+    for i,row in enumerate(baseline):
+        src=fixtures/row["file"];name=f"grain-real-baseline-{i:02d}.obu";obu=fixtures/name
+        require(digest(src.read_bytes())==row["sha256"],"grain original AVIF identity")
+        run([build/"avif_container_probe",src,obu])
+        require(digest(obu.read_bytes())==row["obu_sha256"],"grain original OBU identity")
+        qualify(obu,name,prior[row["file"]])
+    for i,(w,h,d,den,fmt,pattern,q,speed,cols,rows,lr,vector) in enumerate(cases):
+        name=f"grain-real-{i:02d}.obu";obu=fixtures/name
+        seed=0x535200+(3 if i==7 else 4 if i==8 else i)
+        p=run([encoder,w,h,d,den,fmt,obu,pattern,q,speed,seed,cols,rows,lr,vector],env=enc_env,timeout=120,check=False)
+        attempt={"file":name,"depth":d,"format":fmt,"vector":vector,"denominator":den,"requested_lr":lr}
+        result["attempts"].append(attempt)
+        if p.returncode:
+            attempt.update(status="ENCODER_REJECTED",error=p.stderr.decode(errors="replace")[-2000:]);save();continue
+        qualify(obu,name);attempt["status"]="EXACT"
+    require(wanted<=covered and result["files"]==result["dual_oracle_files"],"integrated grain coverage missing "+str(sorted(wanted-covered)))
+    result.update(status="PASS",required_coverage=sorted(wanted));save()
+    print("Strict integrated grain qualification PASS",json.dumps({k:v for k,v in result.items() if k not in ("rows","attempts")},sort_keys=True),flush=True)
     return result
 
 def independent_superres(build,root,fixtures):
@@ -4884,7 +4999,7 @@ def real_native_rasters(build,root,fixtures,manifest,rows,report,save):
     headers={r["file"]:r for r in manifest["positive"]}
     allrows=[*rows,*targets]
     result={"status":"MISMATCH","corpus":len(allrows),"files":0,"samples":0,
-            "display_files":0,"grain_rejected":0,"dual_oracle_files":0,"independent_headers":0,"rows":[]}
+            "display_files":0,"grain_reference_files":0,"dual_oracle_files":0,"independent_headers":0,"rows":[]}
     report["real_native_rasters"]=result
     require(len(allrows)==len(prior)==len({r["file"] for r in allrows}),"native raster corpus")
     for row in allrows:
@@ -4930,11 +5045,9 @@ def real_native_rasters(build,root,fixtures,manifest,rows,report,save):
             result["rows"].append(entry);save()
             require(native.returncode==0 and native.stdout==expected,"native raster exact mismatch: "+src.name)
             if active:
-                strict=run([build/"av1_residual_trace_probe",obu,"--native-raster"],timeout=90,check=False)
-                entry["strict_exit"]=strict.returncode
-                require(strict.returncode==3 and not strict.stdout and b"film grain deferred" in strict.stderr,
-                        "active grain must be explicitly rejected")
-                result["grain_rejected"]+=1
+                # Full grain-on display is now a separate mandatory dual-oracle
+                # gate below; retain the exact pre-grain check here.
+                result["grain_reference_files"]+=1
             else:
                 # No active grain: a second independent decoder must
                 # match the complete dav1d raster, not just native hashes.
@@ -4951,8 +5064,8 @@ def real_native_rasters(build,root,fixtures,manifest,rows,report,save):
             obu.unlink(missing_ok=True)
     require(result["files"]==result["corpus"]==manifest["real_restored_frames"]["files"] and
             result["samples"]==manifest["real_restored_frames"]["samples"] and
-            result["grain_rejected"]>0 and result["display_files"]==result["dual_oracle_files"] and
-            result["display_files"]+result["grain_rejected"]==result["files"] and result["independent_headers"]==len(headers),
+            result["grain_reference_files"]>0 and result["display_files"]==result["dual_oracle_files"] and
+            result["display_files"]+result["grain_reference_files"]==result["files"] and result["independent_headers"]==len(headers),
             "native raster coverage")
     result["status"]="PASS"
     print("Strict native compact raster qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
@@ -6752,6 +6865,7 @@ def main():
         manifest["real_superres_frames"]=real_superres_frames(build,root,fixtures,exe,manifest,report,save)
         manifest["real_superres_restoration"]=real_superres_restoration(build,root,fixtures,exe,manifest,report,save)
         manifest["real_superres_multi"]=real_superres_restoration(build,root,fixtures,exe,manifest,report,save,multi=True)
+        manifest["real_grain_frames"]=real_grain_frames(build,root,fixtures,exe,manifest,report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

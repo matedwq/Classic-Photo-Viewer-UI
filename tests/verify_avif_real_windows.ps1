@@ -759,14 +759,14 @@ if ($rfSamples -ne $rf.samples -or $rfW -ne $rf.wiener_stripes -or $rfS -ne $rf.
 Write-Output "Strict full restoration frame qualification: $($rf.files) files, $($rf.samples) samples, $($rf.changed_samples) changed, $($rf.mixed_files) mixed, same-run SHA256 PASS"
 
 $nr=$manifest.real_native_rasters
-if ($null -eq $nr -or $nr.status -ne 'PASS' -or $nr.files -ne $rf.files -or $nr.corpus -ne $nr.files -or @($nr.rows).Count -ne $nr.files -or $nr.samples -ne $rf.samples -or $nr.grain_rejected -le 0 -or $nr.display_files -ne $nr.dual_oracle_files -or ($nr.display_files+$nr.grain_rejected) -ne $nr.files -or $nr.independent_headers -ne @($manifest.positive).Count) { throw 'Native compact raster qualification missing' }
+if ($null -eq $nr -or $nr.status -ne 'PASS' -or $nr.files -ne $rf.files -or $nr.corpus -ne $nr.files -or @($nr.rows).Count -ne $nr.files -or $nr.samples -ne $rf.samples -or $nr.grain_reference_files -le 0 -or $nr.display_files -ne $nr.dual_oracle_files -or ($nr.display_files+$nr.grain_reference_files) -ne $nr.files -or $nr.independent_headers -ne @($manifest.positive).Count) { throw 'Native compact raster qualification missing' }
 $nrNames=@();$nrSamples=0;$nrGrain=0;$nrDual=0
 foreach ($row in $nr.rows) {
     if ($row.status -ne 'EXACT' -or $row.exit -ne 0 -or $row.samples -le 0 -or $row.native_sha256 -ne $row.reference_sha256 -or $nrNames -contains $row.file) { throw 'Native compact raster reference mismatch' }
     $prior=@($rf.rows | Where-Object { $_.file -eq $row.file })
     if ($prior.Count -ne 1 -or $prior[0].sha256 -ne $row.sha256 -or $prior[0].obu_sha256 -ne $row.obu_sha256 -or $prior[0].samples -ne $row.samples) { throw 'Native compact raster fixture mismatch' }
     if ($row.grain_pending) {
-        if ($row.mode -ne '--native-raster-ungrained' -or $row.strict_exit -ne 3 -or $row.dual_oracle) { throw 'Native compact raster grain evidence' }
+        if ($row.mode -ne '--native-raster-ungrained' -or $row.strict_exit -ne 0 -or $row.dual_oracle) { throw 'Native compact raster grain evidence' }
     } else {
         if ($row.mode -ne '--native-raster' -or $row.strict_exit -ne 0 -or -not $row.dual_oracle -or $row.libaom_sha256 -ne $prior[0].reference_sha256) { throw 'Native compact raster dual oracle evidence' }
     }
@@ -782,17 +782,12 @@ foreach ($row in $nr.rows) {
     finally { $hash.Dispose() }
     if ($proc.ExitCode -ne 0 -or $resDigest -ne $row.reference_sha256) { throw "$src compact raster mismatch" }
     Remove-Item -LiteralPath $resOut,$resErr -Force
-    if ($row.grain_pending) {
-        $proc=Start-Process -FilePath $resProbe -ArgumentList @(('"{0}"' -f $out),'--native-raster') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $resOut -RedirectStandardError $resErr
-        if ($proc.ExitCode -ne 3 -or (Get-Item -LiteralPath $resOut).Length -ne 0 -or [IO.File]::ReadAllText($resErr) -notmatch 'film grain deferred') { throw "$src active grain was not rejected" }
-        Remove-Item -LiteralPath $resOut,$resErr -Force
-        $nrGrain++
-    } else { $nrDual++ }
+    if ($row.grain_pending) { $nrGrain++ } else { $nrDual++ }
     if ((Digest $src) -ne $row.sha256) { throw "$src compact raster source modified" }
     $nrSamples+=$row.samples
 }
-if ($nrSamples -ne $nr.samples -or $nrGrain -ne $nr.grain_rejected -or $nrDual -ne $nr.dual_oracle_files) { throw 'Native compact raster aggregate mismatch' }
-Write-Output "Strict native compact raster qualification: $($nr.files) files, $($nr.samples) samples, $($nr.dual_oracle_files) dual oracle, $($nr.grain_rejected) grain rejected, same-run SHA256 PASS"
+if ($nrSamples -ne $nr.samples -or $nrGrain -ne $nr.grain_reference_files -or $nrDual -ne $nr.dual_oracle_files) { throw 'Native compact raster aggregate mismatch' }
+Write-Output "Strict native compact raster qualification: $($nr.files) files, $($nr.samples) samples, $($nr.dual_oracle_files) dual oracle, $($nr.grain_reference_files) grain reference-only, same-run SHA256 PASS"
 
 $fg=$manifest.grain_primitives
 if ($null -eq $fg -or $fg.status -ne 'PASS' -or $fg.counts.R -ne 65616 -or $fg.counts.S -ne 231 -or $fg.counts.G -ne 2496 -or $fg.cases -ne 68343 -or $fg.samples -le 0) { throw 'Grain primitive evidence missing' }
@@ -901,6 +896,31 @@ foreach ($row in $srm.rows) {
 }
 if ($srmSamples -ne $srm.samples -or $srmW -ne $srm.wiener_changed -or $srmS -ne $srm.sgr_changed) { throw 'Superres multi aggregate mismatch' }
 Write-Output "Strict superres multi qualification: $($srm.files) files, $($srm.samples) samples, $srmW Wiener changed, $srmS SGR changed, same-run SHA256 PASS"
+
+$gr=$manifest.real_grain_frames
+if ($null -eq $gr -or $gr.status -ne 'PASS' -or $gr.files -le 0 -or $gr.files -ne $gr.dual_oracle_files -or @($gr.rows).Count -ne $gr.files -or $gr.samples -le 0 -or $gr.changed -le 0) { throw 'Integrated grain evidence missing' }
+foreach ($feature in @('baseline','depth-8','depth-10','depth-12','layout-00','layout-10','layout-11','mono','overlap','superres','multi-tile','active-lr','no-superres')) { if (@($gr.coverage) -notcontains $feature) { throw "Integrated grain coverage missing $feature" } }
+$grNames=@();$grSamples=0;$grChanged=0;$grBaseline=0
+foreach ($row in $gr.rows) {
+    if ($row.file -notmatch '^grain-real-(baseline-)?[0-9]{2}\.obu$' -or $grNames -contains $row.file -or $row.status -ne 'EXACT' -or -not $row.dual_oracle -or $row.samples -le 0 -or $row.changed -le 0 -or $row.grain.apply -ne 1) { throw 'Integrated grain row' }
+    $grNames+=$row.file;$src=Join-Path $root $row.file
+    if ($row.file -match '^grain-real-baseline-') { $grBaseline++ }
+    if ((Digest $src) -ne $row.sha256) { throw 'Integrated grain source identity' }
+    foreach ($mode in @('--native-raster-ungrained','--native-raster')) {
+        $expected=$row.evidence.PSObject.Properties[$mode].Value
+        if ($expected -notmatch '^[0-9a-f]{64}$') { throw 'Integrated grain hash' }
+        $proc=Start-Process -FilePath $resProbe -ArgumentList @(('"{0}"' -f $src),$mode) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $resOut -RedirectStandardError $resErr
+        $normalized=[IO.File]::ReadAllText($resOut).Replace([string][char]13+[char]10,[string][char]10)
+        $hash=[Security.Cryptography.SHA256]::Create()
+        try { $resDigest=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($normalized)))).Replace('-','').ToLowerInvariant() }
+        finally { $hash.Dispose() }
+        if ($proc.ExitCode -ne 0 -or $resDigest -ne $expected -or (Digest $src) -ne $row.sha256) { throw "$src integrated grain $mode mismatch" }
+        Remove-Item -LiteralPath $resOut,$resErr -Force
+    }
+    $grSamples+=$row.samples;$grChanged+=$row.changed
+}
+if ($grSamples -ne $gr.samples -or $grChanged -ne $gr.changed -or $grBaseline -ne $nr.grain_reference_files) { throw 'Integrated grain aggregate' }
+Write-Output "Strict integrated grain qualification: $($gr.files) files, $grSamples samples, $grChanged changed, same-run SHA256 PASS"
 if (@($manifest.ordinary_intra_skip).Count -ne 2) { throw 'Ordinary intra skip fixture count' }
 foreach ($row in $manifest.ordinary_intra_skip) {
     $expectedPred=if ($row.format -eq 'gray') { 256 } elseif ($row.format -eq 'yuv420p') { 384 } else { throw 'Ordinary skip format' }
@@ -955,7 +975,7 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;filter_intra=$manifest.filter_intra;filter_raster=$manifest.filter_raster;real_filter_raster=$manifest.real_filter_raster;palette_prediction=$manifest.palette_prediction;cfl_prediction=$manifest.cfl_prediction;intrabc_prediction=$manifest.intrabc_prediction;real_intrabc_raster=$manifest.real_intrabc_raster;real_reconstruction=$manifest.real_reconstruction;real_prefilter_frames=$manifest.real_prefilter_frames;deblock_kernel=$manifest.deblock_kernel;deblock_levels=$manifest.deblock_levels;real_deblock_map=$manifest.real_deblock_map;real_deblocked_frames=$manifest.real_deblocked_frames;cdef_kernels=$manifest.cdef_kernels;real_cdef_map=$manifest.real_cdef_map;real_cdef_params=$manifest.real_cdef_params;real_cdef_frames=$manifest.real_cdef_frames;wiener_kernel=$manifest.wiener_kernel;real_restoration_map=$manifest.real_restoration_map;real_wiener_halo=$manifest.real_wiener_halo;wiener_extended_targets=$manifest.wiener_extended_targets;real_wiener_frames=$manifest.real_wiener_frames;sgr_kernel=$manifest.sgr_kernel;real_sgr_map=$manifest.real_sgr_map;real_sgr_halo=$manifest.real_sgr_halo;sgr_extended_targets=$manifest.sgr_extended_targets;real_sgr_frames=$manifest.real_sgr_frames;real_restored_frames=$manifest.real_restored_frames;real_native_rasters=$manifest.real_native_rasters;grain_primitives=$manifest.grain_primitives;grain_application=$manifest.grain_application;superres_kernel=$manifest.superres_kernel;real_superres_frames=$manifest.real_superres_frames;real_superres_restoration=$manifest.real_superres_restoration;real_superres_multi=$manifest.real_superres_multi;intrabc_fractional_search=$manifest.intrabc_fractional_search;real_cfl_raster=$manifest.real_cfl_raster;real_palette_prediction=$manifest.real_palette_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;filter_intra=$manifest.filter_intra;filter_raster=$manifest.filter_raster;real_filter_raster=$manifest.real_filter_raster;palette_prediction=$manifest.palette_prediction;cfl_prediction=$manifest.cfl_prediction;intrabc_prediction=$manifest.intrabc_prediction;real_intrabc_raster=$manifest.real_intrabc_raster;real_reconstruction=$manifest.real_reconstruction;real_prefilter_frames=$manifest.real_prefilter_frames;deblock_kernel=$manifest.deblock_kernel;deblock_levels=$manifest.deblock_levels;real_deblock_map=$manifest.real_deblock_map;real_deblocked_frames=$manifest.real_deblocked_frames;cdef_kernels=$manifest.cdef_kernels;real_cdef_map=$manifest.real_cdef_map;real_cdef_params=$manifest.real_cdef_params;real_cdef_frames=$manifest.real_cdef_frames;wiener_kernel=$manifest.wiener_kernel;real_restoration_map=$manifest.real_restoration_map;real_wiener_halo=$manifest.real_wiener_halo;wiener_extended_targets=$manifest.wiener_extended_targets;real_wiener_frames=$manifest.real_wiener_frames;sgr_kernel=$manifest.sgr_kernel;real_sgr_map=$manifest.real_sgr_map;real_sgr_halo=$manifest.real_sgr_halo;sgr_extended_targets=$manifest.sgr_extended_targets;real_sgr_frames=$manifest.real_sgr_frames;real_restored_frames=$manifest.real_restored_frames;real_native_rasters=$manifest.real_native_rasters;grain_primitives=$manifest.grain_primitives;grain_application=$manifest.grain_application;superres_kernel=$manifest.superres_kernel;real_superres_frames=$manifest.real_superres_frames;real_superres_restoration=$manifest.real_superres_restoration;real_superres_multi=$manifest.real_superres_multi;real_grain_frames=$manifest.real_grain_frames;intrabc_fractional_search=$manifest.intrabc_fractional_search;real_cfl_raster=$manifest.real_cfl_raster;real_palette_prediction=$manifest.real_palette_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
 Write-Output "Strict real palette prediction: $($rpPal.files) files, $($rpPal.blocks) blocks, $($rpPal.samples) samples, $($rpPal.tx) TX, same-run traces PASS"
 Write-Output "Strict real partition edge qualification: $($pe.files) files, $($pe.leaves) leaves, same-run traces PASS"
 Write-Output "Strict real transform edge qualification: $($te.files) files, $($te.transforms) predictions including $($te.skipped) skipped blocks, same-run traces PASS"

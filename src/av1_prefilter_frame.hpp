@@ -79,9 +79,9 @@ Av1PrefilterFrame decode_av1_sgr_frame(std::span<const std::uint8_t> item);
 Av1PrefilterFrame av1_restored_frame(const Av1RestorationInput&);
 Av1PrefilterFrame decode_av1_restored_frame(std::span<const std::uint8_t> item);
 // Public planar still-keyframe contract: no MI padding, no RGB conversion.
-// Active grain is rejected by default; reference-only callers must opt in
-// to ungrained samples and can inspect grain_pending. Superres including
-// loop restoration operates on the assembled frame, across tile boundaries.
+// Display applies active film grain after all in-loop filters. Reference-only
+// callers opt in to ungrained samples and can inspect grain_pending.
+// Superres and restoration operate on the assembled frame across tile boundaries.
 enum class Av1RasterMode { display, ungrained_reference };
 struct Av1NativePlane {
     unsigned width{},height{};
