@@ -1,6 +1,8 @@
 # Composite qualification preserves the failed original run and reuses only its
 # successful prefix. Exact original source/EXE bytes and every remaining gate
 # are verified before the final qualified-source artifact is emitted.
+# The helper waits up to 60 seconds for completed predecessor metadata to become
+# visible in Actions, retaining every identity, success and step-order check.
 name: 0.0.5 Windows qualification continuation
 'on':
   push:
