@@ -244,6 +244,21 @@ static void cpv_trace(const Dav1dTaskContext *const t, const int plane,
         putchar('\\n');
         printf("EDGE %d %d %u\\n", t->by, t->bx, (unsigned)intra_edge_flags);
 """ + anchor)
+    # Active superres has a separate entropy dispatch. Its x is already
+    # a restoration-unit column (unlike the ordinary branch's pixel x).
+    # Observe the same actual decoded fields without modifying the decoder.
+    anchor="                    read_restoration_info(t, lr, p, frame_type);\n                }\n            } else {"
+    replace(anchor,r"""
+                    read_restoration_info(t, lr, p, frame_type);
+                    const int cpv_type=lr->type==DAV1D_RESTORATION_NONE?0:lr->type==DAV1D_RESTORATION_WIENER?1:2;
+                    printf("RU %d %d %d %d",p,y/unit_size,x,cpv_type);
+                    for(int k=0;k<3;k++)printf(" %d",cpv_type==1?lr->filter_v[k]:0);
+                    for(int k=0;k<3;k++)printf(" %d",cpv_type==1?lr->filter_h[k]:0);
+                    putchar(10);
+                    if(cpv_type==2)printf("SU %d %d %d %d %d %d\n",p,y/unit_size,x,
+                        lr->type-DAV1D_RESTORATION_SGRPROJ,lr->sgr_weights[0],lr->sgr_weights[1]);
+                }
+            } else {""")
     # Actual decoded unit selection and Wiener coefficients, not a second parser.
     anchor="                read_restoration_info(t, lr, p, frame_type);\n            }\n        }\n        if (decode_sb"
     replace(anchor,r"""
@@ -1903,6 +1918,13 @@ def real_superres_restoration(build,root,fixtures,exe,manifest,report,save):
             wi={k[1:]:v for k,v in rm.items() if k[0]=="RW"}
             sg={k[1:]:v for k,v in sm.items() if k[0]=="RS"}
             if not (wi or sg):attempt["status"]="NO_ACTIVE_RESTORATION";continue
+            # Active DSP dispatch must be backed by actual entropy records.
+            ru={k[1:]:v for k,v in rm.items() if k[0]=="RU"}
+            su={k[1:]:v for k,v in sm.items() if k[0]=="SU"}
+            require(bool(ru) and bool(wi)==any(v[3]==1 for v in ru.values()) and
+                    bool(sg)==bool(su) and su.keys()=={k for k,v in ru.items() if v[3]==2},
+                    "superres LR incomplete independent entropy trace "+name)
+            attempt["reference_units"]=len(ru)
             run(common+["--inloopfilters","norestoration","-i",ivf,"-o",basepath],timeout=120)
             mono,sx,sy=((0,1,1),(0,1,0),(0,0,0),(1,0,0))[fmt]
             before,bv=deblocked_reference(basepath.read_bytes(),w,h,d,mono,sx,sy)
@@ -1940,18 +1962,45 @@ def real_superres_restoration(build,root,fixtures,exe,manifest,report,save):
                     len(tiles["col_starts"])==len(tiles["row_starts"])==2,"superres LR fixture header")
             require(seq["mono"]==mono and (mono or (seq["sx"],seq["sy"])==(sx,sy)),"superres LR layout")
             evidence={}
+            # Preserve the first selected fixture and independent trace
+            # even if a subsequent native comparison fails.
+            dst=fixtures/(name+".obu");dst.write_bytes(payload)
+            (root/(name+".dispatch-reference.txt")).write_bytes(trace)
+            attempt["sha256"]=digest(payload);attempt["status"]="SELECTED";save()
+            def compare_records(mode,actual,reference):
+                missing=sorted(reference.keys()-actual.keys())
+                extra=sorted(actual.keys()-reference.keys())
+                different=sorted(k for k in actual.keys()&reference.keys() if actual[k]!=reference[k])
+                if missing or extra or different:
+                    detail={"mode":mode,"reference_records":len(reference),"native_records":len(actual),
+                            "missing":missing[:8],"extra":extra[:8],"different":len(different)}
+                    if different:
+                        key=different[0];av=actual[key];bv=reference[key]
+                        j=next((j for j,(a,b) in enumerate(zip(av,bv)) if a!=b),min(len(av),len(bv)))
+                        detail.update(key=key,token=j,native=av[j:j+1],reference=bv[j:j+1])
+                    attempt.update(status="MISMATCH",difference=detail);save()
+                    raise RuntimeError("superres LR "+name+" "+json.dumps(detail,sort_keys=True))
             for mode,records,parser in (("--restoration-map",rm,restoration_map_records),("--sgr-map",sm,sgr_map_records)):
-                p=run([build/"av1_residual_trace_probe",obu,mode],timeout=90)
-                require(parser(p.stdout,True)==records,"superres LR "+mode+" "+name)
+                p=run([build/"av1_residual_trace_probe",obu,mode],timeout=90,check=False)
+                (root/(name+mode+".native.txt")).write_bytes(p.stdout)
+                (root/(name+mode+".error.txt")).write_bytes(p.stderr)
+                require(p.returncode==0,"superres LR "+mode+" "+name+" "+p.stderr.decode(errors="replace")[-2000:])
+                compare_records(mode,parser(p.stdout,True),records)
                 evidence[mode]=digest(p.stdout)
             for mode,marker,regions in (("--wiener-halo","RH",wi),("--sgr-halo","SH",sg)):
                 refhalo=wiener_halo_records(trace,marker=marker)
                 require(refhalo.keys()==regions.keys(),"superres LR reference halo count")
-                p=run([build/"av1_residual_trace_probe",obu,mode],timeout=90)
-                require(wiener_halo_records(p.stdout,marker=marker)==refhalo,"superres LR "+mode+" "+name)
+                p=run([build/"av1_residual_trace_probe",obu,mode],timeout=90,check=False)
+                (root/(name+mode+".native.txt")).write_bytes(p.stdout)
+                (root/(name+mode+".error.txt")).write_bytes(p.stderr)
+                require(p.returncode==0,"superres LR "+mode+" "+name+" "+p.stderr.decode(errors="replace")[-2000:])
+                compare_records(mode,wiener_halo_records(p.stdout,native=True,marker=marker),refhalo)
                 evidence[mode]=digest(p.stdout)
-            p=run([build/"av1_residual_trace_probe",obu,"--upscaled-cdef"],timeout=90)
-            require(p.stdout==before,"superres LR CDEF mismatch "+name);evidence["--upscaled-cdef"]=digest(before)
+            p=run([build/"av1_residual_trace_probe",obu,"--upscaled-cdef"],timeout=90,check=False)
+            (root/(name+"-upscaled-cdef.native.txt")).write_bytes(p.stdout)
+            (root/(name+"-upscaled-cdef.reference.txt")).write_bytes(before)
+            (root/(name+"-upscaled-cdef.error.txt")).write_bytes(p.stderr)
+            require(p.returncode==0 and p.stdout==before,"superres LR CDEF mismatch "+name);evidence["--upscaled-cdef"]=digest(before)
             pix=("yuv420p","yuv422p","yuv444p","gray")[fmt]+(str(d)+"le" if d>8 else "")
             aom=run([ff,"-v","error","-xerror","-err_detect","explode","-c:v","libaom-av1","-i",ivf,
                      "-frames:v","1","-pix_fmt",pix,"-f","rawvideo","-"],env=env,timeout=120).stdout
@@ -1967,7 +2016,7 @@ def real_superres_restoration(build,root,fixtures,exe,manifest,report,save):
             require(p.returncode==0 and p.stdout==expected,"superres LR final mismatch "+name+" "+p.stderr.decode(errors="replace")[-2000:])
             require(obu.read_bytes()==payload,"superres LR source modified")
             evidence["--native-raster"]=digest(expected)
-            dst=fixtures/(name+".obu");dst.write_bytes(payload)
+            require(dst.read_bytes()==payload,"superres LR preserved fixture identity")
             entry={"file":dst.name,"sha256":digest(payload),"status":"EXACT","samples":len(fv),"depth":d,
                    "denominator":den,"width":w,"height":h,"layout":[mono,sx,sy],"coverage":sorted(features),
                    "wiener_stripes":len(wi),"sgr_stripes":len(sg),"wiener_changed":changed[1],"sgr_changed":changed[2],
