@@ -170,5 +170,16 @@ int main(){try{
     check(out.planes[0].samples.size()==27&&out.planes[1].samples.size()==10);
     reject([&]{cpv::av1_upscale_cdef_frame(up);});
     reject([&]{cpv::av1_compact_raster(padded,false);});
+    auto scaled_frame=mf;auto scaled_seq=ms;
+    scaled_seq.superres=1;scaled_frame.use_superres=1;scaled_frame.superres_denom=16;
+    scaled_frame.width=80;scaled_frame.upscaled_width=160;
+    mh.restoration_type[0]=1;mixed[1].sgr_set=10;mixed[1].sgr={0,31};
+    const auto sr_stripes=cpv::av1_restoration_stripes(scaled_seq,scaled_frame,mh,mixed);
+    check(sr_stripes.wiener.size()==2&&sr_stripes.sgr.size()==2&&sr_stripes.sgr[0].x==64&&sr_stripes.sgr[0].width==64);
+    cpv::Av1RestorationInput sr_input;sr_input.deblocked=up;sr_input.cdef=up;
+    sr_input.wiener.push_back({0,0,0,9,3,0,{3,-7,15,3,-7,15}});
+    check(cpv::av1_restored_frame(sr_input).planes[0].pixels.size()==27);
+    sr_input.deblocked.upscaled=false;
+    reject([&]{cpv::av1_restored_frame(sr_input);});
     std::cout<<"AV1 restoration: CDF isolation, Wiener/SGR coefficients, unit geometry and bounds PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

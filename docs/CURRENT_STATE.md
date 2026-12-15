@@ -598,5 +598,10 @@ Admit explicit single-tile active superres with all restoration types NONE. Code
 
 Run [49487375699](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49487375699), Linux 152345309981: 49/49 CTest, 3840/3068160 exact prior kernel, first real superres-real-09.obu mismatch at Y(130,0), native 73 vs both independent decoders 74; Windows skipped. Pinned reference dispatch uses visible coded width for step/start and MI-rounded width for source clamping. Prior implementation passed visible-width span only.
 
-## P3.3f.2b.1-R1 — TESTING (MI edge support)
+## P3.3f.2b.1-R1 — PASS (MI edge support)
 Retain original visible-row kernel API and frozen independent hash. Separate coded width (phase) from reconstructed MI support width (tap clamping), exclude stride slack; use MI-rounded span for actual CDEF upscaling. New independent padded vectors and same-run Windows hashes, require nonzero difference from the visible-only control, synthetic odd 420 valid MI samples with poisoned allocation slack. All eight real active OBU files and prior gates remain mandatory; no tolerance. No local end-to-end build; CI pending; multi-tile and active restoration still explicitly deferred; Main/stable unchanged.
+
+FAST PASS [49490154954](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49490154954), source 397ebcf2ac6d7998123368fea8aaf96b988010ef24538603444b6fbb8fe5ec24, Linux 152354581265 and Windows 152359007192 49/49 each, 3840/3068160 original and 5856/401673 padded exact (5831 affected), 8/8 real dual oracle 227358 samples, same-run hashes, 58/58 prior raster.
+
+## P3.3f.2b.2a — TESTING (single-tile superres + loop restoration)
+Restoration stripe map in upscaled coordinates, independent upscale of coded CDEF and Deblock source for active restoration, preserve coded frame header, immutable halo and mixed filter dispatch. Real test-only libaom C API encoder search, bounded 48 candidates, select based on independent actual active Wiener/SGR and changed samples, 8/10/12 depths and internal saved top/bottom; mandatory map/halo exact, pre-restoration full raster exact, dual final oracle and Windows replay. No native mismatch skipped. Preserve all previous gates. Multi-tile superres deferred to b.2b. No local build or real search execution; CI pending. Main/stable unchanged.

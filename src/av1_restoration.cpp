@@ -31,8 +31,11 @@ unsigned ceildiv(unsigned x,unsigned y){return (x+y-1)/y;}
 Av1RestorationStripes av1_restoration_stripes(const Av1Sequence& s,const Av1FramePrefix& f,
     const Av1FilterHeader& h,std::span<const Av1RestorationUnit> units){
     if(s.mono>1||s.sx>1||s.sy>s.sx||s.sb128>1||!f.width||!f.height||
-       f.width>65536||f.height>65536||f.use_superres||f.upscaled_width!=f.width)
-        throw std::runtime_error("AV1 Wiener stripe geometry (superres deferred)");
+       f.width>65536||f.height>65536||f.upscaled_width>65536||
+       (f.use_superres?(!s.superres||f.superres_denom<9||f.superres_denom>16||
+           f.upscaled_width<=f.width||f.width!=(f.upscaled_width*8+f.superres_denom/2)/f.superres_denom):
+           f.upscaled_width!=f.width))
+        throw std::runtime_error("AV1 restoration stripe geometry");
     struct Plane {unsigned w{},h{},size{},cols{},rows{};std::vector<const Av1RestorationUnit*> grid;};
     std::array<Plane,3> planes{};
     const unsigned count=s.mono?1:3;
@@ -42,7 +45,7 @@ Av1RestorationStripes av1_restoration_stripes(const Av1Sequence& s,const Av1Fram
             throw std::runtime_error("AV1 restoration plane context");
         if(!wire)continue;
         auto& a=planes[p];const unsigned sx=p?s.sx:0,sy=p?s.sy:0;
-        a.w=(f.width+sx)>>sx;a.h=(f.height+sy)>>sy;a.size=size;
+        a.w=(f.upscaled_width+sx)>>sx;a.h=(f.height+sy)>>sy;a.size=size;
         a.cols=std::max(1u,(a.w+size/2)/size);a.rows=std::max(1u,(a.h+size/2)/size);
         if(std::uint64_t(a.cols)*a.rows>4ull*1024*1024)throw std::runtime_error("AV1 restoration map budget");
         a.grid.resize(std::size_t(a.cols)*a.rows);

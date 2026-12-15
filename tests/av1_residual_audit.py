@@ -1724,24 +1724,26 @@ def real_superres_frames(build,root,fixtures,exe,manifest,report,save):
 #include <stdint.h>
 #define TRY(x) do { if((x)!=AOM_CODEC_OK){fprintf(stderr,"%s: %s\n",#x,aom_codec_error(&ctx));return 1;} }while(0)
 int main(int argc,char**argv){
-    if(argc!=7)return 2;
+    if(argc!=7&&argc!=11)return 2;
     unsigned w=atoi(argv[1]),h=atoi(argv[2]),d=atoi(argv[3]),den=atoi(argv[4]),fmt=atoi(argv[5]);
+    const int lr=argc==11,pattern=lr?atoi(argv[7]):0,q=lr?atoi(argv[8]):30,speed=lr?atoi(argv[9]):6,seed=lr?atoi(argv[10]):0;
     aom_codec_ctx_t ctx={0};aom_codec_enc_cfg_t cfg;
     TRY(aom_codec_enc_config_default(aom_codec_av1_cx(),&cfg,AOM_USAGE_GOOD_QUALITY));
     cfg.g_w=w;cfg.g_h=h;cfg.g_timebase.num=1;cfg.g_timebase.den=1;cfg.g_threads=1;
     cfg.g_lag_in_frames=0;cfg.g_limit=1;cfg.g_error_resilient=0;
     cfg.g_profile=fmt==2&&d<12?1:d==12||fmt==1?2:0;
     cfg.g_bit_depth=(aom_bit_depth_t)d;cfg.g_input_bit_depth=d;cfg.monochrome=fmt==3;
-    cfg.rc_end_usage=AOM_Q;cfg.rc_min_quantizer=30;cfg.rc_max_quantizer=30;
+    cfg.rc_end_usage=AOM_Q;cfg.rc_min_quantizer=q;cfg.rc_max_quantizer=q;
     cfg.rc_superres_mode=AOM_SUPERRES_FIXED;cfg.rc_superres_denominator=den;cfg.rc_superres_kf_denominator=den;
     TRY(aom_codec_enc_init(&ctx,aom_codec_av1_cx(),&cfg,d>8?AOM_CODEC_USE_HIGHBITDEPTH:0));
-    TRY(aom_codec_control(&ctx,AOME_SET_CPUUSED,6));
+    TRY(aom_codec_control(&ctx,AOME_SET_CPUUSED,speed));
     TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_SUPERRES,1));
-    TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_RESTORATION,0));
+    TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_RESTORATION,lr));
+    if(lr){TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_INTRABC,0));TRY(aom_codec_control(&ctx,AV1E_SET_SUPERBLOCK_SIZE,AOM_SUPERBLOCK_SIZE_64X64));}
     TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_CDEF,1));
     TRY(aom_codec_control(&ctx,AV1E_SET_TILE_COLUMNS,0));
     TRY(aom_codec_control(&ctx,AV1E_SET_TILE_ROWS,0));
-    TRY(aom_codec_control(&ctx,AOME_SET_CQ_LEVEL,30));
+    TRY(aom_codec_control(&ctx,AOME_SET_CQ_LEVEL,q));
     aom_image_t img;
     const aom_img_fmt_t form=fmt==1?AOM_IMG_FMT_I422:fmt==2?AOM_IMG_FMT_I444:AOM_IMG_FMT_I420;
     if(!aom_img_alloc(&img,form|(d>8?AOM_IMG_FMT_HIGHBITDEPTH:0),w,h,32))return 3;
@@ -1751,6 +1753,17 @@ int main(int argc,char**argv){
         unsigned ph=(h+(p?img.y_chroma_shift:0))>>(p?img.y_chroma_shift:0);
         for(unsigned y=0;y<ph;y++)for(unsigned x=0;x<pw;x++){
             unsigned v=(32+((x*3+y*5+((x/13+y/9)%3)*37+p*39)%190))<<(d-8);
+            if(lr){
+                uint32_t z=(x+1)*UINT32_C(0x9e3779b9)^(y+1)*UINT32_C(0x85ebca6b)^(p+1)*UINT32_C(0xc2b2ae35)^(uint32_t)seed;
+                z^=z>>16;z*=UINT32_C(0x7feb352d);z^=z>>15;
+                int noise=(int)(z%25)-12;
+                int val=pattern==0?85+(int)(75*x/pw)+(int)(45*y/ph)+noise:
+                    pattern==1?36+(int)((x/27+2*(y/35)+p)%4)*52+noise:
+                    pattern==2?128+((int)((x+y+p*3)%17)-8)*2+noise:
+                    105+(int)((x/8+y/8)%2)*18+noise;
+                if(val<16)val=16;if(val>235)val=235;
+                v=((unsigned)val<<(d-8))+(z&((1u<<(d-8))-1));
+            }
             if(d>8)((uint16_t*)(img.planes[p]+y*img.stride[p]))[x]=v;
             else img.planes[p][y*img.stride[p]+x]=v;
         }
@@ -1851,6 +1864,124 @@ int main(int argc,char**argv){
     result.update(status="PASS",depths=sorted(depths),denominators=sorted(denominators),
                   layouts=[list(x) for x in sorted(layouts)],encoder_version=next(iter(versions)))
     print("Strict real superres frame qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
+    return result
+
+
+def real_superres_restoration(build,root,fixtures,exe,manifest,report,save):
+    ff,_,env=screen_tools(build,manifest["revision"])
+    encoder=root/"superres-encoder"
+    enc_env=os.environ.copy()
+    sdk=root/"superres-encoder-sdk/extracted/usr/lib/x86_64-linux-gnu"
+    if sdk.is_dir():enc_env["LD_LIBRARY_PATH"]=str(sdk)
+    common=[exe,"--threads","1","--framedelay","1","--demuxer","ivf","--muxer","yuv","--filmgrain","0"]
+    result={"status":"MISMATCH","files":0,"samples":0,"dual_oracle_files":0,"wiener_stripes":0,
+            "sgr_stripes":0,"wiener_changed":0,"sgr_changed":0,"coverage":[],"attempts":[],"rows":[]}
+    report["real_superres_restoration"]=result
+    wanted={"wiener","sgr","depth-8","depth-10","depth-12","saved-top","saved-bottom"}
+    covered=set()
+    cases=[(d,fmt,w,h,den,pattern,q,speed)
+           for w,h,den,pattern,q,speed in ((385,193,9,0,32,0),(385,193,13,1,44,0),
+                (513,257,11,2,32,0),(385,193,16,3,38,2),(385,193,10,1,22,0),
+                (513,257,15,0,44,2),(385,193,12,2,44,0),(513,257,14,3,22,0))
+           for d,fmt in ((8,3),(10,0),(12,0),(8,0),(10,2),(12,1))]
+    result["candidate_limit"]=len(cases)
+    work=root/"superres-lr-search";work.mkdir()
+    for i,(d,fmt,w,h,den,pattern,q,speed) in enumerate(cases):
+        if wanted<=covered:break
+        name=f"superres-lr-{i:03d}";obu=work/(name+".obu");ivf=work/(name+".ivf")
+        raw=work/(name+".yuv");basepath=work/(name+".base.yuv")
+        enc=run([encoder,w,h,d,den,fmt,obu,pattern,q,speed,0x535200+i],env=enc_env,timeout=120,check=False)
+        attempt={"name":name,"depth":d,"format":fmt,"width":w,"height":h,"denominator":den,
+                 "pattern":pattern,"quantizer":q,"speed":speed};result["attempts"].append(attempt)
+        try:
+            if enc.returncode:
+                attempt.update(status="ENCODER_REJECTED",error=enc.stderr.decode(errors="replace")[-2000:]);continue
+            payload=obu.read_bytes()
+            ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",w,h,1,1,1,0)+struct.pack("<IQ",len(payload),0)+payload)
+            trace=run(common+["-i",ivf,"-o",raw],timeout=120).stdout
+            rm=restoration_map_records(trace);sm=sgr_map_records(trace)
+            wi={k[1:]:v for k,v in rm.items() if k[0]=="RW"}
+            sg={k[1:]:v for k,v in sm.items() if k[0]=="RS"}
+            if not (wi or sg):attempt["status"]="NO_ACTIVE_RESTORATION";continue
+            run(common+["--inloopfilters","norestoration","-i",ivf,"-o",basepath],timeout=120)
+            mono,sx,sy=((0,1,1),(0,1,0),(0,0,0),(1,0,0))[fmt]
+            before,bv=deblocked_reference(basepath.read_bytes(),w,h,d,mono,sx,sy)
+            expected,fv=deblocked_reference(raw.read_bytes(),w,h,d,mono,sx,sy)
+            sizes=[((w+(sx if p else 0))>>(sx if p else 0),(h+(sy if p else 0))>>(sy if p else 0)) for p in range(1 if mono else 3)]
+            offsets=[sum(a*b for a,b in sizes[:p]) for p in range(len(sizes))]
+            ownership=bytearray(len(bv));changed=[0,0,0];features=set()
+            for kind,regions in ((1,wi),(2,sg)):
+                for p,y,x,sw,sh,e,*_ in regions.values():
+                    pw,ph=sizes[p];require(x+sw<=pw and y+sh<=ph,"superres LR stripe extent")
+                    local=0
+                    for yy in range(y,y+sh):
+                        for xx in range(x,x+sw):
+                            k=offsets[p]+yy*pw+xx
+                            require(not ownership[k],"superres LR ownership overlap")
+                            ownership[k]=kind;local+=bv[k]!=fv[k]
+                    changed[kind]+=local
+                    if local:
+                        if e&4:features.add("saved-top")
+                        if e&8:features.add("saved-bottom")
+            require(all(a==b for a,b,t in zip(bv,fv,ownership) if not t),"superres LR NONE changed")
+            if changed[1]:features.add("wiener")
+            if changed[2]:features.add("sgr")
+            if sum(changed):features.add("depth-"+str(d))
+            attempt.update(wiener_stripes=len(wi),sgr_stripes=len(sg),changed=changed[1:],coverage=sorted(features))
+            print("Superres LR candidate",name,len(wi),len(sg),changed[1:],sorted(features),flush=True)
+            if not features-covered:attempt["status"]="NO_NEW_COVERAGE";continue
+            # Selection is independent of native success; mismatch is fatal.
+            seq=json.loads(run([build/"av1_sequence_probe",obu]).stdout)
+            frame=json.loads(run([build/"av1_frame_prefix_probe",obu]).stdout)
+            tiles=json.loads(run([build/"av1_tile_layout_probe",obu]).stdout)
+            grain=json.loads(run([build/"av1_grain_header_probe",obu]).stdout)
+            require(seq["depth"]==d and seq["superres"] and frame["use_superres"] and frame["superres_denom"]==den and
+                    frame["upscaled_width"]==w and frame["height"]==h and not grain["apply"] and
+                    len(tiles["col_starts"])==len(tiles["row_starts"])==2,"superres LR fixture header")
+            require(seq["mono"]==mono and (mono or (seq["sx"],seq["sy"])==(sx,sy)),"superres LR layout")
+            evidence={}
+            for mode,records,parser in (("--restoration-map",rm,restoration_map_records),("--sgr-map",sm,sgr_map_records)):
+                p=run([build/"av1_residual_trace_probe",obu,mode],timeout=90)
+                require(parser(p.stdout,True)==records,"superres LR "+mode+" "+name)
+                evidence[mode]=digest(p.stdout)
+            for mode,marker,regions in (("--wiener-halo","RH",wi),("--sgr-halo","SH",sg)):
+                refhalo=wiener_halo_records(trace,marker=marker)
+                require(refhalo.keys()==regions.keys(),"superres LR reference halo count")
+                p=run([build/"av1_residual_trace_probe",obu,mode],timeout=90)
+                require(wiener_halo_records(p.stdout,marker=marker)==refhalo,"superres LR "+mode+" "+name)
+                evidence[mode]=digest(p.stdout)
+            p=run([build/"av1_residual_trace_probe",obu,"--upscaled-cdef"],timeout=90)
+            require(p.stdout==before,"superres LR CDEF mismatch "+name);evidence["--upscaled-cdef"]=digest(before)
+            pix=("yuv420p","yuv422p","yuv444p","gray")[fmt]+(str(d)+"le" if d>8 else "")
+            aom=run([ff,"-v","error","-xerror","-err_detect","explode","-c:v","libaom-av1","-i",ivf,
+                     "-frames:v","1","-pix_fmt",pix,"-f","rawvideo","-"],env=env,timeout=120).stdout
+            aom,_=deblocked_reference(aom,w,h,d,mono,sx,sy)
+            require(aom==expected,"superres LR dual oracle mismatch "+name)
+            nr="NR "+" ".join(map(str,[0,seq["profile"],seq["primaries"],seq["transfer"],seq["matrix"],
+                                      seq["full_range"],seq["chroma_position"],frame["render_width"],frame["render_height"]]))+"\n"
+            expected=nr.encode("ascii")+expected
+            p=run([build/"av1_residual_trace_probe",obu,"--native-raster"],timeout=90,check=False)
+            (root/(name+".reference.txt")).write_bytes(expected)
+            (root/(name+".native.txt")).write_bytes(p.stdout)
+            (root/(name+".error.txt")).write_bytes(p.stderr)
+            require(p.returncode==0 and p.stdout==expected,"superres LR final mismatch "+name+" "+p.stderr.decode(errors="replace")[-2000:])
+            require(obu.read_bytes()==payload,"superres LR source modified")
+            evidence["--native-raster"]=digest(expected)
+            dst=fixtures/(name+".obu");dst.write_bytes(payload)
+            entry={"file":dst.name,"sha256":digest(payload),"status":"EXACT","samples":len(fv),"depth":d,
+                   "denominator":den,"width":w,"height":h,"layout":[mono,sx,sy],"coverage":sorted(features),
+                   "wiener_stripes":len(wi),"sgr_stripes":len(sg),"wiener_changed":changed[1],"sgr_changed":changed[2],
+                   "dual_oracle":True,"evidence":evidence}
+            result["rows"].append(entry);result["files"]+=1;result["dual_oracle_files"]+=1
+            for key in ("samples","wiener_stripes","sgr_stripes","wiener_changed","sgr_changed"):result[key]+=entry[key]
+            covered|=features;result["coverage"]=sorted(covered);attempt["status"]="EXACT";save()
+            print("Native superres LR",name,"EXACT",len(fv),changed[1:],flush=True)
+        finally:
+            for path in (obu,ivf,raw,basepath):path.unlink(missing_ok=True)
+    require(wanted<=covered and result["files"]==result["dual_oracle_files"] and
+            result["wiener_changed"]>0 and result["sgr_changed"]>0,"superres LR active coverage "+str(sorted(wanted-covered)))
+    result["status"]="PASS"
+    print("Strict superres LR qualification PASS",json.dumps({k:v for k,v in result.items() if k not in ("rows","attempts")},sort_keys=True),flush=True)
     return result
 
 def independent_superres(build,root,fixtures):
@@ -6241,6 +6372,7 @@ def main():
         manifest["real_native_rasters"]=real_native_rasters(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         report["superres_kernel"]=manifest["superres_kernel"]=independent_superres(build,root,fixtures)
         manifest["real_superres_frames"]=real_superres_frames(build,root,fixtures,exe,manifest,report,save)
+        manifest["real_superres_restoration"]=real_superres_restoration(build,root,fixtures,exe,manifest,report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
