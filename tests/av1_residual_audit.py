@@ -2475,6 +2475,104 @@ def real_grain_frames(build,root,fixtures,exe,manifest,report,save):
     print("Strict integrated grain qualification PASS",json.dumps({k:v for k,v in result.items() if k not in ("rows","attempts")},sort_keys=True),flush=True)
     return result
 
+
+def independent_av1_color(build,root,fixtures,manifest,report,save):
+    # Independent exact-rational SDR code-value oracle (H.273 matrix
+    # coefficients); no native fixed-point coefficients or interpolation
+    # routines imported. The chroma reconstruction policy is explicitly
+    # bilinear, centered for unspecified location, with edge replication.
+    from fractions import Fraction as F
+    rng=random.Random(0x434f4c52)
+    inp=fixtures/"av1-color-vectors.txt";out=root/"av1-color-native.bin"
+    expected=bytearray();meta=[];coverage=set()
+    matrices={1:(F("0.2126"),F("0.0722")),2:(F("0.299"),F("0.114")),
+              4:(F("0.30"),F("0.11")),5:(F("0.299"),F("0.114")),
+              6:(F("0.299"),F("0.114")),7:(F("0.212"),F("0.087")),
+              9:(F("0.2627"),F("0.0593"))}
+    def emit(f,a,planes,real=False):
+        d,w,h,mono,sx,sy,m,full,loc=a
+        maximum=(1<<d)-1;step=1<<(d-8)
+        low=0 if full else 16*step;yr=maximum if full else 219*step;cr=maximum if full else 224*step
+        def quant(z):
+            z=min(F(1),max(F(0),z))*255
+            return (2*z.numerator+z.denominator)//(2*z.denominator)
+        def chroma(p,x,y):
+            pw=(w+sx)>>sx;ph=(h+sy)>>sy
+            def axis(v,sub,off,n):
+                q=min(F(n-1),max(F(0),(F(v)-off)/2)) if sub else F(v)
+                i=q.numerator//q.denominator
+                return i,min(i+1,n-1),q-i
+            i,j,u=axis(x,sx,F(0) if loc else F(1,2),pw)
+            k,l,v=axis(y,sy,F(0) if loc==2 else F(1,2),ph)
+            top=planes[p][k*pw+i]*(1-u)+planes[p][k*pw+j]*u
+            bottom=planes[p][l*pw+i]*(1-u)+planes[p][l*pw+j]*u
+            return (top*(1-v)+bottom*v-(1<<(d-1)))/cr
+        begin=len(expected)
+        for y in range(h):
+            for x in range(w):
+                n=y*w+x;Y=F(planes[0][n]-low,yr)
+                if mono:b=g=r=Y
+                elif m==0:
+                    g=Y;b=F(planes[1][n]-low,yr);r=F(planes[2][n]-low,yr)
+                else:
+                    kr,kb=matrices[m];kg=1-kr-kb
+                    U,V=chroma(1,x,y),chroma(2,x,y)
+                    b=Y+2*(1-kb)*U;r=Y+2*(1-kr)*V;g=(Y-kr*r-kb*b)/kg
+                expected.extend((quant(b),quant(g),quant(r),255))
+        f.write(" ".join(map(str,(*a,*(z for plane in planes for z in plane))))+"\n")
+        meta.append((a,begin,len(expected),real))
+        coverage.update(("depth-"+str(d),"mono" if mono else "layout-"+str(sx)+str(sy),
+                         "matrix-"+str(m),"range-"+str(full),"location-"+str(loc)))
+    with inp.open("w",encoding="ascii",newline="\n") as f:
+        for d in (8,10,12):
+            maxv=(1<<d)-1
+            for mono,sx,sy in ((1,0,0),(0,0,0),(0,1,0),(0,1,1)):
+                for m in (0,1,2,4,5,6,7,9):
+                    if m==0 and (mono or sx):continue
+                    for full in (0,1):
+                        for loc in ((0,1,2) if sx and sy else (0,)):
+                            for w,h in ((1,1),(3,5),(17,9)):
+                                planes=[]
+                                for p in range(1 if mono else 3):
+                                    x=sx if p else 0;y=sy if p else 0
+                                    n=((w+x)>>x)*((h+y)>>y)
+                                    planes.append([(0,maxv,1<<(d-1),rng.randrange(maxv+1))[i%4] for i in range(n)])
+                                emit(f,(d,w,h,mono,sx,sy,m,full,loc),planes)
+        # Real independently qualified decoded planes (including active
+        # grain). Consume the already exact native text, not invented RGB.
+        real=manifest["real_grain_frames"]["rows"]
+        require(len(real)>=13,"AV1 color real grain corpus")
+        for row in real:
+            stem=root/Path(row["file"]).stem
+            raw=stem.with_suffix(".grain1.native.txt").read_bytes()
+            require(digest(raw)==row["evidence"]["--native-raster"],"AV1 color source raster identity")
+            lines=raw.decode("ascii").splitlines();nr=list(map(int,lines[0].split()[1:]))
+            d,mono,sx,sy,w,h,n=map(int,lines[1].split()[1:])
+            require(nr[0]==0 and lines[-1]=="DONE" and (mono,sx,sy)==tuple(row["layout"]),"AV1 color raster framing")
+            m,full=nr[4],nr[5];loc=nr[6]
+            require(m in matrices or m==0,"AV1 color unsupported real matrix")
+            planes=[[] for _ in range(n)]
+            for line in lines[2:-1]:
+                tag,p,y,*vals=line.split();p=int(p)
+                require(tag=="DR","AV1 color row tag");planes[p].extend(map(int,vals))
+            emit(f,(d,w,h,mono,sx,sy,m,full,loc),planes,True)
+    run([build/"av1_color_tests","--external-vectors",inp,out],timeout=240)
+    actual=out.read_bytes();(root/"av1-color-reference.bin").write_bytes(expected)
+    require(len(actual)==len(expected),"AV1 color byte extent")
+    if actual!=expected:
+        i=next(i for i,(a,b) in enumerate(zip(actual,expected)) if a!=b)
+        case=next((a,i-b,real) for a,b,e,real in meta if b<=i<e)
+        raise RuntimeError("AV1 color mismatch "+str(case)+" native "+str(actual[i])+" reference "+str(expected[i]))
+    real_count=sum(real for a,b,e,real in meta)
+    require(real_count==len(real) and real_count>=13 and len(meta)>real_count and len(coverage)==20,
+            "AV1 color coverage "+str(sorted(coverage)))
+    result={"status":"PASS","cases":len(meta),"synthetic":len(meta)-real_count,"real":real_count,
+            "pixels":len(actual)//4,"bytes":len(actual),"coverage":sorted(coverage),
+            "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(actual)}
+    report["av1_color"]=result;save()
+    print("Strict AV1 SDR color qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
 def independent_superres(build,root,fixtures):
     source=root/"superres-oracle.c"
     source.write_text(r"""
@@ -6866,6 +6964,7 @@ def main():
         manifest["real_superres_restoration"]=real_superres_restoration(build,root,fixtures,exe,manifest,report,save)
         manifest["real_superres_multi"]=real_superres_restoration(build,root,fixtures,exe,manifest,report,save,multi=True)
         manifest["real_grain_frames"]=real_grain_frames(build,root,fixtures,exe,manifest,report,save)
+        manifest["av1_color"]=independent_av1_color(build,root,fixtures,manifest,report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
