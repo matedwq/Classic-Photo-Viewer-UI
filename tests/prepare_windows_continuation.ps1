@@ -208,7 +208,7 @@ function Wait-CurrentSteps([string[]]$names,[string]$ExpectedJobId) {
             $step=$matches[0]
             if ($step.status -ceq 'completed') {
                 if ($step.conclusion -cne 'success') { throw "Required gate has terminal non-success: $name ($($step.conclusion))" }
-            } elseif ($step.status -cin @('queued','in_progress') -and [string]::IsNullOrEmpty([string]$step.conclusion)) {
+            } elseif ($step.status -cin @('pending','queued','in_progress') -and [string]::IsNullOrEmpty([string]$step.conclusion)) {
                 $pending.Add($name+' ('+$step.status+')')
             } else { throw "Unexpected required gate state: $name ($($step.status)/$($step.conclusion))" }
         }
@@ -573,17 +573,18 @@ if ($Phase -ceq 'Verify') {
 if ($ledger.status -cne 'IDENTITY_VERIFIED') { throw 'Composite finalization ordering mismatch' }
 [void](Original-Evidence)
 $current=Wait-CurrentSteps (@('Capture original clean-source candidate','Upload captured clean-source candidate',
-    'Build exact qualified revision tools','Restore exact qualified production EXE','Test native decoder',
+    'Build exact qualified revision tools','Restore exact qualified production EXE','Prepare continuation visual fixtures','Test native decoder',
     'Validate AVIF performance numeric parsing','Verify qualified production EXE identity')+$tailGates) $ledger.execution.job_id
 $captureStep=Required-Step $current 'Capture original clean-source candidate'
 $inputUpload=Required-Step $current 'Upload captured clean-source candidate'
 $buildStep=Required-Step $current 'Build exact qualified revision tools'
 $restoreStep=Required-Step $current 'Restore exact qualified production EXE'
+$visualStep=Required-Step $current 'Prepare continuation visual fixtures'
 $testStep=Required-Step $current 'Test native decoder'
 $numericStep=Required-Step $current 'Validate AVIF performance numeric parsing'
 $identityStep=Required-Step $current 'Verify qualified production EXE identity'
 if (!($captureStep.number -lt $inputUpload.number -and $inputUpload.number -lt $buildStep.number -and
-    $buildStep.number -lt $restoreStep.number -and $restoreStep.number -lt $testStep.number -and
+    $buildStep.number -lt $restoreStep.number -and $restoreStep.number -lt $visualStep.number -and $visualStep.number -lt $testStep.number -and
     $testStep.number -lt $numericStep.number -and $numericStep.number -lt $identityStep.number)) { throw 'Continuation qualification step ordering mismatch' }
 foreach ($name in $tailGates) {
     $step=Required-Step $current $name
