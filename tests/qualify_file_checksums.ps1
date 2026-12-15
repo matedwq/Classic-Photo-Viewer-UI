@@ -1,6 +1,9 @@
 # Test-only qualification of actual native Windows file streaming API.
-param([Parameter(Mandatory=$true)][string]$BuildDirectory)
+param([Parameter(Mandatory=$true)][string]$BuildDirectory,
+    [string]$QualificationContextPath,[string]$QualificationContextSha256)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'qualification_context.ps1')
+$qualification=Get-CpvQualificationContext -Path $QualificationContextPath -ExpectedSha256 $QualificationContextSha256 -RequiredArtifact 'Checksum-fixtures-0.0.5-RC'
 $build=(Resolve-Path -LiteralPath $BuildDirectory).Path
 $fixtures=Join-Path $build 'checksum-fixtures'
 $out=Join-Path $build 'checksum-file-qualification'
@@ -8,7 +11,7 @@ New-Item -ItemType Directory -Path $out -Force | Out-Null
 $exe=Join-Path $build 'Release\file_checksum_probe.exe'
 $m=Get-Content -LiteralPath (Join-Path $fixtures 'manifest.json') -Raw | ConvertFrom-Json
 $large=Get-Content -LiteralPath (Join-Path $fixtures 'large.json') -Raw | ConvertFrom-Json
-if ($m.revision -cne $env:GITHUB_SHA -or $large.revision -cne $env:GITHUB_SHA -or @($m.files).Count -ne 33 -or $large.expected[0] -ne '4294967313') { throw 'Oracle manifest' }
+if ($m.revision -cne $qualification.subject_revision -or $large.revision -cne $qualification.subject_revision -or @($m.files).Count -ne 33 -or $large.expected[0] -ne '4294967313') { throw 'Oracle manifest' }
 $rows=@()
 function Test-File([string]$path,$expected,[string]$label) {
     $line=& $exe $path
@@ -81,6 +84,8 @@ try {
 } finally {
     if ($null -ne $originalAcl) { Set-Acl -LiteralPath $aclFile -AclObject $originalAcl }
     Remove-Item -LiteralPath $testDir -Recurse -Force
-    [ordered]@{revision=$env:GITHUB_SHA;status=$status;items=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'report.json') -Encoding UTF8
+    $report=[ordered]@{revision=$qualification.subject_revision;status=$status;items=$rows}
+    Add-CpvQualificationContextFields -Report $report -Context $qualification
+    $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'report.json') -Encoding UTF8
 }
 Write-Output "Native file checksum qualification: $($rows.Count)/35 $status"

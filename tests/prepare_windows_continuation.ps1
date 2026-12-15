@@ -32,6 +32,7 @@ $scriptPaths=@(
     'tests/avif_performance_numeric_tests.ps1',
     'tests/avif_performance_windows.ps1',
     'tests/verify_checksums_windows.ps1',
+    'tests/qualify_file_checksums.ps1',
     'tests/verify_heif_performance_windows.ps1',
     'tests/qualify_read_only.ps1'
 )
