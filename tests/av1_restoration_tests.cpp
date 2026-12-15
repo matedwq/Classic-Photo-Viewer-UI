@@ -107,5 +107,29 @@ int main(){try{
     check(cpv::av1_sgr_frame(in).planes[0].pixels==expected);
     in.sgr.push_back(in.sgr.front());reject([&]{cpv::av1_sgr_frame(in);});
     in.sgr.pop_back();in.sgr.front().set=16;reject([&]{cpv::av1_sgr_frame(in);});
+    // Mixed frame: same-plane adjacent filters, NONE tail and padding.
+    in.sgr.front().set=14;
+    const auto w_only=cpv::av1_wiener_frame(in).planes[0].pixels;
+    const auto s_only=cpv::av1_sgr_frame(in).planes[0].pixels;
+    auto combined=original;
+    for(unsigned y=0;y<57;++y)for(unsigned x=0;x<16;++x)
+        combined[y*16+x]=x>=8?s_only[y*16+x]:y<56?w_only[y*16+x]:original[y*16+x];
+    check(cpv::av1_restored_frame(in).planes[0].pixels==combined);
+    std::reverse(in.sgr.begin(),in.sgr.end());
+    check(cpv::av1_restored_frame(in).planes[0].pixels==combined);
+    check(in.deblocked.planes[0].pixels==pre_original&&in.cdef.planes[0].pixels==original);
+    auto w_saved=in.wiener;auto s_saved=in.sgr;
+    in.sgr.clear();check(cpv::av1_restored_frame(in).planes[0].pixels==w_only);
+    in.wiener.clear();check(cpv::av1_restored_frame(in).planes[0].pixels==original);
+    in.sgr=s_saved;check(cpv::av1_restored_frame(in).planes[0].pixels==s_only);
+    in.wiener=w_saved;
+    // Cross-type overlapping ownership must reject, even if each partial
+    // filter map is individually legal.
+    in.wiener.push_back({0,8,0,8,56,9,{3,-7,15,3,-7,15}});
+    reject([&]{cpv::av1_restored_frame(in);});
+    in.wiener=w_saved;in.sgr.push_back({0,4,0,8,56,11,6,{-32,31}});
+    reject([&]{cpv::av1_restored_frame(in);});
+    in.sgr=s_saved;in.sgr.front().height=1;
+    reject([&]{cpv::av1_restored_frame(in);});
     std::cout<<"AV1 restoration: CDF isolation, Wiener/SGR coefficients, unit geometry and bounds PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

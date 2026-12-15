@@ -3951,6 +3951,125 @@ def real_sgr_frames(build,root,fixtures,exe,manifest,rows,report,save):
     print("Strict integrated SGR frame qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
     return result
 
+
+def real_restored_frames(build,root,fixtures,exe,manifest,rows,report,save):
+    targets=manifest["wiener_extended_targets"]["rows"]+manifest["sgr_extended_targets"]["rows"]
+    pf={r["file"]:r for r in manifest["real_prefilter_frames"]["rows"]}
+    sg={r["file"]:r for r in manifest["real_sgr_frames"]["rows"]}
+    wi={r["file"]:r for r in manifest["real_wiener_frames"]["rows"]}
+    allrows=[*rows,*targets]
+    result={"status":"MISMATCH","corpus":len(allrows),"files":0,"samples":0,
+            "wiener_stripes":0,"sgr_stripes":0,"wiener_samples":0,"sgr_samples":0,
+            "wiener_changed":0,"sgr_changed":0,"changed_samples":0,
+            "active_files":0,"inactive_files":0,"changed_files":0,"unchanged_files":0,
+            "mixed_files":0,"wiener_only_files":0,"sgr_only_files":0,
+            "plane_changed":[0,0,0],"depths":[],"layouts":[],"rows":[]}
+    report["real_restored_frames"]=result
+    require(len(allrows)==len(sg)==len({r["file"] for r in allrows}) and len(pf)==51,
+            "full restoration corpus")
+    depths=set();layouts=set()
+    for row in allrows:
+        src=fixtures/row["file"];stem=root/src.stem;target=src.name not in pf
+        pre=row if target else pf[src.name];prior=sg[src.name]
+        coded=src.read_bytes();raw=stem.with_suffix(".reference.txt").read_bytes()
+        require(prior["status"]=="EXACT" and prior["sha256"]==row["sha256"]==digest(coded) and
+                digest(raw)==row["reference_trace_sha256" if target else "reference_sha256"],
+                "full restoration fixture identity")
+        rm=restoration_map_records(raw);sm=sgr_map_records(raw)
+        wiener={k[1:]:v for k,v in rm.items() if k[0]=="RW"}
+        sgr={k[1:]:v for k,v in sm.items() if k[0]=="RS"}
+        require(len(wiener)==prior["wiener_stripes"] and len(sgr)==prior["stripes"],
+                "full restoration prior map identity")
+        w,h,fmt=pre["width"],pre["height"],pre["format"]
+        d=12 if fmt.endswith("12le") else 10 if fmt.endswith("10le") else 8
+        mono,sx,sy={"gray":(1,0,0),"yuv420p":(0,1,1),"yuv422p":(0,1,0),"yuv444p":(0,0,0)}[fmt[:-4] if d!=8 else fmt]
+        obu=stem.with_suffix(".restored-frame.obu");ivf=stem.with_suffix(".restored-frame.ivf")
+        basepath=stem.with_suffix(".restored-base.yuv");fullpath=stem.with_suffix(".restored-full.yuv")
+        run([build/"avif_container_probe",src,obu]);payload=obu.read_bytes()
+        require(digest(payload)==row["obu_sha256"]==prior["obu_sha256"],"full restoration OBU identity")
+        ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",w,h,1,1,1,0)+
+                        struct.pack("<IQ",len(payload),0)+payload)
+        try:
+            common=[exe,"--threads","1","--framedelay","1","--demuxer","ivf","--muxer","yuv","--filmgrain","0"]
+            run(common+["--inloopfilters","norestoration","-i",ivf,"-o",basepath],timeout=90)
+            run(common+["-i",ivf,"-o",fullpath],timeout=90)
+            before,base=deblocked_reference(basepath.read_bytes(),w,h,d,mono,sx,sy)
+            expected,final=deblocked_reference(fullpath.read_bytes(),w,h,d,mono,sx,sy)
+            require(digest(before)==prior["cdef_sha256"] and digest(expected)==prior["full_sha256"] and
+                    len(final)==prior["samples"],"full restoration independent YUV identity")
+            sizes=[((w+(sx if p else 0))>>(sx if p else 0),
+                    (h+(sy if p else 0))>>(sy if p else 0)) for p in range(1 if mono else 3)]
+            offsets=[sum(a*b for a,b in sizes[:p]) for p in range(len(sizes))]
+            ownership=bytearray(len(base));changed=[0,0,0];plane_changed=[0,0,0]
+            for kind,regions in ((1,wiener),(2,sgr)):
+                for p,y,x,sw,hh,e,*_ in regions.values():
+                    require(0<=p<len(sizes),"full restoration plane")
+                    pw,ph=sizes[p]
+                    require(min(x,y)>=0 and sw>0 and hh>0 and x+sw<=pw and y+hh<=ph,"full restoration stripe bounds")
+                    for j in range(hh):
+                        for i in range(sw):
+                            k=offsets[p]+(y+j)*pw+x+i
+                            require(not ownership[k],"full restoration ownership overlap")
+                            ownership[k]=kind
+                            changed[kind]+=base[k]!=final[k]
+                            plane_changed[p]+=base[k]!=final[k]
+            require(all(a==b for a,b,t in zip(base,final,ownership) if not t),"full restoration NONE changed")
+            require(ownership.count(2)==prior["filtered_samples"] and changed[2]==prior["changed_samples"],
+                    "full restoration SGR count identity")
+            if src.name in wi:
+                prev=wi[src.name]
+                require(prev["status"]=="EXACT" and ownership.count(1)==prev["filtered_samples"] and
+                        changed[1]==prev["changed_samples"],"full restoration Wiener count identity")
+            native=run([build/"av1_residual_trace_probe",obu,"--restored-frame"],timeout=90,check=False)
+            stem.with_suffix(".restored-frame-reference.txt").write_bytes(expected)
+            stem.with_suffix(".restored-frame-native.txt").write_bytes(native.stdout)
+            stem.with_suffix(".restored-frame-error.txt").write_bytes(native.stderr)
+            entry={"file":src.name,"sha256":row["sha256"],"obu_sha256":row["obu_sha256"],"status":"MISMATCH",
+                   "exit":native.returncode,"samples":len(final),"wiener_stripes":len(wiener),"sgr_stripes":len(sgr),
+                   "wiener_samples":ownership.count(1),"sgr_samples":ownership.count(2),
+                   "wiener_changed":changed[1],"sgr_changed":changed[2],"changed_samples":sum(changed),
+                   "plane_changed":plane_changed,"depth":d,
+                   "native_sha256":digest(native.stdout),"reference_sha256":digest(expected),
+                   "cdef_sha256":digest(before),"error":native.stderr.decode(errors="replace")[-2000:]}
+            result["rows"].append(entry);save()
+            require(native.returncode==0,"native full restoration failed: "+src.name+" "+entry["error"])
+            if native.stdout!=expected:
+                aa=native.stdout.splitlines();bb=expected.splitlines()
+                i=next((i for i,(a,b) in enumerate(zip(aa,bb)) if a!=b),min(len(aa),len(bb)))
+                av=aa[i].split() if i<len(aa) else [];bv=bb[i].split() if i<len(bb) else []
+                j=next((j for j,(a,b) in enumerate(zip(av,bv)) if a!=b),min(len(av),len(bv)))
+                entry["first_difference"]={"line":i,"token":j,"native":[v.decode() for v in av[j:j+1]],
+                                           "reference":[v.decode() for v in bv[j:j+1]]}
+                save();raise RuntimeError("full restoration mismatch: "+src.name+" "+str(entry["first_difference"]))
+            require(src.read_bytes()==coded,"full restoration source modified")
+            entry["status"]="EXACT";result["files"]+=1
+            for key in ("samples","wiener_stripes","sgr_stripes","wiener_samples","sgr_samples",
+                        "wiener_changed","sgr_changed","changed_samples"):result[key]+=entry[key]
+            result["active_files"]+=bool(wiener or sgr);result["inactive_files"]+=not(wiener or sgr)
+            result["mixed_files"]+=bool(wiener and sgr)
+            result["wiener_only_files"]+=bool(wiener and not sgr);result["sgr_only_files"]+=bool(sgr and not wiener)
+            result["changed_files"]+=bool(entry["changed_samples"]);result["unchanged_files"]+=not entry["changed_samples"]
+            result["plane_changed"]=[a+b for a,b in zip(result["plane_changed"],plane_changed)]
+            depths.add(d);layouts.add((mono,sx,sy));save()
+            print("Native full restoration",src.name,"EXACT",entry["samples"],entry["wiener_changed"],entry["sgr_changed"],flush=True)
+        finally:
+            for p in (obu,ivf,basepath,fullpath):p.unlink(missing_ok=True)
+    result.update(depths=sorted(depths),layouts=[list(v) for v in sorted(layouts)])
+    s=manifest["real_sgr_frames"];w=manifest["real_wiener_frames"]
+    require(result["files"]==result["corpus"]==s["files"] and result["samples"]==s["samples"] and
+            result["sgr_stripes"]==s["stripes"] and result["sgr_samples"]==s["filtered_samples"] and
+            result["sgr_changed"]==s["changed_samples"] and result["wiener_stripes"]>=w["stripes"] and
+            result["wiener_samples"]>=w["filtered_samples"] and result["wiener_changed"]>=w["changed_samples"] and
+            result["mixed_files"]==s["mixed_files"]>0 and result["wiener_only_files"]>0 and result["sgr_only_files"]>0 and
+            result["active_files"]+result["inactive_files"]==result["files"] and
+            result["changed_files"]+result["unchanged_files"]==result["files"] and
+            result["inactive_files"]>0 and result["changed_samples"]==result["wiener_changed"]+result["sgr_changed"] and
+            all(v>0 for v in result["plane_changed"]) and depths=={8,10,12} and len(layouts)==4,
+            "full restoration coverage")
+    result["status"]="PASS"
+    print("Strict full restoration frame qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
+    return result
+
 def real_prefilter_frames(build,root,fixtures,manifest,rows,report,save):
     _,fp,env=screen_tools(build,manifest["revision"])
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"samples":0,
@@ -5737,6 +5856,7 @@ def main():
         manifest["real_sgr_halo"]=real_sgr_halo(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         manifest["sgr_extended_targets"]=sgr_extended_targets(build,root,fixtures,manifest,exe,report,save)
         manifest["real_sgr_frames"]=real_sgr_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
+        manifest["real_restored_frames"]=real_restored_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

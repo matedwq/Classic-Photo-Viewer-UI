@@ -67,7 +67,12 @@ std::vector<std::uint16_t> av1_sgr_halo(const Av1RestorationInput&,const Av1SgrS
 Av1PrefilterFrame av1_wiener_frame(const Av1RestorationInput&);
 Av1PrefilterFrame decode_av1_wiener_frame(std::span<const std::uint8_t> item);
 // Apply only SGR stripes; preserve CDEF in NONE and Wiener regions.
-// Full mixed restoration is a separate qualification stage.
+// Diagnostic partial restoration, not the final mixed raster.
 Av1PrefilterFrame av1_sgr_frame(const Av1RestorationInput&);
 Av1PrefilterFrame decode_av1_sgr_frame(std::span<const std::uint8_t> item);
+// Both restoration types read the original immutable sources and write
+// disjoint regions of one destination. NONE and padding remain unchanged.
+// Super-resolution and film grain are not applied here.
+Av1PrefilterFrame av1_restored_frame(const Av1RestorationInput&);
+Av1PrefilterFrame decode_av1_restored_frame(std::span<const std::uint8_t> item);
 }

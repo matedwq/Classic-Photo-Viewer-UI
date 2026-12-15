@@ -296,9 +296,12 @@ std::vector<std::uint16_t> av1_sgr_halo(const Av1RestorationInput& input,const A
     return restoration_halo(input,b);
 }
 namespace {
-template<class Stripe,class Filter>
-Av1PrefilterFrame apply_restoration_frame(const Av1RestorationInput& input,
-    const std::vector<Stripe>& stripes,Filter filter){
+struct RestorationJob {
+    unsigned plane,x,y,width,height;
+    const Av1WienerStripe* wiener{};
+    const Av1SgrStripe* sgr{};
+};
+Av1PrefilterFrame apply_restoration_frame(const Av1RestorationInput& input,bool wiener,bool sgr){
     const auto& src=input.cdef;const auto& s=src.sequence;const auto& f=src.frame;
     if((s.depth!=8&&s.depth!=10&&s.depth!=12)||s.mono>1||s.sx>1||s.sy>s.sx||
        src.plane_count!=(s.mono?1u:3u)||!f.width||!f.height||f.width>65536||f.height>65536||
@@ -313,51 +316,65 @@ Av1PrefilterFrame apply_restoration_frame(const Av1RestorationInput& input,
             throw std::runtime_error("AV1 restoration frame plane");
         total+=a.pixels.size();
     }
-    if(total>128ull*1024*1024||stripes.size()>8ull*1024*1024)
+    constexpr std::size_t budget=8ull*1024*1024;
+    const auto nw=wiener?input.wiener.size():0;
+    const auto ns=sgr?input.sgr.size():0;
+    if(total>128ull*1024*1024||nw>budget||ns>budget-nw)
         throw std::runtime_error("AV1 restoration frame budget");
-    // The halo helper validates the full source context and stripe extent.
-    // Sorting a small index list gives deterministic nonoverlap validation
-    // without a per-pixel ownership allocation.
-    std::vector<const Stripe*> order;
-    order.reserve(stripes.size());
-    for(const auto& b:stripes){
+    std::vector<RestorationJob> order;
+    order.reserve(nw+ns);
+    auto add=[&](RestorationJob b){
         if(b.plane>=src.plane_count||!b.width||!b.height||
            b.x>=src.planes[b.plane].width||b.y>=src.planes[b.plane].height||
            b.width>src.planes[b.plane].width-b.x||b.height>src.planes[b.plane].height-b.y)
             throw std::runtime_error("AV1 restoration frame stripe extent");
-        order.push_back(&b);
-    }
-    std::sort(order.begin(),order.end(),[](auto a,auto b){
-        return std::tuple(a->plane,a->y,a->x)<std::tuple(b->plane,b->y,b->x);
+        order.push_back(b);
+    };
+    if(wiener)for(const auto& b:input.wiener)add({b.plane,b.x,b.y,b.width,b.height,&b,nullptr});
+    if(sgr)for(const auto& b:input.sgr)add({b.plane,b.x,b.y,b.width,b.height,nullptr,&b});
+    std::sort(order.begin(),order.end(),[](const auto& a,const auto& b){
+        return std::tuple(a.plane,a.y,a.x)<std::tuple(b.plane,b.y,b.x);
     });
-    // Legal vertical stripe starts/heights are fixed by the halo helper;
-    // consequently only equal-y stripes can overlap after validation.
-    auto dst=src;
-    const Stripe* prev=nullptr;
-    for(const auto* b:order){
-        if(prev&&prev->plane==b->plane&&prev->y==b->y&&prev->x+prev->width>b->x)
+    // Validate legal vertical stripe geometry before checking overlaps.
+    // All legal stripes in a given plane use the same vertical partition.
+    const RestorationJob* prev=nullptr;
+    for(const auto& b:order){
+        const auto& a=src.planes[b.plane];
+        const unsigned sy=b.plane?s.sy:0,step=64u>>sy,offset=8u>>sy;
+        if(b.width>384||(b.y&&(b.y+offset)%step)||
+           b.height!=std::min(a.height-b.y,b.y?step:step-offset))
+            throw std::runtime_error("AV1 restoration frame stripe geometry");
+        if(prev&&prev->plane==b.plane&&prev->y==b.y&&prev->x+prev->width>b.x)
             throw std::runtime_error("AV1 restoration frame overlapping stripes");
-        const auto filtered=filter(input,*b,s.depth);
-        if(filtered.size()!=std::size_t(b->width)*b->height)
+        prev=&b;
+    }
+    auto dst=src;
+    for(const auto& b:order){
+        // Never feed previously filtered output into either filter.
+        const auto filtered=b.wiener?
+            av1_wiener_filter(av1_wiener_halo(input,*b.wiener),b.width,b.height,s.depth,b.plane!=0,b.wiener->coefficients):
+            av1_sgr_filter(av1_sgr_halo(input,*b.sgr),b.width,b.height,s.depth,b.sgr->set,b.sgr->weights);
+        if(filtered.size()!=std::size_t(b.width)*b.height)
             throw std::runtime_error("AV1 restoration output extent");
-        auto& a=dst.planes[b->plane];
-        for(unsigned j=0;j<b->height;++j)
-            std::copy_n(filtered.begin()+std::size_t(j)*b->width,b->width,
-                a.pixels.begin()+std::size_t(b->y+j)*a.stride+b->x);
-        prev=b;
+        auto& a=dst.planes[b.plane];
+        for(unsigned j=0;j<b.height;++j)
+            std::copy_n(filtered.begin()+std::size_t(j)*b.width,b.width,
+                a.pixels.begin()+std::size_t(b.y+j)*a.stride+b.x);
     }
     return dst;
 }
 }
 Av1PrefilterFrame av1_wiener_frame(const Av1RestorationInput& input){
-    return apply_restoration_frame(input,input.wiener,[](const auto& in,const auto& b,unsigned depth){
-        return av1_wiener_filter(av1_wiener_halo(in,b),b.width,b.height,depth,b.plane!=0,b.coefficients);
-    });
+    return apply_restoration_frame(input,true,false);
 }
 Av1PrefilterFrame av1_sgr_frame(const Av1RestorationInput& input){
-    return apply_restoration_frame(input,input.sgr,[](const auto& in,const auto& b,unsigned depth){
-        return av1_sgr_filter(av1_sgr_halo(in,b),b.width,b.height,depth,b.set,b.weights);
-    });
+    return apply_restoration_frame(input,false,true);
+}
+Av1PrefilterFrame av1_restored_frame(const Av1RestorationInput& input){
+    return apply_restoration_frame(input,true,true);
+}
+Av1PrefilterFrame decode_av1_restored_frame(std::span<const std::uint8_t> data){
+    return av1_restored_frame(decode_av1_restoration_input(data));
 }
 Av1PrefilterFrame decode_av1_sgr_frame(std::span<const std::uint8_t> data){
     return av1_sgr_frame(decode_av1_restoration_input(data));
