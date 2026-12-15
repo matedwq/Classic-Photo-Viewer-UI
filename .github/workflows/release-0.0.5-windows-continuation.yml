@@ -1,0 +1,678 @@
+# Composite qualification preserves the failed original run and reuses only its
+# successful prefix. Exact original source/EXE bytes and every remaining gate
+# are verified before the final qualified-source artifact is emitted.
+name: 0.0.5 Windows qualification continuation
+'on':
+  push:
+    branches:
+    - P3.3_native_avif
+    paths:
+    - .github/workflows/release-0.0.5-windows-continuation.yml
+  workflow_dispatch: null
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: cpv-windows-continuation-0.0.5
+  cancel-in-progress: false
+env:
+  CPV_CONTROL: continuation-control-${{ github.run_id }}-${{ github.run_attempt }}
+  CPV_SOURCE: continuation-source-${{ github.run_id }}-${{ github.run_attempt }}
+  CPV_CAPTURE: continuation-capture-${{ github.run_id }}-${{ github.run_attempt }}
+  CPV_EVIDENCE: continuation-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  windows-continuation:
+    runs-on:
+    - self-hosted
+    - Windows
+    - X64
+    - cpv
+    timeout-minutes: 120
+    steps:
+    - name: Checkout audited continuation controls
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      env:
+        CPV_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        if ($env:GITHUB_REPOSITORY -cne 'matedwq/Classic-Photo-Viewer-UI' -or $env:GITHUB_SHA -cnotmatch '^[a-f0-9]{64}$' -or $env:RUNNER_NAME -cne 'windows10-builder-01-cpv') { throw 'Pinned repository, runner and control revision required' }
+        function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+        $control = Join-Path $env:GITHUB_WORKSPACE $env:CPV_CONTROL
+        if (Test-Path -LiteralPath $control) { throw 'Fresh continuation control checkout required' }
+        New-Item -ItemType Directory -Path $control | Out-Null
+        Set-Location $control
+        Invoke-GitChecked init --object-format=sha256
+        Invoke-GitChecked config core.autocrlf false
+        $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+        Write-Output "::add-mask::$auth"
+        try {
+          foreach ($name in @('GIT_TRACE','GIT_TRACE_CURL','GIT_CURL_VERBOSE','GIT_TRACE_PACKET','GIT_TRACE2','GIT_TRACE2_EVENT','GIT_TRACE2_PERF')) { Remove-Item -LiteralPath ('Env:' + $name) -ErrorAction SilentlyContinue }
+          $env:GIT_TERMINAL_PROMPT = '0'
+          $env:GIT_CONFIG_COUNT = '1'; $env:GIT_CONFIG_KEY_0 = 'http.extraheader'; $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+          Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+        } finally {
+          Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+          Remove-Variable auth -ErrorAction SilentlyContinue
+        }
+        Invoke-GitChecked checkout --detach FETCH_HEAD
+        if ((Invoke-GitChecked rev-parse HEAD) -cne $env:GITHUB_SHA -or (Invoke-GitChecked rev-parse --show-object-format) -cne 'sha256') { throw 'Continuation control checkout mismatch' }
+    - name: Capture original clean-source candidate
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      env:
+        CPV_TOKEN: ${{ github.token }}
+      run: '& (Join-Path $env:CPV_CONTROL ''tests/prepare_windows_continuation.ps1'') -Phase Capture'
+    - name: Upload captured clean-source candidate
+      uses: actions/upload-artifact@v4
+      with:
+        name: ClassicPhotoViewer-0.0.5-captured-source
+        path: |-
+          ${{ env.CPV_CAPTURE }}/source/**
+          ${{ env.CPV_CAPTURE }}/source-manifest.json
+          ${{ env.CPV_CAPTURE }}/candidate.json
+          ${{ env.CPV_CAPTURE }}/release-pe.json
+          ${{ env.CPV_CAPTURE }}/ClassicPhotoViewer.exe
+        include-hidden-files: true
+        if-no-files-found: error
+        compression-level: 6
+    - name: Discover Windows build tools
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $candidates = @()
+        $existing = Get-Command cmake.exe -ErrorAction SilentlyContinue
+        if ($existing) { $candidates += $existing.Source }
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        if (Test-Path -LiteralPath $vswhere) {
+          $instances = & $vswhere -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          foreach ($instance in $instances) {
+            Write-Output "VS 2022 instance: $instance"
+            $candidates += Join-Path $instance 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+          }
+        }
+        foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+          if ($root) {
+            $candidates += Join-Path $root 'CMake\bin\cmake.exe'
+            foreach ($edition in @('BuildTools','Community','Professional','Enterprise')) {
+              $candidates += Join-Path $root "Microsoft Visual Studio\2022\$edition\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+            }
+          }
+        }
+        foreach ($path in @('C:\Tools\CMake\bin\cmake.exe','C:\cmake\bin\cmake.exe','C:\msys64\ucrt64\bin\cmake.exe','C:\msys64\mingw64\bin\cmake.exe','C:\ProgramData\chocolatey\bin\cmake.exe')) { $candidates += $path }
+        $selected = $null
+        foreach ($candidate in ($candidates | Select-Object -Unique)) {
+          if (-not $candidate -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+          $ctest = Join-Path (Split-Path -Parent $candidate) 'ctest.exe'
+          if (-not (Test-Path -LiteralPath $ctest -PathType Leaf)) { continue }
+          $output = & $candidate --version
+          if ($LASTEXITCODE -ne 0) { continue }
+          if (($output | Select-Object -First 1) -match 'cmake version (\d+\.\d+\.\d+)') {
+            if ([version]$Matches[1] -ge [version]'3.24.0') { $selected = $candidate; break }
+          }
+        }
+        if (-not $selected) { throw 'CMake >= 3.24 and CTest not found. Install the VS 2022 CMake tools or standalone CMake for all users.' }
+        $bin = Split-Path -Parent $selected
+        Write-Output "Selected CMake: $selected"
+        $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        "CPV_CMAKE=$selected" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "CPV_CTEST=$(Join-Path $bin 'ctest.exe')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        & $selected --version
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & (Join-Path $bin 'ctest.exe') --version
+        exit $LASTEXITCODE
+    - name: Build exact qualified revision tools
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        & $env:CPV_CMAKE -S . -B build -G 'Visual Studio 17 2022' -A x64
+        if ($LASTEXITCODE -ne 0) { throw 'Fresh b8a configure failed' }
+        & $env:CPV_CMAKE --build build --config Release --parallel 4
+        if ($LASTEXITCODE -ne 0) { throw 'Fresh b8a tools build failed' }
+    - name: Restore exact qualified production EXE
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      env:
+        CPV_TOKEN: ${{ github.token }}
+      run: '& (Join-Path $env:CPV_CONTROL ''tests/prepare_windows_continuation.ps1'') -Phase Restore'
+    - name: Test native decoder
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $evidence = Join-Path $env:GITHUB_WORKSPACE $env:CPV_EVIDENCE
+        $inventoryText = & $env:CPV_CTEST --test-dir build -C Release --show-only=json-v1
+        if ($LASTEXITCODE -ne 0) { throw 'CTest inventory discovery failed' }
+        $inventoryText = $inventoryText -join [Environment]::NewLine
+        $inventory = $inventoryText | ConvertFrom-Json
+        if (@($inventory.tests).Count -ne 136) { throw 'Fresh Windows CTest must select exactly 136 cases' }
+        [IO.File]::WriteAllText((Join-Path $evidence 'ctest-inventory.json'),$inventoryText,(New-Object Text.UTF8Encoding($false)))
+        & $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error --output-junit (Join-Path $evidence 'ctest-results.xml') | Tee-Object -FilePath (Join-Path $evidence 'ctest-console.txt')
+        if ($LASTEXITCODE -ne 0) { throw 'Fresh Windows native CTest failed' }
+        [xml]$results = Get-Content -LiteralPath (Join-Path $evidence 'ctest-results.xml') -Raw
+        $suite = $results.testsuite
+        if ($null -eq $suite -or [int]$suite.tests -ne 136 -or [int]$suite.failures -ne 0 -or [int]$suite.disabled -ne 0 -or [int]$suite.skipped -ne 0 -or @($suite.testcase).Count -ne 136) { throw 'Fresh CTest must execute 136 passing cases without skips' }
+    - name: Validate AVIF performance numeric parsing
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\avif_performance_numeric_tests.ps1 -BuildDirectory .\build -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: Native AVIF 4K and 12MP performance qualification (Windows)
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\avif_performance_windows.ps1 -BuildDirectory .\build -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: AVIF-performance-Windows-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/avif-performance-windows/report.json
+        if-no-files-found: warn
+    - name: Independent native file checksum oracle (Windows)
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        & .\tests\verify_checksums_windows.ps1 build -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Checksums-Windows-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/checksum-report.json
+        if-no-files-found: warn
+    - name: Native file checksum large stream and ACL qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_file_checksums.ps1 build'
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Checksums-File-Qualification-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/checksum-file-qualification/report.json
+        if-no-files-found: warn
+    - name: Independent WIC JPEG oracle
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\build\Release\cpv_verify_jpeg_wic.exe .\build\jpeg-wic; exit $LASTEXITCODE'
+    - name: JPEG mixed-format read-only qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Jpeg -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: JPEG NTFS ACL and ADS qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Jpeg -Acl -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: Independent progressive JPEG WIC oracle
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        & .\build\Release\jpeg_progressive_tests.exe .\build\jpeg-progressive
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & .\build\Release\cpv_verify_progressive_wic.exe .\build\jpeg-progressive
+        exit $LASTEXITCODE
+    - name: Progressive JPEG mixed-format read-only qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Progressive -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: Progressive JPEG NTFS ACL and ADS qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Progressive -Acl -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: Independent sequential multiscan WIC oracle
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        & .\build\Release\jpeg_multiscan_tests.exe .\build\jpeg-multiscan
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & .\build\Release\cpv_verify_progressive_wic.exe .\build\jpeg-multiscan multiscan
+        exit $LASTEXITCODE
+    - name: Independent extended sequential WIC oracle
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\build\Release\cpv_verify_progressive_wic.exe .\build\jpeg-multiscan extended; exit $LASTEXITCODE'
+    - name: Multiscan and SOF1 mixed-format read-only qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Multiscan -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: Multiscan and SOF1 NTFS ACL and ADS qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Multiscan -Acl -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: Export CMYK YCCK analytical fixtures
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\build\Release\jpeg_cmyk_tests.exe .\build\jpeg-cmyk; exit $LASTEXITCODE'
+    - name: Independent CMYK YCCK pixel reference
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\build\Release\jpeg_cmyk_oracle.exe .\build\jpeg-cmyk; exit $LASTEXITCODE'
+    - name: CMYK YCCK mixed-format read-only qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Cmyk -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: CMYK YCCK NTFS ACL and ADS qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Cmyk -Acl -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: Native IDCT parity and benchmark
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\build\Release\jpeg_idct_tests.exe; exit $LASTEXITCODE'
+    - name: Native YCbCr color parity and benchmark
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\build\Release\jpeg_color_tests.exe; exit $LASTEXITCODE'
+    - name: Independent large JPEG WIC oracle
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\build\Release\cpv_verify_jpeg_wic.exe .\build\jpeg-large-wic large; exit $LASTEXITCODE'
+    - name: Full JPEG decode scalar AVX2 parity and benchmark
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        & .\build\Release\jpeg_final_tests.exe | Tee-Object -FilePath .\build\jpeg-full-generated.txt
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & .\build\Release\jpeg_final_tests.exe .\build\jpeg-large-wic .\build\jpeg-wic .\build\jpeg-progressive .\build\jpeg-multiscan .\build\jpeg-cmyk | Tee-Object -FilePath .\build\jpeg-full-independent.txt
+        exit $LASTEXITCODE
+    - name: Independent static PNG Adam7 WIC oracle
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        & .\build\Release\png_color_tests.exe .\build\png-static-wic
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & .\build\Release\cpv_verify_png_static_wic.exe .\build\png-static-wic
+        exit $LASTEXITCODE
+    - name: Static PNG mixed-format read-only and alpha qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Png -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: Static PNG NTFS ACL and ADS qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Png -Acl -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: APNG frame decoder fixture export
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\build\Release\apng_tests.exe .\build\apng-frames; exit $LASTEXITCODE'
+    - name: APNG GUI timing and read-only qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Apng -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: APNG GUI timing NTFS ACL and ADS qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Apng -Acl -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: GIF GUI timing and read-only qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Gif -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: GIF GUI timing NTFS ACL and ADS qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Gif -Acl -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: TIFF baseline fixture export
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\build\Release\tiff_tests.exe .\build\tiff-wic; exit $LASTEXITCODE'
+    - name: Independent WIC TIFF baseline decoder
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\build\Release\cpv_verify_tiff_wic.exe .\build\tiff-wic; exit $LASTEXITCODE'
+    - name: TIFF and BigTIFF GUI read-only qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Tiff -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: TIFF and BigTIFF GUI NTFS ACL and ADS qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Tiff -Acl -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: WebP GUI timing and read-only qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Webp -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: WebP GUI NTFS ACL and ADS qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Webp -Acl -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: Verify x64 PE architecture
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        $exe = [IO.File]::ReadAllBytes((Resolve-Path '.\build\Release\ClassicPhotoViewer.exe').Path)
+        $pe = [BitConverter]::ToInt32($exe,60)
+        if ([BitConverter]::ToUInt32($exe,$pe) -ne 0x4550 -or [BitConverter]::ToUInt16($exe,$pe+4) -ne 0x8664 -or [BitConverter]::ToUInt16($exe,$pe+24) -ne 0x20b) { throw 'Expected x64 PE32+ AMD64 executable' }
+        Write-Output 'Target architecture: AMD64 0x8664 / PE32+ 0x20b PASS'
+    - name: Release candidate PE version and native import qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoViewer.exe -Report .\build\release-pe.json'
+    - name: Verify original icon payload
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: .\build\Release\cpv_verify_icon.exe .\build\Release\ClassicPhotoViewer.exe .\build\embedded-app.ico; exit $LASTEXITCODE
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: JPEG-WIC-oracle-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/jpeg-wic/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: JPEG-readonly-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-jpeg-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: JPEG-ACL-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-jpeg-acl-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Progressive-JPEG-oracle-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/jpeg-progressive/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Progressive-JPEG-readonly-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-progressive-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Progressive-JPEG-ACL-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-progressive-acl-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Sequential-multiscan-oracle-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/jpeg-multiscan/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Multiscan-SOF1-readonly-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-multiscan-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Multiscan-SOF1-ACL-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-multiscan-acl-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: CMYK-YCCK-fixtures-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/jpeg-cmyk/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: CMYK-YCCK-readonly-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-cmyk-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: CMYK-YCCK-ACL-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-cmyk-acl-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: JPEG-final-qualification-0.0.5-RC
+        path: |
+          ${{ env.CPV_SOURCE }}/build/jpeg-large-wic/report.tsv
+          ${{ env.CPV_SOURCE }}/build/jpeg-full-*.txt
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: PNG-static-WIC-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/png-static-wic/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: PNG-readonly-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-png-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: PNG-ACL-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-png-acl-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: APNG-frame-fixtures-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/apng-frames/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: APNG-readonly-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-apng-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: APNG-ACL-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-apng-acl-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: GIF-readonly-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-gif-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: GIF-ACL-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-gif-acl-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: TIFF-WIC-oracle-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/tiff-wic/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: TIFF-readonly-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-tiff-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: TIFF-ACL-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-tiff-acl-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: WebP-readonly-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-webp-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: WebP-ACL-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-webp-acl-report/*
+        if-no-files-found: warn
+    - name: HEIF GUI strict read-only qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Heif -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: HEIF GUI NTFS denied write ACL and ADS qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Heif -Acl -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: HEIF-readonly-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-heif-report/*
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: HEIF-ACL-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/readonly-heif-acl-report/*
+        if-no-files-found: warn
+    - name: AVIF GUI strict read-only qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Avif -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - name: AVIF GUI NTFS denied write ACL and ADS qualification
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Avif -Acl -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: AVIF-GUI-readonly-ACL
+        path: |
+          ${{ env.CPV_SOURCE }}/build/readonly-avif-report/*
+          ${{ env.CPV_SOURCE }}/build/readonly-avif-acl-report/*
+        if-no-files-found: error
+    - name: Windows HEIF production performance baseline
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\verify_heif_performance_windows.ps1 -BuildDirectory .\build -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH
+        -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: HEIF-performance-Windows-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/heif-performance-windows/
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Release-PE-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/release-pe.json
+        if-no-files-found: warn
+    - name: Independent native properties same-run fixture qualification (Windows)
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $dir = Join-Path (Get-Location) 'build/properties-corpus'
+        . .\tests\qualification_context.ps1
+        $qualification = Get-CpvQualificationContext -Path $env:CPV_QUALIFICATION_CONTEXT_PATH -ExpectedSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256 -RequiredArtifact 'Properties-corpus-Linux-0.0.5-RC'
+        $report = Get-Content (Join-Path $dir 'report.json') -Raw | ConvertFrom-Json
+        if ($report.revision -cne $qualification.subject_revision -or $report.status -ne 'PASS') { throw 'Wrong corpus revision' }
+        $hashes = Get-Content (Join-Path $dir 'sha256.tsv')
+        function Verify-Corpus {
+          foreach ($row in $hashes) {
+            $p = $row.Split([char]9)
+            if ((Get-FileHash -LiteralPath (Join-Path $dir $p[0]) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $p[1]) { throw "Corpus hash mismatch: $($p[0])" }
+          }
+        }
+        Verify-Corpus
+        & .\build\Release\properties_corpus_probe.exe $dir | Tee-Object -FilePath .\build\properties-corpus-windows.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Properties corpus failed' }
+        Verify-Corpus
+        $guiReport = Join-Path (Get-Location) 'build/inspection-gui.txt'
+        $probe = Join-Path (Get-Location) 'build/Release/cpv_visual_probe.exe'
+        $process = Start-Process -FilePath $probe -ArgumentList @('--inspection-gui',('"' + $dir + '"'),('"' + $guiReport + '"')) -PassThru
+        try {
+          if (!$process.WaitForExit(180000)) { throw 'Inspection GUI qualification timed out' }
+          if (Test-Path -LiteralPath $guiReport) { Get-Content -LiteralPath $guiReport }
+          if ($process.ExitCode -ne 0) { throw "Inspection GUI qualification failed: $($process.ExitCode)" }
+        } finally {
+          if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
+          $process.Dispose()
+          Verify-Corpus
+        }
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Inspection-GUI-Windows-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/inspection-gui.txt
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Properties-corpus-Windows-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/properties-corpus-windows.txt
+        if-no-files-found: warn
+    - name: Verify qualified production EXE identity
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      env:
+        CPV_TOKEN: ${{ github.token }}
+      run: '& (Join-Path $env:CPV_CONTROL ''tests/prepare_windows_continuation.ps1'') -Phase Verify'
+    - name: Finalize composite qualification evidence
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      env:
+        CPV_TOKEN: ${{ github.token }}
+      run: '& (Join-Path $env:CPV_CONTROL ''tests/prepare_windows_continuation.ps1'') -Phase Finalize'
+    - name: Upload composite qualification evidence
+      uses: actions/upload-artifact@v4
+      with:
+        name: ClassicPhotoViewer-0.0.5-continuation-evidence
+        path: |-
+          ${{ env.CPV_EVIDENCE }}/qualification-continuation.json
+          ${{ env.CPV_EVIDENCE }}/qualification-context.json
+          ${{ env.CPV_EVIDENCE }}/original-run.json
+          ${{ env.CPV_EVIDENCE }}/original-linux-job.json
+          ${{ env.CPV_EVIDENCE }}/original-windows-job.json
+          ${{ env.CPV_EVIDENCE }}/tool-binaries.json
+          ${{ env.CPV_EVIDENCE }}/ctest-*
+          ${{ env.CPV_EVIDENCE }}/avif-performance-numeric.json
+        include-hidden-files: true
+        if-no-files-found: error
+        compression-level: 6
+    - name: Upload qualified clean-source artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: ClassicPhotoViewer-0.0.5-qualified-source
+        path: |-
+          ${{ env.CPV_CAPTURE }}/source/**
+          ${{ env.CPV_CAPTURE }}/source-manifest.json
+          ${{ env.CPV_CAPTURE }}/candidate.json
+          ${{ env.CPV_CAPTURE }}/release-pe.json
+          ${{ env.CPV_CAPTURE }}/ClassicPhotoViewer.exe
+        include-hidden-files: true
+        if-no-files-found: error
+        compression-level: 6
+    - name: Preserve continuation diagnostics
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: ClassicPhotoViewer-0.0.5-continuation-diagnostics
+        path: |-
+          ${{ env.CPV_EVIDENCE }}/*.json
+          ${{ env.CPV_EVIDENCE }}/*.txt
+          ${{ env.CPV_EVIDENCE }}/*.xml
+          ${{ env.CPV_SOURCE }}/build/Testing/Temporary/*.log
+          ${{ env.CPV_SOURCE }}/build/avif-performance-numeric/**
+        if-no-files-found: warn
