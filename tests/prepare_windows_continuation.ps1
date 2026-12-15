@@ -25,6 +25,24 @@ $runnerName='windows10-builder-01-cpv'
 $workflow='.github/workflows/release-0.0.5-windows-continuation.yml'
 $originalHarness='fd9fdff28731560a3e00b0cb27725b998d907c32caaf385bb50a8e250a1c7c57'
 $numericFix='c3ac72f4cabdc393ca695b4349d613b79f9e2df56dfe8ff6d740c9e1f0d9caa8'
+$inspectionOriginalHash='53044b2f2de575129f4564e5fdc2d2ad428ddcc47c9974e17e0fc888fb99674b'
+$inspectionGeneratedHash='5774eff4f7c34c4b37a6818f68d3f166a9bae9ec26bc0a3a70cd15c8853b3a61'
+$inspectionCmakeHash='97e04cf3bdbdbc9643b91bb06f65ed4e1e92bf38b01d683b68bf1bf6159f40aa'
+$inspectionAuditHash='2f14176bb88b2513c68999a9e17dcc000d9c3b2b90e21c5eff66139f718f4e35'
+$inspectionPropertyNames=@(
+    '1-baseline.jpg.wrong','1-progressive.jpg.wrong','apng.wrong','avif-direct.wrong','avif-grid.wrong',
+    'bigtiff-b.wrong','bigtiff-l.wrong','bmp.wrong','canon-bad-offset.wrong','canon-foreign.wrong',
+    'canon-precedence.wrong','canon-valid.wrong','gif-animation.wrong','heif-direct.wrong','heif-grid.wrong',
+    'interlaced87a.wrong','png-exif.wrong','png-malformed-exif.wrong','png-rgba16.wrong','tiff-be.wrong',
+    'tiff-le.wrong','transparent89a.wrong','webp-lossless-0.wrong','webp-lossless-1.wrong','webp-lossy.wrong'
+)
+$inspectionDigestNames=@(($inspectionPropertyNames+@('large-gui.bmp')) | Sort-Object)
+$inspectionTsvs=@(
+    [pscustomobject]@{corpus='expect.tsv';evidence='inspection-expect.tsv';sha256='bffd34d336f06936c554b61ecd12a97f38b602b830fa2424905404e14ce15d1e';bytes=9876;rows=264;fields=3},
+    [pscustomobject]@{corpus='sha256.tsv';evidence='inspection-source-sha256.tsv';sha256='ac760622c89fa28d9e17560afcbacd4632989a073855c93575ef7e65eb8c6f21';bytes=2161;rows=26;fields=2},
+    [pscustomobject]@{corpus='gui-digests.tsv';evidence='inspection-gui-digests.tsv';sha256='ae7ef7bc3261b86cb4404b2d9637a2811e31eedda6762da2cc33a88823d9a31b';bytes=12409;rows=182;fields=3}
+)
+
 $utf8=New-Object Text.UTF8Encoding($false)
 $scriptPaths=@(
     'tests/prepare_windows_continuation.ps1',
@@ -128,6 +146,200 @@ function Bytes-Hash([byte[]]$bytes) {
 function Write-Json([string]$path,$value) {
     [IO.File]::WriteAllText($path,(ConvertTo-Json -InputObject $value -Depth 20)+[char]10,$utf8)
 }
+function Inspection-Cmake {
+    $text=@'
+# Diagnostic-only copy: the two Properties corpus cardinality checks use 25/26.
+# The original production sources and ClassicPhotoViewer target are unchanged.
+if(NOT PROJECT_NAME STREQUAL "ClassicPhotoViewer" OR
+   NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  return()
+endif()
+function(cpv_continuation_inspection_probe)
+  if(NOT WIN32 OR NOT TARGET ClassicPhotoViewer OR NOT TARGET cpv_visual_probe)
+    message(FATAL_ERROR "Expected Windows production and diagnostic targets")
+  endif()
+  set(cpv_copy "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/inspection-probe-main.cpp")
+  set(cpv_audit "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/inspection-probe-targets.tsv")
+  file(SHA256 "${CMAKE_SOURCE_DIR}/src/main.cpp" cpv_original_hash)
+  file(SHA256 "${cpv_copy}" cpv_copy_hash)
+  if(NOT cpv_original_hash STREQUAL "53044b2f2de575129f4564e5fdc2d2ad428ddcc47c9974e17e0fc888fb99674b" OR
+     NOT cpv_copy_hash STREQUAL "5774eff4f7c34c4b37a6818f68d3f166a9bae9ec26bc0a3a70cd15c8853b3a61")
+    message(FATAL_ERROR "Diagnostic source recipe hash mismatch")
+  endif()
+  get_target_property(cpv_classic_before ClassicPhotoViewer SOURCES)
+  get_target_property(cpv_probe_before cpv_visual_probe SOURCES)
+  get_target_property(cpv_classic_defs_before ClassicPhotoViewer COMPILE_DEFINITIONS)
+  get_target_property(cpv_probe_defs_before cpv_visual_probe COMPILE_DEFINITIONS)
+  get_target_property(cpv_probe_includes cpv_visual_probe INCLUDE_DIRECTORIES)
+  set(cpv_classic_expected "src/main.cpp;${CMAKE_BINARY_DIR}/app_version.rc;${CMAKE_BINARY_DIR}/app_icon.rc;src/embedded_graphics.cpp")
+  set(cpv_probe_expected "src/main.cpp;src/embedded_graphics.cpp;${CMAKE_BINARY_DIR}/app_icon.rc")
+  set(cpv_classic_defs_expected "CPV_HAS_ORIGINAL_ICON=1;CPV_EMBEDDED_GRAPHICS=1;UNICODE;_UNICODE;WINVER=0x0601;_WIN32_WINNT=0x0601;NOMINMAX")
+  set(cpv_probe_defs_expected "CPV_VISUAL_PROBE=1;CPV_EMBEDDED_GRAPHICS=1;CPV_HAS_ORIGINAL_ICON=1;UNICODE;_UNICODE;WINVER=0x0601;_WIN32_WINNT=0x0601;NOMINMAX")
+  if(NOT cpv_classic_before STREQUAL cpv_classic_expected OR
+     NOT cpv_probe_before STREQUAL cpv_probe_expected OR
+     NOT cpv_classic_defs_before STREQUAL cpv_classic_defs_expected OR
+     NOT cpv_probe_defs_before STREQUAL cpv_probe_defs_expected)
+    message(FATAL_ERROR "Original target sources or definitions differ from b8a")
+  endif()
+  list(FIND cpv_probe_includes "${CMAKE_SOURCE_DIR}/src" cpv_src_include)
+  if(cpv_src_include LESS 0)
+    message(FATAL_ERROR "Generated diagnostic copy needs the original src include directory")
+  endif()
+  set(cpv_probe_after "${cpv_copy};src/embedded_graphics.cpp;${CMAKE_BINARY_DIR}/app_icon.rc")
+  set_property(TARGET cpv_visual_probe PROPERTY SOURCES "${cpv_probe_after}")
+  get_target_property(cpv_actual_probe_after cpv_visual_probe SOURCES)
+  get_target_property(cpv_classic_after ClassicPhotoViewer SOURCES)
+  get_target_property(cpv_classic_defs_after ClassicPhotoViewer COMPILE_DEFINITIONS)
+  get_target_property(cpv_probe_defs_after cpv_visual_probe COMPILE_DEFINITIONS)
+  if(NOT cpv_actual_probe_after STREQUAL cpv_probe_after OR
+     NOT cpv_classic_after STREQUAL cpv_classic_before OR
+     NOT cpv_classic_defs_after STREQUAL cpv_classic_defs_before OR
+     NOT cpv_probe_defs_after STREQUAL cpv_probe_defs_before)
+    message(FATAL_ERROR "Only the diagnostic main source entry may change")
+  endif()
+  set(cpv_rows "")
+  foreach(cpv_phase before after)
+    foreach(cpv_target ClassicPhotoViewer cpv_visual_probe)
+      if(cpv_target STREQUAL "ClassicPhotoViewer")
+        set(cpv_sources "${cpv_classic_${cpv_phase}}")
+        set(cpv_definitions "${cpv_classic_defs_${cpv_phase}}")
+      else()
+        set(cpv_sources "${cpv_probe_${cpv_phase}}")
+        set(cpv_definitions "${cpv_probe_defs_${cpv_phase}}")
+      endif()
+      foreach(cpv_value IN LISTS cpv_sources)
+        if(cpv_value STREQUAL cpv_copy)
+          set(cpv_value "inspection-probe-main.cpp")
+        else()
+          string(REPLACE "${CMAKE_BINARY_DIR}/" "build/" cpv_value "${cpv_value}")
+        endif()
+        string(APPEND cpv_rows "${cpv_phase}\t${cpv_target}\tsource\t${cpv_value}\n")
+      endforeach()
+      foreach(cpv_value IN LISTS cpv_definitions)
+        string(APPEND cpv_rows "${cpv_phase}\t${cpv_target}\tdefinition\t${cpv_value}\n")
+      endforeach()
+    endforeach()
+  endforeach()
+  file(GENERATE OUTPUT "${cpv_audit}" CONTENT "${cpv_rows}" NEWLINE_STYLE UNIX)
+  message(STATUS "Pinned diagnostic copy: 25 Properties cases and 26 checksum records; production target unchanged")
+endfunction()
+cmake_language(DEFER CALL cpv_continuation_inspection_probe)
+'@
+    return ($text.Replace([string][char]13,'').TrimEnd([char]10)+[char]10)
+}
+function Inspection-SourceBytes {
+    $mainPath=Join-Path $source 'src/main.cpp'
+    [void](Assert-Plain $mainPath)
+    $original=[IO.File]::ReadAllBytes($mainPath)
+    if ($original.Length -ne 139603 -or (Bytes-Hash $original) -cne $inspectionOriginalHash -or
+        (Digest (Join-Path $capture 'source/src/main.cpp')) -cne $inspectionOriginalHash) { throw 'Original diagnostic source must remain exact b8a bytes' }
+    $text=$utf8.GetString($original);$lines=$text.Split([char]10)
+    if ($lines.Length -ne 2206 -or $lines[952] -cne '#ifdef CPV_VISUAL_PROBE' -or $lines[2024] -cne '#endif') { throw 'Pinned diagnostic-only source section mismatch' }
+    $before=@('check(expected.size()==23&&digests.size()==24,"same-run matrix size incl large BMP");','check(cases==23,"23/23 actual-image GUI matrix");')
+    $after=@('check(expected.size()==25&&digests.size()==26,"same-run matrix size incl large BMP");','check(cases==25,"25/25 actual-image GUI matrix");')
+    for ($index=0;$index -lt 2;$index++) {
+        if ($text.IndexOf($before[$index]) -lt 0 -or $text.IndexOf($before[$index]) -ne $text.LastIndexOf($before[$index])) { throw 'Exact diagnostic guard recipe mismatch' }
+        $text=$text.Replace($before[$index],$after[$index])
+    }
+    $generated=$utf8.GetBytes($text)
+    if ($generated.Length -ne 139603 -or $text.Split([char]10).Length -ne 2206 -or
+        (Bytes-Hash $generated) -cne $inspectionGeneratedHash) { throw 'Only the two same-length diagnostic count guards may change' }
+    return ,$generated
+}
+function Assert-InspectionCorpus {
+    $corpus=Join-Path $source 'build/properties-corpus'
+    foreach ($entry in $inspectionTsvs) {
+        $path=Join-Path $corpus $entry.corpus
+        [void](Assert-Plain $path)
+        if ((Get-Item -LiteralPath $path).Length -ne $entry.bytes -or (Digest $path) -cne $entry.sha256) { throw "Pinned Properties TSV changed: $($entry.corpus)" }
+        $rows=@(Get-Content -LiteralPath $path)
+        if ($rows.Count -ne $entry.rows) { throw 'Properties TSV row count mismatch' }
+        $names=@()
+        foreach ($row in $rows) {
+            $parts=$row.Split([char]9)
+            if ($parts.Count -ne $entry.fields) { throw 'Properties TSV column count mismatch' }
+            $names+=$parts[0]
+            if ($entry.corpus -ceq 'sha256.tsv') {
+                if ($parts[0] -cnotin $inspectionDigestNames -or $parts[1] -cnotmatch '^[a-f0-9]{64}$') { throw 'Unexpected Properties source hash record' }
+                $fixture=Join-Path $corpus $parts[0];[void](Assert-Plain $fixture)
+                if ((Digest $fixture) -cne $parts[1]) { throw "Properties source changed: $($parts[0])" }
+            }
+        }
+        $names=@($names | Sort-Object -Unique)
+        $expected=$inspectionDigestNames;if ($entry.corpus -ceq 'expect.tsv') { $expected=$inspectionPropertyNames }
+        if (($names -join '|') -cne ($expected -join '|')) { throw 'Exact 25/26 Properties corpus membership required' }
+    }
+}
+function Inspection-Descriptor {
+    return [ordered]@{
+        original_path='src/main.cpp';original_sha256=$inspectionOriginalHash;
+        generated_file='inspection-probe-main.cpp';generated_sha256=$inspectionGeneratedHash;generated_bytes=139603;generated_lf=2205;
+        cmake_file='inspection-probe.cmake';cmake_sha256=$inspectionCmakeHash;
+        expect_file='inspection-expect.tsv';expect_sha256=$inspectionTsvs[0].sha256;
+        source_hashes_file='inspection-source-sha256.tsv';source_hashes_sha256=$inspectionTsvs[1].sha256;
+        digests_file='inspection-gui-digests.tsv';digests_sha256=$inspectionTsvs[2].sha256;
+        property_files=$inspectionPropertyNames;digest_files=$inspectionDigestNames;expected_properties=25;expected_digests=26;
+        targets_file='inspection-probe-targets.tsv';targets_sha256='';
+        probe_file='inspection-probe.exe';probe_sha256='';probe_bytes=0
+    }
+}
+function Prepare-InspectionProbe {
+    if ($source -match '[;\r\n\t]' -or $evidence -match '[;\r\n\t]') { throw 'Unsupported CMake diagnostic path characters' }
+    Assert-InspectionCorpus
+    $generated=Inspection-SourceBytes
+    $cmake=Inspection-Cmake
+    if ((Bytes-Hash ($utf8.GetBytes($cmake))) -cne $inspectionCmakeHash) { throw 'Pinned diagnostic CMake template mismatch' }
+    [IO.File]::WriteAllBytes((Join-Path $evidence 'inspection-probe-main.cpp'),$generated)
+    [IO.File]::WriteAllText((Join-Path $evidence 'inspection-probe.cmake'),$cmake,$utf8)
+    foreach ($entry in $inspectionTsvs) {
+        Copy-Item -LiteralPath (Join-Path $source ('build/properties-corpus/'+$entry.corpus)) -Destination (Join-Path $evidence $entry.evidence)
+    }
+    return (Inspection-Descriptor)
+}
+function Assert-InspectionProbe($ledger,[bool]$compiled=$false) {
+    $probe=$ledger.harness.inspection_probe
+    if ($null -eq $probe) { throw 'Diagnostic-only probe provenance is required' }
+    $expected=Inspection-Descriptor
+    foreach ($key in $expected.Keys) {
+        if ($key -in @('property_files','digest_files','targets_sha256','probe_sha256','probe_bytes')) { continue }
+        if ($probe.$key -cne $expected[$key]) { throw "Diagnostic provenance field changed: $key" }
+    }
+    if (($probe.property_files -join '|') -cne ($inspectionPropertyNames -join '|') -or
+        ($probe.digest_files -join '|') -cne ($inspectionDigestNames -join '|')) { throw 'Diagnostic corpus membership changed' }
+    [void](Inspection-SourceBytes)
+    Assert-InspectionCorpus
+    foreach ($name in @($probe.generated_file,$probe.cmake_file)) { [void](Assert-Plain (Join-Path $evidence $name)) }
+    if ((Digest (Join-Path $evidence $probe.generated_file)) -cne $inspectionGeneratedHash -or
+        (Digest (Join-Path $evidence $probe.cmake_file)) -cne $inspectionCmakeHash -or
+        (Bytes-Hash ($utf8.GetBytes((Inspection-Cmake)))) -cne $inspectionCmakeHash) { throw 'Generated diagnostic source/include changed' }
+    foreach ($entry in $inspectionTsvs) {
+        $path=Join-Path $evidence $entry.evidence;[void](Assert-Plain $path)
+        if ((Get-Item -LiteralPath $path).Length -ne $entry.bytes -or (Digest $path) -cne $entry.sha256) { throw 'Copied diagnostic corpus TSV changed' }
+    }
+    if ($compiled) {
+        $audit=Join-Path $evidence $probe.targets_file;[void](Assert-Plain $audit)
+        if ($probe.targets_sha256 -cne $inspectionAuditHash -or (Get-Item -LiteralPath $audit).Length -ne 2259 -or
+            (Digest $audit) -cne $inspectionAuditHash) { throw 'Only the diagnostic target source may change in the configure audit' }
+        if ($probe.probe_sha256 -cnotmatch '^[a-f0-9]{64}$' -or $probe.probe_bytes -le 0) { throw 'Compiled diagnostic binary identity missing' }
+        foreach ($path in @((Join-Path $source 'build/Release/cpv_visual_probe.exe'),(Join-Path $evidence $probe.probe_file))) {
+            [void](Assert-Plain $path)
+            if ((Get-Item -LiteralPath $path).Length -ne $probe.probe_bytes -or (Digest $path) -cne $probe.probe_sha256) { throw 'Compiled diagnostic probe bytes changed' }
+        }
+    } elseif ($probe.targets_sha256 -cne '' -or $probe.probe_sha256 -cne '' -or $probe.probe_bytes -ne 0) { throw 'Diagnostic build identity recorded before successful build' }
+}
+function Record-InspectionBuild($ledger) {
+    $probe=$ledger.harness.inspection_probe
+    $audit=Join-Path $evidence $probe.targets_file
+    [void](Assert-Plain $audit)
+    if ((Get-Item -LiteralPath $audit).Length -ne 2259 -or (Digest $audit) -cne $inspectionAuditHash) { throw 'Compiled target configuration differs from the pinned diagnostic-only override' }
+    $binary=Join-Path $source 'build/Release/cpv_visual_probe.exe';[void](Assert-Plain $binary)
+    $saved=Join-Path $evidence $probe.probe_file
+    if (Test-Path -LiteralPath $saved) { throw 'Fresh diagnostic binary evidence required' }
+    Copy-Item -LiteralPath $binary -Destination $saved
+    $probe.targets_sha256=Digest $audit;$probe.probe_sha256=Digest $binary;$probe.probe_bytes=(Get-Item -LiteralPath $binary).Length
+    Assert-InspectionProbe $ledger $true
+}
+
 function Api([string]$path,[Diagnostics.Stopwatch]$WaitClock=$null) {
     if (!$path.StartsWith('/') -or $path.Contains('://')) { throw 'Invalid API path' }
     $timeout=60
@@ -441,6 +653,9 @@ function Assert-BinaryInventory($ledger) {
         [void](Assert-Plain $file)
         if ((Get-Item -LiteralPath $file).Length -ne $row.bytes -or (Digest $file) -cne $row.sha256) { throw "Qualified tool bytes changed: $($row.file)" }
     }
+    $probes=@($rows | Where-Object { $_.file -ceq 'cpv_visual_probe.exe' })
+    if ($probes.Count -ne 1 -or $probes[0].sha256 -cne $ledger.harness.inspection_probe.probe_sha256 -or
+        $probes[0].bytes -ne $ledger.harness.inspection_probe.probe_bytes) { throw 'Diagnostic probe does not match the qualified tool inventory' }
 }
 [void](Assert-Plain $workspace $true)
 [void](Assert-Plain $control $true)
@@ -498,6 +713,7 @@ if ($Phase -ceq 'Capture') {
         $fixtureRows+=[ordered]@{id=$fixture.id;name=$fixture.name;digest='sha256:'+$fixture.sha256;run_id=$originalRun;revision=$subject}
         $contextArtifacts+=[ordered]@{name=$fixture.name;id=$fixture.id;sha256=$fixture.sha256}
     }
+    $inspectionProbe=Prepare-InspectionProbe
     $context=[ordered]@{schema_version=1;mode='windows_continuation';subject_revision=$subject;producer_run_id=$originalRun;producer_run_attempt=$originalAttempt;
         producer_linux_job_id=$linuxJob;producer_windows_job_id=$windowsJob;execution_run_id=$env:GITHUB_RUN_ID;execution_run_attempt=$env:GITHUB_RUN_ATTEMPT;
         execution_revision=$env:GITHUB_SHA;source_exe_sha256=$exeHash;artifacts=$contextArtifacts}
@@ -511,13 +727,14 @@ if ($Phase -ceq 'Capture') {
         source=$sourceIdentity;identity=[ordered]@{captured_exe_sha256=$exeHash;installed_exe_sha256='';final_exe_sha256='';
             captured_manifest_sha256=$sourceIdentity.source_manifest_sha256;final_manifest_sha256=''};
         harness=[ordered]@{original_sha256=$originalHarness;numeric_fix_sha256=$numericFix;fixed_sha256=Digest (Join-Path $control 'tests/avif_performance_windows.ps1');
-            provenance_mode='explicit_producer_context';files=$scriptRows};
+            provenance_mode='explicit_producer_context';files=$scriptRows;inspection_probe=$inspectionProbe};
         tool_build=[ordered]@{revision=$subject;ctest_tests=0;ctest_passed=0;ctest_failed=0;ctest_skipped=0;ctest_disabled=0;binary_inventory_sha256=''};
         fixture_artifacts=$fixtureRows;gate_counts=[ordered]@{linux=102;windows_prefix=7;windows_tail=44};
         audit=[ordered]@{context_sha256=$contextHash;runner_id=2;runner_name=$runnerName;
             input_capture=[ordered]@{run_id=$inputRunId;revision=$inputRevision;job_id=$inputJobId;
                 artifact_id=$inputArtifactId;name=$inputMetadata.name;digest='sha256:'+$inputSha};
             original_linux_workflow_steps=213;prefix_gate_names=$prefixGates;tail_gate_names=$tailGates}}
+    Assert-InspectionProbe $ledger
     Write-Json $ledgerPath $ledger
     "CPV_QUALIFICATION_CONTEXT_PATH=$contextPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
     "CPV_QUALIFICATION_CONTEXT_SHA256=$contextHash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -527,6 +744,7 @@ if ($Phase -ceq 'Capture') {
 $ledger=Read-Ledger
 Assert-ControlAndSource
 Assert-ScriptIdentities $ledger
+Assert-InspectionProbe $ledger ($Phase -cne 'Restore')
 $identity=Assert-Bundle
 foreach ($key in @('candidate_sha256','source_manifest_sha256','release_pe_sha256','exe_sha256','exe_bytes','source_files')) {
     if ($ledger.source.$key -cne $identity[$key]) { throw "Captured bundle identity changed: $key" }
@@ -540,6 +758,7 @@ if ($Phase -ceq 'Restore') {
     [void](Assert-Plain $installed)
     Copy-Item -LiteralPath (Join-Path $capture 'ClassicPhotoViewer.exe') -Destination $installed -Force
     if ((Digest $installed) -cne $exeHash -or (Get-Item -LiteralPath $installed).Length -ne $exeBytes) { throw 'Original EXE restoration mismatch' }
+    Record-InspectionBuild $ledger
     $binaries=@()
     foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $source 'build/Release') -File -Filter '*.exe' | Sort-Object Name)) {
         [void](Assert-Plain $file.FullName)
