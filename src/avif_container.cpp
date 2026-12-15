@@ -29,6 +29,11 @@ Av1Config parse_av1_config(Bytes b){
         const auto& o=c.obus[i];
         if(o.type==1&&i!=0)bad("AVIF av1C sequence header order/count");
         if(o.type==1&&!o.payload_size)bad("AVIF empty config sequence header");
+        if(o.type==1){
+            if(o.payload_size>65536)bad("AVIF config sequence header budget");
+            const auto payload=b.subspan(4+o.payload_offset,o.payload_size);
+            c.sequence_payload.assign(payload.begin(),payload.end());
+        }
     }
     return c;
 }
@@ -108,5 +113,49 @@ AvifPrimary parse_avif_primary(Bytes b){
     }
     if(sequence!=1||!frame)bad("AVIF requires one sequence header and frame framing");
     return out;
+}
+
+void validate_avif_direct_headers(const AvifPrimary& p,const Av1Sequence& s,const Av1FramePrefix& f){
+    const auto& c=p.config;
+    if(c.profile!=s.profile||c.level!=s.level||c.tier!=bool(s.tier)||c.depth!=s.depth||
+       c.monochrome!=bool(s.mono)||c.subsampling_x!=bool(s.sx)||c.subsampling_y!=bool(s.sy)||
+       c.chroma_position!=s.chroma_position)
+        bad("AVIF av1C/sequence format disagreement");
+    // AV1 chroma location 3 is reserved; do not admit it for rendering.
+    if(s.chroma_position>2)bad("AVIF reserved chroma position");
+    if(!f.upscaled_width||!f.width||!f.height||f.width>f.upscaled_width||
+       f.upscaled_width>s.max_width||f.height>s.max_height)
+        bad("AVIF invalid frame geometry");
+    if(p.width!=f.upscaled_width||p.height!=f.height)
+        bad("AVIF ispe/visible frame geometry disagreement");
+    if(f.render_width!=f.upscaled_width||f.render_height!=f.height)
+        unsupported("AVIF render-size scaling deferred");
+    if(!p.pixel_depths.empty()&&(p.pixel_depths.size()!=(s.mono?1u:3u)||
+       !std::all_of(p.pixel_depths.begin(),p.pixel_depths.end(),[&](auto d){return d==s.depth;})))
+        bad("AVIF pixi/sequence format disagreement");
+}
+AvifDirectHeaders inspect_avif_direct_headers(const AvifPrimary& p){
+    const Bytes data(p.data);
+    // Reindex to make the API safe even when handed a caller-constructed primary.
+    const auto obus=parse_av1_obus(data);
+    const Av1Obu* seq=nullptr;const Av1Obu* frame=nullptr;
+    for(const auto& o:obus){
+        if(o.temporal_id||o.spatial_id)unsupported("AVIF layered direct header deferred");
+        if(o.type==1){if(seq||frame)bad("AVIF direct sequence order/count");seq=&o;}
+        if(o.type==3||o.type==6){if(!seq||frame)bad("AVIF direct frame order/count");frame=&o;}
+    }
+    if(!seq||!frame)bad("AVIF direct sequence/frame required");
+    const auto payload=data.subspan(seq->payload_offset,seq->payload_size);
+    if(!p.config.sequence_payload.empty()&&
+       !std::equal(payload.begin(),payload.end(),p.config.sequence_payload.begin(),p.config.sequence_payload.end()))
+        unsupported("AVIF nonidentical config sequence header deferred");
+    try{
+        AvifDirectHeaders h;
+        h.sequence=parse_av1_sequence(payload);
+        h.frame=parse_av1_frame_prefix(data.subspan(frame->payload_offset,frame->payload_size),h.sequence);
+        validate_avif_direct_headers(p,h.sequence,h.frame);
+        return h;
+    }catch(const Av1SequenceUnsupported& e){throw AvifUnsupported(e.what());}
+     catch(const Av1FrameUnsupported& e){throw AvifUnsupported(e.what());}
 }
 }

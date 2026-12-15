@@ -160,7 +160,7 @@ $rows = @()
 foreach ($row in $manifest.positive) {
     $src = Source $row
     Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-    $raw = & $probe $src $out
+    $raw = & $probe $src $out --validate-direct-header
     if ($LASTEXITCODE -ne 0) { throw "AVIF native probe failed: $src" }
     $got = $raw | ConvertFrom-Json
     $want = $row.expected

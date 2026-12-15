@@ -1,5 +1,6 @@
 #pragma once
 #include "av1_obu.hpp"
+#include "av1_frame_prefix.hpp"
 #include "heif_typed.hpp"
 #include <stdexcept>
 namespace cpv {
@@ -8,6 +9,7 @@ struct Av1Config {
     std::uint8_t profile{},level{},depth{},chroma_position{},delay_minus_one{};
     bool tier{},monochrome{},subsampling_x{},subsampling_y{},delay_present{};
     std::vector<Av1Obu> obus; // offsets relative to configOBUs, after 4-byte record
+    std::vector<std::uint8_t> sequence_payload; // optional config sequence header, bounded
 };
 // Record syntax only; matching the sequence header is a later gate.
 Av1Config parse_av1_config(std::span<const std::uint8_t> bytes);
@@ -25,4 +27,9 @@ struct AvifPrimary {
 // Unsupported features throw AvifUnsupported; malformed syntax throws runtime_error.
 // Shared HEIF graph parser retains its existing syntax/scope exceptions.
 AvifPrimary parse_avif_primary(std::span<const std::uint8_t> bytes);
+// Direct header admission only: no item graph, container colour or pixel decoding.
+// Compare declared format and visible (post-superres, pre-transform) geometry.
+void validate_avif_direct_headers(const AvifPrimary&,const Av1Sequence&,const Av1FramePrefix&);
+struct AvifDirectHeaders { Av1Sequence sequence; Av1FramePrefix frame; };
+AvifDirectHeaders inspect_avif_direct_headers(const AvifPrimary&);
 }

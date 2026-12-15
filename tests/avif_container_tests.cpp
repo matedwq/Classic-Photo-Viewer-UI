@@ -64,5 +64,31 @@ int main(){try{
     o={};o.data={0x32,1,0};invalid([&]{(void)cpv::parse_avif_primary(fixture(o));});
     o={};o.data={0x0a,1,0,0x0a,1,0,0x32,1,0};invalid([&]{(void)cpv::parse_avif_primary(fixture(o));});
     o={};o.data={0x0a,1,0,0x32,5,0};invalid([&]{(void)cpv::parse_avif_primary(fixture(o));});
+    // Direct-header reconciliation tests: use known declarations, including
+    // coded versus upscaled width. Container structure remains separately tested.
+    cpv::AvifPrimary p;p.width=33;p.height=17;p.config=cpv::parse_av1_config(config());p.pixel_depths={8,8,8};
+    cpv::Av1Sequence s;s.depth=8;s.sx=s.sy=1;s.max_width=33;s.max_height=17;
+    cpv::Av1FramePrefix f;f.width=29;f.upscaled_width=f.render_width=33;f.height=f.render_height=17;f.use_superres=1;
+    cpv::validate_avif_direct_headers(p,s,f);
+    for(unsigned n=0;n<8;++n){
+        auto q=p;
+        switch(n){case 0:++q.config.profile;break;case 1:++q.config.level;break;case 2:q.config.tier=true;break;
+            case 3:q.config.depth=10;break;case 4:q.config.monochrome=true;break;case 5:q.config.subsampling_x=false;break;
+            case 6:q.config.subsampling_y=false;break;case 7:q.config.chroma_position=1;break;}
+        invalid([&]{cpv::validate_avif_direct_headers(q,s,f);});
+    }
+    auto q=p;q.width=f.width;invalid([&]{cpv::validate_avif_direct_headers(q,s,f);});
+    q=p;++q.height;invalid([&]{cpv::validate_avif_direct_headers(q,s,f);});
+    q=p;q.pixel_depths[0]=12;invalid([&]{cpv::validate_avif_direct_headers(q,s,f);});
+    q=p;q.pixel_depths.pop_back();invalid([&]{cpv::validate_avif_direct_headers(q,s,f);});
+    auto ff=f;ff.width=34;invalid([&]{cpv::validate_avif_direct_headers(p,s,ff);});
+    ff=f;ff.render_width=32;unsupported([&]{cpv::validate_avif_direct_headers(p,s,ff);});
+    auto ss=s;ss.max_width=32;invalid([&]{cpv::validate_avif_direct_headers(p,ss,f);});
+    ss=s;ss.chroma_position=3;q=p;q.config.chroma_position=3;invalid([&]{cpv::validate_avif_direct_headers(q,ss,f);});
+    check(h.sequence_payload==B({9}));
+    p.data={0x32,1,0};invalid([&]{(void)cpv::inspect_avif_direct_headers(p);});
+    p.data={0x0a,1,0,0x32,1,0};p.config.sequence_payload={1};
+    unsupported([&]{(void)cpv::inspect_avif_direct_headers(p);});
+    std::cout<<"AVIF direct header reconciliation: format, post-superres geometry, render scope, config sequence and negatives PASS\n";
     std::cout<<"AVIF direct primary: av1C fields, mdat/idat reordered extents, OBU framing, properties, invalid/unsupported separation PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

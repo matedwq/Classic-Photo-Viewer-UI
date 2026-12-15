@@ -981,7 +981,7 @@ def main():
                         stem+" independent decoded planes")
                 output = root/"native.obu"
                 output.unlink(missing_ok=True)
-                got = json.loads(run([probe,src,output]))
+                got = json.loads(run([probe,src,output,"--validate-direct-header"]))
                 require(got==expected, f"{stem} native metadata differs: {got} != {expected}")
                 require(output.read_bytes()==payload and src.read_bytes()==data,stem+" native bytes/source")
                 sequence_expected=native_sequence_expected(root/(stem+"-trace.log"),conf,fmt,profile,still)
