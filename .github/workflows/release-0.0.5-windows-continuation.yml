@@ -126,7 +126,8 @@ jobs:
       working-directory: ${{ env.CPV_SOURCE }}
       run: |
         $ErrorActionPreference = 'Stop'
-        & $env:CPV_CMAKE -S . -B build -G 'Visual Studio 17 2022' -A x64
+        $inspectionInclude = Join-Path (Join-Path $env:GITHUB_WORKSPACE $env:CPV_EVIDENCE) 'inspection-probe.cmake'
+        & $env:CPV_CMAKE -S . -B build -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_PROJECT_TOP_LEVEL_INCLUDES=$inspectionInclude"
         if ($LASTEXITCODE -ne 0) { throw 'Fresh b8a configure failed' }
         & $env:CPV_CMAKE --build build --config Release --parallel 4
         if ($LASTEXITCODE -ne 0) { throw 'Fresh b8a tools build failed' }
@@ -672,6 +673,13 @@ jobs:
           ${{ env.CPV_EVIDENCE }}/avif-performance-numeric.json
           ${{ env.CPV_EVIDENCE }}/cpv-reference-fixture.bmp
           ${{ env.CPV_EVIDENCE }}/visual_report.txt
+          ${{ env.CPV_EVIDENCE }}/inspection-probe-main.cpp
+          ${{ env.CPV_EVIDENCE }}/inspection-probe.cmake
+          ${{ env.CPV_EVIDENCE }}/inspection-probe-targets.tsv
+          ${{ env.CPV_EVIDENCE }}/inspection-probe.exe
+          ${{ env.CPV_EVIDENCE }}/inspection-expect.tsv
+          ${{ env.CPV_EVIDENCE }}/inspection-source-sha256.tsv
+          ${{ env.CPV_EVIDENCE }}/inspection-gui-digests.tsv
         include-hidden-files: true
         if-no-files-found: error
         compression-level: 6
@@ -700,4 +708,11 @@ jobs:
           ${{ env.CPV_EVIDENCE }}/cpv-reference-fixture.bmp
           ${{ env.CPV_SOURCE }}/build/Testing/Temporary/*.log
           ${{ env.CPV_SOURCE }}/build/avif-performance-numeric/**
+          ${{ env.CPV_EVIDENCE }}/inspection-probe-main.cpp
+          ${{ env.CPV_EVIDENCE }}/inspection-probe.cmake
+          ${{ env.CPV_EVIDENCE }}/inspection-probe-targets.tsv
+          ${{ env.CPV_EVIDENCE }}/inspection-probe.exe
+          ${{ env.CPV_EVIDENCE }}/inspection-expect.tsv
+          ${{ env.CPV_EVIDENCE }}/inspection-source-sha256.tsv
+          ${{ env.CPV_EVIDENCE }}/inspection-gui-digests.tsv
         if-no-files-found: warn
