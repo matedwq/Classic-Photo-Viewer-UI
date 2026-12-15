@@ -211,4 +211,75 @@ Av1GrainTemplate av1_grain_template(unsigned depth,unsigned seed,unsigned scale_
     }
     return t;
 }
+std::vector<std::uint16_t> av1_apply_grain_plane(const Av1GrainApply& a,
+    std::span<const std::uint16_t> src,std::span<const std::uint16_t> luma,
+    const Av1GrainTemplate& t,std::span<const std::uint8_t> scale){
+    if(!depth_ok(a.depth)||a.seed>65535||!a.width||!a.height||a.width>65536||a.height>65536||
+       std::uint64_t(a.width)*a.height>128ull*1024*1024||a.plane>2||a.sx>1||a.sy>a.sx||
+       (!a.plane&&(a.sx||a.sy||a.from_luma))||a.scaling_shift<8||a.scaling_shift>11||
+       a.chroma_mult< -128||a.chroma_mult>127||a.luma_mult< -128||a.luma_mult>127||
+       a.offset< -256||a.offset>255||scale.size()!=(1u<<a.depth))
+        throw std::runtime_error("AV1 grain application context");
+    const unsigned w=(a.width+a.sx)>>a.sx,h=(a.height+a.sy)>>a.sy;
+    const unsigned max=(1u<<a.depth)-1;
+    const int bound=128<<(a.depth-8);
+    if(src.size()!=std::size_t(w)*h||luma.size()!=(a.plane?std::size_t(a.width)*a.height:0)||
+       t.width!=(a.sx?44u:82u)||t.height!=(a.sy?38u:73u)||t.samples.size()!=t.width*t.height||
+       std::any_of(src.begin(),src.end(),[&](auto v){return v>max;})||
+       std::any_of(luma.begin(),luma.end(),[&](auto v){return v>max;})||
+       std::any_of(t.samples.begin(),t.samples.end(),[&](int v){return v< -bound||v>=bound;}))
+        throw std::runtime_error("AV1 grain application samples");
+    std::vector<std::uint16_t> out(src.size());
+    const unsigned bw=32u>>a.sx,bh=32u>>a.sy;
+    const int lo=a.restricted?16<<(a.depth-8):0;
+    const int hi=a.restricted?((!a.plane||a.identity)?235:240)<<(a.depth-8):int(max);
+    auto row_state=[&](unsigned r){
+        return static_cast<std::uint16_t>(a.seed^(((r*37+178)&255)<<8)^((r*173+105)&255));
+    };
+    auto sample=[&](unsigned random,unsigned x,unsigned y){
+        const unsigned tx=3+(2u>>a.sx)*(3+(random>>4))+x;
+        const unsigned ty=3+(2u>>a.sy)*(3+(random&15))+y;
+        return int(t.samples[ty*t.width+tx]);
+    };
+    auto blend=[&](int previous,int current,unsigned i,unsigned sub){
+        const int prev_weight=sub?23:i?17:27;
+        const int cur_weight=sub?22:i?27:17;
+        return std::clamp(round_shift(previous*prev_weight+current*cur_weight,5),-bound,bound-1);
+    };
+    for(unsigned y0=0;y0<h;y0+=bh){
+        const unsigned row=y0/bh;
+        auto state=row_state(row),above_state=row_state(row?row-1:0);
+        unsigned left=0,upper_left=0;
+        for(unsigned x0=0;x0<w;x0+=bw){
+            const unsigned current=av1_grain_random(state,8);
+            const bool has_top=a.overlap&&row!=0;
+            const unsigned above=has_top?av1_grain_random(above_state,8):0;
+            const unsigned nx=std::min(bw,w-x0),ny=std::min(bh,h-y0);
+            for(unsigned y=0;y<ny;++y)for(unsigned x=0;x<nx;++x){
+                const bool hor=a.overlap&&x0&&x<(2u>>a.sx);
+                const bool ver=has_top&&y<(2u>>a.sy);
+                int noise=sample(current,x,y);
+                if(hor)noise=blend(sample(left,x+bw,y),noise,x,a.sx);
+                if(ver){
+                    int top=sample(above,x,y+bh);
+                    if(hor)top=blend(sample(upper_left,x+bw,y+bh),top,x,a.sx);
+                    noise=blend(top,noise,y,a.sy);
+                }
+                const auto pos=std::size_t(y0+y)*w+x0+x;
+                int value=src[pos];
+                if(a.plane){
+                    const unsigned lx=(x0+x)<<a.sx,ly=(y0+y)<<a.sy;
+                    const auto k=std::size_t(ly)*a.width+lx;
+                    int avg=luma[k];
+                    if(a.sx)avg=(avg+luma[std::size_t(ly)*a.width+std::min(lx+1,a.width-1)]+1)/2;
+                    value=a.from_luma?avg:std::clamp(floor_shift(avg*a.luma_mult+int(src[pos])*a.chroma_mult,6)+
+                        a.offset*(1<<(a.depth-8)),0,int(max));
+                }
+                out[pos]=static_cast<std::uint16_t>(std::clamp(int(src[pos])+round_shift(int(scale[value])*noise,a.scaling_shift),lo,hi));
+            }
+            left=current;upper_left=above;
+        }
+    }
+    return out;
+}
 }

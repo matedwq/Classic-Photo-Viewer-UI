@@ -34,6 +34,20 @@ int main(int argc,char**argv){try{
                 if(p&&yl)l=cpv::av1_grain_template(d,seed,shift,lag,cs,0,0,0,y);
                 auto a=cpv::av1_grain_template(d,seed,shift,lag,cs,p,sx,sy,p?std::span<const int>(c):std::span<const int>(y),p&&yl?&l:nullptr);
                 out<<"G";for(auto v:a.samples)out<<' '<<v;out<<'\n';
+            }else if(mode=='A'){
+                cpv::Av1GrainApply a;unsigned ov,clip,id,fl;
+                check(bool(in>>a.depth>>a.seed>>a.width>>a.height>>a.plane>>a.sx>>a.sy>>a.scaling_shift>>ov>>clip>>id>>fl>>a.chroma_mult>>a.luma_mult>>a.offset)
+                    &&a.width&&a.width<=128&&a.height&&a.height<=128&&a.sx<=1&&a.sy<=1&&(a.depth==8||a.depth==10||a.depth==12)&&ov<=1&&clip<=1&&id<=1&&fl<=1);
+                a.overlap=ov;a.restricted=clip;a.identity=id;a.from_luma=fl;
+                cpv::Av1GrainTemplate g;g.width=a.sx?44:82;g.height=a.sy?38:73;g.samples.resize(g.width*g.height);
+                std::vector<std::uint8_t> scale(1u<<a.depth);
+                std::vector<std::uint16_t> src(std::size_t((a.width+a.sx)>>a.sx)*((a.height+a.sy)>>a.sy)),luma(a.plane?std::size_t(a.width)*a.height:0);
+                for(auto& v:g.samples){int z;check(bool(in>>z)&&z>=-2048&&z<=2047);v=static_cast<std::int16_t>(z);}
+                for(auto& v:scale){unsigned z;check(bool(in>>z)&&z<=255);v=static_cast<std::uint8_t>(z);}
+                for(auto& v:src){unsigned z;check(bool(in>>z)&&z<(1u<<a.depth));v=static_cast<std::uint16_t>(z);}
+                for(auto& v:luma){unsigned z;check(bool(in>>z)&&z<(1u<<a.depth));v=static_cast<std::uint16_t>(z);}
+                const auto output=cpv::av1_apply_grain_plane(a,src,luma,g,scale);
+                out<<"A";for(auto v:output)out<<' '<<v;out<<'\n';
             }else check(false);
             ++count;
         }
@@ -59,5 +73,17 @@ int main(int argc,char**argv){try{
     reject([&]{cpv::av1_grain_scaling(9,x,y);});
     reject([&]{cpv::av1_grain_template(8,1,4,0,6,0,0,0,{});});
     reject([&]{cpv::av1_grain_template(8,1,0,4,6,0,0,0,{});});
-    std::cout<<"AV1 grain random, scaling and template primitives PASS\n";return 0;
+    cpv::Av1GrainApply cfg;cfg.depth=8;cfg.width=33;cfg.height=33;cfg.scaling_shift=8;
+    cpv::Av1GrainTemplate g{82,73,std::vector<std::int16_t>(82*73,32)};
+    std::vector<std::uint16_t> src(33*33,100);
+    std::vector<std::uint8_t> scale(256,128);
+    auto pixels=cpv::av1_apply_grain_plane(cfg,src,{},g,scale);
+    check(std::all_of(pixels.begin(),pixels.end(),[](auto v){return v==116;}));
+    cfg.overlap=true;pixels=cpv::av1_apply_grain_plane(cfg,src,{},g,scale);
+    check(pixels[0]==116&&pixels[32]==122&&pixels[32*33+32]==131&&src[0]==100);
+    cfg.restricted=true;std::fill(src.begin(),src.end(),255);
+    pixels=cpv::av1_apply_grain_plane(cfg,src,{},g,scale);
+    check(std::all_of(pixels.begin(),pixels.end(),[](auto v){return v==235;}));
+    reject([&]{cpv::av1_apply_grain_plane(cfg,std::span<const std::uint16_t>(src).first(1),{},g,scale);});
+    std::cout<<"AV1 grain random, scaling, template and application primitives PASS\n";return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -1010,9 +1010,11 @@ int cpv_sgr_case_16(int d,int w,int h,int edges,int set,const int *c,const int *
 #if BITDEPTH == 8
 #define CPV_GRAIN cpv_grain_8
 #define CPV_RANDOM cpv_grain_random_8
+#define CPV_APPLY cpv_grain_apply_8
 #else
 #define CPV_GRAIN cpv_grain_16
 #define CPV_RANDOM cpv_grain_random_16
+#define CPV_APPLY cpv_grain_apply_16
 #endif
 /* Match the reference build's strict missing-prototypes policy for both
    bit-depth translation units. These are test-only bridge declarations. */
@@ -1039,6 +1041,43 @@ void CPV_GRAIN(int depth,int seed,int shift,int lag,int cs,int p,int sx,int sy,i
     printf("G");
     for(int j=0;j<(sy?38:73);j++)for(int i=0;i<(sx?44:82);i++)
         printf(" %d",(int)(p?uv[j][i]:y[j][i]));
+    putchar(10);
+}
+"""
+    s+=r"""
+void CPV_APPLY(const int *a,const int *g,const int *sc,const int *input,const int *lum);
+void CPV_APPLY(const int *a,const int *g,const int *sc,const int *input,const int *lum) {
+    const int depth=a[0],seed=a[1],w=a[2],h=a[3],p=a[4],sx=a[5],sy=a[6];
+    const int pw=(w+sx)>>sx,ph=(h+sy)>>sy;
+#if BITDEPTH != 8
+    const int bitdepth_max=(1<<depth)-1;
+#endif
+    Dav1dFilmGrainData data={0};
+    data.seed=seed;data.scaling_shift=a[7];data.overlap_flag=a[8];data.clip_to_restricted_range=a[9];
+    data.chroma_scaling_from_luma=a[11];
+    if(p){data.uv_mult[p-1]=a[12];data.uv_luma_mult[p-1]=a[13];data.uv_offset[p-1]=a[14];}
+    entry grain[GRAIN_HEIGHT][GRAIN_WIDTH]={0};
+    uint8_t scaling[SCALING_SIZE];
+    // Test bridge padding, not part of the visible comparison. The reference
+    // needs aligned stride and the horizontally extended luma edge.
+    pixel src[128*128]={0},dst[128*128]={0},luma[160*128]={0};
+    const int tw=sx?44:82,th=sy?38:73;
+    for(int y=0;y<th;y++)for(int x=0;x<tw;x++)grain[y][x]=g[y*tw+x];
+    for(int i=0;i<(1<<depth);i++)scaling[i]=sc[i];
+    for(int y=0;y<ph;y++)for(int x=0;x<pw;x++)src[y*128+x]=input[y*pw+x];
+    if(p)for(int y=0;y<h;y++){
+        for(int x=0;x<w;x++)luma[y*160+x]=lum[y*w+x];
+        luma[y*160+w]=luma[y*160+w-1];
+    }
+    const int bh=32>>sy;
+    for(int y=0;y<ph;y+=bh){
+        const int n=imin(bh,ph-y);
+        if(!p)fgy_32x32xn_c(dst+y*128,src+y*128,128*sizeof(pixel),&data,pw,scaling,grain,n,y/bh HIGHBD_TAIL_SUFFIX);
+        else fguv_32x32xn_c(dst+y*128,src+y*128,128*sizeof(pixel),&data,pw,scaling,grain,n,y/bh,
+                 luma+(y<<sy)*160,160*sizeof(pixel),p-1,a[10],sx,sy HIGHBD_TAIL_SUFFIX);
+    }
+    printf("A");
+    for(int y=0;y<ph;y++)for(int x=0;x<pw;x++)printf(" %u",(unsigned)dst[y*128+x]);
     putchar(10);
 }
 """
@@ -2235,6 +2274,90 @@ int main(int argc,char**argv){
             "depths":[8,10,12],"lags":[0,1,2,3],"gaussian_shifts":[0,1,2,3],"coefficient_shifts":[6,7,8,9],
             "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(actual),"oracle_sha256":digest(exe.read_bytes())}
     print("Strict independent grain primitives PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+
+def independent_grain_application(build,root,fixtures):
+    source=root/"grain-application-oracle.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern void cpv_grain_apply_8(const int*,const int*,const int*,const int*,const int*);
+extern void cpv_grain_apply_16(const int*,const int*,const int*,const int*,const int*);
+int main(int argc,char**argv){
+    if(argc!=2)return 1;
+    FILE*f=fopen(argv[1],"r");if(!f)return 2;
+    char mode;int count=0;
+    while(fscanf(f," %c",&mode)==1){
+        int a[15],g[5986],sc[4096],src[128*128],lum[128*128];
+        if(mode!='A')return 3;
+        for(int i=0;i<15;i++)if(fscanf(f,"%d",a+i)!=1)return 4;
+        const int d=a[0],w=a[2],h=a[3],p=a[4],sx=a[5],sy=a[6];
+        if((d!=8&&d!=10&&d!=12)||w<1||w>128||h<1||h>128||p<0||p>2||sx<0||sx>1||sy<0||sy>sx)return 5;
+        const int gn=(sx?44:82)*(sy?38:73),n=((w+sx)>>sx)*((h+sy)>>sy);
+        for(int i=0;i<gn;i++)if(fscanf(f,"%d",g+i)!=1)return 6;
+        for(int i=0;i<(1<<d);i++)if(fscanf(f,"%d",sc+i)!=1)return 7;
+        for(int i=0;i<n;i++)if(fscanf(f,"%d",src+i)!=1)return 8;
+        if(p)for(int i=0;i<w*h;i++)if(fscanf(f,"%d",lum+i)!=1)return 9;
+        (d==8?cpv_grain_apply_8:cpv_grain_apply_16)(a,g,sc,src,lum);
+        count++;
+    }
+    return !count||!feof(f)||ferror(stdout)||fclose(f);
+}
+""")
+    exe=root/"grain-application-oracle"
+    link=run(["cc","-O2",source,root/"dav1d-build/src/libdav1d.a","-pthread","-lm","-o",exe],check=False)
+    require(link.returncode==0,"grain application link "+link.stderr.decode(errors="replace")[-4000:])
+    inp=fixtures/"grain-application-vectors.txt";rng=random.Random(0x4150504c);meta=[]
+    coverage=set();changed=0;regions={"interior":0,"horizontal":0,"vertical":0,"corner":0}
+    dims=((1,1),(31,33),(33,31),(65,67),(97,35),(32,32),(63,64),(2,65),(65,2))
+    with inp.open("w",encoding="ascii",newline="\n") as f:
+        for d in (8,10,12):
+            maxv=(1<<d)-1;bound=128<<(d-8)
+            for p,sx,sy,fl in [(0,0,0,0)]+[(p,sx,sy,fl) for p in (1,2) for sx,sy in ((0,0),(1,0),(1,1)) for fl in (0,1)]:
+                for overlap in (0,1):
+                    for clip in (0,1):
+                        for idx,(w,h) in enumerate(dims):
+                            seed=(0,1,65535,0x1234,0x8000)[idx%5]
+                            shift=8+(idx+clip)%4;identity=idx%2
+                            cm,lm,off=((-128,127,-256),(127,-128,255),(64,0,0),(0,64,0),(-17,39,-5))[idx%5]
+                            a=(d,seed,w,h,p,sx,sy,shift,overlap,clip,identity,fl,cm,lm,off)
+                            pw=(w+sx)>>sx;ph=(h+sy)>>sy
+                            g=[rng.randrange(-bound,bound) for _ in range((44 if sx else 82)*(38 if sy else 73))]
+                            sc=[(0,255,rng.randrange(256))[i%3] for i in range(1<<d)]
+                            src=[(0,maxv,rng.randrange(maxv+1),maxv//2)[i%4] for i in range(pw*ph)]
+                            lum=[rng.randrange(maxv+1) for _ in range(w*h)] if p else []
+                            f.write("A "+" ".join(map(str,(*a,*g,*sc,*src,*lum)))+"\n")
+                            meta.append((a,src))
+    expected=run([exe,inp],timeout=240).stdout
+    out=root/"grain-application-native.txt";run([build/"av1_grain_tests","--external-vectors",inp,out],timeout=240)
+    actual=out.read_bytes();(root/"grain-application-reference.txt").write_bytes(expected)
+    aa,bb=actual.splitlines(),expected.splitlines()
+    require(len(aa)==len(bb)==len(meta)==1404,"grain application count")
+    samples=0
+    for i,(x,y,(a,src)) in enumerate(zip(aa,bb,meta)):
+        if x!=y:
+            av,bv=x.split(),y.split()
+            j=next((j for j,(u,v) in enumerate(zip(av,bv)) if u!=v),min(len(av),len(bv)))
+            raise RuntimeError("grain application mismatch "+str(i)+" "+str(a)+" token "+str(j)+" native "+str(av[j:j+1])+" reference "+str(bv[j:j+1]))
+        v=list(map(int,x.split()[1:]));require(x.startswith(b"A ") and len(v)==len(src),"grain application extent")
+        d,seed,w,h,p,sx,sy,shift,ov,clip,identity,fl,cm,lm,off=a
+        pw=(w+sx)>>sx;bw=32>>sx;bh=32>>sy
+        lo=16<<(d-8) if clip else 0
+        hi=(235 if not p or identity else 240)<<(d-8) if clip else (1<<d)-1
+        require(all(lo<=z<=hi for z in v),"grain output range")
+        for k,(old,new) in enumerate(zip(src,v)):
+            if old==new:continue
+            changed+=1;xx=k%pw;yy=k//pw
+            hor=ov and xx>=bw and xx%bw<(2>>sx)
+            ver=ov and yy>=bh and yy%bh<(2>>sy)
+            regions["corner" if hor and ver else "horizontal" if hor else "vertical" if ver else "interior"]+=1
+        samples+=len(v)
+        coverage.update(("depth-"+str(d),"plane-"+str(p),"layout-"+str(sx)+str(sy),"shift-"+str(shift),
+                         "overlap-"+str(ov),"clip-"+str(clip),"identity-"+str(identity),"from-luma-"+str(fl)))
+    require(actual==expected and all(regions.values()) and changed==sum(regions.values()),"grain application coverage")
+    result={"status":"PASS","cases":len(meta),"samples":samples,"changed":changed,"regions":regions,"coverage":sorted(coverage),
+            "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(actual),"oracle_sha256":digest(exe.read_bytes())}
+    print("Strict independent grain application PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def independent_superres(build,root,fixtures):
@@ -6624,6 +6747,7 @@ def main():
         manifest["real_restored_frames"]=real_restored_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         manifest["real_native_rasters"]=real_native_rasters(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         report["grain_primitives"]=manifest["grain_primitives"]=independent_grain(build,root,fixtures)
+        report["grain_application"]=manifest["grain_application"]=independent_grain_application(build,root,fixtures)
         report["superres_kernel"]=manifest["superres_kernel"]=independent_superres(build,root,fixtures)
         manifest["real_superres_frames"]=real_superres_frames(build,root,fixtures,exe,manifest,report,save)
         manifest["real_superres_restoration"]=real_superres_restoration(build,root,fixtures,exe,manifest,report,save)
