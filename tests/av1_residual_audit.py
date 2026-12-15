@@ -3053,6 +3053,163 @@ def real_sgr_halo(build,root,fixtures,manifest,rows,report,save):
     print("Strict real SGR halo qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
     return result
 
+
+def sgr_extended_targets(build,root,fixtures,manifest,exe,report,save):
+    # Independent decoded dispatch determines selection; a native mismatch
+    # in a selected case is fatal, never a reason to try a different file.
+    ff,fp,env=screen_tools(build,manifest["revision"])
+    work=root/"sgr-target-search";work.mkdir()
+    wanted={"depth-8","depth-10","depth-12","plane-0","plane-1","plane-2",
+            "radius-both","radius-1","radius-2","left","right","horizontal-pair",
+            "saved-top","saved-bottom","odd-terminal"}
+    result={"status":"MISMATCH","attempts":[],"rows":[],"files":0,"units":0,
+            "stripes":0,"center_samples":0,"halo_samples":0,"coverage":[],
+            "required_coverage":sorted(wanted),"sets":[]}
+    report["sgr_extended_targets"]=result
+    covered=set();sets=set();identities=set()
+    # Interleave depth and chroma, including odd sizes wider than a nominal
+    # restoration unit plus its half-unit threshold. No injected syntax.
+    cases=[(d,layout,w,h,pattern,crf,speed,usage)
+           for w,h,pattern,crf,speed,usage in (
+               (385,193,0,32,0,"allintra"),(385,193,1,44,0,"allintra"),
+               (513,257,2,32,0,"good"),(385,193,2,44,2,"allintra"),
+               (513,257,0,22,0,"good"),(513,257,1,32,2,"allintra"),
+               (385,193,3,38,0,"good"),(513,257,3,48,0,"allintra"),
+               (513,257,0,44,2,"good"),(385,193,2,22,0,"allintra"))
+           for d in (8,10,12) for layout in ("420","444","422","gray")]
+    result["candidate_limit"]=len(cases)
+    for i,(d,layout,w,h,pattern,crf,speed,usage) in enumerate(cases):
+        if wanted<=covered and len(sets)>=3:break
+        fmt=("gray" if layout=="gray" else "yuv"+layout+"p")
+        if d>8:fmt+=str(d)+"le"
+        name=f"sgr-target-{i:03d}";src=work/(name+".avif");raw=work/(name+".yuv")
+        obu=work/(name+".obu");ivf=work/(name+".ivf")
+        rng=random.Random(0x53475200+i)
+        data=bytearray()
+        for p in range(1 if layout=="gray" else 3):
+            pw=(w+1)//2 if p and layout in ("420","422") else w
+            ph=(h+1)//2 if p and layout=="420" else h
+            coarse=[[rng.randrange(-32,33) for _ in range((pw+15)//16+1)]
+                    for _ in range((ph+15)//16+1)]
+            for y in range(ph):
+                for x in range(pw):
+                    gx,gy=x//16,y//16;fx,fy=x%16,y%16
+                    a=coarse[gy][gx]*(16-fx)+coarse[gy][gx+1]*fx
+                    b=coarse[gy+1][gx]*(16-fx)+coarse[gy+1][gx+1]*fx
+                    t=(a*(16-fy)+b*fy)//256
+                    if pattern==0:z=85+x*75//pw+y*45//ph+t+rng.randrange(-9,10)
+                    elif pattern==1:z=36+((x//27+2*(y//35)+p)%4)*52+t//2+rng.randrange(-12,13)
+                    elif pattern==2:z=128+t+((x+y+p*3)%17-8)*2+rng.randrange(-18,19)
+                    else:z=110+t*2+rng.randrange(-5,6)+((x//8+y//8)%2)*18
+                    v=max(16,min(235,z))<<(d-8)
+                    if d>8:v+=rng.randrange(1<<(d-8))
+                    data.append(v&255)
+                    if d>8:data.append(v>>8)
+        raw.write_bytes(data)
+        cmd=[ff,"-v","error","-y","-f","rawvideo","-pixel_format",fmt,
+             "-video_size",f"{w}x{h}","-framerate","1","-i",raw,
+             "-frames:v","1","-pix_fmt",fmt,"-c:v","libaom-av1","-usage",usage,
+             "-cpu-used",str(speed),"-threads","1","-tiles","1x1","-still-picture","1",
+             "-crf",str(crf),"-b:v","0","-aom-params","enable-restoration=1:enable-intrabc=0:sb-size=64"]
+        if usage=="good":cmd.extend(("-lag-in-frames","0","-g","1"))
+        cmd.extend(("-f","avif",src))
+        attempt={"case":name,"format":fmt,"depth":d,"width":w,"height":h,
+                 "pattern":pattern,"crf":crf,"speed":speed,"usage":usage,
+                 "source_sha256":digest(data),"encoder_command":[str(v) for v in cmd]}
+        result["attempts"].append(attempt)
+        try:
+            enc=run(cmd,env=env,timeout=120,check=False)
+            if enc.returncode:
+                attempt.update(status="ENCODER_REJECTED",error=enc.stderr.decode(errors="replace")[-4000:])
+                continue
+            coded=src.read_bytes()
+            info=json.loads(run([fp,"-v","error","-select_streams","v:0","-show_streams",
+                                 "-show_packets","-show_data_hash","sha256","-of","json",src],env=env).stdout)
+            require(len(info["streams"])==len(info["packets"])==1,"SGR target single packet")
+            st,pkt=info["streams"][0],info["packets"][0]
+            require(st["codec_name"]=="av1" and st["pix_fmt"]==fmt and
+                    (st["width"],st["height"])==(w,h),"SGR target format")
+            pos,size=int(pkt["pos"]),int(pkt["size"]);payload=coded[pos:pos+size]
+            require(pos>=0 and size>0 and len(payload)==size and
+                    pkt["data_hash"].lower()=="sha256:"+digest(payload),"SGR target packet hash")
+            ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",w,h,1,1,1,0)
+                            +struct.pack("<IQ",len(payload),0)+payload)
+            oracle=run([exe,"--threads","1","--framedelay","1","--demuxer","ivf",
+                        "--muxer","null","-i",ivf,"-o","/dev/null"],timeout=90)
+            rm=restoration_map_records(oracle.stdout);sm=sgr_map_records(oracle.stdout)
+            sh=wiener_halo_records(oracle.stdout,marker="SH")
+            units={k[1:] for k in sm if k[0]=="SU"}
+            stripes={k[1:]:v for k,v in sm.items() if k[0]=="RS"}
+            require(units=={k[1:] for k,v in rm.items() if k[0]=="RU" and v[3]==2} and
+                    bool(units)==bool(stripes) and sh.keys()==stripes.keys() and
+                    all(v[:6]==stripes[k][:6] for k,v in sh.items()),"SGR target oracle identity")
+            features=set();case_sets=set()
+            if stripes:features.add("depth-"+str(d))
+            for (p,y,x),v in stripes.items():
+                _,_,_,sw,hh,e,si,*_=v
+                features.update(("plane-"+str(p),"radius-both" if si<10 else "radius-1" if si<14 else "radius-2"))
+                case_sets.add(si)
+                if e&1:features.add("left")
+                if e&2:features.add("right")
+                if e&2 and (p,y,x+sw) in stripes:features.add("horizontal-pair")
+                if e&4:features.add("saved-top")
+                if e&8:features.add("saved-bottom")
+                if hh&1 and not e&8:features.add("odd-terminal")
+                require(all(0<=n<(1<<d) for n in sh[p,y,x][6:]),"SGR target halo range")
+            attempt.update(units=len(units),stripes=len(stripes),coverage=sorted(features),sets=sorted(case_sets))
+            print("SGR target candidate",name,fmt,len(stripes),sorted(features),sorted(case_sets),flush=True)
+            if not (features-covered or (len(sets)<3 and case_sets-sets)):
+                attempt["status"]="NO_NEW_COVERAGE";continue
+            require(digest(coded) not in identities,"duplicate SGR target")
+            identities.add(digest(coded))
+            dst=fixtures/src.name;dst.write_bytes(coded)
+            (root/(name+".reference.txt")).write_bytes(oracle.stdout)
+            entry={"file":dst.name,"sha256":digest(coded),"obu_sha256":digest(payload),
+                   "reference_trace_sha256":digest(oracle.stdout),"format":fmt,"depth":d,
+                   "width":w,"height":h,"status":"MISMATCH","coverage":sorted(features),
+                   "sets":sorted(case_sets),"units":len(units),"stripes":len(stripes),
+                   "center_samples":sum(v[3]*v[4] for v in stripes.values()),
+                   "halo_samples":sum(len(v)-6 for v in sh.values()),"probes":{}}
+            result["rows"].append(entry);attempt["status"]="SELECTED";save()
+            run([build/"avif_container_probe",dst,obu])
+            require(obu.read_bytes()==payload and dst.read_bytes()==coded,"SGR target native payload")
+            expected_map=("".join(k[0]+" "+" ".join(map(str,v))+"\n" for k,v in sorted(rm.items()))+"DONE\n").encode("ascii")
+            expected_sgr=("".join(k[0]+" "+" ".join(map(str,v))+"\n" for k,v in sorted(sm.items()))+"DONE\n").encode("ascii")
+            expected_halo=("".join("SH "+" ".join(map(str,v))+"\n" for _,v in sorted(sh.items()))+"DONE\n").encode("ascii")
+            for mode,expected in (("restoration-map",expected_map),("sgr-map",expected_sgr),("sgr-halo",expected_halo)):
+                native=run([build/"av1_residual_trace_probe",obu,"--"+mode],timeout=90,check=False)
+                (root/(name+"."+mode+"-reference.txt")).write_bytes(expected)
+                (root/(name+"."+mode+"-native.txt")).write_bytes(native.stdout)
+                (root/(name+"."+mode+"-error.txt")).write_bytes(native.stderr)
+                pr={"exit":native.returncode,"native_sha256":digest(native.stdout),
+                    "reference_sha256":digest(expected),"status":"MISMATCH",
+                    "error":native.stderr.decode(errors="replace")[-2000:]}
+                entry["probes"][mode.replace("-","_")]=pr;save()
+                require(native.returncode==0,"SGR target native failed: "+name+" "+mode+" "+pr["error"])
+                if native.stdout!=expected:
+                    aa=native.stdout.splitlines();bb=expected.splitlines()
+                    j=next((j for j,(a,b) in enumerate(zip(aa,bb)) if a!=b),min(len(aa),len(bb)))
+                    av=aa[j].split() if j<len(aa) else [];bv=bb[j].split() if j<len(bb) else []
+                    k=next((k for k,(a,b) in enumerate(zip(av,bv)) if a!=b),min(len(av),len(bv)))
+                    pr["first_difference"]={"line":j,"token":k,"native":[v.decode() for v in av[k:k+1]],
+                                            "reference":[v.decode() for v in bv[k:k+1]]};save()
+                    raise RuntimeError("SGR target mismatch: "+name+" "+mode+" "+str(pr["first_difference"]))
+                pr["status"]="EXACT";save()
+            require(dst.read_bytes()==coded,"SGR target source modified")
+            entry["status"]="EXACT";result["files"]+=1
+            for k in ("units","stripes","center_samples","halo_samples"):result[k]+=entry[k]
+            covered.update(features);sets.update(case_sets)
+            result.update(coverage=sorted(covered),sets=sorted(sets));save()
+        finally:
+            for p in (src,raw,obu,ivf):p.unlink(missing_ok=True)
+            save()
+    require(wanted<=covered and len(sets)>=3 and result["files"]==len(result["rows"]) and
+            result["files"]>=3 and result["halo_samples"]>result["center_samples"]>0,
+            "SGR extended coverage exhausted: "+str(sorted(wanted-covered))+" sets="+str(sorted(sets)))
+    result["status"]="PASS"
+    print("Strict extended real SGR coverage PASS",json.dumps({k:v for k,v in result.items() if k not in ("rows","attempts")},sort_keys=True),flush=True)
+    return result
+
 def real_restoration_map(build,root,fixtures,manifest,rows,report,save):
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"units":0,"wiener_units":0,"sgr_units":0,
             "none_units":0,"stripes":0,"samples":0,"active_files":0,"inactive_files":0,
@@ -5457,6 +5614,7 @@ def main():
         report["sgr_kernel"]=manifest["sgr_kernel"]=independent_sgr(build,root,fixtures)
         manifest["real_sgr_map"]=real_sgr_map(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         manifest["real_sgr_halo"]=real_sgr_halo(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
+        manifest["sgr_extended_targets"]=sgr_extended_targets(build,root,fixtures,manifest,exe,report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

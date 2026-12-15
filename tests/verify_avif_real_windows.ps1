@@ -673,6 +673,39 @@ foreach ($row in $sh.rows) {
     Remove-Item -LiteralPath $resOut,$resErr -Force
 }
 Write-Output "Strict real SGR halo qualification: $($sh.files) files, $($sh.stripes) stripes, $($sh.samples) samples, same-run SHA256 PASS"
+
+$sgt=$manifest.sgr_extended_targets
+$requiredSgr=@('depth-8','depth-10','depth-12','plane-0','plane-1','plane-2','radius-both','radius-1','radius-2','left','right','horizontal-pair','saved-top','saved-bottom','odd-terminal')
+if ($null -eq $sgt -or $sgt.status -ne 'PASS' -or $sgt.files -lt 3 -or @($sgt.rows).Count -ne $sgt.files -or @($sgt.sets).Count -lt 3 -or $sgt.halo_samples -le $sgt.center_samples -or $sgt.center_samples -le 0 -or @($sgt.attempts).Count -gt 120) { throw 'Extended SGR coverage missing' }
+$observedSgr=@();$observedSets=@();$sgrNames=@();$sgrUnits=0;$sgrStripes=0;$sgrCenters=0;$sgrHalos=0
+foreach ($row in $sgt.rows) {
+    if ($row.status -ne 'EXACT' -or $row.units -le 0 -or $row.stripes -le 0 -or $row.halo_samples -le $row.center_samples -or $row.center_samples -le 0 -or $row.file -notmatch '^sgr-target-[0-9]+\.avif$' -or $sgrNames -contains $row.file) { throw 'Extended SGR target reference mismatch' }
+    $sgrNames += $row.file
+    $src=Source $row
+    Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+    $raw=& $probe $src $out
+    if ($LASTEXITCODE -ne 0 -or (Digest $out) -ne $row.obu_sha256) { throw "$src extended SGR payload mismatch" }
+    foreach ($mode in @('restoration-map','sgr-map','sgr-halo')) {
+        $key=$mode.Replace('-','_')
+        $pr=$row.probes.$key
+        if ($null -eq $pr -or $pr.status -ne 'EXACT' -or $pr.exit -ne 0 -or $pr.native_sha256 -ne $pr.reference_sha256) { throw "$src extended SGR oracle mismatch $mode" }
+        $proc=Start-Process -FilePath $resProbe -ArgumentList @(('"{0}"' -f $out),("--"+$mode)) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $resOut -RedirectStandardError $resErr
+        $normalized=[IO.File]::ReadAllText($resOut).Replace([string][char]13+[char]10,[string][char]10)
+        $hash=[Security.Cryptography.SHA256]::Create()
+        try { $resDigest=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($normalized)))).Replace('-','').ToLowerInvariant() }
+        finally { $hash.Dispose() }
+        if ($proc.ExitCode -ne 0 -or $resDigest -ne $pr.reference_sha256) { throw "$src extended SGR mismatch $mode" }
+        Remove-Item -LiteralPath $resOut,$resErr -Force
+    }
+    if ((Digest $src) -ne $row.sha256) { throw "$src extended SGR source modified" }
+    $observedSgr+=@($row.coverage);$observedSets+=@($row.sets)
+    $sgrUnits+=$row.units;$sgrStripes+=$row.stripes;$sgrCenters+=$row.center_samples;$sgrHalos+=$row.halo_samples
+}
+$observedSgr=@($observedSgr | Sort-Object -Unique)
+$observedSets=@($observedSets | Sort-Object -Unique)
+foreach ($feature in $requiredSgr) { if ($observedSgr -notcontains $feature) { throw "Extended SGR coverage missing $feature" } }
+if (($observedSgr -join ',') -ne (@($sgt.coverage | Sort-Object) -join ',') -or ($observedSets -join ',') -ne (@($sgt.sets | Sort-Object) -join ',') -or $sgrUnits -ne $sgt.units -or $sgrStripes -ne $sgt.stripes -or $sgrCenters -ne $sgt.center_samples -or $sgrHalos -ne $sgt.halo_samples) { throw 'Extended SGR aggregate mismatch' }
+Write-Output "Strict extended real SGR coverage: $($sgt.files) files, $($sgt.stripes) stripes, $($sgt.halo_samples) halo samples, same-run SHA256 PASS"
 if (@($manifest.ordinary_intra_skip).Count -ne 2) { throw 'Ordinary intra skip fixture count' }
 foreach ($row in $manifest.ordinary_intra_skip) {
     $expectedPred=if ($row.format -eq 'gray') { 256 } elseif ($row.format -eq 'yuv420p') { 384 } else { throw 'Ordinary skip format' }
@@ -727,7 +760,7 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;filter_intra=$manifest.filter_intra;filter_raster=$manifest.filter_raster;real_filter_raster=$manifest.real_filter_raster;palette_prediction=$manifest.palette_prediction;cfl_prediction=$manifest.cfl_prediction;intrabc_prediction=$manifest.intrabc_prediction;real_intrabc_raster=$manifest.real_intrabc_raster;real_reconstruction=$manifest.real_reconstruction;real_prefilter_frames=$manifest.real_prefilter_frames;deblock_kernel=$manifest.deblock_kernel;deblock_levels=$manifest.deblock_levels;real_deblock_map=$manifest.real_deblock_map;real_deblocked_frames=$manifest.real_deblocked_frames;cdef_kernels=$manifest.cdef_kernels;real_cdef_map=$manifest.real_cdef_map;real_cdef_params=$manifest.real_cdef_params;real_cdef_frames=$manifest.real_cdef_frames;wiener_kernel=$manifest.wiener_kernel;real_restoration_map=$manifest.real_restoration_map;real_wiener_halo=$manifest.real_wiener_halo;wiener_extended_targets=$manifest.wiener_extended_targets;real_wiener_frames=$manifest.real_wiener_frames;sgr_kernel=$manifest.sgr_kernel;real_sgr_map=$manifest.real_sgr_map;real_sgr_halo=$manifest.real_sgr_halo;intrabc_fractional_search=$manifest.intrabc_fractional_search;real_cfl_raster=$manifest.real_cfl_raster;real_palette_prediction=$manifest.real_palette_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;filter_intra=$manifest.filter_intra;filter_raster=$manifest.filter_raster;real_filter_raster=$manifest.real_filter_raster;palette_prediction=$manifest.palette_prediction;cfl_prediction=$manifest.cfl_prediction;intrabc_prediction=$manifest.intrabc_prediction;real_intrabc_raster=$manifest.real_intrabc_raster;real_reconstruction=$manifest.real_reconstruction;real_prefilter_frames=$manifest.real_prefilter_frames;deblock_kernel=$manifest.deblock_kernel;deblock_levels=$manifest.deblock_levels;real_deblock_map=$manifest.real_deblock_map;real_deblocked_frames=$manifest.real_deblocked_frames;cdef_kernels=$manifest.cdef_kernels;real_cdef_map=$manifest.real_cdef_map;real_cdef_params=$manifest.real_cdef_params;real_cdef_frames=$manifest.real_cdef_frames;wiener_kernel=$manifest.wiener_kernel;real_restoration_map=$manifest.real_restoration_map;real_wiener_halo=$manifest.real_wiener_halo;wiener_extended_targets=$manifest.wiener_extended_targets;real_wiener_frames=$manifest.real_wiener_frames;sgr_kernel=$manifest.sgr_kernel;real_sgr_map=$manifest.real_sgr_map;real_sgr_halo=$manifest.real_sgr_halo;sgr_extended_targets=$manifest.sgr_extended_targets;intrabc_fractional_search=$manifest.intrabc_fractional_search;real_cfl_raster=$manifest.real_cfl_raster;real_palette_prediction=$manifest.real_palette_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
 Write-Output "Strict real palette prediction: $($rpPal.files) files, $($rpPal.blocks) blocks, $($rpPal.samples) samples, $($rpPal.tx) TX, same-run traces PASS"
 Write-Output "Strict real partition edge qualification: $($pe.files) files, $($pe.leaves) leaves, same-run traces PASS"
 Write-Output "Strict real transform edge qualification: $($te.files) files, $($te.transforms) predictions including $($te.skipped) skipped blocks, same-run traces PASS"
