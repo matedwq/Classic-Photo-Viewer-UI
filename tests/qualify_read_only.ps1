@@ -12,9 +12,16 @@ param(
     [switch]$Tiff,
     [switch]$Webp,
     [switch]$Heif,
-    [switch]$Avif
+    [switch]$Avif,
+    [string]$QualificationContextPath,
+    [string]$QualificationContextSha256
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'qualification_context.ps1')
+$requiredArtifact=''
+if ($Avif) { $requiredArtifact='AVIF-real-fixtures-P3.3a2.2' }
+elseif ($Heif) { $requiredArtifact='HEIF-windows-fixtures-0.0.5-RC' }
+$qualification=Get-CpvQualificationContext -Path $QualificationContextPath -ExpectedSha256 $QualificationContextSha256 -RequiredArtifact $requiredArtifact
 if ($Progressive -and $Multiscan) { throw 'Select one JPEG fixture mode' }
 if ($Cmyk -and ($Progressive -or $Multiscan)) { throw 'Select one JPEG fixture mode' }
 if ($Progressive -or $Multiscan -or $Cmyk) { $Jpeg = $true }
@@ -50,7 +57,7 @@ if ($Heif -or $Avif) {
     $fixtureFirst = if ($Avif) { '01.avif' } else { '01.heic' }
     $fixtureLast = if ($Avif) { '03.AVIF' } else { '03.HEIF' }
     $manifest = Get-Content -LiteralPath (Join-Path $fixtures 'manifest.json') -Raw | ConvertFrom-Json
-    if ($manifest.revision -cne $env:GITHUB_SHA -or @($manifest.files).Count -ne 4) { throw 'HEIF fixture provenance mismatch' }
+    if ($manifest.revision -cne $qualification.subject_revision -or @($manifest.files).Count -ne 4) { throw 'HEIF fixture provenance mismatch' }
     foreach ($entry in $manifest.files) {
         if ($entry.name -notin @($fixtureFirst,$fixtureLast,'01.bgra','03.bgra')) { throw 'Unexpected HEIF fixture' }
         if ((Get-FileHash -LiteralPath (Join-Path $fixtures $entry.name) -Algorithm SHA256).Hash -ine $entry.sha256) { throw 'HEIF fixture hash mismatch' }
@@ -187,6 +194,8 @@ if ($Heif) { $artifact = Join-Path $build 'readonly-heif-report'; if ($Acl) { $a
 if ($Avif) { $artifact = Join-Path $build 'readonly-avif-report'; if ($Acl) { $artifact = Join-Path $build 'readonly-avif-acl-report' } }
 New-Item -ItemType Directory -Path $artifact -Force | Out-Null
 $savedAcls = @()
+$qualificationPassed=$false
+$mode=$null
 try {
     if ($Acl) {
         # Positive control: same token and same existing normal file/directory,
@@ -347,12 +356,20 @@ public static class CpvQualificationWindows {
     if ($Heif) { Write-Output 'HEIF exact raster, mixed GUI and strict read-only qualification PASS' }
     if ($Avif) { Write-Output 'AVIF exact raster, mixed GUI, Properties, Checksums and strict read-only qualification PASS' }
     Write-Output 'LastAccessTime excluded by design.'
+    $qualificationPassed=$true
 } finally {
     # Restore original test ACLs, directory first. Never touch any user paths.
     $restoreErrors = @()
     for ($i=$savedAcls.Count-1; $i -ge 0; $i--) {
         try { Set-Acl -LiteralPath $savedAcls[$i].Path -AclObject $savedAcls[$i].Acl -ErrorAction Stop }
         catch { $restoreErrors += $_ }
+    }
+    if ($qualification.continuation) {
+        $identityStatus=if ($qualificationPassed -and !$restoreErrors.Count) { 'PASS' } else { 'FAIL' }
+        $identity=[ordered]@{schema_version=1;status=$identityStatus;revision=$qualification.subject_revision;
+            scope='gui_read_only';mode=$mode;acl=[bool]$Acl}
+        Add-CpvQualificationContextFields -Report $identity -Context $qualification
+        $identity | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $reports 'qualification-identity.json') -Encoding UTF8
     }
     Copy-Item -Path (Join-Path $reports '*') -Destination $artifact -Force -ErrorAction SilentlyContinue
     if ($restoreErrors.Count) { throw "Failed to restore $($restoreErrors.Count) generated fixture ACLs" }

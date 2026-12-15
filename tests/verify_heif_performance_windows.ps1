@@ -1,17 +1,22 @@
 # Test-only same-run Windows performance baseline.
-param([Parameter(Mandatory=$true)][string]$BuildDirectory)
+param([Parameter(Mandatory=$true)][string]$BuildDirectory,
+    [string]$QualificationContextPath,[string]$QualificationContextSha256)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'qualification_context.ps1')
+$qualification=Get-CpvQualificationContext -Path $QualificationContextPath -ExpectedSha256 $QualificationContextSha256 -RequiredArtifact 'HEIF-performance-fixtures-0.0.5-RC'
 $build=(Resolve-Path -LiteralPath $BuildDirectory).Path
 $fixtures=Join-Path $build 'heif-performance-fixtures'
 $out=Join-Path $build 'heif-performance-windows'
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 $m=Get-Content -LiteralPath (Join-Path $fixtures 'manifest.json') -Raw | ConvertFrom-Json
-if ($m.revision -cne $env:GITHUB_SHA -or @($m.files).Count -ne 12 -or $m.expected_count -ne 12) { throw 'Fixture revision/count' }
+if ($m.revision -cne $qualification.subject_revision -or @($m.files).Count -ne 12 -or $m.expected_count -ne 12) { throw 'Fixture revision/count' }
 $rows=@()
 $abSummary=$null
 function Save-Report([string]$status) {
     $cpu=(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)
-    [ordered]@{status=$status; revision=$env:GITHUB_SHA; platform=[Environment]::OSVersion.VersionString; cpu=$cpu; items=$rows; ab_summary=$abSummary} |
+    $report=[ordered]@{status=$status; revision=$qualification.subject_revision; platform=[Environment]::OSVersion.VersionString; cpu=$cpu; items=$rows; ab_summary=$abSummary}
+    Add-CpvQualificationContextFields -Report $report -Context $qualification
+    $report |
       ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'report.json') -Encoding UTF8
 }
 # Keep a real Process handle and drain both pipes concurrently; Start-Process on

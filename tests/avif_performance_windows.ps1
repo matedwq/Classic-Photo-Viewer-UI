@@ -1,6 +1,9 @@
 # Same-run independent large AVIF fixtures; Windows PowerShell 5.1 compatible.
-param([Parameter(Mandatory=$true)][string]$BuildDirectory)
+param([Parameter(Mandatory=$true)][string]$BuildDirectory,
+    [string]$QualificationContextPath,[string]$QualificationContextSha256)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'qualification_context.ps1')
+$qualification=Get-CpvQualificationContext -Path $QualificationContextPath -ExpectedSha256 $QualificationContextSha256 -RequiredArtifact 'AVIF-performance-fixtures-0.0.5-RC'
 $build=(Resolve-Path -LiteralPath $BuildDirectory).Path
 $fixtures=Join-Path $build 'avif-performance-fixtures'
 $out=Join-Path $build 'avif-performance-windows'
@@ -10,10 +13,12 @@ $cold='first_decode_in_fresh_process_input_already_read'
 $simd='not_applicable_no_avif_simd'
 $cpu=(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)
 function Save-Report([string]$status) {
-    [ordered]@{schema_version=1;status=$status;revision=$env:GITHUB_SHA;expected_count=4;
+    $report=[ordered]@{schema_version=1;status=$status;revision=$qualification.subject_revision;expected_count=4;
         run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;
         platform=[Environment]::OSVersion.VersionString;processor=$cpu;cold_definition=$cold;
-        simd_comparison=$simd;rows=$rows} | ConvertTo-Json -Depth 14 |
+        simd_comparison=$simd;rows=$rows}
+    Add-CpvQualificationContextFields -Report $report -Context $qualification
+    $report | ConvertTo-Json -Depth 14 |
         Set-Content -LiteralPath (Join-Path $out 'report.json') -Encoding UTF8
 }
 function Assert-Hash([string]$hash) {
@@ -57,7 +62,7 @@ function Measurement($q,$e,[string]$metric) {
         $q.input_sha256 -cne $e.sha256 -or $q.bgra_sha256 -cne $e.reference_sha256) { throw 'Benchmark exact pixels/geometry' }
     if (@($q.decode_ms).Count -ne 3) { throw 'Three decoder timings required' }
     foreach ($value in $q.decode_ms) {
-        if ($value -isnot [int] -and $value -isnot [long] -and $value -isnot [double]) { throw 'Nonnumeric decode timing' }
+        if ($value -isnot [int] -and $value -isnot [long] -and $value -isnot [double] -and $value -isnot [decimal]) { throw 'Nonnumeric decode timing' }
         if ([double]::IsNaN([double]$value) -or [double]::IsInfinity([double]$value) -or $value -le 0 -or $value -gt 600000) {
             throw 'Decode timing range'
         }
@@ -115,17 +120,17 @@ try {
     }
     $manifest=Get-Content -LiteralPath (Join-Path $fixtures 'manifest.json') -Raw | ConvertFrom-Json
     if ($manifest.schema_version -ne 1 -or $manifest.status -cne 'PASS' -or $manifest.scope -cne 'same_run_reference_sdk' -or
-        $manifest.revision -cne $env:GITHUB_SHA -or $manifest.run_id -cne $env:GITHUB_RUN_ID -or
+        $manifest.revision -cne $qualification.subject_revision -or $manifest.run_id -cne $qualification.producer_run_id -or
         $manifest.run_attempt -isnot [string] -or $manifest.run_attempt -cnotmatch '^[1-9][0-9]*$' -or
         $manifest.expected_count -ne 4 -or @($manifest.files).Count -ne 4 -or
         $manifest.cold_definition -cne $cold -or $manifest.simd_comparison -cne $simd -or $manifest.process_contract -cne 'PASS' -or
         $manifest.reference_control.status -cne 'PASS' -or $manifest.reference_control.cases -ne 12 -or
         $manifest.reference_control.pixels -ne 420 -or $manifest.report_file -cne 'reference-report.json') { throw 'Fixture manifest contract' }
-    if ([long]$env:GITHUB_RUN_ATTEMPT -lt [long]$manifest.run_attempt) { throw 'Future Linux performance producer attempt' }
+    if ([long]$qualification.producer_run_attempt -lt [long]$manifest.run_attempt) { throw 'Future Linux performance producer attempt' }
     $referencePath=Fixture $manifest.report_file $manifest.report_sha256
     $reference=Get-Content -LiteralPath $referencePath -Raw | ConvertFrom-Json
     if ($reference.status -cne 'PASS' -or $reference.scope -cne 'same_run_reference_sdk' -or
-        $reference.revision -cne $env:GITHUB_SHA -or $reference.run_id -cne $manifest.run_id -or
+        $reference.revision -cne $qualification.subject_revision -or $reference.run_id -cne $manifest.run_id -or
         $reference.run_attempt -cne $manifest.run_attempt -or @($reference.rows).Count -ne 4) { throw 'Independent report identity' }
     Assert-Hash $reference.reference_report_sha256
     $benchmark=Join-Path $build 'Release\avif_benchmark.exe'
