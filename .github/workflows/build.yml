@@ -1,4 +1,4 @@
-name: 0.0.5 RC native AVIF and full qualification
+name: Native image qualification
 on:
   push:
     branches: [P3.3_native_avif]

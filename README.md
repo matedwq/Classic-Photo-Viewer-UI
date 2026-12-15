@@ -7,7 +7,11 @@
 The former 0.1.1 and 0.1.2 milestones have moved forward. Portable viewer remains a single EXE. The installer and optional independent thumbnail DLL share the native core and qualified format registry. Older development-log entries below are historical; [PROJECT_PLAN.md](docs/PROJECT_PLAN.md) is authoritative.
 
 
-Stable release: [0.0.4](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.4). Active candidate: **0.0.5 RC**, with native still AVIF opening, grids, straight alpha, integral transforms, Properties and read-only GUI integration. Local focused qualification has passed; the candidate requires the full Linux/Windows, sanitizer, performance and exact clean-source EXE gates before publication. Self-contained compressed C++ graphics, no runtime codec dependency, no asset extraction in build. See [project plan](docs/PROJECT_PLAN.md), [current state](docs/CURRENT_STATE.md) and [release scope](docs/RELEASE_0.0.5_README.md).
+Stable release: [0.0.5](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5), published 2026-12-16. **P3.3 is closed for the qualified native still-AVIF scope.** The portable viewer includes AVIF opening, flat grids, straight alpha, supported integral crop/rotation/mirroring, Properties, on-demand Checksums and strict read-only GUI integration. Exact support and exclusions are in the unchanged [release scope](docs/RELEASE_0.0.5_README.md).
+
+Qualification joins the successful Linux job and successful Windows prefix from [original FULL run 49601673456](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49601673456) with [successful Windows continuation 49632224344](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49632224344). The original run remains failed: its PowerShell timing validator rejected Decimal JSON values before the large AVIF benchmark ran. The explicit continuation corrected that validator, retained the original production source and EXE, repeated all 136 native tests and completed every remaining Windows gate. See [current status](docs/STATUS.md) for exact evidence and [publication run 49635630072](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49635630072).
+
+Next: **P6 / 0.0.5.1 — the optional native installer and supported Windows registration**. The viewer remains an independent single EXE with self-contained C++ graphics and no runtime codec dependency. Use focused checks for isolated work; run full regression at completed major stages, shared integration boundaries and RC/release qualification. See the [project plan](docs/PROJECT_PLAN.md) and [current state](docs/CURRENT_STATE.md).
 
 ## Requirements
 - C++23, Windows x64, single statically linked executable, native Win32 UI.
@@ -16,7 +20,7 @@ Stable release: [0.0.4](https://github.com/matedwq/Classic-Photo-Viewer-UI/relea
 - No networking or telemetry. No JPEGsnoop integration or recovery features.
 - Classic layout, keyboard navigation, zoom, fit, rotation, slideshow, file opening and folder navigation; Windows 10 classic Photo Viewer visual reference, original graphics preserved losslessly.
 - Top menu contains **File**, **View**, and **About** (user-approved); Open remains under File. No Print, E-mail, Burn or Delete commands or controls. All tooltips must be English only, independently of system language. The bottom toolbar has seven read-only controls: Zoom, Actual size/Fit, Previous, Slide show, Next, Rotate left, Rotate right.
-- Current milestone: fully autonomous portable EXE. No installer, registry modifications, automatic file associations or changes to the original viewer. Default-viewer registration is deferred until the portable application is stable; use supported Windows mechanisms only. No legacy component removal is planned at this milestone.
+- The 0.0.5 viewer is an independent portable EXE. P6 / 0.0.5.1 adds an optional native installer and documented Windows registration/default-app selection; those installer features are the next release scope. Preserve user choices and the original viewer. Installation/configuration writes remain separate from strict read-only source image access.
 - Original graphics: preserve source icon frames, alpha and image bytes; generate C++ byte arrays and standard PE icon resources from local captures. No historical Windows reference module at application runtime. Compare lossless sizes and verify exact decoded pixels before adopting a native compression scheme.
 - Strict read-only invariant: source image handles are opened with read access only; no source image writes, replacement, deletion, rename, EXIF orientation updates, sidecars, save/export or automatic persistence of transformations. Rotate, mirror, zoom, ICC and HDR transforms operate only on memory/display state. Reopening restores original orientation. No delete or save controls.
 - Read-only acceptance: verify before/after SHA-256, file size, last-write timestamp, embedded metadata and folder contents across viewing, rotation, zoom, navigation, slideshow and exit; test read-only/ACL-denied-write sources. OS-managed last-access timestamps may change independently of the app. Installation/configuration writes are separate from source image access.
@@ -29,12 +33,16 @@ Stable release: [0.0.4](https://github.com/matedwq/Classic-Photo-Viewer-UI/relea
 | P0 | Requirements, build and baseline |
 | P1 | Native classic UI, BMP/DIB, tests |
 | P2 | Native JPEG, PNG/DEFLATE, GIF, TIFF |
-| P3 | Native WebP, HEIF/HEIC, AVIF, JPEG XL |
-| P4 | Native RAW, PSD, EXR, JPEG 2000 and additional formats |
-| P5 | SIMD, asynchronous decode, bounded cache and large images |
-| P6 | ICC, EXIF, HDR, animation and multipage |
-| P7 | Deferred: optional supported default-viewer registration after portable release |
-| P8 | Windows compatibility matrix, hardening, stable release |
+| P3.1–P3.3 | Native WebP, HEIF/HEIC and qualified still AVIF — released through 0.0.5 |
+| P6 | Next: 0.0.5.1 native installer, registration, repair/upgrade/uninstall |
+| P7 | 0.0.5.2 native Windows Thumbnail Provider |
+| P3.4 | 0.0.6 native JPEG XL |
+| P4.1–P4.3 | 0.0.7 DNG/RAW, 0.0.8 Camera RAW, 0.0.9 professional formats |
+| P5 | 0.1.0 whole-project optimization and stabilization |
+
+### Historical P1 checkpoint
+
+The following checkpoint is retained as a historical record. The current release and next milestone are stated above.
 
 Status: P1.2 automatic UI qualification passed (run 48286440692). P1 automatic UI and strict read-only qualification PASS (run 48290102171); P2.1a.1 native JPEG SOF0 synthetic PASS (run 48291868241); P2.1b.1 WIC 12/12 PASS; P2.1b.2 JPEG/BMP GUI integration PASS (run 48293809085); first limited milestone release 0.0.1.0 publication requested; next P2.1c.1; no stable release or verified legacy OS compatibility yet.
 
@@ -49,6 +57,10 @@ Status: P1.2 automatic UI qualification passed (run 48286440692). P1 automatic U
 - [Decoder research / Аудит JPEGSnoop](docs/DECODER_REUSE_AUDIT.md)
 - [Development history / История](docs/HISTORY.md)
 - [New chat handoff / Продолжение в новом чате](docs/HANDOFF.md)
+
+## Historical development log
+
+Entries below describe the branch, versions and decisions at their original checkpoints. They do not override the current release and roadmap above.
 
 The current STATUS and roadmap take precedence over older historical proposals. The active development branch is P1_native_ui_bmp. No automatic merge to main or stable release.
 

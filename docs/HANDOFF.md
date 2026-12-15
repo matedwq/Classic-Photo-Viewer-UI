@@ -1,12 +1,26 @@
 # Продолжение работы в новом чате
 
+## Start here — 0.0.5 Stable published; next P6 / 0.0.5.1 — 2026-12-16
+
+P3.3 is closed for the qualified native still-AVIF scope. [0.0.5 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5) and Main identify fb94059ace41efa36de1468ed0bbb5b877b7d623d4b1c65ef6bf4f1b45f47ee3; [publication 49635630072](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49635630072), attempt 1, job 152868358167, is verified. Exact production subject: b8a8989d97452575c0f789f05d8ec92d5fe2b728d379b852f08a4a7401bc6888. Released EXE: 1,892,864 bytes, SHA256 d28a61d24a8f77394aab5941b76f0b205e24a72ea84e4cd11f196764c66caa87. Source manifest: 267 files, SHA256 9320e8a85771692ed54f01f38348845ac666372e64ab9218196a2fe734c36720. Keep docs/RELEASE_0.0.5_README.md as the qualified release scope.
+
+Qualification is explicit composite evidence. Original FULL [49601673456](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49601673456), attempt 1, remains failed: Linux job 152746390477 and the Windows prefix passed, then Windows job 152775547605 rejected valid Decimal timing values in the PowerShell harness. Successful continuation [49632224344](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49632224344), attempt 1, job 152856136759, actual revision dfc41cfd0c0f8250475241a557405c2f768da162eba16a6897fe26e9f1be5ed1, repeated 136 native tests and completed all 44 remaining gates using the original fixtures and unchanged original EXE. Composite ledger SHA256 3a7dc6a2b28abdd99792eb302936a4437ff1562570b76d50474865b6b40bbca2 binds all 102 Linux + 7 original Windows + 44 continuation gates. Do not reinterpret the failed original run as PASS or substitute a newly built EXE for the released binary. Full release/artifact pins are in [STATUS.md](STATUS.md).
+
+Next work is the approved P6 / 0.0.5.1 installer: a separate native C++23 setup EXE with embedded viewer payload, documented registration/default-app selection, shared qualified extension registry, four-component version identity, ownership, rollback, upgrade/repair and uninstall. Preserve the independent portable viewer, approved UI and source-image read-only behavior. Define and execute focused installer substeps; perform FULL regression at completed major stages, shared integration changes and RC/release qualification. P7 thumbnails follow in 0.0.5.2, then JPEG XL in 0.0.6. None of those future components is certified by the 0.0.5 release.
+
+Use [CURRENT_STATE.md](CURRENT_STATE.md) for the current development branch, exact runtime pins and classifier baseline; this handoff does not advance that baseline. Earlier checkpoint entries below remain historical, including their original pending/failure statements.
+
 ## Current owner-approved release order — 2026-12-15
 
 0.0.5 Stable (AVIF) → 0.0.5.1 Stable (native installer, P6) → 0.0.5.2 Stable (native Windows thumbnails, P7) → 0.0.6 (JPEG XL, P3.4) → 0.0.7 (DNG/RAW, P4.1) → 0.0.8 (Camera RAW, P4.2) → 0.0.9 (professional formats, P4.3) → 0.1.0 (global optimization, P5).
 
-This decision supersedes the 2026-12-10 portable-all-codecs-first rule and the 2026-12-13 placement of installer and thumbnails at 0.1.1/0.1.2. P6 and P7 identifiers are retained for traceability; they now execute before P3.4. No additional work is inserted before 0.0.5 Stable; active AVIF stage and all its gates remain unchanged. Each release requires its own qualification, RC and owner approval. The former 0.1.1 and 0.1.2 milestones are relocated, not duplicated. See [PROJECT_PLAN.md](PROJECT_PLAN.md) and [WINDOWS_INTEGRATION.md](WINDOWS_INTEGRATION.md). Older chronological entries describe decisions valid at the time and are not current instructions.
+This decision supersedes the 2026-12-10 portable-all-codecs-first rule and the 2026-12-13 placement of installer and thumbnails at 0.1.1/0.1.2. P6 and P7 identifiers are retained for traceability; they now execute before P3.4. 0.0.5 Stable has closed P3.3 in its qualified scope; P6 / 0.0.5.1 is next. Each later release retains its own independent qualification, RC and applicable owner authorization. The former 0.1.1 and 0.1.2 milestones are relocated, not duplicated. See [PROJECT_PLAN.md](PROJECT_PLAN.md) and [WINDOWS_INTEGRATION.md](WINDOWS_INTEGRATION.md). Older chronological entries describe decisions valid at the time and are not current instructions.
 
 
+
+## Historical checkpoints
+
+The entries below preserve the results and decisions recorded at their original dates. Current release and next work are stated above.
 
 ## Post-0.0.4 — permanent self-contained development baseline (CI pending)
 

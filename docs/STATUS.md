@@ -1,12 +1,50 @@
 # Текущее состояние проекта
 
+## 0.0.5 Stable — P3.3 closed; P6 next — 2026-12-16
+
+[0.0.5 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5) is published. Main and tag 0.0.5 identify source commit fb94059ace41efa36de1468ed0bbb5b877b7d623d4b1c65ef6bf4f1b45f47ee3. Publication run [49635630072](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49635630072), attempt 1, job 152868358167, completed successfully; publication report SHA256 9e6351eb7d4634efd29cdf5475e9f67d4d0dc3650d0f2d492831ea4a284223f1. The release includes the exact original clean-source EXE, its source archive and SHA256 checksums.
+
+### Qualification and identity
+
+| Evidence | Exact identity / result |
+| --- | --- |
+| Production source | b8a8989d97452575c0f789f05d8ec92d5fe2b728d379b852f08a4a7401bc6888 |
+| Original FULL execution | [49601673456](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49601673456), attempt 1; overall failure retained |
+| Original Linux | Job 152746390477, PASS; all 102 mandatory qualification gates |
+| Original Windows prefix | Job 152775547605; clean EXE build, 136/136 native tests and seven mandatory prefix gates PASS |
+| Windows continuation | [49632224344](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49632224344), attempt 1, job 152856136759, revision dfc41cfd0c0f8250475241a557405c2f768da162eba16a6897fe26e9f1be5ed1; PASS |
+| Continuation coverage | 136/136 native tests repeated; four real Decimal measurements and ten numeric negatives; all 44 remaining mandatory Windows gates PASS |
+| Composite ledger | SHA256 3a7dc6a2b28abdd99792eb302936a4437ff1562570b76d50474865b6b40bbca2; evidence artifact 16923894866, ZIP SHA256 5aed1ed26acc5c3d6ba3a29aa12a9dc97baf9f5914e00125c072c33f95f7c0e4 |
+| Original clean source | 267 files; source manifest SHA256 9320e8a85771692ed54f01f38348845ac666372e64ab9218196a2fe734c36720 |
+| Released executable | 1,892,864 bytes; SHA256 d28a61d24a8f77394aab5941b76f0b205e24a72ea84e4cd11f196764c66caa87 |
+| Released source ZIP | SHA256 6818b0acd81d02aec2c630be3df2ab930f5993e2f4a0eb14f1d31651e143fd4b |
+| Released checksums | SHA256 f6a5cd0621ad0f5c84e4ef05325d173eeac33c39c4e01941a35a42f179037a16 |
+
+The original Windows job stopped at the AVIF performance harness because Windows PowerShell 5.1 parsed valid timing numbers as Decimal, which one array validator omitted. No Windows large-image decode ran in that failed gate. The continuation admitted Decimal while preserving numeric count, finite/range and derived-metric checks, used explicit original-producer context, and kept the actual execution run/head/attempt separate. It restored and retained the original EXE after rebuilding test tools from the same production revision. The original FULL run is not relabeled as successful.
+
+The first continuation [49619262463](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49619262463), revision 5d4b9da1c4e03e4201d0fab705a507838cd68440c82ed4caab763c28839b23a3, job 152809731695, also remains failed. Its 136 native tests, 4-positive/10-negative numeric regression, four AVIF performance cases and 316-case checksum oracle passed. The next large-file/ACL checksum gate stopped at its initial fixture-provenance guard before any of its 35 cases ran: tests/qualify_file_checksums.ps1 still compared the original fixture revision directly with the actual continuation GITHUB_SHA instead of the explicitly pinned subject revision. No final qualified-source artifact was emitted. The corrected consumer added the same optional producer context and report provenance used by the other consumers; hash/resource/ACL/ADS checks and thresholds remained unchanged. The successful continuation identified above is a separate complete replay of all 44 tail gates; skipped gates from this failed first attempt are not counted as PASS.
+
+The second continuation [49621320494](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49621320494), control revision 54a35bf4f5256a549a62c06708479669056d1d20d227d13f63e96573b5cdaae3, job 152817100374, also failed. The exact-source tools build completed successfully at 19:03:16 UTC; Restore failed at 19:03:26 UTC because a cached live Actions API snapshot still reported that completed build as in progress. The error was "Required gate not successful: Build exact qualified revision tools". It occurred before the original-EXE Copy-Item restoration, CTest or any tail gate; no hash mismatch or final qualified-source artifact was produced. The control remedy is a bounded status refresh at Restore/Verify/Finalize, preserving the original production source and captured EXE. This second failed run supplies no CTest or tail qualification evidence; the final successful full replay remains the distinct execution identified above.
+
+Third continuation [49623326532](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49623326532), control revision 4d9788695c74914ed7ea2b87c1d205c05403ec66e0d0f25600b3c6bb65d151f7, job 152824274332, failed before JPEG GUI execution because the fresh continuation omitted build/visual/cpv-reference-fixture.bmp. Restore, 136 CTests, numeric 4+10, AVIF performance 4/4, checksum oracle 316/316, large-file/ACL 35/35 and WIC JPEG 12/12 had passed. The complete replay adds mandatory "Prepare continuation visual fixtures" after Restore and before CTest, using the original Render producer and checking the 153,654-byte base BMP SHA256 ba4d326ccf3f1aa8e589d5c4392bbbc4d161ea0cd3cf3782a1c7c7ac809935f0. This is fixture orchestration only; production code is unchanged. The third failed run remains distinct from the final successful replay.
+
+Fourth continuation [49625952900](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49625952900), control revision aac0519a22fea022585615ef75456ff053b239f6924e2fbbb35adfd09e879705, job 152833663757, passed 43/44 mandatory tail gates. This includes AVIF performance 4/4, HEIF performance 12/12 and both AVIF GUI/read-only and ACL modes with unchanged source snapshots. The final native Properties matrix passed 25/25 fixtures and 264/264 expectations, but its GUI diagnostic stopped before per-image dialogs at an obsolete 23/24 cardinality guard; the corpus now has 25 image records, including two AVIF files, and 26 checksum records including the large BMP. The next complete replay uses a generated CPV_VISUAL_PROBE-only source copy with exactly two assertion corrections: 23/24 to 25/26 and final 23/23 to 25/25. All per-image, clipboard, large-BMP, cancellation and stale-source checks remain; production source and the original release EXE are unchanged. This run remains failed and its successful subset reports are historical evidence only.
+
+Qualified AVIF evidence includes direct 96 positives/51 rejects, graph/raster 81 positives/59 rejects, production dispatch 177 exact rasters/59 rejects with no output, four 4K/12MP 8/10-bit performance fixtures on both platforms, 54 sanitizer CTests and 112 bounded native replays, plus real Windows GUI/read-only, denied-write ACL/ADS, Properties, Checksums and final EXE/PE identity. AVIF SIMD comparison is explicitly N/A for the scalar implementation; no unmeasured speedup or legacy-OS certification is claimed. The unchanged [0.0.5 release scope](RELEASE_0.0.5_README.md) defines supported still images and exclusions.
+
+**Next: P6 / 0.0.5.1 native installer.** Preserve the independent portable EXE and source-image read-only invariant; implement supported registration, default-app selection, upgrade/repair/uninstall and rollback within the approved [plan](PROJECT_PLAN.md). P7 thumbnails remain 0.0.5.2. Use focused tests for isolated substeps and FULL at completed major stages, shared integration boundaries and RC/release qualification. Detailed current branch and CI baseline state remains in [CURRENT_STATE.md](CURRENT_STATE.md).
+
 ## Current owner-approved release order — 2026-12-15
 
 0.0.5 Stable (AVIF) → 0.0.5.1 Stable (native installer, P6) → 0.0.5.2 Stable (native Windows thumbnails, P7) → 0.0.6 (JPEG XL, P3.4) → 0.0.7 (DNG/RAW, P4.1) → 0.0.8 (Camera RAW, P4.2) → 0.0.9 (professional formats, P4.3) → 0.1.0 (global optimization, P5).
 
-This decision supersedes the 2026-12-10 portable-all-codecs-first rule and the 2026-12-13 placement of installer and thumbnails at 0.1.1/0.1.2. P6 and P7 identifiers are retained for traceability; they now execute before P3.4. No additional work is inserted before 0.0.5 Stable; active AVIF stage and all its gates remain unchanged. Each release requires its own qualification, RC and owner approval. The former 0.1.1 and 0.1.2 milestones are relocated, not duplicated. See [PROJECT_PLAN.md](PROJECT_PLAN.md) and [WINDOWS_INTEGRATION.md](WINDOWS_INTEGRATION.md). Older chronological entries describe decisions valid at the time and are not current instructions.
+This decision supersedes the 2026-12-10 portable-all-codecs-first rule and the 2026-12-13 placement of installer and thumbnails at 0.1.1/0.1.2. P6 and P7 identifiers are retained for traceability; they now execute before P3.4. 0.0.5 Stable has closed P3.3 in its qualified scope; P6 / 0.0.5.1 is next. Each later release retains its own independent qualification, RC and applicable owner authorization. The former 0.1.1 and 0.1.2 milestones are relocated, not duplicated. See [PROJECT_PLAN.md](PROJECT_PLAN.md) and [WINDOWS_INTEGRATION.md](WINDOWS_INTEGRATION.md). Older chronological entries describe decisions valid at the time and are not current instructions.
 
 
+
+## Historical checkpoints
+
+The entries below preserve the results and decisions recorded at their original dates. Current release and next work are stated above.
 
 ## Post-0.0.4 — permanent self-contained development baseline (CI pending)
 

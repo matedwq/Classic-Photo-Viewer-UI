@@ -1,10 +1,50 @@
 # Classic Photo Viewer UI — CURRENT STATE
 
+Updated 2026-12-16. Active development branch: P3.3_native_avif. **0.0.5 Stable is published; P3.3 is closed in the qualified still-AVIF scope. Next: P6 / 0.0.5.1, the native installer.**
+
+## Authoritative release and qualification
+
+[0.0.5 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5) is published from source commit fb94059ace41efa36de1468ed0bbb5b877b7d623d4b1c65ef6bf4f1b45f47ee3, identified by Main and tag 0.0.5. Main has the exact clean source tree 23f605fdc430ee6170cb154e215eec6921216020e1204f88801b7e7c8fede7fd and preserves the previous Main history. Release 0.0.4 and its assets remain intact.
+
+The owner's 2026-12-15 instruction to complete and publish 0.0.5 is **fulfilled** by successful publication [run 49635630072](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49635630072), attempt 1, job 152868358167; publication report SHA256 9e6351eb7d4634efd29cdf5475e9f67d4d0dc3650d0f2d492831ea4a284223f1. The published EXE, source ZIP and checksum asset were verified against the concrete publication plan.
+
+| Evidence | Qualified identity / result |
+| --- | --- |
+| Production revision | b8a8989d97452575c0f789f05d8ec92d5fe2b728d379b852f08a4a7401bc6888 |
+| Clean source | 267 files, 3690831 bytes; manifest SHA256 9320e8a85771692ed54f01f38348845ac666372e64ab9218196a2fe734c36720 |
+| Released EXE | 1892864 bytes; SHA256 d28a61d24a8f77394aab5941b76f0b205e24a72ea84e4cd11f196764c66caa87 |
+| Original Linux and Windows prefix | [Run 49601673456](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49601673456), attempt 1: Linux job 152746390477 passed all 102 mandatory gates; Windows job 152775547605 passed the clean-source build and seven required prefix gates |
+| Successful Windows continuation | [Run 49632224344](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49632224344), attempt 1, job 152856136759, revision dfc41cfd0c0f8250475241a557405c2f768da162eba16a6897fe26e9f1be5ed1; all 44 remaining mandatory gates PASS, with 136/136 native CTests repeated and numeric regression 4 positive / 10 negative |
+| Composite evidence | Ledger SHA256 3a7dc6a2b28abdd99792eb302936a4437ff1562570b76d50474865b6b40bbca2; evidence artifact 16923894866, ZIP SHA256 5aed1ed26acc5c3d6ba3a29aa12a9dc97baf9f5914e00125c072c33f95f7c0e4 |
+| Published assets | Source ZIP SHA256 6818b0acd81d02aec2c630be3df2ab930f5993e2f4a0eb14f1d31651e143fd4b; SHA256SUMS.txt SHA256 f6a5cd0621ad0f5c84e4ef05325d173eeac33c39c4e01941a35a42f179037a16 |
+
+The original FULL run **remains FAILED**, because its Windows Decimal timing validator failed after the successful prefix. The four earlier failed continuations also remain failed. Closure uses the original successful Linux/prefix evidence and one complete successful 44-gate continuation; partial results from the failed continuations do not fill missing gates. Source/build identity, independent fixture producers and actual continuation execution identity remain distinct. The continuation retained the original EXE and source manifest before and after its gates.
+
+Supported still AVIF includes native decoding, flat grids, straight alpha and qualified integral crop/rotation/mirror in the documented SDR scope. The portable viewer remains a native C++23 single EXE with static CRT and no external production codec dependency. AVIS animation/interframes, multilayer/progressive selections, nested grids, premultiplied alpha and full ICC/HDR mapping are outside this release. See the unchanged [0.0.5 release README](RELEASE_0.0.5_README.md) and [project plan](PROJECT_PLAN.md).
+
+## Next work — P6 / 0.0.5.1
+
+Start the native installer milestone while preserving the independently usable portable viewer, approved appearance, source-image read-only behavior and on-demand checksums. Define focused work units for the payload/version/extension registry, supported Windows registration and default-app selection, then ownership, upgrade/repair/uninstall and rollback. Qualify each affected path with its own focused checks; the installer and shell thumbnail provider are not certified by 0.0.5. P7 / 0.0.5.2 thumbnails follow the installer; JPEG XL follows 0.0.5.2.
+
+Use focused checks for isolated intermediate substeps. FULL is required at completed major stages, shared integration boundaries and RC/release qualification, with all mandatory final gates retained. The existing AV1/AVIF FAST mode does not automatically qualify installer changes; P6 needs explicit affected-test coverage before any new scoped classification. Skipped steps are never PASS.
+
+## Development and CI maintenance after publication
+
+The qualified comparison baseline is dfc41cfd0c0f8250475241a557405c2f768da162eba16a6897fe26e9f1be5ed1. tests/av1_ci_scope.py BASE now uses that exact continuation control revision following complete composite qualification and verified publication; checkout continues to read the classifier's --baseline value. This baseline represents the pinned composite evidence above, not a claim that the original failed run became successful.
+
+The separate development cleanup carries over only the two already qualified CPV_VISUAL_PROBE count assertions: 23/24 to 25/26 and final 23/23 to 25/25. The whole-file raw SHA256 pair is **53044b2f2de575129f4564e5fdc2d2ad428ddcc47c9974e17e0fc888fb99674b → 5774eff4f7c34c4b37a6818f68d3f166a9bae9ec26bc0a3a70cd15c8853b3a61** for src/main.cpp, with mode 100644 at both revisions. The classifier exception accepts only that exact pair; any other main.cpp content, mode or type change remains FULL. Only tests/publish_stable.ps1 and .github/workflows/release-0.0.5-publish.yml were added to the administrative path allowlist. No wildcard exception is introduced; shared/unclassified changes, out-of-scope CMake changes, missing Git evidence and manual qualification remain FULL.
+
+Published Main/tag and the source ZIP retain the original 53044b2f… source file and the original d28a61d2… EXE. The continuation used the generated 5774eff4… diagnostic copy outside the production source tree, with an independently checked CMake target audit and probe binary identity. Keep publisher QualifiedRevision=b8a8989d… and ContinuationRevision=dfc41cfd… pinned to the full identities above; a later development cleanup commit cannot replace either one or amend release assets.
+
+## Historical candidate and qualification record — before 0.0.5 publication
+
+Everything below preserves the statements and results recorded before the final publication. References to a current candidate, pending gates, the old FAST baseline, Stable 0.0.4 or unchanged Main describe that historical point. The authoritative release, qualification, owner-instruction completion and next work are above. All prior failures remain recorded; the section labels have been clarified without removing or rewriting their result records.
+
 Updated 2026-12-15. Active branch: P3.3_native_avif. Current candidate: **0.0.5 RC**. Published stable remains 0.0.4 until the final qualification passes. The owner has authorized completing and publishing 0.0.5 Stable, including the clean-source Main update, after the mandatory gates. Existing release 0.0.4 remains intact.
 
-## Current candidate: P3.3g.2c / g.3 / h / i / j
+### Historical candidate: P3.3g.2c / g.3 / h / i / j
 
-### Latest qualification: Linux FULL PASS, Windows harness correction
+#### Historical qualification: Linux FULL PASS, Windows harness correction
 
 [Run 49601673456](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49601673456), source b8a8989d97452575c0f789f05d8ec92d5fe2b728d379b852f08a4a7401bc6888, completed Linux FULL successfully: 135/135 release CTests, 54/54 instrumented CTests, 112/112 ASan/UBSan/leak cases with detect_leaks=1, 177 exact AVIF production images and 59 rejections, 500/500 HEIF dispatch cases, 25 Properties fixtures with 264/264 expectations, four large AVIF cases and 12 HEIF performance cases. All 213 Linux workflow steps succeeded. Optional system-libjpeg progressive and Pillow JPEG oracles were unavailable; mandatory Windows WIC remains required.
 
@@ -26,7 +66,7 @@ The fourth [Windows continuation 49625952900](https://github.com/matedwq/Classic
 
 The correction generates a separate diagnostic copy of the original main.cpp outside the source tree, changing exactly those two assertions to 25/26 and 25/25 within CPV_VISUAL_PROBE. The copy preserves byte length and line count; only five byte positions differ. Its SHA256 is 5774eff4f7c34c4b37a6818f68d3f166a9bae9ec26bc0a3a70cd15c8853b3a61 versus original 53044b2f2de575129f4564e5fdc2d2ad428ddcc47c9974e17e0fc888fb99674b. An explicit generated CMake include replaces only the diagnostic cpv_visual_probe source entry and records the target/source and binary identities. Literal production source, clean CMake, source bundle and original d28a61d2...c66caa87 EXE remain unchanged. Every Properties/clipboard/checksum/source-identity check, large-BMP cancellation and stale-snapshot check remains mandatory. The complete 44-gate tail must succeed in one corrected continuation before release publication; earlier failed runs remain failed historical evidence.
 
-### Earlier final attempt and focused local evidence
+#### Historical earlier final attempt and focused local evidence
 
 The first dedicated FULL candidate, [run 49594341560](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49594341560) on 6a4294889d4680bcf2a773e5e3433771f4aa48d1c562f406fd096a76e099aa3a, stopped at two outdated diagnostic expectations in the existing HEIF dispatch harness. Its HEVC containers relabelled with AVIF brands were correctly rejected with exit 1 and no output, but the harness still expected the old outer-dispatch text instead of the native AVIF graph rejection. The other 498/500 HEIF cases passed. The correction changes only those two expected diagnostics and retains every exit, no-output, source-integrity and count check; no production source changes are needed.
 
@@ -51,7 +91,7 @@ Production opens supported still AVIF, including flat grids, straight alpha, int
 
 The clean-source gate builds the actual release EXE from the exact source inventory destined for Main. That binary replaces the development EXE before all full Windows production, graphics, read-only, ACL/ADS and PE checks. Only the successfully qualified source manifest and exact EXE may be published. See [release scope](RELEASE_0.0.5_README.md) for explicit format limits. Historical stage records below describe their state at the recorded point; this section is the current status.
 
-## Verified baseline
+## Historical baseline — 0.0.4 at the start of P3.3
 - Stable release [0.0.4](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.4), published run 49009096882, exact EXE 1400320 bytes, SHA256 54c2ee58bf5ac0e610b4d207f9be2401635c1e8e4a693de8bc8ba0e2e3fcb3e2.
 - Self-contained development regression [49010120928](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49010120928) SUCCESS on 1900b5dfe5a7ca7e8ba05944051aeabbe662d6982ea9d4e693a3da705e7cbd5e. Linux 81/81, Windows 82/82; frozen graphics blob identity 2/2, standalone 119/119, WIC 119/119 (554972 pixels), toolbar frames 64/64, composed states 56/56, icon byte-exact, PE32+ AMD64 with six OS imports, inspection GUI PASS. EXE size unchanged; HEIF large same-run A/B PASS on both platforms.
 - Branch based on latest development head 97a78e98729cead64935c2582be655e4dda9b7c7bcefbbe9f3b45f4231cee059, including subsequent documentation updates. No Main modification; observed Main at start of this task fc69837f45ff6301ea5ab800d1b1d4b1d10661719cc105aa777eccf76b38cd86 (different from original release root; existing change predates this task). Stable release and tag unchanged.
@@ -599,7 +639,7 @@ FAST PASS [49442951173](https://github.com/matedwq/Classic-Photo-Viewer-UI/actio
 
 Shared validated native Restoration Unit ownership/stripe geometry returns Wiener and SGR maps, retaining previous Wiener interface and trace. Validate SGR set, decoded weights, inactive-radius defaults, switchable and plane/type ownership; independent actual decoded SU and dispatch RS traces compare set, xqd, derived projection weight and stripe flags/extents on the existing 51+target corpus. Synthetic mixed Wiener/SGR/NONE, short terminal, inactive radius and invalid type checks. Require nonempty SGR activity matching the deferred SGR frame count, same-run Windows hashes, all prior gates. Current corpus has only one known SGR unit; broader real sets/planes/depths/horizontal cases follow. No SGR pixel application/local build. Main/stable/UI unchanged.
 
-## Existing constraints
+## Historical constraints checkpoint
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.
 
 ## Branch maintenance — PASS
@@ -707,7 +747,7 @@ New focused C++ tests and independent full-container BGRA qualification extend t
 
 Run [49577373172](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49577373172), source 393076e764ed8e5ee214a6861a72317b6de2edae8507845041e56c1145e378ff, completed successfully. Linux job 152660127968 and Windows job 152672853423 each passed 52/52 focused CTests. Direct AVIF qualification: 96/96 positives, 51/51 classified negatives, 3374221 exact BGRA pixels, 72 independent header identities, six-byte grain-ordering sensitivity control. Both logs explicitly select FAST; skipped whole-program steps are not certified by this run. The last FULL baseline remains e33fd61e86b8ad04b0393e6059870e43364febd9c29df7dad0f7c565b50407e9.
 
-## Owner instruction — complete 0.0.5 Stable
+## Historical owner instruction — fulfilled by the publication recorded above
 
 On 2026-12-15 the owner instructed autonomous completion through 0.0.5 Stable. This authorizes the final clean-source Main update and stable publication after the required qualification passes; a repeated release-permission question is not required. The approved visual layout and graphics remain the baseline. AVIF file-filter/extension and Properties additions are part of the approved P3.3h integration. Physical desktop/DPI validation beyond the automated runner evidence is not claimed.
 

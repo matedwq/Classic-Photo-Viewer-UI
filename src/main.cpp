@@ -1893,7 +1893,7 @@ int inspectionGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report){
             return rows;
         };
         auto expected=read(L"expect.tsv"),digests=read(L"gui-digests.tsv");
-        check(expected.size()==23&&digests.size()==24,"same-run matrix size incl large BMP");
+        check(expected.size()==25&&digests.size()==26,"same-run matrix size incl large BMP");
         POINT screen{};
         check(!inspectionPoint(hwnd,reinterpret_cast<WPARAM>(hwnd),-1,screen),"empty menu disabled");
         auto invoke=[&](bool sums,DialogProbe& probe){
@@ -1976,7 +1976,7 @@ int inspectionGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report){
             check(invoke(sums,stale)&&stale.all.empty(),sums?"stale Checksums rejected":"stale Properties rejected");
         }
         fs::remove(temporary);
-        check(cases==23,"23/23 actual-image GUI matrix");
+        check(cases==25,"25/25 actual-image GUI matrix");
         log<<"Inspection GUI qualification PASS\n";return 0;
     }catch(const std::exception& e){
         std::ofstream log(report,std::ios::app);log<<"Inspection GUI failure: "<<e.what()<<"\n";return 111;
