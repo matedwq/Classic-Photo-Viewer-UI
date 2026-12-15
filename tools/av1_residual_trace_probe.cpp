@@ -33,13 +33,24 @@ int main(int argc,char** argv){try{
     const bool wiener_halo=argc==3&&std::string(argv[2])=="--wiener-halo";
     const bool wiener_frame=argc==3&&std::string(argv[2])=="--wiener-frame";
     const bool sgr_map=argc==3&&std::string(argv[2])=="--sgr-map";
-    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map&&!cdef_params&&!cdef_frame&&!restoration_map&&!wiener_halo&&!wiener_frame&&!sgr_map)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map|--cdef-params|--cdef-frame|--restoration-map|--wiener-halo|--wiener-frame|--sgr-map]");
+    const bool sgr_halo=argc==3&&std::string(argv[2])=="--sgr-halo";
+    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map&&!cdef_params&&!cdef_frame&&!restoration_map&&!wiener_halo&&!wiener_frame&&!sgr_map&&!sgr_halo)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map|--cdef-params|--cdef-frame|--restoration-map|--wiener-halo|--wiener-frame|--sgr-map|--sgr-halo]");
     std::ifstream f(std::filesystem::path(argv[1]),std::ios::binary|std::ios::ate);
     if(!f)throw std::runtime_error("input open");
     const auto n=f.tellg();
     if(n<=0||n>std::streamoff(256u*1024u*1024u))throw std::runtime_error("input bounds");
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(n));f.seekg(0);
     if(!f.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())))throw std::runtime_error("input read");
+    if(sgr_halo){
+        const auto input=cpv::decode_av1_restoration_input(bytes);
+        for(const auto& b:input.sgr){
+            const auto halo=cpv::av1_sgr_halo(input,b);
+            std::cout<<"SH "<<b.plane<<' '<<b.y<<' '<<b.x<<' '<<b.width<<' '<<b.height<<' '<<b.edges;
+            for(auto v:halo)std::cout<<' '<<v;
+            std::cout<<'\n';
+        }
+        std::cout<<"DONE\n";return 0;
+    }
     if(wiener_halo){
         const auto input=cpv::decode_av1_restoration_input(bytes);
         for(const auto& b:input.wiener){

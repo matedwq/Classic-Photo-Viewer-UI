@@ -69,6 +69,14 @@ int main(){try{
     check(halo[59*14]==61&&halo[60*14]==61&&halo[61*14]==61);
     stripe.y=56;stripe.height=1;stripe.edges=5;halo=cpv::av1_wiener_halo(in,stripe);
     check(halo[0]==59&&halo[14]==59&&halo[28]==60&&halo[42]==161&&halo[84]==161);
+    cpv::Av1SgrStripe sgr{0,8,56,8,1,5,6,{-32,31}};
+    check(cpv::av1_sgr_halo(in,sgr)==halo);
+    sgr.y=0;sgr.height=56;sgr.edges=9;
+    const auto sh=cpv::av1_sgr_halo(in,sgr);
+    check(sh.size()==14*62&&sh[0]==105&&sh[59*14]==61&&sh[61*14]==61);
+    sgr.edges=8;reject([&]{cpv::av1_sgr_halo(in,sgr);});
+    sgr.edges=9;sgr.set=16;reject([&]{cpv::av1_sgr_halo(in,sgr);});
+    sgr.set=10;reject([&]{cpv::av1_sgr_halo(in,sgr);});
     stripe.edges=4;reject([&]{cpv::av1_wiener_halo(in,stripe);});
     const auto original=in.cdef.planes[0].pixels;
     check(cpv::av1_wiener_frame(in).planes[0].pixels==original);

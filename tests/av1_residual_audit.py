@@ -928,10 +928,12 @@ int cpv_sgr_case_16(int d,int w,int h,int edges,int set,const int *c,const int *
             for(int k=0;k<3;k++)printf(" %d",lr->filter_v[k]);
             for(int k=0;k<3;k++)printf(" %d",lr->filter_h[k]);
             putchar(10);
+        }
+        if(lr->type==DAV1D_RESTORATION_WIENER||lr->type>=DAV1D_RESTORATION_SGRPROJ){
             /* Observe actual saved boundary/left buffers and current
-               input before invoking the independently built Wiener DSP. */
+               input before invoking the independent restoration DSP. */
             const ptrdiff_t st=PXSTRIDE(stride);
-            printf("RH %d %d %d %d %d %d",plane,y,x,unit_w,stripe_h,edges);
+            printf("%s %d %d %d %d %d %d",lr->type==DAV1D_RESTORATION_WIENER?"RH":"SH",plane,y,x,unit_w,stripe_h,edges);
             for(int j=-3;j<stripe_h+3;j++)for(int i=-3;i<unit_w+3;i++){
                 int xx=i,yy=j;
                 if(xx<0&&!(edges&LR_HAVE_LEFT))xx=0;
@@ -2981,6 +2983,76 @@ def real_sgr_map(build,root,fixtures,manifest,rows,report,save):
     print("Strict real SGR map qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
     return result
 
+def real_sgr_halo(build,root,fixtures,manifest,rows,report,save):
+    targets=manifest["wiener_extended_targets"]["rows"]
+    pre={x["file"]:x for x in manifest["real_prefilter_frames"]["rows"]}
+    maps={x["file"]:x for x in manifest["real_sgr_map"]["rows"]}
+    result={"status":"MISMATCH","corpus":len(rows)+len(targets),"files":0,"active_files":0,"inactive_files":0,
+            "stripes":0,"samples":0,"center_samples":0,"saved_rows_samples":0,"edge_replication_samples":0,
+            "planes":[],"depths":[],"masks":[],"sets":[],"rows":[]}
+    report["real_sgr_halo"]=result
+    require(len(rows)==len(pre)==51 and len(maps)==result["corpus"],"SGR halo corpus")
+    planes=set();depths=set();masks=set();sets=set()
+    for row in [*rows,*targets]:
+        src=fixtures/row["file"];stem=root/src.stem;target=src.name not in pre
+        raw=stem.with_suffix(".reference.txt").read_bytes()
+        require(digest(src.read_bytes())==row["sha256"] and
+                digest(raw)==row["reference_trace_sha256" if target else "reference_sha256"] and
+                maps[src.name]["status"]=="EXACT","SGR halo fixture identity")
+        ref=wiener_halo_records(raw,marker="SH")
+        stripes={k[1:]:v for k,v in sgr_map_records(raw).items() if k[0]=="RS"}
+        require(ref.keys()==stripes.keys() and len(ref)==maps[src.name]["stripes"] and
+                all(v[:6]==stripes[k][:6] for k,v in ref.items()),"SGR halo stripe identity")
+        canonical=("".join("SH "+" ".join(map(str,v))+"\n" for _,v in sorted(ref.items()))+"DONE\n").encode("ascii")
+        obu=stem.with_suffix(".sgr-halo.obu")
+        run([build/"avif_container_probe",src,obu])
+        require(digest(obu.read_bytes())==row["obu_sha256"],"SGR halo OBU identity")
+        native=run([build/"av1_residual_trace_probe",obu,"--sgr-halo"],timeout=90,check=False);obu.unlink()
+        stem.with_suffix(".sgr-halo-reference.txt").write_bytes(canonical)
+        stem.with_suffix(".sgr-halo-native.txt").write_bytes(native.stdout)
+        stem.with_suffix(".sgr-halo-error.txt").write_bytes(native.stderr)
+        entry={"file":src.name,"sha256":row["sha256"],"obu_sha256":row["obu_sha256"],"status":"MISMATCH",
+               "exit":native.returncode,"stripes":len(ref),"samples":sum(len(v)-6 for v in ref.values()),
+               "native_sha256":digest(native.stdout),"reference_sha256":digest(canonical),
+               "error":native.stderr.decode(errors="replace")[-2000:]}
+        result["rows"].append(entry);save()
+        require(native.returncode==0,"native SGR halo failed: "+src.name+" "+entry["error"])
+        got=wiener_halo_records(native.stdout,True,"SH")
+        if got!=ref or native.stdout!=canonical:
+            k=next((k for k in sorted(set(got)|set(ref)) if got.get(k)!=ref.get(k)),None)
+            a,b=got.get(k),ref.get(k)
+            i=next((i for i,(u,v) in enumerate(zip(a,b)) if u!=v),None) if a and b else None
+            entry["first_difference"]={"key":k,"token":i,"native":a[i:i+1] if a and i is not None else None,
+                                       "reference":b[i:i+1] if b and i is not None else None}
+            save();raise RuntimeError("SGR halo mismatch: "+src.name+" "+str(entry["first_difference"]))
+        fmt=row["format"] if target else pre[src.name]["format"]
+        d=12 if fmt.endswith("12le") else 10 if fmt.endswith("10le") else 8
+        for k,v in ref.items():
+            p,y,x,w,h,e,*samples=v
+            require(all(0<=n<(1<<d) for n in samples),"SGR halo sample range")
+            planes.add(p);depths.add(d);masks.add(e);sets.add(stripes[k][6])
+            result["center_samples"]+=w*h
+            result["saved_rows_samples"]+=3*(w+6)*(bool(e&4)+bool(e&8))
+            result["edge_replication_samples"]+=sum(
+                (j<0 and not e&4) or (j>=h and not e&8) or
+                (i<0 and not e&1) or (i>=w and not e&2)
+                for j in range(-3,h+3) for i in range(-3,w+3))
+        entry["status"]="EXACT";result["files"]+=1;result["stripes"]+=len(ref);result["samples"]+=entry["samples"]
+        result["active_files"]+=bool(ref);result["inactive_files"]+=not ref
+        save()
+        print("Native real SGR halo",src.name,"EXACT",entry["stripes"],entry["samples"],flush=True)
+    result.update(planes=sorted(planes),depths=sorted(depths),masks=sorted(masks),sets=sorted(sets))
+    save()
+    sm=manifest["real_sgr_map"]
+    require(result["files"]==result["corpus"]==sm["files"] and result["stripes"]==sm["stripes"] and
+            result["center_samples"]==sm["samples"] and result["active_files"]==sm["active_files"] and
+            result["inactive_files"]==sm["inactive_files"] and result["samples"]>result["center_samples"]>0 and
+            result["saved_rows_samples"]>0 and result["edge_replication_samples"]>0 and
+            all(result[k]==sm[k] for k in ("planes","depths","masks","sets")),"SGR halo real coverage")
+    result["status"]="PASS"
+    print("Strict real SGR halo qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
+    return result
+
 def real_restoration_map(build,root,fixtures,manifest,rows,report,save):
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"units":0,"wiener_units":0,"sgr_units":0,
             "none_units":0,"stripes":0,"samples":0,"active_files":0,"inactive_files":0,
@@ -3035,12 +3107,12 @@ def real_restoration_map(build,root,fixtures,manifest,rows,report,save):
     print("Strict real restoration map qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
     return result
 
-def wiener_halo_records(raw,native=False):
+def wiener_halo_records(raw,native=False,marker="RH"):
     records={}
     lines=raw.decode("ascii").splitlines()
     if native:require(lines and lines[-1]=="DONE" and lines.count("DONE")==1,"Wiener halo completion")
     for line in lines:
-        if not line.startswith("RH "):
+        if not line.startswith(marker+" "):
             if native:require(line=="DONE","Wiener halo marker")
             continue
         v=tuple(map(int,line.split()[1:]))
@@ -3714,7 +3786,7 @@ def real_palette_prediction(root,rows,report,save):
 def trace(raw, reference=False, kind="TX"):
     rows = []
     for line in raw.decode("ascii").splitlines():
-        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "PX ", "LF ", "CM ", "CA ", "RU ", "RW ", "RH ", "RO ", "SU ", "RS ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
+        if line.startswith(("PAL ", "MAP ", "PP ", "PT ", "BLOCK ", "EDGE ", "PE ", "FI ", "FR ", "CF ", "CR ", "IB ", "IL ", "IS ", "IP ", "PX ", "LF ", "CM ", "CA ", "RU ", "RW ", "RH ", "RO ", "SU ", "RS ", "SH ", "R4 ", "R8 ", "R16 ", "R32 ", "R64 ")):
             continue
         if line.startswith(("TX ", "DQ ")) and not line.startswith(kind + " "):
             continue
@@ -5384,6 +5456,7 @@ def main():
         manifest["real_wiener_frames"]=real_wiener_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         report["sgr_kernel"]=manifest["sgr_kernel"]=independent_sgr(build,root,fixtures)
         manifest["real_sgr_map"]=real_sgr_map(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
+        manifest["real_sgr_halo"]=real_sgr_halo(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

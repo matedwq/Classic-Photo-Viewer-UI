@@ -112,7 +112,7 @@ void av1_deblock_frame(Av1PrefilterFrame& frame,std::vector<Av1DeblockBoundary> 
 }
 namespace {
 Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,std::vector<Av1CdefBlock>* cdef_blocks=nullptr,
-    std::vector<Av1WienerStripe>* stripes=nullptr){
+    Av1RestorationStripes* stripes=nullptr){
     const auto obus=parse_av1_obus(data);
     const Av1Obu* seq=nullptr;const Av1Obu* frame=nullptr;
     for(const auto& o:obus){
@@ -159,7 +159,7 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
     auto frame_result=result.finish();
     if(map)av1_deblock_frame(frame_result,map->finish(),fh.sharpness);
     if(cdef)*cdef_blocks=cdef->finish();
-    if(stripes)*stripes=av1_wiener_stripes(s,f,fh,units);
+    if(stripes)*stripes=av1_restoration_stripes(s,f,fh,units);
     return frame_result;
 }
 }
@@ -233,11 +233,15 @@ Av1PrefilterFrame decode_av1_cdef_frame(std::span<const std::uint8_t> data){
 }
 Av1RestorationInput decode_av1_restoration_input(std::span<const std::uint8_t> data){
     Av1RestorationInput out;Av1CdefInput input;
-    input.raster=decode_frame(data,true,&input.blocks,&out.wiener);
+    Av1RestorationStripes stripes;
+    input.raster=decode_frame(data,true,&input.blocks,&stripes);
+    out.wiener=std::move(stripes.wiener);out.sgr=std::move(stripes.sgr);
     out.cdef=av1_cdef_frame(input);out.deblocked=std::move(input.raster);
     return out;
 }
-std::vector<std::uint16_t> av1_wiener_halo(const Av1RestorationInput& input,const Av1WienerStripe& b){
+namespace {
+template<class Stripe>
+std::vector<std::uint16_t> restoration_halo(const Av1RestorationInput& input,const Stripe& b){
     const auto& pre=input.deblocked;const auto& post=input.cdef;
     const auto& s=pre.sequence;const auto& f=pre.frame;
     if((s.depth!=8&&s.depth!=10&&s.depth!=12)||s.mono>1||s.sx>1||s.sy>s.sx||
@@ -246,7 +250,7 @@ std::vector<std::uint16_t> av1_wiener_halo(const Av1RestorationInput& input,cons
        f.width!=post.frame.width||f.height!=post.frame.height||!f.width||!f.height||
        f.width>65536||f.height>65536||f.use_superres||f.upscaled_width!=f.width||
        post.frame.use_superres||post.frame.upscaled_width!=f.upscaled_width)
-        throw std::runtime_error("AV1 Wiener halo frame context");
+        throw std::runtime_error("AV1 restoration halo frame context");
     const auto& a=pre.planes[b.plane];const auto& z=post.planes[b.plane];
     const unsigned sx=b.plane?s.sx:0,sy=b.plane?s.sy:0;
     if(a.width!=((f.width+sx)>>sx)||a.height!=((f.height+sy)>>sy)||z.width!=a.width||z.height!=a.height||
@@ -255,12 +259,12 @@ std::vector<std::uint16_t> av1_wiener_halo(const Av1RestorationInput& input,cons
        z.pixels.size()!=std::uint64_t(z.stride)*z.padded_height||
        !b.width||b.width>384||!b.height||b.height>64||b.x>=a.width||b.y>=a.height||
        b.width>a.width-b.x||b.height>a.height-b.y)
-        throw std::runtime_error("AV1 Wiener halo plane context");
+        throw std::runtime_error("AV1 restoration halo plane context");
     const unsigned edges=(b.x?1u:0u)|(b.x+b.width<a.width?2u:0u)|(b.y?4u:0u)|(b.y+b.height<a.height?8u:0u);
     const unsigned step=64u>>sy,offset=8u>>sy;
     if(edges!=b.edges||(b.y&&(b.y+offset)%step)||
        b.height!=std::min(a.height-b.y,b.y?step:step-offset))
-        throw std::runtime_error("AV1 Wiener halo stripe context");
+        throw std::runtime_error("AV1 restoration halo stripe context");
     // Visible picture boundaries replicate the last visible sample, never
     // MI padding. At internal vertical boundaries the outer row repeats
     // the second saved Deblock row; at a one-row tail, clamp that row too.
@@ -274,11 +278,21 @@ std::vector<std::uint16_t> av1_wiener_halo(const Av1RestorationInput& input,cons
         for(int i=-3;i<int(b.width)+3;++i){
             const unsigned xx=static_cast<unsigned>(std::clamp(int(b.x)+i,0,int(a.width)-1));
             const auto v=source.pixels[std::size_t(yy)*source.stride+xx];
-            if(v>=(1u<<s.depth))throw std::runtime_error("AV1 Wiener halo sample");
+            if(v>=(1u<<s.depth))throw std::runtime_error("AV1 restoration halo sample");
             halo[std::size_t(j+3)*(b.width+6)+i+3]=v;
         }
     }
     return halo;
+}
+}
+std::vector<std::uint16_t> av1_wiener_halo(const Av1RestorationInput& input,const Av1WienerStripe& b){
+    return restoration_halo(input,b);
+}
+std::vector<std::uint16_t> av1_sgr_halo(const Av1RestorationInput& input,const Av1SgrStripe& b){
+    if(b.set>=16||b.weights[0]<-96||b.weights[0]>31||b.weights[1]<-32||b.weights[1]>95||
+       (b.set>=10&&b.set<14&&b.weights[0]!=0)||(b.set>=14&&b.weights[1]!=95))
+        throw std::runtime_error("AV1 SGR halo parameters");
+    return restoration_halo(input,b);
 }
 Av1PrefilterFrame av1_wiener_frame(const Av1RestorationInput& input){
     const auto& src=input.cdef;const auto& s=src.sequence;const auto& f=src.frame;

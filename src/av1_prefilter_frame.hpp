@@ -53,6 +53,7 @@ Av1PrefilterFrame decode_av1_cdef_frame(std::span<const std::uint8_t> item);
 struct Av1RestorationInput {
     Av1PrefilterFrame deblocked,cdef;
     std::vector<Av1WienerStripe> wiener;
+    std::vector<Av1SgrStripe> sgr;
 };
 // Single entropy pass; retain the two distinct immutable filter sources.
 // No restoration is applied by this function.
@@ -60,6 +61,7 @@ Av1RestorationInput decode_av1_restoration_input(std::span<const std::uint8_t> i
 // Explicit three-sample halo, with picture-edge replication and saved
 // two-row pre-CDEF stripe boundaries. Coordinates are plane pixels.
 std::vector<std::uint16_t> av1_wiener_halo(const Av1RestorationInput&,const Av1WienerStripe&);
+std::vector<std::uint16_t> av1_sgr_halo(const Av1RestorationInput&,const Av1SgrStripe&);
 // Apply only Wiener stripes to a separate destination, retaining CDEF
 // in NONE and SGR regions. This is NOT a fully restored AV1 frame.
 Av1PrefilterFrame av1_wiener_frame(const Av1RestorationInput&);
