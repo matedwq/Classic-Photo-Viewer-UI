@@ -1,5 +1,6 @@
 #include "av1_restoration.hpp"
 #include "av1_prefilter_frame.hpp"
+#include "av1_sgr.hpp"
 #include <iostream>
 #include <algorithm>
 namespace {
@@ -87,5 +88,24 @@ int main(){try{
     std::reverse(in.wiener.begin(),in.wiener.end());
     check(cpv::av1_wiener_frame(in).planes[0].pixels==filtered);
     in.wiener.push_back(in.wiener.front());reject([&]{cpv::av1_wiener_frame(in);});
+    // SGR uses immutable sources even when the adjacent Wiener map is active.
+    in.wiener={{0,0,0,8,56,10,{3,-7,15,3,-7,15}}};
+    const auto pre_original=in.deblocked.planes[0].pixels;
+    check(cpv::av1_sgr_frame(in).planes[0].pixels==original);
+    in.sgr={{0,8,0,8,56,9,6,{-32,31}},{0,8,56,8,1,5,14,{-32,95}}};
+    auto expected=original;
+    for(const auto& b:in.sgr){
+        const auto v=cpv::av1_sgr_filter(cpv::av1_sgr_halo(in,b),b.width,b.height,8,b.set,b.weights);
+        for(unsigned y=0;y<b.height;++y)
+            std::copy_n(v.begin()+y*b.width,b.width,expected.begin()+(b.y+y)*16+b.x);
+    }
+    check(cpv::av1_sgr_frame(in).planes[0].pixels==expected);
+    check(in.deblocked.planes[0].pixels==pre_original&&in.cdef.planes[0].pixels==original);
+    for(unsigned y=0;y<64;++y)for(unsigned x=0;x<16;++x)
+        if(x<8||y>=57)check(expected[y*16+x]==original[y*16+x]);
+    std::reverse(in.sgr.begin(),in.sgr.end());
+    check(cpv::av1_sgr_frame(in).planes[0].pixels==expected);
+    in.sgr.push_back(in.sgr.front());reject([&]{cpv::av1_sgr_frame(in);});
+    in.sgr.pop_back();in.sgr.front().set=16;reject([&]{cpv::av1_sgr_frame(in);});
     std::cout<<"AV1 restoration: CDF isolation, Wiener/SGR coefficients, unit geometry and bounds PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

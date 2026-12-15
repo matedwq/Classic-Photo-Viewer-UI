@@ -66,4 +66,8 @@ std::vector<std::uint16_t> av1_sgr_halo(const Av1RestorationInput&,const Av1SgrS
 // in NONE and SGR regions. This is NOT a fully restored AV1 frame.
 Av1PrefilterFrame av1_wiener_frame(const Av1RestorationInput&);
 Av1PrefilterFrame decode_av1_wiener_frame(std::span<const std::uint8_t> item);
+// Apply only SGR stripes; preserve CDEF in NONE and Wiener regions.
+// Full mixed restoration is a separate qualification stage.
+Av1PrefilterFrame av1_sgr_frame(const Av1RestorationInput&);
+Av1PrefilterFrame decode_av1_sgr_frame(std::span<const std::uint8_t> item);
 }
