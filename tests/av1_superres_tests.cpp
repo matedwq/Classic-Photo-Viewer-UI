@@ -31,6 +31,24 @@ int main(int argc,char** argv){try{
         dst=cpv::av1_superres_row(src,n*2,d);
         check(std::all_of(dst.begin(),dst.end(),[](auto v){return v==0;}));
     }
+    // Exercise all 64 filter phases with a nonzero constant; the
+    // output of a normalized kernel must exactly preserve that constant.
+    // Derive coverage separately from the row implementation.
+    bool phases[64]={};
+    for(unsigned w:{31u,63u,65u,127u,129u,257u,513u}){
+        const int n=int((w*8+7)/15);
+        const auto dx=(std::int64_t(n)*16384+w/2)/w;
+        const auto error=std::int64_t(w)*dx-std::int64_t(n)*16384;
+        const auto initial=(-(std::int64_t(w)-n)*8192+w/2)/w+128-error/2;
+        for(unsigned x=0;x<w;++x)phases[(static_cast<unsigned>(initial+x*dx)&16383u)>>8]=true;
+        for(unsigned d:{8u,10u,12u}){
+            const auto level=static_cast<std::uint16_t>((1u<<d)-17);
+            const std::vector<std::uint16_t> src(static_cast<std::size_t>(n),level);
+            const auto dst=cpv::av1_superres_row(src,w,d);
+            check(dst.size()==w&&std::all_of(dst.begin(),dst.end(),[&](auto z){return z==level;}));
+        }
+    }
+    check(std::all_of(phases,phases+64,[](bool v){return v;}));
     std::vector<std::uint16_t> v{0,255,0,255};
     const auto copy=v;check(cpv::av1_superres_row(v,7,8).size()==7&&v==copy);
     reject([&]{cpv::av1_superres_row(v,4,8);});

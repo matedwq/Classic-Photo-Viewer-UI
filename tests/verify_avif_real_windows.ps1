@@ -795,7 +795,8 @@ if ($nrSamples -ne $nr.samples -or $nrGrain -ne $nr.grain_rejected -or $nrDual -
 Write-Output "Strict native compact raster qualification: $($nr.files) files, $($nr.samples) samples, $($nr.dual_oracle_files) dual oracle, $($nr.grain_rejected) grain rejected, same-run SHA256 PASS"
 
 $sr=$manifest.superres_kernel
-if ($null -eq $sr -or $sr.status -ne 'PASS' -or $sr.cases -le 0 -or $sr.samples -le 0 -or $sr.constant -le 0 -or $sr.variable -le 0 -or ($sr.constant+$sr.variable) -ne $sr.cases -or $sr.odd_cases -le 0 -or $sr.phases -ne 64 -or (@($sr.depths) -join ',') -ne '8,10,12' -or (@($sr.denominators) -join ',') -ne '9,10,11,12,13,14,15,16' -or (@($sr.subsampling) -join ',') -ne '0,1') { throw 'Independent superres kernel qualification missing' }
+if ($null -eq $sr -or $sr.status -ne 'PASS' -or $sr.cases -ne 3840 -or $sr.samples -ne 3068160 -or $sr.constant -ne 1536 -or $sr.variable -ne 2304 -or ($sr.constant+$sr.variable) -ne $sr.cases -or $sr.odd_cases -ne 2400 -or $sr.phases -ne 64 -or (@($sr.depths) -join ',') -ne '8,10,12' -or (@($sr.denominators) -join ',') -ne '9,10,11,12,13,14,15,16' -or (@($sr.subsampling) -join ',') -ne '0,1') { throw 'Independent superres kernel qualification missing' }
+if ($sr.input_sha256 -ne '636f2d3cd160dd54d2ccd87b8ff07689b328f481177bf53f1973c9be5b191945' -or $sr.output_sha256 -ne '4e8a451900dcd4576db8a0739f7c3c359e8aa1644aa1af17c285e129dde3fe72') { throw 'Superres previous Linux PASS identity mismatch' }
 $srIn=Join-Path $root 'superres-vectors.txt'
 $srOut=Join-Path (Resolve-Path $BuildDirectory).Path 'superres-windows.txt'
 $srProbe=Join-Path (Resolve-Path $BuildDirectory).Path 'Release\av1_superres_tests.exe'

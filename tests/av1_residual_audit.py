@@ -1786,8 +1786,14 @@ int main(int argc,char **argv){
             require(len(set(v))>1,"superres nonconstant coverage");variable+=1
         samples+=w
     require(actual==expected and depths=={8,10,12} and ratios==set(range(9,17)) and
-            phases==set(range(64)) and subsampling=={0,1} and odd>0 and constant>0 and variable>0,
+            phases==set(range(64)) and subsampling=={0,1} and len(meta)==3840 and samples==3068160 and
+            odd==2400 and constant==1536 and variable==2304,
             "superres exact coverage")
+    # Freeze the already independently qualified deterministic corpus for
+    # this compiler-only correction; compare native AND oracle each run.
+    require(digest(inp.read_bytes())=="636f2d3cd160dd54d2ccd87b8ff07689b328f481177bf53f1973c9be5b191945" and
+            digest(actual)=="4e8a451900dcd4576db8a0739f7c3c359e8aa1644aa1af17c285e129dde3fe72",
+            "superres previous Linux PASS identity")
     result={"status":"PASS","cases":len(meta),"samples":samples,"constant":constant,"variable":variable,
             "odd_cases":odd,"depths":sorted(depths),"denominators":sorted(ratios),"phases":len(phases),
             "subsampling":sorted(subsampling),"input_sha256":digest(inp.read_bytes()),
