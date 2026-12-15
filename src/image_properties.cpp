@@ -5,6 +5,7 @@
 #include "apng.hpp"
 #include "webp_container.hpp"
 #include "heif_alpha.hpp"
+#include "avif_raster.hpp"
 #include "hevc_sps.hpp"
 #include "format_metadata.hpp"
 #include <algorithm>
@@ -204,8 +205,41 @@ void webp(ImageProperties& p,B b,unsigned dw,unsigned dh){
         p.add(F::loops,c.loop_count?std::to_string(c.loop_count)+" total plays":"Infinite");
     }
 }
+void avif(ImageProperties& p,B b,unsigned dw,unsigned dh){
+    // Header/graph admission only: no entropy decode and no checksums while
+    // preparing the optional Properties model.
+    const auto info=inspect_avif_image(b);
+    p.add(F::format,"AVIF");p.add(F::codec,"AV1");
+    basic(p,F::primary_item,info.primary_id);basic(p,F::frame_count,1);
+    source(p,info.width,info.height,dw,dh);
+    p.add(F::visible_resolution,dims(info.width,info.height));
+    p.add(F::bit_depth,std::to_string(info.depth)+" bits per sample");
+    basic(p,F::codec_profile,info.profile);
+    basic(p,F::channels,(info.mono?1u:3u)+(info.alpha?1u:0u));
+    p.add(F::alpha,info.alpha?"Auxiliary alpha":"None");
+    p.add(F::color_model,info.mono?"Grayscale":info.color.matrix==0?"RGB":"YCbCr");
+    if(!info.mono)p.add(F::chroma,!info.sx?"4:4:4":!info.sy?"4:2:2":"4:2:0");
+    p.add(F::color_range,info.color.full_range?"Full":"Limited");
+    if(info.color.primaries!=2)basic(p,F::color_primaries,info.color.primaries);
+    if(info.color.transfer!=2)basic(p,F::transfer,info.color.transfer);
+    if(info.color.matrix!=2)basic(p,F::color_matrix,info.color.matrix);
+    if(!info.mono&&info.sx&&info.sy)basic(p,F::chroma_location,info.chroma_position);
+    if(info.grid_rows)p.add(F::grid,dims(info.grid_columns,info.grid_rows));
+    std::string orientation;
+    for(const auto& value:info.transforms){
+        std::string part;
+        if(const auto* r=std::get_if<HeifRotation>(&value);r&&r->quarter_turns_ccw)
+            part=std::to_string(r->quarter_turns_ccw*90)+" deg CCW";
+        else if(const auto* m=std::get_if<HeifMirror>(&value))
+            part=m->axis?"Left-right mirror":"Top-bottom mirror";
+        else if(std::holds_alternative<HeifAperture>(value))part="Clean aperture";
+        if(!part.empty()){if(!orientation.empty())orientation+="; ";orientation+=part;}
+    }
+    p.add(F::orientation,orientation);
+}
 void heif(ImageProperties& p,B b,unsigned dw,unsigned dh){
     auto container=parse_bmff(b);
+    if(container.av1_brand&&!container.sequence_brand){avif(p,b,dw,dh);return;}
     if(!container.heif_brand||container.av1_brand||container.sequence_brand)return;
     auto h=parse_heif_typed(b);
     auto id=h.graph.items.primary_id;auto item=h.graph.items.find(id);
