@@ -128,19 +128,26 @@ function Bytes-Hash([byte[]]$bytes) {
 function Write-Json([string]$path,$value) {
     [IO.File]::WriteAllText($path,(ConvertTo-Json -InputObject $value -Depth 20)+[char]10,$utf8)
 }
-function Api([string]$path) {
+function Api([string]$path,[Diagnostics.Stopwatch]$WaitClock=$null) {
     if (!$path.StartsWith('/') -or $path.Contains('://')) { throw 'Invalid API path' }
-    try { return Invoke-RestMethod -Uri ($api+$path) -Headers $headers -TimeoutSec 60 -ErrorAction Stop }
+    $timeout=60
+    if ($null -ne $WaitClock) {
+        $timeout=[int][Math]::Floor(60-$WaitClock.Elapsed.TotalSeconds)
+        if ($timeout -lt 1) { throw 'Actions predecessor metadata did not become successful within 60 seconds' }
+    }
+    try { $result=Invoke-RestMethod -Uri ($api+$path) -Headers $headers -TimeoutSec $timeout -ErrorAction Stop }
     catch {
         $code=0;if ($_.Exception.Response) { $code=[int]$_.Exception.Response.StatusCode }
         throw "GitHub read failed (HTTP $code): $path"
     }
+    if ($null -ne $WaitClock -and $WaitClock.Elapsed.TotalSeconds -ge 60) { throw 'Actions predecessor metadata did not become successful within 60 seconds' }
+    return $result
 }
-function Api-Pages([string]$path,[string]$field) {
+function Api-Pages([string]$path,[string]$field,[Diagnostics.Stopwatch]$WaitClock=$null) {
     $rows=New-Object 'System.Collections.Generic.List[object]'
     for ($page=1;$page -le 20;$page++) {
         $separator='?';if ($path.Contains('?')) { $separator='&' }
-        $response=Api ($path+$separator+'per_page=100&page='+$page)
+        $response=Api ($path+$separator+'per_page=100&page='+$page) $WaitClock
         $chunk=@($response.$field)
         foreach ($row in $chunk) { if ($null -ne $row) { $rows.Add($row) } }
         if ($chunk.Count -lt 100) { return $rows.ToArray() }
@@ -178,15 +185,39 @@ function Required-Step($job,[string]$name) {
     if ($matches.Count -ne 1 -or $matches[0].status -cne 'completed' -or $matches[0].conclusion -cne 'success') { throw "Required gate not successful: $name" }
     return $matches[0]
 }
-function Current-Job {
-    $run=Api ('/actions/runs/'+$env:GITHUB_RUN_ID)
+function Current-Job([Diagnostics.Stopwatch]$WaitClock=$null) {
+    $run=Api ('/actions/runs/'+$env:GITHUB_RUN_ID) $WaitClock
     if ([string]$run.id -cne $env:GITHUB_RUN_ID -or [string]$run.run_attempt -cne $env:GITHUB_RUN_ATTEMPT -or
         $run.head_sha -cne $env:GITHUB_SHA -or $run.path -cne $workflow -or $run.repository.full_name -cne $repository) { throw 'Actual continuation run identity mismatch' }
-    $jobs=@(Api-Pages ('/actions/runs/'+$env:GITHUB_RUN_ID+'/attempts/'+$env:GITHUB_RUN_ATTEMPT+'/jobs') 'jobs' |
+    $jobs=@(Api-Pages ('/actions/runs/'+$env:GITHUB_RUN_ID+'/attempts/'+$env:GITHUB_RUN_ATTEMPT+'/jobs') 'jobs' $WaitClock |
         Where-Object { $_.name -ceq 'windows-continuation' })
     if ($jobs.Count -ne 1 -or $jobs[0].head_sha -cne $env:GITHUB_SHA -or
         $jobs[0].runner_id -ne 2 -or $jobs[0].runner_name -cne $runnerName) { throw 'Continuation runner/job identity mismatch' }
     return $jobs[0]
+}
+function Wait-CurrentSteps([string[]]$names,[string]$ExpectedJobId) {
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        $job=Current-Job $clock
+        if ([string]$job.id -cne $ExpectedJobId) { throw 'Continuation job identity changed while waiting for predecessor metadata' }
+        $pending=New-Object 'System.Collections.Generic.List[string]'
+        foreach ($name in $names) {
+            $matches=@($job.steps | Where-Object { $_.name -ceq $name })
+            if ($matches.Count -gt 1) { throw "Duplicate required gate: $name" }
+            if ($matches.Count -eq 0) { $pending.Add($name+' (missing)');continue }
+            $step=$matches[0]
+            if ($step.status -ceq 'completed') {
+                if ($step.conclusion -cne 'success') { throw "Required gate has terminal non-success: $name ($($step.conclusion))" }
+            } elseif ($step.status -cin @('queued','in_progress') -and [string]::IsNullOrEmpty([string]$step.conclusion)) {
+                $pending.Add($name+' ('+$step.status+')')
+            } else { throw "Unexpected required gate state: $name ($($step.status)/$($step.conclusion))" }
+        }
+        $remaining=60000-$clock.Elapsed.TotalMilliseconds
+        if ($remaining -le 0) { throw 'Actions predecessor metadata did not become successful within 60 seconds' }
+        if ($pending.Count -eq 0) { return $job }
+        Write-Host ('Waiting for Actions predecessor metadata: '+($pending.ToArray() -join '; '))
+        Start-Sleep -Milliseconds ([int][Math]::Min(2000,$remaining))
+    }
 }
 function Original-Evidence {
     $run=Api ('/actions/runs/'+$originalRun)
@@ -504,6 +535,7 @@ if ((Digest $contextPath) -cne $ledger.audit.context_sha256) { throw 'Qualificat
 $installed=Join-Path $source 'build/Release/ClassicPhotoViewer.exe'
 if ($Phase -ceq 'Restore') {
     if ($ledger.status -cne 'CAPTURED') { throw 'Candidate restoration ordering mismatch' }
+    $current=Wait-CurrentSteps @('Build exact qualified revision tools') $ledger.execution.job_id
     [void](Required-Step $current 'Build exact qualified revision tools')
     [void](Assert-Plain $installed)
     Copy-Item -LiteralPath (Join-Path $capture 'ClassicPhotoViewer.exe') -Destination $installed -Force
@@ -526,6 +558,7 @@ if ((Digest $installed) -cne $exeHash -or (Get-Item -LiteralPath $installed).Len
 Assert-BinaryInventory $ledger
 if ($Phase -ceq 'Verify') {
     if ($ledger.status -cne 'RESTORED') { throw 'Final EXE verification ordering mismatch' }
+    $current=Wait-CurrentSteps $tailGates $ledger.execution.job_id
     foreach ($name in $tailGates) { [void](Required-Step $current $name) }
     $pe=Get-Content -LiteralPath (Join-Path $source 'build/release-pe.json') -Raw | ConvertFrom-Json
     if ($pe.status -cne 'PASS' -or $pe.version -cne '0.0.5' -or $pe.bytes -ne $exeBytes -or
@@ -539,6 +572,9 @@ if ($Phase -ceq 'Verify') {
 }
 if ($ledger.status -cne 'IDENTITY_VERIFIED') { throw 'Composite finalization ordering mismatch' }
 [void](Original-Evidence)
+$current=Wait-CurrentSteps (@('Capture original clean-source candidate','Upload captured clean-source candidate',
+    'Build exact qualified revision tools','Restore exact qualified production EXE','Test native decoder',
+    'Validate AVIF performance numeric parsing','Verify qualified production EXE identity')+$tailGates) $ledger.execution.job_id
 $captureStep=Required-Step $current 'Capture original clean-source candidate'
 $inputUpload=Required-Step $current 'Upload captured clean-source candidate'
 $buildStep=Required-Step $current 'Build exact qualified revision tools'
