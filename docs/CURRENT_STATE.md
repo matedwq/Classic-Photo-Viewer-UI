@@ -4,6 +4,10 @@ Updated 2026-12-15. Active branch: P3.3_native_avif. Current candidate: **0.0.5 
 
 ## Current candidate: P3.3g.2c / g.3 / h / i / j
 
+The first dedicated FULL candidate, [run 49594341560](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49594341560) on 6a4294889d4680bcf2a773e5e3433771f4aa48d1c562f406fd096a76e099aa3a, stopped at two outdated diagnostic expectations in the existing HEIF dispatch harness. Its HEVC containers relabelled with AVIF brands were correctly rejected with exit 1 and no output, but the harness still expected the old outer-dispatch text instead of the native AVIF graph rejection. The other 498/500 HEIF cases passed. The correction changes only those two expected diagnostics and retains every exit, no-output, source-integrity and count check; no production source changes are needed.
+
+That run actually passed Linux 135/135 release CTests, all independent direct/graph AVIF gates, 177/59 production dispatch cases with 5150993 exact pixels, 54/54 fully instrumented AV1/AVIF CTests, 112/112 ASan/UBSan cases with leak detection enabled, and all four 4K/12MP AVIF performance cases. Later HEIF fixture preparation/performance, Properties and all Windows gates were skipped following the failure. It is not a release-qualified FULL PASS, so the baseline does not advance. The corrected final candidate must complete the remaining required qualification and fresh same-run gates. Optional system-libjpeg progressive and Pillow JPEG oracles were unavailable; mandatory Windows WIC remains required.
+
 The native AVIF graph decoder and production integration are implemented. The dedicated RC changes the application and PE-check version to 0.0.5. It combines the completion of P3.3g, shared dispatch/metadata/GUI integration, performance and sanitizer qualification in one full Linux/Windows gate. Intermediate isolated work retains the owner-approved FAST cadence.
 
 Local focused evidence before CI:

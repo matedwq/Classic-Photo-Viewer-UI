@@ -88,7 +88,11 @@ for name,major,compat in (("avif",b"avif",b"mif1"),("mixed-avif",b"heic",b"avif"
     # Some ftyp boxes have no compatible slots; use major to test rejection.
     if size==16 and name.startswith("mixed-"):major=compat
     p=out/(name+".heic");p.write_bytes(brands(major,compat))
-    test(p,"routing",expected_error="Unsupported HEIF/BMFF codec or sequence")
+    # AVIF brands now reach the native AVIF graph gate. The original HEVC
+    # item remains unsupported there; sequence and foreign brands retain
+    # their existing outer-dispatch rejection.
+    error="AVIF derived item type deferred" if name in ("avif","mixed-avif") else "Unsupported HEIF/BMFF codec or sequence"
+    test(p,"routing",expected_error=error)
 p=out/"generic.heif";p.write_bytes(brands(b"mif1",b"mif1"));test(p,"routing",expected)
 for name,v in (("truncated",b[:8]),("bad-size",b"\x00\x00\x00\x07"+b[4:]),("short-ftyp",b"\x00\x00\x00\x0c"+b[4:])):
     p=out/(name+".heic");p.write_bytes(v);test(p,"routing")
