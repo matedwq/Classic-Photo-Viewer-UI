@@ -878,6 +878,38 @@ int cpv_wiener_case_16(int d,int w,int h,int edges,const int *c,const int *input
     for(int y=0;y<h;y++)for(int x=0;x<w;x++)printf(" %u",(unsigned)dst[y*stride+x]);
     putchar(10);return 0;
 }
+#if BITDEPTH == 8
+int cpv_sgr_case_8(int,int,int,int,int,const int*,const int*);
+int cpv_sgr_case_8(int d,int w,int h,int edges,int set,const int *c,const int *input){
+    if(d!=8)return 1;
+#else
+int cpv_sgr_case_16(int,int,int,int,int,const int*,const int*);
+int cpv_sgr_case_16(int d,int w,int h,int edges,int set,const int *c,const int *input){
+    if(d!=10&&d!=12)return 1;
+#endif
+    const int stride=w+6;
+    pixel a[70*390],lpf[8*390],left[64][4];
+    pixel *dst=a+3*stride+3,*lp=lpf+3;
+    for(int i=0;i<(h+6)*stride;i++)a[i]=(pixel)input[i];
+    for(int y=0;y<h;y++)for(int x=0;x<4;x++)
+        left[y][x]=dst[y*stride+(x==0?-3:x-4)];
+    for(int y=0;y<8;y++){
+        int src_y=y<2?y+1:y>=6?h+3+y-6:0;
+        for(int x=0;x<stride;x++)lpf[y*stride+x]=(pixel)input[src_y*stride+x];
+    }
+    LooprestorationParams params={0};
+    params.sgr.s0=dav1d_sgr_params[set][0];params.sgr.s1=dav1d_sgr_params[set][1];
+    params.sgr.w0=c[0];params.sgr.w1=128-c[0]-c[1];
+    looprestorationfilter_fn fn=params.sgr.s0?(params.sgr.s1?sgr_mix_c:sgr_5x5_c):sgr_3x3_c;
+    fn(dst,stride*sizeof(pixel),left,lp,w,h,&params,(enum LrEdgeFlags)edges
+#if BITDEPTH != 8
+        ,(1<<d)-1
+#endif
+    );
+    printf("S");
+    for(int y=0;y<h;y++)for(int x=0;x<w;x++)printf(" %u",(unsigned)dst[y*stride+x]);
+    putchar(10);return 0;
+}
 """)
     lr_hash=digest(path.read_bytes())
     path=src/"src/lr_apply_tmpl.c"
@@ -1642,6 +1674,88 @@ def real_filter_raster(build,root,fixtures,rows,report,save):
     require(actual==ref,"real Filter Intra raster prediction mismatch")
     result.update(status="PASS",input_sha256=digest(inp.read_bytes()),output_sha256=digest(actual))
     print("Strict real filter raster qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+def independent_sgr(build,root,fixtures):
+    source=root/"sgr-oracle.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern int cpv_sgr_case_8(int,int,int,int,int,const int*,const int*);
+extern int cpv_sgr_case_16(int,int,int,int,int,const int*,const int*);
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *f=fopen(argv[1],"r");if(!f)return 2;
+    int d,w,h,set,e,c[2],v[70*390],n=0;
+    while(fscanf(f,"%d%d%d%d%d",&d,&w,&h,&set,&e)==5){
+        if((d!=8&&d!=10&&d!=12)||w<1||w>384||h<1||h>64||set<0||set>15||e<0||e>15||(h<6&&(e&8)))return 3;
+        for(int i=0;i<2;i++)if(fscanf(f,"%d",c+i)!=1)return 4;
+        for(int i=0;i<(w+6)*(h+6);i++)if(fscanf(f,"%d",v+i)!=1)return 5;
+        if(d==8?cpv_sgr_case_8(d,w,h,e,set,c,v):cpv_sgr_case_16(d,w,h,e,set,c,v))return 6;
+        n++;
+    }
+    if(!n||!feof(f)||ferror(stdout))return 7;
+    return fclose(f)!=0;
+}
+""")
+    exe=root/"sgr-oracle"
+    link=run(["cc","-O2",source,root/"dav1d-build/src/libdav1d.a","-pthread","-lm","-o",exe],check=False)
+    (root/"sgr-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"SGR oracle link: "+link.stderr.decode(errors="replace")[-12000:])
+    rng=random.Random(0x534752);inp=fixtures/"sgr-vectors.txt";meta=[]
+    shapes=((4,6),(7,9),(16,28),(64,56),(129,8),(64,64),(383,6))
+    short_shapes=((1,1),(3,2),(5,3),(7,5))
+    geometry_masks=[(w,h,range(16)) for w,h in shapes]+[(w,h,range(8)) for w,h in short_shapes]
+    with inp.open("w",encoding="ascii",newline="\n") as stream:
+        for d in (8,10,12):
+            scale=1<<(d-8);mx=(1<<d)-1
+            for set_id in range(16):
+                for w,h,masks in geometry_masks:
+                    for e in masks:
+                        for pattern in range(3):
+                            c=[-96,-32] if pattern==0 else [31,95] if pattern==1 else [rng.randint(-96,31),rng.randint(-32,95)]
+                            if 10<=set_id<14:c[0]=0
+                            if set_id>=14:c[1]=95
+                            v=[]
+                            for y in range(h+6):
+                                for x in range(w+6):
+                                    z=128*scale if pattern==0 else (
+                                        (115+((x//4+y//3)%7)*3+rng.randrange(-7,8))*scale if pattern==1 else
+                                        rng.randrange(mx+1) if (x+y)%5==0 else
+                                        (80+(x//8+y//6)%4*28+rng.randrange(-4,5))*scale)
+                                    v.append(max(0,min(mx,z)))
+                            stream.write(" ".join(map(str,(d,w,h,set_id,e,*c,*v)))+"\n")
+                            meta.append((d,w,h,set_id,e,pattern))
+    expected=run([exe,inp],timeout=240).stdout
+    out=root/"sgr-native.txt"
+    run([build/"av1_sgr_tests","--external-vectors",inp,out],timeout=240)
+    actual=out.read_bytes();(root/"sgr-reference.txt").write_bytes(expected)
+    a,b=actual.splitlines(),expected.splitlines()
+    require(len(a)==len(b)==len(meta),"SGR vector count")
+    changed=unchanged=samples=short_cases=0;depths=set();sets=set();masks=set();geometries=set();changed_sets=set()
+    with inp.open("r",encoding="ascii") as stream:
+        for i,(x,y,case,line) in enumerate(zip(a,b,meta,stream)):
+            d,w,h,set_id,e,pattern=case
+            if x!=y:
+                av=x.split();bv=y.split()
+                j=next((j for j,(u,v) in enumerate(zip(av,bv)) if u!=v),min(len(av),len(bv)))
+                raise RuntimeError("SGR mismatch "+str(i)+" "+str(case)+" sample "+str(j-1)+" native "+str(av[j:j+1])+" oracle "+str(bv[j:j+1]))
+            v=x.split();require(len(v)==1+w*h and v[0]==b"S","SGR output extent")
+            got=list(map(int,v[1:]));require(all(0<=z<(1<<d) for z in got),"SGR range")
+            raw=list(map(int,line.split()[7:]));center=[raw[(j+3)*(w+6)+k+3] for j in range(h) for k in range(w)]
+            if got!=center:
+                require(pattern!=0,"SGR constant changed")
+                changed+=1;changed_sets.add(set_id)
+            else:unchanged+=1
+            depths.add(d);sets.add(set_id);masks.add(e);geometries.add((w,h))
+            samples+=w*h;short_cases+=h<6
+    require(actual==expected and len(meta)==20736 and samples==26665344 and short_cases==4608 and changed and unchanged and
+            depths=={8,10,12} and sets==set(range(16)) and changed_sets==sets and masks==set(range(16)) and
+            len(geometries)==11,"SGR exact coverage")
+    result={"status":"PASS","cases":len(meta),"samples":samples,"changed":changed,"unchanged":unchanged,
+            "depths":sorted(depths),"sets":sorted(sets),"changed_sets":sorted(changed_sets),"edge_masks":len(masks),
+            "geometries":len(geometries),"short_cases":short_cases,
+            "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(actual),"oracle_sha256":digest(exe.read_bytes())}
+    print("Strict independent SGR kernel PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def independent_wiener(build,root,fixtures):
@@ -5165,6 +5279,7 @@ def main():
         manifest["real_wiener_halo"]=real_wiener_halo(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         manifest["wiener_extended_targets"]=wiener_extended_targets(build,root,fixtures,manifest,exe,report,save)
         manifest["real_wiener_frames"]=real_wiener_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
+        report["sgr_kernel"]=manifest["sgr_kernel"]=independent_sgr(build,root,fixtures)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

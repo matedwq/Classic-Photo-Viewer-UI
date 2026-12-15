@@ -528,9 +528,15 @@ Keep all 51 existing real fixtures and prior gates intact. Bounded deterministic
 
 FAST PASS [49340186566](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49340186566), source 3b7e81f838b41bb536f18eb0c6ffea080c0195bb5fb66727c13c1ad72ae6483c, Linux 151832999916 and Windows 151837694999 47/47 each. Selected wiener-target-012 on attempt 13/54, 513x257 gray, 2 Wiener units/10 Y stripes, 5 horizontal pairs, 131841 center/150675 exact halo samples. Combined 52 AVIF, 25 stripes/160290 center/189108 halo samples, all planes, same-run hashes PASS.
 
-## P3.3e.3c — TESTING (integrated native Wiener raster)
+## P3.3e.3c — PASS (integrated native Wiener raster)
 
 Native decode once, Deblock + CDEF, immutable halo and verified integer Wiener kernel, output separate copy with only active stripes written. Sorted nonoverlap validation, no modification of NONE/SGR regions or MI padding, synthetic no-op/ordering/duplicate checks. Independent actual post-Wiener stripe outputs overlay independent CDEF-only visible YUV; every no-SGR frame additionally checked against full independent raw decoded YUV (grain off). SGR frames explicitly partial Wiener-only output; never label final AV1. Strict existing 51 plus selected extended targets, 52 expected, 2825870 visible samples, 25 stripes/160290 filtered samples expected, changed Y/U/V and inactive cases, same-run Windows hashes. No local compilation, SGR/superres/grain and production dispatch deferred; memory optimization later. Main/stable/UI unchanged.
+
+FAST PASS [49345690352](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49345690352), source 94529d38546db2c6f1a3e7c79be6314a1dc13fc493b20ff60e62eb00257a5711, Linux 151852742440 and Windows 151857438311 47/47 each. 52/52 exact visible frames, 2825870 samples, 25 stripes/160290 filtered, 35271 changed (Y 30971/U 2854/V 1446), 5 active/47 inactive, 51 full independent YUV and one explicit SGR-deferred Wiener-only frame. All depths/layouts and previous gates PASS. Wiener closed for current qualification.
+
+## P3.3e.4a — TESTING (native SGR kernel)
+
+Native integral-window statistics, normative 16 SGR sets, 3x3/5x5 and mixed projection, integer variance/gain and reciprocal mean, row-dependent interpolation, signed rounding and final clipping. Immutable explicit halo, decoded weight bounds, 8/10/12 bit. Independent pinned scalar SGR oracle across 20736 cases/26665344 samples, 11 geometries, 4608 terminal cases, 16 masks and all 16 sets required to produce nontrivial changes. Same-run Windows hashes and all previous gates required. New CTest. No local build or frame integration, decoded SGR map/halo and targeted real coverage follow; Main/stable/UI unchanged.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.
