@@ -180,7 +180,7 @@ jobs:
     - name: Native file checksum large stream and ACL qualification
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
-      run: '& .\tests\qualify_file_checksums.ps1 build'
+      run: '& .\tests\qualify_file_checksums.ps1 build -QualificationContextPath $env:CPV_QUALIFICATION_CONTEXT_PATH -QualificationContextSha256 $env:CPV_QUALIFICATION_CONTEXT_SHA256'
     - uses: actions/upload-artifact@v4
       if: always()
       with:
