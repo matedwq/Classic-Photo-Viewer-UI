@@ -32,7 +32,8 @@ int main(int argc,char** argv){try{
     const bool restoration_map=argc==3&&std::string(argv[2])=="--restoration-map";
     const bool wiener_halo=argc==3&&std::string(argv[2])=="--wiener-halo";
     const bool wiener_frame=argc==3&&std::string(argv[2])=="--wiener-frame";
-    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map&&!cdef_params&&!cdef_frame&&!restoration_map&&!wiener_halo&&!wiener_frame)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map|--cdef-params|--cdef-frame|--restoration-map|--wiener-halo|--wiener-frame]");
+    const bool sgr_map=argc==3&&std::string(argv[2])=="--sgr-map";
+    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map&&!cdef_params&&!cdef_frame&&!restoration_map&&!wiener_halo&&!wiener_frame&&!sgr_map)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map|--cdef-params|--cdef-frame|--restoration-map|--wiener-halo|--wiener-frame|--sgr-map]");
     std::ifstream f(std::filesystem::path(argv[1]),std::ios::binary|std::ios::ate);
     if(!f)throw std::runtime_error("input open");
     const auto n=f.tellg();
@@ -105,7 +106,7 @@ int main(int argc,char** argv){try{
     const auto fheader=cpv::parse_av1_filter_header(data.subspan(frame->payload_offset,frame->payload_size),s,a,q);
     const auto g=cpv::parse_av1_grain_header(data.subspan(frame->payload_offset,frame->payload_size),s,a,fheader,frame->type);
     const auto groups=cpv::collect_av1_tile_groups(data,t,g.header_bytes);
-    if(restoration_map){
+    if(restoration_map||sgr_map){
         std::vector<cpv::Av1RestorationUnit> units;
         for(const auto& group:groups)for(const auto& v:group.tiles){
             cpv::Av1RangeDecoder decoder(data.subspan(v.offset,v.size),!a.disable_cdf);
@@ -116,7 +117,16 @@ int main(int argc,char** argv){try{
         }
         std::sort(units.begin(),units.end(),[](const auto& l,const auto& r){
             return std::tuple(l.plane,l.row,l.col)<std::tuple(r.plane,r.row,r.col);});
-        const auto stripes=cpv::av1_wiener_stripes(s,a,fheader,units);
+        const auto all=cpv::av1_restoration_stripes(s,a,fheader,units);
+        if(sgr_map){
+            // Canonical tag order: RS then SU, each in plane,row,col order.
+            for(const auto& v:all.sgr)
+                std::cout<<"RS "<<v.plane<<' '<<v.y<<' '<<v.x<<' '<<v.width<<' '<<v.height<<' '<<v.edges<<' '<<v.set<<' '<<v.weights[0]<<' '<<v.weights[1]<<' '<<128-v.weights[0]-v.weights[1]<<'\n';
+            for(const auto& u:units)if(u.type==2)
+                std::cout<<"SU "<<u.plane<<' '<<u.row<<' '<<u.col<<' '<<u.sgr_set<<' '<<u.sgr[0]<<' '<<u.sgr[1]<<'\n';
+            std::cout<<"DONE\n";return 0;
+        }
+        const auto& stripes=all.wiener;
         for(const auto& u:units){
             std::cout<<"RU "<<u.plane<<' '<<u.row<<' '<<u.col<<' '<<u.type;
             for(auto v:u.wiener)std::cout<<' '<<(u.type==1?v:0);

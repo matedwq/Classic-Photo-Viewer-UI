@@ -540,9 +540,15 @@ Native integral-window statistics, normative 16 SGR sets, 3x3/5x5 and mixed proj
 
 FAST FAIL [49439728275](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49439728275), source 3b75908332ae815b59760c83a40ede448246e7db38ef19c53608621eb6fb294c, Linux 152185918129 CTest 48/48, all prior gates including integrated Wiener 52/52 PASS. Independent SGR mismatch case 73 (8 bit, 7x9, set 0, mask 8, pattern 1), sample 47 native 123 vs oracle 124. Windows 152189042317 skipped. Pinned scalar radius-two and mixed kernels' odd exit duplicates last row and does not read saved bottom lines; real nonfinal stripes are 28/32/56/64 even heights. This is a test-domain mismatch hypothesis supported by reference code inspection, not a confirmed production kernel result.
 
-## P3.3e.4a-R2 — TESTING (SGR stripe-domain correction)
+## P3.3e.4a-R2 — PASS (SGR stripe-domain correction)
 
 No production kernel change. Keep original odd 7x9 as terminal with all eight legal no-bottom masks, add 7x10 with all 16 masks, add 32x32 and odd 17x27/33x55 terminal geometries. Explicitly reject odd or short height with bottom flag in both vector readers. All generated samples remain exact comparisons to independent oracle, no tolerance or mismatch exemption. 26496 cases/31732992 samples, 15 geometries, 4608 short cases, 6912 odd terminal cases, six odd geometries/eight masks, all 16 masks on even supported extents, 16 sets and depths 8/10/12; all prior gates and Windows same-run hashes mandatory. No local build. No advancement until PASS.
+
+FAST PASS [49442951173](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49442951173), source 89dd37ed583863fac1f50d078ea5f4823ae7ab4f3984fabc231a83fba0efc27e, Linux 152196770239 and Windows 152200301931 48/48 each, 26496 cases/31732992 exact samples, 19236 changed/7260 unchanged, all 16 sets changed, 15 geometries, 6912 odd/4608 short terminal cases, all masks/depths, same-run SHA256 f7cfcf64b47281d50d7cafc717ee92ea818e18b6768d366f969e1b6d7be332ad. All previous gates including 52/52 Wiener PASS.
+
+## P3.3e.4b.1 — TESTING (decoded SGR unit coefficients and stripe map)
+
+Shared validated native Restoration Unit ownership/stripe geometry returns Wiener and SGR maps, retaining previous Wiener interface and trace. Validate SGR set, decoded weights, inactive-radius defaults, switchable and plane/type ownership; independent actual decoded SU and dispatch RS traces compare set, xqd, derived projection weight and stripe flags/extents on the existing 51+target corpus. Synthetic mixed Wiener/SGR/NONE, short terminal, inactive radius and invalid type checks. Require nonempty SGR activity matching the deferred SGR frame count, same-run Windows hashes, all prior gates. Current corpus has only one known SGR unit; broader real sets/planes/depths/horizontal cases follow. No SGR pixel application/local build. Main/stable/UI unchanged.
 
 ## Existing constraints
 Native C++ only, no external production codec/asset dependency; exact approved compressed graphics arrays retained with recorded provenance. Read-only viewer, checksums on request, preserve all supported formats. No legacy OS or physical multi-monitor qualification claim. Historical records remain in Git and docs/HISTORY.md. Development and test artifacts stay outside clean release tree.

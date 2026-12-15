@@ -37,6 +37,23 @@ int main(){try{
           stripes[1].y==56&&stripes[1].height==64&&stripes[1].edges==4&&stripes[1].coefficients==mu[1].wiener);
     mu.pop_back();reject([&]{cpv::av1_wiener_stripes(ms,mf,mh,mu);});
     mu.push_back(mu[0]);reject([&]{cpv::av1_wiener_stripes(ms,mf,mh,mu);});
+    // Switchable map: adjacent Wiener/SGR units and a NONE unit;
+    // reuse the same validated geometry for both filters.
+    mf.width=mf.upscaled_width=160;mf.height=57;mh.restoration_type[0]=1;
+    std::vector<cpv::Av1RestorationUnit> mixed(3);
+    mixed[0].type=1;mixed[0].wiener={3,-7,15,3,-7,15};
+    mixed[1].col=1;mixed[1].type=2;mixed[1].sgr_set=10;mixed[1].sgr={0,31};
+    mixed[2].col=2;
+    const auto both=cpv::av1_restoration_stripes(ms,mf,mh,mixed);
+    check(both.wiener.size()==2&&both.sgr.size()==2);
+    check(both.sgr[0].x==64&&both.sgr[0].y==0&&both.sgr[0].width==64&&both.sgr[0].height==56&&
+          both.sgr[0].edges==11&&both.sgr[1].y==56&&both.sgr[1].height==1&&both.sgr[1].edges==7&&
+          both.sgr[0].set==10&&both.sgr[1].weights==mixed[1].sgr);
+    mixed[1].sgr[0]=1;reject([&]{cpv::av1_restoration_stripes(ms,mf,mh,mixed);});
+    mixed[1].sgr={-32,94};mixed[1].sgr_set=14;reject([&]{cpv::av1_restoration_stripes(ms,mf,mh,mixed);});
+    mixed[1].sgr[1]=95;check(cpv::av1_restoration_stripes(ms,mf,mh,mixed).sgr.size()==2);
+    mixed[1].sgr_set=16;reject([&]{cpv::av1_restoration_stripes(ms,mf,mh,mixed);});
+    mixed[1].sgr_set=15;mh.restoration_type[0]=2;reject([&]{cpv::av1_restoration_stripes(ms,mf,mh,mixed);});
     // Different pre/post pixels, horizontal unit edge, first stripe
     // with a single visible row below it (must duplicate that row).
     cpv::Av1RestorationInput in;

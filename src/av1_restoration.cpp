@@ -28,7 +28,7 @@ int signed_ref(Av1RangeDecoder& d,int lo,int hi,unsigned k,int ref){
 }
 unsigned ceildiv(unsigned x,unsigned y){return (x+y-1)/y;}
 }
-std::vector<Av1WienerStripe> av1_wiener_stripes(const Av1Sequence& s,const Av1FramePrefix& f,
+Av1RestorationStripes av1_restoration_stripes(const Av1Sequence& s,const Av1FramePrefix& f,
     const Av1FilterHeader& h,std::span<const Av1RestorationUnit> units){
     if(s.mono>1||s.sx>1||s.sy>s.sx||s.sb128>1||!f.width||!f.height||
        f.width>65536||f.height>65536||f.use_superres||f.upscaled_width!=f.width)
@@ -60,9 +60,14 @@ std::vector<Av1WienerStripe> av1_wiener_stripes(const Av1Sequence& s,const Av1Fr
                     (u.plane&&j%3==0&&u.wiener[j]))
                 throw std::runtime_error("AV1 restoration Wiener coefficient");
         }
+        if(u.type==2){
+            if(u.sgr_set>=16||u.sgr[0]<-96||u.sgr[0]>31||u.sgr[1]<-32||u.sgr[1]>95||
+               (u.sgr_set>=10&&u.sgr_set<14&&u.sgr[0]!=0)||(u.sgr_set>=14&&u.sgr[1]!=95))
+                throw std::runtime_error("AV1 restoration SGR parameters");
+        }
         slot=&u;
     }
-    std::vector<Av1WienerStripe> out;
+    Av1RestorationStripes out;
     for(unsigned p=0;p<count;++p){
         const auto& a=planes[p];if(!a.size)continue;
         if(std::any_of(a.grid.begin(),a.grid.end(),[](auto u){return u==nullptr;}))
@@ -75,16 +80,21 @@ std::vector<Av1WienerStripe> av1_wiener_stripes(const Av1Sequence& s,const Av1Fr
             const unsigned row=std::min(a.rows-1,nominal/a.size);
             const unsigned height=std::min(a.h-y,y?step:step-offset);
             for(unsigned col=0;col<a.cols;++col){
-                const auto& u=*a.grid[std::size_t(row)*a.cols+col];if(u.type!=1)continue;
+                const auto& u=*a.grid[std::size_t(row)*a.cols+col];if(!u.type)continue;
                 const unsigned x=col*a.size,width=col+1==a.cols?a.w-x:a.size;
-                if(out.size()>=8ull*1024*1024)throw std::runtime_error("AV1 restoration stripe budget");
-                out.push_back({p,x,y,width,height,(x?1u:0u)|(x+width<a.w?2u:0u)|
-                    (y?4u:0u)|(y+height<a.h?8u:0u),u.wiener});
+                const unsigned edges=(x?1u:0u)|(x+width<a.w?2u:0u)|(y?4u:0u)|(y+height<a.h?8u:0u);
+                if(out.wiener.size()+out.sgr.size()>=8ull*1024*1024)throw std::runtime_error("AV1 restoration stripe budget");
+                if(u.type==1)out.wiener.push_back({p,x,y,width,height,edges,u.wiener});
+                else out.sgr.push_back({p,x,y,width,height,edges,u.sgr_set,u.sgr});
             }
             y+=height;
         }
     }
     return out;
+}
+std::vector<Av1WienerStripe> av1_wiener_stripes(const Av1Sequence& s,const Av1FramePrefix& f,
+    const Av1FilterHeader& h,std::span<const Av1RestorationUnit> units){
+    return av1_restoration_stripes(s,f,h,units).wiener;
 }
 Av1RestorationState::Av1RestorationState(){
     for(auto& p:ref_wiener_)p={3,-7,15,3,-7,15};
