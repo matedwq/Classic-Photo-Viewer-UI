@@ -1,0 +1,146 @@
+# Exact 0.0.5 publication after independently verified composite qualification.
+# The original failed FULL run stays failed; the pinned continuation completes
+# all remaining mandatory gates using the unchanged original source and EXE.
+# PlanOnly prepares and verifies the identical already-authorized publication.
+name: Publish exact qualified 0.0.5 Stable
+on:
+  push:
+    branches: [P3.3_native_avif]
+    paths: ['.github/workflows/release-0.0.5-publish.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: cpv-publish-0.0.5
+  cancel-in-progress: false
+env:
+  QUALIFIED_RUN: '49601673456'
+  QUALIFIED_REVISION: 'b8a8989d97452575c0f789f05d8ec92d5fe2b728d379b852f08a4a7401bc6888'
+  PREVIOUS_MAIN: 'fc69837f45ff6301ea5ab800d1b1d4b1d10661719cc105aa777eccf76b38cd86'
+  EXPECTED_EXE_SHA256: 'd28a61d24a8f77394aab5941b76f0b205e24a72ea84e4cd11f196764c66caa87'
+  EXPECTED_SOURCE_MANIFEST_SHA256: '9320e8a85771692ed54f01f38348845ac666372e64ab9218196a2fe734c36720'
+  CONTINUATION_RUN: '49632224344'
+  CONTINUATION_REVISION: 'dfc41cfd0c0f8250475241a557405c2f768da162eba16a6897fe26e9f1be5ed1'
+  EXPECTED_COMPOSITE_QUALIFICATION_SHA256: '3a7dc6a2b28abdd99792eb302936a4437ff1562570b76d50474865b6b40bbca2'
+  # The publisher can be committed after the qualified decoder revision.
+  # Its checked-out bytes are separately pinned and checked before both calls.
+  PUBLISHER_REVISION: ${{ github.sha }}
+  EXPECTED_PUBLISHER_SHA256: '3c538905cd1e5692da5980d191814f69b035041cf3db2ba5f8fe51131956b262'
+  CPV_RELEASE_CONTROL: publish-control-${{ github.run_id }}-${{ github.run_attempt }}
+  CPV_QUALIFIED_ARTIFACT: qualified-0.0.5-${{ github.run_id }}-${{ github.run_attempt }}
+  CPV_QUALIFICATION_EVIDENCE: qualification-0.0.5-${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  publish:
+    runs-on: [self-hosted, Windows, X64, cpv]
+    steps:
+      - name: Checkout exact reviewed publication helper
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'matedwq/Classic-Photo-Viewer-UI') { throw 'Unexpected repository' }
+          foreach ($value in @($env:PUBLISHER_REVISION,$env:QUALIFIED_REVISION,$env:PREVIOUS_MAIN,
+              $env:EXPECTED_PUBLISHER_SHA256,$env:EXPECTED_EXE_SHA256,$env:EXPECTED_SOURCE_MANIFEST_SHA256,
+              $env:CONTINUATION_REVISION,$env:EXPECTED_COMPOSITE_QUALIFICATION_SHA256)) {
+            if ($value -cnotmatch '^[a-f0-9]{64}$') { throw 'Every publication revision/hash must be pinned before installing this template' }
+          }
+          foreach ($value in @($env:QUALIFIED_RUN,$env:CONTINUATION_RUN)) {
+            if ($value -cnotmatch '^[1-9][0-9]*$') { throw 'Both original and continuation run IDs must be pinned' }
+          }
+          Write-Output "::add-mask::$env:CPV_TOKEN"
+          function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+          $control=Join-Path $env:GITHUB_WORKSPACE $env:CPV_RELEASE_CONTROL
+          if (Test-Path -LiteralPath $control) { throw 'Fresh publication-control directory required' }
+          New-Item -ItemType Directory -Path $control | Out-Null
+          Set-Location $control
+          Invoke-GitChecked init --object-format=sha256
+          Invoke-GitChecked config core.autocrlf false
+          if ((Invoke-GitChecked rev-parse --show-object-format) -cne 'sha256') { throw 'Expected SHA256 repository' }
+          $auth=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+          Write-Output "::add-mask::$auth"
+          try {
+            foreach ($name in @('GIT_TRACE','GIT_TRACE_CURL','GIT_CURL_VERBOSE','GIT_TRACE_PACKET','GIT_TRACE2','GIT_TRACE2_EVENT','GIT_TRACE2_PERF')) {
+              Remove-Item -LiteralPath ('Env:'+ $name) -ErrorAction SilentlyContinue
+            }
+            $env:GIT_TERMINAL_PROMPT='0'
+            $env:GIT_CONFIG_COUNT='1';$env:GIT_CONFIG_KEY_0='http.extraheader';$env:GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+            Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:PUBLISHER_REVISION
+            Invoke-GitChecked checkout --detach FETCH_HEAD
+          } finally {
+            Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+            Remove-Variable auth -ErrorAction SilentlyContinue
+          }
+          if ((Invoke-GitChecked rev-parse HEAD) -cne $env:PUBLISHER_REVISION) { throw 'Publication helper revision mismatch' }
+          $publisher=Join-Path $control 'tests/publish_stable.ps1'
+          if ((Get-FileHash -LiteralPath $publisher -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_PUBLISHER_SHA256) { throw 'Reviewed publisher bytes mismatch' }
+          $tokens=$null;$errors=$null
+          [void][Management.Automation.Language.Parser]::ParseFile($publisher,[ref]$tokens,[ref]$errors)
+          if (@($errors).Count) { throw 'Publisher PowerShell syntax validation failed' }
+      - name: Download the exact source verified by the successful continuation
+        uses: actions/download-artifact@v4
+        with:
+          name: ClassicPhotoViewer-0.0.5-qualified-source
+          path: ${{ github.workspace }}/${{ env.CPV_QUALIFIED_ARTIFACT }}
+          github-token: ${{ github.token }}
+          run-id: ${{ env.CONTINUATION_RUN }}
+      - name: Download the exact composite qualification evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: ClassicPhotoViewer-0.0.5-continuation-evidence
+          path: ${{ github.workspace }}/${{ env.CPV_QUALIFICATION_EVIDENCE }}
+          github-token: ${{ github.token }}
+          run-id: ${{ env.CONTINUATION_RUN }}
+      - name: Verify qualification and prepare exact publication plan
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $publisher=Join-Path (Join-Path $env:GITHUB_WORKSPACE $env:CPV_RELEASE_CONTROL) 'tests/publish_stable.ps1'
+          if ((Get-FileHash -LiteralPath $publisher -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_PUBLISHER_SHA256) { throw 'Publisher bytes changed before PlanOnly' }
+          $parameters=@{QualifiedRun=$env:QUALIFIED_RUN;QualifiedRevision=$env:QUALIFIED_REVISION;
+            PreviousMain=$env:PREVIOUS_MAIN;ExpectedExeSHA256=$env:EXPECTED_EXE_SHA256;
+            ExpectedSourceManifestSHA256=$env:EXPECTED_SOURCE_MANIFEST_SHA256;
+            ContinuationRun=$env:CONTINUATION_RUN;ContinuationRevision=$env:CONTINUATION_REVISION;
+            ExpectedCompositeQualificationSHA256=$env:EXPECTED_COMPOSITE_QUALIFICATION_SHA256;
+            CompositeQualificationPath=(Join-Path (Join-Path $env:GITHUB_WORKSPACE $env:CPV_QUALIFICATION_EVIDENCE) 'qualification-continuation.json');
+            ArtifactDirectory=(Join-Path $env:GITHUB_WORKSPACE $env:CPV_QUALIFIED_ARTIFACT)}
+          & $publisher @parameters -PlanOnly
+          if (!$?) { throw 'Publication plan failed' }
+          $result=Join-Path $env:GITHUB_WORKSPACE 'publish-stable-result.json'
+          $plan=Get-Content -LiteralPath $result -Raw | ConvertFrom-Json
+          if (!$plan.plan_only -or $plan.status -cnotin @('READY','PUBLISHED_VERIFIED')) { throw 'Successful read-only plan required' }
+          Copy-Item -LiteralPath $result -Destination (Join-Path $env:GITHUB_WORKSPACE 'publish-stable-plan.json') -Force
+      - name: Publish the identical verified plan
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $publisher=Join-Path (Join-Path $env:GITHUB_WORKSPACE $env:CPV_RELEASE_CONTROL) 'tests/publish_stable.ps1'
+          if ((Get-FileHash -LiteralPath $publisher -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_PUBLISHER_SHA256) { throw 'Publisher bytes changed before publication' }
+          $parameters=@{QualifiedRun=$env:QUALIFIED_RUN;QualifiedRevision=$env:QUALIFIED_REVISION;
+            PreviousMain=$env:PREVIOUS_MAIN;ExpectedExeSHA256=$env:EXPECTED_EXE_SHA256;
+            ExpectedSourceManifestSHA256=$env:EXPECTED_SOURCE_MANIFEST_SHA256;
+            ContinuationRun=$env:CONTINUATION_RUN;ContinuationRevision=$env:CONTINUATION_REVISION;
+            ExpectedCompositeQualificationSHA256=$env:EXPECTED_COMPOSITE_QUALIFICATION_SHA256;
+            CompositeQualificationPath=(Join-Path (Join-Path $env:GITHUB_WORKSPACE $env:CPV_QUALIFICATION_EVIDENCE) 'qualification-continuation.json');
+            ArtifactDirectory=(Join-Path $env:GITHUB_WORKSPACE $env:CPV_QUALIFIED_ARTIFACT);
+            ExpectedPlanPath=(Join-Path $env:GITHUB_WORKSPACE 'publish-stable-plan.json')}
+          & $publisher @parameters
+          if (!$?) { throw 'Exact Stable publication failed' }
+          $plan=Get-Content -LiteralPath $parameters.ExpectedPlanPath -Raw | ConvertFrom-Json
+          $result=Get-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'publish-stable-result.json') -Raw | ConvertFrom-Json
+          if ($result.status -cnotin @('PUBLISHED','PUBLISHED_VERIFIED') -or $result.commit -cne $plan.commit -or $result.tree -cne $plan.tree) { throw 'Published result differs from approved concrete plan' }
+          Write-Output ('Verified Stable release: '+$result.release_url)
+      - name: Preserve publication plan and verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClassicPhotoViewer-0.0.5-publication
+          path: |
+            ${{ github.workspace }}/publish-stable-plan.json
+            ${{ github.workspace }}/publish-stable-result.json
+          if-no-files-found: warn
