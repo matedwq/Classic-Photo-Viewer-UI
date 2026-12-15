@@ -30,10 +30,18 @@ constexpr int taps[33][8]={
 }
 std::vector<std::uint16_t> av1_superres_row(std::span<const std::uint16_t> src,
     unsigned output_width,unsigned depth){
-    if((depth!=8&&depth!=10&&depth!=12)||src.empty()||src.size()>65536||
-       output_width<=src.size()||output_width>65536)
+    if(src.size()>65536||output_width<=src.size())
         throw std::runtime_error("AV1 superres row geometry");
-    const int n=static_cast<int>(src.size()),w=static_cast<int>(output_width);
+    return av1_superres_padded_row(src,static_cast<unsigned>(src.size()),output_width,depth);
+}
+std::vector<std::uint16_t> av1_superres_padded_row(std::span<const std::uint16_t> src,
+    unsigned coded_width,unsigned output_width,unsigned depth){
+    if((depth!=8&&depth!=10&&depth!=12)||!coded_width||src.size()>65536||
+       coded_width>src.size()||src.size()-coded_width>7||
+       output_width<coded_width||output_width>65536)
+        throw std::runtime_error("AV1 superres row geometry");
+    const int n=static_cast<int>(coded_width),w=static_cast<int>(output_width);
+    const int right=static_cast<int>(src.size())-1;
     const int max=(1<<depth)-1;
     if(std::any_of(src.begin(),src.end(),[&](auto v){return v>max;}))
         throw std::runtime_error("AV1 superres row sample");
@@ -49,7 +57,7 @@ std::vector<std::uint16_t> av1_superres_row(std::span<const std::uint16_t> src,
         const auto& filter=taps[f<=32?f:64-f];
         int sum=0;
         for(int k=0;k<8;++k)
-            sum+=filter[f<=32?k:7-k]*src[std::clamp(center+k-3,0,n-1)];
+            sum+=filter[f<=32?k:7-k]*src[std::clamp(center+k-3,0,right)];
         // Clipping negative rounded sums to zero makes signed shifts unnecessary.
         out=static_cast<std::uint16_t>(std::clamp((sum+64)/128,0,max));
         const auto next=phase+static_cast<unsigned>(step);

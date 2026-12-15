@@ -8,4 +8,8 @@ namespace cpv {
 // Kernel qualification only: frame orchestration and restoration are separate.
 std::vector<std::uint16_t> av1_superres_row(std::span<const std::uint16_t> src,
     unsigned output_width,unsigned depth);
+// Coded width determines phase; reconstructed MI padding determines the
+// actual right-edge filter support. All samples in src must be initialized.
+std::vector<std::uint16_t> av1_superres_padded_row(std::span<const std::uint16_t> src,
+    unsigned coded_width,unsigned output_width,unsigned depth);
 }

@@ -805,6 +805,15 @@ if ((Digest $srIn) -ne $sr.input_sha256) { throw 'Superres input hash mismatch' 
 if ($LASTEXITCODE -ne 0 -or (Digest $srOut) -ne $sr.output_sha256) { throw 'Superres Windows vector mismatch' }
 Remove-Item -LiteralPath $srOut -Force
 Write-Output "Strict independent superres kernel: $($sr.cases) cases, $($sr.samples) samples, 64 phases, same-run SHA256 PASS"
+$srp=$sr.padded
+if ($null -eq $srp -or $srp.status -ne 'PASS' -or $srp.cases -le 0 -or $srp.samples -le 0 -or $srp.affected -le 0 -or (@($srp.padding) -join ',') -ne '1,2,3,4,5,6,7') { throw 'Padded superres evidence missing' }
+$srpIn=Join-Path $root 'superres-padded-vectors.txt'
+$srpOut=Join-Path (Resolve-Path $BuildDirectory).Path 'superres-padded-windows.txt'
+if ((Digest $srpIn) -ne $srp.input_sha256) { throw 'Padded superres vector identity' }
+& $srProbe --padded-vectors $srpIn $srpOut
+if ($LASTEXITCODE -ne 0 -or (Digest $srpOut) -ne $srp.output_sha256) { throw 'Padded superres Windows mismatch' }
+Remove-Item -LiteralPath $srpOut -Force
+Write-Output "Strict independent padded superres kernel: $($srp.cases) cases, $($srp.samples) samples, $($srp.affected) affected, same-run SHA256 PASS"
 
 $srf=$manifest.real_superres_frames
 if ($null -eq $srf -or $srf.status -ne 'PASS' -or $srf.files -ne 8 -or $srf.dual_oracle_files -ne 8 -or @($srf.rows).Count -ne 8 -or $srf.samples -le 0 -or (@($srf.depths) -join ',') -ne '8,10,12' -or (@($srf.denominators) -join ',') -ne '9,10,11,12,13,14,15,16' -or @($srf.layouts).Count -ne 4) { throw 'Real superres qualification missing' }

@@ -9,15 +9,19 @@ void check(bool v){if(!v)throw std::runtime_error("AV1 superres mismatch");}
 template<class F>void reject(F f){try{f();}catch(const std::runtime_error&){return;}throw std::runtime_error("AV1 superres accepted invalid input");}
 }
 int main(int argc,char** argv){try{
-    if(argc==4&&std::string(argv[1])=="--external-vectors"){
+    if(argc==4&&(std::string(argv[1])=="--external-vectors"||std::string(argv[1])=="--padded-vectors")){
+        const bool padded=std::string(argv[1])=="--padded-vectors";
         std::ifstream in{std::filesystem::path(argv[2])};
         std::ofstream out{std::filesystem::path(argv[3]),std::ios::binary};
         check(bool(in)&&bool(out));unsigned d,n,w,count=0;
         while(in>>d>>n>>w){
-            check(n>=1&&n<=65536&&w>n&&w<=65536);
-            std::vector<std::uint16_t> src(n);
+            check(n>=1&&n<=65536&&w>=n&&w<=65536);
+            unsigned extent=n;
+            if(padded)check(bool(in>>extent)&&extent>=n&&extent-n<=7&&extent<=65536);
+            else check(w>n);
+            std::vector<std::uint16_t> src(extent);
             for(auto& v:src){unsigned x;check(bool(in>>x)&&x<=65535);v=static_cast<std::uint16_t>(x);}
-            const auto dst=cpv::av1_superres_row(src,w,d);
+            const auto dst=padded?cpv::av1_superres_padded_row(src,n,w,d):cpv::av1_superres_row(src,w,d);
             out<<"U";for(auto v:dst)out<<' '<<v;out<<'\n';++count;
         }
         check(in.eof()&&count&&bool(out));return 0;
@@ -55,5 +59,12 @@ int main(int argc,char** argv){try{
     reject([&]{cpv::av1_superres_row(v,7,9);});
     reject([&]{cpv::av1_superres_row({},7,8);});
     v[0]=256;reject([&]{cpv::av1_superres_row(v,7,8);});
+    const std::vector<std::uint16_t> edge{90,90,90,90,90,220,220,220};
+    const auto with_padding=cpv::av1_superres_padded_row(edge,5,9,8);
+    const auto without_padding=cpv::av1_superres_row(std::span<const std::uint16_t>(edge).first(5),9,8);
+    check(with_padding!=without_padding&&with_padding.front()==without_padding.front());
+    reject([&]{cpv::av1_superres_padded_row(edge,9,12,8);});
+    reject([&]{cpv::av1_superres_padded_row(edge,5,4,8);});
+    reject([&]{cpv::av1_superres_padded_row(v,3,7,8);});
     std::cout<<"AV1 superres row geometry, fixed points and bounds PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

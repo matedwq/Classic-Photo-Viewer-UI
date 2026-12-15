@@ -152,11 +152,20 @@ int main(){try{
     padded.planes[1].pixels[0]=1024;reject([&]{cpv::av1_compact_raster(padded,false);});
     padded.planes[1].pixels[0]=100;padded.planes[1].stride=2;reject([&]{cpv::av1_compact_raster(padded,false);});
     reject([&]{cpv::decode_av1_native_raster({});});
-    // Coded 5x3 420 -> 9x3 display, with poisoned MI padding.
+    // Coded 5x3 420 -> 9x3 display. MI samples are valid and distinct;
+    // allocation slack and non-visible bottom rows remain poisoned.
     padded.planes[1].stride=8;padded.sequence.superres=1;
+    for(unsigned p=0;p<3;++p){
+        auto& a=padded.planes[p];
+        const unsigned mi_width=p?4:8;
+        for(unsigned y=0;y<a.height;++y)for(unsigned x=a.width;x<mi_width;++x)
+            a.pixels[y*a.stride+x]=700;
+    }
     padded.frame.use_superres=1;padded.frame.superres_denom=14;padded.frame.upscaled_width=9;
     const auto up=cpv::av1_upscale_cdef_frame(padded);
     check(up.upscaled&&up.frame.width==5&&up.frame.upscaled_width==9&&up.planes[0].width==9&&up.planes[1].width==5);
+    auto alternate=padded;alternate.planes[0].pixels[5]=100;
+    check(cpv::av1_upscale_cdef_frame(alternate).planes[0].pixels!=up.planes[0].pixels);
     const auto out=cpv::av1_compact_raster(up,false);
     check(out.planes[0].samples.size()==27&&out.planes[1].samples.size()==10);
     reject([&]{cpv::av1_upscale_cdef_frame(up);});

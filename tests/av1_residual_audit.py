@@ -685,7 +685,7 @@ int cpv_resize_16(int,int,int,int,int,const int*);
 int cpv_resize_16(int d,int n,int w,int dx,int mx,const int *input){
     if(d!=10&&d!=12)return 1;
 #endif
-    if(n<1||n>65536||w<=n||w>65536)return 2;
+    if(n<1||n>65536||w<1||w>65536)return 2;
     pixel src[65536],dst[65536];
     for(int i=0;i<n;i++)src[i]=(pixel)input[i];
     resize_c(dst,w*sizeof(pixel),src,n*sizeof(pixel),w,1,n,dx,mx
@@ -1861,16 +1861,19 @@ def independent_superres(build,root,fixtures):
 extern int cpv_resize_8(int,int,int,int,int,const int*);
 extern int cpv_resize_16(int,int,int,int,int,const int*);
 int main(int argc,char **argv){
-    if(argc!=2)return 1;
+    if(argc!=2&&argc!=3)return 1;
+    const int padded=argc==3;
     FILE *f=fopen(argv[1],"r");if(!f)return 2;
     int d,n,w,v[65536],count=0;
     while(fscanf(f,"%d%d%d",&d,&n,&w)==3){
-        if((d!=8&&d!=10&&d!=12)||n<1||w<=n||w>65536)return 3;
-        for(int i=0;i<n;i++)if(fscanf(f,"%d",v+i)!=1||v[i]<0||v[i]>=(1<<d))return 4;
+        if((d!=8&&d!=10&&d!=12)||n<1||w<n||w>65536||(!padded&&w==n))return 3;
+        int extent=n;
+        if(padded&&(fscanf(f,"%d",&extent)!=1||extent<n||extent-n>7||extent>65536))return 3;
+        for(int i=0;i<extent;i++)if(fscanf(f,"%d",v+i)!=1||v[i]<0||v[i]>=(1<<d))return 4;
         const int dx=(int)(((int64_t)n*16384+w/2)/w);
         const int64_t err=(int64_t)w*dx-(int64_t)n*16384;
         const int mx=(int)(((-(int64_t)(w-n)*8192+w/2)/w+128-err/2)&16383);
-        if(d==8?cpv_resize_8(d,n,w,dx,mx,v):cpv_resize_16(d,n,w,dx,mx,v))return 5;
+        if(d==8?cpv_resize_8(d,extent,w,dx,mx,v):cpv_resize_16(d,extent,w,dx,mx,v))return 5;
         count++;
     }
     if(!count||!feof(f)||ferror(stdout))return 6;
@@ -1942,6 +1945,40 @@ int main(int argc,char **argv){
             "subsampling":sorted(subsampling),"input_sha256":digest(inp.read_bytes()),
             "output_sha256":digest(actual),"oracle_sha256":digest(exe.read_bytes())}
     print("Strict independent superres kernel PASS",json.dumps(result,sort_keys=True),flush=True)
+    # Keep the previously frozen visible-row corpus unchanged. New cases
+    # separately exercise phase width versus actual MI support width.
+    inp2=fixtures/"superres-padded-vectors.txt";control=root/"superres-padded-control.txt"
+    meta2=[];pads=set();rng2=random.Random(0x535250)
+    with inp2.open("w",encoding="ascii",newline="\n") as a,control.open("w",encoding="ascii",newline="\n") as b:
+        for d in (8,10,12):
+            mx=(1<<d)-1
+            for den in range(9,17):
+                for lw in range(17,162):
+                    coded=(lw*8+den//2)//den
+                    for sub in (0,1):
+                        n=(coded+sub)>>sub;w=(lw+sub)>>sub;extent=(8*((coded+7)//8))>>sub
+                        if n>=w or extent==n:continue
+                        visible=[rng2.randrange(mx+1) for _ in range(n)]
+                        v=visible+[mx-visible[-1]]*(extent-n)
+                        a.write(" ".join(map(str,(d,n,w,extent,*v)))+"\n")
+                        b.write(" ".join(map(str,(d,n,w,*visible)))+"\n")
+                        meta2.append((d,n,w,extent,sub));pads.add(extent-n)
+    expected2=run([exe,inp2,"padded"],timeout=240).stdout
+    baseline=run([exe,control],timeout=240).stdout
+    out2=root/"superres-padded-native.txt"
+    run([build/"av1_superres_tests","--padded-vectors",inp2,out2],timeout=240)
+    actual2=out2.read_bytes();(root/"superres-padded-reference.txt").write_bytes(expected2)
+    x,y,z=actual2.splitlines(),expected2.splitlines(),baseline.splitlines()
+    require(len(x)==len(y)==len(z)==len(meta2),"padded superres vector count")
+    affected=samples2=0
+    for index,(native,ref,plain,case) in enumerate(zip(x,y,z,meta2)):
+        require(native==ref,"padded superres mismatch "+str(index)+" "+str(case))
+        require(len(native.split())==case[2]+1,"padded superres output extent")
+        samples2+=case[2];affected+=native!=plain
+    require(actual2==expected2 and pads==set(range(1,8)) and affected>0,"padded superres coverage")
+    result["padded"]={"status":"PASS","cases":len(meta2),"samples":samples2,"affected":affected,
+                      "padding":sorted(pads),"input_sha256":digest(inp2.read_bytes()),"output_sha256":digest(actual2)}
+    print("Strict independent padded superres kernel PASS",json.dumps(result["padded"],sort_keys=True),flush=True)
     return result
 
 def independent_sgr(build,root,fixtures):

@@ -416,7 +416,7 @@ Av1PrefilterFrame av1_upscale_cdef_frame(const Av1PrefilterFrame& frame){
         const auto& a=frame.planes[p];auto& b=dst.planes[p];
         const unsigned sx=p?s.sx:0,sy=p?s.sy:0;
         if(a.width!=((f.width+sx)>>sx)||a.height!=((f.height+sy)>>sy)||
-           a.stride<a.width||a.padded_height<a.height||
+           a.stride<((8*((f.width+7)/8))>>sx)||a.padded_height<a.height||
            a.pixels.size()!=std::uint64_t(a.stride)*a.padded_height)
             throw std::runtime_error("AV1 superres frame plane");
         b.width=b.stride=(f.upscaled_width+sx)>>sx;b.height=b.padded_height=a.height;
@@ -427,16 +427,13 @@ Av1PrefilterFrame av1_upscale_cdef_frame(const Av1PrefilterFrame& frame){
         const auto& a=frame.planes[p];auto& b=dst.planes[p];
         b.pixels.resize(std::size_t(b.width)*b.height);
         for(unsigned y=0;y<a.height;++y){
-            const auto row=std::span<const std::uint16_t>(a.pixels).subspan(std::size_t(y)*a.stride,a.width);
+            // Phase geometry uses visible coded width, but edge taps
+            // consume reconstructed MI samples, not stride allocation slack.
+            const unsigned sx=p?s.sx:0,mi_width=(8*((f.width+7)/8))>>sx;
+            const auto row=std::span<const std::uint16_t>(a.pixels).subspan(std::size_t(y)*a.stride,mi_width);
             auto out=b.pixels.begin()+std::size_t(y)*b.width;
-            if(a.width==b.width){
-                if(std::any_of(row.begin(),row.end(),[&](auto v){return v>=(1u<<s.depth);}))
-                    throw std::runtime_error("AV1 superres sample");
-                std::copy(row.begin(),row.end(),out);
-            }else{
-                const auto scaled=av1_superres_row(row,b.width,s.depth);
-                std::copy(scaled.begin(),scaled.end(),out);
-            }
+            const auto scaled=av1_superres_padded_row(row,a.width,b.width,s.depth);
+            std::copy(scaled.begin(),scaled.end(),out);
         }
     }
     return dst;
