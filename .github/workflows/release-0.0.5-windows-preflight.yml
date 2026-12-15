@@ -1,0 +1,197 @@
+# Focused Windows compatibility preflight only. A successful run is not
+# final RC approval and does not replace the pinned Linux/Windows FULL run.
+name: 0.0.5 Windows MSVC and PowerShell preflight
+on:
+  push:
+    branches: [P3.3_native_avif]
+    paths: ['.github/workflows/release-0.0.5-windows-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cpv-windows-preflight-0.0.5
+  cancel-in-progress: false
+env:
+  CPV_PREFLIGHT_REVISION: 'b8a8989d97452575c0f789f05d8ec92d5fe2b728d379b852f08a4a7401bc6888'
+  CPV_SOURCE: avif-windows-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  windows-preflight:
+    runs-on: [self-hosted, Windows, X64, cpv]
+    timeout-minutes: 90
+    steps:
+      - name: Checkout exact candidate for preflight
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'matedwq/Classic-Photo-Viewer-UI' -or $env:CPV_PREFLIGHT_REVISION -cnotmatch '^[a-f0-9]{64}$') { throw 'Pinned preflight repository/revision required' }
+          function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+          $source = Join-Path $env:GITHUB_WORKSPACE $env:CPV_SOURCE
+          if (Test-Path -LiteralPath $source) { throw 'Fresh preflight source directory required' }
+          New-Item -ItemType Directory -Path $source | Out-Null
+          Set-Location $source
+          Invoke-GitChecked init --object-format=sha256
+          Invoke-GitChecked config core.autocrlf false
+          if ((Invoke-GitChecked rev-parse --show-object-format) -cne 'sha256') { throw 'Expected SHA256 Git repository' }
+          $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+          Write-Output "::add-mask::$auth"
+          try {
+            foreach ($name in @('GIT_TRACE','GIT_TRACE_CURL','GIT_CURL_VERBOSE','GIT_TRACE_PACKET','GIT_TRACE2','GIT_TRACE2_EVENT','GIT_TRACE2_PERF')) {
+              Remove-Item -LiteralPath ('Env:' + $name) -ErrorAction SilentlyContinue
+            }
+            $env:GIT_TERMINAL_PROMPT = '0'
+            $env:GIT_CONFIG_COUNT = '1'; $env:GIT_CONFIG_KEY_0 = 'http.extraheader'; $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+            Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:CPV_PREFLIGHT_REVISION
+          } finally {
+            Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+            Remove-Variable auth -ErrorAction SilentlyContinue
+          }
+          Invoke-GitChecked checkout --detach FETCH_HEAD
+          if ((Invoke-GitChecked rev-parse HEAD) -cne $env:CPV_PREFLIGHT_REVISION) { throw 'Preflight checkout revision mismatch' }
+          Write-Output "PREFLIGHT ONLY: exact candidate $env:CPV_PREFLIGHT_REVISION; this run cannot approve the final RC"
+      - name: Discover Windows build tools
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidates = @()
+          $existing = Get-Command cmake.exe -ErrorAction SilentlyContinue
+          if ($existing) { $candidates += $existing.Source }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (Test-Path -LiteralPath $vswhere) {
+            $instances = & $vswhere -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            foreach ($instance in $instances) {
+              Write-Output "VS 2022 instance: $instance"
+              $candidates += Join-Path $instance 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+            }
+          }
+          foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+            if ($root) {
+              $candidates += Join-Path $root 'CMake\bin\cmake.exe'
+              foreach ($edition in @('BuildTools','Community','Professional','Enterprise')) {
+                $candidates += Join-Path $root "Microsoft Visual Studio\2022\$edition\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+              }
+            }
+          }
+          foreach ($path in @('C:\Tools\CMake\bin\cmake.exe','C:\cmake\bin\cmake.exe','C:\msys64\ucrt64\bin\cmake.exe','C:\msys64\mingw64\bin\cmake.exe','C:\ProgramData\chocolatey\bin\cmake.exe')) { $candidates += $path }
+          $selected = $null
+          foreach ($candidate in ($candidates | Select-Object -Unique)) {
+            if (-not $candidate -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+            $ctest = Join-Path (Split-Path -Parent $candidate) 'ctest.exe'
+            if (-not (Test-Path -LiteralPath $ctest -PathType Leaf)) { continue }
+            $output = & $candidate --version
+            if ($LASTEXITCODE -ne 0) { continue }
+            if (($output | Select-Object -First 1) -match 'cmake version (\d+\.\d+\.\d+)') {
+              if ([version]$Matches[1] -ge [version]'3.24.0') { $selected = $candidate; break }
+            }
+          }
+          if (-not $selected) { throw 'CMake >= 3.24 and CTest not found. Install the VS 2022 CMake tools or standalone CMake for all users.' }
+          $bin = Split-Path -Parent $selected
+          Write-Output "Selected CMake: $selected"
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "CPV_CMAKE=$selected" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CPV_CTEST=$(Join-Path $bin 'ctest.exe')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & $selected --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $bin 'ctest.exe') --version
+          exit $LASTEXITCODE
+      - name: Parse candidate qualification scripts with Windows PowerShell 5.1
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1 -or $PSVersionTable.PSEdition -cne 'Desktop') { throw 'Windows PowerShell 5.1 Desktop is required for this preflight' }
+          $output = Join-Path $PWD.Path 'build/windows-preflight'
+          New-Item -ItemType Directory -Path $output -Force | Out-Null
+          $scripts = @(
+            'tests/avif_integration_windows.ps1',
+            'tests/avif_performance_windows.ps1',
+            'tests/prepare_stable_source.ps1',
+            'tests/qualify_read_only.ps1',
+            'tests/verify_avif_raster_windows.ps1',
+            'tests/verify_avif_real_windows.ps1',
+            'tests/verify_release_pe.ps1'
+          )
+          $rows = @(); $failures = 0
+          foreach ($script in $scripts) {
+            $path = (Resolve-Path -LiteralPath $script).Path
+            $tokens = $null; $errors = $null
+            [void][Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
+            $diagnostics = @($errors | ForEach-Object { [ordered]@{message=$_.Message; line=$_.Extent.StartLineNumber; column=$_.Extent.StartColumnNumber} })
+            $failures += $diagnostics.Count
+            $rows += [ordered]@{file=$script; sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant(); errors=$diagnostics}
+          }
+          [ordered]@{scope='syntax_only'; revision=$env:CPV_PREFLIGHT_REVISION; powershell=$PSVersionTable.PSVersion.ToString(); files=$rows; parse_errors=$failures} |
+            ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'powershell-syntax.json') -Encoding UTF8
+          if ($rows.Count -ne 7 -or $failures -ne 0) { throw "PowerShell 5.1 syntax preflight failed: $failures parse errors" }
+          Write-Output 'Windows PowerShell 5.1 AST: 7/7 qualification scripts parsed; scripts were not executed'
+      - name: Configure VS 2022 x64 candidate
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: '& $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64; exit $LASTEXITCODE'
+      - name: Build only GUI and AV1 AVIF preflight targets
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $codecTargets = @(Get-Content -LiteralPath CMakeLists.txt | ForEach-Object {
+            if ($_ -match '^add_executable\((av1_[a-z0-9_]+|avif_[a-z0-9_]+) ') { $Matches[1] }
+          })
+          $unitTargets = @($codecTargets | Where-Object { $_ -match '_tests$' })
+          if ($unitTargets.Count -ne 54 -or @($codecTargets | Select-Object -Unique).Count -ne $codecTargets.Count -or
+              'avif_benchmark' -notin $codecTargets -or 'avif_sanitize_probe' -notin $codecTargets -or 'avif_raster_probe' -notin $codecTargets) { throw 'Exact AV1/AVIF preflight target inventory mismatch' }
+          $targets = @('ClassicPhotoViewer','cpv_visual_probe') + $codecTargets
+          [ordered]@{scope='gui_and_av1_avif_build_only'; revision=$env:CPV_PREFLIGHT_REVISION; targets=$targets; unit_targets=$unitTargets.Count} |
+            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath 'build/windows-preflight/build-targets.json' -Encoding UTF8
+          & $env:CPV_CMAKE --build build --config Release --parallel 4 --target @targets
+          if ($LASTEXITCODE -ne 0) { throw "MSVC preflight build failed: $LASTEXITCODE" }
+      - name: Execute exactly 54 focused AV1 AVIF CTests
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = Join-Path $PWD.Path 'build/windows-preflight'
+          $pattern = '^(native_av1_|native_avif_)'
+          $expected = @(Get-Content -LiteralPath CMakeLists.txt | ForEach-Object {
+            if ($_ -match '^add_test\(NAME (native_(?:av1|avif)_[a-z0-9_]+) COMMAND ') { $Matches[1] }
+          })
+          $discovered = & $env:CPV_CTEST --test-dir build -C Release --show-only=json-v1 -R $pattern
+          if ($LASTEXITCODE -ne 0) { throw 'CTest inventory discovery failed' }
+          $discoveredText = $discovered -join [Environment]::NewLine
+          [IO.File]::WriteAllText((Join-Path $output 'ctest-inventory.json'),$discoveredText,(New-Object Text.UTF8Encoding($false)))
+          $inventory = $discoveredText | ConvertFrom-Json
+          $names = @($inventory.tests | ForEach-Object { $_.name })
+          if ($expected.Count -ne 54 -or $names.Count -ne 54 -or @($names | Select-Object -Unique).Count -ne 54 -or
+              (($names | Sort-Object) -join ',') -cne (($expected | Sort-Object) -join ',')) { throw 'CTest must select exactly the 54 native AV1/AVIF cases' }
+          $junit = Join-Path $output 'ctest-results.xml'
+          & $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error --output-junit $junit -R $pattern |
+            Tee-Object -FilePath (Join-Path $output 'ctest-console.txt')
+          if ($LASTEXITCODE -ne 0) { throw "Focused AV1/AVIF CTest failed: $LASTEXITCODE" }
+          [xml]$results = Get-Content -LiteralPath $junit -Raw
+          $suite = $results.testsuite
+          if ($null -eq $suite -or [int]$suite.tests -ne 54 -or [int]$suite.failures -ne 0 -or
+              [int]$suite.disabled -ne 0 -or [int]$suite.skipped -ne 0 -or @($suite.testcase).Count -ne 54) { throw 'Executed CTest result must contain 54 passing cases without skips' }
+      - name: Record preflight outcome without final RC approval
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $executables = @('ClassicPhotoViewer.exe','cpv_visual_probe.exe') | ForEach-Object {
+            $path = Join-Path $PWD.Path ('build/Release/' + $_)
+            [ordered]@{file=$_; bytes=(Get-Item -LiteralPath $path).Length; sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()}
+          }
+          [ordered]@{schema_version=1; status='PREFLIGHT_PASS'; final_rc_approval=$false; revision=$env:CPV_PREFLIGHT_REVISION;
+            workflow_revision=$env:GITHUB_SHA; run_id=$env:GITHUB_RUN_ID; run_attempt=$env:GITHUB_RUN_ATTEMPT;
+            powershell=$PSVersionTable.PSVersion.ToString(); syntax_scripts=7; focused_ctests=54; executables=@($executables);
+            scope='MSVC compile/link, native AV1/AVIF CTests, PowerShell syntax. Final release qualification belongs to the separate FULL workflow.'} |
+            ConvertTo-Json -Depth 6 | Set-Content -LiteralPath 'build/windows-preflight/preflight-report.json' -Encoding UTF8
+          Write-Output 'PREFLIGHT_PASS: MSVC GUI/AV1/AVIF targets, 54/54 focused CTests, 7/7 PowerShell syntax checks. This is not final RC approval.'
+      - name: Preserve Windows preflight evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AVIF-Windows-preflight-0.0.5-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.CPV_SOURCE }}/build/windows-preflight/**
+            ${{ env.CPV_SOURCE }}/build/Testing/Temporary/*.log
+          if-no-files-found: warn
