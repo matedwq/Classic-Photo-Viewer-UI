@@ -135,6 +135,26 @@ jobs:
       env:
         CPV_TOKEN: ${{ github.token }}
       run: '& (Join-Path $env:CPV_CONTROL ''tests/prepare_windows_continuation.ps1'') -Phase Restore'
+    - name: Prepare continuation visual fixtures
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $out = Join-Path $PWD.Path 'build\visual'
+        $p = Start-Process -FilePath (Join-Path $PWD.Path 'build\Release\cpv_visual_probe.exe') -ArgumentList @(('"' + $out + '"')) -Wait -PassThru
+        if (Test-Path -LiteralPath "$out\visual_report.txt") { Get-Content -LiteralPath "$out\visual_report.txt" }
+        if ($p.ExitCode -ne 0) { throw "Visual probe failed: $($p.ExitCode)" }
+        $captures = @(Get-ChildItem -LiteralPath $out -Filter 'viewer-*.bmp')
+        if ($captures.Count -ne 8) { throw "Expected 8 rendered client captures" }
+        $matrix = @(Get-ChildItem -LiteralPath $out -Filter 'matrix-*.bmp')
+        if ($matrix.Count -ne 8) { throw "Expected 8 DPI/resize matrix captures" }
+        if (!(Test-Path -LiteralPath "$out\empty-window.bmp") -or !(Test-Path -LiteralPath "$out\fullscreen.bmp")) { throw "Missing empty/fullscreen capture" }
+        $fixture = Join-Path $out 'cpv-reference-fixture.bmp'
+        if (!(Test-Path -LiteralPath $fixture -PathType Leaf) -or (Get-Item -LiteralPath $fixture).Length -ne 153654 -or
+            (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'ba4d326ccf3f1aa8e589d5c4392bbbc4d161ea0cd3cf3782a1c7c7ac809935f0') { throw 'Fresh visual fixture differs from the qualified original' }
+        $evidence = Join-Path $env:GITHUB_WORKSPACE $env:CPV_EVIDENCE
+        Copy-Item -LiteralPath $fixture -Destination (Join-Path $evidence 'cpv-reference-fixture.bmp')
+        Copy-Item -LiteralPath (Join-Path $out 'visual_report.txt') -Destination (Join-Path $evidence 'visual_report.txt')
     - name: Test native decoder
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
@@ -650,6 +670,8 @@ jobs:
           ${{ env.CPV_EVIDENCE }}/tool-binaries.json
           ${{ env.CPV_EVIDENCE }}/ctest-*
           ${{ env.CPV_EVIDENCE }}/avif-performance-numeric.json
+          ${{ env.CPV_EVIDENCE }}/cpv-reference-fixture.bmp
+          ${{ env.CPV_EVIDENCE }}/visual_report.txt
         include-hidden-files: true
         if-no-files-found: error
         compression-level: 6
@@ -675,6 +697,7 @@ jobs:
           ${{ env.CPV_EVIDENCE }}/*.json
           ${{ env.CPV_EVIDENCE }}/*.txt
           ${{ env.CPV_EVIDENCE }}/*.xml
+          ${{ env.CPV_EVIDENCE }}/cpv-reference-fixture.bmp
           ${{ env.CPV_SOURCE }}/build/Testing/Temporary/*.log
           ${{ env.CPV_SOURCE }}/build/avif-performance-numeric/**
         if-no-files-found: warn
