@@ -932,6 +932,156 @@ if ((Digest $acIn) -ne $ac.input_sha256) { throw 'AV1 color vector identity' }
 if ($LASTEXITCODE -ne 0 -or (Digest $acOut) -ne $ac.output_sha256 -or (Get-Item -LiteralPath $acOut).Length -ne $ac.bytes) { throw 'AV1 color Windows mismatch' }
 Remove-Item -LiteralPath $acOut -Force
 Write-Output "Strict AV1 SDR color qualification: $($ac.cases) cases, $($ac.pixels) pixels, $($ac.real) real, same-run SHA256 PASS"
+
+$ad=$manifest.avif_direct
+$adRequired=@('depth-8','depth-10','depth-12','mono','layout-00','layout-10','layout-11',
+    'original-containers','active-grain','superres-grain','grain-color-after-synthesis',
+    'idat','split-idat','mdat','split-mdat','no-colr','nclx-fill','nclx-unspecified',
+    'specified-cicp','square-pasp','config-sequence','padding','temporal-delimiter',
+    'metadata-exif','metadata-mime','unknown-nonessential','malformed','unsupported',
+    'range-conflict','cicp-conflict','hdr','icc','transforms','dependencies')
+if ($null -eq $ad -or $ad.status -ne 'PASS' -or $ad.original_files -ne 58 -or $ad.original_files -ne $nr.files -or
+    $ad.grain_files -ne 13 -or $ad.grain_files -ne $gr.files -or $ad.authored_files -ne 25 -or $ad.positive -ne 96 -or
+    $ad.positive -ne ($ad.original_files+$ad.grain_files+$ad.authored_files) -or
+    @($ad.rows).Count -ne $ad.positive -or $ad.negative -ne 51 -or @($ad.negative_rows).Count -ne $ad.negative -or
+    $ad.pixels -le 0 -or @($ad.required_coverage).Count -ne $adRequired.Count -or
+    $ad.independent_headers -ne 72 -or @($ad.header_proofs).Count -ne 72 -or
+    $ad.baseline_headers -ne 31 -or $ad.traced_headers -ne 41) { throw 'Direct AVIF complete raster evidence missing' }
+foreach ($feature in $adRequired) {
+    if (@($ad.required_coverage) -notcontains $feature -or @($ad.coverage) -notcontains $feature) { throw "Direct AVIF coverage missing $feature" }
+}
+$adRewrite=$ad.cicp_rewrite
+if ($null -eq $adRewrite -or $adRewrite.status -ne 'PASS' -or $adRewrite.file -ne 'direct-cicp.obu' -or
+    $adRewrite.sha256 -notmatch '^[0-9a-f]{64}$' -or $adRewrite.frame_sha256 -notmatch '^[0-9a-f]{64}$' -or
+    $adRewrite.reference_samples_sha256 -notmatch '^[0-9a-f]{64}$' -or
+    $adRewrite.reference_samples_sha256 -ne $adRewrite.decoded_samples_sha256 -or
+    @($adRewrite.color).Count -ne 4 -or $adRewrite.color[0] -ne 1 -or $adRewrite.color[1] -ne 13 -or
+    $adRewrite.color[2] -ne 1 -or $adRewrite.color[3] -notin @(0,1)) { throw 'Direct AVIF independent CICP rewrite evidence' }
+if ((Digest (Join-Path $root $adRewrite.file)) -ne $adRewrite.sha256) { throw 'Direct AVIF rewritten OBU identity' }
+$adRewritePrior=@($nr.rows | Where-Object { $_.file -eq $adRewrite.source })
+if ($adRewritePrior.Count -ne 1 -or $adRewritePrior[0].sha256 -ne $adRewrite.source_sha256 -or
+    $adRewritePrior[0].obu_sha256 -ne $adRewrite.source_obu_sha256 -or -not $adRewritePrior[0].dual_oracle) { throw 'Direct AVIF CICP rewrite source proof' }
+$adOrder=$ad.grain_color_order
+if ($null -eq $adOrder -or $adOrder.status -ne 'PASS' -or $adOrder.file -ne 'direct-grain-range.obu' -or
+    $adOrder.sha256 -notmatch '^[0-9a-f]{64}$' -or $adOrder.frame_sha256 -notmatch '^[0-9a-f]{64}$' -or
+    $adOrder.reference_samples_sha256 -notmatch '^[0-9a-f]{64}$' -or
+    $adOrder.decoders.libdav1d -ne $adOrder.reference_samples_sha256 -or
+    $adOrder.decoders.'libaom-av1' -ne $adOrder.reference_samples_sha256 -or
+    @($adOrder.decoders.PSObject.Properties.Name).Count -ne 2 -or
+    $adOrder.reference_bgra_sha256 -notmatch '^[0-9a-f]{64}$' -or $adOrder.premature_bgra_sha256 -notmatch '^[0-9a-f]{64}$' -or
+    $adOrder.reference_bgra_sha256 -eq $adOrder.premature_bgra_sha256 -or $adOrder.counterfactual_changed_bytes -le 0 -or
+    $adOrder.clip -ne 1 -or $adOrder.depth -notin @(8,10,12) -or @($adOrder.sequence_color).Count -ne 4 -or
+    $adOrder.sequence_color[2] -ne 2 -or $adOrder.sequence_color[3] -ne 1 -or
+    @($adOrder.display_color).Count -ne 4 -or $adOrder.display_color[2] -ne 0 -or $adOrder.display_color[3] -ne 1 -or
+    $adOrder.display_color[0] -ne $adOrder.sequence_color[0] -or $adOrder.display_color[1] -ne $adOrder.sequence_color[1]) { throw 'Direct AVIF grain/colour nonvacuous ordering evidence' }
+if ((Digest (Join-Path $root $adOrder.file)) -ne $adOrder.sha256) { throw 'Direct AVIF grain range OBU identity' }
+$adOrderPrior=@($gr.rows | Where-Object { $_.file -eq $adOrder.source })
+if ($adOrderPrior.Count -ne 1 -or $adOrderPrior[0].sha256 -ne $adOrder.source_sha256 -or
+    $adOrderPrior[0].depth -ne $adOrder.depth -or -not $adOrderPrior[0].dual_oracle -or
+    $adOrderPrior[0].grain.clip -ne 1 -or
+    (-not $adOrderPrior[0].grain.chroma_from_luma -and @($adOrderPrior[0].grain.cb_values).Count -eq 0) -or
+    (-not $adOrderPrior[0].grain.chroma_from_luma -and @($adOrderPrior[0].grain.cr_values).Count -eq 0)) { throw 'Direct AVIF grain range source proof' }
+$adOrderRows=@($ad.rows | Where-Object { $_.file -eq 'direct-grain-identity.avif' })
+if ($adOrderRows.Count -ne 1 -or $adOrderRows[0].reference_sha256 -ne $adOrder.reference_bgra_sha256 -or
+    $adOrderRows[0].obu_sha256 -ne $adOrder.sha256 -or $adOrder.counterfactual_changed_bytes -gt $adOrderRows[0].bytes) { throw 'Direct AVIF grain ordering raster link' }
+$adExpectedHeaders=[System.Collections.Generic.HashSet[string]]::new()
+foreach ($row in $nr.rows) { [void]$adExpectedHeaders.Add([string]$row.obu_sha256) }
+foreach ($row in $gr.rows) { [void]$adExpectedHeaders.Add([string]$row.sha256) }
+[void]$adExpectedHeaders.Add([string]$adRewrite.sha256);[void]$adExpectedHeaders.Add([string]$adOrder.sha256)
+if ($adExpectedHeaders.Count -ne 72) { throw 'Direct AVIF independent header corpus extent' }
+$adSeenHeaders=[System.Collections.Generic.HashSet[string]]::new();$adBaselineHeaders=0;$adTracedHeaders=0
+foreach ($header in $ad.header_proofs) {
+    if (-not $adExpectedHeaders.Contains([string]$header.obu_sha256) -or -not $adSeenHeaders.Add([string]$header.obu_sha256) -or
+        $header.description -notin @(0,1) -or $header.profile -notin @(0,1,2) -or $header.chroma_position -notin @(0,1,2) -or
+        @($header.color).Count -ne 4 -or $header.color[3] -notin @(0,1)) { throw 'Direct AVIF independent header evidence' }
+    if ($header.method -eq 'baseline-trace') {
+        $adHeaderPrior=@($manifest.positive | Where-Object { $_.obu_sha256 -eq $header.obu_sha256 })
+        if ($adHeaderPrior.Count -ne 1 -or $adHeaderPrior[0].file -ne $header.source -or
+            $adHeaderPrior[0].sha256 -ne $header.source_sha256) { throw 'Direct AVIF baseline independent header source' }
+        $adSeq=$adHeaderPrior[0].sequence_expected
+        if ($adSeq.profile -ne $header.profile -or $adSeq.color_description -ne $header.description -or
+            $adSeq.chroma_position -ne $header.chroma_position -or $adSeq.primaries -ne $header.color[0] -or
+            $adSeq.transfer -ne $header.color[1] -or $adSeq.matrix -ne $header.color[2] -or
+            $adSeq.full_range -ne $header.color[3]) { throw 'Direct AVIF baseline independent header fields' }
+        $adBaselineHeaders++
+    } elseif ($header.method -eq 'trace-headers') {
+        if ($header.trace_file -ne ('direct-header-'+$header.obu_sha256+'.txt') -or
+            $header.trace_sha256 -notmatch '^[0-9a-f]{64}$' -or
+            (Digest (Join-Path $root $header.trace_file)) -ne $header.trace_sha256) { throw 'Direct AVIF independent coded header trace identity' }
+        $adTracedHeaders++
+    } else { throw 'Direct AVIF unknown independent header proof' }
+}
+if ($adSeenHeaders.Count -ne 72 -or $adBaselineHeaders -ne 31 -or $adTracedHeaders -ne 41) { throw 'Direct AVIF independent header aggregate' }
+$adProbe=Join-Path (Resolve-Path $BuildDirectory).Path 'Release\avif_direct_probe.exe'
+$adOutput=Join-Path (Resolve-Path $BuildDirectory).Path 'avif-direct-windows.bgra'
+$adMeta=Join-Path (Resolve-Path $BuildDirectory).Path 'avif-direct-metadata-windows.txt'
+$adError=Join-Path (Resolve-Path $BuildDirectory).Path 'avif-direct-errors-windows.txt'
+$adNames=@();$adPixels=0L;$adOriginal=0;$adGrain=0;$adAuthored=0;$adInvalid=0;$adUnsupported=0
+$adObserved=[System.Collections.Generic.HashSet[string]]::new()
+foreach ($row in $ad.rows) {
+    if ($row.status -ne 'EXACT' -or $row.origin -notin @('original','grain','authored') -or
+        $row.width -le 0 -or $row.height -le 0 -or $row.bytes -ne 4*$row.width*$row.height -or
+        $row.reference_sha256 -notmatch '^[0-9a-f]{64}$' -or $row.native_sha256 -ne $row.reference_sha256 -or
+        $row.plane_sha256 -notmatch '^[0-9a-f]{64}$' -or $row.obu_sha256 -notmatch '^[0-9a-f]{64}$' -or
+        $row.config_sha256 -notmatch '^[0-9a-f]{64}$' -or @($row.color).Count -ne 4 -or
+        $row.color[3] -notin @(0,1) -or $adNames -contains $row.file) { throw 'Direct AVIF positive row evidence' }
+    $adProof=$row.source
+    if ($null -eq $adProof -or -not $adProof.dual_oracle -or $adProof.sha256 -notmatch '^[0-9a-f]{64}$' -or
+        $adProof.obu_sha256 -notmatch '^[0-9a-f]{64}$' -or $adProof.raster_sha256 -notmatch '^[0-9a-f]{64}$') { throw 'Direct AVIF independent plane proof missing' }
+    if ($adProof.file -match '^[a-z0-9-]+\.avif$') {
+        $adPrior=@($nr.rows | Where-Object { $_.file -eq $adProof.file })
+        if ($adPrior.Count -ne 1 -or $adPrior[0].sha256 -ne $adProof.sha256 -or $adPrior[0].obu_sha256 -ne $adProof.obu_sha256) { throw 'Direct AVIF source not in qualified corpus' }
+        if ($adPrior[0].grain_pending) {
+            $adPlanePrior=@($gr.rows | Where-Object { $_.sha256 -eq $adProof.obu_sha256 })
+            if ($adPlanePrior.Count -ne 1 -or -not $adPlanePrior[0].dual_oracle -or
+                $adPlanePrior[0].evidence.'--native-raster' -ne $adProof.raster_sha256) { throw 'Direct AVIF grain-on plane proof' }
+        } elseif (-not $adPrior[0].dual_oracle -or $adPrior[0].reference_sha256 -ne $adProof.raster_sha256) {
+            throw 'Direct AVIF original plane proof'
+        }
+    } elseif ($adProof.file -match '^grain-real-(baseline-)?[0-9]{2}\.obu$') {
+        $adPlanePrior=@($gr.rows | Where-Object { $_.file -eq $adProof.file })
+        if ($adPlanePrior.Count -ne 1 -or -not $adPlanePrior[0].dual_oracle -or
+            $adPlanePrior[0].sha256 -ne $adProof.sha256 -or $adProof.sha256 -ne $adProof.obu_sha256 -or
+            $adPlanePrior[0].evidence.'--native-raster' -ne $adProof.raster_sha256) { throw 'Direct AVIF authored grain plane proof' }
+    } else { throw 'Direct AVIF plane source filename' }
+    if ((Digest (Join-Path $root $adProof.file)) -ne $adProof.sha256) { throw 'Direct AVIF plane source changed' }
+    if ($null -ne $adProof.PSObject.Properties['rewritten_obu']) {
+        $adRewriteLink=if ($adProof.rewritten_obu -eq $adRewrite.file) { $adRewrite } elseif ($adProof.rewritten_obu -eq $adOrder.file) { $adOrder } else { throw 'Direct AVIF unqualified OBU rewrite' }
+        if ($adProof.rewritten_sha256 -ne $adRewriteLink.sha256 -or $adProof.file -ne $adRewriteLink.source -or
+            $row.obu_sha256 -ne $adRewriteLink.sha256) { throw 'Direct AVIF rewritten plane proof mismatch' }
+    }
+    $src=Source $row
+    Remove-Item -LiteralPath $adOutput,$adMeta,$adError -Force -ErrorAction SilentlyContinue
+    $proc=Start-Process -FilePath $adProbe -ArgumentList @(('"{0}"' -f $src),('"{0}"' -f $adOutput)) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $adMeta -RedirectStandardError $adError
+    if ($proc.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $adOutput)) { throw "$src direct AVIF decode failed: $(Get-Content -LiteralPath $adError -Raw)" }
+    $adGot=Get-Content -LiteralPath $adMeta -Raw | ConvertFrom-Json
+    if (@($adGot.PSObject.Properties.Name).Count -ne 3 -or $adGot.width -ne $row.width -or
+        $adGot.height -ne $row.height -or $adGot.bytes -ne $row.bytes -or
+        (Get-Item -LiteralPath $adOutput).Length -ne $row.bytes -or (Digest $adOutput) -ne $row.reference_sha256 -or
+        (Digest $src) -ne $row.sha256) { throw "$src direct AVIF complete BGRA/metadata/source mismatch" }
+    Remove-Item -LiteralPath $adOutput,$adMeta,$adError -Force
+    $adNames+=$row.file;$adPixels+=[long]$row.width*$row.height
+    if ($row.origin -eq 'original') { $adOriginal++ } elseif ($row.origin -eq 'grain') { $adGrain++ } else { $adAuthored++ }
+    foreach ($feature in $row.coverage) { [void]$adObserved.Add([string]$feature) }
+}
+foreach ($row in $ad.negative_rows) {
+    if ($row.exit -notin @(2,3) -or $adNames -contains $row.file) { throw 'Direct AVIF negative row evidence' }
+    $src=Source $row
+    Remove-Item -LiteralPath $adOutput,$adMeta,$adError -Force -ErrorAction SilentlyContinue
+    $proc=Start-Process -FilePath $adProbe -ArgumentList @(('"{0}"' -f $src),('"{0}"' -f $adOutput)) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $adMeta -RedirectStandardError $adError
+    if ($proc.ExitCode -ne $row.exit -or (Test-Path -LiteralPath $adOutput) -or (Digest $src) -ne $row.sha256) { throw "$src direct AVIF negative classification/output/source mismatch" }
+    Remove-Item -LiteralPath $adMeta,$adError -Force
+    $adNames+=$row.file
+    if ($row.exit -eq 2) { $adInvalid++ } else { $adUnsupported++ }
+    foreach ($feature in $row.coverage) { [void]$adObserved.Add([string]$feature) }
+}
+if ($adPixels -ne $ad.pixels -or $adOriginal -ne $ad.original_files -or $adGrain -ne $ad.grain_files -or
+    $adAuthored -ne $ad.authored_files -or ($adInvalid+$adUnsupported) -ne $ad.negative -or
+    $adInvalid -le 0 -or $adUnsupported -le 0 -or $adNames.Count -ne ($ad.positive+$ad.negative) -or
+    $adObserved.Count -ne @($ad.coverage).Count) { throw 'Direct AVIF aggregate identity mismatch' }
+foreach ($feature in $ad.coverage) { if (-not $adObserved.Contains([string]$feature)) { throw "Direct AVIF observed coverage missing $feature" } }
+Write-Output "Strict direct AVIF BGRA qualification: $($ad.positive) positive, $($ad.negative) negative, $adPixels pixels, $adOriginal original and $adGrain grain containers, same-run SHA256 PASS"
+Write-Output "Strict direct AVIF independent header qualification: $adBaselineHeaders baseline and $adTracedHeaders new coded header traces; grain ordering control changes $($adOrder.counterfactual_changed_bytes) BGRA bytes PASS"
 if (@($manifest.ordinary_intra_skip).Count -ne 2) { throw 'Ordinary intra skip fixture count' }
 foreach ($row in $manifest.ordinary_intra_skip) {
     $expectedPred=if ($row.format -eq 'gray') { 256 } elseif ($row.format -eq 'yuv420p') { 384 } else { throw 'Ordinary skip format' }
@@ -986,7 +1136,7 @@ foreach ($row in $manifest.negative) {
     $rows += [pscustomobject]@{file=$row.file;status='PASS';exit=$proc.ExitCode;sha256=$row.sha256}
 }
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;filter_intra=$manifest.filter_intra;filter_raster=$manifest.filter_raster;real_filter_raster=$manifest.real_filter_raster;palette_prediction=$manifest.palette_prediction;cfl_prediction=$manifest.cfl_prediction;intrabc_prediction=$manifest.intrabc_prediction;real_intrabc_raster=$manifest.real_intrabc_raster;real_reconstruction=$manifest.real_reconstruction;real_prefilter_frames=$manifest.real_prefilter_frames;deblock_kernel=$manifest.deblock_kernel;deblock_levels=$manifest.deblock_levels;real_deblock_map=$manifest.real_deblock_map;real_deblocked_frames=$manifest.real_deblocked_frames;cdef_kernels=$manifest.cdef_kernels;real_cdef_map=$manifest.real_cdef_map;real_cdef_params=$manifest.real_cdef_params;real_cdef_frames=$manifest.real_cdef_frames;wiener_kernel=$manifest.wiener_kernel;real_restoration_map=$manifest.real_restoration_map;real_wiener_halo=$manifest.real_wiener_halo;wiener_extended_targets=$manifest.wiener_extended_targets;real_wiener_frames=$manifest.real_wiener_frames;sgr_kernel=$manifest.sgr_kernel;real_sgr_map=$manifest.real_sgr_map;real_sgr_halo=$manifest.real_sgr_halo;sgr_extended_targets=$manifest.sgr_extended_targets;real_sgr_frames=$manifest.real_sgr_frames;real_restored_frames=$manifest.real_restored_frames;real_native_rasters=$manifest.real_native_rasters;grain_primitives=$manifest.grain_primitives;grain_application=$manifest.grain_application;superres_kernel=$manifest.superres_kernel;real_superres_frames=$manifest.real_superres_frames;real_superres_restoration=$manifest.real_superres_restoration;real_superres_multi=$manifest.real_superres_multi;real_grain_frames=$manifest.real_grain_frames;av1_color=$manifest.av1_color;intrabc_fractional_search=$manifest.intrabc_fractional_search;real_cfl_raster=$manifest.real_cfl_raster;real_palette_prediction=$manifest.real_palette_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
+@{revision=$env:GITHUB_SHA;positive=31;intrabc_positive=5;negative=30;dequant=$manifest.dequant;inverse4=$manifest.inverse4;inverse8=$manifest.inverse8;inverse16=$manifest.inverse16;inverse32=$manifest.inverse32;inverse64=$manifest.inverse64;inverse_vectors=$manifest.inverse_vectors;inverse_targets=$manifest.inverse_targets;basic_prediction=$manifest.basic_prediction;filter_intra=$manifest.filter_intra;filter_raster=$manifest.filter_raster;real_filter_raster=$manifest.real_filter_raster;palette_prediction=$manifest.palette_prediction;cfl_prediction=$manifest.cfl_prediction;intrabc_prediction=$manifest.intrabc_prediction;real_intrabc_raster=$manifest.real_intrabc_raster;real_reconstruction=$manifest.real_reconstruction;real_prefilter_frames=$manifest.real_prefilter_frames;deblock_kernel=$manifest.deblock_kernel;deblock_levels=$manifest.deblock_levels;real_deblock_map=$manifest.real_deblock_map;real_deblocked_frames=$manifest.real_deblocked_frames;cdef_kernels=$manifest.cdef_kernels;real_cdef_map=$manifest.real_cdef_map;real_cdef_params=$manifest.real_cdef_params;real_cdef_frames=$manifest.real_cdef_frames;wiener_kernel=$manifest.wiener_kernel;real_restoration_map=$manifest.real_restoration_map;real_wiener_halo=$manifest.real_wiener_halo;wiener_extended_targets=$manifest.wiener_extended_targets;real_wiener_frames=$manifest.real_wiener_frames;sgr_kernel=$manifest.sgr_kernel;real_sgr_map=$manifest.real_sgr_map;real_sgr_halo=$manifest.real_sgr_halo;sgr_extended_targets=$manifest.sgr_extended_targets;real_sgr_frames=$manifest.real_sgr_frames;real_restored_frames=$manifest.real_restored_frames;real_native_rasters=$manifest.real_native_rasters;grain_primitives=$manifest.grain_primitives;grain_application=$manifest.grain_application;superres_kernel=$manifest.superres_kernel;real_superres_frames=$manifest.real_superres_frames;real_superres_restoration=$manifest.real_superres_restoration;real_superres_multi=$manifest.real_superres_multi;real_grain_frames=$manifest.real_grain_frames;av1_color=$manifest.av1_color;avif_direct=$manifest.avif_direct;intrabc_fractional_search=$manifest.intrabc_fractional_search;real_cfl_raster=$manifest.real_cfl_raster;real_palette_prediction=$manifest.real_palette_prediction;directional_prediction=$manifest.directional_prediction;filtered_prediction=$manifest.filtered_prediction;edge_preparation=$manifest.edge_preparation;raster_prediction=$manifest.raster_prediction;partition_edges=$manifest.partition_edges;prediction_edges=$manifest.prediction_edges;ordinary_intra_skip=$manifest.ordinary_intra_skip;smooth_context=$manifest.smooth_context;edge_filter_disabled=$manifest.edge_filter_disabled;status='PASS';rows=$rows} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path (Resolve-Path $BuildDirectory).Path 'avif-real-windows.json') -Encoding UTF8
 Write-Output "Strict real palette prediction: $($rpPal.files) files, $($rpPal.blocks) blocks, $($rpPal.samples) samples, $($rpPal.tx) TX, same-run traces PASS"
 Write-Output "Strict real partition edge qualification: $($pe.files) files, $($pe.leaves) leaves, same-run traces PASS"
 Write-Output "Strict real transform edge qualification: $($te.files) files, $($te.transforms) predictions including $($te.skipped) skipped blocks, same-run traces PASS"

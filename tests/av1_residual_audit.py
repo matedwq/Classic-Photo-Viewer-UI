@@ -6965,6 +6965,9 @@ def main():
         manifest["real_superres_multi"]=real_superres_restoration(build,root,fixtures,exe,manifest,report,save,multi=True)
         manifest["real_grain_frames"]=real_grain_frames(build,root,fixtures,exe,manifest,report,save)
         manifest["av1_color"]=independent_av1_color(build,root,fixtures,manifest,report,save)
+        from avif_direct_qualification import qualify as qualify_avif_direct
+        direct_ff,_,direct_env=screen_tools(build,manifest["revision"])
+        manifest["avif_direct"]=qualify_avif_direct(build,root,fixtures,manifest,report,save,direct_ff,direct_env)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

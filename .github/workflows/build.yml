@@ -123,7 +123,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:CPV_MODE -eq 'fast') {
             $targets = @(Get-Content CMakeLists.txt | ForEach-Object {
-              if ($_ -match '^add_executable\((av1_[a-z0-9_]+|avif_container_[a-z0-9_]+) ') { $Matches[1] }
+              if ($_ -match '^add_executable\((av1_[a-z0-9_]+|avif_[a-z0-9_]+) ') { $Matches[1] }
             })
             if ($targets.Count -lt 10) { throw 'Missing AV1 build targets' }
             & $env:CPV_CMAKE --build build --config Release --parallel --target @targets
@@ -748,7 +748,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$CPV_MODE" == fast ]]; then
-            mapfile -t targets < <(sed -nE 's/^add_executable\((av1_[a-z0-9_]+|avif_container_[a-z0-9_]+) .*/\1/p' CMakeLists.txt)
+            mapfile -t targets < <(sed -nE 's/^add_executable\((av1_[a-z0-9_]+|avif_[a-z0-9_]+) .*/\1/p' CMakeLists.txt)
             test "${#targets[@]}" -ge 10
             cmake --build build --parallel --target "${targets[@]}"
           else
