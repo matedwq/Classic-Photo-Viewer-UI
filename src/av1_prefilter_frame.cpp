@@ -131,10 +131,8 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
     const auto t=parse_av1_tile_layout(payload,s,f);
     const auto q=parse_av1_quantization(payload,s,f,t);
     const auto fh=parse_av1_filter_header(payload,s,f,q);
-    if(f.use_superres&&allow_superres){
-        if(t.col_starts.size()!=2||t.row_starts.size()!=2)
-            throw Av1FrameUnsupported("AV1 super-resolution multi-tile deferred");
-     }
+    // Entropy and reconstruction stay tile-local; the assembled coded
+    // frame is deblocked and CDEF-filtered before any horizontal resize.
     const auto g=parse_av1_grain_header(payload,s,f,fh,frame->type);
     if(grain_pending)*grain_pending=g.apply!=0;
     if(strict_display&&g.apply)throw Av1FrameUnsupported("AV1 native raster film grain deferred");

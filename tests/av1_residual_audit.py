@@ -1739,9 +1739,11 @@ def real_superres_frames(build,root,fixtures,exe,manifest,report,save):
 #include <stdint.h>
 #define TRY(x) do { if((x)!=AOM_CODEC_OK){fprintf(stderr,"%s: %s\n",#x,aom_codec_error(&ctx));return 1;} }while(0)
 int main(int argc,char**argv){
-    if(argc!=7&&argc!=11)return 2;
+    if(argc!=7&&argc!=11&&argc!=14)return 2;
     unsigned w=atoi(argv[1]),h=atoi(argv[2]),d=atoi(argv[3]),den=atoi(argv[4]),fmt=atoi(argv[5]);
-    const int lr=argc==11,pattern=lr?atoi(argv[7]):0,q=lr?atoi(argv[8]):30,speed=lr?atoi(argv[9]):6,seed=lr?atoi(argv[10]):0;
+    const int custom=argc>=11,lr=argc==14?atoi(argv[13]):custom;
+    const int pattern=custom?atoi(argv[7]):0,q=custom?atoi(argv[8]):30,speed=custom?atoi(argv[9]):6,seed=custom?atoi(argv[10]):0;
+    const int cols=argc==14?atoi(argv[11]):0,rows=argc==14?atoi(argv[12]):0;
     aom_codec_ctx_t ctx={0};aom_codec_enc_cfg_t cfg;
     TRY(aom_codec_enc_config_default(aom_codec_av1_cx(),&cfg,AOM_USAGE_GOOD_QUALITY));
     cfg.g_w=w;cfg.g_h=h;cfg.g_timebase.num=1;cfg.g_timebase.den=1;cfg.g_threads=1;
@@ -1754,10 +1756,10 @@ int main(int argc,char**argv){
     TRY(aom_codec_control(&ctx,AOME_SET_CPUUSED,speed));
     TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_SUPERRES,1));
     TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_RESTORATION,lr));
-    if(lr){TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_INTRABC,0));TRY(aom_codec_control(&ctx,AV1E_SET_SUPERBLOCK_SIZE,AOM_SUPERBLOCK_SIZE_64X64));}
+    if(lr||cols||rows){TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_INTRABC,0));TRY(aom_codec_control(&ctx,AV1E_SET_SUPERBLOCK_SIZE,AOM_SUPERBLOCK_SIZE_64X64));}
     TRY(aom_codec_control(&ctx,AV1E_SET_ENABLE_CDEF,1));
-    TRY(aom_codec_control(&ctx,AV1E_SET_TILE_COLUMNS,0));
-    TRY(aom_codec_control(&ctx,AV1E_SET_TILE_ROWS,0));
+    TRY(aom_codec_control(&ctx,AV1E_SET_TILE_COLUMNS,cols));
+    TRY(aom_codec_control(&ctx,AV1E_SET_TILE_ROWS,rows));
     TRY(aom_codec_control(&ctx,AOME_SET_CQ_LEVEL,q));
     aom_image_t img;
     const aom_img_fmt_t form=fmt==1?AOM_IMG_FMT_I422:fmt==2?AOM_IMG_FMT_I444:AOM_IMG_FMT_I420;
@@ -1882,7 +1884,7 @@ int main(int argc,char**argv){
     return result
 
 
-def real_superres_restoration(build,root,fixtures,exe,manifest,report,save):
+def real_superres_restoration(build,root,fixtures,exe,manifest,report,save, multi=False):
     ff,_,env=screen_tools(build,manifest["revision"])
     encoder=root/"superres-encoder"
     enc_env=os.environ.copy()
@@ -1891,37 +1893,58 @@ def real_superres_restoration(build,root,fixtures,exe,manifest,report,save):
     common=[exe,"--threads","1","--framedelay","1","--demuxer","ivf","--muxer","yuv","--filmgrain","0"]
     result={"status":"MISMATCH","files":0,"samples":0,"dual_oracle_files":0,"wiener_stripes":0,
             "sgr_stripes":0,"wiener_changed":0,"sgr_changed":0,"coverage":[],"attempts":[],"rows":[]}
-    report["real_superres_restoration"]=result
+    report["real_superres_multi" if multi else "real_superres_restoration"]=result
     wanted={"wiener","sgr","depth-8","depth-10","depth-12","saved-top","saved-bottom"}
+    if multi:wanted|={"horizontal-tiles","vertical-tiles","grid-tiles","no-lr","active-lr","cross-x","cross-y"}
+    result["required_coverage"]=sorted(wanted)
     covered=set()
     cases=[(d,fmt,w,h,den,pattern,q,speed)
            for w,h,den,pattern,q,speed in ((385,193,9,0,32,0),(385,193,13,1,44,0),
                 (513,257,11,2,32,0),(385,193,16,3,38,2),(385,193,10,1,22,0),
                 (513,257,15,0,44,2),(385,193,12,2,44,0),(513,257,14,3,22,0))
            for d,fmt in ((8,3),(10,0),(12,0),(8,0),(10,2),(12,1))]
+    if multi:
+        # Fixed no-LR layouts plus bounded active LR search. Use larger coded
+        # frames so libaom cannot silently collapse the requested tile grid.
+        cases=[(8,0,641,257,9,0,30,6,1,0,0),
+               (10,0,385,321,12,0,30,6,0,1,0),
+               (12,2,641,321,16,0,30,6,1,1,0)]+[
+            (d,fmt,w,h,den,pattern,q,speed,cols,rows,1)
+            for w,h,den,pattern,q,speed,cols,rows in (
+                (641,321,9,0,32,0,1,1),(641,321,13,1,44,0,1,1),
+                (769,385,11,2,32,0,1,0),(641,385,16,3,38,2,0,1),
+                (641,321,10,1,22,0,1,1),(769,385,15,0,44,2,1,1),
+                (641,321,12,2,44,0,1,1),(769,385,14,3,22,0,1,1))
+            for d,fmt in ((8,3),(10,0),(12,0),(8,0),(10,2),(12,1))]
+    else:cases=[(*c,0,0,1) for c in cases]
     result["candidate_limit"]=len(cases)
-    work=root/"superres-lr-search";work.mkdir()
-    for i,(d,fmt,w,h,den,pattern,q,speed) in enumerate(cases):
+    work=root/("superres-multi-search" if multi else "superres-lr-search");work.mkdir()
+    for i,(d,fmt,w,h,den,pattern,q,speed,cols,rows,lr_enabled) in enumerate(cases):
         if wanted<=covered:break
-        name=f"superres-lr-{i:03d}";obu=work/(name+".obu");ivf=work/(name+".ivf")
+        name=f"superres-{'multi' if multi else 'lr'}-{i:03d}";obu=work/(name+".obu");ivf=work/(name+".ivf")
         raw=work/(name+".yuv");basepath=work/(name+".base.yuv")
-        enc=run([encoder,w,h,d,den,fmt,obu,pattern,q,speed,0x535200+i],env=enc_env,timeout=120,check=False)
+        args=[encoder,w,h,d,den,fmt,obu,pattern,q,speed,0x535200+i]
+        if multi:args.extend((cols,rows,lr_enabled))
+        enc=run(args,env=enc_env,timeout=120,check=False)
         attempt={"name":name,"depth":d,"format":fmt,"width":w,"height":h,"denominator":den,
-                 "pattern":pattern,"quantizer":q,"speed":speed};result["attempts"].append(attempt)
+                 "pattern":pattern,"quantizer":q,"speed":speed,"requested_tiles":[1<<cols,1<<rows],"lr_enabled":lr_enabled};result["attempts"].append(attempt)
         try:
             if enc.returncode:
-                attempt.update(status="ENCODER_REJECTED",error=enc.stderr.decode(errors="replace")[-2000:]);continue
+                attempt.update(status="ENCODER_REJECTED",error=enc.stderr.decode(errors="replace")[-2000:])
+                require(not multi or lr_enabled,"mandatory multi-tile no-LR encoding "+name+" "+attempt["error"])
+                continue
             payload=obu.read_bytes()
             ivf.write_bytes(struct.pack("<4sHH4sHHIIII",b"DKIF",0,32,b"AV01",w,h,1,1,1,0)+struct.pack("<IQ",len(payload),0)+payload)
             trace=run(common+["-i",ivf,"-o",raw],timeout=120).stdout
             rm=restoration_map_records(trace);sm=sgr_map_records(trace)
             wi={k[1:]:v for k,v in rm.items() if k[0]=="RW"}
             sg={k[1:]:v for k,v in sm.items() if k[0]=="RS"}
-            if not (wi or sg):attempt["status"]="NO_ACTIVE_RESTORATION";continue
+            if not (wi or sg) and lr_enabled:attempt["status"]="NO_ACTIVE_RESTORATION";continue
+            if not lr_enabled:require(not (wi or sg),"multi-tile LR-disabled dispatch")
             # Active DSP dispatch must be backed by actual entropy records.
             ru={k[1:]:v for k,v in rm.items() if k[0]=="RU"}
             su={k[1:]:v for k,v in sm.items() if k[0]=="SU"}
-            require(bool(ru) and bool(wi)==any(v[3]==1 for v in ru.values()) and
+            require((bool(ru) or not lr_enabled) and bool(wi)==any(v[3]==1 for v in ru.values()) and
                     bool(sg)==bool(su) and su.keys()=={k for k,v in ru.items() if v[3]==2},
                     "superres LR incomplete independent entropy trace "+name)
             attempt["reference_units"]=len(ru)
@@ -1932,6 +1955,25 @@ def real_superres_restoration(build,root,fixtures,exe,manifest,report,save):
             sizes=[((w+(sx if p else 0))>>(sx if p else 0),(h+(sy if p else 0))>>(sy if p else 0)) for p in range(1 if mono else 3)]
             offsets=[sum(a*b for a,b in sizes[:p]) for p in range(len(sizes))]
             ownership=bytearray(len(bv));changed=[0,0,0];features=set()
+            # Independent trace_headers verifies actual tiling and active
+            # superres, rather than trusting requested encoder controls.
+            tile_info=json.loads(run([build/"av1_tile_layout_probe",obu]).stdout)
+            tile_x=tile_info["col_starts"];tile_y=tile_info["row_starts"]
+            actual_tiles=[len(tile_x)-1,len(tile_y)-1]
+            require(actual_tiles==[1<<cols,1<<rows],"unexpected tile layout "+name+" "+str(actual_tiles))
+            if multi:
+                header_trace=run([ff,"-hide_banner","-i",ivf,"-c","copy","-bsf:v","trace_headers","-f","null","-"],env=env).stderr.decode(errors="replace")
+                require(re.search(r"\buse_superres\s+1\s*=\s*1\b",header_trace) and
+                        re.search(r"\bcoded_denom\s+[01]{3}\s*=\s*"+str(den-9)+r"\b",header_trace),
+                        "multi-tile independent superres header "+name)
+                if cols:features.add("horizontal-tiles")
+                if rows:features.add("vertical-tiles")
+                if cols and rows:features.add("grid-tiles")
+                if not lr_enabled:features.add("no-lr")
+                # Tile edge in display coordinates is fractional for many
+                # denominators. Compare ownership using integer numerators.
+                x_edges=[4*x*den for x in tile_x[1:-1]]
+                y_edges=[4*y for y in tile_y[1:-1]]
             for kind,regions in ((1,wi),(2,sg)):
                 for p,y,x,sw,sh,e,*_ in regions.values():
                     pw,ph=sizes[p];require(x+sw<=pw and y+sh<=ph,"superres LR stripe extent")
@@ -1945,13 +1987,19 @@ def real_superres_restoration(build,root,fixtures,exe,manifest,report,save):
                     if local:
                         if e&4:features.add("saved-top")
                         if e&8:features.add("saved-bottom")
+                        if multi:
+                            px=8<<(sx if p else 0);py=1<<(sy if p else 0)
+                            if any(x*px<edge<(x+sw)*px for edge in x_edges):features.add("cross-x")
+                            if any(y*py<edge<(y+sh)*py for edge in y_edges):features.add("cross-y")
             require(all(a==b for a,b,t in zip(bv,fv,ownership) if not t),"superres LR NONE changed")
             if changed[1]:features.add("wiener")
             if changed[2]:features.add("sgr")
-            if sum(changed):features.add("depth-"+str(d))
+            if sum(changed):
+                features.add("depth-"+str(d))
+                if multi:features.add("active-lr")
             attempt.update(wiener_stripes=len(wi),sgr_stripes=len(sg),changed=changed[1:],coverage=sorted(features))
             print("Superres LR candidate",name,len(wi),len(sg),changed[1:],sorted(features),flush=True)
-            if not features-covered:attempt["status"]="NO_NEW_COVERAGE";continue
+            if not features-covered and (not multi or lr_enabled):attempt["status"]="NO_NEW_COVERAGE";continue
             # Selection is independent of native success; mismatch is fatal.
             seq=json.loads(run([build/"av1_sequence_probe",obu]).stdout)
             frame=json.loads(run([build/"av1_frame_prefix_probe",obu]).stdout)
@@ -1959,7 +2007,7 @@ def real_superres_restoration(build,root,fixtures,exe,manifest,report,save):
             grain=json.loads(run([build/"av1_grain_header_probe",obu]).stdout)
             require(seq["depth"]==d and seq["superres"] and frame["use_superres"] and frame["superres_denom"]==den and
                     frame["upscaled_width"]==w and frame["height"]==h and not grain["apply"] and
-                    len(tiles["col_starts"])==len(tiles["row_starts"])==2,"superres LR fixture header")
+                    [len(tiles["col_starts"])-1,len(tiles["row_starts"])-1]==actual_tiles,"superres LR fixture header")
             require(seq["mono"]==mono and (mono or (seq["sx"],seq["sy"])==(sx,sy)),"superres LR layout")
             evidence={}
             # Preserve the first selected fixture and independent trace
@@ -2019,6 +2067,7 @@ def real_superres_restoration(build,root,fixtures,exe,manifest,report,save):
             require(dst.read_bytes()==payload,"superres LR preserved fixture identity")
             entry={"file":dst.name,"sha256":digest(payload),"status":"EXACT","samples":len(fv),"depth":d,
                    "denominator":den,"width":w,"height":h,"layout":[mono,sx,sy],"coverage":sorted(features),
+                   "tiles":actual_tiles,"lr_enabled":bool(lr_enabled),
                    "wiener_stripes":len(wi),"sgr_stripes":len(sg),"wiener_changed":changed[1],"sgr_changed":changed[2],
                    "dual_oracle":True,"evidence":evidence}
             result["rows"].append(entry);result["files"]+=1;result["dual_oracle_files"]+=1
@@ -2030,7 +2079,7 @@ def real_superres_restoration(build,root,fixtures,exe,manifest,report,save):
     require(wanted<=covered and result["files"]==result["dual_oracle_files"] and
             result["wiener_changed"]>0 and result["sgr_changed"]>0,"superres LR active coverage "+str(sorted(wanted-covered)))
     result["status"]="PASS"
-    print("Strict superres LR qualification PASS",json.dumps({k:v for k,v in result.items() if k not in ("rows","attempts")},sort_keys=True),flush=True)
+    print("Strict superres multi qualification PASS" if multi else "Strict superres LR qualification PASS",json.dumps({k:v for k,v in result.items() if k not in ("rows","attempts")},sort_keys=True),flush=True)
     return result
 
 def independent_superres(build,root,fixtures):
@@ -6422,6 +6471,7 @@ def main():
         report["superres_kernel"]=manifest["superres_kernel"]=independent_superres(build,root,fixtures)
         manifest["real_superres_frames"]=real_superres_frames(build,root,fixtures,exe,manifest,report,save)
         manifest["real_superres_restoration"]=real_superres_restoration(build,root,fixtures,exe,manifest,report,save)
+        manifest["real_superres_multi"]=real_superres_restoration(build,root,fixtures,exe,manifest,report,save,multi=True)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

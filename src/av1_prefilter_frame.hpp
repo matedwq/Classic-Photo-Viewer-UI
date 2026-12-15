@@ -57,7 +57,7 @@ struct Av1RestorationInput {
     std::vector<Av1SgrStripe> sgr;
 };
 // Single entropy pass; retain the two distinct immutable filter sources.
-// Single-tile superres: CDEF and needed pre-CDEF planes are upscaled.
+// Superres: CDEF and needed pre-CDEF planes are upscaled.
 // No restoration is applied by this function.
 Av1RestorationInput decode_av1_restoration_input(std::span<const std::uint8_t> item);
 // Explicit three-sample halo, with picture-edge replication and saved
@@ -80,8 +80,8 @@ Av1PrefilterFrame av1_restored_frame(const Av1RestorationInput&);
 Av1PrefilterFrame decode_av1_restored_frame(std::span<const std::uint8_t> item);
 // Public planar still-keyframe contract: no MI padding, no RGB conversion.
 // Active grain is rejected by default; reference-only callers must opt in
-// to ungrained samples and can inspect grain_pending. Single-tile superres
-// including loop restoration is admitted; multi-tile superres remains deferred.
+// to ungrained samples and can inspect grain_pending. Superres including
+// loop restoration operates on the assembled frame, across tile boundaries.
 enum class Av1RasterMode { display, ungrained_reference };
 struct Av1NativePlane {
     unsigned width{},height{};
