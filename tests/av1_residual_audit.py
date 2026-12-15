@@ -673,6 +673,32 @@ int cpv_intrabc_pred_16(int d,int w,int h,int hx,int hy,const int *input){
     return 0;
 }
 """)
+
+    with path.open("a") as stream:
+        stream.write(r"""
+#if BITDEPTH == 8
+int cpv_resize_8(int,int,int,int,int,const int*);
+int cpv_resize_8(int d,int n,int w,int dx,int mx,const int *input){
+    if(d!=8)return 1;
+#else
+int cpv_resize_16(int,int,int,int,int,const int*);
+int cpv_resize_16(int d,int n,int w,int dx,int mx,const int *input){
+    if(d!=10&&d!=12)return 1;
+#endif
+    if(n<1||n>65536||w<=n||w>65536)return 2;
+    pixel src[65536],dst[65536];
+    for(int i=0;i<n;i++)src[i]=(pixel)input[i];
+    resize_c(dst,w*sizeof(pixel),src,n*sizeof(pixel),w,1,n,dx,mx
+#if BITDEPTH != 8
+        ,(1<<d)-1
+#endif
+    );
+    printf("U");
+    for(int i=0;i<w;i++)printf(" %u",(unsigned)dst[i]);
+    putchar(10);
+    return 0;
+}
+""")
     mc_hash=digest(path.read_bytes())
     path=src/"src/loopfilter_tmpl.c"
     with path.open("a") as stream:
@@ -1681,6 +1707,92 @@ def real_filter_raster(build,root,fixtures,rows,report,save):
     require(actual==ref,"real Filter Intra raster prediction mismatch")
     result.update(status="PASS",input_sha256=digest(inp.read_bytes()),output_sha256=digest(actual))
     print("Strict real filter raster qualification PASS",json.dumps(result,sort_keys=True),flush=True)
+    return result
+
+
+def independent_superres(build,root,fixtures):
+    source=root/"superres-oracle.c"
+    source.write_text(r"""
+#include <stdio.h>
+#include <stdint.h>
+extern int cpv_resize_8(int,int,int,int,int,const int*);
+extern int cpv_resize_16(int,int,int,int,int,const int*);
+int main(int argc,char **argv){
+    if(argc!=2)return 1;
+    FILE *f=fopen(argv[1],"r");if(!f)return 2;
+    int d,n,w,v[65536],count=0;
+    while(fscanf(f,"%d%d%d",&d,&n,&w)==3){
+        if((d!=8&&d!=10&&d!=12)||n<1||w<=n||w>65536)return 3;
+        for(int i=0;i<n;i++)if(fscanf(f,"%d",v+i)!=1||v[i]<0||v[i]>=(1<<d))return 4;
+        const int dx=(int)(((int64_t)n*16384+w/2)/w);
+        const int64_t err=(int64_t)w*dx-(int64_t)n*16384;
+        const int mx=(int)(((-(int64_t)(w-n)*8192+w/2)/w+128-err/2)&16383);
+        if(d==8?cpv_resize_8(d,n,w,dx,mx,v):cpv_resize_16(d,n,w,dx,mx,v))return 5;
+        count++;
+    }
+    if(!count||!feof(f)||ferror(stdout))return 6;
+    return fclose(f)!=0;
+}
+""")
+    exe=root/"superres-oracle"
+    link=run(["cc","-O2",source,root/"dav1d-build/src/libdav1d.a","-pthread","-lm","-o",exe],check=False)
+    (root/"superres-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"superres oracle link: "+link.stderr.decode(errors="replace")[-12000:])
+    inp=fixtures/"superres-vectors.txt";rng=random.Random(0x5352);meta=[]
+    phases=set();ratios=set();depths=set();subsampling=set();odd=0
+    # Legal luma widths with per-plane rounding. Wider frames exercise
+    # phase wrap and signed rounding; chroma may have no width change.
+    widths=(17,31,32,63,64,65,127,128,129,257,385,513,1023,1921,4095,8191)
+    with inp.open("w",encoding="ascii",newline="\n") as f:
+        for d in (8,10,12):
+            mx=(1<<d)-1
+            for denom in range(9,17):
+                for lw in widths:
+                    coded=(lw*8+denom//2)//denom
+                    for sub in (0,1):
+                        n=(coded+sub)>>sub;w=(lw+sub)>>sub
+                        if n>=w:continue
+                        dx=(n*16384+w//2)//w
+                        trunc=lambda a,b: (abs(a)//b)*(-1 if a<0 else 1)
+                        start=(trunc(-(w-n)*8192+w//2,w)+128-trunc(w*dx-n*16384,2))&16383
+                        phases.update(((start+x*dx)&16383)>>8 for x in range(w))
+                        for pattern in range(5):
+                            if pattern==0:v=[0]*n
+                            elif pattern==1:v=[mx]*n
+                            elif pattern==2:v=[mx if i&1 else 0 for i in range(n)]
+                            elif pattern==3:v=[mx if i in (0,n//2,n-1) else 0 for i in range(n)]
+                            else:v=[rng.randrange(mx+1) for i in range(n)]
+                            f.write(" ".join(map(str,(d,n,w,*v)))+"\n")
+                            meta.append((d,n,w,denom,sub,pattern))
+                            odd+=bool(w&1);ratios.add(denom);depths.add(d);subsampling.add(sub)
+    expected=run([exe,inp],timeout=240).stdout
+    out=root/"superres-native.txt";run([build/"av1_superres_tests","--external-vectors",inp,out],timeout=240)
+    actual=out.read_bytes();(root/"superres-reference.txt").write_bytes(expected)
+    a,b=actual.splitlines(),expected.splitlines()
+    require(len(a)==len(b)==len(meta),"superres output count")
+    samples=constant=variable=0
+    for i,(x,y,case) in enumerate(zip(a,b,meta)):
+        d,n,w,denom,sub,pattern=case
+        if x!=y:
+            av=x.split();bv=y.split()
+            j=next((j for j,(u,v) in enumerate(zip(av,bv)) if u!=v),min(len(av),len(bv)))
+            raise RuntimeError("superres mismatch "+str(i)+" "+str(case)+" sample "+str(j-1)+" native "+str(av[j:j+1])+" oracle "+str(bv[j:j+1]))
+        values=x.split();require(len(values)==w+1 and values[0]==b"U","superres output extent")
+        v=list(map(int,values[1:]));require(all(0<=z<(1<<d) for z in v),"superres range")
+        if pattern<2:
+            require(all(z==((1<<d)-1 if pattern else 0) for z in v),"superres constant preservation")
+            constant+=1
+        else:
+            require(len(set(v))>1,"superres nonconstant coverage");variable+=1
+        samples+=w
+    require(actual==expected and depths=={8,10,12} and ratios==set(range(9,17)) and
+            phases==set(range(64)) and subsampling=={0,1} and odd>0 and constant>0 and variable>0,
+            "superres exact coverage")
+    result={"status":"PASS","cases":len(meta),"samples":samples,"constant":constant,"variable":variable,
+            "odd_cases":odd,"depths":sorted(depths),"denominators":sorted(ratios),"phases":len(phases),
+            "subsampling":sorted(subsampling),"input_sha256":digest(inp.read_bytes()),
+            "output_sha256":digest(actual),"oracle_sha256":digest(exe.read_bytes())}
+    print("Strict independent superres kernel PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def independent_sgr(build,root,fixtures):
@@ -5941,6 +6053,7 @@ def main():
         manifest["real_sgr_frames"]=real_sgr_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         manifest["real_restored_frames"]=real_restored_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         manifest["real_native_rasters"]=real_native_rasters(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
+        report["superres_kernel"]=manifest["superres_kernel"]=independent_superres(build,root,fixtures)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)
