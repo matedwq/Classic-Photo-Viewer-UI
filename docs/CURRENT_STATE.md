@@ -618,5 +618,10 @@ Remove single-tile admission barrier only. Retain per-tile entropy and predictio
 
 FAST PASS [49509498999](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49509498999), source 4d77dd42774961d9d17b6ae9996858f6b21261df3e647fca2fa6c1f35eaec36a, Linux 152420221895 and Windows 152427318140 49/49 each, 6/6 dual oracle 1874576 samples, 12 Wiener/54 SGR stripes, 24377/325507 changed, all 14 features, same-run hashes. P3.3f.2 complete.
 
-## P3.3f.3a — TESTING (native grain synthesis primitives)
+## P3.3f.3a — FAIL (reference build only)
 New self-contained C++ RNG, scaling LUT (8/10/12-bit), normative Gaussian_Sequence from AV1 spec Additional Tables (revision 5e04f3f75e73a5898d7616c47c52f032144b8f80), signed Y/Cb/Cr template synthesis with causal AR lag 0..3, all shifts, chroma correlation and 444/422/420. Test-only bridges to pinned dav1d scalar functions, 65616 RNG, 231 scaling, 2496 template cases, same-run Windows hashes. No product raster application yet; existing grain rejection and all old gates unchanged. Next f.3b grain block selection/overlap/noise application and f.3c real full-frame qualification. No local build; CI pending; Main/stable unchanged.
+
+Run [49517135231](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49517135231), source 036118aff58150c312a6188c4e71e36163e623781ad8e035e578b011ab04c60e, Linux 152446646312: native compilation and 50/50 CTest PASS, independent AVIF container qualification PASS. Pinned dav1d reference build failed with -Werror=missing-prototypes for cpv_grain_scale_8, cpv_grain_random_8, cpv_grain_8. Independent grain vectors not executed, Windows skipped. No demonstrated mathematical mismatch.
+
+## P3.3f.3a-R1 — TESTING (strict reference bridge declarations)
+Add exact forward declarations for the three test-only bridges after bit-depth symbol selection, covering all six 8/16-bit exported names. Retain -Werror=missing-prototypes and all reference algorithms, production C++, 68343 vectors and exact comparison thresholds unchanged. No local build; CI qualification pending. f.3b/f.3c remain deferred. Main/stable unchanged.

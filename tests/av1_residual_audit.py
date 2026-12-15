@@ -1014,6 +1014,10 @@ int cpv_sgr_case_16(int d,int w,int h,int edges,int set,const int *c,const int *
 #define CPV_GRAIN cpv_grain_16
 #define CPV_RANDOM cpv_grain_random_16
 #endif
+/* Match the reference build's strict missing-prototypes policy for both
+   bit-depth translation units. These are test-only bridge declarations. */
+void CPV_RANDOM(unsigned seed,int bits,int n);
+void CPV_GRAIN(int depth,int seed,int shift,int lag,int cs,int p,int sx,int sy,int yl,const int *cy,const int *cu);
 void CPV_RANDOM(unsigned seed,int bits,int n) {
     printf("R");
     for(int i=0;i<n;i++)printf(" %d",get_random_number(bits,&seed));
@@ -1048,6 +1052,7 @@ void CPV_GRAIN(int depth,int seed,int shift,int lag,int cs,int p,int sx,int sy,i
 #else
 #define CPV_SCALE cpv_grain_scale_16
 #endif
+void CPV_SCALE(int depth,int n,const int *x,const int *y);
 void CPV_SCALE(int depth,int n,const int *x,const int *y) {
     uint8_t points[14][2]={{0}},scaling[SCALING_SIZE];
     for(int i=0;i<n;i++){points[i][0]=x[i];points[i][1]=y[i];}
