@@ -33,11 +33,11 @@ jobs:
           foreach ($name in @('candidate.json','source-manifest.json','release-pe.json','ClassicPhotoViewer.exe')) { [void](Plain (Join-Path $old $name)) }
           $candidate=Get-Content -LiteralPath (Join-Path $old 'candidate.json') -Raw | ConvertFrom-Json
           $pe=Get-Content -LiteralPath (Join-Path $old 'release-pe.json') -Raw | ConvertFrom-Json
-          $manifest=@(Get-Content -LiteralPath (Join-Path $old 'source-manifest.json') -Raw | ConvertFrom-Json)
+          $manifest=Get-Content -LiteralPath (Join-Path $old 'source-manifest.json') -Raw | ConvertFrom-Json
           if ($candidate.revision -cne $revision -or [string]$candidate.run_id -cne '49601673456' -or [string]$candidate.run_attempt -cne '1' -or $candidate.version -cne '0.0.5' -or $candidate.source_files -ne 267 -or $candidate.status -cne 'BUILT_FOR_FULL_QUALIFICATION' -or $candidate.exe_sha256 -cne $exeHash -or $candidate.exe_bytes -ne 1892864) { throw 'Original candidate identity mismatch' }
           $originalExe=Join-Path $old 'ClassicPhotoViewer.exe'
           if ((Digest $originalExe) -cne $exeHash -or (Get-Item -LiteralPath $originalExe).Length -ne 1892864 -or $pe.sha256 -ine $exeHash -or $pe.bytes -ne 1892864 -or $pe.version -cne '0.0.5' -or $pe.status -cne 'PASS' -or $pe.architecture -cne 'AMD64') { throw 'Original logged EXE and PE report disagree' }
-          if ($manifest.Count -ne 267) { throw 'Expected exactly 267 source entries' }
+          if ($manifest -isnot [array] -or $manifest.Count -ne 267) { throw ('Expected exactly 267 source entries; actual count='+$manifest.Count+' type='+$manifest.GetType().FullName) }
           $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
           $source=Join-Path $old 'source'
           $sourceBytes=0L
