@@ -1000,12 +1000,71 @@ int cpv_sgr_case_16(int d,int w,int h,int edges,int set,const int *c,const int *
         }
 """)
     path.write_text(s)
+    lr_apply_hash=digest(path.read_bytes())
+    # Test-only bridges to the pinned scalar functions; production has
+    # no dependency on dav1d, and none of its implementation is linked.
+    path=src/"src/filmgrain_tmpl.c"
+    s=path.read_text()+r"""
+#include <stdio.h>
+#include <string.h>
+#if BITDEPTH == 8
+#define CPV_GRAIN cpv_grain_8
+#define CPV_RANDOM cpv_grain_random_8
+#else
+#define CPV_GRAIN cpv_grain_16
+#define CPV_RANDOM cpv_grain_random_16
+#endif
+void CPV_RANDOM(unsigned seed,int bits,int n) {
+    printf("R");
+    for(int i=0;i<n;i++)printf(" %d",get_random_number(bits,&seed));
+    printf(" %u\n",seed);
+}
+void CPV_GRAIN(int depth,int seed,int shift,int lag,int cs,int p,int sx,int sy,int yl,const int *cy,const int *cu) {
+#if BITDEPTH != 8
+    const int bitdepth_max=(1<<depth)-1;
+#endif
+    Dav1dFilmGrainData data={0};
+    data.seed=seed;data.grain_scale_shift=shift;data.ar_coeff_lag=lag;data.ar_coeff_shift=cs;
+    data.num_y_points=yl||p==0;
+    const int n=2*lag*(lag+1);
+    for(int i=0;i<n;i++)data.ar_coeffs_y[i]=cy[i];
+    for(int i=0;i<n+yl;i++)data.ar_coeffs_uv[p==2][i]=cu[i];
+    entry y[GRAIN_HEIGHT][GRAIN_WIDTH]={0},uv[GRAIN_HEIGHT][GRAIN_WIDTH]={0};
+    if(data.num_y_points)generate_grain_y_c(y,&data HIGHBD_TAIL_SUFFIX);
+    if(p)generate_grain_uv_c(uv,y,&data,p-1,sx,sy HIGHBD_TAIL_SUFFIX);
+    printf("G");
+    for(int j=0;j<(sy?38:73);j++)for(int i=0;i<(sx?44:82);i++)
+        printf(" %d",(int)(p?uv[j][i]:y[j][i]));
+    putchar(10);
+}
+"""
+    path.write_text(s)
+    grain_hash=digest(path.read_bytes())
+    path=src/"src/fg_apply_tmpl.c"
+    s=path.read_text()+r"""
+#include <stdio.h>
+#if BITDEPTH == 8
+#define CPV_SCALE cpv_grain_scale_8
+#else
+#define CPV_SCALE cpv_grain_scale_16
+#endif
+void CPV_SCALE(int depth,int n,const int *x,const int *y) {
+    uint8_t points[14][2]={{0}},scaling[SCALING_SIZE];
+    for(int i=0;i<n;i++){points[i][0]=x[i];points[i][1]=y[i];}
+    generate_scaling(depth,points,n,scaling);
+    printf("S");for(int i=0;i<(1<<depth);i++)printf(" %u",(unsigned)scaling[i]);
+    putchar(10);
+}
+"""
+    path.write_text(s)
+    grain_scaling_hash=digest(path.read_bytes())
     return {"recon_tmpl.c": recon_hash, "decode.c": decode_hash,
             "itx_tmpl.c": itx_hash, "ipred_tmpl.c":ipred_hash,
             "ipred_prepare_tmpl.c":prepare_hash,"mc_tmpl.c":mc_hash,
             "loopfilter_tmpl.c":lf_hash,"lf_mask.c":mask_hash,"lf_apply_tmpl.c":apply_hash,
             "cdef_tmpl.c":cdef_hash,"cdef_apply_tmpl.c":cdef_apply_hash,
-            "looprestoration_tmpl.c":lr_hash,"lr_apply_tmpl.c":digest(path.read_bytes())}
+            "looprestoration_tmpl.c":lr_hash,"lr_apply_tmpl.c":lr_apply_hash,
+            "filmgrain_tmpl.c":grain_hash,"fg_apply_tmpl.c":grain_scaling_hash}
 
 def build_reference(root):
     src, build = root / "dav1d-source", root / "dav1d-build"
@@ -2080,6 +2139,97 @@ def real_superres_restoration(build,root,fixtures,exe,manifest,report,save, mult
             result["wiener_changed"]>0 and result["sgr_changed"]>0,"superres LR active coverage "+str(sorted(wanted-covered)))
     result["status"]="PASS"
     print("Strict superres multi qualification PASS" if multi else "Strict superres LR qualification PASS",json.dumps({k:v for k,v in result.items() if k not in ("rows","attempts")},sort_keys=True),flush=True)
+    return result
+
+
+def independent_grain(build,root,fixtures):
+    source=root/"grain-oracle.c"
+    source.write_text(r"""
+#include <stdio.h>
+extern void cpv_grain_random_8(unsigned,int,int);
+extern void cpv_grain_scale_8(int,int,const int*,const int*);
+extern void cpv_grain_scale_16(int,int,const int*,const int*);
+extern void cpv_grain_8(int,int,int,int,int,int,int,int,int,const int*,const int*);
+extern void cpv_grain_16(int,int,int,int,int,int,int,int,int,const int*,const int*);
+int main(int argc,char**argv){
+    if(argc!=2)return 1;FILE*f=fopen(argv[1],"r");if(!f)return 2;
+    char mode;int count=0;
+    while(fscanf(f," %c",&mode)==1){
+        int d,n,x[14],y[14],seed,shift,lag,cs,p,sx,sy,yl,cy[24],cu[25];
+        if(mode=='R'){
+            if(fscanf(f,"%d%d%d",&seed,&d,&n)!=3||seed<0||seed>65535||d<1||d>16||n<1||n>65536)return 3;
+            cpv_grain_random_8(seed,d,n);
+        }else if(mode=='S'){
+            if(fscanf(f,"%d%d",&d,&n)!=2||n<0||n>14||(d!=8&&d!=10&&d!=12))return 4;
+            for(int i=0;i<n;i++)if(fscanf(f,"%d%d",x+i,y+i)!=2)return 5;
+            (d==8?cpv_grain_scale_8:cpv_grain_scale_16)(d,n,x,y);
+        }else if(mode=='G'){
+            if(fscanf(f,"%d%d%d%d%d%d%d%d%d",&d,&seed,&shift,&lag,&cs,&p,&sx,&sy,&yl)!=9||
+               (d!=8&&d!=10&&d!=12)||lag<0||lag>3||yl<0||yl>1||p<0||p>2)return 6;
+            n=2*lag*(lag+1);
+            for(int i=0;i<n;i++)if(fscanf(f,"%d",cy+i)!=1)return 7;
+            for(int i=0;i<n+yl;i++)if(fscanf(f,"%d",cu+i)!=1)return 8;
+            (d==8?cpv_grain_8:cpv_grain_16)(d,seed,shift,lag,cs,p,sx,sy,yl,cy,cu);
+        }else return 9;
+        count++;
+    }
+    return !count||!feof(f)||ferror(stdout)||fclose(f);
+}
+""")
+    exe=root/"grain-oracle"
+    link=run(["cc","-O2",source,root/"dav1d-build/src/libdav1d.a","-pthread","-lm","-o",exe],check=False)
+    (root/"grain-oracle-link.txt").write_bytes(link.stdout+b"\n"+link.stderr)
+    require(link.returncode==0,"grain oracle link "+link.stderr.decode(errors="replace")[-4000:])
+    inp=fixtures/"grain-vectors.txt";meta=[];rng=random.Random(0x47524149)
+    with inp.open("w",encoding="ascii",newline="\n") as f:
+        def emit(mode,fields,count):
+            f.write(mode+" "+" ".join(map(str,fields))+"\n");meta.append((mode,count,tuple(fields[:9])))
+        # Every 16-bit starting state; all output widths, long recurrence.
+        for seed in range(65536):emit("R",(seed,11,1),2)
+        for seed in (0,1,32768,65535,0x1234):
+            for bits in range(1,17):emit("R",(seed,bits,257),258)
+        for d in (8,10,12):
+            for points in ([],[(0,0)],[(255,255)],[(0,255),(255,0)],[(0,0),(255,255)],
+                           [(1,255),(2,0),(254,255)],[(20,17),(100,200),(250,3)]):
+                emit("S",(d,len(points),*(v for pair in points for v in pair)),1<<d)
+            for n in range(1,15):
+                for _ in range(5):
+                    x=sorted(rng.sample(range(256),n));y=[rng.randrange(256) for _ in x]
+                    emit("S",(d,n,*(v for pair in zip(x,y) for v in pair)),1<<d)
+        # Every depth/lag/noise shift/AR shift, all three layouts, Cb/Cr,
+        # with and without luma correlation. Signed extreme coefficients.
+        for d in (8,10,12):
+            for lag in range(4):
+                n=2*lag*(lag+1)
+                for shift in range(4):
+                    for cs in range(6,10):
+                        seed=rng.randrange(65536)
+                        cy=[rng.randrange(-128,128) for _ in range(n)]
+                        emit("G",(d,seed,shift,lag,cs,0,0,0,0,*cy,*([0]*n)),5986)
+                        for p in (1,2):
+                            for sx,sy in ((0,0),(1,0),(1,1)):
+                                for yl in (0,1):
+                                    cu=[rng.randrange(-128,128) for _ in range(n+yl)]
+                                    emit("G",(d,seed,shift,lag,cs,p,sx,sy,yl,*cy,*cu),
+                                         (44 if sx else 82)*(38 if sy else 73))
+    expected=run([exe,inp],timeout=240).stdout
+    out=root/"grain-native.txt";run([build/"av1_grain_tests","--external-vectors",inp,out],timeout=240)
+    actual=out.read_bytes();(root/"grain-reference.txt").write_bytes(expected)
+    a,b=actual.splitlines(),expected.splitlines()
+    require(len(a)==len(b)==len(meta),"grain vector count")
+    counts={"R":0,"S":0,"G":0};samples={"R":0,"S":0,"G":0}
+    for i,(x,y,(mode,n,case)) in enumerate(zip(a,b,meta)):
+        if x!=y:
+            av,bv=x.split(),y.split()
+            j=next((j for j,(u,v) in enumerate(zip(av,bv)) if u!=v),min(len(av),len(bv)))
+            raise RuntimeError("grain primitive mismatch "+str(i)+" "+str(case)+" token "+str(j)+" native "+str(av[j:j+1])+" reference "+str(bv[j:j+1]))
+        require(x.startswith(mode.encode()+b" ") and len(x.split())==n+1,"grain vector extent")
+        counts[mode]+=1;samples[mode]+=n
+    require(actual==expected and counts=={"R":65616,"S":231,"G":2496},"grain primitive coverage")
+    result={"status":"PASS","cases":len(meta),"samples":sum(samples.values()),"counts":counts,"values":samples,
+            "depths":[8,10,12],"lags":[0,1,2,3],"gaussian_shifts":[0,1,2,3],"coefficient_shifts":[6,7,8,9],
+            "input_sha256":digest(inp.read_bytes()),"output_sha256":digest(actual),"oracle_sha256":digest(exe.read_bytes())}
+    print("Strict independent grain primitives PASS",json.dumps(result,sort_keys=True),flush=True)
     return result
 
 def independent_superres(build,root,fixtures):
@@ -6468,6 +6618,7 @@ def main():
         manifest["real_sgr_frames"]=real_sgr_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         manifest["real_restored_frames"]=real_restored_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         manifest["real_native_rasters"]=real_native_rasters(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
+        report["grain_primitives"]=manifest["grain_primitives"]=independent_grain(build,root,fixtures)
         report["superres_kernel"]=manifest["superres_kernel"]=independent_superres(build,root,fixtures)
         manifest["real_superres_frames"]=real_superres_frames(build,root,fixtures,exe,manifest,report,save)
         manifest["real_superres_restoration"]=real_superres_restoration(build,root,fixtures,exe,manifest,report,save)
