@@ -1,5 +1,12 @@
 # P1.1 — Native UI and BMP baseline (0.0.1.0 development)
 
+## 2026-12-15 — Owner-approved release order revision
+
+0.0.5 Stable (AVIF) → 0.0.5.1 Stable (native installer, P6) → 0.0.5.2 Stable (native Windows thumbnails, P7) → 0.0.6 (JPEG XL, P3.4) → 0.0.7 (DNG/RAW, P4.1) → 0.0.8 (Camera RAW, P4.2) → 0.0.9 (professional formats, P4.3) → 0.1.0 (global optimization, P5).
+
+Owner requests early daily use rather than waiting for all native codecs. P6/P7 moved from former 0.1.1/0.1.2; original feature scope retained, no duplicate milestones, active AVIF development unchanged. Documentation-only decision; no production changes or release publication.
+
+
 ## P3.3c.2b.3b — First block palette colors and Filter Intra — CI pending (2026-12-13)
 
 P3.3c.2b.3a FAST PASS (49117198433), exact SHA 52595217f31e3e96e0100397a9783ddc0e7cffe68cf62b89e458a11a73b98d40, Linux 151090074226 and Windows 151090503065 both 14/14 focused CTests, 31/31 actual AVIF and 30/30 classified negatives per OS. 43 luma and 34 chroma mode prefixes match specification-derived arithmetic model; zero real CfL and IntraBC, synthetic branch coverage. Run wall time 4m41s; 192 Linux and 88 Windows full-only steps skipped. Last FULL remains 49106869943.

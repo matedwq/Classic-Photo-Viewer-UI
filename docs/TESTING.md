@@ -1,5 +1,13 @@
 # Сборка, CI, тестирование и правила приёмки
 
+## Current owner-approved release order — 2026-12-15
+
+0.0.5 Stable (AVIF) → 0.0.5.1 Stable (native installer, P6) → 0.0.5.2 Stable (native Windows thumbnails, P7) → 0.0.6 (JPEG XL, P3.4) → 0.0.7 (DNG/RAW, P4.1) → 0.0.8 (Camera RAW, P4.2) → 0.0.9 (professional formats, P4.3) → 0.1.0 (global optimization, P5).
+
+This decision supersedes the 2026-12-10 portable-all-codecs-first rule and the 2026-12-13 placement of installer and thumbnails at 0.1.1/0.1.2. P6 and P7 identifiers are retained for traceability; they now execute before P3.4. No additional work is inserted before 0.0.5 Stable; active AVIF stage and all its gates remain unchanged. Each release requires its own qualification, RC and owner approval. The former 0.1.1 and 0.1.2 milestones are relocated, not duplicated. See [PROJECT_PLAN.md](PROJECT_PLAN.md) and [WINDOWS_INTEGRATION.md](WINDOWS_INTEGRATION.md). Older chronological entries describe decisions valid at the time and are not current instructions.
+
+
+
 Редакция 2026-12-09. [GitHub Actions](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions). Текущая ветка P1_native_ui_bmp.
 
 ## Раннеры и build
@@ -229,14 +237,14 @@ P3.1 Native WebP after release confirmation. Owner requests installed suite, def
 
 P3.1a implementation pending CI: native C++23 structural parser, offsets into immutable bytes, simple VP8/VP8L, VP8X, ICC/EXIF/XMP ranges, ALPH, ANIM/ANMF geometry, durations, loop count, blend/dispose. 256MiB input/canvas, 4096 frames, 65536 chunks. Checked sizes, little-endian arithmetic, zero padding, known reconstruction ordering, no duplicate images, dimensions/canvas checks. Conservative strict policy rejects trailing bytes and nonzero reserved fields; VP8L alpha hint advisory. No entropy/pixel validation, no WebP dispatch/UI extensions yet. Test-only libwebp encoder 24 static files, native synthetic structural/truncation/limit tests; 30 CTest expected and prior regression mandatory. Reference libraries not linked in production. Independent animation writer qualification later. Specs: https://developers.google.com/speed/webp/docs/riff_container and https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification . Next P3.1b VP8L native lossless decode, then VP8 lossy, alpha, animation, GUI/read-only and final. Main stable0.0.2.1 untouched.
 
-Owner explicit agreement 2026-12-10: ALL planned codecs in portable EXE first, then thumbnail module and installed suite. No system DLL reimplementation, no early COM/installer work. P5 performance foundations may support portable codecs; P7 integration only after codec scope complete.
+Historical owner agreement 2026-12-10 (superseded by 2026-12-15 roadmap): ALL planned codecs in portable EXE first, then thumbnail module and installed suite. No system DLL reimplementation, no early COM/installer work. P5 performance foundations may support portable codecs; P7 integration only after codec scope complete.
 
 
-## Утверждённая последовательность разработки (решение владельца 2026-12-10)
+## Утверждённая последовательность разработки (решение владельца 2026-12-15)
 
-**Сначала все запланированные кодеки реализуются и квалифицируются в Portable. Затем оптимизированный модуль эскизов Проводника и установочная версия. Системные DLL не заменяем, используем штатные Windows API.**
+**После 0.0.5 Stable (AVIF) — 0.0.5.1 (P6, нативный установщик), затем 0.0.5.2 (P7, нативные миниатюры Windows), далее 0.0.6 JPEG XL, 0.0.7 DNG/RAW, 0.0.8 Camera RAW, 0.0.9 профессиональные форматы, 0.1.0 глобальная оптимизация.**
 
-Это обязательный порядок, а не рекомендация. До завершения форматов Portable не реализуем COM Thumbnail Provider, регистрацию ассоциаций или установщик. Общие архитектурные решения и оптимизации ядра допускаются в ходе разработки Portable, но не переносят P7 вперёд. Portable остаётся самостоятельным EXE без регистрации/установки; установленная версия использует тот же нативный код и собственный изолированный x64 обработчик эскизов. Не заменяем/патчим/удаляем штатные DLL, не используем WIC/GDI+ для декодирования и сторонние runtime-кодеки. Подробности: [WINDOWS_INTEGRATION.md](WINDOWS_INTEGRATION.md).
+Это решение заменяет порядок от 2026-12-10 и переносит прежние 0.1.1/0.1.2 вперёд без дублирования версий. До 0.0.5 Stable текущая разработка AVIF не меняется. Portable остаётся самостоятельным EXE; установленная версия и опциональный изолированный COM Thumbnail Provider используют общее нативное ядро и реестр квалифицированных форматов. Не заменяем/патчим/удаляем штатные DLL, не используем WIC/GDI+ для декодирования и сторонние runtime-кодеки. Все старые записи о порядке разработки являются историческими. Подробности: [PROJECT_PLAN.md](PROJECT_PLAN.md).
 
 ## P3.1b.1 — Native VP8L single-group entropy core (CI pending)
 
