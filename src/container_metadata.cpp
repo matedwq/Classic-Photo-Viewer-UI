@@ -87,7 +87,7 @@ void inspect_container_metadata(ImageProperties& p,B b){
             auto c=parse_webp(b);if(c.exif)tiff(p,b.subspan(c.exif->offset,c.exif->size),true);
         }else if(tag(b,4,"ftyp")){
             auto c=parse_bmff(b);
-            if(c.heif_brand&&!c.av1_brand&&!c.sequence_brand)inspect_heif_exif(p,b,parse_heif_properties(b));
+            if((c.heif_brand||c.av1_brand)&&!c.sequence_brand)inspect_heif_exif(p,b,parse_heif_properties(b));
         }
     }catch(const std::runtime_error&){}
 }

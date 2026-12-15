@@ -28,7 +28,8 @@ def classify(event):
     for path in filter(None,names):
         if path in {"CMakeLists.txt",".github/workflows/build.yml","tests/av1_ci_scope.py","README.md","tests/verify_avif_real.py","tests/verify_avif_real_windows.ps1","tests/build_avif_reference_sdk.sh"}:
             continue
-        if path.startswith("docs/") or re.fullmatch(rf"(?:src|tests|tools)/{SCOPED_NAME}\.(?:cpp|hpp|py)",path):
+        if (path.startswith("docs/") or re.fullmatch(rf"(?:src|tests|tools)/{SCOPED_NAME}\.(?:cpp|hpp|py)",path) or
+            re.fullmatch(r"tests/(?:avif_|verify_avif_)[a-z0-9_]+\.ps1",path)):
             continue
         return "full","shared or unclassified path "+path
     if normalized_cmake(git("show",BASE+":CMakeLists.txt"))!=normalized_cmake(git("show","HEAD:CMakeLists.txt")):

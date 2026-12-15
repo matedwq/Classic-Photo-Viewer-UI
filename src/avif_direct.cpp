@@ -48,6 +48,8 @@ void validate_direct_scope(Bytes bytes,const AvifPrimary& primary){
                 unsupported("AVIF nonsquare pixel aspect deferred");
         }else unsupported("AVIF geometric transform deferred");
     }
+}
+void validate_item_scope(const AvifPrimary& primary){
     if(primary.config.delay_present)unsupported("AVIF config presentation delay deferred");
     for(const auto& obu:primary.config.obus){
         if(obu.temporal_id||obu.spatial_id||(obu.type!=1&&obu.type!=15))
@@ -108,8 +110,21 @@ AvifDisplayColor resolve_avif_direct_color(const AvifPrimary& primary,const Av1S
 Image decode_avif_direct_primary(Bytes bytes){
     const auto primary=parse_avif_primary(bytes);
     validate_direct_scope(bytes,primary);
-    const auto headers=inspect_avif_direct_headers(primary);
+    const auto headers=inspect_avif_item(primary);
     const auto color=resolve_avif_direct_color(primary,headers.sequence);
+    auto raster=decode_avif_item_raster(primary);
+    raster.sequence.primaries=color.primaries;
+    raster.sequence.transfer=color.transfer;
+    raster.sequence.matrix=color.matrix;
+    raster.sequence.full_range=color.full_range;
+    return av1_to_bgra(raster);
+}
+AvifDirectHeaders inspect_avif_item(const AvifPrimary& primary){
+    validate_item_scope(primary);
+    return inspect_avif_direct_headers(primary);
+}
+Av1NativeRaster decode_avif_item_raster(const AvifPrimary& primary){
+    (void)inspect_avif_item(primary);
     try{
         // Reconstruction, all in-loop filters, superres and film grain use
         // bitstream semantics. Container display metadata must not affect
@@ -118,11 +133,7 @@ Image decode_avif_direct_primary(Bytes bytes){
         validate_avif_direct_headers(primary,raster.sequence,raster.frame);
         if(raster.grain_pending||raster.planes[0].width!=primary.width||raster.planes[0].height!=primary.height)
             bad("AVIF native visible raster disagreement");
-        raster.sequence.primaries=color.primaries;
-        raster.sequence.transfer=color.transfer;
-        raster.sequence.matrix=color.matrix;
-        raster.sequence.full_range=color.full_range;
-        return av1_to_bgra(raster);
+        return raster;
     }catch(const Av1SequenceUnsupported& error){throw AvifUnsupported(error.what());}
      catch(const Av1FrameUnsupported& error){throw AvifUnsupported(error.what());}
 }

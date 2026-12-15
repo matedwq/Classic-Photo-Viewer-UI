@@ -27,6 +27,12 @@ struct AvifPrimary {
 // Unsupported features throw AvifUnsupported; malformed syntax throws runtime_error.
 // Shared HEIF graph parser retains its existing syntax/scope exceptions.
 AvifPrimary parse_avif_primary(std::span<const std::uint8_t> bytes);
+// A coded av01 item from the already bounded graph for the same immutable
+// input. Hidden tiles/auxiliaries are admitted; the caller owns dependency,
+// auxC-role and presentation validation. Opacity ignores colr semantics as
+// required by AVIF, while retaining bounded syntax parsing.
+AvifPrimary parse_avif_item(std::span<const std::uint8_t> bytes,
+    const HeifProperties& graph,std::uint32_t id,bool opacity=false);
 // Direct header admission only: no item graph, container colour or pixel decoding.
 // Compare declared format and visible (post-superres, pre-transform) geometry.
 void validate_avif_direct_headers(const AvifPrimary&,const Av1Sequence&,const Av1FramePrefix&);

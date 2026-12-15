@@ -37,13 +37,13 @@ Av1Config parse_av1_config(Bytes b){
     }
     return c;
 }
-AvifPrimary parse_avif_primary(Bytes b){
+static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uint32_t id,
+    bool graph_scope,bool opacity){
     const auto file=parse_bmff(b);
     if(!file.av1_brand||file.sequence_brand||file.top.empty()||file.top.front().type!=fourcc('f','t','y','p'))
         unsupported("AVIF still brand/first ftyp required");
-    const auto graph=parse_heif_properties(b);
-    const auto* item=graph.items.find(graph.items.primary_id);
-    if(!item||!item->located||item->hidden)bad("AVIF primary unavailable");
+    const auto* item=graph.items.find(id);
+    if(!item||!item->located||(!graph_scope&&item->hidden))bad("AVIF primary unavailable");
     if(item->type!=fourcc('a','v','0','1'))unsupported("AVIF direct av01 primary required");
     AvifPrimary out;out.id=item->id;
     bool config=false,spatial=false,pixi=false;
@@ -60,6 +60,11 @@ AvifPrimary parse_avif_primary(Bytes b){
         const auto type=box.type;
         if(type==fourcc('a','1','o','p')||type==fourcc('l','s','e','l')||type==fourcc('a','1','l','x'))
             unsupported("AVIF layer/operating point selection deferred");
+        if(graph_scope&&type==fourcc('a','u','x','C')){
+            // Syntax only. The image-graph decoder validates the auxiliary
+            // type, selected role and all corresponding references.
+            (void)parse_heif_property(b,box);continue;
+        }
         if(type==fourcc('i','s','p','e')||type==fourcc('p','i','x','i')||type==fourcc('c','o','l','r')||
            type==fourcc('i','r','o','t')||type==fourcc('i','m','i','r')||type==fourcc('c','l','a','p')||
            type==fourcc('p','a','s','p')){
@@ -72,7 +77,7 @@ AvifPrimary parse_avif_primary(Bytes b){
                 pixi=true;out.pixel_depths=p->depths;
             }else if(const auto* color=std::get_if<HeifColor>(&value)){
                 if(!color_types.insert(color->type).second)bad("AVIF duplicate color type");
-                if(a.essential&&color->type!=fourcc('n','c','l','x')&&color->type!=fourcc('r','I','C','C')&&color->type!=fourcc('p','r','o','f'))
+                if(!opacity&&a.essential&&color->type!=fourcc('n','c','l','x')&&color->type!=fourcc('r','I','C','C')&&color->type!=fourcc('p','r','o','f'))
                     unsupported("AVIF unknown essential color type");
                 out.colors.push_back(*color);
             }else{
@@ -113,6 +118,17 @@ AvifPrimary parse_avif_primary(Bytes b){
     }
     if(sequence!=1||!frame)bad("AVIF requires one sequence header and frame framing");
     return out;
+}
+
+AvifPrimary parse_avif_item(Bytes b,const HeifProperties& graph,std::uint32_t id,bool opacity){
+    return parse_coded_item(b,graph,id,true,opacity);
+}
+AvifPrimary parse_avif_primary(Bytes b){
+    const auto file=parse_bmff(b);
+    if(!file.av1_brand||file.sequence_brand||file.top.empty()||file.top.front().type!=fourcc('f','t','y','p'))
+        unsupported("AVIF still brand/first ftyp required");
+    const auto graph=parse_heif_properties(b);
+    return parse_coded_item(b,graph,graph.items.primary_id,false,false);
 }
 
 void validate_avif_direct_headers(const AvifPrimary& p,const Av1Sequence& s,const Av1FramePrefix& f){

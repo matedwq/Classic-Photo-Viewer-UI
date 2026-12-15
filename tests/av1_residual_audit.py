@@ -6968,6 +6968,8 @@ def main():
         from avif_direct_qualification import qualify as qualify_avif_direct
         direct_ff,_,direct_env=screen_tools(build,manifest["revision"])
         manifest["avif_direct"]=qualify_avif_direct(build,root,fixtures,manifest,report,save,direct_ff,direct_env)
+        from avif_raster_qualification import qualify as qualify_avif_raster
+        manifest["avif_raster"]=qualify_avif_raster(build,root,fixtures,manifest,report,save,direct_ff,direct_env)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

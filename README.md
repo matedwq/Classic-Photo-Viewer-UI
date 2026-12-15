@@ -7,7 +7,7 @@
 The former 0.1.1 and 0.1.2 milestones have moved forward. Portable viewer remains a single EXE. The installer and optional independent thumbnail DLL share the native core and qualified format registry. Older development-log entries below are historical; [PROJECT_PLAN.md](docs/PROJECT_PLAN.md) is authoritative.
 
 
-Stable release: [0.0.4](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.4). Active development: P3.3 Native AVIF (target 0.0.5 after qualification). Native AVIF is not yet supported. Self-contained compressed C++ graphics, no runtime codec dependency, no asset extraction in build. See [project plan](docs/PROJECT_PLAN.md) and [current state](docs/CURRENT_STATE.md).
+Stable release: [0.0.4](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.4). Active candidate: **0.0.5 RC**, with native still AVIF opening, grids, straight alpha, integral transforms, Properties and read-only GUI integration. Local focused qualification has passed; the candidate requires the full Linux/Windows, sanitizer, performance and exact clean-source EXE gates before publication. Self-contained compressed C++ graphics, no runtime codec dependency, no asset extraction in build. See [project plan](docs/PROJECT_PLAN.md), [current state](docs/CURRENT_STATE.md) and [release scope](docs/RELEASE_0.0.5_README.md).
 
 ## Requirements
 - C++23, Windows x64, single statically linked executable, native Win32 UI.

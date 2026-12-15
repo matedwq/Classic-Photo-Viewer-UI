@@ -1,21 +1,21 @@
 # Classic Photo Viewer UI — Project Plan
 
-Updated 2026-12-15. Active branch: P3.3_native_avif. Stable 0.0.4 remains untouched. Target after qualification: 0.0.5 Stable. This document supersedes prior milestone plans; history remains in Git and docs/HISTORY.md.
+Updated 2026-12-15. Active branch: P3.3_native_avif. Dedicated candidate: 0.0.5 RC. Published stable 0.0.4 remains intact. Target after qualification: owner-authorized 0.0.5 Stable. This document supersedes prior milestone plans; history remains in Git and docs/HISTORY.md.
 
 ## Non-negotiable project requirements
 - Native C++23, Windows AMD64, standalone single-EXE viewer, static CRT, no external runtime codecs or Windows codec fallback. The owner-approved 0.0.5.2 shell integration is a separate first-party native COM DLL, never a viewer runtime dependency; the optional native installer embeds its own payloads. Linux portable core qualification. Only self-contained production sources: permanent compressed C++ graphics, no extraction from external binaries, no external asset store.
 - Preserve approved UI, read-only source access (ACL, ADS, no side effects), on-demand checksums, existing metadata, all supported formats and performance. Obtain owner approval before changing UI.
 - Third-party decoders/encoders only for independent development/test oracle, never linked into production. Keep notices and provenance accurate. Bounds for all untrusted inputs, checked arithmetic, bounded memory/work, explicit unsupported or invalid result, never a fabricated image.
-- No Main or Releases changes during P3.3. Version remains 0.0.4 in the development build until a dedicated version/RC step; do not advertise AVIF until production decoding is proven.
+- Main and release publication follow the exact successful final qualification. The dedicated RC version is now 0.0.5; supported production AVIF has focused local proof and still requires mandatory Linux/Windows final gates. The owner explicitly authorized completing and publishing 0.0.5 Stable on 2026-12-15 without another release-confirmation turn.
 
 ## Owner-approved release roadmap through 0.1.0 (reordered 2026-12-15)
 
-Each version has its own development stages, independent qualification, RC and owner-approved stable release. The roadmap defines intended scope, not a claim of current support. Detailed format variants, camera models, feature limits and performance targets must be specified and verified before each release. Do not silently substitute third-party production codecs or advertise unqualified features.
+Each version has its own development stages, independent qualification, RC and owner-approved stable release. The owner instruction of 2026-12-15 authorizes autonomous completion and publication of 0.0.5 Stable once its required gates pass; no repeated release confirmation is needed for that version. The roadmap defines intended scope, not a claim of current support. Detailed format variants, camera models, feature limits and performance targets must be specified and verified before each release. Do not silently substitute third-party production codecs or advertise unqualified features.
 
 | Release | Milestone | Scope | Status |
 | --- | --- | --- | --- |
 | 0.0.4 | Native HEIF / HEIC | Existing qualified viewer, native codecs, properties and on-demand checksums | STABLE |
-| 0.0.5 | P3.3 — Native AVIF | Native AV1 still-image decoding, AVIF item graph, alpha, color and transforms, integration, optimization and qualification | DEVELOPMENT |
+| 0.0.5 | P3.3 — Native AVIF | Native AV1 still-image decoding, AVIF item graph, alpha, color and transforms, integration, memory/performance and qualification | RC — final full gate pending |
 | 0.0.5.1 | P6 — Native installer | Self-contained native C++ installer, Windows registration, supported file associations, default-app selection, repair/upgrade/uninstall; preserve portable viewer | PLANNED |
 | 0.0.5.2 | P7 — Native Windows Thumbnail Provider | First-party C++23 COM DLL, shared native codec source, fast bounded thumbnail paths, Windows cache and isolated shell integration | PLANNED |
 | 0.0.6 | P3.4 — Native JPEG XL | Native Modular and VarDCT decoding, lossless/lossy, color/HDR and animation as independently qualified | PLANNED |
@@ -175,8 +175,8 @@ Owner-approved CI cadence: FAST for isolated AV1/AVIF changes, builds AV1/AVIF t
 | P3.3g.3 | Alpha, grid, derived items and supported layer selection | Exact independent container/raster comparisons; reject unsupported graph configurations |
 | P3.3h | Production dispatch, AVIF extension handling, Properties, Checksums and read-only GUI | Real EXE opens verified AVIF files; ACL/ADS, navigation, zoom, rotation and checksums regression; no UI change without approval |
 | P3.3i | Performance, memory, scalar/SIMD equivalence and malformed corpus | 4K/12MP 8/10-bit measurements and reproducible hashes, ASan/UBSan, no old-format regressions; report limitations |
-| P3.3j | Scope/RC qualification | Mandatory native Windows/Linux regressions, independent real corpus, exact PE version/imports, single EXE and self-contained source archive; owner GUI review |
-| 0.0.5 RC / Stable | Release | Only after owner approval; clean source tree, exact qualified binary, SHA256; separate release workflow |
+| P3.3j | Scope/RC qualification | Mandatory native Windows/Linux regressions, independent real corpus, exact PE version/imports, single EXE and self-contained source archive; preserve approved GUI, report automated desktop scope |
+| 0.0.5 RC / Stable | Release | Owner authorization already provided; require successful final gates, clean source tree, exact qualified binary, SHA256; separate release workflow |
 | P6 / 0.0.5.1 | Native installer | After 0.0.5 Stable; independent RC and stable qualification |
 | P7 / 0.0.5.2 | Native thumbnails | After 0.0.5.1 Stable; independent RC and stable qualification |
 | P3.4 onward | Subsequent releases | Resume JPEG XL after 0.0.5.2; see reordered roadmap through 0.1.0 above |

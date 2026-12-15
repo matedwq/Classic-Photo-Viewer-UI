@@ -1,6 +1,27 @@
 # Classic Photo Viewer UI — CURRENT STATE
 
-Updated 2026-12-15. Active development branch: P3.3_native_avif. Stable release: 0.0.4. Target: 0.0.5 after P3.3 qualification. Main and existing releases must not be changed by development.
+Updated 2026-12-15. Active branch: P3.3_native_avif. Current candidate: **0.0.5 RC**. Published stable remains 0.0.4 until the final qualification passes. The owner has authorized completing and publishing 0.0.5 Stable, including the clean-source Main update, after the mandatory gates. Existing release 0.0.4 remains intact.
+
+## Current candidate: P3.3g.2c / g.3 / h / i / j
+
+The native AVIF graph decoder and production integration are implemented. The dedicated RC changes the application and PE-check version to 0.0.5. It combines the completion of P3.3g, shared dispatch/metadata/GUI integration, performance and sanitizer qualification in one full Linux/Windows gate. Intermediate isolated work retains the owner-approved FAST cadence.
+
+Local focused evidence before CI:
+
+| Area | Observed result | Scope |
+| --- | --- | --- |
+| Integral transforms | 1649 exact rasters, 5 allocation-free boundary geometries, 68 malformed and 27 unsupported controls | GCC; new module ASan/UBSan, local leak detection unavailable |
+| Graph unit checks | 154 PASS | Direct/grid admission, native-plane composition, alpha and resource bounds |
+| Independent AVIF raster | 81 positive, 59 classified negative, 1776772 exact pixels | 46 coverage features; 29 independently qualified source payloads |
+| Actual production dispatch | 177 exact inputs, 59 rejections, 5150993 pixels | Existing direct plus new graph corpus through decode_image |
+| Large AVIF | Four 4K/12MP, 8/10-bit cases exact with two reference decoders | Local system FFmpeg; fresh pinned-SDK Linux/Windows measurement still required |
+| Fully instrumented core | 124 production units plus probe; 112/112 real and mutated inputs PASS, no ASan/UBSan diagnostics | All 47 AV1 and 4 AVIF production units covered; local ptrace requires leaks off, fresh CI leaks-on gate retained |
+
+Local archived-corpus replays are explicitly local evidence, not current-run CI qualification. No new full Windows or stable PASS is claimed here. The final CI additionally requires all 54 AV1/AVIF CTests with a wholly instrumented ASan/UBSan core and 112 bounded real/mutated inputs with leak detection enabled.
+
+Production opens supported still AVIF, including flat grids, straight alpha, integral top-left crop, rotation and mirror. Native planes are composed before chroma conversion, and alpha precedes presentation transforms. Header-only Properties, bounded Exif extraction, case-insensitive navigation, and existing on-demand Checksums are integrated without visual layout or graphics changes. The 81-case corpus includes sensitivity controls: separately converting tiles changes 11318 bytes; premature alpha premultiplication changes 292080 RGB bytes. All 59 negatives produce no output and leave sources unchanged.
+
+The clean-source gate builds the actual release EXE from the exact source inventory destined for Main. That binary replaces the development EXE before all full Windows production, graphics, read-only, ACL/ADS and PE checks. Only the successfully qualified source manifest and exact EXE may be published. See [release scope](RELEASE_0.0.5_README.md) for explicit format limits. Historical stage records below describe their state at the recorded point; this section is the current status.
 
 ## Verified baseline
 - Stable release [0.0.4](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.4), published run 49009096882, exact EXE 1400320 bytes, SHA256 54c2ee58bf5ac0e610b4d207f9be2401635c1e8e4a693de8bc8ba0e2e3fcb3e2.
@@ -648,7 +669,18 @@ Isolated header admission: compare av1C profile/level/tier/depth/mono/subsamplin
 
 FULL PASS [49551011811](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49551011811), exact source e33fd61e86b8ad04b0393e6059870e43364febd9c29df7dad0f7c565b50407e9. Linux job 152565003630: 132/132 CTests; Windows job 152586452655: 133/133 CTests. Direct header reconciliation, 31/31 real AVIF and 30/30 classified negatives on each platform PASS. Previous 58 native rasters (3730976 samples), all superres and grain gates, 787 SDR color cases (921180 pixels; unchanged output SHA256 df7c3c3c0b72e8daa19c43417eeb9cb37bcc6034d0e11c400cb67edd5033dbd4) and same-run Windows hashes PASS. This was FULL, selected because src/avif_container.cpp was outside the isolated AV1 allowlist. Existing format, Windows GUI/read-only/ACL/ADS and PE gates actually ran. Optional Linux system-libjpeg progressive and Pillow oracles reported SKIP for missing packages; mandatory Windows WIC remained PASS. No production AVIF dispatch or AVIF GUI claim. The verified FULL source now becomes the CI comparison baseline.
 
-## P3.3g.2b — TESTING (native direct AVIF BGRA and container color)
+## P3.3g.2b — PASS (native direct AVIF BGRA and container color)
 New isolated avif_direct core API and probe: structural primary extraction, explicit graph/presentation admission, g.2a header reconciliation, conservative nclx/sequence color policy, complete native AV1 reconstruction including superres/restoration/grain, then display-color selection and opaque BGRA conversion. No-colr follows sequence metadata; unspecified matrix/chroma retain the declared g.1 policies. No ICC/gamut/transfer mapping or sRGB claim. Explicit color/range conflicts, ICC/unknown colr, HDR properties/metadata OBUs, geometric transforms and dependent items are deferred before output. Incoming Exif/MIME cdsc and square pasp are admitted. The existing inspection parser and shared HEIF implementation remain unchanged. See AVIF_DIRECT_COLOR.md for the exact scope and exception taxonomy.
 
 New focused C++ tests and independent full-container BGRA qualification extend the existing mandatory Linux/Windows harness; same-run fixture/output hashes, classified rejection, no output on rejection and source immutability are required. FAST target discovery includes all avif_* executables so the new test/probe cannot be omitted. The initial g.2b run selected FULL because the classifier still treated avif_* source/CMake additions as unclassified. Following the owner request of 2026-12-15, isolated AV1/AVIF paths and exact scoped CMake additions select FAST; checkout also fetches the baseline reported by the checked-out classifier instead of a stale hardcoded revision. Mandatory AV1/AVIF tests and independent Linux/Windows container parity remain enabled in both modes; g.2b remains TESTING pending the scoped CI result. The prior FULL baseline advances only on the evidence above. Local targeted GCC 14.2 C++23 build (53 native AV1/AVIF translation units), 168 direct admission/color checks, existing container/color tests and warning checks PASS. Final local direct suite: 96/96 positive containers (58 originals, 13 grain, 25 other authored), 51/51 negatives (7 malformed, 44 unsupported), 3374221 exact BGRA pixels, 34 coverage features, 72 independently verified header identities (31 baseline and 41 fresh traces). Full-range grain/color ordering control has six differing bytes from the premature-identity counterfactual. Input/output alias protection passed for identical paths, hardlinks and symlinks. Local replay used the previous FULL fixture and fixed independent-reference hashes; recovered reference text was accepted only on an exact SHA256 match. Color calculations and additional header/BSF/dual-decoder checks were run locally with system FFmpeg 7.1.6. This is not a new full CMake/Windows qualification; fresh pinned-oracle CI on both platforms remains pending. Main, releases, version 0.0.4 and approved GUI remain unchanged. Next after both platforms PASS: g.2c integral clap/irot/imir transforms and exact independent raster checks, then g.3 alpha/grid/item graph.
+
+
+## P3.3g.2b scoped qualification — PASS
+
+Run [49577373172](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49577373172), source 393076e764ed8e5ee214a6861a72317b6de2edae8507845041e56c1145e378ff, completed successfully. Linux job 152660127968 and Windows job 152672853423 each passed 52/52 focused CTests. Direct AVIF qualification: 96/96 positives, 51/51 classified negatives, 3374221 exact BGRA pixels, 72 independent header identities, six-byte grain-ordering sensitivity control. Both logs explicitly select FAST; skipped whole-program steps are not certified by this run. The last FULL baseline remains e33fd61e86b8ad04b0393e6059870e43364febd9c29df7dad0f7c565b50407e9.
+
+## Owner instruction — complete 0.0.5 Stable
+
+On 2026-12-15 the owner instructed autonomous completion through 0.0.5 Stable. This authorizes the final clean-source Main update and stable publication after the required qualification passes; a repeated release-permission question is not required. The approved visual layout and graphics remain the baseline. AVIF file-filter/extension and Properties additions are part of the approved P3.3h integration. Physical desktop/DPI validation beyond the automated runner evidence is not claimed.
+
+P3.3g.2c/g.3 transforms, flat grids and straight alpha; P3.3h production dispatch, AVIF Properties/EXIF, navigation and read-only GUI; P3.3i large-image measurement and sanitizers are being completed together before the dedicated 0.0.5 RC qualification. Focused local checks precede the full shared-core/end-stage gate. A clean source build supplies the exact production EXE used by all subsequent full Windows production checks and the eventual release.

@@ -179,10 +179,22 @@ for source,name,w,h,depth,grid in [("01.heic","heif-grid.wrong",127,125,8,True),
     fields={"Codec":"HEVC","Alpha":"Auxiliary alpha","Bit depth":f"{depth} bits per sample","Color model":"YCbCr","Chroma subsampling":"4:2:0","Compression":"@absent",**absent()}
     if not grid:fields["Visible resolution"]="64 x 64"
     add(name,b,"HEIF / HEIC",w,h,**fields)
+# Same-run AVIF graph/raster oracle, including transformed grid transparency.
+avif_dir=build/"avif-real"/"fixtures"/"avif-gui"
+avif_manifest=json.loads((avif_dir/"manifest.json").read_text())
+assert avif_manifest["revision"]==os.environ["GITHUB_SHA"]
+for source,name,depth in [("01.avif","avif-grid.wrong",8),("03.AVIF","avif-direct.wrong",10)]:
+    b=(avif_dir/source).read_bytes()
+    assert hashlib.sha256(b).hexdigest()==next(x["sha256"] for x in avif_manifest["files"] if x["name"]==source)
+    expected=(avif_dir/("01.bgra" if depth==8 else "03.bgra")).read_bytes()
+    w,h=struct.unpack_from("<II",expected)
+    assert len(expected)==8+w*h*4
+    fields={"Codec":"AV1","Alpha":"Auxiliary alpha","Bit depth":f"{depth} bits per sample","Frames":"1","Compression":"@absent",**absent()}
+    add(name,b,"AVIF",w,h,**fields)
 (out/"expect.tsv").write_text("".join(f"{name}\t{k}\t{v}\n" for name,fields in rows.items() for k,v in fields.items()),encoding="ascii")
 hashes={name:hashlib.sha256((out/name).read_bytes()).hexdigest() for name in rows}
 (out/"sha256.tsv").write_text("".join(f"{name}\t{digest}\n" for name,digest in hashes.items()),encoding="ascii")
-assert len(rows)==23, f"Expected exactly 23 fixtures, got {len(rows)}"
+assert len(rows)==25, f"Expected exactly 25 fixtures, got {len(rows)}"
 # Separate large, valid 24-bit BMP, 4096 x 4096; compact artifact due to
 # constant rows. All digest expectations computed independently.
 large_w=large_h=4096

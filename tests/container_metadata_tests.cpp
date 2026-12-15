@@ -78,11 +78,14 @@ B webp(const B& t,bool prefix){
     B exif;if(prefix)exif={'E','x','i','f',0,0};append(exif,t);append(b,riffchunk("EXIF",exif));
     B out{'R','I','F','F'};le(out,b.size(),4);append(out,b);return out;
 }
-B heif(const B& t,bool bad_ref=false,bool bad_offset=false){
+B heif(const B& t,bool bad_ref=false,bool bad_offset=false,bool avif=false){
     B data{42};B exif;be(exif,bad_offset?0xffffffffu:6,4);append(exif,{'E','x','i','f',0,0});append(exif,t);append(data,exif);
     B f=box("ftyp",{'h','e','i','c',0,0,0,0,'m','i','f','1'});
+    if(avif){f[8]='a';f[9]='v';f[10]='i';f[11]='f';}
     B meta{0,0,0,0};append(meta,box("pitm",{0,0,0,0,0,7}));
-    B iinf{0,0,0,0,0,2};append(iinf,box("infe",{2,0,0,0,0,7,0,0,'h','v','c','1','a',0}));
+    B primary{2,0,0,0,0,7,0,0};const char* codec=avif?"av01":"hvc1";
+    primary.insert(primary.end(),codec,codec+4);append(primary,{'a',0});
+    B iinf{0,0,0,0,0,2};append(iinf,box("infe",primary));
     append(iinf,box("infe",{2,0,0,0,0,8,0,0,'E','x','i','f','b',0}));append(meta,box("iinf",iinf));
     B iloc{1,0,0,0,0x44,0,0,2,0,7,0,1,0,0,0,1};be(iloc,0,4);be(iloc,1,4);
     append(iloc,{0,8,0,1,0,0,0,2});be(iloc,1,4);be(iloc,5,4);be(iloc,6,4);be(iloc,exif.size()-5,4);
@@ -106,11 +109,11 @@ int main(){try{
         // Embedded EXIF uses classic TIFF in real files; BigTIFF also exercised
         // directly above, not advertised as a standardized container encoding.
         if(big)continue;
-        for(auto b:{jpeg(t),png(t),webp(t,false),webp(t,true),heif(t)}){
+        for(auto b:{jpeg(t),png(t),webp(t,false),webp(t,true),heif(t),heif(t,false,false,true)}){
             auto q=inspect_image_properties(b,{"wrong.bmp","","","","",b.size()},3,2);verify(q);++cases;
             for(std::size_t n=0;n<b.size();++n){ImageProperties truncated;inspect_container_metadata(truncated,std::span<const std::uint8_t>(b).first(n));++cases;}
         }
-        for(auto b:{jpeg(t,true),png(t,true),heif(t,true),heif(t,false,true)}){
+        for(auto b:{jpeg(t,true),png(t,true),heif(t,true),heif(t,false,true),heif(t,true,false,true),heif(t,false,true,true)}){
             ImageProperties q;inspect_container_metadata(q,b);require(value(q,F::make).empty(),"ambiguous/invalid container metadata");++cases;
         }
     }

@@ -5,6 +5,7 @@
 #include "gif_playback.hpp"
 #include "webp_playback.hpp"
 #include "heif_alpha.hpp"
+#include "avif_raster.hpp"
 #include "bmff.hpp"
 #include <array>
 #include <algorithm>
@@ -33,10 +34,13 @@ Image decode_image(std::span<const std::uint8_t> b){
     }
     // BMFF dispatch is deliberately restricted to a first ftyp box. The
     // full bounded parser, not a filename or an unchecked major brand,
-    // validates all brands and sizes before admitting a still HEIF image.
+    // validates all brands and sizes before admitting a still HEIF/AVIF image.
     if(b.size()>=8&&b[4]=='f'&&b[5]=='t'&&b[6]=='y'&&b[7]=='p'){
         const auto container=parse_bmff(b);
-        if(!container.heif_brand||container.av1_brand||container.sequence_brand)
+        if(container.sequence_brand)
+            throw std::runtime_error("Unsupported HEIF/BMFF codec or sequence");
+        if(container.av1_brand)return decode_avif_image_primary(b);
+        if(!container.heif_brand)
             throw std::runtime_error("Unsupported HEIF/BMFF codec or sequence");
         return decode_heif_image_primary(b);
     }

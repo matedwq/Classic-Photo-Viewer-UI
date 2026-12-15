@@ -1,4 +1,4 @@
-name: P3.3 Native AVIF development and regression
+name: 0.0.5 RC native AVIF and full qualification
 on:
   push:
     branches: [P3.3_native_avif]
@@ -6,6 +6,7 @@ on:
       - 'docs/**'
       - 'README.md'
       - '.github/workflows/release-*.yml'
+      - 'tests/publish_stable.ps1'
   workflow_dispatch:
 concurrency:
   group: cpv-${{ github.ref }}
@@ -129,6 +130,11 @@ jobs:
             & $env:CPV_CMAKE --build build --config Release --parallel --target @targets
           } else { & $env:CPV_CMAKE --build build --config Release --parallel }
           exit $LASTEXITCODE
+      - name: Build exact release EXE from clean production sources
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: '& .\tests\prepare_stable_source.ps1 -BuildDirectory .\build'
       - name: Verify embedded graphics and independent WIC pixels
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
@@ -191,12 +197,42 @@ jobs:
         if: always()
         with:
           name: AVIF-real-Windows-P3.3a2.2
-          path: ${{ env.CPV_SOURCE }}/build/avif-real-windows.json
+          path: |
+            ${{ env.CPV_SOURCE }}/build/avif-real-windows.json
+            ${{ env.CPV_SOURCE }}/build/avif-direct-windows.json
+            ${{ env.CPV_SOURCE }}/build/avif-raster-windows.json
+          if-no-files-found: warn
+      - name: Native AVIF production dispatch qualification (Windows)
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: '& .\tests\avif_integration_windows.ps1 build'
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
+        with:
+          name: AVIF-production-Windows-0.0.5-RC
+          path: ${{ env.CPV_SOURCE }}/build/avif-integration-windows/report.json
           if-no-files-found: warn
       - uses: actions/download-artifact@v4
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Checksum-fixtures-0.0.4-RC2-UI
+          name: AVIF-performance-fixtures-0.0.5-RC
+          path: ${{ env.CPV_SOURCE }}/build/avif-performance-fixtures
+      - name: Native AVIF 4K and 12MP performance qualification (Windows)
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: '& .\tests\avif_performance_windows.ps1 -BuildDirectory .\build'
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
+        with:
+          name: AVIF-performance-Windows-0.0.5-RC
+          path: ${{ env.CPV_SOURCE }}/build/avif-performance-windows/report.json
+          if-no-files-found: warn
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        with:
+          name: Checksum-fixtures-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/checksum-fixtures
       - name: Independent native file checksum oracle (Windows)
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
@@ -207,7 +243,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Checksums-Windows-0.0.4-RC2-UI
+          name: Checksums-Windows-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/checksum-report.json
           if-no-files-found: warn
       - name: Native file checksum large stream and ACL qualification
@@ -218,7 +254,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Checksums-File-Qualification-0.0.4-RC2-UI
+          name: Checksums-File-Qualification-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/checksum-file-qualification/report.json
           if-no-files-found: warn
       - name: Independent WIC JPEG oracle
@@ -419,7 +455,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: ClassicPhotoViewer-0.0.4-RC2-UI-windows-x64
+          name: ClassicPhotoViewer-0.0.5-RC-windows-x64
           path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
@@ -431,97 +467,97 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Windows10-visual-qualification-0.0.4-RC2-UI
+          name: Windows10-visual-qualification-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/visual/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Read-only-qualification-0.0.4-RC2-UI
+          name: Read-only-qualification-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: NTFS-ACL-qualification-0.0.4-RC2-UI
+          name: NTFS-ACL-qualification-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: JPEG-WIC-oracle-0.0.4-RC2-UI
+          name: JPEG-WIC-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/jpeg-wic/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: JPEG-readonly-0.0.4-RC2-UI
+          name: JPEG-readonly-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-jpeg-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: JPEG-ACL-0.0.4-RC2-UI
+          name: JPEG-ACL-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-jpeg-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Progressive-JPEG-oracle-0.0.4-RC2-UI
+          name: Progressive-JPEG-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/jpeg-progressive/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Progressive-JPEG-readonly-0.0.4-RC2-UI
+          name: Progressive-JPEG-readonly-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-progressive-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Progressive-JPEG-ACL-0.0.4-RC2-UI
+          name: Progressive-JPEG-ACL-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-progressive-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Sequential-multiscan-oracle-0.0.4-RC2-UI
+          name: Sequential-multiscan-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/jpeg-multiscan/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Multiscan-SOF1-readonly-0.0.4-RC2-UI
+          name: Multiscan-SOF1-readonly-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-multiscan-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Multiscan-SOF1-ACL-0.0.4-RC2-UI
+          name: Multiscan-SOF1-ACL-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-multiscan-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: CMYK-YCCK-fixtures-0.0.4-RC2-UI
+          name: CMYK-YCCK-fixtures-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/jpeg-cmyk/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: CMYK-YCCK-readonly-0.0.4-RC2-UI
+          name: CMYK-YCCK-readonly-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-cmyk-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: CMYK-YCCK-ACL-0.0.4-RC2-UI
+          name: CMYK-YCCK-ACL-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-cmyk-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: JPEG-final-qualification-0.0.4-RC2-UI
+          name: JPEG-final-qualification-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/jpeg-large-wic/report.tsv
             ${{ env.CPV_SOURCE }}/build/jpeg-full-*.txt
@@ -529,85 +565,85 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: PNG-static-WIC-0.0.4-RC2-UI
+          name: PNG-static-WIC-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/png-static-wic/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: PNG-readonly-0.0.4-RC2-UI
+          name: PNG-readonly-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-png-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: PNG-ACL-0.0.4-RC2-UI
+          name: PNG-ACL-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-png-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: APNG-frame-fixtures-0.0.4-RC2-UI
+          name: APNG-frame-fixtures-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/apng-frames/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: APNG-readonly-0.0.4-RC2-UI
+          name: APNG-readonly-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-apng-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: APNG-ACL-0.0.4-RC2-UI
+          name: APNG-ACL-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-apng-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: GIF-readonly-0.0.4-RC2-UI
+          name: GIF-readonly-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-gif-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: GIF-ACL-0.0.4-RC2-UI
+          name: GIF-ACL-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-gif-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: TIFF-WIC-oracle-0.0.4-RC2-UI
+          name: TIFF-WIC-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/tiff-wic/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: TIFF-readonly-0.0.4-RC2-UI
+          name: TIFF-readonly-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-tiff-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: TIFF-ACL-0.0.4-RC2-UI
+          name: TIFF-ACL-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-tiff-acl-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: WebP-readonly-0.0.4-RC2-UI
+          name: WebP-readonly-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-webp-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: WebP-ACL-0.0.4-RC2-UI
+          name: WebP-ACL-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-webp-acl-report/*
           if-no-files-found: warn
       - uses: actions/download-artifact@v4
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: HEIF-windows-fixtures-0.0.4-RC2-UI
+          name: HEIF-windows-fixtures-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/heif-windows-fixtures
       - name: HEIF GUI strict read-only qualification
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
@@ -622,19 +658,37 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: HEIF-readonly-0.0.4-RC2-UI
+          name: HEIF-readonly-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-heif-report/*
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: HEIF-ACL-0.0.4-RC2-UI
+          name: HEIF-ACL-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/readonly-heif-acl-report/*
           if-no-files-found: warn
+      - name: AVIF GUI strict read-only qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Avif'
+      - name: AVIF GUI NTFS denied write ACL and ADS qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Avif -Acl'
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
+        with:
+          name: AVIF-GUI-readonly-ACL
+          path: |
+            ${{ env.CPV_SOURCE }}/build/readonly-avif-report/*
+            ${{ env.CPV_SOURCE }}/build/readonly-avif-acl-report/*
+          if-no-files-found: error
       - uses: actions/download-artifact@v4
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: HEIF-performance-fixtures-0.0.4-RC2-UI
+          name: HEIF-performance-fixtures-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/heif-performance-fixtures
       - name: Windows HEIF production performance baseline
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
@@ -644,19 +698,19 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: HEIF-performance-Windows-0.0.4-RC2-UI
+          name: HEIF-performance-Windows-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/heif-performance-windows/
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Release-PE-0.0.4-RC2-UI
+          name: Release-PE-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/release-pe.json
           if-no-files-found: warn
       - uses: actions/download-artifact@v4
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Properties-corpus-Linux-0.0.4-RC2-UI
+          name: Properties-corpus-Linux-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/properties-corpus
       - name: Independent native properties same-run fixture qualification (Windows)
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
@@ -693,15 +747,38 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Inspection-GUI-Windows-0.0.4-RC2-UI
+          name: Inspection-GUI-Windows-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/inspection-gui.txt
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: Properties-corpus-Windows-0.0.4-RC2-UI
+          name: Properties-corpus-Windows-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/properties-corpus-windows.txt
           if-no-files-found: warn
+      - name: Verify qualified production EXE identity
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = Get-Content .\build\stable-source\candidate.json -Raw | ConvertFrom-Json
+          $pe = Get-Content .\build\release-pe.json -Raw | ConvertFrom-Json
+          $actual = (Get-FileHash .\build\Release\ClassicPhotoViewer.exe -Algorithm SHA256).Hash
+          if ($candidate.revision -cne $env:GITHUB_SHA -or $candidate.exe_sha256 -ine $actual -or $pe.sha256 -ine $actual -or $pe.version -ne '0.0.5' -or $pe.status -ne 'PASS') { throw 'Qualified clean-source EXE identity mismatch' }
+          Write-Output "Exact clean-source release binary retained through full qualification: $actual"
+      - uses: actions/upload-artifact@v4
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        with:
+          name: ClassicPhotoViewer-0.0.5-qualified-source
+          path: |
+            ${{ env.CPV_SOURCE }}/build/stable-source/source/**
+            ${{ env.CPV_SOURCE }}/build/stable-source/source-manifest.json
+            ${{ env.CPV_SOURCE }}/build/stable-source/candidate.json
+            ${{ env.CPV_SOURCE }}/build/stable-source/release-pe.json
+            ${{ env.CPV_SOURCE }}/build/stable-source/ClassicPhotoViewer.exe
+          include-hidden-files: true
+          if-no-files-found: error
   portable-codec:
     runs-on: [self-hosted, Linux, X64, cpv]
     outputs:
@@ -776,6 +853,16 @@ jobs:
       - name: Strict independent inverse vectors and targeted real coverage (dav1d)
         working-directory: ${{ env.CPV_SOURCE }}
         run: python3 tests/av1_residual_audit.py build
+      - name: Native AVIF production dispatch qualification (Linux)
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: python3 tests/avif_integration.py build
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
+        with:
+          name: AVIF-production-Linux-0.0.5-RC
+          path: ${{ env.CPV_SOURCE }}/build/avif-integration/report.json
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -808,6 +895,55 @@ jobs:
           name: AVIF-real-fixtures-P3.3a2.2
           path: ${{ env.CPV_SOURCE }}/build/avif-real/fixtures/
           if-no-files-found: error
+      - name: Build fully instrumented native AV1 and AVIF
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B build/avif-sanitized -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer' \
+            '-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O1 -g -DNDEBUG' \
+            '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined'
+          mapfile -t targets < <(sed -nE 's/^add_executable\((av1_[a-z0-9_]+_tests|avif_[a-z0-9_]+_tests) .*/\1/p' CMakeLists.txt)
+          test "${#targets[@]}" -eq 54
+          cmake --build build/avif-sanitized --parallel 4 --target "${targets[@]}" avif_sanitize_probe
+      - name: ASan UBSan and leak qualification of native AV1 and AVIF
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        shell: bash
+        env:
+          ASAN_OPTIONS: halt_on_error=1:abort_on_error=1:detect_leaks=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -euo pipefail
+          ctest --test-dir build/avif-sanitized --output-on-failure --no-tests=error -R '^(native_av1_|native_avif_)'
+          python3 tests/avif_sanitizer.py build/avif-sanitized/avif_sanitize_probe build/avif-real/fixtures build/avif-sanitizer
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
+        with:
+          name: AVIF-sanitizers-0.0.5-RC
+          path: |
+            ${{ env.CPV_SOURCE }}/build/avif-sanitizer/**
+            ${{ env.CPV_SOURCE }}/build/avif-sanitized/compile_commands.json
+            ${{ env.CPV_SOURCE }}/build/avif-sanitized/Testing/Temporary/*.log
+          if-no-files-found: warn
+      - name: Native AVIF 4K and 12MP performance qualification (Linux)
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: python3 tests/avif_performance.py build build/avif-performance
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
+        with:
+          name: AVIF-performance-Linux-0.0.5-RC
+          path: ${{ env.CPV_SOURCE }}/build/avif-performance/report.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        with:
+          name: AVIF-performance-fixtures-0.0.5-RC
+          path: ${{ env.CPV_SOURCE }}/build/avif-performance/fixtures/
+          if-no-files-found: error
       - name: Independent native file checksum oracle
         if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
@@ -817,13 +953,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: Checksums-Linux-0.0.4-RC2-UI
+          name: Checksums-Linux-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/checksum-oracle/report.json
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: ${{ steps.scope.outputs.mode != 'fast' }}
         with:
-          name: Checksum-fixtures-0.0.4-RC2-UI
+          name: Checksum-fixtures-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/checksum-oracle/fixtures/
           if-no-files-found: error
       - name: Independent zlib encoder interoperability
@@ -841,7 +977,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: PNG-color-depth-oracle-0.0.4-RC2-UI
+          name: PNG-color-depth-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/png-color/*
           if-no-files-found: warn
       - name: Independent APNG rational canvas oracle
@@ -851,7 +987,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: APNG-canvas-oracle-0.0.4-RC2-UI
+          name: APNG-canvas-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/apng-canvas/*
           if-no-files-found: warn
       - name: Final independent PNG and APNG qualification
@@ -861,7 +997,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: PNG-APNG-final-oracle-0.0.4-RC2-UI
+          name: PNG-APNG-final-oracle-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/png-apng-final/report.json
             ${{ env.CPV_SOURCE }}/build/png-apng-final/pillow-*.apng
@@ -874,7 +1010,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: GIF-Pillow-oracle-0.0.4-RC2-UI
+          name: GIF-Pillow-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/gif-oracle/*
           if-no-files-found: warn
       - name: Independent animated GIF Pillow stored oracle
@@ -884,7 +1020,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: GIF-canvas-Pillow-0.0.4-RC2-UI
+          name: GIF-canvas-Pillow-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/gif-canvas/*
           if-no-files-found: warn
       - name: Final GIF independent palette corpus, limits and long playback
@@ -894,7 +1030,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: GIF-final-qualification-0.0.4-RC2-UI
+          name: GIF-final-qualification-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/gif-final/report.json
           if-no-files-found: warn
       - name: Independent classic TIFF uncompressed strip oracle
@@ -904,7 +1040,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: TIFF-baseline-oracle-0.0.4-RC2-UI
+          name: TIFF-baseline-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/tiff-baseline/report.json
           if-no-files-found: warn
       - name: Independent TIFF extended color oracle
@@ -914,7 +1050,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: TIFF-color-oracle-0.0.4-RC2-UI
+          name: TIFF-color-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/tiff-color/report.json
           if-no-files-found: warn
       - name: Independent TIFF alpha planar and libtiff oracle
@@ -924,7 +1060,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: TIFF-alpha-planar-oracle-0.0.4-RC2-UI
+          name: TIFF-alpha-planar-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/tiff-alpha-planar/report.json
           if-no-files-found: warn
       - name: TIFF PackBits color and alpha planar qualification
@@ -937,7 +1073,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: TIFF-PackBits-oracle-0.0.4-RC2-UI
+          name: TIFF-PackBits-oracle-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/tiff-packbits-color/report.json
             ${{ env.CPV_SOURCE }}/build/tiff-packbits-alpha/report.json
@@ -953,7 +1089,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: TIFF-LZW-oracle-0.0.4-RC2-UI
+          name: TIFF-LZW-oracle-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/tiff-lzw-color/report.json
             ${{ env.CPV_SOURCE }}/build/tiff-lzw-alpha/report.json
@@ -980,7 +1116,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: TIFF-DEFLATE-Predictor-oracle-0.0.4-RC2-UI
+          name: TIFF-DEFLATE-Predictor-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/tiff-zip-*/report.json
           if-no-files-found: warn
       - name: Native TIFF tiles and independent libtiff tile encoder
@@ -990,7 +1126,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: TIFF-tiles-oracle-0.0.4-RC2-UI
+          name: TIFF-tiles-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/tiff-tiles/report.json
           if-no-files-found: warn
       - name: Native BigTIFF and independent libtiff BigTIFF encoder
@@ -1000,7 +1136,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: BigTIFF-oracle-0.0.4-RC2-UI
+          name: BigTIFF-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/tiff-bigtiff/report.json
           if-no-files-found: warn
       - name: TIFF baseline JPEG and independent libtiff JPEG oracle
@@ -1010,7 +1146,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: TIFF-JPEG-oracle-0.0.4-RC2-UI
+          name: TIFF-JPEG-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/tiff-jpeg/report.json
           if-no-files-found: warn
       - name: TIFF orientation and conventional CMYK qualification
@@ -1020,7 +1156,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: TIFF-orientation-CMYK-oracle-0.0.4-RC2-UI
+          name: TIFF-orientation-CMYK-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/tiff-orientation-cmyk/report.json
           if-no-files-found: warn
       - name: TIFF native CCITT fax qualification
@@ -1030,7 +1166,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: TIFF-CCITT-oracle-0.0.4-RC2-UI
+          name: TIFF-CCITT-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/tiff-fax/report.json
           if-no-files-found: warn
       - name: TIFF JPEG planar RGB and CMYK qualification
@@ -1040,7 +1176,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: TIFF-JPEG-separated-oracle-0.0.4-RC2-UI
+          name: TIFF-JPEG-separated-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/tiff-jpeg-separated/report.json
           if-no-files-found: warn
       - name: TIFF FillOrder2 independent writer and sample qualification
@@ -1050,7 +1186,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: TIFF-FillOrder-oracle-0.0.4-RC2-UI
+          name: TIFF-FillOrder-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/tiff-fillorder/report.json
           if-no-files-found: warn
       - name: Final TIFF production dispatch corpus qualification
@@ -1060,7 +1196,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: TIFF-final-qualification-0.0.4-RC2-UI
+          name: TIFF-final-qualification-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/tiff-final/report.json
           if-no-files-found: warn
       - name: Independent libwebp container qualification
@@ -1070,7 +1206,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-container-oracle-0.0.4-RC2-UI
+          name: WebP-container-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/webp-container/report.json
           if-no-files-found: warn
       - name: Independent libwebp VP8L entropy pixel qualification
@@ -1080,7 +1216,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-entropy-oracle-0.0.4-RC2-UI
+          name: WebP-entropy-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/webp-entropy/report.json
           if-no-files-found: warn
       - name: Independent libwebp VP8L spatial group qualification
@@ -1090,7 +1226,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-spatial-oracle-0.0.4-RC2-UI
+          name: WebP-spatial-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/webp-spatial/report.json
           if-no-files-found: warn
       - name: Independent libwebp VP8L inverse transform qualification
@@ -1100,7 +1236,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-transform-oracle-0.0.4-RC2-UI
+          name: WebP-transform-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/webp-transforms/report.json
           if-no-files-found: warn
       - name: Independent libwebp actual lossless encoder qualification
@@ -1113,7 +1249,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-lossless-full-oracle-0.0.4-RC2-UI
+          name: WebP-lossless-full-oracle-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/webp-lossless-full/report.json
             ${{ env.CPV_SOURCE }}/build/webp-lossless-full/*.webp
@@ -1125,7 +1261,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-VP8-header-oracle-0.0.4-RC2-UI
+          name: WebP-VP8-header-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/webp-vp8-header/report.json
           if-no-files-found: warn
       - name: VP8 keyframe mode and coefficient probability qualification
@@ -1135,7 +1271,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-VP8-modes-oracle-0.0.4-RC2-UI
+          name: WebP-VP8-modes-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/webp-vp8-modes/report.json
           if-no-files-found: warn
       - name: VP8 native coefficient entropy and dequantization qualification
@@ -1145,7 +1281,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-VP8-residual-oracle-0.0.4-RC2-UI
+          name: WebP-VP8-residual-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/webp-vp8-residual/report.json
           if-no-files-found: warn
       - name: VP8 unfiltered YUV reconstruction qualification
@@ -1162,7 +1298,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-VP8-YUV-oracle-0.0.4-RC2-UI
+          name: WebP-VP8-YUV-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/webp-vp8-yuv/report.json
           if-no-files-found: warn
       - name: VP8 filtered YUV qualification
@@ -1172,7 +1308,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-VP8-filtered-YUV-oracle-0.0.4-RC2-UI
+          name: WebP-VP8-filtered-YUV-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/webp-vp8-filtered/report.json
           if-no-files-found: warn
       - name: VP8 default BGRA pixel qualification
@@ -1182,7 +1318,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-VP8-BGRA-oracle-0.0.4-RC2-UI
+          name: WebP-VP8-BGRA-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/webp-vp8-color/report.json
           if-no-files-found: warn
       - name: Final native VP8 lossy encoder and malformed qualification
@@ -1198,7 +1334,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-VP8-final-oracle-0.0.4-RC2-UI
+          name: WebP-VP8-final-oracle-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/webp-vp8-final/coverage.json
             ${{ env.CPV_SOURCE }}/build/webp-vp8-final/pixels/report.json
@@ -1212,7 +1348,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-alpha-oracle-0.0.4-RC2-UI
+          name: WebP-alpha-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/webp-alpha/report.json
           if-no-files-found: warn
       - name: Final WebP alpha encoder profiles and unified frame qualification
@@ -1228,7 +1364,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-alpha-final-oracle-0.0.4-RC2-UI
+          name: WebP-alpha-final-oracle-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/webp-alpha-final/report.json
             ${{ env.CPV_SOURCE }}/build/webp-alpha-final/valid/*.webp
@@ -1240,7 +1376,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-animation-frames-oracle-0.0.4-RC2-UI
+          name: WebP-animation-frames-oracle-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/webp-animation/report.json
             ${{ env.CPV_SOURCE }}/build/webp-animation/*.webp
@@ -1254,7 +1390,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-animation-canvas-oracle-0.0.4-RC2-UI
+          name: WebP-animation-canvas-oracle-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/webp-canvas/report.json
             ${{ env.CPV_SOURCE }}/build/webp-test-sdk/demux/package-sha256.txt
@@ -1267,7 +1403,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-animation-playback-oracle-0.0.4-RC2-UI
+          name: WebP-animation-playback-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/webp-playback/report.json
           if-no-files-found: warn
       - name: Independent production WebP signature dispatch
@@ -1277,7 +1413,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-dispatch-oracle-0.0.4-RC2-UI
+          name: WebP-dispatch-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/webp-dispatch/report.json
           if-no-files-found: warn
       - name: Final WebP multi-partition and performance qualification
@@ -1293,7 +1429,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: WebP-release-qualification-0.0.4-RC2-UI
+          name: WebP-release-qualification-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/webp-release/report.json
             ${{ env.CPV_SOURCE }}/build/webp-release/valid/*.webp
@@ -1305,7 +1441,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: BMFF-structure-oracle-0.0.4-RC2-UI
+          name: BMFF-structure-oracle-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/bmff-structure/report.json
             ${{ env.CPV_SOURCE }}/build/bmff-structure/*.bmff
@@ -1317,7 +1453,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-items-oracle-0.0.4-RC2-UI
+          name: HEIF-items-oracle-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-items/report.json
             ${{ env.CPV_SOURCE }}/build/heif-items/*.heif
@@ -1329,7 +1465,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-properties-oracle-0.0.4-RC2-UI
+          name: HEIF-properties-oracle-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-properties/report.json
             ${{ env.CPV_SOURCE }}/build/heif-properties/*.heif
@@ -1341,7 +1477,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-typed-oracle-0.0.4-RC2-UI
+          name: HEIF-typed-oracle-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-typed/report.json
             ${{ env.CPV_SOURCE }}/build/heif-typed/*.heif
@@ -1353,7 +1489,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-real-container-oracle-0.0.4-RC2-UI
+          name: HEIF-real-container-oracle-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-real/report.json
             ${{ env.CPV_SOURCE }}/build/heif-real/*.heic
@@ -1371,7 +1507,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-nal-oracle-0.0.4-RC2-UI
+          name: HEVC-nal-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-nal/report.json
           if-no-files-found: warn
       - name: Independent HEVC VPS SPS prefix qualification
@@ -1381,7 +1517,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-parameters-oracle-0.0.4-RC2-UI
+          name: HEVC-parameters-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-parameters/report.json
           if-no-files-found: warn
       - name: Independent HEVC VPS and SPS core qualification
@@ -1391,7 +1527,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-core-oracle-0.0.4-RC2-UI
+          name: HEVC-core-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-core/report.json
           if-no-files-found: warn
       - name: Independent HEVC SPS VUI and extension qualification
@@ -1401,7 +1537,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-sps-oracle-0.0.4-RC2-UI
+          name: HEVC-sps-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-sps/report.json
           if-no-files-found: warn
       - name: Independent HEVC PPS qualification
@@ -1411,7 +1547,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-pps-oracle-0.0.4-RC2-UI
+          name: HEVC-pps-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-pps/report.json
           if-no-files-found: warn
       - name: Independent HEVC IDR slice header qualification
@@ -1421,7 +1557,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-slice-oracle-0.0.4-RC2-UI
+          name: HEVC-slice-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-slice/report.json
           if-no-files-found: warn
       - name: HEVC picture linkage qualification
@@ -1431,7 +1567,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-picture-oracle-0.0.4-RC2-UI
+          name: HEVC-picture-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-picture/report.json
           if-no-files-found: warn
       - name: Independent HEVC substream mapping and scope qualification
@@ -1441,7 +1577,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-substreams-oracle-0.0.4-RC2-UI
+          name: HEVC-substreams-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-substreams/report.json
           if-no-files-found: warn
       - name: Independent Pillow JPEG oracle (if installed)
@@ -1451,7 +1587,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: JPEG-Pillow-oracle-0.0.4-RC2-UI
+          name: JPEG-Pillow-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/jpeg-pillow/*
           if-no-files-found: warn
 
@@ -1462,7 +1598,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-CABAC-oracle-0.0.4-RC2-UI
+          name: HEVC-CABAC-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-cabac/report.json
           if-no-files-found: warn
 
@@ -1473,7 +1609,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-first-CTU-oracle-0.0.4-RC2-UI
+          name: HEVC-first-CTU-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-ctu/report.json
           if-no-files-found: warn
 
@@ -1484,7 +1620,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-CU-oracle-0.0.4-RC2-UI
+          name: HEVC-CU-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-cu/report.json
           if-no-files-found: warn
 
@@ -1495,7 +1631,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-TU-oracle-0.0.4-RC2-UI
+          name: HEVC-TU-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-tu/report.json
           if-no-files-found: warn
 
@@ -1506,7 +1642,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-last-coeff-oracle-0.0.4-RC2-UI
+          name: HEVC-last-coeff-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-coeff/report.json
           if-no-files-found: warn
 
@@ -1517,7 +1653,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-significance-oracle-0.0.4-RC2-UI
+          name: HEVC-significance-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-significance/report.json
           if-no-files-found: warn
 
@@ -1528,14 +1664,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-residual-oracle-0.0.4-RC2-UI
+          name: HEVC-residual-oracle-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-levels/report.json
           if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-residual-synthetic-0.0.4-RC2-UI
+          name: HEVC-residual-synthetic-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-levels/synthetic-report.json
           if-no-files-found: warn
 
@@ -1546,7 +1682,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-integrated-CTU-0.0.4-RC2-UI
+          name: HEVC-integrated-CTU-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-integrated/*.json
           if-no-files-found: warn
 
@@ -1557,7 +1693,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-full-slice-0.0.4-RC2-UI
+          name: HEVC-full-slice-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-full-slice/*.json
           if-no-files-found: warn
 
@@ -1570,7 +1706,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-quantized-trace-0.0.4-RC2-UI
+          name: HEVC-quantized-trace-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/hevc-quant-trace/report.json
             ${{ env.CPV_SOURCE }}/build/hevc-quant-sdk/provenance.txt
@@ -1584,7 +1720,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-inverse-quant-trace-0.0.4-RC2-UI
+          name: HEVC-inverse-quant-trace-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-dequant-trace/report.json
           if-no-files-found: warn
 
@@ -1595,7 +1731,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-inverse-transform-0.0.4-RC2-UI
+          name: HEVC-inverse-transform-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-inverse-transform/report.json
           if-no-files-found: warn
 
@@ -1606,7 +1742,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-transform-vectors-0.0.4-RC2-UI
+          name: HEVC-transform-vectors-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-transform-vectors/report.json
           if-no-files-found: warn
 
@@ -1617,7 +1753,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-intra-vectors-0.0.4-RC2-UI
+          name: HEVC-intra-vectors-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-intra-vectors/report.json
           if-no-files-found: warn
 
@@ -1628,7 +1764,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-intra-references-0.0.4-RC2-UI
+          name: HEVC-intra-references-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-intra-references/report.json
           if-no-files-found: warn
 
@@ -1639,7 +1775,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-reconstruction-0.0.4-RC2-UI
+          name: HEVC-reconstruction-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-reconstruction/report.json
           if-no-files-found: warn
 
@@ -1650,7 +1786,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-deblock-vectors-0.0.4-RC2-UI
+          name: HEVC-deblock-vectors-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-deblock-vectors/report.json
           if-no-files-found: warn
 
@@ -1661,7 +1797,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-deblock-thresholds-0.0.4-RC2-UI
+          name: HEVC-deblock-thresholds-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-deblock-thresholds/report.json
           if-no-files-found: warn
 
@@ -1672,7 +1808,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-picture-deblock-0.0.4-RC2-UI
+          name: HEVC-picture-deblock-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-picture-deblock/report.json
           if-no-files-found: warn
 
@@ -1687,7 +1823,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-active-deblock-0.0.4-RC2-UI
+          name: HEVC-active-deblock-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-deblock-active/report.json
             ${{ env.CPV_SOURCE }}/build/heif-deblock-active/*.heic
@@ -1704,7 +1840,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-SAO-kernels-0.0.4-RC2-UI
+          name: HEVC-SAO-kernels-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-sao/report.json
           if-no-files-found: warn
 
@@ -1719,7 +1855,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-picture-SAO-0.0.4-RC2-UI
+          name: HEVC-picture-SAO-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-sao-active/report.json
             ${{ env.CPV_SOURCE }}/build/heif-sao-active/*.heic
@@ -1740,7 +1876,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-visible-0.0.4-RC2-UI
+          name: HEVC-visible-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-crop-active/report.json
             ${{ env.CPV_SOURCE }}/build/heif-crop-active/*.heic
@@ -1757,7 +1893,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-color-vectors-0.0.4-RC2-UI
+          name: HEVC-color-vectors-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/hevc-color-vectors/report.json
           if-no-files-found: warn
 
@@ -1772,7 +1908,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-BGRA-0.0.4-RC2-UI
+          name: HEVC-BGRA-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-color-active/report.json
             ${{ env.CPV_SOURCE }}/build/heif-color-active/*.heic
@@ -1789,7 +1925,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-raster-0.0.4-RC2-UI
+          name: HEIF-raster-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/heif-raster/report.json
           if-no-files-found: warn
 
@@ -1800,7 +1936,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-direct-0.0.4-RC2-UI
+          name: HEIF-direct-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-direct/report.json
             ${{ env.CPV_SOURCE }}/build/heif-direct/*.heic
@@ -1813,7 +1949,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-grid-0.0.4-RC2-UI
+          name: HEIF-grid-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-grid/report.json
             ${{ env.CPV_SOURCE }}/build/heif-grid/*.heic
@@ -1826,7 +1962,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-alpha-0.0.4-RC2-UI
+          name: HEIF-alpha-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-alpha/report.json
             ${{ env.CPV_SOURCE }}/build/heif-alpha/*.heic
@@ -1841,7 +1977,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-raw-triangulation-0.0.4-RC2-UI
+          name: HEVC-raw-triangulation-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/hevc-raw-triangulation/report.json
           if-no-files-found: warn
@@ -1855,7 +1991,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-independent-graph-0.0.4-RC2-UI
+          name: HEIF-independent-graph-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/heif-independent-graph/report.json
           if-no-files-found: warn
 
@@ -1866,7 +2002,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-full-container-0.0.4-RC2-UI
+          name: HEIF-full-container-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-full-container/
           if-no-files-found: warn
@@ -1880,7 +2016,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEVC-active-DST4-QP-0.0.4-RC2-UI
+          name: HEVC-active-DST4-QP-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/hevc-active-dst-qp/report.json
             ${{ env.CPV_SOURCE }}/build/hevc-active-dst-qp/*.heic
@@ -1894,7 +2030,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-external-orientation-0.0.4-RC2-UI
+          name: HEIF-external-orientation-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-external-orientation/
           if-no-files-found: warn
@@ -1906,7 +2042,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-production-dispatch-0.0.4-RC2-UI
+          name: HEIF-production-dispatch-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/heif-dispatch/report.json
           if-no-files-found: warn
 
@@ -1917,7 +2053,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-windows-fixtures-0.0.4-RC2-UI
+          name: HEIF-windows-fixtures-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/heif-windows-fixtures/
           if-no-files-found: error
 
@@ -1930,7 +2066,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-performance-Linux-0.0.4-RC2-UI
+          name: HEIF-performance-Linux-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-performance/report.json
             ${{ env.CPV_SOURCE }}/build/heif-performance/fixtures/*.log
@@ -1938,7 +2074,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ steps.scope.outputs.mode != 'fast' }}
         with:
-          name: HEIF-performance-fixtures-0.0.4-RC2-UI
+          name: HEIF-performance-fixtures-0.0.5-RC
           path: |
             ${{ env.CPV_SOURCE }}/build/heif-performance/fixtures/*.heic
             ${{ env.CPV_SOURCE }}/build/heif-performance/fixtures/manifest.json
@@ -1950,6 +2086,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:
-          name: Properties-corpus-Linux-0.0.4-RC2-UI
+          name: Properties-corpus-Linux-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/properties-corpus/
           if-no-files-found: error
