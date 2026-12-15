@@ -1718,7 +1718,7 @@ int main(int argc,char **argv){
                             v=[]
                             for y in range(h+6):
                                 for x in range(w+6):
-                                    z=128*scale if pattern==0 else (
+                                    z=(0 if (e&1)==0 else 128*scale) if pattern==0 else (
                                         (115+((x//4+y//3)%7)*3+rng.randrange(-7,8))*scale if pattern==1 else
                                         rng.randrange(mx+1) if (x+y)%5==0 else
                                         (80+(x//8+y//6)%4*28+rng.randrange(-4,5))*scale)
@@ -1743,7 +1743,7 @@ int main(int argc,char **argv){
             got=list(map(int,v[1:]));require(all(0<=z<(1<<d) for z in got),"SGR range")
             raw=list(map(int,line.split()[7:]));center=[raw[(j+3)*(w+6)+k+3] for j in range(h) for k in range(w)]
             if got!=center:
-                require(pattern!=0,"SGR constant changed")
+                require(pattern!=0 or (e&1)!=0,"SGR zero fixed point changed")
                 changed+=1;changed_sets.add(set_id)
             else:unchanged+=1
             depths.add(d);sets.add(set_id);masks.add(e);geometries.add((w,h))
