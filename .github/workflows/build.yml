@@ -722,13 +722,18 @@ jobs:
           echo "::add-mask::$auth"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
-          git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" 48fab6aa74f5b4d557c8021c2d76d22dd899da520faad8358ae0a4b931f0b828 || true
-          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
           git checkout --detach "$GITHUB_SHA"
           actual=$(git rev-parse HEAD)
           echo "Expected: $GITHUB_SHA"
           echo "Actual:   $actual"
           test "$actual" = "$GITHUB_SHA"
+          baseline=$(python3 tests/av1_ci_scope.py --baseline) || baseline=
+          if [[ "$baseline" =~ ^[0-9a-f]{64}$ ]]; then
+            git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$baseline" || echo "Baseline fetch failed; unavailable history selects FULL."
+          else
+            echo "Invalid or unavailable baseline; classification selects FULL."
+          fi
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
       - name: Select FAST or FULL qualification
         id: scope
         working-directory: ${{ env.CPV_SOURCE }}
