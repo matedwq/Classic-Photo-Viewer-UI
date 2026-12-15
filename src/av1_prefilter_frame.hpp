@@ -75,4 +75,22 @@ Av1PrefilterFrame decode_av1_sgr_frame(std::span<const std::uint8_t> item);
 // Super-resolution and film grain are not applied here.
 Av1PrefilterFrame av1_restored_frame(const Av1RestorationInput&);
 Av1PrefilterFrame decode_av1_restored_frame(std::span<const std::uint8_t> item);
+// Public planar still-keyframe contract: no MI padding, no RGB conversion.
+// Active grain is rejected by default; reference-only callers must opt in
+// to ungrained samples and can inspect grain_pending. Superres is rejected.
+enum class Av1RasterMode { display, ungrained_reference };
+struct Av1NativePlane {
+    unsigned width{},height{};
+    std::vector<std::uint16_t> samples;
+};
+struct Av1NativeRaster {
+    Av1Sequence sequence;
+    Av1FramePrefix frame;
+    unsigned plane_count{};
+    bool grain_pending{};
+    std::array<Av1NativePlane,3> planes;
+};
+Av1NativeRaster av1_compact_raster(Av1PrefilterFrame frame,bool grain_pending);
+Av1NativeRaster decode_av1_native_raster(std::span<const std::uint8_t> item,
+    Av1RasterMode mode=Av1RasterMode::display);
 }

@@ -36,13 +36,30 @@ int main(int argc,char** argv){try{
     const bool sgr_halo=argc==3&&std::string(argv[2])=="--sgr-halo";
     const bool sgr_frame=argc==3&&std::string(argv[2])=="--sgr-frame";
     const bool restored=argc==3&&std::string(argv[2])=="--restored-frame";
-    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map&&!cdef_params&&!cdef_frame&&!restoration_map&&!wiener_halo&&!wiener_frame&&!sgr_map&&!sgr_halo&&!sgr_frame&&!restored)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map|--cdef-params|--cdef-frame|--restoration-map|--wiener-halo|--wiener-frame|--sgr-map|--sgr-halo|--sgr-frame|--restored-frame]");
+    const bool native_raster=argc==3&&std::string(argv[2])=="--native-raster";
+    const bool ungrained=argc==3&&std::string(argv[2])=="--native-raster-ungrained";
+    if(argc!=2&&!reconstruct&&!prefilter&&!deblock_map&&!deblocked&&!cdef_map&&!cdef_params&&!cdef_frame&&!restoration_map&&!wiener_halo&&!wiener_frame&&!sgr_map&&!sgr_halo&&!sgr_frame&&!restored&&!native_raster&&!ungrained)throw std::runtime_error("usage: av1_residual_trace_probe ITEM_OBU [--reconstruct|--prefilter-frame|--deblock-map|--deblocked-frame|--cdef-map|--cdef-params|--cdef-frame|--restoration-map|--wiener-halo|--wiener-frame|--sgr-map|--sgr-halo|--sgr-frame|--restored-frame|--native-raster|--native-raster-ungrained]");
     std::ifstream f(std::filesystem::path(argv[1]),std::ios::binary|std::ios::ate);
     if(!f)throw std::runtime_error("input open");
     const auto n=f.tellg();
     if(n<=0||n>std::streamoff(256u*1024u*1024u))throw std::runtime_error("input bounds");
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(n));f.seekg(0);
     if(!f.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())))throw std::runtime_error("input read");
+    if(native_raster||ungrained){
+        const auto raster=cpv::decode_av1_native_raster(bytes,ungrained?cpv::Av1RasterMode::ungrained_reference:cpv::Av1RasterMode::display);
+        const auto& s=raster.sequence;const auto& f=raster.frame;
+        std::cout<<"NR "<<raster.grain_pending<<' '<<s.profile<<' '<<s.primaries<<' '<<s.transfer<<' '<<s.matrix<<' '<<s.full_range<<' '<<s.chroma_position<<' '<<f.render_width<<' '<<f.render_height<<'\n';
+        std::cout<<"DF "<<s.depth<<' '<<s.mono<<' '<<(s.mono?0:s.sx)<<' '<<(s.mono?0:s.sy)<<' '<<f.width<<' '<<f.height<<' '<<raster.plane_count<<'\n';
+        for(unsigned p=0;p<raster.plane_count;++p){
+            const auto& a=raster.planes[p];
+            for(unsigned y=0;y<a.height;++y){
+                std::cout<<"DR "<<p<<' '<<y;
+                for(unsigned x=0;x<a.width;++x)std::cout<<' '<<a.samples[std::size_t(y)*a.width+x];
+                std::cout<<'\n';
+            }
+        }
+        std::cout<<"DONE\n";return 0;
+    }
     if(sgr_halo){
         const auto input=cpv::decode_av1_restoration_input(bytes);
         for(const auto& b:input.sgr){

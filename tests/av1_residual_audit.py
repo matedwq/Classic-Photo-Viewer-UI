@@ -4070,6 +4070,89 @@ def real_restored_frames(build,root,fixtures,exe,manifest,rows,report,save):
     print("Strict full restoration frame qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
     return result
 
+
+def real_native_rasters(build,root,fixtures,manifest,rows,report,save):
+    ff,_,env=screen_tools(build,manifest["revision"])
+    targets=manifest["wiener_extended_targets"]["rows"]+manifest["sgr_extended_targets"]["rows"]
+    prior={r["file"]:r for r in manifest["real_restored_frames"]["rows"]}
+    pf={r["file"]:r for r in manifest["real_prefilter_frames"]["rows"]}
+    headers={r["file"]:r for r in manifest["positive"]}
+    allrows=[*rows,*targets]
+    result={"status":"MISMATCH","corpus":len(allrows),"files":0,"samples":0,
+            "display_files":0,"grain_rejected":0,"dual_oracle_files":0,"independent_headers":0,"rows":[]}
+    report["real_native_rasters"]=result
+    require(len(allrows)==len(prior)==len({r["file"] for r in allrows}),"native raster corpus")
+    for row in allrows:
+        src=fixtures/row["file"];stem=root/src.stem;old=prior[src.name];pre=pf.get(src.name,row)
+        coded=src.read_bytes()
+        require(old["status"]=="EXACT" and digest(coded)==row["sha256"]==old["sha256"],"native raster fixture identity")
+        w,h,fmt=pre["width"],pre["height"],pre["format"]
+        d=12 if fmt.endswith("12le") else 10 if fmt.endswith("10le") else 8
+        mono,sx,sy={"gray":(1,0,0),"yuv420p":(0,1,1),"yuv422p":(0,1,0),"yuv444p":(0,0,0)}[fmt[:-4] if d!=8 else fmt]
+        obu=stem.with_suffix(".native-raster.obu")
+        run([build/"avif_container_probe",src,obu])
+        try:
+            require(digest(obu.read_bytes())==row["obu_sha256"]==old["obu_sha256"],"native raster OBU identity")
+            seq=json.loads(run([build/"av1_sequence_probe",obu]).stdout)
+            frame=json.loads(run([build/"av1_frame_prefix_probe",obu]).stdout)
+            grain=json.loads(run([build/"av1_grain_header_probe",obu]).stdout)
+            require((seq["depth"],seq["mono"])==(d,mono) and
+                    (mono or (seq["sx"],seq["sy"])==(sx,sy)) and
+                    (frame["width"],frame["height"])==(w,h) and not frame["use_superres"],"native raster header identity")
+            if src.name in headers:
+                ref=headers[src.name]
+                require(seq==ref["sequence_expected"] and frame==ref["frame_prefix_expected"] and grain==ref["grain_expected"],
+                        "native raster independent header identity")
+                result["independent_headers"]+=1
+            active=bool(grain["apply"])
+            # The full restored reference from the prior gate was directly
+            # decoded by pinned dav1d with film grain disabled.
+            expected=stem.with_suffix(".restored-frame-reference.txt").read_bytes()
+            require(digest(expected)==old["reference_sha256"],"native raster prior oracle identity")
+            nr="NR "+" ".join(map(str,[int(active),seq["profile"],seq["primaries"],seq["transfer"],seq["matrix"],
+                                        seq["full_range"],seq["chroma_position"],frame["render_width"],frame["render_height"]]))+"\n"
+            expected=nr.encode("ascii")+expected
+            mode="--native-raster-ungrained" if active else "--native-raster"
+            native=run([build/"av1_residual_trace_probe",obu,mode],timeout=90,check=False)
+            stem.with_suffix(".native-raster-reference.txt").write_bytes(expected)
+            stem.with_suffix(".native-raster-native.txt").write_bytes(native.stdout)
+            stem.with_suffix(".native-raster-error.txt").write_bytes(native.stderr)
+            entry={"file":src.name,"sha256":row["sha256"],"obu_sha256":row["obu_sha256"],"status":"MISMATCH",
+                   "exit":native.returncode,"samples":old["samples"],"grain_pending":active,"mode":mode,
+                   "native_sha256":digest(native.stdout),"reference_sha256":digest(expected),"strict_exit":0,
+                   "dual_oracle":False,"independent_header":src.name in headers,
+                   "error":native.stderr.decode(errors="replace")[-2000:]}
+            result["rows"].append(entry);save()
+            require(native.returncode==0 and native.stdout==expected,"native raster exact mismatch: "+src.name)
+            if active:
+                strict=run([build/"av1_residual_trace_probe",obu,"--native-raster"],timeout=90,check=False)
+                entry["strict_exit"]=strict.returncode
+                require(strict.returncode==3 and not strict.stdout and b"film grain deferred" in strict.stderr,
+                        "active grain must be explicitly rejected")
+                result["grain_rejected"]+=1
+            else:
+                # No active grain: a second independent decoder must
+                # match the complete dav1d raster, not just native hashes.
+                raw=run([ff,"-v","error","-xerror","-err_detect","explode","-c:v","libaom-av1",
+                         "-i",src,"-frames:v","1","-pix_fmt",fmt,"-f","rawvideo","-"],env=env,timeout=90).stdout
+                aom,_=deblocked_reference(raw,w,h,d,mono,sx,sy)
+                entry["libaom_sha256"]=digest(aom)
+                require(digest(aom)==old["reference_sha256"],"native raster independent libaom disagreement: "+src.name)
+                entry["dual_oracle"]=True;result["dual_oracle_files"]+=1;result["display_files"]+=1
+            require(src.read_bytes()==coded,"native raster source modified")
+            entry["status"]="EXACT";result["files"]+=1;result["samples"]+=entry["samples"];save()
+            print("Native compact raster",src.name,"EXACT",entry["samples"],mode,flush=True)
+        finally:
+            obu.unlink(missing_ok=True)
+    require(result["files"]==result["corpus"]==manifest["real_restored_frames"]["files"] and
+            result["samples"]==manifest["real_restored_frames"]["samples"] and
+            result["grain_rejected"]>0 and result["display_files"]==result["dual_oracle_files"] and
+            result["display_files"]+result["grain_rejected"]==result["files"] and result["independent_headers"]==len(headers),
+            "native raster coverage")
+    result["status"]="PASS"
+    print("Strict native compact raster qualification PASS",json.dumps({k:v for k,v in result.items() if k!="rows"},sort_keys=True),flush=True)
+    return result
+
 def real_prefilter_frames(build,root,fixtures,manifest,rows,report,save):
     _,fp,env=screen_tools(build,manifest["revision"])
     result={"status":"MISMATCH","corpus":len(rows),"files":0,"samples":0,
@@ -5857,6 +5940,7 @@ def main():
         manifest["sgr_extended_targets"]=sgr_extended_targets(build,root,fixtures,manifest,exe,report,save)
         manifest["real_sgr_frames"]=real_sgr_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
         manifest["real_restored_frames"]=real_restored_frames(build,root,fixtures,exe,manifest,[*edge_rows,*half_rows],report,save)
+        manifest["real_native_rasters"]=real_native_rasters(build,root,fixtures,manifest,[*edge_rows,*half_rows],report,save)
         report["status"] = "PASS"  # strict real corpus, inverse vectors, targeted coverage and prediction
         manifest_path.write_text(json.dumps(manifest,indent=2)+"\n")
         print("Strict real residual parity and tile termination PASS", flush=True)

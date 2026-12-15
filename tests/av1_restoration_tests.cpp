@@ -131,5 +131,26 @@ int main(){try{
     reject([&]{cpv::av1_restored_frame(in);});
     in.sgr=s_saved;in.sgr.front().height=1;
     reject([&]{cpv::av1_restored_frame(in);});
+    // Compact visible 10-bit 4:2:0 planes, odd dimensions and distinct padding.
+    cpv::Av1PrefilterFrame padded;padded.sequence.depth=10;padded.sequence.sx=1;padded.sequence.sy=1;
+    padded.sequence.primaries=9;padded.sequence.transfer=16;padded.sequence.matrix=9;
+    padded.frame.width=padded.frame.upscaled_width=5;padded.frame.height=3;
+    padded.frame.render_width=7;padded.frame.render_height=4;padded.plane_count=3;
+    for(unsigned p=0;p<3;++p){
+        auto& a=padded.planes[p];a.width=p?3:5;a.height=p?2:3;
+        a.stride=8;a.padded_height=4;a.pixels.assign(32,65535);
+        for(unsigned y=0;y<a.height;++y)for(unsigned x=0;x<a.width;++x)a.pixels[y*8+x]=100*p+10*y+x;
+    }
+    const auto compact=cpv::av1_compact_raster(padded,false);
+    check(compact.plane_count==3&&!compact.grain_pending&&compact.sequence.primaries==9&&
+          compact.sequence.transfer==16&&compact.frame.render_width==7);
+    for(unsigned p=0;p<3;++p){
+        const auto& a=compact.planes[p];check(a.samples.size()==a.width*a.height);
+        for(unsigned y=0;y<a.height;++y)for(unsigned x=0;x<a.width;++x)check(a.samples[y*a.width+x]==100*p+10*y+x);
+    }
+    padded.sequence.film_grain=1;check(cpv::av1_compact_raster(padded,true).grain_pending);
+    padded.planes[1].pixels[0]=1024;reject([&]{cpv::av1_compact_raster(padded,false);});
+    padded.planes[1].pixels[0]=100;padded.planes[1].stride=2;reject([&]{cpv::av1_compact_raster(padded,false);});
+    reject([&]{cpv::decode_av1_native_raster({});});
     std::cout<<"AV1 restoration: CDF isolation, Wiener/SGR coefficients, unit geometry and bounds PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
