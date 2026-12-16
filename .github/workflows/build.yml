@@ -957,7 +957,7 @@ jobs:
           if-no-files-found: error
   portable-codec:
     if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P8_ui_scaling') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
-    runs-on: [self-hosted, Linux, X64, cpv]
+    runs-on: ${{ github.ref_name == 'P8_ui_scaling' && 'ubuntu-24.04' || fromJSON('["self-hosted","Linux","X64","cpv"]') }}
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
     steps:
@@ -988,6 +988,18 @@ jobs:
             echo "Invalid or unavailable baseline; classification selects FULL."
           fi
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
+      - name: Prepare independent test tools on the disposable P8 Ubuntu runner
+        if: github.ref_name == 'P8_ui_scaling' && runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -y -o Acquire::Retries=3 --no-install-recommends install g++-13 python3-pil python3-pip libwebp-dev libtiff-dev libjpeg-dev libpng-dev libde265-dev libaom-dev pkg-config ninja-build meson
+          echo "/usr/bin" >> "$GITHUB_PATH"
+          echo "CC=gcc-13" >> "$GITHUB_ENV"
+          echo "CXX=g++-13" >> "$GITHUB_ENV"
+          /usr/bin/python3 -c 'import PIL; print(PIL.__version__)'
+          df -h .
       - name: Select FAST or FULL qualification
         id: scope
         working-directory: ${{ env.CPV_SOURCE }}
@@ -1026,10 +1038,14 @@ jobs:
           fi
       - name: Independent real AVIF container qualification
         working-directory: ${{ env.CPV_SOURCE }}
-        run: bash tests/build_avif_reference_sdk.sh build
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h .
+          bash tests/build_avif_reference_sdk.sh build
       - name: Strict independent inverse vectors and targeted real coverage (dav1d)
         working-directory: ${{ env.CPV_SOURCE }}
-        timeout-minutes: 40
+        timeout-minutes: 50
         shell: bash
         run: |
           set -euo pipefail
