@@ -2,7 +2,7 @@
   "schema": 1,
   "stage": "P8",
   "version": "0.0.5.3",
-  "qualification": "in_progress",
+  "qualification": "published",
   "previous_stable": {
     "version": "0.0.5.2",
     "stable_commit": "c691da04f1f27e3a930d0a6c0b276fb14d7b81538f58ba40fc52f07963bc348b",
@@ -14,5 +14,49 @@
     "version": "0.0.6",
     "feature": "Native JPEG XL",
     "status": "planned"
-  }
+  },
+  "focused_revision": "a6e0ad897613e8be4d3750183efe3f0b8c27d5d93703f0a0f49705807a12598f",
+  "focused_run": 49814543608,
+  "focused_status": "PASS",
+  "full_revision": "a6e0ad897613e8be4d3750183efe3f0b8c27d5d93703f0a0f49705807a12598f",
+  "full_run": 49814543135,
+  "publication_run": 49831796994,
+  "stable_commit": "cf36f5484b46c465601ccc0d5700c45ec8ee34e2fd27e3daaef82d10a76ef22f",
+  "stable_tree": "da448b8d900f62936d1214c3ad88811654e48fc4cafa1e15ac0dfb8b8993b2e4",
+  "source_files": 305,
+  "linux_native": 141,
+  "linux_instrumented_av1_avif": 54,
+  "linux_thumbnails": 5,
+  "linux_instrumented_thumbnails": 5,
+  "windows_native": 143,
+  "windows_thumbnails": 6,
+  "windows_installer_cases": 34,
+  "forced_viewer_cleanup_closes": 0,
+  "verified_assets": [
+    {
+      "name": "ClassicPhotoViewerSetup.exe",
+      "bytes": 3873280,
+      "sha256": "9a1855bb6d24e6e20c3285dea1b8fbde27111bbc351a8e1bd9d8caa18ae46c81"
+    },
+    {
+      "name": "ClassicPhotoViewer-0.0.5.3-windows-x64.exe",
+      "bytes": 2055680,
+      "sha256": "bddb6e526e0af0cbd834b59ebea1fec111348ac7c7e978da7f63c6868e58a3dd"
+    },
+    {
+      "name": "ClassicPhotoThumbnail-0.0.5.3-windows-x64.dll",
+      "bytes": 1096704,
+      "sha256": "a6cee99972f37cd3be6be838a45cf9c81482a8c3e01dfd44be9388b9497b4ff5"
+    },
+    {
+      "name": "ClassicPhotoViewer-0.0.5.3-source.zip",
+      "bytes": 1273477,
+      "sha256": "4c718a1c01b199237fc92ded3d61a9078a71655ce4251cb494811906723a6baa"
+    },
+    {
+      "name": "SHA256SUMS.txt",
+      "bytes": 419,
+      "sha256": "357f353e9781bff5a0c73b4e795c366be9459d49b8ce95cc2d7933a0922e9139"
+    }
+  ]
 }

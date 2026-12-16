@@ -1,17 +1,24 @@
 # Classic Photo Viewer UI — development
 
+## 0.0.5.3 Stable — 2026-12-16
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.3) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/cf36f5484b46c465601ccc0d5700c45ec8ee34e2fd27e3daaef82d10a76ef22f) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49814543135) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49831796994)
+
+P8 is complete. Update, About and both Setup pages share the approved
+layout. The viewer adapts to per-monitor scaling and filters enlarged
+toolbar artwork. The native JPEG path also corrects color reconstruction
+in very narrow 4:2:0 images. The next milestone is 0.0.6 (P3.4, native JPEG XL).
+
 ## 0.0.5.2 Stable — 2026-12-16
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/c691da04f1f27e3a930d0a6c0b276fb14d7b81538f58ba40fc52f07963bc348b) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49763252515) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49778339114)
 
-P7 is complete. The release tag and main point to the same verified set of
+P7 is complete. The release tag preserves the verified set of
 303 production files. Setup requires administrator approval, installs for all
 users and offers a folder choice followed by one scrollable list of 15 file
 extensions. Windows Settings handles each user's final choice. Explorer
 thumbnails are optional. The standalone viewer remains one executable.
 **No updates available.** appears under **Check for updates**.
-
-Development continues in [P8](docs/P8_UI.md), covering unified dialogs, per-monitor scaling and high-resolution artwork.
 
 ## Current release roadmap (owner-approved 2026-12-15)
 
