@@ -4,6 +4,8 @@
 
 P9.1 through P9.3 are complete. Production remains at 0.0.5.3. The owner approved the normal toolbar and fully vector icon 3. All artwork, including the studies, lives in C++ source and headers. The existing RC template references a build output only.
 
+[Hybrid vs fully vector comparison](P9_ICON_COMPARISON.md) covers generation, loading compiled 19-frame and 50-frame resources and the exact viewer sizes at 21 DPI profiles. The expanded set is an experiment for P9.4.
+
 ## P9.3 — production icon module and UI costs
 
 [Checked revision](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/aa2b7c16ead4fc9f9728b914b265b72ea68ba9e144e8c3c1871ceecbe2133428) · [Windows measurements](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49845610747/job/153590657128) · [Linux tests](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49845610747/job/153590657765)
