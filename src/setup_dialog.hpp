@@ -2,6 +2,7 @@
 #include "install_engine.hpp"
 #include <windows.h>
 #include <commctrl.h>
+#include <shobjidl.h>
 #include <cstring>
 #include <vector>
 
@@ -20,17 +21,44 @@ inline constexpr wchar_t title[]=L"Classic Photo Viewer Setup";
 struct SetupDialog {
     cpv::install::Request* request{};
     std::optional<cpv::install::InstalledOptions> previous;
-    bool thumbnail{},failed{},on_formats{};
+    bool thumbnail{},failed{},on_formats{},migrating{};
     std::wstring heading,location;
     HFONT heading_font{};
     ~SetupDialog(){if(heading_font)DeleteObject(heading_font);}
 };
 inline constexpr int heading_id=200,folder_label=201,folder_path=202,thumbnail_id=204,thumbnail_note=205,
     formats_label=210,formats_list=211,select_all=212,clear_all=213,back_id=214,
-    next_id=215,remove_id=101;
+    next_id=215,browse_id=216,folder_status=217,remove_id=101;
+inline void choose_folder(HWND window){
+    IFileOpenDialog* picker=nullptr;
+    if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&picker))))
+        throw std::runtime_error("Folder picker unavailable");
+    struct Close{IFileOpenDialog* p;~Close(){p->Release();}} close{picker};
+    DWORD options{};
+    if(FAILED(picker->GetOptions(&options))||FAILED(picker->SetOptions(options|FOS_PICKFOLDERS|FOS_FORCEFILESYSTEM|FOS_DONTADDTORECENT)))
+        throw std::runtime_error("Cannot configure folder picker");
+    picker->SetTitle(L"Choose installation folder");
+    wchar_t path[202]{};GetDlgItemTextW(window,folder_path,path,202);
+    IShellItem* start=nullptr;
+    auto folder=std::filesystem::path(path);
+    if(!std::filesystem::is_directory(folder))folder=folder.parent_path();
+    if(SUCCEEDED(SHCreateItemFromParsingName(folder.c_str(),nullptr,IID_PPV_ARGS(&start)))){
+        picker->SetFolder(start);start->Release();
+    }
+    const auto hr=picker->Show(window);
+    if(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED))return;
+    IShellItem* item=nullptr;
+    if(FAILED(hr)||FAILED(picker->GetResult(&item)))throw std::runtime_error("No folder selected");
+    PWSTR name=nullptr;auto result=item->GetDisplayName(SIGDN_FILESYSPATH,&name);item->Release();
+    if(FAILED(result)||!name)throw std::runtime_error("No filesystem folder selected");
+    const bool valid=wcslen(name)<=200;
+    if(valid)SetDlgItemTextW(window,folder_path,name);
+    CoTaskMemFree(name);if(!valid)throw std::runtime_error("Folder name too long");
+    SetDlgItemTextW(window,folder_status,L"");
+}
 inline void show_page(HWND window,SetupDialog& state,bool formats){
     state.on_formats=formats;
-    for(int id:{folder_label,folder_path,thumbnail_id,thumbnail_note,next_id,remove_id})
+    for(int id:{folder_label,folder_path,browse_id,folder_status,thumbnail_id,thumbnail_note,next_id,remove_id})
         ShowWindow(GetDlgItem(window,id),formats?SW_HIDE:SW_SHOW);
     for(int id:{formats_label,formats_list,select_all,clear_all,back_id,IDOK})
         ShowWindow(GetDlgItem(window,id),formats?SW_SHOW:SW_HIDE);
@@ -68,15 +96,20 @@ inline INT_PTR CALLBACK setup_dialog(HWND window,UINT message,WPARAM wp,LPARAM l
         };
         auto heading=control(L"STATIC",state->heading.c_str(),SS_LEFT,heading_id,14,12,312,18);
         LOGFONTW lf{};if(font&&GetObjectW(font,sizeof(lf),&lf)){lf.lfWeight=FW_BOLD;state->heading_font=CreateFontIndirectW(&lf);if(state->heading_font)SendMessageW(heading,WM_SETFONT,reinterpret_cast<WPARAM>(state->heading_font),TRUE);}
-        control(L"STATIC",L"Install for the current user:",SS_LEFT,folder_label,14,35,312,12);
-        control(L"STATIC",state->location.c_str(),SS_LEFT|SS_NOPREFIX,folder_path,14,50,312,28);
+        control(L"STATIC",L"Installation folder for all users",SS_LEFT,folder_label,14,35,312,12);
+        const bool locked=state->previous.has_value()&&!state->migrating;
+        auto path=control(L"EDIT",state->location.c_str(),WS_BORDER|ES_AUTOHSCROLL|WS_TABSTOP|(locked?ES_READONLY:0),folder_path,14,52,238,16);
+        SendMessageW(path,EM_SETLIMITTEXT,200,0);
+        auto browse=control(L"BUTTON",L"Browse...",BS_PUSHBUTTON|WS_TABSTOP,browse_id,258,51,68,18);
+        EnableWindow(browse,!locked);
+        control(L"STATIC",L"Administrator approval is required.",SS_LEFT,folder_status,14,72,312,16);
         auto thumbnail=control(L"BUTTON",L"Windows thumbnails",BS_AUTOCHECKBOX|WS_TABSTOP,thumbnail_id,14,90,312,14);
         SendDlgItemMessageW(window,thumbnail_id,BM_SETCHECK,state->thumbnail&&(!state->previous||state->previous->thumbnails),0);
         EnableWindow(thumbnail,state->thumbnail);
         control(L"STATIC",L"Existing thumbnail providers will be preserved.",SS_LEFT,thumbnail_note,14,110,312,26);
         control(L"BUTTON",L"Next",BS_DEFPUSHBUTTON|WS_TABSTOP,next_id,188,222,66,16);
         auto remove=control(L"BUTTON",L"Uninstall",BS_PUSHBUTTON|WS_TABSTOP,remove_id,14,222,66,16);
-        EnableWindow(remove,state->previous.has_value());
+        EnableWindow(remove,locked);
         control(L"STATIC",L"Select file types to register. Confirm default apps in Windows Settings.",SS_LEFT,formats_label,14,32,312,23);
         auto list=control(WC_LISTVIEWW,L"",WS_TABSTOP|WS_BORDER|LVS_REPORT|LVS_NOCOLUMNHEADER|LVS_SINGLESEL|LVS_SHOWSELALWAYS,formats_list,14,56,312,132);
         try{
@@ -88,6 +121,10 @@ inline INT_PTR CALLBACK setup_dialog(HWND window,UINT message,WPARAM wp,LPARAM l
         control(L"BUTTON",L"Back",BS_PUSHBUTTON|WS_TABSTOP,back_id,116,222,66,16);
         control(L"BUTTON",L"Install",BS_PUSHBUTTON|WS_TABSTOP,IDOK,188,222,66,16);
         control(L"BUTTON",L"Cancel",BS_PUSHBUTTON|WS_TABSTOP,IDCANCEL,260,222,66,16);
+        if(!elevated()){
+            SendDlgItemMessageW(window,IDOK,BCM_SETSHIELD,0,TRUE);
+            SendDlgItemMessageW(window,remove_id,BCM_SETSHIELD,0,TRUE);
+        }
         if(state->failed){EndDialog(window,-1);return TRUE;}
         show_page(window,*state,false);
         return FALSE;
@@ -96,7 +133,19 @@ inline INT_PTR CALLBACK setup_dialog(HWND window,UINT message,WPARAM wp,LPARAM l
         const auto id=LOWORD(wp);
         if(id==IDCANCEL){EndDialog(window,IDCANCEL);return TRUE;}
         if(!state->on_formats){
-            if(id==next_id||id==IDOK){show_page(window,*state,true);return TRUE;}
+            if(id==browse_id||id==next_id||id==IDOK){
+                try{
+                    if(id==browse_id){choose_folder(window);return TRUE;}
+                    wchar_t path[202]{};GetDlgItemTextW(window,folder_path,path,202);
+                    state->location=validate_destination(path).native();
+                    SetDlgItemTextW(window,folder_status,L"Administrator approval is required.");
+                    show_page(window,*state,true);
+                }catch(...){
+                    SetDlgItemTextW(window,folder_status,L"Choose a valid local folder (up to 200 characters).");
+                    SetFocus(GetDlgItem(window,folder_path));
+                }
+                return TRUE;
+            }
             if(id==remove_id&&state->previous){state->request->action=cpv::install::Action::uninstall;EndDialog(window,remove_id);return TRUE;}
             return FALSE;
         }
@@ -111,6 +160,7 @@ inline INT_PTR CALLBACK setup_dialog(HWND window,UINT message,WPARAM wp,LPARAM l
             if(ListView_GetItemCount(list)!=static_cast<int>(chosen.size())){state->failed=true;EndDialog(window,-1);return TRUE;}
             for(int i=0;i<static_cast<int>(chosen.size());++i)chosen.set(i,ListView_GetCheckState(list,i)!=FALSE);
             auto& request=*state->request;
+            request.directory=state->location;
             request.action=cpv::install::Action::install;
             request.associations=chosen.any();request.associations_selected=true;
             request.selected_formats=chosen;

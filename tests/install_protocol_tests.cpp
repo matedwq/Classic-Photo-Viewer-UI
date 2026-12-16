@@ -78,6 +78,15 @@ int main(){try{
     const auto thumbnail=fixture(thumbnail_filename,true);const auto thumbnail_hash=sha256(thumbnail);validate_payload({thumbnail,thumbnail_hash,{0,0,5,1},thumbnail_filename});++checks;
     reject([&]{validate_payload({thumbnail,thumbnail_hash,{0,0,5,2},thumbnail_filename});},"wrong thumbnail version accepted");
     auto not_dll=thumbnail;u16(not_dll,0x96,0x22);reject([&]{validate_payload({not_dll,sha256(not_dll),{0,0,5,1},thumbnail_filename});},"EXE accepted as thumbnail provider");
+    std::wstring subset(AssociationSet{}.size(),L'0');subset[1]=L'1';
+    const auto machine=parse_arguments(std::vector<std::wstring>{L"--install",L"--directory",L"D:\\Apps\\Фото",L"--formats",subset,L"--quiet"});
+    require(machine.directory==L"D:\\Apps\\Фото"&&machine.associations_selected&&machine.selected_formats&&machine.selected_formats->count()==1&&machine.selected_formats->test(1),"machine install options survive quoting");
+    for(const auto& invalid:std::vector<std::vector<std::wstring>>{
+        {L"--repair",L"--directory",L"C:\\Apps"},{L"--install",L"--directory",L"..\\relative"},
+        {L"--install",L"--formats",L"1"},{L"--install",L"--formats",std::wstring(subset.size(),L'x')},
+        {L"--install",L"--formats",subset,L"--associations"},{L"--install",L"--no-associations",L"--formats",subset},
+        {L"--uninstall",L"--formats",subset},{L"--install",L"--install-session",L"bad"}})
+        reject([&]{parse_arguments(invalid);},"invalid machine selection accepted");
     State state;state.directory=L"C:\\Users\\person\\AppData\\Local\\Programs\\ClassicPhotoViewer";state.owner=std::string(32,'a');state.version={0,0,5,1};state.files={{std::wstring(viewer_filename),pe.size(),hash},{std::wstring(setup_filename),pe.size(),hash}};state.registry={{L"Software\\matedwq\\ClassicPhotoViewer",L"InstallOwner",{1,{1,0,0,0}}}};state.created_keys={L"Software\\matedwq\\ClassicPhotoViewer"};
     const auto encoded=encode_state(state);const auto roundtrip=decode_state(encoded);require(roundtrip.schema==2&&roundtrip.directory==state.directory&&roundtrip.owner==state.owner&&roundtrip.files==state.files&&roundtrip.registry==state.registry&&roundtrip.created_keys==state.created_keys,"ownership state round trip");
     const auto legacy_bytes=install_schema1_fixture(state);const auto legacy=decode_state(legacy_bytes);require(legacy.schema==1&&legacy.components==viewer_component&&legacy.thumbnail_extensions.empty()&&legacy.files==state.files&&legacy.registry==state.registry,"frozen schema-1 viewer-only migration input");

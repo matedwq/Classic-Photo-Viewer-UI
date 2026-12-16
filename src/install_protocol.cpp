@@ -119,6 +119,9 @@ Request parse_arguments(std::span<const std::wstring> args){
         else if(a==L"--thumbnails")bit=4096;
         else if(a==L"--no-thumbnails")bit=8192;
         else if(a==L"--associations")bit=16384;
+        else if(a==L"--directory")bit=32768;
+        else if(a==L"--formats")bit=65536;
+        else if(a==L"--install-session")bit=131072;
         else invalid();
         if(seen&bit)invalid();
         seen|=bit;
@@ -128,6 +131,23 @@ Request parse_arguments(std::span<const std::wstring> args){
         if(bit==4096||bit==8192){if(seen&((4096|8192)^bit))invalid();r.thumbnails=bit==4096;continue;}
         if(++i==args.size())invalid();
         const auto& value=args[i];text(value);
+        if(bit==32768){
+            if(value.size()<4||value.size()>200||value[1]!=L':'||value[2]!=L'\\')invalid();
+            r.directory=value;
+        }
+        if(bit==65536){
+            AssociationSet selected;
+            if(value.size()!=selected.size())invalid();
+            for(std::size_t j=0;j<value.size();++j){
+                if(value[j]!=L'0'&&value[j]!=L'1')invalid();
+                selected.set(j,value[j]==L'1');
+            }
+            r.selected_formats=selected;r.associations=selected.any();r.associations_selected=true;
+        }
+        if(bit==131072){
+            if(!valid_ready_event(value))invalid();
+            r.install_session=value;
+        }
         if(bit==8)r.target=value;
         if(bit==16)r.parent_pid=static_cast<std::uint32_t>(number(value,std::numeric_limits<std::uint32_t>::max()));
         if(bit==32)r.parent_created=number(value,std::numeric_limits<std::uint64_t>::max());
@@ -144,6 +164,9 @@ Request parse_arguments(std::span<const std::wstring> args){
             else {if(ascii.size()!=32||!valid_sha256(ascii+ascii))invalid();r.staging_token=std::move(ascii);}
         }
     }
+    if((seen&(32768|65536|131072))&&r.action!=Action::install)invalid();
+    if((seen&65536)&&(seen&(2|16384)))invalid();
+    if((seen&131072)&&(!r.quiet||r.choose_defaults||r.directory.empty()))invalid();
     const bool bound=r.action==Action::apply_update||r.action==Action::uninstall_worker;
     if(bound){
         constexpr unsigned required=8|16|32|64|128|512;

@@ -24,6 +24,7 @@ using Version=std::array<std::uint16_t,4>;
 enum class Action { interactive, install, repair, uninstall, apply_update, default_apps, verify_package, uninstall_worker };
 struct Request {
     Action action=Action::interactive;
+    std::wstring directory,install_session;
     std::wstring target,ready_event,proceed_event,reopen;
     std::uint32_t parent_pid{};
     std::uint64_t parent_created{};

@@ -398,6 +398,12 @@ jobs:
       run: |
         $ErrorActionPreference = 'Stop'
         & .\tests\verify_p6_upgrade.ps1 -BaselineDirectory (Join-Path $PWD.Path 'p6-baseline') -InstallerReport (Join-Path $PWD.Path 'build\install-qualification\report.json') -ReportPath (Join-Path $PWD.Path 'build\p6-upgrade.json')
+    - name: Machine installation and live P6 migration
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        & .\tests\machine_install.ps1 -BaselineDirectory .\p6-baseline
+        if (!$?) { throw 'Machine install failed' }
     - name: Native thumbnail DLL PE and export qualification
       if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
       id: thumbnail_pe
@@ -537,6 +543,7 @@ jobs:
           ${{ env.CPV_SOURCE }}/build/integration-visual/**
           ${{ env.CPV_SOURCE }}/build/install-qualification/**
           ${{ env.CPV_SOURCE }}/build/p6-upgrade.json
+          ${{ env.CPV_SOURCE }}/build/machine-install.json
           ${{ env.CPV_SOURCE }}/p6-baseline/baseline-report.json
           ${{ env.CPV_SOURCE }}/build/install-cleanup-semantics/**
           ${{ env.CPV_SOURCE }}/build/thumbnail-pe.json

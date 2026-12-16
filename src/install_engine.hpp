@@ -19,12 +19,15 @@ enum class Checkpoint { staged, first_file, registry_write, before_state, before
 class Environment {
     std::filesystem::path directory_;
     std::wstring registry_prefix_;
+    bool machine_=false;
 #ifdef CPV_INSTALL_TESTING
     std::function<void(Checkpoint)> checkpoint_;
 #endif
     Environment(std::filesystem::path directory,std::wstring registry_prefix);
 public:
-    static Environment per_user();
+    static Environment legacy_user();
+    static Environment machine(const std::filesystem::path& requested={});
+    bool machine_scope() const noexcept {return machine_;}
     const std::filesystem::path& directory() const noexcept {return directory_;}
     const std::wstring& registry_prefix() const noexcept {return registry_prefix_;}
     void checkpoint(Checkpoint point) const;
@@ -54,6 +57,12 @@ bool has_installation(const Environment& environment);
 std::optional<InstalledOptions> installed_options(const Environment& environment);
 Result execute(const Environment& environment,const Package& package,const Request& request);
 void open_default_apps();
+bool elevated() noexcept;
+std::filesystem::path validate_destination(const std::filesystem::path& path);
+bool run_elevated(const Environment&,const Request&);
+Result apply_installed_update(const Environment&,const Environment&,const Package&,const Request&);
+void retire_legacy_install(const Environment&,const Package&);
+bool targets_installation(const Environment&,const Request&);
 // If invoked from the installed setup image, hand uninstall to an exact
 // verified temporary copy and close only after its two-event handshake.
 bool handoff_uninstall(const Environment& environment,const Request& request);

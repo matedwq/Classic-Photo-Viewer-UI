@@ -69,7 +69,8 @@ Row extract(const wchar_t* path,unsigned edge){
             const char* phase=(flags&WTS_INCACHEONLY)?"cache-only":"forced extraction";
             throw std::runtime_error(std::string("IThumbnailCache ")+phase+" HRESULT="+
                 std::to_string(static_cast<unsigned long>(status))+" association_query="+
-                std::to_string(static_cast<unsigned long>(lookup))+" expected_handler="+(matched?"yes":"no"));
+                std::to_string(static_cast<unsigned long>(lookup))+" expected_handler="+(matched?"yes":"no")+
+                " after_ms="+std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count()));
         }
         const auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
         HBITMAP raw=nullptr;WTS_ALPHATYPE alpha=WTSAT_UNKNOWN;
@@ -77,7 +78,7 @@ Row extract(const wchar_t* path,unsigned edge){
         bitmap=read_bitmap(raw,alpha,edge,false);cache_flags=static_cast<unsigned>(returned);
         return elapsed;
     };
-    row.cold_ms=invoke(static_cast<WTS_FLAGS>(WTS_FORCEEXTRACTION|WTS_SCALETOREQUESTEDSIZE),row.bitmap,row.cold_flags);
+    row.cold_ms=invoke(static_cast<WTS_FLAGS>(WTS_FORCEEXTRACTION|WTS_SLOWRECLAIM|WTS_SCALETOREQUESTEDSIZE),row.bitmap,row.cold_flags);
     row.cached_ms=invoke(static_cast<WTS_FLAGS>(WTS_INCACHEONLY|WTS_SCALETOREQUESTEDSIZE),row.cached,row.cached_flags);
     require((row.cached_flags&WTS_CACHED)!=0,"second request must use Windows cache");
     require(row.cached.width==row.bitmap.width&&row.cached.height==row.bitmap.height&&row.cached.alpha==row.bitmap.alpha,
@@ -112,6 +113,7 @@ int wmain(int argc,wchar_t** argv){try{
         catch(const std::exception& e){std::cerr<<"request "<<i<<" "<<e.what()<<"\n";}
     }
     if(failed){
+        for(unsigned i=0;i<count;++i)if(!errors[i])std::cerr<<"request "<<i<<" extracted in "<<rows[i].cold_ms<<" ms, cached in "<<rows[i].cached_ms<<" ms\n";
         DWORD session=0;
         ProcessIdToSessionId(GetCurrentProcessId(),&session);
         std::cerr<<"session="<<session<<" isolated_host="<<host.load()<<" unexpected_host="<<wrong_host.load()<<"\n";

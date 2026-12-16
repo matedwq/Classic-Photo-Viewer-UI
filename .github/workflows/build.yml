@@ -1,7 +1,7 @@
 name: Native image qualification
 on:
   push:
-    branches: [P3.3_native_avif, P6_P7_native_integration]
+    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
@@ -18,7 +18,7 @@ env:
 jobs:
   windows:
     needs: portable-codec
-    runs-on: [self-hosted, Windows, X64, cpv]
+    runs-on: windows-2022
     steps:
       - name: Checkout exact SHA-256 revision
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
@@ -235,6 +235,13 @@ jobs:
           $ErrorActionPreference='Stop'
           & .\tests\verify_p6_upgrade.ps1 -BaselineDirectory .\build\p6-baseline -InstallerReport .\build\install-qualification\report.json -ReportPath .\build\p6-upgrade.json
           if (!$?) { throw 'The native installer did not qualify the exact published P6 to P7 upgrade' }
+      - name: Machine installation and live P6 migration
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          & .\tests\machine_install.ps1 -BaselineDirectory .\build\p6-baseline
+          if (!$?) { throw 'Machine install failed' }
       - name: Native thumbnail COM and bounded decoder qualification (Windows)
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         id: thumbnail_contracts
@@ -900,6 +907,7 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/update-network.json
             ${{ env.CPV_SOURCE }}/build/setup-payload.json
             ${{ env.CPV_SOURCE }}/build/p6-upgrade.json
+            ${{ env.CPV_SOURCE }}/build/machine-install.json
             ${{ env.CPV_SOURCE }}/build/p6-baseline/baseline-report.json
             ${{ env.CPV_SOURCE }}/build/thumbnail-pe.json
             ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoThumbnail.dll
@@ -947,7 +955,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
   portable-codec:
-    if: ${{ github.ref_name != 'P6_P7_native_integration' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
+    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
     runs-on: [self-hosted, Linux, X64, cpv]
     outputs:
       mode: ${{ steps.scope.outputs.mode }}

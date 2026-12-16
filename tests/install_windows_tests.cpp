@@ -253,6 +253,30 @@ void report(const Package& current,const Package& previous,bool published_previo
 }
 int wmain(int argc,wchar_t** argv){try{
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX|SEM_NOOPENFILEERRORBOX);
+    if(argc==4&&std::wstring_view(argv[1])==L"--installed-migration"){
+        wchar_t host[64]{};
+        require(GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT",host,64)&&std::wstring_view(host)==L"github-hosted"&&elevated(),"disposable hosted VM required");
+        const auto legacy=Environment::legacy_user(),machine=Environment::machine();
+        require(has_installation(legacy)&&!has_installation(machine),"migration requires P6 only");
+        const auto old=legacy.directory()/viewer_filename,target=machine.directory()/viewer_filename;
+        const auto setup=read_regular_file(fs::absolute(argv[2]));const auto hash=sha256(setup);
+        const auto viewer=read_regular_file(fs::absolute(argv[3]));
+        Sandbox s;fs::create_directories(s.root);const auto photo=s.root/L"migration photo.bmp";write(photo,bmp());
+        auto parent=start(old,quote_argument(photo.native()),true);Events events;Staging staging(setup,hash);
+        auto request=update_request(old,parent,events,photo);request.setup_sha256=hash;request.staging_token=staging.id;
+        auto updater=start(staging.path,update_command(request),false);
+        HANDLE waits[]{events.ready.h,updater.process.h};
+        require(WaitForMultipleObjects(2,waits,FALSE,30000)==WAIT_OBJECT_0,"machine transaction prepared before shutdown");
+        require(SetEvent(events.proceed.h)&&close_viewer(parent.pid),"close P6 after approval");
+        require(wait(updater,90000)==0,"machine update exit");
+        const auto pid=find_viewer(target);
+        require(pid&&photo_reopened(pid,photo)&&read_regular_file(target)==viewer,"machine viewer reopens same photo");
+        const auto deadline=GetTickCount64()+15000;
+        while(fs::exists(staging.directory)&&GetTickCount64()<deadline)Sleep(25);
+        require(!fs::exists(staging.directory)&&!fs::exists(old),"old viewer and private update staging removed");
+        require(close_viewer(pid),"close migrated viewer");
+        std::cout<<"Installed P6 to P7 machine Reload and photo reopening PASS\n";return 0;
+    }
     if(argc==5&&std::wstring_view(argv[1])==L"--crash"){
         const auto viewer=read_regular_file(fs::absolute(argv[2])),setup=read_regular_file(fs::absolute(argv[3]));const auto version=inspect_pe(viewer).file_version;const auto hash=sha256(viewer);
         auto env=Environment::isolated(fs::temp_directory_path()/(L"CPV-Install-Test-"+std::wstring(argv[4])),argv[4]);env.inject([](Checkpoint p){if(p==Checkpoint::first_file)TerminateProcess(GetCurrentProcess(),86);});Request r;r.action=Action::install;r.quiet=true;execute(env,{{viewer,hash,version,viewer_filename},setup},r);return 87;

@@ -23,7 +23,13 @@ inline INT_PTR CALLBACK dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp){
     auto visible=[&](int id){return (GetWindowLongPtrW(GetDlgItem(window,id),GWL_STYLE)&WS_VISIBLE)!=0;};
     try{
         check(visible(next_id)&&!visible(formats_list),"First page visibility");
-        click(next_id);
+        check(visible(browse_id)&&IsWindowEnabled(GetDlgItem(window,browse_id)),"folder picker visible");
+        wchar_t original[256]{};GetDlgItemTextW(window,folder_path,original,256);
+        check(probe.location==original,"Program Files default");
+        SetDlgItemTextW(window,folder_path,L"..\\relative");click(next_id);
+        check(visible(next_id)&&!visible(formats_list),"invalid path cannot advance");
+        const wchar_t chosen[]=L"C:\\Program Files\\CPV Test \u0424\u043e\u0442\u043e";
+        SetDlgItemTextW(window,folder_path,chosen);click(next_id);
         const auto list=GetDlgItem(window,formats_list);
         check(visible(formats_list)&&visible(back_id)&&visible(IDOK)&&visible(IDCANCEL)&&!visible(next_id),"Second page actions");
         check(Header_GetItemCount(ListView_GetHeader(list))==1,"Single column required");
@@ -43,6 +49,8 @@ inline INT_PTR CALLBACK dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp){
         ListView_SetCheckState(list,jpg,TRUE);
         click(back_id);
         check(!visible(formats_list)&&visible(next_id),"Back to folder");
+        GetDlgItemTextW(window,folder_path,original,256);
+        check(std::wstring_view(original)==chosen,"custom Unicode folder after Back");
         click(next_id);
         for(int i=0;i<count;++i)check((ListView_GetCheckState(list,i)!=FALSE)==(i==jpg),"Selection after Back");
         probe.failure=nullptr;
@@ -67,7 +75,7 @@ inline void run(){
             if(result!=IDCANCEL||request.action!=Action::interactive||request.selected_formats)
                 throw std::runtime_error("Cancel changed installation intent");
         }else if(result!=IDOK||request.action!=Action::install||!request.selected_formats||
-            request.selected_formats->count()!=1||!request.thumbnails.value_or(false))
+            request.directory!=L"C:\\Program Files\\CPV Test \u0424\u043e\u0442\u043e"||request.selected_formats->count()!=1||!request.thumbnails.value_or(false))
             throw std::runtime_error("Incorrect wizard installation request");
     }
 }
