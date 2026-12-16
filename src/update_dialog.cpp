@@ -288,7 +288,8 @@ void paint_state(HWND dlg,Context& c){
     const bool reload=phase==Phase::ready||phase==Phase::starting||(phase==Phase::error&&c.state.retry()==Operation::launch);
     SetDlgItemTextW(dlg,Action,reload?L"Reload":L"Download&&Install");
     if(row){const auto text=L"New version: "+widen(c.state.release()->tag);SetDlgItemTextW(dlg,NewVersion,text.c_str());}
-    SetDlgItemTextW(dlg,Status,c.message.c_str());ShowWindow(GetDlgItem(dlg,Status),phase==Phase::error?SW_SHOW:SW_HIDE);
+    SetDlgItemTextW(dlg,Status,c.message.c_str());
+    ShowWindow(GetDlgItem(dlg,Status),c.message.empty()?SW_HIDE:SW_SHOW);
     InvalidateRect(GetDlgItem(dlg,Indicator),nullptr,TRUE);
 }
 void start(HWND dlg,Context& c,Operation operation){
@@ -390,20 +391,18 @@ void poll(HWND dlg,Context& c){
         // released its ownership. The ready/proceed handshake above must stay
         // independent because that worker intentionally waits for UI approval.
         if(job->done.load(std::memory_order_acquire)&&!worker_busy.load(std::memory_order_acquire)){
+            // Consume the completion before any Win32 call can re-enter WM_TIMER.
+            // The local shared_ptr keeps its result alive while rendering.
+            c.job.reset();
             if(job->generation==c.state.generation()){
                 if(!job->error.empty()){c.state.failed(job->generation);c.message=widen(job->error);}
                 else if(job->operation==Operation::check){
-                    c.state.checked(job->generation,job->release);c.message.clear();
-                    if(!job->release){
-#if defined(CPV_UPDATE_TESTING)
-                        if(!c.hooks)
-#endif
-                        MessageBoxW(dlg,L"You are using the latest stable version.",L"Classic Photo Viewer Update",MB_OK|MB_ICONINFORMATION);
-                    }
+                    if(c.state.checked(job->generation,job->release))
+                        c.message=job->release?L"":L"No updates available.";
                 }
                 else if(job->operation==Operation::download){c.setup=job->setup;c.state.downloaded(job->generation);c.message.clear();}
             }
-            c.job.reset();paint_state(dlg,c);
+            paint_state(dlg,c);
         }else if(c.state.phase()==Phase::downloading)paint_state(dlg,c);
     }
     ++c.frame;if(c.state.phase()==Phase::downloading||c.state.phase()==Phase::starting)InvalidateRect(GetDlgItem(dlg,Indicator),nullptr,TRUE);
@@ -461,7 +460,13 @@ INT_PTR dispatch(HWND dlg,UINT message,WPARAM wp,LPARAM lp){
     if(message==WM_COMMAND){
         const int id=LOWORD(wp);
         if(id==IDCANCEL){stop(c);EndDialog(dlg,IDCANCEL);return TRUE;}
-        if(HIWORD(wp)==BN_CLICKED&&id==Copy){if(!copy_repository_url(dlg))MessageBoxW(dlg,L"Unable to copy the repository address. Please try again.",L"Classic Photo Viewer Update",MB_OK|MB_ICONWARNING);return TRUE;}
+        if(HIWORD(wp)==BN_CLICKED&&id==Copy){
+            if(!copy_repository_url(dlg)){
+                c.message=L"Unable to copy the repository address. Please try again.";
+                paint_state(dlg,c);
+            }
+            return TRUE;
+        }
         if(HIWORD(wp)==BN_CLICKED&&id==Check&&!c.state.busy()){start(dlg,c,Operation::check);return TRUE;}
         if(HIWORD(wp)==BN_CLICKED&&id==Action&&!c.state.busy()&&c.state.release()){
             const bool reload=c.state.phase()==Phase::ready||(c.state.phase()==Phase::error&&c.state.retry()==Operation::launch);start(dlg,c,reload?Operation::launch:Operation::download);return TRUE;
@@ -484,7 +489,7 @@ bool show(Context& context){
     const auto url=widen(repository_url);item(ES_READONLY|ES_MULTILINE|WS_TABSTOP,8,49,211,25,Url,0x81,url.c_str());
     item(BS_PUSHBUTTON|WS_TABSTOP,229,51,48,17,Copy,0x80,L"Copy");
     item(SS_LEFT,8,77,269,12,Copyright,0x82,L"Copyright (c) 2026 matedwq");item(SS_ETCHEDHORZ,8,94,269,1,2210,0x82,L"");
-    item(BS_DEFPUSHBUTTON|WS_TABSTOP,8,102,112,17,Check,0x80,L"Check for updates");item(SS_LEFT,8,124,269,22,Status,0x82,L"");
+    item(BS_DEFPUSHBUTTON|WS_TABSTOP,8,102,112,17,Check,0x80,L"Check for updates");item(SS_LEFT|SS_NOPREFIX,8,124,269,22,Status,0x82,L"");
     item(SS_LEFT,8,152,142,15,NewVersion,0x82,L"");item(SS_OWNERDRAW,156,149,16,18,Indicator,0x82,L"");
     item(BS_PUSHBUTTON|WS_TABSTOP,184,149,93,18,Action,0x80,L"Download&&Install");item(BS_PUSHBUTTON|WS_TABSTOP,229,183,48,15,IDCANCEL,0x80,L"Close");
     const auto result=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),reinterpret_cast<const DLGTEMPLATE*>(bytes.data()),context.owner,proc,reinterpret_cast<LPARAM>(&context));return result!=-1&&result!=-2&&!context.failed;
