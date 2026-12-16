@@ -1,4 +1,5 @@
 #include "ui_vector.hpp"
+#include "app_icon.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -7,7 +8,6 @@
 #include <string_view>
 
 namespace cpv::study {
-Image iconScene(int size);
 Image toolbarScene(int width,int height);
 }
 
@@ -141,17 +141,51 @@ void limits() {
     rejects([]{const Stop s[]={{.2,red},{.1,blue}}; Paint::radial({0,0},{1,1},s);});
 }
 void scenes() {
-    for (int n:{16,20,24,28,32,36,40,48,56,64,72,80,96,112,128,144,160,192,256}) {
-        auto icon=cpv::study::iconScene(n);
+    constexpr std::array expected{16,20,24,28,32,36,40,48,56,64,72,80,96,112,128,144,160,192,256};
+    static_assert(cpv::app_icon::sizes==expected);
+    rejects([]{cpv::app_icon::render(15);});
+    rejects([]{cpv::app_icon::render(1025);});
+    rejects([]{cpv::app_icon::render(std::numeric_limits<int>::max());});
+    for (int n:expected) {
+        auto icon=cpv::app_icon::render(n);
         check(icon.width==unsigned(n) && icon.height==unsigned(n) &&
               pixel(icon,0,0)==clear && pixel(icon,n/2,n/2).a==255,"icon size and alpha");
+        check(icon.pixels.size()==std::size_t(n)*n*4,"BGRA stride");
+        for (int y=0;y<n;++y) for(int x=0;x<n;++x) {
+            const auto p=pixel(icon,x,y);
+            if (!p.a && p!=clear) throw std::runtime_error("RGB in transparent pixel");
+            if (x>=n/5 && x<n-n/5 && y>=n/4 && y<n-n/4 && p.a!=255)
+                throw std::runtime_error("hole in landscape");
+        }
+        check(pixel(icon,n/2,0)==clear && pixel(icon,n/2,n-1)==clear,"top/bottom clear");
+        check(cpv::app_icon::render(n).pixels==icon.pixels,"deterministic icon");
+        if (n<64) {
+            const int pad=(std::max(0,n-30)+4)/8;
+            const int inset=1+(std::max(0,n-24)+2)/5;
+            for (int x:{pad,n-pad-1}) for (int y:{inset,n-inset-1}) {
+                const auto p=pixel(icon,x,y);
+                check(p.a==255 && p.b>p.g && p.g>p.r && p.b-p.r>70,"blue corner contrast");
+            }
+            for (int y=0;y<n;++y) for (int x=0;x<n;++x) {
+                const auto a=pixel(icon,x,y).a;
+                if (a!=pixel(icon,n-x-1,y).a || a!=pixel(icon,x,n-y-1).a)
+                    throw std::runtime_error("asymmetric optical silhouette");
+            }
+            const auto sky=pixel(icon,n/2,n/3),lake=pixel(icon,n/2,n*2/3);
+            check(sky.b>sky.r && sky.g>lake.g+25,"sky and water separation");
+        }
         if (n==256) {
             near(pixel(icon,86,85),{118,179,255},2);
             near(pixel(icon,66,135),{59,109,68},2);
             near(pixel(icon,150,168),{95,146,182},2);
             near(pixel(icon,44,51),{106,162,221},2);
-            check(icon.pixels==cpv::study::iconScene(n).pixels,"repeatable landscape");
+            near(pixel(icon,175,150),{89,157,108},3);
         }
+    }
+    for (int n:{17,19,21,23,27,29,30,31,33,39,41,55,60,63,65,79,81,120,129,161,257,512,1024}) {
+        auto im=cpv::app_icon::render(n);
+        check(im.width==unsigned(n) && pixel(im,0,0)==clear &&
+              pixel(im,n/2,n/2).a==255,"custom size");
     }
     for (int dpi:{96,106,120,130,144,154,168,178,192,216,240,288,336,384,432,480}) {
         int w=(386*dpi+60)/120,h=(64*dpi+60)/120;
@@ -173,10 +207,10 @@ void scenes() {
 int main() {
     try {
         geometry(); alphaAndPaint(); triangles(); limits(); scenes();
-        std::cout<<"P9.2 PASS: "<<checks<<" checks, 19 icon sizes, 16 toolbar scales\n";
+        std::cout<<"P9.3 PASS: "<<checks<<" checks, 19 standard and 23 additional icon sizes, 16 toolbar scales\n";
         return 0;
     } catch (const std::exception& e) {
-        std::cerr<<"P9.2 failure after "<<checks<<" checks: "<<e.what()<<"\n";
+        std::cerr<<"P9.3 failure after "<<checks<<" checks: "<<e.what()<<"\n";
         return 1;
     }
 }

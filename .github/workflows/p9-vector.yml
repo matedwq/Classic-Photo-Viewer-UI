@@ -1,10 +1,12 @@
-name: P9.2 native vector rasterizer
+name: P9.3 vector icon and UI costs
 'on':
   push:
     branches: [P9_vector_ui]
     paths:
       - '.github/workflows/p9-vector.yml'
       - 'src/ui_vector.*'
+      - 'src/app_icon.*'
+      - 'src/app_icon_mesh.hpp'
       - 'src/bmp.hpp'
       - 'tests/p9_*.cpp'
       - 'tests/p9_*.hpp'
@@ -101,10 +103,17 @@ jobs:
         Set-Location $env:CPV_SOURCE
         & $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & $env:CPV_CMAKE --build build --config Release --target ui_vector_tests --parallel
+        & $env:CPV_CMAKE --build build --config Release --target ui_vector_tests p9_ui_costs p9_baseline_costs p9_size_base p9_size_icon --parallel
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         & $env:CPV_CTEST --test-dir build -C Release --no-tests=error -V -R '^native_ui_vector$'
-        exit $LASTEXITCODE
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $base = (Get-Item build/Release/p9_size_base.exe).Length
+        $icon = (Get-Item build/Release/p9_size_icon.exe).Length
+        Write-Output "PE probe bytes: base=$base linked=$icon delta=$($icon-$base)"
+        foreach ($name in @('p9_size_base','p9_size_icon','p9_baseline_costs','p9_ui_costs')) {
+          & "./build/Release/$name.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
   linux:
     runs-on: ubuntu-24.04
     steps:

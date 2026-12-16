@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdint>
 // Approved variant 3. Coordinates use half-pixel units at the 256 px master size.
-namespace cpv::study::landscape {
+namespace cpv::app_icon::landscape {
 struct Vertex {std::uint16_t x2,y2;std::uint8_t r,g,b;};
 inline constexpr Vertex points[]={
 {74,116,24,106,215},
