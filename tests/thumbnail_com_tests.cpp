@@ -79,6 +79,30 @@ Bitmap extract(IClassFactory* factory,Stream* stream,UINT edge,HRESULT expected=
     provider.reset();initialize.reset(); // caller's HBITMAP survives the COM object
     return read_bitmap(bitmap,alpha,std::min(edge,1024u),true);
 }
+void bitmap_readback_controls(){
+    const thumbnail_fixture::Bytes expected{0,0,255,255,0,0,0,0,0,128,0,128,128,128,128,128,0,0,0,255,64,64,0,64};
+    auto create=[&](bool top_down){
+        BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth=3;info.bmiHeader.biHeight=top_down?-2:2;
+        info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+        void* bits=nullptr;const auto bitmap=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+        if(!bitmap||!bits){if(bitmap)DeleteObject(bitmap);throw std::runtime_error("create authored DIB control");}
+        for(unsigned y=0;y<2;++y)
+            std::memcpy(static_cast<std::uint8_t*>(bits)+y*12,expected.data()+(top_down?y:1-y)*12,12);
+        return bitmap;
+    };
+    struct Owner{HBITMAP value;~Owner(){DeleteObject(value);}} top{create(true)},bottom{create(false)};
+    const auto first=read_bitmap(top.value,WTSAT_ARGB,3,true);
+    check(first.width==3&&first.height==2&&first.alpha==WTSAT_ARGB&&first.bytes==expected,
+        "authored top-down DIB preserves orientation and alpha");
+    const auto second=read_bitmap(bottom.value,WTSAT_ARGB,3,false);
+    check(second.width==3&&second.height==2&&second.alpha==WTSAT_ARGB&&second.bytes==expected,
+        "authored bottom-up DIB converts to the independent top-down pixels");
+    bool rejected=false;
+    try{(void)read_bitmap(bottom.value,WTSAT_ARGB,3,true);}
+    catch(const std::runtime_error& e){rejected=std::strcmp(e.what(),"provider DIB memory must be top-down")==0;}
+    check(rejected,"bottom-up provider-memory counterexample is rejected");
+}
 }
 int wmain(int argc,wchar_t** argv){try{
     check(argc==2,"usage: thumbnail_com_tests DLL");Apartment apartment;
@@ -105,6 +129,7 @@ int wmain(int argc,wchar_t** argv){try{
         check(unload()==S_OK,"last provider releases DLL");
     }
     Counts counts;const DWORD handles_before=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+    bitmap_readback_controls();
     {
         ComPtr<IClassFactory> factory;hr(entry(cpv::thumbnail_clsid,__uuidof(IClassFactory),factory.address()),"factory");
         check(unload()==S_FALSE,"factory pins module");

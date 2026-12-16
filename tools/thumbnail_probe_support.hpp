@@ -44,15 +44,29 @@ inline Bitmap read_bitmap(HBITMAP bitmap,WTS_ALPHATYPE alpha,unsigned edge,bool 
     require(bitmap&&GetObjectW(bitmap,sizeof(section),&section)==sizeof(section),"32-bit DIB section required");
     require(section.dsBm.bmBits&&section.dsBm.bmBitsPixel==32&&section.dsBm.bmPlanes==1&&
         section.dsBm.bmWidth>0&&section.dsBm.bmHeight>0,"DIB pixel layout");
-    require(!require_top_down||section.dsBmih.biHeight<0,"provider DIB must be top-down");
     const auto w=static_cast<unsigned>(section.dsBm.bmWidth),h=static_cast<unsigned>(section.dsBm.bmHeight);
     require(w<=edge&&h<=edge&&w<=1024&&h<=1024&&section.dsBm.bmWidthBytes==static_cast<LONG>(w*4),"DIB bounds/stride");
     require(alpha==WTSAT_RGB||alpha==WTSAT_ARGB,"DIB alpha declaration");
     Bitmap result{w,h,alpha,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
-    const auto* source=static_cast<const std::uint8_t*>(section.dsBm.bmBits);
-    for(unsigned y=0;y<h;++y){
-        const auto sy=section.dsBmih.biHeight<0?y:h-1-y;
-        std::copy_n(source+std::size_t(sy)*w*4,std::size_t(w)*4,result.bytes.data()+std::size_t(y)*w*4);
+    // GetObject can report a positive height for either creation orientation.
+    // Request top-down pixels from GDI instead of inferring their row order.
+    BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=static_cast<LONG>(w);info.bmiHeader.biHeight=-static_cast<LONG>(h);
+    info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+    info.bmiHeader.biSizeImage=static_cast<DWORD>(result.bytes.size());
+    HDC dc=CreateCompatibleDC(nullptr);require(dc!=nullptr,"bitmap readback DC");
+    struct DcOwner{HDC value;~DcOwner(){DeleteDC(value);}} owner{dc};
+    // The queried HBITMAP is never selected into this or any probe DC.
+    require(GetDIBits(dc,bitmap,0,h,result.bytes.data(),&info,DIB_RGB_COLORS)==static_cast<int>(h),
+        "complete top-down DIB readback");
+    require(info.bmiHeader.biWidth==static_cast<LONG>(w)&&info.bmiHeader.biHeight==-static_cast<LONG>(h)&&
+        info.bmiHeader.biPlanes==1&&info.bmiHeader.biBitCount==32&&info.bmiHeader.biCompression==BI_RGB,
+        "top-down DIB readback format");
+    if(require_top_down){
+        const auto* source=static_cast<const std::uint8_t*>(section.dsBm.bmBits);
+        for(std::size_t p=0;p<result.bytes.size();++p)
+            if(p%4!=3||alpha==WTSAT_ARGB)
+                require(source[p]==result.bytes[p],"provider DIB memory must be top-down");
     }
     for(std::size_t p=0;p<result.bytes.size();p+=4){
         if(alpha==WTSAT_RGB)result.bytes[p+3]=255;

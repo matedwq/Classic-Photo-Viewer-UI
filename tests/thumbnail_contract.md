@@ -147,7 +147,10 @@ aggregation rejection, once-only initialization, read-only stream behavior,
 explicit failures, DIB ownership after provider destruction, server/object
 lifetime and unload, six concurrent requests with at most two active reads,
 stream release and GDI-handle balance. The PowerShell replay pins its complete
-59-check inventory.
+62-check inventory. Authored top-down and bottom-up 3-by-2 DIB controls verify
+explicit top-down `GetDIBits` readback, including partial and zero alpha; the
+bottom-up control is rejected when provider memory must itself be top-down.
+The test does not infer row order from the height returned by `GetObject`.
 
 `tests/thumbnail_windows.ps1` takes `-Dll`, `-Probe` (thumbnail_com_probe),
 `-ComTests`, `-Fixtures`, `-Family` and `-ReportPath`. It requires Windows
