@@ -6,6 +6,7 @@
 #include <commctrl.h>
 #include <map>
 #include "toolbar_art.hpp"
+#include "toolbar_scale.hpp"
 #endif
 #include <algorithm>
 #include <array>
@@ -101,6 +102,7 @@ unsigned animationTurns=0;
 cpv::zoom_model::Point pan{};
 POINT lastMouse{};
 int dpi=96;
+cpv::ui::Icons viewerIcons;
 int wheelRemainder=0;
 double fit(HWND hwnd);
 void clampPan(HWND hwnd);
@@ -157,12 +159,35 @@ cpv::Image panelBackground(bool largeDpi,COLORREF bg){
     for(unsigned i=0;i<5;++i)pieces[i]=&getSheet(specs[i]);
     return art::panel_background(largeDpi,pieces,GetBValue(bg),GetGValue(bg),GetRValue(bg));
 }
-void paintPanel(HDC dc,const cpv::Image& pixels,RECT target){
+void blitPanel(HDC dc,const cpv::Image& pixels,RECT target){
     if(target.right<=target.left||target.bottom<=target.top)return;
     BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=static_cast<LONG>(pixels.width);
     bi.bmiHeader.biHeight=-static_cast<LONG>(pixels.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
     SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
     StretchDIBits(dc,target.left,target.top,target.right-target.left,target.bottom-target.top,0,0,pixels.width,pixels.height,pixels.pixels.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
+}
+// Eight bounded cache slots: the panel and the last frame of each control.
+// The key covers every input to the composite. Moving a window does not
+// invalidate a tile because its coordinates are relative to the panel.
+void paintPanel(HDC dc,const cpv::Image& pixels,RECT target,unsigned slot=0,
+                int frameKey=0,const RECT* clip=nullptr){
+    const int w=target.right-target.left,h=target.bottom-target.top;
+    if((w<=int(pixels.width)&&h<=int(pixels.height))||w<int(pixels.width)||h<int(pixels.height)||
+        w>4096||h>1024){blitPanel(dc,pixels,target);return;}
+    RECT part=target;
+    if(clip&&!IntersectRect(&part,&target,clip))return;
+    const int x=part.left-target.left,y=part.top-target.top,cx=part.right-part.left,cy=part.bottom-part.top;
+    struct Tile{std::array<int,9> key{};cpv::Image image;};
+    static std::array<Tile,8> tiles;
+    auto& tile=tiles.at(slot);
+    const std::array<int,9> key{w,h,x,y,cx,cy,frameKey,dpi,int(GetSysColor(COLOR_BTNFACE))};
+    if(tile.key!=key){
+        try{
+            tile.image=art::enlarged_region(pixels,w,h,x,y,cx,cy);
+            tile.key=key;
+        }catch(...){blitPanel(dc,pixels,target);return;}
+    }
+    blitPanel(dc,tile.image,part);
 }
 const wchar_t* tooltipText(int id){
     switch(id){
@@ -333,7 +358,7 @@ bool drawOriginal(const DRAWITEMSTRUCT& d){
         int saved=SaveDC(d.hDC);
         if(!saved)return false;
         IntersectClipRect(d.hDC,r.left,r.top,r.right,r.bottom);
-        paintPanel(d.hDC,pixels,target);
+        paintPanel(d.hDC,pixels,target,i+1,int(spec.index)*4+int(state),&r);
         RestoreDC(d.hDC,saved);
         if(d.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(d.hDC,&r);}
         return true;
@@ -816,7 +841,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         AppendMenuW(view,MF_STRING,Fit,L"&Fit to window\t0");AppendMenuW(view,MF_STRING,Actual,L"Actual size\t1");
         AppendMenuW(view,MF_STRING,Full,L"Full screen\tF11");AppendMenuW(view,MF_STRING,Slide,L"Slide show\tF5");
         AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(view),L"&View");AppendMenuW(menu,MF_STRING,Update,L"&Update");AppendMenuW(menu,MF_STRING,About,L"&About");DrawMenuBar(hwnd);
-        HDC screen=GetDC(hwnd);if(screen){dpi=std::max(96,GetDeviceCaps(screen,LOGPIXELSX));ReleaseDC(hwnd,screen);}
+        dpi=cpv::ui::dpi_for(hwnd);viewerIcons.apply(hwnd,dpi);
 #ifdef CPV_EMBEDDED_GRAPHICS
         const wchar_t* labels[]={L"Zoom",L"Actual size / Fit",L"Previous",L"Slide show",L"Next",L"Rotate left",L"Rotate right"};
         for(unsigned i=0;i<7;++i){
@@ -837,10 +862,26 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         #endif
         layout(hwnd);DragAcceptFiles(hwnd,TRUE); return 0;
     }
+    case cpv::ui::dpi_changed:{
+        if(!lp||!HIWORD(wp))return 0;
+        dpi=HIWORD(wp);
+        const RECT suggested=*reinterpret_cast<const RECT*>(lp);
+        RECT bounds=suggested;
+        if(full){
+            MONITORINFO info{sizeof(info)};
+            if(GetMonitorInfoW(MonitorFromRect(&suggested,MONITOR_DEFAULTTONEAREST),&info))bounds=info.rcMonitor;
+        }
+        viewerIcons.apply(hwnd,dpi);
+        SetWindowPos(hwnd,nullptr,bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,
+            SWP_NOZORDER|SWP_NOACTIVATE);
+        layout(hwnd);clampPan(hwnd);
+        RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME|RDW_ALLCHILDREN);
+        return 0;
+    }
     case WM_GETMINMAXINFO:
         if(!full&&lp){
             RECT r{0,0,px(360),px(240)};
-            if(AdjustWindowRectEx(&r,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),GetMenu(hwnd)!=nullptr,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)))){
+            if(cpv::ui::frame(&r,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),GetMenu(hwnd)!=nullptr,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi)){
                 auto* info=reinterpret_cast<MINMAXINFO*>(lp);
                 info->ptMinTrackSize.x=std::max(info->ptMinTrackSize.x,r.right-r.left);
                 info->ptMinTrackSize.y=std::max(info->ptMinTrackSize.y,r.bottom-r.top);
@@ -2078,7 +2119,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
         }catch(...){return 23;}
     }
 #endif
-    SetProcessDPIAware();
+    cpv::ui::enable_dpi();
 #ifdef CPV_EMBEDDED_GRAPHICS
     INITCOMMONCONTROLSEX icc{sizeof(icc),ICC_WIN95_CLASSES};
     if(!InitCommonControlsEx(&icc))return 5;

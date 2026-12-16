@@ -476,7 +476,14 @@ struct Decoder {
                 for(unsigned i=0;i<3;++i){
                     const auto& p=comp[i];
                     if(p.h==maxh&&p.v==maxv)input[i]=p.plane.data()+std::size_t(y)*p.sw+x;
-                    else{
+                    else if(i!=0&&!tiff&&denominator==1&&p.sw<=2&&maxh==2*p.h&&maxv==2*p.v){
+                        // Very narrow 4:2:0 chroma rows have no interior samples.
+                        // Repeat the source pair on both axes, including odd edges,
+                        // to match the narrow-row path in the reference decoder.
+                        const auto* row=p.plane.data()+std::size_t(y/2)*p.sw;
+                        for(unsigned j=0;j<count;++j)scratch[i][j]=row[(x+j)/2];
+                        input[i]=scratch[i].data();
+                    }else{
                         for(unsigned j=0;j<count;++j)scratch[i][j]=at(p,x+j,y);
                         input[i]=scratch[i].data();
                     }

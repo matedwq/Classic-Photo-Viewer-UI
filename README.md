@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.0.5.2
+# Classic Photo Viewer UI 0.0.5.3
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -191,8 +191,8 @@ memory result for a particular photo collection.
 
 The **Update** button appears between **View** and **About**. Its native
 dialog shows the running version and AMD64 architecture. The repository URL
-is bold navy text on the dialog background: select and copy it, or use Copy;
-it does not navigate to a browser. Network access begins only after **Check
+uses the dialog background. Select the text or use the copy icon.
+It does not navigate to a browser. Network access begins only after **Check
 for updates**. The program checks published stable releases in this repository.
 
 When no update is available, the result appears below **Check for updates**.
@@ -206,8 +206,24 @@ and reopens the same photo, or an empty viewer if no photo was open. Failure
 before readiness leaves the viewer open; a failed replacement or launch
 restores the previous owned files.
 
-DPI scaling, high-resolution artwork and vector icon work remain future
-**0.0.5.3** work. This release does not claim those changes. The viewer does
+## Display scaling and dialog layout
+
+Update, About and both Setup pages use Segoe UI 9 pt, a single thin rule
+under the heading and equal text buttons. The setup list shows how many of
+the 15 extensions are selected. The application icon is in the title bar.
+
+On supported Windows 10 and 11 systems the viewer and Setup request
+per-monitor v2 DPI awareness. Controls and title icons adapt to monitor
+changes. The two native toolbar sizes retain their original pixels.
+Larger scales use a bounded cubic filter on the composited artwork.
+The original embedded ICO and toolbar assets remain unchanged. The toolbar
+filter does not affect image content or 1:1 photo display.
+
+The JPEG decoder now uses sample replication for very narrow 4:2:0 chroma
+rows (one or two samples) at full resolution. This matches the reference
+decoder on narrow images while preserving interpolation for wider rows.
+
+The viewer does
 not require an external codec DLL, Python, PhotoViewer.dll or a build-machine
 asset store.
 
