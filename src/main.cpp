@@ -32,6 +32,7 @@
 #include "version.hpp"
 #include "about_dialog.hpp"
 #include "update_dialog.hpp"
+#include "install_cleanup.hpp"
 #include "format_registry.hpp"
 #include <memory>
 #include <utility>
@@ -2185,14 +2186,26 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     else if(probeArgc==2)resultProbe=visualProbe(hwnd,fs::absolute(probeArgv[1]));
     LocalFree(probeArgv);DestroyWindow(hwnd);return resultProbe;
 #endif
+    // Keep the one bounded update-cleanup task alive through the normal UI.
+    std::unique_ptr<cpv::install::ViewerCleanupSession> cleanup_session;
     // Start maximized; preserve the normal menu/toolbar and explicit fullscreen command.
     ShowWindow(hwnd,SW_SHOWMAXIMIZED);
     int count=0; auto args=CommandLineToArgvW(GetCommandLineW(),&count);
     if(args){
+        if(count>1&&std::wstring_view(args[1])==cpv::install::viewer_cleanup_switch){
+            try{
+                const std::vector<std::wstring> startup_arguments(args+1,args+count);
+                const auto request=cpv::install::parse_viewer_cleanup_arguments(startup_arguments);
+                if(!request)throw std::runtime_error("Invalid update cleanup startup.");
+                cleanup_session=cpv::install::begin_viewer_cleanup(*request);
+                if(!request->reopen.empty())load(hwnd,request->reopen);
+            }catch(...){LocalFree(args);DestroyWindow(hwnd);return 6;}
+        }else{
 #ifdef CPV_EMBEDDED_GRAPHICS
-        if(count==2&&lstrcmpW(args[1],L"--graphics-preview")==0)showGraphic(hwnd,0);else
+            if(count==2&&lstrcmpW(args[1],L"--graphics-preview")==0)showGraphic(hwnd,0);else
 #endif
-        if(count>1)load(hwnd,args[1]);
+            if(count>1)load(hwnd,args[1]);
+        }
         LocalFree(args);
     }
     HACCEL acc=createViewerAccelerators();

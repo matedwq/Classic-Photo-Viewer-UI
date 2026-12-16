@@ -60,6 +60,35 @@ std::wstring quote_argument(std::wstring_view value){
     }
     out.append(slashes*2,L'\\');out+=L'\"';return out;
 }
+std::optional<ViewerCleanupRequest> parse_viewer_cleanup_arguments(std::span<const std::wstring> args){
+    if(args.empty()||args[0]!=viewer_cleanup_switch)return std::nullopt;
+    if(args.size()!=13&&args.size()!=15)invalid();
+    ViewerCleanupRequest r;unsigned seen=0;
+    for(std::size_t i=1;i<args.size();i+=2){
+        const auto& name=args[i];const auto& value=args[i+1];text(value);unsigned bit=0;
+        if(name==L"--setup-pid"){bit=1;r.setup_pid=static_cast<std::uint32_t>(number(value,std::numeric_limits<std::uint32_t>::max()));}
+        else if(name==L"--setup-created"){bit=2;r.setup_created=number(value,std::numeric_limits<std::uint64_t>::max());}
+        else if(name==L"--setup-sha256"||name==L"--staging-token"){
+            std::string ascii;for(auto c:value){if(c>127)invalid();ascii+=static_cast<char>(c);}
+            if(name==L"--setup-sha256"){bit=4;if(!valid_sha256(ascii))invalid();r.setup_sha256=std::move(ascii);}
+            else{bit=8;if(ascii.size()!=32||!valid_sha256(ascii+ascii))invalid();r.staging_token=std::move(ascii);}
+        }
+        else if(name==L"--cleanup-ready-event"){bit=16;if(!valid_ready_event(value))invalid();r.ready_event=value;}
+        else if(name==L"--cleanup-committed-event"){bit=32;if(!valid_ready_event(value))invalid();r.committed_event=value;}
+        else if(name==L"--reopen"){bit=64;r.reopen=value;}
+        else invalid();
+        if(seen&bit)invalid();
+        seen|=bit;
+    }
+    if((seen&63u)!=63u||!r.setup_pid||!r.setup_created||r.ready_event==r.committed_event)invalid();
+    return r;
+}
+std::vector<std::wstring> viewer_cleanup_arguments(const ViewerCleanupRequest& r){
+    auto wide=[](std::string_view s){return std::wstring(s.begin(),s.end());};
+    std::vector<std::wstring> args{std::wstring(viewer_cleanup_switch),L"--setup-pid",std::to_wstring(r.setup_pid),L"--setup-created",std::to_wstring(r.setup_created),L"--setup-sha256",wide(r.setup_sha256),L"--staging-token",wide(r.staging_token),L"--cleanup-ready-event",r.ready_event,L"--cleanup-committed-event",r.committed_event};
+    if(!r.reopen.empty()){args.emplace_back(L"--reopen");args.push_back(r.reopen);}
+    (void)parse_viewer_cleanup_arguments(args);return args;
+}
 Request parse_arguments(std::span<const std::wstring> args){
     Request r;if(args.empty())return r;
     if(args.size()>24)invalid();

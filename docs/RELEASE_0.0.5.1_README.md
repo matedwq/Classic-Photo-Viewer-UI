@@ -57,6 +57,10 @@ It includes the exact viewer executable and installs into
 repair, upgrade and uninstall, with a checked ownership manifest and a
 rollback journal. Uninstall removes owned files and registration; it preserves
 photos and unrelated or externally changed files and registry values.
+If Windows refuses to unlink the running temporary uninstaller, its verified
+worker EXE can remain in its private `CPV-Uninstall-<nonce>` directory under
+`%LOCALAPPDATA%\Temp` after the worker exits. No background cleanup service is
+installed; this temporary copy may be removed during normal Temp cleanup.
 
 Setup can register the supported extensions in Open with and Windows Default
 apps. Windows asks the user to choose the default application through its

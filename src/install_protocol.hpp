@@ -2,8 +2,10 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace cpv::install {
 inline constexpr std::wstring_view viewer_filename=L"ClassicPhotoViewer.exe";
@@ -25,6 +27,17 @@ struct Request {
     std::string setup_sha256,staging_token;
     bool quiet{},associations=true,choose_defaults{};
 };
+inline constexpr std::wstring_view viewer_cleanup_switch=L"--cpv-cleanup-update";
+struct ViewerCleanupRequest {
+    std::uint32_t setup_pid{};
+    std::uint64_t setup_created{};
+    std::string setup_sha256,staging_token;
+    std::wstring ready_event,committed_event,reopen;
+};
+// Only the exact reserved first argument is interpreted. All ordinary viewer
+// command lines return nullopt without additional checks or normalization.
+std::optional<ViewerCleanupRequest> parse_viewer_cleanup_arguments(std::span<const std::wstring> arguments);
+std::vector<std::wstring> viewer_cleanup_arguments(const ViewerCleanupRequest& request);
 // argv excludes argv[0]. No environment variables or test-mode arguments are
 // interpreted. Unknown, duplicate and action-inapplicable options fail closed.
 Request parse_arguments(std::span<const std::wstring> arguments);
