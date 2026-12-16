@@ -259,11 +259,7 @@ jobs:
         if-no-files-found: warn
   windows:
     needs: linux
-    runs-on:
-    - self-hosted
-    - Windows
-    - X64
-    - cpv
+    runs-on: windows-2022
     steps:
     - name: Checkout exact SHA-256 revision
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"

@@ -8,6 +8,9 @@ param(
     [Parameter(Mandatory=$true)][string]$ReportPath
 )
 $ErrorActionPreference = 'Stop'
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Guarded machine registration test requires a disposable elevated GitHub-hosted Windows VM'
+}
 Set-StrictMode -Version Latest
 function Require([bool]$Value,[string]$Message) { if (-not $Value) { throw $Message } }
 function Hash([string]$Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
@@ -65,10 +68,10 @@ public static class CpvGuardedThumbnailRegistry {
 }
 '@
 }
-$base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
+$base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,[Microsoft.Win32.RegistryView]::Registry64)
 function New-OwnedKey([string]$Path) {
     $handle = [IntPtr]::Zero; [uint32]$disposition = 0
-    $code = [CpvGuardedThumbnailRegistry]::RegCreateKeyExW([IntPtr](-2147483647),$Path,0,$null,0,0x2011f,[IntPtr]::Zero,[ref]$handle,[ref]$disposition)
+    $code = [CpvGuardedThumbnailRegistry]::RegCreateKeyExW([IntPtr](-2147483646),$Path,0,$null,0,0x2011f,[IntPtr]::Zero,[ref]$handle,[ref]$disposition)
     Require ($code -eq 0 -and $handle -ne [IntPtr]::Zero) "Cannot create guarded key: $Path ($code)"
     $safe = New-Object Microsoft.Win32.SafeHandles.SafeRegistryHandle($handle,$true)
     $key = [Microsoft.Win32.RegistryKey]::FromHandle($safe,[Microsoft.Win32.RegistryView]::Registry64)
@@ -121,7 +124,7 @@ try {
     foreach ($path in $created) { Assert-Owned $path }
     [CpvGuardedThumbnailRegistry]::SHChangeNotify(0x08000000,0,[IntPtr]::Zero,[IntPtr]::Zero)
     # Check visibility through the merged Classes view as well as the
-    # installer-owned per-user keys. Keep the real cache gate mandatory.
+    # installer-owned machine keys. Keep the real cache gate mandatory.
     $classes = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::ClassesRoot,[Microsoft.Win32.RegistryView]::Registry64)
     try {
         foreach ($relative in @($extension,($extension+'\shellex\'+$slot),($progId+'\shellex\'+$slot),('CLSID\'+$clsid+'\InprocServer32'))) {

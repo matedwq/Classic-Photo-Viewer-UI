@@ -44,10 +44,10 @@ $ReportPath = [IO.Path]::GetFullPath($ReportPath); $output = [IO.Path]::GetDirec
 Require ($ExpectedDllSha256 -cmatch '^[0-9a-f]{64}$' -and (Hash $InstalledDll) -ceq $ExpectedDllSha256) 'Installed qualified DLL identity'
 $clsid = '{FD222548-4EDF-4680-8A28-354F72EFD8AD}'
 $slot = '{E357FCCD-A995-4576-B01F-234630154E96}'
-$classPath = 'Registry::HKEY_CURRENT_USER\Software\Classes\CLSID\' + $clsid
+$classPath = 'Registry::HKEY_LOCAL_MACHINE\Software\Classes\CLSID\' + $clsid
 $class = Get-Item -LiteralPath $classPath
 $server = Get-Item -LiteralPath ($classPath + '\InprocServer32')
-Require ([string]$server.GetValue('') -ieq $InstalledDll -and [string]$server.GetValue('ThreadingModel') -ceq 'Apartment') 'Per-user COM registration identity/threading'
+Require ([string]$server.GetValue('') -ieq $InstalledDll -and [string]$server.GetValue('ThreadingModel') -ceq 'Apartment') 'Machine COM registration identity/threading'
 Require ($null -eq $class.GetValue('DisableProcessIsolation') -and $null -eq $server.GetValue('DisableProcessIsolation')) 'Isolation override is forbidden'
 $manifestPath = Join-Path $Fixtures 'manifest.json'; $manifestHash = Hash $manifestPath
 $manifest = [IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json
@@ -65,7 +65,7 @@ if (-not [string]::IsNullOrEmpty($TemporaryTestExtension)) {
     $extension = $TemporaryTestExtension; $registrationScope = 'guarded-temporary-test-extension'
 }
 Require ((Hash $source) -ceq $row.sha256 -and $row.native_sha256 -ceq $row.reference_sha256) 'Independent source/native reference identity'
-$association = Get-Item -LiteralPath ('Registry::HKEY_CURRENT_USER\Software\Classes\' + $extension + '\shellex\' + $slot)
+$association = Get-Item -LiteralPath ('Registry::HKEY_LOCAL_MACHINE\Software\Classes\' + $extension + '\shellex\' + $slot)
 Require ([string]$association.GetValue('') -ceq $clsid) 'Installer must own this qualified extension; no foreign-handler takeover is performed by this test'
 $files = @(); $originalAcls = @(); $snapshots = @(); $sentinel = [Text.Encoding]::UTF8.GetBytes('CPV-shell-thumbnail-ADS-proof')
 try {
