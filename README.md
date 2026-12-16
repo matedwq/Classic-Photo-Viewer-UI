@@ -1,10 +1,10 @@
 # Classic Photo Viewer UI — development
 
-## 0.0.5.4 — P9.1 baseline complete · 2026-12-16
+## 0.0.5.4 — P9.2 native rasterizer complete · 2026-12-16
 
-[Development plan](docs/PROJECT_PLAN.md#0054--vector-graphics-and-dpi) · [Measurements and artwork studies](docs/P9_VECTOR_UI.md) · [Windows checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49837220658)
+[Development plan](docs/PROJECT_PLAN.md#0054--vector-graphics-and-dpi) · [Measurements and artwork studies](docs/P9_VECTOR_UI.md) · [Windows and Linux checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49843656145)
 
-The toolbar design is approved. The revised icon study awaits review. Keep all graphics in C++ source. The 0.0.5.4 plan includes vector graphics, per-monitor scaling and a two-sentence error in the photo area for unsupported or damaged images. Keep the installed Setup executable for Windows maintenance. The current stable release remains 0.0.5.3. JPEG XL follows P9.
+The toolbar and fully vector icon 3 are approved. The standalone C++23 renderer passed 146 checks on Windows and Linux, including a separate sanitized Linux run. P9.3 will prepare the icon for production and tune small sizes. Keep all artwork in C++. The 0.0.5.4 plan includes vector graphics, per-monitor scaling and a two-sentence error in the photo area for unsupported or damaged images. Keep the installed Setup executable for Windows maintenance. The current stable release remains 0.0.5.3. JPEG XL follows P9.
 
 ## 0.0.5.3 Stable — 2026-12-16
 

@@ -13,12 +13,22 @@
   "next_stage": {
     "version": "0.0.5.4",
     "feature": "P9 — Vector graphics, DPI and inline image-open errors",
-    "status": "P9.1 baseline complete, toolbar approved, icon study 2 pending review",
+    "status": "P9.2 complete, P9.3 next",
     "baseline_run": 49837220658,
     "plan": "docs/PROJECT_PLAN.md",
     "audit": "docs/P9_VECTOR_UI.md",
     "retain_installed_setup": true,
-    "subsequent_stage": "0.0.6 — P3.4 Native JPEG XL"
+    "subsequent_stage": "0.0.6 — P3.4 Native JPEG XL",
+    "approved_icon": 3,
+    "icon_artwork": "C++ gradient mesh and procedural frame",
+    "vector_revision": "264b2ff2495e2efc40a1586872e49f46a8f11b60d2609ae9e2b5cedc8938efd9",
+    "vector_run": 49843656145,
+    "vector_checks_per_run": 146,
+    "vector_checks": [
+      "Windows x64 Release PASS",
+      "Linux x64 Release PASS",
+      "Linux x64 ASan + UBSan + leak detection PASS"
+    ]
   },
   "focused_revision": "a6e0ad897613e8be4d3750183efe3f0b8c27d5d93703f0a0f49705807a12598f",
   "focused_run": 49814543608,

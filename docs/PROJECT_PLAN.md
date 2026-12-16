@@ -21,7 +21,7 @@ Each version has its own development stages, independent qualification, RC and o
 | 0.0.5.1 | P6 — Native installer and updates | Native setup, Windows registration/default-app selection, repair/upgrade/uninstall and approved Update / Download&Install / Reload flow; preserve portable viewer | STABLE |
 | 0.0.5.2 | P7 — All-users setup and Windows thumbnails | Two-page destination and association wizard, first-party C++23 COM DLL, shared native codec source, fast bounded thumbnail paths, Windows cache and isolated shell integration | PUBLISHED |
 | 0.0.5.3 | UI scaling and artwork | Windows 10/11 scaling correctness, 4K/8K/16K visual quality, assessment of vector graphics and application icon while preserving approved appearance | [PUBLISHED — P8](P8_UI.md) |
-| 0.0.5.4 | P9 — Vector graphics and DPI | Vector toolbar and app icon, multi-size EXE resources, per-monitor window icons, inline image errors. Keep the maintenance installer. | [P9.1 — baseline complete](P9_VECTOR_UI.md) |
+| 0.0.5.4 | P9 — Vector graphics and DPI | Vector toolbar and app icon, multi-size EXE resources, per-monitor window icons, inline image errors. Keep the maintenance installer. | [P9.2 — renderer complete](P9_VECTOR_UI.md) |
 | 0.0.6 | P3.4 — Native JPEG XL | Native Modular and VarDCT decoding, lossless/lossy, color/HDR and animation as independently qualified | PLANNED |
 | 0.0.7 | P4.1 — Native DNG / RAW | Reusable native RAW core: DNG/TIFF structures, raw samples, CFA/Bayer, demosaicing, black/white levels, white balance, color, lossless JPEG and qualified compression variants | PLANNED |
 | 0.0.8 | P4.2 — Camera RAW expansion | Extend RAW core to Canon CR2/CR3, Nikon NEF/NRW, Sony ARW, Fujifilm RAF, Olympus ORF, Panasonic RW2, Pentax PEF, Samsung SRW and other independently qualified camera formats | PLANNED |
@@ -90,13 +90,13 @@ See the [thumbnail resource contract](../tests/thumbnail_contract.md) for the en
 
 ## 0.0.5.4 — Vector graphics and DPI
 
-Approved 2026-12-16. Keep the classic blue landscape, glass controls, Segoe UI, neutral palette and single thin dialog divider. The [toolbar design](../tests/p9_toolbar_study.hpp) is approved. Review the [revised icon study](P9_VECTOR_UI.md) before implementing the new renderer. Keep the viewer independent and portable.
+Approved 2026-12-16. Keep the classic blue landscape, glass controls, Segoe UI, neutral palette and single thin dialog divider. The [toolbar design](../tests/p9_toolbar_study.hpp) is approved. The owner approved [fully vector icon 3](P9_VECTOR_UI.md) on 2026-12-16. Use the same C++ geometry for the EXE, title bars and large window icons. Keep the viewer independent and portable.
 
 | Stage | Deliverable | Acceptance |
 | --- | --- | --- |
-| P9.1 | Graphics, DPI, performance and binary sizes | [Windows baseline passed](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49837220658). Toolbar approved. Revised icon pending review. |
-| P9.2 | First-party CPU rasterizer in C++23 | Deterministic paths, lines, arcs, circles, ellipses, Béziers, fills, strokes, linear and radial gradients, alpha and antialiasing. Test clipping, bounds, transparency and small strokes. No runtime SVG engine, external art files or new runtime libraries. |
-| P9.3 | Application icon | Preserve the original photograph and the six existing 32-bit frames exactly. Review the vector frame and optically adjusted corners at additional sizes. |
+| P9.1 | Graphics, DPI, performance and binary sizes | [Windows baseline passed](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49837220658). Toolbar and fully vector icon 3 approved. |
+| P9.2 | First-party CPU rasterizer in C++23 | [Passed on Windows and Linux](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49843656145). Deterministic paths, lines, arcs, circles, ellipses, Béziers, fills, strokes, gradient meshes, linear and radial gradients, alpha and antialiasing. Tested clipping, bounds, transparency and small strokes. No runtime SVG engine, external art files or new runtime libraries. |
+| P9.3 | Application icon | Promote the approved variant 3 gradient mesh and frame into the production icon module. Tune small optical sizes and check the full size matrix. Keep the original ICO as a historical reference only once P9.4 replaces it. |
 | P9.4 | Executable and window icons | Generate 32-bit alpha ICO resources for both executables. Refresh small and large HICONs at the current monitor DPI. Validate Explorer, title bars and Alt+Tab. |
 | P9.5 | Vector toolbar | Preserve panel, bevels, dividers, seven hit targets, eight glyphs and all four states. Check zoom menu, actual size / fit toggle, previous, slide show, next and both rotations. |
 | P9.6 | Other interface graphics | Cover Checksums, Properties, Copy, activity and completion indicators. Retain each window’s identity. |
@@ -236,7 +236,7 @@ This subsection preserves the early P3.3a2 setup record. Subsequent qualificatio
 
 ## Current work
 
-P3.3, P6, P7 and P8 are complete in the published scope. P9.1 is complete. The toolbar is approved. Review the revised icon before P9.2. Native JPEG XL follows 0.0.5.4. Preserve the independent portable viewer and replay the shared installation and thumbnail gates at the next release boundary.
+P3.3, P6, P7 and P8 are complete in the published scope. P9.1 and P9.2 are complete. P9.3 is next. Integrate the approved vector icon 3 without a raster landscape. Native JPEG XL follows 0.0.5.4. Preserve the independent portable viewer and replay the shared installation and thumbnail gates at the next release boundary.
 
 ## Historical P3.3 checkpoints recorded before final closure
 
