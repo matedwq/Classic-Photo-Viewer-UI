@@ -2,11 +2,11 @@
 
 ## Active work — P6 / P7 authorized 2026-12-16
 
-Published stable remains **0.0.5**. The owner approved the revised Update dialog and instructed **0.0.5.1 (native installer and Download&Install → Reload update) followed by 0.0.5.2 (Windows thumbnails)**. The separate **0.0.5.3** milestone will address Windows 10/11 scaling, 4K/8K/16K graphics quality and assessment of vector artwork/icons. Active branch: `P6_P7_native_integration`. See the [approved behavior and implementation/qualification plan](docs/P6_P7_IMPLEMENTATION.md). Focused intermediate checks; complete regression at each stage's integration/RC boundary. P6/P7 are in progress, not yet qualified or published. Earlier completion records below refer to their recorded version.
+Published stable remains **0.0.5**. The owner approved the revised Update dialog and instructed **0.0.5.1 (native installer and Download&Install → Reload update) followed by 0.0.5.2 (all-users installation, file associations and Windows thumbnails)**. The separate **0.0.5.3** milestone will address Windows 10/11 scaling, 4K/8K/16K graphics quality and assessment of vector artwork/icons. Active branch: `P6_P7_native_integration`. See the [approved behavior and implementation/qualification plan](docs/P6_P7_IMPLEMENTATION.md). Focused intermediate checks; complete regression at each stage's integration/RC boundary. P6/P7 are in progress, not yet qualified or published. Earlier completion records below refer to their recorded version.
 
 ## Current release roadmap (owner-approved 2026-12-15)
 
-0.0.5 Stable (AVIF) → 0.0.5.1 Stable (native installer, P6) → 0.0.5.2 Stable (native Windows thumbnails, P7) → 0.0.6 (JPEG XL, P3.4) → 0.0.7 (DNG/RAW, P4.1) → 0.0.8 (Camera RAW, P4.2) → 0.0.9 (professional formats, P4.3) → 0.1.0 (global optimization, P5).
+0.0.5 Stable (AVIF) → 0.0.5.1 Stable (native installer, P6) → 0.0.5.2 Stable (all-users setup and native Windows thumbnails, P7) → 0.0.6 (JPEG XL, P3.4) → 0.0.7 (DNG/RAW, P4.1) → 0.0.8 (Camera RAW, P4.2) → 0.0.9 (professional formats, P4.3) → 0.1.0 (global optimization, P5).
 
 The former 0.1.1 and 0.1.2 milestones have moved forward. Portable viewer remains a single EXE. The installer and optional independent thumbnail DLL share the native core and qualified format registry. Older development-log entries below are historical; [PROJECT_PLAN.md](docs/PROJECT_PLAN.md) is authoritative.
 
@@ -39,7 +39,7 @@ Next: **P6 / 0.0.5.1 — the optional native installer and supported Windows reg
 | P2 | Native JPEG, PNG/DEFLATE, GIF, TIFF |
 | P3.1–P3.3 | Native WebP, HEIF/HEIC and qualified still AVIF — released through 0.0.5 |
 | P6 | Next: 0.0.5.1 native installer, registration, repair/upgrade/uninstall |
-| P7 | 0.0.5.2 native Windows Thumbnail Provider |
+| P7 | 0.0.5.2 [all-users setup and file associations](docs/P6_P7_IMPLEMENTATION.md#two-page-setup-for-all-users) and native Windows Thumbnail Provider |
 | P3.4 | 0.0.6 native JPEG XL |
 | P4.1–P4.3 | 0.0.7 DNG/RAW, 0.0.8 Camera RAW, 0.0.9 professional formats |
 | P5 | 0.1.0 whole-project optimization and stabilization |

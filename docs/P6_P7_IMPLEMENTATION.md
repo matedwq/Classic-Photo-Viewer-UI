@@ -82,6 +82,76 @@ and setup together, with their source and checksums.
 
 ## 0.0.5.2 — P7
 
+### Two-page setup for all users
+
+Owner decision, 2026-12-16. Planned for 0.0.5.2 alongside Windows thumbnails.
+The per-user setup described under P6 applies only to 0.0.5.1. The following
+requirements apply to the next installer. The standalone portable EXE remains
+independent of installation.
+
+#### 1. Installation folder
+
+- Install for **all users only**. Show the scope as fixed text. Do not offer
+  a per-user switch or fall back to LocalAppData if elevation is declined.
+- Pre-fill an editable destination with `C:\Program Files\ClassicPhotoViewer`
+  on a standard system. Resolve the native Program Files known folder on
+  systems with a different location. Support typing a path and selecting a
+  folder with **Browse…**.
+- **Next** validates the destination and opens File associations. **Cancel**
+  closes Setup. Browsing, validation and navigation do not install anything.
+
+#### 2. File associations
+
+- Build the list from [registered_formats](../src/format_registry.hpp). Give
+  each supported extension a separate checkbox with its format name. For
+  example, users can select `.jpg` independently of `.jpeg`. Check every
+  extension on first entry during a fresh install.
+- **Select all** and **Clear all** change the entire extension list, including
+  off-screen rows. Both allow further individual changes. An empty selection
+  is valid and installs the viewer without registering any file types.
+- Keep the bottom buttons in this order, from left to right —
+  **Back**, **Install**, **Cancel**. Back preserves the destination and
+  selections across subsequent visits. Cancel leaves the machine unchanged.
+  Install applies the chosen destination and only the selected associations.
+- Keep optional Explorer thumbnail consent independent of these checkboxes.
+  The two bulk actions only affect file associations.
+
+#### Windows defaults and maintenance
+
+Register selected types in the machine-wide application capabilities and
+Open With entries. Explain on page 2 that Windows requires each user to
+confirm defaults. After a successful interactive install with a nonempty
+selection, open the Windows default-app settings for the initiating user.
+Use the application-specific page where supported and the general Default
+apps page otherwise. Never write UserChoice or change another profile's
+defaults. A registration alone does not establish the user's default.
+
+Keep the chosen folder and extension set across updates and repairs. Use the
+same machine scope for quiet installation, repair, updates and removal.
+Validate the destination again before elevated writes. Avoid installing
+privileged binaries in a location writable by standard users. On transition
+from 0.0.5.1, preserve the previous installation until the new installation
+succeeds. Keep unrelated files, other users' settings and third-party
+registrations intact. Portable updates stay portable.
+
+#### Acceptance checks for 0.0.5.2
+
+| Scenario | Expected result |
+| --- | --- |
+| Fresh setup on Windows 10 and 11 | Fixed all-users scope, default path, editable field and working folder picker |
+| Custom path with spaces and Unicode, Back then Next | Path and individual checkbox states survive navigation |
+| First visit, Clear all, Select all, subset | Exactly one row per registered extension, all checked initially, exact selection applied, thumbnail consent unaffected |
+| Empty selection | Install succeeds with no extension registrations and no default-app prompt |
+| Cancel on either page or decline elevation | No installation, registration or per-user fallback |
+| Two accounts, including elevation with different credentials | Both accounts can launch the viewer. The initiating user sees Settings. Existing defaults remain intact until that user changes them |
+| Upgrade from P6, repair, update, rollback, removal | Check destination, ownership, selections, preserved files and recovery after failure |
+
+Capture both pages on Windows and verify the actual registrations separately
+from user-confirmed defaults. See Microsoft's [app defaults platform](https://learn.microsoft.com/windows/apps/develop/windows-integration/default-apps-platform)
+and [Default Apps settings](https://learn.microsoft.com/windows/apps/develop/launch/launch-default-apps-settings).
+
+### Windows thumbnails
+
 Implement and qualify the separate first-party native
 `ClassicPhotoThumbnail.dll`, sharing the maintained native codec sources.
 The portable viewer continues to work alone. The setup embeds the matching

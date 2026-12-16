@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI — Project Plan
 
-Updated 2026-12-16. Published stable: 0.0.5, source commit fb94059ace41efa36de1468ed0bbb5b877b7d623d4b1c65ef6bf4f1b45f47ee3. P3.3 is closed for the documented still-AVIF SDR scope. Current work: owner-approved P6 / 0.0.5.1 native installer and updates, then P7 / 0.0.5.2 thumbnails. See [P6_P7_IMPLEMENTATION.md](P6_P7_IMPLEMENTATION.md). Earlier releases and historical checkpoints remain intact; see docs/HISTORY.md and docs/CURRENT_STATE.md for provenance and exact execution state.
+Updated 2026-12-16. Published stable: 0.0.5, source commit fb94059ace41efa36de1468ed0bbb5b877b7d623d4b1c65ef6bf4f1b45f47ee3. P3.3 is closed for the documented still-AVIF SDR scope. Current work: owner-approved P6 / 0.0.5.1 native installer and updates, then P7 / 0.0.5.2 all-users setup, file associations and Windows thumbnails. See [P6_P7_IMPLEMENTATION.md](P6_P7_IMPLEMENTATION.md). Earlier releases and historical checkpoints remain intact; see docs/HISTORY.md and docs/CURRENT_STATE.md for provenance and exact execution state.
 
 ## Non-negotiable project requirements
 - Native C++23, Windows AMD64, standalone single-EXE viewer, static CRT, no external runtime codecs or Windows codec fallback. The owner-approved 0.0.5.2 shell integration is a separate first-party native COM DLL, never a viewer runtime dependency; the optional native installer embeds its own payloads. Linux portable core qualification. Only self-contained production sources: permanent compressed C++ graphics, no extraction from external binaries, no external asset store.
@@ -17,7 +17,7 @@ Each version has its own development stages, independent qualification, RC and o
 | 0.0.4 | Native HEIF / HEIC | Existing qualified viewer, native codecs, properties and on-demand checksums | STABLE |
 | 0.0.5 | P3.3 — Native AVIF | Native AV1 still-image decoding, AVIF item graph, alpha, color and transforms, integration, memory/performance and qualification | STABLE — P3.3 closed in qualified scope |
 | 0.0.5.1 | P6 — Native installer and updates | Native setup, Windows registration/default-app selection, repair/upgrade/uninstall and approved Update / Download&Install / Reload flow; preserve portable viewer | IN PROGRESS — owner approved 2026-12-16 |
-| 0.0.5.2 | P7 — Native Windows Thumbnail Provider | First-party C++23 COM DLL, shared native codec source, fast bounded thumbnail paths, Windows cache and isolated shell integration | PLANNED |
+| 0.0.5.2 | P7 — All-users setup and Windows thumbnails | Two-page destination and association wizard, first-party C++23 COM DLL, shared native codec source, fast bounded thumbnail paths, Windows cache and isolated shell integration | PLANNED |
 | 0.0.5.3 | UI scaling and artwork | Windows 10/11 scaling correctness, 4K/8K/16K visual quality, assessment of vector graphics and application icon while preserving approved appearance | PLANNED — after 0.0.5.2 |
 | 0.0.6 | P3.4 — Native JPEG XL | Native Modular and VarDCT decoding, lossless/lossy, color/HDR and animation as independently qualified | PLANNED |
 | 0.0.7 | P4.1 — Native DNG / RAW | Reusable native RAW core: DNG/TIFF structures, raw samples, CFA/Bayer, demosaicing, black/white levels, white balance, color, lossless JPEG and qualified compression variants | PLANNED |
@@ -38,7 +38,9 @@ The approved Update layout/state/restart contract and current qualification plan
 - Initial 0.0.5.1 installs the viewer only; do not bundle or register a nonexistent thumbnail DLL. Reserve a versioned optional-component and upgrade/rollback path for 0.0.5.2. Keep one maintained source-of-truth registry for qualified viewer extensions and a separate eligibility flag/list for independently qualified thumbnails. Use four-component version metadata consistently for 0.0.5.1/0.0.5.2; verify About, PE, package and uninstall version identity.
 - Install only appropriate architecture payloads; provide upgrade/repair/uninstall with accurate ownership, rollback of partial registration, and safe removal of only our files/keys. Test clean installation, user/default association behavior, uninstall, upgrade, portable operation, and supported Windows configurations. No persistent service required.
 
-### 0.0.5.2 — Native Windows Thumbnail Provider (P7, owner-approved architecture)
+### 0.0.5.2 — All-users setup and native Windows thumbnails (P7)
+
+**Owner decision, 2026-12-16.** Follow the [two-page setup requirements and checks](P6_P7_IMPLEMENTATION.md#two-page-setup-for-all-users). Install for all users only. Offer an editable destination initially set to `C:\Program Files\ClassicPhotoViewer`, then one checked box per supported extension, Select all, Clear all and the bottom row Back / Install / Cancel. Windows handles each user's final default-app choice.
 
 The shell module is a separate **first-party native C++23 COM DLL**, not a third-party dependency. The single-EXE viewer requirement remains unchanged. Reuse the same maintained native codec source statically compiled into both binaries; no dependency of the viewer on the shell DLL and no duplicate independent codec implementation. Only documented Windows system APIs and static CRT; no third-party runtime codecs, WIC decoding fallback, .NET, Qt, MFC or ATL required.
 
@@ -75,7 +77,7 @@ Proposed qualification stages (refine at P7 start):
 | P7.1 | Shared thumbnail core and bounded stream adapter | Native exact/reference thumbnail tests, dimensions/orientation/alpha, malformed files and resource budgets |
 | P7.2 | Native COM DLL and class factory | ABI, reference counting, HBITMAP ownership, concurrent requests, unload, architecture and PE import checks |
 | P7.3 | Fast paths by format | Embedded-preview validation, reduced decode parity, measured latency and memory on real and large images |
-| P7.4 | Installer and Explorer registration | Real Windows isolated-host testing, cache, install/upgrade/uninstall/rollback, coexistence with other handlers |
+| P7.4 | All-users setup, file associations and Explorer registration | Both wizard pages, custom paths, exact extension selection, Windows default-app UI, multi-account checks, real Windows isolated-host testing, cache, install/upgrade/uninstall/rollback, coexistence with other handlers |
 | P7.5 | Security, performance and RC | Malformed corpus, isolation, no Explorer crashes/hangs, no source writes, no regression of portable viewer; owner approval before stable |
 
 ### Maintenance contract for 0.0.6 and later
