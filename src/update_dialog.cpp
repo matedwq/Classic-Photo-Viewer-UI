@@ -293,7 +293,7 @@ bool arrange(HWND w,Context& c,int target=0){
     u.place(w,Copyright,12,99,451,20);
     u.button(w,Check,10,142);
     u.place(w,NewVersion,10,183,284,16);
-    u.place(w,Indicator,305,180,23,23);
+    u.place(w,Indicator,304,177,28,28);
     u.button(w,Action,u.right,179);
     u.button(w,IDCANCEL,u.right);
     status_position(w,c);
@@ -431,19 +431,50 @@ void poll(HWND dlg,Context& c){
     if(c.hooks&&c.hooks->pump)c.hooks->pump(dlg,c.state);
 #endif
 }
-void draw_indicator(const DRAWITEMSTRUCT& item,const Context& c){
-    FillRect(item.hDC,&item.rcItem,GetSysColorBrush(COLOR_3DFACE));
+void draw_indicator(HDC dc,const RECT& bounds,const Context& c){
+    FillRect(dc,&bounds,GetSysColorBrush(COLOR_3DFACE));
     const auto phase=c.state.phase();const bool complete=phase==Phase::ready||(phase==Phase::error&&c.state.retry()==Operation::launch);
-    const int x=(item.rcItem.left+item.rcItem.right)/2,y=(item.rcItem.top+item.rcItem.bottom)/2;
-    const int width=static_cast<int>(item.rcItem.right-item.rcItem.left),height=static_cast<int>(item.rcItem.bottom-item.rcItem.top);
+    const int x=(bounds.left+bounds.right)/2,y=(bounds.top+bounds.bottom)/2;
+    const int width=static_cast<int>(bounds.right-bounds.left),height=static_cast<int>(bounds.bottom-bounds.top);
     const int radius=std::max(4,std::min(width,height)/2-2);
     if(complete){
-        HPEN pen=CreatePen(PS_SOLID,std::max(1,radius/5),RGB(0,128,0));const auto old_pen=SelectObject(item.hDC,pen),old_brush=SelectObject(item.hDC,GetStockObject(HOLLOW_BRUSH));
-        Ellipse(item.hDC,x-radius,y-radius,x+radius+1,y+radius+1);POINT points[]{{x-radius/2,y},{x-radius/8,y+radius/3},{x+radius/2,y-radius/3}};Polyline(item.hDC,points,3);SelectObject(item.hDC,old_brush);SelectObject(item.hDC,old_pen);DeleteObject(pen);
+        HPEN pen=CreatePen(PS_SOLID,std::max(1,radius/5),RGB(0,128,0));const auto old_pen=SelectObject(dc,pen),old_brush=SelectObject(dc,GetStockObject(HOLLOW_BRUSH));
+        Ellipse(dc,x-radius,y-radius,x+radius+1,y+radius+1);POINT points[]{{x-radius/2,y},{x-radius/8,y+radius/3},{x+radius/2,y-radius/3}};Polyline(dc,points,3);SelectObject(dc,old_brush);SelectObject(dc,old_pen);DeleteObject(pen);
     }else if(phase==Phase::downloading||phase==Phase::starting){
-        const int dot=std::max(1,radius/5);
-        for(unsigned i=0;i<8;++i){const auto angle=static_cast<double>(i)*3.14159265358979323846/4;const int px=x+static_cast<int>(std::lround(std::cos(angle)*(radius-dot))),py=y+static_cast<int>(std::lround(std::sin(angle)*(radius-dot)));const unsigned level=65+((i+8-c.frame%8)%8)*23;HBRUSH brush=CreateSolidBrush(RGB(level,level,level));const auto old_brush=SelectObject(item.hDC,brush),old_pen=SelectObject(item.hDC,GetStockObject(NULL_PEN));Ellipse(item.hDC,px-dot,py-dot,px+dot+1,py+dot+1);SelectObject(item.hDC,old_pen);SelectObject(item.hDC,old_brush);DeleteObject(brush);}
+        // A three-pixel GDI ellipse with a null pen can have no visible
+        // interior. Fill each dot in horizontal spans, including at 96 DPI.
+        const int dot=std::max(2,radius/5);
+        const auto brush=static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+        const auto previous=GetDCBrushColor(dc);
+        for(unsigned i=0;i<8;++i){
+            const double angle=i*3.14159265358979323846/4;
+            const int cx=x+int(std::lround(std::cos(angle)*(radius-dot)));
+            const int cy=y+int(std::lround(std::sin(angle)*(radius-dot)));
+            const unsigned shade=65+((i+8-c.frame%8)%8)*23;
+            SetDCBrushColor(dc,RGB(shade,shade,shade));
+            for(int row=-dot;row<=dot;++row){
+                const int half=int(std::sqrt(double(dot*dot-row*row)));
+                RECT span{cx-half,cy+row,cx+half+1,cy+row+1};
+                FillRect(dc,&span,brush);
+            }
+        }
+        SetDCBrushColor(dc,previous);
     }
+}
+LRESULT CALLBACK indicator_proc(HWND window,UINT message,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data){
+    if(message==WM_PAINT||message==WM_PRINTCLIENT){
+        PAINTSTRUCT ps{};
+        const auto dc=message==WM_PAINT?BeginPaint(window,&ps):reinterpret_cast<HDC>(wp);
+        if(dc){
+            RECT bounds{};GetClientRect(window,&bounds);
+            draw_indicator(dc,bounds,*reinterpret_cast<const Context*>(data));
+        }
+        if(message==WM_PAINT)EndPaint(window,&ps);
+        return 0;
+    }
+    if(message==WM_ERASEBKGND)return 1;
+    if(message==WM_NCDESTROY)RemoveWindowSubclass(window,indicator_proc,id);
+    return DefSubclassProc(window,message,wp,lp);
 }
 LRESULT CALLBACK url_proc(HWND window,UINT message,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR){
     if(message==WM_KEYDOWN&&wp=='A'&&(GetKeyState(VK_CONTROL)&0x8000)){SendMessageW(window,EM_SETSEL,0,-1);return 0;}
@@ -465,7 +496,8 @@ INT_PTR dispatch(HWND dlg,UINT message,WPARAM wp,LPARAM lp){
     if(message==WM_INITDIALOG){
         context=reinterpret_cast<Context*>(lp);SetWindowLongPtrW(dlg,DWLP_USER,reinterpret_cast<LONG_PTR>(context));auto& c=*context;
         if(!arrange(dlg,c))win_error("Unable to prepare the Update dialog");
-        if(!SetWindowSubclass(GetDlgItem(dlg,Url),url_proc,1,0)||!SetTimer(dlg,timer_id,80,nullptr))throw std::runtime_error("Unable to initialize the native update dialog.");
+        if(!SetWindowSubclass(GetDlgItem(dlg,Indicator),indicator_proc,1,reinterpret_cast<DWORD_PTR>(context))||
+           !SetWindowSubclass(GetDlgItem(dlg,Url),url_proc,1,0)||!SetTimer(dlg,timer_id,80,nullptr))throw std::runtime_error("Unable to initialize the native update dialog.");
         SendDlgItemMessageW(dlg,Url,EM_SETSEL,0,0);SetFocus(GetDlgItem(dlg,Check));paint_state(dlg,c);return FALSE;
     }
     if(!context)return FALSE;
@@ -484,7 +516,6 @@ INT_PTR dispatch(HWND dlg,UINT message,WPARAM wp,LPARAM lp){
         if(d.CtlID==Copy){ui::draw_copy(d,c.layout.dpi);return TRUE;}
     }
     if(message==WM_TIMER&&wp==timer_id){poll(dlg,c);return TRUE;}
-    if(message==WM_DRAWITEM&&reinterpret_cast<DRAWITEMSTRUCT*>(lp)->CtlID==Indicator){draw_indicator(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),c);return TRUE;}
     if((message==WM_CTLCOLORSTATIC||message==WM_CTLCOLOREDIT)&&reinterpret_cast<HWND>(lp)==GetDlgItem(dlg,Url)){
         const auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,RGB(28,66,100));SetBkColor(dc,GetSysColor(COLOR_3DFACE));return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_3DFACE));
     }
@@ -527,7 +558,7 @@ bool show(Context& context){
     add(BS_DEFPUSHBUTTON|WS_TABSTOP,Check,0x80,L"Check for updates");
     add(SS_LEFT|SS_NOPREFIX,Status,0x82,L"");
     add(SS_LEFT,NewVersion,0x82,L"");
-    add(SS_OWNERDRAW,Indicator,0x82,L"");
+    add(SS_LEFT,Indicator,0x82,L"");
     add(BS_PUSHBUTTON|WS_TABSTOP,Action,0x80,L"Download&&Install");
     add(BS_PUSHBUTTON|WS_TABSTOP,IDCANCEL,0x80,L"Close");
     const auto result=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),reinterpret_cast<const DLGTEMPLATE*>(bytes.data()),context.owner,proc,reinterpret_cast<LPARAM>(&context));return result!=-1&&result!=-2&&!context.failed;
