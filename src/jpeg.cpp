@@ -89,11 +89,10 @@ struct Huffman {
 using Block=std::array<int,64>;
 using Samples=std::array<Byte,64>;
 Byte sample(double v){return static_cast<Byte>(std::lround(std::clamp(v,0.0,255.0)));}
-Samples idct(const Block& c){return jpeg_idct::transform(c);}
 struct Component {
     unsigned id=0,h=0,v=0,q=0,dc=0,ac=0;
     int predictor=0;
-    unsigned sw=0,sh=0;
+    unsigned sw=0,sh=0,fullw=0,fullh=0;
     std::vector<Byte> plane;
     unsigned bw=0,bh=0;
     std::vector<Block> coefficients;
@@ -112,10 +111,19 @@ struct Decoder {
     int adobe=-1;
     bool jfif=false,progressive=false,extended=false;
     unsigned scans=0;
+    unsigned denominator=1;
     bool tiff=false,loadingTables=false;
     unsigned tiffWidth=0,tiffHeight=0,tiffPhoto=0,tiffH=1,tiffV=1;
     unsigned globalQ=0,globalDC=0,globalAC=0;
-    explicit Decoder(View b):c{b}{}
+    explicit Decoder(View b,unsigned reduction=1):c{b},denominator(reduction){}
+    unsigned outputWidth() const{return (width+denominator-1)/denominator;}
+    unsigned outputHeight() const{return (height+denominator-1)/denominator;}
+    Samples idct(const Block& block) const{return jpeg_idct::reduced(block,denominator);}
+    void planeSize(Component& p){
+        p.fullw=(width*p.h+maxh-1)/maxh;p.fullh=(height*p.v+maxv-1)/maxv;
+        p.sw=(p.fullw+denominator-1)/denominator;
+        p.sh=(p.fullh+denominator-1)/denominator;
+    }
     void dqt(View payload){
         Cursor s{payload};if(s.done())fail("JPEG empty DQT");
         while(!s.done()){
@@ -195,9 +203,10 @@ struct Decoder {
         out=idct(block);
     }
     void store(Component& p,const Samples& block,unsigned bx,unsigned by){
-        for(unsigned y=0;y<8&&by*8+y<p.sh;++y)
-            for(unsigned x=0;x<8&&bx*8+x<p.sw;++x)
-                p.plane[std::size_t(by*8+y)*p.sw+bx*8+x]=block[y*8+x];
+        const unsigned side=8/denominator;
+        for(unsigned y=0;y<side&&by*side+y<p.sh;++y)
+            for(unsigned x=0;x<side&&bx*side+x<p.sw;++x)
+                p.plane[std::size_t(by*side+y)*p.sw+bx*side+x]=block[y*side+x];
     }
     struct Axis{unsigned a,b,weight,den;};
     static Axis axis(unsigned pos,unsigned factor,unsigned maximum,unsigned size){
@@ -221,11 +230,11 @@ struct Decoder {
         return static_cast<Byte>((top*(ay.den-ay.weight)+bottom*ay.weight+den/2)/den);
     }
     void prepareProgressive(){
-        std::uint64_t total=std::uint64_t(width)*height*4;
+        std::uint64_t total=std::uint64_t(outputWidth())*outputHeight()*4;
         const unsigned cols=(width+maxh*8-1)/(maxh*8),rows=(height+maxv*8-1)/(maxv*8);
         for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];
-            p.sw=(width*p.h+maxh-1)/maxh;p.sh=(height*p.v+maxv-1)/maxv;
+            planeSize(p);
             p.bw=cols*p.h;p.bh=rows*p.v;p.approximation.fill(-1);
             total+=std::uint64_t(p.sw)*p.sh+std::uint64_t(p.bw)*p.bh*sizeof(Block);
         }
@@ -338,8 +347,8 @@ struct Decoder {
         }
         const bool interleaved=ns>1;
         const auto& single=comp[order[0]];
-        const unsigned cols=interleaved?(width+maxh*8-1)/(maxh*8):(single.sw+7)/8;
-        const unsigned rows=interleaved?(height+maxv*8-1)/(maxv*8):(single.sh+7)/8;
+        const unsigned cols=interleaved?(width+maxh*8-1)/(maxh*8):(single.fullw+7)/8;
+        const unsigned rows=interleaved?(height+maxv*8-1)/(maxv*8):(single.fullh+7)/8;
         Bits bits{c};unsigned mcu=0,rst=0,eob=0;
         for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
             if(restart&&mcu&&mcu%restart==0){
@@ -363,7 +372,7 @@ struct Decoder {
         if(!scans)fail("JPEG missing progressive scans");
         for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];if(p.approximation[0]<0||!p.quantLocked)fail("JPEG missing progressive DC");
-            for(unsigned by=0;by<(p.sh+7)/8;++by)for(unsigned bx=0;bx<(p.sw+7)/8;++bx){
+            for(unsigned by=0;by<(p.fullh+7)/8;++by)for(unsigned bx=0;bx<(p.fullw+7)/8;++bx){
                 Block dequant=p.coefficients[std::size_t(by)*p.bw+bx];
                 for(unsigned k=0;k<64;++k)dequant[k]*=static_cast<int>(p.progressiveQuant[k]);
                 store(p,idct(dequant),bx,by);
@@ -388,10 +397,10 @@ struct Decoder {
         return rgb;
     }
     void prepareSequential(){
-        std::uint64_t total=std::uint64_t(width)*height*4;
+        std::uint64_t total=std::uint64_t(outputWidth())*outputHeight()*4;
         for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];
-            p.sw=(width*p.h+maxh-1)/maxh;p.sh=(height*p.v+maxv-1)/maxv;
+            planeSize(p);
             total+=std::uint64_t(p.sw)*p.sh;
         }
         if(total>budget)fail("JPEG combined pixel budget");
@@ -416,8 +425,8 @@ struct Decoder {
         if(s.byte()!=0||s.byte()!=63||s.byte()!=0||!s.done())fail("JPEG non-sequential scan parameters");
         const bool interleaved=ns>1;
         const auto& single=comp[order[0]];
-        const unsigned cols=interleaved?(width+maxh*8-1)/(maxh*8):(single.sw+7)/8;
-        const unsigned rows=interleaved?(height+maxv*8-1)/(maxv*8):(single.sh+7)/8;
+        const unsigned cols=interleaved?(width+maxh*8-1)/(maxh*8):(single.fullw+7)/8;
+        const unsigned rows=interleaved?(height+maxv*8-1)/(maxv*8):(single.fullh+7)/8;
         Bits bits{c};unsigned mcu=0,rst=0;
         for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
             if(restart&&mcu&&mcu%restart==0){
@@ -453,15 +462,16 @@ struct Decoder {
             if(adobe!=0&&adobe!=2&&!(adobe==-1&&named))
                 fail("JPEG unsupported four-component color layout");
         }
-        Image out{width,height,std::vector<Byte>(std::size_t(width)*height*4)};
+        const unsigned outw=outputWidth(),outh=outputHeight();
+        Image out{outw,outh,std::vector<Byte>(std::size_t(outw)*outh*4)};
         if(ncomp==3&&!rgb){
             // Full-resolution planes are converted directly. Subsampled
             // planes use the existing centered interpolation in small
             // chunks, without adding full-frame allocation.
             constexpr unsigned chunk=256;
             std::array<std::array<Byte,chunk>,3> scratch{};
-            for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;){
-                const unsigned count=std::min(chunk,width-x);
+            for(unsigned y=0;y<outh;++y)for(unsigned x=0;x<outw;){
+                const unsigned count=std::min(chunk,outw-x);
                 std::array<const Byte*,3> input{};
                 for(unsigned i=0;i<3;++i){
                     const auto& p=comp[i];
@@ -471,13 +481,13 @@ struct Decoder {
                         input[i]=scratch[i].data();
                     }
                 }
-                jpeg_color::convert(input[0],input[1],input[2],out.pixels.data()+(std::size_t(y)*width+x)*4,count);
+                jpeg_color::convert(input[0],input[1],input[2],out.pixels.data()+(std::size_t(y)*outw+x)*4,count);
                 x+=count;
             }
             return out;
         }
-        for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x){
-                    auto* d=out.pixels.data()+(std::size_t(y)*width+x)*4;
+        for(unsigned y=0;y<outh;++y)for(unsigned x=0;x<outw;++x){
+                    auto* d=out.pixels.data()+(std::size_t(y)*outw+x)*4;
                     auto a=at(comp[0],x,y);
                     if(ncomp==1)d[0]=d[1]=d[2]=a;
                     else if(ncomp==4){
@@ -562,6 +572,12 @@ struct Decoder {
 Image decode_jpeg(std::span<const std::uint8_t> bytes){
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
     return Decoder(bytes).run();
+}
+Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominator){
+    if(denominator!=1&&denominator!=2&&denominator!=4&&denominator!=8)
+        fail("JPEG reduced denominator");
+    if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
+    return Decoder(bytes,denominator).run();
 }
 Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
                        unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub){

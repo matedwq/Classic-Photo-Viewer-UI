@@ -1,0 +1,68 @@
+#pragma once
+#include "bmp.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <stdexcept>
+#include <vector>
+
+namespace cpv {
+enum class ThumbnailFailure { invalid, unsupported, budget, cancelled, stream, busy, timeout };
+class ThumbnailError : public std::runtime_error {
+    ThumbnailFailure reason_;
+public:
+    ThumbnailError(ThumbnailFailure reason,const char* message):std::runtime_error(message),reason_(reason){}
+    ThumbnailFailure reason() const noexcept{return reason_;}
+};
+
+// Admission limits, not a promise about total process RSS. Native codecs retain
+// their own checked allocation/work limits. The COM admission queue permits
+// at most two concurrent decodes; waiting requests hold no input raster.
+struct ThumbnailLimits {
+    std::uint64_t input_bytes=64ULL*1024*1024;
+    std::uint64_t source_pixels=16ULL*1024*1024;
+    // Coded JPEG or metadata-only unselected BMFF/TIFF master. The field
+    // also bounds large originals when a separately bounded preview is used.
+    std::uint64_t jpeg_coded_pixels=64ULL*1024*1024;
+    std::uint64_t decode_work_pixels=256ULL*1024*1024;
+    std::uint64_t resize_taps=64ULL*1024*1024;
+    std::uint32_t source_axis=65536;
+    std::uint32_t output_edge=1024;
+    std::uint32_t frames=64;
+    std::uint32_t metadata_entries=4096;
+};
+struct ThumbnailCancellation {
+    bool (*requested)(void*) noexcept=nullptr;
+    void* context=nullptr;
+    void check() const;
+};
+struct ThumbnailSize {std::uint32_t width{},height{};};
+// Top-down PREMULTIPLIED BGRA8, without padding/adornments. This intentionally
+// has a distinct type from Image, whose native codec contract is straight BGRA.
+struct ThumbnailBitmap {
+    std::uint32_t width{},height{};
+    std::vector<std::uint8_t> pixels;
+    bool has_alpha{};
+};
+ThumbnailSize thumbnail_size(std::uint32_t width,std::uint32_t height,
+    std::uint32_t requested_edge,const ThumbnailLimits& limits={});
+// EXIF orientation 1..8. Container-native transforms already applied by a
+// decoder use orientation=1. No upscale, artificial square, or source mutation.
+ThumbnailBitmap make_thumbnail(const Image& source,std::uint32_t requested_edge,
+    unsigned orientation=1,const ThumbnailLimits& limits={},
+    ThumbnailCancellation cancellation={});
+
+struct ThumbnailReadResult {std::size_t bytes{};bool end{};};
+class ThumbnailInputStream {
+public:
+    virtual ~ThumbnailInputStream()=default;
+    // A successful size query is an exact logical length. False means unknown.
+    virtual bool length(std::uint64_t& bytes)=0;
+    virtual void rewind()=0;
+    virtual ThumbnailReadResult read(std::span<std::uint8_t> output)=0;
+};
+// Reads the supplied stream only. A lying size/count, no-progress read, early
+// EOF, growing stream, or extra data beyond the budget fails explicitly.
+std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
+    const ThumbnailLimits& limits={},ThumbnailCancellation cancellation={});
+} // namespace cpv

@@ -10,6 +10,10 @@ const Basis& basis();
 bool avx2_available() noexcept;
 Samples scalar(const Block& c);
 Samples transform(const Block& c);
+// Average each denominator-square group of the continuous 8x8 inverse DCT
+// before sample clipping/rounding. Valid sizes: 1, 2, 4, 8. The first
+// (8/denominator)^2 entries contain the reduced row-major block.
+Samples reduced(const Block& c,unsigned denominator);
 // Internal kernel, called only after CPUID/XGETBV verification.
 // Input basis is transposed: [frequency][sample].
 Samples avx2_kernel(const Block& c,const Basis& transposed);

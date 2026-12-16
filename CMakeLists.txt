@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ClassicPhotoViewer VERSION 0.0.5.1 LANGUAGES CXX)
+project(ClassicPhotoViewer VERSION 0.0.5.2 LANGUAGES CXX)
 configure_file(src/version.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/version.hpp" @ONLY)
 include_directories("${CMAKE_CURRENT_BINARY_DIR}/generated")
 # Native x64 (AMD64 / x86-64), not Win32/x86 or ARM64.
@@ -42,6 +42,15 @@ endif()
 target_include_directories(cpv_codec PUBLIC src)
 if(MSVC)
   target_compile_options(cpv_codec PRIVATE /W4 /utf-8)
+endif()
+# Explorer thumbnails share native decoder sources, independently of the viewer.
+add_library(cpv_thumbnail_core STATIC
+  src/thumbnail_core.cpp src/thumbnail_admission.cpp src/thumbnail_decode.cpp src/thumbnail_avif.cpp)
+target_include_directories(cpv_thumbnail_core PUBLIC "${PROJECT_SOURCE_DIR}/src")
+find_package(Threads REQUIRED)
+target_link_libraries(cpv_thumbnail_core PUBLIC cpv_codec Threads::Threads)
+if(MSVC)
+  target_compile_options(cpv_thumbnail_core PRIVATE /W4 /utf-8 /Gy /Gw)
 endif()
 if(WIN32)
   target_compile_definitions(cpv_install_common PUBLIC UNICODE _UNICODE WINVER=0x0601 _WIN32_WINNT=0x0601 NOMINMAX)
@@ -99,14 +108,23 @@ if(WIN32)
     target_compile_options(ClassicPhotoViewer PRIVATE /W4 /utf-8)
     target_link_options(ClassicPhotoViewer PRIVATE /SUBSYSTEM:WINDOWS,6.01)
   endif()
-  # The installer embeds this exact viewer build; no external runtime payload.
+  configure_file(src/thumbnail_version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/thumbnail_version.rc" @ONLY)
+  add_library(ClassicPhotoThumbnail SHARED src/thumbnail_provider.cpp "${CMAKE_CURRENT_BINARY_DIR}/thumbnail_version.rc")
+  target_compile_definitions(ClassicPhotoThumbnail PRIVATE UNICODE _UNICODE WINVER=0x0601 _WIN32_WINNT=0x0601 NOMINMAX)
+  target_link_libraries(ClassicPhotoThumbnail PRIVATE cpv_thumbnail_core ole32 gdi32)
+  set_target_properties(ClassicPhotoThumbnail PROPERTIES PREFIX "" OUTPUT_NAME "ClassicPhotoThumbnail")
+  if(MSVC)
+    target_compile_options(ClassicPhotoThumbnail PRIVATE /W4 /utf-8 /Gy /Gw)
+    target_link_options(ClassicPhotoThumbnail PRIVATE /SUBSYSTEM:WINDOWS,6.01 /OPT:REF /OPT:ICF)
+  endif()
+  # Setup embeds these exact independent viewer and thumbnail component builds.
   add_executable(cpv_embed_install_payload tools/embed_install_payload.cpp)
   target_link_libraries(cpv_embed_install_payload PRIVATE cpv_install_common)
   set(CPV_INSTALL_PAYLOAD_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/install_embedded_payload.hpp")
   add_custom_command(OUTPUT "${CPV_INSTALL_PAYLOAD_HEADER}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>"
-    COMMAND $<TARGET_FILE:cpv_embed_install_payload> $<TARGET_FILE:ClassicPhotoViewer> "${CPV_INSTALL_PAYLOAD_HEADER}" "${PROJECT_VERSION}"
-    DEPENDS ClassicPhotoViewer cpv_embed_install_payload
+    COMMAND $<TARGET_FILE:cpv_embed_install_payload> $<TARGET_FILE:ClassicPhotoViewer> "${CPV_INSTALL_PAYLOAD_HEADER}" "${PROJECT_VERSION}" $<TARGET_FILE:ClassicPhotoThumbnail>
+    DEPENDS ClassicPhotoViewer ClassicPhotoThumbnail cpv_embed_install_payload
     VERBATIM)
   add_custom_target(cpv_install_payload DEPENDS "${CPV_INSTALL_PAYLOAD_HEADER}")
   configure_file(src/setup_version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/setup_version.rc" @ONLY)

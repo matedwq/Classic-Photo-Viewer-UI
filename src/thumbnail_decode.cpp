@@ -1,0 +1,545 @@
+#include "thumbnail_decode.hpp"
+#include "thumbnail_avif.hpp"
+#include "jpeg.hpp"
+#include "tiff.hpp"
+#include "png.hpp"
+#include "apng.hpp"
+#include "gif_playback.hpp"
+#include "webp_canvas.hpp"
+#include "heif_alpha.hpp"
+#include "avif_raster.hpp"
+#include "avif_transform.hpp"
+#include "bmff.hpp"
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <map>
+#include <optional>
+#include <set>
+#include <utility>
+
+namespace cpv {
+namespace {
+using View=std::span<const std::uint8_t>;
+using U=std::uint64_t;
+[[noreturn]] void invalid(const char* text){throw ThumbnailError(ThumbnailFailure::invalid,text);}
+[[noreturn]] void budget(const char* text){throw ThumbnailError(ThumbnailFailure::budget,text);}
+[[noreturn]] void unsupported(const char* text){throw ThumbnailError(ThumbnailFailure::unsupported,text);}
+View at(View b,U offset,U size){
+    if(offset>b.size()||size>b.size()-offset)invalid("Thumbnail header range");
+    return b.subspan(static_cast<std::size_t>(offset),static_cast<std::size_t>(size));
+}
+U integer(View b,U offset,unsigned size,bool little){
+    const auto field=at(b,offset,size);U value=0;
+    for(unsigned i=0;i<size;++i)value=(value<<8)|field[little?size-1-i:i];
+    return value;
+}
+unsigned u16(View b,U p,bool little){return static_cast<unsigned>(integer(b,p,2,little));}
+std::uint32_t u32(View b,U p,bool little){return static_cast<std::uint32_t>(integer(b,p,4,little));}
+bool starts(View b,std::initializer_list<std::uint8_t> signature){
+    return b.size()>=signature.size()&&std::equal(signature.begin(),signature.end(),b.begin());
+}
+U geometry(U width,U height,U cap,const ThumbnailLimits& limits){
+    if(!width||!height)invalid("Thumbnail zero source geometry");
+    if(width>limits.source_axis||height>limits.source_axis||width>cap/height)
+        budget("Thumbnail source geometry budget");
+    return width*height;
+}
+void work(U& total,U add,const ThumbnailLimits& limits){
+    if(add>limits.decode_work_pixels||total>limits.decode_work_pixels-add)
+        budget("Thumbnail encoded work budget");
+    total+=add;
+}
+struct Directory {
+    struct Entry{unsigned type{};U count{},field{};};
+    std::map<unsigned,Entry> entries;
+    U offset{},next{};
+};
+// Metadata-only TIFF reader. It follows at most 16 image directories, never
+// vendor-private pointers, and only reads values used for image selection.
+class TiffHeader {
+    View bytes_;unsigned field_,count_,entry_;U header_;std::uint32_t remaining_;
+public:
+    bool little{},big{};U first{};
+    TiffHeader(View bytes,const ThumbnailLimits& limits):bytes_(bytes),remaining_(limits.metadata_entries){
+        if(bytes.size()<8)invalid("Thumbnail TIFF header");
+        little=bytes[0]=='I'&&bytes[1]=='I';
+        if(!little&&!(bytes[0]=='M'&&bytes[1]=='M'))invalid("Thumbnail TIFF byte order");
+        const auto magic=u16(bytes,2,little);big=magic==43;
+        if(magic!=42&&!big)invalid("Thumbnail TIFF magic");
+        if(big&&(u16(bytes,4,little)!=8||u16(bytes,6,little)))invalid("Thumbnail BigTIFF header");
+        field_=big?8:4;count_=big?8:2;entry_=big?20:12;header_=big?16:8;
+        first=integer(bytes,big?8:4,field_,little);
+    }
+    Directory directory(U offset){
+        if(offset<header_||(offset&1))invalid("Thumbnail TIFF directory offset");
+        const auto count=integer(bytes_,offset,count_,little);
+        if(!count||count>remaining_)budget("Thumbnail TIFF entry budget");
+        remaining_-=static_cast<std::uint32_t>(count);
+        (void)at(bytes_,offset+count_,count*entry_+field_);
+        Directory out;out.offset=offset;
+        for(U i=0;i<count;++i){
+            const U p=offset+count_+i*entry_;
+            const unsigned tag=u16(bytes_,p,little);
+            if(!out.entries.emplace(tag,Directory::Entry{u16(bytes_,p+2,little),
+                integer(bytes_,p+4,field_,little),p+4+field_}).second)
+                invalid("Thumbnail duplicate TIFF tag");
+        }
+        out.next=integer(bytes_,offset+count_+count*entry_,field_,little);
+        return out;
+    }
+    U value(const Directory& directory,unsigned tag,U fallback,bool required=false,U index=0) const{
+        const auto found=directory.entries.find(tag);
+        if(found==directory.entries.end()){
+            if(required)invalid("Thumbnail required TIFF tag");
+            return fallback;
+        }
+        const auto& e=found->second;
+        const unsigned size=e.type==3?2:(e.type==4||e.type==13)?4:(big&&(e.type==16||e.type==18))?8:0;
+        if(!size||!e.count||e.count>4096||index>=e.count)invalid("Thumbnail TIFF integer tag");
+        if(tag!=330&&tag!=258&&tag!=339&&e.count!=1)invalid("Thumbnail TIFF scalar count");
+        const U total=e.count*size;
+        const U start=total<=field_?e.field:integer(bytes_,e.field,field_,little);
+        (void)at(bytes_,start,total);
+        return integer(bytes_,start+index*size,size,little);
+    }
+    unsigned orientation(const Directory& d) const{
+        const U result=value(d,274,1);if(result<1||result>8)invalid("Thumbnail EXIF orientation");
+        return static_cast<unsigned>(result);
+    }
+    View range(U start,U size) const{return at(bytes_,start,size);}
+    std::vector<std::uint8_t> selected(U offset) const{
+        std::vector<std::uint8_t> result(bytes_.begin(),bytes_.end());
+        for(unsigned i=0;i<field_;++i)
+            result[(big?8:4)+(little?i:field_-1-i)]=static_cast<std::uint8_t>(offset>>(8*i));
+        return result;
+    }
+};
+struct ExifInfo {unsigned orientation=1;View preview;unsigned preview_orientation=1;};
+ExifInfo exif_info(View bytes,const ThumbnailLimits& limits,bool preview){
+    TiffHeader reader(bytes,limits);if(reader.big)invalid("Thumbnail Exif BigTIFF");
+    const auto primary=reader.directory(reader.first);
+    ExifInfo result;result.orientation=reader.orientation(primary);
+    if(preview&&primary.next){
+        // A bad optional preview does not invalidate an otherwise valid
+        // primary image. It can never influence the primary orientation.
+        try{
+            if(primary.next==reader.first)invalid("Thumbnail Exif cycle");
+            const auto thumb=reader.directory(primary.next);
+            if(reader.value(thumb,259,0)==6&&reader.value(thumb,513,0)&&reader.value(thumb,514,0)){
+                result.preview_orientation=reader.orientation(thumb);
+                result.preview=reader.range(reader.value(thumb,513,0),reader.value(thumb,514,0));
+            }
+        }catch(const ThumbnailError&){result.preview={};}
+    }
+    return result;
+}
+struct JpegHeader {unsigned width{},height{},scans{},orientation=1;View preview;unsigned preview_orientation=1;};
+JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool metadata){
+    if(!starts(bytes,{255,216}))invalid("Thumbnail JPEG SOI");
+    JpegHeader result;std::size_t p=2;bool have_exif=false,done=false;unsigned segments=0;
+    while(p<bytes.size()){
+        if(++segments>limits.metadata_entries)budget("Thumbnail JPEG marker budget");
+        if(bytes[p++]!=255)invalid("Thumbnail JPEG marker");
+        while(p<bytes.size()&&bytes[p]==255)++p;
+        if(p==bytes.size())invalid("Thumbnail JPEG marker end");
+        const auto marker=bytes[p++];
+        if(marker==0xd9){done=true;break;}
+        if(marker==0||marker==0xd8||marker==1||(marker>=0xd0&&marker<=0xd7))invalid("Thumbnail JPEG unexpected marker");
+        const auto size=u16(bytes,p,false);if(size<2)invalid("Thumbnail JPEG segment length");
+        const auto payload=at(bytes,p+2,size-2);p+=size;
+        if(marker==0xc0||marker==0xc1||marker==0xc2){
+            if(result.width||payload.size()<6||payload[0]!=8)invalid("Thumbnail JPEG frame");
+            result.height=u16(payload,1,false);result.width=u16(payload,3,false);
+        }else if(marker>=0xc0&&marker<=0xcf&&marker!=0xc4&&marker!=0xc8&&marker!=0xcc){
+            unsupported("Thumbnail JPEG coding mode");
+        }else if(marker==0xe1&&metadata&&starts(payload,{'E','x','i','f',0,0})){
+            if(have_exif)invalid("Thumbnail duplicate Exif");
+            have_exif=true;
+            const auto exif=exif_info(payload.subspan(6),limits,true);
+            result.orientation=exif.orientation;result.preview=exif.preview;
+            result.preview_orientation=exif.preview_orientation;
+        }
+        if(marker==0xda){
+            if(!result.width||++result.scans>512)invalid("Thumbnail JPEG scan count");
+            while(p<bytes.size()){
+                if(bytes[p]!=255){++p;continue;}
+                const auto start=p++;
+                while(p<bytes.size()&&bytes[p]==255)++p;
+                if(p==bytes.size())invalid("Thumbnail JPEG entropy end");
+                if(bytes[p]==0||(bytes[p]>=0xd0&&bytes[p]<=0xd7)){++p;continue;}
+                p=start;break;
+            }
+        }
+    }
+    if(!done||!result.width||!result.height||!result.scans)invalid("Thumbnail incomplete JPEG");
+    return result;
+}
+unsigned reduction(unsigned width,unsigned height,unsigned edge){
+    unsigned result=1;
+    for(unsigned candidate:{2u,4u,8u})if((std::max(width,height)+candidate-1)/candidate>=edge)result=candidate;
+    return result;
+}
+bool suitable(unsigned width,unsigned height,unsigned orientation,unsigned source_width,unsigned source_height,
+    unsigned source_orientation,unsigned edge){
+    if(orientation>=5)std::swap(width,height);
+    if(source_orientation>=5)std::swap(source_width,source_height);
+    if(std::max(width,height)<std::min(edge,std::max(source_width,source_height)))return false;
+    const U a=U(width)*source_height,b=U(height)*source_width;
+    // Permit only the one-pixel aspect-rounding error of an uncropped preview.
+    return a>b?a-b<=std::max(source_width,source_height):b-a<=std::max(source_width,source_height);
+}
+Image jpeg_image(View bytes,const JpegHeader& header,unsigned edge,const ThumbnailLimits& limits,
+    ThumbnailDecodeInfo& info,bool allow_preview){
+    const auto count=geometry(header.width,header.height,limits.jpeg_coded_pixels,limits);
+    View selected=bytes;auto chosen=header;
+    if(allow_preview&&!header.preview.empty()){
+        try{
+            auto candidate=jpeg_header(header.preview,limits,false);
+            candidate.orientation=header.preview_orientation;
+            if(suitable(candidate.width,candidate.height,candidate.orientation,header.width,header.height,header.orientation,edge)){
+                (void)geometry(candidate.width,candidate.height,limits.source_pixels,limits);
+                chosen=candidate;selected=header.preview;info.path="jpeg-exif-preview";
+            }
+        }catch(const ThumbnailError&){}
+    }
+    (void)count;
+    info.jpeg_denominator=reduction(chosen.width,chosen.height,edge);
+    (void)geometry((chosen.width+info.jpeg_denominator-1)/info.jpeg_denominator,
+        (chosen.height+info.jpeg_denominator-1)/info.jpeg_denominator,limits.source_pixels,limits);
+    const auto pixels=U(chosen.width)*chosen.height;
+    if(chosen.scans>limits.decode_work_pixels/pixels)budget("Thumbnail JPEG scan work budget");
+    work(info.admitted_work_pixels,pixels*chosen.scans,limits);
+    info.orientation=chosen.orientation;
+    if(info.path.empty())info.path=info.jpeg_denominator==1?"jpeg-native":"jpeg-reduced-idct";
+    return decode_jpeg_reduced(selected,info.jpeg_denominator);
+}
+bool tiff_alpha(const TiffHeader& reader,const Directory& d){
+    // Match decode_tiff's sample/ExtraSamples contract before using another
+    // IFD. An absent, malformed or unsupported alpha declaration is never
+    // treated as an interchangeable opaque preview. The pixel decoder still
+    // validates the selected compression, strips/tiles and sample values.
+    auto tag=[&](unsigned id,U fallback,bool required=false,U count=1,U index=0){
+        const auto found=d.entries.find(id);
+        if(found==d.entries.end()){
+            if(required)invalid("Thumbnail TIFF required sample tag");
+            return fallback;
+        }
+        const auto& entry=found->second;
+        if(entry.count!=count||(entry.type!=3&&entry.type!=4&&!(reader.big&&entry.type==16)))
+            invalid("Thumbnail TIFF sample tag type/count");
+        return reader.value(d,id,fallback,true,index);
+    };
+    const U photo=tag(262,0,true),compression=tag(259,1),spp=tag(277,1);
+    const bool jpeg=compression==7,fax=compression==2||compression==3||compression==4,cmyk=photo==5;
+    if(photo>3&&!cmyk&&!(jpeg&&photo==6))unsupported("Thumbnail TIFF photometric scope");
+    if(jpeg&&photo==3)unsupported("Thumbnail TIFF JPEG palette scope");
+    const U channels=cmyk?4:photo==2||photo==6?3:1;
+    U alpha=0;
+    if(const auto extra=d.entries.find(338);extra!=d.entries.end()){
+        if(photo==3||cmyk||spp!=channels+1||extra->second.type!=3)
+            invalid("Thumbnail TIFF alpha sample layout");
+        alpha=tag(338,0,true);
+        if((alpha!=1&&alpha!=2)||(photo==0&&alpha==1)||jpeg||fax)
+            unsupported("Thumbnail TIFF alpha interpretation");
+    }else if(spp!=channels)invalid("Thumbnail TIFF undeclared extra sample");
+    const U depth=tag(258,1,false,spp);
+    for(U index=0;index<spp;++index){
+        if(tag(258,1,false,spp,index)!=depth||tag(339,1,false,spp,index)!=1)
+            unsupported("Thumbnail TIFF sample depth/format");
+    }
+    if(photo==2||cmyk){if(depth!=8&&depth!=16)unsupported("Thumbnail TIFF color sample depth");}
+    else if(depth!=1&&depth!=2&&depth!=4&&depth!=8&&!(photo<=1&&depth==16))
+        unsupported("Thumbnail TIFF sample depth");
+    if(alpha&&depth!=8&&depth!=16)unsupported("Thumbnail TIFF alpha sample depth");
+    const U planar=tag(284,1);
+    if(planar!=1&&planar!=2)unsupported("Thumbnail TIFF planar layout");
+    return alpha!=0;
+}
+Image tiff_image(View bytes,unsigned edge,const ThumbnailLimits& limits,ThumbnailDecodeInfo& info){
+    TiffHeader reader(bytes,limits);auto primary=reader.directory(reader.first);
+    const auto pw=reader.value(primary,256,0,true),ph=reader.value(primary,257,0,true);
+    (void)geometry(pw,ph,limits.jpeg_coded_pixels,limits);
+    const bool primary_alpha=tiff_alpha(reader,primary);
+    const auto primary_orientation=reader.orientation(primary);
+    info.source_width=static_cast<unsigned>(pw);info.source_height=static_cast<unsigned>(ph);
+    std::vector<U> pending;
+    if(primary.next)pending.push_back(primary.next);
+    if(const auto sub=primary.entries.find(330);sub!=primary.entries.end()){
+        if(sub->second.count>15)budget("Thumbnail TIFF preview directory budget");
+        for(U i=0;i<sub->second.count;++i)pending.push_back(reader.value(primary,330,0,true,i));
+    }
+    U chosen=reader.first,cw=pw,ch=ph;
+    std::set<U> visited{reader.first};
+    for(std::size_t index=0;index<pending.size();++index){
+        if(visited.size()>=16)budget("Thumbnail TIFF directory budget");
+        if(!pending[index]||!visited.insert(pending[index]).second)invalid("Thumbnail TIFF directory cycle");
+        const auto d=reader.directory(pending[index]);
+        if(d.next)pending.push_back(d.next);
+        if(reader.value(d,254,0)!=1)continue; // exactly reduced image, not mask/page/unknown flags
+        const U w=reader.value(d,256,0,true),h=reader.value(d,257,0,true);
+        (void)geometry(w,h,limits.jpeg_coded_pixels,limits);
+        if(w*h>=cw*ch||w*h>limits.source_pixels)continue;
+        try{
+            if(tiff_alpha(reader,d)!=primary_alpha)continue;
+        }catch(const ThumbnailError&){continue;} // unusable optional alpha metadata
+        if(suitable(static_cast<unsigned>(w),static_cast<unsigned>(h),reader.orientation(d),
+            static_cast<unsigned>(pw),static_cast<unsigned>(ph),primary_orientation,edge)){
+            chosen=d.offset;cw=w;ch=h;
+        }
+    }
+    work(info.admitted_work_pixels,geometry(cw,ch,limits.source_pixels,limits),limits);
+    info.orientation=1; // native TIFF applies the selected IFD's orientation
+    if(chosen==reader.first){info.path="tiff-native";return decode_tiff(bytes);}
+    info.path="tiff-reduced-ifd";
+    const auto selected=reader.selected(chosen); // private copy, no input write
+    return decode_tiff(selected);
+}
+std::size_t gif_first_end(View bytes,const ThumbnailLimits& limits,ThumbnailDecodeInfo& info){
+    const unsigned w=u16(bytes,6,true),h=u16(bytes,8,true);
+    info.source_width=w;info.source_height=h;
+    work(info.admitted_work_pixels,geometry(w,h,limits.source_pixels,limits),limits);
+    (void)at(bytes,0,13);std::size_t p=13;
+    if(bytes[10]&128)p+=3u*(2u<<(bytes[10]&7));
+    (void)at(bytes,0,p);
+    unsigned frames=0,blocks=0;std::size_t first=0;bool trailer=false;
+    auto subblocks=[&]{
+        for(;;){
+            if(++blocks>limits.metadata_entries)budget("Thumbnail GIF block budget");
+            const auto count=at(bytes,p++,1)[0];if(!count)break;
+            (void)at(bytes,p,count);p+=count;
+        }
+    };
+    while(p<bytes.size()){
+        const auto marker=bytes[p++];
+        if(marker==0x3b){trailer=true;break;}
+        if(marker==0x21){(void)at(bytes,p++,1);subblocks();continue;}
+        if(marker!=0x2c)invalid("Thumbnail GIF block marker");
+        if(++frames>limits.frames)budget("Thumbnail GIF frame budget");
+        const auto d=at(bytes,p,9);p+=9;
+        const unsigned x=u16(d,0,true),y=u16(d,2,true),fw=u16(d,4,true),fh=u16(d,6,true);
+        if(!fw||!fh||x>w||y>h||fw>w-x||fh>h-y)invalid("Thumbnail GIF rectangle");
+        if(d[8]&128){const auto size=3u*(2u<<(d[8]&7));(void)at(bytes,p,size);p+=size;}
+        (void)at(bytes,p++,1);subblocks();
+        if(!first){first=p;work(info.admitted_work_pixels,U(fw)*fh,limits);}
+    }
+    if(!trailer||p!=bytes.size()||!first)invalid("Thumbnail GIF trailer");
+    return first;
+}
+void bmff_budget(const HeifTyped& typed,std::uint32_t selected,const ThumbnailLimits& limits,ThumbnailDecodeInfo& info){
+    if(typed.graph.items.items.size()>limits.metadata_entries||typed.graph.associations.size()>limits.metadata_entries)
+        budget("Thumbnail BMFF metadata budget");
+    std::map<std::uint32_t,HeifSpatial> sizes;
+    for(const auto& association:typed.graph.associations){
+        if(!association.property_index)continue;
+        if(association.property_index>typed.values.size())invalid("Thumbnail BMFF property index");
+        if(const auto* spatial=std::get_if<HeifSpatial>(&typed.values[association.property_index-1])){
+            if(!sizes.emplace(association.item_id,*spatial).second)invalid("Thumbnail duplicate BMFF spatial property");
+            if(association.item_id==typed.graph.items.primary_id){
+                info.source_width=spatial->width;info.source_height=spatial->height;
+            }
+        }
+    }
+    std::size_t references=0;
+    for(const auto& reference:typed.graph.references){
+        if(reference.to.size()>limits.metadata_entries-references)budget("Thumbnail BMFF reference budget");
+        references+=reference.to.size();
+    }
+    // Traverse only selected native image/opacity/tile dependencies. Charging
+    // every occurrence also bounds repeated grid tiles; unselected full-size
+    // masters do not defeat the purpose of an embedded thumbnail.
+    std::vector<std::pair<std::uint32_t,unsigned>> pending{{selected,0}};
+    for(std::size_t index=0;index<pending.size();++index){
+        const auto [id,depth]=pending[index];
+        if(depth>2||pending.size()>limits.metadata_entries)budget("Thumbnail BMFF graph work budget");
+        const auto found=sizes.find(id);if(found==sizes.end())invalid("Thumbnail BMFF selected geometry");
+        work(info.admitted_work_pixels,geometry(found->second.width,found->second.height,limits.source_pixels,limits),limits);
+        for(const auto& reference:typed.graph.references){
+            if(reference.type==fourcc('d','i','m','g')&&reference.from==id)
+                for(auto child:reference.to)pending.emplace_back(child,depth+1);
+            if(reference.type==fourcc('a','u','x','l')&&std::find(reference.to.begin(),reference.to.end(),id)!=reference.to.end())
+                pending.emplace_back(reference.from,depth+1);
+        }
+    }
+    if(!info.source_width)invalid("Thumbnail missing primary geometry");
+}
+HeifSpatial transformed_size(const HeifDirectProperties& properties){
+    std::vector<HeifValue> transforms;transforms.reserve(properties.transforms.size());
+    for(const auto* value:properties.transforms)transforms.push_back(*value);
+    const auto size=validate_avif_transforms(properties.spatial->width,properties.spatial->height,transforms);
+    return {size.width,size.height};
+}
+std::uint32_t heif_thumbnail(const HeifTyped& typed,unsigned edge,const ThumbnailLimits& limits){
+    const auto primary=typed.graph.items.primary_id;
+    const auto* master=typed.graph.items.find(primary);
+    if(!master)invalid("Thumbnail HEIF primary");
+    const auto main=select_heif_image_properties(typed,primary,master->type==fourcc('g','r','i','d'));
+    (void)geometry(main.spatial->width,main.spatial->height,limits.jpeg_coded_pixels,limits);
+    const auto display=transformed_size(main);
+    const bool master_alpha=select_heif_alpha(typed,primary)!=0;
+    U selected_pixels=U(main.spatial->width)*main.spatial->height;std::uint32_t selected=primary;
+    for(const auto& relation:typed.graph.references){
+        // ISO HEIF thmb points from the thumbnail to the master image.
+        if(relation.type!=fourcc('t','h','m','b')||relation.from==primary||
+           relation.to!=std::vector<std::uint32_t>{primary})continue;
+        const auto id=relation.from;const auto* item=typed.graph.items.find(id);
+        if(!item||!item->located||item->type!=fourcc('h','v','c','1'))continue;
+        try{
+            const auto props=select_heif_image_properties(typed,id,false);
+            const U count=geometry(props.spatial->width,props.spatial->height,limits.source_pixels,limits);
+            if(count>=selected_pixels)continue;
+            const auto alpha=select_heif_alpha(typed,id);
+            if((alpha!=0)!=master_alpha)continue;
+            const auto size=transformed_size(props);
+            if(!suitable(size.width,size.height,1,display.width,display.height,1,edge))continue;
+            unsigned links=0;
+            for(const auto& reference:typed.graph.references){
+                const bool touches=reference.from==id||reference.from==alpha||
+                    std::find(reference.to.begin(),reference.to.end(),id)!=reference.to.end()||
+                    (alpha&&std::find(reference.to.begin(),reference.to.end(),alpha)!=reference.to.end());
+                if(!touches)continue;
+                if(reference.type==fourcc('t','h','m','b')&&reference.from==id&&reference.to==std::vector<std::uint32_t>{primary}){++links;continue;}
+                if(alpha&&reference.type==fourcc('a','u','x','l')&&reference.from==alpha&&reference.to==std::vector<std::uint32_t>{id})continue;
+                if(reference.type==fourcc('c','d','s','c')&&reference.from!=id&&reference.from!=alpha){
+                    const auto* metadata=typed.graph.items.find(reference.from);
+                    if(metadata&&(metadata->type==fourcc('E','x','i','f')||metadata->type==fourcc('m','i','m','e')))continue;
+                }
+                unsupported("Thumbnail HEIF preview dependency scope");
+            }
+            if(links!=1)continue;
+            // Native selected-item decoding retains its own hvcC/SPS, color,
+            // auxiliary opacity and ordered transform checks. No properties
+            // are inherited or removed from the supplied immutable graph.
+            selected=id;selected_pixels=count;
+        }catch(const ThumbnailError&){}
+        catch(const HeifUnsupported&){}
+    }
+    return selected;
+}
+} // namespace
+DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const ThumbnailLimits& limits,
+    ThumbnailCancellation cancellation){
+    cancellation.check();
+    if(!requested_edge)invalid("Thumbnail requested edge is zero");
+    if(!limits.output_edge||limits.output_edge>1024||!limits.source_axis||limits.source_axis>65536||
+       !limits.source_pixels||limits.source_pixels>16ULL*1024*1024||!limits.jpeg_coded_pixels||
+       limits.jpeg_coded_pixels>64ULL*1024*1024||!limits.decode_work_pixels||
+       limits.decode_work_pixels>256ULL*1024*1024||!limits.metadata_entries||
+       limits.metadata_entries>4096||!limits.frames||limits.frames>4096)
+        budget("Thumbnail invalid admission configuration");
+    if(bytes.empty())invalid("Thumbnail empty input");
+    if(bytes.size()>limits.input_bytes||limits.input_bytes>64ULL*1024*1024)
+        budget("Thumbnail encoded input budget");
+    const auto edge=std::min(requested_edge,limits.output_edge);
+    ThumbnailDecodeInfo info;Image image;
+    if(starts(bytes,{255,216})){
+        info.format="JPEG";const auto header=jpeg_header(bytes,limits,true);
+        info.source_width=header.width;info.source_height=header.height;
+        cancellation.check();image=jpeg_image(bytes,header,edge,limits,info,true);
+    }else if(starts(bytes,{'B','M'})){
+        info.format="BMP";info.path="bmp-native";
+        const auto dib=u32(bytes,14,true);
+        U w=0,h=0;
+        if(dib==12){w=u16(bytes,18,true);h=u16(bytes,20,true);}
+        else{
+            const auto sw=std::bit_cast<std::int32_t>(u32(bytes,18,true));
+            const auto sh=std::bit_cast<std::int32_t>(u32(bytes,22,true));
+            if(sw<=0||!sh)invalid("Thumbnail BMP geometry");
+            w=static_cast<U>(sw);h=static_cast<U>(sh<0?-std::int64_t(sh):sh);
+        }
+        work(info.admitted_work_pixels,geometry(w,h,limits.source_pixels,limits),limits);
+        info.source_width=static_cast<unsigned>(w);info.source_height=static_cast<unsigned>(h);image=decode_bmp(bytes);
+    }else if(starts(bytes,{137,80,78,71,13,10,26,10})){
+        info.format="PNG";info.path="png-default-image";
+        info.source_width=u32(bytes,16,false);info.source_height=u32(bytes,20,false);
+        work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,limits.source_pixels,limits),limits);
+        const bool animated=has_apng_control(bytes);
+        bool have_exif=false,have_idat=false,first_frame_control=false;unsigned chunks=0,frames=0;
+        U retained_pixels=0;
+        for(std::size_t p=8;p<bytes.size();){
+            if(++chunks>limits.metadata_entries)budget("Thumbnail PNG chunk budget");
+            const auto n=u32(bytes,p,false);const auto type=at(bytes,p+4,4);const auto payload=at(bytes,p+8,U(n)+4).first(n);
+            if(starts(type,{'e','X','I','f'})){
+                if(have_exif)invalid("Thumbnail duplicate PNG Exif");
+                have_exif=true;
+                info.orientation=exif_info(payload,limits,false).orientation;
+            }
+            if(animated&&starts(type,{'f','c','T','L'})){
+                if(++frames>limits.frames||payload.size()!=26)budget("Thumbnail APNG frame budget");
+                if(!have_idat)first_frame_control=true;
+                const auto count=geometry(u32(payload,4,false),u32(payload,8,false),limits.source_pixels,limits);
+                if(count>limits.source_pixels-retained_pixels)budget("Thumbnail APNG retained raster budget");
+                retained_pixels+=count;work(info.admitted_work_pixels,count,limits);
+            }
+            if(animated&&!have_idat&&starts(type,{'I','D','A','T'})){
+                have_idat=true;
+                if(!first_frame_control){
+                    const auto count=U(info.source_width)*info.source_height;
+                    if(count>limits.source_pixels-retained_pixels)budget("Thumbnail APNG poster budget");
+                    retained_pixels+=count;
+                }
+            }
+            p+=std::size_t(n)+12;
+        }
+        if(!animated)image=decode_png(bytes);
+        else{
+            // The maintained APNG parser validates every frame. Until a
+            // shared selected-frame API is qualified, retain at most 16 Mi
+            // pixels across all frames/poster; do not claim a partial decode.
+            info.path="apng-default-bounded";
+            auto animation=decode_apng(bytes);
+            image=animation.default_is_frame?std::move(animation.frames.front().image):std::move(animation.poster);
+        }
+    }else if(starts(bytes,{'G','I','F','8','7','a'})||starts(bytes,{'G','I','F','8','9','a'})){
+        info.format="GIF";info.path="gif-first-frame";
+        const auto end=gif_first_end(bytes,limits,info);
+        std::vector<std::uint8_t> selected(bytes.begin(),bytes.begin()+static_cast<std::ptrdiff_t>(end));selected.push_back(0x3b);
+        const auto gif=decode_gif(selected);GifCanvas canvas(gif);image=canvas.show(gif.frames.front());
+    }else if(has_webp_signature(bytes)){
+        info.format="WebP";info.path="webp-first-frame";
+        const auto container=parse_webp(bytes);
+        info.source_width=container.width;info.source_height=container.height;
+        work(info.admitted_work_pixels,geometry(container.width,container.height,limits.source_pixels,limits),limits);
+        if(container.frames.empty()||container.frames.size()>limits.frames)budget("Thumbnail WebP frame budget");
+        const auto& frame=container.frames.front();
+        work(info.admitted_work_pixels,geometry(frame.width,frame.height,limits.source_pixels,limits),limits);
+        if(container.exif){
+            auto exif=at(bytes,container.exif->offset,container.exif->size);
+            if(starts(exif,{'E','x','i','f',0,0}))exif=exif.subspan(6);
+            info.orientation=exif_info(exif,limits,false).orientation;
+        }
+        auto first=decode_webp_frame(bytes,frame);
+        if(!container.animated)image=std::move(first);
+        else{
+            WebpCanvas canvas(container.width,container.height);
+            image=canvas.show({std::move(first),frame.x,frame.y,frame.duration_ms,
+                frame.dispose_background,frame.no_blend,frame.codec,frame.alpha_hint});
+        }
+    }else if(starts(bytes,{'I','I',42,0})||starts(bytes,{'I','I',43,0})||
+             starts(bytes,{'M','M',0,42})||starts(bytes,{'M','M',0,43})){
+        info.format="TIFF";image=tiff_image(bytes,edge,limits,info);
+    }else if(bytes.size()>=8&&starts(bytes.subspan(4),{'f','t','y','p'})){
+        const auto container=parse_bmff(bytes);
+        if(container.sequence_brand||(!container.av1_brand&&!container.heif_brand))unsupported("Thumbnail BMFF codec/sequence scope");
+        info.orientation=1;info.path="bmff-native-primary";
+        cancellation.check();
+        if(container.av1_brand){
+            info.format="AVIF";
+            auto result=decode_avif_thumbnail(bytes,edge,limits,cancellation);
+            info.source_width=result.source_width;info.source_height=result.source_height;
+            info.admitted_work_pixels=result.admitted_work_pixels;
+            if(result.embedded)info.path="avif-thumbnail-item";
+            image=std::move(result.image);
+        }else{
+            const auto typed=parse_heif_typed(bytes);
+            info.format="HEIF";const auto selected=heif_thumbnail(typed,edge,limits);
+            bmff_budget(typed,selected,limits,info);
+            if(selected!=typed.graph.items.primary_id)info.path="heif-thumbnail-item";
+            image=decode_heif_image(bytes,typed,selected);
+        }
+    }else unsupported("Thumbnail image signature");
+    cancellation.check();
+    info.decoded_width=image.width;info.decoded_height=image.height;
+    return {make_thumbnail(image,edge,info.orientation,limits,cancellation),info};
+}
+} // namespace cpv

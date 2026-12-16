@@ -9,10 +9,12 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <aclapi.h>
+#include <sddl.h>
 #include "install_state.hpp"
 #include "format_registry.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <cwctype>
 #include <map>
 #include <memory>
@@ -104,24 +106,67 @@ std::wstring final_name(HANDLE file){
 // Holding every ancestor without FILE_SHARE_DELETE prevents directory rename
 // or substitution for the lifetime of a transaction. Reparse points, including
 // symlinks and junctions, are never followed.
+struct LocalSecurity {
+    PSECURITY_DESCRIPTOR value{};
+    explicit LocalSecurity(const wchar_t* sddl){
+        if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl,SDDL_REVISION_1,&value,nullptr))
+            fail("Cannot create installation permissions",GetLastError());
+    }
+    ~LocalSecurity(){LocalFree(value);}
+};
+void require_protected_directory(HANDLE directory,bool leaf){
+    PSID owner{};PACL acl{};PSECURITY_DESCRIPTOR descriptor{};
+    if(GetSecurityInfo(directory,SE_FILE_OBJECT,OWNER_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION,
+        &owner,nullptr,&acl,nullptr,&descriptor)!=ERROR_SUCCESS)fail("Cannot read folder permissions");
+    struct Release{PSECURITY_DESCRIPTOR p;~Release(){LocalFree(p);}} release{descriptor};
+    auto trusted=[](PSID sid){
+        if(!sid||!IsValidSid(sid))return false;
+        if(IsWellKnownSid(sid,WinBuiltinAdministratorsSid)||IsWellKnownSid(sid,WinLocalSystemSid))return true;
+        // Windows Modules Installer owns the system Program Files directory.
+        LPWSTR text=nullptr;if(!ConvertSidToStringSidW(sid,&text))return false;
+        const bool ok=std::wstring_view(text)==L"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+        LocalFree(text);return ok;
+    };
+    if(!acl||!trusted(owner))fail("Choose a folder managed by administrators, such as Program Files");
+    const DWORD unsafe=GENERIC_WRITE|GENERIC_ALL|DELETE|WRITE_DAC|WRITE_OWNER|FILE_DELETE_CHILD|
+        (leaf?(FILE_ADD_FILE|FILE_ADD_SUBDIRECTORY|FILE_WRITE_ATTRIBUTES|FILE_WRITE_EA):0);
+    for(DWORD i=0;i<acl->AceCount;++i){
+        void* raw{};if(!GetAce(acl,i,&raw))fail("Cannot inspect installation folder access");
+        auto ace=static_cast<ACCESS_ALLOWED_ACE*>(raw);
+        if(ace->Header.AceFlags&INHERIT_ONLY_ACE)continue;
+        if(ace->Header.AceType==ACCESS_DENIED_ACE_TYPE)continue;
+        if(ace->Header.AceType!=ACCESS_ALLOWED_ACE_TYPE||
+           ((ace->Mask&unsafe)&&!trusted(&ace->SidStart)))
+            fail("The installation folder must not be writable or replaceable by standard users");
+    }
+}
 struct Directories {
     std::vector<Handle> held;
     std::vector<fs::path> created;
-    explicit Directories(const fs::path& path,bool create){
+    explicit Directories(const fs::path& path,bool create,bool machine=false,bool private_leaf=false){
         const auto p=canonical_local(path);fs::path current=p.root_path();
         auto hold=[&](const fs::path& item){
-            Handle h(CreateFileW(item.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+            Handle h(CreateFileW(item.c_str(),FILE_READ_ATTRIBUTES|((machine||private_leaf)?READ_CONTROL:0),FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
             if(!h.valid())fail("Cannot lock installation directory",GetLastError());
             BY_HANDLE_FILE_INFORMATION i{};
             if(!GetFileInformationByHandle(h.h,&i)||(i.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||!(i.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY))fail("Installation directory is not a plain directory");
             const auto resolved=final_name(h.h);
             if(!equal_path(fs::path(resolved),item))throw std::runtime_error("Installation directory resolves to another path; requested="+path_diagnostic(item.native())+"; resolved="+path_diagnostic(resolved));
+            if(machine||(private_leaf&&equal_path(item,p)))require_protected_directory(h.h,equal_path(item,p));
             held.push_back(std::move(h));
         };
         hold(current);
         for(const auto& part:p.relative_path()){
             current/=part;auto a=attributes(current);
-            if(!a){if(!create||!CreateDirectoryW(current.c_str(),nullptr))fail("Cannot create installation directory",GetLastError());created.push_back(current);}
+            if(!a){
+                if(!create)fail("Installation directory is missing");
+                if(machine){
+                    LocalSecurity sd(L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;BU)");
+                    SECURITY_ATTRIBUTES security{sizeof(security),sd.value,FALSE};
+                    if(!CreateDirectoryW(current.c_str(),&security))fail("Cannot create protected installation folder",GetLastError());
+                }else if(!CreateDirectoryW(current.c_str(),nullptr))fail("Cannot create installation directory",GetLastError());
+                created.push_back(current);
+            }
             hold(current);
         }
     }
@@ -148,10 +193,10 @@ void cleanup_trace(const char* action,const char* stage,DWORD error=ERROR_SUCCES
 bool cleanup_failure(const char* action,const char* stage,DWORD error,const char* detail="") noexcept {cleanup_trace(action,stage,error,detail);return false;}
 struct Mutex {
     Handle value;
-    explicit Mutex(const fs::path& path){
+    explicit Mutex(const fs::path& path,bool machine=false){
         auto s=path.native();for(auto& c:s)c=static_cast<wchar_t>(std::towlower(c));
         auto hash=sha256({reinterpret_cast<const std::uint8_t*>(s.data()),s.size()*sizeof(wchar_t)});
-        const auto name=L"Local\\CPV.Install."+widen(hash);
+        const auto name=machine?std::wstring(L"Global\\CPV.Install.Machine"):L"Local\\CPV.Install."+widen(hash);
         value=Handle(CreateMutexW(nullptr,FALSE,name.c_str()));if(!value.valid())fail("Cannot serialize installation",GetLastError());
         const auto wait=WaitForSingleObject(value.h,0);if(wait!=WAIT_OBJECT_0&&wait!=WAIT_ABANDONED)fail("Another installation or update is active");
     }
@@ -215,18 +260,19 @@ FileRecord record(std::wstring name,std::span<const std::uint8_t> data){return {
 bool matches(const fs::path& path,const FileRecord& expected){
     if(!attributes(path))return false;const auto bytes=read_file(path,payload_limit);return bytes.size()==expected.bytes&&sha256(bytes)==expected.hash;
 }
-void remove_exact(const fs::path& path,const FileRecord& expected){if(!matches(path,expected))fail("Refusing to remove a changed installation file");if(!DeleteFileW(path.c_str()))fail("Cannot remove installation file; close applications using it",GetLastError());}
+void remove_exact(const fs::path& path,const FileRecord& expected){if(!matches(path,expected))fail("Refusing to remove a changed installation file");if(!DeleteFileW(path.c_str()))fail(path.filename()==fs::path(thumbnail_filename)?"Cannot remove the Windows thumbnail provider; it may still be in use. Retry after applications release it":"Cannot remove installation file; close applications using it",GetLastError());}
 void replace_file(const fs::path& destination,const fs::path& staged,bool exists){
-    if(exists){if(!ReplaceFileW(destination.c_str(),staged.c_str(),nullptr,0,nullptr,nullptr))fail("Cannot replace installation file; close applications using it",GetLastError());}
+    if(exists){if(!ReplaceFileW(destination.c_str(),staged.c_str(),nullptr,0,nullptr,nullptr))fail(destination.filename()==fs::path(thumbnail_filename)?"Cannot replace the Windows thumbnail provider; it may still be in use. Retry after applications release it":"Cannot replace installation file; close applications using it",GetLastError());}
     else if(!MoveFileExW(staged.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH))fail("Cannot publish staged installation file",GetLastError());
 }
+HKEY registry_root(const Environment& env){return env.machine_scope()?HKEY_LOCAL_MACHINE:HKEY_CURRENT_USER;}
 std::wstring full_key(const Environment& env,std::wstring_view key){
     if(!key.starts_with(L"Software\\")||key.size()>512||key.find(L"..")!=std::wstring_view::npos||key.find(L'/')!=std::wstring_view::npos)fail("Invalid installer registry path");
     return env.registry_prefix().empty()?std::wstring(key):env.registry_prefix()+L"\\"+std::wstring(key);
 }
 bool key_exists(const Environment& env,std::wstring_view name){
     const auto path=full_key(env,name);Key k;
-    auto e=RegOpenKeyExW(HKEY_CURRENT_USER,path.c_str(),REG_OPTION_OPEN_LINK,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&k.h);
+    auto e=RegOpenKeyExW(registry_root(env),path.c_str(),REG_OPTION_OPEN_LINK,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&k.h);
     if(e==ERROR_FILE_NOT_FOUND||e==ERROR_PATH_NOT_FOUND)return false;if(e!=ERROR_SUCCESS)fail("Cannot inspect application registration",e);
     DWORD type=0,size=0;e=RegQueryValueExW(k.h,L"SymbolicLinkValue",nullptr,&type,nullptr,&size);
     if(e==ERROR_SUCCESS&&type==REG_LINK)fail("Registry symbolic links are not permitted");return true;
@@ -239,7 +285,7 @@ void check_registry_path(const Environment& env,std::wstring_view key){
 }
 std::optional<RegistryData> query(const Environment& env,std::wstring_view key,std::wstring_view name){
     check_registry_path(env,key);const auto path=full_key(env,key);Key k;
-    auto e=RegOpenKeyExW(HKEY_CURRENT_USER,path.c_str(),REG_OPTION_OPEN_LINK,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&k.h);
+    auto e=RegOpenKeyExW(registry_root(env),path.c_str(),REG_OPTION_OPEN_LINK,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&k.h);
     if(e==ERROR_FILE_NOT_FOUND||e==ERROR_PATH_NOT_FOUND)return std::nullopt;if(e!=ERROR_SUCCESS)fail("Cannot read application registration",e);
     RegistryData d;DWORD type=0,size=0;e=RegQueryValueExW(k.h,std::wstring(name).c_str(),nullptr,&type,nullptr,&size);
     if(e==ERROR_FILE_NOT_FOUND)return std::nullopt;if(e!=ERROR_SUCCESS||size>65536)fail("Invalid or oversized registration value",e);
@@ -250,11 +296,11 @@ std::optional<RegistryData> query(const Environment& env,std::wstring_view key,s
 void put(const Environment& env,std::wstring_view key,std::wstring_view name,const std::optional<RegistryData>& value){
     check_registry_path(env,key);const auto path=full_key(env,key);Key k;LSTATUS e=0;
     if(value){
-        DWORD disposition=0;e=RegCreateKeyExW(HKEY_CURRENT_USER,path.c_str(),0,nullptr,REG_OPTION_NON_VOLATILE,KEY_SET_VALUE|KEY_WOW64_64KEY,nullptr,&k.h,&disposition);
+        DWORD disposition=0;e=RegCreateKeyExW(registry_root(env),path.c_str(),0,nullptr,REG_OPTION_NON_VOLATILE,KEY_SET_VALUE|KEY_WOW64_64KEY,nullptr,&k.h,&disposition);
         if(e!=ERROR_SUCCESS)fail("Cannot create application registration",e);
         e=RegSetValueExW(k.h,std::wstring(name).c_str(),0,value->type,value->bytes.data(),static_cast<DWORD>(value->bytes.size()));
     }else{
-        e=RegOpenKeyExW(HKEY_CURRENT_USER,path.c_str(),REG_OPTION_OPEN_LINK,KEY_SET_VALUE|KEY_WOW64_64KEY,&k.h);
+        e=RegOpenKeyExW(registry_root(env),path.c_str(),REG_OPTION_OPEN_LINK,KEY_SET_VALUE|KEY_WOW64_64KEY,&k.h);
         if(e==ERROR_FILE_NOT_FOUND||e==ERROR_PATH_NOT_FOUND)return;if(e!=ERROR_SUCCESS)fail("Cannot open owned registration",e);
         e=RegDeleteValueW(k.h,std::wstring(name).c_str());if(e==ERROR_FILE_NOT_FOUND)return;
     }
@@ -266,7 +312,13 @@ RegistryData string_value(std::wstring_view s){
     for(std::size_t i=0;i<s.size();++i){d.bytes[i*2]=static_cast<std::uint8_t>(s[i]);d.bytes[i*2+1]=static_cast<std::uint8_t>(static_cast<unsigned>(s[i])>>8);}return d;
 }
 RegistryData dword_value(DWORD value){RegistryData d;d.type=REG_DWORD;for(unsigned i=0;i<4;++i)d.bytes.push_back(static_cast<std::uint8_t>(value>>(i*8)));return d;}
-std::vector<RegistryRecord> registration(const fs::path& root,const Version& version,std::string_view owner,bool associations){
+std::wstring thumbnail_class_key(){return L"Software\\Classes\\CLSID\\"+std::wstring(thumbnail_clsid);}
+std::wstring thumbnail_key(std::wstring_view extension){return L"Software\\Classes\\"+std::wstring(extension)+L"\\shellex\\"+std::wstring(thumbnail_slot);}
+std::vector<std::wstring> thumbnail_extensions(bool eligible_only){
+    std::vector<std::wstring> extensions;for(const auto& format:cpv::registered_formats)if(!eligible_only||format.thumbnail_eligible)extensions.emplace_back(format.extension);
+    std::sort(extensions.begin(),extensions.end());return extensions;
+}
+std::vector<RegistryRecord> registration(const fs::path& root,const Version& version,std::string_view owner,bool associations,std::uint32_t components=viewer_component,std::span<const std::wstring> extensions={},std::uint32_t schema=2,AssociationSet selected=all_associations()){
     std::vector<RegistryRecord> values;const auto viewer=root/fs::path(viewer_filename),setup=root/fs::path(setup_filename);
     const auto command=quote_argument(viewer.native())+L" \"%1\"";
     auto add=[&](std::wstring key,std::wstring name,RegistryData data){values.push_back({std::move(key),std::move(name),std::move(data)});};
@@ -275,7 +327,7 @@ std::vector<RegistryRecord> registration(const fs::path& root,const Version& ver
     str(uninstall_key,L"DisplayName",L"Classic Photo Viewer");str(uninstall_key,L"Publisher",L"matedwq");str(uninstall_key,L"DisplayVersion",widen(version_string(version)));
     str(uninstall_key,L"InstallLocation",root.native());str(uninstall_key,L"DisplayIcon",quote_argument(viewer.native())+L",0");
     str(uninstall_key,L"UninstallString",quote_argument(setup.native())+L" --uninstall");str(uninstall_key,L"QuietUninstallString",quote_argument(setup.native())+L" --uninstall --quiet");
-    str(uninstall_key,L"ModifyPath",quote_argument(setup.native())+L" --repair");str(uninstall_key,L"URLInfoAbout",L"https://github.com/matedwq/Classic-Photo-Viewer-UI");add(uninstall_key,L"NoRepair",dword_value(0));add(uninstall_key,L"NoModify",dword_value(0));
+    str(uninstall_key,L"ModifyPath",quote_argument(setup.native())+(schema==1?L" --repair":L""));str(uninstall_key,L"URLInfoAbout",L"https://github.com/matedwq/Classic-Photo-Viewer-UI");add(uninstall_key,L"NoRepair",dword_value(0));add(uninstall_key,L"NoModify",dword_value(0));
     if(associations){
         str(capability_key,L"ApplicationName",app_registration);str(capability_key,L"ApplicationDescription",L"Native read-only image viewer");str(capability_key,L"ApplicationIcon",quote_argument(viewer.native())+L",0");
         str(L"Software\\RegisteredApplications",app_registration,capability_key);
@@ -285,17 +337,38 @@ std::vector<RegistryRecord> registration(const fs::path& root,const Version& ver
         str(app,L"FriendlyAppName",app_registration);str(app+L"\\shell\\open\\command",L"",command);
         const auto app_path=L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\"+std::wstring(viewer_filename);
         str(app_path,L"",viewer.native());
-        for(const auto& format:cpv::registered_formats){
+        for(std::size_t i=0;i<cpv::registered_formats.size();++i){
+            if(!selected.test(i))continue;
+            const auto& format=cpv::registered_formats[i];
             str(std::wstring(capability_key)+L"\\FileAssociations",std::wstring(format.extension),prog_id);
             add(L"Software\\Classes\\"+std::wstring(format.extension)+L"\\OpenWithProgids",prog_id,RegistryData{REG_NONE,{}});
             str(app+L"\\SupportedTypes",std::wstring(format.extension),L"");
         }
     }
+    if(components&thumbnail_component){
+        const auto key=thumbnail_class_key();str(key,L"",L"Classic Photo Viewer Thumbnail Provider");
+        str(key+L"\\InprocServer32",L"",(root/fs::path(thumbnail_filename)).native());str(key+L"\\InprocServer32",L"ThreadingModel",L"Apartment");
+        for(const auto& extension:extensions)str(thumbnail_key(extension),L"",thumbnail_clsid);
+    }
     return values;
 }
 bool registry_identity(const RegistryRecord& a,const RegistryRecord& b){return a.key==b.key&&a.name==b.name;}
+AssociationSet owned_associations(const State& state){
+    AssociationSet selected;
+    const auto key=std::wstring(capability_key)+L"\\FileAssociations";
+    for(const auto& record:state.registry){
+        if(record.key!=key)continue;
+        for(std::size_t i=0;i<cpv::registered_formats.size();++i)
+            if(record.name==cpv::registered_formats[i].extension)selected.set(i);
+    }
+    return selected;
+}
 void validate_owned_state(const State& state,const fs::path& root){
-    if(!equal_path(fs::path(state.directory),root)||state.components!=viewer_component||state.registry!=registration(root,state.version,state.owner,state.associations))fail("Installation ownership state does not match this application and directory");
+    const auto selected=owned_associations(state);
+    if(state.associations!=selected.any()||(state.schema==1&&state.associations&&!selected.all()))
+        fail("Invalid association inventory in installation state");
+    for(const auto& extension:state.thumbnail_extensions)if(!cpv::registered_extension(extension))fail("Ownership state contains an unsupported thumbnail extension");
+    if(!equal_path(fs::path(state.directory),root)||state.registry!=registration(root,state.version,state.owner,state.associations,state.components,state.thumbnail_extensions,state.schema,selected))fail("Installation ownership state does not match this application and directory");
     std::set<std::wstring> allowed;
     for(const auto& r:state.registry){allowed.insert(r.key);for(std::size_t p=r.key.find(L'\\',9);p!=std::wstring::npos;p=r.key.find(L'\\',p+1))allowed.insert(r.key.substr(0,p));}
     for(const auto& key:state.created_keys)if(!allowed.contains(key))fail("Installation state contains an unrelated registry key");
@@ -314,10 +387,10 @@ std::vector<std::wstring> missing_keys(const Environment& env,const std::vector<
 void remove_empty_keys(const Environment& env,const std::vector<std::wstring>& keys){
     auto ordered=keys;std::sort(ordered.begin(),ordered.end(),[](const auto& a,const auto& b){return a.size()>b.size();});
     for(const auto& key:ordered){
-        const auto path=full_key(env,key);Key k;auto e=RegOpenKeyExW(HKEY_CURRENT_USER,path.c_str(),REG_OPTION_OPEN_LINK,KEY_QUERY_VALUE|KEY_ENUMERATE_SUB_KEYS|KEY_WOW64_64KEY,&k.h);
+        const auto path=full_key(env,key);Key k;auto e=RegOpenKeyExW(registry_root(env),path.c_str(),REG_OPTION_OPEN_LINK,KEY_QUERY_VALUE|KEY_ENUMERATE_SUB_KEYS|KEY_WOW64_64KEY,&k.h);
         if(e==ERROR_FILE_NOT_FOUND||e==ERROR_PATH_NOT_FOUND)continue;if(e!=ERROR_SUCCESS)continue;
         DWORD subkeys=0,values=0;if(RegQueryInfoKeyW(k.h,nullptr,nullptr,nullptr,&subkeys,nullptr,nullptr,&values,nullptr,nullptr,nullptr,nullptr)!=ERROR_SUCCESS||subkeys||values)continue;
-        RegCloseKey(k.h);k.h=nullptr;RegDeleteKeyExW(HKEY_CURRENT_USER,path.c_str(),KEY_WOW64_64KEY,0);
+        RegCloseKey(k.h);k.h=nullptr;RegDeleteKeyExW(registry_root(env),path.c_str(),KEY_WOW64_64KEY,0);
     }
 }
 struct PreparedFile {FileEdit edit;std::optional<std::vector<std::uint8_t>> before,after;};
@@ -330,8 +403,8 @@ void validate_journal_scope(const Journal& j,const fs::path& root,const std::opt
     if(!equal_path(fs::path(j.directory),root))fail("Recovery journal belongs to another directory");
     if(portable){if(j.files.size()!=1||j.files[0].name!=*portable||!j.registry.empty()||!j.created_keys.empty())fail("Portable update journal exceeds its file scope");}
     else {
-        for(const auto& f:j.files)if(f.name!=viewer_filename&&f.name!=setup_filename&&f.name!=state_filename)fail("Recovery journal contains an unrelated file");
-        const auto allowed=registration(root,Version{},std::string(32,'0'),true);std::set<std::wstring> keys;
+        for(const auto& f:j.files)if(f.name!=viewer_filename&&f.name!=setup_filename&&f.name!=thumbnail_filename&&f.name!=state_filename)fail("Recovery journal contains an unrelated file");
+        const auto allowed=registration(root,Version{},std::string(32,'0'),true,viewer_component|thumbnail_component,thumbnail_extensions(false));std::set<std::wstring> keys;
         for(const auto& r:allowed){keys.insert(r.key);for(std::size_t p=r.key.find(L'\\',9);p!=std::wstring::npos;p=r.key.find(L'\\',p+1))keys.insert(r.key.substr(0,p));}
         for(const auto& r:j.registry)if(std::none_of(allowed.begin(),allowed.end(),[&](const auto& a){return a.key==r.key&&a.name==r.name;}))fail("Recovery journal contains unrelated registration");
         for(const auto& k:j.created_keys)if(!keys.contains(k))fail("Recovery journal contains an unrelated key");
@@ -512,14 +585,56 @@ Launched launch(const fs::path& target,const std::wstring& photo,UpdateCleanupHa
     }
 }
 void validate_package(const Package& package){
-    if(package.setup.size()>payload_limit||package.viewer.bytes.size()>payload_limit-package.setup.size())fail("Installer package exceeds its size budget");validate_payload(package.viewer);
+    if(package.setup.size()>payload_limit||package.viewer.bytes.size()>payload_limit-package.setup.size())fail("Installer package exceeds its size budget");
+    if(package.viewer.filename!=viewer_filename)fail("The viewer payload role is invalid");validate_payload(package.viewer);
+    if(package.thumbnail){
+        if(package.thumbnail->bytes.size()>payload_limit-package.setup.size()-package.viewer.bytes.size())fail("Installer package exceeds its size budget");
+        if(package.thumbnail->filename!=thumbnail_filename||package.thumbnail->version!=package.viewer.version)fail("Thumbnail and viewer payload identities differ");validate_payload(*package.thumbnail);
+    }
     const auto pe=inspect_pe(package.setup);
     if(pe.file_version!=package.viewer.version||pe.product_version!=package.viewer.version||pe.original_filename!=setup_filename||pe.product_name!=L"Classic Photo Viewer UI"||pe.company_name!=L"matedwq"||pe.subsystem!=2||pe.is_dll)fail("Setup and viewer versions or product identities differ");
 }
 }
 
 Environment::Environment(fs::path directory,std::wstring prefix):directory_(canonical_local(directory)),registry_prefix_(std::move(prefix)){}
-Environment Environment::per_user(){
+bool elevated() noexcept {
+    SID_IDENTIFIER_AUTHORITY nt=SECURITY_NT_AUTHORITY;PSID admins=nullptr;
+    if(!AllocateAndInitializeSid(&nt,2,SECURITY_BUILTIN_DOMAIN_RID,DOMAIN_ALIAS_RID_ADMINS,0,0,0,0,0,0,&admins))return false;
+    BOOL member=FALSE;const auto ok=CheckTokenMembership(nullptr,admins,&member);FreeSid(admins);return ok&&member;
+}
+fs::path validate_destination(const fs::path& input){
+    auto path=canonical_local(input);
+    if(path.native().size()>200||GetDriveTypeW(path.root_path().c_str())!=DRIVE_FIXED)
+        fail("Choose a local folder on a fixed drive (200 characters maximum)");
+    for(auto current=path;current!=current.root_path();current=current.parent_path()){
+        if(attributes(current)){Directories checked(current,false);break;}
+    }
+    return path;
+}
+Environment Environment::machine(const fs::path& requested){
+    PWSTR raw=nullptr;
+    if(FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFilesX64,KF_FLAG_DEFAULT,nullptr,&raw))||!raw)
+        fail("Cannot locate Program Files");
+    const fs::path program_files(raw);CoTaskMemFree(raw);
+    Environment env(program_files/L"ClassicPhotoViewer",L"");env.machine_=true;
+    const auto saved=query(env,application_key,L"InstallDirectory");
+    if(saved){
+        if(saved->type!=REG_SZ||saved->bytes.size()<4||saved->bytes.size()%sizeof(wchar_t)||saved->bytes.size()>482)
+            fail("Invalid machine installation directory");
+        std::wstring location(saved->bytes.size()/sizeof(wchar_t),L'\0');
+        std::memcpy(location.data(),saved->bytes.data(),saved->bytes.size());
+        if(location.back()!=0||location.find(L'\0')!=location.size()-1)fail("Invalid machine installation directory");
+        location.pop_back();env.directory_=canonical_local(location);
+        if(!requested.empty()&&!equal_path(env.directory_,validate_destination(requested)))
+            fail("Uninstall the existing installation before changing its directory");
+    }else if(!requested.empty())env.directory_=validate_destination(requested);
+    if(equal_path(env.directory_,program_files))fail("Select a dedicated application subfolder");
+    return env;
+}
+bool targets_installation(const Environment& env,const Request& request){
+    return !request.target.empty()&&equal_path(canonical_local(request.target),env.directory()/fs::path(viewer_filename));
+}
+Environment Environment::legacy_user(){
     PWSTR folder=nullptr;const auto status=SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&folder);if(FAILED(status)||!folder)fail("Cannot locate this user's LocalAppData folder");
     fs::path path(folder);CoTaskMemFree(folder);return Environment(path/L"Programs"/L"ClassicPhotoViewer",L"");
 }
@@ -542,8 +657,12 @@ Environment Environment::isolated(const fs::path& directory,std::wstring_view id
 fs::path executable_path(){std::wstring path(32768,L'\0');const auto n=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));if(!n||n>=path.size())fail("Cannot locate the executable",GetLastError());path.resize(n);return canonical_local(fs::path(path));}
 std::vector<std::uint8_t> read_regular_file(const fs::path& path,std::size_t limit){const auto p=canonical_local(path);Directories directories(p.parent_path(),false);return read_file(p,limit);}
 bool has_installation(const Environment& env){if(!attributes(env.directory()))return false;Directories directories(env.directory(),false);return state_at(env.directory()).has_value();}
+std::optional<InstalledOptions> installed_options(const Environment& env){
+    if(!attributes(env.directory()))return std::nullopt;Directories directories(env.directory(),false);const auto state=state_at(env.directory());
+    if(!state)return std::nullopt;return InstalledOptions{state->associations,(state->components&thumbnail_component)!=0,owned_associations(*state)};
+}
 void open_default_apps(){
-    if(reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",L"ms-settings:defaultapps?registeredAppUser=Classic%20Photo%20Viewer",nullptr,nullptr,SW_SHOWNORMAL))>32)return;
+    if(reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",L"ms-settings:defaultapps?registeredAppMachine=Classic%20Photo%20Viewer",nullptr,nullptr,SW_SHOWNORMAL))>32)return;
     if(reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",L"ms-settings:defaultapps",nullptr,nullptr,SW_SHOWNORMAL))>32)return;
     IApplicationAssociationRegistrationUI* ui=nullptr;
     const auto created=CoCreateInstance(CLSID_ApplicationAssociationRegistrationUI,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&ui));
@@ -551,10 +670,184 @@ void open_default_apps(){
     const auto status=ui->LaunchAdvancedAssociationUI(app_registration);ui->Release();if(FAILED(status))fail("Cannot open Windows default-app selection");
 }
 
+// Only the original, unelevated Setup talks to the viewer and opens the photo.
+// The elevated process owns the filesystem/registry transaction exclusively.
+namespace {
+// The private download (including downloads made by 0.0.5.1) grants
+// access only to the original user and SYSTEM. Give an approving administrator
+// read/execute access to a separate verified copy of Setup, never the private
+// marker, photograph or original download directory.
+struct UpdateWorkerImage {
+    fs::path directory=local_appdata()/(L"CPV-Setup-"+widen(nonce()));
+    fs::path path=directory/fs::path(setup_filename);
+    Directories parent{directory.parent_path(),false};
+    std::optional<Directories> guard;
+    FileRecord expected;
+    Handle lock;
+    bool created=false;
+    void prepare(std::span<const std::uint8_t> bytes){
+        expected=record(std::wstring(setup_filename),bytes);
+        LocalSecurity sd(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;OW)(A;OICI;GRGX;;;BA)");
+        SECURITY_ATTRIBUTES security{sizeof(security),sd.value,FALSE};
+        if(!CreateDirectoryW(directory.c_str(),&security))fail("Cannot prepare machine update folder",GetLastError());
+        created=true;
+        guard.emplace(directory,false);
+        write_new(path,bytes);
+        lock=Handle(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        if(!lock.valid()||sha256(read_open_file(lock.h,path,payload_limit))!=expected.hash)
+            fail("Cannot verify machine update worker");
+    }
+    ~UpdateWorkerImage(){
+        if(!created)return;
+        lock.reset();
+        try{if(guard&&attributes(path))remove_exact(path,expected);}catch(...){}
+        guard.reset();
+        RemoveDirectoryW(directory.c_str());
+    }
+};
+Handle start_machine_worker(const Environment& env,const Request& request,const fs::path& self){
+    std::wstring args=request.action==Action::uninstall?L"--uninstall":request.action==Action::repair?L"--repair":L"--install";
+    args+=L" --quiet";
+    if(request.action==Action::install){
+        args+=L" --directory "+quote_argument(env.directory().native());
+        if(request.selected_formats){
+            args+=L" --formats ";
+            for(std::size_t i=0;i<request.selected_formats->size();++i)args+=request.selected_formats->test(i)?L'1':L'0';
+        }else if(request.associations_selected)args+=request.associations?L" --associations":L" --no-associations";
+        if(request.thumbnails)args+=*request.thumbnails?L" --thumbnails":L" --no-thumbnails";
+        if(!request.install_session.empty())args+=L" --install-session "+quote_argument(request.install_session);
+    }
+    SHELLEXECUTEINFOW launch{};launch.cbSize=sizeof(launch);
+    launch.fMask=SEE_MASK_NOCLOSEPROCESS|SEE_MASK_NOASYNC|SEE_MASK_FLAG_NO_UI;
+    launch.lpVerb=L"runas";launch.lpFile=self.c_str();launch.lpParameters=args.c_str();launch.nShow=SW_SHOWNORMAL;
+    if(!ShellExecuteExW(&launch)||!launch.hProcess)fail("Administrator approval is required to install for all users",GetLastError());
+    return Handle(launch.hProcess);
+}
+bool successful_exit(HANDLE process,DWORD timeout){
+    DWORD code=STILL_ACTIVE;
+    return WaitForSingleObject(process,timeout)==WAIT_OBJECT_0&&GetExitCodeProcess(process,&code)&&code==0;
+}
+struct MachineSession {
+    Handle prepared,apply,installed,commit,cancel;
+    explicit MachineSession(const std::wstring& name,bool owner){
+        if(!valid_ready_event(name))fail("Invalid installation session");
+        LocalSecurity sd(L"D:P(A;;GA;;;OW)(A;;GA;;;BA)(A;;GA;;;SY)");
+        SECURITY_ATTRIBUTES security{sizeof(security),sd.value,FALSE};
+        auto event=[&](const wchar_t* suffix){
+            const auto key=name+suffix;
+            HANDLE h=owner?CreateEventW(&security,TRUE,FALSE,key.c_str()):
+                OpenEventW(SYNCHRONIZE|EVENT_MODIFY_STATE,FALSE,key.c_str());
+            const auto error=GetLastError();Handle result(h);
+            if(!result.valid()||(owner&&error==ERROR_ALREADY_EXISTS))fail("Cannot bind installation session",error);
+            return result;
+        };
+        prepared=event(L".prepared");apply=event(L".apply");installed=event(L".installed");
+        commit=event(L".commit");cancel=event(L".cancel");
+    }
+    void wait_for(HANDLE signal,HANDLE abort,DWORD timeout=90000){
+        HANDLE waits[]{abort,signal};
+        if(WaitForMultipleObjects(2,waits,FALSE,timeout)!=WAIT_OBJECT_0+1)fail("Installation was cancelled or the other process exited");
+    }
+    void advance(HANDLE notify,HANDLE wait){
+        if(!SetEvent(notify))fail("Cannot signal installation status");
+        wait_for(wait,cancel.h);
+    }
+};
+}
+bool run_elevated(const Environment& env,const Request& request){
+    if(request.quiet||!request.install_session.empty())fail("Quiet setup requires an elevated administrator");
+    if(request.action!=Action::install&&request.action!=Action::repair&&request.action!=Action::uninstall)
+        fail("Unexpected elevation request");
+    // A different administrator may authorize UAC. Keep the legacy profile
+    // and default-app decisions in the original user's process.
+    Request relay=request;
+    std::optional<MachineSession> session;
+    if(request.action==Action::install){
+        relay.install_session=std::wstring(ready_event_prefix)+widen(nonce());
+        session.emplace(relay.install_session,true);
+    }
+    auto child=start_machine_worker(env,relay,executable_path());
+    if(session){
+        try{
+            session->wait_for(session->prepared.h,child.h);
+            if(!SetEvent(session->apply.h))fail("Cannot start installation");
+            session->wait_for(session->installed.h,child.h);
+            if(!SetEvent(session->commit.h))fail("Cannot commit installation");
+        }catch(...){
+            SetEvent(session->cancel.h);
+            WaitForSingleObject(child.h,60000);
+            throw;
+        }
+    }
+    // The self-uninstaller waits for the installed image to close.
+    if(request.action==Action::uninstall&&equal_path(executable_path(),env.directory()/setup_filename))return false;
+    if(!successful_exit(child.h,INFINITE))fail("Setup could not complete the all-users operation. Check folder permissions and close programs using the installation.");
+    return true;
+}
+
+void retire_legacy_install(const Environment& legacy,const Package& package){
+    if(legacy.machine_scope()||!legacy.registry_prefix().empty())fail("Wrong migration scope");
+    const auto previous=state_at(legacy.directory());
+    if(!previous||previous->schema!=1||previous->version!=Version{0,0,5,1})return;
+    Request remove;remove.action=Action::uninstall;remove.quiet=true;
+    execute(legacy,package,remove);
+}
+
+Result apply_installed_update(const Environment& machine,const Environment& legacy,const Package& package,const Request& request){
+    if(request.action!=Action::apply_update||!machine.machine_scope())fail("Invalid installed update");
+    validate_package(package);
+    const bool migrating=targets_installation(legacy,request);
+    const auto& source=migrating?legacy:machine;
+    if(!targets_installation(source,request))fail("Unexpected installed viewer location");
+    const auto previous=state_at(source.directory());
+    if(!previous||previous->files.front().hash!=request.expected_sha256||previous->version>=package.viewer.version)
+        fail("Installed update requires an unchanged older owned viewer");
+    if(migrating&&(previous->schema!=1||previous->version!=Version{0,0,5,1}||has_installation(machine)))
+        fail("Open the installed machine copy to update it");
+    auto target=machine.directory()/viewer_filename;
+    validate_reopen(target,request.reopen);
+    BoundParent parent(request,package.viewer.version,true);
+    StagingProof staging(request,package.setup);
+    UpdateCleanupHandoff cleanup(request);
+    Request install;install.action=Action::install;
+    install.install_session=std::wstring(ready_event_prefix)+widen(nonce());
+    if(migrating){install.selected_formats=owned_associations(*previous);install.thumbnails=false;}
+    MachineSession session(install.install_session,true);
+    UpdateWorkerImage image;
+    image.prepare(package.setup);
+    auto worker=start_machine_worker(machine,install,image.path);
+    bool closed=false;
+    try{
+        session.wait_for(session.prepared.h,worker.h);
+        parent.wait();closed=true;
+        if(!SetEvent(session.apply.h))fail("Cannot start installation");
+        session.wait_for(session.installed.h,worker.h);
+        if(!matches(target,record(std::wstring(viewer_filename),package.viewer.bytes)))fail("Installed viewer identity mismatch");
+        auto viewer=launch(target,request.reopen,&cleanup);
+        if(!SetEvent(session.commit.h)||!successful_exit(worker.h,60000))fail("The machine installation did not commit");
+        viewer.keep=true;
+        Result result;result.installed=true;result.changed=true;result.target=target;result.relaunched_pid=viewer.pid;
+        result.cleanup_deferred=cleanup.commit();
+        if(migrating)try{retire_legacy_install(legacy,package);}catch(...){result.preserved.push_back(legacy.directory().native());}
+        return result;
+    }catch(const std::exception& error){
+        SetEvent(session.cancel.h);
+        const bool stopped=WaitForSingleObject(worker.h,60000)==WAIT_OBJECT_0;
+        if(closed){
+            if(stopped){
+                try{if(matches(request.target,previous->files.front())){auto original=launch(request.target,request.reopen);original.keep=true;}}catch(...){}
+            }
+            throw AfterShutdownError(error.what());
+        }
+        throw;
+    }
+}
+
 Result execute(const Environment& env,const Package& package,const Request& request){
     validate_package(package);if(request.action==Action::verify_package)return {};
     if(request.action==Action::default_apps){open_default_apps();return {};}
     if(request.action==Action::interactive)fail("Installer action was not selected");
+    if(request.action!=Action::install&&(request.thumbnails.has_value()||request.associations_selected||request.selected_formats.has_value()))fail("Component selection is permitted only by Install / manage");
     const bool update=request.action==Action::apply_update;
     const bool uninstall=request.action==Action::uninstall||request.action==Action::uninstall_worker;
     const bool bound=update||request.action==Action::uninstall_worker;
@@ -573,7 +866,19 @@ Result execute(const Environment& env,const Package& package,const Request& requ
     if(!update&&!installed_path)fail("Unexpected installation destination");
     if(request.action==Action::uninstall_worker&&!equal_path(canonical_local(fs::path(request.target)),env.directory()/fs::path(setup_filename)))fail("Uninstaller parent is not the installed setup");
     validate_reopen(target,request.reopen);
-    Mutex lock(root);Directories directories(root,!update&&!uninstall&&request.action!=Action::repair);
+    const bool machine=env.machine_scope()&&installed_path;
+    if(machine&&update)fail("Installed updates require the launch coordinator");
+    if(!env.machine_scope()&&env.registry_prefix().empty()&&!uninstall)
+        fail("Legacy installation is read-only except for removal");
+    if(machine&&!elevated())fail("Administrator privileges are required for all-users installation");
+    Mutex lock(root,machine);
+    if(machine){
+        const auto current=Environment::machine(root);
+        if(!equal_path(current.directory(),root))fail("Installation directory changed");
+        if(!attributes(root/fs::path(state_filename))&&!attributes(root/journal_name)&&attributes(root)&&!fs::is_empty(root))
+            fail("Select an empty installation folder");
+    }
+    Directories directories(root,!update&&!uninstall&&request.action!=Action::repair,machine);
     Result result;result.target=target;
     const std::optional<std::wstring> portable=installed_path?std::nullopt:std::optional<std::wstring>(target.filename().native());
     if(bound&&attributes(root/journal_name))fail("An interrupted installation needs repair before updating or uninstalling");
@@ -583,6 +888,13 @@ Result execute(const Environment& env,const Package& package,const Request& requ
     else if(attributes(root/fs::path(state_filename)))fail("An installation manifest exists outside the supported installation directory");
     if((request.action==Action::repair||uninstall)&&!previous)fail("No owned installation is present");
     if(update&&installed_path&&!previous)fail("Installed update has no ownership manifest");
+    if(machine&&!previous&&query(env,application_key,L"InstallOwner"))
+        fail("Machine installation ownership record is missing");
+    std::optional<MachineSession> session;
+    if(!request.install_session.empty()){
+        if(!machine||request.action!=Action::install||!request.quiet)fail("Invalid machine transaction");
+        session.emplace(request.install_session,false);
+    }
     if(previous&&package.viewer.version<previous->version)fail("Installer refuses to downgrade an owned installation");
     std::unique_ptr<BoundParent> parent;if(bound)parent=std::make_unique<BoundParent>(request,package.viewer.version,update);
     std::vector<PreparedFile> files;std::vector<RegistryEdit> edits;std::vector<std::wstring> created_keys;
@@ -599,13 +911,36 @@ Result execute(const Environment& env,const Package& package,const Request& requ
         for(const auto& owned:previous->registry){auto current=query(env,owned.key,owned.name);if(current==owned.data)edits.push_back({owned.key,owned.name,current,std::nullopt});else if(current)result.preserved.push_back(owned.key+L"\\"+owned.name);}
         files.push_back(file_edit(root,std::wstring(state_filename),std::nullopt));
     }else{
-        State next;next.directory=root.native();next.owner=previous?previous->owner:nonce();next.version=package.viewer.version;next.associations=previous?previous->associations:request.associations;
-        if(previous)next.created_keys=previous->created_keys;
+        State next;next.directory=root.native();next.owner=previous?previous->owner:nonce();next.version=package.viewer.version;
+        const auto selected=resolve_associations(request.associations,request.associations_selected,
+            request.selected_formats,previous?std::optional{owned_associations(*previous)}:std::nullopt);
+        next.associations=selected.any();
+        const bool thumbnails=request.thumbnails.value_or(previous?(previous->components&thumbnail_component)!=0:package.thumbnail.has_value());
+        if(thumbnails&&!package.thumbnail)fail("The selected thumbnail component is absent from this setup");
+        if(thumbnails){
+            const auto eligible=thumbnail_extensions(true);if(eligible.empty())fail("No thumbnail formats are qualified in this build");next.components|=thumbnail_component;
+            if((!previous||!(previous->components&thumbnail_component))&&key_exists(env,thumbnail_class_key()))fail("The thumbnail provider class belongs to an existing registration");
+            for(const auto& extension:eligible){
+                const auto key=thumbnail_key(extension);const auto current=query(env,key,L"");std::optional<RegistryData> prior;
+                if(previous){auto it=std::find_if(previous->registry.begin(),previous->registry.end(),[&](const auto& r){return r.key==key&&r.name.empty();});if(it!=previous->registry.end())prior=it->data;}
+                if(current&&(current!=prior||current!=string_value(thumbnail_clsid))){result.skipped_thumbnails.push_back(extension);continue;}
+                next.thumbnail_extensions.push_back(extension);
+            }
+        }
         next.files={record(std::wstring(viewer_filename),package.viewer.bytes),record(std::wstring(setup_filename),package.setup)};
-        next.registry=registration(root,next.version,next.owner,next.associations);
-        for(std::size_t i=0;i<next.files.size();++i){const auto& desired=next.files[i];const auto bytes=i==0?package.viewer.bytes:package.setup;auto file=file_edit(root,desired.name,std::vector<std::uint8_t>(bytes.begin(),bytes.end()));
-            if(file.edit.before){if(!previous||*file.edit.before!=previous->files[i])fail("An existing file is not owned by this installation or has changed");}
+        if(thumbnails)next.files.push_back(record(std::wstring(thumbnail_filename),package.thumbnail->bytes));
+        next.registry=registration(root,next.version,next.owner,next.associations,next.components,next.thumbnail_extensions,next.schema,selected);
+        for(std::size_t i=0;i<next.files.size();++i){const auto& desired=next.files[i];const auto bytes=i==0?package.viewer.bytes:i==1?package.setup:package.thumbnail->bytes;auto file=file_edit(root,desired.name,std::vector<std::uint8_t>(bytes.begin(),bytes.end()));
+            if(file.edit.before){
+                if(!previous)fail("An existing file is not owned by this installation");
+                const auto prior=std::find_if(previous->files.begin(),previous->files.end(),[&](const auto& f){return f.name==desired.name;});
+                if(prior==previous->files.end()||*file.edit.before!=*prior)fail("An existing file is not owned by this installation or has changed");
+            }
             files.push_back(std::move(file));
+        }
+        if(previous)for(const auto& owned:previous->files)if(std::none_of(next.files.begin(),next.files.end(),[&](const auto& f){return f.name==owned.name;})){
+            if(!attributes(root/owned.name))continue;if(!matches(root/owned.name,owned)){result.preserved.push_back(owned.name);continue;}
+            files.push_back(file_edit(root,owned.name,std::nullopt));
         }
         for(const auto& desired:next.registry){
             auto current=query(env,desired.key,desired.name);std::optional<RegistryData> prior;
@@ -613,6 +948,12 @@ Result execute(const Environment& env,const Package& package,const Request& requ
             if(current&&current!=prior)fail("Existing registration belongs to another application or was changed externally");
             edits.push_back({desired.key,desired.name,current,desired.data});
         }
+        if(previous)for(const auto& owned:previous->registry)if(std::none_of(next.registry.begin(),next.registry.end(),[&](const auto& r){return registry_identity(r,owned);})){
+            const auto current=query(env,owned.key,owned.name);if(current==owned.data)edits.push_back({owned.key,owned.name,current,std::nullopt});else if(current)result.preserved.push_back(owned.key+L"\\"+owned.name);
+        }
+        std::set<std::wstring> allowed_keys;
+        for(const auto& r:next.registry){allowed_keys.insert(r.key);for(std::size_t p=r.key.find(L'\\',9);p!=std::wstring::npos;p=r.key.find(L'\\',p+1))allowed_keys.insert(r.key.substr(0,p));}
+        if(previous)for(const auto& key:previous->created_keys)if(allowed_keys.contains(key))next.created_keys.push_back(key);
         created_keys=missing_keys(env,edits);next.created_keys.insert(next.created_keys.end(),created_keys.begin(),created_keys.end());std::sort(next.created_keys.begin(),next.created_keys.end());next.created_keys.erase(std::unique(next.created_keys.begin(),next.created_keys.end()),next.created_keys.end());
         files.push_back(file_edit(root,std::wstring(state_filename),encode_state(next)));
     }
@@ -620,11 +961,13 @@ Result execute(const Environment& env,const Package& package,const Request& requ
     Transaction transaction(env,root,directories,std::move(files),std::move(edits),std::move(created_keys));bool parent_closed=false;
     try{
         if(parent){parent->wait();parent_closed=true;}
+        if(session)session->advance(session->prepared.h,session->apply.h);
         transaction.apply();Launched viewer;
+        if(session)session->advance(session->installed.h,session->commit.h);
         if(update){env.checkpoint(Checkpoint::before_launch);viewer=launch(target,request.reopen,cleanup.get());env.checkpoint(Checkpoint::launched);}
         transaction.commit();if(update){viewer.keep=true;result.relaunched_pid=viewer.pid;if(cleanup)result.cleanup_deferred=cleanup->commit();}
         result.installed=!portable&&!uninstall;result.changed=true;
-        if(uninstall)remove_empty_keys(env,previous->created_keys);
+        if(previous&&!portable)remove_empty_keys(env,previous->created_keys);
         if(!portable)SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST,nullptr,nullptr);
     }catch(const std::exception& error){
         std::string message=error.what();bool rolled_back=false;
@@ -643,8 +986,16 @@ bool handoff_uninstall(const Environment& env,const Request& request){
     const auto self=executable_path(),installed=env.directory()/fs::path(setup_filename);if(!equal_path(self,installed))return false;
     auto bytes=read_regular_file(self);const auto hash=sha256(bytes);auto id=nonce();
     PWSTR local=nullptr;if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&local))||!local)fail("Cannot locate temporary uninstall directory");fs::path temporary(local);CoTaskMemFree(local);temporary/=L"Temp";
-    Directories temporary_guard(temporary,true);temporary/=L"CPV-Uninstall-"+widen(id);if(!CreateDirectoryW(temporary.c_str(),nullptr))fail("Cannot create temporary uninstaller",GetLastError());
+    Directories temporary_guard(temporary,true);temporary/=L"CPV-Uninstall-"+widen(id);
+    if(env.machine_scope()){
+        LocalSecurity sd(L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+        SECURITY_ATTRIBUTES security{sizeof(security),sd.value,FALSE};
+        if(!CreateDirectoryW(temporary.c_str(),&security))fail("Cannot create protected uninstall directory",GetLastError());
+    }else if(!CreateDirectoryW(temporary.c_str(),nullptr))fail("Cannot create temporary uninstaller",GetLastError());
+    Directories worker_guard(temporary,false,false,env.machine_scope());
     const auto worker=temporary/fs::path(setup_filename);write_new(worker,bytes);
+    Handle locked(CreateFileW(worker.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    if(!locked.valid()||sha256(read_open_file(locked.h,worker,payload_limit))!=hash)fail("Cannot verify temporary uninstaller");
     const auto ready_name=std::wstring(ready_event_prefix)+widen(nonce()),proceed_name=std::wstring(ready_event_prefix)+widen(nonce());
     Handle ready(CreateEventW(nullptr,TRUE,FALSE,ready_name.c_str())),proceed(CreateEventW(nullptr,TRUE,FALSE,proceed_name.c_str()));if(!ready.valid()||!proceed.valid())fail("Cannot create uninstall handoff",GetLastError());
     FILETIME created{},exit{},kernel{},user{};if(!GetProcessTimes(GetCurrentProcess(),&created,&exit,&kernel,&user))fail("Cannot bind uninstaller process");

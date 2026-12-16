@@ -1,0 +1,139 @@
+#include "thumbnail_core.hpp"
+#include <algorithm>
+#include <array>
+#include <limits>
+#include <numeric>
+
+namespace cpv {
+namespace {
+[[noreturn]] void fail(ThumbnailFailure reason,const char* message){throw ThumbnailError(reason,message);}
+std::uint64_t pixels(std::uint32_t w,std::uint32_t h,const ThumbnailLimits& limits){
+    if(!w||!h)fail(ThumbnailFailure::invalid,"Thumbnail has empty geometry");
+    if(!limits.source_axis||limits.source_axis>65536||!limits.source_pixels||
+       limits.source_pixels>16ULL*1024*1024||!limits.output_edge||
+       limits.output_edge>1024||w>limits.source_axis||h>limits.source_axis)
+        fail(ThumbnailFailure::budget,"Thumbnail geometry exceeds admission limit");
+    const auto count=std::uint64_t(w)*h;
+    if(count>limits.source_pixels||count>std::numeric_limits<std::size_t>::max()/4)
+        fail(ThumbnailFailure::budget,"Thumbnail source raster exceeds admission limit");
+    // A weighted channel sum is bounded by 255*255*source_pixel_count.
+    if(count>std::numeric_limits<std::uint64_t>::max()/65025)
+        fail(ThumbnailFailure::budget,"Thumbnail arithmetic bound");
+    return count;
+}
+std::size_t source_offset(std::uint32_t x,std::uint32_t y,
+    std::uint32_t w,std::uint32_t h,unsigned orientation){
+    std::uint32_t sx=x,sy=y;
+    switch(orientation){
+    case 1:break;
+    case 2:sx=w-1-x;break;
+    case 3:sx=w-1-x;sy=h-1-y;break;
+    case 4:sy=h-1-y;break;
+    case 5:sx=y;sy=x;break;
+    case 6:sx=y;sy=h-1-x;break;
+    case 7:sx=w-1-y;sy=h-1-x;break;
+    case 8:sx=w-1-y;sy=x;break;
+    default:fail(ThumbnailFailure::invalid,"Thumbnail orientation outside 1..8");
+    }
+    return (std::size_t(sy)*w+sx)*4;
+}
+std::uint64_t rounded_divide(std::uint64_t value,std::uint64_t divisor){
+    return value/divisor+(value%divisor>=divisor/2+divisor%2);
+}
+}
+void ThumbnailCancellation::check() const{
+    if(requested&&requested(context))fail(ThumbnailFailure::cancelled,"Thumbnail request cancelled");
+}
+ThumbnailSize thumbnail_size(std::uint32_t w,std::uint32_t h,std::uint32_t edge,const ThumbnailLimits& limits){
+    (void)pixels(w,h,limits);
+    if(!edge)fail(ThumbnailFailure::invalid,"Thumbnail requested edge is zero");
+    edge=std::min(edge,limits.output_edge);
+    if(w<=edge&&h<=edge)return {w,h};
+    if(w>=h)return {edge,static_cast<std::uint32_t>(std::max<std::uint64_t>(1,(std::uint64_t(h)*edge+w/2)/w))};
+    return {static_cast<std::uint32_t>(std::max<std::uint64_t>(1,(std::uint64_t(w)*edge+h/2)/h)),edge};
+}
+ThumbnailBitmap make_thumbnail(const Image& source,std::uint32_t edge,unsigned orientation,
+    const ThumbnailLimits& limits,ThumbnailCancellation cancellation){
+    cancellation.check();
+    const auto count=pixels(source.width,source.height,limits);
+    if(!limits.resize_taps||limits.resize_taps>64ULL*1024*1024)
+        fail(ThumbnailFailure::budget,"Thumbnail resize configuration limit");
+    if(source.pixels.size()!=count*4)fail(ThumbnailFailure::invalid,"Thumbnail source raster byte count");
+    if(orientation<1||orientation>8)fail(ThumbnailFailure::invalid,"Thumbnail orientation outside 1..8");
+    const auto w=orientation>=5?source.height:source.width;
+    const auto h=orientation>=5?source.width:source.height;
+    const auto size=thumbnail_size(w,h,edge,limits);
+    // Exact number of nonzero source/output interval intersections. Each axis
+    // has at most source+output-1 taps; the product bounds the nested loop.
+    const auto x_taps=std::uint64_t(w)+size.width-std::gcd(w,size.width);
+    const auto y_taps=std::uint64_t(h)+size.height-std::gcd(h,size.height);
+    if(x_taps>limits.resize_taps||y_taps>limits.resize_taps||
+       x_taps>limits.resize_taps/y_taps)
+        fail(ThumbnailFailure::budget,"Thumbnail resize work limit");
+    const auto bytes=std::uint64_t(size.width)*size.height*4;
+    if(bytes>4ULL*1024*1024||bytes>std::numeric_limits<std::size_t>::max())
+        fail(ThumbnailFailure::budget,"Thumbnail output byte limit");
+    ThumbnailBitmap out{size.width,size.height,std::vector<std::uint8_t>(static_cast<std::size_t>(bytes)),false};
+    const std::uint64_t alpha_den=std::uint64_t(w)*h,channel_den=alpha_den*255;
+    for(std::uint32_t dy=0;dy<size.height;++dy){
+        cancellation.check();
+        const auto y0=std::uint64_t(dy)*h,y1=std::uint64_t(dy+1)*h;
+        const auto first_y=static_cast<std::uint32_t>(y0/size.height);
+        const auto last_y=static_cast<std::uint32_t>((y1-1)/size.height);
+        for(std::uint32_t dx=0;dx<size.width;++dx){
+            const auto x0=std::uint64_t(dx)*w,x1=std::uint64_t(dx+1)*w;
+            const auto first_x=static_cast<std::uint32_t>(x0/size.width);
+            const auto last_x=static_cast<std::uint32_t>((x1-1)/size.width);
+            std::array<std::uint64_t,4> sums{};
+            for(auto y=first_y;y<=last_y;++y){
+                const auto wy=std::min(y1,std::uint64_t(y+1)*size.height)-std::max(y0,std::uint64_t(y)*size.height);
+                for(auto x=first_x;x<=last_x;++x){
+                    const auto wx=std::min(x1,std::uint64_t(x+1)*size.width)-std::max(x0,std::uint64_t(x)*size.width);
+                    const auto offset=source_offset(x,y,source.width,source.height,orientation);
+                    const auto alpha=source.pixels[offset+3];
+                    const auto weight=wx*wy;
+                    sums[3]+=std::uint64_t(alpha)*weight;
+                    for(unsigned c=0;c<3;++c)sums[c]+=std::uint64_t(source.pixels[offset+c])*alpha*weight;
+                }
+            }
+            auto* dest=out.pixels.data()+(std::size_t(dy)*size.width+dx)*4;
+            dest[3]=static_cast<std::uint8_t>(rounded_divide(sums[3],alpha_den));
+            for(unsigned c=0;c<3;++c)dest[c]=static_cast<std::uint8_t>(rounded_divide(sums[c],channel_den));
+            out.has_alpha|=dest[3]!=255;
+        }
+    }
+    cancellation.check();
+    return out;
+}
+std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
+    const ThumbnailLimits& limits,ThumbnailCancellation cancellation){
+    cancellation.check();
+    if(!limits.input_bytes||limits.input_bytes>64ULL*1024*1024||
+       limits.input_bytes>std::numeric_limits<std::size_t>::max())
+        fail(ThumbnailFailure::budget,"Thumbnail input limit");
+    std::uint64_t advertised=0;
+    const bool known=stream.length(advertised);
+    if(known&&advertised>limits.input_bytes)fail(ThumbnailFailure::budget,"Thumbnail stream exceeds input limit");
+    stream.rewind();
+    std::vector<std::uint8_t> bytes;
+    if(known)bytes.reserve(static_cast<std::size_t>(advertised));
+    std::array<std::uint8_t,65536> chunk{};
+    for(;;){
+        cancellation.check();
+        const auto remaining=(known?advertised:limits.input_bytes)-bytes.size();
+        const auto want=static_cast<std::size_t>(std::min<std::uint64_t>(chunk.size(),remaining?remaining:1));
+        const auto got=stream.read(std::span(chunk).first(want));
+        if(got.bytes>want||(!got.bytes&&!got.end))
+            fail(ThumbnailFailure::stream,"Thumbnail stream invalid read count or no progress");
+        if(got.bytes>remaining)
+            fail(known?ThumbnailFailure::stream:ThumbnailFailure::budget,"Thumbnail stream length changed or input budget exceeded");
+        bytes.insert(bytes.end(),chunk.begin(),chunk.begin()+static_cast<std::ptrdiff_t>(got.bytes));
+        if(got.end){
+            if(known&&bytes.size()!=advertised)fail(ThumbnailFailure::stream,"Thumbnail stream ended before advertised length");
+            break;
+        }
+    }
+    cancellation.check();
+    return bytes;
+}
+} // namespace cpv
