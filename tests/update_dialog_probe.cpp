@@ -42,19 +42,46 @@ std::set<std::wstring> staging_directories(){
 struct Shot {
     int width{},height{};std::vector<std::uint8_t> pixels;
 };
+void print_native(HWND window,HDC dc,const RECT& root,unsigned depth=0){
+    require(depth<16,"bounded native capture child hierarchy");
+    RECT outer{},client{};POINT origin{};
+    require(GetWindowRect(window,&outer)&&GetClientRect(window,&client)&&ClientToScreen(window,&origin),"native print window and client coordinates");
+    const int saved=SaveDC(dc);require(saved!=0,"save native print device context");
+    SetViewportOrgEx(dc,outer.left-root.left,outer.top-root.top,nullptr);
+    IntersectClipRect(dc,0,0,outer.right-outer.left,outer.bottom-outer.top);
+    // Ask the actual window procedure for its nonclient frame. Unlike
+    // PrintWindow, these synchronous messages do not require a desktop
+    // compositor surface, which is absent on the Windows service runner.
+    const int frame=SaveDC(dc);require(frame!=0,"save native frame device context");
+    SendMessageW(window,WM_PRINT,reinterpret_cast<WPARAM>(dc),PRF_NONCLIENT);
+    require(RestoreDC(dc,frame)!=FALSE,"restore native frame device context");
+    SetViewportOrgEx(dc,origin.x-root.left,origin.y-root.top,nullptr);
+    IntersectClipRect(dc,0,0,client.right,client.bottom);
+    SendMessageW(window,WM_ERASEBKGND,reinterpret_cast<WPARAM>(dc),0);
+    SendMessageW(window,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT|PRF_ERASEBKGND);
+    require(RestoreDC(dc,saved)!=FALSE,"restore native print device context");
+    // Native Edit/Button/Static procedures also issue the real parent
+    // WM_CTLCOLOR/WM_DRAWITEM callbacks. No control is drawn by this probe.
+    const auto first=GetWindow(window,GW_CHILD);
+    for(auto child=first?GetWindow(first,GW_HWNDLAST):nullptr;child;child=GetWindow(child,GW_HWNDPREV))
+        if(IsWindowVisible(child))print_native(child,dc,root,depth+1);
+}
 Shot capture(HWND window,const fs::path& path){
     RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);
     RECT bounds{};require(GetWindowRect(window,&bounds)!=FALSE,"capture native dialog bounds");Shot result;result.width=static_cast<int>(bounds.right-bounds.left);result.height=static_cast<int>(bounds.bottom-bounds.top);
     require(result.width>100&&result.width<3000&&result.height>100&&result.height<3000,"bounded native dialog dimensions");
-    const auto screen=GetDC(window);const auto dc=CreateCompatibleDC(screen);BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=result.width;info.bmiHeader.biHeight=result.height;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
-    void* pixels=nullptr;const auto bitmap=CreateDIBSection(screen,&info,DIB_RGB_COLORS,&pixels,nullptr,0);require(dc&&bitmap&&pixels,"native capture DIB allocation");const auto old=SelectObject(dc,bitmap);const bool printed=PrintWindow(window,dc,0)!=FALSE;
+    const auto dc=CreateCompatibleDC(nullptr);BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=result.width;info.bmiHeader.biHeight=result.height;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+    void* pixels=nullptr;const auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);require(dc&&bitmap&&pixels,"native capture DIB allocation");const auto old=SelectObject(dc,bitmap);require(old&&old!=HGDI_ERROR,"select native capture DIB");
+    std::memset(pixels,0,static_cast<std::size_t>(result.width)*result.height*4);
+    print_native(window,dc,bounds);
     // CreateDIBSection requires synchronization before reading its shared
-    // memory directly; PrintWindow may have queued GDI drawing on this thread.
+    // memory directly; native window procedures can batch GDI drawing.
     const bool flushed=GdiFlush()!=FALSE;
-    result.pixels.resize(static_cast<std::size_t>(result.width)*result.height*4);std::memcpy(result.pixels.data(),pixels,result.pixels.size());SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);ReleaseDC(window,screen);
+    result.pixels.resize(static_cast<std::size_t>(result.width)*result.height*4);std::memcpy(result.pixels.data(),pixels,result.pixels.size());SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
+    for(std::size_t i=3;i<result.pixels.size();i+=4)result.pixels[i]=255;
     BITMAPFILEHEADER header{};header.bfType=0x4d42;header.bfOffBits=sizeof(header)+sizeof(BITMAPINFOHEADER);header.bfSize=header.bfOffBits+static_cast<DWORD>(result.pixels.size());
     std::ofstream output(path,std::ios::binary);output.write(reinterpret_cast<const char*>(&header),sizeof(header));output.write(reinterpret_cast<const char*>(&info.bmiHeader),sizeof(info.bmiHeader));output.write(reinterpret_cast<const char*>(result.pixels.data()),static_cast<std::streamsize>(result.pixels.size()));require(static_cast<bool>(output),"save real native dialog capture");
-    require(printed,"PrintWindow captures the actual native dialog");require(flushed,"GDI completed native dialog capture before DIB read");
+    require(flushed,"GDI completed native dialog capture before DIB read");
     bool rendered=false;for(std::size_t i=0;i<result.pixels.size();i+=4)rendered|=result.pixels[i]!=0||result.pixels[i+1]!=0||result.pixels[i+2]!=0;
     require(rendered,"native dialog capture contains rendered RGB pixels rather than a blank black DIB");return result;
 }
@@ -144,9 +171,9 @@ void happy(HWND owner,const fs::path& output,const std::vector<std::uint8_t>& pa
         return current==photo&&starting_checked->load(std::memory_order_acquire);
     };hooks.proceeded=[&]{proceeded=true;};
     hooks.pump=[&](HWND dlg,const State& state){
-        if(stage==0&&state.phase()==Phase::idle){native_state(dlg,owner,output/L"native-state.txt");capture(dlg,output/L"idle.bmp");}
+        if(stage==0&&state.phase()==Phase::idle)native_state(dlg,owner,output/L"native-state.txt");
         deadline(begin);verify_common(dlg,owner);
-        if(stage==0&&state.phase()==Phase::idle){require(data->metadata_requests==0&&data->asset_requests==0,"opening the dialog makes zero requests");verify_clipboard(dlg);++stage;click(dlg,ids::check);}
+        if(stage==0&&state.phase()==Phase::idle){capture(dlg,output/L"idle.bmp");require(data->metadata_requests==0&&data->asset_requests==0,"opening the dialog makes zero requests");verify_clipboard(dlg);++stage;click(dlg,ids::check);}
         else if(stage==1&&state.phase()==Phase::available){require(data->metadata_requests==1&&data->asset_requests==0,"explicit check only downloads metadata");require(text(dlg,ids::action)==L"Download&&Install"&&IsWindowEnabled(GetDlgItem(dlg,ids::action)),"available action exact native caption");GetWindowRect(GetDlgItem(dlg,ids::action),&button);RECT version{},indicator{};GetWindowRect(GetDlgItem(dlg,ids::new_version),&version);GetWindowRect(GetDlgItem(dlg,ids::indicator),&indicator);require(version.right<indicator.left&&indicator.right<button.left,"indicator is between version and the unchanged action rectangle");capture(dlg,output/L"available.bmp");++stage;click(dlg,ids::action);}
         else if((stage==2||stage==3)&&state.phase()==Phase::downloading){require(!IsWindowEnabled(GetDlgItem(dlg,ids::action))&&IsWindowEnabled(GetDlgItem(dlg,ids::new_version)),"only the downloading action is gray; version stays enabled");require(*launches==0,"download never launches the installer");const auto shot=capture(dlg,output/(stage==2?L"downloading.bmp":L"downloading-next.bmp"));const auto pixels=region(shot,dlg,GetDlgItem(dlg,ids::indicator));if(stage==2)spinner=pixels;else require(spinner!=pixels,"small native spinner animates between frames");++stage;}
         else if(stage>=3&&state.phase()==Phase::ready){

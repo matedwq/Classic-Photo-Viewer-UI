@@ -447,7 +447,7 @@ void validate_reopen(const fs::path& target,const std::wstring& photo){
 Launched launch(const fs::path& target,const std::wstring& photo){
     validate_reopen(target,photo);
     std::wstring command=quote_argument(target.native());if(!photo.empty())command+=L" "+quote_argument(photo);
-    STARTUPINFOW startup{};startup.cb=sizeof(startup);PROCESS_INFORMATION process{};
+    STARTUPINFOW startup{};startup.cb=sizeof(startup);startup.dwFlags=STARTF_USESHOWWINDOW;startup.wShowWindow=SW_SHOWMAXIMIZED;PROCESS_INFORMATION process{};
     if(!CreateProcessW(target.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_SUSPENDED,nullptr,target.parent_path().c_str(),&startup,&process))fail("Cannot reopen Classic Photo Viewer",GetLastError());
     Handle thread(process.hThread);Launched result;result.process=Handle(process.hProcess);result.pid=process.dwProcessId;
     if(ResumeThread(thread.h)==DWORD(-1))fail("Cannot start the updated viewer thread");
@@ -456,14 +456,22 @@ Launched launch(const fs::path& target,const std::wstring& photo){
     const auto deadline=GetTickCount64()+30000;
     for(;;){
         DWORD exit=0;if(!GetExitCodeProcess(result.process.h,&exit)||exit!=STILL_ACTIVE)fail("The updated viewer exited during initialization");
-        struct Window {DWORD pid;bool visible=false;} window{result.pid};
-        EnumWindows([](HWND hwnd,LPARAM context)->BOOL{
-            auto& state=*reinterpret_cast<Window*>(context);DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);
-            if(pid!=state.pid||!IsWindowVisible(hwnd)||GetWindow(hwnd,GW_OWNER))return TRUE;
-            wchar_t name[64]{};if(GetClassNameW(hwnd,name,64)&&std::wstring_view(name)==L"CPVNativeWindow"){state.visible=true;return FALSE;}return TRUE;
+        struct Window {DWORD pid,thread;bool visible=false;unsigned count=0;std::string detail;} window{result.pid,process.dwThreadId};
+        SetLastError(ERROR_SUCCESS);
+        EnumThreadWindows(process.dwThreadId,[](HWND hwnd,LPARAM context)->BOOL{
+            auto& state=*reinterpret_cast<Window*>(context);DWORD pid=0;const auto thread_id=GetWindowThreadProcessId(hwnd,&pid);
+            if(pid!=state.pid||thread_id!=state.thread)return TRUE;
+            ++state.count;wchar_t name[64]{};GetClassNameW(hwnd,name,64);const bool visible=IsWindowVisible(hwnd)!=FALSE,owned=GetWindow(hwnd,GW_OWNER)!=nullptr;
+            if(state.detail.size()<2048)state.detail+=" [class="+path_diagnostic(name)+", visible="+std::to_string(visible)+", owned="+std::to_string(owned)+", style="+std::to_string(static_cast<std::uintptr_t>(GetWindowLongPtrW(hwnd,GWL_STYLE)))+"]";
+            if(visible&&!owned&&std::wstring_view(name)==L"CPVNativeWindow"){state.visible=true;return FALSE;}return TRUE;
         },reinterpret_cast<LPARAM>(&window));
+        const auto enumeration_error=GetLastError();
         if(window.visible){if(!GetExitCodeProcess(result.process.h,&exit)||exit!=STILL_ACTIVE)fail("The updated viewer exited during initialization");return result;}
-        if(GetTickCount64()>=deadline)fail("The updated viewer did not create its window");
+        if(GetTickCount64()>=deadline){
+            auto desktop_name=[](DWORD thread_id){wchar_t name[256]{};DWORD needed=0;const auto desktop=GetThreadDesktop(thread_id);if(!desktop||!GetUserObjectInformationW(desktop,UOI_NAME,name,sizeof(name),&needed))return std::string("unavailable:")+std::to_string(GetLastError());return path_diagnostic(name);};
+            DWORD caller_session=DWORD(-1),child_session=DWORD(-1);ProcessIdToSessionId(GetCurrentProcessId(),&caller_session);ProcessIdToSessionId(result.pid,&child_session);
+            throw std::runtime_error("The updated viewer did not create its window; pid="+std::to_string(result.pid)+", thread="+std::to_string(process.dwThreadId)+", enumerated="+std::to_string(window.count)+", enum_error="+std::to_string(enumeration_error)+", idle="+std::to_string(WaitForInputIdle(result.process.h,0))+", caller_session="+std::to_string(caller_session)+", child_session="+std::to_string(child_session)+", caller_desktop="+desktop_name(GetCurrentThreadId())+", child_desktop="+desktop_name(process.dwThreadId)+window.detail);
+        }
         if(WaitForSingleObject(result.process.h,25)==WAIT_OBJECT_0)fail("The updated viewer exited during initialization");
     }
 }

@@ -3,6 +3,7 @@
 #endif
 #include <windows.h>
 #include <winioctl.h>
+#include <tlhelp32.h>
 #include <shellapi.h>
 #include <objbase.h>
 #include <shlobj.h>
@@ -28,7 +29,7 @@
 using namespace cpv::install;
 namespace fs=std::filesystem;
 namespace {
-unsigned checks=0;std::vector<std::string> cases;
+unsigned checks=0,graceful_closes=0,forced_cleanup_closes=0;std::vector<std::string> cases;
 void require(bool b,const char* message){++checks;if(!b)throw std::runtime_error(message);}
 template<class F>void reject(F&& fn,const char* message){bool rejected=false;try{fn();}catch(const std::exception&){rejected=true;}require(rejected,message);}
 void pass(const char* name){cases.emplace_back(name);std::cout<<name<<" PASS\n";}
@@ -50,6 +51,7 @@ struct Process {
 };
 Process start(const fs::path& file,const std::wstring& args,bool gui=false,HANDLE output=nullptr){
     STARTUPINFOW s{};s.cb=sizeof(s);if(output){s.dwFlags=STARTF_USESTDHANDLES;s.hStdOutput=output;s.hStdError=output;s.hStdInput=GetStdHandle(STD_INPUT_HANDLE);}
+    if(gui){s.dwFlags|=STARTF_USESHOWWINDOW;s.wShowWindow=SW_SHOWMAXIMIZED;}
     auto command=quote_argument(file.native());if(!args.empty())command+=L" "+args;PROCESS_INFORMATION p{};
     require(CreateProcessW(file.c_str(),command.data(),nullptr,nullptr,output?TRUE:FALSE,0,nullptr,file.parent_path().c_str(),&s,&p)!=FALSE,"CreateProcess fixture");
     Process out;out.process=Handle(p.hProcess);out.thread=Handle(p.hThread);out.pid=p.dwProcessId;
@@ -64,19 +66,30 @@ std::pair<DWORD,std::string> capture(const fs::path& file,const std::wstring& ar
 }
 HWND window_for(DWORD pid){
     struct Context{DWORD pid;HWND hwnd{};} context{pid};
-    EnumWindows([](HWND hwnd,LPARAM data)->BOOL{auto& c=*reinterpret_cast<Context*>(data);DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);if(pid==c.pid&&IsWindowVisible(hwnd)&&GetWindow(hwnd,GW_OWNER)==nullptr){c.hwnd=hwnd;return FALSE;}return TRUE;},reinterpret_cast<LPARAM>(&context));return context.hwnd;
+    Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0));if(snapshot.h==INVALID_HANDLE_VALUE)return nullptr;
+    THREADENTRY32 entry{};entry.dwSize=sizeof(entry);
+    if(Thread32First(snapshot.h,&entry))do{if(entry.th32OwnerProcessID==pid)EnumThreadWindows(entry.th32ThreadID,[](HWND hwnd,LPARAM data)->BOOL{
+        auto& c=*reinterpret_cast<Context*>(data);DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);wchar_t name[64]{};GetClassNameW(hwnd,name,64);
+        if(pid==c.pid&&IsWindowVisible(hwnd)&&GetWindow(hwnd,GW_OWNER)==nullptr&&std::wstring_view(name)==L"CPVNativeWindow"){c.hwnd=hwnd;return FALSE;}return TRUE;
+    },reinterpret_cast<LPARAM>(&context));}while(!context.hwnd&&Thread32Next(snapshot.h,&entry));
+    return context.hwnd;
 }
-void close_viewer(DWORD pid){
-    Handle process(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_TERMINATE,FALSE,pid));if(process.h==nullptr||process.h==INVALID_HANDLE_VALUE)return;
-    auto hwnd=window_for(pid);if(hwnd)PostMessageW(hwnd,WM_CLOSE,0,0);
-    if(WaitForSingleObject(process.h,5000)!=WAIT_OBJECT_0){TerminateProcess(process.h,99);WaitForSingleObject(process.h,5000);}
+bool close_viewer(DWORD pid){
+    Handle process(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_TERMINATE,FALSE,pid));if(process.h==nullptr||process.h==INVALID_HANDLE_VALUE)return false;
+    auto hwnd=window_for(pid);const bool posted=hwnd&&PostMessageW(hwnd,WM_CLOSE,0,0);
+    if(posted&&WaitForSingleObject(process.h,5000)==WAIT_OBJECT_0){++graceful_closes;return true;}
+    if(WaitForSingleObject(process.h,0)==WAIT_TIMEOUT){++forced_cleanup_closes;std::cerr<<"Test cleanup used TerminateProcess for owned child pid="<<pid<<", hwnd="<<(hwnd?1:0)<<", WM_CLOSE="<<posted<<'\n';TerminateProcess(process.h,99);WaitForSingleObject(process.h,5000);}return false;
 }
 std::wstring title_for(DWORD pid){auto window=window_for(pid);std::wstring title(4096,L'\0');auto n=window?GetWindowTextW(window,title.data(),static_cast<int>(title.size())):0;title.resize(static_cast<std::size_t>(n));return title;}
 bool photo_reopened(DWORD pid,const fs::path& photo){const auto end=GetTickCount64()+15000;do{if(title_for(pid).find(photo.filename().native())!=std::wstring::npos)return true;Sleep(25);}while(GetTickCount64()<end);return false;}
 DWORD find_viewer(const fs::path& path){
-    struct Context{const fs::path* path;DWORD pid{};} context{&path};
-    EnumWindows([](HWND hwnd,LPARAM data)->BOOL{auto& c=*reinterpret_cast<Context*>(data);if(!IsWindowVisible(hwnd))return TRUE;DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);Handle p(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));if(!p.h||p.h==INVALID_HANDLE_VALUE)return TRUE;
-        std::wstring image(32768,L'\0');DWORD n=static_cast<DWORD>(image.size());if(QueryFullProcessImageNameW(p.h,0,image.data(),&n)){image.resize(n);if(_wcsicmp(image.c_str(),c.path->c_str())==0){c.pid=pid;return FALSE;}}return TRUE;},reinterpret_cast<LPARAM>(&context));return context.pid;
+    Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0));if(snapshot.h==INVALID_HANDLE_VALUE)return 0;
+    PROCESSENTRY32W entry{};entry.dwSize=sizeof(entry);
+    if(Process32FirstW(snapshot.h,&entry))do{
+        Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,entry.th32ProcessID));if(!process.h||process.h==INVALID_HANDLE_VALUE||WaitForSingleObject(process.h,0)!=WAIT_TIMEOUT)continue;
+        std::wstring image(32768,L'\0');DWORD n=static_cast<DWORD>(image.size());if(!QueryFullProcessImageNameW(process.h,0,image.data(),&n))continue;image.resize(n);
+        std::error_code error;if(fs::equivalent(fs::path(image),path,error)&&!error&&window_for(entry.th32ProcessID))return entry.th32ProcessID;
+    }while(Process32NextW(snapshot.h,&entry));return 0;
 }
 void write(const fs::path& path,std::span<const std::uint8_t> bytes){std::ofstream f(path,std::ios::binary|std::ios::trunc);f.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));f.close();require(static_cast<bool>(f),"write test fixture");}
 std::uint16_t u16(const std::vector<std::uint8_t>& b,std::size_t p){return static_cast<std::uint16_t>(b.at(p)|unsigned(b.at(p+1))<<8);}
@@ -138,7 +151,7 @@ void make_junction(const fs::path& link,const fs::path& destination){
 std::vector<std::uint8_t> snapshot(const fs::path& root){return read_regular_file(root/fs::path(state_filename),state_limit);}
 void report(const std::string& viewer_hash,const std::string& setup_hash){
     const auto directory=fs::current_path()/L"install-qualification";fs::create_directories(directory);std::ofstream out(directory/L"report.json",std::ios::binary);
-    out<<"{\"status\":\"PASS\",\"scope\":\"isolated_windows_installer\",\"checks\":"<<checks<<",\"viewer_sha256\":\""<<viewer_hash<<"\",\"setup_sha256\":\""<<setup_hash<<"\",\"cases\":[";
+    out<<"{\"status\":\"PASS\",\"scope\":\"isolated_windows_installer\",\"checks\":"<<checks<<",\"graceful_close_count\":"<<graceful_closes<<",\"forced_cleanup_close_count\":"<<forced_cleanup_closes<<",\"viewer_sha256\":\""<<viewer_hash<<"\",\"setup_sha256\":\""<<setup_hash<<"\",\"cases\":[";
     for(std::size_t i=0;i<cases.size();++i){if(i)out<<',';out<<'\"'<<cases[i]<<'\"';}out<<"]}\n";out.close();require(static_cast<bool>(out),"write qualification report");
 }
 }
@@ -204,7 +217,7 @@ int wmain(int argc,wchar_t** argv){try{
         for(unsigned kind=0;kind<3;++kind){auto bad=request;if(kind==0)++bad.parent_created;if(kind==1)bad.expected_sha256=std::string(64,'0');if(kind==2)bad.parent_pid=GetCurrentProcessId();reject([&]{execute(s.env,package,bad);},"bad process or file binding accepted");require(WaitForSingleObject(events.ready.h,0)==WAIT_TIMEOUT&&WaitForSingleObject(parent.process.h,0)==WAIT_TIMEOUT,"rejected update must not close or acknowledge parent");}pass("parent_pid_creation_time_hash_binding");
         const std::vector<std::uint8_t> interrupted{0xff,1,7};write(s.root/L"install-transaction.cpv",interrupted);reject([&]{execute(s.env,package,request);},"pending journal accepted before approval");require(read_regular_file(s.root/L"install-transaction.cpv")==interrupted&&sha256(read_regular_file(target))==old_hash&&WaitForSingleObject(events.ready.h,0)==WAIT_TIMEOUT,"preapproval journal and target unchanged");require(DeleteFileW((s.root/L"install-transaction.cpv").c_str())!=FALSE,"remove deliberate journal fixture");pass("pending_recovery_rejected_before_approval");
         auto cancelled=std::async(std::launch::async,[&]{return execute(s.env,package,request);});require(WaitForSingleObject(events.ready.h,20000)==WAIT_OBJECT_0,"ready handshake");require(sha256(read_regular_file(target))==old_hash&&WaitForSingleObject(parent.process.h,0)==WAIT_TIMEOUT,"no application before proceed");reject([&]{cancelled.get();},"cancelled update accepted without proceed");require(sha256(read_regular_file(target))==old_hash&&!fs::exists(s.root/L"install-transaction.cpv")&&WaitForSingleObject(parent.process.h,0)==WAIT_TIMEOUT,"cancellation leaves running old viewer unchanged");pass("readiness_and_cancellation_without_delayed_apply");
-        Events go;request=update_request(target,parent,go,photo);auto applied=std::async(std::launch::async,[&]{return execute(s.env,package,request);});require(WaitForSingleObject(go.ready.h,20000)==WAIT_OBJECT_0,"apply ready");require(SetEvent(go.proceed.h)!=FALSE,"apply proceed");close_viewer(parent.pid);const auto result=applied.get();
+        Events go;request=update_request(target,parent,go,photo);auto applied=std::async(std::launch::async,[&]{return execute(s.env,package,request);});require(WaitForSingleObject(go.ready.h,20000)==WAIT_OBJECT_0,"apply ready");require(SetEvent(go.proceed.h)!=FALSE,"apply proceed");require(close_viewer(parent.pid),"bound parent closes through WM_CLOSE");const auto result=applied.get();
         require(result.relaunched_pid&&sha256(read_regular_file(target))==viewer_hash&&photo_reopened(result.relaunched_pid,photo),"portable atomic replacement and same-photo relaunch");require(sha256(read_regular_file(photo))==photo_hash&&!fs::exists(s.root/fs::path(state_filename))&&!query(s.key(L"Software\\RegisteredApplications"),L"Classic Photo Viewer"),"portable update has no install registration and no photo writes");close_viewer(result.relaunched_pid);pass("portable_update_and_same_photo_relaunch");
     }
     {
@@ -213,11 +226,11 @@ int wmain(int argc,wchar_t** argv){try{
         // preserve resource identity but give the test payload a header RVA as
         // entry point. The real signed/qualified inputs remain unchanged.
         put32(malformed,u32(malformed,0x3c)+24+16,1);const auto bad_hash=sha256(malformed);Package bad{{malformed,bad_hash,version,viewer_filename},setup};validate_payload(bad.viewer);
-        auto applied=std::async(std::launch::async,[&]{return execute(s.env,bad,request);});require(WaitForSingleObject(events.ready.h,20000)==WAIT_OBJECT_0,"failed-launch ready");SetEvent(events.proceed.h);close_viewer(parent.pid);reject([&]{applied.get();},"invalid entry point unexpectedly launched");
+        auto applied=std::async(std::launch::async,[&]{return execute(s.env,bad,request);});require(WaitForSingleObject(events.ready.h,20000)==WAIT_OBJECT_0,"failed-launch ready");SetEvent(events.proceed.h);require(close_viewer(parent.pid),"bound parent closes through WM_CLOSE");reject([&]{applied.get();},"invalid entry point unexpectedly launched");
         const auto reopened=find_viewer(target);require(sha256(read_regular_file(target))==old_hash&&!fs::exists(s.root/L"install-transaction.cpv")&&reopened&&photo_reopened(reopened,photo),"real launch failure restores bytes and reopens previous photo");close_viewer(reopened);pass("real_launch_failure_rolls_back_and_reopens_previous_viewer");
     }
     {
-        Sandbox s;execute(s.env,old,install);const auto target=s.root/fs::path(viewer_filename);auto parent=start(target,L"",true);Events events;auto request=update_request(target,parent,events);auto applied=std::async(std::launch::async,[&]{return execute(s.env,package,request);});require(WaitForSingleObject(events.ready.h,20000)==WAIT_OBJECT_0,"installed update ready");SetEvent(events.proceed.h);close_viewer(parent.pid);auto result=applied.get();const auto state=decode_state(snapshot(s.root));require(state.version==version&&state.associations&&sha256(read_regular_file(s.root/fs::path(setup_filename)))==setup_hash&&query(s.key(L"Software\\RegisteredApplications"),L"Classic Photo Viewer").has_value(),"installed update preserves options and updates setup/version");close_viewer(result.relaunched_pid);pass("installed_update_and_blank_relaunch");
+        Sandbox s;execute(s.env,old,install);const auto target=s.root/fs::path(viewer_filename);auto parent=start(target,L"",true);Events events;auto request=update_request(target,parent,events);auto applied=std::async(std::launch::async,[&]{return execute(s.env,package,request);});require(WaitForSingleObject(events.ready.h,20000)==WAIT_OBJECT_0,"installed update ready");SetEvent(events.proceed.h);require(close_viewer(parent.pid),"bound parent closes through WM_CLOSE");auto result=applied.get();const auto state=decode_state(snapshot(s.root));require(state.version==version&&state.associations&&sha256(read_regular_file(s.root/fs::path(setup_filename)))==setup_hash&&query(s.key(L"Software\\RegisteredApplications"),L"Classic Photo Viewer").has_value(),"installed update preserves options and updates setup/version");close_viewer(result.relaunched_pid);pass("installed_update_and_blank_relaunch");
     }
     {
         Sandbox s;fs::create_directories(s.root);const auto target=s.root/L"portable.exe",photo=s.root/L"production setup photo.bmp";write(target,old_viewer);write(photo,bmp());auto parent=start(target,quote_argument(photo.native()),true);Events events;Staging staging(setup,setup_hash);auto request=update_request(target,parent,events,photo);request.setup_sha256=setup_hash;request.staging_token=staging.id;
@@ -226,7 +239,7 @@ int wmain(int argc,wchar_t** argv){try{
         require(capture(staging.path,update_command(request)).first==2&&WaitForSingleObject(events.ready.h,0)==WAIT_TIMEOUT&&WaitForSingleObject(parent.process.h,0)==WAIT_TIMEOUT,"production staging marker rejection before readiness");
         require(fs::exists(staging.path)&&sha256(read_regular_file(target))==old_hash,"bad staging marker leaves package and viewer intact");write(staging.marker,{reinterpret_cast<const std::uint8_t*>(original_marker.data()),original_marker.size()});
         require(capture(setup_path,update_command(request)).first==2&&sha256(read_regular_file(setup_path))==setup_hash,"production refuses cleanup of a manual/nonstaged setup");pass("production_staging_identity_rejections");
-        auto installer=start(staging.path,update_command(request));require(WaitForSingleObject(events.ready.h,25000)==WAIT_OBJECT_0,"production setup ready");require(sha256(read_regular_file(target))==old_hash,"production setup waits for proceed");require(SetEvent(events.proceed.h)!=FALSE,"production setup proceed");close_viewer(parent.pid);require(wait(installer,60000)==0,"production setup applied");
+        auto installer=start(staging.path,update_command(request));require(WaitForSingleObject(events.ready.h,25000)==WAIT_OBJECT_0,"production setup ready");require(sha256(read_regular_file(target))==old_hash,"production setup waits for proceed");require(SetEvent(events.proceed.h)!=FALSE,"production setup proceed");require(close_viewer(parent.pid),"bound parent closes through WM_CLOSE");require(wait(installer,60000)==0,"production setup applied");
         const auto reopened=find_viewer(target);require(reopened&&photo_reopened(reopened,photo)&&sha256(read_regular_file(target))==viewer_hash,"production setup exact update and photo relaunch");
         require(!fs::exists(staging.path)&&!fs::exists(staging.marker)&&!fs::exists(staging.directory),"production setup removes only its exact downloaded staging files");
         require(query(L"Software\\RegisteredApplications",L"Classic Photo Viewer")==registration_before&&!fs::exists(s.root/fs::path(state_filename)),"production portable update leaves actual registration untouched");close_viewer(reopened);pass("production_setup_update_relaunch_and_staging_cleanup");
