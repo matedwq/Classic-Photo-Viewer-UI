@@ -15,11 +15,9 @@ struct SetupDialog {
     HFONT heading_font{};
     ~SetupDialog(){if(heading_font)DeleteObject(heading_font);}
 };
-enum : int {
-    heading_id=200,folder_label=201,folder_path=202,thumbnail_id=204,thumbnail_note=205,
+inline constexpr int heading_id=200,folder_label=201,folder_path=202,thumbnail_id=204,thumbnail_note=205,
     formats_label=210,formats_list=211,select_all=212,clear_all=213,back_id=214,
-    next_id=215,remove_id=101
-};
+    next_id=215,remove_id=101;
 inline void show_page(HWND window,SetupDialog& state,bool formats){
     state.on_formats=formats;
     for(int id:{folder_label,folder_path,thumbnail_id,thumbnail_note,next_id,remove_id})
@@ -95,7 +93,7 @@ inline INT_PTR CALLBACK setup_dialog(HWND window,UINT message,WPARAM wp,LPARAM l
         if(id==back_id){show_page(window,*state,false);return TRUE;}
         auto list=GetDlgItem(window,formats_list);
         if(id==select_all||id==clear_all){
-            for(int i=0;i<ListView_GetItemCount(list);++i){ListView_SetCheckState(list,i,id==select_all);}
+            for(int i=0;i<ListView_GetItemCount(list);++i){ListView_SetCheckState(list,i,(id==select_all));}
             return TRUE;
         }
         if(id==IDOK){

@@ -109,12 +109,12 @@ int wmain(int argc,wchar_t** argv){try{
     for(unsigned i=0;i<count;++i)if(errors[i]){
         failed=true;
         try{std::rethrow_exception(errors[i]);}
-        catch(const std::exception& e){std::cerr<<"request "<<i<<" "<<e.what()<<"\\n";}
+        catch(const std::exception& e){std::cerr<<"request "<<i<<" "<<e.what()<<"\n";}
     }
     if(failed){
         DWORD session=0;
         ProcessIdToSessionId(GetCurrentProcessId(),&session);
-        std::cerr<<"session="<<session<<" isolated_host="<<host.load()<<" unexpected_host="<<wrong_host.load()<<"\\n";
+        std::cerr<<"session="<<session<<" isolated_host="<<host.load()<<" unexpected_host="<<wrong_host.load()<<"\n";
         return 1;
     }
     require(host.load()!=0,"native provider DLL was not observed in an isolated dllhost process");
