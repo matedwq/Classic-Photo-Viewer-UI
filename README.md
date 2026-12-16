@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.0.5
+# Classic Photo Viewer UI 0.0.5.1
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -49,10 +49,44 @@ camera metadata. CRC32, MD5, SHA-1, SHA-256 and SHA-512 are computed on
 demand. Viewing and inspection do not rewrite the source image, its NTFS
 streams or permissions.
 
-No installer, shell extension or automatic association changes are included
-in 0.0.5. Native installation and Windows thumbnails are separate later
-milestones. The viewer does not require an external codec DLL, Python,
-PhotoViewer.dll or a build-machine asset store.
+## Native installation and updates
+
+`ClassicPhotoViewerSetup.exe` is the native, self-contained per-user installer.
+It includes the exact viewer executable and installs into
+`%LOCALAPPDATA%\Programs\ClassicPhotoViewer`. It supports installation,
+repair, upgrade and uninstall, with a checked ownership manifest and a
+rollback journal. Uninstall removes owned files and registration; it preserves
+photos and unrelated or externally changed files and registry values.
+If Windows refuses to unlink the running temporary uninstaller, its verified
+worker EXE can remain in its private `CPV-Uninstall-<nonce>` directory under
+`%LOCALAPPDATA%\Temp` after the worker exits. No background cleanup service is
+installed; this temporary copy may be removed during normal Temp cleanup.
+
+Setup can register the supported extensions in Open with and Windows Default
+apps. Windows asks the user to choose the default application through its
+system UI. The installer does not overwrite protected default-app choices.
+Installation does not require administrator elevation. The portable viewer
+still works alone and does not register associations when launched.
+
+The new **Update** button appears between **View** and **About**. Its native
+dialog shows the running version and AMD64 architecture. The repository URL
+is bold navy text on the dialog background: select and copy it, or use Copy;
+it does not navigate to a browser. Network access begins only after **Check
+for updates**. The program checks published stable releases in this repository.
+
+When a newer compatible release is available, **Download&Install** downloads
+its native Setup package. The disabled gray caption and a small spinner mark
+the transfer. After its SHA-256 and executable identity are verified, a green
+check appears and the same button becomes **Reload**. The running application
+is not replaced before Reload. After the installer confirms readiness, Reload
+closes the viewer, applies the update, and reopens the same photo, or an empty
+viewer if no photo was open. Failure before readiness leaves the viewer open;
+a failed replacement or launch restores the previous owned files.
+
+This release does not include the Explorer thumbnail provider; that belongs
+to 0.0.5.2. DPI scaling, high-resolution artwork and vector icon work are
+reserved for 0.0.5.3. The viewer does not require an external codec DLL,
+Python, PhotoViewer.dll or a build-machine asset store.
 
 ## Build the self-contained source
 
@@ -60,16 +94,17 @@ Use CMake 3.24 or later and Visual Studio 2022 C++ tools with Windows SDK:
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
-cmake --build build --config Release --parallel --target ClassicPhotoViewer
+cmake --build build --config Release --parallel --target ClassicPhotoViewerSetup
 ```
 
-The application is `build/Release/ClassicPhotoViewer.exe`. The build creates
+The application is `build/Release/ClassicPhotoViewer.exe`; the self-contained
+installer is `build/Release/ClassicPhotoViewerSetup.exe`. The build creates
 its icon from permanent C++ source arrays. AMD64 is the qualified target;
 ARM64 and legacy Windows compatibility are not claimed by this release.
 
 The development branch retains the test suites, independent-oracle
 provenance, reports and detailed scope documentation. Release assets include
-the EXE, this clean source tree and SHA-256 checksums. See the
-[0.0.5 release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5).
+the portable EXE, native Setup, this clean source tree and SHA-256 checksums. See the
+[0.0.5.1 release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.1).
 
 Original project code is distributed under the included MIT license.

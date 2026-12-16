@@ -1,0 +1,62 @@
+#pragma once
+#ifdef _WIN32
+#include "install_payload.hpp"
+#include <filesystem>
+#include <functional>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace cpv::install {
+struct Package {
+    Payload viewer;
+    std::span<const std::uint8_t> setup;
+};
+enum class Checkpoint { staged, first_file, registry_write, before_state, before_launch, launched };
+class Environment {
+    std::filesystem::path directory_;
+    std::wstring registry_prefix_;
+#ifdef CPV_INSTALL_TESTING
+    std::function<void(Checkpoint)> checkpoint_;
+#endif
+    Environment(std::filesystem::path directory,std::wstring registry_prefix);
+public:
+    static Environment per_user();
+    const std::filesystem::path& directory() const noexcept {return directory_;}
+    const std::wstring& registry_prefix() const noexcept {return registry_prefix_;}
+    void checkpoint(Checkpoint point) const;
+#ifdef CPV_INSTALL_TESTING
+    // Compiled exclusively into install_windows_tests. No production CLI,
+    // environment variable or registry value can enable this namespace.
+    static Environment isolated(const std::filesystem::path& directory,std::wstring_view nonce);
+    void inject(std::function<void(Checkpoint)> function){checkpoint_=std::move(function);}
+#endif
+};
+struct Result {
+    bool installed{},changed{},recovered{};
+    bool cleanup_deferred{};
+    std::filesystem::path target;
+    std::uint32_t relaunched_pid{};
+    std::vector<std::wstring> preserved;
+};
+// A bound update/uninstall already received proceed and the original process
+// exited. Only these failures need a separate setup error dialog; earlier
+// failures are reported by the still-running caller and must not linger.
+struct AfterShutdownError:std::runtime_error {using std::runtime_error::runtime_error;};
+std::filesystem::path executable_path();
+std::vector<std::uint8_t> read_regular_file(const std::filesystem::path& path,std::size_t limit=payload_limit);
+bool has_installation(const Environment& environment);
+Result execute(const Environment& environment,const Package& package,const Request& request);
+void open_default_apps();
+// If invoked from the installed setup image, hand uninstall to an exact
+// verified temporary copy and close only after its two-event handshake.
+bool handoff_uninstall(const Environment& environment,const Request& request);
+// Best-effort removal of only the verified temporary worker image. Older file
+// systems without POSIX disposition retain that one copy in the user's Temp.
+bool cleanup_uninstall_worker(const Request& request) noexcept;
+// Deletes only a matching private update-staging package/marker. Manual
+// downloads and arbitrary executable directories never satisfy this contract.
+bool cleanup_update_staging(const Request& request) noexcept;
+}
+#endif
