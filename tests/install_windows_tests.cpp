@@ -44,19 +44,20 @@ struct Handle {
     Handle& operator=(Handle&& other) noexcept{if(this!=&other){if(h&&h!=INVALID_HANDLE_VALUE)CloseHandle(h);h=std::exchange(other.h,INVALID_HANDLE_VALUE);}return *this;}
 };
 struct Process {
-    Handle process,thread;DWORD pid{};std::uint64_t created{};
+    Handle process,thread;DWORD pid{},thread_id{},startup_flags{};WORD startup_show{};std::uint64_t created{};
     Process()=default;Process(const Process&)=delete;Process& operator=(const Process&)=delete;
     Process(Process&&)=default;Process& operator=(Process&&)=default;
     ~Process(){if(process.h!=INVALID_HANDLE_VALUE&&WaitForSingleObject(process.h,0)==WAIT_TIMEOUT){TerminateProcess(process.h,99);WaitForSingleObject(process.h,5000);}}
 };
+void describe_process(const char* label,const Process& process);
 Process start(const fs::path& file,const std::wstring& args,bool gui=false,HANDLE output=nullptr){
     STARTUPINFOW s{};s.cb=sizeof(s);if(output){s.dwFlags=STARTF_USESTDHANDLES;s.hStdOutput=output;s.hStdError=output;s.hStdInput=GetStdHandle(STD_INPUT_HANDLE);}
     if(gui){s.dwFlags|=STARTF_USESHOWWINDOW;s.wShowWindow=SW_SHOWMAXIMIZED;}
     auto command=quote_argument(file.native());if(!args.empty())command+=L" "+args;PROCESS_INFORMATION p{};
     require(CreateProcessW(file.c_str(),command.data(),nullptr,nullptr,output?TRUE:FALSE,0,nullptr,file.parent_path().c_str(),&s,&p)!=FALSE,"CreateProcess fixture");
-    Process out;out.process=Handle(p.hProcess);out.thread=Handle(p.hThread);out.pid=p.dwProcessId;
+    Process out;out.process=Handle(p.hProcess);out.thread=Handle(p.hThread);out.pid=p.dwProcessId;out.thread_id=p.dwThreadId;out.startup_flags=s.dwFlags;out.startup_show=s.wShowWindow;
     FILETIME created{},exit{},kernel{},user{};require(GetProcessTimes(p.hProcess,&created,&exit,&kernel,&user)!=FALSE,"process creation time");out.created=(std::uint64_t(created.dwHighDateTime)<<32)|created.dwLowDateTime;
-    if(gui)require(WaitForInputIdle(p.hProcess,20000)==WAIT_OBJECT_0,"viewer initialized");return out;
+    if(gui){require(WaitForInputIdle(p.hProcess,20000)==WAIT_OBJECT_0,"viewer initialized");describe_process("after_input_idle",out);}return out;
 }
 DWORD wait(Process& p,DWORD ms=30000){require(WaitForSingleObject(p.process.h,ms)==WAIT_OBJECT_0,"child process timeout");DWORD code=0;require(GetExitCodeProcess(p.process.h,&code)!=FALSE,"child exit code");return code;}
 std::pair<DWORD,std::string> capture(const fs::path& file,const std::wstring& args){
@@ -73,6 +74,32 @@ HWND window_for(DWORD pid){
         if(pid==c.pid&&IsWindowVisible(hwnd)&&GetWindow(hwnd,GW_OWNER)==nullptr&&std::wstring_view(name)==L"CPVNativeWindow"){c.hwnd=hwnd;return FALSE;}return TRUE;
     },reinterpret_cast<LPARAM>(&context));}while(!context.hwnd&&Thread32Next(snapshot.h,&entry));
     return context.hwnd;
+}
+std::string diagnostic_text(std::wstring_view value){
+    if(value.empty())return {};
+    const auto count=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),nullptr,0,nullptr,nullptr);if(count<=0)return "(unprintable)";
+    std::string output(static_cast<std::size_t>(count),'\0');WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),output.data(),count,nullptr,nullptr);return output;
+}
+std::string object_name(HANDLE object){wchar_t name[512]{};DWORD required=0;if(!object||!GetUserObjectInformationW(object,UOI_NAME,name,sizeof(name),&required))return "unavailable:"+std::to_string(GetLastError());return diagnostic_text(name);}
+struct WindowDiagnostic {DWORD pid{};unsigned count{};const char* kind{};};
+BOOL CALLBACK diagnostic_window(HWND window,LPARAM parameter){
+    auto& context=*reinterpret_cast<WindowDiagnostic*>(parameter);DWORD pid=0;const auto tid=GetWindowThreadProcessId(window,&pid);if(pid!=context.pid)return TRUE;++context.count;
+    wchar_t name[128]{},title[512]{};GetClassNameW(window,name,128);GetWindowTextW(window,title,512);const auto owner=GetWindow(window,GW_OWNER);DWORD owner_pid=0;if(owner)GetWindowThreadProcessId(owner,&owner_pid);
+    const auto style=GetWindowLongPtrW(window,GWL_STYLE),extended=GetWindowLongPtrW(window,GWL_EXSTYLE);RECT rect{};GetWindowRect(window,&rect);
+    std::cout<<"WINDOW_DIAG kind="<<context.kind<<" pid="<<pid<<" tid="<<tid<<" hwnd="<<reinterpret_cast<std::uintptr_t>(window)<<" class="<<diagnostic_text(name)<<" title="<<diagnostic_text(title)<<" visible="<<IsWindowVisible(window)<<" own_WS_VISIBLE="<<((style&WS_VISIBLE)!=0)<<" owner="<<reinterpret_cast<std::uintptr_t>(owner)<<" owner_pid="<<owner_pid<<" style="<<static_cast<std::uintptr_t>(style)<<" exstyle="<<static_cast<std::uintptr_t>(extended)<<" rect="<<rect.left<<','<<rect.top<<','<<rect.right<<','<<rect.bottom<<'\n';return TRUE;
+}
+void describe_process(const char* label,const Process& process){
+    DWORD code=0,caller_session=DWORD(-1),child_session=DWORD(-1);GetExitCodeProcess(process.process.h,&code);ProcessIdToSessionId(GetCurrentProcessId(),&caller_session);ProcessIdToSessionId(process.pid,&child_session);
+    const auto station=GetProcessWindowStation();const auto desktop=GetDesktopWindow();USEROBJECTFLAGS flags{};DWORD needed=0;SetLastError(ERROR_SUCCESS);const bool flags_ok=GetUserObjectInformationW(station,UOI_FLAGS,&flags,sizeof(flags),&needed)!=FALSE;const auto flag_error=GetLastError();
+    const auto desktop_style=GetWindowLongPtrW(desktop,GWL_STYLE);STARTUPINFOW caller{};caller.cb=sizeof(caller);GetStartupInfoW(&caller);
+    std::wstring image(32768,L'\0');DWORD image_count=static_cast<DWORD>(image.size());if(QueryFullProcessImageNameW(process.process.h,0,image.data(),&image_count))image.resize(image_count);else image=L"(unavailable)";
+    std::cout<<"PROCESS_DIAG label="<<label<<" caller_pid="<<GetCurrentProcessId()<<" caller_tid="<<GetCurrentThreadId()<<" pid="<<process.pid<<" main_tid="<<process.thread_id<<" creation="<<process.created<<" image="<<diagnostic_text(image)<<" exit="<<code<<" idle="<<WaitForInputIdle(process.process.h,0)<<" startup_flags="<<process.startup_flags<<" startup_show="<<process.startup_show<<" caller_startup_flags="<<caller.dwFlags<<" caller_startup_show="<<caller.wShowWindow<<" caller_startup_desktop="<<(caller.lpDesktop?diagnostic_text(caller.lpDesktop):"(null)")<<" caller_session="<<caller_session<<" child_session="<<child_session<<" station="<<object_name(station)<<" station_flags_ok="<<flags_ok<<" station_flags_error="<<flag_error<<" station_flags="<<flags.dwFlags<<" station_WSF_VISIBLE="<<((flags.dwFlags&WSF_VISIBLE)!=0)<<" caller_desktop="<<object_name(GetThreadDesktop(GetCurrentThreadId()))<<" desktop_hwnd="<<reinterpret_cast<std::uintptr_t>(desktop)<<" desktop_visible="<<IsWindowVisible(desktop)<<" desktop_WS_VISIBLE="<<((desktop_style&WS_VISIBLE)!=0)<<" desktop_style="<<static_cast<std::uintptr_t>(desktop_style)<<'\n';
+    Handle threads(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0));THREADENTRY32 entry{};entry.dwSize=sizeof(entry);unsigned count=0;
+    if(threads.h!=INVALID_HANDLE_VALUE&&Thread32First(threads.h,&entry))do{if(entry.th32OwnerProcessID!=process.pid)continue;++count;const auto thread_desktop=GetThreadDesktop(entry.th32ThreadID);const auto desktop_error=thread_desktop?0:GetLastError();WindowDiagnostic windows{process.pid,0,"thread"};SetLastError(ERROR_SUCCESS);const auto result=EnumThreadWindows(entry.th32ThreadID,diagnostic_window,reinterpret_cast<LPARAM>(&windows));const auto error=GetLastError();
+        std::cout<<"THREAD_DIAG pid="<<process.pid<<" tid="<<entry.th32ThreadID<<" desktop="<<object_name(thread_desktop)<<" desktop_error="<<desktop_error<<" windows="<<windows.count<<" enum_result="<<result<<" enum_error="<<error<<'\n';
+    }while(Thread32Next(threads.h,&entry));
+    WindowDiagnostic global{process.pid,0,"desktop-wide"};SetLastError(ERROR_SUCCESS);const auto enumerated=EnumWindows(diagnostic_window,reinterpret_cast<LPARAM>(&global));const auto enum_error=GetLastError();
+    std::cout<<"PROCESS_DIAG_END label="<<label<<" pid="<<process.pid<<" threads="<<count<<" desktop_windows="<<global.count<<" enum_result="<<enumerated<<" enum_error="<<enum_error<<'\n'<<std::flush;
 }
 bool close_viewer(DWORD pid){
     Handle process(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_TERMINATE,FALSE,pid));if(process.h==nullptr||process.h==INVALID_HANDLE_VALUE)return false;
@@ -211,6 +238,17 @@ int wmain(int argc,wchar_t** argv){try{
     }
     {
         Sandbox s,outside;fs::create_directories(outside.root);write(outside.root/L"sentinel.bin",std::vector<std::uint8_t>{1,2,3});make_junction(s.root,outside.root);reject([&]{execute(s.env,package,install);},"junction installation path accepted");require(read_regular_file(outside.root/L"sentinel.bin")==std::vector<std::uint8_t>{1,2,3}&&!fs::exists(outside.root/fs::path(viewer_filename)),"junction referent preserved");require(RemoveDirectoryW(s.root.c_str())!=FALSE,"remove only junction link");pass("reparse_directory_rejected");
+    }
+    {
+        Sandbox s;fs::create_directories(s.root);const auto identical=s.root/L"unmodified-copy.exe",patched=s.root/L"numeric-version-copy.exe",photo=s.root/L"visibility comparison.bmp";write(identical,viewer);write(patched,old_viewer);write(photo,bmp());
+        const auto original_identity=inspect_pe(viewer),patched_identity=inspect_pe(old_viewer);std::size_t differences=0;for(std::size_t i=0;i<viewer.size()&&i<old_viewer.size();++i)differences+=viewer[i]!=old_viewer[i];
+        std::cout<<"VIEWER_COMPARISON original_sha256="<<viewer_hash<<" identical_sha256="<<sha256(read_regular_file(identical))<<" patched_sha256="<<old_hash<<" original_bytes="<<viewer.size()<<" patched_bytes="<<old_viewer.size()<<" byte_differences="<<differences<<" original_version="<<version_string(original_identity.file_version)<<" patched_version="<<version_string(patched_identity.file_version)<<'\n';
+        auto original=start(viewer_path,quote_argument(photo.native()),true),copied=start(identical,quote_argument(photo.native()),true),numeric=start(patched,quote_argument(photo.native()),true);
+        const auto until=GetTickCount64()+5000;while((!window_for(original.pid)||!window_for(copied.pid)||!window_for(numeric.pid))&&GetTickCount64()<until)Sleep(25);
+        describe_process("qualified_original_after_wait",original);describe_process("identical_copy_after_wait",copied);describe_process("numeric_version_copy_after_wait",numeric);
+        const bool first=window_for(original.pid)!=nullptr,second=window_for(copied.pid)!=nullptr,third=window_for(numeric.pid)!=nullptr;
+        const bool close_first=close_viewer(original.pid),close_second=close_viewer(copied.pid),close_third=close_viewer(numeric.pid);
+        require(first&&second&&third&&close_first&&close_second&&close_third,"original, byte-identical and numeric-version viewers must create visible windows and close normally before update testing");pass("original_and_numeric_version_window_identity");
     }
     {
         Sandbox s;fs::create_directories(s.root);const auto target=s.root/L"portable.exe",photo=s.root/L"photo \u0424\u043e\u0442\u043e one.bmp";write(target,old_viewer);write(photo,bmp());const auto photo_hash=sha256(read_regular_file(photo));auto parent=start(target,quote_argument(photo.native()),true);Events events;auto request=update_request(target,parent,events,photo);

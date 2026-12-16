@@ -27,6 +27,7 @@ unsigned checks=0,owner_closes=0;
 std::string last_failure;
 void require(bool condition,const char* name){++checks;if(!condition){if(last_failure.empty())last_failure=name;throw std::runtime_error(name);}}
 std::wstring text(HWND dlg,int id){wchar_t value[1024]{};GetDlgItemTextW(dlg,id,value,1024);return value;}
+bool has_visible_style(HWND window){return window&&(GetWindowLongPtrW(window,GWL_STYLE)&WS_VISIBLE)!=0;}
 void click(HWND dlg,int id){SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(GetDlgItem(dlg,id)));}
 void messages(){MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}}
 void drain(){const auto end=GetTickCount64()+5000;while(ids::worker_active()&&GetTickCount64()<end){messages();Sleep(5);}require(!ids::worker_active(),"cancelled worker drained without a stale window callback");messages();}
@@ -64,7 +65,9 @@ void print_native(HWND window,HDC dc,const RECT& root,unsigned depth=0){
     // WM_CTLCOLOR/WM_DRAWITEM callbacks. No control is drawn by this probe.
     const auto first=GetWindow(window,GW_CHILD);
     for(auto child=first?GetWindow(first,GW_HWNDLAST):nullptr;child;child=GetWindow(child,GW_HWNDPREV))
-        if(IsWindowVisible(child))print_native(child,dc,root,depth+1);
+        // IsWindowVisible also tests hidden desktop/ancestor windows. Offscreen
+        // rendering must respect this real control's own ShowWindow state.
+        if(has_visible_style(child))print_native(child,dc,root,depth+1);
 }
 Shot capture(HWND window,const fs::path& path){
     RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);
@@ -97,14 +100,31 @@ void native_state(HWND dlg,HWND owner,const fs::path& path){
     LOGFONTW font{},bold{};GetObjectW(reinterpret_cast<HFONT>(SendMessageW(dlg,WM_GETFONT,0,0)),sizeof(font),&font);GetObjectW(reinterpret_cast<HFONT>(SendMessageW(url,WM_GETFONT,0,0)),sizeof(bold),&bold);
     const std::wstring font_name(font.lfFaceName);
     const auto last=SendMessageW(url,EM_POSFROMCHAR,static_cast<WPARAM>(text(dlg,ids::url).size()-1),0);
-    std::ofstream output(path);output<<"owner_enabled="<<IsWindowEnabled(owner)<<"\nclient="<<client.right<<','<<client.bottom<<"\nexpected_dlu="<<expected.right<<','<<expected.bottom
+    const auto desktop=GetDesktopWindow();const auto station=GetProcessWindowStation();const auto thread_desktop=GetThreadDesktop(GetCurrentThreadId());
+    USEROBJECTFLAGS station_flags{};DWORD station_needed=0;const bool have_station_flags=GetUserObjectInformationW(station,UOI_FLAGS,&station_flags,sizeof(station_flags),&station_needed)!=FALSE;
+    STARTUPINFOW startup{};startup.cb=sizeof(startup);GetStartupInfoW(&startup);
+    DWORD session=DWORD(-1);ProcessIdToSessionId(GetCurrentProcessId(),&session);
+    auto object_name=[](HANDLE object){wchar_t name[256]{};DWORD needed=0;if(!GetUserObjectInformationW(object,UOI_NAME,name,sizeof(name),&needed))return std::string("unavailable:")+std::to_string(GetLastError());const std::wstring value(name);return std::string(value.begin(),value.end());};
+    std::ofstream output(path);output<<"owner_enabled="<<IsWindowEnabled(owner)<<"\nowner_visible="<<IsWindowVisible(owner)<<"\nowner_style="<<GetWindowLongPtrW(owner,GWL_STYLE)
+        <<"\ndialog_visible="<<IsWindowVisible(dlg)<<"\ndialog_style="<<GetWindowLongPtrW(dlg,GWL_STYLE)<<"\ndialog_own_visible="<<((GetWindowLongPtrW(dlg,GWL_STYLE)&WS_VISIBLE)!=0)
+        <<"\ndesktop_visible="<<IsWindowVisible(desktop)<<"\ndesktop_style="<<GetWindowLongPtrW(desktop,GWL_STYLE)<<"\ndesktop_own_visible="<<((GetWindowLongPtrW(desktop,GWL_STYLE)&WS_VISIBLE)!=0)
+        <<"\nwindow_station="<<object_name(station)<<"\nwindow_station_flags_available="<<have_station_flags<<"\nwindow_station_flags="<<station_flags.dwFlags<<"\nwindow_station_visible="<<(have_station_flags&&(station_flags.dwFlags&WSF_VISIBLE)!=0)
+        <<"\nthread_desktop="<<object_name(thread_desktop)<<"\nsession="<<session<<"\nstartup_flags="<<startup.dwFlags<<"\nstartup_show="<<startup.wShowWindow
+        <<"\nclient="<<client.right<<','<<client.bottom<<"\nexpected_dlu="<<expected.right<<','<<expected.bottom
         <<"\nfont="<<std::string(font_name.begin(),font_name.end())<<"\nfont_height="<<font.lfHeight
         <<"\nurl_style="<<GetWindowLongPtrW(url,GWL_STYLE)<<"\nurl_extended="<<GetWindowLongPtrW(url,GWL_EXSTYLE)
         <<"\nurl_client="<<url_client.right<<','<<url_client.bottom<<"\nurl_last="<<static_cast<short>(LOWORD(last))<<','<<static_cast<short>(HIWORD(last))
         <<"\nurl_font_height="<<bold.lfHeight<<"\nurl_font_weight="<<bold.lfWeight<<"\nfocus_id="<<GetDlgCtrlID(GetFocus())<<'\n';
+    for(auto child=GetWindow(dlg,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)){
+        wchar_t cls[64]{};GetClassNameW(child,cls,64);const std::wstring name(cls);RECT bounds{};GetWindowRect(child,&bounds);
+        output<<"child="<<GetDlgCtrlID(child)<<",class="<<std::string(name.begin(),name.end())<<",style="<<GetWindowLongPtrW(child,GWL_STYLE)
+            <<",own_visible="<<((GetWindowLongPtrW(child,GWL_STYLE)&WS_VISIBLE)!=0)<<",effective_visible="<<IsWindowVisible(child)
+            <<",rect="<<bounds.left<<','<<bounds.top<<','<<bounds.right<<','<<bounds.bottom<<'\n';
+    }
 }
 void verify_common(HWND dlg,HWND owner){
     require(!IsWindowEnabled(owner),"Update is modal and disables the viewer");
+    require(has_visible_style(dlg),"native dialog manager shows the Update dialog independently of desktop visibility");
     RECT client{},expected{0,0,285,205};GetClientRect(dlg,&client);MapDialogRect(dlg,&expected);require(client.right==expected.right&&client.bottom==expected.bottom,"native client is exactly 285x205 DLU");
     const auto font=reinterpret_cast<HFONT>(SendMessageW(dlg,WM_GETFONT,0,0));LOGFONTW logical{};require(GetObjectW(font,sizeof(logical),&logical)!=0&&std::wstring(logical.lfFaceName)==L"Segoe UI","native Segoe UI dialog font");
     require(text(dlg,ids::version)==L"Version "+std::wstring(cpv::version_text)+L"\r\n"+cpv::build_text,"header remains the running version and AMD64 build");
@@ -120,7 +140,7 @@ void verify_common(HWND dlg,HWND owner){
     require(copy_rect.left>url_rect.right&&text(dlg,ids::copy)==L"Copy","Copy sits to the right of the repository URL");
     const auto last=SendMessageW(url,EM_POSFROMCHAR,static_cast<WPARAM>(text(dlg,ids::url).size()-1),0);
     require(last!=-1&&static_cast<short>(LOWORD(last))>=0&&static_cast<short>(LOWORD(last))<url_client.right&&static_cast<short>(HIWORD(last))>=0&&static_cast<short>(HIWORD(last))+std::abs(bold.lfHeight)<=url_client.bottom,"full repository URL including its last character is visible");
-    require(!IsWindowVisible(GetDlgItem(dlg,ids::status)),"no added normal helper or percentage text");
+    require(!has_visible_style(GetDlgItem(dlg,ids::status)),"no added normal helper or percentage text");
 }
 void verify_clipboard(HWND dlg){
     const auto url=GetDlgItem(dlg,ids::url);DWORD first=7,last=9;SendMessageW(url,EM_GETSEL,reinterpret_cast<WPARAM>(&first),reinterpret_cast<LPARAM>(&last));require(first==0&&last==0,"URL starts with empty selection");
@@ -192,12 +212,12 @@ void happy(HWND owner,const fs::path& output,const std::vector<std::uint8_t>& pa
 void download_rejected(HWND owner,const std::shared_ptr<FakeData>& data,const char* label){
     data->chunk_delay=0;unsigned stage=0;const auto start=GetTickCount64();ids::Hooks hooks;hooks.transport=std::make_shared<FakeTransport>(data);
     hooks.launch=[](const std::wstring&){throw std::runtime_error("invalid download must never launch");return false;};
-    hooks.pump=[&](HWND dlg,const State& state){deadline(start);if(stage==0&&state.phase()==Phase::idle){++stage;click(dlg,ids::check);}else if(stage==1&&state.phase()==Phase::available){++stage;click(dlg,ids::action);}else if(stage==2&&state.phase()==Phase::error){require(state.retry()==Operation::download&&text(dlg,ids::action)==L"Download&&Install","invalid download stays retryable without Reload");require(IsWindowVisible(GetDlgItem(dlg,ids::status)),"download failure has a native error message");++stage;click(dlg,IDCANCEL);}};
+    hooks.pump=[&](HWND dlg,const State& state){deadline(start);if(stage==0&&state.phase()==Phase::idle){++stage;click(dlg,ids::check);}else if(stage==1&&state.phase()==Phase::available){++stage;click(dlg,ids::action);}else if(stage==2&&state.phase()==Phase::error){require(state.retry()==Operation::download&&text(dlg,ids::action)==L"Download&&Install","invalid download stays retryable without Reload");require(has_visible_style(GetDlgItem(dlg,ids::status)),"download failure has a native error message");++stage;click(dlg,IDCANCEL);}};
     require(ids::show(owner,L"",std::move(hooks)),label);drain();require(stage==3&&owner_closes==1,"invalid download never closes viewer");
 }
 void failure_retry(HWND owner,const std::vector<std::uint8_t>& payload){
     auto data=fixture(payload);data->metadata_failures=1;unsigned stage=0,error_ticks=0;const auto start=GetTickCount64();ids::Hooks hooks;hooks.transport=std::make_shared<FakeTransport>(data);
-    hooks.pump=[&](HWND dlg,const State& state){deadline(start);if(stage==0&&state.phase()==Phase::idle){++stage;click(dlg,ids::check);}else if(stage==1&&state.phase()==Phase::error){require(data->metadata_requests==1&&data->asset_requests==0,"failed HTTPS check does not retry automatically");require(IsWindowEnabled(GetDlgItem(dlg,ids::check))&&!IsWindowVisible(GetDlgItem(dlg,ids::action)),"failed check preserves explicit retry");if(++error_ticks==3){++stage;click(dlg,ids::check);}}else if(stage==2&&state.phase()==Phase::available){require(data->metadata_requests==2&&data->asset_requests==0,"explicit retry performs one new request");++stage;click(dlg,IDCANCEL);}};
+    hooks.pump=[&](HWND dlg,const State& state){deadline(start);if(stage==0&&state.phase()==Phase::idle){++stage;click(dlg,ids::check);}else if(stage==1&&state.phase()==Phase::error){require(data->metadata_requests==1&&data->asset_requests==0,"failed HTTPS check does not retry automatically");require(IsWindowEnabled(GetDlgItem(dlg,ids::check))&&!has_visible_style(GetDlgItem(dlg,ids::action)),"failed check preserves explicit retry");if(++error_ticks==3){++stage;click(dlg,ids::check);}}else if(stage==2&&state.phase()==Phase::available){require(data->metadata_requests==2&&data->asset_requests==0,"explicit retry performs one new request");++stage;click(dlg,IDCANCEL);}};
     require(ids::show(owner,L"",std::move(hooks)),"HTTPS failure and explicit retry");drain();require(stage==3&&owner_closes==1,"failed check does not close viewer");
 }
 void cancellation(HWND owner,const std::vector<std::uint8_t>& payload,bool download){
@@ -216,7 +236,7 @@ void reload_failure_retry(HWND owner,const std::vector<std::uint8_t>& payload){
         else if(stage==2&&state.phase()==Phase::ready){++stage;click(dlg,ids::action);}
         else if((stage==3||stage==4)&&state.phase()==Phase::error){
             require(text(dlg,ids::action)==L"Reload"&&IsWindowEnabled(GetDlgItem(dlg,ids::action)),"readiness failure preserves an explicit Reload retry");
-            require(IsWindowVisible(GetDlgItem(dlg,ids::status))&&owner_closes==1,"readiness failure leaves the current viewer open with an error");
+            require(has_visible_style(GetDlgItem(dlg,ids::status))&&owner_closes==1,"readiness failure leaves the current viewer open with an error");
             require(*attempts==stage-2,"readiness is retried only after the next explicit click");
             if(stage++==3)click(dlg,ids::action);else click(dlg,IDCANCEL);
         }
