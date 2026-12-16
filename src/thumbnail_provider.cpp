@@ -169,7 +169,11 @@ public:
     }
 };
 } // namespace
-extern "C" __declspec(dllexport) HRESULT WINAPI DllGetClassObject(REFCLSID clsid,REFIID iid,void** value){
+// Match the SDK declarations; exporting at link time avoids adding a different
+// DLL storage attribute to the declarations already present in combaseapi.h.
+#pragma comment(linker,"/EXPORT:DllGetClassObject")
+#pragma comment(linker,"/EXPORT:DllCanUnloadNow")
+STDAPI DllGetClassObject(REFCLSID clsid,REFIID iid,void** value){
     if(!value)return E_POINTER;
     *value=nullptr;
     if(clsid!=cpv::thumbnail_clsid)return CLASS_E_CLASSNOTAVAILABLE;
@@ -178,7 +182,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI DllGetClassObject(REFCLSID clsid
     }catch(const std::bad_alloc&){return E_OUTOFMEMORY;}
     catch(...){return E_FAIL;}
 }
-extern "C" __declspec(dllexport) HRESULT WINAPI DllCanUnloadNow(){
+STDAPI DllCanUnloadNow(){
     return objects.load(std::memory_order_acquire)==0&&server_locks.load(std::memory_order_acquire)==0?S_OK:S_FALSE;
 }
 #endif
