@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "stage": "P6",
+  "version": "0.0.5.1",
+  "qualification": "full_stage_boundary",
+  "focused_revision": "f956a0477a6e4fefbcef282a9c00a64e8dd745138b834e4f4f006ee8218a6b1e",
+  "focused_run": 49729063928,
+  "focused_status": "PASS",
+  "windows_installer_cases": 24,
+  "windows_installer_checks_stdout": 427,
+  "update_dialog_checks_stdout": 4115,
+  "forced_viewer_cleanup_closes": 0,
+  "tests_policy": "Focused checks during implementation; full regression at the stage boundary.",
+  "next_stage": {
+    "stage": "P7",
+    "version": "0.0.5.2",
+    "feature": "Native Windows thumbnails"
+  },
+  "deferred_version": "0.0.5.3"
+}
