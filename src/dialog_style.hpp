@@ -36,17 +36,17 @@ struct Icons {
     ~Icons(){if(smallIcon)DestroyIcon(smallIcon);if(largeIcon)DestroyIcon(largeIcon);}
     bool apply(HWND window,int dpi) {
         if(!window || dpi<=0)return false;
-        const int small=MulDiv(16,dpi,96),large=MulDiv(32,dpi,96);
-        if(small<=0 || large<=0)return false;
+        const int smallSize=MulDiv(16,dpi,96),largeSize=MulDiv(32,dpi,96);
+        if(smallSize<=0 || largeSize<=0)return false;
         // Group 101 contains the 50 prebuilt sizes. Let USER32 scale an
         // existing frame for any other DPI. Never rasterize in the viewer.
         auto load=[](int n) {
             return static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),
                 MAKEINTRESOURCEW(101),IMAGE_ICON,n,n,LR_DEFAULTCOLOR));
         };
-        auto nextSmall=smallPixels==small?smallIcon:load(small);
+        auto nextSmall=smallPixels==smallSize?smallIcon:load(smallSize);
         if(!nextSmall)return false;
-        auto nextLarge=largePixels==large?largeIcon:load(large);
+        auto nextLarge=largePixels==largeSize?largeIcon:load(largeSize);
         if(!nextLarge) {
             if(nextSmall!=smallIcon)DestroyIcon(nextSmall);
             return false;
@@ -61,7 +61,7 @@ struct Icons {
         };
         set(ICON_SMALL,smallIcon,nextSmall);
         set(ICON_BIG,largeIcon,nextLarge);
-        smallPixels=small;largePixels=large;owner=window;
+        smallPixels=smallSize;largePixels=largeSize;owner=window;
         return true;
     }
 };

@@ -216,8 +216,9 @@ On supported Windows 10 and 11 systems the viewer and Setup request
 per-monitor v2 DPI awareness. Controls and title icons adapt to monitor
 changes. The two native toolbar sizes retain their original pixels.
 Larger scales use a bounded cubic filter on the composited artwork.
-The original embedded ICO and toolbar assets remain unchanged. The toolbar
-filter does not affect image content or 1:1 photo display.
+Viewer, Update, About and Setup use the new 50-frame landscape icon.
+Checksums and Properties retain their own symbols. The toolbar filter
+does not affect image content or 1:1 photo display.
 
 The JPEG decoder now uses sample replication for very narrow 4:2:0 chroma
 rows (one or two samples) at full resolution. This matches the reference
@@ -249,8 +250,7 @@ The build renders the landscape icon from C++ geometry into 50 losslessly
 compressed RGBA sizes. Both executables embed the resulting resource.
 The standalone icon generator is a build tool. Windows loads the requested
 sizes directly, with system scaling for custom sizes outside the set.
-AMD64 is the
-target; ARM64 and legacy Windows compatibility are not claimed by this release.
+This build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
 The development branch retains the test suites, independent-oracle provenance,

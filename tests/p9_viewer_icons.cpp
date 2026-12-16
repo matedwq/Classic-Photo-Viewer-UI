@@ -18,10 +18,10 @@ int checkViewerWindowIcons(HWND window) {
         for (int dpi:dpis) {
             apply(dpi);
             if (!icon_test::pair(window,dpi)) return false;
-            auto small=icon_test::get(window,ICON_SMALL),large=icon_test::get(window,ICON_BIG);
+            auto smallHandle=icon_test::get(window,ICON_SMALL),largeHandle=icon_test::get(window,ICON_BIG);
             apply(dpi);
-            if (icon_test::get(window,ICON_SMALL)!=small ||
-                icon_test::get(window,ICON_BIG)!=large) return false;
+            if (icon_test::get(window,ICON_SMALL)!=smallHandle ||
+                icon_test::get(window,ICON_BIG)!=largeHandle) return false;
         }
         return true;
     };

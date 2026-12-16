@@ -108,10 +108,10 @@ int wmain(int argc,wchar_t** argv){
         if(argc!=3)throw std::runtime_error("usage: cpv_verify_icon <application EXE> <build ICO>");
         Module m(argv[1]);auto actual=ico(m.h,Name(MAKEINTRESOURCEW(101)),std::cout);
         if(frames(actual)!=frames(file(argv[2])))throw std::runtime_error("embedded icon frames differ");
-        HICON big{},small{};
-        if(ExtractIconExW(argv[1],0,&big,&small,1)==0 || !big || !small)
+        HICON largeHandle{},smallHandle{};
+        if(ExtractIconExW(argv[1],0,&largeHandle,&smallHandle,1)==0 || !largeHandle || !smallHandle)
             throw std::runtime_error("shell icon extraction failed");
-        DestroyIcon(big);DestroyIcon(small);
+        DestroyIcon(largeHandle);DestroyIcon(smallHandle);
         std::cout<<"Shell extraction and 50 Win32 sizes PASS\n";
         std::cout<<"Embedded icon metadata and frame payloads: byte-exact PASS\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
