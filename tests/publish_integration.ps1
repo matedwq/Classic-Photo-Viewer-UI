@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.0.5.2')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.0.5.3')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -482,6 +482,7 @@ try {
     foreach ($required in @('CMakeLists.txt','README.md','LICENSE','.gitignore','src/main.cpp','src/image_decode.cpp',
         'src/avif_container.cpp','src/avif_direct.cpp','src/avif_raster.cpp','src/avif_transform.cpp',
         'src/packed_graphics.hpp','src/packed_app_icon.hpp','src/emit_app_icon.cpp','src/install_engine.cpp',
+        'src/dialog_style.hpp','src/toolbar_scale.hpp','src/about_dialog.hpp','src/setup_dialog.hpp','src/inspection_dialog.hpp',
         'src/update_dialog.cpp','src/thumbnail_core.cpp','src/thumbnail_admission.cpp','src/thumbnail_decode.cpp',
         'src/thumbnail_avif.cpp','src/thumbnail_provider.cpp','src/thumbnail_version.rc.in','tools/embed_install_payload.cpp')) {
         if (!$expected.ContainsKey($required)) { throw "Missing production source: $required" }
@@ -667,7 +668,11 @@ try {
     $qualificationLinks='Qualification: '+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/actions/runs/'+$QualifiedRun
     
     $body=@(
-        ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64). Native Explorer thumbnails are available as an optional Setup component, using shared native image decoders and the Windows thumbnail cache. Setup installs for all users with administrator approval. Choose a protected installation folder, select file associations individually, and confirm defaults in Windows Settings. Existing component choices and foreign handlers are preserved. Update shows its result inline and reopens the same photo after Reload. Portable viewer remains a single EXE; C++23 and static C++ runtime.')
+        ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
+        'Update, About and both Setup pages now share a compact layout with Segoe UI, equal-sized text buttons and one thin divider. The repository address has a copy icon, and Setup shows the number of selected file types.'
+        'The viewer and installer request per-monitor DPI awareness on supported Windows 10 and 11 systems. Window icons and dialog controls follow the display scale. Larger toolbar sizes use filtered versions of the original artwork. The original icon assets are unchanged.'
+        'Corrected color reconstruction in very narrow 4:2:0 JPEG images. Added tests for widths on both sides of the chroma interpolation boundary.'
+        'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'AVIS animation and interframes, multilayer or progressive selections, nested grids, premultiplied alpha, and full ICC/HDR color mapping are outside the qualified AVIF support.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')
         $qualificationText
