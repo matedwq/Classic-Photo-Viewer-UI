@@ -3,6 +3,8 @@
 Updated 2026-12-16. [0.0.5.3 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.3) is published at cf36f5484b46c465601ccc0d5700c45ec8ee34e2fd27e3daaef82d10a76ef22f. See the [P8 verification record](P8_UI.md). Next is 0.0.5.4 (P9, vector graphics and DPI), followed by P3.4, native JPEG XL.
 
 ## Non-negotiable project requirements
+
+- Store every graphic in C++ source or headers. This includes icon pixels, control artwork, vector geometry, gradients and design studies. Keep standalone graphics files out of the source tree and runtime directory. Generate the ICO from C++ only in the build directory for resource compilation.
 - Native C++23, Windows AMD64, standalone single-EXE viewer, static CRT, no external runtime codecs or Windows codec fallback. The owner-approved 0.0.5.2 shell integration is a separate first-party native COM DLL, never a viewer runtime dependency; the optional native installer embeds its own payloads. Linux portable core qualification. Only self-contained production sources: permanent compressed C++ graphics, no extraction from external binaries, no external asset store.
 - Preserve approved UI, read-only source access (ACL, ADS, no side effects), on-demand checksums, existing metadata, all supported formats and performance. Obtain owner approval before changing UI.
 - Third-party decoders/encoders only for independent development/test oracle, never linked into production. Keep notices and provenance accurate. Bounds for all untrusted inputs, checked arithmetic, bounded memory/work, explicit unsupported or invalid result, never a fabricated image.
@@ -88,13 +90,13 @@ See the [thumbnail resource contract](../tests/thumbnail_contract.md) for the en
 
 ## 0.0.5.4 — Vector graphics and DPI
 
-Approved 2026-12-16. Keep the classic blue landscape, glass controls, Segoe UI, neutral palette and single thin dialog divider. Review the [P9.1 findings and visual studies](P9_VECTOR_UI.md) before implementing the new renderer. Keep the viewer independent and portable.
+Approved 2026-12-16. Keep the classic blue landscape, glass controls, Segoe UI, neutral palette and single thin dialog divider. The [toolbar design](../tests/p9_toolbar_study.hpp) is approved. Review the [revised icon study](P9_VECTOR_UI.md) before implementing the new renderer. Keep the viewer independent and portable.
 
 | Stage | Deliverable | Acceptance |
 | --- | --- | --- |
-| P9.1 | Graphics, DPI, performance and binary sizes | [Windows baseline passed](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49837220658). Review the icon and toolbar designs. |
+| P9.1 | Graphics, DPI, performance and binary sizes | [Windows baseline passed](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49837220658). Toolbar approved. Revised icon pending review. |
 | P9.2 | First-party CPU rasterizer in C++23 | Deterministic paths, lines, arcs, circles, ellipses, Béziers, fills, strokes, linear and radial gradients, alpha and antialiasing. Test clipping, bounds, transparency and small strokes. No runtime SVG engine, external art files or new runtime libraries. |
-| P9.3 | Vector landscape icon | Confirm the appearance of the master and optically adjusted small sizes against the approved design. |
+| P9.3 | Application icon | Preserve the original photograph and the six existing 32-bit frames exactly. Review the vector frame and optically adjusted corners at additional sizes. |
 | P9.4 | Executable and window icons | Generate 32-bit alpha ICO resources for both executables. Refresh small and large HICONs at the current monitor DPI. Validate Explorer, title bars and Alt+Tab. |
 | P9.5 | Vector toolbar | Preserve panel, bevels, dividers, seven hit targets, eight glyphs and all four states. Check zoom menu, actual size / fit toggle, previous, slide show, next and both rotations. |
 | P9.6 | Other interface graphics | Cover Checksums, Properties, Copy, activity and completion indicators. Retain each window’s identity. |
@@ -234,7 +236,7 @@ This subsection preserves the early P3.3a2 setup record. Subsequent qualificatio
 
 ## Current work
 
-P3.3, P6, P7 and P8 are complete in the published scope. P9.1 is complete. Review the proposed artwork before P9.2. Native JPEG XL follows 0.0.5.4. Preserve the independent portable viewer and replay the shared installation and thumbnail gates at the next release boundary.
+P3.3, P6, P7 and P8 are complete in the published scope. P9.1 is complete. The toolbar is approved. Review the revised icon before P9.2. Native JPEG XL follows 0.0.5.4. Preserve the independent portable viewer and replay the shared installation and thumbnail gates at the next release boundary.
 
 ## Historical P3.3 checkpoints recorded before final closure
 

@@ -13,7 +13,7 @@
   "next_stage": {
     "version": "0.0.5.4",
     "feature": "P9 — Vector graphics, DPI and inline image-open errors",
-    "status": "P9.1 baseline complete, artwork review pending",
+    "status": "P9.1 baseline complete, toolbar approved, icon study 2 pending review",
     "baseline_run": 49837220658,
     "plan": "docs/PROJECT_PLAN.md",
     "audit": "docs/P9_VECTOR_UI.md",

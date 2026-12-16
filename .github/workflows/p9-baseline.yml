@@ -1,4 +1,4 @@
-name: P9.1 Windows toolbar baseline
+name: P9.1 Windows toolbar and icon studies
 'on':
   push:
     branches:
@@ -6,6 +6,8 @@ name: P9.1 Windows toolbar baseline
     paths:
     - .github/workflows/p9-baseline.yml
     - tests/p9_baseline.cpp
+    - tests/p9_toolbar_study.hpp
+    - tests/p9_icon_study.cpp
     - tests/toolbar_dpi.cpp
 concurrency:
   group: cpv-p9-baseline-${{ github.ref }}
@@ -56,7 +58,7 @@ jobs:
         call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 || exit /b 1
         set "FLAGS=/nologo /EHsc /std:c++latest /O2 /utf-8 /DNOMINMAX /I src"
         cl %FLAGS% /c src\toolbar_art.cpp src\embedded_graphics.cpp src\deflate.cpp src\png.cpp || exit /b 1
-        for %%i in (toolbar_dpi p9_baseline) do (
+        for %%i in (toolbar_dpi p9_baseline p9_icon_study) do (
           cl %FLAGS% tests\%%i.cpp toolbar_art.obj embedded_graphics.obj deflate.obj png.obj /Fe:%%i.exe || exit /b 1
           %%i.exe || exit /b 1
         )

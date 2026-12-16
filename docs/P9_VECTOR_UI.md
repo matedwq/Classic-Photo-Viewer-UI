@@ -2,15 +2,17 @@
 
 2026-12-16 · [Project plan](PROJECT_PLAN.md#0054--vector-graphics-and-dpi) · [Stable 0.0.5.3](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.3) · [Windows measurements](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49837220658)
 
-The audit is complete. Production remains at 0.0.5.3. Review the visual studies before starting P9.2. These SVGs are design references only. Production will use embedded C++ geometry.
+The audit is complete. Production remains at 0.0.5.3. The normal toolbar design is approved. The second icon study awaits review. All artwork, including the studies, lives in C++ source and headers. The existing RC template references a build output only.
 
-![Landscape study](landscape.svg)
+## Icon study 2
 
-![Small landscape study](landscape-small.svg)
+The [C++ probe](../tests/p9_icon_study.cpp) uses the [embedded original](../src/packed_app_icon.hpp). Preserve the actual mountain, cloud and water detail. Return the original 16, 24, 32, 48, 64 and 256 px 32-bit frames unchanged, including alpha. For the other 13 sizes, sample the same photograph and draw the frame and corners geometrically with subpixel coverage. Snap thin edges at small sizes. The landscape remains photographic. This hybrid approach avoids replacing detail with a stylized illustration.
 
-![Toolbar study](toolbar.svg)
+The test exercises all 19 sizes in memory. The optional `--export` switch writes raw BGRA samples to the current working directory for review outside the source tree. A separate comparison against the six original ICO frames gave identical BGRA bytes. Window and EXE integration remain scheduled for P9.4.
 
-The landscape follows the current blue corners, lake and mountain composition. The small variant expands the corner strokes and removes fine reflections and trees. The normal-state toolbar keeps the P8 control order and the 386 × 64 reference grid. The center photograph remains a miniature landscape. Small and large variants will share geometry in P9.3.
+## Approved toolbar
+
+[The C++ design](../tests/p9_toolbar_study.hpp) records the 386 × 64 grid, path commands, seven gradients, mirrored controls and 26 shapes. A 926 × 154 render from these values matched the approved normal-state study pixel for pixel using the same reference renderer. P9.2 will provide the native renderer. P9.5 will integrate all button states.
 
 ## What ships today
 
