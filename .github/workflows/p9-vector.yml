@@ -1,0 +1,144 @@
+name: P9.2 native vector rasterizer
+'on':
+  push:
+    branches: [P9_vector_ui]
+    paths:
+      - '.github/workflows/p9-vector.yml'
+      - 'src/ui_vector.*'
+      - 'src/bmp.hpp'
+      - 'tests/p9_*.cpp'
+      - 'tests/p9_*.hpp'
+      - 'CMakeLists.txt'
+permissions:
+  contents: read
+concurrency:
+  group: cpv-vector-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CPV_SOURCE: vector-${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+    - name: Checkout exact SHA-256 revision
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      env:
+        CPV_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Get-ExecutionPolicy -List | Format-Table -AutoSize | Out-Host
+        function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+        Invoke-GitChecked --version
+        New-Item -ItemType Directory -Path $env:CPV_SOURCE -Force | Out-Null
+        Invoke-GitChecked init --object-format=sha256 $env:CPV_SOURCE
+        Set-Location $env:CPV_SOURCE
+        $format = Invoke-GitChecked rev-parse --show-object-format
+        if ($format -ne 'sha256') { throw 'Expected SHA-256 object format' }
+        $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+        Write-Output "::add-mask::$auth"
+        try {
+          $env:GIT_CONFIG_COUNT = '1'
+          $env:GIT_CONFIG_KEY_0 = 'http.extraheader'
+          $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+          Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+        } finally {
+          Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+          Remove-Variable auth -ErrorAction SilentlyContinue
+        }
+        Invoke-GitChecked checkout --detach FETCH_HEAD
+        $actual = Invoke-GitChecked rev-parse HEAD
+        Write-Output "Expected: $env:GITHUB_SHA"
+        Write-Output "Actual:   $actual"
+        if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
+    - name: Discover Windows build tools
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $candidates = @()
+        $existing = Get-Command cmake.exe -ErrorAction SilentlyContinue
+        if ($existing) { $candidates += $existing.Source }
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        if (Test-Path -LiteralPath $vswhere) {
+          $instances = & $vswhere -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          foreach ($instance in $instances) {
+            Write-Output "VS 2022 instance: $instance"
+            $candidates += Join-Path $instance 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+          }
+        }
+        foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+          if ($root) {
+            $candidates += Join-Path $root 'CMake\bin\cmake.exe'
+            foreach ($edition in @('BuildTools','Community','Professional','Enterprise')) {
+              $candidates += Join-Path $root "Microsoft Visual Studio\2022\$edition\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+            }
+          }
+        }
+        foreach ($path in @('C:\Tools\CMake\bin\cmake.exe','C:\cmake\bin\cmake.exe','C:\msys64\ucrt64\bin\cmake.exe','C:\msys64\mingw64\bin\cmake.exe','C:\ProgramData\chocolatey\bin\cmake.exe')) { $candidates += $path }
+        $selected = $null
+        foreach ($candidate in ($candidates | Select-Object -Unique)) {
+          if (-not $candidate -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+          $ctest = Join-Path (Split-Path -Parent $candidate) 'ctest.exe'
+          if (-not (Test-Path -LiteralPath $ctest -PathType Leaf)) { continue }
+          $output = & $candidate --version
+          if ($LASTEXITCODE -ne 0) { continue }
+          if (($output | Select-Object -First 1) -match 'cmake version (\d+\.\d+\.\d+)') {
+            if ([version]$Matches[1] -ge [version]'3.24.0') { $selected = $candidate; break }
+          }
+        }
+        if (-not $selected) { throw 'CMake >= 3.24 and CTest not found. Install the VS 2022 CMake tools or standalone CMake for all users.' }
+        $bin = Split-Path -Parent $selected
+        Write-Output "Selected CMake: $selected"
+        $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        "CPV_CMAKE=$selected" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "CPV_CTEST=$(Join-Path $bin 'ctest.exe')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        & $selected --version
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & (Join-Path $bin 'ctest.exe') --version
+        exit $LASTEXITCODE
+    - name: Build and test the native renderer on AMD64
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      run: |
+        Set-Location $env:CPV_SOURCE
+        & $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & $env:CPV_CMAKE --build build --config Release --target ui_vector_tests --parallel
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & $env:CPV_CTEST --test-dir build -C Release --no-tests=error -V -R '^native_ui_vector$'
+        exit $LASTEXITCODE
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout exact SHA-256 revision
+        shell: bash
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git --version
+          mkdir -p "$CPV_SOURCE"
+          git init --object-format=sha256 "$CPV_SOURCE"
+          cd "$CPV_SOURCE"
+          test "$(git rev-parse --show-object-format)" = sha256
+          auth=$(printf 'x-access-token:%s' "$CPV_TOKEN" | base64 | tr -d '\r\n')
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach "$GITHUB_SHA"
+          actual=$(git rev-parse HEAD)
+          echo "Expected: $GITHUB_SHA"
+          echo "Actual:   $actual"
+          test "$actual" = "$GITHUB_SHA"
+      - name: Build and test Release and sanitized variants
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$CPV_SOURCE"
+          cmake -S . -B release -DCMAKE_BUILD_TYPE=Release
+          cmake --build release --target ui_vector_tests --parallel 2
+          ctest --test-dir release --no-tests=error -V -R '^native_ui_vector$'
+          cmake -S . -B sanitized -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie" \
+            -DCMAKE_EXE_LINKER_FLAGS="-no-pie"
+          cmake --build sanitized --target ui_vector_tests --parallel 2
+          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+            ctest --test-dir sanitized --no-tests=error -V -R '^native_ui_vector$'
