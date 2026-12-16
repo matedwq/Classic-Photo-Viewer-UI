@@ -1,0 +1,212 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <winioctl.h>
+#include <shellapi.h>
+#include <objbase.h>
+#include "install_engine.hpp"
+#include "install_state.hpp"
+#include "format_registry.hpp"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
+#include <thread>
+#include <utility>
+#include <vector>
+#ifndef CPV_INSTALL_TESTING
+#error This test must use its isolated installer build.
+#endif
+using namespace cpv::install;
+namespace fs=std::filesystem;
+namespace {
+unsigned checks=0;std::vector<std::string> cases;
+void require(bool b,const char* message){++checks;if(!b)throw std::runtime_error(message);}
+template<class F>void reject(F&& fn,const char* message){bool rejected=false;try{fn();}catch(const std::exception&){rejected=true;}require(rejected,message);}
+void pass(const char* name){cases.emplace_back(name);std::cout<<name<<" PASS\n";}
+std::string random_id(){GUID g{};require(SUCCEEDED(CoCreateGuid(&g)),"GUID");constexpr char hex[]="0123456789abcdef";std::string out;for(auto b:std::span(reinterpret_cast<const unsigned char*>(&g),sizeof(g))){out+=hex[b>>4];out+=hex[b&15];}return out;}
+std::wstring wide(std::string_view s){return {s.begin(),s.end()};}
+struct Handle {
+    HANDLE h=INVALID_HANDLE_VALUE;
+    Handle()=default;explicit Handle(HANDLE v):h(v){}
+    ~Handle(){if(h&&h!=INVALID_HANDLE_VALUE)CloseHandle(h);}
+    Handle(const Handle&)=delete;Handle& operator=(const Handle&)=delete;
+    Handle(Handle&& other) noexcept:h(std::exchange(other.h,INVALID_HANDLE_VALUE)){}
+    Handle& operator=(Handle&& other) noexcept{if(this!=&other){if(h&&h!=INVALID_HANDLE_VALUE)CloseHandle(h);h=std::exchange(other.h,INVALID_HANDLE_VALUE);}return *this;}
+};
+struct Process {
+    Handle process,thread;DWORD pid{};std::uint64_t created{};
+    Process()=default;Process(const Process&)=delete;Process& operator=(const Process&)=delete;
+    Process(Process&&)=default;Process& operator=(Process&&)=default;
+    ~Process(){if(process.h!=INVALID_HANDLE_VALUE&&WaitForSingleObject(process.h,0)==WAIT_TIMEOUT){TerminateProcess(process.h,99);WaitForSingleObject(process.h,5000);}}
+};
+Process start(const fs::path& file,const std::wstring& args,bool gui=false,HANDLE output=nullptr){
+    STARTUPINFOW s{};s.cb=sizeof(s);if(output){s.dwFlags=STARTF_USESTDHANDLES;s.hStdOutput=output;s.hStdError=output;s.hStdInput=GetStdHandle(STD_INPUT_HANDLE);}
+    auto command=quote_argument(file.native());if(!args.empty())command+=L" "+args;PROCESS_INFORMATION p{};
+    require(CreateProcessW(file.c_str(),command.data(),nullptr,nullptr,output?TRUE:FALSE,0,nullptr,file.parent_path().c_str(),&s,&p)!=FALSE,"CreateProcess fixture");
+    Process out;out.process=Handle(p.hProcess);out.thread=Handle(p.hThread);out.pid=p.dwProcessId;
+    FILETIME created{},exit{},kernel{},user{};require(GetProcessTimes(p.hProcess,&created,&exit,&kernel,&user)!=FALSE,"process creation time");out.created=(std::uint64_t(created.dwHighDateTime)<<32)|created.dwLowDateTime;
+    if(gui)require(WaitForInputIdle(p.hProcess,20000)==WAIT_OBJECT_0,"viewer initialized");return out;
+}
+DWORD wait(Process& p,DWORD ms=30000){require(WaitForSingleObject(p.process.h,ms)==WAIT_OBJECT_0,"child process timeout");DWORD code=0;require(GetExitCodeProcess(p.process.h,&code)!=FALSE,"child exit code");return code;}
+std::pair<DWORD,std::string> capture(const fs::path& file,const std::wstring& args){
+    SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};HANDLE reader=INVALID_HANDLE_VALUE,writer=INVALID_HANDLE_VALUE;require(CreatePipe(&reader,&writer,&sa,0)!=FALSE,"capture pipe");Handle read(reader),write(writer);require(SetHandleInformation(read.h,HANDLE_FLAG_INHERIT,0)!=FALSE,"capture inheritance");
+    auto child=start(file,args,false,write.h);write=Handle();const auto exit=wait(child,45000);std::string text;char buffer[1024];DWORD got=0;
+    while(ReadFile(read.h,buffer,sizeof(buffer),&got,nullptr)&&got){require(text.size()+got<65536,"bounded child report");text.append(buffer,got);}text.erase(std::remove(text.begin(),text.end(),'\r'),text.end());return {exit,text};
+}
+HWND window_for(DWORD pid){
+    struct Context{DWORD pid;HWND hwnd{};} context{pid};
+    EnumWindows([](HWND hwnd,LPARAM data)->BOOL{auto& c=*reinterpret_cast<Context*>(data);DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);if(pid==c.pid&&IsWindowVisible(hwnd)&&GetWindow(hwnd,GW_OWNER)==nullptr){c.hwnd=hwnd;return FALSE;}return TRUE;},reinterpret_cast<LPARAM>(&context));return context.hwnd;
+}
+void close_viewer(DWORD pid){
+    Handle process(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_TERMINATE,FALSE,pid));if(process.h==nullptr||process.h==INVALID_HANDLE_VALUE)return;
+    auto hwnd=window_for(pid);if(hwnd)PostMessageW(hwnd,WM_CLOSE,0,0);
+    if(WaitForSingleObject(process.h,5000)!=WAIT_OBJECT_0){TerminateProcess(process.h,99);WaitForSingleObject(process.h,5000);}
+}
+std::wstring title_for(DWORD pid){auto window=window_for(pid);std::wstring title(4096,L'\0');auto n=window?GetWindowTextW(window,title.data(),static_cast<int>(title.size())):0;title.resize(static_cast<std::size_t>(n));return title;}
+DWORD find_viewer(const fs::path& path){
+    struct Context{const fs::path* path;DWORD pid{};} context{&path};
+    EnumWindows([](HWND hwnd,LPARAM data)->BOOL{auto& c=*reinterpret_cast<Context*>(data);if(!IsWindowVisible(hwnd))return TRUE;DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);Handle p(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));if(!p.h||p.h==INVALID_HANDLE_VALUE)return TRUE;
+        std::wstring image(32768,L'\0');DWORD n=static_cast<DWORD>(image.size());if(QueryFullProcessImageNameW(p.h,0,image.data(),&n)){image.resize(n);if(_wcsicmp(image.c_str(),c.path->c_str())==0){c.pid=pid;return FALSE;}}return TRUE;},reinterpret_cast<LPARAM>(&context));return context.pid;
+}
+void write(const fs::path& path,std::span<const std::uint8_t> bytes){std::ofstream f(path,std::ios::binary|std::ios::trunc);f.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));f.close();require(static_cast<bool>(f),"write test fixture");}
+std::uint16_t u16(const std::vector<std::uint8_t>& b,std::size_t p){return static_cast<std::uint16_t>(b.at(p)|unsigned(b.at(p+1))<<8);}
+std::uint32_t u32(const std::vector<std::uint8_t>& b,std::size_t p){return std::uint32_t(u16(b,p))|(std::uint32_t(u16(b,p+2))<<16);}
+void put16(std::vector<std::uint8_t>& b,std::size_t p,std::uint16_t value){b.at(p)=static_cast<std::uint8_t>(value);b.at(p+1)=static_cast<std::uint8_t>(value>>8);}
+void put32(std::vector<std::uint8_t>& b,std::size_t p,std::uint32_t value){put16(b,p,static_cast<std::uint16_t>(value));put16(b,p+2,static_cast<std::uint16_t>(value>>16));}
+std::vector<std::uint8_t> older(std::vector<std::uint8_t> bytes,const Version& expected){
+    // Independent resource-directory traversal changes only the fixed version
+    // of a test copy. The real qualified viewer/setup inputs stay immutable.
+    const auto pe=u32(bytes,0x3c),opt=pe+24,sections=opt+u16(bytes,pe+20);const auto count=u16(bytes,pe+6);
+    auto offset=[&](std::uint32_t rva){for(unsigned i=0;i<count;++i){const auto p=sections+i*40,va=u32(bytes,p+12),n=u32(bytes,p+16);if(rva>=va&&rva-va<n)return u32(bytes,p+20)+(rva-va);}throw std::runtime_error("test resource mapping");};
+    const auto resource=offset(u32(bytes,opt+128));std::uint32_t type=0;
+    for(unsigned i=0,n=unsigned(u16(bytes,resource+12))+u16(bytes,resource+14);i<n;++i){auto p=resource+16+i*8;if(u32(bytes,p)==16)type=u32(bytes,p+4)&0x7fffffffu;}
+    require(type!=0,"test version type");const auto name=u32(bytes,resource+type+20)&0x7fffffffu;const auto leaf=u32(bytes,resource+name+20);const auto version=offset(u32(bytes,resource+leaf));
+    const auto fixed=version+40;require(u32(bytes,fixed)==0xfeef04bd,"test fixed version");
+    put32(bytes,fixed+8,(std::uint32_t(expected[0])<<16)|expected[1]);put32(bytes,fixed+12,(std::uint32_t(expected[2])<<16)|expected[3]);put32(bytes,fixed+16,(std::uint32_t(expected[0])<<16)|expected[1]);put32(bytes,fixed+20,(std::uint32_t(expected[2])<<16)|expected[3]);
+    require(inspect_pe(bytes).file_version==expected&&inspect_pe(bytes).product_version==expected,"test old version identity");return bytes;
+}
+std::vector<std::uint8_t> bmp(){std::vector<std::uint8_t> b(78);b[0]='B';b[1]='M';put32(b,2,78);put32(b,10,54);put32(b,14,40);put32(b,18,3);put32(b,22,2);put16(b,26,1);put16(b,28,24);put32(b,34,24);for(std::size_t i=54;i<b.size();++i)b[i]=static_cast<std::uint8_t>(i*37);return b;}
+std::optional<RegistryData> query(const std::wstring& key,const wchar_t* name){
+    HKEY h=nullptr;auto code=RegOpenKeyExW(HKEY_CURRENT_USER,key.c_str(),0,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&h);if(code==ERROR_FILE_NOT_FOUND||code==ERROR_PATH_NOT_FOUND)return std::nullopt;require(code==ERROR_SUCCESS,"query test registration");
+    RegistryData value;DWORD size=0;code=RegQueryValueExW(h,name,nullptr,&value.type,nullptr,&size);if(code==ERROR_FILE_NOT_FOUND){RegCloseKey(h);return std::nullopt;}require(code==ERROR_SUCCESS&&size<65536,"registration size");value.bytes.resize(size);code=RegQueryValueExW(h,name,nullptr,&value.type,value.bytes.data(),&size);RegCloseKey(h);require(code==ERROR_SUCCESS,"registration value");return value;
+}
+RegistryData str(std::wstring_view value){RegistryData out{REG_SZ,{}};out.bytes.resize((value.size()+1)*2);for(std::size_t i=0;i<value.size();++i){out.bytes[i*2]=static_cast<std::uint8_t>(value[i]);out.bytes[i*2+1]=static_cast<std::uint8_t>(static_cast<unsigned>(value[i])>>8);}return out;}
+void set(const std::wstring& key,const wchar_t* name,const RegistryData& value){HKEY h=nullptr;DWORD disposition=0;require(RegCreateKeyExW(HKEY_CURRENT_USER,key.c_str(),0,nullptr,0,KEY_SET_VALUE|KEY_WOW64_64KEY,nullptr,&h,&disposition)==ERROR_SUCCESS,"create test registration");auto result=RegSetValueExW(h,name,0,value.type,value.bytes.data(),static_cast<DWORD>(value.bytes.size()));RegCloseKey(h);require(result==ERROR_SUCCESS,"set test registration");}
+struct Sandbox {
+    std::string id=random_id();fs::path root=fs::temp_directory_path()/(L"CPV-Install-Test-"+wide(id));Environment env=Environment::isolated(root,wide(id));
+    ~Sandbox(){for(auto name:{viewer_filename,std::wstring_view(L"portable.exe")}){auto pid=find_viewer(root/fs::path(name));if(pid)close_viewer(pid);}std::error_code ec;fs::remove_all(root,ec);RegDeleteTreeW(HKEY_CURRENT_USER,env.registry_prefix().c_str());RegDeleteKeyW(HKEY_CURRENT_USER,env.registry_prefix().c_str());}
+    std::wstring key(std::wstring_view relative)const{return env.registry_prefix()+L"\\"+std::wstring(relative);}
+};
+struct Events {
+    std::wstring ready_name=std::wstring(ready_event_prefix)+wide(random_id()),proceed_name=std::wstring(ready_event_prefix)+wide(random_id());
+    Handle ready{CreateEventW(nullptr,TRUE,FALSE,ready_name.c_str())},proceed{CreateEventW(nullptr,TRUE,FALSE,proceed_name.c_str())};
+    Events(){require(ready.h&&proceed.h,"update events");}
+};
+Request update_request(const fs::path& target,const Process& parent,const Events& events,const fs::path& photo={}){
+    Request r;r.action=Action::apply_update;r.quiet=true;r.target=target.native();r.parent_pid=parent.pid;r.parent_created=parent.created;r.expected_sha256=sha256(read_regular_file(target));r.ready_event=events.ready_name;r.proceed_event=events.proceed_name;r.reopen=photo.native();return r;
+}
+void make_junction(const fs::path& link,const fs::path& destination){
+    require(CreateDirectoryW(link.c_str(),nullptr)!=FALSE,"junction directory");const auto substitute=L"\\??\\"+destination.native(),print=destination.native();
+    std::vector<std::uint8_t> b(16+(substitute.size()+1+print.size()+1)*2);put32(b,0,IO_REPARSE_TAG_MOUNT_POINT);put16(b,4,static_cast<std::uint16_t>(b.size()-8));put16(b,8,0);put16(b,10,static_cast<std::uint16_t>(substitute.size()*2));put16(b,12,static_cast<std::uint16_t>((substitute.size()+1)*2));put16(b,14,static_cast<std::uint16_t>(print.size()*2));
+    for(std::size_t i=0;i<substitute.size();++i)put16(b,16+i*2,static_cast<std::uint16_t>(substitute[i]));for(std::size_t i=0;i<print.size();++i)put16(b,16+(substitute.size()+1+i)*2,static_cast<std::uint16_t>(print[i]));
+    Handle file(CreateFileW(link.c_str(),GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));require(file.h!=INVALID_HANDLE_VALUE,"junction handle");DWORD returned=0;require(DeviceIoControl(file.h,FSCTL_SET_REPARSE_POINT,b.data(),static_cast<DWORD>(b.size()),nullptr,0,&returned,nullptr)!=FALSE,"create junction");
+}
+std::vector<std::uint8_t> snapshot(const fs::path& root){return read_regular_file(root/fs::path(state_filename),state_limit);}
+void report(const std::string& viewer_hash,const std::string& setup_hash){
+    const auto directory=fs::current_path()/L"install-qualification";fs::create_directories(directory);std::ofstream out(directory/L"report.json",std::ios::binary);
+    out<<"{\"status\":\"PASS\",\"scope\":\"isolated_windows_installer\",\"checks\":"<<checks<<",\"viewer_sha256\":\""<<viewer_hash<<"\",\"setup_sha256\":\""<<setup_hash<<"\",\"cases\":[";
+    for(std::size_t i=0;i<cases.size();++i){if(i)out<<',';out<<'\"'<<cases[i]<<'\"';}out<<"]}\n";out.close();require(static_cast<bool>(out),"write qualification report");
+}
+}
+int wmain(int argc,wchar_t** argv){try{
+    CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX|SEM_NOOPENFILEERRORBOX);
+    if(argc==5&&std::wstring_view(argv[1])==L"--crash"){
+        const auto viewer=read_regular_file(fs::absolute(argv[2])),setup=read_regular_file(fs::absolute(argv[3]));const auto version=inspect_pe(viewer).file_version;const auto hash=sha256(viewer);
+        auto env=Environment::isolated(fs::temp_directory_path()/(L"CPV-Install-Test-"+std::wstring(argv[4])),argv[4]);env.inject([](Checkpoint p){if(p==Checkpoint::first_file)TerminateProcess(GetCurrentProcess(),86);});Request r;r.action=Action::install;r.quiet=true;execute(env,{{viewer,hash,version,viewer_filename},setup},r);return 87;
+    }
+    require(argc==4,"Usage: install_windows_tests VIEWER SETUP ISOLATED_SETUP_FIXTURE");
+    const auto viewer_path=fs::absolute(argv[1]),setup_path=fs::absolute(argv[2]),fixture_path=fs::absolute(argv[3]);
+    const auto viewer=read_regular_file(viewer_path),setup=read_regular_file(setup_path);const auto version=inspect_pe(viewer).file_version;const auto viewer_hash=sha256(viewer),setup_hash=sha256(setup);
+    Package package{{viewer,viewer_hash,version,viewer_filename},setup};Request install;install.action=Action::install;install.quiet=true;Request repair=install;repair.action=Action::repair;Request uninstall=install;uninstall.action=Action::uninstall;
+    auto verified=capture(setup_path,L"--verify-package --quiet");
+    const auto expected="{\"version\":\""+version_string(version)+"\",\"viewer_sha256\":\""+viewer_hash+"\",\"viewer_bytes\":"+std::to_string(viewer.size())+",\"setup_sha256\":\""+setup_hash+"\",\"setup_bytes\":"+std::to_string(setup.size())+"}\n";
+    require(verified.first==0&&verified.second==expected,"production setup embeds exact qualified viewer");
+    require(capture(setup_path,L"--install --quiet --fixture-nonce 0123456789abcdef0123456789abcdef").first==2,"production has no test-mode argument");pass("production_package_identity_and_test_mode_rejection");
+    for(auto argument:std::vector<std::wstring>{L"",L"a b",L"C:\\folder\\",L"a\\\"b",L"\\\\server\\share\\\u0424\u043e\u0442\u043e \u4e00.png"}){
+        const auto command=L"program.exe "+quote_argument(argument);int n=0;auto parsed=CommandLineToArgvW(command.c_str(),&n);require(parsed&&n==2&&parsed[1]==argument,"native Windows command line round trip");LocalFree(parsed);
+    }pass("native_argument_quoting");
+    {
+        Sandbox s;fs::create_directories(s.root);const std::vector<std::uint8_t> note{1,9,8,7};write(s.root/L"user-note.txt",note);
+        const auto foreign=str(L"OtherApp.Image"),choice=str(L"unchanged-user-choice");set(s.key(L"Software\\Classes\\.png"),L"",foreign);set(s.key(L"Software\\Classes\\.png\\OpenWithProgids"),L"OtherApp.Image",{REG_NONE,{}});set(s.key(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.png\\UserChoice"),L"Hash",choice);set(s.key(L"Software\\Classes\\.png\\shellex\\{E357FCCD-A995-4576-B01F-234630154E96}"),L"",str(L"OtherThumbnail"));
+        const auto result=execute(s.env,package,install);require(result.installed&&sha256(read_regular_file(s.root/fs::path(viewer_filename)))==viewer_hash&&sha256(read_regular_file(s.root/fs::path(setup_filename)))==setup_hash,"clean installation exact bytes");
+        for(const auto& format:cpv::registered_formats){const auto key=L"Software\\Classes\\"+std::wstring(format.extension)+L"\\OpenWithProgids";require(query(s.key(key),L"ClassicPhotoViewer.Image")==RegistryData{REG_NONE,{}},"OpenWith exact qualified extension");require(query(s.key(L"Software\\matedwq\\ClassicPhotoViewer\\Capabilities\\FileAssociations"),std::wstring(format.extension).c_str())==str(L"ClassicPhotoViewer.Image"),"capability exact extension");}
+        require(query(s.key(L"Software\\Classes\\.png"),L"")==foreign&&query(s.key(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.png\\UserChoice"),L"Hash")==choice,"default association left untouched");
+        require(query(s.key(L"Software\\Classes\\.png\\shellex\\{E357FCCD-A995-4576-B01F-234630154E96}"),L"")==str(L"OtherThumbnail"),"P6 leaves existing thumbnail handler");
+        require(query(s.key(L"Software\\Classes\\ClassicPhotoViewer.Image\\shell\\open\\command"),L"")==str(quote_argument((s.root/fs::path(viewer_filename)).native())+L" \"%1\""),"quoted OpenWith command");pass("clean_install_capabilities_openwith_userchoice_preservation");
+        const auto state=snapshot(s.root);require(DeleteFileW((s.root/fs::path(viewer_filename)).c_str())!=FALSE,"remove missing-file repair fixture");execute(s.env,package,repair);require(sha256(read_regular_file(s.root/fs::path(viewer_filename)))==viewer_hash,"repair restores missing owned file");
+        auto changed=viewer;changed.push_back(71);write(s.root/fs::path(viewer_filename),changed);reject([&]{execute(s.env,package,repair);},"repair overwrote modified file");require(read_regular_file(s.root/fs::path(viewer_filename))==changed&&snapshot(s.root)==state,"modified file and state preserved");write(s.root/fs::path(viewer_filename),viewer);pass("repair_missing_and_preserve_changed_file");
+        set(s.key(L"Software\\matedwq\\ClassicPhotoViewer\\Capabilities"),L"ApplicationDescription",str(L"Changed by another program"));const auto removed=execute(s.env,package,uninstall);
+        require(!removed.installed&&!removed.preserved.empty()&&!fs::exists(s.root/fs::path(viewer_filename))&&!fs::exists(s.root/fs::path(setup_filename))&&!fs::exists(s.root/fs::path(state_filename)),"uninstall removes exact owned files");
+        require(read_regular_file(s.root/L"user-note.txt")==note&&query(s.key(L"Software\\Classes\\.png"),L"")==foreign&&query(s.key(L"Software\\Classes\\.png\\OpenWithProgids"),L"OtherApp.Image")==RegistryData{REG_NONE,{}}&&query(s.key(L"Software\\matedwq\\ClassicPhotoViewer\\Capabilities"),L"ApplicationDescription")==str(L"Changed by another program"),"uninstall preserves unrelated values and files");pass("ownership_aware_uninstall");
+    }
+    require(version[3]>0,"four-component upgrade fixture");auto old_version=version;--old_version[3];const auto old_viewer=older(viewer,old_version),old_setup=older(setup,old_version);const auto old_hash=sha256(old_viewer);Package old{{old_viewer,old_hash,old_version,viewer_filename},old_setup};
+    {
+        Sandbox s;auto no_association=install;no_association.associations=false;execute(s.env,old,no_association);auto before=snapshot(s.root);
+        for(const auto point:{Checkpoint::first_file,Checkpoint::registry_write,Checkpoint::before_state}){
+            unsigned writes=0;s.env.inject([&](Checkpoint reached){if(reached==point&&(point!=Checkpoint::registry_write||++writes==5))throw std::runtime_error("injected partial transaction failure");});reject([&]{execute(s.env,package,install);},"injected transaction should fail");s.env.inject({});
+            require(sha256(read_regular_file(s.root/fs::path(viewer_filename)))==old_hash&&read_regular_file(s.root/fs::path(setup_filename))==old_setup&&snapshot(s.root)==before&&!fs::exists(s.root/L"install-transaction.cpv"),"complete file/state rollback");
+            require(query(s.key(L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ClassicPhotoViewer"),L"DisplayVersion")==str(wide(version_string(old_version))),"registry version rolled back");
+        }pass("rollback_partial_files_registration_and_state");
+        {
+            Handle locked(CreateFileW((s.root/fs::path(viewer_filename)).c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));require(locked.h!=INVALID_HANDLE_VALUE,"locked fixture");reject([&]{execute(s.env,package,install);},"locked executable upgrade must fail");require(snapshot(s.root)==before&&sha256(read_regular_file(s.root/fs::path(viewer_filename)))==old_hash,"locked replacement rollback");
+        }pass("locked_file_rollback");
+        auto crashed=start(executable_path(),L"--crash "+quote_argument(viewer_path.native())+L" "+quote_argument(setup_path.native())+L" "+wide(s.id));require(wait(crashed)==86&&fs::exists(s.root/L"install-transaction.cpv"),"durable interrupted transaction fixture");
+        s.env.inject([](Checkpoint point){if(point==Checkpoint::staged)throw std::runtime_error("stop after recovery before new mutation");});reject([&]{execute(s.env,package,repair);},"stop after crash recovery");s.env.inject({});require(snapshot(s.root)==before&&sha256(read_regular_file(s.root/fs::path(viewer_filename)))==old_hash&&!fs::exists(s.root/L"install-transaction.cpv"),"recovery restores pre-crash bytes and registration");pass("durable_crash_recovery");
+        execute(s.env,package,install);const auto upgraded=decode_state(snapshot(s.root));require(upgraded.version==version&&!upgraded.associations&&upgraded.owner==decode_state(before).owner&&sha256(read_regular_file(s.root/fs::path(viewer_filename)))==viewer_hash&&!query(s.key(L"Software\\RegisteredApplications"),L"Classic Photo Viewer"),"upgrade preserves registration opt-out and ownership");
+        reject([&]{execute(s.env,old,install);},"downgrade accepted");require(sha256(read_regular_file(s.root/fs::path(viewer_filename)))==viewer_hash,"downgrade leaves current file");pass("upgrade_preserves_options_and_rejects_downgrade");
+    }
+    {
+        Sandbox s;fs::create_directories(s.root);write(s.root/fs::path(viewer_filename),viewer);reject([&]{execute(s.env,package,install);},"fresh install claimed unrelated viewer");require(sha256(read_regular_file(s.root/fs::path(viewer_filename)))==viewer_hash&&!fs::exists(s.root/fs::path(state_filename)),"unowned file preserved");pass("unowned_collision_rejected");
+    }
+    {
+        Sandbox s;execute(s.env,package,install);write(s.root/L"outside.exe",viewer);require(DeleteFileW((s.root/fs::path(viewer_filename)).c_str())!=FALSE&&CreateHardLinkW((s.root/fs::path(viewer_filename)).c_str(),(s.root/L"outside.exe").c_str(),nullptr)!=FALSE,"hardlink fixture");reject([&]{execute(s.env,package,repair);},"hardlinked owned target accepted");require(fs::file_size(s.root/L"outside.exe")==viewer.size(),"hardlink referent preserved");DeleteFileW((s.root/fs::path(viewer_filename)).c_str());pass("hardlink_target_rejected");
+    }
+    {
+        Sandbox s,outside;fs::create_directories(outside.root);write(outside.root/L"sentinel.bin",std::vector<std::uint8_t>{1,2,3});make_junction(s.root,outside.root);reject([&]{execute(s.env,package,install);},"junction installation path accepted");require(read_regular_file(outside.root/L"sentinel.bin")==std::vector<std::uint8_t>{1,2,3}&&!fs::exists(outside.root/fs::path(viewer_filename)),"junction referent preserved");require(RemoveDirectoryW(s.root.c_str())!=FALSE,"remove only junction link");pass("reparse_directory_rejected");
+    }
+    {
+        Sandbox s;fs::create_directories(s.root);const auto target=s.root/L"portable.exe",photo=s.root/L"photo \u0424\u043e\u0442\u043e one.bmp";write(target,old_viewer);write(photo,bmp());const auto photo_hash=sha256(read_regular_file(photo));auto parent=start(target,quote_argument(photo.native()),true);Events events;auto request=update_request(target,parent,events,photo);
+        for(unsigned kind=0;kind<3;++kind){auto bad=request;if(kind==0)++bad.parent_created;if(kind==1)bad.expected_sha256=std::string(64,'0');if(kind==2)bad.parent_pid=GetCurrentProcessId();reject([&]{execute(s.env,package,bad);},"bad process or file binding accepted");require(WaitForSingleObject(events.ready.h,0)==WAIT_TIMEOUT&&WaitForSingleObject(parent.process.h,0)==WAIT_TIMEOUT,"rejected update must not close or acknowledge parent");}pass("parent_pid_creation_time_hash_binding");
+        auto cancelled=std::async(std::launch::async,[&]{return execute(s.env,package,request);});require(WaitForSingleObject(events.ready.h,20000)==WAIT_OBJECT_0,"ready handshake");require(sha256(read_regular_file(target))==old_hash&&WaitForSingleObject(parent.process.h,0)==WAIT_TIMEOUT,"no application before proceed");reject([&]{cancelled.get();},"cancelled update accepted without proceed");require(sha256(read_regular_file(target))==old_hash&&!fs::exists(s.root/L"install-transaction.cpv")&&WaitForSingleObject(parent.process.h,0)==WAIT_TIMEOUT,"cancellation leaves running old viewer unchanged");pass("readiness_and_cancellation_without_delayed_apply");
+        Events go;request=update_request(target,parent,go,photo);auto applied=std::async(std::launch::async,[&]{return execute(s.env,package,request);});require(WaitForSingleObject(go.ready.h,20000)==WAIT_OBJECT_0,"apply ready");require(SetEvent(go.proceed.h)!=FALSE,"apply proceed");close_viewer(parent.pid);const auto result=applied.get();
+        require(result.relaunched_pid&&sha256(read_regular_file(target))==viewer_hash&&title_for(result.relaunched_pid).find(photo.filename().native())!=std::wstring::npos,"portable atomic replacement and same-photo relaunch");require(sha256(read_regular_file(photo))==photo_hash&&!fs::exists(s.root/fs::path(state_filename))&&!query(s.key(L"Software\\RegisteredApplications"),L"Classic Photo Viewer"),"portable update has no install registration and no photo writes");close_viewer(result.relaunched_pid);pass("portable_update_and_same_photo_relaunch");
+    }
+    {
+        Sandbox s;fs::create_directories(s.root);const auto target=s.root/L"portable.exe",photo=s.root/L"rollback photo.bmp";write(target,old_viewer);write(photo,bmp());auto parent=start(target,quote_argument(photo.native()),true);Events events;auto request=update_request(target,parent,events,photo);auto malformed=viewer;
+        // Actual loader/initialization failure, beyond injected checkpoints:
+        // preserve resource identity but give the test payload a header RVA as
+        // entry point. The real signed/qualified inputs remain unchanged.
+        put32(malformed,u32(malformed,0x3c)+24+16,1);const auto bad_hash=sha256(malformed);Package bad{{malformed,bad_hash,version,viewer_filename},setup};validate_payload(bad.viewer);
+        auto applied=std::async(std::launch::async,[&]{return execute(s.env,bad,request);});require(WaitForSingleObject(events.ready.h,20000)==WAIT_OBJECT_0,"failed-launch ready");SetEvent(events.proceed.h);close_viewer(parent.pid);reject([&]{applied.get();},"invalid entry point unexpectedly launched");
+        const auto reopened=find_viewer(target);require(sha256(read_regular_file(target))==old_hash&&!fs::exists(s.root/L"install-transaction.cpv")&&reopened&&title_for(reopened).find(photo.filename().native())!=std::wstring::npos,"real launch failure restores bytes and reopens previous photo");close_viewer(reopened);pass("real_launch_failure_rolls_back_and_reopens_previous_viewer");
+    }
+    {
+        Sandbox s;execute(s.env,old,install);const auto target=s.root/fs::path(viewer_filename);auto parent=start(target,L"",true);Events events;auto request=update_request(target,parent,events);auto applied=std::async(std::launch::async,[&]{return execute(s.env,package,request);});require(WaitForSingleObject(events.ready.h,20000)==WAIT_OBJECT_0,"installed update ready");SetEvent(events.proceed.h);close_viewer(parent.pid);auto result=applied.get();const auto state=decode_state(snapshot(s.root));require(state.version==version&&state.associations&&sha256(read_regular_file(s.root/fs::path(setup_filename)))==setup_hash&&query(s.key(L"Software\\RegisteredApplications"),L"Classic Photo Viewer").has_value(),"installed update preserves options and updates setup/version");close_viewer(result.relaunched_pid);pass("installed_update_and_blank_relaunch");
+    }
+    {
+        Sandbox s;fs::create_directories(s.root);auto exported=start(fixture_path,L"--fixture-export --fixture-nonce "+wide(s.id));require(wait(exported)==0,"isolated fixture payload export");const auto fixture_viewer=read_regular_file(s.root/L"fixture-viewer.exe"),fixture_setup=read_regular_file(fixture_path);const auto fixture_hash=sha256(fixture_viewer);const auto fixture_version=inspect_pe(fixture_viewer).file_version;
+        Package fixture_package{{fixture_viewer,fixture_hash,fixture_version,viewer_filename},fixture_setup};execute(s.env,fixture_package,install);require(DeleteFileW((s.root/L"fixture-viewer.exe").c_str())!=FALSE,"remove exported test payload");
+        auto child=start(s.root/fs::path(setup_filename),L"--uninstall --quiet --fixture-nonce "+wide(s.id));require(wait(child,45000)==0,"installed self-uninstaller handoff");
+        const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(45);while((fs::exists(s.root/fs::path(state_filename))||fs::exists(s.root/fs::path(setup_filename)))&&std::chrono::steady_clock::now()<end)std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        require(!fs::exists(s.root/fs::path(state_filename))&&!fs::exists(s.root/fs::path(viewer_filename))&&!fs::exists(s.root/fs::path(setup_filename))&&!query(s.key(L"Software\\matedwq\\ClassicPhotoViewer"),L"InstallOwner"),"real worker removed owned installed setup, viewer and registry");pass("real_self_uninstall_handoff");
+    }
+    require(sha256(read_regular_file(viewer_path))==viewer_hash&&sha256(read_regular_file(setup_path))==setup_hash,"qualified source EXEs remain immutable");report(viewer_hash,setup_hash);
+    std::cout<<"Native Windows isolated installer "<<cases.size()<<" cases / "<<checks<<" checks PASS\n";CoUninitialize();return 0;
+}catch(const std::exception& e){std::cerr<<"Installer qualification failed: "<<e.what()<<'\n';CoUninitialize();return 1;}}

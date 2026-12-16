@@ -31,6 +31,8 @@
 #include <variant>
 #include "version.hpp"
 #include "about_dialog.hpp"
+#include "update_dialog.hpp"
+#include "format_registry.hpp"
 #include <memory>
 #include <utility>
 #include "read_only_input.hpp"
@@ -42,7 +44,7 @@
 
 namespace {
 constexpr wchar_t app[] = L"Classic Photo Viewer UI";
-constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112, CmdZoomMenu=113, CmdToggleFit=114, About=115, CmdChecksums=116, CmdProperties=117;
+constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112, CmdZoomMenu=113, CmdToggleFit=114, About=115, CmdChecksums=116, CmdProperties=117, Update=118;
 HACCEL createViewerAccelerators(){
     ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY,VK_LEFT,Previous},{FVIRTKEY,VK_RIGHT,Next},{FVIRTKEY,VK_ADD,ZoomIn},{FVIRTKEY,VK_SUBTRACT,ZoomOut},{FVIRTKEY,'0',Fit},{FVIRTKEY,'1',Actual},{FVIRTKEY,VK_F5,Slide},{FVIRTKEY,VK_F11,Full},{FVIRTKEY,VK_ESCAPE,CmdExitFullscreen}};
     return CreateAcceleratorTableW(keys,static_cast<int>(sizeof(keys)/sizeof(keys[0])));
@@ -544,15 +546,16 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
 void choose(HWND hwnd) {
     wchar_t path[32768]{};
     OPENFILENAMEW o{}; o.lStructSize=sizeof(o); o.hwndOwner=hwnd;
-    o.lpstrFilter=L"Supported images (*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.webp;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff;*.heic;*.heif;*.avif)\0*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.webp;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff;*.heic;*.heif;*.avif\0JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0AVIF images (*.avif)\0*.avif\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
+    const auto patterns=cpv::registered_patterns();
+    std::wstring filter=L"Supported images ("+patterns+L")";filter.push_back(L'\0');
+    filter+=patterns;filter.push_back(L'\0');
+    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0AVIF images (*.avif)\0*.avif\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
+    filter.append(groups,std::size(groups));o.lpstrFilter=filter.c_str();
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
 }
 bool supportedExtension(const std::wstring& name){
-    const auto ext=std::filesystem::path(name).extension().wstring();
-    for(const auto* value:{L".bmp",L".jpg",L".jpeg",L".png",L".apng",L".gif",L".webp",L".tif",L".tiff",L".btf",L".tf8",L".bigtiff",L".heic",L".heif",L".avif"})
-        if(CompareStringOrdinal(ext.c_str(),-1,value,-1,TRUE)==CSTR_EQUAL)return true;
-    return false;
+    return cpv::registered_extension(std::filesystem::path(name).extension().wstring());
 }
 bool navigate(HWND hwnd,int delta,bool wrap=false,bool quiet=false) {
     #ifdef CPV_EMBEDDED_GRAPHICS
@@ -811,7 +814,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         auto view=CreatePopupMenu();
         AppendMenuW(view,MF_STRING,Fit,L"&Fit to window\t0");AppendMenuW(view,MF_STRING,Actual,L"Actual size\t1");
         AppendMenuW(view,MF_STRING,Full,L"Full screen\tF11");AppendMenuW(view,MF_STRING,Slide,L"Slide show\tF5");
-        AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(view),L"&View");AppendMenuW(menu,MF_STRING,About,L"&About");DrawMenuBar(hwnd);
+        AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(view),L"&View");AppendMenuW(menu,MF_STRING,Update,L"&Update");AppendMenuW(menu,MF_STRING,About,L"&About");DrawMenuBar(hwnd);
         HDC screen=GetDC(hwnd);if(screen){dpi=std::max(96,GetDeviceCaps(screen,LOGPIXELSX));ReleaseDC(hwnd,screen);}
 #ifdef CPV_EMBEDDED_GRAPHICS
         const wchar_t* labels[]={L"Zoom",L"Actual size / Fit",L"Previous",L"Slide show",L"Next",L"Rotate left",L"Rotate right"};
@@ -914,6 +917,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         case CmdZoomMenu:toggleZoomPopup(hwnd);return 0;
         case CmdToggleFit:if(image.width){if(zoom>0)resetView();else{zoom=1;pan={};}invalidateView(hwnd);}break;
 #endif
+        case Update:if(!cpv::show_update(hwnd,current))MessageBoxW(hwnd,L"Unable to open Update.",app,MB_OK|MB_ICONWARNING);break;
         case About:if(!cpv::show_about(hwnd))MessageBoxW(hwnd,L"Unable to open About.",app,MB_OK|MB_ICONWARNING);break;
         case Open:choose(hwnd);break;
         case Previous:navigate(hwnd,-1);break;
@@ -1026,9 +1030,10 @@ cpv::Image captureClient(HWND hwnd,unsigned mode,std::ostream& log,bool requireS
     return im;
 }
 bool verifyUiContract(HWND hwnd,std::ostream& log){
-    HMENU menu=GetMenu(hwnd);if(!menu||GetMenuItemCount(menu)!=3)return false;
-    wchar_t aboutLabel[32]{};
-    if(!GetMenuStringW(menu,2,aboutLabel,32,MF_BYPOSITION)||std::wstring(aboutLabel)!=L"&About"||GetMenuItemID(menu,2)!=About||!cpv::show_about(hwnd,true))return false;
+    HMENU menu=GetMenu(hwnd);if(!menu||GetMenuItemCount(menu)!=4)return false;
+    wchar_t aboutLabel[32]{},updateLabel[32]{};
+    if(!GetMenuStringW(menu,2,updateLabel,32,MF_BYPOSITION)||std::wstring(updateLabel)!=L"&Update"||GetMenuItemID(menu,2)!=Update)return false;
+    if(!GetMenuStringW(menu,3,aboutLabel,32,MF_BYPOSITION)||std::wstring(aboutLabel)!=L"&About"||GetMenuItemID(menu,3)!=About||!cpv::show_about(hwnd,true))return false;
     log<<"About native dialog: version/author/MIT license/read-only text/original icon, initial OK focus and empty selection PASS\n";
     constexpr const wchar_t* top[]={L"&File",L"&View"};
     constexpr UINT commands[][4]={{Open,0,0,0},{Fit,Actual,Full,Slide}};
@@ -1061,7 +1066,7 @@ bool verifyUiContract(HWND hwnd,std::ostream& log){
     }
     zoom=1;refreshButtons();if(!checkTip(1,L"Fit to window"))return false;
     resetView();refreshButtons();if(!checkTip(1,L"Actual size"))return false;
-    log<<"UI contract: File/View/About 3/3, allowed menu commands 6/6, toolbar 7/7, English tooltips 8/8 PASS\n";
+    log<<"UI contract: File/View/Update/About 4/4, allowed menu commands 7/7, toolbar 7/7, English tooltips 8/8 PASS\n";
     return true;
 }
 bool verifyBufferedInteraction(HWND hwnd,const fs::path& fixture,std::ostream& log){

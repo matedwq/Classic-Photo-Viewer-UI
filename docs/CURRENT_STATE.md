@@ -1,5 +1,9 @@
 # Classic Photo Viewer UI — CURRENT STATE
 
+## Active work — P6 / P7 authorized 2026-12-16
+
+Published stable remains **0.0.5**. The owner approved the revised Update dialog and instructed **0.0.5.1 (native installer and Download&Install → Reload update) followed by 0.0.5.2 (Windows thumbnails)**. The separate **0.0.5.3** milestone will address Windows 10/11 scaling, 4K/8K/16K graphics quality and assessment of vector artwork/icons. Active branch: `P6_P7_native_integration`. See the [approved behavior and implementation/qualification plan](P6_P7_IMPLEMENTATION.md). Focused intermediate checks; complete regression at each stage's integration/RC boundary. P6/P7 are in progress, not yet qualified or published. Earlier completion records below refer to their recorded version.
+
 Updated 2026-12-16. Active development branch: P3.3_native_avif. **0.0.5 Stable is published; P3.3 is closed in the qualified still-AVIF scope. Next: P6 / 0.0.5.1, the native installer.**
 
 ## Authoritative release and qualification

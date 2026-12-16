@@ -1,5 +1,9 @@
 # Продолжение работы в новом чате
 
+## Active work — P6 / P7 authorized 2026-12-16
+
+Published stable remains **0.0.5**. The owner approved the revised Update dialog and instructed **0.0.5.1 (native installer and Download&Install → Reload update) followed by 0.0.5.2 (Windows thumbnails)**. The separate **0.0.5.3** milestone will address Windows 10/11 scaling, 4K/8K/16K graphics quality and assessment of vector artwork/icons. Active branch: `P6_P7_native_integration`. See the [approved behavior and implementation/qualification plan](P6_P7_IMPLEMENTATION.md). Focused intermediate checks; complete regression at each stage's integration/RC boundary. P6/P7 are in progress, not yet qualified or published. Earlier completion records below refer to their recorded version.
+
 ## Start here — 0.0.5 Stable published; next P6 / 0.0.5.1 — 2026-12-16
 
 P3.3 is closed for the qualified native still-AVIF scope. [0.0.5 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5) and Main identify fb94059ace41efa36de1468ed0bbb5b877b7d623d4b1c65ef6bf4f1b45f47ee3; [publication 49635630072](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49635630072), attempt 1, job 152868358167, is verified. Exact production subject: b8a8989d97452575c0f789f05d8ec92d5fe2b728d379b852f08a4a7401bc6888. Released EXE: 1,892,864 bytes, SHA256 d28a61d24a8f77394aab5941b76f0b205e24a72ea84e4cd11f196764c66caa87. Source manifest: 267 files, SHA256 9320e8a85771692ed54f01f38348845ac666372e64ab9218196a2fe734c36720. Keep docs/RELEASE_0.0.5_README.md as the qualified release scope.

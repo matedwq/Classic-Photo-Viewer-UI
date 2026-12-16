@@ -1,5 +1,9 @@
 # P1.1 — Native UI and BMP baseline (0.0.1.0 development)
 
+## Active work — P6 / P7 authorized 2026-12-16
+
+Published stable remains **0.0.5**. The owner approved the revised Update dialog and instructed **0.0.5.1 (native installer and Download&Install → Reload update) followed by 0.0.5.2 (Windows thumbnails)**. The separate **0.0.5.3** milestone will address Windows 10/11 scaling, 4K/8K/16K graphics quality and assessment of vector artwork/icons. Active branch: `P6_P7_native_integration`. See the [approved behavior and implementation/qualification plan](P6_P7_IMPLEMENTATION.md). Focused intermediate checks; complete regression at each stage's integration/RC boundary. P6/P7 are in progress, not yet qualified or published. Earlier completion records below refer to their recorded version.
+
 ## 2026-12-16 — 0.0.5 Stable published; native still AVIF complete
 
 P3.3 closed in the documented SDR still-image scope: native AV1 reconstruction and color, direct AVIF, supported ordered integral transforms, flat grids, straight alpha, production dispatch, Properties/Checksums and read-only GUI integration. The release scope and explicit unsupported features remain in docs/RELEASE_0.0.5_README.md; general AV1 video/AVIS, nested grids, premultiplied alpha and full ICC/HDR mapping are not certified by this release.

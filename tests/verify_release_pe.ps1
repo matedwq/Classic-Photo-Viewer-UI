@@ -1,5 +1,15 @@
 # Test-only: inspect production PE, not a probe or a test executable.
-param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report)
+param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,
+    [string]$ExpectedVersion='', [ValidateSet('Viewer','Setup','Thumbnail')][string]$Role='Viewer')
+if (!$ExpectedVersion) {
+    $cmake=[IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'CMakeLists.txt'))
+    if ($cmake -notmatch 'project\(ClassicPhotoViewer VERSION ([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?) LANGUAGES CXX\)') { throw 'Project version not found' }
+    $ExpectedVersion=$Matches[1]
+}
+if ($ExpectedVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?$') { throw 'Invalid expected version' }
+$expected=[version]$ExpectedVersion
+$expectedRevision=[Math]::Max(0,$expected.Revision)
+$originalName=@{Viewer='ClassicPhotoViewer.exe';Setup='ClassicPhotoViewerSetup.exe';Thumbnail='ClassicPhotoThumbnail.dll'}[$Role]
 $ErrorActionPreference='Stop'
 $path=(Resolve-Path -LiteralPath $Exe).Path
 [byte[]]$b=[IO.File]::ReadAllBytes($path)
@@ -45,12 +55,14 @@ for ($i=0;$i -lt 256 -and (20*$i+20) -le $importSize;$i++) {
 }
 if (!$terminated -or !$imports.Count) { throw 'Import table not terminated' }
 # Only Windows platform dependencies, never external codecs, WIC, GDI+ or dynamic CRT.
-$allowed=@('KERNEL32.DLL','KERNELBASE.DLL','NTDLL.DLL','USER32.DLL','GDI32.DLL','SHELL32.DLL','COMDLG32.DLL','COMCTL32.DLL','ADVAPI32.DLL','OLE32.DLL','OLEAUT32.DLL','SHLWAPI.DLL','MSIMG32.DLL','UXTHEME.DLL','DWMAPI.DLL','VERSION.DLL')
+$allowed=@('KERNEL32.DLL','KERNELBASE.DLL','NTDLL.DLL','USER32.DLL','GDI32.DLL','SHELL32.DLL','COMDLG32.DLL','COMCTL32.DLL','ADVAPI32.DLL','OLE32.DLL','OLEAUT32.DLL','SHLWAPI.DLL','MSIMG32.DLL','UXTHEME.DLL','DWMAPI.DLL','VERSION.DLL','WINHTTP.DLL','BCRYPT.DLL')
 foreach ($dll in $imports) {
     if ($dll -notin $allowed -and $dll -notmatch '^API-MS-WIN-CORE-[A-Z0-9-]+\.DLL$') { throw "Unexpected production DLL import: $dll" }
 }
 $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($path)
-if ($v.FileVersion -ne '0.0.5' -or $v.ProductVersion -ne '0.0.5' -or $v.FileMajorPart -ne 0 -or $v.FileMinorPart -ne 0 -or $v.FileBuildPart -ne 5 -or $v.FilePrivatePart -ne 0 -or $v.ProductMajorPart -ne 0 -or $v.ProductMinorPart -ne 0 -or $v.ProductBuildPart -ne 5 -or $v.ProductPrivatePart -ne 0 -or $v.CompanyName -ne 'matedwq' -or $v.ProductName -ne 'Classic Photo Viewer UI') { throw "Version metadata mismatch: $($v.FileVersion), $($v.ProductVersion), $($v.CompanyName), $($v.ProductName)" }
-$result=[ordered]@{file=[IO.Path]::GetFileName($path);version=$v.FileVersion;product_version=$v.ProductVersion;author=$v.CompanyName;architecture='AMD64';pe='PE32+';subsystem='Windows GUI';bytes=$b.Length;sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash;imports=@($imports|Sort-Object -Unique);delay_imports=0;status='PASS'}
+if ($v.FileVersion -ne $ExpectedVersion -or $v.ProductVersion -ne $ExpectedVersion -or $v.FileMajorPart -ne $expected.Major -or $v.FileMinorPart -ne $expected.Minor -or $v.FileBuildPart -ne $expected.Build -or $v.FilePrivatePart -ne $expectedRevision -or $v.ProductMajorPart -ne $expected.Major -or $v.ProductMinorPart -ne $expected.Minor -or $v.ProductBuildPart -ne $expected.Build -or $v.ProductPrivatePart -ne $expectedRevision -or $v.CompanyName -ne 'matedwq' -or $v.ProductName -ne 'Classic Photo Viewer UI' -or $v.OriginalFilename -cne $originalName) { throw "Version/role metadata mismatch: $($v.FileVersion), $($v.ProductVersion), $($v.CompanyName), $($v.ProductName), $($v.OriginalFilename)" }
+$isDll=((U16 ($pe+22)) -band 0x2000) -ne 0
+if ($isDll -ne ($Role -eq 'Thumbnail')) { throw 'PE application/DLL role mismatch' }
+$result=[ordered]@{file=[IO.Path]::GetFileName($path);role=$Role;original_filename=$v.OriginalFilename;version=$v.FileVersion;product_version=$v.ProductVersion;author=$v.CompanyName;architecture='AMD64';pe='PE32+';subsystem='Windows GUI';bytes=$b.Length;sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash;imports=@($imports|Sort-Object -Unique);delay_imports=0;status='PASS'}
 $result|ConvertTo-Json -Depth 4|Set-Content -LiteralPath $Report -Encoding UTF8
 Write-Output ("Release candidate PE: version {0}; AMD64 PE32+ GUI; {1} bytes; imports {2}; PASS" -f $v.FileVersion,$b.Length,($imports -join ', '))

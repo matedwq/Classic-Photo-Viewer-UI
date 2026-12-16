@@ -1,0 +1,231 @@
+name: Focused native installation and updates
+'on':
+  push:
+    branches:
+    - P6_P7_native_integration
+    paths-ignore:
+    - docs/**
+    - README.md
+    - .github/workflows/release-*.yml
+    - tests/publish_stable.ps1
+    - tests/publish_integration.ps1
+  workflow_dispatch: null
+concurrency:
+  group: native-integration-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CPV_SOURCE: integration-${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  linux:
+    if: ${{ !contains(github.event.head_commit.message, '[full qualification]') }}
+    runs-on:
+    - self-hosted
+    - Linux
+    - X64
+    - cpv
+    steps:
+    - name: Checkout exact SHA-256 revision
+      shell: bash
+      env:
+        CPV_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        git --version
+        mkdir -p "$CPV_SOURCE"
+        git init --object-format=sha256 "$CPV_SOURCE"
+        cd "$CPV_SOURCE"
+        test "$(git rev-parse --show-object-format)" = sha256
+        auth=$(printf 'x-access-token:%s' "$CPV_TOKEN" | base64 | tr -d '\r\n')
+        echo "::add-mask::$auth"
+        export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+        git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+        git checkout --detach "$GITHUB_SHA"
+        actual=$(git rev-parse HEAD)
+        echo "Expected: $GITHUB_SHA"
+        echo "Actual:   $actual"
+        test "$actual" = "$GITHUB_SHA"
+        unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
+    - name: Configure focused portable integration
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: cmake -S . -B build-integration -DCMAKE_BUILD_TYPE=Release
+    - name: Build installer and updater core checks
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: cmake --build build-integration --parallel 4 --target install_protocol_tests update_core_tests update_transfer_tests format_registry_tests
+    - name: Run focused portable integration tests
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: ctest --test-dir build-integration --output-on-failure --no-tests=error -V -R '^(native_install_|native_update_|native_format_registry)'
+        --output-junit focused-tests.xml
+    - uses: actions/upload-artifact@v4
+      if: ${{ always() }}
+      with:
+        name: Native-integration-Linux
+        path: ${{ env.CPV_SOURCE }}/build-integration/focused-tests.xml
+        if-no-files-found: warn
+  windows:
+    needs: linux
+    runs-on:
+    - self-hosted
+    - Windows
+    - X64
+    - cpv
+    steps:
+    - name: Checkout exact SHA-256 revision
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      env:
+        CPV_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Get-ExecutionPolicy -List | Format-Table -AutoSize | Out-Host
+        function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+        Invoke-GitChecked --version
+        New-Item -ItemType Directory -Path $env:CPV_SOURCE -Force | Out-Null
+        Invoke-GitChecked init --object-format=sha256 $env:CPV_SOURCE
+        Set-Location $env:CPV_SOURCE
+        $format = Invoke-GitChecked rev-parse --show-object-format
+        if ($format -ne 'sha256') { throw 'Expected SHA-256 object format' }
+        $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+        Write-Output "::add-mask::$auth"
+        try {
+          $env:GIT_CONFIG_COUNT = '1'
+          $env:GIT_CONFIG_KEY_0 = 'http.extraheader'
+          $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+          Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+        } finally {
+          Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+          Remove-Variable auth -ErrorAction SilentlyContinue
+        }
+        Invoke-GitChecked checkout --detach FETCH_HEAD
+        $actual = Invoke-GitChecked rev-parse HEAD
+        Write-Output "Expected: $env:GITHUB_SHA"
+        Write-Output "Actual:   $actual"
+        if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
+    - name: Discover Windows build tools
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $candidates = @()
+        $existing = Get-Command cmake.exe -ErrorAction SilentlyContinue
+        if ($existing) { $candidates += $existing.Source }
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        if (Test-Path -LiteralPath $vswhere) {
+          $instances = & $vswhere -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          foreach ($instance in $instances) {
+            Write-Output "VS 2022 instance: $instance"
+            $candidates += Join-Path $instance 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+          }
+        }
+        foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+          if ($root) {
+            $candidates += Join-Path $root 'CMake\bin\cmake.exe'
+            foreach ($edition in @('BuildTools','Community','Professional','Enterprise')) {
+              $candidates += Join-Path $root "Microsoft Visual Studio\2022\$edition\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+            }
+          }
+        }
+        foreach ($path in @('C:\Tools\CMake\bin\cmake.exe','C:\cmake\bin\cmake.exe','C:\msys64\ucrt64\bin\cmake.exe','C:\msys64\mingw64\bin\cmake.exe','C:\ProgramData\chocolatey\bin\cmake.exe')) { $candidates += $path }
+        $selected = $null
+        foreach ($candidate in ($candidates | Select-Object -Unique)) {
+          if (-not $candidate -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+          $ctest = Join-Path (Split-Path -Parent $candidate) 'ctest.exe'
+          if (-not (Test-Path -LiteralPath $ctest -PathType Leaf)) { continue }
+          $output = & $candidate --version
+          if ($LASTEXITCODE -ne 0) { continue }
+          if (($output | Select-Object -First 1) -match 'cmake version (\d+\.\d+\.\d+)') {
+            if ([version]$Matches[1] -ge [version]'3.24.0') { $selected = $candidate; break }
+          }
+        }
+        if (-not $selected) { throw 'CMake >= 3.24 and CTest not found. Install the VS 2022 CMake tools or standalone CMake for all users.' }
+        $bin = Split-Path -Parent $selected
+        Write-Output "Selected CMake: $selected"
+        $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        "CPV_CMAKE=$selected" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "CPV_CTEST=$(Join-Path $bin 'ctest.exe')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        & $selected --version
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & (Join-Path $bin 'ctest.exe') --version
+        exit $LASTEXITCODE
+    - name: Validate native integration PowerShell control syntax
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |-
+        $ErrorActionPreference='Stop'
+        foreach ($file in @('tests/verify_release_pe.ps1','tests/prepare_stable_source.ps1','tests/publish_integration.ps1')) {
+          $tokens=$null;$errors=$null
+          [void][Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD.Path $file),[ref]$tokens,[ref]$errors)
+          if (@($errors).Count) { $errors | Format-List | Out-Host;throw "PowerShell syntax failed: $file" }
+          Write-Output "Syntax PASS: $file"
+        }
+    - name: Configure native installer and updater
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64; exit $LASTEXITCODE'
+    - name: Build viewer, setup and focused probes
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoViewerSetup cpv_visual_probe install_protocol_tests
+        install_windows_tests update_core_tests update_transfer_tests update_dialog_probe update_network_smoke format_registry_tests; exit $LASTEXITCODE'
+    - name: Run focused native integration tests
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -V -R ''^(native_install_|native_update_|native_format_registry)''
+        --output-junit focused-tests.xml; exit $LASTEXITCODE'
+    - name: Verify new viewer and setup PE identities
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |-
+        & .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoViewer.exe -Report .\build\viewer-pe.json
+        if (!$?) { throw 'Viewer PE failed' }
+        & .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoViewerSetup.exe -Report .\build\setup-pe.json -Role Setup
+        if (!$?) { throw 'Setup PE failed' }
+    - name: Verify real native HTTPS update check
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |-
+        $ErrorActionPreference='Stop'
+        & .\build\Release\update_network_smoke.exe | Tee-Object -FilePath .\build\update-network.json
+        if ($LASTEXITCODE -ne 0) { throw 'Native HTTPS update check failed' }
+    - name: Verify embedded installer payload matches the viewer
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |-
+        $ErrorActionPreference='Stop'
+        $report=Join-Path $PWD.Path 'build\setup-payload.json'
+        $p=Start-Process -FilePath (Join-Path $PWD.Path 'build\Release\ClassicPhotoViewerSetup.exe') -ArgumentList '--verify-package --quiet' -RedirectStandardOutput $report -Wait -PassThru
+        if ($p.ExitCode -ne 0) { throw 'Setup self-contained payload validation failed' }
+        $payload=Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+        $viewer=(Get-FileHash .\build\Release\ClassicPhotoViewer.exe -Algorithm SHA256).Hash
+        $setup=(Get-FileHash .\build\Release\ClassicPhotoViewerSetup.exe -Algorithm SHA256).Hash
+        if ($payload.viewer_sha256 -ine $viewer -or $payload.setup_sha256 -ine $setup) { throw 'Setup contains different viewer bytes' }
+        Get-Content -LiteralPath $report
+    - name: Verify approved menu and existing viewer appearance
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |-
+        $ErrorActionPreference='Stop'
+        $out=Join-Path $PWD.Path 'build\integration-visual'
+        $p=Start-Process -FilePath (Join-Path $PWD.Path 'build\Release\cpv_visual_probe.exe') -ArgumentList @(('"'+$out+'"')) -Wait -PassThru
+        if (Test-Path (Join-Path $out 'visual_report.txt')) { Get-Content (Join-Path $out 'visual_report.txt') }
+        if ($p.ExitCode -ne 0) { throw "Viewer UI probe failed: $($p.ExitCode)" }
+    - uses: actions/upload-artifact@v4
+      if: ${{ always() }}
+      with:
+        name: Native-integration-Windows
+        path: |-
+          ${{ env.CPV_SOURCE }}/build/focused-tests.xml
+          ${{ env.CPV_SOURCE }}/build/viewer-pe.json
+          ${{ env.CPV_SOURCE }}/build/setup-pe.json
+          ${{ env.CPV_SOURCE }}/build/setup-payload.json
+          ${{ env.CPV_SOURCE }}/build/update-network.json
+          ${{ env.CPV_SOURCE }}/build/update-visual/**
+          ${{ env.CPV_SOURCE }}/build/integration-visual/**
+          ${{ env.CPV_SOURCE }}/build/install-qualification/**
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Native-integration-candidate
+        path: |-
+          ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
+          ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewerSetup.exe
+        if-no-files-found: error

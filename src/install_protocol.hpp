@@ -1,0 +1,33 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace cpv::install {
+inline constexpr std::wstring_view viewer_filename=L"ClassicPhotoViewer.exe";
+inline constexpr std::wstring_view setup_filename=L"ClassicPhotoViewerSetup.exe";
+inline constexpr std::wstring_view state_filename=L"install-state.cpv";
+inline constexpr std::wstring_view ready_event_prefix=L"Local\\CPV.Update.";
+inline constexpr std::uint32_t parent_wait_ms=60000;
+using Version=std::array<std::uint16_t,4>;
+
+enum class Action { interactive, install, repair, uninstall, apply_update, default_apps, verify_package, uninstall_worker };
+struct Request {
+    Action action=Action::interactive;
+    std::wstring target,ready_event,proceed_event,reopen;
+    std::uint32_t parent_pid{};
+    std::uint64_t parent_created{};
+    std::string expected_sha256;
+    bool quiet{},associations=true,choose_defaults{};
+};
+// argv excludes argv[0]. No environment variables or test-mode arguments are
+// interpreted. Unknown, duplicate and action-inapplicable options fail closed.
+Request parse_arguments(std::span<const std::wstring> arguments);
+std::wstring quote_argument(std::wstring_view argument);
+Version parse_version(std::string_view text);
+std::string version_string(const Version& version);
+bool valid_sha256(std::string_view value) noexcept;
+bool valid_ready_event(std::wstring_view value) noexcept;
+}

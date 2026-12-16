@@ -1,7 +1,7 @@
 name: Native image qualification
 on:
   push:
-    branches: [P3.3_native_avif]
+    branches: [P3.3_native_avif, P6_P7_native_integration]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
@@ -135,6 +135,28 @@ jobs:
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\prepare_stable_source.ps1 -BuildDirectory .\build'
+      - name: Verify embedded installer payload matches the viewer
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $report=Join-Path $PWD.Path 'build\setup-payload.json'
+          $p=Start-Process -FilePath (Join-Path $PWD.Path 'build\Release\ClassicPhotoViewerSetup.exe') -ArgumentList '--verify-package --quiet' -RedirectStandardOutput $report -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Setup self-contained payload validation failed' }
+          $payload=Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+          $viewer=(Get-FileHash .\build\Release\ClassicPhotoViewer.exe -Algorithm SHA256).Hash
+          $setup=(Get-FileHash .\build\Release\ClassicPhotoViewerSetup.exe -Algorithm SHA256).Hash
+          if ($payload.viewer_sha256 -ine $viewer -or $payload.setup_sha256 -ine $setup) { throw 'Setup contains different viewer bytes' }
+          Get-Content -LiteralPath $report
+      - name: Verify real native HTTPS update check
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference='Stop'
+          & .\build\Release\update_network_smoke.exe | Tee-Object -FilePath .\build\update-network.json
+          if ($LASTEXITCODE -ne 0) { throw 'Native HTTPS update check failed' }
       - name: Verify embedded graphics and independent WIC pixels
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
@@ -455,7 +477,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: ClassicPhotoViewer-0.0.5-RC-windows-x64
+          name: ClassicPhotoViewer-candidate-windows-x64
           path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
@@ -756,6 +778,17 @@ jobs:
           name: Properties-corpus-Windows-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/properties-corpus-windows.txt
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && needs.portable-codec.outputs.mode != 'fast' }}
+        with:
+          name: Native-install-update-qualification
+          path: |
+            ${{ env.CPV_SOURCE }}/build/update-visual/**
+            ${{ env.CPV_SOURCE }}/build/install-qualification/**
+            ${{ env.CPV_SOURCE }}/build/update-network.json
+            ${{ env.CPV_SOURCE }}/build/setup-payload.json
+            ${{ env.CPV_SOURCE }}/build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
       - name: Verify qualified production EXE identity
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
@@ -765,21 +798,28 @@ jobs:
           $candidate = Get-Content .\build\stable-source\candidate.json -Raw | ConvertFrom-Json
           $pe = Get-Content .\build\release-pe.json -Raw | ConvertFrom-Json
           $actual = (Get-FileHash .\build\Release\ClassicPhotoViewer.exe -Algorithm SHA256).Hash
-          if ($candidate.revision -cne $env:GITHUB_SHA -or $candidate.exe_sha256 -ine $actual -or $pe.sha256 -ine $actual -or $pe.version -ne '0.0.5' -or $pe.status -ne 'PASS') { throw 'Qualified clean-source EXE identity mismatch' }
+          if ($candidate.revision -cne $env:GITHUB_SHA -or $candidate.exe_sha256 -ine $actual -or $pe.sha256 -ine $actual -or $pe.version -ne $candidate.version -or $pe.status -ne 'PASS') { throw 'Qualified clean-source EXE identity mismatch' }
+          $setup=(Get-FileHash .\build\Release\ClassicPhotoViewerSetup.exe -Algorithm SHA256).Hash
+          $setupPe=Get-Content .\build\stable-source\setup-pe.json -Raw | ConvertFrom-Json
+          $payload=Get-Content .\build\setup-payload.json -Raw | ConvertFrom-Json
+          if ($candidate.setup_sha256 -ine $setup -or $setupPe.sha256 -ine $setup -or $setupPe.status -ne 'PASS' -or $setupPe.version -ne $candidate.version -or $payload.viewer_sha256 -ine $actual -or $payload.setup_sha256 -ine $setup) { throw 'Qualified clean-source Setup or embedded viewer identity mismatch' }
           Write-Output "Exact clean-source release binary retained through full qualification: $actual"
       - uses: actions/upload-artifact@v4
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         with:
-          name: ClassicPhotoViewer-0.0.5-qualified-source
+          name: ClassicPhotoViewer-qualified-source
           path: |
             ${{ env.CPV_SOURCE }}/build/stable-source/source/**
             ${{ env.CPV_SOURCE }}/build/stable-source/source-manifest.json
             ${{ env.CPV_SOURCE }}/build/stable-source/candidate.json
             ${{ env.CPV_SOURCE }}/build/stable-source/release-pe.json
             ${{ env.CPV_SOURCE }}/build/stable-source/ClassicPhotoViewer.exe
+            ${{ env.CPV_SOURCE }}/build/stable-source/ClassicPhotoViewerSetup.exe
+            ${{ env.CPV_SOURCE }}/build/stable-source/setup-pe.json
           include-hidden-files: true
           if-no-files-found: error
   portable-codec:
+    if: ${{ github.ref_name != 'P6_P7_native_integration' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
     runs-on: [self-hosted, Linux, X64, cpv]
     outputs:
       mode: ${{ steps.scope.outputs.mode }}

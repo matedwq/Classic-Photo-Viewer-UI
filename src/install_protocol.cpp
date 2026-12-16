@@ -1,0 +1,117 @@
+#include "install_protocol.hpp"
+#include <limits>
+#include <stdexcept>
+
+namespace cpv::install {
+namespace {
+[[noreturn]] void invalid(){throw std::invalid_argument("Invalid installer command line");}
+std::uint64_t number(std::wstring_view value,std::uint64_t maximum){
+    if(value.empty()||value.size()>20)invalid();
+    std::uint64_t n=0;
+    for(auto c:value){if(c<L'0'||c>L'9'||n>(maximum-static_cast<unsigned>(c-L'0'))/10)invalid();n=n*10+static_cast<unsigned>(c-L'0');}
+    return n;
+}
+void text(std::wstring_view value){
+    if(value.empty()||value.size()>32700)invalid();
+    for(auto c:value)if(c==0||c<L' ')invalid();
+}
+}
+bool valid_sha256(std::string_view value) noexcept {
+    if(value.size()!=64)return false;
+    for(auto c:value)if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;
+    return true;
+}
+bool valid_ready_event(std::wstring_view value) noexcept {
+    if(!value.starts_with(ready_event_prefix)||value.size()!=ready_event_prefix.size()+32)return false;
+    for(auto c:value.substr(ready_event_prefix.size()))if(!((c>=L'0'&&c<=L'9')||(c>=L'a'&&c<=L'f')))return false;
+    return true;
+}
+Version parse_version(std::string_view s){
+    Version v{};std::size_t p=0;
+    for(std::size_t i=0;i<v.size();++i){
+        if(p==s.size())invalid();
+        unsigned n=0;auto begin=p;
+        while(p<s.size()&&s[p]!='.'){
+            if(s[p]<'0'||s[p]>'9'||n>(65535u-static_cast<unsigned>(s[p]-'0'))/10)invalid();
+            n=n*10+static_cast<unsigned>(s[p++]-'0');
+        }
+        if(p==begin||(p-begin>1&&s[begin]=='0'))invalid();
+        v[i]=static_cast<std::uint16_t>(n);
+        if(i+1<v.size()){if(p==s.size()||s[p++]!='.')invalid();}
+        else if(p!=s.size())invalid();
+    }
+    return v;
+}
+std::string version_string(const Version& v){
+    return std::to_string(v[0])+'.'+std::to_string(v[1])+'.'+std::to_string(v[2])+'.'+std::to_string(v[3]);
+}
+std::wstring quote_argument(std::wstring_view value){
+    if(value.find(L'\0')!=std::wstring_view::npos)invalid();
+    std::wstring out=L"\"";std::size_t slashes=0;
+    for(auto c:value){
+        if(c==L'\\'){++slashes;continue;}
+        if(c==L'\"'){out.append(slashes*2+1,L'\\');out+=c;}
+        else {out.append(slashes,L'\\');out+=c;}
+        slashes=0;
+    }
+    out.append(slashes*2,L'\\');out+=L'\"';return out;
+}
+Request parse_arguments(std::span<const std::wstring> args){
+    Request r;if(args.empty())return r;
+    if(args.size()>24)invalid();
+    const auto& action=args[0];
+    if(action==L"--install")r.action=Action::install;
+    else if(action==L"--repair")r.action=Action::repair;
+    else if(action==L"--uninstall")r.action=Action::uninstall;
+    else if(action==L"--apply-update")r.action=Action::apply_update;
+    else if(action==L"--default-apps")r.action=Action::default_apps;
+    else if(action==L"--verify-package")r.action=Action::verify_package;
+    else if(action==L"--uninstall-worker")r.action=Action::uninstall_worker;
+    else invalid();
+    unsigned seen=0;
+    for(std::size_t i=1;i<args.size();++i){
+        const auto& a=args[i];unsigned bit=0;
+        if(a==L"--quiet")bit=1;
+        else if(a==L"--no-associations")bit=2;
+        else if(a==L"--choose-defaults")bit=4;
+        else if(a==L"--target")bit=8;
+        else if(a==L"--parent-pid")bit=16;
+        else if(a==L"--parent-created")bit=32;
+        else if(a==L"--expected-sha256")bit=64;
+        else if(a==L"--ready-event")bit=128;
+        else if(a==L"--reopen")bit=256;
+        else if(a==L"--proceed-event")bit=512;
+        else invalid();
+        if(seen&bit)invalid();
+        seen|=bit;
+        if(bit==1){r.quiet=true;continue;}
+        if(bit==2){r.associations=false;continue;}
+        if(bit==4){r.choose_defaults=true;continue;}
+        if(++i==args.size())invalid();
+        const auto& value=args[i];text(value);
+        if(bit==8)r.target=value;
+        if(bit==16)r.parent_pid=static_cast<std::uint32_t>(number(value,std::numeric_limits<std::uint32_t>::max()));
+        if(bit==32)r.parent_created=number(value,std::numeric_limits<std::uint64_t>::max());
+        if(bit==64){
+            for(auto c:value){if(c>127)invalid();r.expected_sha256+=static_cast<char>(c);}
+            if(!valid_sha256(r.expected_sha256))invalid();
+        }
+        if(bit==128){r.ready_event=value;if(!valid_ready_event(value))invalid();}
+        if(bit==256)r.reopen=value;
+        if(bit==512){r.proceed_event=value;if(!valid_ready_event(value))invalid();}
+    }
+    const bool bound=r.action==Action::apply_update||r.action==Action::uninstall_worker;
+    if(bound){
+        constexpr unsigned required=8|16|32|64|128|512;
+        if((seen&required)!=required||!r.parent_pid||!r.parent_created||(seen&(2|4)))invalid();
+        if(r.ready_event==r.proceed_event)invalid();
+        if(r.action==Action::uninstall_worker&&(seen&256))invalid();
+    }else if(seen&(8|16|32|64|128|256|512))invalid();
+    if((seen&2)&&r.action!=Action::install)invalid();
+    if((seen&4)&&r.action!=Action::install&&r.action!=Action::repair)invalid();
+    if(r.action==Action::default_apps&&seen)invalid();
+    if(r.action==Action::verify_package&&(seen&~1u))invalid();
+    if(r.action==Action::verify_package)r.quiet=true;
+    return r;
+}
+}

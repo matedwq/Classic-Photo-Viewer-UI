@@ -1,5 +1,9 @@
 # Текущее состояние проекта
 
+## Active work — P6 / P7 authorized 2026-12-16
+
+Published stable remains **0.0.5**. The owner approved the revised Update dialog and instructed **0.0.5.1 (native installer and Download&Install → Reload update) followed by 0.0.5.2 (Windows thumbnails)**. The separate **0.0.5.3** milestone will address Windows 10/11 scaling, 4K/8K/16K graphics quality and assessment of vector artwork/icons. Active branch: `P6_P7_native_integration`. See the [approved behavior and implementation/qualification plan](P6_P7_IMPLEMENTATION.md). Focused intermediate checks; complete regression at each stage's integration/RC boundary. P6/P7 are in progress, not yet qualified or published. Earlier completion records below refer to their recorded version.
+
 ## 0.0.5 Stable — P3.3 closed; P6 next — 2026-12-16
 
 [0.0.5 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5) is published. Main and tag 0.0.5 identify source commit fb94059ace41efa36de1468ed0bbb5b877b7d623d4b1c65ef6bf4f1b45f47ee3. Publication run [49635630072](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49635630072), attempt 1, job 152868358167, completed successfully; publication report SHA256 9e6351eb7d4634efd29cdf5475e9f67d4d0dc3650d0f2d492831ea4a284223f1. The release includes the exact original clean-source EXE, its source archive and SHA256 checksums.
