@@ -19,6 +19,7 @@
 #include <future>
 #include <iostream>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -173,6 +174,29 @@ struct Staging {
     }
     ~Staging(){DeleteFileW(path.c_str());DeleteFileW(marker.c_str());RemoveDirectoryW(directory.c_str());}
 };
+struct CleanupLog {
+    fs::path path;Handle output;
+    CleanupLog(){
+        const auto directory=fs::current_path()/L"install-qualification";fs::create_directories(directory);path=directory/L"staging-cleanup.txt";
+        SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};
+        output=Handle(CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&security,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr));require(output.h!=INVALID_HANDLE_VALUE,"create bounded cleanup diagnostics");
+    }
+    void finish(){output=Handle();const auto bytes=read_regular_file(path,65536);std::cout.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));std::cout<<std::flush;}
+};
+void describe_cleanup_path(const char* role,const fs::path& path){
+    SetLastError(ERROR_SUCCESS);const auto attributes=GetFileAttributesW(path.c_str());const auto error=attributes==INVALID_FILE_ATTRIBUTES?GetLastError():ERROR_SUCCESS;
+    std::cout<<"CLEANUP_PATH role="<<role<<" path="<<diagnostic_text(path.native())<<" attributes="<<attributes<<" query_error="<<error;
+    if(attributes!=INVALID_FILE_ATTRIBUTES){
+        Handle file(CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        BY_HANDLE_FILE_INFORMATION info{};const bool queried=file.h!=INVALID_HANDLE_VALUE&&GetFileInformationByHandle(file.h,&info)!=FALSE;const auto query_error=queried?ERROR_SUCCESS:GetLastError();
+        std::cout<<" identity_ok="<<queried<<" identity_error="<<query_error<<" volume="<<info.dwVolumeSerialNumber<<" file_id="<<((std::uint64_t(info.nFileIndexHigh)<<32)|info.nFileIndexLow)<<" links="<<info.nNumberOfLinks<<" bytes="<<((std::uint64_t(info.nFileSizeHigh)<<32)|info.nFileSizeLow);
+    }
+    std::cout<<'\n'<<std::flush;
+}
+std::set<fs::path> uninstall_directories(){
+    PWSTR local=nullptr;require(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&local))&&local,"temporary uninstall parent");const auto root=fs::path(local)/L"Temp";CoTaskMemFree(local);
+    std::set<fs::path> result;for(const auto& entry:fs::directory_iterator(root))if(entry.path().filename().native().starts_with(L"CPV-Uninstall-"))result.insert(entry.path());return result;
+}
 std::wstring update_command(const Request& r){
     std::vector<std::wstring> args={L"--apply-update",L"--quiet",L"--target",r.target,L"--parent-pid",std::to_wstring(r.parent_pid),L"--parent-created",std::to_wstring(r.parent_created),L"--expected-sha256",wide(r.expected_sha256),L"--ready-event",r.ready_event,L"--proceed-event",r.proceed_event,L"--setup-sha256",wide(r.setup_sha256),L"--staging-token",wide(r.staging_token)};
     if(!r.reopen.empty()){args.emplace_back(L"--reopen");args.push_back(r.reopen);}parse_arguments(args);std::wstring command;for(const auto& argument:args){if(!command.empty())command+=L' ';command+=quote_argument(argument);}return command;
@@ -296,17 +320,20 @@ int wmain(int argc,wchar_t** argv){try{
         require(capture(staging.path,update_command(request)).first==2&&WaitForSingleObject(events.ready.h,0)==WAIT_TIMEOUT&&WaitForSingleObject(parent.process.h,0)==WAIT_TIMEOUT,"production staging marker rejection before readiness");
         require(fs::exists(staging.path)&&sha256(read_regular_file(target))==old_hash,"bad staging marker leaves package and viewer intact");write(staging.marker,{reinterpret_cast<const std::uint8_t*>(original_marker.data()),original_marker.size()});
         require(capture(setup_path,update_command(request)).first==2&&sha256(read_regular_file(setup_path))==setup_hash,"production refuses cleanup of a manual/nonstaged setup");pass("production_staging_identity_rejections");
-        auto installer=start(staging.path,update_command(request));require(WaitForSingleObject(events.ready.h,25000)==WAIT_OBJECT_0,"production setup ready");require(sha256(read_regular_file(target))==old_hash,"production setup waits for proceed");require(SetEvent(events.proceed.h)!=FALSE,"production setup proceed");require(close_viewer(parent.pid),"bound parent closes through WM_CLOSE");require(wait(installer,60000)==0,"production setup applied");
+        CleanupLog cleanup_log;auto installer=start(staging.path,update_command(request),false,cleanup_log.output.h);require(WaitForSingleObject(events.ready.h,25000)==WAIT_OBJECT_0,"production setup ready");require(sha256(read_regular_file(target))==old_hash,"production setup waits for proceed");require(SetEvent(events.proceed.h)!=FALSE,"production setup proceed");require(close_viewer(parent.pid),"bound parent closes through WM_CLOSE");const auto installer_exit=wait(installer,60000);cleanup_log.finish();require(installer_exit==0,"production setup applied");
         const auto reopened=find_viewer(target);require(reopened&&photo_reopened(reopened,photo)&&sha256(read_regular_file(target))==viewer_hash,"production setup exact update and photo relaunch");
+        describe_cleanup_path("setup",staging.path);describe_cleanup_path("marker",staging.marker);describe_cleanup_path("directory",staging.directory);
         require(!fs::exists(staging.path)&&!fs::exists(staging.marker)&&!fs::exists(staging.directory),"production setup removes only its exact downloaded staging files");
         require(query(L"Software\\RegisteredApplications",L"Classic Photo Viewer")==registration_before&&!fs::exists(s.root/fs::path(state_filename)),"production portable update leaves actual registration untouched");close_viewer(reopened);pass("production_setup_update_relaunch_and_staging_cleanup");
     }
     {
         Sandbox s;fs::create_directories(s.root);auto exported=start(fixture_path,L"--fixture-export --fixture-nonce "+wide(s.id));require(wait(exported)==0,"isolated fixture payload export");const auto fixture_viewer=read_regular_file(s.root/L"fixture-viewer.exe"),fixture_setup=read_regular_file(fixture_path);const auto fixture_hash=sha256(fixture_viewer);const auto fixture_version=inspect_pe(fixture_viewer).file_version;
         Package fixture_package{{fixture_viewer,fixture_hash,fixture_version,viewer_filename},fixture_setup};execute(s.env,fixture_package,install);require(DeleteFileW((s.root/L"fixture-viewer.exe").c_str())!=FALSE,"remove exported test payload");
-        auto child=start(s.root/fs::path(setup_filename),L"--uninstall --quiet --fixture-nonce "+wide(s.id));require(wait(child,45000)==0,"installed self-uninstaller handoff");
-        const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(45);while((fs::exists(s.root/fs::path(state_filename))||fs::exists(s.root/fs::path(setup_filename)))&&std::chrono::steady_clock::now()<end)std::this_thread::sleep_for(std::chrono::milliseconds(25));
-        require(!fs::exists(s.root/fs::path(state_filename))&&!fs::exists(s.root/fs::path(viewer_filename))&&!fs::exists(s.root/fs::path(setup_filename))&&!query(s.key(L"Software\\matedwq\\ClassicPhotoViewer"),L"InstallOwner"),"real worker removed owned installed setup, viewer and registry");pass("real_self_uninstall_handoff");
+        const auto temporary_before=uninstall_directories();auto child=start(s.root/fs::path(setup_filename),L"--uninstall --quiet --fixture-nonce "+wide(s.id));require(wait(child,45000)==0,"installed self-uninstaller handoff");
+        const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(45);while((fs::exists(s.root/fs::path(state_filename))||fs::exists(s.root/fs::path(setup_filename))||uninstall_directories()!=temporary_before)&&std::chrono::steady_clock::now()<end)std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        require(!fs::exists(s.root/fs::path(state_filename))&&!fs::exists(s.root/fs::path(viewer_filename))&&!fs::exists(s.root/fs::path(setup_filename))&&!query(s.key(L"Software\\matedwq\\ClassicPhotoViewer"),L"InstallOwner"),"real worker removed owned installed setup, viewer and registry");
+        const auto temporary_after=uninstall_directories();for(const auto& path:temporary_after)if(!temporary_before.contains(path)){describe_cleanup_path("uninstall_worker",path/fs::path(setup_filename));describe_cleanup_path("uninstall_directory",path);}
+        require(temporary_after==temporary_before,"real self-uninstaller removes its exact temporary worker directory");pass("real_self_uninstall_handoff");
     }
     require(sha256(read_regular_file(viewer_path))==viewer_hash&&sha256(read_regular_file(setup_path))==setup_hash,"qualified source EXEs remain immutable");report(viewer_hash,setup_hash);
     std::cout<<"Native Windows isolated installer "<<cases.size()<<" cases / "<<checks<<" checks PASS\n";CoUninitialize();return 0;

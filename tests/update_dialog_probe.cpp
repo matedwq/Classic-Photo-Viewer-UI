@@ -47,6 +47,13 @@ void verify_staging(const std::set<std::wstring>& expected,const fs::path& outpu
     require(!ids::worker_active(),"staging assertion runs only after worker ownership is released");
     const auto actual=staging_directories();std::ofstream trace(output/L"staging.txt",std::ios::app);
     trace<<"case="<<label<<" expected="<<expected.size()<<" actual="<<actual.size()<<'\n';
+    const auto cleanup=ids::take_cleanup_trace();
+    for(const auto& event:cleanup.events){
+        const auto path=fs::path(event.path).u8string();
+        trace<<"cleanup="<<event.operation<<" success="<<event.success<<" error="<<event.error<<" handle="<<event.handle<<" flags="<<event.flags<<" path=";
+        trace.write(reinterpret_cast<const char*>(path.data()),static_cast<std::streamsize>(path.size()));trace<<'\n';
+    }
+    trace<<"cleanup_overflow="<<cleanup.overflow<<'\n';
     if(actual!=expected){
         for(const auto& name:expected)trace<<"before="<<std::string(name.begin(),name.end())<<'\n';
         for(const auto& name:actual)trace<<"after="<<std::string(name.begin(),name.end())<<'\n';
@@ -64,6 +71,7 @@ void verify_staging(const std::set<std::wstring>& expected,const fs::path& outpu
         }
     }
     require(static_cast<bool>(trace),"save exact staging set evidence");
+    require(!cleanup.overflow,"bounded cleanup diagnostics preserve every native observation");
     const auto message=std::string("staging directory set restored after ")+label;
     require(actual==expected,message.c_str());
 }

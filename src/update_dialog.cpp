@@ -6,6 +6,7 @@
 #include "version.hpp"
 #if defined(CPV_UPDATE_TESTING)
 #include "update_test.hpp"
+#include <mutex>
 #endif
 #include <bcrypt.h>
 #include <commctrl.h>
@@ -34,6 +35,20 @@ constexpr UINT_PTR timer_id=71;
 // At most one native worker, including cancellation cleanup, can survive a
 // dialog close. A reopened dialog can never accumulate background requests.
 std::atomic_bool worker_busy=false;
+#if defined(CPV_UPDATE_TESTING)
+std::mutex cleanup_trace_mutex;
+update::test::CleanupTrace cleanup_trace;
+std::atomic_bool cleanup_trace_overflow=false;
+void trace_cleanup(const char* operation,const fs::path& path,HANDLE handle,bool success,DWORD error,unsigned flags=0) noexcept {
+    const DWORD saved=GetLastError();
+    try{
+        const std::lock_guard lock(cleanup_trace_mutex);
+        if(cleanup_trace.events.size()<128)cleanup_trace.events.push_back({operation,path.native(),reinterpret_cast<std::uintptr_t>(handle),error,flags,success});
+        else cleanup_trace_overflow.store(true);
+    }catch(...){cleanup_trace_overflow.store(true);}
+    SetLastError(saved);
+}
+#endif
 [[noreturn]] void win_error(const char* text){throw std::runtime_error(std::string(text)+" (Windows error "+std::to_string(GetLastError())+").");}
 void checkpoint(std::stop_token stop){if(stop.stop_requested())throw Cancelled{};}
 std::wstring widen(std::string_view value){return {value.begin(),value.end()};}
@@ -48,7 +63,17 @@ struct Handle {
     Handle& operator=(Handle&& other) noexcept{if(this!=&other){reset();value=std::exchange(other.value,INVALID_HANDLE_VALUE);}return *this;}
     ~Handle(){reset();}
     explicit operator bool() const noexcept{return value&&value!=INVALID_HANDLE_VALUE;}
+#if defined(CPV_UPDATE_TESTING)
+    void reset(HANDLE next=INVALID_HANDLE_VALUE) noexcept{
+        if(*this){
+            const bool closed=CloseHandle(value)!=FALSE;const DWORD error=closed?ERROR_SUCCESS:GetLastError();
+            trace_cleanup("CloseHandle",{},value,closed,error);
+        }
+        value=next;
+    }
+#else
     void reset(HANDLE next=INVALID_HANDLE_VALUE) noexcept{if(*this)CloseHandle(value);value=next;}
+#endif
 };
 struct Mapping {
     Handle mapping;
@@ -89,11 +114,21 @@ struct VerifiedSetup {
     bool file_created{},marker_created{};
     std::atomic_bool handed_off=false;
     ~VerifiedSetup(){
+#if defined(CPV_UPDATE_TESTING)
+        const unsigned flags=(file_created?1u:0u)|(marker_created?2u:0u)|(handed_off.load()?4u:0u);
+        trace_cleanup("VerifiedSetup.begin",directory,nullptr,true,ERROR_SUCCESS,flags);
+#endif
         file.reset();marker_file.reset();directory_lock.reset();
         if(!handed_off.load()){
+#if defined(CPV_UPDATE_TESTING)
+            if(file_created){const bool removed=DeleteFileW(path.c_str())!=FALSE;const DWORD error=removed?ERROR_SUCCESS:GetLastError();trace_cleanup("DeleteFile.Setup",path,nullptr,removed,error,flags);}
+            if(marker_created){const bool removed=DeleteFileW(marker.c_str())!=FALSE;const DWORD error=removed?ERROR_SUCCESS:GetLastError();trace_cleanup("DeleteFile.marker",marker,nullptr,removed,error,flags);}
+            if(!directory.empty()){const bool removed=RemoveDirectoryW(directory.c_str())!=FALSE;const DWORD error=removed?ERROR_SUCCESS:GetLastError();trace_cleanup("RemoveDirectory",directory,nullptr,removed,error,flags);}
+#else
             if(file_created)DeleteFileW(path.c_str());
             if(marker_created)DeleteFileW(marker.c_str());
             if(!directory.empty())RemoveDirectoryW(directory.c_str());
+#endif
         }
     }
 };
@@ -128,6 +163,9 @@ std::shared_ptr<VerifiedSetup> download_setup(Transport& transport,const Release
         &security.attributes,CREATE_NEW,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_SEQUENTIAL_SCAN|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     if(!output)win_error("Unable to create the update download");
     result->file_created=true;
+#if defined(CPV_UPDATE_TESTING)
+    trace_cleanup("CreateFile.Setup",result->path,output.value,true,ERROR_SUCCESS,1);
+#endif
     transfer(transport,release.url,RequestKind::asset,max_setup_bytes,release.bytes,stop,
         [&](std::span<const std::uint8_t> bytes){DWORD written=0;if(!WriteFile(output.value,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr)||written!=bytes.size())win_error("Unable to write the update download");},progress);
     checkpoint(stop);if(!FlushFileBuffers(output.value))win_error("Unable to finish the update download");output.reset();
@@ -432,6 +470,11 @@ bool show(HWND owner,const std::wstring& current_image,Hooks hooks){
     try{if(!hooks.transport)return false;update_detail::Context context;context.owner=owner;context.image=current_image;context.transport=hooks.transport;context.hooks=std::move(hooks);return update_detail::show(context);}catch(...){return false;}
 }
 bool worker_active() noexcept{return update_detail::worker_busy.load();}
+CleanupTrace take_cleanup_trace(){
+    const std::lock_guard lock(update_detail::cleanup_trace_mutex);
+    CleanupTrace result;result.events.swap(update_detail::cleanup_trace.events);
+    result.overflow=update_detail::cleanup_trace_overflow.exchange(false);return result;
+}
 }
 #endif
 }

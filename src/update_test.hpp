@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace cpv::update::test {
 inline constexpr int icon=2200,name=2201,version=2202,url=2203,copyright=2204,
@@ -21,4 +22,19 @@ struct Hooks {
 };
 bool show(HWND owner,const std::wstring& current_image,Hooks hooks);
 bool worker_active() noexcept;
+// Diagnostic-only observations of the real cleanup calls. These hooks do not
+// change production file sharing, cancellation, deletion or ownership.
+struct CleanupEvent {
+    std::string operation;
+    std::wstring path;
+    std::uintptr_t handle{};
+    DWORD error{};
+    unsigned flags{};
+    bool success{};
+};
+struct CleanupTrace {
+    std::vector<CleanupEvent> events;
+    bool overflow{};
+};
+CleanupTrace take_cleanup_trace();
 }

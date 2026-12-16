@@ -11,6 +11,7 @@
 #include "install_state.hpp"
 #include "format_registry.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <cwctype>
 #include <map>
 #include <memory>
@@ -126,6 +127,24 @@ struct Directories {
     ~Directories(){held.clear();for(auto i=created.rbegin();i!=created.rend();++i)RemoveDirectoryW(i->c_str());}
     void recheck() const {for(const auto& h:held){BY_HANDLE_FILE_INFORMATION i{};if(!GetFileInformationByHandle(h.h,&i)||(i.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT))fail("Installation directory changed");}}
 };
+void leave_cleanup_directory(const fs::path& directory){
+    std::wstring current(32768,L'\0');const auto n=GetCurrentDirectoryW(static_cast<DWORD>(current.size()),current.data());
+    if(!n||n>=current.size())fail("Cannot inspect temporary setup working directory",GetLastError());current.resize(n);
+    if(!equal_path(fs::path(current),directory))return;
+    // Windows locks a process's current directory. This final cleanup runs in
+    // the standalone Setup process, after all absolute-path installation work.
+    // Its verified parent remains held by Directories while we leave it.
+    const auto parent=directory.parent_path();
+    if(!SetCurrentDirectoryW(parent.c_str()))fail("Cannot leave temporary setup working directory",GetLastError());
+    current.resize(32768);const auto changed=GetCurrentDirectoryW(static_cast<DWORD>(current.size()),current.data());
+    if(!changed||changed>=current.size())fail("Cannot confirm temporary setup working directory",GetLastError());current.resize(changed);
+    if(!equal_path(fs::path(current),parent))fail("Temporary setup working directory changed unexpectedly");
+}
+void cleanup_trace(const char* action,const char* stage,DWORD error=ERROR_SUCCESS,const char* detail="") noexcept {
+    std::fprintf(stderr,"INSTALL_CLEANUP action=%s stage=%s win32=%lu detail=%.512s\n",action,stage,static_cast<unsigned long>(error),detail);
+    std::fflush(stderr);
+}
+bool cleanup_failure(const char* action,const char* stage,DWORD error,const char* detail="") noexcept {cleanup_trace(action,stage,error,detail);return false;}
 struct Mutex {
     Handle value;
     explicit Mutex(const fs::path& path){
@@ -636,45 +655,67 @@ bool handoff_uninstall(const Environment& env,const Request& request){
     if(!SetEvent(proceed.h))fail("Cannot complete uninstall handoff",GetLastError());return true;
 }
 bool cleanup_uninstall_worker(const Request& request) noexcept {
+    const char* stage="validate_worker";
     try{
         if(request.action!=Action::uninstall_worker)return true;
         const auto self=executable_path(),directory=self.parent_path();
         const auto name=directory.filename().native();const std::wstring prefix=L"CPV-Uninstall-";
-        if(self.filename()!=fs::path(setup_filename)||!name.starts_with(prefix))return false;
-        std::string id;for(auto c:std::wstring_view(name).substr(prefix.size())){if(c>127)return false;id+=static_cast<char>(c);}if(!valid_nonce(id))return false;
-        PWSTR local=nullptr;if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&local))||!local)return false;fs::path expected(local);CoTaskMemFree(local);
-        if(!equal_path(directory.parent_path(),expected/L"Temp"))return false;
+        if(self.filename()!=fs::path(setup_filename)||!name.starts_with(prefix))return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);
+        std::string id;for(auto c:std::wstring_view(name).substr(prefix.size())){if(c>127)return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);id+=static_cast<char>(c);}if(!valid_nonce(id))return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);
+        PWSTR local=nullptr;if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&local))||!local)return cleanup_failure("uninstall",stage,ERROR_PATH_NOT_FOUND);fs::path expected(local);CoTaskMemFree(local);
+        if(!equal_path(directory.parent_path(),expected/L"Temp"))return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);
         Directories guard(directory,false);
-        Handle file(CreateFileW(self.c_str(),GENERIC_READ|DELETE,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));if(!file.valid())return false;
-        BY_HANDLE_FILE_INFORMATION info{};if(!GetFileInformationByHandle(file.h,&info)||info.nNumberOfLinks!=1||(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||!equal_path(self,fs::path(final_name(file.h))))return false;
-        if(sha256(read_open_file(file.h,self,payload_limit))!=request.expected_sha256)return false;
+        stage="open_worker_delete_handle";
+        Handle file(CreateFileW(self.c_str(),GENERIC_READ|DELETE,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));if(!file.valid())return cleanup_failure("uninstall",stage,GetLastError());
+        BY_HANDLE_FILE_INFORMATION info{};if(!GetFileInformationByHandle(file.h,&info))return cleanup_failure("uninstall",stage,GetLastError());
+        if(info.nNumberOfLinks!=1||(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||!equal_path(self,fs::path(final_name(file.h))))return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);
+        if(sha256(read_open_file(file.h,self,payload_limit))!=request.expected_sha256)return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);
+        stage="leave_current_directory";leave_cleanup_directory(directory);
         // Documented FileDispositionInfoEx / DELETE | POSIX_SEMANTICS. No
         // FORCE_IMAGE_SECTION_CHECK: the verified worker is still mapped.
         struct Disposition {DWORD flags;} disposition{0x1|0x2};
-        if(!SetFileInformationByHandle(file.h,static_cast<FILE_INFO_BY_HANDLE_CLASS>(21),&disposition,sizeof(disposition)))return false;
-        file.reset();guard.held.clear();RemoveDirectoryW(directory.c_str());return true;
-    }catch(...){return false;}
+        stage="unlink_worker";
+        if(!SetFileInformationByHandle(file.h,static_cast<FILE_INFO_BY_HANDLE_CLASS>(21),&disposition,sizeof(disposition)))return cleanup_failure("uninstall",stage,GetLastError());
+        file.reset();if(attributes(self))return cleanup_failure("uninstall",stage,ERROR_FILE_EXISTS);
+        guard.held.clear();stage="remove_empty_directory";
+        if(RemoveDirectoryW(directory.c_str())){cleanup_trace("uninstall","complete");return true;}
+        const auto error=GetLastError();if(error==ERROR_DIR_NOT_EMPTY){cleanup_trace("uninstall","unrelated_entries_preserved",error);return true;}
+        return cleanup_failure("uninstall",stage,error);
+    }catch(const std::exception& error){return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA,error.what());}
+    catch(...){return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);}
 }
 bool cleanup_update_staging(const Request& request) noexcept {
+    const char* stage="validate_staging";
     try{
         if(request.action!=Action::apply_update)return true;
         auto bytes=read_regular_file(executable_path());StagingProof proof(request,bytes);
         proof.setup_file.reset();proof.marker_file.reset();
+        stage="open_delete_handles";
         Handle setup(CreateFileW(proof.setup.c_str(),GENERIC_READ|DELETE,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        if(!setup.valid())return cleanup_failure("update",stage,GetLastError());
         Handle marker(CreateFileW(proof.marker.c_str(),GENERIC_READ|DELETE,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-        if(!setup.valid()||!marker.valid())return false;
-        if(sha256(read_open_file(setup.h,proof.setup,payload_limit))!=request.setup_sha256)return false;
-        const auto marker_bytes=read_open_file(marker.h,proof.marker,1024);if(std::string(marker_bytes.begin(),marker_bytes.end())!=staging_marker(request.staging_token,request.setup_sha256))return false;
+        if(!marker.valid())return cleanup_failure("update",stage,GetLastError());
+        stage="revalidate_files";
+        if(sha256(read_open_file(setup.h,proof.setup,payload_limit))!=request.setup_sha256)return cleanup_failure("update",stage,ERROR_INVALID_DATA);
+        const auto marker_bytes=read_open_file(marker.h,proof.marker,1024);if(std::string(marker_bytes.begin(),marker_bytes.end())!=staging_marker(request.staging_token,request.setup_sha256))return cleanup_failure("update",stage,ERROR_INVALID_DATA);
+        stage="leave_current_directory";leave_cleanup_directory(proof.directory);
         struct Disposition {DWORD flags;} disposition{0x1|0x2};
-        if(!SetFileInformationByHandle(setup.h,static_cast<FILE_INFO_BY_HANDLE_CLASS>(21),&disposition,sizeof(disposition)))return false;
+        stage="unlink_setup";
+        if(!SetFileInformationByHandle(setup.h,static_cast<FILE_INFO_BY_HANDLE_CLASS>(21),&disposition,sizeof(disposition)))return cleanup_failure("update",stage,GetLastError());
         setup.reset();
-        FILE_DISPOSITION_INFO remove{TRUE};if(!SetFileInformationByHandle(marker.h,FileDispositionInfo,&remove,sizeof(remove)))return false;marker.reset();
+        stage="delete_marker";
+        FILE_DISPOSITION_INFO remove{TRUE};if(!SetFileInformationByHandle(marker.h,FileDispositionInfo,&remove,sizeof(remove)))return cleanup_failure("update",stage,GetLastError());marker.reset();
+        stage="confirm_file_removal";
+        if(attributes(proof.setup)||attributes(proof.marker))return cleanup_failure("update",stage,ERROR_FILE_EXISTS);
         proof.directory_security.reset();proof.directories.held.clear();
         // The directory is removed only when empty. No wildcard, recursion,
         // arbitrary path or removal of another downloaded file is permitted.
-        if(RemoveDirectoryW(proof.directory.c_str()))return true;
-        return GetLastError()==ERROR_DIR_NOT_EMPTY; // unrelated entries are preserved
-    }catch(...){return false;}
+        stage="remove_empty_directory";
+        if(RemoveDirectoryW(proof.directory.c_str())){cleanup_trace("update","complete");return true;}
+        const auto error=GetLastError();if(error==ERROR_DIR_NOT_EMPTY){cleanup_trace("update","unrelated_entries_preserved",error);return true;}
+        return cleanup_failure("update",stage,error);
+    }catch(const std::exception& error){return cleanup_failure("update",stage,ERROR_INVALID_DATA,error.what());}
+    catch(...){return cleanup_failure("update",stage,ERROR_INVALID_DATA);}
 }
 }
 #endif
