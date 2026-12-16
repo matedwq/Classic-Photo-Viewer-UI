@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI — Project Plan
 
-Updated 2026-12-16. [0.0.5.1 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.1) is published at dc1ba107621070ae324f69cc9293665c637c8d78420596e7b22c50ff3f07cfcc. P6 is closed. P7 covers 0.0.5.2 all-users installation, file associations and Windows thumbnails. See [P6_P7_IMPLEMENTATION.md](P6_P7_IMPLEMENTATION.md).
+Updated 2026-12-16. [0.0.5.2 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.2) is published at c691da04f1f27e3a930d0a6c0b276fb14d7b81538f58ba40fc52f07963bc348b. P6 and P7 are closed. The next milestone is 0.0.5.3. See the [P7 evidence](P6_P7_IMPLEMENTATION.md).
 
 ## Non-negotiable project requirements
 - Native C++23, Windows AMD64, standalone single-EXE viewer, static CRT, no external runtime codecs or Windows codec fallback. The owner-approved 0.0.5.2 shell integration is a separate first-party native COM DLL, never a viewer runtime dependency; the optional native installer embeds its own payloads. Linux portable core qualification. Only self-contained production sources: permanent compressed C++ graphics, no extraction from external binaries, no external asset store.
@@ -17,7 +17,7 @@ Each version has its own development stages, independent qualification, RC and o
 | 0.0.4 | Native HEIF / HEIC | Existing qualified viewer, native codecs, properties and on-demand checksums | STABLE |
 | 0.0.5 | P3.3 — Native AVIF | Native AV1 still-image decoding, AVIF item graph, alpha, color and transforms, integration, memory/performance and qualification | STABLE — P3.3 closed in qualified scope |
 | 0.0.5.1 | P6 — Native installer and updates | Native setup, Windows registration/default-app selection, repair/upgrade/uninstall and approved Update / Download&Install / Reload flow; preserve portable viewer | STABLE |
-| 0.0.5.2 | P7 — All-users setup and Windows thumbnails | Two-page destination and association wizard, first-party C++23 COM DLL, shared native codec source, fast bounded thumbnail paths, Windows cache and isolated shell integration | IN PROGRESS |
+| 0.0.5.2 | P7 — All-users setup and Windows thumbnails | Two-page destination and association wizard, first-party C++23 COM DLL, shared native codec source, fast bounded thumbnail paths, Windows cache and isolated shell integration | PUBLISHED |
 | 0.0.5.3 | UI scaling and artwork | Windows 10/11 scaling correctness, 4K/8K/16K visual quality, assessment of vector graphics and application icon while preserving approved appearance | PLANNED — after 0.0.5.2 |
 | 0.0.6 | P3.4 — Native JPEG XL | Native Modular and VarDCT decoding, lossless/lossy, color/HDR and animation as independently qualified | PLANNED |
 | 0.0.7 | P4.1 — Native DNG / RAW | Reusable native RAW core: DNG/TIFF structures, raw samples, CFA/Bayer, demosaicing, black/white levels, white balance, color, lossless JPEG and qualified compression variants | PLANNED |
@@ -207,7 +207,7 @@ This subsection preserves the early P3.3a2 setup record. Subsequent qualificatio
 
 ## Current work
 
-P3.3 is complete in the published 0.0.5 scope. Next: P6 / 0.0.5.1. Define focused installer work units and gates, then implement the independent native setup executable with the qualified portable viewer payload, supported registration/default-app selection, version identity, ownership, rollback, upgrade/repair and uninstall. Use one maintained registry of qualified viewer extensions and reuse the existing native codec sources. P7 thumbnails follow 0.0.5.1; JPEG XL follows 0.0.5.2. The 0.0.5 release does not certify an installer or thumbnail DLL.
+P3.3, P6 and P7 are complete in the published scope. Work on 0.0.5.3 precedes JPEG XL. Preserve the independent portable viewer and replay the shared installation and thumbnail gates at the next release boundary.
 
 ## Historical P3.3 checkpoints recorded before final closure
 

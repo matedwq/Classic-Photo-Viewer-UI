@@ -1,23 +1,17 @@
 # Classic Photo Viewer UI — CURRENT STATE
 
-## Stable 0.0.5.1 and P7 development — 2026-12-16
+## 0.0.5.2 Stable — 2026-12-16
 
-[0.0.5.1 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.1)
-ships the portable AMD64 viewer and per-user Setup with verified updates.
-P6 is complete. The clean source in main and the release tag match.
-Development continues in `P7_thumbnail_prequalification` for 0.0.5.2.
-See the [setup and thumbnail plan](P6_P7_IMPLEMENTATION.md).
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/c691da04f1f27e3a930d0a6c0b276fb14d7b81538f58ba40fc52f07963bc348b) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49763252515) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49778339114)
 
-The P7 installer requests administrator approval and installs for all users.
-Choose a protected installation folder, then select any subset of 15 file
-extensions in one scrolling column. Setup checks the initiating user's
-effective defaults and offers Windows Settings for outstanding choices.
-Windows thumbnails are a separate option. The portable viewer needs no DLL.
-A successful check with no newer release displays **No updates available.**
-under the check button. Full release verification precedes publication.
-UI scaling and vector artwork follow in 0.0.5.3.
+P7 is complete. The release tag and main point to the same verified set of
+303 production files. Setup requires administrator approval, installs for all
+users and offers a folder choice followed by one scrollable list of 15 file
+extensions. Windows Settings handles each user's final choice. Explorer
+thumbnails are optional. The standalone viewer remains one executable.
+**No updates available.** appears under **Check for updates**.
 
-
+Next is 0.0.5.3, covering Windows scaling and high-resolution artwork.
 
 ## Historical P3.3 record (2026-12-16)
 

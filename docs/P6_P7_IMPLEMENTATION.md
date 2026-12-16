@@ -1,6 +1,37 @@
 # P6 / P7 — native installation, updates and Windows thumbnails
 
-## P7 release candidate
+## 0.0.5.2 Stable — 2026-12-16
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/c691da04f1f27e3a930d0a6c0b276fb14d7b81538f58ba40fc52f07963bc348b) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49763252515) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49778339114)
+
+P7 is complete. The release tag and main point to the same verified set of
+303 production files. Setup requires administrator approval, installs for all
+users and offers a folder choice followed by one scrollable list of 15 file
+extensions. Windows Settings handles each user's final choice. Explorer
+thumbnails are optional. The standalone viewer remains one executable.
+**No updates available.** appears under **Check for updates**.
+
+Next is 0.0.5.3, covering Windows scaling and high-resolution artwork.
+
+[Final candidate](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/74823928d88dafeaef105e4a52518e78fdafe951df1184cba2b5002e12c16fec) includes the separate
+hash-checked temporary copy of Setup for administrator approval. The original
+user's private download remains private. [Machine installation](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49763252540)
+checked its permissions, removal, migration and photo reopening. The earlier
+run 49762789745 was superseded after that change.
+
+FULL passed 139 Linux and 142 Windows tests, 54 instrumented AV1/AVIF tests,
+five Linux thumbnail tests repeated with sanitizers, and six Windows
+thumbnail tests. All four protected cache requests matched native pixels both
+cold and cached. The installer report recorded 14 graceful closes and zero
+forced closes. Linux lacked the optional JPEG system libjpeg development
+library and Pillow at the JPEG gate. Windows passed 12/12 WIC JPEG tests,
+including 1×19, plus all progressive, multiscan, extended and large-image
+WIC sets. The historical Pillow difference below remains documented.
+The Windows host was Windows Server 2022. Manual client Settings and
+cross-account UAC interaction on Windows 10/11 were not exercised.
+
+## P7 release candidate history
+
 
 [Focused run 49760944494](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49760944494)
 passed on Linux and Windows for
@@ -10,7 +41,7 @@ to the machine installation and P6 migration test. The Update probe passed
 4,368 checks. The thumbnail tests passed 73 COM checks, 55 accepted and
 31 rejected inputs, six source-protection probes and the four-way Shell
 cache test. [Repeated cache measurements](../tests/thumbnail_contract.md#parallel-shell-cache-regression)
-cover three independent hosted VMs. Advance the same production code to FULL.
+cover three independent hosted VMs. The final Setup handoff refinement is recorded above.
 
 ## P6 published, P7 integration started — 2026-12-16
 
