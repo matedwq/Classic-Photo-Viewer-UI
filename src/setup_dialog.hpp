@@ -18,6 +18,26 @@ inline void initialize_controls(){
 }
 
 inline constexpr wchar_t title[]=L"Classic Photo Viewer Setup";
+enum class DefaultChoice { viewer, other, unknown };
+// Query only selected formats in the original process. Retry rechecks the
+// effective defaults without reopening Settings or changing UserChoice.
+template<class Query,class Open,class Retry>
+void review_defaults(const AssociationSet& selected,Query query,Open open,Retry retry){
+    bool first=true;
+    while(selected.any()){
+        std::wstring pending,unknown;
+        for(std::size_t i=0;i<cpv::registered_formats.size();++i){
+            if(!selected.test(i))continue;
+            const auto ext=std::wstring(cpv::registered_formats[i].extension);
+            const auto result=query(ext);
+            if(result==DefaultChoice::unknown)unknown+=L" "+ext;
+            if(result==DefaultChoice::other)pending+=L" "+ext;
+        }
+        if(pending.empty()&&unknown.empty())return;
+        if(first){open();first=false;}
+        if(!retry(pending,unknown))return;
+    }
+}
 struct SetupDialog {
     cpv::install::Request* request{};
     std::optional<cpv::install::InstalledOptions> previous;
@@ -54,12 +74,13 @@ inline void choose_folder(HWND window){
     const bool valid=wcslen(name)<=200;
     if(valid)SetDlgItemTextW(window,folder_path,name);
     CoTaskMemFree(name);if(!valid)throw std::runtime_error("Folder name too long");
-    SetDlgItemTextW(window,folder_status,L"");
+    SetDlgItemTextW(window,folder_status,L"Administrator approval is required.");
 }
 inline void show_page(HWND window,SetupDialog& state,bool formats){
     state.on_formats=formats;
-    for(int id:{folder_label,folder_path,browse_id,folder_status,thumbnail_id,thumbnail_note,next_id,remove_id})
+    for(int id:{folder_label,folder_path,browse_id,folder_status,thumbnail_id,thumbnail_note,next_id})
         ShowWindow(GetDlgItem(window,id),formats?SW_HIDE:SW_SHOW);
+    ShowWindow(GetDlgItem(window,remove_id),!formats&&state.previous&&!state.migrating?SW_SHOW:SW_HIDE);
     for(int id:{formats_label,formats_list,select_all,clear_all,back_id,IDOK})
         ShowWindow(GetDlgItem(window,id),formats?SW_SHOW:SW_HIDE);
     SetDlgItemTextW(window,heading_id,formats?L"File associations":state.heading.c_str());
@@ -81,7 +102,7 @@ inline bool populate_formats(HWND list,const cpv::install::AssociationSet& selec
         if((ListView_GetCheckState(list,i)!=FALSE)!=selected.test(i))return false;
         ++i;
     }
-    ListView_SetItemState(list,0,LVIS_FOCUSED|LVIS_SELECTED,LVIS_FOCUSED|LVIS_SELECTED);
+    ListView_SetItemState(list,0,LVIS_FOCUSED,LVIS_FOCUSED|LVIS_SELECTED);
     return true;
 }
 inline INT_PTR CALLBACK setup_dialog(HWND window,UINT message,WPARAM wp,LPARAM lp){

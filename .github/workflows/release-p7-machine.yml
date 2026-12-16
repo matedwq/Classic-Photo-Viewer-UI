@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        model: [Apartment, Both]
+        trial: [1, 2, 3]
     timeout-minutes: 10
     env:
       CPV_SOURCE: cpv-test
@@ -50,13 +50,13 @@ jobs:
     - uses: actions/download-artifact@v4
       with:
         github-token: ${{ github.token }}
-        run-id: 49756115869
+        run-id: 49759093507
         name: Native-integration-Windows
         path: bin
     - uses: actions/download-artifact@v4
       with:
         github-token: ${{ github.token }}
-        run-id: 49756115869
+        run-id: 49759093507
         name: Thumbnail-heif-fixtures-P7
         path: fixtures
     - name: Compile Shell consumer
@@ -68,13 +68,13 @@ jobs:
     - name: Compare cold and concurrent cache extraction on the same binaries
       shell: powershell
       env:
-        MODEL: ${{ matrix.model }}
+        MODEL: Apartment
       run: |
         $ErrorActionPreference='Stop'
         if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'Disposable CI only'}
         $dll=(Resolve-Path bin\build\Release\ClassicPhotoThumbnail.dll).Path
         $image=(Resolve-Path fixtures\heif-48mp-thumbnail.heic).Path
-        if ((Get-FileHash $dll).Hash -ine '852623d742be8daba8331e8aebd41d772880536388a06c121c1eedc4e026c276' -or (Get-FileHash $image).Hash -ine '82874853ed9e918bcdfb6b5f048b876213437ae7107fec1179cd0d04d8c9bb36'){throw 'Input digest mismatch'}
+        if ((Get-FileHash $dll).Hash -ine 'b4fd4085112ef7d4efabd1d232ff17a817b4c2cc3606e080eeb41aa322b970a2' -or (Get-FileHash $image).Hash -ine '82874853ed9e918bcdfb6b5f048b876213437ae7107fec1179cd0d04d8c9bb36'){throw 'Input digest mismatch'}
         $clsid='{FD222548-4EDF-4680-8A28-354F72EFD8AD}'
         $slot='{E357FCCD-A995-4576-B01F-234630154E96}'
         $root='HKLM:\Software\Classes'
@@ -87,8 +87,8 @@ jobs:
         $reg=New-Item "$type\shellex\$slot" -Force
         $reg.SetValue('',$clsid);$reg.Dispose()
         $errors=0
-        foreach($batch in 1,2,3,4) {
-          $n=@(1,4,4,1)[$batch-1]
+        foreach($batch in 1..6) {
+          $n=4
           $paths=@()
           foreach($i in 1..$n){
             $copy=Join-Path $PWD.Path ("case-$batch-$i"+$ext)

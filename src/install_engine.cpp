@@ -143,16 +143,16 @@ void require_protected_directory(HANDLE directory,bool leaf){
 struct Directories {
     std::vector<Handle> held;
     std::vector<fs::path> created;
-    explicit Directories(const fs::path& path,bool create,bool machine=false){
+    explicit Directories(const fs::path& path,bool create,bool machine=false,bool private_leaf=false){
         const auto p=canonical_local(path);fs::path current=p.root_path();
         auto hold=[&](const fs::path& item){
-            Handle h(CreateFileW(item.c_str(),FILE_READ_ATTRIBUTES|(machine?READ_CONTROL:0),FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+            Handle h(CreateFileW(item.c_str(),FILE_READ_ATTRIBUTES|((machine||private_leaf)?READ_CONTROL:0),FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
             if(!h.valid())fail("Cannot lock installation directory",GetLastError());
             BY_HANDLE_FILE_INFORMATION i{};
             if(!GetFileInformationByHandle(h.h,&i)||(i.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||!(i.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY))fail("Installation directory is not a plain directory");
             const auto resolved=final_name(h.h);
             if(!equal_path(fs::path(resolved),item))throw std::runtime_error("Installation directory resolves to another path; requested="+path_diagnostic(item.native())+"; resolved="+path_diagnostic(resolved));
-            if(machine)require_protected_directory(h.h,equal_path(item,p));
+            if(machine||(private_leaf&&equal_path(item,p)))require_protected_directory(h.h,equal_path(item,p));
             held.push_back(std::move(h));
         };
         hold(current);
@@ -727,7 +727,27 @@ bool run_elevated(const Environment& env,const Request& request){
     if(request.quiet||!request.install_session.empty())fail("Quiet setup requires an elevated administrator");
     if(request.action!=Action::install&&request.action!=Action::repair&&request.action!=Action::uninstall)
         fail("Unexpected elevation request");
-    auto child=start_machine_worker(env,request);
+    // A different administrator may authorize UAC. Keep the legacy profile
+    // and default-app decisions in the original user's process.
+    Request relay=request;
+    std::optional<MachineSession> session;
+    if(request.action==Action::install){
+        relay.install_session=std::wstring(ready_event_prefix)+widen(nonce());
+        session.emplace(relay.install_session,true);
+    }
+    auto child=start_machine_worker(env,relay);
+    if(session){
+        try{
+            session->wait_for(session->prepared.h,child.h);
+            if(!SetEvent(session->apply.h))fail("Cannot start installation");
+            session->wait_for(session->installed.h,child.h);
+            if(!SetEvent(session->commit.h))fail("Cannot commit installation");
+        }catch(...){
+            SetEvent(session->cancel.h);
+            WaitForSingleObject(child.h,60000);
+            throw;
+        }
+    }
     // The self-uninstaller waits for the installed image to close.
     if(request.action==Action::uninstall&&equal_path(executable_path(),env.directory()/setup_filename))return false;
     if(!successful_exit(child.h,INFINITE))fail("Setup could not complete the all-users operation. Check folder permissions and close programs using the installation.");
@@ -932,8 +952,16 @@ bool handoff_uninstall(const Environment& env,const Request& request){
     const auto self=executable_path(),installed=env.directory()/fs::path(setup_filename);if(!equal_path(self,installed))return false;
     auto bytes=read_regular_file(self);const auto hash=sha256(bytes);auto id=nonce();
     PWSTR local=nullptr;if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&local))||!local)fail("Cannot locate temporary uninstall directory");fs::path temporary(local);CoTaskMemFree(local);temporary/=L"Temp";
-    Directories temporary_guard(temporary,true);temporary/=L"CPV-Uninstall-"+widen(id);if(!CreateDirectoryW(temporary.c_str(),nullptr))fail("Cannot create temporary uninstaller",GetLastError());
+    Directories temporary_guard(temporary,true);temporary/=L"CPV-Uninstall-"+widen(id);
+    if(env.machine_scope()){
+        LocalSecurity sd(L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+        SECURITY_ATTRIBUTES security{sizeof(security),sd.value,FALSE};
+        if(!CreateDirectoryW(temporary.c_str(),&security))fail("Cannot create protected uninstall directory",GetLastError());
+    }else if(!CreateDirectoryW(temporary.c_str(),nullptr))fail("Cannot create temporary uninstaller",GetLastError());
+    Directories worker_guard(temporary,false,false,env.machine_scope());
     const auto worker=temporary/fs::path(setup_filename);write_new(worker,bytes);
+    Handle locked(CreateFileW(worker.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    if(!locked.valid()||sha256(read_open_file(locked.h,worker,payload_limit))!=hash)fail("Cannot verify temporary uninstaller");
     const auto ready_name=std::wstring(ready_event_prefix)+widen(nonce()),proceed_name=std::wstring(ready_event_prefix)+widen(nonce());
     Handle ready(CreateEventW(nullptr,TRUE,FALSE,ready_name.c_str())),proceed(CreateEventW(nullptr,TRUE,FALSE,proceed_name.c_str()));if(!ready.valid()||!proceed.valid())fail("Cannot create uninstall handoff",GetLastError());
     FILETIME created{},exit{},kernel{},user{};if(!GetProcessTimes(GetCurrentProcess(),&created,&exit,&kernel,&user))fail("Cannot bind uninstaller process");

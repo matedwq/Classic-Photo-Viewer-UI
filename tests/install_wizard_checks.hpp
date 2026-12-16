@@ -30,6 +30,7 @@ inline INT_PTR CALLBACK dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp){
     };
     try{
         check(visible(next_id)&&!visible(formats_list),"First page visibility");
+        check(!visible(remove_id),"Fresh install has no uninstall action");
         check(visible(browse_id)&&IsWindowEnabled(GetDlgItem(window,browse_id)),"folder picker visible");
         screenshot(L"folder.bmp");
         wchar_t original[256]{};GetDlgItemTextW(window,folder_path,original,256);
@@ -70,7 +71,35 @@ inline INT_PTR CALLBACK dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp){
     return TRUE;
 }
 
+inline void check_defaults(){
+    AssociationSet selected;
+    int queries=0,opens=0,prompts=0;
+    auto query=[&](const std::wstring& ext){
+        ++queries;
+        if(queries>2)return DefaultChoice::viewer;
+        return ext==L".jpg"?DefaultChoice::other:DefaultChoice::unknown;
+    };
+    auto open=[&]{++opens;};
+    auto retry=[&](const std::wstring& other,const std::wstring& unknown){
+        if(other!=L" .jpg"||unknown!=L" .avif")throw std::runtime_error("Incorrect pending file types");
+        return ++prompts==1;
+    };
+    review_defaults(selected,query,open,retry);
+    if(queries||opens||prompts)throw std::runtime_error("Empty selection opened Settings");
+    for(std::size_t i=0;i<cpv::registered_formats.size();++i){
+        const auto ext=cpv::registered_formats[i].extension;
+        selected.set(i,ext==L".jpg"||ext==L".avif");
+    }
+    review_defaults(selected,query,open,retry);
+    review_defaults(selected,query,open,retry);
+    if(queries!=6||opens!=1||prompts!=1)throw std::runtime_error("Recheck or all-default behavior");
+    queries=0;
+    review_defaults(selected,query,open,retry);
+    if(queries!=2||opens!=2||prompts!=2)throw std::runtime_error("Dismissal reopened Settings");
+}
+
 inline void run(){
+    check_defaults();
     initialize_controls();
     const auto bytes=window_template();
     for(bool cancel:{false,true}){

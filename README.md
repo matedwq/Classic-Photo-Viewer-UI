@@ -8,12 +8,15 @@ P6 is complete. The clean source in main and the release tag match.
 Development continues in `P7_thumbnail_prequalification` for 0.0.5.2.
 See the [setup and thumbnail plan](docs/P6_P7_IMPLEMENTATION.md).
 
-P7 work in progress includes native Windows thumbnails, upgrade testing against
-both published P6 executables and individual extension choices. The current
-development installer still uses the P6 per-user destination. Machine-wide
-installation with mandatory elevation, folder selection, user-context default
-verification and full release qualification remain open. UI scaling and
-vector artwork follow in 0.0.5.3.
+The P7 installer requests administrator approval and installs for all users.
+Choose a protected installation folder, then select any subset of 15 file
+extensions in one scrolling column. Setup checks the initiating user's
+effective defaults and offers Windows Settings for outstanding choices.
+Windows thumbnails are a separate option. The portable viewer needs no DLL.
+A successful check with no newer release displays **No updates available.**
+under the check button. Full release verification precedes publication.
+UI scaling and vector artwork follow in 0.0.5.3.
+
 
 
 ## Current release roadmap (owner-approved 2026-12-15)

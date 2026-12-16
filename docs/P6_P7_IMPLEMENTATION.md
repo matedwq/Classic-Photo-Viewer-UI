@@ -254,8 +254,23 @@ P6 is published. P7 is in progress. The extension selector uses a single
 scrolling list. The installer persists the subset through owned registry
 records and checks the full expected registration on load. Tests cover
 back navigation, cancel, separate JPG/JPEG choices and changes to the subset
-without changing thumbnail consent. The machine-wide destination, elevation
-and effective default-app checks remain pending. 0.0.5.3 is planned.
+without changing thumbnail consent. The all-users destination, UAC handoff
+and effective default-app checks are implemented. Setup leaves the initiating
+process in charge of the per-user migration and Settings checks. A separate
+elevated transaction handles installation. On an installed update the worker
+prepares the change before viewer shutdown and waits for the coordinator's
+confirmation after relaunch. Portable updates keep the portable location.
+Silent installs require existing administrator privileges.
+
+The Windows machine tests use disposable GitHub-hosted Windows Server 2022
+VMs. They install the published per-user P6 package, run a real staged
+Reload of a photo, verify the all-users files and HKLM registration, exercise
+custom Unicode paths, optional components and exact subsets, and verify repair
+and uninstall. Shell testing uses a temporary extension and a separate fresh
+COM registration to avoid stealing an existing handler. Interactive approval
+with different credentials and client Settings UI on Windows 10/11 remain
+distinct desktop checks. The owner authorized Stable publication on successful
+full qualification on 2026-12-16. Version 0.0.5.3 is planned.
 
 ## P6 focused qualification ledger
 

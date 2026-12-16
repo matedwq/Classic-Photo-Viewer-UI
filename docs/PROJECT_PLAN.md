@@ -71,7 +71,7 @@ Fast thumbnail decode policy:
 
 Prefer the smallest suitable validated embedded preview; correct orientation/color/alpha and avoid full-resolution work when a safe fast path is available. Enforce checked geometry, bounded memory, input, work and concurrency, and release temporary resources on error. No on-demand checksum calculation during thumbnail generation. Never fabricate an image on failure; return an appropriate COM failure and let Windows handle fallback.
 
-Proposed qualification stages (refine at P7 start):
+P7 qualification stages (owner authorized publication after successful checks on 2026-12-16)
 | Stage | Deliverable | Mandatory gate |
 | --- | --- | --- |
 | P7.1 | Shared thumbnail core and bounded stream adapter | Native exact/reference thumbnail tests, dimensions/orientation/alpha, malformed files and resource budgets |
@@ -83,7 +83,7 @@ Proposed qualification stages (refine at P7 start):
 ### Maintenance contract for 0.0.6 and later
 Build viewer, shell DLL and installer from the same qualified revision and version. Each newly qualified format extends the shared native codec and registry; enable thumbnail registration only after format-specific thumbnail qualification. Do not expose unsupported associations. Replay portable decode/UI/read-only/performance gates plus installer upgrade/repair/uninstall/rollback, shell isolation, bitmap/alpha/orientation, cold/warm cache and resource-budget regressions for each stable release. Do not block codec-only development on installation; use full integration qualification at shared boundaries and RC. P5 remains global optimization after 0.0.9, but P6/P7 must meet their own measured performance and safety gates before release. No automatic checksum computation in thumbnail paths.
 
-Numeric latency and memory thresholds are to be established from reproducible measurements before P7 performance qualification. All above are planned features, not claims of implemented or certified functionality.
+See the [thumbnail resource contract](../tests/thumbnail_contract.md) for the enforced bounds and the [qualification ledger](P6_P7_IMPLEMENTATION.md) for evidence and remaining desktop checks.
 
 ## Qualification cadence (owner-approved)
 

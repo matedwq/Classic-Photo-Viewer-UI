@@ -42,7 +42,7 @@ Require ($LASTEXITCODE -eq 0) 'Installed P6 Reload to P7 machine migration faile
 Check-Registration $default
 Require (!(Test-Path -LiteralPath (Join-Path $legacy 'ClassicPhotoViewer.exe'))) 'Prior P6 copy remained'
 Require (!(Test-Path -LiteralPath $class) -and !(Test-Path -LiteralPath ($machine+'\Capabilities'))) 'P6 opt-outs must persist'
-Run-Setup $setup '--uninstall --quiet'
+Run-Setup (Join-Path $default 'ClassicPhotoViewerSetup.exe') '--uninstall --quiet'
 Check-Removed
 Require (!(Test-Path -LiteralPath $default)) 'Default directory not removed'
 $select='010000000000001'

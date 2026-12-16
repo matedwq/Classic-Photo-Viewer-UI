@@ -18,30 +18,31 @@ namespace {
 using cpv::install::wizard::title;
 using cpv::install::wizard::SetupDialog;
 using cpv::install::wizard::setup_dialog;
-void default_choices(const cpv::install::AssociationSet& selected,bool first_open){
-    if(selected.none())return;
-    for(;;){
+void default_choices(const cpv::install::AssociationSet& selected){
+    using namespace cpv::install::wizard;
+    bool launched=true;
+    review_defaults(selected,[](const std::wstring& ext){
         IApplicationAssociationRegistration* defaults=nullptr;
-        CoCreateInstance(CLSID_ApplicationAssociationRegistration,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&defaults));
-        std::wstring pending,unknown;
-        for(std::size_t i=0;i<cpv::registered_formats.size();++i){
-            if(!selected.test(i))continue;
-            const auto ext=std::wstring(cpv::registered_formats[i].extension);
-            PWSTR current=nullptr;
-            const auto result=defaults?defaults->QueryCurrentDefault(ext.c_str(),AT_FILEEXTENSION,AL_EFFECTIVE,&current):E_FAIL;
-            if(FAILED(result)||!current)unknown+=L" "+ext;
-            else if(_wcsicmp(current,L"ClassicPhotoViewer.Image")!=0)pending+=L" "+ext;
-            CoTaskMemFree(current);
-        }
-        if(defaults)defaults->Release();
-        if(pending.empty()&&unknown.empty())return;
-        if(first_open){cpv::install::open_default_apps();first_open=false;}
-        std::wstring message=L"Choose Classic Photo Viewer in Windows Settings for the file types you want.";
+        if(FAILED(CoCreateInstance(CLSID_ApplicationAssociationRegistration,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&defaults)))||!defaults)
+            return DefaultChoice::unknown;
+        PWSTR current=nullptr;
+        const auto hr=defaults->QueryCurrentDefault(ext.c_str(),AT_FILEEXTENSION,AL_EFFECTIVE,&current);
+        defaults->Release();
+        const auto choice=FAILED(hr)||!current?DefaultChoice::unknown:
+            _wcsicmp(current,L"ClassicPhotoViewer.Image")==0?DefaultChoice::viewer:DefaultChoice::other;
+        CoTaskMemFree(current);
+        return choice;
+    },[&]{
+        try{cpv::install::open_default_apps();}
+        catch(const std::exception&){launched=false;}
+    },[&](const std::wstring& pending,const std::wstring& unknown){
+        std::wstring message=launched?L"Choose Classic Photo Viewer in Windows Settings for the file types you want.":
+            L"Open Windows Settings > Apps > Default apps to choose Classic Photo Viewer.";
         if(!pending.empty())message+=L"\n\nOther default apps:"+pending;
         if(!unknown.empty())message+=L"\n\nDefault not verified:"+unknown;
         message+=L"\n\nSelect Retry to check again or Cancel to finish setup.";
-        if(MessageBoxW(nullptr,message.c_str(),title,MB_RETRYCANCEL|MB_ICONINFORMATION)!=IDRETRY)return;
-    }
+        return MessageBoxW(nullptr,message.c_str(),title,MB_RETRYCANCEL|MB_ICONINFORMATION)==IDRETRY;
+    });
 }
 bool select(cpv::install::Request& request,const cpv::install::Environment& env,bool thumbnail,
             const std::optional<cpv::install::InstalledOptions>& prior){
@@ -113,7 +114,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
             MessageBoxW(nullptr,message.c_str(),title,MB_OK|MB_ICONINFORMATION);
             if((interactive||choose)&&result.installed){
                 const auto options=installed_options(env);
-                if(options)default_choices(options->selected_formats,true);
+                if(options)default_choices(options->selected_formats);
             }
         }
         return 0;
