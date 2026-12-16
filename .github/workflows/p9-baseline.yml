@@ -1,0 +1,62 @@
+name: P9.1 Windows toolbar baseline
+'on':
+  push:
+    branches:
+    - P9_vector_ui
+    paths:
+    - .github/workflows/p9-baseline.yml
+    - tests/p9_baseline.cpp
+    - tests/toolbar_dpi.cpp
+concurrency:
+  group: cpv-p9-baseline-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CPV_SOURCE: integration-${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  native-ui:
+    runs-on: windows-2022
+    steps:
+    - name: Checkout exact SHA-256 revision
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      env:
+        CPV_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Get-ExecutionPolicy -List | Format-Table -AutoSize | Out-Host
+        function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+        Invoke-GitChecked --version
+        New-Item -ItemType Directory -Path $env:CPV_SOURCE -Force | Out-Null
+        Invoke-GitChecked init --object-format=sha256 $env:CPV_SOURCE
+        Set-Location $env:CPV_SOURCE
+        $format = Invoke-GitChecked rev-parse --show-object-format
+        if ($format -ne 'sha256') { throw 'Expected SHA-256 object format' }
+        $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+        Write-Output "::add-mask::$auth"
+        try {
+          $env:GIT_CONFIG_COUNT = '1'
+          $env:GIT_CONFIG_KEY_0 = 'http.extraheader'
+          $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+          Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+        } finally {
+          Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+          Remove-Variable auth -ErrorAction SilentlyContinue
+        }
+        Invoke-GitChecked checkout --detach FETCH_HEAD
+        $actual = Invoke-GitChecked rev-parse HEAD
+        Write-Output "Expected: $env:GITHUB_SHA"
+        Write-Output "Actual:   $actual"
+        if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
+    - name: Measure unchanged P8 toolbar and verify native artwork
+      shell: cmd
+      run: |
+        cd /d "%CPV_SOURCE%" || exit /b 1
+        for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+        call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 || exit /b 1
+        set "FLAGS=/nologo /EHsc /std:c++latest /O2 /utf-8 /DNOMINMAX /I src"
+        cl %FLAGS% /c src\toolbar_art.cpp src\embedded_graphics.cpp src\deflate.cpp src\png.cpp || exit /b 1
+        for %%i in (toolbar_dpi p9_baseline) do (
+          cl %FLAGS% tests\%%i.cpp toolbar_art.obj embedded_graphics.obj deflate.obj png.obj /Fe:%%i.exe || exit /b 1
+          %%i.exe || exit /b 1
+        )
