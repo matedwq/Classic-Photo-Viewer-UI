@@ -98,7 +98,20 @@ jobs:
       - name: Configure VS 2022
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
-        run: '& $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64; exit $LASTEXITCODE'
+        env:
+          CPV_MODE: ${{ needs.portable-codec.outputs.mode }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $configurationArguments=@('-S','.','-B','build','-G','Visual Studio 17 2022','-A','x64')
+          if ($env:CPV_MODE -ne 'fast') {
+            & .\tests\fetch_p6_baseline.ps1 -OutputDirectory .\build\p6-baseline
+            if (!$?) { throw 'Pinned published P6 baseline download failed' }
+            $previousViewer=Join-Path $PWD.Path 'build\p6-baseline\ClassicPhotoViewer.exe'
+            $previousSetup=Join-Path $PWD.Path 'build\p6-baseline\ClassicPhotoViewerSetup.exe'
+            $configurationArguments += @("-DCPV_PREVIOUS_VIEWER=$previousViewer","-DCPV_PREVIOUS_SETUP=$previousSetup")
+          }
+          & $env:CPV_CMAKE @configurationArguments
+          exit $LASTEXITCODE
       - name: Verify frozen source graphics identity
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
@@ -140,6 +153,22 @@ jobs:
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\verify_setup_payload.ps1 -BuildDirectory .\build'
+      - name: Native thumbnail DLL PE and export qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        id: thumbnail_pe
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference='Stop'
+          & .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoThumbnail.dll -Report .\build\thumbnail-pe.json -Role Thumbnail
+          if (!$?) { throw 'Native thumbnail DLL PE/export qualification failed' }
+          $candidate=Get-Content .\build\stable-source\candidate.json -Raw | ConvertFrom-Json
+          $pe=Get-Content .\build\thumbnail-pe.json -Raw | ConvertFrom-Json
+          $cleanPe=Get-Content .\build\stable-source\thumbnail-pe.json -Raw | ConvertFrom-Json
+          $dll=Get-Item .\build\Release\ClassicPhotoThumbnail.dll
+          $hash=(Get-FileHash -LiteralPath $dll.FullName -Algorithm SHA256).Hash
+          if ($candidate.revision -cne $env:GITHUB_SHA -or $candidate.thumbnail_sha256 -ine $hash -or $candidate.thumbnail_bytes -ne $dll.Length -or $pe.sha256 -ine $hash -or $cleanPe.sha256 -ine $hash -or $pe.status -cne 'PASS' -or $cleanPe.status -cne 'PASS' -or $pe.version -ne $candidate.version -or $cleanPe.role -cne 'Thumbnail') { throw 'Runtime thumbnail DLL is not the exact qualified clean-source DLL' }
+          Write-Output "Exact clean-source native DLL selected for COM/Shell qualification: $hash"
       - name: Verify real native HTTPS update check
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
@@ -196,8 +225,100 @@ jobs:
         run: |
           if ($env:CPV_MODE -eq 'fast') {
             & $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -R '^(native_av1_|native_avif_)'
-          } else { & $env:CPV_CTEST --test-dir build -C Release --output-on-failure }
+          } else { & $env:CPV_CTEST --test-dir build -C Release --output-on-failure -E '^native_thumbnail_' }
           exit $LASTEXITCODE
+      - name: Published P6 to P7 native upgrade qualification
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference='Stop'
+          & .\tests\verify_p6_upgrade.ps1 -BaselineDirectory .\build\p6-baseline -InstallerReport .\build\install-qualification\report.json -ReportPath .\build\p6-upgrade.json
+          if (!$?) { throw 'The native installer did not qualify the exact published P6 to P7 upgrade' }
+      - name: Native thumbnail COM and bounded decoder qualification (Windows)
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        id: thumbnail_contracts
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $expected=@('native_thumbnail_core','native_thumbnail_admission','native_thumbnail_decode','native_thumbnail_jpeg_reduced','native_thumbnail_avif','native_thumbnail_com')
+          & $env:CPV_CTEST --test-dir build -C Release --show-only=json-v1 -R '^native_thumbnail_' | Set-Content -LiteralPath .\build\thumbnail-test-inventory.json -Encoding UTF8
+          if ($LASTEXITCODE -ne 0) { throw 'Thumbnail CTest discovery failed' }
+          $inventory=Get-Content .\build\thumbnail-test-inventory.json -Raw | ConvertFrom-Json
+          $names=@($inventory.tests | ForEach-Object { $_.name })
+          if ($names.Count -ne 6 -or @(Compare-Object $expected $names).Count) { throw 'Expected exactly six native thumbnail contracts' }
+          & $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -V -R '^native_thumbnail_' --output-junit thumbnail-tests.xml
+          if ($LASTEXITCODE -ne 0) { throw 'Native thumbnail contracts failed' }
+          [xml]$junit=Get-Content .\build\thumbnail-tests.xml -Raw
+          $cases=@($junit.testsuite.testcase)
+          if ($cases.Count -ne 6 -or @(Compare-Object $expected @($cases | ForEach-Object { $_.name })).Count) { throw 'Thumbnail JUnit case inventory mismatch' }
+          foreach ($name in @('failures','errors','skipped','disabled')) {
+            $value=$junit.testsuite.GetAttribute($name)
+            if ($value -and [int]$value -ne 0) { throw "Thumbnail JUnit has $name=$value" }
+          }
+          foreach ($case in $cases) {
+            if ($case.GetAttribute('status') -cne 'run' -or $case.SelectSingleNode('failure|error|skipped|disabled')) { throw "Thumbnail contract did not pass: $($case.name)" }
+          }
+          Write-Output 'Native thumbnail contracts: exactly 6/6 passed; zero skipped, disabled or failed'
+      - name: Download same-run base thumbnail fixtures
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: Thumbnail-base-fixtures-P7
+          path: ${{ env.CPV_SOURCE }}/build/thumbnail-fixtures/base
+      - name: Native base thumbnail COM and source protection qualification (Windows)
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        id: thumbnail_base
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference='Stop'
+          & .\tests\thumbnail_windows.ps1 -Dll (Join-Path $PWD.Path 'build\Release\ClassicPhotoThumbnail.dll') -Probe (Join-Path $PWD.Path 'build\Release\thumbnail_com_probe.exe') -ComTests (Join-Path $PWD.Path 'build\Release\thumbnail_com_tests.exe') -Fixtures (Join-Path $PWD.Path 'build\thumbnail-fixtures\base') -Family base -ReportPath (Join-Path $PWD.Path 'build\thumbnail-windows\base\report.json')
+          if (!$?) { throw 'Native base thumbnail COM and source protection failed' }
+      - name: Download same-run HEIF thumbnail fixtures
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: Thumbnail-heif-fixtures-P7
+          path: ${{ env.CPV_SOURCE }}/build/thumbnail-fixtures/heif
+      - name: Native HEIF thumbnail COM and source protection qualification (Windows)
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        id: thumbnail_heif
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference='Stop'
+          & .\tests\thumbnail_windows.ps1 -Dll (Join-Path $PWD.Path 'build\Release\ClassicPhotoThumbnail.dll') -Probe (Join-Path $PWD.Path 'build\Release\thumbnail_com_probe.exe') -ComTests (Join-Path $PWD.Path 'build\Release\thumbnail_com_tests.exe') -Fixtures (Join-Path $PWD.Path 'build\thumbnail-fixtures\heif') -Family heif -ReportPath (Join-Path $PWD.Path 'build\thumbnail-windows\heif\report.json')
+          if (!$?) { throw 'Native HEIF thumbnail COM and source protection failed' }
+      - name: Download same-run AVIF thumbnail fixtures
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: Thumbnail-avif-fixtures-P7
+          path: ${{ env.CPV_SOURCE }}/build/thumbnail-fixtures/avif
+      - name: Native AVIF thumbnail COM and source protection qualification (Windows)
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        id: thumbnail_avif
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference='Stop'
+          & .\tests\thumbnail_windows.ps1 -Dll (Join-Path $PWD.Path 'build\Release\ClassicPhotoThumbnail.dll') -Probe (Join-Path $PWD.Path 'build\Release\thumbnail_com_probe.exe') -ComTests (Join-Path $PWD.Path 'build\Release\thumbnail_com_tests.exe') -Fixtures (Join-Path $PWD.Path 'build\thumbnail-fixtures\avif') -Family avif -ReportPath (Join-Path $PWD.Path 'build\thumbnail-windows\avif\report.json')
+          if (!$?) { throw 'Native AVIF thumbnail COM and source protection failed' }
+      - name: Native thumbnail isolated Shell and cache qualification (Windows)
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        id: thumbnail_shell
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference='Stop'
+          $pe=Get-Content .\build\thumbnail-pe.json -Raw | ConvertFrom-Json
+          if ($pe.status -cne 'PASS' -or $pe.role -cne 'Thumbnail') { throw 'Shell gate requires the qualified native DLL' }
+          $expectedDllHash=([string]$pe.sha256).ToLowerInvariant()
+          & .\tests\qualify_install_shell.ps1 -Dll (Join-Path $PWD.Path 'build\Release\ClassicPhotoThumbnail.dll') -ExpectedDllSha256 $expectedDllHash -ShellProbe (Join-Path $PWD.Path 'build\Release\thumbnail_shell_probe.exe') -DirectProbe (Join-Path $PWD.Path 'build\Release\thumbnail_com_probe.exe') -Fixtures (Join-Path $PWD.Path 'build\thumbnail-fixtures\heif') -CaseId heif-48mp-thumbnail -ReportPath (Join-Path $PWD.Path 'build\thumbnail-shell-qualification\report.json')
+          if (!$?) { throw 'Native guarded Shell/cache qualification failed' }
       - uses: actions/download-artifact@v4
         with:
           name: AVIF-real-fixtures-P3.3a2.2
@@ -778,6 +899,14 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/install-qualification/**
             ${{ env.CPV_SOURCE }}/build/update-network.json
             ${{ env.CPV_SOURCE }}/build/setup-payload.json
+            ${{ env.CPV_SOURCE }}/build/p6-upgrade.json
+            ${{ env.CPV_SOURCE }}/build/p6-baseline/baseline-report.json
+            ${{ env.CPV_SOURCE }}/build/thumbnail-pe.json
+            ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoThumbnail.dll
+            ${{ env.CPV_SOURCE }}/build/thumbnail-tests.xml
+            ${{ env.CPV_SOURCE }}/build/thumbnail-test-inventory.json
+            ${{ env.CPV_SOURCE }}/build/thumbnail-windows/**
+            ${{ env.CPV_SOURCE }}/build/thumbnail-shell-qualification/**
             ${{ env.CPV_SOURCE }}/build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
       - name: Verify qualified production EXE identity
@@ -794,6 +923,12 @@ jobs:
           $setupPe=Get-Content .\build\stable-source\setup-pe.json -Raw | ConvertFrom-Json
           $payload=Get-Content .\build\setup-payload.json -Raw | ConvertFrom-Json
           if ($candidate.setup_sha256 -ine $setup -or $setupPe.sha256 -ine $setup -or $setupPe.status -ne 'PASS' -or $setupPe.version -ne $candidate.version -or $payload.viewer_sha256 -ine $actual -or $payload.setup_sha256 -ine $setup) { throw 'Qualified clean-source Setup or embedded viewer identity mismatch' }
+          $thumbnailFile=Get-Item .\build\Release\ClassicPhotoThumbnail.dll
+          $thumbnail=(Get-FileHash -LiteralPath $thumbnailFile.FullName -Algorithm SHA256).Hash
+          $thumbnailPe=Get-Content .\build\stable-source\thumbnail-pe.json -Raw | ConvertFrom-Json
+          $runtimeThumbnailPe=Get-Content .\build\thumbnail-pe.json -Raw | ConvertFrom-Json
+          if ($candidate.thumbnail_sha256 -ine $thumbnail -or $candidate.thumbnail_bytes -ne $thumbnailFile.Length -or $thumbnailPe.sha256 -ine $thumbnail -or $runtimeThumbnailPe.sha256 -ine $thumbnail -or $thumbnailPe.status -cne 'PASS' -or $runtimeThumbnailPe.status -cne 'PASS' -or $thumbnailPe.version -ne $candidate.version -or $thumbnailPe.role -cne 'Thumbnail' -or $payload.thumbnail_sha256 -ine $thumbnail -or $payload.thumbnail_bytes -ne $thumbnailFile.Length) { throw 'Qualified clean-source thumbnail DLL or embedded payload identity mismatch' }
+          Write-Output "Exact clean-source DLL retained through full COM/Shell qualification: $thumbnail"
           Write-Output "Exact clean-source release binary retained through full qualification: $actual"
       - uses: actions/upload-artifact@v4
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
@@ -807,6 +942,8 @@ jobs:
             ${{ env.CPV_SOURCE }}/build/stable-source/ClassicPhotoViewer.exe
             ${{ env.CPV_SOURCE }}/build/stable-source/ClassicPhotoViewerSetup.exe
             ${{ env.CPV_SOURCE }}/build/stable-source/setup-pe.json
+            ${{ env.CPV_SOURCE }}/build/stable-source/ClassicPhotoThumbnail.dll
+            ${{ env.CPV_SOURCE }}/build/stable-source/thumbnail-pe.json
           include-hidden-files: true
           if-no-files-found: error
   portable-codec:
@@ -876,7 +1013,7 @@ jobs:
           if [[ "$CPV_MODE" == fast ]]; then
             ctest --test-dir build --output-on-failure --no-tests=error -V -R '^(native_av1_|native_avif_)'
           else
-            ctest --test-dir build --output-on-failure -V
+            ctest --test-dir build --output-on-failure -V -E '^native_thumbnail_'
           fi
       - name: Independent real AVIF container qualification
         working-directory: ${{ env.CPV_SOURCE }}
@@ -2120,3 +2257,287 @@ jobs:
           name: Properties-corpus-Linux-0.0.5-RC
           path: ${{ env.CPV_SOURCE }}/build/properties-corpus/
           if-no-files-found: error
+
+      - name: Native thumbnail bounded decoder qualification (Linux)
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ctest --test-dir build --show-only=json-v1 -R '^native_thumbnail_' > build/thumbnail-test-inventory.json
+          python3 - <<'PY'
+          import json, pathlib
+          names = [row['name'] for row in json.loads(pathlib.Path('build/thumbnail-test-inventory.json').read_text())['tests']]
+          expected = ['native_thumbnail_' + name for name in ('core', 'admission', 'decode', 'jpeg_reduced', 'avif')]
+          assert len(names) == 5 and sorted(names) == sorted(expected), names
+          PY
+          ctest --test-dir build --output-on-failure --no-tests=error -V -R '^native_thumbnail_' --output-junit thumbnail-tests.xml
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          suite = ET.parse('build/thumbnail-tests.xml').getroot()
+          rows = list(suite.iter('testcase'))
+          expected = {'native_thumbnail_' + name for name in ('core', 'admission', 'decode', 'jpeg_reduced', 'avif')}
+          assert len(rows) == 5 and {row.get('name') for row in rows} == expected
+          assert all(row.get('status') == 'run' and not any(row.find(tag) is not None for tag in ('failure', 'error', 'skipped', 'disabled')) for row in rows)
+          assert all(int(suite.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped', 'disabled'))
+          print('Native thumbnail contracts: exactly 5/5 passed; zero skipped, disabled or failed')
+          PY
+      - name: Verify thumbnail reference tool capabilities (Linux)
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$PWD/build/thumbnail-tools"
+          mkdir -p "$sdk"
+          cat > "$sdk/check-pillow.py" <<'PY'
+          import io, json, pathlib, sys
+          assert sys.version_info >= (3, 10), 'Thumbnail fixtures require Python >= 3.10'
+          sys.path.insert(0, str(pathlib.Path('tests').resolve()))
+          from PIL import Image, features, __version__
+          from thumbnail_qualification import require_bigtiff
+          assert features.check('webp'), 'Pillow must provide WebP encoding'
+          first = Image.new('RGBA', (3, 2), (17, 29, 43, 255))
+          second = Image.new('RGBA', (3, 2), (113, 127, 139, 255))
+          webp = io.BytesIO()
+          first.save(webp, format='WEBP', lossless=True, save_all=True, append_images=[second], duration=[20, 30], loop=0)
+          image = Image.open(io.BytesIO(webp.getvalue()))
+          assert image.n_frames == 2 and image.convert('RGBA').tobytes() == first.tobytes()
+          image.seek(1)
+          assert image.convert('RGBA').tobytes() == second.tobytes()
+          tiff = io.BytesIO()
+          first.save(tiff, format='TIFF', big_tiff=True)
+          proof = require_bigtiff(tiff.getvalue(), (3, 2))
+          print(json.dumps({'status': 'PASS', 'python': sys.version, 'pillow': __version__, 'webp_animation_lossless': True, 'bigtiff': proof}, sort_keys=True))
+          PY
+          thumbnail_pythonpath=''
+          if python3 "$sdk/check-pillow.py" > "$sdk/pillow.json" 2> "$sdk/pillow-preflight.txt"; then
+            echo 'Using capable preinstalled Pillow'
+          else
+            mkdir -p "$sdk/wheels" "$sdk/python"
+            python3 -m pip download --disable-pip-version-check --no-deps --only-binary=:all: --dest "$sdk/wheels" 'Pillow==13.0.0'
+            sha256sum "$sdk"/wheels/*.whl > "$sdk/pillow-wheel-sha256.txt"
+            python3 -m pip install --disable-pip-version-check --no-deps --no-index --find-links "$sdk/wheels" --target "$sdk/python" 'Pillow==13.0.0'
+            thumbnail_pythonpath="$sdk/python"
+            PYTHONPATH="$thumbnail_pythonpath${PYTHONPATH:+:$PYTHONPATH}" python3 "$sdk/check-pillow.py" > "$sdk/pillow.json"
+          fi
+          capable_ffmpeg() {
+            [[ -n "$1" && -x "$1" ]] || return 1
+            env LD_LIBRARY_PATH="$2" "$1" -hide_banner -encoders > "$sdk/encoders.txt" 2>&1 || return 1
+            env LD_LIBRARY_PATH="$2" "$1" -hide_banner -decoders > "$sdk/decoders.txt" 2>&1 || return 1
+            env LD_LIBRARY_PATH="$2" "$1" -hide_banner -muxers > "$sdk/muxers.txt" 2>&1 || return 1
+            env LD_LIBRARY_PATH="$2" "$1" -hide_banner -bsfs > "$sdk/bsfs.txt" 2>&1 || return 1
+            grep -Eq '[[:space:]]libx265[[:space:]]' "$sdk/encoders.txt" || return 1
+            grep -Eq '[[:space:]]libaom-av1[[:space:]]' "$sdk/encoders.txt" || return 1
+            for decoder in hevc libaom-av1 libdav1d; do grep -Eq "[[:space:]]$decoder[[:space:]]" "$sdk/decoders.txt" || return 1; done
+            for muxer in hevc avif rawvideo; do grep -Eq "[[:space:]]$muxer[[:space:]]" "$sdk/muxers.txt" || return 1; done
+            grep -Eq '^trace_headers[[:space:]]*$' "$sdk/bsfs.txt" || return 1
+          }
+          thumbnail_ffmpeg="$(command -v ffmpeg || true)"
+          thumbnail_lib="${LD_LIBRARY_PATH:-}"
+          existing="$PWD/build/avif-reference-sdk"
+          if capable_ffmpeg "$thumbnail_ffmpeg" "$thumbnail_lib"; then
+            echo 'Using capable preinstalled FFmpeg'
+          elif [[ -f "$existing/loader-path.txt" ]] && capable_ffmpeg "$existing/extracted/usr/bin/ffmpeg" "$(cat "$existing/loader-path.txt")"; then
+            thumbnail_ffmpeg="$existing/extracted/usr/bin/ffmpeg"
+            thumbnail_lib="$(cat "$existing/loader-path.txt")"
+          else
+            # Extract exact repository package versions locally. Never apt install,
+            # change the runner, or replay the older codec qualification corpus.
+            [[ "$(dpkg --print-architecture)" == amd64 ]]
+            version="$(apt-cache policy ffmpeg:amd64 | awk '/Candidate:/{print $2;exit}')"
+            [[ -n "$version" && "$version" != '(none)' ]]
+            apt-get -s --no-install-recommends --no-remove install "ffmpeg:amd64=$version" > "$sdk/apt-plan.txt"
+            python3 - "$sdk" "$version" <<'PY'
+          import pathlib, re, sys
+          root = pathlib.Path(sys.argv[1]); packages = {'ffmpeg:amd64': sys.argv[2]}
+          for line in (root / 'apt-plan.txt').read_text().splitlines():
+              if line.startswith(('Remv ', 'Purg ')): raise SystemExit('Reference dependency resolution requires removal')
+              if not line.startswith('Inst '): continue
+              match = re.match(r'Inst (\S+)(?: \[[^\]]+\])? \((\S+)', line)
+              if not match: raise SystemExit('Unrecognized package resolution: ' + line)
+              name, version = match.groups(); bare = name.split(':')[0]
+              if bare in {'libc6', 'libc-bin', 'libgcc-s1', 'libstdc++6', 'libc6-dev', 'dpkg', 'apt'}:
+                  raise SystemExit('Reference dependencies require a system-core upgrade: ' + name)
+              if bare == 'ffmpeg': name = 'ffmpeg:amd64'
+              if name in packages and packages[name] != version: raise SystemExit('Conflicting package versions: ' + name)
+              packages[name] = version
+          (root / 'packages.txt').write_text(''.join(f'{name}={version}\n' for name, version in sorted(packages.items())))
+          PY
+            mkdir -p "$sdk/download" "$sdk/extracted"
+            (
+              cd "$sdk/download"
+              mapfile -t packages < "$sdk/packages.txt"
+              apt-get download "${packages[@]}"
+              sha256sum ./*.deb > "$sdk/package-sha256.txt"
+              for package in ./*.deb; do
+                arch="$(dpkg-deb -f "$package" Architecture)"
+                [[ "$arch" == amd64 || "$arch" == all ]]
+                dpkg-deb -f "$package" Package Version Architecture
+                dpkg-deb -x "$package" "$sdk/extracted"
+              done
+            ) > "$sdk/package-metadata.txt"
+            roots=()
+            for directory in "$sdk/extracted/usr/lib" "$sdk/extracted/lib"; do
+              if [[ -d "$directory" ]]; then roots+=("$directory"); fi
+            done
+            # Installed host libraries can already satisfy every dependency.
+            if [[ ${#roots[@]} -eq 0 ]]; then roots+=("$sdk/extracted"); fi
+            find "${roots[@]}" -type f -name '*.so*' -printf '%h\n' > "$sdk/library-dirs-unsorted.txt"
+            find "${roots[@]}" -type l -name '*.so*' -printf '%h\n' >> "$sdk/library-dirs-unsorted.txt"
+            sort -u "$sdk/library-dirs-unsorted.txt" > "$sdk/library-dirs.txt"
+            thumbnail_lib="$sdk/extracted/usr/lib/x86_64-linux-gnu:$sdk/extracted/lib/x86_64-linux-gnu"
+            while IFS= read -r directory; do
+              [[ -n "$directory" && "$directory" != *:* ]]
+              case ":$thumbnail_lib:" in *":$directory:"*) ;; *) thumbnail_lib="$thumbnail_lib:$directory" ;; esac
+            done < "$sdk/library-dirs.txt"
+            thumbnail_ffmpeg="$sdk/extracted/usr/bin/ffmpeg"
+            capable_ffmpeg "$thumbnail_ffmpeg" "$thumbnail_lib"
+          fi
+          sha256sum "$thumbnail_ffmpeg" > "$sdk/ffmpeg-sha256.txt"
+          env LD_LIBRARY_PATH="$thumbnail_lib" "$thumbnail_ffmpeg" -version > "$sdk/ffmpeg-version.txt"
+          if ! env LD_LIBRARY_PATH="$thumbnail_lib" ldd "$thumbnail_ffmpeg" > "$sdk/ffmpeg-loader.txt" 2>&1; then
+            grep -Eq 'not a dynamic executable|statically linked' "$sdk/ffmpeg-loader.txt" || { cat "$sdk/ffmpeg-loader.txt"; exit 1; }
+          fi
+          if grep -F 'not found' "$sdk/ffmpeg-loader.txt"; then exit 1; fi
+          printf '%s\n' "CPV_THUMBNAIL_FFMPEG=$thumbnail_ffmpeg" "CPV_THUMBNAIL_LD_LIBRARY_PATH=$thumbnail_lib" "CPV_THUMBNAIL_PYTHONPATH=$thumbnail_pythonpath" >> "$GITHUB_ENV"
+          cat "$sdk/pillow.json" "$sdk/ffmpeg-version.txt"
+      - name: Independent base thumbnail reference qualification (Linux)
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$CPV_THUMBNAIL_PYTHONPATH" ]]; then export PYTHONPATH="$CPV_THUMBNAIL_PYTHONPATH${PYTHONPATH:+:$PYTHONPATH}"; fi
+          if [[ -n "$CPV_THUMBNAIL_LD_LIBRARY_PATH" ]]; then export LD_LIBRARY_PATH="$CPV_THUMBNAIL_LD_LIBRARY_PATH${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; fi
+          python3 tests/thumbnail_qualification.py --probe build/thumbnail_decode_probe --out build/thumbnail-fixtures/base
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        with:
+          name: Thumbnail-base-fixtures-P7
+          path: ${{ env.CPV_SOURCE }}/build/thumbnail-fixtures/base/
+          if-no-files-found: error
+      - name: Independent HEIF thumbnail reference qualification (Linux)
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$CPV_THUMBNAIL_PYTHONPATH" ]]; then export PYTHONPATH="$CPV_THUMBNAIL_PYTHONPATH${PYTHONPATH:+:$PYTHONPATH}"; fi
+          if [[ -n "$CPV_THUMBNAIL_LD_LIBRARY_PATH" ]]; then export LD_LIBRARY_PATH="$CPV_THUMBNAIL_LD_LIBRARY_PATH${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; fi
+          python3 tests/thumbnail_heif_qualification.py --probe build/thumbnail_decode_probe --out build/thumbnail-fixtures/heif --ffmpeg "$CPV_THUMBNAIL_FFMPEG"
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        with:
+          name: Thumbnail-heif-fixtures-P7
+          path: ${{ env.CPV_SOURCE }}/build/thumbnail-fixtures/heif/
+          if-no-files-found: error
+      - name: Independent AVIF thumbnail reference qualification (Linux)
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$CPV_THUMBNAIL_PYTHONPATH" ]]; then export PYTHONPATH="$CPV_THUMBNAIL_PYTHONPATH${PYTHONPATH:+:$PYTHONPATH}"; fi
+          if [[ -n "$CPV_THUMBNAIL_LD_LIBRARY_PATH" ]]; then export LD_LIBRARY_PATH="$CPV_THUMBNAIL_LD_LIBRARY_PATH${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; fi
+          python3 tests/thumbnail_avif_qualification.py --probe build/thumbnail_decode_probe --out build/thumbnail-fixtures/avif --ffmpeg "$CPV_THUMBNAIL_FFMPEG"
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        with:
+          name: Thumbnail-avif-fixtures-P7
+          path: ${{ env.CPV_SOURCE }}/build/thumbnail-fixtures/avif/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
+        with:
+          name: Thumbnail-contracts-Linux-P7
+          path: |
+            ${{ env.CPV_SOURCE }}/build/thumbnail-tests.xml
+            ${{ env.CPV_SOURCE }}/build/thumbnail-test-inventory.json
+            ${{ env.CPV_SOURCE }}/build/thumbnail-tools/*.json
+            ${{ env.CPV_SOURCE }}/build/thumbnail-tools/*.txt
+            ${{ env.CPV_SOURCE }}/build/thumbnail-fixtures/**/failure.json
+          if-no-files-found: warn
+      - name: ASan UBSan and leak qualification of native thumbnails
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        shell: bash
+        env:
+          ASAN_OPTIONS: halt_on_error=1:abort_on_error=1:detect_leaks=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -euo pipefail
+          mkdir -p build/thumbnail-sanitizer
+          # Reuse the already qualified whole-core instrumentation; do not configure a second tree.
+          cmake --build build/avif-sanitized --parallel 4 --target thumbnail_core_tests thumbnail_admission_tests thumbnail_decode_tests thumbnail_jpeg_reduced_tests thumbnail_avif_tests 2>&1 | tee build/thumbnail-sanitizer/build.log
+          ctest --test-dir build/avif-sanitized --show-only=json-v1 -R '^native_thumbnail_' > build/thumbnail-sanitizer/inventory.json
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shlex, subprocess
+          root = pathlib.Path.cwd().resolve()
+          output = root / 'build/thumbnail-sanitizer'
+          source = root / 'src'
+          names = ('core', 'admission', 'decode', 'jpeg_reduced', 'avif')
+          expected = {'native_thumbnail_' + name for name in names}
+          tests = json.loads((output / 'inventory.json').read_text())['tests']
+          assert len(tests) == 5 and {row['name'] for row in tests} == expected, tests
+          required = {source / ('thumbnail_' + name + '.cpp') for name in ('core', 'admission', 'decode', 'avif')}
+          required |= set(source.glob('jpeg*.cpp')) | set(source.glob('avif_*.cpp'))
+          required |= {root / 'tests' / ('thumbnail_' + name + '_tests.cpp') for name in names}
+          assert len(required) == 18 and all(path.is_file() for path in required)
+          commands_path = root / 'build/avif-sanitized/compile_commands.json'
+          checked = set()
+          for row in json.loads(commands_path.read_text()):
+              path = pathlib.Path(row['file'])
+              path = (path if path.is_absolute() else pathlib.Path(row['directory']) / path).resolve()
+              if path not in required:
+                  continue
+              arguments = row.get('arguments') or shlex.split(row['command'])
+              enabled = set()
+              for arg in arguments:
+                  if arg.startswith('-fsanitize='):
+                      enabled.update(arg.partition('=')[2].split(','))
+                  elif arg.startswith('-fno-sanitize='):
+                      disabled = set(arg.partition('=')[2].split(','))
+                      enabled = set() if 'all' in disabled else enabled - disabled
+              assert {'address', 'undefined'} <= enabled and '-fno-sanitize-recover=all' in arguments, str(path)
+              assert not any(arg.startswith('-fsanitize-recover=') for arg in arguments), str(path)
+              assert '-fno-omit-frame-pointer' in arguments and '-fomit-frame-pointer' not in arguments, str(path)
+              checked.add(path)
+          assert checked == required, sorted(str(path) for path in required - checked)
+          linkage = {}
+          for name in names:
+              binary = root / 'build/avif-sanitized' / ('thumbnail_' + name + '_tests')
+              result = subprocess.run(['ldd', str(binary)], capture_output=True, text=True, timeout=30, check=True)
+              assert 'libasan.' in result.stdout and 'libubsan.' in result.stdout and 'not found' not in result.stdout, name
+              linkage[name] = result.stdout
+          sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+          report = {'schema_version': 1, 'status': 'INSTRUMENTED', 'revision': os.environ['GITHUB_SHA'],
+                    'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],
+                    'expected_tests': sorted(expected), 'compile_commands_sha256': sha(commands_path),
+                    'options': {key: os.environ[key] for key in ('ASAN_OPTIONS', 'UBSAN_OPTIONS')},
+                    'source_inventory': [{'file': path.relative_to(root).as_posix(), 'sha256': sha(path)} for path in sorted(checked)],
+                    'runtime_linkage': linkage}
+          (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
+          PY
+          ctest --test-dir build/avif-sanitized --output-on-failure --no-tests=error -V -R '^native_thumbnail_' --output-junit "$PWD/build/thumbnail-sanitizer/junit.xml" 2>&1 | tee build/thumbnail-sanitizer/ctest.log
+          python3 - <<'PY'
+          import json, pathlib, xml.etree.ElementTree as ET
+          output = pathlib.Path('build/thumbnail-sanitizer')
+          report = json.loads((output / 'report.json').read_text())
+          suite = ET.parse(output / 'junit.xml').getroot()
+          rows = list(suite.iter('testcase'))
+          assert len(rows) == 5 and {row.get('name') for row in rows} == set(report['expected_tests'])
+          assert all(row.get('status') == 'run' and not any(row.find(tag) is not None for tag in ('failure', 'error', 'skipped', 'disabled')) for row in rows)
+          assert all(int(suite.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped', 'disabled'))
+          report.update(status='PASS', passed=5, failed=0, skipped=0, disabled=0)
+          (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
+          print('Native thumbnail ASan/UBSan/leak contracts: exactly 5/5 passed; zero skipped, disabled or failed')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
+        with:
+          name: Thumbnail-sanitizers-P7
+          path: |
+            ${{ env.CPV_SOURCE }}/build/thumbnail-sanitizer/**
+            ${{ env.CPV_SOURCE }}/build/avif-sanitized/compile_commands.json
+          if-no-files-found: warn

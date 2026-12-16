@@ -10,6 +10,7 @@
 #include <sddl.h>
 #include "install_engine.hpp"
 #include "install_state.hpp"
+#include "install_legacy_fixture.hpp"
 #include "format_registry.hpp"
 #include <algorithm>
 #include <atomic>
@@ -211,10 +212,19 @@ void make_junction(const fs::path& link,const fs::path& destination){
     Handle file(CreateFileW(link.c_str(),GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));require(file.h!=INVALID_HANDLE_VALUE,"junction handle");DWORD returned=0;require(DeviceIoControl(file.h,FSCTL_SET_REPARSE_POINT,b.data(),static_cast<DWORD>(b.size()),nullptr,0,&returned,nullptr)!=FALSE,"create junction");
 }
 std::vector<std::uint8_t> snapshot(const fs::path& root){return read_regular_file(root/fs::path(state_filename),state_limit);}
-void report(const std::string& viewer_hash,const std::string& setup_hash){
+void owned_unchanged(const Sandbox& sandbox,const std::vector<std::uint8_t>& bytes){
+    require(snapshot(sandbox.root)==bytes,"complete ownership manifest restored");const auto state=decode_state(bytes);
+    for(const auto& file:state.files)require(sha256(read_regular_file(sandbox.root/file.name))==file.hash,"every prior owned file restored");
+    for(const auto& value:state.registry)require(query(sandbox.key(value.key),value.name.c_str())==value.data,"every prior owned registration value restored");
+    require(!fs::exists(sandbox.root/L"install-transaction.cpv"),"rollback journal cleaned only after restoration");
+}
+struct Module {HMODULE value{};~Module(){if(value)FreeLibrary(value);}void release(){require(value&&FreeLibrary(value),"release only test-owned module mapping");value=nullptr;}};
+void report(const Package& current,const Package& previous,bool published_previous){
     const auto interactive=interactive_window_station();require(interactive.has_value(),"successful window-station identity query for qualification report");
     const auto directory=fs::current_path()/L"install-qualification";fs::create_directories(directory);std::ofstream out(directory/L"report.json",std::ios::binary);
-    out<<"{\"status\":\"PASS\",\"scope\":\"isolated_windows_installer\",\"checks\":"<<checks<<",\"graceful_close_count\":"<<graceful_closes<<",\"forced_cleanup_close_count\":"<<forced_cleanup_closes<<",\"viewer_sha256\":\""<<viewer_hash<<"\",\"setup_sha256\":\""<<setup_hash<<"\",\"cases\":[";
+    out<<"{\"status\":\"PASS\",\"scope\":\"isolated_windows_installer\",\"checks\":"<<checks<<",\"graceful_close_count\":"<<graceful_closes<<",\"forced_cleanup_close_count\":"<<forced_cleanup_closes<<",\"version\":\""<<version_string(current.viewer.version)<<"\",\"viewer_sha256\":\""<<current.viewer.expected_sha256<<"\",\"viewer_bytes\":"<<current.viewer.bytes.size()<<",\"setup_sha256\":\""<<sha256(current.setup)<<"\",\"setup_bytes\":"<<current.setup.size();
+    if(current.thumbnail)out<<",\"thumbnail_sha256\":\""<<current.thumbnail->expected_sha256<<"\",\"thumbnail_bytes\":"<<current.thumbnail->bytes.size();
+    out<<",\"previous_release_assets\":"<<(published_previous?"true":"false")<<",\"previous_version\":\""<<version_string(previous.viewer.version)<<"\",\"previous_viewer_sha256\":\""<<previous.viewer.expected_sha256<<"\",\"previous_viewer_bytes\":"<<previous.viewer.bytes.size()<<",\"previous_setup_sha256\":\""<<sha256(previous.setup)<<"\",\"previous_setup_bytes\":"<<previous.setup.size()<<",\"upgrade_source\":\""<<(published_previous?"published_0.0.5.1_assets":"numeric_version_test_copies")<<"\",\"cases\":[";
     for(std::size_t i=0;i<cases.size();++i){if(i)out<<',';out<<'\"'<<cases[i]<<'\"';}out<<"],\"window_station_interactive\":"<<(*interactive?"true":"false")<<",\"readiness_policy\":\"Own WS_VISIBLE is required; interactive stations also require IsWindowVisible; station query failure rejects readiness\"}\n";out.close();require(static_cast<bool>(out),"write qualification report");
 }
 }
@@ -224,12 +234,14 @@ int wmain(int argc,wchar_t** argv){try{
         const auto viewer=read_regular_file(fs::absolute(argv[2])),setup=read_regular_file(fs::absolute(argv[3]));const auto version=inspect_pe(viewer).file_version;const auto hash=sha256(viewer);
         auto env=Environment::isolated(fs::temp_directory_path()/(L"CPV-Install-Test-"+std::wstring(argv[4])),argv[4]);env.inject([](Checkpoint p){if(p==Checkpoint::first_file)TerminateProcess(GetCurrentProcess(),86);});Request r;r.action=Action::install;r.quiet=true;execute(env,{{viewer,hash,version,viewer_filename},setup},r);return 87;
     }
-    require(argc==4,"Usage: install_windows_tests VIEWER SETUP ISOLATED_SETUP_FIXTURE");
+    require(argc==4||argc==5||argc==7,"Usage: install_windows_tests VIEWER SETUP ISOLATED_SETUP_FIXTURE [THUMBNAIL_DLL [P6_VIEWER P6_SETUP]]");
     const auto viewer_path=fs::absolute(argv[1]),setup_path=fs::absolute(argv[2]),fixture_path=fs::absolute(argv[3]);
     const auto viewer=read_regular_file(viewer_path),setup=read_regular_file(setup_path);const auto version=inspect_pe(viewer).file_version;const auto viewer_hash=sha256(viewer),setup_hash=sha256(setup);
     Package package{{viewer,viewer_hash,version,viewer_filename},setup};Request install;install.action=Action::install;install.quiet=true;Request repair=install;repair.action=Action::repair;Request uninstall=install;uninstall.action=Action::uninstall;
+    std::vector<std::uint8_t> thumbnail;std::string thumbnail_hash;fs::path thumbnail_path;Package complete=package;
+    if(argc>=5){thumbnail_path=fs::absolute(argv[4]);thumbnail=read_regular_file(thumbnail_path);thumbnail_hash=sha256(thumbnail);complete.thumbnail=Payload{thumbnail,thumbnail_hash,version,thumbnail_filename};validate_payload(*complete.thumbnail);}
     auto verified=capture(setup_path,L"--verify-package --quiet");
-    const auto expected="{\"version\":\""+version_string(version)+"\",\"viewer_sha256\":\""+viewer_hash+"\",\"viewer_bytes\":"+std::to_string(viewer.size())+",\"setup_sha256\":\""+setup_hash+"\",\"setup_bytes\":"+std::to_string(setup.size())+"}\n";
+    const auto expected="{\"version\":\""+version_string(version)+"\",\"viewer_sha256\":\""+viewer_hash+"\",\"viewer_bytes\":"+std::to_string(viewer.size())+",\"setup_sha256\":\""+setup_hash+"\",\"setup_bytes\":"+std::to_string(setup.size())+(complete.thumbnail?",\"thumbnail_sha256\":\""+thumbnail_hash+"\",\"thumbnail_bytes\":"+std::to_string(thumbnail.size()):std::string{})+"}\n";
     require(verified.first==0&&verified.second==expected,"production setup embeds exact qualified viewer");
     require(capture(setup_path,L"--install --quiet --fixture-nonce 0123456789abcdef0123456789abcdef").first==2,"production has no test-mode argument");pass("production_package_identity_and_test_mode_rejection");
     for(auto argument:std::vector<std::wstring>{L"",L"a b",L"C:\\folder\\",L"a\\\"b",L"\\\\server\\share\\\u0424\u043e\u0442\u043e \u4e00.png"}){
@@ -250,7 +262,18 @@ int wmain(int argc,wchar_t** argv){try{
         require(!removed.installed&&!removed.preserved.empty()&&!fs::exists(s.root/fs::path(viewer_filename))&&!fs::exists(s.root/fs::path(setup_filename))&&!fs::exists(s.root/fs::path(state_filename)),"uninstall removes exact owned files");
         require(read_regular_file(s.root/L"user-note.txt")==note&&query(s.key(L"Software\\Classes\\.png"),L"")==foreign&&query(s.key(L"Software\\Classes\\.png\\OpenWithProgids"),L"OtherApp.Image")==RegistryData{REG_NONE,{}}&&query(s.key(L"Software\\matedwq\\ClassicPhotoViewer\\Capabilities"),L"ApplicationDescription")==str(L"Changed by another program"),"uninstall preserves unrelated values and files");pass("ownership_aware_uninstall");
     }
-    require(version[3]>0,"four-component upgrade fixture");auto old_version=version;--old_version[3];const auto old_viewer=older(viewer,old_version),old_setup=older(setup,old_version);const auto old_hash=sha256(old_viewer);Package old{{old_viewer,old_hash,old_version,viewer_filename},old_setup};
+    require(version[3]>0,"four-component upgrade fixture");auto old_version=version;--old_version[3];
+    fs::path previous_viewer_path,previous_setup_path;std::vector<std::uint8_t> old_viewer,old_setup;
+    if(argc==7){
+        require(version==Version{0,0,5,2}&&old_version==Version{0,0,5,1},"published P6-to-P7 version boundary");
+        previous_viewer_path=fs::absolute(argv[5]);previous_setup_path=fs::absolute(argv[6]);old_viewer=read_regular_file(previous_viewer_path);old_setup=read_regular_file(previous_setup_path);
+    }else{old_viewer=older(viewer,old_version);old_setup=older(setup,old_version);}
+    const auto old_hash=sha256(old_viewer),old_setup_hash=sha256(old_setup);Package old{{old_viewer,old_hash,old_version,viewer_filename},old_setup};validate_payload(old.viewer);
+    if(argc==7){
+        const auto prior=inspect_pe(old_setup);require(prior.file_version==old_version&&prior.product_version==old_version&&!prior.is_dll&&prior.subsystem==2&&prior.original_filename==setup_filename&&prior.product_name==L"Classic Photo Viewer UI"&&prior.company_name==L"matedwq","published P6 setup identity");
+        const auto proof=capture(previous_setup_path,L"--verify-package --quiet");const auto prior_expected="{\"version\":\"0.0.5.1\",\"viewer_sha256\":\""+old_hash+"\",\"viewer_bytes\":"+std::to_string(old_viewer.size())+",\"setup_sha256\":\""+old_setup_hash+"\",\"setup_bytes\":"+std::to_string(old_setup.size())+"}\n";
+        require(proof.first==0&&proof.second==prior_expected,"published P6 setup embeds the actual supplied old viewer; verification only");pass("published_p6_payload_and_package_identity");
+    }
     {
         Sandbox s;auto no_association=install;no_association.associations=false;execute(s.env,old,no_association);auto before=snapshot(s.root);
         for(const auto point:{Checkpoint::first_file,Checkpoint::registry_write,Checkpoint::before_state}){
@@ -276,12 +299,12 @@ int wmain(int argc,wchar_t** argv){try{
         Sandbox s,outside;fs::create_directories(outside.root);write(outside.root/L"sentinel.bin",std::vector<std::uint8_t>{1,2,3});make_junction(s.root,outside.root);reject([&]{execute(s.env,package,install);},"junction installation path accepted");require(read_regular_file(outside.root/L"sentinel.bin")==std::vector<std::uint8_t>{1,2,3}&&!fs::exists(outside.root/fs::path(viewer_filename)),"junction referent preserved");require(RemoveDirectoryW(s.root.c_str())!=FALSE,"remove only junction link");pass("reparse_directory_rejected");
     }
     {
-        Sandbox s;fs::create_directories(s.root);const auto identical=s.root/L"unmodified-copy.exe",patched=s.root/L"numeric-version-copy.exe",photo=s.root/L"visibility comparison.bmp";write(identical,viewer);write(patched,old_viewer);write(photo,bmp());
+        Sandbox s;fs::create_directories(s.root);const auto identical=s.root/L"unmodified-copy.exe",patched=s.root/L"previous-source-copy.exe",photo=s.root/L"visibility comparison.bmp";write(identical,viewer);write(patched,old_viewer);write(photo,bmp());
         const auto original_identity=inspect_pe(viewer),patched_identity=inspect_pe(old_viewer);std::size_t differences=0;for(std::size_t i=0;i<viewer.size()&&i<old_viewer.size();++i)differences+=viewer[i]!=old_viewer[i];
         std::cout<<"VIEWER_COMPARISON original_sha256="<<viewer_hash<<" identical_sha256="<<sha256(read_regular_file(identical))<<" patched_sha256="<<old_hash<<" original_bytes="<<viewer.size()<<" patched_bytes="<<old_viewer.size()<<" byte_differences="<<differences<<" original_version="<<version_string(original_identity.file_version)<<" patched_version="<<version_string(patched_identity.file_version)<<'\n';
         auto original=start(viewer_path,quote_argument(photo.native()),true),copied=start(identical,quote_argument(photo.native()),true),numeric=start(patched,quote_argument(photo.native()),true);
         const auto until=GetTickCount64()+5000;while((!window_for(original.pid)||!window_for(copied.pid)||!window_for(numeric.pid))&&GetTickCount64()<until)Sleep(25);
-        describe_process("qualified_original_after_wait",original);describe_process("identical_copy_after_wait",copied);describe_process("numeric_version_copy_after_wait",numeric);
+        describe_process("qualified_original_after_wait",original);describe_process("identical_copy_after_wait",copied);describe_process(argc==7?"published_P6_copy_after_wait":"numeric_version_copy_after_wait",numeric);
         const bool first=window_for(original.pid)!=nullptr,second=window_for(copied.pid)!=nullptr,third=window_for(numeric.pid)!=nullptr;
         if(first&&second&&third){
             const auto window=window_for(original.pid);require(ShowWindowAsync(window,SW_HIDE)!=FALSE,"request hidden state on the owned original viewer");
@@ -291,7 +314,7 @@ int wmain(int argc,wchar_t** argv){try{
             require(window_for(original.pid)==window,"the restored exact viewer window is ready for its station");pass("explicitly_hidden_window_rejected_by_readiness");
         }
         const bool close_first=close_viewer(original.pid),close_second=close_viewer(copied.pid),close_third=close_viewer(numeric.pid);
-        require(first&&second&&third&&close_first&&close_second&&close_third,"original, byte-identical and numeric-version windows must be ready for their station and close normally before update testing");pass("original_and_numeric_version_window_identity");
+        require(first&&second&&third&&close_first&&close_second&&close_third,"original, byte-identical and previous-source windows must be ready for their station and close normally before update testing");pass("original_and_previous_source_window_identity");
     }
     {
         Sandbox s;fs::create_directories(s.root);const auto target=s.root/L"portable.exe",photo=s.root/L"photo \u0424\u043e\u0442\u043e one.bmp";write(target,old_viewer);write(photo,bmp());const auto photo_hash=sha256(read_regular_file(photo));auto parent=start(target,quote_argument(photo.native()),true);Events events;auto request=update_request(target,parent,events,photo);
@@ -324,7 +347,7 @@ int wmain(int argc,wchar_t** argv){try{
         const auto reopened=find_viewer(target);require(reopened&&photo_reopened(reopened,photo)&&sha256(read_regular_file(target))==viewer_hash,"production setup exact update and photo relaunch");
         describe_cleanup_path("setup",staging.path);describe_cleanup_path("marker",staging.marker);describe_cleanup_path("directory",staging.directory);
         require(!fs::exists(staging.path)&&!fs::exists(staging.marker)&&!fs::exists(staging.directory),"production setup removes only its exact downloaded staging files");
-        require(query(L"Software\\RegisteredApplications",L"Classic Photo Viewer")==registration_before&&!fs::exists(s.root/fs::path(state_filename)),"production portable update leaves actual registration untouched");close_viewer(reopened);pass("production_setup_update_relaunch_and_staging_cleanup");
+        require(query(L"Software\\RegisteredApplications",L"Classic Photo Viewer")==registration_before&&!fs::exists(s.root/fs::path(state_filename))&&!fs::exists(s.root/fs::path(thumbnail_filename)),"production portable update remains viewer-only and leaves actual registration untouched");close_viewer(reopened);pass("production_setup_update_relaunch_and_staging_cleanup");
     }
     {
         Sandbox s;fs::create_directories(s.root);auto exported=start(fixture_path,L"--fixture-export --fixture-nonce "+wide(s.id));require(wait(exported)==0,"isolated fixture payload export");const auto fixture_viewer=read_regular_file(s.root/L"fixture-viewer.exe"),fixture_setup=read_regular_file(fixture_path);const auto fixture_hash=sha256(fixture_viewer);const auto fixture_version=inspect_pe(fixture_viewer).file_version;
@@ -335,6 +358,67 @@ int wmain(int argc,wchar_t** argv){try{
         const auto temporary_after=uninstall_directories();for(const auto& path:temporary_after)if(!temporary_before.contains(path)){describe_cleanup_path("uninstall_worker",path/fs::path(setup_filename));describe_cleanup_path("uninstall_directory",path);}
         require(temporary_after==temporary_before,"real self-uninstaller removes its exact temporary worker directory");pass("real_self_uninstall_handoff");
     }
-    require(sha256(read_regular_file(viewer_path))==viewer_hash&&sha256(read_regular_file(setup_path))==setup_hash,"qualified source EXEs remain immutable");report(viewer_hash,setup_hash);
+    if(complete.thumbnail){
+        std::vector<std::wstring> eligible;for(const auto& entry:cpv::registered_formats)if(entry.thumbnail_eligible)eligible.emplace_back(entry.extension);std::sort(eligible.begin(),eligible.end());require(eligible.size()>=2,"qualified thumbnail extensions enabled by P7 build");
+        const auto class_key=L"Software\\Classes\\CLSID\\"+std::wstring(thumbnail_clsid);
+        auto slot=[](std::wstring_view extension){return L"Software\\Classes\\"+std::wstring(extension)+L"\\shellex\\"+std::wstring(thumbnail_slot);};
+        {
+            Sandbox s;const auto foreign=str(L"{01234567-89AB-CDEF-0123-456789ABCDEF}");set(s.key(slot(eligible[0])),L"",foreign);
+            const auto installed=execute(s.env,complete,install);const auto state=decode_state(snapshot(s.root));
+            require(state.schema==2&&state.components==(viewer_component|thumbnail_component)&&state.files.size()==3&&sha256(read_regular_file(s.root/fs::path(thumbnail_filename)))==thumbnail_hash,"fresh default optional component installed exactly");
+            auto owned=eligible;owned.erase(owned.begin());require(state.thumbnail_extensions==owned&&installed.skipped_thumbnails==std::vector<std::wstring>{eligible[0]},"deterministic owned extensions exclude foreign provider");
+            require(query(s.key(slot(eligible[0])),L"")==foreign&&query(s.key(class_key+L"\\InprocServer32"),L"")==str((s.root/fs::path(thumbnail_filename)).native())&&query(s.key(class_key+L"\\InprocServer32"),L"ThreadingModel")==str(L"Apartment"),"COM class and foreign provider identity");
+            require(!query(s.key(class_key),L"DisableProcessIsolation")&&!query(s.key(class_key+L"\\InprocServer32"),L"DisableProcessIsolation"),"default isolated hosting retained");
+            for(const auto& extension:owned)require(query(s.key(slot(extension)),L"")==str(thumbnail_clsid),"qualified extension points to owned class");
+            require(DeleteFileW((s.root/fs::path(thumbnail_filename)).c_str())!=FALSE,"missing optional component fixture");execute(s.env,complete,repair);require(sha256(read_regular_file(s.root/fs::path(thumbnail_filename)))==thumbnail_hash,"repair restores selected DLL without claiming foreign slot");
+            const auto before=snapshot(s.root);reject([&]{execute(s.env,package,repair);},"selected component silently removed by incomplete package");owned_unchanged(s,before);
+            set(s.key(slot(owned[0])),L"",foreign);const auto repaired=execute(s.env,complete,repair);require(repaired.skipped_thumbnails.size()==2&&query(s.key(slot(owned[0])),L"")==foreign,"externally changed slot is preserved and released from ownership");
+            execute(s.env,complete,uninstall);require(!fs::exists(s.root/fs::path(thumbnail_filename))&&!query(s.key(class_key),L"")&&!query(s.key(class_key+L"\\InprocServer32"),L"")&&query(s.key(slot(eligible[0])),L"")==foreign&&query(s.key(slot(owned[0])),L"")==foreign,"uninstall removes only owned DLL/class/slots and exposes lower-hive fallback");pass("thumbnail_install_repair_foreign_coexistence_and_uninstall");
+        }
+        {
+            Sandbox s;auto off=install;off.thumbnails=false;off.associations=false;execute(s.env,complete,off);
+            auto state=decode_state(snapshot(s.root));require(state.components==viewer_component&&!state.associations&&!fs::exists(s.root/fs::path(thumbnail_filename)),"explicit independent component opt-outs stored");
+            execute(s.env,complete,repair);require(decode_state(snapshot(s.root)).components==viewer_component,"repair preserves thumbnail opt-out");
+            auto on=install;on.thumbnails=true;execute(s.env,complete,on);state=decode_state(snapshot(s.root));require(state.components==3&&!state.associations&&query(s.key(class_key),L"").has_value()&&!query(s.key(L"Software\\RegisteredApplications"),L"Classic Photo Viewer"),"manage enables only the explicitly selected component");
+            execute(s.env,complete,off);state=decode_state(snapshot(s.root));require(state.components==viewer_component&&state.thumbnail_extensions.empty()&&!fs::exists(s.root/fs::path(thumbnail_filename))&&!query(s.key(class_key),L""),"manage disables component and exact owned registration");
+            execute(s.env,complete,install);require(decode_state(snapshot(s.root)).components==viewer_component,"later same-version upgrade preserves stored opt-out");pass("thumbnail_component_consent_and_optout_preservation");
+        }
+        {
+            Sandbox s;const auto foreign=str(L"another class owner");set(s.key(class_key),L"",foreign);reject([&]{execute(s.env,complete,install);},"foreign CLSID claimed");require(query(s.key(class_key),L"")==foreign&&!fs::exists(s.root/fs::path(state_filename))&&!fs::exists(s.root/fs::path(viewer_filename)),"CLSID collision leaves all foreign state intact");pass("thumbnail_class_collision_rejected");
+        }
+        {
+            Sandbox s;const auto foreign=str(L"keep this thumbnail handler");set(s.key(slot(eligible[0])),L"",foreign);s.env.inject([](Checkpoint point){if(point==Checkpoint::before_state)throw std::runtime_error("fail after all component registration");});reject([&]{execute(s.env,complete,install);},"partial thumbnail registration not rolled back");s.env.inject({});
+            require(!fs::exists(s.root/fs::path(state_filename))&&!fs::exists(s.root/fs::path(thumbnail_filename))&&!fs::exists(s.root/fs::path(viewer_filename))&&!query(s.key(class_key),L"")&&query(s.key(slot(eligible[0])),L"")==foreign,"failed fresh registration restores prior foreign slot and removes exact new files");pass("thumbnail_partial_registration_rollback");
+        }
+        {
+            Sandbox s;auto no=install;no.associations=false;execute(s.env,old,no);auto legacy=decode_state(snapshot(s.root));
+            bool modified=false;for(auto& value:legacy.registry)if(value.name==L"ModifyPath"){value.data=str(quote_argument((s.root/fs::path(setup_filename)).native())+L" --repair");set(s.key(value.key),value.name.c_str(),value.data);modified=true;}require(modified,"legacy ModifyPath fixture");
+            const auto legacy_bytes=install_schema1_fixture(legacy);write(s.root/fs::path(state_filename),legacy_bytes);require(decode_state(snapshot(s.root)).schema==1,"actual legacy ownership schema present");
+            s.env.inject([](Checkpoint point){if(point==Checkpoint::before_state)throw std::runtime_error("migration failure after files and registry");});reject([&]{execute(s.env,complete,install);},"schema1 migration rollback");s.env.inject({});owned_unchanged(s,legacy_bytes);
+            const auto target=s.root/fs::path(viewer_filename);auto parent=start(target,L"",true);Events events;auto request=update_request(target,parent,events);auto updated=std::async(std::launch::async,[&]{return execute(s.env,complete,request);});require(WaitForSingleObject(events.ready.h,20000)==WAIT_OBJECT_0,"legacy automatic update ready");SetEvent(events.proceed.h);require(close_viewer(parent.pid),"legacy parent closes through WM_CLOSE");const auto result=updated.get();const auto migrated=decode_state(snapshot(s.root));
+            require(migrated.schema==2&&migrated.components==viewer_component&&!migrated.associations&&migrated.owner==legacy.owner&&!fs::exists(s.root/fs::path(thumbnail_filename))&&!query(s.key(class_key),L""),"P6 automatic migration preserves viewer-only selection and owner");require(close_viewer(result.relaunched_pid),"migrated viewer closes normally");pass("schema1_atomic_migration_and_viewer_only_automatic_update");
+        }
+        const auto old_thumbnail=older(thumbnail,old_version);const auto old_thumbnail_hash=sha256(old_thumbnail);auto previous_component=old;previous_component.thumbnail=Payload{old_thumbnail,old_thumbnail_hash,old_version,thumbnail_filename};
+        {
+            Sandbox s;execute(s.env,previous_component,install);const auto before=snapshot(s.root);Handle locked(CreateFileW((s.root/fs::path(thumbnail_filename)).c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));require(locked.h!=INVALID_HANDLE_VALUE,"explicit non-delete-sharing provider lock");
+            reject([&]{execute(s.env,complete,install);},"locked provider upgrade accepted");owned_unchanged(s,before);
+            auto off=install;off.thumbnails=false;reject([&]{execute(s.env,previous_component,off);},"locked provider component removal accepted");owned_unchanged(s,before);
+            reject([&]{execute(s.env,previous_component,uninstall);},"locked provider uninstall accepted");owned_unchanged(s,before);locked=Handle();execute(s.env,complete,install);require(decode_state(snapshot(s.root)).components==3&&sha256(read_regular_file(s.root/fs::path(thumbnail_filename)))==thumbnail_hash,"retry preserves opt-in and updates after explicit lock released");pass("thumbnail_forced_lock_upgrade_removal_uninstall_rollback");
+        }
+        {
+            Sandbox s;execute(s.env,previous_component,install);const auto before=snapshot(s.root);Module mapped{LoadLibraryW((s.root/fs::path(thumbnail_filename)).c_str())};require(mapped.value&&GetProcAddress(mapped.value,"DllGetClassObject"),"actual native provider image mapped by Windows loader");
+            bool succeeded=false;try{execute(s.env,complete,install);succeeded=true;}catch(const std::exception& error){std::cout<<"Mapped provider upgrade safely deferred: "<<error.what()<<'\n';owned_unchanged(s,before);}
+            if(succeeded)require(decode_state(snapshot(s.root)).version==version&&sha256(read_regular_file(s.root/fs::path(thumbnail_filename)))==thumbnail_hash,"mapped-image replacement permitted by Windows remains exact");
+            mapped.release();if(!succeeded)execute(s.env,complete,install);require(sha256(read_regular_file(s.root/fs::path(thumbnail_filename)))==thumbnail_hash,"upgrade succeeds after only test-owned mapping released");pass(succeeded?"thumbnail_real_mapped_upgrade_supported":"thumbnail_real_mapped_upgrade_safe_rollback");
+        }
+        {
+            Sandbox s;execute(s.env,complete,install);const auto before=snapshot(s.root);Module mapped{LoadLibraryW((s.root/fs::path(thumbnail_filename)).c_str())};require(mapped.value!=nullptr,"actual provider mapping for uninstall");bool succeeded=false;
+            try{execute(s.env,complete,uninstall);succeeded=true;}catch(const std::exception& error){std::cout<<"Mapped provider uninstall safely deferred: "<<error.what()<<'\n';owned_unchanged(s,before);}
+            mapped.release();if(!succeeded)execute(s.env,complete,uninstall);require(!fs::exists(s.root/fs::path(thumbnail_filename))&&!fs::exists(s.root/fs::path(state_filename))&&!query(s.key(class_key),L""),"uninstall retry removes only owned provider after mapping released");pass(succeeded?"thumbnail_real_mapped_uninstall_supported":"thumbnail_real_mapped_uninstall_safe_rollback");
+        }
+        require(sha256(read_regular_file(thumbnail_path))==thumbnail_hash,"qualified provider input remains immutable");
+    }
+    if(argc==7)require(sha256(read_regular_file(previous_viewer_path))==old_hash&&sha256(read_regular_file(previous_setup_path))==old_setup_hash,"published P6 inputs remain byte-identical");
+    require(sha256(read_regular_file(viewer_path))==viewer_hash&&sha256(read_regular_file(setup_path))==setup_hash,"qualified source EXEs remain immutable");report(complete,old,argc==7);
     std::cout<<"Native Windows isolated installer "<<cases.size()<<" cases / "<<checks<<" checks PASS\n";CoUninitialize();return 0;
 }catch(const std::exception& e){std::cerr<<"Installer qualification failed: "<<e.what()<<'\n';CoUninitialize();return 1;}}

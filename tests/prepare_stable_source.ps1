@@ -1,6 +1,6 @@
 # Build the release application from a clean, self-contained source tree.
-# The exact resulting EXE replaces the development-build EXE before the
-# full Windows production/GUI/read-only/PE qualification steps execute.
+# The exact resulting viewer, Setup and thumbnail DLL replace the development
+# binaries before full Windows production/GUI/COM/read-only qualification.
 param([Parameter(Mandatory=$true)][string]$BuildDirectory)
 $ErrorActionPreference = 'Stop'
 $repo = (Get-Location).Path
@@ -50,16 +50,21 @@ if ($LASTEXITCODE -ne 0) { throw 'Clean source configure failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Clean source standalone build failed' }
 $exe = Join-Path $cleanBuild 'Release/ClassicPhotoViewer.exe'
 $setup = Join-Path $cleanBuild 'Release/ClassicPhotoViewerSetup.exe'
+$thumbnail = Join-Path $cleanBuild 'Release/ClassicPhotoThumbnail.dll'
 $pe = Join-Path $out 'release-pe.json'
 & (Join-Path $repo 'tests/verify_release_pe.ps1') -Exe $exe -Report $pe -ExpectedVersion $version
 if (!$?) { throw 'Clean source release PE failed' }
 & (Join-Path $repo 'tests/verify_release_pe.ps1') -Exe $setup -Report (Join-Path $out 'setup-pe.json') -ExpectedVersion $version -Role Setup
 if (!$?) { throw 'Clean setup PE failed' }
+& (Join-Path $repo 'tests/verify_release_pe.ps1') -Exe $thumbnail -Report (Join-Path $out 'thumbnail-pe.json') -ExpectedVersion $version -Role Thumbnail
+if (!$?) { throw 'Clean thumbnail DLL PE failed' }
+Copy-Item -LiteralPath $thumbnail -Destination (Join-Path $out 'ClassicPhotoThumbnail.dll')
+Copy-Item -LiteralPath $thumbnail -Destination (Join-Path $build 'Release/ClassicPhotoThumbnail.dll') -Force
 Copy-Item -LiteralPath $setup -Destination (Join-Path $out 'ClassicPhotoViewerSetup.exe')
 Copy-Item -LiteralPath $setup -Destination (Join-Path $build 'Release/ClassicPhotoViewerSetup.exe') -Force
 Copy-Item -LiteralPath $exe -Destination (Join-Path $out 'ClassicPhotoViewer.exe')
 Copy-Item -LiteralPath $exe -Destination (Join-Path $build 'Release/ClassicPhotoViewer.exe') -Force
 $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-$result = [ordered]@{revision=$env:GITHUB_SHA; run_id=$env:GITHUB_RUN_ID; run_attempt=$env:GITHUB_RUN_ATTEMPT; version=$version; source_files=$files.Count; setup_sha256=(Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant(); setup_bytes=(Get-Item -LiteralPath $setup).Length; exe_sha256=$hash; exe_bytes=(Get-Item -LiteralPath $exe).Length; status='BUILT_FOR_FULL_QUALIFICATION'}
+$result = [ordered]@{revision=$env:GITHUB_SHA; run_id=$env:GITHUB_RUN_ID; run_attempt=$env:GITHUB_RUN_ATTEMPT; version=$version; source_files=$files.Count; setup_sha256=(Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant(); setup_bytes=(Get-Item -LiteralPath $setup).Length; thumbnail_sha256=(Get-FileHash -LiteralPath $thumbnail -Algorithm SHA256).Hash.ToLowerInvariant(); thumbnail_bytes=(Get-Item -LiteralPath $thumbnail).Length; exe_sha256=$hash; exe_bytes=(Get-Item -LiteralPath $exe).Length; status='BUILT_FOR_FULL_QUALIFICATION'}
 [IO.File]::WriteAllText((Join-Path $out 'candidate.json'),(ConvertTo-Json -InputObject $result -Depth 4),(New-Object Text.UTF8Encoding($false)))
 Write-Output "Clean source build: $($files.Count) exact source files; production EXE SHA256=$hash; selected for all following production qualification"

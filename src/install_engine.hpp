@@ -3,6 +3,7 @@
 #include "install_payload.hpp"
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -12,6 +13,7 @@ namespace cpv::install {
 struct Package {
     Payload viewer;
     std::span<const std::uint8_t> setup;
+    std::optional<Payload> thumbnail;
 };
 enum class Checkpoint { staged, first_file, registry_write, before_state, before_launch, launched };
 class Environment {
@@ -38,7 +40,9 @@ struct Result {
     std::filesystem::path target;
     std::uint32_t relaunched_pid{};
     std::vector<std::wstring> preserved;
+    std::vector<std::wstring> skipped_thumbnails;
 };
+struct InstalledOptions {bool associations{},thumbnails{};};
 // A bound update/uninstall already received proceed and the original process
 // exited. Only these failures need a separate setup error dialog; earlier
 // failures are reported by the still-running caller and must not linger.
@@ -46,6 +50,7 @@ struct AfterShutdownError:std::runtime_error {using std::runtime_error::runtime_
 std::filesystem::path executable_path();
 std::vector<std::uint8_t> read_regular_file(const std::filesystem::path& path,std::size_t limit=payload_limit);
 bool has_installation(const Environment& environment);
+std::optional<InstalledOptions> installed_options(const Environment& environment);
 Result execute(const Environment& environment,const Package& package,const Request& request);
 void open_default_apps();
 // If invoked from the installed setup image, hand uninstall to an exact

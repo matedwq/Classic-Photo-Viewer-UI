@@ -31,7 +31,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
         auto request=cpv::install::parse_arguments(args);request.quiet=true;
         if(cpv::install::handoff_uninstall(environment,request)){CoUninitialize();return 0;}
         const auto setup=cpv::install::read_regular_file(cpv::install::executable_path());
-        cpv::install::execute(environment,{payload,setup},request);
+        cpv::install::execute(environment,{payload,setup,cpv::install::embedded::thumbnail()},request);
         cpv::install::cleanup_uninstall_worker(request);CoUninitialize();return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';CoUninitialize();return 2;}
 }

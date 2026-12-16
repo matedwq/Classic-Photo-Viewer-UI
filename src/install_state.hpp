@@ -27,11 +27,13 @@ struct RegistryRecord {
     bool operator==(const RegistryRecord&) const=default;
 };
 struct State {
+    std::uint32_t schema=2;
     std::wstring directory;
     std::string owner;
     Version version{};
     std::uint32_t components=viewer_component;
     bool associations=true;
+    std::vector<std::wstring> thumbnail_extensions;
     std::vector<FileRecord> files;
     std::vector<RegistryRecord> registry;
     std::vector<std::wstring> created_keys;

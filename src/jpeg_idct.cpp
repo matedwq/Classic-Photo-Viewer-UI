@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <stdexcept>
 #if defined(_MSC_VER)
 #include <intrin.h>
 #else
@@ -66,5 +67,37 @@ Samples transform(const Block& c){
     if(avx2_available())return avx2_kernel(c,basis());
 #endif
     return scalar(c);
+}
+Samples reduced(const Block& c,unsigned denominator){
+    if(denominator==1)return transform(c);
+    if(denominator!=2&&denominator!=4&&denominator!=8)
+        throw std::invalid_argument("JPEG reduced IDCT denominator");
+    const unsigned side=8/denominator;
+    if(side==1){Samples result{};result[0]=sample(128.0+c[0]/8.0);return result;}
+    // These are averages of the original cosine basis, not a second
+    // decoder or downsampling of an allocated/clipped full-size block.
+    static const auto tables=[]{
+        std::array<Basis,2> result{};
+        for(unsigned index=0;index<2;++index){
+            const unsigned divisor=2u<<index,n=8/divisor;
+            for(unsigned u=0;u<8;++u)for(unsigned x=0;x<n;++x){
+                // Frequencies at multiples of n have exactly zero average.
+                if(u&&u%n==0)continue;
+                for(unsigned k=0;k<divisor;++k)
+                    result[index][u][x]+=basis()[u][x*divisor+k]/divisor;
+            }
+        }
+        return result;
+    }();
+    const auto& a=tables[denominator==2?0:1];
+    std::array<std::array<double,4>,8> tmp{};
+    for(unsigned v=0;v<8;++v)for(unsigned x=0;x<side;++x)
+        for(unsigned u=0;u<8;++u)tmp[v][x]+=a[u][x]*c[v*8+u];
+    Samples result{};
+    for(unsigned y=0;y<side;++y)for(unsigned x=0;x<side;++x){
+        double sum=0;for(unsigned v=0;v<8;++v)sum+=a[v][y]*tmp[v][x];
+        result[y*side+x]=sample(128.0+sum*0.25);
+    }
+    return result;
 }
 }

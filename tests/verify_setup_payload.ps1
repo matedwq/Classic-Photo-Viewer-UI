@@ -4,6 +4,7 @@ $ErrorActionPreference='Stop'
 $build=(Resolve-Path -LiteralPath $BuildDirectory).Path
 $setup=Join-Path $build 'Release\ClassicPhotoViewerSetup.exe'
 $viewer=Join-Path $build 'Release\ClassicPhotoViewer.exe'
+$thumbnail=Join-Path $build 'Release\ClassicPhotoThumbnail.dll'
 $report=Join-Path $build 'setup-payload.json'
 $info=New-Object System.Diagnostics.ProcessStartInfo
 $info.FileName=$setup
@@ -31,10 +32,13 @@ try {
     $payload=$text | ConvertFrom-Json
     $viewerHash=(Get-FileHash -LiteralPath $viewer -Algorithm SHA256).Hash
     $setupHash=(Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+    $thumbnailHash=(Get-FileHash -LiteralPath $thumbnail -Algorithm SHA256).Hash
     $version=[Diagnostics.FileVersionInfo]::GetVersionInfo($viewer).FileVersion
     if ($payload.viewer_sha256 -ine $viewerHash -or $payload.setup_sha256 -ine $setupHash -or
         $payload.viewer_bytes -ne (Get-Item -LiteralPath $viewer).Length -or
-        $payload.setup_bytes -ne (Get-Item -LiteralPath $setup).Length -or $payload.version -cne $version) {
+        $payload.setup_bytes -ne (Get-Item -LiteralPath $setup).Length -or
+        $payload.thumbnail_sha256 -ine $thumbnailHash -or $payload.thumbnail_bytes -ne (Get-Item -LiteralPath $thumbnail).Length -or
+        $payload.version -cne $version) {
         throw 'Setup contains a different viewer, version or package identity'
     }
     [IO.File]::WriteAllText($report,$text,(New-Object Text.UTF8Encoding($false)))

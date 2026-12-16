@@ -1,0 +1,102 @@
+#include "thumbnail_avif.hpp"
+#include "avif_raster.hpp"
+#include "thumbnail_avif_fixtures.hpp"
+#include <algorithm>
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+
+namespace {
+using B=std::vector<std::uint8_t>;
+unsigned checks{};
+void check(bool ok,const char* why){++checks;if(!ok)throw std::runtime_error(why);}
+template<class F>void rejects(F&& f,const char* why){bool rejected=false;try{f();}catch(const std::runtime_error&){rejected=true;}check(rejected,why);}
+template<class F>void failure(cpv::ThumbnailFailure wanted,F&& f,const char* why){bool rejected=false;try{f();}catch(const cpv::ThumbnailError& e){rejected=e.reason()==wanted;}check(rejected,why);}
+void append(B& a,const B& b){a.insert(a.end(),b.begin(),b.end());}
+void be(B& bytes,unsigned value,unsigned n){while(n)bytes.push_back(static_cast<std::uint8_t>(value>>(8*--n)));}
+B box(std::string_view type,const B& body){B out;be(out,static_cast<unsigned>(body.size()+8),4);out.insert(out.end(),type.begin(),type.end());append(out,body);return out;}
+struct Property {std::string_view type;B body;bool essential{};};
+struct Item {
+    unsigned id{},width{},height{};B config,data;
+    bool hidden{};std::string_view type="av01";
+    std::vector<Property> extra;
+};
+struct Reference {std::string_view type;unsigned from;std::vector<unsigned> to;};
+Item item(unsigned id,unsigned source){
+    using namespace thumbnail_avif_fixture;
+    Item out;out.id=id;out.hidden=id!=1;out.width=32u>>source;out.height=24u>>source;
+    if(source==0){out.config={config0.begin(),config0.end()};out.data={payload0.begin(),payload0.end()};}
+    else if(source==1){out.config={config1.begin(),config1.end()};out.data={payload1.begin(),payload1.end()};}
+    else {out.config={config2.begin(),config2.end()};out.data={payload2.begin(),payload2.end()};}
+    return out;
+}
+B alpha(){const std::string_view type="urn:mpeg:mpegB:cicp:systems:auxiliary:alpha";B out(4);out.insert(out.end(),type.begin(),type.end());out.push_back(0);return out;}
+B container(const std::vector<Item>& items,const std::vector<Reference>& references={},unsigned primary_id=1){
+    B result=box("ftyp",{'a','v','i','f',0,0,0,0,'m','i','f','1'}),meta(4),primary(4),info(4),locations{1,0,0,0,0x44,0},data,properties,associations;
+    be(primary,primary_id,2);append(meta,box("pitm",primary));be(info,static_cast<unsigned>(items.size()),2);be(locations,static_cast<unsigned>(items.size()),2);
+    unsigned property_count=0;
+    for(const auto& value:items){
+        B identity{2,0,0,static_cast<std::uint8_t>(value.hidden)};be(identity,value.id,2);be(identity,0,2);identity.insert(identity.end(),value.type.begin(),value.type.end());identity.push_back(0);append(info,box("infe",identity));
+        be(locations,value.id,2);be(locations,1,2);be(locations,0,2);be(locations,1,2);be(locations,static_cast<unsigned>(data.size()),4);be(locations,static_cast<unsigned>(value.data.size()),4);append(data,value.data);
+        B spatial(4);be(spatial,value.width,4);be(spatial,value.height,4);
+        std::vector<Property> own{{"ispe",spatial,true},{"av1C",value.config,true},{"pixi",{0,0,0,0,1,8},false}};own.insert(own.end(),value.extra.begin(),value.extra.end());
+        be(associations,value.id,2);be(associations,static_cast<unsigned>(own.size()),1);
+        for(const auto& property:own){++property_count;if(property_count>127)throw std::runtime_error("fixture property count");append(properties,box(property.type,property.body));associations.push_back(static_cast<std::uint8_t>(property_count|(property.essential?128:0)));}
+    }
+    append(meta,box("iinf",info));append(meta,box("iloc",locations));append(meta,box("idat",data));
+    B ipma(4);be(ipma,static_cast<unsigned>(items.size()),4);append(ipma,associations);B iprp=box("ipco",properties);append(iprp,box("ipma",ipma));append(meta,box("iprp",iprp));
+    if(!references.empty()){B refs(4);for(const auto& reference:references){B body;be(body,reference.from,2);be(body,static_cast<unsigned>(reference.to.size()),2);for(auto id:reference.to)be(body,id,2);append(refs,box(reference.type,body));}append(meta,box("iref",refs));}
+    append(result,box("meta",meta));return result;
+}
+void pixels(const cpv::Image& image,unsigned width,unsigned height,bool opacity=false){
+    check(image.width==width&&image.height==height&&image.pixels.size()==std::size_t(width)*height*4,"selected native raster geometry");
+    for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x){const auto expected=40+40*(x>=width/2)+80*(y>=height/2);const auto p=(std::size_t(y)*width+x)*4;
+        check(image.pixels[p]==expected&&image.pixels[p+1]==expected&&image.pixels[p+2]==expected&&image.pixels[p+3]==(opacity?expected:255),"independent lossless grayscale/alpha values");}
+}
+bool cancelled(void*)noexcept{return true;}
+}
+int main(){try{
+    auto master=item(1,0),medium=item(2,1),small=item(3,2);
+    const std::vector<Reference> refs{{"thmb",2,{1}},{"thmb",3,{1}}};
+    const auto bytes=container({master,medium,small},refs),before=bytes;
+    const auto primary=cpv::inspect_avif_image(bytes),preview=cpv::inspect_avif_image_item(bytes,2);
+    check(primary.primary_id==1&&primary.width==32&&primary.decode_work_pixels==768&&primary.max_decoded_item_pixels==768,"unchanged primary inspection plus exact work counts");
+    check(preview.primary_id==1&&preview.width==16&&preview.height==12&&preview.decode_work_pixels==192,"selected inspection keeps real primary identity");
+    pixels(cpv::decode_avif_image_primary(bytes),32,24);pixels(cpv::decode_avif_image_item(bytes,2),16,12);
+    auto a=cpv::decode_avif_thumbnail(bytes,7);check(a.embedded&&a.selected_id==3&&a.source_width==32&&a.source_height==24&&a.admitted_work_pixels==48,"smallest suitable embedded preview");pixels(a.image,8,6);
+    a=cpv::decode_avif_thumbnail(bytes,9);check(a.embedded&&a.selected_id==2&&a.admitted_work_pixels==192,"larger edge selects next sufficient preview");pixels(a.image,16,12);
+    a=cpv::decode_avif_thumbnail(bytes,20);check(!a.embedded&&a.selected_id==1&&a.admitted_work_pixels==768,"insufficient preview uses bounded primary");pixels(a.image,32,24);
+    check(bytes==before,"selection and native decode preserve original bytes/pitm");
+    rejects([&]{cpv::inspect_avif_image_item(bytes,0);},"zero selected ID rejected");
+    rejects([&]{cpv::inspect_avif_image_item(bytes,99);},"missing selected item rejected");
+    const auto unlinked=container({master,medium});rejects([&]{cpv::inspect_avif_image_item(unlinked,2);},"unlinked direct item cannot be promoted");
+    a=cpv::decode_avif_thumbnail(unlinked,8);check(!a.embedded,"unlinked optional image ignored");
+    const auto duplicate=container({master,medium},{{"thmb",2,{1}},{"thmb",2,{1}}});
+    rejects([&]{cpv::inspect_avif_image_item(duplicate,2);},"duplicate thumbnail relation rejected");
+    a=cpv::decode_avif_thumbnail(duplicate,8);check(!a.embedded,"duplicate preview relation safely falls back");
+    const auto reversed=container({master,medium},{{"thmb",1,{2}}});rejects([&]{cpv::decode_avif_thumbnail(reversed,8);},"reversed presentation edge is rejected");
+    const auto chain=container({master,medium,small},{{"thmb",2,{1}},{"thmb",3,{2}}});
+    rejects([&]{cpv::inspect_avif_image_item(chain,2);},"nested thumbnail relation is not selected");
+    a=cpv::decode_avif_thumbnail(chain,8);check(!a.embedded,"thumbnail chain preserves primary fallback");
+    auto hidden=master;hidden.hidden=true;rejects([&]{cpv::decode_avif_thumbnail(container({hidden,medium},{{"thmb",2,{1}}}),8);},"hidden real primary rejected even with preview");
+    auto unknown=medium;unknown.extra.push_back({"zzzz",{1},true});a=cpv::decode_avif_thumbnail(container({master,unknown},{{"thmb",2,{1}}}),8);check(!a.embedded,"unknown essential preview semantics fall back");
+    unknown.extra.back().essential=false;a=cpv::decode_avif_thumbnail(container({master,unknown},{{"thmb",2,{1}}}),8);check(a.embedded,"unknown nonessential property follows native policy");
+    auto mismatch=medium;++mismatch.width;a=cpv::decode_avif_thumbnail(container({master,mismatch},{{"thmb",2,{1}}}),8);check(!a.embedded,"AV1/ispe mismatch cannot be selected");
+    auto corrupt=medium;corrupt.data.resize(13);corrupt.data[8]=4;
+    const auto broken=container({master,corrupt},{{"thmb",2,{1}}});
+    a=cpv::decode_avif_thumbnail(broken,8);check(!a.embedded&&a.admitted_work_pixels==960,"failed optional entropy decode is charged before fallback");pixels(a.image,32,24);
+    cpv::ThumbnailLimits limited;limited.source_pixels=400;
+    a=cpv::decode_avif_thumbnail(bytes,9,limited);check(a.embedded,"preview avoids primary decoded-pixel cap");
+    failure(cpv::ThumbnailFailure::budget,[&]{cpv::decode_avif_thumbnail(bytes,20,limited);},"primary fallback still enforces raster budget");
+    limited.decode_work_pixels=200;failure(cpv::ThumbnailFailure::budget,[&]{cpv::decode_avif_thumbnail(broken,8,limited);},"failed preview cannot reset the work budget");
+    limited={};limited.metadata_entries=8;failure(cpv::ThumbnailFailure::budget,[&]{cpv::decode_avif_thumbnail(bytes,8,limited);},"metadata inventory budget");
+    failure(cpv::ThumbnailFailure::cancelled,[&]{cpv::decode_avif_thumbnail(bytes,8,{}, {cancelled,nullptr});},"cancellation before parsing");
+    auto main_alpha=item(4,0),preview_alpha=item(5,1);main_alpha.extra.push_back({"auxC",alpha(),true});preview_alpha.extra.push_back({"auxC",alpha(),true});
+    const auto transparent=container({master,medium,main_alpha,preview_alpha},{{"thmb",2,{1}},{"auxl",4,{1}},{"auxl",5,{2}}});
+    a=cpv::decode_avif_thumbnail(transparent,8);check(a.embedded&&a.admitted_work_pixels==384,"independent thumbnail alpha is admitted and charged");pixels(a.image,16,12,true);
+    const auto missing_alpha=container({master,medium,main_alpha},{{"thmb",2,{1}},{"auxl",4,{1}}});a=cpv::decode_avif_thumbnail(missing_alpha,8);check(!a.embedded,"preview cannot silently drop primary opacity");pixels(a.image,32,24,true);
+    master.extra.push_back({"irot",{1},true});medium.extra.push_back({"irot",{1},true});
+    a=cpv::decode_avif_thumbnail(container({master,medium},{{"thmb",2,{1}}}),8);check(a.embedded&&a.image.width==12&&a.image.height==16,"selected native rotation is applied before shared resize");
+    check(a.image.pixels[0]==80&&a.image.pixels[(std::size_t(15)*12+11)*4]==120,"independent quarter-turn corner mapping");
+    std::cout<<"thumbnail_avif_tests: "<<checks<<" checks PASS\n";return 0;
+}catch(const std::exception& e){std::cerr<<"thumbnail_avif_tests: "<<e.what()<<'\n';return 1;}}

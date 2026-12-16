@@ -1,12 +1,13 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.0.5.1')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.0.5.2')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedExeSHA256,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedSetupSHA256,
+    [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedThumbnailSHA256,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedSourceManifestSHA256,
     [Parameter(Mandatory=$true)][string]$ArtifactDirectory,
     [string]$ExpectedPlanPath,
@@ -30,7 +31,7 @@ $utf8=New-Object System.Text.UTF8Encoding($false)
 $reportPath=Join-Path $env:GITHUB_WORKSPACE 'publish-stable-result.json'
 $report=[ordered]@{schema_version=1;status='VALIDATING';version=$version;qualified_run=$QualifiedRun;
     qualified_revision=$QualifiedRevision;previous_main=$PreviousMain;exe_sha256=$ExpectedExeSHA256;
-    setup_sha256=$ExpectedSetupSHA256;source_manifest_sha256=$ExpectedSourceManifestSHA256;plan_only=[bool]$PlanOnly;assets=@()}
+    setup_sha256=$ExpectedSetupSHA256;thumbnail_sha256=$ExpectedThumbnailSHA256;source_manifest_sha256=$ExpectedSourceManifestSHA256;plan_only=[bool]$PlanOnly;assets=@()}
 function Save-Publication {
     [IO.File]::WriteAllText($reportPath,(ConvertTo-Json -InputObject $report -Depth 12)+[char]10,$utf8)
 }
@@ -395,6 +396,25 @@ $windowsGates=@(
     'Independent native properties same-run fixture qualification (Windows)'
 )
 
+# P7 retains every P6 gate and adds the exact thumbnail and published-upgrade evidence.
+$linuxGates += @(
+    'Native thumbnail bounded decoder qualification (Linux)',
+    'ASan UBSan and leak qualification of native thumbnails',
+    'Verify thumbnail reference tool capabilities (Linux)',
+    'Independent base thumbnail reference qualification (Linux)',
+    'Independent HEIF thumbnail reference qualification (Linux)',
+    'Independent AVIF thumbnail reference qualification (Linux)'
+)
+$windowsGates += @(
+    'Native thumbnail DLL PE and export qualification',
+    'Published P6 to P7 native upgrade qualification',
+    'Native thumbnail COM and bounded decoder qualification (Windows)',
+    'Native base thumbnail COM and source protection qualification (Windows)',
+    'Native HEIF thumbnail COM and source protection qualification (Windows)',
+    'Native AVIF thumbnail COM and source protection qualification (Windows)',
+    'Native thumbnail isolated Shell and cache qualification (Windows)'
+)
+
 Save-Publication
 $savedEnvironment=@{}
 $environmentNames=@('GIT_CONFIG_COUNT','GIT_CONFIG_KEY_0','GIT_CONFIG_VALUE_0','GIT_CONFIG_NOSYSTEM','GIT_CONFIG_GLOBAL',
@@ -406,7 +426,7 @@ try {
     $source=Join-Path $artifact 'source'
     [void](Assert-Plain $source $true)
     $rootEntries=@(Get-ChildItem -LiteralPath $artifact -Force)
-    if ((($rootEntries.Name | Sort-Object) -join '|') -cne 'candidate.json|ClassicPhotoViewer.exe|ClassicPhotoViewerSetup.exe|release-pe.json|setup-pe.json|source|source-manifest.json') { throw 'Qualified artifact root inventory mismatch' }
+    if ((($rootEntries.Name | Sort-Object) -join '|') -cne 'candidate.json|ClassicPhotoThumbnail.dll|ClassicPhotoViewer.exe|ClassicPhotoViewerSetup.exe|release-pe.json|setup-pe.json|source|source-manifest.json|thumbnail-pe.json') { throw 'Qualified artifact root inventory mismatch' }
     foreach ($entry in $rootEntries) { [void](Assert-Plain $entry.FullName ($entry.Name -ceq 'source')) }
     $manifestPath=Join-Path $artifact 'source-manifest.json'
     if ((Digest $manifestPath) -cne $ExpectedSourceManifestSHA256) { throw 'Pinned source manifest SHA256 mismatch' }
@@ -427,6 +447,13 @@ try {
         $candidate.setup_bytes -ne (Get-Item -LiteralPath $setup).Length -or $setupPe.role -cne 'Setup' -or
         $setupPe.status -cne 'PASS' -or $setupPe.version -cne $Version -or $setupPe.sha256 -ine $ExpectedSetupSHA256 -or
         $setupPe.original_filename -cne 'ClassicPhotoViewerSetup.exe' -or $setupPe.architecture -cne 'AMD64') { throw 'Qualified native Setup identity mismatch' }
+    $thumbnail=Join-Path $artifact 'ClassicPhotoThumbnail.dll'
+    $thumbnailPe=Get-Content -LiteralPath (Join-Path $artifact 'thumbnail-pe.json') -Raw | ConvertFrom-Json
+    if ($candidate.thumbnail_sha256 -cne $ExpectedThumbnailSHA256 -or (Digest $thumbnail) -cne $ExpectedThumbnailSHA256 -or
+        $candidate.thumbnail_bytes -ne (Get-Item -LiteralPath $thumbnail).Length -or $thumbnailPe.role -cne 'Thumbnail' -or
+        $thumbnailPe.status -cne 'PASS' -or $thumbnailPe.version -cne $Version -or $thumbnailPe.sha256 -ine $ExpectedThumbnailSHA256 -or
+        $thumbnailPe.original_filename -cne 'ClassicPhotoThumbnail.dll' -or $thumbnailPe.architecture -cne 'AMD64' -or
+        ($thumbnailPe.exports -join ',') -cne 'DllCanUnloadNow,DllGetClassObject') { throw 'Qualified native thumbnail DLL identity mismatch' }
     $rows=Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
     if ($rows -isnot [array] -or $rows.Count -lt 200) { throw 'Source manifest must be a nonempty JSON array of source-file records' }
     $expected=New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
@@ -454,7 +481,8 @@ try {
     foreach ($required in @('CMakeLists.txt','README.md','LICENSE','.gitignore','src/main.cpp','src/image_decode.cpp',
         'src/avif_container.cpp','src/avif_direct.cpp','src/avif_raster.cpp','src/avif_transform.cpp',
         'src/packed_graphics.hpp','src/packed_app_icon.hpp','src/emit_app_icon.cpp','src/install_engine.cpp',
-        'src/update_dialog.cpp','tools/embed_install_payload.cpp')) {
+        'src/update_dialog.cpp','src/thumbnail_core.cpp','src/thumbnail_admission.cpp','src/thumbnail_decode.cpp',
+        'src/thumbnail_avif.cpp','src/thumbnail_provider.cpp','src/thumbnail_version.rc.in','tools/embed_install_payload.cpp')) {
         if (!$expected.ContainsKey($required)) { throw "Missing production source: $required" }
     }
     $run=Api ('/actions/runs/'+$QualifiedRun)
@@ -496,6 +524,7 @@ try {
     $report.source_files=$rows.Count
     $report.exe_bytes=$candidate.exe_bytes
     $report.setup_bytes=$candidate.setup_bytes
+    $report.thumbnail_bytes=$candidate.thumbnail_bytes
     $report.source_artifact_digest=$artifacts[0].digest
     $report.native_artifact_id=$nativeEvidence.id
     $report.native_artifact_digest=$nativeEvidence.digest
@@ -580,6 +609,12 @@ try {
     if (!$?) { throw 'Fresh native Setup PE inspection failed' }
     $checkedSetup=Get-Content -LiteralPath $freshSetupPe -Raw | ConvertFrom-Json
     if ($checkedSetup.sha256 -ine $ExpectedSetupSHA256 -or $checkedSetup.status -cne 'PASS') { throw 'Fresh native Setup identity mismatch' }
+    $freshThumbnailPe=Join-Path $work 'verified-thumbnail-pe.json'
+    & $peScript -Exe $thumbnail -Report $freshThumbnailPe -ExpectedVersion $Version -Role Thumbnail
+    if (!$?) { throw 'Fresh native thumbnail PE inspection failed' }
+    $checkedThumbnail=Get-Content -LiteralPath $freshThumbnailPe -Raw | ConvertFrom-Json
+    if ($checkedThumbnail.sha256 -ine $ExpectedThumbnailSHA256 -or $checkedThumbnail.status -cne 'PASS' -or
+        ($checkedThumbnail.exports -join ',') -cne 'DllCanUnloadNow,DllGetClassObject') { throw 'Fresh native thumbnail identity mismatch' }
     $treeId=(Invoke-GitChecked write-tree).Trim()
     $when=[DateTimeOffset]::Parse([string]$qualifiedWindows.completed_at,[Globalization.CultureInfo]::InvariantCulture)
     $timestamp=$when.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'",[Globalization.CultureInfo]::InvariantCulture)
@@ -596,6 +631,7 @@ try {
         ('Source-Manifest-SHA256: '+$ExpectedSourceManifestSHA256)
         ('EXE-SHA256: '+$ExpectedExeSHA256)
         ('Setup-SHA256: '+$ExpectedSetupSHA256)
+        ('Thumbnail-SHA256: '+$ExpectedThumbnailSHA256)
     ) -join "`n"
     
     [IO.File]::WriteAllText($message,$commitText+"`n",$utf8)
@@ -612,20 +648,25 @@ try {
     $setupAsset=Join-Path $assetDirectory 'ClassicPhotoViewerSetup.exe'
     Copy-Item -LiteralPath $setup -Destination $setupAsset
     if ((Digest $setupAsset) -cne $ExpectedSetupSHA256) { throw 'Prepared Setup asset identity mismatch' }
+    $thumbnailAsset=Join-Path $assetDirectory ('ClassicPhotoThumbnail-'+$version+'-windows-x64.dll')
+    Copy-Item -LiteralPath $thumbnail -Destination $thumbnailAsset
+    if ((Digest $thumbnailAsset) -cne $ExpectedThumbnailSHA256) { throw 'Prepared thumbnail asset identity mismatch' }
     $checksums=Join-Path $assetDirectory 'SHA256SUMS.txt'
     [IO.File]::WriteAllText($checksums,($ExpectedExeSHA256+'  '+[IO.Path]::GetFileName($exeAsset)+"`n"+
-        $ExpectedSetupSHA256+'  ClassicPhotoViewerSetup.exe'+"`n"+$archiveHash+'  '+[IO.Path]::GetFileName($archive)+"`n"),$utf8)
+        $ExpectedSetupSHA256+'  ClassicPhotoViewerSetup.exe'+"`n"+
+        $ExpectedThumbnailSHA256+'  '+[IO.Path]::GetFileName($thumbnailAsset)+"`n"+$archiveHash+'  '+[IO.Path]::GetFileName($archive)+"`n"),$utf8)
     $assets=@(
         [pscustomobject]@{name='ClassicPhotoViewerSetup.exe';path=$setupAsset;content_type='application/octet-stream';sha256=$ExpectedSetupSHA256;bytes=(Get-Item -LiteralPath $setupAsset).Length}
         [pscustomobject]@{name=[IO.Path]::GetFileName($exeAsset);path=$exeAsset;content_type='application/octet-stream';sha256=$ExpectedExeSHA256;bytes=(Get-Item -LiteralPath $exeAsset).Length}
+        [pscustomobject]@{name=[IO.Path]::GetFileName($thumbnailAsset);path=$thumbnailAsset;content_type='application/octet-stream';sha256=$ExpectedThumbnailSHA256;bytes=(Get-Item -LiteralPath $thumbnailAsset).Length}
         [pscustomobject]@{name=[IO.Path]::GetFileName($archive);path=$archive;content_type='application/zip';sha256=$archiveHash;bytes=(Get-Item -LiteralPath $archive).Length}
         [pscustomobject]@{name='SHA256SUMS.txt';path=$checksums;content_type='text/plain';sha256=(Digest $checksums);bytes=(Get-Item -LiteralPath $checksums).Length}
     )
-    $qualificationText='The released executable is the exact clean-source binary used by the successful Windows FULL production, GUI, read-only, ACL, properties and PE qualification. Linux FULL regression, independent AVIF pixels, production dispatch, large-image performance and ASan/UBSan gates also passed.'
+    $qualificationText='The released viewer, Setup and thumbnail DLL are the exact clean-source binaries used by the successful Windows FULL qualification. It includes production GUI, installation/update, COM lifetime and independent pixels, isolated Windows thumbnail cache, source read-only/ACL/ADS and PE/import/export checks. Linux FULL regression, independent image and thumbnail fixtures, production dispatch, large-image performance and AVIF ASan/UBSan gates also passed.'
     $qualificationLinks='Qualification: '+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/actions/runs/'+$QualifiedRun
     
     $body=@(
-        ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64). Native per-user installation, documented file-type registration, repair and uninstall; approved Update dialog with verified download, explicit Reload and same-photo reopening. Portable single EXE remains available. Native C++23, static C++ runtime and no external production codec DLLs.')
+        ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64). Native Explorer thumbnails are available as an optional Setup component, using shared native image decoders and the Windows thumbnail cache. Existing component choices and foreign per-user handlers are preserved. Native per-user installation, repair, uninstall and verified Update with explicit Reload/same-photo reopening remain available. Portable viewer remains a single EXE; C++23 and static C++ runtime.')
         'AVIS animation and interframes, multilayer or progressive selections, nested grids, premultiplied alpha, and full ICC/HDR color mapping are outside the qualified AVIF support.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')
         $qualificationText
@@ -635,6 +676,7 @@ try {
         ('Qualified source manifest SHA256: '+$ExpectedSourceManifestSHA256)
         ('Executable SHA256: '+$ExpectedExeSHA256)
         ('Setup SHA256: '+$ExpectedSetupSHA256)
+        ('Thumbnail DLL SHA256: '+$ExpectedThumbnailSHA256)
         ('Source ZIP SHA256: '+$archiveHash)
     ) -join "`n`n"
     $report.commit=$commit;$report.tree=$treeId;$report.commit_time=$timestamp
@@ -645,9 +687,9 @@ try {
         [void](Assert-Plain $ExpectedPlanPath)
         $plan=Get-Content -LiteralPath $ExpectedPlanPath -Raw | ConvertFrom-Json
         if ($plan.schema_version -ne $report.schema_version -or !$plan.plan_only -or $plan.status -cnotin @('READY','PUBLISHED_VERIFIED') -or
-            @($plan.assets).Count -ne 4) { throw 'A successful immutable publication plan is required' }
-        foreach ($field in @('version','qualified_run','qualified_revision','previous_main','exe_sha256','setup_sha256',
-            'source_manifest_sha256','qualified_attempt','artifact_id','source_files','exe_bytes','setup_bytes','source_artifact_digest',
+            @($plan.assets).Count -ne 5) { throw 'A successful immutable publication plan is required' }
+        foreach ($field in @('version','qualified_run','qualified_revision','previous_main','exe_sha256','setup_sha256','thumbnail_sha256',
+            'source_manifest_sha256','qualified_attempt','artifact_id','source_files','exe_bytes','setup_bytes','thumbnail_bytes','source_artifact_digest',
             'commit','tree','commit_time','release_name','release_body','native_artifact_id','native_artifact_digest')) {
             if ([string]$plan.$field -cne [string]$report[$field]) { throw "Publication differs from verified plan: $field" }
         }
@@ -673,7 +715,7 @@ try {
             if (!($release.draft -and $asset.state -ceq 'starter' -and $asset.size -eq 0)) { Verify-Asset $asset $match[0] }
         }
         if (!$release.draft) {
-            if ($main -cne $commit -or $null -eq $tag -or $existingAssets.Count -ne 4) { throw 'Published stable release is incomplete or main changed' }
+            if ($main -cne $commit -or $null -eq $tag -or $existingAssets.Count -ne 5) { throw 'Published stable release is incomplete or main changed' }
             Verify-RemoteTree $commit $treeId
             Recheck-Qualification
             $report.release_id=$release.id;$report.release_url=$release.html_url;$report.status='PUBLISHED_VERIFIED'
@@ -708,7 +750,7 @@ try {
     Assert-Release $release $commit $body
     foreach ($asset in $assets) { Ensure-Asset $release $asset }
     $uploaded=@(Api-Pages ('/releases/'+$release.id+'/assets'))
-    if ($uploaded.Count -ne 4) { throw 'Stable release requires exactly portable EXE, native Setup, source ZIP and SHA256SUMS' }
+    if ($uploaded.Count -ne 5) { throw 'Stable release requires exactly portable EXE, native Setup, native thumbnail DLL, source ZIP and SHA256SUMS' }
     foreach ($expectedAsset in $assets) {
         $match=@($uploaded | Where-Object { $_.name -ceq $expectedAsset.name })
         if ($match.Count -ne 1) { throw 'Stable asset inventory mismatch' }

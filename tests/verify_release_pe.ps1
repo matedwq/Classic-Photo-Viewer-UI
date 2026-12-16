@@ -59,10 +59,35 @@ $allowed=@('KERNEL32.DLL','KERNELBASE.DLL','NTDLL.DLL','USER32.DLL','GDI32.DLL',
 foreach ($dll in $imports) {
     if ($dll -notin $allowed -and $dll -notmatch '^API-MS-WIN-CORE-[A-Z0-9-]+\.DLL$') { throw "Unexpected production DLL import: $dll" }
 }
+$exports=@()
+if ($Role -eq 'Thumbnail') {
+    $exportRva=U32 ($opt+112);$exportSize=U32 ($opt+116)
+    if (!$exportRva -or $exportSize -lt 40) { throw 'Missing native COM exports' }
+    $directory=RvaToOffset $exportRva
+    $functionCount=U32 ($directory+20);$nameCount=U32 ($directory+24)
+    if ($functionCount -ne 2 -or $nameCount -ne 2) { throw 'Thumbnail DLL must export exactly two COM entry points' }
+    $functions=U32 ($directory+28);$names=U32 ($directory+32);$ordinals=U32 ($directory+36)
+    $exportOrdinals=@()
+    for ($i=0;$i -lt 2;$i++) {
+        $n=RvaToOffset (U32 (RvaToOffset ([uint32]($names+4*$i))))
+        $end=$n
+        while ($end -lt $b.Length -and ($end-$n) -lt 80 -and $b[$end] -ne 0) { $end++ }
+        if ($end -eq $b.Length -or ($end-$n) -ge 80) { throw 'Unterminated COM export name' }
+        $exports += [Text.Encoding]::ASCII.GetString($b,$n,$end-$n)
+        $ordinal=U16 (RvaToOffset ([uint32]($ordinals+2*$i)))
+        if ($ordinal -ge $functionCount) { throw 'COM export ordinal outside function table' }
+        if ($exportOrdinals -contains $ordinal) { throw 'COM exports alias the same ordinal and leave an unnamed entry' }
+        $exportOrdinals += $ordinal
+        $functionRva=U32 (RvaToOffset ([uint32]($functions+4*$ordinal)))
+        if (!$functionRva -or ($functionRva -ge $exportRva -and [uint64]$functionRva -lt ([uint64]$exportRva+$exportSize))) { throw 'Missing or forwarded COM export' }
+        [void](RvaToOffset $functionRva)
+    }
+    if ((($exports | Sort-Object) -join ',') -cne 'DllCanUnloadNow,DllGetClassObject') { throw 'Unexpected native COM export surface' }
+}
 $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($path)
 if ($v.FileVersion -ne $ExpectedVersion -or $v.ProductVersion -ne $ExpectedVersion -or $v.FileMajorPart -ne $expected.Major -or $v.FileMinorPart -ne $expected.Minor -or $v.FileBuildPart -ne $expected.Build -or $v.FilePrivatePart -ne $expectedRevision -or $v.ProductMajorPart -ne $expected.Major -or $v.ProductMinorPart -ne $expected.Minor -or $v.ProductBuildPart -ne $expected.Build -or $v.ProductPrivatePart -ne $expectedRevision -or $v.CompanyName -ne 'matedwq' -or $v.ProductName -ne 'Classic Photo Viewer UI' -or $v.OriginalFilename -cne $originalName) { throw "Version/role metadata mismatch: $($v.FileVersion), $($v.ProductVersion), $($v.CompanyName), $($v.ProductName), $($v.OriginalFilename)" }
 $isDll=((U16 ($pe+22)) -band 0x2000) -ne 0
 if ($isDll -ne ($Role -eq 'Thumbnail')) { throw 'PE application/DLL role mismatch' }
-$result=[ordered]@{file=[IO.Path]::GetFileName($path);role=$Role;original_filename=$v.OriginalFilename;version=$v.FileVersion;product_version=$v.ProductVersion;author=$v.CompanyName;architecture='AMD64';pe='PE32+';subsystem='Windows GUI';bytes=$b.Length;sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash;imports=@($imports|Sort-Object -Unique);delay_imports=0;status='PASS'}
+$result=[ordered]@{file=[IO.Path]::GetFileName($path);role=$Role;original_filename=$v.OriginalFilename;version=$v.FileVersion;product_version=$v.ProductVersion;author=$v.CompanyName;architecture='AMD64';pe='PE32+';subsystem='Windows GUI';bytes=$b.Length;sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash;imports=@($imports|Sort-Object -Unique);exports=@($exports|Sort-Object);delay_imports=0;status='PASS'}
 $result|ConvertTo-Json -Depth 4|Set-Content -LiteralPath $Report -Encoding UTF8
 Write-Output ("Release candidate PE: version {0}; AMD64 PE32+ GUI; {1} bytes; imports {2}; PASS" -f $v.FileVersion,$b.Length,($imports -join ', '))

@@ -1,0 +1,157 @@
+#include "thumbnail_decode.hpp"
+#include "thumbnail_test_fixtures.hpp"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <iostream>
+#include <stdexcept>
+namespace {
+unsigned checks=0;
+void check(bool v,const char* text){++checks;if(!v)throw std::runtime_error(text);}
+template<class F> void reject(F action){try{action();}catch(const std::exception&){++checks;return;}throw std::runtime_error("bad thumbnail accepted");}
+template<class F> void reject_budget(F action){
+    try{action();}catch(const cpv::ThumbnailError& e){check(e.reason()==cpv::ThumbnailFailure::budget,"TIFF fallback remains raster-bounded");return;}
+    throw std::runtime_error("over-budget TIFF primary accepted");
+}
+using Bytes=thumbnail_fixture::Bytes;
+void put(Bytes& b,std::size_t p,std::uint64_t value,unsigned size,bool little){
+    for(unsigned i=0;i<size;++i)b[p+(little?i:size-1-i)]=static_cast<std::uint8_t>(value>>(8*i));
+}
+std::uint64_t get(const Bytes& b,std::size_t p,unsigned size,bool little){
+    std::uint64_t value=0;for(unsigned i=0;i<size;++i)value|=std::uint64_t(b[p+(little?i:size-1-i)])<<(8*i);return value;
+}
+// Authored uncompressed TIFFs: 8x8 primary, 4x4 reduced IFD. The quadrant
+// alpha values are 0/128/64/255, and primary/preview encode the same image.
+Bytes tiff_pair(unsigned main_alpha,unsigned preview_alpha,bool big=false,bool little=true){
+    const unsigned field=big?8:4,count_bytes=big?8:2,entry_bytes=big?20:12,header=big?16:8;
+    const unsigned counts[]{11u+(main_alpha!=0),11u+(preview_alpha!=0)};
+    const auto aligned=[&](unsigned n){const unsigned a=big?8:2;return (n+a-1)/a*a;};
+    const unsigned first=header,second=aligned(first+count_bytes+counts[0]*entry_bytes+field);
+    Bytes b(aligned(second+count_bytes+counts[1]*entry_bytes+field));b[0]=b[1]=little?'I':'M';
+    put(b,2,big?43:42,2,little);if(big){put(b,4,8,2,little);put(b,8,first,8,little);}else put(b,4,first,4,little);
+    constexpr std::array<std::array<unsigned,4>,4> rgba{{{255,0,77,0},{255,0,0,128},{0,255,0,64},{255,255,255,255}}};
+    for(unsigned layer=0;layer<2;++layer){
+        const unsigned alpha=layer?preview_alpha:main_alpha,w=layer?4:8,spp=alpha?4:3,offset=layer?second:first;
+        const auto pixels=static_cast<unsigned>(b.size());
+        for(unsigned y=0;y<w;++y)for(unsigned x=0;x<w;++x){
+            const auto& color=rgba[(y>=w/2?2:0)+(x>=w/2?1:0)];
+            for(unsigned c=0;c<spp;++c)b.push_back(static_cast<std::uint8_t>(c<3&&alpha==1?(color[c]*color[3]+127)/255:color[c]));
+        }
+        struct Tag{unsigned id,type;std::vector<unsigned> values;};
+        std::vector<Tag> tags{{254,4,{layer}},{256,4,{w}},{257,4,{w}},{258,3,std::vector<unsigned>(spp,8)},
+            {259,3,{1}},{262,3,{2}},{273,4,{pixels}},{274,3,{1}},{277,3,{spp}},{278,4,{w}},{279,4,{w*w*spp}}};
+        if(alpha)tags.push_back({338,3,{alpha}});
+        put(b,offset,tags.size(),count_bytes,little);
+        for(unsigned i=0;i<tags.size();++i){
+            const auto& tag=tags[i];const unsigned p=offset+count_bytes+i*entry_bytes,size=tag.type==3?2:4;
+            put(b,p,tag.id,2,little);put(b,p+2,tag.type,2,little);put(b,p+4,tag.values.size(),field,little);
+            unsigned value=p+4+field;
+            if(tag.values.size()*size>field){value=static_cast<unsigned>(b.size());put(b,p+4+field,value,field,little);b.resize(b.size()+tag.values.size()*size);}
+            for(unsigned k=0;k<tag.values.size();++k)put(b,value+k*size,tag.values[k],size,little);
+        }
+        put(b,offset+count_bytes+tags.size()*entry_bytes,layer?0:second,field,little);
+    }
+    return b;
+}
+std::size_t tiff_tag(const Bytes& b,bool primary,unsigned tag){
+    const bool little=b[0]=='I',big=get(b,2,2,little)==43;
+    const unsigned field=big?8:4,count_bytes=big?8:2,entry_bytes=big?20:12;
+    auto p=get(b,big?8:4,field,little);auto count=get(b,p,count_bytes,little);
+    if(!primary){p=get(b,p+count_bytes+count*entry_bytes,field,little);count=get(b,p,count_bytes,little);}
+    for(unsigned i=0;i<count;++i){const auto entry=p+count_bytes+i*entry_bytes;if(get(b,entry,2,little)==tag)return static_cast<std::size_t>(entry);}
+    throw std::runtime_error("test TIFF tag unavailable");
+}
+Bytes tiff_reference(bool alpha=true){
+    const std::array<std::array<unsigned,4>,4> bgra{{{alpha?0u:77u,0,alpha?0u:255u,alpha?0u:255u},
+        {0,0,alpha?128u:255u,alpha?128u:255u},{0,alpha?64u:255u,0,alpha?64u:255u},{255,255,255,255}}};
+    Bytes out;for(unsigned y=0;y<4;++y)for(unsigned x=0;x<4;++x)
+        for(auto value:bgra[(y>=2?2:0)+(x>=2?1:0)])out.push_back(static_cast<std::uint8_t>(value));
+    return out;
+}
+}
+int main(){try{
+    using namespace thumbnail_fixture;
+    const auto input=bmp();const auto copy=input;
+    auto result=cpv::decode_thumbnail(input,1024);
+    check(result.bitmap.width==3&&result.bitmap.height==2,"BMP no upscale");
+    check(result.info.path=="bmp-native"&&!result.bitmap.has_alpha,"BMP selected native");
+    for(std::size_t p=0;p<result.bitmap.pixels.size();p+=4)
+        check(result.bitmap.pixels[p]==12&&result.bitmap.pixels[p+1]==34&&result.bitmap.pixels[p+2]==56&&result.bitmap.pixels[p+3]==255,"BMP independent pixels");
+    check(input==copy,"source remains immutable");
+    const auto rgba=png();result=cpv::decode_thumbnail(rgba,3);
+    const Bytes expected{0,0,255,255,0,0,0,0,0,128,0,128,128,128,128,128,0,0,0,255,64,64,0,64};
+    check(result.bitmap.pixels==expected&&result.bitmap.has_alpha,"PNG premultiplication and hidden RGB");
+    for(unsigned orientation=1;orientation<=8;++orientation){
+        result=cpv::decode_thumbnail(jpeg_exif(jpeg(17,9),orientation),17);
+        check(result.info.orientation==orientation,"JPEG Exif orientation metadata");
+        check(result.bitmap.width==(orientation<5?17u:9u)&&result.bitmap.height==(orientation<5?9u:17u),"JPEG oriented geometry");
+    }
+    reject([&]{(void)cpv::decode_thumbnail(jpeg_exif(jpeg(17,9),9),17);});
+    auto large=jpeg(8000,6000);const auto start=std::chrono::steady_clock::now();
+    result=cpv::decode_thumbnail(large,256);
+    const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    check(result.info.path=="jpeg-reduced-idct"&&result.info.jpeg_denominator==8,"48 MP native reduced path");
+    check(result.info.decoded_width==1000&&result.info.decoded_height==750,"48 MP avoids full raster");
+    check(result.bitmap.width==256&&result.bitmap.height==192,"48 MP output aspect");
+    for(std::size_t p=0;p<result.bitmap.pixels.size();p+=4)
+        check(result.bitmap.pixels[p]==128&&result.bitmap.pixels[p+1]==128&&result.bitmap.pixels[p+2]==128&&result.bitmap.pixels[p+3]==255,"48 MP independently constant raster");
+    const auto preview=jpeg(400,300);
+    const auto preview_source=jpeg_exif(large,1,preview);
+    result=cpv::decode_thumbnail(preview_source,256);
+    check(result.info.path=="jpeg-exif-preview"&&result.info.admitted_work_pixels==120000,"validated suitable JPEG preview");
+    result=cpv::decode_thumbnail(jpeg_exif(large,1,jpeg(400,200)),256);
+    check(result.info.path=="jpeg-reduced-idct","cropped/aspect-mismatched preview not selected");
+    result=cpv::decode_thumbnail(jpeg_exif(large,1,jpeg(40,30)),256);
+    check(result.info.path=="jpeg-reduced-idct","undersized preview not selected");
+    for(bool big:{false,true})for(bool little:{false,true}){
+        for(unsigned alpha:{1u,2u}){
+            const auto tiff=tiff_pair(2,alpha,big,little),original=tiff;
+            const auto thumbnail=cpv::decode_thumbnail(tiff,4);
+            check(thumbnail.info.path=="tiff-reduced-ifd"&&thumbnail.info.decoded_width==4&&thumbnail.info.admitted_work_pixels==16,"valid TIFF alpha preview selected");
+            check(thumbnail.bitmap.has_alpha&&thumbnail.bitmap.pixels==tiff_reference(),"associated/unassociated TIFF semantic alpha");
+            check(tiff==original,"TIFF selection does not rewrite source");
+        }
+        const auto opaque=tiff_pair(2,0,big,little);
+        auto thumbnail=cpv::decode_thumbnail(opaque,4);
+        check(thumbnail.info.path=="tiff-native"&&thumbnail.info.decoded_width==8&&thumbnail.info.admitted_work_pixels==64,"opaque TIFF preview cannot replace alpha primary");
+        check(thumbnail.bitmap.has_alpha&&thumbnail.bitmap.pixels==tiff_reference(),"TIFF fallback preserves exact alpha");
+        thumbnail=cpv::decode_thumbnail(tiff_pair(0,2,big,little),4);
+        check(thumbnail.info.path=="tiff-native"&&!thumbnail.bitmap.has_alpha&&thumbnail.bitmap.pixels==tiff_reference(false),"alpha TIFF preview cannot invent primary transparency");
+        auto cap=cpv::ThumbnailLimits{};cap.source_pixels=63;
+        reject_budget([&]{(void)cpv::decode_thumbnail(opaque,4,cap);});
+        thumbnail=cpv::decode_thumbnail(tiff_pair(2,2,big,little),4,cap);
+        check(thumbnail.info.path=="tiff-reduced-ifd"&&thumbnail.bitmap.pixels==tiff_reference(),"compatible preview avoids over-budget primary");
+        for(unsigned mutation=0;mutation<8;++mutation){
+            auto broken=tiff_pair(2,2,big,little);const unsigned field=big?8:4;
+            const auto extra=tiff_tag(broken,false,338);
+            if(mutation==0)put(broken,extra+2,4,2,little); // ExtraSamples must be SHORT
+            if(mutation==1)put(broken,extra+4,2,field,little); // exactly one alpha sample
+            if(mutation==2)put(broken,extra+4+field,0,2,little); // unspecified extra is not alpha
+            if(mutation==3)put(broken,extra+4+field,3,2,little); // reserved alpha interpretation
+            if(mutation==4)put(broken,tiff_tag(broken,false,277)+4+field,3,2,little);
+            if(mutation==5)put(broken,tiff_tag(broken,false,258)+4,3,field,little);
+            if(mutation==6)put(broken,tiff_tag(broken,false,258)+2,13,2,little);
+            if(mutation==7)put(broken,tiff_tag(broken,false,274),339,2,little); // bad SampleFormat count
+            thumbnail=cpv::decode_thumbnail(broken,4);
+            check(thumbnail.info.path=="tiff-native"&&thumbnail.bitmap.pixels==tiff_reference(),"malformed TIFF preview alpha falls back without loss");
+            reject_budget([&]{(void)cpv::decode_thumbnail(broken,4,cap);});
+        }
+        auto broken=tiff_pair(2,2,big,little);
+        put(broken,tiff_tag(broken,true,338)+4+(big?8:4),0,2,little);
+        reject([&]{(void)cpv::decode_thumbnail(broken,4);});
+    }
+    auto narrow=cpv::ThumbnailLimits{};narrow.jpeg_coded_pixels=100;
+    reject([&]{(void)cpv::decode_thumbnail(large,256,narrow);});
+    narrow={};narrow.decode_work_pixels=47'999'999;
+    reject([&]{(void)cpv::decode_thumbnail(large,256,narrow);});
+    reject([&]{(void)cpv::decode_thumbnail(Bytes{},256);});
+    reject([&]{(void)cpv::decode_thumbnail(input,0);});
+    for(std::size_t n=0;n<rgba.size();++n)
+        reject([&]{(void)cpv::decode_thumbnail(std::span(rgba).first(n),3);});
+    auto hostile=input;le(hostile,18,65535);le(hostile,22,65535);
+    reject([&]{(void)cpv::decode_thumbnail(hostile,256);});
+    bool cancelled=true;const cpv::ThumbnailCancellation cancel{[](void* p)noexcept{return *static_cast<bool*>(p);},&cancelled};
+    reject([&]{(void)cpv::decode_thumbnail(input,3,{},cancel);});
+    std::cout<<"Thumbnail decode: "<<checks<<" checks PASS; 48 MP constant sequential JPEG reduced extraction "<<ms<<" ms (local single measurement, not a performance gate)\n";
+    return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

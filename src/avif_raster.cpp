@@ -314,7 +314,8 @@ std::uint32_t alpha_id(const HeifProperties& graph,std::uint32_t master){
     }
     return alpha;
 }
-void validate_relations(const Context& c,const Layer& color,const std::optional<Layer>& alpha){
+void validate_relations(const Context& c,const Layer& color,const std::optional<Layer>& alpha,
+                        std::uint32_t thumbnail_master=0){
     std::set<std::uint32_t> selected{color.id};
     for(const auto& [id,item]:color.coded){(void)item;selected.insert(id);}
     if(alpha){
@@ -345,9 +346,11 @@ void validate_relations(const Context& c,const Layer& color,const std::optional<
         const auto* source=c.graph.items.find(ref.from);
         if(ref.type==fourcc('c','d','s','c')&&!selected.contains(ref.from)&&source&&
            (source->type==fourcc('E','x','i','f')||source->type==fourcc('m','i','m','e')))continue;
+        if(thumbnail_master&&ref.type==fourcc('t','h','m','b')&&ref.from==color.id&&
+           ref.to==std::vector<std::uint32_t>{thumbnail_master})continue;
         // Thumbnails describe another view but never change primary pixels.
         // Only an incoming, external single-target thumbnail edge is ignored.
-        if(ref.type==fourcc('t','h','m','b')&&!selected.contains(ref.from)&&source&&
+        if(!thumbnail_master&&ref.type==fourcc('t','h','m','b')&&!selected.contains(ref.from)&&source&&
            (source->type==av01||source->type==grid_type)&&ref.to==std::vector<std::uint32_t>{color.id})continue;
         unsupported("AVIF selected item reference deferred");
     }
@@ -357,7 +360,7 @@ struct Plan {
     std::optional<Layer> alpha;
     AvifImageInfo info;
 };
-Plan plan(Bytes bytes){
+Plan plan(Bytes bytes,std::uint32_t selected=0){
     Context c{bytes,parse_bmff(bytes),parse_heif_properties(bytes)};
     if(!c.file.av1_brand||c.file.sequence_brand||c.file.top.empty()||
        c.file.top.front().type!=fourcc('f','t','y','p'))unsupported("AVIF still brand/first ftyp required");
@@ -372,8 +375,21 @@ Plan plan(Bytes bytes){
     // grid tiles and auxiliary images.
     const auto* primary_item=c.graph.items.find(primary);
     if(!primary_item||!primary_item->located||primary_item->hidden)bad("AVIF primary image unavailable");
-    const auto alpha=alpha_id(c.graph,primary);
-    Plan p;p.color=select_layer(c,primary,false);
+    if(!selected)selected=primary;
+    if(selected!=primary){
+        if(primary_item->type!=av01&&primary_item->type!=grid_type)
+            unsupported("AVIF thumbnail primary image type deferred");
+        const auto* item=c.graph.items.find(selected);
+        if(!item||!item->located||item->type!=av01)unsupported("AVIF selected thumbnail must be a direct av01 item");
+        unsigned links=0;
+        for(const auto& ref:c.graph.references)if(ref.type==fourcc('t','h','m','b')&&ref.from==selected){
+            if(ref.to!=std::vector<std::uint32_t>{primary})bad("AVIF thumbnail must reference the real primary only");
+            ++links;
+        }
+        if(links!=1)bad("AVIF thumbnail requires one primary relation");
+    }
+    const auto alpha=alpha_id(c.graph,selected);
+    Plan p;p.color=select_layer(c,selected,false);
     const auto output=primary_transform_geometry(p.color.props);
     if(alpha){
         p.alpha=select_layer(c,alpha,true);
@@ -381,7 +397,7 @@ Plan plan(Bytes bytes){
             bad("AVIF alpha image geometry disagreement");
         if(p.alpha->format.depth!=p.color.format.depth)bad("AVIF alpha/master bit depth disagreement");
     }
-    validate_relations(c,p.color,p.alpha);
+    validate_relations(c,p.color,p.alpha,selected==primary?0:primary);
     const auto& s=p.color.format;
     p.info.primary_id=primary;p.info.width=p.color.props.width;p.info.height=p.color.props.height;
     p.info.output_width=output.width;p.info.output_height=output.height;p.info.alpha_id=alpha;
@@ -391,6 +407,18 @@ Plan plan(Bytes bytes){
     p.info.color_tiles=static_cast<unsigned>(p.color.tiles.size());
     if(p.color.grid){p.info.grid_rows=p.color.layout.rows;p.info.grid_columns=p.color.layout.columns;}
     if(p.alpha)p.info.alpha_tiles=static_cast<unsigned>(p.alpha->tiles.size());
+    auto account=[&](const Layer& layer){
+        const auto pixels=std::uint64_t(layer.props.width)*layer.props.height;
+        p.info.decode_work_pixels+=pixels;
+        p.info.max_decoded_item_pixels=std::max(p.info.max_decoded_item_pixels,pixels);
+        if(layer.grid)for(const auto id:layer.tiles){
+            const auto& item=layer.coded.at(id).item;
+            const auto tile=std::uint64_t(item.width)*item.height;
+            p.info.decode_work_pixels+=tile;
+            p.info.max_decoded_item_pixels=std::max(p.info.max_decoded_item_pixels,tile);
+        }
+    };
+    account(p.color);if(p.alpha)account(*p.alpha);
     return p;
 }
 Av1NativeRaster decode_layer(const Layer& layer){
@@ -407,6 +435,19 @@ Av1NativeRaster decode_layer(const Layer& layer){
         set_color(raster.sequence,coded.color);assembler.add(raster);
     }
     return assembler.finish();
+}
+Image render(const Plan& p){
+    // Do not retain native color planes while decoding the independent alpha
+    // layer. Grid tiles are also consumed one at a time by the assembler.
+    auto image=av1_to_bgra(decode_layer(p.color));
+    if(p.alpha){
+        auto alpha=decode_layer(*p.alpha);
+        if(!alpha.sequence.mono||!alpha.sequence.full_range||alpha.plane_count!=1)
+            bad("AVIF invalid decoded alpha format");
+        const auto& plane=alpha.planes[0];
+        apply_avif_alpha(image,plane.samples,plane.width,plane.height,alpha.sequence.depth);
+    }
+    return apply_avif_transforms(std::move(image),p.color.props.transforms);
 }
 } // namespace
 
@@ -455,17 +496,14 @@ void apply_avif_alpha(Image& image,std::span<const std::uint16_t> samples,unsign
 }
 AvifImageInfo inspect_avif_image(Bytes bytes){return plan(bytes).info;}
 Image decode_avif_image_primary(Bytes bytes){
-    const auto p=plan(bytes);
-    // Do not retain native color planes while decoding the independent alpha
-    // layer. Grid tiles are also consumed one at a time by the assembler.
-    auto image=av1_to_bgra(decode_layer(p.color));
-    if(p.alpha){
-        auto alpha=decode_layer(*p.alpha);
-        if(!alpha.sequence.mono||!alpha.sequence.full_range||alpha.plane_count!=1)
-            bad("AVIF invalid decoded alpha format");
-        const auto& plane=alpha.planes[0];
-        apply_avif_alpha(image,plane.samples,plane.width,plane.height,alpha.sequence.depth);
-    }
-    return apply_avif_transforms(std::move(image),p.color.props.transforms);
+    return render(plan(bytes));
+}
+AvifImageInfo inspect_avif_image_item(Bytes bytes,std::uint32_t item_id){
+    if(!item_id)bad("AVIF selected item ID is zero");
+    return plan(bytes,item_id).info;
+}
+Image decode_avif_image_item(Bytes bytes,std::uint32_t item_id){
+    if(!item_id)bad("AVIF selected item ID is zero");
+    return render(plan(bytes,item_id));
 }
 } // namespace cpv

@@ -87,12 +87,16 @@ Request parse_arguments(std::span<const std::wstring> args){
         else if(a==L"--proceed-event")bit=512;
         else if(a==L"--setup-sha256")bit=1024;
         else if(a==L"--staging-token")bit=2048;
+        else if(a==L"--thumbnails")bit=4096;
+        else if(a==L"--no-thumbnails")bit=8192;
+        else if(a==L"--associations")bit=16384;
         else invalid();
         if(seen&bit)invalid();
         seen|=bit;
         if(bit==1){r.quiet=true;continue;}
-        if(bit==2){r.associations=false;continue;}
+        if(bit==2||bit==16384){if(seen&((2|16384)^bit))invalid();r.associations=bit==16384;r.associations_selected=true;continue;}
         if(bit==4){r.choose_defaults=true;continue;}
+        if(bit==4096||bit==8192){if(seen&((4096|8192)^bit))invalid();r.thumbnails=bit==4096;continue;}
         if(++i==args.size())invalid();
         const auto& value=args[i];text(value);
         if(bit==8)r.target=value;
@@ -114,13 +118,13 @@ Request parse_arguments(std::span<const std::wstring> args){
     const bool bound=r.action==Action::apply_update||r.action==Action::uninstall_worker;
     if(bound){
         constexpr unsigned required=8|16|32|64|128|512;
-        if((seen&required)!=required||!r.parent_pid||!r.parent_created||(seen&(2|4)))invalid();
+        if((seen&required)!=required||!r.parent_pid||!r.parent_created||(seen&(2|4|4096|8192|16384)))invalid();
         if(r.ready_event==r.proceed_event)invalid();
         if(r.action==Action::apply_update){if((seen&(1024|2048))!=(1024|2048))invalid();}
         else if(seen&(1024|2048))invalid();
         if(r.action==Action::uninstall_worker&&(seen&256))invalid();
     }else if(seen&(8|16|32|64|128|256|512|1024|2048))invalid();
-    if((seen&2)&&r.action!=Action::install)invalid();
+    if((seen&(2|4096|8192|16384))&&r.action!=Action::install)invalid();
     if((seen&4)&&r.action!=Action::install&&r.action!=Action::repair)invalid();
     if(r.action==Action::default_apps&&seen)invalid();
     if(r.action==Action::verify_package&&(seen&~1u))invalid();

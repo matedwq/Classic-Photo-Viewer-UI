@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -8,6 +9,9 @@
 namespace cpv::install {
 inline constexpr std::wstring_view viewer_filename=L"ClassicPhotoViewer.exe";
 inline constexpr std::wstring_view setup_filename=L"ClassicPhotoViewerSetup.exe";
+inline constexpr std::wstring_view thumbnail_filename=L"ClassicPhotoThumbnail.dll";
+inline constexpr std::wstring_view thumbnail_clsid=L"{FD222548-4EDF-4680-8A28-354F72EFD8AD}";
+inline constexpr std::wstring_view thumbnail_slot=L"{E357FCCD-A995-4576-B01F-234630154E96}";
 inline constexpr std::wstring_view state_filename=L"install-state.cpv";
 inline constexpr std::wstring_view ready_event_prefix=L"Local\\CPV.Update.";
 inline constexpr std::wstring_view update_staging_prefix=L"ClassicPhotoViewer.Update.";
@@ -23,7 +27,10 @@ struct Request {
     std::uint64_t parent_created{};
     std::string expected_sha256;
     std::string setup_sha256,staging_token;
-    bool quiet{},associations=true,choose_defaults{};
+    bool quiet{},associations=true,choose_defaults{},associations_selected{};
+    // No selection means preserve an existing installation. A fresh setup
+    // defaults to the embedded component; portable updates ignore components.
+    std::optional<bool> thumbnails;
 };
 // argv excludes argv[0]. No environment variables or test-mode arguments are
 // interpreted. Unknown, duplicate and action-inapplicable options fail closed.
