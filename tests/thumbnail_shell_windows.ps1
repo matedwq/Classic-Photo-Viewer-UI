@@ -60,7 +60,7 @@ Require ($row.edge -eq 256) 'Shell smoke uses the standard 256-pixel cache bucke
 $source = Join-Path $Fixtures $row.file; $extension = [IO.Path]::GetExtension($source)
 $registrationScope = 'installed-qualified-format'
 if (-not [string]::IsNullOrEmpty($TemporaryTestExtension)) {
-    $expectedExtension = '.cpv-thumbnail-' + $env:GITHUB_RUN_ID + '-' + $env:GITHUB_RUN_ATTEMPT
+    $expectedExtension = '.cpv' + ([long]$env:GITHUB_RUN_ID).ToString('x') + 'a' + $env:GITHUB_RUN_ATTEMPT
     Require ($TemporaryTestExtension -ceq $expectedExtension) 'Temporary mapping must be unique to this actual run/attempt'
     $extension = $TemporaryTestExtension; $registrationScope = 'guarded-temporary-test-extension'
 }

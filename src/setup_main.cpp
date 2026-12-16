@@ -13,10 +13,6 @@
 #include <iostream>
 #include <string>
 #include <vector>
-#ifdef _MSC_VER
-#pragma comment(linker,"/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='amd64' publicKeyToken='6595b64144ccf1df' language='*'\"")
-#endif
-
 namespace {
 using cpv::install::wizard::title;
 using cpv::install::wizard::SetupDialog;
@@ -34,7 +30,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
     cpv::install::Request request;const auto com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     struct ComCleanup{bool initialized;~ComCleanup(){if(initialized)CoUninitialize();}} cleanup{SUCCEEDED(com)};
     try{
-        SetProcessDPIAware();INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES|ICC_LISTVIEW_CLASSES};if(!InitCommonControlsEx(&controls))throw std::runtime_error("Cannot initialize Windows controls");
+        SetProcessDPIAware();cpv::install::wizard::initialize_controls();
         int count=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&count);if(!argv)throw std::runtime_error("Cannot read setup command line");
         std::vector<std::wstring> args;for(int i=1;i<count;++i)args.emplace_back(argv[i]);LocalFree(argv);
         for(const auto& argument:args)if(argument==L"--quiet"||argument==L"--verify-package")request.quiet=true;

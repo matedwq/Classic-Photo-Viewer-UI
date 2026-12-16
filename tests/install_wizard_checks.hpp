@@ -52,8 +52,7 @@ inline INT_PTR CALLBACK dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp){
 }
 
 inline void run(){
-    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES|ICC_LISTVIEW_CLASSES};
-    if(!InitCommonControlsEx(&controls))throw std::runtime_error("Wizard control initialization");
+    initialize_controls();
     const auto bytes=window_template();
     for(bool cancel:{false,true}){
         Request request;

@@ -40,7 +40,7 @@ $installed = Join-Path $directory 'ClassicPhotoThumbnail.dll'
 [IO.File]::WriteAllBytes($installed,$bytes)
 Require ((Hash $installed) -ceq $ExpectedDllSha256) 'Exact provider copy for the isolated Shell host'
 $bytes = $null
-$extension = '.cpv-thumbnail-' + $scopeId
+$extension = '.cpv' + ([long]$env:GITHUB_RUN_ID).ToString('x') + 'a' + $env:GITHUB_RUN_ATTEMPT
 $clsid = '{FD222548-4EDF-4680-8A28-354F72EFD8AD}'
 $slot = '{E357FCCD-A995-4576-B01F-234630154E96}'
 $classKey = 'Software\Classes\CLSID\' + $clsid
@@ -120,6 +120,19 @@ try {
     Set-Owned ($extensionKey + '\shellex\' + $slot) '' $clsid
     foreach ($path in $created) { Assert-Owned $path }
     [CpvGuardedThumbnailRegistry]::SHChangeNotify(0x08000000,0,[IntPtr]::Zero,[IntPtr]::Zero)
+    # Check visibility through the merged Classes view as well as the
+    # installer-owned per-user keys. Keep the real cache gate mandatory.
+    $classes = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::ClassesRoot,[Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        foreach ($relative in @($extension,($extension+'\shellex\'+$slot),($progId+'\shellex\'+$slot),('CLSID\'+$clsid+'\InprocServer32'))) {
+            $view = $classes.OpenSubKey($relative,$false)
+            if ($null -eq $view) { Write-Output "Shell merged registration missing $relative";continue }
+            try {
+                $expected = if ($relative -ceq $extension) { $progId } elseif ($relative.StartsWith('CLSID\')) { $installed } else { $clsid }
+                Write-Output ("Shell merged registration {0} matches={1}" -f $relative,([string]$view.GetValue('') -ieq $expected))
+            } finally { $view.Dispose() }
+        }
+    } finally { $classes.Dispose() }
     & $consumer -InstalledDll $installed -ExpectedDllSha256 $ExpectedDllSha256 -ShellProbe $ShellProbe -DirectProbe $DirectProbe -Fixtures $Fixtures -CaseId $CaseId -ReportPath $cacheReport -TemporaryTestExtension $extension -ConcurrentRequests 4
     $cache = [IO.File]::ReadAllText($cacheReport) | ConvertFrom-Json
     Require ($cache.status -ceq 'PASS' -and $cache.registration_scope -ceq 'guarded-temporary-test-extension' -and $cache.concurrent_requests -eq 4 -and $cache.isolated_host_pid -gt 0 -and $cache.dll_sha256 -ceq $ExpectedDllSha256 -and $cache.extension -ceq $extension) 'Actual isolated-host/cache qualification must succeed'

@@ -5,7 +5,17 @@
 #include <cstring>
 #include <vector>
 
+#ifdef _MSC_VER
+#pragma comment(linker,"/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='amd64' publicKeyToken='6595b64144ccf1df' language='*'\"")
+#endif
+
 namespace cpv::install::wizard {
+inline void initialize_controls(){
+    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES};
+    if(!InitCommonControlsEx(&controls))
+        throw std::runtime_error("Cannot initialize setup list controls, Windows error "+std::to_string(GetLastError()));
+}
+
 inline constexpr wchar_t title[]=L"Classic Photo Viewer Setup";
 struct SetupDialog {
     cpv::install::Request* request{};
