@@ -1,0 +1,75 @@
+name: P9.3 compare prepared icon variants 2 and 3
+'on':
+  push:
+    branches:
+    - P9_vector_ui
+    paths:
+    - .github/workflows/p9-icon-compare.yml
+    - tests/icon_compare/**
+concurrency:
+  group: cpv-p9-icon-compare-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CPV_SOURCE: integration-${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  native-ui:
+    runs-on: windows-2022
+    steps:
+    - name: Checkout exact SHA-256 revision
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      env:
+        CPV_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Get-ExecutionPolicy -List | Format-Table -AutoSize | Out-Host
+        function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+        Invoke-GitChecked --version
+        New-Item -ItemType Directory -Path $env:CPV_SOURCE -Force | Out-Null
+        Invoke-GitChecked init --object-format=sha256 $env:CPV_SOURCE
+        Set-Location $env:CPV_SOURCE
+        $format = Invoke-GitChecked rev-parse --show-object-format
+        if ($format -ne 'sha256') { throw 'Expected SHA-256 object format' }
+        $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+        Write-Output "::add-mask::$auth"
+        try {
+          $env:GIT_CONFIG_COUNT = '1'
+          $env:GIT_CONFIG_KEY_0 = 'http.extraheader'
+          $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+          Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+        } finally {
+          Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+          Remove-Variable auth -ErrorAction SilentlyContinue
+        }
+        Invoke-GitChecked checkout --detach FETCH_HEAD
+        $actual = Invoke-GitChecked rev-parse HEAD
+        Write-Output "Expected: $env:GITHUB_SHA"
+        Write-Output "Actual:   $actual"
+        if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
+    - name: Measure icon generation and prebuilt Windows resources
+      shell: cmd
+      run: |
+        cd /d "%CPV_SOURCE%" || exit /b 1
+        for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+        call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 || exit /b 1
+        set "FLAGS=/nologo /EHsc /std:c++latest /O2 /utf-8 /fp:strict /MT /I src"
+        cl %FLAGS% /c src\app_icon.cpp src\ui_vector.cpp src\deflate.cpp src\png.cpp || exit /b 1
+        cl %FLAGS% tests\icon_compare\generate.cpp app_icon.obj ui_vector.obj deflate.obj png.obj /Fe:iconcompare.exe || exit /b 1
+        .\iconcompare.exe || exit /b 1
+        cl %FLAGS% tests\p9_size.cpp /Fe:base.exe || exit /b 1
+        cl %FLAGS% tests\p9_size.cpp /DCPV_LINK_ICON app_icon.obj ui_vector.obj /Fe:vector.exe || exit /b 1
+        cl %FLAGS% tests\icon_compare\size.cpp deflate.obj png.obj /Fe:hybrid.exe || exit /b 1
+        for %%f in (base.exe hybrid.exe vector.exe) do (
+          %%f || exit /b 1
+          echo GENERATOR %%f %%~zf
+        )
+        cl %FLAGS% /c tests\icon_compare\load.cpp || exit /b 1
+        link /nologo load.obj user32.lib gdi32.lib /out:resource_base.exe || exit /b 1
+        for %%v in (2 3) do for %%n in (19 50) do (
+          echo 101 ICON "design%%v_%%n.ico" > probe.rc
+          rc /nologo /fo probe.res probe.rc || exit /b 1
+          link /nologo load.obj probe.res user32.lib gdi32.lib /out:resource%%v_%%n.exe || exit /b 1
+          resource%%v_%%n.exe %%v %%n || exit /b 1
+        )
+        for %%f in (resource*.exe) do echo RESOURCE %%f %%~zf
