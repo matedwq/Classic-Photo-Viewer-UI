@@ -1,9 +1,13 @@
-name: P9.4 portable vector and regression checks
+name: P9 portable vector and regression checks
 'on':
   push:
     branches: [P9_vector_ui]
     paths:
       - '.github/workflows/p9-vector.yml'
+      - 'src/control*'
+      - 'src/emit_controls.cpp'
+      - 'src/toolbar_shapes.hpp'
+      - 'tests/ui_resources.cpp'
       - 'src/ui_vector.*'
       - 'src/app_icon.*'
       - 'src/app_icon_mesh.hpp'
@@ -105,9 +109,9 @@ jobs:
         Set-Location $env:CPV_SOURCE
         & $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & $env:CPV_CMAKE --build build --config Release --target ui_vector_tests p9_ui_costs p9_baseline_costs p9_size_base p9_size_icon --parallel
+        & $env:CPV_CMAKE --build build --config Release --target ui_vector_tests ui_resources p9_ui_costs p9_baseline_costs p9_size_base p9_size_icon --parallel
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & $env:CPV_CTEST --test-dir build -C Release --no-tests=error -V -R '^native_ui_vector$'
+        & $env:CPV_CTEST --test-dir build -C Release --no-tests=error -V -R '^native_ui_(vector|resources)$'
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $base = (Get-Item build/Release/p9_size_base.exe).Length
         $icon = (Get-Item build/Release/p9_size_icon.exe).Length
@@ -145,14 +149,14 @@ jobs:
           set -euo pipefail
           cd "$CPV_SOURCE"
           cmake -S . -B release -DCMAKE_BUILD_TYPE=Release
-          cmake --build release --target ui_vector_tests cpv_icon_resource --parallel 2
+          cmake --build release --target ui_vector_tests ui_resources cpv_icon_resource --parallel 2
           ./release/cpv_emit_app_icon release/repeat.ico
           cmp release/embedded-app.ico release/repeat.ico
           sha256sum release/embedded-app.ico
-          ctest --test-dir release --no-tests=error -V -R '^native_ui_vector$'
+          ctest --test-dir release --no-tests=error -V -R '^native_ui_(vector|resources)$'
           cmake -S . -B sanitized -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_CXX_FLAGS="-O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie" \
             -DCMAKE_EXE_LINKER_FLAGS="-no-pie"
-          cmake --build sanitized --target ui_vector_tests --parallel 2
+          cmake --build sanitized --target ui_vector_tests ui_resources --parallel 2
           ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-            ctest --test-dir sanitized --no-tests=error -V -R '^native_ui_vector$'
+            ctest --test-dir sanitized --no-tests=error -V -R '^native_ui_(vector|resources)$'

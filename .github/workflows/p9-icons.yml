@@ -1,4 +1,4 @@
-name: P9.4 Windows resources and DPI
+name: P9 Windows resources and DPI
 'on':
   push:
     branches: [P9_vector_ui]
@@ -128,7 +128,7 @@ jobs:
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
       run: |
-        & $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoViewerSetup cpv_verify_icon cpv_visual_probe install_windows_tests update_dialog_probe ui_vector_tests
+        & $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoViewerSetup cpv_verify_icon cpv_visual_probe install_windows_tests update_dialog_probe ui_vector_tests ui_resources
         exit $LASTEXITCODE
     - name: Audit generator isolation, deterministic resources and PE metadata
       if: matrix.flavor == 'dialogs'
@@ -136,7 +136,7 @@ jobs:
       working-directory: ${{ env.CPV_SOURCE }}
       run: |
         $ErrorActionPreference='Stop'
-        $objects='(emit_app_icon|app_icon|ui_vector)\.obj\b|@app_icon@cpv@@'
+        $objects='(emit_app_icon|app_icon|ui_vector|emit_controls|control_art)\.obj\b|@app_icon@cpv@@'
         if (!(Select-String -Path build/cpv_emit_app_icon-Release.map -Pattern $objects -Quiet)) { throw 'No build-time positive control' }
         foreach ($name in 'ClassicPhotoViewer','ClassicPhotoViewerSetup') {
           if (Select-String -Path "build/$name-Release.map" -Pattern $objects -Quiet) { throw "Unexpected generator link in $name" }
@@ -155,7 +155,7 @@ jobs:
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
       run: |
-        & $env:CPV_CTEST --test-dir build -C Release -V --no-tests=error -R '^(native_icon_.*|native_ui_vector|native_update_dialog|native_install_windows)$'
+        & $env:CPV_CTEST --test-dir build -C Release -V --no-tests=error -R '^(native_icon_.*|native_ui_vector|native_ui_resources|native_update_dialog|native_install_windows)$'
         exit $LASTEXITCODE
     - name: Check viewer visuals and independent inspection icons
       if: ${{ !cancelled() && matrix.flavor == 'dialogs' }}

@@ -8,6 +8,12 @@
 namespace cpv::dialog_test {
 template<class Reflow,class Check>
 void matrix(HWND dialog,int heading,int primary,Reflow reflow,Check verify){
+    verify(ui::fitGrid(96,150,3840,2100,476,260)==144,"Windows text scaling");
+    for(int width:{1920,3840,7680,15360})for(int scale:{100,150,225}){
+        int height=width*9/16-80;
+        int grid=ui::fitGrid(480,scale,width,height,476,260);
+        verify(grid>0&&MulDiv(476,grid,96)<=width&&MulDiv(260,grid,96)<=height,"work area fit");
+    }
     const int initial=ui::dpi_for(dialog);
     for(int dpi:{96,120,144,168,192,240,288,384,480,initial}){
         int current=0;

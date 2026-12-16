@@ -6,7 +6,7 @@
 #include <commctrl.h>
 #include <map>
 #include "toolbar_art.hpp"
-#include "toolbar_scale.hpp"
+#include "controls.hpp"
 #endif
 #include <algorithm>
 #include <array>
@@ -41,9 +41,6 @@ int checkViewerWindowIcons(HWND);
 #include "read_only_input.hpp"
 #include "zoom_model.hpp"
 #include "inspection_dialog.hpp"
-#ifdef CPV_EMBEDDED_GRAPHICS
-#include "embedded_graphics.hpp"
-#endif
 
 namespace {
 constexpr wchar_t app[] = L"Classic Photo Viewer UI";
@@ -54,6 +51,8 @@ HACCEL createViewerAccelerators(){
 }
 cpv::Image image;
 bool imageHasAlpha=false;
+bool openError=false;
+std::wstring failedPath;
 std::vector<std::uint8_t> alphaDisplay;
 bool alphaDisplayFull=false;
 void resetAlphaDisplay() noexcept{std::vector<std::uint8_t>().swap(alphaDisplay);}
@@ -77,6 +76,9 @@ WINDOWPLACEMENT savedPlacement{sizeof(WINDOWPLACEMENT)};
 HMENU savedMenu{};
 bool savedVisible=false;
 RECT savedBounds{};
+HMONITOR savedMonitor{};
+RECT savedWork{};
+int savedDpi=96;
 const char* fullStage="not started";
 DWORD fullError=0;
 UINT_PTR slideTimer=0;
@@ -139,14 +141,8 @@ art::Control controlFor(int id){
     default:throw std::runtime_error("unknown original toolbar control");
     }
 }
-art::Sheet sheetFor(int id){return (dpi>=120?art::large:art::standard)[static_cast<unsigned>(controlFor(id))];}
+cpv::controls::Panel preparedPanel;
 int artPx(unsigned n){return std::max(1,MulDiv(static_cast<int>(n),dpi,dpi>=120?120:96));}
-const cpv::Image& getSheet(art::Sheet spec){
-    static std::map<std::size_t,cpv::Image> cache;
-    auto i=cache.find(spec.index);
-    if(i==cache.end())i=cache.emplace(spec.index,cpv::embedded_graphics_image(spec.index)).first;
-    return i->second;
-}
 art::PanelLayout panelLayout(){return art::panel_layout(dpi>=120);}
 RECT panelRect(HWND hwnd){
     RECT r{};GetClientRect(hwnd,&r);const auto l=panelLayout();
@@ -154,41 +150,12 @@ RECT panelRect(HWND hwnd){
     int x=(r.right-w)/2,y=std::max(0L,r.bottom-px(33)-h/2);
     return {x,y,x+w,y+h};
 }
-cpv::Image panelBackground(bool largeDpi,COLORREF bg){
-    const auto& specs=largeDpi?art::panelLarge:art::panelStandard;
-    std::array<const cpv::Image*,5> pieces{};
-    for(unsigned i=0;i<5;++i)pieces[i]=&getSheet(specs[i]);
-    return art::panel_background(largeDpi,pieces,GetBValue(bg),GetGValue(bg),GetRValue(bg));
-}
 void blitPanel(HDC dc,const cpv::Image& pixels,RECT target){
     if(target.right<=target.left||target.bottom<=target.top)return;
     BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=static_cast<LONG>(pixels.width);
     bi.bmiHeader.biHeight=-static_cast<LONG>(pixels.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
     SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
     StretchDIBits(dc,target.left,target.top,target.right-target.left,target.bottom-target.top,0,0,pixels.width,pixels.height,pixels.pixels.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
-}
-// Eight bounded cache slots: the panel and the last frame of each control.
-// The key covers every input to the composite. Moving a window does not
-// invalidate a tile because its coordinates are relative to the panel.
-void paintPanel(HDC dc,const cpv::Image& pixels,RECT target,unsigned slot=0,
-                int frameKey=0,const RECT* clip=nullptr){
-    const int w=target.right-target.left,h=target.bottom-target.top;
-    if((w<=int(pixels.width)&&h<=int(pixels.height))||w<int(pixels.width)||h<int(pixels.height)||
-        w>4096||h>1024){blitPanel(dc,pixels,target);return;}
-    RECT part=target;
-    if(clip&&!IntersectRect(&part,&target,clip))return;
-    const int x=part.left-target.left,y=part.top-target.top,cx=part.right-part.left,cy=part.bottom-part.top;
-    struct Tile{std::array<int,9> key{};cpv::Image image;};
-    static std::array<Tile,8> tiles;
-    auto& tile=tiles.at(slot);
-    const std::array<int,9> key{w,h,x,y,cx,cy,frameKey,dpi,int(GetSysColor(COLOR_BTNFACE))};
-    if(tile.key!=key){
-        try{
-            tile.image=art::enlarged_region(pixels,w,h,x,y,cx,cy);
-            tile.key=key;
-        }catch(...){blitPanel(dc,pixels,target);return;}
-    }
-    blitPanel(dc,tile.image,part);
 }
 const wchar_t* tooltipText(int id){
     switch(id){
@@ -249,7 +216,8 @@ void syncZoomTrack(HWND hwnd){
 }
 void refreshButtons(){
     for(auto b:buttons){
-        const bool enabled=image.width!=0;
+        const int id=GetDlgCtrlID(b);
+        const bool enabled=image.width!=0 || (openError && !failedPath.empty() && (id==Previous || id==Next));
         if((IsWindowEnabled(b)!=FALSE)!=enabled)EnableWindow(b,enabled?TRUE:FALSE);
         if(tooltipWindow&&GetDlgCtrlID(b)==CmdToggleFit){
             auto t=toolInfo(GetParent(b),b);
@@ -341,29 +309,19 @@ bool createZoomPopup(HWND hwnd,bool visible){
 void toggleZoomPopup(HWND hwnd){
     if(zoomPopup)closeZoomPopup();else createZoomPopup(hwnd,true);
 }
-bool drawOriginal(const DRAWITEMSTRUCT& d){
-    try{
-        auto spec=sheetFor(static_cast<int>(d.CtlID));
-        auto state=(d.itemState&ODS_DISABLED)?art::State::disabled:(d.itemState&ODS_SELECTED)?art::State::pressed:hotButton==d.hwndItem?art::State::hover:art::State::normal;
-        const auto frame=art::frame(getSheet(spec),spec,state);
-        const auto l=panelLayout();
-        auto pixels=panelBackground(dpi>=120,GetSysColor(COLOR_BTNFACE));
-        unsigned i=0;while(i<7&&originalIds[i]!=static_cast<int>(d.CtlID))++i;
-        if(i>=7)return false;
-        auto pos=l.buttons[i];
-        if(frame.width!=pos.width||frame.height!=pos.height)return false;
-        art::blend_at(pixels,frame,pos.x,pos.y);
-        RECT r=d.rcItem;
-        auto target=panelRect(GetParent(d.hwndItem));
-        MapWindowPoints(GetParent(d.hwndItem),d.hwndItem,reinterpret_cast<POINT*>(&target),2);
-        int saved=SaveDC(d.hDC);
-        if(!saved)return false;
-        IntersectClipRect(d.hDC,r.left,r.top,r.right,r.bottom);
-        paintPanel(d.hDC,pixels,target,i+1,int(spec.index)*4+int(state),&r);
-        RestoreDC(d.hDC,saved);
-        if(d.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(d.hDC,&r);}
-        return true;
-    }catch(...){return false;}
+bool drawPrepared(const DRAWITEMSTRUCT& d){
+    if(!preparedPanel.sourceDpi)return false;
+    const auto id=controlFor(static_cast<int>(d.CtlID));
+    const auto state=(d.itemState&ODS_DISABLED)?art::State::disabled:
+        (d.itemState&ODS_SELECTED)?art::State::pressed:
+        hotButton==d.hwndItem?art::State::hover:art::State::normal;
+    const auto saved=SaveDC(d.hDC);
+    if(!saved)return false;
+    auto r=d.rcItem;
+    blitPanel(d.hDC,preparedPanel.button(id,state),r);
+    if(d.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(d.hDC,&r);}
+    RestoreDC(d.hDC,saved);
+    return true;
 }
 #endif
 RECT viewRect(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);if(!full)r.bottom=std::max(0L,r.bottom-px(66));return r;}
@@ -372,6 +330,10 @@ void resetView(){zoom=0;pan={};wheelRemainder=0;}
 void layout(HWND hwnd){
     RECT r{};GetClientRect(hwnd,&r);
 #ifdef CPV_EMBEDDED_GRAPHICS
+    if(!full){
+        try{preparedPanel.prepare(dpi,GetSysColor(COLOR_BTNFACE));}
+        catch(...){preparedPanel={};OutputDebugStringW(L"Toolbar preparation failed.\\n");}
+    }
     const auto l=panelLayout();const auto target=panelRect(hwnd);
     for(std::size_t i=0;i<buttons.size()&&i<l.buttons.size();++i){
         const auto b=buttons[i];const auto pos=l.buttons[i];
@@ -445,6 +407,19 @@ bool restoreWindow(HWND hwnd){
     if(!setStyle(hwnd,savedStyle))record("restore style");
     if(!SetMenu(hwnd,savedMenu))record("restore menu");
     if(savedVisible){
+        auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+        MONITORINFO info{sizeof(info)};
+        if(savedMonitor && (monitor!=savedMonitor || dpi!=savedDpi) && GetMonitorInfoW(monitor,&info)){
+            const auto work=info.rcWork;
+            auto& r=savedPlacement.rcNormalPosition;
+            const int w=std::min<int>(work.right-work.left,MulDiv(r.right-r.left,dpi,savedDpi));
+            const int h=std::min<int>(work.bottom-work.top,MulDiv(r.bottom-r.top,dpi,savedDpi));
+            const auto left=std::clamp<LONG>(info.rcMonitor.left+MulDiv(r.left-savedWork.left,dpi,savedDpi),
+                info.rcMonitor.left,info.rcMonitor.left+work.right-work.left-w);
+            const auto top=std::clamp<LONG>(info.rcMonitor.top+MulDiv(r.top-savedWork.top,dpi,savedDpi),
+                info.rcMonitor.top,info.rcMonitor.top+work.bottom-work.top-h);
+            r={left,top,left+w,top+h};
+        }
         if(!SetWindowPlacement(hwnd,&savedPlacement))record("restore placement");
         if(!SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_NOACTIVATE))record("restore frame");
     }else{
@@ -482,6 +457,7 @@ bool setFull(HWND hwnd,bool on){
         MONITORINFO mi{sizeof(mi)};
         fullStage="monitor info";
         if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi)){fullError=GetLastError();return false;}
+        savedMonitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);savedDpi=dpi;savedWork=mi.rcMonitor;
         savedMenu=GetMenu(hwnd);
         full=true;
         // Preserve visibility and other unrelated flags. Remove only frame chrome.
@@ -523,9 +499,9 @@ bool startSlide(HWND hwnd){
 #ifdef CPV_EMBEDDED_GRAPHICS
 bool showGraphic(HWND hwnd,std::size_t index){
     try{
-        auto next=cpv::embedded_graphics_image(index);
-        auto title=L"Original graphics preview #"+std::to_wstring(index)+L" ("+std::to_wstring(next.width)+L"x"+std::to_wstring(next.height)+L") - "+app;
-        clearAnimation(hwnd);resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);graphicsPreview=true;graphicIndex=index;current.clear();currentSnapshot.reset();resetView();
+        auto next=cpv::controls::preview(index);
+        auto title=L"Vector graphics preview #"+std::to_wstring(index)+L" ("+std::to_wstring(next.width)+L"x"+std::to_wstring(next.height)+L") - "+app;
+        clearAnimation(hwnd);resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);openError=false;failedPath.clear();graphicsPreview=true;graphicIndex=index;current.clear();currentSnapshot.reset();resetView();
         SetWindowTextW(hwnd,title.c_str());refreshButtons();InvalidateRect(hwnd,nullptr,FALSE);return true;
     }catch(...){MessageBoxW(hwnd,L"Cannot decode embedded graphic.",app,MB_OK|MB_ICONWARNING);return false;}
 }
@@ -555,6 +531,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         if(pending&&!timer)throw std::runtime_error("Animation timer");
         // No state changes until decoding, title, first frame and timer succeed.
         clearAnimation(hwnd);animation=std::move(pending);animationTimer=timer;
+        openError=false;failedPath.clear();
         resetAlphaDisplay();image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);currentSnapshot=nextSnapshot;originalDisplayWidth=image.width;originalDisplayHeight=image.height;resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
         graphicsPreview=false;closeZoomPopup();
@@ -566,7 +543,17 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         if(!quiet&&!full&&IsWindowVisible(hwnd)&&!IsZoomed(hwnd))ShowWindow(hwnd,SW_MAXIMIZE);
         InvalidateRect(hwnd,nullptr,FALSE);return true;
     } catch(const std::exception&) {
-        if(!quiet)MessageBoxW(hwnd,L"Cannot open image. Supported formats: uncompressed 24/32-bit BMP, sequential JPEG (SOF0/SOF1, 8-bit samples), progressive JPEG, PNG, APNG, GIF, WebP, TIFF, BigTIFF and HEIC / HEIF / AVIF (supported still-image profiles). The image may be damaged, unsupported, or exceed memory limits.",app,MB_OK|MB_ICONWARNING);
+        if(!quiet){
+            stopSlide(hwnd);clearAnimation(hwnd);cancelDrag(hwnd);resetAlphaDisplay();resetView();
+            current.clear();currentSnapshot.reset();image={};imageHasAlpha=false;
+            originalDisplayWidth=originalDisplayHeight=0;openError=true;
+            try{failedPath=path;}catch(...){failedPath.clear();}
+#ifdef CPV_EMBEDDED_GRAPHICS
+            graphicsPreview=false;closeZoomPopup();refreshButtons();
+#endif
+            SetWindowTextW(hwnd,app);
+            InvalidateRect(hwnd,nullptr,FALSE);
+        }
         return false;
     }
 }
@@ -587,16 +574,17 @@ bool supportedExtension(const std::wstring& name){
 bool navigate(HWND hwnd,int delta,bool wrap=false,bool quiet=false) {
     #ifdef CPV_EMBEDDED_GRAPHICS
     if(graphicsPreview){
-        const auto n=cpv::embedded_graphics_count();if(!n)return false;
+        const auto n=cpv::controls::previewCount;if(!n)return false;
         auto i=static_cast<std::ptrdiff_t>(graphicIndex)+delta;
         if(wrap)i=(i+static_cast<std::ptrdiff_t>(n))%static_cast<std::ptrdiff_t>(n);
         if(i<0||i>=static_cast<std::ptrdiff_t>(n))return false;
         return showGraphic(hwnd,static_cast<std::size_t>(i));
     }
     #endif
-    if(current.empty()) return false;
+    const auto& anchor=openError?failedPath:current;
+    if(anchor.empty()) return false;
     try {
-        auto path=std::filesystem::absolute(current);
+        auto path=std::filesystem::absolute(anchor);
         auto dir=path.parent_path();
         WIN32_FIND_DATAW fd{};
         HANDLE h=FindFirstFileW((dir/L"*").c_str(),&fd);
@@ -686,7 +674,7 @@ void rotate(HWND hwnd,bool clockwise) {
 void drawButton(const DRAWITEMSTRUCT& d){
     HDC dc=d.hDC;RECT r=d.rcItem;FillRect(dc,&r,GetSysColorBrush(COLOR_BTNFACE));
     #ifdef CPV_EMBEDDED_GRAPHICS
-    if(drawOriginal(d))return;
+    if(drawPrepared(d))return;
     #endif
     int cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
     COLORREF ink=RGB(39,80,117);
@@ -712,6 +700,33 @@ void drawButton(const DRAWITEMSTRUCT& d){
     SelectObject(dc,oldBrush);SelectObject(dc,oldPen);DeleteObject(brush);DeleteObject(pen);
     if(d.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(dc,&r);}
 }
+constexpr wchar_t openErrorText[]=L"Cannot open image.\nThe image may be damaged, unsupported, or exceed memory limits.";
+void drawPlaceholder(HDC dc,RECT view){
+    if(view.right<=0||view.bottom<=0)return;
+    int saved=SaveDC(dc);if(!saved)return;
+    IntersectClipRect(dc,0,0,view.right,view.bottom);
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,full?RGB(244,244,244):RGB(34,34,34));
+    const int pad=std::min<int>(px(12),view.right/12);
+    InflateRect(&view,-pad,0);
+    const wchar_t* text=openError?openErrorText:L"Open or drop an image";
+    const UINT flags=DT_CENTER|DT_WORDBREAK|DT_NOPREFIX;
+    int n=std::max(9,MulDiv(px(14),cpv::ui::textScale(),100));
+    HFONT font=nullptr;
+    for(;;){
+        font=CreateFontW(-n,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+        auto old=font?SelectObject(dc,font):nullptr;
+        RECT measured=view;
+        DrawTextW(dc,text,-1,&measured,flags|DT_CALCRECT);
+        if(!font||n<=9||(measured.bottom<=view.bottom&&measured.right-measured.left<=view.right-view.left)){
+            view.top=std::max(0L,(view.bottom-measured.bottom)/2);
+            DrawTextW(dc,text,-1,&view,flags);
+            break;
+        }
+        SelectObject(dc,old);DeleteObject(font);n=std::max(9,n-n/8);
+    }
+    RestoreDC(dc,saved);if(font)DeleteObject(font);
+}
 void paintClient(HWND hwnd,HDC dc){
         RECT r{}; GetClientRect(hwnd,&r); RECT view=viewRect(hwnd);
         HBRUSH bg=CreateSolidBrush(full?RGB(0,0,0):RGB(238,243,249));FillRect(dc,&view,bg);DeleteObject(bg);
@@ -719,7 +734,7 @@ void paintClient(HWND hwnd,HDC dc){
         if(RectVisible(dc,&toolbar))FillRect(dc,&toolbar,GetSysColorBrush(COLOR_BTNFACE));
 #ifdef CPV_EMBEDDED_GRAPHICS
         if(!full&&RectVisible(dc,&toolbar)){
-            try{auto panel=panelBackground(dpi>=120,GetSysColor(COLOR_BTNFACE));paintPanel(dc,panel,panelRect(hwnd));}catch(...){}
+            if(preparedPanel.sourceDpi)blitPanel(dc,preparedPanel.normal,panelRect(hwnd));
         }
 #endif
         if(!RectVisible(dc,&view))return;
@@ -748,7 +763,7 @@ void paintClient(HWND hwnd,HDC dc){
             }
             StretchDIBits(dc,photo.left,photo.top,w,h,0,0,image.width,image.height,display,&bi,DIB_RGB_COLORS,SRCCOPY);
             if(saved) RestoreDC(dc,saved);
-        } else { SetBkMode(dc,TRANSPARENT); DrawTextW(dc,L"Open or drop an image",-1,&view,DT_CENTER|DT_VCENTER|DT_SINGLELINE); }
+        } else drawPlaceholder(dc,view);
         return;
     }
 
@@ -889,6 +904,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             }
         }
         return 0;
+    case WM_SYSCOLORCHANGE:case WM_SETTINGCHANGE:
     case WM_SIZE:
 #ifdef CPV_EMBEDDED_GRAPHICS
         closeZoomPopup();
@@ -1066,7 +1082,7 @@ cpv::Image captureClient(HWND hwnd,unsigned mode,std::ostream& log,bool requireS
         item.hwndItem=b;item.hDC=surface.dc;item.rcItem=client;
         int saved=SaveDC(surface.dc);if(!saved)throw std::runtime_error("save capture DC");
         SetViewportOrgEx(surface.dc,rect.left,rect.top,nullptr);
-        bool ok=drawOriginal(item);RestoreDC(surface.dc,saved);hotButton=nullptr;
+        bool ok=drawPrepared(item);RestoreDC(surface.dc,saved);hotButton=nullptr;
         if(!ok)throw std::runtime_error("owner draw fallback in capture");
     }
     auto im=surface.read();if(requireSample&&!hasSample(im))throw std::runtime_error("fixture not rendered");
@@ -1419,6 +1435,19 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
     auto missing=dir/L"not-present.bmp";
     auto old=current;auto oldPixels=image.pixels;
     if(!check(!load(hwnd,missing.wstring(),true)&&current==old&&image.pixels==oldPixels,"failed open preserves image"))return false;
+    const auto badDir=dir/L"invalid";
+    fs::create_directories(badDir);
+    for(const auto* filename:{L"corrupt.bmp",L"unknown.xyz"}){
+        auto bad=badDir/filename;
+        { std::ofstream out(bad,std::ios::binary);out<<"BM?"; }
+        if(!check(!load(hwnd,bad.wstring())&&openError&&failedPath==bad.wstring()&&
+           image.pixels.empty()&&!image.width&&current.empty()&&!currentSnapshot&&!slideshow,
+           "explicit failure replaces image without a modal dialog"))return false;
+        saveBitmap(dir/L"open-error.bmp",captureClient(hwnd,1,log,false));
+        if(!check(load(hwnd,unicode.wstring(),true)&&!openError&&failedPath.empty()&&image.pixels==oldPixels,
+                  "successful reopen clears placeholder"))return false;
+    }
+    log<<"Unsupported and corrupt files, inline error and successful reopen PASS\n";
     // Check the actual clockwise mapping, then four rotations must recover every sample.
     SendMessageW(hwnd,WM_COMMAND,Rotate,0);
     if(!check(image.width==source.height&&image.height==source.width,"rotate dimensions"))return false;
@@ -2092,30 +2121,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     LocalFree(checkArgs);
     if(verify){
         try{
-            if(cpv::embedded_graphics_count()!=119)return 21;
-            for(std::size_t i=0;i<cpv::embedded_graphics_count();++i){
-                auto decoded=cpv::embedded_graphics_image(i);
-                if(!decoded.width||!decoded.height||decoded.pixels.size()!=std::size_t(decoded.width)*decoded.height*4)return 22;
-            }
-            for(const auto& group:{art::standard,art::large})for(auto spec:group){
-                const auto& source=getSheet(spec);
-                for(unsigned state=0;state<4;++state){
-                    auto f=art::frame(source,spec,static_cast<art::State>(state));
-                    if(f.width!=spec.width||f.height!=spec.height)return 24;
-                }
-            }
-            for(bool largeDpi:{false,true}){
-                const auto l=art::panel_layout(largeDpi);
-                auto background=panelBackground(largeDpi,RGB(240,240,240));
-                if(background.width!=l.width||background.height!=l.height)return 25;
-                const auto& specs=largeDpi?art::large:art::standard;
-                constexpr unsigned controls[]={0,1,3,4,5,6,7};
-                for(unsigned i=0;i<7;++i)for(unsigned state=0;state<4;++state){
-                    auto f=art::frame(getSheet(specs[controls[i]]),specs[controls[i]],static_cast<art::State>(state));
-                    auto panel=background;art::blend_at(panel,f,l.buttons[i].x,l.buttons[i].y);
-                    if(panel.pixels.size()!=background.pixels.size())return 26;
-                }
-            }
+            cpv::controls::verify();
             return 0;
         }catch(...){return 23;}
     }
@@ -2134,7 +2140,9 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
 #endif
     wc.hbrBackground=nullptr; // no separate window-class background erase
     if(!RegisterClassW(&wc)) return 1;
-    HWND hwnd=CreateWindowW(wc.lpszClassName,app,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,650,nullptr,nullptr,inst,nullptr);
+    const int startDpi=std::max(96,int(cpv::ui::dpi_for(nullptr)));
+    HWND hwnd=CreateWindowW(wc.lpszClassName,app,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,
+        MulDiv(900,startDpi,96),MulDiv(650,startDpi,96),nullptr,nullptr,inst,nullptr);
     if(!hwnd){
 #ifdef CPV_VISUAL_PROBE
         const auto err=GetLastError();

@@ -10,6 +10,10 @@ $source = Join-Path $out 'source'
 if (Test-Path -LiteralPath $out) { throw 'Clean release source directory already exists' }
 New-Item -ItemType Directory -Path $source | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'src') -Destination (Join-Path $source 'src') -Recurse
+# Legacy comparison fixtures are only used in development benchmarks.
+foreach ($name in @('packed_graphics.hpp','embedded_graphics.cpp','embedded_graphics.hpp')) {
+    Remove-Item -LiteralPath (Join-Path $source "src/$name")
+}
 foreach ($name in @('LICENSE','.gitignore')) {
     Copy-Item -LiteralPath (Join-Path $repo $name) -Destination (Join-Path $source $name)
 }

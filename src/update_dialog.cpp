@@ -436,29 +436,10 @@ void draw_indicator(HDC dc,const RECT& bounds,const Context& c){
     const auto phase=c.state.phase();const bool complete=phase==Phase::ready||(phase==Phase::error&&c.state.retry()==Operation::launch);
     const int x=(bounds.left+bounds.right)/2,y=(bounds.top+bounds.bottom)/2;
     const int width=static_cast<int>(bounds.right-bounds.left),height=static_cast<int>(bounds.bottom-bounds.top);
-    const int radius=std::max(4,std::min(width,height)/2-2);
-    if(complete){
-        HPEN pen=CreatePen(PS_SOLID,std::max(1,radius/5),RGB(0,128,0));const auto old_pen=SelectObject(dc,pen),old_brush=SelectObject(dc,GetStockObject(HOLLOW_BRUSH));
-        Ellipse(dc,x-radius,y-radius,x+radius+1,y+radius+1);POINT points[]{{x-radius/2,y},{x-radius/8,y+radius/3},{x+radius/2,y-radius/3}};Polyline(dc,points,3);SelectObject(dc,old_brush);SelectObject(dc,old_pen);DeleteObject(pen);
-    }else if(phase==Phase::downloading||phase==Phase::starting){
-        // A three-pixel GDI ellipse with a null pen can have no visible
-        // interior. Fill each dot in horizontal spans, including at 96 DPI.
-        const int dot=std::max(2,radius/5);
-        const auto brush=static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
-        const auto previous=GetDCBrushColor(dc);
-        for(unsigned i=0;i<8;++i){
-            const double angle=i*3.14159265358979323846/4;
-            const int cx=x+int(std::lround(std::cos(angle)*(radius-dot)));
-            const int cy=y+int(std::lround(std::sin(angle)*(radius-dot)));
-            const unsigned shade=65+((i+8-c.frame%8)%8)*23;
-            SetDCBrushColor(dc,RGB(shade,shade,shade));
-            for(int row=-dot;row<=dot;++row){
-                const int half=int(std::sqrt(double(dot*dot-row*row)));
-                RECT span{cx-half,cy+row,cx+half+1,cy+row+1};
-                FillRect(dc,&span,brush);
-            }
-        }
-        SetDCBrushColor(dc,previous);
+    if(complete || phase==Phase::downloading || phase==Phase::starting) {
+        const int n=std::min(width,height);
+        ui::drawSymbol(dc,complete?controls::Symbol::complete:controls::Symbol::spinner,c.layout.dpi,
+                       x-n/2,y-n/2,n,GetSysColor(COLOR_3DFACE),RGB(0,128,0),c.frame);
     }
 }
 LRESULT CALLBACK indicator_proc(HWND window,UINT message,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data){
