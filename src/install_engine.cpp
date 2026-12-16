@@ -272,7 +272,7 @@ std::vector<std::wstring> thumbnail_extensions(bool eligible_only){
     std::vector<std::wstring> extensions;for(const auto& format:cpv::registered_formats)if(!eligible_only||format.thumbnail_eligible)extensions.emplace_back(format.extension);
     std::sort(extensions.begin(),extensions.end());return extensions;
 }
-std::vector<RegistryRecord> registration(const fs::path& root,const Version& version,std::string_view owner,bool associations,std::uint32_t components=viewer_component,std::span<const std::wstring> extensions={},std::uint32_t schema=2){
+std::vector<RegistryRecord> registration(const fs::path& root,const Version& version,std::string_view owner,bool associations,std::uint32_t components=viewer_component,std::span<const std::wstring> extensions={},std::uint32_t schema=2,AssociationSet selected=all_associations()){
     std::vector<RegistryRecord> values;const auto viewer=root/fs::path(viewer_filename),setup=root/fs::path(setup_filename);
     const auto command=quote_argument(viewer.native())+L" \"%1\"";
     auto add=[&](std::wstring key,std::wstring name,RegistryData data){values.push_back({std::move(key),std::move(name),std::move(data)});};
@@ -291,7 +291,9 @@ std::vector<RegistryRecord> registration(const fs::path& root,const Version& ver
         str(app,L"FriendlyAppName",app_registration);str(app+L"\\shell\\open\\command",L"",command);
         const auto app_path=L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\"+std::wstring(viewer_filename);
         str(app_path,L"",viewer.native());
-        for(const auto& format:cpv::registered_formats){
+        for(std::size_t i=0;i<cpv::registered_formats.size();++i){
+            if(!selected.test(i))continue;
+            const auto& format=cpv::registered_formats[i];
             str(std::wstring(capability_key)+L"\\FileAssociations",std::wstring(format.extension),prog_id);
             add(L"Software\\Classes\\"+std::wstring(format.extension)+L"\\OpenWithProgids",prog_id,RegistryData{REG_NONE,{}});
             str(app+L"\\SupportedTypes",std::wstring(format.extension),L"");
@@ -305,9 +307,22 @@ std::vector<RegistryRecord> registration(const fs::path& root,const Version& ver
     return values;
 }
 bool registry_identity(const RegistryRecord& a,const RegistryRecord& b){return a.key==b.key&&a.name==b.name;}
+AssociationSet owned_associations(const State& state){
+    AssociationSet selected;
+    const auto key=std::wstring(capability_key)+L"\\FileAssociations";
+    for(const auto& record:state.registry){
+        if(record.key!=key)continue;
+        for(std::size_t i=0;i<cpv::registered_formats.size();++i)
+            if(record.name==cpv::registered_formats[i].extension)selected.set(i);
+    }
+    return selected;
+}
 void validate_owned_state(const State& state,const fs::path& root){
+    const auto selected=owned_associations(state);
+    if(state.associations!=selected.any()||(state.schema==1&&state.associations&&!selected.all()))
+        fail("Invalid association inventory in installation state");
     for(const auto& extension:state.thumbnail_extensions)if(!cpv::registered_extension(extension))fail("Ownership state contains an unsupported thumbnail extension");
-    if(!equal_path(fs::path(state.directory),root)||state.registry!=registration(root,state.version,state.owner,state.associations,state.components,state.thumbnail_extensions,state.schema))fail("Installation ownership state does not match this application and directory");
+    if(!equal_path(fs::path(state.directory),root)||state.registry!=registration(root,state.version,state.owner,state.associations,state.components,state.thumbnail_extensions,state.schema,selected))fail("Installation ownership state does not match this application and directory");
     std::set<std::wstring> allowed;
     for(const auto& r:state.registry){allowed.insert(r.key);for(std::size_t p=r.key.find(L'\\',9);p!=std::wstring::npos;p=r.key.find(L'\\',p+1))allowed.insert(r.key.substr(0,p));}
     for(const auto& key:state.created_keys)if(!allowed.contains(key))fail("Installation state contains an unrelated registry key");
@@ -561,7 +576,7 @@ std::vector<std::uint8_t> read_regular_file(const fs::path& path,std::size_t lim
 bool has_installation(const Environment& env){if(!attributes(env.directory()))return false;Directories directories(env.directory(),false);return state_at(env.directory()).has_value();}
 std::optional<InstalledOptions> installed_options(const Environment& env){
     if(!attributes(env.directory()))return std::nullopt;Directories directories(env.directory(),false);const auto state=state_at(env.directory());
-    if(!state)return std::nullopt;return InstalledOptions{state->associations,(state->components&thumbnail_component)!=0};
+    if(!state)return std::nullopt;return InstalledOptions{state->associations,(state->components&thumbnail_component)!=0,owned_associations(*state)};
 }
 void open_default_apps(){
     if(reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",L"ms-settings:defaultapps?registeredAppUser=Classic%20Photo%20Viewer",nullptr,nullptr,SW_SHOWNORMAL))>32)return;
@@ -576,7 +591,7 @@ Result execute(const Environment& env,const Package& package,const Request& requ
     validate_package(package);if(request.action==Action::verify_package)return {};
     if(request.action==Action::default_apps){open_default_apps();return {};}
     if(request.action==Action::interactive)fail("Installer action was not selected");
-    if(request.action!=Action::install&&(request.thumbnails.has_value()||request.associations_selected))fail("Component selection is permitted only by Install / manage");
+    if(request.action!=Action::install&&(request.thumbnails.has_value()||request.associations_selected||request.selected_formats.has_value()))fail("Component selection is permitted only by Install / manage");
     const bool update=request.action==Action::apply_update;
     const bool uninstall=request.action==Action::uninstall||request.action==Action::uninstall_worker;
     const bool bound=update||request.action==Action::uninstall_worker;
@@ -622,7 +637,9 @@ Result execute(const Environment& env,const Package& package,const Request& requ
         files.push_back(file_edit(root,std::wstring(state_filename),std::nullopt));
     }else{
         State next;next.directory=root.native();next.owner=previous?previous->owner:nonce();next.version=package.viewer.version;
-        next.associations=previous&&!request.associations_selected?previous->associations:request.associations;
+        const auto selected=resolve_associations(request.associations,request.associations_selected,
+            request.selected_formats,previous?std::optional{owned_associations(*previous)}:std::nullopt);
+        next.associations=selected.any();
         const bool thumbnails=request.thumbnails.value_or(previous?(previous->components&thumbnail_component)!=0:package.thumbnail.has_value());
         if(thumbnails&&!package.thumbnail)fail("The selected thumbnail component is absent from this setup");
         if(thumbnails){
@@ -637,7 +654,7 @@ Result execute(const Environment& env,const Package& package,const Request& requ
         }
         next.files={record(std::wstring(viewer_filename),package.viewer.bytes),record(std::wstring(setup_filename),package.setup)};
         if(thumbnails)next.files.push_back(record(std::wstring(thumbnail_filename),package.thumbnail->bytes));
-        next.registry=registration(root,next.version,next.owner,next.associations,next.components,next.thumbnail_extensions);
+        next.registry=registration(root,next.version,next.owner,next.associations,next.components,next.thumbnail_extensions,next.schema,selected);
         for(std::size_t i=0;i<next.files.size();++i){const auto& desired=next.files[i];const auto bytes=i==0?package.viewer.bytes:i==1?package.setup:package.thumbnail->bytes;auto file=file_edit(root,desired.name,std::vector<std::uint8_t>(bytes.begin(),bytes.end()));
             if(file.edit.before){
                 if(!previous)fail("An existing file is not owned by this installation");

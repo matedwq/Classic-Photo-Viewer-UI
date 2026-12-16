@@ -43,7 +43,7 @@ struct Result {
     std::vector<std::wstring> preserved;
     std::vector<std::wstring> skipped_thumbnails;
 };
-struct InstalledOptions {bool associations{},thumbnails{};};
+struct InstalledOptions {bool associations{},thumbnails{}; AssociationSet selected_formats;};
 // A bound update/uninstall already received proceed and the original process
 // exited. Only these failures need a separate setup error dialog; earlier
 // failures are reported by the still-running caller and must not linger.

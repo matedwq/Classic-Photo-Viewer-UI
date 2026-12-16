@@ -80,14 +80,15 @@ $expectedCases=@(
     'real_self_uninstall_handoff'
     'thumbnail_install_repair_foreign_coexistence_and_uninstall'
     'thumbnail_component_consent_and_optout_preservation'
+    'per_extension_associations_repair_clear_all_and_select_all'
     'thumbnail_class_collision_rejected'
     'thumbnail_partial_registration_rollback'
     'schema1_atomic_migration_and_viewer_only_automatic_update'
     'thumbnail_forced_lock_upgrade_removal_uninstall_rollback'
 )
-Assert-CpvP6 ($installer.cases -is [array] -and $installer.cases.Count -eq 33) 'Exactly 33 native P6/P7 qualification cases are required'
+Assert-CpvP6 ($installer.cases -is [array] -and $installer.cases.Count -eq 34) 'Exactly 34 native P6/P7 qualification cases are required'
 for ($i=0; $i -lt $expectedCases.Count; ++$i) { Assert-CpvP6 ($installer.cases[$i] -ceq $expectedCases[$i]) "Missing/reordered upgrade or migration case: $($expectedCases[$i])" }
-Assert-CpvP6 ($installer.cases[31] -cin @('thumbnail_real_mapped_upgrade_supported','thumbnail_real_mapped_upgrade_safe_rollback') -and $installer.cases[32] -cin @('thumbnail_real_mapped_uninstall_supported','thumbnail_real_mapped_uninstall_safe_rollback')) 'Actual mapped-DLL upgrade and uninstall cases are mandatory'
+Assert-CpvP6 ($installer.cases[32] -cin @('thumbnail_real_mapped_upgrade_supported','thumbnail_real_mapped_upgrade_safe_rollback') -and $installer.cases[33] -cin @('thumbnail_real_mapped_uninstall_supported','thumbnail_real_mapped_uninstall_safe_rollback')) 'Actual mapped-DLL upgrade and uninstall cases are mandatory'
 
 # Bind the report's new bytes to the very binaries still present in that build.
 # The surrounding FULL gates separately verify their clean-source PE identity.
@@ -112,4 +113,4 @@ $parent=[IO.Path]::GetDirectoryName($destination);[IO.Directory]::CreateDirector
 $temporary=Join-Path $parent ('.p6-upgrade-'+[Guid]::NewGuid().ToString('N')+'.json')
 try { Write-CpvP6Json $temporary $report;[IO.File]::Move($temporary,$destination) }
 finally { if (Test-Path -LiteralPath $temporary) { [void](Assert-CpvP6Plain $temporary);[IO.File]::Delete($temporary) } }
-Write-Output 'Published P6 to P7 native upgrade: exact old assets, all 33 cases, viewer-only schema migration and current binary identities PASS; no installer rerun'
+Write-Output 'Published P6 to P7 native upgrade: exact old assets, all 34 cases, viewer-only schema migration and current binary identities PASS; no installer rerun'

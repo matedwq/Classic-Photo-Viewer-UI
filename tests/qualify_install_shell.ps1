@@ -45,6 +45,8 @@ $clsid = '{FD222548-4EDF-4680-8A28-354F72EFD8AD}'
 $slot = '{E357FCCD-A995-4576-B01F-234630154E96}'
 $classKey = 'Software\Classes\CLSID\' + $clsid
 $extensionKey = 'Software\Classes\' + $extension
+$progId = 'CPV.ThumbnailTest.' + $scopeId
+$progKey = 'Software\Classes\' + $progId
 $owner = [Guid]::NewGuid().ToString('N')
 $consumer = Join-Path $PSScriptRoot 'thumbnail_shell_windows.ps1'
 Require (Test-Path -LiteralPath $consumer -PathType Leaf) 'Actual Shell/cache consumer is required'
@@ -97,8 +99,8 @@ function Assert-Owned([string]$Path) {
 }
 $failure = $null; $cleanup = $false; $cache = $null
 try {
-    # Refuse both collisions before writing either application subtree.
-    foreach ($path in @($classKey,$extensionKey)) { $existing=$base.OpenSubKey($path,$false); if ($null -ne $existing) { $existing.Dispose(); throw "Preexisting Shell registration is preserved: $path" } }
+    # Check all three temporary roots before creating any keys.
+    foreach ($path in @($classKey,$extensionKey,$progKey)) { $existing=$base.OpenSubKey($path,$false); if ($null -ne $existing) { $existing.Dispose(); throw "Preexisting Shell registration is preserved: $path" } }
     New-OwnedKey $classKey
     Set-Owned $classKey '' 'Classic Photo Viewer Thumbnail Provider qualification'
     Set-Owned $classKey 'CPVTestOwner' $owner
@@ -107,6 +109,12 @@ try {
     Set-Owned ($classKey + '\InprocServer32') 'ThreadingModel' 'Apartment'
     New-OwnedKey $extensionKey
     Set-Owned $extensionKey 'CPVTestOwner' $owner
+    Set-Owned $extensionKey '' $progId
+    New-OwnedKey $progKey
+    Set-Owned $progKey '' 'CPV thumbnail qualification image'
+    New-OwnedKey ($progKey + '\shellex')
+    New-OwnedKey ($progKey + '\shellex\' + $slot)
+    Set-Owned ($progKey + '\shellex\' + $slot) '' $clsid
     New-OwnedKey ($extensionKey + '\shellex')
     New-OwnedKey ($extensionKey + '\shellex\' + $slot)
     Set-Owned ($extensionKey + '\shellex\' + $slot) '' $clsid
@@ -126,7 +134,7 @@ finally {
             $keys[$path].key.Dispose()
             $base.DeleteSubKey($path,$true)
         }
-        foreach ($path in @($classKey,$extensionKey)) {
+        foreach ($path in @($classKey,$extensionKey,$progKey)) {
             if ($created.Contains($path)) { $remaining=$base.OpenSubKey($path,$false); if ($null -ne $remaining) { $remaining.Dispose(); throw "Owned Shell registration remains: $path" } }
         }
         $cleanup = $true

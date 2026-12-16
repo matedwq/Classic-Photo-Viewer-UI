@@ -1,4 +1,5 @@
 #pragma once
+#include "install_associations.hpp"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -32,6 +33,7 @@ struct Request {
     // No selection means preserve an existing installation. A fresh setup
     // defaults to the embedded component; portable updates ignore components.
     std::optional<bool> thumbnails;
+    std::optional<AssociationSet> selected_formats;
 };
 inline constexpr std::wstring_view viewer_cleanup_switch=L"--cpv-cleanup-update";
 struct ViewerCleanupRequest {

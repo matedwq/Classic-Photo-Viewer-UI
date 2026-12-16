@@ -1,0 +1,75 @@
+#pragma once
+#include "setup_dialog.hpp"
+
+namespace wizard_test {
+using namespace cpv::install;
+using namespace cpv::install::wizard;
+
+struct Probe : SetupDialog {
+    bool cancel{};
+    const char* failure="Wizard did not exercise both pages";
+};
+
+inline INT_PTR CALLBACK dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp){
+    if(message==WM_INITDIALOG){
+        const auto value=setup_dialog(window,message,wp,lp);
+        if(!PostMessageW(window,WM_APP+1,0,0))EndDialog(window,-1);
+        return value;
+    }
+    if(message!=WM_APP+1)return setup_dialog(window,message,wp,lp);
+    auto& probe=*static_cast<Probe*>(reinterpret_cast<SetupDialog*>(GetWindowLongPtrW(window,DWLP_USER)));
+    auto check=[&](bool ok,const char* text){if(!ok)throw text;};
+    auto click=[&](int id){SendDlgItemMessageW(window,id,BM_CLICK,0,0);};
+    auto visible=[&](int id){return (GetWindowLongPtrW(GetDlgItem(window,id),GWL_STYLE)&WS_VISIBLE)!=0;};
+    try{
+        check(visible(next_id)&&!visible(formats_list),"First page visibility");
+        click(next_id);
+        const auto list=GetDlgItem(window,formats_list);
+        check(visible(formats_list)&&visible(back_id)&&visible(IDOK)&&visible(IDCANCEL)&&!visible(next_id),"Second page actions");
+        check(Header_GetItemCount(ListView_GetHeader(list))==1,"Single column required");
+        const auto count=static_cast<int>(cpv::registered_formats.size());
+        check(ListView_GetItemCount(list)==count,"Association inventory");
+        int jpg=-1;
+        for(int i=0;i<count;++i){
+            check(ListView_GetCheckState(list,i)!=FALSE,"Initially checked");
+            if(cpv::registered_formats[i].extension==L".jpg")jpg=i;
+        }
+        check(jpg>=0,"Missing JPG entry");
+        click(clear_all);
+        for(int i=0;i<count;++i)check(!ListView_GetCheckState(list,i),"Clear all");
+        click(select_all);
+        for(int i=0;i<count;++i)check(ListView_GetCheckState(list,i)!=FALSE,"Select all");
+        click(clear_all);
+        ListView_SetCheckState(list,jpg,TRUE);
+        click(back_id);
+        check(!visible(formats_list)&&visible(next_id),"Back to folder");
+        click(next_id);
+        for(int i=0;i<count;++i)check((ListView_GetCheckState(list,i)!=FALSE)==(i==jpg),"Selection after Back");
+        probe.failure=nullptr;
+        click(probe.cancel?IDCANCEL:IDOK);
+    }catch(const char* error){probe.failure=error;EndDialog(window,-1);}
+    return TRUE;
+}
+
+inline void run(){
+    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES|ICC_LISTVIEW_CLASSES};
+    if(!InitCommonControlsEx(&controls))throw std::runtime_error("Wizard control initialization");
+    const auto bytes=window_template();
+    for(bool cancel:{false,true}){
+        Request request;
+        Probe probe;
+        probe.request=&request;probe.cancel=cancel;probe.thumbnail=true;
+        probe.heading=L"Classic Photo Viewer";probe.location=L"C:\\Program Files\\ClassicPhotoViewer";
+        const auto result=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),
+            reinterpret_cast<const DLGTEMPLATE*>(bytes.data()),nullptr,dispatch,
+            reinterpret_cast<LPARAM>(static_cast<SetupDialog*>(&probe)));
+        if(probe.failure)throw std::runtime_error(probe.failure);
+        if(cancel){
+            if(result!=IDCANCEL||request.action!=Action::interactive||request.selected_formats)
+                throw std::runtime_error("Cancel changed installation intent");
+        }else if(result!=IDOK||request.action!=Action::install||!request.selected_formats||
+            request.selected_formats->count()!=1||!request.thumbnails.value_or(false))
+            throw std::runtime_error("Incorrect wizard installation request");
+    }
+}
+}

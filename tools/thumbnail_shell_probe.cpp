@@ -2,6 +2,7 @@
 #include "thumbnail_probe_support.hpp"
 #ifdef _WIN32
 #include <shobjidl.h>
+#include <shlwapi.h>
 #include <tlhelp32.h>
 #include <atomic>
 #include <chrono>
@@ -57,7 +58,19 @@ Row extract(const wchar_t* path,unsigned edge){
     auto invoke=[&](WTS_FLAGS flags,Bitmap& bitmap,unsigned& cache_flags){
         ComPtr<ISharedBitmap> shared;WTS_CACHEFLAGS returned{};WTS_THUMBNAILID id{};
         const auto start=std::chrono::steady_clock::now();
-        hr(cache->GetThumbnail(item.get(),edge,flags,shared.put(),&returned,&id),"IThumbnailCache::GetThumbnail");
+        const auto status=cache->GetThumbnail(item.get(),edge,flags,shared.put(),&returned,&id);
+        if(FAILED(status)){
+            const auto extension=std::filesystem::path(path).extension().wstring();
+            wchar_t handler[128]{};
+            DWORD length=128;
+            const auto lookup=AssocQueryStringW(ASSOCF_NONE,ASSOCSTR_SHELLEXTENSION,
+                extension.c_str(),cpv::thumbnail_handler_slot,handler,&length);
+            const bool matched=lookup==S_OK&&_wcsicmp(handler,cpv::thumbnail_clsid_text)==0;
+            const char* phase=(flags&WTS_INCACHEONLY)?"cache-only":"forced extraction";
+            throw std::runtime_error(std::string("IThumbnailCache ")+phase+" HRESULT="+
+                std::to_string(static_cast<unsigned long>(status))+" association_query="+
+                std::to_string(static_cast<unsigned long>(lookup))+" expected_handler="+(matched?"yes":"no"));
+        }
         const auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
         HBITMAP raw=nullptr;WTS_ALPHATYPE alpha=WTSAT_UNKNOWN;
         hr(shared->GetSharedBitmap(&raw),"shared cache bitmap");hr(shared->GetFormat(&alpha),"shared alpha format");
@@ -92,7 +105,18 @@ int wmain(int argc,wchar_t** argv){try{
     std::vector<std::jthread> workers;workers.reserve(count);
     for(unsigned i=0;i<count;++i)workers.emplace_back([&,i]{try{rows[i]=extract(argv[4+i],edge);}catch(...){errors[i]=std::current_exception();}});
     for(auto& worker:workers)worker.join();monitor.request_stop();monitor.join();
-    for(const auto& error:errors)if(error)std::rethrow_exception(error);
+    bool failed=false;
+    for(unsigned i=0;i<count;++i)if(errors[i]){
+        failed=true;
+        try{std::rethrow_exception(errors[i]);}
+        catch(const std::exception& e){std::cerr<<"request "<<i<<" "<<e.what()<<"\\n";}
+    }
+    if(failed){
+        DWORD session=0;
+        ProcessIdToSessionId(GetCurrentProcessId(),&session);
+        std::cerr<<"session="<<session<<" isolated_host="<<host.load()<<" unexpected_host="<<wrong_host.load()<<"\\n";
+        return 1;
+    }
     require(host.load()!=0,"native provider DLL was not observed in an isolated dllhost process");
     require(host_peak_memory.load()!=0,"isolated host memory measurement unavailable");
     require(!wrong_host.load()&&!has_module(GetCurrentProcessId(),dll),"provider appeared in Explorer/client process");

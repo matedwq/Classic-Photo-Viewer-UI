@@ -9,6 +9,7 @@
 #include <shlobj.h>
 #include <sddl.h>
 #include "install_engine.hpp"
+#include "install_wizard_checks.hpp"
 #include "install_state.hpp"
 #include "install_legacy_fixture.hpp"
 #include "format_registry.hpp"
@@ -257,6 +258,7 @@ int wmain(int argc,wchar_t** argv){try{
         auto env=Environment::isolated(fs::temp_directory_path()/(L"CPV-Install-Test-"+std::wstring(argv[4])),argv[4]);env.inject([](Checkpoint p){if(p==Checkpoint::first_file)TerminateProcess(GetCurrentProcess(),86);});Request r;r.action=Action::install;r.quiet=true;execute(env,{{viewer,hash,version,viewer_filename},setup},r);return 87;
     }
     require(argc==4||argc==5||argc==7,"Usage: install_windows_tests VIEWER SETUP ISOLATED_SETUP_FIXTURE [THUMBNAIL_DLL [P6_VIEWER P6_SETUP]]");
+    wizard_test::run();std::cout<<"Setup two-page wizard, single column, navigation, bulk selection and cancellation PASS\n";
     const auto viewer_path=fs::absolute(argv[1]),setup_path=fs::absolute(argv[2]),fixture_path=fs::absolute(argv[3]);
     const auto viewer=read_regular_file(viewer_path),setup=read_regular_file(setup_path);const auto version=inspect_pe(viewer).file_version;const auto viewer_hash=sha256(viewer),setup_hash=sha256(setup);
     Package package{{viewer,viewer_hash,version,viewer_filename},setup};Request install;install.action=Action::install;install.quiet=true;Request repair=install;repair.action=Action::repair;Request uninstall=install;uninstall.action=Action::uninstall;
@@ -423,6 +425,34 @@ int wmain(int argc,wchar_t** argv){try{
             auto on=install;on.thumbnails=true;execute(s.env,complete,on);state=decode_state(snapshot(s.root));require(state.components==3&&!state.associations&&query(s.key(class_key),L"").has_value()&&!query(s.key(L"Software\\RegisteredApplications"),L"Classic Photo Viewer"),"manage enables only the explicitly selected component");
             execute(s.env,complete,off);state=decode_state(snapshot(s.root));require(state.components==viewer_component&&state.thumbnail_extensions.empty()&&!fs::exists(s.root/fs::path(thumbnail_filename))&&!query(s.key(class_key),L""),"manage disables component and exact owned registration");
             execute(s.env,complete,install);require(decode_state(snapshot(s.root)).components==viewer_component,"later same-version upgrade preserves stored opt-out");pass("thumbnail_component_consent_and_optout_preservation");
+        }
+        {
+            Sandbox s;
+            auto configure=install;configure.thumbnails=true;configure.associations_selected=true;
+            AssociationSet subset;
+            for(std::size_t i=0;i<cpv::registered_formats.size();++i){
+                auto ext=cpv::registered_formats[i].extension;
+                if(ext==L".jpg"||ext==L".avif")subset.set(i);
+            }
+            require(subset.count()==2,"distinct JPG and AVIF test entries");
+            auto check=[&](AssociationSet expected){
+                const auto options=installed_options(s.env);
+                require(options&&options->selected_formats==expected&&options->thumbnails,"association set persists separately from thumbnails");
+                for(std::size_t i=0;i<cpv::registered_formats.size();++i){
+                    const auto ext=std::wstring(cpv::registered_formats[i].extension);
+                    const bool enabled=expected.test(i);
+                    require(query(s.key(L"Software\\matedwq\\ClassicPhotoViewer\\Capabilities\\FileAssociations"),ext.c_str()).has_value()==enabled,"exact capabilities selection");
+                    require(query(s.key(L"Software\\Classes\\"+ext+L"\\OpenWithProgids"),L"ClassicPhotoViewer.Image").has_value()==enabled,"exact Open With selection");
+                    require(query(s.key(L"Software\\Classes\\Applications\\ClassicPhotoViewer.exe\\SupportedTypes"),ext.c_str()).has_value()==enabled,"exact supported type selection");
+                }
+            };
+            configure.selected_formats=subset;execute(s.env,complete,configure);check(subset);
+            execute(s.env,complete,repair);check(subset);
+            execute(s.env,complete,install);check(subset);
+            configure.selected_formats=AssociationSet{};execute(s.env,complete,configure);check({});
+            configure.selected_formats=all_associations();execute(s.env,complete,configure);check(all_associations());
+            execute(s.env,complete,uninstall);
+            pass("per_extension_associations_repair_clear_all_and_select_all");
         }
         {
             Sandbox s;const auto foreign=str(L"another class owner");set(s.key(class_key),L"",foreign);reject([&]{execute(s.env,complete,install);},"foreign CLSID claimed");require(query(s.key(class_key),L"")==foreign&&!fs::exists(s.root/fs::path(state_filename))&&!fs::exists(s.root/fs::path(viewer_filename)),"CLSID collision leaves all foreign state intact");pass("thumbnail_class_collision_rejected");

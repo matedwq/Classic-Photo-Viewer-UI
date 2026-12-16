@@ -232,8 +232,12 @@ before each stable release; skipped checks are not PASS. Any failure retains
 its actual history. A release closes only after its exact source, binaries,
 published assets and Main/tag identity have been verified.
 
-Current status: P6 implementation in progress; P7 implementation isolated
-until P6 qualification; 0.0.5.3 planned and not started.
+P6 is published. P7 is in progress. The extension selector uses a single
+scrolling list. The installer persists the subset through owned registry
+records and checks the full expected registration on load. Tests cover
+back navigation, cancel, separate JPG/JPEG choices and changes to the subset
+without changing thumbnail consent. The machine-wide destination, elevation
+and effective default-app checks remain pending. 0.0.5.3 is planned.
 
 ## P6 focused qualification ledger
 

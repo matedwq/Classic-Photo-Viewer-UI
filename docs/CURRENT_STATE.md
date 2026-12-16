@@ -1,10 +1,24 @@
 # Classic Photo Viewer UI — CURRENT STATE
 
-## Active work — P6 / P7 authorized 2026-12-16
+## Stable 0.0.5.1 and P7 development — 2026-12-16
 
-Published stable remains **0.0.5**. The owner approved the revised Update dialog and instructed **0.0.5.1 (native installer and Download&Install → Reload update) followed by 0.0.5.2 (Windows thumbnails)**. The separate **0.0.5.3** milestone will address Windows 10/11 scaling, 4K/8K/16K graphics quality and assessment of vector artwork/icons. Active branch: `P6_P7_native_integration`. See the [approved behavior and implementation/qualification plan](P6_P7_IMPLEMENTATION.md). Focused intermediate checks; complete regression at each stage's integration/RC boundary. P6/P7 are in progress, not yet qualified or published. Earlier completion records below refer to their recorded version.
+[0.0.5.1 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.1)
+ships the portable AMD64 viewer and per-user Setup with verified updates.
+P6 is complete. The clean source in main and the release tag match.
+Development continues in `P7_thumbnail_prequalification` for 0.0.5.2.
+See the [setup and thumbnail plan](P6_P7_IMPLEMENTATION.md).
 
-Updated 2026-12-16. Active development branch: P3.3_native_avif. **0.0.5 Stable is published; P3.3 is closed in the qualified still-AVIF scope. Next: P6 / 0.0.5.1, the native installer.**
+P7 work in progress includes native Windows thumbnails, upgrade testing against
+both published P6 executables and individual extension choices. The current
+development installer still uses the P6 per-user destination. Machine-wide
+installation with mandatory elevation, folder selection, user-context default
+verification and full release qualification remain open. UI scaling and
+vector artwork follow in 0.0.5.3.
+
+
+## Historical P3.3 record (2026-12-16)
+
+Branch at the time — P3.3_native_avif. **0.0.5 Stable is published; P3.3 is closed in the qualified still-AVIF scope. Next: P6 / 0.0.5.1, the native installer.**
 
 ## Authoritative release and qualification
 

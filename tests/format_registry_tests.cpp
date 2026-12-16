@@ -1,10 +1,24 @@
 #include "format_registry.hpp"
+#include "install_associations.hpp"
 #include <iostream>
 #include <set>
 #include <stdexcept>
 
 int main(){
     try{
+        using namespace cpv::install;
+        if(!resolve_associations(true,false,{},{}).all()||resolve_associations(false,true,{},{}).any())
+            throw std::runtime_error("unexpected fresh association selection");
+        AssociationSet chosen;
+        for(std::size_t i=0;i<cpv::registered_formats.size();++i){
+            chosen.reset();chosen.set(i);
+            if(resolve_associations(true,true,chosen,all_associations())!=chosen||
+               resolve_associations(true,false,{},chosen)!=chosen||
+               !resolve_associations(true,true,{},chosen).all()||
+               resolve_associations(false,true,{},chosen).any()||
+               resolve_associations(true,true,AssociationSet{},chosen).any())
+                throw std::runtime_error("per-extension install, maintenance or empty selection failed");
+        }
         std::set<std::wstring_view> seen;
         for(const auto& item:cpv::registered_formats){
             if(item.extension.size()<2||item.extension.front()!=L'.'||
