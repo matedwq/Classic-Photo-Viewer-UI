@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256">
+<title>Classic Photo Viewer — landscape, small-size study</title>
+<defs>
+<linearGradient id="rim" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".6" stop-color="#f4f8fb"/><stop offset="1" stop-color="#dbe2e9"/></linearGradient>
+<linearGradient id="sky" x2=".24" y2="1"><stop stop-color="#338cf4"/><stop offset=".36" stop-color="#8acaff"/><stop offset=".84" stop-color="#d2f3ff"/><stop offset="1" stop-color="#f6ffff"/></linearGradient>
+<radialGradient id="light"><stop stop-color="#fff"/><stop offset=".48" stop-color="#fff" stop-opacity=".68"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<linearGradient id="mist" x2=".05" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#e9f9ff" stop-opacity=".08"/></linearGradient>
+<linearGradient id="lake" x2=".92" y2=".35"><stop stop-color="#164772"/><stop offset=".6" stop-color="#448ac5"/><stop offset="1" stop-color="#a0d6ee"/></linearGradient>
+<linearGradient id="field" x2="1" y2=".2"><stop stop-color="#306350"/><stop offset=".5" stop-color="#5e9261"/><stop offset="1" stop-color="#a7c964"/></linearGradient>
+<linearGradient id="rock" x2=".2" y2="1"><stop stop-color="#9bba9f"/><stop offset=".4" stop-color="#578b80"/><stop offset="1" stop-color="#255665"/></linearGradient>
+<linearGradient id="forest" x2=".95" y2=".34"><stop stop-color="#133d39"/><stop offset=".45" stop-color="#1c5750"/><stop offset="1" stop-color="#659851"/></linearGradient>
+<linearGradient id="corner" x1="0" y1="0" x2=".55" y2=".85"><stop stop-color="#97c7ee"/><stop offset=".48" stop-color="#5d9fdc"/><stop offset=".82" stop-color="#397fbd"/><stop offset="1" stop-color="#2a5c8d"/></linearGradient>
+<g id="bracket">
+<path d="M4 100V22H80L57 45H27V77Z" stroke="#144477" stroke-width="7" fill="url(#corner)"/>
+<path d="M10 82V28H65" fill="none" stroke="#a3d8ff" stroke-width="5"/>
+</g>
+<path id="cloud" d="M0 19Q3 15 7 16Q10 9 16 11Q19 1 28 4Q34 -3 40 4Q48 0 52 8Q61 6 63 13Q73 11 79 20L59 19L47 22L32 18L26 22L12 19Z"/>
+<path id="pine" d="M0 0L-1.6 5H-.8L-3 9H-1.4L-4 14H4L1.4 9H3L.8 5H1.6Z"/>
+</defs>
+<g transform="translate(-8 -12) scale(1.0625 1.1)">
+<rect x="25" y="47" width="206" height="163" rx="3" fill="#07131e" opacity=".24"/>
+<rect x="25.5" y="45.5" width="205" height="163" rx="2" fill="url(#rim)" stroke="#abbccc"/>
+<rect x="37" y="58" width="181" height="137" fill="#c4d1dd"/>
+<path d="M38 59H217V161H38Z" fill="url(#sky)"/>
+<ellipse cx="182" cy="89" rx="58" ry="50" fill="url(#light)"/>
+<g fill="url(#mist)">
+<use xlink:href="#cloud" transform="translate(43 85) scale(.74 .66)"/>
+<use xlink:href="#cloud" transform="translate(137 64) scale(1 1.38)"/>
+<use xlink:href="#cloud" transform="translate(115 104) scale(.56 .42)"/>
+<use xlink:href="#cloud" transform="translate(165 92) scale(.63 .57)"/>
+</g>
+<path d="M92 151L111 144L124 136L132 137L140 132L145 134L153 130L161 137L166 136L176 142L198 151L217 155V165H94Z" fill="#72a4cd"/>
+<path d="M116 141L124 136L132 137L140 132L145 134L153 130L161 137L154 134L157 140L150 136L149 133L144 136L142 134L138 138L138 135L132 139L126 137Z" fill="#ecfaff"/>
+<path d="M38 111L52 116L63 112L68 114L82 127L89 129L93 133L104 135L114 143L130 146L144 153V165H38Z" fill="url(#rock)"/>
+<path d="M38 112L53 117L63 112L67 114L81 127L89 129L93 133L84 132L73 126L68 120L65 117L64 124L60 118L51 121Z" fill="#a0bd85"/>
+<path d="M44 117L56 131L65 134L78 142L83 140L105 157L44 153Z" fill="#387472"/>
+<path d="M38 131Q59 134 72 132L90 139L104 141L127 143L149 148L164 147L188 152L217 157V164H38Z" fill="url(#field)"/>
+<path d="M38 137L57 134L66 138L77 138L89 146L111 149L120 154L154 157L170 162H38Z" fill="url(#forest)"/>
+<path d="M38 161H217V194H38Z" fill="url(#lake)"/>
+<path d="M38 161H217V163L159 162L110 165L57 164L38 167Z" fill="#194b5b" opacity=".47"/>
+<ellipse cx="188" cy="178" rx="29" ry="15" fill="url(#light)" opacity=".5"/>
+</g><use xlink:href="#bracket"/><use xlink:href="#bracket" transform="translate(255 0) scale(-1 1)"/>
+<use xlink:href="#bracket" transform="translate(0 254) scale(1 -1)"/><use xlink:href="#bracket" transform="translate(255 254) scale(-1 -1)"/>
+</svg>

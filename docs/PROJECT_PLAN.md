@@ -8,7 +8,7 @@ Updated 2026-12-16. [0.0.5.3 Stable](https://github.com/matedwq/Classic-Photo-Vi
 - Third-party decoders/encoders only for independent development/test oracle, never linked into production. Keep notices and provenance accurate. Bounds for all untrusted inputs, checked arithmetic, bounded memory/work, explicit unsupported or invalid result, never a fabricated image.
 - Publish the exact qualified source and executable after final evidence checks. 0.0.5 Stable used explicit composite qualification: the original FULL run retains its Windows harness failure, while its successful Linux/prefix evidence and the separately successful Windows continuation cover the complete gate set. The owner authorization of 2026-12-15 covered completion and publication of 0.0.5 without another release-confirmation turn.
 
-## Owner-approved release roadmap through 0.1.0 (reordered 2026-12-15)
+## Owner-approved release roadmap through 0.1.0 (updated 2026-12-16)
 
 Each version has its own development stages, independent qualification, RC and owner-approved stable release. The owner instruction of 2026-12-15 authorizes autonomous completion and publication of 0.0.5 Stable once its required gates pass; no repeated release confirmation is needed for that version. The roadmap defines intended scope, not a claim of current support. Detailed format variants, camera models, feature limits and performance targets must be specified and verified before each release. Do not silently substitute third-party production codecs or advertise unqualified features.
 
@@ -19,7 +19,7 @@ Each version has its own development stages, independent qualification, RC and o
 | 0.0.5.1 | P6 — Native installer and updates | Native setup, Windows registration/default-app selection, repair/upgrade/uninstall and approved Update / Download&Install / Reload flow; preserve portable viewer | STABLE |
 | 0.0.5.2 | P7 — All-users setup and Windows thumbnails | Two-page destination and association wizard, first-party C++23 COM DLL, shared native codec source, fast bounded thumbnail paths, Windows cache and isolated shell integration | PUBLISHED |
 | 0.0.5.3 | UI scaling and artwork | Windows 10/11 scaling correctness, 4K/8K/16K visual quality, assessment of vector graphics and application icon while preserving approved appearance | [PUBLISHED — P8](P8_UI.md) |
-| 0.0.5.4 | P9 — Vector graphics and DPI | Vector toolbar and app icon, multi-size EXE resources, per-monitor window icons, inline image errors. Keep the maintenance installer. | P9.1 — baseline |
+| 0.0.5.4 | P9 — Vector graphics and DPI | Vector toolbar and app icon, multi-size EXE resources, per-monitor window icons, inline image errors. Keep the maintenance installer. | [P9.1 — baseline complete](P9_VECTOR_UI.md) |
 | 0.0.6 | P3.4 — Native JPEG XL | Native Modular and VarDCT decoding, lossless/lossy, color/HDR and animation as independently qualified | PLANNED |
 | 0.0.7 | P4.1 — Native DNG / RAW | Reusable native RAW core: DNG/TIFF structures, raw samples, CFA/Bayer, demosaicing, black/white levels, white balance, color, lossless JPEG and qualified compression variants | PLANNED |
 | 0.0.8 | P4.2 — Camera RAW expansion | Extend RAW core to Canon CR2/CR3, Nikon NEF/NRW, Sony ARW, Fujifilm RAF, Olympus ORF, Panasonic RW2, Pentax PEF, Samsung SRW and other independently qualified camera formats | PLANNED |
@@ -81,10 +81,36 @@ P7 qualification stages (owner authorized publication after successful checks on
 | P7.4 | All-users setup, file associations and Explorer registration | Both wizard pages, custom paths, exact extension selection, Windows default-app UI, multi-account checks, real Windows isolated-host testing, cache, install/upgrade/uninstall/rollback, coexistence with other handlers |
 | P7.5 | Security, performance and RC | Malformed corpus, isolation, no Explorer crashes/hangs, no source writes, no regression of portable viewer; owner approval before stable |
 
-### Maintenance contract for 0.0.6 and later
+### Maintenance contract for 0.0.5.4 and later
 Build viewer, shell DLL and installer from the same qualified revision and version. Each newly qualified format extends the shared native codec and registry; enable thumbnail registration only after format-specific thumbnail qualification. Do not expose unsupported associations. Replay portable decode/UI/read-only/performance gates plus installer upgrade/repair/uninstall/rollback, shell isolation, bitmap/alpha/orientation, cold/warm cache and resource-budget regressions for each stable release. Do not block codec-only development on installation; use full integration qualification at shared boundaries and RC. P5 remains global optimization after 0.0.9, but P6/P7 must meet their own measured performance and safety gates before release. No automatic checksum computation in thumbnail paths.
 
 See the [thumbnail resource contract](../tests/thumbnail_contract.md) for the enforced bounds and the [qualification ledger](P6_P7_IMPLEMENTATION.md) for evidence and remaining desktop checks.
+
+## 0.0.5.4 — Vector graphics and DPI
+
+Approved 2026-12-16. Keep the classic blue landscape, glass controls, Segoe UI, neutral palette and single thin dialog divider. Review the [P9.1 findings and visual studies](P9_VECTOR_UI.md) before implementing the new renderer. Keep the viewer independent and portable.
+
+| Stage | Deliverable | Acceptance |
+| --- | --- | --- |
+| P9.1 | Graphics, DPI, performance and binary sizes | [Windows baseline passed](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49837220658). Review the icon and toolbar designs. |
+| P9.2 | First-party CPU rasterizer in C++23 | Deterministic paths, lines, arcs, circles, ellipses, Béziers, fills, strokes, linear and radial gradients, alpha and antialiasing. Test clipping, bounds, transparency and small strokes. No runtime SVG engine, external art files or new runtime libraries. |
+| P9.3 | Vector landscape icon | Confirm the appearance of the master and optically adjusted small sizes against the approved design. |
+| P9.4 | Executable and window icons | Generate 32-bit alpha ICO resources for both executables. Refresh small and large HICONs at the current monitor DPI. Validate Explorer, title bars and Alt+Tab. |
+| P9.5 | Vector toolbar | Preserve panel, bevels, dividers, seven hit targets, eight glyphs and all four states. Check zoom menu, actual size / fit toggle, previous, slide show, next and both rotations. |
+| P9.6 | Other interface graphics | Cover Checksums, Properties, Copy, activity and completion indicators. Retain each window’s identity. |
+| P9.6a | Inline open error | Display the two sentences below in the photo area. Verify explicit open, drag and drop, file associations, quiet navigation and recovery. |
+| P9.7 | Windows 10 and 11 scaling | Exercise 100–500%, intermediate custom scales, mixed monitors, enlarged text, limited work areas, fullscreen, restore, 4K/8K/16K and 1:1 photo pixels. |
+| P9.8 | Cache, memory and binary size | Compare cold and repeated painting, state changes, handle counts, memory, startup, viewer and Setup sizes against P9.1. Preserve image decoding and responsiveness. |
+| P9.9 | Full qualification, RC and Stable | Run complete codec, UI, update, install, repair, uninstall and thumbnail regression checks. Review visual results, hashes and the exact RC before publishing. |
+
+**Installation decision.** Keep `ClassicPhotoViewerSetup.exe` in the installation directory after installation and updates. Windows uses it for uninstall, silent uninstall and maintenance. Preserve the existing integration and test it after upgrade.
+
+**Image-open error.** A user opening an unsupported or damaged file sees only the following text, centered in the photo area with room to wrap.
+
+> Cannot open image.<br>
+> The image may be damaged, unsupported, or exceed memory limits.
+
+No modal warning, supported-format list or OK button. Keep the toolbar clear, adapt text contrast in fullscreen and clear the message on the next successful open. Preserve silent skip behavior in folder navigation and slide shows.
 
 ## Qualification cadence (owner-approved)
 
@@ -208,7 +234,7 @@ This subsection preserves the early P3.3a2 setup record. Subsequent qualificatio
 
 ## Current work
 
-P3.3, P6, P7 and P8 are complete in the published scope. Native JPEG XL follows. Preserve the independent portable viewer and replay the shared installation and thumbnail gates at the next release boundary.
+P3.3, P6, P7 and P8 are complete in the published scope. P9.1 is complete. Review the proposed artwork before P9.2. Native JPEG XL follows 0.0.5.4. Preserve the independent portable viewer and replay the shared installation and thumbnail gates at the next release boundary.
 
 ## Historical P3.3 checkpoints recorded before final closure
 

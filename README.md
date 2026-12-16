@@ -1,5 +1,11 @@
 # Classic Photo Viewer UI — development
 
+## 0.0.5.4 — P9.1 baseline complete · 2026-12-16
+
+[Development plan](docs/PROJECT_PLAN.md#0054--vector-graphics-and-dpi) · [Measurements and artwork studies](docs/P9_VECTOR_UI.md) · [Windows checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49837220658)
+
+Review the icon and toolbar before P9.2. The 0.0.5.4 plan includes vector graphics, per-monitor scaling and a two-sentence error in the photo area for unsupported or damaged images. Keep the installed Setup executable for Windows maintenance. The current stable release remains 0.0.5.3. JPEG XL follows P9.
+
 ## 0.0.5.3 Stable — 2026-12-16
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.3) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/cf36f5484b46c465601ccc0d5700c45ec8ee34e2fd27e3daaef82d10a76ef22f) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49814543135) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49831796994)
@@ -7,7 +13,7 @@
 P8 is complete. Update, About and both Setup pages share the approved
 layout. The viewer adapts to per-monitor scaling and filters enlarged
 toolbar artwork. The native JPEG path also corrects color reconstruction
-in very narrow 4:2:0 images. The next milestone is 0.0.6 (P3.4, native JPEG XL).
+in very narrow 4:2:0 images.
 
 ## 0.0.5.2 Stable — 2026-12-16
 
@@ -22,7 +28,7 @@ thumbnails are optional. The standalone viewer remains one executable.
 
 ## Current release roadmap (owner-approved 2026-12-15)
 
-0.0.5 Stable (AVIF) → 0.0.5.1 Stable (native installer, P6) → 0.0.5.2 Stable (all-users setup and native Windows thumbnails, P7) → 0.0.5.3 (scaling and artwork) → 0.0.6 (JPEG XL, P3.4) → 0.0.7 (DNG/RAW, P4.1) → 0.0.8 (Camera RAW, P4.2) → 0.0.9 (professional formats, P4.3) → 0.1.0 (global optimization, P5).
+0.0.5 Stable (AVIF) → 0.0.5.1 Stable (native installer, P6) → 0.0.5.2 Stable (all-users setup and native Windows thumbnails, P7) → 0.0.5.3 Stable (P8) → 0.0.5.4 (P9) → 0.0.6 (JPEG XL, P3.4) → 0.0.7 (DNG/RAW, P4.1) → 0.0.8 (Camera RAW, P4.2) → 0.0.9 (professional formats, P4.3) → 0.1.0 (global optimization, P5).
 
 The former 0.1.1 and 0.1.2 milestones have moved forward. Portable viewer remains a single EXE. The installer and optional independent thumbnail DLL share the native core and qualified format registry. Older development-log entries below are historical; [PROJECT_PLAN.md](docs/PROJECT_PLAN.md) is authoritative.
 
@@ -56,6 +62,8 @@ P6 shipped the optional native installer and Windows registration. The viewer re
 | P3.1–P3.3 | Native WebP, HEIF/HEIC and qualified still AVIF — released through 0.0.5 |
 | P6 | Released 0.0.5.1 native installer, registration, repair/upgrade/uninstall |
 | P7 | 0.0.5.2 [all-users setup and file associations](docs/P6_P7_IMPLEMENTATION.md#two-page-setup-for-all-users) and native Windows Thumbnail Provider |
+| P8 | 0.0.5.3 [UI and scaling](docs/P8_UI.md) |
+| P9 | 0.0.5.4 [vector graphics and DPI](docs/P9_VECTOR_UI.md) |
 | P3.4 | 0.0.6 native JPEG XL |
 | P4.1–P4.3 | 0.0.7 DNG/RAW, 0.0.8 Camera RAW, 0.0.9 professional formats |
 | P5 | 0.1.0 whole-project optimization and stabilization |

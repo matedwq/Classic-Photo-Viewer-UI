@@ -11,9 +11,14 @@
   },
   "scope": "Approved variant 2 with single divider, per-monitor DPI, high-resolution artwork",
   "next_stage": {
-    "version": "0.0.6",
-    "feature": "Native JPEG XL",
-    "status": "planned"
+    "version": "0.0.5.4",
+    "feature": "P9 — Vector graphics, DPI and inline image-open errors",
+    "status": "P9.1 baseline complete, artwork review pending",
+    "baseline_run": 49837220658,
+    "plan": "docs/PROJECT_PLAN.md",
+    "audit": "docs/P9_VECTOR_UI.md",
+    "retain_installed_setup": true,
+    "subsequent_stage": "0.0.6 — P3.4 Native JPEG XL"
   },
   "focused_revision": "a6e0ad897613e8be4d3750183efe3f0b8c27d5d93703f0a0f49705807a12598f",
   "focused_run": 49814543608,

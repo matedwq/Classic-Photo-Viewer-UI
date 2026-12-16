@@ -1,5 +1,11 @@
 # Classic Photo Viewer UI — CURRENT STATE
 
+## 0.0.5.4 — P9.1 baseline complete · 2026-12-16
+
+[Development plan](PROJECT_PLAN.md#0054--vector-graphics-and-dpi) · [Measurements and artwork studies](P9_VECTOR_UI.md) · [Windows checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49837220658)
+
+Review the icon and toolbar before P9.2. The 0.0.5.4 plan includes vector graphics, per-monitor scaling and a two-sentence error in the photo area for unsupported or damaged images. Keep the installed Setup executable for Windows maintenance. The current stable release remains 0.0.5.3. JPEG XL follows P9.
+
 ## 0.0.5.3 Stable — 2026-12-16
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.3) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/cf36f5484b46c465601ccc0d5700c45ec8ee34e2fd27e3daaef82d10a76ef22f) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49814543135) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49831796994)
@@ -7,7 +13,7 @@
 P8 is complete. Update, About and both Setup pages share the approved
 layout. The viewer adapts to per-monitor scaling and filters enlarged
 toolbar artwork. The native JPEG path also corrects color reconstruction
-in very narrow 4:2:0 images. The next milestone is 0.0.6 (P3.4, native JPEG XL).
+in very narrow 4:2:0 images.
 
 ## 0.0.5.2 Stable — 2026-12-16
 
@@ -145,7 +151,7 @@ P3.3a2.2-R3 combined PASS [49079036302](https://github.com/matedwq/Classic-Photo
 P3.3b split into b.1 native Sequence Header syntax, b.2 frame header prefix/full still keyframe fields and b.3 tiles/quantization/segmentation (split further if needed). b.1 standalone original C++23 bounded MSB bit reader, single operating point idc 0 and no timing/decoder model, reduced and ordinary header, profile/depth/chroma/monochrome, dimensions, frame IDs, coding tool flags, order hint, screen/integer motion selection, CICP/color range, separate UV Q and film grain declaration, trailing bits. Timing/multiple operating points/layers explicitly unsupported; syntax not full spec conformance, frame header or pixels not yet parsed. CTest synthetic color matrix, RGB, ordinary, truncations and scope checks; standalone probe over extracted item OBU stream, Linux existing 24 actual AVIF cases additionally compare sequence fields against independent FFmpeg trace_headers and same-run Windows manifest field-for-field. Existing a2 container/negative gates retained. No decoder dispatch, GUI, existing production decode behavior or Main changes. No local compilation or execution of this new code this turn; CI pending.
 
 ## Owner-approved release roadmap through 0.1.0 (2026-12-15)
-0.0.5 Stable (AVIF) → 0.0.5.1 Stable (native installer, P6) → 0.0.5.2 Stable (native Windows thumbnails, P7) → 0.0.6 (JPEG XL, P3.4) → 0.0.7 (DNG/RAW, P4.1) → 0.0.8 (Camera RAW, P4.2) → 0.0.9 (professional formats, P4.3) → 0.1.0 (global optimization, P5). Owner approved moving P6/P7 forward for immediate daily use. Prior 0.1.1/0.1.2 placement superseded; no duplicate releases. Shared native core and format registry, viewer-only installer at 0.0.5.1, optional isolated COM DLL at 0.0.5.2, qualified formats only, no source writes or automatic checksums. All original architecture/security/performance gates retained, AMD64 first and ARM64 only after qualification. Later releases replay installer and shell regression gates. Active P3.3f.3a-R1 and 0.0.5 qualification unchanged; no implementation or release implied. See PROJECT_PLAN.md.
+0.0.5 Stable (AVIF) → 0.0.5.1 Stable (native installer, P6) → 0.0.5.2 Stable (native Windows thumbnails, P7) → 0.0.5.3 Stable (P8) → 0.0.5.4 (P9) → 0.0.6 (JPEG XL, P3.4) → 0.0.7 (DNG/RAW, P4.1) → 0.0.8 (Camera RAW, P4.2) → 0.0.9 (professional formats, P4.3) → 0.1.0 (global optimization, P5). Owner approved moving P6/P7 forward for immediate daily use. Prior 0.1.1/0.1.2 placement superseded; no duplicate releases. Shared native core and format registry, viewer-only installer at 0.0.5.1, optional isolated COM DLL at 0.0.5.2, qualified formats only, no source writes or automatic checksums. All original architecture/security/performance gates retained, AMD64 first and ARM64 only after qualification. Later releases replay installer and shell regression gates. Active P3.3f.3a-R1 and 0.0.5 qualification unchanged; no implementation or release implied. See PROJECT_PLAN.md.
 
 P3.3b.1 PASS [49082332826](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49082332826), exact source 5ffba506ae75760be6162890f836de0d71c3dd0dc06ee2924e4738135530459a; Linux job 150979927091 84/84 CTests, Windows job 150985624861 85/85, both success all steps. All 42 sequence output fields matched expected reference-derived values in 24/24 real AVIF on each OS; container 24/24 and classified negatives 30/30 each; 12 synthetic reduced color combinations, RGB, ordinary, truncations and scope PASS. WIC 119/119, checksums 316/316 each, file 35/35, GUI/ACL/ADS/old codec gates PASS. EXE 1400320 bytes AMD64 version 0.0.4 six OS imports. HEIF cumulative 1.592537x Linux/1.512811x Windows (repeat, not new optimization). Owner-approved roadmap commit e0dc8535 is documentation only, retained in ancestry.
 
