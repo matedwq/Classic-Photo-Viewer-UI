@@ -216,8 +216,12 @@ On supported Windows 10 and 11 systems the viewer and Setup request
 per-monitor v2 DPI awareness. Controls and title icons adapt to monitor
 changes. The two native toolbar sizes retain their original pixels.
 Larger scales use a bounded cubic filter on the composited artwork.
-The original embedded ICO and toolbar assets remain unchanged. Image
-decoding, file content and 1:1 photo display use their existing paths.
+The original embedded ICO and toolbar assets remain unchanged. The toolbar
+filter does not affect image content or 1:1 photo display.
+
+The JPEG decoder now uses sample replication for very narrow 4:2:0 chroma
+rows (one or two samples) at full resolution. This matches the reference
+decoder on narrow images while preserving interpolation for wider rows.
 
 The viewer does
 not require an external codec DLL, Python, PhotoViewer.dll or a build-machine

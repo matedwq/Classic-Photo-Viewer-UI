@@ -36,6 +36,11 @@ for mode, sub, size, quality, pattern in [
     ("RGB", 2, (97, 73), 75, "noise"),
     ("RGB", 2, (1, 19), 85, "smooth"),
     ("RGB", 2, (19, 1), 85, "smooth"),
+    # Widths on both sides of the short 4:2:0 chroma-row boundary.
+    ("RGB", 2, (2, 17), 86, "noise"),
+    ("RGB", 2, (3, 32), 90, "noise"),
+    ("RGB", 2, (4, 33), 80, "noise"),
+    ("RGB", 2, (5, 31), 85, "noise"),
 ]:
     w,h = size
     src = Image.new(mode,size)

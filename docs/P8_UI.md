@@ -42,3 +42,12 @@ Photo pixels do not use this filter. No external icon pack or SVG runtime.
   changes. On Windows 10 and 11, move the viewer and each modal dialog
   between displays while open, check fullscreen and restored size, and
   verify title icons, text, the file list and keyboard focus.
+
+## Full qualification finding
+
+The hosted Linux worker also ran the optional Pillow JPEG comparison.
+A 1 × 19 4:2:0 input reproduced the same error with the previous stable
+decoder. The full-resolution YCbCr path now replicates subsampled chroma
+pairs when a row has only one or two samples. The original JPEG tolerances
+remain in force. Cases at widths 2, 3, 4 and 5 exercise the boundary.
+Reduced decoding, TIFF, CMYK and the normal-width path are unchanged.
