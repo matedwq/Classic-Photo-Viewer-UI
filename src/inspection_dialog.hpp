@@ -152,6 +152,7 @@ struct Context {
     bool sizing{};
     HFONT bold{};
     HICON titleSmall{},titleLarge{};
+    int titleDpi{};
     int checksumRow{};
     std::vector<std::vector<std::wstring>> checksumLines;
 };
@@ -217,11 +218,13 @@ inline HICON inspection_icon(bool checksums,int w,int h){
     return icon;
 }
 inline void set_inspection_icons(HWND dlg,Context& c){
+    if(c.titleDpi==c.dpi && c.titleSmall && c.titleLarge)return;
     const auto previousSmall=c.titleSmall,previousLarge=c.titleLarge;
     c.titleSmall=inspection_icon(c.checksums,px(c,16),px(c,16));
     c.titleLarge=inspection_icon(c.checksums,px(c,32),px(c,32));
     if(c.titleSmall)SendMessageW(dlg,WM_SETICON,ICON_SMALL,reinterpret_cast<LPARAM>(c.titleSmall));
     if(c.titleLarge)SendMessageW(dlg,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(c.titleLarge));
+    c.titleDpi=c.titleSmall && c.titleLarge?c.dpi:0;
     if(!c.titleSmall)c.titleSmall=previousSmall;else if(previousSmall)DestroyIcon(previousSmall);
     if(!c.titleLarge)c.titleLarge=previousLarge;else if(previousLarge)DestroyIcon(previousLarge);
 }

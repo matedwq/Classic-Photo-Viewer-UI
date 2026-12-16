@@ -74,7 +74,7 @@ int main() {
              <<" triangles="<<std::size(landscape::geometry)<<"\n";
     std::size_t total=0;
     for(int n:sizes) total+=std::size_t(n)*n*4;
-    std::cout<<"All 19 uncompressed BGRA frames: "<<total<<" bytes\n";
+    std::cout<<"All 50 uncompressed BGRA frames: "<<total<<" bytes\n";
     for(int n:{16,32,80,160,256}) {
         probe("Vector icon",n,[=]{return render(n);});
 #ifdef _WIN32

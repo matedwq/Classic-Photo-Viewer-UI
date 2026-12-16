@@ -1,0 +1,168 @@
+name: P9.4 Windows resources and DPI
+'on':
+  push:
+    branches: [P9_vector_ui]
+    paths:
+      - '.github/workflows/p9-icons.yml'
+      - 'src/**'
+      - 'tools/verify_icon.cpp'
+      - 'tests/window_icon_checks.hpp'
+      - 'tests/dialog_geometry.hpp'
+      - 'tests/p9_viewer_icons.cpp'
+      - 'tests/install_wizard_checks.hpp'
+      - 'tests/prepare_stable_source.ps1'
+      - 'CMakeLists.txt'
+permissions:
+  contents: read
+concurrency:
+  group: cpv-icons-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CPV_SOURCE: icons-${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [dialogs, clean]
+    runs-on: windows-2022
+    steps:
+    - name: Checkout exact SHA-256 revision
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      env:
+        CPV_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Get-ExecutionPolicy -List | Format-Table -AutoSize | Out-Host
+        function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+        Invoke-GitChecked --version
+        New-Item -ItemType Directory -Path $env:CPV_SOURCE -Force | Out-Null
+        Invoke-GitChecked init --object-format=sha256 $env:CPV_SOURCE
+        Set-Location $env:CPV_SOURCE
+        $format = Invoke-GitChecked rev-parse --show-object-format
+        if ($format -ne 'sha256') { throw 'Expected SHA-256 object format' }
+        $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+        Write-Output "::add-mask::$auth"
+        try {
+          $env:GIT_CONFIG_COUNT = '1'
+          $env:GIT_CONFIG_KEY_0 = 'http.extraheader'
+          $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+          Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+        } finally {
+          Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+          Remove-Variable auth -ErrorAction SilentlyContinue
+        }
+        Invoke-GitChecked checkout --detach FETCH_HEAD
+        $actual = Invoke-GitChecked rev-parse HEAD
+        Write-Output "Expected: $env:GITHUB_SHA"
+        Write-Output "Actual:   $actual"
+        if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
+    - name: Discover Windows build tools
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $candidates = @()
+        $existing = Get-Command cmake.exe -ErrorAction SilentlyContinue
+        if ($existing) { $candidates += $existing.Source }
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        if (Test-Path -LiteralPath $vswhere) {
+          $instances = & $vswhere -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          foreach ($instance in $instances) {
+            Write-Output "VS 2022 instance: $instance"
+            $candidates += Join-Path $instance 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+          }
+        }
+        foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+          if ($root) {
+            $candidates += Join-Path $root 'CMake\bin\cmake.exe'
+            foreach ($edition in @('BuildTools','Community','Professional','Enterprise')) {
+              $candidates += Join-Path $root "Microsoft Visual Studio\2022\$edition\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+            }
+          }
+        }
+        foreach ($path in @('C:\Tools\CMake\bin\cmake.exe','C:\cmake\bin\cmake.exe','C:\msys64\ucrt64\bin\cmake.exe','C:\msys64\mingw64\bin\cmake.exe','C:\ProgramData\chocolatey\bin\cmake.exe')) { $candidates += $path }
+        $selected = $null
+        foreach ($candidate in ($candidates | Select-Object -Unique)) {
+          if (-not $candidate -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+          $ctest = Join-Path (Split-Path -Parent $candidate) 'ctest.exe'
+          if (-not (Test-Path -LiteralPath $ctest -PathType Leaf)) { continue }
+          $output = & $candidate --version
+          if ($LASTEXITCODE -ne 0) { continue }
+          if (($output | Select-Object -First 1) -match 'cmake version (\d+\.\d+\.\d+)') {
+            if ([version]$Matches[1] -ge [version]'3.24.0') { $selected = $candidate; break }
+          }
+        }
+        if (-not $selected) { throw 'CMake >= 3.24 and CTest not found. Install the VS 2022 CMake tools or standalone CMake for all users.' }
+        $bin = Split-Path -Parent $selected
+        Write-Output "Selected CMake: $selected"
+        $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        "CPV_CMAKE=$selected" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "CPV_CTEST=$(Join-Path $bin 'ctest.exe')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        & $selected --version
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & (Join-Path $bin 'ctest.exe') --version
+        exit $LASTEXITCODE
+    - name: Configure Windows AMD64
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        & $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64 -DCPV_ICON_LINK_AUDIT=ON
+        exit $LASTEXITCODE
+    - name: Verify independent clean source build and embedded icon payloads
+      if: matrix.flavor == 'clean'
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        $ErrorActionPreference='Stop'
+        & $env:CPV_CMAKE --build build --config Release --parallel --target cpv_verify_icon
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & ./tests/prepare_stable_source.ps1 -BuildDirectory build
+        if (!$?) { throw 'Clean build failed' }
+        foreach ($name in 'ClassicPhotoViewer','ClassicPhotoViewerSetup') {
+          & ./build/Release/cpv_verify_icon.exe "./build/Release/$name.exe" ./build/stable-source/build/embedded-app.ico
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+        Get-Content ./build/stable-source/candidate.json
+    - name: Build viewer, installer and native probes
+      if: matrix.flavor == 'dialogs'
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        & $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoViewerSetup cpv_verify_icon cpv_visual_probe install_windows_tests update_dialog_probe ui_vector_tests
+        exit $LASTEXITCODE
+    - name: Audit generator isolation, deterministic resources and PE metadata
+      if: matrix.flavor == 'dialogs'
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        $ErrorActionPreference='Stop'
+        $objects='(emit_app_icon|app_icon|ui_vector)\.obj\b|@app_icon@cpv@@'
+        if (!(Select-String -Path build/cpv_emit_app_icon-Release.map -Pattern $objects -Quiet)) { throw 'No build-time positive control' }
+        foreach ($name in 'ClassicPhotoViewer','ClassicPhotoViewerSetup') {
+          if (Select-String -Path "build/$name-Release.map" -Pattern $objects -Quiet) { throw "Unexpected generator link in $name" }
+          $role=if ($name -eq 'ClassicPhotoViewer') { 'Viewer' } else { 'Setup' }
+          & ./tests/verify_release_pe.ps1 -Exe "build/Release/$name.exe" -Report "build/$name.json" -ExpectedVersion 0.0.5.4 -Role $role
+          if (!$?) { throw "$role PE check failed" }
+          Write-Host "$name link map PASS, bytes=$((Get-Item build/Release/$name.exe).Length)"
+        }
+        & ./build/Release/cpv_emit_app_icon.exe ./build/second.ico
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $sha=(Get-FileHash build/embedded-app.ico).Hash
+        if ((Get-FileHash build/second.ico).Hash -cne $sha) { throw 'Non-repeatable icon output' }
+        Write-Host "Repeatable ICO PASS, SHA256=$sha"
+    - name: Verify all 50 frames, window DPI and handle lifetime
+      if: ${{ !cancelled() && matrix.flavor == 'dialogs' }}
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        & $env:CPV_CTEST --test-dir build -C Release -V --no-tests=error -R '^(native_icon_.*|native_ui_vector|native_update_dialog|native_install_windows)$'
+        exit $LASTEXITCODE
+    - name: Check viewer visuals and independent inspection icons
+      if: ${{ !cancelled() && matrix.flavor == 'dialogs' }}
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        $out=Join-Path $PWD.Path 'build\integration-visual'
+        $p=Start-Process -FilePath (Join-Path $PWD.Path 'build\Release\cpv_visual_probe.exe') -ArgumentList @(('"'+$out+'"')) -Wait -PassThru
+        if (Test-Path (Join-Path $out 'visual_report.txt')) { Get-Content (Join-Path $out 'visual_report.txt') }
+        if ($p.ExitCode -ne 0) { throw "Viewer UI probe failed: $($p.ExitCode)" }

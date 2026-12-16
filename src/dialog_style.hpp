@@ -28,20 +28,41 @@ inline BOOL frame(RECT* r,DWORD style,BOOL menu,DWORD extended,int dpi){
 }
 struct Icons {
     HICON smallIcon{},largeIcon{};
+    int smallPixels{},largePixels{};
+    HWND owner{};
     Icons()=default;
     Icons(const Icons&)=delete;
     Icons& operator=(const Icons&)=delete;
     ~Icons(){if(smallIcon)DestroyIcon(smallIcon);if(largeIcon)DestroyIcon(largeIcon);}
-    void apply(HWND window,int dpi){
-        auto set=[&](HICON& old,int kind,int size){
-            const int n=MulDiv(size,dpi,96);
-            auto h=static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(101),IMAGE_ICON,n,n,LR_DEFAULTCOLOR));
-            if(!h)return;
-            SendMessageW(window,WM_SETICON,kind,reinterpret_cast<LPARAM>(h));
-            if(old)DestroyIcon(old);
-            old=h;
+    bool apply(HWND window,int dpi) {
+        if(!window || dpi<=0)return false;
+        const int small=MulDiv(16,dpi,96),large=MulDiv(32,dpi,96);
+        if(small<=0 || large<=0)return false;
+        // Group 101 contains the 50 prebuilt sizes. Let USER32 scale an
+        // existing frame for any other DPI. Never rasterize in the viewer.
+        auto load=[](int n) {
+            return static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),
+                MAKEINTRESOURCEW(101),IMAGE_ICON,n,n,LR_DEFAULTCOLOR));
         };
-        set(smallIcon,ICON_SMALL,16);set(largeIcon,ICON_BIG,32);
+        auto nextSmall=smallPixels==small?smallIcon:load(small);
+        if(!nextSmall)return false;
+        auto nextLarge=largePixels==large?largeIcon:load(large);
+        if(!nextLarge) {
+            if(nextSmall!=smallIcon)DestroyIcon(nextSmall);
+            return false;
+        }
+        // Both replacements exist before retiring any owned handle. An
+        // unchanged size keeps the handle across layout and page changes.
+        auto set=[&](int kind,HICON& owned,HICON next) {
+            if(owner!=window || owned!=next)
+                SendMessageW(window,WM_SETICON,kind,reinterpret_cast<LPARAM>(next));
+            if(owned && owned!=next)DestroyIcon(owned);
+            owned=next;
+        };
+        set(ICON_SMALL,smallIcon,nextSmall);
+        set(ICON_BIG,largeIcon,nextLarge);
+        smallPixels=small;largePixels=large;owner=window;
+        return true;
     }
 };
 

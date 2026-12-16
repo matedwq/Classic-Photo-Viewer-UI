@@ -1,4 +1,4 @@
-name: P9.3 vector icon and UI costs
+name: P9.4 portable vector and regression checks
 'on':
   push:
     branches: [P9_vector_ui]
@@ -7,6 +7,8 @@ name: P9.3 vector icon and UI costs
       - 'src/ui_vector.*'
       - 'src/app_icon.*'
       - 'src/app_icon_mesh.hpp'
+      - 'src/icon_encode.hpp'
+      - 'src/emit_app_icon.cpp'
       - 'src/bmp.hpp'
       - 'tests/p9_*.cpp'
       - 'tests/p9_*.hpp'
@@ -143,7 +145,10 @@ jobs:
           set -euo pipefail
           cd "$CPV_SOURCE"
           cmake -S . -B release -DCMAKE_BUILD_TYPE=Release
-          cmake --build release --target ui_vector_tests --parallel 2
+          cmake --build release --target ui_vector_tests cpv_icon_resource --parallel 2
+          ./release/cpv_emit_app_icon release/repeat.ico
+          cmp release/embedded-app.ico release/repeat.ico
+          sha256sum release/embedded-app.ico
           ctest --test-dir release --no-tests=error -V -R '^native_ui_vector$'
           cmake -S . -B sanitized -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_CXX_FLAGS="-O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie" \

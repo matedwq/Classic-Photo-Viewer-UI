@@ -1,4 +1,8 @@
 #include <windows.h>
+#include <shellapi.h>
+#include "../src/app_icon.hpp"
+#include "../tests/window_icon_checks.hpp"
+#include <set>
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
@@ -53,6 +57,8 @@ Bytes ico(HMODULE h,const Name& group,std::ostream& log){
     if(g.size()<6||u16(g,0)!=0||u16(g,2)!=1)throw std::runtime_error("invalid icon group");
     const auto n=u16(g,4);
     if(n==0||n>256||g.size()<6u+14u*n)throw std::runtime_error("invalid icon count");
+    std::set<int> sizes(cpv::app_icon::sizes.begin(),cpv::app_icon::sizes.end());
+    if(n!=50 || sizes.size()!=n)throw std::runtime_error("expected 50 distinct icon frames");
     Bytes result(g.begin(),g.begin()+6);
     std::vector<Bytes> payloads;
     std::uint32_t offset=6+16*n;
@@ -61,6 +67,14 @@ Bytes ico(HMODULE h,const Name& group,std::ostream& log){
         auto id=u16(g,p+12);
         auto b=read(h,RT_ICON,MAKEINTRESOURCEW(id));
         if(b.size()!=u32(g,p+8)||b.size()>0xffffffffu-offset)throw std::runtime_error("invalid icon payload");
+        const int side=g[p]?int(g[p]):256;
+        if(g[p]!=g[p+1] || u16(g,p+6)!=32 || !png(b) || b.size()<33 ||
+           b[24]!=8 || b[25]!=6 || sizes.erase(side)!=1)
+            throw std::runtime_error("unexpected icon dimensions or format");
+        auto handle=static_cast<HICON>(LoadImageW(h,group.ptr(),IMAGE_ICON,side,side,LR_DEFAULTCOLOR));
+        const auto valid=cpv::icon_test::dimensions(handle,side);
+        if(!handle || !DestroyIcon(handle) || !valid)
+            throw std::runtime_error("Win32 did not load a 32-bit icon at the requested size");
         result.insert(result.end(),g.begin()+p,g.begin()+p+12);
         put32(result,offset);offset+=static_cast<std::uint32_t>(b.size());
         log<<"  frame "<<i<<": "<<(g[p]?unsigned(g[p]):256)<<"x"<<(g[p+1]?unsigned(g[p+1]):256)<<", bpp="<<u16(g,p+6)<<", bytes="<<b.size()<<", "<<(png(b)?"PNG":"DIB")<<"\n";
@@ -91,9 +105,14 @@ Bytes file(const fs::path& p){
 }
 int wmain(int argc,wchar_t** argv){
     try{
-        if(argc!=3)throw std::runtime_error("usage: cpv_verify_icon <viewer EXE> <build ICO>");
+        if(argc!=3)throw std::runtime_error("usage: cpv_verify_icon <application EXE> <build ICO>");
         Module m(argv[1]);auto actual=ico(m.h,Name(MAKEINTRESOURCEW(101)),std::cout);
         if(frames(actual)!=frames(file(argv[2])))throw std::runtime_error("embedded icon frames differ");
+        HICON big{},small{};
+        if(ExtractIconExW(argv[1],0,&big,&small,1)==0 || !big || !small)
+            throw std::runtime_error("shell icon extraction failed");
+        DestroyIcon(big);DestroyIcon(small);
+        std::cout<<"Shell extraction and 50 Win32 sizes PASS\n";
         std::cout<<"Embedded icon metadata and frame payloads: byte-exact PASS\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
 }

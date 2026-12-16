@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstring>
 #ifdef CPV_VISUAL_PROBE
+int checkViewerWindowIcons(HWND);
 #include <shlobj.h> // DROPFILES, used only to construct the diagnostic HDROP.
 #include <array>
 #include <iterator>
@@ -1076,7 +1077,7 @@ bool verifyUiContract(HWND hwnd,std::ostream& log){
     wchar_t aboutLabel[32]{},updateLabel[32]{};
     if(!GetMenuStringW(menu,2,updateLabel,32,MF_BYPOSITION)||std::wstring(updateLabel)!=L"&Update"||GetMenuItemID(menu,2)!=Update)return false;
     if(!GetMenuStringW(menu,3,aboutLabel,32,MF_BYPOSITION)||std::wstring(aboutLabel)!=L"&About"||GetMenuItemID(menu,3)!=About||!cpv::show_about(hwnd,true))return false;
-    log<<"About native dialog: version/author/MIT license/read-only text/original icon, initial OK focus and empty selection PASS\n";
+    log<<"About native dialog: version/author/MIT license/read-only text/application icon, initial OK focus and empty selection PASS\n";
     constexpr const wchar_t* top[]={L"&File",L"&View"};
     constexpr UINT commands[][4]={{Open,0,0,0},{Fit,Actual,Full,Slide}};
     constexpr int counts[]={1,4};
@@ -2125,7 +2126,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     if(!InitCommonControlsEx(&icc))return 5;
 #endif
     WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=inst;wc.lpszClassName=L"CPVNativeWindow";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
-    #ifdef CPV_HAS_ORIGINAL_ICON
+    #ifdef CPV_HAS_APP_ICON
     wc.hIcon=LoadIconW(inst,MAKEINTRESOURCEW(101));
     if(!wc.hIcon)return 4;
 #else
@@ -2224,6 +2225,8 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
         resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),false,false,false,false,false,false,true);
     else if(probeArgc==4&&lstrcmpW(probeArgv[1],L"--readonly-tiff-acl")==0)
         resultProbe=readOnlyProbe(hwnd,fs::absolute(probeArgv[2]),fs::absolute(probeArgv[3]),true,false,false,false,false,false,true);
+    else if(probeArgc==2 && lstrcmpW(probeArgv[1],L"--p9-window-icons")==0)
+        resultProbe=checkViewerWindowIcons(hwnd);
     else if(probeArgc==2)resultProbe=visualProbe(hwnd,fs::absolute(probeArgv[1]));
     LocalFree(probeArgv);DestroyWindow(hwnd);return resultProbe;
 #endif

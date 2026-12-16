@@ -120,7 +120,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $expected = @{
             'src/packed_graphics.hpp' = '170d7053c9d81ef1e90ff1618048b01814dd5a573d5db7362055653563fb813d'
-            'src/packed_app_icon.hpp' = '85ab62941d6e0cb0e58c45df6536d277fdac8f079e66b98b960e36df39e51531'
+            'src/app_icon_mesh.hpp' = '129ffaf325b6980919a53665ac701713d56f06831db7d32227f7f4f4cf02e269'
+            'tests/icon_compare/packed_app_icon.hpp' = '85ab62941d6e0cb0e58c45df6536d277fdac8f079e66b98b960e36df39e51531'
           }
           foreach ($path in $expected.Keys) {
             $actual = & git rev-parse "HEAD:$path"
@@ -128,7 +129,7 @@ jobs:
             & git diff --exit-code HEAD -- $path
             if ($LASTEXITCODE -ne 0) { throw "Frozen graphics working copy differs: $path" }
           }
-          Write-Output 'Released 0.0.4 frozen source graphic blobs: 2/2 exact PASS'
+          Write-Output 'Approved mesh and legacy graphics inputs: 3/3 exact PASS'
       - name: Build directly from self-contained C++ sources
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
@@ -589,7 +590,7 @@ jobs:
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoViewer.exe -Report .\build\release-pe.json'
-      - name: Verify original icon payload
+      - name: Verify generated icon payload
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}

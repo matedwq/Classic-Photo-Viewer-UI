@@ -26,7 +26,7 @@ function Assert-Binary([string]$root,[string]$name){
 }
 function Check-Registration([string]$root){
     Require ((Get-ItemPropertyValue -LiteralPath $machine -Name InstallDirectory) -ieq $root) 'Machine directory identity'
-    Require ((Get-ItemPropertyValue -LiteralPath $remove -Name DisplayVersion) -ceq '0.0.5.3') 'Machine uninstall entry version'
+    Require ((Get-ItemPropertyValue -LiteralPath $remove -Name DisplayVersion) -ceq '0.0.5.4') 'Machine uninstall entry version'
     Require (!(Test-Path -LiteralPath $user)) 'Unexpected user installation'
     Assert-Binary $root 'ClassicPhotoViewer.exe'
     Assert-Binary $root 'ClassicPhotoViewerSetup.exe'
@@ -42,7 +42,7 @@ Assert-NoRelay
 Run-Setup $previous '--install --quiet --no-associations'
 Require ((Test-Path -LiteralPath $user) -and (Test-Path -LiteralPath $legacy)) 'Expected genuine P6 installation'
 & (Join-Path $release 'install_windows_tests.exe') --installed-migration $setup (Join-Path $release 'ClassicPhotoViewer.exe')
-Require ($LASTEXITCODE -eq 0) 'Installed P6 Reload to P8 machine migration failed'
+Require ($LASTEXITCODE -eq 0) 'Installed P6 Reload to P9 machine migration failed'
 Check-Registration $default
 Assert-NoRelay
 Require (!(Test-Path -LiteralPath (Join-Path $legacy 'ClassicPhotoViewer.exe'))) 'Prior P6 copy remained'
@@ -64,7 +64,7 @@ $handler=New-Object Net.Http.HttpClientHandler
 $handler.AllowAutoRedirect=$false
 $handler.UseCookies=$false
 $http=New-Object Net.Http.HttpClient($handler)
-$http.DefaultRequestHeaders.UserAgent.ParseAdd('ClassicPhotoViewer-P8-Upgrade')
+$http.DefaultRequestHeaders.UserAgent.ParseAdd('ClassicPhotoViewer-P9-Upgrade')
 $p7=Join-Path $build 'P7-Setup.exe'
 try { Save-CpvP6Asset $http $pin $p7 } finally { $http.Dispose();$handler.Dispose() }
 Run-Setup $p7 ('--install --quiet --directory "'+$custom+'" --formats '+$select+' --thumbnails')
@@ -72,13 +72,13 @@ Require ((Get-ItemPropertyValue -LiteralPath $remove -Name DisplayVersion) -ceq 
 Run-Setup $setup '--install --quiet'
 Check-Registration $custom
 Assert-Binary $custom 'ClassicPhotoThumbnail.dll'
-$selectedP8=(Get-Item -LiteralPath ($machine+'\Capabilities\FileAssociations')).GetValueNames()
-Require ((($selectedP8 | Sort-Object) -join '|') -ceq '.avif|.jpg') 'P7 extension choices must survive the P8 upgrade'
-Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (Join-Path $custom 'ClassicPhotoThumbnail.dll')) 'P7 thumbnail option must survive the P8 upgrade'
+$selectedP9=(Get-Item -LiteralPath ($machine+'\Capabilities\FileAssociations')).GetValueNames()
+Require ((($selectedP9 | Sort-Object) -join '|') -ceq '.avif|.jpg') 'P7 extension choices must survive the P9 upgrade'
+Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (Join-Path $custom 'ClassicPhotoThumbnail.dll')) 'P7 thumbnail option must survive the P9 upgrade'
 Run-Setup $setup '--uninstall --quiet'
 Check-Removed
 Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
-Write-Output '0.0.5.2 to 0.0.5.3 PASS including Unicode directory, thumbnails and exact format selection'
+Write-Output '0.0.5.2 to 0.0.5.4 PASS including Unicode directory, thumbnails and exact format selection'
 Run-Setup $setup ('--install --quiet --directory "'+$custom+'" --formats '+$select+' --thumbnails')
 Check-Registration $custom
 Assert-Binary $custom 'ClassicPhotoThumbnail.dll'
@@ -96,5 +96,5 @@ Check-Removed
 Require (([IO.File]::ReadAllText($note) -ceq 'preserve me') -and @(Get-ChildItem -LiteralPath $custom -Force).Count -eq 1) 'Preserve unrelated data'
 Remove-Item -LiteralPath $note
 [IO.Directory]::Delete($custom)
-[ordered]@{status='PASS';revision=$env:GITHUB_SHA;version='0.0.5.3';scope='machine';previous_machine='0.0.5.2';previous='0.0.5.1';default_path=$default;custom_path=$custom;formats=$types;viewer_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoViewer.exe')).Hash;setup_sha256=(Get-FileHash $setup).Hash;thumbnail_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoThumbnail.dll')).Hash} | ConvertTo-Json | Set-Content (Join-Path $build 'machine-install.json') -Encoding UTF8
+[ordered]@{status='PASS';revision=$env:GITHUB_SHA;version='0.0.5.4';scope='machine';previous_machine='0.0.5.2';previous='0.0.5.1';default_path=$default;custom_path=$custom;formats=$types;viewer_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoViewer.exe')).Hash;setup_sha256=(Get-FileHash $setup).Hash;thumbnail_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoThumbnail.dll')).Hash} | ConvertTo-Json | Set-Content (Join-Path $build 'machine-install.json') -Encoding UTF8
 Write-Output 'Machine setup PASS including installed P6 Reload, custom Unicode path, opt-outs, selected formats, thumbnails, repair, uninstall and preservation'

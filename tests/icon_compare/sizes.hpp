@@ -4,7 +4,7 @@
 
 namespace comparison {
 inline std::set<int> sizes(bool expanded) {
-    std::set<int> result(cpv::app_icon::sizes.begin(),cpv::app_icon::sizes.end());
+    std::set<int> result{16,20,24,28,32,36,40,48,56,64,72,80,96,112,128,144,160,192,256};
     if(expanded) {
         // The viewer uses 16/32 logical pixels. Include the 24-unit shell
         // series for sizing estimates as well as the custom P9 DPI profiles.

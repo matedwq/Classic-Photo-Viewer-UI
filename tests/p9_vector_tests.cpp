@@ -141,11 +141,17 @@ void limits() {
     rejects([]{const Stop s[]={{.2,red},{.1,blue}}; Paint::radial({0,0},{1,1},s);});
 }
 void scenes() {
-    constexpr std::array expected{16,20,24,28,32,36,40,48,56,64,72,80,96,112,128,144,160,192,256};
+    constexpr std::array expected{16,18,20,22,24,26,27,28,30,32,33,35,36,39,40,42,43,44,45,48,51,52,54,56,59,60,64,66,68,72,76,78,80,84,88,90,96,102,104,108,112,114,120,128,136,144,152,160,192,256};
     static_assert(cpv::app_icon::sizes==expected);
     rejects([]{cpv::app_icon::render(15);});
     rejects([]{cpv::app_icon::render(1025);});
     rejects([]{cpv::app_icon::render(std::numeric_limits<int>::max());});
+    auto covered=[&](int dpi) {
+        for(int base:{16,24,32})
+            check(std::binary_search(expected.begin(),expected.end(),(base*dpi+48)/96),"DPI coverage");
+    };
+    for(int dpi=96;dpi<=480;dpi+=24) covered(dpi);
+    for(int dpi:{106,130,154,178}) covered(dpi);
     for (int n:expected) {
         auto icon=cpv::app_icon::render(n);
         check(icon.width==unsigned(n) && icon.height==unsigned(n) &&
@@ -182,7 +188,7 @@ void scenes() {
             near(pixel(icon,175,150),{89,157,108},3);
         }
     }
-    for (int n:{17,19,21,23,27,29,30,31,33,39,41,55,60,63,65,79,81,120,129,161,257,512,1024}) {
+    for (int n:{17,19,21,23,25,29,31,34,37,38,41,55,57,63,65,79,81,121,129,161,257,512,1024}) {
         auto im=cpv::app_icon::render(n);
         check(im.width==unsigned(n) && pixel(im,0,0)==clear &&
               pixel(im,n/2,n/2).a==255,"custom size");
@@ -207,10 +213,10 @@ void scenes() {
 int main() {
     try {
         geometry(); alphaAndPaint(); triangles(); limits(); scenes();
-        std::cout<<"P9.3 PASS: "<<checks<<" checks, 19 standard and 23 additional icon sizes, 16 toolbar scales\n";
+        std::cout<<"P9.4 PASS: "<<checks<<" checks, 50 standard and 23 additional icon sizes, 16 toolbar scales\n";
         return 0;
     } catch (const std::exception& e) {
-        std::cerr<<"P9.3 failure after "<<checks<<" checks: "<<e.what()<<"\n";
+        std::cerr<<"P9.4 failure after "<<checks<<" checks: "<<e.what()<<"\n";
         return 1;
     }
 }

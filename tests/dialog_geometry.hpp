@@ -1,5 +1,6 @@
 #pragma once
 #include "dialog_style.hpp"
+#include "window_icon_checks.hpp"
 #include <array>
 #include <cstdio>
 #include <string>
@@ -16,6 +17,10 @@ void matrix(HWND dialog,int heading,int primary,Reflow reflow,Check verify){
         };
         auto px=[=](int v){return MulDiv(v,dpi,96);};
         check(reflow(dpi),"apply dialog grid");
+        check(icon_test::pair(dialog,dpi),"both title icons match DPI");
+        const auto small=icon_test::get(dialog,ICON_SMALL),large=icon_test::get(dialog,ICON_BIG);
+        check(reflow(dpi) && icon_test::get(dialog,ICON_SMALL)==small &&
+              icon_test::get(dialog,ICON_BIG)==large,"reuse both icon handles on unchanged grid");
         RECT client{};GetClientRect(dialog,&client);
         check(client.right==px(476)&&client.bottom==px(260),"dialog client dimensions");
         std::array<RECT,32> active{};
