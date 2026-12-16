@@ -35,11 +35,16 @@ function Check-Removed {
     foreach($entry in @($machine,$remove,$class)){Require (!(Test-Path -LiteralPath $entry)) "Stale registration $entry"}
 }
 $previous=Join-Path $baseline 'ClassicPhotoViewerSetup.exe'
+function Assert-NoRelay {
+    Require (@(Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -Force -Filter 'CPV-Setup-*').Count -eq 0) 'Temporary setup relay left behind'
+}
+Assert-NoRelay
 Run-Setup $previous '--install --quiet --no-associations'
 Require ((Test-Path -LiteralPath $user) -and (Test-Path -LiteralPath $legacy)) 'Expected genuine P6 installation'
 & (Join-Path $release 'install_windows_tests.exe') --installed-migration $setup (Join-Path $release 'ClassicPhotoViewer.exe')
 Require ($LASTEXITCODE -eq 0) 'Installed P6 Reload to P7 machine migration failed'
 Check-Registration $default
+Assert-NoRelay
 Require (!(Test-Path -LiteralPath (Join-Path $legacy 'ClassicPhotoViewer.exe'))) 'Prior P6 copy remained'
 Require (!(Test-Path -LiteralPath $class) -and !(Test-Path -LiteralPath ($machine+'\Capabilities'))) 'P6 opt-outs must persist'
 Run-Setup (Join-Path $default 'ClassicPhotoViewerSetup.exe') '--uninstall --quiet'

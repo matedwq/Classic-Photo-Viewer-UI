@@ -673,8 +673,39 @@ void open_default_apps(){
 // Only the original, unelevated Setup talks to the viewer and opens the photo.
 // The elevated process owns the filesystem/registry transaction exclusively.
 namespace {
-Handle start_machine_worker(const Environment& env,const Request& request){
-    const auto self=executable_path();
+// The private download (including downloads made by 0.0.5.1) grants
+// access only to the original user and SYSTEM. Give an approving administrator
+// read/execute access to a separate verified copy of Setup, never the private
+// marker, photograph or original download directory.
+struct UpdateWorkerImage {
+    fs::path directory=local_appdata()/(L"CPV-Setup-"+widen(nonce()));
+    fs::path path=directory/fs::path(setup_filename);
+    Directories parent{directory.parent_path(),false};
+    std::optional<Directories> guard;
+    FileRecord expected;
+    Handle lock;
+    bool created=false;
+    void prepare(std::span<const std::uint8_t> bytes){
+        expected=record(std::wstring(setup_filename),bytes);
+        LocalSecurity sd(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;OW)(A;OICI;GRGX;;;BA)");
+        SECURITY_ATTRIBUTES security{sizeof(security),sd.value,FALSE};
+        if(!CreateDirectoryW(directory.c_str(),&security))fail("Cannot prepare machine update folder",GetLastError());
+        created=true;
+        guard.emplace(directory,false);
+        write_new(path,bytes);
+        lock=Handle(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        if(!lock.valid()||sha256(read_open_file(lock.h,path,payload_limit))!=expected.hash)
+            fail("Cannot verify machine update worker");
+    }
+    ~UpdateWorkerImage(){
+        if(!created)return;
+        lock.reset();
+        try{if(guard&&attributes(path))remove_exact(path,expected);}catch(...){}
+        guard.reset();
+        RemoveDirectoryW(directory.c_str());
+    }
+};
+Handle start_machine_worker(const Environment& env,const Request& request,const fs::path& self){
     std::wstring args=request.action==Action::uninstall?L"--uninstall":request.action==Action::repair?L"--repair":L"--install";
     args+=L" --quiet";
     if(request.action==Action::install){
@@ -735,7 +766,7 @@ bool run_elevated(const Environment& env,const Request& request){
         relay.install_session=std::wstring(ready_event_prefix)+widen(nonce());
         session.emplace(relay.install_session,true);
     }
-    auto child=start_machine_worker(env,relay);
+    auto child=start_machine_worker(env,relay,executable_path());
     if(session){
         try{
             session->wait_for(session->prepared.h,child.h);
@@ -782,7 +813,9 @@ Result apply_installed_update(const Environment& machine,const Environment& lega
     install.install_session=std::wstring(ready_event_prefix)+widen(nonce());
     if(migrating){install.selected_formats=owned_associations(*previous);install.thumbnails=false;}
     MachineSession session(install.install_session,true);
-    auto worker=start_machine_worker(machine,install);
+    UpdateWorkerImage image;
+    image.prepare(package.setup);
+    auto worker=start_machine_worker(machine,install,image.path);
     bool closed=false;
     try{
         session.wait_for(session.prepared.h,worker.h);
@@ -799,8 +832,9 @@ Result apply_installed_update(const Environment& machine,const Environment& lega
         return result;
     }catch(const std::exception& error){
         SetEvent(session.cancel.h);
+        const bool stopped=WaitForSingleObject(worker.h,60000)==WAIT_OBJECT_0;
         if(closed){
-            if(WaitForSingleObject(worker.h,60000)==WAIT_OBJECT_0){
+            if(stopped){
                 try{if(matches(request.target,previous->files.front())){auto original=launch(request.target,request.reopen);original.keep=true;}}catch(...){}
             }
             throw AfterShutdownError(error.what());

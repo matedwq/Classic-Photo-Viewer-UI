@@ -8,6 +8,7 @@
 #include <objbase.h>
 #include <shlobj.h>
 #include <sddl.h>
+#include <aclapi.h>
 #include "install_engine.hpp"
 #include "install_wizard_checks.hpp"
 #include "install_state.hpp"
@@ -267,6 +268,30 @@ int wmain(int argc,wchar_t** argv){try{
         auto updater=start(staging.path,update_command(request),false);
         HANDLE waits[]{events.ready.h,updater.process.h};
         require(WaitForMultipleObjects(2,waits,FALSE,30000)==WAIT_OBJECT_0,"machine transaction prepared before shutdown");
+        // Inspect the distinct, short-lived relay while both sides are
+        // waiting. Only the public Setup payload is exposed to approval.
+        int relays=0;
+        for(const auto& entry:fs::directory_iterator(staging.directory.parent_path())){
+            if(!entry.path().filename().native().starts_with(L"CPV-Setup-"))continue;
+            ++relays;
+            const auto copy=entry.path()/setup_filename;
+            require(read_regular_file(copy)==setup,"relay bytes match the private Setup");
+            PACL acl=nullptr;PSECURITY_DESCRIPTOR sd=nullptr;
+            require(GetNamedSecurityInfoW(const_cast<LPWSTR>(copy.c_str()),SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,
+                nullptr,nullptr,&acl,nullptr,&sd)==ERROR_SUCCESS&&acl,"relay ACL");
+            bool admin_read=false;
+            for(DWORD i=0;i<acl->AceCount;++i){
+                void* raw=nullptr;
+                require(GetAce(acl,i,&raw)!=FALSE,"read relay access rule");
+                const auto rule=static_cast<ACCESS_ALLOWED_ACE*>(raw);
+                if(rule->Header.AceType!=ACCESS_ALLOWED_ACE_TYPE||!IsWellKnownSid(&rule->SidStart,WinBuiltinAdministratorsSid))continue;
+                constexpr DWORD access=FILE_READ_DATA|FILE_EXECUTE;
+                if((rule->Mask&access)==access)admin_read=true;
+            }
+            LocalFree(sd);
+            require(admin_read,"approving administrator can read and execute the verified worker");
+        }
+        require(relays==1,"exactly one installation worker image");
         require(SetEvent(events.proceed.h)&&close_viewer(parent.pid),"close P6 after approval");
         require(wait(updater,90000)==0,"machine update exit");
         const auto pid=find_viewer(target);

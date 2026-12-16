@@ -7,13 +7,9 @@ permissions:
   contents: read
   actions: read
 jobs:
-  cache:
+  installation:
     runs-on: windows-2022
-    strategy:
-      fail-fast: false
-      matrix:
-        trial: [1, 2, 3]
-    timeout-minutes: 10
+    timeout-minutes: 25
     env:
       CPV_SOURCE: cpv-test
     steps:
@@ -47,56 +43,24 @@ jobs:
         Write-Output "Expected: $env:GITHUB_SHA"
         Write-Output "Actual:   $actual"
         if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
-    - uses: actions/download-artifact@v4
-      with:
-        github-token: ${{ github.token }}
-        run-id: 49759093507
-        name: Native-integration-Windows
-        path: bin
-    - uses: actions/download-artifact@v4
-      with:
-        github-token: ${{ github.token }}
-        run-id: 49759093507
-        name: Thumbnail-heif-fixtures-P7
-        path: fixtures
-    - name: Compile Shell consumer
-      shell: cmd
+    - name: Build the installer and real migration test
+      shell: powershell
       working-directory: cpv-test
       run: |
-        call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-        cl /EHsc /std:c++latest /MT /O2 /Isrc tools\thumbnail_shell_probe.cpp /link ole32.lib shell32.lib gdi32.lib shlwapi.lib psapi.lib uuid.lib user32.lib
-    - name: Compare cold and concurrent cache extraction on the same binaries
+        $ErrorActionPreference='Stop'
+        $baseline=Join-Path $PWD.Path 'p6-baseline'
+        & .\tests\fetch_p6_baseline.ps1 -OutputDirectory $baseline
+        if (!$?) {throw 'Published baseline missing'}
+        cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCPV_PREVIOUS_VIEWER:FILEPATH=$baseline\ClassicPhotoViewer.exe" "-DCPV_PREVIOUS_SETUP:FILEPATH=$baseline\ClassicPhotoViewerSetup.exe"
+        if ($LASTEXITCODE) {exit $LASTEXITCODE}
+        cmake --build build --config Release --parallel --target ClassicPhotoViewerSetup install_windows_tests
+        exit $LASTEXITCODE
+    - name: Inspect machine migration and worker permissions
       shell: powershell
-      env:
-        MODEL: Apartment
+      working-directory: cpv-test
       run: |
         $ErrorActionPreference='Stop'
-        if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'Disposable CI only'}
-        $dll=(Resolve-Path bin\build\Release\ClassicPhotoThumbnail.dll).Path
-        $image=(Resolve-Path fixtures\heif-48mp-thumbnail.heic).Path
-        if ((Get-FileHash $dll).Hash -ine 'b4fd4085112ef7d4efabd1d232ff17a817b4c2cc3606e080eeb41aa322b970a2' -or (Get-FileHash $image).Hash -ine '82874853ed9e918bcdfb6b5f048b876213437ae7107fec1179cd0d04d8c9bb36'){throw 'Input digest mismatch'}
-        $clsid='{FD222548-4EDF-4680-8A28-354F72EFD8AD}'
-        $slot='{E357FCCD-A995-4576-B01F-234630154E96}'
-        $root='HKLM:\Software\Classes'
-        $ext='.cpv'+$env:GITHUB_RUN_ID
-        $type="$root\$ext"
-        $class="$root\CLSID\$clsid"
-        if ((Test-Path $type) -or (Test-Path $class)) {throw 'Occupied registration'}
-        $reg=New-Item "$class\InprocServer32" -Force
-        $reg.SetValue('',$dll);$reg.SetValue('ThreadingModel',$env:MODEL);$reg.Dispose()
-        $reg=New-Item "$type\shellex\$slot" -Force
-        $reg.SetValue('',$clsid);$reg.Dispose()
-        $errors=0
-        foreach($batch in 1..6) {
-          $n=4
-          $paths=@()
-          foreach($i in 1..$n){
-            $copy=Join-Path $PWD.Path ("case-$batch-$i"+$ext)
-            Copy-Item $image $copy
-            $paths+=$copy
-          }
-          Write-Output "Testing $env:MODEL batch $batch with $n files"
-          & .\cpv-test\thumbnail_shell_probe.exe $dll 256 "out-$batch" @paths
-          if ($LASTEXITCODE -ne 0) { $errors++ }
-        }
-        if ($errors) {throw "Failed batches: $errors"}
+        & .\tests\machine_install.ps1 -BaselineDirectory .\p6-baseline
+        if (!$?) {throw 'Machine migration failed'}
+        ctest --test-dir build -C Release --no-tests=error -V -R '^native_install_windows$'
+        exit $LASTEXITCODE

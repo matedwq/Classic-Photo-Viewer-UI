@@ -36,5 +36,6 @@
     "version": "0.0.5.3",
     "feature": "UI scaling and artwork",
     "status": "planned"
-  }
+  },
+  "additional_qualification": "Validate the separate temporary Setup image for administrator approval, its ACL and its removal during live installed migration."
 }
