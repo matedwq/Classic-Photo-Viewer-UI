@@ -1,7 +1,7 @@
 name: Native image qualification
 on:
   push:
-    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification]
+    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P8_ui_scaling]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
@@ -955,7 +955,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
   portable-codec:
-    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
+    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P8_ui_scaling') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
     runs-on: [self-hosted, Linux, X64, cpv]
     outputs:
       mode: ${{ steps.scope.outputs.mode }}

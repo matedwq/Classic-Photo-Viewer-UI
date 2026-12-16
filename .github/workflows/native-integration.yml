@@ -13,7 +13,7 @@ name: Focused native installation updates and thumbnails
     - tests/publish_integration.ps1
   workflow_dispatch: null
 concurrency:
-  group: native-integration-${{ github.ref }}
+  group: native-integration-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[full qualification]') }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -54,11 +54,11 @@ jobs:
       run: cmake -S . -B build-integration -DCMAKE_BUILD_TYPE=Release
     - name: Build installer and updater core checks
       working-directory: ${{ env.CPV_SOURCE }}
-      run: cmake --build build-integration --parallel 4 --target install_protocol_tests update_core_tests update_transfer_tests format_registry_tests
+      run: cmake --build build-integration --parallel 4 --target install_protocol_tests update_core_tests update_transfer_tests format_registry_tests toolbar_dpi_tests
         thumbnail_core_tests thumbnail_admission_tests thumbnail_decode_tests thumbnail_jpeg_reduced_tests thumbnail_avif_tests thumbnail_decode_probe jpeg_final_tests
     - name: Run focused portable integration tests
       working-directory: ${{ env.CPV_SOURCE }}
-      run: ctest --test-dir build-integration --output-on-failure --no-tests=error -V -R '^(native_install_|native_update_|native_format_registry|native_jpeg_full_decode$)'
+      run: ctest --test-dir build-integration --output-on-failure --no-tests=error -V -R '^(native_install_|native_update_|native_format_registry|native_toolbar_dpi|native_jpeg_full_decode$)'
         --output-junit focused-tests.xml
     - name: Native thumbnail bounded decoder qualification (Linux)
       working-directory: ${{ env.CPV_SOURCE }}
@@ -362,7 +362,7 @@ jobs:
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
       run: '& $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoViewerSetup cpv_visual_probe install_protocol_tests
-        install_cleanup_semantics_probe install_windows_tests update_core_tests update_transfer_tests update_dialog_probe update_network_smoke format_registry_tests
+        install_cleanup_semantics_probe install_windows_tests update_core_tests update_transfer_tests update_dialog_probe update_network_smoke format_registry_tests toolbar_dpi_tests
         thumbnail_core_tests thumbnail_admission_tests thumbnail_decode_tests thumbnail_jpeg_reduced_tests thumbnail_avif_tests
         thumbnail_com_tests thumbnail_com_probe thumbnail_shell_probe jpeg_final_tests; exit $LASTEXITCODE'
     - name: Inspect native Windows cleanup semantics
@@ -391,7 +391,7 @@ jobs:
       if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
-      run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -V -R ''^(native_install_|native_update_|native_format_registry|native_jpeg_full_decode$)''
+      run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -V -R ''^(native_install_|native_update_|native_format_registry|native_toolbar_dpi|native_jpeg_full_decode$)''
         --output-junit focused-tests.xml; exit $LASTEXITCODE'
     - name: Verify upgrade from both published P6 executables
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"

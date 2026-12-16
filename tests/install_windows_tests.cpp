@@ -300,7 +300,7 @@ int wmain(int argc,wchar_t** argv){try{
         while(fs::exists(staging.directory)&&GetTickCount64()<deadline)Sleep(25);
         require(!fs::exists(staging.directory)&&!fs::exists(old),"old viewer and private update staging removed");
         require(close_viewer(pid),"close migrated viewer");
-        std::cout<<"Installed P6 to P7 machine Reload and photo reopening PASS\n";return 0;
+        std::cout<<"Installed P6 to P8 machine Reload and photo reopening PASS\n";return 0;
     }
     if(argc==5&&std::wstring_view(argv[1])==L"--crash"){
         const auto viewer=read_regular_file(fs::absolute(argv[2])),setup=read_regular_file(fs::absolute(argv[3]));const auto version=inspect_pe(viewer).file_version;const auto hash=sha256(viewer);

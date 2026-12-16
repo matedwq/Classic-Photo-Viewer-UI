@@ -6,6 +6,7 @@
 #include <commctrl.h>
 #include <map>
 #include "toolbar_art.hpp"
+#include "toolbar_scale.hpp"
 #endif
 #include <algorithm>
 #include <array>
@@ -158,12 +159,35 @@ cpv::Image panelBackground(bool largeDpi,COLORREF bg){
     for(unsigned i=0;i<5;++i)pieces[i]=&getSheet(specs[i]);
     return art::panel_background(largeDpi,pieces,GetBValue(bg),GetGValue(bg),GetRValue(bg));
 }
-void paintPanel(HDC dc,const cpv::Image& pixels,RECT target){
+void blitPanel(HDC dc,const cpv::Image& pixels,RECT target){
     if(target.right<=target.left||target.bottom<=target.top)return;
     BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=static_cast<LONG>(pixels.width);
     bi.bmiHeader.biHeight=-static_cast<LONG>(pixels.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
     SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
     StretchDIBits(dc,target.left,target.top,target.right-target.left,target.bottom-target.top,0,0,pixels.width,pixels.height,pixels.pixels.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
+}
+// Eight bounded cache slots: the panel and the last frame of each control.
+// The key covers every input to the composite. Moving a window does not
+// invalidate a tile because its coordinates are relative to the panel.
+void paintPanel(HDC dc,const cpv::Image& pixels,RECT target,unsigned slot=0,
+                int frameKey=0,const RECT* clip=nullptr){
+    const int w=target.right-target.left,h=target.bottom-target.top;
+    if((w<=int(pixels.width)&&h<=int(pixels.height))||w<int(pixels.width)||h<int(pixels.height)||
+        w>4096||h>1024){blitPanel(dc,pixels,target);return;}
+    RECT part=target;
+    if(clip&&!IntersectRect(&part,&target,clip))return;
+    const int x=part.left-target.left,y=part.top-target.top,cx=part.right-part.left,cy=part.bottom-part.top;
+    struct Tile{std::array<int,9> key{};cpv::Image image;};
+    static std::array<Tile,8> tiles;
+    auto& tile=tiles.at(slot);
+    const std::array<int,9> key{w,h,x,y,cx,cy,frameKey,dpi,int(GetSysColor(COLOR_BTNFACE))};
+    if(tile.key!=key){
+        try{
+            tile.image=art::enlarged_region(pixels,w,h,x,y,cx,cy);
+            tile.key=key;
+        }catch(...){blitPanel(dc,pixels,target);return;}
+    }
+    blitPanel(dc,tile.image,part);
 }
 const wchar_t* tooltipText(int id){
     switch(id){
@@ -334,7 +358,7 @@ bool drawOriginal(const DRAWITEMSTRUCT& d){
         int saved=SaveDC(d.hDC);
         if(!saved)return false;
         IntersectClipRect(d.hDC,r.left,r.top,r.right,r.bottom);
-        paintPanel(d.hDC,pixels,target);
+        paintPanel(d.hDC,pixels,target,i+1,int(spec.index)*4+int(state),&r);
         RestoreDC(d.hDC,saved);
         if(d.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(d.hDC,&r);}
         return true;

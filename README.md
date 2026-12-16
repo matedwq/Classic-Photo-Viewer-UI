@@ -11,7 +11,7 @@ extensions. Windows Settings handles each user's final choice. Explorer
 thumbnails are optional. The standalone viewer remains one executable.
 **No updates available.** appears under **Check for updates**.
 
-Next is 0.0.5.3, covering Windows scaling and high-resolution artwork.
+Development continues in [P8](docs/P8_UI.md), covering unified dialogs, per-monitor scaling and high-resolution artwork.
 
 ## Current release roadmap (owner-approved 2026-12-15)
 
