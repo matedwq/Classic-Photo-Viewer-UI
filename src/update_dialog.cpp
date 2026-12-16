@@ -39,11 +39,11 @@ std::atomic_bool worker_busy=false;
 std::mutex cleanup_trace_mutex;
 update::test::CleanupTrace cleanup_trace;
 std::atomic_bool cleanup_trace_overflow=false;
-void trace_cleanup(const char* operation,const fs::path& path,HANDLE handle,bool success,DWORD error,unsigned flags=0) noexcept {
+void trace_cleanup(const char* operation,const fs::path& path,HANDLE handle,bool success,DWORD error,unsigned flags=0,const void* object=nullptr,long owners=0) noexcept {
     const DWORD saved=GetLastError();
     try{
         const std::lock_guard lock(cleanup_trace_mutex);
-        if(cleanup_trace.events.size()<128)cleanup_trace.events.push_back({operation,path.native(),reinterpret_cast<std::uintptr_t>(handle),error,flags,success});
+        if(cleanup_trace.events.size()<128)cleanup_trace.events.push_back({operation,path.native(),reinterpret_cast<std::uintptr_t>(handle),error,flags,success,reinterpret_cast<std::uintptr_t>(object),owners});
         else cleanup_trace_overflow.store(true);
     }catch(...){cleanup_trace_overflow.store(true);}
     SetLastError(saved);
@@ -113,10 +113,13 @@ struct VerifiedSetup {
     Release release;
     bool file_created{},marker_created{};
     std::atomic_bool handed_off=false;
+#if defined(CPV_UPDATE_TESTING)
+    VerifiedSetup(){trace_cleanup("VerifiedSetup.construct",{},nullptr,true,ERROR_SUCCESS,0,this);}
+#endif
     ~VerifiedSetup(){
 #if defined(CPV_UPDATE_TESTING)
         const unsigned flags=(file_created?1u:0u)|(marker_created?2u:0u)|(handed_off.load()?4u:0u);
-        trace_cleanup("VerifiedSetup.begin",directory,nullptr,true,ERROR_SUCCESS,flags);
+        trace_cleanup("VerifiedSetup.begin",directory,nullptr,true,ERROR_SUCCESS,flags,this);
 #endif
         file.reset();marker_file.reset();directory_lock.reset();
         if(!handed_off.load()){
@@ -142,51 +145,50 @@ void validate_setup(HANDLE file,const Release& release,std::stop_token stop){
     if(pe.machine!=0x8664||pe.subsystem!=2||pe.is_dll||pe.file_version!=release.version.components||pe.product_version!=release.version.components||
         pe.original_filename!=install::setup_filename||pe.product_name!=L"Classic Photo Viewer UI"||pe.company_name!=L"matedwq")throw std::runtime_error("Downloaded Setup architecture, version or product identity is invalid.");
 }
-std::shared_ptr<VerifiedSetup> download_setup(Transport& transport,const Release& release,
+void download_setup(VerifiedSetup& result,Transport& transport,const Release& release,
     std::stop_token stop,const TransferProgress& progress){
     checkpoint(stop);wchar_t local[MAX_PATH]{};
     if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,local)))throw std::runtime_error("Unable to locate private update storage.");
-    PrivateSecurity security;auto result=std::make_shared<VerifiedSetup>();result->release=release;
+    PrivateSecurity security;result.release=release;
     for(unsigned attempt=0;attempt<4;++attempt){
         auto token=random_suffix();auto directory=fs::path(local)/(std::wstring(install::update_staging_prefix)+token);
-        if(CreateDirectoryW(directory.c_str(),&security.attributes)){result->directory=std::move(directory);result->token=std::move(token);break;}
+        if(CreateDirectoryW(directory.c_str(),&security.attributes)){result.directory=std::move(directory);result.token=std::move(token);break;}
         if(GetLastError()!=ERROR_ALREADY_EXISTS)win_error("Unable to create private update storage");
     }
-    if(result->directory.empty())throw std::runtime_error("Unable to allocate private update storage.");
-    result->directory_lock.reset(CreateFileW(result->directory.c_str(),FILE_LIST_DIRECTORY|READ_CONTROL,
+    if(result.directory.empty())throw std::runtime_error("Unable to allocate private update storage.");
+    result.directory_lock.reset(CreateFileW(result.directory.c_str(),FILE_LIST_DIRECTORY|READ_CONTROL,
         FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    if(!result->directory_lock)win_error("Unable to protect update directory identity");
+    if(!result.directory_lock)win_error("Unable to protect update directory identity");
     BY_HANDLE_FILE_INFORMATION directory_info{};
-    if(!GetFileInformationByHandle(result->directory_lock.value,&directory_info)||(directory_info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT))throw std::runtime_error("Update storage is a reparse point.");
-    result->path=result->directory/std::wstring(install::setup_filename);
-    Handle output(CreateFileW(result->path.c_str(),GENERIC_WRITE|GENERIC_READ,FILE_SHARE_READ,
+    if(!GetFileInformationByHandle(result.directory_lock.value,&directory_info)||(directory_info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT))throw std::runtime_error("Update storage is a reparse point.");
+    result.path=result.directory/std::wstring(install::setup_filename);
+    Handle output(CreateFileW(result.path.c_str(),GENERIC_WRITE|GENERIC_READ,FILE_SHARE_READ,
         &security.attributes,CREATE_NEW,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_SEQUENTIAL_SCAN|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     if(!output)win_error("Unable to create the update download");
-    result->file_created=true;
+    result.file_created=true;
 #if defined(CPV_UPDATE_TESTING)
-    trace_cleanup("CreateFile.Setup",result->path,output.value,true,ERROR_SUCCESS,1);
+    trace_cleanup("CreateFile.Setup",result.path,output.value,true,ERROR_SUCCESS,1,&result);
 #endif
     transfer(transport,release.url,RequestKind::asset,max_setup_bytes,release.bytes,stop,
         [&](std::span<const std::uint8_t> bytes){DWORD written=0;if(!WriteFile(output.value,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr)||written!=bytes.size())win_error("Unable to write the update download");},progress);
     checkpoint(stop);if(!FlushFileBuffers(output.value))win_error("Unable to finish the update download");output.reset();
     // Re-open without write/delete sharing and verify this exact handle. It
     // remains locked through the eventual CreateProcess/readiness handshake.
-    result->file.reset(CreateFileW(result->path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+    result.file.reset(CreateFileW(result.path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
         FILE_FLAG_SEQUENTIAL_SCAN|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    if(!result->file)win_error("Unable to lock the verified update");
-    validate_setup(result->file.value,release,stop);
-    const auto marker=install::staging_marker(std::string(result->token.begin(),result->token.end()),release.sha256);
-    result->marker=result->directory/std::wstring(install::update_staging_marker);
-    Handle marker_output(CreateFileW(result->marker.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&security.attributes,CREATE_NEW,
+    if(!result.file)win_error("Unable to lock the verified update");
+    validate_setup(result.file.value,release,stop);
+    const auto marker=install::staging_marker(std::string(result.token.begin(),result.token.end()),release.sha256);
+    result.marker=result.directory/std::wstring(install::update_staging_marker);
+    Handle marker_output(CreateFileW(result.marker.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&security.attributes,CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     if(!marker_output)win_error("Unable to create the exact update staging marker");
-    result->marker_created=true;
+    result.marker_created=true;
     DWORD written=0;
     if(!WriteFile(marker_output.value,marker.data(),static_cast<DWORD>(marker.size()),&written,nullptr)||written!=marker.size()||!FlushFileBuffers(marker_output.value))win_error("Unable to finish the update staging marker");
     marker_output.reset();
-    result->marker_file.reset(CreateFileW(result->marker.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    if(!result->marker_file)win_error("Unable to lock the exact update staging marker");
-    return result;
+    result.marker_file.reset(CreateFileW(result.marker.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    if(!result.marker_file)win_error("Unable to lock the exact update staging marker");
 }
 std::wstring executable_path(){
     std::vector<wchar_t> text(32768);const DWORD count=GetModuleFileNameW(nullptr,text.data(),static_cast<DWORD>(text.size()));
@@ -307,9 +309,23 @@ void start(HWND dlg,Context& c,Operation operation){
             ,fake_launch
 #endif
         ]() mutable {
+            bool failed=false;
+#if defined(CPV_UPDATE_TESTING)
+            std::weak_ptr<VerifiedSetup> observed_setup;
+#endif
             try{
                 if(job->operation==Operation::check)job->release=parse_latest_release(fetch_metadata(*transport,job->stop.get_token()),parse_version(narrow_version()));
-                else if(job->operation==Operation::download)job->setup=download_setup(*transport,*job->release,job->stop.get_token(),[job](std::uint64_t n){job->bytes.store(n);});
+                else if(job->operation==Operation::download){
+                    // The Job owns partial staging before the first file is
+                    // created. A throwing download only borrows that object;
+                    // no returned shared_ptr carries its exceptional lifetime.
+                    job->setup=std::make_shared<VerifiedSetup>();
+#if defined(CPV_UPDATE_TESTING)
+                    observed_setup=job->setup;
+                    trace_cleanup("Job.setup.created",{},nullptr,true,ERROR_SUCCESS,0,job->setup.get(),job->setup.use_count());
+#endif
+                    download_setup(*job->setup,*transport,*job->release,job->stop.get_token(),[job](std::uint64_t n){job->bytes.store(n);});
+                }
                 else {
 #if defined(CPV_UPDATE_TESTING)
                     if(fake_launch){
@@ -321,9 +337,22 @@ void start(HWND dlg,Context& c,Operation operation){
                     run_installer(*job,image);
                 }
                 if(!job->committed.load())checkpoint(job->stop.get_token());
-            }catch(const Cancelled&){job->error="Update cancelled.";}
-            catch(const std::exception& error){job->error=error.what();}
-            catch(...){job->error="The update could not be completed.";}
+            }catch(const Cancelled&){failed=true;job->error="Update cancelled.";}
+            catch(const std::exception& error){failed=true;job->error=error.what();}
+            catch(...){failed=true;job->error="The update could not be completed.";}
+            if(failed&&job->error.empty())job->error="The update could not be completed.";
+            if(job->operation==Operation::download&&failed){
+#if defined(CPV_UPDATE_TESTING)
+                const auto identity=job->setup.get();
+                trace_cleanup("Job.setup.failed",job->setup?job->setup->directory:fs::path{},nullptr,true,ERROR_SUCCESS,0,identity,job->setup.use_count());
+#endif
+                // Includes cancellation at the post-download checkpoint. A
+                // failed launch deliberately retains its verified retry file.
+                job->setup.reset();
+#if defined(CPV_UPDATE_TESTING)
+                trace_cleanup("Job.setup.failed.released",{},nullptr,observed_setup.expired(),ERROR_SUCCESS,0,identity,observed_setup.use_count());
+#endif
+            }
             job->done.store(true,std::memory_order_release);
             // Cancellation can leave this capture as the last Job/Setup owner.
             // Release its file locks and private staging before reporting idle.

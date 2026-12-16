@@ -166,8 +166,31 @@ jobs:
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
       run: '& $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoViewerSetup cpv_visual_probe install_protocol_tests
-        install_windows_tests update_core_tests update_transfer_tests update_dialog_probe update_network_smoke format_registry_tests; exit $LASTEXITCODE'
+        install_cleanup_semantics_probe install_windows_tests update_core_tests update_transfer_tests update_dialog_probe update_network_smoke format_registry_tests; exit $LASTEXITCODE'
+    - name: Inspect native Windows cleanup semantics
+      if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |-
+        $ErrorActionPreference='Stop'
+        $out=Join-Path $PWD.Path 'build/install-cleanup-semantics'
+        [void][IO.Directory]::CreateDirectory($out)
+        $info=New-Object Diagnostics.ProcessStartInfo
+        $info.FileName=Join-Path $PWD.Path 'build/Release/install_cleanup_semantics_probe.exe'
+        $info.UseShellExecute=$false;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
+        $p=New-Object Diagnostics.Process;$p.StartInfo=$info
+        try {
+          if (!$p.Start()) { throw 'Native cleanup-semantics probe did not start' }
+          $retainedHandle=$p.Handle
+          $stdout=$p.StandardOutput.ReadToEndAsync();$stderr=$p.StandardError.ReadToEndAsync()
+          if (!$p.WaitForExit(180000)) { $p.Kill();$p.WaitForExit();throw 'Owned cleanup-semantics probe timed out' }
+          $text=$stdout.GetAwaiter().GetResult()+$stderr.GetAwaiter().GetResult()
+          [IO.File]::WriteAllText((Join-Path $out 'probe.txt'),$text,(New-Object Text.UTF8Encoding($false)))
+          Write-Output $text
+          if ($p.ExitCode -ne 0) { throw 'Native cleanup-semantics probe failed to finish its controlled cases safely' }
+        } finally { $p.Dispose() }
     - name: Run focused native integration tests
+      if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
       run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -V -R ''^(native_install_|native_update_|native_format_registry)''
@@ -217,6 +240,7 @@ jobs:
           ${{ env.CPV_SOURCE }}/build/update-visual/**
           ${{ env.CPV_SOURCE }}/build/integration-visual/**
           ${{ env.CPV_SOURCE }}/build/install-qualification/**
+          ${{ env.CPV_SOURCE }}/build/install-cleanup-semantics/**
         if-no-files-found: warn
     - uses: actions/upload-artifact@v4
       with:

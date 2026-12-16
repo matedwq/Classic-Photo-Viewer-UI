@@ -31,6 +31,8 @@ struct CleanupEvent {
     DWORD error{};
     unsigned flags{};
     bool success{};
+    std::uintptr_t object{};
+    long owners{};
 };
 struct CleanupTrace {
     std::vector<CleanupEvent> events;

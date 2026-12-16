@@ -48,10 +48,15 @@ void verify_staging(const std::set<std::wstring>& expected,const fs::path& outpu
     const auto actual=staging_directories();std::ofstream trace(output/L"staging.txt",std::ios::app);
     trace<<"case="<<label<<" expected="<<expected.size()<<" actual="<<actual.size()<<'\n';
     const auto cleanup=ids::take_cleanup_trace();
+    std::multiset<std::uintptr_t> constructed,destroyed;
+    bool failed_setup_released=true;
     for(const auto& event:cleanup.events){
         const auto path=fs::path(event.path).u8string();
-        trace<<"cleanup="<<event.operation<<" success="<<event.success<<" error="<<event.error<<" handle="<<event.handle<<" flags="<<event.flags<<" path=";
+        trace<<"cleanup="<<event.operation<<" success="<<event.success<<" error="<<event.error<<" handle="<<event.handle<<" flags="<<event.flags<<" object="<<event.object<<" owners="<<event.owners<<" path=";
         trace.write(reinterpret_cast<const char*>(path.data()),static_cast<std::streamsize>(path.size()));trace<<'\n';
+        if(event.operation=="VerifiedSetup.construct")constructed.insert(event.object);
+        if(event.operation=="VerifiedSetup.begin")destroyed.insert(event.object);
+        if(event.operation=="Job.setup.failed.released")failed_setup_released&=event.success&&event.owners==0;
     }
     trace<<"cleanup_overflow="<<cleanup.overflow<<'\n';
     if(actual!=expected){
@@ -72,6 +77,8 @@ void verify_staging(const std::set<std::wstring>& expected,const fs::path& outpu
     }
     require(static_cast<bool>(trace),"save exact staging set evidence");
     require(!cleanup.overflow,"bounded cleanup diagnostics preserve every native observation");
+    require(constructed==destroyed,"every created staging owner is destroyed before the worker becomes idle");
+    require(failed_setup_released,"failed download releases its last staging owner before completion");
     const auto message=std::string("staging directory set restored after ")+label;
     require(actual==expected,message.c_str());
 }
@@ -257,7 +264,7 @@ void failure_retry(HWND owner,const std::vector<std::uint8_t>& payload){
 }
 void cancellation(HWND owner,const std::vector<std::uint8_t>& payload,bool download){
     auto data=fixture(payload);data->metadata_delay=download?0:1000;data->chunk_delay=100;unsigned stage=0;ULONGLONG close_at=0;const auto start=GetTickCount64();ids::Hooks hooks;hooks.transport=std::make_shared<FakeTransport>(data);
-    hooks.pump=[&](HWND dlg,const State& state){deadline(start);if(stage==0&&state.phase()==Phase::idle){++stage;click(dlg,ids::check);}else if(download&&stage==1&&state.phase()==Phase::available){++stage;click(dlg,ids::action);}else if((!download&&state.phase()==Phase::checking)||(download&&state.phase()==Phase::downloading)){close_at=GetTickCount64();SendMessageW(dlg,WM_CLOSE,0,0);}};
+    hooks.pump=[&](HWND dlg,const State& state){deadline(start);if(stage==0&&state.phase()==Phase::idle){++stage;click(dlg,ids::check);}else if(download&&stage==1&&state.phase()==Phase::available){++stage;click(dlg,ids::action);}else if((!download&&state.phase()==Phase::checking)||(download&&state.phase()==Phase::downloading&&data->asset_requests.load()!=0)){close_at=GetTickCount64();SendMessageW(dlg,WM_CLOSE,0,0);}};
     require(ids::show(owner,L"",std::move(hooks)),"close cancels native request");require(close_at&&GetTickCount64()-close_at<500,"closing never waits for the network worker");drain();require(owner_closes==1,"cancel does not close the viewer");
 }
 void reload_failure_retry(HWND owner,const std::vector<std::uint8_t>& payload){
