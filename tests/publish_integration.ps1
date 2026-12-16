@@ -206,6 +206,11 @@ function Recheck-Qualification {
     $latest=Api ('/actions/runs/'+$QualifiedRun)
     if ($latest.head_sha -cne $QualifiedRevision -or $latest.status -cne 'completed' -or
         $latest.conclusion -cne 'success' -or $latest.run_attempt -ne $run.run_attempt) { throw 'Qualification run changed during publication preparation' }
+    $currentArtifacts=@(Api-Pages ('/actions/runs/'+$QualifiedRun+'/artifacts') 'artifacts')
+    foreach ($snapshot in @($artifacts[0],$nativeEvidence)) {
+        $now=Named-Artifact $currentArtifacts $snapshot.name $QualifiedRun $QualifiedRevision
+        if ($now.id -ne $snapshot.id -or $now.digest -cne $snapshot.digest) { throw 'Pinned qualification artifact changed during publication' }
+    }
     $current=@(Api-Pages ('/actions/runs/'+$QualifiedRun+'/jobs?filter=all') 'jobs')
     foreach ($name in @('portable-codec','windows')) {
         $job=@($current | Where-Object { $_.name -ceq $name } | Sort-Object @{Expression={[long]$_.id};Descending=$true})
@@ -492,6 +497,8 @@ try {
     $report.exe_bytes=$candidate.exe_bytes
     $report.setup_bytes=$candidate.setup_bytes
     $report.source_artifact_digest=$artifacts[0].digest
+    $report.native_artifact_id=$nativeEvidence.id
+    $report.native_artifact_digest=$nativeEvidence.digest
     $report.jobs=@($selected['portable-codec'].id,$selected.windows.id)
     $report.full_gates=[ordered]@{linux=$linuxGates.Count;windows=$windowsGates.Count}
     
@@ -641,7 +648,7 @@ try {
             @($plan.assets).Count -ne 4) { throw 'A successful immutable publication plan is required' }
         foreach ($field in @('version','qualified_run','qualified_revision','previous_main','exe_sha256','setup_sha256',
             'source_manifest_sha256','qualified_attempt','artifact_id','source_files','exe_bytes','setup_bytes','source_artifact_digest',
-            'commit','tree','commit_time','release_name','release_body')) {
+            'commit','tree','commit_time','release_name','release_body','native_artifact_id','native_artifact_digest')) {
             if ([string]$plan.$field -cne [string]$report[$field]) { throw "Publication differs from verified plan: $field" }
         }
         if (($plan.jobs -join ',') -cne ($report.jobs -join ',')) { throw 'Publication job evidence differs from verified plan' }

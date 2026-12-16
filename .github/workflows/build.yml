@@ -139,16 +139,7 @@ jobs:
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
-        run: |
-          $ErrorActionPreference='Stop'
-          $report=Join-Path $PWD.Path 'build\setup-payload.json'
-          $p=Start-Process -FilePath (Join-Path $PWD.Path 'build\Release\ClassicPhotoViewerSetup.exe') -ArgumentList '--verify-package --quiet' -RedirectStandardOutput $report -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw 'Setup self-contained payload validation failed' }
-          $payload=Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
-          $viewer=(Get-FileHash .\build\Release\ClassicPhotoViewer.exe -Algorithm SHA256).Hash
-          $setup=(Get-FileHash .\build\Release\ClassicPhotoViewerSetup.exe -Algorithm SHA256).Hash
-          if ($payload.viewer_sha256 -ine $viewer -or $payload.setup_sha256 -ine $setup) { throw 'Setup contains different viewer bytes' }
-          Get-Content -LiteralPath $report
+        run: '& .\tests\verify_setup_payload.ps1 -BuildDirectory .\build'
       - name: Verify real native HTTPS update check
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"

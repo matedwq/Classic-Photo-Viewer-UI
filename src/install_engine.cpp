@@ -46,9 +46,29 @@ struct Key {
     HKEY h{};~Key(){if(h)RegCloseKey(h);}
     Key()=default;Key(const Key&)=delete;Key& operator=(const Key&)=delete;
 };
+std::wstring path_spelling(const fs::path& path){
+    auto value=path.native();
+    if(value.size()==2&&value[1]==L':')value+=L'\\';
+    if(value.size()>3&&value.back()==L'\\')value.pop_back();
+    if(value.size()>=3&&value[1]==L':'){
+        std::wstring expanded(32768,L'\0');
+        const auto n=GetLongPathNameW(value.c_str(),expanded.data(),static_cast<DWORD>(expanded.size()));
+        if(n&&n<expanded.size()){expanded.resize(n);value=std::move(expanded);}
+    }
+    if(value.size()>3&&value.back()==L'\\')value.pop_back();
+    return value;
+}
 bool equal_path(const fs::path& a,const fs::path& b){
-    const auto x=a.native(),y=b.native();
+    // This is spelling normalization only (8.3 aliases / drive-root slash).
+    // Operations still use the original paths and independently reject every
+    // reparse component by handle before mutation.
+    const auto x=path_spelling(a),y=path_spelling(b);
     return CompareStringOrdinal(x.c_str(),static_cast<int>(x.size()),y.c_str(),static_cast<int>(y.size()),TRUE)==CSTR_EQUAL;
+}
+std::string path_diagnostic(std::wstring_view value){
+    const auto n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),nullptr,0,nullptr,nullptr);
+    if(n<=0)return "(unprintable path)";
+    std::string text(static_cast<std::size_t>(n),'\0');WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),text.data(),n,nullptr,nullptr);return text;
 }
 std::uint64_t filetime(FILETIME t){return (std::uint64_t(t.dwHighDateTime)<<32)|t.dwLowDateTime;}
 std::wstring widen(std::string_view s){return {s.begin(),s.end()};}
@@ -92,7 +112,9 @@ struct Directories {
             if(!h.valid())fail("Cannot lock installation directory",GetLastError());
             BY_HANDLE_FILE_INFORMATION i{};
             if(!GetFileInformationByHandle(h.h,&i)||(i.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||!(i.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY))fail("Installation directory is not a plain directory");
-            if(!equal_path(fs::path(final_name(h.h)),item))fail("Installation directory resolves to another path");held.push_back(std::move(h));
+            const auto resolved=final_name(h.h);
+            if(!equal_path(fs::path(resolved),item))throw std::runtime_error("Installation directory resolves to another path; requested="+path_diagnostic(item.native())+"; resolved="+path_diagnostic(resolved));
+            held.push_back(std::move(h));
         };
         hold(current);
         for(const auto& part:p.relative_path()){
