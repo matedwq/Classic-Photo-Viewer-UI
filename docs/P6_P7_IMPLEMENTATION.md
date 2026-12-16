@@ -20,6 +20,24 @@ Reconstructing centered chroma from the independently decoded YCbCr samples
 gave maximum 1 and mean 0.1053. Keep this differential visible and the
 original thresholds unchanged.
 
+## P7 focused evidence and Update correction — 2026-12-16
+
+[Windows and Linux checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49744969471)
+verified both wizard pages, one-column selection, Back and Cancel. All 34
+isolated installer scenarios (2,880 assertions) passed with the published
+0.0.5.1 binaries. Direct Windows thumbnail probes passed 86 input cases and
+six read-only/ACL+ADS tests. The overall run failed in the Shell cache test.
+In session 0 the per-user registration was present under HKCU but absent
+from the merged Classes view. All four requests failed at extraction
+(0x8004B200), handler lookup returned 0x80070483, and the isolated provider
+was never observed. Keep this gate open through the all-users transition.
+
+On a successful check with no newer stable version, display
+**No updates available.** directly below **Check for updates**. Consume
+the worker result before rendering. A fresh check clears the line. Do not
+display a modal notification for completion. Test both equal and older
+release tags across repeated timer ticks, with no download or viewer close.
+
 ## Owner decision — 2026-12-16
 
 The owner approved the revised Update design and the sequence below, then
