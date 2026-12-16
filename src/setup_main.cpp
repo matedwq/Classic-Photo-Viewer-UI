@@ -57,6 +57,8 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
         if(cpv::install::handoff_uninstall(env,request))return 0;
         const auto result=cpv::install::execute(env,package,request);
         const bool worker_clean=cpv::install::cleanup_uninstall_worker(request);
+        const bool update_clean=cpv::install::cleanup_update_staging(request);
+        if(!update_clean&&!request.quiet)MessageBoxW(nullptr,L"The update is installed. Windows retained the downloaded setup in its private update folder.",title,MB_OK|MB_ICONINFORMATION);
         if(!request.quiet&&request.action!=cpv::install::Action::apply_update&&request.action!=cpv::install::Action::default_apps){
             std::wstring message=result.installed?L"Classic Photo Viewer is installed.":L"Classic Photo Viewer has been uninstalled.";
             if(!result.preserved.empty())message+=L"\n\nFiles or registration changed outside the installer were preserved.";
@@ -66,8 +68,10 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
         }
         return 0;
     }catch(const std::exception& e){
+        cpv::install::cleanup_update_staging(request);
         std::cerr<<e.what()<<'\n';
-        if(!request.quiet){std::string text=e.what();std::wstring message(text.begin(),text.end());MessageBoxW(nullptr,message.c_str(),title,MB_OK|MB_ICONERROR);}
+        const bool bound=request.action==cpv::install::Action::apply_update||request.action==cpv::install::Action::uninstall_worker;
+        if(!request.quiet&&(!bound||dynamic_cast<const cpv::install::AfterShutdownError*>(&e))){std::string text=e.what();std::wstring message(text.begin(),text.end());MessageBoxW(nullptr,message.c_str(),title,MB_OK|MB_ICONERROR);}
         return 2;
     }
 }

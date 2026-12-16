@@ -118,21 +118,30 @@ std::shared_ptr<FakeData> fixture(const std::vector<std::uint8_t>& payload,std::
 }
 void deadline(ULONGLONG start){require(GetTickCount64()-start<20000,"native dialog probe deadline");}
 void happy(HWND owner,const fs::path& output,const std::vector<std::uint8_t>& payload){
-    auto data=fixture(payload);auto transport=std::make_shared<FakeTransport>(data);std::atomic<unsigned> launches=0;bool proceeded=false;unsigned stage=0,ready_ticks=0;RECT button{};std::vector<std::uint8_t> spinner;const auto begin=GetTickCount64();
+    auto data=fixture(payload);auto transport=std::make_shared<FakeTransport>(data);auto launches=std::make_shared<std::atomic<unsigned>>(0);auto starting_checked=std::make_shared<std::atomic_bool>(false);bool proceeded=false;unsigned stage=0,ready_ticks=0;RECT button{};std::vector<std::uint8_t> spinner;const auto begin=GetTickCount64();
     const std::wstring photo=L"C:\\Photos\\a picture \u0444\u043e\u0442\u043e.jpg";
-    ids::Hooks hooks;hooks.transport=transport;hooks.launch=[&](const std::wstring& current){++launches;return current==photo;};hooks.proceeded=[&]{proceeded=true;};
+    ids::Hooks hooks;hooks.transport=transport;hooks.launch=[launches,starting_checked,photo](const std::wstring& current){
+        ++*launches;const auto deadline=GetTickCount64()+3000;
+        while(!starting_checked->load(std::memory_order_acquire)&&GetTickCount64()<deadline)Sleep(5);
+        return current==photo&&starting_checked->load(std::memory_order_acquire);
+    };hooks.proceeded=[&]{proceeded=true;};
     hooks.pump=[&](HWND dlg,const State& state){
         deadline(begin);verify_common(dlg,owner);
         if(stage==0&&state.phase()==Phase::idle){require(data->metadata_requests==0&&data->asset_requests==0,"opening the dialog makes zero requests");verify_clipboard(dlg);capture(dlg,output/L"idle.bmp");++stage;click(dlg,ids::check);}
         else if(stage==1&&state.phase()==Phase::available){require(data->metadata_requests==1&&data->asset_requests==0,"explicit check only downloads metadata");require(text(dlg,ids::action)==L"Download&&Install"&&IsWindowEnabled(GetDlgItem(dlg,ids::action)),"available action exact native caption");GetWindowRect(GetDlgItem(dlg,ids::action),&button);RECT version{},indicator{};GetWindowRect(GetDlgItem(dlg,ids::new_version),&version);GetWindowRect(GetDlgItem(dlg,ids::indicator),&indicator);require(version.right<indicator.left&&indicator.right<button.left,"indicator is between version and the unchanged action rectangle");capture(dlg,output/L"available.bmp");++stage;click(dlg,ids::action);}
-        else if((stage==2||stage==3)&&state.phase()==Phase::downloading){require(!IsWindowEnabled(GetDlgItem(dlg,ids::action))&&IsWindowEnabled(GetDlgItem(dlg,ids::new_version)),"only the downloading action is gray; version stays enabled");require(launches==0,"download never launches the installer");const auto shot=capture(dlg,output/(stage==2?L"downloading.bmp":L"downloading-next.bmp"));const auto pixels=region(shot,dlg,GetDlgItem(dlg,ids::indicator));if(stage==2)spinner=pixels;else require(spinner!=pixels,"small native spinner animates between frames");++stage;}
+        else if((stage==2||stage==3)&&state.phase()==Phase::downloading){require(!IsWindowEnabled(GetDlgItem(dlg,ids::action))&&IsWindowEnabled(GetDlgItem(dlg,ids::new_version)),"only the downloading action is gray; version stays enabled");require(*launches==0,"download never launches the installer");const auto shot=capture(dlg,output/(stage==2?L"downloading.bmp":L"downloading-next.bmp"));const auto pixels=region(shot,dlg,GetDlgItem(dlg,ids::indicator));if(stage==2)spinner=pixels;else require(spinner!=pixels,"small native spinner animates between frames");++stage;}
         else if(stage>=3&&state.phase()==Phase::ready){
-            require(stage==4,"download exposes observable animated state");require(text(dlg,ids::action)==L"Reload"&&IsWindowEnabled(GetDlgItem(dlg,ids::action)),"verified download enables Reload");RECT current{};GetWindowRect(GetDlgItem(dlg,ids::action),&current);require(EqualRect(&button,&current)!=FALSE,"Reload uses the identical button rectangle");require(launches==0&&!proceeded,"ready state never applies automatically");
+            require(stage==4,"download exposes observable animated state");require(text(dlg,ids::action)==L"Reload"&&IsWindowEnabled(GetDlgItem(dlg,ids::action)),"verified download enables Reload");RECT current{};GetWindowRect(GetDlgItem(dlg,ids::action),&current);require(EqualRect(&button,&current)!=FALSE,"Reload uses the identical button rectangle");require(*launches==0&&!proceeded,"ready state never applies automatically");
             if(ready_ticks++==0){const auto shot=capture(dlg,output/L"ready.bmp");const auto pixels=region(shot,dlg,GetDlgItem(dlg,ids::indicator));unsigned green=0;for(std::size_t i=0;i<pixels.size();i+=3)if(pixels[i]==0&&pixels[i+1]==128&&pixels[i+2]==0)++green;require(green>5,"verified state has a static green circled check");}
             if(ready_ticks==3){++stage;click(dlg,ids::action);}
+        }else if(stage==5&&state.phase()==Phase::starting){
+            require(text(dlg,ids::action)==L"Reload"&&!IsWindowEnabled(GetDlgItem(dlg,ids::action)),"Reload stays gray with the same caption during installer readiness");
+            require(IsWindowEnabled(GetDlgItem(dlg,ids::new_version))&&!proceeded&&owner_closes==0,"readiness wait keeps the version black and running viewer open");
+            RECT current{};GetWindowRect(GetDlgItem(dlg,ids::action),&current);require(EqualRect(&button,&current)!=FALSE,"waiting Reload keeps the original button rectangle");
+            capture(dlg,output/L"starting.bmp");starting_checked->store(true,std::memory_order_release);
         }
     };
-    require(ids::show(owner,photo,std::move(hooks)),"happy native update dialog");drain();require(stage==5&&launches==1&&proceeded&&owner_closes==1,"only explicit Reload confirms and closes the parent once");require(IsWindowEnabled(owner),"modal owner restored after dialog");
+    require(ids::show(owner,photo,std::move(hooks)),"happy native update dialog");drain();require(stage==5&&*launches==1&&starting_checked->load()&&proceeded&&owner_closes==1,"only explicit Reload confirms and closes the parent once");require(IsWindowEnabled(owner),"modal owner restored after dialog");
 }
 void download_rejected(HWND owner,const std::shared_ptr<FakeData>& data,const char* label){
     data->chunk_delay=0;unsigned stage=0;const auto start=GetTickCount64();ids::Hooks hooks;hooks.transport=std::make_shared<FakeTransport>(data);
@@ -150,21 +159,52 @@ void cancellation(HWND owner,const std::vector<std::uint8_t>& payload,bool downl
     hooks.pump=[&](HWND dlg,const State& state){deadline(start);if(stage==0&&state.phase()==Phase::idle){++stage;click(dlg,ids::check);}else if(download&&stage==1&&state.phase()==Phase::available){++stage;click(dlg,ids::action);}else if((!download&&state.phase()==Phase::checking)||(download&&state.phase()==Phase::downloading)){close_at=GetTickCount64();SendMessageW(dlg,WM_CLOSE,0,0);}};
     require(ids::show(owner,L"",std::move(hooks)),"close cancels native request");require(close_at&&GetTickCount64()-close_at<500,"closing never waits for the network worker");drain();require(owner_closes==1,"cancel does not close the viewer");
 }
+void reload_failure_retry(HWND owner,const std::vector<std::uint8_t>& payload){
+    auto data=fixture(payload);data->chunk_delay=0;auto attempts=std::make_shared<std::atomic<unsigned>>(0);unsigned stage=0;const auto begin=GetTickCount64();ids::Hooks hooks;hooks.transport=std::make_shared<FakeTransport>(data);
+    hooks.launch=[attempts](const std::wstring&){++*attempts;return false;};
+    hooks.proceeded=[] {require(false,"rejected readiness must never approve parent shutdown");};
+    hooks.pump=[&](HWND dlg,const State& state){
+        deadline(begin);
+        if(stage==0&&state.phase()==Phase::idle){++stage;click(dlg,ids::check);}
+        else if(stage==1&&state.phase()==Phase::available){++stage;click(dlg,ids::action);}
+        else if(stage==2&&state.phase()==Phase::ready){++stage;click(dlg,ids::action);}
+        else if((stage==3||stage==4)&&state.phase()==Phase::error){
+            require(text(dlg,ids::action)==L"Reload"&&IsWindowEnabled(GetDlgItem(dlg,ids::action)),"readiness failure preserves an explicit Reload retry");
+            require(IsWindowVisible(GetDlgItem(dlg,ids::status))&&owner_closes==1,"readiness failure leaves the current viewer open with an error");
+            require(*attempts==stage-2,"readiness is retried only after the next explicit click");
+            if(stage++==3)click(dlg,ids::action);else click(dlg,IDCANCEL);
+        }
+    };
+    require(ids::show(owner,L"",std::move(hooks)),"native Reload rejection and retry");drain();require(stage==5&&*attempts==2&&owner_closes==1,"two rejected Reload attempts never close the viewer");
+}
+void cancel_reload(HWND owner,const std::vector<std::uint8_t>& payload){
+    auto data=fixture(payload);data->chunk_delay=0;auto release_wait=std::make_shared<std::atomic_bool>(false);auto proceeded=std::make_shared<std::atomic_bool>(false);unsigned stage=0;ULONGLONG close_at=0;const auto begin=GetTickCount64();ids::Hooks hooks;hooks.transport=std::make_shared<FakeTransport>(data);
+    hooks.launch=[release_wait](const std::wstring&){const auto end=GetTickCount64()+3000;while(!release_wait->load(std::memory_order_acquire)&&GetTickCount64()<end)Sleep(5);return true;};
+    hooks.proceeded=[proceeded]{proceeded->store(true);};
+    hooks.pump=[&](HWND dlg,const State& state){
+        deadline(begin);
+        if(stage==0&&state.phase()==Phase::idle){++stage;click(dlg,ids::check);}
+        else if(stage==1&&state.phase()==Phase::available){++stage;click(dlg,ids::action);}
+        else if(stage==2&&state.phase()==Phase::ready){++stage;click(dlg,ids::action);}
+        else if(stage==3&&state.phase()==Phase::starting){require(text(dlg,ids::action)==L"Reload"&&!IsWindowEnabled(GetDlgItem(dlg,ids::action)),"cancellable readiness keeps Reload disabled");close_at=GetTickCount64();++stage;SendMessageW(dlg,WM_CLOSE,0,0);release_wait->store(true,std::memory_order_release);}
+    };
+    require(ids::show(owner,L"",std::move(hooks)),"native Close cancels Reload readiness");require(close_at&&GetTickCount64()-close_at<500,"Close never waits for installer readiness");release_wait->store(true,std::memory_order_release);drain();require(stage==4&&!proceeded->load()&&owner_closes==1,"cancelled readiness cannot confirm or close the viewer later");
+}
 }
 int run_probe(int argc,wchar_t** argv){try{
     if(argc!=3){std::cerr<<"Usage: update_dialog_probe OUTPUT_DIRECTORY SETUP_FIXTURE_EXE\n";return 2;}
     const fs::path output=fs::absolute(argv[1]),fixture_path=fs::absolute(argv[2]);fs::create_directories(output);const auto before=cpv::snapshot_file(fixture_path);const auto payload=load(fixture_path);const auto payload_sha=cpv::install::sha256(payload);const auto pe=cpv::install::inspect_pe(payload);
     require(pe.machine==0x8664&&pe.subsystem==2&&!pe.is_dll&&pe.file_version==cpv::install::Version{9,8,7,6}&&pe.original_filename==cpv::install::setup_filename,"test download is a genuine inert AMD64 Setup PE");
-    const auto directories_before=staging_directories();WNDCLASSW cls{};cls.lpfnWndProc=owner_proc;cls.hInstance=GetModuleHandleW(nullptr);cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.hbrBackground=GetSysColorBrush(COLOR_WINDOW);cls.lpszClassName=L"CPVUpdateQualificationOwner";require(RegisterClassW(&cls)!=0,"register native probe owner");
+    const auto directories_before=staging_directories();WNDCLASSW cls{};cls.lpfnWndProc=owner_proc;cls.hInstance=GetModuleHandleW(nullptr);cls.hIcon=LoadIconW(cls.hInstance,MAKEINTRESOURCEW(101));require(cls.hIcon!=nullptr,"load the original product icon for native Update captures");cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.hbrBackground=GetSysColorBrush(COLOR_WINDOW);cls.lpszClassName=L"CPVUpdateQualificationOwner";require(RegisterClassW(&cls)!=0,"register native probe owner");
     const auto owner=CreateWindowW(cls.lpszClassName,L"Native Update qualification",WS_OVERLAPPEDWINDOW,80,80,800,600,nullptr,nullptr,cls.hInstance,nullptr);require(owner!=nullptr,"create native probe owner");ShowWindow(owner,SW_SHOW);UpdateWindow(owner);
-    happy(owner,output,payload);failure_retry(owner,payload);cancellation(owner,payload,false);cancellation(owner,payload,true);
+    happy(owner,output,payload);failure_retry(owner,payload);cancellation(owner,payload,false);cancellation(owner,payload,true);reload_failure_retry(owner,payload);cancel_reload(owner,payload);
     auto wrong_hash=fixture(payload);wrong_hash->payload.back()^=1;download_rejected(owner,wrong_hash,"digest mismatch rejected before Reload");
     auto wrong_version=fixture(payload,"9.8.7.7");download_rejected(owner,wrong_version,"PE release version mismatch rejected before Reload");
     auto arm=payload;const auto pe_offset=static_cast<std::size_t>(arm[0x3c])|(static_cast<std::size_t>(arm[0x3d])<<8)|(static_cast<std::size_t>(arm[0x3e])<<16)|(static_cast<std::size_t>(arm[0x3f])<<24);require(pe_offset+6<arm.size(),"fixture PE machine offset");arm[pe_offset+4]=0x64;arm[pe_offset+5]=0xaa;download_rejected(owner,fixture(arm),"wrong architecture rejected before Reload");
     std::vector<std::uint8_t> not_pe(512,0);not_pe[0]='M';not_pe[1]='Z';download_rejected(owner,fixture(not_pe),"malformed PE rejected before Reload");
     for(unsigned iteration=0;iteration<12;++iteration){auto data=fixture(payload);ids::Hooks hooks;hooks.transport=std::make_shared<FakeTransport>(data);hooks.pump=[&](HWND dlg,const State& state){require(state.phase()==Phase::idle&&data->metadata_requests==0&&data->asset_requests==0,"reopen is idle with no stale completion or automatic network");click(dlg,IDCANCEL);};require(ids::show(owner,L"",std::move(hooks)),"repeated open/close");drain();}
     DestroyWindow(owner);UnregisterClassW(cls.lpszClassName,cls.hInstance);require(cpv::snapshot_file(fixture_path)==before&&cpv::install::sha256(load(fixture_path))==payload_sha,"all fake transport inputs remain byte-identical");require(staging_directories()==directories_before,"cancelled and test-only downloads leave no staging directory");
-    std::ofstream report(output/L"report.json");report<<"{\"status\":\"PASS\",\"checks\":"<<checks<<",\"captured_states\":[\"idle\",\"available\",\"downloading\",\"ready\"],\"native_width_dlu\":285,\"native_height_dlu\":205,\"fixture_sha256\":\""<<payload_sha<<"\",\"fixture_bytes\":"<<payload.size()<<",\"explicit_reload_launches\":1,\"owner_close_requests\":"<<owner_closes<<",\"automatic_network_on_open\":0,\"real_network_requests\":0,\"repeated_open_close\":12,\"input_unchanged\":true,\"worker_drained\":true,\"staging_clean\":true}\n";require(static_cast<bool>(report),"write native UI qualification report");
+    std::ofstream report(output/L"report.json");report<<"{\"status\":\"PASS\",\"checks\":"<<checks<<",\"captured_states\":[\"idle\",\"available\",\"downloading\",\"ready\",\"starting\"],\"native_width_dlu\":285,\"native_height_dlu\":205,\"fixture_sha256\":\""<<payload_sha<<"\",\"fixture_bytes\":"<<payload.size()<<",\"explicit_reload_launches\":1,\"owner_close_requests\":"<<owner_closes<<",\"readiness_caption_checked\":true,\"rejected_reload_attempts\":2,\"cancelled_reload_waits\":1,\"automatic_network_on_open\":0,\"real_network_requests\":0,\"repeated_open_close\":12,\"input_unchanged\":true,\"worker_drained\":true,\"staging_clean\":true}\n";require(static_cast<bool>(report),"write native UI qualification report");
     std::cout<<"update_dialog_probe: "<<checks<<" checks PASS\n";return 0;
 }catch(const std::exception& error){
     std::cerr<<"update_dialog_probe: "<<error.what();if(!last_failure.empty())std::cerr<<" ("<<last_failure<<')';std::cerr<<'\n';

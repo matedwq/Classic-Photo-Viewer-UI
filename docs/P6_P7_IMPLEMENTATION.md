@@ -116,3 +116,10 @@ published assets and Main/tag identity have been verified.
 
 Current status: P6 implementation in progress; P7 implementation isolated
 until P6 qualification; 0.0.5.3 planned and not started.
+
+## P6 focused qualification ledger
+
+- First integration candidate: `b0ca9ea455c9a4cf4b948ccab0c1810bdf70a12a4bb6206118b1e8392e736fc3`.
+- Focused run [49715265489](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49715265489): Linux focused tests PASS; Windows PowerShell syntax and configure PASS. Windows compilation FAILED on installer `canonical`/filesystem argument-dependent lookup and `uint32_t*` versus WinAPI `DWORD*`. Runtime tests did not execute. The failed run is retained.
+- The follow-up fixes those compiler errors and covers verified staging cleanup, parent/process lifetime, Reload caption during readiness, and successful window creation independently of photo decode duration. These changes still require the next Windows focused run.
+- Local follow-up portable checks: installer protocol/PE/journal 185 checks, update core 91, transfer 51, shared 15-extension registry; four CTest targets PASS. This is not a Windows or stable-release claim.

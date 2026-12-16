@@ -70,7 +70,8 @@ struct PrivateSecurity {
         DWORD size=0;GetTokenInformation(token.value,TokenUser,nullptr,0,&size);if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER||size==0||size>16384)win_error("Unable to inspect update owner SID");
         std::vector<std::uint8_t> buffer(size);if(!GetTokenInformation(token.value,TokenUser,buffer.data(),size,&size))win_error("Unable to read update owner SID");
         LPWSTR sid=nullptr;if(!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid,&sid))win_error("Unable to format update owner SID");
-        const std::wstring text=L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;"+std::wstring(sid)+L")";LocalFree(sid);
+        const std::wstring owner(sid);LocalFree(sid);
+        const std::wstring text=L"O:"+owner+L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;"+owner+L")";
         if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(text.c_str(),SDDL_REVISION_1,&descriptor,nullptr))win_error("Unable to protect update staging");
         attributes.lpSecurityDescriptor=descriptor;
     }
@@ -81,13 +82,19 @@ std::wstring random_suffix(){
     constexpr wchar_t hex[]=L"0123456789abcdef";std::wstring result;result.reserve(32);for(auto byte:bytes){result+=hex[byte>>4];result+=hex[byte&15];}return result;
 }
 struct VerifiedSetup {
-    fs::path directory,path;
-    Handle directory_lock,file;
+    fs::path directory,path,marker;
+    std::wstring token;
+    Handle directory_lock,file,marker_file;
     Release release;
+    bool file_created{},marker_created{};
     std::atomic_bool handed_off=false;
     ~VerifiedSetup(){
-        file.reset();directory_lock.reset();
-        if(!handed_off.load()){if(!path.empty())DeleteFileW(path.c_str());if(!directory.empty())RemoveDirectoryW(directory.c_str());}
+        file.reset();marker_file.reset();directory_lock.reset();
+        if(!handed_off.load()){
+            if(file_created)DeleteFileW(path.c_str());
+            if(marker_created)DeleteFileW(marker.c_str());
+            if(!directory.empty())RemoveDirectoryW(directory.c_str());
+        }
     }
 };
 void validate_setup(HANDLE file,const Release& release,std::stop_token stop){
@@ -106,8 +113,8 @@ std::shared_ptr<VerifiedSetup> download_setup(Transport& transport,const Release
     if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,local)))throw std::runtime_error("Unable to locate private update storage.");
     PrivateSecurity security;auto result=std::make_shared<VerifiedSetup>();result->release=release;
     for(unsigned attempt=0;attempt<4;++attempt){
-        auto directory=fs::path(local)/(L"ClassicPhotoViewer.Update."+random_suffix());
-        if(CreateDirectoryW(directory.c_str(),&security.attributes)){result->directory=std::move(directory);break;}
+        auto token=random_suffix();auto directory=fs::path(local)/(std::wstring(install::update_staging_prefix)+token);
+        if(CreateDirectoryW(directory.c_str(),&security.attributes)){result->directory=std::move(directory);result->token=std::move(token);break;}
         if(GetLastError()!=ERROR_ALREADY_EXISTS)win_error("Unable to create private update storage");
     }
     if(result->directory.empty())throw std::runtime_error("Unable to allocate private update storage.");
@@ -120,6 +127,7 @@ std::shared_ptr<VerifiedSetup> download_setup(Transport& transport,const Release
     Handle output(CreateFileW(result->path.c_str(),GENERIC_WRITE|GENERIC_READ,FILE_SHARE_READ,
         &security.attributes,CREATE_NEW,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_SEQUENTIAL_SCAN|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     if(!output)win_error("Unable to create the update download");
+    result->file_created=true;
     transfer(transport,release.url,RequestKind::asset,max_setup_bytes,release.bytes,stop,
         [&](std::span<const std::uint8_t> bytes){DWORD written=0;if(!WriteFile(output.value,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr)||written!=bytes.size())win_error("Unable to write the update download");},progress);
     checkpoint(stop);if(!FlushFileBuffers(output.value))win_error("Unable to finish the update download");output.reset();
@@ -128,7 +136,19 @@ std::shared_ptr<VerifiedSetup> download_setup(Transport& transport,const Release
     result->file.reset(CreateFileW(result->path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
         FILE_FLAG_SEQUENTIAL_SCAN|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     if(!result->file)win_error("Unable to lock the verified update");
-    validate_setup(result->file.value,release,stop);return result;
+    validate_setup(result->file.value,release,stop);
+    const auto marker=install::staging_marker(std::string(result->token.begin(),result->token.end()),release.sha256);
+    result->marker=result->directory/std::wstring(install::update_staging_marker);
+    Handle marker_output(CreateFileW(result->marker.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&security.attributes,CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    if(!marker_output)win_error("Unable to create the exact update staging marker");
+    result->marker_created=true;
+    DWORD written=0;
+    if(!WriteFile(marker_output.value,marker.data(),static_cast<DWORD>(marker.size()),&written,nullptr)||written!=marker.size()||!FlushFileBuffers(marker_output.value))win_error("Unable to finish the update staging marker");
+    marker_output.reset();
+    result->marker_file.reset(CreateFileW(result->marker.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    if(!result->marker_file)win_error("Unable to lock the exact update staging marker");
+    return result;
 }
 std::wstring executable_path(){
     std::vector<wchar_t> text(32768);const DWORD count=GetModuleFileNameW(nullptr,text.data(),static_cast<DWORD>(text.size()));
@@ -170,7 +190,7 @@ void run_installer(Job& job,const std::wstring& image){
     launch->proceed.reset(CreateEventW(&security.attributes,TRUE,FALSE,proceed_name.c_str()));if(!launch->proceed||GetLastError()==ERROR_ALREADY_EXISTS)throw std::runtime_error("Unable to allocate the installer confirmation event.");
     std::vector<std::wstring> arguments{L"--apply-update",L"--target",target,L"--parent-pid",std::to_wstring(GetCurrentProcessId()),
         L"--parent-created",std::to_wstring(filetime(created)),L"--expected-sha256",widen(hashes.values->sha256),
-        L"--ready-event",ready_name,L"--proceed-event",proceed_name};
+        L"--ready-event",ready_name,L"--proceed-event",proceed_name,L"--setup-sha256",widen(setup->release.sha256),L"--staging-token",setup->token};
     const auto photo=absolute_photo(image);if(!photo.empty()){arguments.push_back(L"--reopen");arguments.push_back(photo);}
     (void)install::parse_arguments(arguments);
     std::wstring command=install::quote_argument(setup->path.native());for(const auto& argument:arguments){command+=' ';command+=install::quote_argument(argument);}
@@ -191,7 +211,11 @@ void run_installer(Job& job,const std::wstring& image){
         job.launch=launch;job.ready.store(true,std::memory_order_release);
         // The UI signals proceed only while this exact Reload remains current.
         // No HWND or borrowed dialog pointer ever crosses into this worker.
-        while(!job.committed.load(std::memory_order_acquire)){checkpoint(stop);std::this_thread::sleep_for(std::chrono::milliseconds(20));}
+        while(!job.committed.load(std::memory_order_acquire)){
+            checkpoint(stop);const auto wait=WaitForSingleObject(launch->process.value,20);
+            if(wait==WAIT_OBJECT_0)throw std::runtime_error("Setup exited before Reload was confirmed.");
+            if(wait!=WAIT_TIMEOUT)win_error("Unable to verify Setup before Reload");
+        }
     }catch(...){
         // With proceed unset, the protocol aborts without target changes. Keep
         // the verified file alive until its bounded 30-second wait terminates.
@@ -221,7 +245,7 @@ void paint_state(HWND dlg,Context& c){
     EnableWindow(GetDlgItem(dlg,Check),!c.state.busy());
     EnableWindow(GetDlgItem(dlg,NewVersion),TRUE);
     EnableWindow(GetDlgItem(dlg,Action),row&&!c.state.busy());
-    const bool reload=phase==Phase::ready||(phase==Phase::error&&c.state.retry()==Operation::launch);
+    const bool reload=phase==Phase::ready||phase==Phase::starting||(phase==Phase::error&&c.state.retry()==Operation::launch);
     SetDlgItemTextW(dlg,Action,reload?L"Reload":L"Download&&Install");
     if(row){const auto text=L"New version: "+widen(c.state.release()->tag);SetDlgItemTextW(dlg,NewVersion,text.c_str());}
     SetDlgItemTextW(dlg,Status,c.message.c_str());ShowWindow(GetDlgItem(dlg,Status),phase==Phase::error?SW_SHOW:SW_HIDE);
@@ -272,7 +296,11 @@ void poll(HWND dlg,Context& c){
     if(c.job){
         const auto job=c.job;
         if(job->operation==Operation::launch&&job->ready.load(std::memory_order_acquire)&&c.state.launch_ready(job->generation)){
-            if(!job->stop.stop_requested()&&job->launch&&SetEvent(job->launch->proceed.value)){
+            bool installer_alive=job->launch&&job->launch->process&&WaitForSingleObject(job->launch->process.value,0)==WAIT_TIMEOUT;
+#if defined(CPV_UPDATE_TESTING)
+            if(c.hooks&&c.hooks->launch&&job->launch&&!job->launch->process)installer_alive=true;
+#endif
+            if(!job->stop.stop_requested()&&installer_alive&&SetEvent(job->launch->proceed.value)){
                 if(job->setup){
 #if defined(CPV_UPDATE_TESTING)
                     if(!c.hooks)

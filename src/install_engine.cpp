@@ -7,6 +7,7 @@
 #include <shlobj.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#include <aclapi.h>
 #include "install_state.hpp"
 #include "format_registry.hpp"
 #include <algorithm>
@@ -57,7 +58,7 @@ std::string nonce(){
     for(auto b:std::span(reinterpret_cast<const unsigned char*>(&g),sizeof(g))){s+=digits[b>>4];s+=digits[b&15];}
     return s;
 }
-fs::path canonical(const fs::path& input){
+fs::path canonical_local(const fs::path& input){
     auto s=input.native();if(s.size()>3&&s.back()==L'\\')s.pop_back();
     if(s.size()<4||s.size()>240||!((s[0]>=L'A'&&s[0]<=L'Z')||(s[0]>=L'a'&&s[0]<=L'z'))||s[1]!=L':'||s[2]!=L'\\')fail("Installer requires a local absolute path of at most 240 characters");
     std::size_t start=3;
@@ -85,7 +86,7 @@ struct Directories {
     std::vector<Handle> held;
     std::vector<fs::path> created;
     explicit Directories(const fs::path& path,bool create){
-        const auto p=canonical(path);fs::path current=p.root_path();
+        const auto p=canonical_local(path);fs::path current=p.root_path();
         auto hold=[&](const fs::path& item){
             Handle h(CreateFileW(item.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
             if(!h.valid())fail("Cannot lock installation directory",GetLastError());
@@ -114,18 +115,54 @@ struct Mutex {
     }
     ~Mutex(){if(value.valid())ReleaseMutex(value.h);}
 };
-std::vector<std::uint8_t> read_file(const fs::path& path,std::size_t limit){
-    Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_SEQUENTIAL_SCAN,nullptr));
-    if(!file.valid())fail("Cannot read an installation file",GetLastError());
+std::vector<std::uint8_t> read_open_file(HANDLE file,const fs::path& path,std::size_t limit){
     BY_HANDLE_FILE_INFORMATION info{};LARGE_INTEGER size{};
-    if(GetFileType(file.h)!=FILE_TYPE_DISK||!GetFileInformationByHandle(file.h,&info)||(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))||info.nNumberOfLinks!=1||!GetFileSizeEx(file.h,&size)||size.QuadPart<0||std::uint64_t(size.QuadPart)>limit)fail("Unsafe, linked or oversized installation file");
-    if(!equal_path(path,fs::path(final_name(file.h))))fail("Installation file resolves to another path");
+    if(GetFileType(file)!=FILE_TYPE_DISK||!GetFileInformationByHandle(file,&info)||(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))||info.nNumberOfLinks!=1||!GetFileSizeEx(file,&size)||size.QuadPart<0||std::uint64_t(size.QuadPart)>limit)fail("Unsafe, linked or oversized installation file");
+    if(!equal_path(path,fs::path(final_name(file))))fail("Installation file resolves to another path");
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size.QuadPart));
-    std::size_t p=0;while(p<bytes.size()){DWORD got=0;const auto n=static_cast<DWORD>(std::min<std::size_t>(bytes.size()-p,1024*1024));if(!ReadFile(file.h,bytes.data()+p,n,&got,nullptr)||got!=n)fail("Reading installation file failed",GetLastError());p+=got;}
+    std::size_t p=0;while(p<bytes.size()){DWORD got=0;const auto n=static_cast<DWORD>(std::min<std::size_t>(bytes.size()-p,1024*1024));if(!ReadFile(file,bytes.data()+p,n,&got,nullptr)||got!=n)fail("Reading installation file failed",GetLastError());p+=got;}
     BY_HANDLE_FILE_INFORMATION after{};
-    if(!GetFileInformationByHandle(file.h,&after)||info.nFileIndexHigh!=after.nFileIndexHigh||info.nFileIndexLow!=after.nFileIndexLow||info.nFileSizeHigh!=after.nFileSizeHigh||info.nFileSizeLow!=after.nFileSizeLow||filetime(info.ftLastWriteTime)!=filetime(after.ftLastWriteTime))fail("Installation file changed while reading");
+    if(!GetFileInformationByHandle(file,&after)||info.nFileIndexHigh!=after.nFileIndexHigh||info.nFileIndexLow!=after.nFileIndexLow||info.nFileSizeHigh!=after.nFileSizeHigh||info.nFileSizeLow!=after.nFileSizeLow||filetime(info.ftLastWriteTime)!=filetime(after.ftLastWriteTime))fail("Installation file changed while reading");
     return bytes;
 }
+std::vector<std::uint8_t> read_file(const fs::path& path,std::size_t limit){
+    Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_SEQUENTIAL_SCAN,nullptr));
+    if(!file.valid())fail("Cannot read an installation file",GetLastError());return read_open_file(file.h,path,limit);
+}
+fs::path local_appdata(){
+    PWSTR value=nullptr;if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&value))||!value)fail("Cannot locate private update storage");fs::path path(value);CoTaskMemFree(value);return canonical_local(path);
+}
+void private_directory(HANDLE directory){
+    Handle token;HANDLE raw=nullptr;if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&raw))fail("Cannot inspect update owner",GetLastError());token=Handle(raw);
+    DWORD size=0;GetTokenInformation(token.h,TokenUser,nullptr,0,&size);if(!size||size>16384)fail("Invalid update owner token");std::vector<std::uint8_t> info(size);
+    if(!GetTokenInformation(token.h,TokenUser,info.data(),size,&size))fail("Cannot read update owner",GetLastError());const auto user=reinterpret_cast<TOKEN_USER*>(info.data())->User.Sid;
+    BYTE system_buffer[SECURITY_MAX_SID_SIZE]{};DWORD system_size=sizeof(system_buffer);if(!CreateWellKnownSid(WinLocalSystemSid,nullptr,system_buffer,&system_size))fail("Cannot identify update system owner");
+    PSECURITY_DESCRIPTOR descriptor=nullptr;PACL dacl=nullptr;
+    if(GetSecurityInfo(directory,SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,nullptr,nullptr,&dacl,nullptr,&descriptor)!=ERROR_SUCCESS)fail("Cannot inspect update directory protection");
+    struct Free{PSECURITY_DESCRIPTOR p;~Free(){LocalFree(p);}} free{descriptor};
+    SECURITY_DESCRIPTOR_CONTROL control{};DWORD revision=0;
+    if(!GetSecurityDescriptorControl(descriptor,&control,&revision)||!(control&SE_DACL_PROTECTED)||!dacl||dacl->AceCount!=2)fail("Update directory is not private to this user");
+    bool seen_user=false,seen_system=false;
+    for(DWORD i=0;i<dacl->AceCount;++i){void* ace=nullptr;if(!GetAce(dacl,i,&ace))fail("Invalid update directory ACL");auto* allowed=static_cast<ACCESS_ALLOWED_ACE*>(ace);
+        if(allowed->Header.AceType!=ACCESS_ALLOWED_ACE_TYPE||(allowed->Mask&FILE_ALL_ACCESS)!=FILE_ALL_ACCESS)fail("Unexpected update directory access rule");
+        const auto sid=static_cast<PSID>(&allowed->SidStart);if(EqualSid(sid,user)){if(seen_user)fail("Duplicate update owner");seen_user=true;}else if(EqualSid(sid,system_buffer)){if(seen_system)fail("Duplicate update system owner");seen_system=true;}else fail("Update directory permits an unrelated account");
+    }
+    if(!seen_user||!seen_system)fail("Incomplete update directory protection");
+}
+struct StagingProof {
+    fs::path directory,setup,marker;
+    Directories directories;
+    Handle directory_security,setup_file,marker_file;
+    StagingProof(const Request& request,std::span<const std::uint8_t> setup_bytes):directory(local_appdata()/(std::wstring(update_staging_prefix)+widen(request.staging_token))),setup(directory/fs::path(setup_filename)),marker(directory/fs::path(update_staging_marker)),directories(directory,false){
+        const auto expected=staging_marker(request.staging_token,request.setup_sha256);
+        if(!equal_path(executable_path(),setup)||sha256(setup_bytes)!=request.setup_sha256)fail("Setup does not match the verified private update package");
+        directory_security=Handle(CreateFileW(directory.c_str(),READ_CONTROL|FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));if(!directory_security.valid())fail("Cannot verify private update directory",GetLastError());private_directory(directory_security.h);
+        setup_file=Handle(CreateFileW(setup.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));marker_file=Handle(CreateFileW(marker.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        if(!setup_file.valid()||!marker_file.valid())fail("Cannot bind private update package files",GetLastError());
+        if(sha256(read_open_file(setup_file.h,setup,payload_limit))!=request.setup_sha256)fail("Private Setup file changed");
+        const auto value=read_open_file(marker_file.h,marker,1024);if(std::string(value.begin(),value.end())!=expected)fail("Private update marker mismatch");
+    }
+};
 void write_new(const fs::path& path,std::span<const std::uint8_t> bytes){
     Handle file(CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     if(!file.valid())fail("Cannot stage installation file",GetLastError());
@@ -162,11 +199,11 @@ std::optional<RegistryData> query(const Environment& env,std::wstring_view key,s
     check_registry_path(env,key);const auto path=full_key(env,key);Key k;
     auto e=RegOpenKeyExW(HKEY_CURRENT_USER,path.c_str(),REG_OPTION_OPEN_LINK,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&k.h);
     if(e==ERROR_FILE_NOT_FOUND||e==ERROR_PATH_NOT_FOUND)return std::nullopt;if(e!=ERROR_SUCCESS)fail("Cannot read application registration",e);
-    RegistryData d;DWORD size=0;e=RegQueryValueExW(k.h,std::wstring(name).c_str(),nullptr,&d.type,nullptr,&size);
+    RegistryData d;DWORD type=0,size=0;e=RegQueryValueExW(k.h,std::wstring(name).c_str(),nullptr,&type,nullptr,&size);
     if(e==ERROR_FILE_NOT_FOUND)return std::nullopt;if(e!=ERROR_SUCCESS||size>65536)fail("Invalid or oversized registration value",e);
     d.bytes.resize(size);auto again=size;
-    e=RegQueryValueExW(k.h,std::wstring(name).c_str(),nullptr,&d.type,d.bytes.data(),&again);
-    if(e!=ERROR_SUCCESS||size!=again)fail("Application registration changed while reading",e);return d;
+    d.type=static_cast<std::uint32_t>(type);e=RegQueryValueExW(k.h,std::wstring(name).c_str(),nullptr,&type,d.bytes.data(),&again);
+    if(e!=ERROR_SUCCESS||size!=again||type!=d.type)fail("Application registration changed while reading",e);return d;
 }
 void put(const Environment& env,std::wstring_view key,std::wstring_view name,const std::optional<RegistryData>& value){
     check_registry_path(env,key);const auto path=full_key(env,key);Key k;LSTATUS e=0;
@@ -349,8 +386,8 @@ struct BoundParent {
         if(!GetProcessTimes(process.h,&created,&exit,&kernel,&user)||filetime(created)!=request.parent_created)fail("Parent process identity changed");
         std::wstring image(32768,L'\0');DWORD n=static_cast<DWORD>(image.size());
         if(!QueryFullProcessImageNameW(process.h,0,image.data(),&n))fail("Cannot inspect the running application",GetLastError());image.resize(n);
-        if(!equal_path(canonical(fs::path(image)),canonical(fs::path(request.target)))||WaitForSingleObject(process.h,0)!=WAIT_TIMEOUT)fail("Parent process is not the requested running executable");
-        auto bytes=read_file(canonical(fs::path(request.target)),payload_limit);if(sha256(bytes)!=request.expected_sha256)fail("Running executable hash changed");
+        if(!equal_path(canonical_local(fs::path(image)),canonical_local(fs::path(request.target)))||WaitForSingleObject(process.h,0)!=WAIT_TIMEOUT)fail("Parent process is not the requested running executable");
+        auto bytes=read_file(canonical_local(fs::path(request.target)),payload_limit);if(sha256(bytes)!=request.expected_sha256)fail("Running executable hash changed");
         auto pe=inspect_pe(bytes);
         if(pe.machine!=0x8664||pe.is_dll||pe.subsystem!=2||pe.product_name!=L"Classic Photo Viewer UI"||pe.company_name!=L"matedwq"||pe.original_filename!=(update?viewer_filename:setup_filename)||pe.file_version!=pe.product_version)fail("Parent executable has an unexpected product identity");
         if(update&&pe.file_version>=version)fail("Update must be newer than the running application");
@@ -391,8 +428,22 @@ Launched launch(const fs::path& target,const std::wstring& photo){
     STARTUPINFOW startup{};startup.cb=sizeof(startup);PROCESS_INFORMATION process{};
     if(!CreateProcessW(target.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_SUSPENDED,nullptr,target.parent_path().c_str(),&startup,&process))fail("Cannot reopen Classic Photo Viewer",GetLastError());
     Handle thread(process.hThread);Launched result;result.process=Handle(process.hProcess);result.pid=process.dwProcessId;
-    if(ResumeThread(thread.h)==DWORD(-1)||WaitForInputIdle(result.process.h,15000)!=WAIT_OBJECT_0)fail("The updated viewer did not initialize");
-    DWORD exit=0;if(!GetExitCodeProcess(result.process.h,&exit)||exit!=STILL_ACTIVE)fail("The updated viewer exited during initialization");return result;
+    if(ResumeThread(thread.h)==DWORD(-1))fail("Cannot start the updated viewer thread");
+    // main.cpp shows CPVNativeWindow before loading the photo. Waiting for
+    // input-idle would incorrectly treat a valid slow decode as launch failure.
+    const auto deadline=GetTickCount64()+30000;
+    for(;;){
+        DWORD exit=0;if(!GetExitCodeProcess(result.process.h,&exit)||exit!=STILL_ACTIVE)fail("The updated viewer exited during initialization");
+        struct Window {DWORD pid;bool visible=false;} window{result.pid};
+        EnumWindows([](HWND hwnd,LPARAM context)->BOOL{
+            auto& state=*reinterpret_cast<Window*>(context);DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);
+            if(pid!=state.pid||!IsWindowVisible(hwnd)||GetWindow(hwnd,GW_OWNER))return TRUE;
+            wchar_t name[64]{};if(GetClassNameW(hwnd,name,64)&&std::wstring_view(name)==L"CPVNativeWindow"){state.visible=true;return FALSE;}return TRUE;
+        },reinterpret_cast<LPARAM>(&window));
+        if(window.visible){if(!GetExitCodeProcess(result.process.h,&exit)||exit!=STILL_ACTIVE)fail("The updated viewer exited during initialization");return result;}
+        if(GetTickCount64()>=deadline)fail("The updated viewer did not create its window");
+        if(WaitForSingleObject(result.process.h,25)==WAIT_OBJECT_0)fail("The updated viewer exited during initialization");
+    }
 }
 void validate_package(const Package& package){
     if(package.setup.size()>payload_limit||package.viewer.bytes.size()>payload_limit-package.setup.size())fail("Installer package exceeds its size budget");validate_payload(package.viewer);
@@ -401,7 +452,7 @@ void validate_package(const Package& package){
 }
 }
 
-Environment::Environment(fs::path directory,std::wstring prefix):directory_(canonical(directory)),registry_prefix_(std::move(prefix)){}
+Environment::Environment(fs::path directory,std::wstring prefix):directory_(canonical_local(directory)),registry_prefix_(std::move(prefix)){}
 Environment Environment::per_user(){
     PWSTR folder=nullptr;const auto status=SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&folder);if(FAILED(status)||!folder)fail("Cannot locate this user's LocalAppData folder");
     fs::path path(folder);CoTaskMemFree(folder);return Environment(path/L"Programs"/L"ClassicPhotoViewer",L"");
@@ -416,14 +467,14 @@ void Environment::checkpoint(Checkpoint point) const {
 #ifdef CPV_INSTALL_TESTING
 Environment Environment::isolated(const fs::path& directory,std::wstring_view id){
     std::string narrow;for(auto c:id){if(c>127)fail("Invalid isolated test identity");narrow+=static_cast<char>(c);}if(!valid_nonce(narrow))fail("Invalid isolated test identity");
-    const auto root=canonical(directory);const auto parent=canonical(fs::temp_directory_path());
+    const auto root=canonical_local(directory);const auto parent=canonical_local(fs::temp_directory_path());
     auto root_text=root.native(),parent_text=parent.native()+L"\\";
     if(root_text.size()<=parent_text.size()||CompareStringOrdinal(root_text.c_str(),static_cast<int>(parent_text.size()),parent_text.c_str(),static_cast<int>(parent_text.size()),TRUE)!=CSTR_EQUAL||root.filename().native()!=L"CPV-Install-Test-"+std::wstring(id))fail("Test installer must use its unique temporary directory");
     return Environment(root,L"Software\\ClassicPhotoViewer.InstallTests\\"+std::wstring(id));
 }
 #endif
-fs::path executable_path(){std::wstring path(32768,L'\0');const auto n=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));if(!n||n>=path.size())fail("Cannot locate the executable",GetLastError());path.resize(n);return canonical(fs::path(path));}
-std::vector<std::uint8_t> read_regular_file(const fs::path& path,std::size_t limit){const auto p=canonical(path);Directories directories(p.parent_path(),false);return read_file(p,limit);}
+fs::path executable_path(){std::wstring path(32768,L'\0');const auto n=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));if(!n||n>=path.size())fail("Cannot locate the executable",GetLastError());path.resize(n);return canonical_local(fs::path(path));}
+std::vector<std::uint8_t> read_regular_file(const fs::path& path,std::size_t limit){const auto p=canonical_local(path);Directories directories(p.parent_path(),false);return read_file(p,limit);}
 bool has_installation(const Environment& env){if(!attributes(env.directory()))return false;Directories directories(env.directory(),false);return state_at(env.directory()).has_value();}
 void open_default_apps(){
     if(reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",L"ms-settings:defaultapps?registeredAppUser=Classic%20Photo%20Viewer",nullptr,nullptr,SW_SHOWNORMAL))>32)return;
@@ -441,14 +492,25 @@ Result execute(const Environment& env,const Package& package,const Request& requ
     const bool update=request.action==Action::apply_update;
     const bool uninstall=request.action==Action::uninstall||request.action==Action::uninstall_worker;
     const bool bound=update||request.action==Action::uninstall_worker;
-    const auto target=update?canonical(fs::path(request.target)):env.directory()/fs::path(viewer_filename);
+    std::unique_ptr<StagingProof> staging;
+    if(update){
+#ifdef CPV_INSTALL_TESTING
+        // Function-level transaction tests use a private registry/root and a
+        // test executable. The actual setup CLI is separately exercised with
+        // a real private downloaded-package directory and production engine.
+        if(env.registry_prefix().empty())
+#endif
+        staging=std::make_unique<StagingProof>(request,package.setup);
+    }
+    const auto target=update?canonical_local(fs::path(request.target)):env.directory()/fs::path(viewer_filename);
     const auto root=target.parent_path();const bool installed_path=equal_path(root,env.directory())&&target.filename()==fs::path(viewer_filename);
     if(!update&&!installed_path)fail("Unexpected installation destination");
-    if(request.action==Action::uninstall_worker&&!equal_path(canonical(fs::path(request.target)),env.directory()/fs::path(setup_filename)))fail("Uninstaller parent is not the installed setup");
+    if(request.action==Action::uninstall_worker&&!equal_path(canonical_local(fs::path(request.target)),env.directory()/fs::path(setup_filename)))fail("Uninstaller parent is not the installed setup");
     validate_reopen(target,request.reopen);
     Mutex lock(root);Directories directories(root,!update&&!uninstall&&request.action!=Action::repair);
     Result result;result.target=target;
     const std::optional<std::wstring> portable=installed_path?std::nullopt:std::optional<std::wstring>(target.filename().native());
+    if(bound&&attributes(root/journal_name))fail("An interrupted installation needs repair before updating or uninstalling");
     result.recovered=recover(env,root,portable);
     std::optional<State> previous;
     if(installed_path)previous=state_at(root);
@@ -497,10 +559,12 @@ Result execute(const Environment& env,const Package& package,const Request& requ
         result.installed=!portable&&!uninstall;result.changed=true;
         if(uninstall)remove_empty_keys(env,previous->created_keys);
         if(!portable)SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST,nullptr,nullptr);
-    }catch(...){
-        transaction.undo();
-        if(update&&parent_closed){try{auto old=launch(target,request.reopen);old.keep=true;}catch(...){}}
-        throw;
+    }catch(const std::exception& error){
+        std::string message=error.what();bool rolled_back=false;
+        try{transaction.undo();rolled_back=true;}catch(const std::exception& undo){message+="; rollback retained recovery files: ";message+=undo.what();}
+        if(update&&parent_closed&&rolled_back){try{auto old=launch(target,request.reopen);old.keep=true;}catch(const std::exception& reopen){message+="; previous viewer could not reopen: ";message+=reopen.what();}}
+        if(parent_closed)throw AfterShutdownError(message);
+        throw std::runtime_error(message);
     }
     if(uninstall){directories.held.clear();RemoveDirectoryW(root.c_str());}
     if(request.choose_defaults&&!portable&&!uninstall){auto state=state_at(root);if(state&&state->associations)open_default_apps();}
@@ -537,14 +601,36 @@ bool cleanup_uninstall_worker(const Request& request) noexcept {
         std::string id;for(auto c:std::wstring_view(name).substr(prefix.size())){if(c>127)return false;id+=static_cast<char>(c);}if(!valid_nonce(id))return false;
         PWSTR local=nullptr;if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&local))||!local)return false;fs::path expected(local);CoTaskMemFree(local);
         if(!equal_path(directory.parent_path(),expected/L"Temp"))return false;
-        Directories guard(directory,false);if(sha256(read_file(self,payload_limit))!=request.expected_sha256)return false;
-        Handle file(CreateFileW(self.c_str(),DELETE|FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));if(!file.valid())return false;
+        Directories guard(directory,false);
+        Handle file(CreateFileW(self.c_str(),GENERIC_READ|DELETE,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));if(!file.valid())return false;
         BY_HANDLE_FILE_INFORMATION info{};if(!GetFileInformationByHandle(file.h,&info)||info.nNumberOfLinks!=1||(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||!equal_path(self,fs::path(final_name(file.h))))return false;
+        if(sha256(read_open_file(file.h,self,payload_limit))!=request.expected_sha256)return false;
         // Documented FileDispositionInfoEx / DELETE | POSIX_SEMANTICS. No
         // FORCE_IMAGE_SECTION_CHECK: the verified worker is still mapped.
         struct Disposition {DWORD flags;} disposition{0x1|0x2};
         if(!SetFileInformationByHandle(file.h,static_cast<FILE_INFO_BY_HANDLE_CLASS>(21),&disposition,sizeof(disposition)))return false;
         file.reset();guard.held.clear();RemoveDirectoryW(directory.c_str());return true;
+    }catch(...){return false;}
+}
+bool cleanup_update_staging(const Request& request) noexcept {
+    try{
+        if(request.action!=Action::apply_update)return true;
+        auto bytes=read_regular_file(executable_path());StagingProof proof(request,bytes);
+        proof.setup_file.reset();proof.marker_file.reset();
+        Handle setup(CreateFileW(proof.setup.c_str(),GENERIC_READ|DELETE,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        Handle marker(CreateFileW(proof.marker.c_str(),GENERIC_READ|DELETE,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        if(!setup.valid()||!marker.valid())return false;
+        if(sha256(read_open_file(setup.h,proof.setup,payload_limit))!=request.setup_sha256)return false;
+        const auto marker_bytes=read_open_file(marker.h,proof.marker,1024);if(std::string(marker_bytes.begin(),marker_bytes.end())!=staging_marker(request.staging_token,request.setup_sha256))return false;
+        struct Disposition {DWORD flags;} disposition{0x1|0x2};
+        if(!SetFileInformationByHandle(setup.h,static_cast<FILE_INFO_BY_HANDLE_CLASS>(21),&disposition,sizeof(disposition)))return false;
+        setup.reset();
+        FILE_DISPOSITION_INFO remove{TRUE};if(!SetFileInformationByHandle(marker.h,FileDispositionInfo,&remove,sizeof(remove)))return false;marker.reset();
+        proof.directory_security.reset();proof.directories.held.clear();
+        // The directory is removed only when empty. No wildcard, recursion,
+        // arbitrary path or removal of another downloaded file is permitted.
+        if(RemoveDirectoryW(proof.directory.c_str()))return true;
+        return GetLastError()==ERROR_DIR_NOT_EMPTY; // unrelated entries are preserved
     }catch(...){return false;}
 }
 }

@@ -5,6 +5,8 @@
 #include <winioctl.h>
 #include <shellapi.h>
 #include <objbase.h>
+#include <shlobj.h>
+#include <sddl.h>
 #include "install_engine.hpp"
 #include "install_state.hpp"
 #include "format_registry.hpp"
@@ -70,6 +72,7 @@ void close_viewer(DWORD pid){
     if(WaitForSingleObject(process.h,5000)!=WAIT_OBJECT_0){TerminateProcess(process.h,99);WaitForSingleObject(process.h,5000);}
 }
 std::wstring title_for(DWORD pid){auto window=window_for(pid);std::wstring title(4096,L'\0');auto n=window?GetWindowTextW(window,title.data(),static_cast<int>(title.size())):0;title.resize(static_cast<std::size_t>(n));return title;}
+bool photo_reopened(DWORD pid,const fs::path& photo){const auto end=GetTickCount64()+15000;do{if(title_for(pid).find(photo.filename().native())!=std::wstring::npos)return true;Sleep(25);}while(GetTickCount64()<end);return false;}
 DWORD find_viewer(const fs::path& path){
     struct Context{const fs::path* path;DWORD pid{};} context{&path};
     EnumWindows([](HWND hwnd,LPARAM data)->BOOL{auto& c=*reinterpret_cast<Context*>(data);if(!IsWindowVisible(hwnd))return TRUE;DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);Handle p(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));if(!p.h||p.h==INVALID_HANDLE_VALUE)return TRUE;
@@ -95,7 +98,7 @@ std::vector<std::uint8_t> older(std::vector<std::uint8_t> bytes,const Version& e
 std::vector<std::uint8_t> bmp(){std::vector<std::uint8_t> b(78);b[0]='B';b[1]='M';put32(b,2,78);put32(b,10,54);put32(b,14,40);put32(b,18,3);put32(b,22,2);put16(b,26,1);put16(b,28,24);put32(b,34,24);for(std::size_t i=54;i<b.size();++i)b[i]=static_cast<std::uint8_t>(i*37);return b;}
 std::optional<RegistryData> query(const std::wstring& key,const wchar_t* name){
     HKEY h=nullptr;auto code=RegOpenKeyExW(HKEY_CURRENT_USER,key.c_str(),0,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&h);if(code==ERROR_FILE_NOT_FOUND||code==ERROR_PATH_NOT_FOUND)return std::nullopt;require(code==ERROR_SUCCESS,"query test registration");
-    RegistryData value;DWORD size=0;code=RegQueryValueExW(h,name,nullptr,&value.type,nullptr,&size);if(code==ERROR_FILE_NOT_FOUND){RegCloseKey(h);return std::nullopt;}require(code==ERROR_SUCCESS&&size<65536,"registration size");value.bytes.resize(size);code=RegQueryValueExW(h,name,nullptr,&value.type,value.bytes.data(),&size);RegCloseKey(h);require(code==ERROR_SUCCESS,"registration value");return value;
+    RegistryData value;DWORD type=0,size=0;code=RegQueryValueExW(h,name,nullptr,&type,nullptr,&size);if(code==ERROR_FILE_NOT_FOUND){RegCloseKey(h);return std::nullopt;}require(code==ERROR_SUCCESS&&size<65536,"registration size");value.bytes.resize(size);code=RegQueryValueExW(h,name,nullptr,&type,value.bytes.data(),&size);RegCloseKey(h);require(code==ERROR_SUCCESS,"registration value");value.type=static_cast<std::uint32_t>(type);return value;
 }
 RegistryData str(std::wstring_view value){RegistryData out{REG_SZ,{}};out.bytes.resize((value.size()+1)*2);for(std::size_t i=0;i<value.size();++i){out.bytes[i*2]=static_cast<std::uint8_t>(value[i]);out.bytes[i*2+1]=static_cast<std::uint8_t>(static_cast<unsigned>(value[i])>>8);}return out;}
 void set(const std::wstring& key,const wchar_t* name,const RegistryData& value){HKEY h=nullptr;DWORD disposition=0;require(RegCreateKeyExW(HKEY_CURRENT_USER,key.c_str(),0,nullptr,0,KEY_SET_VALUE|KEY_WOW64_64KEY,nullptr,&h,&disposition)==ERROR_SUCCESS,"create test registration");auto result=RegSetValueExW(h,name,0,value.type,value.bytes.data(),static_cast<DWORD>(value.bytes.size()));RegCloseKey(h);require(result==ERROR_SUCCESS,"set test registration");}
@@ -109,6 +112,20 @@ struct Events {
     Handle ready{CreateEventW(nullptr,TRUE,FALSE,ready_name.c_str())},proceed{CreateEventW(nullptr,TRUE,FALSE,proceed_name.c_str())};
     Events(){require(ready.h&&proceed.h,"update events");}
 };
+struct Staging {
+    std::string id=random_id();fs::path directory,path,marker;
+    Staging(std::span<const std::uint8_t> setup,std::string_view hash){
+        PWSTR local=nullptr;require(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&local))&&local,"private staging parent");directory=fs::path(local)/(std::wstring(update_staging_prefix)+wide(id));CoTaskMemFree(local);
+        Handle token;HANDLE raw=nullptr;require(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&raw)!=FALSE,"private staging token");token=Handle(raw);DWORD size=0;GetTokenInformation(token.h,TokenUser,nullptr,0,&size);std::vector<std::uint8_t> info(size);require(GetTokenInformation(token.h,TokenUser,info.data(),size,&size)!=FALSE,"private staging SID");LPWSTR sid=nullptr;require(ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(info.data())->User.Sid,&sid)!=FALSE,"private staging SID text");
+        const auto sddl=L"O:"+std::wstring(sid)+L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;"+std::wstring(sid)+L")";LocalFree(sid);PSECURITY_DESCRIPTOR descriptor=nullptr;require(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,&descriptor,nullptr)!=FALSE,"private staging descriptor");SECURITY_ATTRIBUTES security{sizeof(security),descriptor,FALSE};const auto made=CreateDirectoryW(directory.c_str(),&security);LocalFree(descriptor);require(made!=FALSE,"private staging create");
+        path=directory/fs::path(setup_filename);marker=directory/fs::path(update_staging_marker);write(path,setup);const auto text=staging_marker(id,hash);write(marker,{reinterpret_cast<const std::uint8_t*>(text.data()),text.size()});
+    }
+    ~Staging(){DeleteFileW(path.c_str());DeleteFileW(marker.c_str());RemoveDirectoryW(directory.c_str());}
+};
+std::wstring update_command(const Request& r){
+    std::vector<std::wstring> args={L"--apply-update",L"--quiet",L"--target",r.target,L"--parent-pid",std::to_wstring(r.parent_pid),L"--parent-created",std::to_wstring(r.parent_created),L"--expected-sha256",wide(r.expected_sha256),L"--ready-event",r.ready_event,L"--proceed-event",r.proceed_event,L"--setup-sha256",wide(r.setup_sha256),L"--staging-token",wide(r.staging_token)};
+    if(!r.reopen.empty()){args.emplace_back(L"--reopen");args.push_back(r.reopen);}parse_arguments(args);std::wstring command;for(const auto& argument:args){if(!command.empty())command+=L' ';command+=quote_argument(argument);}return command;
+}
 Request update_request(const fs::path& target,const Process& parent,const Events& events,const fs::path& photo={}){
     Request r;r.action=Action::apply_update;r.quiet=true;r.target=target.native();r.parent_pid=parent.pid;r.parent_created=parent.created;r.expected_sha256=sha256(read_regular_file(target));r.ready_event=events.ready_name;r.proceed_event=events.proceed_name;r.reopen=photo.native();return r;
 }
@@ -184,9 +201,10 @@ int wmain(int argc,wchar_t** argv){try{
     {
         Sandbox s;fs::create_directories(s.root);const auto target=s.root/L"portable.exe",photo=s.root/L"photo \u0424\u043e\u0442\u043e one.bmp";write(target,old_viewer);write(photo,bmp());const auto photo_hash=sha256(read_regular_file(photo));auto parent=start(target,quote_argument(photo.native()),true);Events events;auto request=update_request(target,parent,events,photo);
         for(unsigned kind=0;kind<3;++kind){auto bad=request;if(kind==0)++bad.parent_created;if(kind==1)bad.expected_sha256=std::string(64,'0');if(kind==2)bad.parent_pid=GetCurrentProcessId();reject([&]{execute(s.env,package,bad);},"bad process or file binding accepted");require(WaitForSingleObject(events.ready.h,0)==WAIT_TIMEOUT&&WaitForSingleObject(parent.process.h,0)==WAIT_TIMEOUT,"rejected update must not close or acknowledge parent");}pass("parent_pid_creation_time_hash_binding");
+        const std::vector<std::uint8_t> interrupted{0xff,1,7};write(s.root/L"install-transaction.cpv",interrupted);reject([&]{execute(s.env,package,request);},"pending journal accepted before approval");require(read_regular_file(s.root/L"install-transaction.cpv")==interrupted&&sha256(read_regular_file(target))==old_hash&&WaitForSingleObject(events.ready.h,0)==WAIT_TIMEOUT,"preapproval journal and target unchanged");require(DeleteFileW((s.root/L"install-transaction.cpv").c_str())!=FALSE,"remove deliberate journal fixture");pass("pending_recovery_rejected_before_approval");
         auto cancelled=std::async(std::launch::async,[&]{return execute(s.env,package,request);});require(WaitForSingleObject(events.ready.h,20000)==WAIT_OBJECT_0,"ready handshake");require(sha256(read_regular_file(target))==old_hash&&WaitForSingleObject(parent.process.h,0)==WAIT_TIMEOUT,"no application before proceed");reject([&]{cancelled.get();},"cancelled update accepted without proceed");require(sha256(read_regular_file(target))==old_hash&&!fs::exists(s.root/L"install-transaction.cpv")&&WaitForSingleObject(parent.process.h,0)==WAIT_TIMEOUT,"cancellation leaves running old viewer unchanged");pass("readiness_and_cancellation_without_delayed_apply");
         Events go;request=update_request(target,parent,go,photo);auto applied=std::async(std::launch::async,[&]{return execute(s.env,package,request);});require(WaitForSingleObject(go.ready.h,20000)==WAIT_OBJECT_0,"apply ready");require(SetEvent(go.proceed.h)!=FALSE,"apply proceed");close_viewer(parent.pid);const auto result=applied.get();
-        require(result.relaunched_pid&&sha256(read_regular_file(target))==viewer_hash&&title_for(result.relaunched_pid).find(photo.filename().native())!=std::wstring::npos,"portable atomic replacement and same-photo relaunch");require(sha256(read_regular_file(photo))==photo_hash&&!fs::exists(s.root/fs::path(state_filename))&&!query(s.key(L"Software\\RegisteredApplications"),L"Classic Photo Viewer"),"portable update has no install registration and no photo writes");close_viewer(result.relaunched_pid);pass("portable_update_and_same_photo_relaunch");
+        require(result.relaunched_pid&&sha256(read_regular_file(target))==viewer_hash&&photo_reopened(result.relaunched_pid,photo),"portable atomic replacement and same-photo relaunch");require(sha256(read_regular_file(photo))==photo_hash&&!fs::exists(s.root/fs::path(state_filename))&&!query(s.key(L"Software\\RegisteredApplications"),L"Classic Photo Viewer"),"portable update has no install registration and no photo writes");close_viewer(result.relaunched_pid);pass("portable_update_and_same_photo_relaunch");
     }
     {
         Sandbox s;fs::create_directories(s.root);const auto target=s.root/L"portable.exe",photo=s.root/L"rollback photo.bmp";write(target,old_viewer);write(photo,bmp());auto parent=start(target,quote_argument(photo.native()),true);Events events;auto request=update_request(target,parent,events,photo);auto malformed=viewer;
@@ -195,10 +213,22 @@ int wmain(int argc,wchar_t** argv){try{
         // entry point. The real signed/qualified inputs remain unchanged.
         put32(malformed,u32(malformed,0x3c)+24+16,1);const auto bad_hash=sha256(malformed);Package bad{{malformed,bad_hash,version,viewer_filename},setup};validate_payload(bad.viewer);
         auto applied=std::async(std::launch::async,[&]{return execute(s.env,bad,request);});require(WaitForSingleObject(events.ready.h,20000)==WAIT_OBJECT_0,"failed-launch ready");SetEvent(events.proceed.h);close_viewer(parent.pid);reject([&]{applied.get();},"invalid entry point unexpectedly launched");
-        const auto reopened=find_viewer(target);require(sha256(read_regular_file(target))==old_hash&&!fs::exists(s.root/L"install-transaction.cpv")&&reopened&&title_for(reopened).find(photo.filename().native())!=std::wstring::npos,"real launch failure restores bytes and reopens previous photo");close_viewer(reopened);pass("real_launch_failure_rolls_back_and_reopens_previous_viewer");
+        const auto reopened=find_viewer(target);require(sha256(read_regular_file(target))==old_hash&&!fs::exists(s.root/L"install-transaction.cpv")&&reopened&&photo_reopened(reopened,photo),"real launch failure restores bytes and reopens previous photo");close_viewer(reopened);pass("real_launch_failure_rolls_back_and_reopens_previous_viewer");
     }
     {
         Sandbox s;execute(s.env,old,install);const auto target=s.root/fs::path(viewer_filename);auto parent=start(target,L"",true);Events events;auto request=update_request(target,parent,events);auto applied=std::async(std::launch::async,[&]{return execute(s.env,package,request);});require(WaitForSingleObject(events.ready.h,20000)==WAIT_OBJECT_0,"installed update ready");SetEvent(events.proceed.h);close_viewer(parent.pid);auto result=applied.get();const auto state=decode_state(snapshot(s.root));require(state.version==version&&state.associations&&sha256(read_regular_file(s.root/fs::path(setup_filename)))==setup_hash&&query(s.key(L"Software\\RegisteredApplications"),L"Classic Photo Viewer").has_value(),"installed update preserves options and updates setup/version");close_viewer(result.relaunched_pid);pass("installed_update_and_blank_relaunch");
+    }
+    {
+        Sandbox s;fs::create_directories(s.root);const auto target=s.root/L"portable.exe",photo=s.root/L"production setup photo.bmp";write(target,old_viewer);write(photo,bmp());auto parent=start(target,quote_argument(photo.native()),true);Events events;Staging staging(setup,setup_hash);auto request=update_request(target,parent,events,photo);request.setup_sha256=setup_hash;request.staging_token=staging.id;
+        const auto registration_before=query(L"Software\\RegisteredApplications",L"Classic Photo Viewer");
+        const auto original_marker=staging_marker(staging.id,setup_hash);auto corrupt=original_marker;corrupt[0]='X';write(staging.marker,{reinterpret_cast<const std::uint8_t*>(corrupt.data()),corrupt.size()});
+        require(capture(staging.path,update_command(request)).first==2&&WaitForSingleObject(events.ready.h,0)==WAIT_TIMEOUT&&WaitForSingleObject(parent.process.h,0)==WAIT_TIMEOUT,"production staging marker rejection before readiness");
+        require(fs::exists(staging.path)&&sha256(read_regular_file(target))==old_hash,"bad staging marker leaves package and viewer intact");write(staging.marker,{reinterpret_cast<const std::uint8_t*>(original_marker.data()),original_marker.size()});
+        require(capture(setup_path,update_command(request)).first==2&&sha256(read_regular_file(setup_path))==setup_hash,"production refuses cleanup of a manual/nonstaged setup");pass("production_staging_identity_rejections");
+        auto installer=start(staging.path,update_command(request));require(WaitForSingleObject(events.ready.h,25000)==WAIT_OBJECT_0,"production setup ready");require(sha256(read_regular_file(target))==old_hash,"production setup waits for proceed");require(SetEvent(events.proceed.h)!=FALSE,"production setup proceed");close_viewer(parent.pid);require(wait(installer,60000)==0,"production setup applied");
+        const auto reopened=find_viewer(target);require(reopened&&photo_reopened(reopened,photo)&&sha256(read_regular_file(target))==viewer_hash,"production setup exact update and photo relaunch");
+        require(!fs::exists(staging.path)&&!fs::exists(staging.marker)&&!fs::exists(staging.directory),"production setup removes only its exact downloaded staging files");
+        require(query(L"Software\\RegisteredApplications",L"Classic Photo Viewer")==registration_before&&!fs::exists(s.root/fs::path(state_filename)),"production portable update leaves actual registration untouched");close_viewer(reopened);pass("production_setup_update_relaunch_and_staging_cleanup");
     }
     {
         Sandbox s;fs::create_directories(s.root);auto exported=start(fixture_path,L"--fixture-export --fixture-nonce "+wide(s.id));require(wait(exported)==0,"isolated fixture payload export");const auto fixture_viewer=read_regular_file(s.root/L"fixture-viewer.exe"),fixture_setup=read_regular_file(fixture_path);const auto fixture_hash=sha256(fixture_viewer);const auto fixture_version=inspect_pe(fixture_viewer).file_version;

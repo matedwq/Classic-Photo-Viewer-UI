@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,10 @@ struct Result {
     std::uint32_t relaunched_pid{};
     std::vector<std::wstring> preserved;
 };
+// A bound update/uninstall already received proceed and the original process
+// exited. Only these failures need a separate setup error dialog; earlier
+// failures are reported by the still-running caller and must not linger.
+struct AfterShutdownError:std::runtime_error {using std::runtime_error::runtime_error;};
 std::filesystem::path executable_path();
 std::vector<std::uint8_t> read_regular_file(const std::filesystem::path& path,std::size_t limit=payload_limit);
 bool has_installation(const Environment& environment);
@@ -49,5 +54,8 @@ bool handoff_uninstall(const Environment& environment,const Request& request);
 // Best-effort removal of only the verified temporary worker image. Older file
 // systems without POSIX disposition retain that one copy in the user's Temp.
 bool cleanup_uninstall_worker(const Request& request) noexcept;
+// Deletes only a matching private update-staging package/marker. Manual
+// downloads and arbitrary executable directories never satisfy this contract.
+bool cleanup_update_staging(const Request& request) noexcept;
 }
 #endif

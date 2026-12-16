@@ -9,12 +9,14 @@ namespace {
 [[noreturn]] void invalid(){throw std::invalid_argument("Invalid installer ownership state or recovery journal");}
 struct Writer {
     std::vector<std::uint8_t> b;
+    Writer(){b.reserve(4096);}
     void u32(std::uint32_t n){for(unsigned i=0;i<4;++i)b.push_back(static_cast<std::uint8_t>(n>>(i*8)));}
     void u64(std::uint64_t n){u32(static_cast<std::uint32_t>(n));u32(static_cast<std::uint32_t>(n>>32));}
     void raw(std::span<const std::uint8_t> v){if(v.size()>state_limit||b.size()>state_limit-v.size())invalid();b.insert(b.end(),v.begin(),v.end());}
     void str(std::string_view s){if(s.size()>32768)invalid();u32(static_cast<std::uint32_t>(s.size()));raw({reinterpret_cast<const std::uint8_t*>(s.data()),s.size()});}
     void wide(std::wstring_view s){
-        if(s.size()>32700)invalid();u32(static_cast<std::uint32_t>(s.size()));
+        if(s.size()>32700)invalid();
+        u32(static_cast<std::uint32_t>(s.size()));
         for(auto c:s){if(c==0||static_cast<std::uint32_t>(c)>65535)invalid();b.push_back(static_cast<std::uint8_t>(c));b.push_back(static_cast<std::uint8_t>(static_cast<unsigned>(c)>>8));}
     }
     void data(const RegistryData& d){if(d.bytes.size()>65536)invalid();u32(d.type);u32(static_cast<std::uint32_t>(d.bytes.size()));raw(d.bytes);}
@@ -27,7 +29,8 @@ struct Reader {
     explicit Reader(std::span<const std::uint8_t> bytes):b(bytes){
         if(b.size()<72||b.size()>state_limit)invalid();
         const auto body=b.first(b.size()-64),tail=b.last(64);const auto h=sha256(body);
-        if(!std::equal(h.begin(),h.end(),tail.begin()))invalid();b=body;
+        if(!std::equal(h.begin(),h.end(),tail.begin()))invalid();
+        b=body;
     }
     void bounds(std::size_t n){if(p>b.size()||n>b.size()-p)invalid();}
     std::uint32_t u32(){bounds(4);std::uint32_t n=0;for(unsigned i=0;i<4;++i)n|=std::uint32_t(b[p++])<<(8*i);return n;}

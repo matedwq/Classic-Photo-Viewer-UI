@@ -40,14 +40,17 @@ int main(){try{
     require(quote_argument(L"x\\")==L"\"x\\\\\"","trailing slash quoting");require(quote_argument(L"a\"b")==L"\"a\\\"b\"","embedded quote");
     require(parse_arguments({}).action==Action::interactive,"interactive default");
     const std::wstring ready=L"Local\\CPV.Update.0123456789abcdef0123456789abcdef",proceed=L"Local\\CPV.Update.1123456789abcdef0123456789abcdef";
-    std::vector<std::wstring> arguments={L"--apply-update",L"--target",L"C:\\Photo Viewer\\viewer.exe",L"--parent-pid",L"123",L"--parent-created",L"18446744073709551615",L"--expected-sha256",std::wstring(64,L'a'),L"--ready-event",ready,L"--proceed-event",proceed,L"--reopen",L"C:\\photos\\image one.png"};
-    auto request=parse_arguments(arguments);require(request.parent_pid==123&&request.parent_created==~std::uint64_t(0)&&request.ready_event==ready&&request.proceed_event==proceed&&request.reopen==arguments.back(),"bound update request");
-    auto network_arguments=arguments;network_arguments.back()=L"\\\\server\\photos\\\u0424\u043e\u0442\u043e \u4e00.png";require(parse_arguments(network_arguments).reopen==network_arguments.back(),"Unicode UNC photo remains data");
+    std::vector<std::wstring> arguments={L"--apply-update",L"--target",L"C:\\Photo Viewer\\viewer.exe",L"--parent-pid",L"123",L"--parent-created",L"18446744073709551615",L"--expected-sha256",std::wstring(64,L'a'),L"--ready-event",ready,L"--proceed-event",proceed,L"--reopen",L"C:\\photos\\image one.png",L"--setup-sha256",std::wstring(64,L'b'),L"--staging-token",std::wstring(32,L'c')};
+    auto request=parse_arguments(arguments);require(request.parent_pid==123&&request.parent_created==~std::uint64_t(0)&&request.ready_event==ready&&request.proceed_event==proceed&&request.reopen==arguments[14]&&request.setup_sha256==std::string(64,'b')&&request.staging_token==std::string(32,'c'),"bound update request");
+    auto network_arguments=arguments;network_arguments[14]=L"\\\\server\\photos\\\u0424\u043e\u0442\u043e \u4e00.png";require(parse_arguments(network_arguments).reopen==network_arguments[14],"Unicode UNC photo remains data");
     for(std::size_t i=1;i<arguments.size();i+=2){auto a=arguments;a.erase(a.begin()+static_cast<std::ptrdiff_t>(i),a.begin()+static_cast<std::ptrdiff_t>(i+2));if(i==13)continue;reject([&]{parse_arguments(a);},"required update argument absent");}
-    for(const auto& pair:std::vector<std::pair<std::size_t,std::wstring>>{{4,L"0"},{4,L"4294967296"},{6,L"18446744073709551616"},{8,std::wstring(64,L'A')},{10,L"Global\\CPV.Update.0123456789abcdef0123456789abcdef"},{12,ready}}){auto a=arguments;a[pair.first]=pair.second;reject([&]{parse_arguments(a);},"bad binding accepted");}
+    for(const auto& pair:std::vector<std::pair<std::size_t,std::wstring>>{{4,L"0"},{4,L"4294967296"},{6,L"18446744073709551616"},{8,std::wstring(64,L'A')},{10,L"Global\\CPV.Update.0123456789abcdef0123456789abcdef"},{12,ready},{16,std::wstring(64,L'B')},{18,std::wstring(31,L'c')}}){auto a=arguments;a[pair.first]=pair.second;reject([&]{parse_arguments(a);},"bad binding accepted");}
     for(const auto& extra:{L"--quiet",L"--target",L"--no-associations",L"--sandbox-root",L"--test-registry"}){auto a=arguments;a.emplace_back(extra);a.emplace_back(L"anything");reject([&]{parse_arguments(a);},"unknown, duplicate or action-invalid option");}
     for(auto a:std::vector<std::vector<std::wstring>>{{L"--install",L"--target",L"C:\\other"},{L"--repair",L"--no-associations"},{L"--default-apps",L"--quiet"},{L"--install",L"--quiet",L"--quiet"}})reject([&]{parse_arguments(a);},"unsafe option combination");
     require(parse_arguments(std::vector<std::wstring>{L"--install",L"--quiet",L"--no-associations"}).associations==false,"opt-out registration");
+    require(parse_arguments(std::vector<std::wstring>{L"--verify-package",L"--quiet"}).action==Action::verify_package,"quiet package inspection");
+    require(staging_marker(std::string(32,'c'),std::string(64,'b'))=="CPV-UPDATE-STAGING-1\n"+std::string(32,'c')+'\n'+std::string(64,'b')+'\n',"canonical staging marker");
+    reject([&]{staging_marker(std::string(32,'C'),std::string(64,'b'));},"bad staging marker identity");
     require(sha256({})=="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","known SHA256");
     auto pe=fixture();const auto identity=inspect_pe(pe);require(identity.machine==0x8664&&identity.subsystem==2&&!identity.is_dll&&identity.file_version==Version{0,0,5,1}&&identity.product_version==identity.file_version&&identity.original_filename==viewer_filename,"bounded PE identity");
     const auto hash=sha256(pe);validate_payload({pe,hash,{0,0,5,1},viewer_filename});++checks;
@@ -61,6 +64,7 @@ int main(){try{
     auto wrong=state;wrong.components|=thumbnail_component;reject([&]{encode_state(wrong);},"unqualified optional payload accepted");wrong=state;wrong.registry.push_back(wrong.registry[0]);reject([&]{encode_state(wrong);},"duplicate ownership value");
     Journal journal;journal.directory=state.directory;journal.nonce=state.owner;journal.files={{std::wstring(viewer_filename),state.files[0],state.files[0]}};journal.registry={{state.registry[0].key,state.registry[0].name,std::nullopt,state.registry[0].data}};
     auto jb=encode_journal(journal);auto j=decode_journal(jb);require(j.directory==journal.directory&&j.files.size()==1&&j.files[0].before==j.files[0].after&&!j.registry[0].before&&j.registry[0].after==state.registry[0].data,"recovery journal round trip");
-    for(auto leaf:{L"..",L"../escape",L"a\\b",L"file:stream",L"CON",L"nul.exe",L"LPT9.jpg",L"file.",L"file "})require(!safe_leaf(leaf),"unsafe path leaf");require(safe_leaf(viewer_filename)&&safe_leaf(L"photo name.exe"),"valid leaf");
+    for(auto leaf:{L"..",L"../escape",L"a\\b",L"file:stream",L"CON",L"nul.exe",L"LPT9.jpg",L"file.",L"file "})require(!safe_leaf(leaf),"unsafe path leaf");
+    require(safe_leaf(viewer_filename)&&safe_leaf(L"photo name.exe"),"valid leaf");
     std::cout<<"Native installer protocol, PE/payload identity and ownership journal: "<<checks<<" checks PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

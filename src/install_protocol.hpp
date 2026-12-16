@@ -10,6 +10,8 @@ inline constexpr std::wstring_view viewer_filename=L"ClassicPhotoViewer.exe";
 inline constexpr std::wstring_view setup_filename=L"ClassicPhotoViewerSetup.exe";
 inline constexpr std::wstring_view state_filename=L"install-state.cpv";
 inline constexpr std::wstring_view ready_event_prefix=L"Local\\CPV.Update.";
+inline constexpr std::wstring_view update_staging_prefix=L"ClassicPhotoViewer.Update.";
+inline constexpr std::wstring_view update_staging_marker=L"update-staging.cpv";
 inline constexpr std::uint32_t parent_wait_ms=60000;
 using Version=std::array<std::uint16_t,4>;
 
@@ -20,6 +22,7 @@ struct Request {
     std::uint32_t parent_pid{};
     std::uint64_t parent_created{};
     std::string expected_sha256;
+    std::string setup_sha256,staging_token;
     bool quiet{},associations=true,choose_defaults{};
 };
 // argv excludes argv[0]. No environment variables or test-mode arguments are
@@ -30,4 +33,5 @@ Version parse_version(std::string_view text);
 std::string version_string(const Version& version);
 bool valid_sha256(std::string_view value) noexcept;
 bool valid_ready_event(std::wstring_view value) noexcept;
+std::string staging_marker(std::string_view token,std::string_view setup_sha256);
 }

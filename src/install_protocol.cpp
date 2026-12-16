@@ -26,6 +26,10 @@ bool valid_ready_event(std::wstring_view value) noexcept {
     for(auto c:value.substr(ready_event_prefix.size()))if(!((c>=L'0'&&c<=L'9')||(c>=L'a'&&c<=L'f')))return false;
     return true;
 }
+std::string staging_marker(std::string_view token,std::string_view hash){
+    if(token.size()!=32||!valid_sha256(std::string(token)+std::string(token))||!valid_sha256(hash))invalid();
+    return "CPV-UPDATE-STAGING-1\n"+std::string(token)+'\n'+std::string(hash)+'\n';
+}
 Version parse_version(std::string_view s){
     Version v{};std::size_t p=0;
     for(std::size_t i=0;i<v.size();++i){
@@ -81,6 +85,8 @@ Request parse_arguments(std::span<const std::wstring> args){
         else if(a==L"--ready-event")bit=128;
         else if(a==L"--reopen")bit=256;
         else if(a==L"--proceed-event")bit=512;
+        else if(a==L"--setup-sha256")bit=1024;
+        else if(a==L"--staging-token")bit=2048;
         else invalid();
         if(seen&bit)invalid();
         seen|=bit;
@@ -99,14 +105,21 @@ Request parse_arguments(std::span<const std::wstring> args){
         if(bit==128){r.ready_event=value;if(!valid_ready_event(value))invalid();}
         if(bit==256)r.reopen=value;
         if(bit==512){r.proceed_event=value;if(!valid_ready_event(value))invalid();}
+        if(bit==1024||bit==2048){
+            std::string ascii;for(auto c:value){if(c>127)invalid();ascii+=static_cast<char>(c);}
+            if(bit==1024){if(!valid_sha256(ascii))invalid();r.setup_sha256=std::move(ascii);}
+            else {if(ascii.size()!=32||!valid_sha256(ascii+ascii))invalid();r.staging_token=std::move(ascii);}
+        }
     }
     const bool bound=r.action==Action::apply_update||r.action==Action::uninstall_worker;
     if(bound){
         constexpr unsigned required=8|16|32|64|128|512;
         if((seen&required)!=required||!r.parent_pid||!r.parent_created||(seen&(2|4)))invalid();
         if(r.ready_event==r.proceed_event)invalid();
+        if(r.action==Action::apply_update){if((seen&(1024|2048))!=(1024|2048))invalid();}
+        else if(seen&(1024|2048))invalid();
         if(r.action==Action::uninstall_worker&&(seen&256))invalid();
-    }else if(seen&(8|16|32|64|128|256|512))invalid();
+    }else if(seen&(8|16|32|64|128|256|512|1024|2048))invalid();
     if((seen&2)&&r.action!=Action::install)invalid();
     if((seen&4)&&r.action!=Action::install&&r.action!=Action::repair)invalid();
     if(r.action==Action::default_apps&&seen)invalid();
