@@ -91,8 +91,10 @@ independent of installation.
 
 #### 1. Installation folder
 
-- Install for **all users only**. Show the scope as fixed text. Do not offer
-  a per-user switch or fall back to LocalAppData if elevation is declined.
+- Install for **all users only**. Show the scope as fixed text. Setup must
+  obtain administrator privileges before installation. Prompt via UAC when
+  needed. Refuse installation without elevation, including in quiet mode.
+  Never fall back to a per-user installation. Keep the viewer unelevated.
 - Pre-fill an editable destination with `C:\Program Files\ClassicPhotoViewer`
   on a standard system. Resolve the native Program Files known folder on
   systems with a different location. Support typing a path and selecting a
@@ -102,10 +104,12 @@ independent of installation.
 
 #### 2. File associations
 
-- Build the list from [registered_formats](../src/format_registry.hpp). Give
-  each supported extension a separate checkbox with its format name. For
-  example, users can select `.jpg` independently of `.jpeg`. Check every
-  extension on first entry during a fresh install.
+- Show **one vertical column**, one checkbox per extension, in the order of
+  [registered_formats](../src/format_registry.hpp). Show the extension and
+  format name on the same row. Keep `.jpg` and `.jpeg` independently
+  selectable. Check every extension on first entry during a fresh install.
+  If necessary, scroll the list vertically. Never wrap it into more columns.
+  Keep the bulk actions and bottom navigation visible outside the list.
 - **Select all** and **Clear all** change the entire extension list, including
   off-screen rows. Both allow further individual changes. An empty selection
   is valid and installs the viewer without registering any file types.
@@ -118,13 +122,35 @@ independent of installation.
 
 #### Windows defaults and maintenance
 
-Register selected types in the machine-wide application capabilities and
-Open With entries. Explain on page 2 that Windows requires each user to
-confirm defaults. After a successful interactive install with a nonempty
-selection, open the Windows default-app settings for the initiating user.
-Use the application-specific page where supported and the general Default
-apps page otherwise. Never write UserChoice or change another profile's
-defaults. A registration alone does not establish the user's default.
+Register only the selected types in machine-wide application capabilities
+and Open With entries. Explain on page 2 that Windows controls the final
+choice of default app. Elevation is required for the machine installation
+and does not grant authority over individual user defaults.
+
+After interactive installation, help the initiating user finish in Windows.
+
+1. Check the effective default for each selected extension in the original
+   user's context with `QueryCurrentDefault` and `AL_EFFECTIVE`. Distinguish
+   a failed query from a confirmed match. Skip Settings for an empty selection
+   or when all selected extensions already open with the viewer.
+2. For outstanding choices, launch the viewer's Default apps page via
+   `ms-settings:defaultapps?registeredAppMachine=` plus the URI-escaped
+   registered application name on supported Windows 11 systems. Use
+   `ms-settings:defaultapps` on Windows 10 or when deep linking is unavailable.
+   Keep Settings in the initiating user's session even when UAC uses a
+   different administrator account. If the original user cannot be identified,
+   provide instructions instead of changing or inspecting the wrong account.
+3. On return, recheck the effective choices and report the outstanding
+   extensions. Closing Settings leaves the viewer installed. Never report
+   unverified defaults as applied, write UserChoice, or repeatedly reopen
+   Settings. Silent installs do not open Settings.
+
+**Optional managed deployment proposal.** A separate export could generate
+association XML from the selected extensions and the actual registered
+ProgIDs for an administrator to review and integrate into GPO or MDM.
+Keep this outside the normal installer flow. Installation must never replace
+existing policy or import system defaults implicitly. See Microsoft's
+[ApplicationDefaults policy](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-applicationdefaults).
 
 Keep the chosen folder and extension set across updates and repairs. Use the
 same machine scope for quiet installation, repair, updates and removal.
@@ -140,10 +166,12 @@ registrations intact. Portable updates stay portable.
 | --- | --- |
 | Fresh setup on Windows 10 and 11 | Fixed all-users scope, default path, editable field and working folder picker |
 | Custom path with spaces and Unicode, Back then Next | Path and individual checkbox states survive navigation |
-| First visit, Clear all, Select all, subset | Exactly one row per registered extension, all checked initially, exact selection applied, thumbnail consent unaffected |
+| First visit, Clear all, Select all, subset | Single column at all scales, one row per registered extension, all checked initially, exact selection applied, thumbnail consent unaffected |
+| Short window or high DPI | Last extension reachable by vertical scrolling and keyboard, both action groups remain visible |
+| All selected defaults already match, partial match, Settings dismissed, query failure | Skip redundant launch, report only verified matches, preserve outstanding choices and do not prompt in a loop |
 | Empty selection | Install succeeds with no extension registrations and no default-app prompt |
-| Cancel on either page or decline elevation | No installation, registration or per-user fallback |
-| Two accounts, including elevation with different credentials | Both accounts can launch the viewer. The initiating user sees Settings. Existing defaults remain intact until that user changes them |
+| Cancel on either page, decline UAC or run quiet setup without elevation | No installation, registration or per-user fallback |
+| Two accounts, including elevation with different credentials | Both accounts can launch the viewer. Settings opens for the initiating user when needed. Existing defaults remain intact until that user changes them |
 | Upgrade from P6, repair, update, rollback, removal | Check destination, ownership, selections, preserved files and recovery after failure |
 
 Capture both pages on Windows and verify the actual registrations separately

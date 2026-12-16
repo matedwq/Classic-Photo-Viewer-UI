@@ -40,7 +40,7 @@ The approved Update layout/state/restart contract and current qualification plan
 
 ### 0.0.5.2 — All-users setup and native Windows thumbnails (P7)
 
-**Owner decision, 2026-12-16.** Follow the [two-page setup requirements and checks](P6_P7_IMPLEMENTATION.md#two-page-setup-for-all-users). Install for all users only. Offer an editable destination initially set to `C:\Program Files\ClassicPhotoViewer`, then one checked box per supported extension, Select all, Clear all and the bottom row Back / Install / Cancel. Windows handles each user's final default-app choice.
+**Owner decision, 2026-12-16.** Follow the [two-page setup requirements and checks](P6_P7_IMPLEMENTATION.md#two-page-setup-for-all-users). Require administrator privileges and install for all users only. Offer an editable destination initially set to `C:\Program Files\ClassicPhotoViewer`, then a single vertical list of checked extensions, one per row, with Select all, Clear all and the bottom row Back / Install / Cancel. Guide the initiating user to Windows Settings for outstanding default-app choices and verify the result.
 
 The shell module is a separate **first-party native C++23 COM DLL**, not a third-party dependency. The single-EXE viewer requirement remains unchanged. Reuse the same maintained native codec source statically compiled into both binaries; no dependency of the viewer on the shell DLL and no duplicate independent codec implementation. Only documented Windows system APIs and static CRT; no third-party runtime codecs, WIC decoding fallback, .NET, Qt, MFC or ATL required.
 
