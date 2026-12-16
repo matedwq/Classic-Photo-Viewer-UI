@@ -307,7 +307,7 @@ int wmain(int argc,wchar_t** argv){try{
         auto env=Environment::isolated(fs::temp_directory_path()/(L"CPV-Install-Test-"+std::wstring(argv[4])),argv[4]);env.inject([](Checkpoint p){if(p==Checkpoint::first_file)TerminateProcess(GetCurrentProcess(),86);});Request r;r.action=Action::install;r.quiet=true;execute(env,{{viewer,hash,version,viewer_filename},setup},r);return 87;
     }
     require(argc==4||argc==5||argc==7,"Usage: install_windows_tests VIEWER SETUP ISOLATED_SETUP_FIXTURE [THUMBNAIL_DLL [P6_VIEWER P6_SETUP]]");
-    wizard_test::run();std::cout<<"Setup two-page wizard, single column, navigation, bulk selection and cancellation PASS\n";
+    wizard_test::run();std::cout<<"Setup two-page wizard, aligned file types, DPI, navigation, bulk selection and cancellation PASS\n";
     const auto viewer_path=fs::absolute(argv[1]),setup_path=fs::absolute(argv[2]),fixture_path=fs::absolute(argv[3]);
     const auto viewer=read_regular_file(viewer_path),setup=read_regular_file(setup_path);const auto version=inspect_pe(viewer).file_version;const auto viewer_hash=sha256(viewer),setup_hash=sha256(setup);
     Package package{{viewer,viewer_hash,version,viewer_filename},setup};Request install;install.action=Action::install;install.quiet=true;Request repair=install;repair.action=Action::repair;Request uninstall=install;uninstall.action=Action::uninstall;
@@ -335,12 +335,19 @@ int wmain(int argc,wchar_t** argv){try{
         require(!removed.installed&&!removed.preserved.empty()&&!fs::exists(s.root/fs::path(viewer_filename))&&!fs::exists(s.root/fs::path(setup_filename))&&!fs::exists(s.root/fs::path(state_filename)),"uninstall removes exact owned files");
         require(read_regular_file(s.root/L"user-note.txt")==note&&query(s.key(L"Software\\Classes\\.png"),L"")==foreign&&query(s.key(L"Software\\Classes\\.png\\OpenWithProgids"),L"OtherApp.Image")==RegistryData{REG_NONE,{}}&&query(s.key(L"Software\\matedwq\\ClassicPhotoViewer\\Capabilities"),L"ApplicationDescription")==str(L"Changed by another program"),"uninstall preserves unrelated values and files");pass("ownership_aware_uninstall");
     }
-    require(version[3]>0,"four-component upgrade fixture");auto old_version=version;--old_version[3];
+    require(version[3]>0,"four-component upgrade fixture");
+    auto old_version=version;
     fs::path previous_viewer_path,previous_setup_path;std::vector<std::uint8_t> old_viewer,old_setup;
     if(argc==7){
-        require(version==Version{0,0,5,3}&&old_version==Version{0,0,5,1},"published P6-to-P8 version boundary");
+        // The published per-user migration sample stays on P6, even after
+        // the all-users P7 build. P7 itself is covered by machine_install.
+        old_version=Version{0,0,5,1};
+        require(version==Version{0,0,5,3},"published P6-to-P8 version boundary");
         previous_viewer_path=fs::absolute(argv[5]);previous_setup_path=fs::absolute(argv[6]);old_viewer=read_regular_file(previous_viewer_path);old_setup=read_regular_file(previous_setup_path);
-    }else{old_viewer=older(viewer,old_version);old_setup=older(setup,old_version);}
+    }else{
+        --old_version[3];
+        old_viewer=older(viewer,old_version);old_setup=older(setup,old_version);
+    }
     const auto old_hash=sha256(old_viewer),old_setup_hash=sha256(old_setup);Package old{{old_viewer,old_hash,old_version,viewer_filename},old_setup};validate_payload(old.viewer);
     if(argc==7){
         const auto prior=inspect_pe(old_setup);require(prior.file_version==old_version&&prior.product_version==old_version&&!prior.is_dll&&prior.subsystem==2&&prior.original_filename==setup_filename&&prior.product_name==L"Classic Photo Viewer UI"&&prior.company_name==L"matedwq","published P6 setup identity");

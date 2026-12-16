@@ -1,13 +1,19 @@
 #pragma once
 #include "dialog_style.hpp"
 #include <array>
+#include <cstdio>
 #include <string>
 
 namespace cpv::dialog_test {
 template<class Reflow,class Check>
-void matrix(HWND dialog,int heading,int primary,Reflow reflow,Check check){
+void matrix(HWND dialog,int heading,int primary,Reflow reflow,Check verify){
     const int initial=ui::dpi_for(dialog);
     for(int dpi:{96,120,144,168,192,240,288,384,480,initial}){
+        int current=0;
+        const auto check=[&](bool condition,const char* message){
+            if(!condition)std::fprintf(stderr,"Native dialog failure: heading=%d control=%d dpi=%d %s\n",heading,current,dpi,message);
+            verify(condition,message);
+        };
         auto px=[=](int v){return MulDiv(v,dpi,96);};
         check(reflow(dpi),"apply dialog grid");
         RECT client{};GetClientRect(dialog,&client);
@@ -17,7 +23,7 @@ void matrix(HWND dialog,int heading,int primary,Reflow reflow,Check check){
         for(auto h=GetWindow(dialog,GW_CHILD);h;h=GetWindow(h,GW_HWNDNEXT)){
             const auto style=GetWindowLongPtrW(h,GWL_STYLE);
             if(!(style&WS_VISIBLE))continue;
-            const int id=GetDlgCtrlID(h);
+            const int id=GetDlgCtrlID(h);current=id;
             RECT r{};GetWindowRect(h,&r);MapWindowPoints(nullptr,dialog,reinterpret_cast<POINT*>(&r),2);
             check(r.left>=0&&r.top>=0&&r.right<=client.right&&r.bottom<=client.bottom&&r.right>r.left&&r.bottom>r.top,"child in client bounds");
             for(size_t i=0;i<count;++i){RECT overlap{};check(!IntersectRect(&overlap,&r,&active[i]),"no overlapping controls");}
