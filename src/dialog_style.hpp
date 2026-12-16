@@ -27,11 +27,11 @@ inline BOOL frame(RECT* r,DWORD style,BOOL menu,DWORD extended,int dpi){
     return adjust?adjust(r,style,menu,extended,dpi):AdjustWindowRectEx(r,style,menu,extended);
 }
 struct Icons {
-    HICON small{},large{};
+    HICON smallIcon{},largeIcon{};
     Icons()=default;
     Icons(const Icons&)=delete;
     Icons& operator=(const Icons&)=delete;
-    ~Icons(){if(small)DestroyIcon(small);if(large)DestroyIcon(large);}
+    ~Icons(){if(smallIcon)DestroyIcon(smallIcon);if(largeIcon)DestroyIcon(largeIcon);}
     void apply(HWND window,int dpi){
         auto set=[&](HICON& old,int kind,int size){
             const int n=MulDiv(size,dpi,96);
@@ -41,7 +41,7 @@ struct Icons {
             if(old)DestroyIcon(old);
             old=h;
         };
-        set(small,ICON_SMALL,16);set(large,ICON_BIG,32);
+        set(smallIcon,ICON_SMALL,16);set(largeIcon,ICON_BIG,32);
     }
 };
 
