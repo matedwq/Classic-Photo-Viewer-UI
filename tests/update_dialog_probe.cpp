@@ -36,9 +36,36 @@ std::vector<std::uint8_t> load(const fs::path& path){
     std::ifstream input(path,std::ios::binary|std::ios::ate);if(!input)throw std::runtime_error("missing native Setup test fixture");const auto size=input.tellg();
     require(size>=512&&static_cast<std::uint64_t>(size)<=max_setup_bytes,"bounded native Setup fixture");std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));input.seekg(0);input.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));require(static_cast<bool>(input),"read complete test fixture");return bytes;
 }
-std::set<std::wstring> staging_directories(){
+fs::path staging_root(){
     wchar_t local[MAX_PATH]{};if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,local)))throw std::runtime_error("local appdata unavailable");
-    std::set<std::wstring> result;for(const auto& entry:fs::directory_iterator(local)){const auto name=entry.path().filename().native();if(name.starts_with(L"ClassicPhotoViewer.Update."))result.insert(name);}return result;
+    return fs::path(local);
+}
+std::set<std::wstring> staging_directories(){
+    std::set<std::wstring> result;for(const auto& entry:fs::directory_iterator(staging_root())){const auto name=entry.path().filename().native();if(name.starts_with(L"ClassicPhotoViewer.Update."))result.insert(name);}return result;
+}
+void verify_staging(const std::set<std::wstring>& expected,const fs::path& output,const char* label){
+    require(!ids::worker_active(),"staging assertion runs only after worker ownership is released");
+    const auto actual=staging_directories();std::ofstream trace(output/L"staging.txt",std::ios::app);
+    trace<<"case="<<label<<" expected="<<expected.size()<<" actual="<<actual.size()<<'\n';
+    if(actual!=expected){
+        for(const auto& name:expected)trace<<"before="<<std::string(name.begin(),name.end())<<'\n';
+        for(const auto& name:actual)trace<<"after="<<std::string(name.begin(),name.end())<<'\n';
+        for(const auto& name:actual)if(!expected.contains(name)){
+            const auto directory=staging_root()/name;const auto attributes=GetFileAttributesW(directory.c_str());
+            trace<<"added="<<std::string(name.begin(),name.end())<<" attributes="<<attributes<<'\n';
+            if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&FILE_ATTRIBUTE_REPARSE_POINT)||!(attributes&FILE_ATTRIBUTE_DIRECTORY))continue;
+            std::error_code error;unsigned count=0;
+            for(fs::directory_iterator it(directory,error),end;!error&&it!=end&&count<16;it.increment(error),++count){
+                WIN32_FILE_ATTRIBUTE_DATA data{};const auto path=it->path();const auto file=path.filename().native();
+                const bool found=GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&data)!=FALSE;const DWORD query_error=found?ERROR_SUCCESS:GetLastError();
+                trace<<"  file="<<std::string(file.begin(),file.end())<<" attributes="<<data.dwFileAttributes<<" bytes="<<((std::uint64_t(data.nFileSizeHigh)<<32)|data.nFileSizeLow)<<" query_error="<<query_error<<'\n';
+            }
+            if(error)trace<<"  enumeration_error="<<error.value()<<'\n';
+        }
+    }
+    require(static_cast<bool>(trace),"save exact staging set evidence");
+    const auto message=std::string("staging directory set restored after ")+label;
+    require(actual==expected,message.c_str());
 }
 struct Shot {
     int width{},height{};std::vector<std::uint8_t> pixels;
@@ -263,11 +290,16 @@ int run_probe(int argc,wchar_t** argv){try{
     require(pe.machine==0x8664&&pe.subsystem==2&&!pe.is_dll&&pe.file_version==cpv::install::Version{9,8,7,6}&&pe.original_filename==cpv::install::setup_filename,"test download is a genuine inert AMD64 Setup PE");
     const auto directories_before=staging_directories();WNDCLASSW cls{};cls.lpfnWndProc=owner_proc;cls.hInstance=GetModuleHandleW(nullptr);cls.hIcon=LoadIconW(cls.hInstance,MAKEINTRESOURCEW(101));require(cls.hIcon!=nullptr,"load the original product icon for native Update captures");cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.hbrBackground=GetSysColorBrush(COLOR_WINDOW);cls.lpszClassName=L"CPVUpdateQualificationOwner";require(RegisterClassW(&cls)!=0,"register native probe owner");
     const auto owner=CreateWindowW(cls.lpszClassName,L"Native Update qualification",WS_OVERLAPPEDWINDOW,80,80,800,600,nullptr,nullptr,cls.hInstance,nullptr);require(owner!=nullptr,"create native probe owner");ShowWindow(owner,SW_SHOW);UpdateWindow(owner);
-    happy(owner,output,payload);failure_retry(owner,payload);cancellation(owner,payload,false);cancellation(owner,payload,true);reload_failure_retry(owner,payload);cancel_reload(owner,payload);
-    auto wrong_hash=fixture(payload);wrong_hash->payload.back()^=1;download_rejected(owner,wrong_hash,"digest mismatch rejected before Reload");
-    auto wrong_version=fixture(payload,"9.8.7.7");download_rejected(owner,wrong_version,"PE release version mismatch rejected before Reload");
-    auto arm=payload;const auto pe_offset=static_cast<std::size_t>(arm[0x3c])|(static_cast<std::size_t>(arm[0x3d])<<8)|(static_cast<std::size_t>(arm[0x3e])<<16)|(static_cast<std::size_t>(arm[0x3f])<<24);require(pe_offset+6<arm.size(),"fixture PE machine offset");arm[pe_offset+4]=0x64;arm[pe_offset+5]=0xaa;download_rejected(owner,fixture(arm),"wrong architecture rejected before Reload");
-    std::vector<std::uint8_t> not_pe(512,0);not_pe[0]='M';not_pe[1]='Z';download_rejected(owner,fixture(not_pe),"malformed PE rejected before Reload");
+    happy(owner,output,payload);verify_staging(directories_before,output,"explicit test-only Reload");
+    failure_retry(owner,payload);verify_staging(directories_before,output,"metadata retry");
+    cancellation(owner,payload,false);verify_staging(directories_before,output,"metadata cancellation");
+    cancellation(owner,payload,true);verify_staging(directories_before,output,"download cancellation");
+    reload_failure_retry(owner,payload);verify_staging(directories_before,output,"readiness retry");
+    cancel_reload(owner,payload);verify_staging(directories_before,output,"readiness cancellation");
+    auto wrong_hash=fixture(payload);wrong_hash->payload.back()^=1;download_rejected(owner,wrong_hash,"digest mismatch rejected before Reload");verify_staging(directories_before,output,"digest rejection");
+    auto wrong_version=fixture(payload,"9.8.7.7");download_rejected(owner,wrong_version,"PE release version mismatch rejected before Reload");verify_staging(directories_before,output,"version rejection");
+    auto arm=payload;const auto pe_offset=static_cast<std::size_t>(arm[0x3c])|(static_cast<std::size_t>(arm[0x3d])<<8)|(static_cast<std::size_t>(arm[0x3e])<<16)|(static_cast<std::size_t>(arm[0x3f])<<24);require(pe_offset+6<arm.size(),"fixture PE machine offset");arm[pe_offset+4]=0x64;arm[pe_offset+5]=0xaa;download_rejected(owner,fixture(arm),"wrong architecture rejected before Reload");verify_staging(directories_before,output,"architecture rejection");
+    std::vector<std::uint8_t> not_pe(512,0);not_pe[0]='M';not_pe[1]='Z';download_rejected(owner,fixture(not_pe),"malformed PE rejected before Reload");verify_staging(directories_before,output,"malformed PE rejection");
     for(unsigned iteration=0;iteration<12;++iteration){auto data=fixture(payload);ids::Hooks hooks;hooks.transport=std::make_shared<FakeTransport>(data);hooks.pump=[&](HWND dlg,const State& state){require(state.phase()==Phase::idle&&data->metadata_requests==0&&data->asset_requests==0,"reopen is idle with no stale completion or automatic network");click(dlg,IDCANCEL);};require(ids::show(owner,L"",std::move(hooks)),"repeated open/close");drain();}
     DestroyWindow(owner);UnregisterClassW(cls.lpszClassName,cls.hInstance);require(cpv::snapshot_file(fixture_path)==before&&cpv::install::sha256(load(fixture_path))==payload_sha,"all fake transport inputs remain byte-identical");require(staging_directories()==directories_before,"cancelled and test-only downloads leave no staging directory");
     std::ofstream report(output/L"report.json");report<<"{\"status\":\"PASS\",\"checks\":"<<checks<<",\"captured_states\":[\"idle\",\"available\",\"downloading\",\"ready\",\"starting\"],\"native_width_dlu\":285,\"native_height_dlu\":205,\"fixture_sha256\":\""<<payload_sha<<"\",\"fixture_bytes\":"<<payload.size()<<",\"explicit_reload_launches\":1,\"owner_close_requests\":"<<owner_closes<<",\"readiness_caption_checked\":true,\"rejected_reload_attempts\":2,\"cancelled_reload_waits\":1,\"automatic_network_on_open\":0,\"real_network_requests\":0,\"repeated_open_close\":12,\"input_unchanged\":true,\"worker_drained\":true,\"staging_clean\":true}\n";require(static_cast<bool>(report),"write native UI qualification report");

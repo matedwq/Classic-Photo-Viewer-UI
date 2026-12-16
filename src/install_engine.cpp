@@ -444,6 +444,19 @@ void validate_reopen(const fs::path& target,const std::wstring& photo){
     }
     if(quote_argument(target.native()).size()+(photo.empty()?0:1+quote_argument(photo).size())>=32767)fail("The photo path exceeds the Windows command-line limit");
 }
+std::optional<bool> interactive_window_station(){
+    USEROBJECTFLAGS flags{};DWORD bytes=0;const auto station=GetProcessWindowStation();
+    if(!station||!GetUserObjectInformationW(station,UOI_FLAGS,&flags,sizeof(flags),&bytes)||bytes!=sizeof(flags)||flags.fReserved)return std::nullopt;
+    return (flags.dwFlags&WSF_VISIBLE)!=0;
+}
+bool requested_window_ready(HWND window){
+    // IsWindowVisible includes the desktop ancestor. Service stations have
+    // no display surface even when the application has shown its own window.
+    // Accept that case only after a successful station query; interactive
+    // stations still require effective visibility, and hidden app windows fail.
+    const auto interactive=interactive_window_station();
+    return interactive.has_value()&&(GetWindowLongPtrW(window,GWL_STYLE)&WS_VISIBLE)!=0&&(!*interactive||IsWindowVisible(window)!=FALSE);
+}
 Launched launch(const fs::path& target,const std::wstring& photo){
     validate_reopen(target,photo);
     std::wstring command=quote_argument(target.native());if(!photo.empty())command+=L" "+quote_argument(photo);
@@ -456,17 +469,17 @@ Launched launch(const fs::path& target,const std::wstring& photo){
     const auto deadline=GetTickCount64()+30000;
     for(;;){
         DWORD exit=0;if(!GetExitCodeProcess(result.process.h,&exit)||exit!=STILL_ACTIVE)fail("The updated viewer exited during initialization");
-        struct Window {DWORD pid,thread;bool visible=false;unsigned count=0;std::string detail;} window{result.pid,process.dwThreadId};
+        struct Window {DWORD pid,thread;bool ready=false;unsigned count=0;std::string detail;} window{result.pid,process.dwThreadId};
         SetLastError(ERROR_SUCCESS);
         EnumThreadWindows(process.dwThreadId,[](HWND hwnd,LPARAM context)->BOOL{
             auto& state=*reinterpret_cast<Window*>(context);DWORD pid=0;const auto thread_id=GetWindowThreadProcessId(hwnd,&pid);
             if(pid!=state.pid||thread_id!=state.thread)return TRUE;
             ++state.count;wchar_t name[64]{};GetClassNameW(hwnd,name,64);const bool visible=IsWindowVisible(hwnd)!=FALSE,owned=GetWindow(hwnd,GW_OWNER)!=nullptr;
             if(state.detail.size()<2048)state.detail+=" [class="+path_diagnostic(name)+", visible="+std::to_string(visible)+", owned="+std::to_string(owned)+", style="+std::to_string(static_cast<std::uintptr_t>(GetWindowLongPtrW(hwnd,GWL_STYLE)))+"]";
-            if(visible&&!owned&&std::wstring_view(name)==L"CPVNativeWindow"){state.visible=true;return FALSE;}return TRUE;
+            if(!owned&&std::wstring_view(name)==L"CPVNativeWindow"&&requested_window_ready(hwnd)){state.ready=true;return FALSE;}return TRUE;
         },reinterpret_cast<LPARAM>(&window));
         const auto enumeration_error=GetLastError();
-        if(window.visible){if(!GetExitCodeProcess(result.process.h,&exit)||exit!=STILL_ACTIVE)fail("The updated viewer exited during initialization");return result;}
+        if(window.ready){if(!GetExitCodeProcess(result.process.h,&exit)||exit!=STILL_ACTIVE)fail("The updated viewer exited during initialization");return result;}
         if(GetTickCount64()>=deadline){
             auto desktop_name=[](DWORD thread_id){wchar_t name[256]{};DWORD needed=0;const auto desktop=GetThreadDesktop(thread_id);if(!desktop||!GetUserObjectInformationW(desktop,UOI_NAME,name,sizeof(name),&needed))return std::string("unavailable:")+std::to_string(GetLastError());return path_diagnostic(name);};
             DWORD caller_session=DWORD(-1),child_session=DWORD(-1);ProcessIdToSessionId(GetCurrentProcessId(),&caller_session);ProcessIdToSessionId(result.pid,&child_session);

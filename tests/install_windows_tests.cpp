@@ -65,13 +65,24 @@ std::pair<DWORD,std::string> capture(const fs::path& file,const std::wstring& ar
     auto child=start(file,args,false,write.h);write=Handle();const auto exit=wait(child,45000);std::string text;char buffer[1024];DWORD got=0;
     while(ReadFile(read.h,buffer,sizeof(buffer),&got,nullptr)&&got){require(text.size()+got<65536,"bounded child report");text.append(buffer,got);}text.erase(std::remove(text.begin(),text.end(),'\r'),text.end());return {exit,text};
 }
+std::optional<bool> interactive_window_station(){
+    USEROBJECTFLAGS flags{};DWORD bytes=0;const auto station=GetProcessWindowStation();
+    if(!station||!GetUserObjectInformationW(station,UOI_FLAGS,&flags,sizeof(flags),&bytes)||bytes!=sizeof(flags)||flags.fReserved)return std::nullopt;
+    return (flags.dwFlags&WSF_VISIBLE)!=0;
+}
+bool requested_window_ready(HWND window){
+    // Use the same station contract as the production launch check. A missing
+    // WS_VISIBLE bit never becomes ready, including on an offscreen station.
+    const auto interactive=interactive_window_station();
+    return interactive.has_value()&&(GetWindowLongPtrW(window,GWL_STYLE)&WS_VISIBLE)!=0&&(!*interactive||IsWindowVisible(window)!=FALSE);
+}
 HWND window_for(DWORD pid){
     struct Context{DWORD pid;HWND hwnd{};} context{pid};
     Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0));if(snapshot.h==INVALID_HANDLE_VALUE)return nullptr;
     THREADENTRY32 entry{};entry.dwSize=sizeof(entry);
     if(Thread32First(snapshot.h,&entry))do{if(entry.th32OwnerProcessID==pid)EnumThreadWindows(entry.th32ThreadID,[](HWND hwnd,LPARAM data)->BOOL{
         auto& c=*reinterpret_cast<Context*>(data);DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);wchar_t name[64]{};GetClassNameW(hwnd,name,64);
-        if(pid==c.pid&&IsWindowVisible(hwnd)&&GetWindow(hwnd,GW_OWNER)==nullptr&&std::wstring_view(name)==L"CPVNativeWindow"){c.hwnd=hwnd;return FALSE;}return TRUE;
+        if(pid==c.pid&&GetWindow(hwnd,GW_OWNER)==nullptr&&std::wstring_view(name)==L"CPVNativeWindow"&&requested_window_ready(hwnd)){c.hwnd=hwnd;return FALSE;}return TRUE;
     },reinterpret_cast<LPARAM>(&context));}while(!context.hwnd&&Thread32Next(snapshot.h,&entry));
     return context.hwnd;
 }
@@ -177,9 +188,10 @@ void make_junction(const fs::path& link,const fs::path& destination){
 }
 std::vector<std::uint8_t> snapshot(const fs::path& root){return read_regular_file(root/fs::path(state_filename),state_limit);}
 void report(const std::string& viewer_hash,const std::string& setup_hash){
+    const auto interactive=interactive_window_station();require(interactive.has_value(),"successful window-station identity query for qualification report");
     const auto directory=fs::current_path()/L"install-qualification";fs::create_directories(directory);std::ofstream out(directory/L"report.json",std::ios::binary);
     out<<"{\"status\":\"PASS\",\"scope\":\"isolated_windows_installer\",\"checks\":"<<checks<<",\"graceful_close_count\":"<<graceful_closes<<",\"forced_cleanup_close_count\":"<<forced_cleanup_closes<<",\"viewer_sha256\":\""<<viewer_hash<<"\",\"setup_sha256\":\""<<setup_hash<<"\",\"cases\":[";
-    for(std::size_t i=0;i<cases.size();++i){if(i)out<<',';out<<'\"'<<cases[i]<<'\"';}out<<"]}\n";out.close();require(static_cast<bool>(out),"write qualification report");
+    for(std::size_t i=0;i<cases.size();++i){if(i)out<<',';out<<'\"'<<cases[i]<<'\"';}out<<"],\"window_station_interactive\":"<<(*interactive?"true":"false")<<",\"readiness_policy\":\"Own WS_VISIBLE is required; interactive stations also require IsWindowVisible; station query failure rejects readiness\"}\n";out.close();require(static_cast<bool>(out),"write qualification report");
 }
 }
 int wmain(int argc,wchar_t** argv){try{
@@ -247,8 +259,15 @@ int wmain(int argc,wchar_t** argv){try{
         const auto until=GetTickCount64()+5000;while((!window_for(original.pid)||!window_for(copied.pid)||!window_for(numeric.pid))&&GetTickCount64()<until)Sleep(25);
         describe_process("qualified_original_after_wait",original);describe_process("identical_copy_after_wait",copied);describe_process("numeric_version_copy_after_wait",numeric);
         const bool first=window_for(original.pid)!=nullptr,second=window_for(copied.pid)!=nullptr,third=window_for(numeric.pid)!=nullptr;
+        if(first&&second&&third){
+            const auto window=window_for(original.pid);require(ShowWindowAsync(window,SW_HIDE)!=FALSE,"request hidden state on the owned original viewer");
+            auto deadline=GetTickCount64()+5000;while((GetWindowLongPtrW(window,GWL_STYLE)&WS_VISIBLE)&&GetTickCount64()<deadline)Sleep(25);
+            require((GetWindowLongPtrW(window,GWL_STYLE)&WS_VISIBLE)==0&&!window_for(original.pid),"an explicitly hidden application window is not ready even on a service station");
+            require(ShowWindowAsync(window,SW_SHOWMAXIMIZED)!=FALSE,"restore the owned viewer's requested visibility");deadline=GetTickCount64()+5000;while(!window_for(original.pid)&&GetTickCount64()<deadline)Sleep(25);
+            require(window_for(original.pid)==window,"the restored exact viewer window is ready for its station");pass("explicitly_hidden_window_rejected_by_readiness");
+        }
         const bool close_first=close_viewer(original.pid),close_second=close_viewer(copied.pid),close_third=close_viewer(numeric.pid);
-        require(first&&second&&third&&close_first&&close_second&&close_third,"original, byte-identical and numeric-version viewers must create visible windows and close normally before update testing");pass("original_and_numeric_version_window_identity");
+        require(first&&second&&third&&close_first&&close_second&&close_third,"original, byte-identical and numeric-version windows must be ready for their station and close normally before update testing");pass("original_and_numeric_version_window_identity");
     }
     {
         Sandbox s;fs::create_directories(s.root);const auto target=s.root/L"portable.exe",photo=s.root/L"photo \u0424\u043e\u0442\u043e one.bmp";write(target,old_viewer);write(photo,bmp());const auto photo_hash=sha256(read_regular_file(photo));auto parent=start(target,quote_argument(photo.native()),true);Events events;auto request=update_request(target,parent,events,photo);

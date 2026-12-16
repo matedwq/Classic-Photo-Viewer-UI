@@ -268,7 +268,7 @@ void start(HWND dlg,Context& c,Operation operation){
 #if defined(CPV_UPDATE_TESTING)
             ,fake_launch
 #endif
-        ]{
+        ]() mutable {
             try{
                 if(job->operation==Operation::check)job->release=parse_latest_release(fetch_metadata(*transport,job->stop.get_token()),parse_version(narrow_version()));
                 else if(job->operation==Operation::download)job->setup=download_setup(*transport,*job->release,job->stop.get_token(),[job](std::uint64_t n){job->bytes.store(n);});
@@ -286,7 +286,11 @@ void start(HWND dlg,Context& c,Operation operation){
             }catch(const Cancelled&){job->error="Update cancelled.";}
             catch(const std::exception& error){job->error=error.what();}
             catch(...){job->error="The update could not be completed.";}
-            worker_busy.store(false,std::memory_order_release);job->done.store(true,std::memory_order_release);
+            job->done.store(true,std::memory_order_release);
+            // Cancellation can leave this capture as the last Job/Setup owner.
+            // Release its file locks and private staging before reporting idle.
+            job.reset();
+            worker_busy.store(false,std::memory_order_release);
         }).detach();
     }catch(...){worker_busy.store(false);c.job.reset();c.state.failed(generation);c.message=L"Unable to start the update worker.";}
     paint_state(dlg,c);
@@ -315,7 +319,10 @@ void poll(HWND dlg,Context& c){
             }
             job->stop.request_stop();c.state.failed(job->generation);c.message=L"Unable to confirm Reload. The running viewer was kept open.";paint_state(dlg,c);
         }
-        if(job->done.load(std::memory_order_acquire)){
+        // Keep the next explicit action disabled until the finished worker has
+        // released its ownership. The ready/proceed handshake above must stay
+        // independent because that worker intentionally waits for UI approval.
+        if(job->done.load(std::memory_order_acquire)&&!worker_busy.load(std::memory_order_acquire)){
             if(job->generation==c.state.generation()){
                 if(!job->error.empty()){c.state.failed(job->generation);c.message=widen(job->error);}
                 else if(job->operation==Operation::check){
