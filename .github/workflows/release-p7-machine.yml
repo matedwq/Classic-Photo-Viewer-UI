@@ -7,15 +7,96 @@ permissions:
   contents: read
   actions: read
 jobs:
-  environment:
-    runs-on: windows-latest
-    timeout-minutes: 8
+  cache:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [Apartment, Both]
+    timeout-minutes: 10
+    env:
+      CPV_SOURCE: cpv-test
     steps:
-      - name: Check machine installation and Shell test prerequisites
-        shell: powershell
-        run: |
-          $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-          Write-Output "Windows $([Environment]::OSVersion.Version) elevated=$admin interactive=$([Environment]::UserInteractive)"
-          git --version
-          cmake --version
-          if (!$admin) { throw 'Requires an elevated disposable Windows runner' }
+    - name: Checkout exact SHA-256 revision
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      env:
+        CPV_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Get-ExecutionPolicy -List | Format-Table -AutoSize | Out-Host
+        function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+        Invoke-GitChecked --version
+        New-Item -ItemType Directory -Path $env:CPV_SOURCE -Force | Out-Null
+        Invoke-GitChecked init --object-format=sha256 $env:CPV_SOURCE
+        Set-Location $env:CPV_SOURCE
+        $format = Invoke-GitChecked rev-parse --show-object-format
+        if ($format -ne 'sha256') { throw 'Expected SHA-256 object format' }
+        $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+        Write-Output "::add-mask::$auth"
+        try {
+          $env:GIT_CONFIG_COUNT = '1'
+          $env:GIT_CONFIG_KEY_0 = 'http.extraheader'
+          $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+          Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+        } finally {
+          Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+          Remove-Variable auth -ErrorAction SilentlyContinue
+        }
+        Invoke-GitChecked checkout --detach FETCH_HEAD
+        $actual = Invoke-GitChecked rev-parse HEAD
+        Write-Output "Expected: $env:GITHUB_SHA"
+        Write-Output "Actual:   $actual"
+        if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 49756115869
+        name: Native-integration-Windows
+        path: bin
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 49756115869
+        name: Thumbnail-heif-fixtures-P7
+        path: fixtures
+    - name: Compile Shell consumer
+      shell: cmd
+      working-directory: cpv-test
+      run: |
+        call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+        cl /EHsc /std:c++latest /MT /O2 /Isrc tools\thumbnail_shell_probe.cpp /link ole32.lib shell32.lib gdi32.lib shlwapi.lib psapi.lib uuid.lib user32.lib
+    - name: Compare cold and concurrent cache extraction on the same binaries
+      shell: powershell
+      env:
+        MODEL: ${{ matrix.model }}
+      run: |
+        $ErrorActionPreference='Stop'
+        if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'Disposable CI only'}
+        $dll=(Resolve-Path bin\build\Release\ClassicPhotoThumbnail.dll).Path
+        $image=(Resolve-Path fixtures\heif-48mp-thumbnail.heic).Path
+        if ((Get-FileHash $dll).Hash -ine '852623d742be8daba8331e8aebd41d772880536388a06c121c1eedc4e026c276' -or (Get-FileHash $image).Hash -ine '82874853ed9e918bcdfb6b5f048b876213437ae7107fec1179cd0d04d8c9bb36'){throw 'Input digest mismatch'}
+        $clsid='{FD222548-4EDF-4680-8A28-354F72EFD8AD}'
+        $slot='{E357FCCD-A995-4576-B01F-234630154E96}'
+        $root='HKLM:\Software\Classes'
+        $ext='.cpv'+$env:GITHUB_RUN_ID
+        $type="$root\$ext"
+        $class="$root\CLSID\$clsid"
+        if ((Test-Path $type) -or (Test-Path $class)) {throw 'Occupied registration'}
+        $reg=New-Item "$class\InprocServer32" -Force
+        $reg.SetValue('',$dll);$reg.SetValue('ThreadingModel',$env:MODEL);$reg.Dispose()
+        $reg=New-Item "$type\shellex\$slot" -Force
+        $reg.SetValue('',$clsid);$reg.Dispose()
+        $errors=0
+        foreach($batch in 1,2,3,4) {
+          $n=@(1,4,4,1)[$batch-1]
+          $paths=@()
+          foreach($i in 1..$n){
+            $copy=Join-Path $PWD.Path ("case-$batch-$i"+$ext)
+            Copy-Item $image $copy
+            $paths+=$copy
+          }
+          Write-Output "Testing $env:MODEL batch $batch with $n files"
+          & .\cpv-test\thumbnail_shell_probe.exe $dll 256 "out-$batch" @paths
+          if ($LASTEXITCODE -ne 0) { $errors++ }
+        }
+        if ($errors) {throw "Failed batches: $errors"}
