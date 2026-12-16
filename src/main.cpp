@@ -899,6 +899,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             RECT r{0,0,px(360),px(240)};
             if(cpv::ui::frame(&r,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),GetMenu(hwnd)!=nullptr,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi)){
                 auto* info=reinterpret_cast<MINMAXINFO*>(lp);
+                MONITORINFO monitor{sizeof(monitor)};
+                if(GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&monitor)&&dpi==cpv::ui::dpi_for(hwnd)){
+                    r.right=std::min(r.right,r.left+monitor.rcWork.right-monitor.rcWork.left);
+                    r.bottom=std::min(r.bottom,r.top+monitor.rcWork.bottom-monitor.rcWork.top);
+                }
                 info->ptMinTrackSize.x=std::max(info->ptMinTrackSize.x,r.right-r.left);
                 info->ptMinTrackSize.y=std::max(info->ptMinTrackSize.y,r.bottom-r.top);
             }
@@ -1409,14 +1414,18 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
     // Load a Unicode filename through the actual WM_DROPFILES handler.
     auto unicode=dir/L"test-\u0410\u043b\u044c\u0444\u0430.bmp";
     saveBitmap(unicode,sampleImage());
-    auto name=unicode.wstring();const auto bytes=(name.size()+2)*sizeof(wchar_t);
-    HGLOBAL drop=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,sizeof(DROPFILES)+bytes);
-    if(!drop)return false;
-    auto ptr=static_cast<unsigned char*>(GlobalLock(drop));
-    if(!ptr){GlobalFree(drop);return false;}
-    auto header=reinterpret_cast<DROPFILES*>(ptr);header->pFiles=sizeof(DROPFILES);header->fWide=TRUE;
-    std::memcpy(ptr+sizeof(DROPFILES),name.c_str(),(name.size()+1)*sizeof(wchar_t));GlobalUnlock(drop);
-    SendMessageW(hwnd,WM_DROPFILES,reinterpret_cast<WPARAM>(drop),0); // handler owns and finishes HDROP
+    auto dropFile=[&](const fs::path& path){
+        auto name=path.wstring();const auto bytes=(name.size()+2)*sizeof(wchar_t);
+        HGLOBAL drop=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,sizeof(DROPFILES)+bytes);
+        if(!drop)return false;
+        auto ptr=static_cast<unsigned char*>(GlobalLock(drop));
+        if(!ptr){GlobalFree(drop);return false;}
+        auto header=reinterpret_cast<DROPFILES*>(ptr);header->pFiles=sizeof(DROPFILES);header->fWide=TRUE;
+        std::memcpy(ptr+sizeof(DROPFILES),name.c_str(),(name.size()+1)*sizeof(wchar_t));GlobalUnlock(drop);
+        SendMessageW(hwnd,WM_DROPFILES,reinterpret_cast<WPARAM>(drop),0); // handler owns and finishes HDROP
+        return true;
+    };
+    if(!dropFile(unicode))return false;
     auto source=sampleImage();
     if(!check(fs::path(current)==unicode&&image.pixels==source.pixels,"Unicode drag/drop handler"))return false;
     for(auto b:buttons)if(!check(IsWindowEnabled(b)!=FALSE,"loaded toolbar enabled"))return false;
@@ -1440,7 +1449,8 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
     for(const auto* filename:{L"corrupt.bmp",L"unknown.xyz"}){
         auto bad=badDir/filename;
         { std::ofstream out(bad,std::ios::binary);out<<"BM?"; }
-        if(!check(!load(hwnd,bad.wstring())&&openError&&failedPath==bad.wstring()&&
+        const bool handled=bad.extension()==L".bmp"?dropFile(bad):!load(hwnd,bad.wstring());
+        if(!check(handled&&openError&&failedPath==bad.wstring()&&
            image.pixels.empty()&&!image.width&&current.empty()&&!currentSnapshot&&!slideshow,
            "explicit failure replaces image without a modal dialog"))return false;
         saveBitmap(dir/L"open-error.bmp",captureClient(hwnd,1,log,false));
@@ -1485,6 +1495,25 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
         }
     }
     log<<"Final UI DPI/resize matrix: "<<scenarios<<"/8 PASS\n";
+    // Isolate preparation, complete panel blits and single-control state changes.
+    for(int d:{96,192,480}){
+        LARGE_INTEGER hz{},start{},stop{};QueryPerformanceFrequency(&hz);
+        auto begin=[&]{GdiFlush();QueryPerformanceCounter(&start);};
+        auto us=[&]{GdiFlush();QueryPerformanceCounter(&stop);return (stop.QuadPart-start.QuadPart)*1e6/hz.QuadPart;};
+        cpv::controls::Panel bank;
+        begin();bank.prepare(d,GetSysColor(COLOR_BTNFACE));double cold=us();
+        const auto& panel=bank.normal;
+        Surface target(panel.width,panel.height);
+        auto blit=[&](const cpv::Image& tile){
+            blitPanel(target.dc,tile,{0,0,LONG(tile.width),LONG(tile.height)});
+        };
+        begin();blit(panel);double first=us();
+        begin();for(int j=0;j<100;++j)blit(panel);double repeat=us()/100;
+        begin();for(int j=0;j<400;++j)blit(bank.button(art::Control::slide,art::State(j%4)));
+        double button=us()/400;
+        log<<"Panel dpi="<<d<<" cache="<<bank.bytes()<<" prepare_us="<<cold
+           <<" first_blit_us="<<first<<" panel_us="<<repeat<<" button_us="<<button<<"\n";
+    }
     // Warm all render paths before measuring GDI object lifetime.
     for(unsigned i=0;i<4;++i)captureClient(hwnd,i,log);
     auto before=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
@@ -2159,6 +2188,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
         return 2;
     }
 #ifdef CPV_EMBEDDED_GRAPHICS
+    cpv::ui::keepInWorkArea(hwnd);
     // Never make the main window dependent on an optional popup.
     // CI still requires all seven tool registrations to succeed.
     if(!createTooltips(hwnd))OutputDebugStringW(L"CPV: tooltip initialization failed; main viewer remains available.\n");

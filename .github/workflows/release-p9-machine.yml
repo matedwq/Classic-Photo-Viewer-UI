@@ -1,0 +1,229 @@
+name: P9 Windows UI and all-users upgrade
+'on':
+  push:
+    branches:
+    - P9_vector_ui
+    paths:
+    - .github/workflows/release-p9-machine.yml
+    - src/**
+    - tests/machine_install.ps1
+    - tests/dialog_geometry.hpp
+    - CMakeLists.txt
+concurrency:
+  group: cpv-p9-windows-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CPV_SOURCE: integration-${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  native-ui:
+    runs-on: windows-2022
+    steps:
+    - name: Checkout exact SHA-256 revision
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      env:
+        CPV_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Get-ExecutionPolicy -List | Format-Table -AutoSize | Out-Host
+        function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+        Invoke-GitChecked --version
+        New-Item -ItemType Directory -Path $env:CPV_SOURCE -Force | Out-Null
+        Invoke-GitChecked init --object-format=sha256 $env:CPV_SOURCE
+        Set-Location $env:CPV_SOURCE
+        $format = Invoke-GitChecked rev-parse --show-object-format
+        if ($format -ne 'sha256') { throw 'Expected SHA-256 object format' }
+        $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+        Write-Output "::add-mask::$auth"
+        try {
+          $env:GIT_CONFIG_COUNT = '1'
+          $env:GIT_CONFIG_KEY_0 = 'http.extraheader'
+          $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+          Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+        } finally {
+          Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+          Remove-Variable auth -ErrorAction SilentlyContinue
+        }
+        Invoke-GitChecked checkout --detach FETCH_HEAD
+        $actual = Invoke-GitChecked rev-parse HEAD
+        Write-Output "Expected: $env:GITHUB_SHA"
+        Write-Output "Actual:   $actual"
+        if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
+    - name: Discover Windows build tools
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $candidates = @()
+        $existing = Get-Command cmake.exe -ErrorAction SilentlyContinue
+        if ($existing) { $candidates += $existing.Source }
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        if (Test-Path -LiteralPath $vswhere) {
+          $instances = & $vswhere -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          foreach ($instance in $instances) {
+            Write-Output "VS 2022 instance: $instance"
+            $candidates += Join-Path $instance 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+          }
+        }
+        foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+          if ($root) {
+            $candidates += Join-Path $root 'CMake\bin\cmake.exe'
+            foreach ($edition in @('BuildTools','Community','Professional','Enterprise')) {
+              $candidates += Join-Path $root "Microsoft Visual Studio\2022\$edition\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+            }
+          }
+        }
+        foreach ($path in @('C:\Tools\CMake\bin\cmake.exe','C:\cmake\bin\cmake.exe','C:\msys64\ucrt64\bin\cmake.exe','C:\msys64\mingw64\bin\cmake.exe','C:\ProgramData\chocolatey\bin\cmake.exe')) { $candidates += $path }
+        $selected = $null
+        foreach ($candidate in ($candidates | Select-Object -Unique)) {
+          if (-not $candidate -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+          $ctest = Join-Path (Split-Path -Parent $candidate) 'ctest.exe'
+          if (-not (Test-Path -LiteralPath $ctest -PathType Leaf)) { continue }
+          $output = & $candidate --version
+          if ($LASTEXITCODE -ne 0) { continue }
+          if (($output | Select-Object -First 1) -match 'cmake version (\d+\.\d+\.\d+)') {
+            if ([version]$Matches[1] -ge [version]'3.24.0') { $selected = $candidate; break }
+          }
+        }
+        if (-not $selected) { throw 'CMake >= 3.24 and CTest not found. Install the VS 2022 CMake tools or standalone CMake for all users.' }
+        $bin = Split-Path -Parent $selected
+        Write-Output "Selected CMake: $selected"
+        $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        "CPV_CMAKE=$selected" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "CPV_CTEST=$(Join-Path $bin 'ctest.exe')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        & $selected --version
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & (Join-Path $bin 'ctest.exe') --version
+        exit $LASTEXITCODE
+    - name: Validate native integration PowerShell control syntax
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |-
+        $ErrorActionPreference='Stop'
+        foreach ($file in @('tests/verify_release_pe.ps1','tests/prepare_stable_source.ps1','tests/publish_integration.ps1','tests/verify_setup_payload.ps1','tests/thumbnail_windows.ps1','tests/thumbnail_shell_windows.ps1','tests/qualify_install_shell.ps1','tests/fetch_p6_baseline.ps1','tests/verify_p6_upgrade.ps1')) {
+          $tokens=$null;$errors=$null
+          [void][Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD.Path $file),[ref]$tokens,[ref]$errors)
+          if (@($errors).Count) { $errors | Format-List | Out-Host;throw "PowerShell syntax failed: $file" }
+          Write-Output "Syntax PASS: $file"
+        }
+    - name: Configure native installer and updater
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $baseline = Join-Path $PWD.Path 'p6-baseline'
+        & .\tests\fetch_p6_baseline.ps1 -OutputDirectory $baseline
+        & $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCPV_PREVIOUS_VIEWER:FILEPATH=$baseline\ClassicPhotoViewer.exe" "-DCPV_PREVIOUS_SETUP:FILEPATH=$baseline\ClassicPhotoViewerSetup.exe"
+        exit $LASTEXITCODE
+    - name: Build viewer, setup and focused probes
+      id: native_build
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoViewerSetup cpv_visual_probe install_protocol_tests install_windows_tests update_core_tests
+        update_transfer_tests update_dialog_probe format_registry_tests toolbar_dpi_tests jpeg_final_tests; exit $LASTEXITCODE'
+      env:
+        CL: /MP4
+    - name: Run focused native integration tests
+      if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -V -R ''^(native_install_|native_update_|native_format_registry|native_toolbar_dpi|native_jpeg_full_decode$)''
+        --output-junit focused-tests.xml; exit $LASTEXITCODE'
+    - name: Verify approved menu and existing viewer appearance
+      if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |-
+        $ErrorActionPreference='Stop'
+        $out=Join-Path $PWD.Path 'build\integration-visual'
+        $p=Start-Process -FilePath (Join-Path $PWD.Path 'build\Release\cpv_visual_probe.exe') -ArgumentList @(('"'+$out+'"')) -Wait -PassThru
+        if (Test-Path (Join-Path $out 'visual_report.txt')) { Get-Content (Join-Path $out 'visual_report.txt') }
+        if ($p.ExitCode -ne 0) { throw "Viewer UI probe failed: $($p.ExitCode)" }
+    - name: Compare standalone viewer startup on the same Windows runner
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        $ErrorActionPreference='Stop'
+        . .\tests\fetch_p6_baseline.ps1
+        Add-Type -AssemblyName System.Net.Http
+        $pin=[pscustomobject]@{
+          browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.0.5.3/ClassicPhotoViewer-0.0.5.3-windows-x64.exe'
+          bytes=2055680
+          sha256='bddb6e526e0af0cbd834b59ebea1fec111348ac7c7e978da7f63c6868e58a3dd'
+        }
+        $handler=New-Object Net.Http.HttpClientHandler
+        $handler.AllowAutoRedirect=$false
+        $handler.UseCookies=$false
+        $http=New-Object Net.Http.HttpClient($handler)
+        $http.DefaultRequestHeaders.UserAgent.ParseAdd('ClassicPhotoViewer-P9-Startup')
+        $old=Join-Path $PWD.Path 'build\previous.exe'
+        $new=Join-Path $PWD.Path 'build\Release\ClassicPhotoViewer.exe'
+        try { Save-CpvP6Asset $http $pin $old } finally { $http.Dispose();$handler.Dispose() }
+        $samples=foreach ($i in 0..10) {
+          $pair=@($old,$new)
+          if ($i%2) { [array]::Reverse($pair) }
+          foreach ($file in $pair) {
+            $timer=[Diagnostics.Stopwatch]::StartNew()
+            $proc=[Diagnostics.Process]::Start($file)
+            try {
+              if (!$proc.WaitForInputIdle(15000)) { throw 'No idle viewer' }
+              $timer.Stop()
+              $proc.Refresh()
+              [pscustomobject]@{file=[IO.Path]::GetFileName($file);trial=$i;ms=$timer.Elapsed.TotalMilliseconds;private=$proc.PrivateMemorySize64;handles=$proc.HandleCount}
+              if (!$proc.CloseMainWindow() -or !$proc.WaitForExit(15000)) { throw 'Viewer did not close' }
+            } finally { if (!$proc.HasExited) { $proc.Kill() };$proc.Dispose() }
+          }
+        }
+        $samples | Format-Table -AutoSize
+        $samples | Export-Csv build/startup.csv -NoTypeInformation
+    - name: Verify upgrade from both published P6 executables
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        & .\tests\verify_p6_upgrade.ps1 -BaselineDirectory (Join-Path $PWD.Path 'p6-baseline') -InstallerReport (Join-Path $PWD.Path 'build\install-qualification\report.json') -ReportPath (Join-Path $PWD.Path 'build\p6-upgrade.json')
+    - name: Machine installation and live P6 migration
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        & .\tests\machine_install.ps1 -BaselineDirectory .\p6-baseline
+        if (!$?) { throw 'Machine install failed' }
+    - name: Verify new viewer and setup PE identities
+      if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |-
+        & .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoViewer.exe -Report .\build\viewer-pe.json
+        if (!$?) { throw 'Viewer PE failed' }
+        & .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoViewerSetup.exe -Report .\build\setup-pe.json -Role Setup
+        if (!$?) { throw 'Setup PE failed' }
+    - name: Verify embedded installer payload matches the viewer
+      if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: '& .\tests\verify_setup_payload.ps1 -BuildDirectory .\build'
+    - uses: actions/upload-artifact@v4
+      if: ${{ always() }}
+      with:
+        name: P9-native-UI-evidence
+        path: |-
+          ${{ env.CPV_SOURCE }}/build/startup.csv
+          ${{ env.CPV_SOURCE }}/build/focused-tests.xml
+          ${{ env.CPV_SOURCE }}/build/viewer-pe.json
+          ${{ env.CPV_SOURCE }}/build/setup-pe.json
+          ${{ env.CPV_SOURCE }}/build/setup-payload.json
+          ${{ env.CPV_SOURCE }}/build/p6-upgrade.json
+          ${{ env.CPV_SOURCE }}/build/machine-install.json
+          ${{ env.CPV_SOURCE }}/build/update-visual/**
+          ${{ env.CPV_SOURCE }}/build/integration-visual/**
+          ${{ env.CPV_SOURCE }}/build/install-qualification/**
+        if-no-files-found: warn
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ClassicPhotoViewer-0.0.5.4-x64-RC
+        path: |-
+          ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
+          ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewerSetup.exe
+        if-no-files-found: error
+    if: contains(github.event.head_commit.message, '[full qualification]')
+    timeout-minutes: 30

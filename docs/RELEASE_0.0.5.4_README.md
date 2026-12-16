@@ -214,11 +214,16 @@ the 15 extensions are selected. The application icon is in the title bar.
 
 On supported Windows 10 and 11 systems the viewer and Setup request
 per-monitor v2 DPI awareness. Controls and title icons adapt to monitor
-changes. The two native toolbar sizes retain their original pixels.
-Larger scales use a bounded cubic filter on the composited artwork.
-Viewer, Update, About and Setup use the new 50-frame landscape icon.
-Checksums and Properties retain their own symbols. The toolbar filter
-does not affect image content or 1:1 photo display.
+changes. The toolbar and dialog symbols use 21 profiles prepared at build
+time from C++ vector artwork. The viewer caches button states for the
+current profile. Viewer, Update, About and Setup share a 50-size landscape
+icon. Checksums and Properties retain their own symbols. At actual size
+one image pixel still maps to one display pixel.
+
+When a file cannot be opened, the viewer shows the message in the photo
+area. Open or drop another photo to continue. Folder navigation skips
+unreadable images quietly. Keep the installed Setup executable for repair
+and removal.
 
 The JPEG decoder now uses sample replication for very narrow 4:2:0 chroma
 rows (one or two samples) at full resolution. This matches the reference

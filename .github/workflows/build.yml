@@ -1,7 +1,7 @@
 name: Native image qualification
 on:
   push:
-    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P8_ui_scaling]
+    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P9_vector_ui]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
@@ -119,6 +119,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $expected = @{
+            'src/control_art.cpp' = '12969ddd5c2b2d44bfb9324246f0baf4d7b600d84fc18b67dd6f3c322b774b56'
+            'src/toolbar_shapes.hpp' = '6974e4e7bd6d47a954db5f738d306f3d987025a2178b273e13abdb10357ac21a'
+            'src/ui_vector.cpp' = 'a1322537d64c34dbce69f6e61b982ec6f0950f136cf10227294000e2dbafd308'
             'src/packed_graphics.hpp' = '170d7053c9d81ef1e90ff1618048b01814dd5a573d5db7362055653563fb813d'
             'src/app_icon_mesh.hpp' = '129ffaf325b6980919a53665ac701713d56f06831db7d32227f7f4f4cf02e269'
             'tests/icon_compare/packed_app_icon.hpp' = '85ab62941d6e0cb0e58c45df6536d277fdac8f079e66b98b960e36df39e51531'
@@ -191,7 +194,7 @@ jobs:
           Copy-Item $exe.FullName (Join-Path $isolation 'ClassicPhotoViewer.exe')
           $process = Start-Process -FilePath (Join-Path $isolation 'ClassicPhotoViewer.exe') -WorkingDirectory $isolation -ArgumentList '--verify-graphics' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Standalone embedded PNG decode failed: $($process.ExitCode)" }
-          Write-Output "Standalone embedded PNG decode: 119/119 PASS; toolbar frames: 64/64 PASS; background: 2/2 PASS; composed states: 56/56 PASS; EXE bytes=$($exe.Length)"
+          Write-Output "Viewer verification passed for 21 embedded DPI profiles. EXE bytes=$($exe.Length)"
           & .\build\Release\cpv_verify_png_pixels.exe | Tee-Object -FilePath build\pixel_verification.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Render visual qualification captures
@@ -229,14 +232,14 @@ jobs:
             & $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -R '^(native_av1_|native_avif_)'
           } else { & $env:CPV_CTEST --test-dir build -C Release --output-on-failure -E '^native_thumbnail_' }
           exit $LASTEXITCODE
-      - name: Published P6 to P7 native upgrade qualification
+      - name: Published P6 to P9 native upgrade qualification
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           $ErrorActionPreference='Stop'
           & .\tests\verify_p6_upgrade.ps1 -BaselineDirectory .\build\p6-baseline -InstallerReport .\build\install-qualification\report.json -ReportPath .\build\p6-upgrade.json
-          if (!$?) { throw 'The native installer did not qualify the exact published P6 to P7 upgrade' }
+          if (!$?) { throw 'The native installer did not qualify the exact published P6 to P9 upgrade' }
       - name: Machine installation and live P6 migration
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
@@ -594,7 +597,11 @@ jobs:
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
-        run: '.\build\Release\cpv_verify_icon.exe .\build\Release\ClassicPhotoViewer.exe .\build\embedded-app.ico; exit $LASTEXITCODE'
+        run: |
+          foreach ($exe in @('ClassicPhotoViewer','ClassicPhotoViewerSetup')) {
+            & .\build\Release\cpv_verify_icon.exe ".\build\Release\$exe.exe" .\build\embedded-app.ico
+            if ($LASTEXITCODE -ne 0) { throw "Icon payload mismatch in $exe" }
+          }
       - uses: actions/upload-artifact@v4
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         with:
@@ -957,8 +964,8 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
   portable-codec:
-    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P8_ui_scaling') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
-    runs-on: ${{ github.ref_name == 'P8_ui_scaling' && 'ubuntu-24.04' || fromJSON('["self-hosted","Linux","X64","cpv"]') }}
+    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P9_vector_ui') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
+    runs-on: ${{ github.ref_name == 'P9_vector_ui' && 'ubuntu-24.04' || fromJSON('["self-hosted","Linux","X64","cpv"]') }}
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
     steps:
@@ -990,7 +997,7 @@ jobs:
           fi
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
       - name: Prepare independent test tools on the disposable P8 Ubuntu runner
-        if: github.ref_name == 'P8_ui_scaling' && runner.environment == 'github-hosted'
+        if: github.ref_name == 'P9_vector_ui' && runner.environment == 'github-hosted'
         shell: bash
         run: |
           set -euo pipefail
@@ -1009,6 +1016,7 @@ jobs:
           set -euo pipefail
           mode=$(python3 tests/av1_ci_scope.py "$GITHUB_EVENT_NAME") || mode=full
           case "$mode" in fast|full) ;; *) mode=full ;; esac
+          if [[ "$GITHUB_REF_NAME" == P9_vector_ui ]]; then mode=full; fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "Qualification mode: $mode"
       - working-directory: ${{ env.CPV_SOURCE }}

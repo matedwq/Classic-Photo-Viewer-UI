@@ -22,6 +22,15 @@ inline int dpi_for(HWND window){
     const int value=GetDeviceCaps(dc,LOGPIXELSX);ReleaseDC(window,dc);
     return value>0?value:96;
 }
+inline void keepInWorkArea(HWND w){
+    MONITORINFO m{sizeof(m)};RECT b{};
+    if(!GetMonitorInfoW(MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST),&m)||!GetWindowRect(w,&b))return;
+    const auto a=m.rcWork;
+    const auto width=std::min(b.right-b.left,a.right-a.left),height=std::min(b.bottom-b.top,a.bottom-a.top);
+    const auto x=std::clamp(b.left,a.left,a.right-width),y=std::clamp(b.top,a.top,a.bottom-height);
+    if(x!=b.left||y!=b.top||width!=b.right-b.left||height!=b.bottom-b.top)
+        SetWindowPos(w,nullptr,x,y,width,height,SWP_NOZORDER|SWP_NOACTIVATE);
+}
 inline BOOL frame(RECT* r,DWORD style,BOOL menu,DWORD extended,int dpi){
     using Adjust=BOOL(WINAPI*)(LPRECT,DWORD,BOOL,DWORD,UINT);
     static const auto adjust=reinterpret_cast<Adjust>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"AdjustWindowRectExForDpi"));

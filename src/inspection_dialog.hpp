@@ -509,6 +509,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             for(int i=0;i<5;++i){EnableWindow(GetDlgItem(dlg,CopyFirst+i),FALSE);ShowWindow(GetDlgItem(dlg,CopyFirst+i),SW_HIDE);}
         }else{ShowWindow(GetDlgItem(dlg,Heading),SW_HIDE);EnableWindow(GetDlgItem(dlg,CopyValue),FALSE);}
         metrics(dlg,c);
+        ui::keepInWorkArea(dlg);
         set_inspection_icons(dlg,c);
         layout(dlg,c);
         SetFocus(GetDlgItem(dlg,IDCANCEL));
@@ -536,7 +537,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==ui::dpi_changed){PostMessageW(dlg,ui::refresh,0,0);return FALSE;}
     if(msg==ui::refresh){
         if(c->bold){DeleteObject(c->bold);c->bold=nullptr;}
-        metrics(dlg,*c);set_inspection_icons(dlg,*c);
+        metrics(dlg,*c);ui::keepInWorkArea(dlg);set_inspection_icons(dlg,*c);
         layout(dlg,*c);RedrawWindow(dlg,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);return TRUE;
     }
     if(msg==WM_SIZE){layout(dlg,*c);return TRUE;}

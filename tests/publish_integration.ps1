@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.0.5.3')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.0.5.4')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -387,7 +387,7 @@ $windowsGates=@(
     'WebP GUI NTFS ACL and ADS qualification',
     'Verify x64 PE architecture',
     'Release candidate PE version and native import qualification',
-    'Verify original icon payload',
+    'Verify generated icon payload',
     'HEIF GUI strict read-only qualification',
     'HEIF GUI NTFS denied write ACL and ADS qualification',
     'AVIF GUI strict read-only qualification',
@@ -407,7 +407,7 @@ $linuxGates += @(
 )
 $windowsGates += @(
     'Native thumbnail DLL PE and export qualification',
-    'Published P6 to P7 native upgrade qualification',
+    'Published P6 to P9 native upgrade qualification',
     'Machine installation and live P6 migration',
     'Native thumbnail COM and bounded decoder qualification (Windows)',
     'Native base thumbnail COM and source protection qualification (Windows)',
@@ -481,7 +481,8 @@ try {
     }
     foreach ($required in @('CMakeLists.txt','README.md','LICENSE','.gitignore','src/main.cpp','src/image_decode.cpp',
         'src/avif_container.cpp','src/avif_direct.cpp','src/avif_raster.cpp','src/avif_transform.cpp',
-        'src/packed_graphics.hpp','src/packed_app_icon.hpp','src/emit_app_icon.cpp','src/install_engine.cpp',
+        'src/app_icon_mesh.hpp','src/control_art.cpp','src/emit_controls.cpp','src/toolbar_shapes.hpp',
+        'src/controls.cpp','src/ui_vector.cpp','src/ui_symbols.hpp','src/emit_app_icon.cpp','src/install_engine.cpp',
         'src/dialog_style.hpp','src/toolbar_scale.hpp','src/about_dialog.hpp','src/setup_dialog.hpp','src/inspection_dialog.hpp',
         'src/update_dialog.cpp','src/thumbnail_core.cpp','src/thumbnail_admission.cpp','src/thumbnail_decode.cpp',
         'src/thumbnail_avif.cpp','src/thumbnail_provider.cpp','src/thumbnail_version.rc.in','tools/embed_install_payload.cpp')) {
@@ -669,9 +670,9 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Update, About and both Setup pages now share a compact layout with Segoe UI, equal-sized text buttons and one thin divider. The repository address has a copy icon, and Setup shows the number of selected file types.'
-        'The viewer and installer request per-monitor DPI awareness on supported Windows 10 and 11 systems. Window icons and dialog controls follow the display scale. Larger toolbar sizes use filtered versions of the original artwork. The original icon assets are unchanged.'
-        'Corrected color reconstruction in very narrow 4:2:0 JPEG images. Added tests for widths on both sides of the chroma interpolation boundary.'
+        'New landscape icon in the viewer and installer, with 50 sizes generated at build time from C++ geometry. The toolbar and dialog symbols use 21 prepared DPI profiles. The viewer reuses button states and needs no external graphics files.'
+        'The photo area now shows a two-sentence message when an image cannot be opened. Opening a valid photo clears the message. Folder navigation still skips invalid files quietly.'
+        'Updated DPI handling for window icons, dialogs, fullscreen and restore. Setup remains installed for repair and removal.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'AVIS animation and interframes, multilayer or progressive selections, nested grids, premultiplied alpha, and full ICC/HDR color mapping are outside the qualified AVIF support.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')
