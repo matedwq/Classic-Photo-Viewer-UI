@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include "dialog_style.hpp"
 #include "read_only_input.hpp"
 #include "image_properties.hpp"
 #include <algorithm>
@@ -216,14 +217,17 @@ inline HICON inspection_icon(bool checksums,int w,int h){
     return icon;
 }
 inline void set_inspection_icons(HWND dlg,Context& c){
-    c.titleSmall=inspection_icon(c.checksums,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON));
-    c.titleLarge=inspection_icon(c.checksums,GetSystemMetrics(SM_CXICON),GetSystemMetrics(SM_CYICON));
+    const auto small=c.titleSmall,large=c.titleLarge;
+    c.titleSmall=inspection_icon(c.checksums,px(c,16),px(c,16));
+    c.titleLarge=inspection_icon(c.checksums,px(c,32),px(c,32));
     if(c.titleSmall)SendMessageW(dlg,WM_SETICON,ICON_SMALL,reinterpret_cast<LPARAM>(c.titleSmall));
     if(c.titleLarge)SendMessageW(dlg,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(c.titleLarge));
+    if(!c.titleSmall)c.titleSmall=small;else if(small)DestroyIcon(small);
+    if(!c.titleLarge)c.titleLarge=large;else if(large)DestroyIcon(large);
 }
 inline void metrics(HWND dlg,Context& c){
     auto dc=GetDC(dlg);if(!dc)return;
-    c.dpi=GetDeviceCaps(dc,LOGPIXELSX);
+    c.dpi=ui::dpi_for(dlg);
     auto font=reinterpret_cast<HFONT>(SendMessageW(dlg,WM_GETFONT,0,0));
     auto old=font?SelectObject(dc,font):nullptr;
     TEXTMETRICW tm{};if(GetTextMetricsW(dc,&tm))c.line=tm.tmHeight;
@@ -448,7 +452,7 @@ inline bool icon_installed(HWND dlg,Context& c){
         reinterpret_cast<HICON>(SendMessageW(dlg,WM_GETICON,ICON_BIG,0))!=c.titleLarge)return false;
     ICONINFO ii{};if(!GetIconInfo(c.titleSmall,&ii))return false;
     BITMAP bm{};const bool ok=ii.fIcon&&ii.hbmColor&&GetObjectW(ii.hbmColor,sizeof(bm),&bm)!=0&&
-        bm.bmWidth==GetSystemMetrics(SM_CXSMICON)&&bm.bmHeight==GetSystemMetrics(SM_CYSMICON);
+        bm.bmWidth==px(c,16)&&bm.bmHeight==px(c,16);
     if(ii.hbmColor)DeleteObject(ii.hbmColor);if(ii.hbmMask)DeleteObject(ii.hbmMask);
     return ok;
 }
@@ -580,6 +584,12 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     }
     auto c=reinterpret_cast<Context*>(GetWindowLongPtrW(dlg,DWLP_USER));
     if(!c)return FALSE;
+    if(msg==ui::dpi_changed){PostMessageW(dlg,ui::refresh,0,0);return FALSE;}
+    if(msg==ui::refresh){
+        if(c->bold){DeleteObject(c->bold);c->bold=nullptr;}
+        metrics(dlg,*c);set_inspection_icons(dlg,*c);
+        layout(dlg,*c);RedrawWindow(dlg,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);return TRUE;
+    }
     if(msg==WM_SIZE){layout(dlg,*c);return TRUE;}
     if(msg==WM_MEASUREITEM){auto d=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(d->CtlID==Rows){d->itemHeight=c->row;return TRUE;}}
     if(msg==WM_DRAWITEM){

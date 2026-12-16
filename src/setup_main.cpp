@@ -55,10 +55,11 @@ bool select(cpv::install::Request& request,const cpv::install::Environment& env,
 }
 }
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
+    cpv::ui::enable_dpi();
     cpv::install::Request request;const auto com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     struct ComCleanup{bool initialized;~ComCleanup(){if(initialized)CoUninitialize();}} cleanup{SUCCEEDED(com)};
     try{
-        SetProcessDPIAware();cpv::install::wizard::initialize_controls();
+        cpv::install::wizard::initialize_controls();
         int count=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&count);if(!argv)throw std::runtime_error("Cannot read setup command line");
         std::vector<std::wstring> args;for(int i=1;i<count;++i)args.emplace_back(argv[i]);LocalFree(argv);
         for(const auto& argument:args)if(argument==L"--quiet"||argument==L"--verify-package")request.quiet=true;

@@ -101,6 +101,7 @@ unsigned animationTurns=0;
 cpv::zoom_model::Point pan{};
 POINT lastMouse{};
 int dpi=96;
+cpv::ui::Icons viewerIcons;
 int wheelRemainder=0;
 double fit(HWND hwnd);
 void clampPan(HWND hwnd);
@@ -816,7 +817,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         AppendMenuW(view,MF_STRING,Fit,L"&Fit to window\t0");AppendMenuW(view,MF_STRING,Actual,L"Actual size\t1");
         AppendMenuW(view,MF_STRING,Full,L"Full screen\tF11");AppendMenuW(view,MF_STRING,Slide,L"Slide show\tF5");
         AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(view),L"&View");AppendMenuW(menu,MF_STRING,Update,L"&Update");AppendMenuW(menu,MF_STRING,About,L"&About");DrawMenuBar(hwnd);
-        HDC screen=GetDC(hwnd);if(screen){dpi=std::max(96,GetDeviceCaps(screen,LOGPIXELSX));ReleaseDC(hwnd,screen);}
+        dpi=cpv::ui::dpi_for(hwnd);viewerIcons.apply(hwnd,dpi);
 #ifdef CPV_EMBEDDED_GRAPHICS
         const wchar_t* labels[]={L"Zoom",L"Actual size / Fit",L"Previous",L"Slide show",L"Next",L"Rotate left",L"Rotate right"};
         for(unsigned i=0;i<7;++i){
@@ -837,10 +838,26 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         #endif
         layout(hwnd);DragAcceptFiles(hwnd,TRUE); return 0;
     }
+    case cpv::ui::dpi_changed:{
+        if(!lp||!HIWORD(wp))return 0;
+        dpi=HIWORD(wp);
+        const RECT suggested=*reinterpret_cast<const RECT*>(lp);
+        RECT bounds=suggested;
+        if(full){
+            MONITORINFO info{sizeof(info)};
+            if(GetMonitorInfoW(MonitorFromRect(&suggested,MONITOR_DEFAULTTONEAREST),&info))bounds=info.rcMonitor;
+        }
+        viewerIcons.apply(hwnd,dpi);
+        SetWindowPos(hwnd,nullptr,bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,
+            SWP_NOZORDER|SWP_NOACTIVATE);
+        layout(hwnd);clampPan(hwnd);
+        RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME|RDW_ALLCHILDREN);
+        return 0;
+    }
     case WM_GETMINMAXINFO:
         if(!full&&lp){
             RECT r{0,0,px(360),px(240)};
-            if(AdjustWindowRectEx(&r,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),GetMenu(hwnd)!=nullptr,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)))){
+            if(cpv::ui::frame(&r,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),GetMenu(hwnd)!=nullptr,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)),dpi)){
                 auto* info=reinterpret_cast<MINMAXINFO*>(lp);
                 info->ptMinTrackSize.x=std::max(info->ptMinTrackSize.x,r.right-r.left);
                 info->ptMinTrackSize.y=std::max(info->ptMinTrackSize.y,r.bottom-r.top);
@@ -2078,7 +2095,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
         }catch(...){return 23;}
     }
 #endif
-    SetProcessDPIAware();
+    cpv::ui::enable_dpi();
 #ifdef CPV_EMBEDDED_GRAPHICS
     INITCOMMONCONTROLSEX icc{sizeof(icc),ICC_WIN95_CLASSES};
     if(!InitCommonControlsEx(&icc))return 5;

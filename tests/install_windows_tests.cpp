@@ -338,7 +338,7 @@ int wmain(int argc,wchar_t** argv){try{
     require(version[3]>0,"four-component upgrade fixture");auto old_version=version;--old_version[3];
     fs::path previous_viewer_path,previous_setup_path;std::vector<std::uint8_t> old_viewer,old_setup;
     if(argc==7){
-        require(version==Version{0,0,5,2}&&old_version==Version{0,0,5,1},"published P6-to-P7 version boundary");
+        require(version==Version{0,0,5,3}&&old_version==Version{0,0,5,1},"published P6-to-P8 version boundary");
         previous_viewer_path=fs::absolute(argv[5]);previous_setup_path=fs::absolute(argv[6]);old_viewer=read_regular_file(previous_viewer_path);old_setup=read_regular_file(previous_setup_path);
     }else{old_viewer=older(viewer,old_version);old_setup=older(setup,old_version);}
     const auto old_hash=sha256(old_viewer),old_setup_hash=sha256(old_setup);Package old{{old_viewer,old_hash,old_version,viewer_filename},old_setup};validate_payload(old.viewer);

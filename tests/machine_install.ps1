@@ -26,7 +26,7 @@ function Assert-Binary([string]$root,[string]$name){
 }
 function Check-Registration([string]$root){
     Require ((Get-ItemPropertyValue -LiteralPath $machine -Name InstallDirectory) -ieq $root) 'Machine directory identity'
-    Require ((Get-ItemPropertyValue -LiteralPath $remove -Name DisplayVersion) -ceq '0.0.5.2') 'Machine uninstall entry version'
+    Require ((Get-ItemPropertyValue -LiteralPath $remove -Name DisplayVersion) -ceq '0.0.5.3') 'Machine uninstall entry version'
     Require (!(Test-Path -LiteralPath $user)) 'Unexpected user installation'
     Assert-Binary $root 'ClassicPhotoViewer.exe'
     Assert-Binary $root 'ClassicPhotoViewerSetup.exe'
@@ -68,5 +68,5 @@ Check-Removed
 Require (([IO.File]::ReadAllText($note) -ceq 'preserve me') -and @(Get-ChildItem -LiteralPath $custom -Force).Count -eq 1) 'Preserve unrelated data'
 Remove-Item -LiteralPath $note
 [IO.Directory]::Delete($custom)
-[ordered]@{status='PASS';revision=$env:GITHUB_SHA;version='0.0.5.2';scope='machine';previous='0.0.5.1';default_path=$default;custom_path=$custom;formats=$types;viewer_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoViewer.exe')).Hash;setup_sha256=(Get-FileHash $setup).Hash;thumbnail_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoThumbnail.dll')).Hash} | ConvertTo-Json | Set-Content (Join-Path $build 'machine-install.json') -Encoding UTF8
+[ordered]@{status='PASS';revision=$env:GITHUB_SHA;version='0.0.5.3';scope='machine';previous='0.0.5.1';default_path=$default;custom_path=$custom;formats=$types;viewer_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoViewer.exe')).Hash;setup_sha256=(Get-FileHash $setup).Hash;thumbnail_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoThumbnail.dll')).Hash} | ConvertTo-Json | Set-Content (Join-Path $build 'machine-install.json') -Encoding UTF8
 Write-Output 'Machine setup PASS including installed P6 Reload, custom Unicode path, opt-outs, selected formats, thumbnails, repair, uninstall and preservation'

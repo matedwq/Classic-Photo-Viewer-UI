@@ -1,4 +1,6 @@
 #include "update_test.hpp"
+#include "about_dialog.hpp"
+#include "dialog_geometry.hpp"
 #include "native_window_capture.hpp"
 #include "install_payload.hpp"
 #include "file_checksums.hpp"
@@ -92,7 +94,7 @@ std::vector<std::uint8_t> region(const Shot& shot,HWND dlg,HWND child){
     }return result;
 }
 void native_state(HWND dlg,HWND owner,const fs::path& path){
-    RECT client{},expected{0,0,285,205},url_client{};GetClientRect(dlg,&client);MapDialogRect(dlg,&expected);
+    RECT client{},expected{0,0,MulDiv(476,cpv::ui::dpi_for(dlg),96),MulDiv(260,cpv::ui::dpi_for(dlg),96)},url_client{};GetClientRect(dlg,&client);
     const auto url=GetDlgItem(dlg,ids::url);GetClientRect(url,&url_client);
     LOGFONTW font{},bold{};GetObjectW(reinterpret_cast<HFONT>(SendMessageW(dlg,WM_GETFONT,0,0)),sizeof(font),&font);GetObjectW(reinterpret_cast<HFONT>(SendMessageW(url,WM_GETFONT,0,0)),sizeof(bold),&bold);
     const std::wstring font_name(font.lfFaceName);
@@ -107,7 +109,7 @@ void native_state(HWND dlg,HWND owner,const fs::path& path){
         <<"\ndesktop_visible="<<IsWindowVisible(desktop)<<"\ndesktop_style="<<GetWindowLongPtrW(desktop,GWL_STYLE)<<"\ndesktop_own_visible="<<((GetWindowLongPtrW(desktop,GWL_STYLE)&WS_VISIBLE)!=0)
         <<"\nwindow_station="<<object_name(station)<<"\nwindow_station_flags_available="<<have_station_flags<<"\nwindow_station_flags="<<station_flags.dwFlags<<"\nwindow_station_visible="<<(have_station_flags&&(station_flags.dwFlags&WSF_VISIBLE)!=0)
         <<"\nthread_desktop="<<object_name(thread_desktop)<<"\nsession="<<session<<"\nstartup_flags="<<startup.dwFlags<<"\nstartup_show="<<startup.wShowWindow
-        <<"\nclient="<<client.right<<','<<client.bottom<<"\nexpected_dlu="<<expected.right<<','<<expected.bottom
+        <<"\nclient="<<client.right<<','<<client.bottom<<"\nexpected_pixels="<<expected.right<<','<<expected.bottom
         <<"\nfont="<<std::string(font_name.begin(),font_name.end())<<"\nfont_height="<<font.lfHeight
         <<"\nurl_style="<<GetWindowLongPtrW(url,GWL_STYLE)<<"\nurl_extended="<<GetWindowLongPtrW(url,GWL_EXSTYLE)
         <<"\nurl_client="<<url_client.right<<','<<url_client.bottom<<"\nurl_last="<<static_cast<short>(LOWORD(last))<<','<<static_cast<short>(HIWORD(last))
@@ -122,16 +124,16 @@ void native_state(HWND dlg,HWND owner,const fs::path& path){
 void verify_common(HWND dlg,HWND owner){
     require(!IsWindowEnabled(owner),"Update is modal and disables the viewer");
     require(has_visible_style(dlg),"native dialog manager shows the Update dialog independently of desktop visibility");
-    RECT client{},expected{0,0,285,205};GetClientRect(dlg,&client);MapDialogRect(dlg,&expected);require(client.right==expected.right&&client.bottom==expected.bottom,"native client is exactly 285x205 DLU");
+    RECT client{},expected{0,0,MulDiv(476,cpv::ui::dpi_for(dlg),96),MulDiv(260,cpv::ui::dpi_for(dlg),96)};GetClientRect(dlg,&client);require(client.right==expected.right&&client.bottom==expected.bottom,"native client is exactly 476x260 logical pixels");
     const auto font=reinterpret_cast<HFONT>(SendMessageW(dlg,WM_GETFONT,0,0));LOGFONTW logical{};require(GetObjectW(font,sizeof(logical),&logical)!=0&&std::wstring(logical.lfFaceName)==L"Segoe UI","native Segoe UI dialog font");
-    require(text(dlg,ids::version)==L"Version "+std::wstring(cpv::version_text)+L"\r\n"+cpv::build_text,"header remains the running version and AMD64 build");
+    require(text(dlg,ids::version)==L"Version "+std::wstring(cpv::version_text)+L"   \u00b7   "+cpv::build_text,"header remains the running version and AMD64 build");
     require(text(dlg,IDCANCEL)==L"Close","fixed Close caption");
     const auto url=GetDlgItem(dlg,ids::url);const auto style=GetWindowLongPtrW(url,GWL_STYLE),extended=GetWindowLongPtrW(url,GWL_EXSTYLE);
     wchar_t cls[64]{};GetClassNameW(url,cls,64);require(std::wstring(cls)==L"Edit"&&(style&ES_READONLY)&&!(style&WS_BORDER)&&!(extended&WS_EX_CLIENTEDGE),"URL is selectable read-only native EDIT without field border");
     require((style&ES_MULTILINE)&&!(style&(WS_HSCROLL|WS_VSCROLL|ES_AUTOHSCROLL)),"URL wraps without hidden horizontal overflow");
-    LOGFONTW bold{};require(GetObjectW(reinterpret_cast<HFONT>(SendMessageW(url,WM_GETFONT,0,0)),sizeof(bold),&bold)!=0&&bold.lfWeight==FW_BOLD&&!bold.lfUnderline,"URL uses bold text without underline");
+    LOGFONTW bold{};require(GetObjectW(reinterpret_cast<HFONT>(SendMessageW(url,WM_GETFONT,0,0)),sizeof(bold),&bold)!=0&&bold.lfWeight==FW_NORMAL&&!bold.lfUnderline,"URL uses regular text without underline");
     const auto dc=GetDC(url);const auto brush=SendMessageW(dlg,WM_CTLCOLORSTATIC,reinterpret_cast<WPARAM>(dc),reinterpret_cast<LPARAM>(url));
-    require(GetTextColor(dc)==RGB(0,0,128)&&GetBkColor(dc)==GetSysColor(COLOR_3DFACE)&&brush==reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_3DFACE)),"URL navy text painted directly on dialog background");ReleaseDC(url,dc);
+    require(GetTextColor(dc)==RGB(28,66,100)&&GetBkColor(dc)==GetSysColor(COLOR_3DFACE)&&brush==reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_3DFACE)),"URL navy text painted directly on dialog background");ReleaseDC(url,dc);
     require(text(dlg,ids::url)==L"https://github.com/matedwq/Classic-Photo-Viewer-UI","exact repository URL");
     RECT url_rect{},copy_rect{},url_client{};GetWindowRect(url,&url_rect);GetWindowRect(GetDlgItem(dlg,ids::copy),&copy_rect);GetClientRect(url,&url_client);
     require(copy_rect.left>url_rect.right&&text(dlg,ids::copy)==L"Copy","Copy sits to the right of the repository URL");
@@ -225,7 +227,9 @@ void happy(HWND owner,const fs::path& output,const std::vector<std::uint8_t>& pa
         if(stage==0&&state.phase()==Phase::idle)native_state(dlg,owner,output/L"native-state.txt");
         deadline(begin);verify_common(dlg,owner);
         if(stage==0&&state.phase()==Phase::idle){capture(dlg,output/L"idle.bmp");require(data->metadata_requests==0&&data->asset_requests==0,"opening the dialog makes zero requests");verify_clipboard(dlg);++stage;click(dlg,ids::check);}
-        else if(stage==1&&state.phase()==Phase::available){require(data->metadata_requests==1&&data->asset_requests==0,"explicit check only downloads metadata");require(text(dlg,ids::action)==L"Download&&Install"&&IsWindowEnabled(GetDlgItem(dlg,ids::action)),"available action exact native caption");GetWindowRect(GetDlgItem(dlg,ids::action),&button);RECT version{},indicator{};GetWindowRect(GetDlgItem(dlg,ids::new_version),&version);GetWindowRect(GetDlgItem(dlg,ids::indicator),&indicator);require(version.right<indicator.left&&indicator.right<button.left,"indicator is between version and the unchanged action rectangle");capture(dlg,output/L"available.bmp");++stage;click(dlg,ids::action);}
+        else if(stage==1&&state.phase()==Phase::available){require(data->metadata_requests==1&&data->asset_requests==0,"explicit check only downloads metadata");require(text(dlg,ids::action)==L"Download&&Install"&&IsWindowEnabled(GetDlgItem(dlg,ids::action)),"available action exact native caption");GetWindowRect(GetDlgItem(dlg,ids::action),&button);RECT version{},indicator{};GetWindowRect(GetDlgItem(dlg,ids::new_version),&version);GetWindowRect(GetDlgItem(dlg,ids::indicator),&indicator);require(version.right<indicator.left&&indicator.right<button.left,"indicator is between version and the unchanged action rectangle");cpv::dialog_test::matrix(dlg,ids::name,ids::check,[dlg](int d){return SendMessageW(dlg,cpv::ui::refresh,d,0)!=0;},require);
+            GetWindowRect(GetDlgItem(dlg,ids::action),&button);
+            capture(dlg,output/L"available.bmp");++stage;click(dlg,ids::action);}
         else if((stage==2||stage==3)&&state.phase()==Phase::downloading){require(!IsWindowEnabled(GetDlgItem(dlg,ids::action))&&IsWindowEnabled(GetDlgItem(dlg,ids::new_version)),"only the downloading action is gray; version stays enabled");require(*launches==0,"download never launches the installer");const auto shot=capture(dlg,output/(stage==2?L"downloading.bmp":L"downloading-next.bmp"));const auto pixels=region(shot,dlg,GetDlgItem(dlg,ids::indicator));if(stage==2)spinner=pixels;else require(spinner!=pixels,"small native spinner animates between frames");++stage;}
         else if(stage>=3&&state.phase()==Phase::ready){
             require(stage==4,"download exposes observable animated state");require(text(dlg,ids::action)==L"Reload"&&IsWindowEnabled(GetDlgItem(dlg,ids::action)),"verified download enables Reload");RECT current{};GetWindowRect(GetDlgItem(dlg,ids::action),&current);require(EqualRect(&button,&current)!=FALSE,"Reload uses the identical button rectangle");require(*launches==0&&!proceeded,"ready state never applies automatically");
@@ -294,6 +298,12 @@ int run_probe(int argc,wchar_t** argv){try{
     require(pe.machine==0x8664&&pe.subsystem==2&&!pe.is_dll&&pe.file_version==cpv::install::Version{9,8,7,6}&&pe.original_filename==cpv::install::setup_filename,"test download is a genuine inert AMD64 Setup PE");
     const auto directories_before=staging_directories();WNDCLASSW cls{};cls.lpfnWndProc=owner_proc;cls.hInstance=GetModuleHandleW(nullptr);cls.hIcon=LoadIconW(cls.hInstance,MAKEINTRESOURCEW(101));require(cls.hIcon!=nullptr,"load the original product icon for native Update captures");cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.hbrBackground=GetSysColorBrush(COLOR_WINDOW);cls.lpszClassName=L"CPVUpdateQualificationOwner";require(RegisterClassW(&cls)!=0,"register native probe owner");
     const auto owner=CreateWindowW(cls.lpszClassName,L"Native Update qualification",WS_OVERLAPPEDWINDOW,80,80,800,600,nullptr,nullptr,cls.hInstance,nullptr);require(owner!=nullptr,"create native probe owner");ShowWindow(owner,SW_SHOW);UpdateWindow(owner);
+    static fs::path about_output=output/L"about.bmp";
+    cpv::about_detail::capture_probe=[](HWND dlg){
+        cpv::dialog_test::matrix(dlg,cpv::about_detail::Name,IDOK,[dlg](int d){return SendMessageW(dlg,cpv::ui::refresh,d,0)!=0;},require);
+        capture(dlg,about_output);
+    };
+    require(cpv::show_about(owner,true),"About content, focus, selection and DPI");
     no_update(owner,output,payload);verify_staging(directories_before,output,"inline no-update result");
     happy(owner,output,payload);verify_staging(directories_before,output,"explicit test-only Reload");
     failure_retry(owner,payload);verify_staging(directories_before,output,"metadata retry");
@@ -307,7 +317,7 @@ int run_probe(int argc,wchar_t** argv){try{
     std::vector<std::uint8_t> not_pe(512,0);not_pe[0]='M';not_pe[1]='Z';download_rejected(owner,fixture(not_pe),"malformed PE rejected before Reload");verify_staging(directories_before,output,"malformed PE rejection");
     for(unsigned iteration=0;iteration<12;++iteration){auto data=fixture(payload);ids::Hooks hooks;hooks.transport=std::make_shared<FakeTransport>(data);hooks.pump=[&](HWND dlg,const State& state){require(state.phase()==Phase::idle&&data->metadata_requests==0&&data->asset_requests==0,"reopen is idle with no stale completion or automatic network");click(dlg,IDCANCEL);};require(ids::show(owner,L"",std::move(hooks)),"repeated open/close");drain();}
     DestroyWindow(owner);UnregisterClassW(cls.lpszClassName,cls.hInstance);require(cpv::snapshot_file(fixture_path)==before&&cpv::install::sha256(load(fixture_path))==payload_sha,"all fake transport inputs remain byte-identical");require(staging_directories()==directories_before,"cancelled and test-only downloads leave no staging directory");
-    std::ofstream report(output/L"report.json");report<<"{\"status\":\"PASS\",\"checks\":"<<checks<<",\"captured_states\":[\"idle\",\"up_to_date\",\"available\",\"downloading\",\"ready\",\"starting\"],\"native_width_dlu\":285,\"native_height_dlu\":205,\"fixture_sha256\":\""<<payload_sha<<"\",\"fixture_bytes\":"<<payload.size()<<",\"explicit_reload_launches\":1,\"owner_close_requests\":"<<owner_closes<<",\"readiness_caption_checked\":true,\"rejected_reload_attempts\":2,\"cancelled_reload_waits\":1,\"automatic_network_on_open\":0,\"real_network_requests\":0,\"repeated_open_close\":12,\"input_unchanged\":true,\"worker_drained\":true,\"staging_clean\":true}\n";require(static_cast<bool>(report),"write native UI qualification report");
+    std::ofstream report(output/L"report.json");report<<"{\"status\":\"PASS\",\"checks\":"<<checks<<",\"captured_states\":[\"idle\",\"up_to_date\",\"available\",\"downloading\",\"ready\",\"starting\"],\"width_at_96_dpi\":476,\"height_at_96_dpi\":260,\"fixture_sha256\":\""<<payload_sha<<"\",\"fixture_bytes\":"<<payload.size()<<",\"explicit_reload_launches\":1,\"owner_close_requests\":"<<owner_closes<<",\"readiness_caption_checked\":true,\"rejected_reload_attempts\":2,\"cancelled_reload_waits\":1,\"automatic_network_on_open\":0,\"real_network_requests\":0,\"repeated_open_close\":12,\"input_unchanged\":true,\"worker_drained\":true,\"staging_clean\":true}\n";require(static_cast<bool>(report),"write native UI qualification report");
     std::cout<<"update_dialog_probe: "<<checks<<" checks PASS\n";return 0;
 }catch(const std::exception& error){
     std::cerr<<"update_dialog_probe: "<<error.what();if(!last_failure.empty())std::cerr<<" ("<<last_failure<<')';std::cerr<<'\n';
@@ -315,6 +325,7 @@ int run_probe(int argc,wchar_t** argv){try{
     return 1;
 }}
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
+    cpv::ui::enable_dpi();
     int argc=0;auto** argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(!argv)return 2;
     const int result=run_probe(argc,argv);LocalFree(argv);return result;
 }

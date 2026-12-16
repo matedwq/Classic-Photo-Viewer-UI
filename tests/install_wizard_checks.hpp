@@ -1,5 +1,6 @@
 #pragma once
 #include "setup_dialog.hpp"
+#include "dialog_geometry.hpp"
 #include "native_window_capture.hpp"
 
 namespace wizard_test {
@@ -32,6 +33,10 @@ inline INT_PTR CALLBACK dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp){
         check(visible(next_id)&&!visible(formats_list),"First page visibility");
         check(!visible(remove_id),"Fresh install has no uninstall action");
         check(visible(browse_id)&&IsWindowEnabled(GetDlgItem(window,browse_id)),"folder picker visible");
+        auto grid=[&]{
+            cpv::dialog_test::matrix(window,heading_id,IDCANCEL,[&](int d){return arrange(window,probe,d);},check);
+        };
+        grid();
         screenshot(L"folder.bmp");
         wchar_t original[256]{};GetDlgItemTextW(window,folder_path,original,256);
         check(probe.location==original,"Program Files default");
@@ -41,7 +46,7 @@ inline INT_PTR CALLBACK dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp){
         SetDlgItemTextW(window,folder_path,chosen);click(next_id);
         const auto list=GetDlgItem(window,formats_list);
         check(visible(formats_list)&&visible(back_id)&&visible(IDOK)&&visible(IDCANCEL)&&!visible(next_id),"Second page actions");
-        check(Header_GetItemCount(ListView_GetHeader(list))==1,"Single column required");
+        check(Header_GetItemCount(ListView_GetHeader(list))==2,"Aligned extension and description in one scrolling list");
         const auto count=static_cast<int>(cpv::registered_formats.size());
         check(ListView_GetItemCount(list)==count,"Association inventory");
         int jpg=-1;
@@ -49,15 +54,20 @@ inline INT_PTR CALLBACK dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp){
             check(ListView_GetCheckState(list,i)!=FALSE,"Initially checked");
             if(cpv::registered_formats[i].extension==L".jpg")jpg=i;
         }
+        auto count_text=[&]{wchar_t t[80]{};GetDlgItemTextW(window,count_id,t,80);return std::wstring(t);};
+        check(count_text()==L"15 of 15 selected","Initial format count");
+        grid();
         screenshot(L"associations.bmp");
         check(ListView_EnsureVisible(list,count-1,FALSE)!=FALSE,"last extension reachable by scrolling");
         check(jpg>=0,"Missing JPG entry");
         click(clear_all);
         for(int i=0;i<count;++i)check(!ListView_GetCheckState(list,i),"Clear all");
+        check(count_text()==L"0 of 15 selected","Cleared count");
         click(select_all);
         for(int i=0;i<count;++i)check(ListView_GetCheckState(list,i)!=FALSE,"Select all");
         click(clear_all);
         ListView_SetCheckState(list,jpg,TRUE);
+        check(count_text()==L"1 of 15 selected","One selection count");
         click(back_id);
         check(!visible(formats_list)&&visible(next_id),"Back to folder");
         GetDlgItemTextW(window,folder_path,original,256);
@@ -106,7 +116,7 @@ inline void run(){
         Request request;
         Probe probe;
         probe.request=&request;probe.cancel=cancel;probe.thumbnail=true;
-        probe.heading=L"Classic Photo Viewer 0.0.5.2 (x64)";probe.location=L"C:\\Program Files\\ClassicPhotoViewer";
+        probe.heading=L"Classic Photo Viewer 0.0.5.3 (x64)";probe.location=L"C:\\Program Files\\ClassicPhotoViewer";
         const auto result=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),
             reinterpret_cast<const DLGTEMPLATE*>(bytes.data()),nullptr,dispatch,
             reinterpret_cast<LPARAM>(static_cast<SetupDialog*>(&probe)));

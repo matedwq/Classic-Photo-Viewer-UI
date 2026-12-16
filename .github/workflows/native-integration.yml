@@ -4,6 +4,7 @@ name: Focused native installation updates and thumbnails
     branches:
     - P6_P7_native_integration
     - P7_thumbnail_prequalification
+    - P8_ui_scaling
     paths-ignore:
     - docs/**
     - README.md
