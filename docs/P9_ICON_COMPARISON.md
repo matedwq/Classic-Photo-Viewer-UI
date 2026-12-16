@@ -2,13 +2,13 @@
 
 [Windows AMD64 Release results](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49847912776/job/153598868902) · [Revision](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/dbc263c23bf470507e6ef52df3ca300ee3e7475d682625418b97390c799b622f) · [P9 plan](P9_VECTOR_UI.md)
 
-Both designs were measured on the same Windows runner with MSVC, /O2, /MT and /fp:strict. Only tests and comparison assets were built. The approved application design remains variant 3. The viewer and Setup still ship the 0.0.5.3 icon pending P9.4.
+Both designs were measured on the same Windows runner with MSVC, /O2, /MT and /fp:strict. Only tests and comparison assets were built. The approved application design remains variant 3. The comparison predates [P9.4](P9_VECTOR_UI.md), which uses the approved 50-frame variant 3 in both development executables.
 
 ## Findings
 
 In the 19-frame probes, creating the 80 and 160 px pair on demand took a combined 9.185 ms for variant 2 after source initialization and 15.180 ms for variant 3. Loading a prepared 80 and 160 px pair from the EXE took about 0.721 ms and 0.734 ms respectively. These are sums of individual medians. The 0.013 ms gap between the loading results is too small to pick an overall winner from one run. Prefer prebuilt frames and retain the window handles until their sizes change.
 
-The 19-frame collection covers both viewer handles at 12 of the 17 tested 25-point scale steps from 100% through 500%. The expanded 50-frame experiment covers all tested sizes including intermediate shell estimates and four custom DPI values. It adds 185,856 bytes to the 19-frame vector resource probe. For a smaller binary, target common sizes and use a cached fallback for other DPI requests. Neither experiment changes the production resource list.
+The 19-frame collection covers both viewer handles at 12 of the 17 tested 25-point scale steps from 100% through 500%. The expanded 50-frame experiment covers all tested sizes including intermediate shell estimates and four custom DPI values. It adds 185,856 bytes to the 19-frame vector resource probe. For a smaller binary, target common sizes and use a cached fallback for other DPI requests. The 50-frame set was subsequently approved for P9.4.
 
 ## Footprint in bytes
 

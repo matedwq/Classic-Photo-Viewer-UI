@@ -1,10 +1,10 @@
 # Classic Photo Viewer UI — development
 
-## 0.0.5.4 — P9.3 vector icon module complete · 2026-12-16
+## 0.0.5.4 — P9.4 executable icons complete · 2026-12-16
 
-[Development plan](docs/PROJECT_PLAN.md#0054--vector-graphics-and-dpi) · [Measurements and artwork studies](docs/P9_VECTOR_UI.md) · [Windows and Linux checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49845610747)
+[Development plan](docs/PROJECT_PLAN.md#0054--vector-graphics-and-dpi) · [Measurements and artwork studies](docs/P9_VECTOR_UI.md) · [Windows integration](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49850221389) · [Windows and Linux checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49850220703)
 
-The toolbar and fully vector icon 3 are approved. The C++ icon module passed 274 checks on Windows and Linux, including a separate sanitized Linux run. P9.4 will generate executable resources and connect per-window icons. Measurements favor preparing standard sizes ahead of time and reusing rendered graphics. Keep all artwork in C++. The 0.0.5.4 plan includes vector graphics, per-monitor scaling and a two-sentence error in the photo area for unsupported or damaged images. Keep the installed Setup executable for Windows maintenance. The current stable release remains 0.0.5.3. JPEG XL follows P9.
+Viewer and Setup now embed the approved third icon in 50 sizes. The C++ generator runs at build time only. Both clean and development Windows builds passed resource checks. The next stage is P9.5, the vector toolbar. Keep all artwork in C++. The 0.0.5.4 plan includes vector graphics, per-monitor scaling and a two-sentence error in the photo area for unsupported or damaged images. Keep the installed Setup executable for Windows maintenance. The current stable release remains 0.0.5.3. JPEG XL follows P9.
 
 ## 0.0.5.3 Stable — 2026-12-16
 

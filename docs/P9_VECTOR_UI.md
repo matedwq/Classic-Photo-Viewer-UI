@@ -2,17 +2,50 @@
 
 2026-12-16 · [Project plan](PROJECT_PLAN.md#0054--vector-graphics-and-dpi) · [Stable 0.0.5.3](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.3) · [Windows measurements](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49837220658)
 
-P9.1 through P9.3 are complete. Production remains at 0.0.5.3. The owner approved the normal toolbar and fully vector icon 3. All artwork, including the studies, lives in C++ source and headers. The existing RC template references a build output only.
+P9.1 through P9.4 are complete in development. The published release is still 0.0.5.3. The owner approved the normal toolbar and fully vector icon 3. All artwork, including the studies, lives in C++ source and headers. The existing RC template references a build output only.
 
-[Hybrid vs fully vector comparison](P9_ICON_COMPARISON.md) covers generation, loading compiled 19-frame and 50-frame resources and the exact viewer sizes at 21 DPI profiles. The expanded set is an experiment for P9.4.
+[Hybrid vs fully vector comparison](P9_ICON_COMPARISON.md) covers generation, loading compiled 19-frame and 50-frame resources and the exact viewer sizes at 21 DPI profiles. The owner approved the expanded set for P9.4.
+
+## P9.4 — executable resources and per-window icons
+
+The owner selected the fully vector landscape (variant 3) and 50 ready sizes. The [native generator](../src/emit_app_icon.cpp) runs as a separate build tool. It draws the [C++ geometry](../src/app_icon_mesh.hpp), encodes each result as an [RGBA PNG](../src/icon_encode.hpp), decodes it back and compares every BGRA byte. CMake replaces the ICO only after successful generation. Both application executables consume the same resource group 101. The generator, vector mesh and test-only legacy icon are excluded from the runtime targets. No external image file needs to be installed.
+
+| Density group | Square frames in pixels |
+| --- | --- |
+| 16–32 | 16, 18, 20, 22, 24, 26, 27, 28, 30, 32 |
+| 33–64 | 33, 35, 36, 39, 40, 42, 43, 44, 45, 48, 51, 52, 54, 56, 59, 60, 64 |
+| 65–128 | 66, 68, 72, 76, 78, 80, 84, 88, 90, 96, 102, 104, 108, 112, 114, 120, 128 |
+| 129–256 | 136, 144, 152, 160, 192, 256 |
+
+[Window handling](../src/dialog_style.hpp) uses only Win32 resource loads. The viewer, Update, About and Setup request both icon sizes. Each window retains its current small and large handles and replaces only the sizes that changed. A failed load preserves the previous pair. Windows scales an existing frame for sizes outside the table. The independent Checksums and Properties symbols also avoid re-creation at unchanged DPI.
+
+### Build verification
+
+[Source revision](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/f398b9d5e30945dfa97a6de65ebeead6856b52ecc9a4a038e954b5f41e432ac6) · [Clean build](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49850221389/job/153607170808) · [Windows integration](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49850221389/job/153607171435) · [Windows and Linux rasterizer checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49850220703)
+
+The clean build used 310 files. [Resource checks](../tools/verify_icon.cpp) compare directory metadata and the payload of each frame, load all 50 sizes with USER32 and extract the shell icon for both files. The Release link map check uses the build tool as a positive control and rejects generator or rasterizer objects in Viewer and Setup.
+
+| Windows AMD64 file | 0.0.5.3 bytes | P9.4 bytes | Growth |
+| --- | ---: | ---: | ---: |
+| ClassicPhotoViewer.exe | 2,055,680 | 2,318,848 | 257 KiB |
+| ClassicPhotoViewerSetup.exe | 3,873,280 | 4,398,592 | 513 KiB |
+| ClassicPhotoThumbnail.dll | 1,096,704 | 1,096,704 | 0 |
+
+Setup has its own group resource and embeds a viewer payload. The size differences are for the complete binaries. These are development measurements and will be revisited after toolbar integration.
+
+The generated ICO contains 373,928 bytes. Two Windows generations and both Linux generations produced SHA-256 `6f09717d12c27fb43a4db012946aff6ba10ab78ac5cd1328ad1f0640f3b19140`. It also matches the approved 50-frame variant 3 comparison output.
+
+All six focused Windows tests passed. They cover resource and shell extraction in the viewer and installer, the viewer's [DPI message test](../tests/p9_viewer_icons.cpp), rasterizer checks, the isolated Windows installer suite and the update dialog. The [dialog matrix](../tests/dialog_geometry.hpp) checks both handles and their reuse in About, Update and both installation pages. A separate visual probe passed. The viewer DPI test exercised 21 covered profiles and three extra requests, repeating each pair and checking for USER/GDI growth across four cycles after warm-up. These are injected DPI messages and programmatic layout changes. Live mixed-monitor and Windows 10/11 scaling checks remain in P9.7.
+
+The portable test target passed 546 checks per run on Windows x64, Linux x64 and a Linux build with AddressSanitizer, UndefinedBehaviorSanitizer and leak detection. The 0.0.5.4 build is for development. P9.5 integrates the toolbar and P9.9 qualifies the complete release.
 
 ## P9.3 — production icon module and UI costs
 
 [Checked revision](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/aa2b7c16ead4fc9f9728b914b265b72ea68ba9e144e8c3c1871ceecbe2133428) · [Windows measurements](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49845610747/job/153590657128) · [Linux tests](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49845610747/job/153590657765)
 
-[cpv_app_icon](../src/app_icon.hpp) generates the approved third design directly from the C++ landscape mesh, with transparent straight BGRA output. The supported range is 16–1024 pixels. Below 64 px the [renderer](../src/app_icon.cpp) positions the rim and brackets on pixel boundaries and remaps the same landscape into the adjusted interior. At larger sizes the master geometry remains in 256-unit design space. Sampling density drops with increasing size. The viewer and Setup still use the P8 resource until P9.4.
+[cpv_app_icon](../src/app_icon.hpp) generates the approved third design directly from the C++ landscape mesh, with transparent straight BGRA output. The supported range is 16–1024 pixels. Below 64 px the [renderer](../src/app_icon.cpp) positions the rim and brackets on pixel boundaries and remaps the same landscape into the adjusted interior. At larger sizes the master geometry remains in 256-unit design space. Sampling density drops with increasing size. This was an independent generator at P9.3. P9.4 connects its output to both executables.
 
-The [tests](../tests/p9_vector_tests.cpp) passed all 274 counted checks in each of three runs. These comprised Windows AMD64 Release, Linux x64 Release and Linux with ASan, UBSan and leak detection. Coverage includes 19 planned resource sizes, 23 additional sizes through 1024 px, invalid size rejection, optical contrast, symmetry, transparent pixels, mesh coverage, repeatability and 16 normal toolbar layouts. Visual inspection included 16, 20, 24, 28, 32, 40, 48, 80 and 256 px.
+The [P9.3 tests](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/aa2b7c16ead4fc9f9728b914b265b72ea68ba9e144e8c3c1871ceecbe2133428/tests/p9_vector_tests.cpp) passed all 274 counted checks in each of three runs. These comprised Windows AMD64 Release, Linux x64 Release and Linux with ASan, UBSan and leak detection. Coverage includes 19 planned resource sizes, 23 additional sizes through 1024 px, invalid size rejection, optical contrast, symmetry, transparent pixels, mesh coverage, repeatability and 16 normal toolbar layouts. Visual inspection included 16, 20, 24, 28, 32, 40, 48, 80 and 256 px.
 
 ### Single-threaded graphics work on Windows
 
@@ -42,7 +75,7 @@ P8 measures the background and seven controls after atlas decoding. Reuse skips 
 
 The vertex and triangle arrays occupy 153,580 bytes in the test build. All 19 raw BGRA outputs together would need 855,744 bytes. They are generated individually. The [link probe](../tests/p9_size.cpp) built two small Windows executables with the same compiler settings. The base was 109,568 bytes. Calling the icon renderer produced 308,224 bytes, an incremental 198,656 bytes (194 KiB) including pulled-in code, mesh and alignment. This is an isolated link comparison. The final viewer and Setup delta depends on shared code, compressed resources and which legacy assets are removed.
 
-- P9.4 should generate the 19 standard ICO frames at build time. Load exact frames for matching DPI. Reuse window handles while sizes remain unchanged. For uncovered sizes render only on a miss, outside paint handling, and retire owned handles safely.
+- The initial 19-size proposal was expanded to 50 after comparison. For sizes beyond the table P9.4 delegates resampling to Windows.
 - P9.5 should prepare standard panel sizes and reusable states outside paint handling. Evaluate build-time storage against first paint and file size. Hover and press should update only the affected control. Avoid full vector builds on every mouse event, photo change or WM_PAINT.
 - P9.8 must compare actual first draw, DPI changes, state transitions, redraw cost, temporary and retained bytes, handle counts and final executable sizes against the P8 release before asserting a speed or size improvement.
 
@@ -89,7 +122,7 @@ The [qualified build](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions
 - [Embedded art](../src/embedded_graphics.cpp) inflates 341952 bytes to 637023 bytes of packed PNG data. There are 119 entries and 114 unique offset/length pairs. Both [toolbar sets](../src/toolbar_art.hpp) together reference 26 entries with 189762 bytes of PNG data. The `--graphics-preview` path can address the entire collection. Account for that path and its tests before removing assets.
 - Each set has five panel pieces, seven controls and an alternate fit glyph. The 96 DPI source is 310 × 51 and the 120 DPI source is 386 × 64. Above the respective native sizes [paintPanel](../src/main.cpp) uses clamped cubic interpolation and eight bounded tile slots. An existing tile saves filtering work. The code still recomposes its source before testing the cache. P9.8 should test the key earlier and invalidate on size, DPI, palette, state and glyph changes.
 - [Icon generation](../src/emit_app_icon.cpp) expands 86446 bytes to a 113342-byte ICO during the build. Both PE group resources (ID 101) have 16 entries. Sizes 16, 24, 32, 48 and 64 are present at 4, 8 and 32 bits. Size 256 is 32-bit. The current [window icon code](../src/dialog_style.hpp) requests scaled 16 and 32 pixel handles, so 125% needs 20 and 40, while 175% needs 28 and 56. Neither pair has exact source frames.
-- P9.4 will generate sizes 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 112, 128, 144, 160, 192 and 256 at 32 bits with alpha. For each window create exact-size handles from geometry, send WM_SETICON for both sizes and retire old handles safely. Include Viewer, Setup, Update and About. Preserve the distinct Checksums and Properties symbols.
+- The original P9.1 design listed 19 sizes. The approved 50-frame set above supersedes it. Checksums and Properties keep their own semantic symbols.
 - [Setup registration](../src/install_engine.cpp) sets UninstallString, QuietUninstallString and ModifyPath using the installed Setup. Keep the installed executable across upgrades. No maintenance migration is planned.
 - [Explicit open](../src/main.cpp) currently calls MessageBoxW when load fails outside quiet mode. P9.6a will paint the exact [approved two sentences](PROJECT_PLAN.md#0054--vector-graphics-and-dpi) in viewRect. Exercise file picker, Unicode drops, command-line and associated files, repeated bad files, a valid file after a bad one and a bad file after an animation. Avoid stale frames or actions on hidden photos. Quiet probes must preserve the previous image and animation state. Other errors retain their existing handling.
 
