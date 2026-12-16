@@ -1,8 +1,49 @@
 # P9 — Classic Photo Viewer 0.0.5.4 vector graphics and DPI
 
-2026-12-16 · [Project plan](PROJECT_PLAN.md#0054--vector-graphics-and-dpi) · [Stable 0.0.5.3](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.3) · [Windows measurements](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49837220658)
+2026-12-16 · [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.4) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/33d240aca3377e65bb3f400b546ed11f48fe5deda46744084a4b25cdc4e972c4) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49857626834) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49874117062)
 
-P9.1 through P9.4 are complete in development. The published release is still 0.0.5.3. The owner approved the normal toolbar and fully vector icon 3. All artwork, including the studies, lives in C++ source and headers. The existing RC template references a build output only.
+## P9.5 through P9.9 — release verification
+
+The approved [C++ toolbar](../src/toolbar_shapes.hpp), [dialog artwork](../src/control_art.cpp) and landscape icon 3 are build inputs. The viewer carries a 799,847-byte lossless resource with 210 PNG images, including normal panels, alternate zoom controls and eight symbols for each of 21 profiles. Both executables carry the same 50-size icon. No external image files are required. The installed Setup binary remains available for maintenance.
+
+[Windows clean build and link maps](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49856400062) verified the resources, excluded the generators from the applications and checked window icons. [Windows and Linux resource checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49855249850) exercised 672 button states, 168 symbols, eight custom DPI requests and sanitizer builds. An independent check matched the viewer's panel resource against Linux and decoded all 210 PNGs. All 50 embedded icon frames in each program match the approved ICO.
+
+[Windows integration](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49856400157) covered Unicode drag and drop, a corrupt BMP, an unsupported extension, recovery and quiet navigation. The photo area displays the following message without a modal warning.
+
+> Cannot open image.  
+> The image may be damaged, unsupported, or exceed memory limits.
+
+The visual checks passed eight resize and DPI combinations and eight fullscreen and zoom combinations. The icon probe sent 24 DPI requests. Dialog tests applied simulated scales through 500% and checked calculated work areas through 15360 × 8640. Real mixed-monitor moves and physical 16K displays were not tested.
+
+### Windows measurements
+
+The Windows runner alternated the published 0.0.5.3 viewer and the 0.0.5.4 candidate. Medians exclude the first run of each executable and include ten launches each. Input idle is a startup proxy. Load time for an image and display presentation latency are outside this measurement.
+
+| Metric | 0.0.5.3 | 0.0.5.4 |
+| --- | ---: | ---: |
+| Viewer bytes | 2,055,680 | 2,775,040 |
+| Setup bytes | 3,873,280 | 4,855,808 |
+| Time to input idle | 54.80 ms | 40.33 ms |
+| Private bytes at idle | 5,808,128 | 5,175,296 |
+| Process handles at idle | 161 | 165 |
+
+The following samples come from the integration run. The drawing probe uses a memory DC. The full panel column averages 100 blits. The button column averages 400 changes across the four states of the central button.
+
+| Scale | Cached pixels in bytes | Prepare | First panel | Repeated panel | Single button |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100% | 194,232 | 1.12 ms | 1.85 ms | 1.90 ms | 0.024 ms |
+| 200% | 756,016 | 3.93 ms | 0.18 ms | 0.15 ms | 0.134 ms |
+| 500% | 4,761,088 | 22.26 ms | 1.76 ms | 1.42 ms | 0.122 ms |
+
+These measurements depend on the GDI path and runner. The 100% panel blit took longer than the 200% blit in both focused jobs. Do not extrapolate linearly. At 500% the separate resource job measured 30.24 ms to prepare and 0.271 ms per button. The application caches only the current panel profile and palette. Repeated captures kept the GDI object count at 26. The earlier P9.1 CPU measurements exclude GDI and cover a different workload.
+
+### Final builds
+
+The full run passed 143 Linux and 148 Windows native tests plus the separate thumbnail and instrumented suites. The Windows upgrade tests covered versions 0.0.5.1, 0.0.5.2 and 0.0.5.3, selected associations, thumbnails, custom paths, repair and uninstall. The final tree contains 315 checked files. See the [release record](../tests/native_release_stage.json) for identities and file hashes.
+
+The [independent publication audit](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49873827732) pinned the production commit and all five files. After publication the tag and main matched that commit. All five assets matched the audited sizes and SHA-256 hashes.
+
+## Earlier development milestones
 
 [Hybrid vs fully vector comparison](P9_ICON_COMPARISON.md) covers generation, loading compiled 19-frame and 50-frame resources and the exact viewer sizes at 21 DPI profiles. The owner approved the expanded set for P9.4.
 
@@ -37,7 +78,7 @@ The generated ICO contains 373,928 bytes. Two Windows generations and both Linux
 
 All six focused Windows tests passed. They cover resource and shell extraction in the viewer and installer, the viewer's [DPI message test](../tests/p9_viewer_icons.cpp), rasterizer checks, the isolated Windows installer suite and the update dialog. The [dialog matrix](../tests/dialog_geometry.hpp) checks both handles and their reuse in About, Update and both installation pages. A separate visual probe passed. The viewer DPI test exercised 21 covered profiles and three extra requests, repeating each pair and checking for USER/GDI growth across four cycles after warm-up. These are injected DPI messages and programmatic layout changes. Live mixed-monitor and Windows 10/11 scaling checks remain in P9.7.
 
-The portable test target passed 546 checks per run on Windows x64, Linux x64 and a Linux build with AddressSanitizer, UndefinedBehaviorSanitizer and leak detection. The 0.0.5.4 build is for development. P9.5 integrates the toolbar and P9.9 qualifies the complete release.
+The portable test target passed 546 checks per run on Windows x64, Linux x64 and a Linux build with AddressSanitizer, UndefinedBehaviorSanitizer and leak detection. This development build preceded toolbar integration and the final P9.9 checks.
 
 ## P9.3 — production icon module and UI costs
 
@@ -76,8 +117,8 @@ P8 measures the background and seven controls after atlas decoding. Reuse skips 
 The vertex and triangle arrays occupy 153,580 bytes in the test build. All 19 raw BGRA outputs together would need 855,744 bytes. They are generated individually. The [link probe](../tests/p9_size.cpp) built two small Windows executables with the same compiler settings. The base was 109,568 bytes. Calling the icon renderer produced 308,224 bytes, an incremental 198,656 bytes (194 KiB) including pulled-in code, mesh and alignment. This is an isolated link comparison. The final viewer and Setup delta depends on shared code, compressed resources and which legacy assets are removed.
 
 - The initial 19-size proposal was expanded to 50 after comparison. For sizes beyond the table P9.4 delegates resampling to Windows.
-- P9.5 should prepare standard panel sizes and reusable states outside paint handling. Evaluate build-time storage against first paint and file size. Hover and press should update only the affected control. Avoid full vector builds on every mouse event, photo change or WM_PAINT.
-- P9.8 must compare actual first draw, DPI changes, state transitions, redraw cost, temporary and retained bytes, handle counts and final executable sizes against the P8 release before asserting a speed or size improvement.
+- P9.5 was planned to prepare standard panel sizes and reusable states outside paint handling. Evaluate build-time storage against first paint and file size. Hover and press should update only the affected control. Avoid full vector builds on every mouse event, photo change or WM_PAINT.
+- The P9.8 plan was to compare actual first draw, DPI changes, state transitions, redraw cost, temporary and retained bytes, handle counts and final executable sizes against the P8 release before asserting a speed or size improvement.
 
 ## P9.2 — native rasterizer
 

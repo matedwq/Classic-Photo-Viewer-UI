@@ -1,10 +1,19 @@
 # Classic Photo Viewer UI — development
 
-## 0.0.5.4 — P9.4 executable icons complete · 2026-12-16
+## 0.0.5.4 Stable — 2026-12-16
 
-[Development plan](docs/PROJECT_PLAN.md#0054--vector-graphics-and-dpi) · [Measurements and artwork studies](docs/P9_VECTOR_UI.md) · [Windows integration](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49850221389) · [Windows and Linux checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49850220703)
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.4) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/33d240aca3377e65bb3f400b546ed11f48fe5deda46744084a4b25cdc4e972c4) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49857626834) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49874117062)
 
-Viewer and Setup now embed the approved third icon in 50 sizes. The C++ generator runs at build time only. Both clean and development Windows builds passed resource checks. The next stage is P9.5, the vector toolbar. Keep all artwork in C++. The 0.0.5.4 plan includes vector graphics, per-monitor scaling and a two-sentence error in the photo area for unsupported or damaged images. Keep the installed Setup executable for Windows maintenance. The current stable release remains 0.0.5.3. JPEG XL follows P9.
+P9 is complete. The viewer and Setup carry 50 sizes of landscape icon 3.
+Build tools render the toolbar and dialog symbols for 21 DPI profiles from
+C++ artwork. Only the finished resources ship in the viewer. Windows uses
+the requested window icons and the viewer reuses prepared button states.
+Opening an unsupported or damaged image displays two sentences inside the
+photo area. Setup remains available for repair and removal.
+
+[Windows checks and measurements](docs/P9_VECTOR_UI.md) cover simulated scale
+changes and window captures. Physical mixed-monitor tests on Windows 10 and
+11 remain unverified. The next planned feature is P3.4, native JPEG XL.
 
 ## 0.0.5.3 Stable — 2026-12-16
 
