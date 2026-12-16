@@ -1,0 +1,21 @@
+name: P7 machine installation qualification
+on:
+  push:
+    branches: [P7_thumbnail_prequalification]
+    paths: ['.github/workflows/release-p7-machine.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  environment:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check machine installation and Shell test prerequisites
+        shell: powershell
+        run: |
+          $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          Write-Output "Windows $([Environment]::OSVersion.Version) elevated=$admin interactive=$([Environment]::UserInteractive)"
+          git --version
+          cmake --version
+          if (!$admin) { throw 'Requires an elevated disposable Windows runner' }
