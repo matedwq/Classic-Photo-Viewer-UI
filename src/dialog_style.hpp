@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <uxtheme.h>
+#include "ui_symbols.hpp"
 #include <algorithm>
 #pragma comment(lib,"uxtheme.lib")
 
@@ -21,6 +22,15 @@ inline int dpi_for(HWND window){
     const int value=GetDeviceCaps(dc,LOGPIXELSX);ReleaseDC(window,dc);
     return value>0?value:96;
 }
+inline void keepInWorkArea(HWND w){
+    MONITORINFO m{sizeof(m)};RECT b{};
+    if(!GetMonitorInfoW(MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST),&m)||!GetWindowRect(w,&b))return;
+    const auto a=m.rcWork;
+    const auto width=std::min(b.right-b.left,a.right-a.left),height=std::min(b.bottom-b.top,a.bottom-a.top);
+    const auto x=std::clamp(b.left,a.left,a.right-width),y=std::clamp(b.top,a.top,a.bottom-height);
+    if(x!=b.left||y!=b.top||width!=b.right-b.left||height!=b.bottom-b.top)
+        SetWindowPos(w,nullptr,x,y,width,height,SWP_NOZORDER|SWP_NOACTIVATE);
+}
 inline BOOL frame(RECT* r,DWORD style,BOOL menu,DWORD extended,int dpi){
     using Adjust=BOOL(WINAPI*)(LPRECT,DWORD,BOOL,DWORD,UINT);
     static const auto adjust=reinterpret_cast<Adjust>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"AdjustWindowRectExForDpi"));
@@ -28,23 +38,56 @@ inline BOOL frame(RECT* r,DWORD style,BOOL menu,DWORD extended,int dpi){
 }
 struct Icons {
     HICON smallIcon{},largeIcon{};
+    int smallPixels{},largePixels{};
+    HWND owner{};
     Icons()=default;
     Icons(const Icons&)=delete;
     Icons& operator=(const Icons&)=delete;
     ~Icons(){if(smallIcon)DestroyIcon(smallIcon);if(largeIcon)DestroyIcon(largeIcon);}
-    void apply(HWND window,int dpi){
-        auto set=[&](HICON& old,int kind,int size){
-            const int n=MulDiv(size,dpi,96);
-            auto h=static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(101),IMAGE_ICON,n,n,LR_DEFAULTCOLOR));
-            if(!h)return;
-            SendMessageW(window,WM_SETICON,kind,reinterpret_cast<LPARAM>(h));
-            if(old)DestroyIcon(old);
-            old=h;
+    bool apply(HWND window,int dpi) {
+        if(!window || dpi<=0)return false;
+        const int smallSize=MulDiv(16,dpi,96),largeSize=MulDiv(32,dpi,96);
+        if(smallSize<=0 || largeSize<=0)return false;
+        // Group 101 contains the 50 prebuilt sizes. Let USER32 scale an
+        // existing frame for any other DPI. Never rasterize in the viewer.
+        auto load=[](int n) {
+            return static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),
+                MAKEINTRESOURCEW(101),IMAGE_ICON,n,n,LR_DEFAULTCOLOR));
         };
-        set(smallIcon,ICON_SMALL,16);set(largeIcon,ICON_BIG,32);
+        auto nextSmall=smallPixels==smallSize?smallIcon:load(smallSize);
+        if(!nextSmall)return false;
+        auto nextLarge=largePixels==largeSize?largeIcon:load(largeSize);
+        if(!nextLarge) {
+            if(nextSmall!=smallIcon)DestroyIcon(nextSmall);
+            return false;
+        }
+        // Both replacements exist before retiring any owned handle. An
+        // unchanged size keeps the handle across layout and page changes.
+        auto set=[&](int kind,HICON& owned,HICON next) {
+            if(owner!=window || owned!=next)
+                SendMessageW(window,WM_SETICON,kind,reinterpret_cast<LPARAM>(next));
+            if(owned && owned!=next)DestroyIcon(owned);
+            owned=next;
+        };
+        set(ICON_SMALL,smallIcon,nextSmall);
+        set(ICON_BIG,largeIcon,nextLarge);
+        smallPixels=smallSize;largePixels=largeSize;owner=window;
+        return true;
     }
 };
 
+inline int textScale(){
+    DWORD value=100,bytes=sizeof(value);
+    if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Accessibility",L"TextScaleFactor",
+                    RRF_RT_REG_DWORD,nullptr,&value,&bytes)!=ERROR_SUCCESS)return 100;
+    return std::clamp(int(value),100,225);
+}
+// Increase the layout with the requested text size, then fit the whole
+// dialog including frame and footer within the monitor work area.
+inline int fitGrid(int nativeDpi,int textPercent,int availableWidth,int availableHeight,int width,int height){
+    const int wanted=MulDiv(nativeDpi,textPercent,100);
+    return std::max(1,std::min({wanted,availableWidth*96/width,availableHeight*96/height}));
+}
 // Coordinates are in 96-DPI client pixels. Always rebuild from this grid
 // after Windows has finished its automatic per-monitor dialog processing.
 struct Layout {
@@ -59,7 +102,18 @@ struct Layout {
     }
     void button(HWND w,int id,int x,int y=footer)const{place(w,id,x,y,bw,bh);}
     bool apply(HWND w,int heading,int divider,int target=0){
-        dpi=target?target:dpi_for(w);
+        const int nativeDpi=target?target:dpi_for(w);
+        dpi=nativeDpi;
+        if(!target){
+            MONITORINFO info{sizeof(info)};
+            RECT outer{},inner{};
+            if(GetWindowRect(w,&outer)&&GetClientRect(w,&inner)&&
+                GetMonitorInfoW(MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST),&info)){
+                const auto work=info.rcWork;
+                dpi=fitGrid(nativeDpi,textScale(),work.right-work.left-(outer.right-outer.left-inner.right),
+                    work.bottom-work.top-(outer.bottom-outer.top-inner.bottom),width,height);
+            }
+        }
         LOGFONTW lf{};lf.lfHeight=-MulDiv(9,dpi,72);lf.lfWeight=FW_NORMAL;
         lf.lfCharSet=DEFAULT_CHARSET;lf.lfQuality=CLEARTYPE_QUALITY;
         lstrcpyW(lf.lfFaceName,L"Segoe UI");
@@ -73,7 +127,7 @@ struct Layout {
         }
         if(normal)DeleteObject(normal);if(bold)DeleteObject(bold);
         normal=plain;bold=heavy;
-        icons.apply(w,dpi);
+        icons.apply(w,nativeDpi);
         RECT b{},client{};GetWindowRect(w,&b);GetClientRect(w,&client);
         const int cx=px(width)+b.right-b.left-client.right,cy=px(height)+b.bottom-b.top-client.bottom;
         int x=b.left+(b.right-b.left-cx)/2,y=b.top+(b.bottom-b.top-cy)/2;
@@ -99,14 +153,16 @@ inline bool divider(const DRAWITEMSTRUCT& d){
 }
 inline void draw_copy(const DRAWITEMSTRUCT& d,int dpi){
     auto dc=d.hDC;auto r=d.rcItem;
-    auto fill=[&](COLORREF color){SetDCBrushColor(dc,color);FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));};
-    const auto back=(d.itemState&ODS_SELECTED)?RGB(216,216,216):RGB(235,235,235);
-    fill(RGB(162,162,162));InflateRect(&r,-1,-1);fill(back);
+    const auto disabled=(d.itemState&ODS_DISABLED)!=0;
+    const auto bg=(d.itemState&ODS_SELECTED)?RGB(216,216,216):RGB(235,235,235);
     const auto saved=SaveDC(dc);if(!saved)return;
-    SetDCPenColor(dc,RGB(77,77,77));SelectObject(dc,GetStockObject(DC_PEN));SelectObject(dc,GetStockObject(DC_BRUSH));
-    const int n=MulDiv(8,dpi,96),off=MulDiv(3,dpi,96);
-    const int x=(r.left+r.right-n-off)/2,y=(r.top+r.bottom-n-off)/2;
-    RoundRect(dc,x+off,y,x+off+n,y+n,off,off);RoundRect(dc,x,y+off,x+n,y+off+n,off,off);
+    const auto brush=static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+    SetDCBrushColor(dc,disabled?RGB(192,192,192):RGB(162,162,162));
+    FillRect(dc,&r,brush);InflateRect(&r,-1,-1);
+    SetDCBrushColor(dc,bg);FillRect(dc,&r,brush);
+    const int n=std::min<int>(MulDiv(12,dpi,96),std::min(r.right-r.left,r.bottom-r.top));
+    drawSymbol(dc,controls::Symbol::copy,dpi,(r.left+r.right-n)/2,(r.top+r.bottom-n)/2,n,
+        bg,disabled?RGB(155,155,155):RGB(77,77,77));
     if(d.itemState&ODS_FOCUS)DrawFocusRect(dc,&r);
     RestoreDC(dc,saved);
 }

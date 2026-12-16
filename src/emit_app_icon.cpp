@@ -1,16 +1,29 @@
-#include "deflate.hpp"
-#include "packed_app_icon.hpp"
-#include <filesystem>
-#include <fstream>
+// Build-time executable only. Neither the viewer nor Setup links this tool.
+#include "app_icon.hpp"
+#include "icon_encode.hpp"
 #include <iostream>
-#include <exception>
-int wmain(int argc,wchar_t** argv){
-    try{
-        if(argc!=2)return 2;
-        const auto bytes=cpv::deflate::inflate_zlib(cpv::packed_app_icon::data,cpv::packed_app_icon::decoded_size);
-        std::ofstream out(std::filesystem::path(argv[1]),std::ios::binary|std::ios::trunc);
-        out.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
-        out.close();
-        return out?0:3;
-    }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 4;}
+
+#ifdef _WIN32
+int wmain(int argc,wchar_t** argv) {
+#else
+int main(int argc,char** argv) {
+#endif
+    if(argc!=2) return 2;
+    try {
+        namespace icon=cpv::app_icon;
+        namespace file=cpv::icon_file;
+        std::map<int,file::Bytes> frames;
+        for(int n:icon::sizes) {
+            const auto image=icon::render(n);
+            file::require(image.width==unsigned(n) && image.height==unsigned(n));
+            file::require(frames.emplace(n,file::png(image)).second);
+        }
+        file::require(frames.size()==50);
+        const auto size=file::writeIco(std::filesystem::path(argv[1]),frames);
+        std::cout<<"Vector icon 3: "<<frames.size()<<" verified RGBA frames, "<<size<<" bytes\n";
+        return 0;
+    } catch(const std::exception& e) {
+        std::cerr<<e.what()<<"\n";
+        return 1;
+    }
 }

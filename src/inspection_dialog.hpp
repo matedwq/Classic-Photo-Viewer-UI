@@ -152,61 +152,31 @@ struct Context {
     bool sizing{};
     HFONT bold{};
     HICON titleSmall{},titleLarge{};
+    int titleDpi{};
     int checksumRow{};
     std::vector<std::vector<std::wstring>> checksumLines;
 };
 inline int px(const Context& c,int n){return MulDiv(n,c.dpi,96);}
-// Original compact pictograms, embedded as lossless 16x16 masks; no external artwork.
 inline HICON inspection_icon(bool checksums,int w,int h){
-    static constexpr const char* photo[]{
-        "................",
-        "................",
-        "..BBBBBBBBBBBB..",
-        "..B..........B..",
-        "..B..BB......B..",
-        "..B..BB......B..",
-        "..B..........B..",
-        "..B......B...B..",
-        "..B.....B.B..B..",
-        "..B..B.B...B.B..",
-        "..B.B.B.....BB..",
-        "..BB.........B..",
-        "..B..........B..",
-        "..BBBBBBBBBBBB..",
-        "................",
-        "................"
-    };
-    static constexpr const char* document[]{
-        "................",
-        "..BBBBBBB.......",
-        "..BWWWWWBB......",
-        "..BWWWWWBWB.....",
-        "..BWWWWWBBBB....",
-        "..BWWBWWBWWB....",
-        "..BWBBBBBBWB....",
-        "..BWWBWWBWWB....",
-        "..BWWBWWBWWBB...",
-        "..BWBBBBBBBWWBB.",
-        "..BWWBWWBBWWWWB.",
-        "..BWWWWWBBWWWBWB",
-        "..BWWWWWBWBWBWWB",
-        "..BBBBBBBBWBWWB.",
-        ".........BBWWBB.",
-        "...........BB..."
-    };
     if(w<=0||h<=0||w>256||h>256)return nullptr;
+    using S=controls::Symbol;
+    const auto id=checksums?(w>80?S::checksumsLarge:S::checksums):(w>80?S::photoLarge:S::properties);
+    const Image* source=nullptr;
+    try { source=&ui::glyph(id,MulDiv(w,96,controls::side(id))); }
+    catch(...) { return nullptr; }
     BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
     bi.bmiHeader.biWidth=w;bi.bmiHeader.biHeight=-h;
     bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
-    // CreateIconIndirect copies both bitmaps. Alpha is premultiplied (opaque blue/white or transparent).
+    // CreateIconIndirect takes a premultiplied BGRA DIB.
     void* bits=nullptr;
     auto color=CreateDIBSection(nullptr,&bi,DIB_RGB_COLORS,&bits,nullptr,0);
     if(!color||!bits){if(color)DeleteObject(color);return nullptr;}
-    auto pixels=static_cast<DWORD*>(bits);
-    const auto& art=checksums?document:photo;
+    auto pixels=static_cast<unsigned char*>(bits);
     for(int y=0;y<h;++y)for(int x=0;x<w;++x){
-        const auto p=art[y*16/h][x*16/w];
-        pixels[y*w+x]=p=='B'?0xff2a6597u:p=='W'?0xffffffffu:0u;
+        const auto a=source->pixels.data()+4*((y*source->height/h)*source->width+x*source->width/w);
+        auto b=pixels+4*(y*w+x);
+        for(int i=0;i<3;++i)b[i]=static_cast<unsigned char>((a[i]*a[3]+127)/255);
+        b[3]=a[3];
     }
     // A fully cleared AND mask is conventional for 32-bit alpha icons.
     std::vector<BYTE> zeros(static_cast<std::size_t>(((w+15)/16)*2)*h,0);
@@ -217,11 +187,13 @@ inline HICON inspection_icon(bool checksums,int w,int h){
     return icon;
 }
 inline void set_inspection_icons(HWND dlg,Context& c){
+    if(c.titleDpi==c.dpi && c.titleSmall && c.titleLarge)return;
     const auto previousSmall=c.titleSmall,previousLarge=c.titleLarge;
     c.titleSmall=inspection_icon(c.checksums,px(c,16),px(c,16));
     c.titleLarge=inspection_icon(c.checksums,px(c,32),px(c,32));
     if(c.titleSmall)SendMessageW(dlg,WM_SETICON,ICON_SMALL,reinterpret_cast<LPARAM>(c.titleSmall));
     if(c.titleLarge)SendMessageW(dlg,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(c.titleLarge));
+    c.titleDpi=c.titleSmall && c.titleLarge?c.dpi:0;
     if(!c.titleSmall)c.titleSmall=previousSmall;else if(previousSmall)DestroyIcon(previousSmall);
     if(!c.titleLarge)c.titleLarge=previousLarge;else if(previousLarge)DestroyIcon(previousLarge);
 }
@@ -282,26 +254,7 @@ inline void text(HDC dc,RECT r,const std::wstring& s,COLORREF color,UINT flags=D
 inline void gridline(HDC dc,RECT r){fill(dc,r,RGB(208,208,208));}
 // Flat Windows 10-like reference button: fine grey border, two rounded overlapping sheets.
 inline void draw_copy_icon(Context& c,const DRAWITEMSTRUCT& d){
-    auto r=d.rcItem;auto dc=d.hDC;
-    const bool pressed=(d.itemState&ODS_SELECTED)!=0,disabled=(d.itemState&ODS_DISABLED)!=0;
-    const COLORREF bg=pressed?RGB(216,216,216):RGB(235,235,235);
-    const COLORREF border=disabled?RGB(192,192,192):RGB(162,162,162);
-    const COLORREF ink=disabled?RGB(155,155,155):RGB(77,77,77);
-    fill(dc,r,border);
-    RECT inner=r;InflateRect(&inner,-1,-1);fill(dc,inner,bg);
-    const int n=std::max(2,px(c,8)),off=std::max(1,px(c,3));
-    const int x=(r.left+r.right-n-off)/2,y=(r.top+r.bottom-n-off)/2;
-    const int radius=std::max(2,px(c,3));
-    auto pen=CreatePen(PS_SOLID,std::max(1,px(c,1)),ink);
-    auto brush=CreateSolidBrush(bg);
-    if(pen&&brush){
-        auto oldPen=SelectObject(dc,pen);auto oldBrush=SelectObject(dc,brush);
-        RoundRect(dc,x+off,y,x+off+n,y+n,radius,radius);
-        RoundRect(dc,x,y+off,x+n,y+off+n,radius,radius);
-        SelectObject(dc,oldBrush);SelectObject(dc,oldPen);
-    }
-    if(brush)DeleteObject(brush);if(pen)DeleteObject(pen);
-    if(d.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(dc,&r);}
+    ui::draw_copy(d,c.dpi);
 }
 inline void draw_status(HWND dlg,Context& c,const DRAWITEMSTRUCT& d){
     auto r=d.rcItem;auto dc=d.hDC;
@@ -309,11 +262,7 @@ inline void draw_status(HWND dlg,Context& c,const DRAWITEMSTRUCT& d){
     wchar_t label[512]{};GetWindowTextW(d.hwndItem,label,512);
     if(c.checksums&&std::wstring_view(label)==L"Calculation complete"){
         const int n=px(c,12),x=r.left+1,y=(r.top+r.bottom-n)/2;
-        auto pen=CreatePen(PS_SOLID,std::max(1,px(c,1)),RGB(42,101,151));
-        auto oldPen=SelectObject(dc,pen);auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
-        Ellipse(dc,x,y,x+n,y+n);
-        MoveToEx(dc,x+n/4,y+n/2,nullptr);LineTo(dc,x+n*2/5,y+n*3/4);LineTo(dc,x+n*3/4,y+n/4);
-        SelectObject(dc,oldBrush);SelectObject(dc,oldPen);DeleteObject(pen);
+        ui::drawSymbol(dc,controls::Symbol::done,c.dpi,x,y,n,GetSysColor(COLOR_BTNFACE),RGB(42,101,151));
         r.left+=n+px(c,5);
     }
     auto font=reinterpret_cast<HFONT>(SendMessageW(dlg,WM_GETFONT,0,0));auto old=font?SelectObject(dc,font):nullptr;
@@ -560,6 +509,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             for(int i=0;i<5;++i){EnableWindow(GetDlgItem(dlg,CopyFirst+i),FALSE);ShowWindow(GetDlgItem(dlg,CopyFirst+i),SW_HIDE);}
         }else{ShowWindow(GetDlgItem(dlg,Heading),SW_HIDE);EnableWindow(GetDlgItem(dlg,CopyValue),FALSE);}
         metrics(dlg,c);
+        ui::keepInWorkArea(dlg);
         set_inspection_icons(dlg,c);
         layout(dlg,c);
         SetFocus(GetDlgItem(dlg,IDCANCEL));
@@ -587,7 +537,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==ui::dpi_changed){PostMessageW(dlg,ui::refresh,0,0);return FALSE;}
     if(msg==ui::refresh){
         if(c->bold){DeleteObject(c->bold);c->bold=nullptr;}
-        metrics(dlg,*c);set_inspection_icons(dlg,*c);
+        metrics(dlg,*c);ui::keepInWorkArea(dlg);set_inspection_icons(dlg,*c);
         layout(dlg,*c);RedrawWindow(dlg,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);return TRUE;
     }
     if(msg==WM_SIZE){layout(dlg,*c);return TRUE;}
