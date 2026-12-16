@@ -7,6 +7,7 @@ on:
       - 'README.md'
       - '.github/workflows/release-*.yml'
       - 'tests/publish_stable.ps1'
+      - 'tests/publish_integration.ps1'
   workflow_dispatch:
 concurrency:
   group: cpv-${{ github.ref }}
@@ -1028,7 +1029,12 @@ jobs:
         run: bash tests/build_avif_reference_sdk.sh build
       - name: Strict independent inverse vectors and targeted real coverage (dav1d)
         working-directory: ${{ env.CPV_SOURCE }}
-        run: python3 tests/av1_residual_audit.py build
+        timeout-minutes: 40
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h .
+          python3 -u tests/av1_residual_audit.py build 2>&1 | tee build/av1-audit-progress.log
       - name: Native AVIF production dispatch qualification (Linux)
         if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
@@ -1044,6 +1050,7 @@ jobs:
         with:
           name: AV1-residual-audit
           path: |
+            ${{ env.CPV_SOURCE }}/build/av1-audit-progress.log
             ${{ env.CPV_SOURCE }}/build/av1-residual-audit/report.json
             ${{ env.CPV_SOURCE }}/build/av1-residual-audit/*.txt
             ${{ env.CPV_SOURCE }}/build/av1-residual-audit/build.log
