@@ -114,7 +114,7 @@ $dllHash = Hash $Dll; $probeHash = Hash $Probe; $testsHash = Hash $ComTests
 $abiRun = Run-Native $ComTests @($Dll) 'com-abi'
 Require ($abiRun.exit -eq 0 -and [string]::IsNullOrWhiteSpace($abiRun.stderr)) 'COM ABI test process'
 $abi = $abiRun.stdout | ConvertFrom-Json
-Require ($abi.status -ceq 'PASS' -and $abi.checks -eq 62 -and $abi.concurrent_requests -eq 6 -and $abi.peak_active -eq 2 -and $abi.source_writes -eq 0 -and $abi.live_streams -eq 0) 'COM ABI/lifetime/queue inventory'
+Require ($abi.status -ceq 'PASS' -and $abi.checks -eq 73 -and $abi.concurrent_requests -eq 6 -and $abi.peak_active -eq 2 -and $abi.source_writes -eq 0 -and $abi.live_streams -eq 0) 'COM ABI/lifetime/queue inventory'
 $rows = @(); $negativeRows = @()
 $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 foreach ($row in $manifest.rows) {

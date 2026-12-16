@@ -1,5 +1,6 @@
 #pragma once
 #include "setup_dialog.hpp"
+#include "native_window_capture.hpp"
 
 namespace wizard_test {
 using namespace cpv::install;
@@ -21,9 +22,16 @@ inline INT_PTR CALLBACK dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp){
     auto check=[&](bool ok,const char* text){if(!ok)throw text;};
     auto click=[&](int id){SendDlgItemMessageW(window,id,BM_CLICK,0,0);};
     auto visible=[&](int id){return (GetWindowLongPtrW(GetDlgItem(window,id),GWL_STYLE)&WS_VISIBLE)!=0;};
+    auto screenshot=[&](const wchar_t* name){
+        if(probe.cancel)return;
+        std::filesystem::create_directories(L"install-qualification");
+        cpv::test_capture::capture(window,std::filesystem::path(L"install-qualification")/name,
+            [](bool ok,const char* label){if(!ok)throw label;});
+    };
     try{
         check(visible(next_id)&&!visible(formats_list),"First page visibility");
         check(visible(browse_id)&&IsWindowEnabled(GetDlgItem(window,browse_id)),"folder picker visible");
+        screenshot(L"folder.bmp");
         wchar_t original[256]{};GetDlgItemTextW(window,folder_path,original,256);
         check(probe.location==original,"Program Files default");
         SetDlgItemTextW(window,folder_path,L"..\\relative");click(next_id);
@@ -40,6 +48,8 @@ inline INT_PTR CALLBACK dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp){
             check(ListView_GetCheckState(list,i)!=FALSE,"Initially checked");
             if(cpv::registered_formats[i].extension==L".jpg")jpg=i;
         }
+        screenshot(L"associations.bmp");
+        check(ListView_EnsureVisible(list,count-1,FALSE)!=FALSE,"last extension reachable by scrolling");
         check(jpg>=0,"Missing JPG entry");
         click(clear_all);
         for(int i=0;i<count;++i)check(!ListView_GetCheckState(list,i),"Clear all");
@@ -56,6 +66,7 @@ inline INT_PTR CALLBACK dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp){
         probe.failure=nullptr;
         click(probe.cancel?IDCANCEL:IDOK);
     }catch(const char* error){probe.failure=error;EndDialog(window,-1);}
+    catch(...){probe.failure="Wizard screenshot failed";EndDialog(window,-1);}
     return TRUE;
 }
 
@@ -66,7 +77,7 @@ inline void run(){
         Request request;
         Probe probe;
         probe.request=&request;probe.cancel=cancel;probe.thumbnail=true;
-        probe.heading=L"Classic Photo Viewer";probe.location=L"C:\\Program Files\\ClassicPhotoViewer";
+        probe.heading=L"Classic Photo Viewer 0.0.5.2 (x64)";probe.location=L"C:\\Program Files\\ClassicPhotoViewer";
         const auto result=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),
             reinterpret_cast<const DLGTEMPLATE*>(bytes.data()),nullptr,dispatch,
             reinterpret_cast<LPARAM>(static_cast<SetupDialog*>(&probe)));

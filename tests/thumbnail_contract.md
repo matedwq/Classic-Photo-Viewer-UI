@@ -53,6 +53,15 @@ section and releases it with `DeleteObject`.
 | Per-host concurrency | Two active requests, eight FIFO waiters, five-second admission wait |
 | Cancellation/deadline | Cooperative checks at stream, metadata, decode boundaries and resize rows; 15 seconds from COM call entry |
 
+The active limit counts executing threads. During synchronous IStream I/O,
+COM can dispatch a nested request on the same apartment thread. That request
+borrows the suspended caller's permit only on that thread. It cannot run in
+parallel with the caller. A chain allows four frames total, rejects a duplicate
+provider instance, and caps each nested input at 4 MiB (12 MiB additional
+logical input per active thread). Ordinary callers retain the 64 MiB limit.
+The COM probe covers nested extraction, rejection at the depth limit, and
+six independent callers sharing two slots.
+
 The 15-second check is **not a hard interruption inside a codec**. A bounded
 native decode that crosses the deadline is rejected at the next check. The
 Shell also owns its extraction timeout and surrogate lifecycle. Queue overflow,
@@ -147,7 +156,7 @@ aggregation rejection, once-only initialization, read-only stream behavior,
 explicit failures, DIB ownership after provider destruction, server/object
 lifetime and unload, six concurrent requests with at most two active reads,
 stream release and GDI-handle balance. The PowerShell replay pins its complete
-62-check inventory. Authored top-down and bottom-up 3-by-2 DIB controls verify
+73-check inventory. Authored top-down and bottom-up 3-by-2 DIB controls verify
 explicit top-down `GetDIBits` readback, including partial and zero alpha; the
 bottom-up control is rejected when provider memory must itself be top-down.
 The test does not infer row order from the height returned by `GetObject`.
@@ -170,9 +179,9 @@ not load the provider. The report retains that PID, actual surrogate peak
 working set/commit and separate client working set.
 
 The Shell harness never registers a handler. Normally it consumes the optional
-installer's owned, qualified per-user association. For an isolated test scope,
+installer's owned, qualified machine-wide association. For an isolated test scope,
 the registration owner may prepare a fresh, conflict-checked mapping and pass
-`-TemporaryTestExtension .cpv-thumbnail-RUN_ID-RUN_ATTEMPT`. That mode is labeled
+`-TemporaryTestExtension .cpv<hex-run-id>a<attempt>`. That mode is labeled
 separately and cannot authorize production format eligibility. It still uses
 the production CLSID and exact DLL path. The registration owner must restore
 its temporary keys and must not overwrite a foreign handler or existing class.

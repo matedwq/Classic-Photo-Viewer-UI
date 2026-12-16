@@ -16,6 +16,23 @@ namespace {
 using namespace std::chrono_literals;
 std::atomic<ULONG> objects{0},server_locks{0};
 cpv::ThumbnailAdmission& admission(){static cpv::ThumbnailAdmission queue(2,8);return queue;}
+// Marshalled IStream calls can dispatch a second request on the same STA.
+// A synchronous nested callback cannot wait for the suspended caller's slot.
+// Reuse only that thread's permit during stream I/O. The decoder itself never
+// runs in parallel with its suspended caller. Limit recursion and extra input.
+struct StreamFrame {
+    static inline thread_local StreamFrame* current=nullptr;
+    StreamFrame* outer;
+    const void* provider;
+    StreamFrame(const void* instance):outer(current),provider(instance){current=this;}
+    ~StreamFrame(){current=outer;}
+    static bool permits(const void* instance){
+        unsigned depth=0;
+        for(auto frame=current;frame;frame=frame->outer)
+            if(frame->provider==instance||++depth>=4)return false;
+        return true;
+    }
+};
 struct ComError {HRESULT result;};
 void checked(HRESULT result){if(FAILED(result))throw ComError{result};}
 struct RequestCancellation {
@@ -100,6 +117,7 @@ public:
         if(alpha)*alpha=WTSAT_UNKNOWN;
         if(!output||!alpha)return E_POINTER;
         if(!edge)return E_INVALIDARG;
+        if(!StreamFrame::permits(this))return HRESULT_FROM_WIN32(ERROR_BUSY);
         AddRef();struct KeepAlive {Provider* self;~KeepAlive(){self->Release();}} keep{this};
         RequestCancellation request;
         try{
@@ -109,9 +127,15 @@ public:
             const cpv::ThumbnailCancellation cancel{RequestCancellation::requested,&request};
             // Queue admission precedes Stat/Read/input allocation. There is no
             // file-path fallback, source write, custom cache, or worker process.
-            auto permit=admission().acquire(5s,cancel);
-            ReadStream stream(*stream_);
-            auto bytes=cpv::read_thumbnail_input(stream,{},cancel);
+            cpv::ThumbnailPermit permit;
+            cpv::ThumbnailLimits limits;
+            if(!StreamFrame::current)permit=admission().acquire(5s,cancel);
+            else limits.input_bytes=4ULL*1024*1024;
+            auto bytes=[&]{
+                StreamFrame frame(this);
+                ReadStream stream(*stream_);
+                return cpv::read_thumbnail_input(stream,limits,cancel);
+            }();
             auto result=cpv::decode_thumbnail(bytes,edge,{},cancel);
             cancel.check();
             BITMAPINFO info{};

@@ -11,6 +11,7 @@
 #include <iostream>
 #include <limits>
 #include <thread>
+#include <functional>
 using namespace thumbnail_probe;
 namespace {
 std::atomic<unsigned> checks{0};
@@ -23,6 +24,7 @@ class Stream final:public IStream {
     ~Stream(){count_.alive.fetch_sub(1);}
 public:
     bool unknown_size=false,huge=false,zero_progress=false,fail_seek=false,fail_read=false,delay=false;
+    std::function<void()> nested;
     ULONG chunk=std::numeric_limits<ULONG>::max();
     Stream(Counts& count,thumbnail_fixture::Bytes bytes):count_(count),bytes_(std::move(bytes)){count_.alive.fetch_add(1);}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out)override{
@@ -35,6 +37,7 @@ public:
     HRESULT STDMETHODCALLTYPE Read(void* out,ULONG bytes,ULONG* read)override{
         if(!read)return E_POINTER;*read=0;count_.reads.fetch_add(1);
         if(fail_read)return STG_E_ACCESSDENIED;
+        if(nested&&position_==0){try{nested();}catch(...){return E_FAIL;}}
         if(zero_progress)return S_OK;
         if(delay&&position_==0){
             const auto now=count_.active.fetch_add(1)+1;auto peak=count_.peak.load();
@@ -174,6 +177,18 @@ int wmain(int argc,wchar_t** argv){try{
         run([](Stream& s){s.fail_seek=true;},STG_E_SEEKERROR,bmp);
         run([](Stream&){},HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),thumbnail_fixture::Bytes{1,2,3,4});
         run([](Stream&){},HRESULT_FROM_WIN32(ERROR_INVALID_DATA),thumbnail_fixture::Bytes{'B','M'});
+        // A hostile or marshalled stream may synchronously call the class
+        // factory again on the reading thread. No nested call may starve its
+        // own parent or escape the input/depth limits.
+        std::function<void(unsigned)> reenter;
+        reenter=[&](unsigned depth){
+            auto nested=run([&](Stream& stream){
+                stream.nested=[&,depth]{reenter(depth+1);};
+            },depth==4?HRESULT_FROM_WIN32(ERROR_BUSY):S_OK,bmp);
+            if(depth<4)check(nested.width==3&&nested.height==2,"nested stream extraction");
+        };
+        reenter(0);
+        check(counts.alive.load()==0,"nested streams released");
         // Six independent callers must queue, not fail busy. Delayed first
         // reads expose the production admission limit without slowing codecs.
         std::atomic<bool> start{false};std::array<std::exception_ptr,6> failures{};std::vector<std::jthread> threads;

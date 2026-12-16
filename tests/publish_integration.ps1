@@ -408,6 +408,7 @@ $linuxGates += @(
 $windowsGates += @(
     'Native thumbnail DLL PE and export qualification',
     'Published P6 to P7 native upgrade qualification',
+    'Machine installation and live P6 migration',
     'Native thumbnail COM and bounded decoder qualification (Windows)',
     'Native base thumbnail COM and source protection qualification (Windows)',
     'Native HEIF thumbnail COM and source protection qualification (Windows)',
@@ -666,7 +667,7 @@ try {
     $qualificationLinks='Qualification: '+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/actions/runs/'+$QualifiedRun
     
     $body=@(
-        ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64). Native Explorer thumbnails are available as an optional Setup component, using shared native image decoders and the Windows thumbnail cache. Existing component choices and foreign per-user handlers are preserved. Native per-user installation, repair, uninstall and verified Update with explicit Reload/same-photo reopening remain available. Portable viewer remains a single EXE; C++23 and static C++ runtime.')
+        ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64). Native Explorer thumbnails are available as an optional Setup component, using shared native image decoders and the Windows thumbnail cache. Setup installs for all users with administrator approval. Choose a protected installation folder, select file associations individually, and confirm defaults in Windows Settings. Existing component choices and foreign handlers are preserved. Update shows its result inline and reopens the same photo after Reload. Portable viewer remains a single EXE; C++23 and static C++ runtime.')
         'AVIS animation and interframes, multilayer or progressive selections, nested grids, premultiplied alpha, and full ICC/HDR color mapping are outside the qualified AVIF support.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')
         $qualificationText

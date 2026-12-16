@@ -51,35 +51,43 @@ camera metadata. CRC32, MD5, SHA-1, SHA-256 and SHA-512 are computed on
 demand. Viewing and inspection do not rewrite the source image, its NTFS
 streams or permissions.
 
-## Native installation and optional components
+## Installation for all users
 
-`ClassicPhotoViewerSetup.exe` is the native, self-contained per-user installer.
-It embeds the exact viewer executable and native thumbnail DLL from the same
-build and installs into `%LOCALAPPDATA%\Programs\ClassicPhotoViewer`. It supports
-installation, repair, upgrade and uninstall, with a checked ownership manifest
-and a rollback journal. Installation does not require administrator elevation.
+Run **ClassicPhotoViewerSetup.exe**. It contains the viewer and the matching
+native thumbnail provider. Installation, repair and removal require administrator
+approval. Setup has two pages.
 
-Setup presents two choices:
+1. **Installation folder** starts at `C:\Program Files\ClassicPhotoViewer` on a
+   standard Windows system. Edit the path or use **Browse...** to select a
+   dedicated local directory. Use a protected location where standard users
+   cannot replace installed files. The folder is fixed for an existing install.
+   Select **Windows thumbnails** independently of file associations.
+2. **File associations** lists supported extensions one per row. All are
+   checked on a new installation. Choose **Select all**, **Clear all**, or
+   select individual extensions. **Back** retains your choices. **Install**
+   registers the selected extensions for all users. **Cancel** leaves the
+   installation unchanged. Clearing all file types still installs the viewer.
 
-- **Register supported image formats in Open with** adds the viewer to the
-  supported extensions and Windows Default apps. Windows asks the user to
-  choose the default application through its system UI; Setup does not
-  overwrite protected default-app choices.
-- **Windows thumbnails** installs `ClassicPhotoThumbnail.dll` beside the
-  viewer and registers it for the supported thumbnail extensions. This
-  component is optional and independent of the Open with choice.
+Windows decides which app opens each file type per user. Setup checks effective
+defaults in the initiating account and opens Windows Settings for outstanding
+choices. Use **Retry** to recheck the choices or **Cancel** to finish. Setup
+does not edit protected default-app choices or deploy group policies.
 
-Both choices are selected on a fresh 0.0.5.2 installation. Review them before
-pressing **Install**. Opening Setup for an existing installation displays the
-stored choices; repair and automatic updates preserve them. An existing
-0.0.5.1 installation migrates as viewer-only and does not acquire thumbnails
-automatically. Run Setup and select **Windows thumbnails** to enable them.
+An installed 0.0.5.1 viewer can migrate to the machine installation. The old
+per-user copy is retired after a successful migration. Automatic migration
+preserves the earlier association choice and leaves the new thumbnail component
+off. Use Setup to enable it. Existing machine installations keep their folder
+and selected extensions on update and repair.
 
-Existing thumbnail-handler values in the current user's `HKCU` extension
-registrations are preserved. Setup skips extensions owned by another handler
-and lists them after installation. It does not take over a conflicting COM
-class registration. The Windows default-app choice and the thumbnail-handler
-choice remain separate.
+Setup registers the optional thumbnail provider in the 64-bit machine registry
+and preserves occupied handler slots. Existing user registrations can take
+precedence over machine defaults. Explorer uses its standard thumbnail cache
+and isolated COM hosting. No background service is installed.
+
+For unattended deployment, run Setup in an elevated terminal with
+`--install --quiet`. Optional parameters include `--directory "D:\Apps\ClassicPhotoViewer"`,
+`--no-associations` and `--no-thumbnails`. Use `--repair --quiet` or `--uninstall --quiet`
+for maintenance. Quiet setup does not open Windows Settings.
 
 Uninstall or component removal changes only owned files and registry values
 whose identity still matches the installation record. Photos, unrelated data,
@@ -151,8 +159,12 @@ Thumbnail extraction uses tighter admission limits than full viewing:
 | Cumulative decode work | 256 Mi pixel work units, including progressive scans and selected item dependencies |
 | Output | Nonzero requested edge capped at 1,024 pixels; no source enlargement |
 | APNG retained images | At most 16 Mi pixels across retained frames and any separate poster; at most 64 frames |
-| Per-host requests | Two active requests and up to eight queued waiters; five-second admission wait |
+| Per-host requests | Two active decoding threads, eight queued waiters and a five-second queue timeout |
 | Cancellation/deadline | Cooperative checks, with a 15-second deadline from the COM request's entry |
+
+A synchronous COM stream callback may reuse its suspended caller's slot
+on the same thread. Nested callbacks are limited to 4 MiB each and four
+stack frames including the original request.
 
 The deadline is checked around native decoding and at stream, metadata and
 resampling boundaries. It does not interrupt a codec in the middle of its
@@ -183,6 +195,7 @@ is bold navy text on the dialog background: select and copy it, or use Copy;
 it does not navigate to a browser. Network access begins only after **Check
 for updates**. The program checks published stable releases in this repository.
 
+When no update is available, the result appears below **Check for updates**.
 When a newer compatible release is available, **Download&Install** downloads
 its native Setup package. The disabled gray caption and a small spinner mark
 the transfer. After its SHA-256 and executable identity are verified, a green
