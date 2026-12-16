@@ -58,6 +58,16 @@ int main(){try{
     require(parse_arguments(std::vector<std::wstring>{L"--verify-package",L"--quiet"}).action==Action::verify_package,"quiet package inspection");
     require(staging_marker(std::string(32,'c'),std::string(64,'b'))=="CPV-UPDATE-STAGING-1\n"+std::string(32,'c')+'\n'+std::string(64,'b')+'\n',"canonical staging marker");
     reject([&]{staging_marker(std::string(32,'C'),std::string(64,'b'));},"bad staging marker identity");
+    require(!parse_viewer_cleanup_arguments({}),"ordinary blank viewer startup unchanged");
+    require(!parse_viewer_cleanup_arguments(std::vector<std::wstring>{L"photo.jpg",std::wstring(viewer_cleanup_switch),L"uninterpreted"}),"ordinary photo startup is not reparsed");
+    ViewerCleanupRequest cleanup;cleanup.setup_pid=123;cleanup.setup_created=456;cleanup.setup_sha256=std::string(64,'b');cleanup.staging_token=std::string(32,'c');cleanup.ready_event=ready;cleanup.committed_event=proceed;
+    auto cleanup_args=viewer_cleanup_arguments(cleanup);auto decoded_cleanup=parse_viewer_cleanup_arguments(cleanup_args);
+    require(decoded_cleanup&&decoded_cleanup->setup_pid==123&&decoded_cleanup->setup_created==456&&decoded_cleanup->setup_sha256==cleanup.setup_sha256&&decoded_cleanup->staging_token==cleanup.staging_token&&decoded_cleanup->ready_event==ready&&decoded_cleanup->committed_event==proceed&&decoded_cleanup->reopen.empty(),"exact deferred-cleanup binding round trip");
+    cleanup.reopen=L"\\\\server\\photos\\\u0424\u043e\u0442\u043e \u4e00.png";require(parse_viewer_cleanup_arguments(viewer_cleanup_arguments(cleanup))->reopen==cleanup.reopen,"deferred-cleanup photo remains Unicode UNC data");
+    for(std::size_t i=1;i<cleanup_args.size();i+=2){auto a=cleanup_args;a.erase(a.begin()+static_cast<std::ptrdiff_t>(i),a.begin()+static_cast<std::ptrdiff_t>(i+2));reject([&]{parse_viewer_cleanup_arguments(a);},"required cleanup binding absent");}
+    for(const auto& value:std::vector<std::pair<std::size_t,std::wstring>>{{2,L"0"},{2,L"4294967296"},{4,L"0"},{4,L"18446744073709551616"},{6,std::wstring(64,L'B')},{8,std::wstring(31,L'c')},{10,L"Global\\CPV.Update.0123456789abcdef0123456789abcdef"},{12,ready}}){auto a=cleanup_args;a[value.first]=value.second;reject([&]{parse_viewer_cleanup_arguments(a);},"invalid deferred-cleanup identity accepted");}
+    for(const auto& option:{L"--directory",L"--target",L"--setup-pid",L"--quiet"}){auto a=cleanup_args;a.emplace_back(option);a.emplace_back(L"anything");reject([&]{parse_viewer_cleanup_arguments(a);},"arbitrary, duplicate or unknown cleanup option accepted");}
+    reject([&]{parse_arguments(cleanup_args);},"Setup cannot interpret the private viewer cleanup command");
     require(sha256({})=="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","known SHA256");
     auto pe=fixture();const auto identity=inspect_pe(pe);require(identity.machine==0x8664&&identity.subsystem==2&&!identity.is_dll&&identity.file_version==Version{0,0,5,1}&&identity.product_version==identity.file_version&&identity.original_filename==viewer_filename,"bounded PE identity");
     const auto hash=sha256(pe);validate_payload({pe,hash,{0,0,5,1},viewer_filename});++checks;

@@ -354,7 +354,12 @@ jobs:
     - name: Configure native installer and updater
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
-      run: '& $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64; exit $LASTEXITCODE'
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $baseline = Join-Path $PWD.Path 'p6-baseline'
+        & .\tests\fetch_p6_baseline.ps1 -OutputDirectory $baseline
+        & $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCPV_PREVIOUS_VIEWER:FILEPATH=$baseline\ClassicPhotoViewer.exe" "-DCPV_PREVIOUS_SETUP:FILEPATH=$baseline\ClassicPhotoViewerSetup.exe"
+        exit $LASTEXITCODE
     - name: Build viewer, setup and focused probes
       id: native_build
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
@@ -391,6 +396,12 @@ jobs:
       working-directory: ${{ env.CPV_SOURCE }}
       run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -V -R ''^(native_install_|native_update_|native_format_registry|native_jpeg_full_decode$)''
         --output-junit focused-tests.xml; exit $LASTEXITCODE'
+    - name: Verify upgrade from both published P6 executables
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        & .\tests\verify_p6_upgrade.ps1 -BaselineDirectory (Join-Path $PWD.Path 'p6-baseline') -InstallerReport (Join-Path $PWD.Path 'build\install-qualification\report.json') -ReportPath (Join-Path $PWD.Path 'build\p6-upgrade.json')
     - name: Native thumbnail DLL PE and export qualification
       if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
       id: thumbnail_pe
@@ -529,6 +540,8 @@ jobs:
           ${{ env.CPV_SOURCE }}/build/update-visual/**
           ${{ env.CPV_SOURCE }}/build/integration-visual/**
           ${{ env.CPV_SOURCE }}/build/install-qualification/**
+          ${{ env.CPV_SOURCE }}/build/p6-upgrade.json
+          ${{ env.CPV_SOURCE }}/p6-baseline/baseline-report.json
           ${{ env.CPV_SOURCE }}/build/install-cleanup-semantics/**
           ${{ env.CPV_SOURCE }}/build/thumbnail-pe.json
           ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoThumbnail.dll

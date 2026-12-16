@@ -74,7 +74,10 @@ try {
         Copy-Item -LiteralPath $source -Destination $path -Force
         $files += $path; $originalAcls += (Get-Acl -LiteralPath $path)
         [IO.File]::SetAttributes($path,[IO.FileAttributes]::Normal)
-        [IO.File]::WriteAllBytes(($path + ':cpv_thumbnail_probe'),$sentinel)
+        # The Windows PowerShell 5.1 FileSystem provider accepts named NTFS streams.
+        Set-Content -LiteralPath $path -Stream cpv_thumbnail_probe -Encoding Byte -Value $sentinel -ErrorAction Stop
+        $written = [byte[]](Get-Content -LiteralPath $path -Stream cpv_thumbnail_probe -Encoding Byte -ReadCount 0 -ErrorAction Stop)
+        Require ([Convert]::ToBase64String($written) -ceq [Convert]::ToBase64String($sentinel)) 'ADS sentinel write/read mismatch'
         if ($index % 2 -eq 0) { [IO.File]::SetAttributes($path,[IO.FileAttributes]::ReadOnly) }
         else {
             $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -105,7 +108,7 @@ try {
         Require ($actual.cached_pixels_identical -is [bool] -and $actual.cached_pixels_identical -eq ($coldHash -ceq $cachedHash)) 'Cache equality reporting'
         $item = Get-Item -LiteralPath $files[$index]; $before = $snapshots[$index]
         Require ((Hash $files[$index]) -ceq $before.sha256 -and $item.LastWriteTimeUtc.Ticks -eq $before.modified -and [int]$item.Attributes -eq $before.attributes -and (Get-Acl -LiteralPath $files[$index]).Sddl -ceq $before.sddl) 'Shell modified source content/metadata/ACL'
-        Require ([Convert]::ToBase64String([IO.File]::ReadAllBytes(($files[$index]+':cpv_thumbnail_probe'))) -ceq [Convert]::ToBase64String($sentinel)) 'Shell modified source ADS'
+        Require ([Convert]::ToBase64String([byte[]](Get-Content -LiteralPath $files[$index] -Stream cpv_thumbnail_probe -Encoding Byte -ReadCount 0 -ErrorAction Stop)) -ceq [Convert]::ToBase64String($sentinel)) 'Shell modified source ADS'
         $rows += [pscustomobject]@{ index=$index; source_sha256=$before.sha256; source_write_denied=$true; ads_unchanged=$true; cold_sha256=$coldHash; cached_sha256=$cachedHash; cold_matches_native=($coldHash -ceq $row.reference_sha256); cached_matches_native=($cachedHash -ceq $row.reference_sha256); measurement=$actual }
     }
     Require ((Hash $InstalledDll) -ceq $ExpectedDllSha256 -and (Hash $source) -ceq $row.sha256 -and (Hash $manifestPath) -ceq $manifestHash) 'Shell qualification inputs changed'

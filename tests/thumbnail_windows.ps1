@@ -150,7 +150,10 @@ foreach ($mode in @('readonly','deny-write-acl')) {
     $savedAcl = Get-Acl -LiteralPath $copy
     try {
         [IO.File]::SetAttributes($copy,[IO.FileAttributes]::Normal)
-        [IO.File]::WriteAllBytes(($copy + ':cpv_thumbnail_probe'),$sentinel)
+        # The Windows PowerShell 5.1 FileSystem provider accepts named NTFS streams.
+        Set-Content -LiteralPath $copy -Stream cpv_thumbnail_probe -Encoding Byte -Value $sentinel -ErrorAction Stop
+        $written = [byte[]](Get-Content -LiteralPath $copy -Stream cpv_thumbnail_probe -Encoding Byte -ReadCount 0 -ErrorAction Stop)
+        Require ([Convert]::ToBase64String($written) -ceq [Convert]::ToBase64String($sentinel)) 'ADS sentinel write/read mismatch'
         if ($mode -ceq 'readonly') { [IO.File]::SetAttributes($copy,[IO.FileAttributes]::ReadOnly) }
         else {
             $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -162,10 +165,10 @@ foreach ($mode in @('readonly','deny-write-acl')) {
         try { $write = [IO.File]::Open($copy,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::ReadWrite); $write.Dispose() }
         catch [UnauthorizedAccessException] { $blocked = $true }
         Require $blocked 'Protection case did not actually deny source writes'
-        $adsBefore = Digest ([IO.File]::ReadAllBytes(($copy + ':cpv_thumbnail_probe')))
+        $adsBefore = Digest $written
         $output = Join-Path $outputDirectory ('protected-' + $mode + '.bgra')
         $metadata = Replay $row $copy $output ('protected-' + $mode)
-        Require ((Digest ([IO.File]::ReadAllBytes(($copy + ':cpv_thumbnail_probe')))) -ceq $adsBefore) 'Source ADS changed'
+        Require ((Digest ([byte[]](Get-Content -LiteralPath $copy -Stream cpv_thumbnail_probe -Encoding Byte -ReadCount 0 -ErrorAction Stop))) -ceq $adsBefore) 'Source ADS changed'
         $protectionRows += [pscustomobject]@{ mode=$mode; write_denied=$blocked; source_sha256=(Hash $copy); ads_sha256=$adsBefore; result=$metadata }
     } finally {
         Set-Acl -LiteralPath $copy -AclObject $savedAcl

@@ -38,7 +38,13 @@ for ($i=0; $i -lt 2; ++$i) {
 $installerPath=(Assert-CpvP6Plain $InstallerReport).FullName
 Assert-CpvP6 ([IO.Path]::GetFileName($installerPath) -ceq 'report.json' -and [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($installerPath)) -ceq 'install-qualification') 'Use the native installer test report from its build directory'
 $installerHash=Get-CpvP6Hash $installerPath;$installer=Read-CpvP6Json $installerPath
-Assert-CpvP6Keys $installer @('status','scope','checks','graceful_close_count','forced_cleanup_close_count','version','viewer_sha256','viewer_bytes','setup_sha256','setup_bytes','thumbnail_sha256','thumbnail_bytes','previous_release_assets','previous_version','previous_viewer_sha256','previous_viewer_bytes','previous_setup_sha256','previous_setup_bytes','upgrade_source','cases','window_station_interactive','readiness_policy') 'Native installer report'
+Assert-CpvP6Keys $installer @('status','scope','checks','graceful_close_count','forced_cleanup_close_count','version','viewer_sha256','viewer_bytes','setup_sha256','setup_bytes','thumbnail_sha256','thumbnail_bytes','previous_release_assets','previous_version','previous_viewer_sha256','previous_viewer_bytes','previous_setup_sha256','previous_setup_bytes','upgrade_source','cases','window_station_interactive','readiness_policy','uninstall_temporary_worker') 'Native installer report'
+$worker=$installer.uninstall_temporary_worker
+Assert-CpvP6Keys $worker @('outcome','directory','sha256','bytes','process_exited','retained_fixture_removed') 'Temporary uninstaller report'
+Assert-CpvP6 ($worker.process_exited -eq $true -and $worker.outcome -cin @('removed','retained_exact_worker')) 'Temporary worker exit and disposition'
+if ($worker.outcome -ceq 'retained_exact_worker') {
+    Assert-CpvP6 ($worker.retained_fixture_removed -eq $true -and $worker.sha256 -cmatch '^[0-9a-f]{64}$' -and $worker.bytes -gt 0) 'Retained worker identity and fixture cleanup'
+}
 Assert-CpvP6 ($installer.status -ceq 'PASS' -and $installer.scope -ceq 'isolated_windows_installer' -and $installer.version -ceq '0.0.5.2') 'Successful P7 native installer qualification is required'
 Assert-CpvP6 ($installer.previous_release_assets -is [bool] -and $installer.previous_release_assets -and $installer.upgrade_source -ceq 'published_0.0.5.1_assets' -and $installer.previous_version -ceq '0.0.5.1') 'Synthetic version-edited copies cannot qualify the published P6 upgrade'
 Assert-CpvP6 ($installer.previous_viewer_sha256 -ceq $old[0].sha256 -and $installer.previous_viewer_bytes -eq $old[0].bytes -and $installer.previous_setup_sha256 -ceq $old[1].sha256 -and $installer.previous_setup_bytes -eq $old[1].bytes) 'Installer did not use both exact published P6 executable assets'
@@ -68,6 +74,7 @@ $expectedCases=@(
     'portable_update_and_same_photo_relaunch'
     'real_launch_failure_rolls_back_and_reopens_previous_viewer'
     'installed_update_and_blank_relaunch'
+    'viewer_cleanup_rejects_unbound_parent'
     'production_staging_identity_rejections'
     'production_setup_update_relaunch_and_staging_cleanup'
     'real_self_uninstall_handoff'
@@ -78,9 +85,9 @@ $expectedCases=@(
     'schema1_atomic_migration_and_viewer_only_automatic_update'
     'thumbnail_forced_lock_upgrade_removal_uninstall_rollback'
 )
-Assert-CpvP6 ($installer.cases -is [array] -and $installer.cases.Count -eq 32) 'Exactly 32 native P6/P7 qualification cases are required'
+Assert-CpvP6 ($installer.cases -is [array] -and $installer.cases.Count -eq 33) 'Exactly 33 native P6/P7 qualification cases are required'
 for ($i=0; $i -lt $expectedCases.Count; ++$i) { Assert-CpvP6 ($installer.cases[$i] -ceq $expectedCases[$i]) "Missing/reordered upgrade or migration case: $($expectedCases[$i])" }
-Assert-CpvP6 ($installer.cases[30] -cin @('thumbnail_real_mapped_upgrade_supported','thumbnail_real_mapped_upgrade_safe_rollback') -and $installer.cases[31] -cin @('thumbnail_real_mapped_uninstall_supported','thumbnail_real_mapped_uninstall_safe_rollback')) 'Actual mapped-DLL upgrade and uninstall cases are mandatory'
+Assert-CpvP6 ($installer.cases[31] -cin @('thumbnail_real_mapped_upgrade_supported','thumbnail_real_mapped_upgrade_safe_rollback') -and $installer.cases[32] -cin @('thumbnail_real_mapped_uninstall_supported','thumbnail_real_mapped_uninstall_safe_rollback')) 'Actual mapped-DLL upgrade and uninstall cases are mandatory'
 
 # Bind the report's new bytes to the very binaries still present in that build.
 # The surrounding FULL gates separately verify their clean-source PE identity.
@@ -105,4 +112,4 @@ $parent=[IO.Path]::GetDirectoryName($destination);[IO.Directory]::CreateDirector
 $temporary=Join-Path $parent ('.p6-upgrade-'+[Guid]::NewGuid().ToString('N')+'.json')
 try { Write-CpvP6Json $temporary $report;[IO.File]::Move($temporary,$destination) }
 finally { if (Test-Path -LiteralPath $temporary) { [void](Assert-CpvP6Plain $temporary);[IO.File]::Delete($temporary) } }
-Write-Output 'Published P6 to P7 native upgrade: exact old assets, all 32 cases, viewer-only schema migration and current binary identities PASS; no installer rerun'
+Write-Output 'Published P6 to P7 native upgrade: exact old assets, all 33 cases, viewer-only schema migration and current binary identities PASS; no installer rerun'

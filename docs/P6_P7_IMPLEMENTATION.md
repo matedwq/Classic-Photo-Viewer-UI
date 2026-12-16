@@ -1,5 +1,25 @@
 # P6 / P7 — native installation, updates and Windows thumbnails
 
+## P6 published, P7 integration started — 2026-12-16
+
+[0.0.5.1 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.1)
+uses clean commit `dc1ba107621070ae324f69cc9293665c637c8d78420596e7b22c50ff3f07cfcc`.
+[Full qualification](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49730236395)
+passed 139 Linux and 142 Windows tests plus 54 instrumented tests.
+[Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49741903200)
+verified all 290 source files, Setup, portable EXE, source ZIP and checksums.
+The P7 branch uses [both release binaries](../tests/p6_release_baseline.json)
+as the upgrade baseline and carries forward P6 deferred update cleanup.
+
+JPEG note. The Linux runner lacked optional Pillow and libjpeg development
+files. Windows WIC passed 12/12. Local Pillow 13.0.0 with libjpeg-turbo 3.2.0
+passed 11/12 in verify_jpeg_pillow.py. The 1x19 4:2:0 sample exceeded the
+mean threshold (1.7544 vs 1.4, maximum 4). The five JPEG implementation
+files match 0.0.5. Pillow repeated chroma across row pairs at this width.
+Reconstructing centered chroma from the independently decoded YCbCr samples
+gave maximum 1 and mean 0.1053. Keep this differential visible and the
+original thresholds unchanged.
+
 ## Owner decision — 2026-12-16
 
 The owner approved the revised Update design and the sequence below, then
@@ -9,7 +29,7 @@ separate later milestone for Windows 10/11 scaling, 4K/8K/16K graphics quality
 and assessment of vector artwork/application icons. Existing artwork and
 viewer scaling remain the baseline during P6/P7.
 
-Published baseline: 0.0.5, commit
+Original P6 baseline: 0.0.5, commit
 fb94059ace41efa36de1468ed0bbb5b877b7d623d4b1c65ef6bf4f1b45f47ee3.
 Development starts from
 ce72e6afd6c223befcee3c2236ca4bebeda349033c1e2959b891adcbe25aaa29
@@ -229,3 +249,7 @@ until P6 qualification; 0.0.5.3 planned and not started.
 - Fifth focused candidate: `9c643cd211fa7fc26ccb45fd53e6b81e4f20bd6a099c143ade9b5c93471ba745`, run [49720939070](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49720939070). Original, byte-identical and numeric-version viewer launches all created the expected unowned native window on their exact primary thread, with their own `WS_VISIBLE` set. The runner was positively identified as session 0 on `Service-0x0-3e4$`, with `WSF_VISIBLE` absent and the desktop's own visibility bit cleared. Inherited `IsWindowVisible` therefore rejected every otherwise ready window. This evidence motivates a narrowly scoped noninteractive-station readiness policy; interactive station visibility and intentionally hidden-window rejection remain required. The Update probe's real native control rendering now passed its spinner and green-check pixel checks and produced all six state captures. It subsequently failed the staging-cleanup assertion; that failure is retained and must be resolved before the stage boundary. Linux, Windows compilation, PE, embedded payload, HTTPS/CDN and existing viewer diagnostics passed again.
 - Sixth focused candidate: `107288e54ad52dd66599b2c169dd4cfca3432853198c15160ed43769d441110d`, run [49722462488](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49722462488). The explicit hidden-window rejection, normal window identity/close, parent binding, readiness cancellation, portable same-photo update, actual launch-failure rollback/reopen, and installed blank-viewer update all PASS. The production staged Setup also applied the exact update and reopened its photo, then failed the strict staging-removal assertion. Its current-directory lock is being corrected; self-uninstall remains unexecuted in this failed run. The Update probe now distinguishes each cleanup boundary: happy Reload, metadata retry and metadata cancellation restored the original staging set; download cancellation left one new directory containing a zero-byte Setup file. Worker-idle publication now follows release of the worker's job ownership, but that alone did not resolve this remaining cleanup failure. Both failed tests remain failed. Independent Linux, build, PE, payload, HTTPS and existing viewer gates passed.
 - Seventh focused candidate: `3cd7ecce799bb862caec5690c29141f191f4dbbff6fb4052a97d758eb70b5003`, run [49724024902](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49724024902). The same 21 installer scenarios passed. Cleanup successfully reached the native self-unlink operation after leaving the verified temporary working directory, but Windows returned error 5 (`ERROR_ACCESS_DENIED`) for `FileDispositionInfoEx` with DELETE and POSIX semantics on the running Setup image. The current-directory correction is necessary but insufficient on this host. A separate isolated native probe will measure documented pre-armed deletion semantics before choosing a deferred-cleanup policy. The cancellation trace proved that its output handle closed, but the partial staging object's destructor never ran before worker idle: no file-deletion call was made. The follow-up places that object under explicit Job ownership before I/O and releases a failed/cancelled download before completion; it does not claim a compiler defect. These are still failed qualification tests, not a stable-release PASS.
+
+- Eighth focused candidate: `5d4ce95fcf016d79c42e3f4c221a21b8048fe7c7b274d451e011d0e9b55fc540`, run [49726575361](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49726575361). Linux and all independent Windows gates passed. Native Update passed all lifecycle, visual-state and strict staging-set checks; cancelled and rejected downloads now destroy their exact staging owner before worker idle, with no remaining owner. The only failed CTest is still the production installer staging-removal assertion. The isolated native cleanup experiment completed all six controlled cases and cleaned its sandbox by verified parent deletion. Ordinary delete-on-close, delete/POSIX/on-close and both directory pre-arm variants launched normally but left the mapped EXE and directory present after child exit; on-close without delete-on-close was rejected with error 50. No automatic mechanism succeeded on this host. Updates will therefore hand bounded, identity-checked cleanup to the newly opened viewer after the exact Setup process exits. Uninstall must remove installed owned files and registration; any OS-retained temporary worker must be recorded honestly, not counted as erased. This run remains failed overall and is not the P6 stage boundary.
+
+- Ninth focused candidate: `f956a0477a6e4fefbcef282a9c00a64e8dd745138b834e4f4f006ee8218a6b1e`, run [49729063928](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49729063928): complete focused PASS on Linux and Windows. All 24 native installer cases / 427 stdout checks and 4,115 Update dialog checks passed. The actual staged Setup applies the exact new binary, reopens the same photo, commits the private handoff, exits, and the new viewer removes the exact Setup, marker and empty staging directory. The unbound-parent negative preserves both files. All 12 viewer closes were graceful; forced cleanup closes were zero. Self-uninstall removed installed owned files and registration, exited, and honestly reported the exact retained temporary fixture before the qualification parent cleaned it. Native PE identities, embedded payload, real HTTPS/CDN transfer and existing viewer UI gates also passed. The JSON check counters precede their final report-write assertion, hence 426/4,114 in reports and 427/4,115 in stdout. This closes focused P6 and starts one FULL stage-boundary qualification on unchanged production source; stable publication still requires that FULL result.

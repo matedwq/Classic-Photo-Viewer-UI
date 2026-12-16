@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "repository": "matedwq/Classic-Photo-Viewer-UI",
+  "version": "0.0.5.1",
+  "tag": "0.0.5.1",
+  "server_url": "https://github.com",
+  "api_url": "https://api.github.com",
+  "release_id": "484398799",
+  "release_url": "https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.1",
+  "source_commit": "dc1ba107621070ae324f69cc9293665c637c8d78420596e7b22c50ff3f07cfcc",
+  "target_commitish": "dc1ba107621070ae324f69cc9293665c637c8d78420596e7b22c50ff3f07cfcc",
+  "assets": [
+    {
+      "name": "ClassicPhotoViewer-0.0.5.1-windows-x64.exe",
+      "id": "889198711",
+      "bytes": 2039808,
+      "sha256": "6c35ac4c5e4a2159554089dda66c9f57e2ad033e2e697702aa0406bc0285356c",
+      "digest": "sha256:6c35ac4c5e4a2159554089dda66c9f57e2ad033e2e697702aa0406bc0285356c",
+      "browser_download_url": "https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.0.5.1/ClassicPhotoViewer-0.0.5.1-windows-x64.exe"
+    },
+    {
+      "name": "ClassicPhotoViewerSetup.exe",
+      "id": "889198530",
+      "bytes": 2678272,
+      "sha256": "1b25f28edc0bbc1d92c01df16a29052a5ec484007a9b014ed75eba61111eea7c",
+      "digest": "sha256:1b25f28edc0bbc1d92c01df16a29052a5ec484007a9b014ed75eba61111eea7c",
+      "browser_download_url": "https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.0.5.1/ClassicPhotoViewerSetup.exe"
+    }
+  ]
+}

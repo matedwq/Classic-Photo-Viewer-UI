@@ -1,4 +1,5 @@
 #include "install_engine.hpp"
+#include "install_cleanup.hpp"
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -488,9 +489,12 @@ bool requested_window_ready(HWND window){
     const auto interactive=interactive_window_station();
     return interactive.has_value()&&(GetWindowLongPtrW(window,GWL_STYLE)&WS_VISIBLE)!=0&&(!*interactive||IsWindowVisible(window)!=FALSE);
 }
-Launched launch(const fs::path& target,const std::wstring& photo){
+Launched launch(const fs::path& target,const std::wstring& photo,UpdateCleanupHandoff* cleanup=nullptr){
     validate_reopen(target,photo);
-    std::wstring command=quote_argument(target.native());if(!photo.empty())command+=L" "+quote_argument(photo);
+    std::wstring command=quote_argument(target.native());
+    if(cleanup){for(const auto& argument:cleanup->arguments(photo))command+=L" "+quote_argument(argument);}
+    else if(!photo.empty())command+=L" "+quote_argument(photo);
+    if(command.size()>32760)fail("The viewer cleanup command exceeds the Windows limit");
     STARTUPINFOW startup{};startup.cb=sizeof(startup);startup.dwFlags=STARTF_USESHOWWINDOW;startup.wShowWindow=SW_SHOWMAXIMIZED;PROCESS_INFORMATION process{};
     if(!CreateProcessW(target.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_SUSPENDED,nullptr,target.parent_path().c_str(),&startup,&process))fail("Cannot reopen Classic Photo Viewer",GetLastError());
     Handle thread(process.hThread);Launched result;result.process=Handle(process.hProcess);result.pid=process.dwProcessId;
@@ -510,11 +514,11 @@ Launched launch(const fs::path& target,const std::wstring& photo){
             if(!owned&&std::wstring_view(name)==L"CPVNativeWindow"&&requested_window_ready(hwnd)){state.ready=true;return FALSE;}return TRUE;
         },reinterpret_cast<LPARAM>(&window));
         const auto enumeration_error=GetLastError();
-        if(window.ready){if(!GetExitCodeProcess(result.process.h,&exit)||exit!=STILL_ACTIVE)fail("The updated viewer exited during initialization");return result;}
+        if(window.ready&&(!cleanup||cleanup->ready())){if(!GetExitCodeProcess(result.process.h,&exit)||exit!=STILL_ACTIVE)fail("The updated viewer exited during initialization");return result;}
         if(GetTickCount64()>=deadline){
             auto desktop_name=[](DWORD thread_id){wchar_t name[256]{};DWORD needed=0;const auto desktop=GetThreadDesktop(thread_id);if(!desktop||!GetUserObjectInformationW(desktop,UOI_NAME,name,sizeof(name),&needed))return std::string("unavailable:")+std::to_string(GetLastError());return path_diagnostic(name);};
             DWORD caller_session=DWORD(-1),child_session=DWORD(-1);ProcessIdToSessionId(GetCurrentProcessId(),&caller_session);ProcessIdToSessionId(result.pid,&child_session);
-            throw std::runtime_error("The updated viewer did not create its window; pid="+std::to_string(result.pid)+", thread="+std::to_string(process.dwThreadId)+", enumerated="+std::to_string(window.count)+", enum_error="+std::to_string(enumeration_error)+", idle="+std::to_string(WaitForInputIdle(result.process.h,0))+", caller_session="+std::to_string(caller_session)+", child_session="+std::to_string(child_session)+", caller_desktop="+desktop_name(GetCurrentThreadId())+", child_desktop="+desktop_name(process.dwThreadId)+window.detail);
+            throw std::runtime_error("The updated viewer did not acknowledge its window and cleanup readiness; pid="+std::to_string(result.pid)+", thread="+std::to_string(process.dwThreadId)+", cleanup_ready="+std::to_string(!cleanup||cleanup->ready())+", enumerated="+std::to_string(window.count)+", enum_error="+std::to_string(enumeration_error)+", idle="+std::to_string(WaitForInputIdle(result.process.h,0))+", caller_session="+std::to_string(caller_session)+", child_session="+std::to_string(child_session)+", caller_desktop="+desktop_name(GetCurrentThreadId())+", child_desktop="+desktop_name(process.dwThreadId)+window.detail);
         }
         if(WaitForSingleObject(result.process.h,25)==WAIT_OBJECT_0)fail("The updated viewer exited during initialization");
     }
@@ -661,12 +665,13 @@ Result execute(const Environment& env,const Package& package,const Request& requ
         created_keys=missing_keys(env,edits);next.created_keys.insert(next.created_keys.end(),created_keys.begin(),created_keys.end());std::sort(next.created_keys.begin(),next.created_keys.end());next.created_keys.erase(std::unique(next.created_keys.begin(),next.created_keys.end()),next.created_keys.end());
         files.push_back(file_edit(root,std::wstring(state_filename),encode_state(next)));
     }
+    std::unique_ptr<UpdateCleanupHandoff> cleanup;if(staging)cleanup=std::make_unique<UpdateCleanupHandoff>(request);
     Transaction transaction(env,root,directories,std::move(files),std::move(edits),std::move(created_keys));bool parent_closed=false;
     try{
         if(parent){parent->wait();parent_closed=true;}
         transaction.apply();Launched viewer;
-        if(update){env.checkpoint(Checkpoint::before_launch);viewer=launch(target,request.reopen);env.checkpoint(Checkpoint::launched);}
-        transaction.commit();if(update){viewer.keep=true;result.relaunched_pid=viewer.pid;}
+        if(update){env.checkpoint(Checkpoint::before_launch);viewer=launch(target,request.reopen,cleanup.get());env.checkpoint(Checkpoint::launched);}
+        transaction.commit();if(update){viewer.keep=true;result.relaunched_pid=viewer.pid;if(cleanup)result.cleanup_deferred=cleanup->commit();}
         result.installed=!portable&&!uninstall;result.changed=true;
         if(previous&&!portable)remove_empty_keys(env,previous->created_keys);
         if(!portable)SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST,nullptr,nullptr);
@@ -701,7 +706,10 @@ bool handoff_uninstall(const Environment& env,const Request& request){
     if(!CreateProcessW(worker.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,temporary.c_str(),&startup,&process))fail("Cannot start temporary uninstaller",GetLastError());
     Handle child(process.hProcess),thread(process.hThread);HANDLE waits[]={ready.h,child.h};
     if(WaitForMultipleObjects(2,waits,FALSE,30000)!=WAIT_OBJECT_0)fail("Temporary uninstaller rejected the handoff");
-    if(!SetEvent(proceed.h))fail("Cannot complete uninstall handoff",GetLastError());return true;
+    FILETIME child_created{},child_exit{},child_kernel{},child_user{};
+    if(!GetProcessTimes(child.h,&child_created,&child_exit,&child_kernel,&child_user))fail("Cannot identify temporary uninstaller process",GetLastError());
+    if(!SetEvent(proceed.h))fail("Cannot complete uninstall handoff",GetLastError());
+    std::fprintf(stderr,"UNINSTALL_WORKER %lu %llu %s\n",static_cast<unsigned long>(process.dwProcessId),static_cast<unsigned long long>(filetime(child_created)),id.c_str());std::fflush(stderr);return true;
 }
 bool cleanup_uninstall_worker(const Request& request) noexcept {
     const char* stage="validate_worker";
