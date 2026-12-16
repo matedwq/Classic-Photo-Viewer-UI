@@ -1,5 +1,17 @@
 # P6 / P7 — native installation, updates and Windows thumbnails
 
+## P7 release candidate
+
+[Focused run 49760944494](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49760944494)
+passed on Linux and Windows for
+`9717d8991fa32e4be0c62973baa09bee8b0319eddd651bf000006047326421c0`.
+The installer passed 34 isolated scenarios and 2,882 checks in addition
+to the machine installation and P6 migration test. The Update probe passed
+4,368 checks. The thumbnail tests passed 73 COM checks, 55 accepted and
+31 rejected inputs, six source-protection probes and the four-way Shell
+cache test. [Repeated cache measurements](../tests/thumbnail_contract.md#parallel-shell-cache-regression)
+cover three independent hosted VMs. Advance the same production code to FULL.
+
 ## P6 published, P7 integration started — 2026-12-16
 
 [0.0.5.1 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.1)

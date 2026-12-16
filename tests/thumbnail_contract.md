@@ -1,9 +1,9 @@
 # P7 native thumbnail implementation and qualification contract
 
-This isolated worktree implements thumbnail extraction. It does not enable a
-format association, change the application version, install a DLL, or certify
-a stable release. Root owns P6/P7 integration, VERSIONINFO, PE review, the
-installer's optional component, actual Windows qualification and publication.
+The optional native thumbnail component shares the viewer's production
+decoders. The P7 installer owns its machine-wide registration. The portable
+viewer remains independent of it. This contract records resource limits and
+the required Windows tests for 0.0.5.2.
 
 ## Production architecture
 
@@ -197,10 +197,24 @@ and rollback. Include a provider already mapped in `dllhost`: replacement or
 removal must succeed safely or preserve the old installation/report a deferred
 operation. Never terminate Explorer or a shared surrogate to replace the DLL.
 
-No local Windows runtime was available while these files were prepared.
-MSVC, PowerShell 5.1, real Shell/cache/ACL execution, PE/version metadata and
-installer integration remain actual Windows gates; portable success is not a
-substitute for them.
+### Parallel Shell cache regression
+
+[Windows integration](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49759093507)
+verified source protection and the independent direct pixel oracle with four
+concurrent HEIF cache requests. A previous provider could wait for its own
+suspended STA caller during stream access. The nested-stream regression holds
+the outer call open, verifies bounded progress, and rejects excessive recursion.
+
+[Repeated Windows checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49760944330)
+used the same DLL with SHA-256
+`b4fd4085112ef7d4efabd1d232ff17a817b4c2cc3606e080eeb41aa322b970a2`
+on three disposable Windows Server 2022 hosts. Each ran six batches of four
+distinct copies of the HEIF 48 MP preview fixture at edge 256. All 72 forced
+extractions and 72 cache-only reads succeeded and their pixel hashes matched
+in pairs. Forced extraction median / p95 was 32.63 / 57.78 ms. Cache-only
+median / p95 was 0.49 / 1.38 ms. Maximum observed surrogate peak working set
+was 15,765,504 bytes. These are measurements for this preview path and host
+class. The full gate separately checks the exact release DLL.
 
 ## Microsoft primary references
 
