@@ -14,6 +14,7 @@ struct Package {
     Payload viewer;
     std::span<const std::uint8_t> setup;
     std::optional<Payload> thumbnail;
+    std::optional<Payload> uninstaller;
 };
 enum class Checkpoint { staged, first_file, registry_write, before_state, before_launch, launched };
 class Environment {
@@ -56,6 +57,7 @@ std::vector<std::uint8_t> read_regular_file(const std::filesystem::path& path,st
 bool has_installation(const Environment& environment);
 std::optional<InstalledOptions> installed_options(const Environment& environment);
 Result execute(const Environment& environment,const Package& package,const Request& request);
+Result execute_uninstall_worker(const Environment&,const Request&);
 void open_default_apps();
 bool elevated() noexcept;
 std::filesystem::path validate_destination(const std::filesystem::path& path);

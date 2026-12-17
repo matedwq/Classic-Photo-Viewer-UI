@@ -1,13 +1,16 @@
-name: HEIC Windows UI and all-users upgrade
+name: Windows Properties and all-users upgrade
 'on':
   push:
     branches:
-    - P4.1.8_heic_jpeg
+    - P4.1.9_uninstall_scroll
     paths:
     - .github/workflows/release-heic-machine.yml
     - CMakeLists.txt
     - tests/machine_install.ps1
     - tests/dialog_geometry.hpp
+    - src/**
+    - tests/install*
+    - tools/embed_install_payload.cpp
 concurrency:
   group: cpv-heic-windows-${{ github.ref }}
   cancel-in-progress: false
@@ -204,12 +207,13 @@ jobs:
     - uses: actions/upload-artifact@v4
       if: ${{ always() }}
       with:
-        name: HEIC-native-UI-evidence
+        name: Windows-native-UI-evidence
         path: |-
           ${{ env.CPV_SOURCE }}/build/startup.csv
           ${{ env.CPV_SOURCE }}/build/focused-tests.xml
           ${{ env.CPV_SOURCE }}/build/viewer-pe.json
           ${{ env.CPV_SOURCE }}/build/setup-pe.json
+          ${{ env.CPV_SOURCE }}/build/uninstall-pe.json
           ${{ env.CPV_SOURCE }}/build/setup-payload.json
           ${{ env.CPV_SOURCE }}/build/p6-upgrade.json
           ${{ env.CPV_SOURCE }}/build/machine-install.json
@@ -219,7 +223,7 @@ jobs:
         if-no-files-found: warn
     - uses: actions/upload-artifact@v4
       with:
-        name: ClassicPhotoViewer-0.0.7.3-x64-RC
+        name: ClassicPhotoViewer-0.0.7.4-x64-RC
         path: |-
           ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewerSetup.exe

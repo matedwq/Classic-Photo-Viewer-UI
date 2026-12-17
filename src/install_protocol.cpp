@@ -94,7 +94,6 @@ Request parse_arguments(std::span<const std::wstring> args){
     if(args.size()>24)invalid();
     const auto& action=args[0];
     if(action==L"--install")r.action=Action::install;
-    else if(action==L"--repair")r.action=Action::repair;
     else if(action==L"--uninstall")r.action=Action::uninstall;
     else if(action==L"--apply-update")r.action=Action::apply_update;
     else if(action==L"--default-apps")r.action=Action::default_apps;
@@ -177,7 +176,7 @@ Request parse_arguments(std::span<const std::wstring> args){
         if(r.action==Action::uninstall_worker&&(seen&256))invalid();
     }else if(seen&(8|16|32|64|128|256|512|1024|2048))invalid();
     if((seen&(2|4096|8192|16384))&&r.action!=Action::install)invalid();
-    if((seen&4)&&r.action!=Action::install&&r.action!=Action::repair)invalid();
+    if((seen&4)&&r.action!=Action::install)invalid();
     if(r.action==Action::default_apps&&seen)invalid();
     if(r.action==Action::verify_package&&(seen&~1u))invalid();
     if(r.action==Action::verify_package)r.quiet=true;

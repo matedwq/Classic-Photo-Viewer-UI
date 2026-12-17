@@ -45,7 +45,7 @@ Assert-CpvP6 ($worker.process_exited -eq $true -and $worker.outcome -cin @('remo
 if ($worker.outcome -ceq 'retained_exact_worker') {
     Assert-CpvP6 ($worker.retained_fixture_removed -eq $true -and $worker.sha256 -cmatch '^[0-9a-f]{64}$' -and $worker.bytes -gt 0) 'Retained worker identity and fixture cleanup'
 }
-Assert-CpvP6 ($installer.status -ceq 'PASS' -and $installer.scope -ceq 'isolated_windows_installer' -and $installer.version -ceq '0.0.7.3') 'Successful P4.1.8 native installer qualification is required'
+Assert-CpvP6 ($installer.status -ceq 'PASS' -and $installer.scope -ceq 'isolated_windows_installer' -and $installer.version -ceq '0.0.7.4') 'Successful P4.1.9 native installer qualification is required'
 Assert-CpvP6 ($installer.previous_release_assets -is [bool] -and $installer.previous_release_assets -and $installer.upgrade_source -ceq 'published_0.0.5.1_assets' -and $installer.previous_version -ceq '0.0.5.1') 'Synthetic version-edited copies cannot qualify the published P6 upgrade'
 Assert-CpvP6 ($installer.previous_viewer_sha256 -ceq $old[0].sha256 -and $installer.previous_viewer_bytes -eq $old[0].bytes -and $installer.previous_setup_sha256 -ceq $old[1].sha256 -and $installer.previous_setup_bytes -eq $old[1].bytes) 'Installer did not use both exact published P6 executable assets'
 Assert-CpvP6Integer $installer.checks 32 10000000 'Native installer check count'
@@ -86,9 +86,10 @@ $expectedCases=@(
     'schema1_atomic_migration_and_viewer_only_automatic_update'
     'thumbnail_forced_lock_upgrade_removal_uninstall_rollback'
 )
-Assert-CpvP6 ($installer.cases -is [array] -and $installer.cases.Count -eq 34) 'Exactly 34 native P6/P7 qualification cases are required'
+Assert-CpvP6 ($installer.cases -is [array] -and $installer.cases.Count -eq 35) 'Exactly 35 native P6/P7 qualification cases are required'
 for ($i=0; $i -lt $expectedCases.Count; ++$i) { Assert-CpvP6 ($installer.cases[$i] -ceq $expectedCases[$i]) "Missing/reordered upgrade or migration case: $($expectedCases[$i])" }
 Assert-CpvP6 ($installer.cases[32] -cin @('thumbnail_real_mapped_upgrade_supported','thumbnail_real_mapped_upgrade_safe_rollback') -and $installer.cases[33] -cin @('thumbnail_real_mapped_uninstall_supported','thumbnail_real_mapped_uninstall_safe_rollback')) 'Actual mapped-DLL upgrade and uninstall cases are mandatory'
+Assert-CpvP6 ($installer.cases[34] -ceq 'compact_uninstaller_migration_rollback_and_state_integrity') 'Compact installation and rollback case is mandatory'
 
 # Bind the report's new bytes to the very binaries still present in that build.
 # The surrounding FULL gates separately verify their clean-source PE identity.
@@ -102,7 +103,7 @@ foreach ($entry in @(@('viewer','ClassicPhotoViewer.exe'),@('setup','ClassicPhot
     Assert-CpvP6 ($file.Length -eq $size -and (Get-CpvP6Hash $file.FullName) -ceq $hash) 'Installer report is not bound to the actual current build binaries'
     $current+=[pscustomobject]@{file=$name;path=$file.FullName;bytes=$size;sha256=$hash}
 }
-$report=[ordered]@{schema=1;status='PASS';scope='published_p6_to_heic_native_upgrade';repository=$pins.repository;previous_version=$pins.version;version='0.0.7.3';release_id=$pins.release_id;release_url=$pins.release_url;source_commit=$pins.source_commit;target_commitish=$pins.target_commitish;pins_sha256=$configuration.sha256;baseline_report_sha256=$baselineHash;installer_report_sha256=$installerHash;execution_revision=$execution.revision;execution_run_id=$execution.run_id;execution_run_attempt=$execution.run_attempt;previous_release_assets=$true;upgrade_source=$installer.upgrade_source;baseline_assets=$old;current_binaries=$current;checks=$installer.checks;case_count=$installer.cases.Count;cases=$installer.cases;graceful_close_count=$installer.graceful_close_count;forced_cleanup_close_count=$installer.forced_cleanup_close_count;window_station_interactive=$installer.window_station_interactive;readiness_policy=$installer.readiness_policy;schema1_migration_preserved_viewer_only=$true;baseline_executables_reexecuted=$false}
+$report=[ordered]@{schema=1;status='PASS';scope='published_p6_to_heic_native_upgrade';repository=$pins.repository;previous_version=$pins.version;version='0.0.7.4';release_id=$pins.release_id;release_url=$pins.release_url;source_commit=$pins.source_commit;target_commitish=$pins.target_commitish;pins_sha256=$configuration.sha256;baseline_report_sha256=$baselineHash;installer_report_sha256=$installerHash;execution_revision=$execution.revision;execution_run_id=$execution.run_id;execution_run_attempt=$execution.run_attempt;previous_release_assets=$true;upgrade_source=$installer.upgrade_source;baseline_assets=$old;current_binaries=$current;checks=$installer.checks;case_count=$installer.cases.Count;cases=$installer.cases;graceful_close_count=$installer.graceful_close_count;forced_cleanup_close_count=$installer.forced_cleanup_close_count;window_station_interactive=$installer.window_station_interactive;readiness_policy=$installer.readiness_policy;schema1_migration_preserved_viewer_only=$true;baseline_executables_reexecuted=$false}
 $allBinaries=@($old)+@($current)
 foreach ($row in $allBinaries) { Assert-CpvP6 ((Get-Item -LiteralPath $row.path).Length -eq $row.bytes -and (Get-CpvP6Hash $row.path) -ceq $row.sha256) 'Qualification executable changed during proof construction' }
 Assert-CpvP6 ((Get-CpvP6Hash $configuration.path) -ceq $configuration.sha256 -and (Get-CpvP6Hash $baselinePath) -ceq $baselineHash -and (Get-CpvP6Hash $installerPath) -ceq $installerHash) 'Qualification pins/reports changed during proof construction'
@@ -113,4 +114,4 @@ $parent=[IO.Path]::GetDirectoryName($destination);[IO.Directory]::CreateDirector
 $temporary=Join-Path $parent ('.p6-upgrade-'+[Guid]::NewGuid().ToString('N')+'.json')
 try { Write-CpvP6Json $temporary $report;[IO.File]::Move($temporary,$destination) }
 finally { if (Test-Path -LiteralPath $temporary) { [void](Assert-CpvP6Plain $temporary);[IO.File]::Delete($temporary) } }
-Write-Output 'Published P6 to P4.1.8 native upgrade: exact old assets, all 34 cases, viewer-only schema migration and current binary identities PASS; no installer rerun'
+Write-Output 'Published P6 to P4.1.9 native upgrade: exact old assets, all 35 cases, viewer-only schema migration and current binary identities PASS; no installer rerun'

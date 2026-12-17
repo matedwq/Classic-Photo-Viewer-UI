@@ -48,7 +48,7 @@ int main(){try{
     for(std::size_t i=1;i<arguments.size();i+=2){auto a=arguments;a.erase(a.begin()+static_cast<std::ptrdiff_t>(i),a.begin()+static_cast<std::ptrdiff_t>(i+2));if(i==13)continue;reject([&]{parse_arguments(a);},"required update argument absent");}
     for(const auto& pair:std::vector<std::pair<std::size_t,std::wstring>>{{4,L"0"},{4,L"4294967296"},{6,L"18446744073709551616"},{8,std::wstring(64,L'A')},{10,L"Global\\CPV.Update.0123456789abcdef0123456789abcdef"},{12,ready},{16,std::wstring(64,L'B')},{18,std::wstring(31,L'c')}}){auto a=arguments;a[pair.first]=pair.second;reject([&]{parse_arguments(a);},"bad binding accepted");}
     for(const auto& extra:{L"--quiet",L"--target",L"--no-associations",L"--sandbox-root",L"--test-registry"}){auto a=arguments;a.emplace_back(extra);a.emplace_back(L"anything");reject([&]{parse_arguments(a);},"unknown, duplicate or action-invalid option");}
-    for(auto a:std::vector<std::vector<std::wstring>>{{L"--install",L"--target",L"C:\\other"},{L"--repair",L"--no-associations"},{L"--default-apps",L"--quiet"},{L"--install",L"--quiet",L"--quiet"}})reject([&]{parse_arguments(a);},"unsafe option combination");
+    for(auto a:std::vector<std::vector<std::wstring>>{{L"--install",L"--target",L"C:\\other"},{L"--repair"},{L"--repair",L"--quiet"},{L"--repair",L"--no-associations"},{L"--default-apps",L"--quiet"},{L"--install",L"--quiet",L"--quiet"}})reject([&]{parse_arguments(a);},"unsafe option combination");
     require(parse_arguments(std::vector<std::wstring>{L"--install",L"--quiet",L"--no-associations"}).associations==false,"opt-out registration");
     require(!parse_arguments(std::vector<std::wstring>{L"--install"}).thumbnails.has_value(),"unspecified component preserves installed choice");
     require(parse_arguments(std::vector<std::wstring>{L"--install",L"--thumbnails"}).thumbnails==true,"explicit optional component selection");
@@ -94,6 +94,11 @@ int main(){try{
     const auto golden_bytes=install_schema1_fixture(golden);require(golden_bytes.size()==429&&sha256(golden_bytes)=="0be18f49ce4e5242e108b3dcaa8b67f5f1f5f7c17be89ddd4a243df3b8fb2386","schema-1 fixture agrees with independent Python binary authoring");
     reject([&]{encode_state(legacy);},"new writer silently emits a legacy schema");
     auto optional=state;optional.components|=thumbnail_component;optional.files.push_back({std::wstring(thumbnail_filename),thumbnail.size(),thumbnail_hash});optional.thumbnail_extensions={L".avif",L".png"};
+    auto compact=optional;compact.schema=3;
+    reject([&]{encode_state(compact);},"compact installation accepted full setup");
+    compact.files[1].name=uninstall_filename;
+    auto restored=decode_state(encode_state(compact));
+    require(restored.schema==3&&restored.files==compact.files&&restored.thumbnail_extensions==compact.thumbnail_extensions,"compact ownership round trip");
     auto optional_roundtrip=decode_state(encode_state(optional));require(optional_roundtrip.components==3&&optional_roundtrip.files==optional.files&&optional_roundtrip.thumbnail_extensions==optional.thumbnail_extensions,"schema-2 optional payload and deterministic ownership");
     for(const auto& extensions:std::vector<std::vector<std::wstring>>{{L".png",L".avif"},{L".png",L".png"},{L"png"},{L".PNG"},{L".a\\b"}}){auto bad=optional;bad.thumbnail_extensions=extensions;reject([&]{encode_state(bad);},"invalid owned thumbnail extension set");}
     for(std::size_t i=0;i<encoded.size();i+=7){auto bad=encoded;bad[i]^=1;reject([&]{decode_state(bad);},"state integrity corruption");}

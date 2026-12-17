@@ -4,6 +4,9 @@ $ErrorActionPreference='Stop'
 $build=(Resolve-Path -LiteralPath $BuildDirectory).Path
 $setup=Join-Path $build 'Release\ClassicPhotoViewerSetup.exe'
 $viewer=Join-Path $build 'Release\ClassicPhotoViewer.exe'
+$uninstall=Join-Path $build 'Release\ClassicPhotoViewerUninstall.exe'
+& (Join-Path $PSScriptRoot 'verify_release_pe.ps1') -Exe $uninstall -Report (Join-Path $build 'uninstall-pe.json') -Role Uninstall
+if (!$?) { throw 'Uninstaller PE failed' }
 $thumbnail=Join-Path $build 'Release\ClassicPhotoThumbnail.dll'
 $report=Join-Path $build 'setup-payload.json'
 $info=New-Object System.Diagnostics.ProcessStartInfo
@@ -36,6 +39,9 @@ try {
     $version=[Diagnostics.FileVersionInfo]::GetVersionInfo($viewer).FileVersion
     if ($payload.viewer_sha256 -ine $viewerHash -or $payload.setup_sha256 -ine $setupHash -or
         $payload.viewer_bytes -ne (Get-Item -LiteralPath $viewer).Length -or
+        $payload.uninstall_sha256 -ine (Get-FileHash -LiteralPath $uninstall -Algorithm SHA256).Hash -or
+        $payload.uninstall_bytes -ne (Get-Item -LiteralPath $uninstall).Length -or
+        $payload.uninstall_bytes -ge 1MB -or
         $payload.setup_bytes -ne (Get-Item -LiteralPath $setup).Length -or
         $payload.thumbnail_sha256 -ine $thumbnailHash -or $payload.thumbnail_bytes -ne (Get-Item -LiteralPath $thumbnail).Length -or
         $payload.version -cne $version) {

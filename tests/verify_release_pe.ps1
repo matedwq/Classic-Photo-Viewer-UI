@@ -1,6 +1,6 @@
 # Test-only: inspect production PE, not a probe or a test executable.
 param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,
-    [string]$ExpectedVersion='', [ValidateSet('Viewer','Setup','Thumbnail')][string]$Role='Viewer')
+    [string]$ExpectedVersion='', [ValidateSet('Viewer','Setup','Thumbnail','Uninstall')][string]$Role='Viewer')
 if (!$ExpectedVersion) {
     $cmake=[IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'CMakeLists.txt'))
     if ($cmake -notmatch 'project\(ClassicPhotoViewer VERSION ([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?) LANGUAGES CXX\)') { throw 'Project version not found' }
@@ -9,7 +9,7 @@ if (!$ExpectedVersion) {
 if ($ExpectedVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?$') { throw 'Invalid expected version' }
 $expected=[version]$ExpectedVersion
 $expectedRevision=[Math]::Max(0,$expected.Revision)
-$originalName=@{Viewer='ClassicPhotoViewer.exe';Setup='ClassicPhotoViewerSetup.exe';Thumbnail='ClassicPhotoThumbnail.dll'}[$Role]
+$originalName=@{Viewer='ClassicPhotoViewer.exe';Setup='ClassicPhotoViewerSetup.exe';Uninstall='ClassicPhotoViewerUninstall.exe';Thumbnail='ClassicPhotoThumbnail.dll'}[$Role]
 $ErrorActionPreference='Stop'
 $path=(Resolve-Path -LiteralPath $Exe).Path
 [byte[]]$b=[IO.File]::ReadAllBytes($path)

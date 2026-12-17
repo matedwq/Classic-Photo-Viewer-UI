@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <commctrl.h>
 #include "dialog_style.hpp"
 #include "read_only_input.hpp"
 #include "image_properties.hpp"
@@ -150,6 +151,7 @@ struct Context {
     std::chrono::steady_clock::time_point started;
     int dpi{96},line{16},row{18},maxGlyph{9},column{0},copyWidth{0};
     bool sizing{};
+    int wheelRemainder{};
     HFONT bold{};
     HICON titleSmall{},titleLarge{};
     int titleDpi{};
@@ -321,6 +323,39 @@ inline void draw_row(HWND dlg,Context& c,const DRAWITEMSTRUCT& d){
     }else fill(dc,r,RGB(255,255,255));
     if(old)SelectObject(dc,old);
 }
+// Properties uses uniform rows. Keep the top row independent of the
+// selection, including when the focused button forwards a wheel message.
+inline void scroll_properties(HWND list,Context& c,int delta){
+    if(!c.published||!delta)return;
+    UINT lines=3;
+    SystemParametersInfoW(SPI_GETWHEELSCROLLLINES,0,&lines,0);
+    if(!lines){c.wheelRemainder=0;return;}
+    c.wheelRemainder+=delta;
+    const int ticks=c.wheelRemainder/WHEEL_DELTA;
+    c.wheelRemainder%=WHEEL_DELTA;
+    if(!ticks)return;
+    RECT client{};GetClientRect(list,&client);
+    const int page=std::max(1,static_cast<int>(client.bottom)/c.row);
+    const int step=static_cast<int>(std::min(lines,static_cast<UINT>(page)));
+    const int count=static_cast<int>(SendMessageW(list,LB_GETCOUNT,0,0));
+    const int top=static_cast<int>(SendMessageW(list,LB_GETTOPINDEX,0,0));
+    const int next=std::clamp(top-ticks*step,0,std::max(0,count-page));
+    if(next==top)return;
+    // One position change and one deferred paint per message. Do not let
+    // the native variable-height scrolling code shift pixels for each line.
+    SendMessageW(list,WM_SETREDRAW,FALSE,0);
+    SendMessageW(list,LB_SETTOPINDEX,next,0);
+    SendMessageW(list,WM_SETREDRAW,TRUE,0);
+    RedrawWindow(list,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME|RDW_ERASE);
+}
+inline LRESULT CALLBACK properties_list(HWND list,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data){
+    if(msg==WM_MOUSEWHEEL){
+        scroll_properties(list,*reinterpret_cast<Context*>(data),GET_WHEEL_DELTA_WPARAM(wp));
+        return 0;
+    }
+    if(msg==WM_NCDESTROY)RemoveWindowSubclass(list,properties_list,id);
+    return DefSubclassProc(list,msg,wp,lp);
+}
 inline void layout(HWND dlg,Context& c){
     if(c.sizing||!GetDlgItem(dlg,Columns))return;
     c.sizing=true;
@@ -346,7 +381,9 @@ inline void layout(HWND dlg,Context& c){
         SendMessageW(list,WM_SETREDRAW,FALSE,0);
         const auto& rows=c.job->result.rows;
         if(c.checksums)prepare_checksum_rows(dlg,c,usable);
-        for(std::size_t i=0;i<rows.size();++i)SendMessageW(list,LB_SETITEMHEIGHT,i,row_height(c,rows[i],usable));
+        if(c.checksums){
+            for(std::size_t i=0;i<rows.size();++i)SendMessageW(list,LB_SETITEMHEIGHT,i,row_height(c,rows[i],usable));
+        }else SendMessageW(list,LB_SETITEMHEIGHT,0,c.row);
         SendMessageW(list,WM_SETREDRAW,TRUE,0);
         if(c.checksums){
             for(int i=0;i<5;++i){
@@ -515,6 +552,8 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         SetFocus(GetDlgItem(dlg,IDCANCEL));
         c.started=std::chrono::steady_clock::now();
         try{
+            if(!c.checksums&&!SetWindowSubclass(GetDlgItem(dlg,Rows),properties_list,1,reinterpret_cast<DWORD_PTR>(&c)))
+                throw std::runtime_error("properties control");
             if(auto previous=previousJob.lock();previous&&!previous->done.load(std::memory_order_acquire))
                 throw std::runtime_error("previous inspection cancelling");
             c.job=std::make_shared<Job>();
@@ -539,6 +578,10 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         if(c->bold){DeleteObject(c->bold);c->bold=nullptr;}
         metrics(dlg,*c);ui::keepInWorkArea(dlg);set_inspection_icons(dlg,*c);
         layout(dlg,*c);RedrawWindow(dlg,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);return TRUE;
+    }
+    if(msg==WM_MOUSEWHEEL&&!c->checksums){
+        scroll_properties(GetDlgItem(dlg,Rows),*c,GET_WHEEL_DELTA_WPARAM(wp));
+        return TRUE;
     }
     if(msg==WM_SIZE){layout(dlg,*c);return TRUE;}
     if(msg==WM_MEASUREITEM){auto d=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(d->CtlID==Rows){d->itemHeight=c->row;return TRUE;}}
@@ -617,7 +660,27 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                                     c->valid=c->valid&&copied;
                                     RECT client{};GetClientRect(list,&client);
                                     if(r.rows.size()*static_cast<std::size_t>(c->row)>static_cast<std::size_t>(client.bottom)){
-                                        SendMessageW(list,LB_SETTOPINDEX,index,0);c->valid=c->valid&&SendMessageW(list,LB_GETTOPINDEX,0,0)>0;
+                                        auto top=[&]{return SendMessageW(list,LB_GETTOPINDEX,0,0);};
+                                        auto wheel=[](HWND h,int delta){SendMessageW(h,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(delta)),0);};
+                                        SendMessageW(list,LB_SETTOPINDEX,0,0);
+                                        UINT lines=3;SystemParametersInfoW(SPI_GETWHEELSCROLLLINES,0,&lines,0);
+                                        wheel(list,-60);
+                                        bool stable=top()==0;
+                                        wheel(dlg,-60);
+                                        stable=stable&&(lines?top()>0:top()==0);
+                                        for(std::size_t n=0;n<=r.rows.size();++n){
+                                            const auto old=top();wheel(list,-120);stable=stable&&top()>=old;
+                                            if(old==top())break;
+                                        }
+                                        const auto end=top();wheel(list,-120);
+                                        stable=stable&&top()==end;
+                                        for(std::size_t n=0;n<=r.rows.size();++n){
+                                            const auto old=top();wheel(dlg,120);stable=stable&&top()<=old;
+                                            if(old==top())break;
+                                        }
+                                        stable=stable&&top()==0&&SendMessageW(list,LB_GETCURSEL,0,0)==static_cast<LRESULT>(index);
+                                        c->valid=c->valid&&stable;
+                                        probe.diagnostics+=" wheelStable="+std::to_string(stable);
                                     }
                                     probe.diagnostics+=" selectedCopy="+std::to_string(copied);
                                 }
@@ -685,7 +748,7 @@ inline bool show_inspection(HWND owner,InspectionTarget target,bool checksums,bo
             word(0xffff);word(cls);str(text);word(0);
         };
         item(SS_OWNERDRAW,8,8,299,22,Status,0x82,checksums?L"Calculating...":L"Reading image properties...");
-        item(WS_BORDER|WS_CLIPSIBLINGS|WS_TABSTOP|LBS_NOTIFY|LBS_HASSTRINGS|LBS_OWNERDRAWVARIABLE|LBS_NOINTEGRALHEIGHT|(checksums?0:WS_VSCROLL),8,32,299,133,Rows,0x83,L"");
+        item(WS_BORDER|WS_CLIPSIBLINGS|WS_TABSTOP|LBS_NOTIFY|LBS_HASSTRINGS|LBS_NOINTEGRALHEIGHT|(checksums?LBS_OWNERDRAWVARIABLE:LBS_OWNERDRAWFIXED|WS_VSCROLL),8,32,299,133,Rows,0x83,L"");
         item(WS_BORDER|WS_TABSTOP|ES_AUTOHSCROLL|ES_READONLY,8,171,299,14,Value,0x81,L"");
         item(BS_PUSHBUTTON|WS_TABSTOP,8,194,62,16,CopyValue,0x80,L"Copy Value");
         item(BS_PUSHBUTTON|WS_TABSTOP,76,194,62,16,CopyAll,0x80,L"Copy All");

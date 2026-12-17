@@ -48,8 +48,8 @@ std::uint32_t state_header(Reader& r,std::string_view magic){if(r.str()!=magic)i
 template<class T>void distinct(const std::vector<T>& v){for(std::size_t i=0;i<v.size();++i)for(std::size_t j=0;j<i;++j)if(v[i]==v[j])invalid();}
 void validate_state(const State& s){
     const bool thumbnails=(s.components&thumbnail_component)!=0;
-    if(s.directory.empty()||!valid_nonce(s.owner)||(s.schema!=1&&s.schema!=2)||(s.components!=viewer_component&&s.components!=(viewer_component|thumbnail_component))||s.files.size()!=(thumbnails?3u:2u))invalid();
-    if(s.files[0].name!=viewer_filename||s.files[1].name!=setup_filename)invalid();
+    if(s.directory.empty()||!valid_nonce(s.owner)||(s.schema!=1&&s.schema!=2&&s.schema!=3)||(s.components!=viewer_component&&s.components!=(viewer_component|thumbnail_component))||s.files.size()!=(thumbnails?3u:2u))invalid();
+    if(s.files[0].name!=viewer_filename||s.files[1].name!=(s.schema==3?uninstall_filename:setup_filename))invalid();
     if(thumbnails&&s.files[2].name!=thumbnail_filename)invalid();
     if((s.schema==1&&thumbnails)||(!thumbnails&&!s.thumbnail_extensions.empty())||s.thumbnail_extensions.size()>32||!std::is_sorted(s.thumbnail_extensions.begin(),s.thumbnail_extensions.end()))invalid();
     for(const auto& extension:s.thumbnail_extensions){if(extension.size()<2||extension.size()>16||extension.front()!=L'.')invalid();for(auto c:std::wstring_view(extension).substr(1))if(!((c>=L'a'&&c<=L'z')||(c>=L'0'&&c<=L'9')))invalid();}distinct(s.thumbnail_extensions);
@@ -57,7 +57,7 @@ void validate_state(const State& s){
     for(const auto& r:s.registry){if(r.key.empty())invalid();names.emplace_back(r.key,r.name);}distinct(names);distinct(s.created_keys);
 }
 void validate_journal(const Journal& j){
-    if(j.directory.empty()||!valid_nonce(j.nonce)||j.files.empty())invalid();
+    if(j.directory.empty()||!valid_nonce(j.nonce)||(j.files.empty()&&j.registry.empty()))invalid();
     std::vector<std::wstring> names;
     for(const auto& f:j.files){if(!safe_leaf(f.name)||(!f.before&&!f.after)||(f.before&&f.before->name!=f.name)||(f.after&&f.after->name!=f.name))invalid();names.push_back(f.name);}distinct(names);
     std::vector<std::pair<std::wstring,std::wstring>> keys;
@@ -74,22 +74,22 @@ bool safe_leaf(std::wstring_view s) noexcept {
     return true;
 }
 std::vector<std::uint8_t> encode_state(const State& s){
-    validate_state(s);if(s.schema!=2)invalid();Writer w;state_header(w,"CPV-INSTALL",2);w.wide(s.directory);w.str(s.owner);for(auto n:s.version)w.u32(n);w.u32(s.components);w.u32(s.associations?1u:0u);
+    validate_state(s);if(s.schema==1)invalid();Writer w;state_header(w,"CPV-INSTALL",s.schema);w.wide(s.directory);w.str(s.owner);for(auto n:s.version)w.u32(n);w.u32(s.components);w.u32(s.associations?1u:0u);
     w.list(s.files,4,[&](const auto& f){w.file(f);});w.list(s.registry,512,[&](const auto& r){w.wide(r.key);w.wide(r.name);w.data(r.data);});w.list(s.created_keys,512,[&](const auto& k){w.wide(k);});w.list(s.thumbnail_extensions,32,[&](const auto& extension){w.wide(extension);});return w.finish();
 }
 State decode_state(std::span<const std::uint8_t> bytes){
-    Reader r(bytes);State s;s.schema=state_header(r,"CPV-INSTALL");if(s.schema!=1&&s.schema!=2)invalid();s.directory=r.wide();s.owner=r.str();for(auto& n:s.version){auto x=r.u32();if(x>65535)invalid();n=static_cast<std::uint16_t>(x);}s.components=r.u32();s.associations=r.flag();
-    r.list(4,[&]{s.files.push_back(r.file());});r.list(512,[&]{RegistryRecord v;v.key=r.wide();v.name=r.wide();v.data=r.data();s.registry.push_back(std::move(v));});r.list(512,[&]{s.created_keys.push_back(r.wide());});if(s.schema==2)r.list(32,[&]{s.thumbnail_extensions.push_back(r.wide());});r.end();validate_state(s);return s;
+    Reader r(bytes);State s;s.schema=state_header(r,"CPV-INSTALL");if(s.schema!=1&&s.schema!=2&&s.schema!=3)invalid();s.directory=r.wide();s.owner=r.str();for(auto& n:s.version){auto x=r.u32();if(x>65535)invalid();n=static_cast<std::uint16_t>(x);}s.components=r.u32();s.associations=r.flag();
+    r.list(4,[&]{s.files.push_back(r.file());});r.list(512,[&]{RegistryRecord v;v.key=r.wide();v.name=r.wide();v.data=r.data();s.registry.push_back(std::move(v));});r.list(512,[&]{s.created_keys.push_back(r.wide());});if(s.schema>=2)r.list(32,[&]{s.thumbnail_extensions.push_back(r.wide());});r.end();validate_state(s);return s;
 }
 std::vector<std::uint8_t> encode_journal(const Journal& j){
     validate_journal(j);Writer w;state_header(w,"CPV-ROLLBACK");w.wide(j.directory);w.str(j.nonce);w.u32(j.committed?1u:0u);
-    w.list(j.files,4,[&](const auto& f){w.wide(f.name);w.u32(f.before?1u:0u);if(f.before)w.file(*f.before);w.u32(f.after?1u:0u);if(f.after)w.file(*f.after);});
+    w.list(j.files,5,[&](const auto& f){w.wide(f.name);w.u32(f.before?1u:0u);if(f.before)w.file(*f.before);w.u32(f.after?1u:0u);if(f.after)w.file(*f.after);});
     w.list(j.registry,512,[&](const auto& r){w.wide(r.key);w.wide(r.name);w.u32(r.before?1u:0u);if(r.before)w.data(*r.before);w.u32(r.after?1u:0u);if(r.after)w.data(*r.after);});
     w.list(j.created_keys,512,[&](const auto& k){w.wide(k);});return w.finish();
 }
 Journal decode_journal(std::span<const std::uint8_t> bytes){
     Reader r(bytes);if(state_header(r,"CPV-ROLLBACK")!=1)invalid();Journal j;j.directory=r.wide();j.nonce=r.str();j.committed=r.flag();
-    r.list(4,[&]{FileEdit f;f.name=r.wide();if(r.flag())f.before=r.file();if(r.flag())f.after=r.file();j.files.push_back(std::move(f));});
+    r.list(5,[&]{FileEdit f;f.name=r.wide();if(r.flag())f.before=r.file();if(r.flag())f.after=r.file();j.files.push_back(std::move(f));});
     r.list(512,[&]{RegistryEdit v;v.key=r.wide();v.name=r.wide();if(r.flag())v.before=r.data();if(r.flag())v.after=r.data();j.registry.push_back(std::move(v));});
     r.list(512,[&]{j.created_keys.push_back(r.wide());});r.end();validate_journal(j);return j;
 }

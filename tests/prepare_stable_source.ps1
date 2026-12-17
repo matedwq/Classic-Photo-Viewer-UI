@@ -54,6 +54,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Clean source configure failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Clean source standalone build failed' }
 $exe = Join-Path $cleanBuild 'Release/ClassicPhotoViewer.exe'
 $setup = Join-Path $cleanBuild 'Release/ClassicPhotoViewerSetup.exe'
+$uninstall = Join-Path $cleanBuild 'Release/ClassicPhotoViewerUninstall.exe'
+& (Join-Path $repo 'tests/verify_release_pe.ps1') -Exe $uninstall -Report (Join-Path $build 'uninstall-pe.json') -ExpectedVersion $version -Role Uninstall
+if (!$?) { throw 'Clean uninstaller PE failed' }
+Copy-Item -LiteralPath $uninstall -Destination (Join-Path $build 'Release/ClassicPhotoViewerUninstall.exe') -Force
 $thumbnail = Join-Path $cleanBuild 'Release/ClassicPhotoThumbnail.dll'
 $pe = Join-Path $out 'release-pe.json'
 & (Join-Path $repo 'tests/verify_release_pe.ps1') -Exe $exe -Report $pe -ExpectedVersion $version

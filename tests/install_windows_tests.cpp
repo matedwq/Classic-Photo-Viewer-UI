@@ -310,11 +310,14 @@ int wmain(int argc,wchar_t** argv){try{
     wizard_test::run();std::cout<<"Setup two-page wizard, aligned file types, DPI, navigation, bulk selection and cancellation PASS\n";
     const auto viewer_path=fs::absolute(argv[1]),setup_path=fs::absolute(argv[2]),fixture_path=fs::absolute(argv[3]);
     const auto viewer=read_regular_file(viewer_path),setup=read_regular_file(setup_path);const auto version=inspect_pe(viewer).file_version;const auto viewer_hash=sha256(viewer),setup_hash=sha256(setup);
-    Package package{{viewer,viewer_hash,version,viewer_filename},setup};Request install;install.action=Action::install;install.quiet=true;Request repair=install;repair.action=Action::repair;Request uninstall=install;uninstall.action=Action::uninstall;
+    Package package{{viewer,viewer_hash,version,viewer_filename},setup};Request install;install.action=Action::install;install.quiet=true;Request refresh=install;Request uninstall=install;uninstall.action=Action::uninstall;
     std::vector<std::uint8_t> thumbnail;std::string thumbnail_hash;fs::path thumbnail_path;Package complete=package;
     if(argc>=5){thumbnail_path=fs::absolute(argv[4]);thumbnail=read_regular_file(thumbnail_path);thumbnail_hash=sha256(thumbnail);complete.thumbnail=Payload{thumbnail,thumbnail_hash,version,thumbnail_filename};validate_payload(*complete.thumbnail);}
+    const auto remover=read_regular_file(setup_path.parent_path()/uninstall_filename);
+    const auto removal_hash=sha256(remover);
+    validate_payload({remover,removal_hash,version,uninstall_filename});
     auto verified=capture(setup_path,L"--verify-package --quiet");
-    const auto expected="{\"version\":\""+version_string(version)+"\",\"viewer_sha256\":\""+viewer_hash+"\",\"viewer_bytes\":"+std::to_string(viewer.size())+",\"setup_sha256\":\""+setup_hash+"\",\"setup_bytes\":"+std::to_string(setup.size())+(complete.thumbnail?",\"thumbnail_sha256\":\""+thumbnail_hash+"\",\"thumbnail_bytes\":"+std::to_string(thumbnail.size()):std::string{})+"}\n";
+    const auto expected="{\"version\":\""+version_string(version)+"\",\"viewer_sha256\":\""+viewer_hash+"\",\"viewer_bytes\":"+std::to_string(viewer.size())+",\"setup_sha256\":\""+setup_hash+"\",\"setup_bytes\":"+std::to_string(setup.size())+",\"uninstall_sha256\":\""+removal_hash+"\",\"uninstall_bytes\":"+std::to_string(remover.size())+(complete.thumbnail?",\"thumbnail_sha256\":\""+thumbnail_hash+"\",\"thumbnail_bytes\":"+std::to_string(thumbnail.size()):std::string{})+"}\n";
     require(verified.first==0&&verified.second==expected,"production setup embeds exact qualified viewer");
     require(capture(setup_path,L"--install --quiet --fixture-nonce 0123456789abcdef0123456789abcdef").first==2,"production has no test-mode argument");pass("production_package_identity_and_test_mode_rejection");
     for(auto argument:std::vector<std::wstring>{L"",L"a b",L"C:\\folder\\",L"a\\\"b",L"\\\\server\\share\\\u0424\u043e\u0442\u043e \u4e00.png"}){
@@ -329,8 +332,8 @@ int wmain(int argc,wchar_t** argv){try{
         require(query(s.key(L"Software\\Classes\\.png"),L"")==foreign&&query(s.key(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.png\\UserChoice"),L"Hash")==choice,"default association left untouched");
         require(query(s.key(L"Software\\Classes\\.png\\shellex\\{E357FCCD-A995-4576-B01F-234630154E96}"),L"")==str(L"OtherThumbnail"),"P6 leaves existing thumbnail handler");
         require(query(s.key(L"Software\\Classes\\ClassicPhotoViewer.Image\\shell\\open\\command"),L"")==str(quote_argument((s.root/fs::path(viewer_filename)).native())+L" \"%1\""),"quoted OpenWith command");pass("clean_install_capabilities_openwith_userchoice_preservation");
-        const auto state=snapshot(s.root);require(DeleteFileW((s.root/fs::path(viewer_filename)).c_str())!=FALSE,"remove missing-file repair fixture");execute(s.env,package,repair);require(sha256(read_regular_file(s.root/fs::path(viewer_filename)))==viewer_hash,"repair restores missing owned file");
-        auto changed=viewer;changed.push_back(71);write(s.root/fs::path(viewer_filename),changed);reject([&]{execute(s.env,package,repair);},"repair overwrote modified file");require(read_regular_file(s.root/fs::path(viewer_filename))==changed&&snapshot(s.root)==state,"modified file and state preserved");write(s.root/fs::path(viewer_filename),viewer);pass("repair_missing_and_preserve_changed_file");
+        const auto state=snapshot(s.root);require(DeleteFileW((s.root/fs::path(viewer_filename)).c_str())!=FALSE,"remove missing-file repair fixture");execute(s.env,package,refresh);require(sha256(read_regular_file(s.root/fs::path(viewer_filename)))==viewer_hash,"repair restores missing owned file");
+        auto changed=viewer;changed.push_back(71);write(s.root/fs::path(viewer_filename),changed);reject([&]{execute(s.env,package,refresh);},"repair overwrote modified file");require(read_regular_file(s.root/fs::path(viewer_filename))==changed&&snapshot(s.root)==state,"modified file and state preserved");write(s.root/fs::path(viewer_filename),viewer);pass("repair_missing_and_preserve_changed_file");
         set(s.key(L"Software\\matedwq\\ClassicPhotoViewer\\Capabilities"),L"ApplicationDescription",str(L"Changed by another program"));const auto removed=execute(s.env,package,uninstall);
         require(!removed.installed&&!removed.preserved.empty()&&!fs::exists(s.root/fs::path(viewer_filename))&&!fs::exists(s.root/fs::path(setup_filename))&&!fs::exists(s.root/fs::path(state_filename)),"uninstall removes exact owned files");
         require(read_regular_file(s.root/L"user-note.txt")==note&&query(s.key(L"Software\\Classes\\.png"),L"")==foreign&&query(s.key(L"Software\\Classes\\.png\\OpenWithProgids"),L"OtherApp.Image")==RegistryData{REG_NONE,{}}&&query(s.key(L"Software\\matedwq\\ClassicPhotoViewer\\Capabilities"),L"ApplicationDescription")==str(L"Changed by another program"),"uninstall preserves unrelated values and files");pass("ownership_aware_uninstall");
@@ -342,7 +345,7 @@ int wmain(int argc,wchar_t** argv){try{
         // The published per-user migration sample stays on P6, even after
         // the all-users P7 build. P7 itself is covered by machine_install.
         old_version=Version{0,0,5,1};
-        require(version==Version{0,0,7,3},"published P6-to-HEIC version boundary");
+        require(version==Version{0,0,7,4},"published P6-to-HEIC version boundary");
         previous_viewer_path=fs::absolute(argv[5]);previous_setup_path=fs::absolute(argv[6]);old_viewer=read_regular_file(previous_viewer_path);old_setup=read_regular_file(previous_setup_path);
     }else{
         old_version=Version{0,0,5,4};
@@ -365,7 +368,7 @@ int wmain(int argc,wchar_t** argv){try{
             Handle locked(CreateFileW((s.root/fs::path(viewer_filename)).c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));require(locked.h!=INVALID_HANDLE_VALUE,"locked fixture");reject([&]{execute(s.env,package,install);},"locked executable upgrade must fail");require(snapshot(s.root)==before&&sha256(read_regular_file(s.root/fs::path(viewer_filename)))==old_hash,"locked replacement rollback");
         }pass("locked_file_rollback");
         auto crashed=start(executable_path(),L"--crash "+quote_argument(viewer_path.native())+L" "+quote_argument(setup_path.native())+L" "+wide(s.id));require(wait(crashed)==86&&fs::exists(s.root/L"install-transaction.cpv"),"durable interrupted transaction fixture");
-        s.env.inject([](Checkpoint point){if(point==Checkpoint::staged)throw std::runtime_error("stop after recovery before new mutation");});reject([&]{execute(s.env,package,repair);},"stop after crash recovery");s.env.inject({});require(snapshot(s.root)==before&&sha256(read_regular_file(s.root/fs::path(viewer_filename)))==old_hash&&!fs::exists(s.root/L"install-transaction.cpv"),"recovery restores pre-crash bytes and registration");pass("durable_crash_recovery");
+        s.env.inject([](Checkpoint point){if(point==Checkpoint::staged)throw std::runtime_error("stop after recovery before new mutation");});reject([&]{execute(s.env,package,refresh);},"stop after crash recovery");s.env.inject({});require(snapshot(s.root)==before&&sha256(read_regular_file(s.root/fs::path(viewer_filename)))==old_hash&&!fs::exists(s.root/L"install-transaction.cpv"),"recovery restores pre-crash bytes and registration");pass("durable_crash_recovery");
         execute(s.env,package,install);const auto upgraded=decode_state(snapshot(s.root));require(upgraded.version==version&&!upgraded.associations&&upgraded.owner==decode_state(before).owner&&sha256(read_regular_file(s.root/fs::path(viewer_filename)))==viewer_hash&&!query(s.key(L"Software\\RegisteredApplications"),L"Classic Photo Viewer"),"upgrade preserves registration opt-out and ownership");
         reject([&]{execute(s.env,old,install);},"downgrade accepted");require(sha256(read_regular_file(s.root/fs::path(viewer_filename)))==viewer_hash,"downgrade leaves current file");pass("upgrade_preserves_options_and_rejects_downgrade");
     }
@@ -373,7 +376,7 @@ int wmain(int argc,wchar_t** argv){try{
         Sandbox s;fs::create_directories(s.root);write(s.root/fs::path(viewer_filename),viewer);reject([&]{execute(s.env,package,install);},"fresh install claimed unrelated viewer");require(sha256(read_regular_file(s.root/fs::path(viewer_filename)))==viewer_hash&&!fs::exists(s.root/fs::path(state_filename)),"unowned file preserved");pass("unowned_collision_rejected");
     }
     {
-        Sandbox s;execute(s.env,package,install);write(s.root/L"outside.exe",viewer);require(DeleteFileW((s.root/fs::path(viewer_filename)).c_str())!=FALSE&&CreateHardLinkW((s.root/fs::path(viewer_filename)).c_str(),(s.root/L"outside.exe").c_str(),nullptr)!=FALSE,"hardlink fixture");reject([&]{execute(s.env,package,repair);},"hardlinked owned target accepted");require(fs::file_size(s.root/L"outside.exe")==viewer.size(),"hardlink referent preserved");DeleteFileW((s.root/fs::path(viewer_filename)).c_str());pass("hardlink_target_rejected");
+        Sandbox s;execute(s.env,package,install);write(s.root/L"outside.exe",viewer);require(DeleteFileW((s.root/fs::path(viewer_filename)).c_str())!=FALSE&&CreateHardLinkW((s.root/fs::path(viewer_filename)).c_str(),(s.root/L"outside.exe").c_str(),nullptr)!=FALSE,"hardlink fixture");reject([&]{execute(s.env,package,refresh);},"hardlinked owned target accepted");require(fs::file_size(s.root/L"outside.exe")==viewer.size(),"hardlink referent preserved");DeleteFileW((s.root/fs::path(viewer_filename)).c_str());pass("hardlink_target_rejected");
     }
     {
         Sandbox s,outside;fs::create_directories(outside.root);write(outside.root/L"sentinel.bin",std::vector<std::uint8_t>{1,2,3});make_junction(s.root,outside.root);reject([&]{execute(s.env,package,install);},"junction installation path accepted");require(read_regular_file(outside.root/L"sentinel.bin")==std::vector<std::uint8_t>{1,2,3}&&!fs::exists(outside.root/fs::path(viewer_filename)),"junction referent preserved");require(RemoveDirectoryW(s.root.c_str())!=FALSE,"remove only junction link");pass("reparse_directory_rejected");
@@ -469,15 +472,15 @@ int wmain(int argc,wchar_t** argv){try{
             require(query(s.key(slot(eligible[0])),L"")==foreign&&query(s.key(class_key+L"\\InprocServer32"),L"")==str((s.root/fs::path(thumbnail_filename)).native())&&query(s.key(class_key+L"\\InprocServer32"),L"ThreadingModel")==str(L"Apartment"),"COM class and foreign provider identity");
             require(!query(s.key(class_key),L"DisableProcessIsolation")&&!query(s.key(class_key+L"\\InprocServer32"),L"DisableProcessIsolation"),"default isolated hosting retained");
             for(const auto& extension:owned)require(query(s.key(slot(extension)),L"")==str(thumbnail_clsid),"qualified extension points to owned class");
-            require(DeleteFileW((s.root/fs::path(thumbnail_filename)).c_str())!=FALSE,"missing optional component fixture");execute(s.env,complete,repair);require(sha256(read_regular_file(s.root/fs::path(thumbnail_filename)))==thumbnail_hash,"repair restores selected DLL without claiming foreign slot");
-            const auto before=snapshot(s.root);reject([&]{execute(s.env,package,repair);},"selected component silently removed by incomplete package");owned_unchanged(s,before);
-            set(s.key(slot(owned[0])),L"",foreign);const auto repaired=execute(s.env,complete,repair);require(repaired.skipped_thumbnails.size()==2&&query(s.key(slot(owned[0])),L"")==foreign,"externally changed slot is preserved and released from ownership");
+            require(DeleteFileW((s.root/fs::path(thumbnail_filename)).c_str())!=FALSE,"missing optional component fixture");execute(s.env,complete,refresh);require(sha256(read_regular_file(s.root/fs::path(thumbnail_filename)))==thumbnail_hash,"repair restores selected DLL without claiming foreign slot");
+            const auto before=snapshot(s.root);reject([&]{execute(s.env,package,refresh);},"selected component silently removed by incomplete package");owned_unchanged(s,before);
+            set(s.key(slot(owned[0])),L"",foreign);const auto repaired=execute(s.env,complete,refresh);require(repaired.skipped_thumbnails.size()==2&&query(s.key(slot(owned[0])),L"")==foreign,"externally changed slot is preserved and released from ownership");
             execute(s.env,complete,uninstall);require(!fs::exists(s.root/fs::path(thumbnail_filename))&&!query(s.key(class_key),L"")&&!query(s.key(class_key+L"\\InprocServer32"),L"")&&query(s.key(slot(eligible[0])),L"")==foreign&&query(s.key(slot(owned[0])),L"")==foreign,"uninstall removes only owned DLL/class/slots and exposes lower-hive fallback");pass("thumbnail_install_repair_foreign_coexistence_and_uninstall");
         }
         {
             Sandbox s;auto off=install;off.thumbnails=false;off.associations=false;execute(s.env,complete,off);
             auto state=decode_state(snapshot(s.root));require(state.components==viewer_component&&!state.associations&&!fs::exists(s.root/fs::path(thumbnail_filename)),"explicit independent component opt-outs stored");
-            execute(s.env,complete,repair);require(decode_state(snapshot(s.root)).components==viewer_component,"repair preserves thumbnail opt-out");
+            execute(s.env,complete,refresh);require(decode_state(snapshot(s.root)).components==viewer_component,"repair preserves thumbnail opt-out");
             auto on=install;on.thumbnails=true;execute(s.env,complete,on);state=decode_state(snapshot(s.root));require(state.components==3&&!state.associations&&query(s.key(class_key),L"").has_value()&&!query(s.key(L"Software\\RegisteredApplications"),L"Classic Photo Viewer"),"manage enables only the explicitly selected component");
             execute(s.env,complete,off);state=decode_state(snapshot(s.root));require(state.components==viewer_component&&state.thumbnail_extensions.empty()&&!fs::exists(s.root/fs::path(thumbnail_filename))&&!query(s.key(class_key),L""),"manage disables component and exact owned registration");
             execute(s.env,complete,install);require(decode_state(snapshot(s.root)).components==viewer_component,"later same-version upgrade preserves stored opt-out");pass("thumbnail_component_consent_and_optout_preservation");
@@ -503,7 +506,7 @@ int wmain(int argc,wchar_t** argv){try{
                 }
             };
             configure.selected_formats=subset;execute(s.env,complete,configure);check(subset);
-            execute(s.env,complete,repair);check(subset);
+            execute(s.env,complete,refresh);check(subset);
             execute(s.env,complete,install);check(subset);
             configure.selected_formats=AssociationSet{};execute(s.env,complete,configure);check({});
             configure.selected_formats=all_associations();execute(s.env,complete,configure);check(all_associations());
@@ -544,6 +547,40 @@ int wmain(int argc,wchar_t** argv){try{
             mapped.release();if(!succeeded)execute(s.env,complete,uninstall);require(!fs::exists(s.root/fs::path(thumbnail_filename))&&!fs::exists(s.root/fs::path(state_filename))&&!query(s.key(class_key),L""),"uninstall retry removes only owned provider after mapping released");pass(succeeded?"thumbnail_real_mapped_uninstall_supported":"thumbnail_real_mapped_uninstall_safe_rollback");
         }
         require(sha256(read_regular_file(thumbnail_path))==thumbnail_hash,"qualified provider input remains immutable");
+    }
+    {
+        Sandbox s;
+        auto compact=complete;
+        compact.uninstaller=Payload{remover,removal_hash,version,uninstall_filename};
+        constexpr auto app=L"Software\\matedwq\\ClassicPhotoViewer";
+        execute(s.env,complete,install);
+        const auto legacy=snapshot(s.root);
+        for(auto point:{Checkpoint::first_file,Checkpoint::registry_write,Checkpoint::before_state}){
+            s.env.inject([point](Checkpoint where){if(where==point)throw std::runtime_error("migration interrupted");});
+            reject([&]{execute(s.env,compact,install);},"interrupted migration succeeded");
+            owned_unchanged(s,legacy);
+            require(!query(s.key(app),L"InstallState")&&!fs::exists(s.root/uninstall_filename),"partial migration left data");
+        }
+        s.env.inject({});
+        execute(s.env,compact,install);
+        const auto data=query(s.key(app),L"InstallState");
+        require(data&&data->type==REG_BINARY&&decode_state(data->bytes).schema==3&&
+            !fs::exists(s.root/state_filename)&&!fs::exists(s.root/setup_filename)&&read_regular_file(s.root/uninstall_filename)==remover,
+            "compact installation must retire legacy state and Setup");
+        auto damaged=*data;damaged.bytes.back()^=1;
+        set(s.key(app),L"InstallState",damaged);
+        reject([&]{execute(s.env,compact,uninstall);},"damaged state accepted");
+        set(s.key(app),L"InstallState",*data);
+        s.env.inject([](Checkpoint where){if(where==Checkpoint::before_state)throw std::runtime_error("uninstall interrupted");});
+        reject([&]{execute(s.env,compact,uninstall);},"interrupted compact uninstall succeeded");
+        require(query(s.key(app),L"InstallState")==data&&read_regular_file(s.root/uninstall_filename)==remover&&
+            read_regular_file(s.root/viewer_filename)==viewer,"interrupted compact uninstall failed to roll back");
+        s.env.inject({});
+        write(s.root/state_filename,std::array<std::uint8_t,3>{1,2,3});
+        execute(s.env,compact,uninstall);
+        require(!query(s.key(app),L"InstallState")&&!fs::exists(s.root/uninstall_filename)&&
+            fs::exists(s.root/state_filename),"uninstall removed foreign state or retained owned data");
+        pass("compact_uninstaller_migration_rollback_and_state_integrity");
     }
     if(argc==7)require(sha256(read_regular_file(previous_viewer_path))==old_hash&&sha256(read_regular_file(previous_setup_path))==old_setup_hash,"published P6 inputs remain byte-identical");
     require(sha256(read_regular_file(viewer_path))==viewer_hash&&sha256(read_regular_file(setup_path))==setup_hash,"qualified source EXEs remain immutable");report(complete,old,argc==7);

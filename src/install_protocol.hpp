@@ -11,6 +11,7 @@
 namespace cpv::install {
 inline constexpr std::wstring_view viewer_filename=L"ClassicPhotoViewer.exe";
 inline constexpr std::wstring_view setup_filename=L"ClassicPhotoViewerSetup.exe";
+inline constexpr std::wstring_view uninstall_filename=L"ClassicPhotoViewerUninstall.exe";
 inline constexpr std::wstring_view thumbnail_filename=L"ClassicPhotoThumbnail.dll";
 inline constexpr std::wstring_view thumbnail_clsid=L"{FD222548-4EDF-4680-8A28-354F72EFD8AD}";
 inline constexpr std::wstring_view thumbnail_slot=L"{E357FCCD-A995-4576-B01F-234630154E96}";
@@ -21,7 +22,7 @@ inline constexpr std::wstring_view update_staging_marker=L"update-staging.cpv";
 inline constexpr std::uint32_t parent_wait_ms=60000;
 using Version=std::array<std::uint16_t,4>;
 
-enum class Action { interactive, install, repair, uninstall, apply_update, default_apps, verify_package, uninstall_worker };
+enum class Action { interactive, install, uninstall, apply_update, default_apps, verify_package, uninstall_worker };
 struct Request {
     Action action=Action::interactive;
     std::wstring directory,install_session;
