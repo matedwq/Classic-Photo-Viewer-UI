@@ -55,19 +55,19 @@ inline INT_PTR CALLBACK dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp){
             if(cpv::registered_formats[i].extension==L".jpg")jpg=i;
         }
         auto count_text=[&]{wchar_t t[80]{};GetDlgItemTextW(window,count_id,t,80);return std::wstring(t);};
-        check(count_text()==L"16 of 16 selected","Initial format count");
+        check(count_text()==L"17 of 17 selected","Initial format count");
         grid();
         screenshot(L"associations.bmp");
         check(ListView_EnsureVisible(list,count-1,FALSE)!=FALSE,"last extension reachable by scrolling");
         check(jpg>=0,"Missing JPG entry");
         click(clear_all);
         for(int i=0;i<count;++i)check(!ListView_GetCheckState(list,i),"Clear all");
-        check(count_text()==L"0 of 16 selected","Cleared count");
+        check(count_text()==L"0 of 17 selected","Cleared count");
         click(select_all);
         for(int i=0;i<count;++i)check(ListView_GetCheckState(list,i)!=FALSE,"Select all");
         click(clear_all);
         ListView_SetCheckState(list,jpg,TRUE);
-        check(count_text()==L"1 of 16 selected","One selection count");
+        check(count_text()==L"1 of 17 selected","One selection count");
         click(back_id);
         check(!visible(formats_list)&&visible(next_id),"Back to folder");
         GetDlgItemTextW(window,folder_path,original,256);
@@ -116,7 +116,7 @@ inline void run(){
         Request request;
         Probe probe;
         probe.request=&request;probe.cancel=cancel;probe.thumbnail=true;
-        probe.heading=L"Classic Photo Viewer 0.0.6 (x64)";probe.location=L"C:\\Program Files\\ClassicPhotoViewer";
+        probe.heading=L"Classic Photo Viewer 0.0.7 (x64)";probe.location=L"C:\\Program Files\\ClassicPhotoViewer";
         const auto result=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),
             reinterpret_cast<const DLGTEMPLATE*>(bytes.data()),nullptr,dispatch,
             reinterpret_cast<LPARAM>(static_cast<SetupDialog*>(&probe)));
