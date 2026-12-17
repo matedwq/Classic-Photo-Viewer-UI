@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.0.7.1
+# Classic Photo Viewer UI 0.0.7.2
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -12,10 +12,15 @@ BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF, JPEG XL and **DNG**.
 Format detection uses the input signature, independently of the filename.
 
-### HEIC compatibility in 0.0.7.1
+### HEIC compatibility in 0.0.7.2
 
-The viewer opens additional iPhone HEIC photographs, including supported
-grids with a shared Display P3 profile. The HEVC decoder handles single-slice
+This update fixes iPhone photos that failed to open when the Apple HDR
+gain map was stored as a separate grid of monochrome HEVC tiles. The
+viewer, image properties and Explorer thumbnails validate the grid
+descriptor, tile geometry, dependencies and channel layout before using
+the SDR photograph. No additional HDR pixel buffer is allocated.
+
+The viewer supports HEIC grids with a shared Display P3 profile. The HEVC decoder handles single-slice
 IDR pictures with one wavefront (WPP) entropy stream per coding tree row.
 It restores the row contexts, resets quantization prediction at row
 boundaries and applies default or explicit intra scaling matrices from
@@ -24,7 +29,7 @@ the sequence or picture parameter set.
 The viewer converts supported RGB matrix/TRC ICC profiles with D50 XYZ
 connection space to sRGB. This includes the Apple Display P3 profile tested
 with this release. The same transform runs on Explorer thumbnails. For
-recognized Apple HDR gain maps with a monochrome HEVC auxiliary item, the
+recognized Apple HDR gain maps with a direct or tiled monochrome HEVC image, the
 viewer displays the base SDR photograph. It keeps straight transparency
 separate from the HDR enhancement. Image orientation, the original HEIC
 file and its embedded metadata are preserved.
