@@ -1,0 +1,110 @@
+#include "camera_raw.hpp"
+#include "camera_codec.hpp"
+#include "cr2.hpp"
+#include "image_decode.hpp"
+#include "image_properties.hpp"
+#include "thumbnail_decode.hpp"
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+namespace {
+using namespace cpv;
+using Bytes=std::vector<std::uint8_t>;
+void check(bool ok,const char* message){
+    if(!ok)throw std::runtime_error(message);
+}
+template<class Test>void reject(Test test){
+    try{test();}catch(const std::runtime_error&){return;}
+    throw std::runtime_error("Invalid camera sample accepted");
+}
+void synthetic(){
+    for(std::string_view header:{"IIRO","IIU","FUJIFILMCCD-RAW ","MM","II","0000ftypcrx "}){
+        Bytes b(header.begin(),header.end());
+        b.resize(128);
+        for(auto n:{0u,3u,7u,15u,16u,32u,64u,128u})
+            reject([&]{(void)camera_info(std::span(b).first(n));});
+    }
+    Bytes tiff{'I','I',42,0,8,0,0,0,0,0,0,0,0,0};
+    tiff.resize(256);
+    check(camera_signature(tiff).empty(),"Wrong TIFF dispatch");
+    using namespace raw::camera;
+    raw::Sensor s;
+    s.width=s.w=s.right=32;s.height=s.h=s.bottom=12;
+    s.depth=12;s.channels=1;s.black={0};s.white.fill(4095);
+    s.samples.resize(s.width*s.height);
+    Payload p;
+    Bytes blocks(s.samples.size());
+    for(unsigned i=0;i<blocks.size();i+=16){
+        blocks[i]=10;blocks[i+1]=8;blocks[i+3]=4;
+    }
+    p.stream=blocks;p.curve={8000,10400,12900,14100};
+    sony(s,p);
+    check(s.samples[0]==20&&s.samples[1]==20&&s.samples[2]==2,"Sony block");
+    p.stream=p.stream.first(16);
+    reject([&]{sony(s,p);});
+    reject([&]{nikon(s,p);});
+    reject([&]{olympus(s,p);});
+    reject([&]{pentax(s,p);});
+    reject([&]{panasonic(s,p);});
+    reject([&]{samsung(s,p);});
+    reject([&]{crx(s,p);});
+    s.bayer=s.xtrans=true;
+    constexpr std::string_view phase="110112112110201021112110110112021201";
+    for(unsigned i=0;i<36;++i)s.mosaic6[i]=phase[i]-'0';
+    for(unsigned y=0;y<s.height;++y)for(unsigned x=0;x<s.width;++x)
+        s.samples[y*s.width+x]=s.mosaic6[(y%6)*6+x%6]?0:4095;
+    auto result=raw::render(s);
+    for(unsigned i=0;i<result.pixels.size();i+=4)
+        check(!result.pixels[i]&&!result.pixels[i+1]&&result.pixels[i+2]==255&&result.pixels[i+3]==255,"X-Trans phase");
+    std::cout<<"Camera RAW signatures, entropy bounds and mosaic PASS\n";
+}
+using Clock=std::chrono::steady_clock;
+long long elapsed(Clock::time_point start){
+    return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count();
+}
+void probe(const std::filesystem::path& path,const std::string& mode){
+    std::ifstream f(path,std::ios::binary|std::ios::ate);
+    check(f&&f.tellg()>0&&f.tellg()<=256*1024*1024,"Input");
+    Bytes b(static_cast<std::size_t>(f.tellg()));f.seekg(0);
+    check(bool(f.read(reinterpret_cast<char*>(b.data()),b.size())),"Read");
+    bool canon=has_cr2_signature(b);
+    auto format=canon?std::string_view("CR2"):camera_signature(b);
+    check(!format.empty(),"Unknown camera");
+    auto start=Clock::now();
+    RawInfo info=canon?cr2_info(b):static_cast<RawInfo>(camera_info(b));
+    std::cout<<format<<' '<<info.width<<' '<<info.height<<' '<<info.preview_width<<' '<<info.preview_height<<' '<<info.orientation;
+    if(mode=="meta"){std::cout<<'\n';return;}
+    if(mode=="thumb"){
+        auto thumb=decode_thumbnail(b,256);
+        check(thumb.bitmap.width&&thumb.bitmap.height&&thumb.info.format==format,"Thumbnail");
+        std::cout<<' '<<thumb.info.path<<' '<<elapsed(start)<<'\n';
+        return;
+    }
+    auto sensor=canon?raw::unpack_cr2(b):raw::unpack_camera(b);
+    auto decode=elapsed(start);
+    check(sensor.samples.size()==std::size_t(info.width)*info.height,"Sensor");
+    start=Clock::now();
+    auto image=raw::render(sensor);
+    auto render=elapsed(start);
+    check(image.width==(info.orientation>=5?info.crop_height:info.crop_width)&&
+          image.height==(info.orientation>=5?info.crop_width:info.crop_height),"Display");
+    auto props=inspect_image_properties(b,{},image.width,image.height).copy_all();
+    check(props.find(format)!=std::string::npos,"Properties");
+    std::cout<<' '<<decode<<' '<<render<<' '<<image.width<<' '<<image.height<<' '<<sensor.x<<' '<<sensor.y<<' '<<sensor.w<<' '<<sensor.h<<'\n';
+    if(mode!="render"){
+        std::ofstream output(mode,std::ios::binary);
+        output.write(reinterpret_cast<const char*>(sensor.samples.data()),sensor.samples.size()*2);
+        output.close();check(bool(output),"Write");
+    }
+}
+}
+int main(int argc,char** argv)try{
+    if(argc==1)synthetic();
+    else if(argc==3)probe(argv[1],argv[2]);
+    else return 2;
+    return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

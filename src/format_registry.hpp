@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,18> registered_formats{{
+inline constexpr std::array<RegisteredFormat,27> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -31,6 +31,15 @@ inline constexpr std::array<RegisteredFormat,18> registered_formats{{
     {L".jxl",L"image/jxl",L"JPEG XL image",true},
     {L".dng",L"image/x-adobe-dng",L"Digital Negative (RAW)",true},
     {L".cr2",L"image/x-canon-cr2",L"Canon RAW (CR2)",true},
+    {L".cr3",L"image/x-canon-cr3",L"Canon RAW (CR3)",true},
+    {L".nef",L"image/x-nikon-nef",L"Nikon RAW (NEF)",true},
+    {L".nrw",L"image/x-nikon-nrw",L"Nikon RAW (NRW)",true},
+    {L".arw",L"image/x-sony-arw",L"Sony RAW (ARW)",true},
+    {L".raf",L"image/x-fuji-raf",L"Fuji RAW (RAF)",true},
+    {L".orf",L"image/x-olympus-orf",L"Olympus RAW (ORF)",true},
+    {L".rw2",L"image/x-panasonic-rw2",L"Panasonic RAW (RW2)",true},
+    {L".pef",L"image/x-pentax-pef",L"Pentax RAW (PEF)",true},
+    {L".srw",L"image/x-samsung-srw",L"Samsung RAW (SRW)",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     for(const auto& entry:registered_formats){

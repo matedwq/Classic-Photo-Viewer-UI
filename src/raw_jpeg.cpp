@@ -36,6 +36,7 @@ struct Stream {
 struct Table {
     unsigned first[16]{},end[16]{},base[16]{};
     Bytes values;
+    std::array<std::uint16_t,512> quick{};
     void read(Stream& s){
         unsigned code=0,count=0;
         for(unsigned i=0;i<16;++i){
@@ -46,19 +47,38 @@ struct Table {
         check(count&&count<=256&&s.data.size()>=count);
         values=s.data.first(count);s.data=s.data.subspan(count);
         for(auto v:values)check(v<=16);
+        quick.fill(0);
+        for(unsigned i=0;i<9;++i){
+            for(unsigned k=first[i];k<end[i];++k){
+                const unsigned v=values[base[i]+k-first[i]];
+                for(unsigned x=k<<(8-i);x<((k+1)<<(8-i));++x)
+                    quick[x]=static_cast<std::uint16_t>(((i+1)<<8)|v);
+            }
+        }
     }
-    int diff(Stream& s,bool legacy)const{
+    unsigned symbol(Stream& s)const{
+        // Never consume a restart/EOI marker to fill the look-ahead window.
+        while(s.left<9&&!s.data.empty()&&s.data.front()!=255){
+            s.cache=(s.cache<<8)|s.byte();s.left+=8;
+        }
+        if(s.left>=9){
+            auto entry=quick[(s.cache>>(s.left-9))&511];
+            if(entry){s.left-=entry>>8;return entry&255;}
+        }
         unsigned code=0;
         for(unsigned i=0;i<16;++i){
             code=code*2+s.bits(1);
             if(code>=end[i])continue;
-            unsigned n=values[base[i]+code-first[i]];
-            if(!n)return 0;
-            if(n==16&&!legacy)return -32768;
-            int v=static_cast<int>(s.bits(n));
-            return v<(1<<(n-1))?v+1-(1<<n):v;
+            return values[base[i]+code-first[i]];
         }
         throw std::runtime_error("Lossless JPEG Huffman code");
+    }
+    int diff(Stream& s,bool legacy)const{
+        unsigned n=symbol(s);
+        if(!n)return 0;
+        if(n==16&&!legacy)return -32768;
+        int v=static_cast<int>(s.bits(n));
+        return v<(1<<(n-1))?v+1-(1<<n):v;
     }
 };
 int predict(unsigned mode,int a,int b,int c){
@@ -74,7 +94,7 @@ int predict(unsigned mode,int a,int b,int c){
 }
 }
 std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components){
-    check(rows&&stride&&std::uint64_t(rows)*stride<=32u*1024*1024&&depth>=2&&depth<=16);
+    check(rows&&stride&&std::uint64_t(rows)*stride<=64u*1024*1024&&depth>=2&&depth<=16);
     Stream s{src};
     check(s.marker()==0xd8);
     unsigned components=0,interval=0,width=0;

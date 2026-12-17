@@ -495,7 +495,8 @@ void validate_owned_state(const State& state,const fs::path& root){
     if(state.version<Version{0,0,6,0})expected.reset(15);
     if(state.version<Version{0,0,7,0})expected.reset(16);
     static_assert(cpv::registered_formats[17].extension==L".cr2");
-    if(state.version<Version{0,0,8,0})expected.reset(17);
+    if(state.version<Version{0,0,8,0})
+        for(std::size_t i=17;i<cpv::registered_formats.size();++i)expected.reset(i);
     if(state.associations!=selected.any()||(state.schema==1&&state.associations&&selected!=expected))
         fail("Invalid association inventory in installation state");
     for(const auto& extension:state.thumbnail_extensions)if(!cpv::registered_extension(extension))fail("Ownership state contains an unsupported thumbnail extension");

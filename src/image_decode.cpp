@@ -1,5 +1,6 @@
 #include "dng.hpp"
 #include "cr2.hpp"
+#include "camera_raw.hpp"
 #include "jxl.hpp"
 #include "image_decode.hpp"
 #include "jpeg.hpp"
@@ -25,6 +26,7 @@ Image decode_image(std::span<const std::uint8_t> b){
         if(b[0]==0xff&&b[1]==0xd8)return decode_jpeg(b);
     }
     if(has_cr2_signature(b))return decode_cr2(b);
+    if(!camera_signature(b).empty())return decode_camera(b);
     if(b.size()>=4&&
        ((b[0]=='I'&&b[1]=='I'&&(b[2]==42||b[2]==43)&&b[3]==0)||
         (b[0]=='M'&&b[1]=='M'&&b[2]==0&&(b[3]==42||b[3]==43))))

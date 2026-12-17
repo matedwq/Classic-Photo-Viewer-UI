@@ -1,5 +1,6 @@
 #include "dng.hpp"
 #include "cr2.hpp"
+#include "camera_raw.hpp"
 #include "jxl.hpp"
 #include "thumbnail_decode.hpp"
 #include "thumbnail_admission.hpp"
@@ -527,19 +528,20 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             image=canvas.show({std::move(first),frame.x,frame.y,frame.duration_ms,
                 frame.dispose_background,frame.no_blend,frame.codec,frame.alpha_hint});
         }
-    }else if(has_cr2_signature(bytes)||has_dng_signature(bytes)){
+    }else if(auto format=camera_signature(bytes);!format.empty()||has_cr2_signature(bytes)||has_dng_signature(bytes)){
         const bool canon=has_cr2_signature(bytes);
-        auto d=canon?cr2_info(bytes):dng_info(bytes);
-        info.format=canon?"CR2":"DNG";info.source_width=d.width;info.source_height=d.height;
+        RawInfo d=!format.empty()?static_cast<RawInfo>(camera_info(bytes)):canon?cr2_info(bytes):dng_info(bytes);
+        info.format=!format.empty()?format:canon?"CR2":"DNG";info.source_width=d.width;info.source_height=d.height;
         geometry(d.width,d.height,limits.jpeg_coded_pixels,limits);
         if(d.entries>limits.metadata_entries)budget("RAW metadata budget");
         cancellation.check();
         if(!d.preview.empty()&&d.preview_orientation>=1&&d.preview_orientation<=8&&
-           suitable(d.preview_width,d.preview_height,d.preview_orientation,d.crop_width,d.crop_height,d.orientation,edge)){
+           (format.empty()?suitable(d.preview_width,d.preview_height,d.preview_orientation,d.crop_width,d.crop_height,d.orientation,edge):
+            std::max(d.preview_width,d.preview_height)>=edge)){
             try{
                 auto header=jpeg_header(d.preview,limits,false);
                 if(header.width==d.preview_width&&header.height==d.preview_height){
-                    header.orientation=d.preview_orientation;info.path=canon?"cr2-jpeg-preview":"dng-jpeg-preview";
+                    header.orientation=d.preview_orientation;info.path=!format.empty()?"camera-jpeg-preview":canon?"cr2-jpeg-preview":"dng-jpeg-preview";
                     image=jpeg_image(d.preview,header,edge,limits,info,false);
                 }
             }catch(const std::runtime_error&){/* Optional preview. Recheck the full sensor budget below. */}
@@ -547,8 +549,8 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         if(image.pixels.empty()){
             cancellation.check();geometry(d.width,d.height,limits.source_pixels,limits);
             work(info.admitted_work_pixels,d.work_pixels*d.channels,limits);
-            info.path=canon?"cr2-native":"dng-native";info.orientation=1;info.jpeg_denominator=1;
-            image=canon?decode_cr2(bytes):decode_dng(bytes);
+            info.path=!format.empty()?"camera-native":canon?"cr2-native":"dng-native";info.orientation=1;info.jpeg_denominator=1;
+            image=!format.empty()?decode_camera(bytes):canon?decode_cr2(bytes):decode_dng(bytes);
         }
     }else if(starts(bytes,{'I','I',42,0})||starts(bytes,{'I','I',43,0})||
              starts(bytes,{'M','M',0,42})||starts(bytes,{'M','M',0,43})){

@@ -1,4 +1,5 @@
 #include "raw.hpp"
+#include "raw_parallel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -87,7 +88,7 @@ using Pixel=std::array<float,3>;
 struct Lines {
     const Sensor& s;
     std::vector<float> ring;
-    explicit Lines(const Sensor& sensor):s(sensor),ring(std::size_t(s.width)*3){}
+    explicit Lines(const Sensor& sensor):s(sensor),ring(std::size_t(s.width)*(s.xtrans?5:3)){if(s.xtrans)init6();}
     float level(unsigned x,unsigned y,unsigned c)const{
         unsigned ax=x-s.left,ay=y-s.top;
         double black=s.black[((ay%s.black_h)*s.black_w+ax%s.black_w)*s.channels+c];
@@ -99,10 +100,50 @@ struct Lines {
         if(!s.curves[c].empty())v=s.curves[c][unsigned(v*65535+.5f)];
         return v;
     }
-    float* line(unsigned y){return ring.data()+(y%3)*s.width;}
+    float* line(unsigned y){return ring.data()+(y%(s.xtrans?5:3))*s.width;}
     void load(unsigned y){
         auto p=line(y);
-        for(unsigned x=s.left;x<s.right;++x)p[x]=level(x,y,0);
+        if(s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()){
+            const double black=s.black[0],range=s.white[0]-black;
+            verify(range>0);
+            auto input=s.samples.data()+std::size_t(y)*s.width;
+            for(unsigned x=s.left;x<s.right;++x)p[x]=float(std::clamp((input[x]-black)/range,0.,1.));
+        }else for(unsigned x=s.left;x<s.right;++x)p[x]=level(x,y,0);
+    }
+    struct Tap{int dx,dy;unsigned channel;float weight;};
+    struct Kernel{std::array<Tap,24> taps{};unsigned count{};};
+    std::array<Kernel,36> kernels{};
+    void init6(){
+        // Precompute the local interpolation stencil once for each of
+        // the 36 X-Trans phases. Preserve the measured channel exactly.
+        for(int y=0;y<6;++y)for(int x=0;x<6;++x){
+            auto phase=y*6+x;
+            auto& kernel=kernels[phase];
+            for(int j=-2;j<=2;++j)for(int i=-2;i<=2;++i){
+                auto c=s.mosaic6[((y+j+6)%6)*6+(x+i+6)%6];
+                if(c==s.mosaic6[phase])continue;
+                kernel.taps[kernel.count++]={i,j,c,1.f/float(i*i+j*j)};
+            }
+        }
+    }
+    Pixel fuji(unsigned x,unsigned y){
+        unsigned phase=((y-s.top)%6)*6+(x-s.left)%6;
+        const auto& kernel=kernels[phase];
+        Pixel v{},weights{};
+        auto measured=s.mosaic6[phase];
+        v[measured]=line(y)[x];weights[measured]=1;
+        for(unsigned i=0;i<kernel.count;++i){
+            const auto& tap=kernel.taps[i];
+            unsigned u=x+tap.dx,t=y+tap.dy;
+            if(u<s.left||u>=s.right||t<s.top||t>=s.bottom)continue;
+            v[tap.channel]+=tap.weight*line(t)[u];
+            weights[tap.channel]+=tap.weight;
+        }
+        for(unsigned k=0;k<3;++k){
+            verify(weights[k]>0);
+            v[k]/=weights[k];
+        }
+        return v;
     }
     Pixel mosaic(unsigned x,unsigned y){
         // Reflect borders without changing CFA phase. Interpolate in linear light.
@@ -131,26 +172,33 @@ Image render(const Sensor& s){
     Image out{s.w,s.h,{}};
     if(s.orientation>=5)std::swap(out.width,out.height);
     out.pixels.resize(std::size_t(s.w)*s.h*4);
-    Lines lines(s);
-    if(s.bayer){if(s.y>s.top)lines.load(s.y-1);lines.load(s.y);}
-    for(unsigned j=0;j<s.h;++j){
-        unsigned y=s.y+j;
-        if(s.bayer&&y+1<s.bottom)lines.load(y+1);
-        for(unsigned i=0;i<s.w;++i){
-            unsigned x=s.x+i;
-            Pixel v{};
-            if(s.bayer)v=lines.mosaic(x,y);
-            else if(mono)v.fill(lines.level(x,y,0)*exposure);
-            else for(unsigned c=0;c<3;++c)v[c]=lines.level(x,y,c);
-            auto o=s.orientation;
-            unsigned u=(o==2||o==3||o==7||o==8)?s.w-1-i:i;
-            unsigned t=(o==3||o==4||o==6||o==7)?s.h-1-j:j;
-            if(o>=5)std::swap(u,t);
-            auto p=out.pixels.data()+(std::size_t(t)*out.width+u)*4;
-            for(unsigned k=0;k<3;++k)p[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2]);
-            p[3]=255;
+    rows(s.h,s.w,[&](unsigned begin,unsigned end){
+        Lines lines(s);
+        unsigned radius=s.xtrans?2:1;
+        if(s.bayer){
+            const unsigned start=s.y+begin;
+            for(unsigned t=std::max(s.top+radius,start)-radius;t<std::min(s.bottom,start+radius);++t)
+                lines.load(t);
         }
-    }
+        for(unsigned j=begin;j<end;++j){
+            unsigned y=s.y+j;
+            if(s.bayer&&y+radius<s.bottom)lines.load(y+radius);
+            for(unsigned i=0;i<s.w;++i){
+                unsigned x=s.x+i;
+                Pixel v{};
+                if(s.bayer)v=s.xtrans?lines.fuji(x,y):lines.mosaic(x,y);
+                else if(mono)v.fill(lines.level(x,y,0)*exposure);
+                else for(unsigned c=0;c<3;++c)v[c]=lines.level(x,y,c);
+                auto o=s.orientation;
+                unsigned u=(o==2||o==3||o==7||o==8)?s.w-1-i:i;
+                unsigned t=(o==3||o==4||o==6||o==7)?s.h-1-j:j;
+                if(o>=5)std::swap(u,t);
+                auto p=out.pixels.data()+(std::size_t(t)*out.width+u)*4;
+                for(unsigned k=0;k<3;++k)p[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2]);
+                p[3]=255;
+            }
+        }
+    });
     return out;
 }
 }

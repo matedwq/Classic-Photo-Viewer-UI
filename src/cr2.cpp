@@ -76,6 +76,7 @@ struct Profile {
 // Nominal XYZ-to-camera coefficients, checked against the independent
 // reference metadata. CFA phases refer to physical sensor (0,0).
 constexpr Profile profiles[]{
+#include "cr2_profiles.inc"
     {0x80000189,"Canon EOS 350D DIGITAL",3516,2328,12,2,1164,582,25,256,4095,{0,1,1,2},
         {.6018,-.0617,-.0965,-.8645,1.5881,.2975,-.1530,.1719,.7642}},
     {0x80000218,"Canon EOS 5D Mark II",5792,3804,14,4,6,1250,63,1024,15600,{1,2,0,1},
@@ -94,9 +95,15 @@ struct Layout {
         auto note=exif.field(37500,7,0);
         Directory maker(b,static_cast<unsigned>(note.data()-b.data()),info.entries,note);
         auto id=maker.number(16);
-        auto model=std::find_if(std::begin(profiles),std::end(profiles),[id](auto& p){return p.id==id;});
+        auto name=main.field(272,2,0);
+        check(name.back()==0);
+        std::string_view text(reinterpret_cast<const char*>(name.data()),name.size()-1);
+        auto color=maker.field(0x4001,id<0x80000000?7:3,0);
+        const auto layout=le(color,0);
+        auto model=std::find_if(std::begin(profiles),std::end(profiles),[&](auto& p){
+            return p.id==id&&text==p.model&&layout==p.layout&&color.size()==2*p.words;
+        });
         check(model!=std::end(profiles));
-        main.text(272,model->model);
         auto dim=maker.field(224,3,17);
         auto& s=sensor;
         s.width=le(dim,2);s.height=le(dim,4);
@@ -111,8 +118,6 @@ struct Layout {
         s.channels=1;s.bayer=true;s.depth=model->depth;
         for(unsigned i=0;i<4;++i)s.pattern[i]=model->phase[i^(s.x&1)^((s.y&1)*2)];
         s.black={double(model->black)};s.white.fill(model->white);
-        auto color=maker.field(0x4001,3,model->words);
-        check(le(color,0)==model->layout);
         auto gain=[&](unsigned i){
             auto v=le(color,2*(model->wb+i));check(v>=64&&v<=16384);return double(v);
         };
@@ -124,7 +129,7 @@ struct Layout {
         check(kind.empty()||le(kind,0,4)==1);
         auto slices=rawDir.field(50752,3,3);
         full=le(slices,0);span=le(slices,2);tail=le(slices,4);
-        check(full&&full<=32&&span&&tail&&span%model->components==0&&tail%model->components==0);
+        check(full<=32&&(!full||span)&&tail&&span%model->components==0&&tail%model->components==0);
         check(full*span+tail==s.width);
         stream=part(b,rawDir.number(273),rawDir.number(279));
         check(stream.size()>=4&&stream[0]==255&&stream[1]==216&&stream[stream.size()-2]==255&&stream.back()==217);
@@ -142,7 +147,11 @@ struct Layout {
     }
     raw::Sensor decode(){
         auto& s=sensor;
-        auto data=raw::lossless_jpeg(stream,s.width,s.height,s.depth,false,components);
+        // Dual-row SOF3 frames store two consecutive sensor lines per scanline.
+        bool paired=components==4&&!full;
+        check(!paired||s.height%2==0);
+        auto data=raw::lossless_jpeg(stream,s.width*(paired?2:1),s.height/(paired?2:1),s.depth,false,components);
+        if(!full){s.samples=std::move(data);return std::move(s);}
         // Canon concatenates full-height vertical strips *after* SOF3
         // prediction. Decode once in stream order, then undo the slicing.
         s.samples.resize(data.size());
@@ -153,6 +162,11 @@ struct Layout {
                 std::copy_n(in,width,s.samples.begin()+std::size_t(y)*s.width+k*span);
                 in+=width;
             }
+        }
+        // EOS-1D Mark III starts with two dummy samples before column zero.
+        if(s.width==3984&&s.height==2622){
+            std::move(s.samples.begin()+2,s.samples.end(),s.samples.begin());
+            std::fill(s.samples.end()-2,s.samples.end(),0);
         }
         return std::move(s);
     }

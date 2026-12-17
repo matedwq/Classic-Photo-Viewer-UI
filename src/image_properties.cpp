@@ -1,5 +1,6 @@
 #include "dng.hpp"
 #include "cr2.hpp"
+#include "camera_raw.hpp"
 #include "jxl.hpp"
 #include "image_properties.hpp"
 #include "tiff_metadata.hpp"
@@ -400,7 +401,16 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
         unsigned d=std::gcd(dw,dh);p.add(F::aspect_ratio,std::to_string(dw/d)+":"+std::to_string(dh/d));
     }
     try{
-        if(has_cr2_signature(b)||has_dng_signature(b)){
+        if(!camera_signature(b).empty()){
+            auto d=camera_info(b);
+            p.add(F::format,std::string(d.format));p.add(F::model,std::string(d.model));
+            p.add(F::codec,!d.bayer?"Monochrome":d.xtrans?"X-Trans CFA":"Bayer CFA");
+            p.add(F::bit_depth,std::to_string(d.depth)+" bits per sample");
+            p.add(F::color_model,!d.bayer?"Monochrome":d.xtrans?"X-Trans RGB":"Bayer RGB");
+            basic(p,F::channels,d.channels);basic(p,F::orientation,d.orientation);
+            source(p,d.width,d.height,dw,dh);
+            if(d.format!="RAF"&&d.format!="CR3")inspect_tiff_metadata(p,b,false);
+        }else if(has_cr2_signature(b)||has_dng_signature(b)){
             const bool canon=has_cr2_signature(b);
             auto d=canon?cr2_info(b):dng_info(b);
             p.add(F::format,canon?"CR2":"DNG");p.add(F::codec,d.bayer?"Bayer CFA":"Linear RAW");
