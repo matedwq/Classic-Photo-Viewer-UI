@@ -249,7 +249,7 @@ void heif(ImageProperties& p,B b,unsigned dw,unsigned dh){
     bool grid=item->type==fourcc('g','r','i','d');
     if(!grid&&item->type!=fourcc('h','v','c','1'))return;
     p.add(F::format,"HEIF / HEIC");basic(p,F::primary_item,id);
-    project_heif_sdr(h,id);
+    project_heif_sdr(h,id,b);
     auto alpha=select_heif_alpha(h,id);
     p.add(F::alpha,alpha?"Auxiliary alpha":"None");
     if(alpha){

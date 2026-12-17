@@ -26,7 +26,7 @@ function Assert-Binary([string]$root,[string]$name){
 }
 function Check-Registration([string]$root){
     Require ((Get-ItemPropertyValue -LiteralPath $machine -Name InstallDirectory) -ieq $root) 'Machine directory identity'
-    Require ((Get-ItemPropertyValue -LiteralPath $remove -Name DisplayVersion) -ceq '0.0.7.1') 'Machine uninstall entry version'
+    Require ((Get-ItemPropertyValue -LiteralPath $remove -Name DisplayVersion) -ceq '0.0.7.2') 'Machine uninstall entry version'
     Require (!(Test-Path -LiteralPath $user)) 'Unexpected user installation'
     Assert-Binary $root 'ClassicPhotoViewer.exe'
     Assert-Binary $root 'ClassicPhotoViewerSetup.exe'
@@ -78,7 +78,7 @@ Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (J
 Run-Setup $setup '--uninstall --quiet'
 Check-Removed
 Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
-Write-Output '0.0.5.2 to 0.0.7.1 PASS including Unicode directory, thumbnails and exact format selection'
+Write-Output '0.0.5.2 to 0.0.7.2 PASS including Unicode directory, thumbnails and exact format selection'
 
 $pin=[pscustomobject]@{
     browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.0.5.3/ClassicPhotoViewerSetup.exe'
@@ -103,7 +103,7 @@ Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (J
 Run-Setup $setup '--uninstall --quiet'
 Check-Removed
 Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
-Write-Output '0.0.5.3 to 0.0.7.1 PASS including Unicode directory, thumbnails and exact format selection'
+Write-Output '0.0.5.3 to 0.0.7.2 PASS including Unicode directory, thumbnails and exact format selection'
 $pin=[pscustomobject]@{
     browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.0.5.4/ClassicPhotoViewerSetup.exe'
     bytes=4855808
@@ -127,7 +127,7 @@ Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (J
 Run-Setup $setup '--uninstall --quiet'
 Check-Removed
 Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
-Write-Output '0.0.5.4 to 0.0.7.1 PASS including Unicode directory, thumbnails and exact format selection'
+Write-Output '0.0.5.4 to 0.0.7.2 PASS including Unicode directory, thumbnails and exact format selection'
 $select=$select+'1'
 $pin=[pscustomobject]@{
     browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.0.6/ClassicPhotoViewerSetup.exe'
@@ -152,7 +152,7 @@ Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (J
 Run-Setup $setup '--uninstall --quiet'
 Check-Removed
 Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
-Write-Output '0.0.6 to 0.0.7.1 PASS including Unicode directory, thumbnails and exact format selection'
+Write-Output '0.0.6 to 0.0.7.2 PASS including Unicode directory, thumbnails and exact format selection'
 $select=$select+'1'
 $pin=[pscustomobject]@{
     browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.0.7/ClassicPhotoViewerSetup.exe'
@@ -177,7 +177,32 @@ Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (J
 Run-Setup $setup '--uninstall --quiet'
 Check-Removed
 Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
-Write-Output '0.0.7 to 0.0.7.1 PASS including Unicode directory, thumbnails and exact format selection'
+Write-Output '0.0.7 to 0.0.7.2 PASS including Unicode directory, thumbnails and exact format selection'
+
+$pin=[pscustomobject]@{
+    browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.0.7.1/ClassicPhotoViewerSetup.exe'
+    bytes=5304320
+    sha256='ae804610d7579a6af10044d91f4ea2ac80547f73a6f586391e0b016b2dc9de19'
+}
+$handler=New-Object Net.Http.HttpClientHandler
+$handler.AllowAutoRedirect=$false
+$handler.UseCookies=$false
+$http=New-Object Net.Http.HttpClient($handler)
+$http.DefaultRequestHeaders.UserAgent.ParseAdd('ClassicPhotoViewer-HEIC-Upgrade')
+$heic=Join-Path $build 'HEIC-Setup.exe'
+try { Save-CpvP6Asset $http $pin $heic } finally { $http.Dispose();$handler.Dispose() }
+Run-Setup $heic ('--install --quiet --directory "'+$custom+'" --formats '+$select+' --thumbnails')
+Require ((Get-ItemPropertyValue -LiteralPath $remove -Name DisplayVersion) -ceq '0.0.7.1') 'HEIC baseline version'
+Run-Setup $setup '--install --quiet'
+Check-Registration $custom
+Assert-Binary $custom 'ClassicPhotoThumbnail.dll'
+$selectedHEIC=(Get-Item -LiteralPath ($machine+'\Capabilities\FileAssociations')).GetValueNames()
+Require ((($selectedHEIC | Sort-Object) -join '|') -ceq '.avif|.dng|.jpg|.jxl') 'HEIC extension choices must survive the HEIC update'
+Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (Join-Path $custom 'ClassicPhotoThumbnail.dll')) 'HEIC thumbnail option must survive the HEIC update'
+Run-Setup $setup '--uninstall --quiet'
+Check-Removed
+Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
+Write-Output '0.0.7.1 to 0.0.7.2 PASS including Unicode directory, thumbnails and exact format selection'
 Run-Setup $setup ('--install --quiet --directory "'+$custom+'" --formats '+$select+' --thumbnails')
 Check-Registration $custom
 Assert-Binary $custom 'ClassicPhotoThumbnail.dll'
@@ -195,5 +220,5 @@ Check-Removed
 Require (([IO.File]::ReadAllText($note) -ceq 'preserve me') -and @(Get-ChildItem -LiteralPath $custom -Force).Count -eq 1) 'Preserve unrelated data'
 Remove-Item -LiteralPath $note
 [IO.Directory]::Delete($custom)
-[ordered]@{status='PASS';revision=$env:GITHUB_SHA;version='0.0.7.1';scope='machine';previous_machine='0.0.7';previous_jxl='0.0.6';previous_p9='0.0.5.4';previous_ui='0.0.5.3';earlier_machine='0.0.5.2';previous='0.0.5.1';default_path=$default;custom_path=$custom;formats=$types;viewer_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoViewer.exe')).Hash;setup_sha256=(Get-FileHash $setup).Hash;thumbnail_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoThumbnail.dll')).Hash} | ConvertTo-Json | Set-Content (Join-Path $build 'machine-install.json') -Encoding UTF8
+[ordered]@{status='PASS';revision=$env:GITHUB_SHA;version='0.0.7.2';scope='machine';previous_machine='0.0.7.1';previous_dng='0.0.7';previous_jxl='0.0.6';previous_p9='0.0.5.4';previous_ui='0.0.5.3';earlier_machine='0.0.5.2';previous='0.0.5.1';default_path=$default;custom_path=$custom;formats=$types;viewer_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoViewer.exe')).Hash;setup_sha256=(Get-FileHash $setup).Hash;thumbnail_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoThumbnail.dll')).Hash} | ConvertTo-Json | Set-Content (Join-Path $build 'machine-install.json') -Encoding UTF8
 Write-Output 'Machine setup PASS including installed P6 Reload, custom Unicode path, opt-outs, selected formats, thumbnails, repair, uninstall and preservation'

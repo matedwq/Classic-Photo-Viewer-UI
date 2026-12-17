@@ -3,6 +3,7 @@
 #include "hevc_substreams.hpp"
 #include <algorithm>
 #include <utility>
+#include <set>
 namespace cpv {
 namespace {
 constexpr auto auxl=fourcc('a','u','x','l'),prem=fourcc('p','r','e','m'),dimg=fourcc('d','i','m','g');
@@ -56,11 +57,41 @@ Layer layer(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t
 }
 namespace {
 struct Layers {std::uint32_t alpha{},gain{};};
-Layers select_layers(const HeifTyped& h,std::uint32_t id){
+void validate_gain_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,
+                        std::uint32_t master,std::uint32_t gain){
+    // Isolate the known auxiliary role for the ordinary flat-grid validator.
+    // Keep every dimg, tile dependency and other property visible to it.
+    auto view=h;
+    std::erase_if(view.graph.references,[&](const auto& r){return r.type==auxl&&r.from==gain;});
+    std::erase_if(view.graph.associations,[&](const auto& a){
+        return a.item_id==gain&&a.property_index&&
+            std::holds_alternative<HeifAux>(view.values[a.property_index-1]);
+    });
+    const auto plan=select_heif_grid(bytes,view,gain);
+    unsigned depth=0;
+    auto check_depth=[&](const HeifPixelInfo* pix){
+        if(pix&&(pix->depths.size()!=1||pix->depths.front()!=depth))bad("HEIF gain map pixi mismatch");
+    };
+    // SDR presentation needs no gain pixels or second decoded canvas.
+    std::set<std::uint32_t> seen;
+    for(auto tile:plan.tiles){
+        if(!seen.insert(tile).second)continue;
+        if(tile==master||!view.graph.items.find(tile)->total_size)bad("HEIF invalid gain map tile");
+        const auto p=select_heif_image_properties(view,tile,false);
+        const auto& c=*p.config;
+        if(c.chroma_format!=0||(c.luma_depth!=8&&c.luma_depth!=10))defer("HEIF gain map tile format");
+        if(depth&&depth!=c.luma_depth)bad("HEIF mixed gain map depths");
+        depth=c.luma_depth;
+        check_depth(p.pixel_info);
+    }
+    check_depth(plan.properties.pixel_info);
+}
+Layers select_layers(const HeifTyped& h,std::uint32_t id,std::span<const std::uint8_t> bytes){
     const auto* master=h.graph.items.find(id);
     if(!master||!master->located)bad("HEIF alpha master missing");
     if(auxiliary(h,id))defer("HEIF auxiliary image selected as master");
     std::uint32_t alpha=0,gain=0;
+    bool gain_grid=false;
     for(const auto& r:h.graph.references){
         if(r.type==prem&&(r.from==id||has(r,id)))defer("HEIF premultiplied alpha pending");
         if(r.type!=auxl)continue;
@@ -72,7 +103,9 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id){
         const auto* aux=auxiliary(h,r.from);
         if(!aux)bad("HEIF auxiliary missing auxC");
         if(aux->type=="urn:com:apple:photo:2020:aux:hdrgainmap"&&!aux->subtype.size){
-            if(gain||item->type!=hvc1||!item->total_size)defer("HEIF unsupported gain map layout");
+            if(gain||!item->total_size)defer("HEIF unsupported gain map layout");
+            if(item->type==grid){gain=r.from;gain_grid=true;continue;}
+            if(item->type!=hvc1)defer("HEIF unsupported gain map type");
             const HevcConfig* config=nullptr;const HeifSpatial* size=nullptr;
             for(const auto& assoc:h.graph.associations)if(assoc.item_id==r.from&&assoc.property_index){
                 const auto& prop=h.values[assoc.property_index-1];
@@ -103,6 +136,7 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id){
         if(r.type==dimg&&has(r,alpha))defer("HEIF alpha used as derived tile");
     }
     if(gain)for(const auto& r:h.graph.references){
+        if(gain_grid&&r.type==dimg&&r.from==gain)continue;
         if(r.type==auxl&&r.from==gain&&r.to.size()==1&&r.to.front()==id)continue;
         if(r.type==fourcc('c','d','s','c')&&r.from!=gain&&has(r,gain)){
             auto source=h.graph.items.find(r.from);
@@ -110,18 +144,19 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id){
         }
         if(r.from==gain||has(r,gain))defer("HEIF shared gain map dependency");
     }
+    if(gain_grid)validate_gain_grid(bytes,h,id,gain);
     return {alpha,gain};
 }
 }
-std::uint32_t select_heif_alpha(const HeifTyped& h,std::uint32_t id){
-    return select_layers(h,id).alpha;
+std::uint32_t select_heif_alpha(const HeifTyped& h,std::uint32_t id,std::span<const std::uint8_t> bytes){
+    return select_layers(h,id,bytes).alpha;
 }
-void project_heif_sdr(HeifTyped& h,std::uint32_t id){
-    const auto gain=select_layers(h,id).gain;
+void project_heif_sdr(HeifTyped& h,std::uint32_t id,std::span<const std::uint8_t> bytes){
+    const auto gain=select_layers(h,id,bytes).gain;
     if(gain)std::erase_if(h.graph.references,[&](const auto& r){return r.type==auxl&&r.from==gain;});
 }
 Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id){
-    const auto [alpha,gain]=select_layers(h,id);
+    const auto [alpha,gain]=select_layers(h,id,bytes);
     if(!alpha&&!gain){
         const auto* item=h.graph.items.find(id);
         if(item->type==hvc1)return decode_heif_direct(bytes,h,id);

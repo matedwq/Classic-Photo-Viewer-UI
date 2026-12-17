@@ -31,6 +31,35 @@ void compare(const std::filesystem::path& root,unsigned index){
     check(ref.peek()==EOF,"Reference length");
     auto display=decode_image(b);
     check(display.width==384&&display.height==256,"Display");
+    // Attach a synthetic 3 x 4 monochrome enhancement to the genuine IDR.
+    // A correctly projected SDR image must match every original BGRA byte.
+    auto projected=h;
+    auto data=b;
+    HeifItem gain;gain.id=2;gain.located=true;gain.type=fourcc('g','r','i','d');
+    gain.total_size=8;gain.extents={{data.size(),8}};
+    data.insert(data.end(),{0,0,3,2,0,192,0,128});
+    projected.graph.items.items.push_back(gain);
+    HevcConfig mono;mono.chroma_format=0;mono.luma_depth=8;
+    auto property=[&](unsigned item,HeifValue value){
+        projected.values.push_back(value);
+        projected.graph.properties.emplace_back();
+        projected.graph.associations.push_back({item,static_cast<std::uint16_t>(projected.values.size()),true});
+    };
+    property(2,HeifSpatial{192,128});
+    property(2,HeifAux{"urn:com:apple:photo:2020:aux:hdrgainmap",{}});
+    projected.graph.references.push_back({fourcc('a','u','x','l'),2,{id}});
+    projected.graph.references.push_back({fourcc('d','i','m','g'),2,{}});
+    for(unsigned n=3;n<15;++n){
+        HeifItem t;t.id=n;t.located=true;t.type=fourcc('h','v','c','1');
+        t.total_size=1;t.extents={{data.size(),1}};data.push_back(0);
+        projected.graph.items.items.push_back(t);
+        projected.graph.references.back().to.push_back(n);
+        property(n,HeifSpatial{64,32});property(n,mono);
+    }
+    auto sdr=decode_heif_image(data,projected,id);
+    check(sdr.width==display.width&&sdr.height==display.height&&sdr.pixels==display.pixels,
+          "Apple gain grid changed SDR image");
+    check(projected.graph.references.size()==2,"Input graph modified");
     auto thumb=decode_thumbnail(b,96);
     check(thumb.bitmap.width==96&&thumb.bitmap.height==64,"Thumbnail");
     if(pic.pps.wpp){
@@ -43,7 +72,7 @@ void compare(const std::filesystem::path& root,unsigned index){
         check(rejected,"Bad WPP size accepted");
     }
     std::cout<<"HEVC case "<<index<<" WPP="<<pic.pps.wpp<<" scaling="<<pic.sps.core.scaling_enabled
-             <<" depth="<<im.bit_depth<<" exact YUV, display and thumbnail PASS\n";
+             <<" depth="<<im.bit_depth<<" exact YUV, display, Apple gain grid and thumbnail PASS\n";
 }
 }
 int main(int argc,char** argv){

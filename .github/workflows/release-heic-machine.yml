@@ -2,7 +2,7 @@ name: HEIC Windows UI and all-users upgrade
 'on':
   push:
     branches:
-    - P4.1.1_heic
+    - P4.1.7_heic_gain_grid
     paths:
     - .github/workflows/release-heic-machine.yml
     - CMakeLists.txt
@@ -146,9 +146,9 @@ jobs:
         . .\tests\fetch_p6_baseline.ps1
         Add-Type -AssemblyName System.Net.Http
         $pin=[pscustomobject]@{
-          browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.0.7/ClassicPhotoViewer-0.0.7-windows-x64.exe'
-          bytes=2973696
-          sha256='5e6a40f00a3550a9505f88e2b68d786132b1c551b2bfb6127b83009d86395db3'
+          browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.0.7.1/ClassicPhotoViewer-0.0.7.1-windows-x64.exe'
+          bytes=2990080
+          sha256='be00724396ff5303296420738b7525c5dfb49d2f93ca284709c40290006d3be4'
         }
         $handler=New-Object Net.Http.HttpClientHandler
         $handler.AllowAutoRedirect=$false
@@ -219,7 +219,7 @@ jobs:
         if-no-files-found: warn
     - uses: actions/upload-artifact@v4
       with:
-        name: ClassicPhotoViewer-0.0.7.1-x64-RC
+        name: ClassicPhotoViewer-0.0.7.2-x64-RC
         path: |-
           ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewerSetup.exe
