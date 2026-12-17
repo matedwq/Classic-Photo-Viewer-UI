@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.0.6
+# Classic Photo Viewer UI 0.0.7
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -9,8 +9,42 @@ installed by `ClassicPhotoViewerSetup.exe`.
 ## Native image support
 
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
-APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF and **JPEG XL**.
+APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF, JPEG XL and **DNG**.
 Format detection uses the input signature, independently of the filename.
+
+### Digital Negative (DNG) in 0.0.7
+
+The viewer decodes the sensor image in the primary TIFF directory or a
+SubIFD. It does not substitute an embedded JPEG for the photograph.
+The C++23 RAW pipeline runs inside the viewer and optional thumbnail DLL.
+There is no runtime dependency on camera software or an external codec.
+
+- Classic TIFF DNG 1.x, either byte order, unsigned 8–16 bit samples, strips
+  or tiles, chunky layout. A 2 × 2 RGB Bayer mosaic, monochrome LinearRaw
+  or three-channel LinearRaw is required.
+- Uncompressed and packed samples, Deflate, TIFF LZW and PackBits. Horizontal
+  prediction is available on 8- and 16-bit Deflate and LZW data. Supported
+  SOF3 lossless JPEG uses one interleaved scan, equal sampling and predictors
+  1–7. Selected 8-bit lossy JPEG LinearRaw tiles use baseline 4:4:4 YCbCr.
+- Linearization tables, repeating black levels with row and column deltas,
+  white levels, full-frame stage-two polynomial maps, ActiveArea, default
+  crop rounded to pixels, and all eight TIFF orientations.
+- Bilinear interpolation in linear light, AsShotNeutral white balance,
+  calibration and color matrices with dual-illuminant interpolation where
+  available, Bradford adaptation and baseline exposure. Output is 8-bit
+  sRGB for viewing. Without a camera matrix the viewer uses linear RGB
+  with available neutral gains. In-camera creative profiles, maker-specific
+  tone curves and lens corrections can produce a different appearance.
+
+Limits include 64 Mi sensor pixels, 96 Mi raw samples, 65,536 pixels per axis,
+32 directories and 4,096 entries in total. Compressed blocks have separate
+memory limits. Unsupported profiles include floating-point, planar layouts,
+other CFA patterns, multiple primary sensor images, tiled JPEG XL, and
+unhandled mandatory opcodes. This version does not register proprietary
+camera RAW formats or a generic .raw extension.
+
+Setup keeps prior association choices on upgrade. To add **.dng**, open
+File associations in Setup, select the extension and apply the change.
 
 ### JPEG XL in 0.0.6
 
@@ -160,6 +194,7 @@ does not add ICC color management or HDR tone mapping.
 | JPEG | Smallest suitable validated Exif JPEG preview, or the shared native JPEG decoder with IDCT reduction by 1, 2, 4 or 8. Progressive entropy scans and coefficients remain subject to the decoder's memory budget. |
 | TIFF / BigTIFF | A suitable reduced-resolution image directory when present; otherwise the first native image within the raster budget. Orientation is applied once. |
 | Still HEIC / HEIF | A suitable direct HEVC thumbnail item linked to the real primary image, with its own properties; otherwise bounded native primary decoding. |
+| DNG | Validated JPEG preview in a reduced image directory with matching aspect and adequate dimensions, or the sensor image within the thumbnail budget. |
 | JPEG XL | First displayed frame with orientation and alpha. A bounded native decode is resized to the requested thumbnail. |
 | Still AVIF | A suitable direct AV1 thumbnail item through the maintained native item-graph decoder, including its supported alpha and transforms; otherwise bounded native primary decoding. |
 | GIF / animated WebP | The first display frame, including the native canvas and transparency. No animation is played by the thumbnail provider. |
@@ -177,7 +212,7 @@ one is available.
 
 Thumbnail associations cover the supported families and aliases: `.bmp`,
 `.jpg`, `.jpeg`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
-`.tf8`, `.bigtiff`, `.heic`, `.heif`, `.avif` and `.jxl`. An extension association does
+`.tf8`, `.bigtiff`, `.heic`, `.heif`, `.avif`, `.jxl` and `.dng`. An extension association does
 not widen the decoder's supported profiles or permit malformed files.
 
 ### Thumbnail admission limits
@@ -243,7 +278,7 @@ restores the previous owned files.
 
 Update, About and both Setup pages use Segoe UI 9 pt, a single thin rule
 under the heading and equal text buttons. The setup list shows how many of
-the 16 extensions are selected. The application icon is in the title bar.
+the 17 extensions are selected. The application icon is in the title bar.
 
 On supported Windows 10 and 11 systems the viewer and Setup request
 per-monitor v2 DPI awareness. Controls and title icons adapt to monitor

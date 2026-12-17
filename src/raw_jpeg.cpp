@@ -1,0 +1,140 @@
+#include "raw_jpeg.hpp"
+#include <array>
+#include <stdexcept>
+
+namespace cpv::raw {
+namespace {
+using Bytes=std::span<const std::uint8_t>;
+void check(bool ok){if(!ok)throw std::runtime_error("Invalid or unsupported lossless JPEG");}
+struct Stream {
+    Bytes data;
+    unsigned cache=0,left=0;
+    unsigned byte(){check(!data.empty());auto x=data.front();data=data.subspan(1);return x;}
+    unsigned word(){unsigned hi=byte();return (hi<<8)|byte();}
+    unsigned marker(){
+        left=0;
+        check(byte()==255);
+        unsigned code=byte();
+        while(code==255)code=byte();
+        return code;
+    }
+    Stream segment(){
+        unsigned n=word()-2;
+        check(n<=data.size());
+        Stream s{data.first(n)}; data=data.subspan(n);return s;
+    }
+    unsigned bits(unsigned n){
+        while(left<n){
+            unsigned b=byte();
+            if(b==255)check(byte()==0);
+            cache=(cache<<8)|b;left+=8;
+        }
+        left-=n;
+        return (cache>>left)&((1u<<n)-1);
+    }
+};
+struct Table {
+    unsigned first[16]{},end[16]{},base[16]{};
+    Bytes values;
+    void read(Stream& s){
+        unsigned code=0,count=0;
+        for(unsigned i=0;i<16;++i){
+            first[i]=code;base[i]=count;
+            unsigned n=s.byte();count+=n;code+=n;
+            check(code<(2u<<i));end[i]=code;code*=2;
+        }
+        check(count&&count<=256&&s.data.size()>=count);
+        values=s.data.first(count);s.data=s.data.subspan(count);
+        for(auto v:values)check(v<=16);
+    }
+    int diff(Stream& s,bool legacy)const{
+        unsigned code=0;
+        for(unsigned i=0;i<16;++i){
+            code=code*2+s.bits(1);
+            if(code>=end[i])continue;
+            unsigned n=values[base[i]+code-first[i]];
+            if(!n)return 0;
+            if(n==16&&!legacy)return -32768;
+            int v=static_cast<int>(s.bits(n));
+            return v<(1<<(n-1))?v+1-(1<<n):v;
+        }
+        throw std::runtime_error("Lossless JPEG Huffman code");
+    }
+};
+int predict(unsigned mode,int a,int b,int c){
+    switch(mode){
+    case 1:return a;
+    case 2:return b;
+    case 3:return c;
+    case 4:return a+b-c;
+    case 5:return a+((b-c)>>1);
+    case 6:return b+((a-c)>>1);
+    default:return (a+b)>>1;
+    }
+}
+}
+std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy){
+    check(rows&&stride&&std::uint64_t(rows)*stride<=32u*1024*1024&&depth>=2&&depth<=16);
+    Stream s{src};
+    check(s.marker()==0xd8);
+    unsigned components=0,interval=0,width=0;
+    std::array<Table,4> dc{};
+    unsigned id[4]{},table[4]{};
+    for(unsigned segments=0;segments<1024;++segments){
+        unsigned marker=s.marker();
+        Stream p=s.segment();
+        if(marker==0xc4){
+            while(!p.data.empty()){
+                auto t=p.byte();check(t<4);dc[t].read(p);
+            }
+        }else if(marker==0xdd){
+            interval=p.word();
+        }else if(marker==0xc3){
+            check(!components&&p.byte()==depth&&p.word()==rows);
+            width=p.word();components=p.byte();
+            check(components&&components<=4&&width*components==stride);
+            for(unsigned c=0;c<components;++c){
+                id[c]=p.byte();
+                for(unsigned k=0;k<c;++k)check(id[c]!=id[k]);
+                check(p.byte()==17&&p.byte()==0);
+            }
+        }else if(marker==0xda){
+            check(components&&p.byte()==components);
+            for(unsigned c=0;c<components;++c){
+                check(p.byte()==id[c]);
+                auto t=p.byte();check(!(t&15)&&t<64);
+                table[c]=t>>4;check(!dc[table[c]].values.empty());
+            }
+            unsigned pred=p.byte();check(pred>=1&&pred<=7&&p.byte()==0);
+            unsigned shift=p.byte();check(shift<depth&&p.data.empty());
+            const int center=1<<(depth-shift-1);
+            std::vector<std::uint16_t> samples(std::size_t(rows)*stride);
+            unsigned restarts=0,mcus=0,start=0;
+            // Restart intervals in non-hierarchical lossless JPEG span whole rows.
+            check(!interval||interval%width==0);
+            for(unsigned y=0;y<rows;++y){
+                if(interval&&mcus==interval){
+                    check(s.marker()==0xd0+(restarts++%8));mcus=0;start=y;
+                }
+                for(unsigned x=0;x<width;++x,++mcus){
+                    for(unsigned c=0;c<components;++c){
+                        auto i=std::size_t(y)*stride+x*components+c;
+                        int v=center;
+                        if(y==start){if(x)v=samples[i-components];}
+                        else if(!x)v=samples[i-stride];
+                        else v=predict(pred,samples[i-components],samples[i-stride],samples[i-stride-components]);
+                        v+=dc[table[c]].diff(s,legacy);
+                        samples[i]=static_cast<std::uint16_t>(v&(center*2-1));
+                    }
+                }
+            }
+            check(s.marker()==0xd9&&s.data.empty());
+            if(shift)for(auto& a:samples)a=static_cast<std::uint16_t>(a<<shift);
+            return samples;
+        }else if((marker>=0xe0&&marker<=0xef)||marker==0xfe)continue;
+        else check(false);
+        check(p.data.empty());
+    }
+    throw std::runtime_error("Lossless JPEG header limit");
+}
+}

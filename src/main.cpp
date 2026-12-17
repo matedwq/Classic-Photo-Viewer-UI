@@ -569,7 +569,7 @@ void choose(HWND hwnd) {
     const auto patterns=cpv::registered_patterns();
     std::wstring filter=L"Supported images ("+patterns+L")";filter.push_back(L'\0');
     filter+=patterns;filter.push_back(L'\0');
-    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif)\0*.avif\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
+    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif)\0*.avif\0Digital Negative (*.dng)\0*.dng\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
     filter.append(groups,std::size(groups));o.lpstrFilter=filter.c_str();
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
@@ -1461,6 +1461,15 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
               "JPEG XL drag/drop and exact ramp"))return false;
     if(!check(inspectCurrent(hwnd,false,true)&&inspectCurrent(hwnd,true,true)&&
               load(hwnd,unicode.wstring(),true)&&image.pixels==oldPixels,"JPEG XL inspection and return to BMP"))return false;
+    {
+        const auto dngPath=jxlDir/L"02-\u0424\u043e\u0442\u043e.DNG";
+        constexpr unsigned char sensorData[]={73,73,42,0,8,0,0,0,13,0,0,1,4,0,1,0,0,0,4,0,0,0,1,1,4,0,1,0,0,0,4,0,0,0,2,1,3,0,1,0,0,0,8,0,0,0,3,1,3,0,1,0,0,0,1,0,0,0,6,1,3,0,1,0,0,0,35,128,0,0,17,1,4,0,1,0,0,0,170,0,0,0,21,1,3,0,1,0,0,0,1,0,0,0,22,1,4,0,1,0,0,0,4,0,0,0,23,1,4,0,1,0,0,0,16,0,0,0,141,130,3,0,2,0,0,0,2,0,2,0,142,130,1,0,4,0,0,0,0,1,1,2,18,198,1,0,4,0,0,0,1,4,0,0,29,198,4,0,1,0,0,0,255,0,0,0,0,0,0,0,255,0,255,0,0,0,0,0,255,0,255,0,0,0,0,0};
+        {std::ofstream output(dngPath,std::ios::binary);output.write(reinterpret_cast<const char*>(sensorData),sizeof(sensorData));}
+        if(!check(supportedExtension(dngPath.wstring())&&dropFile(dngPath)&&!openError&&image.width==4&&image.height==4&&
+                  image.pixels[2]==255&&image.pixels[1]==0&&image.pixels[0]==0,"DNG drag/drop and Bayer RGB"))return false;
+        if(!check(inspectCurrent(hwnd,false,true)&&inspectCurrent(hwnd,true,true)&&
+                  load(hwnd,unicode.wstring(),true)&&image.pixels==oldPixels,"DNG inspection and return to BMP"))return false;
+    }
     const auto badDir=dir/L"invalid";
     fs::create_directories(badDir);
     for(const auto* filename:{L"corrupt.bmp",L"unknown.xyz"}){

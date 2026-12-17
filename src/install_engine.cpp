@@ -366,7 +366,10 @@ AssociationSet owned_associations(const State& state){
 void validate_owned_state(const State& state,const fs::path& root){
     const auto selected=owned_associations(state);
     auto expected=all_associations();
-    if(state.version<Version{0,0,6,0})expected.reset(cpv::registered_formats.size()-1);
+    // Extension positions are append-only across installation state versions.
+    static_assert(cpv::registered_formats[15].extension==L".jxl"&&cpv::registered_formats[16].extension==L".dng");
+    if(state.version<Version{0,0,6,0})expected.reset(15);
+    if(state.version<Version{0,0,7,0})expected.reset(16);
     if(state.associations!=selected.any()||(state.schema==1&&state.associations&&selected!=expected))
         fail("Invalid association inventory in installation state");
     for(const auto& extension:state.thumbnail_extensions)if(!cpv::registered_extension(extension))fail("Ownership state contains an unsupported thumbnail extension");

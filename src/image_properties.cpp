@@ -1,3 +1,4 @@
+#include "dng.hpp"
 #include "jxl.hpp"
 #include "image_properties.hpp"
 #include "tiff_metadata.hpp"
@@ -396,7 +397,17 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
         unsigned d=std::gcd(dw,dh);p.add(F::aspect_ratio,std::to_string(dw/d)+":"+std::to_string(dh/d));
     }
     try{
-        if(has_jxl_signature(b)){
+        if(has_dng_signature(b)){
+            auto d=dng_info(b);
+            p.add(F::format,"DNG");p.add(F::codec,d.bayer?"Bayer CFA":"Linear RAW");
+            p.add(F::compression,d.compression==1?"Uncompressed":d.compression==7?"Lossless JPEG":
+                d.compression==34892?"Lossy JPEG":d.compression==5?"LZW":d.compression==32773?"PackBits":"Deflate");
+            p.add(F::bit_depth,std::to_string(d.depth)+" bits per sample");
+            p.add(F::color_model,d.bayer?"Bayer RGB":d.channels==3?"Linear RGB":"Monochrome");
+            basic(p,F::channels,d.channels);basic(p,F::orientation,d.orientation);
+            source(p,d.width,d.height,dw,dh);
+            inspect_tiff_metadata(p,b,false);
+        }else if(has_jxl_signature(b)){
             auto j=jxl_info(b);
             p.add(F::format,"JPEG XL");p.add(F::codec,j.modular?"Modular":"VarDCT");
             p.add(F::bit_depth,std::to_string(j.depth)+" bits per sample");

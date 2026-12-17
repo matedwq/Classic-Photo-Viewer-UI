@@ -1,0 +1,31 @@
+#pragma once
+#include "bmp.hpp"
+#include <array>
+
+namespace cpv::raw {
+using Matrix=std::array<double,9>;
+using Triple=std::array<double,3>;
+constexpr Matrix identity{1,0,0,0,1,0,0,0,1};
+struct Camera {
+    Matrix color[2]{identity,identity},calibration[2]{identity,identity};
+    Triple neutral{},analog{1,1,1};
+    double illuminant[2]{},exposure=0;
+    bool matrix=false;
+};
+// Row-major, uncropped unsigned sensor raster. All offsets except the CFA
+// phase and black-level repeats are absolute sensor coordinates.
+struct Sensor {
+    unsigned width{},height{},channels{},depth{},orientation=1;
+    unsigned x{},y{},w{},h{},left{},top{},right{},bottom{};
+    unsigned black_w=1,black_h=1;
+    bool bayer=false;
+    std::array<unsigned,4> pattern{};
+    Triple white{};
+    std::vector<double> black,delta_h,delta_v;
+    std::vector<std::uint16_t> samples,linear;
+    std::array<std::vector<float>,3> curves;
+    Camera camera;
+};
+Image render(const Sensor& sensor);
+Sensor unpack_dng(std::span<const std::uint8_t> bytes);
+}
