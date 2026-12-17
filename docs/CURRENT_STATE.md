@@ -1,5 +1,15 @@
 # Classic Photo Viewer UI — CURRENT STATE
 
+## 0.0.7.1 Stable — 2026-12-17
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.7.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/94e52c8cb4aca09a75bf3a881bc7a90aae8402775200d1387555eb6091e4c6e5) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49989448279) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50001875237)
+
+This compatibility update opens more iPhone HEIC images and thumbnails.
+It displays the SDR base of supported Apple gain-map photographs,
+converts supported Display P3 profiles to sRGB and decodes HEVC wavefront
+rows with default or explicit scaling lists. [Verification and limits](P4_1_1_HEIC.md)
+cover the native decoding and installer changes. P4.2 remains next.
+
 ## 0.0.7 Stable — 2026-12-17
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.7) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/7171f92059e5a08780ec14289a8cc4990eaf1434c2eb94f78ea84ce00cb775b6) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49975579510) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49986007688)
