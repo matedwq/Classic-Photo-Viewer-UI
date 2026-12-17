@@ -1,5 +1,16 @@
 # Classic Photo Viewer UI — development
 
+## 0.0.7 Stable — 2026-12-17
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.7) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/7171f92059e5a08780ec14289a8cc4990eaf1434c2eb94f78ea84ce00cb775b6) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49975579510) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49986007688)
+
+P4.1 adds Digital Negative (.dng) to the viewer and optional Explorer
+thumbnail provider. The viewer opens Bayer and linear sensor data from
+supported DNGs. Setup retains existing associations during updates. Select
+.dng in File associations to add it. The [profile limits and checks](docs/P4_1_DNG.md)
+cover compression, color and display accuracy. P4.2 will extend the RAW
+pipeline to individual camera formats.
+
 ## 0.0.6 Stable — 2026-12-17
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.6) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/9ee844a4caf9aace3cb3d236475511a3abc036a6c349d4572ca3210cb5ba0fc7) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49959022208) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49969101772)
@@ -11,7 +22,7 @@ formats. Use Setup to add .jxl if it was absent from your previous choices.
 [Scope and test results](docs/P3_4_JPEG_XL.md) include Modular, VarDCT, alpha,
 orientation, full-canvas animation and SDR presentation. Embedded ICC,
 cropped or blended animations and separate progressive LF frames remain
-outside this release. P4.1, native DNG and RAW, is next.
+outside this release. P4.1 followed in 0.0.7.
 
 ## 0.0.5.4 Stable — 2026-12-16
 

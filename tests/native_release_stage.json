@@ -1,75 +1,71 @@
 {
   "schema": 1,
-  "stage": "P3.4",
-  "version": "0.0.6",
+  "stage": "P4.1",
+  "version": "0.0.7",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.0.5.4",
-    "stable_commit": "33d240aca3377e65bb3f400b546ed11f48fe5deda46744084a4b25cdc4e972c4",
-    "full_run": 49857626834,
-    "publication_run": 49874117062
+    "version": "0.0.6",
+    "stable_commit": "9ee844a4caf9aace3cb3d236475511a3abc036a6c349d4572ca3210cb5ba0fc7",
+    "full_run": 49959022208,
+    "publication_run": 49969101772
   },
-  "scope": "Native JPEG XL Modular and VarDCT, qualified animation and SDR presentation, Windows integration",
+  "scope": "Native DNG sensor decoding, Bayer and LinearRaw display, Setup and thumbnails",
   "next_stage": {
-    "version": "0.0.7",
-    "feature": "P4.1 Native DNG and RAW",
+    "version": "0.0.8",
+    "feature": "P4.2 Camera RAW expansion",
     "status": "planned"
   },
-  "focused_revision": "d1d8db4b098e3193f3847383236a8eafc08c2fc2fa06e2b81a346259bafcfe57",
-  "focused_run": 49957325929,
+  "focused_revision": "f31f41337e9e5df0be23d44a34957a1e65b5b6ef84d723728d17bf3296d43956",
+  "focused_run": 49975578720,
   "focused_status": "PASS",
-  "full_revision": "d7c4b71a8a96f09b3bc55e6f249f0836ae922cdf9c44a3bc06968ab31ff93371",
-  "full_run": 49959022208,
-  "independent_audit_run": 49968871816,
-  "publication_run": 49969101772,
-  "stable_commit": "9ee844a4caf9aace3cb3d236475511a3abc036a6c349d4572ca3210cb5ba0fc7",
-  "stable_tree": "f9a2d9e617fe4e8a50d7d406cdd7f7dc77a206f2422e0bd852822f46d042a397",
-  "source_manifest_sha256": "40bb4807b57ddec8bed4f7897b022d9a76c88dd0c582d18abe6907336cce95ca",
-  "source_files": 325,
-  "linux_native": 144,
+  "full_revision": "f31f41337e9e5df0be23d44a34957a1e65b5b6ef84d723728d17bf3296d43956",
+  "full_run": 49975579510,
+  "independent_audit_run": 49985881324,
+  "publication_run": 49986007688,
+  "stable_commit": "7171f92059e5a08780ec14289a8cc4990eaf1434c2eb94f78ea84ce00cb775b6",
+  "stable_tree": "b4aed337e3524d110cf41589062f5f7849868cb43018051b0934b99c1cbe725e",
+  "source_manifest_sha256": "7fe10408011665886576cd82d9b48ce1cc8f9d895a3eda35809f0f6df7971f1c",
+  "source_files": 331,
+  "linux_native": 145,
   "linux_instrumented_av1_avif": 54,
   "linux_thumbnails": 5,
   "linux_instrumented_thumbnails": 5,
-  "windows_native": 149,
+  "windows_native": 150,
   "windows_thumbnails": 6,
   "windows_installer_cases": 34,
   "forced_viewer_cleanup_closes": 0,
-  "jpeg_xl": {
-    "files": 75,
-    "frames": 79,
-    "platforms": [
-      "Windows AMD64",
-      "Linux x64"
-    ],
+  "dng": {
+    "files": 3,
+    "synthetic_layouts": 1600,
     "linux_sanitizers": "PASS",
-    "oracle_run": 49959021835,
-    "plan": "docs/P3_4_JPEG_XL.md"
+    "oracle_run": 49975578533,
+    "plan": "docs/P4_1_DNG.md"
   },
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.0.6-windows-x64.dll",
-      "bytes": 1262592,
-      "sha256": "1e64bd39ca77fe0d7ed9aaff5dfc6f226b8d37d6f9cad44ca5719ef2ac2c1e3d"
+      "name": "ClassicPhotoThumbnail-0.0.7-windows-x64.dll",
+      "bytes": 1311744,
+      "sha256": "ee2bdd671a078589ab941c80b4526e06e4ab9e6040ea993192b6dfa9b6de3fc8"
     },
     {
-      "name": "ClassicPhotoViewer-0.0.6-source.zip",
-      "bytes": 824940,
-      "sha256": "65f1497cea1071b96dc756a128d5ba4e442626ec2ef696109cbb05649774f59b"
+      "name": "ClassicPhotoViewer-0.0.7-source.zip",
+      "bytes": 837807,
+      "sha256": "1cd8d57f4594b51787239e3fcabdbfb7ffb8ece6109fdf5e8472f33ccfd7902e"
     },
     {
-      "name": "ClassicPhotoViewer-0.0.6-windows-x64.exe",
-      "bytes": 2927616,
-      "sha256": "fc836bfb0382bef4da20e9453e186ce98eb7de45939d0124db78a8d6c76930d0"
+      "name": "ClassicPhotoViewer-0.0.7-windows-x64.exe",
+      "bytes": 2973696,
+      "sha256": "5e6a40f00a3550a9505f88e2b68d786132b1c551b2bfb6127b83009d86395db3"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 5175808,
-      "sha256": "903b8a929d63c1a61e6a5518df27d2f66cbaf22789afb054cd10fc94d168c746"
+      "bytes": 5271040,
+      "sha256": "431e57a00102739ebbc4a994bf040eb0ac8d8759afa2bf1eac7572d2b01af87e"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 413,
-      "sha256": "62dae953863d80df14c74e9ce824f412bdb04e5ed3657d6fd03d5b08ce1ea072"
+      "sha256": "5831863d52be93c800491eb159b694180369f976d7a7e43d9af35800094f7eeb"
     }
   ]
 }

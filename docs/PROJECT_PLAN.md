@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI — Project Plan
 
-Updated 2026-12-17. [0.0.6 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.6) was published at 9ee844a4caf9aace3cb3d236475511a3abc036a6c349d4572ca3210cb5ba0fc7. See the [JPEG XL checks](P3_4_JPEG_XL.md). The next stage is P4.1, native DNG and RAW.
+Updated 2026-12-17. [0.0.7 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.7) was published at 7171f92059e5a08780ec14289a8cc4990eaf1434c2eb94f78ea84ce00cb775b6. See the [DNG validation record](P4_1_DNG.md). Next is P4.2, camera-specific RAW.
 
 ## Non-negotiable project requirements
 
@@ -23,7 +23,7 @@ Each version has its own development stages, independent qualification, RC and o
 | 0.0.5.3 | UI scaling and artwork | Windows 10/11 scaling correctness, 4K/8K/16K visual quality, assessment of vector graphics and application icon while preserving approved appearance | [PUBLISHED — P8](P8_UI.md) |
 | 0.0.5.4 | P9 — Vector graphics and DPI | Vector toolbar and app icon, multi-size EXE resources, per-monitor window icons, inline image errors. Keep the maintenance installer. | [P9.9 — published](P9_VECTOR_UI.md) |
 | 0.0.6 | P3.4 — Native JPEG XL | Native Modular and VarDCT decoding, lossless/lossy, color/HDR and animation as independently qualified | [Published](P3_4_JPEG_XL.md) |
-| 0.0.7 | P4.1 — Native DNG / RAW | Reusable native RAW core: DNG/TIFF structures, raw samples, CFA/Bayer, demosaicing, black/white levels, white balance, color, lossless JPEG and qualified compression variants | PLANNED |
+| 0.0.7 | P4.1 — Native DNG / RAW | Reusable native RAW core: DNG/TIFF structures, raw samples, CFA/Bayer, demosaicing, black/white levels, white balance, color, lossless JPEG and qualified compression variants | [Published](P4_1_DNG.md) |
 | 0.0.8 | P4.2 — Camera RAW expansion | Extend RAW core to Canon CR2/CR3, Nikon NEF/NRW, Sony ARW, Fujifilm RAF, Olympus ORF, Panasonic RW2, Pentax PEF, Samsung SRW and other independently qualified camera formats | PLANNED |
 | 0.0.9 | P4.3 — Professional formats | Candidate scope: PSD/PSB, OpenEXR, Radiance HDR, TGA, DPX/Cineon; exact format and feature list requires owner approval before implementation | PLANNED |
 | 0.1.0 | P5 — Optimization and stabilization | Whole-core performance, SIMD dispatch and scalar parity, threading, memory, executable size, malformed-input safety, complete regression and large-image qualification | PLANNED |
@@ -121,6 +121,15 @@ Owner-approved cadence: use focused checks for isolated intermediate work, inclu
 The comparison baseline is dfc41cfd0c0f8250475241a557405c2f768da162eba16a6897fe26e9f1be5ed1, promoted after the complete 0.0.5 composite qualification and verified publication. Its evidence is all 102 Linux gates and seven original Windows prefix gates from run 49601673456, plus all 44 Windows continuation gates from successful run 49632224344. The original run remains failed. The checked-out classifier is the single source of the baseline SHA; checkout reads --baseline and fetches that exact revision.
 
 The development-only carryover of the two already qualified CPV_VISUAL_PROBE count assertions is accepted only for the exact src/main.cpp raw SHA256 pair 53044b2f2de575129f4564e5fdc2d2ad428ddcc47c9974e17e0fc888fb99674b to 5774eff4f7c34c4b37a6818f68d3f166a9bae9ec26bc0a3a70cd15c8853b3a61, with regular-file mode 100644 at both revisions. Only tests/publish_stable.ps1 and .github/workflows/release-0.0.5-publish.yml were added to the administrative allowlist. No broad source exception is permitted. FULL remains selected by manual workflow_dispatch, any other main.cpp content/mode/type change, shared/unclassified paths or non-AV1/AVIF CMake changes, missing baseline history or classification failure. Every prior full test and artifact is preserved behind mode guards. FAST does not certify GUI, old-format performance or release EXE. Do not report skipped steps as PASS; promote the baseline only after complete observed qualification. The published Main/tag, source archive and EXE retain their qualified identities.
+
+## 0.0.7 — Native DNG and RAW
+
+| Stage | Delivery | Evidence |
+| --- | --- | --- |
+| P4.1a | DNG directories, crops, Bayer and linear samples, SOF3 and additional compression | [Scope](RELEASE_0.0.7_README.md#digital-negative-dng-in-007) |
+| P4.1b | Linearization, black and white levels, demosaicing, camera color and orientation | [Independent checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49975578533) |
+| P4.1c | Viewer, metadata, thumbnail and Setup integration, migration from 0.0.6 | [Windows checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49975578720) |
+| P4.1d | Regression, sanitizers, clean build and stable publication | [Verification](P4_1_DNG.md) |
 
 ## 0.0.6 — Native JPEG XL
 
@@ -246,7 +255,7 @@ This subsection preserves the early P3.3a2 setup record. Subsequent qualificatio
 
 ## Current work
 
-P3.4 is complete in the published scope. Continue with P4.1 for native DNG and RAW in 0.0.7. Keep the portable viewer independent and repeat installer, update and thumbnail qualification at release time.
+P4.1 is complete in the published scope. Continue with P4.2 for camera-specific RAW in 0.0.8. Qualify each new profile independently before adding extensions.
 
 ## Historical P3.3 checkpoints recorded before final closure
 
