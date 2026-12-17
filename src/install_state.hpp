@@ -27,6 +27,7 @@ struct RegistryRecord {
     bool operator==(const RegistryRecord&) const=default;
 };
 struct State {
+    bool operator==(const State&) const=default;
     std::uint32_t schema=2;
     std::wstring directory;
     std::string owner;

@@ -35,14 +35,23 @@ struct Cursor {
         auto result=data.subspan(p,n-2);p+=n-2;return result;
     }
     bool done() const{return p==data.size();}
+    bool missingMarker() const{return done()||(data.size()-p==1&&data[p]==255);}
+    bool interruptedSegment() const{
+        const auto left=data.size()-p;
+        return left<2||std::size_t(data[p]*256+data[p+1])>left;
+    }
 };
+// Damage inside an entropy-coded scan is distinct from invalid headers,
+// allocation limits, unsupported modes and invalid coefficient ranges.
+struct ScanDamage:std::runtime_error {using std::runtime_error::runtime_error;};
 struct Bits {
     Cursor& c;
     unsigned value=0,left=0;
     unsigned bit(){
         if(!left){
+            if(c.done())throw ScanDamage("JPEG truncated");
             value=c.byte();
-            if(value==255&&c.byte()!=0)fail("JPEG unexpected entropy marker");
+            if(value==255&&(c.done()||c.byte()!=0))throw ScanDamage("JPEG unexpected entropy marker");
             left=8;
         }
         return (value>>--left)&1u;
@@ -83,7 +92,7 @@ struct Huffman {
             code=(code<<1)|b.bit();
             if(code>=first[n]&&code-first[n]<count[n])return symbols[offset[n]+code-first[n]];
         }
-        fail("JPEG invalid Huffman code");
+        throw ScanDamage("JPEG invalid Huffman code");
     }
 };
 using Block=std::array<int,64>;
@@ -113,6 +122,9 @@ struct Decoder {
     unsigned scans=0;
     unsigned denominator=1;
     bool tiff=false,loadingTables=false;
+    bool display=false,partial=false;
+    unsigned fullRows=0;
+    bool completeDC=false;
     unsigned tiffWidth=0,tiffHeight=0,tiffPhoto=0,tiffH=1,tiffV=1;
     unsigned globalQ=0,globalDC=0,globalAC=0;
     explicit Decoder(View b,unsigned reduction=1):c{b},denominator(reduction){}
@@ -182,10 +194,10 @@ struct Decoder {
     }
     void readBlock(Bits& b,Component& p,Samples& out){
         Block block{};
-        auto n=dc[p.dc].decode(b);if(n>11)fail("JPEG DC category");
+        auto n=dc[p.dc].decode(b);if(n>11)throw ScanDamage("JPEG DC category");
         p.predictor+=b.receive(n);
         // Bound predictor on corrupt input before multiplication.
-        if(p.predictor< -2048||p.predictor>2047)fail("JPEG DC predictor range");
+        if(p.predictor< -2048||p.predictor>2047)throw ScanDamage("JPEG DC predictor range");
         block[0]=p.predictor*int(quant[p.q][0]);
         unsigned k=1;
         while(k<64){
@@ -193,10 +205,10 @@ struct Decoder {
             if(!sym)break;
             auto run=sym>>4,size=sym&15;
             if(!size){
-                if(run!=15||k+16>64)fail("JPEG invalid zero run");
+                if(run!=15||k+16>64)throw ScanDamage("JPEG invalid zero run");
                 k+=16;continue;
             }
-            if(size>10||k+run>=64)fail("JPEG invalid AC run");
+            if(size>10||k+run>=64)throw ScanDamage("JPEG invalid AC run");
             k+=run;auto pos=zigzag[k++];
             block[pos]=b.receive(size)*int(quant[p.q][pos]);
         }
@@ -356,7 +368,9 @@ struct Decoder {
         for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
             if(restart&&mcu&&mcu%restart==0){
                 if(eob)fail("JPEG EOB run crosses restart");
-                bits.align();if(c.marker()!=0xd0+rst)fail("JPEG progressive restart sequence");
+                bits.align();
+                if(c.missingMarker())throw ScanDamage("JPEG truncated restart marker");
+                if(c.marker()!=0xd0+rst)fail("JPEG progressive restart sequence");
                 rst=(rst+1)&7;for(auto& p:comp)p.predictor=0;
             }
             for(unsigned i=0;i<ns;++i){
@@ -370,6 +384,7 @@ struct Decoder {
         }
         if(eob)fail("JPEG EOB run exceeds scan");
         bits.align();
+        completeDC=std::all_of(comp.begin(),comp.begin()+ncomp,[](const auto& p){return p.approximation[0]>=0;});
     }
     Image finishProgressive(){
         if(!scans)fail("JPEG missing progressive scans");
@@ -433,7 +448,9 @@ struct Decoder {
         Bits bits{c};unsigned mcu=0,rst=0;
         for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
             if(restart&&mcu&&mcu%restart==0){
-                bits.align();if(c.marker()!=0xd0+rst)fail("JPEG restart sequence");
+                bits.align();
+                if(c.missingMarker())throw ScanDamage("JPEG truncated restart marker");
+                if(c.marker()!=0xd0+rst)fail("JPEG restart sequence");
                 rst=(rst+1)&7;
                 for(unsigned i=0;i<ns;++i)comp[order[i]].predictor=0;
             }
@@ -445,6 +462,7 @@ struct Decoder {
                     store(p,block,mx*h+bx,my*v+by);
                 }
             }
+            if(display&&ns==ncomp&&mx+1==cols)fullRows=std::min(height,(my+1)*maxv*8);
         }
         bits.align();
         for(unsigned i=0;i<ns;++i)comp[order[i]].sequentialDone=true;
@@ -561,6 +579,12 @@ struct Decoder {
                 return progressive?finishProgressive():finishSequential();
             }
             if(m==0xd8||(m>=0xd0&&m<=0xd7)||m==1)fail("JPEG unexpected marker");
+            // An interrupted next scan header or Huffman table leaves
+            // the previous, fully decoded progressive pass available.
+            if(display&&completeDC&&(m==0xda||m==0xc4)&&c.interruptedSegment()){
+                partial=true;
+                return finishProgressive();
+            }
             auto p=c.segment();
             if(tiff&&((m>=0xe0&&m<=0xef)||m==0xfe))continue;
             if(tiff&&(m==0xc1||m==0xc2))fail("TIFF JPEG nonbaseline frame");
@@ -583,14 +607,42 @@ struct Decoder {
                 case 0xee:if(p.size()>=12&&p[0]=='A'&&p[1]=='d'&&p[2]=='o'&&p[3]=='b'&&p[4]=='e')adobe=p[11];break;
                 default:if(!(m>=0xe0&&m<=0xef)&&m!=0xfe)fail("JPEG unsupported marker or coding mode");
             }
+            // EOF before or inside EOI, or after a complete table
+            // between progressive scans.
+            if(display&&(m==0xda||(m==0xc4&&completeDC))&&c.missingMarker()){
+                partial=true;
+                return progressive?finishProgressive():finishSequential();
+            }
         }
         fail("JPEG missing scan");
+    }
+    Image displayImage(){
+        display=true;
+        try{return run();}
+        catch(const ScanDamage&){
+            partial=true;
+            // A complete DC pass initializes every component. Refinements
+            // already received can be used without inventing missing bits.
+            if(progressive&&completeDC)return finishProgressive();
+            if(progressive||!fullRows||scans!=1)throw;
+            // Exclude the entire interrupted MCU row. Clamp interpolation
+            // to the last intact chroma sample instead of reading the
+            // half-written row or zero-filled rows below it.
+            height=fullRows;
+            for(unsigned i=0;i<ncomp;++i)planeSize(comp[i]);
+            return render();
+        }
     }
 };
 }
 Image decode_jpeg(std::span<const std::uint8_t> bytes){
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
     return Decoder(bytes).run();
+}
+JpegDisplay decode_jpeg_for_display(std::span<const std::uint8_t> bytes){
+    if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
+    Decoder decoder(bytes);
+    return {decoder.displayImage(),decoder.partial};
 }
 Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominator){
     if(denominator!=1&&denominator!=2&&denominator!=4&&denominator!=8)

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ClassicPhotoViewer VERSION 0.0.7.3 LANGUAGES CXX)
+project(ClassicPhotoViewer VERSION 0.0.7.4 LANGUAGES CXX)
 if(PROJECT_VERSION_TWEAK STREQUAL "")
   set(PROJECT_VERSION_TWEAK 0)
 endif()
@@ -156,14 +156,23 @@ if(WIN32)
     target_compile_options(ClassicPhotoThumbnail PRIVATE /W4 /utf-8 /Gy /Gw)
     target_link_options(ClassicPhotoThumbnail PRIVATE /SUBSYSTEM:WINDOWS,6.01 /OPT:REF /OPT:ICF)
   endif()
-  # Setup embeds these exact independent viewer and thumbnail component builds.
+  # Only Setup carries the application payloads. The installed remover is
+  # an independent native executable and shares the ownership/rollback code.
+  configure_file(src/uninstall_version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/uninstall_version.rc" @ONLY)
+  add_executable(ClassicPhotoViewerUninstall WIN32 src/uninstall_main.cpp src/install_engine.cpp "${CMAKE_CURRENT_BINARY_DIR}/uninstall_version.rc")
+  target_compile_definitions(ClassicPhotoViewerUninstall PRIVATE UNICODE _UNICODE WINVER=0x0601 _WIN32_WINNT=0x0601 NOMINMAX)
+  target_link_libraries(ClassicPhotoViewerUninstall PRIVATE cpv_install_common cpv_install_cleanup user32 advapi32 shell32 ole32 uuid)
+  if(MSVC)
+    target_compile_options(ClassicPhotoViewerUninstall PRIVATE /W4 /utf-8 /Gy /Gw $<$<CONFIG:Release>:/O1>)
+    target_link_options(ClassicPhotoViewerUninstall PRIVATE /SUBSYSTEM:WINDOWS,6.01 /OPT:REF /OPT:ICF "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'")
+  endif()
   add_executable(cpv_embed_install_payload tools/embed_install_payload.cpp)
   target_link_libraries(cpv_embed_install_payload PRIVATE cpv_install_common)
   set(CPV_INSTALL_PAYLOAD_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/install_embedded_payload.hpp")
   add_custom_command(OUTPUT "${CPV_INSTALL_PAYLOAD_HEADER}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>"
-    COMMAND $<TARGET_FILE:cpv_embed_install_payload> $<TARGET_FILE:ClassicPhotoViewer> "${CPV_INSTALL_PAYLOAD_HEADER}" "${CPV_PE_VERSION}" $<TARGET_FILE:ClassicPhotoThumbnail>
-    DEPENDS ClassicPhotoViewer ClassicPhotoThumbnail cpv_embed_install_payload
+    COMMAND $<TARGET_FILE:cpv_embed_install_payload> $<TARGET_FILE:ClassicPhotoViewer> "${CPV_INSTALL_PAYLOAD_HEADER}" "${CPV_PE_VERSION}" $<TARGET_FILE:ClassicPhotoViewerUninstall> $<TARGET_FILE:ClassicPhotoThumbnail>
+    DEPENDS ClassicPhotoViewer ClassicPhotoThumbnail ClassicPhotoViewerUninstall cpv_embed_install_payload
     VERBATIM)
   add_custom_target(cpv_install_payload DEPENDS "${CPV_INSTALL_PAYLOAD_HEADER}")
   configure_file(src/setup_version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/setup_version.rc" @ONLY)

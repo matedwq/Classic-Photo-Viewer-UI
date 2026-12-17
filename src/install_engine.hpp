@@ -14,6 +14,7 @@ struct Package {
     Payload viewer;
     std::span<const std::uint8_t> setup;
     std::optional<Payload> thumbnail;
+    std::optional<Payload> uninstaller;
 };
 enum class Checkpoint { staged, first_file, registry_write, before_state, before_launch, launched };
 class Environment {
@@ -40,7 +41,7 @@ public:
 };
 struct Result {
     bool installed{},changed{},recovered{};
-    bool cleanup_deferred{};
+    bool cleanup_deferred{},provider_pending{};
     std::filesystem::path target;
     std::uint32_t relaunched_pid{};
     std::vector<std::wstring> preserved;
@@ -56,6 +57,7 @@ std::vector<std::uint8_t> read_regular_file(const std::filesystem::path& path,st
 bool has_installation(const Environment& environment);
 std::optional<InstalledOptions> installed_options(const Environment& environment);
 Result execute(const Environment& environment,const Package& package,const Request& request);
+Result execute_uninstall_worker(const Environment&,const Request&);
 void open_default_apps();
 bool elevated() noexcept;
 std::filesystem::path validate_destination(const std::filesystem::path& path);
@@ -63,11 +65,11 @@ bool run_elevated(const Environment&,const Request&);
 Result apply_installed_update(const Environment&,const Environment&,const Package&,const Request&);
 void retire_legacy_install(const Environment&,const Package&);
 bool targets_installation(const Environment&,const Request&);
-// If invoked from the installed setup image, hand uninstall to an exact
+// If invoked from an installed removal image, hand uninstall to an exact
 // verified temporary copy and close only after its two-event handshake.
 bool handoff_uninstall(const Environment& environment,const Request& request);
-// Best-effort removal of only the verified temporary worker image. Older file
-// systems without POSIX disposition retain that one copy in the user's Temp.
+// Remove only the verified worker. Busy compact workers in protected machine
+// storage can be scheduled for deletion on restart.
 bool cleanup_uninstall_worker(const Request& request) noexcept;
 // Deletes only a matching private update-staging package/marker. Manual
 // downloads and arbitrary executable directories never satisfy this contract.

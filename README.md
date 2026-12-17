@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.0.7.3
+# Classic Photo Viewer UI 0.0.7.4
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,26 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF, JPEG XL and **DNG**.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.0.7.4
+
+- Previous and Next cycle through the folder in both directions. Use the
+  toolbar, Left and Right arrows, or Shift + mouse wheel. The wheel alone
+  still zooms. Unreadable images are skipped. If no other photo can be
+  opened, the current photo keeps its zoom and rotation.
+- Opening an interrupted JPEG directly can show complete rows or an
+  available progressive preview. The window title marks it as
+  **[Partial JPEG]**. Missing data cannot be reconstructed. Folder
+  navigation, embedded JPEG decoding and Explorer thumbnails keep
+  strict input validation. The viewer never changes the source.
+- The Properties table scrolls in fixed-height rows, uses the Windows wheel
+  setting and keeps the selected value when scrolling. Partial wheel movements
+  accumulate until a full step is reached.
+- Setup installs a small native removal tool. It no longer keeps a full copy
+  of Setup or a separate ownership file in the installation folder.
+- Windows can release an old, mapped thumbnail provider after the last host
+  unloads it. Update and removal check the contents of legacy temporary files
+  before cleaning up known provider copies.
 
 ### Changes in 0.0.7.3
 
@@ -163,7 +183,7 @@ streams or permissions.
 ## Installation for all users
 
 Run **ClassicPhotoViewerSetup.exe**. It contains the viewer and the matching
-native thumbnail provider. Installation, repair and removal require administrator
+native thumbnail provider and removal tool. Installation, updates and removal require administrator
 approval. Setup has two pages.
 
 1. **Installation folder** starts at `C:\Program Files\ClassicPhotoViewer` on a
@@ -186,7 +206,15 @@ An installed 0.0.5.1 viewer can migrate to the machine installation. The old
 per-user copy is retired after a successful migration. Automatic migration
 preserves the earlier association choice and leaves the new thumbnail component
 off. Use Setup to enable it. Existing machine installations keep their folder
-and selected extensions on update and repair.
+and selected extensions on update. The update also restores missing
+components. There is no separate repair command.
+
+Setup stores the installation inventory, including component hashes, under
+`HKLM\Software\matedwq\ClassicPhotoViewer` in the `InstallState` value.
+Upgrading an older installation migrates its validated `install-state.cpv`
+and retires the old Setup copy if its identity still matches. Removing the
+application removes the inventory. Use **Installed apps** in Windows Settings
+or run `ClassicPhotoViewerUninstall.exe` from the installation folder.
 
 Setup registers the optional thumbnail provider in the 64-bit machine registry
 and preserves occupied handler slots. Existing user registrations can take
@@ -195,16 +223,17 @@ and isolated COM hosting. No background service is installed.
 
 For unattended deployment, run Setup in an elevated terminal with
 `--install --quiet`. Optional parameters include `--directory "D:\Apps\ClassicPhotoViewer"`,
-`--no-associations` and `--no-thumbnails`. Use `--repair --quiet` or `--uninstall --quiet`
-for maintenance. Quiet setup does not open Windows Settings.
+`--no-associations` and `--no-thumbnails`. For unattended removal, run
+`ClassicPhotoViewerUninstall.exe --uninstall --quiet` as administrator. Quiet setup does not open Windows Settings.
 
 Uninstall or component removal changes only owned files and registry values
 whose identity still matches the installation record. Photos, unrelated data,
-and files or values changed externally are preserved. If Windows still has
-the DLL loaded and blocks replacement or removal, the transaction restores
-the prior installation and reports the failure; retry after the application
-using the provider has released it. Setup does not terminate Explorer or a
-shared Windows surrogate to replace the DLL.
+and files or values changed externally are preserved. If a host still has
+the old provider mapped, Setup can move the verified old DLL to a private
+folder and retry deletion after notifying the shell. Windows is asked to
+remove a still-busy copy at restart. An exclusive lock that also blocks
+renaming causes rollback. Close the application holding the lock and retry.
+Setup does not terminate Explorer or a shared Windows surrogate.
 
 The portable viewer still works alone. Launching it does not register file
 associations or thumbnails, and a portable update replaces only its EXE.
@@ -333,8 +362,7 @@ one image pixel still maps to one display pixel.
 
 When a file cannot be opened, the viewer shows the message in the photo
 area. Open or drop another photo to continue. Folder navigation skips
-unreadable images quietly. Keep the installed Setup executable for repair
-and removal.
+unreadable images quietly.
 
 The JPEG decoder now uses sample replication for very narrow 4:2:0 chroma
 rows (one or two samples) at full resolution. This matches the reference
@@ -353,16 +381,17 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release --parallel --target ClassicPhotoViewerSetup
 ```
 
-The target builds these three components from the same clean source tree.
+The target builds these four components from the same clean source tree.
 
 - `build/Release/ClassicPhotoViewer.exe` — standalone portable viewer.
 - `build/Release/ClassicPhotoThumbnail.dll` — optional native Windows thumbnail
   provider.
-- `build/Release/ClassicPhotoViewerSetup.exe` — native installer embedding those
-  exact viewer and DLL builds.
+- `build/Release/ClassicPhotoViewerUninstall.exe` — standalone native remover.
+- `build/Release/ClassicPhotoViewerSetup.exe` — native installer embedding
+  the other three components.
 
 The build renders the landscape icon from C++ geometry into 50 losslessly
-compressed RGBA sizes. Both executables embed the resulting resource.
+compressed RGBA sizes. The viewer and Setup embed the resulting resource.
 The standalone icon generator is a build tool. Windows loads the requested
 sizes directly, with system scaling for custom sizes outside the set.
 This build targets AMD64 on Windows 10 and 11.

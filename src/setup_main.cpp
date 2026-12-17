@@ -66,11 +66,12 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
         request=cpv::install::parse_arguments(args);
         using namespace cpv::install;
         const bool interactive=request.action==Action::interactive;
-        const auto own=cpv::install::read_regular_file(cpv::install::executable_path());const cpv::install::Package package{cpv::install::embedded::viewer(),own,cpv::install::embedded::thumbnail()};
+        const auto own=cpv::install::read_regular_file(cpv::install::executable_path());const cpv::install::Package package{cpv::install::embedded::viewer(),own,cpv::install::embedded::thumbnail(),cpv::install::embedded::uninstaller()};
         cpv::install::validate_payload(package.viewer);
         if(request.action==cpv::install::Action::verify_package){
             cpv::install::execute(Environment::legacy_user(),package,request);
             std::cout<<"{\"version\":\""<<cpv::install::version_string(package.viewer.version)<<"\",\"viewer_sha256\":\""<<package.viewer.expected_sha256<<"\",\"viewer_bytes\":"<<package.viewer.bytes.size()<<",\"setup_sha256\":\""<<cpv::install::sha256(own)<<"\",\"setup_bytes\":"<<own.size();
+            std::cout<<",\"uninstall_sha256\":\""<<package.uninstaller->expected_sha256<<"\",\"uninstall_bytes\":"<<package.uninstaller->bytes.size();
             if(package.thumbnail)std::cout<<",\"thumbnail_sha256\":\""<<package.thumbnail->expected_sha256<<"\",\"thumbnail_bytes\":"<<package.thumbnail->bytes.size();
             std::cout<<"}\n";
             return 0;
@@ -90,7 +91,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
             if(!request.thumbnails)request.thumbnails=false;
         }
         if(request.action==Action::uninstall&&!request.quiet&&MessageBoxW(nullptr,L"Remove Classic Photo Viewer for all users?\nYour photos and unrelated files will be kept.",title,MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES)return 0;
-        const bool admin_action=request.action==Action::install||request.action==Action::repair||request.action==Action::uninstall;
+        const bool admin_action=request.action==Action::install||request.action==Action::uninstall;
         const bool choose=request.choose_defaults;request.choose_defaults=false;
         Result result;
         if(coordinator)result=apply_installed_update(env,legacy,package,request);
@@ -109,6 +110,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
         if(!update_clean&&!request.quiet)MessageBoxW(nullptr,L"The update is installed. Windows retained the downloaded setup in its private update folder.",title,MB_OK|MB_ICONINFORMATION);
         if(!request.quiet&&request.action!=cpv::install::Action::apply_update&&request.action!=cpv::install::Action::default_apps){
             std::wstring message=result.installed?L"Classic Photo Viewer is installed.":L"Classic Photo Viewer has been uninstalled.";
+            if(result.provider_pending)message+=L"\nWindows is still using the old thumbnail provider. Restart Windows to complete cleanup.";
             if(!result.preserved.empty())message+=L"\n\nFiles or registration changed outside the installer were preserved.";
             if(!result.skipped_thumbnails.empty()){message+=L"\n\nExisting thumbnail providers were kept for:";for(const auto& extension:result.skipped_thumbnails)message+=L" "+extension;}
             if(!worker_clean)message+=L"\n\nWindows retained the temporary uninstaller in your Temp folder.";

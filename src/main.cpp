@@ -28,6 +28,7 @@ int checkViewerWindowIcons(HWND);
 #endif
 #include "bmp.hpp"
 #include "image_decode.hpp"
+#include "jpeg.hpp"
 #include "apng_playback.hpp"
 #include "gif_playback.hpp"
 #include "webp_playback.hpp"
@@ -109,7 +110,7 @@ cpv::zoom_model::Point pan{};
 POINT lastMouse{};
 int dpi=96;
 cpv::ui::Icons viewerIcons;
-int wheelRemainder=0;
+int wheelRemainder=0,photoWheelRemainder=0;
 double fit(HWND hwnd);
 void clampPan(HWND hwnd);
 void setZoom(HWND hwnd,double target,std::optional<cpv::zoom_model::Point> cursor={});
@@ -329,7 +330,7 @@ bool drawPrepared(const DRAWITEMSTRUCT& d){
 #endif
 RECT viewRect(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);if(!full)r.bottom=std::max(0L,r.bottom-px(66));return r;}
 void invalidateView(HWND hwnd){const RECT view=viewRect(hwnd);InvalidateRect(hwnd,&view,FALSE);}
-void resetView(){zoom=0;pan={};wheelRemainder=0;}
+void resetView(){zoom=0;pan={};wheelRemainder=photoWheelRemainder=0;}
 void layout(HWND hwnd){
     RECT r{};GetClientRect(hwnd,&r);
 #ifdef CPV_EMBEDDED_GRAPHICS
@@ -516,7 +517,11 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
-        if(cpv::has_jxl_signature(data)){
+        bool partialJpeg=false;
+        if(!quiet&&data.size()>=2&&data[0]==255&&data[1]==216){
+            auto preview=cpv::decode_jpeg_for_display(data);
+            next=std::move(preview.image);partialJpeg=preview.partial;
+        }else if(cpv::has_jxl_signature(data)){
             cpv::JxlPlayback j(data);
             if(j.finished())next=j.release_image();
             else {pending=std::make_unique<ViewerPlayback>(std::move(j));next=pending->image();}
@@ -532,7 +537,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
                 if(pending->finished())pending.reset();
             }else next=cpv::decode_webp_frame(data,c.frames.front());
         }else next=cpv::decode_image(data);
-        auto title=std::filesystem::path(absolutePath).filename().wstring()+L" - "+app;
+        auto title=std::filesystem::path(absolutePath).filename().wstring()+(partialJpeg?L" [Partial JPEG] - ":L" - ")+app;
         const bool transparent=hasTransparency(next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;
         if(pending&&!timer)throw std::runtime_error("Animation timer");
@@ -578,12 +583,13 @@ void choose(HWND hwnd) {
 bool supportedExtension(const std::wstring& name){
     return cpv::registered_extension(std::filesystem::path(name).extension().wstring());
 }
-bool navigate(HWND hwnd,int delta,bool wrap=false,bool quiet=false) {
+bool navigate(HWND hwnd,int delta,bool quiet=false) {
+    if(delta!=1&&delta!=-1)return false;
     #ifdef CPV_EMBEDDED_GRAPHICS
     if(graphicsPreview){
         const auto n=cpv::controls::previewCount;if(!n)return false;
         auto i=static_cast<std::ptrdiff_t>(graphicIndex)+delta;
-        if(wrap)i=(i+static_cast<std::ptrdiff_t>(n))%static_cast<std::ptrdiff_t>(n);
+        i=(i+static_cast<std::ptrdiff_t>(n))%static_cast<std::ptrdiff_t>(n);
         if(i<0||i>=static_cast<std::ptrdiff_t>(n))return false;
         return showGraphic(hwnd,static_cast<std::size_t>(i));
     }
@@ -612,14 +618,15 @@ bool navigate(HWND hwnd,int delta,bool wrap=false,bool quiet=false) {
         auto it=std::find(list.begin(),list.end(),name);
         if(it==list.end())it=std::find_if(list.begin(),list.end(),[&](const auto& n){return CompareStringOrdinal(n.c_str(),-1,name.c_str(),-1,TRUE)==CSTR_EQUAL;});
         if(it==list.end()) return false;
-        if(delta!=1&&delta!=-1)return false;
         const auto origin=static_cast<std::ptrdiff_t>(it-list.begin());
         const auto count=static_cast<std::ptrdiff_t>(list.size());
         auto index=origin;
+        // Visit each alternative once. If no other photo decodes, keep
+        // the current image, zoom and rotation without reloading it.
         for(std::ptrdiff_t attempt=0;attempt<count-1;++attempt){
             index+=delta;
-            if(wrap)index=(index+count)%count;
-            if(index<0||index>=count||index==origin)break;
+            if(index==count)index=0;
+            else if(index<0)index=count-1;
             if(load(hwnd,(dir/list[static_cast<std::size_t>(index)]).wstring(),true))return true;
         }
     } catch(const std::exception&) { if(!quiet)MessageBoxW(hwnd,L"Cannot enumerate folder.",app,MB_OK|MB_ICONWARNING); }
@@ -933,7 +940,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         if(inspectionActive&&slideTimer&&wp==slideTimer)return 0;
         if(animationTimer&&wp==animationTimer){advanceAnimation(hwnd);return 0;}
         if(slideshow&&slideTimer&&wp==slideTimer){
-            if(!navigate(hwnd,1,true,true)){
+            if(!navigate(hwnd,1,true)){
                 stopSlide(hwnd);setFull(hwnd,false);
             }
         }
@@ -945,6 +952,17 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         path.resize(n); if(n&&!inspectionActive) load(hwnd,path); return 0;
     }
     case WM_MOUSEWHEEL:{
+        if(inspectionActive)return 0;
+        if(GET_KEYSTATE_WPARAM(wp)&MK_SHIFT){
+            wheelRemainder=0;
+            const int total=photoWheelRemainder+GET_WHEEL_DELTA_WPARAM(wp);
+            // Coalesce a wheel burst to one photo per message. Loading
+            // a new image resets both remainders, so save the fraction last.
+            if(total>=WHEEL_DELTA||total<=-WHEEL_DELTA)navigate(hwnd,total>0?-1:1);
+            photoWheelRemainder=total%WHEEL_DELTA;
+            return 0;
+        }
+        photoWheelRemainder=0;
         wheelRemainder+=GET_WHEEL_DELTA_WPARAM(wp);
         const int notches=wheelRemainder/WHEEL_DELTA;wheelRemainder%=WHEEL_DELTA;
         if(notches){
@@ -1200,7 +1218,10 @@ bool verifyZoomNavigation(HWND hwnd,const fs::path& dir,const fs::path& fixture,
     auto read=[](const fs::path& p){std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("fixture read");return std::vector<char>(std::istreambuf_iterator<char>(f),{});};
     auto firstBefore=read(first),lastBefore=read(last),badBefore=read(bad);
     if(!load(hwnd,first.wstring(),true)||zoom!=0||pan.x||pan.y)return false;
-    if(navigate(hwnd,-1,false,true))return false;
+    SendMessageW(hwnd,WM_COMMAND,Previous,0);
+    if(fs::path(current)!=last)return false;
+    SendMessageW(hwnd,WM_COMMAND,Next,0);
+    if(fs::path(current)!=first)return false;
     if(!createZoomPopup(hwnd,false)||!zoomTrack)return false;
     auto popup=zoomPopup;
     auto position=[&](int p){SendMessageW(zoomTrack,TBM_SETPOS,TRUE,p);SendMessageW(popup,WM_VSCROLL,TB_THUMBTRACK,reinterpret_cast<LPARAM>(zoomTrack));};
@@ -1217,11 +1238,17 @@ bool verifyZoomNavigation(HWND hwnd,const fs::path& dir,const fs::path& fixture,
     SendMessageW(hwnd,WM_COMMAND,Actual,0);if(zoom!=1)return false;
     SendMessageW(hwnd,WM_COMMAND,Fit,0);if(zoom!=0)return false;
     rotate(hwnd,true);if(image.width!=source.height||image.height!=source.width)return false;
-    if(!navigate(hwnd,1,false,true)||fs::path(current)!=last||image.width!=source.width||zoom!=0)return false;
-    if(navigate(hwnd,1,false,true))return false;
-    if(!navigate(hwnd,1,true,true)||fs::path(current)!=first||image.pixels!=source.pixels)return false;
-    if(!navigate(hwnd,-1,true,true)||fs::path(current)!=last)return false;
-    if(!navigate(hwnd,-1,false,true)||fs::path(current)!=first)return false;
+    if(!navigate(hwnd,1,true)||fs::path(current)!=last||image.width!=source.width||zoom!=0)return false;
+    auto wheelPhoto=[&](int delta){
+        SendMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(MK_SHIFT,static_cast<WORD>(delta)),0);
+    };
+    wheelPhoto(-60);if(fs::path(current)!=last||zoom!=0)return false;
+    wheelPhoto(-60);if(fs::path(current)!=first||zoom!=0)return false;
+    wheelPhoto(120);if(fs::path(current)!=last||zoom!=0)return false;
+    log<<"Cyclic Previous, Next and Shift+wheel across both folder boundaries PASS\n";
+    if(!navigate(hwnd,1,true)||fs::path(current)!=first||image.pixels!=source.pixels)return false;
+    if(!navigate(hwnd,-1,true)||fs::path(current)!=last)return false;
+    if(!navigate(hwnd,-1,true)||fs::path(current)!=first)return false;
     if(read(first)!=firstBefore||read(last)!=lastBefore||read(bad)!=badBefore)return false;
     if(!load(hwnd,fixture.wstring(),true))return false;
     log<<"Zoom/navigation: native trackbar 0/50/100, wheel accumulation, fit/actual, pan bounds, corrupt skip, edges, wrap, rotation reset, unchanged fixture bytes PASS\n";
@@ -1402,7 +1429,14 @@ bool verifyFullscreenSlideshow(HWND hwnd,const fs::path& dir,const fs::path& fix
     SendMessageW(hwnd,WM_TIMER,oldTimer,0);if(!check(fs::path(current)==first,"ignore stopped timer"))return false;
     auto single=dir/L"single-fixture";fs::create_directories(single);
     auto only=single/L"only.bmp";saveBitmap(only,sampleImage());
-    if(!check(load(hwnd,only.wstring(),true)&&startSlide(hwnd),"single image start")||!fullState())return false;
+    if(!load(hwnd,only.wstring(),true))return false;
+    SendMessageW(hwnd,WM_COMMAND,Actual,0);
+    SendMessageW(hwnd,WM_COMMAND,Next,0);
+    if(!check(zoom==1&&fs::path(current)==only,"single photo keeps zoom"))return false;
+    {std::ofstream f(single/L"broken.bmp",std::ios::binary);f<<"invalid";if(!f)return false;}
+    SendMessageW(hwnd,WM_COMMAND,Previous,0);
+    if(!check(zoom==1&&!openError&&fs::path(current)==only,"unreadable neighbors preserve image"))return false;
+    if(!check(startSlide(hwnd),"single image start")||!fullState())return false;
     SendMessageW(hwnd,WM_TIMER,slideTimer,0);
     if(!restored()||!check(fs::path(current)==only,"single image stop"))return false;
     if(!check(load(hwnd,fixture.wstring(),true),"restore reference fixture"))return false;
@@ -1473,6 +1507,26 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
     }
     const auto badDir=dir/L"invalid";
     fs::create_directories(badDir);
+    {
+        // A grayscale JPEG with four blocks per row and only two of
+        // four rows in its entropy stream. No external image fixtures.
+        std::vector<std::uint8_t> bytes{255,216,255,219,0,67,0};
+        bytes.insert(bytes.end(),64,8);
+        bytes.insert(bytes.end(),{255,192,0,11,8,0,32,0,32,1,1,17,0,255,196,0,38});
+        for(std::uint8_t selector:{0,16}){
+            bytes.push_back(selector);bytes.push_back(1);bytes.insert(bytes.end(),16,0);
+        }
+        bytes.insert(bytes.end(),{255,218,0,8,1,1,0,0,63,0,0,0});
+        const auto damaged=badDir/L"partial.jpg";
+        {std::ofstream out(damaged,std::ios::binary);out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());}
+        if(!check(!load(hwnd,damaged.wstring(),true)&&image.pixels==oldPixels,"quiet navigation skips truncated JPEG"))return false;
+        wchar_t title[512]{};
+        if(!check(dropFile(damaged)&&!openError&&image.width==32&&image.height==16&&
+                  GetWindowTextW(hwnd,title,512)&&std::wstring_view(title).find(L"[Partial JPEG]")!=std::wstring_view::npos&&
+                  cpv::read_image_bytes(damaged)==bytes,"explicit open shows labeled complete JPEG rows without writing"))return false;
+        if(!check(load(hwnd,unicode.wstring(),true)&&image.pixels==oldPixels,"return from partial JPEG"))return false;
+        log<<"Partial JPEG, warning, intact source and quiet navigation PASS\n";
+    }
     for(const auto* filename:{L"corrupt.bmp",L"unknown.xyz"}){
         auto bad=badDir/filename;
         { std::ofstream out(bad,std::ios::binary);out<<"BM?"; }
@@ -1500,6 +1554,15 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
     struct AccelGuard{HACCEL value;~AccelGuard(){if(value)DestroyAcceleratorTable(value);}} acc{createViewerAccelerators()};
     if(!acc.value)return false;
     auto key=[&](WPARAM vk){MSG msg{};msg.hwnd=hwnd;msg.message=WM_KEYDOWN;msg.wParam=vk;msg.lParam=1;return TranslateAcceleratorW(hwnd,acc.value,&msg)!=0;};
+    {
+        const auto folder=dir/L"cyclic-keys";fs::create_directories(folder);
+        auto start=folder/L"10.bmp",middle=folder/L"20.bmp",end=folder/L"30.bmp";
+        for(const auto& f:{start,middle,end})saveBitmap(f,source);
+        for(auto name:{L"00.bmp",L"40.bmp"}){std::ofstream f(folder/name,std::ios::binary);f<<"invalid";if(!f)return false;}
+        if(!check(load(hwnd,start.wstring(),true)&&key(VK_LEFT)&&fs::path(current)==end&&
+                  key(VK_RIGHT)&&fs::path(current)==start&&key(VK_RIGHT)&&fs::path(current)==middle&&
+                  key(VK_LEFT)&&fs::path(current)==start,"arrow keys cycle and skip invalid edges"))return false;
+    }
     if(!check(key('1')&&zoom==1,"actual size accelerator")||!check(key('0')&&zoom==0,"fit accelerator"))return false;
     if(!check(key(VK_ADD)&&zoom>fit(hwnd),"zoom accelerator")||!check(key(VK_SUBTRACT)&&zoom==0,"zoom out accelerator"))return false;
     if(!check(key(VK_F11)&&full,"F11 accelerator")||!check(key(VK_ESCAPE)&&!full,"Escape accelerator"))return false;
@@ -1631,16 +1694,16 @@ int heifGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl,b
         pan={10000,10000};clampPan(hwnd);check(pan.x<10000&&pan.y<10000,"pan clamp");
         SendMessageW(hwnd,WM_COMMAND,Actual,0);SendMessageW(hwnd,WM_COMMAND,Fit,0);check(zoom==0,"actual and fit");
         check(!load(hwnd,bad.wstring(),true)&&fs::path(current)==first&&same(a),"corrupt load rollback");
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==last&&same(b)&&imageHasAlpha,"skip corrupt uppercase 10-bit alpha exact");
+        check(navigate(hwnd,1,true)&&fs::path(current)==last&&same(b)&&imageHasAlpha,"skip corrupt uppercase 10-bit alpha exact");
         check(paintAlpha(),"10-bit alpha normal paint exact");
         check(setFull(hwnd,true)&&full&&paintAlpha()&&same(b),"10-bit alpha fullscreen paint exact");
         check(setFull(hwnd,false)&&!full,"exit fullscreen");
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==bmp&&!imageHasAlpha&&!animation&&!animationTimer,"HEIF to BMP");
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==jpg&&!imageHasAlpha&&!animation&&!animationTimer,"BMP to JPEG");
-        check(!navigate(hwnd,1,false,true),"mixed folder end");
-        check(navigate(hwnd,-1,false,true)&&fs::path(current)==bmp,"JPEG to BMP");
-        check(navigate(hwnd,-1,false,true)&&fs::path(current)==last&&same(b),"BMP to HEIF exact");
-        check(navigate(hwnd,-1,false,true)&&fs::path(current)==first&&same(a),"reopen original orientation exact");
+        check(navigate(hwnd,1,true)&&fs::path(current)==bmp&&!imageHasAlpha&&!animation&&!animationTimer,"HEIF to BMP");
+        check(navigate(hwnd,1,true)&&fs::path(current)==jpg&&!imageHasAlpha&&!animation&&!animationTimer,"BMP to JPEG");
+        check(navigate(hwnd,1,true)&&fs::path(current)==first&&navigate(hwnd,-1,true)&&fs::path(current)==jpg,"mixed folder cycles both ways");
+        check(navigate(hwnd,-1,true)&&fs::path(current)==bmp,"JPEG to BMP");
+        check(navigate(hwnd,-1,true)&&fs::path(current)==last&&same(b),"BMP to HEIF exact");
+        check(navigate(hwnd,-1,true)&&fs::path(current)==first&&same(a),"reopen original orientation exact");
         check(startSlide(hwnd)&&slideTimer,"slideshow start");
         SendMessageW(hwnd,WM_TIMER,slideTimer,0);check(fs::path(current)==last&&same(b),"slideshow HEIF advance");
         SendMessageW(hwnd,WM_TIMER,slideTimer,0);check(fs::path(current)==bmp,"slideshow BMP advance");
@@ -1711,23 +1774,23 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
         if(!check(zoom==0,"actual/fit"))return 56;
         auto rotated=image.pixels;
         if(!check(!load(hwnd,bad.wstring(),true)&&fs::path(current)==first&&image.pixels==rotated,"failed decode preserves image"))return 57;
-        if(!check(navigate(hwnd,1,false,true)&&fs::path(current)==last,"navigate across corrupt source"))return 58;
+        if(!check(navigate(hwnd,1,true)&&fs::path(current)==last,"navigate across corrupt source"))return 58;
         if(jpeg){
             if(!check(image.width==(cmyk?19u:multiscan?23u:progressive?19u:31u)&&image.height==(cmyk?15u:multiscan?21u:progressive?17u:33u),cmyk?"YCCK uppercase JPEG extension and dimensions":multiscan?"SOF1 uppercase JPEG extension and dimensions":"uppercase JPEG extension and dimensions")||
-               !check(navigate(hwnd,1,false,true)&&fs::path(current)==mixed&&image.width==240&&image.height==160,"mixed JPEG to BMP")||
-               !check(!navigate(hwnd,1,false,true),"mixed folder end")||
-               !check(navigate(hwnd,-1,false,true)&&fs::path(current)==last,"mixed BMP to JPEG"))return 69;
+               !check(navigate(hwnd,1,true)&&fs::path(current)==mixed&&image.width==240&&image.height==160,"mixed JPEG to BMP")||
+               !check(navigate(hwnd,1,true)&&fs::path(current)==first&&navigate(hwnd,-1,true)&&fs::path(current)==mixed,"mixed folder cycles both ways")||
+               !check(navigate(hwnd,-1,true)&&fs::path(current)==last,"mixed BMP to JPEG"))return 69;
         }
         if(png||tiff){
             if(tiff&&!check(!animation&&!animationTimer&&image.pixels.size()==9*5*4&&image.pixels[0]==97&&image.pixels[1]==53&&image.pixels[2]==29&&image.pixels[3]==128,"BigTIFF exact first pixel and no animation timer"))return 71;
             if(!check(image.width==9&&image.height==5&&imageHasAlpha,tiff?"BigTIFF uppercase extension and alpha":"Adam7 indexed PNG uppercase extension")||
-               !check(navigate(hwnd,1,false,true)&&fs::path(current)==mixed&&image.width==240&&image.height==160&&!imageHasAlpha,tiff?"mixed TIFF to BMP":"mixed PNG to BMP")||
-               !check(navigate(hwnd,1,false,true)&&fs::path(current)==mixedJpeg&&image.width==31&&image.height==29&&!imageHasAlpha,"mixed BMP to JPEG")||
-               !check(!navigate(hwnd,1,false,true),"mixed folder end")||
-               !check(navigate(hwnd,-1,false,true)&&fs::path(current)==mixed,"mixed JPEG to BMP")||
-               !check(navigate(hwnd,-1,false,true)&&fs::path(current)==last&&imageHasAlpha,tiff?"mixed BMP to TIFF":"mixed BMP to PNG"))return 70;
+               !check(navigate(hwnd,1,true)&&fs::path(current)==mixed&&image.width==240&&image.height==160&&!imageHasAlpha,tiff?"mixed TIFF to BMP":"mixed PNG to BMP")||
+               !check(navigate(hwnd,1,true)&&fs::path(current)==mixedJpeg&&image.width==31&&image.height==29&&!imageHasAlpha,"mixed BMP to JPEG")||
+               !check(navigate(hwnd,1,true)&&fs::path(current)==first&&navigate(hwnd,-1,true)&&fs::path(current)==mixedJpeg,"mixed folder cycles both ways")||
+               !check(navigate(hwnd,-1,true)&&fs::path(current)==mixed,"mixed JPEG to BMP")||
+               !check(navigate(hwnd,-1,true)&&fs::path(current)==last&&imageHasAlpha,tiff?"mixed BMP to TIFF":"mixed BMP to PNG"))return 70;
         }
-        if(!check(navigate(hwnd,-1,false,true)&&fs::path(current)==first&&image.pixels==original,"reopen restores original pixels"))return 58;
+        if(!check(navigate(hwnd,-1,true)&&fs::path(current)==first&&image.pixels==original,"reopen restores original pixels"))return 58;
         SendMessageW(hwnd,WM_COMMAND,Full,0);
         if(!check(full,"fullscreen enter"))return 59;
         if((png||tiff)&&!check(verifyAlphaPaint(),tiff?"TIFF alpha fullscreen black background, source pixels unchanged":"PNG alpha fullscreen black background, source pixels unchanged"))return 70;
@@ -1784,16 +1847,16 @@ int apngGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         check(image.pixels==initial&&animationTurns==0,"inverse rotation");
         for(unsigned i=0;i<4;++i){check(animationTimer!=0,"finite loop timer");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
         check(animation->finished()&&!animationTimer&&animation->index()==1,"finite playback retains final frame");
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==last&&animation&&animationTimer,"skip corrupt, navigate APNG");
+        check(navigate(hwnd,1,true)&&fs::path(current)==last&&animation&&animationTimer,"skip corrupt, navigate APNG");
         check(setFull(hwnd,true)&&full,"fullscreen animation");
         timer=animationTimer;SendMessageW(hwnd,WM_TIMER,timer,0);
         check(animation->index()==1&&full,"fullscreen frame advance");
         check(setFull(hwnd,false)&&!full,"exit fullscreen");
         timer=animationTimer;
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==mixed&&!animation&&!animationTimer,"navigate static cancels animation");
+        check(navigate(hwnd,1,true)&&fs::path(current)==mixed&&!animation&&!animationTimer,"navigate static cancels animation");
         auto bmp=image.pixels;SendMessageW(hwnd,WM_TIMER,timer,0);
         check(image.pixels==bmp,"old timer cannot change static image");
-        check(navigate(hwnd,-1,false,true)&&animation&&animationTimer,"navigate back starts animation");
+        check(navigate(hwnd,-1,true)&&animation&&animationTimer,"navigate back starts animation");
         check(startSlide(hwnd)&&slideTimer&&slideTimer!=animationTimer,"independent slideshow timer");
         SendMessageW(hwnd,WM_TIMER,slideTimer,0);
         check(fs::path(current)==mixed&&!animation&&!animationTimer&&slideshow,"slideshow advances to static image");
@@ -1888,7 +1951,7 @@ int gifGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         check(verifyGifPaint(),"GIF alpha normal exact");
         check(setFull(hwnd,true)&&full&&verifyGifPaint(),"GIF alpha fullscreen exact");
         check(setFull(hwnd,false)&&!full,"leave transparent GIF fullscreen");
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==finite&&animation&&animationTimer&&!imageHasAlpha,"skip corrupt GIF and uppercase extension");
+        check(navigate(hwnd,1,true)&&fs::path(current)==finite&&animation&&animationTimer&&!imageHasAlpha,"skip corrupt GIF and uppercase extension");
         check(setFull(hwnd,true)&&full,"fullscreen");
         const auto finiteStart=GetTickCount64();unsigned events=0;
         while(animationTimer&&GetTickCount64()-finiteStart<6000){
@@ -1903,12 +1966,12 @@ int gifGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         check(animation&&animation->finished()&&!animationTimer&&animation->index()==3&&animation->completed_plays()==3&&events==12,"finite GIF retains final frame");
         check(elapsed>=650&&elapsed<=5000,"finite wall-clock duration");
         check(setFull(hwnd,false)&&!full,"exit fullscreen");
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==bmp&&!animation&&!animationTimer,"GIF to BMP");
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==still&&!animation&&!animationTimer&&image.width==7&&image.height==5&&imageHasAlpha,"static transparent GIF has no timer");
+        check(navigate(hwnd,1,true)&&fs::path(current)==bmp&&!animation&&!animationTimer,"GIF to BMP");
+        check(navigate(hwnd,1,true)&&fs::path(current)==still&&!animation&&!animationTimer&&image.width==7&&image.height==5&&imageHasAlpha,"static transparent GIF has no timer");
         SendMessageW(hwnd,WM_COMMAND,Rotate,0);check(image.width==5&&image.height==7,"static GIF rotate");
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==apng&&animation&&animationTimer,"GIF to APNG");
+        check(navigate(hwnd,1,true)&&fs::path(current)==apng&&animation&&animationTimer,"GIF to APNG");
         old=animationTimer;
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==once&&animation&&animationTimer&&animationTimer!=old,"APNG to once GIF");
+        check(navigate(hwnd,1,true)&&fs::path(current)==once&&animation&&animationTimer&&animationTimer!=old,"APNG to once GIF");
         SendMessageW(hwnd,WM_TIMER,old,0);check(animation->index()==0,"old APNG timer ignored");
         for(unsigned i=0;i<4;++i){check(animationTimer!=0,"once timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
         check(animation->finished()&&!animationTimer&&animation->completed_plays()==1&&animation->index()==3,"no loop extension plays once");
@@ -1975,7 +2038,7 @@ int webpGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         check(verifyWebpPaint(),"animated alpha normal exact");
         check(setFull(hwnd,true)&&full&&verifyWebpPaint(),"animated alpha fullscreen exact");
         check(setFull(hwnd,false)&&!full,"leave alpha fullscreen");
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==finite&&animation&&animationTimer,"skip corrupt and uppercase WebP");
+        check(navigate(hwnd,1,true)&&fs::path(current)==finite&&animation&&animationTimer,"skip corrupt and uppercase WebP");
         check(setFull(hwnd,true)&&full,"fullscreen WebP");
         const auto finiteStart=GetTickCount64();unsigned events=0;
         while(animationTimer&&GetTickCount64()-finiteStart<5000){
@@ -1989,14 +2052,14 @@ int webpGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         check(animation&&animation->finished()&&!animationTimer&&animation->index()==1&&animation->completed_plays()==2&&events==4,"finite two total plays and last frame");
         check(elapsed>=120&&elapsed<=4500,"finite wall-clock duration");
         check(setFull(hwnd,false)&&!full,"exit fullscreen");
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==bmp&&!animation&&!animationTimer,"WebP to BMP");
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==still&&!animation&&!animationTimer&&image.width==2&&image.height==2&&imageHasAlpha,"static alpha WebP");
+        check(navigate(hwnd,1,true)&&fs::path(current)==bmp&&!animation&&!animationTimer,"WebP to BMP");
+        check(navigate(hwnd,1,true)&&fs::path(current)==still&&!animation&&!animationTimer&&image.width==2&&image.height==2&&imageHasAlpha,"static alpha WebP");
         check(image.pixels==std::vector<std::uint8_t>({10,20,30,128,10,20,30,128,10,20,30,128,10,20,30,128}),"static BGRA exact");
         check(verifyWebpPaint(),"static alpha normal exact");
         check(setFull(hwnd,true)&&full&&verifyWebpPaint(),"static alpha fullscreen exact");
         check(setFull(hwnd,false)&&!full,"leave static fullscreen");
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==single&&!animation&&!animationTimer&&image.width==6&&image.height==4,"single ANMF static");
-        check(navigate(hwnd,1,false,true)&&fs::path(current)==gif&&!animation&&!animationTimer,"WebP to static GIF");
+        check(navigate(hwnd,1,true)&&fs::path(current)==single&&!animation&&!animationTimer&&image.width==6&&image.height==4,"single ANMF static");
+        check(navigate(hwnd,1,true)&&fs::path(current)==gif&&!animation&&!animationTimer,"WebP to static GIF");
         check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&animation->index()==0&&image.pixels==initial,"reopen resets");
         check(startSlide(hwnd)&&slideTimer&&slideTimer!=animationTimer,"independent slideshow timer");
         old=animationTimer;SendMessageW(hwnd,WM_TIMER,slideTimer,0);

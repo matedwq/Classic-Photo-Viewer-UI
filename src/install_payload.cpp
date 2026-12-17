@@ -114,6 +114,6 @@ void validate_payload(const Payload& payload){
     if(!valid_sha256(payload.expected_sha256)||sha256(payload.bytes)!=payload.expected_sha256)throw std::invalid_argument("Installer payload SHA256 mismatch");
     const auto pe=inspect_pe(payload.bytes);
     const bool thumbnail=payload.filename==thumbnail_filename;
-    if((payload.filename!=viewer_filename&&!thumbnail)||pe.machine!=0x8664||pe.subsystem!=2||pe.is_dll!=thumbnail||pe.file_version!=payload.version||pe.product_version!=payload.version||pe.original_filename!=payload.filename||pe.product_name!=L"Classic Photo Viewer UI"||pe.company_name!=L"matedwq")throw std::invalid_argument("Installer payload product, architecture or version mismatch");
+    if((payload.filename!=viewer_filename&&payload.filename!=uninstall_filename&&!thumbnail)||pe.machine!=0x8664||pe.subsystem!=2||pe.is_dll!=thumbnail||pe.file_version!=payload.version||pe.product_version!=payload.version||pe.original_filename!=payload.filename||pe.product_name!=L"Classic Photo Viewer UI"||pe.company_name!=L"matedwq")throw std::invalid_argument("Installer payload product, architecture or version mismatch");
 }
 }
