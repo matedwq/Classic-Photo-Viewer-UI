@@ -361,6 +361,7 @@ void replace_file(const fs::path& destination,const fs::path& staged,bool exists
 // installation directory. Neither the name nor PE metadata proves ownership.
 void cleanup_old_providers(const fs::path& root,const State& previous,RetiredProviders& retired) noexcept {
     static constexpr std::string_view released[]{
+        "5e0e0450335d81d5c3fb9cb38eec8436634823ee574b70b9a0d6d0ca164f445a", // 0.0.7.4
         "0e8e9faa23dafe730c4eb07285f75aab9449848336faa162e73979fced846d81", // 0.0.7.3
         "5eeac344ed4b4733e7ef78c2837547e6747f76e52e50512705ea4e1496f607e6", // 0.0.7.2
         "ec8c33e4826ab975aa2f98a7438475b6f5e5cce4824f9536c9b2a335d0269448", // 0.0.7.1
@@ -493,6 +494,9 @@ void validate_owned_state(const State& state,const fs::path& root){
     static_assert(cpv::registered_formats[15].extension==L".jxl"&&cpv::registered_formats[16].extension==L".dng");
     if(state.version<Version{0,0,6,0})expected.reset(15);
     if(state.version<Version{0,0,7,0})expected.reset(16);
+    static_assert(cpv::registered_formats[17].extension==L".cr2");
+    if(state.version<Version{0,0,8,0})
+        for(std::size_t i=17;i<cpv::registered_formats.size();++i)expected.reset(i);
     if(state.associations!=selected.any()||(state.schema==1&&state.associations&&selected!=expected))
         fail("Invalid association inventory in installation state");
     for(const auto& extension:state.thumbnail_extensions)if(!cpv::registered_extension(extension))fail("Ownership state contains an unsupported thumbnail extension");

@@ -19,6 +19,9 @@ struct Sensor {
     unsigned x{},y{},w{},h{},left{},top{},right{},bottom{};
     unsigned black_w=1,black_h=1;
     bool bayer=false;
+    bool xtrans=false,super_ccd=false,double_width=false,half_pitch_x=false;
+    std::array<unsigned,16> diamond{};
+    std::array<unsigned,36> mosaic6{};
     std::array<unsigned,4> pattern{};
     Triple white{};
     std::vector<double> black,delta_h,delta_v;

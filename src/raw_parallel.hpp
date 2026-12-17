@@ -1,0 +1,30 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <exception>
+#include <thread>
+#include <system_error>
+
+namespace cpv::raw {
+// Independent row ranges. Each worker owns its predictor/line buffers.
+// Fall back to the caller if a shell host cannot allocate a worker.
+template<class F> void rows(unsigned height, unsigned width, F process){
+    const unsigned count=std::min({4u,std::max(1u,std::thread::hardware_concurrency()),
+        1u+unsigned(std::size_t(width)*height/1500000),height});
+    if(count<2){process(0,height);return;}
+    std::array<std::exception_ptr,4> errors{};
+    auto run=[&](unsigned i){
+        try{process(i*height/count,(i+1)*height/count);}
+        catch(...){errors[i]=std::current_exception();}
+    };
+    {
+        std::array<std::jthread,3> pool;
+        for(unsigned i=1;i<count;++i){
+            try{pool[i-1]=std::jthread(run,i);}
+            catch(const std::system_error&){run(i);}
+        }
+        run(0);
+    }
+    for(auto& e:errors)if(e)std::rethrow_exception(e);
+}
+}

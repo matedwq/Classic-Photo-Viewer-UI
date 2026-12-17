@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.0.7.4
+# Classic Photo Viewer UI 0.0.8
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -9,8 +9,43 @@ installed by `ClassicPhotoViewerSetup.exe`.
 ## Native image support
 
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
-APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF, JPEG XL and **DNG**.
+APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Camera RAW in 0.0.8
+
+Open a supported file with the viewer, drag it onto the window or use the
+normal folder navigation. Properties shows the sensor dimensions, bit depth,
+camera model and color layout. The original file is opened read-only.
+
+| Camera family | Extensions | Examples of supported data |
+| --- | --- | --- |
+| Canon | CR2, CR3 | Full-size Bayer, lossless JPEG slices, CRX lossless and three-level C-RAW |
+| Nikon | NEF, NRW | Packed, uncompressed and supported differential encodings |
+| Sony | ARW | Differential, block-compressed and tiled lossless JPEG, RX1RM3 4:2:2 |
+| Fujifilm | RAF | Supported Bayer, X-Trans and Super CCD layouts |
+| Olympus and OM System | ORF | Packed, interlaced and predictive encodings |
+| Panasonic | RW2 | Supported version 4, 6 and 8 layouts |
+| Pentax and compatible cameras | PEF | Packed or differential samples with fixed or camera tables |
+| Samsung | SRW | Packed samples and supported predictive encodings including SRW3 |
+
+The viewer develops sensor samples with native C++23 code. It uses nominal
+camera levels and color matrices, white balance from supported metadata
+or a daylight reference, linear interpolation and sRGB conversion. The
+result can differ in brightness and color from the manufacturer's JPEG.
+Independent tiles, components and rows can use up to four workers.
+
+Support depends on the exact model, dimensions and encoding. See
+[src/camera_profiles.inc](src/camera_profiles.inc), [src/cr2_profiles.inc](src/cr2_profiles.inc)
+and [src/cr2.cpp](src/cr2.cpp) for the profile list. Other modes of those
+cameras can be unsupported. Examples outside this scope include Nikon
+TicoRAW, Canon sRAW/mRAW CR2 and generic .raw files. The viewer never
+silently substitutes a preview for an unsupported sensor image.
+
+The regression corpus includes 100 distinct public samples per new extension.
+Development-only reference tools and photographs are excluded from the
+production source and binaries. Select the new extensions in Setup to add
+file associations after an upgrade.
 
 ### Changes in 0.0.7.4
 
@@ -103,8 +138,7 @@ Limits include 64 Mi sensor pixels, 96 Mi raw samples, 65,536 pixels per axis,
 32 directories and 4,096 entries in total. Compressed blocks have separate
 memory limits. Unsupported profiles include floating-point, planar layouts,
 other CFA patterns, multiple primary sensor images, tiled JPEG XL, and
-unhandled mandatory opcodes. This version does not register proprietary
-camera RAW formats or a generic .raw extension.
+unhandled mandatory opcodes. Camera RAW profiles are handled separately.
 
 Setup keeps prior association choices on upgrade. To add **.dng**, open
 File associations in Setup, select the extension and apply the change.
@@ -266,6 +300,7 @@ RGB matrix profiles and SDR base-image presentation.
 | JPEG | Smallest suitable validated Exif JPEG preview, or the shared native JPEG decoder with IDCT reduction by 1, 2, 4 or 8. Progressive entropy scans and coefficients remain subject to the decoder's memory budget. |
 | TIFF / BigTIFF | A suitable reduced-resolution image directory when present; otherwise the first native image within the raster budget. Orientation is applied once. |
 | Still HEIC / HEIF | A suitable direct HEVC thumbnail item linked to the real primary image, with its own properties; otherwise bounded native primary decoding. |
+| Camera RAW | Bounded in-camera JPEG, reduced EOS R8 CRX track or full sensor within the shell budget. Camera framing may differ from the developed image. |
 | DNG | Validated JPEG preview in a reduced image directory with matching aspect and adequate dimensions, or the sensor image within the thumbnail budget. |
 | JPEG XL | First displayed frame with orientation and alpha. A bounded native decode is resized to the requested thumbnail. |
 | Still AVIF | A suitable direct AV1 thumbnail item through the maintained native item-graph decoder, including its supported alpha and transforms; otherwise bounded native primary decoding. |
@@ -284,7 +319,8 @@ one is available.
 
 Thumbnail associations cover the supported families and aliases: `.bmp`,
 `.jpg`, `.jpeg`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
-`.tf8`, `.bigtiff`, `.heic`, `.heif`, `.avif`, `.jxl` and `.dng`. An extension association does
+`.tf8`, `.bigtiff`, `.heic`, `.heif`, `.avif`, `.jxl`, `.dng`, `.cr2`, `.cr3`, `.nef`, `.nrw`, `.arw`,
+`.raf`, `.orf`, `.rw2`, `.pef` and `.srw`. An extension association does
 not widen the decoder's supported profiles or permit malformed files.
 
 ### Thumbnail admission limits

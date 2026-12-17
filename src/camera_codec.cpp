@@ -1,0 +1,456 @@
+#include "camera_codec.hpp"
+#include "raw_parallel.hpp"
+#include <cmath>
+
+namespace cpv::raw::camera {
+namespace {
+struct Prefix{
+    std::array<unsigned short,4096> lut{};
+    void add(unsigned code,unsigned length,unsigned symbol){
+        require(length&&length<=12&&code<(1u<<length));
+        for(unsigned i=code<<(12-length);i<((code+1)<<(12-length));++i){
+            require(!lut[i]);
+            lut[i]=static_cast<unsigned short>((length<<8)|symbol);
+        }
+    }
+    void canonical(std::initializer_list<unsigned> counts,std::initializer_list<unsigned> order){
+        auto it=order.begin();
+        unsigned code=0,length=0;
+        for(auto n:counts){
+            ++length;code*=2;
+            for(unsigned i=0;i<n;++i){require(it!=order.end());add(code++,length,*it++);}
+        }
+        require(it==order.end());
+    }
+    int delta(Bits& bits)const{
+        unsigned entry=lut[bits.peek(12)];
+        require(entry!=0);
+        bits.skip(entry>>8);
+        unsigned size=entry&15,shift=(entry>>4)&15;
+        if(!size)return 0;
+        require(shift<=size);
+        unsigned magnitude=bits.read(size-shift);
+        int value=int(((2*magnitude+1)<<shift)>>1);
+        if(value<(1<<(size-1)))value-=(1<<size)-int(!shift);
+        return value;
+    }
+};
+void differential(Sensor& s,Bytes bytes,const Prefix& initial,const Prefix& alternate,
+                  unsigned split,std::array<int,4> seed,std::span<const std::uint16_t> curve){
+    Bits bits(bytes);
+    for(unsigned y=0;y<s.height;++y){
+        auto& table=split&&y>=split?alternate:initial;
+        auto row=s.samples.data()+std::size_t(y)*s.width;
+        auto start=seed.data()+2*(y&1);
+        int pred[2]{start[0],start[1]};
+        for(unsigned x=0;x<s.width;++x){
+            int v=pred[x&1]+=table.delta(bits);
+            if(x<2)start[x]=v;
+            if(curve.empty()){
+                require(unsigned(v)<(1u<<s.depth));
+                row[x]=static_cast<std::uint16_t>(v);
+            }else{
+                require(v>=-16&&v<int(curve.size())+16);
+                row[x]=curve[std::clamp(v,0,int(curve.size())-1)];
+            }
+        }
+    }
+}
+}
+void pentax(Sensor& s,const Payload& p){
+    auto m=p.meta;
+    Prefix table;
+    if(m.b.empty()){
+        table.canonical({0,2,3,1,1,1,1,1,1,2},{3,4,2,5,1,6,0,7,8,9,10,11,12});
+    }else{
+        unsigned n=(m.word(0)+12)%16;
+        require(n>=12&&m.b.size()>=14+3*n);
+        for(unsigned i=0;i<n;++i){
+            unsigned length=m.b[14+2*n+i];
+            require(length<=12);
+            table.add(m.word(14+2*i)>>(12-length),length,i);
+        }
+    }
+    differential(s,p.stream,table,table,0,{},{});
+}
+void nikon(Sensor& s,const Payload& p){
+    Data m=p.meta;
+    require(m.b.size()>=12);
+    const bool high=s.depth==14;
+    require(high||s.depth==12);
+    Prefix initial,alternate;
+    std::vector<std::uint16_t> curve;
+    unsigned split=0;
+    if(m.b[0]==0x46){
+        if(high)initial.canonical({0,1,4,2,2,3,1,2},{7,6,8,5,9,4,10,3,11,12,2,0,1,13,14});
+        else initial.canonical({0,1,4,2,3,1,2},{5,4,6,3,7,2,8,1,9,0,10,11,12});
+    }else{
+        if(m.b[0]!=0x44)unsupported();
+        if(high){
+            initial.canonical({0,1,4,3,1,1,1,1,1,2},{5,6,4,7,8,3,9,2,1,0,10,11,12,13,14});
+            alternate.canonical({0,1,5,1,1,1,1,1,1,1,1,2},{8,0x5c,0x4b,0x3a,0x29,7,6,5,4,3,2,1,0,13,14,0});
+        }else{
+            initial.canonical({0,1,5,1,1,1,1,1,1,2},{5,4,3,6,2,7,1,0,8,9,11,10,12,0});
+            alternate.canonical({0,1,5,1,1,1,1,1,1,2},{0x39,0x5a,0x38,0x27,0x16,5,4,3,2,1,0,11,12,0});
+        }
+        unsigned count=m.word(10),range=1u<<s.depth;
+        require(count>=2&&count<=range+1&&m.b.size()>=12+2*count);
+        if(m.b[1]==0x20||m.b[1]==0x40){
+            if(m.b[1]==0x40)range/=4;
+            require(range%(count-1)==0);
+            unsigned step=range/(count-1);
+            split=m.word(562);
+            auto a=m.word(12);
+            for(unsigned i=1;i<count;++i){
+                auto b=m.word(12+2*i);
+                for(unsigned j=0;j<step;++j)
+                    curve.push_back(static_cast<std::uint16_t>((a*(step-j)+b*j)/step));
+                a=b;
+            }
+        }else for(unsigned i=0;i<count;++i)curve.push_back(static_cast<std::uint16_t>(m.word(12+i*2)));
+    }
+    std::array<int,4> start{};
+    for(unsigned i=0;i<4;++i)start[i]=int(m.word(2+2*i));
+    differential(s,p.stream,initial,alternate,split,start,curve);
+}
+void sony(Sensor& s,const Payload& p){
+    const unsigned w=s.width;
+    if(p.stream.size()!=s.samples.size()){
+        if(!p.version||s.height%2)unsupported();
+        Bits bits(p.stream);
+        int value=0;
+        for(unsigned x=w;x-- >0;){
+            for(unsigned parity=0;parity<2;++parity)
+                for(unsigned y=parity;y<s.height;y+=2){
+                    unsigned n=4-bits.read(2);
+                    if(n==3&&bits.read(1))n=0;
+                    else if(n==4)n+=bits.zeros(13);
+                    require(n<=16);
+                    if(n){
+                        int diff=int(bits.read(n));
+                        if(diff<(1<<(n-1)))diff+=1-(1<<n);
+                        value+=diff;
+                    }
+                    require(unsigned(value)<=4095);
+                    s.samples[y*w+x]=static_cast<std::uint16_t>(value);
+                }
+        }
+        return;
+    }
+    if(w%32)unsupported();
+    std::array<std::uint16_t,4096> expand{};
+    unsigned segment=0;
+    for(unsigned i=1;i<expand.size();++i){
+        while(segment<4&&i>(p.curve[segment]>>2))++segment;
+        expand[i]=static_cast<std::uint16_t>(expand[i-1]+(1u<<segment));
+    }
+    // Interleaved even and odd columns have independent 16-byte blocks.
+    rows(s.height,w,[&](unsigned begin,unsigned end){
+        for(unsigned y=begin;y<end;++y){
+            for(unsigned x=0;x<w;x+=16){
+                auto a=p.stream.data()+y*w+x;
+                auto out=s.samples.data()+y*w+(x/32)*32+((x/16)&1);
+                std::uint32_t head{};
+                std::memcpy(&head,a,4);
+                unsigned hi=head&2047,lo=(head>>11)&2047,imax=(head>>22)&15,imin=(head>>26)&15;
+                require(hi>=lo&&imax!=imin);
+                const unsigned shift=std::max(7u,unsigned(std::bit_width(hi-lo)))-7;
+                unsigned bit=30;
+                for(unsigned i=0;i<16;++i){
+                    unsigned v;
+                    if(i==imax)v=hi;
+                    else if(i==imin)v=lo;
+                    else{
+                        unsigned k=bit/8;
+                        auto z=unsigned(a[k])|(k<15?unsigned(a[k+1])<<8:0);
+                        v=std::min(2047u,lo+(((z>>(bit&7))&127)<<shift));
+                        bit+=7;
+                    }
+                    out[2*i]=expand[v*2];
+                }
+            }
+        }
+    });
+}
+// SRW version 3. Rows are independently aligned to 128 bits, but their
+// spatial prediction uses the two preceding rows. The motion code selects
+// an even offset or the average of adjacent same-colour predictors.
+void samsung3(Sensor& s,const Payload& p){
+    auto data=p.stream;
+    require(data.size()>=16&&s.width%16==0);
+    Data header{data,true};
+    if(header.word(2)!=0x5633||((data[1]&15)+1)!=s.depth||header.word(6)!=s.width||header.word(4)!=s.height)
+        unsupported();
+    auto flags=data[9];
+    if(flags!=0&&flags!=5)unsupported();
+    auto initial=header.word(12);
+    const int peak=(1<<s.depth)-1;
+    s.white.fill(peak);
+    std::size_t cursor=16;
+    std::vector<std::uint8_t> line(3*s.width+128);
+    for(unsigned y=0;y<s.height;++y){
+        require(cursor<data.size());
+        auto n=std::min(line.size(),data.size()-cursor)&~std::size_t(3);
+        for(unsigned i=0;i<n;++i)line[i]=data[cursor+(i^3)];
+        Bits bits{Bytes(line).first(n)};
+        auto row=s.samples.data()+y*s.width;
+        std::array<unsigned,4> widths{};
+        widths.fill(y<2?7:4);
+        unsigned mode=7;
+        int scale=0;
+        for(unsigned x=0;x<s.width;x+=16){
+            if(!(flags&1)&&x%64==0){
+                switch(bits.read(2)){
+                case 1:scale-=2;break;
+                case 2:scale+=2;break;
+                case 3:scale=int(bits.read(12));break;
+                }
+                require(scale>=0&&scale<=4095);
+            }
+            if(!bits.read(1))mode=bits.read(3);
+            require(y>=2||mode==7);
+            bool skip=!(flags&4)&&bits.read(1);
+            if(!skip){
+                auto ops=bits.read(8);
+                for(unsigned i=0;i<4;++i){
+                    auto op=(ops>>(6-2*i))&3;
+                    if(op==3)widths[i]=bits.read(4);
+                    else if(op)widths[i]+=op==1?1u:~0u;
+                    require(widths[i]<=16);
+                }
+            }
+            for(unsigned i=0;i<16;++i){
+                unsigned parity=(i/8)^(y&1);
+                unsigned col=x+2*(i%8)+parity;
+                int pred;
+                if(mode==7)pred=x?row[x-2+parity]:initial;
+                else{
+                    constexpr int offset[]{-4,-2,-2,0,0,2,4};
+                    bool green=i<8;
+                    auto ref=row-(green?1:2)*s.width;
+                    int pos=int(col)+offset[mode]+(green?((y&1)?-1:1):0);
+                    require(pos>=0&&unsigned(pos)<s.width);
+                    pred=ref[pos];
+                    if(mode==2||mode==4){
+                        require(unsigned(pos+2)<s.width);
+                        pred=(pred+ref[pos+2]+1)/2;
+                    }
+                }
+                unsigned length=skip?0:widths[i/4];
+                int delta=int(bits.read(length));
+                if(length&&delta>=(1<<(length-1)))delta-=1<<length;
+                row[col]=static_cast<std::uint16_t>(std::clamp(pred+delta*(2*scale+1)+scale,0,peak));
+            }
+        }
+        auto used=n-bits.remaining_whole_bytes();
+        cursor+=(used+15)&~std::size_t(15);
+    }
+    require(cursor==data.size());
+}
+void samsung(Sensor& s,const Payload& p){
+    if(p.packing==32773)return samsung3(s,p);
+    if(p.packing==32772){
+        Prefix table;
+        constexpr unsigned lengths[]{3,3,2,2,4,6,7,8,9,10,10,5,4,4};
+        constexpr unsigned symbols[]{4,7,6,5,3,0,9,10,11,12,13,1,8,2};
+        unsigned position=0;
+        for(unsigned i=0;i<14;++i){
+            table.add(position>>(10-lengths[i]),lengths[i],symbols[i]);
+            position+=1024>>lengths[i];
+        }
+        return differential(s,p.stream,table,table,0,{},{});
+    }
+    if(p.packing!=32770)unsupported();
+    require(s.height%2==0&&s.width%2==0&&p.meta.b.size()==4*s.height);
+    Data starts{p.meta.b,true};
+    std::vector<std::uint8_t> buffer;
+    for(unsigned y=0;y<s.height;++y){
+        unsigned begin=starts.get(4*y),end=y+1<s.height?starts.get(4*y+4):unsigned(p.stream.size());
+        require(begin<end&&end<=p.stream.size()&&end-begin<=4*s.width+128);
+        auto input=p.stream.subspan(begin,end-begin);
+        require(input.size()%4==0);
+        buffer.resize(input.size());
+        for(unsigned i=0;i<input.size();++i)buffer[i]=input[i^3];
+        Bits bits(buffer);
+        auto row=s.samples.data()+y*s.width;
+        std::array<unsigned,4> widths;
+        widths.fill(y<2?7:4);
+        for(unsigned x=0;x<s.width;x+=16){
+            auto up=bits.read(1);
+            require(!up||y>=2);
+            unsigned ops=bits.read(8);
+            for(unsigned k=0;k<4;++k){
+                auto op=(ops>>(6-k*2))&3;
+                if(op==3)widths[k]=bits.read(4);
+                else if(op)widths[k]+=op==1?1u:~0u;
+                require(widths[k]<=16);
+            }
+            for(unsigned j=0;j<16;++j){
+                unsigned count=widths[j/4],parity=j/8,col=x+2*(j%8)+parity;
+                unsigned code=bits.read(count);
+                int diff=int(code);
+                if(count&&code>=(1u<<(count-1)))diff-=1<<count;
+                if(col>=s.width)continue;
+                int pred=up?(row-(parity?2:1)*s.width)[col]:x?row[x-2+parity]:128;
+                row[col]=static_cast<std::uint16_t>(pred+diff);
+            }
+        }
+    }
+    // Samsung codes the two greens in adjacent rows.
+    for(unsigned y=0;y<s.height;y+=2)
+        for(unsigned x=0;x<s.width;x+=2)
+            std::swap(s.samples[y*s.width+x+1],s.samples[(y+1)*s.width+x]);
+}
+void olympus(Sensor& s,const Payload& p){
+    require(p.stream.size()>=8);
+    Bits bits(p.stream.subspan(7));
+    struct Context{int prev{},bias{},small{};};
+    for(unsigned y=0;y<s.height;++y){
+        auto row=s.samples.data()+y*s.width;
+        Context contexts[2]{};
+        for(unsigned x=0;x<s.width;++x){
+            auto& ctx=contexts[x&1];
+            unsigned extra=ctx.small<3?2:0;
+            unsigned n=2+extra;
+            while(n<16&&unsigned(ctx.prev)>>(n+extra))++n;
+            require(n<=14);
+            unsigned prefix=bits.read(3);
+            unsigned q=bits.zeros(12);
+            if(q==12)q=bits.read(16-n)>>1;
+            ctx.prev=int((q<<n)|bits.read(n));
+            int diff=ctx.bias+((prefix&4)?-ctx.prev-1:ctx.prev);
+            ctx.bias=(3*diff+ctx.bias)>>5;
+            ctx.small=ctx.prev>16?0:ctx.small+1;
+            int pred=0;
+            if(y<2){if(x>=2)pred=row[x-2];}
+            else{
+                auto above=row-2*s.width;
+                pred=above[x];
+                if(x>=2){
+                    int west=row[x-2],north=above[x],corner=above[x-2];
+                    int dx=west-corner,dy=north-corner;
+                    if((dx<0&&dy>0)||(dx>0&&dy<0))
+                        pred=(std::abs(dx)>32||std::abs(dy)>32)?west+dy:(west+north)>>1;
+                    else if(std::abs(dx)>std::abs(dy))pred=west;
+                }
+            }
+            int sample=pred+diff*4+int(prefix&3);
+            require(unsigned(sample)<4096);
+            row[x]=static_cast<std::uint16_t>(sample);
+        }
+    }
+}
+// RW2 v8 stores separately predicted two-row groups in vertical stripes.
+// Within each byte the first bit in the Huffman stream is the low bit.
+static void stripes(Sensor& s,const Payload& p){
+    const auto& a=p.stripes;
+    require(a[0].word(0)==17&&a[1].word(0)==17&&s.depth==14&&s.height%2==0);
+    Prefix table;
+    for(unsigned i=0;i<=14;++i){
+        require(!a[1].word(2+2*i));
+        table.add(a[0].word(4+4*i),a[0].word(2+4*i),i);
+    }
+    unsigned count=a[2].word(0),right=0;
+    require(count&&count<=12);
+    for(unsigned j=4;j<=8;++j)require(a[j].word(0)==count);
+    std::size_t limit=p.header;
+    for(unsigned i=0;i<count;++i){
+        unsigned x=a[5].get(2+i*4),w=a[7].word(2+i*2);
+        require(x==right&&w&&w%2==0&&w<=s.width-x&&a[8].word(2+2*i)==s.height);
+        right+=w;
+        auto offset=a[4].get(2+i*4),length=a[6].get(2+i*4);
+        require(offset>=limit&&length&&length<=std::size_t(w)*s.height*26);
+        limit=offset+(std::size_t(length)+7)/8;
+        require(limit<=p.stream.size());
+    }
+    require(right==s.width);
+    rows(count,s.width*s.height/count,[&](unsigned first,unsigned last){
+        for(unsigned i=first;i<last;++i){
+            auto length=a[6].get(2+i*4);
+            auto source=part(p.stream,a[4].get(2+i*4),(length+7)/8);
+            std::vector<std::uint8_t> buf(source.size());
+            std::transform(source.begin(),source.end(),buf.begin(),[](unsigned x){
+                x=((x&85)<<1)|((x>>1)&85);
+                x=((x&51)<<2)|((x>>2)&51);
+                return static_cast<std::uint8_t>((x<<4)|(x>>4));
+            });
+            Bits bits(buf);
+            unsigned start=a[5].get(2+i*4),width=a[7].word(2+i*2);
+            std::array<int,4> seed{};
+            for(unsigned y=0;y<s.height;y+=2){
+                auto pred=seed;
+                auto dst=s.samples.data()+y*s.width+start;
+                for(unsigned x=0;x<width;x+=2){
+                    for(unsigned c=0;c<4;++c){
+                        int v=pred[c]+=table.delta(bits);
+                        require(unsigned(v)<16384);
+                        dst[x+(c&1)*s.width+(c>>1)]=static_cast<std::uint16_t>(v);
+                    }
+                    if(!x)seed=pred;
+                }
+            }
+            // The stripe length includes an encoder-dependent trailer.
+        }
+    });
+}
+void panasonic(Sensor& s,const Payload& p){
+    if(p.version==8)return stripes(s,p);
+    if(p.version==6&&s.depth==14&&s.width%11==0){
+        require(p.stream.size()==s.samples.size()/11*16);
+        rows(s.height,s.width,[&](unsigned begin,unsigned end){
+            for(unsigned i=begin*s.width;i<end*s.width;i+=11){
+                std::uint8_t block[16];
+                std::reverse_copy(p.stream.data()+i/11*16,p.stream.data()+i/11*16+16,block);
+                Bits bits(block);
+                unsigned pred[2]{},shift=0;
+                for(unsigned j=0;j<11;++j){
+                    auto& value=pred[j&1];
+                    if(j<2)value=bits.read(14);
+                    else{
+                        if(j%3==2){shift=bits.read(2);if(shift==3)shift=4;}
+                        auto base=512u<<shift;
+                        value=(value<base||shift==4?0:value-base)+(bits.read(10)<<shift);
+                    }
+                    s.samples[i+j]=static_cast<std::uint16_t>(std::clamp(value,15u,16398u)-15);
+                }
+            }
+        });
+        return;
+    }
+    if(p.version!=4||s.width%14)unsupported();
+    unsigned blocks=s.width/14;
+    require(p.stream.size()>=std::size_t(blocks)*s.height*16);
+    rows(s.height,s.width,[&](unsigned begin,unsigned end){
+        for(unsigned y=begin;y<end;++y){
+            for(unsigned x=0;x<blocks;++x){
+                // 16 KiB pages, rotated by 8200 bytes, reverse byte order per block.
+                unsigned pos=(y*blocks+x)*16,base=pos&~16383u;
+                unsigned index=(pos+8184)&16383;
+                std::uint8_t block[16];
+                for(unsigned j=0;j<16;++j){
+                    auto offset=base+((index+15-j)&16383);
+                    require(offset<p.stream.size());
+                    block[j]=p.stream[offset];
+                }
+                Bits bits(block);
+                auto dest=s.samples.data()+y*s.width+x*14;
+                unsigned last[2]{},shift=0;
+                bool active[2]{};
+                for(unsigned j=0;j<14;++j){
+                    if(j%3==2)shift=4>>(3-bits.read(2));
+                    auto& value=last[j&1];
+                    auto a=bits.read(8);
+                    if(active[j&1]){
+                        if(a){
+                            value=shift==4||value<(128u<<shift)?value&((1u<<shift)-1):value-(128u<<shift);
+                            value+=a<<shift;
+                        }
+                    }else if(a||j>=12){value=(a<<4)|bits.read(4);active[j&1]=a!=0;}
+                    require(value<8192);
+                    dest[j]=static_cast<std::uint16_t>(value);
+                }
+            }
+        }
+    });
+}
+}

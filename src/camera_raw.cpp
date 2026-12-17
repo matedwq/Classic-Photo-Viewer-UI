@@ -1,0 +1,648 @@
+#include "camera_codec.hpp"
+#include "raw_jpeg.hpp"
+#include "raw_parallel.hpp"
+#include <utility>
+
+namespace cpv::raw::camera {
+namespace {
+using Text=std::string_view;
+Text text(Bytes b){return {reinterpret_cast<const char*>(b.data()),b.size()};}
+Text trimmed(Bytes b){
+    Text s=text(b);
+    s=s.substr(0,s.find('\0'));
+    while(!s.empty()&&s.back()==' ')s.remove_suffix(1);
+    return s;
+}
+struct Field:Data{
+    unsigned step=0;
+    explicit operator bool()const{return !b.empty();}
+    unsigned count()const{return step?unsigned(b.size()/step):0;}
+    unsigned at(unsigned index=0)const{
+        require(index<count()&&step<=4);
+        return get(std::size_t(index)*step,step);
+    }
+};
+Data tiff(Bytes b){
+    auto mark=text(part(b,0,2));
+    require(mark=="II"||mark=="MM");
+    return {b,mark=="II"};
+}
+struct Ifd{
+    Data file{},items{};
+    unsigned next{};
+    Ifd()=default;
+    Ifd(Data f,std::size_t pos,unsigned& budget):file(f){
+        auto n=f.word(pos);
+        require(n<=4096-budget);
+        budget+=n;
+        items={part(f.b,pos+2,12*n),f.le};
+        next=f.get(pos+2+12*n);
+    }
+    Field field(unsigned tag)const{
+        Field found;
+        for(std::size_t p=0;p<items.b.size();p+=12){
+            if(items.word(p)!=tag)continue;
+            auto type=items.word(p+2),n=items.get(p+4);
+            require(!found&&type&&type<=13);
+            constexpr unsigned sizes[]{0,1,1,2,4,8,1,1,2,4,8,4,8,4};
+            auto step=sizes[type];
+            auto len=std::size_t(n)*step;
+            Bytes b=len<=4?items.b.subspan(p+8,len):part(file.b,items.get(p+8),len);
+            found={{b,file.le},step};
+        }
+        return found;
+    }
+    unsigned num(unsigned tag,unsigned fallback=0)const{
+        auto a=field(tag);
+        if(!a)return fallback;
+        require(a.count()==1&&a.step<=4);
+        return a.at();
+    }
+    Text str(unsigned tag)const{
+        auto data=field(tag).b;
+        require(data.size()<=256);
+        return trimmed(data);
+    }
+};
+Text identify(Bytes b){
+    if(b.size()<16)return {};
+    auto header=text(b.first(16));
+    if(header=="FUJIFILMCCD-RAW ")return "RAF";
+    if(header.substr(4,8)=="ftypcrx ")return "CR3";
+    if(!header.starts_with("II")&&!header.starts_with("MM"))return {};
+    Data f=tiff(b);
+    auto type=f.word(2);
+    if(type==0x4f52||type==0x5352)return "ORF";
+    if(type==85)return "RW2";
+    if(type!=42||header.substr(8,3)=="CR\x02")return {};
+    unsigned count=0;
+    Ifd root(f,f.get(4),count);
+    if(root.field(50706))return {};
+    auto make=root.str(271),model=root.str(272);
+    if((root.num(262)==32803||root.num(262)==34892)&&(make.starts_with("PENTAX")||make.starts_with("RICOH")||
+        model.starts_with("SAMSUNG GX")||model=="GX-1L"))return "PEF";
+    if(!root.field(330))return {};
+    if(make=="SONY")return "ARW";
+    if(make=="SAMSUNG")return "SRW";
+    if(make.starts_with("NIKON"))
+        return model.starts_with("COOLPIX ")&&model!="COOLPIX A"?"NRW":"NEF";
+    return {};
+}
+struct Profile{
+    Text format,model;
+    unsigned width,height,x,y,w,h;
+    Text phase;
+    unsigned black,white;
+    std::array<int,9> xyz;
+};
+// Physical dimensions and nominal color calibration, independently checked
+// on the camera corpus. Per-shot gains are read from camera metadata.
+constexpr Profile profiles[]{
+#include "camera_profiles.inc"
+};
+// Legacy Sony ARW carries the white balance in a masked, file-relative
+// private directory. Unmask only this bounded metadata, never the raster.
+void sony_gains(const Ifd& root,Sensor& s,unsigned& count){
+    auto offset=root.field(50740);
+    if(offset.b.size()!=4)return;
+    Ifd d(root.file,offset.get(0),count);
+    auto start=d.num(0x7200),size=d.num(0x7201);
+    auto seed=d.field(0x7221);
+    if(!size||size>1024*1024||seed.b.size()!=4)return;
+    auto bytes=part(root.file.b,start,size);
+    std::vector<std::uint8_t> unmasked(size);
+    std::array<unsigned,128> pad{};
+    unsigned key=seed.get(0);
+    for(unsigned i=0;i<4;++i)pad[i]=key=key*48828125u+1;
+    pad[3]=(pad[3]<<1)|((pad[0]^pad[2])>>31);
+    for(unsigned i=4;i<127;++i)pad[i]=((pad[i-4]^pad[i-2])<<1)|((pad[i-3]^pad[i-1])>>31);
+    for(unsigned i=0;i<size/4;++i){
+        auto mask=pad[(i+127)&127]=pad[i&127]^pad[(i+64)&127];
+        for(unsigned j=0;j<4;++j)unmasked[i*4+j]=std::uint8_t(bytes[i*4+j]^(mask>>(24-8*j)));
+    }
+    Data meta{unmasked,true};
+    unsigned entries=meta.word(0);
+    require(entries<=4096-count);
+    count+=entries;
+    for(unsigned i=0;i<entries;++i){
+        unsigned at=2+12*i;
+        if(meta.word(at)!=0x7313)continue;
+        auto loc=meta.get(at+8);
+        require(loc>=start);
+        Data wb{part(unmasked,loc-start,8),true};
+        double red=wb.word(0),green=wb.word(2),blue=wb.word(6);
+        if(red>0&&green>0&&blue>0)s.camera.neutral={green/red,1.,green/blue};
+        break;
+    }
+}
+struct Layout{
+    CameraInfo info;
+    Sensor s;
+    Payload p,reduced;
+    Field tile_offsets,tile_sizes;
+    void preview(Bytes b){
+        // Read only bounded JPEG header segments for shell size selection.
+        if(b.size()<4||b.size()>64*1024*1024||b[0]!=255||b[1]!=216)return;
+        Data data{b};
+        for(std::size_t k=2;k+9<=b.size()&&k<1024*1024;){
+            if(b[k]!=255)return;
+            auto code=b[k+1];
+            if(code>=192&&code<=194){
+                unsigned w=data.word(k+7),h=data.word(k+5);
+                if(w&&h&&std::uint64_t(w)*h>std::uint64_t(info.preview_width)*info.preview_height){
+                    info.preview_width=w;info.preview_height=h;info.preview=b;
+                }
+                return;
+            }
+            if(code==218||code==217)return;
+            auto n=data.word(k+2);
+            if(n<2)return;
+            k+=2+n;
+        }
+    }
+    void preview(const Ifd& d,unsigned off=513,unsigned len=514){
+        try{
+            auto size=d.num(len);
+            if(size)preview(part(d.file.b,d.num(off),size));
+        }catch(const std::runtime_error&){}
+    }
+    void gains(double red,double green,double blue){
+        if(red>0&&green>0&&blue>0&&green/red>.05&&green/red<8&&green/blue>.05&&green/blue<8)
+            s.camera.neutral={green/red,1.,green/blue};
+    }
+    void maker_note(const Ifd& root,const Ifd& raw){
+        auto format=info.format;
+        if(format=="ARW"){
+            auto curve=raw.field(0x7010);
+            if(curve)for(unsigned i=0;i<4;++i)p.curve[i]=curve.at(i);
+            auto wb=raw.field(0x7313);
+            if(wb.b.size()==8)gains(wb.word(0),wb.word(2),wb.word(6));
+            else sony_gains(root,s,info.entries);
+            return;
+        }
+        auto& n=info.entries;
+        if(!root.num(34665))return;
+        Ifd exif(root.file,root.num(34665),n);
+        auto note=exif.field(37500).b;
+        if(note.size()<18)return;
+        Text head=text(note.first(16));
+        if((format=="NEF"||format=="NRW")&&head.starts_with("Nikon")){
+            Data nik=tiff(note.subspan(10));
+            Ifd m(nik,nik.get(4),n);
+            auto wb=m.field(12);
+            if(wb.b.size()>=16&&wb.get(4)&&wb.get(12))
+                gains(double(wb.get(0))/wb.get(4),1.,double(wb.get(8))/wb.get(12));
+            p.meta=m.field(0x96);
+        }else if(format=="PEF"){
+            bool modern=head.starts_with("PENTAX");
+            if(!modern&&!head.starts_with("AOC"))unsupported();
+            Ifd m(modern?Data{note,root.file.le}:root.file,modern?10:
+                std::size_t(note.data()-root.file.b.data())+6,n);
+            p.meta=m.field(0x220);
+            auto wb=m.field(0x201),black=m.field(0x200);
+            if(wb.count()==4)gains(wb.at(),wb.at(1),wb.at(3));
+            if(black.count()==4)s.black={double(black.at())};
+            for(unsigned pos=root.next,i=0;pos&&i<3;++i){
+                Ifd other(root.file,pos,n);preview(other);pos=other.next;
+            }
+        }else if(format=="ORF"&&(head.starts_with("OM SYSTEM")||head.starts_with("OLYMPUS"))){
+            Data oly{note,true};
+            Ifd m(oly,head.starts_with("OM")?16:12,n);
+            if(auto pos=m.num(0x2040)){
+                Ifd processing(oly,pos,n);
+                auto wb=processing.field(256);
+                if(wb.count()>=2)gains(wb.at(),wb.count()>2?wb.at(2):256,wb.at(1));
+                auto black=processing.field(0x600);
+                if(black.count()==4)s.black={double(black.at())};
+            }
+            if(auto pos=m.num(0x2020)){
+                Ifd settings(oly,pos,n);
+                auto start=settings.num(257),size=settings.num(258);
+                auto off=std::size_t(note.data()-root.file.b.data())+start;
+                if(off<=root.file.b.size()&&size<=root.file.b.size()-off)preview(root.file.b.subspan(off,size));
+            }
+        }else if(format=="SRW"){
+            Ifd m({note,root.file.le},0,n);
+            auto wb=m.field(0xa021),offset=m.field(0xa020);
+            if(wb.count()>=4&&offset.count()>=4){
+                auto gain=[&](unsigned i){return double(wb.at(i))-offset.at(i);};
+                gains(gain(0),gain(1),gain(3));
+            }
+            if(auto pos=raw.num(0xa010))p.meta={part(root.file.b,pos,raw.num(0xa011)),root.file.le};
+        }
+    }
+    void parse_tiff(Bytes b){
+        auto data=tiff(b);
+        auto& count=info.entries;
+        Ifd root(data,data.get(4),count),raw=root;
+        info.model=root.str(272);
+        s.orientation=root.num(274,1);
+        p.le=data.le;
+        if(info.format=="RW2"){
+            s.width=root.num(2);s.height=root.num(3);s.depth=root.num(10);
+            p.version=root.num(45);p.packing=root.num(11);
+            auto pos=root.num(280);
+            require(pos&&pos<b.size());
+            p.stream=b.subspan(pos);
+            if(p.version==8){
+                p.header=pos;p.stream=b;
+                for(unsigned i=0;i<p.stripes.size();++i)if(i!=3)p.stripes[i]=root.field(0x40+i);
+            }
+            gains(root.num(36),root.num(37),root.num(38));
+            preview(root.field(46).b);
+            return;
+        }
+        preview(root);
+        auto subs=root.field(330);
+        if(info.format=="ARW"&&info.model=="DSLR-A100"){
+            auto pos=root.num(330);
+            require(pos&&pos<b.size());
+            s.width=3881;s.height=2608;s.depth=12;
+            p.stream=b.subspan(pos);p.packing=32767;p.version=1;
+            return;
+        }
+        require(subs.count()<=32);
+        if(subs){
+            raw={};
+            for(unsigned i=0;i<subs.count();++i){
+                Ifd d(data,subs.at(i),count);
+                preview(d);
+                if((d.num(262)==32803||info.format=="SRW"||(info.format=="ARW"&&d.num(262)==6))&&d.field(273)&&d.num(256)>raw.num(256))raw=d;
+            }
+        }
+        s.width=raw.num(256);s.height=raw.num(257);
+        if(info.format=="ARW"&&raw.num(262)==6){
+            auto depths=raw.field(258);
+            require(info.model=="DSC-RX1RM3"&&raw.num(259)==7&&depths.count()==3);
+            for(unsigned c=0;c<3;++c)require(depths.at(c)==15);
+            s.depth=16;
+        }else s.depth=raw.num(258);
+        p.packing=raw.num(259);
+        if(info.format=="ARW"&&s.depth==8&&p.packing==32767)s.depth=12;
+        if(info.format=="ARW"&&p.packing==7){
+            if(raw.num(322)!=512||raw.num(323)!=512||s.width%512||s.height%512)unsupported();
+            tile_offsets=raw.field(324);tile_sizes=raw.field(325);
+            require(tile_offsets.count()==std::size_t(s.width/512)*(s.height/512)&&tile_sizes.count()==tile_offsets.count());
+            if(raw.num(262)!=6)s.depth=14;
+        }
+        auto offsets=raw.field(273),sizes=raw.field(279);
+        require(offsets&&sizes.count()==offsets.count()&&offsets.count()<=32768);
+        if(info.format=="ORF"&&s.depth==12&&offsets.count()>1&&(s.height&1))++s.height;
+        std::size_t start=offsets.at(),end=start;
+        for(unsigned i=0;i<offsets.count();++i){
+            if(info.format=="ORF"&&s.depth==12&&i&&i*2==offsets.count()){
+                require(offsets.at(i)>=end&&offsets.at(i)-end<4096&&end-start==std::size_t(s.width)*s.height*3/4);
+                p.header=unsigned(offsets.at(i)-end);
+                end=offsets.at(i);
+            }
+            require(offsets.at(i)==end);
+            end+=sizes.at(i);
+            require(end<=b.size());
+        }
+        if(info.format=="ORF"&&p.header&&end-start+s.width*3/2==std::size_t(s.width)*s.height*3/2+p.header)
+            end+=s.width*3/2;
+        p.stream=part(b,start,end-start);
+        if(tile_offsets){
+            require(tile_offsets.at()==start);
+            std::vector<std::pair<unsigned,unsigned>> ranges;
+            for(unsigned i=0;i<tile_offsets.count();++i){
+                auto a=tile_offsets.at(i),len=tile_sizes.at(i);
+                require(a>=start&&a<end&&len&&len<=end-a);
+                ranges.emplace_back(a,a+len);
+            }
+            std::sort(ranges.begin(),ranges.end());
+            for(unsigned i=1;i<ranges.size();++i)require(ranges[i-1].second<=ranges[i].first);
+        }
+        if(info.format=="ARW"&&p.packing==32767&&info.model.starts_with("DSLR-A")&&
+           p.stream.size()!=std::size_t(s.width)*s.height){s.height+=8;p.version=1;}
+        maker_note(root,raw);
+    }
+    void fuji(Bytes b){
+        Data f{b};
+        info.model=trimmed(part(b,28,32));
+        preview(part(b,f.get(84),f.get(88)));
+        if(info.preview.size()>18&&text(info.preview.subspan(6,4))=="Exif"){
+            Data ex=tiff(info.preview.subspan(12));
+            s.orientation=Ifd(ex,ex.get(4),info.entries).num(274,1);
+        }
+        auto region=part(b,f.get(100),f.get(104));
+        if(!text(region).starts_with("II")){
+            Data meta{part(b,f.get(92),f.get(96))};
+            auto count=meta.get(0);
+            require(count<=1024);
+            info.entries+=count;
+            std::size_t pos=4;
+            for(unsigned k=0;k<count;++k){
+                auto id=meta.word(pos),len=meta.word(pos+2);
+                Data field{part(meta.b,pos+4,len)};
+                pos+=len+4;
+                if(id==0x100){s.height=field.word(0);s.width=field.word(2);}
+                if(id==0x2ff0)gains(field.word(2),field.word(0),field.word(6));
+            }
+            p.le=info.model!="FinePixS2Pro";p.stream=region;s.depth=16;p.packing=1;
+            return;
+        }
+        Data t=tiff(region);
+        Ifd root(t,t.get(4),info.entries),d(t,root.num(0xf000),info.entries);
+        s.width=d.num(0xf001);s.height=d.num(0xf002);s.depth=d.num(0xf003);
+        p.packing=d.num(0xf004);p.le=true;p.version=d.num(0xf006);
+        p.stream=part(region,d.num(0xf007),d.num(0xf008));
+        auto gain=d.field(0xf00e),black=d.field(0xf00a);
+        if(gain.count()>=3)gains(gain.at(1),gain.at(),gain.at(2));
+        if(black)s.black={double(black.at())};
+    }
+    void canon(Bytes);
+    explicit Layout(Bytes b){
+        require(b.size()<=256u*1024*1024);
+        info.format=identify(b);
+        if(info.format.empty())unsupported();
+        if(info.format=="RAF")fuji(b);
+        else if(info.format=="CR3")canon(b);
+        else parse_tiff(b);
+        require(s.width&&s.height&&s.depth>=10&&s.depth<=16&&s.orientation>=1&&s.orientation<=8);
+        require(!p.stream.empty()&&std::uint64_t(s.width)*s.height<=64u*1024*1024);
+        auto match=std::find_if(std::begin(profiles),std::end(profiles),[&](const Profile& a){
+            return info.format==a.format&&info.model==a.model&&s.width==a.width&&s.height==a.height;
+        });
+        if(match==std::end(profiles))unsupported();
+        auto& a=*match;
+        s.left=s.x=a.x;s.top=s.y=a.y;s.w=a.w;s.h=a.h;
+        s.right=s.x+s.w;s.bottom=s.y+s.h;
+        require(s.w>=6&&s.h>=6&&s.right<=s.width&&s.bottom<=s.height);
+        s.bayer=true;s.channels=1;
+        info.xtrans=a.phase.size()==36;
+        if(a.phase=="422"){
+            require(s.depth==16&&p.packing==7);
+            s.bayer=false;s.channels=4;s.black.assign(4,a.black);
+        }else if(a.phase=="6")s.bayer=false;
+        else if(a.phase.size()==16){
+            info.super_ccd=s.super_ccd=true;
+            for(unsigned i=0;i<16;++i)s.diamond[i]=unsigned(a.phase[i]-'0');
+            s.double_width=s.diamond[1]==2;
+            if(s.double_width)s.w*=2;else s.h*=2;
+            if(info.model=="FinePixS2Pro")s.orientation=6;
+        }else if(info.xtrans){
+            s.xtrans=true;
+            for(unsigned i=0;i<36;++i)s.mosaic6[i]=unsigned(a.phase[i]-'0');
+        }else{
+            require(a.phase.size()==4);
+            for(unsigned i=0;i<4;++i)s.pattern[i]=unsigned(a.phase[i]-'0');
+        }
+        if(s.black.empty())s.black={double(a.black)};
+        s.half_pitch_x=info.format=="NEF"&&info.model=="NIKON D1X";
+        const bool d800=info.format=="NEF"&&info.model=="NIKON D800";
+        s.white.fill(d800?(1u<<s.depth)-1:a.white);
+        s.camera.matrix=true;
+        for(unsigned i=0;i<9;++i)s.camera.color[0][i]=a.xyz[i]/10000.;
+        info.width=s.width;info.height=s.height;info.depth=s.depth;info.channels=s.channels;info.bayer=s.bayer;
+        info.orientation=s.orientation;info.preview_orientation=info.model=="FinePixS2Pro"?1:s.orientation;info.compression=p.packing;
+        info.crop_width=s.w;info.crop_height=s.half_pitch_x?s.h*2:s.h;
+        info.work_pixels=std::max(std::uint64_t(s.width)*s.height,std::uint64_t(info.crop_width)*info.crop_height);
+    }
+    void unpack();
+};
+// Single-shot Canon ISOBMFF: one sample per track. Follow declared box
+// lengths and chunk offsets, never search the file for image signatures.
+struct Boxes{
+    Bytes remaining;
+    unsigned& budget;
+    Text type;
+    Bytes body;
+    bool next(){
+        if(remaining.empty())return false;
+        require(++budget<=4096);
+        Data d{remaining};
+        std::size_t n=d.get(0),header=8;
+        type=text(part(remaining,4,4));
+        if(n==1){require(!d.get(8));n=d.get(12);header=16;}
+        if(!n)n=remaining.size();
+        require(n>=header&&n<=remaining.size());
+        body=remaining.subspan(header,n-header);
+        remaining=remaining.subspan(n);
+        return true;
+    }
+    Bytes child(Text wanted,unsigned skip=0)const{
+        require(skip<=body.size());
+        Boxes children{body.subspan(skip),budget,{},{}};
+        while(children.next())if(children.type==wanted)return children.body;
+        return {};
+    }
+};
+void Layout::canon(Bytes b){
+    unsigned budget=0;
+    Boxes top{b,budget,{},{}};
+    Bytes moov,mdat;
+    while(top.next()){
+        if(top.type=="moov")moov=top.body;
+        if(top.type=="mdat")mdat=top.body;
+    }
+    require(!moov.empty()&&!mdat.empty());
+    Boxes box{moov,budget,{},{}};
+    while(box.next()){
+        if(box.type=="uuid"){
+            if(box.body.size()<16||Data{box.body}.get(0)!=0x85c0b687)continue;
+            auto t=tiff(box.child("CMT1",16));
+            Ifd root(t,t.get(4),info.entries);
+            info.model=root.str(272);
+            s.orientation=root.num(274,1);
+        }
+        if(box.type!="trak")continue;
+        auto table=box;
+        for(Text name:{"mdia","minf","stbl"})table.body=table.child(name);
+        Data sizes{table.child("stsz")},offsets{table.child("co64")};
+        if(sizes.b.empty()||offsets.b.empty()||sizes.get(8)!=1||offsets.get(4)!=1)continue;
+        require(!offsets.get(8));
+        unsigned n=sizes.get(4),start=offsets.get(12);
+        if(!n)n=sizes.get(12);
+        require(start>=std::size_t(mdat.data()-b.data()));
+        auto sample=part(mdat,start-std::size_t(mdat.data()-b.data()),n);
+        table.body=table.child("stsd");
+        auto craw=table.child("CRAW",8);
+        if(craw.empty()){
+            if(table.child("CTMD",8).empty())continue;
+            for(unsigned i=0;i<64&&sample.size()>=12;++i){
+                Data entry{sample,true};
+                unsigned len=entry.get(0);
+                require(len>=12&&len<=sample.size());
+                if(entry.word(4)==8&&len>28&&entry.word(16)==0x927c){
+                    Data t=tiff(sample.subspan(20,len-20));
+                    auto color=Ifd(t,t.get(4),info.entries).field(0x4001);
+                    if(color.count()>=109){
+                        unsigned idx=color.at()>=34?105:color.at()>=32?85:71;
+                        gains(color.at(idx),color.at(idx+1),color.at(idx+3));
+                    }
+                    break;
+                }
+                sample=sample.subspan(len);
+            }
+            continue;
+        }
+        table.body=craw;
+        if(!table.child("JPEG",82).empty()){preview(sample);continue;}
+        Data cmp{table.child("CMP1",82)};
+        if(cmp.b.size()<32)continue;
+        unsigned w=cmp.get(8),h=cmp.get(12);
+        // HDR PQ R8 files have an independent, reduced CRX track.
+        // Keep that track separate from the full-resolution sensor.
+        if(w==1624&&h==1080&&cmp.get(16)==w&&cmp.get(20)==h&&cmp.b[24]==14&&
+           cmp.b[25]==0x40&&cmp.b[26]==3&&cmp.word(4)==0x200){
+            reduced.stream=sample;reduced.tile_width=w;reduced.header=cmp.get(28);
+            reduced.version=3;reduced.packing=0x40;
+            info.reduced_width=w;info.reduced_height=h;
+        }
+        if(std::uint64_t(w)*h<=std::uint64_t(s.width)*s.height)continue;
+        s.width=w;s.height=h;s.depth=cmp.b[24];
+        p.tile_width=cmp.get(16);p.header=cmp.get(28);
+        p.version=cmp.b[26]&15;p.packing=cmp.b[25];
+        require(cmp.get(20)==h&&(cmp.word(4)==0x100||cmp.word(4)==0x200));
+        p.stream=sample;
+    }
+}
+void Layout::unpack(){
+    const auto format=info.format;
+    const auto n=std::size_t(s.width)*s.height;
+    const auto data=p.stream;
+    s.samples.resize(n*s.channels);
+    if(format=="CR3")return crx(s,p);
+    if(format=="RW2")return panasonic(s,p);
+    if(format=="ARW"&&p.packing==32767){
+        sony(s,p);
+        // The A350 records four padding rows after the active array.
+        if(info.model=="DSLR-A350")std::fill(s.samples.begin()+s.bottom*s.width,s.samples.end(),0);
+        return;
+    }
+    if(format=="ARW"&&p.packing==7){
+        unsigned across=s.width/512;
+        auto base=tile_offsets.at();
+        rows(tile_offsets.count(),512*512,[&](unsigned begin,unsigned end){
+            for(unsigned i=begin;i<end;++i){
+                unsigned at=tile_offsets.at(i);
+                require(at>=base);
+                auto tile=part(data,at-base,tile_sizes.at(i));
+                while(!tile.empty()&&tile.back()==255)tile=tile.first(tile.size()-1);
+                if(s.channels==4){
+                    auto values=lossless_jpeg(tile,1024,512,16,false,3,true);
+                    auto dest=s.samples.data()+4*((i/across)*512*s.width+(i%across)*512);
+                    auto clip=[](double v){return static_cast<std::uint16_t>(std::clamp(v,0.,65535.));};
+                    for(unsigned y=0;y<512;++y)for(unsigned x=0;x<512;x+=2){
+                        auto a=values.data()+1024*y+2*x;
+                        int u=a[2]-16383,v=a[3]-16383;
+                        for(unsigned k=0;k<2;++k){
+                            auto out=dest+4*(y*s.width+x+k);
+                            out[0]=clip(a[k]+1.402*v);
+                            out[1]=clip(a[k]-.34414f*static_cast<float>(u)-.71414f*static_cast<float>(v));
+                            out[2]=clip(a[k]+1.772*u);
+                        }
+                    }
+                    continue;
+                }
+                auto values=lossless_jpeg(tile,1024,256,14,false,4);
+                auto dest=s.samples.data()+(i/across)*512*s.width+(i%across)*512;
+                for(unsigned y=0;y<256;++y)for(unsigned x=0;x<256;++x){
+                    auto a=values.data()+1024*y+4*x;
+                    auto out=dest+2*y*s.width+2*x;
+                    out[0]=a[0];out[1]=a[1];out[s.width]=a[2];out[s.width+1]=a[3];
+                }
+            }
+        });
+        return;
+    }
+    if(format=="PEF"&&p.packing==65535)return pentax(s,p);
+    if(format=="NEF"&&p.packing==34713){
+        if(!p.meta.b.empty())return nikon(s,p);
+        const unsigned pitch=((s.width*14+127)/128)*16;
+        if(s.depth!=14||!p.le||s.width%4||data.size()!=std::size_t(pitch)*s.height)unsupported();
+        rows(s.height,s.width,[&](unsigned begin,unsigned end){
+            for(unsigned y=begin;y<end;++y){
+                auto q=data.data()+y*pitch;
+                for(unsigned x=0;x<s.width;x+=4,q+=7){
+                    auto out=s.samples.data()+y*s.width+x;
+                    out[0]=q[0]+((q[1]&63)<<8);
+                    out[1]=(q[1]>>6)+(q[2]<<2)+((q[3]&15)<<10);
+                    out[2]=(q[3]>>4)+(q[4]<<4)+((q[5]&3)<<12);
+                    out[3]=(q[5]>>2)+(q[6]<<6);
+                }
+            }
+        });
+        return;
+    }
+    if(format=="ORF"&&s.depth==16&&data.size()<n*3/2)return olympus(s,p);
+    if(format=="SRW"&&(!p.meta.b.empty()||p.packing>=32772))return samsung(s,p);
+    if(format!="RAF"&&format!="SRW"&&format!="NRW"&&p.packing!=1&&p.packing!=32773)unsupported();
+    if(data.size()==2*n){
+        bool le=format=="SRW"||p.le;
+        unsigned shift=0;
+        if(format=="NRW"&&p.packing==34713){le=false;shift=s.white[0]==4095?4:0;}
+        if(format=="ORF")shift=s.white[0]==1023?6:4;
+        if(info.model=="EX2F")shift=1;
+        if(le&&!shift){std::memcpy(s.samples.data(),data.data(),data.size());return;}
+        for(std::size_t i=0;i<n;++i){
+            auto bytes=data.data()+2*i;
+            s.samples[i]=static_cast<std::uint16_t>(((bytes[le?1:0]<<8)|bytes[le?0:1])>>shift);
+        }
+        return;
+    }
+    if(format=="ORF"&&s.depth==16&&s.width%10==0&&n/10*16==data.size()){
+        for(unsigned i=0;i<n;i+=2){
+            auto q=data.data()+i/10*16+(i%10)*3/2;
+            s.samples[i]=q[0]+((q[1]&15)<<8);
+            s.samples[i+1]=q[2]*16+(q[1]>>4);
+        }
+        return;
+    }
+    if(format=="ORF"&&s.depth==12&&p.header){
+        require(s.height%2==0&&s.width%2==0&&data.size()==n*3/2+p.header);
+        for(unsigned y=0;y<s.height;++y){
+            unsigned start=(y&1?unsigned(n*3/4)+p.header:0)+(y/2)*s.width*3/2;
+            for(unsigned i=0;i<s.width;i+=2){
+                auto q=data.data()+start+i*3/2;
+                s.samples[y*s.width+i]=q[0]*16+(q[1]>>4);
+                s.samples[y*s.width+i+1]=(q[1]&15)*256+q[2];
+            }
+        }
+        return;
+    }
+    if(s.depth!=12||(data.size()*2<3*n||data.size()*2>3*n+(format=="NRW"||format=="RAF"?8192u:0u))||s.width%2)unsupported();
+    const bool little=(format=="RAF"&&!p.version)||(format=="SRW"&&s.width!=4704);
+    const unsigned swap=((format=="NRW"&&p.packing==1)||format=="ORF"||(format=="RAF"&&p.version))?3:0;
+    bool fields=format=="NEF"&&info.model.starts_with("E");
+    require(!fields||s.height%2==0);
+    require(!swap||data.size()%4==0);
+    rows(s.height,s.width,[&](unsigned begin,unsigned end){
+        for(unsigned i=begin*s.width;i<end*s.width;i+=2){
+            unsigned source=i;
+            if(fields)source=((i/s.width)/2+(i/s.width%2)*(s.height/2))*s.width+i%s.width;
+            unsigned pos=source/2*3;
+            unsigned a=data[pos^swap],b=data[(pos+1)^swap],c=data[(pos+2)^swap];
+            s.samples[i]=static_cast<std::uint16_t>(little?a+((b&15)<<8):a*16+(b>>4));
+            s.samples[i+1]=static_cast<std::uint16_t>(little?c*16+(b>>4):((b&15)<<8)+c);
+        }
+    });
+}
+}
+}
+namespace cpv {
+std::string_view camera_signature(std::span<const std::uint8_t> b)noexcept{
+    try{return raw::camera::identify(b);}catch(...){return {};}
+}
+CameraInfo camera_info(std::span<const std::uint8_t> b){return raw::camera::Layout(b).info;}
+raw::Sensor raw::unpack_camera(std::span<const std::uint8_t> b){
+    camera::Layout layout(b);
+    layout.unpack();
+    return std::move(layout.s);
+}
+Image decode_camera_preview(std::span<const std::uint8_t> b){
+    raw::camera::Layout layout(b);
+    const auto& d=layout.info;
+    if(d.format!="CR3"||d.model!="Canon EOS R8"||!d.reduced_width||!d.reduced_height||
+       d.reduced_width>=d.width||d.reduced_height>=d.height)raw::camera::unsupported();
+    auto& s=layout.s;
+    s.width=s.w=s.right=d.reduced_width;
+    s.height=s.h=s.bottom=d.reduced_height;
+    s.x=s.y=s.left=s.top=0;
+    s.samples.resize(std::size_t(s.width)*s.height);
+    raw::camera::crx(s,layout.reduced);
+    return raw::render(s);
+}
+Image decode_camera(std::span<const std::uint8_t> b){return raw::render(raw::unpack_camera(b));}
+}
