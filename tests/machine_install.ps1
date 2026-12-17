@@ -46,7 +46,11 @@ function Assert-WorkerCleanup {
         Assert-Binary $folder.FullName 'ClassicPhotoViewerUninstall.exe'
         $pending=(Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').GetValue('PendingFileRenameOperations')
         foreach($path in @($folder.FullName,(Join-Path $folder.FullName 'ClassicPhotoViewerUninstall.exe'))) {
-            Require ($pending -contains ('\??\'+$path)) 'Retained uninstaller not scheduled for deletion'
+            if(!($pending -contains ('\??\'+$path))){
+                Write-Output "Missing queue entry for $path"
+                @($pending) | Where-Object { $_ -match 'CPV-Uninstall-' } | Write-Output
+                throw 'Retained uninstaller not scheduled for deletion'
+            }
         }
     }
 }

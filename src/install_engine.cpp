@@ -1198,6 +1198,17 @@ bool handoff_uninstall(const Environment& env,const Request& request){
     const auto worker=temporary/name;write_new(worker,bytes);
     Handle locked(CreateFileW(worker.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     if(!locked.valid()||sha256(read_open_file(locked.h,worker,payload_limit))!=hash)fail("Cannot verify temporary uninstaller");
+    // Reserve the cleanup while the copy is still a plain file. Windows
+    // may refuse even a DELETE handle after the image has been mapped.
+    // Only the exact protected, nonce-scoped worker is eligible.
+    if(compact&&(!MoveFileExW(worker.c_str(),nullptr,MOVEFILE_DELAY_UNTIL_REBOOT)||
+                 !MoveFileExW(temporary.c_str(),nullptr,MOVEFILE_DELAY_UNTIL_REBOOT))){
+        const auto error=GetLastError();
+        locked.reset();
+        remove_exact(worker,record(std::wstring(name),bytes));
+        worker_guard.held.clear();RemoveDirectoryW(temporary.c_str());
+        fail("Cannot arrange temporary uninstaller cleanup",error);
+    }
     const auto ready_name=std::wstring(ready_event_prefix)+widen(nonce()),proceed_name=std::wstring(ready_event_prefix)+widen(nonce());
     Handle ready(CreateEventW(nullptr,TRUE,FALSE,ready_name.c_str())),proceed(CreateEventW(nullptr,TRUE,FALSE,proceed_name.c_str()));if(!ready.valid()||!proceed.valid())fail("Cannot create uninstall handoff",GetLastError());
     FILETIME created{},exit{},kernel{},user{};if(!GetProcessTimes(GetCurrentProcess(),&created,&exit,&kernel,&user))fail("Cannot bind uninstaller process");
@@ -1227,19 +1238,18 @@ bool cleanup_uninstall_worker(const Request& request) noexcept {
         if(!equal_path(directory.parent_path(),worker_parent(compact)))return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);
         Directories guard(directory,false,compact);
         stage="open_worker_delete_handle";
-        Handle file(CreateFileW(self.c_str(),GENERIC_READ|DELETE,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));if(!file.valid())return cleanup_failure("uninstall",stage,GetLastError());
+        Handle file=open_image_for_removal(self);
+        if(!file.valid()){
+            if(compact&&sha256(read_file(self,payload_limit))==request.expected_sha256)return true;
+            return cleanup_failure("uninstall",stage,GetLastError());
+        }
         BY_HANDLE_FILE_INFORMATION info{};if(!GetFileInformationByHandle(file.h,&info))return cleanup_failure("uninstall",stage,GetLastError());
         if(info.nNumberOfLinks!=1||(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||!equal_path(self,fs::path(final_name(file.h))))return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);
         if(sha256(read_open_file(file.h,self,payload_limit))!=request.expected_sha256)return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);
         stage="leave_current_directory";leave_cleanup_directory(directory);
         stage="unlink_worker";
         if(!unlink_image(file.h)){
-            // The compact worker is in a nonce directory held under verified
-            // machine ACLs. Never schedule deletion in a user-writable Temp.
             if(!compact)return cleanup_failure("uninstall",stage,GetLastError());
-            if(!MoveFileExW(self.c_str(),nullptr,MOVEFILE_DELAY_UNTIL_REBOOT)||
-               !MoveFileExW(directory.c_str(),nullptr,MOVEFILE_DELAY_UNTIL_REBOOT))
-                return cleanup_failure("uninstall","schedule_worker_cleanup",GetLastError());
             cleanup_trace("uninstall","worker_cleanup_on_restart");return true;
         }
         file.reset();if(attributes(self))return cleanup_failure("uninstall",stage,ERROR_FILE_EXISTS);
