@@ -42,6 +42,12 @@ ThumbnailPermit ThumbnailAdmission::acquire(std::chrono::milliseconds timeout,Th
         lock.unlock();changed_.notify_all();throw;
     }
 }
+ThumbnailPermit ThumbnailAdmission::try_acquire_spare(){
+    std::lock_guard lock(mutex_);
+    if(active_>=workers_||!waiting_.empty())return {};
+    peak_active_=std::max(peak_active_,++active_);
+    return ThumbnailPermit(this);
+}
 void ThumbnailAdmission::release() noexcept{
     {std::lock_guard lock(mutex_);--active_;}changed_.notify_all();
 }

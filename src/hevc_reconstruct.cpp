@@ -55,6 +55,7 @@ HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcRecon
         // Reuse the qualified QP engine once per CTU, then consume its output
         // in exactly the TU/component order used by reconstruction.
         std::vector<HevcDequantBlock> dequant;
+        dequant.reserve(ctu.coded_blocks);
         qp.consume(ox,oy,ctu,[&](const HevcDequantBlock& z){dequant.push_back(z);},
             [&](unsigned px,unsigned py,unsigned log,int q){if(deblock)deblock->set_cu_qp(px,py,log,q);});
         std::size_t cursor=0;
@@ -70,7 +71,8 @@ HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcRecon
                 auto& plane=out.planes[c];
                 if(px+n>plane.width||py+n>plane.height)throw std::runtime_error("HEVC reconstruction block bounds");
                 unsigned mode=c?tu.chroma_mode:tu.luma_mode;
-                std::vector<int> top(2*n),left(2*n);
+                std::array<int,64> topStorage,leftStorage;
+                auto top=std::span(topStorage).first(2*n),left=std::span(leftStorage).first(2*n);
                 for(unsigned i=0;i<2*n;++i){
                     top[i]=sample_at(plane,int(px+i),int(py)-1);
                     left[i]=sample_at(plane,int(px)-1,int(py+i));

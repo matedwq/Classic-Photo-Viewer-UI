@@ -37,7 +37,7 @@ HevcVisiblePicture direct_samples(std::span<const std::uint8_t> bytes,const Heif
     return reconstruct_hevc_visible(coded);
 }
 struct Layer {HevcVisiblePicture samples;HevcColorConfig color;HeifDirectProperties props;};
-Layer layer(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,bool opacity){
+Layer layer(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,bool opacity,unsigned workers){
     const auto* item=h.graph.items.find(id);
     if(!item)bad("HEIF alpha layer missing");
     Layer l;
@@ -49,7 +49,7 @@ Layer layer(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t
         auto p=select_heif_grid(bytes,h,id);
         if(opacity&&!p.properties.transforms.empty())defer("HEIF opacity-local transforms pending");
         l.props=p.properties;
-        auto v=decode_heif_grid_samples(bytes,h,p,opacity);
+        auto v=decode_heif_grid_samples(bytes,h,p,opacity,workers);
         l.samples=std::move(v.picture);l.color=v.color;
     }else defer("HEIF alpha/master item type");
     return l;
@@ -155,12 +155,12 @@ void project_heif_sdr(HeifTyped& h,std::uint32_t id,std::span<const std::uint8_t
     const auto gain=select_layers(h,id,bytes).gain;
     if(gain)std::erase_if(h.graph.references,[&](const auto& r){return r.type==auxl&&r.from==gain;});
 }
-Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id){
+Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,unsigned workers){
     const auto [alpha,gain]=select_layers(h,id,bytes);
     if(!alpha&&!gain){
         const auto* item=h.graph.items.find(id);
-        if(item->type==hvc1)return decode_heif_direct(bytes,h,id);
-        if(item->type==grid)return decode_heif_grid(bytes,h,id);
+        if(item->type==hvc1)return decode_heif_direct(bytes,h,id,workers);
+        if(item->type==grid)return decode_heif_grid(bytes,h,id,workers);
         defer("HEIF primary item type");
     }
     // Project only the validated opacity and optional Apple enhancement edges.
@@ -172,8 +172,8 @@ Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,s
     });
     if(!alpha){
         const auto* item=projected.graph.items.find(id);
-        if(item->type==hvc1)return decode_heif_direct(bytes,projected,id);
-        if(item->type==grid)return decode_heif_grid(bytes,projected,id);
+        if(item->type==hvc1)return decode_heif_direct(bytes,projected,id,workers);
+        if(item->type==grid)return decode_heif_grid(bytes,projected,id,workers);
         defer("HEIF primary item type");
     }
     std::erase_if(projected.graph.associations,[&](const auto& a){
@@ -188,12 +188,12 @@ Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,s
     if(!ap.transforms.empty())defer("HEIF opacity-local transforms pending");
     if(mp.spatial->width!=ap.spatial->width||mp.spatial->height!=ap.spatial->height)
         defer("HEIF alpha geometry mismatch");
-    auto main=layer(bytes,projected,id,false);
-    auto im=hevc_to_bgra(main.samples,main.color);
-    heif_icc_to_srgb(im,bytes,main.props.icc);
+    auto main=layer(bytes,projected,id,false,workers);
+    auto im=hevc_to_bgra(main.samples,main.color,workers);
+    heif_icc_to_srgb(im,bytes,main.props.icc,workers);
     // Release color YUV before decoding auxiliary pixels.
     main.samples={};
-    auto opacity=layer(bytes,projected,alpha,true);
+    auto opacity=layer(bytes,projected,alpha,true,workers);
     const auto& p=opacity.samples.planes[0];
     if(opacity.samples.chroma!=0)defer("HEIF opacity must be monochrome");
     heif_apply_alpha(im,p.samples,p.width,p.height,opacity.samples.bit_depth);
@@ -202,6 +202,6 @@ Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,s
 }
 Image decode_heif_image_primary(std::span<const std::uint8_t> bytes){
     auto h=parse_heif_typed(bytes);
-    return decode_heif_image(bytes,h,h.graph.items.primary_id);
+    return decode_heif_image(bytes,h,h.graph.items.primary_id,6);
 }
 }

@@ -317,7 +317,7 @@ struct Decoder {
             --eob;
         }
     }
-    void progressiveScan(View payload){
+    void progressiveScan(View payload,bool emptyDht){
         if(!ncomp||++scans>512)fail("JPEG progressive scan limit");
         if(scans==1)prepareProgressive();
         Cursor s{payload};const auto ns=s.byte();
@@ -332,6 +332,9 @@ struct Decoder {
         const auto ss=s.byte(),se=s.byte(),approx=s.byte(),ah=approx>>4,al=approx&15;
         if(!s.done()||ss>se||se>63||(!ss&&se)||(ss&&ns!=1)||al>13||ah>13||(ah&&ah!=al+1))
             fail("JPEG progressive scan parameters");
+        // Some encoders emit FF C4 00 02 before a DC refinement scan.
+        // That scan reads one raw bit per block and uses no Huffman table.
+        if(emptyDht&&(ss||!ah))fail("JPEG empty DHT outside DC refinement");
         for(unsigned i=0;i<ns;++i){
             auto& p=comp[order[i]];
             if(!haveQuant[p.q]||wideQuant[p.q]||(!ss&&!ah&&!dc[p.dc].ready)||(ss&&!ac[p.ac].ready))
@@ -549,8 +552,10 @@ struct Decoder {
     }
     Image run(){
         if(c.marker()!=0xd8)fail("JPEG missing SOI");
+        bool emptyDht=false;
         while(!c.done()){
             auto m=c.marker();
+            if(emptyDht&&m!=0xda)fail("JPEG empty DHT without scan");
             if(m==0xd9){
                 if(tiff&&!c.done())fail("TIFF JPEG trailing segment data");
                 return progressive?finishProgressive():finishSequential();
@@ -561,12 +566,19 @@ struct Decoder {
             if(tiff&&(m==0xc1||m==0xc2))fail("TIFF JPEG nonbaseline frame");
             switch(m){
                 case 0xdb:dqt(p);break;
-                case 0xc4:dht(p);break;
+                case 0xc4:
+                    if(progressive&&p.empty())emptyDht=true;
+                    else dht(p);
+                    break;
                 case 0xc0:frame(p);break;
                 case 0xc1:extended=true;frame(p);break;
                 case 0xc2:progressive=true;frame(p);break;
                 case 0xdd:{Cursor s{p};restart=s.word();if(!s.done())fail("JPEG DRI length");break;}
-                case 0xda:if(progressive)progressiveScan(p);else sequentialScan(p);break;
+                case 0xda:
+                    if(progressive)progressiveScan(p,emptyDht);
+                    else sequentialScan(p);
+                    emptyDht=false;
+                    break;
                 case 0xe0:if(p.size()>=5&&p[0]=='J'&&p[1]=='F'&&p[2]=='I'&&p[3]=='F'&&p[4]==0)jfif=true;break;
                 case 0xee:if(p.size()>=12&&p[0]=='A'&&p[1]=='d'&&p[2]=='o'&&p[3]=='b'&&p[4]=='e')adobe=p[11];break;
                 default:if(!(m>=0xe0&&m<=0xef)&&m!=0xfe)fail("JPEG unsupported marker or coding mode");

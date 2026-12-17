@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.0.7.2
+# Classic Photo Viewer UI 0.0.7.3
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -12,9 +12,25 @@ BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF, JPEG XL and **DNG**.
 Format detection uses the input signature, independently of the filename.
 
+### Changes in 0.0.7.3
+
+- HEIC decoding reuses the eight HEVC coefficient scan orders. On larger
+  images the viewer can use up to six threads for independent tiles and
+  color conversion. The Explorer provider can borrow a free second slot
+  without exceeding two active threads per host. An eligible embedded
+  thumbnail still takes priority.
+- Progressive JPEG files can contain an empty Huffman table segment
+  immediately before DC refinement. The decoder accepts that sequence
+  only where the scan uses raw bits. The same fix applies to thumbnails.
+- The viewer repaints the maximized window and toolbar before opening
+  the first photo, clearing stale button outlines during a slow load.
+
+Run Setup to update the optional Explorer thumbnail provider. Existing
+format selections and the installation folder are preserved on upgrade.
+
 ### HEIC compatibility in 0.0.7.2
 
-This update fixes iPhone photos that failed to open when the Apple HDR
+Version 0.0.7.2 fixed iPhone photos that failed to open when the Apple HDR
 gain map was stored as a separate grid of monochrome HEVC tiles. The
 viewer, image properties and Explorer thumbnails validate the grid
 descriptor, tile geometry, dependencies and channel layout before using

@@ -13,6 +13,7 @@ class ThumbnailPermit {
     friend class ThumbnailAdmission;
 public:
     ThumbnailPermit()=default;
+    explicit operator bool() const noexcept{return owner_!=nullptr;}
     ~ThumbnailPermit();
     ThumbnailPermit(const ThumbnailPermit&)=delete;
     ThumbnailPermit& operator=(const ThumbnailPermit&)=delete;
@@ -36,6 +37,8 @@ public:
     ThumbnailAdmission& operator=(const ThumbnailAdmission&)=delete;
     ThumbnailPermit acquire(std::chrono::milliseconds timeout=std::chrono::seconds(5),
         ThumbnailCancellation cancellation={});
+    // Never queue a helper behind a request that already owns a permit.
+    ThumbnailPermit try_acquire_spare();
     ThumbnailAdmissionStats stats() const;
 };
 } // namespace cpv

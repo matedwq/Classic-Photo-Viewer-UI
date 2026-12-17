@@ -2,6 +2,7 @@
 #include "thumbnail_core.hpp"
 #include <string_view>
 namespace cpv {
+class ThumbnailAdmission;
 struct ThumbnailDecodeInfo {
     std::string_view format,path;
     std::uint32_t source_width{},source_height{},decoded_width{},decoded_height{};
@@ -17,5 +18,5 @@ struct DecodedThumbnail {ThumbnailBitmap bitmap;ThumbnailDecodeInfo info;};
 // This is thumbnail extraction, not validation of every unselected frame.
 DecodedThumbnail decode_thumbnail(std::span<const std::uint8_t> bytes,
     std::uint32_t requested_edge,const ThumbnailLimits& limits={},
-    ThumbnailCancellation cancellation={});
+    ThumbnailCancellation cancellation={},ThumbnailAdmission* host=nullptr);
 } // namespace cpv

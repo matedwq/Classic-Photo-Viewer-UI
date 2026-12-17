@@ -1,4 +1,5 @@
 #include "heif_icc.hpp"
+#include "heif_parallel.hpp"
 #include "heif_direct.hpp"
 #include <algorithm>
 #include <array>
@@ -72,7 +73,7 @@ std::uint8_t encode(double v){
     return lut[unsigned(std::clamp(v,0.,1.)*32768+.5)];
 }
 }
-void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile){
+void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned workers){
     if(!profile)return;
     const auto& range=profile->profile;
     check(range.offset<=bytes.size()&&range.size<=bytes.size()-range.offset&&range.size<=4*1024*1024);
@@ -107,10 +108,15 @@ void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile){
     }
     for(double x:white)check(std::abs(x-1)<.025);
     check(im.pixels.size()%4==0);
-    for(std::size_t i=0;i<im.pixels.size();i+=4){
-        auto p=im.pixels.data()+i;
-        const auto& r=linear[0][p[2]];const auto& g=linear[1][p[1]];const auto& blue=linear[2][p[0]];
-        for(unsigned j=0;j<3;++j)p[2-j]=encode(r[j]+g[j]+blue[j]);
-    }
+    constexpr std::size_t chunk=4*65536;
+    if(im.pixels.size()<4*512*1024)workers=1;
+    heif_parallel_for(0,(im.pixels.size()+chunk-1)/chunk,workers,[&](std::size_t part){
+        const auto end=std::min(im.pixels.size(),(part+1)*chunk);
+        for(std::size_t i=part*chunk;i<end;i+=4){
+            auto p=im.pixels.data()+i;
+            const auto& r=linear[0][p[2]];const auto& g=linear[1][p[1]];const auto& blue=linear[2][p[0]];
+            for(unsigned j=0;j<3;++j)p[2-j]=encode(r[j]+g[j]+blue[j]);
+        }
+    });
 }
 }

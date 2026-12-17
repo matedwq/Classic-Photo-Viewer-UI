@@ -130,8 +130,12 @@ void HevcQpState::consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,c
                 block.coefficients.reserve(residual->coefficients.size());
                 unsigned i=0;
                 for(int v:residual->coefficients){
-                    unsigned w=cfg_.weights?cfg_.weights->weight(comp,block.log2_size,i):16;
-                    block.coefficients.push_back(inverse_quant(v,block.effective_qp,block.log2_size,cfg_.bit_depth,w));
+                    // Zero stays zero for every QP and scaling matrix.
+                    if(!v)block.coefficients.push_back(0);
+                    else{
+                        unsigned w=cfg_.weights?cfg_.weights->weight(comp,block.log2_size,i):16;
+                        block.coefficients.push_back(inverse_quant(v,block.effective_qp,block.log2_size,cfg_.bit_depth,w));
+                    }
                     ++i;
                 }
                 callback(block);

@@ -1,6 +1,7 @@
 #pragma once
 #include "hevc_tu.hpp"
 #include <optional>
+#include <span>
 namespace cpv {
 enum class HevcScan:unsigned {diagonal,horizontal,vertical};
 struct HevcCoeffPos {unsigned x{},y{};bool operator==(const HevcCoeffPos&)const=default;};
@@ -13,7 +14,7 @@ HevcScan hevc_intra_scan(unsigned log2_size,unsigned mode);
 HevcScan hevc_intra_scan_420(unsigned log2_size,unsigned mode,unsigned component);
 unsigned hevc_last_context_index(unsigned log2_size,unsigned component,unsigned prefix_bin);
 // Ascending grouped scan, each 4x4 group contiguous.
-std::vector<HevcCoeffPos> hevc_coefficient_scan(unsigned log2_size,HevcScan scan);
+std::span<const HevcCoeffPos> hevc_coefficient_scan(unsigned log2_size,HevcScan scan);
 struct HevcLastCoeff {
     unsigned component{},log2_size{};
     HevcScan scan{};
