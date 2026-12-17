@@ -1,12 +1,14 @@
 # Classic Photo Viewer UI — CURRENT STATE
 
-## 0.0.8 in development — Canon CR2
+## 0.0.8 Stable — 2026-12-17
 
-[Windows x64 test viewer](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50113439040/artifacts/17144616387) · [Checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50113439040) · [Profiles and limits](P4_2_CAMERA_RAW.md)
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.8) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/b04cea1eefbe4e9cbb7532eb737557403521e3e147fe5a7dd7b1bb82631d0d96)
 
-The first two profiles decode full-size Bayer CR2 files from the Canon
-EOS 350D DIGITAL and EOS 5D Mark II. Camera RAW work continues on this
-branch. The latest stable release remains 0.0.7.4.
+Native CR2, CR3, NEF, NRW, ARW, RAF, ORF, RW2, PEF and SRW support now
+covers 334 profiles. The viewer develops the sensor image. The Explorer
+provider can use an embedded preview. All 1,000 public originals passed
+the sensor, display and Properties checks. One 64 MiB shell limit rejection
+was expected. [Test results and camera list](P4_2_CAMERA_RAW.md)
 
 ## 0.0.7.4 Stable — 2026-12-17
 
