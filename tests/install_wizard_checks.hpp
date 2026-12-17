@@ -55,19 +55,20 @@ inline INT_PTR CALLBACK dispatch(HWND window,UINT message,WPARAM wp,LPARAM lp){
             if(cpv::registered_formats[i].extension==L".jpg")jpg=i;
         }
         auto count_text=[&]{wchar_t t[80]{};GetDlgItemTextW(window,count_id,t,80);return std::wstring(t);};
-        check(count_text()==L"17 of 17 selected","Initial format count");
+        const auto count_suffix=L" of "+std::to_wstring(count)+L" selected";
+        check(count_text()==std::to_wstring(count)+count_suffix,"Initial format count");
         grid();
         screenshot(L"associations.bmp");
         check(ListView_EnsureVisible(list,count-1,FALSE)!=FALSE,"last extension reachable by scrolling");
         check(jpg>=0,"Missing JPG entry");
         click(clear_all);
         for(int i=0;i<count;++i)check(!ListView_GetCheckState(list,i),"Clear all");
-        check(count_text()==L"0 of 17 selected","Cleared count");
+        check(count_text()==L"0"+count_suffix,"Cleared count");
         click(select_all);
         for(int i=0;i<count;++i)check(ListView_GetCheckState(list,i)!=FALSE,"Select all");
         click(clear_all);
         ListView_SetCheckState(list,jpg,TRUE);
-        check(count_text()==L"1 of 17 selected","One selection count");
+        check(count_text()==L"1"+count_suffix,"One selection count");
         click(back_id);
         check(!visible(formats_list)&&visible(next_id),"Back to folder");
         GetDlgItemTextW(window,folder_path,original,256);
