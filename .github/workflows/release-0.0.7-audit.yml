@@ -1,0 +1,98 @@
+name: Audit candidate Classic Photo Viewer 0.0.7
+on:
+  push:
+    branches: [P4.1_native_dng]
+    paths: ['.github/workflows/release-0.0.7-audit.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: cpv-audit-0-0-7
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.repository == 'matedwq/Classic-Photo-Viewer-UI' && contains(github.event.head_commit.message, '[audit 0.0.7]')
+    runs-on: windows-2022
+    timeout-minutes: 35
+    env:
+      CPV_SOURCE: release-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout exact SHA-256 revision
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-ExecutionPolicy -List | Format-Table -AutoSize | Out-Host
+          function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+          Invoke-GitChecked --version
+          New-Item -ItemType Directory -Path $env:CPV_SOURCE -Force | Out-Null
+          Invoke-GitChecked init --object-format=sha256 $env:CPV_SOURCE
+          Set-Location $env:CPV_SOURCE
+          $format = Invoke-GitChecked rev-parse --show-object-format
+          if ($format -ne 'sha256') { throw 'Expected SHA-256 object format' }
+          $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+          Write-Output "::add-mask::$auth"
+          try {
+            $env:GIT_CONFIG_COUNT = '1'
+            $env:GIT_CONFIG_KEY_0 = 'http.extraheader'
+            $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+            Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+          } finally {
+            Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+            Remove-Variable auth -ErrorAction SilentlyContinue
+          }
+          Invoke-GitChecked checkout --detach FETCH_HEAD
+          $actual = Invoke-GitChecked rev-parse HEAD
+          Write-Output "Expected: $env:GITHUB_SHA"
+          Write-Output "Actual:   $actual"
+          if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: ClassicPhotoViewer-qualified-source
+          run-id: 49975579510
+          github-token: ${{ github.token }}
+          path: ${{ env.CPV_SOURCE }}/qualified
+      - name: Verify source, binaries, release plan and embedded artwork
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Hash-File([string]$Name) { (Get-FileHash -LiteralPath (Join-Path .\qualified $Name) -Algorithm SHA256).Hash.ToLowerInvariant() }
+          $params = @{
+            Version = '0.0.7'
+            QualifiedRun = '49975579510'
+            QualifiedRevision = 'f31f41337e9e5df0be23d44a34957a1e65b5b6ef84d723728d17bf3296d43956'
+            PreviousMain = '9ee844a4caf9aace3cb3d236475511a3abc036a6c349d4572ca3210cb5ba0fc7'
+            ExpectedSourceManifestSHA256 = Hash-File 'source-manifest.json'
+            ExpectedExeSHA256 = Hash-File 'ClassicPhotoViewer.exe'
+            ExpectedSetupSHA256 = Hash-File 'ClassicPhotoViewerSetup.exe'
+            ExpectedThumbnailSHA256 = Hash-File 'ClassicPhotoThumbnail.dll'
+            ArtifactDirectory = (Resolve-Path .\qualified).Path
+          }
+          $exe=[IO.File]::ReadAllBytes((Join-Path $params.ArtifactDirectory 'ClassicPhotoViewer.exe'))
+          $hash=[Security.Cryptography.SHA256]::Create()
+          $codec=[Text.Encoding]::GetEncoding(28591)
+          $raw=$codec.GetString($exe)
+          $sig=$codec.GetString([byte[]](137,80,78,71,13,10,26,10))
+          $pos=0
+          $found=0
+          while (($pos=$raw.IndexOf($sig,$pos,[StringComparison]::Ordinal)) -ge 0) {
+            $start=$pos-844
+            if ($start -ge 0 -and $start+799847 -le $exe.Length -and [BitConverter]::ToUInt32($exe,$start) -eq 844 -and [BitConverter]::ToUInt32($exe,($pos-4)) -eq 799847) {
+              $d=[BitConverter]::ToString($hash.ComputeHash($exe,$start,799847)).Replace('-','').ToLowerInvariant()
+              if ($d -eq '4b751cb272c2c3f00c8540d5a0463b24c318ff55c155b34e18e39a68e622e142') { $found++ }
+            }
+            $pos++
+          }
+          $hash.Dispose()
+          if ($found -ne 1) { throw 'The 210 images differ from the independently checked C++ output' }
+          & .\tests\publish_integration.ps1 @params -PlanOnly
+          $result = Join-Path $env:GITHUB_WORKSPACE 'publish-stable-result.json'
+          $plan=Get-Content $result -Raw | ConvertFrom-Json
+          if ($plan.status -cne 'READY' -or $plan.source_files -ne 331 -or $plan.source_artifact_digest -cne 'sha256:590d0bb80d74ed9c7843010de90355cedbbc9e45667fe83440fde152e9cb6d5a' -or $plan.assets.Count -ne 5) { throw 'Unexpected release evidence' }
+          $pins=$plan | Select-Object tree,commit,source_files,source_artifact_digest,source_manifest_sha256,exe_sha256,setup_sha256,thumbnail_sha256,exe_bytes,setup_bytes,thumbnail_bytes
+          Write-Output ('VERIFIED_PINS '+($pins | ConvertTo-Json -Compress))
+          foreach ($asset in $plan.assets) { Write-Output ('VERIFIED_FILE '+($asset | ConvertTo-Json -Compress)) }
