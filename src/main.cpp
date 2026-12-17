@@ -1,3 +1,4 @@
+#include "jxl.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
@@ -88,8 +89,9 @@ UINT_PTR animationTimer=0;
 // All three native animation codecs expose the same playback operations. Keep a single
 // timer/rotation lifecycle, without changing either codec's loop semantics.
 class ViewerPlayback {
-    std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback> model_;
+    std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback,cpv::JxlPlayback> model_;
 public:
+    explicit ViewerPlayback(cpv::JxlPlayback&& j):model_(std::move(j)){}
     explicit ViewerPlayback(cpv::Apng a):model_(std::in_place_type<cpv::ApngPlayback>,std::move(a)){}
     explicit ViewerPlayback(cpv::Gif g):model_(std::in_place_type<cpv::GifPlayback>,std::move(g)){}
     explicit ViewerPlayback(cpv::WebpAnimation a):model_(std::in_place_type<cpv::WebpPlayback>,std::move(a)){}
@@ -513,7 +515,11 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
-        if(cpv::has_apng_control(data)){
+        if(cpv::has_jxl_signature(data)){
+            cpv::JxlPlayback j(data);
+            if(j.finished())next=j.release_image();
+            else {pending=std::make_unique<ViewerPlayback>(std::move(j));next=pending->image();}
+        }else if(cpv::has_apng_control(data)){
             pending=std::make_unique<ViewerPlayback>(cpv::decode_apng(data));next=pending->image();
         }else if(cpv::has_gif_signature(data)){
             pending=std::make_unique<ViewerPlayback>(cpv::decode_gif(data));next=pending->image();

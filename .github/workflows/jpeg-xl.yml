@@ -1,0 +1,72 @@
+name: Native JPEG XL independent verification
+on:
+  push:
+    branches: [P3.4_native_jxl]
+    paths: ['src/jxl*', 'tests/jxl*', '.github/workflows/jpeg-xl.yml']
+permissions:
+  contents: read
+env:
+  CPV_SOURCE: jxl-${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  oracle:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout exact SHA-256 revision
+        shell: bash
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git --version
+          mkdir -p "$CPV_SOURCE"
+          git init --object-format=sha256 "$CPV_SOURCE"
+          cd "$CPV_SOURCE"
+          test "$(git rev-parse --show-object-format)" = sha256
+          auth=$(printf 'x-access-token:%s' "$CPV_TOKEN" | base64 | tr -d '\r\n')
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach "$GITHUB_SHA"
+          actual=$(git rev-parse HEAD)
+          echo "Expected: $GITHUB_SHA"
+          echo "Actual:   $actual"
+          test "$actual" = "$GITHUB_SHA"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
+      - name: Install test-only JPEG XL tools
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -y -o Acquire::Retries=3 install libjxl-dev pkg-config
+      - name: Generate independent JPEG XL references
+        shell: bash
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          set -eu
+          pkg-config --modversion libjxl
+          g++ -std=c++17 -O2 tests/jxl_oracle.cpp -o jxl_oracle $(pkg-config --cflags --libs libjxl)
+          ./jxl_oracle jxl-reference
+          cd jxl-reference
+          sha256sum *.jxl *.rgba manifest.txt > hashes.txt
+      - name: JPEG XL pixel and animation qualification on Linux
+        shell: bash
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          set -eu
+          g++ -std=c++23 -O2 -Isrc src/jxl*.cpp tests/jxl_verify.cpp -o jxl_verify
+          ./jxl_verify jxl-reference
+      - name: JPEG XL ASan UBSan and leak qualification
+        shell: bash
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          set -eu
+          export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
+          export UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+          g++ -std=c++23 -O1 -g -Isrc -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -c src/jxl*.cpp
+          g++ -std=c++23 -O1 -g -Isrc -fsanitize=address,undefined -fno-sanitize-recover=all jxl*.o tests/jxl_verify.cpp -o jxl_verify_san
+          ./jxl_verify_san jxl-reference
+          g++ -std=c++23 -O1 -g -Isrc -fsanitize=address,undefined -fno-sanitize-recover=all -DCPV_JXL_CORE_ONLY jxl*.o tests/jxl_tests.cpp -o jxl_core_san
+          ./jxl_core_san
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JXL-reference-fixtures
+          path: ${{ env.CPV_SOURCE }}/jxl-reference
+          if-no-files-found: error

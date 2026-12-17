@@ -33,7 +33,11 @@ struct Bits {
         return x;
     }
     void align(){require(!get(unsigned(-pos&7)),"Invalid JPEG XL alignment");}
-    void end(){align();require(pos==data.size()*8,"Unused JPEG XL section data");}
+    void end(bool padding=true){
+        align();
+        if(padding)while(pos<data.size()*8)require(!get(8),"Invalid JPEG XL section padding");
+        require(pos==data.size()*8,"Unused JPEG XL codestream data");
+    }
     unsigned choice(Field a,Field b,Field c,Field d){
         Field f[]={a,b,c,d};auto k=f[get(2)];return k.base+get(k.bits);
     }
@@ -127,5 +131,6 @@ struct Reader {
     Frame frame();
     Image image(const Frame&);
 };
+Image colorDisplay(const JxlInfo&,const Planes&);
 Image vardct(const Frame&,const JxlInfo&,Bits&,const std::array<float,3>&);
 }

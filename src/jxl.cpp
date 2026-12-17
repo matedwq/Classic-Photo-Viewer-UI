@@ -1,4 +1,5 @@
 #include "jxl_internal.hpp"
+#include <numeric>
 namespace cpv {
 namespace {
 constexpr uint8_t magic[]={0,0,0,12,74,88,76,32,13,10,135,10};
@@ -97,6 +98,7 @@ Reader::Reader(Bytes src):bits{unpack(src,assembled)}{
         }
         if(extra&&!b.get()){
             float peak=b.half(),black=b.half();b.get();float knee=b.half();
+            info.peak=peak;
             require(peak>0&&black>=0&&black<=peak&&knee>=0,"JPEG XL tone mapping");
         }
         b.extensions();
@@ -139,7 +141,21 @@ Frame Reader::frame(){
     f.gx=(f.w+f.group-1)/f.group;f.gy=(f.h+f.group-1)/f.group;
     f.lx=(f.gx+7)/8;f.ly=(f.gy+7)/8;
     unsigned entries=f.count()==1?1:2+f.count()+f.lfCount();
-    require(!b.get(),"JPEG XL permuted directory");
+    List<unsigned> order;
+    if(b.get()){
+        Model m(b,8);Stream reader(b,m);
+        unsigned n=reader.take(std::min<unsigned>(std::bit_width(entries),7));
+        require(n<=entries&&entries<=8192,"JPEG XL directory permutation size");
+        List<unsigned> available(entries);std::iota(available.begin(),available.end(),0u);
+        unsigned index=0;
+        for(unsigned i=0;i<n;++i){
+            index=reader.take(std::min<unsigned>(std::bit_width(index),7));
+            require(index<available.size(),"Invalid JPEG XL directory index");
+            order.push_back(available[index]);available.erase(available.begin()+index);
+        }
+        order.insert(order.end(),available.begin(),available.end());
+        reader.finish();
+    }
     b.align();
     List<unsigned> lengths(entries);
     for(auto& n:lengths)n=b.choice({0,10},{1024,14},{17408,22},{4211712,30});
@@ -147,6 +163,10 @@ Frame Reader::frame(){
     for(auto n:lengths){
         require(n<=b.data.size()-b.pos/8,"Truncated JPEG XL section");
         f.sections.push_back(b.data.subspan(b.pos/8,n));b.pos+=size_t(n)*8;
+    }
+    if(!order.empty()){
+        auto sections=f.sections;
+        for(unsigned i=0;i<entries;i++)f.sections[i]=sections[order[i]];
     }
     require(!f.sections.front().empty(),"Missing JPEG XL global data");
     return f;
@@ -181,7 +201,7 @@ Image Reader::image(const Frame& f){
     if(!b.get())for(auto& v:dq){v=b.half();require(v>0,"JPEG XL dequant scale");}
     if(!f.modular)return vardct(f,info,b,dq);
     require(!info.xyb&&!f.gab&&!f.epf,"JPEG XL modular colour transform or filter");
-    require(info.transfer==13&&info.primaries==1,"JPEG XL transfer function");
+
     std::unique_ptr<Tree> tree;
     if(b.get())tree=std::make_unique<Tree>(b);
     unsigned channels=(info.gray?1:3)+unsigned(info.alpha!=0);
@@ -195,6 +215,7 @@ Image Reader::image(const Frame& f){
     main.invert(p,info.depth);
     require(p.size()==channels,"Invalid JPEG XL color channels");
     for(auto& plane:p)require(plane.data.size()==size_t(f.w)*f.h,"JPEG XL plane length");
+    if(info.transfer!=13||info.primaries!=1)return colorDisplay(info,p);
     Image im{f.w,f.h,{}};im.pixels.resize(size_t(f.w)*f.h*4);
     for(size_t i=0;i<p[0].data.size();++i){
         uint8_t a=info.alpha?normalized(p.back().data[i],info.alpha):255;
@@ -211,10 +232,8 @@ Image Reader::image(const Frame& f){
 JxlInfo jxl_info(std::span<const uint8_t> b){
     jxl::Reader r(b);r.frame();return r.info;
 }
-Image decode_jxl(std::span<const uint8_t> b){
-    jxl::Reader r(b);auto f=r.frame();
-    jxl::require(f.last&&!r.info.animated,"JPEG XL animation");
-    r.bits.end();auto src=r.image(f);auto o=r.info.orientation;
+namespace {
+Image oriented(Image src,unsigned o){
     if(o==1)return src;
     Image dst{src.width,src.height,{}};dst.pixels.resize(src.pixels.size());
     if(o>=5)std::swap(dst.width,dst.height);
@@ -225,5 +244,37 @@ Image decode_jxl(std::span<const uint8_t> b){
         std::copy_n(src.pixels.data()+4*(y*src.width+x),4,dst.pixels.data()+4*(v*dst.width+u));
     }
     return dst;
+}
+}
+JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster){
+    jxl::Reader r(bytes);
+    const auto& j=r.info;loops_=j.loops;
+    const auto area=uint64_t(j.width)*j.height;
+    for(unsigned frame=0;;++frame){
+        jxl::require(frame<512&&(!j.animated||area*(frame+1)<=67108864),"JPEG XL animation work limit");
+        auto f=r.frame();
+        jxl::require(j.animated||f.last,"JPEG XL reference frame");
+        if(!poster||frames_.empty()){
+            auto im=r.image(f);
+            if(f.duration||f.last){
+                frames_.push_back(oriented(std::move(im),j.orientation));
+                double ms=1000.*f.duration*j.den/j.tps;
+                delays_.push_back(uint32_t(std::clamp(ms+.5,10.,3600000.)));
+            }
+        }
+        if(f.last)break;
+    }
+    r.bits.end(false);
+    done_=frames_.size()==1;
+}
+bool JxlPlayback::advance()noexcept{
+    if(done_)return false;
+    if(current_+1<frames_.size()){++current_;return true;}
+    ++plays_;
+    if(loops_&&plays_>=loops_){done_=true;return false;}
+    current_=0;return true;
+}
+Image decode_jxl(std::span<const uint8_t> b){
+    return JxlPlayback(b,true).release_image();
 }
 }

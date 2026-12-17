@@ -6,6 +6,25 @@ struct JxlInfo {
     bool gray{},xyb{true},animated{},modular{},associated{};
     unsigned transfer{13},primaries{1},tps{100},den{1},loops{};
     bool timecodes{};
+    float peak{255};
+};
+class JxlPlayback {
+    std::vector<Image> frames_;
+    std::vector<std::uint32_t> delays_;
+    std::size_t current_{};
+    std::uint64_t plays_{};
+    unsigned loops_{};
+    bool done_{};
+public:
+    explicit JxlPlayback(std::span<const std::uint8_t> bytes,bool poster=false);
+    const Image& image()const noexcept{return frames_[current_];}
+    Image release_image(){return std::move(frames_[current_]);}
+    std::size_t index()const noexcept{return current_;}
+    std::size_t count()const noexcept{return frames_.size();}
+    std::uint64_t completed_plays()const noexcept{return plays_;}
+    bool finished()const noexcept{return done_;}
+    std::uint32_t delay_ms()const noexcept{return delays_[current_];}
+    bool advance()noexcept;
 };
 bool has_jxl_signature(std::span<const std::uint8_t>) noexcept;
 JxlInfo jxl_info(std::span<const std::uint8_t>);

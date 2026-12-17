@@ -58,6 +58,47 @@ uint8_t srgb(float x){
     return uint8_t(std::min(255.f,.5f+255*(x<=.0031308f?12.92f*x:1.055f*std::pow(x,1.f/2.4f)-.055f)));
 }
 }
+// Convert the enumerated D65 encodings to the viewer's SDR sRGB target.
+// PQ and HLG share a hue-preserving shoulder above diffuse white.
+Image colorDisplay(const JxlInfo& j,const Planes& planes){
+    Image out{j.width,j.height,{}};out.pixels.resize(size_t(j.width)*j.height*4);
+    auto linear=[&](float t){
+        switch(j.transfer){
+        case 8:return t;
+        case 13:return t<=.04045f?t/12.92f:std::pow((t+.055f)/1.055f,2.4f);
+        case 1:return t<.081f?t/4.5f:std::pow((t+.099f)/1.099f,1/.45f);
+        case 17:return std::pow(t,2.6f);
+        case 16:{
+            double u=std::pow(double(t),32./2523);
+            return float(10000./203*std::pow(std::max(0.,u-3424./4096)/(2413./128-2392./128*u),16384./2610));
+        }
+        case 18:return t<=.5f?t*t/3:(std::exp((t-.55991073f)/.17883277f)+.28466892f)/12;
+        default:throw std::runtime_error("Unsupported JPEG XL transfer");
+        }
+    };
+    auto sample=[](int v,unsigned depth){return std::clamp(float(v)/float((1u<<depth)-1),0.f,1.f);};
+    for(size_t i=0;i<out.pixels.size()/4;i++){
+        float alpha=j.alpha?sample(planes.back().data[i],j.alpha):1.f;
+        Pixel rgb{};
+        for(unsigned c=0;c<3;c++){
+            float t=sample(planes[j.gray?0:c].data[i],j.depth);
+            if(j.associated&&alpha>0)t=std::min(1.f,t/alpha);
+            rgb[c]=linear(t);
+        }
+        auto [r,g,b]=rgb;
+        if(j.primaries==9)rgb={1.660491f*r-.587641f*g-.07285f*b,-.12455f*r+1.13290f*g-.00835f*b,-.018151f*r-.100579f*g+1.11873f*b};
+        if(j.primaries==11)rgb={1.22494f*r-.22494f*g,-.042057f*r+1.042057f*g,-.019638f*r-.078636f*g+1.098274f*b};
+        float scale=1;
+        if(j.transfer==16||j.transfer==18){
+            float luma=std::max(0.f,.2126f*rgb[0]+.7152f*rgb[1]+.0722f*rgb[2]);
+            if(j.transfer==18)scale=1000.f/203*std::pow(luma,.2f);
+            scale/=1+scale*luma;
+        }
+        for(unsigned c=0;c<3;c++)out.pixels[4*i+2-c]=srgb(rgb[c]*scale);
+        out.pixels[4*i+3]=uint8_t(alpha*255+.5f);
+    }
+    return out;
+}
 Image display(Grid& grid,const Frame& f,const JxlInfo& info,const Plane* alpha,const List<float>& strength){
     unsigned w=(f.w+7)&~7u,h=(f.h+7)&~7u;
     filter(grid,int(w),int(h),f,strength);
