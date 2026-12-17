@@ -5,6 +5,7 @@ name: HEIC Windows UI and all-users upgrade
     - P4.1.1_heic
     paths:
     - .github/workflows/release-heic-machine.yml
+    - CMakeLists.txt
     - tests/machine_install.ps1
     - tests/dialog_geometry.hpp
 concurrency:
