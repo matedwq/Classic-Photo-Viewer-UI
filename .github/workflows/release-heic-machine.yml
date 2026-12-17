@@ -16,6 +16,7 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: read
+  actions: read
 env:
   CPV_SOURCE: integration-${{ github.run_id }}-${{ github.run_attempt }}
 jobs:
@@ -141,6 +142,25 @@ jobs:
         $p=Start-Process -FilePath (Join-Path $PWD.Path 'build\Release\cpv_visual_probe.exe') -ArgumentList @(('"'+$out+'"')) -Wait -PassThru
         if (Test-Path (Join-Path $out 'visual_report.txt')) { Get-Content (Join-Path $out 'visual_report.txt') }
         if ($p.ExitCode -ne 0) { throw "Viewer UI probe failed: $($p.ExitCode)" }
+    - uses: actions/download-artifact@v4
+      if: contains(github.event.head_commit.message, '[properties replay]')
+      with:
+        github-token: ${{ github.token }}
+        run-id: 50077527127
+        name: Properties-corpus-Linux-0.0.5-RC
+        path: ${{ env.CPV_SOURCE }}/build/properties-replay
+    - name: Replay the 25-image Properties regression including AVIF grid
+      if: contains(github.event.head_commit.message, '[properties replay]')
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        $ErrorActionPreference='Stop'
+        $dir=Join-Path $PWD.Path 'build/properties-replay'
+        $out=Join-Path $PWD.Path 'build/inspection-replay.txt'
+        $exe=Join-Path $PWD.Path 'build/Release/cpv_visual_probe.exe'
+        $p=Start-Process -FilePath $exe -ArgumentList @('--inspection-gui',('"'+$dir+'"'),('"'+$out+'"')) -Wait -PassThru
+        if (Test-Path -LiteralPath $out) { Get-Content -LiteralPath $out }
+        if ($p.ExitCode -ne 0) { throw "Properties replay failed: $($p.ExitCode)" }
     - name: Compare standalone viewer startup on the same Windows runner
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
@@ -209,6 +229,7 @@ jobs:
       with:
         name: Windows-native-UI-evidence
         path: |-
+          ${{ env.CPV_SOURCE }}/build/inspection-replay.txt
           ${{ env.CPV_SOURCE }}/build/startup.csv
           ${{ env.CPV_SOURCE }}/build/focused-tests.xml
           ${{ env.CPV_SOURCE }}/build/viewer-pe.json

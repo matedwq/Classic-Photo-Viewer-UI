@@ -367,6 +367,11 @@ inline void layout(HWND dlg,Context& c){
     const int listTop=top+c.row;
     auto move=[&](int id,int x,int y,int cw,int ch){if(auto child=GetDlgItem(dlg,id))MoveWindow(child,x,y,std::max(1,cw),std::max(1,ch),TRUE);};
     auto list=GetDlgItem(dlg,Rows);
+    // A fixed-height list may gain a vertical scrollbar when its font
+    // changes. Set the final height before inserting rows or measuring
+    // the client width used by both the header and the data columns.
+    if(!c.checksums&&SendMessageW(list,LB_GETITEMHEIGHT,0,0)!=c.row)
+        SendMessageW(list,LB_SETITEMHEIGHT,0,c.row);
     move(Rows,m,listTop,tableW,std::max(1,bottom-listTop));
     RECT lr{};GetClientRect(list,&lr);
     const int usable=std::max(1,int(lr.right));
@@ -380,10 +385,10 @@ inline void layout(HWND dlg,Context& c){
     if(c.published&&c.job){
         SendMessageW(list,WM_SETREDRAW,FALSE,0);
         const auto& rows=c.job->result.rows;
-        if(c.checksums)prepare_checksum_rows(dlg,c,usable);
         if(c.checksums){
+            prepare_checksum_rows(dlg,c,usable);
             for(std::size_t i=0;i<rows.size();++i)SendMessageW(list,LB_SETITEMHEIGHT,i,row_height(c,rows[i],usable));
-        }else SendMessageW(list,LB_SETITEMHEIGHT,0,c.row);
+        }
         SendMessageW(list,WM_SETREDRAW,TRUE,0);
         if(c.checksums){
             for(int i=0;i<5;++i){
@@ -561,7 +566,9 @@ inline bool geometry_ok(HWND dlg,Context& c,DialogProbe& probe){
     }
     ok=ok&&uniformOk;
     ok=ok&&!(GetWindowLongPtrW(dlg,GWL_STYLE)&WS_THICKFRAME)&&!IsWindowVisible(GetDlgItem(dlg,Value));
-    ok=ok&&c.column==lr.right*(c.checksums?21:43)/100;
+    const int expectedColumn=lr.right*(c.checksums?21:43)/100;
+    if(c.column!=expectedColumn)probe.diagnostics+=" column="+std::to_string(c.column)+"/"+std::to_string(expectedColumn);
+    ok=ok&&c.column==expectedColumn;
     ok=ok&&buttonsOk;
     probe.diagnostics+=" titleIcon="+std::to_string(titleOk)+", copyVisual="+std::to_string(buttonsOk);
     probe.diagnostics+=" fontHeight="+std::to_string(c.line)+", rowHeight="+std::to_string(c.row)+", dpi="+std::to_string(c.dpi)+", geometry="+std::to_string(ok);
