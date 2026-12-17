@@ -6,6 +6,7 @@
 #include "image_decode.hpp"
 #include "image_properties.hpp"
 #include "thumbnail_decode.hpp"
+#include "thumbnail_test_fixtures.hpp"
 #endif
 #include <algorithm>
 #include <cmath>
@@ -93,7 +94,51 @@ void lossless(){
         check(false);
     }
 }
+void calibration(){
+    auto s=raw::unpack_dng(fixture(true,12,0,1));
+    s.bayer=false;s.samples.assign(20,1);
+    s.samples[0]=4095;s.samples[4]=2048;s.samples[15]=1024;
+    // TL, TR, BL, BR corners under all eight TIFF orientations.
+    const unsigned corners[8][4]={{255,188,137,0},{188,255,0,137},{0,137,188,255},{137,0,255,188},
+        {255,137,188,0},{137,255,0,188},{0,188,137,255},{188,0,255,137}};
+    for(unsigned o=1;o<=8;++o){
+        s.orientation=o;auto image=raw::render(s);
+        unsigned k=0;
+        for(auto p:{0u,image.width-1,20-image.width,19u}){
+            check(std::abs(int(image.pixels[p*4])-int(corners[o-1][k++]))<=1);
+        }
+    }
+    s.orientation=1;s.x=1;s.w=3;s.y=1;s.h=2;
+    s.samples[6]=101;s.samples[7]=101;
+    s.delta_h={0,100,0,0,0};s.delta_v={0,0,0,0};
+    auto cropped=raw::render(s);
+    check(cropped.width==3&&cropped.height==2&&cropped.pixels[0]==0&&cropped.pixels[4]>0);
+    s=raw::unpack_dng(fixture(true,12,0,1));s.camera.neutral={1,.5,.25};
+    for(unsigned y=0;y<4;++y)for(unsigned x=0;x<5;++x)
+        s.samples[5*y+x]=std::uint16_t(1+(2048>>s.pattern[(y%2)*2+x%2]));
+    auto gray=raw::render(s);
+    for(unsigned i=0;i<gray.pixels.size();++i)if(i%4!=3)check(gray.pixels[i]==188);
+}
+#ifndef CPV_DNG_CORE_ONLY
+void preview(){
+    auto b=fixture(true,8,0,1);
+    unsigned p=unsigned(b.size());
+    auto jpeg=thumbnail_fixture::jpeg(5,4);
+    thumbnail_fixture::le(b,190,p);
+    Writer w{{},true};
+    w.put(6,2);w.field(254,1);w.field(256,5);w.field(257,4);w.field(259,7,3);
+    w.field(273,p+78);w.field(279,unsigned(jpeg.size()));w.put(0,4);
+    b.insert(b.end(),w.bytes.begin(),w.bytes.end());
+    b.insert(b.end(),jpeg.begin(),jpeg.end());
+    check(decode_image(b).pixels==decode_dng(fixture(true,8,0,1)).pixels);
+    auto small=decode_thumbnail(b,4);
+    check(small.info.path=="dng-jpeg-preview"&&small.bitmap.pixels[0]==128);
+    b[p+78]=0;
+    check(decode_thumbnail(b,4).info.path=="dng-native");
+}
+#endif
 int main(){
+    calibration();
     lossless();
     unsigned cases=0;
     for(bool le:{false,true})for(unsigned depth:{8,10,12,14,16})
@@ -112,6 +157,7 @@ int main(){
         auto bad=file;bad[i]=std::uint8_t(val);reject(bad);
     }
 #ifndef CPV_DNG_CORE_ONLY
+    preview();
     auto out=decode_image(file);
     auto thumb=decode_thumbnail(file,8);
     check(thumb.info.format=="DNG"&&thumb.bitmap.pixels==out.pixels);

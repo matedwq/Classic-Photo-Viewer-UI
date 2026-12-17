@@ -1,7 +1,7 @@
 name: Native image qualification
 on:
   push:
-    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P3.4_native_jxl]
+    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P4.1_native_dng]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
@@ -253,14 +253,14 @@ jobs:
             & $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -R '^(native_av1_|native_avif_)'
           } else { & $env:CPV_CTEST --test-dir build -C Release --output-on-failure -E '^native_thumbnail_' }
           exit $LASTEXITCODE
-      - name: Published P6 to P3.4 native upgrade qualification
+      - name: Published P6 to P4.1 native upgrade qualification
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           $ErrorActionPreference='Stop'
           & .\tests\verify_p6_upgrade.ps1 -BaselineDirectory .\build\p6-baseline -InstallerReport .\build\install-qualification\report.json -ReportPath .\build\p6-upgrade.json
-          if (!$?) { throw 'The native installer did not qualify the exact published P6 to P3.4 upgrade' }
+          if (!$?) { throw 'The native installer did not qualify the exact published P6 to P4.1 upgrade' }
       - name: Machine installation and live P6 migration
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
@@ -985,7 +985,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
   portable-codec:
-    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P3.4_native_jxl') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
+    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P4.1_native_dng') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
     runs-on: ubuntu-24.04
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
@@ -1017,13 +1017,13 @@ jobs:
             echo "Invalid or unavailable baseline; classification selects FULL."
           fi
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
-      - name: Prepare independent test tools on the disposable JPEG XL Ubuntu runner
-        if: github.ref_name == 'P3.4_native_jxl' && runner.environment == 'github-hosted'
+      - name: Prepare independent test tools on the disposable DNG Ubuntu runner
+        if: github.ref_name == 'P4.1_native_dng' && runner.environment == 'github-hosted'
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -y -o Acquire::Retries=3 --no-install-recommends install g++-13 python3-pil python3-pip libjxl-dev libwebp-dev libtiff-dev libjpeg-dev libpng-dev libde265-dev libaom-dev pkg-config ninja-build meson
+          sudo apt-get -y -o Acquire::Retries=3 --no-install-recommends install g++-13 python3-pil python3-pip python3-venv libjxl-dev libwebp-dev libtiff-dev libjpeg-dev libpng-dev libde265-dev libaom-dev pkg-config ninja-build meson
           echo "/usr/bin" >> "$GITHUB_PATH"
           echo "CC=gcc-13" >> "$GITHUB_ENV"
           echo "CXX=g++-13" >> "$GITHUB_ENV"
@@ -1072,7 +1072,7 @@ jobs:
           set -euo pipefail
           mode=$(python3 tests/av1_ci_scope.py "$GITHUB_EVENT_NAME") || mode=full
           case "$mode" in fast|full) ;; *) mode=full ;; esac
-          if [[ "$GITHUB_REF_NAME" == P3.4_native_jxl ]]; then mode=full; fi
+          if [[ "$GITHUB_REF_NAME" == P4.1_native_dng ]]; then mode=full; fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "Qualification mode: $mode"
       - working-directory: ${{ env.CPV_SOURCE }}
@@ -1172,6 +1172,35 @@ jobs:
           mapfile -t targets < <(sed -nE 's/^add_executable\((av1_[a-z0-9_]+_tests|avif_[a-z0-9_]+_tests) .*/\1/p' CMakeLists.txt)
           test "${#targets[@]}" -eq 54
           cmake --build build/avif-sanitized --parallel 4 --target "${targets[@]}" avif_sanitize_probe
+      - name: Native DNG sensor and display qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv ../raw-reference-tools
+          ../raw-reference-tools/bin/pip install -q rawpy==0.25.1 tifffile==2025.5.10 pillow==11.3.0
+          mkdir build/raw-oracle
+          cd build/raw-oracle
+          ../../../raw-reference-tools/bin/python ../../tests/dng_reference.py
+          ../dng_compare
+          ../../../raw-reference-tools/bin/python ../../tests/dng_display.py
+      - name: DNG ASan UBSan and leak qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        shell: bash
+        env:
+          ASAN_OPTIONS: halt_on_error=1:abort_on_error=1:detect_leaks=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -euo pipefail
+          cmake --build build/avif-sanitized --parallel 4 --target dng_tests dng_compare
+          ctest --test-dir build/avif-sanitized --output-on-failure --no-tests=error -V -R '^native_dng$'
+          cd build/raw-oracle
+          ../avif-sanitized/dng_compare
+          ../../../raw-reference-tools/bin/python ../../tests/dng_display.py
+          cd ../..
+          rm -r build/raw-oracle
       - name: ASan UBSan and leak qualification of native AV1 and AVIF
         if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
