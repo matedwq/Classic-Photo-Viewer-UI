@@ -365,7 +365,9 @@ AssociationSet owned_associations(const State& state){
 }
 void validate_owned_state(const State& state,const fs::path& root){
     const auto selected=owned_associations(state);
-    if(state.associations!=selected.any()||(state.schema==1&&state.associations&&!selected.all()))
+    auto expected=all_associations();
+    if(state.version<Version{0,0,6,0})expected.reset(cpv::registered_formats.size()-1);
+    if(state.associations!=selected.any()||(state.schema==1&&state.associations&&selected!=expected))
         fail("Invalid association inventory in installation state");
     for(const auto& extension:state.thumbnail_extensions)if(!cpv::registered_extension(extension))fail("Ownership state contains an unsupported thumbnail extension");
     if(!equal_path(fs::path(state.directory),root)||state.registry!=registration(root,state.version,state.owner,state.associations,state.components,state.thumbnail_extensions,state.schema,selected))fail("Installation ownership state does not match this application and directory");

@@ -18,7 +18,7 @@ foreach ($name in @('LICENSE','.gitignore')) {
     Copy-Item -LiteralPath (Join-Path $repo $name) -Destination (Join-Path $source $name)
 }
 $cmake = [IO.File]::ReadAllText((Join-Path $repo 'CMakeLists.txt')).Replace([string][char]13,'')
-if ($cmake -notmatch 'project\(ClassicPhotoViewer VERSION ([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+) LANGUAGES CXX\)') { throw 'Expected dedicated four-component version' }
+if ($cmake -notmatch 'project\(ClassicPhotoViewer VERSION ([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?) LANGUAGES CXX\)') { throw 'Expected release version' }
 $version=$Matches[1]
 Copy-Item -LiteralPath (Join-Path $repo "docs/RELEASE_${version}_README.md") -Destination (Join-Path $source 'README.md')
 New-Item -ItemType Directory -Path (Join-Path $source 'tools') | Out-Null

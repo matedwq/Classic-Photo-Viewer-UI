@@ -335,17 +335,17 @@ int wmain(int argc,wchar_t** argv){try{
         require(!removed.installed&&!removed.preserved.empty()&&!fs::exists(s.root/fs::path(viewer_filename))&&!fs::exists(s.root/fs::path(setup_filename))&&!fs::exists(s.root/fs::path(state_filename)),"uninstall removes exact owned files");
         require(read_regular_file(s.root/L"user-note.txt")==note&&query(s.key(L"Software\\Classes\\.png"),L"")==foreign&&query(s.key(L"Software\\Classes\\.png\\OpenWithProgids"),L"OtherApp.Image")==RegistryData{REG_NONE,{}}&&query(s.key(L"Software\\matedwq\\ClassicPhotoViewer\\Capabilities"),L"ApplicationDescription")==str(L"Changed by another program"),"uninstall preserves unrelated values and files");pass("ownership_aware_uninstall");
     }
-    require(version[3]>0,"four-component upgrade fixture");
+    require(version>Version{0,0,5,4},"upgrade version boundary");
     auto old_version=version;
     fs::path previous_viewer_path,previous_setup_path;std::vector<std::uint8_t> old_viewer,old_setup;
     if(argc==7){
         // The published per-user migration sample stays on P6, even after
         // the all-users P7 build. P7 itself is covered by machine_install.
         old_version=Version{0,0,5,1};
-        require(version==Version{0,0,5,4},"published P6-to-P9 version boundary");
+        require(version==Version{0,0,6,0},"published P6-to-JXL version boundary");
         previous_viewer_path=fs::absolute(argv[5]);previous_setup_path=fs::absolute(argv[6]);old_viewer=read_regular_file(previous_viewer_path);old_setup=read_regular_file(previous_setup_path);
     }else{
-        --old_version[3];
+        old_version=Version{0,0,5,4};
         old_viewer=older(viewer,old_version);old_setup=older(setup,old_version);
     }
     const auto old_hash=sha256(old_viewer),old_setup_hash=sha256(old_setup);Package old{{old_viewer,old_hash,old_version,viewer_filename},old_setup};validate_payload(old.viewer);

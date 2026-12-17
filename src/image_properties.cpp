@@ -1,3 +1,4 @@
+#include "jxl.hpp"
 #include "image_properties.hpp"
 #include "tiff_metadata.hpp"
 #include "container_metadata.hpp"
@@ -395,7 +396,17 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
         unsigned d=std::gcd(dw,dh);p.add(F::aspect_ratio,std::to_string(dw/d)+":"+std::to_string(dh/d));
     }
     try{
-        if(match(b,0,"BM")){
+        if(has_jxl_signature(b)){
+            auto j=jxl_info(b);
+            p.add(F::format,"JPEG XL");p.add(F::codec,j.modular?"Modular":"VarDCT");
+            p.add(F::bit_depth,std::to_string(j.depth)+" bits per sample");
+            p.add(F::color_model,j.gray?"Grayscale":j.xyb?"XYB":"RGB");
+            p.add(F::alpha,j.alpha?(j.associated?"Associated":"Straight"):"None");
+            basic(p,F::channels,(j.gray?1u:3u)+unsigned(j.alpha!=0));
+            basic(p,F::color_primaries,j.primaries);basic(p,F::transfer,j.transfer);
+            if(!j.animated)basic(p,F::frame_count,1);
+            source(p,j.width,j.height,dw,dh);
+        }else if(match(b,0,"BM")){
             if(b.size()<54||number(b,14,4,true)<40||number(b,26,2,true)!=1)return p;
             auto w=number(b,18,4,true),raw=number(b,22,4,true),d=number(b,28,2,true);
             if(!w||w>0x7fffffffu||!raw||raw==0x80000000u||(d!=24&&d!=32)||number(b,30,4,true))return p;
