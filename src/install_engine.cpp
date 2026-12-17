@@ -365,7 +365,9 @@ void cleanup_old_providers(const fs::path& root,const State& previous,RetiredPro
         "ec8c33e4826ab975aa2f98a7438475b6f5e5cce4824f9536c9b2a335d0269448", // 0.0.7.1
         "ee2bdd671a078589ab941c80b4526e06e4ab9e6040ea993192b6dfa9b6de3fc8", // 0.0.7
         "1e64bd39ca77fe0d7ed9aaff5dfc6f226b8d37d6f9cad44ca5719ef2ac2c1e3d", // 0.0.6
-        "b99d714192e59c4115a6c41486546928db3b8e100fd65b57b25f95c1862051ef"  // 0.0.5.4
+        "b99d714192e59c4115a6c41486546928db3b8e100fd65b57b25f95c1862051ef", // 0.0.5.4
+        "a6cee99972f37cd3be6be838a45cf9c81482a8c3e01dfd44be9388b9497b4ff5", // 0.0.5.3
+        "e85150183d636828bda3f55ce06d87eb0bdec89fe0e8c1b3010c8a2de8fa942f"  // 0.0.5.2
     };
     try{
         for(const auto& entry:fs::directory_iterator(root)){
@@ -1170,6 +1172,13 @@ Result execute_uninstall_worker(const Environment& env,const Request& request){
     validate_payload({bytes,request.expected_sha256,version,uninstall_filename});
     return transact(env,nullptr,version,request);
 }
+static fs::path worker_parent(bool compact){
+    if(!compact)return local_appdata()/L"Temp";
+    PWSTR raw=nullptr;
+    if(FAILED(SHGetKnownFolderPath(FOLDERID_ProgramData,KF_FLAG_DEFAULT,nullptr,&raw))||!raw)
+        fail("Cannot locate temporary uninstall directory");
+    fs::path path(raw);CoTaskMemFree(raw);return canonical_local(path);
+}
 bool handoff_uninstall(const Environment& env,const Request& request){
     if(request.action!=Action::uninstall)return false;
     const auto self=executable_path();
@@ -1177,14 +1186,15 @@ bool handoff_uninstall(const Environment& env,const Request& request){
     const auto installed=env.directory()/name;
     if(!equal_path(self,installed))return false;
     auto bytes=read_regular_file(self);const auto hash=sha256(bytes);auto id=nonce();
-    PWSTR local=nullptr;if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&local))||!local)fail("Cannot locate temporary uninstall directory");fs::path temporary(local);CoTaskMemFree(local);temporary/=L"Temp";
+    const bool compact=name==uninstall_filename;
+    auto temporary=worker_parent(compact);
     Directories temporary_guard(temporary,true);temporary/=L"CPV-Uninstall-"+widen(id);
     if(env.machine_scope()){
         LocalSecurity sd(L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
         SECURITY_ATTRIBUTES security{sizeof(security),sd.value,FALSE};
         if(!CreateDirectoryW(temporary.c_str(),&security))fail("Cannot create protected uninstall directory",GetLastError());
     }else if(!CreateDirectoryW(temporary.c_str(),nullptr))fail("Cannot create temporary uninstaller",GetLastError());
-    Directories worker_guard(temporary,false,false,env.machine_scope());
+    Directories worker_guard(temporary,false,compact,env.machine_scope());
     const auto worker=temporary/name;write_new(worker,bytes);
     Handle locked(CreateFileW(worker.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     if(!locked.valid()||sha256(read_open_file(locked.h,worker,payload_limit))!=hash)fail("Cannot verify temporary uninstaller");
@@ -1213,20 +1223,25 @@ bool cleanup_uninstall_worker(const Request& request) noexcept {
         const auto name=directory.filename().native();const std::wstring prefix=L"CPV-Uninstall-";
         if((self.filename()!=setup_filename&&self.filename()!=uninstall_filename)||!name.starts_with(prefix))return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);
         std::string id;for(auto c:std::wstring_view(name).substr(prefix.size())){if(c>127)return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);id+=static_cast<char>(c);}if(!valid_nonce(id))return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);
-        PWSTR local=nullptr;if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&local))||!local)return cleanup_failure("uninstall",stage,ERROR_PATH_NOT_FOUND);fs::path expected(local);CoTaskMemFree(local);
-        if(!equal_path(directory.parent_path(),expected/L"Temp"))return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);
-        Directories guard(directory,false);
+        const bool compact=self.filename()==uninstall_filename;
+        if(!equal_path(directory.parent_path(),worker_parent(compact)))return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);
+        Directories guard(directory,false,compact);
         stage="open_worker_delete_handle";
         Handle file(CreateFileW(self.c_str(),GENERIC_READ|DELETE,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));if(!file.valid())return cleanup_failure("uninstall",stage,GetLastError());
         BY_HANDLE_FILE_INFORMATION info{};if(!GetFileInformationByHandle(file.h,&info))return cleanup_failure("uninstall",stage,GetLastError());
         if(info.nNumberOfLinks!=1||(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||!equal_path(self,fs::path(final_name(file.h))))return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);
         if(sha256(read_open_file(file.h,self,payload_limit))!=request.expected_sha256)return cleanup_failure("uninstall",stage,ERROR_INVALID_DATA);
         stage="leave_current_directory";leave_cleanup_directory(directory);
-        // Documented FileDispositionInfoEx / DELETE | POSIX_SEMANTICS. No
-        // FORCE_IMAGE_SECTION_CHECK: the verified worker is still mapped.
-        struct Disposition {DWORD flags;} disposition{0x1|0x2};
         stage="unlink_worker";
-        if(!SetFileInformationByHandle(file.h,static_cast<FILE_INFO_BY_HANDLE_CLASS>(21),&disposition,sizeof(disposition)))return cleanup_failure("uninstall",stage,GetLastError());
+        if(!unlink_image(file.h)){
+            // The compact worker is in a nonce directory held under verified
+            // machine ACLs. Never schedule deletion in a user-writable Temp.
+            if(!compact)return cleanup_failure("uninstall",stage,GetLastError());
+            if(!MoveFileExW(self.c_str(),nullptr,MOVEFILE_DELAY_UNTIL_REBOOT)||
+               !MoveFileExW(directory.c_str(),nullptr,MOVEFILE_DELAY_UNTIL_REBOOT))
+                return cleanup_failure("uninstall","schedule_worker_cleanup",GetLastError());
+            cleanup_trace("uninstall","worker_cleanup_on_restart");return true;
+        }
         file.reset();if(attributes(self))return cleanup_failure("uninstall",stage,ERROR_FILE_EXISTS);
         guard.held.clear();stage="remove_empty_directory";
         if(RemoveDirectoryW(directory.c_str())){cleanup_trace("uninstall","complete");return true;}

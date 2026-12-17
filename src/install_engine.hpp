@@ -65,11 +65,11 @@ bool run_elevated(const Environment&,const Request&);
 Result apply_installed_update(const Environment&,const Environment&,const Package&,const Request&);
 void retire_legacy_install(const Environment&,const Package&);
 bool targets_installation(const Environment&,const Request&);
-// If invoked from the installed setup image, hand uninstall to an exact
+// If invoked from an installed removal image, hand uninstall to an exact
 // verified temporary copy and close only after its two-event handshake.
 bool handoff_uninstall(const Environment& environment,const Request& request);
-// Best-effort removal of only the verified temporary worker image. Older file
-// systems without POSIX disposition retain that one copy in the user's Temp.
+// Remove only the verified worker. Busy compact workers in protected machine
+// storage can be scheduled for deletion on restart.
 bool cleanup_uninstall_worker(const Request& request) noexcept;
 // Deletes only a matching private update-staging package/marker. Manual
 // downloads and arbitrary executable directories never satisfy this contract.

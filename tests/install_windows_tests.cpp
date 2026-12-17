@@ -254,6 +254,23 @@ void report(const Package& current,const Package& previous,bool published_previo
 }
 int wmain(int argc,wchar_t** argv){try{
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX|SEM_NOOPENFILEERRORBOX);
+    if(argc==2&&std::wstring_view(argv[1])==L"--hold-installed-provider"){
+        wchar_t host[64]{};
+        require(GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT",host,64)&&std::wstring_view(host)==L"github-hosted"&&elevated(),"disposable hosted VM required");
+        const auto path=Environment::machine().directory()/thumbnail_filename;
+        const auto reference=executable_path().parent_path()/thumbnail_filename;
+        require(read_regular_file(path)==read_regular_file(reference),"test host must use the built DLL");
+        Module mapping{LoadLibraryW(path.c_str())};
+        require(mapping.value&&GetProcAddress(mapping.value,"DllGetClassObject"),"host opens provider");
+        const auto ready=reference.parent_path()/L"provider-ready";
+        write(ready,std::array<std::uint8_t,1>{1});
+        const auto end=GetTickCount64()+60000;
+        while(fs::exists(path)&&GetTickCount64()<end)Sleep(50);
+        require(!fs::exists(path),"provider still at original location");
+        Sleep(3500);
+        require(GetProcAddress(mapping.value,"DllGetClassObject")!=nullptr,"mapping valid through removal");
+        return 0;
+    }
     if(argc==4&&std::wstring_view(argv[1])==L"--installed-migration"){
         wchar_t host[64]{};
         require(GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT",host,64)&&std::wstring_view(host)==L"github-hosted"&&elevated(),"disposable hosted VM required");

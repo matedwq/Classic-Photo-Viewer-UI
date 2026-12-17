@@ -39,7 +39,19 @@ function Check-Registration([string]$root){
         Require (!(Test-Path -LiteralPath (Join-Path $root $name))) "Unexpected installed file $name"
     }
 }
+function Assert-WorkerCleanup {
+    $workers=@(Get-ChildItem -LiteralPath $env:ProgramData -Force -Directory -Filter 'CPV-Uninstall-*')
+    foreach($folder in $workers) {
+        Require ($folder.Name -cmatch '^CPV-Uninstall-[0-9a-f]{32}$') 'Unexpected uninstall worker name'
+        Assert-Binary $folder.FullName 'ClassicPhotoViewerUninstall.exe'
+        $pending=(Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').GetValue('PendingFileRenameOperations')
+        foreach($path in @($folder.FullName,(Join-Path $folder.FullName 'ClassicPhotoViewerUninstall.exe'))) {
+            Require ($pending -contains ('\??\'+$path)) 'Retained uninstaller not scheduled for deletion'
+        }
+    }
+}
 function Check-Removed {
+    Assert-WorkerCleanup
     foreach($entry in @($machine,$remove,$class)){Require (!(Test-Path -LiteralPath $entry)) "Stale registration $entry"}
 }
 $previous=Join-Path $baseline 'ClassicPhotoViewerSetup.exe'
@@ -253,8 +265,25 @@ $known=Join-Path $custom '~RF9b095471.TMP'
 $other=Join-Path $custom '~RF00000000.TMP'
 Copy-Item -LiteralPath (Join-Path $custom 'ClassicPhotoThumbnail.dll') -Destination $known
 [IO.File]::WriteAllText($other,'not our DLL')
+$ready=Join-Path $release 'provider-ready'
+Require (!(Test-Path -LiteralPath $ready)) 'Unexpected startup marker'
+$hostProcess=Start-Process -FilePath (Join-Path $release 'install_windows_tests.exe') -ArgumentList '--hold-installed-provider' -PassThru
+$deadline=[DateTime]::UtcNow.AddSeconds(15)
+while (!(Test-Path -LiteralPath $ready) -and !$hostProcess.HasExited -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+Require ((Test-Path -LiteralPath $ready) -and !$hostProcess.HasExited) 'Provider host did not start'
 Run-Setup (Join-Path $custom 'ClassicPhotoViewerUninstall.exe') '--uninstall --quiet'
+Require ($hostProcess.WaitForExit(15000) -and $hostProcess.ExitCode -eq 0) 'Provider host failed during uninstall'
 Check-Removed
+$pending=(Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').GetValue('PendingFileRenameOperations')
+Require (!($pending -contains ('\??\'+(Join-Path $custom 'ClassicPhotoThumbnail.dll')))) 'Never schedule the live provider path'
+foreach($dir in @(Get-ChildItem -LiteralPath $env:ProgramFiles -Directory -Force -Filter '.cpv-*')) {
+    Require ($dir.Name -cmatch '^\.cpv-[0-9a-f]{32}$') 'Unexpected retirement directory'
+    Require ($pending -contains ('\??\'+$dir.FullName)) 'Missing retirement directory cleanup'
+    foreach($image in @(Get-ChildItem -LiteralPath $dir.FullName -Force)){
+        Require ((Get-FileHash -LiteralPath $image.FullName).Hash -ceq (Get-FileHash -LiteralPath (Join-Path $release 'ClassicPhotoThumbnail.dll')).Hash) 'Retired DLL identity mismatch'
+        Require ($pending -contains ('\??\'+$image.FullName)) 'Retired DLL is missing restart cleanup'
+    }
+}
 Require (!(Test-Path -LiteralPath $known) -and [IO.File]::ReadAllText($other) -ceq 'not our DLL') 'Legacy temporary DLL cleanup must match content'
 Remove-Item -LiteralPath $other
 Require (([IO.File]::ReadAllText($note) -ceq 'preserve me') -and @(Get-ChildItem -LiteralPath $custom -Force).Count -eq 1) 'Preserve unrelated data'
