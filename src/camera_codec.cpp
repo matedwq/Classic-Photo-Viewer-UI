@@ -171,7 +171,83 @@ void sony(Sensor& s,const Payload& p){
         }
     });
 }
+// SRW version 3. Rows are independently aligned to 128 bits, but their
+// spatial prediction uses the two preceding rows. The motion code selects
+// an even offset or the average of adjacent same-colour predictors.
+void samsung3(Sensor& s,const Payload& p){
+    auto data=p.stream;
+    require(data.size()>=16&&s.width%16==0);
+    Data header{data,true};
+    if(header.word(2)!=0x5633||((data[1]&15)+1)!=s.depth||header.word(6)!=s.width||header.word(4)!=s.height)
+        unsupported();
+    auto flags=data[9];
+    if(flags!=0&&flags!=5)unsupported();
+    auto initial=header.word(12);
+    const int peak=(1<<s.depth)-1;
+    s.white.fill(peak);
+    std::size_t cursor=16;
+    std::vector<std::uint8_t> line(3*s.width+128);
+    for(unsigned y=0;y<s.height;++y){
+        require(cursor<data.size());
+        auto n=std::min(line.size(),data.size()-cursor)&~std::size_t(3);
+        for(unsigned i=0;i<n;++i)line[i]=data[cursor+(i^3)];
+        Bits bits{Bytes(line).first(n)};
+        auto row=s.samples.data()+y*s.width;
+        std::array<unsigned,4> widths{};
+        widths.fill(y<2?7:4);
+        unsigned mode=7;
+        int scale=0;
+        for(unsigned x=0;x<s.width;x+=16){
+            if(!(flags&1)&&x%64==0){
+                switch(bits.read(2)){
+                case 1:scale-=2;break;
+                case 2:scale+=2;break;
+                case 3:scale=int(bits.read(12));break;
+                }
+                require(scale>=0&&scale<=4095);
+            }
+            if(!bits.read(1))mode=bits.read(3);
+            require(y>=2||mode==7);
+            bool skip=!(flags&4)&&bits.read(1);
+            if(!skip){
+                auto ops=bits.read(8);
+                for(unsigned i=0;i<4;++i){
+                    auto op=(ops>>(6-2*i))&3;
+                    if(op==3)widths[i]=bits.read(4);
+                    else if(op)widths[i]+=op==1?1u:~0u;
+                    require(widths[i]<=16);
+                }
+            }
+            for(unsigned i=0;i<16;++i){
+                unsigned parity=(i/8)^(y&1);
+                unsigned col=x+2*(i%8)+parity;
+                int pred;
+                if(mode==7)pred=x?row[x-2+parity]:initial;
+                else{
+                    constexpr int offset[]{-4,-2,-2,0,0,2,4};
+                    bool green=i<8;
+                    auto ref=row-(green?1:2)*s.width;
+                    int pos=int(col)+offset[mode]+(green?((y&1)?-1:1):0);
+                    require(pos>=0&&unsigned(pos)<s.width);
+                    pred=ref[pos];
+                    if(mode==2||mode==4){
+                        require(unsigned(pos+2)<s.width);
+                        pred=(pred+ref[pos+2]+1)/2;
+                    }
+                }
+                unsigned length=skip?0:widths[i/4];
+                int delta=int(bits.read(length));
+                if(length&&delta>=(1<<(length-1)))delta-=1<<length;
+                row[col]=static_cast<std::uint16_t>(std::clamp(pred+delta*(2*scale+1)+scale,0,peak));
+            }
+        }
+        auto used=n-bits.remaining_whole_bytes();
+        cursor+=(used+15)&~std::size_t(15);
+    }
+    require(cursor==data.size());
+}
 void samsung(Sensor& s,const Payload& p){
+    if(p.packing==32773)return samsung3(s,p);
     if(p.packing==32772){
         Prefix table;
         constexpr unsigned lengths[]{3,3,2,2,4,6,7,8,9,10,10,5,4,4};

@@ -3,6 +3,7 @@
 #include <array>
 #include <exception>
 #include <thread>
+#include <system_error>
 
 namespace cpv::raw {
 // Independent row ranges. Each worker owns its predictor/line buffers.

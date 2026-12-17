@@ -31,6 +31,7 @@ class Bits{
     unsigned cache=0,left=0;
 public:
     explicit Bits(Bytes input):data(input){}
+    std::size_t remaining_whole_bytes()const{return data.size()+left/8;}
     unsigned peek(unsigned n){
         require(n<=24);
         while(left<n){
