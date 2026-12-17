@@ -1,3 +1,4 @@
+#include "jxl.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
@@ -88,8 +89,9 @@ UINT_PTR animationTimer=0;
 // All three native animation codecs expose the same playback operations. Keep a single
 // timer/rotation lifecycle, without changing either codec's loop semantics.
 class ViewerPlayback {
-    std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback> model_;
+    std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback,cpv::JxlPlayback> model_;
 public:
+    explicit ViewerPlayback(cpv::JxlPlayback&& j):model_(std::move(j)){}
     explicit ViewerPlayback(cpv::Apng a):model_(std::in_place_type<cpv::ApngPlayback>,std::move(a)){}
     explicit ViewerPlayback(cpv::Gif g):model_(std::in_place_type<cpv::GifPlayback>,std::move(g)){}
     explicit ViewerPlayback(cpv::WebpAnimation a):model_(std::in_place_type<cpv::WebpPlayback>,std::move(a)){}
@@ -513,7 +515,11 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
-        if(cpv::has_apng_control(data)){
+        if(cpv::has_jxl_signature(data)){
+            cpv::JxlPlayback j(data);
+            if(j.finished())next=j.release_image();
+            else {pending=std::make_unique<ViewerPlayback>(std::move(j));next=pending->image();}
+        }else if(cpv::has_apng_control(data)){
             pending=std::make_unique<ViewerPlayback>(cpv::decode_apng(data));next=pending->image();
         }else if(cpv::has_gif_signature(data)){
             pending=std::make_unique<ViewerPlayback>(cpv::decode_gif(data));next=pending->image();
@@ -563,7 +569,7 @@ void choose(HWND hwnd) {
     const auto patterns=cpv::registered_patterns();
     std::wstring filter=L"Supported images ("+patterns+L")";filter.push_back(L'\0');
     filter+=patterns;filter.push_back(L'\0');
-    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0AVIF images (*.avif)\0*.avif\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
+    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif)\0*.avif\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
     filter.append(groups,std::size(groups));o.lpstrFilter=filter.c_str();
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
@@ -1444,6 +1450,17 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
     auto missing=dir/L"not-present.bmp";
     auto old=current;auto oldPixels=image.pixels;
     if(!check(!load(hwnd,missing.wstring(),true)&&current==old&&image.pixels==oldPixels,"failed open preserves image"))return false;
+    // Lossless RGB ramp from the independent JPEG XL fixture generator.
+    const auto jxlDir=dir/L"jpeg-xl";
+    fs::create_directories(jxlDir);
+    const auto jxlSample=jxlDir/L"01-\u0424\u043e\u0442\u043e.JXL";
+    constexpr unsigned char encoded[]={255,10,24,80,16,9,8,4,1,0,16,1,75,24,147,142,131,131,9,17,5,174,49,54,134,49,140,49,24,53,106,3,14,209,24,123,129,216,0,206,66,134,1,46,182,77,214,178,145,216,106,253,132,133,70,237,234,16,148,94,10,174,170,159,249,253,49,131,31,55,141,65,172,203,14,9,3,244,145,1};
+    {std::ofstream output(jxlSample,std::ios::binary);output.write(reinterpret_cast<const char*>(encoded),sizeof(encoded));}
+    if(!check(supportedExtension(jxlSample.wstring())&&dropFile(jxlSample)&&!openError&&
+              image.width==7&&image.height==4&&image.pixels[108]==9&&image.pixels[109]==3&&image.pixels[110]==6,
+              "JPEG XL drag/drop and exact ramp"))return false;
+    if(!check(inspectCurrent(hwnd,false,true)&&inspectCurrent(hwnd,true,true)&&
+              load(hwnd,unicode.wstring(),true)&&image.pixels==oldPixels,"JPEG XL inspection and return to BMP"))return false;
     const auto badDir=dir/L"invalid";
     fs::create_directories(badDir);
     for(const auto* filename:{L"corrupt.bmp",L"unknown.xyz"}){

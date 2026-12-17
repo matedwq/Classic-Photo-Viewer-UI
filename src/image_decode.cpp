@@ -1,3 +1,4 @@
+#include "jxl.hpp"
 #include "image_decode.hpp"
 #include "jpeg.hpp"
 #include "tiff.hpp"
@@ -16,6 +17,7 @@ bool has_gif_signature(std::span<const std::uint8_t> b) noexcept{
            (b[4]=='7'||b[4]=='9')&&b[5]=='a';
 }
 Image decode_image(std::span<const std::uint8_t> b){
+    if(has_jxl_signature(b))return decode_jxl(b);
     if(b.size()>=2){
         if(b[0]=='B'&&b[1]=='M')return decode_bmp(b);
         if(b[0]==0xff&&b[1]==0xd8)return decode_jpeg(b);

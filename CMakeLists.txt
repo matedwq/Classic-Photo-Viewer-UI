@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
-project(ClassicPhotoViewer VERSION 0.0.5.4 LANGUAGES CXX)
+project(ClassicPhotoViewer VERSION 0.0.6 LANGUAGES CXX)
+set(PROJECT_VERSION_TWEAK 0)
 configure_file(src/version.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/version.hpp" @ONLY)
 include_directories("${CMAKE_CURRENT_BINARY_DIR}/generated")
 # Native x64 (AMD64 / x86-64), not Win32/x86 or ARM64.
@@ -39,7 +40,8 @@ else()
   set_source_files_properties(src/jpeg_idct_avx2.cpp src/jpeg_color_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-ffp-contract=off")
   set_source_files_properties(src/jpeg_idct.cpp src/jpeg_color.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
-target_sources(cpv_codec PRIVATE src/controls.cpp)
+set(CPV_JXL src/jxl.cpp src/jxl_coding.cpp src/jxl_modular.cpp src/jxl_vardct.cpp src/jxl_transform.cpp src/jxl_display.cpp)
+target_sources(cpv_codec PRIVATE src/controls.cpp ${CPV_JXL})
 target_include_directories(cpv_codec PUBLIC src)
 if(MSVC)
   target_compile_options(cpv_codec PRIVATE /W4 /utf-8)
@@ -156,7 +158,7 @@ if(WIN32)
   set(CPV_INSTALL_PAYLOAD_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/install_embedded_payload.hpp")
   add_custom_command(OUTPUT "${CPV_INSTALL_PAYLOAD_HEADER}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>"
-    COMMAND $<TARGET_FILE:cpv_embed_install_payload> $<TARGET_FILE:ClassicPhotoViewer> "${CPV_INSTALL_PAYLOAD_HEADER}" "${PROJECT_VERSION}" $<TARGET_FILE:ClassicPhotoThumbnail>
+    COMMAND $<TARGET_FILE:cpv_embed_install_payload> $<TARGET_FILE:ClassicPhotoViewer> "${CPV_INSTALL_PAYLOAD_HEADER}" "${PROJECT_VERSION}.0" $<TARGET_FILE:ClassicPhotoThumbnail>
     DEPENDS ClassicPhotoViewer ClassicPhotoThumbnail cpv_embed_install_payload
     VERBATIM)
   add_custom_target(cpv_install_payload DEPENDS "${CPV_INSTALL_PAYLOAD_HEADER}")

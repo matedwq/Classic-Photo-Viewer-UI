@@ -47,7 +47,7 @@ Version parse_version(std::string_view s){
     return v;
 }
 std::string version_string(const Version& v){
-    return std::to_string(v[0])+'.'+std::to_string(v[1])+'.'+std::to_string(v[2])+'.'+std::to_string(v[3]);
+    return std::to_string(v[0])+'.'+std::to_string(v[1])+'.'+std::to_string(v[2])+(v[3]?"."+std::to_string(v[3]):"");
 }
 std::wstring quote_argument(std::wstring_view value){
     if(value.find(L'\0')!=std::wstring_view::npos)invalid();

@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.0.5.4
+# Classic Photo Viewer UI 0.0.6
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -9,8 +9,40 @@ installed by `ClassicPhotoViewerSetup.exe`.
 ## Native image support
 
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
-APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, and **still AVIF**.
+APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF and **JPEG XL**.
 Format detection uses the input signature, independently of the filename.
+
+### JPEG XL in 0.0.6
+
+Open a raw JPEG XL codestream or a JXL container with one `jxlc` box or an
+ordered `jxlp` sequence. JPEG XL decoding runs in native C++ inside the
+viewer and optional thumbnail provider. The viewer needs no codec pack.
+
+- Modular lossless RGB and grayscale, integer samples through 16 bits,
+  alpha, reversible color, palettes, squeeze transforms and tiled images.
+- XYB VarDCT, default frequency bands and restoration filters, adaptive
+  transforms, progressive AC passes for opaque images, repeated patches
+  with replace or add, and common DCT8 JPEG recompressions with raw
+  quantization tables. JPEG reconstruction metadata is not exported.
+- Orientation, first-frame previews in Explorer and playback of timed
+  full-canvas replacement frames, including finite and infinite loops.
+- 8-bit SDR display. Modular D65 inputs include sRGB, linear RGB, P3 and
+  BT.2100 primaries. PQ and HLG samples use SDR tone mapping. Full HDR
+  output and embedded ICC profiles are outside this release.
+
+The decoder rejects unsupported features including separate progressive
+LF frames, noise, splines, embedded previews, arbitrary extra channels,
+custom filters, subsampled alpha, floating-point samples, cropped frames
+and animation blending. Some encoder settings combine features outside
+this subset. Frame area is bounded to 32 Mi pixels, with an aggregate
+64 Mi pixel frame budget and up to 512 frames including reference frames.
+The thumbnail provider applies its own smaller limits. Properties report
+the encoding, original bit depth and dimensions, frame count and alpha.
+
+Upgrading preserves existing associations. To add JPEG XL after upgrading,
+open Setup, select **.jxl** in File associations and apply the change.
+
+### AVIF
 
 AVIF support includes the qualified AV1 still-image profiles at 8, 10 and
 12 bits, monochrome and valid 4:2:0, 4:2:2 and 4:4:4 layouts, native
@@ -128,6 +160,7 @@ does not add ICC color management or HDR tone mapping.
 | JPEG | Smallest suitable validated Exif JPEG preview, or the shared native JPEG decoder with IDCT reduction by 1, 2, 4 or 8. Progressive entropy scans and coefficients remain subject to the decoder's memory budget. |
 | TIFF / BigTIFF | A suitable reduced-resolution image directory when present; otherwise the first native image within the raster budget. Orientation is applied once. |
 | Still HEIC / HEIF | A suitable direct HEVC thumbnail item linked to the real primary image, with its own properties; otherwise bounded native primary decoding. |
+| JPEG XL | First displayed frame with orientation and alpha. A bounded native decode is resized to the requested thumbnail. |
 | Still AVIF | A suitable direct AV1 thumbnail item through the maintained native item-graph decoder, including its supported alpha and transforms; otherwise bounded native primary decoding. |
 | GIF / animated WebP | The first display frame, including the native canvas and transparency. No animation is played by the thumbnail provider. |
 | APNG | The default image, using the maintained animation parser under a cap on the total retained frame/poster pixels. This path does not claim partial animation decoding. |
@@ -144,7 +177,7 @@ one is available.
 
 Thumbnail associations cover the supported families and aliases: `.bmp`,
 `.jpg`, `.jpeg`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
-`.tf8`, `.bigtiff`, `.heic`, `.heif` and `.avif`. An extension association does
+`.tf8`, `.bigtiff`, `.heic`, `.heif`, `.avif` and `.jxl`. An extension association does
 not widen the decoder's supported profiles or permit malformed files.
 
 ### Thumbnail admission limits
@@ -210,7 +243,7 @@ restores the previous owned files.
 
 Update, About and both Setup pages use Segoe UI 9 pt, a single thin rule
 under the heading and equal text buttons. The setup list shows how many of
-the 15 extensions are selected. The application icon is in the title bar.
+the 16 extensions are selected. The application icon is in the title bar.
 
 On supported Windows 10 and 11 systems the viewer and Setup request
 per-monitor v2 DPI awareness. Controls and title icons adapt to monitor
@@ -242,8 +275,7 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release --parallel --target ClassicPhotoViewerSetup
 ```
 
-This target builds all three components from the same clean source tree and
-four-component version:
+The target builds these three components from the same clean source tree.
 
 - `build/Release/ClassicPhotoViewer.exe` — standalone portable viewer.
 - `build/Release/ClassicPhotoThumbnail.dll` — optional native Windows thumbnail
@@ -264,3 +296,36 @@ EXE, native Setup, thumbnail DLL, clean source tree and SHA-256 checksums. Use
 Setup to manage the optional shell component and its registration.
 
 Original project code is distributed under the included MIT license.
+
+### JPEG XL numerical tables
+
+The native C++ decoder implements JPEG XL in this project. The fixed AFV
+basis and delta palette numbers specified by the format were transcribed
+and reordered with reference to [jxl-oxide](
+https://github.com/tirr-c/jxl-oxide/tree/672a9466247b5591097215ac64ecbe72c7ebc9a6/crates).
+The reference decoder is not built or linked. The following MIT notice
+accompanies those numeric tables.
+
+> Permission is hereby granted, free of charge, to any
+> person obtaining a copy of this software and associated
+> documentation files (the "Software"), to deal in the
+> Software without restriction, including without
+> limitation the rights to use, copy, modify, merge,
+> publish, distribute, sublicense, and/or sell copies of
+> the Software, and to permit persons to whom the Software
+> is furnished to do so, subject to the following
+> conditions:
+> 
+> The above copyright notice and this permission notice
+> shall be included in all copies or substantial portions
+> of the Software.
+> 
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+> ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+> TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+> PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+> SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+> CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+> OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+> IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+> DEALINGS IN THE SOFTWARE.

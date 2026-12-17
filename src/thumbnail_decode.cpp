@@ -1,3 +1,4 @@
+#include "jxl.hpp"
 #include "thumbnail_decode.hpp"
 #include "thumbnail_avif.hpp"
 #include "jpeg.hpp"
@@ -436,6 +437,14 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         info.format="JPEG";const auto header=jpeg_header(bytes,limits,true);
         info.source_width=header.width;info.source_height=header.height;
         cancellation.check();image=jpeg_image(bytes,header,edge,limits,info,true);
+    }else if(has_jxl_signature(bytes)){
+        const auto j=jxl_info(bytes);
+        info.format="JPEG XL";info.path="jxl-native";
+        info.source_width=j.width;info.source_height=j.height;
+        if(j.sections>limits.frames||j.work>limits.source_pixels)budget("JPEG XL thumbnail frame budget");
+        geometry(j.width,j.height,limits.source_pixels,limits);
+        work(info.admitted_work_pixels,j.work,limits);
+        cancellation.check();image=decode_jxl(bytes);
     }else if(starts(bytes,{'B','M'})){
         info.format="BMP";info.path="bmp-native";
         const auto dib=u32(bytes,14,true);
