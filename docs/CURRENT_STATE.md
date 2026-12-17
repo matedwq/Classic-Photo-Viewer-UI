@@ -1,5 +1,15 @@
 # Classic Photo Viewer UI — CURRENT STATE
 
+## 0.0.7.3 Stable — 2026-12-17
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.7.3) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/063c6744697f543a6de47573b74fbfac414fbeed059bd04efa01a7724809ffe5)
+
+HEIC viewing and thumbnails reuse HEVC scan orders and share work across
+independent tiles. The native JPEG decoder now accepts empty Huffman
+table segments before progressive DC refinement. A maximized viewer
+repaints the toolbar before the first slow image read.
+[Measurements and checks](P4_1_8_HEIC_JPEG.md) cover all three changes.
+
 ## 0.0.7.2 Stable — 2026-12-17
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.7.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/b228e9570fccd03c9249303af35839e7caf29359efcbfc5be60412f48338c528) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50006109745) · [Windows upgrade](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50006109851) · [Audit](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50023212578) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50026016797)
