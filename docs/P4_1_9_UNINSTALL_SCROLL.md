@@ -1,8 +1,14 @@
-# P4.1.9 — Classic Photo Viewer UI 0.0.7.4
+# P4.1.9 — Classic Photo Viewer UI 0.0.7.4 Stable
 
-[Source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/b2950c904e6a152209adcb3283c7a092fddd44aab853b5dd0e663d04c7c0aa5b) · [Windows checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50061667247) · [Windows x64 test build](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50061667247/artifacts/17121462768) · [User guide](RELEASE_0.0.7.4_README.md)
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.7.4) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/0f478285bab89d3e5a6eb5116e3ca08cc487ca652de3268c2811b0552120bccf) · [Windows upgrade](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50094640088) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50094640034) · [Audit](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50110269649) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50110485724)
 
-This is a development build. The latest stable version is 0.0.7.3.
+## Cyclic manual navigation
+
+Previous on the first readable photo opens the last. Next on the last
+photo opens the first. Toolbar buttons, Left and Right keys and Shift +
+wheel all use the same bounded search. The wheel alone zooms. With no
+readable alternative the viewer retains the current photo, zoom and rotation.
+The slideshow timer is independent of these manual commands.
 
 ## JPEG display
 
@@ -54,11 +60,16 @@ The runner did not reboot.
   The UI probe verified the partial-image warning, decoded height, source
   integrity, strict navigation, dialogs and eight client captures.
 
-## Windows SHA-256
+## Stable verification
 
-| Component | Bytes | SHA-256 |
-| --- | ---: | --- |
-| Viewer | 3010560 | `5c12241e591be6074bef3a56574b282472aa747664ba21fcc653a248b22ec00b` |
-| Setup | 5801984 | `1f248bddf5b6488b4c9eb5532cc95081fdc7914c02ed59a14910ade71ed1d764` |
-| Removal tool | 438784 | `f69c0cd6315dbfb60b57424d475a0e274626bc0e485e9f5984cc6bbef891855a` |
-| Thumbnail provider | 1351168 | `b55c7397f9f5e214126f3241c725b8dfe80d336ba7c5f47231b7ead4de04fd54` |
+An earlier run exposed a width mismatch on a 28-row AVIF properties
+table. The final build sets the row height before measuring the client
+area. All 25 image dialogs passed both the replay and the full run.
+The focused test reran after a transient access error while polling a
+temporary setup file. The full run passed on the first attempt at this
+revision, including 151 native Windows tests, six thumbnail tests and
+35 installer scenarios. The Linux jobs passed 146 native tests, 54
+instrumented AV1/AVIF tests and two sets of five thumbnail tests.
+
+[Release evidence](../tests/native_release_stage.json) lists the
+336 production files by manifest hash and all five asset hashes.

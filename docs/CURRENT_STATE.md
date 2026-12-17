@@ -1,13 +1,14 @@
 # Classic Photo Viewer UI — CURRENT STATE
 
-## 0.0.7.4 Windows test build
+## 0.0.7.4 Stable — 2026-12-17
 
-[Windows x64 package](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50061667247/artifacts/17121462768) · [Checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50061667247) · [Development notes](P4_1_9_UNINSTALL_SCROLL.md)
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.7.4) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/0f478285bab89d3e5a6eb5116e3ca08cc487ca652de3268c2811b0552120bccf)
 
-Properties scrolls in whole rows. Setup now installs a compact removal
-tool and migrates older installation records. Explicitly opening an
-interrupted JPEG can display the available part with a warning in the
-title. The stable release remains 0.0.7.3.
+The Previous and Next buttons, arrow keys and Shift + wheel cycle through
+the folder in both directions. Properties scrolls in fixed rows. Setup
+migrates older installation records and installs a compact uninstaller.
+Opening an interrupted JPEG directly can show a labeled partial preview.
+[Verification record](P4_1_9_UNINSTALL_SCROLL.md)
 
 ## 0.0.7.3 Stable — 2026-12-17
 

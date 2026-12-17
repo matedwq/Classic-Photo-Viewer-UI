@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI — Project Plan
 
-Updated 2026-12-17. [0.0.7.3 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.7.3) was published at 063c6744697f543a6de47573b74fbfac414fbeed059bd04efa01a7724809ffe5. See the [HEIC and JPEG verification record](P4_1_8_HEIC_JPEG.md). The next maintenance release covers Properties scrolling and installation cleanup before P4.2 camera RAW.
+Updated 2026-12-17. [0.0.7.4 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.7.4) was published at 0f478285bab89d3e5a6eb5116e3ca08cc487ca652de3268c2811b0552120bccf. See the [verification record](P4_1_9_UNINSTALL_SCROLL.md).
 
 ## Non-negotiable project requirements
 
@@ -27,7 +27,7 @@ Each version has its own development stages, independent qualification, RC and o
 | 0.0.7.1 | HEIC compatibility | Apple gain maps, RGB ICC, HEVC wavefront rows and scaling lists | [Published](P4_1_1_HEIC.md) |
 | 0.0.7.2 | P4.1.7 — HEIC compatibility | SDR display of Apple HEIC images with gridded gain maps, image properties and Explorer thumbnails | [Published](P4_1_7_HEIC_GAIN_GRID.md) |
 | 0.0.7.3 | P4.1.8 — HEIC and JPEG | Faster HEIC viewing and thumbnails, progressive JPEG refinement and clean maximized startup | [Published](P4_1_8_HEIC_JPEG.md) |
-| 0.0.7.4 | P4.1.9 — Properties and installation | Wheel scrolling, compact removal tool, provider cleanup and partial JPEG display | [Windows test build](P4_1_9_UNINSTALL_SCROLL.md) |
+| 0.0.7.4 | P4.1.9 — Navigation, Properties and installation | Cyclic navigation, wheel scrolling, compact removal tool, provider cleanup and partial JPEG display | [Published](P4_1_9_UNINSTALL_SCROLL.md) |
 | 0.0.8 | P4.2 — Camera RAW expansion | Extend RAW core to Canon CR2/CR3, Nikon NEF/NRW, Sony ARW, Fujifilm RAF, Olympus ORF, Panasonic RW2, Pentax PEF, Samsung SRW and other independently qualified camera formats | PLANNED |
 | 0.0.9 | P4.3 — Professional formats | Candidate scope: PSD/PSB, OpenEXR, Radiance HDR, TGA, DPX/Cineon; exact format and feature list requires owner approval before implementation | PLANNED |
 | 0.1.0 | P5 — Optimization and stabilization | Whole-core performance, SIMD dispatch and scalar parity, threading, memory, executable size, malformed-input safety, complete regression and large-image qualification | PLANNED |

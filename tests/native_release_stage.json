@@ -1,38 +1,38 @@
 {
   "schema": 1,
-  "stage": "P4.1.8",
-  "version": "0.0.7.3",
+  "stage": "P4.1.9",
+  "version": "0.0.7.4",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.0.7.2",
-    "stable_commit": "b228e9570fccd03c9249303af35839e7caf29359efcbfc5be60412f48338c528",
-    "full_run": 50006109745,
-    "publication_run": 50026016797
+    "version": "0.0.7.3",
+    "stable_commit": "063c6744697f543a6de47573b74fbfac414fbeed059bd04efa01a7724809ffe5",
+    "full_run": 50044946731,
+    "publication_run": 50058161447
   },
-  "scope": "HEIC viewing and thumbnail performance, progressive JPEG refinement and maximized startup",
+  "scope": "Cyclic manual navigation, Properties scrolling, compact uninstall, thumbnail cleanup and partial JPEG display",
   "next_stage": {
     "version": "0.0.8",
     "feature": "P4.2 Camera RAW expansion",
     "status": "planned"
   },
-  "focused_revision": "97d2dc89b4da45235d577c51e288a00535a15474e5dc4c3e78e9628fc552e36e",
-  "focused_run": 50044946743,
+  "focused_revision": "3e78f49844066c7ad2f3cd3532c5f97e8ec8cad52237ed73a8fe890b1de780a4",
+  "focused_run": 50094640088,
   "focused_status": "PASS",
-  "full_revision": "97d2dc89b4da45235d577c51e288a00535a15474e5dc4c3e78e9628fc552e36e",
-  "full_run": 50044946731,
-  "independent_audit_run": 50057946290,
-  "publication_run": 50058161447,
-  "stable_commit": "063c6744697f543a6de47573b74fbfac414fbeed059bd04efa01a7724809ffe5",
-  "stable_tree": "1a89a878cb66f69775877d0fb42303e60803b1c71376260478fa1f1800a804de",
-  "source_manifest_sha256": "2476ce0544f40fa613f7593188492f05a34eec29adf231b28a9d4f863ffa5135",
-  "source_files": 334,
+  "full_revision": "3e78f49844066c7ad2f3cd3532c5f97e8ec8cad52237ed73a8fe890b1de780a4",
+  "full_run": 50094640034,
+  "independent_audit_run": 50110269649,
+  "publication_run": 50110485724,
+  "stable_commit": "0f478285bab89d3e5a6eb5116e3ca08cc487ca652de3268c2811b0552120bccf",
+  "stable_tree": "235ce381f162b628d87097c096ee8fc465b528bf6c0851e5be2d40bc3196c8b1",
+  "source_manifest_sha256": "a662c73d7b2f8f31ea52d5f0aa83bff599b1f181f32cd4fe4daaa229100a518a",
+  "source_files": 336,
   "linux_native": 146,
   "linux_instrumented_av1_avif": 54,
   "linux_thumbnails": 5,
   "linux_instrumented_thumbnails": 5,
   "windows_native": 151,
   "windows_thumbnails": 6,
-  "windows_installer_cases": 34,
+  "windows_installer_cases": 35,
   "forced_viewer_cleanup_closes": 0,
   "heic": {
     "local_originals": 3,
@@ -43,33 +43,34 @@
   },
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.0.7.3-windows-x64.dll",
-      "bytes": 1349120,
-      "sha256": "0e8e9faa23dafe730c4eb07285f75aab9449848336faa162e73979fced846d81"
+      "name": "ClassicPhotoThumbnail-0.0.7.4-windows-x64.dll",
+      "bytes": 1351168,
+      "sha256": "5e0e0450335d81d5c3fb9cb38eec8436634823ee574b70b9a0d6d0ca164f445a"
     },
     {
-      "name": "ClassicPhotoViewer-0.0.7.3-source.zip",
-      "bytes": 846585,
-      "sha256": "bd28946afb9ceea86eca307175d8c241baef38d152ef90c844a952af5f426a18"
+      "name": "ClassicPhotoViewer-0.0.7.4-source.zip",
+      "bytes": 856248,
+      "sha256": "1780674cb2c50f8757d617941eb63b26f59a933a4510572738b77df82b8a6b34"
     },
     {
-      "name": "ClassicPhotoViewer-0.0.7.3-windows-x64.exe",
-      "bytes": 3006976,
-      "sha256": "8cb297b4488d217ce34e946e5f3c708f51f12fd1c42df53a299d5545f26f90d6"
+      "name": "ClassicPhotoViewer-0.0.7.4-windows-x64.exe",
+      "bytes": 3011072,
+      "sha256": "b9df342fdaedb50befdb8958607c9841ab16d1bb9af8a6b31adb34605db6fe0b"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 5341696,
-      "sha256": "05d23634b460f1ac3e6bd8173013a9818566bd3265bdc3e975048a3061dab420"
+      "bytes": 5802496,
+      "sha256": "6f2ec738b4d97a22ee6107290e5cd864094c2f062bc90b7b6612c56f4b2e4a8d"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 419,
-      "sha256": "4da3144cbcfc4744cbee945119948dc5067602a68303aee03ddd714cf9e3914a"
+      "sha256": "7c4b4ef2926680ada8509ca673ee6595706928885b5737a48bc757c8ffcf0df6"
     }
   ],
   "jpeg": {
     "local_originals": 29,
-    "local_thumbnails": 87
+    "local_thumbnails": 87,
+    "simulated_interruptions": 145
   }
 }
