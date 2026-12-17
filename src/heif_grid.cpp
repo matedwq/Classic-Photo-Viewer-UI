@@ -1,4 +1,5 @@
 #include "heif_grid.hpp"
+#include "heif_icc.hpp"
 #include "hevc_substreams.hpp"
 #include <algorithm>
 #include <set>
@@ -64,6 +65,10 @@ HeifGridPlan select_heif_grid(std::span<const std::uint8_t> bytes,const HeifType
         if(!t.transforms.empty())defer("HEIF tile-local transforms pending");
         if(!tw){tw=t.spatial->width;th=t.spatial->height;}
         if(t.spatial->width!=tw||t.spatial->height!=th)bad("HEIF grid tile geometry");
+        // A composed grid can use one shared RGB profile. Never ignore a
+        // differing tile profile or reinterpret a tile-only profile.
+        if(t.icc&&(!p.icc||t.icc->profile.offset!=p.icc->profile.offset||
+                  t.icc->profile.size!=p.icc->profile.size))defer("HEIF grid/tile ICC conflict");
         if(t.nclx&&p.nclx&&!same_nclx(*t.nclx,*p.nclx))defer("HEIF grid/tile nclx conflict");
     }
     for(const auto& r:h.graph.references){
@@ -129,7 +134,9 @@ HeifGridSamples decode_heif_grid_samples(std::span<const std::uint8_t> bytes,con
 Image decode_heif_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id){
     const auto plan=select_heif_grid(bytes,h,id);
     auto v=decode_heif_grid_samples(bytes,h,plan);
-    return apply_heif_transforms(hevc_to_bgra(v.picture,v.color),plan.properties);
+    auto im=hevc_to_bgra(v.picture,v.color);
+    heif_icc_to_srgb(im,bytes,plan.properties.icc);
+    return apply_heif_transforms(std::move(im),plan.properties);
 }
 Image decode_heif_grid_primary(std::span<const std::uint8_t> bytes){
     const auto h=parse_heif_typed(bytes);

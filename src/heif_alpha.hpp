@@ -1,6 +1,8 @@
 #pragma once
 #include "heif_grid.hpp"
 namespace cpv {
+// Ignore only a verified Apple HDR enhancement for an SDR presentation.
+void project_heif_sdr(HeifTyped& typed,std::uint32_t master);
 // Validates exactly one recognized straight-alpha dependency, if present.
 // No image decoding; returns zero for an opaque master.
 std::uint32_t select_heif_alpha(const HeifTyped& typed,std::uint32_t master);

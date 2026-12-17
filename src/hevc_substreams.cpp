@@ -62,12 +62,15 @@ HevcDecodeScope inspect_hevc_scope(const HevcPicture& p) noexcept{
     if(pr.space||!profile)f|=scope_profile;
     if(x.sublayers!=1||p.vps.prefix.sublayers!=1||p.vps.prefix.layers!=1)f|=scope_sublayers;
     if(s.pcm)f|=scope_pcm;
-    if(s.scaling_enabled||q.scaling_present)f|=scope_scaling;
+    if((s.scaling_enabled&&out.sample==HevcSampleClass::outside)||
+       (!s.scaling_enabled&&(s.scaling_present||q.scaling_present)))f|=scope_scaling;
     if(q.transform_skip)f|=scope_transform_skip;
     if(q.transquant_bypass)f|=scope_bypass;
     if(p.sps.range_flags||q.cross_component||q.chroma_qp_list||q.sao_luma_scale||q.sao_chroma_scale||q.transform_skip_log2!=2)f|=scope_range_tools;
     if(q.tiles)f|=scope_tiles;
-    if(q.wpp)f|=scope_wpp;
+    // One independent I slice, one entropy substream per CTU row.
+    if(q.wpp&&(q.tiles||p.slices.size()!=1||!p.ctb_width||!p.ctb_height||
+       p.slices.front().header.entry_sizes_ebsp.size()!=p.ctb_height-1))f|=scope_wpp;
     if(p.slices.size()!=1)f|=scope_multi_slice;
     if(p.sps.vui&&p.sps.vui->field_seq)f|=scope_field;
     return out;

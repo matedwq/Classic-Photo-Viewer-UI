@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.0.7')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.0.7.1')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -406,6 +406,8 @@ $linuxGates += @(
     'Independent AVIF thumbnail reference qualification (Linux)'
 )
 $linuxGates += @(
+    'HEIC independent WPP and scaling reference pixels on Linux',
+    'HEIC WPP and color ASan UBSan qualification',
     'Native DNG sensor and display qualification',
     'DNG ASan UBSan and leak qualification',
     'Generate independent JPEG XL references',
@@ -413,9 +415,10 @@ $linuxGates += @(
     'JPEG XL ASan UBSan and leak qualification'
 )
 $windowsGates += @(
+    'HEIC independent WPP and scaling reference pixels on Windows',
     'JPEG XL production pixels and animation qualification on Windows',
     'Native thumbnail DLL PE and export qualification',
-    'Published P6 to P4.1 native upgrade qualification',
+    'Published P6 to P4.1.1 native upgrade qualification',
     'Machine installation and live P6 migration',
     'Native thumbnail COM and bounded decoder qualification (Windows)',
     'Native base thumbnail COM and source protection qualification (Windows)',
@@ -488,6 +491,7 @@ try {
             (Digest $file.FullName) -cne $expected[$relative].sha256) { throw "Source bytes/hash mismatch: $relative" }
     }
     foreach ($required in @('CMakeLists.txt','README.md','LICENSE','.gitignore','src/main.cpp','src/image_decode.cpp',
+        'src/heif_icc.cpp','src/heif_icc.hpp','src/hevc_integrated.cpp','src/hevc_dequant.cpp','src/hevc_substreams.cpp',
         'src/dng.cpp','src/dng.hpp','src/raw.cpp','src/raw.hpp','src/raw_jpeg.cpp','src/raw_jpeg.hpp',
         'src/jxl.hpp','src/jxl_internal.hpp','src/jxl.cpp','src/jxl_coding.cpp','src/jxl_modular.cpp',
         'src/jxl_vardct.cpp','src/jxl_transform.hpp','src/jxl_basis.hpp','src/jxl_transform.cpp','src/jxl_display.cpp',
@@ -676,14 +680,14 @@ try {
         [pscustomobject]@{name=[IO.Path]::GetFileName($archive);path=$archive;content_type='application/zip';sha256=$archiveHash;bytes=(Get-Item -LiteralPath $archive).Length}
         [pscustomobject]@{name='SHA256SUMS.txt';path=$checksums;content_type='text/plain';sha256=(Digest $checksums);bytes=(Get-Item -LiteralPath $checksums).Length}
     )
-    $qualificationText='DNG sensor data, Bayer rendering, native thumbnails and installer migration passed qualification. Independent JPEG XL images and frames were compared on Linux and Windows. The released viewer, Setup and thumbnail DLL are the exact clean-source binaries used by the successful Windows FULL qualification. It includes production GUI, installation/update, COM lifetime and independent pixels, isolated Windows thumbnail cache, source read-only/ACL/ADS and PE/import/export checks. Linux FULL regression, independent image and thumbnail fixtures, production dispatch, large-image performance and AVIF ASan/UBSan gates also passed.'
+    $qualificationText='Native HEVC row decoding and inverse quantization were checked against independent FFmpeg YUV samples on both platforms. DNG sensor data, Bayer rendering, native thumbnails and installer migration passed qualification. Independent JPEG XL images and frames were compared on Linux and Windows. The released viewer, Setup and thumbnail DLL are the exact clean-source binaries used by the successful Windows FULL qualification. It includes production GUI, installation/update, COM lifetime and independent pixels, isolated Windows thumbnail cache, source read-only/ACL/ADS and PE/import/export checks. Linux FULL regression, independent image and thumbnail fixtures, production dispatch, large-image performance and AVIF ASan/UBSan gates also passed.'
     $qualificationLinks='Qualification: '+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/actions/runs/'+$QualifiedRun
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Native Digital Negative (.dng) support in the viewer and optional Explorer thumbnail provider. Open Bayer and linear RAW data, inspect properties and calculate checksums. Setup offers 17 extensions and preserves existing choices. To associate .dng after an upgrade, select it in Setup.'
-        'The viewer decodes the sensor raster with support for packed samples, strips and tiles, lossless JPEG and selected lossy JPEG, Deflate, LZW and PackBits layouts. Rendering includes black and white levels, bilinear Bayer demosaicing, white balance, camera color matrices, crop and orientation.'
-        'This version covers a subset of DNG. Proprietary camera RAW files, floating point, non-Bayer mosaics and unsupported required opcodes are outside this release. See the README for limits.'
+        'Improved HEIC compatibility with iPhone photographs in the viewer and the optional Explorer thumbnail provider. Native HEVC decoding supports single-slice wavefront row streams and default or explicit intra scaling lists.'
+        'The viewer converts supported RGB matrix ICC profiles including Display P3 to sRGB. For compatible Apple HDR gain maps, it displays the SDR base image. HDR output and arbitrary ICC lookup-table profiles remain outside this release.'
+        'Setup preserves existing format and thumbnail selections on upgrade from 0.0.7. The portable viewer remains a single Windows x64 executable with no external codec dependency.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'AVIS animation and interframes, multilayer or progressive selections, nested grids, premultiplied alpha, and full ICC/HDR color mapping are outside the qualified AVIF support.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')

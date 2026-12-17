@@ -563,7 +563,8 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             if(result.embedded)info.path="avif-thumbnail-item";
             image=std::move(result.image);
         }else{
-            const auto typed=parse_heif_typed(bytes);
+            auto typed=parse_heif_typed(bytes);
+            project_heif_sdr(typed,typed.graph.items.primary_id);
             info.format="HEIF";const auto selected=heif_thumbnail(typed,edge,limits);
             bmff_budget(typed,selected,limits,info);
             if(selected!=typed.graph.items.primary_id)info.path="heif-thumbnail-item";

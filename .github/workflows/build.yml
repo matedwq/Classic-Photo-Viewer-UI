@@ -1,7 +1,7 @@
 name: Native image qualification
 on:
   push:
-    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P4.1_native_dng]
+    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P4.1.1_heic]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
@@ -222,6 +222,27 @@ jobs:
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Acl'
+      - name: Download synthetic HEIC streams and reference planes
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: HEIC-row-oracles
+          path: ${{ env.CPV_SOURCE }}/heic-rows
+      - name: HEIC independent WPP and scaling reference pixels on Windows
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $rows=@(Get-Content .\heic-rows\hashes.txt)
+          if ($rows.Count -ne 8) { throw 'HEIC input inventory' }
+          foreach ($row in $rows) {
+            if ($row -cnotmatch '^([0-9a-f]{64})  ([0-3]\.(?:heic|yuv))$') { throw 'HEIC input row' }
+            $actual=(Get-FileHash -LiteralPath (Join-Path .\heic-rows $Matches[2])).Hash.ToLowerInvariant()
+            if ($actual -cne $Matches[1]) { throw 'HEIC input digest' }
+          }
+          & .\build\Release\heic_rows.exe .\heic-rows
+          exit $LASTEXITCODE
       - name: Download JPEG XL reference data from the same run
         uses: actions/download-artifact@v4
         with:
@@ -253,14 +274,14 @@ jobs:
             & $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -R '^(native_av1_|native_avif_)'
           } else { & $env:CPV_CTEST --test-dir build -C Release --output-on-failure -E '^native_thumbnail_' }
           exit $LASTEXITCODE
-      - name: Published P6 to P4.1 native upgrade qualification
+      - name: Published P6 to P4.1.1 native upgrade qualification
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           $ErrorActionPreference='Stop'
           & .\tests\verify_p6_upgrade.ps1 -BaselineDirectory .\build\p6-baseline -InstallerReport .\build\install-qualification\report.json -ReportPath .\build\p6-upgrade.json
-          if (!$?) { throw 'The native installer did not qualify the exact published P6 to P4.1 upgrade' }
+          if (!$?) { throw 'The native installer did not qualify the exact published P6 to P4.1.1 upgrade' }
       - name: Machine installation and live P6 migration
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
@@ -985,7 +1006,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
   portable-codec:
-    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P4.1_native_dng') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
+    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P4.1.1_heic') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
     runs-on: ubuntu-24.04
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
@@ -1018,7 +1039,7 @@ jobs:
           fi
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
       - name: Prepare independent test tools on the disposable DNG Ubuntu runner
-        if: github.ref_name == 'P4.1_native_dng' && runner.environment == 'github-hosted'
+        if: github.ref_name == 'P4.1.1_heic' && runner.environment == 'github-hosted'
         shell: bash
         run: |
           set -euo pipefail
@@ -1072,7 +1093,7 @@ jobs:
           set -euo pipefail
           mode=$(python3 tests/av1_ci_scope.py "$GITHUB_EVENT_NAME") || mode=full
           case "$mode" in fast|full) ;; *) mode=full ;; esac
-          if [[ "$GITHUB_REF_NAME" == P4.1_native_dng ]]; then mode=full; fi
+          if [[ "$GITHUB_REF_NAME" == P4.1.1_heic ]]; then mode=full; fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "Qualification mode: $mode"
       - working-directory: ${{ env.CPV_SOURCE }}
@@ -2541,6 +2562,34 @@ jobs:
         with:
           name: Thumbnail-base-fixtures-P7
           path: ${{ env.CPV_SOURCE }}/build/thumbnail-fixtures/base/
+          if-no-files-found: error
+      - name: HEIC independent WPP and scaling reference pixels on Linux
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          env LD_LIBRARY_PATH="$CPV_THUMBNAIL_LD_LIBRARY_PATH" python3 tests/heic_rows.py "$CPV_THUMBNAIL_FFMPEG" build/heic-rows
+          ./build/heic_rows build/heic-rows
+          (cd build/heic-rows && sha256sum *.heic *.yuv > hashes.txt)
+      - name: HEIC WPP and color ASan UBSan qualification
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        working-directory: ${{ env.CPV_SOURCE }}
+        shell: bash
+        env:
+          ASAN_OPTIONS: halt_on_error=1:abort_on_error=1:detect_leaks=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -euo pipefail
+          cmake --build build/avif-sanitized --parallel 4 --target heic_rows heic_color_tests heif_alpha_tests
+          ./build/avif-sanitized/heic_rows build/heic-rows
+          ./build/avif-sanitized/heic_color_tests
+          ./build/avif-sanitized/heif_alpha_tests
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.scope.outputs.mode != 'fast' }}
+        with:
+          name: HEIC-row-oracles
+          path: ${{ env.CPV_SOURCE }}/build/heic-rows/
           if-no-files-found: error
       - name: Independent HEIF thumbnail reference qualification (Linux)
         if: ${{ steps.scope.outputs.mode != 'fast' }}

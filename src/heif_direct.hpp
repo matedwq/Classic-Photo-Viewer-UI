@@ -8,6 +8,7 @@ struct HeifDirectProperties {
     const HeifSpatial* spatial{};
     const HeifPixelInfo* pixel_info{};
     const HeifColor* nclx{};
+    const HeifColor* icc{};
     std::vector<const HeifValue*> transforms; // association order, borrowed
 };
 // A valid but unsupported feature is distinct from malformed input.

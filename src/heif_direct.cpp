@@ -1,4 +1,5 @@
 #include "heif_direct.hpp"
+#include "heif_icc.hpp"
 #include "hevc_substreams.hpp"
 #include <algorithm>
 #include <utility>
@@ -25,8 +26,12 @@ HeifDirectProperties select_heif_image_properties(const HeifTyped& h,std::uint32
         else if(auto* q=std::get_if<HeifSpatial>(&v))once(p.spatial,q);
         else if(auto* q=std::get_if<HeifPixelInfo>(&v))once(p.pixel_info,q);
         else if(auto* q=std::get_if<HeifColor>(&v)){
-            if(q->type!=fourcc('n','c','l','x'))unsupported("HEIF ICC/unknown colour management pending");
-            once(p.nclx,q);
+            if(q->type==fourcc('n','c','l','x'))once(p.nclx,q);
+            else if(q->type==fourcc('p','r','o','f')||q->type==fourcc('r','I','C','C')){
+                if(q->profile.size<132||q->profile.size>4*1024*1024)unsupported("HEIF ICC profile size");
+                once(p.icc,q);
+            }
+            else unsupported("HEIF unknown colour declaration");
         }else if(auto* q=std::get_if<HeifAspect>(&v)){
             once(aspect,q);if(!q->horizontal||q->horizontal!=q->vertical)unsupported("HEIF nonsquare pixel aspect");
         }else if(std::holds_alternative<HeifRotation>(v)){
@@ -95,6 +100,7 @@ Image decode_heif_direct(std::span<const std::uint8_t> bytes,const HeifTyped& h,
     validate_heif_direct_geometry(p,coded.sps.core.prefix);
     auto color=resolve_heif_color(coded.sps.vui,p.nclx);
     auto im=hevc_to_bgra(reconstruct_hevc_visible(coded),color);
+    heif_icc_to_srgb(im,bytes,p.icc);
     return apply_heif_transforms(std::move(im),p);
 }
 Image apply_heif_transforms(Image im,const HeifDirectProperties& p){

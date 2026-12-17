@@ -34,6 +34,19 @@ int main(){try{
     q=h;q.graph.references.push_back({fourcc('a','u','x','l'),3,{2}});reject(q,false);
     q=h;q.graph.references.push_back({fourcc('d','i','m','g'),3,{2}});reject(q,true);
     q=h;q.graph.items.items[1].type=fourcc('i','o','v','l');reject(q,true);
-    std::cout<<"HEIF alpha graph: 3 positive / "<<invalid<<" malformed / "<<unsupported<<" unsupported rejected PASS\n";
-    return invalid==8&&unsupported==6?0:1;
+    q=h;std::get<HeifAux>(q.values[0]).type="urn:com:apple:photo:2020:aux:hdrgainmap";
+    q.graph.items.items[1].total_size=900;
+    HevcConfig cfg;cfg.chroma_format=0;cfg.luma_depth=8;
+    q.values.push_back(cfg);q.values.push_back(HeifSpatial{250,120});
+    q.graph.properties.resize(4);q.graph.associations.push_back({2,3,true});q.graph.associations.push_back({2,4,true});
+    if(select_heif_alpha(q,1))return 1;
+    auto projected=q;project_heif_sdr(projected,1);
+    if(!projected.graph.references.empty()||q.graph.references.size()!=1)return 1;
+    auto other=q;other.graph.references.push_back({fourcc('a','u','x','l'),2,{3}});reject(other,true);
+    other=q;std::get<HevcConfig>(other.values[2]).chroma_format=1;reject(other,true);
+    other=q;std::get<HeifAux>(other.values[0]).subtype.size=1;reject(other,true);
+    other=q;other.graph.references.push_back({fourcc('a','u','x','l'),3,{1}});
+    if(select_heif_alpha(other,1)!=3)return 1;
+    std::cout<<"HEIF alpha graph: 6 positive / "<<invalid<<" malformed / "<<unsupported<<" unsupported rejected PASS\n";
+    return invalid==8&&unsupported==9?0:1;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
