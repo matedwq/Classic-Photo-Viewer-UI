@@ -1,0 +1,40 @@
+name: Native DNG independent verification
+on:
+  push:
+    branches: [P4.1_native_dng]
+    paths: ['src/dng*', 'tests/dng*', '.github/workflows/dng.yml']
+permissions:
+  contents: read
+env:
+  CPV_SOURCE: dng-${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  oracle:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout exact SHA-256 revision
+        shell: bash
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git --version
+          mkdir -p "$CPV_SOURCE"
+          git init --object-format=sha256 "$CPV_SOURCE"
+          cd "$CPV_SOURCE"
+          test "$(git rev-parse --show-object-format)" = sha256
+          auth=$(printf 'x-access-token:%s' "$CPV_TOKEN" | base64 | tr -d '\r\n')
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach "$GITHUB_SHA"
+          actual=$(git rev-parse HEAD)
+          echo "Expected: $GITHUB_SHA"
+          echo "Actual:   $actual"
+          test "$actual" = "$GITHUB_SHA"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
+      - name: Reference camera data for RAW sample comparisons
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          python3 -m venv ../dng-tools
+          ../dng-tools/bin/pip install -q rawpy==0.25.1 tifffile==2025.5.10
+          ../dng-tools/bin/python tests/dng_reference.py
