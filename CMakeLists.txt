@@ -201,6 +201,8 @@ if(WIN32 AND MSVC AND CPV_ICON_LINK_AUDIT)
 endif()
 
 enable_testing()
+add_executable(jxl_verify tests/jxl_verify.cpp)
+target_link_libraries(jxl_verify PRIVATE cpv_codec)
 add_executable(jxl_tests tests/jxl_tests.cpp)
 target_link_libraries(jxl_tests PRIVATE cpv_thumbnail_core)
 add_test(NAME native_jxl COMMAND jxl_tests)

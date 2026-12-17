@@ -5,13 +5,11 @@ name: JPEG XL Windows UI and all-users upgrade
     - P3.4_native_jxl
     paths:
     - .github/workflows/release-jxl-machine.yml
-    - src/**
     - tests/machine_install.ps1
     - tests/dialog_geometry.hpp
-    - CMakeLists.txt
 concurrency:
   group: cpv-jxl-windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 permissions:
   contents: read
 env:
@@ -120,7 +118,7 @@ jobs:
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
       run: '& $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoViewerSetup cpv_visual_probe install_protocol_tests install_windows_tests update_core_tests
-        update_transfer_tests update_dialog_probe format_registry_tests toolbar_dpi_tests jpeg_final_tests jxl_tests; exit $LASTEXITCODE'
+        update_transfer_tests update_dialog_probe format_registry_tests toolbar_dpi_tests jpeg_final_tests jxl_tests jxl_verify; exit $LASTEXITCODE'
       env:
         CL: /MP4
     - name: Run focused native integration tests

@@ -1450,6 +1450,17 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
     auto missing=dir/L"not-present.bmp";
     auto old=current;auto oldPixels=image.pixels;
     if(!check(!load(hwnd,missing.wstring(),true)&&current==old&&image.pixels==oldPixels,"failed open preserves image"))return false;
+    // Lossless RGB ramp from the independent JPEG XL fixture generator.
+    const auto jxlDir=dir/L"jpeg-xl";
+    fs::create_directories(jxlDir);
+    const auto jxlSample=jxlDir/L"01-\u0424\u043e\u0442\u043e.JXL";
+    constexpr unsigned char encoded[]={255,10,24,80,16,9,8,4,1,0,16,1,75,24,147,142,131,131,9,17,5,174,49,54,134,49,140,49,24,53,106,3,14,209,24,123,129,216,0,206,66,134,1,46,182,77,214,178,145,216,106,253,132,133,70,237,234,16,148,94,10,174,170,159,249,253,49,131,31,55,141,65,172,203,14,9,3,244,145,1};
+    {std::ofstream output(jxlSample,std::ios::binary);output.write(reinterpret_cast<const char*>(encoded),sizeof(encoded));}
+    if(!check(supportedExtension(jxlSample.wstring())&&dropFile(jxlSample)&&!openError&&
+              image.width==7&&image.height==4&&image.pixels[108]==9&&image.pixels[109]==3&&image.pixels[110]==6,
+              "JPEG XL drag/drop and exact ramp"))return false;
+    if(!check(inspectCurrent(hwnd,false,true)&&inspectCurrent(hwnd,true,true)&&
+              load(hwnd,unicode.wstring(),true)&&image.pixels==oldPixels,"JPEG XL inspection and return to BMP"))return false;
     const auto badDir=dir/L"invalid";
     fs::create_directories(badDir);
     for(const auto* filename:{L"corrupt.bmp",L"unknown.xyz"}){
