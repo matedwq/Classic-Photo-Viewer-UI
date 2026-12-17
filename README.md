@@ -1,5 +1,16 @@
 # Classic Photo Viewer UI — development
 
+## 0.0.7.2 Stable — 2026-12-17
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.7.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/b228e9570fccd03c9249303af35839e7caf29359efcbfc5be60412f48338c528) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50006109745) · [Windows upgrade](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50006109851) · [Audit](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50023212578) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50026016797)
+
+The viewer and Explorer thumbnails now open supported iPhone HEIC images
+whose Apple HDR gain maps use a separate grid of monochrome HEVC tiles.
+Image properties use the same validation. The viewer displays the SDR base.
+All eight original files and 24 thumbnails passed local checks.
+[Verification and limits](docs/P4_1_7_HEIC_GAIN_GRID.md) cover the compatibility fix.
+P4.2 camera RAW remains next.
+
 ## 0.0.7.1 Stable — 2026-12-17
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.7.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/94e52c8cb4aca09a75bf3a881bc7a90aae8402775200d1387555eb6091e4c6e5) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49989448279) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50001875237)

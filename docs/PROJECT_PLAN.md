@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI — Project Plan
 
-Updated 2026-12-17. [0.0.7.1 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.7.1) was published at 94e52c8cb4aca09a75bf3a881bc7a90aae8402775200d1387555eb6091e4c6e5. See the [HEIC validation record](P4_1_1_HEIC.md). Next is P4.2, camera-specific RAW.
+Updated 2026-12-17. [0.0.7.2 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.7.2) was published at b228e9570fccd03c9249303af35839e7caf29359efcbfc5be60412f48338c528. See the [HEIC gain grid validation record](P4_1_7_HEIC_GAIN_GRID.md). Next is P4.2, camera-specific RAW.
 
 ## Non-negotiable project requirements
 
@@ -25,6 +25,7 @@ Each version has its own development stages, independent qualification, RC and o
 | 0.0.6 | P3.4 — Native JPEG XL | Native Modular and VarDCT decoding, lossless/lossy, color/HDR and animation as independently qualified | [Published](P3_4_JPEG_XL.md) |
 | 0.0.7 | P4.1 — Native DNG / RAW | Reusable native RAW core: DNG/TIFF structures, raw samples, CFA/Bayer, demosaicing, black/white levels, white balance, color, lossless JPEG and qualified compression variants | [Published](P4_1_DNG.md) |
 | 0.0.7.1 | HEIC compatibility | Apple gain maps, RGB ICC, HEVC wavefront rows and scaling lists | [Published](P4_1_1_HEIC.md) |
+| 0.0.7.2 | P4.1.7 — HEIC compatibility | SDR display of Apple HEIC images with gridded gain maps, image properties and Explorer thumbnails | [Published](P4_1_7_HEIC_GAIN_GRID.md) |
 | 0.0.8 | P4.2 — Camera RAW expansion | Extend RAW core to Canon CR2/CR3, Nikon NEF/NRW, Sony ARW, Fujifilm RAF, Olympus ORF, Panasonic RW2, Pentax PEF, Samsung SRW and other independently qualified camera formats | PLANNED |
 | 0.0.9 | P4.3 — Professional formats | Candidate scope: PSD/PSB, OpenEXR, Radiance HDR, TGA, DPX/Cineon; exact format and feature list requires owner approval before implementation | PLANNED |
 | 0.1.0 | P5 — Optimization and stabilization | Whole-core performance, SIMD dispatch and scalar parity, threading, memory, executable size, malformed-input safety, complete regression and large-image qualification | PLANNED |
