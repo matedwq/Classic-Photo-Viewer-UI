@@ -102,6 +102,18 @@ Image colorDisplay(const JxlInfo& j,const Planes& planes){
 Image display(Grid& grid,const Frame& f,const JxlInfo& info,const Plane* alpha,const List<float>& strength){
     unsigned w=(f.w+7)&~7u,h=(f.h+7)&~7u;
     filter(grid,int(w),int(h),f,strength);
+    for(auto& patch:f.copies){
+        const auto& ref=f.sources->at(patch.ref);
+        const auto& p=ref.planes;
+        require(p.size()>=3&&patch.alpha==0,"JPEG XL patch alpha mode");
+        if(!patch.color)continue;
+        for(unsigned y=0;y<patch.h;++y)for(unsigned x=0;x<patch.w;++x){
+            auto& v=grid[(patch.dy+y)*w+patch.dx+x];auto i=(patch.sy+y)*p[0].w+patch.sx+x;
+            Pixel add={p[1].data.at(i)*ref.dq[0]/128,p[0].data.at(i)*ref.dq[1]/128,
+                       (p[2].data.at(i)+p[0].data.at(i))*ref.dq[2]/128};
+            for(unsigned k=0;k<3;k++)v[k]=patch.color==1?add[k]:v[k]+add[k];
+        }
+    }
     Image out{f.w,f.h,{}};out.pixels.resize(size_t(f.w)*f.h*4);
     constexpr float matrix[3][3]={{-3.65885129f,2.71292305f,1.94592824f},{-3.25414738f,4.41877039f,-.164623f},{11.0315669f,-9.86694392f,-.164623f}};
     auto expand=[](float v){v+=.155954201f;return v*v*v-.003793073255f;};

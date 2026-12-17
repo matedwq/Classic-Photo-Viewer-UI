@@ -55,6 +55,7 @@ void make(unsigned id,unsigned w,unsigned h,bool lossless,int effort,int depth,u
     if(id%3==1)ok(JxlEncoderUseContainer(enc,JXL_TRUE));
     auto settings=JxlEncoderFrameSettingsCreate(enc,nullptr);
     ok(JxlEncoderFrameSettingsSetOption(settings,JXL_ENC_FRAME_SETTING_EFFORT,effort));
+    if(id==35||id==36)ok(JxlEncoderFrameSettingsSetOption(settings,JXL_ENC_FRAME_SETTING_PROGRESSIVE_AC,1));
     if(lossless)ok(JxlEncoderSetFrameLossless(settings,JXL_TRUE));
     else ok(JxlEncoderSetFrameDistance(settings,1.f));
     JxlPixelFormat pixel{colors+alpha,depth==8?JXL_TYPE_UINT8:JXL_TYPE_UINT16,JXL_LITTLE_ENDIAN,0};
@@ -84,6 +85,21 @@ void make(unsigned id,unsigned w,unsigned h,bool lossless,int effort,int depth,u
     JxlEncoderDestroy(enc);
     save(name+".jxl",data);reference(name,data);
 }
+void recompress(const std::string& name){
+    std::ifstream input(name+".jpg",std::ios::binary);
+    Data jpeg((std::istreambuf_iterator<char>(input)),{});
+    check(!jpeg.empty());
+    auto enc=JxlEncoderCreate(nullptr);check(enc!=nullptr);
+    check(JxlEncoderStoreJPEGMetadata(enc,JXL_TRUE)==JXL_ENC_SUCCESS);
+    auto cfg=JxlEncoderFrameSettingsCreate(enc,nullptr);
+    check(JxlEncoderAddJPEGFrame(cfg,jpeg.data(),jpeg.size())==JXL_ENC_SUCCESS);
+    JxlEncoderCloseInput(enc);
+    Data data(jpeg.size()*3+65536);
+    auto ptr=data.data();size_t remaining=data.size();
+    check(JxlEncoderProcessOutput(enc,&ptr,&remaining)==JXL_ENC_SUCCESS);
+    data.resize(data.size()-remaining);JxlEncoderDestroy(enc);
+    save(name+".jxl",data);reference(name,data);
+}
 int main(int argc,char** argv){
     check(argc==2);std::filesystem::create_directories(argv[1]);std::filesystem::current_path(argv[1]);
     std::ofstream("manifest.txt")<<"";
@@ -94,5 +110,8 @@ int main(int argc,char** argv){
     }
     make(32,37,19,true,5,8,3,false,1,3);
     make(33,23,57,false,5,8,3,true,1,3);
+    make(35,83,105,false,6,8,3,false,1,1);
+    make(36,529,316,false,7,8,3,false,1,1);
+    for(unsigned j=0;j<4;j++)recompress("repack"+std::to_string(j));
     for(int tf:{8,16,18})make(34,17,5,true,4,16,3,false,1,1,tf);
 }

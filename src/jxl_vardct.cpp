@@ -99,10 +99,11 @@ void modular(Bits& b,Planes& channels,const Tree* tree,unsigned sid,unsigned dep
 }
 }
 Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
-    require(info.xyb,"JPEG XL non-XYB VarDCT");
-    const unsigned bw=ceilDiv(f.w,8),bh=ceilDiv(f.h,8);
+    const bool subsampled=f.subX||f.subY;
+    require(info.xyb||(f.ycbcr&&!f.gab&&!f.epf&&!f.patches&&f.skipSmooth),"JPEG XL non-XYB VarDCT profile");
+    const unsigned bw=ceilDiv(f.w,8u<<f.subX)<<f.subX,bh=ceilDiv(f.h,8u<<f.subY)<<f.subY;
     require(u64(bw)*bh<=524288,"JPEG XL padded size");
-    const bool single=f.count()==1;
+    const bool single=f.count()*f.passes==1;
     unsigned scale=global.choice({1,11},{2049,11},{4097,12},{8193,16});
     unsigned dc=global.choice(16,{1,5},{1,8},{1,16});
     Contexts ctx(global);
@@ -130,7 +131,8 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
         Bits part{f.sections[single?0:k+1]};auto& b=single?global:part;
         unsigned ox=k%f.lx*256,oy=k/f.lx*256,w=std::min(bw-ox,256u),h=std::min(bh-oy,256u);
         unsigned divisor=1u<<b.get(2);
-        Planes raw(3,Plane{w,h,{}});modular(b,raw,tree.get(),1+k,info.depth);
+        Plane chroma{w>>f.subX,h>>f.subY,{},f.subX,f.subY};
+        Planes raw{{w,h,{}},chroma,chroma};modular(b,raw,tree.get(),1+k,info.depth);
         if(info.alpha)extra.group(b,alpha,tree.get(),f,k,true,info.alpha);
         unsigned n=1+b.get(std::bit_width(w*h-1));
         require(n<=w*h,"JPEG XL transform grid");
@@ -142,11 +144,12 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
         for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
             unsigned i=(oy+y)*bw+x+ox;
             auto& l=low[i];
-            for(unsigned c=0;c<3;c++)l[c]=float(raw[c<2?1-c:2].at(x,y))*unit[c]/divisor;
-            l[0]+=lfX*l[1];l[2]+=lfB*l[1];
+            for(unsigned c=0;c<3;c++)l[c]=float(raw[c<2?1-c:2].at(c==1?x:x>>f.subX,c==1?y:y>>f.subY))*unit[c]/divisor;
+            if(!subsampled){l[0]+=lfX*l[1];l[2]+=lfB*l[1];}
             if(blocks[i].q)continue;
             unsigned kind=unsigned(meta[2].at(cursor,0)),q=unsigned(meta[2].at(cursor,1))+1;
             require(kind<27&&q&&q<=65536,"Invalid JPEG XL transform type or multiplier");++cursor;
+            require(!f.ycbcr||kind==0,"JPEG XL non-DCT8 YCbCr block");
             auto shape=shapes[kind];
             require(x+shape.w<=w&&y+shape.h<=h&&x%32+shape.w<=32&&y%32+shape.h<=32,"JPEG XL block outside group");
             for(unsigned dy=0;dy<shape.h;++dy)for(unsigned dx=0;dx<shape.w;++dx){
@@ -161,38 +164,89 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
     }
     if(!f.skipSmooth)smooth(low,bw,bh,unit);
     Bits hf{f.sections[single?0:1+f.lfCount()]};auto& hfb=single?global:hf;
-    require(hfb.get()!=0,"JPEG XL custom quant matrices");
+    std::array<std::array<List<float>,3>,27> weights;
+    if(!hfb.get()){
+        for(unsigned k=0;k<17;k++){
+            unsigned mode=hfb.get(3);
+            if(!mode)continue;
+            require(mode==7&&k==0,"JPEG XL custom quant matrices");
+            float denominator=hfb.half();
+            require(denominator>0,"JPEG XL quant denominator");
+            Planes raw(3,Plane{8,8,{}});
+            modular(hfb,raw,tree.get(),1+3*f.lfCount(),info.depth);
+            for(unsigned c=0;c<3;c++){
+                auto& w=weights[0][c];w.resize(64);
+                for(unsigned i=0;i<64;i++){
+                    int v=raw.at(c).at(i/8,i%8);
+                    require(v>0,"JPEG XL quant matrix range");
+                    w[i]=denominator*v;
+                }
+            }
+        }
+    }
     unsigned presets=1+hfb.get(std::bit_width(f.count()-1));
     require(presets<=f.count()&&ctx.count*presets<=2048,"JPEG XL HF context limit");
-    Orders orders(hfb);
-    Model model(hfb,495*ctx.count*presets);
+    List<Orders> scans;
+    List<Model> models;
+    require(ctx.count*presets*f.passes<=4096,"JPEG XL progressive context budget");
+    for(unsigned i=0;i<f.passes;i++){
+        scans.emplace_back(hfb);
+        models.emplace_back(hfb,495*ctx.count*presets);
+    }
     if(!single)hfb.end();
     Grid grid(size_t(bw)*bh*64);
     std::array<List<float>,3> coeff;
-    const Pixel gain={std::pow(.8f,float(f.xScale)-2),1,std::pow(.8f,float(f.bScale)-2)};
-    std::array<std::array<List<float>,3>,27> weights;
+    const Pixel gain=f.ycbcr?Pixel{1,1,1}:Pixel{std::pow(.8f,float(f.xScale)-2),1,std::pow(.8f,float(f.bScale)-2)};
     for(unsigned g=0;g<f.count();++g){
-        Bits tile{f.sections[single?0:2+f.lfCount()+g]};auto& b=single?global:tile;
-        unsigned id=b.get(std::bit_width(presets-1));require(id<presets,"JPEG XL HF preset");
-        unsigned offset=id*495*ctx.count;
-        Stream in(b,model);
+        std::array<Bits,11> parts{};
+        List<Stream> inputs;
+        unsigned offsets[11]{},counts[11][3][32]{};
+        for(unsigned pass=0;pass<f.passes;++pass){
+            auto& b=parts[pass];
+            b=single?global:Bits{f.sections.at(2+f.lfCount()+g+pass*f.count())};
+            unsigned id=b.get(std::bit_width(presets-1));require(id<presets,"JPEG XL HF preset");
+            offsets[pass]=id*495*ctx.count;
+            inputs.emplace_back(b,models[pass]);
+        }
         unsigned ox=g%f.gx*32,oy=g/f.gx*32;
-        unsigned prior[3][32]{};
         for(unsigned y=0;y<32&&oy+y<bh;y++)for(unsigned x=0;x<32&&ox+x<bw;x++){
             unsigned i=(oy+y)*bw+ox+x;
             auto block=blocks[i];if(block.type==27)continue;
             auto shape=shapes[block.type];
             unsigned w=8*shape.w,h=8*shape.h,num=shape.w*shape.h;
             bool flip=shape.order!=1&&h>=w;
+            bool all=!(x&f.subX)&&!(y&f.subY);
             for(unsigned p=0;p<3;p++){
                 unsigned c=p<2?1-p:2;
+                if(c!=1&&!all)continue;
+                unsigned col=c==1?x:x>>f.subX;
                 unsigned cls=ctx.ids.at((13*p+shape.order)*ctx.levels*(ctx.quant.size()+1)+block.category);
-                unsigned prediction=x?(y?(prior[c][x-1]+prior[c][x]+1)/2:prior[c][x-1]):(y?prior[c][x]:32);
-                unsigned nz=in.take(offset+cls+ctx.count*(prediction<8?prediction:4+prediction/2));
-                require(nz<=63*num,"JPEG XL coefficient count");
-                std::fill_n(prior[c]+x,shape.w,ceilDiv(nz,num));
                 auto& a=coeff[c];a.assign(64*num,0);
-                if(!nz)continue;
+                bool haveAC=false;
+                for(unsigned pass=0;pass<f.passes;++pass){
+                    auto& prior=counts[pass];
+                    auto& in=inputs[pass];auto offset=offsets[pass];
+                    auto& orders=scans[pass];
+                    unsigned prediction=col?(y?(prior[c][col-1]+prior[c][col]+1)/2:prior[c][col-1]):(y?prior[c][col]:32);
+                    unsigned nz=in.take(offset+cls+ctx.count*(prediction<8?prediction:4+prediction/2));
+                    require(nz<=63*num,"JPEG XL coefficient count");
+                    std::fill_n(prior[c]+col,shape.w,ceilDiv(nz,num));
+                    if(!nz)continue;
+                    haveAC=true;
+                    unsigned prev=nz<=4*num,j=0;
+                    for(auto [u,v]:orders.get(shape,c)){
+                        unsigned bin=2*(remaining((nz-1)/num)+freq(j++/num))+prev;
+                        require(bin<458,"JPEG XL AC context");
+                        int sym=sign(in.take(offset+37*ctx.count+458*cls+bin));
+                        prev=unsigned(sym!=0);if(!sym)continue;
+                        unsigned at=flip?u*w+v:v*w+u;
+                        require(at<a.size()&&sym>=-16777216&&sym<=16777216,"JPEG XL coefficient range");
+                        a[at]+=float(sym)*float(1u<<f.shifts[pass]);
+                        if(!--nz)break;
+                    }
+                    require(!nz,"Missing JPEG XL AC values");
+                }
+                if(!haveAC)continue;
                 auto& weight=weights[block.type][c];
                 if(weight.empty()){
                     weight.resize(w*h);
@@ -200,30 +254,48 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
                 }
                 float mul=65536.f/(float(scale)*block.q)*gain[c];
                 constexpr float bias[]={.945349927f,.929945501f,.950064897f};
-                unsigned prev=nz<=4*num,j=0;
-                for(auto [u,v]:orders.get(shape,c)){
-                    unsigned bin=2*(remaining((nz-1)/num)+freq(j++/num))+prev;
-                    require(bin<458,"JPEG XL AC context");
-                    int sym=sign(in.take(offset+37*ctx.count+458*cls+bin));
-                    prev=unsigned(sym!=0);if(!sym)continue;
-                    unsigned at=flip?u*w+v:v*w+u;
-                    require(at<a.size()&&sym>=-16777216&&sym<=16777216,"JPEG XL coefficient range");
-                    float val=float(sym);val=std::abs(sym)==1?val*bias[c]:val-.145f/val;
-                    a[at]=val*mul*weight[at];
-                    if(!--nz)break;
+                for(unsigned j=0;j<w*h;++j){
+                    float val=a[j];if(!val)continue;
+                    val=std::abs(val)==1?val*bias[c]:val-.145f/val;
+                    a[j]=val*mul*weight[j];
                 }
-                require(!nz,"Missing JPEG XL AC values");
             }
-            for(unsigned j=0;j<w*h;j++){coeff[0][j]+=block.cx*coeff[1][j];coeff[2][j]+=block.cb*coeff[1][j];}
-            for(unsigned c=0;c<3;c++)inverse(coeff[c],block.type,c,low,bw,i);
+            if(!subsampled)for(unsigned j=0;j<w*h;j++){coeff[0][j]+=block.cx*coeff[1][j];coeff[2][j]+=block.cb*coeff[1][j];}
+            for(unsigned c=0;c<3;c++)if(all||c==1)inverse(coeff[c],block.type,c,low,bw,i);
             for(unsigned dy=0;dy<h;dy++)for(unsigned dx=0;dx<w;dx++){
                 auto& dst=grid[((oy+y)*8+dy)*bw*8+(ox+x)*8+dx];
-                for(int c=0;c<3;c++)dst[c]=coeff[c][dy*w+dx];
+                dst[1]=coeff[1][dy*w+dx];
+                if(all){
+                    auto& pair=grid[(((oy+y)>>f.subY)*8+dy)*bw*8+((ox+x)>>f.subX)*8+dx];
+                    pair[0]=coeff[0][dy*w+dx];pair[2]=coeff[2][dy*w+dx];
+                }
             }
         }
-        in.finish();
-        if(info.alpha)extra.group(b,alpha,tree.get(),f,g,false,info.alpha);
-        b.end();
+        for(unsigned pass=0;pass<f.passes;pass++){
+            inputs[pass].finish();
+            if(info.alpha)extra.group(parts[pass],alpha,tree.get(),f,g,false,info.alpha);
+            parts[pass].end();
+        }
+    }
+    if(f.ycbcr){
+        Image out{f.w,f.h,{}};out.pixels.resize(size_t(f.w)*f.h*4);
+        int cw=int(ceilDiv(f.w,1u<<f.subX)),ch=int(ceilDiv(f.h,1u<<f.subY));
+        auto lookup=[&](unsigned c,int x,int y){
+            int u=x>>f.subX,v=y>>f.subY;
+            int adjX=std::clamp(u+(x%2?1:-1),0,cw-1),adjY=std::clamp(v+(y%2?1:-1),0,ch-1);
+            auto row=[&](int line){
+                float a=grid[line*bw*8+u][c];
+                return f.subX?.75f*a+.25f*grid[line*bw*8+adjX][c]:a;
+            };
+            return f.subY?.75f*row(v)+.25f*row(adjY):row(v);
+        };
+        auto byte=[](float v){return uint8_t(std::clamp(v*255+128.5f,0.f,255.f));};
+        for(unsigned y=0;y<f.h;y++)for(unsigned x=0;x<f.w;x++){
+            auto l=grid[y*bw*8+x][1],cb=lookup(0,x,y),cr=lookup(2,x,y);
+            auto p=out.pixels.data()+4*(y*f.w+x);
+            p[0]=byte(l+1.772f*cb);p[1]=byte(l-.3441363f*cb-.7141363f*cr);p[2]=byte(l+1.402f*cr);p[3]=255;
+        }
+        return out;
     }
     if(info.alpha)extra.invert(alpha,info.alpha);
     return display(grid,f,info,info.alpha?&alpha[0]:nullptr,strength);

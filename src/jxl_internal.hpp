@@ -108,7 +108,24 @@ struct Tree {
     bool weighted{};
     explicit Tree(Bits&);
 };
+using Pixel=std::array<float,3>;
+using Grid=List<Pixel>;
+struct Reference {
+    Planes planes;
+    Pixel dq{};
+};
+struct Patch {
+    unsigned ref,sx,sy,w,h;
+    int dx,dy;
+    unsigned color,alpha;
+};
 struct Frame {
+    bool reference{},patches{},ycbcr{};
+    unsigned subX{},subY{},passes{1};
+    std::array<unsigned,11> shifts{};
+    unsigned slot{};
+    std::array<Reference,4>* sources{};
+    List<Patch> copies;
     bool modular{},last{true},gab{true},skipSmooth{};
     unsigned group=256,xScale=3,bScale=2,epf=2,duration{};
     unsigned w{},h{},gx{},gy{},lx{},ly{};
@@ -130,9 +147,11 @@ struct Reader {
     List<uint8_t> assembled;
     Bits bits;
     JxlInfo info;
+    std::array<Reference,4> refs;
+    u64 area{};
     explicit Reader(Bytes);
     Frame frame();
-    Image image(const Frame&);
+    Image image(Frame&);
 };
 Image colorDisplay(const JxlInfo&,const Planes&);
 Image vardct(const Frame&,const JxlInfo&,Bits&,const std::array<float,3>&);

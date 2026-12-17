@@ -70,5 +70,5 @@ int main(int argc,char** argv){
         }catch(const std::exception& e){std::cerr<<name<<" failed: "<<e.what()<<"\n";++fail;}
     }
     std::cout<<count<<" files, "<<compared<<" frames, "<<fail<<" failures\n";
-    return fail||count!=69||compared!=73;
+    return fail||count!=75||compared!=79;
 }

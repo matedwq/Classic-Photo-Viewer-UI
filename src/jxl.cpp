@@ -1,4 +1,4 @@
-#include "jxl_internal.hpp"
+#include "jxl_transform.hpp"
 #include <numeric>
 namespace cpv {
 namespace {
@@ -110,23 +110,49 @@ Reader::Reader(Bytes src):bits{unpack(src,assembled)}{
     b.align();
 }
 Frame Reader::frame(){
-    Frame f;
+    Frame f;f.sources=&refs;
     auto& b=bits;f.w=info.width;f.h=info.height;
     if(!b.get()){
-        require(b.get(2)==0,"Unsupported JPEG XL frame type");
+        auto type=b.get(2);f.reference=type==2;
+        require(type!=1,"Unsupported JPEG XL LF frame");
         f.modular=b.get()!=0;
-        auto flags=b.wide();require(!(flags&~u64(128)),"JPEG XL auxiliary frame tools");
+        auto flags=b.wide();f.patches=(flags&2)!=0;require(!(flags&~u64(130)),"JPEG XL auxiliary frame tools");
         f.skipSmooth=(flags&128)!=0;
-        if(!info.xyb)require(!b.get(),"JPEG XL YCbCr");
+        if(!info.xyb&&(f.ycbcr=b.get()!=0)){
+            unsigned cb=b.get(2),y=b.get(2),cr=b.get(2);
+            require(!cb&&!cr&&!f.modular&&!info.alpha,"Unsupported JPEG XL sampling");
+            f.subX=y==1||y==2;f.subY=y==1||y==3;
+        }
         require(!b.get(2)&&(!info.alpha||!b.get(2)),"JPEG XL resampled frame");
         if(f.modular)f.group=128u<<b.get(2);
         else if(info.xyb){f.xScale=b.get(3);f.bScale=b.get(3);}
-        require(b.choice(1,2,3,{4,3})==1,"JPEG XL progressive passes");
-        require(!b.get(),"JPEG XL frame crop");
-        require(!b.choice(0,1,2,{3,2})&&(!info.alpha||!b.choice(0,1,2,{3,2})),"JPEG XL frame blending");
-        if(info.animated){f.duration=b.choice(0,1,{0,8},{0,32});if(info.timecodes)b.get(32);}
-        f.last=b.get()!=0;
-        if(!f.last){unsigned ref=b.get(2);if(!f.duration||ref)b.get();}
+        if(!f.reference)f.passes=b.choice(1,2,3,{4,3});
+        if(f.passes>1){
+            require(!f.modular&&!info.alpha,"JPEG XL progressive modular layers");
+            unsigned levels=b.choice(0,1,2,{3,1});
+            require(levels<f.passes,"JPEG XL progressive levels");
+            for(unsigned i=0;i+1<f.passes;i++)f.shifts[i]=b.get(2);
+            for(unsigned i=0;i<levels;i++)b.get(2);
+            for(unsigned i=0;i<levels;i++)require(b.choice(0,1,2,{0,3})<f.passes,"Invalid JPEG XL pass index");
+        }
+        if(b.get()){
+            require(f.reference,"JPEG XL frame crop");
+            auto side=[&]{return b.choice({0,8},{256,11},{2304,14},{18688,30});};
+            f.w=side();f.h=side();
+            require(f.w&&f.h&&f.w<=262144&&f.h<=262144&&u64(f.w)*f.h<=8388608,"JPEG XL reference size");
+        }
+        if(!f.reference){
+            require(!b.choice(0,1,2,{3,2})&&(!info.alpha||!b.choice(0,1,2,{3,2})),"JPEG XL frame blending");
+            if(info.animated){f.duration=b.choice(0,1,{0,8},{0,32});if(info.timecodes)b.get(32);}
+            f.last=b.get()!=0;
+        }else f.last=false;
+        if(!f.last){
+            f.slot=b.get(2);
+            if(f.reference||!f.duration||f.slot){
+                bool encoded=b.get()!=0;
+                require(!f.reference||encoded||!info.xyb,"JPEG XL converted reference");
+            }
+        }
         b.name();
         if(!b.get()){
             f.gab=b.get()!=0;
@@ -137,10 +163,12 @@ Frame Reader::frame(){
         }
         b.extensions();
     }
-    info.modular=f.modular;
+    area+=u64(f.w)*f.h;
+    require(area<=67108864,"JPEG XL frame work limit");
+    if(!f.reference)info.modular=f.modular;
     f.gx=(f.w+f.group-1)/f.group;f.gy=(f.h+f.group-1)/f.group;
     f.lx=(f.gx+7)/8;f.ly=(f.gy+7)/8;
-    unsigned entries=f.count()==1?1:2+f.count()+f.lfCount();
+    unsigned entries=f.count()*f.passes==1?1:2+f.count()*f.passes+f.lfCount();
     List<unsigned> order;
     if(b.get()){
         Model m(b,8);Stream reader(b,m);
@@ -177,16 +205,44 @@ uint8_t normalized(int v,unsigned depth){
     return uint8_t((std::clamp(v,0,max)*255+max/2)/max);
 }
 }
-Image Reader::image(const Frame& f){
+void readPatches(Bits& b,Frame& f,const JxlInfo& j){
+    Model model(b,10);Stream in(b,model);
+    unsigned sets=in.take(0);
+    require(sets<=65536,"JPEG XL patch set limit");
+    u64 pixels=0;
+    while(sets--){
+        unsigned id=in.take(1);require(id<4,"JPEG XL reference index");
+        const auto& ref=f.sources->at(id).planes;
+        require(!ref.empty(),"Missing JPEG XL reference");
+        auto sx=in.take(3),sy=in.take(3),w=in.take(2)+1,h=in.take(2)+1;
+        require(w&&h&&u64(sx)+w<=ref[0].w&&u64(sy)+h<=ref[0].h,"JPEG XL patch outside source");
+        unsigned n=in.take(7)+1;
+        require(n&&n<=262144-f.copies.size(),"JPEG XL patch count");
+        pixels+=u64(w)*h*n;require(pixels<=16777216+u64(f.w)*f.h*8,"JPEG XL patch work limit");
+        i64 x=0,y=0;
+        for(unsigned i=0;i<n;i++){
+            if(!i){x=in.take(4);y=in.take(4);}
+            else{x+=sign(in.take(6));y+=sign(in.take(6));}
+            require(x>=0&&y>=0&&x+w<=f.w&&y+h<=f.h,"JPEG XL patch outside frame");
+            unsigned blend=in.take(5),alpha=j.alpha?in.take(5):0;
+            require(blend<=2&&alpha<=2,"Unsupported JPEG XL patch blend");
+            f.copies.push_back({id,sx,sy,w,h,int(x),int(y),blend,alpha});
+        }
+    }
+    in.finish();
+}
+Image Reader::image(Frame& f){
     Bits b{f.sections[0]};
+    if(f.patches)readPatches(b,f,info);
     std::array<float,3> dq{1.f/32,1.f/4,1.f/2};
     if(!b.get())for(auto& v:dq){v=b.half();require(v>0,"JPEG XL dequant scale");}
+    require(!f.reference||f.modular,"JPEG XL VarDCT reference");
     if(!f.modular)return vardct(f,info,b,dq);
-    require(!info.xyb&&!f.gab&&!f.epf,"JPEG XL modular colour transform or filter");
+    require(!f.gab&&!f.epf,"JPEG XL modular filter");
 
     std::unique_ptr<Tree> tree;
     if(b.get())tree=std::make_unique<Tree>(b);
-    unsigned channels=(info.gray?1:3)+unsigned(info.alpha!=0);
+    unsigned channels=(info.gray&&!info.xyb?1:3)+unsigned(info.alpha!=0);
     Planes p(channels,Plane{f.w,f.h,{}});
     Modular main;
     main.read(b,p,tree.get(),0,f.group);b.end();
@@ -202,6 +258,33 @@ Image Reader::image(const Frame& f){
     main.invert(p,info.depth);
     require(p.size()==channels,"Invalid JPEG XL color channels");
     for(auto& plane:p)require(plane.data.size()==size_t(f.w)*f.h,"JPEG XL plane length");
+    if(f.reference){
+        require(!f.patches,"JPEG XL nested patch reference");
+        refs[f.slot]={std::move(p),dq};return {};
+    }
+    if(info.xyb){
+        unsigned stride=(f.w+7)&~7u;
+        require(size_t(stride)*((f.h+7)&~7u)<=33554432,"JPEG XL padded scene size");
+        Grid pixels(size_t(stride)*((f.h+7)&~7u));
+        for(unsigned y=0;y<f.h;++y)for(unsigned x=0;x<f.w;++x){
+            auto i=y*f.w+x;
+            pixels[y*stride+x]={p[1].data[i]*dq[0]/128,p[0].data[i]*dq[1]/128,(p[2].data[i]+p[0].data[i])*dq[2]/128};
+        }
+        return display(pixels,f,info,info.alpha?&p.back():nullptr,{});
+    }
+    for(const auto& patch:f.copies){
+        auto& q=refs[patch.ref].planes;
+        require(q.size()==p.size(),"JPEG XL reference channels");
+        for(unsigned c=0;c<channels;++c){
+            auto mode=(info.alpha&&c+1==channels)?patch.alpha:patch.color;
+            if(!mode)continue;
+            for(unsigned y=0;y<patch.h;++y)for(unsigned x=0;x<patch.w;++x){
+                auto& dst=p[c].at(patch.dx+x,patch.dy+y);
+                auto v=q[c].at(patch.sx+x,patch.sy+y);
+                dst=mode==1?v:dst+v;
+            }
+        }
+    }
     if(info.transfer!=13||info.primaries!=1)return colorDisplay(info,p);
     Image im{f.w,f.h,{}};im.pixels.resize(size_t(f.w)*f.h*4);
     for(size_t i=0;i<p[0].data.size();++i){
@@ -217,7 +300,9 @@ Image Reader::image(const Frame& f){
 }
 }
 JxlInfo jxl_info(std::span<const uint8_t> b){
-    jxl::Reader r(b);r.frame();return r.info;
+    jxl::Reader r(b);
+    for(unsigned n=0;n<16;++n)if(!r.frame().reference)return r.info;
+    throw std::runtime_error("Too many JPEG XL references");
 }
 namespace {
 Image oriented(Image src,unsigned o){
@@ -236,10 +321,10 @@ Image oriented(Image src,unsigned o){
 JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster){
     jxl::Reader r(bytes);
     const auto& j=r.info;loops_=j.loops;
-    const auto area=uint64_t(j.width)*j.height;
     for(unsigned frame=0;;++frame){
-        jxl::require(frame<512&&(!j.animated||area*(frame+1)<=67108864),"JPEG XL animation work limit");
+        jxl::require(frame<512,"JPEG XL animation work limit");
         auto f=r.frame();
+        if(f.reference){if(!poster||frames_.empty())r.image(f);continue;}
         jxl::require(j.animated||f.last,"JPEG XL reference frame");
         if(!poster||frames_.empty()){
             auto im=r.image(f);

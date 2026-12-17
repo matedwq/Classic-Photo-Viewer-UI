@@ -1,8 +1,7 @@
 #pragma once
 #include "jxl_internal.hpp"
 namespace cpv::jxl {
-using Pixel=std::array<float,3>;
-using Grid=List<Pixel>;
+
 struct Shape {unsigned w,h,order;};
 inline constexpr Shape shapes[]={
  {1,1,0},{1,1,1},{1,1,1},{1,1,1},{2,2,2},{4,4,3},{1,2,4},{2,1,4},{1,4,5},{4,1,5},{2,4,6},{4,2,6},
