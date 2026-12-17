@@ -52,6 +52,18 @@ int main(int argc,char** argv){try{
         auto actual=cpv::decode_jpeg(bytes);
         require(actual.width==p.w&&actual.height==p.h&&expected.width==p.w&&expected.height==p.h,"progressive dimensions");
         require(actual.pixels==expected.pixels,"progressive vs baseline coefficient/pixel parity");
+        auto shown=cpv::decode_jpeg_for_display(bytes);
+        require(!shown.partial&&shown.image.pixels==expected.pixels,"progressive display parity");
+        unsigned previews=0;
+        for(std::size_t n=0;n<bytes.size();++n){
+            cpv::JpegDisplay preview;
+            try{preview=cpv::decode_jpeg_for_display(std::span(bytes).first(n));}
+            catch(const std::runtime_error&){continue;}
+            require(preview.partial&&preview.image.width==p.w&&preview.image.height==p.h,"progressive display bounds");
+            if(n>=bytes.size()-2)require(preview.image.pixels==expected.pixels,"missing EOI lost coefficients");
+            ++previews;
+        }
+        require(previews>2,"complete DC pass unavailable after truncated refinement");
         // Insert the empty DHT emitted by some encoders immediately before
         // DC refinement. Neither full nor reduced decoding may change.
         unsigned refinements=0;

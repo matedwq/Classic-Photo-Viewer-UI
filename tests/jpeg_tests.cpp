@@ -88,6 +88,38 @@ int main(){
         v=b;v[sos+4]=1;bad(v);
         v=b;v[v.size()-1]=0xd8;bad(v);
         v=fixture(17,9,0x11,false,false,true);v[findMarker(v,0xd0)+1]=0xd1;bad(v);
+        // Direct opening may display complete rows. Strict decoding still
+        // rejects each prefix, including a missing EOI after all pixels.
+        for(unsigned sampling:{0x11u,0x21u,0x22u}){
+            const auto input=fixture(49,65,sampling,true,true,false,true);
+            const auto original=cpv::decode_jpeg(input);
+            auto whole=cpv::decode_jpeg_for_display(input);
+            check(!whole.partial&&whole.image.pixels==original.pixels,"display parity");
+            unsigned recovered=0;
+            for(std::size_t cut=0;cut<input.size();++cut){
+                Bytes prefix(input.begin(),input.begin()+cut);
+                reject(prefix);
+                cpv::JpegDisplay display;
+                try{display=cpv::decode_jpeg_for_display(prefix);}
+                catch(const std::runtime_error&){continue;}
+                const auto& image=display.image;
+                check(display.partial&&image.width==49&&image.height>0&&image.height<=65,"partial JPEG bounds");
+                check(image.height==65||image.height%(8*(sampling&15))==0,"incomplete MCU row displayed");
+                check(image.pixels.size()==49*image.height*4&&std::equal(image.pixels.begin(),image.pixels.end(),original.pixels.begin()),"partial JPEG data");
+                if(cut>=input.size()-2)check(image.height==65,"truncated EOI lost rows");
+                ++recovered;
+            }
+            check(recovered>2,"no complete rows recovered");
+            auto damaged=input;
+            const auto at=damaged.size()-5;damaged[at]=255;damaged[at+1]=217;
+            reject(damaged);
+            auto partial=cpv::decode_jpeg_for_display(damaged);
+            check(partial.partial&&partial.image.height<65,"premature EOI");
+            damaged[findMarker(input,0xdb)+5]=0;
+            bool refused=false;
+            try{(void)cpv::decode_jpeg_for_display(damaged);}catch(const std::runtime_error&){refused=true;}
+            check(refused,"damaged quantization table accepted");
+        }
         std::cout<<"Native JPEG baseline: "<<valid<<" synthetic pixel fixtures PASS; "<<invalid<<" malformed/truncated cases rejected\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

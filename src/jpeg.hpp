@@ -5,6 +5,10 @@ namespace cpv {
 // Grayscale, RGB/YCbCr, Adobe CMYK/YCCK and named non-Adobe CMYK.
 // Returns top-down opaque BGRA; unsupported or malformed input throws.
 Image decode_jpeg(std::span<const std::uint8_t> bytes);
+// Explicit Open can display the intact prefix of a damaged JPEG. This
+// policy never applies to thumbnails, TIFF segments or strict validation.
+struct JpegDisplay { Image image; bool partial{}; };
+JpegDisplay decode_jpeg_for_display(std::span<const std::uint8_t> bytes);
 // The same entropy/parser and color path with an averaged reduced IDCT.
 // denominator is exactly 1, 2, 4 or 8; dimensions round up. All encoded
 // coefficients/scans are still validated. Progressive coefficient storage

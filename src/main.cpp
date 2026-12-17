@@ -28,6 +28,7 @@ int checkViewerWindowIcons(HWND);
 #endif
 #include "bmp.hpp"
 #include "image_decode.hpp"
+#include "jpeg.hpp"
 #include "apng_playback.hpp"
 #include "gif_playback.hpp"
 #include "webp_playback.hpp"
@@ -516,7 +517,11 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
-        if(cpv::has_jxl_signature(data)){
+        bool partialJpeg=false;
+        if(!quiet&&data.size()>=2&&data[0]==255&&data[1]==216){
+            auto preview=cpv::decode_jpeg_for_display(data);
+            next=std::move(preview.image);partialJpeg=preview.partial;
+        }else if(cpv::has_jxl_signature(data)){
             cpv::JxlPlayback j(data);
             if(j.finished())next=j.release_image();
             else {pending=std::make_unique<ViewerPlayback>(std::move(j));next=pending->image();}
@@ -532,7 +537,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
                 if(pending->finished())pending.reset();
             }else next=cpv::decode_webp_frame(data,c.frames.front());
         }else next=cpv::decode_image(data);
-        auto title=std::filesystem::path(absolutePath).filename().wstring()+L" - "+app;
+        auto title=std::filesystem::path(absolutePath).filename().wstring()+(partialJpeg?L" [Partial JPEG] - ":L" - ")+app;
         const bool transparent=hasTransparency(next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;
         if(pending&&!timer)throw std::runtime_error("Animation timer");
@@ -1473,6 +1478,26 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
     }
     const auto badDir=dir/L"invalid";
     fs::create_directories(badDir);
+    {
+        // A grayscale JPEG with four blocks per row and only two of
+        // four rows in its entropy stream. No external image fixtures.
+        std::vector<std::uint8_t> bytes{255,216,255,219,0,67,0};
+        bytes.insert(bytes.end(),64,8);
+        bytes.insert(bytes.end(),{255,192,0,11,8,0,32,0,32,1,1,17,0,255,196,0,38});
+        for(std::uint8_t selector:{0,16}){
+            bytes.push_back(selector);bytes.push_back(1);bytes.insert(bytes.end(),16,0);
+        }
+        bytes.insert(bytes.end(),{255,218,0,8,1,1,0,0,63,0,0,0});
+        const auto damaged=badDir/L"partial.jpg";
+        {std::ofstream out(damaged,std::ios::binary);out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());}
+        if(!check(!load(hwnd,damaged.wstring(),true)&&image.pixels==oldPixels,"quiet navigation skips truncated JPEG"))return false;
+        wchar_t title[512]{};
+        if(!check(dropFile(damaged)&&!openError&&image.width==32&&image.height==16&&
+                  GetWindowTextW(hwnd,title,512)&&std::wstring_view(title).find(L"[Partial JPEG]")!=std::wstring_view::npos&&
+                  cpv::read_image_bytes(damaged)==bytes,"explicit open shows labeled complete JPEG rows without writing"))return false;
+        if(!check(load(hwnd,unicode.wstring(),true)&&image.pixels==oldPixels,"return from partial JPEG"))return false;
+        log<<"Partial JPEG, warning, intact source and quiet navigation PASS\n";
+    }
     for(const auto* filename:{L"corrupt.bmp",L"unknown.xyz"}){
         auto bad=badDir/filename;
         { std::ofstream out(bad,std::ios::binary);out<<"BM?"; }

@@ -130,6 +130,16 @@ int main(int argc,char** argv){try{
     std::cout<<"JPEG dispatch: scalar-only linked decoder confirmed; automatic AVX2 "<<(cpv::jpeg_idct::avx2_available()?"supported":"unavailable")<<std::endl;
     unsigned passed=0;
     if(argc==1){
+        for(auto layout:{Case{444,360,2,2,3},Case{1080,607,1,1,3},Case{1515,1228,2,1,3},Case{1920,1080,2,2,3},Case{2048,1152,2,2,3}}){
+            const auto input=encode(layout,false);
+            const auto full=cpv::decode_jpeg(input);
+            auto shortFile=input;shortFile.resize(input.size()/2);
+            rejectBoth(shortFile);
+            const auto preview=cpv::decode_jpeg_for_display(shortFile);
+            require(preview.partial&&preview.image.width==layout.w&&preview.image.height>16&&preview.image.height<layout.h,"partial display bounds");
+            const auto samples=std::size_t(preview.image.height-1)*layout.w*4;
+            require(std::equal(preview.image.pixels.begin(),preview.image.pixels.begin()+samples,full.pixels.begin()),"intact rows changed");
+        }
         constexpr Case cases[]={{641,479,1,1,1},{1921,1081,1,1,3},{2561,1441,2,1,3},{4033,3025,2,2,3}};
         for(auto c:cases){
             auto b=encode(c,false),p=encode(c,true);

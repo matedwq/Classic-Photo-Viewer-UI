@@ -14,6 +14,11 @@ Format detection uses the input signature, independently of the filename.
 
 ### Changes in 0.0.7.4
 
+- Opening an interrupted JPEG directly can show complete rows or an
+  available progressive preview. The window title marks it as
+  **[Partial JPEG]**. Missing data cannot be reconstructed. Folder
+  navigation, embedded JPEG decoding and Explorer thumbnails keep
+  strict input validation. The viewer never changes the source.
 - The Properties table scrolls in fixed-height rows, uses the Windows wheel
   setting and keeps the selected value when scrolling. Partial wheel movements
   accumulate until a full step is reached.
