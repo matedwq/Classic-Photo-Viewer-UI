@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.0.5.4')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.0.6')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -405,9 +405,15 @@ $linuxGates += @(
     'Independent HEIF thumbnail reference qualification (Linux)',
     'Independent AVIF thumbnail reference qualification (Linux)'
 )
+$linuxGates += @(
+    'Generate independent JPEG XL references',
+    'JPEG XL pixel and animation qualification on Linux',
+    'JPEG XL ASan UBSan and leak qualification'
+)
 $windowsGates += @(
+    'JPEG XL production pixels and animation qualification on Windows',
     'Native thumbnail DLL PE and export qualification',
-    'Published P6 to P9 native upgrade qualification',
+    'Published P6 to P3.4 native upgrade qualification',
     'Machine installation and live P6 migration',
     'Native thumbnail COM and bounded decoder qualification (Windows)',
     'Native base thumbnail COM and source protection qualification (Windows)',
@@ -480,6 +486,8 @@ try {
             (Digest $file.FullName) -cne $expected[$relative].sha256) { throw "Source bytes/hash mismatch: $relative" }
     }
     foreach ($required in @('CMakeLists.txt','README.md','LICENSE','.gitignore','src/main.cpp','src/image_decode.cpp',
+        'src/jxl.hpp','src/jxl_internal.hpp','src/jxl.cpp','src/jxl_coding.cpp','src/jxl_modular.cpp',
+        'src/jxl_vardct.cpp','src/jxl_transform.hpp','src/jxl_basis.hpp','src/jxl_transform.cpp','src/jxl_display.cpp',
         'src/avif_container.cpp','src/avif_direct.cpp','src/avif_raster.cpp','src/avif_transform.cpp',
         'src/app_icon_mesh.hpp','src/control_art.cpp','src/emit_controls.cpp','src/toolbar_shapes.hpp',
         'src/controls.cpp','src/ui_vector.cpp','src/ui_symbols.hpp','src/emit_app_icon.cpp','src/install_engine.cpp',
@@ -665,14 +673,14 @@ try {
         [pscustomobject]@{name=[IO.Path]::GetFileName($archive);path=$archive;content_type='application/zip';sha256=$archiveHash;bytes=(Get-Item -LiteralPath $archive).Length}
         [pscustomobject]@{name='SHA256SUMS.txt';path=$checksums;content_type='text/plain';sha256=(Digest $checksums);bytes=(Get-Item -LiteralPath $checksums).Length}
     )
-    $qualificationText='The released viewer, Setup and thumbnail DLL are the exact clean-source binaries used by the successful Windows FULL qualification. It includes production GUI, installation/update, COM lifetime and independent pixels, isolated Windows thumbnail cache, source read-only/ACL/ADS and PE/import/export checks. Linux FULL regression, independent image and thumbnail fixtures, production dispatch, large-image performance and AVIF ASan/UBSan gates also passed.'
+    $qualificationText='Independent JPEG XL images and frames were compared on Linux and Windows. The released viewer, Setup and thumbnail DLL are the exact clean-source binaries used by the successful Windows FULL qualification. It includes production GUI, installation/update, COM lifetime and independent pixels, isolated Windows thumbnail cache, source read-only/ACL/ADS and PE/import/export checks. Linux FULL regression, independent image and thumbnail fixtures, production dispatch, large-image performance and AVIF ASan/UBSan gates also passed.'
     $qualificationLinks='Qualification: '+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/actions/runs/'+$QualifiedRun
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'New landscape icon in the viewer and installer, with 50 sizes generated at build time from C++ geometry. The toolbar and dialog symbols use 21 prepared DPI profiles. The viewer reuses button states and needs no external graphics files.'
-        'The photo area now shows a two-sentence message when an image cannot be opened. Opening a valid photo clears the message. Folder navigation still skips invalid files quietly.'
-        'Updated DPI handling for window icons, dialogs, fullscreen and restore. Setup remains installed for repair and removal.'
+        'New native JPEG XL support in the portable viewer and Windows thumbnail provider. Open .jxl files, browse folders, inspect properties and calculate checksums. Setup now offers 16 file extensions and preserves existing choices on upgrade.'
+        'The qualified profiles include Modular lossless images, VarDCT lossy images, progressive AC passes, common JPEG recompressions, orientation, transparency and full-canvas replacement animations. Selected PQ and HLG inputs are mapped to SDR.'
+        'Embedded ICC profiles, separate progressive LF frames, custom filter kernels, noise and spline tools, cropped or blended animations and full HDR display output are outside this release. See the README for limits.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'AVIS animation and interframes, multilayer or progressive selections, nested grids, premultiplied alpha, and full ICC/HDR color mapping are outside the qualified AVIF support.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')

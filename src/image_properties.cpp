@@ -400,11 +400,13 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
             auto j=jxl_info(b);
             p.add(F::format,"JPEG XL");p.add(F::codec,j.modular?"Modular":"VarDCT");
             p.add(F::bit_depth,std::to_string(j.depth)+" bits per sample");
-            p.add(F::color_model,j.gray?"Grayscale":j.xyb?"XYB":"RGB");
+            p.add(F::color_model,j.gray?"Grayscale":j.xyb?"XYB":j.ycbcr?"YCbCr":"RGB");
             p.add(F::alpha,j.alpha?(j.associated?"Associated":"Straight"):"None");
             basic(p,F::channels,(j.gray?1u:3u)+unsigned(j.alpha!=0));
             basic(p,F::color_primaries,j.primaries);basic(p,F::transfer,j.transfer);
-            if(!j.animated)basic(p,F::frame_count,1);
+            basic(p,F::frame_count,j.frames);
+            if(j.animated)p.add(F::loops,j.loops?std::to_string(j.loops):"Infinite");
+            basic(p,F::orientation,j.orientation);
             source(p,j.width,j.height,dw,dh);
         }else if(match(b,0,"BM")){
             if(b.size()<54||number(b,14,4,true)<40||number(b,26,2,true)!=1)return p;

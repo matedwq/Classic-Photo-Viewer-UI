@@ -441,7 +441,9 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         const auto j=jxl_info(bytes);
         info.format="JPEG XL";info.path="jxl-native";
         info.source_width=j.width;info.source_height=j.height;
-        work(info.admitted_work_pixels,geometry(j.width,j.height,limits.source_pixels,limits),limits);
+        if(j.sections>limits.frames||j.work>limits.source_pixels)budget("JPEG XL thumbnail frame budget");
+        geometry(j.width,j.height,limits.source_pixels,limits);
+        work(info.admitted_work_pixels,j.work,limits);
         cancellation.check();image=decode_jxl(bytes);
     }else if(starts(bytes,{'B','M'})){
         info.format="BMP";info.path="bmp-native";

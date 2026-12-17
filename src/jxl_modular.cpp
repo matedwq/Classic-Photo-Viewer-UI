@@ -139,10 +139,8 @@ void reverseColor(Planes& p,unsigned pos,unsigned type){
     for(size_t j=0;j<a.data.size();j++){
         i64 x=a.data[j],y=b.data[j],z=c.data[j];
         if(kind==6){
-            i64 t=x-(z>>1);
-            x=t-(y>>1);std::swap(x,z);
-            i64 green=t+x;
-            x=y+z;y=green;
+            i64 midpoint=x-(z>>1),blue=midpoint-(y>>1);
+            x=blue+y;y=midpoint+z;z=blue;
         }else{
             if(kind&1)z+=x;
             if(kind/2==1)y+=x;
@@ -244,7 +242,7 @@ void Modular::read(Bits& b,Planes& p,const Tree* tree,unsigned sid,unsigned grou
             t.n=b.choice(1,3,4,{1,13});
             t.colors=b.choice({0,8},{256,10},{1280,12},{5376,16});
             t.delta=b.choice(0,{1,8},{257,10},{1281,16});t.pred=b.get(4);
-            require(pos>=meta&&pos+t.n<=p.size()&&t.n<=16&&t.pred<14&&t.colors,"JPEG XL palette shape");
+            require(pos>=meta&&pos+t.n<=p.size()&&t.n<=16&&t.pred<14&&t.delta<=t.colors,"JPEG XL palette shape");
             p.erase(p.begin()+pos+1,p.begin()+pos+t.n);p.insert(p.begin(),Plane{t.colors,t.n,{}});++meta;
         }
         transforms.push_back(t);
@@ -253,6 +251,9 @@ void Modular::read(Bits& b,Planes& p,const Tree* tree,unsigned sid,unsigned grou
     if(!use){local=std::make_unique<Tree>(b);tree=local.get();}
     require(tree!=nullptr,"JPEG XL global tree missing");
     unsigned end=0,width=0;
+    u64 samplesTotal=0;
+    for(const auto& ch:p)samplesTotal+=u64(ch.w)*ch.h;
+    require(samplesTotal<=136314880,"JPEG XL Modular sample budget");
     while(end<p.size()&&(!group||end<meta||(p[end].w<=group&&p[end].h<=group))){
         width=std::max(width,p[end].w);++end;
     }
@@ -303,16 +304,24 @@ void Modular::invert(Planes& p,unsigned depth){
             Adaptive wp(weights,t.pred==6?out.w:0);
             for(unsigned y=0;y<out.h;++y)for(unsigned x=0;x<out.w;++x){
                 int index=indices.at(x,y);
-                require(index>=0,"JPEG XL negative palette index");
                 int v=0;
-                if(unsigned(index)<t.colors)v=table.at(unsigned(index),c);
+                if(index<0){
+                    // ISO/IEC 18181-1 delta palette in component-major order.
+                    static constexpr int delta[3][72]={
+                        {0,4,11,0,0,-10,-18,-27,-18,0,-32,-37,0,24,50,-45,-24,0,-34,-24,-45,64,-32,0,-32,-24,45,24,-45,80,64,0,0,-24,96,64,45,34,112,24,45,0,24,0,45,24,-24,0,96,128,64,144,96,-36,45,45,0,0,0,45,-128,24,-45,64,64,96,45,24,64,128,0,-24},
+                        {0,4,0,0,-12,-10,-18,-27,-18,0,0,-37,-32,24,50,-24,-45,-24,-34,0,-45,64,0,-32,0,-45,24,-24,-24,80,0,0,-64,-24,96,64,-24,-34,112,-45,45,-32,-24,96,-24,-45,-45,-64,0,128,0,144,96,-36,-24,-45,0,128,96,24,0,-45,24,0,-64,0,-45,45,64,128,0,45},
+                        {0,4,0,-13,0,-10,-18,-27,0,-32,0,-37,-32,45,50,-24,-45,-24,0,-24,-24,64,-32,0,32,-24,45,-45,24,80,0,-64,-64,45,96,0,-24,0,112,-45,-24,32,45,96,24,-24,24,0,0,128,64,144,0,36,-45,-24,-96,128,0,-45,0,24,-45,-64,-64,96,24,-45,-64,0,-128,-45}
+                    };
+                    unsigned code=unsigned(-1-index)%143;
+                    if(c<3)v=delta[c][(code+1)/2]*(code%2?1:-1)*(1<<std::max(0,int(depth)-8));
+                }else if(unsigned(index)<t.colors)v=table.at(unsigned(index),c);
                 else{
                     unsigned k=unsigned(index)-t.colors;
                     if(k<64)v=int(((k>>(2*c))&3)*((1u<<depth)-1)/4+(1u<<(depth>3?depth-3:0)));
                     else{k-=64;for(unsigned j=0;j<c;++j)k/=5;v=int((k%5)*((1u<<depth)-1)/4);}
                 }
                 Around a(out,x,y);if(t.pred==6)wp.prepare(x,a);
-                if(unsigned(index)<t.delta)v=narrow(v+a.predict(t.pred,wp.output));
+                if(index<int(t.delta))v=narrow(v+a.predict(t.pred,wp.output));
                 out.at(x,y)=v;if(t.pred==6)wp.record(x,v);
             }
         }

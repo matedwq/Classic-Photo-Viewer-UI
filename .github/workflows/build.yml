@@ -1,7 +1,7 @@
 name: Native image qualification
 on:
   push:
-    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P9_vector_ui]
+    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P3.4_native_jxl]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
@@ -222,6 +222,27 @@ jobs:
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: '& .\tests\qualify_read_only.ps1 -BuildDirectory .\build -Acl'
+      - name: Download JPEG XL reference data from the same run
+        uses: actions/download-artifact@v4
+        with:
+          name: JXL-reference-fixtures
+          path: ${{ env.CPV_SOURCE }}/jxl-reference
+      - name: JPEG XL production pixels and animation qualification on Windows
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $checked=0
+          foreach ($row in (Get-Content .\jxl-reference\hashes.txt)) {
+            if ($row -cnotmatch '^([0-9a-f]{64})  ([A-Za-z0-9.-]+)$') { throw 'Malformed JPEG XL fixture manifest' }
+            $expected=$Matches[1]
+            $path=Join-Path .\jxl-reference $Matches[2]
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash -ine $expected) { throw 'JPEG XL fixture digest mismatch' }
+            $checked++
+          }
+          if ($checked -ne 155) { throw "Unexpected JPEG XL fixture count $checked" }
+          & .\build\Release\jxl_verify.exe .\jxl-reference
+          if ($LASTEXITCODE -ne 0) { throw 'JPEG XL pixel comparison failed' }
       - name: Test native decoder
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
@@ -232,14 +253,14 @@ jobs:
             & $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -R '^(native_av1_|native_avif_)'
           } else { & $env:CPV_CTEST --test-dir build -C Release --output-on-failure -E '^native_thumbnail_' }
           exit $LASTEXITCODE
-      - name: Published P6 to P9 native upgrade qualification
+      - name: Published P6 to P3.4 native upgrade qualification
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           $ErrorActionPreference='Stop'
           & .\tests\verify_p6_upgrade.ps1 -BaselineDirectory .\build\p6-baseline -InstallerReport .\build\install-qualification\report.json -ReportPath .\build\p6-upgrade.json
-          if (!$?) { throw 'The native installer did not qualify the exact published P6 to P9 upgrade' }
+          if (!$?) { throw 'The native installer did not qualify the exact published P6 to P3.4 upgrade' }
       - name: Machine installation and live P6 migration
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
@@ -964,8 +985,8 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
   portable-codec:
-    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P9_vector_ui') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
-    runs-on: ${{ github.ref_name == 'P9_vector_ui' && 'ubuntu-24.04' || fromJSON('["self-hosted","Linux","X64","cpv"]') }}
+    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P3.4_native_jxl') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
+    runs-on: ubuntu-24.04
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
     steps:
@@ -996,18 +1017,53 @@ jobs:
             echo "Invalid or unavailable baseline; classification selects FULL."
           fi
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
-      - name: Prepare independent test tools on the disposable P9 Ubuntu runner
-        if: github.ref_name == 'P9_vector_ui' && runner.environment == 'github-hosted'
+      - name: Prepare independent test tools on the disposable JPEG XL Ubuntu runner
+        if: github.ref_name == 'P3.4_native_jxl' && runner.environment == 'github-hosted'
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -y -o Acquire::Retries=3 --no-install-recommends install g++-13 python3-pil python3-pip libwebp-dev libtiff-dev libjpeg-dev libpng-dev libde265-dev libaom-dev pkg-config ninja-build meson
+          sudo apt-get -y -o Acquire::Retries=3 --no-install-recommends install g++-13 python3-pil python3-pip libjxl-dev libwebp-dev libtiff-dev libjpeg-dev libpng-dev libde265-dev libaom-dev pkg-config ninja-build meson
           echo "/usr/bin" >> "$GITHUB_PATH"
           echo "CC=gcc-13" >> "$GITHUB_ENV"
           echo "CXX=g++-13" >> "$GITHUB_ENV"
           /usr/bin/python3 -c 'import PIL; print(PIL.__version__)'
           df -h .
+      - name: Generate independent JPEG XL references
+        shell: bash
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          set -eu
+          pkg-config --modversion libjxl
+          g++ -std=c++17 -O2 tests/jxl_oracle.cpp -o jxl_oracle $(pkg-config --cflags --libs libjxl)
+          /usr/bin/python3 tests/jxl_make_jpeg.py jxl-reference
+          ./jxl_oracle jxl-reference
+          cd jxl-reference
+          sha256sum *.jxl *.rgba manifest.txt > hashes.txt
+      - name: JPEG XL pixel and animation qualification on Linux
+        shell: bash
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          set -eu
+          g++ -std=c++23 -O2 -Isrc src/jxl*.cpp tests/jxl_verify.cpp -o jxl_verify
+          ./jxl_verify jxl-reference
+      - name: JPEG XL ASan UBSan and leak qualification
+        shell: bash
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          set -eu
+          export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
+          export UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+          g++ -std=c++23 -O1 -g -Isrc -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -c src/jxl*.cpp
+          g++ -std=c++23 -O1 -g -Isrc -fsanitize=address,undefined -fno-sanitize-recover=all jxl*.o tests/jxl_verify.cpp -o jxl_verify_san
+          ./jxl_verify_san jxl-reference
+          g++ -std=c++23 -O1 -g -Isrc -fsanitize=address,undefined -fno-sanitize-recover=all -DCPV_JXL_CORE_ONLY jxl*.o tests/jxl_tests.cpp -o jxl_core_san
+          ./jxl_core_san
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JXL-reference-fixtures
+          path: ${{ env.CPV_SOURCE }}/jxl-reference
+          if-no-files-found: error
       - name: Select FAST or FULL qualification
         id: scope
         working-directory: ${{ env.CPV_SOURCE }}
@@ -1016,7 +1072,7 @@ jobs:
           set -euo pipefail
           mode=$(python3 tests/av1_ci_scope.py "$GITHUB_EVENT_NAME") || mode=full
           case "$mode" in fast|full) ;; *) mode=full ;; esac
-          if [[ "$GITHUB_REF_NAME" == P9_vector_ui ]]; then mode=full; fi
+          if [[ "$GITHUB_REF_NAME" == P3.4_native_jxl ]]; then mode=full; fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "Qualification mode: $mode"
       - working-directory: ${{ env.CPV_SOURCE }}

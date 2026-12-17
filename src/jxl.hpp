@@ -3,10 +3,11 @@
 namespace cpv {
 struct JxlInfo {
     unsigned width{},height{},depth{8},alpha{},orientation{1};
-    bool gray{},xyb{true},animated{},modular{},associated{};
+    bool gray{},xyb{true},animated{},modular{},associated{},ycbcr{};
     unsigned transfer{13},primaries{1},tps{100},den{1},loops{};
     bool timecodes{};
-    float peak{255};
+    unsigned frames{},sections{};
+    std::uint64_t work{};
 };
 class JxlPlayback {
     std::vector<Image> frames_;

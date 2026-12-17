@@ -98,7 +98,6 @@ Reader::Reader(Bytes src):bits{unpack(src,assembled)}{
         }
         if(extra&&!b.get()){
             float peak=b.half(),black=b.half();b.get();float knee=b.half();
-            info.peak=peak;
             require(peak>0&&black>=0&&black<=peak&&knee>=0,"JPEG XL tone mapping");
         }
         b.extensions();
@@ -165,7 +164,9 @@ Frame Reader::frame(){
     }
     area+=u64(f.w)*f.h;
     require(area<=67108864,"JPEG XL frame work limit");
-    if(!f.reference)info.modular=f.modular;
+    if(!f.reference&&!info.frames){info.modular=f.modular;info.ycbcr=f.ycbcr;}
+    if(!f.reference&&(f.duration||f.last))++info.frames;
+    info.work=area;++info.sections;
     f.gx=(f.w+f.group-1)/f.group;f.gy=(f.h+f.group-1)/f.group;
     f.lx=(f.gx+7)/8;f.ly=(f.gy+7)/8;
     unsigned entries=f.count()*f.passes==1?1:2+f.count()*f.passes+f.lfCount();
@@ -281,7 +282,9 @@ Image Reader::image(Frame& f){
             for(unsigned y=0;y<patch.h;++y)for(unsigned x=0;x<patch.w;++x){
                 auto& dst=p[c].at(patch.dx+x,patch.dy+y);
                 auto v=q[c].at(patch.sx+x,patch.sy+y);
-                dst=mode==1?v:dst+v;
+                i64 sum=mode==1?v:i64(dst)+v;
+                require(sum>=-0x3fffffff&&sum<=0x3fffffff,"JPEG XL patch sample range");
+                dst=int(sum);
             }
         }
     }
@@ -301,8 +304,12 @@ Image Reader::image(Frame& f){
 }
 JxlInfo jxl_info(std::span<const uint8_t> b){
     jxl::Reader r(b);
-    for(unsigned n=0;n<16;++n)if(!r.frame().reference)return r.info;
-    throw std::runtime_error("Too many JPEG XL references");
+    for(unsigned n=0;n<512;++n){
+        auto f=r.frame();
+        jxl::require(f.reference||r.info.animated||f.last,"JPEG XL unexpected intermediate frame");
+        if(f.last){r.bits.end(false);return r.info;}
+    }
+    throw std::runtime_error("Too many JPEG XL frames");
 }
 namespace {
 Image oriented(Image src,unsigned o){

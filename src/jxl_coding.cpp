@@ -190,7 +190,8 @@ List<unsigned> clusters(Bits& b,unsigned n,unsigned depth){
         stream.finish();
     }
     std::array<bool,256> present{};for(auto x:result)present[x]=true;
-    for(unsigned i=0;i<=*std::max_element(result.begin(),result.end());++i)require(present[i],"Sparse JPEG XL clusters");
+    unsigned last=*std::max_element(result.begin(),result.end());
+    for(unsigned i=0;i<=last;++i)require(present[i],"Sparse JPEG XL clusters");
     return result;
 }
 Model::Model(Bits& b,unsigned n,unsigned depth){
