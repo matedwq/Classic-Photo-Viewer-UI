@@ -1,0 +1,351 @@
+#include "dng.hpp"
+#include "raw.hpp"
+#include "raw_jpeg.hpp"
+#include "deflate.hpp"
+#include "jpeg.hpp"
+#include "tiff_lzw.hpp"
+#include "tiff_packbits.hpp"
+#include "tiff_predictor.hpp"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <map>
+#include <stdexcept>
+
+namespace cpv {
+namespace {
+using B=DngBytes;
+using U=std::uint64_t;
+constexpr U Mi=1024*1024;
+void require(bool ok,const char* msg="Invalid or unsupported DNG"){if(!ok)throw std::runtime_error(msg);}
+struct Reader {
+    B data;
+    bool le;
+    B slice(U p,U n)const{
+        require(p<=data.size()&&n<=data.size()-p,"DNG range");
+        return data.subspan(p,n);
+    }
+    unsigned get(U p,unsigned n=4)const{
+        auto b=slice(p,n);unsigned x=0;
+        for(unsigned k=0;k<n;++k)x=(x<<8)|b[le?n-1-k:k];
+        return x;
+    }
+};
+struct Field {
+    Reader r;
+    unsigned type,n;
+    unsigned number(unsigned index=0)const{
+        require(index<n&&(type==1||type==3||type==4||type==13));
+        unsigned size=type==1?1:type==3?2:4;
+        return r.get(U(index)*size,size);
+    }
+    double real(unsigned i=0)const{
+        require(i<n);
+        if(type!=5&&type!=10)return number(i);
+        auto value=[&](U p)->double{
+            unsigned v=r.get(p);
+            return type==10?double(std::bit_cast<std::int32_t>(v)):double(v);
+        };
+        double den=value(U(i)*8+4);require(den!=0);
+        return value(U(i)*8)/den;
+    }
+};
+struct Ifd {
+    std::map<unsigned,Field> fields;
+    unsigned next=0;
+    bool has(unsigned tag)const{return fields.contains(tag);}
+    const Field& field(unsigned tag,unsigned count=0)const{
+        auto i=fields.find(tag);
+        require(i!=fields.end()&&i->second.n&&(!count||i->second.n==count),"DNG tag size");
+        return i->second;
+    }
+    unsigned one(unsigned tag,unsigned fallback=0)const{return has(tag)?field(tag,1).number():fallback;}
+    template<class A> void read(unsigned tag,A& a)const{
+        if(!has(tag))return;
+        auto& f=field(tag,static_cast<unsigned>(a.size()));
+        for(unsigned i=0;i<a.size();++i)a[i]=f.real(i);
+    }
+};
+Ifd directory(Reader r,unsigned p,unsigned& entries){
+    require(p>=8&&!(p&1));
+    unsigned n=r.get(p,2);
+    require(n&&n<=4096-entries);entries+=n;
+    Ifd d;d.next=r.get(U(p)+2+12*n);
+    constexpr unsigned sizes[]{0,1,1,2,4,8,1,1,2,4,8,4,8,4};
+    for(unsigned i=0;i<n;++i){
+        U off=U(p)+2+12*i;
+        unsigned tag=r.get(off,2),type=r.get(off+2,2),count=r.get(off+4);
+        if(type>=std::size(sizes)||!type)continue;
+        U length=U(count)*sizes[type];
+        U start=length<=4?off+8:r.get(off+8);
+        require(d.fields.emplace(tag,Field{{r.slice(start,length),r.le},type,count}).second,"Duplicate DNG tag");
+    }
+    return d;
+}
+double temperature(unsigned code){
+    switch(code){
+    case 17:case 3:return 2856;
+    case 18:return 4874;
+    case 19:return 6774;
+    case 20:return 5503;
+    case 21:return 6504;
+    case 22:return 7504;
+    case 23:return 5003;
+    default:return 0;
+    }
+}
+void camera(const Ifd& d,raw::Camera& c){
+    c.matrix=d.has(50721);
+    d.read(50721,c.color[0]);d.read(50723,c.calibration[0]);
+    if(d.has(50722)){
+        d.read(50722,c.color[1]);d.read(50724,c.calibration[1]);
+        c.illuminant[0]=temperature(d.one(50778));
+        c.illuminant[1]=temperature(d.one(50779));
+    }
+    d.read(50727,c.analog);d.read(50728,c.neutral);
+    if(d.has(50730))c.exposure=std::clamp(d.field(50730,1).real(),-8.,8.);
+    for(unsigned i=0;i<3;++i){
+        require(c.analog[i]>0&&c.analog[i]<1024);
+        if(d.has(50728))require(c.neutral[i]>0&&c.neutral[i]<1024);
+    }
+}
+// Opcode lists use network byte order even in little-endian DNGs.
+// Only full-area per-channel stage-two polynomials are applied here.
+void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
+    if(!d.has(tag))return;
+    Reader r{d.field(tag).r.data,false};
+    auto count=r.get(0);require(count<=256);
+    U p=4;
+    for(unsigned i=0;i<count;++i){
+        auto op=r.get(p),flags=r.get(p+8),n=r.get(p+12);
+        Reader body{r.slice(p+16,n),false};p+=16+U(n);
+        if(op!=8||tag!=51009){require(flags&1,"Required DNG opcode");continue;}
+        auto first=body.get(16),planes=body.get(20),degree=body.get(32);
+        require(!body.get(0)&&!body.get(4)&&body.get(8)==s.height&&body.get(12)==s.width&&
+                first<s.channels&&planes&&planes<=s.channels-first&&body.get(24)==1&&body.get(28)==1&&
+                degree<=8&&n==36+8*(degree+1));
+        double coeff[9]{};
+        for(unsigned k=0;k<=degree;++k){
+            coeff[k]=std::bit_cast<double>((U(body.get(36+8*k))<<32)|body.get(40+8*k));
+            require(std::abs(coeff[k])<=1e6);
+        }
+        for(unsigned a=first;a<first+planes;++a){
+            auto& curve=s.curves[a];require(curve.empty());curve.resize(65536);
+            for(unsigned v=0;v<65536;++v){
+                double t=0;
+                for(unsigned k=degree+1;k;--k)t=t*(v/65535.)+coeff[k-1];
+                curve[v]=float(std::clamp(t,0.,1.));
+            }
+        }
+    }
+    require(p==r.data.size());
+}
+void sensor(const Ifd& d,raw::Sensor& s){
+    s.width=d.one(256);s.height=d.one(257);
+    s.bayer=d.one(262)==32803;
+    s.channels=d.one(277,1);
+    require((s.channels==1||(!s.bayer&&s.channels==3))&&s.width&&s.height&&
+            s.width<=65536&&s.height<=65536&&U(s.width)*s.height<=64*Mi&&
+            U(s.width)*s.height*s.channels<=96*Mi,"DNG sensor dimensions");
+    auto& bits=d.field(258,s.channels);s.depth=bits.number();
+    require(s.depth>=8&&s.depth<=16&&d.one(284,1)==1&&d.one(266,1)==1&&
+            d.one(50974,1)==1&&!d.has(50975)&&!d.has(338));
+    for(unsigned c=0;c<s.channels;++c){
+        require(bits.number(c)==s.depth);
+        if(d.has(339))require(d.field(339,s.channels).number(c)==1);
+    }
+    if(s.bayer){
+        const auto& size=d.field(33421,2);
+        require(size.number()==2&&size.number(1)==2&&d.one(50711,1)==1);
+        const auto& pattern=d.field(33422,4);
+        unsigned counts[3]{};
+        for(unsigned i=0;i<4;++i){
+            auto a=pattern.number(i);require(a<3);
+            if(d.has(50710))a=d.field(50710,3).number(a);
+            require(a<3);s.pattern[i]=a;++counts[a];
+        }
+        require(counts[0]==1&&counts[2]==1&&((s.pattern[0]==1&&s.pattern[3]==1)||
+            (s.pattern[1]==1&&s.pattern[2]==1)),"Unsupported CFA");
+    }
+    s.right=s.width;s.bottom=s.height;
+    if(d.has(50829)){
+        const auto& a=d.field(50829,4);
+        s.top=a.number();s.left=a.number(1);s.bottom=a.number(2);s.right=a.number(3);
+    }
+    require(s.top<s.bottom&&s.left<s.right&&s.bottom<=s.height&&s.right<=s.width);
+    unsigned aw=s.right-s.left,ah=s.bottom-s.top;
+    require(!s.bayer||(aw>=2&&ah>=2));
+    auto coord=[&](unsigned tag,unsigned i,unsigned def){
+        double x=d.has(tag)?d.field(tag,2).real(i):double(def);
+        require(x>=0&&x<=65536);return unsigned(x+0.5);
+    };
+    s.x=s.left+coord(50719,0,0);s.y=s.top+coord(50719,1,0);
+    s.w=coord(50720,0,aw);s.h=coord(50720,1,ah);
+    require(s.w&&s.h&&s.x+s.w<=s.right&&s.y+s.h<=s.bottom,"DNG crop");
+    if(d.has(50712)){
+        const auto& lut=d.field(50712);
+        require(lut.n<=65536&&lut.type==3);
+        for(unsigned i=0;i<lut.n;++i)s.linear.push_back(static_cast<std::uint16_t>(lut.number(i)));
+    }
+    if(d.has(50713)){
+        auto& f=d.field(50713,2);s.black_h=f.number();s.black_w=f.number(1);
+        require(s.black_h&&s.black_w&&s.black_h<=64&&s.black_w<=64);
+    }
+    s.black.resize(s.black_w*s.black_h*s.channels);d.read(50714,s.black);
+    if(d.has(50715)){s.delta_h.resize(aw);d.read(50715,s.delta_h);}
+    if(d.has(50716)){s.delta_v.resize(ah);d.read(50716,s.delta_v);}
+    for(unsigned c=0;c<s.channels;++c){
+        s.white[c]=d.has(50717)?d.field(50717,s.channels).real(c):double((1u<<s.depth)-1);
+        require(s.white[c]>0&&s.white[c]<=65535);
+    }
+    for(unsigned t:{51008,51009,51022})opcodes(d,t,s);
+}
+struct Layout {
+    Reader file;
+    Ifd raw;
+    raw::Sensor s;
+    DngInfo info{};
+    unsigned tw=0,th=0,nx=0,ny=0,predictor=1;
+    bool tiled=false,legacy=false;
+    B block(unsigned i)const{
+        auto offset=raw.field(tiled?324:273).number(i);
+        auto size=raw.field(tiled?325:279).number(i);
+        require(offset>=8&&size);
+        return file.slice(offset,size);
+    }
+    void preview(const Ifd& d){
+        if(!(d.one(254)&1)||d.one(259)!=7||!d.has(273)||!d.has(279)||
+           d.field(273).n!=1||d.field(279).n!=1)return;
+        unsigned w=d.one(256),h=d.one(257);
+        if(!w||!h||U(w)*h>16*Mi||U(w)*h<=U(info.preview_width)*info.preview_height)return;
+        auto bytes=file.slice(d.one(273),d.one(279));
+        if(bytes.size()<4||bytes[0]!=255||bytes[1]!=216)return;
+        info.preview=bytes;info.preview_width=w;info.preview_height=h;
+        info.preview_orientation=d.one(274,s.orientation);
+    }
+    explicit Layout(B b):file{b,!b.empty()&&b[0]=='I'}{
+        require(b.size()<=256*Mi&&has_dng_signature(b));
+        unsigned root=file.get(4);
+        auto main=directory(file,root,info.entries);
+        auto& version=main.field(50706,4);require(version.type==1&&version.number()==1);
+        legacy=version.number(1)<1;
+        if(main.has(50707)){
+            auto& v=main.field(50707,4);
+            require(v.type==1&&v.number()==1&&v.number(1)<=7);
+        }
+        std::vector<Ifd> dirs{main};
+        std::vector<unsigned> offsets{root};
+        for(unsigned i=0;i<dirs.size();++i){
+            auto push=[&](unsigned p){
+                require(p&&offsets.size()<32&&std::find(offsets.begin(),offsets.end(),p)==offsets.end(),"DNG directory chain");
+                offsets.push_back(p);
+            };
+            auto& d=dirs[i];
+            if(d.next)push(d.next);
+            if(d.has(330)){
+                auto& sub=d.field(330);require(sub.n<=31);
+                for(unsigned k=0;k<sub.n;++k)push(sub.number(k));
+            }
+            while(dirs.size()<offsets.size())dirs.push_back(directory(file,offsets[dirs.size()],info.entries));
+        }
+        for(auto& d:dirs){
+            auto photo=d.one(262);
+            if(d.one(254)==0&&(photo==32803||photo==34892)){
+                require(raw.fields.empty(),"Ambiguous DNG master");raw=d;
+            }
+        }
+        require(!raw.fields.empty(),"Missing DNG master");
+        s.orientation=raw.one(274,main.one(274,1));require(s.orientation>=1&&s.orientation<=8);
+        sensor(raw,s);camera(main,s.camera);
+        info.width=s.width;info.height=s.height;info.crop_width=s.w;info.crop_height=s.h;
+        info.channels=s.channels;info.orientation=s.orientation;info.depth=s.depth;info.bayer=s.bayer;
+        info.compression=raw.one(259,1);predictor=raw.one(317,1);
+        switch(info.compression){
+        case 1:case 5:case 7:case 8:case 32946:case 32773:break;
+        case 34892:require(s.channels==3&&s.depth==8);break;
+        default:require(false,"Unsupported DNG compression");
+        }
+        require(predictor==1||(predictor==2&&(s.depth==8||s.depth==16)&&
+            (info.compression==5||info.compression==8||info.compression==32946)));
+        tiled=raw.has(324);
+        require(tiled!=raw.has(273)&&tiled==raw.has(325)&&tiled!=raw.has(279));
+        tw=tiled?raw.one(322):s.width;th=tiled?raw.one(323):std::min(s.height,raw.one(278,s.height));
+        require(tw&&th&&tw<=65536&&th<=65536);
+        nx=(s.width+tw-1)/tw;ny=(s.height+th-1)/th;
+        require(U(nx)*ny<=65536&&U(tw)*th*s.channels<=96*Mi);
+        info.work_pixels=tiled?U(nx)*ny*tw*th:U(s.width)*s.height;
+        require(info.work_pixels*s.channels<=128*Mi);
+        raw.field(tiled?324:273,nx*ny);raw.field(tiled?325:279,nx*ny);
+        U total=0;
+        for(unsigned i=0;i<nx*ny;++i)total+=block(i).size();
+        require(total<=b.size(),"Repeated DNG data");
+        for(auto& d:dirs)preview(d);
+    }
+    void read(unsigned i){
+        unsigned x0=(i%nx)*tw,y0=(i/nx)*th;
+        unsigned rows=tiled?th:std::min(th,s.height-y0);
+        const unsigned stride=tw*s.channels;
+        const unsigned used=std::min(s.width-x0,tw)*s.channels;
+        const unsigned row=(stride*s.depth+7)/8;
+        U size=U(row)*rows;
+        B bytes=block(i);
+        std::vector<std::uint8_t> buffer;
+        std::vector<std::uint16_t> jpeg;
+        Image lossy;
+        switch(info.compression){
+        case 7:jpeg=raw::lossless_jpeg(bytes,stride,rows,s.depth,legacy);break;
+        case 34892:
+            // DNG lossy JPEG uses a baseline YCbCr stream inside each RGB tile.
+            lossy=decode_jpeg_tiff(bytes,{},tw,rows,6,1,1);break;
+        case 5:require(size<=64*Mi);buffer=decode_tiff_lzw(bytes,size);break;
+        case 32773:require(size<=64*Mi);buffer=decode_tiff_packbits(bytes,row,rows);break;
+        case 8:case 32946:buffer=deflate::inflate_zlib(bytes,size);break;
+        default:require(bytes.size()==size,"DNG uncompressed byte count");
+        }
+        if(predictor==2)undo_tiff_predictor2(buffer,row,s.depth,s.channels,file.le);
+        if(!buffer.empty())bytes=buffer;
+        for(unsigned y=0;y<rows&&y+y0<s.height;++y){
+            auto dst=s.samples.data()+(std::size_t(y+y0)*s.width+x0)*s.channels;
+            if(!jpeg.empty()){std::copy_n(jpeg.data()+std::size_t(y)*stride,used,dst);continue;}
+            if(!lossy.pixels.empty()){
+                auto p=lossy.pixels.data()+std::size_t(y)*tw*4;
+                for(unsigned x=0;x<used;x+=3,p+=4){dst[x]=p[2];dst[x+1]=p[1];dst[x+2]=p[0];}
+                continue;
+            }
+            auto p=bytes.data()+std::size_t(y)*row;
+            if(s.depth==16){
+                for(unsigned x=0;x<used;++x,p+=2)dst[x]=std::uint16_t(file.le?p[0]+256*p[1]:p[1]+256*p[0]);
+            }else if(s.depth==8)std::copy_n(p,used,dst);
+            else{
+                unsigned cache=0,left=0;
+                for(unsigned x=0;x<used;++x){
+                    while(left<s.depth){cache=cache*256+*p++;left+=8;}
+                    left-=s.depth;dst[x]=std::uint16_t((cache>>left)&((1u<<s.depth)-1));
+                }
+            }
+        }
+    }
+};
+}
+bool has_dng_signature(B bytes) noexcept{
+    if(bytes.size()<8||bytes[0]!=bytes[1]||(bytes[0]!='I'&&bytes[0]!='M'))return false;
+    Reader r{bytes,bytes[0]=='I'};
+    if(r.get(2,2)!=42)return false;
+    U p=r.get(4);
+    if(p<8||p+2>bytes.size())return false;
+    auto n=r.get(p,2);
+    if(n>4096||p+2+12*n>bytes.size())return false;
+    for(unsigned i=0;i<n;++i)if(r.get(p+2+12*i,2)==50706)return true;
+    return false;
+}
+DngInfo dng_info(B b){return Layout(b).info;}
+raw::Sensor raw::unpack_dng(B b){
+    Layout layout(b);
+    auto& s=layout.s;
+    s.samples.resize(std::size_t(s.width)*s.height*s.channels);
+    for(unsigned i=0;i<layout.nx*layout.ny;++i)layout.read(i);
+    if(!s.linear.empty())for(auto& v:s.samples)v=s.linear[std::min<std::size_t>(v,s.linear.size()-1)];
+    return std::move(s);
+}
+Image decode_dng(B b){return raw::render(raw::unpack_dng(b));}
+}

@@ -38,3 +38,8 @@ jobs:
           python3 -m venv ../dng-tools
           ../dng-tools/bin/pip install -q rawpy==0.25.1 tifffile==2025.5.10
           ../dng-tools/bin/python tests/dng_reference.py
+      - name: Compare all sensor samples
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          g++ -std=c++23 -O2 -mavx2 -ffunction-sections -Wl,--gc-sections -Isrc src/dng.cpp src/raw*.cpp src/deflate.cpp src/tiff_{lzw,predictor,packbits}.cpp src/jpeg*.cpp tests/dng_compare.cpp -o compare
+          ./compare
