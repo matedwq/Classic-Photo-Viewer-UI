@@ -273,49 +273,93 @@ Handle open_image_for_removal(const fs::path& path){
     return Handle(CreateFileW(path.c_str(),GENERIC_READ|DELETE,FILE_SHARE_READ|FILE_SHARE_DELETE,
         nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
 }
-void remove_exact(const fs::path& path,const FileRecord& expected){
+// A mapped image can reject even POSIX disposition. In this case move
+// just the verified image to a unique private directory on the same volume.
+// The transaction's independent byte backup remains available for rollback.
+struct RetiredProviders {
+    bool machine;
+    fs::path directory;
+    std::unique_ptr<Directories> guard;
+    struct Image {fs::path path;Handle file;};
+    std::vector<Image> images;
+    explicit RetiredProviders(bool machine_scope):machine(machine_scope){}
+    void retire(const fs::path& path,Handle file){
+        if(unlink_image(file.h))return;
+        if(!guard){
+            // Machine installation ancestors have already been verified
+            // and held. Isolated tests stay entirely inside their sandbox.
+            const auto base=machine?path.parent_path().parent_path():path.parent_path();
+            directory=base/(L".cpv-"+widen(nonce()));
+            LocalSecurity sd(L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+            SECURITY_ATTRIBUTES security{sizeof(security),sd.value,FALSE};
+            if(!CreateDirectoryW(directory.c_str(),machine?&security:nullptr))
+                fail("Cannot reserve provider cleanup folder",GetLastError());
+            try{guard=std::make_unique<Directories>(directory,false,machine);}
+            catch(...){RemoveDirectoryW(directory.c_str());throw;}
+        }
+        const auto to=directory/(std::to_wstring(images.size())+L".tmp");
+        images.push_back({to,std::move(file)});
+        if(!MoveFileExW(path.c_str(),to.c_str(),MOVEFILE_WRITE_THROUGH)){
+            const auto error=GetLastError();images.pop_back();
+            fail("Cannot move the old thumbnail provider out of use",error);
+        }
+    }
+    bool finish() noexcept {
+        if(!guard)return false;
+        // Give the shell a short chance to release its image after the
+        // association notification. Reuse the verified handles throughout.
+        bool pending=false;
+        for(int attempt=0;attempt<11;++attempt){
+            pending=false;
+            for(auto& image:images)if(image.file.valid()){
+                if(unlink_image(image.file.h))image.file.reset();
+                else pending=true;
+            }
+            if(!pending||!machine||attempt==10)break;
+            Sleep(100);
+        }
+        for(auto& image:images)if(image.file.valid()){
+            if(machine&&!MoveFileExW(image.path.c_str(),nullptr,MOVEFILE_DELAY_UNTIL_REBOOT))
+                cleanup_trace("thumbnail","cannot_schedule_retired_image",GetLastError());
+            image.file.reset();
+        }
+        guard.reset();
+        if(!RemoveDirectoryW(directory.c_str())&&machine&&pending&&
+            !MoveFileExW(directory.c_str(),nullptr,MOVEFILE_DELAY_UNTIL_REBOOT))
+            cleanup_trace("thumbnail","cannot_schedule_retired_directory",GetLastError());
+        return pending;
+    }
+    ~RetiredProviders(){finish();}
+};
+void remove_exact(const fs::path& path,const FileRecord& expected,RetiredProviders* retired=nullptr){
     if(path.filename()==thumbnail_filename){
         auto file=open_image_for_removal(path);
         if(!file.valid())fail("Close applications holding the thumbnail provider and retry",GetLastError());
         if(record(expected.name,read_open_file(file.h,path,payload_limit))!=expected)fail("Thumbnail provider changed before removal");
-        if(!unlink_image(file.h))fail("Cannot remove the thumbnail provider",GetLastError());
+        if(retired)retired->retire(path,std::move(file));
+        else if(!unlink_image(file.h))fail("Cannot remove the thumbnail provider",GetLastError());
         return;
     }
     if(!matches(path,expected))fail("Refusing to remove a changed installation file");
     if(!DeleteFileW(path.c_str()))fail("Cannot remove installation file; close applications using it",GetLastError());
 }
-void replace_file(const fs::path& destination,const fs::path& staged,bool exists){
+void replace_file(const fs::path& destination,const fs::path& staged,bool exists,
+                  RetiredProviders* retired=nullptr,const FileRecord* previous=nullptr){
+    if(exists&&destination.filename()==thumbnail_filename){
+        // ReplaceFileW can leave a ~RF*.TMP name for an Explorer mapping.
+        if(MoveFileExW(staged.c_str(),destination.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))return;
+        if(!retired||!previous)fail("Cannot replace thumbnail provider",GetLastError());
+        remove_exact(destination,*previous,retired);
+        exists=false;
+    }
     if(!exists){
         if(!MoveFileExW(staged.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH))fail("Cannot publish staged installation file",GetLastError());
-        return;
-    }
-    if(destination.filename()==thumbnail_filename){
-        // ReplaceFileW can leave a ~RF*.TMP name for an Explorer mapping.
-        // Rename the staged DLL over the old name on the same volume.
-        auto file=open_image_for_removal(staged);
-        if(!file.valid())fail("Cannot open staged provider",GetLastError());
-        const auto bytes=static_cast<DWORD>(destination.native().size()*sizeof(wchar_t));
-        // FILE_RENAME_INFO with the Windows 10 Flags union, also for SDK
-        // headers targeting older systems (FileRenameInfoEx = 22).
-        struct Rename {DWORD flags;HANDLE root;DWORD length;wchar_t name[1];};
-        const auto size=static_cast<DWORD>(sizeof(Rename)+bytes);
-        std::vector<std::uint8_t> storage(size);
-        auto* info=reinterpret_cast<Rename*>(storage.data());
-        info->flags=0x1|0x2; // REPLACE_IF_EXISTS | POSIX_SEMANTICS
-        info->root=nullptr;info->length=bytes;
-        std::memcpy(info->name,destination.c_str(),bytes);
-        if(SetFileInformationByHandle(file.h,static_cast<FILE_INFO_BY_HANDLE_CLASS>(22),info,size))return;
-        file.reset();
-        if(!MoveFileExW(staged.c_str(),destination.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
-            fail("Close applications holding the thumbnail provider and retry",GetLastError());
-        return;
-    }
-    if(!ReplaceFileW(destination.c_str(),staged.c_str(),nullptr,0,nullptr,nullptr))
+    }else if(!ReplaceFileW(destination.c_str(),staged.c_str(),nullptr,0,nullptr,nullptr))
         fail("Cannot replace installation file; close applications using it",GetLastError());
 }
 // Only process a prior ReplaceFileW remnant after commit, under the held
 // installation directory. Neither the name nor PE metadata proves ownership.
-void cleanup_old_providers(const fs::path& root,const State& previous) noexcept {
+void cleanup_old_providers(const fs::path& root,const State& previous,RetiredProviders& retired) noexcept {
     static constexpr std::string_view released[]{
         "5eeac344ed4b4733e7ef78c2837547e6747f76e52e50512705ea4e1496f607e6", // 0.0.7.2
         "ec8c33e4826ab975aa2f98a7438475b6f5e5cce4824f9536c9b2a335d0269448", // 0.0.7.1
@@ -334,7 +378,7 @@ void cleanup_old_providers(const fs::path& root,const State& previous) noexcept 
                 const auto hash=sha256(read_open_file(file.h,entry.path(),8*1024*1024));
                 const bool owned=previous.files.size()==3&&previous.files[2].hash==hash;
                 if(!owned&&std::find(std::begin(released),std::end(released),hash)==std::end(released))continue;
-                if(!unlink_image(file.h))cleanup_trace("thumbnail","legacy_file_in_use",GetLastError());
+                retired.retire(entry.path(),std::move(file));
             }catch(const std::exception&){continue;} // unrelated, unsafe or changed
         }
     }catch(const std::exception&){cleanup_trace("thumbnail","legacy_directory_unavailable");}
@@ -557,10 +601,10 @@ struct Transaction {
         }
     }
     ~Transaction(){if(recorded&&!finished){try{rollback(env,root,journal);}catch(...){}}}
-    void apply(){
+    void apply(RetiredProviders& retired){
         for(std::size_t i=0;i<journal.files.size();++i){const auto& f=journal.files[i];guard.recheck();
             if(f.name==state_filename)continue;
-            apply_file(i);if(i==0)env.checkpoint(Checkpoint::first_file);
+            apply_file(i,retired);if(i==0)env.checkpoint(Checkpoint::first_file);
         }
         for(const auto& r:journal.registry){
             if(r.key==application_key&&r.name==state_value)continue;
@@ -571,15 +615,15 @@ struct Transaction {
             if(query(env,r.key,r.name)!=r.before)fail("Ownership record changed after installer preflight");
             put(env,r.key,r.name,r.after);
         }
-        for(std::size_t i=0;i<journal.files.size();++i)if(journal.files[i].name==state_filename)apply_file(i);
+        for(std::size_t i=0;i<journal.files.size();++i)if(journal.files[i].name==state_filename)apply_file(i,retired);
     }
-    void apply_file(std::size_t i){
+    void apply_file(std::size_t i,RetiredProviders& retired){
         const auto& f=journal.files[i];const auto path=root/f.name;const auto present=attributes(path);
         if(f.before){if(!present||!matches(path,*f.before))fail("Owned file changed after installer preflight");}
         else if(present)fail("An unrelated file appeared at the installation path");
         if(f.before==f.after)return;
-        if(f.after){if(!matches(stage/part_name(L"after",i),*f.after))fail("Staged payload changed");replace_file(path,stage/part_name(L"after",i),present.has_value());if(!matches(path,*f.after))fail("Installed file hash mismatch");}
-        else if(f.before)remove_exact(path,*f.before);
+        if(f.after){if(!matches(stage/part_name(L"after",i),*f.after))fail("Staged payload changed");replace_file(path,stage/part_name(L"after",i),present.has_value(),&retired,f.before?&*f.before:nullptr);if(!matches(path,*f.after))fail("Installed file hash mismatch");}
+        else if(f.before)remove_exact(path,*f.before,&retired);
     }
     void commit(){
         auto complete=journal;complete.committed=true;write_new(stage/L"commit",encode_journal(complete));
@@ -1087,17 +1131,18 @@ static Result transact(const Environment& env,const Package* package,const Versi
         files.push_back(std::move(legacy));
     }
     std::unique_ptr<UpdateCleanupHandoff> cleanup;if(staging)cleanup=std::make_unique<UpdateCleanupHandoff>(request);
+    RetiredProviders retired(machine);
     Transaction transaction(env,root,directories,std::move(files),std::move(edits),std::move(created_keys));bool parent_closed=false;
     try{
         if(parent){parent->wait();parent_closed=true;}
         if(session)session->advance(session->prepared.h,session->apply.h);
-        transaction.apply();Launched viewer;
+        transaction.apply(retired);Launched viewer;
         if(session)session->advance(session->installed.h,session->commit.h);
         if(update){env.checkpoint(Checkpoint::before_launch);viewer=launch(target,request.reopen,cleanup.get());env.checkpoint(Checkpoint::launched);}
         transaction.commit();if(update){viewer.keep=true;result.relaunched_pid=viewer.pid;if(cleanup)result.cleanup_deferred=cleanup->commit();}
         result.installed=!portable&&!uninstall;result.changed=true;
         if(previous&&!portable){
-            if(machine)cleanup_old_providers(root,*previous);
+            if(machine)cleanup_old_providers(root,*previous,retired);
             remove_empty_keys(env,previous->created_keys);
         }
         if(!portable)SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST,nullptr,nullptr);
@@ -1108,6 +1153,7 @@ static Result transact(const Environment& env,const Package* package,const Versi
         if(parent_closed)throw AfterShutdownError(message);
         throw std::runtime_error(message);
     }
+    result.provider_pending=retired.finish();
     if(uninstall){directories.held.clear();RemoveDirectoryW(root.c_str());}
     if(request.choose_defaults&&!portable&&!uninstall){auto state=state_at(env);if(state&&state->associations)open_default_apps();}
     return result;

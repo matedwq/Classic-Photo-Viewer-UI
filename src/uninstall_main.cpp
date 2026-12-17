@@ -27,6 +27,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
         const bool clean=cleanup_uninstall_worker(request);
         if(!request.quiet){
             std::wstring message=L"Classic Photo Viewer has been uninstalled.";
+            if(result.provider_pending)message+=L"\nWindows is still using the old thumbnail provider. Restart Windows to complete cleanup.";
             if(!result.preserved.empty())message+=L"\nChanged files or registration were preserved.";
             if(!clean)message+=L"\nWindows retained the temporary uninstaller in your Temp folder.";
             MessageBoxW(nullptr,message.c_str(),title,MB_OK|MB_ICONINFORMATION);

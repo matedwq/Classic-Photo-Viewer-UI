@@ -41,7 +41,7 @@ public:
 };
 struct Result {
     bool installed{},changed{},recovered{};
-    bool cleanup_deferred{};
+    bool cleanup_deferred{},provider_pending{};
     std::filesystem::path target;
     std::uint32_t relaunched_pid{};
     std::vector<std::wstring> preserved;

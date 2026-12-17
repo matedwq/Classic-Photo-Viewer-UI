@@ -110,6 +110,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
         if(!update_clean&&!request.quiet)MessageBoxW(nullptr,L"The update is installed. Windows retained the downloaded setup in its private update folder.",title,MB_OK|MB_ICONINFORMATION);
         if(!request.quiet&&request.action!=cpv::install::Action::apply_update&&request.action!=cpv::install::Action::default_apps){
             std::wstring message=result.installed?L"Classic Photo Viewer is installed.":L"Classic Photo Viewer has been uninstalled.";
+            if(result.provider_pending)message+=L"\nWindows is still using the old thumbnail provider. Restart Windows to complete cleanup.";
             if(!result.preserved.empty())message+=L"\n\nFiles or registration changed outside the installer were preserved.";
             if(!result.skipped_thumbnails.empty()){message+=L"\n\nExisting thumbnail providers were kept for:";for(const auto& extension:result.skipped_thumbnails)message+=L" "+extension;}
             if(!worker_clean)message+=L"\n\nWindows retained the temporary uninstaller in your Temp folder.";

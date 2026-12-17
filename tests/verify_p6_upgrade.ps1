@@ -88,7 +88,7 @@ $expectedCases=@(
 )
 Assert-CpvP6 ($installer.cases -is [array] -and $installer.cases.Count -eq 35) 'Exactly 35 native P6/P7 qualification cases are required'
 for ($i=0; $i -lt $expectedCases.Count; ++$i) { Assert-CpvP6 ($installer.cases[$i] -ceq $expectedCases[$i]) "Missing/reordered upgrade or migration case: $($expectedCases[$i])" }
-Assert-CpvP6 ($installer.cases[32] -cin @('thumbnail_real_mapped_upgrade_supported','thumbnail_real_mapped_upgrade_safe_rollback') -and $installer.cases[33] -cin @('thumbnail_real_mapped_uninstall_supported','thumbnail_real_mapped_uninstall_safe_rollback')) 'Actual mapped-DLL upgrade and uninstall cases are mandatory'
+Assert-CpvP6 ($installer.cases[32] -ceq 'thumbnail_real_mapped_upgrade_supported' -and $installer.cases[33] -ceq 'thumbnail_real_mapped_uninstall_supported') 'Actual mapped-DLL upgrade and uninstall cases are mandatory'
 Assert-CpvP6 ($installer.cases[34] -ceq 'compact_uninstaller_migration_rollback_and_state_integrity') 'Compact installation and rollback case is mandatory'
 
 # Bind the report's new bytes to the very binaries still present in that build.

@@ -536,15 +536,31 @@ int wmain(int argc,wchar_t** argv){try{
             reject([&]{execute(s.env,previous_component,uninstall);},"locked provider uninstall accepted");owned_unchanged(s,before);locked=Handle();execute(s.env,complete,install);require(decode_state(snapshot(s.root)).components==3&&sha256(read_regular_file(s.root/fs::path(thumbnail_filename)))==thumbnail_hash,"retry preserves opt-in and updates after explicit lock released");pass("thumbnail_forced_lock_upgrade_removal_uninstall_rollback");
         }
         {
-            Sandbox s;execute(s.env,previous_component,install);const auto before=snapshot(s.root);Module mapped{LoadLibraryW((s.root/fs::path(thumbnail_filename)).c_str())};require(mapped.value&&GetProcAddress(mapped.value,"DllGetClassObject"),"actual native provider image mapped by Windows loader");
-            bool succeeded=false;try{execute(s.env,complete,install);succeeded=true;}catch(const std::exception& error){std::cout<<"Mapped provider upgrade safely deferred: "<<error.what()<<'\n';owned_unchanged(s,before);}
-            if(succeeded)require(decode_state(snapshot(s.root)).version==version&&sha256(read_regular_file(s.root/fs::path(thumbnail_filename)))==thumbnail_hash,"mapped-image replacement permitted by Windows remains exact");
-            mapped.release();if(!succeeded)execute(s.env,complete,install);require(sha256(read_regular_file(s.root/fs::path(thumbnail_filename)))==thumbnail_hash,"upgrade succeeds after only test-owned mapping released");pass(succeeded?"thumbnail_real_mapped_upgrade_supported":"thumbnail_real_mapped_upgrade_safe_rollback");
-        }
-        {
-            Sandbox s;execute(s.env,complete,install);const auto before=snapshot(s.root);Module mapped{LoadLibraryW((s.root/fs::path(thumbnail_filename)).c_str())};require(mapped.value!=nullptr,"actual provider mapping for uninstall");bool succeeded=false;
-            try{execute(s.env,complete,uninstall);succeeded=true;}catch(const std::exception& error){std::cout<<"Mapped provider uninstall safely deferred: "<<error.what()<<'\n';owned_unchanged(s,before);}
-            mapped.release();if(!succeeded)execute(s.env,complete,uninstall);require(!fs::exists(s.root/fs::path(thumbnail_filename))&&!fs::exists(s.root/fs::path(state_filename))&&!query(s.key(class_key),L""),"uninstall retry removes only owned provider after mapping released");pass(succeeded?"thumbnail_real_mapped_uninstall_supported":"thumbnail_real_mapped_uninstall_safe_rollback");
+            // A host may keep using the old mapping while Setup changes the
+            // directory entry. Release it only after the filesystem phase.
+            for(const bool remove:{false,true}){
+                Sandbox s;execute(s.env,previous_component,install);
+                const auto provider=s.root/thumbnail_filename;
+                Module mapped{LoadLibraryW(provider.c_str())};
+                require(mapped.value&&GetProcAddress(mapped.value,"DllGetClassObject"),"real provider image mapping");
+                s.env.inject([&](Checkpoint point){
+                    if(point!=Checkpoint::registry_write||!mapped.value)return;
+                    require(remove?!fs::exists(provider):sha256(read_regular_file(provider))==thumbnail_hash,"provider replaced while mapped");
+                    require(GetProcAddress(mapped.value,"DllGetClassObject")!=nullptr,"previous mapping remains valid");
+                    mapped.release();
+                });
+                auto result=execute(s.env,complete,remove?uninstall:install);
+                require(!mapped.value&&!result.provider_pending,"old mapped provider retired after host release");
+                if(remove)require(!fs::exists(s.root)&&!query(s.key(class_key),L""),"provider and all owned files removed");
+                else{
+                    require(decode_state(snapshot(s.root)).version==version,"mapped upgrade version");
+                    for(const auto& e:fs::directory_iterator(s.root)){
+                        const auto name=e.path().filename().native();
+                        require(!name.starts_with(L"~RF")&&!name.starts_with(L".cpv-"),"unwanted provider replacement artifact");
+                    }
+                }
+                pass(remove?"thumbnail_real_mapped_uninstall_supported":"thumbnail_real_mapped_upgrade_supported");
+            }
         }
         require(sha256(read_regular_file(thumbnail_path))==thumbnail_hash,"qualified provider input remains immutable");
     }

@@ -432,6 +432,40 @@ inline bool publish(HWND dlg,Context& c){
     return true;
 }
 #ifdef CPV_VISUAL_PROBE
+inline bool wheel_probe(HWND dlg,HWND list,int row){
+    // Exercise a short viewport even on the smoke probe's minimal BMP.
+    const auto count=SendMessageW(list,LB_GETCOUNT,0,0);
+    if(count<5)return false;
+    RECT original{};GetWindowRect(list,&original);
+    auto resize=[&](int height){SetWindowPos(list,nullptr,0,0,original.right-original.left,height,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);};
+    resize(3*row+row/2);
+    RECT frame{};GetWindowRect(list,&frame);
+    const auto selected=SendMessageW(list,LB_GETCURSEL,0,0);
+    SendMessageW(list,LB_SETCURSEL,count-1,0);
+    SendMessageW(list,LB_SETTOPINDEX,0,0);
+    auto top=[&]{return SendMessageW(list,LB_GETTOPINDEX,0,0);};
+    auto wheel=[](HWND h,int delta){SendMessageW(h,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(delta)),0);};
+    UINT lines=3;SystemParametersInfoW(SPI_GETWHEELSCROLLLINES,0,&lines,0);
+    wheel(list,-60);
+    bool stable=top()==0;
+    wheel(dlg,-60);
+    stable=stable&&(lines?top()>0:top()==0);
+    for(int delta:{-120,120}){
+        for(LRESULT n=0;n<=count;++n){
+            const auto old=top();wheel(delta<0?list:dlg,delta);UpdateWindow(list);
+            const auto now=top();
+            RECT after{};GetWindowRect(list,&after);
+            stable=stable&&EqualRect(&frame,&after)&&(delta<0?now>=old:now<=old)
+                &&SendMessageW(list,LB_GETCURSEL,0,0)==count-1;
+            if(old==now)break;
+        }
+        const auto edge=top();wheel(list,delta);stable=stable&&top()==edge;
+    }
+    stable=stable&&top()==0;
+    resize(original.bottom-original.top);
+    SendMessageW(list,LB_SETCURSEL,selected,0);
+    return stable;
+}
 inline bool icon_installed(HWND dlg,Context& c){
     if(!c.titleSmall||!c.titleLarge||
         reinterpret_cast<HICON>(SendMessageW(dlg,WM_GETICON,ICON_SMALL,0))!=c.titleSmall||
@@ -629,6 +663,10 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                     if(value!=r.rows[i].text){c->valid=false;break;}
                 }
 #ifdef CPV_VISUAL_PROBE
+                if(c->valid&&!c->checksums){
+                    c->valid=wheel_probe(dlg,list,c->row);
+                    if(activeProbe)activeProbe->diagnostics+=" wheelStable="+std::to_string(c->valid);
+                }
                 if(activeProbe){
                     auto& probe=*activeProbe;
                     probe.all=r.all;probe.rowCount=static_cast<unsigned>(r.rows.size());probe.dpi=c->dpi;
@@ -658,30 +696,6 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                                     SendMessageW(dlg,WM_COMMAND,CopyValue,0);
                                     const bool copied=IsWindowEnabled(GetDlgItem(dlg,CopyValue))&&clipboard_equals(dlg,it->value);
                                     c->valid=c->valid&&copied;
-                                    RECT client{};GetClientRect(list,&client);
-                                    if(r.rows.size()*static_cast<std::size_t>(c->row)>static_cast<std::size_t>(client.bottom)){
-                                        auto top=[&]{return SendMessageW(list,LB_GETTOPINDEX,0,0);};
-                                        auto wheel=[](HWND h,int delta){SendMessageW(h,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(delta)),0);};
-                                        SendMessageW(list,LB_SETTOPINDEX,0,0);
-                                        UINT lines=3;SystemParametersInfoW(SPI_GETWHEELSCROLLLINES,0,&lines,0);
-                                        wheel(list,-60);
-                                        bool stable=top()==0;
-                                        wheel(dlg,-60);
-                                        stable=stable&&(lines?top()>0:top()==0);
-                                        for(std::size_t n=0;n<=r.rows.size();++n){
-                                            const auto old=top();wheel(list,-120);stable=stable&&top()>=old;
-                                            if(old==top())break;
-                                        }
-                                        const auto end=top();wheel(list,-120);
-                                        stable=stable&&top()==end;
-                                        for(std::size_t n=0;n<=r.rows.size();++n){
-                                            const auto old=top();wheel(dlg,120);stable=stable&&top()<=old;
-                                            if(old==top())break;
-                                        }
-                                        stable=stable&&top()==0&&SendMessageW(list,LB_GETCURSEL,0,0)==static_cast<LRESULT>(index);
-                                        c->valid=c->valid&&stable;
-                                        probe.diagnostics+=" wheelStable="+std::to_string(stable);
-                                    }
                                     probe.diagnostics+=" selectedCopy="+std::to_string(copied);
                                 }
                             }
