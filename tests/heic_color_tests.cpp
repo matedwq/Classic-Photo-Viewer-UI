@@ -38,6 +38,12 @@ void color(){
     heif_icc_to_srgb(im,bytes,&color);
     check(std::abs(int(im.pixels[0])-48)<=1&&std::abs(int(im.pixels[1])-124)<=1&&std::abs(int(im.pixels[2])-203)<=1);
     check(im.pixels[3]==57&&im.pixels[4]==0&&im.pixels[7]==0&&im.pixels[9]==255&&im.pixels[11]==255);
+    Image large{1025,513,B(1025*513*4)};
+    for(std::size_t i=0;i<large.pixels.size();++i)large.pixels[i]=static_cast<std::uint8_t>(i*7+i/256);
+    auto reference=large;
+    heif_icc_to_srgb(reference,bytes,&color);
+    heif_icc_to_srgb(large,bytes,&color,6);
+    check(reference.pixels==large.pixels);
     for(unsigned p:{0,16,36,128,136,140,172,204,264,276}){
         auto bad=bytes;put(bad,p,0xffffffffu);
         try{heif_icc_to_srgb(im,bad,&color);}catch(const HeifUnsupported&){continue;}

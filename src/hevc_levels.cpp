@@ -31,6 +31,7 @@ HevcGroupLevels read_hevc_group_levels(HevcCabac& a,HevcLevelContexts& c,HevcLev
             throw std::runtime_error("HEVC level rank");
     HevcGroupLevels out;
     if(ranks.empty())return out;
+    out.levels.reserve(ranks.size());
     unsigned set=(component?4u:group.index?2u:0u)+unsigned(state.greater1_state==0);
     unsigned s=1,n=static_cast<unsigned>(ranks.size()),first=n;
     std::array<unsigned,16> base{};base.fill(1);

@@ -1,4 +1,5 @@
 #include "hevc_color.hpp"
+#include "heif_parallel.hpp"
 #include <algorithm>
 #include <stdexcept>
 namespace cpv {
@@ -63,7 +64,7 @@ HevcColorConfig hevc_vui_color(const std::optional<HevcVui>& v){
     }
     return c;
 }
-Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg){
+Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg,unsigned workers){
     const unsigned w=p.planes[0].width,h=p.planes[0].height,d=p.bit_depth;
     if(!w||!h||w>30000||h>30000||(d!=8&&d!=10)||p.chroma>1||
        std::uint64_t(w)*h>256ULL*1024*1024/4)
@@ -89,7 +90,7 @@ Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg){
         for(unsigned x=0;x<w;++x)ax.push_back(axis(x,sx[cfg.location],p.planes[1].width));
     }
     Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
-    for(unsigned y=0;y<h;++y){
+    auto row=[&](unsigned y){
         Axis ay{};if(p.chroma)ay=axis(y,sy[cfg.location],p.planes[1].height);
         for(unsigned x=0;x<w;++x){
             auto pos=std::size_t(y)*w+x;auto* dst=out.pixels.data()+4*pos;
@@ -104,7 +105,12 @@ Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg){
             dst[2]=channel(l+k.r*v,k.den);
             dst[3]=255;
         }
-    }
+    };
+    if(std::uint64_t(w)*h<512*1024)workers=1;
+    heif_parallel_for(0,(h+31)/32,workers,[&](std::size_t strip){
+        const unsigned first=static_cast<unsigned>(strip)*32;
+        for(unsigned y=first;y<std::min(first+32,h);++y)row(y);
+    });
     return out;
 }
 Image hevc_to_bgra(const HevcVisiblePicture& p){return hevc_to_bgra(p,hevc_vui_color(p.vui));}

@@ -60,6 +60,32 @@ void compare(const std::filesystem::path& root,unsigned index){
     check(sdr.width==display.width&&sdr.height==display.height&&sdr.pixels==display.pixels,
           "Apple gain grid changed SDR image");
     check(projected.graph.references.size()==2,"Input graph modified");
+    // Reuse the IDR in a 3x3 grid with clipped, odd right and bottom
+    // edges. All workers must produce the same cross-tile chroma and BGRA.
+    auto grid=h;
+    auto input=b;
+    HeifItem master;master.id=2;master.type=fourcc('g','r','i','d');master.located=true;
+    master.total_size=8;master.extents={{input.size(),8}};
+    input.insert(input.end(),{0,0,2,2,4,127,2,255});
+    grid.graph.items.items.push_back(master);
+    grid.graph.items.primary_id=2;
+    grid.graph.references.push_back({fourcc('d','i','m','g'),2,std::vector<std::uint32_t>(9,id)});
+    grid.values.push_back(HeifSpatial{1151,767});
+    grid.graph.properties.emplace_back();
+    grid.graph.associations.push_back({2,static_cast<std::uint16_t>(grid.values.size()),true});
+    const auto serial=decode_heif_image(input,grid,2,1);
+    check(serial.width==1151&&serial.height==767,"Clipped grid dimensions");
+    for(auto workers:{2u,6u})
+        check(decode_heif_image(input,grid,2,workers).pixels==serial.pixels,"Parallel grid mismatch");
+    // A late bad tile must fail the whole request and join all helpers.
+    auto broken=*grid.graph.items.find(id);
+    broken.id=3;broken.total_size=1;broken.extents={{input.size()-1,1}};
+    grid.graph.items.items.push_back(broken);
+    for(auto a:h.graph.associations){a.item_id=3;grid.graph.associations.push_back(a);}
+    grid.graph.references.back().to.back()=3;
+    bool failed=false;
+    try{(void)decode_heif_image(input,grid,2,6);}catch(const std::runtime_error&){failed=true;}
+    check(failed,"Broken parallel tile accepted");
     auto thumb=decode_thumbnail(b,96);
     check(thumb.bitmap.width==96&&thumb.bitmap.height==64,"Thumbnail");
     if(pic.pps.wpp){

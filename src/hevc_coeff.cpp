@@ -50,12 +50,22 @@ unsigned hevc_last_context_index(unsigned log,unsigned component,unsigned bin){
     unsigned shift=component?log-2:(log+1)>>2;
     return offset+(bin>>shift);
 }
-std::vector<HevcCoeffPos> hevc_coefficient_scan(unsigned log,HevcScan scan){
+std::span<const HevcCoeffPos> hevc_coefficient_scan(unsigned log,HevcScan scan){
     check_scan(log,scan);
-    auto groups=square(1u<<(log-2),scan),inner=square(4,scan);
-    std::vector<HevcCoeffPos> out;out.reserve(1u<<(2*log));
-    for(auto g:groups)for(auto p:inner)out.push_back({4*g.x+p.x,4*g.y+p.y});
-    return out;
+    // Last position, significance and levels all use the same eight orders.
+    // Keep them immutable and shared across pictures and decoding threads.
+    static const auto orders=[]{
+        std::array<std::array<std::vector<HevcCoeffPos>,3>,4> tables;
+        for(unsigned i=0;i<4;++i)for(unsigned j=0;j<(i<2?3u:1u);++j){
+            const auto mode=static_cast<HevcScan>(j);
+            const auto groups=square(1u<<i,mode),inner=square(4,mode);
+            auto& out=tables[i][j];
+            out.reserve(groups.size()*inner.size());
+            for(auto g:groups)for(auto p:inner)out.push_back({4*g.x+p.x,4*g.y+p.y});
+        }
+        return tables;
+    }();
+    return orders[log-2][unsigned(scan)];
 }
 HevcLastCoeff read_hevc_last_coeff(HevcCabac& a,HevcLastContexts& c,unsigned log,unsigned component,HevcScan scan){
     check_scan(log,scan);(void)hevc_last_context_index(log,component,0);

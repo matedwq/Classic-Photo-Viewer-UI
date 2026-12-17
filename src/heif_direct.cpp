@@ -93,14 +93,14 @@ void validate_heif_direct_geometry(const HeifDirectProperties& p,const HevcSpsPr
             malformed("HEIF pixi/SPS format mismatch");
     }
 }
-Image decode_heif_direct(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id){
+Image decode_heif_direct(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,unsigned workers){
     auto p=select_heif_direct(h,id);
     auto coded=parse_hevc_picture(bytes,*h.graph.items.find(id),*p.config);
     if(!inspect_hevc_scope(coded).initial_candidate())unsupported("HEIF HEVC scope deferred");
     validate_heif_direct_geometry(p,coded.sps.core.prefix);
     auto color=resolve_heif_color(coded.sps.vui,p.nclx);
-    auto im=hevc_to_bgra(reconstruct_hevc_visible(coded),color);
-    heif_icc_to_srgb(im,bytes,p.icc);
+    auto im=hevc_to_bgra(reconstruct_hevc_visible(coded),color,workers);
+    heif_icc_to_srgb(im,bytes,p.icc,workers);
     return apply_heif_transforms(std::move(im),p);
 }
 Image apply_heif_transforms(Image im,const HeifDirectProperties& p){

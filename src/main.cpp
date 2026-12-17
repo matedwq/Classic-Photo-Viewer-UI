@@ -53,6 +53,7 @@ HACCEL createViewerAccelerators(){
 cpv::Image image;
 bool imageHasAlpha=false;
 bool openError=false;
+bool paintingStartup=false;
 std::wstring failedPath;
 std::vector<std::uint8_t> alphaDisplay;
 bool alphaDisplayFull=false;
@@ -769,7 +770,7 @@ void paintClient(HWND hwnd,HDC dc){
             }
             StretchDIBits(dc,photo.left,photo.top,w,h,0,0,image.width,image.height,display,&bi,DIB_RGB_COLORS,SRCCOPY);
             if(saved) RestoreDC(dc,saved);
-        } else drawPlaceholder(dc,view);
+        } else if(!paintingStartup)drawPlaceholder(dc,view);
         return;
     }
 
@@ -2297,8 +2298,13 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
     // Keep the one bounded update-cleanup task alive through the normal UI.
     std::unique_ptr<cpv::install::ViewerCleanupSession> cleanup_session;
     // Start maximized; preserve the normal menu/toolbar and explicit fullscreen command.
-    ShowWindow(hwnd,SW_SHOWMAXIMIZED);
     int count=0; auto args=CommandLineToArgvW(GetCommandLineW(),&count);
+    paintingStartup=args&&count>1;
+    ShowWindow(hwnd,SW_SHOWMAXIMIZED);
+    // Maximizing moves the owner-drawn buttons out of the initial client
+    // area. Repaint their old bounds before synchronous startup I/O.
+    RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+    paintingStartup=false;
     if(args){
         if(count>1&&std::wstring_view(args[1])==cpv::install::viewer_cleanup_switch){
             try{
@@ -2314,6 +2320,8 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
 #endif
             if(count>1)load(hwnd,args[1]);
         }
+        // A cleanup launch without a photo still needs the empty-window hint.
+        if(count>1&&!image.width&&!openError)invalidateView(hwnd);
         LocalFree(args);
     }
     HACCEL acc=createViewerAccelerators();

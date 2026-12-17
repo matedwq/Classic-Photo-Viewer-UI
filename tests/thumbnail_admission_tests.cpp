@@ -36,7 +36,8 @@ int main(){try{
     auto pending=std::async(std::launch::async,[&]{try{auto ignored=gate.acquire(2s,{cancel,&cancelled});return false;}catch(const cpv::ThumbnailError& e){return e.reason()==cpv::ThumbnailFailure::cancelled;}});
     wait_queued(gate,1);cancelled=true;check(pending.get(),"queued request observes cancellation");
     check(gate.stats().waiting==0,"cancelled waiter removed");held={};
-    cpv::ThumbnailAdmission two;auto a=two.acquire();auto b=two.acquire();
+    cpv::ThumbnailAdmission two;auto a=two.acquire();auto b=two.try_acquire_spare();
+    check(b&&!two.try_acquire_spare()&&two.stats().waiting==0,"helper uses only an idle slot");
     check(two.stats().active==2&&two.stats().peak_active==2,"two bounded active decoders");
     auto moved=std::move(a);check(two.stats().active==2,"permit move preserves ownership");
     moved={};b={};check(two.stats().active==0,"moved permits release once");

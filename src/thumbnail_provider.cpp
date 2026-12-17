@@ -136,7 +136,7 @@ public:
                 ReadStream stream(*stream_);
                 return cpv::read_thumbnail_input(stream,limits,cancel);
             }();
-            auto result=cpv::decode_thumbnail(bytes,edge,{},cancel);
+            auto result=cpv::decode_thumbnail(bytes,edge,limits,cancel,&admission());
             cancel.check();
             BITMAPINFO info{};
             info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);

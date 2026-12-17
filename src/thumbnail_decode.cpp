@@ -1,6 +1,7 @@
 #include "dng.hpp"
 #include "jxl.hpp"
 #include "thumbnail_decode.hpp"
+#include "thumbnail_admission.hpp"
 #include "thumbnail_avif.hpp"
 #include "jpeg.hpp"
 #include "tiff.hpp"
@@ -420,7 +421,7 @@ std::uint32_t heif_thumbnail(const HeifTyped& typed,unsigned edge,const Thumbnai
 }
 } // namespace
 DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const ThumbnailLimits& limits,
-    ThumbnailCancellation cancellation){
+    ThumbnailCancellation cancellation,ThumbnailAdmission* host){
     cancellation.check();
     if(!requested_edge)invalid("Thumbnail requested edge is zero");
     if(!limits.output_edge||limits.output_edge>1024||!limits.source_axis||limits.source_axis>65536||
@@ -568,7 +569,11 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             info.format="HEIF";const auto selected=heif_thumbnail(typed,edge,limits);
             bmff_budget(typed,selected,limits,info);
             if(selected!=typed.graph.items.primary_id)info.path="heif-thumbnail-item";
-            image=decode_heif_image(bytes,typed,selected);
+            // The COM caller already owns a slot. Use a second one only
+            // if immediately available, respecting the FIFO and host limit.
+            ThumbnailPermit spare;
+            if(host&&info.admitted_work_pixels>=512*1024)spare=host->try_acquire_spare();
+            image=decode_heif_image(bytes,typed,selected,(!host||spare)?2u:1u);
         }
     }else unsupported("Thumbnail image signature");
     cancellation.check();

@@ -1,4 +1,5 @@
 #include "heif_grid.hpp"
+#include "heif_parallel.hpp"
 #include "heif_icc.hpp"
 #include "hevc_substreams.hpp"
 #include <algorithm>
@@ -89,11 +90,13 @@ HeifGridPlan select_heif_grid(std::span<const std::uint8_t> bytes,const HeifType
     return {g,std::move(p),relation->to};
 }
 HeifGridSamples decode_heif_grid_samples(std::span<const std::uint8_t> bytes,const HeifTyped& h,
-    const HeifGridPlan& plan,bool opacity){
+    const HeifGridPlan& plan,bool opacity,unsigned workers){
     const auto& g=plan.grid;
     HevcVisiblePicture canvas;HevcColorConfig color;
     unsigned tw=0,th=0;
-    for(std::size_t k=0;k<plan.tiles.size();++k){
+    if(plan.tiles.empty())bad("HEIF empty grid");
+    const HevcConfig* shared=nullptr;
+    auto decode_tile=[&](std::size_t k){
         auto tile=plan.tiles[k];
         auto p=select_heif_image_properties(h,tile,false);
         auto coded=parse_hevc_picture(bytes,*h.graph.items.find(tile),*p.config);
@@ -103,6 +106,16 @@ HeifGridSamples decode_heif_grid_samples(std::span<const std::uint8_t> bytes,con
         if(opacity&&s.chroma!=0)defer("HEIF opacity grid must be monochrome");
         const auto cfg=opacity?HevcColorConfig{}:resolve_heif_color(coded.sps.vui,p.nclx?p.nclx:plan.properties.nclx);
         if(k==0){
+            // A single shared SPS fixes the *coded* allocation, even for
+            // cropped tiles. Keep large or heterogeneous grids sequential.
+            shared=p.config;
+            std::size_t sps_count=0,parameter_bytes=0;
+            for(const auto& a:shared->arrays){
+                if(a.type==33)sps_count+=a.units.size();
+                for(const auto& u:a.units)parameter_bytes+=u.size;
+            }
+            if(sps_count!=1||parameter_bytes>65536||std::uint64_t(s.width)*s.height>1024*1024)
+                workers=1;
             tw=s.display_width;th=s.display_height;canvas.chroma=s.chroma;canvas.bit_depth=s.luma_depth;
             color=cfg;canvas.vui=coded.sps.vui;
             if(canvas.chroma&&(tw%2||th%2))defer("HEIF unaligned 420 grid tiles");
@@ -128,14 +141,25 @@ HeifGridSamples decode_heif_grid_samples(std::span<const std::uint8_t> bytes,con
                 std::copy_n(src.samples.data()+std::size_t(j)*src.width,w,
                     dst.samples.data()+std::size_t(y+j)*dst.width+x);
         }
+    };
+    // Tile zero initializes the canvas and format before any parallel writes.
+    // Remaining tiles write disjoint rectangles, including on clipped edges.
+    decode_tile(0);
+    if(std::uint64_t(g.width)*g.height<512*1024)workers=1;
+    if(workers>1)for(auto id:plan.tiles){
+        if(h.graph.items.find(id)->total_size>1024*1024||
+           select_heif_image_properties(h,id,false).config!=shared){
+            workers=1;break;
+        }
     }
+    heif_parallel_for(1,plan.tiles.size(),workers,decode_tile);
     return {std::move(canvas),color};
 }
-Image decode_heif_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id){
+Image decode_heif_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,unsigned workers){
     const auto plan=select_heif_grid(bytes,h,id);
-    auto v=decode_heif_grid_samples(bytes,h,plan);
-    auto im=hevc_to_bgra(v.picture,v.color);
-    heif_icc_to_srgb(im,bytes,plan.properties.icc);
+    auto v=decode_heif_grid_samples(bytes,h,plan,false,workers);
+    auto im=hevc_to_bgra(v.picture,v.color,workers);
+    heif_icc_to_srgb(im,bytes,plan.properties.icc,workers);
     return apply_heif_transforms(std::move(im),plan.properties);
 }
 Image decode_heif_grid_primary(std::span<const std::uint8_t> bytes){

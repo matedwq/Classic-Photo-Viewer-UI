@@ -49,6 +49,7 @@ bool read_hevc_significance(HevcCabac& a,HevcSignificanceContexts& c,
         g.present=!g.flag_coded||a.regular(c.group[(last.component?2:0)+unsigned(right||below)]);
         flags[gy*side+gx]=g.present;
         if(g.present){
+            g.ranks.reserve(16);
             int n=15;
             if(g.index==last.group_index){g.ranks.push_back(last.scan_index);n=int(last.scan_index%16)-1;}
             for(;n>=0;--n){

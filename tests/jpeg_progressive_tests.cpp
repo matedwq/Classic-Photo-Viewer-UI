@@ -52,6 +52,24 @@ int main(int argc,char** argv){try{
         auto actual=cpv::decode_jpeg(bytes);
         require(actual.width==p.w&&actual.height==p.h&&expected.width==p.w&&expected.height==p.h,"progressive dimensions");
         require(actual.pixels==expected.pixels,"progressive vs baseline coefficient/pixel parity");
+        // Insert the empty DHT emitted by some encoders immediately before
+        // DC refinement. Neither full nor reduced decoding may change.
+        unsigned refinements=0;
+        for(std::size_t i=0;i+10<bytes.size();++i)if(bytes[i]==255&&bytes[i+1]==218){
+            const auto end=i+2+256*bytes[i+2]+bytes[i+3];
+            require(end<=bytes.size(),"scan bounds");
+            auto variant=bytes;
+            variant.insert(variant.begin()+i,{0xff,0xc4,0,2});
+            if(!bytes[end-3]&&(bytes[end-1]>>4)){
+                ++refinements;
+                for(auto d:{1u,2u,4u,8u})
+                    require(cpv::decode_jpeg_reduced(variant,d).pixels==cpv::decode_jpeg_reduced(bytes,d).pixels,
+                            "empty DHT changed DC refinement");
+                variant[i+3]=3;
+                reject(variant);++rejected;
+            }else{reject(variant);++rejected;}
+        }
+        require(refinements>0,"DC refinement fixture");
         if(argc==2){
             for(bool prog:{false,true}){
                 auto path=std::filesystem::path(argv[1])/(std::to_string(passed)+(prog?"-progressive.jpg":"-baseline.jpg"));

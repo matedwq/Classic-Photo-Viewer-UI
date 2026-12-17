@@ -10,6 +10,6 @@ struct HevcColorConfig {
     bool full_range{};
 };
 HevcColorConfig hevc_vui_color(const std::optional<HevcVui>& vui);
-Image hevc_to_bgra(const HevcVisiblePicture& picture,const HevcColorConfig& cfg);
+Image hevc_to_bgra(const HevcVisiblePicture& picture,const HevcColorConfig& cfg,unsigned workers=1);
 Image hevc_to_bgra(const HevcVisiblePicture& picture);
 } // namespace cpv
