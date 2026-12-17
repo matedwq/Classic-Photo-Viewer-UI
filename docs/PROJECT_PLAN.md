@@ -28,7 +28,7 @@ Each version has its own development stages, independent qualification, RC and o
 | 0.0.7.2 | P4.1.7 — HEIC compatibility | SDR display of Apple HEIC images with gridded gain maps, image properties and Explorer thumbnails | [Published](P4_1_7_HEIC_GAIN_GRID.md) |
 | 0.0.7.3 | P4.1.8 — HEIC and JPEG | Faster HEIC viewing and thumbnails, progressive JPEG refinement and clean maximized startup | [Published](P4_1_8_HEIC_JPEG.md) |
 | 0.0.7.4 | P4.1.9 — Navigation, Properties and installation | Cyclic navigation, wheel scrolling, compact removal tool, provider cleanup and partial JPEG display | [Published](P4_1_9_UNINSTALL_SCROLL.md) |
-| 0.0.8 | P4.2 — Camera RAW expansion | Extend RAW core to Canon CR2/CR3, Nikon NEF/NRW, Sony ARW, Fujifilm RAF, Olympus ORF, Panasonic RW2, Pentax PEF, Samsung SRW and other independently qualified camera formats | PLANNED |
+| 0.0.8 | P4.2 — Camera RAW expansion | Extend RAW core to Canon CR2/CR3, Nikon NEF/NRW, Sony ARW, Fujifilm RAF, Olympus ORF, Panasonic RW2, Pentax PEF, Samsung SRW and other independently qualified camera formats | [In progress — Canon CR2](P4_2_CAMERA_RAW.md) |
 | 0.0.9 | P4.3 — Professional formats | Candidate scope: PSD/PSB, OpenEXR, Radiance HDR, TGA, DPX/Cineon; exact format and feature list requires owner approval before implementation | PLANNED |
 | 0.1.0 | P5 — Optimization and stabilization | Whole-core performance, SIMD dispatch and scalar parity, threading, memory, executable size, malformed-input safety, complete regression and large-image qualification | PLANNED |
 
