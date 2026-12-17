@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI — Project Plan
 
-Updated 2026-12-16. [0.0.5.4 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.4) is published at 33d240aca3377e65bb3f400b546ed11f48fe5deda46744084a4b25cdc4e972c4. See the [P9 verification record](P9_VECTOR_UI.md). P3.4, native JPEG XL, is next.
+Updated 2026-12-17. [0.0.6 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.6) was published at 9ee844a4caf9aace3cb3d236475511a3abc036a6c349d4572ca3210cb5ba0fc7. See the [JPEG XL checks](P3_4_JPEG_XL.md). The next stage is P4.1, native DNG and RAW.
 
 ## Non-negotiable project requirements
 
@@ -22,7 +22,7 @@ Each version has its own development stages, independent qualification, RC and o
 | 0.0.5.2 | P7 — All-users setup and Windows thumbnails | Two-page destination and association wizard, first-party C++23 COM DLL, shared native codec source, fast bounded thumbnail paths, Windows cache and isolated shell integration | PUBLISHED |
 | 0.0.5.3 | UI scaling and artwork | Windows 10/11 scaling correctness, 4K/8K/16K visual quality, assessment of vector graphics and application icon while preserving approved appearance | [PUBLISHED — P8](P8_UI.md) |
 | 0.0.5.4 | P9 — Vector graphics and DPI | Vector toolbar and app icon, multi-size EXE resources, per-monitor window icons, inline image errors. Keep the maintenance installer. | [P9.9 — published](P9_VECTOR_UI.md) |
-| 0.0.6 | P3.4 — Native JPEG XL | Native Modular and VarDCT decoding, lossless/lossy, color/HDR and animation as independently qualified | PLANNED |
+| 0.0.6 | P3.4 — Native JPEG XL | Native Modular and VarDCT decoding, lossless/lossy, color/HDR and animation as independently qualified | [Published](P3_4_JPEG_XL.md) |
 | 0.0.7 | P4.1 — Native DNG / RAW | Reusable native RAW core: DNG/TIFF structures, raw samples, CFA/Bayer, demosaicing, black/white levels, white balance, color, lossless JPEG and qualified compression variants | PLANNED |
 | 0.0.8 | P4.2 — Camera RAW expansion | Extend RAW core to Canon CR2/CR3, Nikon NEF/NRW, Sony ARW, Fujifilm RAF, Olympus ORF, Panasonic RW2, Pentax PEF, Samsung SRW and other independently qualified camera formats | PLANNED |
 | 0.0.9 | P4.3 — Professional formats | Candidate scope: PSD/PSB, OpenEXR, Radiance HDR, TGA, DPX/Cineon; exact format and feature list requires owner approval before implementation | PLANNED |
@@ -121,6 +121,16 @@ Owner-approved cadence: use focused checks for isolated intermediate work, inclu
 The comparison baseline is dfc41cfd0c0f8250475241a557405c2f768da162eba16a6897fe26e9f1be5ed1, promoted after the complete 0.0.5 composite qualification and verified publication. Its evidence is all 102 Linux gates and seven original Windows prefix gates from run 49601673456, plus all 44 Windows continuation gates from successful run 49632224344. The original run remains failed. The checked-out classifier is the single source of the baseline SHA; checkout reads --baseline and fetches that exact revision.
 
 The development-only carryover of the two already qualified CPV_VISUAL_PROBE count assertions is accepted only for the exact src/main.cpp raw SHA256 pair 53044b2f2de575129f4564e5fdc2d2ad428ddcc47c9974e17e0fc888fb99674b to 5774eff4f7c34c4b37a6818f68d3f166a9bae9ec26bc0a3a70cd15c8853b3a61, with regular-file mode 100644 at both revisions. Only tests/publish_stable.ps1 and .github/workflows/release-0.0.5-publish.yml were added to the administrative allowlist. No broad source exception is permitted. FULL remains selected by manual workflow_dispatch, any other main.cpp content/mode/type change, shared/unclassified paths or non-AV1/AVIF CMake changes, missing baseline history or classification failure. Every prior full test and artifact is preserved behind mode guards. FAST does not certify GUI, old-format performance or release EXE. Do not report skipped steps as PASS; promote the baseline only after complete observed qualification. The published Main/tag, source archive and EXE retain their qualified identities.
+
+## 0.0.6 — Native JPEG XL
+
+| Stage | Delivery | Evidence |
+| --- | --- | --- |
+| P3.4a | Raw and boxed codestreams, headers, size and work limits, entropy models | [Codec and tests](P3_4_JPEG_XL.md) |
+| P3.4b | Modular prediction, transforms, squeeze and tiled reconstruction | [Independent checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49959021835) |
+| P3.4c | VarDCT, progressive AC, JPEG recompressions, restoration and color | [Cross-platform tests](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49959022208) |
+| P3.4d | Animation, properties, registration, Explorer and upgrades | [Windows integration](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49957325929) and [full qualification](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49959022208) |
+| P3.4e | Clean build, audit, publication and digest confirmation | [Audit](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49968871816) · [Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.6) |
 
 ## Pre-AVIF baseline and reuse (historical)
 
@@ -222,7 +232,7 @@ This section records the starting point before P3.3; it is retained for provenan
 | 0.0.5 RC / Stable | Release | Owner authorization already provided; require successful final gates, clean source tree, exact qualified binary, SHA256; separate release workflow |
 | P6 / 0.0.5.1 | Native installer | After 0.0.5 Stable; independent RC and stable qualification |
 | P7 / 0.0.5.2 | Native thumbnails | After 0.0.5.1 Stable; independent RC and stable qualification |
-| P3.4 onward | Subsequent releases | Resume JPEG XL after 0.0.5.2; see reordered roadmap through 0.1.0 above |
+| P3.4 onward | Subsequent releases | JPEG XL shipped in 0.0.6. See the roadmap through 0.1.0 above |
 
 First release targets still AVIF, not general AV1 video. Animated AVIF/avis, arbitrary inter-frame references, progressive/multilayer sequences and full ICC/HDR tone mapping need separate explicit qualification; do not silently accept unsupported features. Plan to assess sequence/animation as P3.3 follow-up or separate milestone after still qualification. Scope expanded only when independently proven.
 
@@ -236,7 +246,7 @@ This subsection preserves the early P3.3a2 setup record. Subsequent qualificatio
 
 ## Current work
 
-P3.3 and P6 through P9 are complete in the published scope. P3.4, native JPEG XL, follows 0.0.5.4. Retain the portable viewer and repeat the shared installation and thumbnail checks at the next release boundary.
+P3.4 is complete in the published scope. Continue with P4.1 for native DNG and RAW in 0.0.7. Keep the portable viewer independent and repeat installer, update and thumbnail qualification at release time.
 
 ## Historical P3.3 checkpoints recorded before final closure
 

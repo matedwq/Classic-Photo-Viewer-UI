@@ -1,5 +1,18 @@
 # Classic Photo Viewer UI — development
 
+## 0.0.6 Stable — 2026-12-17
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.6) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/9ee844a4caf9aace3cb3d236475511a3abc036a6c349d4572ca3210cb5ba0fc7) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49959022208) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49969101772)
+
+P3.4 adds native JPEG XL decoding to the portable viewer and optional
+thumbnail provider. Setup lists 16 extensions. Upgrades retain the selected
+formats. Use Setup to add .jxl if it was absent from your previous choices.
+
+[Scope and test results](docs/P3_4_JPEG_XL.md) include Modular, VarDCT, alpha,
+orientation, full-canvas animation and SDR presentation. Embedded ICC,
+cropped or blended animations and separate progressive LF frames remain
+outside this release. P4.1, native DNG and RAW, is next.
+
 ## 0.0.5.4 Stable — 2026-12-16
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.5.4) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/33d240aca3377e65bb3f400b546ed11f48fe5deda46744084a4b25cdc4e972c4) · [Full checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49857626834) · [Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/49874117062)
@@ -13,7 +26,7 @@ photo area. Setup remains available for repair and removal.
 
 [Windows checks and measurements](docs/P9_VECTOR_UI.md) cover simulated scale
 changes and window captures. Physical mixed-monitor tests on Windows 10 and
-11 remain unverified. The next planned feature is P3.4, native JPEG XL.
+11 remain unverified. P3.4 added native JPEG XL in 0.0.6.
 
 ## 0.0.5.3 Stable — 2026-12-16
 

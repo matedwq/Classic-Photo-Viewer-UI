@@ -1,168 +1,75 @@
 {
   "schema": 1,
-  "stage": "P9",
-  "version": "0.0.5.4",
+  "stage": "P3.4",
+  "version": "0.0.6",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.0.5.3",
-    "stable_commit": "cf36f5484b46c465601ccc0d5700c45ec8ee34e2fd27e3daaef82d10a76ef22f",
-    "full_run": 49814543135,
-    "publication_run": 49831796994
-  },
-  "scope": "Build-time graphics, DPI, inline image errors and retained maintenance Setup",
-  "p9": {
     "version": "0.0.5.4",
-    "feature": "P9 — Vector graphics, DPI and inline image-open errors",
-    "status": "P9.9 published",
-    "baseline_run": 49837220658,
-    "plan": "docs/PROJECT_PLAN.md",
-    "audit": "docs/P9_VECTOR_UI.md",
-    "retain_installed_setup": true,
-    "subsequent_stage": "0.0.6 — P3.4 Native JPEG XL",
-    "approved_icon": 3,
-    "icon_artwork": "C++ gradient mesh and procedural frame",
-    "vector_revision": "264b2ff2495e2efc40a1586872e49f46a8f11b60d2609ae9e2b5cedc8938efd9",
-    "vector_run": 49843656145,
-    "vector_checks_per_run": 146,
-    "vector_checks": [
-      "Windows x64 Release PASS",
-      "Linux x64 Release PASS",
-      "Linux x64 ASan + UBSan + leak detection PASS"
-    ],
-    "icon_module_revision": "aa2b7c16ead4fc9f9728b914b265b72ea68ba9e144e8c3c1871ceecbe2133428",
-    "icon_module_run": 49845610747,
-    "icon_checks_per_run": 274,
-    "icon_sizes_tested": 42,
-    "icon_checks": [
-      "Windows x64 Release PASS",
-      "Linux x64 Release PASS",
-      "Linux x64 ASan + UBSan + leak detection PASS"
-    ],
-    "icon_resources": {
-      "revision": "f398b9d5e30945dfa97a6de65ebeead6856b52ecc9a4a038e954b5f41e432ac6",
-      "ready_sizes": [
-        16,
-        18,
-        20,
-        22,
-        24,
-        26,
-        27,
-        28,
-        30,
-        32,
-        33,
-        35,
-        36,
-        39,
-        40,
-        42,
-        43,
-        44,
-        45,
-        48,
-        51,
-        52,
-        54,
-        56,
-        59,
-        60,
-        64,
-        66,
-        68,
-        72,
-        76,
-        78,
-        80,
-        84,
-        88,
-        90,
-        96,
-        102,
-        104,
-        108,
-        112,
-        114,
-        120,
-        128,
-        136,
-        144,
-        152,
-        160,
-        192,
-        256
-      ],
-      "generation": "build only",
-      "ico_bytes": 373928,
-      "ico_sha256": "6f09717d12c27fb43a4db012946aff6ba10ab78ac5cd1328ad1f0640f3b19140",
-      "resources_run": 49850221389,
-      "portable_run": 49850220703,
-      "checks_per_platform": 546,
-      "windows_focused_tests": 6,
-      "clean_build_bytes": {
-        "viewer": 2318848,
-        "setup": 4398592,
-        "thumbnail": 1096704
-      },
-      "link_maps": "PASS",
-      "live_monitor_test": "P9.7"
-    },
-    "resource_run": 49856400062,
-    "portable_run": 49855249850,
-    "ui_profiles": 21,
-    "icon_sizes": 50,
-    "ui_resources": 210,
-    "physical_mixed_monitor_test": "not performed"
+    "stable_commit": "33d240aca3377e65bb3f400b546ed11f48fe5deda46744084a4b25cdc4e972c4",
+    "full_run": 49857626834,
+    "publication_run": 49874117062
   },
+  "scope": "Native JPEG XL Modular and VarDCT, qualified animation and SDR presentation, Windows integration",
   "next_stage": {
-    "version": "0.0.6",
-    "feature": "P3.4 Native JPEG XL",
+    "version": "0.0.7",
+    "feature": "P4.1 Native DNG and RAW",
     "status": "planned"
   },
-  "focused_revision": "ba707f7e361c4d58d0bcf274a19e3271e8a4743892e07ec1f849f5664052255d",
-  "focused_run": 49856400157,
+  "focused_revision": "d1d8db4b098e3193f3847383236a8eafc08c2fc2fa06e2b81a346259bafcfe57",
+  "focused_run": 49957325929,
   "focused_status": "PASS",
-  "full_revision": "9cbcd32e8eaf7349cced6b3091f64008aa5884ac07387f635570c1e78339b571",
-  "full_run": 49857626834,
-  "publication_run": 49874117062,
-  "stable_commit": "33d240aca3377e65bb3f400b546ed11f48fe5deda46744084a4b25cdc4e972c4",
-  "stable_tree": "1cd72d22c9443f3fa413fc549b6182e35a8da0f93322e123a383cd7d930924b0",
-  "source_files": 315,
-  "linux_native": 143,
+  "full_revision": "d7c4b71a8a96f09b3bc55e6f249f0836ae922cdf9c44a3bc06968ab31ff93371",
+  "full_run": 49959022208,
+  "independent_audit_run": 49968871816,
+  "publication_run": 49969101772,
+  "stable_commit": "9ee844a4caf9aace3cb3d236475511a3abc036a6c349d4572ca3210cb5ba0fc7",
+  "stable_tree": "f9a2d9e617fe4e8a50d7d406cdd7f7dc77a206f2422e0bd852822f46d042a397",
+  "source_manifest_sha256": "40bb4807b57ddec8bed4f7897b022d9a76c88dd0c582d18abe6907336cce95ca",
+  "source_files": 325,
+  "linux_native": 144,
   "linux_instrumented_av1_avif": 54,
   "linux_thumbnails": 5,
   "linux_instrumented_thumbnails": 5,
-  "windows_native": 148,
+  "windows_native": 149,
   "windows_thumbnails": 6,
   "windows_installer_cases": 34,
   "forced_viewer_cleanup_closes": 0,
+  "jpeg_xl": {
+    "files": 75,
+    "frames": 79,
+    "platforms": [
+      "Windows AMD64",
+      "Linux x64"
+    ],
+    "linux_sanitizers": "PASS",
+    "oracle_run": 49959021835,
+    "plan": "docs/P3_4_JPEG_XL.md"
+  },
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.0.5.4-windows-x64.dll",
-      "bytes": 1096704,
-      "sha256": "b99d714192e59c4115a6c41486546928db3b8e100fd65b57b25f95c1862051ef"
+      "name": "ClassicPhotoThumbnail-0.0.6-windows-x64.dll",
+      "bytes": 1262592,
+      "sha256": "1e64bd39ca77fe0d7ed9aaff5dfc6f226b8d37d6f9cad44ca5719ef2ac2c1e3d"
     },
     {
-      "name": "ClassicPhotoViewer-0.0.5.4-source.zip",
-      "bytes": 792750,
-      "sha256": "08101c0933c2208b1e5631ffa5331e4329e37902181779bd244a79514f85268e"
+      "name": "ClassicPhotoViewer-0.0.6-source.zip",
+      "bytes": 824940,
+      "sha256": "65f1497cea1071b96dc756a128d5ba4e442626ec2ef696109cbb05649774f59b"
     },
     {
-      "name": "ClassicPhotoViewer-0.0.5.4-windows-x64.exe",
-      "bytes": 2775040,
-      "sha256": "a2848b6c940ccba0fc4a3f74f9b6131f0fc39d04c09b9cb9da1766439fbe75d0"
+      "name": "ClassicPhotoViewer-0.0.6-windows-x64.exe",
+      "bytes": 2927616,
+      "sha256": "fc836bfb0382bef4da20e9453e186ce98eb7de45939d0124db78a8d6c76930d0"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 4855808,
-      "sha256": "8240ce6cb7c8a0e0fa499a3561c0b41fb7728c32173b657829ec4e573bd66c13"
+      "bytes": 5175808,
+      "sha256": "903b8a929d63c1a61e6a5518df27d2f66cbaf22789afb054cd10fc94d168c746"
     },
     {
       "name": "SHA256SUMS.txt",
-      "bytes": 419,
-      "sha256": "ee88a4e1c7dc293f29a8c4020bd22f5d06278e2492a7ec2118cb900edc2d1878"
+      "bytes": 413,
+      "sha256": "62dae953863d80df14c74e9ce824f412bdb04e5ed3657d6fd03d5b08ce1ea072"
     }
-  ],
-  "independent_audit_run": 49873827732,
-  "source_manifest_sha256": "a4ffffc91fb528f9f4c3c76324592088f64e39f73b638b707defc04b83d44861"
+  ]
 }
