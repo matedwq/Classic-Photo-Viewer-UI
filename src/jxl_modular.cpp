@@ -101,7 +101,7 @@ struct Adaptive {
 void samples(Planes& p,unsigned c,unsigned sid,const Tree& tree,Stream& input,unsigned width,const std::array<int,11>& weights){
     auto& dst=p[c];dst.allocate();
     List<const Plane*> refs;
-    for(unsigned i=c;i>0;i--)if(p[i-1].w==dst.w&&p[i-1].h==dst.h)refs.push_back(&p[i-1]);
+    for(unsigned i=c;i>0;i--)if(p[i-1].w==dst.w&&p[i-1].h==dst.h&&p[i-1].sx==dst.sx&&p[i-1].sy==dst.sy)refs.push_back(&p[i-1]);
     Adaptive wp(weights,tree.weighted?dst.w:0);
     for(unsigned y=0;y<dst.h;y++){
         i64 previous=0;
@@ -157,6 +157,75 @@ void reverseColor(Planes& p,unsigned pos,unsigned type){
     }
 }
 }
+void Modular::squeeze(Bits& b,Planes& p){
+    auto split=[&](bool horizontal,bool inplace,unsigned first,unsigned count){
+        unsigned end=first+count;
+        require(end<=p.size()&&p.size()+count<=192&&transforms.size()<128,"JPEG XL squeeze channel limit");
+        if(first<meta){
+            require(inplace&&end<=meta,"Invalid JPEG XL meta squeeze");
+            meta+=count;
+        }
+        Planes residual;
+        for(unsigned c=first;c<end;++c){
+            auto& main=p[c];
+            require(main.w&&main.h&&main.sx<16&&main.sy<16,"JPEG XL squeeze dimensions");
+            if(horizontal)++main.sx;else ++main.sy;
+            Plane side=main;
+            if(horizontal){main.w=(main.w+1)/2;side.w/=2;}
+            else{main.h=(main.h+1)/2;side.h/=2;}
+            residual.push_back(std::move(side));
+        }
+        unsigned offset=inplace?end:unsigned(p.size());
+        p.insert(p.begin()+offset,residual.begin(),residual.end());
+        transforms.push_back({2,first,count,offset,unsigned(horizontal)});
+    };
+    unsigned n=b.choice(0,{1,4},{9,6},{41,8});
+    if(n){
+        while(n--){
+            bool horizontal=b.get()!=0,inplace=b.get()!=0;
+            unsigned first=b.choice({0,3},{8,6},{72,10},{1096,13});
+            split(horizontal,inplace,first,b.choice(1,2,3,{4,4}));
+        }
+        return;
+    }
+    require(p.size()>meta,"Empty JPEG XL squeeze");
+    unsigned m=unsigned(p.size())-meta;
+    if(m>=3&&p[meta].w==p[meta+1].w&&p[meta].h==p[meta+1].h){
+        split(true,false,meta+1,2);split(false,false,meta+1,2);
+    }
+    if(p[meta].h>=p[meta].w&&p[meta].h>8)split(false,true,meta,m);
+    while(p[meta].w>8||p[meta].h>8){
+        if(p[meta].w>8)split(true,true,meta,m);
+        if(p[meta].h>8)split(false,true,meta,m);
+    }
+}
+namespace {
+i64 trend(i64 left,i64 mean,i64 right){
+    i64 x=left-mean,y=mean-right;
+    if((x<0&&y>0)||(x>0&&y<0))return 0;
+    i64 sign=left<right?-1:1;x=std::abs(x);y=std::abs(y);
+    return sign*std::min({(4*x+3*y+6)/12,2*x+1,2*y});
+}
+void combine(Plane& low,const Plane& high,bool horizontal){
+    require(horizontal?(low.sx&&low.h==high.h&&low.w>=high.w&&low.w-high.w<=1):
+                       (low.sy&&low.w==high.w&&low.h>=high.h&&low.h-high.h<=1),"JPEG XL inverse squeeze shape");
+    Plane out{low.w+(horizontal?high.w:0),low.h+(horizontal?0:high.h),{},low.sx-horizontal,low.sy-!horizontal};
+    out.allocate();
+    unsigned lines=horizontal?low.h:low.w,pairs=horizontal?high.w:high.h,n=horizontal?low.w:low.h;
+    for(unsigned j=0;j<lines;j++){
+        auto index=[&](const Plane& ch,unsigned i){return horizontal?j*ch.w+i:i*ch.w+j;};
+        i64 left=low.data.at(index(low,0));
+        for(unsigned i=0;i<pairs;i++){
+            i64 mean=low.data.at(index(low,i)),right=low.data.at(index(low,std::min(n-1,i+1)));
+            i64 d=high.data.at(index(high,i))+trend(left,mean,right);
+            out.data[index(out,2*i)]=narrow(mean+d/2);left=mean+d/2-d;
+            out.data[index(out,2*i+1)]=narrow(left);
+        }
+        if(n!=pairs)out.data[index(out,pairs*2)]=low.data.at(index(low,n-1));
+    }
+    low=std::move(out);
+}
+}
 void Modular::read(Bits& b,Planes& p,const Tree* tree,unsigned sid,unsigned group){
     if(p.empty())return;
     bool use=b.get()!=0;
@@ -164,7 +233,8 @@ void Modular::read(Bits& b,Planes& p,const Tree* tree,unsigned sid,unsigned grou
     unsigned n=b.choice(0,1,{2,4},{18,8});
     require(n<=64,"JPEG XL transform count limit");
     for(unsigned i=0;i<n;++i){
-        unsigned kind=b.get(2);require(kind<=1,"JPEG XL squeeze or unknown transform");
+        unsigned kind=b.get(2);require(kind<=2,"Unknown JPEG XL transform");
+        if(kind==2){squeeze(b,p);continue;}
         unsigned pos=b.choice({0,3},{8,6},{72,10},{1096,13});
         Transform t{kind,pos};
         if(!kind){
@@ -186,19 +256,50 @@ void Modular::read(Bits& b,Planes& p,const Tree* tree,unsigned sid,unsigned grou
     while(end<p.size()&&(!group||end<meta||(p[end].w<=group&&p[end].h<=group))){
         width=std::max(width,p[end].w);++end;
     }
+    decoded=end;
     Stream input(b,*tree->model);
-    for(unsigned i=0;i<end;++i)samples(p,i,sid,*tree,input,width,weights);
+    for(unsigned i=0;i<end;++i)if(p[i].w&&p[i].h)samples(p,i,sid,*tree,input,width,weights);
     input.finish();
+}
+void Modular::group(Bits& bits,Planes& p,const Tree* tree,const Frame& f,unsigned index,bool lf,unsigned depth){
+    unsigned side=lf?f.group*8:f.group,cols=lf?f.lx:f.gx;
+    struct Part {unsigned c,x,y;};
+    List<Part> regions;
+    Planes tile;
+    for(unsigned c=decoded;c<p.size();++c){
+        auto& v=p[c];
+        if((v.sx>=3&&v.sy>=3)!=lf)continue;
+        unsigned tw=side>>v.sx,th=side>>v.sy;
+        require(tw&&th,"Invalid JPEG XL group dimensions");
+        if(v.data.empty())v.allocate();
+        unsigned x=tw*(index%cols),y=th*(index/cols);
+        if(x>=v.w||y>=v.h)continue;
+        regions.push_back({c,x,y});tile.push_back({std::min(tw,v.w-x),std::min(th,v.h-y),{},v.sx,v.sy});
+    }
+    if(tile.empty())return;
+    Modular m;
+    m.read(bits,tile,tree,lf?1+f.lfCount()+index:18+3*f.lfCount()+index);
+    m.invert(tile,depth);
+    require(tile.size()==regions.size(),"JPEG XL group channel count");
+    for(unsigned i=0;i<regions.size();i++){
+        auto [c,x,y]=regions[i];auto& src=tile[i];auto& dst=p[c];
+        require(src.w<=dst.w-x&&src.h<=dst.h-y&&src.data.size()==size_t(src.w)*src.h,"JPEG XL group coverage");
+        for(unsigned j=0;j<src.h;j++)std::copy_n(&src.at(0,j),src.w,&dst.at(x,y+j));
+    }
 }
 void Modular::invert(Planes& p,unsigned depth){
     for(auto it=transforms.rbegin();it!=transforms.rend();++it){
         auto t=*it;
+        if(t.type==2){
+            for(unsigned i=0;i<t.n;++i)combine(p.at(t.begin+i),p.at(t.colors+i),t.delta!=0);
+            p.erase(p.begin()+t.colors,p.begin()+t.colors+t.n);continue;
+        }
         if(!t.type){reverseColor(p,t.begin,t.n);continue;}
         auto table=std::move(p.front());p.erase(p.begin());
         auto indices=std::move(p.at(t.begin));
         p.insert(p.begin()+t.begin,t.n-1,Plane{});
         for(unsigned c=0;c<t.n;++c){
-            auto& out=p.at(t.begin+c);out={indices.w,indices.h,{}};out.allocate();
+            auto& out=p.at(t.begin+c);out={indices.w,indices.h,{},indices.sx,indices.sy};out.allocate();
             Adaptive wp(weights,t.pred==6?out.w:0);
             for(unsigned y=0;y<out.h;++y)for(unsigned x=0;x<out.w;++x){
                 int index=indices.at(x,y);

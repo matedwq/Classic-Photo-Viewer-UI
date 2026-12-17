@@ -119,7 +119,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
     if(info.alpha){
         alpha.push_back({f.w,f.h,{}});
         extra.read(global,alpha,tree.get(),0,f.group);
-        if(!single)alpha.at(extra.meta).allocate();
+
     }
     if(!single)global.end();
     Grid low(bw*bh);
@@ -131,6 +131,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
         unsigned ox=k%f.lx*256,oy=k/f.lx*256,w=std::min(bw-ox,256u),h=std::min(bh-oy,256u);
         unsigned divisor=1u<<b.get(2);
         Planes raw(3,Plane{w,h,{}});modular(b,raw,tree.get(),1+k,info.depth);
+        if(info.alpha)extra.group(b,alpha,tree.get(),f,k,true,info.alpha);
         unsigned n=1+b.get(std::bit_width(w*h-1));
         require(n<=w*h,"JPEG XL transform grid");
         Plane corr{ceilDiv(w,8),ceilDiv(h,8),{}};
@@ -221,13 +222,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
             }
         }
         in.finish();
-        if(!single&&info.alpha){
-            unsigned sx=ox*8,sy=oy*8;
-            Planes a{{std::min(256u,f.w-sx),std::min(256u,f.h-sy),{}}};
-            modular(b,a,tree.get(),18+3*f.lfCount()+g,info.depth);
-            auto& dst=alpha.at(extra.meta);
-            for(unsigned y=0;y<a[0].h;y++)std::copy_n(&a[0].at(0,y),a[0].w,&dst.at(sx,sy+y));
-        }
+        if(info.alpha)extra.group(b,alpha,tree.get(),f,g,false,info.alpha);
         b.end();
     }
     if(info.alpha)extra.invert(alpha,info.alpha);

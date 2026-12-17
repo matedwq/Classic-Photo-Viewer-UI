@@ -172,24 +172,6 @@ Frame Reader::frame(){
     return f;
 }
 namespace {
-void groups(const Frame& f,const JxlInfo& info,Planes& p,const Tree* tree,unsigned start){
-    for(unsigned c=start;c<p.size();++c)p[c].allocate();
-    for(unsigned i=0;i<f.count();i++){
-        unsigned x=i%f.gx*f.group,y=i/f.gx*f.group;
-        unsigned w=std::min(f.group,f.w-x),h=std::min(f.group,f.h-y);
-        Planes tile(p.size()-start,Plane{w,h,{}});
-        Bits data{f.sections.at(2+f.lfCount()+i)};
-        Modular local;
-        local.read(data,tile,tree,18+3*f.lfCount()+i);
-        data.end();local.invert(tile,info.depth);
-        require(tile.size()==p.size()-start,"Invalid JPEG XL tile channels");
-        for(unsigned c=start;c<p.size();++c){
-            auto& src=tile[c-start];auto& dst=p[c];
-            require(src.w==w&&src.h==h&&dst.w==f.w&&dst.h==f.h,"JPEG XL tile extent");
-            for(unsigned r=0;r<h;++r)std::copy_n(&src.at(0,r),w,&dst.at(x,y+r));
-        }
-    }
-}
 uint8_t normalized(int v,unsigned depth){
     auto max=(1<<depth)-1;
     return uint8_t((std::clamp(v,0,max)*255+max/2)/max);
@@ -209,8 +191,13 @@ Image Reader::image(const Frame& f){
     Modular main;
     main.read(b,p,tree.get(),0,f.group);b.end();
     if(f.count()>1){
-        for(unsigned i=1;i<2+f.lfCount();i++)require(f.sections[i].empty(),"JPEG XL extra group");
-        groups(f,info,p,tree.get(),main.meta);
+        for(unsigned i=0;i<f.lfCount();++i){
+            Bits lf{f.sections[1+i]};main.group(lf,p,tree.get(),f,i,true,info.depth);lf.end();
+        }
+        require(f.sections[1+f.lfCount()].empty(),"Unexpected JPEG XL HF section");
+        for(unsigned i=0;i<f.count();++i){
+            Bits part{f.sections[2+f.lfCount()+i]};main.group(part,p,tree.get(),f,i,false,info.depth);part.end();
+        }
     }
     main.invert(p,info.depth);
     require(p.size()==channels,"Invalid JPEG XL color channels");

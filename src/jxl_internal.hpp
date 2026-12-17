@@ -96,6 +96,7 @@ struct Stream {
 struct Plane {
     unsigned w{},h{};
     List<int> data;
+    unsigned sx{},sy{};
     int& at(unsigned x,unsigned y){return data.at(size_t(y)*w+x);}
     void allocate(){require(u64(w)*h<=67108864,"JPEG XL plane size limit");data.resize(size_t(w)*h);}
 };
@@ -119,7 +120,9 @@ struct Modular {
     struct Transform {unsigned type,begin,n{},colors{},delta{},pred{};};
     List<Transform> transforms;
     std::array<int,11> weights{16,10,7,7,7,0,0,13,12,12,12};
-    unsigned meta{};
+    unsigned meta{},decoded{};
+    void group(Bits&,Planes&,const Tree*,const Frame&,unsigned,bool,unsigned);
+    void squeeze(Bits&,Planes&);
     void read(Bits&,Planes&,const Tree*,unsigned stream,unsigned group=0);
     void invert(Planes&,unsigned);
 };

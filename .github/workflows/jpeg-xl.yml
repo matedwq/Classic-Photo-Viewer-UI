@@ -66,6 +66,7 @@ jobs:
           g++ -std=c++23 -O1 -g -Isrc -fsanitize=address,undefined -fno-sanitize-recover=all -DCPV_JXL_CORE_ONLY jxl*.o tests/jxl_tests.cpp -o jxl_core_san
           ./jxl_core_san
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: JXL-reference-fixtures
           path: ${{ env.CPV_SOURCE }}/jxl-reference
