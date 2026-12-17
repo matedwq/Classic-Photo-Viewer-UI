@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.0.7.4')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.0.8')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -418,7 +418,7 @@ $windowsGates += @(
     'HEIC independent WPP and scaling reference pixels on Windows',
     'JPEG XL production pixels and animation qualification on Windows',
     'Native thumbnail DLL PE and export qualification',
-    'Published P6 to P4.1.9 native upgrade qualification',
+    'Published P6 to P4.2 native upgrade qualification',
     'Machine installation and live P6 migration',
     'Native thumbnail COM and bounded decoder qualification (Windows)',
     'Native base thumbnail COM and source protection qualification (Windows)',
@@ -492,6 +492,9 @@ try {
     }
     foreach ($required in @('CMakeLists.txt','README.md','LICENSE','.gitignore','src/main.cpp','src/image_decode.cpp',
         'src/heif_icc.cpp','src/heif_icc.hpp','src/hevc_integrated.cpp','src/hevc_dequant.cpp','src/hevc_substreams.cpp',
+        'src/camera_raw.cpp','src/camera_raw.hpp','src/camera_profiles.inc','src/camera_crx.cpp',
+        'src/camera_codec.cpp','src/camera_codec.hpp','src/cr2.cpp','src/cr2.hpp','src/cr2_profiles.inc',
+        'src/raw_parallel.hpp','src/raw_info.hpp',
         'src/dng.cpp','src/dng.hpp','src/raw.cpp','src/raw.hpp','src/raw_jpeg.cpp','src/raw_jpeg.hpp',
         'src/jxl.hpp','src/jxl_internal.hpp','src/jxl.cpp','src/jxl_coding.cpp','src/jxl_modular.cpp',
         'src/jxl_vardct.cpp','src/jxl_transform.hpp','src/jxl_basis.hpp','src/jxl_transform.cpp','src/jxl_display.cpp',
@@ -685,13 +688,10 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Previous and Next cycle through the folder in both directions. Use the toolbar, arrow keys or Shift + mouse wheel. The regular wheel still zooms.'
-        'Opening an interrupted JPEG directly can show available rows or a progressive preview marked [Partial JPEG]. The viewer leaves the source unchanged.'
-        'Properties now scrolls in fixed rows, respects the Windows mouse wheel setting and preserves the selected value.'
-        'Setup installs a compact native uninstaller. Updates migrate ownership records into the registry and restore missing components. There is no separate repair command.'
-        'Thumbnail updates avoid leaving replacement files when the Windows host still has the DLL loaded. Cleanup checks file identity before removing old provider copies.'
-        'The viewer converts supported RGB matrix ICC profiles including Display P3 to sRGB. For compatible Apple HDR gain maps, it displays the SDR base image. HDR output and arbitrary ICC lookup-table profiles remain outside this release.'
-        'Setup preserves existing format and thumbnail selections on upgrade from 0.0.7.3. The portable viewer remains a single Windows x64 executable with no external codec dependency.'
+        'Open qualified Canon CR2 and CR3 (including C-RAW), Nikon NEF and NRW, Sony ARW, Fujifilm RAF, Olympus ORF, Panasonic RW2, Pentax PEF and Samsung SRW photographs directly from sensor data.'
+        'Native C++23 decoding, camera calibration, orientation and parallel rendering are built in. Explorer can use an embedded JPEG or a supported reduced Canon CRX track. No system RAW codec is required.'
+        'The development corpus contains 100 distinct originals per format. Support depends on the camera, sensor size and compression mode. Nikon TicoRAW, generic .raw files and unlisted layouts are outside this release.'
+        'Upgrading from 0.0.7.4 preserves existing file associations. Select the new extensions explicitly in Setup to add them.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'AVIS animation and interframes, multilayer or progressive selections, nested grids, premultiplied alpha, and full ICC/HDR color mapping are outside the qualified AVIF support.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')

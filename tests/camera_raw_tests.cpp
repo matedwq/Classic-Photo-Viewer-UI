@@ -1,6 +1,7 @@
 #include "camera_raw.hpp"
 #include "camera_codec.hpp"
 #include "cr2.hpp"
+#include "raw_jpeg.hpp"
 #include "image_decode.hpp"
 #include "image_properties.hpp"
 #include "thumbnail_decode.hpp"
@@ -52,6 +53,29 @@ void synthetic(){
     reject([&]{panasonic(s,p);});
     reject([&]{samsung(s,p);});
     reject([&]{crx(s,p);});
+    // DC category 0 for Y0,Y1,Cb,Cr in a single MCU.
+    Bytes jpeg{255,216,255,195,0,17,16,0,1,0,2,3,1,33,0,2,17,0,3,17,0,
+               255,196,0,20,0,1};
+    jpeg.insert(jpeg.end(),16,0);
+    jpeg.insert(jpeg.end(),{255,218,0,12,3,1,0,2,0,3,0,1,0,0,15,255,217});
+    check(raw::lossless_jpeg(jpeg,4,1,16,false,3,true)==std::vector<std::uint16_t>(4,32768),"Sony 4:2:2");
+    reject([&]{(void)raw::lossless_jpeg(jpeg,4,1,16);});
+    jpeg.pop_back();
+    reject([&]{(void)raw::lossless_jpeg(jpeg,4,1,16,false,3,true);});
+    p.version=8;
+    reject([&]{panasonic(s,p);});
+    p.version=3;p.packing=0x40;p.tile_width=32;s.depth=14;
+    reject([&]{crx(s,p);});
+    s.bayer=s.half_pitch_x=true;s.pattern={0,1,1,2};
+    std::fill(s.samples.begin(),s.samples.end(),4095);
+    for(auto orientation:{1u,6u}){
+        s.orientation=orientation;
+        auto frame=raw::render(s);
+        check(frame.width==(orientation==1?32u:24u)&&frame.height==(orientation==1?24u:32u)&&
+              frame.pixels.size()==32*24*4&&std::all_of(frame.pixels.begin(),frame.pixels.end(),
+              [](auto value){return value==255;}),"Rectangular sensor pixels");
+    }
+    s.orientation=1;s.half_pitch_x=false;
     s.bayer=s.xtrans=true;
     constexpr std::string_view phase="110112112110201021112110110112021201";
     for(unsigned i=0;i<36;++i)s.mosaic6[i]=phase[i]-'0';
@@ -78,6 +102,14 @@ void probe(const std::filesystem::path& path,const std::string& mode){
     RawInfo info=canon?cr2_info(b):static_cast<RawInfo>(camera_info(b));
     std::cout<<format<<' '<<info.width<<' '<<info.height<<' '<<info.preview_width<<' '<<info.preview_height<<' '<<info.orientation;
     if(mode=="meta"){std::cout<<'\n';return;}
+    if(mode=="oversize"){
+        try{(void)decode_thumbnail(b,256);}
+        catch(const ThumbnailError& e){
+            check(e.reason()==ThumbnailFailure::budget,"Expected thumbnail budget");
+            std::cout<<" budget 0\n";return;
+        }
+        throw std::runtime_error("Shell budget bypassed");
+    }
     if(mode=="thumb"){
         auto thumb=decode_thumbnail(b,256);
         check(thumb.bitmap.width&&thumb.bitmap.height&&thumb.info.format==format,"Thumbnail");
@@ -86,7 +118,7 @@ void probe(const std::filesystem::path& path,const std::string& mode){
     }
     auto sensor=canon?raw::unpack_cr2(b):raw::unpack_camera(b);
     auto decode=elapsed(start);
-    check(sensor.samples.size()==std::size_t(info.width)*info.height,"Sensor");
+    check(sensor.samples.size()==std::size_t(info.width)*info.height*sensor.channels,"Sensor");
     start=Clock::now();
     auto image=raw::render(sensor);
     auto render=elapsed(start);

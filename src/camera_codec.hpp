@@ -50,6 +50,7 @@ public:
 struct Payload{
     Bytes stream;
     Data meta;
+    std::array<Data,9> stripes{};
     std::array<unsigned,4> curve{};
     unsigned packing{},version{},tile_width{},header{};
     bool le{};

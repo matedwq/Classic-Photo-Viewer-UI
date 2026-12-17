@@ -2,6 +2,7 @@
 #include "raw_parallel.hpp"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 
 namespace cpv::raw {
@@ -85,10 +86,55 @@ std::uint8_t srgb(float value){
     return lut[unsigned(std::clamp(value,0.f,1.f)*16384+.5f)];
 }
 using Pixel=std::array<float,3>;
+// Super CCD samples occupy alternate locations of a diagonal lattice.
+// Reconstruct on the native square pitch before applying the color matrix.
+struct Diamond {
+    struct Tap{int dx,dy;unsigned channel;float weight;};
+    struct Kernel{std::array<Tap,25> taps{};unsigned count{};};
+    std::array<Kernel,64> kernels{};
+    const Sensor& s;
+    explicit Diamond(const Sensor& sensor):s(sensor){
+        for(int y=0;y<8;++y)for(int x=0;x<8;++x){
+            auto& k=kernels[y*8+x];
+            for(int j=-3;j<=3;++j)for(int i=-3;i<=3;++i){
+                int u=x+8+i,v=y+8+j;
+                if((u^v)&1)continue;
+                if(s.double_width)u/=2;else v/=2;
+                auto c=s.diamond[(v%4)*4+u%4];
+                k.taps[k.count++]={i,j,c,1.f/float(std::max(1,i*i+j*j))};
+            }
+        }
+    }
+    Pixel sample(unsigned x,unsigned y)const{
+        auto& k=kernels[(y%8)*8+x%8];
+        Pixel values{},weights{};
+        unsigned exact=3;
+        auto data=s.samples.data()+s.y*s.width+s.x;
+        for(unsigned i=0;i<k.count;++i){
+            auto& tap=k.taps[i];
+            unsigned u=x+tap.dx,v=y+tap.dy;
+            if(u>=s.w||v>=s.h)continue;
+            if(s.double_width)u/=2;else v/=2;
+            unsigned c=tap.channel;
+            float value=float(data[v*s.width+u]);
+            if(!tap.dx&&!tap.dy){
+                exact=c;values[c]=value;weights[c]=1;
+            }else if(c!=exact){
+                values[c]+=value*tap.weight;
+                weights[c]+=tap.weight;
+            }
+        }
+        for(unsigned i=0;i<3;++i){
+            verify(weights[i]>0&&s.white[i]>s.black[0]);
+            values[i]=float(std::clamp((values[i]/weights[i]-s.black[0])/(s.white[i]-s.black[0]),0.,1.));
+        }
+        return values;
+    }
+};
 struct Lines {
     const Sensor& s;
     std::vector<float> ring;
-    explicit Lines(const Sensor& sensor):s(sensor),ring(std::size_t(s.width)*(s.xtrans?5:3)){if(s.xtrans)init6();}
+    explicit Lines(const Sensor& sensor):s(sensor),ring(std::size_t(s.width)*(s.xtrans?5:s.half_pitch_x?4:3)){if(s.xtrans)init6();}
     float level(unsigned x,unsigned y,unsigned c)const{
         unsigned ax=x-s.left,ay=y-s.top;
         double black=s.black[((ay%s.black_h)*s.black_w+ax%s.black_w)*s.channels+c];
@@ -100,7 +146,7 @@ struct Lines {
         if(!s.curves[c].empty())v=s.curves[c][unsigned(v*65535+.5f)];
         return v;
     }
-    float* line(unsigned y){return ring.data()+(y%(s.xtrans?5:3))*s.width;}
+    float* line(unsigned y){return ring.data()+(y%(s.xtrans?5:s.half_pitch_x?4:3))*s.width;}
     void load(unsigned y){
         auto p=line(y);
         if(s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()){
@@ -169,29 +215,40 @@ Image render(const Sensor& s){
     std::array<float,9> m{};
     for(unsigned i=0;i<9;++i)m[i]=static_cast<float>(transform[i]);
     float exposure=float(std::exp2(s.camera.exposure));
-    Image out{s.w,s.h,{}};
+    // D1X photosites are twice as tall as they are wide. Interpolate
+    // the intermediate scanline in linear light, before the sRGB transfer.
+    const unsigned height=s.half_pitch_x?2*s.h:s.h;
+    Image out{s.w,height,{}};
     if(s.orientation>=5)std::swap(out.width,out.height);
-    out.pixels.resize(std::size_t(s.w)*s.h*4);
-    rows(s.h,s.w,[&](unsigned begin,unsigned end){
+    out.pixels.resize(std::size_t(s.w)*height*4);
+    std::optional<Diamond> diamond;
+    if(s.super_ccd)diamond.emplace(s);
+    rows(height,s.w,[&](unsigned begin,unsigned end){
         Lines lines(s);
         unsigned radius=s.xtrans?2:1;
-        if(s.bayer){
-            const unsigned start=s.y+begin;
+        if(s.bayer&&!s.super_ccd){
+            const unsigned start=s.y+(s.half_pitch_x?begin/2:begin);
             for(unsigned t=std::max(s.top+radius,start)-radius;t<std::min(s.bottom,start+radius);++t)
                 lines.load(t);
         }
         for(unsigned j=begin;j<end;++j){
-            unsigned y=s.y+j;
-            if(s.bayer&&y+radius<s.bottom)lines.load(y+radius);
+            unsigned y=s.y+(s.half_pitch_x?j/2:j);
+            if(s.bayer&&!s.super_ccd&&y+radius<s.bottom)lines.load(y+radius);
+            if(s.half_pitch_x&&y+2<s.bottom)lines.load(y+2);
             for(unsigned i=0;i<s.w;++i){
                 unsigned x=s.x+i;
                 Pixel v{};
-                if(s.bayer)v=s.xtrans?lines.fuji(x,y):lines.mosaic(x,y);
+                if(diamond)v=diamond->sample(i,j);
+                else if(s.bayer)v=s.xtrans?lines.fuji(x,y):lines.mosaic(x,y);
                 else if(mono)v.fill(lines.level(x,y,0)*exposure);
                 else for(unsigned c=0;c<3;++c)v[c]=lines.level(x,y,c);
+                if(s.half_pitch_x&&(j&1)&&y+1<s.bottom){
+                    auto next=lines.mosaic(x,y+1);
+                    for(unsigned k=0;k<3;++k)v[k]=.5f*(v[k]+next[k]);
+                }
                 auto o=s.orientation;
                 unsigned u=(o==2||o==3||o==7||o==8)?s.w-1-i:i;
-                unsigned t=(o==3||o==4||o==6||o==7)?s.h-1-j:j;
+                unsigned t=(o==3||o==4||o==6||o==7)?height-1-j:j;
                 if(o>=5)std::swap(u,t);
                 auto p=out.pixels.data()+(std::size_t(t)*out.width+u)*4;
                 for(unsigned k=0;k<3;++k)p[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2]);

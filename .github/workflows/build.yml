@@ -1,7 +1,7 @@
 name: Native image qualification
 on:
   push:
-    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P4.1.9_uninstall_scroll]
+    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P4.2_camera_raw]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
@@ -274,14 +274,14 @@ jobs:
             & $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -R '^(native_av1_|native_avif_)'
           } else { & $env:CPV_CTEST --test-dir build -C Release --output-on-failure -E '^native_thumbnail_' }
           exit $LASTEXITCODE
-      - name: Published P6 to P4.1.9 native upgrade qualification
+      - name: Published P6 to P4.2 native upgrade qualification
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           $ErrorActionPreference='Stop'
           & .\tests\verify_p6_upgrade.ps1 -BaselineDirectory .\build\p6-baseline -InstallerReport .\build\install-qualification\report.json -ReportPath .\build\p6-upgrade.json
-          if (!$?) { throw 'The native installer did not qualify the exact published P6 to P4.1.9 upgrade' }
+          if (!$?) { throw 'The native installer did not qualify the exact published P6 to P4.2 upgrade' }
       - name: Machine installation and live P6 migration
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
@@ -1006,7 +1006,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
   portable-codec:
-    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P4.1.9_uninstall_scroll') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
+    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P4.2_camera_raw') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
     runs-on: ubuntu-24.04
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
@@ -1039,7 +1039,7 @@ jobs:
           fi
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
       - name: Prepare independent test tools on the disposable DNG Ubuntu runner
-        if: github.ref_name == 'P4.1.9_uninstall_scroll' && runner.environment == 'github-hosted'
+        if: github.ref_name == 'P4.2_camera_raw' && runner.environment == 'github-hosted'
         shell: bash
         run: |
           set -euo pipefail
@@ -1093,7 +1093,7 @@ jobs:
           set -euo pipefail
           mode=$(python3 tests/av1_ci_scope.py "$GITHUB_EVENT_NAME") || mode=full
           case "$mode" in fast|full) ;; *) mode=full ;; esac
-          if [[ "$GITHUB_REF_NAME" == P4.1.9_uninstall_scroll ]]; then mode=full; fi
+          if [[ "$GITHUB_REF_NAME" == P4.2_camera_raw ]]; then mode=full; fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "Qualification mode: $mode"
       - working-directory: ${{ env.CPV_SOURCE }}
@@ -1215,8 +1215,8 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           set -euo pipefail
-          cmake --build build/avif-sanitized --parallel 4 --target dng_tests dng_compare
-          ctest --test-dir build/avif-sanitized --output-on-failure --no-tests=error -V -R '^native_dng$'
+          cmake --build build/avif-sanitized --parallel 4 --target dng_tests dng_compare camera_raw_tests cr2_tests
+          ctest --test-dir build/avif-sanitized --output-on-failure --no-tests=error -V -R '^native_(dng|cr2|camera_raw)$'
           cd build/raw-oracle
           ../avif-sanitized/dng_compare
           ../../../raw-reference-tools/bin/python ../../tests/dng_display.py

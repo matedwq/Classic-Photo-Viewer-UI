@@ -93,7 +93,7 @@ int predict(unsigned mode,int a,int b,int c){
     }
 }
 }
-std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components){
+std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422){
     check(rows&&stride&&std::uint64_t(rows)*stride<=64u*1024*1024&&depth>=2&&depth<=16);
     Stream s{src};
     check(s.marker()==0xd8);
@@ -112,12 +112,13 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
         }else if(marker==0xc3){
             check(!components&&p.byte()==depth&&p.word()==rows);
             width=p.word();components=p.byte();
-            check(components&&components<=4&&width*components==stride);
+            if(sony422)check(components==3&&depth==16&&width%2==0&&width*2==stride);
+            else check(components&&components<=4&&width*components==stride);
             check(!expected_components||components==expected_components);
             for(unsigned c=0;c<components;++c){
                 id[c]=p.byte();
                 for(unsigned k=0;k<c;++k)check(id[c]!=id[k]);
-                check(p.byte()==17&&p.byte()==0);
+                check(p.byte()==(sony422&&c==0?33u:17u)&&p.byte()==0);
             }
         }else if(marker==0xda){
             check(components&&p.byte()==components);
@@ -130,6 +131,23 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
             unsigned shift=p.byte();check(shift<depth&&p.data.empty());
             const int center=1<<(depth-shift-1);
             std::vector<std::uint16_t> samples(std::size_t(rows)*stride);
+            if(sony422){
+                check(!interval&&pred==1&&!shift);
+                // Each MCU carries Y0, Y1, Cb and Cr. Start each row
+                // with the first sample of each plane on the previous row.
+                for(unsigned y=0;y<rows;++y){
+                    auto row=samples.data()+y*stride;
+                    for(unsigned x=0;x<stride;x+=4){
+                        for(unsigned c=0;c<4;++c){
+                            auto q=row+x+c;
+                            int prev=c==1?q[-1]:x?q[c?-4:-3]:y?*(q-stride):center;
+                            *q=static_cast<std::uint16_t>(prev+dc[table[c?c-1:0]].diff(s,false));
+                        }
+                    }
+                }
+                check(s.marker()==0xd9&&s.data.empty());
+                return samples;
+            }
             unsigned restarts=0,mcus=0,start=0;
             // Restart intervals in non-hierarchical lossless JPEG span whole rows.
             check(!interval||interval%width==0);

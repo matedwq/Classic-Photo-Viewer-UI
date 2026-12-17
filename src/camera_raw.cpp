@@ -18,7 +18,7 @@ struct Field:Data{
     explicit operator bool()const{return !b.empty();}
     unsigned count()const{return step?unsigned(b.size()/step):0;}
     unsigned at(unsigned index=0)const{
-        require(index<count());
+        require(index<count()&&step<=4);
         return get(std::size_t(index)*step,step);
     }
 };
@@ -138,7 +138,7 @@ void sony_gains(const Ifd& root,Sensor& s,unsigned& count){
 struct Layout{
     CameraInfo info;
     Sensor s;
-    Payload p;
+    Payload p,reduced;
     Field tile_offsets,tile_sizes;
     void preview(Bytes b){
         // Read only bounded JPEG header segments for shell size selection.
@@ -244,6 +244,10 @@ struct Layout{
             auto pos=root.num(280);
             require(pos&&pos<b.size());
             p.stream=b.subspan(pos);
+            if(p.version==8){
+                p.header=pos;p.stream=b;
+                for(unsigned i=0;i<p.stripes.size();++i)if(i!=3)p.stripes[i]=root.field(0x40+i);
+            }
             gains(root.num(36),root.num(37),root.num(38));
             preview(root.field(46).b);
             return;
@@ -263,17 +267,23 @@ struct Layout{
             for(unsigned i=0;i<subs.count();++i){
                 Ifd d(data,subs.at(i),count);
                 preview(d);
-                if((d.num(262)==32803||info.format=="SRW")&&d.field(273)&&d.num(256)>raw.num(256))raw=d;
+                if((d.num(262)==32803||info.format=="SRW"||(info.format=="ARW"&&d.num(262)==6))&&d.field(273)&&d.num(256)>raw.num(256))raw=d;
             }
         }
-        s.width=raw.num(256);s.height=raw.num(257);s.depth=raw.num(258);
+        s.width=raw.num(256);s.height=raw.num(257);
+        if(info.format=="ARW"&&raw.num(262)==6){
+            auto depths=raw.field(258);
+            require(info.model=="DSC-RX1RM3"&&raw.num(259)==7&&depths.count()==3);
+            for(unsigned c=0;c<3;++c)require(depths.at(c)==15);
+            s.depth=16;
+        }else s.depth=raw.num(258);
         p.packing=raw.num(259);
         if(info.format=="ARW"&&s.depth==8&&p.packing==32767)s.depth=12;
         if(info.format=="ARW"&&p.packing==7){
             if(raw.num(322)!=512||raw.num(323)!=512||s.width%512||s.height%512)unsupported();
             tile_offsets=raw.field(324);tile_sizes=raw.field(325);
             require(tile_offsets.count()==std::size_t(s.width/512)*(s.height/512)&&tile_sizes.count()==tile_offsets.count());
-            s.depth=14;
+            if(raw.num(262)!=6)s.depth=14;
         }
         auto offsets=raw.field(273),sizes=raw.field(279);
         require(offsets&&sizes.count()==offsets.count()&&offsets.count()<=32768);
@@ -292,6 +302,17 @@ struct Layout{
         if(info.format=="ORF"&&p.header&&end-start+s.width*3/2==std::size_t(s.width)*s.height*3/2+p.header)
             end+=s.width*3/2;
         p.stream=part(b,start,end-start);
+        if(tile_offsets){
+            require(tile_offsets.at()==start);
+            std::vector<std::pair<unsigned,unsigned>> ranges;
+            for(unsigned i=0;i<tile_offsets.count();++i){
+                auto a=tile_offsets.at(i),len=tile_sizes.at(i);
+                require(a>=start&&a<end&&len&&len<=end-a);
+                ranges.emplace_back(a,a+len);
+            }
+            std::sort(ranges.begin(),ranges.end());
+            for(unsigned i=1;i<ranges.size();++i)require(ranges[i-1].second<=ranges[i].first);
+        }
         if(info.format=="ARW"&&p.packing==32767&&info.model.starts_with("DSLR-A")&&
            p.stream.size()!=std::size_t(s.width)*s.height){s.height+=8;p.version=1;}
         maker_note(root,raw);
@@ -350,8 +371,17 @@ struct Layout{
         require(s.w>=6&&s.h>=6&&s.right<=s.width&&s.bottom<=s.height);
         s.bayer=true;s.channels=1;
         info.xtrans=a.phase.size()==36;
-        if(a.phase=="6")s.bayer=false;
-        else if(info.xtrans){
+        if(a.phase=="422"){
+            require(s.depth==16&&p.packing==7);
+            s.bayer=false;s.channels=4;s.black.assign(4,a.black);
+        }else if(a.phase=="6")s.bayer=false;
+        else if(a.phase.size()==16){
+            info.super_ccd=s.super_ccd=true;
+            for(unsigned i=0;i<16;++i)s.diamond[i]=unsigned(a.phase[i]-'0');
+            s.double_width=s.diamond[1]==2;
+            if(s.double_width)s.w*=2;else s.h*=2;
+            if(info.model=="FinePixS2Pro")s.orientation=6;
+        }else if(info.xtrans){
             s.xtrans=true;
             for(unsigned i=0;i<36;++i)s.mosaic6[i]=unsigned(a.phase[i]-'0');
         }else{
@@ -359,12 +389,15 @@ struct Layout{
             for(unsigned i=0;i<4;++i)s.pattern[i]=unsigned(a.phase[i]-'0');
         }
         if(s.black.empty())s.black={double(a.black)};
-        s.white.fill(a.white);
+        s.half_pitch_x=info.format=="NEF"&&info.model=="NIKON D1X";
+        const bool d800=info.format=="NEF"&&info.model=="NIKON D800";
+        s.white.fill(d800?(1u<<s.depth)-1:a.white);
         s.camera.matrix=true;
         for(unsigned i=0;i<9;++i)s.camera.color[0][i]=a.xyz[i]/10000.;
-        info.width=s.width;info.height=s.height;info.depth=s.depth;info.channels=1;info.bayer=s.bayer;
-        info.orientation=info.preview_orientation=s.orientation;info.compression=p.packing;
-        info.crop_width=s.w;info.crop_height=s.h;info.work_pixels=std::uint64_t(s.width)*s.height;
+        info.width=s.width;info.height=s.height;info.depth=s.depth;info.channels=s.channels;info.bayer=s.bayer;
+        info.orientation=s.orientation;info.preview_orientation=info.model=="FinePixS2Pro"?1:s.orientation;info.compression=p.packing;
+        info.crop_width=s.w;info.crop_height=s.half_pitch_x?s.h*2:s.h;
+        info.work_pixels=std::max(std::uint64_t(s.width)*s.height,std::uint64_t(info.crop_width)*info.crop_height);
     }
     void unpack();
 };
@@ -449,6 +482,14 @@ void Layout::canon(Bytes b){
         Data cmp{table.child("CMP1",82)};
         if(cmp.b.size()<32)continue;
         unsigned w=cmp.get(8),h=cmp.get(12);
+        // HDR PQ R8 files have an independent, reduced CRX track.
+        // Keep that track separate from the full-resolution sensor.
+        if(w==1624&&h==1080&&cmp.get(16)==w&&cmp.get(20)==h&&cmp.b[24]==14&&
+           cmp.b[25]==0x40&&cmp.b[26]==3&&cmp.word(4)==0x200){
+            reduced.stream=sample;reduced.tile_width=w;reduced.header=cmp.get(28);
+            reduced.version=3;reduced.packing=0x40;
+            info.reduced_width=w;info.reduced_height=h;
+        }
         if(std::uint64_t(w)*h<=std::uint64_t(s.width)*s.height)continue;
         s.width=w;s.height=h;s.depth=cmp.b[24];
         p.tile_width=cmp.get(16);p.header=cmp.get(28);
@@ -461,7 +502,7 @@ void Layout::unpack(){
     const auto format=info.format;
     const auto n=std::size_t(s.width)*s.height;
     const auto data=p.stream;
-    s.samples.resize(n);
+    s.samples.resize(n*s.channels);
     if(format=="CR3")return crx(s,p);
     if(format=="RW2")return panasonic(s,p);
     if(format=="ARW"&&p.packing==32767){
@@ -479,6 +520,22 @@ void Layout::unpack(){
                 require(at>=base);
                 auto tile=part(data,at-base,tile_sizes.at(i));
                 while(!tile.empty()&&tile.back()==255)tile=tile.first(tile.size()-1);
+                if(s.channels==4){
+                    auto values=lossless_jpeg(tile,1024,512,16,false,3,true);
+                    auto dest=s.samples.data()+4*((i/across)*512*s.width+(i%across)*512);
+                    auto clip=[](double v){return static_cast<std::uint16_t>(std::clamp(v,0.,65535.));};
+                    for(unsigned y=0;y<512;++y)for(unsigned x=0;x<512;x+=2){
+                        auto a=values.data()+1024*y+2*x;
+                        int u=a[2]-16383,v=a[3]-16383;
+                        for(unsigned k=0;k<2;++k){
+                            auto out=dest+4*(y*s.width+x+k);
+                            out[0]=clip(a[k]+1.402*v);
+                            out[1]=clip(a[k]-.34414f*static_cast<float>(u)-.71414f*static_cast<float>(v));
+                            out[2]=clip(a[k]+1.772*u);
+                        }
+                    }
+                    continue;
+                }
                 auto values=lossless_jpeg(tile,1024,256,14,false,4);
                 auto dest=s.samples.data()+(i/across)*512*s.width+(i%across)*512;
                 for(unsigned y=0;y<256;++y)for(unsigned x=0;x<256;++x){
@@ -573,6 +630,19 @@ raw::Sensor raw::unpack_camera(std::span<const std::uint8_t> b){
     camera::Layout layout(b);
     layout.unpack();
     return std::move(layout.s);
+}
+Image decode_camera_preview(std::span<const std::uint8_t> b){
+    raw::camera::Layout layout(b);
+    const auto& d=layout.info;
+    if(d.format!="CR3"||d.model!="Canon EOS R8"||!d.reduced_width||!d.reduced_height||
+       d.reduced_width>=d.width||d.reduced_height>=d.height)raw::camera::unsupported();
+    auto& s=layout.s;
+    s.width=s.w=s.right=d.reduced_width;
+    s.height=s.h=s.bottom=d.reduced_height;
+    s.x=s.y=s.left=s.top=0;
+    s.samples.resize(std::size_t(s.width)*s.height);
+    raw::camera::crx(s,layout.reduced);
+    return raw::render(s);
 }
 Image decode_camera(std::span<const std::uint8_t> b){return raw::render(raw::unpack_camera(b));}
 }

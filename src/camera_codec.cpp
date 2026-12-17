@@ -28,6 +28,7 @@ struct Prefix{
         bits.skip(entry>>8);
         unsigned size=entry&15,shift=(entry>>4)&15;
         if(!size)return 0;
+        require(shift<=size);
         unsigned magnitude=bits.read(size-shift);
         int value=int(((2*magnitude+1)<<shift)>>1);
         if(value<(1<<(size-1)))value-=(1<<size)-int(!shift);
@@ -339,7 +340,83 @@ void olympus(Sensor& s,const Payload& p){
         }
     }
 }
+// RW2 v8 stores separately predicted two-row groups in vertical stripes.
+// Within each byte the first bit in the Huffman stream is the low bit.
+static void stripes(Sensor& s,const Payload& p){
+    const auto& a=p.stripes;
+    require(a[0].word(0)==17&&a[1].word(0)==17&&s.depth==14&&s.height%2==0);
+    Prefix table;
+    for(unsigned i=0;i<=14;++i){
+        require(!a[1].word(2+2*i));
+        table.add(a[0].word(4+4*i),a[0].word(2+4*i),i);
+    }
+    unsigned count=a[2].word(0),right=0;
+    require(count&&count<=12);
+    for(unsigned j=4;j<=8;++j)require(a[j].word(0)==count);
+    std::size_t limit=p.header;
+    for(unsigned i=0;i<count;++i){
+        unsigned x=a[5].get(2+i*4),w=a[7].word(2+i*2);
+        require(x==right&&w&&w%2==0&&w<=s.width-x&&a[8].word(2+2*i)==s.height);
+        right+=w;
+        auto offset=a[4].get(2+i*4),length=a[6].get(2+i*4);
+        require(offset>=limit&&length&&length<=std::size_t(w)*s.height*26);
+        limit=offset+(std::size_t(length)+7)/8;
+        require(limit<=p.stream.size());
+    }
+    require(right==s.width);
+    rows(count,s.width*s.height/count,[&](unsigned first,unsigned last){
+        for(unsigned i=first;i<last;++i){
+            auto length=a[6].get(2+i*4);
+            auto source=part(p.stream,a[4].get(2+i*4),(length+7)/8);
+            std::vector<std::uint8_t> buf(source.size());
+            std::transform(source.begin(),source.end(),buf.begin(),[](unsigned x){
+                x=((x&85)<<1)|((x>>1)&85);
+                x=((x&51)<<2)|((x>>2)&51);
+                return static_cast<std::uint8_t>((x<<4)|(x>>4));
+            });
+            Bits bits(buf);
+            unsigned start=a[5].get(2+i*4),width=a[7].word(2+i*2);
+            std::array<int,4> seed{};
+            for(unsigned y=0;y<s.height;y+=2){
+                auto pred=seed;
+                auto dst=s.samples.data()+y*s.width+start;
+                for(unsigned x=0;x<width;x+=2){
+                    for(unsigned c=0;c<4;++c){
+                        int v=pred[c]+=table.delta(bits);
+                        require(unsigned(v)<16384);
+                        dst[x+(c&1)*s.width+(c>>1)]=static_cast<std::uint16_t>(v);
+                    }
+                    if(!x)seed=pred;
+                }
+            }
+            // The stripe length includes an encoder-dependent trailer.
+        }
+    });
+}
 void panasonic(Sensor& s,const Payload& p){
+    if(p.version==8)return stripes(s,p);
+    if(p.version==6&&s.depth==14&&s.width%11==0){
+        require(p.stream.size()==s.samples.size()/11*16);
+        rows(s.height,s.width,[&](unsigned begin,unsigned end){
+            for(unsigned i=begin*s.width;i<end*s.width;i+=11){
+                std::uint8_t block[16];
+                std::reverse_copy(p.stream.data()+i/11*16,p.stream.data()+i/11*16+16,block);
+                Bits bits(block);
+                unsigned pred[2]{},shift=0;
+                for(unsigned j=0;j<11;++j){
+                    auto& value=pred[j&1];
+                    if(j<2)value=bits.read(14);
+                    else{
+                        if(j%3==2){shift=bits.read(2);if(shift==3)shift=4;}
+                        auto base=512u<<shift;
+                        value=(value<base||shift==4?0:value-base)+(bits.read(10)<<shift);
+                    }
+                    s.samples[i+j]=static_cast<std::uint16_t>(std::clamp(value,15u,16398u)-15);
+                }
+            }
+        });
+        return;
+    }
     if(p.version!=4||s.width%14)unsupported();
     unsigned blocks=s.width/14;
     require(p.stream.size()>=std::size_t(blocks)*s.height*16);

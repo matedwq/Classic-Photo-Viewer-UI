@@ -530,14 +530,16 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         }
     }else if(auto format=camera_signature(bytes);!format.empty()||has_cr2_signature(bytes)||has_dng_signature(bytes)){
         const bool canon=has_cr2_signature(bytes);
-        RawInfo d=!format.empty()?static_cast<RawInfo>(camera_info(bytes)):canon?cr2_info(bytes):dng_info(bytes);
+        CameraInfo camera;
+        if(!format.empty())camera=camera_info(bytes);
+        RawInfo d=!format.empty()?static_cast<RawInfo>(camera):canon?cr2_info(bytes):dng_info(bytes);
         info.format=!format.empty()?format:canon?"CR2":"DNG";info.source_width=d.width;info.source_height=d.height;
         geometry(d.width,d.height,limits.jpeg_coded_pixels,limits);
         if(d.entries>limits.metadata_entries)budget("RAW metadata budget");
         cancellation.check();
         if(!d.preview.empty()&&d.preview_orientation>=1&&d.preview_orientation<=8&&
-           (format.empty()?suitable(d.preview_width,d.preview_height,d.preview_orientation,d.crop_width,d.crop_height,d.orientation,edge):
-            std::max(d.preview_width,d.preview_height)>=edge)){
+           (format.empty()&&!canon?suitable(d.preview_width,d.preview_height,d.preview_orientation,d.crop_width,d.crop_height,d.orientation,edge):
+            std::min(d.preview_width,d.preview_height)>=edge/4&&std::max(d.preview_width,d.preview_height)>=edge)){
             try{
                 auto header=jpeg_header(d.preview,limits,false);
                 if(header.width==d.preview_width&&header.height==d.preview_height){
@@ -545,6 +547,13 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                     image=jpeg_image(d.preview,header,edge,limits,info,false);
                 }
             }catch(const std::runtime_error&){/* Optional preview. Recheck the full sensor budget below. */}
+        }
+        if(image.pixels.empty()&&camera.reduced_width&&camera.reduced_height){
+            cancellation.check();
+            auto pixels=geometry(camera.reduced_width,camera.reduced_height,limits.source_pixels,limits);
+            work(info.admitted_work_pixels,pixels,limits);
+            info.path="camera-crx-preview";info.orientation=1;
+            image=decode_camera_preview(bytes);
         }
         if(image.pixels.empty()){
             cancellation.check();geometry(d.width,d.height,limits.source_pixels,limits);
