@@ -169,6 +169,13 @@ struct Events {
     Handle ready{CreateEventW(nullptr,TRUE,FALSE,ready_name.c_str())},proceed{CreateEventW(nullptr,TRUE,FALSE,proceed_name.c_str())};
     Events(){require(ready.h&&proceed.h,"update events");}
 };
+// A delete-pending NTFS path can briefly return ACCESS_DENIED. It is
+// still pending until Windows explicitly reports the file or path missing.
+bool staging_pending(const fs::path& path){
+    if(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)return true;
+    const auto error=GetLastError();
+    return error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND;
+}
 struct Staging {
     std::string id=random_id();fs::path directory,path,marker;
     Staging(std::span<const std::uint8_t> setup,std::string_view hash){
@@ -319,7 +326,7 @@ int wmain(int argc,wchar_t** argv){try{
         const auto pid=find_viewer(target);
         require(pid&&photo_reopened(pid,photo)&&read_regular_file(target)==viewer,"machine viewer reopens same photo");
         const auto deadline=GetTickCount64()+15000;
-        while(fs::exists(staging.directory)&&GetTickCount64()<deadline)Sleep(25);
+        while(staging_pending(staging.directory)&&GetTickCount64()<deadline)Sleep(25);
         if(fs::exists(staging.directory)){
             for(const auto& item:fs::directory_iterator(staging.directory))
                 std::wcerr<<L"Unexpected staging entry: "<<item.path().filename()<<L'\n';
@@ -372,7 +379,7 @@ int wmain(int argc,wchar_t** argv){try{
         // The published per-user migration sample stays on P6, even after
         // the all-users P7 build. P7 itself is covered by machine_install.
         old_version=Version{0,0,5,1};
-        require(version==Version{0,0,7,4},"published P6-to-HEIC version boundary");
+        require(version==Version{0,0,8,0},"published P6-to-camera RAW version boundary");
         previous_viewer_path=fs::absolute(argv[5]);previous_setup_path=fs::absolute(argv[6]);old_viewer=read_regular_file(previous_viewer_path);old_setup=read_regular_file(previous_setup_path);
     }else{
         old_version=Version{0,0,5,4};
@@ -463,7 +470,7 @@ int wmain(int argc,wchar_t** argv){try{
         require(capture(setup_path,update_command(request)).first==2&&sha256(read_regular_file(setup_path))==setup_hash,"production refuses cleanup of a manual/nonstaged setup");pass("production_staging_identity_rejections");
         CleanupLog cleanup_log;auto installer=start(staging.path,update_command(request),false,cleanup_log.output.h);require(WaitForSingleObject(events.ready.h,25000)==WAIT_OBJECT_0,"production setup ready");require(sha256(read_regular_file(target))==old_hash,"production setup waits for proceed");require(SetEvent(events.proceed.h)!=FALSE,"production setup proceed");require(close_viewer(parent.pid),"bound parent closes through WM_CLOSE");const auto installer_exit=wait(installer,60000);cleanup_log.finish();require(installer_exit==0,"production setup applied");installer.thread=Handle();installer.process=Handle();
         const auto reopened=find_viewer(target);require(reopened&&photo_reopened(reopened,photo)&&sha256(read_regular_file(target))==viewer_hash,"production setup exact update and photo relaunch");
-        const auto cleanup_deadline=GetTickCount64()+15000;while((fs::exists(staging.path)||fs::exists(staging.marker)||fs::exists(staging.directory))&&GetTickCount64()<cleanup_deadline)Sleep(25);
+        const auto cleanup_deadline=GetTickCount64()+15000;while((staging_pending(staging.path)||staging_pending(staging.marker)||staging_pending(staging.directory))&&GetTickCount64()<cleanup_deadline)Sleep(25);
         describe_cleanup_path("setup",staging.path);describe_cleanup_path("marker",staging.marker);describe_cleanup_path("directory",staging.directory);
         require(!fs::exists(staging.path)&&!fs::exists(staging.marker)&&!fs::exists(staging.directory),"production setup removes only its exact downloaded staging files");
         require(query(L"Software\\RegisteredApplications",L"Classic Photo Viewer")==registration_before&&!fs::exists(s.root/fs::path(state_filename))&&!fs::exists(s.root/fs::path(thumbnail_filename)),"production portable update remains viewer-only and leaves actual registration untouched");close_viewer(reopened);pass("production_setup_update_relaunch_and_staging_cleanup");

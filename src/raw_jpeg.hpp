@@ -7,5 +7,5 @@ namespace cpv::raw {
 // Lossless sequential Huffman JPEG (SOF3). Return samples in scanline order.
 // Bayer DNG writers may group adjacent mosaic samples into JPEG components.
 std::vector<std::uint16_t> lossless_jpeg(std::span<const std::uint8_t> src,
-    unsigned samples_per_row,unsigned rows,unsigned depth,bool legacy16=false);
+    unsigned samples_per_row,unsigned rows,unsigned depth,bool legacy16=false,unsigned expected_components=0);
 }

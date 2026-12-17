@@ -73,7 +73,7 @@ int predict(unsigned mode,int a,int b,int c){
     }
 }
 }
-std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy){
+std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components){
     check(rows&&stride&&std::uint64_t(rows)*stride<=32u*1024*1024&&depth>=2&&depth<=16);
     Stream s{src};
     check(s.marker()==0xd8);
@@ -93,6 +93,7 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
             check(!components&&p.byte()==depth&&p.word()==rows);
             width=p.word();components=p.byte();
             check(components&&components<=4&&width*components==stride);
+            check(!expected_components||components==expected_components);
             for(unsigned c=0;c<components;++c){
                 id[c]=p.byte();
                 for(unsigned k=0;k<c;++k)check(id[c]!=id[k]);

@@ -32,9 +32,9 @@ int main(){
         for(auto ext:{L"",L".",L"jpg",L".jpg.exe",L".avis",L".svg",L".raw",L".png ",L".png/"})
             if(cpv::registered_extension(ext))throw std::runtime_error("unsupported extension admitted");
         const auto patterns=cpv::registered_patterns();
-        if(patterns!=L"*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.webp;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff;*.heic;*.heif;*.avif;*.jxl;*.dng")
+        if(patterns!=L"*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.webp;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff;*.heic;*.heif;*.avif;*.jxl;*.dng;*.cr2")
             throw std::runtime_error("qualified file-picker scope changed");
-        std::cout<<"Format registry: 17 unique qualified formats, mixed-case navigation and unsupported negatives PASS\n";
+        std::cout<<"Format registry: 18 unique formats, mixed-case navigation and unsupported negatives PASS\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

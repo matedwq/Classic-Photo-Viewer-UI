@@ -1,4 +1,5 @@
 #include "dng.hpp"
+#include "cr2.hpp"
 #include "jxl.hpp"
 #include "image_properties.hpp"
 #include "tiff_metadata.hpp"
@@ -399,9 +400,10 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
         unsigned d=std::gcd(dw,dh);p.add(F::aspect_ratio,std::to_string(dw/d)+":"+std::to_string(dh/d));
     }
     try{
-        if(has_dng_signature(b)){
-            auto d=dng_info(b);
-            p.add(F::format,"DNG");p.add(F::codec,d.bayer?"Bayer CFA":"Linear RAW");
+        if(has_cr2_signature(b)||has_dng_signature(b)){
+            const bool canon=has_cr2_signature(b);
+            auto d=canon?cr2_info(b):dng_info(b);
+            p.add(F::format,canon?"CR2":"DNG");p.add(F::codec,d.bayer?"Bayer CFA":"Linear RAW");
             p.add(F::compression,d.compression==1?"Uncompressed":d.compression==7?"Lossless JPEG":
                 d.compression==34892?"Lossy JPEG":d.compression==5?"LZW":d.compression==32773?"PackBits":"Deflate");
             p.add(F::bit_depth,std::to_string(d.depth)+" bits per sample");
