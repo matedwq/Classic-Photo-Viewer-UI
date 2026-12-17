@@ -149,9 +149,9 @@ jobs:
         . .\tests\fetch_p6_baseline.ps1
         Add-Type -AssemblyName System.Net.Http
         $pin=[pscustomobject]@{
-          browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.0.7.2/ClassicPhotoViewer-0.0.7.2-windows-x64.exe'
-          bytes=2992640
-          sha256='f1e4187561432f5af1a532b3e185f9a77a413935207641b4b6826ebd6216ab96'
+          browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.0.7.3/ClassicPhotoViewer-0.0.7.3-windows-x64.exe'
+          bytes=3006976
+          sha256='8cb297b4488d217ce34e946e5f3c708f51f12fd1c42df53a299d5545f26f90d6'
         }
         $handler=New-Object Net.Http.HttpClientHandler
         $handler.AllowAutoRedirect=$false

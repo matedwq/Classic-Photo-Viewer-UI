@@ -361,6 +361,7 @@ void replace_file(const fs::path& destination,const fs::path& staged,bool exists
 // installation directory. Neither the name nor PE metadata proves ownership.
 void cleanup_old_providers(const fs::path& root,const State& previous,RetiredProviders& retired) noexcept {
     static constexpr std::string_view released[]{
+        "0e8e9faa23dafe730c4eb07285f75aab9449848336faa162e73979fced846d81", // 0.0.7.3
         "5eeac344ed4b4733e7ef78c2837547e6747f76e52e50512705ea4e1496f607e6", // 0.0.7.2
         "ec8c33e4826ab975aa2f98a7438475b6f5e5cce4824f9536c9b2a335d0269448", // 0.0.7.1
         "ee2bdd671a078589ab941c80b4526e06e4ab9e6040ea993192b6dfa9b6de3fc8", // 0.0.7

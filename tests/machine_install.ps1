@@ -258,6 +258,35 @@ Run-Setup $setup '--uninstall --quiet'
 Check-Removed
 Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
 Write-Output '0.0.7.2 to 0.0.7.4 PASS including Unicode directory, thumbnails and exact format selection'
+
+$pin=[pscustomobject]@{
+    browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.0.7.3/ClassicPhotoViewerSetup.exe'
+    bytes=5341696
+    sha256='05d23634b460f1ac3e6bd8173013a9818566bd3265bdc3e975048a3061dab420'
+}
+$handler=New-Object Net.Http.HttpClientHandler
+$handler.AllowAutoRedirect=$false
+$handler.UseCookies=$false
+$http=New-Object Net.Http.HttpClient($handler)
+$http.DefaultRequestHeaders.UserAgent.ParseAdd('ClassicPhotoViewer-HEIC-Upgrade')
+$heic=Join-Path $build 'HEIC-JPEG-Setup.exe'
+try { Save-CpvP6Asset $http $pin $heic } finally { $http.Dispose();$handler.Dispose() }
+Run-Setup $heic ('--install --quiet --directory "'+$custom+'" --formats '+$select+' --thumbnails')
+Require ((Get-ItemPropertyValue -LiteralPath $remove -Name DisplayVersion) -ceq '0.0.7.3') 'HEIC baseline version'
+Require ((Test-Path -LiteralPath (Join-Path $custom 'ClassicPhotoViewerSetup.exe')) -and (Test-Path -LiteralPath (Join-Path $custom 'install-state.cpv'))) '0.0.7.3 must have legacy maintenance files'
+$oldProvider=Join-Path $custom '~RF9b095471.TMP'
+Copy-Item -LiteralPath (Join-Path $custom 'ClassicPhotoThumbnail.dll') -Destination $oldProvider
+Run-Setup $setup '--install --quiet'
+Require (!(Test-Path -LiteralPath $oldProvider)) 'Old verified provider copy survived upgrade'
+Check-Registration $custom
+Assert-Binary $custom 'ClassicPhotoThumbnail.dll'
+$selectedHEIC=(Get-Item -LiteralPath ($machine+'\Capabilities\FileAssociations')).GetValueNames()
+Require ((($selectedHEIC | Sort-Object) -join '|') -ceq '.avif|.dng|.jpg|.jxl') 'HEIC extension choices must survive the HEIC update'
+Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (Join-Path $custom 'ClassicPhotoThumbnail.dll')) 'HEIC thumbnail option must survive the HEIC update'
+Run-Setup (Join-Path $custom 'ClassicPhotoViewerUninstall.exe') '--uninstall --quiet'
+Check-Removed
+Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
+Write-Output '0.0.7.3 to 0.0.7.4 PASS including Unicode directory, thumbnails and exact format selection'
 Run-Setup $setup ('--install --quiet --directory "'+$custom+'" --formats '+$select+' --thumbnails')
 Check-Registration $custom
 Assert-Binary $custom 'ClassicPhotoThumbnail.dll'
@@ -299,5 +328,5 @@ Remove-Item -LiteralPath $other
 Require (([IO.File]::ReadAllText($note) -ceq 'preserve me') -and @(Get-ChildItem -LiteralPath $custom -Force).Count -eq 1) 'Preserve unrelated data'
 Remove-Item -LiteralPath $note
 [IO.Directory]::Delete($custom)
-[ordered]@{status='PASS';revision=$env:GITHUB_SHA;version='0.0.7.4';scope='machine';previous_machine='0.0.7.2';previous_heic='0.0.7.1';previous_dng='0.0.7';previous_jxl='0.0.6';previous_p9='0.0.5.4';previous_ui='0.0.5.3';earlier_machine='0.0.5.2';previous='0.0.5.1';default_path=$default;custom_path=$custom;formats=$types;viewer_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoViewer.exe')).Hash;setup_sha256=(Get-FileHash $setup).Hash;thumbnail_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoThumbnail.dll')).Hash} | ConvertTo-Json | Set-Content (Join-Path $build 'machine-install.json') -Encoding UTF8
+[ordered]@{status='PASS';revision=$env:GITHUB_SHA;version='0.0.7.4';scope='machine';previous_machine='0.0.7.3';previous_grid='0.0.7.2';previous_heic='0.0.7.1';previous_dng='0.0.7';previous_jxl='0.0.6';previous_p9='0.0.5.4';previous_ui='0.0.5.3';earlier_machine='0.0.5.2';previous='0.0.5.1';default_path=$default;custom_path=$custom;formats=$types;viewer_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoViewer.exe')).Hash;setup_sha256=(Get-FileHash $setup).Hash;thumbnail_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoThumbnail.dll')).Hash} | ConvertTo-Json | Set-Content (Join-Path $build 'machine-install.json') -Encoding UTF8
 Write-Output 'Machine setup PASS including installed P6 Reload, custom Unicode path, opt-outs, selected formats, thumbnails, update, compact uninstall and preservation'
