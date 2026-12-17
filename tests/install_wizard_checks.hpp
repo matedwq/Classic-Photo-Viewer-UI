@@ -116,7 +116,7 @@ inline void run(){
         Request request;
         Probe probe;
         probe.request=&request;probe.cancel=cancel;probe.thumbnail=true;
-        probe.heading=L"Classic Photo Viewer 0.0.7.2 (x64)";probe.location=L"C:\\Program Files\\ClassicPhotoViewer";
+        probe.heading=L"Classic Photo Viewer 0.0.7.3 (x64)";probe.location=L"C:\\Program Files\\ClassicPhotoViewer";
         const auto result=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),
             reinterpret_cast<const DLGTEMPLATE*>(bytes.data()),nullptr,dispatch,
             reinterpret_cast<LPARAM>(static_cast<SetupDialog*>(&probe)));

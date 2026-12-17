@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.0.7.2')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.0.7.3')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -418,7 +418,7 @@ $windowsGates += @(
     'HEIC independent WPP and scaling reference pixels on Windows',
     'JPEG XL production pixels and animation qualification on Windows',
     'Native thumbnail DLL PE and export qualification',
-    'Published P6 to P4.1.7 native upgrade qualification',
+    'Published P6 to P4.1.8 native upgrade qualification',
     'Machine installation and live P6 migration',
     'Native thumbnail COM and bounded decoder qualification (Windows)',
     'Native base thumbnail COM and source protection qualification (Windows)',
@@ -680,14 +680,15 @@ try {
         [pscustomobject]@{name=[IO.Path]::GetFileName($archive);path=$archive;content_type='application/zip';sha256=$archiveHash;bytes=(Get-Item -LiteralPath $archive).Length}
         [pscustomobject]@{name='SHA256SUMS.txt';path=$checksums;content_type='text/plain';sha256=(Digest $checksums);bytes=(Get-Item -LiteralPath $checksums).Length}
     )
-    $qualificationText='Regression tests cover valid and malformed auxiliary grids and byte-exact SDR output. Native HEVC row decoding and inverse quantization were checked against independent FFmpeg YUV samples on both platforms. DNG sensor data, Bayer rendering, native thumbnails and installer migration passed qualification. Independent JPEG XL images and frames were compared on Linux and Windows. The released viewer, Setup and thumbnail DLL are the exact clean-source binaries used by the successful Windows FULL qualification. It includes production GUI, installation/update, COM lifetime and independent pixels, isolated Windows thumbnail cache, source read-only/ACL/ADS and PE/import/export checks. Linux FULL regression, independent image and thumbnail fixtures, production dispatch, large-image performance and AVIF ASan/UBSan gates also passed.'
+    $qualificationText='Regression tests cover progressive JPEG refinement, clipped HEIC grids, parallel decoding, thumbnail admission and byte-exact SDR output. Native HEVC row decoding and inverse quantization were checked against independent FFmpeg YUV samples on both platforms. DNG sensor data, Bayer rendering, native thumbnails and installer migration passed qualification. Independent JPEG XL images and frames were compared on Linux and Windows. The released viewer, Setup and thumbnail DLL are the exact clean-source binaries used by the successful Windows FULL qualification. It includes production GUI, installation/update, COM lifetime and independent pixels, isolated Windows thumbnail cache, source read-only/ACL/ADS and PE/import/export checks. Linux FULL regression, independent image and thumbnail fixtures, production dispatch, large-image performance and AVIF ASan/UBSan gates also passed.'
     $qualificationLinks='Qualification: '+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/actions/runs/'+$QualifiedRun
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Fixes iPhone HEIC photos that failed to open when the Apple HDR gain map was split into a separate grid of monochrome HEVC tiles. This applies to the viewer, image properties and Explorer thumbnails.'
+        'Speeds up HEIC viewing and Explorer thumbnails by sharing HEVC scan tables and decoding independent tiles in parallel within resource limits.'
+        'Opens progressive JPEG files with empty Huffman table segments before DC refinement. Repaints the maximized viewer before reading the first photo to clear stale toolbar shapes.'
         'The viewer converts supported RGB matrix ICC profiles including Display P3 to sRGB. For compatible Apple HDR gain maps, it displays the SDR base image. HDR output and arbitrary ICC lookup-table profiles remain outside this release.'
-        'Setup preserves existing format and thumbnail selections on upgrade from 0.0.7.1. The portable viewer remains a single Windows x64 executable with no external codec dependency.'
+        'Setup preserves existing format and thumbnail selections on upgrade from 0.0.7.2. The portable viewer remains a single Windows x64 executable with no external codec dependency.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'AVIS animation and interframes, multilayer or progressive selections, nested grids, premultiplied alpha, and full ICC/HDR color mapping are outside the qualified AVIF support.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')
