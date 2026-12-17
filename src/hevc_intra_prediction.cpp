@@ -48,8 +48,11 @@ std::vector<int> hevc_intra_predict(unsigned log,unsigned depth,unsigned compone
         for(int i=0;i<2*n;++i)ref[i+1]=main[i];
         if(angle<0){
             int limit=floor_div(n*angle,32);
-            for(int i=-1;i>=limit;--i){
+            // The lowest prediction index is 1 + floor(n * angle / 32).
+            // Extending one sample further can exceed the side reference.
+            for(int i=-1;i>limit;--i){
                 int j=((-i)*reciprocal[magnitude]+128)/256;
+                if(unsigned(j)>side.size())throw std::runtime_error("HEVC angular reference");
                 ref[i]=j?side[j-1]:corner;
             }
         }

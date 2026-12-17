@@ -118,14 +118,14 @@ jobs:
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
       run: '& $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoViewerSetup cpv_visual_probe install_protocol_tests install_windows_tests update_core_tests
-        update_transfer_tests update_dialog_probe format_registry_tests toolbar_dpi_tests jpeg_final_tests heic_color_tests heif_alpha_tests hevc_substreams_tests hevc_dequant_tests dng_tests jxl_tests jxl_verify; exit $LASTEXITCODE'
+        update_transfer_tests update_dialog_probe format_registry_tests toolbar_dpi_tests jpeg_final_tests heic_color_tests hevc_intra_prediction_tests heif_alpha_tests hevc_substreams_tests hevc_dequant_tests dng_tests jxl_tests jxl_verify; exit $LASTEXITCODE'
       env:
         CL: /MP4
     - name: Run focused native integration tests
       if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
-      run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -V -R ''^(native_install_|native_update_|native_format_registry|native_toolbar_dpi|native_jxl$|native_heic_color$|native_heif_alpha$|native_hevc_substreams$|native_hevc_dequant$|native_dng$|native_jpeg_full_decode$)''
+      run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -V -R ''^(native_install_|native_update_|native_format_registry|native_toolbar_dpi|native_jxl$|native_heic_color$|native_hevc_intra_prediction$|native_heif_alpha$|native_hevc_substreams$|native_hevc_dequant$|native_dng$|native_jpeg_full_decode$)''
         --output-junit focused-tests.xml; exit $LASTEXITCODE'
     - name: Verify approved menu and existing viewer appearance
       if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}

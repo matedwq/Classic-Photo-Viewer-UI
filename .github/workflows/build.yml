@@ -2581,8 +2581,9 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           set -euo pipefail
-          cmake --build build/avif-sanitized --parallel 4 --target heic_rows heic_color_tests heif_alpha_tests
+          cmake --build build/avif-sanitized --parallel 4 --target heic_rows heic_color_tests heif_alpha_tests hevc_intra_prediction_tests
           ./build/avif-sanitized/heic_rows build/heic-rows
+          ./build/avif-sanitized/hevc_intra_prediction_tests
           ./build/avif-sanitized/heic_color_tests
           ./build/avif-sanitized/heif_alpha_tests
       - uses: actions/upload-artifact@v4
