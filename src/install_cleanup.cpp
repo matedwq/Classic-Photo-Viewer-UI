@@ -98,9 +98,31 @@ struct Security {
     ~Security(){if(descriptor)LocalFree(descriptor);}
 };
 std::wstring event_name(){std::array<std::uint8_t,16> bytes{};if(BCryptGenRandom(nullptr,bytes.data(),static_cast<ULONG>(bytes.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0)failure("Cannot allocate cleanup event identity");std::wstring result(ready_event_prefix);for(auto b:bytes){result+=L"0123456789abcdef"[b>>4];result+=L"0123456789abcdef"[b&15];}return result;}
+// Process exit can precede release of the image section or another
+// reader. Retry only transient sharing errors and still verify the original
+// file IDs, ACL, marker and digest before permitting either deletion.
+bool retry_cleanup(DWORD error,unsigned attempt){
+    if(attempt>=20||(error!=ERROR_SHARING_VIOLATION&&error!=ERROR_LOCK_VIOLATION&&error!=ERROR_ACCESS_DENIED))return false;
+    Sleep(50);return true;
+}
 Handle open_file(const fs::path& path,bool deletion=false){
-    Handle file(CreateFileW(path.c_str(),GENERIC_READ|(deletion?DELETE:0),FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    if(!file)failure("Cannot open exact cleanup file",GetLastError());if(!equal_path(final_path(file.h),path))failure("Cleanup file resolves to another path");(void)identity(file.h,false);return file;
+    for(unsigned attempt=0;;++attempt){
+        Handle file(CreateFileW(path.c_str(),GENERIC_READ|(deletion?DELETE:0),FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        if(file){
+            if(!equal_path(final_path(file.h),path))failure("Cleanup file resolves to another path");
+            (void)identity(file.h,false);return file;
+        }
+        const auto error=GetLastError();
+        if(!deletion||!retry_cleanup(error,attempt))failure("Cannot open exact cleanup file",error);
+    }
+}
+void dispose_verified(Handle& file,const char* message){
+    FILE_DISPOSITION_INFO remove{TRUE};
+    for(unsigned attempt=0;;++attempt){
+        if(SetFileInformationByHandle(file.h,FileDispositionInfo,&remove,sizeof(remove))){file.reset();return;}
+        const auto error=GetLastError();
+        if(!retry_cleanup(error,attempt))failure(message,error);
+    }
 }
 void require_absent(const fs::path& path){
     if(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)failure("Cleanup object remained after disposal");
@@ -158,13 +180,14 @@ void run_cleanup(const ViewerCleanupRequest& request) noexcept {
         private_object(proof.directories.held.back().h,SE_FILE_OBJECT,FILE_ALL_ACCESS);
         if(sha256(read(setup.h,proof.setup,payload_limit))!=request.setup_sha256)failure("Setup changed before final deletion");const auto marker_bytes=read(marker.h,proof.marker,1024);
         if(std::string(marker_bytes.begin(),marker_bytes.end())!=staging_marker(request.staging_token,request.setup_sha256))failure("Marker changed before final deletion");
-        FILE_DISPOSITION_INFO remove{TRUE};stage="delete_setup";if(!SetFileInformationByHandle(setup.h,FileDispositionInfo,&remove,sizeof(remove)))failure("Cannot remove exited Setup",GetLastError());setup.reset();
-        stage="delete_marker";if(!SetFileInformationByHandle(marker.h,FileDispositionInfo,&remove,sizeof(remove)))failure("Cannot remove exact cleanup marker",GetLastError());marker.reset();
+        stage="delete_setup";dispose_verified(setup,"Cannot remove exited Setup");
+        stage="delete_marker";dispose_verified(marker,"Cannot remove exact cleanup marker");
         stage="confirm_file_removal";require_absent(proof.setup);require_absent(proof.marker);
         stage="delete_empty_directory";proof.directories.held.pop_back();
         Handle directory(CreateFileW(proof.directory.c_str(),FILE_READ_ATTRIBUTES|READ_CONTROL|DELETE,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
         if(!directory)failure("Cannot bind empty cleanup directory",GetLastError());
         if(!same(identity(directory.h,true),proof.directory_id)||!equal_path(final_path(directory.h),proof.directory))failure("Cleanup directory changed before removal");private_object(directory.h,SE_FILE_OBJECT,FILE_ALL_ACCESS);
+        FILE_DISPOSITION_INFO remove{TRUE};
         if(!SetFileInformationByHandle(directory.h,FileDispositionInfo,&remove,sizeof(remove))){const auto error=GetLastError();if(error==ERROR_DIR_NOT_EMPTY){trace("unrelated_entries_preserved",error);return;}failure("Cannot remove empty cleanup directory",error);}
         directory.reset();require_absent(proof.directory);trace("complete");
     }catch(const std::exception& error){trace(stage,ERROR_INVALID_DATA,error.what());}

@@ -292,13 +292,23 @@ int wmain(int argc,wchar_t** argv){try{
             require(admin_read,"approving administrator can read and execute the verified worker");
         }
         require(relays==1,"exactly one installation worker image");
+        Handle reader(CreateFileW(staging.path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));
+        require(reader.h!=INVALID_HANDLE_VALUE,"hold temporary setup reader during migration");
         require(SetEvent(events.proceed.h)&&close_viewer(parent.pid),"close P6 after approval");
         require(wait(updater,90000)==0,"machine update exit");
+        Sleep(150);
+        reader=Handle();
+
         const auto pid=find_viewer(target);
         require(pid&&photo_reopened(pid,photo)&&read_regular_file(target)==viewer,"machine viewer reopens same photo");
         const auto deadline=GetTickCount64()+15000;
         while(fs::exists(staging.directory)&&GetTickCount64()<deadline)Sleep(25);
-        require(!fs::exists(staging.directory)&&!fs::exists(old),"old viewer and private update staging removed");
+        if(fs::exists(staging.directory)){
+            for(const auto& item:fs::directory_iterator(staging.directory))
+                std::wcerr<<L"Unexpected staging entry: "<<item.path().filename()<<L'\n';
+        }
+        require(!fs::exists(staging.directory),"private update staging survived Setup exit");
+        require(!fs::exists(old),"legacy viewer survived successful migration");
         require(close_viewer(pid),"close migrated viewer");
         std::cout<<"Installed P6 to P8 machine Reload and photo reopening PASS\n";return 0;
     }
