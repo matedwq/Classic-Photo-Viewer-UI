@@ -39,12 +39,18 @@ function Check-Registration([string]$root){
         Require (!(Test-Path -LiteralPath (Join-Path $root $name))) "Unexpected installed file $name"
     }
 }
+function Get-QueuedPaths {
+    # Windows Server 2022 can prefix a native deletion path with *1.
+    # Normalize only the observed flag. Compare the entire NT path.
+    $items=(Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').GetValue('PendingFileRenameOperations')
+    foreach ($item in $items) { $item -replace '^\*1(?=\\\?\?\\)','' }
+}
 function Assert-WorkerCleanup {
     $workers=@(Get-ChildItem -LiteralPath $env:ProgramData -Force -Directory -Filter 'CPV-Uninstall-*')
     foreach($folder in $workers) {
         Require ($folder.Name -cmatch '^CPV-Uninstall-[0-9a-f]{32}$') 'Unexpected uninstall worker name'
         Assert-Binary $folder.FullName 'ClassicPhotoViewerUninstall.exe'
-        $pending=(Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').GetValue('PendingFileRenameOperations')
+        $pending=@(Get-QueuedPaths)
         foreach($path in @($folder.FullName,(Join-Path $folder.FullName 'ClassicPhotoViewerUninstall.exe'))) {
             if(!($pending -contains ('\??\'+$path))){
                 Write-Output "Missing queue entry for $path"
@@ -278,7 +284,7 @@ Require ((Test-Path -LiteralPath $ready) -and !$hostProcess.HasExited) 'Provider
 Run-Setup (Join-Path $custom 'ClassicPhotoViewerUninstall.exe') '--uninstall --quiet'
 Require ($hostProcess.WaitForExit(15000) -and $hostProcess.ExitCode -eq 0) 'Provider host failed during uninstall'
 Check-Removed
-$pending=(Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').GetValue('PendingFileRenameOperations')
+$pending=@(Get-QueuedPaths)
 Require (!($pending -contains ('\??\'+(Join-Path $custom 'ClassicPhotoThumbnail.dll')))) 'Never schedule the live provider path'
 foreach($dir in @(Get-ChildItem -LiteralPath $env:ProgramFiles -Directory -Force -Filter '.cpv-*')) {
     Require ($dir.Name -cmatch '^\.cpv-[0-9a-f]{32}$') 'Unexpected retirement directory'
