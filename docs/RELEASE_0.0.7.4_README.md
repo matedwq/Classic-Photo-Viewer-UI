@@ -14,6 +14,10 @@ Format detection uses the input signature, independently of the filename.
 
 ### Changes in 0.0.7.4
 
+- Previous and Next cycle through the folder in both directions. Use the
+  toolbar, Left and Right arrows, or Shift + mouse wheel. The wheel alone
+  still zooms. Unreadable images are skipped. If no other photo can be
+  opened, the current photo keeps its zoom and rotation.
 - Opening an interrupted JPEG directly can show complete rows or an
   available progressive preview. The window title marks it as
   **[Partial JPEG]**. Missing data cannot be reconstructed. Folder

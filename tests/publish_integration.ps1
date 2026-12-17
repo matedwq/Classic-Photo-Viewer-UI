@@ -685,6 +685,8 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
+        'Previous and Next cycle through the folder in both directions. Use the toolbar, arrow keys or Shift + mouse wheel. The regular wheel still zooms.'
+        'Opening an interrupted JPEG directly can show available rows or a progressive preview marked [Partial JPEG]. The viewer leaves the source unchanged.'
         'Properties now scrolls in fixed rows, respects the Windows mouse wheel setting and preserves the selected value.'
         'Setup installs a compact native uninstaller. Updates migrate ownership records into the registry and restore missing components. There is no separate repair command.'
         'Thumbnail updates avoid leaving replacement files when the Windows host still has the DLL loaded. Cleanup checks file identity before removing old provider copies.'
