@@ -58,7 +58,10 @@ int main(int argc,char** argv){try{
         for(std::size_t n=0;n<bytes.size();++n){
             cpv::JpegDisplay preview;
             try{preview=cpv::decode_jpeg_for_display(std::span(bytes).first(n));}
-            catch(const std::runtime_error&){continue;}
+            catch(const std::runtime_error&){
+                require(!previews,"longer JPEG prefix lost a previously complete DC pass");
+                continue;
+            }
             require(preview.partial&&preview.image.width==p.w&&preview.image.height==p.h,"progressive display bounds");
             if(n>=bytes.size()-2)require(preview.image.pixels==expected.pixels,"missing EOI lost coefficients");
             ++previews;

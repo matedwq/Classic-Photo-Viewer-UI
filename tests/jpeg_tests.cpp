@@ -88,6 +88,13 @@ int main(){
         v=b;v[sos+4]=1;bad(v);
         v=b;v[v.size()-1]=0xd8;bad(v);
         v=fixture(17,9,0x11,false,false,true);v[findMarker(v,0xd0)+1]=0xd1;bad(v);
+        for(unsigned extra:{0u,1u}){
+            auto restarted=fixture(8,32,0x11,false,false,true);
+            restarted.resize(findMarker(restarted,0xd1)+extra);
+            reject(restarted);
+            auto preview=cpv::decode_jpeg_for_display(restarted);
+            check(preview.partial&&preview.image.height==16,"interrupted restart marker");
+        }
         // Direct opening may display complete rows. Strict decoding still
         // rejects each prefix, including a missing EOI after all pixels.
         for(unsigned sampling:{0x11u,0x21u,0x22u}){

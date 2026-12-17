@@ -35,6 +35,11 @@ struct Cursor {
         auto result=data.subspan(p,n-2);p+=n-2;return result;
     }
     bool done() const{return p==data.size();}
+    bool missingMarker() const{return done()||(data.size()-p==1&&data[p]==255);}
+    bool interruptedSegment() const{
+        const auto left=data.size()-p;
+        return left<2||std::size_t(data[p]*256+data[p+1])>left;
+    }
 };
 // Damage inside an entropy-coded scan is distinct from invalid headers,
 // allocation limits, unsupported modes and invalid coefficient ranges.
@@ -363,7 +368,9 @@ struct Decoder {
         for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
             if(restart&&mcu&&mcu%restart==0){
                 if(eob)fail("JPEG EOB run crosses restart");
-                bits.align();if(c.marker()!=0xd0+rst)fail("JPEG progressive restart sequence");
+                bits.align();
+                if(c.missingMarker())throw ScanDamage("JPEG truncated restart marker");
+                if(c.marker()!=0xd0+rst)fail("JPEG progressive restart sequence");
                 rst=(rst+1)&7;for(auto& p:comp)p.predictor=0;
             }
             for(unsigned i=0;i<ns;++i){
@@ -441,7 +448,9 @@ struct Decoder {
         Bits bits{c};unsigned mcu=0,rst=0;
         for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
             if(restart&&mcu&&mcu%restart==0){
-                bits.align();if(c.marker()!=0xd0+rst)fail("JPEG restart sequence");
+                bits.align();
+                if(c.missingMarker())throw ScanDamage("JPEG truncated restart marker");
+                if(c.marker()!=0xd0+rst)fail("JPEG restart sequence");
                 rst=(rst+1)&7;
                 for(unsigned i=0;i<ns;++i)comp[order[i]].predictor=0;
             }
@@ -570,6 +579,12 @@ struct Decoder {
                 return progressive?finishProgressive():finishSequential();
             }
             if(m==0xd8||(m>=0xd0&&m<=0xd7)||m==1)fail("JPEG unexpected marker");
+            // An interrupted next scan header or Huffman table leaves
+            // the previous, fully decoded progressive pass available.
+            if(display&&completeDC&&(m==0xda||m==0xc4)&&c.interruptedSegment()){
+                partial=true;
+                return finishProgressive();
+            }
             auto p=c.segment();
             if(tiff&&((m>=0xe0&&m<=0xef)||m==0xfe))continue;
             if(tiff&&(m==0xc1||m==0xc2))fail("TIFF JPEG nonbaseline frame");
@@ -587,15 +602,16 @@ struct Decoder {
                     if(progressive)progressiveScan(p,emptyDht);
                     else sequentialScan(p);
                     emptyDht=false;
-                    // Some downloads stop immediately before or inside EOI.
-                    if(display&&(c.done()||(c.data.size()-c.p==1&&c.data[c.p]==255))){
-                        partial=true;
-                        return progressive?finishProgressive():finishSequential();
-                    }
                     break;
                 case 0xe0:if(p.size()>=5&&p[0]=='J'&&p[1]=='F'&&p[2]=='I'&&p[3]=='F'&&p[4]==0)jfif=true;break;
                 case 0xee:if(p.size()>=12&&p[0]=='A'&&p[1]=='d'&&p[2]=='o'&&p[3]=='b'&&p[4]=='e')adobe=p[11];break;
                 default:if(!(m>=0xe0&&m<=0xef)&&m!=0xfe)fail("JPEG unsupported marker or coding mode");
+            }
+            // EOF before or inside EOI, or after a complete table
+            // between progressive scans.
+            if(display&&(m==0xda||(m==0xc4&&completeDC))&&c.missingMarker()){
+                partial=true;
+                return progressive?finishProgressive():finishSequential();
             }
         }
         fail("JPEG missing scan");
