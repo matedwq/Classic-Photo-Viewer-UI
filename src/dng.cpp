@@ -10,6 +10,8 @@
 #include <bit>
 #include <cmath>
 #include <map>
+#include <source_location>
+#include <string>
 #include <stdexcept>
 
 namespace cpv {
@@ -17,7 +19,7 @@ namespace {
 using B=DngBytes;
 using U=std::uint64_t;
 constexpr U Mi=1024*1024;
-void require(bool ok,const char* msg="Invalid or unsupported DNG"){if(!ok)throw std::runtime_error(msg);}
+void require(bool ok,const char* msg="Invalid or unsupported DNG",std::source_location line=std::source_location::current()){if(!ok)throw std::runtime_error(std::string(msg)+" at "+std::to_string(line.line()));}
 struct Reader {
     B data;
     bool le;
@@ -149,7 +151,7 @@ void sensor(const Ifd& d,raw::Sensor& s){
             U(s.width)*s.height*s.channels<=96*Mi,"DNG sensor dimensions");
     auto& bits=d.field(258,s.channels);s.depth=bits.number();
     require(s.depth>=8&&s.depth<=16&&d.one(284,1)==1&&d.one(266,1)==1&&
-            d.one(50974,1)==1&&!d.has(50975)&&!d.has(338));
+            d.one(50975,1)==1&&!d.has(50974)&&!d.has(338));
     for(unsigned c=0;c<s.channels;++c){
         require(bits.number(c)==s.depth);
         if(d.has(339))require(d.field(339,s.channels).number(c)==1);

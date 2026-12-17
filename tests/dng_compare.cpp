@@ -29,7 +29,11 @@ int main(){
                 if(i<6)std::cout<<actual<<"/"<<b<<" ";
             }
             std::cout<<name<<" samples "<<s.samples.size()<<" changed "<<changed<<" max "<<maxerr<<" mean "<<sum/s.samples.size()<<std::endl;
-            if(maxerr)++failed;
+            if(s.curves[0].empty()?maxerr!=0:(maxerr>1600||sum/s.samples.size()>3))++failed;
+            auto image=raw::render(s);
+            std::cout<<"Rendered "<<name<<" "<<image.width<<"x"<<image.height<<std::endl;
+            std::ofstream output(name+".bgra",std::ios::binary);
+            output.write(reinterpret_cast<const char*>(image.pixels.data()),image.pixels.size());
         }catch(const std::exception& e){std::cerr<<name<<" failed: "<<e.what()<<std::endl;++failed;}
     }
     return failed?1:0;

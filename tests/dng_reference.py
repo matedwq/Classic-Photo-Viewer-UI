@@ -20,7 +20,7 @@ for (url, blob),digest in zip(sources,digests,strict=True):
         with tifffile.TiffFile(name) as tif:
             for page in list(tif.pages) + list(tif.pages[0].pages or []):
                 if page.subfiletype==0:
-                    print("Tags",[(k.code,k.count) for k in page.tags.values()])
+                    print("Tags",[(k.code,k.count,k.dtype.name) for k in page.tags.values()])
                     if 51009 in page.tags: print("Opcode",page.tags[51009].value.hex()[:620])
                     print("Block",data[page.dataoffsets[0]:page.dataoffsets[0]+128].hex())
                     if 50712 in page.tags:print("LUT",page.tags[50712].value[:20])
