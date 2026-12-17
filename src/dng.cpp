@@ -10,8 +10,6 @@
 #include <bit>
 #include <cmath>
 #include <map>
-#include <source_location>
-#include <string>
 #include <stdexcept>
 
 namespace cpv {
@@ -19,7 +17,7 @@ namespace {
 using B=DngBytes;
 using U=std::uint64_t;
 constexpr U Mi=1024*1024;
-void require(bool ok,const char* msg="Invalid or unsupported DNG",std::source_location line=std::source_location::current()){if(!ok)throw std::runtime_error(std::string(msg)+" at "+std::to_string(line.line()));}
+void require(bool ok,const char* msg="Invalid or unsupported DNG"){if(!ok)throw std::runtime_error(msg);}
 struct Reader {
     B data;
     bool le;
@@ -105,7 +103,11 @@ void camera(const Ifd& d,raw::Camera& c){
         c.illuminant[1]=temperature(d.one(50779));
     }
     d.read(50727,c.analog);d.read(50728,c.neutral);
-    if(d.has(50730))c.exposure=std::clamp(d.field(50730,1).real(),-8.,8.);
+    if(d.has(50730)){
+        const auto& ev=d.field(50730,1);
+        // Some cameras use 0/0 for unspecified optional BaselineExposure.
+        if(ev.type!=10||ev.r.get(0)||ev.r.get(4))c.exposure=std::clamp(ev.real(),-8.,8.);
+    }
     for(unsigned i=0;i<3;++i){
         require(c.analog[i]>0&&c.analog[i]<1024);
         if(d.has(50728))require(c.neutral[i]>0&&c.neutral[i]<1024);

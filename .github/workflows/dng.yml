@@ -2,7 +2,7 @@ name: Native DNG independent verification
 on:
   push:
     branches: [P4.1_native_dng]
-    paths: ['src/dng*', 'tests/dng*', '.github/workflows/dng.yml']
+    paths: ['src/dng*', 'src/raw*', 'tests/dng*', '.github/workflows/dng.yml']
 permissions:
   contents: read
 env:
@@ -36,10 +36,12 @@ jobs:
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           python3 -m venv ../dng-tools
-          ../dng-tools/bin/pip install -q rawpy==0.25.1 tifffile==2025.5.10
+          ../dng-tools/bin/pip install -q rawpy==0.25.1 tifffile==2025.5.10 pillow==11.3.0
           ../dng-tools/bin/python tests/dng_reference.py
       - name: Compare all sensor samples
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           g++ -std=c++23 -O2 -mavx2 -ffunction-sections -Wl,--gc-sections -Isrc src/dng.cpp src/raw*.cpp src/deflate.cpp src/tiff_{lzw,predictor,packbits}.cpp src/jpeg*.cpp tests/dng_compare.cpp -o compare
           ./compare
+
+          ../dng-tools/bin/python tests/dng_display.py
