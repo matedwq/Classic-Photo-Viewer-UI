@@ -1,4 +1,5 @@
 #include "heif_alpha.hpp"
+#include "heif_icc.hpp"
 #include "hevc_substreams.hpp"
 #include <algorithm>
 #include <utility>
@@ -53,11 +54,13 @@ Layer layer(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t
     return l;
 }
 }
-std::uint32_t select_heif_alpha(const HeifTyped& h,std::uint32_t id){
+namespace {
+struct Layers {std::uint32_t alpha{},gain{};};
+Layers select_layers(const HeifTyped& h,std::uint32_t id){
     const auto* master=h.graph.items.find(id);
     if(!master||!master->located)bad("HEIF alpha master missing");
     if(auxiliary(h,id))defer("HEIF auxiliary image selected as master");
-    std::uint32_t alpha=0;
+    std::uint32_t alpha=0,gain=0;
     for(const auto& r:h.graph.references){
         if(r.type==prem&&(r.from==id||has(r,id)))defer("HEIF premultiplied alpha pending");
         if(r.type!=auxl)continue;
@@ -68,6 +71,26 @@ std::uint32_t select_heif_alpha(const HeifTyped& h,std::uint32_t id){
         if(!item||!item->located)bad("HEIF alpha source missing");
         const auto* aux=auxiliary(h,r.from);
         if(!aux)bad("HEIF auxiliary missing auxC");
+        if(aux->type=="urn:com:apple:photo:2020:aux:hdrgainmap"&&!aux->subtype.size){
+            if(gain||item->type!=hvc1||!item->total_size)defer("HEIF unsupported gain map layout");
+            const HevcConfig* config=nullptr;const HeifSpatial* size=nullptr;
+            for(const auto& assoc:h.graph.associations)if(assoc.item_id==r.from&&assoc.property_index){
+                const auto& prop=h.values[assoc.property_index-1];
+                if(auto c=std::get_if<HevcConfig>(&prop)){
+                    if(config)bad("Duplicate gain map codec");
+                    config=c;
+                }else if(auto s=std::get_if<HeifSpatial>(&prop)){
+                    if(size)bad("Duplicate gain map size");
+                    size=s;
+                }else if(assoc.essential&&!std::holds_alternative<HeifAux>(prop)&&
+                         !std::holds_alternative<HeifRotation>(prop)&&!std::holds_alternative<HeifPixelInfo>(prop))
+                    defer("HEIF gain map essential property");
+            }
+            if(!size||!size->width||!size->height||!config||config->chroma_format!=0||
+               (config->luma_depth!=8&&config->luma_depth!=10))defer("HEIF gain map format");
+            gain=r.from;
+            continue;
+        }
         if(!alpha_type(*aux)||aux->subtype.size)defer("HEIF unsupported auxiliary type/subtype");
         if(alpha)bad("HEIF multiple alpha references");
         if(item->type!=hvc1&&item->type!=grid)defer("HEIF opacity item type");
@@ -79,24 +102,45 @@ std::uint32_t select_heif_alpha(const HeifTyped& h,std::uint32_t id){
             bad("HEIF alpha chain/cycle");
         if(r.type==dimg&&has(r,alpha))defer("HEIF alpha used as derived tile");
     }
-    return alpha;
+    if(gain)for(const auto& r:h.graph.references){
+        if(r.type==auxl&&r.from==gain&&r.to.size()==1&&r.to.front()==id)continue;
+        if(r.type==fourcc('c','d','s','c')&&r.from!=gain&&has(r,gain)){
+            auto source=h.graph.items.find(r.from);
+            if(source&&(source->type==fourcc('m','i','m','e')||source->type==fourcc('E','x','i','f')))continue;
+        }
+        if(r.from==gain||has(r,gain))defer("HEIF shared gain map dependency");
+    }
+    return {alpha,gain};
+}
+}
+std::uint32_t select_heif_alpha(const HeifTyped& h,std::uint32_t id){
+    return select_layers(h,id).alpha;
+}
+void project_heif_sdr(HeifTyped& h,std::uint32_t id){
+    const auto gain=select_layers(h,id).gain;
+    if(gain)std::erase_if(h.graph.references,[&](const auto& r){return r.type==auxl&&r.from==gain;});
 }
 Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id){
-    const auto alpha=select_heif_alpha(h,id);
-    if(!alpha){
+    const auto [alpha,gain]=select_layers(h,id);
+    if(!alpha&&!gain){
         const auto* item=h.graph.items.find(id);
         if(item->type==hvc1)return decode_heif_direct(bytes,h,id);
         if(item->type==grid)return decode_heif_grid(bytes,h,id);
         defer("HEIF primary item type");
     }
-    // Project only the already validated auxl edge and its auxC association
-    // out of a private metadata copy. Existing direct/grid graph validators
-    // still inspect EVERY other dependency, including all tile dependencies.
+    // Project only the validated opacity and optional Apple enhancement edges.
+    // Existing direct/grid validators still inspect all tile dependencies.
     // No input bytes are modified, and no unknown aux or prem edge is dropped.
     auto projected=h;
     std::erase_if(projected.graph.references,[&](const auto& r){
-        return r.type==auxl&&r.from==alpha&&r.to.size()==1&&r.to.front()==id;
+        return r.type==auxl&&(r.from==alpha||r.from==gain)&&r.to.size()==1&&r.to.front()==id;
     });
+    if(!alpha){
+        const auto* item=projected.graph.items.find(id);
+        if(item->type==hvc1)return decode_heif_direct(bytes,projected,id);
+        if(item->type==grid)return decode_heif_grid(bytes,projected,id);
+        defer("HEIF primary item type");
+    }
     std::erase_if(projected.graph.associations,[&](const auto& a){
         return a.item_id==alpha&&a.property_index&&
             std::holds_alternative<HeifAux>(projected.values[a.property_index-1]);
@@ -105,11 +149,13 @@ Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,s
     const auto* m=projected.graph.items.find(id);const auto* a=projected.graph.items.find(alpha);
     auto mp=select_heif_image_properties(projected,id,m->type==grid);
     auto ap=select_heif_image_properties(projected,alpha,a->type==grid);
+    if(ap.icc)defer("HEIF alpha ICC");
     if(!ap.transforms.empty())defer("HEIF opacity-local transforms pending");
     if(mp.spatial->width!=ap.spatial->width||mp.spatial->height!=ap.spatial->height)
         defer("HEIF alpha geometry mismatch");
     auto main=layer(bytes,projected,id,false);
     auto im=hevc_to_bgra(main.samples,main.color);
+    heif_icc_to_srgb(im,bytes,main.props.icc);
     // Release color YUV before decoding auxiliary pixels.
     main.samples={};
     auto opacity=layer(bytes,projected,alpha,true);

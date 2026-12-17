@@ -21,14 +21,75 @@ int hevc_effective_qp(int luma,unsigned depth,unsigned component,int offset){
     if(q>=30&&q<=43)q=mapped[q-30];else if(q>43)q-=6;
     return q+off;
 }
-int hevc_inverse_quant(int level,unsigned qp,unsigned log,unsigned depth){
+// H.265 scaling_list_data. Only intra matrices can be used in a still IDR
+// picture. Size 3 signals matrix IDs 0 and 3, with no chroma 32x32 blocks.
+HevcWeights hevc_intra_weights(const HevcPicture& p){
+    constexpr std::array<std::uint8_t,64> intra{
+        16,16,16,16,17,18,21,24,
+        16,16,16,16,17,19,22,25,
+        16,16,17,18,20,22,25,29,
+        16,16,18,21,24,27,31,36,
+        17,17,20,24,30,35,41,47,
+        18,19,22,27,35,44,54,65,
+        21,22,25,31,41,54,70,88,
+        24,25,29,36,47,65,88,115};
+    HevcWeights out;
+    if(!p.sps.core.scaling_enabled)return out;
+    for(unsigned j=0;j<12;++j){
+        out.dc[j]=16;
+        if(j<3)out.values[j].fill(16);else out.values[j]=intra;
+    }
+    if(!p.pps.scaling_present&&!p.sps.core.scaling_present)return out;
+    const auto& list=p.pps.scaling_present?p.pps.scaling:p.sps.core.scaling;
+    if(list.size()!=20)throw std::runtime_error("HEVC incomplete scaling list");
+    unsigned pos=0;
+    for(unsigned s=0;s<4;++s)for(unsigned c=0;c<6;c+=s==3?3:1){
+        const auto& m=list[pos++];
+        if(m.size_id!=s||m.matrix_id!=c)throw std::runtime_error("HEVC scaling list order");
+        if(c>=3)continue;
+        unsigned j=3*s+c;
+        if(!m.explicit_mode){
+            if(m.pred_delta>c)throw std::runtime_error("HEVC scaling prediction");
+            if(m.pred_delta){
+                out.values[j]=out.values[j-m.pred_delta];out.dc[j]=out.dc[j-m.pred_delta];
+            }
+            continue;
+        }
+        unsigned n=s?8:4;
+        if(m.deltas.size()!=n*n||m.dc_minus8< -7||m.dc_minus8>247)
+            throw std::runtime_error("HEVC scaling coefficients");
+        if(s>1)out.dc[j]=unsigned(8+m.dc_minus8);
+        int v=s>1?int(out.dc[j]):8;
+        unsigned k=0;
+        for(unsigned diagonal=0;diagonal<2*n-1;++diagonal){
+            for(unsigned x=diagonal<n?0:diagonal+1-n;x<n&&x<=diagonal;++x){
+                v=(v+m.deltas[k++]+256)%256;
+                out.values[j][(diagonal-x)*n+x]=static_cast<std::uint8_t>(v);
+            }
+        }
+    }
+    return out;
+}
+unsigned HevcWeights::weight(unsigned c,unsigned log,unsigned index)const{
+    if(log<2||log>5||c>2||index>=(1u<<(2*log))||(log==5&&c))
+        throw std::runtime_error("HEVC scaling position");
+    unsigned j=(log-2)*3+c;
+    if(log<=3)return values[j][index];
+    if(!index)return dc[j];
+    const unsigned shift=log-3;
+    return values[j][((index>>(log+shift))<<3)+((index>>shift)&7)];
+}
+static int inverse_quant(int level,unsigned qp,unsigned log,unsigned depth,unsigned weight){
     int off=bd_offset(depth);
     if(level< -32768||level>32767||qp>unsigned(51+off)||log<2||log>5)throw std::runtime_error("HEVC inverse quant input");
     constexpr int scale[]={40,45,51,57,64,72};
     const unsigned shift=depth+log-5;
-    const std::int64_t factor=std::int64_t(scale[qp%6])*16*(std::int64_t(1)<<(qp/6));
+    const std::int64_t factor=std::int64_t(scale[qp%6])*weight*(std::int64_t(1)<<(qp/6));
     const auto value=floor_div(std::int64_t(level)*factor+(std::int64_t(1)<<(shift-1)),std::int64_t(1)<<shift);
     return int(std::clamp<std::int64_t>(value,-32768,32767));
+}
+int hevc_inverse_quant(int level,unsigned qp,unsigned log,unsigned depth){
+    return inverse_quant(level,qp,log,depth,16);
 }
 HevcQpState::HevcQpState(HevcQpConfig cfg):cfg_(cfg),previous_(cfg.slice_qp){
     check_qp(previous_,bd_offset(cfg.bit_depth));
@@ -42,6 +103,7 @@ void HevcQpState::consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,c
     constexpr int unset=1000;
     std::array<int,64> map;map.fill(unset);
     std::array<unsigned,2> origin{64,64};
+    if(cfg_.wpp&&ox==0)previous_=cfg_.slice_qp;
     int prediction=previous_,current=previous_;bool coded=false;
     for(const auto& cu:ctu.cus){
         const auto& c=cu.syntax;
@@ -66,7 +128,12 @@ void HevcQpState::consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,c
                     oy+(comp?2*tu.syntax.chroma_y:tu.syntax.y),residual->last.log2_size,
                     unsigned(hevc_effective_qp(current,cfg_.bit_depth,comp,offset)),current,{}};
                 block.coefficients.reserve(residual->coefficients.size());
-                for(int v:residual->coefficients)block.coefficients.push_back(hevc_inverse_quant(v,block.effective_qp,block.log2_size,cfg_.bit_depth));
+                unsigned i=0;
+                for(int v:residual->coefficients){
+                    unsigned w=cfg_.weights?cfg_.weights->weight(comp,block.log2_size,i):16;
+                    block.coefficients.push_back(inverse_quant(v,block.effective_qp,block.log2_size,cfg_.bit_depth,w));
+                    ++i;
+                }
                 callback(block);
             }
         }
@@ -80,8 +147,10 @@ void HevcQpState::consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,c
 HevcSliceSummary inspect_hevc_dequant_slice(const HevcPicture& p,const HevcDequantConsumer& consumer){
     if(p.slices.size()!=1)throw std::runtime_error("HEVC QP slice scope");
     const auto& h=p.slices.front().header;const auto& x=p.sps.core.prefix;
+    const auto weights=hevc_intra_weights(p);
     HevcQpState state({h.qp,p.pps.cb_offset+h.cb_delta,p.pps.cr_offset+h.cr_delta,x.luma_depth,
-                       x.ctb_log2,x.min_cb_log2,p.pps.qp_delta_depth,p.pps.cu_qp_delta});
+                       x.ctb_log2,x.min_cb_log2,p.pps.qp_delta_depth,p.pps.cu_qp_delta,p.pps.wpp,
+                       p.sps.core.scaling_enabled?&weights:nullptr});
     return inspect_hevc_integrated_slice(p,[&](unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu){state.consume(ox,oy,ctu,consumer);});
 }
 }

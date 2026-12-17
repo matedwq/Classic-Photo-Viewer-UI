@@ -46,8 +46,10 @@ HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcRecon
         plane.samples.assign(std::size_t(plane.width)*plane.height,unavailable);
     }
     if(deblock)*deblock=HevcDeblockMap(x.width,x.height,x.luma_depth);
+    const auto weights=hevc_intra_weights(p);
     HevcQpState qp({h.qp,p.pps.cb_offset+h.cb_delta,p.pps.cr_offset+h.cr_delta,x.luma_depth,
-                       x.ctb_log2,x.min_cb_log2,p.pps.qp_delta_depth,p.pps.cu_qp_delta});
+                       x.ctb_log2,x.min_cb_log2,p.pps.qp_delta_depth,p.pps.cu_qp_delta,p.pps.wpp,
+                       p.sps.core.scaling_enabled?&weights:nullptr});
     out.syntax=inspect_hevc_integrated_slice(p,[&](unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu){
         if(consume_ctu)consume_ctu(ox,oy,ctu);
         // Reuse the qualified QP engine once per CTU, then consume its output

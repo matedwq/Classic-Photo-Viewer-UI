@@ -249,6 +249,7 @@ void heif(ImageProperties& p,B b,unsigned dw,unsigned dh){
     bool grid=item->type==fourcc('g','r','i','d');
     if(!grid&&item->type!=fourcc('h','v','c','1'))return;
     p.add(F::format,"HEIF / HEIC");basic(p,F::primary_item,id);
+    project_heif_sdr(h,id);
     auto alpha=select_heif_alpha(h,id);
     p.add(F::alpha,alpha?"Auxiliary alpha":"None");
     if(alpha){
@@ -317,6 +318,7 @@ void heif(ImageProperties& p,B b,unsigned dw,unsigned dh){
         if(first->chroma_format==1){p.add(F::color_model,"YCbCr");p.add(F::chroma,"4:2:0");}
         if(first->profile_space==0&&first->profile_idc)basic(p,F::codec_profile,first->profile_idc);
     }
+    if(props.icc)p.add(F::profile,"ICC profile embedded");
     if(props.nclx){
         p.add(F::profile,"nclx");p.add(F::color_range,props.nclx->full_range?"Full":"Limited");
         if(props.nclx->matrix!=2)basic(p,F::color_matrix,props.nclx->matrix);

@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.0.7
+# Classic Photo Viewer UI 0.0.7.1
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,28 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF, JPEG XL and **DNG**.
 Format detection uses the input signature, independently of the filename.
+
+### HEIC compatibility in 0.0.7.1
+
+The viewer opens additional iPhone HEIC photographs, including supported
+grids with a shared Display P3 profile. The HEVC decoder handles single-slice
+IDR pictures with one wavefront (WPP) entropy stream per coding tree row.
+It restores the row contexts, resets quantization prediction at row
+boundaries and applies default or explicit intra scaling matrices from
+the sequence or picture parameter set.
+
+The viewer converts supported RGB matrix/TRC ICC profiles with D50 XYZ
+connection space to sRGB. This includes the Apple Display P3 profile tested
+with this release. The same transform runs on Explorer thumbnails. For
+recognized Apple HDR gain maps with a monochrome HEVC auxiliary item, the
+viewer displays the base SDR photograph. It keeps straight transparency
+separate from the HDR enhancement. Image orientation, the original HEIC
+file and its embedded metadata are preserved.
+
+This is SDR display. The viewer does not reconstruct HDR highlights from
+the gain map. ICC LUT profiles, unrecognized auxiliary dependencies,
+HEVC internal tile partitions and multiple slices remain outside this
+release. A supported HEIF grid may contain many separate HEVC images.
 
 ### Digital Negative (DNG) in 0.0.7
 
@@ -184,8 +206,8 @@ The provider preserves aspect ratio, supported orientation and transparency.
 It applies native HEIF/AVIF presentation transforms and returns premultiplied
 BGRA with the correct alpha declaration. It never enlarges the selected image;
 the shorter dimension is rounded to an integer and no padding is added.
-Thumbnail color support follows the native decoder's supported scope; this
-does not add ICC color management or HDR tone mapping.
+Thumbnail color follows the native decoder, including the supported HEIC
+RGB matrix profiles and SDR base-image presentation.
 
 ### Thumbnail paths
 
@@ -350,11 +372,11 @@ accompanies those numeric tables.
 > the Software, and to permit persons to whom the Software
 > is furnished to do so, subject to the following
 > conditions:
-> 
+>
 > The above copyright notice and this permission notice
 > shall be included in all copies or substantial portions
 > of the Software.
-> 
+>
 > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
 > ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
 > TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A

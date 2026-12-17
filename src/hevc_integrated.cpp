@@ -81,20 +81,36 @@ HevcIntegratedCtu read_ctu(HevcCabac& a,SliceContexts& ctx,const HevcIntegratedC
 HevcIntegratedCtu read_hevc_integrated_first_ctu(HevcCabac& a,int slice_qp,const HevcIntegratedConfig& cfg){
     SliceContexts ctx(slice_qp);return read_ctu(a,ctx,cfg,nullptr,nullptr);
 }
-HevcSliceSummary read_hevc_integrated_slice(HevcCabac& a,int qp,const HevcIntegratedConfig& cfg,
-    const HevcCtuConsumer& consume){
+static HevcSliceSummary decode_rows(HevcCabac& a,int qp,const HevcIntegratedConfig& cfg,
+    const HevcCtuConsumer& consume,std::span<const HevcSubstream> streams,
+    std::span<const std::uint8_t> rbsp){
     const auto& x=cfg.ctu;
     if(!x.width||!x.height||x.width>30000||x.height>30000||x.ctb_log2<3||x.ctb_log2>6)
         throw std::runtime_error("HEVC slice geometry");
     unsigned side=1u<<x.ctb_log2,cols=(x.width+side-1)/side,rows=(x.height+side-1)/side;
-    SliceContexts ctx(qp);std::vector<Border> row(cols);HevcSliceSummary sum;
+    const bool wpp=!streams.empty();
+    if(wpp&&streams.size()!=rows)throw std::runtime_error("HEVC WPP row count");
+    SliceContexts ctx(qp),sync(qp);std::vector<Border> row(cols);HevcSliceSummary sum;
     for(unsigned cy=0;cy<rows;++cy)for(unsigned cx=0;cx<cols;++cx){
+        if(wpp&&cy&&cx==0){
+            const auto& part=streams[cy];
+            a=HevcCabac(rbsp.subspan(part.rbsp_offset,part.rbsp_size));
+            // Only the probability contexts cross rows. The arithmetic engine
+            // restarts. A single-column picture has no upper-right CTU.
+            ctx=cols>1?sync:SliceContexts(qp);
+        }
         HevcIntegratedConfig local=cfg;local.ctu.width=std::min(side,x.width-cx*side);
         local.ctu.height=std::min(side,x.height-cy*side);
         local.expect_end=cy+1==rows&&cx+1==cols;
         HevcIntegratedCtu v;
         try{v=read_ctu(a,ctx,local,cx?&row[cx-1]:nullptr,cy?&row[cx]:nullptr);}
         catch(const std::exception& e){throw std::runtime_error("CTU "+std::to_string(cx)+","+std::to_string(cy)+": "+e.what());}
+        if(wpp&&cx==1)sync=ctx;
+        if(wpp&&cx+1==cols&&cy+1<rows){
+            if(!a.terminate()||(a.bits_read()+7)/8!=streams[cy].rbsp_size)
+                throw std::runtime_error("HEVC WPP end_of_subset_one_bit");
+            sum.bits+=a.bits_read();
+        }
         ++sum.ctus;sum.end_flags+=unsigned(v.end_slice);sum.sao_left+=unsigned(v.prefix.merge_left);
         sum.sao_up+=unsigned(v.prefix.merge_up);sum.cus+=v.cus.size();sum.qgs+=v.qg_count;
         sum.qp_reads+=v.qp_reads;sum.coded_blocks+=v.coded_blocks;sum.nonzero+=v.nonzero;
@@ -102,9 +118,13 @@ HevcSliceSummary read_hevc_integrated_slice(HevcCabac& a,int qp,const HevcIntegr
         if(consume)consume(cx*side,cy*side,v);
         row[cx]={v.prefix,v.boundary};
     }
-    sum.bits=a.bits_read();
+    sum.bits+=a.bits_read();
     if(!a.finished()||sum.ctus!=cols*rows||sum.end_flags!=1)throw std::runtime_error("HEVC slice termination");
     return sum;
+}
+HevcSliceSummary read_hevc_integrated_slice(HevcCabac& a,int qp,const HevcIntegratedConfig& cfg,
+    const HevcCtuConsumer& consume){
+    return decode_rows(a,qp,cfg,consume,{},{});
 }
 namespace {
 HevcIntegratedConfig picture_config(const HevcPicture& p){
@@ -128,8 +148,9 @@ HevcSliceSummary inspect_hevc_integrated_slice(const HevcPicture& p,const HevcCt
     const auto& s=p.slices.front();const auto& h=s.header;
     if(!h.first||h.address||h.type!=2||s.first_ctb_ts||(!p.sps.core.sao&&(h.sao_luma||h.sao_chroma)))
         throw std::runtime_error("HEVC integrated slice header");
-    auto sub=map_hevc_substreams(s.nal,h);if(sub.size()!=1)throw std::runtime_error("HEVC slice subset");
+    auto sub=map_hevc_substreams(s.nal,h);if(!p.pps.wpp&&sub.size()!=1)throw std::runtime_error("HEVC slice subset");
     HevcCabac a(std::span<const std::uint8_t>(s.nal.rbsp).subspan(sub[0].rbsp_offset,sub[0].rbsp_size));
+    if(p.pps.wpp)return decode_rows(a,h.qp,picture_config(p),consume,sub,s.nal.rbsp);
     return read_hevc_integrated_slice(a,h.qp,picture_config(p),consume);
 }
 }

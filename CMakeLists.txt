@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
-project(ClassicPhotoViewer VERSION 0.0.7 LANGUAGES CXX)
-set(PROJECT_VERSION_TWEAK 0)
+project(ClassicPhotoViewer VERSION 0.0.7.1 LANGUAGES CXX)
+if(PROJECT_VERSION_TWEAK STREQUAL "")
+  set(PROJECT_VERSION_TWEAK 0)
+endif()
+set(CPV_PE_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_VERSION_PATCH}.${PROJECT_VERSION_TWEAK}")
 configure_file(src/version.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/version.hpp" @ONLY)
 include_directories("${CMAKE_CURRENT_BINARY_DIR}/generated")
 # Native x64 (AMD64 / x86-64), not Win32/x86 or ARM64.
@@ -41,7 +44,7 @@ else()
   set_source_files_properties(src/jpeg_idct.cpp src/jpeg_color.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 set(CPV_JXL src/jxl.cpp src/jxl_coding.cpp src/jxl_modular.cpp src/jxl_vardct.cpp src/jxl_transform.cpp src/jxl_display.cpp)
-target_sources(cpv_codec PRIVATE src/controls.cpp src/dng.cpp src/raw.cpp src/raw_jpeg.cpp ${CPV_JXL})
+target_sources(cpv_codec PRIVATE src/controls.cpp src/heif_icc.cpp src/dng.cpp src/raw.cpp src/raw_jpeg.cpp ${CPV_JXL})
 target_include_directories(cpv_codec PUBLIC src)
 if(MSVC)
   target_compile_options(cpv_codec PRIVATE /W4 /utf-8)
@@ -158,7 +161,7 @@ if(WIN32)
   set(CPV_INSTALL_PAYLOAD_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/install_embedded_payload.hpp")
   add_custom_command(OUTPUT "${CPV_INSTALL_PAYLOAD_HEADER}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>"
-    COMMAND $<TARGET_FILE:cpv_embed_install_payload> $<TARGET_FILE:ClassicPhotoViewer> "${CPV_INSTALL_PAYLOAD_HEADER}" "${PROJECT_VERSION}.0" $<TARGET_FILE:ClassicPhotoThumbnail>
+    COMMAND $<TARGET_FILE:cpv_embed_install_payload> $<TARGET_FILE:ClassicPhotoViewer> "${CPV_INSTALL_PAYLOAD_HEADER}" "${CPV_PE_VERSION}" $<TARGET_FILE:ClassicPhotoThumbnail>
     DEPENDS ClassicPhotoViewer ClassicPhotoThumbnail cpv_embed_install_payload
     VERBATIM)
   add_custom_target(cpv_install_payload DEPENDS "${CPV_INSTALL_PAYLOAD_HEADER}")
