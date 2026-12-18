@@ -1,4 +1,5 @@
 #include "av1_tile_prefix.hpp"
+#include "av1_inter.hpp"
 #include "av1_coeff_scan.hpp"
 #include <algorithm>
 namespace cpv {
@@ -39,7 +40,8 @@ bool Av1TilePrefixReader::next(const ResidualReader& residual,const RestorationV
             throw std::runtime_error("AV1 missing tile prediction neighbor");
         Av1LeafPrefix p;p.geometry=l;
         p.block=blocks_.read(d_,l);
-        p.modes=read_av1_intra_modes(d_,modes_,s_,f_,p.block,r,c,a.mode,b.mode);
+        if(video_)video_->modes(d_,p,modes_,s_,f_,a.mode,b.mode);
+        else p.modes=read_av1_intra_modes(d_,modes_,s_,f_,p.block,r,c,a.mode,b.mode);
         p.smooth_y=smooth_mode(a.mode)||smooth_mode(b.mode);
         if(p.modes.has_chroma){
             const unsigned cx=(c-c0_)>>s_.sx,cy=(r-sr_)>>s_.sy;
@@ -54,6 +56,8 @@ bool Av1TilePrefixReader::next(const ResidualReader& residual,const RestorationV
             p.displacement=av1_intrabc_add(p.predictor,read_av1_intrabc_difference(d_,dv_));
             if(!av1_intrabc_valid(g,p.displacement))throw std::runtime_error("AV1 invalid IntraBC source");
             p.modes.y_mode=0;p.modes.uv_mode=0;
+        }
+        if(p.reference||p.modes.use_intrabc){
             std::vector<unsigned> aw,lh;
             if(r!=r0_)for(unsigned x=0;x<l.visible_width;++x)aw.push_back(above_[c-c0_+x].var_tx);
             if(c!=c0_)for(unsigned y=0;y<l.visible_height;++y)lh.push_back(left_[r-sr_+y].var_tx);
@@ -79,7 +83,7 @@ bool Av1TilePrefixReader::next(const ResidualReader& residual,const RestorationV
             const unsigned ch=std::max(1u,l.visible_height>>s_.sy);
             if(cx+cw>smooth_uv_above_.size()||cy+ch>smooth_uv_left_.size())
                 throw std::runtime_error("AV1 chroma smooth context bounds");
-            const std::uint8_t v=!p.modes.use_intrabc&&smooth_mode(p.modes.uv_mode);
+            const std::uint8_t v=!p.reference&&!p.modes.use_intrabc&&smooth_mode(p.modes.uv_mode);
             std::fill_n(smooth_uv_above_.begin()+cx,cw,v);
             std::fill_n(smooth_uv_left_.begin()+cy,ch,v);
         }
@@ -92,7 +96,7 @@ bool Av1TilePrefixReader::next(const ResidualReader& residual,const RestorationV
                 if(n.decoded)throw std::runtime_error("AV1 duplicate IntraBC MI record");
                 n={true,p.modes.use_intrabc!=0,l.width,l.height,p.displacement};
             }
-        if(p.modes.use_intrabc){
+        if(p.reference||p.modes.use_intrabc){
             // Intra tx_depth uses nominal inter block dimensions; txfm_split
             // uses actual neighboring TX dimensions, or nominal dimensions on skip.
             e.end=r+l.visible_height;e.tx=l.width*4;

@@ -124,6 +124,7 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
         const auto enhancement=std::find_if(out.obus.begin(),out.obus.end(),[](const auto& o){return o.spatial_id!=0;});
         if(enhancement==out.obus.end()||enhancement->type!=6||enhancement->spatial_id!=1||
            enhancement->temporal_id||enhancement+1!=out.obus.end())unsupported("AVIF spatial layer layout");
+        out.enhancement.assign(out.data.begin()+enhancement->offset,out.data.end());
         out.data.resize(enhancement->offset);
         out.obus.pop_back();out.base_preview=true;
     }

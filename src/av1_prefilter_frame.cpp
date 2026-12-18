@@ -1,4 +1,5 @@
 #include "av1_prefilter_frame.hpp"
+#include "av1_inter.hpp"
 #include "av1_wiener.hpp"
 #include "av1_sgr.hpp"
 #include "av1_superres.hpp"
@@ -116,7 +117,7 @@ void av1_deblock_frame(Av1PrefilterFrame& frame,std::vector<Av1DeblockBoundary> 
 namespace {
 Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,std::vector<Av1CdefBlock>* cdef_blocks=nullptr,
     Av1RestorationStripes* stripes=nullptr,bool* grain_pending=nullptr,
-    Av1GrainHeader* grain=nullptr,bool allow_superres=false){
+    Av1GrainHeader* grain=nullptr,bool allow_superres=false,Av1VideoFrame* video=nullptr){
     const auto obus=parse_av1_obus(data);
     const Av1Obu* seq=nullptr;const Av1Obu* frame=nullptr;
     for(const auto& o:obus){
@@ -127,11 +128,12 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
     if(frame->temporal_id||frame->spatial_id)throw Av1FrameUnsupported("AV1 prefilter layer selection deferred");
     const auto s=parse_av1_sequence(data.subspan(seq->payload_offset,seq->payload_size));
     const auto payload=data.subspan(frame->payload_offset,frame->payload_size);
-    const auto f=parse_av1_frame_prefix(payload,s);
+    const auto f=video?video->geometry:parse_av1_frame_prefix(payload,s);
     if(grain_pending&&f.use_superres&&!allow_superres)throw Av1FrameUnsupported("AV1 native raster super-resolution deferred");
     const auto t=parse_av1_tile_layout(payload,s,f);
     const auto q=parse_av1_quantization(payload,s,f,t);
-    const auto fh=parse_av1_filter_header(payload,s,f,q);
+    const auto fh=parse_av1_filter_header(payload,s,f,q,video&&video->inter);
+    if(video)video->prepare(t,q,fh);
     // Entropy and reconstruction stay tile-local; the assembled coded
     // frame is deblocked and CDEF-filtered before any horizontal resize.
     const auto g=parse_av1_grain_header(payload,s,f,fh,frame->type);
@@ -153,6 +155,7 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
     for(const auto& group:groups)for(const auto& v:group.tiles){
         Av1RangeDecoder decoder(data.subspan(v.offset,v.size),!f.disable_cdf);
         Av1TileResidualReader reader(decoder,s,f,q,fh,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
+        if(video)video->begin(reader);
         Av1TileReconstruction tile(s,f,q,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
         unsigned last_row=~0u,last_col=~0u;
         while(reader.next([&](const Av1LeafPrefix& l,const Av1ResidualUnit& u){
@@ -163,6 +166,7 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
         },restoration)){}
 
         tile.finish();decoder.finish();
+        if(video)video->finish(reader);
         result.add(v,tile);
     }
     auto frame_result=result.finish();
@@ -244,10 +248,10 @@ Av1PrefilterFrame decode_av1_cdef_frame(std::span<const std::uint8_t> data){
     return av1_cdef_frame(decode_av1_cdef_input(data));
 }
 namespace {
-Av1RestorationInput restoration_input(std::span<const std::uint8_t> data,bool* grain_pending=nullptr,Av1GrainHeader* grain=nullptr,bool allow_superres=false){
+Av1RestorationInput restoration_input(std::span<const std::uint8_t> data,bool* grain_pending=nullptr,Av1GrainHeader* grain=nullptr,bool allow_superres=false,Av1VideoFrame* video=nullptr){
     Av1RestorationInput out;Av1CdefInput input;
     Av1RestorationStripes stripes;
-    input.raster=decode_frame(data,true,&input.blocks,&stripes,grain_pending,grain,allow_superres);
+    input.raster=decode_frame(data,true,&input.blocks,&stripes,grain_pending,grain,allow_superres,video);
     out.wiener=std::move(stripes.wiener);out.sgr=std::move(stripes.sgr);
     out.cdef=av1_cdef_frame(input);out.deblocked=std::move(input.raster);
     if(out.cdef.frame.use_superres){
@@ -481,6 +485,10 @@ Av1NativeRaster av1_compact_raster(Av1PrefilterFrame frame,bool grain_pending){
         z.samples=std::move(a.pixels);
     }
     return dst;
+}
+Av1NativeRaster decode_av1_video_frame(std::span<const std::uint8_t> data,Av1VideoFrame& frame){
+    const auto input=restoration_input(data,nullptr,nullptr,false,&frame);
+    return av1_compact_raster(av1_restored_frame(input),false);
 }
 Av1NativeRaster decode_av1_native_raster(std::span<const std::uint8_t> data,Av1RasterMode mode){
     if(mode!=Av1RasterMode::display&&mode!=Av1RasterMode::ungrained_reference)

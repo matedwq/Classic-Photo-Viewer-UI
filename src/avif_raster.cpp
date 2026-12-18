@@ -1,4 +1,5 @@
 #include "avif_raster.hpp"
+#include "av1_inter.hpp"
 #include "avif_transform.hpp"
 #include "av1_color.hpp"
 #include "heif_icc.hpp"
@@ -342,7 +343,7 @@ Layer select_layer(Context& c,std::uint32_t id,bool opacity){
             layer.coded.emplace(tile,std::move(coded));
         }
         const auto& coded=layer.coded.at(tile);
-        charge(c.coded_work,coded.item.data.size(),byte_budget,"AVIF aggregate coded decode work budget");
+        charge(c.coded_work,coded.item.data.size()+coded.item.enhancement.size(),byte_budget,"AVIF aggregate coded decode work budget");
         charge(c.plane_work,plane_bytes(coded.item.width,coded.item.height,coded.headers.sequence),byte_budget,
                "AVIF aggregate native plane work budget");
     }
@@ -572,10 +573,21 @@ Plan plan(Bytes bytes,std::uint32_t selected=0,bool display=false){
     account(p.color);if(p.alpha)account(*p.alpha);
     return p;
 }
-Av1NativeRaster decode_layer(const Layer& layer,unsigned workers=1){
+Av1NativeRaster enhanced(const AvifPrimary& item,unsigned width,unsigned height){
+    auto data=item.data;
+    data.insert(data.end(),item.enhancement.begin(),item.enhancement.end());
+    Av1Video decoder;
+    auto picture=decoder.decode(data,true);
+    const auto& r=picture->raster;
+    if(r.planes[0].width!=width||r.planes[0].height!=height||r.sequence.depth!=item.config.depth||
+       r.sequence.mono!=item.config.monochrome)unsupported("AVIF spatial layer format");
+    return r;
+}
+Av1NativeRaster decode_layer(const Layer& layer,unsigned workers=1,bool upgrade=false){
     if(!layer.grid){
         const auto& coded=layer.coded.at(layer.id);
-        auto raster=decode_avif_item_raster(coded.item);
+        auto raster=upgrade&&!coded.item.enhancement.empty()
+            ?enhanced(coded.item,coded.item.width,coded.item.height):decode_avif_item_raster(coded.item);
         set_color(raster.sequence,coded.color);return raster;
     }
     const auto& first=layer.coded.at(layer.tiles.front());
@@ -597,16 +609,16 @@ Av1NativeRaster decode_layer(const Layer& layer,unsigned workers=1){
     }
     return assembler.finish();
 }
-Image render(const Plan& p,Bytes bytes={},unsigned workers=1){
+Image render(const Plan& p,Bytes bytes={},unsigned workers=1,bool upgrade=false){
     // Do not retain native color planes while decoding the independent alpha
     // layer. Grid tile work is bounded independently.
-    auto image=av1_to_bgra(decode_layer(p.color,workers),!bytes.empty(),0,workers);
+    auto image=av1_to_bgra(decode_layer(p.color,workers,upgrade),!bytes.empty(),0,workers);
     if(!bytes.empty())for(const auto& color:p.color.props.colors)
         if(color.type==fourcc('p','r','o','f')||color.type==fourcc('r','I','C','C')){
             heif_icc_to_srgb(image,bytes,&color,workers,true);break;
         }
     if(p.alpha){
-        auto alpha=decode_layer(*p.alpha,workers);
+        auto alpha=decode_layer(*p.alpha,workers,upgrade);
         if(!alpha.sequence.mono||alpha.plane_count!=1)
             bad("AVIF invalid decoded alpha format");
         auto& plane=alpha.planes[0];
@@ -685,6 +697,13 @@ Image decode_avif_grid_reduced(Bytes b,unsigned edge,unsigned workers){
 }
 Image decode_avif_for_display(Bytes b,bool* base_preview,unsigned workers){
     auto p=plan(b,0,true);
+    if(p.info.base_preview&&!p.color.grid&&(!p.alpha||!p.alpha->grid)){
+        try{
+            auto image=render(p,b,workers,true);
+            if(base_preview)*base_preview=false;
+            return image;
+        }catch(const std::runtime_error&){ /* Retry both layers at the same base quality. */ }
+    }
     if(base_preview)*base_preview=p.info.base_preview;
     return render(p,b,workers);
 }

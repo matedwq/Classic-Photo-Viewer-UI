@@ -1,5 +1,6 @@
 #include "avif_playback.hpp"
 #include "av1_color.hpp"
+#include "av1_inter.hpp"
 #include "avif_raster.hpp"
 #include "avif_transform.hpp"
 #include "heif_icc.hpp"
@@ -10,7 +11,7 @@ namespace {
 using B = std::span<const std::uint8_t>;
 void require(bool ok) {
     if (!ok)
-        throw AvifUnsupported("AVIF independent frame track required");
+        throw AvifUnsupported("AVIF invalid or unsupported sample track");
 }
 unsigned get(B b, size_t p) {
     require(p <= b.size() && b.size() - p >= 4);
@@ -34,12 +35,12 @@ B child(B b, std::string_view type) {
     return found;
 }
 struct Track {
+    bool predictive{};
     std::vector<B> samples;
     std::vector<unsigned> delays;
     std::uint64_t plays{1}; // zero means indefinite
 };
-// Common nonfragmented AVIS. Prefer the primary poster if decoding a
-// sample would require a reference picture, composition reordering or edits.
+// Nonfragmented AVIS in presentation order. Sync indices are one-based.
 Track read_track(B bytes, B trak, B media, B mdat) {
     Track track;
     auto mdhd = child(media, "mdhd");
@@ -74,9 +75,15 @@ Track read_track(B bytes, B trak, B media, B mdat) {
     auto n = get(sizes, 8), fixed = get(sizes, 4);
     require(n >= 2 && n <= 1024);
     if (sync.data()) {
-        require(get(sync, 4) == n);
-        for (unsigned i = 0; i < n; ++i)
-            require(get(sync, 8 + 4 * i) == i + 1);
+        const auto count = get(sync, 4);
+        require(count && count <= n && get(sync, 8) == 1);
+        unsigned last = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            const auto index = get(sync, 8 + 4 * i);
+            require(index > last && index <= n);
+            last = index;
+        }
+        track.predictive = count < n;
     }
     auto entries = get(times, 4);
     require(entries <= n);
@@ -179,11 +186,21 @@ AvifPlayback::AvifPlayback(B b) {
     plays_ = color.plays;
     auto graph = parse_heif_properties(b);
     auto item = parse_avif_item(b, graph, info.primary_id);
+    Av1Video colors, masks;
+    auto decode = [&](Av1Video &video, const Track &track, size_t index) -> Av1NativeRaster {
+        if (!track.predictive)
+            return key(track.samples[index], info);
+        auto picture = video.decode(track.samples[index]);
+        const auto &r = picture->raster;
+        require(r.sequence.depth == info.depth && r.planes[0].width == info.width &&
+                r.planes[0].height == info.height);
+        return r;
+    };
     std::uint64_t work = 0;
     for (size_t i = 0; i < n; ++i) {
         work += color.samples[i].size() + (info.alpha ? alpha.samples[i].size() : 0);
         require(work <= 256 * 1024 * 1024);
-        auto raster = key(color.samples[i], info);
+        auto raster = decode(colors, color, i);
         auto &s = raster.sequence;
         require(s.mono == info.mono && s.sx == info.sx && s.sy == info.sy);
         s.primaries = info.color.primaries;
@@ -197,7 +214,7 @@ AvifPlayback::AvifPlayback(B b) {
                 break;
             }
         if (info.alpha) {
-            auto mask = key(alpha.samples[i], info);
+            auto mask = decode(masks, alpha, i);
             require(mask.sequence.mono && mask.sequence.full_range);
             apply_avif_alpha(out, mask.planes[0].samples, info.width, info.height, info.depth);
         }

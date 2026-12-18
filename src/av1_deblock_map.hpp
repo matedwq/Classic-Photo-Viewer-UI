@@ -13,7 +13,7 @@ struct Av1DeblockBoundary {
 // Frame-wide 4x4 TX ownership. Tiles supply native decoded TX in any tile
 // order; no filtering here. All cells must be present before edge enumeration.
 class Av1DeblockMap {
-    struct Cell {unsigned origin_x{},origin_y{},w{},h{};unsigned lv{},lh{};};
+    struct Cell {unsigned origin_x{},origin_y{},w{},h{};unsigned lv{},lh{};bool skipped_inter{};unsigned block_x{},block_y{};};
     struct Plane {unsigned w{},h{};std::vector<Cell> cells;};
     Av1Sequence s_;Av1FramePrefix f_;Av1Quantization q_;Av1FilterHeader h_;
     std::array<Plane,3> planes_;

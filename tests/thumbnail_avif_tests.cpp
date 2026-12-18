@@ -2,6 +2,7 @@
 #include "avif_raster.hpp"
 #include "avif_playback.hpp"
 #include "av1_color.hpp"
+#include "av1_inter.hpp"
 #include "extra_formats.hpp"
 #include "thumbnail_avif_fixtures.hpp"
 #include <algorithm>
@@ -57,6 +58,27 @@ void pixels(const cpv::Image& image,unsigned width,unsigned height,bool opacity=
         check(image.pixels[p]==expected&&image.pixels[p+1]==expected&&image.pixels[p+2]==expected&&image.pixels[p+3]==(opacity?expected:255),"independent lossless grayscale/alpha values");}
 }
 void playback(){
+    // Synthetic 32x24 full-range gray planes at 6 Hz, lossless AV1,
+    // GOP 10. Only the first temporal unit has a sequence header.
+    const B coded{
+        18,0,10,9,0,0,0,2,39,238,109,124,213,50,11,16,
+        0,128,0,0,65,232,194,86,96,128,18,0,50,12,48,3,
+        192,128,0,0,70,128,4,0,140,112,18,0,50,17,48,4,
+        1,4,0,0,122,0,16,0,0,2,102,189,29,96,116,18,
+        0,50,12,48,6,2,8,128,0,70,128,4,0,141,192,18,
+        0,50,12,48,9,196,13,16,0,70,128,4,0,140,112};
+    const unsigned offsets[]{0,26,42,63,79,95};
+    cpv::Av1Video video;
+    auto units=std::span<const std::uint8_t>(coded);
+    for(unsigned i=0;i<5;++i){
+        auto pic=video.decode(units.subspan(offsets[i],offsets[i+1]-offsets[i]));
+        const auto& gray=pic->raster.planes[0];
+        check(gray.width==32&&gray.height==24&&gray.samples.size()==768&&
+              std::all_of(gray.samples.begin(),gray.samples.end(),[&](auto v){return v==(i<2?35:45);}),
+              "AV1 predictive sample pixels");
+    }
+    rejects([&]{cpv::Av1Video fresh;fresh.decode(units.subspan(26,16));},"orphan AV1 prediction");
+    rejects([&]{cpv::Av1Video fresh;fresh.decode(units.first(25));},"short AV1 keyframe");
     const auto master=item(1,0);
     auto bytes=container({master});bytes[11]='s';
     B data=master.data;append(data,master.data);
@@ -91,7 +113,7 @@ void playback(){
     check(twice.advance()&&twice.advance()&&twice.index()==0&&twice.completed_plays()==1,"AVIS co64 loop");
     check(twice.advance()&&!twice.advance()&&twice.finished()&&twice.completed_plays()==2,"AVIS finite repeat");
     rejects([&]{cpv::AvifPlayback p(movie(offset-1,false));},"AVIS sample outside mdat");
-    rejects([&]{cpv::AvifPlayback p(movie(offset,true));},"AVIS unsupported inter frames");
+    rejects([&]{cpv::AvifPlayback p(movie(offset,true));},"AVIS prediction needs a video sequence header");
     pixels(cpv::decode_avif_for_display(movie(offset,true)),32,24);
     auto raw=cpv::decode_extra(master.data);
     pixels(raw,32,24);

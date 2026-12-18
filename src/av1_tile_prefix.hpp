@@ -4,6 +4,8 @@
 #include "av1_intrabc.hpp"
 #include "av1_var_tx.hpp"
 namespace cpv {
+struct Av1VideoFrame;
+struct Av1NativeRaster;
 struct Av1LeafPrefix {
     Av1PartitionLeaf geometry;
     Av1FirstBlock block;
@@ -13,6 +15,11 @@ struct Av1LeafPrefix {
     Av1FirstTxSize tx;
     Av1Displacement displacement{},predictor{};
     Av1VarTxResult inter_tx; // authoritative luma TX map for IntraBC
+    const Av1NativeRaster* reference{}; // borrowed until the current block has been reconstructed
+    unsigned ref_id{};
+    const Av1VideoFrame* overlap{};
+    bool global_mv{};
+    std::array<unsigned char,2> interpolation{};
     bool smooth_y{},smooth_uv{}; // neighbor context before this leaf updates it
 };
 // Keyframe tile prefix orchestration. Not a complete decoder.
@@ -20,12 +27,14 @@ struct Av1LeafPrefix {
 // Active IntraBC prefix includes displacement and variable TX. The caller
 // must supply a matching inter residual reader; no pixel reconstruction here.
 class Av1TilePrefixReader {
+    friend struct Av1SavedCdfs;
     struct Edge {
         unsigned end{},tx{},var_tx{},ny{},nu{};
         int mode{-1};
         std::array<std::uint16_t,8> y{},u{};
     };
     // Public palette routines accept unsigned spans; expand bounded edge records on demand.
+    Av1VideoFrame* video_{};
     Av1RangeDecoder& d_;
     Av1Sequence s_;Av1FramePrefix f_;Av1FilterHeader h_;
     unsigned r0_,r1_,c0_,c1_,sb_,sr_{};

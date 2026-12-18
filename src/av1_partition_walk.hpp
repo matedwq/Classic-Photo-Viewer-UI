@@ -19,6 +19,7 @@ struct Av1PartitionStats {
 // using the same decoder before traversal resumes. Synthetic callbacks are test only.
 // An exception invalidates the walker; a failed entropy stream cannot be resumed.
 class Av1PartitionWalker {
+    friend struct Av1SavedCdfs;
     struct Edge {unsigned end{},size{};};
     Av1PartitionCdfs bank_;
     unsigned r0_,r1_,c0_,c1_,sb_,r_,c_;
