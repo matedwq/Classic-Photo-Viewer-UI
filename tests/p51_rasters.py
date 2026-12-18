@@ -28,6 +28,39 @@ def generate(i, av1):
     def padded(b, multiple):
         return b + bytes(-len(b) % multiple)
     dims = f'{w} {h}\n'.encode()
+    # Integer and floating primary arrays, with the FITS bottom row first.
+    bits, code = ((8, 'B'), (16, 'h'), (32, 'i'), (64, 'q'), (-32, 'f'), (-64, 'd'))[i % 6]
+    planes = 3 if (i // 6) % 2 else 1
+    cards = ['SIMPLE  = T', f'BITPIX  = {bits}', f'NAXIS   = {3 if planes == 3 else 2}',
+             f'NAXIS1  = {w}', f'NAXIS2  = {h}']
+    if planes == 3:
+        cards.append('NAXIS3  = 3')
+    cards += ['BSCALE  = 2.0D0', 'BZERO   = -256', 'END']
+    header = ''.join(s.ljust(80) for s in cards).ljust(2880).encode()
+    full = bytes([0, 255]) + gray[2:]
+    channels = [full, full[::-1], full[1:]+full[:1]][:planes]
+    values = b''.join(pack('>' + code, sample) for channel in channels
+                      for row in reversed(rows(channel, w)) for sample in row)
+    expected = b''.join(bytes([r,g,b,255]) for r,g,b in zip(*(channels if planes == 3 else channels*3)))
+    yield 'fits', header + padded(values, 2880), expected
+    bits = 8 if i % 2 else 16
+    ctype = 'unsigned char' if bits == 8 else 'short'
+    words = [sum(int(not v) << j for j, v in enumerate(row[x:x+bits]))
+             for row in rows(mono, w) for x in range(0,w,bits)]
+    data = f'#define x_width {w}\n#define x_height {h}\nstatic {ctype} x_bits[] = {{'
+    yield 'xbm', (data + ', '.join(map(hex, words)) + '};').encode(), grayscale(mono)
+    lines = [f'{w} {h} 2 1', '. c #000000', 'o c #ffffff']
+    lines += [''.join('o' if v else '.' for v in row) for row in rows(mono, w)]
+    if i % 2:
+        data = '! XPM2\n' + '\n'.join(lines) + '\n'
+    else:
+        data = '/* XPM */\nstatic char *icon[] = {\n"' + '",\n"'.join(lines) + '"};'
+    yield 'xpm', data.encode(), grayscale(mono)
+    color = bytes([i, 255-i, i*2])
+    svg = (f'<svg preserveAspectRatio="none" viewBox="0 0 {w} {h}" width="{w}" height="{h}">'
+           f'<g transform="translate(-1 -1)"><path fill="#{color.hex()}" '
+           f'd="M1 1h{w}v{h}h-{w}Z"/></g></svg>')
+    yield 'svg', svg.encode(), (color+b'\xff') * n
     yield 'pgm', b'P5\n' + dims + b'255\n' + gray, grayscale(gray)
     yield 'ppm', b'P6\n' + dims + b'65535\n' + b''.join(bytes([v, v]) for v in rgb), opaque
     yield 'pnm', b'P2\n' + dims + b'255\n' + b' '.join(str(v).encode() for v in gray), grayscale(gray)

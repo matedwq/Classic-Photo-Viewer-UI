@@ -2665,7 +2665,10 @@ jobs:
           required = {source / ('thumbnail_' + name + '.cpp') for name in ('core', 'admission', 'decode', 'avif')}
           required |= set(source.glob('jpeg*.cpp')) | set(source.glob('avif_*.cpp'))
           required |= {root / 'tests' / ('thumbnail_' + name + '_tests.cpp') for name in names}
-          assert len(required) == 18 and all(path.is_file() for path in required)
+          # P5.1 adds AVIF playback plus the native raster, RAW and SIMD paths.
+          required |= {source / name for name in ('extra_formats.cpp', 'svg.cpp', 'jxr.cpp',
+                                                   'canon_crw.cpp', 'camera_codec.cpp', 'pixel_ops.cpp')}
+          assert len(required) == 25 and all(path.is_file() for path in required)
           commands_path = root / 'build/avif-sanitized/compile_commands.json'
           checked = set()
           for row in json.loads(commands_path.read_text()):
