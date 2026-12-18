@@ -152,10 +152,16 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone)
         if(p==bytes.size())invalid("Thumbnail JPEG marker end");
         const auto marker=bytes[p++];
         if(marker==0xd9){done=true;break;}
-        // A second SOI or TEM in a broken scan ends the usable stream.
-        // Neither can introduce another scan in our decoder. Never search
-        // the tail for another image or let a budget error trigger recovery.
-        if(standalone&&result.scans&&(marker==0xd8||marker==1))break;
+        // A second SOI, TEM or reserved marker ends the usable stream.
+        // Our decoder stops at these markers and cannot enter another
+        // scan. Likewise, it can retain a complete progressive pass if
+        // the following DHT or SOS was interrupted. Leave validation to
+        // the decoder, with all preceding scans charged as usual.
+        if(standalone&&result.scans){
+            if(marker==0xd8||marker<0xc0)break;
+            if((marker==0xc4||marker==0xda)&&
+               (bytes.size()-p<2||u16(bytes,p,false)>bytes.size()-p))break;
+        }
         if(marker==0||marker==0xd8||marker==1||(marker>=0xd0&&marker<=0xd7))invalid("Thumbnail JPEG unexpected marker");
         const auto size=u16(bytes,p,false);if(size<2)invalid("Thumbnail JPEG segment length");
         const auto payload=at(bytes,p+2,size-2);p+=size;

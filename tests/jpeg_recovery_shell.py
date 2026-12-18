@@ -29,6 +29,9 @@ def cases():
     dc = segment(218, bytes((1, 1, 0, 0, 0, 0))) + bytes(8)
     ac = segment(218, bytes((1, 1, 0, 1, 5, 0))) + b"\xbf"  # ZRL exceeds band
     yield "progressive", prog + dc + ac, 64, True
+    yield "reserved", prog + dc + ac + b"\xff\x04\xfe\xff", 64, True
+    yield "interrupted-table", prog + dc + b"\xff\xc4\x00", 64, True
+    yield "interrupted-scan", prog + dc + ac[:7], 64, True
 
 
 def main():
