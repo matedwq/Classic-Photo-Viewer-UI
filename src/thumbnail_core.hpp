@@ -30,6 +30,8 @@ struct ThumbnailLimits {
     std::uint32_t output_edge=1024;
     std::uint32_t frames=64;
     std::uint32_t metadata_entries=4096;
+    // GIF and WebP index the container but decode only one frame.
+    std::uint32_t indexed_frames=4096;
 };
 struct ThumbnailCancellation {
     bool (*requested)(void*) noexcept=nullptr;
@@ -62,7 +64,9 @@ public:
     virtual ThumbnailReadResult read(std::span<std::uint8_t> output)=0;
 };
 // Reads the supplied stream only. A lying size/count, no-progress read, early
-// EOF, growing stream, or extra data beyond the budget fails explicitly.
+// EOF, growing stream, or extra data beyond the budget fails explicitly
+// for full snapshots. Known oversized TIFF-family RAW files allow a
+// bounded prefix through the selected camera JPEG.
 std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
     const ThumbnailLimits& limits={},ThumbnailCancellation cancellation={});
 } // namespace cpv

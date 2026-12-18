@@ -361,6 +361,7 @@ void replace_file(const fs::path& destination,const fs::path& staged,bool exists
 // installation directory. Neither the name nor PE metadata proves ownership.
 void cleanup_old_providers(const fs::path& root,const State& previous,RetiredProviders& retired) noexcept {
     static constexpr std::string_view released[]{
+        "f132be14f971236479a5fb812714adfefb27f32a6a75132414b2f8daed18f326", // 0.0.8
         "5e0e0450335d81d5c3fb9cb38eec8436634823ee574b70b9a0d6d0ca164f445a", // 0.0.7.4
         "0e8e9faa23dafe730c4eb07285f75aab9449848336faa162e73979fced846d81", // 0.0.7.3
         "5eeac344ed4b4733e7ef78c2837547e6747f76e52e50512705ea4e1496f607e6", // 0.0.7.2
@@ -472,6 +473,9 @@ std::vector<RegistryRecord> registration(const fs::path& root,const Version& ver
     if(components&thumbnail_component){
         const auto key=thumbnail_class_key();str(key,L"",L"Classic Photo Viewer Thumbnail Provider");
         str(key+L"\\InprocServer32",L"",(root/fs::path(thumbnail_filename)).native());str(key+L"\\InprocServer32",L"ThreadingModel",L"Apartment");
+        // Explorer can resolve the active file class before the extension.
+        // Only register under our own ProgID. Keep foreign extension slots intact.
+        if(associations&&version>=Version{0,0,8,1})str(thumbnail_key(prog_id),L"",thumbnail_clsid);
         for(const auto& extension:extensions)str(thumbnail_key(extension),L"",thumbnail_clsid);
     }
     return values;
@@ -549,7 +553,7 @@ void validate_journal_scope(const Journal& j,const fs::path& root,const std::opt
     if(portable){if(j.files.size()!=1||j.files[0].name!=*portable||!j.registry.empty()||!j.created_keys.empty())fail("Portable update journal exceeds its file scope");}
     else {
         for(const auto& f:j.files)if(f.name!=viewer_filename&&f.name!=setup_filename&&f.name!=uninstall_filename&&f.name!=thumbnail_filename&&f.name!=state_filename)fail("Recovery journal contains an unrelated file");
-        auto allowed=registration(root,Version{},std::string(32,'0'),true,viewer_component|thumbnail_component,thumbnail_extensions(false));
+        auto allowed=registration(root,Version{0,0,8,1},std::string(32,'0'),true,viewer_component|thumbnail_component,thumbnail_extensions(false));
         allowed.push_back({application_key,state_value,{}});
         std::set<std::wstring> keys;
         for(const auto& r:allowed){keys.insert(r.key);for(std::size_t p=r.key.find(L'\\',9);p!=std::wstring::npos;p=r.key.find(L'\\',p+1))keys.insert(r.key.substr(0,p));}

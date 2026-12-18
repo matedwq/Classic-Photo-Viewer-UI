@@ -434,13 +434,22 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
             basic(p,F::orientation,j.orientation);
             source(p,j.width,j.height,dw,dh);
         }else if(match(b,0,"BM")){
-            if(b.size()<54||number(b,14,4,true)<40||number(b,26,2,true)!=1)return p;
-            auto w=number(b,18,4,true),raw=number(b,22,4,true),d=number(b,28,2,true);
-            if(!w||w>0x7fffffffu||!raw||raw==0x80000000u||(d!=24&&d!=32)||number(b,30,4,true))return p;
+            if(b.size()<26)return p;
+            auto dib=number(b,14,4,true);
+            const bool core=dib==12;
+            if((!core&&(b.size()<54||dib<40))||number(b,core?22:26,2,true)!=1)return p;
+            auto w=number(b,18,core?2:4,true),raw=number(b,core?20:22,core?2:4,true);
+            auto d=number(b,core?24:28,2,true),mode=core?0:number(b,30,4,true);
+            if(!w||w>0x7fffffffu||!raw||raw==0x80000000u||mode>6||mode==4||mode==5)return p;
             auto h=(raw&0x80000000u)?0u-raw:raw;
-            p.add(F::format,"BMP");p.add(F::codec,"BI_RGB");p.add(F::compression,"Uncompressed");
-            p.add(F::color_model,"RGB");p.add(F::bit_depth,"8 bits per color sample");basic(p,F::stored_bits,d);
-            p.add(F::alpha,"None");source(p,w,h,dw,dh);
+            const bool masks=mode==3||mode==6;
+            p.add(F::format,"BMP");p.add(F::codec,mode==1?"BI_RLE8":mode==2?"BI_RLE4":masks?"BI_BITFIELDS":"BI_RGB");
+            p.add(F::compression,mode==1||mode==2?"Run-length":"Uncompressed");
+            p.add(F::color_model,d<=8?"Indexed":"RGB");
+            if(!masks&&d!=16)p.add(F::bit_depth,"8 bits per color sample");
+            basic(p,F::stored_bits,d);
+            p.add(F::alpha,masks&&b.size()>=70&&(dib>=56||mode==6)&&number(b,66,4,true)?"Straight":"None");
+            source(p,w,h,dw,dh);
         }else if(b.size()>=2&&b[0]==255&&b[1]==216)jpeg(p,b,dw,dh);
         else if(match(b,0,std::string_view("\x89PNG\r\n\x1a\n",8)))png(p,b,dw,dh);
         else if(has_gif_signature(b)&&b.size()>=13){

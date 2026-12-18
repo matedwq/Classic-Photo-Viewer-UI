@@ -1,4 +1,6 @@
 #include "thumbnail_core.hpp"
+#include "cr2.hpp"
+#include "camera_raw.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -113,7 +115,39 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
         fail(ThumbnailFailure::budget,"Thumbnail input limit");
     std::uint64_t advertised=0;
     const bool known=stream.length(advertised);
-    if(known&&advertised>limits.input_bytes)fail(ThumbnailFailure::budget,"Thumbnail stream exceeds input limit");
+    if(known&&advertised>limits.input_bytes){
+        // Only read the prefix needed for a camera JPEG. The complete sensor
+        // is unnecessary. Keep the allocation and nested STA caps unchanged.
+        if(limits.input_bytes!=64ULL*1024*1024||advertised>256ULL*1024*1024)
+            fail(ThumbnailFailure::budget,"Thumbnail stream exceeds input limit");
+        stream.rewind();
+        std::vector<std::uint8_t> prefix;
+        auto read_to=[&](std::size_t end){
+            auto pos=prefix.size();
+            prefix.resize(end);
+            while(pos<end){
+                cancellation.check();
+                auto want=std::min<std::size_t>(65536,end-pos);
+                auto got=stream.read(std::span(prefix).subspan(pos,want));
+                if(!got.bytes||got.bytes>want||got.end)
+                    fail(ThumbnailFailure::stream,"Invalid thumbnail prefix read");
+                pos+=got.bytes;
+            }
+        };
+        read_to(16);
+        const bool canon=has_cr2_signature(prefix);
+        if(!canon&&!((prefix[0]=='I'&&prefix[1]=='I'&&prefix[2]==42&&!prefix[3])||
+                     (prefix[0]=='M'&&prefix[1]=='M'&&!prefix[2]&&prefix[3]==42)))
+            fail(ThumbnailFailure::budget,"Thumbnail stream exceeds input limit");
+        read_to(canon?65536:1024*1024);
+        std::uint64_t end;
+        try{end=canon?cr2_preview_end(prefix):camera_preview_end(prefix,limits.input_bytes);}
+        catch(const std::runtime_error&){fail(ThumbnailFailure::invalid,"Invalid camera preview directory");}
+        if(!end||end>limits.input_bytes)fail(ThumbnailFailure::budget,"No in-budget camera preview");
+        if(end>prefix.size())read_to(static_cast<std::size_t>(end));
+        cancellation.check();
+        return prefix;
+    }
     stream.rewind();
     std::vector<std::uint8_t> bytes;
     if(known)bytes.reserve(static_cast<std::size_t>(advertised));

@@ -43,6 +43,14 @@ Bytes decode_gif_lzw(View bytes,unsigned minimum,std::size_t expected){
     };
     if(code()!=clear)bad();
     for(;;){
+        // Some encoders emit EOI at the previous width if the very last
+        // pixel grows the dictionary. Accept only an exact terminal code.
+        if(out.size()==expected&&width>minimum+1&&next==(1u<<(width-1))&&
+           (bytes.size()-pos)*8+bits==width-1){
+            while(pos<bytes.size()){acc|=std::uint32_t(bytes[pos++])<<bits;bits+=8;}
+            if(acc==eoi)return out;
+            bad();
+        }
         const unsigned in=code();
         if(in==clear){next=eoi+1;width=minimum+1;old=4096;continue;}
         if(in==eoi){if(out.size()!=expected)bad();return out;}

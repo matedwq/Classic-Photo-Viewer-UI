@@ -464,7 +464,11 @@ struct Decoder {
             }
             if(display&&ns==ncomp&&mx+1==cols)fullRows=std::min(height,(my+1)*maxv*8);
         }
-        bits.align();
+        // Some COOLPIX files leave non-one fill bits in the final byte.
+        // Only discard them after every block of a complete standalone
+        // sequential image, immediately before EOI. Restarts remain strict.
+        if(tiff||ns!=ncomp||c.data.size()-c.p<2||c.data[c.p]!=255||c.data[c.p+1]!=0xd9)
+            bits.align();
         for(unsigned i=0;i<ns;++i)comp[order[i]].sequentialDone=true;
     }
     Image finishSequential(){

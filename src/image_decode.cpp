@@ -19,6 +19,41 @@ bool has_gif_signature(std::span<const std::uint8_t> b) noexcept{
     return b.size()>=6&&b[0]=='G'&&b[1]=='I'&&b[2]=='F'&&b[3]=='8'&&
            (b[4]=='7'||b[4]=='9')&&b[5]=='a';
 }
+Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview){
+    camera_preview=false;
+    try{return decode_image(b);}
+    catch(const std::runtime_error&){
+        if(camera_signature(b).empty()&&!has_cr2_signature(b)&&!has_dng_signature(b))throw;
+        auto d=embedded_camera_info(b);
+        // A tiny EXIF icon is not suitable for viewing.
+        if(std::max(d.width,d.height)<640||std::min(d.width,d.height)<240)throw;
+        // Large in-camera JPEGs can exceed the combined plane + BGRA
+        // budget. Use the validated reduced IDCT only in this labelled path.
+        unsigned scale=1;
+        Image image;
+        try{image=decode_jpeg(d.preview);}
+        catch(const std::runtime_error&){
+            if(std::uint64_t(d.width)*d.height<32u*1024*1024)throw;
+            scale=2;
+            image=decode_jpeg_reduced(d.preview,scale);
+        }
+        d.width=(d.width+scale-1)/scale;d.height=(d.height+scale-1)/scale;
+        if(image.width!=d.width||image.height!=d.height)throw;
+        camera_preview=true;
+        const auto o=d.orientation;
+        if(o==1)return image;
+        Image out{d.width,d.height,std::vector<std::uint8_t>(image.pixels.size())};
+        if(o>=5)std::swap(out.width,out.height);
+        for(unsigned y=0;y<d.height;++y)for(unsigned x=0;x<d.width;++x){
+            unsigned u=(o==2||o==3||o==7||o==8)?d.width-1-x:x;
+            unsigned v=(o==3||o==4||o==6||o==7)?d.height-1-y:y;
+            if(o>=5)std::swap(u,v);
+            std::copy_n(image.pixels.data()+4*(std::size_t(y)*d.width+x),4,
+                        out.pixels.data()+4*(std::size_t(v)*out.width+u));
+        }
+        return out;
+    }
+}
 Image decode_image(std::span<const std::uint8_t> b){
     if(has_jxl_signature(b))return decode_jxl(b);
     if(b.size()>=2){

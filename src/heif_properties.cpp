@@ -63,16 +63,18 @@ HeifProperties parse_heif_properties(Bytes bytes){
             }
         }
         if(!container||tables.empty())fail("HEIF incomplete iprp");
-        std::set<std::uint64_t> seen;
+        // Some writers split ipma across boxes with identical flags.
+        // Accept disjoint item lists only, retaining the global association cap.
+        std::set<std::uint32_t> associated;
         for(const auto& b:tables){
             Cursor c{payload(bytes,b)};const auto full=c.read(4);
             const auto version=full>>24,flags=full&0xffffffu;
-            if(version>1||flags>1||!seen.insert(full).second)fail("HEIF ipma version/flags duplicate");
+            if(version>1||flags>1)fail("HEIF ipma version/flags");
             const auto count=c.read(4);if(count>out.items.items.size())fail("HEIF ipma count");
             std::uint32_t previous=0;
             for(std::uint64_t n=0;n<count;++n){
                 const auto id=static_cast<std::uint32_t>(c.read(version?4:2));
-                if(id<=previous||!out.items.find(id))fail("HEIF ipma item ID/order");
+                if(id<=previous||!out.items.find(id)||!associated.insert(id).second)fail("HEIF ipma item ID/order");
                 previous=id;
                 const auto num=c.read(1);if(num>max_entries-out.associations.size())fail("HEIF association budget");
                 const unsigned mask=flags?0x8000u:0x80u;

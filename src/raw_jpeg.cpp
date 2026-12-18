@@ -42,7 +42,9 @@ struct Table {
         for(unsigned i=0;i<16;++i){
             first[i]=code;base[i]=count;
             unsigned n=s.byte();count+=n;code+=n;
-            check(code<(2u<<i));end[i]=code;code*=2;
+            // Pentax/Ricoh DNGs use complete DC trees, including the all-ones
+            // code. The scan is sample-count delimited. Reject oversubscription.
+            check(code<=(2u<<i));end[i]=code;code*=2;
         }
         check(count&&count<=256&&s.data.size()>=count);
         values=s.data.first(count);s.data=s.data.subspan(count);
@@ -118,7 +120,11 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
             for(unsigned c=0;c<components;++c){
                 id[c]=p.byte();
                 for(unsigned k=0;k<c;++k)check(id[c]!=id[k]);
-                check(p.byte()==(sony422&&c==0?33u:17u)&&p.byte()==0);
+                check(p.byte()==(sony422&&c==0?33u:17u));
+                // SOF3 performs no quantization. YI DNG uses selector 1
+                // for the second component of its 16-bit lossless tiles.
+                auto selector=p.byte();
+                check(!selector||(!expected_components&&components==2&&depth==16&&c==1&&selector==1));
             }
         }else if(marker==0xda){
             check(components&&p.byte()==components);
@@ -167,6 +173,10 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
                     }
                 }
             }
+            // A byte-aligned YI tile can have one stuffed all-ones padding
+            // byte. Still require exact sample count and the final EOI.
+            if(!expected_components&&components==2&&depth==16&&!s.left&&
+               s.data.size()==4&&s.data[0]==255&&!s.data[1])s.data=s.data.subspan(2);
             check(s.marker()==0xd9&&s.data.empty());
             if(shift)for(auto& a:samples)a=static_cast<std::uint16_t>(a<<shift);
             return samples;

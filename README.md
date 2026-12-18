@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.0.8
+# Classic Photo Viewer UI 0.0.8.1
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,35 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.0.8.1
+
+- COOLPIX JPEGs with nonstandard final fill bits, empty Exif directories
+  and damaged optional JPEG thumbnails.
+- Canon EOS 5DS and 5DS R full-resolution 14-bit CR2. For large
+  CR2, NEF, NRW, ARW and PEF
+  streams with known size up to 256 MiB, Explorer can read just the
+  prefix containing the primary JPEG within the existing 64 MiB budget.
+- Nikon D3 support for 12- and 14-bit NEF. Explorer can use a smaller
+  embedded Nikon JPEG for suitable thumbnail sizes. The optional provider
+  also registers on Classic Photo Viewer’s file class. Setup keeps existing
+  third-party extension handlers. The portable viewer alone cannot install
+  a thumbnail provider.
+- Pentax K-3 Mark III multi-exposure PEF keeps the primary frame
+  when additional exposures have the same dimensions.
+- Additional camera profiles and packed Sony 12-bit and Fujifilm 14-bit
+  layouts. If sensor decoding fails and a suitable camera JPEG exists,
+  the title shows **[Camera JPEG preview]**. This can differ in resolution,
+  framing and color from a developed sensor image. Small icons alone are
+  insufficient. The file is always read-only.
+- Added support for more DNG files from Pentax, Ricoh, YI and iPhone,
+  including complete lossless JPEG code trees, single-plane CFA gain maps
+  and post-demosaic radial vignette correction in supported layouts.
+- Fixed the GIF end code at a dictionary width transition. GIF and WebP
+  thumbnails can index up to 4,096 frames while decoding only the first.
+- Indexed BMP, RLE4/RLE8, 16-bit RGB, bitfields and OS/2 core headers.
+  Improved compatibility with HEIC parameter arrays and split AVIF property
+  tables. Existing pixel, memory and coding-tool limits still apply.
 
 ### Camera RAW in 0.0.8
 
@@ -329,7 +358,7 @@ Thumbnail extraction uses tighter admission limits than full viewing:
 
 | Control | Limit |
 | --- | --- |
-| Encoded input stream | 64 MiB |
+| Encoded bytes read | 64 MiB (including RAW preview prefixes) |
 | Selected decoded image or canvas | 16 Mi pixels, with either axis at most 65,536 |
 | Coded JPEG or an unselected primary described by metadata | 64 Mi pixels; reduction or a suitable preview must still satisfy the selected-raster limit |
 | Cumulative decode work | 256 Mi pixel work units, including progressive scans and selected item dependencies |

@@ -27,6 +27,16 @@ struct Sensor {
     std::vector<double> black,delta_h,delta_v;
     std::vector<std::uint16_t> samples,linear;
     std::array<std::vector<float>,3> curves;
+    struct GainMap{
+        unsigned width{},height{};
+        double scale_x{},scale_y{},origin_x{},origin_y{};
+        std::vector<float> gains;
+    };
+    std::array<GainMap,4> gain_maps;
+    bool has_gains=false;
+    // DNG FixVignetteRadial, applied in linear light after demosaicing.
+    std::array<double,5> radial{};
+    double center_x{},center_y{},inverse_radius2{};
     Camera camera;
 };
 Image render(const Sensor& sensor);
