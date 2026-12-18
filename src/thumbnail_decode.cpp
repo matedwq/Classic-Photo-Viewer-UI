@@ -1,4 +1,5 @@
 #include "extra_formats.hpp"
+#include <cstring>
 #include "j2k.hpp"
 #include "professional.hpp"
 #include "dng.hpp"
@@ -672,6 +673,36 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                     image=jpeg_image(camera.small_preview,h,edge,limits,info,false);
                 }
             }catch(const std::runtime_error&){/* Fall through to the full embedded JPEG. */}
+        }
+        if(image.pixels.empty()&&!camera.sigma_preview.empty()&&edge<=640){
+            try{
+                auto h=jpeg_header(camera.sigma_preview,limits,false);
+                if(h.width==640&&h.height==480){
+                    h.orientation=d.preview_orientation;
+                    auto mid=jpeg_image(camera.sigma_preview,h,edge,limits,info,false);
+                    // Sigma pads 3:2 views vertically inside a 4:3 preview.
+                    // Check the border before cropping. Native 4:3 shots
+                    // and previews with content at the edges stay intact.
+                    if(U(d.preview_width)*2==U(d.preview_height)*3){
+                        const unsigned margin=(mid.height-mid.width*2/3)/2;
+                        auto black=[&](unsigned row){
+                            unsigned dark=0;
+                            auto src=mid.pixels.data()+4*row*mid.width;
+                            for(unsigned x=0;x<mid.width;++x,src+=4)
+                                dark+=std::max({src[0],src[1],src[2]})<24;
+                            return dark*10>=mid.width*9;
+                        };
+                        if(margin&&black(margin/2)&&black(mid.height-1-margin/2)){
+                            mid.height-=2*margin;
+                            const auto bytes=4*mid.width*mid.height;
+                            std::memmove(mid.pixels.data(),mid.pixels.data()+4*margin*mid.width,bytes);
+                            mid.pixels.resize(bytes);
+                        }
+                    }
+                    info.path="camera-sigma-preview";
+                    image=std::move(mid);
+                }
+            }catch(const std::runtime_error&){/* Optional MakerNote. Try the primary JPEG. */}
         }
         if(image.pixels.empty()&&!d.preview.empty()&&d.preview_orientation>=1&&d.preview_orientation<=8&&
            (format.empty()&&!canon?suitable(d.preview_width,d.preview_height,d.preview_orientation,d.crop_width,d.crop_height,d.orientation,edge):

@@ -66,6 +66,33 @@ struct Ifd{
         return trimmed(data);
     }
 };
+// The camera JPEG may include an intermediate preview in its Sigma
+// MakerNote. Both offsets are TIFF-relative, bounded to this APP1 segment.
+Bytes sigma_preview(Bytes jpeg){
+    if(jpeg.size()<20||Data{jpeg}.get(0)!=0xffd8ffe1u||
+       text(jpeg.subspan(6,6))!=Text("Exif\0\0",6))return {};
+    try{
+        unsigned size=Data{jpeg}.word(4);
+        require(size>=16);
+        auto file=tiff(part(jpeg,12,size-8));
+        require(file.word(2)==42);
+        unsigned budget=0;
+        Ifd root(file,file.get(4),budget);
+        auto exif=root.num(0x8769);
+        if(!exif)return {};
+        auto note=Ifd(file,exif,budget).field(0x927c).b;
+        if(note.size()<16||text(note.first(8))!=Text("SIGMA\0\0\0",8))return {};
+        auto version=note[9];
+        if(version!=2&&version!=3)return {};
+        Ifd maker({note,file.le},10,budget);
+        auto tag=version==2?0x1au:0x1cu;
+        auto pos=maker.num(tag),length=maker.num(tag+1);
+        if(!pos||length<4)return {};
+        auto image=part(file.b,pos,length);
+        require(Data{image}.word(0)==0xffd8&&Data{image}.word(length-2)==0xffd9);
+        return image;
+    }catch(const std::runtime_error&){return {};}
+}
 // DiMAGE Z2 has no TIFF or MRM header. Each of its two fields ends
 // on a 512-byte sector boundary with the same 106-word fill pattern.
 constexpr unsigned z2_field=2288*855*3/2;
@@ -998,7 +1025,11 @@ CameraInfo embedded_camera_info(std::span<const std::uint8_t> b){
     return layout.info;
 }
 CameraInfo camera_info(std::span<const std::uint8_t> b){
-    if(camera_signature(b)=="X3F")return raw::camera::foveon(b,nullptr);
+    if(camera_signature(b)=="X3F"){
+        auto info=raw::camera::foveon(b,nullptr);
+        info.sigma_preview=raw::camera::sigma_preview(info.preview);
+        return info;
+    }
     return raw::camera::Layout(b).info;
 }
 raw::Sensor raw::unpack_camera(std::span<const std::uint8_t> b){

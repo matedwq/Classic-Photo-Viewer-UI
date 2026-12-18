@@ -29,6 +29,35 @@ void synthetic(){
         for(auto n:{0u,3u,7u,15u,16u,32u,64u,128u})
             reject([&]{(void)camera_info(std::span(b).first(n));});
     }
+    // Two SECI entries, followed by an SECd directory. The APP1 contains
+    // IFD0, ExifIFD and a SIGMA MakerNote with TIFF-relative offsets.
+    for(bool little:{false,true}){
+        Bytes x3f(360);
+        auto put=[&](unsigned pos,unsigned value,unsigned n=4,bool le=true){
+            for(unsigned j=0;j<n;++j)x3f.at(pos+(le?j:n-1-j))=std::uint8_t(value>>(j*8));
+        };
+        put(0,0x62564f46);put(4,3<<16);
+        put(64,0x69434553);put(72,1);put(76,30);put(80,64);put(84,48);
+        put(96,0x69434553);put(104,2);put(108,18);put(112,640);put(116,480);
+        put(124,0xffd8ffe1,4,false);put(128,116,2,false);put(130,0x45786966,4,false);
+        auto field=[&](unsigned offset,unsigned value,unsigned n=4){put(136+offset,value,n,little);};
+        field(0,little?0x4949:0x4d4d,2);field(2,42,2);field(4,8);
+        auto entry=[&](unsigned pos,unsigned tag,unsigned value,unsigned type=4,unsigned count=1){
+            field(pos,tag,2);field(pos+2,type,2);field(pos+4,count);field(pos+8,value);
+        };
+        field(8,1,2);entry(10,0x8769,26);
+        field(26,1,2);entry(28,0x927c,44,7,40);
+        put(180,0x5349474d,4,false);x3f[184]='A';x3f[189]=3;
+        field(54,2,2);entry(56,0x1c,96);entry(68,0x1d,4);
+        put(232,0xffd8ffd9,4,false);
+        put(320,0x64434553);put(328,2);put(332,64);put(336,32);
+        put(344,96);put(348,160);put(356,320);
+        auto info=camera_info(x3f);
+        check(info.sigma_preview.size()==4&&info.sigma_preview.data()==x3f.data()+232,"Sigma preview offset");
+        field(64,0xfffffffe);
+        check(camera_info(x3f).sigma_preview.empty(),"Sigma preview escapes APP1");
+        reject([&]{(void)raw::unpack_camera(x3f);});
+    }
     Bytes z2(5869568);
     check(camera_signature(z2).empty(),"Size alone cannot identify a headerless RAW");
     for(auto end:{2934784u,5869568u})
