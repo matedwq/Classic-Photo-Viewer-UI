@@ -504,13 +504,13 @@ Check-Removed
 Require (!(Test-Path -LiteralPath $thumbProgId)) 'ProgID handler survived uninstall'
 Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
 Write-Output '0.1.0 to 0.1.1 PASS including Unicode directory, thumbnails and exact format selection'
-# Select the 3 original P5.1 fixtures, MRW, 3FR, SVG XBM and JPEG XR.
-$select=$select+'111'+('0'*25)+'10000110001100'
+# Select the 3 original P5.1 fixtures, MRW, 3FR, SVG XBM, JPEG XR and CRW.
+$select=$select+'111'+('0'*25)+'100001100011001'
 Run-Setup $setup ('--install --quiet --directory "'+$custom+'" --formats '+$select+' --thumbnails')
 Check-Registration $custom
 Assert-Binary $custom 'ClassicPhotoThumbnail.dll'
 $types=(Get-Item -LiteralPath ($machine+'\Capabilities\FileAssociations')).GetValueNames()
-Require ((($types | Sort-Object) -join '|') -ceq '.3fr|.arw|.avif|.cin|.cr2|.cr3|.dcx|.dng|.dpx|.exr|.hdr|.ico|.j2k|.jp2|.jpg|.jxl|.jxr|.mrw|.nef|.nrw|.orf|.pcx|.pef|.psb|.psd|.raf|.rw2|.srw|.svg|.tga|.xbm') 'Camera and professional selections must match'
+Require ((($types | Sort-Object) -join '|') -ceq '.3fr|.arw|.avif|.cin|.cr2|.cr3|.crw|.dcx|.dng|.dpx|.exr|.hdr|.ico|.j2k|.jp2|.jpg|.jxl|.jxr|.mrw|.nef|.nrw|.orf|.pcx|.pef|.psb|.psd|.raf|.rw2|.srw|.svg|.tga|.xbm') 'Camera and professional selections must match'
 Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (Join-Path $custom 'ClassicPhotoThumbnail.dll')) 'Machine COM server identity'
 Run-Setup $setup '--install --quiet --directory "C:\Program Files\CPV different folder"' 2
 Remove-Item -LiteralPath (Join-Path $custom 'ClassicPhotoViewer.exe')

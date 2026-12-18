@@ -82,14 +82,15 @@ def run(probe, directory, reference, com=False):
         if not path.exists():
             for attempt in range(3):
                 try:
-                    with urllib.request.urlopen(url, timeout=120) as response:
+                    request = urllib.request.Request(url, headers={'Cache-Control': 'no-cache'} if attempt else {})
+                    with urllib.request.urlopen(request, timeout=120) as response:
                         content = response.read(80*1024*1024)
                     if hashlib.sha256(content).hexdigest()!=digest:
-                        raise ValueError("fixture hash mismatch")
+                        raise ValueError(f"fixture hash mismatch for {path.name} ({len(content)} bytes)")
                     with path.open('xb') as f:
                         f.write(content)
                     break
-                except OSError:
+                except (OSError, ValueError):
                     if attempt==2:
                         raise
                     time.sleep(3)

@@ -81,6 +81,7 @@ bool z2(Bytes b){
 Text identify(Bytes b){
     if(b.size()<16)return {};
     auto header=text(b.first(16));
+    if(header.substr(0,2)=="II"&&header.substr(6,8)=="HEAPCCDR")return "CRW";
     if(z2(b))return "MRW";
     if(header.substr(0,4)==Text("\0MRM",4))return "MRW";
     if(header=="FUJIFILMCCD-RAW ")return "RAF";
@@ -518,12 +519,57 @@ struct Layout{
         info.width=info.crop_width=info.preview_width;
         info.height=info.crop_height=info.preview_height;
     }
+    // CIFF directories store offsets relative to their containing heap.
+    // Only traverse nested heaps, never image bytes or inline values.
+    void ciff(Bytes heap,unsigned depth){
+        require(depth<=8&&heap.size()>=6);
+        Data d{heap,true};
+        auto start=d.get(heap.size()-4);
+        auto count=d.word(start);
+        require(count<=4096-info.entries&&start+2u+10u*count<=heap.size()-4);
+        info.entries+=count;
+        for(unsigned i=0;i<count;++i){
+            unsigned j=start+2+i*10,t=d.word(j);
+            if(t&0xc000)continue;
+            unsigned n=d.get(j+2),off=d.get(j+6);
+            auto value=part(heap,off,n);
+            Data item{value,true};
+            if((t&0x3800)==0x2800||(t&0x3800)==0x3000){
+                require(off<=start&&n<=start-off);
+                ciff(value,depth+1);
+            }else if(t==0x2005){
+                require(p.stream.empty()&&n>514);
+                p.stream=value;
+            }else if(t==0x2007)preview(value);
+            else if(t==0x2008)info.small_preview=value;
+            else if(t==0x080a){
+                require(text(value).starts_with(Text("Canon\0",6)));
+                auto model=text(value.subspan(6));
+                info.model=model.substr(0,model.find('\0'));
+            }else if(t==0x1031){
+                s.width=item.word(2);s.height=item.word(4);
+            }else if(t==0x1810){
+                int rotation=int(item.get(12));
+                s.orientation=rotation==90?6:rotation==270||rotation==-90?8:rotation==180?3:1;
+            }else if(t==0x1835){
+                require(n>=16&&item.get(0)<=2&&item.get(8)==514);
+                p.version=item.get(0);p.packing=1;
+            }
+        }
+    }
     explicit Layout(Bytes b){
         require(b.size()<=256u*1024*1024);
         info.format=identify(b);
         if(info.format.empty())unsupported();
         if(info.format=="RAF")fuji(b);
         else if(info.format=="CR3")canon(b);
+        else if(info.format=="CRW"){
+            require(Data{b,true}.get(2)==26);
+            ciff(b.subspan(26),0);
+            require(p.packing==1);
+            s.depth=info.model=="Canon PowerShot S30"||info.model=="Canon PowerShot S40"||
+                    info.model=="Canon PowerShot G2"?10:12;
+        }
         else if(info.format=="MRW")minolta(b);
         else parse_tiff(b);
         require(s.width&&s.height&&s.depth>=10&&s.depth<=16&&s.orientation>=1&&s.orientation<=8);
@@ -681,6 +727,7 @@ void Layout::unpack(){
     if(format=="CR3")return crx(s,p);
     if(format=="RW2"||format=="RWL")return panasonic(s,p);
     if(format=="3FR")return hasselblad(s,p);
+    if(format=="CRW")return canon_crw(s,p);
     if(format=="MRW"&&info.model=="DiMAGE Z2"){
         for(unsigned y=0;y<s.height;++y){
             auto field=data.data()+(y&1)*z2_stride;
