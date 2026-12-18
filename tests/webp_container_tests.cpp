@@ -24,6 +24,15 @@ int main(){try{
     auto extended=riff(p);c=check(extended,3,2,1);require(c.extended&&c.alpha_flag&&c.icc&&c.exif&&c.xmp&&c.frames[0].alpha,"extended features");
     B anim=ext(0x12,10,12);append(anim,chunk("ANIM",{1,2,3,4,2,0}));append(anim,frame(1,2,3,4,17,3,lossless(3,4,true)));append(anim,frame(0,0,10,12,42,0,lossy(10,12)));
     auto animated=riff(anim);c=check(animated,10,12,2);require(c.animated&&c.loop_count==2&&c.background_bgra[3]==4&&c.frames[0].x==2&&c.frames[0].y==4&&c.frames[0].duration_ms==17&&c.frames[0].dispose_background&&c.frames[0].no_blend,"animation params");
+    auto meta=ext(8,3,2);append(meta,lossless(3,2));append(meta,chunk("EXIF",{1,2}));
+    auto broken=riff(meta);broken[broken.size()-3]=64;
+    reject(broken);
+    auto recovered=cpv::parse_webp_for_display(broken);
+    require(recovered.width==3&&!recovered.exif&&recovered.frames.size()==1,"broken trailing metadata");
+    bool shortFrame=false;
+    try{(void)cpv::parse_webp_for_display(B(animated.begin(),animated.end()-1));}
+    catch(const std::runtime_error&){shortFrame=true;}
+    require(shortFrame,"truncated animation accepted");
     auto padded=animated;padded.insert(padded.end(),{255,1,2});
     require(cpv::parse_webp(padded).frames.size()==2,"external bytes after RIFF");
     for(auto* b:{&l,&v,&extended,&animated})for(std::size_t i=0;i<b->size();++i)reject(B(b->begin(),b->begin()+i));

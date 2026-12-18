@@ -70,7 +70,7 @@ Image decode_image(std::span<const std::uint8_t> b){
     if(b.size()>=png.size()&&std::equal(png.begin(),png.end(),b.begin()))return decode_png(b);
     if(has_gif_signature(b)){GifPlayback p(decode_gif(b));return p.image();}
     if(has_webp_signature(b)){
-        const auto c=parse_webp(b);
+        const auto c=parse_webp_for_display(b);
         if(c.animated){WebpPlayback p(decode_webp_animation(b));return p.image();}
         return decode_webp_frame(b,c.frames.front());
     }

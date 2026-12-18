@@ -535,7 +535,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
             pending=std::make_unique<ViewerPlayback>(cpv::decode_gif(data));next=pending->image();
             if(pending->finished())pending.reset(); // single-frame GIF: no timer
         }else if(cpv::has_webp_signature(data)){
-            const auto c=cpv::parse_webp(data);
+            const auto c=cpv::parse_webp_for_display(data);
             if(c.animated){
                 pending=std::make_unique<ViewerPlayback>(cpv::decode_webp_animation(data));next=pending->image();
                 if(pending->finished())pending.reset();

@@ -11,7 +11,7 @@ void chunk(Bytes& b,std::string_view tag,View data){
     put32(b,static_cast<std::uint32_t>(data.size()));auto p=b.size();
     b.insert(b.end(),tag.begin(),tag.end());b.insert(b.end(),data.begin(),data.end());put32(b,crc(View(b).subspan(p)));
 }
-Bytes fixture(unsigned channels,bool trns=false,bool badfilter=false,bool interlace=false,bool unknown=false){
+Bytes fixture(unsigned channels,bool trns=false,bool badfilter=false,bool interlace=false,bool unknown=false,bool stored=false){
     Bytes b{137,80,78,71,13,10,26,10},hdr;put32(hdr,3);put32(hdr,5);
     hdr.insert(hdr.end(),{8,static_cast<std::uint8_t>(channels==3?2:6),0,0,static_cast<std::uint8_t>(interlace)});
     chunk(b,"IHDR",hdr);
@@ -31,7 +31,8 @@ Bytes fixture(unsigned channels,bool trns=false,bool badfilter=false,bool interl
             filtered.push_back(static_cast<std::uint8_t>(sample-pred));
         }
     }
-    auto z=cpv::deflate::encode_zlib(filtered);
+    auto z=stored?cpv::deflate::encode_zlib(filtered,128,cpv::deflate::BlockMode::stored)
+                 :cpv::deflate::encode_zlib(filtered);
     chunk(b,"IDAT",View(z).first(z.size()/2));chunk(b,"IDAT",View(z).subspan(z.size()/2));chunk(b,"IEND",{});
     return b;
 }
@@ -60,6 +61,15 @@ int main(){try{
         check(prefix.partial&&prefix.image.width==3&&prefix.image.height==4&&prefix.image.pixels==image.pixels);
         png.push_back(0);rejects([&]{cpv::decode_png(png);});
     }
+    // The first IDAT payload starts at 41, then zlib and stored block
+    // headers take seven bytes. Each RGBA scanline includes a filter byte.
+    auto stored=fixture(4,false,false,false,false,true);
+    rejects([&]{cpv::decode_png_for_display(View(stored).first(48+12));});
+    auto cut=View(stored).first(48+2*13+3);
+    rejects([&]{cpv::decode_png(cut);});
+    auto fragment=cpv::decode_png_for_display(cut);
+    auto full=cpv::decode_png(stored);full.pixels.resize(24);
+    check(fragment.partial&&fragment.image.height==2&&fragment.image.pixels==full.pixels);
     rejects([]{cpv::decode_png(fixture(4,false,true));});
     rejects([]{cpv::decode_png(fixture(4,false,false,true));});
     rejects([]{cpv::decode_png(fixture(4,false,false,false,true));});

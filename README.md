@@ -1,5 +1,12 @@
 # Classic Photo Viewer UI — development
 
+## Development after 0.0.8.1
+
+The viewer can display the readable rows of damaged static RGB/RGBA
+PNGs. The 28 former RAW previews now render from recorded samples.
+The Explorer provider handles three additional Canon CRX thumbnails.
+[Animation tests, supported modes and recovery limits](docs/P4_2_2_NATIVE_RAW.md)
+
 ## 0.0.8.1 Stable — 2026-12-18
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.8.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/9cffd63024367335b22f75a72d91baba7e139c5557669200deb52dbce52f5906)

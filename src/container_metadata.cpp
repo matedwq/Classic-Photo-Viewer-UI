@@ -84,7 +84,7 @@ void inspect_container_metadata(ImageProperties& p,B b){
         if(b.size()>=2&&b[0]==255&&b[1]==216)jpeg(p,b);
         else if(tag(b,0,std::string_view("\x89PNG\r\n\x1a\n",8)))png(p,b);
         else if(has_webp_signature(b)){
-            auto c=parse_webp(b);if(c.exif)tiff(p,b.subspan(c.exif->offset,c.exif->size),true);
+            auto c=parse_webp_for_display(b);if(c.exif)tiff(p,b.subspan(c.exif->offset,c.exif->size),true);
         }else if(tag(b,4,"ftyp")){
             auto c=parse_bmff(b);
             if((c.heif_brand||c.av1_brand)&&!c.sequence_brand)inspect_heif_exif(p,b,parse_heif_properties(b));

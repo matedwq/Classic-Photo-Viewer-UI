@@ -22,6 +22,13 @@ int main(){try{
     g.frames={frame(0,0,1,1,R,K)};
     GifCanvas c(g);expect(c.image(),{B,B,B,B,B,B});
     expect(c.show(g.frames[0]),{R,B,B,B,B,B});
+    auto indexed=frame(1,0,1,2,G,P);
+    indexed.image.pixels.clear();indexed.indices={1,0};indexed.palette={T,G};
+    expect(c.show(indexed),{R,G,B,B,B,B});
+    indexed.indices[0]=2;
+    bool indexRejected=false;
+    try{c.show(indexed);}catch(const std::runtime_error&){indexRejected=true;}
+    require(indexRejected,"indexed palette overflow");
     expect(c.show(frame(1,0,1,2,G,P)),{R,G,B,B,G,B});
     expect(c.show(frame(2,1,1,1,R,D)),{R,B,B,B,B,R});
     expect(c.show(frame(0,0,1,1,H,N)),{R,B,B,B,B,B});

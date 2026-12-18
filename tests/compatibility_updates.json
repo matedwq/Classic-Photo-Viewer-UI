@@ -1,0 +1,450 @@
+{
+  "00f9ec0f914dc62f0743216491a47d1d03934beccf6123e78fd8c6238259d499": {
+    "result": [
+      "10x29",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "08b33cab34de2622a7d22edff25fe479a5018c2e0fbc65870b2f21ea7901fc61": {
+    "result": [
+      "810x810",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "08f9002c3aa324c2dfda829815621611fbae1d2b38e747a76f5d8398d4268b46": {
+    "result": [
+      "2x2",
+      "WebP:webp-first-frame"
+    ]
+  },
+  "0a0abfd81b3a34fa513ac8ed24c809275160d65b07e892c2eb4353b77c535a31": {
+    "result": [
+      "5760x3840",
+      "CR3:camera-jpeg-preview"
+    ]
+  },
+  "1200e0ed7ce004b51c44732e682f7534f30f547c2dccfd80a12cf9b519d287fd": {
+    "result": [
+      "105x105",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "151d394c7c57a1696fedc32116514b667ad70c4a2c7d34db7c489c17d5755eed": {
+    "result": [
+      "850x234",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "18ce19a92f0e81aaa6e130304709e2a7bc98e95f47b1345867089cc63df1f3ff": {
+    "result": [
+      "20x20",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "1a564832dfd1a010ea953feae83a82ea396586243de2c7d2382a82fb08b3d782": {
+    "result": [
+      "100x100",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "1cee7deb661e45101ab3ca6c4240d24ed949b167ed423703fca15c09dd8ec176": {
+    "result": [
+      "5220x3912",
+      "ORF:camera-jpeg-preview"
+    ]
+  },
+  "248945210b1edd43073499f8211707e06adf5a66e416ca9d1c86196e3f941d19": {
+    "result": [
+      "2592x1728",
+      "CR2:cr2-jpeg-preview"
+    ]
+  },
+  "26868d8b944395bf37d1ffc6fe88cc2039e913bba6b7724b5223d128a626b3b3": {
+    "result": [
+      "4320x2880",
+      "CR2:cr2-jpeg-preview"
+    ]
+  },
+  "276ef4ad5f02e7917eb959c2f4fcfd19bf2fe9f6b9e3725a93877e43e6ec8eed": {
+    "result": [
+      "3984x2656",
+      "NEF:camera-small-jpeg"
+    ]
+  },
+  "28b10c3d541c9f3d6d572f95b4e119b3e82ca0c5c4bb918811e8202d9ef12006": {
+    "result": [
+      "10x28",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "28d21aa89cfaafc715cfcccba0f22b10dbfc05725d01aecd2d06d50afb15f2f8": {
+    "error": "",
+    "playback": [
+      "2",
+      "20",
+      "20",
+      "1",
+      "0",
+      "gif-first-frame"
+    ]
+  },
+  "28f56cc9784164209e92fae209bdcc78267bd692aa2fb964595485f7e93692ab": {
+    "result": [
+      "7752x5178",
+      "RAF:camera-jpeg-preview"
+    ]
+  },
+  "290ad5b4e396cb241a59459b2613d2b0659a03ff654e5d5368b3376d35812e50": {
+    "result": [
+      "6016x4016",
+      "RW2:camera-jpeg-preview"
+    ]
+  },
+  "2f7d16db0c238182135eac6b8c3cd382abe37bbe855197718671d6190c4ce6d1": {
+    "result": [
+      "100x100",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "32a2431603c83c370c52cb8b8f642c96f81f439456ba2463c7ab3c3ec7228bff": {
+    "result": [
+      "4320x2880",
+      "CR2:cr2-jpeg-preview"
+    ]
+  },
+  "32d3409a79b75614ef385354d54f148f08856f8e9ce0d55054582ff7f40f4461": {
+    "error": "",
+    "playback": [
+      "2",
+      "4",
+      "2",
+      "1",
+      "0",
+      "gif-first-frame"
+    ]
+  },
+  "35109fc20a849026c43c47674902431ef5a2d54b09b616995263dc75df17912f": {
+    "result": [
+      "8280x6208",
+      "RAF:camera-jpeg-preview"
+    ]
+  },
+  "36e5e144e8d69a98455851578408f6682c881475e39bded4ec72b772b4cff696": {
+    "result": [
+      "5440x7680",
+      "RAF:camera-jpeg-preview"
+    ]
+  },
+  "3a8a9ac6d92274969aaa1f55ea669191b98bb8f588d00ec8ec17afd8b3963dea": {
+    "result": [
+      "7752x5178",
+      "RAF:camera-jpeg-preview"
+    ]
+  },
+  "3aa4a880d820b65530cc1fc20f5cf6774ac09aeeaf16ce260f48e0bfeec0273d": {
+    "result": [
+      "128x128",
+      "WebP:webp-first-frame"
+    ]
+  },
+  "3ec19bfa2bd9852cc735320dde4fa7047b14aca8281f3fbc1ad5fa3ad8215d6b": {
+    "result": [
+      "128x128",
+      "WebP:webp-first-frame"
+    ]
+  },
+  "404e751366a5294da525629c2f7d60c8515967a94e6f09fcbd05ac79a1970041": {
+    "error": "",
+    "playback": [
+      "2",
+      "10",
+      "20",
+      "1",
+      "0",
+      "gif-first-frame"
+    ]
+  },
+  "40a618dc04ac7da59a35201850386c1be6cecf9f9121b3e035fa1db54038a415": {
+    "result": [
+      "15x13",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "44d29ce6553faed51f62e9fa4eb1136f386021deedca5427f96ef5b35911f99d": {
+    "result": [
+      "2x2",
+      "WebP:webp-first-frame"
+    ]
+  },
+  "4b47ba27c0090efa091aaf99babc76d9a3e6f6f121b443d6c58c3ce7275cd770": {
+    "result": [
+      "2304x3456",
+      "CR2:cr2-jpeg-preview"
+    ]
+  },
+  "4ee64930d06376b793afac901cd5e808cbc666fed3ecc27fb9ac846c05c1edd6": {
+    "result": [
+      "6252x4176",
+      "RAF:camera-jpeg-preview"
+    ]
+  },
+  "5c3376fe13a98baca43e8646c0bca572910ac9a4b004ca1fd93db9f576962c5c": {
+    "result": [
+      "10x20",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "6347bc46ffb1c05b968c4e7cdc1dad7dd95c7aeddac9c77cae6f4f3ed870c5ee": {
+    "result": [
+      "7968x5320",
+      "ARW:camera-jpeg-preview"
+    ]
+  },
+  "63896b9106a92a7b6975ed1d9a9cd3238e6e18d9a7dc922aa3012f673d8036dc": {
+    "error": "",
+    "playback": [
+      "2",
+      "2",
+      "2",
+      "0",
+      "1",
+      "webp-first-frame"
+    ]
+  },
+  "7d5c6dbb11ff7e6ee58715d90a20f5d801e8b103f4711ff6ea329ceafcef254c": {
+    "result": [
+      "6022x4024",
+      "CR3:camera-crx-preview"
+    ]
+  },
+  "81b669f2e90f231034baedfa14e2752f4dbe1bbeda0a1764cdef43c1b4dfb896": {
+    "result": [
+      "15x14",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "82beb8e9aeadd2cfa04f77cf6d9d872b1004308c33c8d619d284d05fc023af0e": {
+    "result": [
+      "!invalid or unsupported GIF",
+      "!invalid or unsupported GIF"
+    ]
+  },
+  "82d1010a1eb8cdf4b2de7ca30a3a4db4e96f290536f06ed2798a67c1fe81e6ae": {
+    "result": [
+      "4096x3080",
+      "RAF:camera-jpeg-preview"
+    ]
+  },
+  "82df041542b8d328738443bb5ff3373b396e406ecc8cbe7dc3b35252790c53e7": {
+    "result": [
+      "8256x5504",
+      "NEF:camera-small-jpeg"
+    ]
+  },
+  "85e389efd8928d9d9f7b719a68c3c2d493ad0ab7454ddafe0b1ab8049f75e207": {
+    "result": [
+      "!invalid or unsupported GIF",
+      "!Thumbnail encoded work budget"
+    ]
+  },
+  "86d0e914ac3c892a8d853ee1223c4bdfcb9d29d4aa28956240541c77c3b902f6": {
+    "result": [
+      "5208x3904",
+      "RW2:camera-jpeg-preview"
+    ]
+  },
+  "8919e83c8a19502b3217c75e0a7c98be46732c2126816f8882e9bed19478ded7": {
+    "result": [
+      "1110x230",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "929d4ab996145d06787a684154585d00b01c68240e3aead0a3193232259c1849": {
+    "result": [
+      "6246x4170",
+      "RAF:camera-jpeg-preview"
+    ]
+  },
+  "93eada72efdf8261d9bfde5022a28a656e4c1c6d0ddac7b0c82686fdcb8ded99": {
+    "result": [
+      "3688x2776",
+      "RAF:camera-jpeg-preview"
+    ]
+  },
+  "94172bf7df65de99050f479703d340b28e8b7a92e18d101880150430b3349b1f": {
+    "result": [
+      "16x10",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "9419d1408ebf850395e5dd563beb96309466546252caf541466034c9cb7e9724": {
+    "result": [
+      "6246x4170",
+      "RAF:camera-jpeg-preview"
+    ]
+  },
+  "95b33021160b239ceb1a09d46a1b29cb60cb7dd47581feb126b337c219091754": {
+    "result": [
+      "6246x4170",
+      "RAF:camera-jpeg-preview"
+    ]
+  },
+  "98c1a83a9783747c96bed1f29a2143bda5d29595fa3d656f5f4c06c3b4878c29": {
+    "error": "",
+    "playback": [
+      "13",
+      "22",
+      "22",
+      "1",
+      "0",
+      "gif-first-frame"
+    ]
+  },
+  "a7124d13910e0241a6b035154bc1fcdb7be4439371d043b1e1950a0251feb51e": {
+    "result": [
+      "8280x6208",
+      "RAF:camera-jpeg-preview"
+    ]
+  },
+  "b2a067e7fda16338f15c2532caa12b238b2415dc1c75a96a6d24d3445cfd0ae3": {
+    "result": [
+      "7752x5178",
+      "RAF:camera-jpeg-preview"
+    ]
+  },
+  "b3c08a5c7a97299dfd58896a12b939e7b43ec78682761812524825e6e5d087be": {
+    "result": [
+      "8222x5488",
+      "CR3:camera-crx-preview"
+    ]
+  },
+  "bd0beae04d8688100541bec4cd87c87b51bb8ab2c9b7f257bc20a0e0e2011291": {
+    "result": [
+      "100x100",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "c108091ffddd87178378656e37a7e975aa69be56376b9105adbbc14fe8d9a010": {
+    "result": [
+      "501x290",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "c1dac426c6e3cba0409e13ab65e22639d6831792685dda2de39b4e50a68531f8": {
+    "result": [
+      "6022x4024",
+      "CR3:camera-crx-preview"
+    ]
+  },
+  "c34f6dc459901b44a837cf30eacee19fef548ce5a66c4611d68ed3fae8997498": {
+    "result": [
+      "4680x3120",
+      "CR2:cr2-jpeg-preview"
+    ]
+  },
+  "c3686a66f9159043bd27afb0d749d566c2912a0374319e38f68fa6255ea565b4": {
+    "result": [
+      "2880x2168",
+      "RAF:camera-jpeg-preview"
+    ]
+  },
+  "c3fb88274f63c1e7a6bb8e82f214adfb5a9f6723ab0541f95a6f4c47632d6c08": {
+    "error": "",
+    "playback": [
+      "2",
+      "150",
+      "150",
+      "1",
+      "0",
+      "gif-first-frame"
+    ]
+  },
+  "cc6c9f374b14b1bfa8ae34a83da89ec5871fa3b7054d490d54eced12dcd82860": {
+    "result": [
+      "2x2",
+      "WebP:webp-first-frame"
+    ]
+  },
+  "d22c88886bc90cf83ad13c32047186fe511d9ba7efe1ff16e3a8bc0fc652f766": {
+    "result": [
+      "16x10",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "d3d01bd21d4222b64d8d3d1027e3502b36a3f489d43a755022c4eec16f3e4aa8": {
+    "error": "",
+    "playback": [
+      "2",
+      "1",
+      "1",
+      "1",
+      "1",
+      "gif-first-frame"
+    ]
+  },
+  "d3f0fd68a03e9c1c896e021828f470d9ceeb8f10e1aead230e42e55670520840": {
+    "result": [
+      "768x509",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "d7f2f79d6e995018b1782b453e888642ca5e341f7528b9eb2174f3d62ed78e5f": {
+    "result": [
+      "85x77",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "dd0ea301c7446b6fd6d002b9ab48b383501ce05c3953d589be48ede5cf293f9d": {
+    "result": [
+      "352x288",
+      "WebP:webp-first-frame"
+    ]
+  },
+  "de38adf0b7347862db03ef10f17df231e2985e6f0bfa2eb824d9bbca007ff04e": {
+    "result": [
+      "772x468",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "e12207babf122af7a62246938c2e78faa0d3f730edb3182f4f9d6adae6bfc602": {
+    "result": [
+      "1200x1200",
+      "WebP:webp-first-frame"
+    ]
+  },
+  "e75dabee0093a99b43c25994d8b0abc0792257dbcb52f6b7902f6e460dc97ca2": {
+    "result": [
+      "4256x2848",
+      "RAF:camera-jpeg-preview"
+    ]
+  },
+  "eb4b005499435b8c4821b9d789ae5eac11269fca7bc03426af0ef2e8e2a80643": {
+    "result": [
+      "10x15",
+      "GIF:gif-first-frame"
+    ]
+  },
+  "fca673cdec6a65c8fbafc5fd6416e2c9adbc214b86ea2a0db2daea958b70ffd6": {
+    "result": [
+      "4104x2736",
+      "CR2:cr2-jpeg-preview"
+    ]
+  },
+  "fe5d894cec5d9e82e40b55ecf9c68c047bab860cc8c4496086bb151f944679de": {
+    "result": [
+      "5792x4352",
+      "RW2:camera-jpeg-preview"
+    ]
+  },
+  "ff369695cbb6632e5c4e9a80dede1b327847a613c768b5bca40765331fcda874": {
+    "error": "",
+    "playback": [
+      "2",
+      "10",
+      "15",
+      "1",
+      "0",
+      "gif-first-frame"
+    ]
+  }
+}

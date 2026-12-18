@@ -30,7 +30,7 @@ std::vector<Pixel> table(Cursor& c,unsigned packed){
 }
 }
 Bytes decode_gif_lzw(View bytes,unsigned minimum,std::size_t expected){
-    if(minimum<2||minimum>8||!expected||expected>pack::limit/4||bytes.size()>pack::limit)bad();
+    if(minimum<2||minimum>11||!expected||expected>pack::limit/4||bytes.size()>pack::limit)bad();
     const unsigned clear=1u<<minimum,eoi=clear+1;
     unsigned next=eoi+1,width=minimum+1,old=4096,first=0;
     std::array<std::uint16_t,4096> prefix{};
@@ -62,7 +62,7 @@ Bytes decode_gif_lzw(View bytes,unsigned minimum,std::size_t expected){
             if(k<=eoi||k>=next||n>=stack.size())bad();
             stack[n++]=suffix[k];k=prefix[k];
         }
-        if(n>=stack.size())bad();
+        if(k>255||n>=stack.size())bad();
         first=k;stack[n++]=static_cast<std::uint8_t>(k);
         if(n>expected-out.size())bad();
         while(n)out.push_back(stack[--n]);
@@ -99,7 +99,8 @@ Gif decode_gif(View bytes){
             continue;
         }
         if(tag==0x3b){
-            if(!c.done()||pending||g.frames.empty())bad();
+            // Orphan controls at the end have no image to affect.
+            if(!c.done()||g.frames.empty())bad();
             return g;
         }
         if(tag==0x21){
@@ -113,7 +114,9 @@ Gif decode_gif(View bytes){
                 auto t=c.byte();if(flags&1)control.transparent_index=static_cast<std::uint8_t>(t);
                 if(c.byte()!=0)bad();pending=true;
             }else if(label==0xff){
-                if(c.byte()!=11)bad();
+                const auto size=c.byte();
+                // An unknown application extension can be skipped as opaque subblocks.
+                if(size!=11){if(size){(void)c.take(size);skipblocks(c);}continue;}
                 auto id=c.take(11);
                 auto name=std::string_view(reinterpret_cast<const char*>(id.data()),id.size());
                 if(name=="NETSCAPE2.0"||name=="ANIMEXTS1.0"){
@@ -137,22 +140,37 @@ Gif decode_gif(View bytes){
         g.width=std::max(g.width,f.x+w);g.height=std::max(g.height,f.y+h);
         if(std::uint64_t(g.width)*g.height>pack::limit/4)bad();
         const auto count=std::size_t(w)*h;
-        if(count>(retainedLimit-retained)/4)bad();
+        const bool indexed=retained>=8u*1024u*1024u&&count>=1024;
         auto flags=c.byte();if(flags&0x18)bad();
         std::vector<Pixel> local;if(flags&128)local=table(c,flags);
         const auto& palette=local.empty()?global:local;
         if(palette.empty())bad();
-        // Some writers use 255 for "none" even with a smaller table.
-        // Actual indices are still checked per pixel below.
-        if(f.transparent_index&&*f.transparent_index>=palette.size())f.transparent_index.reset();
+        const auto cost=indexed?count+256*sizeof(Pixel):count*4;
+        if(cost>retainedLimit-retained)bad();
         auto min=c.byte();auto compressed=subblocks(c);
         auto indices=decode_gif_lzw(compressed,min,count);
-        f.image={w,h,Bytes(count*4)};std::size_t i=0;
+        auto colors=palette;
+        if(f.transparent_index){
+            // A transparent code needs no palette lookup. Some encoders reserve
+            // a whole range above a short table in later delta frames.
+            auto t=*f.transparent_index;
+            if(t>=colors.size()){
+                if(!g.frames.empty())colors.resize(t+1);
+            }else colors[t][3]=0;
+        }
+        f.image.width=w;f.image.height=h;
+        if(indexed)f.indices.resize(count);else f.image.pixels.resize(count*4);
+        std::size_t i=0;
         auto row=[&](unsigned y){
             for(unsigned x=0;x<w;++x){
-                auto index=indices[i++];if(index>=palette.size())bad();
-                auto pixel=palette[index];if(f.transparent_index&&index==*f.transparent_index)pixel[3]=0;
-                std::copy(pixel.begin(),pixel.end(),f.image.pixels.data()+(std::size_t(y)*w+x)*4);
+                auto index=indices[i++];
+                if(index>=colors.size()){
+                    if(index!=f.transparent_index)bad();
+                    colors.resize(index+1);
+                }
+                const auto dest=std::size_t(y)*w+x;
+                if(indexed)f.indices[dest]=index;
+                else std::copy_n(colors[index].data(),4,f.image.pixels.data()+4*dest);
             }
         };
         if(flags&64){
@@ -160,7 +178,9 @@ Gif decode_gif(View bytes){
             for(unsigned pass=0;pass<4;++pass)for(unsigned y=start[pass];y<h;y+=step[pass])row(y);
         }else for(unsigned y=0;y<h;++y)row(y);
         if(i!=count)bad();
-        retained+=f.image.pixels.size();g.frames.push_back(std::move(f));
+        if(f.transparent_index&&*f.transparent_index>=colors.size())f.transparent_index.reset();
+        if(indexed)f.palette=std::move(colors);
+        retained+=cost;g.frames.push_back(std::move(f));
     }
     bad();
 }

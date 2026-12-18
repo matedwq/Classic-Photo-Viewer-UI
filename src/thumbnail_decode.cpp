@@ -537,7 +537,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         GifCanvas canvas(gif);image=canvas.show(gif.frames.front());
     }else if(has_webp_signature(bytes)){
         info.format="WebP";info.path="webp-first-frame";
-        const auto container=parse_webp(bytes);
+        const auto container=parse_webp_for_display(bytes);
         info.source_width=container.width;info.source_height=container.height;
         work(info.admitted_work_pixels,geometry(container.width,container.height,limits.source_pixels,limits),limits);
         if(container.frames.empty()||container.frames.size()>limits.indexed_frames)budget("Thumbnail WebP frame budget");

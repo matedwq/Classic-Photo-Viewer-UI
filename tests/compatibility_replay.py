@@ -1,4 +1,4 @@
-"""Replay the public, hash-pinned 0.0.8.1 compatibility survey. Test tools only."""
+"""Replay the public compatibility survey with current or historical expectations."""
 import argparse
 import collections
 import hashlib
@@ -62,7 +62,10 @@ def main():
     parser.add_argument("--fetch", action="store_true", help="retrieve missing files one at a time")
     parser.add_argument("--group", action="append", help="e.g. cr2, jpg, animated-gif, animated-webp")
     parser.add_argument("--limit", type=int, help="maximum files per group")
+    parser.add_argument("--historical", action="store_true", help="use original 0.0.8.1 outcomes")
     args = parser.parse_args()
+    changes = {} if args.historical else json.loads(
+        Path(__file__).with_name("compatibility_updates.json").read_text("utf-8"))
     args.build = args.build.resolve()
     counts = collections.Counter()
     failed = 0
@@ -70,6 +73,7 @@ def main():
     with manifest.open(encoding="utf-8") as rows:
         for line in rows:
             row = json.loads(line)
+            row.update(changes.get(row["sha256"], {}))
             key = row["group"]
             if (args.group and key not in args.group) or (args.limit is not None and counts[key] >= args.limit):
                 continue

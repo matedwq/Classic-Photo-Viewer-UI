@@ -83,14 +83,47 @@ struct Parser {
         if(!f.image.size)fail("WebP missing frame image");
         return f;
     }
-    WebpContainer run(){
-        if(b.size()>limit||!has_webp_signature(b)||le(b,4,4)>b.size()-8||(le(b,4,4)&1)||le(b,4,4)<4)fail("WebP RIFF size/signature");
-        // RIFF readers ignore bytes outside the declared container.
-        b=b.first(8+le(b,4,4));
+    WebpContainer run(bool display=false){
+        if(b.size()>limit||!has_webp_signature(b))fail("WebP RIFF size/signature");
+        const auto declared=le(b,4,4);
+        if(declared<4||(declared&1))fail("WebP RIFF size/signature");
+        // Only the still-image display path may tolerate a missing final byte.
+        const bool shortFile=declared>b.size()-8;
+        if(shortFile&&(!display||declared!=b.size()-7||
+           !(tag(b,12,"VP8L")||tag(b,12,"VP8 "))))fail("WebP RIFF size/signature");
+        if(!shortFile)b=b.first(8+declared);
         WebpContainer out;WebpFrame still;bool anim=false,seen_image=false;
         std::uint8_t flags=0;std::size_t p=12;
         while(p<b.size()){
-            const auto c=next(p,b.size());const auto d=data(c);
+            Chunk c;
+            if(display&&p==12&&tag(b,p,"VP8X")&&b.size()>=38&&le(b,p+4,4)==8&&
+               b[20]==16&&tag(b,30,"ALPH")){
+                // A 10-byte extended header mislabeled as 8. Require the
+                // alpha chunk at its exact boundary and verify canvas below.
+                ++chunks;c={12,{20,10}};p=30;
+            }else if(shortFile&&p==12&&b.size()>=26&&tag(b,p,"VP8L")&&le(b,16,4)==b.size()-19){
+                // Pass only physically present bytes to the entropy decoder.
+                // It must deliver the full raster, with no fabricated tail.
+                ++chunks;c={12,{20,b.size()-20}};p=b.size();
+            }else if(shortFile&&p==12&&tag(b,p,"VP8 ")){
+                // Legacy RIFF writers sometimes count the alignment byte but
+                // put the INFO records directly after the odd-sized VP8 data.
+                const auto n=le(b,16,4);
+                if(!n||(n&1)||n>b.size()-20||!tag(b,19+n,"IART"))fail("WebP missing alignment");
+                ++chunks;c={12,{20,n-1}};p=19+n;
+                while(p<b.size()){
+                    if(b[p]!='I')fail("WebP invalid INFO record");
+                    (void)next(p,b.size());
+                }
+            }else if(display&&seen_image&&!out.animated&&b.size()-p>=8&&
+                     le(b,p+4,4)>b.size()-p-8){
+                // Never dereference a broken trailing metadata range.
+                if(out.extended&&tag(b,p,"EXIF")&&!out.exif&&(flags&8))flags^=8;
+                else if(out.extended&&tag(b,p,"XMP ")&&!out.xmp&&(flags&4))flags^=4;
+                else fail("WebP chunk bounds");
+                break;
+            }else c=next(p,b.size());
+            const auto d=data(c);
             if(is(c,"VP8X")){
                 if(c.header!=12||out.extended||d.size()!=10||(d[0]&0xc1)||le(d,1,3))fail("WebP VP8X header/order");
                 out.extended=true;flags=d[0];out.animated=(flags&2)!=0;out.alpha_flag=(flags&16)!=0;
@@ -136,5 +169,6 @@ struct Parser {
 bool has_webp_signature(std::span<const std::uint8_t> b) noexcept{
     return b.size()>=12&&tag(b,0,"RIFF")&&tag(b,8,"WEBP");
 }
+WebpContainer parse_webp_for_display(std::span<const std::uint8_t> b){return Parser{b}.run(true);}
 WebpContainer parse_webp(std::span<const std::uint8_t> b){return Parser{b}.run();}
 }
