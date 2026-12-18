@@ -1,5 +1,14 @@
 # Classic Photo Viewer UI — development
 
+## 0.0.9 Stable — 2026-12-18
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.9) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/2af54595d102abfa8d3148a14d4d6960bc572b090a677f9324a5d54d122111e9)
+
+Native PSD, PSB, OpenEXR, Radiance HDR, Targa, DPX and Cineon viewing
+and thumbnails. Large static PNG diagrams are decoded row by row.
+HEICs with paired Apple and ISO gain map references open in SDR.
+[Supported variants, limitations and verification](docs/P4_3_PROFESSIONAL.md)
+
 ## 0.0.8.2 Stable — 2026-12-18
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.8.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/1a705c28ca3494588079d1b013d3dc02aca42b03888594993269de2e43edc1b7)
