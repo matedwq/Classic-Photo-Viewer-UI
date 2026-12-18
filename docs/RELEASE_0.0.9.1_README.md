@@ -1,0 +1,564 @@
+# Classic Photo Viewer UI 0.0.9.1
+
+Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
+The portable application is one `ClassicPhotoViewer.exe`, with a static C++
+runtime, embedded compressed graphics and native image decoders. Optional
+Windows Explorer thumbnails use a separate native `ClassicPhotoThumbnail.dll`
+installed by `ClassicPhotoViewerSetup.exe`.
+
+## Native image support
+
+BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
+APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF, JPEG XL, DNG and the camera formats below.
+Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.0.9.1
+
+- Open, drag and drop, Previous and Next now display standalone JPEGs
+  that use zero fill before valid restart markers. The reader still
+  verifies the restart interval and marker sequence.
+- Manual navigation can show the complete rows of an interrupted image
+  or a progressive image with a complete DC pass even when a later AC
+  scan is damaged. **[Partial JPEG]** warns that some detail may be
+  missing or corrupt. Timed slides keep strict JPEG validation.
+- Explorer can produce thumbnails from the same surviving pixels using
+  the reduced IDCT. The original orientation and work limits still apply.
+  Embedded JPEG previews and TIFF segments retain strict validation.
+
+### Changes in 0.0.9
+
+Seven new file types work with Open, manual navigation, Properties,
+checksums, optional associations and Explorer thumbnails.
+
+| Type | Supported display path |
+|---|---|
+| PSD, PSB | Saved Photoshop composite. Bitmap, grayscale, indexed, RGB, CMYK or Lab. Raw, PackBits, ZIP and ZIP prediction within decoder budgets. A resource JPEG can supply a thumbnail independently of the composite. |
+| EXR | Single-part scanline and tiled images. RGB, Y or one channel, optional alpha, unit sampling, half, float and unsigned samples. None, RLE, ZIPS, ZIP, PIZ and PXR24. Mipmap thumbnails can use lower levels. |
+| HDR | Radiance RGBE and XYZE, flat, old-style runs and scanline RLE, both axis orders. |
+| TGA | Truecolor, grayscale and color-mapped Targa, uncompressed or RLE, all four origins. |
+| DPX | First image element, unsigned uncompressed RGB, RGBA, ABGR or luminance, 8/10/12/16-bit. |
+| CIN | Interleaved Cineon film scans including 10-bit filled words. |
+
+The viewer presents a single SDR image. It does not render Photoshop
+layers, deep or multipart EXR, B44/DWA compression, or custom film LUTs.
+Linear RGB uses the sRGB transfer curve clipped to display range. The
+log film approximation uses reference black 95 and white 685 at ten bits.
+Color management for custom primaries, ICC printing and HDR output is
+outside this scope. The decoded professional raster is limited to 64 Mi
+pixels. Encoded viewer input is limited to 256 MiB. Additional per-codec
+work limits apply, including 64 MiB per inflated ZIP block.
+
+Large non-interlaced static PNGs can be viewed up to 64 Mi pixels
+(65,536 per axis, 257 MiB of filtered data, 64 MiB encoded). Rows are
+inflated with a sliding window. Shell reduction accumulates alpha-weighted
+pixels without retaining the full raster. Existing controls, APNG,
+interlaced PNG and damaged PNG recovery retain their separate limits.
+
+The native HEIC reader also recognizes a secondary ISO tone map linked
+to the SDR primary and its Apple HDR gain map. The viewer displays the
+full SDR primary. For a primary over the shell pixel limit, a matching
+HEIC preview at least 75% of the requested edge can be returned at its
+own size when a full-sized preview is unavailable.
+
+### Changes in 0.0.8.2
+
+- Native development replaces embedded JPEGs for 28 additional tested RAW
+  files. This includes Canon sRAW/mRAW, Nikon HE/HE* and compressed Fujifilm
+  RAF. Resolution follows the camera recording mode and the active crop.
+- Explorer can use reduced CRX tracks on supported EOS R8 and R5 Mark II
+  images without a usable JPEG. Long GIFs use less memory for stored frames.
+- The viewer can show intact GIF frames or complete rows from damaged
+  non-interlaced 8-bit RGB/RGBA PNGs and still lossless WebP files. A
+  **Partial** label warns that surviving pixels may also be corrupted.
+  Recovery never writes to the original. A directly opened GIF with a
+  readable header but no usable pixels offers Properties and Checksums.
+  No thumbnail is generated when there is no readable image.
+
+### Changes in 0.0.8.1
+
+- COOLPIX JPEGs with nonstandard final fill bits, empty Exif directories
+  and damaged optional JPEG thumbnails.
+- Canon EOS 5DS and 5DS R full-resolution 14-bit CR2. For large
+  CR2, NEF, NRW, ARW and PEF
+  streams with known size up to 256 MiB, Explorer can read just the
+  prefix containing the primary JPEG within the existing 64 MiB budget.
+- Nikon D3 support for 12- and 14-bit NEF. Explorer can use a smaller
+  embedded Nikon JPEG for suitable thumbnail sizes. The optional provider
+  also registers on Classic Photo Viewer’s file class. Setup keeps existing
+  third-party extension handlers. The portable viewer alone cannot install
+  a thumbnail provider.
+- Pentax K-3 Mark III multi-exposure PEF keeps the primary frame
+  when additional exposures have the same dimensions.
+- Additional camera profiles and packed Sony 12-bit and Fujifilm 14-bit
+  layouts. If sensor decoding fails and a suitable camera JPEG exists,
+  the title shows **[Camera JPEG preview]**. This can differ in resolution,
+  framing and color from a developed sensor image. Small icons alone are
+  insufficient. The file is always read-only.
+- Added support for more DNG files from Pentax, Ricoh, YI and iPhone,
+  including complete lossless JPEG code trees, single-plane CFA gain maps
+  and post-demosaic radial vignette correction in supported layouts.
+- Fixed the GIF end code at a dictionary width transition. GIF and WebP
+  thumbnails can index up to 4,096 frames while decoding only the first.
+- Indexed BMP, RLE4/RLE8, 16-bit RGB, bitfields and OS/2 core headers.
+  Improved compatibility with HEIC parameter arrays and split AVIF property
+  tables. Existing pixel, memory and coding-tool limits still apply.
+
+### Camera RAW in 0.0.8
+
+Open a supported file with the viewer, drag it onto the window or use the
+normal folder navigation. Properties shows the sensor dimensions, bit depth,
+camera model and color layout. The original file is opened read-only.
+
+| Camera family | Extensions | Examples of supported data |
+| --- | --- | --- |
+| Canon | CR2, CR3 | Full-size Bayer, lossless JPEG slices, CRX lossless and three-level C-RAW |
+| Nikon | NEF, NRW | Packed, uncompressed and supported differential encodings |
+| Sony | ARW | Differential, block-compressed and tiled lossless JPEG, RX1RM3 4:2:2 |
+| Fujifilm | RAF | Supported Bayer, X-Trans and Super CCD layouts |
+| Olympus and OM System | ORF | Packed, interlaced and predictive encodings |
+| Panasonic | RW2 | Supported version 4, 6 and 8 layouts |
+| Pentax and compatible cameras | PEF | Packed or differential samples with fixed or camera tables |
+| Samsung | SRW | Packed samples and supported predictive encodings including SRW3 |
+
+The viewer develops sensor samples with native C++23 code. It uses nominal
+camera levels and color matrices, white balance from supported metadata
+or a daylight reference, linear interpolation and sRGB conversion. The
+result can differ in brightness and color from the manufacturer's JPEG.
+Independent tiles, components and rows can use up to four workers.
+
+Support depends on the exact model, dimensions and encoding. See
+[src/camera_profiles.inc](src/camera_profiles.inc), [src/cr2_profiles.inc](src/cr2_profiles.inc)
+and [src/cr2.cpp](src/cr2.cpp) for the profile list. Other modes of those
+cameras can be unsupported. Examples outside this scope include Nikon
+TicoRAW, Canon sRAW/mRAW CR2 and generic .raw files. The viewer never
+silently substitutes a preview for an unsupported sensor image.
+
+The regression corpus includes 100 distinct public samples per new extension.
+Development-only reference tools and photographs are excluded from the
+production source and binaries. Select the new extensions in Setup to add
+file associations after an upgrade.
+
+### Changes in 0.0.7.4
+
+- Previous and Next cycle through the folder in both directions. Use the
+  toolbar, Left and Right arrows, or Shift + mouse wheel. The wheel alone
+  still zooms. Unreadable images are skipped. If no other photo can be
+  opened, the current photo keeps its zoom and rotation.
+- Opening an interrupted JPEG directly can show complete rows or an
+  available progressive preview. The window title marks it as
+  **[Partial JPEG]**. Missing data cannot be reconstructed.
+  The viewer never changes the source.
+- The Properties table scrolls in fixed-height rows, uses the Windows wheel
+  setting and keeps the selected value when scrolling. Partial wheel movements
+  accumulate until a full step is reached.
+- Setup installs a small native removal tool. It no longer keeps a full copy
+  of Setup or a separate ownership file in the installation folder.
+- Windows can release an old, mapped thumbnail provider after the last host
+  unloads it. Update and removal check the contents of legacy temporary files
+  before cleaning up known provider copies.
+
+### Changes in 0.0.7.3
+
+- HEIC decoding reuses the eight HEVC coefficient scan orders. On larger
+  images the viewer can use up to six threads for independent tiles and
+  color conversion. The Explorer provider can borrow a free second slot
+  without exceeding two active threads per host. An eligible embedded
+  thumbnail still takes priority.
+- Progressive JPEG files can contain an empty Huffman table segment
+  immediately before DC refinement. The decoder accepts that sequence
+  only where the scan uses raw bits. The same fix applies to thumbnails.
+- The viewer repaints the maximized window and toolbar before opening
+  the first photo, clearing stale button outlines during a slow load.
+
+Run Setup to update the optional Explorer thumbnail provider. Existing
+format selections and the installation folder are preserved on upgrade.
+
+### HEIC compatibility in 0.0.7.2
+
+Version 0.0.7.2 fixed iPhone photos that failed to open when the Apple HDR
+gain map was stored as a separate grid of monochrome HEVC tiles. The
+viewer, image properties and Explorer thumbnails validate the grid
+descriptor, tile geometry, dependencies and channel layout before using
+the SDR photograph. No additional HDR pixel buffer is allocated.
+
+The viewer supports HEIC grids with a shared Display P3 profile. The HEVC decoder handles single-slice
+IDR pictures with one wavefront (WPP) entropy stream per coding tree row.
+It restores the row contexts, resets quantization prediction at row
+boundaries and applies default or explicit intra scaling matrices from
+the sequence or picture parameter set.
+
+The viewer converts supported RGB matrix/TRC ICC profiles with D50 XYZ
+connection space to sRGB. This includes the Apple Display P3 profile tested
+with this release. The same transform runs on Explorer thumbnails. For
+recognized Apple HDR gain maps with a direct or tiled monochrome HEVC image, the
+viewer displays the base SDR photograph. It keeps straight transparency
+separate from the HDR enhancement. Image orientation, the original HEIC
+file and its embedded metadata are preserved.
+
+This is SDR display. The viewer does not reconstruct HDR highlights from
+the gain map. ICC LUT profiles, unrecognized auxiliary dependencies,
+HEVC internal tile partitions and multiple slices remain outside this
+release. A supported HEIF grid may contain many separate HEVC images.
+
+### Digital Negative (DNG) in 0.0.7
+
+The viewer decodes the sensor image in the primary TIFF directory or a
+SubIFD. It does not substitute an embedded JPEG for the photograph.
+The C++23 RAW pipeline runs inside the viewer and optional thumbnail DLL.
+There is no runtime dependency on camera software or an external codec.
+
+- Classic TIFF DNG 1.x, either byte order, unsigned 8–16 bit samples, strips
+  or tiles, chunky layout. A 2 × 2 RGB Bayer mosaic, monochrome LinearRaw
+  or three-channel LinearRaw is required.
+- Uncompressed and packed samples, Deflate, TIFF LZW and PackBits. Horizontal
+  prediction is available on 8- and 16-bit Deflate and LZW data. Supported
+  SOF3 lossless JPEG uses one interleaved scan, equal sampling and predictors
+  1–7. Selected 8-bit lossy JPEG LinearRaw tiles use baseline 4:4:4 YCbCr.
+- Linearization tables, repeating black levels with row and column deltas,
+  white levels, full-frame stage-two polynomial maps, ActiveArea, default
+  crop rounded to pixels, and all eight TIFF orientations.
+- Bilinear interpolation in linear light, AsShotNeutral white balance,
+  calibration and color matrices with dual-illuminant interpolation where
+  available, Bradford adaptation and baseline exposure. Output is 8-bit
+  sRGB for viewing. Without a camera matrix the viewer uses linear RGB
+  with available neutral gains. In-camera creative profiles, maker-specific
+  tone curves and lens corrections can produce a different appearance.
+
+Limits include 64 Mi sensor pixels, 96 Mi raw samples, 65,536 pixels per axis,
+32 directories and 4,096 entries in total. Compressed blocks have separate
+memory limits. Unsupported profiles include floating-point, planar layouts,
+other CFA patterns, multiple primary sensor images, tiled JPEG XL, and
+unhandled mandatory opcodes. Camera RAW profiles are handled separately.
+
+Setup keeps prior association choices on upgrade. To add **.dng**, open
+File associations in Setup, select the extension and apply the change.
+
+### JPEG XL in 0.0.6
+
+Open a raw JPEG XL codestream or a JXL container with one `jxlc` box or an
+ordered `jxlp` sequence. JPEG XL decoding runs in native C++ inside the
+viewer and optional thumbnail provider. The viewer needs no codec pack.
+
+- Modular lossless RGB and grayscale, integer samples through 16 bits,
+  alpha, reversible color, palettes, squeeze transforms and tiled images.
+- XYB VarDCT, default frequency bands and restoration filters, adaptive
+  transforms, progressive AC passes for opaque images, repeated patches
+  with replace or add, and common DCT8 JPEG recompressions with raw
+  quantization tables. JPEG reconstruction metadata is not exported.
+- Orientation, first-frame previews in Explorer and playback of timed
+  full-canvas replacement frames, including finite and infinite loops.
+- 8-bit SDR display. Modular D65 inputs include sRGB, linear RGB, P3 and
+  BT.2100 primaries. PQ and HLG samples use SDR tone mapping. Full HDR
+  output and embedded ICC profiles are outside this release.
+
+The decoder rejects unsupported features including separate progressive
+LF frames, noise, splines, embedded previews, arbitrary extra channels,
+custom filters, subsampled alpha, floating-point samples, cropped frames
+and animation blending. Some encoder settings combine features outside
+this subset. Frame area is bounded to 32 Mi pixels, with an aggregate
+64 Mi pixel frame budget and up to 512 frames including reference frames.
+The thumbnail provider applies its own smaller limits. Properties report
+the encoding, original bit depth and dimensions, frame count and alpha.
+
+Upgrading preserves existing associations. To add JPEG XL after upgrading,
+open Setup, select **.jxl** in File associations and apply the change.
+
+### AVIF
+
+AVIF support includes the qualified AV1 still-image profiles at 8, 10 and
+12 bits, monochrome and valid 4:2:0, 4:2:2 and 4:4:4 layouts, native
+reconstruction and in-loop filters, super-resolution and film grain.
+The container decoder handles direct images, flat grids with cropped edge
+tiles, independent direct/grid straight-alpha layers, integral top-left
+clean apertures, rotations and mirrors in the supported AVIF order.
+Grid tiles are composed before chroma conversion; transparency is applied
+before presentation transforms.
+
+### AVIF scope and limits
+
+This release opens one selected still image. Animated AVIF/AVIS, inter-frame
+sequences, progressive or multilayer selection, nested grids, alternate
+presentation groups, premultiplied alpha, auxiliary-local transforms and
+other unqualified derived-image types are explicitly rejected.
+Supported grids follow the documented MIAF size/alignment constraints.
+Fractional clean apertures and the non-top-left secondary-image exception
+are outside the qualified scope.
+
+Color output uses the supported nonlinear SDR matrix/range conversion.
+Unspecified color identifiers follow the documented compatibility defaults;
+conflicting explicit declarations are rejected. Full ICC color management,
+HDR transfer/tone mapping and unqualified presentation metadata are not
+implemented. The output is not advertised as color-managed sRGB.
+
+The parser and decoder apply checked arithmetic and bounded input, raster,
+item-graph and cumulative tile-work limits. The 256 MiB input/BGRA limits
+are admission limits, not a promise that total process memory stays below
+256 MiB. Malformed or unsupported data produces an error, never a fabricated
+image or an external-codec fallback.
+
+## Viewing and inspection
+
+The existing compact interface supports navigation, zoom, pan, in-memory
+rotation, fullscreen and slideshow. Properties show available image and
+camera metadata. CRC32, MD5, SHA-1, SHA-256 and SHA-512 are computed on
+demand. Viewing and inspection do not rewrite the source image, its NTFS
+streams or permissions.
+
+## Installation for all users
+
+Run **ClassicPhotoViewerSetup.exe**. It contains the viewer and the matching
+native thumbnail provider and removal tool. Installation, updates and removal require administrator
+approval. Setup has two pages.
+
+1. **Installation folder** starts at `C:\Program Files\ClassicPhotoViewer` on a
+   standard Windows system. Edit the path or use **Browse...** to select a
+   dedicated local directory. Use a protected location where standard users
+   cannot replace installed files. The folder is fixed for an existing install.
+   Select **Windows thumbnails** independently of file associations.
+2. **File associations** lists supported extensions one per row. All are
+   checked on a new installation. Choose **Select all**, **Clear all**, or
+   select individual extensions. **Back** retains your choices. **Install**
+   registers the selected extensions for all users. **Cancel** leaves the
+   installation unchanged. Clearing all file types still installs the viewer.
+
+Windows decides which app opens each file type per user. Setup checks effective
+defaults in the initiating account and opens Windows Settings for outstanding
+choices. Use **Retry** to recheck the choices or **Cancel** to finish. Setup
+does not edit protected default-app choices or deploy group policies.
+
+An installed 0.0.5.1 viewer can migrate to the machine installation. The old
+per-user copy is retired after a successful migration. Automatic migration
+preserves the earlier association choice and leaves the new thumbnail component
+off. Use Setup to enable it. Existing machine installations keep their folder
+and selected extensions on update. The update also restores missing
+components. There is no separate repair command.
+
+Setup stores the installation inventory, including component hashes, under
+`HKLM\Software\matedwq\ClassicPhotoViewer` in the `InstallState` value.
+Upgrading an older installation migrates its validated `install-state.cpv`
+and retires the old Setup copy if its identity still matches. Removing the
+application removes the inventory. Use **Installed apps** in Windows Settings
+or run `ClassicPhotoViewerUninstall.exe` from the installation folder.
+
+Setup registers the optional thumbnail provider in the 64-bit machine registry
+and preserves occupied handler slots. Existing user registrations can take
+precedence over machine defaults. Explorer uses its standard thumbnail cache
+and isolated COM hosting. No background service is installed.
+
+For unattended deployment, run Setup in an elevated terminal with
+`--install --quiet`. Optional parameters include `--directory "D:\Apps\ClassicPhotoViewer"`,
+`--no-associations` and `--no-thumbnails`. For unattended removal, run
+`ClassicPhotoViewerUninstall.exe --uninstall --quiet` as administrator. Quiet setup does not open Windows Settings.
+
+Uninstall or component removal changes only owned files and registry values
+whose identity still matches the installation record. Photos, unrelated data,
+and files or values changed externally are preserved. If a host still has
+the old provider mapped, Setup can move the verified old DLL to a private
+folder and retry deletion after notifying the shell. Windows is asked to
+remove a still-busy copy at restart. An exclusive lock that also blocks
+renaming causes rollback. Close the application holding the lock and retry.
+Setup does not terminate Explorer or a shared Windows surrogate.
+
+The portable viewer still works alone. Launching it does not register file
+associations or thumbnails, and a portable update replaces only its EXE.
+Neither the thumbnail DLL nor Setup is a viewer runtime dependency.
+
+## Native Explorer thumbnails
+
+The thumbnail provider is first-party native C++23 code, statically linked to
+the same maintained native codec implementation as the viewer. It reads the
+stream supplied by Windows and returns a thumbnail bitmap. It does not use
+WIC, an external production decoder, a custom thumbnail service or an
+additional persistent background process.
+
+Windows retains its normal isolated thumbnail-handler hosting, normally in
+`dllhost.exe`, and its system thumbnail cache. The provider does not opt out of
+isolation or create a second persistent cache. Windows controls when cached
+thumbnails are reused and how they are displayed.
+
+The provider preserves aspect ratio, supported orientation and transparency.
+It applies native HEIF/AVIF presentation transforms and returns premultiplied
+BGRA with the correct alpha declaration. It never enlarges the selected image;
+the shorter dimension is rounded to an integer and no padding is added.
+Thumbnail color follows the native decoder, including the supported HEIC
+RGB matrix profiles and SDR base-image presentation.
+
+### Thumbnail paths
+
+| Image family | Extraction path |
+| --- | --- |
+| JPEG | Smallest suitable validated Exif JPEG preview, or the shared native JPEG decoder with IDCT reduction by 1, 2, 4 or 8. Progressive entropy scans and coefficients remain subject to the decoder's memory budget. |
+| TIFF / BigTIFF | A suitable reduced-resolution image directory when present; otherwise the first native image within the raster budget. Orientation is applied once. |
+| Still HEIC / HEIF | A suitable direct HEVC thumbnail item linked to the real primary image, with its own properties; otherwise bounded native primary decoding. |
+| Camera RAW | Bounded in-camera JPEG, reduced EOS R8 CRX track or full sensor within the shell budget. Camera framing may differ from the developed image. |
+| DNG | Validated JPEG preview in a reduced image directory with matching aspect and adequate dimensions, or the sensor image within the thumbnail budget. |
+| JPEG XL | First displayed frame with orientation and alpha. A bounded native decode is resized to the requested thumbnail. |
+| Still AVIF | A suitable direct AV1 thumbnail item through the maintained native item-graph decoder, including its supported alpha and transforms; otherwise bounded native primary decoding. |
+| GIF / animated WebP | The first display frame, including the native canvas and transparency. No animation is played by the thumbnail provider. |
+| APNG | The default image, using the maintained animation parser under a cap on the total retained frame/poster pixels. This path does not claim partial animation decoding. |
+| BMP / PNG / still WebP | Bounded native decoding followed by thumbnail resampling. |
+
+A selected preview must meet the size rules above, fit the
+limits and preserve displayed aspect within integral rounding. TIFF and
+HEIF/AVIF thumbnail selection also require a valid alpha description compatible
+with the primary image's alpha presence. Associated and unassociated TIFF
+previews are interpreted through the native decoder. A preview's own supported
+color and transforms are used; the primary item's properties are not silently
+substituted. Unsupported preview structures leave a bounded primary path where
+one is available.
+
+Thumbnail associations cover the supported families and aliases: `.bmp`,
+`.jpg`, `.jpeg`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
+`.tf8`, `.bigtiff`, `.heic`, `.heif`, `.avif`, `.jxl`, `.dng`, `.cr2`, `.cr3`, `.nef`, `.nrw`, `.arw`,
+`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.psd`, `.psb`, `.exr`, `.hdr`, `.tga`, `.dpx` and `.cin`. An extension association does
+not widen the decoder's supported profiles or permit malformed files.
+
+### Thumbnail admission limits
+
+Thumbnail extraction uses tighter admission limits than full viewing:
+
+| Control | Limit |
+| --- | --- |
+| Encoded bytes read | 64 MiB (including RAW and Photoshop resource prefixes) |
+| Selected decoded image or canvas | 16 Mi pixels, with either axis at most 65,536 |
+| Coded JPEG, reduced professional or streamed PNG source, or an unselected primary described by metadata | 64 Mi pixels; reduction or a suitable preview must still satisfy the selected-raster limit |
+| Cumulative decode work | 256 Mi pixel work units, including progressive scans and selected item dependencies |
+| Output | Nonzero requested edge capped at 1,024 pixels; no source enlargement |
+| APNG retained images | At most 16 Mi pixels across retained frames and any separate poster; at most 64 frames |
+| Per-host requests | Two active decoding threads, eight queued waiters and a five-second queue timeout |
+| Cancellation/deadline | Cooperative checks, with a 15-second deadline from the COM request's entry |
+
+A synchronous COM stream callback may reuse its suspended caller's slot
+on the same thread. Nested callbacks are limited to 4 MiB each and four
+stack frames including the original request.
+
+The deadline is checked around native decoding and at stream, metadata and
+resampling boundaries. It does not interrupt a codec in the middle of its
+work, so it is not a hard 15-second wall-clock guarantee. Windows also controls
+its extraction timeout and surrogate lifecycle.
+
+These are admission and work limits, not an RSS ceiling. Decoder intermediates,
+compressed input, animation storage and concurrent requests consume additional
+memory. JPEG retains full-resolution progressive coefficients under its
+existing 256 MiB combined allocation budget: a 48 MP progressive 4:2:0 image
+can exceed that budget even when the output is reduced. A usable embedded
+preview can avoid that path. Likewise, a large HEIF, AVIF or TIFF image without
+a suitable preview can exceed the 16 Mi-pixel selected-raster limit. Such a
+file can open in the viewer while producing no thumbnail from this provider.
+
+Malformed, unsupported or over-budget requests return an extraction failure
+for Windows to handle. The provider does not fabricate a replacement image.
+Source access is read-only: it does not rewrite the image, permissions or NTFS
+alternate data streams, and it does not calculate the Properties checksums
+during thumbnail extraction. These limits do not imply a measured latency or
+memory result for a particular photo collection.
+
+## Native updates
+
+The **Update** button appears between **View** and **About**. Its native
+dialog shows the running version and AMD64 architecture. The repository URL
+uses the dialog background. Select the text or use the copy icon.
+It does not navigate to a browser. Network access begins only after **Check
+for updates**. The program checks published stable releases in this repository.
+
+When no update is available, the result appears below **Check for updates**.
+When a newer compatible release is available, **Download&Install** downloads
+its native Setup package. The disabled gray caption and a small spinner mark
+the transfer. After its SHA-256 and executable identity are verified, a green
+check appears and the same button becomes **Reload**. The running application
+is not replaced before Reload. After the installer confirms readiness, Reload
+closes the viewer, applies the update with the stored installation choices,
+and reopens the same photo, or an empty viewer if no photo was open. Failure
+before readiness leaves the viewer open; a failed replacement or launch
+restores the previous owned files.
+
+## Display scaling and dialog layout
+
+Update, About and both Setup pages use Segoe UI 9 pt, a single thin rule
+under the heading and equal text buttons. The setup list shows how many of
+the 17 extensions are selected. The application icon is in the title bar.
+
+On supported Windows 10 and 11 systems the viewer and Setup request
+per-monitor v2 DPI awareness. Controls and title icons adapt to monitor
+changes. The toolbar and dialog symbols use 21 profiles prepared at build
+time from C++ vector artwork. The viewer caches button states for the
+current profile. Viewer, Update, About and Setup share a 50-size landscape
+icon. Checksums and Properties retain their own symbols. At actual size
+one image pixel still maps to one display pixel.
+
+When a file cannot be opened, the viewer shows the message in the photo
+area. Open or drop another photo to continue. Folder navigation skips
+unreadable images quietly.
+
+The JPEG decoder now uses sample replication for very narrow 4:2:0 chroma
+rows (one or two samples) at full resolution. This matches the reference
+decoder on narrow images while preserving interpolation for wider rows.
+
+The viewer does
+not require an external codec DLL, Python, PhotoViewer.dll or a build-machine
+asset store.
+
+## Build the self-contained source
+
+Use CMake 3.24 or later and Visual Studio 2022 C++ tools with Windows SDK:
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release --parallel --target ClassicPhotoViewerSetup
+```
+
+The target builds these four components from the same clean source tree.
+
+- `build/Release/ClassicPhotoViewer.exe` — standalone portable viewer.
+- `build/Release/ClassicPhotoThumbnail.dll` — optional native Windows thumbnail
+  provider.
+- `build/Release/ClassicPhotoViewerUninstall.exe` — standalone native remover.
+- `build/Release/ClassicPhotoViewerSetup.exe` — native installer embedding
+  the other three components.
+
+The build renders the landscape icon from C++ geometry into 50 losslessly
+compressed RGBA sizes. The viewer and Setup embed the resulting resource.
+The standalone icon generator is a build tool. Windows loads the requested
+sizes directly, with system scaling for custom sizes outside the set.
+This build targets AMD64 on Windows 10 and 11.
+Building the binaries does not install or register the thumbnail provider.
+
+The development branch retains the test suites, independent-oracle provenance,
+reports and detailed scope documentation. Distribution includes the portable
+EXE, native Setup, thumbnail DLL, clean source tree and SHA-256 checksums. Use
+Setup to manage the optional shell component and its registration.
+
+Original project code is distributed under the included MIT license.
+
+### JPEG XL numerical tables
+
+The native C++ decoder implements JPEG XL in this project. The fixed AFV
+basis and delta palette numbers specified by the format were transcribed
+and reordered with reference to [jxl-oxide](
+https://github.com/tirr-c/jxl-oxide/tree/672a9466247b5591097215ac64ecbe72c7ebc9a6/crates).
+The reference decoder is not built or linked. The following MIT notice
+accompanies those numeric tables.
+
+> Permission is hereby granted, free of charge, to any
+> person obtaining a copy of this software and associated
+> documentation files (the "Software"), to deal in the
+> Software without restriction, including without
+> limitation the rights to use, copy, modify, merge,
+> publish, distribute, sublicense, and/or sell copies of
+> the Software, and to permit persons to whom the Software
+> is furnished to do so, subject to the following
+> conditions:
+>
+> The above copyright notice and this permission notice
+> shall be included in all copies or substantial portions
+> of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+> ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+> TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+> PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+> SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+> CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+> OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+> IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+> DEALINGS IN THE SOFTWARE.

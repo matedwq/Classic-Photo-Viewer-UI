@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ClassicPhotoViewer VERSION 0.0.9 LANGUAGES CXX)
+project(ClassicPhotoViewer VERSION 0.0.9.1 LANGUAGES CXX)
 if(PROJECT_VERSION_TWEAK STREQUAL "")
   set(PROJECT_VERSION_TWEAK 0)
 endif()

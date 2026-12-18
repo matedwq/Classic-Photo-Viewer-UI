@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.0.9')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.0.9.1')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -418,7 +418,7 @@ $windowsGates += @(
     'HEIC independent WPP and scaling reference pixels on Windows',
     'JPEG XL production pixels and animation qualification on Windows',
     'Native thumbnail DLL PE and export qualification',
-    'Published P6 to P4.3 native upgrade qualification',
+    'Published P6 to P4.3.1 native upgrade qualification',
     'Machine installation and live P6 migration',
     'Professional formats and large PNG native COM pixels',
     'Native thumbnail COM and bounded decoder qualification (Windows)',
@@ -689,9 +689,8 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'New native C++23 support for Photoshop PSD/PSB saved composites, OpenEXR, Radiance HDR, Targa, DPX and Cineon. The viewer, file picker, Properties, Setup associations and optional Windows Explorer thumbnails support all seven extensions.'
-        'Large non-interlaced PNGs can now open beyond the previous 16 Mi-pixel limit. Explorer reduces these images row by row. Originals remain read-only.'
-        'Photoshop files require a compatible saved composite for full viewing. Deep and multipart EXR are unsupported. HDR images are shown in SDR. See the README for compression, channel and size limits.'
+        'JPEG compatibility update. Open and manual navigation can display JPEGs with zero-filled restart padding and show surviving rows or a progressive image after a damaged AC scan. Partial images are marked [Partial JPEG]. Lost detail cannot be reconstructed.'
+        'Explorer thumbnails can now use the same recoverable JPEG data with reduced decoding. Embedded JPEGs and timed slides retain strict validation. No external codec is required.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'AVIS animation and interframes, multilayer or progressive selections, nested grids, premultiplied alpha, and full ICC/HDR color mapping are outside the qualified AVIF support.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')
