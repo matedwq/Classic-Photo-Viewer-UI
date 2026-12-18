@@ -62,8 +62,10 @@ struct Bits {
         auto v=get(n);
         return v<(1u<<(n-1))?int(v)-int((1u<<n)-1):int(v);
     }
-    void align(){
-        if(left&&((value&((1u<<left)-1))!=((1u<<left)-1)))fail("JPEG entropy padding");
+    void align(bool allowZeroFill=false){
+        const auto mask=(1u<<left)-1;
+        const auto padding=value&mask;
+        if(padding!=mask&&!(allowZeroFill&&padding==0))fail("JPEG entropy padding");
         left=0;
     }
 };
@@ -290,10 +292,10 @@ struct Decoder {
                 const auto symbol=ac[p.ac].decode(bits);
                 const unsigned run=symbol>>4,size=symbol&15;
                 if(!size){
-                    if(run==15){if(k+16>se+1)fail("JPEG progressive ZRL");k+=16;continue;}
+                    if(run==15){if(k+16>se+1)throw ScanDamage("JPEG progressive ZRL");k+=16;continue;}
                     eob=(1u<<run)+bits.get(run)-1;return;
                 }
-                if(size>10||k+run>se)fail("JPEG progressive AC run");
+                if(size>10||k+run>se)throw ScanDamage("JPEG progressive AC run");
                 k+=run;setCoefficient(block[zigzag[k++]],bits.receive(size),al);
             }
             return;
@@ -304,7 +306,7 @@ struct Decoder {
                 unsigned run=symbol>>4,size=symbol&15;
                 int fresh=0;
                 if(size){
-                    if(size!=1)fail("JPEG AC refinement size");
+                    if(size!=1)throw ScanDamage("JPEG AC refinement size");
                     fresh=bits.bit()?step:-step;
                 }else if(run!=15){
                     eob=(1u<<run)+bits.get(run);break;
@@ -317,9 +319,9 @@ struct Decoder {
                     else if(run){--run;++k;if(!run&&!fresh)break;}
                     else break;
                 }
-                if(run)fail("JPEG AC refinement zero run");
+                if(run)throw ScanDamage("JPEG AC refinement zero run");
                 if(fresh){
-                    if(k>se||block[zigzag[k]])fail("JPEG AC refinement placement");
+                    if(k>se||block[zigzag[k]])throw ScanDamage("JPEG AC refinement placement");
                     block[zigzag[k++]]=fresh;
                 }
             }
@@ -448,7 +450,10 @@ struct Decoder {
         Bits bits{c};unsigned mcu=0,rst=0;
         for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
             if(restart&&mcu&&mcu%restart==0){
-                bits.align();
+                // A few encoders pad with zeroes before RSTn. Only allow
+                // this for display at a complete restart interval, and
+                // still require the exact next marker and reset predictors.
+                bits.align(display);
                 if(c.missingMarker())throw ScanDamage("JPEG truncated restart marker");
                 if(c.marker()!=0xd0+rst)fail("JPEG restart sequence");
                 rst=(rst+1)&7;
@@ -643,9 +648,11 @@ Image decode_jpeg(std::span<const std::uint8_t> bytes){
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
     return Decoder(bytes).run();
 }
-JpegDisplay decode_jpeg_for_display(std::span<const std::uint8_t> bytes){
+JpegDisplay decode_jpeg_for_display(std::span<const std::uint8_t> bytes,unsigned denominator){
+    if(denominator!=1&&denominator!=2&&denominator!=4&&denominator!=8)
+        fail("JPEG reduced denominator");
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
-    Decoder decoder(bytes);
+    Decoder decoder(bytes,denominator);
     return {decoder.displayImage(),decoder.partial};
 }
 Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominator){

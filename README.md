@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.0.9
+# Classic Photo Viewer UI 0.0.9.1
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,19 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.0.9.1
+
+- Open, drag and drop, Previous and Next now display standalone JPEGs
+  that use zero fill before valid restart markers. The reader still
+  verifies the restart interval and marker sequence.
+- Manual navigation can show the complete rows of an interrupted image
+  or a progressive image with a complete DC pass even when a later AC
+  scan is damaged. **[Partial JPEG]** warns that some detail may be
+  missing or corrupt. Timed slides keep strict JPEG validation.
+- Explorer can produce thumbnails from the same surviving pixels using
+  the reduced IDCT. The original orientation and work limits still apply.
+  Embedded JPEG previews and TIFF segments retain strict validation.
 
 ### Changes in 0.0.9
 
@@ -133,9 +146,8 @@ file associations after an upgrade.
   opened, the current photo keeps its zoom and rotation.
 - Opening an interrupted JPEG directly can show complete rows or an
   available progressive preview. The window title marks it as
-  **[Partial JPEG]**. Missing data cannot be reconstructed. Folder
-  navigation, embedded JPEG decoding and Explorer thumbnails keep
-  strict input validation. The viewer never changes the source.
+  **[Partial JPEG]**. Missing data cannot be reconstructed.
+  The viewer never changes the source.
 - The Properties table scrolls in fixed-height rows, uses the Windows wheel
   setting and keeps the selected value when scrolling. Partial wheel movements
   accumulate until a full step is reached.

@@ -141,10 +141,10 @@ ExifInfo exif_info(View bytes,const ThumbnailLimits& limits,bool preview){
     }
     return result;
 }
-struct JpegHeader {unsigned width{},height{},scans{},orientation=1;View preview;unsigned preview_orientation=1;};
-JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool metadata){
+struct JpegHeader {bool standalone{};unsigned width{},height{},scans{},orientation=1;View preview;unsigned preview_orientation=1;};
+JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone){
     if(!starts(bytes,{255,216}))invalid("Thumbnail JPEG SOI");
-    JpegHeader result;std::size_t p=2;bool have_exif=false,done=false;unsigned segments=0;
+    JpegHeader result;result.standalone=standalone;std::size_t p=2;bool have_exif=false,done=false;unsigned segments=0;
     while(p<bytes.size()){
         if(++segments>limits.metadata_entries)budget("Thumbnail JPEG marker budget");
         if(bytes[p++]!=255)invalid("Thumbnail JPEG marker");
@@ -152,6 +152,16 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool metadata){
         if(p==bytes.size())invalid("Thumbnail JPEG marker end");
         const auto marker=bytes[p++];
         if(marker==0xd9){done=true;break;}
+        // A second SOI, TEM or reserved marker ends the usable stream.
+        // Our decoder stops at these markers and cannot enter another
+        // scan. Likewise, it can retain a complete progressive pass if
+        // the following DHT or SOS was interrupted. Leave validation to
+        // the decoder, with all preceding scans charged as usual.
+        if(standalone&&result.scans){
+            if(marker==0xd8||marker<0xc0)break;
+            if((marker==0xc4||marker==0xda)&&
+               (bytes.size()-p<2||u16(bytes,p,false)>bytes.size()-p))break;
+        }
         if(marker==0||marker==0xd8||marker==1||(marker>=0xd0&&marker<=0xd7))invalid("Thumbnail JPEG unexpected marker");
         const auto size=u16(bytes,p,false);if(size<2)invalid("Thumbnail JPEG segment length");
         const auto payload=at(bytes,p+2,size-2);p+=size;
@@ -160,7 +170,7 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool metadata){
             result.height=u16(payload,1,false);result.width=u16(payload,3,false);
         }else if(marker>=0xc0&&marker<=0xcf&&marker!=0xc4&&marker!=0xc8&&marker!=0xcc){
             unsupported("Thumbnail JPEG coding mode");
-        }else if(marker==0xe1&&metadata&&starts(payload,{'E','x','i','f',0,0})){
+        }else if(marker==0xe1&&standalone&&starts(payload,{'E','x','i','f',0,0})){
             if(have_exif)invalid("Thumbnail duplicate Exif");
             have_exif=true;
             const auto exif=exif_info(payload.subspan(6),limits,true);
@@ -173,13 +183,16 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool metadata){
                 if(bytes[p]!=255){++p;continue;}
                 const auto start=p++;
                 while(p<bytes.size()&&bytes[p]==255)++p;
-                if(p==bytes.size())invalid("Thumbnail JPEG entropy end");
+                if(p==bytes.size()){
+                    if(standalone)break;
+                    invalid("Thumbnail JPEG entropy end");
+                }
                 if(bytes[p]==0||(bytes[p]>=0xd0&&bytes[p]<=0xd7)){++p;continue;}
                 p=start;break;
             }
         }
     }
-    if(!done||!result.width||!result.height||!result.scans)invalid("Thumbnail incomplete JPEG");
+    if((!done&&!standalone)||!result.width||!result.height||!result.scans)invalid("Thumbnail incomplete JPEG");
     return result;
 }
 unsigned reduction(unsigned width,unsigned height,unsigned edge){
@@ -219,6 +232,11 @@ Image jpeg_image(View bytes,const JpegHeader& header,unsigned edge,const Thumbna
     work(info.admitted_work_pixels,pixels*chosen.scans,limits);
     info.orientation=chosen.orientation;
     if(info.path.empty())info.path=info.jpeg_denominator==1?"jpeg-native":"jpeg-reduced-idct";
+    if(chosen.standalone){
+        auto result=decode_jpeg_for_display(selected,info.jpeg_denominator);
+        if(result.partial)info.path="jpeg-partial";
+        return std::move(result.image);
+    }
     try{return decode_jpeg_reduced(selected,info.jpeg_denominator);}
     catch(const std::runtime_error&){
         // An intact IFD1 header can still contain a damaged scan. Retry
