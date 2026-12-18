@@ -1,31 +1,26 @@
 {
   "schema": 1,
-  "stage": "P4.3.1",
-  "version": "0.0.9.1",
+  "stage": "P5",
+  "version": "0.1.0",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.0.9",
-    "stable_commit": "2af54595d102abfa8d3148a14d4d6960bc572b090a677f9324a5d54d122111e9",
-    "full_run": 50251627592,
-    "publication_run": 50264657239
+    "version": "0.0.9.1",
+    "stable_commit": "5e9a67014e5d474ec559cea0034dc463859a3cc41379a52197fc8621b3b62f94",
+    "full_run": 50269137903,
+    "publication_run": 50281315486
   },
-  "scope": "Standalone JPEG recovery in manual navigation and reduced Explorer thumbnails",
-  "next_stage": {
-    "version": "0.1.0",
-    "feature": "P5 Optimization and stabilization",
-    "status": "planned"
-  },
-  "focused_revision": "8ec7c8634378a2169c77bf2f1e235fa165ac55be47f8dc4be3e9b163cf95b277",
-  "focused_run": 50269137812,
+  "scope": "Native optimization and stabilization, JPEG 2000, PNG/GIF recovery and progressive JPEG support",
+  "focused_revision": "794bda04f9327da08baf3c1a99bdc67a56ddad18e48a33ab54d6483a174cd324",
+  "focused_run": 50285325348,
   "focused_status": "PASS",
-  "full_revision": "8ec7c8634378a2169c77bf2f1e235fa165ac55be47f8dc4be3e9b163cf95b277",
-  "full_run": 50269137903,
-  "independent_audit_run": 50281154933,
-  "publication_run": 50281315486,
-  "stable_commit": "5e9a67014e5d474ec559cea0034dc463859a3cc41379a52197fc8621b3b62f94",
-  "stable_tree": "ffcccda54803556952715c24bd4f229e4bb072187bc4d0485e03c9093ae55e8b",
-  "source_manifest_sha256": "b3e8ccfc435a6f2e7cb8e4bf357e58ba60574ab96a88ee195c44b43b65ed36eb",
-  "source_files": 355,
+  "full_revision": "794bda04f9327da08baf3c1a99bdc67a56ddad18e48a33ab54d6483a174cd324",
+  "full_run": 50285325218,
+  "independent_audit_run": 50298692107,
+  "publication_run": 50298858378,
+  "stable_commit": "3339cf9c3ad3fb11e53a39b2206b591c94a592a00abd5cb33d969847488939d2",
+  "stable_tree": "3c6b1200e7b67a395dd7c03f3e1b573c6ccc85014c3dc474e2f1b940d88dc615",
+  "source_manifest_sha256": "fb6aced0e32f9b5281363fbfb209d691e0c77296a1573c41d535d5d477a55697",
+  "source_files": 357,
   "linux_native": 149,
   "linux_instrumented_av1_avif": 54,
   "linux_thumbnails": 5,
@@ -36,41 +31,32 @@
   "forced_viewer_cleanup_closes": 0,
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.0.9.1-windows-x64.dll",
-      "bytes": 1671168,
-      "sha256": "9ebb55baf2fb2dadc5124d1d333cd8bc14dae0d12de84186b05ed696015d4bdf"
+      "name": "ClassicPhotoThumbnail-0.1.0-windows-x64.dll",
+      "bytes": 1706496,
+      "sha256": "3f7ae9c243ae17da0ed955584398c2604e134d0fb20c2da6d62b3c77b1467381"
     },
     {
-      "name": "ClassicPhotoViewer-0.0.9.1-source.zip",
-      "bytes": 941561,
-      "sha256": "2b1c0d6a78fd4c5b4e5ccde2ebd9eaef86b1d4dfbc10ca7238e32b23374cec9d"
+      "name": "ClassicPhotoViewer-0.1.0-source.zip",
+      "bytes": 952368,
+      "sha256": "0008badd5a1320fb3c682a809969990bdff1df1cee1cf5fb311dc447c4a20674"
     },
     {
-      "name": "ClassicPhotoViewer-0.0.9.1-windows-x64.exe",
-      "bytes": 3322880,
-      "sha256": "135c262dd31409ee2b796518a01020bf03d0c46ce1d61a86f1b291c0b0e93997"
+      "name": "ClassicPhotoViewer-0.1.0-windows-x64.exe",
+      "bytes": 3356160,
+      "sha256": "65ac61930bf9ba7cc4838512b511626094019a35a8cdc808364eed281e72a7f3"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 6440960,
-      "sha256": "012107bc7a35882f06475dd2eba07531a39d112a1487a3b32cb1f74067dfce22"
+      "bytes": 6510080,
+      "sha256": "dbb52b51b44a7d014c63dd2ccb017710a2a00894e4cb66ad83400d1b76d4126b"
     },
     {
       "name": "SHA256SUMS.txt",
-      "bytes": 419,
-      "sha256": "f7ca5c59fa7851357294c85063152de9cab792a72b751ca895f63ce45372241c"
+      "bytes": 413,
+      "sha256": "e6dad27ed895528890dedbc87bc0014da1915a54eeedc68ec16ff115cb9ecba8"
     }
   ],
-  "jpeg": {
-    "previous_images_exact": 29,
-    "previous_thumbnails_exact": 87,
-    "private_files": 9,
-    "complete": 1,
-    "partial": 8,
-    "thumbnails": 27,
-    "originals_unchanged": true
-  },
-  "upgrade_run": 50269137824,
+  "upgrade_run": 50285325224,
   "camera_raw": {
     "formats": 10,
     "originals": 1082,
@@ -87,8 +73,8 @@
     "outcomes_matched": 2736,
     "totals": {
       "files": 2736,
-      "decoded": 2258,
-      "thumbnails": 2249,
+      "decoded": 2259,
+      "thumbnails": 2250,
       "preview": 8,
       "motion": 240,
       "frames": 12123
@@ -157,8 +143,8 @@
       },
       "png": {
         "files": 100,
-        "decoded": 99,
-        "thumbnails": 99
+        "decoded": 100,
+        "thumbnails": 100
       },
       "apng": {
         "files": 100,
@@ -227,76 +213,89 @@
       "originals": 164,
       "displayed": 152,
       "thumbnails": 162,
-      "display_median_us": 117.0,
-      "display_p90_us": 1424,
-      "thumbnail_median_us": 235.5,
-      "thumbnail_p90_us": 1219
+      "display_median_us": 134.5,
+      "display_p90_us": 1229,
+      "thumbnail_median_us": 216.5,
+      "thumbnail_p90_us": 950
     },
     "psb": {
       "files": 150,
       "originals": 50,
       "displayed": 142,
       "thumbnails": 144,
-      "display_median_us": 2788.5,
-      "display_p90_us": 5340,
-      "thumbnail_median_us": 3843.5,
-      "thumbnail_p90_us": 6681
+      "display_median_us": 3608.0,
+      "display_p90_us": 7465,
+      "thumbnail_median_us": 3470.5,
+      "thumbnail_p90_us": 7346
     },
     "exr": {
       "files": 252,
       "originals": 252,
       "displayed": 173,
       "thumbnails": 173,
-      "display_median_us": 3249,
-      "display_p90_us": 43332,
-      "thumbnail_median_us": 1846,
-      "thumbnail_p90_us": 27351
+      "display_median_us": 3577,
+      "display_p90_us": 34363,
+      "thumbnail_median_us": 1200,
+      "thumbnail_p90_us": 23435
     },
     "hdr": {
       "files": 115,
       "originals": 115,
       "displayed": 115,
       "thumbnails": 115,
-      "display_median_us": 10360,
-      "display_p90_us": 19110,
-      "thumbnail_median_us": 4506,
-      "thumbnail_p90_us": 6188
+      "display_median_us": 11070,
+      "display_p90_us": 16621,
+      "thumbnail_median_us": 4546,
+      "thumbnail_p90_us": 7304
     },
     "tga": {
       "files": 169,
       "originals": 69,
       "displayed": 167,
       "thumbnails": 167,
-      "display_median_us": 711,
-      "display_p90_us": 1499,
-      "thumbnail_median_us": 2225,
-      "thumbnail_p90_us": 4044
+      "display_median_us": 863,
+      "display_p90_us": 3309,
+      "thumbnail_median_us": 1492,
+      "thumbnail_p90_us": 4366
     },
     "dpx": {
       "files": 113,
       "originals": 13,
       "displayed": 109,
       "thumbnails": 109,
-      "display_median_us": 2499,
-      "display_p90_us": 4995,
-      "thumbnail_median_us": 4313,
-      "thumbnail_p90_us": 6899
+      "display_median_us": 2846,
+      "display_p90_us": 8724,
+      "thumbnail_median_us": 3960,
+      "thumbnail_p90_us": 9401
     },
     "cin": {
       "files": 108,
       "originals": 8,
       "displayed": 105,
       "thumbnails": 105,
-      "display_median_us": 5438,
-      "display_p90_us": 8688,
-      "thumbnail_median_us": 5169,
-      "thumbnail_p90_us": 9166
+      "display_median_us": 6273,
+      "display_p90_us": 13163,
+      "thumbnail_median_us": 5005,
+      "thumbnail_p90_us": 9077
     }
   },
   "linux_instrumented_dng": 3,
   "windows_focused": 23,
   "windows_professional_and_png_com": 24,
-  "windows_upgrade_versions": 13,
+  "windows_upgrade_versions": 14,
   "windows_heif_performance_cases": 12,
-  "windows_jpeg_recovery_com": 24
+  "windows_jpeg_recovery_com": 24,
+  "archive": {
+    "files": 30,
+    "display_results": 30,
+    "embedded_png": 1,
+    "thumbnail_requests": 90,
+    "originals_unchanged": true
+  },
+  "performance": {
+    "groups": 31,
+    "files": 62,
+    "rounds": 4,
+    "comparison": "tests/p5_measurements.csv"
+  }
 }

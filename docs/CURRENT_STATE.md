@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — CURRENT STATE
 
+## 0.1.0 Stable — 2026-12-18
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.0) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/3339cf9c3ad3fb11e53a39b2206b591c94a592a00abd5cb33d969847488939d2)
+
+Native performance and memory improvements, JPEG 2000 support,
+progressive JPEG and improved PNG and GIF recovery.
+[Supported variants, limitations and verification](P5_OPTIMIZATION.md)
+
 ## 0.0.9.1 Stable — 2026-12-18
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.9.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/5e9a67014e5d474ec559cea0034dc463859a3cc41379a52197fc8621b3b62f94)

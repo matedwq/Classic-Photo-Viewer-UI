@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI — Project Plan
 
-Updated 2026-12-18. [0.0.9.1 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.9.1) was published at 5e9a67014e5d474ec559cea0034dc463859a3cc41379a52197fc8621b3b62f94. See the [verification record](P4_3_1_JPEG_RECOVERY.md).
+Updated 2026-12-18. [0.1.0 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.0) was published at 3339cf9c3ad3fb11e53a39b2206b591c94a592a00abd5cb33d969847488939d2. See the [verification record](P5_OPTIMIZATION.md).
 
 ## Non-negotiable project requirements
 
@@ -33,7 +33,7 @@ Each version has its own development stages, independent qualification, RC and o
 | 0.0.8.2 | P4.2.2 — RAW and damaged files | Additional sensor formats, CRX thumbnails, partial GIF, WebP and PNG display | [Published](P4_2_2_NATIVE_RAW.md) |
 | 0.0.9 | P4.3 — Professional formats | PSD, PSB, OpenEXR, Radiance HDR, TGA, DPX, Cineon and streamed PNG | [Published](P4_3_PROFESSIONAL.md) |
 | 0.0.9.1 | P4.3.1 — JPEG recovery | Restart padding, interrupted scans, manual navigation and thumbnails | [Published](P4_3_1_JPEG_RECOVERY.md) |
-| 0.1.0 | P5 — Optimization and stabilization | Whole-core performance, SIMD dispatch and scalar parity, threading, memory, executable size, malformed-input safety, complete regression and large-image qualification | PLANNED |
+| 0.1.0 | P5 — Optimization and stabilization | Whole-core performance, SIMD dispatch and scalar parity, threading, memory, executable size, malformed-input safety, complete regression and large-image qualification | [Published](P5_OPTIMIZATION.md) |
 
 **Owner decision 2026-12-15:** installer and thumbnails are moved forward to enable daily use after AVIF. 0.0.5 Stable (AVIF) → 0.0.5.1 Stable (native installer, P6) → 0.0.5.2 Stable (native Windows thumbnails, P7) → 0.0.5.3 Stable (P8) → 0.0.5.4 (P9) → 0.0.6 (JPEG XL, P3.4) → 0.0.7 (DNG/RAW, P4.1) → 0.0.8 (Camera RAW, P4.2) → 0.0.9 (professional formats, P4.3) → 0.1.0 (global optimization, P5). The former 0.1.1/0.1.2 milestones are superseded, not additional releases. P6/P7 identifiers retained despite reordered execution. AVIF release scope and gates unchanged.
 
@@ -273,7 +273,7 @@ This subsection preserves the early P3.3a2 setup record. Subsequent qualificatio
 
 ## Current work
 
-P4.3.1 is complete. The next planned milestone is 0.1.0, P5 optimization and stabilization.
+P5 is complete. The approved roadmap through 0.1.0 has shipped.
 
 ## Historical P3.3 checkpoints recorded before final closure
 
