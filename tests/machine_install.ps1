@@ -378,11 +378,43 @@ Check-Removed
 Require (!(Test-Path -LiteralPath $thumbProgId)) 'ProgID handler survived uninstall'
 Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
 Write-Output '0.0.8.1 to 0.0.9 PASS including Unicode directory, thumbnails and exact format selection'
+$pin=[pscustomobject]@{
+    browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.0.8.2/ClassicPhotoViewerSetup.exe'
+    bytes=6320128
+    sha256='980287ef1008a5ad02259af45329f0b09532a2087d42fd00101d4d44af0e6760'
+}
+$handler=New-Object Net.Http.HttpClientHandler
+$handler.AllowAutoRedirect=$false
+$handler.UseCookies=$false
+$http=New-Object Net.Http.HttpClient($handler)
+$http.DefaultRequestHeaders.UserAgent.ParseAdd('ClassicPhotoViewer-CameraRaw-Upgrade')
+$compact=Join-Path $build 'CameraRaw-0082-Setup.exe'
+try { Save-CpvP6Asset $http $pin $compact } finally { $http.Dispose();$handler.Dispose() }
+Run-Setup $compact ('--install --quiet --directory "'+$custom+'" --formats '+$select+' --thumbnails')
+Require ((Get-ItemPropertyValue -LiteralPath $remove -Name DisplayVersion) -ceq '0.0.8.2') 'CameraRaw baseline version'
+Require (Test-Path -LiteralPath (Join-Path $custom 'ClassicPhotoViewerUninstall.exe')) '0.0.8.2 compact uninstaller missing'
+$oldProvider=Join-Path $custom '~RF9b095471.TMP'
+Copy-Item -LiteralPath (Join-Path $custom 'ClassicPhotoThumbnail.dll') -Destination $oldProvider
+Run-Setup $setup '--install --quiet'
+Require (!(Test-Path -LiteralPath $oldProvider)) 'Old verified provider copy survived upgrade'
+Check-Registration $custom
+$thumbProgId='HKLM:\Software\Classes\ClassicPhotoViewer.Image\shellex\{E357FCCD-A995-4576-B01F-234630154E96}'
+Require ((Get-Item -LiteralPath $thumbProgId).GetValue('') -ieq '{FD222548-4EDF-4680-8A28-354F72EFD8AD}') 'Missing ProgID thumbnail registration'
+Assert-Binary $custom 'ClassicPhotoThumbnail.dll'
+$selectedCameraRaw=(Get-Item -LiteralPath ($machine+'\Capabilities\FileAssociations')).GetValueNames()
+Require ((($selectedCameraRaw | Sort-Object) -join '|') -ceq '.arw|.avif|.cr2|.cr3|.dng|.jpg|.jxl|.nef|.nrw|.orf|.pef|.raf|.rw2|.srw') 'CameraRaw extension choices must survive the CameraRaw update'
+Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (Join-Path $custom 'ClassicPhotoThumbnail.dll')) 'CameraRaw thumbnail option must survive the CameraRaw update'
+Run-Setup (Join-Path $custom 'ClassicPhotoViewerUninstall.exe') '--uninstall --quiet'
+Check-Removed
+Require (!(Test-Path -LiteralPath $thumbProgId)) 'ProgID handler survived uninstall'
+Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
+Write-Output '0.0.8.2 to 0.0.9 PASS including Unicode directory, thumbnails and exact format selection'
+$select=$select+'1111111'
 Run-Setup $setup ('--install --quiet --directory "'+$custom+'" --formats '+$select+' --thumbnails')
 Check-Registration $custom
 Assert-Binary $custom 'ClassicPhotoThumbnail.dll'
 $types=(Get-Item -LiteralPath ($machine+'\Capabilities\FileAssociations')).GetValueNames()
-Require ((($types | Sort-Object) -join '|') -ceq '.arw|.avif|.cr2|.cr3|.dng|.jpg|.jxl|.nef|.nrw|.orf|.pef|.raf|.rw2|.srw') 'Camera format selection must exclude JPEG and all unselected extensions'
+Require ((($types | Sort-Object) -join '|') -ceq '.arw|.avif|.cin|.cr2|.cr3|.dng|.dpx|.exr|.hdr|.jpg|.jxl|.nef|.nrw|.orf|.pef|.psb|.psd|.raf|.rw2|.srw|.tga') 'Camera and professional selections must match'
 Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (Join-Path $custom 'ClassicPhotoThumbnail.dll')) 'Machine COM server identity'
 Run-Setup $setup '--install --quiet --directory "C:\Program Files\CPV different folder"' 2
 Remove-Item -LiteralPath (Join-Path $custom 'ClassicPhotoViewer.exe')
@@ -419,5 +451,5 @@ Remove-Item -LiteralPath $other
 Require (([IO.File]::ReadAllText($note) -ceq 'preserve me') -and @(Get-ChildItem -LiteralPath $custom -Force).Count -eq 1) 'Preserve unrelated data'
 Remove-Item -LiteralPath $note
 [IO.Directory]::Delete($custom)
-[ordered]@{status='PASS';revision=$env:GITHUB_SHA;version='0.0.9';scope='machine';previous_machine='0.0.8.1';previous_raw='0.0.8';previous_compact='0.0.7.4';previous_jpeg='0.0.7.3';previous_grid='0.0.7.2';previous_heic='0.0.7.1';previous_dng='0.0.7';previous_jxl='0.0.6';previous_p9='0.0.5.4';previous_ui='0.0.5.3';earlier_machine='0.0.5.2';previous='0.0.5.1';default_path=$default;custom_path=$custom;formats=$types;viewer_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoViewer.exe')).Hash;setup_sha256=(Get-FileHash $setup).Hash;thumbnail_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoThumbnail.dll')).Hash} | ConvertTo-Json | Set-Content (Join-Path $build 'machine-install.json') -Encoding UTF8
+[ordered]@{status='PASS';revision=$env:GITHUB_SHA;version='0.0.9';scope='machine';previous_machine='0.0.8.2';previous_compatibility='0.0.8.1';previous_raw='0.0.8';previous_compact='0.0.7.4';previous_jpeg='0.0.7.3';previous_grid='0.0.7.2';previous_heic='0.0.7.1';previous_dng='0.0.7';previous_jxl='0.0.6';previous_p9='0.0.5.4';previous_ui='0.0.5.3';earlier_machine='0.0.5.2';previous='0.0.5.1';default_path=$default;custom_path=$custom;formats=$types;viewer_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoViewer.exe')).Hash;setup_sha256=(Get-FileHash $setup).Hash;thumbnail_sha256=(Get-FileHash (Join-Path $release 'ClassicPhotoThumbnail.dll')).Hash} | ConvertTo-Json | Set-Content (Join-Path $build 'machine-install.json') -Encoding UTF8
 Write-Output 'Machine setup PASS including installed P6 Reload, custom Unicode path, opt-outs, selected formats, thumbnails, update, compact uninstall and preservation'

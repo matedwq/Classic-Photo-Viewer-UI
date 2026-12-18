@@ -105,9 +105,9 @@ Image film(B b, ProfessionalInfo &info, bool render, unsigned edge) {
     for (unsigned j = 0; j < g.image.height; ++j)
         for (unsigned i = 0; i < g.image.width; ++i) {
             unsigned x = transpose ? g.y(j) : g.x(i), y = transpose ? g.x(i) : g.y(j);
-            if (orientation & 1)
+            if (orientation & (transpose ? 2 : 1))
                 x = w - 1 - x;
-            if (orientation & 2)
+            if (orientation & (transpose ? 1 : 2))
                 y = h - 1 - y;
             auto line = b.subspan(offset + stride * y, bytes);
             auto dst = g.at(i, j);

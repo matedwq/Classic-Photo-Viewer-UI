@@ -1,7 +1,7 @@
 name: Native image qualification
 on:
   push:
-    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P4.2.2_native_raw]
+    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P4.2.2_native_raw, P4.3_professional]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
@@ -289,6 +289,13 @@ jobs:
         run: |
           & .\tests\machine_install.ps1 -BaselineDirectory .\build\p6-baseline
           if (!$?) { throw 'Machine install failed' }
+      - name: Professional formats and large PNG native COM pixels
+        if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
+        shell: powershell
+        working-directory: ${{ env.CPV_SOURCE }}
+        run: |
+          python tests/professional_shell.py build/Release --com
+          exit $LASTEXITCODE
       - name: Native thumbnail COM and bounded decoder qualification (Windows)
         if: ${{ needs.portable-codec.outputs.mode != 'fast' }}
         id: thumbnail_contracts
@@ -1006,7 +1013,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
   portable-codec:
-    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P4.2.2_native_raw') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
+    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P4.2.2_native_raw' && github.ref_name != 'P4.3_professional') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
     runs-on: ubuntu-24.04
     outputs:
       mode: ${{ steps.scope.outputs.mode }}

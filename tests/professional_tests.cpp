@@ -156,6 +156,13 @@ int main(int argc, char **argv) try {
     check_image(film(true), "CIN", output);
     for (bool le : {false, true})
         check_image(film(false, le), "DPX", output);
+    for (unsigned orientation : {5u, 6u}) {
+        auto frame = film(false);
+        put(frame, 768, orientation, 2);
+        auto im = cpv::decode_image(frame);
+        check(im.width == 1 && im.height == 2 && im.pixels[2] == (orientation == 5 ? 255 : 0));
+        check(cpv::decode_thumbnail(frame, 96).bitmap.pixels == im.pixels);
+    }
     Bytes tga(18);
     tga[2] = 10;
     tga[12] = 2;
