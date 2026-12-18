@@ -1095,9 +1095,11 @@ void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const 
                             sum += wedge(x + k, y + j);
                 } else if (!t.plane)
                     sum = difference(a[i] - b[i]);
-                m = (sum + ((1 << (sx + sy)) / 2)) >> (sx + sy);
+                // Invert the luma mask before subsampling. Inverting the
+                // rounded average gives the other predictor half-way ties.
                 if (invert)
-                    m = 64 - m;
+                    sum = (64 << (sx + sy)) - sum;
+                m = (sum + ((1 << (sx + sy)) / 2)) >> (sx + sy);
             }
             dst[i] = std::uint16_t(std::clamp((m * a[i] + (64 - m) * b[i] + 512) >> 10, 0, (1 << s.depth) - 1));
         }

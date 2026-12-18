@@ -270,7 +270,7 @@ The results do not show uniform acceleration or a large overall reduction in mem
 Use an out-of-tree Linux Release build. The viewer and COM integration need
 Windows. Optional test fixtures require Python 3 and FFmpeg with the libaom
 encoder. The generated data contains deterministic pixel patterns so every
-frame has a known result. Only the predictive test uses an offline FFmpeg decode for comparison.
+frame has a known result. The predictive tests use offline FFmpeg decoding for comparison. The JPEG XR test needs JxrEncApp and JxrDecApp only on the test machine.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -279,9 +279,11 @@ ctest --test-dir build --output-on-failure
 build/pixel_ops_tests measure
 c++ -std=c++23 -O2 -Isrc tests/p51_raster_probe.cpp build/libcpv_thumbnail_core.a build/libcpv_codec.a -pthread -o build/p51_raster
 python3 tests/p51_rasters.py build/p51_raster --av1
+python3 tests/p51_jxr.py build/p51_raster
 c++ -std=c++23 -O2 -Isrc tests/p51_animation_probe.cpp build/libcpv_codec.a -pthread -o build/p51_animation
 python3 tests/p51_animation.py build/p51_animation
 python3 tests/p51_animation.py build/p51_animation --predictive
+python3 tests/p51_color_animation.py build/p51_animation
 python3 tests/p51_replay.py build/compatibility_probe build/p51-cache --fetch
 python3 tests/p51_tracks.py build/p51_animation build/p51-cache
 python3 tests/p51_sensors.py build/camera_raw_tests build/p51-cache --fetch
