@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — development
 
+## 0.1.2 Stable — 2026-12-18
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/2cefc37e75a12d08ddfc37c179cfa35c78db14805a3718a14dd8adb6c0b7b609)
+
+Large animated WebP playback, Sony DSC-F828 SRF, selected Sigma X3F cameras,
+faster Quattro thumbnails, SVGZ, limited SVG animation and additional JPEG XR and AVIF support.
+[Coverage, benchmarks and remaining limitations](docs/P5_2_NATIVE_FORMATS.md)
+
 ## 0.1.1 Stable — 2026-12-18
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/568ae33f72cfa499228f26d563cde97250624c36d69c289e9119cb642447abd2)

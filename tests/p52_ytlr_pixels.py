@@ -1,5 +1,5 @@
 """Compare native playback against an offline WebP oracle, one frame at a time.
-On Linux, run p52_webp.py --ytlr --fetch first to populate the same cache.
+Use the YTLR cache by default or pass --webp for the 300-animation cache.
 """
 import csv
 import hashlib
@@ -37,7 +37,10 @@ def compare(probe, path, count):
 
 
 if __name__ == '__main__':
-    with Path(__file__).with_name('p52_ytlr.csv').open() as f:
+    if len(sys.argv) != 3 and not (len(sys.argv) == 4 and sys.argv[3] == '--webp'):
+        raise SystemExit('usage: p52_ytlr_pixels.py playback_probe cache [--webp]')
+    manifest = 'p52_webp.csv' if len(sys.argv) == 4 else 'p52_ytlr.csv'
+    with Path(__file__).with_name(manifest).open() as f:
         for row in csv.DictReader(f):
             count = int(row['frames'])
             if not count:

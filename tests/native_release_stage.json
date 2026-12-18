@@ -1,52 +1,52 @@
 {
   "schema": 1,
-  "stage": "P5.1",
-  "version": "0.1.1",
+  "stage": "P5.2",
+  "version": "0.1.2",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.1.0",
-    "stable_commit": "3339cf9c3ad3fb11e53a39b2206b591c94a592a00abd5cb33d969847488939d2",
-    "full_run": 50285325218,
-    "publication_run": 50298858378
+    "version": "0.1.1",
+    "stable_commit": "568ae33f72cfa499228f26d563cde97250624c36d69c289e9119cb642447abd2",
+    "full_run": 50340005525,
+    "publication_run": 50355731560
   },
-  "scope": "Native inter-frame and layered AVIF, additional RAW, JPEG XR, SVG, icon and raster readers, AMD64 optimizations",
-  "focused_revision": "013be90c5f1c1d50cdfec32674c4881711a1be7838d70ef1c71f4273c6e43b53",
-  "focused_run": 50340005533,
+  "scope": "Native Sony SRF, Sigma X3F, large animated WebP playback, SVG and SVGZ, extended JPEG XR and predictive AVIF",
+  "focused_revision": "a7892b954019340ab07d65c51f3d54896ec5d2518de9db1183efd7bf48bc160c",
+  "focused_run": 50365930395,
   "focused_status": "PASS",
-  "upgrade_run": 50340005445,
-  "full_revision": "013be90c5f1c1d50cdfec32674c4881711a1be7838d70ef1c71f4273c6e43b53",
-  "full_run": 50340005525,
-  "independent_audit_run": 50355487175,
-  "publication_run": 50355731560,
-  "stable_commit": "568ae33f72cfa499228f26d563cde97250624c36d69c289e9119cb642447abd2",
-  "stable_tree": "8d00e0f6548f7e348b10845e04be91107059c14bd25bd4854e5146a66d02b10e",
-  "source_manifest_sha256": "77ab9ed496704ca4b135fa73be63d47bd6e9ce005b15632638ac4915716e7c02",
-  "source_files": 372,
+  "upgrade_run": 50365929532,
+  "full_revision": "a7892b954019340ab07d65c51f3d54896ec5d2518de9db1183efd7bf48bc160c",
+  "full_run": 50365929428,
+  "independent_audit_run": 50379142093,
+  "publication_run": 50379362954,
+  "stable_commit": "2cefc37e75a12d08ddfc37c179cfa35c78db14805a3718a14dd8adb6c0b7b609",
+  "stable_tree": "882d7f28070eb9dee27ca233b3edccb79918ee3ccb0de7e4030f889e4903eccf",
+  "source_manifest_sha256": "237df2aa0804c69e4d1b0c68ed310049030c66d7edffa8d9ad56c758f0663765",
+  "source_files": 373,
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.1.1-windows-x64.dll",
-      "bytes": 2023936,
-      "sha256": "25a29565b9510b74b6945b492d448e556a4460ecfc4f79dd22c97aecab09389c"
+      "name": "ClassicPhotoThumbnail-0.1.2-windows-x64.dll",
+      "bytes": 2115072,
+      "sha256": "dedf12c7828cc0ed5f074285ea5370ceae22d1724a9525e90fcc5f091f36b677"
     },
     {
-      "name": "ClassicPhotoViewer-0.1.1-source.zip",
-      "bytes": 1028882,
-      "sha256": "71321de791611031a65ffaabf72b282ac7a16f168f22f493eeaaa7d3f6c716eb"
+      "name": "ClassicPhotoViewer-0.1.2-source.zip",
+      "bytes": 1048740,
+      "sha256": "3d461cdef6557c5e4628fb489d2efe1513e4f96fda8bc559a0c019fc7cf0204a"
     },
     {
-      "name": "ClassicPhotoViewer-0.1.1-windows-x64.exe",
-      "bytes": 3683840,
-      "sha256": "cfefd60d57288da8e390b3138efd33434600e6ace614d1d46afad1f498932308"
+      "name": "ClassicPhotoViewer-0.1.2-windows-x64.exe",
+      "bytes": 3803648,
+      "sha256": "2ec259407db8f15c0197f6635b2dd4dafa81fe42d54a43634f35e06e2825befa"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 7170560,
-      "sha256": "dd283ffae0ef4aad8dce6974f3a28a51bf64e3b331c996ba9b6c8e6f04a0df6c"
+      "bytes": 7381504,
+      "sha256": "542880ed918555a4b492cc8173b4e681a497f509d79fef6a7dfd6e63e1b26488"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 413,
-      "sha256": "bc26fe8e203ea34b6ca81631b0aaaf834be971f373d157d8024781be5ded3586"
+      "sha256": "2aa3015ac2f948c3c0880ebfcd98a33f4e0dc1f82881cc25b6edaa19111bae62"
     }
   ],
   "compatibility": {
@@ -59,8 +59,8 @@
       "decoded": 2302,
       "thumbnails": 2294,
       "preview": 8,
-      "motion": 240,
-      "frames": 12123
+      "frames": 12123,
+      "motion": 240
     },
     "groups": {
       "cr2": {
@@ -178,15 +178,15 @@
         "files": 135,
         "decoded": 135,
         "thumbnails": 135,
-        "motion": 134,
-        "frames": 6125
+        "frames": 6125,
+        "motion": 134
       },
       "animated-webp": {
         "files": 108,
         "decoded": 108,
         "thumbnails": 108,
-        "motion": 106,
-        "frames": 5998
+        "frames": 5998,
+        "motion": 106
       }
     }
   },
@@ -196,82 +196,110 @@
       "originals": 164,
       "displayed": 152,
       "thumbnails": 162,
-      "display_median_us": 146.0,
-      "display_p90_us": 2737,
-      "thumbnail_median_us": 242.0,
-      "thumbnail_p90_us": 1764
+      "display_median_us": 181.5,
+      "display_p90_us": 1809,
+      "thumbnail_median_us": 228.5,
+      "thumbnail_p90_us": 994
     },
     "psb": {
       "files": 150,
       "originals": 50,
       "displayed": 142,
       "thumbnails": 144,
-      "display_median_us": 4834.0,
-      "display_p90_us": 10919,
-      "thumbnail_median_us": 5280.0,
-      "thumbnail_p90_us": 12666
+      "display_median_us": 3451.0,
+      "display_p90_us": 8102,
+      "thumbnail_median_us": 3504.0,
+      "thumbnail_p90_us": 8096
     },
     "exr": {
       "files": 252,
       "originals": 252,
       "displayed": 173,
       "thumbnails": 173,
-      "display_median_us": 4007,
-      "display_p90_us": 38849,
-      "thumbnail_median_us": 1711,
-      "thumbnail_p90_us": 29598
+      "display_median_us": 3344,
+      "display_p90_us": 39141,
+      "thumbnail_median_us": 1572,
+      "thumbnail_p90_us": 26039
     },
     "hdr": {
       "files": 115,
       "originals": 115,
       "displayed": 115,
       "thumbnails": 115,
-      "display_median_us": 13825,
-      "display_p90_us": 20476,
-      "thumbnail_median_us": 5109,
-      "thumbnail_p90_us": 8217
+      "display_median_us": 13451,
+      "display_p90_us": 35613,
+      "thumbnail_median_us": 4978,
+      "thumbnail_p90_us": 9323
     },
     "tga": {
       "files": 169,
       "originals": 69,
       "displayed": 167,
       "thumbnails": 167,
-      "display_median_us": 821,
-      "display_p90_us": 1619,
-      "thumbnail_median_us": 1494,
-      "thumbnail_p90_us": 2966
+      "display_median_us": 1061,
+      "display_p90_us": 2543,
+      "thumbnail_median_us": 1683,
+      "thumbnail_p90_us": 3127
     },
     "dpx": {
       "files": 113,
       "originals": 13,
       "displayed": 109,
       "thumbnails": 109,
-      "display_median_us": 3151,
-      "display_p90_us": 6190,
-      "thumbnail_median_us": 3945,
-      "thumbnail_p90_us": 6086
+      "display_median_us": 2928,
+      "display_p90_us": 6835,
+      "thumbnail_median_us": 3836,
+      "thumbnail_p90_us": 6929
     },
     "cin": {
       "files": 108,
       "originals": 8,
       "displayed": 105,
       "thumbnails": 105,
-      "display_median_us": 7481,
-      "display_p90_us": 12218,
-      "thumbnail_median_us": 5174,
-      "thumbnail_p90_us": 7937
+      "display_median_us": 6469,
+      "display_p90_us": 12163,
+      "thumbnail_median_us": 4921,
+      "thumbnail_p90_us": 8701
     }
   },
-  "public_avif": {
-    "opened": 99,
-    "thumbnails": 99,
-    "files": 100,
-    "animated": 9,
-    "displayed_frames": 124,
-    "enhanced": 2
+  "new_raw": {
+    "x3f": {
+      "opened": 100,
+      "thumbnails": 100,
+      "sensor_arrays_exact": 14,
+      "sensor_arrays_checked": 18
+    },
+    "srf": {
+      "opened": 2,
+      "thumbnails": 2,
+      "sensor_arrays_exact": 2,
+      "sensor_arrays_checked": 2
+    }
   },
-  "additional_camera_files": 43,
-  "additional_camera_extensions": 7,
-  "synthetic_jpeg_xr": 700,
-  "synthetic_avif_animations": 300
+  "measured_x3f_thumbnails": {
+    "samples": 4,
+    "rounds": 5,
+    "edge": 256,
+    "baseline": "b22904d",
+    "baseline_median_us": 453525.5,
+    "qualified_median_us": 30259.5
+  },
+  "animated_webp": {
+    "opened": 300,
+    "thumbnails": 300,
+    "frames": 17403,
+    "exact_frames": 17403
+  },
+  "ytlr": {
+    "opened": 13,
+    "thumbnails": 13,
+    "animated": 7,
+    "exact_frames": 337
+  },
+  "public_avif_tracks": {
+    "played": 9,
+    "frames": 124
+  },
+  "synthetic_jpeg_xr": 900,
+  "synthetic_avif_animations": 309
 }
