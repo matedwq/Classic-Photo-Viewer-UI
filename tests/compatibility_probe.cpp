@@ -3,6 +3,7 @@
 #include "apng_playback.hpp"
 #include "image_decode.hpp"
 #include "jpeg.hpp"
+#include "png.hpp"
 #include "jxl.hpp"
 #include "thumbnail_decode.hpp"
 #include <algorithm>
@@ -34,6 +35,11 @@ Image display(Bytes bytes,std::string_view& label){
         auto result=decode_jpeg_for_display(bytes);
         if(result.partial)label="partial ";
         return std::move(result.image);
+    }
+    if(has_png_signature(bytes)){
+        auto png=decode_png_for_display(bytes);
+        if(png.partial)label="partial ";
+        return std::move(png.image);
     }
     if(has_jxl_signature(bytes)){
         JxlPlayback animation(bytes);

@@ -492,7 +492,7 @@ try {
     }
     foreach ($required in @('CMakeLists.txt','README.md','LICENSE','.gitignore','src/main.cpp','src/image_decode.cpp',
         'src/heif_icc.cpp','src/heif_icc.hpp','src/hevc_integrated.cpp','src/hevc_dequant.cpp','src/hevc_substreams.cpp',
-        'src/camera_raw.cpp','src/camera_raw.hpp','src/camera_profiles.inc','src/camera_crx.cpp',
+        'src/camera_raw.cpp','src/camera_raw.hpp','src/camera_profiles.inc','src/camera_crx.cpp','src/camera_he.cpp','src/camera_raf.cpp',
         'src/camera_codec.cpp','src/camera_codec.hpp','src/cr2.cpp','src/cr2.hpp','src/cr2_profiles.inc',
         'src/raw_parallel.hpp','src/raw_info.hpp',
         'src/dng.cpp','src/dng.hpp','src/raw.cpp','src/raw.hpp','src/raw_jpeg.cpp','src/raw_jpeg.hpp',

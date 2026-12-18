@@ -84,7 +84,9 @@ struct Parser {
         return f;
     }
     WebpContainer run(){
-        if(b.size()>limit||!has_webp_signature(b)||le(b,4,4)!=b.size()-8||(b.size()&1))fail("WebP RIFF size/signature");
+        if(b.size()>limit||!has_webp_signature(b)||le(b,4,4)>b.size()-8||(le(b,4,4)&1)||le(b,4,4)<4)fail("WebP RIFF size/signature");
+        // RIFF readers ignore bytes outside the declared container.
+        b=b.first(8+le(b,4,4));
         WebpContainer out;WebpFrame still;bool anim=false,seen_image=false;
         std::uint8_t flags=0;std::size_t p=12;
         while(p<b.size()){

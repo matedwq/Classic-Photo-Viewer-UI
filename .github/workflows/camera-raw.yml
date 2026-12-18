@@ -1,7 +1,7 @@
 name: Native camera RAW development
 on:
   push:
-    branches: [P4.2.1_format_compatibility]
+    branches: [P4.2.1_format_compatibility, P4.2.2_native_raw]
     paths:
       - src/**
       - tests/**
@@ -109,14 +109,14 @@ jobs:
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
       run: '& $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoViewerSetup cpv_visual_probe install_protocol_tests install_windows_tests update_core_tests
-        update_transfer_tests update_dialog_probe format_registry_tests toolbar_dpi_tests jpeg_tests jpeg_progressive_tests jpeg_final_tests heic_color_tests hevc_intra_prediction_tests heif_alpha_tests hevc_substreams_tests hevc_dequant_tests dng_tests cr2_tests camera_raw_tests thumbnail_com_probe jxl_tests jxl_verify; exit $LASTEXITCODE'
+        update_transfer_tests update_dialog_probe format_registry_tests toolbar_dpi_tests jpeg_tests jpeg_progressive_tests jpeg_final_tests heic_color_tests hevc_intra_prediction_tests heif_alpha_tests hevc_substreams_tests hevc_dequant_tests dng_tests cr2_tests camera_raw_tests thumbnail_com_probe compatibility_probe animated_corpus png_tests gif_tests webp_container_tests thumbnail_decode_tests jxl_tests jxl_verify; exit $LASTEXITCODE'
       env:
         CL: /MP4
     - name: Run focused native integration tests
       if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
-      run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -V -R ''^(native_install_|native_update_|native_format_registry|native_toolbar_dpi|native_jxl$|native_heic_color$|native_hevc_intra_prediction$|native_heif_alpha$|native_hevc_substreams$|native_hevc_dequant$|native_camera_raw$|native_cr2$|native_dng$|native_jpeg_baseline$|native_jpeg_progressive$|native_jpeg_full_decode$)''
+      run: '& $env:CPV_CTEST --test-dir build -C Release --output-on-failure --no-tests=error -V -R ''^(native_install_|native_update_|native_format_registry|native_toolbar_dpi|native_png_rgb_rgba$|native_gif_lzw_frames$|native_webp_container$|native_thumbnail_decode$|native_jxl$|native_heic_color$|native_hevc_intra_prediction$|native_heif_alpha$|native_hevc_substreams$|native_hevc_dequant$|native_camera_raw$|native_cr2$|native_dng$|native_jpeg_baseline$|native_jpeg_progressive$|native_jpeg_full_decode$)''
         --output-junit focused-tests.xml; exit $LASTEXITCODE'
     - name: Verify approved menu and existing viewer appearance
       if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
@@ -128,6 +128,12 @@ jobs:
         $p=Start-Process -FilePath (Join-Path $PWD.Path 'build\Release\cpv_visual_probe.exe') -ArgumentList @(('"'+$out+'"')) -Wait -PassThru
         if (Test-Path (Join-Path $out 'visual_report.txt')) { Get-Content (Join-Path $out 'visual_report.txt') }
         if ($p.ExitCode -ne 0) { throw "Viewer UI probe failed: $($p.ExitCode)" }
+    - name: Check three reduced Canon CRX tracks through the Windows COM provider
+      shell: powershell
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        python tests/native_recovery.py build/Release build/recovery --fetch --cr3-thumbnails --com
+        exit $LASTEXITCODE
     - name: Compare full Canon sensor hashes and test the native preview paths
       shell: powershell
       working-directory: ${{ env.CPV_SOURCE }}
@@ -158,8 +164,11 @@ jobs:
         exit $LASTEXITCODE
     - uses: actions/upload-artifact@v4
       with:
-        name: ClassicPhotoViewer-0.0.8.1-RAW-portable-x64
-        path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
+        name: ClassicPhotoViewer-native-raw-preview-x64
+        path: |
+          ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
+          ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoThumbnail.dll
+          ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewerSetup.exe
         if-no-files-found: error
     - uses: actions/upload-artifact@v4
       if: always()

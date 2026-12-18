@@ -1,5 +1,6 @@
 #include "cr2.hpp"
 #include "raw_jpeg.hpp"
+#include "raw_parallel.hpp"
 #include <algorithm>
 #include <array>
 #include <iterator>
@@ -29,10 +30,10 @@ unsigned le(Bytes b,std::size_t pos,unsigned size=2){
 struct Directory {
     Bytes file,entries;
     std::size_t begin,end;
-    Directory(Bytes b,unsigned offset,unsigned& count,Bytes maker={}):file(b){
+    Directory(Bytes b,unsigned offset,unsigned& count,Bytes maker={},bool allowOdd=false):file(b){
         begin=maker.empty()?16:std::size_t(maker.data()-b.data());
         end=maker.empty()?b.size():begin+maker.size();
-        check(offset>=begin&&offset<end&&!(offset&1));
+        check(offset>=begin&&offset<end&&(allowOdd||!(offset&1)));
         unsigned n=le(file,offset);
         check(n&&n<=4096-count&&end-offset>=6+12*n);
         entries=part(file,offset+2,12*n);
@@ -87,19 +88,24 @@ struct Layout {
     RawInfo info{};
     raw::Sensor sensor;
     unsigned full{},span{},tail{},components{};
-    bool paired{};
+    bool paired{},oldColor{};
+    unsigned mcuRows{};
+    std::array<int,3> multipliers{};
     Bytes stream;
     explicit Layout(Bytes b){
         check(has_cr2_signature(b)&&b.size()<=256u*1024*1024);
-        Directory main(b,16,info.entries),rawDir(b,le(b,12,4),info.entries);
+        Directory main(b,16,info.entries);
         main.text(271,"Canon");
         Directory exif(b,main.number(34665),info.entries);
         auto note=exif.field(37500,7,0);
         Directory maker(b,static_cast<unsigned>(note.data()-b.data()),info.entries,note);
         auto id=maker.number(16);
+        // Some EOS 350D / Rebel XT bodies put the raw IFD at an odd offset.
+        Directory rawDir(b,le(b,12,4),info.entries,{},id==0x80000189);
         auto name=main.field(272,2,0);
         check(name.back()==0);
         std::string_view text(reinterpret_cast<const char*>(name.data()),name.size()-1);
+        if(id==0x80000189&&text=="Canon EOS DIGITAL REBEL XT")text="Canon EOS 350D DIGITAL";
         auto color=maker.field(0x4001,id<0x80000000?7:3,0);
         const auto layout=le(color,0);
         auto model=std::find_if(std::begin(profiles),std::end(profiles),[&](auto& p){
@@ -109,7 +115,28 @@ struct Layout {
         auto dim=maker.field(224,3,17);
         auto& s=sensor;
         s.width=le(dim,2);s.height=le(dim,4);
-        check(le(dim,0)==34&&s.width==model->width&&s.height==model->height);
+        check(le(dim,0)==34);
+        auto kind=rawDir.field(50885,4,1,true);
+        const auto mode=kind.empty()?1:le(kind,0,4);
+        if(mode==4){
+            // Only admit calibrated reduced RAW layouts. These are the
+            // recorded pixel dimensions, independent of the display JPEG.
+            oldColor=id==0x80000287;
+            if((oldColor&&s.width==2592&&s.height==1728)||
+               ((id==0x80000382||id==0x80000401)&&s.width==4320&&s.height==2880))mcuRows=1;
+            else if((id==0x80000289&&s.width==4104&&s.height==2736)||
+                    (id==0x80000406&&s.width==4680&&s.height==3132))mcuRows=2;
+            else check(false);
+            unsigned pos=oldColor?78:layout==11?123:128;
+            int peak=0;
+            for(unsigned i=0;i<4;++i){
+                int v=int(le(color,2*(pos+i)));
+                check(v>=64&&v<=4096);
+                peak=std::max(peak,v);
+                if(i!=2)multipliers[i==3?2:i]=v;
+            }
+            for(auto& m:multipliers)m=m*peak/1024;
+        }else check(mode==1&&s.width==model->width&&s.height==model->height);
         s.left=s.x=le(dim,10);s.top=s.y=le(dim,12);
         s.right=le(dim,14)+1;s.bottom=le(dim,16)+1;
         check(s.right<=s.width&&s.bottom<=s.height&&s.right>=s.left+2&&s.bottom>=s.top+2);
@@ -127,17 +154,19 @@ struct Layout {
         s.camera.neutral={green/gain(0),1.,green/gain(3)};
         s.camera.matrix=true;s.camera.color[0]=model->matrix;
         check(rawDir.number(259,3)==6);
-        auto kind=rawDir.field(50885,4,1,true);
-        check(kind.empty()||le(kind,0,4)==1);
+        if(mcuRows){
+            s.channels=4;s.bayer=false;s.black.assign(4,0.);s.white.fill(16383);
+            components=2+2*mcuRows;
+        }
         auto slices=rawDir.field(50752,3,3,id==0x80000174); // EOS-1D Mark II has no slice tag.
         if(slices.empty())tail=s.width;
         else {full=le(slices,0);span=le(slices,2);tail=le(slices,4);}
-        check(full<=32&&(!full||span)&&tail&&span%model->components==0&&tail%model->components==0);
-        check(full*span+tail==s.width);
+        check(full<=32&&(!full||span)&&tail&&span%components==0&&tail%components==0);
+        check(full*span+tail==s.width*(mcuRows?components/2:1));
         paired=components==4&&(!full||model->pairedSlices);
         stream=part(b,rawDir.number(273),rawDir.number(279));
         check(stream.size()>=4&&stream[0]==255&&stream[1]==216&&stream[stream.size()-2]==255&&stream.back()==217);
-        info.width=s.width;info.height=s.height;info.depth=s.depth;info.channels=1;info.bayer=true;
+        info.width=s.width;info.height=s.height;info.depth=s.depth;info.channels=s.channels;info.bayer=s.bayer;
         info.compression=7;info.orientation=s.orientation;info.crop_width=s.w;info.crop_height=s.h;
         info.work_pixels=std::uint64_t(s.width)*s.height;
         // The optional embedded JPEG is for shell thumbnails only.
@@ -149,7 +178,62 @@ struct Layout {
             }
         }catch(const std::runtime_error&){info.preview={};}
     }
+    void reduced(){
+        auto& s=sensor;
+        // Some bodies transpose the SOF frame but write the strips in
+        // sensor order. SOF dimensions define only prediction restarts.
+        auto data=raw::lossless_jpeg(stream,s.width*(1+mcuRows),s.height,15,false,3,false,mcuRows);
+        auto words=data.data();
+        s.samples.resize(std::size_t(s.width)*s.height*4);
+        unsigned start=0;
+        for(unsigned strip=0;strip<=full;++strip){
+            unsigned stop=start+2*(strip==full?tail:span)/components;
+            for(unsigned y=0;y<s.height;y+=mcuRows)for(unsigned x=start;x<stop;x+=2){
+                auto dst=s.samples.data()+4*(y*s.width+x);
+                for(unsigned j=0;j<mcuRows;++j){
+                    dst[4*j*s.width]=words[2*j];dst[4*j*s.width+4]=words[2*j+1];
+                }
+                dst[1]=words[components-2];dst[2]=words[components-1];
+                words+=components;
+            }
+            start=stop;
+        }
+        // Interpolate vertically before horizontally, repeating the last
+        // sample at an odd boundary. All channels are still in camera space.
+        if(mcuRows==2)for(unsigned y=1;y<s.height;y+=2){
+            auto dst=s.samples.data()+4*y*s.width;
+            auto above=dst-4*s.width,below=y+1<s.height?dst+4*s.width:above;
+            for(unsigned x=0;x<s.width;x+=2)for(unsigned c:{1u,2u}){
+                unsigned k=4*x+c;
+                dst[k]=std::uint16_t((above[k]+below[k]+1)/2);
+            }
+        }
+        raw::rows(s.height,s.width,[&](unsigned begin,unsigned end){
+            for(unsigned y=begin;y<end;++y){
+                auto row=s.samples.data()+4*y*s.width;
+                for(unsigned x=1;x<s.width;x+=2)for(unsigned c:{1u,2u}){
+                    unsigned k=4*x+c;
+                    row[k]=std::uint16_t((row[k-4]+row[x+1<s.width?k+4:k-4]+1)/2);
+                }
+                for(unsigned x=0;x<s.width;++x){
+                    auto dst=row+4*x;
+                    int l=dst[0],u=dst[1]-16384,v=dst[2]-16384;
+                    int rgb[]{l+v,l+((-778*u-2048*v)>>12),l+u};
+                    if(oldColor){
+                        u=4*u+2;v=4*v+2;
+                        rgb[0]=l+((50*u+22929*v)>>14);
+                        rgb[1]=l-((5640*u+11751*v+16383)>>14);
+                        rgb[2]=l+((29040*u-101*v)>>14);
+                    }
+                    for(unsigned c=0;c<3;++c)
+                        dst[c]=std::uint16_t(std::clamp((std::int64_t(rgb[c])*multipliers[c])>>10,
+                                                      std::int64_t(0),std::int64_t(32767)));
+                }
+            }
+        });
+    }
     raw::Sensor decode(){
+        if(mcuRows){reduced();return std::move(sensor);}
         auto& s=sensor;
         // Dual-row SOF3 frames store two consecutive sensor lines per scanline.
         check(!paired||s.height%2==0);

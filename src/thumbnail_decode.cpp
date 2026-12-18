@@ -308,12 +308,12 @@ Image tiff_image(View bytes,unsigned edge,const ThumbnailLimits& limits,Thumbnai
     return decode_tiff(selected);
 }
 std::size_t gif_first_end(View bytes,const ThumbnailLimits& limits,ThumbnailDecodeInfo& info){
-    const unsigned w=u16(bytes,6,true),h=u16(bytes,8,true);
-    info.source_width=w;info.source_height=h;
-    work(info.admitted_work_pixels,geometry(w,h,limits.source_pixels,limits),limits);
+    unsigned w=u16(bytes,6,true),h=u16(bytes,8,true);
+    geometry(w,h,limits.source_pixels,limits);
     (void)at(bytes,0,13);std::size_t p=13;
     if(bytes[10]&128)p+=3u*(2u<<(bytes[10]&7));
     (void)at(bytes,0,p);
+    const auto header=bytes.first(p);
     unsigned frames=0,blocks=0,data_blocks=0;std::size_t first=0;bool trailer=false;
     auto subblocks=[&](bool pixels){
         for(;;){
@@ -326,18 +326,28 @@ std::size_t gif_first_end(View bytes,const ThumbnailLimits& limits,ThumbnailDeco
     };
     while(p<bytes.size()){
         const auto marker=bytes[p++];
+        if(marker=='G'&&frames){
+            const auto copy=at(bytes,p-1,header.size());
+            if(!std::equal(copy.begin(),copy.end(),header.begin()))invalid("Thumbnail GIF repeated screen");
+            p+=header.size()-1;
+            if(++blocks>limits.metadata_entries)budget("Thumbnail GIF screen budget");
+            continue;
+        }
         if(marker==0x3b){trailer=true;break;}
         if(marker==0x21){(void)at(bytes,p++,1);subblocks(false);continue;}
         if(marker!=0x2c)invalid("Thumbnail GIF block marker");
         if(++frames>limits.indexed_frames)budget("Thumbnail GIF frame budget");
         const auto d=at(bytes,p,9);p+=9;
         const unsigned x=u16(d,0,true),y=u16(d,2,true),fw=u16(d,4,true),fh=u16(d,6,true);
-        if(!fw||!fh||x>w||y>h||fw>w-x||fh>h-y)invalid("Thumbnail GIF rectangle");
+        if(!fw||!fh||x+fw>65535||y+fh>65535)invalid("Thumbnail GIF rectangle");
+        w=std::max(w,x+fw);h=std::max(h,y+fh);
         if(d[8]&128){const auto size=3u*(2u<<(d[8]&7));(void)at(bytes,p,size);p+=size;}
         (void)at(bytes,p++,1);subblocks(true);
         if(!first){first=p;work(info.admitted_work_pixels,U(fw)*fh,limits);}
     }
     if(!trailer||p!=bytes.size()||!first)invalid("Thumbnail GIF trailer");
+    info.source_width=w;info.source_height=h;
+    work(info.admitted_work_pixels,geometry(w,h,limits.source_pixels,limits),limits);
     return first;
 }
 void bmff_budget(const HeifTyped& typed,std::uint32_t selected,const ThumbnailLimits& limits,ThumbnailDecodeInfo& info){
@@ -480,7 +490,10 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         U retained_pixels=0;
         for(std::size_t p=8;p<bytes.size();){
             if(++chunks>limits.metadata_entries)budget("Thumbnail PNG chunk budget");
-            const auto n=u32(bytes,p,false);const auto type=at(bytes,p+4,4);const auto payload=at(bytes,p+8,U(n)+4).first(n);
+            if(!animated&&bytes.size()-p<12)break;
+            const auto n=u32(bytes,p,false);const auto type=at(bytes,p+4,4);
+            if(!animated&&n>bytes.size()-p-12)break;
+            const auto payload=at(bytes,p+8,U(n)+4).first(n);
             if(starts(type,{'e','X','I','f'})){
                 if(have_exif)invalid("Thumbnail duplicate PNG Exif");
                 have_exif=true;
@@ -503,7 +516,11 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             }
             p+=std::size_t(n)+12;
         }
-        if(!animated)image=decode_png(bytes);
+        if(!animated){
+            auto png=decode_png_for_display(bytes);
+            if(png.partial)info.path="png-partial";
+            image=std::move(png.image);
+        }
         else{
             // The maintained APNG parser validates every frame. Until a
             // shared selected-frame API is qualified, retain at most 16 Mi
@@ -516,7 +533,8 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         info.format="GIF";info.path="gif-first-frame";
         const auto end=gif_first_end(bytes,limits,info);
         std::vector<std::uint8_t> selected(bytes.begin(),bytes.begin()+static_cast<std::ptrdiff_t>(end));selected.push_back(0x3b);
-        const auto gif=decode_gif(selected);GifCanvas canvas(gif);image=canvas.show(gif.frames.front());
+        auto gif=decode_gif(selected);gif.width=info.source_width;gif.height=info.source_height;
+        GifCanvas canvas(gif);image=canvas.show(gif.frames.front());
     }else if(has_webp_signature(bytes)){
         info.format="WebP";info.path="webp-first-frame";
         const auto container=parse_webp(bytes);
@@ -597,7 +615,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             auto pixels=geometry(camera.reduced_width,camera.reduced_height,limits.source_pixels,limits);
             work(info.admitted_work_pixels,pixels,limits);
             info.path="camera-crx-preview";info.orientation=1;
-            image=decode_camera_preview(bytes);
+            image=decode_camera_preview(bytes,edge);
         }
         if(image.pixels.empty()){
             cancellation.check();geometry(d.width,d.height,limits.source_pixels,limits);

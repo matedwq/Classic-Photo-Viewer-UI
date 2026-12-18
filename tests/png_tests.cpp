@@ -47,6 +47,17 @@ int main(){try{
         }
         for(std::size_t n=0;n<png.size();++n)rejects([&]{cpv::decode_png(View(png).first(n));});
         auto broken=png;broken[29]^=1;rejects([&]{cpv::decode_png(broken);});
+        rejects([&]{cpv::decode_png_for_display(broken);});
+        check(!cpv::decode_png_for_display(png).partial);
+        auto truncated=cpv::decode_png_for_display(View(png).first(png.size()-12));
+        check(truncated.partial&&truncated.image.pixels==image.pixels);
+        auto crcError=png;crcError[crcError.size()-13]^=1;
+        rejects([&]{cpv::decode_png(crcError);});
+        auto readable=cpv::decode_png_for_display(crcError);
+        check(readable.partial&&readable.image.pixels==image.pixels);
+        auto prefix=cpv::decode_png_for_display(fixture(channels,channels==3,true));
+        image.pixels.resize(48);
+        check(prefix.partial&&prefix.image.width==3&&prefix.image.height==4&&prefix.image.pixels==image.pixels);
         png.push_back(0);rejects([&]{cpv::decode_png(png);});
     }
     rejects([]{cpv::decode_png(fixture(4,false,true));});

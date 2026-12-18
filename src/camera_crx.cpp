@@ -143,9 +143,10 @@ void synthesis(int* output,unsigned n,unsigned stride,const int* lo,const int* h
         output[(2*i+1)*stride]=hi[i*pitch]+((a+b)>>1);
     }
 }
-void wave_plane(Sensor& s,const std::array<Pyramid,2>& planes,const Quantization& quant,unsigned channel){
+void wave_plane(Sensor& s,const std::array<Pyramid,2>& planes,const Quantization& quant,unsigned channel,bool half){
     bool split=!planes[1][0].bytes.empty();
     unsigned w=s.width/(split?4:2),h=s.height/2;
+    const unsigned outWidth=half?w/2:w,outHeight=half?h/2:h;
     for(unsigned side=0;side<=unsigned(split);++side){
         auto span=[&](unsigned i){return split?tile_span(w,i,side):extent(w,i,false);};
         auto band=[&](unsigned i){
@@ -163,7 +164,7 @@ void wave_plane(Sensor& s,const std::array<Pyramid,2>& planes,const Quantization
         };
         Band low=band(0);
         unsigned previous=span(0);
-        for(unsigned level=0;level<3;++level){
+        for(unsigned level=0;level<(half?2u:3u);++level){
             unsigned div=4>>level,nx=(w+div-1)/div,ny=(h+div-1)/div;
             unsigned top=(ny+1)/2,index=1+level*3;
             if(level<2)nx=span(index+4);
@@ -200,13 +201,14 @@ void wave_plane(Sensor& s,const std::array<Pyramid,2>& planes,const Quantization
             for(unsigned x=0;x<nx;++x)synthesis(low.data()+x,ny,nx,rows.data()+x,rows.data()+top*nx+x,nx);
             previous=nx;
         }
-        for(unsigned y=0;y<h;++y){
-            auto dest=s.samples.data()+(y*2+channel/2)*s.width+(channel&1)+2*side*w;
-            for(unsigned x=0;x<w;++x)dest[2*x]=static_cast<std::uint16_t>(std::clamp(low[y*w+x]+8192,0,16383));
+        require(low.size()==std::size_t(outWidth)*outHeight);
+        for(unsigned y=0;y<outHeight;++y){
+            auto dest=s.samples.data()+(y*2+channel/2)*(half?s.width/2:s.width)+(channel&1)+2*side*outWidth;
+            for(unsigned x=0;x<outWidth;++x)dest[2*x]=static_cast<std::uint16_t>(std::clamp(low[y*outWidth+x]+8192,0,16383));
         }
     }
 }
-void wavelet(Sensor& s,const Payload& p){
+void wavelet(Sensor& s,const Payload& p,bool half){
     Data headers{part(p.stream,0,p.header)};
     bool modern=headers.word(0)==0xff11;
     unsigned tiles=modern?1:2;
@@ -248,8 +250,12 @@ void wavelet(Sensor& s,const Payload& p){
         require(body-start==tileSize);
     }
     require(body==p.stream.size()&&at<=p.header&&p.header-at<8);
-    rows(2,s.width*s.height/2,[&](unsigned begin,unsigned end){
-        for(unsigned c=2*begin;c<2*end;++c)wave_plane(s,planes[c],quant,c);
+    // The low bands are already a filtered half-size mosaic. Omit
+    // the final three detail bands only for small thumbnail requests.
+    require(!half||(modern&&s.height%4==0));
+    const unsigned jobs=half?4:2;
+    rows(jobs,half?1500000:s.width*s.height/2,[&](unsigned begin,unsigned end){
+        for(unsigned c=4*begin/jobs;c<4*end/jobs;++c)wave_plane(s,planes[c],quant,c,half);
     });
 }
 // One lossless CRX component, independent predictor state per tile.
@@ -290,9 +296,10 @@ void plane(Sensor& s,Bytes input,unsigned offset,unsigned width,unsigned channel
     }
 }
 }
-void crx(Sensor& s,const Payload& p){
+void crx(Sensor& s,const Payload& p,bool half){
     if(p.packing!=0x40||s.depth!=14)unsupported();
-    if(p.version==3)return wavelet(s,p);
+    if(p.version==3)return wavelet(s,p,half);
+    require(!half);
     if(p.version)unsupported();
     require(p.tile_width>=2&&!(p.tile_width%2)&&!(s.height%2)&&!(s.width%2));
     Data headers{part(p.stream,0,p.header)};

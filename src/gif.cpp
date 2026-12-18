@@ -41,7 +41,8 @@ Bytes decode_gif_lzw(View bytes,unsigned minimum,std::size_t expected){
         while(bits<width){if(pos==bytes.size())bad();acc|=std::uint32_t(bytes[pos++])<<bits;bits+=8;}
         auto v=acc&((1u<<width)-1);acc>>=width;bits-=width;return v;
     };
-    if(code()!=clear)bad();
+    // Some encoders start with a literal. The initial dictionary is
+    // already empty and the old==4096 check rejects dictionary references.
     for(;;){
         // Some encoders emit EOI at the previous width if the very last
         // pixel grows the dictionary. Accept only an exact terminal code.
@@ -82,11 +83,21 @@ Gif decode_gif(View bytes){
     if(!g.width||!g.height||std::uint64_t(g.width)*g.height>pack::limit/4)bad();
     auto packed=c.byte(),bg=c.byte();(void)c.byte(); // pixel aspect ratio not applied
     std::vector<Pixel> global;
-    if(packed&128){global=table(c,packed);if(bg>=global.size())bad();g.background=global[bg];}
+    if(packed&128){global=table(c,packed);if(bg>global.size())bad();
+        // One-past-the-table is used as an unspecified background.
+        if(bg<global.size())g.background=global[bg];}
+    const auto header=bytes.first(c.p);
     GifFrame control;bool pending=false;
     std::size_t retained=0;
     while(!c.done()){
         auto tag=c.byte();
+        // A repeated, identical logical screen between frames has no
+        // effect. Never search inside compressed data for a new header.
+        if(tag=='G'&&!pending&&!g.frames.empty()){
+            auto rest=c.take(header.size()-1);
+            if(!std::equal(rest.begin(),rest.end(),header.begin()+1))bad();
+            continue;
+        }
         if(tag==0x3b){
             if(!c.done()||pending||g.frames.empty())bad();
             return g;
@@ -106,8 +117,9 @@ Gif decode_gif(View bytes){
                 auto id=c.take(11);
                 auto name=std::string_view(reinterpret_cast<const char*>(id.data()),id.size());
                 if(name=="NETSCAPE2.0"||name=="ANIMEXTS1.0"){
-                    if(g.loop_count||c.byte()!=3||c.byte()!=1)bad();
-                    g.loop_count=static_cast<std::uint16_t>(c.word());
+                    if(c.byte()!=3||c.byte()!=1)bad();
+                    auto repeat=static_cast<std::uint16_t>(c.word());
+                    if(!g.loop_count)g.loop_count=repeat;
                     if(c.byte()!=0)bad();
                 }else skipblocks(c);
             }else if(label==0x01){
@@ -120,13 +132,19 @@ Gif decode_gif(View bytes){
         if(tag!=0x2c||g.frames.size()>=4096)bad();
         GifFrame f=control;control={};pending=false;
         f.x=c.word();f.y=c.word();auto w=c.word(),h=c.word();
-        if(!w||!h||f.x>g.width||f.y>g.height||w>g.width-f.x||h>g.height-f.y)bad();
+        // Expand a misdeclared logical screen before allocating the canvas.
+        if(!w||!h||f.x+w>65535||f.y+h>65535)bad();
+        g.width=std::max(g.width,f.x+w);g.height=std::max(g.height,f.y+h);
+        if(std::uint64_t(g.width)*g.height>pack::limit/4)bad();
         const auto count=std::size_t(w)*h;
         if(count>(retainedLimit-retained)/4)bad();
         auto flags=c.byte();if(flags&0x18)bad();
         std::vector<Pixel> local;if(flags&128)local=table(c,flags);
         const auto& palette=local.empty()?global:local;
-        if(palette.empty()||(f.transparent_index&&*f.transparent_index>=palette.size()))bad();
+        if(palette.empty())bad();
+        // Some writers use 255 for "none" even with a smaller table.
+        // Actual indices are still checked per pixel below.
+        if(f.transparent_index&&*f.transparent_index>=palette.size())f.transparent_index.reset();
         auto min=c.byte();auto compressed=subblocks(c);
         auto indices=decode_gif_lzw(compressed,min,count);
         f.image={w,h,Bytes(count*4)};std::size_t i=0;

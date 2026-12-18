@@ -29,6 +29,7 @@ int checkViewerWindowIcons(HWND);
 #include "bmp.hpp"
 #include "image_decode.hpp"
 #include "jpeg.hpp"
+#include "png.hpp"
 #include "apng_playback.hpp"
 #include "gif_playback.hpp"
 #include "webp_playback.hpp"
@@ -517,7 +518,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
-        bool partialJpeg=false,cameraPreview=false;
+        bool partialJpeg=false,partialPng=false,cameraPreview=false;
         if(!quiet&&data.size()>=2&&data[0]==255&&data[1]==216){
             auto preview=cpv::decode_jpeg_for_display(data);
             next=std::move(preview.image);partialJpeg=preview.partial;
@@ -527,6 +528,9 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
             else {pending=std::make_unique<ViewerPlayback>(std::move(j));next=pending->image();}
         }else if(cpv::has_apng_control(data)){
             pending=std::make_unique<ViewerPlayback>(cpv::decode_apng(data));next=pending->image();
+        }else if(cpv::has_png_signature(data)){
+            auto png=cpv::decode_png_for_display(data);
+            next=std::move(png.image);partialPng=png.partial;
         }else if(cpv::has_gif_signature(data)){
             pending=std::make_unique<ViewerPlayback>(cpv::decode_gif(data));next=pending->image();
             if(pending->finished())pending.reset(); // single-frame GIF: no timer
@@ -537,7 +541,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
                 if(pending->finished())pending.reset();
             }else next=cpv::decode_webp_frame(data,c.frames.front());
         }else next=cpv::decode_for_viewer(data,cameraPreview);
-        auto title=std::filesystem::path(absolutePath).filename().wstring()+(partialJpeg?L" [Partial JPEG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
+        auto title=std::filesystem::path(absolutePath).filename().wstring()+(partialJpeg?L" [Partial JPEG] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
         const bool transparent=hasTransparency(next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;
         if(pending&&!timer)throw std::runtime_error("Animation timer");

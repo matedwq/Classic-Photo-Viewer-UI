@@ -68,6 +68,14 @@ int main(){try{
     require(cpv::decode_gif_lzw(shortEnd,2,11)==Bytes{0,1,2,3,0,1,2,3,0,1,2},"terminal code at previous width");
     shortEnd.back()^=0x10;
     reject([&]{(void)cpv::decode_gif_lzw(shortEnd,2,11);});
+    Codes literal;literal.put(1,3);literal.put(5,3);
+    require(cpv::decode_gif_lzw(literal.finish(),2,1)==Bytes{1},"implicit initial dictionary");
+    auto small=b;small[6]=1;small[8]=1;
+    auto expanded=cpv::decode_gif(small);
+    require(expanded.width==3&&expanded.height==2,"undersized logical screen");
+    auto twice=b;twice.insert(twice.begin()+44,b.begin()+25,b.begin()+44);
+    twice[60]=7;
+    require(cpv::decode_gif(twice).loop_count==2,"first loop count wins");
     unsigned rejected=0;
     for(std::size_t n=0;n<b.size();++n){reject([&]{(void)cpv::decode_gif(std::span(b).first(n));});++rejected;}
     auto bad=[&](Bytes v){reject([&]{(void)cpv::decode_gif(v);});++rejected;};

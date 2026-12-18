@@ -223,6 +223,32 @@ struct Lines {
     }
 };
 }
+// The reduced CRX track is an even RGGB raster. Combine complete
+// quads in linear light before the display transform and final area resize.
+Image render_rggb_thumbnail(const Sensor& s){
+    verify(s.bayer&&s.pattern==std::array<unsigned,4>{0,1,1,2}&&s.width%2==0&&s.height%2==0&&
+           s.black.size()==1&&s.white[0]>s.black[0]&&s.samples.size()==std::size_t(s.width)*s.height);
+    auto matrix=display(s.camera);
+    std::array<float,9> m{};
+    for(unsigned i=0;i<9;++i)m[i]=float(matrix[i]/(s.white[0]-s.black[0]));
+    Image image{s.width/2,s.height/2,{}};
+    image.pixels.resize(s.samples.size());
+    auto black=float(s.black[0]);
+    rows(image.height,image.width,[&](unsigned begin,unsigned end){
+        for(unsigned y=begin;y<end;++y){
+            auto in=s.samples.data()+2*y*s.width;
+            auto dst=image.pixels.data()+4*y*image.width;
+            for(unsigned x=0;x<image.width;++x,in+=2,dst+=4){
+                float r=std::max(0.f,in[0]-black);
+                float g=std::max(0.f,.5f*(in[1]+in[s.width])-black);
+                float b=std::max(0.f,in[s.width+1]-black);
+                for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[3*k]*r+m[3*k+1]*g+m[3*k+2]*b);
+                dst[3]=255;
+            }
+        }
+    });
+    return image;
+}
 Image render(const Sensor& s){
     bool mono=!s.bayer&&s.channels==1;
     auto transform=mono?identity:display(s.camera);

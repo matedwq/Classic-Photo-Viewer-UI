@@ -158,7 +158,10 @@ int main(){try{
     reject([&]{(void)cpv::decode_thumbnail(large,256,narrow);});
     reject([&]{(void)cpv::decode_thumbnail(Bytes{},256);});
     reject([&]{(void)cpv::decode_thumbnail(input,0);});
-    for(std::size_t n=0;n<rgba.size();++n)
+    auto partial=cpv::decode_thumbnail(std::span(rgba).first(rgba.size()-12),3);
+    check(partial.info.path=="png-partial"&&partial.bitmap.pixels==expected,"missing IEND preview");
+    // Without an IDAT payload there cannot be even one complete row.
+    for(std::size_t n=0;n<=41;++n)
         reject([&]{(void)cpv::decode_thumbnail(std::span(rgba).first(n),3);});
     auto hostile=input;le(hostile,18,65535);le(hostile,22,65535);
     reject([&]{(void)cpv::decode_thumbnail(hostile,256);});

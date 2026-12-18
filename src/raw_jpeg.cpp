@@ -95,7 +95,7 @@ int predict(unsigned mode,int a,int b,int c){
     }
 }
 }
-std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422){
+std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422,unsigned canonRows){
     check(rows&&stride&&std::uint64_t(rows)*stride<=64u*1024*1024&&depth>=2&&depth<=16);
     Stream s{src};
     check(s.marker()==0xd8);
@@ -112,15 +112,22 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
         }else if(marker==0xdd){
             interval=p.word();
         }else if(marker==0xc3){
-            check(!components&&p.byte()==depth&&p.word()==rows);
+            check(!components&&p.byte()==depth);
+            const auto encodedHeight=p.word();
+            check(canonRows||encodedHeight==rows);
             width=p.word();components=p.byte();
-            if(sony422)check(components==3&&depth==16&&width%2==0&&width*2==stride);
+            if(canonRows){
+                check(!sony422&&components==3&&depth==15&&width%2==0&&(canonRows==1||canonRows==2));
+                check(encodedHeight%canonRows==0&&std::uint64_t(encodedHeight)*width*(1+canonRows)==std::uint64_t(rows)*stride);
+                rows=encodedHeight;
+                stride=width*(1+canonRows);
+            }else if(sony422)check(components==3&&depth==16&&width%2==0&&width*2==stride);
             else check(components&&components<=4&&width*components==stride);
             check(!expected_components||components==expected_components);
             for(unsigned c=0;c<components;++c){
                 id[c]=p.byte();
                 for(unsigned k=0;k<c;++k)check(id[c]!=id[k]);
-                check(p.byte()==(sony422&&c==0?33u:17u));
+                check(p.byte()==(!c&&canonRows?32+canonRows:sony422&&!c?33u:17u));
                 // SOF3 performs no quantization. YI DNG uses selector 1
                 // for the second component of its 16-bit lossless tiles.
                 auto selector=p.byte();
@@ -136,6 +143,26 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
             unsigned pred=p.byte();check(pred>=1&&pred<=7&&p.byte()==0);
             unsigned shift=p.byte();check(shift<depth&&p.data.empty());
             const int center=1<<(depth-shift-1);
+            if(canonRows){
+                // One predictive Y chain per encoded row. Chroma has
+                // separate predictors. mRAW uses four Y samples per MCU.
+                check(!interval&&pred==1&&!shift);
+                std::vector<std::uint16_t> result(std::size_t(rows/canonRows)*stride);
+                unsigned group=2*canonRows+2;
+                for(unsigned y=0;y<rows/canonRows;++y){
+                    auto base=result.data()+y*stride;
+                    for(unsigned x=0;x<stride;x+=group)for(unsigned k=0;k<group;++k){
+                        unsigned c=k+2<group?0:k+3-group;
+                        auto dst=base+x+k;
+                        int predictor=!c&&(x||k)?dst[k?-1:-3]:x?*(dst-group):y?*(dst-stride):center;
+                        int value=predictor+dc[table[c]].diff(s,false);
+                        check(unsigned(value)<32768);
+                        *dst=static_cast<std::uint16_t>(value);
+                    }
+                }
+                check(s.marker()==0xd9&&s.data.empty());
+                return result;
+            }
             std::vector<std::uint16_t> samples(std::size_t(rows)*stride);
             if(sony422){
                 check(!interval&&pred==1&&!shift);
