@@ -29,6 +29,7 @@ int checkViewerWindowIcons(HWND);
 #include "bmp.hpp"
 #include "image_decode.hpp"
 #include "jpeg.hpp"
+#include "png.hpp"
 #include "apng_playback.hpp"
 #include "gif_playback.hpp"
 #include "webp_playback.hpp"
@@ -54,6 +55,7 @@ HACCEL createViewerAccelerators(){
 cpv::Image image;
 bool imageHasAlpha=false;
 bool openError=false;
+bool gifDetailsOnly=false;
 bool paintingStartup=false;
 std::wstring failedPath;
 std::vector<std::uint8_t> alphaDisplay;
@@ -221,7 +223,7 @@ void syncZoomTrack(HWND hwnd){
 void refreshButtons(){
     for(auto b:buttons){
         const int id=GetDlgCtrlID(b);
-        const bool enabled=image.width!=0 || (openError && !failedPath.empty() && (id==Previous || id==Next));
+        const bool enabled=image.width!=0 || ((gifDetailsOnly||(openError&&!failedPath.empty()))&&(id==Previous||id==Next));
         if((IsWindowEnabled(b)!=FALSE)!=enabled)EnableWindow(b,enabled?TRUE:FALSE);
         if(tooltipWindow&&GetDlgCtrlID(b)==CmdToggleFit){
             auto t=toolInfo(GetParent(b),b);
@@ -505,7 +507,7 @@ bool showGraphic(HWND hwnd,std::size_t index){
     try{
         auto next=cpv::controls::preview(index);
         auto title=L"Vector graphics preview #"+std::to_wstring(index)+L" ("+std::to_wstring(next.width)+L"x"+std::to_wstring(next.height)+L") - "+app;
-        clearAnimation(hwnd);resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);openError=false;failedPath.clear();graphicsPreview=true;graphicIndex=index;current.clear();currentSnapshot.reset();resetView();
+        clearAnimation(hwnd);resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);openError=false;gifDetailsOnly=false;failedPath.clear();graphicsPreview=true;graphicIndex=index;current.clear();currentSnapshot.reset();resetView();
         SetWindowTextW(hwnd,title.c_str());refreshButtons();InvalidateRect(hwnd,nullptr,FALSE);return true;
     }catch(...){MessageBoxW(hwnd,L"Cannot decode embedded graphic.",app,MB_OK|MB_ICONWARNING);return false;}
 }
@@ -517,7 +519,8 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
-        bool partialJpeg=false,cameraPreview=false;
+        bool partialJpeg=false,partialPng=false,cameraPreview=false;
+        bool partialGif=false,partialWebp=false,detailsOnly=false;
         if(!quiet&&data.size()>=2&&data[0]==255&&data[1]==216){
             auto preview=cpv::decode_jpeg_for_display(data);
             next=std::move(preview.image);partialJpeg=preview.partial;
@@ -527,23 +530,37 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
             else {pending=std::make_unique<ViewerPlayback>(std::move(j));next=pending->image();}
         }else if(cpv::has_apng_control(data)){
             pending=std::make_unique<ViewerPlayback>(cpv::decode_apng(data));next=pending->image();
+        }else if(cpv::has_png_signature(data)){
+            auto png=cpv::decode_png_for_display(data);
+            next=std::move(png.image);partialPng=png.partial;
         }else if(cpv::has_gif_signature(data)){
-            pending=std::make_unique<ViewerPlayback>(cpv::decode_gif(data));next=pending->image();
-            if(pending->finished())pending.reset(); // single-frame GIF: no timer
+            try{
+                auto gif=cpv::decode_gif_for_display(data,partialGif);
+                pending=std::make_unique<ViewerPlayback>(std::move(gif));next=pending->image();
+                if(pending->finished())pending.reset();
+            }catch(const std::runtime_error&){
+                // Explicit open keeps inspection and navigation available.
+                // Do not interrupt a slideshow with a metadata-only file.
+                if(quiet||data.size()<13)throw;
+                detailsOnly=true;
+            }
         }else if(cpv::has_webp_signature(data)){
-            const auto c=cpv::parse_webp(data);
+            const auto c=cpv::parse_webp_for_display(data);
             if(c.animated){
                 pending=std::make_unique<ViewerPlayback>(cpv::decode_webp_animation(data));next=pending->image();
                 if(pending->finished())pending.reset();
-            }else next=cpv::decode_webp_frame(data,c.frames.front());
+            }else next=cpv::decode_webp_still_for_display(data,c.frames.front(),partialWebp);
         }else next=cpv::decode_for_viewer(data,cameraPreview);
-        auto title=std::filesystem::path(absolutePath).filename().wstring()+(partialJpeg?L" [Partial JPEG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
+        auto title=std::filesystem::path(absolutePath).filename().wstring()+
+            (detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
+             partialJpeg?L" [Partial JPEG] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
         const bool transparent=hasTransparency(next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;
         if(pending&&!timer)throw std::runtime_error("Animation timer");
         // No state changes until decoding, title, first frame and timer succeed.
         clearAnimation(hwnd);animation=std::move(pending);animationTimer=timer;
-        openError=false;failedPath.clear();
+        openError=false;failedPath.clear();gifDetailsOnly=detailsOnly;
+        if(detailsOnly)stopSlide(hwnd);
         resetAlphaDisplay();image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);currentSnapshot=nextSnapshot;originalDisplayWidth=image.width;originalDisplayHeight=image.height;resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
         graphicsPreview=false;closeZoomPopup();
@@ -558,7 +575,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         if(!quiet){
             stopSlide(hwnd);clearAnimation(hwnd);cancelDrag(hwnd);resetAlphaDisplay();resetView();
             current.clear();currentSnapshot.reset();image={};imageHasAlpha=false;
-            originalDisplayWidth=originalDisplayHeight=0;openError=true;
+            originalDisplayWidth=originalDisplayHeight=0;openError=true;gifDetailsOnly=false;
             try{failedPath=path;}catch(...){failedPath.clear();}
 #ifdef CPV_EMBEDDED_GRAPHICS
             graphicsPreview=false;closeZoomPopup();refreshButtons();
@@ -722,7 +739,9 @@ void drawPlaceholder(HDC dc,RECT view){
     SetBkMode(dc,TRANSPARENT);SetTextColor(dc,full?RGB(244,244,244):RGB(34,34,34));
     const int pad=std::min<int>(px(12),view.right/12);
     InflateRect(&view,-pad,0);
-    const wchar_t* text=openError?openErrorText:L"Open or drop an image";
+    const wchar_t* text=gifDetailsOnly?
+        L"No readable image rows in this damaged GIF.\nRight-click for Properties and Checksums.":
+        openError?openErrorText:L"Open or drop an image";
     const UINT flags=DT_CENTER|DT_WORDBREAK|DT_NOPREFIX;
     int n=std::max(9,MulDiv(px(14),cpv::ui::textScale(),100));
     HFONT font=nullptr;
@@ -834,7 +853,7 @@ bool paintBuffered(HWND hwnd,HDC destination,const RECT& dirty){
                   memory,area.left,area.top,SRCCOPY)!=FALSE;
 }
 
-bool canInspect(){return image.width&&image.height&&!current.empty()&&currentSnapshot.has_value();}
+bool canInspect(){return (gifDetailsOnly||(image.width&&image.height))&&!current.empty()&&currentSnapshot.has_value();}
 HMENU inspectionMenu(){
     auto menu=CreatePopupMenu();if(!menu)return nullptr;
     if(!AppendMenuW(menu,MF_STRING,CmdChecksums,L"Checksums")||

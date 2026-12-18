@@ -179,7 +179,11 @@ struct Layout{
             if(curve)for(unsigned i=0;i<4;++i)p.curve[i]=curve.at(i);
             auto wb=raw.field(0x7313);
             if(wb.b.size()==8)gains(wb.word(0),wb.word(2),wb.word(6));
-            else sony_gains(root,s,info.entries);
+            else{
+                // Private white balance is optional. A stripped or stale
+                // directory must not invalidate the separate sensor strips.
+                try{sony_gains(root,s,info.entries);}catch(const std::runtime_error&){}
+            }
             return;
         }
         auto& n=info.entries;
@@ -356,7 +360,14 @@ struct Layout{
                 if(id==0x100){s.height=field.word(0);s.width=field.word(2);}
                 if(id==0x2ff0)gains(field.word(2),field.word(0),field.word(6));
             }
-            p.le=info.model!="FinePixS2Pro";p.stream=region;s.depth=16;p.packing=1;
+            p.le=info.model!="FinePixS2Pro"&&info.model!="DBP for GX680";
+            if(info.model=="FinePix F700"){
+                // The primary exposure occupies alternating rows across
+                // the two contiguous sensor extents in the RAF header.
+                require(f.get(128)==f.get(100)+s.width*2&&f.get(132)==region.size());
+                region=part(b,f.get(100),2*region.size());
+            }
+            p.stream=region;s.depth=16;p.packing=1;
             return;
         }
         Data t=tiff(region);
@@ -551,12 +562,13 @@ void Layout::canon(Bytes b){
         Data cmp{table.child("CMP1",82)};
         if(cmp.b.size()<32)continue;
         unsigned w=cmp.get(8),h=cmp.get(12);
-        // HDR PQ R8 files have an independent, reduced CRX track.
-        // Keep that track separate from the full-resolution sensor.
-        if(w==1624&&h==1080&&cmp.get(16)==w&&cmp.get(20)==h&&cmp.b[24]==14&&
-           cmp.b[25]==0x40&&cmp.b[26]==3&&cmp.word(4)==0x200){
+        // HDR PQ files have a reduced Bayer track even without a JPEG.
+        // Version 1 carries predictive CRX, version 2 wavelet C-RAW.
+        const bool reducedSize=(w==1624&&h==1080)||(w==2304&&h==1536);
+        if(reducedSize&&cmp.get(16)==w&&cmp.get(20)==h&&cmp.b[24]==14&&cmp.b[25]==0x40&&
+           ((cmp.b[26]==3&&cmp.word(4)==0x200)||(!cmp.b[26]&&cmp.word(4)==0x100))){
             reduced.stream=sample;reduced.tile_width=w;reduced.header=cmp.get(28);
-            reduced.version=3;reduced.packing=0x40;
+            reduced.version=cmp.b[26];reduced.packing=0x40;
             info.reduced_width=w;info.reduced_height=h;
         }
         if(std::uint64_t(w)*h<=std::uint64_t(s.width)*s.height)continue;
@@ -627,6 +639,7 @@ void Layout::unpack(){
     }
     if(format=="PEF"&&p.packing==65535)return pentax(s,p);
     if(format=="NEF"&&p.packing==34713){
+        if(data.size()>=4&&Data{data}.get(0)==0xff10ff50)return nikon_he(s,data);
         if(!p.meta.b.empty())return nikon(s,p);
         const unsigned pitch=((s.width*14+127)/128)*16;
         if(s.depth!=14||!p.le||s.width%4||data.size()!=std::size_t(pitch)*s.height)unsupported();
@@ -642,6 +655,24 @@ void Layout::unpack(){
                 }
             }
         });
+        return;
+    }
+    if(format=="RAF"&&s.depth==14&&!p.packing&&data.size()>=16&&Data{data}.word(0)==0x4953)
+        return compressed_raf(s,data);
+    if(format=="RAF"&&info.model=="FinePix F700"){
+        require(data.size()==4*n);
+        for(unsigned y=0;y<s.height;++y)
+            std::memcpy(s.samples.data()+y*s.width,data.data()+4*y*s.width,2*s.width);
+        return;
+    }
+    if(format=="RAF"&&info.model=="DBP for GX680"){
+        require(data.size()==2*n&&s.width%8==0);
+        const unsigned width=s.width/8;
+        for(unsigned stripe=0;stripe<8;++stripe)for(unsigned y=0;y<s.height;++y){
+            auto src=data.data()+2*(stripe*s.height+y)*width;
+            auto dst=s.samples.data()+y*s.width+stripe*width;
+            for(unsigned x=0;x<width;++x)dst[x]=std::uint16_t(256*src[2*x]+src[2*x+1]);
+        }
         return;
     }
     if(format=="RAF"&&p.packing==4&&p.version==1&&s.depth==14&&
@@ -760,17 +791,21 @@ raw::Sensor raw::unpack_camera(std::span<const std::uint8_t> b){
     layout.unpack();
     return std::move(layout.s);
 }
-Image decode_camera_preview(std::span<const std::uint8_t> b){
+Image decode_camera_preview(std::span<const std::uint8_t> b,unsigned edge){
     raw::camera::Layout layout(b);
     const auto& d=layout.info;
-    if(d.format!="CR3"||d.model!="Canon EOS R8"||!d.reduced_width||!d.reduced_height||
+    if(d.format!="CR3"||(d.model!="Canon EOS R8"&&d.model!="Canon EOS R5m2")||!d.reduced_width||!d.reduced_height||
        d.reduced_width>=d.width||d.reduced_height>=d.height)raw::camera::unsupported();
     auto& s=layout.s;
     s.width=s.w=s.right=d.reduced_width;
     s.height=s.h=s.bottom=d.reduced_height;
     s.x=s.y=s.left=s.top=0;
-    s.samples.resize(std::size_t(s.width)*s.height);
-    raw::camera::crx(s,layout.reduced);
+    const bool half=layout.reduced.version==3&&edge<=s.width/4&&s.width%4==0&&s.height%4==0;
+    s.samples.resize(std::size_t(s.width)*s.height/(half?4:1));
+    raw::camera::crx(s,layout.reduced,half);
+    if(half){s.width/=2;s.height/=2;}
+    if(edge<=s.width/2&&s.orientation==1)return raw::render_rggb_thumbnail(s);
+    if(half){s.w=s.right=s.width;s.h=s.bottom=s.height;}
     return raw::render(s);
 }
 Image decode_camera(std::span<const std::uint8_t> b){return raw::render(raw::unpack_camera(b));}

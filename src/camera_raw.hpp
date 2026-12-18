@@ -17,7 +17,7 @@ CameraInfo camera_info(std::span<const std::uint8_t>);
 // Validated JPEG extent for display with an explicit preview label.
 // Independent of the supported sensor profiles. Never used for RAW export.
 CameraInfo embedded_camera_info(std::span<const std::uint8_t>);
-Image decode_camera_preview(std::span<const std::uint8_t>);
+Image decode_camera_preview(std::span<const std::uint8_t>,unsigned edge);
 Image decode_camera(std::span<const std::uint8_t>);
 namespace raw {
 Sensor unpack_camera(std::span<const std::uint8_t>);

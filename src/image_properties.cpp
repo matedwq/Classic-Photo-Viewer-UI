@@ -188,7 +188,7 @@ void jpeg(ImageProperties& p,B b,unsigned dw,unsigned dh){
     }
 }
 void webp(ImageProperties& p,B b,unsigned dw,unsigned dh){
-    auto c=parse_webp(b);
+    auto c=parse_webp_for_display(b);
     p.add(F::format,"WebP");
     bool lossy=false,lossless=false,alpha=false;
     std::uint64_t duration=0;

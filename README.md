@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.0.8.1
+# Classic Photo Viewer UI 0.0.8.2
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,20 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.0.8.2
+
+- Native development replaces embedded JPEGs for 28 additional tested RAW
+  files. This includes Canon sRAW/mRAW, Nikon HE/HE* and compressed Fujifilm
+  RAF. Resolution follows the camera recording mode and the active crop.
+- Explorer can use reduced CRX tracks on supported EOS R8 and R5 Mark II
+  images without a usable JPEG. Long GIFs use less memory for stored frames.
+- The viewer can show intact GIF frames or complete rows from damaged
+  non-interlaced 8-bit RGB/RGBA PNGs and still lossless WebP files. A
+  **Partial** label warns that surviving pixels may also be corrupted.
+  Recovery never writes to the original. A directly opened GIF with a
+  readable header but no usable pixels offers Properties and Checksums.
+  No thumbnail is generated when there is no readable image.
 
 ### Changes in 0.0.8.1
 

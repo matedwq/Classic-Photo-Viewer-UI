@@ -57,9 +57,11 @@ struct Payload{
 };
 void sony(Sensor&,const Payload&);
 void nikon(Sensor&,const Payload&);
+void nikon_he(Sensor&,Bytes);
+void compressed_raf(Sensor&,Bytes);
 void pentax(Sensor&,const Payload&);
 void olympus(Sensor&,const Payload&);
 void panasonic(Sensor&,const Payload&);
 void samsung(Sensor&,const Payload&);
-void crx(Sensor&,const Payload&);
+void crx(Sensor&,const Payload&,bool half=false);
 }

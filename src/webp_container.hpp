@@ -26,5 +26,7 @@ struct WebpContainer {
 };
 bool has_webp_signature(std::span<const std::uint8_t> bytes) noexcept;
 // Structural qualification only; compressed entropy/pixels are not validated.
+// Still images may have a damaged metadata tail. Entropy decoding stays strict.
+WebpContainer parse_webp_for_display(std::span<const std::uint8_t> bytes);
 WebpContainer parse_webp(std::span<const std::uint8_t> bytes);
 }

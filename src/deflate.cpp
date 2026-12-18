@@ -195,12 +195,14 @@ Bytes dynamic(const std::vector<Token>& tokens){
     return std::move(w.b);
 }
 }
-Bytes inflate_zlib(View input,std::size_t expected){
+static Bytes inflate(View input,std::size_t expected,bool recover){
     if(input.size()<6||input.size()>pack::limit+pack::limit/4+65536||expected>pack::limit)bad();
     unsigned cmf=input[0],flg=input[1];
     if((cmf&15)!=8||(cmf>>4)>7||((cmf*256+flg)%31)||(flg&32))bad();
     unsigned window=1u<<((cmf>>4)+8);
-    Reader r{input.subspan(2,input.size()-6)};Bytes out;out.reserve(expected);
+    Reader r{input.subspan(2,recover?input.size()-2:input.size()-6)};
+    Bytes out;out.reserve(expected);
+    try{
     bool final=false;
     while(!final){
         final=r.get(1)!=0;auto type=r.get(2);
@@ -209,10 +211,16 @@ Bytes inflate_zlib(View input,std::size_t expected){
         else if(type==2)dynamicBlock(r,out,expected,window);
         else bad();
     }
+    }catch(const std::runtime_error&){
+        if(!recover)throw;
+    }
+    if(recover)return out;
     if((r.p+7)/8!=r.b.size()||out.size()!=expected)bad();
     std::uint32_t checksum=0;for(auto v:input.last(4))checksum=(checksum<<8)|v;
     if(adler(out)!=checksum)bad();return out;
 }
+Bytes inflate_zlib(View input,std::size_t expected){return inflate(input,expected,false);}
+Bytes inflate_zlib_prefix(View input,std::size_t limit){return inflate(input,limit,true);}
 Bytes encode_zlib(View input,unsigned depth,BlockMode mode){
     if(input.size()>pack::limit||!depth||depth>4096)bad();
     Bytes best;

@@ -13,8 +13,17 @@ std::uint32_t be32(View b,std::size_t p){
     return (std::uint32_t(b[p])<<24)|(std::uint32_t(b[p+1])<<16)|(std::uint32_t(b[p+2])<<8)|b[p+3];
 }
 std::uint32_t crc(View b){
+    static constexpr auto table=[]{
+        std::array<std::uint32_t,256> t{};
+        for(unsigned i=0;i<256;++i){
+            unsigned v=i;
+            for(unsigned bit=0;bit<8;++bit)v=(v>>1)^((v&1)?0xedb88320u:0);
+            t[i]=v;
+        }
+        return t;
+    }();
     std::uint32_t c=0xffffffffu;
-    for(auto v:b){c^=v;for(unsigned i=0;i<8;++i)c=(c>>1)^((c&1)?0xedb88320u:0);}
+    for(auto v:b)c=(c>>8)^table[(c^v)&255];
     return c^0xffffffffu;
 }
 unsigned paeth(int a,int b,int c){
@@ -22,9 +31,12 @@ unsigned paeth(int a,int b,int c){
     return static_cast<unsigned>(pa<=pb&&pa<=pc?a:pb<=pc?b:c);
 }
 }
-Image decode_png(View b){
+bool has_png_signature(View b) noexcept{
     constexpr std::array<std::uint8_t,8> sig{137,80,78,71,13,10,26,10};
-    if(b.size()<8||b.size()>pack::limit||!std::equal(sig.begin(),sig.end(),b.begin()))bad();
+    return b.size()>=8&&std::equal(sig.begin(),sig.end(),b.begin());
+}
+static Image parse_png(View b,bool recover){
+    if(b.size()>pack::limit||!has_png_signature(b))bad();
     std::size_t p=8,w=0,h=0,channels=0,filterBpp=0;
     unsigned depth=0,color=0,maximum=0,interlace=0;
     bool header=false,idat=false,closed=false,end=false,palette=false,transparent=false;
@@ -34,10 +46,17 @@ Image decode_png(View b){
     Bytes stream;
     auto word=[](View v,std::size_t i){return (unsigned(v[i])<<8)|v[i+1];};
     while(p<b.size()){
-        if(b.size()-p<12)bad();
-        std::size_t n=be32(b,p);if(n>b.size()-p-12)bad();
-        auto t=be32(b,p+4);auto payload=b.subspan(p+8,n);
-        if(crc(b.subspan(p+4,n+4))!=be32(b,p+8+n))bad();
+        if(b.size()-p<8){if(recover&&idat)break;bad();}
+        std::size_t n=be32(b,p);
+        auto t=be32(b,p+4);
+        const bool shortChunk=n+4>b.size()-p-8;
+        const bool damaged=shortChunk||crc(b.subspan(p+4,n+4))!=be32(b,p+8+n);
+        if(damaged){
+            if(!recover)bad();
+            if(t!=0x49444154u){if(idat)break;bad();}
+            n=std::min(n,b.size()-p-8);
+        }
+        auto payload=b.subspan(p+8,n);
         for(unsigned j=0;j<4;++j){auto c=b[p+4+j];if(!((c>='A'&&c<='Z')||(c>='a'&&c<='z')))bad();}
         if(b[p+6]&32)bad();
         if(!header&&t!=0x49484452u)bad();
@@ -86,10 +105,12 @@ Image decode_png(View b){
         case 0x6163544cu:case 0x6663544cu:case 0x66644154u:bad();
         default:if(!(b[p+4]&32))bad();break;
         }
-        if(end)break;
+        if(end||damaged)break;
         p+=n+12;
     }
-    if(!header||!idat||!end)bad();
+    if(!header||!idat||(!end&&!recover))bad();
+    // Do not infer missing passes, palette entries or animation frames.
+    if(recover&&(interlace||depth!=8||(color!=2&&color!=6)))bad();
     struct Pass{std::size_t x,y,dx,dy,w=0,h=0,row=0;};
     std::array<Pass,7> passes{{{0,0,8,8},{4,0,8,8},{0,4,4,8},{2,0,4,4},{0,2,2,4},{1,0,2,2},{0,1,1,2}}};
     const unsigned passCount=interlace?7:1;
@@ -104,7 +125,15 @@ Image decode_png(View b){
         if(pass.row>=pack::limit||pass.h>(pack::limit-expected)/(pass.row+1))bad();
         expected+=pass.h*(pass.row+1);
     }
-    auto filtered=deflate::inflate_zlib(stream,expected);
+    auto filtered=recover?deflate::inflate_zlib_prefix(stream,expected):deflate::inflate_zlib(stream,expected);
+    if(recover){
+        const auto stride=passes[0].row+1;
+        std::size_t rows=0;
+        while(rows<filtered.size()/stride&&filtered[rows*stride]<=4)++rows;
+        if(!rows)bad();
+        h=passes[0].h=rows;
+        filtered.resize(h*stride);
+    }
     Bytes().swap(stream);
     Image image{static_cast<std::uint32_t>(w),static_cast<std::uint32_t>(h),Bytes(w*h*4)};
     std::size_t offset=0;
@@ -150,5 +179,10 @@ Image decode_png(View b){
     }
     if(offset!=filtered.size())bad();
     return image;
+}
+Image decode_png(View b){return parse_png(b,false);}
+PngDisplay decode_png_for_display(View b){
+    try{return {decode_png(b),false};}
+    catch(const std::runtime_error&){return {parse_png(b,true),true};}
 }
 }

@@ -5,6 +5,7 @@ namespace cpv {
 // Input is a VP8L chunk payload, including its 5-byte image header.
 // Unsupported valid profiles throw; not yet exposed via decode_image.
 Image decode_webp_lossless(std::span<const std::uint8_t> payload);
+Image decode_webp_lossless_for_display(std::span<const std::uint8_t> payload,bool& partial);
 // Headerless image stream with dimensions supplied by ALPH container.
 Image decode_webp_lossless_stream(std::span<const std::uint8_t> payload,unsigned width,unsigned height);
 }

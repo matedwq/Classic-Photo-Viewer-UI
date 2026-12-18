@@ -5,7 +5,10 @@
 namespace cpv {
 enum class GifDispose : std::uint8_t {unspecified=0,keep=1,background=2,previous=3};
 struct GifFrame {
-    Image image; // Straight BGRA8 rectangle, not composited.
+    Image image; // Rectangle dimensions, with straight BGRA8 pixels for small animations.
+    // Large animations retain indexed rectangles instead of expanding every pixel.
+    std::vector<std::uint8_t> indices;
+    std::vector<std::array<std::uint8_t,4>> palette;
     std::uint32_t x{},y{};
     std::uint16_t delay_cs{};
     GifDispose dispose{};
@@ -21,5 +24,7 @@ struct Gif {
     std::vector<GifFrame> frames;
 };
 std::vector<std::uint8_t> decode_gif_lzw(std::span<const std::uint8_t> bytes,unsigned minimum_code_size,std::size_t expected);
+Gif decode_gif_for_display(std::span<const std::uint8_t> bytes,bool& partial);
+Image recover_gif_frame(std::span<const std::uint8_t> bytes,std::uint64_t pixels,unsigned axis,unsigned blocks,unsigned frames);
 Gif decode_gif(std::span<const std::uint8_t> bytes);
 }

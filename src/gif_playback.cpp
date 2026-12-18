@@ -38,9 +38,18 @@ void GifCanvas::dispose() noexcept{
 }
 const Image& GifCanvas::show(const GifFrame& f){
     const auto w=f.image.width,h=f.image.height;
+    const bool indexed=!f.indices.empty();
+    const auto count=std::size_t(w)*h;
     if(!w||!h||f.x>canvas_.width||f.y>canvas_.height||w>canvas_.width-f.x||h>canvas_.height-f.y||
-       f.image.pixels.size()!=std::size_t(w)*h*4||static_cast<unsigned>(f.dispose)>3)
+       (indexed?f.indices.size()!=count:f.image.pixels.size()!=count*4)||static_cast<unsigned>(f.dispose)>3)
         throw std::runtime_error("GIF canvas frame");
+    if(indexed){
+        if(!f.image.pixels.empty()||f.palette.empty()||f.palette.size()>256||
+           *std::max_element(f.indices.begin(),f.indices.end())>=f.palette.size())
+            throw std::runtime_error("GIF indexed rectangle");
+        for(const auto& color:f.palette)if(color[3]!=0&&color[3]!=255)
+            throw std::runtime_error("GIF nonbinary palette alpha");
+    }
     for(std::size_t i=3;i<f.image.pixels.size();i+=4)
         if(f.image.pixels[i]!=0&&f.image.pixels[i]!=255)throw std::runtime_error("GIF nonbinary alpha");
     std::vector<Byte> saved;
@@ -48,9 +57,12 @@ const Image& GifCanvas::show(const GifFrame& f){
     dispose();
     for(std::uint32_t y=0;y<h;++y){
         auto* dst=canvas_.pixels.data()+(std::size_t(f.y+y)*canvas_.width+f.x)*4;
-        const auto* src=f.image.pixels.data()+std::size_t(y)*w*4;
+        const auto offset=std::size_t(y)*w;
         if(!saved.empty())std::copy_n(dst,std::size_t(w)*4,saved.data()+std::size_t(y)*w*4);
-        for(std::uint32_t x=0;x<w;++x)if(src[4*x+3])std::copy_n(src+4*x,4,dst+4*x);
+        for(std::uint32_t x=0;x<w;++x){
+            const auto* pixel=indexed?f.palette[f.indices[offset+x]].data():f.image.pixels.data()+4*(offset+x);
+            if(pixel[3])std::copy_n(pixel,4,dst+4*x);
+        }
     }
     x_=f.x;y_=f.y;w_=w;h_=h;pending_=f.dispose;
     // Transparency in a later delta frame only skips source pixels.

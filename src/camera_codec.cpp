@@ -22,11 +22,13 @@ struct Prefix{
         }
         require(it==order.end());
     }
-    int delta(Bits& bits)const{
+    int delta(Bits& bits,bool plain=false)const{
         unsigned entry=lut[bits.peek(12)];
         require(entry!=0);
         bits.skip(entry>>8);
-        unsigned size=entry&15,shift=(entry>>4)&15;
+        // Panasonic uses a plain bit count, Nikon packs a shift in the high nibble.
+        unsigned size=entry&(plain?255:15),shift=plain?0:(entry>>4)&15;
+        require(size<=16);
         if(!size)return 0;
         require(shift<=size);
         unsigned magnitude=bits.read(size-shift);
@@ -344,9 +346,9 @@ void olympus(Sensor& s,const Payload& p){
 // Within each byte the first bit in the Huffman stream is the low bit.
 static void stripes(Sensor& s,const Payload& p){
     const auto& a=p.stripes;
-    require(a[0].word(0)==17&&a[1].word(0)==17&&s.depth==14&&s.height%2==0);
+    require(a[0].word(0)==17&&a[1].word(0)==17&&(s.depth==12||s.depth==14||s.depth==16)&&s.height%2==0);
     Prefix table;
-    for(unsigned i=0;i<=14;++i){
+    for(unsigned i=0;i<=s.depth;++i){
         require(!a[1].word(2+2*i));
         table.add(a[0].word(4+4*i),a[0].word(2+4*i),i);
     }
@@ -382,8 +384,8 @@ static void stripes(Sensor& s,const Payload& p){
                 auto dst=s.samples.data()+y*s.width+start;
                 for(unsigned x=0;x<width;x+=2){
                     for(unsigned c=0;c<4;++c){
-                        int v=pred[c]+=table.delta(bits);
-                        require(unsigned(v)<16384);
+                        int v=pred[c]+=table.delta(bits,true);
+                        require(unsigned(v)<(1u<<s.depth));
                         dst[x+(c&1)*s.width+(c>>1)]=static_cast<std::uint16_t>(v);
                     }
                     if(!x)seed=pred;
@@ -395,23 +397,25 @@ static void stripes(Sensor& s,const Payload& p){
 }
 void panasonic(Sensor& s,const Payload& p){
     if(p.version==8)return stripes(s,p);
-    if(p.version==6&&s.depth==14&&s.width%11==0){
-        require(p.stream.size()==s.samples.size()/11*16);
+    if(p.version==6&&(s.depth==14||s.depth==12)){
+        const unsigned group=s.depth==14?11:14,residual=s.depth-4;
+        require(s.width%group==0);
+        require(p.stream.size()==s.samples.size()/group*16);
         rows(s.height,s.width,[&](unsigned begin,unsigned end){
-            for(unsigned i=begin*s.width;i<end*s.width;i+=11){
+            for(unsigned i=begin*s.width;i<end*s.width;i+=group){
                 std::uint8_t block[16];
-                std::reverse_copy(p.stream.data()+i/11*16,p.stream.data()+i/11*16+16,block);
+                std::reverse_copy(p.stream.data()+i/group*16,p.stream.data()+i/group*16+16,block);
                 Bits bits(block);
                 unsigned pred[2]{},shift=0;
-                for(unsigned j=0;j<11;++j){
+                for(unsigned j=0;j<group;++j){
                     auto& value=pred[j&1];
-                    if(j<2)value=bits.read(14);
+                    if(j<2)value=bits.read(s.depth);
                     else{
                         if(j%3==2){shift=bits.read(2);if(shift==3)shift=4;}
-                        auto base=512u<<shift;
-                        value=(value<base||shift==4?0:value-base)+(bits.read(10)<<shift);
+                        auto base=1u<<(residual-1+shift);
+                        value=(value<base||shift==4?0:value-base)+(bits.read(residual)<<shift);
                     }
-                    s.samples[i+j]=static_cast<std::uint16_t>(std::clamp(value,15u,16398u)-15);
+                    s.samples[i+j]=static_cast<std::uint16_t>(std::clamp(value,15u,(1u<<s.depth)+14)-15);
                 }
             }
         });
