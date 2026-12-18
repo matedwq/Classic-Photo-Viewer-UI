@@ -57,7 +57,17 @@ int main(){try{
     const std::uint8_t bad[]{0x08};reject<std::runtime_error>(bad);
     const std::uint8_t timing[]{0x04};reject<cpv::Av1SequenceUnsupported>(timing);
     const std::uint8_t profile[]{0xe0};reject<cpv::Av1SequenceUnsupported>(profile);
-    Writer op;op.put(0,7);op.put(1,5);reject<cpv::Av1SequenceUnsupported>(op.data);
+    // Two operating points can now encode an independent spatial base.
+    // A count alone is a truncated header. Three remain out of scope.
+    Writer truncated;truncated.put(0,7);truncated.put(1,5);
+    reject<std::runtime_error>(truncated.data);
+    Writer op;op.put(0,7);op.put(2,5);reject<cpv::Av1SequenceUnsupported>(op.data);
+    Writer invalidPair;invalidPair.put(0,7);invalidPair.put(1,5);invalidPair.put(0,12);
+    reject<cpv::Av1SequenceUnsupported>(invalidPair.data);
+    const std::uint8_t spatial[]{0x00,0x13,0x01,0x28,0x80,0x96,0x67,0xff,0xbf,0xdf,0xff,0x98,0x84};
+    auto spatialHeader=cpv::parse_av1_sequence(spatial);
+    check(spatialHeader.max_width==1024&&spatialHeader.max_height==768);
+    for(std::size_t i=0;i<sizeof(spatial);++i)reject<std::runtime_error>(std::span(spatial).first(i));
     Writer layer;layer.put(0,12);layer.put(1,12);reject<cpv::Av1SequenceUnsupported>(layer.data);
     std::cout<<"AV1 sequence: "<<count<<" reduced color combinations, RGB, ordinary, bounded truncations and scope PASS\n";
     return 0;

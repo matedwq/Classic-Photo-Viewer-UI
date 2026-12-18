@@ -8,7 +8,8 @@ class AvifPlayback {
     std::vector<unsigned> delays_;
     std::size_t current_{};
     std::uint64_t loops_{};
-    bool repeat_{}, done_{};
+    std::uint64_t plays_{1};
+    bool done_{};
 
   public:
     explicit AvifPlayback(std::span<const std::uint8_t>);

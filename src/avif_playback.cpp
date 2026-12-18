@@ -16,6 +16,9 @@ unsigned get(B b, size_t p) {
     require(p <= b.size() && b.size() - p >= 4);
     return fourcc(char(b[p]), char(b[p + 1]), char(b[p + 2]), char(b[p + 3]));
 }
+std::uint64_t wide(B b, size_t p) {
+    return (std::uint64_t(get(b, p)) << 32) | get(b, p + 4);
+}
 B child(B b, std::string_view type) {
     unsigned count = 0;
     B found;
@@ -33,7 +36,7 @@ B child(B b, std::string_view type) {
 struct Track {
     std::vector<B> samples;
     std::vector<unsigned> delays;
-    bool repeat{};
+    std::uint64_t plays{1}; // zero means indefinite
 };
 // Common nonfragmented AVIS. Prefer the primary poster if decoding a
 // sample would require a reference picture, composition reordering or edits.
@@ -49,7 +52,19 @@ Track read_track(B bytes, B trak, B media, B mdat) {
         const auto offset = elst[0] ? 16u : 12u;
         require(!get(elst, offset) && (!elst[0] || !get(elst, offset + 4)));
         require(get(elst, offset + (elst[0] ? 8 : 4)) == 65536);
-        track.repeat = (elst[3] & 1) != 0;
+        if (elst[3] & 1) {
+            // Edit duration and track duration are both in movie timescale units.
+            const auto segment = elst[0] ? wide(elst, 8) : get(elst, 8);
+            auto tkhd = child(trak, "tkhd");
+            require(segment && !tkhd.empty() && tkhd[0] <= 1);
+            const auto duration = tkhd[0] ? wide(tkhd, 28) : get(tkhd, 20);
+            if (duration == (tkhd[0] ? UINT64_MAX : UINT32_MAX) || duration == INT64_MAX)
+                track.plays = 0;
+            else {
+                require(duration && duration % segment == 0);
+                track.plays = duration / segment;
+            }
+        }
     }
     auto table = child(child(media, "minf"), "stbl");
     require(!child(table, "ctts").data());
@@ -65,15 +80,25 @@ Track read_track(B bytes, B trak, B media, B mdat) {
     }
     auto entries = get(times, 4);
     require(entries <= n);
+    std::uint64_t time = 0, previous = 0;
     for (unsigned i = 0; i < entries; ++i) {
         auto count = get(times, 8 + i * 8), delta = get(times, 12 + i * 8);
         require(count && delta && count <= n - track.delays.size());
-        auto ms = (1000ULL * delta + scale / 2) / scale;
-        require(ms <= 3600000);
-        track.delays.insert(track.delays.end(), count, std::max(1u, unsigned(ms)));
+        // Round absolute timestamps so 24/30/60 Hz samples do not accumulate drift.
+        for (unsigned j = 0; j < count; ++j) {
+            time += delta;
+            const auto ms = (1000 * time + scale / 2) / scale;
+            require(ms - previous <= 3600000);
+            track.delays.push_back(std::max(1u, unsigned(ms - previous)));
+            previous = ms;
+        }
     }
     require(track.delays.size() == n);
     auto map = child(table, "stsc"), offsets = child(table, "stco");
+    auto co64 = child(table, "co64");
+    require(bool(co64.data()) != bool(offsets.data()));
+    if (co64.data())
+        offsets = co64;
     unsigned chunks = get(offsets, 4), runs = get(map, 4);
     require(chunks && chunks <= n && runs && runs <= chunks && get(map, 8) == 1);
     unsigned run = 0;
@@ -83,7 +108,7 @@ Track read_track(B bytes, B trak, B media, B mdat) {
             ++run;
         unsigned count = get(map, 12 + run * 12);
         require(get(map, 16 + run * 12) == 1 && count && count <= n - track.samples.size());
-        size_t off = get(offsets, 4 + j * 4);
+        size_t off = co64.data() ? wide(offsets, j * 8) : get(offsets, 4 + j * 4);
         require(off >= start);
         for (unsigned k = 0; k < count; ++k) {
             auto len = fixed ? fixed : get(sizes, 12 + 4 * track.samples.size());
@@ -151,7 +176,7 @@ AvifPlayback::AvifPlayback(B b) {
     require(n && (!info.alpha || alpha.delays == color.delays) &&
             std::uint64_t(info.width) * info.height * n <= 24 * 1024 * 1024);
     delays_ = std::move(color.delays);
-    repeat_ = color.repeat;
+    plays_ = color.plays;
     auto graph = parse_heif_properties(b);
     auto item = parse_avif_item(b, graph, info.primary_id);
     std::uint64_t work = 0;
@@ -184,7 +209,7 @@ bool AvifPlayback::advance() noexcept {
         return false;
     if (current_ + 1 == frames_.size()) {
         ++loops_;
-        if (!repeat_) {
+        if (plays_ && loops_ >= plays_) {
             done_ = true;
             return false;
         }

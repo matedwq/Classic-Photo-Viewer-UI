@@ -77,6 +77,45 @@ int main() {
     put(dds, 84, 0x31545844);
     put(dds, 128, 0xf800);
     expect(dds, red);
+    // Deterministic BC7 vectors, one per mode. Independent BGRA oracle from Pillow.
+    const V blocks[]{
+        {235, 32, 229, 240, 129, 127, 226, 5, 137, 25, 46, 233, 34, 142, 228, 202},
+        {226, 121, 12, 255, 88, 66, 159, 116, 105, 96, 129, 12, 161, 184, 144, 224},
+        {196, 24, 233, 12, 25, 75, 143, 191, 73, 67, 125, 241, 128, 86, 108, 160},
+        {24, 195, 66, 209, 16, 211, 91, 134, 207, 88, 213, 247, 162, 243, 210, 192},
+        {208, 40, 30, 149, 181, 20, 75, 134, 17, 166, 231, 85, 117, 123, 157, 129},
+        {224, 156, 143, 123, 35, 14, 173, 2, 15, 108, 246, 254, 79, 95, 232, 51},
+        {192, 11, 22, 175, 220, 144, 143, 51, 146, 180, 121, 180, 68, 121, 203, 166},
+        {128, 44, 55, 41, 249, 37, 114, 85, 132, 114, 147, 159, 169, 132, 150, 186},
+    };
+    const std::uint64_t hashes[]{
+        11511602169497655039ull,
+        12550815705973395971ull,
+        4103506467967477241ull,
+        17778922986933732710ull,
+        1722410486527891501ull,
+        17810335723304560447ull,
+        3764627771231890614ull,
+        14483894739286574929ull
+    };
+    auto texture = dds;
+    put(texture, 12, 4);
+    put(texture, 16, 4);
+    put(texture, 84, 0x30315844);
+    texture.resize(148);
+    put(texture, 128, 99);
+    put(texture, 132, 3);
+    put(texture, 140, 1);
+    for (unsigned i = 0; i < 8; ++i) {
+        texture.resize(148);
+        texture.insert(texture.end(), blocks[i].begin(), blocks[i].end());
+        auto image = cpv::decode_image(texture);
+        auto thumb = cpv::decode_thumbnail(texture, 2);
+        std::uint64_t hash = 14695981039346656037ull;
+        for (auto x : image.pixels) hash = (hash ^ x) * 1099511628211ull;
+        if (hash != hashes[i] || thumb.bitmap.width != 2 || thumb.bitmap.height != 2)
+            throw std::runtime_error("BC7 mode mismatch");
+    }
     auto q = text("qoif");
     q.insert(q.end(), {0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 254, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1});
     expect(q, red);
@@ -95,7 +134,7 @@ int main() {
     sgi[3] = sgi[5] = sgi[7] = sgi[9] = sgi[11] = 1;
     sgi[512] = 255;
     expect(sgi, white);
-    for (auto *sample : {&q, &ff, &pcx, &dcx, &dds, &pam, &ppm, &pf, &sgi, &sun}) {
+    for (auto *sample : {&q, &ff, &pcx, &dcx, &dds, &texture, &pam, &ppm, &pf, &sgi, &sun}) {
         for (std::size_t n = 0; n < sample->size(); ++n) {
             try {
                 (void)cpv::decode_extra(std::span(*sample).first(n));

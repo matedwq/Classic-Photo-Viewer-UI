@@ -419,6 +419,108 @@ std::array<byte, 16> bc4(B block, bool snorm = false) {
         out[i] = t[(le(block, 2 + 3 * i / 8, 3 * i / 8 == 5 ? 1 : 2) >> (3 * i % 8)) & 7];
     return out;
 }
+// BC7 per Khronos ARB_texture_compression_bptc, revision 9, tables M,
+// P2/P3 and A2/A3. Each 32-bit word packs sixteen 2-bit subset IDs.
+std::array<P, 16> bc7(B block) {
+    struct Mode { U sets, partitionBits, rgb, alpha, index, second; };
+    static constexpr Mode modes[] = {
+        {3,4,4,0,3,0}, {2,6,6,0,3,0}, {3,6,5,0,2,0}, {2,6,7,0,2,0},
+        {1,0,5,6,2,3}, {1,0,7,8,2,2}, {1,0,7,7,4,0}, {2,6,5,5,2,0}};
+    static constexpr U two[] = {
+        0x50505050u, 0x40404040u, 0x54545454u, 0x54505040u, 0x50404000u, 0x55545450u, 0x55545040u, 0x54504000u,
+        0x50400000u, 0x55555450u, 0x55544000u, 0x54400000u, 0x55555440u, 0x55550000u, 0x55555500u, 0x55000000u,
+        0x55150100u, 0x00004054u, 0x15010000u, 0x00405054u, 0x00004050u, 0x15050100u, 0x05010000u, 0x40505054u,
+        0x00404050u, 0x05010100u, 0x14141414u, 0x05141450u, 0x01155440u, 0x00555500u, 0x15014054u, 0x05414150u,
+        0x44444444u, 0x55005500u, 0x11441144u, 0x05055050u, 0x05500550u, 0x11114444u, 0x41144114u, 0x44111144u,
+        0x15055054u, 0x01055040u, 0x05041050u, 0x05455150u, 0x14414114u, 0x50050550u, 0x41411414u, 0x00141400u,
+        0x00041504u, 0x00105410u, 0x10541000u, 0x04150400u, 0x50410514u, 0x41051450u, 0x05415014u, 0x14054150u,
+        0x41050514u, 0x41505014u, 0x40011554u, 0x54150140u, 0x50505500u, 0x00555050u, 0x15151010u, 0x54540404u,
+    };
+    static constexpr U three[] = {
+        0xaa685050u, 0x6a5a5040u, 0x5a5a4200u, 0x5450a0a8u, 0xa5a50000u, 0xa0a05050u, 0x5555a0a0u, 0x5a5a5050u,
+        0xaa550000u, 0xaa555500u, 0xaaaa5500u, 0x90909090u, 0x94949494u, 0xa4a4a4a4u, 0xa9a59450u, 0x2a0a4250u,
+        0xa5945040u, 0x0a425054u, 0xa5a5a500u, 0x55a0a0a0u, 0xa8a85454u, 0x6a6a4040u, 0xa4a45000u, 0x1a1a0500u,
+        0x0050a4a4u, 0xaaa59090u, 0x14696914u, 0x69691400u, 0xa08585a0u, 0xaa821414u, 0x50a4a450u, 0x6a5a0200u,
+        0xa9a58000u, 0x5090a0a8u, 0xa8a09050u, 0x24242424u, 0x00aa5500u, 0x24924924u, 0x24499224u, 0x50a50a50u,
+        0x500aa550u, 0xaaaa4444u, 0x66660000u, 0xa5a0a5a0u, 0x50a050a0u, 0x69286928u, 0x44aaaa44u, 0x66666600u,
+        0xaa444444u, 0x54a854a8u, 0x95809580u, 0x96969600u, 0xa85454a8u, 0x80959580u, 0xaa141414u, 0x96960000u,
+        0xaaaa1414u, 0xa05050a0u, 0xa0a5a5a0u, 0x96000000u, 0x40804080u, 0xa9a8a9a8u, 0xaaaaaa44u, 0x2a4a5254u,
+    };
+    static constexpr byte anchor2[] = {
+        15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
+        15, 2, 8, 2, 2, 8, 8, 15, 2, 8, 2, 2, 8, 8, 2, 2,
+        15, 15, 6, 8, 2, 8, 15, 15, 2, 8, 2, 2, 2, 15, 15, 6,
+        6, 2, 6, 8, 15, 15, 2, 2, 15, 15, 15, 15, 15, 2, 2, 15,
+    };
+    static constexpr byte anchor3a[] = {
+        3, 3, 15, 15, 8, 3, 15, 15, 8, 8, 6, 6, 6, 5, 3, 3,
+        3, 3, 8, 15, 3, 3, 6, 10, 5, 8, 8, 6, 8, 5, 15, 15,
+        8, 15, 3, 5, 6, 10, 8, 15, 15, 3, 15, 5, 15, 15, 15, 15,
+        3, 15, 5, 5, 5, 8, 5, 10, 5, 10, 8, 13, 15, 12, 3, 3,
+    };
+    static constexpr byte anchor3b[] = {
+        15, 8, 8, 3, 15, 15, 3, 8, 15, 15, 15, 15, 15, 15, 15, 8,
+        15, 8, 15, 3, 15, 8, 15, 8, 3, 15, 6, 10, 15, 15, 10, 8,
+        15, 3, 15, 10, 10, 8, 9, 10, 6, 15, 8, 15, 3, 6, 6, 8,
+        15, 3, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 3, 15, 15, 8,
+    };
+
+    std::array<P, 16> pixels{};
+    if (!block[0]) return pixels; // Reserved block decodes to transparent black.
+    const U mode = std::countr_zero(U(block[0]));
+    const Mode m = modes[mode];
+    U bit = mode + 1;
+    auto read = [&](U count) {
+        // Each field is at most eight bits and the mode consumes exactly 128.
+        const U offset = bit / 8, shift = bit % 8;
+        U value = block[offset];
+        if (shift + count > 8) value |= U(block[offset + 1]) << 8;
+        bit += count;
+        return (value >> shift) & ((1u << count) - 1);
+    };
+    const U id = read(m.partitionBits);
+    const U partition = m.sets == 1 ? 0 : m.sets == 2 ? two[id] : three[id];
+    const U rotation = m.second ? read(2) : 0;
+    const bool swapIndices = mode == 4 && read(1);
+    const bool pbits = mode != 2 && mode != 4 && mode != 5;
+    const U channels = m.alpha ? 4 : 3;
+    P ends[6]{};
+    for (U c = 0; c < channels; ++c)
+        for (U e = 0; e < 2 * m.sets; ++e)
+            ends[e][c] = byte(read(c == 3 ? m.alpha : m.rgb));
+    U low = 0;
+    for (U e = 0; e < 2 * m.sets; ++e) {
+        if (pbits && (mode != 1 || !(e & 1))) low = read(1);
+        for (U c = 0; c < channels; ++c) {
+            const U n = (c == 3 ? m.alpha : m.rgb) + pbits;
+            const U v = ((U(ends[e][c]) << pbits) | low) << (8 - n);
+            ends[e][c] = byte(v | (v >> n));
+        }
+        if (!m.alpha) ends[e][3] = 255;
+    }
+    static constexpr byte weights[3][16] = {
+        {0,21,43,64}, {0,9,18,27,37,46,55,64},
+        {0,4,9,13,17,21,26,30,34,38,43,47,51,55,60,64}};
+    U primary[16];
+    for (U i = 0; i < 16; ++i) {
+        const bool anchor = !i || (m.sets == 2 && i == anchor2[id]) ||
+            (m.sets == 3 && (i == anchor3a[id] || i == anchor3b[id]));
+        primary[i] = weights[m.index - 2][read(m.index - anchor)];
+    }
+    for (U i = 0; i < 16; ++i) {
+        U rgb = primary[i], alpha = m.second ? weights[m.second - 2][read(m.second - !i)] : rgb;
+        if (swapIndices) std::swap(rgb, alpha);
+        const U e = 2 * ((partition >> (2 * i)) & 3);
+        auto &p = pixels[i];
+        for (U c = 0; c < 4; ++c) {
+            const U w = c == 3 ? alpha : rgb;
+            p[c] = byte((ends[e][c] * (64 - w) + ends[e + 1][c] * w + 32) >> 6);
+        }
+        if (rotation) std::swap(p[3], p[rotation - 1]);
+        std::swap(p[0], p[2]); // BGRA
+    }
+    return pixels;
+}
 void dds(B b, Output &o) {
     check(le(b, 4) == 124 && le(b, 76) == 32);
     auto w = le(b, 16), h = le(b, 12), flags = le(b, 80), bits = le(b, 88);
@@ -454,6 +556,8 @@ void dds(B b, Output &o) {
                 bc = 4;
             else if (dx == 82 || dx == 83 || dx == 84)
                 bc = 5;
+            else if (dx >= 97 && dx <= 99)
+                bc = 7;
             else {
                 check(dx == 28 || dx == 29 || dx == 87 || dx == 91 || dx == 88 || dx == 93);
                 bits = 32;
@@ -513,6 +617,13 @@ void dds(B b, Output &o) {
         for (U x = 0; x < w; x += 4) {
             auto block = data.first(bytes);
             data = data.subspan(bytes);
+            if (bc == 7) {
+                auto pixels = bc7(block);
+                for (U j = 0; j < 16; ++j)
+                    if (x + j % 4 < w && y + j / 4 < h)
+                        o.put(size_t(y + j / 4) * w + x + j % 4, pixels[j]);
+                continue;
+            }
             std::array<P, 4> pal{};
             auto color = block.last(8);
             auto a = le(color, 0, 2), z = le(color, 2, 2), indices = le(color, 4);

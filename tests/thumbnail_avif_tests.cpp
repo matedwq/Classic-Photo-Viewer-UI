@@ -63,17 +63,22 @@ void playback(){
     auto offset=unsigned(bytes.size()+8);
     append(bytes,box("mdat",data));
     auto words=[](std::initializer_list<unsigned> list){B b;for(auto n:list)be(b,n,4);return b;};
-    auto movie=[&](unsigned pos,bool dependent){
+    auto movie=[&](unsigned pos,bool dependent,bool wide=false){
         auto track=box("stsd",words({0,1,8,0x61763031}));
         append(track,box("stsz",words({0,unsigned(master.data.size()),2})));
-        append(track,box("stco",words({0,1,pos})));
+        append(track,wide?box("co64",words({0,1,0,pos})):box("stco",words({0,1,pos})));
         append(track,box("stsc",words({0,1,1,2,1})));
         append(track,box("stts",words({0,2,1,100,1,125})));
         if(dependent)append(track,box("stss",words({0,1,1})));
         auto media=box("mdhd",words({0,0,0,1000,225}));
         append(media,box("hdlr",words({0,0,0x70696374})));
         append(media,box("minf",box("stbl",track)));
-        auto blob=bytes;append(blob,box("moov",box("trak",box("mdia",media))));
+        auto trak=box("mdia",media);
+        if(wide){
+            append(trak,box("tkhd",words({0,0,0,1,0,450})));
+            append(trak,box("edts",box("elst",words({1,1,225,0,65536}))));
+        }
+        auto blob=bytes;append(blob,box("moov",box("trak",trak)));
         return blob;
     };
     auto valid=movie(offset,false);
@@ -82,6 +87,9 @@ void playback(){
     pixels(animation.image(),32,24);
     check(animation.advance()&&animation.index()==1&&animation.delay_ms()==125,"AVIS timed advance");
     check(!animation.advance()&&animation.completed_plays()==1&&animation.finished(),"AVIS end");
+    cpv::AvifPlayback twice(movie(offset,false,true));
+    check(twice.advance()&&twice.advance()&&twice.index()==0&&twice.completed_plays()==1,"AVIS co64 loop");
+    check(twice.advance()&&!twice.advance()&&twice.finished()&&twice.completed_plays()==2,"AVIS finite repeat");
     rejects([&]{cpv::AvifPlayback p(movie(offset-1,false));},"AVIS sample outside mdat");
     rejects([&]{cpv::AvifPlayback p(movie(offset,true));},"AVIS unsupported inter frames");
     pixels(cpv::decode_avif_for_display(movie(offset,true)),32,24);
