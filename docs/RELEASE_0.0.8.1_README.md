@@ -25,6 +25,8 @@ Format detection uses the input signature, independently of the filename.
   also registers on Classic Photo Viewer’s file class. Setup keeps existing
   third-party extension handlers. The portable viewer alone cannot install
   a thumbnail provider.
+- Pentax K-3 Mark III multi-exposure PEF keeps the primary frame
+  when additional exposures have the same dimensions.
 - Additional camera profiles and packed Sony 12-bit and Fujifilm 14-bit
   layouts. If sensor decoding fails and a suitable camera JPEG exists,
   the title shows **[Camera JPEG preview]**. This can differ in resolution,

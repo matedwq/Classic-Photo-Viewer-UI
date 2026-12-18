@@ -277,7 +277,9 @@ struct Layout{
         }
         require(subs.count()<=32);
         if(subs){
-            raw={};
+            // Multi-exposure PEF can store a full Bayer frame in IFD0.
+            // Keep it on a resolution tie with later exposures.
+            if(info.format!="PEF"||root.num(262)!=32803||!root.field(273))raw={};
             for(unsigned i=0;i<subs.count();++i){
                 Ifd d(data,subs.at(i),count);
                 preview(d);

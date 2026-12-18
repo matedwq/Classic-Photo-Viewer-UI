@@ -150,6 +150,12 @@ jobs:
       run: |
         python tests/nikon_replay.py build/Release build/nikon --fetch --com
         exit $LASTEXITCODE
+    - name: Check primary exposure and COM preview of a multi-frame Pentax PEF
+      shell: powershell
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        python tests/pentax_replay.py build/Release build/pentax --fetch --com
+        exit $LASTEXITCODE
     - uses: actions/upload-artifact@v4
       with:
         name: ClassicPhotoViewer-0.0.8.1-RAW-portable-x64
