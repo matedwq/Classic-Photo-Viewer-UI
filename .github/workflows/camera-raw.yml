@@ -1,7 +1,7 @@
 name: Native RAW and professional image development
 on:
   push:
-    branches: [P4.2.1_format_compatibility, P4.2.2_native_raw, P4.3_professional]
+    branches: [P4.2.1_format_compatibility, P4.2.2_native_raw, P4.3_professional, fix/jpeg-recovery]
     paths:
       - src/**
       - tests/**
@@ -128,6 +128,12 @@ jobs:
         $p=Start-Process -FilePath (Join-Path $PWD.Path 'build\Release\cpv_visual_probe.exe') -ArgumentList @(('"'+$out+'"')) -Wait -PassThru
         if (Test-Path (Join-Path $out 'visual_report.txt')) { Get-Content (Join-Path $out 'visual_report.txt') }
         if ($p.ExitCode -ne 0) { throw "Viewer UI probe failed: $($p.ExitCode)" }
+    - name: Verify JPEG recovery and reduced thumbnails through the Windows COM DLL
+      shell: powershell
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        python tests/jpeg_recovery_shell.py build/Release --com
+        exit $LASTEXITCODE
     - name: Verify professional images and large PNG through the Windows COM DLL
       shell: powershell
       working-directory: ${{ env.CPV_SOURCE }}

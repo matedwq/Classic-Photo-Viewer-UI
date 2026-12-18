@@ -98,7 +98,7 @@ covered by these implementation paths; this list does not add new formats.
 | Extensions | Extraction path | Current focused fixture coverage |
 | --- | --- | --- |
 | `.bmp` | Bounded native opaque BMP | Aspect, exact authored pixels, hostile dimensions |
-| `.jpg`, `.jpeg` | Smallest suitable validated Exif IFD1 JPEG preview; otherwise shared reduced IDCT | 48 MP sequential image, embedded preview, progressive/baseline pairs, all eight orientations, malformed scans |
+| `.jpg`, `.jpeg` | Validated Exif IFD1 preview or shared reduced IDCT. Standalone JPEGs can show complete MCU rows or a complete progressive DC pass. Embedded JPEG streams remain strict. | 48 MP sequential image, embedded preview, progressive/baseline pairs, all eight orientations, malformed scans |
 | `.png` | Bounded native PNG | Exact alpha/premultiplication, all eight EXIF orientations, CRC/truncation |
 | `.apng` | Bounded maintained APNG parser; default image | First/default pixels, preserved alpha; no partial-decode performance claim |
 | `.gif` | Validated bounded container; decode first display frame and native canvas | Static and animated first frame, transparency, truncation |

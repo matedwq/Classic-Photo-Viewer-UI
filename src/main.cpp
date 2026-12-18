@@ -512,7 +512,7 @@ bool showGraphic(HWND hwnd,std::size_t index){
     }catch(...){MessageBoxW(hwnd,L"Cannot decode embedded graphic.",app,MB_OK|MB_ICONWARNING);return false;}
 }
 #endif
-bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
+bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigation=false) {
     try {
         auto absolutePath=std::filesystem::absolute(path).wstring();
         cpv::FileSnapshot nextSnapshot;
@@ -521,7 +521,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         cpv::Image next;
         bool partialJpeg=false,partialPng=false,cameraPreview=false;
         bool partialGif=false,partialWebp=false,detailsOnly=false;
-        if(!quiet&&data.size()>=2&&data[0]==255&&data[1]==216){
+        if((!quiet||manualNavigation)&&data.size()>=2&&data[0]==255&&data[1]==216){
             auto preview=cpv::decode_jpeg_for_display(data);
             next=std::move(preview.image);partialJpeg=preview.partial;
         }else if(cpv::has_jxl_signature(data)){
@@ -644,7 +644,9 @@ bool navigate(HWND hwnd,int delta,bool quiet=false) {
             index+=delta;
             if(index==count)index=0;
             else if(index<0)index=count-1;
-            if(load(hwnd,(dir/list[static_cast<std::size_t>(index)]).wstring(),true))return true;
+            // Manual navigation suppresses dialogs but still presents
+            // recoverable JPEGs. Timed slides skip damaged images.
+            if(load(hwnd,(dir/list[static_cast<std::size_t>(index)]).wstring(),true,!quiet))return true;
         }
     } catch(const std::exception&) { if(!quiet)MessageBoxW(hwnd,L"Cannot enumerate folder.",app,MB_OK|MB_ICONWARNING); }
     return false;
@@ -1544,6 +1546,13 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
                   GetWindowTextW(hwnd,title,512)&&std::wstring_view(title).find(L"[Partial JPEG]")!=std::wstring_view::npos&&
                   cpv::read_image_bytes(damaged)==bytes,"explicit open shows labeled complete JPEG rows without writing"))return false;
         if(!check(load(hwnd,unicode.wstring(),true)&&image.pixels==oldPixels,"return from partial JPEG"))return false;
+        const auto neighbor=badDir/L"before.bmp";
+        saveBitmap(neighbor,source);
+        if(!check(load(hwnd,neighbor.wstring(),true)&&!navigate(hwnd,1,true)&&fs::path(current)==neighbor&&
+                  navigate(hwnd,1)&&fs::path(current)==damaged&&image.height==16&&
+                  GetWindowTextW(hwnd,title,512)&&std::wstring_view(title).find(L"[Partial JPEG]")!=std::wstring_view::npos&&
+                  navigate(hwnd,-1)&&fs::path(current)==neighbor&&load(hwnd,unicode.wstring(),true),
+                  "manual navigation includes partial JPEG and timed playback skips it"))return false;
         log<<"Partial JPEG, warning, intact source and quiet navigation PASS\n";
     }
     for(const auto* filename:{L"corrupt.bmp",L"unknown.xyz"}){

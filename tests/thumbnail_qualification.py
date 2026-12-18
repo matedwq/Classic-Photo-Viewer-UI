@@ -260,7 +260,7 @@ def main():
     q.negative("png-truncated", ".png", png[:33])
     bad = bytearray(png);bad[29] ^= 1
     q.negative("png-bad-crc", ".png", bad)
-    q.negative("jpeg-truncated", ".jpg", primary[:-2])
+    q.negative("jpeg-truncated", ".jpg", primary[:primary.index(b"\xff\xda") + 10])
     bad = bytearray(bmp);bad[18:26] = struct.pack("<II", 65535, 65535)
     q.negative("bmp-dimension-budget", ".bmp", bad)
     q.negative("gif-truncated", ".gif", gif[:13])

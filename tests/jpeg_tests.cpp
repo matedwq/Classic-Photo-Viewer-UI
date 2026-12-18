@@ -66,6 +66,31 @@ int main(){
         auto restartFill=fixture(8,16,0x11,false,false,true);
         restartFill[findMarker(restartFill,0xd0)-1]&=0xfe;
         reject(restartFill);
+        auto displayReject=[](const Bytes& bytes){
+            try{(void)cpv::decode_jpeg_for_display(bytes);}
+            catch(const std::runtime_error&){return;}
+            throw std::runtime_error("display accepted invalid JPEG");
+        };
+        displayReject(restartFill); // mixed fill is still invalid
+        const auto rst=findMarker(restartFill,0xd0);
+        restartFill[rst-1]=0;
+        reject(restartFill);
+        auto zeroFill=cpv::decode_jpeg_for_display(restartFill);
+        check(!zeroFill.partial&&zeroFill.image.pixels==cpv::decode_jpeg(fixture(8,16)).pixels,"zero-fill restart");
+        restartFill[rst+1]=0xd1;displayReject(restartFill);
+        // A complete progressive DC pass followed by a first AC scan
+        // whose run exceeds its spectral band. Only display may recover.
+        auto prog=fixture(8,8);
+        prog[findMarker(prog,0xc0)+1]=0xc2;
+        prog.resize(findMarker(prog,0xda));
+        marker(prog,0xda,{1,1,0,0,0,0});prog.push_back(0x7f);
+        marker(prog,0xda,{1,1,0,1,1,0});
+        prog.insert(prog.end(),{0xdf,255,217}); // ZRL in a one-entry band
+        reject(prog);
+        auto dcOnly=cpv::decode_jpeg_for_display(prog,2);
+        check(dcOnly.partial&&dcOnly.image.width==4&&dcOnly.image.height==4&&
+              dcOnly.image.pixels==cpv::decode_jpeg(fixture(4,4)).pixels,"progressive DC recovery");
+        prog.resize(findMarker(prog,0xda)+10);displayReject(prog);
         uniform(fixture(17,9),17,9,128);
         uniform(fixture(17,9,0x11,false,false,false,true),17,9,136);
         uniform(fixture(19,17,0x11,true),19,17,128);

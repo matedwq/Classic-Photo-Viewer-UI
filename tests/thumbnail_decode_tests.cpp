@@ -10,8 +10,8 @@ unsigned checks=0;
 void check(bool v,const char* text){++checks;if(!v)throw std::runtime_error(text);}
 template<class F> void reject(F action){try{action();}catch(const std::exception&){++checks;return;}throw std::runtime_error("bad thumbnail accepted");}
 template<class F> void reject_budget(F action){
-    try{action();}catch(const cpv::ThumbnailError& e){check(e.reason()==cpv::ThumbnailFailure::budget,"TIFF fallback remains raster-bounded");return;}
-    throw std::runtime_error("over-budget TIFF primary accepted");
+    try{action();}catch(const cpv::ThumbnailError& e){check(e.reason()==cpv::ThumbnailFailure::budget,"decode remains within budget");return;}
+    throw std::runtime_error("over-budget thumbnail accepted");
 }
 using Bytes=thumbnail_fixture::Bytes;
 void put(Bytes& b,std::size_t p,std::uint64_t value,unsigned size,bool little){
@@ -91,6 +91,30 @@ int main(){try{
     // Valid TIFF header, zero entries and no next directory.
     std::fill_n(emptyExif.begin()+20,6,0);
     check(cpv::decode_thumbnail(emptyExif,17).bitmap.width==17,"empty optional JPEG metadata");
+    // Grayscale, eight blocks (two bytes) per MCU row.
+    auto cut=jpeg(64,64);
+    cut.resize(cut.size()-2-9); // three full rows and a half
+    for(const Bytes& tail:{Bytes{},Bytes{255},Bytes{255,216},Bytes{255,255,255,1}}){
+        auto sample=cut;sample.insert(sample.end(),tail.begin(),tail.end());
+        const auto saved=sample;
+        auto thumb=cpv::decode_thumbnail(sample,16);
+        check(thumb.info.path=="jpeg-partial"&&thumb.info.jpeg_denominator==4&&
+              thumb.info.admitted_work_pixels==4096&&thumb.bitmap.width==16&&thumb.bitmap.height==6,
+              "partial JPEG uses only complete rows with reduced IDCT");
+        check(sample==saved&&thumb.bitmap.pixels==cpv::decode_thumbnail(jpeg(64,24),16).bitmap.pixels,
+              "partial source immutable and pixels exact");
+    }
+    auto rotated=cpv::decode_thumbnail(jpeg_exif(cut,6),16);
+    check(rotated.bitmap.width==6&&rotated.bitmap.height==16,"partial JPEG orientation");
+    cpv::ThumbnailLimits limited;limited.decode_work_pixels=4095;
+    reject_budget([&]{(void)cpv::decode_thumbnail(cut,16,limited);});
+    auto noRow=cut;noRow.resize(cut.size()-6);
+    reject([&]{(void)cpv::decode_thumbnail(noRow,16);});
+    auto noEnd=jpeg(64,64);noEnd.resize(noEnd.size()-2);
+    check(cpv::decode_thumbnail(noEnd,16).bitmap.pixels==cpv::decode_thumbnail(jpeg(64,64),16).bitmap.pixels,
+          "missing EOI preserves decoded rows");
+    auto brokenExif=jpeg_exif(jpeg(128,128),1,cut);
+    check(cpv::decode_thumbnail(brokenExif,16).info.path=="jpeg-reduced-idct","incomplete embedded preview skipped");
     auto damaged=jpeg(40,30);
     damaged.insert(damaged.end()-2,{255,215});
     const auto fallback=jpeg_exif(jpeg(80,60),6,damaged,6);
