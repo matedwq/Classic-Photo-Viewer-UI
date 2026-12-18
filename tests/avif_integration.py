@@ -21,6 +21,10 @@ import tempfile
 DIRECT_COUNT = 96
 RASTER_COUNT = 81
 NEGATIVE_COUNT = 59
+DISPLAY_CASES = {"raster-reject-" + name + ".avif" for name in
+                 ("fractional-clap-origin", "nonzero-clap-origin", "conflicting-grid-color", "alpha-limited-range")}
+DISPLAY_COUNT = RASTER_COUNT + len(DISPLAY_CASES)
+REJECT_COUNT = NEGATIVE_COUNT - len(DISPLAY_CASES)
 MAX_BYTES = 256 * 1024 * 1024
 MAX_PIXELS = 64 * 1024 * 1024
 
@@ -93,7 +97,13 @@ def manifest_cases(manifest):
         require(row["file"] not in seen, "duplicate fixture " + row["file"])
         seen.add(row["file"])
         classifications.add(row["exit"])
-        cases.append(("avif_raster", "negative", row))
+        if row["file"] in DISPLAY_CASES:
+            require(valid_hash(row["reference_sha256"]) and
+                    0 < row["width"] * row["height"] * 4 == row["bytes"] <= MAX_BYTES,
+                    "independent display reference")
+            cases.append(("avif_raster", "positive", row))
+        else:
+            cases.append(("avif_raster", "negative", row))
     require(classifications == {2, 3}, "malformed and unsupported controls required")
     return cases
 
@@ -211,8 +221,8 @@ def main():
                 digest(probe) == report["probe_sha256"], "reference manifest/report or probe changed during replay")
         require(all(digest(path) == row["sha256"] for path, (_, _, row) in zip(sources, cases)),
                 "fixture source changed after replay")
-        require(report["direct_positive"] == DIRECT_COUNT and report["raster_positive"] == RASTER_COUNT and
-                report["negative"] == NEGATIVE_COUNT and report["positive"] == DIRECT_COUNT + RASTER_COUNT,
+        require(report["direct_positive"] == DIRECT_COUNT and report["raster_positive"] == DISPLAY_COUNT and
+                report["negative"] == REJECT_COUNT and report["positive"] == DIRECT_COUNT + DISPLAY_COUNT,
                 "complete production coverage")
         report["status"] = "PASS"
         print("AVIF production decode_image PASS:", report["positive"], "exact BGRA,", report["negative"],

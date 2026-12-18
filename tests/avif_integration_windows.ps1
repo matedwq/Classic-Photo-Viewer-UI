@@ -7,6 +7,10 @@ $output=Join-Path $build 'avif-integration-windows'
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $reportPath=Join-Path $output 'report.json'
 $directCount=96;$rasterCount=81;$negativeCount=59
+$displayCases=@('raster-reject-fractional-clap-origin.avif','raster-reject-nonzero-clap-origin.avif',
+    'raster-reject-conflicting-grid-color.avif','raster-reject-alpha-limited-range.avif')
+$displayCount=$rasterCount+$displayCases.Count
+$rejectCount=$negativeCount-$displayCases.Count
 $report=[ordered]@{schema_version=1;status='IN_PROGRESS';scope='same_run_reference_sdk';
     revision=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;
     platform=[Environment]::OSVersion.VersionString;direct_positive=0;raster_positive=0;
@@ -89,8 +93,8 @@ try {
     $report.reference_report_sha256=$linux.reference_report_sha256
     Assert-Hash $linux.reference_report_sha256
     Assert-Hash $linux.probe_sha256
-    if ($linux.direct_positive -ne $directCount -or $linux.raster_positive -ne $rasterCount -or
-        $linux.positive -ne ($directCount+$rasterCount) -or $linux.negative -ne $negativeCount -or
+    if ($linux.direct_positive -ne $directCount -or $linux.raster_positive -ne $displayCount -or
+        $linux.positive -ne ($directCount+$displayCount) -or $linux.negative -ne $rejectCount -or
         @($linux.rows).Count -ne ($directCount+$rasterCount+$negativeCount)) { throw 'Incomplete Linux production coverage' }
     $linuxRows=New-Object 'System.Collections.Generic.Dictionary[string,object]'
     foreach ($row in $linux.rows) {
@@ -129,7 +133,15 @@ try {
     foreach ($row in $section.negative_rows) {
         if ($row.exit -notin @(2,3) -or !$names.Add([string]$row.file)) { throw 'Graph negative classification/identity' }
         if ($row.exit -eq 2) { $invalid++ } else { $unsupported++ }
-        $cases.Add([pscustomobject]@{group='avif_raster';kind='negative';expected=$row;source=(Fixture $row)})
+        $kind='negative'
+        if ($displayCases -ccontains $row.file) {
+            Assert-Hash $row.reference_sha256
+            if ($row.bytes -ne 4L*$row.width*$row.height -or $row.bytes -le 0 -or $row.bytes -gt 256L*1024*1024) {
+                throw 'Independent display reference size'
+            }
+            $kind='positive'
+        }
+        $cases.Add([pscustomobject]@{group='avif_raster';kind=$kind;expected=$row;source=(Fixture $row)})
     }
     if ($invalid -eq 0 -or $unsupported -eq 0) { throw 'Malformed and unsupported controls required' }
     $probe=Join-Path $build 'Release\webp_dispatch_probe.exe'
@@ -195,8 +207,8 @@ try {
     }
     if ((Digest $manifestPath) -cne $report.fixture_manifest_sha256 -or (Digest $linuxPath) -cne $report.linux_report_sha256 -or
         (Digest $probe) -cne $report.probe_sha256) { throw 'Manifest/Linux report/probe changed during replay' }
-    if ($report.direct_positive -ne $directCount -or $report.raster_positive -ne $rasterCount -or
-        $report.positive -ne ($directCount+$rasterCount) -or $report.negative -ne $negativeCount -or
+    if ($report.direct_positive -ne $directCount -or $report.raster_positive -ne $displayCount -or
+        $report.positive -ne ($directCount+$displayCount) -or $report.negative -ne $rejectCount -or
         $report.pixels -ne $linux.pixels -or $report.bytes -ne $linux.bytes) { throw 'Complete production coverage mismatch' }
     $report.status='PASS'
     Write-Output "AVIF production decode_image PASS: $($report.positive) exact BGRA, $($report.negative) rejected without output, $($report.pixels) pixels; sources immutable; same-run SHA256"

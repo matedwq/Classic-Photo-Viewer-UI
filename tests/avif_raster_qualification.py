@@ -567,6 +567,29 @@ def qualify(build, root, fixtures, manifest, report, save, ff, ff_env):
     bad_alpha["data"] = payload
     negative("alpha-limited-range", [direct_item(normal, 1), bad_alpha], [(b"auxl", 2, [1])], 2, {"graph-rejection"})
 
+    # The strict API continues to reject every negative above. The viewer
+    # has explicit display rules for four of these inputs. Build independent
+    # pixel expectations from the externally decoded planes for dispatch.
+    def display_reference(label, image):
+        row = next(r for r in result["negative_rows"] if r["file"] == "raster-reject-" + label + ".avif")
+        width, height, pixels = image
+        require(len(pixels) == width * height * 4, "display reference size")
+        row.update(width=width, height=height, bytes=len(pixels), reference_sha256=digest(pixels))
+
+    for label, origin in (("fractional-clap-origin", 0), ("nonzero-clap-origin", 1)):
+        crop = clap(w, h, w - 2, h - 2, x=origin, y=origin)
+        display_reference(label, transform_reference(rgb(small), [crop]))
+    # The rendered grid's explicit BT.709 property takes precedence over
+    # individual tile properties. Convert the mosaic after joining the planes.
+    mosaic = planar_grid([normal["raster"]] * 4, 2, 2, 192, 128)
+    display_reference("conflicting-grid-color", (192, 128, color_reference(mosaic, (1, 13, 1, 0))))
+    # Only the range bit changed, so the independent luma remains valid.
+    opacity = alpha_source["raster"]
+    require(opacity["depth"] == 8, "limited-range alpha bit depth")
+    samples = [clamp_quant(F(v - 16, 219)) for v in opacity["planes"][0]]
+    display_reference("alpha-limited-range", apply_alpha(rgb(normal), dict(opacity, planes=[samples])))
+    save()
+
     require(set(gui) == {"01.avif", "03.AVIF"}, "GUI selected raster cases")
     gui_dir = fixtures / "avif-gui"
     gui_dir.mkdir(exist_ok=True)
