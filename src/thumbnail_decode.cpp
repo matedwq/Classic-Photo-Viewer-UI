@@ -1,3 +1,4 @@
+#include "j2k.hpp"
 #include "professional.hpp"
 #include "dng.hpp"
 #include "cr2.hpp"
@@ -337,10 +338,10 @@ std::size_t gif_first_end(View bytes,const ThumbnailLimits& limits,ThumbnailDeco
     const auto header=bytes.first(p);
     unsigned frames=0,blocks=0,data_blocks=0;std::size_t first=0;bool trailer=false;
     auto subblocks=[&](bool pixels){
+        // An application extension (e.g. XMP) can span many packets.
+        if(!pixels&&++blocks>limits.metadata_entries)budget("Thumbnail GIF extension budget");
         for(;;){
-            // LZW data packets (at most 255 bytes each) are not metadata.
-            // Bound tiny-packet overhead independently of extension blocks.
-            if(pixels?++data_blocks>524288:++blocks>limits.metadata_entries)budget("Thumbnail GIF block budget");
+            if(++data_blocks>524288)budget("Thumbnail GIF block budget");
             const auto count=at(bytes,p++,1)[0];if(!count)break;
             (void)at(bytes,p,count);p+=count;
         }
@@ -491,6 +492,12 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         info.format="JPEG";const auto header=jpeg_header(bytes,limits,true);
         info.source_width=header.width;info.source_height=header.height;
         cancellation.check();image=jpeg_image(bytes,header,edge,limits,info,true);
+    }else if(has_j2k_signature(bytes)){
+        info.format="JPEG 2000";info.path="j2k-wavelet";
+        auto [w,h]=j2k_size(bytes);
+        info.source_width=w;info.source_height=h;
+        work(info.admitted_work_pixels,geometry(w,h,limits.jpeg_coded_pixels,limits),limits);
+        cancellation.check();image=decode_j2k(bytes,edge);
     }else if(has_jxl_signature(bytes)){
         const auto j=jxl_info(bytes);
         info.format="JPEG XL";info.path="jxl-native";
@@ -514,7 +521,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         info.source_width=static_cast<unsigned>(w);info.source_height=static_cast<unsigned>(h);image=decode_bmp(bytes);
     }else if(starts(bytes,{137,80,78,71,13,10,26,10})){
         info.format="PNG";info.path="png-default-image";
-        info.source_width=u32(bytes,16,false);info.source_height=u32(bytes,20,false);
+        info.source_width=u32(bytes,16,false);info.source_height=png_display_height(bytes);
         const bool animated=has_apng_control(bytes);
         const bool large=!animated&&U(info.source_width)*info.source_height>16ULL*1024*1024;
         work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,
@@ -554,7 +561,10 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             image=decode_png_reduced(bytes,edge);
         }else if(!animated){
             auto png=decode_png_for_display(bytes);
-            if(png.partial)info.path="png-partial";
+            if(png.embedded){
+                info.path="png-embedded";
+                work(info.admitted_work_pixels,geometry(png.image.width,png.image.height,limits.source_pixels,limits),limits);
+            }else if(png.partial)info.path="png-partial";
             image=std::move(png.image);
         }
         else{
@@ -722,6 +732,6 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
     }else unsupported("Thumbnail image signature");
     cancellation.check();
     info.decoded_width=image.width;info.decoded_height=image.height;
-    return {make_thumbnail(image,edge,info.orientation,limits,cancellation),info};
+    return {finish_thumbnail(std::move(image),edge,info.orientation,limits,cancellation),info};
 }
 } // namespace cpv

@@ -1,5 +1,6 @@
 #include "heif_raster.hpp"
 #include <algorithm>
+#include <cstring>
 #include <stdexcept>
 #include <utility>
 namespace cpv {
@@ -69,9 +70,10 @@ Image heif_crop(Image im,const HeifAperture& a){
     unsigned x=crop_start(im.width,w,a.horizontal_n,a.horizontal_d),
              y=crop_start(im.height,h,a.vertical_n,a.vertical_d);
     // Destination never follows source; compact the owned buffer in place.
-    for(unsigned j=0;j<h;++j)for(unsigned i=0;i<w;++i)
-        for(unsigned c=0;c<4;++c)
-            im.pixels[4*(std::size_t(j)*w+i)+c]=im.pixels[4*(std::size_t(y+j)*im.width+x+i)+c];
+    if(w==im.width&&h==im.height)return im;
+    for(unsigned j=0;j<h;++j)
+        std::memmove(im.pixels.data()+4*std::size_t(j)*w,
+            im.pixels.data()+4*(std::size_t(y+j)*im.width+x),4*w);
     im.width=w;im.height=h;im.pixels.resize(raster_bytes(w,h));return im;
 }
 Image heif_rotate(Image im,HeifRotation r){
@@ -85,7 +87,9 @@ Image heif_rotate(Image im,HeifRotation r){
         return im;
     }
     Image out{im.height,im.width,std::vector<std::uint8_t>(im.pixels.size())};
-    for(unsigned y=0;y<im.height;++y)for(unsigned x=0;x<im.width;++x){
+    // Keep both the source and transposed destination hot in L1.
+    for(unsigned top=0;top<im.height;top+=32)for(unsigned left=0;left<im.width;left+=32)
+    for(unsigned y=top;y<std::min(im.height,top+32);++y)for(unsigned x=left;x<std::min(im.width,left+32);++x){
         if(n==1)copy_pixel(im,x,y,out,y,im.width-1-x);
         else copy_pixel(im,x,y,out,im.height-1-y,x);
     }

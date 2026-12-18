@@ -176,6 +176,29 @@ int main(){try{
         put(broken,tiff_tag(broken,true,338)+4+(big?8:4),0,2,little);
         reject([&]{(void)cpv::decode_thumbnail(broken,4);});
     }
+    // Independently encoded lossless grayscale ramp, 9 by 7, three resolutions.
+    Bytes jp2{
+        0,0,0,12,106,80,32,32,13,10,135,10,0,0,0,20,102,116,121,112,
+        106,112,50,32,0,0,0,0,106,112,50,32,0,0,0,45,106,112,50,104,
+        0,0,0,22,105,104,100,114,0,0,0,7,0,0,0,9,0,1,7,7,
+        0,0,0,0,0,15,99,111,108,114,1,0,0,0,0,0,17,0,0,0,
+        153,106,112,50,99,255,79,255,81,0,41,0,0,0,0,0,9,0,0,0,
+        7,0,0,0,0,0,0,0,0,0,0,0,9,0,0,0,7,0,0,0,
+        0,0,0,0,0,0,1,7,1,1,255,82,0,12,0,0,0,1,0,2,
+        4,4,0,1,255,92,0,10,64,64,72,72,80,72,72,80,255,100,0,37,
+        0,1,67,114,101,97,116,101,100,32,98,121,32,79,112,101,110,74,80,69,
+        71,32,118,101,114,115,105,111,110,32,50,46,53,46,52,255,144,0,10,0,
+        0,0,0,0,33,0,1,255,147,223,128,56,7,200,18,98,144,132,191,163,
+        237,4,0,11,59,119,228,128,255,217
+    };
+    auto wavelet=cpv::decode_thumbnail(jp2,16);
+    check(wavelet.info.path=="j2k-wavelet"&&wavelet.bitmap.width==9&&wavelet.bitmap.height==7,"JP2 thumbnail");
+    for(unsigned i=0;i<63;++i)for(unsigned j=0;j<4;++j)
+        check(wavelet.bitmap.pixels[4*i+j]==(j==3?255:i*4),"lossless JPEG 2000 ramp");
+    auto codestream=std::span(jp2).subspan(85);
+    check(cpv::decode_thumbnail(codestream,16).bitmap.pixels==wavelet.bitmap.pixels,"J2K parity");
+    check(cpv::decode_thumbnail(codestream,4).info.decoded_width==5,"J2K wavelet reduction");
+    for(std::size_t n=0;n<jp2.size();++n)reject([&]{(void)cpv::decode_thumbnail(std::span(jp2).first(n),16);});
     auto narrow=cpv::ThumbnailLimits{};narrow.jpeg_coded_pixels=100;
     reject([&]{(void)cpv::decode_thumbnail(large,256,narrow);});
     narrow={};narrow.decode_work_pixels=47'999'999;

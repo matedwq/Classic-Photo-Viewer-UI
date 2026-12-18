@@ -1,3 +1,4 @@
+#include "j2k.hpp"
 #include "professional.hpp"
 #include "dng.hpp"
 #include "cr2.hpp"
@@ -69,6 +70,7 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview){
     }
 }
 Image decode_image(std::span<const std::uint8_t> b){
+    if(has_j2k_signature(b))return decode_j2k(b);
     if(has_jxl_signature(b))return decode_jxl(b);
     if(b.size()>=2){
         if(b[0]=='B'&&b[1]=='M')return decode_bmp(b);

@@ -66,8 +66,7 @@ std::optional<cpv::FileSnapshot> currentSnapshot;
 unsigned originalDisplayWidth=0,originalDisplayHeight=0;
 bool inspectionActive=false;
 bool hasTransparency(const cpv::Image& im){
-    for(std::size_t i=3;i<im.pixels.size();i+=4)if(im.pixels[i]!=255)return true;
-    return false;
+    return cpv::has_transparency(im);
 }
 #ifdef CPV_EMBEDDED_GRAPHICS
 bool graphicsPreview=false;
@@ -519,7 +518,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
         auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
-        bool partialJpeg=false,partialPng=false,cameraPreview=false;
+        bool partialJpeg=false,partialPng=false,embeddedPng=false,cameraPreview=false;
         bool partialGif=false,partialWebp=false,detailsOnly=false;
         if((!quiet||manualNavigation)&&data.size()>=2&&data[0]==255&&data[1]==216){
             auto preview=cpv::decode_jpeg_for_display(data);
@@ -532,7 +531,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
             pending=std::make_unique<ViewerPlayback>(cpv::decode_apng(data));next=pending->image();
         }else if(cpv::has_png_signature(data)){
             auto png=cpv::decode_png_for_display(data);
-            next=std::move(png.image);partialPng=png.partial;
+            next=std::move(png.image);partialPng=png.partial;embeddedPng=png.embedded;
         }else if(cpv::has_gif_signature(data)){
             try{
                 auto gif=cpv::decode_gif_for_display(data,partialGif);
@@ -553,7 +552,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
         }else next=cpv::decode_for_viewer(data,cameraPreview);
         auto title=std::filesystem::path(absolutePath).filename().wstring()+
             (detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
-             partialJpeg?L" [Partial JPEG] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
+             partialJpeg?L" [Partial JPEG] - ":embeddedPng?L" [Embedded PNG - original damaged] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
         const bool transparent=hasTransparency(next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;
         if(pending&&!timer)throw std::runtime_error("Animation timer");
@@ -592,7 +591,7 @@ void choose(HWND hwnd) {
     const auto patterns=cpv::registered_patterns();
     std::wstring filter=L"Supported images ("+patterns+L")";filter.push_back(L'\0');
     filter+=patterns;filter.push_back(L'\0');
-    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif)\0*.avif\0Digital Negative (*.dng)\0*.dng\0Camera RAW (*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw)\0*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw\0Photoshop (*.psd;*.psb)\0*.psd;*.psb\0OpenEXR / Radiance (*.exr;*.hdr)\0*.exr;*.hdr\0Targa (*.tga)\0*.tga\0DPX / Cineon (*.dpx;*.cin)\0*.dpx;*.cin\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
+    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG 2000 (*.jp2;*.j2k)\0*.jp2;*.j2k\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif)\0*.avif\0Digital Negative (*.dng)\0*.dng\0Camera RAW (*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw)\0*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw\0Photoshop (*.psd;*.psb)\0*.psd;*.psb\0OpenEXR / Radiance (*.exr;*.hdr)\0*.exr;*.hdr\0Targa (*.tga)\0*.tga\0DPX / Cineon (*.dpx;*.cin)\0*.dpx;*.cin\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0All files\0*.*\0";
     filter.append(groups,std::size(groups));o.lpstrFilter=filter.c_str();
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);

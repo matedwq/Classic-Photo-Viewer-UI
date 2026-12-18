@@ -64,6 +64,27 @@ void orientation(){
     rejects([&]{cpv::make_thumbnail(im,2,9);},cpv::ThumbnailFailure::invalid,"orientation nine");
 }
 void filtering(){
+    for(unsigned w:{1u,7u,17u,79u,513u})for(unsigned h:{1u,13u,57u,256u}){
+        cpv::Image im{w,h,std::vector<std::uint8_t>(w*h*4)};
+        for(unsigned i=0;i<w*h;++i){
+            for(unsigned c=0;c<3;++c)im.pixels[4*i+c]=std::uint8_t((i*157+c*7)%256);
+            im.pixels[4*i+3]=255;
+        }
+        auto flipped=im;
+        for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)
+            std::copy_n(im.pixels.data()+4*(y*w+x),4,flipped.pixels.data()+4*(y*w+w-1-x));
+        for(auto edge:{1u,3u,8u,32u,127u,256u,1024u}){
+            auto scalar=cpv::make_thumbnail(flipped,edge,2);
+            auto copy=im;
+            auto fast=cpv::finish_thumbnail(std::move(copy),edge,1,{},{});
+            check(fast.pixels==scalar.pixels&&!fast.has_alpha,"opaque area filter scalar parity");
+        }
+        for(unsigned i=0;i<std::min(w*h,33u);++i){
+            im.pixels[4*i+3]=254;
+            check(cpv::has_transparency(im),"SSE2 alpha lane and tail");
+            im.pixels[4*i+3]=255;
+        }
+    }
     cpv::Image a{3,1,{0,0,0,255,255,0,0,255,0,0,0,255}};
     auto t=cpv::make_thumbnail(a,2);
     check(t.width==2&&t.height==1,"fractional area geometry");

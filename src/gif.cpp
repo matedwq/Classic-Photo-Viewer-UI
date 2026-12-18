@@ -259,9 +259,8 @@ Image recover_gif_frame(View bytes,std::uint64_t pixelLimit,unsigned axis,unsign
         auto end=std::find_if(indices.begin(),indices.end(),[&](unsigned v){return v>=palette.size()&&v!=skip;});
         const unsigned rows=static_cast<unsigned>((end-indices.begin())/w);
         if(!rows)continue;
-        // Interlaced passes do not form a top-down prefix.
-        if((flags&64)&&rows<h)continue;
-        Image image{w,rows,Bytes(std::size_t(w)*rows*4)};
+        const unsigned height=(flags&64)?h:rows;
+        Image image{w,height,Bytes(std::size_t(w)*height*4)};
         std::size_t i=0;
         auto row=[&](unsigned r){
             auto dst=image.pixels.data()+std::size_t(r)*w*4;
@@ -272,7 +271,14 @@ Image recover_gif_frame(View bytes,std::uint64_t pixelLimit,unsigned axis,unsign
         };
         if(flags&64){
             constexpr unsigned start[]={0,4,2,1},step[]={8,8,4,2};
-            for(unsigned j=0;j<4;++j)for(unsigned r=start[j];r<h;r+=step[j])row(r);
+            for(unsigned j=0;j<4;++j)for(unsigned r=start[j];r<h;r+=step[j]){
+                if(i>=std::size_t(rows)*w)return image;
+                row(r);
+                // Refine only the lines represented by this pass.
+                auto first=image.pixels.data()+std::size_t(r)*w*4;
+                for(unsigned k=1;k<(j?step[j]/2:8)&&r+k<h;++k)
+                    std::copy_n(first,w*4,first+k*w*4);
+            }
         }else for(unsigned r=0;r<rows;++r)row(r);
         return image;
     }

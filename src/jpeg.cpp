@@ -56,7 +56,10 @@ struct Bits {
         }
         return (value>>--left)&1u;
     }
-    unsigned get(unsigned n){unsigned v=0;while(n--)v=(v<<1)|bit();return v;}
+    unsigned get(unsigned n){
+        if(n<=left){left-=n;return (value>>left)&((1u<<n)-1);}
+        unsigned v=0;while(n--)v=(v<<1)|bit();return v;
+    }
     int receive(unsigned n){
         if(!n)return 0;
         auto v=get(n);
@@ -72,6 +75,7 @@ struct Bits {
 struct Huffman {
     std::array<unsigned,17> first{},count{},offset{};
     std::array<Byte,256> symbols{};
+    std::array<std::uint16_t,256> lookup{};
     bool ready=false;
     void read(Cursor& c){
         unsigned total=0,code=0;
@@ -85,10 +89,25 @@ struct Huffman {
             code+=count[n];index+=count[n];
         }
         for(unsigned i=0;i<total;++i)symbols[i]=static_cast<Byte>(c.byte());
+        lookup.fill(0);
+        for(unsigned n=1;n<=8;++n)for(unsigned j=0;j<count[n];++j){
+            const auto entry=std::uint16_t((symbols[offset[n]+j]<<4)|n);
+            std::fill_n(lookup.begin()+((first[n]+j)<<(8-n)),1u<<(8-n),entry);
+        }
         ready=true;
     }
     unsigned decode(Bits& b) const{
         if(!ready)fail("JPEG missing Huffman table");
+        // Peek without consuming a stuffed byte or crossing a restart.
+        if(!b.c.done()&&b.c.data[b.c.p]!=255){
+            const auto next=b.c.data[b.c.p];
+            const auto index=((b.value<<(8-b.left))|(next>>b.left))&255;
+            if(auto hit=lookup[index]){
+                if((hit&15)>b.left){++b.c.p;b.value=next;b.left+=8;}
+                b.left-=hit&15;
+                return hit>>4;
+            }
+        }
         unsigned code=0;
         for(unsigned n=1;n<=16;++n){
             code=(code<<1)|b.bit();
@@ -98,6 +117,9 @@ struct Huffman {
     }
 };
 using Block=std::array<int,64>;
+// SOF2 coefficients are range checked on every write. Widen only the
+// current block for dequantization and the shared scalar/AVX2 IDCT.
+using Progressive=std::array<std::int16_t,64>;
 using Samples=std::array<Byte,64>;
 Byte sample(double v){return static_cast<Byte>(std::lround(std::clamp(v,0.0,255.0)));}
 struct Component {
@@ -106,7 +128,7 @@ struct Component {
     unsigned sw=0,sh=0,fullw=0,fullh=0;
     std::vector<Byte> plane;
     unsigned bw=0,bh=0;
-    std::vector<Block> coefficients;
+    std::vector<Progressive> coefficients;
     std::array<int,64> approximation{};
     std::array<unsigned,64> progressiveQuant{};
     bool quantLocked=false,sequentialDone=false;
@@ -250,7 +272,7 @@ struct Decoder {
             auto& p=comp[i];
             planeSize(p);
             p.bw=cols*p.h;p.bh=rows*p.v;p.approximation.fill(-1);
-            total+=std::uint64_t(p.sw)*p.sh+std::uint64_t(p.bw)*p.bh*sizeof(Block);
+            total+=std::uint64_t(p.sw)*p.sh+std::uint64_t(p.bw)*p.bh*sizeof(Progressive);
         }
         if(total>budget)fail("JPEG progressive combined budget");
         for(unsigned i=0;i<ncomp;++i){
@@ -258,19 +280,19 @@ struct Decoder {
             p.plane.resize(std::size_t(p.sw)*p.sh);
         }
     }
-    static void setCoefficient(int& dst,int value,unsigned al){
+    static void setCoefficient(std::int16_t& dst,int value,unsigned al){
         const auto scaled=std::int64_t(value)*(1u<<al);
         if(scaled < -32768 || scaled > 32767)fail("JPEG progressive coefficient range");
-        dst=static_cast<int>(scaled);
+        dst=static_cast<std::int16_t>(scaled);
     }
-    static void refine(Bits& bits,int& coefficient,int step){
+    static void refine(Bits& bits,std::int16_t& coefficient,int step){
         if(bits.bit()&&(std::abs(coefficient)&step)==0){
             const int value=coefficient+(coefficient<0?-step:step);
             if(value < -32768 || value > 32767)fail("JPEG refinement range");
-            coefficient=value;
+            coefficient=std::int16_t(value);
         }
     }
-    void progressiveBlock(Bits& bits,Component& p,Block& block,
+    void progressiveBlock(Bits& bits,Component& p,Progressive& block,
                           unsigned ss,unsigned se,unsigned ah,unsigned al,unsigned& eob){
         const int step=1<<al;
         if(!ss){
@@ -322,7 +344,7 @@ struct Decoder {
                 if(run)throw ScanDamage("JPEG AC refinement zero run");
                 if(fresh){
                     if(k>se||block[zigzag[k]])throw ScanDamage("JPEG AC refinement placement");
-                    block[zigzag[k++]]=fresh;
+                    block[zigzag[k++]]=std::int16_t(fresh);
                 }
             }
         }
@@ -351,7 +373,7 @@ struct Decoder {
         if(emptyDht&&(ss||!ah))fail("JPEG empty DHT outside DC refinement");
         for(unsigned i=0;i<ns;++i){
             auto& p=comp[order[i]];
-            if(!haveQuant[p.q]||wideQuant[p.q]||(!ss&&!ah&&!dc[p.dc].ready)||(ss&&!ac[p.ac].ready))
+            if(!haveQuant[p.q]||(!ss&&!ah&&!dc[p.dc].ready)||(ss&&!ac[p.ac].ready))
                 fail("JPEG progressive missing table");
             if(!p.quantLocked){p.progressiveQuant=quant[p.q];p.quantLocked=true;}
             else if(p.progressiveQuant!=quant[p.q])fail("JPEG progressive quant changed");
@@ -393,11 +415,12 @@ struct Decoder {
         for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];if(p.approximation[0]<0||!p.quantLocked)fail("JPEG missing progressive DC");
             for(unsigned by=0;by<(p.fullh+7)/8;++by)for(unsigned bx=0;bx<(p.fullw+7)/8;++bx){
-                Block dequant=p.coefficients[std::size_t(by)*p.bw+bx];
-                for(unsigned k=0;k<64;++k)dequant[k]*=static_cast<int>(p.progressiveQuant[k]);
+                Block dequant;
+                const auto& raw=p.coefficients[std::size_t(by)*p.bw+bx];
+                for(unsigned k=0;k<64;++k)dequant[k]=int(raw[k])*static_cast<int>(p.progressiveQuant[k]);
                 store(p,idct(dequant),bx,by);
             }
-            std::vector<Block>().swap(p.coefficients);
+            std::vector<Progressive>().swap(p.coefficients);
         }
         return render();
     }
