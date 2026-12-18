@@ -1,3 +1,4 @@
+#include "professional.hpp"
 #include "dng.hpp"
 #include "cr2.hpp"
 #include "camera_raw.hpp"
@@ -99,6 +100,7 @@ Image decode_image(std::span<const std::uint8_t> b){
             throw std::runtime_error("Unsupported HEIF/BMFF codec or sequence");
         return decode_heif_image_primary(b);
     }
+    if(professional_signature(b))return decode_professional(b);
     throw std::runtime_error("Unsupported image signature");
 }
 }

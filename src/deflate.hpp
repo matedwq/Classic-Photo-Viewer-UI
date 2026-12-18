@@ -1,9 +1,14 @@
 #pragma once
 #include "asset_pack.hpp"
+#include <functional>
 namespace cpv::deflate {
 using pack::Bytes;using pack::View;
 // RFC 1950 zlib stream; exact output size, bounded by pack::limit.
 Bytes inflate_zlib(View input,std::size_t expected);
+// Strict streaming sink for large static rasters. Each callback receives a
+// complete row. The caller must discard the result on any error (including Adler).
+void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,
+                       const std::function<void(View)>& row);
 // Display recovery only. May stop at the first broken code, without Adler validation.
 Bytes inflate_zlib_prefix(View input,std::size_t limit);
 // RFC 1951 encoder: independently selectable block types or smallest stream.

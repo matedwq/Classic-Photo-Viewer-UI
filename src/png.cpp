@@ -35,7 +35,8 @@ bool has_png_signature(View b) noexcept{
     constexpr std::array<std::uint8_t,8> sig{137,80,78,71,13,10,26,10};
     return b.size()>=8&&std::equal(sig.begin(),sig.end(),b.begin());
 }
-static Image parse_png(View b,bool recover){
+static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0){
+    bool large=false;
     if(b.size()>pack::limit||!has_png_signature(b))bad();
     std::size_t p=8,w=0,h=0,channels=0,filterBpp=0;
     unsigned depth=0,color=0,maximum=0,interlace=0;
@@ -77,7 +78,9 @@ static Image parse_png(View b,bool recover){
             }
             maximum=(1u<<depth)-1;
             // x64 size_t; PNG dimensions are bounded before products.
-            if(w>pack::limit/4||h>pack::limit/(w*4))bad();
+            if(h>pack::limit/w)bad();
+            large=w*h>pack::limit/4;
+            if(large&&(!display||interlace||recover||w>65536||h>65536))bad();
             filterBpp=(channels*depth+7)/8;
             header=true;break;
         case 0x504c5445u:
@@ -122,34 +125,51 @@ static Image parse_png(View b,bool recover){
         pass.w=(w-pass.x+pass.dx-1)/pass.dx;
         pass.h=(h-pass.y+pass.dy-1)/pass.dy;
         pass.row=(pass.w*channels*depth+7)/8;
-        if(pass.row>=pack::limit||pass.h>(pack::limit-expected)/(pass.row+1))bad();
+        const std::size_t budget=display&&!interlace&&!recover?257u*1024*1024:pack::limit;
+        if(pass.row>=budget||pass.h>(budget-expected)/(pass.row+1))bad();
         expected+=pass.h*(pass.row+1);
     }
-    auto filtered=recover?deflate::inflate_zlib_prefix(stream,expected):deflate::inflate_zlib(stream,expected);
-    if(recover){
-        const auto stride=passes[0].row+1;
-        std::size_t rows=0;
-        while(rows<filtered.size()/stride&&filtered[rows*stride]<=4)++rows;
-        if(!rows)bad();
-        h=passes[0].h=rows;
-        filtered.resize(h*stride);
+    const bool streaming=large||expected>pack::limit;
+    Bytes filtered;
+    if(!streaming){
+        filtered=recover?deflate::inflate_zlib_prefix(stream,expected):deflate::inflate_zlib(stream,expected);
+        if(recover){
+            const auto stride=passes[0].row+1;
+            std::size_t rows=0;
+            while(rows<filtered.size()/stride&&filtered[rows*stride]<=4)++rows;
+            if(!rows)bad();
+            h=passes[0].h=rows;
+            filtered.resize(h*stride);
+        }
+        Bytes().swap(stream);
     }
-    Bytes().swap(stream);
-    Image image{static_cast<std::uint32_t>(w),static_cast<std::uint32_t>(h),Bytes(w*h*4)};
+    if(edge&&(!streaming||edge>1024))bad();
+    const auto maxAxis=std::max(w,h);
+    auto scaleAxis=[&](std::size_t n){return unsigned(edge?std::max<std::size_t>(1,(n*edge+maxAxis/2)/maxAxis):n);};
+    Image image{scaleAxis(w),scaleAxis(h),{}};
+    image.pixels.resize(std::size_t(image.width)*image.height*4);
     std::size_t offset=0;
     auto scale=[&](unsigned v){return static_cast<std::uint8_t>((v*255u+maximum/2)/maximum);};
     for(unsigned i=0;i<passCount;++i){
       const auto& pass=passes[i];
       if(!pass.w||!pass.h)continue;
       const auto row=pass.row;
-      Bytes prev(row),current(row);
-      for(std::size_t y=0;y<pass.h;++y){
-        const auto f=filtered[offset++];if(f>4)bad();
-        for(std::size_t x=0;x<row;++x){
+      Bytes prev(row),current(row),line(edge?w*4:0);
+      // For the shell, average complete source cells with alpha weighting.
+      // Only one row of output sums is live, even for a very tall diagram.
+      using Cell=std::array<std::uint64_t,5>;
+      std::vector<Cell> sums(edge?image.width:0);
+      std::size_t y=0,dy=0;
+      auto consume=[&](View bytes){
+        const auto f=bytes[0];if(f>4)bad();
+        if(f==0)std::copy_n(bytes.data()+1,row,current.data());
+        else if(f==2){
+            for(std::size_t x=0;x<row;++x)current[x]=std::uint8_t(bytes[x+1]+prev[x]);
+        }else for(std::size_t x=0;x<row;++x){
             const unsigned a=x>=filterBpp?current[x-filterBpp]:0,bv=prev[x],c=x>=filterBpp?prev[x-filterBpp]:0;
             unsigned predictor=0;
-            switch(f){case 1:predictor=a;break;case 2:predictor=bv;break;case 3:predictor=(a+bv)/2;break;case 4:predictor=paeth(a,bv,c);break;default:break;}
-            current[x]=static_cast<std::uint8_t>(unsigned(filtered[offset+x])+predictor);
+            switch(f){case 1:predictor=a;break;case 3:predictor=(a+bv)/2;break;case 4:predictor=paeth(a,bv,c);break;default:break;}
+            current[x]=static_cast<std::uint8_t>(unsigned(bytes[1+x])+predictor);
         }
         auto sampleAt=[&](std::size_t i)->unsigned{
             if(depth==8)return current[i];
@@ -157,10 +177,16 @@ static Image parse_png(View b,bool recover){
             const auto bit=i*depth;
             return (unsigned(current[bit/8])>>(8-depth-bit%8))&maximum;
         };
-        offset+=row;
-        for(std::size_t x=0;x<pass.w;++x){
-            const auto s=x*channels,d=((pass.y+y*pass.dy)*w+pass.x+x*pass.dx)*4;
-            auto* out=image.pixels.data()+d;
+
+        if(color==6&&depth==8&&!interlace){
+            auto dst=edge?line.data():image.pixels.data()+row*y;
+            for(std::size_t k=0;k<row;k+=4){
+                dst[k]=current[k+2];dst[k+1]=current[k+1];
+                dst[k+2]=current[k];dst[k+3]=current[k+3];
+            }
+        }else for(std::size_t x=0;x<pass.w;++x){
+            const auto s=x*channels,d=4*(edge?x:((pass.y+y*pass.dy)*w+pass.x+x*pass.dx));
+            auto* out=(edge?line.data():image.pixels.data())+d;
             if(color==3){
                 const auto index=sampleAt(s);if(index>=entryCount)bad();
                 std::copy(entries[index].begin(),entries[index].end(),out);
@@ -174,15 +200,42 @@ static Image parse_png(View b,bool recover){
                 out[3]=color==6?scale(sampleAt(s+3)):static_cast<std::uint8_t>(transparent&&r==transparent_rgb[0]&&g==transparent_rgb[1]&&bl==transparent_rgb[2]?0:255);
             }
         }
+        if(edge){
+            const bool finish=y+1==((dy+1)*h+image.height/2)/image.height;
+            std::size_t x=0;
+            for(unsigned dx=0;dx<image.width;++dx){
+                auto& sum=sums[dx];
+                const auto right=((dx+1)*w+image.width/2)/image.width;
+                for(;x<right;++x){
+                    const auto p=line.data()+4*x;
+                    for(unsigned c=0;c<3;++c)sum[c]+=p[c]*p[3];
+                    sum[3]+=p[3];++sum[4];
+                }
+                if(finish){
+                    auto p=image.pixels.data()+(dy*image.width+dx)*4;
+                    if(sum[3])for(unsigned c=0;c<3;++c)p[c]=std::uint8_t((sum[c]+sum[3]/2)/sum[3]);
+                    p[3]=std::uint8_t((sum[3]+sum[4]/2)/sum[4]);
+                    sum={};
+                }
+            }
+            if(finish)++dy;
+        }
+        ++y;
         prev.swap(current);
-      }
+      };
+      if(streaming)deflate::inflate_zlib_rows(stream,row+1,pass.h,consume);
+      else while(y<pass.h){consume(View(filtered).subspan(offset,row+1));offset+=row+1;}
     }
     if(offset!=filtered.size())bad();
     return image;
 }
 Image decode_png(View b){return parse_png(b,false);}
+Image decode_png_reduced(View b,unsigned edge){
+    if(!edge)bad();
+    return parse_png(b,false,true,edge);
+}
 PngDisplay decode_png_for_display(View b){
-    try{return {decode_png(b),false};}
+    try{return {parse_png(b,false,true),false};}
     catch(const std::runtime_error&){return {parse_png(b,true),true};}
 }
 }

@@ -1,3 +1,4 @@
+#include "professional.hpp"
 #include "dng.hpp"
 #include "cr2.hpp"
 #include "camera_raw.hpp"
@@ -486,8 +487,10 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
     }else if(starts(bytes,{137,80,78,71,13,10,26,10})){
         info.format="PNG";info.path="png-default-image";
         info.source_width=u32(bytes,16,false);info.source_height=u32(bytes,20,false);
-        work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,limits.source_pixels,limits),limits);
         const bool animated=has_apng_control(bytes);
+        const bool large=!animated&&U(info.source_width)*info.source_height>16ULL*1024*1024;
+        work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,
+            large?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
         bool have_exif=false,have_idat=false,first_frame_control=false;unsigned chunks=0,frames=0;
         U retained_pixels=0;
         for(std::size_t p=8;p<bytes.size();){
@@ -518,7 +521,10 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             }
             p+=std::size_t(n)+12;
         }
-        if(!animated){
+        if(large){
+            info.path="png-streamed";
+            image=decode_png_reduced(bytes,edge);
+        }else if(!animated){
             auto png=decode_png_for_display(bytes);
             if(png.partial)info.path="png-partial";
             image=std::move(png.image);
@@ -665,6 +671,25 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             ThumbnailPermit spare;
             if(host&&info.admitted_work_pixels>=512*1024)spare=host->try_acquire_spare();
             image=decode_heif_image(bytes,typed,selected,(!host||spare)?2u:1u);
+        }
+    }else if(professional_signature(bytes)){
+        auto d=professional_info(bytes);
+        info.format=d.format;info.source_width=d.width;info.source_height=d.height;
+        if(!d.preview.empty()){
+            try{
+                auto header=jpeg_header(d.preview,limits,false);
+                if(suitable(header.width,header.height,1,d.width,d.height,1,std::min(edge,128u))){
+                    info.path="photoshop-resource";
+                    image=jpeg_image(d.preview,header,edge,limits,info,false);
+                }
+            }catch(const std::runtime_error&){/* Use the saved composite if available. */}
+        }
+        if(image.pixels.empty()){
+            info.path="professional-reduced";
+            info.jpeg_denominator=1;
+            work(info.admitted_work_pixels,geometry(d.width,d.height,limits.jpeg_coded_pixels,limits),limits);
+            cancellation.check();
+            image=decode_professional(bytes,edge);
         }
     }else unsupported("Thumbnail image signature");
     cancellation.check();

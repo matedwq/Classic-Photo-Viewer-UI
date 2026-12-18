@@ -1,3 +1,4 @@
+#include "professional.hpp"
 #include "thumbnail_core.hpp"
 #include "cr2.hpp"
 #include "camera_raw.hpp"
@@ -116,8 +117,8 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
     std::uint64_t advertised=0;
     const bool known=stream.length(advertised);
     if(known&&advertised>limits.input_bytes){
-        // Only read the prefix needed for a camera JPEG. The complete sensor
-        // is unnecessary. Keep the allocation and nested STA caps unchanged.
+        // Read only a camera JPEG or Photoshop image resources. Avoid copying
+        // large layers and sensor planes into the shell process.
         if(limits.input_bytes!=64ULL*1024*1024||advertised>256ULL*1024*1024)
             fail(ThumbnailFailure::budget,"Thumbnail stream exceeds input limit");
         stream.rewind();
@@ -135,6 +136,16 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
             }
         };
         read_to(16);
+        if(prefix[0]=='8'&&prefix[1]=='B'&&prefix[2]=='P'&&prefix[3]=='S'){
+            read_to(65536);
+            std::size_t end;
+            try{end=photoshop_resources_end(prefix);}
+            catch(const std::runtime_error&){fail(ThumbnailFailure::invalid,"Photoshop resources");}
+            if(end>limits.input_bytes)fail(ThumbnailFailure::budget,"Photoshop resources exceed input budget");
+            if(end>prefix.size())read_to(end);
+            prefix.resize(end);
+            return prefix;
+        }
         const bool canon=has_cr2_signature(prefix);
         if(!canon&&!((prefix[0]=='I'&&prefix[1]=='I'&&prefix[2]==42&&!prefix[3])||
                      (prefix[0]=='M'&&prefix[1]=='M'&&!prefix[2]&&prefix[3]==42)))

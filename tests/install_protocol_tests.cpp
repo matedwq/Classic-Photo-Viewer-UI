@@ -1,3 +1,4 @@
+#include "format_registry.hpp"
 #include "install_payload.hpp"
 #include "install_protocol.hpp"
 #include "install_state.hpp"
@@ -99,6 +100,10 @@ int main(){try{
     compact.files[1].name=uninstall_filename;
     auto restored=decode_state(encode_state(compact));
     require(restored.schema==3&&restored.files==compact.files&&restored.thumbnail_extensions==compact.thumbnail_extensions,"compact ownership round trip");
+    auto allFormats=compact;allFormats.thumbnail_extensions.clear();
+    for(const auto& format:cpv::registered_formats)if(format.thumbnail_eligible)allFormats.thumbnail_extensions.emplace_back(format.extension);
+    std::sort(allFormats.thumbnail_extensions.begin(),allFormats.thumbnail_extensions.end());
+    require(decode_state(encode_state(allFormats)).thumbnail_extensions==allFormats.thumbnail_extensions,"all thumbnail extensions round trip");
     auto optional_roundtrip=decode_state(encode_state(optional));require(optional_roundtrip.components==3&&optional_roundtrip.files==optional.files&&optional_roundtrip.thumbnail_extensions==optional.thumbnail_extensions,"schema-2 optional payload and deterministic ownership");
     for(const auto& extensions:std::vector<std::vector<std::wstring>>{{L".png",L".avif"},{L".png",L".png"},{L"png"},{L".PNG"},{L".a\\b"}}){auto bad=optional;bad.thumbnail_extensions=extensions;reject([&]{encode_state(bad);},"invalid owned thumbnail extension set");}
     for(std::size_t i=0;i<encoded.size();i+=7){auto bad=encoded;bad[i]^=1;reject([&]{decode_state(bad);},"state integrity corruption");}
