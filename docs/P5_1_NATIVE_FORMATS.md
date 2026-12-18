@@ -1,7 +1,8 @@
-# 0.1.1 development — performance, AV1 and format coverage
+# 0.1.1 Stable — performance, AV1 and format coverage
 
 Branch [P5.1_native_formats](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P5.1_native_formats).
-The current stable release is [0.1.0](P5_OPTIMIZATION.md).
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/568ae33f72cfa499228f26d563cde97250624c36d69c289e9119cb642447abd2)
+
 The executable and Explorer provider share the project's native C++23 readers.
 The viewer runs without the provider. No runtime codec DLL, WIC fallback, Python
 or FFmpeg is required. The offline tests use independent development tools.
@@ -301,13 +302,27 @@ Public animations are counted separately.
 [Windows viewer and thumbnail checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50306676134) ·
 [Windows installer and upgrade checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50306676184)
 
-## Current qualification
+## Stable qualification
 
-[Full qualification](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50331348408) ·
-[Windows camera checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50331316473) ·
-[Windows setup checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50331316675)
+[Full qualification](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50340005525) ·
+[Windows camera checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50340005533) ·
+[Windows setup checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50340005445) ·
+[Independent audit](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50355487175) ·
+[Publication](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50355731560)
 
-Revision 5e5f2ff passed all 155 Linux CTest cases. AddressSanitizer and
-UBSan checks on selected new translation units passed the focused raster
-and AVIF tests, the nine animation replays and the 43 camera fixtures.
-This is a development build. Stable publication is pending.
+Revision 013be90 passed the Linux and Windows qualification suites.
+The audit verified the 372 source files and all five release assets.
+The [release record](../tests/native_release_stage.json) includes SHA-256
+digests and per-format results.
+
+The compatibility replay matched all 2,736 expected outcomes, including
+known rejections. The viewer decoded 2,302 images and produced 2,294
+thumbnails. The professional replay yielded 963 displays and 975
+thumbnails from 1,071 cases, matching the 0.1.0 counts. These replays
+preceded the final AV1 chroma mask correction. The affected AVIF checks
+were repeated after the fix, including 100 additional predictive color
+animations. All 600 displayed frames in that set matched the reference
+BGRA bytes and timings.
+
+Focused AddressSanitizer and UBSan checks covered selected new raster
+and AVIF code, the nine public animations and the 43 camera fixtures.

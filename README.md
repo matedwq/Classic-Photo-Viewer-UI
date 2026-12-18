@@ -1,6 +1,8 @@
 # Classic Photo Viewer UI — development
 
-## 0.1.1 development
+## 0.1.1 Stable — 2026-12-18
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/568ae33f72cfa499228f26d563cde97250624c36d69c289e9119cb642447abd2)
 
 Native AMD64 pixel and JPEG acceleration, inter-frame AVIF playback,
 layered AVIF, selected additional camera RAW files, static SVG, FITS, XBM,

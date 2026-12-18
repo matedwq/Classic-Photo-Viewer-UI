@@ -1,71 +1,54 @@
 {
   "schema": 1,
-  "stage": "P5",
-  "version": "0.1.0",
+  "stage": "P5.1",
+  "version": "0.1.1",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.0.9.1",
-    "stable_commit": "5e9a67014e5d474ec559cea0034dc463859a3cc41379a52197fc8621b3b62f94",
-    "full_run": 50269137903,
-    "publication_run": 50281315486
+    "version": "0.1.0",
+    "stable_commit": "3339cf9c3ad3fb11e53a39b2206b591c94a592a00abd5cb33d969847488939d2",
+    "full_run": 50285325218,
+    "publication_run": 50298858378
   },
-  "scope": "Native optimization and stabilization, JPEG 2000, PNG/GIF recovery and progressive JPEG support",
-  "focused_revision": "794bda04f9327da08baf3c1a99bdc67a56ddad18e48a33ab54d6483a174cd324",
-  "focused_run": 50285325348,
+  "scope": "Native inter-frame and layered AVIF, additional RAW, JPEG XR, SVG, icon and raster readers, AMD64 optimizations",
+  "focused_revision": "013be90c5f1c1d50cdfec32674c4881711a1be7838d70ef1c71f4273c6e43b53",
+  "focused_run": 50340005533,
   "focused_status": "PASS",
-  "full_revision": "794bda04f9327da08baf3c1a99bdc67a56ddad18e48a33ab54d6483a174cd324",
-  "full_run": 50285325218,
-  "independent_audit_run": 50298692107,
-  "publication_run": 50298858378,
-  "stable_commit": "3339cf9c3ad3fb11e53a39b2206b591c94a592a00abd5cb33d969847488939d2",
-  "stable_tree": "3c6b1200e7b67a395dd7c03f3e1b573c6ccc85014c3dc474e2f1b940d88dc615",
-  "source_manifest_sha256": "fb6aced0e32f9b5281363fbfb209d691e0c77296a1573c41d535d5d477a55697",
-  "source_files": 357,
-  "linux_native": 149,
-  "linux_instrumented_av1_avif": 54,
-  "linux_thumbnails": 5,
-  "linux_instrumented_thumbnails": 5,
-  "windows_native": 154,
-  "windows_thumbnails": 6,
-  "windows_installer_cases": 35,
-  "forced_viewer_cleanup_closes": 0,
+  "upgrade_run": 50340005445,
+  "full_revision": "013be90c5f1c1d50cdfec32674c4881711a1be7838d70ef1c71f4273c6e43b53",
+  "full_run": 50340005525,
+  "independent_audit_run": 50355487175,
+  "publication_run": 50355731560,
+  "stable_commit": "568ae33f72cfa499228f26d563cde97250624c36d69c289e9119cb642447abd2",
+  "stable_tree": "8d00e0f6548f7e348b10845e04be91107059c14bd25bd4854e5146a66d02b10e",
+  "source_manifest_sha256": "77ab9ed496704ca4b135fa73be63d47bd6e9ce005b15632638ac4915716e7c02",
+  "source_files": 372,
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.1.0-windows-x64.dll",
-      "bytes": 1706496,
-      "sha256": "3f7ae9c243ae17da0ed955584398c2604e134d0fb20c2da6d62b3c77b1467381"
+      "name": "ClassicPhotoThumbnail-0.1.1-windows-x64.dll",
+      "bytes": 2023936,
+      "sha256": "25a29565b9510b74b6945b492d448e556a4460ecfc4f79dd22c97aecab09389c"
     },
     {
-      "name": "ClassicPhotoViewer-0.1.0-source.zip",
-      "bytes": 952368,
-      "sha256": "0008badd5a1320fb3c682a809969990bdff1df1cee1cf5fb311dc447c4a20674"
+      "name": "ClassicPhotoViewer-0.1.1-source.zip",
+      "bytes": 1028882,
+      "sha256": "71321de791611031a65ffaabf72b282ac7a16f168f22f493eeaaa7d3f6c716eb"
     },
     {
-      "name": "ClassicPhotoViewer-0.1.0-windows-x64.exe",
-      "bytes": 3356160,
-      "sha256": "65ac61930bf9ba7cc4838512b511626094019a35a8cdc808364eed281e72a7f3"
+      "name": "ClassicPhotoViewer-0.1.1-windows-x64.exe",
+      "bytes": 3683840,
+      "sha256": "cfefd60d57288da8e390b3138efd33434600e6ace614d1d46afad1f498932308"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 6510080,
-      "sha256": "dbb52b51b44a7d014c63dd2ccb017710a2a00894e4cb66ad83400d1b76d4126b"
+      "bytes": 7170560,
+      "sha256": "dd283ffae0ef4aad8dce6974f3a28a51bf64e3b331c996ba9b6c8e6f04a0df6c"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 413,
-      "sha256": "e6dad27ed895528890dedbc87bc0014da1915a54eeedc68ec16ff115cb9ecba8"
+      "sha256": "bc26fe8e203ea34b6ca81631b0aaaf834be971f373d157d8024781be5ded3586"
     }
   ],
-  "upgrade_run": 50285325224,
-  "camera_raw": {
-    "formats": 10,
-    "originals": 1082,
-    "displayed": 1082,
-    "thumbnail": 1082,
-    "labelled_previews": 0,
-    "reference_sensor_arrays": 31,
-    "reference_sensor_arrays_qualified_in": "0.0.8.2"
-  },
   "compatibility": {
     "files": 2736,
     "bytes": 35712662275,
@@ -73,8 +56,8 @@
     "outcomes_matched": 2736,
     "totals": {
       "files": 2736,
-      "decoded": 2259,
-      "thumbnails": 2250,
+      "decoded": 2302,
+      "thumbnails": 2294,
       "preview": 8,
       "motion": 240,
       "frames": 12123
@@ -168,8 +151,8 @@
       },
       "avif": {
         "files": 100,
-        "decoded": 56,
-        "thumbnails": 55
+        "decoded": 99,
+        "thumbnails": 99
       },
       "jxl": {
         "files": 100,
@@ -213,89 +196,82 @@
       "originals": 164,
       "displayed": 152,
       "thumbnails": 162,
-      "display_median_us": 134.5,
-      "display_p90_us": 1229,
-      "thumbnail_median_us": 216.5,
-      "thumbnail_p90_us": 950
+      "display_median_us": 146.0,
+      "display_p90_us": 2737,
+      "thumbnail_median_us": 242.0,
+      "thumbnail_p90_us": 1764
     },
     "psb": {
       "files": 150,
       "originals": 50,
       "displayed": 142,
       "thumbnails": 144,
-      "display_median_us": 3608.0,
-      "display_p90_us": 7465,
-      "thumbnail_median_us": 3470.5,
-      "thumbnail_p90_us": 7346
+      "display_median_us": 4834.0,
+      "display_p90_us": 10919,
+      "thumbnail_median_us": 5280.0,
+      "thumbnail_p90_us": 12666
     },
     "exr": {
       "files": 252,
       "originals": 252,
       "displayed": 173,
       "thumbnails": 173,
-      "display_median_us": 3577,
-      "display_p90_us": 34363,
-      "thumbnail_median_us": 1200,
-      "thumbnail_p90_us": 23435
+      "display_median_us": 4007,
+      "display_p90_us": 38849,
+      "thumbnail_median_us": 1711,
+      "thumbnail_p90_us": 29598
     },
     "hdr": {
       "files": 115,
       "originals": 115,
       "displayed": 115,
       "thumbnails": 115,
-      "display_median_us": 11070,
-      "display_p90_us": 16621,
-      "thumbnail_median_us": 4546,
-      "thumbnail_p90_us": 7304
+      "display_median_us": 13825,
+      "display_p90_us": 20476,
+      "thumbnail_median_us": 5109,
+      "thumbnail_p90_us": 8217
     },
     "tga": {
       "files": 169,
       "originals": 69,
       "displayed": 167,
       "thumbnails": 167,
-      "display_median_us": 863,
-      "display_p90_us": 3309,
-      "thumbnail_median_us": 1492,
-      "thumbnail_p90_us": 4366
+      "display_median_us": 821,
+      "display_p90_us": 1619,
+      "thumbnail_median_us": 1494,
+      "thumbnail_p90_us": 2966
     },
     "dpx": {
       "files": 113,
       "originals": 13,
       "displayed": 109,
       "thumbnails": 109,
-      "display_median_us": 2846,
-      "display_p90_us": 8724,
-      "thumbnail_median_us": 3960,
-      "thumbnail_p90_us": 9401
+      "display_median_us": 3151,
+      "display_p90_us": 6190,
+      "thumbnail_median_us": 3945,
+      "thumbnail_p90_us": 6086
     },
     "cin": {
       "files": 108,
       "originals": 8,
       "displayed": 105,
       "thumbnails": 105,
-      "display_median_us": 6273,
-      "display_p90_us": 13163,
-      "thumbnail_median_us": 5005,
-      "thumbnail_p90_us": 9077
+      "display_median_us": 7481,
+      "display_p90_us": 12218,
+      "thumbnail_median_us": 5174,
+      "thumbnail_p90_us": 7937
     }
   },
-  "linux_instrumented_dng": 3,
-  "windows_focused": 23,
-  "windows_professional_and_png_com": 24,
-  "windows_upgrade_versions": 14,
-  "windows_heif_performance_cases": 12,
-  "windows_jpeg_recovery_com": 24,
-  "archive": {
-    "files": 30,
-    "display_results": 30,
-    "embedded_png": 1,
-    "thumbnail_requests": 90,
-    "originals_unchanged": true
+  "public_avif": {
+    "opened": 99,
+    "thumbnails": 99,
+    "files": 100,
+    "animated": 9,
+    "displayed_frames": 124,
+    "enhanced": 2
   },
-  "performance": {
-    "groups": 31,
-    "files": 62,
-    "rounds": 4,
-    "comparison": "tests/p5_measurements.csv"
-  }
+  "additional_camera_files": 43,
+  "additional_camera_extensions": 7,
+  "synthetic_jpeg_xr": 700,
+  "synthetic_avif_animations": 300
 }
