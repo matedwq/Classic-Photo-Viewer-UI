@@ -1,5 +1,15 @@
 # Classic Photo Viewer UI — development
 
+## 0.0.8.1 Stable — 2026-12-18
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.8.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/9cffd63024367335b22f75a72d91baba7e139c5557669200deb52dbce52f5906)
+
+Full-resolution Nikon D3 and Canon EOS 5DS / 5DS R support, faster Nikon
+thumbnails, bounded preview reads for large RAW files and fixes for
+JPEG, DNG, BMP, GIF, WebP, HEIC and AVIF. If development fails, the
+viewer can display a camera JPEG and identifies it in the window title.
+[Results, known limits and reproduction steps](docs/P4_2_1_COMPATIBILITY.md)
+
 ## 0.0.8 Stable — 2026-12-17
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.8) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/b04cea1eefbe4e9cbb7532eb737557403521e3e147fe5a7dd7b1bb82631d0d96)
