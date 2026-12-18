@@ -1,0 +1,109 @@
+#include "extra_formats.hpp"
+#include "image_decode.hpp"
+#include "thumbnail_decode.hpp"
+#include <iostream>
+#include <stdexcept>
+#include <string>
+namespace {
+using V = std::vector<std::uint8_t>;
+V text(const std::string &s) { return V(s.begin(), s.end()); }
+void put(V &b, unsigned i, unsigned v) {
+    for (unsigned j = 0; j < 4; ++j)
+        b.at(i + j) = std::uint8_t(v >> (8 * j));
+}
+void expect(const V &b, const V &pixels) {
+    auto im = cpv::decode_image(b);
+    auto t = cpv::decode_thumbnail(b, 128);
+    if (im.pixels != pixels || t.bitmap.width != im.width || t.bitmap.height != im.height)
+        throw std::runtime_error("Native raster mismatch");
+}
+} // namespace
+int main() {
+    V red{0, 0, 255, 255}, white{255, 255, 255, 255};
+    expect(text("P1\n2 1\n0 1"), {255, 255, 255, 255, 0, 0, 0, 255});
+    expect(text("P2\n# comment\n1 1\n65535\n65535"), white);
+    expect(text("P3 1 1 31 31 0 0"), red);
+    expect(text("P4\n1 1\n\x03"), white);
+    expect(text("P5\n1 1\n255\n\x20"), {32, 32, 32, 255});
+    auto ppm = text("P6\n1 1\n65535\n");
+    ppm.insert(ppm.end(), {255, 255, 0, 0, 0, 0});
+    expect(ppm, red);
+    auto pam = text("P7\nWIDTH 1\nHEIGHT 1\nDEPTH 2\nMAXVAL 255\nTUPLTYPE GRAYSCALE_ALPHA\nENDHDR\n");
+    pam.insert(pam.end(), {111, 77});
+    expect(pam, {111, 111, 111, 77});
+    auto pf = text("Pf\n1 1\n-1.0\n");
+    pf.insert(pf.end(), {0, 0, 128, 63});
+    expect(pf, white);
+    V pcx(128);
+    pcx[0] = 10;
+    pcx[1] = 5;
+    pcx[2] = 1;
+    pcx[3] = 8;
+    pcx[65] = 3;
+    pcx[66] = 2;
+    pcx.insert(pcx.end(), {194, 255, 196, 0});
+    expect(pcx, red);
+    V dcx(4100);
+    put(dcx, 0, 0x3ade68b1);
+    put(dcx, 4, 4100);
+    dcx.insert(dcx.end(), pcx.begin(), pcx.end());
+    expect(dcx, red);
+    V dib(44);
+    put(dib, 0, 40);
+    put(dib, 4, 1);
+    put(dib, 8, 1);
+    put(dib, 12, 0x180001);
+    dib[42] = 255;
+    expect(dib, red);
+    V icon(22);
+    icon[2] = 1;
+    icon[4] = 1;
+    icon[6] = icon[7] = 1;
+    icon[14] = 48;
+    icon[18] = 22;
+    dib[8] = 2;
+    icon.insert(icon.end(), dib.begin(), dib.end());
+    icon.resize(70);
+    expect(icon, red);
+    icon[2] = 2;
+    expect(icon, red);
+    V dds(136);
+    put(dds, 0, 0x20534444);
+    put(dds, 4, 124);
+    put(dds, 12, 1);
+    put(dds, 16, 1);
+    put(dds, 76, 32);
+    put(dds, 80, 4);
+    put(dds, 84, 0x31545844);
+    put(dds, 128, 0xf800);
+    expect(dds, red);
+    auto q = text("qoif");
+    q.insert(q.end(), {0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 254, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1});
+    expect(q, red);
+    auto ff = text("farbfeld");
+    ff.insert(ff.end(), {0, 0, 0, 1, 0, 0, 0, 1, 255, 255, 0, 0, 0, 0, 255, 255});
+    expect(ff, red);
+    V sun(34);
+    put(sun, 0, 0x956aa659);
+    sun[7] = sun[11] = sun[23] = 1;
+    sun[15] = 8;
+    sun[32] = 255;
+    expect(sun, white);
+    V sgi(513);
+    sgi[0] = 1;
+    sgi[1] = 218;
+    sgi[3] = sgi[5] = sgi[7] = sgi[9] = sgi[11] = 1;
+    sgi[512] = 255;
+    expect(sgi, white);
+    for (auto *sample : {&q, &ff, &pcx, &dcx, &dds, &pam, &ppm, &pf, &sgi, &sun}) {
+        for (std::size_t n = 0; n < sample->size(); ++n) {
+            try {
+                (void)cpv::decode_extra(std::span(*sample).first(n));
+            } catch (const std::runtime_error &) {
+                continue;
+            }
+            throw std::runtime_error("Unexpected success on truncated raster");
+        }
+    }
+    std::cout << "Extra formats, exact pixels, thumbnails and truncations PASS\n";
+}

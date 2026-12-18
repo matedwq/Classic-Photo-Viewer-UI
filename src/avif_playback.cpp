@@ -1,0 +1,193 @@
+#include "avif_playback.hpp"
+#include "av1_color.hpp"
+#include "avif_raster.hpp"
+#include "avif_transform.hpp"
+#include "heif_icc.hpp"
+#include <algorithm>
+#include <string_view>
+namespace cpv {
+namespace {
+using B = std::span<const std::uint8_t>;
+void require(bool ok) {
+    if (!ok)
+        throw AvifUnsupported("AVIF independent frame track required");
+}
+unsigned get(B b, size_t p) {
+    require(p <= b.size() && b.size() - p >= 4);
+    return fourcc(char(b[p]), char(b[p + 1]), char(b[p + 2]), char(b[p + 3]));
+}
+B child(B b, std::string_view type) {
+    unsigned count = 0;
+    B found;
+    while (!b.empty()) {
+        auto n = get(b, 0);
+        require(n >= 8 && n <= b.size() && ++count <= 4096);
+        if (get(b, 4) == fourcc(type[0], type[1], type[2], type[3])) {
+            require(!found.data());
+            found = b.subspan(8, n - 8);
+        }
+        b = b.subspan(n);
+    }
+    return found;
+}
+struct Track {
+    std::vector<B> samples;
+    std::vector<unsigned> delays;
+    bool repeat{};
+};
+// Common nonfragmented AVIS. Prefer the primary poster if decoding a
+// sample would require a reference picture, composition reordering or edits.
+Track read_track(B bytes, B trak, B media, B mdat) {
+    Track track;
+    auto mdhd = child(media, "mdhd");
+    require(!mdhd.empty() && mdhd[0] <= 1);
+    auto scale = get(mdhd, mdhd[0] ? 20 : 12);
+    require(scale != 0);
+    auto elst = child(child(trak, "edts"), "elst");
+    if (!elst.empty()) {
+        require(elst[0] <= 1 && get(elst, 4) == 1);
+        const auto offset = elst[0] ? 16u : 12u;
+        require(!get(elst, offset) && (!elst[0] || !get(elst, offset + 4)));
+        require(get(elst, offset + (elst[0] ? 8 : 4)) == 65536);
+        track.repeat = (elst[3] & 1) != 0;
+    }
+    auto table = child(child(media, "minf"), "stbl");
+    require(!child(table, "ctts").data());
+    auto desc = child(table, "stsd");
+    require(get(desc, 4) == 1 && get(desc, 12) == fourcc('a', 'v', '0', '1'));
+    auto sizes = child(table, "stsz"), times = child(table, "stts"), sync = child(table, "stss");
+    auto n = get(sizes, 8), fixed = get(sizes, 4);
+    require(n >= 2 && n <= 1024);
+    if (sync.data()) {
+        require(get(sync, 4) == n);
+        for (unsigned i = 0; i < n; ++i)
+            require(get(sync, 8 + 4 * i) == i + 1);
+    }
+    auto entries = get(times, 4);
+    require(entries <= n);
+    for (unsigned i = 0; i < entries; ++i) {
+        auto count = get(times, 8 + i * 8), delta = get(times, 12 + i * 8);
+        require(count && delta && count <= n - track.delays.size());
+        auto ms = (1000ULL * delta + scale / 2) / scale;
+        require(ms <= 3600000);
+        track.delays.insert(track.delays.end(), count, std::max(1u, unsigned(ms)));
+    }
+    require(track.delays.size() == n);
+    auto map = child(table, "stsc"), offsets = child(table, "stco");
+    unsigned chunks = get(offsets, 4), runs = get(map, 4);
+    require(chunks && chunks <= n && runs && runs <= chunks && get(map, 8) == 1);
+    unsigned run = 0;
+    auto start = size_t(mdat.data() - bytes.data());
+    for (unsigned j = 1; j <= chunks; ++j) {
+        if (run + 1 < runs && get(map, 20 + run * 12) == j)
+            ++run;
+        unsigned count = get(map, 12 + run * 12);
+        require(get(map, 16 + run * 12) == 1 && count && count <= n - track.samples.size());
+        size_t off = get(offsets, 4 + j * 4);
+        require(off >= start);
+        for (unsigned k = 0; k < count; ++k) {
+            auto len = fixed ? fixed : get(sizes, 12 + 4 * track.samples.size());
+            require(len && off <= start + mdat.size() && len <= start + mdat.size() - off);
+            track.samples.push_back(bytes.subspan(off, len));
+            off += len;
+        }
+    }
+    require(run + 1 == runs && track.samples.size() == n);
+    return track;
+}
+Av1NativeRaster key(B sample, const AvifImageInfo &info) {
+    bool seq = false, frame = false;
+    for (auto o : parse_av1_obus(sample)) {
+        require(o.type == 1 || o.type == 2 || o.type == 3 || o.type == 4 || o.type == 6 || o.type == 15);
+        if (o.type == 1) {
+            require(!seq);
+            seq = true;
+            auto s = parse_av1_sequence(sample.subspan(o.payload_offset, o.payload_size));
+            require(s.max_width == info.width && s.max_height == info.height && s.depth == info.depth);
+        }
+        if (o.type == 3 || o.type == 6) {
+            require(seq && !frame);
+            frame = true;
+        }
+    }
+    require(frame);
+    auto r = decode_av1_native_raster(sample);
+    require(r.planes[0].width == info.width && r.planes[0].height == info.height);
+    return r;
+}
+} // namespace
+bool avif_sequence(B b) {
+    if (b.size() < 12 || get(b, 4) != fourcc('f', 't', 'y', 'p'))
+        return false;
+    auto f = parse_bmff(b);
+    return f.sequence_brand && f.av1_brand;
+}
+AvifPlayback::AvifPlayback(B b) {
+    auto info = inspect_avif_for_display(b);
+    auto movie = child(b, "moov"), data = child(b, "mdat");
+    require(!data.empty());
+    Track color, alpha;
+    unsigned boxes = 0;
+    while (!movie.empty()) {
+        auto size = get(movie, 0);
+        require(++boxes <= 4096 && size >= 8 && size <= movie.size());
+        if (get(movie, 4) == fourcc('t', 'r', 'a', 'k')) {
+            auto trak = movie.subspan(8, size - 8), media = child(trak, "mdia");
+            auto kind = get(child(media, "hdlr"), 8);
+            if (kind == fourcc('p', 'i', 'c', 't') || kind == fourcc('v', 'i', 'd', 'e')) {
+                require(color.samples.empty());
+                color = read_track(b, trak, media, data);
+            } else if (kind == fourcc('a', 'u', 'x', 'v') && info.alpha) {
+                require(alpha.samples.empty());
+                alpha = read_track(b, trak, media, data);
+            }
+        }
+        movie = movie.subspan(size);
+    }
+    auto n = color.samples.size();
+    require(n && (!info.alpha || alpha.delays == color.delays) &&
+            std::uint64_t(info.width) * info.height * n <= 24 * 1024 * 1024);
+    delays_ = std::move(color.delays);
+    repeat_ = color.repeat;
+    auto graph = parse_heif_properties(b);
+    auto item = parse_avif_item(b, graph, info.primary_id);
+    std::uint64_t work = 0;
+    for (size_t i = 0; i < n; ++i) {
+        work += color.samples[i].size() + (info.alpha ? alpha.samples[i].size() : 0);
+        require(work <= 256 * 1024 * 1024);
+        auto raster = key(color.samples[i], info);
+        auto &s = raster.sequence;
+        require(s.mono == info.mono && s.sx == info.sx && s.sy == info.sy);
+        s.primaries = info.color.primaries;
+        s.transfer = info.color.transfer;
+        s.matrix = info.color.matrix;
+        s.full_range = info.color.full_range;
+        auto out = av1_to_bgra(raster, true);
+        for (auto &c : item.colors)
+            if (c.type == fourcc('p', 'r', 'o', 'f') || c.type == fourcc('r', 'I', 'C', 'C')) {
+                heif_icc_to_srgb(out, b, &c, 2, true);
+                break;
+            }
+        if (info.alpha) {
+            auto mask = key(alpha.samples[i], info);
+            require(mask.sequence.mono && mask.sequence.full_range);
+            apply_avif_alpha(out, mask.planes[0].samples, info.width, info.height, info.depth);
+        }
+        frames_.push_back(apply_avif_transforms(std::move(out), info.transforms));
+    }
+}
+bool AvifPlayback::advance() noexcept {
+    if (done_)
+        return false;
+    if (current_ + 1 == frames_.size()) {
+        ++loops_;
+        if (!repeat_) {
+            done_ = true;
+            return false;
+        }
+        current_ = 0;
+    } else
+        ++current_;
+    return true;
+}
+} // namespace cpv

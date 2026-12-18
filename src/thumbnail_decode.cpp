@@ -1,3 +1,4 @@
+#include "extra_formats.hpp"
 #include "j2k.hpp"
 #include "professional.hpp"
 #include "dng.hpp"
@@ -688,7 +689,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         info.format="TIFF";image=tiff_image(bytes,edge,limits,info);
     }else if(bytes.size()>=8&&starts(bytes.subspan(4),{'f','t','y','p'})){
         const auto container=parse_bmff(bytes);
-        if(container.sequence_brand||(!container.av1_brand&&!container.heif_brand))unsupported("Thumbnail BMFF codec/sequence scope");
+        if((container.sequence_brand&&!container.av1_brand)||(!container.av1_brand&&!container.heif_brand))unsupported("Thumbnail BMFF codec/sequence scope");
         info.orientation=1;info.path="bmff-native-primary";
         cancellation.check();
         if(container.av1_brand){
@@ -710,6 +711,11 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             if(host&&info.admitted_work_pixels>=512*1024)spare=host->try_acquire_spare();
             image=decode_heif_image(bytes,typed,selected,(!host||spare)?2u:1u);
         }
+    }else if(auto d=extra_info(bytes);!d.format.empty()){
+        info.format=d.format;info.path="native-raster";
+        info.source_width=d.width;info.source_height=d.height;
+        work(info.admitted_work_pixels,geometry(d.width,d.height,limits.source_pixels,limits),limits);
+        cancellation.check();image=decode_extra(bytes,edge);
     }else if(professional_signature(bytes)){
         auto d=professional_info(bytes);
         info.format=d.format;info.source_width=d.width;info.source_height=d.height;

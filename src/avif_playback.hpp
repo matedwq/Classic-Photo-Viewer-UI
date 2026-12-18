@@ -1,0 +1,21 @@
+#pragma once
+#include "bmp.hpp"
+namespace cpv {
+bool avif_sequence(std::span<const std::uint8_t>);
+class AvifPlayback {
+    std::vector<Image> frames_;
+    std::vector<unsigned> delays_;
+    std::size_t current_{};
+    std::uint64_t loops_{};
+    bool repeat_{}, done_{};
+
+  public:
+    explicit AvifPlayback(std::span<const std::uint8_t>);
+    const Image &image() const noexcept { return frames_[current_]; }
+    auto index() const noexcept { return current_; }
+    auto completed_plays() const noexcept { return loops_; }
+    bool finished() const noexcept { return done_; }
+    auto delay_ms() const noexcept { return delays_[current_]; }
+    bool advance() noexcept;
+};
+} // namespace cpv

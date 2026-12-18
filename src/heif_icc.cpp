@@ -73,7 +73,7 @@ std::uint8_t encode(double v){
     return lut[unsigned(std::clamp(v,0.,1.)*32768+.5)];
 }
 }
-void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned workers){
+void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned workers,bool allow_matrix_fallback){
     if(!profile)return;
     const auto& range=profile->profile;
     check(range.offset<=bytes.size()&&range.size<=bytes.size()-range.offset&&range.size<=4*1024*1024);
@@ -87,7 +87,7 @@ void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned wo
     for(unsigned i=0;i<n;++i){
         const unsigned base=132+12*i,tag=be(b,base),off=be(b,base+4),len=be(b,base+8);
         check(off>=132+12*n&&off%4==0&&off<=b.size()&&len>=8&&len<=b.size()-off);
-        check((tag>>8)!=(fourcc('A','2','B','0')>>8)&&(tag>>8)!=(fourcc('D','2','B','0')>>8));
+        if(!allow_matrix_fallback)check((tag>>8)!=(fourcc('A','2','B','0')>>8)&&(tag>>8)!=(fourcc('D','2','B','0')>>8));
         check(tags.emplace(tag,b.subspan(off,len)).second);
     }
     auto get=[&](unsigned tag){auto t=tags.find(tag);check(t!=tags.end());return t->second;};

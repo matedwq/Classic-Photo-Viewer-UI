@@ -1,3 +1,4 @@
+#include "extra_formats.hpp"
 #include "j2k.hpp"
 #include "professional.hpp"
 #include "dng.hpp"
@@ -95,13 +96,14 @@ Image decode_image(std::span<const std::uint8_t> b){
     // validates all brands and sizes before admitting a still HEIF/AVIF image.
     if(b.size()>=8&&b[4]=='f'&&b[5]=='t'&&b[6]=='y'&&b[7]=='p'){
         const auto container=parse_bmff(b);
-        if(container.sequence_brand)
+        if((container.sequence_brand&&!container.av1_brand))
             throw std::runtime_error("Unsupported HEIF/BMFF codec or sequence");
-        if(container.av1_brand)return decode_avif_image_primary(b);
+        if(container.av1_brand)return decode_avif_for_display(b);
         if(!container.heif_brand)
             throw std::runtime_error("Unsupported HEIF/BMFF codec or sequence");
         return decode_heif_image_primary(b);
     }
+    if(!extra_info(b).format.empty())return decode_extra(b);
     if(professional_signature(b))return decode_professional(b);
     throw std::runtime_error("Unsupported image signature");
 }

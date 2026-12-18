@@ -16,6 +16,10 @@ struct AvifImageInfo {
     AvifDisplayColor color;
     std::vector<HeifValue> transforms;
 };
+void remove_avif_depth_references(std::span<const std::uint8_t>,HeifProperties&);
+// Viewer policy accepts a sequence poster, nclx overrides and legacy muxers.
+AvifImageInfo inspect_avif_for_display(std::span<const std::uint8_t>);
+Image decode_avif_for_display(std::span<const std::uint8_t>);
 AvifImageInfo inspect_avif_image(std::span<const std::uint8_t> bytes);
 // Native still AVIF: direct av01 or flat grid, optionally with an independent
 // direct/flat-grid alpha layer. Compose native planes before global color

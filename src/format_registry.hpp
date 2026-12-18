@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,36> registered_formats{{
+inline constexpr std::array<RegisteredFormat,64> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -49,6 +49,34 @@ inline constexpr std::array<RegisteredFormat,36> registered_formats{{
     {L".cin",L"image/x-cineon",L"Cineon image",true},
     {L".jp2",L"image/jp2",L"JPEG 2000 image",true},
     {L".j2k",L"image/j2c",L"JPEG 2000 codestream",true},
+    {L".pcx",L"image/x-pcx",L"Paintbrush",true},
+    {L".dcx",L"image/x-dcx",L"Multipage Paintbrush",true},
+    {L".ico",L"image/x-icon",L"Windows icon",true},
+    {L".cur",L"image/x-win-bitmap",L"Windows cursor",true},
+    {L".icns",L"image/icns",L"Apple icon",true},
+    {L".dds",L"image/vnd-ms.dds",L"DirectDraw Surface",true},
+    {L".pbm",L"image/x-portable-bitmap",L"Portable bitmap",true},
+    {L".pgm",L"image/x-portable-graymap",L"Portable graymap",true},
+    {L".ppm",L"image/x-portable-pixmap",L"Portable pixmap",true},
+    {L".pnm",L"image/x-portable-anymap",L"Portable anymap",true},
+    {L".pam",L"image/x-portable-arbitrarymap",L"Portable arbitrary map",true},
+    {L".pfm",L"image/x-portable-floatmap",L"Portable float map",true},
+    {L".qoi",L"image/qoi",L"Quite OK Image",true},
+    {L".ff",L"image/x-farbfeld",L"farbfeld",true},
+    {L".ras",L"image/x-cmu-raster",L"Sun raster",true},
+    {L".sgi",L"image/sgi",L"SGI image",true},
+    {L".rgb",L"image/sgi",L"SGI RGB",true},
+    {L".rgba",L"image/sgi",L"SGI RGBA",true},
+    {L".bw",L"image/sgi",L"SGI grayscale",true},
+    {L".dib",L"image/bmp",L"Device-independent bitmap",true},
+    {L".jfif",L"image/jpeg",L"JPEG image",true},
+    {L".jpe",L"image/jpeg",L"JPEG image",true},
+    {L".j2c",L"image/j2c",L"JPEG 2000 codestream",true},
+    {L".jpc",L"image/j2c",L"JPEG 2000 codestream",true},
+    {L".avis",L"image/avif",L"AVIF sequence",true},
+    {L".av1",L"video/av1",L"AV1 key frame",true},
+    {L".obu",L"video/av1",L"AV1 low-overhead stream",true},
+    {L".ivf",L"video/x-ivf",L"AV1 IVF key frame",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     for(const auto& entry:registered_formats){

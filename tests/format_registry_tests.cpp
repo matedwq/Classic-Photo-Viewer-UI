@@ -29,12 +29,12 @@ int main(){
             if(!cpv::registered_extension(upper)||!cpv::registered_extension(item.extension))
                 throw std::runtime_error("registration/navigation mismatch");
         }
-        for(auto ext:{L"",L".",L"jpg",L".jpg.exe",L".avis",L".svg",L".raw",L".png ",L".png/"})
+        for(auto ext:{L"",L".",L"jpg",L".jpg.exe",L".svg",L".raw",L".png ",L".png/"})
             if(cpv::registered_extension(ext))throw std::runtime_error("unsupported extension admitted");
         const auto patterns=cpv::registered_patterns();
-        if(patterns!=L"*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.webp;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff;*.heic;*.heif;*.avif;*.jxl;*.dng;*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.psd;*.psb;*.exr;*.hdr;*.tga;*.dpx;*.cin;*.jp2;*.j2k")
+        if(patterns!=L"*.bmp;*.jpg;*.jpeg;*.png;*.apng;*.gif;*.webp;*.tif;*.tiff;*.btf;*.tf8;*.bigtiff;*.heic;*.heif;*.avif;*.jxl;*.dng;*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.psd;*.psb;*.exr;*.hdr;*.tga;*.dpx;*.cin;*.jp2;*.j2k;*.pcx;*.dcx;*.ico;*.cur;*.icns;*.dds;*.pbm;*.pgm;*.ppm;*.pnm;*.pam;*.pfm;*.qoi;*.ff;*.ras;*.sgi;*.rgb;*.rgba;*.bw;*.dib;*.jfif;*.jpe;*.j2c;*.jpc;*.avis;*.av1;*.obu;*.ivf")
             throw std::runtime_error("qualified file-picker scope changed");
-        std::cout<<"Format registry: 36 unique formats, mixed-case navigation and unsupported negatives PASS\n";
+        std::cout<<"Format registry: 64 unique formats, mixed-case navigation and unsupported negatives PASS\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

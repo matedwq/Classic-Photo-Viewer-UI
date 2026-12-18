@@ -40,7 +40,7 @@ Av1Config parse_av1_config(Bytes b){
 static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uint32_t id,
     bool graph_scope,bool opacity){
     const auto file=parse_bmff(b);
-    if(!file.av1_brand||file.sequence_brand||file.top.empty()||file.top.front().type!=fourcc('f','t','y','p'))
+    if(!file.av1_brand||(!graph_scope&&file.sequence_brand)||file.top.empty()||file.top.front().type!=fourcc('f','t','y','p'))
         unsupported("AVIF still brand/first ftyp required");
     const auto* item=graph.items.find(id);
     if(!item||!item->located||(!graph_scope&&item->hidden))bad("AVIF primary unavailable");
@@ -55,7 +55,16 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
         const auto& box=graph.properties.at(a.property_index-1);
         if(box.type==config_type){
             if(config)bad("AVIF duplicate av1C");
-            config=true;out.config=parse_av1_config(b.subspan(box.payload_offset,box.payload_size));continue;
+            config=true;
+            auto payload=b.subspan(box.payload_offset,box.payload_size);
+            // Older writers include a zero length temporal delimiter in configOBUs.
+            if(graph_scope&&payload.size()>6&&payload[4]==0x12&&!payload[5]&&payload[6]==0x0a){
+                if(payload.size()>65550)bad("AVIF legacy config size");
+                std::vector<std::uint8_t> normalized(payload.begin(),payload.end());
+                normalized.erase(normalized.begin()+4,normalized.begin()+6);
+                out.config=parse_av1_config(normalized);
+            }else out.config=parse_av1_config(payload);
+            continue;
         }
         const auto type=box.type;
         if(type==fourcc('a','1','o','p')||type==fourcc('l','s','e','l')||type==fourcc('a','1','l','x'))

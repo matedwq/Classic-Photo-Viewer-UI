@@ -16,5 +16,6 @@ Samples transform(const Block& c);
 Samples reduced(const Block& c,unsigned denominator);
 // Internal kernel, called only after CPUID/XGETBV verification.
 // Input basis is transposed: [frequency][sample].
+Samples avx512_kernel(const Block& c,const Basis& transposed);
 Samples avx2_kernel(const Block& c,const Basis& transposed);
 }

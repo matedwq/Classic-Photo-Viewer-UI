@@ -1,0 +1,731 @@
+#include "extra_formats.hpp"
+#include "av1_color.hpp"
+#include "av1_obu.hpp"
+#include "j2k.hpp"
+#include "png.hpp"
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <charconv>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+
+namespace cpv {
+namespace {
+using B = std::span<const std::uint8_t>;
+using P = std::array<std::uint8_t, 4>;
+using U = std::uint32_t;
+using byte = std::uint8_t;
+using S = std::string_view;
+void check(bool ok) {
+    if (!ok)
+        throw std::runtime_error("Invalid or unsupported raster data");
+}
+B slice(B b, size_t off, size_t size) {
+    check(off <= b.size() && size <= b.size() - off);
+    return b.subspan(off, size);
+}
+bool is(B b, S name) { return b.size() >= name.size() && !std::memcmp(b.data(), name.data(), name.size()); }
+U le(B b, size_t pos, unsigned n = 4) {
+    auto a = slice(b, pos, n);
+    U v = 0;
+    for (unsigned i = 0; i < n; i++)
+        v |= U(a[i]) << (8 * i);
+    return v;
+}
+U be(B b, size_t pos, unsigned n = 4) {
+    U v = 0;
+    for (auto a : slice(b, pos, n))
+        v = v * 256 + a;
+    return v;
+}
+struct Reader {
+    B b;
+    size_t pos{};
+    byte take() {
+        check(pos < b.size());
+        return b[pos++];
+    }
+    bool ws() { return pos < b.size() && (b[pos] == 32 || (b[pos] >= 9 && b[pos] <= 13)); }
+    S token(bool bit=false) {
+        while (true) {
+            while (ws())
+                ++pos;
+            check(pos < b.size());
+            if (b[pos] != '#')
+                break;
+            while (pos < b.size() && b[pos] != 10 && b[pos] != 13)
+                ++pos;
+        }
+        auto start = pos;
+        if(bit)++pos;
+        else while (pos < b.size() && !ws() && b[pos] != '#')
+            ++pos;
+        check(pos > start && pos - start <= 128);
+        return {reinterpret_cast<const char *>(b.data() + start), pos - start};
+    }
+    U number(bool bit=false) {
+        auto s = token(bit);
+        U n = 0;
+        auto r = std::from_chars(s.data(), s.data() + s.size(), n);
+        check(r.ec == std::errc{} && r.ptr == s.data() + s.size());
+        return n;
+    }
+    void separator() {
+        check(ws());
+        if (take() == 13 && pos < b.size() && b[pos] == 10)
+            ++pos;
+    }
+};
+struct Output {
+    ExtraImageInfo info;
+    Image im;
+    bool decode;
+    unsigned edge;
+    bool init(S name, U w, U h) {
+        check(w && h && w <= 65536 && h <= 65536 && std::uint64_t(w) * h <= 64 * 1024 * 1024);
+        info = {name, w, h};
+        return decode;
+    }
+    void allocate() { im = {info.width, info.height, std::vector<byte>(size_t(info.width) * info.height * 4)}; }
+    void put(size_t i, P pixel) { std::memcpy(im.pixels.data() + 4 * i, pixel.data(), 4); }
+};
+byte scale(unsigned n, unsigned max) {
+    check(n <= max);
+    return byte((n * 255 + max / 2) / max);
+}
+void netpbm(B b, Output &o) {
+    Reader r{b, 2};
+    auto type = b[1];
+    bool floating = type == 'F' || type == 'f';
+    U w = 0, h = 0, m = 0, c = 1;
+    float factor = 1;
+    if (type == '7') {
+        for (unsigned i = 0;; ++i) {
+            check(i < 32);
+            auto key = r.token();
+            if (key == "ENDHDR")
+                break;
+            if (key == "WIDTH")
+                w = r.number();
+            else if (key == "HEIGHT")
+                h = r.number();
+            else if (key == "DEPTH")
+                c = r.number();
+            else if (key == "MAXVAL")
+                m = r.number();
+            else if (key == "TUPLTYPE") {
+                auto v = r.token();
+                check(v == "RGB" || v == "RGB_ALPHA" || v == "GRAYSCALE" || v == "GRAYSCALE_ALPHA" ||
+                      v == "BLACKANDWHITE" || v == "BLACKANDWHITE_ALPHA");
+            } else
+                check(false);
+        }
+    } else {
+        w = r.number();
+        h = r.number();
+        if (floating) {
+            auto s = r.token();
+            auto v = std::from_chars(s.data(), s.data() + s.size(), factor);
+            check(v.ec == std::errc{} && v.ptr == s.data() + s.size() && std::isfinite(factor) && factor != 0);
+            m = 1;
+            c = type == 'F' ? 3 : 1;
+        } else {
+            m = type == '1' || type == '4' ? 1 : r.number();
+            if (type == '3' || type == '6')
+                c = 3;
+        }
+    }
+    check(m && m <= 65535 && c && c <= 4);
+    if (!o.init(floating                     ? "PFM"
+                : type == '7'                ? "PAM"
+                : type == '1' || type == '4' ? "PBM"
+                : c == 1                     ? "PGM"
+                                             : "PPM",
+                w, h))
+        return;
+    const bool ascii = type <= '3';
+    if (!ascii) {
+        r.separator();
+        (void)slice(b, r.pos,
+                    type == '4' ? size_t((w + 7) / 8) * h
+                                : size_t(w) * h * c *
+                                      (floating  ? 4
+                                       : m > 255 ? 2
+                                                 : 1));
+    }
+    o.allocate();
+    auto sample = [&]() -> byte {
+        if (floating) {
+            auto v = std::bit_cast<float>(factor < 0 ? le(b, r.pos) : be(b, r.pos));
+            r.pos += 4;
+            check(std::isfinite(v));
+            auto t = std::clamp(double(v) * std::abs(factor), 0., 1.);
+            return byte(255 * (t <= .0031308 ? t * 12.92 : 1.055 * std::pow(t, 1. / 2.4) - .055) + .5);
+        }
+        if (ascii)
+            return scale(r.number(type=='1'), m);
+        U a = r.take();
+        if (m > 255)
+            a = a * 256 + r.take();
+        return scale(a, m);
+    };
+    for (U y = 0; y < h; y++) {
+        byte bits = 0;
+        for (U x = 0; x < w; x++) {
+            P p{0, 0, 0, 255};
+            if (type == '4') {
+                if (!(x % 8))
+                    bits = r.take();
+                p[0] = p[1] = p[2] = bits & (128 >> (x % 8)) ? 0 : 255;
+            } else {
+                if (c >= 3) {
+                    p[2] = sample();
+                    p[1] = sample();
+                    p[0] = sample();
+                } else
+                    p[0] = p[1] = p[2] = type == '1' ? byte(255 - sample()) : sample();
+                if (!(c & 1))
+                    p[3] = sample();
+            }
+            o.put(size_t(floating ? h - 1 - y : y) * w + x, p);
+        }
+    }
+}
+void pcx(B b, Output &o, bool dcx) {
+    if (dcx) {
+        auto offset = le(b, 4), end = le(b, 8);
+        check(offset >= 4100 && offset < b.size() && (!end || end > offset));
+        b = slice(b, offset, (end ? end : b.size()) - offset);
+    }
+    check(b.size() >= 128 && b[0] == 10 && b[2] <= 1);
+    U w = le(b, 8, 2) + 1 - le(b, 4, 2), h = le(b, 10, 2) + 1 - le(b, 6, 2), bits = b[3], planes = b[65],
+      stride = le(b, 66, 2);
+    check((bits == 1 || bits == 2 || bits == 4 || bits == 8) && planes && planes <= 4 &&
+          (bits * planes <= 4 || (bits == 8 && (planes == 1 || planes == 3 || planes == 4))));
+    // Some encoders round the row to a multiple of four bytes.
+    // If the declared stride cannot fit the visible samples, use the
+    // minimum even pitch and still require complete RLE output.
+    if(stride<(w*bits+7)/8&&w<=65536)stride=((w*bits+15)/16)*2;
+    check(stride >= (w * bits + 7) / 8 && std::uint64_t(stride) * planes * h <= 256 * 1024 * 1024);
+    if (!o.init(dcx ? "DCX" : "PCX", w, h))
+        return;
+    B pal = b.subspan(16, 48);
+    if (bits == 8 && planes == 1) {
+        pal = {};
+        if (b.size() >= 897 && b[b.size() - 769] == 12) {
+            pal = b.last(768);
+            b = b.first(b.size() - 769);
+        }
+    }
+    if (bits == 1 && planes == 1 && std::equal(pal.begin(), pal.begin() + 3, pal.begin() + 3))
+        pal = {};
+    o.allocate();
+    Reader r{b, 128};
+    std::vector<byte> line(stride * planes);
+    unsigned run = 0;
+    byte value = 0;
+    for (U y = 0; y < h; y++) {
+        for (auto &a : line) {
+            if (!run) {
+                value = r.take();
+                run = 1;
+                if (b[2] && value >= 192) {
+                    run = value & 63;
+                    check(run != 0);
+                    value = r.take();
+                }
+            }
+            a = value;
+            --run;
+        }
+        for (U x = 0; x < w; x++) {
+            P p{0, 0, 0, 255};
+            if (bits == 8 && planes >= 3) {
+                p = {line[x + 2 * stride], line[x + stride], line[x],
+                     byte(planes == 4 ? line[x + 3 * stride] : 255)};
+            } else {
+                U index = 0;
+                for (U j = 0; j < planes; j++)
+                    index |= ((line[j * stride + x * bits / 8] >> (8 - bits - x * bits % 8)) & ((1u << bits) - 1))
+                             << (bits * j);
+                if (pal.empty())
+                    p[0] = p[1] = p[2] = scale(index, (1u << bits) - 1);
+                else
+                    for (U j = 0; j < 3; j++)
+                        p[2 - j] = pal[3 * index + j];
+            }
+            o.put(size_t(y) * w + x, p);
+        }
+    }
+    check(!run);
+}
+void qoi(B b, Output &o) {
+    check(b.size() >= 22 && (b[12] == 3 || b[12] == 4) && b[13] <= 1);
+    U w = be(b, 4), h = be(b, 8);
+    if (!o.init("QOI", w, h))
+        return;
+    check(be(b, b.size() - 8) == 0 && be(b, b.size() - 4) == 1);
+    o.allocate();
+    Reader r{b.first(b.size() - 8), 14};
+    P p{0, 0, 0, 255};
+    std::array<P, 64> hash{};
+    for (size_t i = 0; i < size_t(w) * h;) {
+        unsigned a = r.take(), count = 1;
+        if (a >= 254) {
+            p[2] = r.take();
+            p[1] = r.take();
+            p[0] = r.take();
+            if (a == 255)
+                p[3] = r.take();
+        } else if (a >= 192)
+            count = a - 191;
+        else if (a >= 128) {
+            int dg = int(a) - 160, v = r.take();
+            p[2] = byte(p[2] + dg + (v >> 4) - 8);
+            p[1] = byte(p[1] + dg);
+            p[0] = byte(p[0] + dg + (v & 15) - 8);
+        } else if (a >= 64) {
+            for (U j = 0; j < 3; ++j)
+                p[j] = byte(p[j] + ((a >> (2 * j)) & 3) - 2);
+        } else
+            p = hash[a];
+        hash[(3 * p[2] + 5 * p[1] + 7 * p[0] + 11 * p[3]) % 64] = p;
+        check(count <= size_t(w) * h - i);
+        while (count--)
+            o.put(i++, p);
+    }
+    check(r.pos == r.b.size());
+}
+void icon(B b, Output &o) {
+    U n = le(b, 4, 2);
+    check(n && n <= 1024);
+    (void)slice(b, 6, 16 * n);
+    U score = 0, w = 0, h = 0;
+    B data;
+    for (U i = 0; i < n; i++) {
+        auto e = b.subspan(6 + i * 16, 16);
+        auto size = le(e, 8), off = le(e, 12);
+        // Old single-cursor writers count just the XOR plane. DIB and
+        // mask bounds remain mandatory against the sole remaining entry.
+        if(b[2]==2&&n==1&&off<b.size()&&size&&size<40)size=U(b.size()-off);
+        if (!size || off < 6 + n * 16 || off > b.size() || size > b.size() - off)
+            continue;
+        U x = e[0] ? e[0] : 256, y = e[1] ? e[1] : 256;
+        auto rank = x * y * 256 + (b[2] == 1 ? std::min(64u, le(e, 6, 2)) : 0);
+        if (rank > score) {
+            w = x;
+            h = y;
+            score = rank;
+            data = b.subspan(off, size);
+        }
+    }
+    if (!o.init(b[2] == 1 ? "ICO" : "CUR", w, h))
+        return;
+    if (has_png_signature(data)) {
+        check(be(data, 16) == w && be(data, 20) == h && png_display_height(data) == h);
+        o.im = decode_png(data);
+        return;
+    }
+    U header = le(data, 0), bits = le(data, 14, 2);
+    check(header >= 40 && header <= 124 && le(data, 4) == w && le(data, 8) == 2 * h && le(data, 12, 2) == 1 &&
+          !le(data, 16));
+    check(bits == 1 || bits == 4 || bits == 8 || bits == 24 || bits == 32);
+    U colors = le(data, 32);
+    if (!colors && bits <= 8)
+        colors = 1u << bits;
+    check(colors <= 256);
+    U stride = ((w * bits + 31) / 32) * 4, maskStride = ((w + 31) / 32) * 4;
+    auto pal = slice(data, header, colors * 4), pixels = slice(data, header + colors * 4, h * stride);
+    auto mask = data.subspan(header + colors * 4 + h * stride);
+    o.allocate();
+    bool alpha = false;
+    for (U y = 0; y < h; ++y)
+        for (U x = 0; x < w; ++x) {
+            auto row = pixels.subspan((h - 1 - y) * stride, stride);
+            P p{0, 0, 0, 255};
+            if (bits <= 8) {
+                U k = (row[x * bits / 8] >> (8 - bits - x * bits % 8)) & ((1u << bits) - 1);
+                check(k < colors);
+                std::memcpy(p.data(), pal.data() + 4 * k, 3);
+            } else {
+                std::memcpy(p.data(), row.data() + x * (bits / 8), bits / 8);
+                alpha |= bits == 32 && p[3] != 0;
+            }
+            o.put(y * w + x, p);
+        }
+    if (!alpha) {
+        check(mask.size() >= maskStride * h || bits == 32);
+        for (U y = 0; y < h; ++y)
+            for (U x = 0; x < w; ++x)
+                o.im.pixels[(y * w + x) * 4 + 3] =
+                    mask.size() >= maskStride * h && (mask[(h - 1 - y) * maskStride + x / 8] & (128 >> (x % 8)))
+                        ? 0
+                        : 255;
+    }
+}
+void icns(B b, Output &o) {
+    check(be(b, 4) == b.size());
+    b = b.subspan(8);
+    B best;
+    U width = 0, count = 0;
+    while (!b.empty()) {
+        auto n = be(b, 4);
+        check(n >= 8 && n <= b.size() && ++count <= 1024);
+        auto payload = b.subspan(8, n - 8);
+        b = b.subspan(n);
+        U w = 0, h = 0;
+        if (has_png_signature(payload)) {
+            w = be(payload, 16);
+            h = be(payload, 20);
+        } else if (has_j2k_signature(payload)) {
+            auto size = j2k_size(payload);
+            w = size.first;
+            h = size.second;
+        }
+        if (w == h && w <= 1024 && w > width) {
+            width = w;
+            best = payload;
+        }
+    }
+    if (o.init("ICNS", width, width)) {
+        if (has_png_signature(best)) {
+            check(png_display_height(best) == width);
+            o.im = decode_png(best);
+        } else
+            o.im = decode_j2k(best, o.edge);
+    }
+}
+P rgb565(U v) {
+    U b = v & 31, g = (v >> 5) & 63, r = v >> 11;
+    return {byte((b << 3) | (b >> 2)), byte((g << 2) | (g >> 4)), byte((r << 3) | (r >> 2)), 255};
+}
+std::array<byte, 16> bc4(B block) {
+    std::array<byte, 8> t{block[0], block[1], 0, 0, 0, 0, 0, 255};
+    unsigned n = t[0] > t[1] ? 7 : 5;
+    for (U j = 1; j < n; ++j)
+        t[j + 1] = byte(((n - j) * t[0] + j * t[1]) / n);
+    std::array<byte, 16> out;
+    for (U i = 0; i < 16; ++i)
+        out[i] = t[(le(block, 2 + 3 * i / 8, 3 * i / 8 == 5 ? 1 : 2) >> (3 * i % 8)) & 7];
+    return out;
+}
+void dds(B b, Output &o) {
+    check(le(b, 4) == 124 && le(b, 76) == 32);
+    auto w = le(b, 16), h = le(b, 12), flags = le(b, 80), bits = le(b, 88);
+    unsigned bc = 0;
+    size_t offset = 128;
+    U masks[]{le(b, 100), le(b, 96), le(b, 92), (flags & 1) ? le(b, 104) : 0};
+    if (flags & 4) {
+        auto code = slice(b, 84, 4);
+        if (is(code, "DXT1"))
+            bc = 1;
+        else if (is(code, "DXT3"))
+            bc = 2;
+        else if (is(code, "DXT5"))
+            bc = 3;
+        else if (is(code, "ATI1") || is(code, "BC4U"))
+            bc = 4;
+        else if (is(code, "ATI2") || is(code, "BC5U"))
+            bc = 5;
+        else if (is(code, "DX10")) {
+            auto dx = le(b, 128);
+            offset += 20;
+            check((le(b, 132) == 3 || !le(b, 132)) && (le(b, 144) & 7) != 2);
+            if (dx == 70 || dx == 71 || dx == 72)
+                bc = 1;
+            else if (dx == 73 || dx == 74 || dx == 75)
+                bc = 2;
+            else if (dx == 76 || dx == 77 || dx == 78)
+                bc = 3;
+            else if (dx == 79 || dx == 80)
+                bc = 4;
+            else if (dx == 82 || dx == 83)
+                bc = 5;
+            else {
+                check(dx == 28 || dx == 29 || dx == 87 || dx == 91 || dx == 88 || dx == 93);
+                bits = 32;
+                masks[0] = dx < 30 ? 0xff0000 : 255;
+                masks[1] = 0xff00;
+                masks[2] = dx < 30 ? 255 : 0xff0000;
+                masks[3] = (dx == 88 || dx == 93) ? 0 : 0xff000000;
+            }
+        } else
+            check(false);
+    } else if((flags&0x20000)&&bits==8&&masks[2]==255){
+        if(!o.init("DDS",w,h))return;
+        U pitch=(le(b,8)&8)?le(b,20):w;check(pitch>=w);
+        auto samples=slice(b,128,size_t(h)*pitch);o.allocate();
+        for(U y=0;y<h;y++)for(U x=0;x<w;x++){
+            auto a=samples[size_t(y)*pitch+x];o.put(size_t(y)*w+x,{a,a,a,255});
+        }
+        return;
+    } else check((flags & 64) != 0);
+    if (!o.init("DDS", w, h))
+        return;
+    if (!bc) {
+        check((bits == 16 || bits == 24 || bits == 32) && masks[0] && masks[1] && masks[2]);
+        U pitch = (le(b, 8) & 8) ? le(b, 20) : w * (bits / 8);
+        check(pitch >= w * (bits / 8));
+        auto data = slice(b, offset, size_t(pitch) * h);
+        U shifts[4]{}, maxima[4]{}, used = 0;
+        for (U i = 0; i < 4; i++)
+            if (masks[i]) {
+                shifts[i] = std::countr_zero(masks[i]);
+                maxima[i] = masks[i] >> shifts[i];
+                check(maxima[i] <= 65535 && !(maxima[i] & (maxima[i] + 1)) && !(used & masks[i]));
+                used |= masks[i];
+            }
+        o.allocate();
+        for (U y = 0; y < h; y++)
+            for (U x = 0; x < w; x++) {
+                auto v = le(data, size_t(pitch) * y + x * (bits / 8), bits / 8);
+                P p{0, 0, 0, 255};
+                for (U i = 0; i < 4; i++)
+                    if (masks[i])
+                        p[i] = scale((v & masks[i]) >> shifts[i], maxima[i]);
+                o.put(size_t(y) * w + x, p);
+            }
+        return;
+    }
+    U bytes = bc == 1 || bc == 4 ? 8 : 16;
+    auto data = slice(b, offset, size_t((w + 3) / 4) * ((h + 3) / 4) * bytes);
+    o.allocate();
+    for (U y = 0; y < h; y += 4)
+        for (U x = 0; x < w; x += 4) {
+            auto block = data.first(bytes);
+            data = data.subspan(bytes);
+            std::array<P, 4> pal{};
+            auto color = block.last(8);
+            auto a = le(color, 0, 2), z = le(color, 2, 2), indices = le(color, 4);
+            pal[0] = rgb565(a);
+            pal[1] = rgb565(z);
+            if (bc != 1 || a > z) {
+                for (unsigned j = 0; j < 4; j++) {
+                    pal[2][j] = byte((2 * pal[0][j] + pal[1][j]) / 3);
+                    pal[3][j] = byte((pal[0][j] + 2 * pal[1][j]) / 3);
+                }
+            } else
+                for (unsigned j = 0; j < 4; j++)
+                    pal[2][j] = byte((pal[0][j] + pal[1][j]) / 2);
+            std::array<byte, 16> first{}, second{};
+            if (bc >= 3)
+                first = bc4(block.first(8));
+            if (bc == 5)
+                second = bc4(color);
+            for (U j = 0; j < 16; j++) {
+                U u = x + j % 4, v = y + j / 4;
+                if (u >= w || v >= h)
+                    continue;
+                P p = pal[(indices >> (2 * j)) & 3];
+                if (bc == 2)
+                    p[3] = byte(((block[j / 2] >> (4 * (j % 2))) & 15) * 17);
+                if (bc == 3)
+                    p[3] = first[j];
+                if (bc >= 4)
+                    p = {0, second[j], first[j], 255};
+                o.put(size_t(v) * w + u, p);
+            }
+        }
+}
+void av1(B b, Output &o, bool ivf) {
+    if (ivf) {
+        check(le(b, 4, 2) == 0 && le(b, 6, 2) == 32 && is(slice(b, 8, 4), "AV01"));
+        b = slice(b, 44, le(b, 32));
+    }
+    Av1Sequence s{};
+    Av1FramePrefix frame{};
+    bool header = false, found = false;
+    for (auto obu : parse_av1_obus(b)) {
+        if (found && (obu.type == 1 || obu.type == 2 || obu.type == 3 || obu.type == 6)) {
+            b = b.first(obu.offset);
+            break;
+        }
+        auto payload = b.subspan(obu.payload_offset, obu.payload_size);
+        if (obu.type == 1) {
+            check(!header);
+            s = parse_av1_sequence(payload);
+            header = true;
+        }
+        if (obu.type == 3 || obu.type == 6) {
+            check(header);
+            frame = parse_av1_frame_prefix(payload, s);
+            found = true;
+        }
+    }
+    check(found);
+    if (o.init(ivf ? "IVF/AV1" : "AV1", frame.upscaled_width, frame.height))
+        o.im = av1_to_bgra(decode_av1_native_raster(b), true);
+}
+void dib(B b, Output &o) {
+    U size = le(b, 0), w = le(b, 4), h = le(b, 8), bits = le(b, 14, 2), mode = le(b, 16), entries = le(b, 32);
+    if (h >> 31)
+        h = 0 - h;
+    if (!o.init("DIB", w, h))
+        return;
+    if (bits <= 8 && !entries)
+        entries = 1u << bits;
+    size_t off = 14 + size + size_t(entries) * 4;
+    if (size == 40 && (mode == 3 || mode == 6))
+        off += mode == 6 ? 16 : 12;
+    check(off <= b.size() + 14);
+    std::vector<byte> file(14 + b.size());
+    file[0] = 'B';
+    file[1] = 'M';
+    for (unsigned i = 0; i < 4; i++) {
+        file[2 + i] = byte(file.size() >> (8 * i));
+        file[10 + i] = byte(off >> (8 * i));
+    }
+    std::copy(b.begin(), b.end(), file.begin() + 14);
+    o.im = decode_bmp(file);
+}
+void sun(B b, Output &o) {
+    U w = be(b, 4), h = be(b, 8), bits = be(b, 12), mode = be(b, 20), map = be(b, 24), size = be(b, 28);
+    check((bits == 1 || bits == 8 || bits == 24 || bits == 32) && mode <= 3 &&
+          ((!map && !size) || (map == 1 && bits <= 8 && size && size % 3 == 0 && size <= 768)));
+    if (!o.init("RAS", w, h))
+        return;
+    auto pal = slice(b, 32, size);
+    Reader data{b, 32 + size};
+    U run = 0;
+    byte value = 0;
+    U pitch = ((w * bits + 15) / 16) * 2;
+    std::vector<byte> row(pitch);
+    o.allocate();
+    for (U y = 0; y < h; y++) {
+        for (auto &a : row) {
+            if (run)
+                --run;
+            else {
+                value = data.take();
+                if (mode == 2 && value == 128) {
+                    run = data.take();
+                    if (run)
+                        value = data.take();
+                }
+            }
+            a = value;
+        }
+        for (U x = 0; x < w; x++) {
+            P p{0, 0, 0, 255};
+            if (bits <= 8) {
+                U i = bits == 8 ? row[x] : ((row[x / 8] >> (7 - x % 8)) & 1);
+                if (size) {
+                    check(i < size / 3);
+                    for (U j = 0; j < 3; j++)
+                        p[2 - j] = pal[j * (size / 3) + i];
+                } else
+                    p[0] = p[1] = p[2] = byte(bits == 1 ? 255 - 255 * i : i);
+            } else {
+                auto ptr = row.data() + x * (bits / 8) + (bits == 32 ? 1 : 0);
+                std::memcpy(p.data(), ptr, 3);
+                if (mode == 3)
+                    std::swap(p[0], p[2]);
+            }
+            o.put(size_t(y) * w + x, p);
+        }
+    }
+    check(!run);
+}
+void sgi(B b, Output &o) {
+    U w = be(b, 6, 2), h = be(b, 8, 2), channels = be(b, 10, 2), size = b[3];
+    check(b[2] <= 1 && (size == 1 || size == 2) && channels && channels <= 4 && be(b, 104) == 0 &&
+          b.size() >= 512);
+    if (!o.init("SGI", w, h))
+        return;
+    o.allocate();
+    for (U c = 0; c < channels; c++)
+        for (U y = 0; y < h; y++) {
+            size_t index = size_t(c) * h + y;
+            B line = b[2] ? slice(b, be(b, 512 + 4 * index), be(b, 512 + 4 * (index + channels * h)))
+                          : slice(b, 512 + index * w * size, w * size);
+            size_t pos = 0;
+            auto next = [&]() {
+                auto v = be(line, pos, size);
+                pos += size;
+                return v;
+            };
+            auto sample = [&]() { return scale(next(), size == 1 ? 255 : 65535); };
+            auto p = o.im.pixels.data() + size_t(h - 1 - y) * w * 4;
+            U x = 0;
+            while (x < w) {
+                U code = b[2] ? next() : 128, n = b[2] ? code & 127 : w;
+                check(n && n <= w - x);
+                byte v = 0;
+                if (!(code & 128))
+                    v = sample();
+                for (U j = 0; j < n; j++, x++, p += 4) {
+                    if (code & 128)
+                        v = sample();
+                    if (!c)
+                        p[3] = 255;
+                    if (channels < 3) {
+                        if (!c)
+                            p[0] = p[1] = p[2] = v;
+                        else
+                            p[3] = v;
+                    } else
+                        p[c == 3 ? 3 : 2 - c] = v;
+                }
+            }
+            if (b[2])
+                check(!next());
+        }
+}
+void read(B b, Output &o) {
+    if (b.size() < 4)
+        return;
+    check(b.size() <= 256 * 1024 * 1024);
+    if (be(b, 0) == 0x59a66a95)
+        sun(b, o);
+    else if (be(b, 0, 2) == 474 && b.size() >= 512 && b[2] <= 1)
+        sgi(b, o);
+    else if (b.size() >= 40 &&
+             (le(b, 0) == 40 || le(b, 0) == 52 || le(b, 0) == 56 || le(b, 0) == 108 || le(b, 0) == 124) &&
+             le(b, 12, 2) == 1)
+        dib(b, o);
+    else if (is(b, "DDS "))
+        dds(b, o);
+    else if (is(b, "qoif"))
+        qoi(b, o);
+    else if (is(b, "icns"))
+        icns(b, o);
+    else if (is(b, "farbfeld")) {
+        auto w = be(b, 8), h = be(b, 12);
+        if (o.init("farbfeld", w, h)) {
+            auto pixels = slice(b, 16, size_t(w) * h * 8);
+            o.allocate();
+            for (size_t i = 0; i < pixels.size() / 8; i++) {
+                auto channel = [&](U j) { return scale(be(pixels, i * 8 + 2 * j, 2), 65535); };
+                o.put(i, {channel(2), channel(1), channel(0), channel(3)});
+            }
+        }
+    } else if (b[0] == 'P' && ((b[1] >= '1' && b[1] <= '7') || b[1] == 'F' || b[1] == 'f') && Reader{b, 2}.ws())
+        netpbm(b, o);
+    else if (le(b, 0) == 0x3ade68b1)
+        pcx(b, o, true);
+    else if (b[0] == 10 && b[1] <= 5 && b[2] <= 1 && (b[3] == 1 || b[3] == 2 || b[3] == 4 || b[3] == 8) &&
+             b.size() >= 128 && b[64] == 0 && b[65] && b[65] <= 4)
+        pcx(b, o, false);
+    else if ((le(b, 0) == 65536 || le(b, 0) == 131072) && b.size() >= 22 && le(b, 4, 2) && b[9] == 0 &&
+             le(b, 18) >= 22 && le(b, 18) < b.size())
+        icon(b, o);
+    else if (is(b, "DKIF"))
+        av1(b, o, true);
+    else if ((b[0] & 251) == 10 || (b[0] == 18 && !b[1] && (b[2] & 251) == 10))
+        av1(b, o, false);
+}
+} // namespace
+ExtraImageInfo extra_info(B b) {
+    Output o{{}, {}, false, 0};
+    read(b, o);
+    return o.info;
+}
+Image decode_extra(B b, unsigned edge) {
+    Output o{{}, {}, true, edge};
+    read(b, o);
+    check(o.im.width && o.im.height);
+    return std::move(o.im);
+}
+} // namespace cpv

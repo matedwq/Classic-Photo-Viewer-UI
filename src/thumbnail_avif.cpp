@@ -82,7 +82,8 @@ bool suitable(const AvifImageInfo& preview,const AvifImageInfo& primary,unsigned
     return a>b?a-b<=std::max(mw,mh):b-a<=std::max(mw,mh);
 }
 void agree(const Admission& admitted,const AvifImageInfo& native){
-    if(admitted.pixels!=native.decode_work_pixels||admitted.largest!=native.max_decoded_item_pixels)
+    const U implicit_alpha=native.alpha&&!native.alpha_id?U(native.width)*native.height:0;
+    if(admitted.pixels+implicit_alpha!=native.decode_work_pixels||admitted.largest!=native.max_decoded_item_pixels)
         invalid("Thumbnail AVIF native work admission disagreement");
 }
 } // namespace
@@ -98,7 +99,7 @@ AvifThumbnailImage decode_avif_thumbnail(Bytes bytes,std::uint32_t requested_edg
        !limits.metadata_entries||limits.metadata_entries>4096||!limits.frames||limits.frames>4096)
         budget("Thumbnail AVIF admission configuration/input budget");
     const auto edge=std::min(requested_edge,limits.output_edge);
-    const auto graph=parse_heif_properties(bytes);
+    auto graph=parse_heif_properties(bytes);remove_avif_depth_references(bytes,graph);
     U entries=graph.items.items.size();
     charge(entries,graph.properties.size(),limits.metadata_entries,"Thumbnail AVIF metadata budget");
     charge(entries,graph.associations.size(),limits.metadata_entries,"Thumbnail AVIF metadata budget");
@@ -109,7 +110,7 @@ AvifThumbnailImage decode_avif_thumbnail(Bytes bytes,std::uint32_t requested_edg
     (void)geometry(declared.width,declared.height,limits.jpeg_coded_pixels,limits);
     // Reuse complete native header/presentation validation, including primary
     // alpha and ordered transforms, without decoding its entropy payload.
-    cancellation.check();const auto primary=inspect_avif_image(bytes);
+    cancellation.check();const auto primary=inspect_avif_for_display(bytes);
     AvifThumbnailImage result;result.primary_id=primary_id;result.source_width=primary.width;result.source_height=primary.height;
     struct Candidate {std::uint32_t id;U pixels;};
     std::vector<Candidate> candidates;std::set<std::uint32_t> seen;
@@ -147,7 +148,7 @@ AvifThumbnailImage decode_avif_thumbnail(Bytes bytes,std::uint32_t requested_edg
         catch(const std::runtime_error&){} // malformed optional coded preview
     }
     cancellation.check();const auto admitted=admit(graph,sizes,primary_id,limits);agree(admitted,primary);
-    charge(result.admitted_work_pixels,admitted.pixels,limits.decode_work_pixels,"Thumbnail AVIF primary fallback work budget");
-    result.image=decode_avif_image_primary(bytes);cancellation.check();result.selected_id=primary_id;return result;
+    charge(result.admitted_work_pixels,primary.decode_work_pixels,limits.decode_work_pixels,"Thumbnail AVIF primary fallback work budget");
+    result.image=decode_avif_for_display(bytes);cancellation.check();result.selected_id=primary_id;return result;
 }
 } // namespace cpv

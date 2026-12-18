@@ -42,3 +42,38 @@ Samples avx2_kernel(const Block& c,const Basis& a){
     _mm256_zeroupper();return result;
 }
 }
+
+namespace cpv::jpeg_idct {
+// Each vector holds one complete row. Keep the two passes and rounding
+// identical to the precise AVX2 path, including near half-integer inputs.
+#if defined(_MSC_VER)
+__declspec(noinline)
+#else
+__attribute__((target("avx512f,avx512bw"),noinline))
+#endif
+Samples avx512_kernel(const Block& c,const Basis& a){
+    __m512d tmp[8];
+    for(unsigned v=0;v<8;++v){
+        auto sum=_mm512_setzero_pd();
+        for(unsigned u=0;u<8;++u){
+            auto coeff=_mm512_set1_pd(static_cast<double>(c[v*8+u]));
+            sum=_mm512_add_pd(sum,_mm512_mul_pd(_mm512_loadu_pd(a[u].data()),coeff));
+        }
+        tmp[v]=sum;
+    }
+    Samples result{};
+    for(unsigned y=0;y<8;++y){
+        auto x=_mm512_setzero_pd();
+        for(unsigned v=0;v<8;++v)x=_mm512_add_pd(x,_mm512_mul_pd(tmp[v],_mm512_set1_pd(a[v][y])));
+        x=_mm512_add_pd(_mm512_set1_pd(128.),_mm512_mul_pd(x,_mm512_set1_pd(.25)));
+        x=_mm512_min_pd(_mm512_set1_pd(255.),_mm512_max_pd(_mm512_setzero_pd(),x));
+        auto truncated=_mm512_cvttpd_epi32(x);
+        auto frac=_mm512_sub_pd(x,_mm512_cvtepi32_pd(truncated));
+        auto up=_mm512_cmp_pd_mask(frac,_mm512_set1_pd(.5),_CMP_GE_OQ);
+        auto rounded=_mm512_cvttpd_epi32(_mm512_mask_add_pd(_mm512_cvtepi32_pd(truncated),up,_mm512_cvtepi32_pd(truncated),_mm512_set1_pd(1.)));
+        auto words=_mm_packus_epi32(_mm256_castsi256_si128(rounded),_mm256_extracti128_si256(rounded,1));
+        _mm_storel_epi64(reinterpret_cast<__m128i*>(result.data()+8*y),_mm_packus_epi16(words,words));
+    }
+    _mm256_zeroupper();return result;
+}
+}

@@ -1,4 +1,5 @@
 #include "jpeg_idct.hpp"
+#include "pixel_ops.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -64,6 +65,7 @@ Samples scalar(const Block& c){
 Samples transform(const Block& c){
     if(dc_only(c))return dc(c);
 #ifndef CPV_JPEG_FORCE_SCALAR
+    if(pixel_ops::best()==pixel_ops::Isa::avx512)return avx512_kernel(c,basis());
     if(avx2_available())return avx2_kernel(c,basis());
 #endif
     return scalar(c);
