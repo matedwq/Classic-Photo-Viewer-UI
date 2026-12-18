@@ -88,6 +88,13 @@ void lossless(){
         check(d.size()==6&&d[0]==2049&&d[1]==2050&&d[2]==2051&&d[3]==2050);
         check(d[4]==(pred==4?2052:pred==3?2050:2051)&&d[5]==(pred==4?2054:pred==3?2051:2052));
     }
+    // A complete table (Pentax/Ricoh) is distinct from an oversubscribed one.
+    auto full=b;full[5]=21;full[7]=2;full.insert(full.begin()+24,0);
+    check(raw::lossless_jpeg(full,3,2,12)==raw::lossless_jpeg(b,3,2,12));
+    full[7]=3;
+    bool overflow=false;
+    try{(void)raw::lossless_jpeg(full,3,2,12);}catch(const std::runtime_error&){overflow=true;}
+    check(overflow);
     for(std::size_t i=0;i<b.size();++i){
         try{raw::lossless_jpeg(DngBytes(b).first(i),3,2,12);}
         catch(const std::runtime_error&){continue;}

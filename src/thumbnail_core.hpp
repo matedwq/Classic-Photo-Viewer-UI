@@ -30,6 +30,8 @@ struct ThumbnailLimits {
     std::uint32_t output_edge=1024;
     std::uint32_t frames=64;
     std::uint32_t metadata_entries=4096;
+    // GIF and WebP index the container but decode only one frame.
+    std::uint32_t indexed_frames=4096;
 };
 struct ThumbnailCancellation {
     bool (*requested)(void*) noexcept=nullptr;

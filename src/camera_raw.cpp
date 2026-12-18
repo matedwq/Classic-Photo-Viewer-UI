@@ -1,4 +1,6 @@
 #include "camera_codec.hpp"
+#include "cr2.hpp"
+#include "dng.hpp"
 #include "raw_jpeg.hpp"
 #include "raw_parallel.hpp"
 #include <utility>
@@ -193,6 +195,18 @@ struct Layout{
             if(wb.b.size()>=16&&wb.get(4)&&wb.get(12))
                 gains(double(wb.get(0))/wb.get(4),1.,double(wb.get(8))/wb.get(12));
             p.meta=m.field(0x96);
+            // Nikon PreviewIFD offsets are relative to its private TIFF,
+            // not the outer file. A broken optional JPEG must not prevent RAW development.
+            try{
+                if(auto pos=m.num(17)){
+                    auto entries=n;
+                    Ifd small(nik,pos,entries);
+                    if(small.num(259)==6){
+                        info.small_preview=part(nik.b,small.num(513),small.num(514));
+                        n=entries;
+                    }
+                }
+            }catch(const std::runtime_error&){}
         }else if(format=="PEF"){
             bool modern=head.starts_with("PENTAX");
             if(!modern&&!head.starts_with("AOC"))unsupported();
@@ -314,7 +328,8 @@ struct Layout{
             for(unsigned i=1;i<ranges.size();++i)require(ranges[i-1].second<=ranges[i].first);
         }
         if(info.format=="ARW"&&p.packing==32767&&info.model.starts_with("DSLR-A")&&
-           p.stream.size()!=std::size_t(s.width)*s.height){s.height+=8;p.version=1;}
+           p.stream.size()!=std::size_t(s.width)*s.height&&
+           !(s.depth==12&&2*p.stream.size()==std::uint64_t(s.width)*s.height*3)){s.height+=8;p.version=1;}
         maker_note(root,raw);
     }
     void fuji(Bytes b){
@@ -352,6 +367,38 @@ struct Layout{
         if(black)s.black={double(black.at())};
     }
     void canon(Bytes);
+    Layout()=default;
+    void embedded(Bytes b){
+        require(b.size()<=256u*1024*1024);
+        info.format=has_cr2_signature(b)?"CR2":has_dng_signature(b)?"DNG":identify(b);
+        if(info.format.empty())unsupported();
+        if(info.format=="RAF")fuji(b);
+        else if(info.format=="CR3")canon(b);
+        else if(info.format=="ORF"||info.format=="RW2")parse_tiff(b);
+        else{
+            auto file=tiff(b);
+            Ifd root(file,file.get(4),info.entries);
+            info.model=root.str(272);
+            s.orientation=root.num(274,1);
+            auto visit=[&](const Ifd& d){
+                preview(d);
+                auto codec=d.num(259);
+                if((codec==6||codec==7)&&d.num(262)!=32803&&d.num(262)!=34892)
+                    preview(d,273,279);
+            };
+            visit(root);
+            auto subs=root.field(330);
+            require(subs.count()<=32);
+            for(unsigned i=0;i<subs.count();++i)visit(Ifd(file,subs.at(i),info.entries));
+            for(unsigned pos=root.next,i=0;pos&&i<3;++i){
+                Ifd next(file,pos,info.entries);visit(next);pos=next.next;
+            }
+        }
+        require(s.orientation>=1&&s.orientation<=8&&!info.preview.empty());
+        info.orientation=info.preview_orientation=s.orientation;
+        info.width=info.crop_width=info.preview_width;
+        info.height=info.crop_height=info.preview_height;
+    }
     explicit Layout(Bytes b){
         require(b.size()<=256u*1024*1024);
         info.format=identify(b);
@@ -390,8 +437,12 @@ struct Layout{
         }
         if(s.black.empty())s.black={double(a.black)};
         s.half_pitch_x=info.format=="NEF"&&info.model=="NIKON D1X";
-        const bool d800=info.format=="NEF"&&info.model=="NIKON D800";
-        s.white.fill(d800?(1u<<s.depth)-1:a.white);
+        // These bodies alternate between 12- and 14-bit samples at identical geometry.
+        const bool variable=info.format=="NEF"&&(info.model=="NIKON D800"||
+            info.model=="NIKON D3"||info.model=="NIKON D700"||
+            info.model=="NIKON D850"||info.model=="NIKON Z 7");
+        if(variable&&s.depth==12&&a.white==16383)s.black[0]*=.25;
+        s.white.fill(variable?(1u<<s.depth)-1:a.white);
         s.camera.matrix=true;
         for(unsigned i=0;i<9;++i)s.camera.color[0][i]=a.xyz[i]/10000.;
         info.width=s.width;info.height=s.height;info.depth=s.depth;info.channels=s.channels;info.bayer=s.bayer;
@@ -506,6 +557,15 @@ void Layout::unpack(){
     if(format=="CR3")return crx(s,p);
     if(format=="RW2")return panasonic(s,p);
     if(format=="ARW"&&p.packing==32767){
+        if(s.depth==12&&data.size()*2==3*n&&s.width%2==0){
+            // Earlier ARW2 bodies can use packed, little-endian 12-bit pairs.
+            for(std::size_t i=0;i<n;i+=2){
+                auto q=data.data()+i/2*3;
+                s.samples[i]=q[0]+((q[1]&15)<<8);
+                s.samples[i+1]=q[2]*16+(q[1]>>4);
+            }
+            return;
+        }
         sony(s,p);
         // The A350 records four padding rows after the active array.
         if(info.model=="DSLR-A350")std::fill(s.samples.begin()+s.bottom*s.width,s.samples.end(),0);
@@ -561,6 +621,27 @@ void Layout::unpack(){
                     out[1]=(q[1]>>6)+(q[2]<<2)+((q[3]&15)<<10);
                     out[2]=(q[3]>>4)+(q[4]<<4)+((q[5]&3)<<12);
                     out[3]=(q[5]>>2)+(q[6]<<6);
+                }
+            }
+        });
+        return;
+    }
+    if(format=="RAF"&&p.packing==4&&p.version==1&&s.depth==14&&
+       s.width%16==0&&data.size()==n/4*7){
+        // 16 samples in seven little-endian words, most significant bits first.
+        rows(s.height,s.width,[&](unsigned first,unsigned last){
+            for(unsigned i=first*s.width;i<last*s.width;i+=16){
+                auto q=data.data()+i/4*7;
+                std::uint64_t bits=0;
+                unsigned left=0;
+                for(unsigned j=0;j<16;++j){
+                    if(left<14){
+                        bits=(bits<<32)|unsigned(q[0])|(unsigned(q[1])<<8)|
+                             (unsigned(q[2])<<16)|(unsigned(q[3])<<24);
+                        q+=4;left+=32;
+                    }
+                    left-=14;
+                    s.samples[i+j]=static_cast<std::uint16_t>((bits>>left)&16383);
                 }
             }
         });
@@ -624,6 +705,11 @@ void Layout::unpack(){
 namespace cpv {
 std::string_view camera_signature(std::span<const std::uint8_t> b)noexcept{
     try{return raw::camera::identify(b);}catch(...){return {};}
+}
+CameraInfo embedded_camera_info(std::span<const std::uint8_t> b){
+    raw::camera::Layout layout;
+    layout.embedded(b);
+    return layout.info;
 }
 CameraInfo camera_info(std::span<const std::uint8_t> b){return raw::camera::Layout(b).info;}
 raw::Sensor raw::unpack_camera(std::span<const std::uint8_t> b){

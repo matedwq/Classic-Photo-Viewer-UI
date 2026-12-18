@@ -114,7 +114,33 @@ void camera(const Ifd& d,raw::Camera& c){
     }
 }
 // Opcode lists use network byte order even in little-endian DNGs.
-// Only full-area per-channel stage-two polynomials are applied here.
+// Stage-two polynomials and single-plane, phase-specific CFA gain maps.
+void gain_map(const Reader& body,unsigned n,raw::Sensor& s){
+    const unsigned top=body.get(0),left=body.get(4),bottom=body.get(8),right=body.get(12);
+    const unsigned h=body.get(32),w=body.get(36);
+    require(s.bayer&&s.channels==1&&s.curves[0].empty()&&top<2&&left<2&&
+            bottom==s.bottom-s.top&&right==s.right-s.left&&!body.get(16)&&body.get(20)==1&&
+            body.get(24)==2&&body.get(28)==2&&body.get(72)==1&&w&&h&&w<=1024&&h<=1024&&n==76+4*w*h);
+    auto& m=s.gain_maps[2*top+left];
+    require(m.gains.empty());
+    auto real=[&](unsigned p){
+        auto v=std::bit_cast<double>((U(body.get(p))<<32)|body.get(p+4));
+        require(std::abs(v)<=16);
+        return v;
+    };
+    auto dy=real(40),dx=real(48);
+    require(dx>=1e-9&&dy>=1e-9);
+    m.width=w;m.height=h;
+    m.scale_x=1./(right*dx);m.scale_y=1./(bottom*dy);
+    m.origin_y=real(56)/dy;m.origin_x=real(64)/dx;
+    m.gains.resize(w*h);
+    for(unsigned i=0;i<w*h;++i){
+        float v=std::bit_cast<float>(body.get(76+4*i));
+        require(v>0&&v<=64);
+        m.gains[i]=v;
+    }
+    s.has_gains=true;
+}
 void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
     if(!d.has(tag))return;
     Reader r{d.field(tag).r.data,false};
@@ -123,7 +149,26 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
     for(unsigned i=0;i<count;++i){
         auto op=r.get(p),flags=r.get(p+8),n=r.get(p+12);
         Reader body{r.slice(p+16,n),false};p+=16+U(n);
+        if(op==3&&tag==51022&&!(flags&1)){
+            require(n==56&&!s.inverse_radius2);
+            auto real=[&](unsigned offset){
+                return std::bit_cast<double>((U(body.get(offset))<<32)|body.get(offset+4));
+            };
+            for(unsigned j=0;j<5;++j){
+                s.radial[j]=real(8*j);
+                require(std::abs(s.radial[j])<=1024);
+            }
+            double x=real(40),y=real(48);
+            require(x>=0&&x<=1&&y>=0&&y<=1);
+            double w=s.right-s.left,h=s.bottom-s.top;
+            s.center_x=s.left+w*x;s.center_y=s.top+h*y;
+            double dx=w*std::max(x,1-x),dy=h*std::max(y,1-y);
+            s.inverse_radius2=1./(dx*dx+dy*dy);
+            continue;
+        }
+        if(op==9&&tag==51009&&!(flags&1)){gain_map(body,n,s);continue;}
         if(op!=8||tag!=51009){require(flags&1,"Required DNG opcode");continue;}
+        require(!s.has_gains);
         auto first=body.get(16),planes=body.get(20),degree=body.get(32);
         require(!body.get(0)&&!body.get(4)&&body.get(8)==s.height&&body.get(12)==s.width&&
                 first<s.channels&&planes&&planes<=s.channels-first&&body.get(24)==1&&body.get(28)==1&&
@@ -180,6 +225,13 @@ void sensor(const Ifd& d,raw::Sensor& s){
     unsigned aw=s.right-s.left,ah=s.bottom-s.top;
     require(!s.bayer||(aw>=2&&ah>=2));
     auto coord=[&](unsigned tag,unsigned i,unsigned def){
+        // Some YI bodies write two 0/0 rationals instead of omitting a
+        // zero crop origin. No other field may suppress a zero denominator.
+        if(tag==50719&&d.has(tag)){
+            auto& origin=d.field(tag,2);
+            if(origin.type==5&&!origin.r.get(0)&&!origin.r.get(4)&&
+               !origin.r.get(8)&&!origin.r.get(12))return 0u;
+        }
         double x=d.has(tag)?d.field(tag,2).real(i):double(def);
         require(x>=0&&x<=65536);return unsigned(x+0.5);
     };
@@ -297,7 +349,19 @@ struct Layout {
         std::vector<std::uint16_t> jpeg;
         Image lossy;
         switch(info.compression){
-        case 7:jpeg=raw::lossless_jpeg(bytes,stride,rows,s.depth,legacy);break;
+        case 7:{
+            unsigned precision=s.depth,w=stride,h=rows;
+            if(s.bayer&&bytes.size()>=13&&bytes[2]==255&&bytes[3]==195){
+                // iPhone stores 12-bit SOF3 data in a 16-bit DNG container.
+                if(precision==16&&s.white[0]==4095&&bytes[6]==12)precision=12;
+                // Blackmagic groups adjacent sensor rows into a single scanline.
+                if(rows%2==0&&unsigned(bytes[7])*256+bytes[8]==rows/2){
+                    w*=2;h/=2;
+                }
+            }
+            jpeg=raw::lossless_jpeg(bytes,w,h,precision,legacy);
+            break;
+        }
         case 34892:
             // DNG lossy JPEG uses a baseline YCbCr stream inside each RGB tile.
             lossy=decode_jpeg_tiff(bytes,{},tw,rows,6,1,1);break;

@@ -59,6 +59,15 @@ int main(){try{
     require(a.image.pixels==Bytes{0,0,0,255,0,0,255,255,0,255,0,0,255,0,0,255,0,255,0,0,0,0,255,255},"GIF first pixels");
     require(f.x==1&&f.y==0&&f.image.width==2&&f.image.height==2&&f.delay_cs==7&&!f.transparent_index&&f.dispose==cpv::GifDispose::previous,"GIF local rectangle");
     require(f.image.pixels==Bytes{70,60,50,255,100,90,80,255,100,90,80,255,70,60,50,255},"GIF local palette");
+    // Last literal advances the code width from 4 to 5, but the writer
+    // still emits a four-bit end code at a byte boundary.
+    Codes terminal;terminal.put(4,3);
+    for(unsigned j=0;j<11;++j)terminal.put(j%4,j<3?3:4);
+    terminal.put(5,4);
+    auto shortEnd=terminal.finish();
+    require(cpv::decode_gif_lzw(shortEnd,2,11)==Bytes{0,1,2,3,0,1,2,3,0,1,2},"terminal code at previous width");
+    shortEnd.back()^=0x10;
+    reject([&]{(void)cpv::decode_gif_lzw(shortEnd,2,11);});
     unsigned rejected=0;
     for(std::size_t n=0;n<b.size();++n){reject([&]{(void)cpv::decode_gif(std::span(b).first(n));});++rejected;}
     auto bad=[&](Bytes v){reject([&]{(void)cpv::decode_gif(v);});++rejected;};

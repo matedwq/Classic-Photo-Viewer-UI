@@ -127,8 +127,9 @@ struct Layout {
         check(rawDir.number(259,3)==6);
         auto kind=rawDir.field(50885,4,1,true);
         check(kind.empty()||le(kind,0,4)==1);
-        auto slices=rawDir.field(50752,3,3);
-        full=le(slices,0);span=le(slices,2);tail=le(slices,4);
+        auto slices=rawDir.field(50752,3,3,id==0x80000174); // EOS-1D Mark II has no slice tag.
+        if(slices.empty())tail=s.width;
+        else {full=le(slices,0);span=le(slices,2);tail=le(slices,4);}
         check(full<=32&&(!full||span)&&tail&&span%model->components==0&&tail%model->components==0);
         check(full*span+tail==s.width);
         stream=part(b,rawDir.number(273),rawDir.number(279));
@@ -148,7 +149,7 @@ struct Layout {
     raw::Sensor decode(){
         auto& s=sensor;
         // Dual-row SOF3 frames store two consecutive sensor lines per scanline.
-        bool paired=components==4&&!full;
+        bool paired=components==4&&(!full||s.width==6880);
         check(!paired||s.height%2==0);
         auto data=raw::lossless_jpeg(stream,s.width*(paired?2:1),s.height/(paired?2:1),s.depth,false,components);
         if(!full){s.samples=std::move(data);return std::move(s);}

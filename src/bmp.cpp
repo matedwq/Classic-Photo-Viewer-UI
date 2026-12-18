@@ -1,33 +1,107 @@
 #include "bmp.hpp"
+#include <array>
+#include <bit>
 #include <stdexcept>
-#include <limits>
 namespace cpv {
 Image decode_bmp(std::span<const std::uint8_t> b) {
-    auto fail = [] { throw std::runtime_error("Unsupported or malformed BMP"); };
-    auto u16 = [&](std::size_t p) -> std::uint32_t {
-        return std::uint32_t(b[p]) | (std::uint32_t(b[p+1]) << 8);
+    auto fail=[] { throw std::runtime_error("Unsupported or malformed BMP"); };
+    auto u16=[&](std::size_t p){return std::uint32_t(b[p])|(std::uint32_t(b[p+1])<<8);};
+    auto u32=[&](std::size_t p){return u16(p)|(u16(p+2)<<16);};
+    if(b.size()<26||b[0]!='B'||b[1]!='M')fail();
+    const auto offset=u32(10),dib=u32(14);
+    const bool core=dib==12;
+    if((!core&&dib<40)||std::uint64_t(dib)+14>offset||offset>b.size())fail();
+    const auto w=core?u16(18):u32(18),rawh=core?u16(20):u32(22);
+    const auto depth=u16(core?24:28),compression=core?0u:u32(30);
+    const bool top=(rawh&0x80000000u)!=0;
+    const auto h=top?0u-rawh:rawh;
+    const bool indexed=depth==1||depth==2||depth==4||depth==8;
+    const bool rle=(compression==1&&depth==8)||(compression==2&&depth==4);
+    const bool fields=(compression==3||compression==6)&&(depth==16||depth==32);
+    const std::uint64_t stride=((std::uint64_t(w)*depth+31)/32)*4;
+    const std::uint64_t pixels=std::uint64_t(w)*h;
+    if(!w||!h||pixels>64ull*1024*1024||u16(core?22:26)!=1||
+       (!indexed&&depth!=16&&depth!=24&&depth!=32)||
+       (compression&&!rle&&!fields)||(rle?top:stride>(b.size()-offset)/h))fail();
+    using Color=std::array<std::uint8_t,4>;
+    std::array<Color,256> palette{};
+    unsigned colors=0;
+    if(indexed){
+        colors=core?0:u32(46);
+        if(!colors)colors=1u<<depth;
+        const unsigned step=core?3:4;
+        if(colors>(1u<<depth)||colors>(offset-14-dib)/step)fail();
+        for(unsigned i=0;i<colors;++i){
+            auto p=14+dib+i*step;
+            palette[i]={b[p],b[p+1],b[p+2],255};
+        }
+    }
+    struct Channel{unsigned shift{},range{};};
+    std::array<Channel,4> channels{};
+    if(fields||depth==16){
+        unsigned used=0;
+        const unsigned count=fields&&(dib>=56||compression==6)?4:3;
+        if(fields&&(offset<54+4*count||(dib!=40&&dib<40+4*count)))fail();
+        for(unsigned i=0;i<count;++i){
+            const auto mask=fields?u32(54+(i==3?3:2-i)*4):31u<<(i*5);
+            if(!mask&&i==3&&compression==3)continue;
+            if(!mask||(mask&used)||(depth==16&&mask>65535))fail();
+            used|=mask;
+            unsigned shift=std::countr_zero(mask),range=mask>>shift;
+            if(range&(range+1))fail();
+            channels[i]={shift,range};
+        }
+    }
+    Image out{w,h,std::vector<std::uint8_t>(static_cast<std::size_t>(pixels*4))};
+    auto set=[&](std::size_t pos,unsigned index){
+        if(index>=colors)fail();
+        for(unsigned c=0;c<4;++c)out.pixels[4*pos+c]=palette[index][c];
     };
-    auto u32 = [&](std::size_t p) -> std::uint32_t {
-        return u16(p) | (u16(p+2) << 16);
-    };
-    if (b.size() < 54 || b[0] != 'B' || b[1] != 'M') fail();
-    const auto offset = u32(10), dib = u32(14), w = u32(18), rawh = u32(22);
-    const auto depth = u16(28);
-    if (dib < 40 || std::uint64_t(dib)+14 > offset || offset > b.size()
-        || !w || w > 0x7fffffffu || !rawh || rawh == 0x80000000u
-        || u16(26) != 1 || (depth != 24 && depth != 32) || u32(30) != 0) fail();
-    const bool top = (rawh & 0x80000000u) != 0;
-    const auto h = top ? 0u - rawh : rawh;
-    const std::uint64_t stride = ((std::uint64_t(w)*depth + 31)/32)*4;
-    // Initial safety budget: 256 MiB decoded image. Larger/tiled images later.
-    const std::uint64_t pixels = std::uint64_t(w)*h;
-    if (pixels > (256ull*1024*1024)/4 || stride > (b.size()-offset)/h) fail();
-    Image out{w,h, std::vector<std::uint8_t>(static_cast<std::size_t>(pixels*4))};
-    for (std::uint32_t y=0; y<h; ++y) {
-        const auto* src = b.data()+offset+static_cast<std::size_t>(stride*(top?y:h-1-y));
-        auto* dst = out.pixels.data()+std::size_t(y)*w*4;
-        for (std::uint32_t x=0; x<w; ++x, src+=depth/8, dst+=4) {
-            dst[0]=src[0]; dst[1]=src[1]; dst[2]=src[2]; dst[3]=255;
+    if(rle){
+        // Delta escapes and short lines leave pixels at palette index zero.
+        for(std::size_t i=0;i<pixels;++i)set(i,0);
+        std::size_t pos=offset;
+        unsigned x=0,y=0;
+        auto get=[&]() -> unsigned {if(pos>=b.size())fail();return b[pos++];};
+        for(;;){
+            unsigned n=get(),value=get();
+            if(!n&&value==1)return out;
+            if(y>=h)fail();
+            if(!n&&!value){x=0;++y;continue;}
+            if(!n&&value==2){
+                x+=get();y+=get();
+                if(x>=w||y>=h)fail();
+                continue;
+            }
+            const auto length=n?n:value;
+            if(length>w-x)fail();
+            unsigned packed=value;
+            for(unsigned i=0;i<length;++i){
+                if(!n&&(depth==8||!(i&1)))packed=get();
+                const unsigned index=depth==8?packed:(i&1?packed&15:packed>>4);
+                set(std::size_t(h-1-y)*w+x++,index);
+            }
+            if(!n&&(((length*depth+7)/8)&1))get();
+        }
+    }
+    for(unsigned y=0;y<h;++y){
+        const auto row=offset+static_cast<std::size_t>(stride*(top?y:h-1-y));
+        auto* dst=out.pixels.data()+std::size_t(y)*w*4;
+        for(unsigned x=0;x<w;++x,dst+=4){
+            if(indexed){
+                unsigned bit=x*depth;
+                set(std::size_t(y)*w+x,(b[row+bit/8]>>(8-depth-bit%8))&((1u<<depth)-1));
+            }else if(fields||depth==16){
+                const auto pixel=depth==16?u16(row+2*x):u32(row+4*x);
+                for(unsigned i=0;i<4;++i){
+                    auto [shift,range]=channels[i];
+                    std::uint64_t v=(pixel>>shift)&range;
+                    dst[i]=static_cast<std::uint8_t>(range?(v*255+range/2)/range:255);
+                }
+            }else{
+                const auto src=b.data()+row+x*(depth/8);
+                dst[0]=src[0];dst[1]=src[1];dst[2]=src[2];dst[3]=255;
+            }
         }
     }
     return out;

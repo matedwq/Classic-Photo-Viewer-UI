@@ -6,11 +6,15 @@
 namespace cpv {
 struct CameraInfo : RawInfo {
     std::string_view format,model;
+    std::span<const std::uint8_t> small_preview;
     unsigned reduced_width{},reduced_height{};
     bool xtrans=false,super_ccd=false;
 };
 std::string_view camera_signature(std::span<const std::uint8_t>) noexcept;
 CameraInfo camera_info(std::span<const std::uint8_t>);
+// Validated JPEG extent for display with an explicit preview label.
+// Independent of the supported sensor profiles. Never used for RAW export.
+CameraInfo embedded_camera_info(std::span<const std::uint8_t>);
 Image decode_camera_preview(std::span<const std::uint8_t>);
 Image decode_camera(std::span<const std::uint8_t>);
 namespace raw {

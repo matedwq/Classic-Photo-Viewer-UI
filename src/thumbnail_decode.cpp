@@ -307,10 +307,12 @@ std::size_t gif_first_end(View bytes,const ThumbnailLimits& limits,ThumbnailDeco
     (void)at(bytes,0,13);std::size_t p=13;
     if(bytes[10]&128)p+=3u*(2u<<(bytes[10]&7));
     (void)at(bytes,0,p);
-    unsigned frames=0,blocks=0;std::size_t first=0;bool trailer=false;
-    auto subblocks=[&]{
+    unsigned frames=0,blocks=0,data_blocks=0;std::size_t first=0;bool trailer=false;
+    auto subblocks=[&](bool pixels){
         for(;;){
-            if(++blocks>limits.metadata_entries)budget("Thumbnail GIF block budget");
+            // LZW data packets (at most 255 bytes each) are not metadata.
+            // Bound tiny-packet overhead independently of extension blocks.
+            if(pixels?++data_blocks>524288:++blocks>limits.metadata_entries)budget("Thumbnail GIF block budget");
             const auto count=at(bytes,p++,1)[0];if(!count)break;
             (void)at(bytes,p,count);p+=count;
         }
@@ -318,14 +320,14 @@ std::size_t gif_first_end(View bytes,const ThumbnailLimits& limits,ThumbnailDeco
     while(p<bytes.size()){
         const auto marker=bytes[p++];
         if(marker==0x3b){trailer=true;break;}
-        if(marker==0x21){(void)at(bytes,p++,1);subblocks();continue;}
+        if(marker==0x21){(void)at(bytes,p++,1);subblocks(false);continue;}
         if(marker!=0x2c)invalid("Thumbnail GIF block marker");
-        if(++frames>limits.frames)budget("Thumbnail GIF frame budget");
+        if(++frames>limits.indexed_frames)budget("Thumbnail GIF frame budget");
         const auto d=at(bytes,p,9);p+=9;
         const unsigned x=u16(d,0,true),y=u16(d,2,true),fw=u16(d,4,true),fh=u16(d,6,true);
         if(!fw||!fh||x>w||y>h||fw>w-x||fh>h-y)invalid("Thumbnail GIF rectangle");
         if(d[8]&128){const auto size=3u*(2u<<(d[8]&7));(void)at(bytes,p,size);p+=size;}
-        (void)at(bytes,p++,1);subblocks();
+        (void)at(bytes,p++,1);subblocks(true);
         if(!first){first=p;work(info.admitted_work_pixels,U(fw)*fh,limits);}
     }
     if(!trailer||p!=bytes.size()||!first)invalid("Thumbnail GIF trailer");
@@ -430,7 +432,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
        !limits.source_pixels||limits.source_pixels>16ULL*1024*1024||!limits.jpeg_coded_pixels||
        limits.jpeg_coded_pixels>64ULL*1024*1024||!limits.decode_work_pixels||
        limits.decode_work_pixels>256ULL*1024*1024||!limits.metadata_entries||
-       limits.metadata_entries>4096||!limits.frames||limits.frames>4096)
+       limits.metadata_entries>4096||!limits.indexed_frames||limits.indexed_frames>4096||!limits.frames||limits.frames>4096)
         budget("Thumbnail invalid admission configuration");
     if(bytes.empty())invalid("Thumbnail empty input");
     if(bytes.size()>limits.input_bytes||limits.input_bytes>64ULL*1024*1024)
@@ -513,7 +515,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         const auto container=parse_webp(bytes);
         info.source_width=container.width;info.source_height=container.height;
         work(info.admitted_work_pixels,geometry(container.width,container.height,limits.source_pixels,limits),limits);
-        if(container.frames.empty()||container.frames.size()>limits.frames)budget("Thumbnail WebP frame budget");
+        if(container.frames.empty()||container.frames.size()>limits.indexed_frames)budget("Thumbnail WebP frame budget");
         const auto& frame=container.frames.front();
         work(info.admitted_work_pixels,geometry(frame.width,frame.height,limits.source_pixels,limits),limits);
         if(container.exif){
@@ -531,13 +533,33 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
     }else if(auto format=camera_signature(bytes);!format.empty()||has_cr2_signature(bytes)||has_dng_signature(bytes)){
         const bool canon=has_cr2_signature(bytes);
         CameraInfo camera;
-        if(!format.empty())camera=camera_info(bytes);
-        RawInfo d=!format.empty()?static_cast<RawInfo>(camera):canon?cr2_info(bytes):dng_info(bytes);
+        bool preview_only=false;
+        RawInfo d;
+        try{
+            if(!format.empty()){camera=camera_info(bytes);d=camera;}
+            else d=canon?cr2_info(bytes):dng_info(bytes);
+        }catch(const std::runtime_error&){
+            d=embedded_camera_info(bytes);
+            preview_only=true;
+        }
         info.format=!format.empty()?format:canon?"CR2":"DNG";info.source_width=d.width;info.source_height=d.height;
         geometry(d.width,d.height,limits.jpeg_coded_pixels,limits);
         if(d.entries>limits.metadata_entries)budget("RAW metadata budget");
         cancellation.check();
-        if(!d.preview.empty()&&d.preview_orientation>=1&&d.preview_orientation<=8&&
+        if(!camera.small_preview.empty()&&camera.small_preview.size()<d.preview.size()){
+            try{
+                auto h=jpeg_header(camera.small_preview,limits,false);
+                // The MakerNote copy may include letterboxing. Reject substantially
+                // different framing, and never upscale it to meet a shell request.
+                const U a=U(h.width)*d.preview_height,b=U(h.height)*d.preview_width;
+                if(std::max(h.width,h.height)>=edge&&std::min(a,b)*100>=std::max(a,b)*95){
+                    h.orientation=d.preview_orientation;
+                    info.path="camera-small-jpeg";
+                    image=jpeg_image(camera.small_preview,h,edge,limits,info,false);
+                }
+            }catch(const std::runtime_error&){/* Fall through to the full embedded JPEG. */}
+        }
+        if(image.pixels.empty()&&!d.preview.empty()&&d.preview_orientation>=1&&d.preview_orientation<=8&&
            (format.empty()&&!canon?suitable(d.preview_width,d.preview_height,d.preview_orientation,d.crop_width,d.crop_height,d.orientation,edge):
             std::min(d.preview_width,d.preview_height)>=edge/4&&std::max(d.preview_width,d.preview_height)>=edge)){
             try{
@@ -548,6 +570,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                 }
             }catch(const std::runtime_error&){/* Optional preview. Recheck the full sensor budget below. */}
         }
+        if(preview_only&&image.pixels.empty())unsupported("No suitable camera JPEG");
         if(image.pixels.empty()&&camera.reduced_width&&camera.reduced_height){
             cancellation.check();
             auto pixels=geometry(camera.reduced_width,camera.reduced_height,limits.source_pixels,limits);

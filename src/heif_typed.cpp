@@ -33,9 +33,12 @@ HevcConfig config(Cursor& c){
     h.temporal_nested=(f&4)!=0;h.length_bytes=1+(f&3);
     if(h.length_bytes==3)fail("HEVC NAL length width unsupported");
     const auto n=c.u8();std::array<bool,64> seen{};std::size_t count=0;
+    // Some libheif writers set bit 6 uniformly on the incomplete VPS,
+    // SPS and PPS arrays. Accept only that consistent three-array form.
+    const bool legacy=n==3&&c.left()&&c.b[c.p]==0x60;
     for(unsigned j=0;j<n;++j){
         auto a=c.u8();HevcNalArray ar;ar.complete=(a&128)!=0;ar.type=a&63;
-        if((a&64)||seen[ar.type])fail("HEVC config array reserved/duplicate");
+        if((legacy?a!=0x60+j:(a&64)!=0)||seen[ar.type])fail("HEVC config array reserved/duplicate");
         seen[ar.type]=true;
         auto num=c.u16();if(num>65536-count)fail("HEVC config NAL count");count+=num;
         ar.units.reserve(num);

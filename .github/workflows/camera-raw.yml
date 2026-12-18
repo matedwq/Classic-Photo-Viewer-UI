@@ -1,7 +1,7 @@
 name: Native camera RAW development
 on:
   push:
-    branches: [P4.2_camera_raw]
+    branches: [P4.2.1_format_compatibility]
     paths:
       - src/**
       - tests/**
@@ -109,7 +109,7 @@ jobs:
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
       run: '& $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoViewerSetup cpv_visual_probe install_protocol_tests install_windows_tests update_core_tests
-        update_transfer_tests update_dialog_probe format_registry_tests toolbar_dpi_tests jpeg_tests jpeg_progressive_tests jpeg_final_tests heic_color_tests hevc_intra_prediction_tests heif_alpha_tests hevc_substreams_tests hevc_dequant_tests dng_tests cr2_tests camera_raw_tests jxl_tests jxl_verify; exit $LASTEXITCODE'
+        update_transfer_tests update_dialog_probe format_registry_tests toolbar_dpi_tests jpeg_tests jpeg_progressive_tests jpeg_final_tests heic_color_tests hevc_intra_prediction_tests heif_alpha_tests hevc_substreams_tests hevc_dequant_tests dng_tests cr2_tests camera_raw_tests thumbnail_com_probe jxl_tests jxl_verify; exit $LASTEXITCODE'
       env:
         CL: /MP4
     - name: Run focused native integration tests
@@ -134,7 +134,7 @@ jobs:
       run: |
         python tests/cr2_reference.py build/Release/cr2_tests.exe build/canon
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        & .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoViewer.exe -ExpectedVersion '0.0.8' -Report .\build\viewer-pe.json
+        & .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoViewer.exe -ExpectedVersion '0.0.8.1' -Report .\build\viewer-pe.json
         if (!$?) { throw 'Viewer PE verification failed' }
     - name: Replay a pinned real file for each camera format
       shell: powershell
@@ -142,9 +142,15 @@ jobs:
       run: |
         python tests/camera_corpus.py build/Release/camera_raw_tests.exe build/camera-replay --fetch --limit 1
         exit $LASTEXITCODE
+    - name: Replay Nikon D3 and D700 with the native Windows COM server
+      shell: powershell
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        python tests/nikon_replay.py build/Release build/nikon --fetch --com
+        exit $LASTEXITCODE
     - uses: actions/upload-artifact@v4
       with:
-        name: ClassicPhotoViewer-0.0.8-RAW-portable-x64
+        name: ClassicPhotoViewer-0.0.8.1-RAW-portable-x64
         path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
         if-no-files-found: error
     - uses: actions/upload-artifact@v4

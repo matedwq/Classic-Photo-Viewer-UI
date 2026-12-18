@@ -143,13 +143,27 @@ struct Lines {
         verify(black<s.white[c]);
         auto raw=s.samples[(std::size_t(y)*s.width+x)*s.channels+c];
         float v=float(std::clamp((raw-black)/(s.white[c]-black),0.,1.));
+        if(s.has_gains){
+            auto& map=s.gain_maps[(ay%2)*2+ax%2];
+            if(!map.gains.empty()){
+                double u=std::clamp((ax+.5)*map.scale_x-map.origin_x,0.,double(map.width-1));
+                double vpos=std::clamp((ay+.5)*map.scale_y-map.origin_y,0.,double(map.height-1));
+                unsigned i=unsigned(u),j=unsigned(vpos);
+                auto row=[&](unsigned r){
+                    auto p=map.gains.data()+r*map.width;
+                    return p[i]+(p[std::min(i+1,map.width-1)]-p[i])*(u-i);
+                };
+                double a=row(j),b=row(std::min(j+1,map.height-1));
+                v=static_cast<float>(std::min(1.,v*(a+(b-a)*(vpos-j))));
+            }
+        }
         if(!s.curves[c].empty())v=s.curves[c][unsigned(v*65535+.5f)];
         return v;
     }
     float* line(unsigned y){return ring.data()+(y%(s.xtrans?5:s.half_pitch_x?4:3))*s.width;}
     void load(unsigned y){
         auto p=line(y);
-        if(s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()){
+        if(!s.has_gains&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()){
             const double black=s.black[0],range=s.white[0]-black;
             verify(range>0);
             auto input=s.samples.data()+std::size_t(y)*s.width;
@@ -245,6 +259,13 @@ Image render(const Sensor& s){
                 if(s.half_pitch_x&&(j&1)&&y+1<s.bottom){
                     auto next=lines.mosaic(x,y+1);
                     for(unsigned k=0;k<3;++k)v[k]=.5f*(v[k]+next[k]);
+                }
+                if(s.inverse_radius2){
+                    double dx=x+.5-s.center_x,dy=y+.5-s.center_y;
+                    double r=(dx*dx+dy*dy)*s.inverse_radius2;
+                    double gain=0;
+                    for(unsigned k=5;k;--k)gain=r*(gain+s.radial[k-1]);
+                    for(auto& channel:v)channel=std::clamp(channel*float(1+gain),0.f,1.f);
                 }
                 auto o=s.orientation;
                 unsigned u=(o==2||o==3||o==7||o==8)?s.w-1-i:i;

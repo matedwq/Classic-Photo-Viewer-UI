@@ -517,7 +517,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
         auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
-        bool partialJpeg=false;
+        bool partialJpeg=false,cameraPreview=false;
         if(!quiet&&data.size()>=2&&data[0]==255&&data[1]==216){
             auto preview=cpv::decode_jpeg_for_display(data);
             next=std::move(preview.image);partialJpeg=preview.partial;
@@ -536,8 +536,8 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false) {
                 pending=std::make_unique<ViewerPlayback>(cpv::decode_webp_animation(data));next=pending->image();
                 if(pending->finished())pending.reset();
             }else next=cpv::decode_webp_frame(data,c.frames.front());
-        }else next=cpv::decode_image(data);
-        auto title=std::filesystem::path(absolutePath).filename().wstring()+(partialJpeg?L" [Partial JPEG] - ":L" - ")+app;
+        }else next=cpv::decode_for_viewer(data,cameraPreview);
+        auto title=std::filesystem::path(absolutePath).filename().wstring()+(partialJpeg?L" [Partial JPEG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
         const bool transparent=hasTransparency(next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;
         if(pending&&!timer)throw std::runtime_error("Animation timer");
