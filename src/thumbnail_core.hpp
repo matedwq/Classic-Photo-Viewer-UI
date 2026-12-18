@@ -54,6 +54,10 @@ ThumbnailBitmap make_thumbnail(const Image& source,std::uint32_t requested_edge,
     unsigned orientation=1,const ThumbnailLimits& limits={},
     ThumbnailCancellation cancellation={});
 
+// Reuse the decoder's storage when no orientation or resampling is required.
+ThumbnailBitmap finish_thumbnail(Image&& source,std::uint32_t requested_edge,unsigned orientation,
+    const ThumbnailLimits& limits,ThumbnailCancellation cancellation);
+
 struct ThumbnailReadResult {std::size_t bytes{};bool end{};};
 class ThumbnailInputStream {
 public:

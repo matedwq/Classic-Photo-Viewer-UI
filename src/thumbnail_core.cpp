@@ -55,8 +55,8 @@ ThumbnailSize thumbnail_size(std::uint32_t w,std::uint32_t h,std::uint32_t edge,
     if(w>=h)return {edge,static_cast<std::uint32_t>(std::max<std::uint64_t>(1,(std::uint64_t(h)*edge+w/2)/w))};
     return {static_cast<std::uint32_t>(std::max<std::uint64_t>(1,(std::uint64_t(w)*edge+h/2)/h)),edge};
 }
-ThumbnailBitmap make_thumbnail(const Image& source,std::uint32_t edge,unsigned orientation,
-    const ThumbnailLimits& limits,ThumbnailCancellation cancellation){
+static ThumbnailBitmap resize_thumbnail(const Image& source,std::uint32_t edge,unsigned orientation,
+    const ThumbnailLimits& limits,ThumbnailCancellation cancellation,Image* owned){
     cancellation.check();
     const auto count=pixels(source.width,source.height,limits);
     if(!limits.resize_taps||limits.resize_taps>64ULL*1024*1024)
@@ -76,7 +76,56 @@ ThumbnailBitmap make_thumbnail(const Image& source,std::uint32_t edge,unsigned o
     const auto bytes=std::uint64_t(size.width)*size.height*4;
     if(bytes>4ULL*1024*1024||bytes>std::numeric_limits<std::size_t>::max())
         fail(ThumbnailFailure::budget,"Thumbnail output byte limit");
+    if(orientation==1&&size.width==w&&size.height==h){
+        const bool alpha=has_transparency(source);
+        ThumbnailBitmap out{w,h,owned?std::move(owned->pixels):source.pixels,alpha};
+        if(alpha||cancellation.requested)for(unsigned y=0;y<h;++y){
+            cancellation.check();
+            if(alpha)for(unsigned x=0;x<w;++x){
+                auto* p=out.pixels.data()+4*(y*w+x);
+                for(unsigned c=0;c<3;++c)p[c]=std::uint8_t((p[c]*p[3]+127)/255);
+            }
+        }
+        cancellation.check();
+        return out;
+    }
     ThumbnailBitmap out{size.width,size.height,std::vector<std::uint8_t>(static_cast<std::size_t>(bytes)),false};
+    if(orientation==1&&!has_transparency(source)){
+        // Exact box integration. Every interior column has the same
+        // weight. Only the two fractional boundaries need multiplies.
+        struct Span{unsigned first,last,left,right;};
+        auto span=[](unsigned i,unsigned in,unsigned scaled){
+            unsigned start=i*in,end=start+in,a=start/scaled,b=(end-1)/scaled;
+            return Span{a,b,(a+1)*scaled-start,end-b*scaled};
+        };
+        std::vector<Span> columns(size.width);
+        for(unsigned i=0;i<size.width;++i)columns[i]=span(i,w,size.width);
+        const auto den=std::uint64_t(w)*h;
+        for(unsigned y=0;y<size.height;++y){
+            cancellation.check();
+            auto r=span(y,h,size.height);
+            auto dst=out.pixels.data()+4*y*size.width;
+            for(const auto& col:columns){
+                std::uint64_t sum[3]{};
+                for(unsigned j=r.first;j<=r.last;++j){
+                    auto row=source.pixels.data()+4*(std::size_t(j)*w);
+                    auto wy=j==r.first?r.left:j==r.last?r.right:size.height;
+                    unsigned middle[3]{};
+                    for(auto x=col.first+1;x<col.last;++x)
+                        for(unsigned c=0;c<3;++c)middle[c]+=row[4*x+c];
+                    for(unsigned c=0;c<3;++c){
+                        auto line=middle[c]*size.width+row[4*col.first+c]*col.left;
+                        if(col.last!=col.first)line+=row[4*col.last+c]*col.right;
+                        sum[c]+=std::uint64_t(line)*wy;
+                    }
+                }
+                for(unsigned c=0;c<3;++c)dst[c]=std::uint8_t((sum[c]+den/2)/den);
+                dst[3]=255;dst+=4;
+            }
+        }
+        cancellation.check();
+        return out;
+    }
     const std::uint64_t alpha_den=std::uint64_t(w)*h,channel_den=alpha_den*255;
     for(std::uint32_t dy=0;dy<size.height;++dy){
         cancellation.check();
@@ -107,6 +156,14 @@ ThumbnailBitmap make_thumbnail(const Image& source,std::uint32_t edge,unsigned o
     }
     cancellation.check();
     return out;
+}
+ThumbnailBitmap make_thumbnail(const Image& source,std::uint32_t edge,unsigned orientation,
+    const ThumbnailLimits& limits,ThumbnailCancellation cancellation){
+    return resize_thumbnail(source,edge,orientation,limits,cancellation,nullptr);
+}
+ThumbnailBitmap finish_thumbnail(Image&& source,std::uint32_t edge,unsigned orientation,
+    const ThumbnailLimits& limits,ThumbnailCancellation cancellation){
+    return resize_thumbnail(source,edge,orientation,limits,cancellation,&source);
 }
 std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
     const ThumbnailLimits& limits,ThumbnailCancellation cancellation){

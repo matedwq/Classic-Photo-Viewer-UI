@@ -17,7 +17,14 @@ constexpr unsigned de[]={0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11
 constexpr unsigned order[]={16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
 struct Reader{
     View b;std::size_t p=0;
-    unsigned get(unsigned n){if(n>16||p>b.size()*8||n>b.size()*8-p)bad();unsigned v=0;for(unsigned i=0;i<n;++i,++p)v|=unsigned((b[p/8]>>(p%8))&1u)<<i;return v;}
+    unsigned get(unsigned n){if(n>16||p>b.size()*8||n>b.size()*8-p)bad();
+        auto pos=p/8;
+        if(pos+2<b.size()){
+            const unsigned v=b[pos]|(unsigned(b[pos+1])<<8)|(unsigned(b[pos+2])<<16);
+            auto shift=p%8;p+=n;return (v>>shift)&((1u<<n)-1);
+        }
+        unsigned v=0;for(unsigned i=0;i<n;++i,++p)v|=unsigned((b[p/8]>>(p%8))&1u)<<i;
+        return v;}
     void align(){p=(p+7)&~std::size_t(7);}
 };
 struct Writer{
@@ -64,7 +71,15 @@ std::vector<unsigned> fixedLit(){std::vector<unsigned> n(288,8);for(unsigned i=1
 void fixedCode(Writer& w,unsigned s){
     if(s<144)w.code(48+s,8);else if(s<256)w.code(400+s-144,9);else if(s<280)w.code(s-256,7);else w.code(192+s-280,8);
 }
-std::uint32_t adler(View b){std::uint32_t a=1,s=0;for(auto v:b){a=(a+v)%65521;s=(s+a)%65521;}return (s<<16)|a;}
+std::uint32_t adler(View b){
+    std::uint32_t a=1,s=0;
+    while(!b.empty()){
+        auto chunk=b.first(std::min<std::size_t>(4096,b.size()));
+        for(auto v:chunk){a+=v;s+=a;}
+        a%=65521;s%=65521;b=b.subspan(chunk.size());
+    }
+    return (s<<16)|a;
+}
 template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& dist,Output& out,std::size_t expected,unsigned window){
     for(;;){
         unsigned s=lit.read(r);
@@ -76,7 +91,15 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
         d=db[d]+r.get(de[d]);
         if(d>window||d>out.size()||n>expected-out.size())bad();
         if constexpr(std::is_same_v<Output,Bytes>){
-            for(unsigned j=0;j<n;++j)out.push_back(out[out.size()-d]);
+            // 'inflate' reserves the entire checked output. Copy complete
+            // non-overlapping runs, doubling the history for short matches.
+            const auto start=out.size();
+            out.resize(start+n);
+            auto* p=out.data()+start;
+            while(n){
+                const auto copy=std::min(d,n);
+                std::copy_n(p-d,copy,p);p+=copy;n-=copy;d+=copy;
+            }
         }else out.repeat(d,n);
     }
 }
@@ -280,7 +303,17 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
                     count+=amount;x+=amount;n-=unsigned(amount);
                     if(x==line.size()){x=0;flush();}
                 }
-            }else for(unsigned i=0;i<n;++i)push_back(window[(count-distance)&32767]);
+            }else while(n){
+                auto pos=count&32767,from=(count-distance)&32767;
+                auto amount=std::min({std::size_t(n),std::size_t(distance),line.size()-x,
+                                      window.size()-pos,window.size()-from});
+                // Stage in the scanline so wrapped source and destination
+                // regions of the sliding window may overlap.
+                std::copy_n(window.data()+from,amount,line.data()+x);
+                std::copy_n(line.data()+x,amount,window.data()+pos);
+                count+=amount;x+=amount;n-=unsigned(amount);
+                if(x==line.size()){x=0;flush();}
+            }
         }
         unsigned checksum()const{return ((b%65521)<<16)|(a%65521);}
     } sink{row,Bytes(stride)};

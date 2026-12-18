@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.0.9.1
+# Classic Photo Viewer UI 0.1.0
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,25 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.1.0
+
+- Exact area resampling for opaque thumbnails, shared x64 alpha detection,
+  buffer reuse, smaller progressive JPEG coefficient storage, streamed
+  PNG scanlines, faster DEFLATE copies and cache-friendly HEIF rotation.
+- Native JPEG 2000 Part 1 for common 8-bit .jp2 and .j2k files. Supports
+  unsigned grayscale, mapped RGB palettes and full-resolution RGB,
+  reversible 5/3 and irreversible 9/7, LRCP and RLCP, aligned tiles,
+  default precincts and standard MQ blocks up to 64 by 64. Other profiles,
+  subsampling, nonzero origins and nondefault coding styles are outside
+  this release. Thumbnails can omit high-frequency resolution levels.
+- Progressive JPEG now accepts 16-bit quantization tables. Explorer
+  handles large GIF application blocks. Complete scanlines from truncated
+  interlaced GIF and Adam7 PNG are displayed progressively.
+- Partial images can contain damaged pixels or missing areas. A fragmented
+  resource strip can show a separately validated, matching-aspect embedded
+  PNG labelled **[Embedded PNG - original damaged]**. This preview may
+  differ from the original. No source bytes are changed.
 
 ### Changes in 0.0.9.1
 

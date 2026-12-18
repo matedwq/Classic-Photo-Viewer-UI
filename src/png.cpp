@@ -35,6 +35,14 @@ bool has_png_signature(View b) noexcept{
     constexpr std::array<std::uint8_t,8> sig{137,80,78,71,13,10,26,10};
     return b.size()>=8&&std::equal(sig.begin(),sig.end(),b.begin());
 }
+unsigned png_display_height(View b){
+    const unsigned h=be32(b,20);
+    if(h<=65536||b.size()<33||be32(b,8)!=13||be32(b,12)!=0x49484452u)return h;
+    std::array<std::uint8_t,17> header;
+    std::copy_n(b.data()+12,17,header.data());
+    std::copy_n(header.data()+4,4,header.data()+8);
+    return crc(header)==be32(b,29)?be32(b,16):h;
+}
 static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0){
     bool large=false;
     if(b.size()>pack::limit||!has_png_signature(b))bad();
@@ -54,8 +62,25 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0){
         const bool damaged=shortChunk||crc(b.subspan(p+4,n+4))!=be32(b,p+8+n);
         if(damaged){
             if(!recover)bad();
-            if(t!=0x49444154u){if(idat)break;bad();}
-            n=std::min(n,b.size()-p-8);
+            if(t==0x49444154u)n=std::min(n,b.size()-p-8);
+            else if(!header&&t==0x49484452u&&n==13&&!shortChunk&&png_display_height(b)!=be32(b,20)){
+                // The corrected height is used below, without modifying the source.
+            }else{
+                if(idat)break;
+                if(!header||!(b[p+4]&32)||t==0x6163544cu||t==0x74524e53u)bad();
+                // Resynchronize across damaged ancillary data only. Do not
+                // cross an image boundary or accept an unchecked candidate.
+                const auto stop=std::min(b.size(),p+65536);
+                for(p+=8;p+12<=stop;++p){
+                    auto tag=be32(b,p+4);
+                    if(tag==0x49484452u||tag==0x49454e44u||tag==0x6163544cu)bad();
+                    if(tag==0x49444154u)break;
+                }
+                if(p+12>stop)bad();
+                const auto length=be32(b,p);
+                if(length>b.size()-p-12||crc(b.subspan(p+4,length+4))!=be32(b,p+8+length))bad();
+                continue;
+            }
         }
         auto payload=b.subspan(p+8,n);
         for(unsigned j=0;j<4;++j){auto c=b[p+4+j];if(!((c>='A'&&c<='Z')||(c>='a'&&c<='z')))bad();}
@@ -65,7 +90,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0){
         switch(t){
         case 0x49484452u:
             if(header||n!=13)bad();
-            w=be32(payload,0);h=be32(payload,4);depth=payload[8];color=payload[9];
+            w=be32(payload,0);h=recover?png_display_height(b):be32(payload,4);depth=payload[8];color=payload[9];
             interlace=payload[12];
             if(!w||!h||payload[10]||payload[11]||interlace>1)bad();
             switch(color){
@@ -104,16 +129,14 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0){
             if(closed||(color==3&&!palette)||n>pack::limit-stream.size())bad();
             stream.insert(stream.end(),payload.begin(),payload.end());idat=true;break;
         case 0x49454e44u:
-            if(n||!idat||p+12!=b.size())bad();end=true;break;
+            if(n||!idat||(!recover&&p+12!=b.size()))bad();end=true;break;
         case 0x6163544cu:case 0x6663544cu:case 0x66644154u:bad();
         default:if(!(b[p+4]&32))bad();break;
         }
-        if(end||damaged)break;
+        if(end||(damaged&&idat))break;
         p+=n+12;
     }
     if(!header||!idat||(!end&&!recover))bad();
-    // Do not infer missing passes, palette entries or animation frames.
-    if(recover&&(interlace||depth!=8||(color!=2&&color!=6)))bad();
     struct Pass{std::size_t x,y,dx,dy,w=0,h=0,row=0;};
     std::array<Pass,7> passes{{{0,0,8,8},{4,0,8,8},{0,4,4,8},{2,0,4,4},{0,2,2,4},{1,0,2,2},{0,1,1,2}}};
     const unsigned passCount=interlace?7:1;
@@ -129,17 +152,26 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0){
         if(pass.row>=budget||pass.h>(budget-expected)/(pass.row+1))bad();
         expected+=pass.h*(pass.row+1);
     }
-    const bool streaming=large||expected>pack::limit;
+    const bool streaming=large||expected>pack::limit||
+        (display&&!recover&&!interlace&&expected>=1024*1024&&passes[0].row<1024*1024);
     Bytes filtered;
     if(!streaming){
         filtered=recover?deflate::inflate_zlib_prefix(stream,expected):deflate::inflate_zlib(stream,expected);
         if(recover){
-            const auto stride=passes[0].row+1;
-            std::size_t rows=0;
-            while(rows<filtered.size()/stride&&filtered[rows*stride]<=4)++rows;
-            if(!rows)bad();
-            h=passes[0].h=rows;
-            filtered.resize(h*stride);
+            std::size_t valid=0;
+            bool stopped=false;
+            for(auto& pass:passes){
+                const auto stride=pass.row+1;
+                std::size_t rows=0;
+                while(!stopped&&rows<pass.h&&stride<=filtered.size()-valid&&filtered[valid]<=4){
+                    valid+=stride;++rows;
+                }
+                if(rows<pass.h)stopped=true;
+                pass.h=rows;
+            }
+            if(!valid)bad();
+            if(!interlace)h=passes[0].h;
+            filtered.resize(valid);
         }
         Bytes().swap(stream);
     }
@@ -165,6 +197,9 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0){
         if(f==0)std::copy_n(bytes.data()+1,row,current.data());
         else if(f==2){
             for(std::size_t x=0;x<row;++x)current[x]=std::uint8_t(bytes[x+1]+prev[x]);
+        }else if(f==1){
+            std::copy_n(bytes.data()+1,filterBpp,current.data());
+            for(auto x=filterBpp;x<row;++x)current[x]=std::uint8_t(bytes[x+1]+current[x-filterBpp]);
         }else for(std::size_t x=0;x<row;++x){
             const unsigned a=x>=filterBpp?current[x-filterBpp]:0,bv=prev[x],c=x>=filterBpp?prev[x-filterBpp]:0;
             unsigned predictor=0;
@@ -184,6 +219,12 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0){
                 dst[k]=current[k+2];dst[k+1]=current[k+1];
                 dst[k+2]=current[k];dst[k+3]=current[k+3];
             }
+        }else if(color==2&&depth==8&&!interlace&&!transparent){
+            auto dst=edge?line.data():image.pixels.data()+w*4*y;
+            for(std::size_t k=0;k<w;++k){
+                dst[k*4]=current[k*3+2];dst[k*4+1]=current[k*3+1];
+                dst[k*4+2]=current[k*3];dst[k*4+3]=255;
+            }
         }else for(std::size_t x=0;x<pass.w;++x){
             const auto s=x*channels,d=4*(edge?x:((pass.y+y*pass.dy)*w+pass.x+x*pass.dx));
             auto* out=(edge?line.data():image.pixels.data())+d;
@@ -198,6 +239,13 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0){
                 const unsigned r=sampleAt(s),g=sampleAt(s+1),bl=sampleAt(s+2);
                 out[0]=scale(bl);out[1]=scale(g);out[2]=scale(r);
                 out[3]=color==6?scale(sampleAt(s+3)):static_cast<std::uint8_t>(transparent&&r==transparent_rgb[0]&&g==transparent_rgb[1]&&bl==transparent_rgb[2]?0:255);
+            }
+            if(recover&&interlace){
+                // Adam7 progressive display: each new sample refines a cell.
+                auto left=pass.x+x*pass.dx,top=pass.y+y*pass.dy;
+                for(auto v=top;v<std::min(h,top+pass.dy-pass.y);++v)
+                    for(auto u=left;u<std::min(w,left+pass.dx-pass.x);++u)
+                        if(u!=left||v!=top)std::copy_n(out,4,image.pixels.data()+4*(v*w+u));
             }
         }
         if(edge){
@@ -234,8 +282,58 @@ Image decode_png_reduced(View b,unsigned edge){
     if(!edge)bad();
     return parse_png(b,false,true,edge);
 }
+// Some carved resource strips are followed by a 1CD chain of 256-byte
+// records. Only expose an embedded strip as such, never as decoded rows
+// of the damaged image. Require matching layout, a stored ZIP member,
+// its CRC, and strict validation of the entire nested PNG.
+static Image embedded_strip(View b){
+    if(b.size()<1024||!has_png_signature(b)||be32(b,8)!=13||be32(b,12)!=0x49484452||
+       crc(b.subspan(12,17))!=be32(b,29)||be32(b,37)!=0x49444154)bad();
+    auto w=be32(b,16),h=be32(b,20);
+    if(!h||h>256||w>16384||w/h<4||w%h||b[24]!=8||b[25]!=6)bad();
+    auto le16=[&](std::size_t i){return b[i]+256u*b[i+1];};
+    auto le32=[&](std::size_t i){return le16(i)+(le16(i+2)<<16);};
+    auto record=[&](std::size_t p){return le16(p+4)==250&&le32(p)>1;};
+    auto stop=std::min<std::size_t>(b.size(),1024*1024);
+    for(std::size_t first=41;first<256;++first){
+        if(!record(first)||!record(first+256)||!record(first+512))continue;
+        auto base=le32(first)-1;
+        if(base>0xffffff||le32(first+256)!=base+2||le32(first+512)!=base+3)continue;
+        for(auto p=first;p+256<=stop;p+=256){
+            auto z=p+6;
+            if(!record(p)||le32(z)!=0x04034b50||le32(z+6)||le16(z+28))continue;
+            auto n=le32(z+18),name=le16(z+26);
+            if(n<57||n>256*1024||n!=le32(z+22)||name<5||name>100||
+               be32(b,z+26+name)!=0x2e706e67)continue;
+            auto start=z+30+name;
+            if(!has_png_signature(b.subspan(start))||be32(b,start+20)>256||
+               !be32(b,start+20)||be32(b,start+16)>16384||
+               be32(b,start+16)*h!=be32(b,start+20)*w||
+               !std::equal(b.begin()+24,b.begin()+29,b.begin()+start+24))continue;
+            Bytes file;file.reserve(n);
+            auto pos=p;
+            for(;;){
+                const auto amount=std::min(n-file.size(),pos+256-start);
+                file.insert(file.end(),b.data()+start,b.data()+start+amount);
+                if(file.size()==n)break;
+                const auto next=le32(pos);
+                if(next<base||next-base>(stop-first-256)/256)bad();
+                pos=first+256*(next-base);
+                if(!record(pos))bad();
+                start=pos+6;
+            }
+            if(crc(file)!=le32(z+14))bad();
+            return decode_png(file);
+        }
+        break;
+    }
+    bad();
+}
 PngDisplay decode_png_for_display(View b){
     try{return {parse_png(b,false,true),false};}
-    catch(const std::runtime_error&){return {parse_png(b,true),true};}
+    catch(const std::runtime_error&){
+        try{return {parse_png(b,true),true};}
+        catch(const std::runtime_error&){return {embedded_strip(b),true,true};}
+    }
 }
 }

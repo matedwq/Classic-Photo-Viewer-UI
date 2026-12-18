@@ -205,9 +205,8 @@ struct Lines {
         }
         return v;
     }
-    Pixel mosaic(unsigned x,unsigned y){
+    Pixel bayer(unsigned x,unsigned y,const float* a,const float* b,const float* d){
         // Reflect borders without changing CFA phase. Interpolate in linear light.
-        auto a=line(y==s.top?y+1:y-1),b=line(y),d=line(y+1==s.bottom?y-1:y+1);
         unsigned l=x==s.left?x+1:x-1,r=x+1==s.right?x-1:x+1;
         unsigned phase=((y-s.top)%2)*2+(x-s.left)%2;
         unsigned c=s.pattern[phase];
@@ -220,6 +219,9 @@ struct Lines {
             v[2-c]=(a[l]+a[r]+d[l]+d[r])*.25f;
         }
         return v;
+    }
+    Pixel mosaic(unsigned x,unsigned y){
+        return bayer(x,y,line(y==s.top?y+1:y-1),line(y),line(y+1==s.bottom?y-1:y+1));
     }
 };
 }
@@ -275,6 +277,20 @@ Image render(const Sensor& s){
             unsigned y=s.y+(s.half_pitch_x?j/2:j);
             if(s.bayer&&!s.super_ccd&&y+radius<s.bottom)lines.load(y+radius);
             if(s.half_pitch_x&&y+2<s.bottom)lines.load(y+2);
+            // Ordinary Bayer rows share their interpolation neighbourhood.
+            // Keep the original float operation order and the same transfer LUT.
+            if(s.bayer&&!diamond&&!s.xtrans&&!s.half_pitch_x&&!s.inverse_radius2&&s.orientation==1){
+                auto a=lines.line(y==s.top?y+1:y-1);
+                auto b=lines.line(y);
+                auto d=lines.line(y+1==s.bottom?y-1:y+1);
+                auto dst=out.pixels.data()+std::size_t(j)*s.w*4;
+                for(unsigned i=0;i<s.w;++i,dst+=4){
+                    auto v=lines.bayer(s.x+i,y,a,b,d);
+                    for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2]);
+                    dst[3]=255;
+                }
+                continue;
+            }
             for(unsigned i=0;i<s.w;++i){
                 unsigned x=s.x+i;
                 Pixel v{};
