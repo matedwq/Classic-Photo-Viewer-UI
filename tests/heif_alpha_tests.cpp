@@ -90,6 +90,24 @@ int main(){try{
         }
         throw std::runtime_error("Invalid Apple gain grid accepted");
     };
+    auto iso=g;
+    HeifItem tone;tone.id=17;tone.type=fourcc('t','m','a','p');tone.located=true;tone.total_size=1;
+    tone.extents={{8,1}};iso.graph.items.items.push_back(tone);
+    iso.graph.references.push_back({dimg,17,{1,2}});
+    iso.graph.references.push_back({fourcc('c','d','s','c'),16,{1,17}});
+    view=iso;project_heif_sdr(view,1,bytes);
+    if(view.graph.references.size()!=3||view.graph.references.back().to.size()!=2||
+       view.graph.references[0].from!=2||iso.graph.references.size()!=5)return 1;
+    view=iso;view.graph.references[3].to={2,1};must_fail(view);
+    view=iso;view.graph.references[3].to={3,2};must_fail(view);
+    view=iso;view.graph.references[3].to.push_back(3);must_fail(view);
+    view=iso;view.graph.references.push_back(iso.graph.references[3]);must_fail(view);
+    view=iso;view.graph.references.push_back({dimg,17,{1}});must_fail(view);
+    view=iso;view.graph.references.push_back({dimg,1,{17}});must_fail(view);
+    view=iso;view.graph.items.items.back().type=grid;must_fail(view);
+    view=iso;view.graph.items.items.back().located=false;must_fail(view);
+    view=iso;view.graph.items.items.back().total_size=0;must_fail(view);
+    view=iso;view.graph.associations.push_back({17,1,true});must_fail(view);
     view=g;view.graph.references[1].to.pop_back();must_fail(view);
     view=g;view.graph.references[1].to[0]=2;must_fail(view);
     view=g;view.graph.references[1].to[0]=1;must_fail(view);

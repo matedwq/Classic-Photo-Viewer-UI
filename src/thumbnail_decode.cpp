@@ -405,6 +405,9 @@ std::uint32_t heif_thumbnail(const HeifTyped& typed,unsigned edge,const Thumbnai
     const auto display=transformed_size(main);
     const bool master_alpha=select_heif_alpha(typed,primary)!=0;
     U selected_pixels=U(main.spatial->width)*main.spatial->height;std::uint32_t selected=primary;
+    const bool oversized=selected_pixels>limits.source_pixels;
+    std::uint32_t fallback=primary;
+    unsigned fallback_edge=0;
     for(const auto& relation:typed.graph.references){
         // ISO HEIF thmb points from the thumbnail to the master image.
         if(relation.type!=fourcc('t','h','m','b')||relation.from==primary||
@@ -418,7 +421,13 @@ std::uint32_t heif_thumbnail(const HeifTyped& typed,unsigned edge,const Thumbnai
             const auto alpha=select_heif_alpha(typed,id);
             if((alpha!=0)!=master_alpha)continue;
             const auto size=transformed_size(props);
-            if(!suitable(size.width,size.height,1,display.width,display.height,1,edge))continue;
+            // Explorer requests a maximum size. If the primary exceeds
+            // the shell budget, keep the largest near-size preview as a
+            // fallback (e.g. a 416px iPhone preview for a 512px request).
+            const auto span=std::max(size.width,size.height);
+            const bool smaller=span<edge;
+            if(smaller&&(!oversized||span<=fallback_edge||4*span<3*edge))continue;
+            if(!suitable(size.width,size.height,1,display.width,display.height,1,std::min(edge,span)))continue;
             unsigned links=0;
             for(const auto& reference:typed.graph.references){
                 const bool touches=reference.from==id||reference.from==alpha||
@@ -437,11 +446,12 @@ std::uint32_t heif_thumbnail(const HeifTyped& typed,unsigned edge,const Thumbnai
             // Native selected-item decoding retains its own hvcC/SPS, color,
             // auxiliary opacity and ordered transform checks. No properties
             // are inherited or removed from the supplied immutable graph.
-            selected=id;selected_pixels=count;
+            if(smaller){fallback=id;fallback_edge=span;}
+            else{selected=id;selected_pixels=count;}
         }catch(const ThumbnailError&){}
         catch(const HeifUnsupported&){}
     }
-    return selected;
+    return selected==primary?fallback:selected;
 }
 } // namespace
 DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const ThumbnailLimits& limits,

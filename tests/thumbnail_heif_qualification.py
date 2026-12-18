@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 from heif_direct_main10 import box, be, full, wrap_main10
 from thumbnail_fixture_common import Qualification, sha
 
@@ -155,6 +156,14 @@ def main():
     q.negative("heif-reject-too-small", ".heic", container(tile, [small], 8000, 6000), edge=1024)
     q.negative("heif-reject-aspect", ".heic", container(tile, [p24], 8000, 6000))
     q.negative("heif-reject-primary-budget", ".heic", container(tile, [], 8000, 6000))
+    # A large shell slot may receive the largest near-size preview,
+    # without upscaling or touching the over-budget 48MP primary.
+    with tempfile.TemporaryDirectory() as temp:
+        near = Qualification(args.probe, temp, "heif", q.manifest["reference_kind"])
+        near.positive("heif-near", ".heic", container(tile, [small, p48], 8000, 6000),
+                      p48[2], p48[3], p48[4], 512, "heif-thumbnail-item")
+        near.negative("heif-below-threshold", ".heic", container(tile, [p48], 8000, 6000), edge=513)
+        near.finish(1, 1)
     q.finish(6, 8)
     print("Thumbnail HEIF qualification: 6 positive / 8 negative PASS", flush=True)
 

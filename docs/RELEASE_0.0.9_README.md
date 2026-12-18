@@ -41,6 +41,12 @@ inflated with a sliding window. Shell reduction accumulates alpha-weighted
 pixels without retaining the full raster. Existing controls, APNG,
 interlaced PNG and damaged PNG recovery retain their separate limits.
 
+The native HEIC reader also recognizes a secondary ISO tone map linked
+to the SDR primary and its Apple HDR gain map. The viewer displays the
+full SDR primary. For a primary over the shell pixel limit, a matching
+HEIC preview at least 75% of the requested edge can be returned at its
+own size when a full-sized preview is unavailable.
+
 ### Changes in 0.0.8.2
 
 - Native development replaces embedded JPEGs for 28 additional tested RAW
@@ -380,7 +386,7 @@ RGB matrix profiles and SDR base-image presentation.
 | APNG | The default image, using the maintained animation parser under a cap on the total retained frame/poster pixels. This path does not claim partial animation decoding. |
 | BMP / PNG / still WebP | Bounded native decoding followed by thumbnail resampling. |
 
-A selected preview must be large enough for the requested thumbnail, fit the
+A selected preview must meet the size rules above, fit the
 limits and preserve displayed aspect within integral rounding. TIFF and
 HEIF/AVIF thumbnail selection also require a valid alpha description compatible
 with the primary image's alpha presence. Associated and unassociated TIFF
@@ -392,7 +398,7 @@ one is available.
 Thumbnail associations cover the supported families and aliases: `.bmp`,
 `.jpg`, `.jpeg`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
 `.tf8`, `.bigtiff`, `.heic`, `.heif`, `.avif`, `.jxl`, `.dng`, `.cr2`, `.cr3`, `.nef`, `.nrw`, `.arw`,
-`.raf`, `.orf`, `.rw2`, `.pef` and `.srw`. An extension association does
+`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.psd`, `.psb`, `.exr`, `.hdr`, `.tga`, `.dpx` and `.cin`. An extension association does
 not widen the decoder's supported profiles or permit malformed files.
 
 ### Thumbnail admission limits
