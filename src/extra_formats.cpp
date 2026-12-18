@@ -1066,7 +1066,7 @@ void read(B b, Output &o) {
         o.info = read_svg(b, o.decode ? &o.im : nullptr, o.edge);
     else if (le(b,0)==0x01bc4949) {
         bool preview=false;
-        o.info=read_jxr(b,o.decode?&o.im:nullptr,o.edge?&preview:nullptr);
+        o.info=read_jxr(b,o.decode?&o.im:nullptr,o.edge?&preview:nullptr,o.edge);
     }
     else if (is(b, "SIMPLE  ="))
         fits(b, o);

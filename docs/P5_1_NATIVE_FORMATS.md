@@ -8,8 +8,8 @@ or FFmpeg is required. The offline tests use independent development tools.
 
 ## What opens
 
-The [shared registry](../src/format_registry.hpp) grew from 36 to 64 extensions.
-Several extensions select the same reader. The 28 additions are listed below.
+The [shared registry](../src/format_registry.hpp) grew from 36 to 80 extensions.
+Several extensions select the same reader. The 44 additions are listed below.
 
 | Extensions | Scope |
 |---|---|
@@ -23,10 +23,16 @@ Several extensions select the same reader. The 28 additions are listed below.
 | JPE, JFIF, J2C, JPC | JPEG and JPEG 2000 aliases. |
 | AVIS | Same container decoder as AVIF with timed playback where available. |
 | AV1, OBU, IVF | First displayed keyframe in a sized low-overhead AV1 stream or an AV01 IVF frame. |
+| CRW | Selected Canon CIFF camera files. The three codebooks cover symbols observed in the test images. No headerless CHDK dumps. |
+| MRW, SR2, RWL, ERF, MEF, 3FR | Selected Minolta, Sony, Leica, Epson, Mamiya and Hasselblad sensors. See the [camera profiles](../src/camera_profiles.inc). |
+| SVG | Static shapes, paths, transforms and flat paint. No text layout, external resources, scripts, filters, gradients or animation. Stroke caps, joins and group opacity are approximate. |
+| FITS, FIT, FTS | Uncompressed primary arrays, grayscale or three planes. 8/16/32/64-bit integer and 32/64-bit float. Min/max display stretch. |
+| XBM, XPM | X bitmap and XPM2/3 pixmaps with hexadecimal colors, transparency and selected names. |
+| JXR, WDP, HDP | JPEG XR, single tile, 8-bit grayscale or 4:4:4 RGB. DC, LP, HP and flexbits. Spatial and indexed frequency ordering, all three overlap modes and uniform quantizers. No alpha, chroma subsampling or windowing. For indexed streams large enough for the requested thumbnail, read only DC or DC plus LP at 1/16 or 1/4 size. |
 
 These are read-only display paths. Each can supply a shell thumbnail subject
 to the [resource limits](../tests/thumbnail_contract.md). A new registration
-does not guarantee every codec profile or variant. With 64 registrations, the
+does not guarantee every codec profile or variant. With 80 registrations, the
 installer's ownership record can exceed 64 KiB. Only the application's exact
 InstallState value uses a 512 KiB limit. Prior versions retain their original
 extension sets during ownership checks and rollback.
@@ -40,19 +46,24 @@ handled within the supported scope. Complex LUT profiles and rendering gain-map
 enhancements remain open work. A base representation can differ from the
 enhanced image. Strict inspection APIs retain their narrower acceptance rules.
 
-- **Still images.** Of 100 public files, 88 ordinary stills returned a raster,
-  two returned a base layer, nine had a sequence and one exceeded the budget.
-  The title identifies a base layer. Samples 06 and 17 yield 33×11 and
-  1024×768 respectively. The enhancement layers remain undecoded.
-- **Animation.** Independent AV1 samples in a nonfragmented AVIS track can be
-  played with per-sample timing, separate synchronized alpha, multiple chunks,
-  32/64-bit offsets and simple finite or indefinite loops. The player rounds
-  absolute timestamps. There are limits of 1024 samples and 24 Mi pixels across
-  all frames. Inter prediction, reordered samples, complex edits and audio are
-  outside this implementation.
-- **Real sequences.** Sample 16 plays at 100 and 200 ms with a loop. The eight
-  others (26, 48, 53, 54, 59, 64, 85 and 95) show a labeled AVIF poster. A
-  poster counts as a first image and never as successful playback.
+- **Layers.** Both layered cases now reconstruct the enhancement layer.
+  Sample 06 is 33×11 with alpha. Sample 17 is a 2×2 grid, now 2048×1536.
+  All four enhanced tiles matched an independent planar decode. The thumbnail
+  path can use the 1024×768 base for this grid. When only a base is available,
+  the viewer identifies it in the title.
+- **Animation.** Nine of nine public animations (124 displayed frames) play
+  through the native decoder. See [loop durations and pixel digests](../tests/p51_tracks.csv).
+  These regression digests record the viewer's own BGRA output. Separate
+  comparisons used FFmpeg as an offline reference for AV1 planes.
+- **Prediction.** The implementation follows the [AV1 specification](https://aomediacodec.github.io/av1-spec/),
+  including reference slots, hidden frames, show-existing frames, probability
+  inheritance, projected motion, compound prediction, OBMC and local warp.
+  The player handles nonfragmented AVIS with synchronized alpha and rounds
+  absolute timestamps. It ignores audio and depth tracks. Limits include
+  1024 samples, 24 Mi pixels across displayed frames and 4 Mi pixels per
+  predictive frame. Multiple tiles in a predictive frame, nonidentity global
+  motion, segmentation, film grain, complex edits and arbitrary layer graphs
+  remain unsupported. Unsupported playback can still produce a labeled poster.
 - **Budget.** Sample 86 advertises 17000×17000 pixels in 1340 bytes. The
   1,156,000,000-byte BGRA raster alone exceeds the viewer's 256 MiB limit.
   Both entry points reject this image before allocation.
@@ -96,12 +107,12 @@ list of readable formats or advertised image support.
 
 | Reference | Published tokens | Shared with 0.1.0 | Shared with this branch | Scope |
 |---|---:|---:|---:|---|
-| [IrfanView](https://www.irfanview.com/main_formats.htm) | 119 | 29 | 43 | Graphic read rows including plug-ins |
-| [XnView](https://www.xnview.com/en/image_formats/) | 697 | 33 | 55 | Read column, including thumbnail-only entries |
-| [FastStone Image Viewer](https://www.faststone.org/FSViewerDetail.htm) | 34 | 21 | 24 | Published image and camera list |
-| [ImageGlass](https://imageglass.org/docs/supported-formats) | 90 | 30 | 41 | Open and RAW lists including optional codecs |
-| [BandiView](https://www.bandisoft.com/bandiview/) | 40 | 26 | 33 | Trial and Pro including HDR list |
-| [Honeyview](https://www.bandisoft.com/honeyview/) | 28 | 19 | 24 | Discontinued, archive containers excluded |
+| [IrfanView](https://www.irfanview.com/main_formats.htm) | 119 | 29 | 54 | Graphic read rows including plug-ins |
+| [XnView](https://www.xnview.com/en/image_formats/) | 697 | 33 | 71 | Read column, including thumbnail-only entries |
+| [FastStone Image Viewer](https://www.faststone.org/FSViewerDetail.htm) | 34 | 21 | 29 | Published image and camera list |
+| [ImageGlass](https://imageglass.org/docs/supported-formats) | 90 | 30 | 55 | Open and RAW lists including optional codecs |
+| [BandiView](https://www.bandisoft.com/bandiview/) | 40 | 26 | 37 | Trial and Pro including HDR list |
+| [Honeyview](https://www.bandisoft.com/honeyview/) | 28 | 19 | 27 | Discontinued, archive containers excluded |
 
 Counts compare literal lower-case alphanumeric extensions. Animated PNG is
 normalized to APNG. JPG and JPEG remain separate when the source lists only
@@ -110,11 +121,39 @@ describe only previews, a subset of variants or an optional component. The
 matrix flags explicit plug-in, thumbnail, edition and Ghostscript requirements
 where identified. Counts cannot establish equivalent decoding quality.
 
-Most widely listed gaps after this change are CRW (six lists), SR2, JXR and
-SVG (five), then MRW, RWL, SRF and WMF (four). More candidates include
-FITS, XBM, XPM, X3F, EMF, BPG, PDF and EPS. A camera reader needs real sensor
-decoding, and vector and document formats require bounded rendering. No
-unsupported aliases or external handlers are registered for these gaps.
+The new readers cover subsets of their respective formats. Remaining gaps
+include SRF, WMF, X3F, EMF, BPG, PDF and EPS. A wider range of SVG features and
+additional JPEG XR profiles are also open work.
+
+## Additional camera and thumbnail checks
+
+The [sensor replay](../tests/p51_sensors.csv) contains 43 public files from
+raw.pixls.us across seven extensions. The test checks each file digest,
+compares the complete unpacked sensor against an offline reference digest
+and runs the renderer, Properties and thumbnail paths. The 19 CRWs cover
+16 Canon models. The CIFF prefix data was inferred from the paired compressed
+and unpacked samples. Unknown prefix entries are rejected. The remaining
+samples are 14 MRW, three ERF, three RWL, two 3FR, one MEF and one SR2.
+A matching sensor digest does not validate color calibration.
+
+The following Linux x64 medians in milliseconds include decoding a 256-pixel
+thumbnail from memory. Each uses seven alternating trials after warm-up on
+the same input. The baseline is the initial reader at d8fc649.
+
+| Input | Initial | Updated | Source for the thumbnail |
+|---|---:|---:|---|
+| 00.3fr | 241.0 | 96.0 | Sensor, since the embedded image is only 218 pixels wide |
+| 01.3fr | 350.2 | 2.2 | Validated camera RGB |
+| 00.mef | 44.1 | 11.8 | Validated camera RGB |
+
+[ITU-T T.832](https://www.itu.int/rec/T-REC-T.832) defines JPEG XR. A separate
+offline check generated 700 synthetic RGB cases with JxrEncApp and compared
+every pixel with JxrDecApp. The seven groups of 100 cover DC, DC plus LP,
+full bands with overlap 0, 1 and 2, wider high-frequency patterns and files
+without flexbits. This does not quantify coverage of camera files.
+The XPM run used 486 installed theme files, including repeated icons. The SVG
+run used 1,402 Font Awesome 6.7.2 solid icons. The latter two checks exercised
+opening and thumbnail generation without independent pixel comparisons.
 
 ## Algorithms and measurements
 
@@ -200,7 +239,7 @@ The results do not show uniform acceleration or a large overall reduction in mem
 | tiff | 10.84 → 11.55 | 13.96 → 18.32 |
 | webp | 294.77 → 277.98 | 345.75 → 327.50 |
 
-## Validation on the development build
+## Earlier development checks through revision 1e8c5d0
 
 - 155/155 portable CTest cases passed. The raster, AVIF thumbnail/playback
   and SIMD parity suites also ran with AddressSanitizer and UBSan applied
@@ -231,7 +270,7 @@ The results do not show uniform acceleration or a large overall reduction in mem
 Use an out-of-tree Linux Release build. The viewer and COM integration need
 Windows. Optional test fixtures require Python 3 and FFmpeg with the libaom
 encoder. The generated data contains deterministic pixel patterns so every
-frame has a known result. No external decoder participates in these checks.
+frame has a known result. Only the predictive test uses an offline FFmpeg decode for comparison.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -242,20 +281,31 @@ c++ -std=c++23 -O2 -Isrc tests/p51_raster_probe.cpp build/libcpv_thumbnail_core.
 python3 tests/p51_rasters.py build/p51_raster --av1
 c++ -std=c++23 -O2 -Isrc tests/p51_animation_probe.cpp build/libcpv_codec.a -pthread -o build/p51_animation
 python3 tests/p51_animation.py build/p51_animation
+python3 tests/p51_animation.py build/p51_animation --predictive
 python3 tests/p51_replay.py build/compatibility_probe build/p51-cache --fetch
+python3 tests/p51_tracks.py build/p51_animation build/p51-cache
+python3 tests/p51_sensors.py build/camera_raw_tests build/p51-cache --fetch
 ```
 
-The final command downloads the public fixtures to a SHA-256 cache after
+The commands with `--fetch` download the public fixtures to a SHA-256 cache after
 checking their lengths and digests. Omit `--fetch` for an offline rerun.
 It checks first image dimensions and the shell decode path or the expected
-rejection. The presentation column reports separate animation and layer checks.
+rejection. The tracks probe additionally checks the displayed BGRA stream and loop duration.
 The animation probe compares every frame and the loop duration for 100
-independent lossless grayscale tracks at 6, 10, 24, 30 and 60 fps. These
-generated files do not measure coverage of inter-coded internet sequences.
+independent lossless grayscale tracks at 6, 10, 24, 30 and 60 fps. A second
+100-case run with predictive frames checked all BGRA bytes and durations.
+Public animations are counted separately.
 
 [Windows viewer and thumbnail checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50306676134) ·
 [Windows installer and upgrade checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50306676184)
 
-This development build has focused Windows integration coverage. The separate
-full stable-release qualification and publication workflows have not run for
-this branch.
+## Current qualification
+
+[Full qualification](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50331348408) ·
+[Windows camera checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50331316473) ·
+[Windows setup checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50331316675)
+
+Revision 5e5f2ff passed all 155 Linux CTest cases. AddressSanitizer and
+UBSan checks on selected new translation units passed the focused raster
+and AVIF tests, the nine animation replays and the 43 camera fixtures.
+This is a development build. Stable publication is pending.

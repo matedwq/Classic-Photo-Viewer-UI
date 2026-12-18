@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.1.0')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.1.1')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,11 +689,11 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Faster thumbnail resampling, compact progressive JPEG storage, streamed PNG rows and optimized HEIF transforms. Native C++23 throughout.'
-        'New JPEG 2000 Part 1 support for common 8-bit JP2 and J2K images, including tiled and palette files. Explorer thumbnails can decode a reduced wavelet resolution.'
-        'Improved recovery of damaged PNG and interlaced GIF files and support for progressive JPEG with wide quantization tables. An embedded PNG is labelled separately if the original strip cannot be decoded.'
+        'Native AV1 inter-frame playback for supported AVIF animations, higher-resolution layered images and reduced grid thumbnails.'
+        'Added camera profiles for CRW, MRW, ERF, RWL, SR2, MEF and 3FR. Added selected JPEG XR, SVG, FITS, icon, texture and raster formats.'
+        'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
-        'AVIS animation and interframes, multilayer or progressive selections, nested grids, premultiplied alpha, and full ICC/HDR color mapping are outside the qualified AVIF support.'
+        'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG support covers static shapes with flat paint. JPEG XR supports selected single-tile 8-bit streams.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')
         $qualificationText
         ('Source commit: '+$commit)

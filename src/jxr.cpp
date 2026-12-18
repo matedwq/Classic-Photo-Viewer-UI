@@ -1,8 +1,9 @@
 // JPEG XR, ITU-T T.832 (2019), clauses 8, 9 and Annex A.
-// Single-tile DC-only pictures with 8-bit monochrome or 4:4:4 RGB output.
+// Single-tile pictures with 8-bit monochrome or 4:4:4 RGB output.
 #include "jxr.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
@@ -43,40 +44,42 @@ struct Bits {
 struct Model {
     int bits = 8, state = 0, score = 0;
     bool short_codes = false;
-    int decode(Bits &stream, bool large) {
+    int magnitude(Bits &stream) {
         int level = 0;
-        if (large) {
-            int symbol = 0;
-            if (short_codes) {
-                while (symbol < 5 && !stream.get(1))
-                    ++symbol;
-                if (symbol == 5)
-                    symbol += stream.get(1);
-            } else {
-                int start = stream.get(2);
-                if (start)
-                    symbol = start - 1;
-                else if (stream.get(1))
-                    symbol = 3;
-                else if (stream.get(1))
-                    symbol = 4;
-                else
-                    symbol = 5 + stream.get(1);
-            }
-            score += (symbol == 0) - (symbol >= 2);
-            if (symbol == 6) {
-                unsigned length = 4 + stream.get(4);
-                if (length == 19)
-                    length += stream.get(2);
-                if (length == 22)
-                    length += stream.get(3);
-                expect(length <= 21);
-                level = 1 + (1 << length) + stream.get(length);
-            } else {
-                constexpr int base[]{1, 2, 3, 5, 9, 13}, extra[]{0, 0, 1, 2, 2, 2};
-                level = base[symbol] + stream.get(extra[symbol]);
-            }
+        int symbol = 0;
+        if (short_codes) {
+            while (symbol < 5 && !stream.get(1))
+                ++symbol;
+            if (symbol == 5)
+                symbol += stream.get(1);
+        } else {
+            int start = stream.get(2);
+            if (start)
+                symbol = start - 1;
+            else if (stream.get(1))
+                symbol = 3;
+            else if (stream.get(1))
+                symbol = 4;
+            else
+                symbol = 5 + stream.get(1);
         }
+        score += (symbol == 0) - (symbol >= 2);
+        if (symbol == 6) {
+            unsigned length = 4 + stream.get(4);
+            if (length == 19)
+                length += stream.get(2);
+            if (length == 22)
+                length += stream.get(3);
+            expect(length <= 21);
+            level = 1 + (1 << length) + stream.get(length);
+        } else {
+            constexpr int base[]{1, 2, 3, 5, 9, 13}, extra[]{0, 0, 1, 2, 2, 2};
+            level = base[symbol] + stream.get(extra[symbol]);
+        }
+        return level;
+    }
+    int decode(Bits &stream, bool large) {
+        int level = large ? magnitude(stream) : 0;
         expect(level < (1 << (22 - bits)));
         int v = (level << bits) + stream.get(bits);
         return v && stream.get(1) ? -v : v;
@@ -100,15 +103,478 @@ struct Model {
             } else
                 state = 8;
         }
-        if (adapt) {
-            if ((short_codes && score < -8) || (!short_codes && score > 8)) {
-                score = 0;
-                short_codes = !short_codes;
-            }
-            score = std::clamp(score, -64, 64);
+        if (adapt)
+            adapt_code();
+    }
+    void adapt_code() {
+        if ((short_codes && score < -8) || (!short_codes && score > 8)) {
+            score = 0;
+            short_codes = !short_codes;
+        }
+        score = std::clamp(score, -64, 64);
+    }
+};
+using Block = std::array<int, 16>;
+using Macro = std::array<Block, 3>;
+// T.832 Tables 80 and 82. Codes include a sentinel high bit.
+template <size_t N> int symbol(Bits &bits, const unsigned (&words)[N]) {
+    unsigned v = 1;
+    for (int i = 0; i < 8; ++i) {
+        v = v * 2 + bits.get(1);
+        for (size_t j = 0; j < N; ++j)
+            if (words[j] == v)
+                return int(j);
+    }
+    throw std::runtime_error("Invalid JPEG XR symbol");
+}
+struct Selection {
+    int index = 1, a = 0, b = 0;
+    template <size_t N, size_t M>
+    int read(Bits &bits, const unsigned (&words)[N][M], const int (&delta)[M][N - 1]) {
+        int v = symbol(bits, words[index]);
+        a += delta[v][std::max(0, index - 1)];
+        b += delta[v][std::min(int(N) - 2, index)];
+        return v;
+    }
+    void adapt(int last) {
+        int step = a < -8 && index ? -1 : b > 8 && index < last ? 1 : 0;
+        index += step;
+        a = step ? 0 : std::clamp(a, -64, 64);
+        b = step ? 0 : std::clamp(b, -64, 64);
+    }
+};
+struct Scan {
+    Block order{0, 4, 1, 5, 8, 2, 9, 6, 12, 3, 10, 13, 7, 14, 11, 15}, hits{};
+    void reset() {
+        for (int i = 1; i < 16; ++i)
+            hits[i] = 34 - i * 2;
+    }
+    void write(Block &out, int pos, int value) {
+        expect(pos >= 1 && pos <= 15);
+        out[order[pos]] = value;
+        if (++hits[pos] > hits[pos - 1] && pos > 1) {
+            std::swap(hits[pos], hits[pos - 1]);
+            std::swap(order[pos], order[pos - 1]);
         }
     }
 };
+struct Codes {
+    Selection first[2], following[2][2];
+    Model levels[2];
+    void adapt() {
+        for (auto &c : first)
+            c.adapt(4);
+        for (auto &pair : following)
+            for (auto &c : pair)
+                c.adapt(3);
+        for (auto &c : levels)
+            c.adapt_code();
+    }
+    int run(Bits &bits, int maximum) {
+        expect(maximum >= 1);
+        if (maximum < 5) {
+            int n = 1;
+            while (n < maximum && !bits.get(1))
+                ++n;
+            return n;
+        }
+        int code = 0;
+        while (code < 3 && !bits.get(1))
+            ++code;
+        if (code == 3)
+            code += bits.get(1);
+        constexpr int start[]{1, 2, 3, 5, 7, 1, 2, 3, 5, 7, 1, 2, 3, 4, 5};
+        constexpr int extra[]{0, 0, 1, 1, 3, 0, 0, 1, 1, 2, 0, 0, 0, 0, 1};
+        code += maximum < 7 ? 10 : maximum < 11 ? 5 : 0;
+        return start[code] + bits.get(extra[code]);
+    }
+    int read(Bits &bits, bool chroma, Block &out, Scan &scan) {
+        constexpr unsigned firstCodes[5][12] = {{33, 65, 128, 129, 36, 10, 37, 3, 38, 17, 39, 11},
+                                                {18, 34, 64, 65, 19, 10, 35, 7, 11, 12, 33, 13},
+                                                {7, 9, 128, 129, 33, 10, 130, 11, 12, 13, 131, 17},
+                                                {9, 7, 128, 33, 34, 10, 129, 11, 35, 12, 65, 13},
+                                                {10, 3, 129, 17, 130, 11, 256, 18, 131, 19, 257, 33}};
+        constexpr int firstDelta[12][4] = {{1, 2, -1, 0},  {1, 2, 1, 1},  {1, -1, 0, 0},  {1, -1, 2, 1},
+                                           {1, -1, 0, -2}, {0, 0, 0, 0},  {0, -2, 0, -1}, {-1, -1, 0, -1},
+                                           {2, 0, -2, -2}, {1, 0, 0, -1}, {0, -2, 1, -2}, {0, -1, 1, -2}};
+        constexpr unsigned nextCodes[4][6] = {
+            {3, 32, 9, 33, 5, 17}, {5, 16, 6, 17, 7, 9}, {16, 17, 5, 6, 7, 9}, {32, 33, 5, 3, 17, 9}};
+        constexpr int nextDelta[6][3] = {{-1, -2, -1}, {1, 0, -1}, {1, 0, 0}, {1, 2, 1}, {0, 0, -2}, {1, 0, 0}};
+        int code = first[chroma].read(bits, firstCodes, firstDelta);
+        int next = code >> 2, context = code & next & 1;
+        auto level = [&](bool large) {
+            bool negative = bits.get(1);
+            int value = large ? 1 + levels[context].magnitude(bits) : 1;
+            return negative ? -value : value;
+        };
+        int value = level(code & 2);
+        int pos = 1 + ((code & 1) ? 0 : run(bits, 14)), count = 1;
+        scan.write(out, pos, value);
+        while (next) {
+            ++pos;
+            if (next == 2)
+                pos += run(bits, 15 - pos);
+            expect(pos <= 15);
+            if (pos < 14)
+                code = following[chroma][context].read(bits, nextCodes, nextDelta);
+            else if (pos == 15)
+                code = bits.get(1);
+            else if (!bits.get(1))
+                code = 0;
+            else if (!bits.get(1))
+                code = 2;
+            else
+                code = 1 + 2 * bits.get(1);
+            next = code >> 1;
+            context &= next;
+            scan.write(out, pos, level(code & 1));
+            ++count;
+        }
+        return count;
+    }
+};
+struct Lowpass {
+    Model model[2]{{4}, {4}};
+    Codes codes;
+    Scan scan;
+    int zero = 1, all = 1;
+    Macro read(Bits &b, bool rgb, unsigned x, bool adapt) {
+        if (x % 16 == 0)
+            scan.reset();
+        int flags = 0;
+        if (!rgb)
+            flags = b.get(1);
+        else if (zero <= 0 || all < 0) {
+            if (b.get(1)) {
+                flags = 2 + b.get(1) * 4;
+                if (flags == 2 && !b.get(1))
+                    flags = 1;
+                else if (flags == 6 && !b.get(1))
+                    flags = 4 + b.get(1);
+                else
+                    flags += b.get(1);
+            }
+            if (all < zero)
+                flags = 7 - flags;
+        } else
+            flags = b.get(3);
+        zero = std::clamp(zero + 1 - 4 * (flags == 0), -8, 7);
+        all = std::clamp(all + 1 - 4 * (flags == 7), -8, 7);
+        Macro output{};
+        int count[2]{};
+        for (int k = 0; k < (rgb ? 3 : 1); ++k) {
+            bool c = k != 0;
+            if (flags & (1 << k))
+                count[c] += codes.read(b, c, output[k], scan);
+            int n = model[c].bits;
+            if (n)
+                for (int j = 1; j < 16; ++j) {
+                    int &coeff = output[k][(j % 4) * 4 + j / 4];
+                    int extra = b.get(n);
+                    expect(std::abs(coeff) < (1 << (22 - n)));
+                    bool neg = coeff < 0 || (!coeff && extra && b.get(1));
+                    coeff = ((std::abs(coeff) << n) + extra) * (neg ? -1 : 1);
+                }
+        }
+        model[0].update(count[0] * 12, false);
+        model[1].update(count[1] * 6, false);
+        if (adapt)
+            codes.adapt();
+        return output;
+    }
+};
+// Inverse core transform, T.832 9.9.7.
+void transform(Block &dst) {
+    constexpr int permutation[]{0, 8, 4, 13, 2, 15, 3, 14, 1, 12, 5, 9, 7, 11, 6, 10};
+    Block q{};
+    for (int i = 0; i < 16; ++i)
+        q[permutation[i]] = dst[i];
+    auto butterfly = [&](int i, int j, int k, int l, int round = 0) {
+        int a = q[i] + q[l], b = q[j] - q[k], m = (a - b + round) >> 1;
+        int prev = q[k];
+        q[k] = m - q[l];
+        q[l] = m - prev;
+        q[i] = a - q[l];
+        q[j] = b + q[k];
+    };
+    auto odd = [](int &a, int &b, int &c, int &d) {
+        b += d;
+        a -= c;
+        d -= b >> 1;
+        c += (a + 1) >> 1;
+        a -= (3 * b + 4) >> 3;
+        b += (3 * a + 4) >> 3;
+        c -= (3 * d + 4) >> 3;
+        d += (3 * c + 4) >> 3;
+        c -= (b + 1) >> 1;
+        d = ((a + 1) >> 1) - d;
+        b += c;
+        a -= d;
+    };
+    butterfly(0, 1, 4, 5, 1);
+    odd(q[2], q[3], q[6], q[7]);
+    odd(q[8], q[12], q[9], q[13]);
+    int &a = q[10];
+    int &b = q[11];
+    int &c = q[14];
+    int &d = q[15];
+    d += a;
+    c -= b;
+    int u = d >> 1, v = c >> 1;
+    a -= u;
+    b += v;
+    a -= (3 * b + 3) >> 3;
+    b += (3 * a + 3) >> 2;
+    a -= (3 * b + 4) >> 3;
+    b -= v;
+    a += u;
+    c += b;
+    d -= a;
+    b = -b;
+    c = -c;
+    butterfly(0, 3, 12, 15);
+    butterfly(5, 6, 9, 10);
+    butterfly(1, 2, 13, 14);
+    butterfly(4, 7, 8, 11);
+    dst = q;
+}
+
+// Coded block patterns, T.832 8.7.17. Each bit names a 4x4 block.
+struct Pattern {
+    int ones = -4, zeroes = 4, state = 0;
+    int predict(int p, int seed) {
+        if (state == 0) {
+            p ^= seed & 1;
+            p ^= (p << 1) & 2;
+            p ^= (p << 3) & 16;
+            p ^= (p << 1) & 32;
+            p ^= (p & 0x33) << 2;
+            p ^= (p & 0xcc) << 6;
+            p ^= (p & 0x3300) << 2;
+        } else if (state == 2)
+            p ^= 65535;
+        int n = std::popcount(unsigned(p));
+        ones = std::clamp(ones + n - 3, -16, 15);
+        zeroes = std::clamp(zeroes + 13 - n, -16, 15);
+        state = ones < 0 ? (ones < zeroes ? 1 : 2) : zeroes < 0 ? 2 : 0;
+        return p;
+    }
+};
+using Tile = std::array<std::array<Block, 16>, 3>;
+struct Highpass {
+    Selection groups{0}, blocks{0};
+    Pattern patterns[2];
+    Triple left{}, above{};
+    Model model[2]{{0}, {0}};
+    Codes codes;
+    Scan horizontal, vertical{{0, 1, 2, 5, 4, 3, 6, 9, 8, 7, 12, 15, 13, 10, 11, 14}};
+    static int refine(Bits &b, int n) {
+        if (n == 2) {
+            constexpr unsigned values[]{4, 5, 12, 13, 14, 15};
+            constexpr int masks[]{3, 5, 6, 9, 10, 12};
+            return masks[symbol(b, values)];
+        }
+        return ((n == 1 || n == 3) ? 1 << b.get(2) : 0) ^ (n > 2 ? 15 : 0);
+    }
+    Triple map(Bits &b, bool rgb, unsigned x, unsigned y) {
+        constexpr unsigned five[2][5] = {{3, 5, 9, 16, 17}, {3, 8, 9, 10, 11}};
+        constexpr int change[5][1] = {{0}, {-1}, {0}, {1}, {1}};
+        constexpr unsigned nine[2][9] = {{10, 32, 18, 33, 34, 3, 11, 35, 19},
+                                         {3, 9, 10, 17, 65, 11, 33, 128, 129}};
+        constexpr int delta[9][1] = {{2}, {2}, {1}, {1}, {-1}, {-2}, {-2}, {-2}, {-3}};
+        constexpr unsigned pair[]{3, 5, 4}, channel[]{3, 5, 8, 9};
+        int flags = refine(b, groups.read(b, five, change));
+        Triple m{};
+        for (int j = 0; j < 4; ++j)
+            if (flags & (1 << j)) {
+                int kind = 1 + (rgb ? blocks.read(b, nine, delta) : blocks.read(b, five, change));
+                int chroma = 0;
+                if (kind >= 6) {
+                    chroma = 1 + symbol(b, pair);
+                    if (kind == 9)
+                        kind += symbol(b, pair);
+                    kind -= 6;
+                }
+                constexpr int extra[]{0, 2, 1, 2, 2, 0}, start[]{0, 4, 2, 8, 12, 1};
+                constexpr int masks[]{0, 15, 3, 12, 1, 2, 4, 8, 5, 6, 9, 10, 7, 11, 13, 14};
+                m[0] |= masks[start[kind] + b.get(extra[kind])] << (4 * j);
+                for (int c = 1; c <= 2; ++c)
+                    if (chroma & c)
+                        m[c] |= refine(b, 1 + symbol(b, channel)) << (4 * j);
+            }
+        for (int k = 0; k < (rgb ? 3 : 1); ++k)
+            m[k] = patterns[k != 0].predict(m[k], x ? left[k] >> 5 : y ? above[k] >> 10 : 1);
+        if (!x)
+            above = m;
+        return left = m;
+    }
+    void read(Tile &tile, Bits &b, Bits &flex, int trim, bool rgb, unsigned x, unsigned y, bool adapt,
+              const Macro &lp, const Triple &scale) {
+        if (x % 16 == 0) {
+            horizontal.reset();
+            vertical.reset();
+        }
+        auto strength = [&](int step) {
+            return std::abs(lp[0][step]) + std::abs(lp[0][2 * step]) + std::abs(lp[0][3 * step]) +
+                   std::abs(lp[1][step]) + std::abs(lp[2][step]);
+        };
+        int h = strength(1), v = strength(4);
+        bool west = h * 4 < v, north = v * 4 < h;
+        auto masks = map(b, rgb, x, y);
+        int count[2]{};
+        for (int k = 0; k < (rgb ? 3 : 1); ++k) {
+            bool c = k != 0;
+            int n = model[c].bits;
+            for (int i = 0; i < 16; ++i) {
+                constexpr int order[]{0, 1, 4, 5, 2, 3, 6, 7, 8, 9, 12, 13, 10, 11, 14, 15};
+                int j = order[i];
+                Block &block = tile[k][j];
+                if (masks[k] & (1 << i))
+                    count[c] += codes.read(b, c, block, north ? vertical : horizontal);
+                for (int pos = 1; pos < 16; ++pos) {
+                    int p = (pos % 4) * 4 + pos / 4;
+                    int &coeff = block[p];
+                    int extra = n > trim ? int(flex.get(n - trim)) << trim : 0;
+                    bool neg = coeff < 0 || (!coeff && extra && flex.get(1));
+                    expect(std::abs(coeff) < (1 << (22 - n)));
+                    auto val = std::int64_t((std::abs(coeff) << n) + extra) * scale[k];
+                    expect(val < (1 << 18));
+                    coeff = neg ? -int(val) : int(val);
+                    if (west && j % 4 && p % 4 == 0)
+                        coeff += tile[k][j - 1][p];
+                    if (north && j >= 4 && p < 4)
+                        coeff += tile[k][j - 4][p];
+                }
+            }
+        }
+        model[0].update(count[0], false);
+        model[1].update(count[1] >> 1, false);
+        if (adapt) {
+            codes.adapt();
+            groups.adapt(1);
+            blocks.adapt(1);
+        }
+    }
+};
+
+// T.832 9.9.8. The rounding points in the lifting steps are significant.
+void rotatePair(int &a, int &b) {
+    a -= (b + 1) >> 1;
+    b += (a + 1) >> 1;
+}
+void scalePair(int &a, int &b) {
+    a += b;
+    b = (a >> 1) - b;
+    a += (3 * b) >> 3;
+    b += ((3 * a) >> 4) + (a >> 7) - (a >> 10);
+}
+void edgeFilter(int &a, int &b, int &c, int &d) {
+    auto mix = [](int &x, int &y) {
+        x += y;
+        y -= (x + 1) >> 1;
+        scalePair(x, y);
+        x += (3 * y + 4) >> 3;
+        y -= x >> 1;
+        x += y;
+        y = -y;
+    };
+    mix(a, d);
+    mix(b, c);
+    rotatePair(c, d);
+    d += (a + 1) >> 1;
+    c += (b + 1) >> 1;
+    a -= d;
+    b -= c;
+}
+void interior(Block &q) {
+    for (int i : {0, 1, 4, 5}) {
+        int &a = q[i];
+        int &b = q[i ^ 3];
+        int &c = q[i ^ 12];
+        int &d = q[i ^ 15];
+        a += d;
+        b -= c;
+        int m = (a - b) >> 1;
+        int t = m - c;
+        c = m - d;
+        d = t;
+        a -= d;
+        b += c;
+    }
+    rotatePair(q[13], q[12]);
+    rotatePair(q[9], q[8]);
+    rotatePair(q[7], q[3]);
+    rotatePair(q[6], q[2]);
+    int &u = q[10];
+    int &v = q[11];
+    int &w = q[14];
+    int &z = q[15];
+    z += u;
+    w -= v;
+    int s = z >> 1, t = w >> 1;
+    u -= s;
+    v += t;
+    u -= (3 * v + 6) >> 3;
+    v += (3 * u + 2) >> 2;
+    u -= (3 * v + 4) >> 3;
+    v -= t;
+    u += s;
+    w += v;
+    z -= u;
+    for (int i : {0, 1, 4, 5}) {
+        int &a = q[i];
+        int &b = q[i ^ 3];
+        int &c = q[i ^ 12];
+        int &d = q[i ^ 15];
+        scalePair(a, d);
+        b -= c;
+        a += (d * 3 + 4) >> 3;
+        d -= b >> 1;
+        c = ((a - b) >> 1) - c;
+        std::swap(c, d);
+        a -= d;
+        b += c;
+    }
+}
+// Only a two-sample margin crosses a macroblock row. Filter each
+// disjoint region as soon as both sides of the boundary are present.
+template <int N> void overlap(Tile *prev, Tile *cur, int columns, int channels) {
+    int width = columns * N;
+    for (int k = 0; k < channels; ++k) {
+        auto pixel = [&](int col, int row) -> int & {
+            const int x = col % N, y = row < 0 ? row + N : row;
+            std::span<Tile> line(row < 0 ? prev : cur, size_t(columns));
+            auto &plane = line[unsigned(col) / N][k];
+            if constexpr (N == 4)
+                return plane[y * 4 + x][0];
+            else
+                return plane[y / 4 * 4 + x / 4][y % 4 * 4 + x % 4];
+        };
+        if (!prev || !cur) {
+            int y = prev ? -2 : 0;
+            for (int x : {0, width - 2})
+                edgeFilter(pixel(x, y), pixel(x + 1, y), pixel(x, y + 1), pixel(x + 1, y + 1));
+            for (int i = y; i < y + 2; ++i)
+                for (int x = 2; x < width - 2; x += 4)
+                    edgeFilter(pixel(x, i), pixel(x + 1, i), pixel(x + 2, i), pixel(x + 3, i));
+            if (!cur)
+                continue;
+        }
+        for (int y = prev ? -2 : 2; y < N - 2; y += 4) {
+            for (int x : {0, 1, width - 2, width - 1})
+                edgeFilter(pixel(x, y), pixel(x, y + 1), pixel(x, y + 2), pixel(x, y + 3));
+            for (int x = 2; x < width - 2; x += 4) {
+                Block q;
+                for (int i = 0; i < 16; ++i)
+                    q[i] = pixel(x + i % 4, y + i / 4);
+                interior(q);
+                for (int i = 0; i < 16; ++i)
+                    pixel(x + i % 4, y + i / 4) = q[i];
+            }
+        }
+    }
+}
+
 int flags(Bits &bits) {
     if (bits.get(1))
         return bits.get(1) ? 4 : 0;
@@ -131,21 +597,11 @@ int multiplier(int q, bool scaled, bool y) {
         return (17 + q % 16) >> 1;
     return (16 + q % 16) << ((q >> 4) - 3);
 }
-// In the absence of AC coefficients, only the two rounded butterflies
-// contribute. Preserve the rounding for each output position.
-int inverse(int v, int x, int y) {
-    int a = (v + 1) >> 1;
-    int b = x % 3 == 0 && y % 3 == 0 ? v - a : a;
-    return (b >> 1) + (x < 2 && y < 2 ? (b & 1) : 0);
-}
-void block(Image &out, unsigned x, unsigned y, Triple dc, bool scaled, bool reduced) {
-    for (int j = 0; j < 16 && y + j < out.height; ++j)
-        for (int i = 0; i < 16 && x + i < out.width; ++i) {
+void block(Image &out, unsigned x, unsigned y, const Tile &grid, bool scaled, unsigned stride) {
+    for (unsigned j = 0; j < 16 / stride && y + j < out.height; ++j)
+        for (unsigned i = 0; i < 16 / stride && x + i < out.width; ++i) {
             auto sample = [&](unsigned c) {
-                int v = inverse(dc[c], i / 4, j / 4);
-                if (scaled && c)
-                    v *= 2;
-                return inverse(v, i % 4, j % 4);
+                return grid[c][j * stride / 4 * 4 + i * stride / 4][j * stride % 4 * 4 + i * stride % 4];
             };
             int l = sample(0), u = sample(1), v = sample(2);
             int g = l - ((-u) >> 1), r = g - u - ((v + 1) >> 1);
@@ -157,12 +613,10 @@ void block(Image &out, unsigned x, unsigned y, Triple dc, bool scaled, bool redu
             p[1] = byte(g);
             p[2] = byte(r);
             p[3] = 255;
-            if (reduced)
-                return;
         }
 }
 } // namespace
-ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview) {
+ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) {
     auto le = [&](size_t p, unsigned n = 4) {
         expect(p <= file.size() && n <= file.size() - p);
         unsigned value = 0;
@@ -202,15 +656,13 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview) {
     bool scaled = bits.get(1);
     auto bands = bits.get(4);
     expect(bands <= 3);
-    // Only a separately indexed DC packet is independently decodable.
-    // Never represent it as a full image when detail bands are present.
-    bool reduced = bands != 3;
-    if (reduced)
-        expect((options & 0x44) == 0x44 && (!image || preview));
-    else
-        expect(!(options & 3));
+    // Only the indexed representation permits skipping fine detail.
+    unsigned filter = options & 3;
+    unsigned ratio = edge && ((options & 0x44) == 0x44) ? std::max(width, height) / edge : 0;
+    unsigned step = ratio >= 16 ? 16 : ratio >= 4 ? 4 : 1;
+    bool reduced = step == 16;
     if (preview)
-        *preview = reduced;
+        *preview = step != 1;
     if (rgb)
         expect(bits.get(8) == 0);
     expect(bits.get(1));
@@ -221,40 +673,81 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview) {
         scale[i] = int(bits.get(8));
     for (int i = 2; i >= 0; --i)
         scale[i] = multiplier(scale[std::min(unsigned(i), mode)], scaled, !i);
+    Triple lowScale{}, highScale{};
     for (unsigned band = 1; band <= 2 && band < 4 - bands; ++band) {
         expect(bits.get(2) == 1);
         unsigned type = rgb ? bits.get(2) : 0;
         expect(type <= 2);
-        bits.get(8 * (type + 1));
+        Triple quant{};
+        for (unsigned j = 0; j <= type; ++j)
+            quant[j] = bits.get(8);
+        for (unsigned j = 0; j < 3; ++j)
+            (band == 1 ? lowScale : highScale)[j] =
+                multiplier(quant[std::min(type, j)], scaled, band == 2 || j == 0);
     }
     bits.align();
-    unsigned next = 0;
+    unsigned offsets[5]{};
     if (options & 4) {
         expect(bits.get(16) == 1 && bits.offset() == 0);
-        for (unsigned j = 1; j < 4 - bands; ++j) {
+        for (unsigned j = 1; (options & 64) && j < 4 - bands; ++j) {
             unsigned pos = bits.offset();
-            if (j == 1)
-                next = pos;
+            offsets[j] = pos;
             expect(pos <= size);
         }
     }
     auto profile = bits.offset();
     expect(profile <= size);
     bits.pos += 8 * size_t(profile);
-    if (reduced) {
-        expect(next >= 4 && bits.pos / 8 <= size && next < size - bits.pos / 8);
-        bits.data = stream.first(bits.pos / 8 + next);
+    bool frequency = options & 64;
+    Bits low{}, high{}, flex{};
+    int trim = bands ? 15 : 0;
+    if (frequency && bands < 3) {
+        auto base = bits.pos / 8;
+        expect((options & 4) && base < size);
+        auto packets = stream.subspan(base);
+        Bits *cursors[]{&bits, &low, &high, &flex};
+        for (unsigned j = 0; j < 4 - bands; ++j) {
+            if (j == 3 && !offsets[j])
+                break;
+            size_t end = offsets[j + 1] ? offsets[j + 1] : packets.size();
+            expect(end <= packets.size() && end >= offsets[j] + size_t(4));
+            auto &reader = *cursors[j];
+            reader = Bits{packets.subspan(offsets[j], end - offsets[j])};
+            expect(reader.get(24) == 1);
+            reader.get(8);
+            if (reduced || (step == 4 && j == 1))
+                break;
+            if (j == 3 && (word & 16))
+                trim = reader.get(4);
+        }
+    } else {
+        expect(bits.get(24) == 1);
+        bits.get(8);
+        if (!frequency && (word & 16))
+            trim = bits.get(4);
     }
-    expect(bits.get(24) == 1);
-    bits.get(8);
     if (image) {
-        unsigned w = reduced ? (width + 15) / 16 : width, h = reduced ? (height + 15) / 16 : height;
+        unsigned w = (width + step - 1) / step, h = (height + step - 1) / step;
         *image = {w, h, std::vector<std::uint8_t>(size_t(w) * h * 4)};
         std::vector<Triple> top((width + 15) / 16);
         Model luma, chroma;
-        for (unsigned y = 0; y < height; y += 16) {
+        Lowpass lp;
+        Highpass hp;
+        std::vector<Macro> north(top.size());
+        unsigned cols = unsigned(top.size()), rows = (height + 15) / 16;
+        unsigned stages = reduced ? 0 : filter;
+        // Pipeline the two transforms and delayed overlap filters. Memory
+        // outside of the destination stays proportional to image width.
+        std::vector<Tile> buffer(cols * (stages + 1));
+        auto row = [&](unsigned i) -> Tile * {
+            return i < rows ? buffer.data() + cols * (i % (stages + 1)) : nullptr;
+        };
+        for (unsigned r = 0; r < rows + stages; ++r) {
+            unsigned y = r * 16;
+            auto line = row(r);
             Triple prev{}, left{};
-            for (unsigned x = 0; x < top.size(); ++x) {
+            Macro west{};
+            for (unsigned x = 0; line && x < cols; ++x) {
                 int code = rgb ? flags(bits) : 4 * int(bits.get(1));
                 Triple current{luma.decode(bits, code & 4), 0, 0};
                 if (rgb) {
@@ -273,13 +766,74 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview) {
                     int a = left[i], b = top[x][i];
                     current[i] += !y ? a : !x ? b : h * 4 < v ? b : v * 4 < h ? a : (a + b) >> 1;
                     auto value = std::int64_t(current[i]) * scale[i];
-                    expect(std::abs(value) < (1 << 24));
+                    expect(std::abs(value) < (1 << 20));
                     pixels[i] = int(value);
                 }
                 prev = top[x];
                 top[x] = left = current;
-                block(*image, reduced ? x : x * 16, reduced ? y / 16 : y, pixels, scaled, reduced);
+                Macro coeff{};
+                if (!reduced && bands < 3) {
+                    coeff = lp.read((options & 64) ? low : bits, rgb, x, adapt);
+                    bool useWest = x && (!y || v * 4 < h);
+                    bool useNorth = y && (!x || h * 4 < v);
+                    for (unsigned k = 0; k < 3; ++k)
+                        for (unsigned i = 1; i <= 3; ++i) {
+                            if (useWest)
+                                coeff[k][4 * i] += west[k][4 * i];
+                            if (useNorth)
+                                coeff[k][i] += north[x][k][i];
+                        }
+                    for (const auto &ch : coeff)
+                        for (int p : ch)
+                            expect(std::abs(p) < (1 << 17));
+                    north[x] = west = coeff;
+                }
+                Tile &tile = line[x];
+                tile = {};
+                if (step == 1 && bands < 2)
+                    hp.read(tile, frequency ? high : bits, frequency ? flex : bits, trim, rgb, x, y, adapt, coeff,
+                            highScale);
+                for (int k = 0; k < 3; ++k) {
+                    coeff[k][0] = pixels[k];
+                    for (int j = 1; j < 16; ++j) {
+                        auto q = std::int64_t(coeff[k][j]) * lowScale[k];
+                        expect(std::abs(q) < (1 << 17));
+                        coeff[k][j] = int(q);
+                    }
+                    transform(coeff[k]);
+                    for (int j = 0; j < (reduced ? 1 : 16); ++j) {
+                        tile[k][j][0] = coeff[k][j] * (scaled && k ? 2 : 1);
+                    }
+                }
             }
+            unsigned i = r;
+            if (stages == 2) {
+                if (i <= rows)
+                    overlap<4>(row(i - 1), row(i), cols, rgb ? 3 : 1);
+                if (!i)
+                    continue;
+                --i;
+            }
+            if (auto ready = row(i)) {
+                for (unsigned x = 0; x < cols; ++x)
+                    for (int k = 0; k < (rgb ? 3 : 1); ++k)
+                        for (int j = 0; j < (reduced ? 1 : 16); ++j) {
+                            auto &data = ready[x][k][j];
+                            expect(std::abs(data[0]) < (1 << 23));
+                            transform(data);
+                            if (stages)
+                                for (int p : data)
+                                    expect(std::abs(p) < (1 << 22));
+                        }
+            }
+            if (stages) {
+                overlap<16>(row(i - 1), row(i), cols, rgb ? 3 : 1);
+                if (!i)
+                    continue;
+                --i;
+            }
+            for (unsigned x = 0; x < cols; ++x)
+                block(*image, x * 16 / step, i * 16 / step, row(i)[x], scaled, step);
         }
     }
     return {"JXR", width, height};

@@ -2,8 +2,9 @@
 
 ## 0.1.1 development
 
-Native AMD64 pixel and JPEG acceleration, more AVIF and AV1 stills,
-independent-frame AVIF playback and additional image readers.
+Native AMD64 pixel and JPEG acceleration, inter-frame AVIF playback,
+layered AVIF, selected additional camera RAW files, static SVG, FITS, XBM,
+XPM and limited JPEG XR support.
 [Coverage, open issues and benchmarks](docs/P5_1_NATIVE_FORMATS.md) ·
 [Viewer comparison](docs/FORMATS_0.1.1.csv)
 
