@@ -132,7 +132,7 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
     if(grain_pending&&f.use_superres&&!allow_superres)throw Av1FrameUnsupported("AV1 native raster super-resolution deferred");
     const auto t=parse_av1_tile_layout(payload,s,f);
     const auto q=parse_av1_quantization(payload,s,f,t);
-    const auto fh=parse_av1_filter_header(payload,s,f,q,video&&video->inter);
+    const auto fh=parse_av1_filter_header(payload,s,f,q,video&&video->inter,video&&video->skip_pair[1]);
     if(video)video->prepare(t,q,fh);
     // Entropy and reconstruction stay tile-local; the assembled coded
     // frame is deblocked and CDEF-filtered before any horizontal resize.

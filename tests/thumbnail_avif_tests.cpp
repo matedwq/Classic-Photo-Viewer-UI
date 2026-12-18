@@ -79,6 +79,25 @@ void playback(){
     }
     rejects([&]{cpv::Av1Video fresh;fresh.decode(units.subspan(26,16));},"orphan AV1 prediction");
     rejects([&]{cpv::Av1Video fresh;fresh.decode(units.first(25));},"short AV1 keyframe");
+    // Uniform gray ramp with hidden future references, compound skip and
+    // show_existing_frame. Check every displayed sample in presentation order.
+    const B ramp{
+        18,0,10,9,0,0,0,2,39,238,109,124,213,50,11,16,
+        0,128,0,0,65,232,195,50,183,128,18,0,50,17,32,4,
+        224,64,0,0,61,0,8,0,0,2,126,186,191,63,192,50,
+        12,40,2,224,128,0,0,163,64,7,0,143,192,50,12,48,
+        3,194,0,0,129,70,128,14,0,143,192,18,0,26,1,168,
+        18,0,50,11,48,6,68,9,128,1,70,128,14,0,140,18,
+        0,50,12,48,8,0,17,48,1,70,128,4,0,151,16};
+    const unsigned boundaries[]{0,26,75,80,95,111};
+    cpv::Av1Video reordered;
+    for(unsigned i=0;i<5;++i){
+        auto unit=std::span<const std::uint8_t>(ramp).subspan(boundaries[i],boundaries[i+1]-boundaries[i]);
+        auto pic=reordered.decode(unit);
+        const auto& samples=pic->raster.planes[0].samples;
+        check(samples.size()==768&&std::all_of(samples.begin(),samples.end(),[i](auto v){return v==20*(i+1);}),
+              "AV1 reordered compound pixels");
+    }
     const auto master=item(1,0);
     auto bytes=container({master});bytes[11]='s';
     B data=master.data;append(data,master.data);

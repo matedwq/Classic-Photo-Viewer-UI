@@ -20,6 +20,6 @@ class Av1BlockState {
 public:
     Av1BlockState(const Av1Sequence&,const Av1FramePrefix&,const Av1Quantization&,const Av1FilterHeader&,unsigned r0,unsigned r1,unsigned c0,unsigned c1);
     void begin_sb(unsigned row,unsigned col);
-    Av1FirstBlock read(Av1RangeDecoder&,const Av1PartitionLeaf&);
+    Av1FirstBlock read(Av1RangeDecoder&,const Av1PartitionLeaf&,bool skip_mode=false);
 };
 }

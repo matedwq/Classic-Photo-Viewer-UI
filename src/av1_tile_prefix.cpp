@@ -39,7 +39,8 @@ bool Av1TilePrefixReader::next(const ResidualReader& residual,const RestorationV
         if((r!=r0_&&(a.mode<0||a.end!=r))||(c!=c0_&&(b.mode<0||b.end!=c)))
             throw std::runtime_error("AV1 missing tile prediction neighbor");
         Av1LeafPrefix p;p.geometry=l;
-        p.block=blocks_.read(d_,l);
+        p.skip_mode=video_&&video_->read_skip(d_,l);
+        p.block=blocks_.read(d_,l,p.skip_mode);
         if(video_)video_->modes(d_,p,modes_,s_,f_,a.mode,b.mode);
         else p.modes=read_av1_intra_modes(d_,modes_,s_,f_,p.block,r,c,a.mode,b.mode);
         p.smooth_y=smooth_mode(a.mode)||smooth_mode(b.mode);

@@ -15,10 +15,10 @@ struct Av1FilterHeader {
     unsigned restoration_shift{},restoration_uv_shift{};
     // 0 ONLY_4X4, 1 LARGEST, 2 SELECT.
     unsigned tx_mode{},reduced_tx_set{};
-    bool warped_motion{};
+    bool warped_motion{},compound{},skip_mode{};
     std::size_t grain_bit_offset{};
 };
 // Independent displayed keyframe only. Parses syntax, not filtering pixels.
 // Stops before film_grain_params; no claim of complete frame validation.
-Av1FilterHeader parse_av1_filter_header(std::span<const std::uint8_t> payload,const Av1Sequence& seq,const Av1FramePrefix& frame,const Av1Quantization& quant, bool inter=false);
+Av1FilterHeader parse_av1_filter_header(std::span<const std::uint8_t> payload,const Av1Sequence& seq,const Av1FramePrefix& frame,const Av1Quantization& quant, bool inter=false,bool skip_allowed=false);
 }

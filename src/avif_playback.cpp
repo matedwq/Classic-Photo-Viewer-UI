@@ -169,6 +169,10 @@ AvifPlayback::AvifPlayback(B b) {
         if (get(movie, 4) == fourcc('t', 'r', 'a', 'k')) {
             auto trak = movie.subspan(8, size - 8), media = child(trak, "mdia");
             auto kind = get(child(media, "hdlr"), 8);
+            // Legacy picture tracks can carry an auxiliary reference
+            // despite sharing the primary track's handler type.
+            if (kind == fourcc('p', 'i', 'c', 't') && child(child(trak, "tref"), "auxl").size() == 4)
+                kind = fourcc('a', 'u', 'x', 'v');
             if (kind == fourcc('p', 'i', 'c', 't') || kind == fourcc('v', 'i', 'd', 'e')) {
                 require(color.samples.empty());
                 color = read_track(b, trak, media, data);
@@ -215,7 +219,12 @@ AvifPlayback::AvifPlayback(B b) {
             }
         if (info.alpha) {
             auto mask = decode(masks, alpha, i);
-            require(mask.sequence.mono && mask.sequence.full_range);
+            require(mask.sequence.mono);
+            if (!mask.sequence.full_range) {
+                const int step = 1 << (info.depth - 8), range = 219 * step, maximum = 256 * step - 1;
+                for (auto &v : mask.planes[0].samples)
+                    v = std::uint16_t((std::clamp(int(v) - 16 * step, 0, range) * maximum + range / 2) / range);
+            }
             apply_avif_alpha(out, mask.planes[0].samples, info.width, info.height, info.depth);
         }
         frames_.push_back(apply_avif_transforms(std::move(out), info.transforms));

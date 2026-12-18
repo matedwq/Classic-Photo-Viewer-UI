@@ -18,7 +18,16 @@ struct Av1LeafPrefix {
     const Av1NativeRaster* reference{}; // borrowed until the current block has been reconstructed
     unsigned ref_id{};
     const Av1VideoFrame* overlap{};
-    bool global_mv{};
+    struct Warp {
+        int x{},y{},a{},b{},c{},d{};
+        int alpha{},beta{},gamma{},delta{};
+        bool valid{},selected{};
+    } warp;
+    bool global_mv{},skip_mode{};
+    const Av1NativeRaster* second{};
+    Av1Displacement mv2{};
+    int pair_weight{32},pair_wedge{-1};
+    bool difference_mask{},invert_mask{};
     int blend_mode{-1},wedge{-1};
     std::array<unsigned char,2> interpolation{};
     bool smooth_y{},smooth_uv{}; // neighbor context before this leaf updates it
