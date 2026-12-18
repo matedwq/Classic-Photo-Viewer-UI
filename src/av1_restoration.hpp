@@ -28,6 +28,7 @@ struct Av1RestorationStripes {
 Av1RestorationStripes av1_restoration_stripes(const Av1Sequence&,const Av1FramePrefix&,
     const Av1FilterHeader&,std::span<const Av1RestorationUnit>);
 class Av1RestorationState {
+    friend struct Av1SavedCdfs;
     std::array<std::uint16_t,3> wiener_{11570,32768,0},sgr_{16855,32768,0};
     std::array<std::uint16_t,4> switchable_{9413,22581,32768,0};
     std::array<std::array<int,6>,3> ref_wiener_{};

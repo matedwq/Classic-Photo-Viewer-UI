@@ -1,3 +1,4 @@
+#include "pixel_ops.hpp"
 #include "png.hpp"
 #include "deflate.hpp"
 #include <algorithm>
@@ -215,10 +216,14 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0){
 
         if(color==6&&depth==8&&!interlace){
             auto dst=edge?line.data():image.pixels.data()+row*y;
+#ifdef CPV_PIXEL_OPS
+            pixel_ops::convert(current.data(),dst,w,pixel_ops::Op::swap_rb);
+#else
             for(std::size_t k=0;k<row;k+=4){
                 dst[k]=current[k+2];dst[k+1]=current[k+1];
                 dst[k+2]=current[k];dst[k+3]=current[k+3];
             }
+#endif
         }else if(color==2&&depth==8&&!interlace&&!transparent){
             auto dst=edge?line.data():image.pixels.data()+w*4*y;
             for(std::size_t k=0;k<w;++k){

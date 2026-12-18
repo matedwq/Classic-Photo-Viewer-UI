@@ -411,7 +411,7 @@ std::optional<RegistryData> query(const Environment& env,std::wstring_view key,s
     auto e=RegOpenKeyExW(registry_root(env),path.c_str(),REG_OPTION_OPEN_LINK,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&k.h);
     if(e==ERROR_FILE_NOT_FOUND||e==ERROR_PATH_NOT_FOUND)return std::nullopt;if(e!=ERROR_SUCCESS)fail("Cannot read application registration",e);
     RegistryData d;DWORD type=0,size=0;e=RegQueryValueExW(k.h,std::wstring(name).c_str(),nullptr,&type,nullptr,&size);
-    if(e==ERROR_FILE_NOT_FOUND)return std::nullopt;if(e!=ERROR_SUCCESS||size>65536)fail("Invalid or oversized registration value",e);
+    if(e==ERROR_FILE_NOT_FOUND)return std::nullopt;if(e!=ERROR_SUCCESS||size>registry_limit(key,name))fail("Invalid or oversized registration value",e);
     d.bytes.resize(size);auto again=size;
     d.type=static_cast<std::uint32_t>(type);e=RegQueryValueExW(k.h,std::wstring(name).c_str(),nullptr,&type,d.bytes.data(),&again);
     if(e!=ERROR_SUCCESS||size!=again||type!=d.type)fail("Application registration changed while reading",e);return d;
@@ -500,6 +500,9 @@ void validate_owned_state(const State& state,const fs::path& root){
     if(state.version<Version{0,0,7,0})expected.reset(16);
     static_assert(cpv::registered_formats[17].extension==L".cr2");
     static_assert(cpv::registered_formats[27].extension==L".psd");
+    static_assert(cpv::registered_formats[36].extension==L".pcx");
+    if(state.version<Version{0,1,1,0})
+        for(std::size_t i=36;i<cpv::registered_formats.size();++i)expected.reset(i);
     static_assert(cpv::registered_formats[34].extension==L".jp2");
     if(state.version<Version{0,1,0,0})
         for(std::size_t i=34;i<cpv::registered_formats.size();++i)expected.reset(i);

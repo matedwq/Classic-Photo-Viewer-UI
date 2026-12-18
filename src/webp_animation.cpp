@@ -1,6 +1,7 @@
 #include "webp_animation.hpp"
 #include <stdexcept>
 #include <utility>
+#include "heif_parallel.hpp"
 namespace cpv {
 WebpAnimation decode_webp_animation(std::span<const std::uint8_t> bytes){
     const auto parsed=parse_webp(bytes);
@@ -14,12 +15,17 @@ WebpAnimation decode_webp_animation(std::span<const std::uint8_t> bytes){
         retained+=n;
     }
     WebpAnimation out{parsed.width,parsed.height,parsed.background_bgra,parsed.loop_count,{}};
-    out.frames.reserve(parsed.frames.size());
-    for(const auto& f:parsed.frames){
-        auto im=decode_webp_frame(bytes,f);
-        out.frames.push_back({std::move(im),f.x,f.y,f.duration_ms,
-                              f.dispose_background,f.no_blend,f.codec,f.alpha_hint});
-    }
+    // ANMF rectangles have separate bitstreams. Retain ordering for
+    // presentation and disposal. Bound additional decoder scratch for
+    // large frames, and avoid thread startup for short animations.
+    out.frames.resize(parsed.frames.size());
+    unsigned workers=retained>=2*1024*1024&&parsed.frames.size()>=3?3:1;
+    for(const auto& f:parsed.frames)if(std::uint64_t(f.width)*f.height>1024*1024)workers=1;
+    heif_parallel_for(0,parsed.frames.size(),workers,[&](std::size_t i){
+        const auto& f=parsed.frames[i];
+        out.frames[i]={decode_webp_frame(bytes,f),f.x,f.y,f.duration_ms,
+                       f.dispose_background,f.no_blend,f.codec,f.alpha_hint};
+    });
     return out;
 }
 }

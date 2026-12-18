@@ -6,6 +6,7 @@
 
 namespace cpv::install {
 namespace {
+constexpr unsigned extension_limit=128;
 [[noreturn]] void invalid(){throw std::invalid_argument("Invalid installer ownership state or recovery journal");}
 struct Writer {
     std::vector<std::uint8_t> b;
@@ -19,7 +20,7 @@ struct Writer {
         u32(static_cast<std::uint32_t>(s.size()));
         for(auto c:s){if(c==0||static_cast<std::uint32_t>(c)>65535)invalid();b.push_back(static_cast<std::uint8_t>(c));b.push_back(static_cast<std::uint8_t>(static_cast<unsigned>(c)>>8));}
     }
-    void data(const RegistryData& d){if(d.bytes.size()>65536)invalid();u32(d.type);u32(static_cast<std::uint32_t>(d.bytes.size()));raw(d.bytes);}
+    void data(const RegistryData& d,std::size_t limit=65536){if(d.bytes.size()>limit)invalid();u32(d.type);u32(static_cast<std::uint32_t>(d.bytes.size()));raw(d.bytes);}
     void file(const FileRecord& f){if(!safe_leaf(f.name)||!valid_sha256(f.hash)||f.bytes>payload_limit)invalid();wide(f.name);u64(f.bytes);str(f.hash);}
     template<class T,class Fn>void list(const std::vector<T>& values,std::size_t maximum,Fn write){if(values.size()>maximum)invalid();u32(static_cast<std::uint32_t>(values.size()));for(const auto& v:values)write(v);}
     std::vector<std::uint8_t> finish(){const auto h=sha256(b);raw({reinterpret_cast<const std::uint8_t*>(h.data()),h.size()});return std::move(b);}
@@ -38,7 +39,7 @@ struct Reader {
     bool flag(){auto n=u32();if(n>1)invalid();return n!=0;}
     std::string str(){auto n=u32();if(n>32768)invalid();bounds(n);std::string s(reinterpret_cast<const char*>(b.data()+p),n);p+=n;return s;}
     std::wstring wide(){auto n=u32();if(n>32700)invalid();bounds(std::size_t(n)*2);std::wstring s;for(std::uint32_t i=0;i<n;++i){auto c=unsigned(b[p])|(unsigned(b[p+1])<<8);p+=2;if(!c)invalid();s.push_back(static_cast<wchar_t>(c));}return s;}
-    RegistryData data(){RegistryData d;d.type=u32();auto n=u32();if(n>65536)invalid();bounds(n);d.bytes.assign(b.begin()+static_cast<std::ptrdiff_t>(p),b.begin()+static_cast<std::ptrdiff_t>(p+n));p+=n;return d;}
+    RegistryData data(std::size_t limit=65536){RegistryData d;d.type=u32();auto n=u32();if(n>limit)invalid();bounds(n);d.bytes.assign(b.begin()+static_cast<std::ptrdiff_t>(p),b.begin()+static_cast<std::ptrdiff_t>(p+n));p+=n;return d;}
     FileRecord file(){FileRecord f;f.name=wide();f.bytes=u64();f.hash=str();if(!safe_leaf(f.name)||!valid_sha256(f.hash)||f.bytes>payload_limit)invalid();return f;}
     template<class Fn>void list(std::size_t maximum,Fn read){auto n=u32();if(n>maximum)invalid();for(std::uint32_t i=0;i<n;++i)read();}
     void end(){if(p!=b.size())invalid();}
@@ -51,7 +52,7 @@ void validate_state(const State& s){
     if(s.directory.empty()||!valid_nonce(s.owner)||(s.schema!=1&&s.schema!=2&&s.schema!=3)||(s.components!=viewer_component&&s.components!=(viewer_component|thumbnail_component))||s.files.size()!=(thumbnails?3u:2u))invalid();
     if(s.files[0].name!=viewer_filename||s.files[1].name!=(s.schema==3?uninstall_filename:setup_filename))invalid();
     if(thumbnails&&s.files[2].name!=thumbnail_filename)invalid();
-    if((s.schema==1&&thumbnails)||(!thumbnails&&!s.thumbnail_extensions.empty())||s.thumbnail_extensions.size()>64||!std::is_sorted(s.thumbnail_extensions.begin(),s.thumbnail_extensions.end()))invalid();
+    if((s.schema==1&&thumbnails)||(!thumbnails&&!s.thumbnail_extensions.empty())||s.thumbnail_extensions.size()>extension_limit||!std::is_sorted(s.thumbnail_extensions.begin(),s.thumbnail_extensions.end()))invalid();
     for(const auto& extension:s.thumbnail_extensions){if(extension.size()<2||extension.size()>16||extension.front()!=L'.')invalid();for(auto c:std::wstring_view(extension).substr(1))if(!((c>=L'a'&&c<=L'z')||(c>=L'0'&&c<=L'9')))invalid();}distinct(s.thumbnail_extensions);
     std::vector<std::pair<std::wstring,std::wstring>> names;
     for(const auto& r:s.registry){if(r.key.empty())invalid();names.emplace_back(r.key,r.name);}distinct(names);distinct(s.created_keys);
@@ -75,22 +76,22 @@ bool safe_leaf(std::wstring_view s) noexcept {
 }
 std::vector<std::uint8_t> encode_state(const State& s){
     validate_state(s);if(s.schema==1)invalid();Writer w;state_header(w,"CPV-INSTALL",s.schema);w.wide(s.directory);w.str(s.owner);for(auto n:s.version)w.u32(n);w.u32(s.components);w.u32(s.associations?1u:0u);
-    w.list(s.files,4,[&](const auto& f){w.file(f);});w.list(s.registry,512,[&](const auto& r){w.wide(r.key);w.wide(r.name);w.data(r.data);});w.list(s.created_keys,512,[&](const auto& k){w.wide(k);});w.list(s.thumbnail_extensions,64,[&](const auto& extension){w.wide(extension);});return w.finish();
+    w.list(s.files,4,[&](const auto& f){w.file(f);});w.list(s.registry,512,[&](const auto& r){w.wide(r.key);w.wide(r.name);w.data(r.data);});w.list(s.created_keys,512,[&](const auto& k){w.wide(k);});w.list(s.thumbnail_extensions,extension_limit,[&](const auto& extension){w.wide(extension);});return w.finish();
 }
 State decode_state(std::span<const std::uint8_t> bytes){
     Reader r(bytes);State s;s.schema=state_header(r,"CPV-INSTALL");if(s.schema!=1&&s.schema!=2&&s.schema!=3)invalid();s.directory=r.wide();s.owner=r.str();for(auto& n:s.version){auto x=r.u32();if(x>65535)invalid();n=static_cast<std::uint16_t>(x);}s.components=r.u32();s.associations=r.flag();
-    r.list(4,[&]{s.files.push_back(r.file());});r.list(512,[&]{RegistryRecord v;v.key=r.wide();v.name=r.wide();v.data=r.data();s.registry.push_back(std::move(v));});r.list(512,[&]{s.created_keys.push_back(r.wide());});if(s.schema>=2)r.list(64,[&]{s.thumbnail_extensions.push_back(r.wide());});r.end();validate_state(s);return s;
+    r.list(4,[&]{s.files.push_back(r.file());});r.list(512,[&]{RegistryRecord v;v.key=r.wide();v.name=r.wide();v.data=r.data();s.registry.push_back(std::move(v));});r.list(512,[&]{s.created_keys.push_back(r.wide());});if(s.schema>=2)r.list(extension_limit,[&]{s.thumbnail_extensions.push_back(r.wide());});r.end();validate_state(s);return s;
 }
 std::vector<std::uint8_t> encode_journal(const Journal& j){
     validate_journal(j);Writer w;state_header(w,"CPV-ROLLBACK");w.wide(j.directory);w.str(j.nonce);w.u32(j.committed?1u:0u);
     w.list(j.files,5,[&](const auto& f){w.wide(f.name);w.u32(f.before?1u:0u);if(f.before)w.file(*f.before);w.u32(f.after?1u:0u);if(f.after)w.file(*f.after);});
-    w.list(j.registry,512,[&](const auto& r){w.wide(r.key);w.wide(r.name);w.u32(r.before?1u:0u);if(r.before)w.data(*r.before);w.u32(r.after?1u:0u);if(r.after)w.data(*r.after);});
+    w.list(j.registry,512,[&](const auto& r){w.wide(r.key);w.wide(r.name);w.u32(r.before?1u:0u);if(r.before)w.data(*r.before,registry_limit(r.key,r.name));w.u32(r.after?1u:0u);if(r.after)w.data(*r.after,registry_limit(r.key,r.name));});
     w.list(j.created_keys,512,[&](const auto& k){w.wide(k);});return w.finish();
 }
 Journal decode_journal(std::span<const std::uint8_t> bytes){
     Reader r(bytes);if(state_header(r,"CPV-ROLLBACK")!=1)invalid();Journal j;j.directory=r.wide();j.nonce=r.str();j.committed=r.flag();
     r.list(5,[&]{FileEdit f;f.name=r.wide();if(r.flag())f.before=r.file();if(r.flag())f.after=r.file();j.files.push_back(std::move(f));});
-    r.list(512,[&]{RegistryEdit v;v.key=r.wide();v.name=r.wide();if(r.flag())v.before=r.data();if(r.flag())v.after=r.data();j.registry.push_back(std::move(v));});
+    r.list(512,[&]{RegistryEdit v;v.key=r.wide();v.name=r.wide();if(r.flag())v.before=r.data(registry_limit(v.key,v.name));if(r.flag())v.after=r.data(registry_limit(v.key,v.name));j.registry.push_back(std::move(v));});
     r.list(512,[&]{j.created_keys.push_back(r.wide());});r.end();validate_journal(j);return j;
 }
 }

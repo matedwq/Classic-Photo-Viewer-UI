@@ -54,12 +54,17 @@ void Av1DeblockMap::add(const Av1LeafPrefix& l,const Av1ResidualTx& t){
        t.visible_width!=std::min(w,a.w-t.col)||t.visible_height!=std::min(h,a.h-t.row)||
        t.visible_width>bw-(t.col-bx)||t.visible_height>bh-(t.row-by))
         throw std::runtime_error("AV1 deblock map TX extent");
-    const auto levels=av1_deblock_levels(s_,f_,q_,h_,l.block);
+    auto header=h_;
+    if(l.reference){
+        if(l.ref_id<1||l.ref_id>7)throw std::runtime_error("AV1 filter reference");
+        header.ref_delta[0]=h_.ref_delta[l.ref_id]+h_.mode_delta[!l.global_mv];
+    }
+    const auto levels=av1_deblock_levels(s_,f_,q_,header,l.block);
     const unsigned lv=t.plane?levels[t.plane+1]:levels[0],lh=t.plane?lv:levels[1];
     for(unsigned y=t.row;y<t.row+t.visible_height;++y)for(unsigned x=t.col;x<t.col+t.visible_width;++x)
         if(a.cells[std::size_t(y)*a.w+x].w)throw std::runtime_error("AV1 deblock map duplicate TX");
     for(unsigned y=t.row;y<t.row+t.visible_height;++y)for(unsigned x=t.col;x<t.col+t.visible_width;++x)
-        a.cells[std::size_t(y)*a.w+x]={t.col,t.row,w,h,lv,lh};
+        a.cells[std::size_t(y)*a.w+x]={t.col,t.row,w,h,lv,lh,l.reference&&l.block.skip,bx,by};
 }
 std::vector<Av1DeblockBoundary> Av1DeblockMap::finish(){
     if(finished_)throw std::runtime_error("AV1 deblock map finished");
@@ -78,6 +83,7 @@ std::vector<Av1DeblockBoundary> Av1DeblockMap::finish(){
                 const auto& q=a.cells[std::size_t(y)*a.w+x];
                 const auto& b=a.cells[std::size_t(y-(dir?1:0))*a.w+x-(dir?0:1)];
                 if(q.origin_x==b.origin_x&&q.origin_y==b.origin_y)continue;
+                if(q.skipped_inter&&b.skipped_inter&&q.block_x==b.block_x&&q.block_y==b.block_y)continue;
                 const unsigned level=dir?(q.lh?q.lh:b.lh):(q.lv?q.lv:b.lv);
                 if(!level)continue;
                 const unsigned n=dir?std::min(q.h,b.h):std::min(q.w,b.w);

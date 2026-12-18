@@ -1,3 +1,4 @@
+#include "extra_formats.hpp"
 #include "j2k.hpp"
 #include "professional.hpp"
 #include "dng.hpp"
@@ -631,7 +632,26 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         geometry(d.width,d.height,limits.jpeg_coded_pixels,limits);
         if(d.entries>limits.metadata_entries)budget("RAW metadata budget");
         cancellation.check();
-        if(!camera.small_preview.empty()&&camera.small_preview.size()<d.preview.size()){
+        if(!camera.rgb_preview.empty()){
+            unsigned w=camera.rgb_width,h=camera.rgb_height;
+            U a=U(w)*d.crop_height,b=U(h)*d.crop_width;
+            if((camera.rgb_orientation>=5)!=(d.orientation>=5)){
+                a=U(h)*d.crop_height;b=U(w)*d.crop_width;
+            }
+            // Some camera previews have a slightly different border around
+            // the active sensor. Never enlarge an undersized embedded image.
+            if(std::max(w,h)>=edge&&std::min(a,b)*100>=std::max(a,b)*98){
+                auto pixels=geometry(w,h,limits.source_pixels,limits);
+                work(info.admitted_work_pixels,pixels,limits);
+                info.path="camera-rgb-preview";info.orientation=camera.rgb_orientation;
+                image={w,h,std::vector<std::uint8_t>(4*pixels)};
+                auto src=camera.rgb_preview.data();
+                for(auto dst=image.pixels.data();src!=camera.rgb_preview.data()+3*pixels;src+=3,dst+=4){
+                    dst[0]=src[2];dst[1]=src[1];dst[2]=src[0];dst[3]=255;
+                }
+            }
+        }
+        if(image.pixels.empty()&&!camera.small_preview.empty()&&camera.small_preview.size()<d.preview.size()){
             try{
                 auto h=jpeg_header(camera.small_preview,limits,false);
                 // The MakerNote copy may include letterboxing. Reject substantially
@@ -673,8 +693,8 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         if(image.pixels.empty()&&camera.reduced_width&&camera.reduced_height){
             cancellation.check();
             auto pixels=geometry(camera.reduced_width,camera.reduced_height,limits.source_pixels,limits);
-            work(info.admitted_work_pixels,pixels,limits);
-            info.path="camera-crx-preview";info.orientation=1;
+            work(info.admitted_work_pixels,camera.format=="CR3"?pixels:d.work_pixels,limits);
+            info.path=camera.format=="CR3"?"camera-crx-preview":"camera-bayer-reduced";info.orientation=1;
             image=decode_camera_preview(bytes,edge);
         }
         if(image.pixels.empty()){
@@ -688,12 +708,14 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         info.format="TIFF";image=tiff_image(bytes,edge,limits,info);
     }else if(bytes.size()>=8&&starts(bytes.subspan(4),{'f','t','y','p'})){
         const auto container=parse_bmff(bytes);
-        if(container.sequence_brand||(!container.av1_brand&&!container.heif_brand))unsupported("Thumbnail BMFF codec/sequence scope");
+        if((container.sequence_brand&&!container.av1_brand)||(!container.av1_brand&&!container.heif_brand))unsupported("Thumbnail BMFF codec/sequence scope");
         info.orientation=1;info.path="bmff-native-primary";
         cancellation.check();
         if(container.av1_brand){
             info.format="AVIF";
-            auto result=decode_avif_thumbnail(bytes,edge,limits,cancellation);
+            ThumbnailPermit spare;
+            if(host&&bytes.size()>=128*1024)spare=host->try_acquire_spare();
+            auto result=decode_avif_thumbnail(bytes,edge,limits,cancellation,(!host||spare)?2u:1u);
             info.source_width=result.source_width;info.source_height=result.source_height;
             info.admitted_work_pixels=result.admitted_work_pixels;
             if(result.embedded)info.path="avif-thumbnail-item";
@@ -710,6 +732,11 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             if(host&&info.admitted_work_pixels>=512*1024)spare=host->try_acquire_spare();
             image=decode_heif_image(bytes,typed,selected,(!host||spare)?2u:1u);
         }
+    }else if(auto d=extra_info(bytes);!d.format.empty()){
+        info.format=d.format;info.path="native-raster";
+        info.source_width=d.width;info.source_height=d.height;
+        work(info.admitted_work_pixels,geometry(d.width,d.height,limits.source_pixels,limits),limits);
+        cancellation.check();image=decode_extra(bytes,edge);
     }else if(professional_signature(bytes)){
         auto d=professional_info(bytes);
         info.format=d.format;info.source_width=d.width;info.source_height=d.height;

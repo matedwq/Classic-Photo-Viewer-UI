@@ -18,7 +18,7 @@ public:
     std::size_t position()const noexcept{return bit_;}
 };
 }
-Av1FilterHeader parse_av1_filter_header(std::span<const std::uint8_t> payload,const Av1Sequence& seq,const Av1FramePrefix& frame,const Av1Quantization& quant){
+Av1FilterHeader parse_av1_filter_header(std::span<const std::uint8_t> payload,const Av1Sequence& seq,const Av1FramePrefix& frame,const Av1Quantization& quant,bool inter,bool skip_allowed){
     if(frame.frame_type||!frame.show_frame||frame.show_existing||frame.primary_ref!=7)
         throw Av1FrameUnsupported("AV1 filter header requires independent displayed keyframe");
     if(seq.mono>1||seq.sx>1||seq.sy>1||seq.sb128>1||seq.cdef>1||seq.restoration>1||
@@ -70,8 +70,14 @@ Av1FilterHeader parse_av1_filter_header(std::span<const std::uint8_t> payload,co
         }
     }
     out.tx_mode=quant.coded_lossless?0:1+b.take(1);
-    // Intra keyframes have no reference-select, skip-mode or global motion fields.
+    if(inter){
+        out.compound=b.take(1);
+        out.skip_mode=out.compound&&skip_allowed&&b.take(1);
+        if(seq.warped_motion)out.warped_motion=b.take(1);
+    }
     out.reduced_tx_set=b.take(1);
+    if(inter)for(unsigned i=0;i<7;++i)if(b.take(1))
+        throw Av1FrameUnsupported("AV1 nonidentity global motion");
     out.grain_bit_offset=b.position();
     return out;
 }

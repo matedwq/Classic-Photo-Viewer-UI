@@ -85,7 +85,7 @@ constexpr std::array<std::array<std::uint16_t,17>,6> cfl_alpha{{
 }
 Av1IntraModeCdfs::Av1IntraModeCdfs():y(y_default),angles(angle_default),uv0(uv_no_cfl),uv1(uv_cfl),sign(cfl_sign),alpha(cfl_alpha){}
 Av1IntraPrefix read_av1_intra_modes(Av1RangeDecoder& d,Av1IntraModeCdfs& bank,const Av1Sequence& s,const Av1FramePrefix& f,
-    const Av1FirstBlock& b,unsigned r,unsigned c,int above,int left){
+    const Av1FirstBlock& b,unsigned r,unsigned c,int above,int left,std::span<std::uint16_t> inter_y){
     const unsigned bw=b.mi_width,bh=b.mi_height,sb=s.sb128?32:16;
     if(s.sb128>1||s.mono>1||s.sx>1||s.sy>1||f.intrabc>1||b.lossless>1||
        !std::has_single_bit(bw)||!std::has_single_bit(bh)||bw>sb||bh>sb||
@@ -103,7 +103,7 @@ Av1IntraPrefix read_av1_intra_modes(Av1RangeDecoder& d,Av1IntraModeCdfs& bank,co
     auto read_angle=[&](int mode){
         return angle_allowed&&mode>=1&&mode<=8?static_cast<int>(d.symbol(bank.angles[mode-1]))-3:0;
     };
-    out.y_mode=static_cast<int>(d.symbol(ycdf));out.angle_y=read_angle(out.y_mode);
+    out.y_mode=static_cast<int>(d.symbol(inter_y.empty()?std::span<std::uint16_t>(ycdf):inter_y));out.angle_y=read_angle(out.y_mode);
     if(out.has_chroma){
         const unsigned pw=std::max(1u,bw>>s.sx),ph=std::max(1u,bh>>s.sy);
         out.cfl_allowed=b.lossless?(pw==1&&ph==1):std::max(bw,bh)<=8;

@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.1.0
+# Classic Photo Viewer UI 0.1.1
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -9,8 +9,37 @@ installed by `ClassicPhotoViewerSetup.exe`.
 ## Native image support
 
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
-APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF, JPEG XL, DNG and the camera formats below.
+APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.1.1
+
+The viewer now plays supported AVIF sequences and reconstructs additional
+enhancement layers. Automatic SIMD selection on AMD64 retains scalar paths
+for older processors. Explorer uses reduced AVIF grids, selected camera
+previews, size-specific SVG rasterization and indexed JPEG XR bands.
+
+| Extensions | Scope |
+|---|---|
+| PCX, DCX | Packed, planar, palette and RLE data. First DCX page. |
+| ICO, CUR, ICNS | Largest directory entry. ICO and CUR use PNG or uncompressed DIB with a mask or alpha. ICNS uses embedded PNG or JPEG 2000. Cursor hotspots have no effect on display. |
+| DDS | First surface and highest resolution. Selected uncompressed, luminance, DX10, BC1–BC5 and all eight BC7 modes. No BC6H. |
+| PBM, PGM, PPM, PNM, PAM, PFM | Netpbm P1–P7, up to 16 bits per integer sample. PFM grayscale and RGB, both byte orders, linear values mapped to the SDR display range. |
+| QOI, FF, RAS | QOI, 16-bit farbfeld and Sun raster including byte runs. |
+| SGI, RGB, RGBA, BW | SGI with an image header, planar or RLE, 8/16 bits per channel. Headerless buffers lack dimensions. |
+| DIB | Standalone Windows bitmap information header and pixel data. |
+| JPE, JFIF, J2C, JPC | JPEG and JPEG 2000 aliases. |
+| AVIS | Same container decoder as AVIF with timed playback where available. |
+| AV1, OBU, IVF | First displayed keyframe in a sized low-overhead AV1 stream or an AV01 IVF frame. |
+| CRW | Selected Canon CIFF camera files. The three codebooks cover symbols observed in the test images. No headerless CHDK dumps. |
+| MRW, SR2, RWL, ERF, MEF, 3FR | Selected Minolta, Sony, Leica, Epson, Mamiya and Hasselblad sensors. See the [camera profiles](../src/camera_profiles.inc). |
+| SVG | Static shapes, paths, transforms and flat paint. No text layout, external resources, scripts, filters, gradients or animation. Stroke caps, joins and group opacity are approximate. |
+| FITS, FIT, FTS | Uncompressed primary arrays, grayscale or three planes. 8/16/32/64-bit integer and 32/64-bit float. Min/max display stretch. |
+| XBM, XPM | X bitmap and XPM2/3 pixmaps with hexadecimal colors, transparency and selected names. |
+| JXR, WDP, HDP | JPEG XR, single tile, 8-bit grayscale or 4:4:4 RGB. DC, LP, HP and flexbits. Spatial and indexed frequency ordering, all three overlap modes and uniform quantizers. No alpha, chroma subsampling or windowing. For indexed streams large enough for the requested thumbnail, read only DC or DC plus LP at 1/16 or 1/4 size. |
+
+These additions cover selected variants. No system image codec or external
+converter is needed. HEIF and AVIF editing and re-encoding are out of scope.
 
 ### Changes in 0.1.0
 
@@ -149,7 +178,7 @@ Support depends on the exact model, dimensions and encoding. See
 [src/camera_profiles.inc](src/camera_profiles.inc), [src/cr2_profiles.inc](src/cr2_profiles.inc)
 and [src/cr2.cpp](src/cr2.cpp) for the profile list. Other modes of those
 cameras can be unsupported. Examples outside this scope include Nikon
-TicoRAW, Canon sRAW/mRAW CR2 and generic .raw files. The viewer never
+TicoRAW and generic .raw files. The viewer never
 silently substitutes a preview for an unsupported sensor image.
 
 The regression corpus includes 100 distinct public samples per new extension.
@@ -295,19 +324,18 @@ before presentation transforms.
 
 ### AVIF scope and limits
 
-This release opens one selected still image. Animated AVIF/AVIS, inter-frame
-sequences, progressive or multilayer selection, nested grids, alternate
-presentation groups, premultiplied alpha, auxiliary-local transforms and
-other unqualified derived-image types are explicitly rejected.
-Supported grids follow the documented MIAF size/alignment constraints.
-Fractional clean apertures and the non-top-left secondary-image exception
-are outside the qualified scope.
+The viewer plays supported nonfragmented AVIS tracks with synchronized
+alpha, reference frames, compound prediction, overlapped motion compensation
+and local warp. It ignores audio and depth tracks. Limits include 1,024
+samples, 24 Mi pixels across displayed frames and 4 Mi pixels per predictive
+frame. Multiple tiles in a predictive frame, nonidentity global motion,
+segmentation, film grain, complex edits and arbitrary layer graphs remain
+unsupported. If only a poster or the base layer can be decoded, the viewer
+labels that representation in the title.
 
-Color output uses the supported nonlinear SDR matrix/range conversion.
-Unspecified color identifiers follow the documented compatibility defaults;
-conflicting explicit declarations are rejected. Full ICC color management,
-HDR transfer/tone mapping and unqualified presentation metadata are not
-implemented. The output is not advertised as color-managed sRGB.
+Supported presentation modes include additional layered grids, matrix/TRC
+ICC profiles and SDR conversion for selected PQ, HLG and linear material.
+Complex LUT profiles and gain-map enhancement are outside this scope.
 
 The parser and decoder apply checked arithmetic and bounded input, raster,
 item-graph and cumulative tile-work limits. The 256 MiB input/BGRA limits

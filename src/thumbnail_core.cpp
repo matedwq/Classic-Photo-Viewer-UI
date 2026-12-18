@@ -1,3 +1,4 @@
+#include "pixel_ops.hpp"
 #include "professional.hpp"
 #include "thumbnail_core.hpp"
 #include "cr2.hpp"
@@ -81,9 +82,9 @@ static ThumbnailBitmap resize_thumbnail(const Image& source,std::uint32_t edge,u
         ThumbnailBitmap out{w,h,owned?std::move(owned->pixels):source.pixels,alpha};
         if(alpha||cancellation.requested)for(unsigned y=0;y<h;++y){
             cancellation.check();
-            if(alpha)for(unsigned x=0;x<w;++x){
-                auto* p=out.pixels.data()+4*(y*w+x);
-                for(unsigned c=0;c<3;++c)p[c]=std::uint8_t((p[c]*p[3]+127)/255);
+            if(alpha){
+                auto p=out.pixels.data()+4*y*w;
+                cpv::pixel_ops::convert(p,p,w,cpv::pixel_ops::Op::premultiply);
             }
         }
         cancellation.check();

@@ -15,6 +15,7 @@ class Av1RangeDecoder {
     Av1RangeState state_{};
     std::size_t budget_;
     bool adapt_,finished_{};
+    void normalize(unsigned width,unsigned value);
     unsigned read_bits(unsigned n);
 public:
     explicit Av1RangeDecoder(std::span<const std::uint8_t> data,bool adapt,std::size_t symbol_budget=16777216);

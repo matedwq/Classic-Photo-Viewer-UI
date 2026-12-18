@@ -1,5 +1,7 @@
 #include "av1_color.hpp"
 #include <algorithm>
+#include <cmath>
+#include "heif_parallel.hpp"
 #include <stdexcept>
 namespace cpv {
 namespace {
@@ -20,16 +22,16 @@ std::uint8_t channel(std::int64_t n,std::int64_t d){
     return static_cast<std::uint8_t>((n*255+d/2)/d);
 }
 }
-Image av1_to_bgra(const Av1NativeRaster& r){
+Image av1_to_bgra(const Av1NativeRaster& r,bool display,unsigned edge,unsigned workers){
     const auto& s=r.sequence;
     const unsigned d=s.depth,w=r.planes[0].width,h=r.planes[0].height;
     if(r.grain_pending||(d!=8&&d!=10&&d!=12)||s.mono>1||s.sx>1||s.sy>s.sx||s.full_range>1||
        s.chroma_position>2||!w||!h||w>65536||h>65536||
        std::uint64_t(w)*h>64ull*1024*1024||r.plane_count!=(s.mono?1u:3u))
         throw std::runtime_error("AV1 color context");
-    // Reject unsupported transfer rather than silently render HDR as SDR.
+    const bool hdr=display&&(s.transfer==16||s.transfer==18||s.transfer==8);
     switch(s.transfer){case 1:case 2:case 4:case 5:case 6:case 7:case 13:case 14:case 15:break;
-        default:throw Av1FrameUnsupported("AV1 color transfer deferred");}
+        default:if(!hdr)throw Av1FrameUnsupported("AV1 color transfer deferred");}
     if(s.primaries>255)throw std::runtime_error("AV1 color primaries");
     const int max=(1<<d)-1,step=1<<(d-8);
     const int ymin=s.full_range?0:16*step,yr=s.full_range?max:219*step,cr=s.full_range?max:224*step;
@@ -52,6 +54,10 @@ Image av1_to_bgra(const Av1NativeRaster& r){
         case 1:kr=2126;kb=722;break;
         case 4:kr=3000;kb=1100;break;
         case 7:kr=2120;kb=870;break;
+        case 12:
+            if(display&&s.primaries==12){kr=2290;kb=793;break;} // Display P3
+            if(!display||s.primaries!=9)throw Av1FrameUnsupported("AV1 chromaticity matrix");
+            [[fallthrough]];
         case 9:kr=2627;kb=593;break;
         default:throw Av1FrameUnsupported("AV1 color matrix deferred");
     }
@@ -69,29 +75,96 @@ Image av1_to_bgra(const Av1NativeRaster& r){
     if(!s.mono&&!rgb){
         xs.reserve(w);for(unsigned x=0;x<w;++x)xs.push_back(locate(x,s.sx,ox,r.planes[1].width));
     }
-    Image im{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
-    for(unsigned y=0;y<h;++y){
+    if(edge>1024)throw std::runtime_error("AV1 reduced edge");
+    const auto longest=std::max(w,h);
+    const auto scaled=[&](unsigned n){
+        return !edge||edge>=longest?n:std::max(1u,(n*edge+longest/2)/longest);
+    };
+    const unsigned ow=scaled(w),oh=scaled(h);
+    Image im{ow,oh,std::vector<std::uint8_t>(std::size_t(ow)*oh*4)};
+    // Convert HDR directly from the native precision. PQ in units of 203
+    // nits, HLG with a 1000 nit display. Shared shoulder preserves hue.
+    const auto tone=[&](std::uint8_t* dst,double b,double g,double red){
+        auto linear=[&](double v){
+            v=std::clamp(v,0.,1.);
+            if(s.transfer==8)return v;
+            if(s.transfer==18)return v<=.5?v*v/3:(std::exp((v-.55991073)/.17883277)+.28466892)/12;
+            double p=std::pow(v,32./2523);
+            return (10000./203)*std::pow(std::max(0.,p-3424./4096)/(2413./128-2392./128*p),16384./2610);
+        };
+        double x=linear(red),y=linear(g),z=linear(b);
+        if(s.primaries==9){
+            red=1.660491*x-.587641*y-.072850*z;g=-.124550*x+1.1329*y-.00835*z;b=-.018151*x-.100579*y+1.11873*z;
+        }else if(s.primaries==12){
+            red=1.22494*x-.22494*y;g=-.042057*x+1.042057*y;b=-.019638*x-.078636*y+1.098274*z;
+        }else{red=x;g=y;b=z;}
+        double scale=s.transfer==18?(1000./203)*std::pow(std::max(0.,.2126*red+.7152*g+.0722*b),.2):1.;
+        const double peak=std::max({red,g,b})*scale;
+        if(s.transfer!=8&&peak>.75)scale*=(1.-.25/(1.+4*(peak-.75)))/peak;
+        auto encode=[&](double v){
+            v=std::clamp(v*scale,0.,1.);
+            return std::uint8_t(.5+255*(v<=.0031308?12.92*v:1.055*std::pow(v,1./2.4)-.055));
+        };
+        dst[0]=encode(b);dst[1]=encode(g);dst[2]=encode(red);
+    };
+    auto convert=[&](unsigned y,std::uint8_t* line){
         Axis ay{};if(!s.mono&&!rgb)ay=locate(y,s.sy,oy,r.planes[1].height);
         for(unsigned x=0;x<w;++x){
             const auto pos=std::size_t(y)*w+x;
-            auto* dst=im.pixels.data()+4*pos;
+            auto* dst=line+4*x;
             const int l=int(r.planes[0].samples[pos])-ymin;
             if(s.mono){
-                dst[0]=dst[1]=dst[2]=channel(l,yr);
+                if(hdr)tone(dst,double(l)/yr,double(l)/yr,double(l)/yr);
+                else dst[0]=dst[1]=dst[2]=channel(l,yr);
             }else if(rgb){
                 // AV1 identity orders the planes G, B, R.
+                if(hdr)tone(dst,double(int(r.planes[1].samples[pos])-ymin)/yr,double(l)/yr,
+                            double(int(r.planes[2].samples[pos])-ymin)/yr);
+                else{
                 dst[0]=channel(int(r.planes[1].samples[pos])-ymin,yr);
                 dst[1]=channel(l,yr);
                 dst[2]=channel(int(r.planes[2].samples[pos])-ymin,yr);
+                }
             }else{
-                const int u=interp(r.planes[1],xs[x],ay)-16*(1<<(d-1));
-                const int v=interp(r.planes[2],xs[x],ay)-16*(1<<(d-1));
+                const int u=(s.sx?interp(r.planes[1],xs[x],ay):16*r.planes[1].samples[pos])-16*(1<<(d-1));
+                const int v=(s.sx?interp(r.planes[2],xs[x],ay):16*r.planes[2].samples[pos])-16*(1<<(d-1));
                 const auto a=std::int64_t(l)*cy;
-                dst[0]=channel(a+cb*u,den);dst[1]=channel(a-gu*u-gv*v,den);dst[2]=channel(a+cv*v,den);
+                if(hdr)tone(dst,double(a+cb*u)/double(den),double(a-gu*u-gv*v)/double(den),double(a+cv*v)/double(den));
+                else{dst[0]=channel(a+cb*u,den);dst[1]=channel(a-gu*u-gv*v,den);dst[2]=channel(a+cv*v,den);}
             }
             dst[3]=255;
         }
-    }
+    };
+    if(std::uint64_t(w)*h<524288)workers=1;
+    // Opaque display grids only. Integrate the same quantized samples as
+    // the full raster path, including chroma across tile boundaries, using
+    // one temporary scanline and one row of accumulators per worker.
+    heif_parallel_for(0,oh,workers,[&](std::size_t row){
+        auto* out=im.pixels.data()+row*ow*4;
+        if(w==ow&&h==oh){convert(unsigned(row),out);return;}
+        using Sum=std::array<std::uint64_t,3>;
+        std::vector<Sum> sums(ow);
+        std::vector<std::uint8_t> line(4*w);
+        const unsigned top=unsigned(row)*h,bottom=top+h;
+        for(unsigned y=top/oh;y<=(bottom-1)/oh;y++){
+            convert(y,line.data());
+            const unsigned wy=std::min(bottom,(y+1)*oh)-std::max(top,y*oh);
+            for(unsigned i=0;i<ow;i++){
+                const unsigned left=i*w,right=left+w;
+                unsigned total[3]{};
+                for(unsigned x=left/ow;x<=(right-1)/ow;x++){
+                    const unsigned wx=std::min(right,(x+1)*ow)-std::max(left,x*ow);
+                    for(unsigned c=0;c<3;c++)total[c]+=line[4*x+c]*wx;
+                }
+                for(unsigned c=0;c<3;c++)sums[i][c]+=std::uint64_t(total[c])*wy;
+            }
+        }
+        const auto area=std::uint64_t(w)*h;
+        for(unsigned i=0;i<ow;i++){
+            for(unsigned c=0;c<3;c++)out[4*i+c]=std::uint8_t((sums[i][c]+area/2)/area);
+            out[4*i+3]=255;
+        }
+    });
     return im;
 }
 }

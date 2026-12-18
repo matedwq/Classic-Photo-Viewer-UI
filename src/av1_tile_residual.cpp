@@ -35,7 +35,7 @@ std::vector<Av1ResidualTx> av1_residual_plan(const Av1Sequence& s,const Av1Frame
     const auto y=av1_coeff_geometry(l.tx.size);
     if(y.width!=l.tx.width||y.height!=l.tx.height||(b.lossless&&l.tx.size!=0))
         throw std::runtime_error("AV1 residual luma TX geometry");
-    const bool inter=l.modes.use_intrabc!=0;
+    const bool inter=l.reference||l.modes.use_intrabc!=0;
     if(inter&&(l.inter_tx.width!=p.width||l.inter_tx.height!=p.height||
               l.inter_tx.sizes.size()!=p.width*p.height))
         throw std::runtime_error("AV1 residual inter TX map");
@@ -146,7 +146,7 @@ void Av1ResidualState::read(Av1RangeDecoder& d,const Av1LeafPrefix& l,const Visi
             throw std::runtime_error("AV1 residual leaf outside SB");
         const auto plan=av1_residual_plan(s_,f_,l);
         const unsigned q=av1_residual_qindex(q_,l.block,true);
-        const bool inter=l.modes.use_intrabc!=0;
+        const bool inter=l.reference||l.modes.use_intrabc!=0;
         // Transform types are local to this leaf; chroma references luma
         // already decoded in the current chunk (shared 4x4 chroma clamped).
         std::vector<int> types(inter?p.width*p.height:0,-1);

@@ -19,7 +19,7 @@ struct Av1IntraModeCdfs {
 // Caller supplies immediately adjacent luma modes, -1 for unavailable, 0 for IntraBC.
 // Stops before palette/filter-intra or displacement syntax.
 Av1IntraPrefix read_av1_intra_modes(Av1RangeDecoder&,Av1IntraModeCdfs&,const Av1Sequence&,const Av1FramePrefix&,
-    const Av1FirstBlock&,unsigned mi_row,unsigned mi_col,int above,int left);
+    const Av1FirstBlock&,unsigned mi_row,unsigned mi_col,int above,int left,std::span<std::uint16_t> inter_y={});
 // First leaf of an independently displayed keyframe tile only (no neighbors).
 // A signaled IntraBC is reported without consuming its motion vector.
 // Stops before palette and filter-intra syntax, not pixel prediction.

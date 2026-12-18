@@ -5,6 +5,7 @@ namespace cpv {
 // Persistent keyframe leaf prefix, before prediction modes. One instance per tile.
 // Rolling SB-row band includes the previous bottom row (for above-left).
 class Av1BlockState {
+    friend struct Av1SavedCdfs;
     struct Cell {int segment{-1};unsigned skip{};};
     Av1Sequence seq_;Av1FramePrefix frame_;Av1Quantization q_;Av1FilterHeader h_;
     unsigned r0_,r1_,c0_,c1_,sb_,width_,next_r_,next_c_,sr_{},sc_{},covered_{},qindex_;
@@ -19,6 +20,6 @@ class Av1BlockState {
 public:
     Av1BlockState(const Av1Sequence&,const Av1FramePrefix&,const Av1Quantization&,const Av1FilterHeader&,unsigned r0,unsigned r1,unsigned c0,unsigned c1);
     void begin_sb(unsigned row,unsigned col);
-    Av1FirstBlock read(Av1RangeDecoder&,const Av1PartitionLeaf&);
+    Av1FirstBlock read(Av1RangeDecoder&,const Av1PartitionLeaf&,bool skip_mode=false);
 };
 }

@@ -1,6 +1,7 @@
 #include "camera_codec.hpp"
 #include "raw_parallel.hpp"
 #include <cmath>
+#include <cstring>
 
 namespace cpv::raw::camera {
 namespace {
@@ -394,6 +395,104 @@ static void stripes(Sensor& s,const Payload& p){
             // The stripe length includes an encoder-dependent trailer.
         }
     });
+}
+// 3FR uses a JPEG-style header but a word-oriented entropy stream. Each
+// pair shares a prefix section and has two independent horizontal predictors.
+void hasselblad(Sensor& s,const Payload& p){
+    Data file{p.stream};
+    require(file.word(0)==0xffd8&&s.width%2==0);
+    bool frame=false,table=false,scan=false;
+    std::array<std::uint8_t,65536> lengths{},categories{};
+    std::size_t pos=2;
+    while(!scan){
+        require(pos<65536&&file.b.size()>pos&&file.b[pos]==255);
+        while(pos<file.b.size()&&file.b[pos]==255)++pos;
+        auto marker=file.get(pos++,1);
+        unsigned length=file.word(pos);
+        require(length>=2);
+        Data part_data{part(file.b,pos+2,length-2)};
+        pos+=length;
+        if(marker==195){
+            require(!frame&&length==11&&part_data.get(0,1)==16&&part_data.word(1)==s.height&&
+                    part_data.word(3)==s.width&&part_data.get(5,1)==1);
+            frame=true;
+        }else if(marker==196){
+            require(!table&&length>=19&&!part_data.get(0,1));
+            unsigned index=17,base=0;
+            for(unsigned bits=1;bits<=16;++bits){
+                const unsigned step=1u<<(16-bits);
+                for(unsigned k=0;k<part_data.b[bits];++k){
+                    auto n=part_data.get(index++,1);
+                    require(base+step<=65536&&n<=16);
+                    std::fill_n(lengths.begin()+base,step,std::uint8_t(bits));
+                    std::fill_n(categories.begin()+base,step,std::uint8_t(n));
+                    base+=step;
+                }
+            }
+            require(index==part_data.b.size());
+            table=true;
+        }else if(marker==218){
+            require(frame&&table&&length==8&&part_data.get(0,1)==1&&part_data.get(3,1)==8);
+            scan=true;
+        }else unsupported();
+    }
+    // Most pairs fit in twelve prefix bits. Keep a small combined lookup
+    // for the hot path and retain the single-symbol decoder for longer codes.
+    std::array<std::uint16_t,4096> pairs{};
+    for(unsigned i=0;i<pairs.size();++i){
+        unsigned first=i<<4,a=lengths[first];
+        if(!a||a>=12)continue;
+        unsigned second=(first<<a)&65535,b=lengths[second];
+        if(b&&a+b<=12)
+            pairs[i]=std::uint16_t(((a+b)<<10)|(categories[first]<<5)|categories[second]);
+    }
+    std::uint64_t window=0;
+    unsigned count=0;
+    auto refill=[&](){
+        if(count<32&&file.b.size()-pos>=4){
+            std::uint32_t word;
+            std::memcpy(&word,file.b.data()+pos,4);
+            if constexpr(std::endian::native==std::endian::big)word=std::byteswap(word);
+            window|=std::uint64_t(word)<<(32-count);
+            pos+=4;count+=32;
+        }
+    };
+    auto consume=[&](unsigned n){
+        require(count>=n);
+        count-=n;window<<=n;
+    };
+    auto category=[&](){
+        refill();
+        unsigned key=unsigned(window>>48),len=lengths[key];
+        require(len!=0);
+        consume(len);
+        return unsigned(categories[key]);
+    };
+    auto extend=[](unsigned value,unsigned n){
+        // For n == 0 both branches give zero.
+        return value-((2*value<(1u<<n))?((1u<<n)-1):0u);
+    };
+    for(unsigned y=0;y<s.height;++y){
+        unsigned left=32768,right=32768;
+        auto dst=s.samples.data()+std::size_t(y)*s.width;
+        for(unsigned x=0;x<s.width;x+=2){
+            refill();
+            unsigned pair=pairs[window>>52],a,b;
+            if(pair){
+                consume(pair>>10);
+                a=(pair>>5)&31;b=pair&31;
+            }else{
+                a=category();b=category();
+            }
+            refill();
+            unsigned bits=unsigned(window>>32);
+            consume(a+b);
+            left+=extend((bits>>1)>>(31-a),a);
+            right+=extend(((bits<<a)>>1)>>(31-b),b);
+            dst[x]=std::uint16_t(left);
+            dst[x+1]=std::uint16_t(right);
+        }
+    }
 }
 void panasonic(Sensor& s,const Payload& p){
     if(p.version==8)return stripes(s,p);

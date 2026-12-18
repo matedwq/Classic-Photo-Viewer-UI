@@ -19,6 +19,7 @@ struct Av1ResidualUnit {
     bool skipped{};
 };
 class Av1ResidualState {
+    friend struct Av1SavedCdfs;
     struct Plane {
         unsigned row0{},col0{},row1{},col1{},sb_height{},sb_row{};
         std::vector<Av1CoeffNeighbor> above,left;
@@ -38,6 +39,7 @@ public:
 // Same range decoder for partition, leaf prefix and residual. No reconstruction
 // or tile termination claim. IntraBC syntax and residuals are supported.
 class Av1TileResidualReader {
+    friend struct Av1SavedCdfs;
     Av1TilePrefixReader prefix_;
     Av1ResidualState residual_;
 public:

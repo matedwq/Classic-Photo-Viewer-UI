@@ -11,7 +11,7 @@ struct Av1Sequence {
     unsigned screen_tools{2},integer_mv{2},order_hint_bits{},superres{},cdef{},restoration{};
     unsigned depth{},mono{},color_description{},primaries{2},transfer{2},matrix{2},full_range{},sx{},sy{},chroma_position{},separate_uv_delta_q{},film_grain{};
 };
-// Single operating point (idc=0), no timing/decoder model. Both reduced and
+// Single operating point (idc=0) or 0x301/0x101 base preview, no timing/decoder model. Both reduced and
 // ordinary headers. Syntax only, not full AV1 conformance or frame admission.
 Av1Sequence parse_av1_sequence(std::span<const std::uint8_t> payload);
 }

@@ -66,16 +66,31 @@ struct Ifd{
         return trimmed(data);
     }
 };
+// DiMAGE Z2 has no TIFF or MRM header. Each of its two fields ends
+// on a 512-byte sector boundary with the same 106-word fill pattern.
+constexpr unsigned z2_field=2288*855*3/2;
+constexpr unsigned z2_stride=(z2_field+511)&~511u;
+bool z2(Bytes b){
+    if(b.size()!=2*z2_stride)return false;
+    const auto word=b.subspan(z2_field,4);
+    if(std::all_of(word.begin(),word.end(),[&](auto v){return v==word[0];}))return false;
+    for(unsigned i=z2_field;i<z2_stride;++i)
+        if(b[i]!=word[i%4]||b[z2_stride+i]!=word[i%4])return false;
+    return true;
+}
 Text identify(Bytes b){
     if(b.size()<16)return {};
     auto header=text(b.first(16));
+    if(header.substr(0,2)=="II"&&header.substr(6,8)=="HEAPCCDR")return "CRW";
+    if(z2(b))return "MRW";
+    if(header.substr(0,4)==Text("\0MRM",4))return "MRW";
     if(header=="FUJIFILMCCD-RAW ")return "RAF";
     if(header.substr(4,8)=="ftypcrx ")return "CR3";
     if(!header.starts_with("II")&&!header.starts_with("MM"))return {};
     Data f=tiff(b);
     auto type=f.word(2);
     if(type==0x4f52||type==0x5352)return "ORF";
-    if(type==85)return "RW2";
+    if(type==85){unsigned n=0;return Ifd(f,f.get(4),n).str(271)=="LEICA"?"RWL":"RW2";}
     if(type!=42||header.substr(8,3)=="CR\x02")return {};
     unsigned count=0;
     Ifd root(f,f.get(4),count);
@@ -84,7 +99,10 @@ Text identify(Bytes b){
     if((root.num(262)==32803||root.num(262)==34892)&&(make.starts_with("PENTAX")||make.starts_with("RICOH")||
         model.starts_with("SAMSUNG GX")||model=="GX-1L"))return "PEF";
     if(!root.field(330))return {};
-    if(make=="SONY")return "ARW";
+    if(make=="SONY")return model=="DSC-R1"?"SR2":"ARW";
+    if(make=="SEIKO EPSON CORP."&&model.starts_with("R-D1"))return "ERF";
+    if(make=="Mamiya-OP Co.,Ltd."&&model=="MAMIYA ZD")return "MEF";
+    if(make=="Hasselblad"&&root.str(50708).starts_with("Hasselblad"))return "3FR";
     if(make=="SAMSUNG")return "SRW";
     if(make.starts_with("NIKON"))
         return model.starts_with("COOLPIX ")&&model!="COOLPIX A"?"NRW":"NEF";
@@ -162,7 +180,24 @@ struct Layout{
             k+=2+n;
         }
     }
+    // Optional single-strip camera RGB for Explorer. Invalid optional
+    // metadata must not prevent development of the main sensor.
+    void rgb_preview(const Ifd& d){
+        if(info.format!="3FR"&&info.format!="MEF")return;
+        try{
+            if(d.num(259)!=1||d.num(262)!=2||d.num(277)!=3||d.num(284,1)!=1)return;
+            auto depth=d.field(258);
+            if(depth.count()!=3||depth.at()!=8||depth.at(1)!=8||depth.at(2)!=8)return;
+            unsigned w=d.num(256),h=d.num(257),o=d.num(274,s.orientation);
+            auto n=std::uint64_t(w)*h;
+            if(!w||!h||o<1||o>8||n>2*1024*1024||n*3<=info.rgb_preview.size()||
+               d.num(278,h)<h||d.num(279)!=3*n||!d.num(273))return;
+            info.rgb_preview=part(d.file.b,d.num(273),3*n);
+            info.rgb_width=w;info.rgb_height=h;info.rgb_orientation=o;
+        }catch(const std::runtime_error&){}
+    }
     void preview(const Ifd& d,unsigned off=513,unsigned len=514){
+        rgb_preview(d);
         try{
             auto size=d.num(len);
             if(size)preview(part(d.file.b,d.num(off),size));
@@ -249,6 +284,44 @@ struct Layout{
             if(auto pos=raw.num(0xa010))p.meta={part(root.file.b,pos,raw.num(0xa011)),root.file.le};
         }
     }
+    void minolta(Bytes b){
+        if(z2(b)){
+            info.model="DiMAGE Z2";
+            s.width=2288;s.height=1710;s.depth=12;
+            p.stream=b;p.packing=1;
+            return;
+        }
+        Data file{b};
+        const auto chunks=part(b,8,file.get(4));
+        p.stream=b.subspan(8+chunks.size());
+        Data blocks{chunks},wb;
+        for(std::size_t pos=0;pos<chunks.size();){
+            require(++info.entries<=128);
+            const auto kind=blocks.get(pos);
+            Data fields{part(chunks,pos+8,blocks.get(pos+4))};
+            pos+=8+fields.b.size();
+            if(kind==0x505244){ // PRD
+                require(info.model.empty()&&fields.b.size()>=24);
+                info.model=text(fields.b.first(8));
+                s.height=fields.word(8);s.width=fields.word(10);
+                s.depth=fields.b[17];p.packing=1;
+                require(s.depth==12&&(fields.b[16]==12||fields.b[16]==16));
+                require(std::uint64_t(s.width)*s.height*fields.b[16]==8*p.stream.size());
+            }else if(kind==0x574247)wb=fields; // WBG
+            else if(kind==0x545457){ // TTW
+                auto exif=tiff(fields.b);
+                Ifd root(exif,exif.get(4),info.entries);
+                s.orientation=root.num(274,1);
+                if(root.next)preview(Ifd(exif,root.next,info.entries));
+            }
+        }
+        if(wb.b.size()==12){
+            double v[4];
+            for(unsigned i=0;i<4;++i)v[i]=double(wb.word(4+i*2))/(1u<<(wb.b[i]&15));
+            if(info.model=="27470002")gains(v[2],v[0],v[1]);
+            else gains(v[0],v[1],v[3]);
+        }
+    }
     void parse_tiff(Bytes b){
         auto data=tiff(b);
         auto& count=info.entries;
@@ -256,7 +329,7 @@ struct Layout{
         info.model=root.str(272);
         s.orientation=root.num(274,1);
         p.le=data.le;
-        if(info.format=="RW2"){
+        if(info.format=="RW2"||info.format=="RWL"){
             s.width=root.num(2);s.height=root.num(3);s.depth=root.num(10);
             p.version=root.num(45);p.packing=root.num(11);
             auto pos=root.num(280);
@@ -296,7 +369,20 @@ struct Layout{
             require(info.model=="DSC-RX1RM3"&&raw.num(259)==7&&depths.count()==3);
             for(unsigned c=0;c<3;++c)require(depths.at(c)==15);
             s.depth=16;
+        }else if(info.format=="MEF"){
+            auto depth=raw.field(258);
+            require(depth.count()==3&&depth.at()==12&&depth.at(1)==12&&depth.at(2)==12);
+            s.depth=12;
         }else s.depth=raw.num(258);
+        if(info.format=="3FR"){
+            info.model=root.str(50708);
+            require(raw.num(259)==7&&s.depth==16&&raw.num(273)<b.size());
+            p.packing=7;
+            // StripByteCounts is the uncompressed size in these digital backs.
+            p.stream=b.subspan(raw.num(273));
+            return;
+        }
+        if(info.format=="SR2")p.le=false;
         p.packing=raw.num(259);
         if(info.format=="ARW"&&s.depth==8&&p.packing==32767)s.depth=12;
         if(info.format=="ARW"&&p.packing==7){
@@ -336,6 +422,11 @@ struct Layout{
         if(info.format=="ARW"&&p.packing==32767&&info.model.starts_with("DSLR-A")&&
            p.stream.size()!=std::size_t(s.width)*s.height&&
            !(s.depth==12&&2*p.stream.size()==std::uint64_t(s.width)*s.height*3)){s.height+=8;p.version=1;}
+        if(info.format=="MEF"||info.format=="ERF")return;
+        if(info.format=="SR2"){
+            try{sony_gains(root,s,info.entries);}catch(const std::runtime_error&){}
+            return;
+        }
         maker_note(root,raw);
     }
     void fuji(Bytes b){
@@ -428,12 +519,58 @@ struct Layout{
         info.width=info.crop_width=info.preview_width;
         info.height=info.crop_height=info.preview_height;
     }
+    // CIFF directories store offsets relative to their containing heap.
+    // Only traverse nested heaps, never image bytes or inline values.
+    void ciff(Bytes heap,unsigned depth){
+        require(depth<=8&&heap.size()>=6);
+        Data d{heap,true};
+        auto start=d.get(heap.size()-4);
+        auto count=d.word(start);
+        require(count<=4096-info.entries&&start+2u+10u*count<=heap.size()-4);
+        info.entries+=count;
+        for(unsigned i=0;i<count;++i){
+            unsigned j=start+2+i*10,t=d.word(j);
+            if(t&0xc000)continue;
+            unsigned n=d.get(j+2),off=d.get(j+6);
+            auto value=part(heap,off,n);
+            Data item{value,true};
+            if((t&0x3800)==0x2800||(t&0x3800)==0x3000){
+                require(off<=start&&n<=start-off);
+                ciff(value,depth+1);
+            }else if(t==0x2005){
+                require(p.stream.empty()&&n>514);
+                p.stream=value;
+            }else if(t==0x2007)preview(value);
+            else if(t==0x2008)info.small_preview=value;
+            else if(t==0x080a){
+                require(text(value).starts_with(Text("Canon\0",6)));
+                auto model=text(value.subspan(6));
+                info.model=model.substr(0,model.find('\0'));
+            }else if(t==0x1031){
+                s.width=item.word(2);s.height=item.word(4);
+            }else if(t==0x1810){
+                int rotation=int(item.get(12));
+                s.orientation=rotation==90?6:rotation==270||rotation==-90?8:rotation==180?3:1;
+            }else if(t==0x1835){
+                require(n>=16&&item.get(0)<=2&&item.get(8)==514);
+                p.version=item.get(0);p.packing=1;
+            }
+        }
+    }
     explicit Layout(Bytes b){
         require(b.size()<=256u*1024*1024);
         info.format=identify(b);
         if(info.format.empty())unsupported();
         if(info.format=="RAF")fuji(b);
         else if(info.format=="CR3")canon(b);
+        else if(info.format=="CRW"){
+            require(Data{b,true}.get(2)==26);
+            ciff(b.subspan(26),0);
+            require(p.packing==1);
+            s.depth=info.model=="Canon PowerShot S30"||info.model=="Canon PowerShot S40"||
+                    info.model=="Canon PowerShot G2"?10:12;
+        }
+        else if(info.format=="MRW")minolta(b);
         else parse_tiff(b);
         require(s.width&&s.height&&s.depth>=10&&s.depth<=16&&s.orientation>=1&&s.orientation<=8);
         require(!p.stream.empty()&&std::uint64_t(s.width)*s.height<=64u*1024*1024);
@@ -477,6 +614,9 @@ struct Layout{
         info.width=s.width;info.height=s.height;info.depth=s.depth;info.channels=s.channels;info.bayer=s.bayer;
         info.orientation=s.orientation;info.preview_orientation=info.model=="FinePixS2Pro"?1:s.orientation;info.compression=p.packing;
         info.crop_width=s.w;info.crop_height=s.half_pitch_x?s.h*2:s.h;
+        if(info.format=="3FR"||info.format=="MEF"||info.format=="MRW"||info.format=="ERF"){
+            info.reduced_width=s.width/2;info.reduced_height=s.height/2;
+        }
         info.work_pixels=std::max(std::uint64_t(s.width)*s.height,std::uint64_t(info.crop_width)*info.crop_height);
     }
     void unpack();
@@ -585,7 +725,30 @@ void Layout::unpack(){
     const auto data=p.stream;
     s.samples.resize(n*s.channels);
     if(format=="CR3")return crx(s,p);
-    if(format=="RW2")return panasonic(s,p);
+    if(format=="RW2"||format=="RWL")return panasonic(s,p);
+    if(format=="3FR")return hasselblad(s,p);
+    if(format=="CRW")return canon_crw(s,p);
+    if(format=="MRW"&&info.model=="DiMAGE Z2"){
+        for(unsigned y=0;y<s.height;++y){
+            auto field=data.data()+(y&1)*z2_stride;
+            for(unsigned x=0;x<s.width;x+=2){
+                unsigned offset=((y/2)*s.width+x)*3/2;
+                auto a=field[offset^3],b=field[(offset+1)^3],c=field[(offset+2)^3];
+                s.samples[y*s.width+x]=a*16+(b>>4);
+                s.samples[y*s.width+x+1]=(b&15)*256+c;
+            }
+        }
+        return;
+    }
+    if(format=="ERF"){
+        require(s.depth==12&&p.packing==32769&&s.width%10==0&&data.size()==n/10*16);
+        for(std::size_t i=0;i<n;i+=2){
+            auto q=data.data()+i/10*16+i%10*3/2;
+            s.samples[i]=q[0]*16+(q[1]>>4);
+            s.samples[i+1]=(q[1]&15)*256+q[2];
+        }
+        return;
+    }
     if(format=="ARW"&&p.packing==32767){
         if(s.depth==12&&data.size()*2==3*n&&s.width%2==0){
             // Earlier ARW2 bodies can use packed, little-endian 12-bit pairs.
@@ -794,6 +957,11 @@ raw::Sensor raw::unpack_camera(std::span<const std::uint8_t> b){
 Image decode_camera_preview(std::span<const std::uint8_t> b,unsigned edge){
     raw::camera::Layout layout(b);
     const auto& d=layout.info;
+    if(d.format!="CR3"&&d.reduced_width&&d.reduced_height){
+        auto& s=layout.s;
+        layout.unpack();
+        return raw::render_bayer_thumbnail(s,edge);
+    }
     if(d.format!="CR3"||(d.model!="Canon EOS R8"&&d.model!="Canon EOS R5m2")||!d.reduced_width||!d.reduced_height||
        d.reduced_width>=d.width||d.reduced_height>=d.height)raw::camera::unsupported();
     auto& s=layout.s;

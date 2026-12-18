@@ -1,3 +1,4 @@
+#include "extra_formats.hpp"
 #include "j2k.hpp"
 #include "professional.hpp"
 #include "dng.hpp"
@@ -214,9 +215,10 @@ void webp(ImageProperties& p,B b,unsigned dw,unsigned dh){
 void avif(ImageProperties& p,B b,unsigned dw,unsigned dh){
     // Header/graph admission only: no entropy decode and no checksums while
     // preparing the optional Properties model.
-    const auto info=inspect_avif_image(b);
+    const auto info=inspect_avif_for_display(b);
     p.add(F::format,"AVIF");p.add(F::codec,"AV1");
-    basic(p,F::primary_item,info.primary_id);basic(p,F::frame_count,1);
+    basic(p,F::primary_item,info.primary_id);
+    if(!parse_bmff(b).sequence_brand)basic(p,F::frame_count,1);
     source(p,info.width,info.height,dw,dh);
     p.add(F::visible_resolution,dims(info.width,info.height));
     p.add(F::bit_depth,std::to_string(info.depth)+" bits per sample");
@@ -245,7 +247,7 @@ void avif(ImageProperties& p,B b,unsigned dw,unsigned dh){
 }
 void heif(ImageProperties& p,B b,unsigned dw,unsigned dh){
     auto container=parse_bmff(b);
-    if(container.av1_brand&&!container.sequence_brand){avif(p,b,dw,dh);return;}
+    if(container.av1_brand){avif(p,b,dw,dh);return;}
     if(!container.heif_brand||container.av1_brand||container.sequence_brand)return;
     auto h=parse_heif_typed(b);
     auto id=h.graph.items.primary_id;auto item=h.graph.items.find(id);
@@ -469,7 +471,9 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
             inspect_tiff_metadata(p,b,true,dw,dh);
         }else if(has_webp_signature(b))webp(p,b,dw,dh);
         else if(match(b,4,"ftyp"))heif(p,b,dw,dh);
-        else if(professional_signature(b)){
+        else if(auto d=extra_info(b);!d.format.empty()){
+            p.add(F::format,std::string(d.format));source(p,d.width,d.height,dw,dh);
+        }else if(professional_signature(b)){
             const auto d=professional_info(b);
             p.add(F::format,std::string(d.format));
             p.add(F::compression,std::string(d.compression));

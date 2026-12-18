@@ -1,4 +1,5 @@
 #include "av1_reconstruct.hpp"
+#include "av1_inter.hpp"
 #include "av1_cfl_prediction.hpp"
 #include "av1_palette_prediction.hpp"
 #include "av1_intrabc_prediction.hpp"
@@ -86,7 +87,10 @@ void Av1TileReconstruction::write(const Av1LeafPrefix& l,const Av1ResidualUnit& 
                 throw std::runtime_error("AV1 reconstruction overlapping TX");
         std::array<std::uint16_t,4096> prediction{};
         auto dst=std::span(prediction).first(w*h);
-        if(l.modes.use_intrabc){
+        if(l.reference){
+            av1_predict_reference(s_,f_,l,t,dst);
+            if(l.blend_mode>=0)av1_blend_reference(plane(t.plane),s_,l,t,dst);
+        }else if(l.modes.use_intrabc){
             if(a.intrabc.empty()||x<a.ix||y<a.iy||x-a.ix+w>a.iw||y-a.iy+h>a.ih)
                 throw std::runtime_error("AV1 reconstruction IntraBC TX extent");
             for(unsigned j=0;j<h;++j)

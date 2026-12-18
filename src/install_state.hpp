@@ -10,6 +10,11 @@
 namespace cpv::install {
 inline constexpr std::uint32_t viewer_component=1,thumbnail_component=2;
 inline constexpr std::size_t state_limit=2u*1024u*1024u;
+// Schema 3 stores the complete ownership record inside one registry
+// value. A transaction may contain both its old and its new copy.
+inline constexpr std::size_t registry_limit(std::wstring_view key,std::wstring_view name){
+    return key==L"Software\\matedwq\\ClassicPhotoViewer"&&name==L"InstallState"?state_limit/4:65536;
+}
 struct FileRecord {
     std::wstring name;
     std::uint64_t bytes{};

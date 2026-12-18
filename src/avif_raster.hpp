@@ -12,10 +12,16 @@ struct AvifImageInfo {
     // Luma-pixel admission counts, including every repeated coded grid tile
     // and each composed grid canvas; these are not entropy-operation counts.
     std::uint64_t decode_work_pixels{},max_decoded_item_pixels{};
-    bool alpha{};
+    bool alpha{},base_preview{};
     AvifDisplayColor color;
     std::vector<HeifValue> transforms;
 };
+void remove_avif_depth_references(std::span<const std::uint8_t>,HeifProperties&);
+// Viewer policy accepts a sequence poster, nclx overrides and legacy muxers.
+AvifImageInfo inspect_avif_for_display(std::span<const std::uint8_t>);
+Image decode_avif_base(std::span<const std::uint8_t>,unsigned workers);
+Image decode_avif_for_display(std::span<const std::uint8_t>,bool* base_preview=nullptr,unsigned workers=3);
+Image decode_avif_grid_reduced(std::span<const std::uint8_t>,unsigned edge,unsigned workers);
 AvifImageInfo inspect_avif_image(std::span<const std::uint8_t> bytes);
 // Native still AVIF: direct av01 or flat grid, optionally with an independent
 // direct/flat-grid alpha layer. Compose native planes before global color

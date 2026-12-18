@@ -16,5 +16,5 @@ struct AvifThumbnailImage {
 // attempts, including a failed optional preview, consume the shared work cap.
 AvifThumbnailImage decode_avif_thumbnail(std::span<const std::uint8_t> bytes,
     std::uint32_t requested_edge,const ThumbnailLimits& limits={},
-    ThumbnailCancellation cancellation={});
+    ThumbnailCancellation cancellation={},unsigned workers=1);
 } // namespace cpv

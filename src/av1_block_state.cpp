@@ -42,7 +42,7 @@ void Av1BlockState::begin_sb(unsigned r,unsigned c){
     sr_=r;sc_=c;covered_=0;active_=true;read_deltas_=q_.delta_q_present!=0;cdef_.fill(-1);
     next_c_+=sb_;if(next_c_>=c1_){next_c_=c0_;next_r_+=sb_;}
 }
-Av1FirstBlock Av1BlockState::read(Av1RangeDecoder& d,const Av1PartitionLeaf& l){
+Av1FirstBlock Av1BlockState::read(Av1RangeDecoder& d,const Av1PartitionLeaf& l,bool skip_mode){
     if(failed_||!active_)throw std::runtime_error("AV1 block state");
     try{
         const auto r=l.row,c=l.col,w=l.width,h=l.height;
@@ -63,7 +63,7 @@ Av1FirstBlock Av1BlockState::read(Av1RangeDecoder& d,const Av1PartitionLeaf& l){
             if(q_.segmentation)b.segment=b.skip?pred:segment_decode(d.symbol(seg_[sctx]),pred,q_.last_active+1);
         };
         if(q_.pre_skip)segment();
-        b.skip=q_.pre_skip&&q_.segmentation&&q_.feature_enabled[b.segment*8+6]?1:d.symbol(skip_[kctx]);
+        b.skip=skip_mode||(q_.pre_skip&&q_.segmentation&&q_.feature_enabled[b.segment*8+6])?1:d.symbol(skip_[kctx]);
         if(!q_.pre_skip)segment();
         b.lossless=q_.lossless[b.segment];
         if(!b.skip&&!q_.coded_lossless&&seq_.cdef&&!frame_.intrabc){
