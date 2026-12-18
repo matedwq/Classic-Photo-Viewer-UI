@@ -87,10 +87,14 @@ struct Parser {
         if(b.size()>limit||!has_webp_signature(b))fail("WebP RIFF size/signature");
         const auto declared=le(b,4,4);
         if(declared<4||(declared&1))fail("WebP RIFF size/signature");
-        // Only the still-image display path may tolerate a missing final byte.
+        // A short simple VP8L may contain a decodable prefix. Require
+        // consistent declared sizes and never use the missing byte count
+        // to allocate storage or to locate another chunk.
         const bool shortFile=declared>b.size()-8;
-        if(shortFile&&(!display||declared!=b.size()-7||
-           !(tag(b,12,"VP8L")||tag(b,12,"VP8 "))))fail("WebP RIFF size/signature");
+        const bool shortLossless=shortFile&&display&&b.size()>=26&&tag(b,12,"VP8L")&&
+            12ull+le(b,16,4)+(le(b,16,4)&1)==declared;
+        if(shortFile&&!shortLossless&&(!display||declared!=b.size()-7||!tag(b,12,"VP8 ")))
+            fail("WebP RIFF size/signature");
         if(!shortFile)b=b.first(8+declared);
         WebpContainer out;WebpFrame still;bool anim=false,seen_image=false;
         std::uint8_t flags=0;std::size_t p=12;
@@ -101,9 +105,8 @@ struct Parser {
                 // A 10-byte extended header mislabeled as 8. Require the
                 // alpha chunk at its exact boundary and verify canvas below.
                 ++chunks;c={12,{20,10}};p=30;
-            }else if(shortFile&&p==12&&b.size()>=26&&tag(b,p,"VP8L")&&le(b,16,4)==b.size()-19){
+            }else if(shortLossless&&p==12){
                 // Pass only physically present bytes to the entropy decoder.
-                // It must deliver the full raster, with no fabricated tail.
                 ++chunks;c={12,{20,b.size()-20}};p=b.size();
             }else if(shortFile&&p==12&&tag(b,p,"VP8 ")){
                 // Legacy RIFF writers sometimes count the alignment byte but

@@ -21,6 +21,18 @@ int main(){try{
         for(std::size_t i=0;i<im.pixels.size();i+=4)require(im.pixels[i]==19&&im.pixels[i+1]==9&&im.pixels[i+2]==71&&im.pixels[i+3]==a,"constant pixel");
         ++valid;for(std::size_t n=0;n<f.b.size();++n)reject(B(f.b.begin(),f.b.begin()+n));
     }
+    // A two-symbol green tree consumes one bit per pixel. Remove the
+    // last byte and retain only fully decodable rows in the display path.
+    Writer rows;rows.header(8,4);
+    rows.bits(1,1);rows.bits(1,1);rows.bits(0,1);rows.bits(0,1);rows.bits(1,8);
+    rows.single(0);rows.single(0);rows.single(255);rows.single(0);
+    rows.bits(0x55555555u,32);
+    auto complete=cpv::decode_webp_lossless(rows.b);
+    rows.b.pop_back();reject(rows.b);
+    bool partial=false;
+    auto prefix=cpv::decode_webp_lossless_for_display(rows.b,partial);
+    complete.pixels.resize(3*8*4);
+    require(partial&&prefix.height==3&&prefix.width==8&&prefix.pixels==complete.pixels,"VP8L complete rows only");
     Writer f;f.header(1,1);f.single(7);f.single(1);f.single(2);f.single(255);f.single(0);
     auto bad=f.b;bad[4]|=0x20;reject(bad);bad=f.b;bad[5]|=1;reject(bad);bad=f.b;bad[5]|=4;reject(bad);
     bad=f.b;bad[5]=2;reject(bad); // enabled cache, invalid size 0

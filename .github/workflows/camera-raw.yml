@@ -142,7 +142,7 @@ jobs:
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         python tests/cr2_menu.py build/Release/ClassicPhotoViewer.exe build/canon/RAW_CANON_EOS_5DS.CR2
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        & .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoViewer.exe -ExpectedVersion '0.0.8.1' -Report .\build\viewer-pe.json
+        & .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoViewer.exe -ExpectedVersion '0.0.8.2' -Report .\build\viewer-pe.json
         if (!$?) { throw 'Viewer PE verification failed' }
     - name: Replay a pinned real file for each camera format
       shell: powershell

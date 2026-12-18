@@ -76,6 +76,16 @@ int main(){try{
     auto twice=b;twice.insert(twice.begin()+44,b.begin()+25,b.begin()+44);
     twice[60]=7;
     require(cpv::decode_gif(twice).loop_count==2,"first loop count wins");
+    bool partial=false;
+    auto recovered=cpv::decode_gif_for_display(std::span(b).first(b.size()-1),partial);
+    require(partial&&recovered.frames.size()==2&&!recovered.loop_count,"recover complete frames");
+    auto firstOnly=cpv::decode_gif_for_display(std::span(b).first(b.size()-8),partial);
+    require(partial&&firstOnly.frames.size()==1&&firstOnly.frames[0].image.pixels==a.image.pixels,"bad final frame");
+    auto tiny=b;tiny[6]=tiny[7]=tiny[8]=tiny[9]=255;
+    auto local=cpv::decode_gif_for_display(tiny,partial);
+    require(partial&&local.width==3&&local.height==2&&local.frames.size()==1,"bound recovery to rectangle");
+    reject([&]{(void)cpv::recover_gif_frame(tiny,3,10,256,32);});
+    reject([&]{(void)cpv::decode_gif_for_display(std::span(b).first(25),partial);});
     unsigned rejected=0;
     for(std::size_t n=0;n<b.size();++n){reject([&]{(void)cpv::decode_gif(std::span(b).first(n));});++rejected;}
     auto bad=[&](Bytes v){reject([&]{(void)cpv::decode_gif(v);});++rejected;};

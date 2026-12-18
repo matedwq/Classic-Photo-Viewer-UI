@@ -21,6 +21,19 @@ bool has_gif_signature(std::span<const std::uint8_t> b) noexcept{
 }
 Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview){
     camera_preview=false;
+    if(has_gif_signature(b)){
+        bool partial=false;
+        GifPlayback p(decode_gif_for_display(b,partial));
+        return p.image();
+    }
+    if(has_webp_signature(b)){
+        const auto c=parse_webp_for_display(b);
+        if(!c.animated){
+            bool partial=false;
+            return decode_webp_still_for_display(b,c.frames.front(),partial);
+        }
+        WebpPlayback p(decode_webp_animation(b));return p.image();
+    }
     try{return decode_image(b);}
     catch(const std::runtime_error&){
         if(camera_signature(b).empty()&&!has_cr2_signature(b)&&!has_dng_signature(b))throw;

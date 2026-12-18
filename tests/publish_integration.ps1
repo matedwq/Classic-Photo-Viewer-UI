@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.0.8.1')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.0.8.2')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -418,7 +418,7 @@ $windowsGates += @(
     'HEIC independent WPP and scaling reference pixels on Windows',
     'JPEG XL production pixels and animation qualification on Windows',
     'Native thumbnail DLL PE and export qualification',
-    'Published P6 to P4.2.1 native upgrade qualification',
+    'Published P6 to P4.2.2 native upgrade qualification',
     'Machine installation and live P6 migration',
     'Native thumbnail COM and bounded decoder qualification (Windows)',
     'Native base thumbnail COM and source protection qualification (Windows)',
@@ -688,10 +688,9 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Nikon D3 NEF files now open from sensor data. Nikon thumbnails can use the smaller camera JPEG when it has enough detail. Setup also registers the optional thumbnail handler under the viewer file class.'
-        'Additional Canon, Sony, Nikon, Fujifilm and other camera profiles. When only a suitable embedded JPEG is available, the viewer labels it Camera JPEG preview in the title.'
-        'More DNG files open from sensor data. Fixes GIF playback at a code width boundary and missing thumbnails in longer animated GIF and WebP files.'
-        'Adds indexed, RLE and bitfield BMP support and handles additional HEIC and AVIF container layouts. See README for supported encoding limits.'
+        'Native decoding replaces JPEG previews for 28 additional tested RAW files, including Canon sRAW/mRAW, Nikon HE and Fujifilm RAF. Explorer can use reduced CRX data for supported EOS R8 and EOS R5 Mark II thumbnails.'
+        'The viewer can show readable rows of damaged RGB/RGBA PNG and lossless WebP files, or intact GIF frames. Partial results are marked in the title. Files stay read-only. If no GIF pixels survive, direct open still allows Properties and Checksums.'
+        'Improved playback of long GIF animations and compatibility with nonstandard GIF and WebP containers.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'AVIS animation and interframes, multilayer or progressive selections, nested grids, premultiplied alpha, and full ICC/HDR color mapping are outside the qualified AVIF support.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')

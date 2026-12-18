@@ -13,7 +13,8 @@ class Bits {
     Bytes data_;
     std::size_t pos_{};
 public:
-    explicit Bits(Bytes d):data_(d){}
+    bool* recovered;
+    explicit Bits(Bytes d,bool* status=nullptr):data_(d),recovered(status){}
     unsigned read(unsigned n){
         if(n>24||pos_>data_.size()*8||n>data_.size()*8-pos_)bad("VP8L truncated bits");
         unsigned v=0;
@@ -88,7 +89,13 @@ Prefix read_prefix(Bits& bits,unsigned alphabet){
         if(bits.read(1)){
             const unsigned width=2+2*bits.read(3);
             tokens=2+bits.read(width);
-            if(tokens>alphabet)bad("VP8L length token limit");
+            if(tokens>alphabet){
+                if(!bits.recovered)bad("VP8L length token limit");
+                // No more than one token per symbol can be consumed. Keep
+                // all tree completeness, repeat bounds and symbol checks.
+                tokens=alphabet;
+                *bits.recovered=true;
+            }
         }
         unsigned pos=0,previous=8;
         while(pos<alphabet&&tokens--){
@@ -189,6 +196,7 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
         for(unsigned k=0;k<4;++k)v|=std::uint32_t(out.pixels[at*4+k])<<(8*k);
         return v;
     };
+    try{
     while(pos<total){
         const unsigned id=group_map.empty()?0:group_map[(pos/w>>prefix_bits)*map_width+((pos%w)>>prefix_bits)];
         const auto& group=groups[id];
@@ -206,6 +214,14 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
             if(i>=cache.size())bad("VP8L cache index");
             emit(cache[i]);
         }
+    }
+    }catch(const std::runtime_error&){
+        // Transform maps must be complete. Only the main raster can end
+        // early, and only whole rows are safe to feed to inverse transforms.
+        if(!bits.recovered||!main_image||pos<w)throw;
+        *bits.recovered=true;
+        out.height=static_cast<unsigned>(pos/w);
+        out.pixels.resize(std::size_t(w)*out.height*4);
     }
     return out;
 }
@@ -333,17 +349,22 @@ Image decode_stream(Bits& bits,unsigned w,unsigned h){
     }
     auto out=entropy(bits,current_width,h,true);
     for(auto i=transforms.rbegin();i!=transforms.rend();++i)inverse(out,*i);
-    if(out.width!=w||out.height!=h)bad("VP8L reconstructed dimensions");
+    if(out.width!=w||out.height>h||(out.height!=h&&!bits.recovered))bad("VP8L reconstructed dimensions");
     return out;
 }
 }
-Image decode_webp_lossless(std::span<const std::uint8_t> payload){
+static Image lossless(Bytes payload,bool* partial){
     if(payload.size()<6||payload.size()>limit||payload[0]!=0x2f)bad("VP8L header");
-    Bits bits(payload.subspan(1));
+    Bits bits(payload.subspan(1),partial);
     const auto w=bits.read(14)+1,h=bits.read(14)+1;
     (void)bits.read(1); // alpha hint, not a decoder switch
     if(bits.read(3))bad("VP8L version");
     return decode_stream(bits,w,h);
+}
+Image decode_webp_lossless(Bytes payload){return lossless(payload,nullptr);}
+Image decode_webp_lossless_for_display(Bytes payload,bool& partial){
+    partial=false;
+    return lossless(payload,&partial);
 }
 Image decode_webp_lossless_stream(std::span<const std::uint8_t> payload,unsigned w,unsigned h){
     if(payload.empty()||payload.size()>limit)bad("VP8L stream size");

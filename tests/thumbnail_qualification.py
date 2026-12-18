@@ -255,13 +255,15 @@ def main():
     alpha_proofs.append({"id": "tiff-alpha-preview-large", "images": large_proof})
     q.manifest["tiff_alpha_preview_proof"] = alpha_proofs
     q.negative("unknown-signature", ".bin", b"unsupported image")
-    q.negative("png-truncated", ".png", png[:-5])
+    # A missing trailer can be recovered. Truncate before the first
+    # compressed pixel for the no-raster rejection cases.
+    q.negative("png-truncated", ".png", png[:33])
     bad = bytearray(png);bad[29] ^= 1
     q.negative("png-bad-crc", ".png", bad)
     q.negative("jpeg-truncated", ".jpg", primary[:-2])
     bad = bytearray(bmp);bad[18:26] = struct.pack("<II", 65535, 65535)
     q.negative("bmp-dimension-budget", ".bmp", bad)
-    q.negative("gif-truncated", ".gif", gif[:-1])
+    q.negative("gif-truncated", ".gif", gif[:13])
     large_opaque, _ = alpha_tiff((6000, 4000), (384, 256), preview_alpha=0)
     q.negative("tiff-reject-alpha-preview-opaque-budget", ".tiff", large_opaque)
     large_invalid, _ = alpha_tiff((6000, 4000), (384, 256), invalid_preview=True)

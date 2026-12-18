@@ -29,6 +29,12 @@
       "GIF:gif-first-frame"
     ]
   },
+  "13e9374181c7536d1d2ecb514753a5290c0ec06234ca079c6c8c8a832586b668": {
+    "result": [
+      "30x30",
+      "GIF:gif-partial"
+    ]
+  },
   "151d394c7c57a1696fedc32116514b667ad70c4a2c7d34db7c489c17d5755eed": {
     "result": [
       "850x234",
@@ -51,6 +57,12 @@
     "result": [
       "5220x3912",
       "ORF:camera-jpeg-preview"
+    ]
+  },
+  "1dfa587e4977057cc80256df7d7c1093172f430126a60c57c7e26897e4bb4e15": {
+    "result": [
+      "1x1",
+      "WebP:webp-partial"
     ]
   },
   "248945210b1edd43073499f8211707e06adf5a66e416ca9d1c86196e3f941d19": {
@@ -182,10 +194,22 @@
       "CR2:cr2-jpeg-preview"
     ]
   },
+  "4be51cb9c258a6518d791ad2810fa0d71449805a5d5a8f95dcc7da2dc558ed73": {
+    "result": [
+      "16x16",
+      "GIF:gif-partial"
+    ]
+  },
   "4ee64930d06376b793afac901cd5e808cbc666fed3ecc27fb9ac846c05c1edd6": {
     "result": [
       "6252x4176",
       "RAF:camera-jpeg-preview"
+    ]
+  },
+  "5b9557b7f3798bb9b511f2edad5dad330d7346f5f13440a70627488f9a53ec81": {
+    "result": [
+      "512x95",
+      "WebP:webp-partial"
     ]
   },
   "5c3376fe13a98baca43e8646c0bca572910ac9a4b004ca1fd93db9f576962c5c": {
@@ -211,6 +235,18 @@
       "webp-first-frame"
     ]
   },
+  "71ef3f931db5d91037e19a235dcff66956f57efc5ffcdb4f259d5b1981925ac1": {
+    "result": [
+      "!invalid or unsupported GIF",
+      "!invalid or unsupported GIF"
+    ]
+  },
+  "7b6ad269cd71af6b505e23a7d26efa6e0678f2ef0fb8e20a2302faad312b453b": {
+    "result": [
+      "!invalid or unsupported GIF",
+      "!invalid or unsupported GIF"
+    ]
+  },
   "7d5c6dbb11ff7e6ee58715d90a20f5d801e8b103f4711ff6ea329ceafcef254c": {
     "result": [
       "6022x4024",
@@ -225,8 +261,8 @@
   },
   "82beb8e9aeadd2cfa04f77cf6d9d872b1004308c33c8d619d284d05fc023af0e": {
     "result": [
-      "!invalid or unsupported GIF",
-      "!invalid or unsupported GIF"
+      "4x2",
+      "GIF:gif-partial"
     ]
   },
   "82d1010a1eb8cdf4b2de7ca30a3a4db4e96f290536f06ed2798a67c1fe81e6ae": {
@@ -243,8 +279,8 @@
   },
   "85e389efd8928d9d9f7b719a68c3c2d493ad0ab7454ddafe0b1ab8049f75e207": {
     "result": [
-      "!invalid or unsupported GIF",
-      "!Thumbnail encoded work budget"
+      "400x331",
+      "GIF:gif-partial"
     ]
   },
   "86d0e914ac3c892a8d853ee1223c4bdfcb9d29d4aa28956240541c77c3b902f6": {
@@ -357,6 +393,12 @@
       "1",
       "0",
       "gif-first-frame"
+    ]
+  },
+  "cbb23b2a19e314969c6da99374ae133d834d76c3f0ab9df4a7edc9334bb065e6": {
+    "result": [
+      "!invalid or unsupported GIF",
+      "!invalid or unsupported GIF"
     ]
   },
   "cc6c9f374b14b1bfa8ae34a83da89ec5871fa3b7054d490d54eced12dcd82860": {

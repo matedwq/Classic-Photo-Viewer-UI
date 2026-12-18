@@ -10,6 +10,7 @@
 #include "png.hpp"
 #include "apng.hpp"
 #include "gif_playback.hpp"
+#include "asset_pack.hpp"
 #include "webp_canvas.hpp"
 #include "heif_alpha.hpp"
 #include "avif_raster.hpp"
@@ -309,6 +310,7 @@ Image tiff_image(View bytes,unsigned edge,const ThumbnailLimits& limits,Thumbnai
 }
 std::size_t gif_first_end(View bytes,const ThumbnailLimits& limits,ThumbnailDecodeInfo& info){
     unsigned w=u16(bytes,6,true),h=u16(bytes,8,true);
+    if(U(w)*h>pack::limit/4)invalid("GIF logical screen exceeds canvas");
     geometry(w,h,limits.source_pixels,limits);
     (void)at(bytes,0,13);std::size_t p=13;
     if(bytes[10]&128)p+=3u*(2u<<(bytes[10]&7));
@@ -339,7 +341,7 @@ std::size_t gif_first_end(View bytes,const ThumbnailLimits& limits,ThumbnailDeco
         if(++frames>limits.indexed_frames)budget("Thumbnail GIF frame budget");
         const auto d=at(bytes,p,9);p+=9;
         const unsigned x=u16(d,0,true),y=u16(d,2,true),fw=u16(d,4,true),fh=u16(d,6,true);
-        if(!fw||!fh||x+fw>65535||y+fh>65535)invalid("Thumbnail GIF rectangle");
+        if(!fw||!fh||x+fw>65535||y+fh>65535||U(fw)*fh>pack::limit/4)invalid("Thumbnail GIF rectangle");
         w=std::max(w,x+fw);h=std::max(h,y+fh);
         if(d[8]&128){const auto size=3u*(2u<<(d[8]&7));(void)at(bytes,p,size);p+=size;}
         (void)at(bytes,p++,1);subblocks(true);
@@ -531,10 +533,21 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         }
     }else if(starts(bytes,{'G','I','F','8','7','a'})||starts(bytes,{'G','I','F','8','9','a'})){
         info.format="GIF";info.path="gif-first-frame";
-        const auto end=gif_first_end(bytes,limits,info);
-        std::vector<std::uint8_t> selected(bytes.begin(),bytes.begin()+static_cast<std::ptrdiff_t>(end));selected.push_back(0x3b);
-        auto gif=decode_gif(selected);gif.width=info.source_width;gif.height=info.source_height;
-        GifCanvas canvas(gif);image=canvas.show(gif.frames.front());
+        try{
+            const auto end=gif_first_end(bytes,limits,info);
+            std::vector<std::uint8_t> selected(bytes.begin(),bytes.begin()+static_cast<std::ptrdiff_t>(end));selected.push_back(0x3b);
+            auto gif=decode_gif(selected);gif.width=info.source_width;gif.height=info.source_height;
+            GifCanvas canvas(gif);image=canvas.show(gif.frames.front());
+        }catch(const std::runtime_error& error){
+            const auto* failure=dynamic_cast<const ThumbnailError*>(&error);
+            if(failure&&failure->reason()!=ThumbnailFailure::invalid)throw;
+            const auto available=limits.decode_work_pixels-info.admitted_work_pixels;
+            image=recover_gif_frame(bytes,std::min(limits.source_pixels,available),limits.source_axis,
+                                    limits.metadata_entries,limits.indexed_frames);
+            info.source_width=image.width;info.source_height=image.height;
+            work(info.admitted_work_pixels,U(image.width)*image.height,limits);
+            info.path="gif-partial";
+        }
     }else if(has_webp_signature(bytes)){
         info.format="WebP";info.path="webp-first-frame";
         const auto container=parse_webp_for_display(bytes);
@@ -548,9 +561,12 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             if(starts(exif,{'E','x','i','f',0,0}))exif=exif.subspan(6);
             info.orientation=exif_info(exif,limits,false).orientation;
         }
-        auto first=decode_webp_frame(bytes,frame);
-        if(!container.animated)image=std::move(first);
-        else{
+        if(!container.animated){
+            bool partial=false;
+            image=decode_webp_still_for_display(bytes,frame,partial);
+            if(partial)info.path="webp-partial";
+        }else{
+            auto first=decode_webp_frame(bytes,frame);
             WebpCanvas canvas(container.width,container.height);
             image=canvas.show({std::move(first),frame.x,frame.y,frame.duration_ms,
                 frame.dispose_background,frame.no_blend,frame.codec,frame.alpha_hint});

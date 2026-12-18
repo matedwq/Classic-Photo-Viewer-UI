@@ -42,6 +42,14 @@ std::vector<std::uint8_t> decode_webp_alpha(std::span<const std::uint8_t> payloa
     }
     return alpha;
 }
+Image decode_webp_still_for_display(std::span<const std::uint8_t> bytes,const WebpFrame& f,bool& partial){
+    partial=false;
+    if(f.codec!=WebpCodec::vp8l)return decode_webp_frame(bytes,f);
+    if(bytes.size()>budget||f.alpha)throw std::runtime_error("WebP still image");
+    auto im=decode_webp_lossless_for_display(range(bytes,f.image),partial);
+    if(im.width!=f.width||im.height>f.height)throw std::runtime_error("WebP still dimensions");
+    return im;
+}
 Image decode_webp_frame(std::span<const std::uint8_t> bytes,const WebpFrame& f){
     if(bytes.size()>budget)throw std::runtime_error("WebP frame input budget");
     const auto image=range(bytes,f.image);

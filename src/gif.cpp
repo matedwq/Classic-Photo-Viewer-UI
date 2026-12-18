@@ -29,7 +29,7 @@ std::vector<Pixel> table(Cursor& c,unsigned packed){
     return p;
 }
 }
-Bytes decode_gif_lzw(View bytes,unsigned minimum,std::size_t expected){
+static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
     if(minimum<2||minimum>11||!expected||expected>pack::limit/4||bytes.size()>pack::limit)bad();
     const unsigned clear=1u<<minimum,eoi=clear+1;
     unsigned next=eoi+1,width=minimum+1,old=4096,first=0;
@@ -41,6 +41,7 @@ Bytes decode_gif_lzw(View bytes,unsigned minimum,std::size_t expected){
         while(bits<width){if(pos==bytes.size())bad();acc|=std::uint32_t(bytes[pos++])<<bits;bits+=8;}
         auto v=acc&((1u<<width)-1);acc>>=width;bits-=width;return v;
     };
+    try{
     // Some encoders start with a literal. The initial dictionary is
     // already empty and the old==4096 check rejects dictionary references.
     for(;;){
@@ -73,13 +74,20 @@ Bytes decode_gif_lzw(View bytes,unsigned minimum,std::size_t expected){
         }
         old=in;
     }
+    }catch(const std::runtime_error&){
+        if(!recover||out.empty())throw;
+        return out;
+    }
 }
-Gif decode_gif(View bytes){
+Bytes decode_gif_lzw(View bytes,unsigned minimum,std::size_t expected){
+    return lzw(bytes,minimum,expected,false);
+}
+static void parse_gif(View bytes,Gif& g){
     if(bytes.size()<13||bytes.size()>pack::limit)bad();
     Cursor c{bytes};auto sig=c.take(6);
     const std::string_view version(reinterpret_cast<const char*>(sig.data()),sig.size());
     if(version!="GIF87a"&&version!="GIF89a")bad();
-    Gif g;g.width=c.word();g.height=c.word();
+    g.width=c.word();g.height=c.word();
     if(!g.width||!g.height||std::uint64_t(g.width)*g.height>pack::limit/4)bad();
     auto packed=c.byte(),bg=c.byte();(void)c.byte(); // pixel aspect ratio not applied
     std::vector<Pixel> global;
@@ -101,7 +109,7 @@ Gif decode_gif(View bytes){
         if(tag==0x3b){
             // Orphan controls at the end have no image to affect.
             if(!c.done()||g.frames.empty())bad();
-            return g;
+            return;
         }
         if(tag==0x21){
             auto label=c.byte();
@@ -137,8 +145,8 @@ Gif decode_gif(View bytes){
         f.x=c.word();f.y=c.word();auto w=c.word(),h=c.word();
         // Expand a misdeclared logical screen before allocating the canvas.
         if(!w||!h||f.x+w>65535||f.y+h>65535)bad();
-        g.width=std::max(g.width,f.x+w);g.height=std::max(g.height,f.y+h);
-        if(std::uint64_t(g.width)*g.height>pack::limit/4)bad();
+        const auto width=std::max(g.width,f.x+w),height=std::max(g.height,f.y+h);
+        if(std::uint64_t(width)*height>pack::limit/4)bad();
         const auto count=std::size_t(w)*h;
         const bool indexed=retained>=8u*1024u*1024u&&count>=1024;
         auto flags=c.byte();if(flags&0x18)bad();
@@ -181,7 +189,108 @@ Gif decode_gif(View bytes){
         if(f.transparent_index&&*f.transparent_index>=colors.size())f.transparent_index.reset();
         if(indexed)f.palette=std::move(colors);
         retained+=cost;g.frames.push_back(std::move(f));
+        g.width=width;g.height=height;
     }
     bad();
+}
+
+Gif decode_gif(View bytes){
+    Gif g;parse_gif(bytes,g);return g;
+}
+
+// Use only declared block boundaries. Do not search for separators in entropy
+// data. A damaged logical screen is never used to allocate the output canvas.
+Image recover_gif_frame(View bytes,std::uint64_t pixelLimit,unsigned axis,unsigned blocks,unsigned frames){
+    if(bytes.size()<13||bytes.size()>pack::limit)bad();
+    const std::string_view signature(reinterpret_cast<const char*>(bytes.data()),6);
+    if(signature!="GIF87a"&&signature!="GIF89a")bad();
+    Cursor c{bytes,6};
+    const auto sw=c.word(),sh=c.word(),packed=c.byte();
+    c.take(2);
+    std::vector<Pixel> global;
+    if(packed&128)global=table(c,packed);
+    auto fits=[&](unsigned w,unsigned h){
+        const auto n=std::uint64_t(w)*h;
+        return n&&n<=pack::limit/4&&n<=pixelLimit&&w<=axis&&h<=axis;
+    };
+    unsigned transparent=256,dataBlocks=0;
+    for(unsigned attempts=0;attempts<std::min(32u,frames)&&!c.done();){
+        if(!blocks--)bad();
+        const auto tag=c.byte();
+        if(tag==0x21){
+            if(c.byte()==0xf9){
+                if(c.byte()!=4)bad();
+                const auto flags=c.byte();c.take(2);
+                const auto index=c.byte();transparent=(flags&1)?index:256;
+                if(c.byte())bad();
+            }else{
+                while(const auto n=c.byte()){if(!blocks--)bad();c.take(n);}
+            }
+            continue;
+        }
+        if(tag!=0x2c)bad();
+        ++attempts;
+        const auto x=c.word(),y=c.word();
+        auto w=c.word(),h=c.word();
+        const auto flags=c.byte();
+        std::vector<Pixel> local;
+        if(flags&128)local=table(c,flags);
+        const auto& palette=local.empty()?global:local;
+        const auto minimum=c.byte();
+        Bytes data;
+        while(!c.done()){
+            if(++dataBlocks>524288)bad();
+            const auto n=c.byte();if(!n)break;
+            auto part=c.take(std::min<std::size_t>(n,bytes.size()-c.p));
+            data.insert(data.end(),part.begin(),part.end());
+        }
+        const unsigned skip=std::exchange(transparent,256u);
+        if(!fits(w,h)){
+            if(x||y||!fits(sw,sh)||w<sw||h<sh)continue;
+            w=sw;h=sh;
+        }
+        if(minimum<2||minimum>11||palette.empty())continue;
+        const auto count=std::size_t(w)*h;
+        if(count>pixelLimit)bad();
+        pixelLimit-=count;
+        Bytes indices;
+        try{indices=lzw(data,minimum,count,true);}
+        catch(const std::runtime_error&){continue;}
+        auto end=std::find_if(indices.begin(),indices.end(),[&](unsigned v){return v>=palette.size()&&v!=skip;});
+        const unsigned rows=static_cast<unsigned>((end-indices.begin())/w);
+        if(!rows)continue;
+        // Interlaced passes do not form a top-down prefix.
+        if((flags&64)&&rows<h)continue;
+        Image image{w,rows,Bytes(std::size_t(w)*rows*4)};
+        std::size_t i=0;
+        auto row=[&](unsigned r){
+            auto dst=image.pixels.data()+std::size_t(r)*w*4;
+            for(unsigned col=0;col<w;++col){
+                const auto v=indices[i++];
+                if(v!=skip)std::copy_n(palette[v].data(),4,dst+4*col);
+            }
+        };
+        if(flags&64){
+            constexpr unsigned start[]={0,4,2,1},step[]={8,8,4,2};
+            for(unsigned j=0;j<4;++j)for(unsigned r=start[j];r<h;r+=step[j])row(r);
+        }else for(unsigned r=0;r<rows;++r)row(r);
+        return image;
+    }
+    bad();
+}
+Gif decode_gif_for_display(View bytes,bool& partial){
+    Gif g;partial=false;
+    try{parse_gif(bytes,g);}
+    catch(const std::runtime_error&){
+        partial=true;
+        if(g.frames.empty()){
+            GifFrame f;f.image=recover_gif_frame(bytes,pack::limit/4,65535,65536,32);
+            g={};g.width=f.image.width;g.height=f.image.height;
+            g.frames.push_back(std::move(f));
+        }
+        // Play the intact prefix once. A damaged tail may contain missing frames.
+        g.loop_count.reset();
+    }
+    return g;
 }
 }

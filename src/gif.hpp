@@ -24,5 +24,7 @@ struct Gif {
     std::vector<GifFrame> frames;
 };
 std::vector<std::uint8_t> decode_gif_lzw(std::span<const std::uint8_t> bytes,unsigned minimum_code_size,std::size_t expected);
+Gif decode_gif_for_display(std::span<const std::uint8_t> bytes,bool& partial);
+Image recover_gif_frame(std::span<const std::uint8_t> bytes,std::uint64_t pixels,unsigned axis,unsigned blocks,unsigned frames);
 Gif decode_gif(std::span<const std::uint8_t> bytes);
 }
