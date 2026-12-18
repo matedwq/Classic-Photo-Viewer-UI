@@ -230,6 +230,7 @@ struct CodedItem {
 struct Layer {
     std::uint32_t id{};
     bool opacity{},grid{};
+    unsigned scale{1};
     Properties props;
     HeifGrid layout;
     std::vector<std::uint32_t> tiles;
@@ -352,6 +353,7 @@ Layer select_layer(Context& c,std::uint32_t id,bool opacity){
         if(divisor>1){
             if(layer.layout.width%divisor||layer.layout.height%divisor||geometric(layer.props))
                 unsupported("AVIF fractional layered grid");
+            layer.scale=divisor;
             layer.layout.width=layer.props.width/=divisor;
             layer.layout.height=layer.props.height/=divisor;
         }
@@ -591,10 +593,14 @@ Av1NativeRaster decode_layer(const Layer& layer,unsigned workers=1,bool upgrade=
         set_color(raster.sequence,coded.color);return raster;
     }
     const auto& first=layer.coded.at(layer.tiles.front());
-    AvifGridAssembler assembler(layer.layout,first.item.width,first.item.height,layer.format);
+    const unsigned factor=upgrade?layer.scale:1;
+    auto layout=layer.layout;
+    layout.width*=factor;layout.height*=factor;
+    const unsigned tile_width=first.item.width*factor,tile_height=first.item.height*factor;
+    AvifGridAssembler assembler(layout,tile_width,tile_height,layer.format);
     // Decode small independent tiles in bounded batches. Only the
     // calling thread updates the row-major canvas.
-    if(std::uint64_t(first.item.width)*first.item.height>1024*1024||
+    if(std::uint64_t(tile_width)*tile_height>1024*1024||
        std::uint64_t(layer.layout.width)*layer.layout.height<524288)workers=1;
     workers=std::clamp(workers,1u,3u);
     for(std::size_t i=0;i<layer.tiles.size();i+=workers){
@@ -602,7 +608,8 @@ Av1NativeRaster decode_layer(const Layer& layer,unsigned workers=1,bool upgrade=
         const auto count=std::min<std::size_t>(workers,layer.tiles.size()-i);
         heif_parallel_for(0,count,workers,[&](std::size_t j){
             const auto& coded=layer.coded.at(layer.tiles[i+j]);
-            batch[j]=decode_avif_item_raster(coded.item);
+            batch[j]=upgrade&&!coded.item.enhancement.empty()
+                ?enhanced(coded.item,tile_width,tile_height):decode_avif_item_raster(coded.item);
             set_color(batch[j].sequence,coded.color);
         });
         for(std::size_t j=0;j<count;++j)assembler.add(batch[j]);
@@ -695,9 +702,12 @@ Image decode_avif_grid_reduced(Bytes b,unsigned edge,unsigned workers){
     for(auto& color:p.color.props.colors)if(color.type!=fourcc('n','c','l','x'))unsupported("AVIF reduced grid ICC");
     return av1_to_bgra(decode_layer(p.color,workers),true,edge,workers);
 }
+Image decode_avif_base(Bytes b,unsigned workers){
+    return render(plan(b,0,true),b,workers);
+}
 Image decode_avif_for_display(Bytes b,bool* base_preview,unsigned workers){
     auto p=plan(b,0,true);
-    if(p.info.base_preview&&!p.color.grid&&(!p.alpha||!p.alpha->grid)){
+    if(p.info.base_preview&&(!p.alpha||p.alpha->scale==p.color.scale)){
         try{
             auto image=render(p,b,workers,true);
             if(base_preview)*base_preview=false;

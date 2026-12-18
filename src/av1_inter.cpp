@@ -34,6 +34,58 @@ template <class Bank> void reset_counts(Bank &bank) {
     bank = std::bit_cast<Bank>(words);
 }
 struct PredictionCdfs {
+    std::uint16_t index[22][17] = {
+        {2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624, 28672, 30720,
+         32768, 0},
+        {2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624, 28672, 30720,
+         32768, 0},
+        {2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624, 28672, 30720,
+         32768, 0},
+        {2438, 4440, 6599, 8663, 11005, 12874, 15751, 18094, 20359, 22362, 24127, 25702, 27752, 29450, 31171,
+         32768, 0},
+        {806, 3266, 6005, 6738, 7218, 7367, 7771, 14588, 16323, 17367, 18452, 19422, 22839, 26127, 29629, 32768,
+         0},
+        {2779, 3738, 4683, 7213, 7775, 8017, 8655, 14357, 17939, 21332, 24520, 27470, 29456, 30529, 31656, 32768,
+         0},
+        {1684, 3625, 5675, 7108, 9302, 11274, 14429, 17144, 19163, 20961, 22884, 24471, 26719, 28714, 30877, 32768,
+         0},
+        {1142, 3491, 6277, 7314, 8089, 8355, 9023, 13624, 15369, 16730, 18114, 19313, 22521, 26012, 29550, 32768,
+         0},
+        {2742, 4195, 5727, 8035, 8980, 9336, 10146, 14124, 17270, 20533, 23434, 25972, 27944, 29570, 31416, 32768,
+         0},
+        {1727, 3948, 6101, 7796, 9841, 12344, 15766, 18944, 20638, 22038, 23963, 25311, 26988, 28766, 31012, 32768,
+         0},
+        {2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624, 28672, 30720,
+         32768, 0},
+        {2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624, 28672, 30720,
+         32768, 0},
+        {2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624, 28672, 30720,
+         32768, 0},
+        {2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624, 28672, 30720,
+         32768, 0},
+        {2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624, 28672, 30720,
+         32768, 0},
+        {2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624, 28672, 30720,
+         32768, 0},
+        {2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624, 28672, 30720,
+         32768, 0},
+        {2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624, 28672, 30720,
+         32768, 0},
+        {154, 987, 1925, 2051, 2088, 2111, 2151, 23033, 23703, 24284, 24985, 25684, 27259, 28883, 30911, 32768, 0},
+        {1135, 1322, 1493, 2635, 2696, 2737, 2770, 21016, 22935, 25057, 27251, 29173, 30089, 30960, 31933, 32768,
+         0},
+        {2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624, 28672, 30720,
+         32768, 0},
+        {2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624, 28672, 30720,
+         32768, 0}};
+    std::uint16_t wedge[22][3] = {{16384, 32768, 0}, {16384, 32768, 0}, {16384, 32768, 0}, {20036, 32768, 0},
+                                  {24957, 32768, 0}, {26704, 32768, 0}, {27530, 32768, 0}, {29564, 32768, 0},
+                                  {29444, 32768, 0}, {26872, 32768, 0}, {16384, 32768, 0}, {16384, 32768, 0},
+                                  {16384, 32768, 0}, {16384, 32768, 0}, {16384, 32768, 0}, {16384, 32768, 0},
+                                  {16384, 32768, 0}, {16384, 32768, 0}, {16384, 32768, 0}, {16384, 32768, 0},
+                                  {16384, 32768, 0}, {16384, 32768, 0}};
+    std::uint16_t imode[3][5] = {
+        {1875, 11082, 27332, 32768, 0}, {2473, 9996, 26388, 32768, 0}, {4238, 11537, 25926, 32768, 0}};
     Av1IntrabcCdf mv;
     struct Fraction {
         std::uint16_t small[2][5] = {{16384, 24576, 26624, 32768, 0}, {12288, 21248, 24128, 32768, 0}};
@@ -221,6 +273,8 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
     p.reference = &refs[ref - 1]->raster;
     p.modes.has_chroma = !s.mono && !(s.sy && h == 1 && !(y & 1)) && !(s.sx && w == 1 && !(x & 1));
     p.modes.y_mode = p.modes.uv_mode = 0;
+    if (p.modes.has_chroma && (w == 1 || h == 1))
+        p.overlap = this;
     Av1IntrabcStack stack;
     bool top = false, side = false, overlap = false, found_new = false;
     auto add = [&](int row, int col, unsigned weight, bool &match) {
@@ -350,8 +404,12 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
     else if (w > 8)
         sz = 3 * unsigned(std::countr_zero(w));
     require(sz < 22, "AV1 block size");
-    if (s.interintra && sz >= 3 && sz <= 9)
-        require(!d.symbol(bank.blend[group - 1]), "AV1 inter-intra blend");
+    if (s.interintra && sz >= 3 && sz <= 9 && d.symbol(bank.blend[group - 1])) {
+        p.blend_mode = int(d.symbol(bank.imode[group - 1]));
+        if (d.symbol(bank.wedge[sz]))
+            p.wedge = int(d.symbol(bank.index[sz]));
+        overlap = false;
+    }
     if (motion_switch && group && overlap) {
         const bool warped = !integer && warped_motion && close && p.reference->frame.width == f.width;
         const auto mode = warped ? d.symbol(bank.motion[sz]) : d.symbol(bank.obmc[sz]);
@@ -537,6 +595,139 @@ static void predict(const Av1Sequence &s, const Av1FramePrefix &f, const Av1Leaf
                 plane.samples[size_t(row) * plane.width + std::min(plane.width - 1, 4 * t.col + x)];
     }
 }
+namespace {
+// AV1 section 7.11.3.11. Derive only the requested mask, at the native
+// block size. Chroma averages the corresponding luma mask samples.
+constexpr unsigned odd[] = {0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
+                            0,  0,  0,  0,  0,  0,  1,  2,  6,  18, 37, 53, 60, 63, 64, 64, 64, 64, 64, 64, 64, 64,
+                            64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64};
+constexpr unsigned even[] = {0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
+                             0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  1,  4,  11, 27,
+                             46, 58, 62, 63, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+                             64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64};
+constexpr unsigned vertical[] = {0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
+                                 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  2,  7,  21,
+                                 43, 57, 62, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+                                 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64};
+constexpr unsigned weights[] = {
+    60, 58, 56, 54, 52, 50, 48, 47, 45, 44, 42, 41, 39, 38, 37, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25,
+    24, 23, 22, 22, 21, 20, 19, 19, 18, 18, 17, 16, 16, 15, 15, 14, 14, 13, 13, 12, 12, 12, 11, 11, 10, 10,
+    10, 9,  9,  9,  8,  8,  8,  8,  7,  7,  7,  7,  6,  6,  6,  6,  6,  5,  5,  5,  5,  5,  4,  4,  4,  4,
+    4,  4,  4,  4,  3,  3,  3,  3,  3,  3,  3,  3,  3,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,
+    2,  2,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1};
+constexpr unsigned codebook[3][16][3] = {{
+                                             {3, 4, 4},
+                                             {2, 4, 4},
+                                             {4, 4, 4},
+                                             {5, 4, 4},
+                                             {1, 4, 2},
+                                             {1, 4, 4},
+                                             {1, 4, 6},
+                                             {0, 4, 4},
+                                             {3, 4, 2},
+                                             {3, 4, 6},
+                                             {5, 4, 2},
+                                             {5, 4, 6},
+                                             {2, 2, 4},
+                                             {2, 6, 4},
+                                             {4, 2, 4},
+                                             {4, 6, 4},
+                                         },
+                                         {
+                                             {3, 4, 4},
+                                             {2, 4, 4},
+                                             {4, 4, 4},
+                                             {5, 4, 4},
+                                             {0, 2, 4},
+                                             {0, 4, 4},
+                                             {0, 6, 4},
+                                             {1, 4, 4},
+                                             {3, 4, 2},
+                                             {3, 4, 6},
+                                             {5, 4, 2},
+                                             {5, 4, 6},
+                                             {2, 2, 4},
+                                             {2, 6, 4},
+                                             {4, 2, 4},
+                                             {4, 6, 4},
+                                         },
+                                         {
+                                             {3, 4, 4},
+                                             {2, 4, 4},
+                                             {4, 4, 4},
+                                             {5, 4, 4},
+                                             {1, 4, 2},
+                                             {1, 4, 6},
+                                             {0, 2, 4},
+                                             {0, 6, 4},
+                                             {3, 4, 2},
+                                             {3, 4, 6},
+                                             {5, 4, 2},
+                                             {5, 4, 6},
+                                             {2, 2, 4},
+                                             {2, 6, 4},
+                                             {4, 2, 4},
+                                             {4, 6, 4},
+                                         }};
+
+unsigned mask_value(unsigned direction, int x, int y) {
+    if (direction & 1)
+        std::swap(x, y);
+    if (direction < 2)
+        return vertical[x];
+    if (direction >= 4)
+        x = 63 - x;
+    int pos = std::clamp(x - 16 + (y + 1) / 2, 0, 63);
+    auto v = (y & 1 ? odd : even)[pos];
+    return direction >= 4 ? 64 - v : v;
+}
+} // namespace
+void av1_blend_reference(const Av1PredictionPlane &plane, const Av1Sequence &s, const Av1LeafPrefix &p,
+                         const Av1ResidualTx &t, std::span<std::uint16_t> dst) {
+    const auto &g = p.geometry;
+    const unsigned sx = t.plane ? s.sx : 0, sy = t.plane ? s.sy : 0;
+    unsigned bw = g.width * 4, bh = g.height * 4, w = bw >> sx, h = bh >> sy;
+    auto tx = av1_coeff_geometry(t.size);
+    unsigned col = g.col * 4 >> sx, row = g.row * 4 >> sy;
+    unsigned x0 = t.col * 4 - col, y0 = t.row * 4 - row;
+    require(bw >= 8 && bh >= 8 && bw <= 32 && bh <= 32 && x0 < w && y0 < h && tx.width <= w - x0 &&
+                tx.height <= h - y0,
+            "AV1 blend geometry");
+    std::array<std::uint16_t, 1024> pred{};
+    av1_predict_raster_intra(plane, s.depth, col, row, w, h, p.blend_mode == 3 ? 9 : p.blend_mode, 0, false, false,
+                             false, false, std::span(pred).first(w * h));
+    const auto &code = codebook[bh > bw ? 0 : bh < bw ? 1 : 2][std::max(0, p.wedge)];
+    auto mask = [&](unsigned x, unsigned y) {
+        return mask_value(code[0], 32 - (code[1] * bw >> 3) + x, 32 - (code[2] * bh >> 3) + y);
+    };
+    bool invert = false;
+    if (p.wedge >= 0) {
+        unsigned total = 0;
+        for (unsigned i = 0; i < bw; ++i)
+            total += mask(i, 0);
+        for (unsigned j = 1; j < bh; ++j)
+            total += mask(0, j);
+        invert = (total + (bw + bh - 1) / 2) / (bw + bh - 1) < 32;
+    }
+    for (unsigned j = 0; j < tx.height; ++j)
+        for (unsigned i = 0; i < tx.width; ++i) {
+            unsigned x = x0 + i, y = y0 + j, m = 32;
+            if (p.wedge >= 0) {
+                unsigned sum = 0;
+                for (unsigned r = 0; r <= sy; ++r)
+                    for (unsigned c = 0; c <= sx; ++c) {
+                        auto value = mask((x << sx) + c, (y << sy) + r);
+                        sum += invert ? 64 - value : value;
+                    }
+                m = (sum + ((1u << (sx + sy)) / 2)) >> (sx + sy);
+            } else if (p.blend_mode) {
+                unsigned d = p.blend_mode == 1 ? y : p.blend_mode == 2 ? x : std::min(x, y);
+                m = weights[d * (128 / std::max(w, h))];
+            }
+            auto &px = dst[j * tx.width + i];
+            px = std::uint16_t((m * pred[y * w + x] + (64 - m) * px + 32) >> 6);
+        }
+}
 void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const Av1LeafPrefix &p,
                            const Av1ResidualTx &t, std::span<std::uint16_t> dst) {
     unsigned sx = t.plane ? s.sx : 0, sy = t.plane ? s.sy : 0;
@@ -546,6 +737,38 @@ void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const 
     if (!p.overlap)
         return;
     const auto &v = *p.overlap;
+    // A subsampled chroma unit can cover two or four independent inter
+    // blocks. If one is intra the current vector owns the entire unit.
+    if (g.width == 1 || g.height == 1) {
+        if (!t.plane || (width >= 4 && height >= 4))
+            return;
+        const unsigned r0 = (g.row >> sy) << sy, c0 = (g.col >> sx) << sx;
+        for (unsigned r = 0; r < std::max(g.height, 1u << sy); ++r)
+            for (unsigned c = 0; c < std::max(g.width, 1u << sx); ++c) {
+                if (r0 + r >= f.mi_rows || c0 + c >= f.mi_cols ||
+                    !v.neighbors[size_t(r0 + r) * f.mi_cols + c0 + c])
+                    return;
+            }
+        auto tx = av1_coeff_geometry(t.size);
+        for (unsigned r = 0; r < 1u + (height < 4); ++r)
+            for (unsigned c = 0; c < 1u + (width < 4); ++c) {
+                if (!r && !c && r0 == g.row && c0 == g.col)
+                    continue;
+                auto idx = size_t(r0 + r) * f.mi_cols + c0 + c;
+                auto id = v.neighbors[idx];
+                Av1LeafPrefix q;
+                q.reference = &v.refs[id - 1]->raster;
+                q.displacement = v.motion[idx].mv;
+                q.interpolation = v.filters.empty() ? p.interpolation : v.filters[idx];
+                std::array<std::uint16_t, 4096> tmp;
+                predict(s, f, q, t, tmp, width, height);
+                unsigned x = c * width, y = r * height;
+                for (unsigned j = y; j < std::min(y + height, tx.height); ++j)
+                    for (unsigned i = x; i < std::min(x + width, tx.width); ++i)
+                        dst[j * tx.width + i] = tmp[j * tx.width + i];
+            }
+        return;
+    }
     constexpr unsigned masks[] = {0,  0,  45, 64, 39, 50, 59, 64, 36, 42, 48, 53, 57, 61, 64, 64,
                                   34, 37, 40, 43, 46, 49, 52, 54, 56, 58, 60, 61, 64, 64, 64, 64,
                                   33, 35, 36, 38, 40, 41, 43, 44, 45, 47, 48, 50, 51, 52, 53, 55,

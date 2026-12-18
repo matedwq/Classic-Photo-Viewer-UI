@@ -46,6 +46,8 @@ struct Av1VideoFrame {
                int, int);
 };
 Av1NativeRaster decode_av1_video_frame(std::span<const std::uint8_t>, Av1VideoFrame &);
+void av1_blend_reference(const Av1PredictionPlane &, const Av1Sequence &, const Av1LeafPrefix &,
+                         const Av1ResidualTx &, std::span<std::uint16_t>);
 void av1_predict_reference(const Av1Sequence &, const Av1FramePrefix &, const Av1LeafPrefix &,
                            const Av1ResidualTx &, std::span<std::uint16_t>);
 } // namespace cpv

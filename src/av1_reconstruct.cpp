@@ -89,6 +89,7 @@ void Av1TileReconstruction::write(const Av1LeafPrefix& l,const Av1ResidualUnit& 
         auto dst=std::span(prediction).first(w*h);
         if(l.reference){
             av1_predict_reference(s_,f_,l,t,dst);
+            if(l.blend_mode>=0)av1_blend_reference(plane(t.plane),s_,l,t,dst);
         }else if(l.modes.use_intrabc){
             if(a.intrabc.empty()||x<a.ix||y<a.iy||x-a.ix+w>a.iw||y-a.iy+h>a.ih)
                 throw std::runtime_error("AV1 reconstruction IntraBC TX extent");

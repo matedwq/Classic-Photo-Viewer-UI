@@ -108,7 +108,7 @@ AvifThumbnailImage decode_avif_thumbnail(Bytes bytes,std::uint32_t requested_edg
         result.primary_id=result.selected_id=1;
         result.source_width=primary.width;result.source_height=primary.height;
         charge(result.admitted_work_pixels,primary.decode_work_pixels,limits.decode_work_pixels,"Compact AVIF work");
-        cancellation.check();result.image=decode_avif_for_display(bytes,nullptr,workers);return result;
+        cancellation.check();result.image=decode_avif_base(bytes,workers);return result;
     }
     auto graph=parse_heif_properties(bytes);remove_avif_depth_references(bytes,graph);
     U entries=graph.items.items.size();
@@ -175,6 +175,6 @@ AvifThumbnailImage decode_avif_thumbnail(Bytes bytes,std::uint32_t requested_edg
     }
     const auto admitted=admit(graph,sizes,primary_id,limits);agree(admitted,primary);
     charge(result.admitted_work_pixels,primary.decode_work_pixels,limits.decode_work_pixels,"Thumbnail AVIF primary fallback work budget");
-    result.image=decode_avif_for_display(bytes,nullptr,workers);cancellation.check();result.selected_id=primary_id;return result;
+    result.image=decode_avif_base(bytes,workers);cancellation.check();result.selected_id=primary_id;return result;
 }
 } // namespace cpv

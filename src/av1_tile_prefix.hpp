@@ -19,6 +19,7 @@ struct Av1LeafPrefix {
     unsigned ref_id{};
     const Av1VideoFrame* overlap{};
     bool global_mv{};
+    int blend_mode{-1},wedge{-1};
     std::array<unsigned char,2> interpolation{};
     bool smooth_y{},smooth_uv{}; // neighbor context before this leaf updates it
 };
