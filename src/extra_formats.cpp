@@ -3,13 +3,16 @@
 #include "av1_obu.hpp"
 #include "j2k.hpp"
 #include "png.hpp"
+#include "svg.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
+#include <string>
 
 namespace cpv {
 namespace {
@@ -422,10 +425,12 @@ std::array<byte, 16> bc4(B block, bool snorm = false) {
 // BC7 per Khronos ARB_texture_compression_bptc, revision 9, tables M,
 // P2/P3 and A2/A3. Each 32-bit word packs sixteen 2-bit subset IDs.
 std::array<P, 16> bc7(B block) {
-    struct Mode { U sets, partitionBits, rgb, alpha, index, second; };
-    static constexpr Mode modes[] = {
-        {3,4,4,0,3,0}, {2,6,6,0,3,0}, {3,6,5,0,2,0}, {2,6,7,0,2,0},
-        {1,0,5,6,2,3}, {1,0,7,8,2,2}, {1,0,7,7,4,0}, {2,6,5,5,2,0}};
+    struct Mode {
+        U sets, partitionBits, rgb, alpha, index, second;
+    };
+    static constexpr Mode modes[] = {{3, 4, 4, 0, 3, 0}, {2, 6, 6, 0, 3, 0}, {3, 6, 5, 0, 2, 0},
+                                     {2, 6, 7, 0, 2, 0}, {1, 0, 5, 6, 2, 3}, {1, 0, 7, 8, 2, 2},
+                                     {1, 0, 7, 7, 4, 0}, {2, 6, 5, 5, 2, 0}};
     static constexpr U two[] = {
         0x50505050u, 0x40404040u, 0x54545454u, 0x54505040u, 0x50404000u, 0x55545450u, 0x55545040u, 0x54504000u,
         0x50400000u, 0x55555450u, 0x55544000u, 0x54400000u, 0x55555440u, 0x55550000u, 0x55555500u, 0x55000000u,
@@ -447,26 +452,24 @@ std::array<P, 16> bc7(B block) {
         0xaaaa1414u, 0xa05050a0u, 0xa0a5a5a0u, 0x96000000u, 0x40804080u, 0xa9a8a9a8u, 0xaaaaaa44u, 0x2a4a5254u,
     };
     static constexpr byte anchor2[] = {
-        15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
-        15, 2, 8, 2, 2, 8, 8, 15, 2, 8, 2, 2, 8, 8, 2, 2,
-        15, 15, 6, 8, 2, 8, 15, 15, 2, 8, 2, 2, 2, 15, 15, 6,
-        6, 2, 6, 8, 15, 15, 2, 2, 15, 15, 15, 15, 15, 2, 2, 15,
+        15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 2,  8, 2,  2, 8,
+        8,  15, 2,  8,  2,  2,  8,  8,  2,  2,  15, 15, 6,  8,  2,  8,  15, 15, 2, 8,  2, 2,
+        2,  15, 15, 6,  6,  2,  6,  8,  15, 15, 2,  2,  15, 15, 15, 15, 15, 2,  2, 15,
     };
     static constexpr byte anchor3a[] = {
-        3, 3, 15, 15, 8, 3, 15, 15, 8, 8, 6, 6, 6, 5, 3, 3,
-        3, 3, 8, 15, 3, 3, 6, 10, 5, 8, 8, 6, 8, 5, 15, 15,
-        8, 15, 3, 5, 6, 10, 8, 15, 15, 3, 15, 5, 15, 15, 15, 15,
-        3, 15, 5, 5, 5, 8, 5, 10, 5, 10, 8, 13, 15, 12, 3, 3,
+        3,  3,  15, 15, 8, 3,  15, 15, 8,  8,  6, 6,  6, 5,  3, 3,  3,  3,  8,  15, 3,  3,
+        6,  10, 5,  8,  8, 6,  8,  5,  15, 15, 8, 15, 3, 5,  6, 10, 8,  15, 15, 3,  15, 5,
+        15, 15, 15, 15, 3, 15, 5,  5,  5,  8,  5, 10, 5, 10, 8, 13, 15, 12, 3,  3,
     };
     static constexpr byte anchor3b[] = {
-        15, 8, 8, 3, 15, 15, 3, 8, 15, 15, 15, 15, 15, 15, 15, 8,
-        15, 8, 15, 3, 15, 8, 15, 8, 3, 15, 6, 10, 15, 15, 10, 8,
-        15, 3, 15, 10, 10, 8, 9, 10, 6, 15, 8, 15, 3, 6, 6, 8,
-        15, 3, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 3, 15, 15, 8,
+        15, 8, 8, 3,  15, 15, 3,  8,  15, 15, 15, 15, 15, 15, 15, 8,  15, 8,  15, 3,  15, 8,
+        15, 8, 3, 15, 6,  10, 15, 15, 10, 8,  15, 3,  15, 10, 10, 8,  9,  10, 6,  15, 8,  15,
+        3,  6, 6, 8,  15, 3,  15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 3,  15, 15, 8,
     };
 
     std::array<P, 16> pixels{};
-    if (!block[0]) return pixels; // Reserved block decodes to transparent black.
+    if (!block[0])
+        return pixels; // Reserved block decodes to transparent black.
     const U mode = std::countr_zero(U(block[0]));
     const Mode m = modes[mode];
     U bit = mode + 1;
@@ -474,7 +477,8 @@ std::array<P, 16> bc7(B block) {
         // Each field is at most eight bits and the mode consumes exactly 128.
         const U offset = bit / 8, shift = bit % 8;
         U value = block[offset];
-        if (shift + count > 8) value |= U(block[offset + 1]) << 8;
+        if (shift + count > 8)
+            value |= U(block[offset + 1]) << 8;
         bit += count;
         return (value >> shift) & ((1u << count) - 1);
     };
@@ -490,33 +494,37 @@ std::array<P, 16> bc7(B block) {
             ends[e][c] = byte(read(c == 3 ? m.alpha : m.rgb));
     U low = 0;
     for (U e = 0; e < 2 * m.sets; ++e) {
-        if (pbits && (mode != 1 || !(e & 1))) low = read(1);
+        if (pbits && (mode != 1 || !(e & 1)))
+            low = read(1);
         for (U c = 0; c < channels; ++c) {
             const U n = (c == 3 ? m.alpha : m.rgb) + pbits;
             const U v = ((U(ends[e][c]) << pbits) | low) << (8 - n);
             ends[e][c] = byte(v | (v >> n));
         }
-        if (!m.alpha) ends[e][3] = 255;
+        if (!m.alpha)
+            ends[e][3] = 255;
     }
-    static constexpr byte weights[3][16] = {
-        {0,21,43,64}, {0,9,18,27,37,46,55,64},
-        {0,4,9,13,17,21,26,30,34,38,43,47,51,55,60,64}};
+    static constexpr byte weights[3][16] = {{0, 21, 43, 64},
+                                            {0, 9, 18, 27, 37, 46, 55, 64},
+                                            {0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64}};
     U primary[16];
     for (U i = 0; i < 16; ++i) {
-        const bool anchor = !i || (m.sets == 2 && i == anchor2[id]) ||
-            (m.sets == 3 && (i == anchor3a[id] || i == anchor3b[id]));
+        const bool anchor =
+            !i || (m.sets == 2 && i == anchor2[id]) || (m.sets == 3 && (i == anchor3a[id] || i == anchor3b[id]));
         primary[i] = weights[m.index - 2][read(m.index - anchor)];
     }
     for (U i = 0; i < 16; ++i) {
         U rgb = primary[i], alpha = m.second ? weights[m.second - 2][read(m.second - !i)] : rgb;
-        if (swapIndices) std::swap(rgb, alpha);
+        if (swapIndices)
+            std::swap(rgb, alpha);
         const U e = 2 * ((partition >> (2 * i)) & 3);
         auto &p = pixels[i];
         for (U c = 0; c < 4; ++c) {
             const U w = c == 3 ? alpha : rgb;
             p[c] = byte((ends[e][c] * (64 - w) + ends[e + 1][c] * w + 32) >> 6);
         }
-        if (rotation) std::swap(p[3], p[rotation - 1]);
+        if (rotation)
+            std::swap(p[3], p[rotation - 1]);
         std::swap(p[0], p[2]); // BGRA
     }
     return pixels;
@@ -803,11 +811,163 @@ void sgi(B b, Output &o) {
                 check(!next());
         }
 }
+// FITS primary HDU, axes 1 and 2 with an optional 3-plane RGB axis.
+// Linear display stretch is shared by the channels. The source is bottom-up.
+void fits(B b, Output &o) {
+    size_t pos = 0;
+    auto trim = [](S s) {
+        s.remove_prefix(std::min(s.size(), s.find_first_not_of(' ')));
+        return s.substr(0, s.find_last_not_of(' ') + 1);
+    };
+    int bits = 0, axes = 0, w = 0, h = 0, count = 0;
+    double zero = 0, gain = 1, blank = std::numeric_limits<double>::quiet_NaN();
+    while (true) {
+        auto bytes = slice(b, pos, 80);
+        S card(reinterpret_cast<const char *>(bytes.data()), 80);
+        pos += 80;
+        check(pos <= 1024 * 1024);
+        S key = trim(card.substr(0, 8));
+        if (key == "END")
+            break;
+        if (card[8] != '=')
+            continue;
+        S value = card.substr(10);
+        value = trim(value.substr(0, value.find('/')));
+        auto integer = [&](int &n) {
+            auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), n);
+            check(ec == std::errc{} && end == value.data() + value.size());
+        };
+        if (key == "SIMPLE")
+            check(value == "T");
+        else if (key == "BITPIX")
+            integer(bits);
+        else if (key == "NAXIS")
+            integer(axes);
+        else if (key == "NAXIS1")
+            integer(w);
+        else if (key == "NAXIS2")
+            integer(h);
+        else if (key == "NAXIS3")
+            integer(count);
+        else if (key == "BZERO" || key == "BSCALE" || key == "BLANK") {
+            std::string str(value);
+            std::replace(str.begin(), str.end(), 'D', 'E');
+            auto &result = key == "BZERO" ? zero : key == "BSCALE" ? gain : blank;
+            auto [end, ec] = std::from_chars(str.data(), str.data() + str.size(), result);
+            check(ec == std::errc{} && end == str.data() + str.size() && std::isfinite(result));
+        }
+    }
+    check(w > 0 && h > 0 && ((axes == 2 && !count) || (axes == 3 && (count == 1 || count == 3))) && gain != 0);
+    check(bits == 8 || bits == 16 || bits == 32 || bits == 64 || bits == -32 || bits == -64);
+    if (!o.init("FITS", w, h))
+        return;
+    size_t n = size_t(w) * h, channels = count == 3 ? 3 : 1, stride = std::abs(bits) / 8;
+    auto pixels = slice(b, (pos + 2879) / 2880 * 2880, n * channels * stride);
+    auto sample = [&](size_t i) {
+        auto p = pixels.data() + i * stride;
+        std::uint64_t raw = 0;
+        for (size_t j = 0; j < stride; ++j)
+            raw = raw * 256 + p[j];
+        double v = bits == -64   ? std::bit_cast<double>(raw)
+                   : bits == -32 ? double(std::bit_cast<float>(U(raw)))
+                   : bits == 8   ? double(raw)
+                                 : double(std::int64_t(raw << (64 - unsigned(bits))) >> (64 - unsigned(bits)));
+        return bits > 0 && v == blank ? std::numeric_limits<double>::quiet_NaN() : v * gain + zero;
+    };
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (size_t i = 0; i < n * channels; ++i) {
+        double v = sample(i);
+        if (std::isfinite(v)) {
+            lo = std::min(v, lo);
+            hi = std::max(v, hi);
+        }
+    }
+    check(std::isfinite(hi - lo));
+    o.allocate();
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            P px{0, 0, 0, 255};
+            for (size_t c = 0; c < channels; ++c) {
+                auto value = sample(c * n + size_t(h - y - 1) * w + x);
+                if (!std::isfinite(value)) {
+                    px[3] = 0;
+                    continue;
+                }
+                double fraction = hi == lo ? double(hi > 0) : (value - lo) / (hi - lo);
+                px[2 - c] = byte(255 * std::clamp(fraction, 0., 1.) + .5);
+            }
+            if (channels == 1)
+                px[0] = px[1] = px[2];
+            o.put(size_t(y) * w + x, px);
+        }
+}
+// X11 bitmap source syntax. Only explicit bytes or words are data.
+void xbm(B b, Output &o) {
+    S s(reinterpret_cast<const char *>(b.data()), b.size());
+    auto skip = [&]() { s.remove_prefix(std::min(s.size(), s.find_first_not_of(" ,\t\n\r"))); };
+    auto token = [&]() {
+        skip();
+        auto t = s.substr(0, s.find_first_of(" ,\t\n\r"));
+        s.remove_prefix(t.size());
+        return t;
+    };
+    auto value = [&](int base) {
+        U n = 0;
+        auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), n, base);
+        check(ec == std::errc{});
+        s.remove_prefix(end - s.data());
+        return n;
+    };
+    U w = 0, h = 0;
+    for (unsigned i = 0; i < 4 && s.starts_with("#define"); ++i) {
+        check(token() == "#define");
+        auto id = token();
+        skip();
+        auto n = value(10);
+        skip();
+        if (id.ends_with("_width"))
+            w = n;
+        if (id.ends_with("_height"))
+            h = n;
+    }
+    auto decl = s.substr(0, s.find('{'));
+    check(decl.size() < 512 && decl.find("_bits") != S::npos && decl.size() < s.size());
+    unsigned bits = decl.find("short") != S::npos ? 16 : 8;
+    if (!o.init("XBM", w, h))
+        return;
+    s.remove_prefix(decl.size() + 1);
+    o.allocate();
+    for (U y = 0; y < h; ++y)
+        for (U x = 0; x < w; x += bits) {
+            skip();
+            bool hex = s.starts_with("0x") || s.starts_with("0X");
+            if (hex)
+                s.remove_prefix(2);
+            auto v = value(hex ? 16 : 10);
+            check(v < (1u << bits));
+            for (U i = 0; i < bits && i + x < w; ++i) {
+                byte level = (v & (1u << i)) ? 0 : 255;
+                o.put(size_t(y) * w + x + i, {level, level, level, 255});
+            }
+        }
+    skip();
+    check(s.starts_with("}"));
+}
 void read(B b, Output &o) {
     if (b.size() < 4)
         return;
     check(b.size() <= 256 * 1024 * 1024);
-    if (be(b, 0) == 0x59a66a95)
+    S prefix(reinterpret_cast<const char *>(b.data()), std::min<size_t>(b.size(), 4096));
+    if (prefix.starts_with("\xef\xbb\xbf"))
+        prefix.remove_prefix(3);
+    prefix.remove_prefix(std::min(prefix.size(), prefix.find_first_not_of(" \r\n\t")));
+    if (prefix.starts_with("<") && prefix.find("<svg") != S::npos)
+        o.info = read_svg(b, o.decode ? &o.im : nullptr, o.edge);
+    else if (is(b, "SIMPLE  ="))
+        fits(b, o);
+    else if (is(b, "#define") && prefix.find("_width") != S::npos)
+        xbm(b, o);
+    else if (be(b, 0) == 0x59a66a95)
         sun(b, o);
     else if (be(b, 0, 2) == 474 && b.size() >= 512 && b[2] <= 1)
         sgi(b, o);

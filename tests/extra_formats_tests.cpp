@@ -20,6 +20,27 @@ void expect(const V &b, const V &pixels) {
 } // namespace
 int main() {
     V red{0, 0, 255, 255}, white{255, 255, 255, 255};
+    expect(text(R"(<svg viewBox='0 0 1 1'><rect width='1' height='1' fill='red'/></svg>)"),red);
+    expect(text(R"svg(<svg viewBox="0 0 2 1"><g transform="translate(1 0)" style="fill:#ff0000">
+               <path d="M0,0 h1v1H0Z"/></g></svg>)svg"),{0,0,0,0,0,0,255,255});
+    auto shape=text("<svg width='512' height='256'><path fill='#ff000080' d='M0,0H512V256H0Z'/></svg>");
+    auto small=cpv::decode_extra(shape,32);
+    if(small.width!=32||small.height!=16||small.pixels[2]!=255||small.pixels[3]!=128)
+        throw std::runtime_error("SVG direct thumbnail");
+    for(const auto& invalid:{"<svg><script/></svg>","<svg><g></svg>","<svg><image href='local'/></svg>",
+                             "<svg><path d='M0 0L'/></svg>","<svg><path d='Z'/></svg>"}){
+        try{(void)cpv::decode_image(text(invalid));}catch(const std::runtime_error&){continue;}
+        throw std::runtime_error("Invalid SVG accepted");
+    }
+    expect(text("#define a_width 2\n#define a_height 1\nstatic unsigned char a_bits[]={0x01};"),
+           {0,0,0,255,255,255,255,255});
+    V fits;
+    for(auto card:{"SIMPLE  = T","BITPIX  = 16","NAXIS   = 2","NAXIS1  = 1","NAXIS2  = 2","END"}){
+        auto bytes=text(card);bytes.resize(80,32);fits.insert(fits.end(),bytes.begin(),bytes.end());
+    }
+    fits.resize(2880,32);
+    fits.insert(fits.end(),{0xff,0xff,0,1});
+    expect(fits,{255,255,255,255,0,0,0,255});
     expect(text("P1\n2 1\n0 1"), {255, 255, 255, 255, 0, 0, 0, 255});
     expect(text("P2\n# comment\n1 1\n65535\n65535"), white);
     expect(text("P3 1 1 31 31 0 0"), red);
