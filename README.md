@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — development
 
+## 0.0.9.1 Stable — 2026-12-18
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.9.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/5e9a67014e5d474ec559cea0034dc463859a3cc41379a52197fc8621b3b62f94)
+
+JPEG restart padding, damaged progressive scans, partial Explorer thumbnails
+and manual navigation through recoverable pictures.
+[Supported variants, limitations and verification](docs/P4_3_1_JPEG_RECOVERY.md)
+
 ## 0.0.9 Stable — 2026-12-18
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.9) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/2af54595d102abfa8d3148a14d4d6960bc572b090a677f9324a5d54d122111e9)
