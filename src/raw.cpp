@@ -333,6 +333,15 @@ Image render(const Sensor& s){
                 Pixel v{};
                 if(diamond)v=diamond->sample(i,j);
                 else if(s.bayer)v=s.xtrans?lines.fuji(x,y):lines.mosaic(x,y);
+                else if(s.subsampled_rg){
+                    // Interpolate the two half-resolution layers in linear light.
+                    for(unsigned c=0;c<2;++c){
+                        unsigned a=x&~1u,b=y&~1u;
+                        unsigned u=std::min(a+2*(x&1),s.width-2),t=std::min(b+2*(y&1),s.height-2);
+                        v[c]=.25f*(lines.level(a,b,c)+lines.level(u,b,c)+lines.level(a,t,c)+lines.level(u,t,c));
+                    }
+                    v[2]=lines.level(x,y,2);
+                }
                 else if(mono)v.fill(lines.level(x,y,0)*exposure);
                 else for(unsigned c=0;c<3;++c)v[c]=lines.level(x,y,c);
                 if(s.half_pitch_x&&(j&1)&&y+1<s.bottom){

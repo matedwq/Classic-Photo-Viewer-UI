@@ -1,5 +1,6 @@
 #include "extra_formats.hpp"
 #include "image_decode.hpp"
+#include "svg.hpp"
 #include "thumbnail_decode.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -30,6 +31,21 @@ static char *pic[] = {
     expect(text(R"(<svg viewBox='0 0 1 1'><rect width='1' height='1' fill='red'/></svg>)"),red);
     expect(text(R"svg(<svg viewBox="0 0 2 1"><g transform="translate(1 0)" style="fill:#ff0000">
                <path d="M0,0 h1v1H0Z"/></g></svg>)svg"),{0,0,0,0,0,0,255,255});
+    expect(text("<svg width='1' height='1'><image width='1' height='1' href='data:image/png;base64,"
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'/></svg>"),red);
+    V svgz{31,139,8,0,0,0,0,0,2,3,179,41,46,75,87,40,203,76,45,119,202,175,176,85,55,80,48,80,48,84,48,84,183,179,41,74,77,46,81,40,207,76,41,201,176,85,55,84,87,200,72,205,76,207,40,1,51,211,50,115,114,108,213,139,82,83,212,245,237,108,244,129,218,237,0,217,107,14,136,68,0,0,0};
+    expect(svgz,red);
+    svgz[svgz.size()-8]^=1;
+    bool bad_crc=false;
+    try { (void)cpv::decode_image(svgz); } catch(const std::exception&) { bad_crc=true; }
+    if(!bad_crc) throw std::runtime_error("SVGZ checksum ignored");
+    auto motion=text("<svg width='2' height='1'><rect width='1' height='1' fill='red'>"
+                     "<animateMotion path='M0 0L2 0' dur='80ms' repeatCount='indefinite'/></rect></svg>");
+    cpv::SvgPlayback playback(motion,cpv::decode_image(motion));
+    auto start=playback.image().pixels;
+    if(!playback.advance()||playback.image().pixels!=V{0,0,0,0,0,0,255,255}||
+       !playback.advance()||playback.image().pixels!=start)
+        throw std::runtime_error("SVG motion timing");
     auto shape=text("<svg width='512' height='256'><path fill='#ff000080' d='M0,0H512V256H0Z'/></svg>");
     auto small=cpv::decode_extra(shape,32);
     if(small.width!=32||small.height!=16||small.pixels[2]!=255||small.pixels[3]!=128)

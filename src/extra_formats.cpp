@@ -1062,7 +1062,7 @@ void read(B b, Output &o) {
     if (prefix.starts_with("\xef\xbb\xbf"))
         prefix.remove_prefix(3);
     prefix.remove_prefix(std::min(prefix.size(), prefix.find_first_not_of(" \r\n\t")));
-    if (prefix.starts_with("<") && prefix.find("<svg") != S::npos)
+    if ((prefix.starts_with("<") && prefix.find("<svg") != S::npos) || (b[0]==31&&b[1]==139&&b[2]==8))
         o.info = read_svg(b, o.decode ? &o.im : nullptr, o.edge);
     else if (le(b,0)==0x01bc4949) {
         bool preview=false;

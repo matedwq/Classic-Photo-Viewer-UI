@@ -120,7 +120,7 @@ bool av1_warp_samples(const Av1VideoFrame &frame, Av1LeafPrefix &prefix) {
     unsigned scanned = 0, n = 0;
     Sample samples[8]{};
     auto add = [&](unsigned row, unsigned col) {
-        if (scanned >= 8 || row >= f.mi_rows || col >= f.mi_cols)
+        if (scanned >= 8 || !frame.inside(row,col))
             return;
         size_t i = size_t(row) * f.mi_cols + col;
         auto &m = frame.motion[i];
@@ -136,7 +136,7 @@ bool av1_warp_samples(const Av1VideoFrame &frame, Av1LeafPrefix &prefix) {
         n += good;
     };
     bool corner = true, right = true;
-    if (y) {
+    if (y>frame.tile.mi_y0) {
         for (unsigned k = 0; k < g.visible_width;) {
             unsigned step = frame.motion[size_t(y - 1) * f.mi_cols + x + k].width;
             if (!step)
@@ -149,7 +149,7 @@ bool av1_warp_samples(const Av1VideoFrame &frame, Av1LeafPrefix &prefix) {
             k += step;
         }
     }
-    if (x) {
+    if (x>frame.tile.mi_x0) {
         for (unsigned k = 0; k < g.visible_height;) {
             unsigned step = frame.motion[size_t(y + k) * f.mi_cols + x - 1].height;
             if (!step)
@@ -195,6 +195,10 @@ bool av1_warp_samples(const Av1VideoFrame &frame, Av1LeafPrefix &prefix) {
     m.d = coeff(a * t - b * z, 65536);
     m.x = std::clamp(mv.col * 8192 - mx * (m.a - 65536) - my * m.b, -8388608, 8388607);
     m.y = std::clamp(mv.row * 8192 - mx * m.c - my * (m.d - 65536), -8388608, 8388607);
+    av1_validate_warp(m);
+    return true;
+}
+void av1_validate_warp(Av1LeafPrefix::Warp& m){
     auto reduce = [](Wide q) { return int(rounded(std::clamp<Wide>(q, -32768, 32767), 6)) * 64; };
     m.alpha = reduce(m.a - 65536);
     m.beta = reduce(m.b);
@@ -202,10 +206,9 @@ bool av1_warp_samples(const Av1VideoFrame &frame, Av1LeafPrefix &prefix) {
     m.delta = reduce(m.d - 65536 - ratio(m.b * m.c, m.a, 0));
     m.valid = 4 * std::abs(m.alpha) + 7 * std::abs(m.beta) < 65536 &&
               4 * (std::abs(m.gamma) + std::abs(m.delta)) < 65536;
-    return true;
 }
 void av1_warp_predict(const Av1Sequence &s, const Av1LeafPrefix &p, const Av1ResidualTx &tx,
-                      std::span<std::uint16_t> out) {
+                      std::span<std::uint16_t> out,int* compound) {
     const auto &m = p.warp;
     const auto &ref = p.reference->planes[tx.plane];
     int sx = tx.plane ? s.sx : 0, sy = tx.plane ? s.sy : 0;
@@ -241,7 +244,8 @@ void av1_warp_predict(const Av1Sequence &s, const Av1LeafPrefix &p, const Av1Res
                     int sum = 0;
                     for (int a = 0; a < 8; ++a)
                         sum += k[a] * tmp[r + 4 + a][c + 4];
-                    out[i * shape.width + j] = std::uint16_t(
+                    if(compound)compound[i*shape.width+j]=(sum+(1<<(9-shift)))>>(10-shift);
+                    else out[i * shape.width + j] = std::uint16_t(
                         std::clamp((sum + (1 << (13 - shift))) >> (14 - shift), 0, (1 << s.depth) - 1));
                 }
         }

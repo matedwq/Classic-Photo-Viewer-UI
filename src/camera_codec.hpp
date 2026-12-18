@@ -55,6 +55,7 @@ struct Payload{
     unsigned packing{},version{},tile_width{},header{};
     bool le{};
 };
+CameraInfo foveon(Bytes bytes,Sensor* sensor);
 void sony(Sensor&,const Payload&);
 void nikon(Sensor&,const Payload&);
 void nikon_he(Sensor&,Bytes);

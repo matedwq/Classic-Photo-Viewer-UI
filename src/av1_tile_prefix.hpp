@@ -22,7 +22,7 @@ struct Av1LeafPrefix {
         int x{},y{},a{},b{},c{},d{};
         int alpha{},beta{},gamma{},delta{};
         bool valid{},selected{};
-    } warp;
+    } warp,warp2;
     bool global_mv{},skip_mode{};
     const Av1NativeRaster* second{};
     Av1Displacement mv2{};
@@ -67,6 +67,9 @@ class Av1TilePrefixReader {
 public:
     using ResidualReader=std::function<void(Av1RangeDecoder&,const Av1LeafPrefix&)>;
     using RestorationVisitor=std::function<void(unsigned,unsigned,std::span<const Av1RestorationUnit>)>;
+    void segment_maps(std::span<unsigned char> now,std::span<const unsigned char> before){
+        blocks_.segment_maps(now,before);
+    }
     Av1TilePrefixReader(Av1RangeDecoder&,const Av1Sequence&,const Av1FramePrefix&,const Av1Quantization&,const Av1FilterHeader&,unsigned r0,unsigned r1,unsigned c0,unsigned c1);
     Av1TilePrefixReader(const Av1TilePrefixReader&)=delete;
     Av1TilePrefixReader& operator=(const Av1TilePrefixReader&)=delete;

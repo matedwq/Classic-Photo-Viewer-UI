@@ -20,7 +20,7 @@ public:
     std::size_t position()const{return bit_;}
 };
 }
-Av1Quantization parse_av1_quantization(std::span<const std::uint8_t> payload,const Av1Sequence& seq,const Av1FramePrefix& frame,const Av1TileLayout& tile){
+Av1Quantization parse_av1_quantization(std::span<const std::uint8_t> payload,const Av1Sequence& seq,const Av1FramePrefix& frame,const Av1TileLayout& tile,const Av1Quantization* previous){
     if(frame.frame_type!=0||!frame.show_frame||frame.primary_ref!=7||frame.show_existing)
         throw Av1FrameUnsupported("AV1 quantization requires independent displayed keyframe");
     if(seq.mono>1||seq.separate_uv_delta_q>1||(seq.mono&&seq.separate_uv_delta_q)||frame.intrabc>1||
@@ -41,9 +41,20 @@ Av1Quantization parse_av1_quantization(std::span<const std::uint8_t> payload,con
     q.segmentation=b.get(1);
     if(q.segmentation){
         q.update_map=q.update_data=1;
+        if(previous){
+            q.update_map=b.get(1);
+            q.temporal_update=q.update_map&&b.get(1);
+            q.update_data=b.get(1);
+            if(!q.update_data){
+                q.feature_enabled=previous->feature_enabled;
+                q.feature_data=previous->feature_data;
+                q.last_active=previous->last_active;
+                q.pre_skip=previous->pre_skip;
+            }
+        }
         constexpr unsigned widths[]{8,6,6,6,6,3,0,0};
         constexpr int limits[]{255,63,63,63,63,7,0,0};
-        for(unsigned i=0;i<8;++i)for(unsigned j=0;j<8;++j){
+        if(q.update_data)for(unsigned i=0;i<8;++i)for(unsigned j=0;j<8;++j){
             const unsigned k=i*8+j;
             if(!(q.feature_enabled[k]=b.get(1)))continue;
             q.last_active=i;if(j>=5)q.pre_skip=1;

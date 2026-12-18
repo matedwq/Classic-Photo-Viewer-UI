@@ -657,7 +657,10 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                 // The MakerNote copy may include letterboxing. Reject substantially
                 // different framing, and never upscale it to meet a shell request.
                 const U a=U(h.width)*d.preview_height,b=U(h.height)*d.preview_width;
-                if(std::max(h.width,h.height)>=edge&&std::min(a,b)*100>=std::max(a,b)*95){
+                // A 221-pixel Sigma preview fits a 256-pixel shell slot.
+                // Keep its native dimensions rather than upscaling.
+                const unsigned minimum=format=="X3F"?(edge*4+4)/5:edge;
+                if(std::max(h.width,h.height)>=minimum&&std::min(a,b)*100>=std::max(a,b)*95){
                     h.orientation=d.preview_orientation;
                     info.path="camera-small-jpeg";
                     image=jpeg_image(camera.small_preview,h,edge,limits,info,false);

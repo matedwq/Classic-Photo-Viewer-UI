@@ -65,6 +65,8 @@ public:
     // A successful size query is an exact logical length. False means unknown.
     virtual bool length(std::uint64_t& bytes)=0;
     virtual void rewind()=0;
+    // Optional absolute seek for camera containers with a footer directory.
+    virtual bool seek(std::uint64_t){return false;}
     virtual ThumbnailReadResult read(std::span<std::uint8_t> output)=0;
 };
 // Reads the supplied stream only. A lying size/count, no-progress read, early

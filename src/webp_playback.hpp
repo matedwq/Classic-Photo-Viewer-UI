@@ -13,6 +13,7 @@ public:
     std::uint32_t delay_ms() const noexcept;
     bool advance();
 private:
+    void show(std::size_t index);
     WebpAnimation animation_;
     WebpCanvas canvas_;
     std::size_t index_{};

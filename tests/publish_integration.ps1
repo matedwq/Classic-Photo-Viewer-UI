@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.1.1')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.1.2')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,11 +689,11 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Native AV1 inter-frame playback for supported AVIF animations, higher-resolution layered images and reduced grid thumbnails.'
-        'Added camera profiles for CRW, MRW, ERF, RWL, SR2, MEF and 3FR. Added selected JPEG XR, SVG, FITS, icon, texture and raster formats.'
+        'Expanded predictive AVIF, JPEG XR and SVG support. Large WebP animations now decode frames on demand.'
+        'Added selected Sony SRF and Sigma X3F sensor layouts with camera thumbnails and compressed SVGZ.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
-        'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG support covers static shapes with flat paint. JPEG XR supports selected single-tile 8-bit streams.'
+        'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG supports selected animations and embedded images. JPEG XR supports selected 8-bit streams including separate alpha. Camera color rendering is approximate.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')
         $qualificationText
         ('Source commit: '+$commit)

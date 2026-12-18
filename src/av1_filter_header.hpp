@@ -1,7 +1,12 @@
 #pragma once
 #include "av1_quantization.hpp"
 namespace cpv {
+struct Av1GlobalMotion {
+    unsigned type{};
+    std::array<int,6> params{0,0,65536,0,0,65536};
+};
 struct Av1FilterHeader {
+    std::array<Av1GlobalMotion,7> global{};
     std::array<unsigned,4> levels{};
     unsigned sharpness{},delta_enabled{},delta_update{};
     std::array<unsigned,8> ref_update{};
@@ -20,5 +25,5 @@ struct Av1FilterHeader {
 };
 // Independent displayed keyframe only. Parses syntax, not filtering pixels.
 // Stops before film_grain_params; no claim of complete frame validation.
-Av1FilterHeader parse_av1_filter_header(std::span<const std::uint8_t> payload,const Av1Sequence& seq,const Av1FramePrefix& frame,const Av1Quantization& quant, bool inter=false,bool skip_allowed=false);
+Av1FilterHeader parse_av1_filter_header(std::span<const std::uint8_t> payload,const Av1Sequence& seq,const Av1FramePrefix& frame,const Av1Quantization& quant, bool inter=false,bool skip_allowed=false,const Av1FilterHeader* previous=nullptr,bool high_precision=false);
 }

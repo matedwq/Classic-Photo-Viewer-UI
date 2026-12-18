@@ -1,4 +1,6 @@
 #include "av1_filter_header.hpp"
+#include <bit>
+#include <algorithm>
 namespace cpv {
 namespace {
 class Reader {
@@ -13,12 +15,32 @@ public:
         unsigned v=0;for(unsigned i=0;i<n;++i,++bit_)v=(v<<1)|((bytes_[bit_/8]>>(7-bit_%8))&1u);
         return v;
     }
+    // AV1 section 5.9.24. Signed subexponential code around the
+    // corresponding global parameter in the primary reference.
+    int parameter(int reference,unsigned range){
+        unsigned n=2*range+1,base=0,v=0;
+        for(unsigned i=0;;++i){
+            unsigned bits=i?i+2:3,step=1u<<bits;
+            if(n<=base+3*step){
+                auto left=n-base;
+                unsigned k=std::bit_width(left)-1;
+                auto low=take(k),split=(2u<<k)-left;
+                v=base+(low<split?low:2*low-split+take(1));
+                break;
+            }
+            if(!take(1)){v=base+take(bits);break;}
+            base+=step;
+        }
+        unsigned r=std::clamp(reference,-int(range),int(range))+range;
+        auto unfold=[&](unsigned p){return v>2*p?v:(v&1)?p-(v+1)/2:p+v/2;};
+        return int(2*r<=n?unfold(r):n-1-unfold(n-1-r))-int(range);
+    }
     int signed7(){const auto v=take(7);return static_cast<int>(v)-(v&64u?128:0);}
     unsigned secondary(){const auto v=take(2);return v==3?4:v;}
     std::size_t position()const noexcept{return bit_;}
 };
 }
-Av1FilterHeader parse_av1_filter_header(std::span<const std::uint8_t> payload,const Av1Sequence& seq,const Av1FramePrefix& frame,const Av1Quantization& quant,bool inter,bool skip_allowed){
+Av1FilterHeader parse_av1_filter_header(std::span<const std::uint8_t> payload,const Av1Sequence& seq,const Av1FramePrefix& frame,const Av1Quantization& quant,bool inter,bool skip_allowed,const Av1FilterHeader* previous,bool high_precision){
     if(frame.frame_type||!frame.show_frame||frame.show_existing||frame.primary_ref!=7)
         throw Av1FrameUnsupported("AV1 filter header requires independent displayed keyframe");
     if(seq.mono>1||seq.sx>1||seq.sy>1||seq.sb128>1||seq.cdef>1||seq.restoration>1||
@@ -76,8 +98,25 @@ Av1FilterHeader parse_av1_filter_header(std::span<const std::uint8_t> payload,co
         if(seq.warped_motion)out.warped_motion=b.take(1);
     }
     out.reduced_tx_set=b.take(1);
-    if(inter)for(unsigned i=0;i<7;++i)if(b.take(1))
-        throw Av1FrameUnsupported("AV1 nonidentity global motion");
+    if(inter)for(unsigned i=0;i<7;++i)if(b.take(1)){
+        auto& model=out.global[i];
+        model.type=b.take(1)?2:b.take(1)?1:3;
+        auto& p=model.params;
+        auto read=[&](unsigned j){
+            unsigned precision=j>=2?15:model.type==1?2+high_precision:6;
+            unsigned magnitude=j<2&&model.type==1?8+high_precision:12;
+            int center=(j==2||j==5)?65536:0;
+            int old=previous?previous->global[i].params[j]:center;
+            int diff=b.parameter((old-center)>>(16-precision),1u<<magnitude);
+            p[j]=center+diff*(1<<(16-precision));
+        };
+        if(model.type>=2){
+            read(2);read(3);
+            if(model.type==3){read(4);read(5);}
+            else{p[4]=-p[3];p[5]=p[2];}
+        }
+        read(0);read(1);
+    }
     out.grain_bit_offset=b.position();
     return out;
 }

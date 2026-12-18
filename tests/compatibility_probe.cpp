@@ -18,6 +18,10 @@ struct MemoryStream final:ThumbnailInputStream {
     Bytes bytes;
     std::size_t pos{};
     bool length(std::uint64_t& n)override{n=bytes.size();return true;}
+    bool seek(std::uint64_t offset)override{
+        if(offset>bytes.size())return false;
+        pos=std::size_t(offset);return true;
+    }
     void rewind()override{pos=0;}
     ThumbnailReadResult read(std::span<std::uint8_t> out)override{
         const auto n=std::min(out.size(),bytes.size()-pos);

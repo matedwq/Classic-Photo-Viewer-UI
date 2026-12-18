@@ -1,4 +1,7 @@
 #include "svg.hpp"
+#include "deflate.hpp"
+#include "png.hpp"
+#include "jpeg.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -70,10 +73,13 @@ struct Attributes {
                 return i->second;
         return def;
     }
-    double value(S name, double def = 0) const { return length(get(name), def); }
+    std::vector<std::pair<S,double>> numeric;
+    double value(S key,double def=0)const{
+        for(auto [field,v]:numeric)if(field==key)return v;
+        return length(get(key),def);
+    }
     void add(S name, S value) {
-        need(entries.size() < 96 && !name.empty() && !name.starts_with("on") && name != "href" &&
-             name != "xlink:href");
+        need(entries.size() < 96 && !name.empty() && !name.starts_with("on"));
         entries.emplace_back(name, clean(value));
     }
     void style() {
@@ -180,6 +186,7 @@ struct Style {
     Matrix matrix;
     Color fill{0, 0, 0, 255}, stroke{}, ink{0, 0, 0, 255};
     double width = 1, opacity = 1, fill_alpha = 1, stroke_alpha = 1;
+    double dash{},offset{};
     bool even = false, hidden = false;
     void set(const Attributes &a) {
         matrix.transform(a.get("transform"));
@@ -199,7 +206,11 @@ struct Style {
         stroke_alpha = std::clamp(a.value("stroke-opacity", stroke_alpha), 0., 1.);
         even = a.get("fill-rule", even ? "evenodd" : "nonzero") == "evenodd";
         hidden |= a.get("display") == "none" || a.get("visibility") == "hidden";
-        for (auto key : {"clip-path", "mask", "filter", "stroke-dasharray"})
+        if(auto pattern=a.get("stroke-dasharray","none");pattern!="none"){
+            dash=number(pattern);need(dash>=.01&&pattern.empty());
+            offset=a.value("stroke-dashoffset");
+        }
+        for (auto key : {"clip-path", "mask", "filter"})
             need(a.get(key, "none") == "none");
     }
 };
@@ -458,14 +469,34 @@ struct Canvas {
         double radius = style.width * .5 * std::sqrt(std::abs(m.a * m.d - m.b * m.c));
         need(radius < 1e7);
         Paths outline;
-        for (auto &path : g.paths)
+        auto scale=std::sqrt(std::abs(m.a*m.d-m.b*m.c));
+        for (auto &path : g.paths){
+            double position=style.offset*scale;
             for (std::size_t i = 1; i < path.size(); ++i) {
                 Point a = path[i - 1], b = path[i], d = b - a;
                 if (d.norm() < 1e-8)
                     continue;
                 Point n = Point{-d.y, d.x} * (radius / d.norm());
-                outline.push_back({a + n, b + n, b - n, a - n});
+                auto dash=style.dash*scale;
+                if(dash<1e-6)outline.push_back({a+n,b+n,b-n,a-n});
+                else{
+                    auto len=d.norm();
+                    for(double t=0;t<len;){
+                        charge(1);
+                        auto phase=std::fmod(position+t,2*dash);
+                        if(phase<0)phase+=2*dash;
+                        auto next=std::min(len,t+std::max(1e-7,(phase<dash?dash:2*dash)-phase));
+                        need(next>t&&outline.size()<200000);
+                        if(phase<dash){
+                            auto start=a+d*(t/len),end=a+d*(next/len);
+                            outline.push_back({start+n,end+n,end-n,start-n});
+                        }
+                        t=next;
+                    }
+                    position+=len;
+                }
             }
+        }
         paint(outline, style.stroke, style.opacity * style.stroke_alpha, false);
     }
 };
@@ -478,9 +509,243 @@ S name(S &input) {
     input.remove_prefix(n);
     return out;
 }
+Attributes attributes(S& input,bool& leaf){
+    trim(input);
+    Attributes a;
+    while (!input.empty() && input.front() != '/' && input.front() != '>') {
+        auto key = name(input);
+        trim(input);
+        need(take(input, "="));
+        trim(input);
+        need(!input.empty() && (input.front() == 39 || input.front() == 34));
+        auto quote = input.substr(0, 1);
+        input.remove_prefix(1);
+        auto value = until(input, quote);
+        need(value.find('<') == S::npos);
+        a.add(key, value);
+        trim(input);
+    }
+    leaf = take(input, "/");
+    need(take(input, ">"));
+    return a;
+}
+std::vector<Byte> base64(S src){
+    constexpr S alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::vector<Byte> result;
+    result.reserve(src.size()/4*3);
+    unsigned value=0,bits=0,padding=0;
+    for(char c:src){
+        if(space.find(c)!=S::npos)continue;
+        if(c=='='){need(++padding<=2);continue;}
+        auto v=alphabet.find(c);
+        need(!padding&&v!=S::npos);
+        value=(value<<6)|unsigned(v);
+        bits+=6;
+        if(bits>=8){
+            bits-=8;
+            result.push_back(Byte(value>>bits));
+        }
+    }
+    need(bits==2*padding&&!(value&((1u<<bits)-1)));
+    return result;
+}
+void embedded(Canvas& canvas,const Attributes& a,const Style& style){
+    auto ref=a.get("href",a.get("xlink:href"));
+    bool png=take(ref,"data:image/png;base64,");
+    need(png||take(ref,"data:image/jpeg;base64,"));
+    auto data=base64(ref);
+    if(png){
+        need(data.size()>=24&&has_png_signature(data));
+        auto dimension=[&](unsigned i){
+            unsigned v=0;
+            for(unsigned n=0;n<4;++n)v=v*256+data[i+n];
+            return v;
+        };
+        need(std::uint64_t(dimension(16))*dimension(20)<=16*1024*1024);
+    }
+    // Only raster decoders can be reached. No recursive SVG or file/URL resolution.
+    auto src=png?decode_png(data):decode_jpeg(data);
+    auto& out=canvas.im;
+    canvas.charge(std::uint64_t(out.width)*out.height+std::uint64_t(src.width)*src.height);
+    auto m=style.matrix;
+    double x=a.value("x"),y=a.value("y"),w=a.value("width",src.width),h=a.value("height",src.height);
+    need(w>0&&h>0);
+    double sx=w/src.width,sy=h/src.height;
+    if(a.get("preserveAspectRatio")!="none")sx=sy=std::min(sx,sy);
+    m.append({sx,0,0,sy,x+(w-sx*src.width)/2,y+(h-sy*src.height)/2});
+    double det=m.a*m.d-m.b*m.c;
+    need(std::abs(det)>1e-14);
+    for(unsigned row=0;row<out.height;++row)for(unsigned col=0;col<out.width;++col){
+        double dx=col+.5-m.e,dy=row+.5-m.f;
+        double u=(dx*m.d-dy*m.c)/det,v=(dy*m.a-dx*m.b)/det;
+        if(u<0||u>=src.width||v<0||v>=src.height)continue;
+        auto dst=out.pixels.data()+4*(std::size_t(row)*out.width+col);
+        u=std::max(0.,u-.5);v=std::max(0.,v-.5);
+        auto x0=unsigned(u),y0=unsigned(v);
+        double alpha=0,channels[3]{};
+        for(unsigned j=0;j<2;++j)for(unsigned i=0;i<2;++i){
+            auto p=src.pixels.data()+4*(std::size_t(std::min(y0+j,src.height-1))*src.width+std::min(x0+i,src.width-1));
+            double weight=(i?u-x0:1-(u-x0))*(j?v-y0:1-(v-y0))*style.opacity*p[3];
+            alpha+=weight;
+            for(unsigned k=0;k<3;++k)channels[k]+=weight*p[k];
+        }
+        auto tail=(1-alpha/255)*dst[3];
+        if(alpha+tail>0){
+            for(unsigned k=0;k<3;++k)dst[k]=Byte(std::clamp((channels[k]+dst[k]*tail)/(alpha+tail)+.5,0.,255.));
+            dst[3]=Byte(std::clamp(alpha+tail+.5,0.,255.));
+        }
+    }
+}
+// Small built-in outline-independent Latin fallback. No external font loading.
+void lettering(Geometry& g,S str,const Attributes& a){
+    constexpr S keys="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789()-+.:/";
+    constexpr unsigned glyphs[][7]={
+        {14,17,17,31,17,17,17},{30,17,17,30,17,17,30},{15,16,16,16,16,16,15},
+        {30,17,17,17,17,17,30},{31,16,16,30,16,16,31},{31,16,16,30,16,16,16},
+        {15,16,16,19,17,17,15},{17,17,17,31,17,17,17},{14,4,4,4,4,4,14},
+        {7,2,2,2,2,18,12},{17,18,20,24,20,18,17},{16,16,16,16,16,16,31},
+        {17,27,21,21,17,17,17},{17,25,21,21,19,17,17},{14,17,17,17,17,17,14},
+        {30,17,17,30,16,16,16},{14,17,17,17,21,18,13},{30,17,17,30,20,18,17},
+        {15,16,16,14,1,1,30},{31,4,4,4,4,4,4},{17,17,17,17,17,17,14},
+        {17,17,17,17,17,10,4},{17,17,17,17,21,21,10},{17,17,10,4,10,17,17},
+        {17,17,10,4,4,4,4},{31,1,2,4,8,16,31},
+        {14,17,19,21,25,17,14},{4,12,4,4,4,4,14},{14,17,1,2,4,8,31},
+        {30,1,1,14,1,1,30},{2,6,10,18,31,2,2},{31,16,16,30,1,1,30},
+        {14,16,16,30,17,17,14},{31,1,2,4,8,8,8},{14,17,17,14,17,17,14},
+        {14,17,17,15,1,1,14},{2,4,8,8,8,4,2},{8,4,2,2,2,4,8},
+        {0,0,0,31,0,0,0},{0,4,4,31,4,4,0},{0,0,0,0,0,0,4},{0,0,4,0,0,4,0},{1,1,2,4,8,16,16}
+    };
+    static_assert(std::size(glyphs)==keys.size());
+    double size=a.value("font-size",16),x=a.value("x"),y=a.value("y");
+    need(size>=0&&size<=4096&&str.size()<=2048);
+    auto anchor=a.get("text-anchor");
+    double dx=size/10,dy=size/9;
+    x-=(anchor=="middle"?.5:anchor=="end"?1.:0.)*double(str.size())*dx*6;
+    for(char ch:str){
+        const bool lower=ch>='a'&&ch<='z';
+        auto k=keys.find(lower?char(ch-'a'+'A'):ch);
+        if(k!=S::npos)for(unsigned row=0;row<7;++row){
+            double h=lower?dy*.8:dy;
+            for(unsigned i=0;i<5;++i){
+                if(!(glyphs[k][row]&(16>>i)))continue;
+                auto u=x+i*dx,v=y-(7-row)*h;
+                g.move({u,v});g.line({u+dx,v});g.line({u+dx,v+h});g.line({u,v+h});g.close();
+            }
+        }
+        x+=6*dx;
+    }
+}
+double clock_ms(S s){
+    auto v=number(s);
+    need((s=="ms"||s=="s")&&v>0);
+    return std::max(1.,v*(s=="s"?1000:1));
+}
+struct Timeline {
+    double ms{};
+    S css;
+    bool active{};
+    void apply(Attributes& a,S tag,S& input,bool leaf,Matrix& transform,unsigned& vertices){
+        if(!css.empty()){
+            auto cls=a.get("class");
+            auto selector=cls.empty()?std::string(tag):"."+std::string(cls);
+            auto i=css.find(selector);
+            if(i!=S::npos){
+                auto rule=css.substr(i+selector.size());trim(rule);
+                if(take(rule,"{")){
+                    Attributes style;
+                    style.add("style",until(rule,"}"));style.style();
+                    for(auto [key,val]:style.entries)
+                        if(key!="style"&&key!="transform"&&a.get(key).empty())a.add(key,val);
+                }
+            }
+            auto action=a.get("animation");
+            if(!action.empty()){
+                auto id=until(action," ");trim(action);
+                double duration=clock_ms(until(action," "));
+                auto key=css.find("@keyframes "+std::string(id));
+                if(key!=S::npos){
+                    auto start=css.substr(key);
+                    auto angle=[&](){
+                        until(start,"rotate(");
+                        auto degrees=until(start,"deg)");
+                        return number(degrees);
+                    };
+                    auto from=angle(),to=angle();
+                    auto anchor=a.get("transform-origin","0 0");
+                    auto x=length(until(anchor," ")),y=length(clean(anchor));
+                    double t=ms/duration;
+                    t=action.find("infinite")!=S::npos?t-std::floor(t):std::min(1.,t);
+                    double r=(from+t*(to-from))*pi/180;
+                    transform.append({1,0,0,1,x,y});
+                    transform.append({std::cos(r),std::sin(r),-std::sin(r),std::cos(r)});
+                    transform.append({1,0,0,1,-x,-y});
+                    active=true;
+                }
+            }
+        }
+        if(leaf)return;
+        for(unsigned i=0;;++i){
+            trim(input);
+            if(!input.starts_with("<animate"))return;
+            need(i<16);
+            input.remove_prefix(1);
+            auto kind=name(input);
+            bool empty=false;
+            auto anim=attributes(input,empty);
+            need(empty);
+            double period=clock_ms(anim.get("dur"));
+            double phase=ms/period;
+            auto repeat=anim.get("repeatCount","1");
+            if(repeat=="indefinite"||phase<length(repeat))phase-=std::floor(phase);
+            else if(anim.get("fill")=="freeze")phase=1;
+            else continue;
+            active=true;
+            if(kind=="animateMotion"){
+                Geometry route{{},{},vertices};
+                route.path(anim.get("path"));
+                need(route.paths.size()==1&&!route.paths.front().empty());
+                const auto& line=route.paths.front();
+                double total=0;
+                for(size_t j=1;j<line.size();++j)total+=(line[j]-line[j-1]).norm();
+                double distance=total*phase;
+                Point pos=line.front();
+                for(size_t j=1;j<line.size();++j){
+                    auto delta=line[j]-line[j-1];
+                    auto span=delta.norm();
+                    if(span>0&&distance<=span){pos=line[j-1]+delta*(distance/span);break;}
+                    pos=line[j];distance-=span;
+                }
+                transform.append({1,0,0,1,pos.x,pos.y});
+            }else{
+                need(kind=="animate");
+                auto key=anim.get("attributeName");
+                need(key=="r"||key=="x"||key=="y"||key=="cx"||key=="cy"||key=="opacity"||
+                     key=="stroke-dashoffset"||key=="width"||key=="height"||key=="fill-opacity");
+                std::vector<double> values;
+                auto list=anim.get("values");
+                if(list.empty())values={anim.value("from",a.value(key)),anim.value("to")};
+                else while(!list.empty()){
+                    need(values.size()<1024);
+                    values.push_back(number(list));
+                    if(!list.empty())need(take(list,";"));
+                }
+                need(values.size()>=2);
+                double t=phase*double(values.size()-1);
+                auto index=std::min(values.size()-2,std::size_t(t));
+                a.numeric.emplace_back(key,values[index]+(t-double(index))*(values[index+1]-values[index]));
+            }
+        }
+    }
+};
 } // namespace
-ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edge) {
+ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edge, std::uint64_t elapsed, bool* animated) {
+    Timeline timeline{double(elapsed),{},false};
     need(bytes.size() <= 8 * 1024 * 1024);
+    std::vector<Byte> xml;
+    if(bytes.size()>=2&&bytes[0]==31&&bytes[1]==139){
+        xml=deflate::inflate_gzip(bytes,8*1024*1024);
+        bytes=xml;
+    }
     S input(reinterpret_cast<const char *>(bytes.data()), bytes.size());
     take(input, "\xef\xbb\xbf");
     struct Node {
@@ -504,6 +769,11 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             until(input, "?>");
             continue;
         }
+        if(info.format.empty()&&take(input,"<!DOCTYPE svg ")){
+            auto type=until(input,">");
+            need(type.starts_with("PUBLIC ")&&type.find_first_of("<[&")==S::npos);
+            continue;
+        }
         need(take(input, "<") && ++tags <= 32000);
         if (take(input, "/")) {
             need(!stack.empty() && name(input) == stack.back().tag);
@@ -513,27 +783,19 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             continue;
         }
         auto tag = name(input);
-        trim(input);
-        Attributes a;
-        while (!input.empty() && input.front() != '/' && input.front() != '>') {
-            auto key = name(input);
-            trim(input);
-            need(take(input, "="));
-            trim(input);
-            need(!input.empty() && (input.front() == 39 || input.front() == 34));
-            auto quote = input.substr(0, 1);
-            input.remove_prefix(1);
-            auto value = until(input, quote);
-            need(value.find('<') == S::npos);
-            a.add(key, value);
-            trim(input);
-        }
-        bool leaf = take(input, "/");
-        need(take(input, ">"));
+        bool leaf=false;
+        Attributes a=attributes(input,leaf);
+        if(tag!="image")need(a.get("href").empty()&&a.get("xlink:href").empty());
         if (tag == "title" || tag == "desc") {
             need(!stack.empty());
             if (!leaf)
                 until(input, tag == "title" ? "</title>" : "</desc>");
+            continue;
+        }
+        if(tag=="style"){
+            need(!stack.empty()&&!leaf);
+            timeline.css=clean(until(input,"</style>"));
+            need(timeline.css.size()<=32768&&timeline.css.find("url(")==S::npos);
             continue;
         }
         a.style();
@@ -582,10 +844,16 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             need(tag != "svg");
             style = stack.back().style;
         }
+        canvas.charge(timeline.css.size());
+        timeline.apply(a,tag,input,leaf,style.matrix,vertices);
         style.set(a);
-        if (tag != "g" && tag != "svg" && !style.hidden) {
+        if(tag=="image"&&!style.hidden)embedded(canvas,a,style);
+        else if (tag != "g" && tag != "svg" && !style.hidden) {
             Geometry g{style.matrix, {}, vertices};
-            g.shape(tag, a);
+            if(tag=="text"){
+                if(!leaf)lettering(g,until(input,"</text>"),a);
+                leaf=true;
+            }else g.shape(tag, a);
             canvas.draw(g, style);
         }
         if (!leaf) {
@@ -594,6 +862,14 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         }
     }
     need(stack.empty() && !info.format.empty());
+    if(animated)*animated=timeline.active;
     return info;
+}
+bool SvgPlayback::advance(){
+    Image next;
+    read_svg(bytes_,&next,0,(index_+1)*40);
+    image_=std::move(next);
+    ++index_;
+    return true;
 }
 } // namespace cpv

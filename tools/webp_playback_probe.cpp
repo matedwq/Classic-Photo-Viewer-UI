@@ -12,7 +12,7 @@ int main(int argc,char** argv){try{
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(n));in.seekg(0);
     if(!bytes.empty()&&!in.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())))
         throw std::runtime_error("read");
-    auto a=cpv::decode_webp_animation(bytes);
+    auto a=cpv::prepare_webp_playback(bytes);
     const unsigned w=a.width,h=a.height,count=static_cast<unsigned>(a.frames.size()),loops=a.loop_count;
     cpv::WebpPlayback p(std::move(a));
     std::ofstream out(argv[2],std::ios::binary|std::ios::trunc);

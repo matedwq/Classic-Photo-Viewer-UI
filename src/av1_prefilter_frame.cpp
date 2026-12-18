@@ -131,12 +131,27 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
     const auto f=video?video->geometry:parse_av1_frame_prefix(payload,s);
     if(grain_pending&&f.use_superres&&!allow_superres)throw Av1FrameUnsupported("AV1 native raster super-resolution deferred");
     const auto t=parse_av1_tile_layout(payload,s,f);
-    const auto q=parse_av1_quantization(payload,s,f,t);
-    const auto fh=parse_av1_filter_header(payload,s,f,q,video&&video->inter,video&&video->skip_pair[1]);
+    const auto* previous=video&&video->primary!=7?video->refs[video->primary]:nullptr;
+    const auto q=parse_av1_quantization(payload,s,f,t,previous?&previous->quant:nullptr);
+    auto fh=parse_av1_filter_header(payload,s,f,q,video&&video->inter,video&&video->skip_pair[1],previous?&previous->filter:nullptr,video&&video->high_precision);
+    if(previous){
+        for(unsigned i=0;i<8;++i)if(!fh.ref_update[i])fh.ref_delta[i]=previous->filter.ref_delta[i];
+        for(unsigned i=0;i<2;++i)if(!fh.mode_update[i])fh.mode_delta[i]=previous->filter.mode_delta[i];
+    }
     if(video)video->prepare(t,q,fh);
     // Entropy and reconstruction stay tile-local; the assembled coded
     // frame is deblocked and CDEF-filtered before any horizontal resize.
-    const auto g=parse_av1_grain_header(payload,s,f,fh,frame->type);
+    auto g=parse_av1_grain_header(payload,s,f,fh,frame->type,video&&video->inter);
+    if(g.reference>=0){
+        unsigned i=0;
+        while(i<7&&video->ref_slot[i]!=unsigned(g.reference))++i;
+        if(i==7||!video->refs[i]->grain.apply)throw std::runtime_error("AV1 missing grain parameters");
+        auto inherited=video->refs[i]->grain;
+        inherited.seed=g.seed;
+        inherited.header_bytes=g.header_bytes;
+        inherited.syntax_end_bit=g.syntax_end_bit;
+        g=std::move(inherited);
+    }
     if(grain_pending)*grain_pending=g.apply!=0;
     if(grain)*grain=g;
     const auto groups=collect_av1_tile_groups(data,t,g.header_bytes);
@@ -155,7 +170,10 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
     for(const auto& group:groups)for(const auto& v:group.tiles){
         Av1RangeDecoder decoder(data.subspan(v.offset,v.size),!f.disable_cdf);
         Av1TileResidualReader reader(decoder,s,f,q,fh,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
-        if(video)video->begin(reader);
+        if(video){
+            video->begin(reader,v);
+            reader.segment_maps(video->segments,previous?std::span<const unsigned char>(previous->segments):std::span<const unsigned char>{});
+        }
         Av1TileReconstruction tile(s,f,q,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
         unsigned last_row=~0u,last_col=~0u;
         while(reader.next([&](const Av1LeafPrefix& l,const Av1ResidualUnit& u){
@@ -487,8 +505,14 @@ Av1NativeRaster av1_compact_raster(Av1PrefilterFrame frame,bool grain_pending){
     return dst;
 }
 Av1NativeRaster decode_av1_video_frame(std::span<const std::uint8_t> data,Av1VideoFrame& frame){
-    const auto input=restoration_input(data,nullptr,nullptr,false,&frame);
-    return av1_compact_raster(av1_restored_frame(input),false);
+    const auto input=restoration_input(data,nullptr,&frame.grain,false,&frame);
+    return av1_compact_raster(av1_restored_frame(input),frame.grain.apply!=0);
+}
+static Av1NativeRaster display_grain(Av1NativeRaster raster,const Av1GrainHeader& grain);
+Av1NativeRaster present_av1_picture(const Av1Picture& picture){
+    // Never alter the planar slot used by inter prediction or show_existing.
+    if(!picture.grain.apply)return picture.raster;
+    return display_grain(picture.raster,picture.grain);
 }
 Av1NativeRaster decode_av1_native_raster(std::span<const std::uint8_t> data,Av1RasterMode mode){
     if(mode!=Av1RasterMode::display&&mode!=Av1RasterMode::ungrained_reference)
@@ -502,6 +526,9 @@ Av1NativeRaster decode_av1_native_raster(std::span<const std::uint8_t> data,Av1R
         return av1_compact_raster(av1_restored_frame(input),grain_pending);
     }();
     if(!grain_pending||mode==Av1RasterMode::ungrained_reference)return raster;
+    return display_grain(std::move(raster),grain);
+}
+static Av1NativeRaster display_grain(Av1NativeRaster raster,const Av1GrainHeader& grain){
     const auto& s=raster.sequence;
     const auto& g=grain;
     const unsigned width=raster.planes[0].width,height=raster.planes[0].height;

@@ -36,7 +36,7 @@ int main(int argc,char** argv)try{
         auto count=a.frames.size();
         check_playback(GifPlayback(std::move(a)),count);
     }else{
-        auto a=decode_webp_animation(bytes);
+        auto a=prepare_webp_playback(bytes);
         auto count=a.frames.size();
         check_playback(WebpPlayback(std::move(a)),count);
     }
