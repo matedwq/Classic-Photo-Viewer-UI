@@ -87,6 +87,18 @@ int main(){try{
         check(result.bitmap.width==(orientation<5?17u:9u)&&result.bitmap.height==(orientation<5?9u:17u),"JPEG oriented geometry");
     }
     reject([&]{(void)cpv::decode_thumbnail(jpeg_exif(jpeg(17,9),9),17);});
+    auto emptyExif=jpeg_exif(jpeg(17,9),1);
+    // Valid TIFF header, zero entries and no next directory.
+    std::fill_n(emptyExif.begin()+20,6,0);
+    check(cpv::decode_thumbnail(emptyExif,17).bitmap.width==17,"empty optional JPEG metadata");
+    auto damaged=jpeg(40,30);
+    damaged.insert(damaged.end()-2,{255,215});
+    const auto fallback=jpeg_exif(jpeg(80,60),6,damaged,6);
+    result=cpv::decode_thumbnail(fallback,32);
+    check(result.info.path=="jpeg-reduced-idct"&&result.info.admitted_work_pixels==6000&&
+        result.bitmap.height==32,"broken embedded JPEG falls back to oriented primary");
+    cpv::ThumbnailLimits tight;tight.decode_work_pixels=5999;
+    reject_budget([&]{(void)cpv::decode_thumbnail(fallback,32,tight);});
     auto large=jpeg(8000,6000);const auto start=std::chrono::steady_clock::now();
     result=cpv::decode_thumbnail(large,256);
     const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();

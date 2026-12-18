@@ -76,10 +76,10 @@ public:
         field_=big?8:4;count_=big?8:2;entry_=big?20:12;header_=big?16:8;
         first=integer(bytes,big?8:4,field_,little);
     }
-    Directory directory(U offset){
+    Directory directory(U offset,bool allow_empty=false){
         if(offset<header_||(offset&1))invalid("Thumbnail TIFF directory offset");
         const auto count=integer(bytes_,offset,count_,little);
-        if(!count||count>remaining_)budget("Thumbnail TIFF entry budget");
+        if((!count&&!allow_empty)||count>remaining_)budget("Thumbnail TIFF entry budget");
         remaining_-=static_cast<std::uint32_t>(count);
         (void)at(bytes_,offset+count_,count*entry_+field_);
         Directory out;out.offset=offset;
@@ -123,7 +123,7 @@ public:
 struct ExifInfo {unsigned orientation=1;View preview;unsigned preview_orientation=1;};
 ExifInfo exif_info(View bytes,const ThumbnailLimits& limits,bool preview){
     TiffHeader reader(bytes,limits);if(reader.big)invalid("Thumbnail Exif BigTIFF");
-    const auto primary=reader.directory(reader.first);
+    const auto primary=reader.directory(reader.first,preview);
     ExifInfo result;result.orientation=reader.orientation(primary);
     if(preview&&primary.next){
         // A bad optional preview does not invalidate an otherwise valid
@@ -217,7 +217,14 @@ Image jpeg_image(View bytes,const JpegHeader& header,unsigned edge,const Thumbna
     work(info.admitted_work_pixels,pixels*chosen.scans,limits);
     info.orientation=chosen.orientation;
     if(info.path.empty())info.path=info.jpeg_denominator==1?"jpeg-native":"jpeg-reduced-idct";
-    return decode_jpeg_reduced(selected,info.jpeg_denominator);
+    try{return decode_jpeg_reduced(selected,info.jpeg_denominator);}
+    catch(const std::runtime_error&){
+        // An intact IFD1 header can still contain a damaged scan. Retry
+        // the primary once, charging both attempts to the same work limit.
+        if(!allow_preview||selected.data()==bytes.data())throw;
+        info.path={};
+        return jpeg_image(bytes,header,edge,limits,info,false);
+    }
 }
 bool tiff_alpha(const TiffHeader& reader,const Directory& d){
     // Match decode_tiff's sample/ExtraSamples contract before using another
@@ -569,6 +576,20 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                     image=jpeg_image(d.preview,header,edge,limits,info,false);
                 }
             }catch(const std::runtime_error&){/* Optional preview. Recheck the full sensor budget below. */}
+        }
+        if(image.pixels.empty()&&info.format=="DNG"&&U(d.width)*d.height>limits.source_pixels){
+            // A full-resolution camera JPEG may exceed the DNG raster cap,
+            // but reduced IDCT can still fit. Require compatible framing.
+            try{
+                auto embedded=embedded_camera_info(bytes);
+                auto header=jpeg_header(embedded.preview,limits,false);
+                const U a=U(header.width)*d.crop_height,b=U(header.height)*d.crop_width;
+                if(std::max(header.width,header.height)>=edge&&std::min(a,b)*100>=std::max(a,b)*97){
+                    header.orientation=d.orientation;
+                    info.path="dng-jpeg-preview";
+                    image=jpeg_image(embedded.preview,header,edge,limits,info,false);
+                }
+            }catch(const std::runtime_error&){}
         }
         if(preview_only&&image.pixels.empty())unsupported("No suitable camera JPEG");
         if(image.pixels.empty()&&camera.reduced_width&&camera.reduced_height){

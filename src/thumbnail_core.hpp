@@ -65,8 +65,8 @@ public:
 };
 // Reads the supplied stream only. A lying size/count, no-progress read, early
 // EOF, growing stream, or extra data beyond the budget fails explicitly
-// for full snapshots. Known oversized CR2 files allow a bounded prefix
-// through the camera JPEG. The unselected sensor stream is never requested.
+// for full snapshots. Known oversized TIFF-family RAW files allow a
+// bounded prefix through the selected camera JPEG.
 std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
     const ThumbnailLimits& limits={},ThumbnailCancellation cancellation={});
 } // namespace cpv

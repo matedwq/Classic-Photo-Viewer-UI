@@ -57,6 +57,15 @@ int main(){
             ++valid;
         };
         uniform(fixture(1,1),1,1,128);
+        auto fill=fixture(1,1);
+        fill[fill.size()-3]&=0xfe;
+        uniform(fill,1,1,128);
+        check(!cpv::decode_jpeg_for_display(fill).partial,"complete final MCU");
+        fill.insert(fill.end()-2,0);
+        reject(fill);
+        auto restartFill=fixture(8,16,0x11,false,false,true);
+        restartFill[findMarker(restartFill,0xd0)-1]&=0xfe;
+        reject(restartFill);
         uniform(fixture(17,9),17,9,128);
         uniform(fixture(17,9,0x11,false,false,false,true),17,9,136);
         uniform(fixture(19,17,0x11,true),19,17,128);

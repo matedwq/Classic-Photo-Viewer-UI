@@ -1,5 +1,6 @@
 #include "thumbnail_core.hpp"
 #include "cr2.hpp"
+#include "camera_raw.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -115,8 +116,8 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
     std::uint64_t advertised=0;
     const bool known=stream.length(advertised);
     if(known&&advertised>limits.input_bytes){
-        // Large Canon files store the JPEG before the sensor stream. Select
-        // just that prefix. Keep the default allocation and nested STA caps.
+        // Only read the prefix needed for a camera JPEG. The complete sensor
+        // is unnecessary. Keep the allocation and nested STA caps unchanged.
         if(limits.input_bytes!=64ULL*1024*1024||advertised>256ULL*1024*1024)
             fail(ThumbnailFailure::budget,"Thumbnail stream exceeds input limit");
         stream.rewind();
@@ -134,12 +135,15 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
             }
         };
         read_to(16);
-        if(!has_cr2_signature(prefix))fail(ThumbnailFailure::budget,"Thumbnail stream exceeds input limit");
-        read_to(65536);
+        const bool canon=has_cr2_signature(prefix);
+        if(!canon&&!((prefix[0]=='I'&&prefix[1]=='I'&&prefix[2]==42&&!prefix[3])||
+                     (prefix[0]=='M'&&prefix[1]=='M'&&!prefix[2]&&prefix[3]==42)))
+            fail(ThumbnailFailure::budget,"Thumbnail stream exceeds input limit");
+        read_to(canon?65536:1024*1024);
         std::uint64_t end;
-        try{end=cr2_preview_end(prefix);}
-        catch(const std::runtime_error&){fail(ThumbnailFailure::invalid,"Invalid CR2 preview directory");}
-        if(end>limits.input_bytes)fail(ThumbnailFailure::budget,"CR2 preview exceeds input limit");
+        try{end=canon?cr2_preview_end(prefix):camera_preview_end(prefix,limits.input_bytes);}
+        catch(const std::runtime_error&){fail(ThumbnailFailure::invalid,"Invalid camera preview directory");}
+        if(!end||end>limits.input_bytes)fail(ThumbnailFailure::budget,"No in-budget camera preview");
         if(end>prefix.size())read_to(static_cast<std::size_t>(end));
         cancellation.check();
         return prefix;

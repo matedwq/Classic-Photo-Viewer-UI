@@ -387,9 +387,25 @@ struct Layout{
                     preview(d,273,279);
             };
             visit(root);
+            // Some Pentax files place the main JPEG after tens of MiB
+            // of raw data. Their smaller preview lies inside the MakerNote.
+            if((info.format=="PEF"||info.format=="DNG")&&root.num(34665)){
+                try{
+                    Ifd exif(file,root.num(34665),info.entries);
+                    auto note=exif.field(37500).b;
+                    if(note.size()>10&&text(note.first(6))=="PENTAX"){
+                        Ifd maker(Data{note,file.le},10,info.entries);
+                        preview(part(note,maker.num(4),maker.num(3)));
+                    }
+                }catch(const std::runtime_error&){}
+            }
             auto subs=root.field(330);
             require(subs.count()<=32);
-            for(unsigned i=0;i<subs.count();++i)visit(Ifd(file,subs.at(i),info.entries));
+            for(unsigned i=0;i<subs.count();++i){
+                // A bounded PEF prefix omits later sensor directories.
+                if(info.format=="PEF"&&subs.at(i)>=b.size())continue;
+                visit(Ifd(file,subs.at(i),info.entries));
+            }
             for(unsigned pos=root.next,i=0;pos&&i<3;++i){
                 Ifd next(file,pos,info.entries);visit(next);pos=next.next;
             }
@@ -705,6 +721,31 @@ void Layout::unpack(){
 namespace cpv {
 std::string_view camera_signature(std::span<const std::uint8_t> b)noexcept{
     try{return raw::camera::identify(b);}catch(...){return {};}
+}
+std::uint64_t camera_preview_end(std::span<const std::uint8_t> header,std::uint64_t limit){
+    using namespace raw::camera;
+    auto format=identify(header);
+    if(format!="NEF"&&format!="NRW"&&format!="ARW"&&format!="PEF")return 0;
+    auto file=tiff(header);
+    unsigned count=0;
+    Ifd root(file,file.get(4),count);
+    std::uint64_t end=0;
+    auto candidate=[&](const Ifd& dir){
+        auto offset=dir.num(513),size=dir.num(514);
+        const auto extent=std::uint64_t(offset)+size;
+        if(offset&&size>=4&&extent<=limit)end=std::max(end,extent);
+    };
+    candidate(root);
+    auto subs=root.field(330);
+    if(subs.count()>32)return 0;
+    for(unsigned i=0;i<subs.count();++i)
+        if(subs.at(i)<header.size())candidate(Ifd(file,subs.at(i),count));
+    for(unsigned pos=root.next,i=0;pos&&i<3;++i){
+        Ifd dir(file,pos,count);
+        candidate(dir);
+        pos=dir.next;
+    }
+    return end;
 }
 CameraInfo embedded_camera_info(std::span<const std::uint8_t> b){
     raw::camera::Layout layout;

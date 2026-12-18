@@ -98,6 +98,15 @@ void streams(){
     s=Stream{1};s.advertised=std::numeric_limits<std::uint64_t>::max();
     rejects([&]{cpv::read_thumbnail_input(s);},cpv::ThumbnailFailure::budget,"huge advertised stream");
     check(s.rewinds==0&&s.reads==0,"oversized input not read");
+    s=Stream{};s.data.resize(128);s.advertised=80ULL*1024*1024;
+    rejects([&]{cpv::read_thumbnail_input(s);},cpv::ThumbnailFailure::budget,"oversized non-camera stream");
+    check(s.position==16,"signature only");
+    s.data[0]=s.data[1]='I';s.data[2]=42;s.part=7;
+    rejects([&]{cpv::read_thumbnail_input(s);},cpv::ThumbnailFailure::stream,"truncated oversized TIFF header");
+    auto nested=cpv::ThumbnailLimits{};nested.input_bytes=4*1024*1024;
+    s.position=0;
+    rejects([&]{cpv::read_thumbnail_input(s,nested);},cpv::ThumbnailFailure::budget,"nested stream limit");
+    check(s.position==0,"nested oversized stream not read");
     s=Stream{1,2};s.advertised=1;
     rejects([&]{cpv::read_thumbnail_input(s);},cpv::ThumbnailFailure::stream,"understated size detects extra bytes");
     s=Stream{1};s.advertised=2;
