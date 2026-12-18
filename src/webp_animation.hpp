@@ -1,5 +1,6 @@
 #pragma once
 #include "webp_alpha.hpp"
+#include <memory>
 namespace cpv {
 struct WebpAnimationFrame {
     Image image; // straight BGRA rectangle, not composited
@@ -14,7 +15,7 @@ struct WebpAnimation {
     std::uint16_t loop_count{}; // total plays; zero infinite
     std::vector<WebpAnimationFrame> frames;
     // Only populated for streaming playback. Ranges index this owned input.
-    std::vector<std::uint8_t> source{};
+    std::shared_ptr<const std::vector<std::uint8_t>> source{};
     std::vector<WebpFrame> ranges{};
 };
 // Oversized timelines keep compressed data and decode one rectangle per tick.

@@ -18,7 +18,7 @@ fixtures = [
      "0da28f6f2718ea82fdf95c35a1790597a3a7ecbe328a3f5b60a05f4e95e380e6",
      "3ea8ab3946e5866470e59d4d95db311251a27723c63e743977b33abb23805648",
      (168, 56, 5616, 3744), 1024),
-    ("https://www.rawsamples.ch/raws/canon/RAW_CANON_EOS_5DS.CR2",
+    ("https://rawsamples.ch/raws/canon/RAW_CANON_EOS_5DS.CR2",
      "8d24674dc6845efd89fc0df8cc0f6a79a6fde891e26026dd52e35768ef6fa6b3",
      "83f61b066f87c8b5c22894ddf6a87fe5795c19110df4e9829dd4a05094ca129a",
      (196, 100, 8688, 5792), 2048),
@@ -82,7 +82,8 @@ def run(probe, directory, reference, com=False):
         if not path.exists():
             for attempt in range(3):
                 try:
-                    request = urllib.request.Request(url, headers={'Cache-Control': 'no-cache'} if attempt else {})
+                    source = url.replace('https://rawsamples.ch/', 'https://www.rawsamples.ch/') if attempt == 1 else url
+                    request = urllib.request.Request(source, headers={'Cache-Control': 'no-cache'} if attempt else {})
                     with urllib.request.urlopen(request, timeout=120) as response:
                         content = response.read(80*1024*1024)
                     if hashlib.sha256(content).hexdigest()!=digest:

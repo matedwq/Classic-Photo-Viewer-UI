@@ -7,8 +7,10 @@ import tempfile
 from avif_direct_qualification import color_reference
 
 
-def test(index, folder, probe):
+def test(index, folder, probe, *, size=None, options=()):
     width, height = 32 + 2 * (index % 12), 30 + 2 * (index % 9)
+    if size:
+        width, height = size
     rate, frames = (6, 10, 24, 30, 60)[index % 5], 4 + index % 5
     src = bytearray()
     for t in range(frames):
@@ -21,7 +23,7 @@ def test(index, folder, probe):
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p',
                     '-s', f'{width}x{height}', '-r', str(rate), '-i', '-', '-c:v', 'libaom-av1',
                     '-colorspace', 'bt709', '-color_range', 'tv', '-threads', '1', '-cpu-used', '8',
-                    '-g', '12', '-crf', str(index % 25), encoded], input=src, check=True, timeout=60)
+                    *options, '-g', '12', '-crf', str(index % 25), encoded], input=src, check=True, timeout=60)
     delays = list(map(int, subprocess.check_output([probe, encoded, raster], timeout=60).split()))
     if len(delays) != frames or min(delays) <= 0 or sum(delays) != (frames * 1000 + rate // 2) // rate:
         raise ValueError(f'Incorrect timing at sample {index}')

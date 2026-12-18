@@ -2,6 +2,7 @@
 #include "extra_formats.hpp"
 #include <utility>
 namespace cpv {
+bool has_svg_signature(std::span<const std::uint8_t>) noexcept;
 // Standalone SVG. No scripts, external documents, fonts or system renderer.
 ExtraImageInfo read_svg(std::span<const std::uint8_t>, Image *output, unsigned edge,
                         std::uint64_t elapsed=0,bool* animated=nullptr);

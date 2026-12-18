@@ -143,6 +143,7 @@ struct Lines {
         verify(black<s.white[c]);
         auto raw=s.samples[(std::size_t(y)*s.width+x)*s.channels+c];
         float v=float(std::clamp((raw-black)/(s.white[c]-black),0.,1.));
+        if(s.emerald_gain!=1 && !(ax%2 || ay%2))v=float(v*s.emerald_gain);
         if(s.has_gains){
             auto& map=s.gain_maps[(ay%2)*2+ax%2];
             if(!map.gains.empty()){
@@ -212,6 +213,12 @@ struct Lines {
         unsigned c=s.pattern[phase];
         Pixel v{};v[c]=b[x];
         if(c==1){
+            if(s.emerald_gain!=1){
+                // Reconstruct both green responses at the same location.
+                // Without this step the distinct RGBE sensitivities form
+                // a visible checkerboard even in a uniform color patch.
+                v[1]=.5f*b[x]+.125f*(a[l]+a[r]+d[l]+d[r]);
+            }
             auto h=s.pattern[phase^1];
             v[h]=(b[l]+b[r])*.5f;v[2-h]=(a[x]+d[x])*.5f;
         }else{
@@ -288,9 +295,44 @@ Image render_rggb_thumbnail(const Sensor& s){
     });
     return image;
 }
+// Older RGBE and stacked sensors do not provide the usual DNG illuminant
+// matrices. Estimate a display white from the upper tail of each layer.
+// Even sampling positions keep the two lower-resolution Quattro layers
+// aligned. Only the rendering matrix changes, never the unpacked samples.
+static Matrix sensor_display(const Sensor& s){
+    const bool sony=s.emerald_gain!=1;
+    const unsigned step=std::max(2u,(std::max(s.w,s.h)/256u)&~1u);
+    std::array<std::vector<unsigned>,3> levels;
+    for(unsigned y=s.y;y+1<s.y+s.h;y+=step){
+        for(unsigned x=s.x;x+1<s.x+s.w;x+=step){
+            auto i=std::size_t(y)*s.width+x;
+            if(sony){
+                levels[0].push_back(s.samples[i+1]);
+                double emerald=s.emerald_gain*(s.samples[i]-s.black[0])+s.black[0];
+                levels[1].push_back(unsigned(std::max(0.,(s.samples[i+s.width+1]+emerald)*.5)));
+                levels[2].push_back(s.samples[i+s.width]);
+            }else{
+                for(unsigned c=0;c<3;++c)levels[c].push_back(s.samples[3*i+c]);
+            }
+        }
+    }
+    Matrix result=sony?Matrix{1.5,-.45,-.05,-.15,1.35,-.20,-.05,-.35,1.40}
+                      :Matrix{2.1,-1.3,.2,-.75,2.30,-.55,.10,-1.15,2.05};
+    constexpr unsigned rgbSites[]{1,3,2};
+    for(unsigned c=0;c<3;++c){
+        auto& data=levels[c];
+        verify(!data.empty());
+        auto high=data.begin()+data.size()*98/100;
+        std::nth_element(data.begin(),high,data.end());
+        double black=s.black[sony?rgbSites[c]:c];
+        double scale=std::clamp((sony?.90:.72)*(s.white[c]-black)/std::max(1.,*high-black),.25,sony?2.4:24.);
+        for(unsigned j=0;j<3;++j)result[j*3+c]*=scale;
+    }
+    return result;
+}
 Image render(const Sensor& s){
     bool mono=!s.bayer&&s.channels==1;
-    auto transform=mono?identity:display(s.camera);
+    auto transform=mono?identity:(s.stacked_rgb||s.emerald_gain!=1)?sensor_display(s):display(s.camera);
     std::array<float,9> m{};
     for(unsigned i=0;i<9;++i)m[i]=static_cast<float>(transform[i]);
     float exposure=float(std::exp2(s.camera.exposure));

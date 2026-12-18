@@ -174,6 +174,14 @@ CameraInfo foveon(Bytes bytes,Sensor* sensor){
         if(type==1||type==3){
             require(a.data.empty()&&!item.data.empty());
             a=item;
+        }else if(type==2&&item.format==3&&pixels<=2*1024*1024&&
+                 item.stride>=3*item.width&&item.stride<=item.data.size()/item.height&&
+                 pixels>info.rgb_width*info.rgb_height){
+            info.rgb_preview=item.data;
+            info.rgb_width=item.width;
+            info.rgb_height=item.height;
+            info.rgb_stride=item.stride;
+            info.rgb_orientation=info.orientation;
         }else if(type==2&&(item.format==18||item.format==25)&&item.data.size()>=4&&
                  item.data[0]==255&&item.data[1]==216){
             if(pixels>info.preview_width*info.preview_height){
@@ -190,7 +198,7 @@ CameraInfo foveon(Bytes bytes,Sensor* sensor){
     Sensor meta;
     auto& s=sensor?*sensor:meta;
     s.width=a.width;s.height=a.height;s.orientation=info.orientation;
-    s.depth=16;s.channels=3;s.subsampled_rg=a.format==35||a.format==37||a.format==39;
+    s.depth=16;s.channels=3;s.stacked_rgb=true;s.subsampled_rg=a.format==35||a.format==37||a.format==39;
     unsigned black=0,white=4095;
     auto crop=[&](unsigned x,unsigned y,unsigned w,unsigned h){
         require(x+w<=a.width&&y+h<=a.height);

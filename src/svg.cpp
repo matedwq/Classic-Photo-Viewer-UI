@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cmath>
 #include <numbers>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -182,7 +183,72 @@ Color color(S s) {
     }
     return {rgb & 255, (rgb >> 8) & 255, rgb >> 16, alpha};
 }
+// SVG paint servers are local to this document. Keep coordinates in gradient
+// space until the shape's bounds and viewBox transform are known.
+struct Gradient {
+    bool radial{}, user{};
+    Point start{}, end{};
+    Matrix transform;
+    std::vector<std::pair<double,Color>> stops;
+    static double fraction(S s){
+        auto v=number(s);
+        if(take(s,"%"))v/=100;
+        need(s.empty());
+        return v;
+    }
+    Gradient(const Attributes& a,bool circle,double width,double height):radial(circle){
+        auto units=a.get("gradientUnits","objectBoundingBox");
+        user=units=="userSpaceOnUse";
+        need((user||units=="objectBoundingBox")&&a.get("spreadMethod","pad")=="pad");
+        transform.transform(a.get("gradientTransform"));
+        auto pos=[&](S name,S def,double span){
+            auto v=a.get(name,def);
+            if(user&&!v.ends_with("%"))return length(v);
+            return fraction(v)*(user?span:1.);
+        };
+        if(radial){
+            start={pos("cx","50%",width),pos("cy","50%",height)};
+            end={pos("r","50%",std::hypot(width,height)/std::sqrt(2.)),0};
+            need(end.x>=0&&pos("fx",a.get("cx","50%"),width)==start.x&&
+                  pos("fy",a.get("cy","50%"),height)==start.y);
+        }else{
+            start={pos("x1","0%",width),pos("y1","0%",height)};
+            end={pos("x2","100%",width),pos("y2","0%",height)};
+        }
+    }
+    void stop(const Attributes& a){
+        need(stops.size()<256);
+        auto c=color(a.get("stop-color","black"));
+        c[3]=unsigned(c[3]*std::clamp(fraction(a.get("stop-opacity","1")),0.,1.)+.5);
+        auto t=std::clamp(fraction(a.get("offset","0")),stops.empty()?0.:stops.back().first,1.);
+        stops.emplace_back(t,c);
+    }
+    Color sample(Point p)const{
+        const auto v=p-start,axis=end-start;
+        double t=1;
+        if(radial){
+            if(end.x>0)t=v.norm()/end.x;
+        }else{
+            double len=axis.x*axis.x+axis.y*axis.y;
+            if(len>0)t=(axis.x*v.x+axis.y*v.y)/len;
+        }
+        auto upper=std::upper_bound(stops.begin(),stops.end(),t,[](double k,const auto& stop){return k<stop.first;});
+        if(upper==stops.begin())return stops.front().second;
+        if(upper==stops.end())return stops.back().second;
+        auto& lower=upper[-1];
+        t=(t-lower.first)/(upper->first-lower.first);
+        Color c{};
+        for(unsigned i=0;i<4;++i)c[i]=unsigned(lower.second[i]*(1-t)+upper->second[i]*t+.5);
+        return c;
+    }
+};
+Matrix inverse(const Matrix& m){
+    auto det=m.a*m.d-m.b*m.c;
+    need(std::abs(det)>1e-18);
+    return {m.d/det,-m.b/det,-m.c/det,m.a/det,(m.c*m.f-m.d*m.e)/det,(m.b*m.e-m.a*m.f)/det};
+}
 struct Style {
+    S fill_id,stroke_id;
     Matrix matrix;
     Color fill{0, 0, 0, 255}, stroke{}, ink{0, 0, 0, 255};
     double width = 1, opacity = 1, fill_alpha = 1, stroke_alpha = 1;
@@ -192,13 +258,18 @@ struct Style {
         matrix.transform(a.get("transform"));
         if (auto c = a.get("color"); !c.empty())
             ink = color(c);
-        auto paint = [&](S name, Color &target) {
+        auto paint = [&](S name, Color &target,S& id) {
             auto v = a.get(name);
-            if (!v.empty() && v != "inherit")
-                target = v == "currentColor" ? ink : color(v);
+            if (v.empty() || v=="inherit")return;
+            id={};
+            if(take(v,"url(#")){
+                id=until(v,")");
+                need(!id.empty()&&v.empty());
+                target={0,0,0,255};
+            }else target = v == "currentColor" ? ink : color(v);
         };
-        paint("fill", fill);
-        paint("stroke", stroke);
+        paint("fill", fill,fill_id);
+        paint("stroke", stroke,stroke_id);
         width = a.value("stroke-width", width);
         need(width >= 0);
         opacity *= std::clamp(a.value("opacity", 1), 0., 1.);
@@ -386,12 +457,14 @@ struct Geometry {
 // are accumulated as spans so a thumbnail never needs a large source canvas.
 struct Canvas {
     Image &im;
+    std::map<S,Gradient> gradients;
+    double viewWidth{},viewHeight{};
     std::uint64_t remaining = 160000000;
     void charge(std::uint64_t n) {
         need(n <= remaining);
         remaining -= n;
     }
-    void paint(const Paths &paths, Color c, double opacity, bool even) {
+    void paint(const Paths &paths, Color c, double opacity, bool even, S id,const Matrix& matrix) {
         if (!c[3] || opacity <= 0)
             return;
         struct Edge {
@@ -415,6 +488,27 @@ struct Canvas {
         }
         if (edges.empty() || left >= right || top >= bottom)
             return;
+        const Gradient* gradient=nullptr;
+        Matrix mapping;
+        if(!id.empty()){
+            auto entry=gradients.find(id);
+            need(entry!=gradients.end()&&!entry->second.stops.empty());
+            gradient=&entry->second;
+            auto m=matrix;
+            if(!gradient->user){
+                auto back=inverse(matrix);
+                double x=1e10,y=1e10,r=-1e10,b=-1e10;
+                for(auto& path:paths)for(auto v:path){
+                    auto point=back(v);
+                    x=std::min(x,point.x); y=std::min(y,point.y);
+                    r=std::max(r,point.x); b=std::max(b,point.y);
+                }
+                if(r<=x||b<=y)return;
+                m.append({r-x,0,0,b-y,x,y});
+            }
+            m.append(gradient->transform);
+            mapping=inverse(m);
+        }
         int x0 = int(std::floor(std::max(0., left))), x1 = int(std::ceil(std::min(double(im.width), right)));
         int y0 = int(std::floor(std::max(0., top))), y1 = int(std::ceil(std::min(double(im.height), bottom)));
         if (y0 >= y1 || x0 >= x1)
@@ -449,7 +543,10 @@ struct Canvas {
                 }
             }
             auto dst = im.pixels.data() + 4 * (std::size_t(y) * im.width + x0);
+            double px=x0+.5;
             for (unsigned n : coverage) {
+                if(n&&gradient)c=gradient->sample(mapping({px,y+.5}));
+                ++px;
                 unsigned alpha = unsigned(c[3] * opacity * n / 16 + .5);
                 if (alpha) {
                     unsigned tail = dst[3] * (255 - alpha), sum = alpha * 255 + tail;
@@ -462,7 +559,7 @@ struct Canvas {
         }
     }
     void draw(const Geometry &g, const Style &style) {
-        paint(g.paths, style.fill, style.opacity * style.fill_alpha, style.even);
+        paint(g.paths, style.fill, style.opacity * style.fill_alpha, style.even,style.fill_id,style.matrix);
         if (!style.stroke[3] || !style.width)
             return;
         auto &m = style.matrix;
@@ -497,7 +594,7 @@ struct Canvas {
                 }
             }
         }
-        paint(outline, style.stroke, style.opacity * style.stroke_alpha, false);
+        paint(outline, style.stroke, style.opacity * style.stroke_alpha, false,style.stroke_id,style.matrix);
     }
 };
 S name(S &input) {
@@ -700,7 +797,33 @@ struct Timeline {
             else if(anim.get("fill")=="freeze")phase=1;
             else continue;
             active=true;
-            if(kind=="animateMotion"){
+            if(kind=="animateTransform"){
+                need(anim.get("attributeName")=="transform");
+                auto type=anim.get("type");
+                auto vector=[&](S v){
+                    std::array<double,3> args{};
+                    args[0]=number(v);
+                    if(type=="rotate"){
+                        if(!v.empty()){args[1]=number(v);args[2]=number(v);}
+                    }else{
+                        need(type=="translate"||type=="scale");
+                        args[1]=v.empty()?(type=="scale"?args[0]:0):number(v);
+                    }
+                    need(v.empty());
+                    return args;
+                };
+                auto from=vector(anim.get("from")),to=vector(anim.get("to"));
+                for(unsigned j=0;j<3;++j)from[j]+=(to[j]-from[j])*phase;
+                auto [x,y,z]=from;
+                if(type=="translate")transform.append({1,0,0,1,x,y});
+                else if(type=="scale")transform.append({x,0,0,y});
+                else{
+                    auto r=x*pi/180;
+                    transform.append({1,0,0,1,y,z});
+                    transform.append({std::cos(r),std::sin(r),-std::sin(r),std::cos(r)});
+                    transform.append({1,0,0,1,-y,-z});
+                }
+            }else if(kind=="animateMotion"){
                 Geometry route{{},{},vertices};
                 route.path(anim.get("path"));
                 need(route.paths.size()==1&&!route.paths.front().empty());
@@ -738,6 +861,14 @@ struct Timeline {
     }
 };
 } // namespace
+bool has_svg_signature(std::span<const std::uint8_t> bytes) noexcept {
+    if(bytes.size()<4)return false;
+    if(bytes[0]==31&&bytes[1]==139&&bytes[2]==8)return true;
+    S prefix(reinterpret_cast<const char*>(bytes.data()),std::min<size_t>(bytes.size(),4096));
+    take(prefix,"\xef\xbb\xbf");
+    trim(prefix);
+    return prefix.starts_with("<")&&prefix.find("<svg")!=S::npos;
+}
 ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edge, std::uint64_t elapsed, bool* animated) {
     Timeline timeline{double(elapsed),{},false};
     need(bytes.size() <= 8 * 1024 * 1024);
@@ -756,7 +887,8 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
     ExtraImageInfo info;
     unsigned tags = 0, vertices = 200000;
     Image dummy;
-    Canvas canvas{output ? *output : dummy};
+    Canvas canvas{output ? *output : dummy,{}};
+    Gradient* activeGradient=nullptr;
     while (!input.empty()) {
         trim(input);
         if (input.empty())
@@ -779,6 +911,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             need(!stack.empty() && name(input) == stack.back().tag);
             trim(input);
             need(take(input, ">"));
+            if(stack.back().tag=="linearGradient"||stack.back().tag=="radialGradient")activeGradient=nullptr;
             stack.pop_back();
             continue;
         }
@@ -799,6 +932,27 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             continue;
         }
         a.style();
+        if(!stack.empty()){
+            auto parent=stack.back().tag;
+            if(tag=="defs"||tag=="linearGradient"||tag=="radialGradient"){
+                need(!activeGradient&&stack.size()<64&&(parent=="svg"||parent=="g"||parent=="defs"));
+                if(tag!="defs"){
+                    auto id=a.get("id");
+                    need(!leaf&&!id.empty()&&id.size()<=256&&canvas.gradients.size()<1024);
+                    auto [it,ok]=canvas.gradients.try_emplace(id,a,tag=="radialGradient",canvas.viewWidth,canvas.viewHeight);
+                    need(ok);
+                    activeGradient=&it->second;
+                }
+                if(!leaf)stack.push_back({tag,{}});
+                continue;
+            }
+            if(tag=="stop"){
+                need(activeGradient!=nullptr);
+                activeGradient->stop(a);
+                if(!leaf){trim(input);need(take(input,"</stop>"));}
+                continue;
+            }
+        }
         Style style;
         if (stack.empty()) {
             need(info.format.empty() && tag == "svg");
@@ -826,6 +980,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 w = width;
                 h = height;
             }
+            canvas.viewWidth=w;canvas.viewHeight=h;
             if (edge && edge < std::max(width, height)) {
                 double ratio = double(edge) / std::max(width, height);
                 width = std::max(1u, unsigned(width * ratio + .5));
@@ -846,6 +1001,16 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         }
         canvas.charge(timeline.css.size());
         timeline.apply(a,tag,input,leaf,style.matrix,vertices);
+        if(tag!="svg"){
+            for(S key:{"x","x1","x2","cx","rx","width","y","y1","y2","cy","ry","height","r"}){
+                auto v=a.get(key);
+                if(!v.ends_with("%"))continue;
+                bool horizontal=key.starts_with("x")||key.ends_with("x")||key=="width";
+                auto span=key=="r"?std::hypot(canvas.viewWidth,canvas.viewHeight)/std::sqrt(2.):
+                          horizontal?canvas.viewWidth:canvas.viewHeight;
+                a.numeric.emplace_back(key,Gradient::fraction(v)*span);
+            }
+        }
         style.set(a);
         if(tag=="image"&&!style.hidden)embedded(canvas,a,style);
         else if (tag != "g" && tag != "svg" && !style.hidden) {

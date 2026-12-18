@@ -56,7 +56,7 @@ struct Av1VideoFrame {
     struct Motion {
         Av1Displacement mv;
         unsigned char width{}, height{};
-        bool explicit_mv{}, skip{}, blended{}, masked{}, weighted{};
+        bool explicit_mv{}, skip{}, blended{}, masked{}, weighted{}, global{};
         unsigned char second{};
         Av1Displacement mv2{};
     };

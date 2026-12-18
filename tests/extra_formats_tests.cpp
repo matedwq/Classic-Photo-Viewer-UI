@@ -39,6 +39,13 @@ static char *pic[] = {
     bool bad_crc=false;
     try { (void)cpv::decode_image(svgz); } catch(const std::exception&) { bad_crc=true; }
     if(!bad_crc) throw std::runtime_error("SVGZ checksum ignored");
+    expect(text("<svg width='2' height='1'><defs><linearGradient id='paint'>"
+                "<stop stop-color='red'/><stop offset='100%' style='stop-color:blue'/>"
+                "</linearGradient></defs><rect width='100%' height='100%' fill='url(#paint)'/></svg>"),
+           V{64,0,191,255,191,0,64,255});
+    expect(text("<svg width='1' height='1'><radialGradient id='center'>"
+                "<stop stop-color='red'/><stop offset='1' stop-color='blue'/>"
+                "</radialGradient><rect width='1' height='1' fill='url(#center)'/></svg>"),red);
     auto motion=text("<svg width='2' height='1'><rect width='1' height='1' fill='red'>"
                      "<animateMotion path='M0 0L2 0' dur='80ms' repeatCount='indefinite'/></rect></svg>");
     cpv::SvgPlayback playback(motion,cpv::decode_image(motion));

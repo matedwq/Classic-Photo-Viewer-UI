@@ -23,9 +23,10 @@ Format detection uses the input signature, independently of the filename.
   Quattro lower-resolution color planes are interpolated. Color and exposure
   are approximate. Explorer can read bounded camera previews separately.
 - SVG and gzip-compressed SVGZ support selected embedded PNG and JPEG images,
-  simple Latin lettering, motion paths, numeric animations and rotation.
+  simple Latin lettering, linear and centered radial gradients, motion paths,
+  numeric animations and selected transforms.
   No script execution, external resources or general browser layout.
-- JPEG XR adds separate 8-bit alpha, selected tile layouts, orientation
+- JPEG XR adds separate and interleaved 8-bit alpha, selected tile layouts, orientation
   and window cropping.
 
 ### Native format reference
@@ -52,7 +53,7 @@ previews, size-specific SVG rasterization and indexed JPEG XR bands.
 | SVG, SVGZ | Shapes, paths, transforms, flat paint and the subset described above. Stroke caps, joins and group opacity are approximate. |
 | FITS, FIT, FTS | Uncompressed primary arrays, grayscale or three planes. 8/16/32/64-bit integer and 32/64-bit float. Min/max display stretch. |
 | XBM, XPM | X bitmap and XPM2/3 pixmaps with hexadecimal colors, transparency and selected names. |
-| JXR, WDP, HDP | JPEG XR, 8-bit grayscale or 4:4:4 RGB. DC, LP, HP and flexbits. Spatial and indexed frequency ordering, all three overlap modes and uniform quantizers. No interleaved alpha, chroma subsampling or cross-tile overlap. For indexed streams large enough for the requested thumbnail, read only DC or DC plus LP at 1/16 or 1/4 size. |
+| JXR, WDP, HDP | JPEG XR, 8-bit grayscale or 4:4:4 RGB. DC, LP, HP and flexbits. Spatial and indexed frequency ordering, all three overlap modes and uniform quantizers. No chroma subsampling or cross-tile overlap. Interleaved alpha requires matching bands. For indexed streams large enough for the requested thumbnail, read only DC or DC plus LP at 1/16 or 1/4 size. |
 
 These additions cover selected variants. No system image codec or external
 converter is needed. HEIF and AVIF editing and re-encoding are out of scope.
@@ -344,9 +345,8 @@ The viewer plays supported nonfragmented AVIS tracks with synchronized
 alpha, reference frames, compound prediction, overlapped motion compensation
 and local warp. It ignores audio and depth tracks. Limits include 1,024
 samples, 24 Mi pixels across displayed frames and 4 Mi pixels per predictive
-frame. Multiple tiles in a predictive frame, nonidentity global motion,
-segmentation, film grain, complex edits and arbitrary layer graphs remain
-unsupported. If only a poster or the base layer can be decoded, the viewer
+frame. Some forms of predictive resizing, segments forcing prediction, complex edits
+and arbitrary layer graphs remain unsupported. If only a poster or the base layer can be decoded, the viewer
 labels that representation in the title.
 
 Supported presentation modes include additional layered grids, matrix/TRC
@@ -473,7 +473,7 @@ one is available.
 Thumbnail associations cover the supported families and aliases: `.bmp`,
 `.jpg`, `.jpeg`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
 `.tf8`, `.bigtiff`, `.heic`, `.heif`, `.avif`, `.jxl`, `.dng`, `.cr2`, `.cr3`, `.nef`, `.nrw`, `.arw`,
-`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.psd`, `.psb`, `.exr`, `.hdr`, `.tga`, `.dpx` and `.cin`. An extension association does
+`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.srf`, `.x3f`, `.svg`, `.svgz`, `.psd`, `.psb`, `.exr`, `.hdr`, `.tga`, `.dpx` and `.cin`. An extension association does
 not widen the decoder's supported profiles or permit malformed files.
 
 ### Thumbnail admission limits

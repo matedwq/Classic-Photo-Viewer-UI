@@ -20,7 +20,7 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming)
     // large frames, and avoid thread startup for short animations.
     out.frames.resize(parsed.frames.size());
     if(retained>budget){
-        out.source.assign(bytes.begin(),bytes.end());
+        out.source=std::make_shared<const std::vector<std::uint8_t>>(bytes.begin(),bytes.end());
         out.ranges=std::move(parsed.frames);
         for(std::size_t i=0;i<out.ranges.size();++i){
             const auto& f=out.ranges[i];

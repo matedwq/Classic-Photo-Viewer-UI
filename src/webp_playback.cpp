@@ -22,8 +22,24 @@ void WebpPlayback::show(std::size_t index){
         return;
     }
     auto frame=f;
-    frame.image=decode_webp_frame(animation_.source,animation_.ranges.at(index));
+    if(!animation_.source)throw std::runtime_error("WebP missing source");
+    frame.image=upcoming_.valid()?upcoming_.get():decode_webp_frame(*animation_.source,animation_.ranges.at(index));
     canvas_.show(frame);
+    // Only predecode the next independent rectangle. Never dispatch canvas
+    // updates or borrow this object's storage across a move or a window close.
+    auto next=index+1;
+    if(next==animation_.frames.size()){
+        if(animation_.loop_count&&completed_+1>=animation_.loop_count)return;
+        next=0;
+    }
+    const auto range=animation_.ranges.at(next);
+    if(std::uint64_t(range.width)*range.height<=2*1024*1024){
+        try{
+            upcoming_=std::async(std::launch::async,[data=animation_.source,range]{
+                return decode_webp_frame(*data,range);
+            });
+        }catch(const std::system_error&){ /* Thread unavailable. Decode at presentation. */ }
+    }
 }
 bool WebpPlayback::advance(){
     if(finished_)return false;

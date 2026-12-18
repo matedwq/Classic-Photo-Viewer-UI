@@ -693,7 +693,7 @@ try {
         'Added selected Sony SRF and Sigma X3F sensor layouts with camera thumbnails and compressed SVGZ.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
-        'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG supports selected animations and embedded images. JPEG XR supports selected 8-bit streams including separate alpha. Camera color rendering is approximate.'
+        'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG supports selected animations and embedded images. JPEG XR supports selected 8-bit streams including separate and interleaved alpha. Camera color rendering is approximate.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')
         $qualificationText
         ('Source commit: '+$commit)

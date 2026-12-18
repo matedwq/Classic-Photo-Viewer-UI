@@ -1,5 +1,5 @@
 // JPEG XR, ITU-T T.832 (2019), clauses 8, 9 and Annex A.
-// 8-bit monochrome or 4:4:4 RGB, including a separate alpha plane.
+// 8-bit monochrome or 4:4:4 RGB, including separate and interleaved alpha.
 #include "jxr.hpp"
 #include <algorithm>
 #include <array>
@@ -630,269 +630,333 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
     size_t ifd = le(4);
     unsigned count = le(ifd, 2);
     expect(count && count <= 1024);
-    unsigned offset=0,size=0,width=0,height=0,alphaOffset=0,alphaSize=0,orientation=0;
+    unsigned offset = 0, size = 0, width = 0, height = 0, alphaOffset = 0, alphaSize = 0, orientation = 0;
     for (unsigned i = 0; i < count; ++i) {
         size_t p = ifd + 2 + i * 12;
         unsigned tag = le(p, 2);
-        if(tag==0xbc02){
-            expect(le(p+2,2)==4&&le(p+4)==1&&le(p+8)<8);
-            orientation=le(p+8);
+        if (tag == 0xbc02) {
+            expect(le(p + 2, 2) == 4 && le(p + 4) == 1 && le(p + 8) < 8);
+            orientation = le(p + 8);
         }
-        if (tag != 0xbc80 && tag != 0xbc81 && (tag<0xbcc0||tag>0xbcc3))
+        if (tag != 0xbc80 && tag != 0xbc81 && (tag < 0xbcc0 || tag > 0xbcc3))
             continue;
-        unsigned &field = tag == 0xbc80 ? width : tag == 0xbc81 ? height : tag == 0xbcc0 ? offset : tag==0xbcc1?size:tag==0xbcc2?alphaOffset:alphaSize;
+        unsigned &field = tag == 0xbc80   ? width
+                          : tag == 0xbc81 ? height
+                          : tag == 0xbcc0 ? offset
+                          : tag == 0xbcc1 ? size
+                          : tag == 0xbcc2 ? alphaOffset
+                                          : alphaSize;
         expect(!field && le(p + 2, 2) == 4 && le(p + 4) == 1);
         field = le(p + 8);
         expect(field != 0);
     }
-    expect(offset <= file.size() && size <= file.size() - offset && size >= 20 && width && height &&
-           width <= 65536 && height <= 65536 && std::uint64_t(width) * height <= 64 * 1024 * 1024);
-    expect(bool(alphaOffset)==bool(alphaSize));
-    if(alphaOffset){
+    expect(offset <= file.size() && size <= file.size() - offset && size >= 20 && width && height && width <= 65536 &&
+           height <= 65536 && std::uint64_t(width) * height <= 64 * 1024 * 1024);
+    expect(bool(alphaOffset) == bool(alphaSize));
+    if (alphaOffset) {
         // Some encoders put the absolute end position in ALPHA_BYTE_COUNT.
-        if(alphaSize==file.size())alphaSize-=std::min(alphaSize,alphaOffset);
-        expect(alphaOffset>=offset+size&&alphaOffset<=file.size()&&alphaSize>=20&&alphaSize<=file.size()-alphaOffset);
+        if (alphaSize == file.size())
+            alphaSize -= std::min(alphaSize, alphaOffset);
+        expect(alphaOffset >= offset + size && alphaOffset <= file.size() && alphaSize >= 20 &&
+               alphaSize <= file.size() - alphaOffset);
     }
-    auto decode_plane=[&](Bytes stream,bool alpha){
-    const auto size=stream.size();
-    expect(!std::memcmp(stream.data(), "WMPHOTO\0", 8));
-    Bits bits{stream, 64};
-    unsigned reserved=bits.get(8);
-    expect((reserved&0xf7)==0x11);
-    auto options = bits.get(8), word = bits.get(8), fmt = bits.get(8);
-    expect((options&3)!=3&&!(word&0xb)&&(fmt==0x71||fmt==1));
-    expect(!alpha||fmt==1);
-    if(!orientation&&!alpha)orientation=(options>>3)&7;
-    unsigned length = word & 128 ? 16 : 32;
-    expect(bits.get(length) == width - 1 && bits.get(length) == height - 1);
-    unsigned nx=1,ny=1;
-    if(options&128){
-        nx+=bits.get(12);ny+=bits.get(12);
-        expect(nx*ny<=4096&&(options&4)&&((reserved&8)||!(options&3)));
-    }
-    auto starts=[&](unsigned count){
-        std::vector<unsigned> v{0};
-        for(unsigned j=1;j<count;++j){
-            unsigned n=bits.get(length/2);
-            expect(n&&n<=4096);
-            v.push_back(v.back()+n);
+    auto decode_plane = [&](Bytes stream, bool alpha) {
+        const auto size = stream.size();
+        expect(!std::memcmp(stream.data(), "WMPHOTO\0", 8));
+        Bits bits{stream, 64};
+        unsigned reserved = bits.get(8);
+        expect((reserved & 0xf7) == 0x11);
+        auto options = bits.get(8), word = bits.get(8), fmt = bits.get(8);
+        expect((options & 3) != 3 && !(word & 0xa) && (fmt == 0x71 || fmt == 1));
+        const bool interleaved = word & 1;
+        expect(!interleaved || (!alpha && !alphaOffset));
+        expect(!alpha || fmt == 1);
+        if (!orientation && !alpha)
+            orientation = (options >> 3) & 7;
+        unsigned length = word & 128 ? 16 : 32;
+        expect(bits.get(length) == width - 1 && bits.get(length) == height - 1);
+        unsigned nx = 1, ny = 1;
+        if (options & 128) {
+            nx += bits.get(12);
+            ny += bits.get(12);
+            expect(nx * ny <= 4096 && (options & 4) && ((reserved & 8) || !(options & 3)));
         }
-        return v;
-    };
-    auto xs=starts(nx),ys=starts(ny);
-    unsigned leftMargin=0,topMargin=0,extendedW=width,extendedH=height;
-    if(word&32){
-        topMargin=bits.get(6);leftMargin=bits.get(6);
-        extendedH+=topMargin+bits.get(6);extendedW+=leftMargin+bits.get(6);
-        expect(!(extendedW%16||extendedH%16));
-    }
-    expect(xs.back()<(extendedW+15)/16&&ys.back()<(extendedH+15)/16);
-    xs.push_back((extendedW+15)/16);ys.push_back((extendedH+15)/16);
-    bool rgb = fmt == 0x71;
-    expect(bits.get(3) == (rgb ? 3u : 0u));
-    bool scaled = bits.get(1);
-    auto bands = bits.get(4);
-    expect(bands <= 3);
-    // Only the indexed representation permits skipping fine detail.
-    unsigned filter = options & 3;
-    unsigned ratio = edge && ((options & 0x44) == 0x44) ? std::max(width, height) / edge : 0;
-    unsigned step = ratio >= 16 ? 16 : ratio >= 4 ? 4 : 1;
-    if(leftMargin%step||topMargin%step)step=1;
-    bool reduced = step == 16;
-    if (preview)
-        *preview = step != 1;
-    if (rgb)
-        expect(bits.get(8) == 0);
-    expect(bits.get(1));
-    unsigned mode = rgb ? bits.get(2) : 0;
-    expect(mode <= 2);
-    Triple scale{};
-    for (unsigned i = 0; i <= mode; ++i)
-        scale[i] = int(bits.get(8));
-    for (int i = 2; i >= 0; --i)
-        scale[i] = multiplier(scale[std::min(unsigned(i), mode)], scaled, !i);
-    Triple lowScale{}, highScale{};
-    for (unsigned band = 1; band <= 2 && band < 4 - bands; ++band) {
-        expect(bits.get(2) == 1);
-        unsigned type = rgb ? bits.get(2) : 0;
-        expect(type <= 2);
-        Triple quant{};
-        for (unsigned j = 0; j <= type; ++j)
-            quant[j] = bits.get(8);
-        for (unsigned j = 0; j < 3; ++j)
-            (band == 1 ? lowScale : highScale)[j] =
-                multiplier(quant[std::min(type, j)], scaled, band == 2 || j == 0);
-    }
-    bits.align();
-    const unsigned packetCount=(options&64)?4-bands:1;
-    std::vector<unsigned> index(nx*ny*packetCount);
-    if(options&4){
-        expect(bits.get(16)==1);
-        for(auto& pos:index){pos=bits.offset();expect(pos<=size);}
-        expect(!index.front());
-    }
-    auto profile = bits.offset();
-    expect(profile <= size);
-    bits.pos += 8 * size_t(profile);
-    bool frequency = options & 64;
-    const auto packets=stream.subspan(bits.pos/8);
-    unsigned w=(width+step-1)/step,h=(height+step-1)/step;
-    if(image&&!alpha)*image={w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
-    if(image&&alpha)expect(image->width==w&&image->height==h);
-    for(unsigned ty=0;ty<ny;++ty)for(unsigned tx=0;tx<nx;++tx){
-    auto offsets=index.data()+(ty*nx+tx)*packetCount;
-    Bits low{}, high{}, flex{};
-    int trim = bands ? 15 : 0;
-    if (frequency && bands < 3) {
-        expect((options & 4)&&!packets.empty());
-        Bits *cursors[]{&bits, &low, &high, &flex};
-        for (unsigned j = 0; j < 4 - bands; ++j) {
-            if (j == 3 && !offsets[j])
-                break;
-            size_t end = j+1<packetCount&&offsets[j+1]>offsets[j] ? offsets[j + 1] : packets.size();
-            expect(end <= packets.size() && end >= offsets[j] + size_t(4));
-            auto &reader = *cursors[j];
-            reader = Bits{packets.subspan(offsets[j], end - offsets[j])};
-            expect(reader.get(24) == 1);
-            reader.get(8);
-            if (reduced || (step == 4 && j == 1))
-                break;
-            if (j == 3 && (word & 16))
-                trim = reader.get(4);
-        }
-    } else {
-        expect(offsets[0]<packets.size());
-        bits=Bits{packets.subspan(offsets[0])};
-        expect(bits.get(24) == 1);
-        bits.get(8);
-        if (!frequency && (word & 16))
-            trim = bits.get(4);
-    }
-    if (image) {
-        std::vector<Triple> top(xs[tx+1]-xs[tx]);
-        Model luma, chroma;
-        Lowpass lp;
-        Highpass hp;
-        std::vector<Macro> north(top.size());
-        unsigned cols = unsigned(top.size()), rows = ys[ty+1]-ys[ty];
-        unsigned stages = reduced ? 0 : filter;
-        // Pipeline the two transforms and delayed overlap filters. Memory
-        // outside of the destination stays proportional to image width.
-        std::vector<Tile> buffer(cols * (stages + 1));
-        auto row = [&](unsigned i) -> Tile * {
-            return i < rows ? buffer.data() + cols * (i % (stages + 1)) : nullptr;
+        auto starts = [&](unsigned count) {
+            std::vector<unsigned> v{0};
+            for (unsigned j = 1; j < count; ++j) {
+                unsigned n = bits.get(length / 2);
+                expect(n && n <= 4096);
+                v.push_back(v.back() + n);
+            }
+            return v;
         };
-        for (unsigned r = 0; r < rows + stages; ++r) {
-            unsigned y = r * 16;
-            auto line = row(r);
-            Triple prev{}, left{};
-            Macro west{};
-            for (unsigned x = 0; line && x < cols; ++x) {
-                int code = rgb ? flags(bits) : 4 * int(bits.get(1));
-                Triple current{luma.decode(bits, code & 4), 0, 0};
-                if (rgb) {
-                    current[1] = chroma.decode(bits, code & 2);
-                    current[2] = chroma.decode(bits, code & 1);
-                }
-                bool adapt = x % 16 == 0 || x + 1 == top.size();
-                luma.update(240 * bool(code & 4), adapt);
-                chroma.update(120 * (bool(code & 2) + bool(code & 1)), adapt);
-                auto strength = [&](Triple a) {
-                    return 2 * std::abs(a[0] - prev[0]) + std::abs(a[1] - prev[1]) + std::abs(a[2] - prev[2]);
-                };
-                int h = strength(left), v = strength(top[x]);
-                Triple pixels{};
-                for (int i = 0; i < 3; ++i) {
-                    int a = left[i], b = top[x][i];
-                    current[i] += !y ? a : !x ? b : h * 4 < v ? b : v * 4 < h ? a : (a + b) >> 1;
-                    auto value = std::int64_t(current[i]) * scale[i];
-                    expect(std::abs(value) < (1 << 20));
-                    pixels[i] = int(value);
-                }
-                prev = top[x];
-                top[x] = left = current;
-                Macro coeff{};
-                if (!reduced && bands < 3) {
-                    coeff = lp.read((options & 64) ? low : bits, rgb, x, adapt);
-                    bool useWest = x && (!y || v * 4 < h);
-                    bool useNorth = y && (!x || h * 4 < v);
-                    for (unsigned k = 0; k < 3; ++k)
-                        for (unsigned i = 1; i <= 3; ++i) {
-                            if (useWest)
-                                coeff[k][4 * i] += west[k][4 * i];
-                            if (useNorth)
-                                coeff[k][i] += north[x][k][i];
-                        }
-                    for (const auto &ch : coeff)
-                        for (int p : ch)
-                            expect(std::abs(p) < (1 << 17));
-                    north[x] = west = coeff;
-                }
-                Tile &tile = line[x];
-                tile = {};
-                if (step == 1 && bands < 2)
-                    hp.read(tile, frequency ? high : bits, frequency ? flex : bits, trim, rgb, x, y, adapt, coeff,
-                            highScale);
-                for (int k = 0; k < 3; ++k) {
-                    coeff[k][0] = pixels[k];
-                    for (int j = 1; j < 16; ++j) {
-                        auto q = std::int64_t(coeff[k][j]) * lowScale[k];
-                        expect(std::abs(q) < (1 << 17));
-                        coeff[k][j] = int(q);
-                    }
-                    transform(coeff[k]);
-                    for (int j = 0; j < (reduced ? 1 : 16); ++j) {
-                        tile[k][j][0] = coeff[k][j] * (scaled && k ? 2 : 1);
-                    }
-                }
-            }
-            unsigned i = r;
-            if (stages == 2) {
-                if (i <= rows)
-                    overlap<4>(row(i - 1), row(i), cols, rgb ? 3 : 1);
-                if (!i)
-                    continue;
-                --i;
-            }
-            if (auto ready = row(i)) {
-                for (unsigned x = 0; x < cols; ++x)
-                    for (int k = 0; k < (rgb ? 3 : 1); ++k)
-                        for (int j = 0; j < (reduced ? 1 : 16); ++j) {
-                            auto &data = ready[x][k][j];
-                            expect(std::abs(data[0]) < (1 << 23));
-                            transform(data);
-                            if (stages)
-                                for (int p : data)
-                                    expect(std::abs(p) < (1 << 22));
-                        }
-            }
-            if (stages) {
-                overlap<16>(row(i - 1), row(i), cols, rgb ? 3 : 1);
-                if (!i)
-                    continue;
-                --i;
-            }
-            for (unsigned x = 0; x < cols; ++x)
-                block(*image,(xs[tx]+x)*16/step,(ys[ty]+i)*16/step,row(i)[x],scaled,step,alpha,leftMargin/step,topMargin/step);
+        auto xs = starts(nx), ys = starts(ny);
+        unsigned leftMargin = 0, topMargin = 0, extendedW = width, extendedH = height;
+        if (word & 32) {
+            topMargin = bits.get(6);
+            leftMargin = bits.get(6);
+            extendedH += topMargin + bits.get(6);
+            extendedW += leftMargin + bits.get(6);
+            expect(!(extendedW % 16 || extendedH % 16));
         }
-    }
-    }
+        expect(xs.back() < (extendedW + 15) / 16 && ys.back() < (extendedH + 15) / 16);
+        xs.push_back((extendedW + 15) / 16);
+        ys.push_back((extendedH + 15) / 16);
+        // Only the indexed representation permits skipping fine detail.
+        unsigned filter = options & 3;
+        unsigned ratio = edge && ((options & 0x44) == 0x44) ? std::max(width, height) / edge : 0;
+        unsigned step = ratio >= 16 ? 16 : ratio >= 4 ? 4 : 1;
+        if (leftMargin % step || topMargin % step)
+            step = 1;
+        bool reduced = step == 16;
+        if (preview)
+            *preview = step != 1;
+        // T.832 8.2. Interleaved planes share packet cursors but have their
+        // own quantizers, predictors, entropy models and overlap rows.
+        struct Parameters {
+            bool rgb{}, scaled{};
+            unsigned bands{};
+            Triple scale{}, lowScale{}, highScale{};
+        };
+        Parameters params[2]{};
+        const unsigned planes = interleaved ? 2 : 1;
+        for (unsigned plane = 0; plane < planes; ++plane) {
+
+            auto &[rgb, scaled, bands, scale, lowScale, highScale] = params[plane];
+            rgb = !plane && fmt == 0x71;
+            expect(bits.get(3) == (rgb ? 3u : 0u));
+            scaled = bits.get(1);
+            bands = bits.get(4);
+            expect(bands <= 3);
+            if (rgb)
+                expect(bits.get(8) == 0);
+            expect(bits.get(1));
+            unsigned mode = rgb ? bits.get(2) : 0;
+            expect(mode <= 2);
+
+            for (unsigned i = 0; i <= mode; ++i)
+                scale[i] = int(bits.get(8));
+            for (int i = 2; i >= 0; --i)
+                scale[i] = multiplier(scale[std::min(unsigned(i), mode)], scaled, !i);
+
+            for (unsigned band = 1; band <= 2 && band < 4 - bands; ++band) {
+                expect(bits.get(2) == 1);
+                unsigned type = rgb ? bits.get(2) : 0;
+                expect(type <= 2);
+                Triple quant{};
+                for (unsigned j = 0; j <= type; ++j)
+                    quant[j] = bits.get(8);
+                for (unsigned j = 0; j < 3; ++j)
+                    (band == 1 ? lowScale : highScale)[j] =
+                        multiplier(quant[std::min(type, j)], scaled, band == 2 || j == 0);
+            }
+            bits.align();
+        }
+        const unsigned bands = params[0].bands;
+        expect(!interleaved || params[1].bands == bands);
+        const unsigned packetCount = (options & 64) ? 4 - bands : 1;
+        std::vector<unsigned> index(nx * ny * packetCount);
+        if (options & 4) {
+            expect(bits.get(16) == 1);
+            for (auto &pos : index) {
+                pos = bits.offset();
+                expect(pos <= size);
+            }
+            expect(!index.front());
+        }
+        auto profile = bits.offset();
+        expect(bits.pos / 8 <= size && profile <= size - bits.pos / 8);
+        bits.pos += 8 * size_t(profile);
+        bool frequency = options & 64;
+        const auto packets = stream.subspan(bits.pos / 8);
+        unsigned w = (width + step - 1) / step, h = (height + step - 1) / step;
+        if (image && !alpha)
+            *image = {w, h, std::vector<std::uint8_t>(std::size_t(w) * h * 4)};
+        if (image && alpha)
+            expect(image->width == w && image->height == h);
+        for (unsigned ty = 0; ty < ny; ++ty)
+            for (unsigned tx = 0; tx < nx; ++tx) {
+                auto offsets = index.data() + (ty * nx + tx) * packetCount;
+                Bits low{}, high{}, flex{};
+                int trim = bands ? 15 : 0;
+                if (frequency && bands < 3) {
+                    expect((options & 4) && !packets.empty());
+                    Bits *cursors[]{&bits, &low, &high, &flex};
+                    for (unsigned j = 0; j < 4 - bands; ++j) {
+                        if (j == 3 && !offsets[j])
+                            break;
+                        size_t end =
+                            j + 1 < packetCount && offsets[j + 1] > offsets[j] ? offsets[j + 1] : packets.size();
+                        expect(end <= packets.size() && end >= offsets[j] + size_t(4));
+                        auto &reader = *cursors[j];
+                        reader = Bits{packets.subspan(offsets[j], end - offsets[j])};
+                        expect(reader.get(24) == 1);
+                        reader.get(8);
+                        if (reduced || (step == 4 && j == 1))
+                            break;
+                        if (j == 3 && (word & 16))
+                            trim = reader.get(4);
+                    }
+                } else {
+                    expect(offsets[0] < packets.size());
+                    bits = Bits{packets.subspan(offsets[0])};
+                    expect(bits.get(24) == 1);
+                    bits.get(8);
+                    if (!frequency && (word & 16))
+                        trim = bits.get(4);
+                }
+                if (image) {
+                    unsigned cols = xs[tx + 1] - xs[tx], rows = ys[ty + 1] - ys[ty];
+                    unsigned stages = reduced ? 0 : filter;
+                    struct Plane {
+                        std::vector<Triple> top;
+                        Model luma, chroma;
+                        Lowpass lp;
+                        Highpass hp;
+                        std::vector<Macro> north;
+                        std::vector<Tile> buffer;
+                        Triple prev{}, left{};
+                        Macro west{};
+                    };
+                    Plane state[2]{};
+                    for (unsigned k = 0; k < planes; ++k) {
+                        state[k].top.resize(cols);
+                        state[k].north.resize(cols);
+                        state[k].buffer.resize(cols * (stages + 1));
+                    }
+                    auto lineAt = [&](unsigned plane, unsigned i) -> Tile * {
+                        return i < rows ? state[plane].buffer.data() + cols * (i % (stages + 1)) : nullptr;
+                    };
+                    for (unsigned r = 0; r < rows + stages; ++r) {
+                        unsigned y = r * 16;
+                        for (unsigned x = 0; r < rows && x < cols; ++x) {
+                            for (unsigned plane = 0; plane < planes; ++plane) {
+                                auto &[top, luma, chroma, lp, hp, north, buffer, prev, left, west] = state[plane];
+                                auto &[rgb, scaled, planeBands, scale, lowScale, highScale] = params[plane];
+                                if (!x) {
+                                    prev = {};
+                                    left = {};
+                                    west = {};
+                                }
+                                auto line = lineAt(plane, r);
+                                int code = rgb ? flags(bits) : 4 * int(bits.get(1));
+                                Triple current{luma.decode(bits, code & 4), 0, 0};
+                                if (rgb) {
+                                    current[1] = chroma.decode(bits, code & 2);
+                                    current[2] = chroma.decode(bits, code & 1);
+                                }
+                                bool adapt = x % 16 == 0 || x + 1 == top.size();
+                                luma.update(240 * bool(code & 4), adapt);
+                                chroma.update(120 * (bool(code & 2) + bool(code & 1)), adapt);
+                                auto strength = [&](Triple a) {
+                                    return 2 * std::abs(a[0] - prev[0]) + std::abs(a[1] - prev[1]) +
+                                           std::abs(a[2] - prev[2]);
+                                };
+                                int h = strength(left), v = strength(top[x]);
+                                Triple pixels{};
+                                for (int i = 0; i < 3; ++i) {
+                                    int a = left[i], b = top[x][i];
+                                    current[i] += !y ? a : !x ? b : h * 4 < v ? b : v * 4 < h ? a : (a + b) >> 1;
+                                    auto value = std::int64_t(current[i]) * scale[i];
+                                    expect(std::abs(value) < (1 << 20));
+                                    pixels[i] = int(value);
+                                }
+                                prev = top[x];
+                                top[x] = left = current;
+                                Macro coeff{};
+                                if (!reduced && bands < 3) {
+                                    coeff = lp.read((options & 64) ? low : bits, rgb, x, adapt);
+                                    bool useWest = x && (!y || v * 4 < h);
+                                    bool useNorth = y && (!x || h * 4 < v);
+                                    for (unsigned k = 0; k < 3; ++k)
+                                        for (unsigned i = 1; i <= 3; ++i) {
+                                            if (useWest)
+                                                coeff[k][4 * i] += west[k][4 * i];
+                                            if (useNorth)
+                                                coeff[k][i] += north[x][k][i];
+                                        }
+                                    for (const auto &ch : coeff)
+                                        for (int p : ch)
+                                            expect(std::abs(p) < (1 << 17));
+                                    north[x] = west = coeff;
+                                }
+                                Tile &tile = line[x];
+                                tile = {};
+                                if (step == 1 && bands < 2)
+                                    hp.read(tile, frequency ? high : bits, frequency ? flex : bits, trim, rgb, x, y,
+                                            adapt, coeff, highScale);
+                                for (int k = 0; k < 3; ++k) {
+                                    coeff[k][0] = pixels[k];
+                                    for (int j = 1; j < 16; ++j) {
+                                        auto q = std::int64_t(coeff[k][j]) * lowScale[k];
+                                        expect(std::abs(q) < (1 << 17));
+                                        coeff[k][j] = int(q);
+                                    }
+                                    transform(coeff[k]);
+                                    for (int j = 0; j < (reduced ? 1 : 16); ++j) {
+                                        tile[k][j][0] = coeff[k][j] * (scaled && k ? 2 : 1);
+                                    }
+                                }
+                            }
+                        }
+                        for (unsigned plane = 0; plane < planes; ++plane) {
+                            auto row = [&](unsigned i) { return lineAt(plane, i); };
+                            auto rgb = params[plane].rgb;
+                            auto scaled = params[plane].scaled;
+                            unsigned i = r;
+                            if (stages == 2) {
+                                if (i <= rows)
+                                    overlap<4>(row(i - 1), row(i), cols, rgb ? 3 : 1);
+                                if (!i)
+                                    continue;
+                                --i;
+                            }
+                            if (auto ready = row(i)) {
+                                for (unsigned x = 0; x < cols; ++x)
+                                    for (int k = 0; k < (rgb ? 3 : 1); ++k)
+                                        for (int j = 0; j < (reduced ? 1 : 16); ++j) {
+                                            auto &data = ready[x][k][j];
+                                            expect(std::abs(data[0]) < (1 << 23));
+                                            transform(data);
+                                            if (stages)
+                                                for (int p : data)
+                                                    expect(std::abs(p) < (1 << 22));
+                                        }
+                            }
+                            if (stages) {
+                                overlap<16>(row(i - 1), row(i), cols, rgb ? 3 : 1);
+                                if (!i)
+                                    continue;
+                                --i;
+                            }
+                            for (unsigned x = 0; x < cols; ++x)
+                                block(*image, (xs[tx] + x) * 16 / step, (ys[ty] + i) * 16 / step, row(i)[x], scaled,
+                                      step, alpha || plane, leftMargin / step, topMargin / step);
+                        }
+                    }
+                }
+            }
     };
-    decode_plane(file.subspan(offset,size),false);
-    if(alphaOffset)decode_plane(file.subspan(alphaOffset,alphaSize),true);
-    if(orientation&&image){
-        const unsigned w=image->width,h=image->height;
-        const bool rotate=orientation&4;
-        Image dst{rotate?h:w,rotate?w:h,std::vector<std::uint8_t>(image->pixels.size())};
-        for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
-            unsigned u=rotate?h-1-y:x,v=rotate?x:y;
-            if(orientation&2)u=dst.width-1-u;
-            if(orientation&1)v=dst.height-1-v;
-            std::copy_n(image->pixels.data()+4*(y*w+x),4,dst.pixels.data()+4*(v*dst.width+u));
-        }
-        *image=std::move(dst);
+    decode_plane(file.subspan(offset, size), false);
+    if (alphaOffset)
+        decode_plane(file.subspan(alphaOffset, alphaSize), true);
+    if (orientation && image) {
+        const unsigned w = image->width, h = image->height;
+        const bool rotate = orientation & 4;
+        Image dst{rotate ? h : w, rotate ? w : h, std::vector<std::uint8_t>(image->pixels.size())};
+        for (unsigned y = 0; y < h; ++y)
+            for (unsigned x = 0; x < w; ++x) {
+                unsigned u = rotate ? h - 1 - y : x, v = rotate ? x : y;
+                if (orientation & 2)
+                    u = dst.width - 1 - u;
+                if (orientation & 1)
+                    v = dst.height - 1 - v;
+                std::copy_n(image->pixels.data() + 4 * (y * w + x), 4, dst.pixels.data() + 4 * (v * dst.width + u));
+            }
+        *image = std::move(dst);
     }
-    if(orientation&4)std::swap(width,height);
+    if (orientation & 4)
+        std::swap(width, height);
     return {"JXR", width, height};
 }
 } // namespace cpv

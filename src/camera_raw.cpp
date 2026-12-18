@@ -599,12 +599,12 @@ struct Layout{
             info.depth=s.depth=14;info.work_pixels=s.width*s.height;
             info.crop_width=s.w=3287;info.crop_height=s.h=2460;
             s.x=s.left=6;s.right=s.x+s.w;s.bottom=s.h;
-            // RGBE. Keep the emerald channel's own black level and
-            // approximate its response as a second green for rendering.
+            // The two green sites on the RGBE array have different spectral
+            // responses. Match the emerald gain before interpolation.
             s.pattern={1,0,2,1};s.black_w=s.black_h=2;
-            s.black={492,558,491,621};s.white.fill(16368);
-            s.camera.matrix=true;
-            s.camera.color[0]={.7924,-.191,-.0777,-.7734,1.343,.32395,-.1517,.2199,.6818};
+            s.black={492,495,491,496};
+            s.white.fill(16368);
+            s.emerald_gain=1.26;
             if(dir.next)preview(Ifd(file,dir.next,info.entries));
             p.stream=b;
             return;

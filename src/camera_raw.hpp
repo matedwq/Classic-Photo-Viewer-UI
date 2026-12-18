@@ -8,7 +8,7 @@ struct CameraInfo : RawInfo {
     std::string_view format,model;
     std::span<const std::uint8_t> small_preview;
     std::span<const std::uint8_t> rgb_preview;
-    unsigned rgb_width{},rgb_height{},rgb_orientation{};
+    unsigned rgb_width{},rgb_height{},rgb_orientation{},rgb_stride{};
     unsigned reduced_width{},reduced_height{};
     bool xtrans=false,super_ccd=false;
 };

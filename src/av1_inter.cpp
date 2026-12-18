@@ -500,6 +500,12 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
             return;
         auto mv = at(row, col) == ref ? n.mv : n.mv2;
         auto other = pair ? n.mv2 : Av1Displacement{};
+        // A spatial GLOBALMV candidate refers to the current block center,
+        // not the center at which the neighboring block was predicted.
+        if (n.global && (pair || std::min(n.width, n.height) >= 2)) {
+            if (loop.global[ref - 1].type > 1) mv = gm;
+            if (pair && loop.global[cell.second - 1].type > 1) other = gm2;
+        }
         found_new |= n.explicit_mv;
         match = true;
         insert(mv, other, weight);
@@ -659,7 +665,7 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
     bool second_new = pair && (mode == 2 || mode == 4 || mode == 7);
     cell.explicit_mv = first_new || second_new;
     const bool global = pair ? mode == 6 : !cell.explicit_mv && !d.symbol(bank.zero[temporal && !candidate]);
-    p.global_mv = global;
+    p.global_mv = cell.global = global;
     bool globalWarp=global&&group&&!integer&&
         (loop.global[ref-1].type>1||(pair&&loop.global[cell.second-1].type>1));
     if(global){
@@ -761,7 +767,10 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
     }
     save();
     if (filter == 4) {
-        if (!p.skip_mode && !p.warp.selected && !globalWarp) {
+        // AV1 5.11.23. An identity global model also omits the selector.
+        const bool translated = loop.global[ref - 1].type == 1 ||
+                                (pair && loop.global[cell.second - 1].type == 1);
+        if (!p.skip_mode && (!p.warp.selected || global) && (!global || !group || translated)) {
             const size_t origin = size_t(y) * f.mi_cols + x;
             for (unsigned dir = 0; dir <= s.dual_filter; ++dir) {
                 unsigned a = (u == ref || u2 == ref) ? filters[origin - f.mi_cols][dir] : 3;
@@ -1095,13 +1104,13 @@ void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const 
         q.interpolation = p.interpolation;
         std::array<int, 4096> a, b;
         q.warp=p.warp2;
-        auto predict_pair=[&](const Av1LeafPrefix& leaf,int* out){
-            if(leaf.warp.selected&&leaf.warp.valid&&width>=8&&height>=8)
-                av1_warp_predict(s,leaf,t,dst,out);
-            else predict(s,f,leaf,t,dst,width,height,out);
+        auto predict_pair=[&](const Av1LeafPrefix& leaf,const Av1ResidualTx& tx,unsigned w,unsigned h,int* out){
+            if(leaf.warp.selected&&leaf.warp.valid&&w>=8&&h>=8)
+                av1_warp_predict(s,leaf,tx,dst,out);
+            else predict(s,f,leaf,tx,dst,w,h,out);
         };
-        predict_pair(p,a.data());
-        predict_pair(q,b.data());
+        predict_pair(p,t,width,height,a.data());
+        predict_pair(q,t,width,height,b.data());
         auto shape = av1_coeff_geometry(t.size);
         unsigned bw = g.width * 4, bh = g.height * 4;
         unsigned x0 = t.col * 4 - (g.col * 4 >> sx), y0 = t.row * 4 - (g.row * 4 >> sy);
@@ -1132,8 +1141,8 @@ void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const 
                 for (unsigned x = 0; x < (shape.width << sx); x += 4) {
                     Av1ResidualTx sub{0, (t.row << sy) + y / 4, (t.col << sx) + x / 4, 0, 4, 4, bw, bh};
                     int l[16], r[16];
-                    predict(s, f, p, sub, dst, bw, bh, l);
-                    predict(s, f, q, sub, dst, bw, bh, r);
+                    predict_pair(p, sub, bw, bh, l);
+                    predict_pair(q, sub, bw, bh, r);
                     for (unsigned j = 0; j < 16; ++j)
                         sums[((y + j / 4) >> sy) * shape.width + ((x + j % 4) >> sx)] += difference(l[j] - r[j]);
                 }

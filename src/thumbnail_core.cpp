@@ -205,6 +205,7 @@ std::vector<std::uint8_t> x3f_preview(ThumbnailInputStream& stream,std::size_t s
     auto entries=read(offset+12,count*12);
     Buffer out=read(0,64),directory;
     unsigned raw=0,previews=0;
+    bool large=false;
     for(unsigned j=0;j<count;++j){
         auto pos=get(entries,12*j),n=get(entries,12*j+4);
         check(pos>=64&&pos<=offset&&n<=offset-pos);
@@ -213,7 +214,10 @@ std::vector<std::uint8_t> x3f_preview(ThumbnailInputStream& stream,std::size_t s
         if(get(header,0)!=0x69434553)continue;
         auto type=get(header,8),format=get(header,12);
         if(type==1||type==3){check(!raw&&n>28);++raw;n=29;}
-        else if(type==2&&(format==18||format==25)){check(++previews<=4);}
+        else if(type==2&&(format==18||format==25||format==3)){
+            check(++previews<=4);
+            large|=format==18&&std::max(get(header,16),get(header,20))>=1024;
+        }
         else continue;
         put(directory,unsigned(out.size()));put(directory,n);put(directory,get(entries,12*j+8));
         out.insert(out.end(),header.begin(),header.end());
@@ -222,6 +226,7 @@ std::vector<std::uint8_t> x3f_preview(ThumbnailInputStream& stream,std::size_t s
             out.insert(out.end(),preview.begin(),preview.end());
         }
     }
+    if(!large&&size<=limits.input_bytes)return {};
     check(raw&&previews);
     unsigned end=unsigned(out.size());
     put(out,0x64434553);put(out,get(head,4));put(out,raw+previews);
@@ -296,6 +301,12 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
             fail(ThumbnailFailure::stream,"Thumbnail stream invalid read count or no progress");
         if(got.bytes>remaining)
             fail(known?ThumbnailFailure::stream:ThumbnailFailure::budget,"Thumbnail stream length changed or input budget exceeded");
+        if(bytes.empty()&&known&&advertised>8*1024*1024&&got.bytes>=4&&!got.end&&
+           chunk[0]=='F'&&chunk[1]=='O'&&chunk[2]=='V'&&chunk[3]=='b'&&stream.seek(advertised-4)){
+            auto compact=x3f_preview(stream,static_cast<std::size_t>(advertised),limits,cancellation);
+            if(!compact.empty())return compact;
+            if(!stream.seek(got.bytes))fail(ThumbnailFailure::stream,"X3F stream position");
+        }
         bytes.insert(bytes.end(),chunk.begin(),chunk.begin()+static_cast<std::ptrdiff_t>(got.bytes));
         if(got.end){
             if(known&&bytes.size()!=advertised)fail(ThumbnailFailure::stream,"Thumbnail stream ended before advertised length");
