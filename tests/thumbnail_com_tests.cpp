@@ -171,7 +171,7 @@ int wmain(int argc,wchar_t** argv){try{
         check(raster.width==3&&raster.height==2,"successful short reads");
         const auto reads=counts.reads.load();
         run([](Stream& s){s.huge=true;},HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE),bmp);
-        check(counts.reads.load()==reads,"oversized Stat rejected before Read");
+        check(counts.reads.load()==reads+1,"oversized non-CR2 rejected after signature");
         run([](Stream& s){s.zero_progress=true;},STG_E_READFAULT,bmp);
         run([](Stream& s){s.fail_read=true;},STG_E_ACCESSDENIED,bmp);
         run([](Stream& s){s.fail_seek=true;},STG_E_SEEKERROR,bmp);

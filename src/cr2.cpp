@@ -72,6 +72,7 @@ struct Profile {
     unsigned black,white;
     std::array<unsigned,4> phase;
     raw::Matrix matrix;
+    bool pairedSlices=false;
 };
 // Nominal XYZ-to-camera coefficients, checked against the independent
 // reference metadata. CFA phases refer to physical sensor (0,0).
@@ -86,6 +87,7 @@ struct Layout {
     RawInfo info{};
     raw::Sensor sensor;
     unsigned full{},span{},tail{},components{};
+    bool paired{};
     Bytes stream;
     explicit Layout(Bytes b){
         check(has_cr2_signature(b)&&b.size()<=256u*1024*1024);
@@ -132,6 +134,7 @@ struct Layout {
         else {full=le(slices,0);span=le(slices,2);tail=le(slices,4);}
         check(full<=32&&(!full||span)&&tail&&span%model->components==0&&tail%model->components==0);
         check(full*span+tail==s.width);
+        paired=components==4&&(!full||model->pairedSlices);
         stream=part(b,rawDir.number(273),rawDir.number(279));
         check(stream.size()>=4&&stream[0]==255&&stream[1]==216&&stream[stream.size()-2]==255&&stream.back()==217);
         info.width=s.width;info.height=s.height;info.depth=s.depth;info.channels=1;info.bayer=true;
@@ -149,7 +152,6 @@ struct Layout {
     raw::Sensor decode(){
         auto& s=sensor;
         // Dual-row SOF3 frames store two consecutive sensor lines per scanline.
-        bool paired=components==4&&(!full||s.width==6880);
         check(!paired||s.height%2==0);
         auto data=raw::lossless_jpeg(stream,s.width*(paired?2:1),s.height/(paired?2:1),s.depth,false,components);
         if(!full){s.samples=std::move(data);return std::move(s);}
@@ -175,6 +177,16 @@ struct Layout {
 }
 bool has_cr2_signature(Bytes b)noexcept{
     return b.size()>=16&&std::equal(signature.begin(),signature.end(),b.begin());
+}
+std::uint64_t cr2_preview_end(Bytes header){
+    check(has_cr2_signature(header));
+    unsigned entries=0;
+    Directory main(header,16,entries);
+    main.text(271,"Canon");
+    check(main.number(259,3)==6);
+    const auto offset=main.number(273),size=main.number(279);
+    check(offset>=22+12*entries&&size>=4);
+    return std::uint64_t(offset)+size;
 }
 RawInfo cr2_info(Bytes b){return Layout(b).info;}
 raw::Sensor raw::unpack_cr2(Bytes b){return Layout(b).decode();}

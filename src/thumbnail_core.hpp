@@ -64,7 +64,9 @@ public:
     virtual ThumbnailReadResult read(std::span<std::uint8_t> output)=0;
 };
 // Reads the supplied stream only. A lying size/count, no-progress read, early
-// EOF, growing stream, or extra data beyond the budget fails explicitly.
+// EOF, growing stream, or extra data beyond the budget fails explicitly
+// for full snapshots. Known oversized CR2 files allow a bounded prefix
+// through the camera JPEG. The unselected sensor stream is never requested.
 std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
     const ThumbnailLimits& limits={},ThumbnailCancellation cancellation={});
 } // namespace cpv

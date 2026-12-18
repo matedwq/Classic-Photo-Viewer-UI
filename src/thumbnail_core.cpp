@@ -1,4 +1,5 @@
 #include "thumbnail_core.hpp"
+#include "cr2.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -113,7 +114,36 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
         fail(ThumbnailFailure::budget,"Thumbnail input limit");
     std::uint64_t advertised=0;
     const bool known=stream.length(advertised);
-    if(known&&advertised>limits.input_bytes)fail(ThumbnailFailure::budget,"Thumbnail stream exceeds input limit");
+    if(known&&advertised>limits.input_bytes){
+        // Large Canon files store the JPEG before the sensor stream. Select
+        // just that prefix. Keep the default allocation and nested STA caps.
+        if(limits.input_bytes!=64ULL*1024*1024||advertised>256ULL*1024*1024)
+            fail(ThumbnailFailure::budget,"Thumbnail stream exceeds input limit");
+        stream.rewind();
+        std::vector<std::uint8_t> prefix;
+        auto read_to=[&](std::size_t end){
+            auto pos=prefix.size();
+            prefix.resize(end);
+            while(pos<end){
+                cancellation.check();
+                auto want=std::min<std::size_t>(65536,end-pos);
+                auto got=stream.read(std::span(prefix).subspan(pos,want));
+                if(!got.bytes||got.bytes>want||got.end)
+                    fail(ThumbnailFailure::stream,"Invalid thumbnail prefix read");
+                pos+=got.bytes;
+            }
+        };
+        read_to(16);
+        if(!has_cr2_signature(prefix))fail(ThumbnailFailure::budget,"Thumbnail stream exceeds input limit");
+        read_to(65536);
+        std::uint64_t end;
+        try{end=cr2_preview_end(prefix);}
+        catch(const std::runtime_error&){fail(ThumbnailFailure::invalid,"Invalid CR2 preview directory");}
+        if(end>limits.input_bytes)fail(ThumbnailFailure::budget,"CR2 preview exceeds input limit");
+        if(end>prefix.size())read_to(static_cast<std::size_t>(end));
+        cancellation.check();
+        return prefix;
+    }
     stream.rewind();
     std::vector<std::uint8_t> bytes;
     if(known)bytes.reserve(static_cast<std::size_t>(advertised));

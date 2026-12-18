@@ -92,6 +92,22 @@ void real(const std::filesystem::path& input,const std::filesystem::path& output
     write("display.bgra",img.pixels);
     auto props=cpv::inspect_image_properties(b,{},img.width,img.height).copy_all();
     require(props.find("CR2")!=std::string::npos&&props.find("Canon EOS")!=std::string::npos,"camera properties");
+    if(b.size()>cpv::ThumbnailLimits{}.input_bytes){
+        struct Stream final:cpv::ThumbnailInputStream {
+            std::span<const std::uint8_t> data;
+            std::size_t pos{};
+            bool length(std::uint64_t& n)override{n=data.size();return true;}
+            void rewind()override{pos=0;}
+            cpv::ThumbnailReadResult read(std::span<std::uint8_t> out)override{
+                auto n=std::min({out.size(),data.size()-pos,std::size_t(997)});
+                std::copy_n(data.data()+pos,n,out.data());pos+=n;return {n,pos==data.size()};
+            }
+        } stream;
+        stream.data=b;
+        auto prefix=cpv::read_thumbnail_input(stream);
+        require(stream.pos==cpv::cr2_preview_end(b)&&prefix.size()==stream.pos,"bounded CR2 input");
+        b=std::move(prefix);
+    }
     for(unsigned edge:{96u,256u,512u}){
         auto t=cpv::decode_thumbnail(b,edge);
         require(t.info.path=="cr2-jpeg-preview"&&t.bitmap.width==edge&&!t.bitmap.has_alpha,"embedded thumbnail");

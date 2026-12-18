@@ -132,7 +132,7 @@ jobs:
       shell: powershell
       working-directory: ${{ env.CPV_SOURCE }}
       run: |
-        python tests/cr2_reference.py build/Release/cr2_tests.exe build/canon
+        python tests/cr2_reference.py build/Release/cr2_tests.exe build/canon --com
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         & .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoViewer.exe -ExpectedVersion '0.0.8.1' -Report .\build\viewer-pe.json
         if (!$?) { throw 'Viewer PE verification failed' }

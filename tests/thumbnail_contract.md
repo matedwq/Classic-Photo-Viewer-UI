@@ -41,7 +41,7 @@ section and releases it with `DeleteObject`.
 
 | Control | Limit / behavior |
 | --- | --- |
-| Encoded stream | 64 MiB; advertised oversize rejected before reading; unknown lengths bounded while reading |
+| Encoded stream | 64 MiB read budget. Known 64–256 MiB inputs over budget get a 16-byte signature check and only CR2 can continue through a bounded primary JPEG prefix. Larger inputs rejected before reading. Unknown lengths bounded while reading |
 | Decoded selected image/canvas | 16 Mi pixels; source axis at most 65,536 |
 | Coded JPEG or unselected master metadata | 64 Mi pixels; useful only when reduction/preview avoids a large selected raster |
 | JPEG reduction | Shared native entropy/color path; IDCT denominators 1, 2, 4 or 8 |

@@ -14,6 +14,9 @@ Format detection uses the input signature, independently of the filename.
 
 ### Changes in 0.0.8.1
 
+- Canon EOS 5DS and 5DS R full-resolution 14-bit CR2. For large CR2
+  streams with known size up to 256 MiB, Explorer can read just the
+  prefix containing the primary JPEG within the existing 64 MiB budget.
 - Nikon D3 support for 12- and 14-bit NEF. Explorer can use a smaller
   embedded Nikon JPEG for suitable thumbnail sizes. The optional provider
   also registers on Classic Photo Viewer’s file class. Setup keeps existing
@@ -350,7 +353,7 @@ Thumbnail extraction uses tighter admission limits than full viewing:
 
 | Control | Limit |
 | --- | --- |
-| Encoded input stream | 64 MiB |
+| Encoded bytes read | 64 MiB (including CR2 preview prefixes) |
 | Selected decoded image or canvas | 16 Mi pixels, with either axis at most 65,536 |
 | Coded JPEG or an unselected primary described by metadata | 64 Mi pixels; reduction or a suitable preview must still satisfy the selected-raster limit |
 | Cumulative decode work | 256 Mi pixel work units, including progressive scans and selected item dependencies |
