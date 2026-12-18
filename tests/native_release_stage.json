@@ -1,31 +1,31 @@
 {
   "schema": 1,
-  "stage": "P4.2.1",
-  "version": "0.0.8.1",
+  "stage": "P4.2.2",
+  "version": "0.0.8.2",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.0.8",
-    "stable_commit": "b04cea1eefbe4e9cbb7532eb737557403521e3e147fe5a7dd7b1bb82631d0d96",
-    "full_run": 50127825474,
-    "publication_run": 50140889165
+    "version": "0.0.8.1",
+    "stable_commit": "9cffd63024367335b22f75a72d91baba7e139c5557669200deb52dbce52f5906",
+    "full_run": 50212304093,
+    "publication_run": 50223751586
   },
-  "scope": "Native image compatibility, Canon 5DS and Nikon D3, camera previews and thumbnail fixes",
+  "scope": "Native camera development, CRX thumbnails and partial GIF, WebP and PNG recovery",
   "next_stage": {
     "version": "0.0.9",
     "feature": "P4.3 Professional formats",
     "status": "scope pending owner approval"
   },
-  "focused_revision": "5c4347ccd5052db25fea23df3d4f678481815af3ae579c21ec30d540ae8f1d86",
-  "focused_run": 50212304145,
+  "focused_revision": "a076939fe0d05132c7746bbb2f0c3b938f9edfb7925cfaeff82220a09d2dfb86",
+  "focused_run": 50234329397,
   "focused_status": "PASS",
-  "full_revision": "5c4347ccd5052db25fea23df3d4f678481815af3ae579c21ec30d540ae8f1d86",
-  "full_run": 50212304093,
-  "independent_audit_run": 50223608292,
-  "publication_run": 50223751586,
-  "stable_commit": "9cffd63024367335b22f75a72d91baba7e139c5557669200deb52dbce52f5906",
-  "stable_tree": "53004789e98c2efa9c1a504220095f61c13519f136645013dfbc37b4962ca9fe",
-  "source_manifest_sha256": "68152b2d346db0a385858d13f82fb65d1d74ecb432634c1da502d71a2cf29e17",
-  "source_files": 347,
+  "full_revision": "a076939fe0d05132c7746bbb2f0c3b938f9edfb7925cfaeff82220a09d2dfb86",
+  "full_run": 50234329322,
+  "independent_audit_run": 50244897940,
+  "publication_run": 50245071929,
+  "stable_commit": "1a705c28ca3494588079d1b013d3dc02aca42b03888594993269de2e43edc1b7",
+  "stable_tree": "5f015d5cbd525c78e799df73198bfd24b36d1110bf4691143d6ba1ccba593e3f",
+  "source_manifest_sha256": "9d6fbbc398449e38b7b70ffd06e367900fdda2cdc792348500df24d3f228b75e",
+  "source_files": 349,
   "linux_native": 148,
   "linux_instrumented_av1_avif": 54,
   "linux_thumbnails": 5,
@@ -36,69 +36,187 @@
   "forced_viewer_cleanup_closes": 0,
   "heic": {
     "local_originals": 3,
-    "local_thumbnails": 9,
     "local_previous_bgra_exact": 3
   },
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.0.8.1-windows-x64.dll",
-      "bytes": 1556480,
-      "sha256": "5f0d5b3d0fbbf71272c673a111e81e18018297ff948b52395c120d5b3f12e3d5"
+      "name": "ClassicPhotoThumbnail-0.0.8.2-windows-x64.dll",
+      "bytes": 1610752,
+      "sha256": "702bb87f65047903215e8598abfffd12232490c01e0373fad6c2a95cefb0ae27"
     },
     {
-      "name": "ClassicPhotoViewer-0.0.8.1-source.zip",
-      "bytes": 906442,
-      "sha256": "a4475ce36c75f47ae86da6727c9277e40e8ef1e61b3ea0fe6d8113dae89aa502"
+      "name": "ClassicPhotoViewer-0.0.8.2-source.zip",
+      "bytes": 920788,
+      "sha256": "c89afc215b84e582f21e7d70dce05d4f0e83d3a0a69541a7946ec4865cc2ee02"
     },
     {
-      "name": "ClassicPhotoViewer-0.0.8.1-windows-x64.exe",
-      "bytes": 3213312,
-      "sha256": "6b16b9746180dd5351c38c88507515c601309bedaa67e0db2d0deb63702cbcd4"
+      "name": "ClassicPhotoViewer-0.0.8.2-windows-x64.exe",
+      "bytes": 3265024,
+      "sha256": "30824203d669850731a3e6d4401ae13a1bf08be1e654322836f6b24fb8a3c4c2"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 6214144,
-      "sha256": "3402a8ff85327039af0f6cae0544641f4400c23e1c8ab431d07a523fdb0579d5"
+      "bytes": 6320128,
+      "sha256": "980287ef1008a5ad02259af45329f0b09532a2087d42fd00101d4d44af0e6760"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 419,
-      "sha256": "18887bf9ebaabc7ec43c30a9d5eb2e2b44934ae22052591ed650d93b4749385d"
+      "sha256": "1036403f6b64c3deb7e2802d089adac38aa5b1c36889f774b593616d22a88e61"
     }
   ],
   "jpeg": {
     "local_originals": 29,
-    "local_thumbnails": 87,
     "local_previous_bgra_exact": 29
   },
-  "upgrade_run": 50212304094,
+  "upgrade_run": 50234329333,
   "camera_raw": {
-    "camera_profiles": 447,
-    "unique_model_strings": 429,
     "formats": 10,
-    "originals": 1000,
-    "physical_sensor_sha256": 993,
-    "visible_sensor_sha256": 7
+    "originals": 1082,
+    "displayed": 1082,
+    "thumbnail": 1082,
+    "labelled_previews": 0,
+    "reference_sensor_arrays": 31
   },
   "compatibility": {
-    "public_distinct": 2736,
+    "files": 2736,
     "bytes": 35712662275,
-    "groups": 24,
-    "raw_new": 1082,
-    "raw_display": 1082,
-    "raw_labelled_preview": 28,
-    "raw_thumbnail": 1079,
-    "previous_raw": 1000,
-    "previous_raw_thumbnail": {
-      "camera-jpeg-preview": 777,
-      "cr2-jpeg-preview": 100,
-      "camera-crx-preview": 2,
-      "camera-small-jpeg": 100,
-      "camera-native": 20,
-      "budget": 1
+    "distinct": 2736,
+    "outcomes_matched": 2736,
+    "totals": {
+      "files": 2736,
+      "decoded": 2258,
+      "thumbnails": 2249,
+      "preview": 8,
+      "motion": 240,
+      "frames": 12123
     },
-    "animated_gif": 127,
-    "animated_webp": 106,
-    "photo_matrix": 1100
+    "groups": {
+      "cr2": {
+        "files": 104,
+        "decoded": 104,
+        "thumbnails": 104
+      },
+      "cr3": {
+        "files": 100,
+        "decoded": 100,
+        "thumbnails": 100
+      },
+      "nef": {
+        "files": 104,
+        "decoded": 104,
+        "thumbnails": 104
+      },
+      "nrw": {
+        "files": 174,
+        "decoded": 174,
+        "thumbnails": 174
+      },
+      "arw": {
+        "files": 100,
+        "decoded": 100,
+        "thumbnails": 100
+      },
+      "raf": {
+        "files": 100,
+        "decoded": 100,
+        "thumbnails": 100
+      },
+      "orf": {
+        "files": 100,
+        "decoded": 100,
+        "thumbnails": 100
+      },
+      "pef": {
+        "files": 100,
+        "decoded": 100,
+        "thumbnails": 100
+      },
+      "rw2": {
+        "files": 100,
+        "decoded": 100,
+        "thumbnails": 100
+      },
+      "srw": {
+        "files": 100,
+        "decoded": 100,
+        "thumbnails": 100
+      },
+      "dng": {
+        "files": 104,
+        "decoded": 98,
+        "thumbnails": 92,
+        "preview": 8
+      },
+      "jpg": {
+        "files": 200,
+        "decoded": 198,
+        "thumbnails": 199
+      },
+      "png": {
+        "files": 100,
+        "decoded": 99,
+        "thumbnails": 99
+      },
+      "apng": {
+        "files": 100,
+        "decoded": 79,
+        "thumbnails": 77
+      },
+      "gif": {
+        "files": 100,
+        "decoded": 97,
+        "thumbnails": 97
+      },
+      "webp": {
+        "files": 100,
+        "decoded": 100,
+        "thumbnails": 100
+      },
+      "heic": {
+        "files": 187,
+        "decoded": 38,
+        "thumbnails": 39
+      },
+      "avif": {
+        "files": 100,
+        "decoded": 56,
+        "thumbnails": 55
+      },
+      "jxl": {
+        "files": 100,
+        "decoded": 24,
+        "thumbnails": 24
+      },
+      "bmp": {
+        "files": 100,
+        "decoded": 83,
+        "thumbnails": 83
+      },
+      "tiff": {
+        "files": 100,
+        "decoded": 47,
+        "thumbnails": 45
+      },
+      "bigtiff": {
+        "files": 120,
+        "decoded": 14,
+        "thumbnails": 14
+      },
+      "animated-gif": {
+        "files": 135,
+        "decoded": 135,
+        "thumbnails": 135,
+        "motion": 134,
+        "frames": 6125
+      },
+      "animated-webp": {
+        "files": 108,
+        "decoded": 108,
+        "thumbnails": 108,
+        "motion": 106,
+        "frames": 5998
+      }
+    }
   }
 }

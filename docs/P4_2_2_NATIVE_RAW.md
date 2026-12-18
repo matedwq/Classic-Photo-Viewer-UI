@@ -1,8 +1,15 @@
-# Native RAW, thumbnails and damaged image display
+# Classic Photo Viewer UI 0.0.8.2 Stable
 
-Development after [0.0.8.1](P4_2_1_COMPATIBILITY.md). The project version remains
-0.0.8.1. The Windows test package is a development build. The portable EXE
-does not register an Explorer provider.
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.8.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/1a705c28ca3494588079d1b013d3dc02aca42b03888594993269de2e43edc1b7) · [Full qualification](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50234329322) · [Windows cameras](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50234329397) · [Upgrade](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50234329333) · [Audit](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/50244897940)
+
+Full verification included 148 Linux and 153 Windows native tests,
+additional thumbnail tests, the installer suite and a machine upgrade
+from 0.0.8.1. The 2,736-file replay matched all expected outcomes, including
+unsupported and intentionally malformed inputs. See the
+[per-format results](../tests/native_release_stage.json).
+All 1,082 camera files across ten extensions displayed without a preview
+fallback and generated thumbnails. The portable viewer does not register
+an Explorer thumbnail provider. Use Setup for shell integration.
 
 ## Camera files
 
@@ -82,14 +89,26 @@ indexed rectangles inside the existing 128 MiB budget. When a later frame
 has missing palette entries below an out-of-range transparency code,
 those missing colors are treated as transparent. No color is inferred.
 
-The separate 100-file GIF and 100-file WebP groups include malformed
-samples. 93 GIFs and 98 WebPs display and generate thumbnails. Rejections
-are retained for GIFs with oversized geometry (1611, 1640, 1658), invalid
-blocks or code streams (1608, 1635, 1681, 1682), an incomplete VP8L
-stream (1763) and an invalid VP8L code-length limit (1776). The display
-parser can ignore certain damaged metadata tails and alignment errors.
-It passes only present data to the WebP decoder and still requires a
-complete decoded image.
+In the separate 100-file groups, 97 GIFs and 100 WebPs decode and
+generate thumbnails. The following table uses zero-based indices from
+the public manifest. A partial frame can still contain corrupted pixels.
+
+| File | Display result |
+|---|---|
+| 1608 | Seven complete 16×16 frames before the damaged section, played once |
+| 1611 | First frame at 400×331 using the logical screen instead of the impossible frame dimensions |
+| 1640 | A complete 30×30 rectangle without allocating the oversized canvas |
+| 1681 | The independently decodable 4×2 frame after the broken block |
+| 1763 | 95 complete 512-pixel rows of a lossless WebP. All 80 rows emitted by the independent incremental decoder matched |
+| 1776 | One transparent pixel after bounding the code-length count to the alphabet size |
+
+The visible pixels and alpha of all four GIF results matched independent
+decoding of the isolated frames. Three damaged GIFs have no recoverable
+image rows. File 1635 lacks a usable image descriptor, 1658 contains
+repeated dictionary resets with no pixels and 1682 contains Unicode
+replacement sequences in place of binary image data. Direct open retains
+file inspection and checksums. These are excluded from decoded image
+and thumbnail counts. The source files are never modified.
 
 ## Replay
 

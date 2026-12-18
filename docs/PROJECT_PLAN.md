@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI — Project Plan
 
-Updated 2026-12-18. [0.0.8.1 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.8.1) was published at 9cffd63024367335b22f75a72d91baba7e139c5557669200deb52dbce52f5906. See the [verification record](P4_2_1_COMPATIBILITY.md).
+Updated 2026-12-18. [0.0.8.2 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.8.2) was published at 1a705c28ca3494588079d1b013d3dc02aca42b03888594993269de2e43edc1b7. See the [verification record](P4_2_2_NATIVE_RAW.md).
 
 ## Non-negotiable project requirements
 
@@ -30,6 +30,7 @@ Each version has its own development stages, independent qualification, RC and o
 | 0.0.7.4 | P4.1.9 — Navigation, Properties and installation | Cyclic navigation, wheel scrolling, compact removal tool, provider cleanup and partial JPEG display | [Published](P4_1_9_UNINSTALL_SCROLL.md) |
 | 0.0.8 | P4.2 — Camera RAW expansion | Native CR2/CR3, NEF/NRW, ARW, RAF, ORF, RW2, PEF and SRW. Qualified on 100 originals per extension | [Published](P4_2_CAMERA_RAW.md) |
 | 0.0.8.1 | P4.2.1 — Image compatibility | Nikon D3, Canon 5DS, additional RAW profiles, large-file previews and image decoder fixes | [Published](P4_2_1_COMPATIBILITY.md) |
+| 0.0.8.2 | P4.2.2 — RAW and damaged files | Additional sensor formats, CRX thumbnails, partial GIF, WebP and PNG display | [Published](P4_2_2_NATIVE_RAW.md) |
 | 0.0.9 | P4.3 — Professional formats | Candidate scope: PSD/PSB, OpenEXR, Radiance HDR, TGA, DPX/Cineon; exact format and feature list requires owner approval before implementation | PLANNED |
 | 0.1.0 | P5 — Optimization and stabilization | Whole-core performance, SIMD dispatch and scalar parity, threading, memory, executable size, malformed-input safety, complete regression and large-image qualification | PLANNED |
 
@@ -271,7 +272,7 @@ This subsection preserves the early P3.3a2 setup record. Subsequent qualificatio
 
 ## Current work
 
-P4.2.1 is complete. The next planned milestone is P4.3. The professional formats and features for 0.0.9 require owner approval.
+P4.2.2 is complete. The next planned milestone is P4.3. The professional formats and features for 0.0.9 require owner approval.
 
 ## Historical P3.3 checkpoints recorded before final closure
 

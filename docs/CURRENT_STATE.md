@@ -1,5 +1,14 @@
 # Classic Photo Viewer UI — CURRENT STATE
 
+## 0.0.8.2 Stable — 2026-12-18
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.8.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/1a705c28ca3494588079d1b013d3dc02aca42b03888594993269de2e43edc1b7)
+
+Native RAW development replaces the previous JPEG preview for 28 camera
+files. Explorer now reads the reduced CRX track in three additional cases.
+The viewer can display readable portions of damaged GIF, lossless WebP and
+static PNG files. [Results and limitations](P4_2_2_NATIVE_RAW.md)
+
 ## 0.0.8.1 Stable — 2026-12-18
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.0.8.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/9cffd63024367335b22f75a72d91baba7e139c5557669200deb52dbce52f5906)
