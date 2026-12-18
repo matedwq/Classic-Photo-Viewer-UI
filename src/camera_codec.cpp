@@ -1,6 +1,7 @@
 #include "camera_codec.hpp"
 #include "raw_parallel.hpp"
 #include <cmath>
+#include <cstring>
 
 namespace cpv::raw::camera {
 namespace {
@@ -435,34 +436,61 @@ void hasselblad(Sensor& s,const Payload& p){
             scan=true;
         }else unsupported();
     }
+    // Most pairs fit in twelve prefix bits. Keep a small combined lookup
+    // for the hot path and retain the single-symbol decoder for longer codes.
+    std::array<std::uint16_t,4096> pairs{};
+    for(unsigned i=0;i<pairs.size();++i){
+        unsigned first=i<<4,a=lengths[first];
+        if(!a||a>=12)continue;
+        unsigned second=(first<<a)&65535,b=lengths[second];
+        if(b&&a+b<=12)
+            pairs[i]=std::uint16_t(((a+b)<<10)|(categories[first]<<5)|categories[second]);
+    }
     std::uint64_t window=0;
     unsigned count=0;
-    auto peek=[&](){
-        if(count<16&&file.b.size()-pos>=4){
-            window=(window<<32)|std::byteswap(file.get(pos));pos+=4;count+=32;
+    auto refill=[&](){
+        if(count<32&&file.b.size()-pos>=4){
+            std::uint32_t word;
+            std::memcpy(&word,file.b.data()+pos,4);
+            if constexpr(std::endian::native==std::endian::big)word=std::byteswap(word);
+            window|=std::uint64_t(word)<<(32-count);
+            pos+=4;count+=32;
         }
-        return unsigned((count<16?window<<(16-count):window>>(count-16))&65535);
+    };
+    auto consume=[&](unsigned n){
+        require(count>=n);
+        count-=n;window<<=n;
     };
     auto category=[&](){
-        unsigned key=peek(),len=lengths[key];
-        require(len&&len<=count);
-        count-=len;
-        return categories[key];
+        refill();
+        unsigned key=unsigned(window>>48),len=lengths[key];
+        require(len!=0);
+        consume(len);
+        return unsigned(categories[key]);
+    };
+    auto extend=[](unsigned value,unsigned n){
+        // For n == 0 both branches give zero.
+        return value-((2*value<(1u<<n))?((1u<<n)-1):0u);
     };
     for(unsigned y=0;y<s.height;++y){
-        unsigned previous[2]{32768,32768};
+        unsigned left=32768,right=32768;
+        auto dst=s.samples.data()+std::size_t(y)*s.width;
         for(unsigned x=0;x<s.width;x+=2){
-            unsigned sizes[]{category(),category()};
-            for(unsigned k=0;k<2;++k){
-                auto n=sizes[k];
-                if(n){
-                    int value=int(peek()>>(16-n));
-                    require(count>=n);count-=n;
-                    if(value<(1<<(n-1)))value-=(1<<n)-1;
-                    previous[k]+=value;
-                }
-                s.samples[std::size_t(y)*s.width+x+k]=static_cast<std::uint16_t>(previous[k]);
+            refill();
+            unsigned pair=pairs[window>>52],a,b;
+            if(pair){
+                consume(pair>>10);
+                a=(pair>>5)&31;b=pair&31;
+            }else{
+                a=category();b=category();
             }
+            refill();
+            unsigned bits=unsigned(window>>32);
+            consume(a+b);
+            left+=extend((bits>>1)>>(31-a),a);
+            right+=extend(((bits<<a)>>1)>>(31-b),b);
+            dst[x]=std::uint16_t(left);
+            dst[x+1]=std::uint16_t(right);
         }
     }
 }

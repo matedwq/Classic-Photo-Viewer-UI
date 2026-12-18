@@ -179,7 +179,24 @@ struct Layout{
             k+=2+n;
         }
     }
+    // Optional single-strip camera RGB for Explorer. Invalid optional
+    // metadata must not prevent development of the main sensor.
+    void rgb_preview(const Ifd& d){
+        if(info.format!="3FR"&&info.format!="MEF")return;
+        try{
+            if(d.num(259)!=1||d.num(262)!=2||d.num(277)!=3||d.num(284,1)!=1)return;
+            auto depth=d.field(258);
+            if(depth.count()!=3||depth.at()!=8||depth.at(1)!=8||depth.at(2)!=8)return;
+            unsigned w=d.num(256),h=d.num(257),o=d.num(274,s.orientation);
+            auto n=std::uint64_t(w)*h;
+            if(!w||!h||o<1||o>8||n>2*1024*1024||n*3<=info.rgb_preview.size()||
+               d.num(278,h)<h||d.num(279)!=3*n||!d.num(273))return;
+            info.rgb_preview=part(d.file.b,d.num(273),3*n);
+            info.rgb_width=w;info.rgb_height=h;info.rgb_orientation=o;
+        }catch(const std::runtime_error&){}
+    }
     void preview(const Ifd& d,unsigned off=513,unsigned len=514){
+        rgb_preview(d);
         try{
             auto size=d.num(len);
             if(size)preview(part(d.file.b,d.num(off),size));

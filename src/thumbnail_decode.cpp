@@ -632,7 +632,26 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         geometry(d.width,d.height,limits.jpeg_coded_pixels,limits);
         if(d.entries>limits.metadata_entries)budget("RAW metadata budget");
         cancellation.check();
-        if(!camera.small_preview.empty()&&camera.small_preview.size()<d.preview.size()){
+        if(!camera.rgb_preview.empty()){
+            unsigned w=camera.rgb_width,h=camera.rgb_height;
+            U a=U(w)*d.crop_height,b=U(h)*d.crop_width;
+            if((camera.rgb_orientation>=5)!=(d.orientation>=5)){
+                a=U(h)*d.crop_height;b=U(w)*d.crop_width;
+            }
+            // Some camera previews have a slightly different border around
+            // the active sensor. Never enlarge an undersized embedded image.
+            if(std::max(w,h)>=edge&&std::min(a,b)*100>=std::max(a,b)*98){
+                auto pixels=geometry(w,h,limits.source_pixels,limits);
+                work(info.admitted_work_pixels,pixels,limits);
+                info.path="camera-rgb-preview";info.orientation=camera.rgb_orientation;
+                image={w,h,std::vector<std::uint8_t>(4*pixels)};
+                auto src=camera.rgb_preview.data();
+                for(auto dst=image.pixels.data();src!=camera.rgb_preview.data()+3*pixels;src+=3,dst+=4){
+                    dst[0]=src[2];dst[1]=src[1];dst[2]=src[0];dst[3]=255;
+                }
+            }
+        }
+        if(image.pixels.empty()&&!camera.small_preview.empty()&&camera.small_preview.size()<d.preview.size()){
             try{
                 auto h=jpeg_header(camera.small_preview,limits,false);
                 // The MakerNote copy may include letterboxing. Reject substantially
