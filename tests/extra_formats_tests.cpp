@@ -20,6 +20,13 @@ void expect(const V &b, const V &pixels) {
 } // namespace
 int main() {
     V red{0, 0, 255, 255}, white{255, 255, 255, 255};
+    expect(text("! XPM2\n1 1 1 2\naa c #f00\naa\n"),red);
+    expect(text(R"(/* XPM */
+static char *pic[] = {
+"2 1 2 1",
+"  c None",
+". c blue",
+" ."};)"),V{0,0,0,0,255,0,0,255});
     expect(text(R"(<svg viewBox='0 0 1 1'><rect width='1' height='1' fill='red'/></svg>)"),red);
     expect(text(R"svg(<svg viewBox="0 0 2 1"><g transform="translate(1 0)" style="fill:#ff0000">
                <path d="M0,0 h1v1H0Z"/></g></svg>)svg"),{0,0,0,0,0,0,255,255});

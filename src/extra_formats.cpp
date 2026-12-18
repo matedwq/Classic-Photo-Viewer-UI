@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <string>
 
@@ -903,6 +904,105 @@ void fits(B b, Output &o) {
         }
 }
 // X11 bitmap source syntax. Only explicit bytes or words are data.
+void xpm(B b, Output &o) {
+    check(b.size()<=64*1024*1024);
+    S input(reinterpret_cast<const char*>(b.data()),b.size());
+    bool plain=input.starts_with("! XPM2");
+    bool closed=false;
+    auto line=[&](){
+        while(!input.empty()){
+            auto end=input.find('\n');
+            auto s=input.substr(0,end);
+            input.remove_prefix(std::min(input.size(),s.size()+1));
+            if(s.ends_with('\r'))s.remove_suffix(1);
+            if(plain){
+                if(s.starts_with('!'))continue;
+                return s;
+            }
+            s.remove_prefix(std::min(s.size(),s.find_first_not_of(" \t")));
+            if(!s.starts_with('"'))continue;
+            s.remove_prefix(1);
+            auto quote=s.find('"');
+            check(quote!=S::npos&&s.substr(0,quote).find('\\')==S::npos);
+            closed=s.substr(quote).starts_with("\"};");
+            return s.substr(0,quote);
+        }
+        throw std::runtime_error("Missing XPM data");
+    };
+    auto next=[](S& s){
+        s.remove_prefix(std::min(s.size(),s.find_first_not_of(" \t")));
+        auto v=s.substr(0,s.find_first_of(" \t"));
+        s.remove_prefix(v.size());
+        return v;
+    };
+    auto header=line();
+    auto number=[&](){
+        auto t=next(header);
+        unsigned n{};
+        auto [p,error]=std::from_chars(t.data(),t.data()+t.size(),n);
+        check(error==std::errc{}&&p==t.data()+t.size());
+        return n;
+    };
+    unsigned w=number(),h=number(),colors=number(),cpp=number();
+    check(colors&&colors<=65536&&cpp&&cpp<=8);
+    if(!o.init("XPM",w,h))return;
+    auto color=[](S value)->P{
+        if(value.starts_with('#')){
+            value.remove_prefix(1);
+            check(value.size()&&value.size()<=12&&value.size()%3==0);
+            auto n=value.size()/3;
+            P pixel{0,0,0,255};
+            for(int k=2;k>=0;--k){
+                unsigned v=0;
+                auto [p,error]=std::from_chars(value.data(),value.data()+n,v,16);
+                check(error==std::errc{}&&p==value.data()+n);
+                pixel[k]=scale(v,(1u<<(n*4))-1);
+                value.remove_prefix(n);
+            }
+            return pixel;
+        }
+        check(!value.empty()&&value.size()<32);
+        std::string name(value);
+        for(char& c:name)if(c>='A'&&c<='Z')c=char(c+32);
+        if(name=="none")return {};
+        constexpr std::pair<S,unsigned> names[]{
+            {"black",0},{"white",0xffffff},{"red",0xff0000},{"green",0x00ff00},
+            {"blue",0x0000ff},{"cyan",0x00ffff},{"yellow",0xffff00},{"magenta",0xff00ff},
+            {"gray",0xbebebe},{"grey",0xbebebe},{"orange",0xffa500},{"purple",0xa020f0},
+            {"navy",0x000080},{"brown",0xa52a2a},{"pink",0xffc0cb},{"gold",0xffd700}
+        };
+        for(auto [key,v]:names)if(name==key)return {byte(v),byte(v>>8),byte(v>>16),255};
+        throw std::runtime_error("Unsupported XPM color");
+    };
+    std::map<S,P> palette;
+    for(unsigned i=0;i<colors;++i){
+        auto s=line();
+        check(s.size()>cpp&&s.size()<4096);
+        auto key=s.substr(0,cpp);
+        s.remove_prefix(cpp);
+        S selected;
+        while(!s.empty()){
+            auto field=next(s);
+            auto v=next(s);
+            if(field=="c"){selected=v;break;}
+            if(field=="g"||field=="m")selected=v;
+        }
+        check(palette.emplace(key,color(selected)).second);
+    }
+    o.allocate();
+    for(unsigned y=0;y<h;++y){
+        // Some theme pixmaps explicitly end their array one line early.
+        // Leave that row transparent, but reject arbitrary truncation.
+        if(closed&&y&&y+1==h&&input.find_first_not_of(" \t\r\n")==S::npos)break;
+        auto s=line();
+        check(s.size()>=w*cpp&&s.size()%cpp==0);
+        for(unsigned x=0;x<w;++x){
+            auto it=palette.find(s.substr(x*cpp,cpp));
+            check(it!=palette.end());
+            o.put(size_t(y)*w+x,it->second);
+        }
+    }
+}
 void xbm(B b, Output &o) {
     S s(reinterpret_cast<const char *>(b.data()), b.size());
     auto skip = [&]() { s.remove_prefix(std::min(s.size(), s.find_first_not_of(" ,\t\n\r"))); };
@@ -970,6 +1070,8 @@ void read(B b, Output &o) {
     }
     else if (is(b, "SIMPLE  ="))
         fits(b, o);
+    else if (is(b,"/* XPM */")||is(b,"/* XPM:")||is(b,"! XPM2"))
+        xpm(b,o);
     else if (is(b, "#define") && prefix.find("_width") != S::npos)
         xbm(b, o);
     else if (be(b, 0) == 0x59a66a95)
