@@ -1,5 +1,12 @@
 # Classic Photo Viewer UI — development
 
+## 0.1.1 development
+
+Native AMD64 pixel and JPEG acceleration, more AVIF and AV1 stills,
+independent-frame AVIF playback and additional image readers.
+[Coverage, open issues and benchmarks](docs/P5_1_NATIVE_FORMATS.md) ·
+[Viewer comparison](docs/FORMATS_0.1.1.csv)
+
 ## 0.1.0 Stable — 2026-12-18
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.0) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/3339cf9c3ad3fb11e53a39b2206b591c94a592a00abd5cb33d969847488939d2)

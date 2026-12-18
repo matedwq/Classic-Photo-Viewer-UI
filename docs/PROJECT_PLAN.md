@@ -34,6 +34,7 @@ Each version has its own development stages, independent qualification, RC and o
 | 0.0.9 | P4.3 — Professional formats | PSD, PSB, OpenEXR, Radiance HDR, TGA, DPX, Cineon and streamed PNG | [Published](P4_3_PROFESSIONAL.md) |
 | 0.0.9.1 | P4.3.1 — JPEG recovery | Restart padding, interrupted scans, manual navigation and thumbnails | [Published](P4_3_1_JPEG_RECOVERY.md) |
 | 0.1.0 | P5 — Optimization and stabilization | Whole-core performance, SIMD dispatch and scalar parity, threading, memory, executable size, malformed-input safety, complete regression and large-image qualification | [Published](P5_OPTIMIZATION.md) |
+| 0.1.1 | P5.1 — Native formats and speed | AMD64 dispatch, AV1 images, AVIS playback, viewer comparison and missing formats. Inter prediction and several formats remain open. | [Development](P5_1_NATIVE_FORMATS.md) |
 
 **Owner decision 2026-12-15:** installer and thumbnails are moved forward to enable daily use after AVIF. 0.0.5 Stable (AVIF) → 0.0.5.1 Stable (native installer, P6) → 0.0.5.2 Stable (native Windows thumbnails, P7) → 0.0.5.3 Stable (P8) → 0.0.5.4 (P9) → 0.0.6 (JPEG XL, P3.4) → 0.0.7 (DNG/RAW, P4.1) → 0.0.8 (Camera RAW, P4.2) → 0.0.9 (professional formats, P4.3) → 0.1.0 (global optimization, P5). The former 0.1.1/0.1.2 milestones are superseded, not additional releases. P6/P7 identifiers retained despite reordered execution. AVIF release scope and gates unchanged.
 

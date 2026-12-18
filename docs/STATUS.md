@@ -1,6 +1,12 @@
 # Текущее состояние проекта
 
-## Active work — P6 / P7 authorized 2026-12-16
+## 2026-12-18 — 0.1.1 development
+
+[0.1.0](P5_OPTIMIZATION.md) is the current stable release.
+[P5.1](P5_1_NATIVE_FORMATS.md) covers the development branch, test results
+and remaining AV1 and format gaps. Earlier entries below are historical.
+
+## Historical work — P6 / P7 authorized 2026-12-16
 
 Published stable remains **0.0.5**. The owner approved the revised Update dialog and instructed **0.0.5.1 (native installer and Download&Install → Reload update) followed by 0.0.5.2 (Windows thumbnails)**. The separate **0.0.5.3** milestone will address Windows 10/11 scaling, 4K/8K/16K graphics quality and assessment of vector artwork/icons. Active branch: `P6_P7_native_integration`. See the [approved behavior and implementation/qualification plan](P6_P7_IMPLEMENTATION.md). Focused intermediate checks; complete regression at each stage's integration/RC boundary. P6/P7 are in progress, not yet qualified or published. Earlier completion records below refer to their recorded version.
 
