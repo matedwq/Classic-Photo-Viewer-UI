@@ -61,6 +61,7 @@ void nikon_he(Sensor&,Bytes);
 void compressed_raf(Sensor&,Bytes);
 void pentax(Sensor&,const Payload&);
 void olympus(Sensor&,const Payload&);
+void hasselblad(Sensor&,const Payload&);
 void panasonic(Sensor&,const Payload&);
 void samsung(Sensor&,const Payload&);
 void crx(Sensor&,const Payload&,bool half=false);

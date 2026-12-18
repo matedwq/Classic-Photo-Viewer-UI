@@ -674,8 +674,8 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         if(image.pixels.empty()&&camera.reduced_width&&camera.reduced_height){
             cancellation.check();
             auto pixels=geometry(camera.reduced_width,camera.reduced_height,limits.source_pixels,limits);
-            work(info.admitted_work_pixels,pixels,limits);
-            info.path="camera-crx-preview";info.orientation=1;
+            work(info.admitted_work_pixels,camera.format=="CR3"?pixels:d.work_pixels,limits);
+            info.path=camera.format=="CR3"?"camera-crx-preview":"camera-bayer-reduced";info.orientation=1;
             image=decode_camera_preview(bytes,edge);
         }
         if(image.pixels.empty()){

@@ -227,6 +227,43 @@ struct Lines {
 }
 // The reduced CRX track is an even RGGB raster. Combine complete
 // quads in linear light before the display transform and final area resize.
+// Integrate complete CFA cells before applying the camera matrix and
+// transfer function. No full-size BGRA raster or demosaicing pass.
+Image render_bayer_thumbnail(const Sensor& s,unsigned edge){
+    verify(s.bayer&&s.width%2==0&&s.height%2==0&&s.black.size()==1&&
+           s.white[0]>s.black[0]&&s.samples.size()==std::size_t(s.width)*s.height);
+    const unsigned step=std::max(1u,std::max(s.width,s.height)/(2*std::clamp(edge,1u,4096u)));
+    const unsigned w=(s.width/2+step-1)/step,h=(s.height/2+step-1)/step;
+    Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
+    if(s.orientation>=5)std::swap(out.width,out.height);
+    auto matrix=display(s.camera);
+    rows(h,w,[&](unsigned begin,unsigned end){
+        for(unsigned y=begin;y<end;++y)for(unsigned x=0;x<w;++x){
+            const unsigned r1=std::min((y+1)*step,s.height/2),c1=std::min((x+1)*step,s.width/2);
+            double total[4]{};
+            for(unsigned r=y*step;r<r1;++r){
+                auto a=s.samples.data()+2*r*s.width;
+                auto b=a+s.width;
+                for(unsigned c=x*step;c<c1;++c){
+                    total[0]+=a[2*c];total[1]+=a[2*c+1];
+                    total[2]+=b[2*c];total[3]+=b[2*c+1];
+                }
+            }
+            double cells=double(r1-y*step)*(c1-x*step);
+            Triple v{};
+            for(unsigned k=0;k<4;++k)v[s.pattern[k]]+=std::max(0.,total[k]/cells-s.black[0])/(s.white[0]-s.black[0]);
+            v[1]*=.5;
+            auto rgb=apply3(matrix,v);
+            auto o=s.orientation;
+            unsigned u=(o==2||o==3||o==7||o==8)?w-1-x:x,t=((o>=3&&o<=4)||o==6||o==7)?h-1-y:y;
+            if(o>=5)std::swap(u,t);
+            auto dst=out.pixels.data()+4*(std::size_t(t)*out.width+u);
+            for(unsigned k=0;k<3;++k)dst[2-k]=srgb(float(rgb[k]));
+            dst[3]=255;
+        }
+    });
+    return out;
+}
 Image render_rggb_thumbnail(const Sensor& s){
     verify(s.bayer&&s.pattern==std::array<unsigned,4>{0,1,1,2}&&s.width%2==0&&s.height%2==0&&
            s.black.size()==1&&s.white[0]>s.black[0]&&s.samples.size()==std::size_t(s.width)*s.height);

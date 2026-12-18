@@ -395,6 +395,77 @@ static void stripes(Sensor& s,const Payload& p){
         }
     });
 }
+// 3FR uses a JPEG-style header but a word-oriented entropy stream. Each
+// pair shares a prefix section and has two independent horizontal predictors.
+void hasselblad(Sensor& s,const Payload& p){
+    Data file{p.stream};
+    require(file.word(0)==0xffd8&&s.width%2==0);
+    bool frame=false,table=false,scan=false;
+    std::array<std::uint8_t,65536> lengths{},categories{};
+    std::size_t pos=2;
+    while(!scan){
+        require(pos<65536&&file.b.size()>pos&&file.b[pos]==255);
+        while(pos<file.b.size()&&file.b[pos]==255)++pos;
+        auto marker=file.get(pos++,1);
+        unsigned length=file.word(pos);
+        require(length>=2);
+        Data part_data{part(file.b,pos+2,length-2)};
+        pos+=length;
+        if(marker==195){
+            require(!frame&&length==11&&part_data.get(0,1)==16&&part_data.word(1)==s.height&&
+                    part_data.word(3)==s.width&&part_data.get(5,1)==1);
+            frame=true;
+        }else if(marker==196){
+            require(!table&&length>=19&&!part_data.get(0,1));
+            unsigned index=17,base=0;
+            for(unsigned bits=1;bits<=16;++bits){
+                const unsigned step=1u<<(16-bits);
+                for(unsigned k=0;k<part_data.b[bits];++k){
+                    auto n=part_data.get(index++,1);
+                    require(base+step<=65536&&n<=16);
+                    std::fill_n(lengths.begin()+base,step,std::uint8_t(bits));
+                    std::fill_n(categories.begin()+base,step,std::uint8_t(n));
+                    base+=step;
+                }
+            }
+            require(index==part_data.b.size());
+            table=true;
+        }else if(marker==218){
+            require(frame&&table&&length==8&&part_data.get(0,1)==1&&part_data.get(3,1)==8);
+            scan=true;
+        }else unsupported();
+    }
+    std::uint64_t window=0;
+    unsigned count=0;
+    auto peek=[&](){
+        if(count<16&&file.b.size()-pos>=4){
+            window=(window<<32)|std::byteswap(file.get(pos));pos+=4;count+=32;
+        }
+        return unsigned((count<16?window<<(16-count):window>>(count-16))&65535);
+    };
+    auto category=[&](){
+        unsigned key=peek(),len=lengths[key];
+        require(len&&len<=count);
+        count-=len;
+        return categories[key];
+    };
+    for(unsigned y=0;y<s.height;++y){
+        unsigned previous[2]{32768,32768};
+        for(unsigned x=0;x<s.width;x+=2){
+            unsigned sizes[]{category(),category()};
+            for(unsigned k=0;k<2;++k){
+                auto n=sizes[k];
+                if(n){
+                    int value=int(peek()>>(16-n));
+                    require(count>=n);count-=n;
+                    if(value<(1<<(n-1)))value-=(1<<n)-1;
+                    previous[k]+=value;
+                }
+                s.samples[std::size_t(y)*s.width+x+k]=static_cast<std::uint16_t>(previous[k]);
+            }
+        }
+    }
+}
 void panasonic(Sensor& s,const Payload& p){
     if(p.version==8)return stripes(s,p);
     if(p.version==6&&(s.depth==14||s.depth==12)){

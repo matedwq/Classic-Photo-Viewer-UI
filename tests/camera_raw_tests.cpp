@@ -29,6 +29,15 @@ void synthetic(){
         for(auto n:{0u,3u,7u,15u,16u,32u,64u,128u})
             reject([&]{(void)camera_info(std::span(b).first(n));});
     }
+    Bytes z2(5869568);
+    check(camera_signature(z2).empty(),"Size alone cannot identify a headerless RAW");
+    for(auto end:{2934784u,5869568u})
+        for(unsigned i=end-424;i<end;++i)z2[i]=std::uint8_t(i%4);
+    z2[3]=0x12;z2[2]=0x34;z2[1]=0x56;z2[2934784+3]=0xab;
+    const auto z=raw::unpack_camera(z2);
+    check(z.samples[0]==0x123&&z.samples[1]==0x456&&z.samples[2288]==0xab0,"MRW field order");
+    z2.back()^=1;
+    check(camera_signature(z2).empty(),"MRW mismatched field padding");
     Bytes tiff{'I','I',42,0,8,0,0,0,0,0,0,0,0,0};
     tiff.resize(256);
     check(camera_signature(tiff).empty(),"Wrong TIFF dispatch");

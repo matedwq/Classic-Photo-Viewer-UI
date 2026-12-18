@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,64> registered_formats{{
+inline constexpr std::array<RegisteredFormat,70> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -77,6 +77,12 @@ inline constexpr std::array<RegisteredFormat,64> registered_formats{{
     {L".av1",L"video/av1",L"AV1 key frame",true},
     {L".obu",L"video/av1",L"AV1 low-overhead stream",true},
     {L".ivf",L"video/x-ivf",L"AV1 IVF key frame",true},
+    {L".mrw",L"image/x-minolta-mrw",L"Minolta RAW (MRW)",true},
+    {L".sr2",L"image/x-sony-sr2",L"Sony RAW (SR2)",true},
+    {L".rwl",L"image/x-leica-rwl",L"Leica RAW (RWL)",true},
+    {L".erf",L"image/x-epson-erf",L"Epson RAW (ERF)",true},
+    {L".mef",L"image/x-mamiya-mef",L"Mamiya RAW (MEF)",true},
+    {L".3fr",L"image/x-hasselblad-3fr",L"Hasselblad RAW (3FR)",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     for(const auto& entry:registered_formats){
