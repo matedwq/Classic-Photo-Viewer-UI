@@ -4,6 +4,7 @@
 #include "j2k.hpp"
 #include "png.hpp"
 #include "svg.hpp"
+#include "jxr.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -963,6 +964,10 @@ void read(B b, Output &o) {
     prefix.remove_prefix(std::min(prefix.size(), prefix.find_first_not_of(" \r\n\t")));
     if (prefix.starts_with("<") && prefix.find("<svg") != S::npos)
         o.info = read_svg(b, o.decode ? &o.im : nullptr, o.edge);
+    else if (le(b,0)==0x01bc4949) {
+        bool preview=false;
+        o.info=read_jxr(b,o.decode?&o.im:nullptr,o.edge?&preview:nullptr);
+    }
     else if (is(b, "SIMPLE  ="))
         fits(b, o);
     else if (is(b, "#define") && prefix.find("_width") != S::npos)

@@ -140,6 +140,22 @@ int main() {
     auto q = text("qoif");
     q.insert(q.end(), {0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 254, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1});
     expect(q, red);
+    // Synthetic RGB ramp encoded with DC only, no overlap, 16x16.
+    V jxr{
+        73,73,188,1,32,0,0,0,36,195,221,111,3,78,254,75,
+        177,133,61,119,118,141,201,12,0,0,0,0,0,0,0,0,
+        8,0,1,188,1,0,16,0,0,0,8,0,0,0,2,188,
+        4,0,1,0,0,0,0,0,0,0,128,188,4,0,1,0,
+        0,0,16,0,0,0,129,188,4,0,1,0,0,0,16,0,
+        0,0,130,188,11,0,1,0,0,0,0,0,192,66,131,188,
+        11,0,1,0,0,0,0,0,192,66,192,188,4,0,1,0,
+        0,0,134,0,0,0,193,188,4,0,1,0,0,0,37,0,
+        0,0,0,0,0,0,87,77,80,72,79,84,79,0,17,68,
+        192,113,0,15,0,15,115,0,192,0,0,0,0,1,0,0,
+        255,0,0,1,1,65,2,128,128,24,2};
+    V constant;
+    for(unsigned i=0;i<256;++i)constant.insert(constant.end(),{75,89,103,255});
+    expect(jxr,constant);
     auto ff = text("farbfeld");
     ff.insert(ff.end(), {0, 0, 0, 1, 0, 0, 0, 1, 255, 255, 0, 0, 0, 0, 255, 255});
     expect(ff, red);
@@ -155,7 +171,7 @@ int main() {
     sgi[3] = sgi[5] = sgi[7] = sgi[9] = sgi[11] = 1;
     sgi[512] = 255;
     expect(sgi, white);
-    for (auto *sample : {&q, &ff, &pcx, &dcx, &dds, &texture, &pam, &ppm, &pf, &sgi, &sun}) {
+    for (auto *sample : {&jxr, &q, &ff, &pcx, &dcx, &dds, &texture, &pam, &ppm, &pf, &sgi, &sun}) {
         for (std::size_t n = 0; n < sample->size(); ++n) {
             try {
                 (void)cpv::decode_extra(std::span(*sample).first(n));
