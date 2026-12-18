@@ -1059,10 +1059,7 @@ void read(B b, Output &o) {
         return;
     check(b.size() <= 256 * 1024 * 1024);
     S prefix(reinterpret_cast<const char *>(b.data()), std::min<size_t>(b.size(), 4096));
-    if (prefix.starts_with("\xef\xbb\xbf"))
-        prefix.remove_prefix(3);
-    prefix.remove_prefix(std::min(prefix.size(), prefix.find_first_not_of(" \r\n\t")));
-    if (prefix.starts_with("<") && prefix.find("<svg") != S::npos)
+    if (has_svg_signature(b))
         o.info = read_svg(b, o.decode ? &o.im : nullptr, o.edge);
     else if (le(b,0)==0x01bc4949) {
         bool preview=false;

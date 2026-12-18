@@ -1,4 +1,5 @@
 #include "extra_formats.hpp"
+#include <cstring>
 #include "j2k.hpp"
 #include "professional.hpp"
 #include "dng.hpp"
@@ -640,14 +641,20 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             }
             // Some camera previews have a slightly different border around
             // the active sensor. Never enlarge an undersized embedded image.
-            if(std::max(w,h)>=edge&&std::min(a,b)*100>=std::max(a,b)*98){
+            const auto minimum=format=="X3F"&&d.preview.empty()&&edge<=256?std::min(edge,180u):edge;
+            if(std::max(w,h)>=minimum&&std::min(a,b)*100>=std::max(a,b)*98){
                 auto pixels=geometry(w,h,limits.source_pixels,limits);
                 work(info.admitted_work_pixels,pixels,limits);
                 info.path="camera-rgb-preview";info.orientation=camera.rgb_orientation;
                 image={w,h,std::vector<std::uint8_t>(4*pixels)};
-                auto src=camera.rgb_preview.data();
-                for(auto dst=image.pixels.data();src!=camera.rgb_preview.data()+3*pixels;src+=3,dst+=4){
-                    dst[0]=src[2];dst[1]=src[1];dst[2]=src[0];dst[3]=255;
+                const auto stride=camera.rgb_stride?camera.rgb_stride:3*w;
+                if(stride<3*w||U(stride)*h>camera.rgb_preview.size())budget("RAW preview stride");
+                auto dst=image.pixels.data();
+                for(unsigned y=0;y<h;++y){
+                    auto src=camera.rgb_preview.data()+y*stride;
+                    for(unsigned x=0;x<w;++x,src+=3,dst+=4){
+                        dst[0]=src[2];dst[1]=src[1];dst[2]=src[0];dst[3]=255;
+                    }
                 }
             }
         }
@@ -657,12 +664,45 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                 // The MakerNote copy may include letterboxing. Reject substantially
                 // different framing, and never upscale it to meet a shell request.
                 const U a=U(h.width)*d.preview_height,b=U(h.height)*d.preview_width;
-                if(std::max(h.width,h.height)>=edge&&std::min(a,b)*100>=std::max(a,b)*95){
+                // A 221-pixel Sigma preview fits a 256-pixel shell slot.
+                // Keep its native dimensions rather than upscaling.
+                const unsigned minimum=format=="X3F"?(edge*4+4)/5:edge;
+                if(std::max(h.width,h.height)>=minimum&&std::min(a,b)*100>=std::max(a,b)*95){
                     h.orientation=d.preview_orientation;
                     info.path="camera-small-jpeg";
                     image=jpeg_image(camera.small_preview,h,edge,limits,info,false);
                 }
             }catch(const std::runtime_error&){/* Fall through to the full embedded JPEG. */}
+        }
+        if(image.pixels.empty()&&!camera.sigma_preview.empty()&&edge<=640){
+            try{
+                auto h=jpeg_header(camera.sigma_preview,limits,false);
+                if(h.width==640&&h.height==480){
+                    h.orientation=d.preview_orientation;
+                    auto mid=jpeg_image(camera.sigma_preview,h,edge,limits,info,false);
+                    // Sigma pads 3:2 views vertically inside a 4:3 preview.
+                    // Check the border before cropping. Native 4:3 shots
+                    // and previews with content at the edges stay intact.
+                    if(U(d.preview_width)*2==U(d.preview_height)*3){
+                        const unsigned margin=(mid.height-mid.width*2/3)/2;
+                        auto black=[&](unsigned row){
+                            unsigned dark=0;
+                            auto src=mid.pixels.data()+4*row*mid.width;
+                            for(unsigned x=0;x<mid.width;++x,src+=4)
+                                dark+=std::max({src[0],src[1],src[2]})<24;
+                            return dark*10>=mid.width*9;
+                        };
+                        if(margin&&black(margin/2)&&black(mid.height-1-margin/2)){
+                            mid.height-=2*margin;
+                            const auto bytes=4*mid.width*mid.height;
+                            std::memmove(mid.pixels.data(),mid.pixels.data()+4*margin*mid.width,bytes);
+                            mid.pixels.resize(bytes);
+                        }
+                    }
+                    info.path="camera-sigma-preview";
+                    image=std::move(mid);
+                }
+            }catch(const std::runtime_error&){/* Optional MakerNote. Try the primary JPEG. */}
         }
         if(image.pixels.empty()&&!d.preview.empty()&&d.preview_orientation>=1&&d.preview_orientation<=8&&
            (format.empty()&&!canon?suitable(d.preview_width,d.preview_height,d.preview_orientation,d.crop_width,d.crop_height,d.orientation,edge):

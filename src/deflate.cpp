@@ -236,12 +236,12 @@ Bytes dynamic(const std::vector<Token>& tokens){
     return std::move(w.b);
 }
 }
-template<class Output> static void inflate_into(View input,std::size_t expected,bool recover,Output& out){
-    if(input.size()<6||input.size()>pack::limit+pack::limit/4+65536)bad();
-    unsigned cmf=input[0],flg=input[1];
+template<class Output> static void inflate_into(View input,std::size_t expected,bool recover,Output& out,bool raw=false){
+    if(input.size()<(raw?1u:6u)||input.size()>pack::limit+pack::limit/4+65536)bad();
+    unsigned cmf=raw?120:input[0],flg=raw?1:input[1];
     if((cmf&15)!=8||(cmf>>4)>7||((cmf*256+flg)%31)||(flg&32))bad();
     unsigned window=1u<<((cmf>>4)+8);
-    Reader r{input.subspan(2,recover?input.size()-2:input.size()-6)};
+    Reader r{raw?input:input.subspan(2,recover?input.size()-2:input.size()-6)};
     try{
     bool final=false;
     while(!final){
@@ -256,10 +256,44 @@ template<class Output> static void inflate_into(View input,std::size_t expected,
     }
     if(recover)return;
     if((r.p+7)/8!=r.b.size()||out.size()!=expected)bad();
+    if(raw)return;
     std::uint32_t checksum=0;for(auto v:input.last(4))checksum=(checksum<<8)|v;
     if constexpr(std::is_same_v<Output,Bytes>){
         if(adler(out)!=checksum)bad();
     }else if(out.checksum()!=checksum)bad();
+}
+Bytes inflate_gzip(View data,std::size_t limit){
+    if(data.size()<19||data[0]!=31||data[1]!=139||data[2]!=8||(data[3]&224))bad();
+    auto crc=[](View v){
+        unsigned sum=~0u;
+        for(auto byte:v){
+            sum^=byte;
+            for(unsigned n=0;n<8;++n)sum=(sum>>1)^((0u-(sum&1))&0xedb88320u);
+        }
+        return ~sum;
+    };
+    auto le=[&](std::size_t at,unsigned n){
+        if(at>data.size()||n>data.size()-at)bad();
+        unsigned v=0;while(n)v=v*256+data[at+--n];return v;
+    };
+    auto end=data.size()-8;
+    std::size_t pos=10;
+    if(data[3]&4)pos+=2+le(pos,2);
+    for(unsigned bit:{8u,16u})if(data[3]&bit){
+        while(pos<end&&data[pos])++pos;
+        ++pos;
+    }
+    if(pos>=end)bad();
+    if(data[3]&2){
+        if((crc(data.first(pos))&65535u)!=le(pos,2))bad();
+        pos+=2;
+    }
+    auto size=le(end+4,4);
+    if(pos>=end||!size||size>limit||size>pack::limit)bad();
+    Bytes out;out.reserve(size);
+    inflate_into(data.subspan(pos,end-pos),size,false,out,true);
+    if(crc(out)!=le(end,4))bad();
+    return out;
 }
 static Bytes inflate(View input,std::size_t expected,bool recover){
     if(expected>pack::limit)bad();

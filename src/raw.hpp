@@ -18,6 +18,9 @@ struct Sensor {
     unsigned width{},height{},channels{},depth{},orientation=1;
     unsigned x{},y{},w{},h{},left{},top{},right{},bottom{};
     unsigned black_w=1,black_h=1;
+    bool stacked_rgb=false;
+    double emerald_gain=1;
+    bool subsampled_rg=false; // Quattro red and green at even sensor positions
     bool bayer=false;
     bool xtrans=false,super_ccd=false,double_width=false,half_pitch_x=false;
     std::array<unsigned,16> diamond{};

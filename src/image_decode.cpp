@@ -35,7 +35,7 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview){
             bool partial=false;
             return decode_webp_still_for_display(b,c.frames.front(),partial);
         }
-        WebpPlayback p(decode_webp_animation(b));return p.image();
+        WebpPlayback p(prepare_webp_playback(b));return p.image();
     }
     try{return decode_image(b);}
     catch(const std::runtime_error&){
@@ -88,7 +88,7 @@ Image decode_image(std::span<const std::uint8_t> b){
     if(has_gif_signature(b)){GifPlayback p(decode_gif(b));return p.image();}
     if(has_webp_signature(b)){
         const auto c=parse_webp_for_display(b);
-        if(c.animated){WebpPlayback p(decode_webp_animation(b));return p.image();}
+        if(c.animated){WebpPlayback p(prepare_webp_playback(b));return p.image();}
         return decode_webp_frame(b,c.frames.front());
     }
     // BMFF dispatch is deliberately restricted to a first ftyp box. The

@@ -1,6 +1,7 @@
 #pragma once
 #include "av1_prefilter_frame.hpp"
 #include <memory>
+#include "av1_grain_header.hpp"
 
 namespace cpv {
 struct Av1SavedCdfs;
@@ -10,6 +11,10 @@ struct Av1MotionSample {
 };
 struct Av1Picture {
     Av1NativeRaster raster;
+    Av1GrainHeader grain;
+    Av1Quantization quant;
+    Av1FilterHeader filter;
+    std::vector<unsigned char> segments;
     std::shared_ptr<Av1SavedCdfs> entropy;
     bool showable{};
     std::array<unsigned, 7> hints{};
@@ -30,6 +35,17 @@ struct Av1VideoFrame {
     // Shared still-image pipeline receives geometry only. Display order,
     // prediction references and entropy inheritance are tracked separately.
     Av1FramePrefix geometry;
+    Av1GrainHeader grain;
+    Av1Quantization quant;
+    Av1FilterHeader loop;
+    std::array<unsigned,7> ref_slot{};
+    std::vector<unsigned char> segments;
+    Av1TileExtent tile{};
+    unsigned context_tile{};
+    std::shared_ptr<Av1SavedCdfs> saved, initial;
+    bool inside(unsigned row,unsigned col)const{
+        return row>=tile.mi_y0&&row<tile.mi_y1&&col>=tile.mi_x0&&col<tile.mi_x1;
+    }
     bool inter{}, show{}, showable{}, motion_switch{}, temporal{}, integer{}, high_precision{};
     bool warped_motion{}, compound{}, skip_mode{};
     std::array<unsigned, 2> skip_pair{};
@@ -40,7 +56,7 @@ struct Av1VideoFrame {
     struct Motion {
         Av1Displacement mv;
         unsigned char width{}, height{};
-        bool explicit_mv{}, skip{}, blended{}, masked{}, weighted{};
+        bool explicit_mv{}, skip{}, blended{}, masked{}, weighted{}, global{};
         unsigned char second{};
         Av1Displacement mv2{};
     };
@@ -51,16 +67,18 @@ struct Av1VideoFrame {
     std::vector<unsigned char> neighbors;
     std::vector<std::array<unsigned char, 2>> filters;
     void prepare(const Av1TileLayout &, const Av1Quantization &, const Av1FilterHeader &);
-    void begin(Av1TileResidualReader &);
+    void begin(Av1TileResidualReader &,const Av1TileExtent &);
     void finish(Av1TileResidualReader &);
     void modes(Av1RangeDecoder &, Av1LeafPrefix &, Av1IntraModeCdfs &, const Av1Sequence &, const Av1FramePrefix &,
                int, int);
 };
+Av1NativeRaster present_av1_picture(const Av1Picture &);
 Av1NativeRaster decode_av1_video_frame(std::span<const std::uint8_t>, Av1VideoFrame &);
 void av1_blend_reference(const Av1PredictionPlane &, const Av1Sequence &, const Av1LeafPrefix &,
                          const Av1ResidualTx &, std::span<std::uint16_t>);
 bool av1_warp_samples(const Av1VideoFrame &, Av1LeafPrefix &);
-void av1_warp_predict(const Av1Sequence &, const Av1LeafPrefix &, const Av1ResidualTx &, std::span<std::uint16_t>);
+void av1_validate_warp(Av1LeafPrefix::Warp&);
+void av1_warp_predict(const Av1Sequence &, const Av1LeafPrefix &, const Av1ResidualTx &, std::span<std::uint16_t>,int* compound=nullptr);
 void av1_predict_reference(const Av1Sequence &, const Av1FramePrefix &, const Av1LeafPrefix &,
                            const Av1ResidualTx &, std::span<std::uint16_t>);
 } // namespace cpv

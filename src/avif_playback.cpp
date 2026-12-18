@@ -198,7 +198,7 @@ AvifPlayback::AvifPlayback(B b) {
         const auto &r = picture->raster;
         require(r.sequence.depth == info.depth && r.planes[0].width == info.width &&
                 r.planes[0].height == info.height);
-        return r;
+        return present_av1_picture(*picture);
     };
     std::uint64_t work = 0;
     for (size_t i = 0; i < n; ++i) {

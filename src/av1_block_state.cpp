@@ -59,8 +59,24 @@ Av1FirstBlock Av1BlockState::read(Av1RangeDecoder& d,const Av1PartitionLeaf& l,b
         const unsigned sctx=ul.segment<0?0:ul.segment==u.segment&&ul.segment==left.segment?2:ul.segment==u.segment||ul.segment==left.segment||u.segment==left.segment?1:0;
         const unsigned kctx=u.skip+left.skip;
         Av1FirstBlock b;b.mi_width=w;b.mi_height=h;
+        unsigned predicted=0;
         auto segment=[&](){
-            if(q_.segmentation)b.segment=b.skip?pred:segment_decode(d.symbol(seg_[sctx]),pred,q_.last_active+1);
+            if(!q_.segmentation)return;
+            const auto cells=std::size_t(frame_.mi_cols)*frame_.mi_rows;
+            if(!current_.empty()&&current_.size()!=cells)throw std::runtime_error("AV1 segment extent");
+            if(!current_.empty()&&q_.temporal_update&&!b.skip)
+                predicted=d.symbol(predicted_[u.predicted+left.predicted]);
+            if(!current_.empty()&&(!q_.update_map||predicted)){
+                if(!previous_.empty()){
+                    if(previous_.size()!=cells)throw std::runtime_error("AV1 segment reference size");
+                    b.segment=7;
+                    for(unsigned y=r;y<r+l.visible_height;++y)
+                        for(unsigned x=c;x<c+l.visible_width;++x)
+                            b.segment=std::min<unsigned>(b.segment,previous_[std::size_t(y)*frame_.mi_cols+x]);
+                }
+            }else b.segment=b.skip?pred:segment_decode(d.symbol(seg_[sctx]),pred,q_.last_active+1);
+            if(!current_.empty())for(unsigned y=r;y<r+l.visible_height;++y)
+                std::fill_n(current_.begin()+std::size_t(y)*frame_.mi_cols+c,l.visible_width,static_cast<unsigned char>(b.segment));
         };
         if(q_.pre_skip)segment();
         b.skip=skip_mode||(q_.pre_skip&&q_.segmentation&&q_.feature_enabled[b.segment*8+6])?1:d.symbol(skip_[kctx]);
@@ -83,7 +99,7 @@ Av1FirstBlock Av1BlockState::read(Av1RangeDecoder& d,const Av1PartitionLeaf& l,b
             }
         }
         read_deltas_=false;b.qindex=qindex_;b.delta_lf=lf_;b.skip_count=skip_[kctx].back();b.segment_count=seg_[sctx].back();
-        for(unsigned y=r;y<r+l.visible_height;++y)for(unsigned x=c;x<c+l.visible_width;++x)cell(y,x)={static_cast<int>(b.segment),b.skip};
+        for(unsigned y=r;y<r+l.visible_height;++y)for(unsigned x=c;x<c+l.visible_width;++x)cell(y,x)={static_cast<int>(b.segment),b.skip,predicted};
         covered_+=l.visible_width*l.visible_height;
         return b;
     }catch(...){failed_=true;throw;}

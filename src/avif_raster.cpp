@@ -583,7 +583,7 @@ Av1NativeRaster enhanced(const AvifPrimary& item,unsigned width,unsigned height)
     const auto& r=picture->raster;
     if(r.planes[0].width!=width||r.planes[0].height!=height||r.sequence.depth!=item.config.depth||
        r.sequence.mono!=item.config.monochrome)unsupported("AVIF spatial layer format");
-    return r;
+    return present_av1_picture(*picture);
 }
 Av1NativeRaster decode_layer(const Layer& layer,unsigned workers=1,bool upgrade=false){
     if(!layer.grid){

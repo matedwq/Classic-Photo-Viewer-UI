@@ -66,6 +66,33 @@ struct Ifd{
         return trimmed(data);
     }
 };
+// The camera JPEG may include an intermediate preview in its Sigma
+// MakerNote. Both offsets are TIFF-relative, bounded to this APP1 segment.
+Bytes sigma_preview(Bytes jpeg){
+    if(jpeg.size()<20||Data{jpeg}.get(0)!=0xffd8ffe1u||
+       text(jpeg.subspan(6,6))!=Text("Exif\0\0",6))return {};
+    try{
+        unsigned size=Data{jpeg}.word(4);
+        require(size>=16);
+        auto file=tiff(part(jpeg,12,size-8));
+        require(file.word(2)==42);
+        unsigned budget=0;
+        Ifd root(file,file.get(4),budget);
+        auto exif=root.num(0x8769);
+        if(!exif)return {};
+        auto note=Ifd(file,exif,budget).field(0x927c).b;
+        if(note.size()<16||text(note.first(8))!=Text("SIGMA\0\0\0",8))return {};
+        auto version=note[9];
+        if(version!=2&&version!=3)return {};
+        Ifd maker({note,file.le},10,budget);
+        auto tag=version==2?0x1au:0x1cu;
+        auto pos=maker.num(tag),length=maker.num(tag+1);
+        if(!pos||length<4)return {};
+        auto image=part(file.b,pos,length);
+        require(Data{image}.word(0)==0xffd8&&Data{image}.word(length-2)==0xffd9);
+        return image;
+    }catch(const std::runtime_error&){return {};}
+}
 // DiMAGE Z2 has no TIFF or MRM header. Each of its two fields ends
 // on a 512-byte sector boundary with the same 106-word fill pattern.
 constexpr unsigned z2_field=2288*855*3/2;
@@ -82,6 +109,7 @@ Text identify(Bytes b){
     if(b.size()<16)return {};
     auto header=text(b.first(16));
     if(header.substr(0,2)=="II"&&header.substr(6,8)=="HEAPCCDR")return "CRW";
+    if(header.starts_with("FOVb"))return "X3F";
     if(z2(b))return "MRW";
     if(header.substr(0,4)==Text("\0MRM",4))return "MRW";
     if(header=="FUJIFILMCCD-RAW ")return "RAF";
@@ -98,6 +126,8 @@ Text identify(Bytes b){
     auto make=root.str(271),model=root.str(272);
     if((root.num(262)==32803||root.num(262)==34892)&&(make.starts_with("PENTAX")||make.starts_with("RICOH")||
         model.starts_with("SAMSUNG GX")||model=="GX-1L"))return "PEF";
+    if(make=="SONY"&&model=="DSC-F828"&&root.num(256)==3360&&root.num(257)==2460&&
+       root.num(277)==3&&root.field(258).at()==14)return "SRF";
     if(!root.field(330))return {};
     if(make=="SONY")return model=="DSC-R1"?"SR2":"ARW";
     if(make=="SEIKO EPSON CORP."&&model.starts_with("R-D1"))return "ERF";
@@ -120,6 +150,35 @@ struct Profile{
 constexpr Profile profiles[]{
 #include "camera_profiles.inc"
 };
+// Shared Sony word mask, restarted for each independent section.
+template<class Emit> void sony_words(Bytes bytes,unsigned key,Emit emit){
+    std::array<unsigned,128> pad{};
+
+    for(unsigned i=0;i<4;++i)pad[i]=key=key*48828125u+1;
+    pad[3]=(pad[3]<<1)|((pad[0]^pad[2])>>31);
+    for(unsigned i=4;i<127;++i)pad[i]=((pad[i-4]^pad[i-2])<<1)|((pad[i-3]^pad[i-1])>>31);
+    for(unsigned i=0;i<bytes.size()/4;++i){
+        auto mask=pad[(i+127)&127]=pad[i&127]^pad[(i+64)&127];
+        unsigned word=0;
+        for(unsigned j=0;j<4;++j)word=(word<<8)|bytes[i*4+j];
+        emit(i,word^mask);
+    }
+}
+void srf_samples(Sensor& s,Bytes b){
+    const unsigned table=200896;
+    auto seed=Data{b}.get(table+4*b[table]);
+    std::array<std::uint8_t,28> header{};
+    sony_words(part(b,164600,header.size()),seed,[&](unsigned i,unsigned word){
+        for(unsigned j=0;j<4;++j)header[4*i+j]=std::uint8_t(word>>(24-8*j));
+    });
+    auto key=Data{header,true}.get(22);
+    s.samples.resize(std::size_t(s.width)*s.height);
+    sony_words(part(b,862144,2*s.samples.size()),key,[&](unsigned i,unsigned pair){
+        require(!(pair&0xc000c000u));
+        s.samples[2*i]=std::uint16_t(pair>>16);
+        s.samples[2*i+1]=std::uint16_t(pair);
+    });
+}
 // Legacy Sony ARW carries the white balance in a masked, file-relative
 // private directory. Unmask only this bounded metadata, never the raster.
 void sony_gains(const Ifd& root,Sensor& s,unsigned& count){
@@ -131,15 +190,9 @@ void sony_gains(const Ifd& root,Sensor& s,unsigned& count){
     if(!size||size>1024*1024||seed.b.size()!=4)return;
     auto bytes=part(root.file.b,start,size);
     std::vector<std::uint8_t> unmasked(size);
-    std::array<unsigned,128> pad{};
-    unsigned key=seed.get(0);
-    for(unsigned i=0;i<4;++i)pad[i]=key=key*48828125u+1;
-    pad[3]=(pad[3]<<1)|((pad[0]^pad[2])>>31);
-    for(unsigned i=4;i<127;++i)pad[i]=((pad[i-4]^pad[i-2])<<1)|((pad[i-3]^pad[i-1])>>31);
-    for(unsigned i=0;i<size/4;++i){
-        auto mask=pad[(i+127)&127]=pad[i&127]^pad[(i+64)&127];
-        for(unsigned j=0;j<4;++j)unmasked[i*4+j]=std::uint8_t(bytes[i*4+j]^(mask>>(24-8*j)));
-    }
+    sony_words(bytes,seed.get(0),[&](unsigned i,unsigned value){
+        for(unsigned j=0;j<4;++j)unmasked[i*4+j]=std::uint8_t(value>>(24-8*j));
+    });
     Data meta{unmasked,true};
     unsigned entries=meta.word(0);
     require(entries<=4096-count);
@@ -561,6 +614,28 @@ struct Layout{
         require(b.size()<=256u*1024*1024);
         info.format=identify(b);
         if(info.format.empty())unsupported();
+        if(info.format=="SRF"){
+            require(b.size()>=862144+3360*2460*2);
+            auto file=tiff(b);
+            Ifd dir(file,file.get(4),info.entries);
+            info.model=dir.str(272);
+            info.width=s.width=3360;info.height=s.height=2460;
+            info.orientation=info.preview_orientation=s.orientation=dir.num(274,1);
+            require(s.orientation>=1&&s.orientation<=8);
+            info.channels=s.channels=1;info.bayer=s.bayer=true;
+            info.depth=s.depth=14;info.work_pixels=s.width*s.height;
+            info.crop_width=s.w=3287;info.crop_height=s.h=2460;
+            s.x=s.left=6;s.right=s.x+s.w;s.bottom=s.h;
+            // The two green sites on the RGBE array have different spectral
+            // responses. Match the emerald gain before interpolation.
+            s.pattern={1,0,2,1};s.black_w=s.black_h=2;
+            s.black={492,495,491,496};
+            s.white.fill(16368);
+            s.emerald_gain=1.26;
+            if(dir.next)preview(Ifd(file,dir.next,info.entries));
+            p.stream=b;
+            return;
+        }
         if(info.format=="RAF")fuji(b);
         else if(info.format=="CR3")canon(b);
         else if(info.format=="CRW"){
@@ -720,6 +795,7 @@ void Layout::canon(Bytes b){
     }
 }
 void Layout::unpack(){
+    if(info.format=="SRF")return srf_samples(s,p.stream);
     const auto format=info.format;
     const auto n=std::size_t(s.width)*s.height;
     const auto data=p.stream;
@@ -948,8 +1024,16 @@ CameraInfo embedded_camera_info(std::span<const std::uint8_t> b){
     layout.embedded(b);
     return layout.info;
 }
-CameraInfo camera_info(std::span<const std::uint8_t> b){return raw::camera::Layout(b).info;}
+CameraInfo camera_info(std::span<const std::uint8_t> b){
+    if(camera_signature(b)=="X3F"){
+        auto info=raw::camera::foveon(b,nullptr);
+        info.sigma_preview=raw::camera::sigma_preview(info.preview);
+        return info;
+    }
+    return raw::camera::Layout(b).info;
+}
 raw::Sensor raw::unpack_camera(std::span<const std::uint8_t> b){
+    if(camera_signature(b)=="X3F"){Sensor s;camera::foveon(b,&s);return s;}
     camera::Layout layout(b);
     layout.unpack();
     return std::move(layout.s);

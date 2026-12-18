@@ -26,7 +26,7 @@ public:
     }
 };
 }
-Av1GrainHeader parse_av1_grain_header(std::span<const std::uint8_t> payload,const Av1Sequence& seq,const Av1FramePrefix& frame,const Av1FilterHeader& filter,unsigned obu_type){
+Av1GrainHeader parse_av1_grain_header(std::span<const std::uint8_t> payload,const Av1Sequence& seq,const Av1FramePrefix& frame,const Av1FilterHeader& filter,unsigned obu_type,bool inter){
     if(frame.frame_type||!frame.show_frame||frame.show_existing||frame.primary_ref!=7)
         throw Av1FrameUnsupported("AV1 grain requires independent displayed keyframe");
     if((obu_type!=3&&obu_type!=6)||seq.film_grain>1||seq.mono>1||seq.sx>1||seq.sy>1||filter.grain_bit_offset<frame.tile_info_bit_offset)
@@ -34,7 +34,11 @@ Av1GrainHeader parse_av1_grain_header(std::span<const std::uint8_t> payload,cons
     Reader b(payload,filter.grain_bit_offset);Av1GrainHeader g;
     if(seq.film_grain)g.apply=b.get(1);
     if(g.apply){
-        g.seed=b.get(16);b.points(g.y_values,g.y_scaling,14);
+        g.seed=b.get(16);
+        if(inter&&!b.get(1))g.reference=int(b.get(3));
+    }
+    if(g.apply&&g.reference<0){
+        b.points(g.y_values,g.y_scaling,14);
         if(!seq.mono)g.chroma_from_luma=b.get(1);
         if(!seq.mono&&!g.chroma_from_luma&&!(seq.sx&&seq.sy&&g.y_values.empty())){
             b.points(g.cb_values,g.cb_scaling,10);b.points(g.cr_values,g.cr_scaling,10);

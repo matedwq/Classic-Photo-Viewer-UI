@@ -15,5 +15,5 @@ struct Av1Quantization {
 };
 // Frame-level quantization/segmentation syntax for displayed keyframes only.
 // Per-block entropy-coded segment IDs and delta values are later stages.
-Av1Quantization parse_av1_quantization(std::span<const std::uint8_t> payload,const Av1Sequence& seq,const Av1FramePrefix& frame,const Av1TileLayout& tile);
+Av1Quantization parse_av1_quantization(std::span<const std::uint8_t> payload,const Av1Sequence& seq,const Av1FramePrefix& frame,const Av1TileLayout& tile,const Av1Quantization* previous=nullptr);
 }

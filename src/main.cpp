@@ -1,6 +1,7 @@
 #include "pixel_ops.hpp"
 #include "avif_playback.hpp"
 #include "jxr.hpp"
+#include "svg.hpp"
 #include "avif_raster.hpp"
 #include "jxl.hpp"
 #include <windows.h>
@@ -96,8 +97,9 @@ UINT_PTR animationTimer=0;
 // The native animation codecs expose the same playback operations. Keep a single
 // timer/rotation lifecycle, without changing either codec's loop semantics.
 class ViewerPlayback {
-    std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback,cpv::JxlPlayback,cpv::AvifPlayback> model_;
+    std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback,cpv::JxlPlayback,cpv::AvifPlayback,cpv::SvgPlayback> model_;
 public:
+    explicit ViewerPlayback(cpv::SvgPlayback&& a):model_(std::move(a)){}
     explicit ViewerPlayback(cpv::AvifPlayback&& a):model_(std::move(a)){}
     explicit ViewerPlayback(cpv::JxlPlayback&& j):model_(std::move(j)){}
     explicit ViewerPlayback(cpv::Apng a):model_(std::in_place_type<cpv::ApngPlayback>,std::move(a)){}
@@ -531,6 +533,13 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
             next=std::move(preview.image);partialJpeg=preview.partial;
         }else if(data.size()>=4&&data[0]=='I'&&data[1]=='I'&&data[2]==0xbc&&data[3]==1){
             cpv::read_jxr(data,&next,&jxrPreview);
+        }else if(cpv::has_svg_signature(data)){
+            bool active=false;
+            cpv::read_svg(data,&next,0,0,&active);
+            if(active){
+                pending=std::make_unique<ViewerPlayback>(cpv::SvgPlayback(data,std::move(next)));
+                next=pending->image();
+            }
         }else if(avif==cpv::AvifKind::sequence){
             try{pending=std::make_unique<ViewerPlayback>(cpv::AvifPlayback(data));}
             catch(const std::runtime_error&){poster=true;}
@@ -560,7 +569,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
         }else if(cpv::has_webp_signature(data)){
             const auto c=cpv::parse_webp_for_display(data);
             if(c.animated){
-                pending=std::make_unique<ViewerPlayback>(cpv::decode_webp_animation(data));next=pending->image();
+                pending=std::make_unique<ViewerPlayback>(cpv::prepare_webp_playback(data));next=pending->image();
                 if(pending->finished())pending.reset();
             }else next=cpv::decode_webp_still_for_display(data,c.frames.front(),partialWebp);
         }else next=cpv::decode_for_viewer(data,cameraPreview);
@@ -605,7 +614,7 @@ void choose(HWND hwnd) {
     const auto patterns=cpv::registered_patterns();
     std::wstring filter=L"Supported images ("+patterns+L")";filter.push_back(L'\0');
     filter+=patterns;filter.push_back(L'\0');
-    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg;*.jpe;*.jfif)\0*.jpg;*.jpeg;*.jpe;*.jfif\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG 2000 (*.jp2;*.j2k;*.jpc;*.j2c)\0*.jp2;*.j2k;*.jpc;*.j2c\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif;*.avis)\0*.avif;*.avis\0Digital Negative (*.dng)\0*.dng\0Camera RAW (*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr)\0*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr\0Photoshop (*.psd;*.psb)\0*.psd;*.psb\0OpenEXR / Radiance (*.exr;*.hdr)\0*.exr;*.hdr\0Targa (*.tga)\0*.tga\0DPX / Cineon (*.dpx;*.cin)\0*.dpx;*.cin\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0Icons and cursors\0*.ico;*.cur;*.icns\0Paintbrush and DDS\0*.pcx;*.dcx;*.dds\0Netpbm and float maps\0*.pbm;*.pgm;*.ppm;*.pnm;*.pam;*.pfm\0Other raster images\0*.qoi;*.ff;*.sgi;*.rgb;*.rgba;*.bw;*.ras;*.dib\0FITS images\0*.fits;*.fit;*.fts\0JPEG XR\0*.jxr;*.wdp;*.hdp\0X bitmap and pixmap\0*.xbm;*.xpm\0Scalable Vector Graphics\0*.svg\0AV1 key frames\0*.av1;*.obu;*.ivf\0All files\0*.*\0";
+    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg;*.jpe;*.jfif)\0*.jpg;*.jpeg;*.jpe;*.jfif\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG 2000 (*.jp2;*.j2k;*.jpc;*.j2c)\0*.jp2;*.j2k;*.jpc;*.j2c\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif;*.avis)\0*.avif;*.avis\0Digital Negative (*.dng)\0*.dng\0Camera RAW (*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f)\0*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f\0Photoshop (*.psd;*.psb)\0*.psd;*.psb\0OpenEXR / Radiance (*.exr;*.hdr)\0*.exr;*.hdr\0Targa (*.tga)\0*.tga\0DPX / Cineon (*.dpx;*.cin)\0*.dpx;*.cin\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0Icons and cursors\0*.ico;*.cur;*.icns\0Paintbrush and DDS\0*.pcx;*.dcx;*.dds\0Netpbm and float maps\0*.pbm;*.pgm;*.ppm;*.pnm;*.pam;*.pfm\0Other raster images\0*.qoi;*.ff;*.sgi;*.rgb;*.rgba;*.bw;*.ras;*.dib\0FITS images\0*.fits;*.fit;*.fts\0JPEG XR\0*.jxr;*.wdp;*.hdp\0X bitmap and pixmap\0*.xbm;*.xpm\0Scalable Vector Graphics\0*.svg;*.svgz\0AV1 key frames\0*.av1;*.obu;*.ivf\0All files\0*.*\0";
     filter.append(groups,std::size(groups));o.lpstrFilter=filter.c_str();
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);

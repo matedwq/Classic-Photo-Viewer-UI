@@ -54,6 +54,15 @@ public:
         if(result==E_NOTIMPL||result==STG_E_INVALIDFUNCTION)return false;
         checked(result);bytes=stat.cbSize.QuadPart;return true;
     }
+    bool seek(std::uint64_t offset) override{
+        LARGE_INTEGER move{};ULARGE_INTEGER position{};
+        move.QuadPart=static_cast<LONGLONG>(offset);
+        auto result=stream_.Seek(move,STREAM_SEEK_SET,&position);
+        if(result==E_NOTIMPL||result==STG_E_INVALIDFUNCTION)return false;
+        checked(result);
+        if(position.QuadPart!=offset)throw ComError{STG_E_SEEKERROR};
+        return true;
+    }
     void rewind() override{
         LARGE_INTEGER zero{};ULARGE_INTEGER position{};
         checked(stream_.Seek(zero,STREAM_SEEK_SET,&position));

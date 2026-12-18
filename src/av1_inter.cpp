@@ -196,6 +196,9 @@ struct PredictionCdfs {
 struct Av1SavedCdfs {
     Av1PartitionCdfs partition;
     decltype(Av1BlockState::skip_) skip{{{31671, 32768, 0}, {16515, 32768, 0}, {4576, 32768, 0}}};
+    decltype(Av1BlockState::seg_) seg{};
+    decltype(Av1BlockState::predicted_) predicted{};
+    bool has_segments{};
     decltype(Av1BlockState::dq_) dq{28160, 32120, 32677, 32768, 0};
     decltype(Av1BlockState::dlf_) dlf = dq;
     decltype(Av1BlockState::multi_) multi{{dq, dq, dq, dq}};
@@ -220,6 +223,11 @@ struct Av1SavedCdfs {
         };
         copy(p.walker_.bank_, partition);
         copy(p.blocks_.skip_, skip);
+        if(!load||has_segments){
+            copy(p.blocks_.seg_,seg);
+            copy(p.blocks_.predicted_,predicted);
+            has_segments=true;
+        }
         copy(p.blocks_.dq_, dq);
         copy(p.blocks_.dlf_, dlf);
         copy(p.blocks_.multi_, multi);
@@ -239,17 +247,19 @@ struct Av1SavedCdfs {
 };
 void Av1VideoFrame::prepare(const Av1TileLayout &layout, const Av1Quantization &q,
                             const Av1FilterHeader &filter_header) {
-    require(!layout.cols_log2 && !layout.rows_log2 && !q.segmentation, "AV1 predictive tile layout or segment");
+    context_tile=layout.context_id;
+    quant=q;loop=filter_header;
+    if(q.segmentation){
+        require(!inter||!q.pre_skip,"AV1 prediction-forcing segments");
+        segments.resize(size_t(geometry.mi_rows)*geometry.mi_cols);
+    }
     compound = filter_header.compound;
     skip_mode = filter_header.skip_mode;
-    for (auto update : filter_header.ref_update)
-        require(!update, "AV1 video reference delta");
-    for (auto update : filter_header.mode_update)
-        require(!update, "AV1 video mode delta");
     if (primary != 7)
         entropy = std::make_shared<Av1SavedCdfs>(*refs[primary]->entropy);
     else
         entropy = std::make_shared<Av1SavedCdfs>(q.base_q);
+    if(layout.cols_log2||layout.rows_log2)initial=entropy;
     warped_motion = filter_header.warped_motion;
     if (inter)
         neighbors.resize(size_t(geometry.mi_rows) * geometry.mi_cols);
@@ -257,7 +267,9 @@ void Av1VideoFrame::prepare(const Av1TileLayout &layout, const Av1Quantization &
     if (inter && filter == 4)
         filters.resize(neighbors.size());
 }
-void Av1VideoFrame::begin(Av1TileResidualReader &reader) {
+void Av1VideoFrame::begin(Av1TileResidualReader &reader,const Av1TileExtent &extent) {
+    tile=extent;
+    if(initial)entropy=std::make_shared<Av1SavedCdfs>(*initial);
     if (inter)
         entropy->attach(reader, this);
     if (primary != 7)
@@ -270,13 +282,16 @@ void Av1VideoFrame::finish(Av1TileResidualReader &reader) {
         entropy = refs[primary]->entropy;
     else
         entropy->pred = PredictionCdfs{};
+    // Each tile starts with the same frame context. Only context_update_tile_id
+    // contributes the entropy state carried into the next picture.
+    if(tile.id==context_tile)saved=entropy;
 }
 bool Av1VideoFrame::read_skip(Av1RangeDecoder &d, const Av1PartitionLeaf &g) {
     if (!skip_mode || g.width < 2 || g.height < 2)
         return false;
     auto stride = geometry.mi_cols;
     size_t idx = size_t(g.row) * stride + g.col;
-    auto ctx = (g.row && motion[idx - stride].skip) + (g.col && motion[idx - 1].skip);
+    auto ctx = (g.row>tile.mi_y0 && motion[idx - stride].skip) + (g.col>tile.mi_x0 && motion[idx - 1].skip);
     return d.symbol(entropy->pred.skip[ctx]);
 }
 namespace {
@@ -350,13 +365,14 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
                           const Av1FramePrefix &f, int above, int left) {
     const auto &g = p.geometry;
     const auto y = g.row, x = g.col, w = g.width, h = g.height;
+    const bool hasTop=y>tile.mi_y0,hasLeft=x>tile.mi_x0;
     auto at = [&](int r, int c) -> unsigned {
-        if (r < 0 || c < 0 || unsigned(r) >= f.mi_rows || unsigned(c) >= f.mi_cols)
+        if (!inside(r,c))
             return 0;
         return neighbors[size_t(r) * f.mi_cols + c];
     };
     unsigned u = at(int(y) - 1, x), v = at(y, int(x) - 1);
-    unsigned ctx = y && x ? (!u && !v ? 3 : unsigned(!u || !v)) : (!x && !y ? 0 : 2 * unsigned(!u && !v));
+    unsigned ctx = hasTop && hasLeft ? (!u && !v ? 3 : unsigned(!u || !v)) : (!hasLeft && !hasTop ? 0 : 2 * unsigned(!u && !v));
     auto &bank = entropy->pred;
     const unsigned group = std::min(3u, unsigned(std::countr_zero(std::min(w, h))));
     const bool is_inter = p.skip_mode || d.symbol(bank.is_inter[ctx]);
@@ -371,16 +387,16 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
         return;
     }
     const auto pos = size_t(y) * f.mi_cols + x;
-    unsigned u2 = y ? motion[pos - f.mi_cols].second : 0, v2 = x ? motion[pos - 1].second : 0;
+    unsigned u2 = hasTop ? motion[pos - f.mi_cols].second : 0, v2 = hasLeft ? motion[pos - 1].second : 0;
     unsigned pair_ctx = 1;
-    if (x && y) {
+    if (hasLeft && hasTop) {
         if (!u2 && !v2)
             pair_ctx = (u >= 5) ^ (v >= 5);
         else if (u2 && v2)
             pair_ctx = 4;
         else
             pair_ctx = 2 + (u2 ? (!v || v >= 5) : (!u || u >= 5));
-    } else if (x || y)
+    } else if (hasLeft || hasTop)
         pair_ctx = (u2 || v2) ? 3 : (u >= 5 || v >= 5);
     const bool pair = p.skip_mode || (compound && group && d.symbol(bank.pair[pair_ctx]));
     auto branch = [&](unsigned i, unsigned lo, unsigned split, unsigned hi) {
@@ -415,7 +431,7 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
             else
                 kind = 2 * (up || leftPair);
         } else if (u2 || v2)
-            kind = x && y ? 1 + 2 * (up || leftPair) : 4 * (up || leftPair);
+            kind = hasLeft && hasTop ? 1 + 2 * (up || leftPair) : 4 * (up || leftPair);
         if (d.symbol(bank.kind[kind])) {
             ref = branch(2, 1, 3, 4) ? 3 + branch(4, 3, 4, 4) : 1 + branch(3, 1, 2, 2);
             cell.second = static_cast<unsigned char>(branch(1, 5, 7, 7) ? 7 : 5 + branch(5, 5, 6, 6));
@@ -438,6 +454,20 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
     p.modes.y_mode = p.modes.uv_mode = 0;
     if (p.modes.has_chroma && (w == 1 || h == 1))
         p.overlap = this;
+    auto global_vector=[&](unsigned id){
+        const auto& model=loop.global[id-1];
+        const auto& m=model.params;
+        const int cx=int(x*4+w*2)-1,cy=int(y*4+h*2)-1;
+        auto component=[&](int a,int b,int offset){
+            const auto v=std::int64_t(a)*cx+std::int64_t(b)*cy+offset;
+            const unsigned shift=high_precision?13:14;
+            auto mag=int((std::abs(v)+(1<<(shift-1)))>>shift)*(high_precision?1:2);
+            if(integer)mag=(mag+3)/8*8;
+            return (v<0?-1:1)*std::min(mag,16383);
+        };
+        return Av1Displacement{component(m[4],m[5]-65536,m[1]),component(m[2]-65536,m[3],m[0])};
+    };
+    auto gm=global_vector(ref),gm2=pair?global_vector(cell.second):Av1Displacement{};
     struct Entry {
         Av1Displacement mv;
         unsigned weight{};
@@ -470,6 +500,12 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
             return;
         auto mv = at(row, col) == ref ? n.mv : n.mv2;
         auto other = pair ? n.mv2 : Av1Displacement{};
+        // A spatial GLOBALMV candidate refers to the current block center,
+        // not the center at which the neighboring block was predicted.
+        if (n.global && (pair || std::min(n.width, n.height) >= 2)) {
+            if (loop.global[ref - 1].type > 1) mv = gm;
+            if (pair && loop.global[cell.second - 1].type > 1) other = gm2;
+        }
         found_new |= n.explicit_mv;
         match = true;
         insert(mv, other, weight);
@@ -484,7 +520,7 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
         for (unsigned i = 0; i < std::min(16u, length);) {
             const int r = int(y) + (row ? delta : offset + int(i));
             const int c = int(x) + (row ? offset + int(i) : delta);
-            if (r < 0 || c < 0 || unsigned(r) >= f.mi_rows || unsigned(c) >= f.mi_cols)
+            if (!inside(r,c))
                 break;
             const auto &n = motion[size_t(r) * f.mi_cols + c];
             unsigned step = std::min<unsigned>(length, row ? n.width : n.height);
@@ -510,7 +546,7 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
     if (temporal) {
         auto sample = [&](int dy, int dx) {
             int cy = (int(y) + dy) | 1, cx = (int(x) + dx) | 1;
-            if (cy < 0 || cx < 0 || unsigned(cy) >= f.mi_rows || unsigned(cx) >= f.mi_cols)
+            if (!inside(cy,cx))
                 return;
             auto field = projected[size_t(cy / 2) * (f.mi_cols / 2) + cx / 2];
             if (!field.denominator)
@@ -527,7 +563,7 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
             };
             auto a = vector(ref), b = pair ? vector(cell.second) : Av1Displacement{};
             if (!dy && !dx)
-                candidate = std::max({std::abs(a.row), std::abs(a.col), std::abs(b.row), std::abs(b.col)}) < 16;
+                candidate = std::max({std::abs(a.row-gm.row), std::abs(a.col-gm.col), std::abs(b.row-gm2.row), std::abs(b.col-gm2.col)}) < 16;
             insert(a, b, 2);
         };
         for (unsigned j = 0; j < std::min(16u, h); j += h >= 16 ? 4 : 2)
@@ -564,6 +600,8 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
             unsigned exact{}, different{};
             Av1Displacement pick(unsigned i) const { return i < exact ? same[i] : other[i - exact]; }
         } list[2]{};
+        for(auto& mv:list[0].other)mv=gm;
+        for(auto& mv:list[1].other)mv=gm2;
         auto future = [&](unsigned id) {
             return distance(refs[id - 1]->raster.frame.order_hint, f.order_hint, s.order_hint_bits) > 0;
         };
@@ -587,7 +625,7 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
             }
         };
         for (unsigned pass = 0; pass < 2; ++pass) {
-            if (pass ? !x : !y)
+            if (pass ? !hasLeft : !hasTop)
                 continue;
             for (unsigned i = 0; i < std::min({16u, g.visible_width, g.visible_height}) && stack.count < 2;) {
                 size_t idx = pass ? pos + size_t(i) * f.mi_cols - 1 : pos - f.mi_cols + i;
@@ -617,6 +655,7 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
         if (pair)
             clamp(stack.entries[i].mv2);
     }
+    for(unsigned i=stack.count;i<2;++i)stack.entries[i].mv=gm;
     unsigned total = top + side;
     unsigned nc = close == 2 ? 5 - adjacent_new : close == 1 ? 3 - adjacent_new : std::min(total, 1u);
     unsigned rc = close == 2 ? 5 : close == 1 ? 2 + total : total;
@@ -626,8 +665,23 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
     bool second_new = pair && (mode == 2 || mode == 4 || mode == 7);
     cell.explicit_mv = first_new || second_new;
     const bool global = pair ? mode == 6 : !cell.explicit_mv && !d.symbol(bank.zero[temporal && !candidate]);
-    p.global_mv = global;
-    if (!global) {
+    p.global_mv = cell.global = global;
+    bool globalWarp=global&&group&&!integer&&
+        (loop.global[ref-1].type>1||(pair&&loop.global[cell.second-1].type>1));
+    if(global){
+        p.displacement=cell.mv=gm;
+        p.mv2=cell.mv2=gm2;
+        auto set=[&](unsigned id,Av1LeafPrefix::Warp& warp){
+            const auto& model=loop.global[id-1];
+            if(!globalWarp||model.type<=1)return;
+            const auto& t=model.params;
+            warp={t[0],t[1],t[2],t[3],t[4],t[5]};
+            av1_validate_warp(warp);
+            warp.selected=true;
+        };
+        set(ref,p.warp);
+        if(pair)set(cell.second,p.warp2);
+    }else{
         const bool near_mode =
             pair ? (mode == 1 || mode == 4 || mode == 5) : !cell.explicit_mv && d.symbol(bank.ref_mv[rc]);
         unsigned index = near_mode;
@@ -669,7 +723,7 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
         cell.blended = true;
         overlap = false;
     }
-    if (!pair && motion_switch && group && overlap) {
+    if (!pair && motion_switch && group && overlap && !globalWarp) {
         const bool warped =
             !integer && warped_motion && p.reference->frame.width == f.width && av1_warp_samples(*this, p);
         const auto mode = warped ? d.symbol(bank.motion[sz]) : d.symbol(bank.obmc[sz]);
@@ -713,7 +767,10 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
     }
     save();
     if (filter == 4) {
-        if (!p.skip_mode && !p.warp.selected && (!global || !group)) {
+        // AV1 5.11.23. An identity global model also omits the selector.
+        const bool translated = loop.global[ref - 1].type == 1 ||
+                                (pair && loop.global[cell.second - 1].type == 1);
+        if (!p.skip_mode && (!p.warp.selected || global) && (!global || !group || translated)) {
             const size_t origin = size_t(y) * f.mi_cols + x;
             for (unsigned dir = 0; dir <= s.dual_filter; ++dir) {
                 unsigned a = (u == ref || u2 == ref) ? filters[origin - f.mi_cols][dir] : 3;
@@ -1036,7 +1093,7 @@ void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const 
     unsigned sx = t.plane ? s.sx : 0, sy = t.plane ? s.sy : 0;
     const auto &g = p.geometry;
     unsigned width = g.width * 4 >> sx, height = g.height * 4 >> sy;
-    if (p.warp.selected && p.warp.valid && width >= 8 && height >= 8) {
+    if (!p.second && p.warp.selected && p.warp.valid && width >= 8 && height >= 8) {
         av1_warp_predict(s, p, t, dst);
         return;
     }
@@ -1046,8 +1103,14 @@ void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const 
         q.displacement = p.mv2;
         q.interpolation = p.interpolation;
         std::array<int, 4096> a, b;
-        predict(s, f, p, t, dst, width, height, a.data());
-        predict(s, f, q, t, dst, width, height, b.data());
+        q.warp=p.warp2;
+        auto predict_pair=[&](const Av1LeafPrefix& leaf,const Av1ResidualTx& tx,unsigned w,unsigned h,int* out){
+            if(leaf.warp.selected&&leaf.warp.valid&&w>=8&&h>=8)
+                av1_warp_predict(s,leaf,tx,dst,out);
+            else predict(s,f,leaf,tx,dst,w,h,out);
+        };
+        predict_pair(p,t,width,height,a.data());
+        predict_pair(q,t,width,height,b.data());
         auto shape = av1_coeff_geometry(t.size);
         unsigned bw = g.width * 4, bh = g.height * 4;
         unsigned x0 = t.col * 4 - (g.col * 4 >> sx), y0 = t.row * 4 - (g.row * 4 >> sy);
@@ -1078,8 +1141,8 @@ void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const 
                 for (unsigned x = 0; x < (shape.width << sx); x += 4) {
                     Av1ResidualTx sub{0, (t.row << sy) + y / 4, (t.col << sx) + x / 4, 0, 4, 4, bw, bh};
                     int l[16], r[16];
-                    predict(s, f, p, sub, dst, bw, bh, l);
-                    predict(s, f, q, sub, dst, bw, bh, r);
+                    predict_pair(p, sub, bw, bh, l);
+                    predict_pair(q, sub, bw, bh, r);
                     for (unsigned j = 0; j < 16; ++j)
                         sums[((y + j / 4) >> sy) * shape.width + ((x + j % 4) >> sx)] += difference(l[j] - r[j]);
                 }
@@ -1149,7 +1212,7 @@ void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const 
     const auto tx = av1_coeff_geometry(t.size);
     const auto x0 = 4 * t.col, y0 = 4 * t.row;
     for (bool left : {false, true}) {
-        if (left ? !g.col : (!g.row || width < 8 || height < 8))
+        if (left ? g.col==v.tile.mi_x0 : (g.row==v.tile.mi_y0 || width < 8 || height < 8))
             continue;
         unsigned len = left ? g.height : g.width;
         unsigned limit = std::min(4u, unsigned(std::countr_zero(len)));
@@ -1202,7 +1265,7 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
         require(!header_.empty() && (o.type == 6 || o.type == 3), "AV1 missing sequence or unsupported unit");
         const auto seq = parse_av1_obus(header_).front();
         auto s = parse_av1_sequence(Bytes(header_).subspan(seq.payload_offset));
-        require(!s.reduced && !s.frame_id_present && !s.film_grain, "AV1 video sequence flags");
+        require(!s.reduced && !s.frame_id_present, "AV1 video sequence flags");
         Bits bits{payload};
         if (bits.read()) {
             const auto slot = bits.read(3);
@@ -1234,9 +1297,10 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
             frame.primary = bits.read(3);
             frame.refresh = bits.read(8);
             require(!s.order_hint || !bits.read(), "AV1 short references");
-            for (auto &ref : frame.refs) {
-                ref = slots_[bits.read(3)].get();
-                require(ref, "AV1 missing reference");
+            for (unsigned i=0;i<7;++i) {
+                frame.ref_slot[i]=bits.read(3);
+                frame.refs[i]=slots_[frame.ref_slot[i]].get();
+                require(frame.refs[i], "AV1 missing reference");
             }
             f.upscaled_width = f.width = f.render_width = s.max_width;
             f.height = f.render_height = s.max_height;
@@ -1288,7 +1352,12 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
         if (frame.temporal)
             frame.project_field(s.order_hint_bits);
         result->raster = decode_av1_video_frame(data, frame);
-        result->entropy = std::move(frame.entropy);
+        result->entropy = std::move(frame.saved);
+        require(bool(result->entropy),"AV1 absent context tile");
+        result->grain=std::move(frame.grain);
+        result->quant=frame.quant;
+        result->segments=std::move(frame.segments);
+        result->filter=frame.loop;
         result->showable = frame.showable;
         if (frame.inter) {
 

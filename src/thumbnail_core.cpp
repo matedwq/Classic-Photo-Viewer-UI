@@ -166,6 +166,75 @@ ThumbnailBitmap finish_thumbnail(Image&& source,std::uint32_t edge,unsigned orie
     const ThumbnailLimits& limits,ThumbnailCancellation cancellation){
     return resize_thumbnail(source,edge,orientation,limits,cancellation,&source);
 }
+namespace {
+// X3F directories are at EOF. Read the header and image extents directly,
+// retaining the original orientation, RAW geometry and bounded preview data.
+// The compact snapshot contains no sensor payload and cannot be developed.
+std::vector<std::uint8_t> x3f_preview(ThumbnailInputStream& stream,std::size_t size,
+        const ThumbnailLimits& limits,ThumbnailCancellation cancellation){
+    using Buffer=std::vector<std::uint8_t>;
+    auto check=[](bool ok){if(!ok)fail(ThumbnailFailure::invalid,"Invalid X3F image directory");};
+    std::size_t remaining=static_cast<std::size_t>(limits.input_bytes);
+    auto read=[&](std::size_t pos,std::size_t n){
+        check(pos<=size&&n<=size-pos);
+        if(n>remaining)fail(ThumbnailFailure::budget,"X3F preview budget");
+        remaining-=n;
+        if(!stream.seek(pos))fail(ThumbnailFailure::stream,"X3F seek");
+        Buffer out(n);
+        for(std::size_t done=0;done<n;){
+            cancellation.check();
+            auto count=std::min<std::size_t>(n-done,65536);
+            auto got=stream.read(std::span(out).subspan(done,count));
+            if(!got.bytes||got.bytes>count||(got.end&&pos+done+got.bytes!=size))
+                fail(ThumbnailFailure::stream,"X3F short read");
+            done+=got.bytes;
+        }
+        return out;
+    };
+    auto get=[](const Buffer& b,unsigned i){
+        unsigned value=0;
+        for(unsigned j=4;j>0;--j)value=value*256+b.at(i+j-1);
+        return value;
+    };
+    auto put=[](Buffer& b,unsigned v){for(unsigned j=0;j<4;++j)b.push_back(std::uint8_t(v>>(8*j)));};
+    auto offset=get(read(size-4,4),0);
+    check(offset>=64&&offset<=size-16);
+    auto head=read(offset,12);
+    auto count=get(head,8);
+    check(get(head,0)==0x64434553&&count>0&&count<=128&&offset+12+count*12<=size-4);
+    auto entries=read(offset+12,count*12);
+    Buffer out=read(0,64),directory;
+    unsigned raw=0,previews=0;
+    bool large=false;
+    for(unsigned j=0;j<count;++j){
+        auto pos=get(entries,12*j),n=get(entries,12*j+4);
+        check(pos>=64&&pos<=offset&&n<=offset-pos);
+        if(n<28)continue;
+        auto header=read(pos,28);
+        if(get(header,0)!=0x69434553)continue;
+        auto type=get(header,8),format=get(header,12);
+        if(type==1||type==3){check(!raw&&n>28);++raw;n=29;}
+        else if(type==2&&(format==18||format==25||format==3)){
+            check(++previews<=4);
+            large|=format==18&&std::max(get(header,16),get(header,20))>=1024;
+        }
+        else continue;
+        put(directory,unsigned(out.size()));put(directory,n);put(directory,get(entries,12*j+8));
+        out.insert(out.end(),header.begin(),header.end());
+        if(n>28){
+            auto preview=read(pos+28,n-28);
+            out.insert(out.end(),preview.begin(),preview.end());
+        }
+    }
+    if(!large&&size<=limits.input_bytes)return {};
+    check(raw&&previews);
+    unsigned end=unsigned(out.size());
+    put(out,0x64434553);put(out,get(head,4));put(out,raw+previews);
+    out.insert(out.end(),directory.begin(),directory.end());put(out,end);
+    check(out.size()<=limits.input_bytes);
+    return out;
+}
+}
 std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
     const ThumbnailLimits& limits,ThumbnailCancellation cancellation){
     cancellation.check();
@@ -194,6 +263,8 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
             }
         };
         read_to(16);
+        if(camera_signature(prefix)=="X3F"&&stream.seek(advertised-4))
+            return x3f_preview(stream,static_cast<std::size_t>(advertised),limits,cancellation);
         if(prefix[0]=='8'&&prefix[1]=='B'&&prefix[2]=='P'&&prefix[3]=='S'){
             read_to(65536);
             std::size_t end;
@@ -230,6 +301,12 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
             fail(ThumbnailFailure::stream,"Thumbnail stream invalid read count or no progress");
         if(got.bytes>remaining)
             fail(known?ThumbnailFailure::stream:ThumbnailFailure::budget,"Thumbnail stream length changed or input budget exceeded");
+        if(bytes.empty()&&known&&advertised>8*1024*1024&&got.bytes>=4&&!got.end&&
+           chunk[0]=='F'&&chunk[1]=='O'&&chunk[2]=='V'&&chunk[3]=='b'&&stream.seek(advertised-4)){
+            auto compact=x3f_preview(stream,static_cast<std::size_t>(advertised),limits,cancellation);
+            if(!compact.empty())return compact;
+            if(!stream.seek(got.bytes))fail(ThumbnailFailure::stream,"X3F stream position");
+        }
         bytes.insert(bytes.end(),chunk.begin(),chunk.begin()+static_cast<std::ptrdiff_t>(got.bytes));
         if(got.end){
             if(known&&bytes.size()!=advertised)fail(ThumbnailFailure::stream,"Thumbnail stream ended before advertised length");

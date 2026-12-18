@@ -3,15 +3,15 @@
 #include <utility>
 #include "heif_parallel.hpp"
 namespace cpv {
-WebpAnimation decode_webp_animation(std::span<const std::uint8_t> bytes){
-    const auto parsed=parse_webp(bytes);
+static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming){
+    auto parsed=parse_webp(bytes);
     if(!parsed.animated||parsed.frames.empty())throw std::runtime_error("WebP animation required");
     constexpr std::uint64_t budget=128u*1024u*1024u;
     std::uint64_t retained=0;
     // Reject oversized aggregate decoded data before decoding any frame.
     for(const auto& f:parsed.frames){
         const auto n=std::uint64_t(f.width)*f.height*4;
-        if(n>budget-retained)throw std::runtime_error("WebP animation rectangle budget");
+        if(n>budget||(!streaming&&n>budget-retained))throw std::runtime_error("WebP animation rectangle budget");
         retained+=n;
     }
     WebpAnimation out{parsed.width,parsed.height,parsed.background_bgra,parsed.loop_count,{}};
@@ -19,6 +19,15 @@ WebpAnimation decode_webp_animation(std::span<const std::uint8_t> bytes){
     // presentation and disposal. Bound additional decoder scratch for
     // large frames, and avoid thread startup for short animations.
     out.frames.resize(parsed.frames.size());
+    if(retained>budget){
+        out.source=std::make_shared<const std::vector<std::uint8_t>>(bytes.begin(),bytes.end());
+        out.ranges=std::move(parsed.frames);
+        for(std::size_t i=0;i<out.ranges.size();++i){
+            const auto& f=out.ranges[i];
+            out.frames[i]={{},f.x,f.y,f.duration_ms,f.dispose_background,f.no_blend,f.codec,f.alpha_hint};
+        }
+        return out;
+    }
     unsigned workers=retained>=2*1024*1024&&parsed.frames.size()>=3?3:1;
     for(const auto& f:parsed.frames)if(std::uint64_t(f.width)*f.height>1024*1024)workers=1;
     heif_parallel_for(0,parsed.frames.size(),workers,[&](std::size_t i){
@@ -28,4 +37,6 @@ WebpAnimation decode_webp_animation(std::span<const std::uint8_t> bytes){
     });
     return out;
 }
+WebpAnimation prepare_webp_playback(std::span<const std::uint8_t> bytes){return prepare(bytes,true);}
+WebpAnimation decode_webp_animation(std::span<const std::uint8_t> bytes){return prepare(bytes,false);}
 }
