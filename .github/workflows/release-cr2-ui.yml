@@ -67,16 +67,28 @@ jobs:
                   time.sleep(.05)
               raise RuntimeError((step, viewer.poll(), windows()))
 
-          def inspect(name, key):
+          def inspect(name):
               rect = w.RECT()
               assert rectangle(main, c.byref(rect))
               point = ((rect.bottom // 2) << 16) + rect.right // 2
+              func("SetForegroundWindow", w.BOOL, hwnd)(main)
+              time.sleep(.3)
               assert post(main, 0x204, 2, point) and post(main, 0x205, 0, point)
-              wait(lambda wins: '#32768' in wins, 'right-click menu')
-              print('Popup opened, selecting', name, flush=True)
-              for vk in (key, 13):
-                  assert post(main, 0x100, vk, 1)
-                  assert post(main, 0x101, vk, 0xc0000001)
+              popup, _ = wait(lambda wins: wins.get('#32768'), 'right-click menu')
+              menu = send(popup, 0x1e1, 0, 0) # MN_GETHMENU
+              size = func('GetMenuItemCount', c.c_int, w.HMENU)(menu)
+              assert size == 2, (menu, size)
+              commands = {}
+              for i in range(size):
+                  buf = c.create_unicode_buffer(128)
+                  assert func('GetMenuStringW', c.c_int, w.HMENU, uint, w.LPWSTR, c.c_int, uint)(
+                      menu, i, buf, len(buf), 0x400)
+                  commands[buf.value] = func('GetMenuItemID', uint, w.HMENU, c.c_int)(menu, i)
+              print('Right-click commands', commands, flush=True)
+              assert list(commands) == ['Checksums', 'Properties']
+              assert post(main, 0x1f, 0, 0) # WM_CANCELMODE closes a modal menu
+              wait(lambda wins: '#32768' not in wins, 'close menu')
+              assert post(main, 0x111, commands[name], 0)
               dialog, label = wait(lambda wins: wins.get('#32770'), name)
               assert label == name, label
               wait(lambda wins: enabled(child(dialog, 305)), 'published rows')
@@ -107,10 +119,10 @@ jobs:
                                    wins.get('CPVNativeWindow', (0,''))[1].lower() else None, 'open 5DS')
               print(caption, flush=True)
               assert 'preview' not in caption.lower()
-              props = inspect('Properties', 0x23)
+              props = inspect('Properties')
               for value in ('Canon EOS 5DS', 'CR2', '8688', '5792', 'Bayer CFA'):
                   assert value in props, value
-              checks = inspect('Checksums', 0x24).lower()
+              checks = inspect('Checksums').lower()
               for alg in ('md5', 'sha1', 'sha256', 'sha512'):
                   assert hashlib.new(alg,raw).hexdigest() in checks, alg
               assert f'{zlib.crc32(raw):08x}' in checks
