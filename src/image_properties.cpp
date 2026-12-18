@@ -1,3 +1,4 @@
+#include "professional.hpp"
 #include "dng.hpp"
 #include "cr2.hpp"
 #include "camera_raw.hpp"
@@ -462,6 +463,15 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
             inspect_tiff_metadata(p,b,true,dw,dh);
         }else if(has_webp_signature(b))webp(p,b,dw,dh);
         else if(match(b,4,"ftyp"))heif(p,b,dw,dh);
+        else if(professional_signature(b)){
+            const auto d=professional_info(b);
+            p.add(F::format,std::string(d.format));
+            p.add(F::compression,std::string(d.compression));
+            p.add(F::color_model,std::string(d.model));
+            p.add(F::bit_depth,std::to_string(d.depth)+(d.format=="TGA"||d.format=="HDR"?" bits per pixel":" bits per sample"));
+            basic(p,F::channels,d.channels);
+            source(p,d.width,d.height,dw,dh);
+        }
     }catch(const std::runtime_error&){/* Optional inspection must not invalidate the viewed image. */}
     inspect_format_metadata(p,b);
     inspect_container_metadata(p,b);

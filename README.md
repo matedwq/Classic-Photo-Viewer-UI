@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.0.8.2
+# Classic Photo Viewer UI 0.0.9
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,41 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, still AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.0.9
+
+Seven new file types work with Open, manual navigation, Properties,
+checksums, optional associations and Explorer thumbnails.
+
+| Type | Supported display path |
+|---|---|
+| PSD, PSB | Saved Photoshop composite. Bitmap, grayscale, indexed, RGB, CMYK or Lab. Raw, PackBits, ZIP and ZIP prediction within decoder budgets. A resource JPEG can supply a thumbnail independently of the composite. |
+| EXR | Single-part scanline and tiled images. RGB, Y or one channel, optional alpha, unit sampling, half, float and unsigned samples. None, RLE, ZIPS, ZIP, PIZ and PXR24. Mipmap thumbnails can use lower levels. |
+| HDR | Radiance RGBE and XYZE, flat, old-style runs and scanline RLE, both axis orders. |
+| TGA | Truecolor, grayscale and color-mapped Targa, uncompressed or RLE, all four origins. |
+| DPX | First image element, unsigned uncompressed RGB, RGBA, ABGR or luminance, 8/10/12/16-bit. |
+| CIN | Interleaved Cineon film scans including 10-bit filled words. |
+
+The viewer presents a single SDR image. It does not render Photoshop
+layers, deep or multipart EXR, B44/DWA compression, or custom film LUTs.
+Linear RGB uses the sRGB transfer curve clipped to display range. The
+log film approximation uses reference black 95 and white 685 at ten bits.
+Color management for custom primaries, ICC printing and HDR output is
+outside this scope. The decoded professional raster is limited to 64 Mi
+pixels. Encoded viewer input is limited to 256 MiB. Additional per-codec
+work limits apply, including 64 MiB per inflated ZIP block.
+
+Large non-interlaced static PNGs can be viewed up to 64 Mi pixels
+(65,536 per axis, 257 MiB of filtered data, 64 MiB encoded). Rows are
+inflated with a sliding window. Shell reduction accumulates alpha-weighted
+pixels without retaining the full raster. Existing controls, APNG,
+interlaced PNG and damaged PNG recovery retain their separate limits.
+
+The native HEIC reader also recognizes a secondary ISO tone map linked
+to the SDR primary and its Apple HDR gain map. The viewer displays the
+full SDR primary. For a primary over the shell pixel limit, a matching
+HEIC preview at least 75% of the requested edge can be returned at its
+own size when a full-sized preview is unavailable.
 
 ### Changes in 0.0.8.2
 
@@ -351,7 +386,7 @@ RGB matrix profiles and SDR base-image presentation.
 | APNG | The default image, using the maintained animation parser under a cap on the total retained frame/poster pixels. This path does not claim partial animation decoding. |
 | BMP / PNG / still WebP | Bounded native decoding followed by thumbnail resampling. |
 
-A selected preview must be large enough for the requested thumbnail, fit the
+A selected preview must meet the size rules above, fit the
 limits and preserve displayed aspect within integral rounding. TIFF and
 HEIF/AVIF thumbnail selection also require a valid alpha description compatible
 with the primary image's alpha presence. Associated and unassociated TIFF
@@ -363,7 +398,7 @@ one is available.
 Thumbnail associations cover the supported families and aliases: `.bmp`,
 `.jpg`, `.jpeg`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
 `.tf8`, `.bigtiff`, `.heic`, `.heif`, `.avif`, `.jxl`, `.dng`, `.cr2`, `.cr3`, `.nef`, `.nrw`, `.arw`,
-`.raf`, `.orf`, `.rw2`, `.pef` and `.srw`. An extension association does
+`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.psd`, `.psb`, `.exr`, `.hdr`, `.tga`, `.dpx` and `.cin`. An extension association does
 not widen the decoder's supported profiles or permit malformed files.
 
 ### Thumbnail admission limits
@@ -372,9 +407,9 @@ Thumbnail extraction uses tighter admission limits than full viewing:
 
 | Control | Limit |
 | --- | --- |
-| Encoded bytes read | 64 MiB (including RAW preview prefixes) |
+| Encoded bytes read | 64 MiB (including RAW and Photoshop resource prefixes) |
 | Selected decoded image or canvas | 16 Mi pixels, with either axis at most 65,536 |
-| Coded JPEG or an unselected primary described by metadata | 64 Mi pixels; reduction or a suitable preview must still satisfy the selected-raster limit |
+| Coded JPEG, reduced professional or streamed PNG source, or an unselected primary described by metadata | 64 Mi pixels; reduction or a suitable preview must still satisfy the selected-raster limit |
 | Cumulative decode work | 256 Mi pixel work units, including progressive scans and selected item dependencies |
 | Output | Nonzero requested edge capped at 1,024 pixels; no source enlargement |
 | APNG retained images | At most 16 Mi pixels across retained frames and any separate poster; at most 64 frames |

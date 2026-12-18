@@ -65,8 +65,8 @@ public:
 };
 // Reads the supplied stream only. A lying size/count, no-progress read, early
 // EOF, growing stream, or extra data beyond the budget fails explicitly
-// for full snapshots. Known oversized TIFF-family RAW files allow a
-// bounded prefix through the selected camera JPEG.
+// for full snapshots. Known oversized RAW and Photoshop streams allow a
+// bounded prefix through the camera JPEG or Photoshop image resources.
 std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
     const ThumbnailLimits& limits={},ThumbnailCancellation cancellation={});
 } // namespace cpv

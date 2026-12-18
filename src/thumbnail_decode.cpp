@@ -1,3 +1,4 @@
+#include "professional.hpp"
 #include "dng.hpp"
 #include "cr2.hpp"
 #include "camera_raw.hpp"
@@ -404,6 +405,9 @@ std::uint32_t heif_thumbnail(const HeifTyped& typed,unsigned edge,const Thumbnai
     const auto display=transformed_size(main);
     const bool master_alpha=select_heif_alpha(typed,primary)!=0;
     U selected_pixels=U(main.spatial->width)*main.spatial->height;std::uint32_t selected=primary;
+    const bool oversized=selected_pixels>limits.source_pixels;
+    std::uint32_t fallback=primary;
+    unsigned fallback_edge=0;
     for(const auto& relation:typed.graph.references){
         // ISO HEIF thmb points from the thumbnail to the master image.
         if(relation.type!=fourcc('t','h','m','b')||relation.from==primary||
@@ -417,7 +421,13 @@ std::uint32_t heif_thumbnail(const HeifTyped& typed,unsigned edge,const Thumbnai
             const auto alpha=select_heif_alpha(typed,id);
             if((alpha!=0)!=master_alpha)continue;
             const auto size=transformed_size(props);
-            if(!suitable(size.width,size.height,1,display.width,display.height,1,edge))continue;
+            // Explorer requests a maximum size. If the primary exceeds
+            // the shell budget, keep the largest near-size preview as a
+            // fallback (e.g. a 416px iPhone preview for a 512px request).
+            const auto span=std::max(size.width,size.height);
+            const bool smaller=span<edge;
+            if(smaller&&(!oversized||span<=fallback_edge||4*span<3*edge))continue;
+            if(!suitable(size.width,size.height,1,display.width,display.height,1,std::min(edge,span)))continue;
             unsigned links=0;
             for(const auto& reference:typed.graph.references){
                 const bool touches=reference.from==id||reference.from==alpha||
@@ -436,11 +446,12 @@ std::uint32_t heif_thumbnail(const HeifTyped& typed,unsigned edge,const Thumbnai
             // Native selected-item decoding retains its own hvcC/SPS, color,
             // auxiliary opacity and ordered transform checks. No properties
             // are inherited or removed from the supplied immutable graph.
-            selected=id;selected_pixels=count;
+            if(smaller){fallback=id;fallback_edge=span;}
+            else{selected=id;selected_pixels=count;}
         }catch(const ThumbnailError&){}
         catch(const HeifUnsupported&){}
     }
-    return selected;
+    return selected==primary?fallback:selected;
 }
 } // namespace
 DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const ThumbnailLimits& limits,
@@ -486,8 +497,10 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
     }else if(starts(bytes,{137,80,78,71,13,10,26,10})){
         info.format="PNG";info.path="png-default-image";
         info.source_width=u32(bytes,16,false);info.source_height=u32(bytes,20,false);
-        work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,limits.source_pixels,limits),limits);
         const bool animated=has_apng_control(bytes);
+        const bool large=!animated&&U(info.source_width)*info.source_height>16ULL*1024*1024;
+        work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,
+            large?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
         bool have_exif=false,have_idat=false,first_frame_control=false;unsigned chunks=0,frames=0;
         U retained_pixels=0;
         for(std::size_t p=8;p<bytes.size();){
@@ -518,7 +531,10 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             }
             p+=std::size_t(n)+12;
         }
-        if(!animated){
+        if(large){
+            info.path="png-streamed";
+            image=decode_png_reduced(bytes,edge);
+        }else if(!animated){
             auto png=decode_png_for_display(bytes);
             if(png.partial)info.path="png-partial";
             image=std::move(png.image);
@@ -665,6 +681,25 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             ThumbnailPermit spare;
             if(host&&info.admitted_work_pixels>=512*1024)spare=host->try_acquire_spare();
             image=decode_heif_image(bytes,typed,selected,(!host||spare)?2u:1u);
+        }
+    }else if(professional_signature(bytes)){
+        auto d=professional_info(bytes);
+        info.format=d.format;info.source_width=d.width;info.source_height=d.height;
+        if(!d.preview.empty()){
+            try{
+                auto header=jpeg_header(d.preview,limits,false);
+                if(suitable(header.width,header.height,1,d.width,d.height,1,std::min(edge,128u))){
+                    info.path="photoshop-resource";
+                    image=jpeg_image(d.preview,header,edge,limits,info,false);
+                }
+            }catch(const std::runtime_error&){/* Use the saved composite if available. */}
+        }
+        if(image.pixels.empty()){
+            info.path="professional-reduced";
+            info.jpeg_denominator=1;
+            work(info.admitted_work_pixels,geometry(d.width,d.height,limits.jpeg_coded_pixels,limits),limits);
+            cancellation.check();
+            image=decode_professional(bytes,edge);
         }
     }else unsupported("Thumbnail image signature");
     cancellation.check();

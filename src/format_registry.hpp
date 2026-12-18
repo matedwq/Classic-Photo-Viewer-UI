@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,27> registered_formats{{
+inline constexpr std::array<RegisteredFormat,34> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -40,6 +40,13 @@ inline constexpr std::array<RegisteredFormat,27> registered_formats{{
     {L".rw2",L"image/x-panasonic-rw2",L"Panasonic RAW (RW2)",true},
     {L".pef",L"image/x-pentax-pef",L"Pentax RAW (PEF)",true},
     {L".srw",L"image/x-samsung-srw",L"Samsung RAW (SRW)",true},
+    {L".psd",L"image/vnd.adobe.photoshop",L"Photoshop document",true},
+    {L".psb",L"image/vnd.adobe.photoshop",L"Photoshop large document",true},
+    {L".exr",L"image/x-exr",L"OpenEXR image",true},
+    {L".hdr",L"image/vnd.radiance",L"Radiance HDR image",true},
+    {L".tga",L"image/x-tga",L"Targa image",true},
+    {L".dpx",L"image/dpx",L"Digital Picture Exchange",true},
+    {L".cin",L"image/x-cineon",L"Cineon image",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     for(const auto& entry:registered_formats){

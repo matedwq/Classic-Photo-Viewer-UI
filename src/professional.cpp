@@ -1,0 +1,264 @@
+#include "professional_internal.hpp"
+#include <charconv>
+namespace cpv::pro {
+Byte srgb(float v) {
+    if (!(v > 0))
+        return 0;
+    if (v >= 1)
+        return 255;
+    static const auto table = [] {
+        std::array<Byte, 65536> a{};
+        for (unsigned i = 0; i < a.size(); ++i) {
+            double f = i / 65535.;
+            a[i] = unit(float(f <= 0.0031308 ? 12.92 * f : 1.055 * std::pow(f, 1. / 2.4) - .055));
+        }
+        return a;
+    }();
+    return table[unsigned(v * 65535 + .5f)];
+}
+namespace {
+bool tga_header(B b) {
+    if (b.size() < 18 || b[1] > 1 || (b[17] & 192) || !word(b, 12, true) || !word(b, 14, true))
+        return false;
+    unsigned type = b[2] & ~8u, depth = b[16];
+    auto color = [](unsigned n) { return n == 15 || n == 16 || n == 24 || n == 32; };
+    if (b[1] && (!word(b, 5, true) || !color(b[7])))
+        return false;
+    if (!b[1] && (word(b, 5, true) || b[7]))
+        return false;
+    if (type == 1)
+        return b[1] && (depth == 8 || depth == 16);
+    if (type == 2)
+        return color(depth);
+    return type == 3 && (depth == 8 || depth == 16);
+}
+Image targa(B b, ProfessionalInfo &info, bool render, unsigned edge) {
+    require(tga_header(b), "Invalid Targa header");
+    auto w = word(b, 12, true), h = word(b, 14, true), first = word(b, 3, true), count = word(b, 5, true);
+    geometry(w, h);
+    unsigned kind = b[2] & 7, depth = b[16], bits = kind == 1 ? b[7] : depth, step = (depth + 7) / 8,
+             palstep = (b[7] + 7) / 8;
+    bool rle = (b[2] & 8) != 0;
+    Reader r{b};
+    r.take(18 + b[0]);
+    auto palette = r.take(count * palstep);
+    Size n = Size(w) * h;
+    require(r.data.size() >= (rle ? ((n + 127) / 128) * (1 + step) : n * step), "Truncated Targa pixels");
+    info = {"TGA",
+            rle ? "RLE" : "Uncompressed",
+            kind == 1   ? "Indexed"
+            : kind == 3 ? "Grayscale"
+                        : "RGB",
+            w,
+            h,
+            bits,
+            kind == 3                                    ? step
+            : bits == 32 || (bits == 16 && (b[17] & 15)) ? 4u
+                                                         : 3u};
+    if (!render)
+        return {};
+    Grid grid(w, h, edge);
+    auto color = [&](B in, Byte *out) {
+        if (kind == 1) {
+            unsigned i = step == 1 ? in[0] : word(in, 0, true);
+            require(i >= first && i - first < count, "Targa palette index");
+            in = palette.subspan((i - first) * palstep, palstep);
+        }
+        out[3] = 255;
+        if (kind == 3) {
+            out[0] = out[1] = out[2] = in[0];
+            if (step == 2)
+                out[3] = in[1];
+        } else if (bits < 24) {
+            auto v = word(in, 0, true);
+            for (unsigned c = 0; c < 3; ++c) {
+                auto q = (v >> (5 * c)) & 31;
+                out[c] = Byte((q << 3) | (q >> 2));
+            }
+            if (bits == 16 && (b[17] & 15))
+                out[3] = v & 32768 ? 255 : 0;
+        } else {
+            std::copy_n(in.data(), 3, out);
+            if (bits == 32 && (b[17] & 15))
+                out[3] = in[3];
+        }
+    };
+    const bool flipX = b[17] & 16, flipY = !(b[17] & 32);
+    if (!rle) {
+        for (unsigned j = 0; j < grid.image.height; ++j) {
+            unsigned y = grid.y(j);
+            if (flipY)
+                y = h - 1 - y;
+            for (unsigned i = 0; i < grid.image.width; ++i) {
+                unsigned x = grid.x(i);
+                if (flipX)
+                    x = w - 1 - x;
+                color(r.data.subspan((Size(y) * w + x) * step, step), grid.at(i, j));
+            }
+        }
+    } else {
+        auto xs = Grid::inverse(w, grid.image.width, flipX), ys = Grid::inverse(h, grid.image.height, flipY);
+        for (Size k = 0; k < n;) {
+            unsigned packet = r.byte(), len = (packet & 127) + 1;
+            require(len <= n - k, "Targa packet overflow");
+            auto samples = r.take(packet & 128 ? step : len * step);
+            for (unsigned i = 0; i < len;) {
+                auto j = ys[k / w];
+                unsigned x = unsigned(k % w), amount = std::min(w - x, len - i);
+                if (j >= 0)
+                    for (unsigned a = 0; a < amount; ++a)
+                        if (xs[x + a] >= 0)
+                            color(samples.subspan(packet & 128 ? 0 : (i + a) * step, step),
+                                  grid.at(xs[x + a], j));
+                i += amount;
+                k += amount;
+            }
+        }
+    }
+    return std::move(grid.image);
+}
+Image radiance(B b, ProfessionalInfo &info, bool render, unsigned edge) {
+    Reader r{b};
+    auto line = [&]() {
+        auto size = std::min<Size>(r.data.size(), 8192);
+        auto end = std::find(r.data.begin(), r.data.begin() + size, '\n');
+        require(end != r.data.begin() + size, "Invalid Radiance header");
+        auto s = r.take(Size(end - r.data.begin()) + 1);
+        return Str(reinterpret_cast<const char *>(s.data()),
+                   s.size() - (s.size() > 1 && s[s.size() - 2] == '\r' ? 2 : 1));
+    };
+    auto id = line();
+    require(id == "#?RADIANCE" || id == "#?RGBE");
+    bool xyz = false, format = false;
+    for (;;) {
+        require(b.size() - r.data.size() < 65536);
+        auto field = line();
+        if (field.empty())
+            break;
+        if (field.starts_with("FORMAT=")) {
+            xyz = field == "FORMAT=32-bit_rle_xyze";
+            require(!format && (xyz || field == "FORMAT=32-bit_rle_rgbe"), "Unsupported Radiance encoding");
+            format = true;
+        }
+    }
+    require(format);
+    auto spec = line();
+    auto spaces = [&] {
+        while (!spec.empty() && (spec[0] == ' ' || spec[0] == '\t'))
+            spec.remove_prefix(1);
+    };
+    struct Axis {
+        char axis;
+        bool reversed;
+        unsigned length;
+    };
+    auto axis = [&] {
+        spaces();
+        require(spec.size() >= 4 && (spec[0] == '+' || spec[0] == '-') && (spec[1] == 'X' || spec[1] == 'Y'));
+        Axis a{spec[1], spec[0] == (spec[1] == 'X' ? '-' : '+'), 0};
+        spec.remove_prefix(2);
+        spaces();
+        auto [ptr, ec] = std::from_chars(spec.data(), spec.data() + spec.size(), a.length);
+        require(ec == std::errc{});
+        spec.remove_prefix(Size(ptr - spec.data()));
+        return a;
+    };
+    auto major = axis(), minor = axis();
+    spaces();
+    require(major.axis != minor.axis && spec.empty());
+    bool transpose = major.axis == 'X';
+    auto h = transpose ? minor.length : major.length, w = transpose ? major.length : minor.length;
+    geometry(w, h);
+    info = {"HDR", "Radiance RLE", xyz ? "XYZE" : "RGBE", w, h, 32, 3};
+    if (!render)
+        return {};
+    Grid grid(w, h, edge);
+    unsigned n = minor.length;
+    auto rows = Grid::inverse(major.length, transpose ? grid.image.width : grid.image.height, major.reversed);
+    auto cols = Grid::inverse(n, transpose ? grid.image.height : grid.image.width, minor.reversed);
+    Bytes row(n * 4);
+    for (int j : rows) {
+        auto tag = part(r.data, 0, 4);
+        if (n >= 8 && n <= 32767 && tag[0] == 2 && tag[1] == 2 && !(tag[2] & 128)) {
+            require(word(tag, 2) == n, "Radiance scanline length");
+            r.take(4);
+            for (unsigned c = 0; c < 4; ++c)
+                for (unsigned x = 0; x < n;) {
+                    unsigned code = r.byte(), len = code > 128 ? code - 128 : code;
+                    require(len && len <= n - x, "Radiance packet overflow");
+                    auto data = r.take(code > 128 ? 1 : len);
+                    if (j >= 0) {
+                        if (code > 128)
+                            std::fill_n(row.data() + c * n + x, len, data[0]);
+                        else
+                            std::copy_n(data.data(), len, row.data() + c * n + x);
+                    }
+                    x += len;
+                }
+        } else {
+            unsigned shift = 0;
+            for (unsigned x = 0; x < n;) {
+                auto p = r.take(4);
+                if (p[0] == 1 && p[1] == 1 && p[2] == 1) {
+                    require(x && shift <= 16);
+                    unsigned len = unsigned(p[3]) << shift;
+                    require(len <= n - x);
+                    for (unsigned c = 0; c < 4; ++c)
+                        std::fill_n(row.data() + c * n + x, len, row[c * n + x - 1]);
+                    x += len;
+                    shift += 8;
+                } else {
+                    for (unsigned c = 0; c < 4; ++c)
+                        row[c * n + x] = p[c];
+                    ++x;
+                    shift = 0;
+                }
+            }
+        }
+        if (j < 0)
+            continue;
+        for (unsigned k = 0; k < n; ++k)
+            if (cols[k] >= 0) {
+                int i = cols[k];
+                auto dst = transpose ? grid.at(j, i) : grid.at(i, j);
+                float scale = row[3 * n + k] ? std::ldexp(1.f, int(row[3 * n + k]) - 136) : 0.f;
+                float x = row[k] * scale, y = row[n + k] * scale, z = row[2 * n + k] * scale;
+                dst[2] = srgb(xyz ? 3.24045f * x - 1.53714f * y - .49853f * z : x);
+                dst[1] = srgb(xyz ? -.96927f * x + 1.87601f * y + .04156f * z : y);
+                dst[0] = srgb(xyz ? .05564f * x - .20403f * y + 1.05723f * z : z);
+                dst[3] = 255;
+            }
+    }
+    return std::move(grid.image);
+}
+Image run(B b, ProfessionalInfo &info, bool render, unsigned edge) {
+    require(edge <= 1024);
+    if (match(b, "8BPS"))
+        return photoshop(b, info, render, edge);
+    if (match(b, "\x76\x2f\x31\x01"))
+        return exr(b, info, render, edge);
+    if (match(b, "#?"))
+        return radiance(b, info, render, edge);
+    if (tga_header(b) && !match(b, "SDPX") && !match(b, "XPDS"))
+        return targa(b, info, render, edge);
+    return film(b, info, render, edge);
+}
+} // namespace
+} // namespace cpv::pro
+namespace cpv {
+bool professional_signature(ProfessionalBytes b) noexcept {
+    using namespace pro;
+    return match(b, "8BPS") || match(b, "\x76\x2f\x31\x01") || match(b, "#?RADIANCE") || match(b, "#?RGBE") ||
+           match(b, "SDPX") || match(b, "XPDS") || match(b, "\x80\x2a\x5f\xd7") ||
+           match(b, "\xd7\x5f\x2a\x80") || tga_header(b);
+}
+ProfessionalInfo professional_info(ProfessionalBytes b) {
+    ProfessionalInfo info;
+    pro::run(b, info, false, 0);
+    return info;
+}
+Image decode_professional(ProfessionalBytes b, unsigned edge) {
+    ProfessionalInfo info;
+    return pro::run(b, info, true, edge);
+}
+} // namespace cpv

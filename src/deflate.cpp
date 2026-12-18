@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <queue>
+#include <type_traits>
 #include <utility>
 #include <functional>
 #include <stdexcept>
@@ -28,6 +29,8 @@ struct Writer{
 struct Tree{
     std::array<unsigned,16> count{},first{},offset{};
     std::vector<unsigned> symbols;
+    // Indexed by the next bits in wire order. Reserve zero for long codes.
+    std::array<std::uint16_t,512> short_codes{};
     unsigned max=0;
     explicit Tree(const std::vector<unsigned>& lengths,bool allowEmpty=false,bool allowSingle=true){
         for(auto n:lengths){if(n>15)bad();if(n){++count[n];max=std::max(max,n);}}
@@ -37,8 +40,21 @@ struct Tree{
         if(left && !(allowSingle&&max==1&&off==1))bad();
         symbols.resize(off);auto next=offset;
         for(unsigned s=0;s<lengths.size();++s)if(lengths[s])symbols[next[lengths[s]]++]=s;
+        for(unsigned n=1;n<=std::min(max,9u);++n)for(unsigned j=0;j<count[n];++j){
+            unsigned code=first[n]+j,wire=0;
+            for(unsigned k=0;k<n;++k)wire=(wire<<1)|((code>>k)&1);
+            const auto entry=std::uint16_t((symbols[offset[n]+j]<<4)|n);
+            for(unsigned k=wire;k<512;k+=1u<<n)short_codes[k]=entry;
+        }
     }
     unsigned read(Reader& r)const{
+        const auto pos=r.p/8;
+        if(pos+1<r.b.size()){
+            auto look=(unsigned(r.b[pos])|(unsigned(r.b[pos+1])<<8))>>(r.p%8);
+            if(auto entry=short_codes[look&511]){
+                r.p+=entry&15;return entry>>4;
+            }
+        }
         unsigned code=0;
         for(unsigned n=1;n<=max;++n){code=(code<<1)|r.get(1);if(code>=first[n]&&code-first[n]<count[n])return symbols[offset[n]+code-first[n]];}
         bad();
@@ -49,7 +65,7 @@ void fixedCode(Writer& w,unsigned s){
     if(s<144)w.code(48+s,8);else if(s<256)w.code(400+s-144,9);else if(s<280)w.code(s-256,7);else w.code(192+s-280,8);
 }
 std::uint32_t adler(View b){std::uint32_t a=1,s=0;for(auto v:b){a=(a+v)%65521;s=(s+a)%65521;}return (s<<16)|a;}
-void decodeBlock(Reader& r,const Tree& lit,const Tree& dist,Bytes& out,std::size_t expected,unsigned window){
+template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& dist,Output& out,std::size_t expected,unsigned window){
     for(;;){
         unsigned s=lit.read(r);
         if(s<256){if(out.size()==expected)bad();out.push_back(static_cast<std::uint8_t>(s));continue;}
@@ -59,10 +75,12 @@ void decodeBlock(Reader& r,const Tree& lit,const Tree& dist,Bytes& out,std::size
         unsigned d=dist.read(r);if(d>=30)bad();
         d=db[d]+r.get(de[d]);
         if(d>window||d>out.size()||n>expected-out.size())bad();
-        for(unsigned j=0;j<n;++j)out.push_back(out[out.size()-d]);
+        if constexpr(std::is_same_v<Output,Bytes>){
+            for(unsigned j=0;j<n;++j)out.push_back(out[out.size()-d]);
+        }else out.repeat(d,n);
     }
 }
-void dynamicBlock(Reader& r,Bytes& out,std::size_t expected,unsigned window){
+template<class Output> void dynamicBlock(Reader& r,Output& out,std::size_t expected,unsigned window){
     unsigned nl=r.get(5)+257,nd=r.get(5)+1,nc=r.get(4)+4;
     if(nl>286||nd>32)bad();
     std::vector<unsigned> cl(19);for(unsigned i=0;i<nc;++i)cl[order[i]]=r.get(3);
@@ -195,13 +213,12 @@ Bytes dynamic(const std::vector<Token>& tokens){
     return std::move(w.b);
 }
 }
-static Bytes inflate(View input,std::size_t expected,bool recover){
-    if(input.size()<6||input.size()>pack::limit+pack::limit/4+65536||expected>pack::limit)bad();
+template<class Output> static void inflate_into(View input,std::size_t expected,bool recover,Output& out){
+    if(input.size()<6||input.size()>pack::limit+pack::limit/4+65536)bad();
     unsigned cmf=input[0],flg=input[1];
     if((cmf&15)!=8||(cmf>>4)>7||((cmf*256+flg)%31)||(flg&32))bad();
     unsigned window=1u<<((cmf>>4)+8);
     Reader r{input.subspan(2,recover?input.size()-2:input.size()-6)};
-    Bytes out;out.reserve(expected);
     try{
     bool final=false;
     while(!final){
@@ -214,10 +231,60 @@ static Bytes inflate(View input,std::size_t expected,bool recover){
     }catch(const std::runtime_error&){
         if(!recover)throw;
     }
-    if(recover)return out;
+    if(recover)return;
     if((r.p+7)/8!=r.b.size()||out.size()!=expected)bad();
     std::uint32_t checksum=0;for(auto v:input.last(4))checksum=(checksum<<8)|v;
-    if(adler(out)!=checksum)bad();return out;
+    if constexpr(std::is_same_v<Output,Bytes>){
+        if(adler(out)!=checksum)bad();
+    }else if(out.checksum()!=checksum)bad();
+}
+static Bytes inflate(View input,std::size_t expected,bool recover){
+    if(expected>pack::limit)bad();
+    Bytes out;out.reserve(expected);
+    inflate_into(input,expected,recover,out);
+    return out;
+}
+void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std::function<void(View)>& row){
+    if(!stride||stride>1024*1024||!rows||rows>257u*1024*1024/stride||!row)bad();
+    struct Sink{
+        const std::function<void(View)>& emit;
+        Bytes line;
+        std::array<std::uint8_t,32768> window{};
+        std::size_t count{},x{};
+        unsigned a=1,b=0;
+        std::size_t size()const{return count;}
+        std::uint8_t operator[](std::size_t pos)const{return window[pos&32767];}
+        void flush(){
+            // At most 4096 bytes between reductions keeps both sums in uint32.
+            for(std::size_t start=0;start<line.size();start+=4096){
+                auto end=std::min(line.size(),start+4096);
+                for(auto i=start;i<end;++i){a+=line[i];b+=a;}
+                a%=65521;b%=65521;
+            }
+            emit(line);
+        }
+        void push_back(std::uint8_t v){
+            window[count++&32767]=v;
+            line[x++]=v;
+            if(x==line.size()){x=0;flush();}
+        }
+        void repeat(unsigned distance,unsigned n){
+            // Long flat runs are common in screen captures and diagrams.
+            if(distance==1){
+                auto v=window[(count-1)&32767];
+                while(n){
+                    auto pos=count&32767;
+                    auto amount=std::min({std::size_t(n),line.size()-x,window.size()-pos});
+                    std::fill_n(window.data()+pos,amount,v);
+                    std::fill_n(line.data()+x,amount,v);
+                    count+=amount;x+=amount;n-=unsigned(amount);
+                    if(x==line.size()){x=0;flush();}
+                }
+            }else for(unsigned i=0;i<n;++i)push_back(window[(count-distance)&32767]);
+        }
+        unsigned checksum()const{return ((b%65521)<<16)|(a%65521);}
+    } sink{row,Bytes(stride)};
+    inflate_into(input,stride*rows,false,sink);
 }
 Bytes inflate_zlib(View input,std::size_t expected){return inflate(input,expected,false);}
 Bytes inflate_zlib_prefix(View input,std::size_t limit){return inflate(input,limit,true);}

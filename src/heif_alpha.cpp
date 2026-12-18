@@ -56,13 +56,29 @@ Layer layer(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t
 }
 }
 namespace {
-struct Layers {std::uint32_t alpha{},gain{};};
+struct Layers {std::uint32_t alpha{},gain{},tone{};};
+// Some HEICs describe the same gain map twice: Apple auxl and an
+// optional ISO tmap derived from [base, gain]. Neither edge is needed
+// to display SDR. Remove only the pair validated by select_layers.
+void strip_enhancement(HeifTyped& h,const Layers& layers){
+    if(!layers.gain)return;
+    std::erase_if(h.graph.references,[&](const auto& r){
+        return (r.type==auxl&&r.from==layers.gain)||
+               (layers.tone&&r.type==dimg&&r.from==layers.tone);
+    });
+}
+bool metadata_edge(const HeifTyped& h,const HeifReference& r,std::uint32_t target){
+    if(r.type!=fourcc('c','d','s','c')||r.from==target||!has(r,target))return false;
+    auto source=h.graph.items.find(r.from);
+    return source&&(source->type==fourcc('m','i','m','e')||source->type==fourcc('E','x','i','f'));
+}
 void validate_gain_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,
-                        std::uint32_t master,std::uint32_t gain){
+                        std::uint32_t master,const Layers& layers){
+    const auto gain=layers.gain;
     // Isolate the known auxiliary role for the ordinary flat-grid validator.
-    // Keep every dimg, tile dependency and other property visible to it.
+    // Keep all grid tile dependencies and other properties visible to it.
     auto view=h;
-    std::erase_if(view.graph.references,[&](const auto& r){return r.type==auxl&&r.from==gain;});
+    strip_enhancement(view,layers);
     std::erase_if(view.graph.associations,[&](const auto& a){
         return a.item_id==gain&&a.property_index&&
             std::holds_alternative<HeifAux>(view.values[a.property_index-1]);
@@ -135,29 +151,42 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id,std::span<const std::ui
             bad("HEIF alpha chain/cycle");
         if(r.type==dimg&&has(r,alpha))defer("HEIF alpha used as derived tile");
     }
+    std::uint32_t tone=0;
     if(gain)for(const auto& r:h.graph.references){
         if(gain_grid&&r.type==dimg&&r.from==gain)continue;
         if(r.type==auxl&&r.from==gain&&r.to.size()==1&&r.to.front()==id)continue;
-        if(r.type==fourcc('c','d','s','c')&&r.from!=gain&&has(r,gain)){
-            auto source=h.graph.items.find(r.from);
-            if(source&&(source->type==fourcc('m','i','m','e')||source->type==fourcc('E','x','i','f')))continue;
+        if(metadata_edge(h,r,gain))continue;
+        if(!tone&&r.type==dimg&&r.to.size()==2&&r.to[0]==id&&r.to[1]==gain&&
+           r.from!=id&&r.from!=gain&&r.from!=alpha){
+            const auto* item=h.graph.items.find(r.from);
+            if(item&&item->type==fourcc('t','m','a','p')&&item->located&&item->total_size&&!auxiliary(h,r.from)){
+                tone=r.from;
+                continue;
+            }
         }
         if(r.from==gain||has(r,gain))defer("HEIF shared gain map dependency");
     }
-    if(gain_grid)validate_gain_grid(bytes,h,id,gain);
-    return {alpha,gain};
+    if(tone)for(const auto& r:h.graph.references){
+        // Reject additional inputs, cycles or other consumers of the tmap.
+        if(r.from==tone&&r.type==dimg&&has(r,gain))continue;
+        if(metadata_edge(h,r,tone))continue;
+        if(r.from==tone||has(r,tone))defer("HEIF shared tone map dependency");
+    }
+    const Layers layers{alpha,gain,tone};
+    if(gain_grid)validate_gain_grid(bytes,h,id,layers);
+    return layers;
 }
 }
 std::uint32_t select_heif_alpha(const HeifTyped& h,std::uint32_t id,std::span<const std::uint8_t> bytes){
     return select_layers(h,id,bytes).alpha;
 }
 void project_heif_sdr(HeifTyped& h,std::uint32_t id,std::span<const std::uint8_t> bytes){
-    const auto gain=select_layers(h,id,bytes).gain;
-    if(gain)std::erase_if(h.graph.references,[&](const auto& r){return r.type==auxl&&r.from==gain;});
+    strip_enhancement(h,select_layers(h,id,bytes));
 }
 Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,unsigned workers){
-    const auto [alpha,gain]=select_layers(h,id,bytes);
-    if(!alpha&&!gain){
+    const auto layers=select_layers(h,id,bytes);
+    const auto alpha=layers.alpha;
+    if(!alpha&&!layers.gain){
         const auto* item=h.graph.items.find(id);
         if(item->type==hvc1)return decode_heif_direct(bytes,h,id,workers);
         if(item->type==grid)return decode_heif_grid(bytes,h,id,workers);
@@ -167,8 +196,9 @@ Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,s
     // Existing direct/grid validators still inspect all tile dependencies.
     // No input bytes are modified, and no unknown aux or prem edge is dropped.
     auto projected=h;
-    std::erase_if(projected.graph.references,[&](const auto& r){
-        return r.type==auxl&&(r.from==alpha||r.from==gain)&&r.to.size()==1&&r.to.front()==id;
+    strip_enhancement(projected,layers);
+    if(alpha)std::erase_if(projected.graph.references,[&](const auto& r){
+        return r.type==auxl&&r.from==alpha&&r.to.size()==1&&r.to.front()==id;
     });
     if(!alpha){
         const auto* item=projected.graph.items.find(id);

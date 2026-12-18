@@ -499,6 +499,9 @@ void validate_owned_state(const State& state,const fs::path& root){
     if(state.version<Version{0,0,6,0})expected.reset(15);
     if(state.version<Version{0,0,7,0})expected.reset(16);
     static_assert(cpv::registered_formats[17].extension==L".cr2");
+    static_assert(cpv::registered_formats[27].extension==L".psd");
+    if(state.version<Version{0,0,9,0})
+        for(std::size_t i=27;i<cpv::registered_formats.size();++i)expected.reset(i);
     if(state.version<Version{0,0,8,0})
         for(std::size_t i=17;i<cpv::registered_formats.size();++i)expected.reset(i);
     if(state.associations!=selected.any()||(state.schema==1&&state.associations&&selected!=expected))
