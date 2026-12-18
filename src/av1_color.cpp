@@ -22,7 +22,7 @@ std::uint8_t channel(std::int64_t n,std::int64_t d){
     return static_cast<std::uint8_t>((n*255+d/2)/d);
 }
 }
-Image av1_to_bgra(const Av1NativeRaster& r,bool display){
+Image av1_to_bgra(const Av1NativeRaster& r,bool display,unsigned edge,unsigned workers){
     const auto& s=r.sequence;
     const unsigned d=s.depth,w=r.planes[0].width,h=r.planes[0].height;
     if(r.grain_pending||(d!=8&&d!=10&&d!=12)||s.mono>1||s.sx>1||s.sy>s.sx||s.full_range>1||
@@ -75,7 +75,13 @@ Image av1_to_bgra(const Av1NativeRaster& r,bool display){
     if(!s.mono&&!rgb){
         xs.reserve(w);for(unsigned x=0;x<w;++x)xs.push_back(locate(x,s.sx,ox,r.planes[1].width));
     }
-    Image im{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
+    if(edge>1024)throw std::runtime_error("AV1 reduced edge");
+    const auto longest=std::max(w,h);
+    const auto scaled=[&](unsigned n){
+        return !edge||edge>=longest?n:std::max(1u,(n*edge+longest/2)/longest);
+    };
+    const unsigned ow=scaled(w),oh=scaled(h);
+    Image im{ow,oh,std::vector<std::uint8_t>(std::size_t(ow)*oh*4)};
     // Convert HDR directly from the native precision. PQ in units of 203
     // nits, HLG with a 1000 nit display. Shared shoulder preserves hue.
     const auto tone=[&](std::uint8_t* dst,double b,double g,double red){
@@ -101,12 +107,11 @@ Image av1_to_bgra(const Av1NativeRaster& r,bool display){
         };
         dst[0]=encode(b);dst[1]=encode(g);dst[2]=encode(red);
     };
-    heif_parallel_for(0,h,std::uint64_t(w)*h>=524288?3u:1u,[&](std::size_t row){
-        unsigned y=unsigned(row);
+    auto convert=[&](unsigned y,std::uint8_t* line){
         Axis ay{};if(!s.mono&&!rgb)ay=locate(y,s.sy,oy,r.planes[1].height);
         for(unsigned x=0;x<w;++x){
             const auto pos=std::size_t(y)*w+x;
-            auto* dst=im.pixels.data()+4*pos;
+            auto* dst=line+4*x;
             const int l=int(r.planes[0].samples[pos])-ymin;
             if(s.mono){
                 if(hdr)tone(dst,double(l)/yr,double(l)/yr,double(l)/yr);
@@ -128,6 +133,36 @@ Image av1_to_bgra(const Av1NativeRaster& r,bool display){
                 else{dst[0]=channel(a+cb*u,den);dst[1]=channel(a-gu*u-gv*v,den);dst[2]=channel(a+cv*v,den);}
             }
             dst[3]=255;
+        }
+    };
+    if(std::uint64_t(w)*h<524288)workers=1;
+    // Opaque display grids only. Integrate the same quantized samples as
+    // the full raster path, including chroma across tile boundaries, using
+    // one temporary scanline and one row of accumulators per worker.
+    heif_parallel_for(0,oh,workers,[&](std::size_t row){
+        auto* out=im.pixels.data()+row*ow*4;
+        if(w==ow&&h==oh){convert(unsigned(row),out);return;}
+        using Sum=std::array<std::uint64_t,3>;
+        std::vector<Sum> sums(ow);
+        std::vector<std::uint8_t> line(4*w);
+        const unsigned top=unsigned(row)*h,bottom=top+h;
+        for(unsigned y=top/oh;y<=(bottom-1)/oh;y++){
+            convert(y,line.data());
+            const unsigned wy=std::min(bottom,(y+1)*oh)-std::max(top,y*oh);
+            for(unsigned i=0;i<ow;i++){
+                const unsigned left=i*w,right=left+w;
+                unsigned total[3]{};
+                for(unsigned x=left/ow;x<=(right-1)/ow;x++){
+                    const unsigned wx=std::min(right,(x+1)*ow)-std::max(left,x*ow);
+                    for(unsigned c=0;c<3;c++)total[c]+=line[4*x+c]*wx;
+                }
+                for(unsigned c=0;c<3;c++)sums[i][c]+=std::uint64_t(total[c])*wy;
+            }
+        }
+        const auto area=std::uint64_t(w)*h;
+        for(unsigned i=0;i<ow;i++){
+            for(unsigned c=0;c<3;c++)out[4*i+c]=std::uint8_t((sums[i][c]+area/2)/area);
+            out[4*i+3]=255;
         }
     });
     return im;

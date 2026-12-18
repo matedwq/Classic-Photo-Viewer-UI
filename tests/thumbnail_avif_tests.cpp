@@ -1,5 +1,8 @@
 #include "thumbnail_avif.hpp"
 #include "avif_raster.hpp"
+#include "avif_playback.hpp"
+#include "av1_color.hpp"
+#include "extra_formats.hpp"
 #include "thumbnail_avif_fixtures.hpp"
 #include <algorithm>
 #include <iostream>
@@ -53,9 +56,54 @@ void pixels(const cpv::Image& image,unsigned width,unsigned height,bool opacity=
     for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x){const auto expected=40+40*(x>=width/2)+80*(y>=height/2);const auto p=(std::size_t(y)*width+x)*4;
         check(image.pixels[p]==expected&&image.pixels[p+1]==expected&&image.pixels[p+2]==expected&&image.pixels[p+3]==(opacity?expected:255),"independent lossless grayscale/alpha values");}
 }
+void playback(){
+    const auto master=item(1,0);
+    auto bytes=container({master});bytes[11]='s';
+    B data=master.data;append(data,master.data);
+    auto offset=unsigned(bytes.size()+8);
+    append(bytes,box("mdat",data));
+    auto words=[](std::initializer_list<unsigned> list){B b;for(auto n:list)be(b,n,4);return b;};
+    auto movie=[&](unsigned pos,bool dependent){
+        auto track=box("stsd",words({0,1,8,0x61763031}));
+        append(track,box("stsz",words({0,unsigned(master.data.size()),2})));
+        append(track,box("stco",words({0,1,pos})));
+        append(track,box("stsc",words({0,1,1,2,1})));
+        append(track,box("stts",words({0,2,1,100,1,125})));
+        if(dependent)append(track,box("stss",words({0,1,1})));
+        auto media=box("mdhd",words({0,0,0,1000,225}));
+        append(media,box("hdlr",words({0,0,0x70696374})));
+        append(media,box("minf",box("stbl",track)));
+        auto blob=bytes;append(blob,box("moov",box("trak",box("mdia",media))));
+        return blob;
+    };
+    auto valid=movie(offset,false);
+    cpv::AvifPlayback animation(valid);
+    check(animation.index()==0&&animation.delay_ms()==100,"AVIS first sample");
+    pixels(animation.image(),32,24);
+    check(animation.advance()&&animation.index()==1&&animation.delay_ms()==125,"AVIS timed advance");
+    check(!animation.advance()&&animation.completed_plays()==1&&animation.finished(),"AVIS end");
+    rejects([&]{cpv::AvifPlayback p(movie(offset-1,false));},"AVIS sample outside mdat");
+    rejects([&]{cpv::AvifPlayback p(movie(offset,true));},"AVIS unsupported inter frames");
+    pixels(cpv::decode_avif_for_display(movie(offset,true)),32,24);
+    auto raw=cpv::decode_extra(master.data);
+    pixels(raw,32,24);
+    B ivf(44);ivf[0]='D';ivf[1]='K';ivf[2]='I';ivf[3]='F';ivf[6]=32;
+    ivf[8]='A';ivf[9]='V';ivf[10]='0';ivf[11]='1';ivf[12]=32;ivf[14]=24;ivf[24]=1;
+    for(unsigned i=0;i<4;i++)ivf[32+i]=std::uint8_t(master.data.size()>>(8*i));
+    append(ivf,master.data);pixels(cpv::decode_extra(ivf),32,24);
+    ivf.pop_back();rejects([&]{(void)cpv::decode_extra(ivf);},"IVF frame length");
+    auto native=cpv::decode_av1_native_raster(master.data);
+    for(unsigned edge:{1u,7u,13u,18u,32u}){
+        auto thumb=cpv::make_thumbnail(raw,edge);
+        auto reduced=cpv::av1_to_bgra(native,true,edge);
+        check(thumb.width==reduced.width&&thumb.height==reduced.height&&thumb.pixels==reduced.pixels,
+              "AV1 streamed reduction exact area parity");
+    }
+}
 bool cancelled(void*)noexcept{return true;}
 }
 int main(){try{
+    playback();
     auto master=item(1,0),medium=item(2,1),small=item(3,2);
     const std::vector<Reference> refs{{"thmb",2,{1}},{"thmb",3,{1}}};
     const auto bytes=container({master,medium,small},refs),before=bytes;

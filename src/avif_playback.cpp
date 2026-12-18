@@ -116,11 +116,14 @@ Av1NativeRaster key(B sample, const AvifImageInfo &info) {
     return r;
 }
 } // namespace
-bool avif_sequence(B b) {
+AvifKind avif_kind(B b) {
     if (b.size() < 12 || get(b, 4) != fourcc('f', 't', 'y', 'p'))
-        return false;
-    auto f = parse_bmff(b);
-    return f.sequence_brand && f.av1_brand;
+        return AvifKind::none;
+    try{
+        auto f=parse_bmff(b);
+        if(f.av1_brand)return f.sequence_brand?AvifKind::sequence:AvifKind::still;
+    }catch(const std::runtime_error&){ /* let the normal signature dispatcher decide */ }
+    return AvifKind::none;
 }
 AvifPlayback::AvifPlayback(B b) {
     auto info = inspect_avif_for_display(b);

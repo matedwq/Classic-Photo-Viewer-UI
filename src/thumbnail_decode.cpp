@@ -694,7 +694,9 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         cancellation.check();
         if(container.av1_brand){
             info.format="AVIF";
-            auto result=decode_avif_thumbnail(bytes,edge,limits,cancellation);
+            ThumbnailPermit spare;
+            if(host&&bytes.size()>=128*1024)spare=host->try_acquire_spare();
+            auto result=decode_avif_thumbnail(bytes,edge,limits,cancellation,(!host||spare)?2u:1u);
             info.source_width=result.source_width;info.source_height=result.source_height;
             info.admitted_work_pixels=result.admitted_work_pixels;
             if(result.embedded)info.path="avif-thumbnail-item";

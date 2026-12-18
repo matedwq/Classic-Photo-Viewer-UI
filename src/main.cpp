@@ -1,5 +1,6 @@
 #include "pixel_ops.hpp"
 #include "avif_playback.hpp"
+#include "avif_raster.hpp"
 #include "jxl.hpp"
 #include <windows.h>
 #include <windowsx.h>
@@ -522,14 +523,17 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
         bool partialJpeg=false,partialPng=false,embeddedPng=false,cameraPreview=false;
-        bool poster=false,partialGif=false,partialWebp=false,detailsOnly=false;
+        bool basePreview=false,poster=false,partialGif=false,partialWebp=false,detailsOnly=false;
+        const auto avif=cpv::avif_kind(data);
         if((!quiet||manualNavigation)&&data.size()>=2&&data[0]==255&&data[1]==216){
             auto preview=cpv::decode_jpeg_for_display(data);
             next=std::move(preview.image);partialJpeg=preview.partial;
-        }else if(cpv::avif_sequence(data)){
+        }else if(avif==cpv::AvifKind::sequence){
             try{pending=std::make_unique<ViewerPlayback>(cpv::AvifPlayback(data));}
             catch(const std::runtime_error&){poster=true;}
             next=pending?pending->image():cpv::decode_for_viewer(data,cameraPreview);
+        }else if(avif==cpv::AvifKind::still){
+            next=cpv::decode_avif_for_display(data,&basePreview);
         }else if(cpv::has_jxl_signature(data)){
             cpv::JxlPlayback j(data);
             if(j.finished())next=j.release_image();
@@ -558,7 +562,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
             }else next=cpv::decode_webp_still_for_display(data,c.frames.front(),partialWebp);
         }else next=cpv::decode_for_viewer(data,cameraPreview);
         auto title=std::filesystem::path(absolutePath).filename().wstring()+
-            (poster?L" [AVIF poster] - ":detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
+            (basePreview?L" [AVIF base layer] - ":poster?L" [AVIF poster] - ":detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
              partialJpeg?L" [Partial JPEG] - ":embeddedPng?L" [Embedded PNG - original damaged] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
         const bool transparent=hasTransparency(next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;

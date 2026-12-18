@@ -73,6 +73,8 @@ BmffFile parse_bmff(Bytes bytes){
         out.top.push_back(b);
     }
     if(!found_ftyp)fail("BMFF missing ftyp");
+    if(out.major_brand==fourcc('m','i','f','3')&&out.minor_version==fourcc('a','v','i','f'))
+        out.av1_brand=true;
     out.heif_brand=out.heif_brand||out.hevc_brand||out.av1_brand;
     return out;
 }

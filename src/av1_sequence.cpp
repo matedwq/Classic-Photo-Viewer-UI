@@ -54,10 +54,18 @@ Av1Sequence parse_av1_sequence(std::span<const std::uint8_t> payload){
     else{
         if(b.get(1))throw Av1SequenceUnsupported("AV1 timing/decoder model deferred");
         const bool delay=b.get(1)!=0;
-        if(b.get(5)!=0)throw Av1SequenceUnsupported("AV1 multiple operating points deferred");
-        if(b.get(12)!=0)throw Av1SequenceUnsupported("AV1 layer selection deferred");
+        const auto extra=b.get(5);
+        if(extra>1||(extra&&delay))throw Av1SequenceUnsupported("AV1 multiple operating points deferred");
+        // Two spatial layers, one temporal layer. Only the independently
+        // decodable base operating point is used for a labelled preview.
+        if(b.get(12)!=(extra?0x301u:0u))throw Av1SequenceUnsupported("AV1 layer selection deferred");
         s.level=b.get(5);
         if(s.level>7)s.tier=b.get(1);
+        if(extra){
+            if(b.get(12)!=0x101u)throw Av1SequenceUnsupported("AV1 base operating point");
+            const auto level=b.get(5);
+            if(level>7)(void)b.get(1);
+        }
         if(delay&&b.get(1)){s.initial_delay_present=1;s.initial_delay_minus_one=b.get(4);}
     }
     s.width_bits=b.get(4)+1;s.height_bits=b.get(4)+1;

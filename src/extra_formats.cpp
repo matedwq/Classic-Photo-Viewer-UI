@@ -48,7 +48,7 @@ struct Reader {
         return b[pos++];
     }
     bool ws() { return pos < b.size() && (b[pos] == 32 || (b[pos] >= 9 && b[pos] <= 13)); }
-    S token(bool bit=false) {
+    S token(bool bit = false) {
         while (true) {
             while (ws())
                 ++pos;
@@ -59,13 +59,15 @@ struct Reader {
                 ++pos;
         }
         auto start = pos;
-        if(bit)++pos;
-        else while (pos < b.size() && !ws() && b[pos] != '#')
+        if (bit)
             ++pos;
+        else
+            while (pos < b.size() && !ws() && b[pos] != '#')
+                ++pos;
         check(pos > start && pos - start <= 128);
         return {reinterpret_cast<const char *>(b.data() + start), pos - start};
     }
-    U number(bool bit=false) {
+    U number(bool bit = false) {
         auto s = token(bit);
         U n = 0;
         auto r = std::from_chars(s.data(), s.data() + s.size(), n);
@@ -165,7 +167,7 @@ void netpbm(B b, Output &o) {
             return byte(255 * (t <= .0031308 ? t * 12.92 : 1.055 * std::pow(t, 1. / 2.4) - .055) + .5);
         }
         if (ascii)
-            return scale(r.number(type=='1'), m);
+            return scale(r.number(type == '1'), m);
         U a = r.take();
         if (m > 255)
             a = a * 256 + r.take();
@@ -207,7 +209,8 @@ void pcx(B b, Output &o, bool dcx) {
     // Some encoders round the row to a multiple of four bytes.
     // If the declared stride cannot fit the visible samples, use the
     // minimum even pitch and still require complete RLE output.
-    if(stride<(w*bits+7)/8&&w<=65536)stride=((w*bits+15)/16)*2;
+    if (stride < (w * bits + 7) / 8 && w <= 65536)
+        stride = ((w * bits + 15) / 16) * 2;
     check(stride >= (w * bits + 7) / 8 && std::uint64_t(stride) * planes * h <= 256 * 1024 * 1024);
     if (!o.init(dcx ? "DCX" : "PCX", w, h))
         return;
@@ -309,7 +312,8 @@ void icon(B b, Output &o) {
         auto size = le(e, 8), off = le(e, 12);
         // Old single-cursor writers count just the XOR plane. DIB and
         // mask bounds remain mandatory against the sole remaining entry.
-        if(b[2]==2&&n==1&&off<b.size()&&size&&size<40)size=U(b.size()-off);
+        if (b[2] == 2 && n == 1 && off < b.size() && size && size < 40)
+            size = U(b.size() - off);
         if (!size || off < 6 + n * 16 || off > b.size() || size > b.size() - off)
             continue;
         U x = e[0] ? e[0] : 256, y = e[1] ? e[1] : 256;
@@ -401,11 +405,15 @@ P rgb565(U v) {
     U b = v & 31, g = (v >> 5) & 63, r = v >> 11;
     return {byte((b << 3) | (b >> 2)), byte((g << 2) | (g >> 4)), byte((r << 3) | (r >> 2)), 255};
 }
-std::array<byte, 16> bc4(B block) {
-    std::array<byte, 8> t{block[0], block[1], 0, 0, 0, 0, 0, 255};
-    unsigned n = t[0] > t[1] ? 7 : 5;
-    for (U j = 1; j < n; ++j)
-        t[j + 1] = byte(((n - j) * t[0] + j * t[1]) / n);
+std::array<byte, 16> bc4(B block, bool snorm = false) {
+    auto expand = [&](byte v) { return snorm ? std::max(-127, int(std::bit_cast<std::int8_t>(v))) : int(v); };
+    int a = expand(block[0]), z = expand(block[1]), n = a > z ? 7 : 5;
+    auto quantize = [&](int v, int divisor) {
+        return snorm ? byte(((v + 127 * divisor) * 255 + 127 * divisor) / (254 * divisor)) : byte(v / divisor);
+    };
+    std::array<byte, 8> t{quantize(a, 1), quantize(z, 1), 0, 0, 0, 0, 0, 255};
+    for (int j = 1; j < n; ++j)
+        t[j + 1] = quantize((n - j) * a + j * z, n);
     std::array<byte, 16> out;
     for (U i = 0; i < 16; ++i)
         out[i] = t[(le(block, 2 + 3 * i / 8, 3 * i / 8 == 5 ? 1 : 2) >> (3 * i % 8)) & 7];
@@ -415,23 +423,26 @@ void dds(B b, Output &o) {
     check(le(b, 4) == 124 && le(b, 76) == 32);
     auto w = le(b, 16), h = le(b, 12), flags = le(b, 80), bits = le(b, 88);
     unsigned bc = 0;
+    bool snorm = false;
     size_t offset = 128;
     U masks[]{le(b, 100), le(b, 96), le(b, 92), (flags & 1) ? le(b, 104) : 0};
     if (flags & 4) {
         auto code = slice(b, 84, 4);
+        snorm = is(code, "BC4S") || is(code, "BC5S");
         if (is(code, "DXT1"))
             bc = 1;
         else if (is(code, "DXT3"))
             bc = 2;
         else if (is(code, "DXT5"))
             bc = 3;
-        else if (is(code, "ATI1") || is(code, "BC4U"))
+        else if (is(code, "ATI1") || is(code, "BC4U") || is(code, "BC4S"))
             bc = 4;
-        else if (is(code, "ATI2") || is(code, "BC5U"))
+        else if (is(code, "ATI2") || is(code, "BC5U") || is(code, "BC5S"))
             bc = 5;
         else if (is(code, "DX10")) {
             auto dx = le(b, 128);
             offset += 20;
+            snorm = dx == 81 || dx == 84;
             check((le(b, 132) == 3 || !le(b, 132)) && (le(b, 144) & 7) != 2);
             if (dx == 70 || dx == 71 || dx == 72)
                 bc = 1;
@@ -439,9 +450,9 @@ void dds(B b, Output &o) {
                 bc = 2;
             else if (dx == 76 || dx == 77 || dx == 78)
                 bc = 3;
-            else if (dx == 79 || dx == 80)
+            else if (dx == 79 || dx == 80 || dx == 81)
                 bc = 4;
-            else if (dx == 82 || dx == 83)
+            else if (dx == 82 || dx == 83 || dx == 84)
                 bc = 5;
             else {
                 check(dx == 28 || dx == 29 || dx == 87 || dx == 91 || dx == 88 || dx == 93);
@@ -453,15 +464,21 @@ void dds(B b, Output &o) {
             }
         } else
             check(false);
-    } else if((flags&0x20000)&&bits==8&&masks[2]==255){
-        if(!o.init("DDS",w,h))return;
-        U pitch=(le(b,8)&8)?le(b,20):w;check(pitch>=w);
-        auto samples=slice(b,128,size_t(h)*pitch);o.allocate();
-        for(U y=0;y<h;y++)for(U x=0;x<w;x++){
-            auto a=samples[size_t(y)*pitch+x];o.put(size_t(y)*w+x,{a,a,a,255});
-        }
+    } else if ((flags & 0x20000) && bits == 8 && masks[2] == 255) {
+        if (!o.init("DDS", w, h))
+            return;
+        U pitch = (le(b, 8) & 8) ? le(b, 20) : w;
+        check(pitch >= w);
+        auto samples = slice(b, 128, size_t(h) * pitch);
+        o.allocate();
+        for (U y = 0; y < h; y++)
+            for (U x = 0; x < w; x++) {
+                auto a = samples[size_t(y) * pitch + x];
+                o.put(size_t(y) * w + x, {a, a, a, 255});
+            }
         return;
-    } else check((flags & 64) != 0);
+    } else
+        check((flags & 64) != 0);
     if (!o.init("DDS", w, h))
         return;
     if (!bc) {
@@ -511,9 +528,9 @@ void dds(B b, Output &o) {
                     pal[2][j] = byte((pal[0][j] + pal[1][j]) / 2);
             std::array<byte, 16> first{}, second{};
             if (bc >= 3)
-                first = bc4(block.first(8));
+                first = bc4(block.first(8), snorm);
             if (bc == 5)
-                second = bc4(color);
+                second = bc4(color, snorm);
             for (U j = 0; j < 16; j++) {
                 U u = x + j % 4, v = y + j / 4;
                 if (u >= w || v >= h)
@@ -523,8 +540,10 @@ void dds(B b, Output &o) {
                     p[3] = byte(((block[j / 2] >> (4 * (j % 2))) & 15) * 17);
                 if (bc == 3)
                     p[3] = first[j];
-                if (bc >= 4)
-                    p = {0, second[j], first[j], 255};
+                if (bc == 4)
+                    p = {first[j], first[j], first[j], 255};
+                if (bc == 5)
+                    p = {byte(snorm ? 128 : 0), second[j], first[j], 255};
                 o.put(size_t(v) * w + u, p);
             }
         }

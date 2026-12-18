@@ -1,7 +1,8 @@
 #pragma once
 #include "bmp.hpp"
 namespace cpv {
-bool avif_sequence(std::span<const std::uint8_t>);
+enum class AvifKind { none,still,sequence };
+AvifKind avif_kind(std::span<const std::uint8_t>);
 class AvifPlayback {
     std::vector<Image> frames_;
     std::vector<unsigned> delays_;

@@ -217,7 +217,8 @@ void avif(ImageProperties& p,B b,unsigned dw,unsigned dh){
     // preparing the optional Properties model.
     const auto info=inspect_avif_for_display(b);
     p.add(F::format,"AVIF");p.add(F::codec,"AV1");
-    basic(p,F::primary_item,info.primary_id);basic(p,F::frame_count,1);
+    basic(p,F::primary_item,info.primary_id);
+    if(!parse_bmff(b).sequence_brand)basic(p,F::frame_count,1);
     source(p,info.width,info.height,dw,dh);
     p.add(F::visible_resolution,dims(info.width,info.height));
     p.add(F::bit_depth,std::to_string(info.depth)+" bits per sample");

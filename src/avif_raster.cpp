@@ -2,6 +2,7 @@
 #include "avif_transform.hpp"
 #include "av1_color.hpp"
 #include "heif_icc.hpp"
+#include "heif_parallel.hpp"
 #include <algorithm>
 #include <map>
 #include <set>
@@ -98,6 +99,7 @@ struct Properties {
     std::vector<HeifColor> colors;
     std::vector<HeifValue> transforms;
     std::optional<HeifAux> auxiliary;
+    bool preview{};
 };
 struct Context {
     Bytes bytes;
@@ -129,6 +131,13 @@ Properties select_properties(Context& c,std::uint32_t id,bool opacity,bool grid)
             config=true;continue;
         }
         if(c.display&&box.type==fourcc('c','l','l','i')&&box.payload_size==4)continue;
+        if(c.display&&!grid&&(box.type==fourcc('l','s','e','l')||box.type==fourcc('a','1','l','x'))){
+            auto payload=c.bytes.subspan(box.payload_offset,box.payload_size);
+            if(box.type==fourcc('l','s','e','l')){
+                if(payload.size()!=2||payload[0]||payload[1]>1)unsupported("AVIF layer selector");
+            }else if(payload.size()!=7||payload[0])unsupported("AVIF layer index");
+            out.preview=true;continue;
+        }
         if(deferred_property(box.type))unsupported("AVIF selected presentation/layer property deferred");
         if(box.type==fourcc('i','s','p','e')||box.type==fourcc('p','i','x','i')||box.type==fourcc('c','o','l','r')||
            box.type==fourcc('a','u','x','C')||box.type==fourcc('p','a','s','p')||box.type==fourcc('c','l','a','p')||
@@ -275,7 +284,7 @@ Layer select_layer(Context& c,std::uint32_t id,bool opacity){
             bad("AVIF grid dimg count");
         layer.tiles=relation->to;
     }else layer.tiles={id};
-    unsigned width=0,height=0;
+    unsigned width=0,height=0,divisor=0;
     for(const auto tile:layer.tiles){
         if(layer.grid&&tile==id)bad("AVIF grid self cycle");
         const auto* coded_item=c.graph.items.find(tile);
@@ -286,8 +295,26 @@ Layer select_layer(Context& c,std::uint32_t id,bool opacity){
             if(layer.grid&&geometric(props))unsupported("AVIF grid tile-local transforms deferred");
             if(layer.grid)(void)validate_avif_transforms(props.width,props.height,props.transforms);
             c.metadata();
-            CodedItem coded;coded.item=parse_avif_item(c.bytes,c.graph,tile,opacity);
+            CodedItem coded;coded.item=parse_avif_item(c.bytes,c.graph,tile,opacity,props.preview);
             if(c.display)reconcile(coded.item);
+            if(props.preview){
+                const auto& stream=coded.item;
+                const auto body=Bytes(stream.data);
+                std::optional<Av1Sequence> sequence;
+                for(auto& o:stream.obus){
+                    auto payload=body.subspan(o.payload_offset,o.payload_size);
+                    if(o.type==1)sequence=parse_av1_sequence(payload);
+                    if(o.type!=6||!sequence)continue;
+                    const auto frame=parse_av1_frame_prefix(payload,*sequence);
+                    const unsigned factor=props.width==frame.upscaled_width?1:2;
+                    if(frame.upscaled_width*factor!=props.width||frame.height*factor!=props.height||
+                       (!layer.grid&&factor!=1)||(divisor&&divisor!=factor))unsupported("AVIF base scale");
+                    divisor=factor;
+                    coded.item.width=frame.upscaled_width;coded.item.height=frame.height;
+                }
+                if(!divisor)unsupported("AVIF missing base frame");
+                layer.props.preview=true;
+            }
             coded.headers=inspect_avif_item(coded.item);
             auto format=coded.headers.sequence;
             if(opacity){
@@ -321,6 +348,12 @@ Layer select_layer(Context& c,std::uint32_t id,bool opacity){
     }
     check_pixi(layer.props,layer.format);
     if(layer.grid){
+        if(divisor>1){
+            if(layer.layout.width%divisor||layer.layout.height%divisor||geometric(layer.props))
+                unsupported("AVIF fractional layered grid");
+            layer.layout.width=layer.props.width/=divisor;
+            layer.layout.height=layer.props.height/=divisor;
+        }
         grid_geometry(layer.layout,width,height,layer.format);
         // MIAF grid inputs are at least 64x64. The supported subsampled
         // container subset also requires complete chroma sample geometry on
@@ -393,8 +426,60 @@ struct Plan {
     std::optional<Layer> alpha;
     AvifImageInfo info;
 };
+// Compact mif3 + avif minor brand. This subset has long dimensions, ICC,
+// two 4-byte av1C records, straight auxiliary alpha and no transforms.
+// Read the packed fields first and require their lengths to consume the
+// entire mini box. Never scan compressed payloads for magic markers.
+Plan compact_plan(Bytes bytes,const BmffFile& file){
+    if(file.top.size()!=2||file.top[1].type!=fourcc('m','i','n','i'))
+        unsupported("AVIF compact presentation layout");
+    const auto& box=file.top[1];
+    auto b=bytes.subspan(box.payload_offset,box.payload_size);
+    if(b.size()<21)bad("AVIF short compact header");
+    auto bits=[&](unsigned pos,unsigned count){
+        unsigned v=0;
+        for(unsigned i=pos;i<pos+count;++i)v=2*v+((b[i/8]>>(7-i%8))&1);
+        return v;
+    };
+    if(bits(0,17)!=0x1931||bits(47,3)||bits(62,2)!=2||bits(95,1)!=1||bits(96,8))
+        unsupported("AVIF compact flags");
+    auto w=bits(17,15)+1,h=bits(32,15)+1;
+    auto icc=bits(50,12)+1,main_size=bits(64,16)+1,alpha_size=bits(80,15);
+    if(!alpha_size||!icc||21+icc+alpha_size+main_size!=b.size())bad("AVIF compact lengths");
+    (void)rgba_bytes(w,h);
+    auto layer=[&](bool alpha,Bytes data){
+        Layer l;l.id=alpha?2:1;l.opacity=alpha;l.props.width=w;l.props.height=h;
+        l.tiles.push_back(l.id);
+        auto& coded=l.coded[l.id];auto& item=coded.item;
+        item.id=l.id;item.width=w;item.height=h;
+        item.config=parse_av1_config(b.subspan(alpha?17:13,4));
+        item.data.assign(data.begin(),data.end());
+        item.obus=parse_av1_obus(item.data);
+        coded.headers=inspect_avif_item(item);
+        l.format=coded.headers.sequence;
+        if(l.format.mono!=unsigned(alpha)||l.format.depth!=8||!l.format.full_range)
+            unsupported("AVIF compact sample format");
+        l.color=coded.color=resolve(item,l.format,true);
+        return l;
+    };
+    Plan p;
+    p.color=layer(false,b.last(main_size));
+    p.alpha=layer(true,b.subspan(21+icc,alpha_size));
+    HeifColor profile{};profile.type=fourcc('p','r','o','f');
+    profile.profile={box.payload_offset+21,icc};
+    p.color.props.colors.push_back(profile);
+    auto& info=p.info;
+    info.primary_id=1;info.alpha_id=2;info.alpha=true;info.depth=8;
+    info.color_tiles=info.alpha_tiles=1;info.width=info.output_width=w;info.height=info.output_height=h;
+    info.profile=p.color.format.profile;info.color=p.color.color;info.sx=p.color.format.sx;info.sy=p.color.format.sy;
+    info.max_decoded_item_pixels=std::uint64_t(w)*h;info.decode_work_pixels=2*info.max_decoded_item_pixels;
+    return p;
+}
 Plan plan(Bytes bytes,std::uint32_t selected=0,bool display=false){
-    Context c{bytes,parse_bmff(bytes),parse_heif_properties(bytes)};
+    auto file=parse_bmff(bytes);
+    if(display&&!selected&&file.major_brand==fourcc('m','i','f','3')&&file.av1_brand&&!file.meta)
+        return compact_plan(bytes,file);
+    Context c{bytes,std::move(file),parse_heif_properties(bytes)};
     c.display=display;
     if(!c.file.av1_brand||(!display&&c.file.sequence_brand)||c.file.top.empty()||
        c.file.top.front().type!=fourcc('f','t','y','p'))unsupported("AVIF still brand/first ftyp required");
@@ -468,6 +553,7 @@ Plan plan(Bytes bytes,std::uint32_t selected=0,bool display=false){
     p.info.output_width=output.width;p.info.output_height=output.height;p.info.alpha_id=alpha;
     p.info.depth=s.depth;p.info.mono=s.mono;p.info.sx=s.sx;p.info.sy=s.sy;
     p.info.chroma_position=s.chroma_position;p.info.profile=s.profile;p.info.color=p.color.color;
+    p.info.base_preview=p.color.props.preview||(p.alpha&&p.alpha->props.preview);
     p.info.alpha=p.alpha.has_value();p.info.transforms=p.color.props.transforms;
     p.info.color_tiles=static_cast<unsigned>(p.color.tiles.size());
     if(p.color.grid){p.info.grid_rows=p.color.layout.rows;p.info.grid_columns=p.color.layout.columns;}
@@ -486,7 +572,7 @@ Plan plan(Bytes bytes,std::uint32_t selected=0,bool display=false){
     account(p.color);if(p.alpha)account(*p.alpha);
     return p;
 }
-Av1NativeRaster decode_layer(const Layer& layer){
+Av1NativeRaster decode_layer(const Layer& layer,unsigned workers=1){
     if(!layer.grid){
         const auto& coded=layer.coded.at(layer.id);
         auto raster=decode_avif_item_raster(coded.item);
@@ -494,23 +580,33 @@ Av1NativeRaster decode_layer(const Layer& layer){
     }
     const auto& first=layer.coded.at(layer.tiles.front());
     AvifGridAssembler assembler(layer.layout,first.item.width,first.item.height,layer.format);
-    for(const auto id:layer.tiles){
-        const auto& coded=layer.coded.at(id);
-        auto raster=decode_avif_item_raster(coded.item);
-        set_color(raster.sequence,coded.color);assembler.add(raster);
+    // Decode small independent tiles in bounded batches. Only the
+    // calling thread updates the row-major canvas.
+    if(std::uint64_t(first.item.width)*first.item.height>1024*1024||
+       std::uint64_t(layer.layout.width)*layer.layout.height<524288)workers=1;
+    workers=std::clamp(workers,1u,3u);
+    for(std::size_t i=0;i<layer.tiles.size();i+=workers){
+        std::array<Av1NativeRaster,3> batch;
+        const auto count=std::min<std::size_t>(workers,layer.tiles.size()-i);
+        heif_parallel_for(0,count,workers,[&](std::size_t j){
+            const auto& coded=layer.coded.at(layer.tiles[i+j]);
+            batch[j]=decode_avif_item_raster(coded.item);
+            set_color(batch[j].sequence,coded.color);
+        });
+        for(std::size_t j=0;j<count;++j)assembler.add(batch[j]);
     }
     return assembler.finish();
 }
-Image render(const Plan& p,Bytes bytes={}){
+Image render(const Plan& p,Bytes bytes={},unsigned workers=1){
     // Do not retain native color planes while decoding the independent alpha
-    // layer. Grid tiles are also consumed one at a time by the assembler.
-    auto image=av1_to_bgra(decode_layer(p.color),!bytes.empty());
+    // layer. Grid tile work is bounded independently.
+    auto image=av1_to_bgra(decode_layer(p.color,workers),!bytes.empty(),0,workers);
     if(!bytes.empty())for(const auto& color:p.color.props.colors)
         if(color.type==fourcc('p','r','o','f')||color.type==fourcc('r','I','C','C')){
-            heif_icc_to_srgb(image,bytes,&color,2,true);break;
+            heif_icc_to_srgb(image,bytes,&color,workers,true);break;
         }
     if(p.alpha){
-        auto alpha=decode_layer(*p.alpha);
+        auto alpha=decode_layer(*p.alpha,workers);
         if(!alpha.sequence.mono||alpha.plane_count!=1)
             bad("AVIF invalid decoded alpha format");
         auto& plane=alpha.planes[0];
@@ -581,7 +677,17 @@ void remove_avif_depth_references(Bytes bytes,HeifProperties& graph){
     });
 }
 AvifImageInfo inspect_avif_for_display(Bytes b){return plan(b,0,true).info;}
-Image decode_avif_for_display(Bytes b){return render(plan(b,0,true),b);}
+Image decode_avif_grid_reduced(Bytes b,unsigned edge,unsigned workers){
+    auto p=plan(b,0,true);
+    if(!edge||!p.color.grid||p.alpha||geometric(p.color.props))unsupported("AVIF reduced grid scope");
+    for(auto& color:p.color.props.colors)if(color.type!=fourcc('n','c','l','x'))unsupported("AVIF reduced grid ICC");
+    return av1_to_bgra(decode_layer(p.color,workers),true,edge,workers);
+}
+Image decode_avif_for_display(Bytes b,bool* base_preview,unsigned workers){
+    auto p=plan(b,0,true);
+    if(base_preview)*base_preview=p.info.base_preview;
+    return render(p,b,workers);
+}
 AvifImageInfo inspect_avif_image(Bytes bytes){return plan(bytes).info;}
 Image decode_avif_image_primary(Bytes bytes){
     return render(plan(bytes));

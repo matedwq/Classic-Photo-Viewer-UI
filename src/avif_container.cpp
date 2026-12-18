@@ -38,7 +38,7 @@ Av1Config parse_av1_config(Bytes b){
     return c;
 }
 static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uint32_t id,
-    bool graph_scope,bool opacity){
+    bool graph_scope,bool opacity,bool preview=false){
     const auto file=parse_bmff(b);
     if(!file.av1_brand||(!graph_scope&&file.sequence_brand)||file.top.empty()||file.top.front().type!=fourcc('f','t','y','p'))
         unsupported("AVIF still brand/first ftyp required");
@@ -67,6 +67,7 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
             continue;
         }
         const auto type=box.type;
+        if(preview&&(type==fourcc('l','s','e','l')||type==fourcc('a','1','l','x')))continue;
         if(type==fourcc('a','1','o','p')||type==fourcc('l','s','e','l')||type==fourcc('a','1','l','x'))
             unsupported("AVIF layer/operating point selection deferred");
         if(graph_scope&&type==fourcc('a','u','x','C')){
@@ -119,6 +120,13 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
     }
     if(out.data.size()!=item->total_size)bad("AVIF assembled size");
     out.obus=parse_av1_obus(out.data);
+    if(preview){
+        const auto enhancement=std::find_if(out.obus.begin(),out.obus.end(),[](const auto& o){return o.spatial_id!=0;});
+        if(enhancement==out.obus.end()||enhancement->type!=6||enhancement->spatial_id!=1||
+           enhancement->temporal_id||enhancement+1!=out.obus.end())unsupported("AVIF spatial layer layout");
+        out.data.resize(enhancement->offset);
+        out.obus.pop_back();out.base_preview=true;
+    }
     unsigned sequence=0;bool frame=false;
     for(const auto& o:out.obus){
         if(o.type==1){if(!o.payload_size||frame)bad("AVIF sequence header empty/after frame");++sequence;}
@@ -129,8 +137,8 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
     return out;
 }
 
-AvifPrimary parse_avif_item(Bytes b,const HeifProperties& graph,std::uint32_t id,bool opacity){
-    return parse_coded_item(b,graph,id,true,opacity);
+AvifPrimary parse_avif_item(Bytes b,const HeifProperties& graph,std::uint32_t id,bool opacity,bool preview){
+    return parse_coded_item(b,graph,id,true,opacity,preview);
 }
 AvifPrimary parse_avif_primary(Bytes b){
     const auto file=parse_bmff(b);
@@ -153,7 +161,8 @@ void validate_avif_direct_headers(const AvifPrimary& p,const Av1Sequence& s,cons
         bad("AVIF invalid frame geometry");
     if(p.width!=f.upscaled_width||p.height!=f.height)
         bad("AVIF ispe/visible frame geometry disagreement");
-    if(f.render_width!=f.upscaled_width||f.render_height!=f.height)
+    if((f.render_width!=f.upscaled_width||f.render_height!=f.height)&&
+       !(p.base_preview&&f.render_width==2*p.width&&f.render_height==2*p.height))
         unsupported("AVIF render-size scaling deferred");
     if(!p.pixel_depths.empty()&&(p.pixel_depths.size()!=(s.mono?1u:3u)||
        !std::all_of(p.pixel_depths.begin(),p.pixel_depths.end(),[&](auto d){return d==s.depth;})))

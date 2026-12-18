@@ -82,6 +82,8 @@ bool suitable(const AvifImageInfo& preview,const AvifImageInfo& primary,unsigned
     return a>b?a-b<=std::max(mw,mh):b-a<=std::max(mw,mh);
 }
 void agree(const Admission& admitted,const AvifImageInfo& native){
+    if(native.base_preview&&admitted.pixels>=native.decode_work_pixels&&
+       admitted.largest>=native.max_decoded_item_pixels)return;
     const U implicit_alpha=native.alpha&&!native.alpha_id?U(native.width)*native.height:0;
     if(admitted.pixels+implicit_alpha!=native.decode_work_pixels||admitted.largest!=native.max_decoded_item_pixels)
         invalid("Thumbnail AVIF native work admission disagreement");
@@ -89,7 +91,7 @@ void agree(const Admission& admitted,const AvifImageInfo& native){
 } // namespace
 
 AvifThumbnailImage decode_avif_thumbnail(Bytes bytes,std::uint32_t requested_edge,
-    const ThumbnailLimits& limits,ThumbnailCancellation cancellation){
+    const ThumbnailLimits& limits,ThumbnailCancellation cancellation,unsigned workers){
     cancellation.check();
     if(!requested_edge)invalid("Thumbnail AVIF requested edge is zero");
     if(!limits.input_bytes||limits.input_bytes>input_cap||bytes.empty()||bytes.size()>limits.input_bytes||
@@ -99,6 +101,15 @@ AvifThumbnailImage decode_avif_thumbnail(Bytes bytes,std::uint32_t requested_edg
        !limits.metadata_entries||limits.metadata_entries>4096||!limits.frames||limits.frames>4096)
         budget("Thumbnail AVIF admission configuration/input budget");
     const auto edge=std::min(requested_edge,limits.output_edge);
+    if(bytes.size()>=16&&bytes[8]=='m'&&bytes[9]=='i'&&bytes[10]=='f'&&bytes[11]=='3'&&!parse_bmff(bytes).meta){
+        const auto primary=inspect_avif_for_display(bytes);
+        (void)geometry(primary.width,primary.height,limits.source_pixels,limits);
+        AvifThumbnailImage result;
+        result.primary_id=result.selected_id=1;
+        result.source_width=primary.width;result.source_height=primary.height;
+        charge(result.admitted_work_pixels,primary.decode_work_pixels,limits.decode_work_pixels,"Compact AVIF work");
+        cancellation.check();result.image=decode_avif_for_display(bytes,nullptr,workers);return result;
+    }
     auto graph=parse_heif_properties(bytes);remove_avif_depth_references(bytes,graph);
     U entries=graph.items.items.size();
     charge(entries,graph.properties.size(),limits.metadata_entries,"Thumbnail AVIF metadata budget");
@@ -147,8 +158,23 @@ AvifThumbnailImage decode_avif_thumbnail(Bytes bytes,std::uint32_t requested_edg
         }catch(const ThumbnailError&){throw;}
         catch(const std::runtime_error&){} // malformed optional coded preview
     }
-    cancellation.check();const auto admitted=admit(graph,sizes,primary_id,limits);agree(admitted,primary);
+    cancellation.check();
+    if(primary.grid_rows&&!primary.alpha&&limits.source_pixels==source_cap&&
+       U(primary.width)*primary.height>source_cap&&U(primary.width)*primary.height<=24*1024*1024&&
+       primary.depth==8&&primary.sx&&primary.sy&&limits.resize_taps>=2*U(primary.width)*primary.height){
+        // Never allocate a full BGRA canvas for a large opaque 4:2:0 grid.
+        // Keep per-tile admission unchanged; the larger canvas is YUV only.
+        for(auto& ref:graph.references)if(ref.from==primary_id&&ref.type==fourcc('d','i','m','g')){
+            for(auto id:ref.to){
+                auto size=sizes.get(id);(void)geometry(size.width,size.height,limits.source_pixels,limits);
+            }
+        }
+        charge(result.admitted_work_pixels,primary.decode_work_pixels,limits.decode_work_pixels,"AVIF grid work");
+        result.image=decode_avif_grid_reduced(bytes,edge,workers);result.selected_id=primary_id;
+        cancellation.check();return result;
+    }
+    const auto admitted=admit(graph,sizes,primary_id,limits);agree(admitted,primary);
     charge(result.admitted_work_pixels,primary.decode_work_pixels,limits.decode_work_pixels,"Thumbnail AVIF primary fallback work budget");
-    result.image=decode_avif_for_display(bytes);cancellation.check();result.selected_id=primary_id;return result;
+    result.image=decode_avif_for_display(bytes,nullptr,workers);cancellation.check();result.selected_id=primary_id;return result;
 }
 } // namespace cpv

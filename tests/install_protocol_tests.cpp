@@ -110,6 +110,14 @@ int main(){try{
     auto wrong=state;wrong.components|=thumbnail_component;reject([&]{encode_state(wrong);},"component missing its DLL ownership");wrong=optional;wrong.components=viewer_component;reject([&]{encode_state(wrong);},"viewer-only state owns an optional DLL");wrong=state;wrong.registry.push_back(wrong.registry[0]);reject([&]{encode_state(wrong);},"duplicate ownership value");
     Journal journal;journal.directory=state.directory;journal.nonce=state.owner;journal.files={{std::wstring(viewer_filename),state.files[0],state.files[0]}};journal.registry={{state.registry[0].key,state.registry[0].name,std::nullopt,state.registry[0].data}};
     auto jb=encode_journal(journal);auto j=decode_journal(jb);require(j.directory==journal.directory&&j.files.size()==1&&j.files[0].before==j.files[0].after&&!j.registry[0].before&&j.registry[0].after==state.registry[0].data,"recovery journal round trip");
+    auto migration=journal;
+    auto& entry=migration.registry.front();
+    entry.key=L"Software\\matedwq\\ClassicPhotoViewer";entry.name=L"InstallState";
+    entry.before=entry.after=RegistryData{3,Bytes(98304,42)};
+    auto rolledBack=decode_journal(encode_journal(migration));
+    require(rolledBack.registry[0].after==entry.after&&rolledBack.registry[0].before==entry.before,"large ownership migration");
+    entry.key=L"Software\\Other";
+    reject([&]{encode_journal(migration);},"ordinary registry value exceeded 64 KiB");
     for(auto leaf:{L"..",L"../escape",L"a\\b",L"file:stream",L"CON",L"nul.exe",L"LPT9.jpg",L"file.",L"file "})require(!safe_leaf(leaf),"unsafe path leaf");
     require(safe_leaf(viewer_filename)&&safe_leaf(L"photo name.exe"),"valid leaf");
     std::cout<<"Native installer protocol, PE/payload identity and ownership journal: "<<checks<<" checks PASS\n";return 0;

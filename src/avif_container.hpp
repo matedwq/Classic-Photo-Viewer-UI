@@ -21,6 +21,7 @@ struct AvifPrimary {
     std::vector<Av1Obu> obus; // offsets into assembled data
     std::vector<std::uint8_t> pixel_depths;
     std::vector<HeifColor> colors; // ICC ranges borrow original input
+    bool base_preview{};
     std::vector<HeifValue> transforms; // recorded, not executed
 };
 // Structural direct-primary AVIF subset. No sequence header semantics or pixels.
@@ -32,7 +33,7 @@ AvifPrimary parse_avif_primary(std::span<const std::uint8_t> bytes);
 // auxC-role and presentation validation. Opacity ignores colr semantics as
 // required by AVIF, while retaining bounded syntax parsing.
 AvifPrimary parse_avif_item(std::span<const std::uint8_t> bytes,
-    const HeifProperties& graph,std::uint32_t id,bool opacity=false);
+    const HeifProperties& graph,std::uint32_t id,bool opacity=false,bool preview=false);
 // Direct header admission only: no item graph, container colour or pixel decoding.
 // Compare declared format and visible (post-superres, pre-transform) geometry.
 void validate_avif_direct_headers(const AvifPrimary&,const Av1Sequence&,const Av1FramePrefix&);
