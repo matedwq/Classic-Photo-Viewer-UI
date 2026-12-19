@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — development
 
+## 0.1.8 Stable — 2026-12-19
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.8) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/9951bc3ba143d8deba4273532ba945195c108dd9424b610883c61ad5c5dfc6c6)
+
+TIFF and BigTIFF page navigation, pyramid previews and zoom on large scans.
+More sample types, compression variants and native Explorer thumbnails.
+[Tests, performance and limitations](docs/P5_8_NATIVE_TIFF.md) · [Development roadmap](docs/ROADMAP_0.1.5-0.3.0.md)
+
 ## 0.1.7 Stable — 2026-12-19
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.7) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/a40e78159749ea114203d0da0a94798b9188b63b7eaa6313057c8ea02528dcc9)
