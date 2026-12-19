@@ -51,5 +51,5 @@ JpegDisplay decode_jpeg_for_display(std::span<const std::uint8_t> bytes,unsigned
 Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominator);
 // TIFF baseline segment: explicit container color/sampling and independent global tables.
 Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
-                       unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub);
+                       unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub,bool studio=false);
 }

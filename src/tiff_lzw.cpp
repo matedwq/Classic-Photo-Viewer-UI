@@ -1,59 +1,68 @@
 #include "tiff_lzw.hpp"
 #include <array>
+#include <cstring>
 #include <stdexcept>
+
 namespace cpv {
 std::vector<std::uint8_t> decode_tiff_lzw(std::span<const std::uint8_t> input,std::size_t expected){
     constexpr std::size_t limit=256u*1024u*1024u;
     auto bad=[](){throw std::runtime_error("invalid or unsupported TIFF");};
-    if(!expected||expected>limit||input.empty()||input.size()>limit)bad();
+    if(!expected||expected>limit||input.size()<2||input.size()>limit)bad();
     constexpr unsigned clear=256,eoi=257,firstFree=258,capacity=4096;
-    std::array<std::uint16_t,capacity> prefix{};
-    std::array<std::uint8_t,capacity> suffix{},stack{};
-    unsigned width=9,next=firstFree,old=capacity,first=0;
+    // The first nine bits must encode Clear. Early TIFF writers packed
+    // the codes least-significant bit first and changed width one code later.
+    const bool legacy=input[0]==0&&(input[1]&1);
+    unsigned width=9,next=firstFree;
     std::size_t pos=0;
     unsigned bits=0;
     std::uint32_t acc=0;
     auto read=[&](){
         while(bits<width){
             if(pos==input.size())bad();
-            acc=(acc<<8)|input[pos++];bits+=8;
+            if(legacy)acc|=unsigned(input[pos++])<<bits;
+            else acc=(acc<<8)|input[pos++];
+            bits+=8;
         }
         bits-=width;
-        auto value=(acc>>bits)&((1u<<width)-1);
+        if(legacy){
+            auto value=acc&((1u<<width)-1);
+            acc>>=width;
+            return value;
+        }
+        auto value=acc>>bits;
         acc&=(1u<<bits)-1;
         return value;
     };
-    std::vector<std::uint8_t> out;
     if(read()!=clear)bad();
+    // Every dictionary phrase already occurs contiguously in the decoded
+    // strip. Keep offsets instead of walking and reversing prefix chains.
+    struct Phrase {unsigned offset,length;};
+    std::array<Phrase,capacity> table;
+    Phrase prev{};
+    std::vector<std::uint8_t> out(expected);
+    unsigned used=0;
     for(;;){
         unsigned code=read();
-        if(code==clear){width=9;next=firstFree;old=capacity;continue;}
+        if(code==clear){width=9;next=firstFree;prev={};continue;}
         if(code==eoi){
-            if(out.size()!=expected||pos!=input.size())bad();
+            if(used!=expected||pos!=input.size())bad();
             return out;
         }
-        if(code>=capacity||code>next||(old==capacity&&code>=256))bad();
-        unsigned n=0,k=code;
-        if(k==next){
-            if(old==capacity||next==capacity)bad();
-            stack[n++]=static_cast<std::uint8_t>(first);k=old;
+        if(used==expected||code>next||(!prev.length&&code>=256))bad();
+        const unsigned begin=used;
+        if(code<256)out[used++]=static_cast<std::uint8_t>(code);
+        else{
+            const auto phrase=code==next?prev:table[code];
+            if(phrase.length+(code==next)>expected-used)bad();
+            std::memcpy(out.data()+used,out.data()+phrase.offset,phrase.length);
+            used+=phrase.length;
+            if(code==next)out[used++]=out[begin];
         }
-        while(k>=256){
-            if(k<firstFree||k>=next||n>=capacity)bad();
-            stack[n++]=suffix[k];k=prefix[k];
+        if(prev.length&&next<capacity){
+            table[next++]={prev.offset,prev.length+1};
+            if(width<12&&next==(1u<<width)-unsigned(!legacy))++width;
         }
-        if(n>=capacity)bad();
-        first=k;stack[n++]=static_cast<std::uint8_t>(first);
-        if(n>expected-out.size())bad();
-        while(n)out.push_back(stack[--n]);
-        if(old!=capacity&&next<capacity){
-            prefix[next]=static_cast<std::uint16_t>(old);
-            suffix[next]=static_cast<std::uint8_t>(first);
-            ++next;
-            // TIFF early change: grow one dictionary entry before GIF-style LZW.
-            if(width<12&&next==(1u<<width)-1)++width;
-        }
-        old=code;
+        prev={begin,used-begin};
     }
 }
 }

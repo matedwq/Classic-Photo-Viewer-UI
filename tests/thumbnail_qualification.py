@@ -264,9 +264,12 @@ def main():
     bad = bytearray(bmp);bad[18:26] = struct.pack("<II", 65535, 65535)
     q.negative("bmp-dimension-budget", ".bmp", bad)
     q.negative("gif-truncated", ".gif", gif[:13])
-    large_opaque, _ = alpha_tiff((6000, 4000), (384, 256), preview_alpha=0)
+    # Streaming area integration now admits 24 MP. Use a genuine 78 MP
+    # master beyond the 64 MiPixel work limit to verify rejection when
+    # the reduced directory cannot faithfully represent its alpha.
+    large_opaque, _ = alpha_tiff((10800, 7200), (384, 256), preview_alpha=0)
     q.negative("tiff-reject-alpha-preview-opaque-budget", ".tiff", large_opaque)
-    large_invalid, _ = alpha_tiff((6000, 4000), (384, 256), invalid_preview=True)
+    large_invalid, _ = alpha_tiff((10800, 7200), (384, 256), invalid_preview=True)
     q.negative("tiff-reject-alpha-preview-invalid-budget", ".tiff", large_invalid)
     invalid_primary, _ = alpha_tiff(invalid_primary=True)
     q.negative("tiff-reject-primary-alpha-declaration", ".tiff", invalid_primary, 8)

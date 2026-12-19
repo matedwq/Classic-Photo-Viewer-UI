@@ -393,8 +393,12 @@ void inspect_tiff_metadata(ImageProperties& p,B b,bool standalone,unsigned dw,un
             std::set<U> visited{r.first};auto next=root.next;U pages=1;
             bool valid=true;
             while(next){
-                if(pages>=max_pages||!visited.insert(next).second||(off&&next==*off)){valid=false;break;}
-                try{next=r.directory(next).next;++pages;}catch(const Bad&){valid=false;break;}
+                if(visited.size()>=max_pages||!visited.insert(next).second||(off&&next==*off)){valid=false;break;}
+                try{
+                    const auto child=r.directory(next);
+                    next=child.next;
+                    if(!(r.integer(child,254).value_or(0)&5))++pages;
+                }catch(const Bad&){valid=false;break;}
             }
             if(valid)p.add(F::page_count,std::to_string(pages));
         }

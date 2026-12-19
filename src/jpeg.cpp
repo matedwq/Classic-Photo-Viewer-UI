@@ -181,8 +181,9 @@ struct Decoder {
     bool display=false,partial=false;
     unsigned fullRows=0;
     bool completeDC=false;
+    bool tiffStudio=false;
     unsigned tiffWidth=0,tiffHeight=0,tiffPhoto=0,tiffH=1,tiffV=1;
-    unsigned globalQ=0,globalDC=0,globalAC=0;
+    unsigned globalDC=0,globalAC=0;
     explicit Decoder(View b,unsigned reduction=1):c{b},denominator(reduction){dcCondition.fill(16);acCondition.fill(5);}
     unsigned outputWidth() const{return (width+denominator-1)/denominator;}
     unsigned outputHeight() const{return (height+denominator-1)/denominator;}
@@ -215,10 +216,9 @@ struct Decoder {
         while(!s.done()){
             const auto spec=s.byte(),precision=spec>>4,id=spec&15;
             if(precision>1||id>3)fail("JPEG unsupported quantization table");
-            if(tiff){
-                if(precision||(!loadingTables&&(globalQ&(1u<<id))))fail("TIFF JPEG quantization table");
-                if(loadingTables)globalQ|=1u<<id;
-            }
+            // A complete local 8-bit DQT overrides the shared table in
+            // this strip's private decoder. Never mutate another tile.
+            if(tiff&&precision)fail("TIFF JPEG quantization table");
             for(auto index:zigzag){
                 const auto v=precision?s.word():s.byte();
                 if(!v)fail("JPEG zero quantizer");
@@ -646,6 +646,15 @@ struct Decoder {
                         input[i]=scratch[i].data();
                     }
                 }
+                if(tiffStudio){
+                    for(unsigned c=0;c<3;++c){
+                        for(unsigned j=0;j<count;++j){
+                            const double v=input[c][j];
+                            scratch[c][j]=sample(c?128+(v-128)*255/224:(v-16)*255/219);
+                        }
+                        input[c]=scratch[c].data();
+                    }
+                }
                 jpeg_color::convert(input[0],input[1],input[2],out.pixels.data()+(std::size_t(y)*outw+x)*4,count);
                 x+=count;
             }
@@ -800,10 +809,10 @@ Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominat
     return Decoder(bytes,denominator).run();
 }
 Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
-                       unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub){
+                       unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub,bool studio){
     if(bytes.size()<4||bytes.size()>budget||tables.size()>1024u*1024u)fail("TIFF JPEG input");
     Decoder d(bytes);d.tiff=true;d.tiffWidth=width;d.tiffHeight=height;d.tiffPhoto=photo;
-    d.tiffH=hsub;d.tiffV=vsub;d.loadTiffTables(tables);
+    d.tiffStudio=studio;d.tiffH=hsub;d.tiffV=vsub;d.loadTiffTables(tables);
     return d.run();
 }
 }

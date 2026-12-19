@@ -81,7 +81,7 @@ invalid={
     "orientation":build("<",9,7,2,3,overrides={274:(3,[9])})[0],
     "tiles":build("<",9,7,2,3,overrides={322:(4,[16])})[0],
     "extra-samples":build("<",9,7,2,3,overrides={338:(3,[2])})[0],
-    "signed-samples":build("<",9,7,2,3,overrides={339:(3,[2,2,2])})[0],
+    "mixed-sample-formats":build("<",9,7,2,3,overrides={339:(3,[2,1,2])})[0],
 }
 for name,data in invalid.items():
     p=out/(name+".invalid");p.write_bytes(data);dest=out/"invalid.tmp"

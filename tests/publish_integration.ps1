@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.1.7')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.1.8')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,10 +689,10 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'JPEG XL adds matrix and grayscale ICC profiles, selected CMYK printer profiles, floating-point samples, extra channels, progressive LF, noise, splines, cropped frames and animation blending.'
-        'Native JPEG XL thumbnails can use embedded previews and progressive resolution levels. Independent decoding groups can run in parallel.'
-        'JPEG XR adds CMYK conversion, more quantizer layouts, associated alpha handling and a sparse inverse-transform shortcut.'
-        'Profile and resource limits apply. Complex ICC LUT profiles, some JPEG XL matrices and patch blends remain unsupported. CMYK display uses an approximate conversion.'
+        'Browse pages in TIFF and BigTIFF with Page Up and Page Down. Zoom into large tiled images using an on-demand view of the source.'
+        'Adds signed integer, packed and floating-point samples, floating-point prediction, CIELab, legacy LZW and more YCbCr layouts.'
+        'Explorer can seek to compatible overview levels and skip unneeded image data. GeoTIFF maps show the EPSG code when available.'
+        'Resource and profile limits apply. Some legacy JPEG layouts, LogLuv and specialized scientific images remain unsupported.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG filters and masks cover a subset. JPEG XR CMYK and arbitrary quantizer changes remain unsupported. Camera color rendering is approximate.'

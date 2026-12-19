@@ -34,6 +34,11 @@ int checkViewerWindowIcons(HWND);
 #endif
 #include "bmp.hpp"
 #include "image_decode.hpp"
+#include "tiff.hpp"
+#include "file_snapshot_win.hpp"
+#include "camera_raw.hpp"
+#include "cr2.hpp"
+#include "dng.hpp"
 #include "jpeg.hpp"
 #include "png.hpp"
 #include "apng_playback.hpp"
@@ -46,6 +51,7 @@ int checkViewerWindowIcons(HWND);
 #include "install_cleanup.hpp"
 #include "format_registry.hpp"
 #include <memory>
+#include <mutex>
 #include <utility>
 #include "read_only_input.hpp"
 #include "zoom_model.hpp"
@@ -69,6 +75,50 @@ bool alphaDisplayFull=false;
 void resetAlphaDisplay() noexcept{std::vector<std::uint8_t>().swap(alphaDisplay);}
 std::wstring current;
 std::optional<cpv::FileSnapshot> currentSnapshot;
+struct TiffDocument {
+    std::vector<cpv::TiffPage> pages;
+    std::size_t index{};
+    unsigned width{},height{},turns{};
+    cpv::Image detail;
+    cpv::TiffRegion cached{};
+    bool reduced() const {return width&&(width!=image.width||height!=image.height);}
+    void select(std::size_t page){
+        index=page;turns=0;detail={};cached={};
+        auto main=pages.at(index).full;
+        width=main.orientation>=5?main.height:main.width;
+        height=main.orientation>=5?main.width:main.height;
+    }
+    std::wstring label() const {
+        if(pages.empty())return {};
+        std::wstring text;
+        if(pages.size()>1)text=L" [Page "+std::to_wstring(index+1)+L"/"+std::to_wstring(pages.size())+L"  PgUp/PgDn]";
+        if(auto code=pages[index].epsg)text+=L" [EPSG "+std::to_wstring(code)+L"]";
+        return text;
+    }
+};
+TiffDocument document;
+unsigned viewWidth(){return document.width?document.width:image.width;}
+unsigned viewHeight(){return document.height?document.height:image.height;}
+struct TiffFile {
+    std::mutex positionLock;
+    cpv::detail::ReadHandle handle;
+    cpv::FileSnapshot snapshot;
+    explicit TiffFile(const std::filesystem::path& path):handle(path),snapshot(cpv::detail::file_snapshot(handle.value)){}
+    static void read(void* p,std::uint64_t offset,std::span<std::uint8_t> bytes){
+        const std::lock_guard lock(static_cast<TiffFile*>(p)->positionLock);
+        auto h=static_cast<TiffFile*>(p)->handle.value;
+        LARGE_INTEGER position{};position.QuadPart=static_cast<LONGLONG>(offset);
+        DWORD n=0;
+        if(!SetFilePointerEx(h,position,nullptr,FILE_BEGIN)||
+           !ReadFile(h,bytes.data(),static_cast<DWORD>(bytes.size()),&n,nullptr)||n!=bytes.size())
+            throw std::runtime_error("TIFF read");
+    }
+    cpv::TiffInput input(){cpv::TiffInput src(snapshot.size,this,read);src.concurrent=true;return src;}
+    void verify(const std::filesystem::path& path,const cpv::FileSnapshot& expected) const {
+        if(snapshot!=expected||cpv::detail::file_snapshot(handle.value)!=expected||!cpv::detail::path_matches(path,expected))
+            throw std::runtime_error("TIFF changed");
+    }
+};
 unsigned originalDisplayWidth=0,originalDisplayHeight=0;
 bool inspectionActive=false;
 bool hasTransparency(const cpv::Image& im){
@@ -515,7 +565,7 @@ bool showGraphic(HWND hwnd,std::size_t index){
     try{
         auto next=cpv::controls::preview(index);
         auto title=L"Vector graphics preview #"+std::to_wstring(index)+L" ("+std::to_wstring(next.width)+L"x"+std::to_wstring(next.height)+L") - "+app;
-        clearAnimation(hwnd);resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);openError=false;gifDetailsOnly=false;failedPath.clear();graphicsPreview=true;graphicIndex=index;current.clear();currentSnapshot.reset();resetView();
+        clearAnimation(hwnd);resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);openError=false;gifDetailsOnly=false;failedPath.clear();document={};graphicsPreview=true;graphicIndex=index;current.clear();currentSnapshot.reset();resetView();
         SetWindowTextW(hwnd,title.c_str());refreshButtons();InvalidateRect(hwnd,nullptr,FALSE);return true;
     }catch(...){MessageBoxW(hwnd,L"Cannot decode embedded graphic.",app,MB_OK|MB_ICONWARNING);return false;}
 }
@@ -524,64 +574,86 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
     try {
         auto absolutePath=std::filesystem::absolute(path).wstring();
         cpv::FileSnapshot nextSnapshot;
-        auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
+        TiffDocument nextDocument;
+        const auto extension=std::filesystem::path(absolutePath).extension().wstring();
+        for(auto ext:{L".tif",L".tiff",L".btf",L".tf8",L".bigtiff"}){
+            if(_wcsicmp(extension.c_str(),ext)!=0)continue;
+            TiffFile file(absolutePath);
+            try{
+                std::array<std::uint8_t,16> header{};
+                TiffFile::read(&file,0,header);
+                if(cpv::has_cr2_signature(header)||!cpv::camera_signature(header).empty())break;
+                nextDocument.pages=cpv::tiff_pages(file.input());
+                nextDocument.select(0);
+                next=cpv::tiff_overview(file.input(),nextDocument.pages.front());
+                nextSnapshot=file.snapshot;
+                file.verify(absolutePath,nextSnapshot);
+            }catch(const std::runtime_error&){
+                // Misnamed files and TIFF-based camera formats use normal signature dispatch.
+                nextDocument={};next={};
+            }
+            break;
+        }
         bool partialJpeg=false,partialPng=false,embeddedPng=false,cameraPreview=false;
         bool heifPoster=false,apngPoster=false,jxrPreview=false,basePreview=false,poster=false,partialGif=false,partialWebp=false,detailsOnly=false;
-        const auto avif=cpv::avif_kind(data);
-        if((!quiet||manualNavigation)&&data.size()>=2&&data[0]==255&&data[1]==216){
-            auto preview=cpv::decode_jpeg_for_display(data);
-            next=std::move(preview.image);partialJpeg=preview.partial;
-        }else if(data.size()>=4&&data[0]=='I'&&data[1]=='I'&&data[2]==0xbc&&data[3]==1){
-            cpv::read_jxr(data,&next,&jxrPreview);
-        }else if(cpv::has_svg_signature(data)){
-            bool active=false;
-            cpv::read_svg(data,&next,0,0,&active);
-            if(active){
-                pending=std::make_unique<ViewerPlayback>(cpv::SvgPlayback(data,std::move(next)));
-                next=pending->image();
-            }
-        }else if(avif==cpv::AvifKind::sequence){
-            try{pending=std::make_unique<ViewerPlayback>(cpv::AvifPlayback(data));}
-            catch(const std::runtime_error&){poster=true;}
-            next=pending?pending->image():cpv::decode_for_viewer(data,cameraPreview);
-        }else if(avif==cpv::AvifKind::still){
-            next=cpv::decode_avif_for_display(data,&basePreview);
-        }else if(cpv::heif_timed(data)){
-            try{pending=std::make_unique<ViewerPlayback>(cpv::HeifPlayback(data));}
-            catch(const std::runtime_error&){heifPoster=true;}
-            next=pending?pending->image():cpv::decode_for_viewer(data,cameraPreview);
-        }else if(cpv::has_jxl_signature(data)){
-            cpv::JxlPlayback j(data);
-            if(j.finished())next=j.release_image();
-            else {pending=std::make_unique<ViewerPlayback>(std::move(j));next=pending->image();}
-        }else if(cpv::has_apng_control(data)){
-            try{pending=std::make_unique<ViewerPlayback>(cpv::decode_apng(data));next=pending->image();}
-            catch(const std::runtime_error&){pending.reset();next=cpv::decode_apng_default(data);apngPoster=true;}
-        }else if(cpv::has_png_signature(data)){
-            auto png=cpv::decode_png_for_display(data);
-            next=std::move(png.image);partialPng=png.partial;embeddedPng=png.embedded;
-        }else if(cpv::has_gif_signature(data)){
-            try{
-                auto gif=cpv::decode_gif_for_display(data,partialGif);
-                pending=std::make_unique<ViewerPlayback>(std::move(gif));next=pending->image();
-                if(pending->finished())pending.reset();
-            }catch(const std::runtime_error&){
-                // Explicit open keeps inspection and navigation available.
-                // Do not interrupt a slideshow with a metadata-only file.
-                if(quiet||data.size()<13)throw;
-                detailsOnly=true;
-            }
-        }else if(cpv::has_webp_signature(data)){
-            const auto c=cpv::parse_webp_for_display(data,true);
-            if(c.animated){
-                partialWebp=c.partial;
-                pending=std::make_unique<ViewerPlayback>(cpv::prepare_webp_playback(data));next=pending->image();
-                if(pending->finished())pending.reset();
-            }else next=cpv::decode_webp_still_for_display(data,c.frames.front(),partialWebp);
-        }else next=cpv::decode_for_viewer(data,cameraPreview);
-        auto title=std::filesystem::path(absolutePath).filename().wstring()+
+        if(!next.width){
+            auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
+            const auto avif=cpv::avif_kind(data);
+            if((!quiet||manualNavigation)&&data.size()>=2&&data[0]==255&&data[1]==216){
+                auto preview=cpv::decode_jpeg_for_display(data);
+                next=std::move(preview.image);partialJpeg=preview.partial;
+            }else if(data.size()>=4&&data[0]=='I'&&data[1]=='I'&&data[2]==0xbc&&data[3]==1){
+                cpv::read_jxr(data,&next,&jxrPreview);
+            }else if(cpv::has_svg_signature(data)){
+                bool active=false;
+                cpv::read_svg(data,&next,0,0,&active);
+                if(active){
+                    pending=std::make_unique<ViewerPlayback>(cpv::SvgPlayback(data,std::move(next)));
+                    next=pending->image();
+                }
+            }else if(avif==cpv::AvifKind::sequence){
+                try{pending=std::make_unique<ViewerPlayback>(cpv::AvifPlayback(data));}
+                catch(const std::runtime_error&){poster=true;}
+                next=pending?pending->image():cpv::decode_for_viewer(data,cameraPreview);
+            }else if(avif==cpv::AvifKind::still){
+                next=cpv::decode_avif_for_display(data,&basePreview);
+            }else if(cpv::heif_timed(data)){
+                try{pending=std::make_unique<ViewerPlayback>(cpv::HeifPlayback(data));}
+                catch(const std::runtime_error&){heifPoster=true;}
+                next=pending?pending->image():cpv::decode_for_viewer(data,cameraPreview);
+            }else if(cpv::has_jxl_signature(data)){
+                cpv::JxlPlayback j(data);
+                if(j.finished())next=j.release_image();
+                else {pending=std::make_unique<ViewerPlayback>(std::move(j));next=pending->image();}
+            }else if(cpv::has_apng_control(data)){
+                try{pending=std::make_unique<ViewerPlayback>(cpv::decode_apng(data));next=pending->image();}
+                catch(const std::runtime_error&){pending.reset();next=cpv::decode_apng_default(data);apngPoster=true;}
+            }else if(cpv::has_png_signature(data)){
+                auto png=cpv::decode_png_for_display(data);
+                next=std::move(png.image);partialPng=png.partial;embeddedPng=png.embedded;
+            }else if(cpv::has_gif_signature(data)){
+                try{
+                    auto gif=cpv::decode_gif_for_display(data,partialGif);
+                    pending=std::make_unique<ViewerPlayback>(std::move(gif));next=pending->image();
+                    if(pending->finished())pending.reset();
+                }catch(const std::runtime_error&){
+                    // Explicit open keeps inspection and navigation available.
+                    // Do not interrupt a slideshow with a metadata-only file.
+                    if(quiet||data.size()<13)throw;
+                    detailsOnly=true;
+                }
+            }else if(cpv::has_webp_signature(data)){
+                const auto c=cpv::parse_webp_for_display(data,true);
+                if(c.animated){
+                    partialWebp=c.partial;
+                    pending=std::make_unique<ViewerPlayback>(cpv::prepare_webp_playback(data));next=pending->image();
+                    if(pending->finished())pending.reset();
+                }else next=cpv::decode_webp_still_for_display(data,c.frames.front(),partialWebp);
+            }else next=cpv::decode_for_viewer(data,cameraPreview);
+        }
+        auto title=std::filesystem::path(absolutePath).filename().wstring()+nextDocument.label()+
             (apngPoster?L" [APNG poster] - ":jxrPreview?L" [JPEG XR DC preview] - ":basePreview?L" [AVIF base layer] - ":heifPoster?L" [HEIF poster] - ":poster?L" [AVIF poster] - ":detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
              partialJpeg?L" [Partial JPEG] - ":embeddedPng?L" [Embedded PNG - original damaged] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
         const bool transparent=hasTransparency(next);
@@ -591,7 +663,8 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
         clearAnimation(hwnd);animation=std::move(pending);animationTimer=timer;
         openError=false;failedPath.clear();gifDetailsOnly=detailsOnly;
         if(detailsOnly)stopSlide(hwnd);
-        resetAlphaDisplay();image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);currentSnapshot=nextSnapshot;originalDisplayWidth=image.width;originalDisplayHeight=image.height;resetView();
+        resetAlphaDisplay();image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);currentSnapshot=nextSnapshot;
+        document=std::move(nextDocument);originalDisplayWidth=viewWidth();originalDisplayHeight=viewHeight();resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
         graphicsPreview=false;closeZoomPopup();
 #endif
@@ -604,7 +677,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
     } catch(const std::exception&) {
         if(!quiet){
             stopSlide(hwnd);clearAnimation(hwnd);cancelDrag(hwnd);resetAlphaDisplay();resetView();
-            current.clear();currentSnapshot.reset();image={};imageHasAlpha=false;
+            current.clear();currentSnapshot.reset();document={};image={};imageHasAlpha=false;
             originalDisplayWidth=originalDisplayHeight=0;openError=true;gifDetailsOnly=false;
             try{failedPath=path;}catch(...){failedPath.clear();}
 #ifdef CPV_EMBEDDED_GRAPHICS
@@ -681,22 +754,39 @@ bool navigate(HWND hwnd,int delta,bool quiet=false) {
     } catch(const std::exception&) { if(!quiet)MessageBoxW(hwnd,L"Cannot enumerate folder.",app,MB_OK|MB_ICONWARNING); }
     return false;
 }
+void changePage(HWND hwnd,bool forward){
+    if(!currentSnapshot||document.pages.empty()||
+       (forward?document.index+1>=document.pages.size():!document.index))return;
+    try{
+        auto index=forward?document.index+1:document.index-1;
+        TiffFile file(current);
+        file.verify(current,*currentSnapshot);
+        auto next=cpv::tiff_overview(file.input(),document.pages[index]);
+        file.verify(current,*currentSnapshot);
+        stopSlide(hwnd);resetAlphaDisplay();resetView();
+        document.select(index);image=std::move(next);imageHasAlpha=hasTransparency(image);
+        originalDisplayWidth=viewWidth();originalDisplayHeight=viewHeight();
+        auto title=std::filesystem::path(current).filename().wstring()+document.label()+L" - "+app;
+        SetWindowTextW(hwnd,title.c_str());
+        InvalidateRect(hwnd,nullptr,FALSE);
+    }catch(const std::exception&){MessageBeep(MB_ICONWARNING);}
+}
 double fit(HWND hwnd) {
     RECT r=viewRect(hwnd);
-    if(!image.width) return 1;
-    return std::max(0.00001,std::min({1.0,double(std::max(1L,r.right))/image.width,double(std::max(1L,r.bottom))/image.height}));
+    if(!viewWidth()) return 1;
+    return std::max(0.00001,std::min({1.0,double(std::max(1L,r.right))/viewWidth(),double(std::max(1L,r.bottom))/viewHeight()}));
 }
 void clampPan(HWND hwnd){
     const auto r=viewRect(hwnd);
-    if(!image.width||!image.height){pan={};return;}
-    pan=cpv::zoom_model::clamp_pan(r.right,r.bottom,image.width,image.height,zoom>0?zoom:fit(hwnd),pan);
+    if(!viewWidth()||!viewHeight()){pan={};return;}
+    pan=cpv::zoom_model::clamp_pan(r.right,r.bottom,viewWidth(),viewHeight(),zoom>0?zoom:fit(hwnd),pan);
 }
 cpv::zoom_model::Rect photoRect(HWND hwnd){
     const auto r=viewRect(hwnd);
-    return cpv::zoom_model::draw_rect(r.right,r.bottom,image.width,image.height,zoom>0?zoom:fit(hwnd),pan);
+    return cpv::zoom_model::draw_rect(r.right,r.bottom,viewWidth(),viewHeight(),zoom>0?zoom:fit(hwnd),pan);
 }
 void setZoom(HWND hwnd,double target,std::optional<cpv::zoom_model::Point> cursor){
-    if(!image.width||!image.height)return;
+    if(!viewWidth()||!viewHeight())return;
     const auto f=fit(hwnd),oldZ=zoom>0?zoom:f;
     const auto z=std::clamp(target,f,cpv::zoom_model::maximum);
     const auto next=z<=f*(1+1e-12)?0:z;
@@ -704,7 +794,7 @@ void setZoom(HWND hwnd,double target,std::optional<cpv::zoom_model::Point> curso
     const auto r=viewRect(hwnd);
     const bool wasFit=zoom==0;
     if(next==0)pan={};
-    else pan=cpv::zoom_model::anchored_pan(r.right,r.bottom,image.width,image.height,oldZ,z,pan,cursor);
+    else pan=cpv::zoom_model::anchored_pan(r.right,r.bottom,viewWidth(),viewHeight(),oldZ,z,pan,cursor);
     zoom=next;
 #ifdef CPV_EMBEDDED_GRAPHICS
     if(wasFit!=(zoom==0))refreshButtons();else syncZoomTrack(hwnd);
@@ -712,7 +802,7 @@ void setZoom(HWND hwnd,double target,std::optional<cpv::zoom_model::Point> curso
     invalidateView(hwnd);
 }
 void scale(HWND hwnd,double factor,std::optional<cpv::zoom_model::Point> cursor={}){
-    if(!image.width)return;
+    if(!viewWidth())return;
     const auto f=fit(hwnd);
     setZoom(hwnd,cpv::zoom_model::apply_factor(zoom>0?zoom:f,factor,f),cursor);
 }
@@ -726,6 +816,10 @@ void rotate(HWND hwnd,bool clockwise) {
             auto from=(std::size_t(y)*image.width+x)*4;
             auto to=(std::size_t(ny)*out.width+nx)*4;
             std::copy_n(image.pixels.data()+from,4,out.pixels.data()+to);
+        }
+        if(document.width){
+            document.turns=(document.turns+(clockwise?1u:3u))%4;
+            std::swap(document.width,document.height);document.detail={};
         }
         resetAlphaDisplay();image=std::move(out);if(animation)animationTurns=(animationTurns+(clockwise?1u:3u))%4;resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
@@ -792,6 +886,67 @@ void drawPlaceholder(HDC dc,RECT view){
     }
     RestoreDC(dc,saved);if(font)DeleteObject(font);
 }
+// Retain the overview while panning. Fetch only the visible detail, with
+// a small margin so repeated paints and small drag steps reuse the raster.
+bool drawDetail(HDC dc,RECT view,cpv::zoom_model::Rect photo){
+    if(!document.reduced()||!currentSnapshot)return false;
+    const int pw=photo.right-photo.left,ph=photo.bottom-photo.top;
+    if(pw<=int(image.width)&&ph<=int(image.height))return false;
+    auto w=document.width,h=document.height;
+    auto bounds=[](int origin,int extent,int window,unsigned size){
+        auto at=[&](double n){return std::clamp((n-origin)*size/extent,0.,double(size));};
+        return std::pair{unsigned(at(0)),unsigned(std::ceil(at(window)))};
+    };
+    auto [x,x1]=bounds(photo.left,pw,view.right,w);
+    auto [y,y1]=bounds(photo.top,ph,view.bottom,h);
+    if(x>=x1||y>=y1)return false;
+    auto& area=document.cached;
+    auto& im=document.detail;
+    if(!im.width||x<area.x||y<area.y||x1>area.x+area.width||y1>area.y+area.height||
+       (im.width<area.width&&double(im.width)*w<double(pw)*area.width)){
+        x=x>128?x-128:0;y=y>128?y-128:0;
+        cpv::TiffRegion box{x,y,std::min(w,x1+128)-x,std::min(h,y1+128)-y};
+        auto read=box;
+        for(unsigned k=0;k<document.turns;++k){
+            read={read.y,w-read.x-read.width,read.height,read.width};
+            std::swap(w,h);
+        }
+        if(std::uint64_t(read.width)*read.height>16ull*1024*1024){
+            const double factor=std::min(1.,std::max(double(pw)/document.width,double(ph)/document.height));
+            read.targetWidth=unsigned(std::ceil(read.width*factor));
+            read.targetHeight=unsigned(std::ceil(read.height*factor));
+            if(std::uint64_t(read.targetWidth)*read.targetHeight>4194304){
+                read.targetWidth=read.targetHeight=0;
+            }
+        }
+        TiffFile file(current);
+        file.verify(current,*currentSnapshot);
+        auto next=cpv::decode_tiff_region(file.input(),document.pages[document.index].full.offset,read);
+        file.verify(current,*currentSnapshot);
+        for(unsigned k=0;k<document.turns;++k){
+            cpv::Image turned{next.height,next.width,std::vector<std::uint8_t>(next.pixels.size())};
+            for(unsigned j=0;j<next.height;++j)for(unsigned i=0;i<next.width;++i)
+                std::memcpy(turned.pixels.data()+4*(std::size_t(i)*next.height+next.height-1-j),
+                            next.pixels.data()+4*(std::size_t(j)*next.width+i),4);
+            next=std::move(turned);
+        }
+        im=std::move(next);area=box;
+    }
+    auto dx=[&](unsigned n){return photo.left+int(std::lround(double(n)*pw/document.width));};
+    auto dy=[&](unsigned n){return photo.top+int(std::lround(double(n)*ph/document.height));};
+    BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth=LONG(im.width);bi.bmiHeader.biHeight=-LONG(im.height);
+    bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+    std::vector<std::uint8_t> composite;
+    if(hasTransparency(im)){
+        composite.resize(im.pixels.size());
+        cpv::pixel_ops::convert(im.pixels.data(),composite.data(),im.pixels.size()/4,
+            full?cpv::pixel_ops::Op::black_canvas:cpv::pixel_ops::Op::white_canvas);
+    }
+    StretchDIBits(dc,dx(area.x),dy(area.y),dx(area.x+area.width)-dx(area.x),dy(area.y+area.height)-dy(area.y),
+                  0,0,im.width,im.height,composite.empty()?im.pixels.data():composite.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
+    return true;
+}
 void paintClient(HWND hwnd,HDC dc){
         RECT r{}; GetClientRect(hwnd,&r); RECT view=viewRect(hwnd);
         HBRUSH bg=CreateSolidBrush(full?RGB(0,0,0):RGB(238,243,249));FillRect(dc,&view,bg);DeleteObject(bg);
@@ -810,6 +965,8 @@ void paintClient(HWND hwnd,HDC dc){
             bi.bmiHeader.biHeight=-static_cast<LONG>(image.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
             int saved=SaveDC(dc);IntersectClipRect(dc,0,0,view.right,view.bottom);
             SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
+            try{if(drawDetail(dc,view,photo)){if(saved)RestoreDC(dc,saved);return;}}
+            catch(const std::exception&){/* Preserve the overview if the file changed. */}
             const auto* display=image.pixels.data();
             if(imageHasAlpha){
                 try{
@@ -955,6 +1112,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME|RDW_ALLCHILDREN);
         return 0;
     }
+    case WM_KEYDOWN:
+        if(!inspectionActive&&(wp==VK_PRIOR||wp==VK_NEXT)&&!document.pages.empty()){
+            changePage(hwnd,wp==VK_NEXT);return 0;
+        }
+        return DefWindowProcW(hwnd,msg,wp,lp);
     case WM_GETMINMAXINFO:
         if(!full&&lp){
             RECT r{0,0,px(360),px(240)};
