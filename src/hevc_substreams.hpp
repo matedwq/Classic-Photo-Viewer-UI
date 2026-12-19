@@ -20,5 +20,7 @@ struct HevcDecodeScope {
     // This is an initial development target, NOT a supported decoder/profile claim.
     bool initial_candidate()const noexcept{return sample!=HevcSampleClass::outside&&!deferred_flags;}
 };
+// The historical probe scope above remains stable for comparison.
+bool hevc_intra_supported(const HevcPicture& picture) noexcept;
 HevcDecodeScope inspect_hevc_scope(const HevcPicture& picture) noexcept;
 }

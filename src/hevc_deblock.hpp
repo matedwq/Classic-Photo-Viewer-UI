@@ -19,5 +19,5 @@ unsigned hevc_intra_edge_strength(unsigned w,unsigned h,unsigned x,unsigned y,
 // Returned thresholds are unscaled; the sample kernel scales by bit depth.
 struct HevcDeblockThresholds {unsigned beta{},tc{};};
 HevcDeblockThresholds hevc_deblock_thresholds(unsigned depth,unsigned component,
-    int qp_p,int qp_q,unsigned strength,int beta_div2,int tc_div2,int chroma_offset=0);
+    int qp_p,int qp_q,unsigned strength,int beta_div2,int tc_div2,int chroma_offset=0,bool full_chroma=false);
 } // namespace cpv

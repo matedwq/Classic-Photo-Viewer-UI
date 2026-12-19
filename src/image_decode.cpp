@@ -12,6 +12,7 @@
 #include "gif_playback.hpp"
 #include "webp_playback.hpp"
 #include "heif_alpha.hpp"
+#include "heif_playback.hpp"
 #include "avif_raster.hpp"
 #include "bmff.hpp"
 #include <array>
@@ -96,8 +97,12 @@ Image decode_image(std::span<const std::uint8_t> b){
     // validates all brands and sizes before admitting a still HEIF/AVIF image.
     if(b.size()>=8&&b[4]=='f'&&b[5]=='t'&&b[6]=='y'&&b[7]=='p'){
         const auto container=parse_bmff(b);
-        if((container.sequence_brand&&!container.av1_brand))
-            throw std::runtime_error("Unsupported HEIF/BMFF codec or sequence");
+        if(container.sequence_brand&&!container.av1_brand){
+            if(heif_timed(container)){
+                if(!container.meta)return heif_poster(b,64u*1024*1024,6);
+            }else if(container.major_brand!=fourcc('m','i','f','1'))
+                throw std::runtime_error("Unsupported HEIF/BMFF codec or sequence");
+        }
         if(container.av1_brand)return decode_avif_for_display(b);
         if(!container.heif_brand)
             throw std::runtime_error("Unsupported HEIF/BMFF codec or sequence");

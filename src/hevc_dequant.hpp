@@ -11,13 +11,13 @@ struct HevcWeights {
     unsigned weight(unsigned component,unsigned log,unsigned index) const;
 };
 HevcWeights hevc_intra_weights(const HevcPicture& picture);
-struct HevcQpConfig {int slice_qp{},cb_offset{},cr_offset{};unsigned bit_depth{},ctb_log2{},min_cb_log2{},qp_delta_depth{};bool delta_enabled{};bool wpp{};const HevcWeights* weights{};};
+struct HevcQpConfig {int slice_qp{},cb_offset{},cr_offset{};unsigned bit_depth{},ctb_log2{},min_cb_log2{},qp_delta_depth{};bool delta_enabled{};bool wpp{};const HevcWeights* weights{};bool full_chroma{},vertical_full{};};
 struct HevcDequantBlock {
     unsigned component{},x{},y{},log2_size{},effective_qp{};
     int luma_qp{};
     std::vector<int> coefficients;
 };
-using HevcDequantConsumer=std::function<void(const HevcDequantBlock&)>;
+using HevcDequantConsumer=std::function<void(HevcDequantBlock&&)>;
 using HevcCuQpConsumer=std::function<void(unsigned,unsigned,unsigned,int)>;
 class HevcQpState {
 public:

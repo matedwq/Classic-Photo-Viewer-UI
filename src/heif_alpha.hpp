@@ -1,13 +1,13 @@
 #pragma once
 #include "heif_grid.hpp"
 namespace cpv {
-// Ignore only a verified Apple HDR enhancement for an SDR presentation.
+// Ignore only a verified Apple or Samsung HDR enhancement for an SDR presentation.
 // A gain grid requires the original bytes for its descriptor.
 void project_heif_sdr(HeifTyped& typed,std::uint32_t master,std::span<const std::uint8_t> bytes={});
 // Validates exactly one recognized straight-alpha dependency, if present.
 // No image decoding; returns zero for an opaque master.
 std::uint32_t select_heif_alpha(const HeifTyped& typed,std::uint32_t master,std::span<const std::uint8_t> bytes={});
-// Direct hvc1 or flat grid, optionally with matching direct/flat-grid opacity.
+// Direct hvc1 or flat grid with optional opacity, or a flat overlay of direct items.
 // Read-only. Called by the production signature dispatcher for supported still HEIF.
 Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& typed,std::uint32_t id,unsigned workers=1);
 Image decode_heif_image_primary(std::span<const std::uint8_t> bytes);

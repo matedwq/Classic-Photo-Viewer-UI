@@ -9,7 +9,7 @@ bool signals(const HevcProfile& p,unsigned id){
 }
 }
 std::vector<HevcSubstream> map_hevc_substreams(const HevcNal& n,const HevcIdrSlice& s){
-    if((n.type!=19&&n.type!=20)||n.rbsp.empty()||n.rbsp.size()>64u*1024u*1024u||
+    if((n.type!=19&&n.type!=20&&n.type!=21&&n.type>1)||n.rbsp.empty()||n.rbsp.size()>64u*1024u*1024u||
        n.prevention_offsets.size()>4u*1024u*1024u||s.entry_sizes_ebsp.size()>65535)
         fail("HEVC subset arguments/budget");
     const auto end=n.rbsp.size()+n.prevention_offsets.size();
@@ -37,6 +37,26 @@ std::vector<HevcSubstream> map_hevc_substreams(const HevcNal& n,const HevcIdrSli
     }
     append(end);
     return out;
+}
+bool hevc_intra_supported(const HevcPicture& p) noexcept{
+    const auto& x=p.sps.core.prefix;
+    if(x.separate_plane||x.chroma>3||
+       (x.luma_depth!=8&&x.luma_depth!=10&&x.luma_depth!=12)||
+       (x.chroma&&x.luma_depth!=x.chroma_depth)||p.slices.empty())return false;
+    unsigned flags=inspect_hevc_scope(p).deferred_flags;
+    // RExt still requires every individual tool to be implemented.
+    if(!x.ptl.general.space&&signals(x.ptl.general,4))
+        flags&=~unsigned(scope_profile|scope_sample);
+    if(x.chroma==2&&p.sps.core.scaling_enabled)flags&=~unsigned(scope_scaling);
+    if(p.pps.tiles&&p.pps.wpp)return false;
+    const auto& a=p.slices.front().header;
+    for(const auto& s:p.slices){
+        const auto& b=s.header;
+        if(b.type!=2||a.cb_delta!=b.cb_delta||a.cr_delta!=b.cr_delta||
+           a.deblock_disabled!=b.deblock_disabled||a.beta_div2!=b.beta_div2||a.tc_div2!=b.tc_div2||
+           a.sao_luma!=b.sao_luma||a.sao_chroma!=b.sao_chroma)return false;
+    }
+    return !(flags&~unsigned(scope_bypass|scope_transform_skip|scope_tiles|scope_multi_slice|scope_wpp));
 }
 HevcDecodeScope inspect_hevc_scope(const HevcPicture& p) noexcept{
     const auto& s=p.sps.core;const auto& x=s.prefix;const auto& q=p.pps;

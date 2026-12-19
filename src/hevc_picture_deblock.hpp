@@ -1,14 +1,17 @@
 #pragma once
 #include "hevc_reconstruct.hpp"
 namespace cpv {
-// Development scope: one independent intra slice, 8/10-bit, mono or 4:2:0.
+// Edges crossing a closed slice or tile boundary are masked separately.
 // Store one QP per 8x8 luma cell and one byte of edge bits per 4x4 cell.
 class HevcDeblockMap {
 public:
     HevcDeblockMap()=default;
     HevcDeblockMap(unsigned width,unsigned height,unsigned depth);
     void set_cu_qp(unsigned x,unsigned y,unsigned log2_size,int qp);
+    void restrict_ctu(unsigned x,unsigned y,unsigned side,unsigned mask);
     void mark_tu(unsigned x,unsigned y,unsigned log2_size);
+    void mark_lossless(unsigned x,unsigned y,unsigned log2_size);
+    bool lossless(unsigned x,unsigned y) const;
     unsigned strength(unsigned x,unsigned y,bool vertical) const;
     int qp(unsigned x,unsigned y) const;
     void validate() const;

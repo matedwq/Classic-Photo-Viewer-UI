@@ -20,6 +20,7 @@ struct HevcTu {
     unsigned x{},y{},log2_size{},depth{},chroma_x{},chroma_y{},chroma_log2{};
     bool y_cbf{},cb_cbf{},cr_cbf{},qp_read{};
     int qp_delta{};
+    bool cb_lower{},cr_lower{}; // second square chroma block in 4:2:2
 };
 int read_hevc_qp_delta(HevcCabac& a,HevcTransformContexts& c,unsigned bit_depth);
 using HevcTuConsumer=std::function<bool(const HevcTu&,HevcCabac&)>;

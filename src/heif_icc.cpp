@@ -77,7 +77,10 @@ void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned wo
     if(!profile)return;
     const auto& range=profile->profile;
     check(range.offset<=bytes.size()&&range.size<=bytes.size()-range.offset&&range.size<=4*1024*1024);
-    const auto b=bytes.subspan(range.offset,range.size);
+    auto b=bytes.subspan(range.offset,range.size);
+    const auto size=be(b,0);
+    if(size<b.size()&&b.size()-size<=3&&std::ranges::all_of(b.subspan(size),[](auto c){return c==0;}))
+        b=b.first(size);
     check(b.size()>=132&&be(b,0)==b.size()&&(b[8]==2||b[8]==4)&&
         (be(b,12)==fourcc('m','n','t','r')||be(b,12)==fourcc('s','c','n','r'))&&
         be(b,16)==fourcc('R','G','B',' ')&&be(b,20)==fourcc('X','Y','Z',' ')&&be(b,36)==fourcc('a','c','s','p'));

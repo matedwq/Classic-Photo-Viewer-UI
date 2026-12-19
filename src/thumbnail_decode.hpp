@@ -19,4 +19,6 @@ struct DecodedThumbnail {ThumbnailBitmap bitmap;ThumbnailDecodeInfo info;};
 DecodedThumbnail decode_thumbnail(std::span<const std::uint8_t> bytes,
     std::uint32_t requested_edge,const ThumbnailLimits& limits={},
     ThumbnailCancellation cancellation={},ThumbnailAdmission* host=nullptr);
+DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint32_t edge,
+    const ThumbnailLimits& limits={},ThumbnailCancellation cancellation={},ThumbnailAdmission* host=nullptr);
 } // namespace cpv

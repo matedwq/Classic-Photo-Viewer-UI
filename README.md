@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.1.5
+# Classic Photo Viewer UI 0.1.6
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -9,8 +9,30 @@ installed by `ClassicPhotoViewerSetup.exe`.
 ## Native image support
 
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
-APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
+APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.1.6
+
+- The native HEVC decoder covers additional 8, 10 and 12-bit monochrome,
+  4:2:0, 4:2:2 and 4:4:4 intra images, transform skip, transquant bypass,
+  independent slices, tiles and wavefront rows. Support depends on the
+  signalled tools. Dependent slices, multilayer HEVC, PCM, separate colour
+  planes and combinations of tiles and wavefront rows remain unsupported.
+- HEIF supports flat overlays of direct images, additional opacity and grid
+  layouts, matching ICC profiles and selected phone gain-map containers.
+  PQ and HLG are tone mapped for an 8-bit sRGB surface. The viewer converts
+  supported Display P3 and BT.2020 primaries. Apple and Samsung gain maps
+  retain their SDR base. Native HDR monitor output and reconstruction of
+  gain-map highlights are outside this release.
+- Selected nonfragmented HEVC tracks of independent intra pictures play
+  with their sample timing. Inter prediction, auxiliary animated alpha and
+  complex edit lists are unsupported. A supported primary image or first
+  independent frame can still appear as a labelled HEIF poster.
+- On seekable streams with a complete front index and a suitable direct
+  thumbnail, Explorer reads the index and the selected item. Unsupported
+  layouts use the existing bounded reader. A large master without a suitable
+  preview can still exceed the shell budget.
 
 ### Changes in 0.1.5
 
@@ -314,9 +336,7 @@ separate from the HDR enhancement. Image orientation, the original HEIC
 file and its embedded metadata are preserved.
 
 This is SDR display. The viewer does not reconstruct HDR highlights from
-the gain map. ICC LUT profiles, unrecognized auxiliary dependencies,
-HEVC internal tile partitions and multiple slices remain outside this
-release. A supported HEIF grid may contain many separate HEVC images.
+the gain map. ICC LUT profiles and unrecognized auxiliary dependencies remain outside this release. A supported HEIF grid may contain many separate HEVC images.
 
 ### Digital Negative (DNG) in 0.0.7
 

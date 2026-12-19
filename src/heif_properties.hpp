@@ -11,5 +11,5 @@ struct HeifProperties {
 };
 // Index only: unknown essential properties are preserved, not declared supported.
 // Typed property validation and dependency resolution are separate stages.
-HeifProperties parse_heif_properties(std::span<const std::uint8_t> bytes);
+HeifProperties parse_heif_properties(std::span<const std::uint8_t> bytes,std::size_t stream_size=0);
 }

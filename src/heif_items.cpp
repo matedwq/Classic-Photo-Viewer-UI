@@ -42,7 +42,11 @@ const HeifItem* HeifItems::find(std::uint32_t id) const noexcept{
     auto i=std::lower_bound(items.begin(),items.end(),id,[](const HeifItem& x,std::uint32_t k){return x.id<k;});
     return i!=items.end()&&i->id==id?&*i:nullptr;
 }
-HeifItems parse_heif_items(Bytes bytes){
+HeifItems parse_heif_items(Bytes bytes,std::size_t stream_size){
+    // A prefix index may describe external file offsets up to the stream
+    // length. Box payloads and idat must still be resident in the prefix.
+    if(!stream_size)stream_size=bytes.size();
+    if(stream_size<bytes.size()||stream_size>budget)fail("HEIF stream length");
     const auto bmff=parse_bmff(bytes);
     if(!bmff.heif_brand||!bmff.meta)fail("HEIF item container required");
     const BmffBox *pitm=nullptr,*iinf=nullptr,*iloc=nullptr,*idat=nullptr;
@@ -62,7 +66,7 @@ HeifItems parse_heif_items(Bytes bytes){
     Cursor p{payload(bytes,*pitm)};auto pv=p.full();if(pv>1)fail("HEIF pitm version");
     out.primary_id=static_cast<std::uint32_t>(p.read(pv?4:2));p.done();
     if(!out.primary_id)fail("HEIF zero primary ID");
-    Cursor info{payload(bytes,*iinf)};auto iv=info.full();if(iv>1)fail("HEIF iinf version");
+    Cursor info{payload(bytes,*iinf)};auto iv=info.full();if(iv>2)fail("HEIF iinf version");
     auto count=info.read(iv?4:2);if(!count||count>max_items)fail("HEIF item count");
     out.items.reserve(static_cast<std::size_t>(count));
     for(std::uint64_t n=0;n<count;++n){
@@ -97,7 +101,7 @@ HeifItems parse_heif_items(Bytes bytes){
         if(!num||num>max_extents-extent_count)fail("HEIF extent count");
         extent_count+=static_cast<std::size_t>(num);
         i->method=static_cast<std::uint8_t>(method);i->located=true;i->extents.reserve(static_cast<std::size_t>(num));
-        const std::size_t origin=method?idat->payload_offset:0,limit=method?idat->payload_size:bytes.size();
+        const std::size_t origin=method?idat->payload_offset:0,limit=method?idat->payload_size:stream_size;
         for(std::uint64_t k=0;k<num;++k){
             if(lv&&is)(void)loc.read(is); // index not used for local construction methods
             auto off=add(base,loc.read(os)),len=loc.read(ls);

@@ -30,5 +30,5 @@ using HeifValue=std::variant<std::monostate,HeifSpatial,HeifPixelInfo,HeifRotati
 // support for applying essential properties, ICC, or HEVC decoding.
 HeifValue parse_heif_property(std::span<const std::uint8_t> bytes,const BmffBox& box);
 struct HeifTyped {HeifProperties graph;std::vector<HeifValue> values;};
-HeifTyped parse_heif_typed(std::span<const std::uint8_t> bytes);
+HeifTyped parse_heif_typed(std::span<const std::uint8_t> bytes,std::size_t stream_size=0);
 }

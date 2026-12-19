@@ -25,7 +25,7 @@ unsigned ts_address(const HevcPps& p,unsigned width,unsigned height,unsigned add
     fail("HEVC picture tile address");
 }
 }
-HevcPicture parse_hevc_picture(std::span<const std::uint8_t> bytes,const HeifItem& item,const HevcConfig& config){
+HevcPicture parse_hevc_picture(std::span<const std::uint8_t> bytes,const HeifItem& item,const HevcConfig& config,bool intra_track){
     if(item.type!=fourcc('h','v','c','1')||bytes.size()>256u*1024u*1024u)fail("HEVC picture item unsupported");
     std::map<unsigned,HevcVps> vps;std::map<unsigned,HevcSps> sps;std::map<unsigned,HevcPps> pps;
     std::vector<HevcNal> params;
@@ -52,20 +52,30 @@ HevcPicture parse_hevc_picture(std::span<const std::uint8_t> bytes,const HeifIte
         auto p=parse_hevc_pps(n,s->second.core);add(pps,id,std::move(p));
     }
     if(vps.empty()||sps.empty()||pps.empty())fail("HEVC picture missing parameter sets");
+    unsigned repeated=0;
     HevcPicture out;std::size_t retained=0;bool suffix=false,seen_aud=false;
     visit_hevc_sample(bytes,item,config.length_bytes,[&](HevcNal&& n){
         if(n.layer_id||n.temporal_id)fail("HEVC picture NAL layer/temporal unsupported");
         if(n.type>=32){
+            // Some cameras repeat the complete hvcC triplet at the start
+            // of every tile. Never accept replacements or partial updates.
+            if(n.type>=32&&n.type<=34){
+                if(!out.slices.empty()||n.type!=32+repeated||params.size()!=3||
+                   n.type!=params[repeated].type||n.rbsp!=params[repeated].rbsp)
+                    fail("HEVC in-band parameter replacement");
+                ++repeated;return;
+            }
             if(n.type==35){if(seen_aud||!out.slices.empty()||suffix)fail("HEVC picture AUD order");seen_aud=true;}
             else if(n.type==39){if(!out.slices.empty()||suffix)fail("HEVC picture prefix SEI order");}
             else if(n.type==40||n.type==36||n.type==37){if(out.slices.empty())fail("HEVC picture suffix order");suffix=true;}
             else if(n.type!=38)fail("HEVC picture in-band/unknown NAL unsupported");
             return;
         }
-        if(suffix||(n.type!=19&&n.type!=20))fail("HEVC picture non-IDR or suffix order");
+        if(repeated&&repeated!=3)fail("HEVC partial in-band configuration");
+        if(suffix||(n.type!=19&&n.type!=20&&!(intra_track&&(n.type<=1||n.type==21))))fail("HEVC picture non-IDR or suffix order");
         if(out.slices.size()>=4096||n.rbsp.size()>128u*1024u*1024u-retained)fail("HEVC picture slice budget");
         retained+=n.rbsp.size();
-        HevcBits b(n.rbsp);bool first=b.flag();(void)b.flag();auto pid=b.ue();
+        HevcBits b(n.rbsp);bool first=b.flag();if(n.type>=16)(void)b.flag();auto pid=b.ue();
         if(out.slices.empty()){
             if(!first)fail("HEVC picture missing first slice");
             auto p=pps.find(pid);if(p==pps.end())fail("HEVC picture missing PPS");
@@ -75,7 +85,7 @@ HevcPicture parse_hevc_picture(std::span<const std::uint8_t> bytes,const HeifIte
             const unsigned block=1u<<s.ctb_log2;
             out.ctb_width=(s.width+block-1)/block;out.ctb_height=(s.height+block-1)/block;
         }else if(first||pid!=out.pps.id||n.type!=out.slices.front().nal.type)fail("HEVC picture repeated first/mixed slice");
-        auto h=parse_hevc_idr_slice(n,out.sps.core,out.pps);
+        auto h=parse_hevc_idr_slice(n,out.sps.core,out.pps,intra_track);
         const auto start=ts_address(out.pps,out.ctb_width,out.ctb_height,h.address);
         if(!out.slices.empty()){
             auto& prev=out.slices.back();

@@ -108,7 +108,7 @@ Image heif_mirror(Image im,HeifMirror m){
 }
 void heif_apply_alpha(Image& im,std::span<const std::uint16_t> alpha,unsigned w,unsigned h,unsigned depth){
     check(im);
-    if(w!=im.width||h!=im.height||(depth!=8&&depth!=10)||alpha.size()!=std::size_t(w)*h)
+    if(w!=im.width||h!=im.height||(depth!=8&&depth!=10&&depth!=12)||alpha.size()!=std::size_t(w)*h)
         fail("HEIF alpha geometry/depth");
     unsigned max=(1u<<depth)-1;
     if(std::any_of(alpha.begin(),alpha.end(),[&](auto v){return v>max;}))

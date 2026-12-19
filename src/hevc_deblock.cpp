@@ -33,7 +33,7 @@ std::array<int,3> strong_side(const std::array<int,4>& s,const std::array<int,4>
 }
 }
 HevcDeblockPatch hevc_deblock_edge(const HevcDeblockPatch& in,const HevcDeblockConfig& cfg){
-    if((cfg.bit_depth!=8&&cfg.bit_depth!=10)||cfg.component>2||cfg.beta>64||
+    if((cfg.bit_depth!=8&&cfg.bit_depth!=10&&cfg.bit_depth!=12)||cfg.component>2||cfg.beta>64||
        cfg.tc[0]>24||cfg.tc[1]>24)throw std::runtime_error("HEVC deblock thresholds");
     int max=(1<<cfg.bit_depth)-1,scale=1<<(cfg.bit_depth-8);
     if(std::any_of(in.begin(),in.end(),[&](int v){return v<0||v>max;}))
@@ -87,8 +87,8 @@ unsigned hevc_intra_edge_strength(unsigned w,unsigned h,unsigned x,unsigned y,
     return edge&&!disabled&&normal>0&&normal<limit&&normal%8==0?2u:0u;
 }
 HevcDeblockThresholds hevc_deblock_thresholds(unsigned depth,unsigned component,
-    int qp_p,int qp_q,unsigned strength,int beta_div2,int tc_div2,int chroma_offset){
-    if((depth!=8&&depth!=10)||component>2||strength>2||
+    int qp_p,int qp_q,unsigned strength,int beta_div2,int tc_div2,int chroma_offset,bool full_chroma){
+    if((depth!=8&&depth!=10&&depth!=12)||component>2||strength>2||
        beta_div2< -6||beta_div2>6||tc_div2< -6||tc_div2>6||
        chroma_offset< -12||chroma_offset>12||(!component&&chroma_offset))
         throw std::runtime_error("HEVC deblock threshold configuration");
@@ -97,7 +97,8 @@ HevcDeblockThresholds hevc_deblock_thresholds(unsigned depth,unsigned component,
     if(!strength||(component&&strength!=2))return {};
     const int average=shift_floor(qp_p+qp_q+1,1);
     int q=average;
-    if(component){
+    if(component&&full_chroma)q=std::clamp(q+chroma_offset,0,51);
+    else if(component){
         q=std::clamp(q+chroma_offset,0,57);
         constexpr int map[]={29,30,31,32,33,33,34,34,35,35,36,36,37,37};
         if(q>=30&&q<=43)q=map[q-30];else if(q>43)q-=6;

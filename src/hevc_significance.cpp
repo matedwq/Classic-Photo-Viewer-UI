@@ -11,7 +11,7 @@ HevcSignificanceContexts init_hevc_significance_contexts(int qp){
 }
 unsigned hevc_significance_context(unsigned log,unsigned comp,HevcScan scan,
     unsigned gx,unsigned gy,unsigned x,unsigned y,bool right,bool below){
-    if(log<2||log>5||comp>2||(comp&&log==5)||unsigned(scan)>2||
+    if(log<2||log>5||comp>2||unsigned(scan)>2||
        (log>3&&scan!=HevcScan::diagonal)||gx>=(1u<<(log-2))||gy>=(1u<<(log-2))||x>3||y>3)
         throw std::runtime_error("HEVC significance context geometry");
     const unsigned base=comp?27:0;
@@ -35,7 +35,7 @@ unsigned hevc_significance_context(unsigned log,unsigned comp,HevcScan scan,
 bool read_hevc_significance(HevcCabac& a,HevcSignificanceContexts& c,
     const HevcLastCoeff& last,const HevcSignificantConsumer& consume){
     auto order=hevc_coefficient_scan(last.log2_size,last.scan);
-    if(!consume||last.component>2||(last.component&&last.log2_size==5)||
+    if(!consume||last.component>2||
        last.scan_index>=order.size()||last.group_index!=last.scan_index/16||
        order[last.scan_index]!=last.pos)throw std::runtime_error("HEVC significance last position");
     const unsigned side=1u<<(last.log2_size-2);

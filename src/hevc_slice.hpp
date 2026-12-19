@@ -13,5 +13,5 @@ struct HevcIdrSlice {
 };
 // Independent IDR I slice only, layer/temporal ID zero. Entry sizes are
 // encoded EBSP byte counts, not RBSP offsets. CABAC data is not decoded.
-HevcIdrSlice parse_hevc_idr_slice(const HevcNal& nal,const HevcSpsCore& sps,const HevcPps& pps);
+HevcIdrSlice parse_hevc_idr_slice(const HevcNal& nal,const HevcSpsCore& sps,const HevcPps& pps,bool intra_track=false);
 }
