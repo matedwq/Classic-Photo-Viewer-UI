@@ -2,6 +2,7 @@
 #include "av1_first_block.hpp"
 #include "av1_partition_walk.hpp"
 namespace cpv {
+struct Av1VideoFrame;
 // Persistent keyframe leaf prefix, before prediction modes. One instance per tile.
 // Rolling SB-row band includes the previous bottom row (for above-left).
 class Av1BlockState {
@@ -26,6 +27,6 @@ public:
         current_=now;previous_=before;
     }
     void begin_sb(unsigned row,unsigned col);
-    Av1FirstBlock read(Av1RangeDecoder&,const Av1PartitionLeaf&,bool skip_mode=false);
+    Av1FirstBlock read(Av1RangeDecoder&,const Av1PartitionLeaf&,Av1VideoFrame* video=nullptr);
 };
 }

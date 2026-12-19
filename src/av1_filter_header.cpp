@@ -95,7 +95,7 @@ Av1FilterHeader parse_av1_filter_header(std::span<const std::uint8_t> payload,co
     if(inter){
         out.compound=b.take(1);
         out.skip_mode=out.compound&&skip_allowed&&b.take(1);
-        if(seq.warped_motion)out.warped_motion=b.take(1);
+        if(!frame.error_resilient&&seq.warped_motion)out.warped_motion=b.take(1);
     }
     out.reduced_tx_set=b.take(1);
     if(inter)for(unsigned i=0;i<7;++i)if(b.take(1)){

@@ -58,10 +58,10 @@ int main(){try{
     const std::uint8_t timing[]{0x04};reject<cpv::Av1SequenceUnsupported>(timing);
     const std::uint8_t profile[]{0xe0};reject<cpv::Av1SequenceUnsupported>(profile);
     // Two operating points can now encode an independent spatial base.
-    // A count alone is a truncated header. Three remain out of scope.
+    // A count alone is a truncated header. Five remain out of scope.
     Writer truncated;truncated.put(0,7);truncated.put(1,5);
     reject<std::runtime_error>(truncated.data);
-    Writer op;op.put(0,7);op.put(2,5);reject<cpv::Av1SequenceUnsupported>(op.data);
+    Writer op;op.put(0,7);op.put(4,5);reject<cpv::Av1SequenceUnsupported>(op.data);
     Writer invalidPair;invalidPair.put(0,7);invalidPair.put(1,5);invalidPair.put(0,12);
     reject<cpv::Av1SequenceUnsupported>(invalidPair.data);
     const std::uint8_t spatial[]{0x00,0x13,0x01,0x28,0x80,0x96,0x67,0xff,0xbf,0xdf,0xff,0x98,0x84};

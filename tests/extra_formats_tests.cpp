@@ -46,6 +46,20 @@ static char *pic[] = {
     expect(text("<svg width='1' height='1'><radialGradient id='center'>"
                 "<stop stop-color='red'/><stop offset='1' stop-color='blue'/>"
                 "</radialGradient><rect width='1' height='1' fill='url(#center)'/></svg>"),red);
+    expect(text("<svg width='2' height='1'><defs><g id='dot'><rect width='1' height='1'/></g>"
+                "</defs><use x='1' fill='red' xlink:href='#dot'/></svg>"),V{0,0,0,0,0,0,255,255});
+    expect(text("<svg width='2' height='1'><defs><clipPath id='half'><rect x='1' width='1' height='1'/>"
+                "</clipPath></defs><g clip-path='url(#half)'><rect width='2' height='1' fill='red'/></g></svg>"),
+           V{0,0,0,0,0,0,255,255});
+    expect(text("<svg width='1' height='1'><style>.a{fill:blue} rect.a.b,#red{fill:red} rect{fill:lime}</style>"
+                "<rect class='b a' width='1' height='1' fill='yellow'/></svg>"),red);
+    expect(text("<svg width='1' height='1'><rect fill='rgba(100%,0%,0%,0.5)' width='1' height='1'/></svg>"),
+           V{0,0,255,128});
+    expect(text("<svg width='2' height='1' viewBox='0 0 1 1' preserveAspectRatio='xMaxYMin meet'>"
+                "<rect width='1' height='1' fill='red'/></svg>"),V{0,0,0,0,0,0,255,255});
+    expect(text("<svg width='2' height='1'><radialGradient id='p' fx='25%' fy='50%' spreadMethod='reflect'>"
+                "<stop stop-color='red'/><stop offset='1' stop-color='blue'/></radialGradient>"
+                "<rect width='2' height='1' fill='url(#p)'/></svg>"),V{0,0,255,255,170,0,85,255});
     auto motion=text("<svg width='2' height='1'><rect width='1' height='1' fill='red'>"
                      "<animateMotion path='M0 0L2 0' dur='80ms' repeatCount='indefinite'/></rect></svg>");
     cpv::SvgPlayback playback(motion,cpv::decode_image(motion));
@@ -57,7 +71,8 @@ static char *pic[] = {
     auto small=cpv::decode_extra(shape,32);
     if(small.width!=32||small.height!=16||small.pixels[2]!=255||small.pixels[3]!=128)
         throw std::runtime_error("SVG direct thumbnail");
-    for(const auto& invalid:{"<svg><script/></svg>","<svg><g></svg>","<svg><image href='local'/></svg>",
+    for(const auto& invalid:{"<svg><script/></svg>","<svg><use id='a' href='#a'/></svg>",
+                             "<svg><use href='remote.svg#id'/></svg>","<svg><g clip-path='url(#missing)'/></svg>","<svg><g></svg>","<svg><image href='local'/></svg>",
                              "<svg><path d='M0 0L'/></svg>","<svg><path d='Z'/></svg>"}){
         try{(void)cpv::decode_image(text(invalid));}catch(const std::runtime_error&){continue;}
         throw std::runtime_error("Invalid SVG accepted");

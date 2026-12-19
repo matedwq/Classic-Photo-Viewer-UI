@@ -250,7 +250,6 @@ void Av1VideoFrame::prepare(const Av1TileLayout &layout, const Av1Quantization &
     context_tile=layout.context_id;
     quant=q;loop=filter_header;
     if(q.segmentation){
-        require(!inter||!q.pre_skip,"AV1 prediction-forcing segments");
         segments.resize(size_t(geometry.mi_rows)*geometry.mi_cols);
     }
     compound = filter_header.compound;
@@ -375,7 +374,12 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
     unsigned ctx = hasTop && hasLeft ? (!u && !v ? 3 : unsigned(!u || !v)) : (!hasLeft && !hasTop ? 0 : 2 * unsigned(!u && !v));
     auto &bank = entropy->pred;
     const unsigned group = std::min(3u, unsigned(std::countr_zero(std::min(w, h))));
-    const bool is_inter = p.skip_mode || d.symbol(bank.is_inter[ctx]);
+    unsigned base = p.block.segment * 8;
+    bool fixedRef = quant.segmentation && quant.feature_enabled[base + 5];
+    bool fixedGlobal = quant.segmentation && (quant.feature_enabled[base + 6] || quant.feature_enabled[base + 7]);
+    bool forced = fixedRef || fixedGlobal;
+    const bool is_inter =
+        fixedRef ? quant.feature_data[base + 5] != 0 : fixedGlobal || p.skip_mode || d.symbol(bank.is_inter[ctx]);
     Motion cell{{}, static_cast<unsigned char>(w), static_cast<unsigned char>(h), false};
     auto save = [&]() {
         for (unsigned j = 0; j < g.visible_height; ++j)
@@ -398,7 +402,7 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
             pair_ctx = 2 + (u2 ? (!v || v >= 5) : (!u || u >= 5));
     } else if (hasLeft || hasTop)
         pair_ctx = (u2 || v2) ? 3 : (u >= 5 || v >= 5);
-    const bool pair = p.skip_mode || (compound && group && d.symbol(bank.pair[pair_ctx]));
+    const bool pair = p.skip_mode || (!forced && compound && group && d.symbol(bank.pair[pair_ctx]));
     auto branch = [&](unsigned i, unsigned lo, unsigned split, unsigned hi) {
         auto count = [&](unsigned ref) { return ref < lo || ref > hi ? 0 : ref < split ? 1 : -1; };
         int delta = count(u) + count(v) + count(u2) + count(v2);
@@ -417,6 +421,9 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
         ref = skip_pair[0];
         cell.second = static_cast<unsigned char>(skip_pair[1]);
         cell.skip = true;
+    } else if(forced){
+        ref=fixedRef?unsigned(quant.feature_data[base+5]):1;
+        require(ref>=1&&ref<=7,"AV1 segment reference");
     } else if (pair) {
         unsigned kind = 2;
         const bool up = u2 && ((u >= 5) == (u2 >= 5)), leftPair = v2 && ((v >= 5) == (v2 >= 5));
@@ -661,10 +668,10 @@ void Av1VideoFrame::modes(Av1RangeDecoder &d, Av1LeafPrefix &p, Av1IntraModeCdfs
     unsigned rc = close == 2 ? 5 : close == 1 ? 2 + total : total;
     constexpr unsigned map[][5] = {{0, 1, 1, 1, 1}, {1, 2, 3, 4, 4}, {4, 4, 5, 6, 7}};
     unsigned mode = pair && !p.skip_mode ? d.symbol(bank.compound[map[rc / 2][std::min(nc, 4u)]]) : 0;
-    bool first_new = pair ? (mode == 3 || mode == 5 || mode == 7) : !d.symbol(bank.new_mv[nc]);
+    bool first_new = pair ? (mode == 3 || mode == 5 || mode == 7) : !fixedGlobal && !d.symbol(bank.new_mv[nc]);
     bool second_new = pair && (mode == 2 || mode == 4 || mode == 7);
     cell.explicit_mv = first_new || second_new;
-    const bool global = pair ? mode == 6 : !cell.explicit_mv && !d.symbol(bank.zero[temporal && !candidate]);
+    const bool global = pair ? mode == 6 : fixedGlobal || (!cell.explicit_mv && !d.symbol(bank.zero[temporal && !candidate]));
     p.global_mv = cell.global = global;
     bool globalWarp=global&&group&&!integer&&
         (loop.global[ref-1].type>1||(pair&&loop.global[cell.second-1].type>1));
@@ -897,27 +904,32 @@ static void predict(const Av1Sequence &s, const Av1FramePrefix &f, const Av1Leaf
     require(t.plane < src.plane_count, "AV1 invalid reference plane");
     auto &plane = src.planes[t.plane];
     auto g = av1_coeff_geometry(t.size);
-    const bool scaled = src.frame.width != f.width || src.frame.height != f.height;
+    const bool scaled = src.frame.upscaled_width != f.width || src.frame.height != f.height;
     if (scaled || p.displacement.row || p.displacement.col) {
-        require(!scaled || (src.frame.width * 2 == f.width && src.frame.height * 2 == f.height),
-                "AV1 spatial scaling ratio");
         const unsigned sx = t.plane ? s.sx : 0, sy = t.plane ? s.sy : 0;
-        // Q10 source position at the first sample, including half-sample
-        // offset and rounding to the nearest 1/16 filter phase.
-        auto origin = [&](unsigned pos, int mv, unsigned sub) {
-            return ((int(pos) * 4096 + mv * (128 >> sub) + 512) >> scaled) - 512 + 32;
+        // AV1 7.11.3.3: separate Q14 scale factors, Q10 sampling
+        // coordinates. Round the origin once and advance by a fixed step.
+        auto scale = [](unsigned ref, unsigned cur) {
+            require(ref && cur && ref <= 2 * cur && cur <= 16 * ref, "AV1 reference scale");
+            return int(((std::int64_t(ref) << 14) + cur / 2) / cur);
         };
-        const int x0 = origin(t.col, p.displacement.col, sx), y0 = origin(t.row, p.displacement.row, sy);
-        const int step = 1024 >> scaled;
+        auto origin = [](unsigned pos, int mv, unsigned sub, int factor) {
+            std::int64_t center = std::int64_t(pos) * 64 + mv * (2 >> sub) + 8;
+            auto value = center * factor - (8 << 14);
+            return int(value < 0 ? -((-value + 128) >> 8) : ((value + 128) >> 8)) + 32;
+        };
+        int fx = scale(src.frame.upscaled_width, f.width), fy = scale(src.frame.height, f.height);
+        const int x0 = origin(t.col, p.displacement.col, sx, fx), y0 = origin(t.row, p.displacement.row, sy, fy);
+        int dx = (fx + 8) >> 4, dy = (fy + 8) >> 4;
         auto &horiz = subpel[kernel(p.interpolation[1], width)];
         auto &vert = subpel[kernel(p.interpolation[0], height)];
         const int shift = s.depth == 12 ? 5 : 3;
-        const unsigned rows = g.height + 8;
+        const unsigned rows = unsigned(((y0&1023)+int(g.height-1)*dy)>>10)+8;
         std::vector<int> tmp(rows * g.width);
         for (unsigned y = 0; y < rows; ++y) {
             auto row = std::clamp((y0 >> 10) + int(y) - 3, 0, int(plane.height) - 1);
             for (unsigned x = 0; x < g.width; ++x) {
-                const int position = x0 + int(x) * step;
+                const int position = x0 + int(x) * dx;
                 auto &weights = horiz[(position >> 6) & 15];
                 int sum = 0;
                 for (int k = 0; k < 8; ++k) {
@@ -928,7 +940,7 @@ static void predict(const Av1Sequence &s, const Av1FramePrefix &f, const Av1Leaf
             }
         }
         for (unsigned y = 0; y < g.height; ++y) {
-            const int position = (y0 & 1023) + int(y) * step;
+            const int position = (y0 & 1023) + int(y) * dy;
             auto &weights = vert[(position >> 6) & 15];
             for (unsigned x = 0; x < g.width; ++x) {
                 int sum = 0;
@@ -1251,9 +1263,12 @@ void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const 
 std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
     std::shared_ptr<const Av1Picture> output;
     bool need_key = false;
-    for (const auto &o : parse_av1_obus(bytes)) {
+    unsigned spatial = 0;
+    auto units = parse_av1_obus(bytes);
+    for (size_t u = 0; u < units.size(); ++u) {
+        const auto &o = units[u];
         auto payload = bytes.subspan(o.payload_offset, o.payload_size);
-        require(!o.temporal_id && (!o.spatial_id || (layered && o.spatial_id == 1)), "AV1 temporal layer");
+        require(!o.temporal_id && (!o.spatial_id || layered), "AV1 temporal layer");
         if (o.type == 1) {
             require(payload.size() <= 65536 && !need_key, "AV1 invalid header");
             header_.assign(bytes.begin() + o.offset, bytes.begin() + o.payload_offset + o.payload_size);
@@ -1265,17 +1280,31 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
         require(!header_.empty() && (o.type == 6 || o.type == 3), "AV1 missing sequence or unsupported unit");
         const auto seq = parse_av1_obus(header_).front();
         auto s = parse_av1_sequence(Bytes(header_).subspan(seq.payload_offset));
-        require(!s.reduced && !s.frame_id_present, "AV1 video sequence flags");
+        require(!s.reduced, "AV1 video sequence flags");
         Bits bits{payload};
         if (bits.read()) {
             const auto slot = bits.read(3);
-            require(!need_key && !output && slots_[slot] && slots_[slot]->showable && o.type == 3 &&
-                        payload.size() == 1 && bits.read(4) == 8,
+            require(!need_key && !output && slots_[slot] && slots_[slot]->showable && o.type == 3,
                     "AV1 invalid show-existing reference");
+            if (s.frame_id_present)
+                require(bits.read(s.frame_id_length) == slots_[slot]->raster.frame.current_frame_id,
+                        "AV1 display frame ID");
+            require(bits.read() && payload.size() == (bits.offset + 7) / 8, "AV1 trailing bit");
+            while (bits.offset % 8)
+                require(!bits.read(), "AV1 show-existing padding");
             output = slots_[slot];
             continue;
         }
-        require(o.type == 6, "AV1 video frame OBU required");
+        auto end = o.payload_offset + o.payload_size;
+        if (o.type == 3) {
+            require(u + 1 < units.size() && units[u + 1].type == 4, "AV1 missing tile group");
+            while (u + 1 < units.size() && units[u + 1].type == 4) {
+                auto &group = units[++u];
+                require(group.temporal_id == o.temporal_id && group.spatial_id == o.spatial_id,
+                        "AV1 tile layer mismatch");
+                end = group.payload_offset + group.payload_size;
+            }
+        }
         const auto type = bits.read(2);
         require(type <= 1 && (!need_key || type == 0), "AV1 predictive frame type");
         Av1VideoFrame frame;
@@ -1287,26 +1316,92 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
             frame.inter = true;
             frame.show = bits.read();
             frame.showable = frame.show || bits.read();
-            require(!bits.read(), "AV1 resilient prediction");
+            f.error_resilient=bits.read();
             f.disable_cdf = bits.read();
             f.screen_tools = s.screen_tools == 2 ? bits.read() : s.screen_tools;
             if (f.screen_tools)
                 frame.integer = s.integer_mv == 2 ? bits.read() : s.integer_mv;
-            require(!bits.read(), "AV1 predictive size override");
+            if(s.frame_id_present)f.current_frame_id=bits.read(s.frame_id_length);
+            f.size_override=bits.read();
             f.order_hint = bits.read(s.order_hint_bits);
-            frame.primary = bits.read(3);
+            frame.primary = f.error_resilient?7:bits.read(3);
             frame.refresh = bits.read(8);
-            require(!s.order_hint || !bits.read(), "AV1 short references");
+            if (f.error_resilient && s.order_hint) {
+                for (auto &slot : slots_) {
+                    unsigned hint = bits.read(s.order_hint_bits);
+                    if (slot && slot->raster.frame.order_hint != hint)
+                        slot.reset();
+                }
+            }
+            const bool shortRefs = s.order_hint && bits.read();
+            if (shortRefs) {
+                // AV1 7.8: LAST and GOLDEN are explicit. Order the other
+                // slots relative to this frame, including order-hint wrap.
+                std::array<int, 8> delta{};
+                std::array<bool, 8> used{};
+                for (unsigned i = 0; i < 8; ++i) {
+                    require(bool(slots_[i]), "AV1 missing short reference");
+                    delta[i] = distance(slots_[i]->raster.frame.order_hint, f.order_hint, s.order_hint_bits);
+                }
+                auto &ids = frame.ref_slot;
+                ids.fill(8);
+                ids[0] = bits.read(3);
+                ids[3] = bits.read(3);
+                used[ids[0]] = used[ids[3]] = true;
+                require(delta[ids[0]] < 0 && delta[ids[3]] < 0, "AV1 invalid past reference");
+                auto choose = [&](unsigned ref, bool future, bool latest) {
+                    unsigned best = 8;
+                    for (unsigned i = 0; i < 8; ++i)
+                        if (!used[i] && future == (delta[i] >= 0) &&
+                            (best == 8 || (latest ? delta[i] >= delta[best] : delta[i] < delta[best])))
+                            best = i;
+                    if (best < 8) {
+                        used[best] = true;
+                        ids[ref] = best;
+                    }
+                };
+                choose(6, true, true);
+                choose(4, true, false);
+                choose(5, true, false);
+                for (unsigned k : {1u, 2u, 4u, 5u, 6u})
+                    if (ids[k] == 8)
+                        choose(k, false, true);
+                unsigned oldest = unsigned(std::min_element(delta.begin(), delta.end()) - delta.begin());
+                for (auto &id : ids)
+                    if (id == 8)
+                        id = oldest;
+            }
             for (unsigned i=0;i<7;++i) {
-                frame.ref_slot[i]=bits.read(3);
+                if(!shortRefs)frame.ref_slot[i]=bits.read(3);
                 frame.refs[i]=slots_[frame.ref_slot[i]].get();
                 require(frame.refs[i], "AV1 missing reference");
+                if (s.frame_id_present) {
+                    unsigned delta = bits.read(s.delta_frame_id_length) + 1;
+                    unsigned id = (f.current_frame_id - delta) & ((1u << s.frame_id_length) - 1);
+                    require(id == frame.refs[i]->raster.frame.current_frame_id, "AV1 reference ID mismatch");
+                }
             }
-            f.upscaled_width = f.width = f.render_width = s.max_width;
-            f.height = f.render_height = s.max_height;
+            const Av1FramePrefix *inherited = nullptr;
+            if (f.size_override && !f.error_resilient)
+                for (auto ref : frame.refs)
+                    if (bits.read()) {
+                        inherited = &ref->raster.frame;
+                        break;
+                    }
+            f.upscaled_width = inherited         ? inherited->upscaled_width
+                               : f.size_override ? bits.read(s.width_bits) + 1
+                                                 : s.max_width;
+            f.height = inherited ? inherited->height : f.size_override ? bits.read(s.height_bits) + 1 : s.max_height;
+            require(f.upscaled_width <= s.max_width && f.height <= s.max_height, "AV1 predictive geometry");
+            f.use_superres = s.superres && bits.read();
+            f.superres_denom = f.use_superres ? bits.read(3) + 9 : 8;
+            f.width = (f.upscaled_width * 8 + f.superres_denom / 2) / f.superres_denom;
+            require(f.width > 0, "AV1 zero frame width");
             f.mi_cols = 2 * ((f.width + 7) / 8);
             f.mi_rows = 2 * ((f.height + 7) / 8);
-            require((!s.superres || !bits.read()) && !bits.read(), "AV1 predictive resize");
+            f.render_different=!inherited&&bits.read();
+            f.render_width=inherited?inherited->render_width:f.render_different?bits.read(16)+1:f.upscaled_width;
+            f.render_height=inherited?inherited->render_height:f.render_different?bits.read(16)+1:f.height;
             frame.high_precision = !frame.integer && bits.read();
             frame.filter = bits.read() ? 4 : bits.read(2);
             if (s.order_hint) {
@@ -1336,18 +1431,18 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
                     frame.skip_pair = {std::min(a, b), std::max(a, b)};
             }
             frame.motion_switch = bits.read();
-            frame.temporal = s.ref_frame_mvs && bits.read();
+            frame.temporal = !f.error_resilient && s.ref_frame_mvs && bits.read();
             f.disable_end_cdf = f.disable_cdf || bits.read();
             f.tile_info_bit_offset = bits.offset;
         }
         need_key = false;
-        const auto pixels = std::uint64_t(f.width) * f.height;
+        const auto pixels = std::uint64_t(f.upscaled_width) * f.height;
         work_ += pixels;
-        require(pixels <= 4 * 1024 * 1024 && work_ <= 64 * 1024 * 1024, "AV1 video pixel budget");
+        require(pixels <= 4 * 1024 * 1024 && work_ <= 512 * 1024 * 1024, "AV1 video pixel budget");
         std::vector<std::uint8_t> data = header_;
-        data.push_back(0x32);
+        data.push_back(o.type==6?0x32:0x1a);
         data.insert(data.end(), bytes.begin() + o.offset + 1 + o.extension,
-                    bytes.begin() + o.payload_offset + o.payload_size);
+                    bytes.begin() + end);
         auto result = std::make_shared<Av1Picture>();
         if (frame.temporal)
             frame.project_field(s.order_hint_bits);
@@ -1370,7 +1465,8 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
             if (frame.refresh & (1u << i))
                 slots_[i] = result;
         if (frame.show) {
-            require(!output || (layered && o.spatial_id == 1), "AV1 multiple visible frames per sample");
+            require(!output || (layered && o.spatial_id > spatial), "AV1 multiple visible frames per sample");
+            spatial=o.spatial_id;
             output = result;
         }
     }

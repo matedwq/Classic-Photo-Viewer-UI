@@ -42,7 +42,7 @@ struct Sensor {
     double center_x{},center_y{},inverse_radius2{};
     Camera camera;
 };
-Image render(const Sensor& sensor);
+Image render(const Sensor& sensor,const Image* guide=nullptr);
 Image render_bayer_thumbnail(const Sensor&,unsigned edge);
 Image render_rggb_thumbnail(const Sensor& sensor);
 Sensor unpack_dng(std::span<const std::uint8_t> bytes);

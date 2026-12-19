@@ -104,7 +104,7 @@ void playback(){
     auto offset=unsigned(bytes.size()+8);
     append(bytes,box("mdat",data));
     auto words=[](std::initializer_list<unsigned> list){B b;for(auto n:list)be(b,n,4);return b;};
-    auto movie=[&](unsigned pos,bool dependent,bool wide=false){
+    auto movie=[&](unsigned pos,bool dependent,bool wide=false,bool edited=false){
         auto track=box("stsd",words({0,1,8,0x61763031}));
         append(track,box("stsz",words({0,unsigned(master.data.size()),2})));
         append(track,wide?box("co64",words({0,1,0,pos})):box("stco",words({0,1,pos})));
@@ -119,9 +119,17 @@ void playback(){
             append(trak,box("tkhd",words({0,0,0,1,0,450})));
             append(trak,box("edts",box("elst",words({1,1,225,0,65536}))));
         }
-        auto blob=bytes;append(blob,box("moov",box("trak",trak)));
+        B moov;
+        if(edited){
+            append(moov,box("mvhd",words({0,0,0,2000,300})));
+            append(trak,box("edts",box("elst",words({0,2,200,100,65536,100,25,65536}))));
+        }
+        append(moov,box("trak",trak));
+        auto blob=bytes;append(blob,box("moov",moov));
         return blob;
     };
+    cpv::AvifPlayback edited(movie(offset,false,false,true));
+    check(edited.delay_ms()==100&&edited.advance()&&edited.delay_ms()==50&&!edited.advance(),"AVIS ordered edits");
     auto valid=movie(offset,false);
     cpv::AvifPlayback animation(valid);
     check(animation.index()==0&&animation.delay_ms()==100,"AVIS first sample");

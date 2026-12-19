@@ -1,4 +1,5 @@
 #include "av1_block_state.hpp"
+#include "av1_inter.hpp"
 #include <algorithm>
 #include <bit>
 namespace cpv {
@@ -42,7 +43,7 @@ void Av1BlockState::begin_sb(unsigned r,unsigned c){
     sr_=r;sc_=c;covered_=0;active_=true;read_deltas_=q_.delta_q_present!=0;cdef_.fill(-1);
     next_c_+=sb_;if(next_c_>=c1_){next_c_=c0_;next_r_+=sb_;}
 }
-Av1FirstBlock Av1BlockState::read(Av1RangeDecoder& d,const Av1PartitionLeaf& l,bool skip_mode){
+Av1FirstBlock Av1BlockState::read(Av1RangeDecoder& d,const Av1PartitionLeaf& l,Av1VideoFrame* video){
     if(failed_||!active_)throw std::runtime_error("AV1 block state");
     try{
         const auto r=l.row,c=l.col,w=l.width,h=l.height;
@@ -79,7 +80,10 @@ Av1FirstBlock Av1BlockState::read(Av1RangeDecoder& d,const Av1PartitionLeaf& l,b
                 std::fill_n(current_.begin()+std::size_t(y)*frame_.mi_cols+c,l.visible_width,static_cast<unsigned char>(b.segment));
         };
         if(q_.pre_skip)segment();
-        b.skip=skip_mode||(q_.pre_skip&&q_.segmentation&&q_.feature_enabled[b.segment*8+6])?1:d.symbol(skip_[kctx]);
+        const unsigned base=b.segment*8;
+        const bool forced=q_.pre_skip&&(q_.feature_enabled[base+5]||q_.feature_enabled[base+6]||q_.feature_enabled[base+7]);
+        b.skip_mode=video&&!forced&&video->read_skip(d,l);
+        b.skip=b.skip_mode||(q_.pre_skip&&q_.segmentation&&q_.feature_enabled[b.segment*8+6])?1:d.symbol(skip_[kctx]);
         if(!q_.pre_skip)segment();
         b.lossless=q_.lossless[b.segment];
         if(!b.skip&&!q_.coded_lossless&&seq_.cdef&&!frame_.intrabc){

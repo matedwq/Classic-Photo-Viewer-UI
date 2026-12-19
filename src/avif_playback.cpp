@@ -5,6 +5,7 @@
 #include "avif_transform.hpp"
 #include "heif_icc.hpp"
 #include <algorithm>
+#include <future>
 #include <string_view>
 namespace cpv {
 namespace {
@@ -37,27 +38,46 @@ B child(B b, std::string_view type) {
 struct Track {
     bool predictive{};
     std::vector<B> samples;
-    std::vector<unsigned> delays;
+    std::vector<unsigned> delays,order;
     std::uint64_t plays{1}; // zero means indefinite
 };
 // Nonfragmented AVIS in presentation order. Sync indices are one-based.
-Track read_track(B bytes, B trak, B media, B mdat) {
+Track read_track(B bytes, B trak, B media, B mdat,unsigned movieScale) {
     Track track;
     auto mdhd = child(media, "mdhd");
     require(!mdhd.empty() && mdhd[0] <= 1);
     auto scale = get(mdhd, mdhd[0] ? 20 : 12);
     require(scale != 0);
     auto elst = child(child(trak, "edts"), "elst");
+    struct Edit {std::uint64_t start,length;};
+    std::vector<Edit> edits;
     if (!elst.empty()) {
-        require(elst[0] <= 1 && get(elst, 4) == 1);
-        const auto offset = elst[0] ? 16u : 12u;
-        require(!get(elst, offset) && (!elst[0] || !get(elst, offset + 4)));
-        require(get(elst, offset + (elst[0] ? 8 : 4)) == 65536);
+        unsigned count = get(elst, 4);
+        require(elst[0] <= 1 && count && count <= 256);
+        bool wideFields = elst[0] != 0;
+        unsigned field = wideFields ? 8 : 4;
+        std::uint64_t segment = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            unsigned offset = 8 + i * (field * 2 + 4);
+            auto length = wideFields ? wide(elst, offset) : get(elst, offset);
+            auto start = wideFields ? wide(elst, offset + field) : get(elst, offset + field);
+            require(length && length <= UINT64_MAX - segment && get(elst, offset + 2 * field) == 65536);
+            segment += length;
+            require(start <= (wideFields ? std::uint64_t(INT64_MAX) : INT32_MAX));
+            // Media timestamps and movie durations have different scales.
+            // Keep the usual complete, zero-origin track when mvhd is absent.
+            if (!movieScale) {
+                require(!start && count == 1);
+                continue;
+            }
+            require(length <= (UINT64_MAX - movieScale / 2) / scale);
+            auto ticks = (length * scale + movieScale / 2) / movieScale;
+            require(ticks && ticks <= UINT64_MAX - start);
+            edits.push_back({start, ticks});
+        }
         if (elst[3] & 1) {
-            // Edit duration and track duration are both in movie timescale units.
-            const auto segment = elst[0] ? wide(elst, 8) : get(elst, 8);
             auto tkhd = child(trak, "tkhd");
-            require(segment && !tkhd.empty() && tkhd[0] <= 1);
+            require(!tkhd.empty() && tkhd[0] <= 1);
             const auto duration = tkhd[0] ? wide(tkhd, 28) : get(tkhd, 20);
             if (duration == (tkhd[0] ? UINT64_MAX : UINT32_MAX) || duration == INT64_MAX)
                 track.plays = 0;
@@ -87,20 +107,34 @@ Track read_track(B bytes, B trak, B media, B mdat) {
     }
     auto entries = get(times, 4);
     require(entries <= n);
-    std::uint64_t time = 0, previous = 0;
+    std::vector<std::uint64_t> starts{0};
     for (unsigned i = 0; i < entries; ++i) {
-        auto count = get(times, 8 + i * 8), delta = get(times, 12 + i * 8);
-        require(count && delta && count <= n - track.delays.size());
-        // Round absolute timestamps so 24/30/60 Hz samples do not accumulate drift.
-        for (unsigned j = 0; j < count; ++j) {
-            time += delta;
-            const auto ms = (1000 * time + scale / 2) / scale;
+        unsigned count = get(times, 8 + i * 8), delta = get(times, 12 + i * 8);
+        require(count && delta && count <= n + 1 - starts.size());
+        for (unsigned j = 0; j < count; ++j)
+            starts.push_back(starts.back() + delta);
+    }
+    require(starts.size() == n + 1);
+    if (edits.empty())
+        edits.push_back({0, starts.back()});
+    std::uint64_t time = 0, previous = 0;
+    for (auto edit : edits) {
+        require(edit.start < starts.back());
+        for (unsigned j = 0; j < n; ++j) {
+            auto begin = std::max(edit.start, starts[j]);
+            auto end = std::min(edit.start + edit.length, starts[j + 1]);
+            if (begin >= end)
+                continue;
+            require(track.order.size() < 1024);
+            time += end - begin;
+            auto ms = (time * 1000 + scale / 2) / scale;
             require(ms - previous <= 3600000);
+            track.order.push_back(j);
             track.delays.push_back(std::max(1u, unsigned(ms - previous)));
             previous = ms;
         }
     }
-    require(track.delays.size() == n);
+    require(!track.order.empty());
     auto map = child(table, "stsc"), offsets = child(table, "stco");
     auto co64 = child(table, "co64");
     require(bool(co64.data()) != bool(offsets.data()));
@@ -157,53 +191,44 @@ AvifKind avif_kind(B b) {
     }catch(const std::runtime_error&){ /* let the normal signature dispatcher decide */ }
     return AvifKind::none;
 }
-AvifPlayback::AvifPlayback(B b) {
-    auto info = inspect_avif_for_display(b);
-    auto movie = child(b, "moov"), data = child(b, "mdat");
-    require(!data.empty());
+// Keep sample spans and ICC offsets backed by one immutable allocation.
+// Large timelines reuse the AV1 reference slots instead of retaining BGRA
+// for the whole animation. Only one worker touches the decoder at a time.
+struct AvifPlayback::Stream {
+    std::vector<std::uint8_t> storage;
+    AvifImageInfo info;
+    std::vector<HeifColor> profiles;
     Track color, alpha;
-    unsigned boxes = 0;
-    while (!movie.empty()) {
-        auto size = get(movie, 0);
-        require(++boxes <= 4096 && size >= 8 && size <= movie.size());
-        if (get(movie, 4) == fourcc('t', 'r', 'a', 'k')) {
-            auto trak = movie.subspan(8, size - 8), media = child(trak, "mdia");
-            auto kind = get(child(media, "hdlr"), 8);
-            // Legacy picture tracks can carry an auxiliary reference
-            // despite sharing the primary track's handler type.
-            if (kind == fourcc('p', 'i', 'c', 't') && child(child(trak, "tref"), "auxl").size() == 4)
-                kind = fourcc('a', 'u', 'x', 'v');
-            if (kind == fourcc('p', 'i', 'c', 't') || kind == fourcc('v', 'i', 'd', 'e')) {
-                require(color.samples.empty());
-                color = read_track(b, trak, media, data);
-            } else if (kind == fourcc('a', 'u', 'x', 'v') && info.alpha) {
-                require(alpha.samples.empty());
-                alpha = read_track(b, trak, media, data);
-            }
-        }
-        movie = movie.subspan(size);
-    }
-    auto n = color.samples.size();
-    require(n && (!info.alpha || alpha.delays == color.delays) &&
-            std::uint64_t(info.width) * info.height * n <= 24 * 1024 * 1024);
-    delays_ = std::move(color.delays);
-    plays_ = color.plays;
-    auto graph = parse_heif_properties(b);
-    auto item = parse_avif_item(b, graph, info.primary_id);
     Av1Video colors, masks;
-    auto decode = [&](Av1Video &video, const Track &track, size_t index) -> Av1NativeRaster {
-        if (!track.predictive)
-            return key(track.samples[index], info);
-        auto picture = video.decode(track.samples[index]);
-        const auto &r = picture->raster;
-        require(r.sequence.depth == info.depth && r.planes[0].width == info.width &&
-                r.planes[0].height == info.height);
-        return present_av1_picture(*picture);
-    };
-    std::uint64_t work = 0;
-    for (size_t i = 0; i < n; ++i) {
-        work += color.samples[i].size() + (info.alpha ? alpha.samples[i].size() : 0);
-        require(work <= 256 * 1024 * 1024);
+    std::future<Image> pending; // destroyed first, joins before storage goes away
+
+    size_t decoded{};
+    Image frame(B b, size_t position) {
+        auto i = color.order[position];
+        if (!position || decoded > i)
+            decoded = 0;
+        if (!decoded) {
+            colors = Av1Video{};
+            masks = Av1Video{};
+        }
+        // Decode skipped dependency pictures without compositing them.
+        while (decoded < i) {
+            if (color.predictive)
+                colors.decode(color.samples[decoded]);
+            if (info.alpha && alpha.predictive)
+                masks.decode(alpha.samples[decoded]);
+            ++decoded;
+        }
+        ++decoded;
+        auto decode = [&](Av1Video &video, const Track &track, size_t index) -> Av1NativeRaster {
+            if (!track.predictive)
+                return key(track.samples[index], info);
+            auto picture = video.decode(track.samples[index]);
+            const auto &r = picture->raster;
+            require(r.sequence.depth == info.depth && r.planes[0].width == info.width &&
+                    r.planes[0].height == info.height);
+            return present_av1_picture(*picture);
+        };
         auto raster = decode(colors, color, i);
         auto &s = raster.sequence;
         require(s.mono == info.mono && s.sx == info.sx && s.sy == info.sy);
@@ -212,7 +237,7 @@ AvifPlayback::AvifPlayback(B b) {
         s.matrix = info.color.matrix;
         s.full_range = info.color.full_range;
         auto out = av1_to_bgra(raster, true);
-        for (auto &c : item.colors)
+        for (auto &c : profiles)
             if (c.type == fourcc('p', 'r', 'o', 'f') || c.type == fourcc('r', 'I', 'C', 'C')) {
                 heif_icc_to_srgb(out, b, &c, 2, true);
                 break;
@@ -227,13 +252,98 @@ AvifPlayback::AvifPlayback(B b) {
             }
             apply_avif_alpha(out, mask.planes[0].samples, info.width, info.height, info.depth);
         }
-        frames_.push_back(apply_avif_transforms(std::move(out), info.transforms));
+        return apply_avif_transforms(std::move(out), info.transforms);
+    }
+};
+AvifPlayback::AvifPlayback(AvifPlayback &&) noexcept = default;
+AvifPlayback &AvifPlayback::operator=(AvifPlayback &&) noexcept = default;
+AvifPlayback::~AvifPlayback() = default;
+
+AvifPlayback::AvifPlayback(B b) {
+    auto reader=std::make_unique<Stream>();
+    auto& info=reader->info;
+    info=inspect_avif_for_display(b);
+    auto movie = child(b, "moov"), data = child(b, "mdat");
+    require(!data.empty());
+    auto &color = reader->color;
+    auto &alpha = reader->alpha;
+    auto mvhd = child(movie, "mvhd");
+    require(mvhd.empty() || mvhd[0] <= 1);
+    auto movieScale = mvhd.empty() ? 0 : get(mvhd, mvhd[0] ? 20 : 12);
+    require(mvhd.empty() || movieScale);
+    unsigned boxes = 0;
+    while (!movie.empty()) {
+        auto size = get(movie, 0);
+        require(++boxes <= 4096 && size >= 8 && size <= movie.size());
+        if (get(movie, 4) == fourcc('t', 'r', 'a', 'k')) {
+            auto trak = movie.subspan(8, size - 8), media = child(trak, "mdia");
+            auto kind = get(child(media, "hdlr"), 8);
+            // Legacy picture tracks can carry an auxiliary reference
+            // despite sharing the primary track's handler type.
+            if (kind == fourcc('p', 'i', 'c', 't') && child(child(trak, "tref"), "auxl").size() == 4)
+                kind = fourcc('a', 'u', 'x', 'v');
+            if (kind == fourcc('p', 'i', 'c', 't') || kind == fourcc('v', 'i', 'd', 'e')) {
+                require(color.samples.empty());
+                color = read_track(b, trak, media, data,movieScale);
+            } else if (kind == fourcc('a', 'u', 'x', 'v') && info.alpha) {
+                require(alpha.samples.empty());
+                alpha = read_track(b, trak, media, data,movieScale);
+            }
+        }
+        movie = movie.subspan(size);
+    }
+    auto n = color.samples.size();
+    require(n &&
+            (!info.alpha || (alpha.samples.size() == n && alpha.delays == color.delays && alpha.order == color.order)));
+    std::uint64_t steps = 0, decoded = 0;
+    for (auto index : color.order) {
+        if (index < decoded)
+            decoded = 0;
+        steps += index + 1 - decoded;
+        decoded = index + 1;
+    }
+    require(std::uint64_t(info.width) * info.height * steps <= 512 * 1024 * 1024 && steps <= 4096);
+    delays_ = std::move(color.delays);
+    plays_ = color.plays;
+    auto graph = parse_heif_properties(b);
+    auto item = parse_avif_item(b, graph, info.primary_id);
+    reader->profiles=std::move(item.colors);
+    std::uint64_t work = 0;
+    for (size_t i = 0; i < n; ++i) {
+        work += color.samples[i].size() + (info.alpha ? alpha.samples[i].size() : 0);
+        require(work <= 256 * 1024 * 1024);
+    }
+    if (std::uint64_t(info.width) * info.height * steps <= 4 * 1024 * 1024) {
+        for (size_t i = 0; i < delays_.size(); ++i)
+            frames_.push_back(reader->frame(b, i));
+        return;
+    }
+    require(b.size() <= 256 * 1024 * 1024);
+    reader->storage.assign(b.begin(), b.end());
+    for (auto track : {&color, &alpha})
+        for (auto &sample : track->samples)
+            sample = B(reader->storage).subspan(size_t(sample.data() - b.data()), sample.size());
+    stream_ = std::move(reader);
+    frames_.push_back(stream_->frame(stream_->storage, 0));
+    prefetch();
+}
+void AvifPlayback::prefetch() {
+    auto state = stream_.get();
+    size_t next = current_ + 1;
+    if (next == delays_.size()) {
+        if (plays_ && loops_ + 1 >= plays_)
+            return;
+        next = 0;
+    }
+    try {
+        state->pending = std::async(std::launch::async, [state, next] { return state->frame(state->storage, next); });
+    } catch (const std::system_error &) { /* synchronous fallback in advance */
     }
 }
-bool AvifPlayback::advance() noexcept {
+bool AvifPlayback::advance() {
     if (done_)
         return false;
-    if (current_ + 1 == frames_.size()) {
+    if (current_ + 1 == delays_.size()) {
         ++loops_;
         if (plays_ && loops_ >= plays_) {
             done_ = true;
@@ -242,6 +352,15 @@ bool AvifPlayback::advance() noexcept {
         current_ = 0;
     } else
         ++current_;
+    if (stream_) {
+        try {
+            frames_[0] = stream_->pending.valid() ? stream_->pending.get() : stream_->frame(stream_->storage, current_);
+            prefetch();
+        } catch (...) {
+            done_ = true;
+            throw;
+        }
+    }
     return true;
 }
 } // namespace cpv

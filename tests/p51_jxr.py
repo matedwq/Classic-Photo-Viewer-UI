@@ -6,9 +6,11 @@ import sys
 import tempfile
 
 
-def case(folder, index, bands, overlap, wide):
+def case(folder, index, bands, overlap, wide, *, sub=None, tiled=False):
     w = (272 if wide else 16) + 4 * (index % 13)
     h = 16 + 4 * (index // 3)
+    if sub is not None:
+        w, h = 272 + 16*(index % 4), 48 + 16*(index // 3)
     # BMP strides are multiples of four. Alternate between smooth ramps
     # and patterns that span the 16-macroblock entropy reset boundary.
     def sample(x, y, k):
@@ -19,9 +21,9 @@ def case(folder, index, bands, overlap, wide):
     bmp, encoded, ref = (folder / name for name in ('in.bmp', 'in.jxr', 'out.bmp'))
     bmp.write_bytes(struct.pack('<2sIHHIIiiHHIIIIII', b'BM', 54+len(rgb), 0, 0, 54,
                                 40, w, h, 1, 24, 0, len(rgb), 0, 0, 0, 0) + rgb)
-    subprocess.run(['JxrEncApp', '-i', bmp, '-o', encoded, '-c', '0', '-d', '3',
-                    '-q', str(1 + index % 14), '-l', str(overlap), '-s', str(bands)]
-                   + (['-f'] if index % 2 else []), check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(['JxrEncApp', '-i', bmp, '-o', encoded, '-c', '0', '-d', str(sub or 3),
+                    '-q', str((6 if sub else 1) + index % 14), '-l', str(overlap), '-s', str(bands)]
+                   + (['-U', '2', '2'] if tiled else []) + (['-f'] if index % 2 else []), check=True, stdout=subprocess.DEVNULL)
     subprocess.run(['JxrDecApp', '-i', encoded, '-o', ref], check=True, stdout=subprocess.DEVNULL)
     raw = ref.read_bytes()
     if raw[:2] != b'BM' or struct.unpack_from('<iiHHI', raw, 18) != (w,h,1,24,0):

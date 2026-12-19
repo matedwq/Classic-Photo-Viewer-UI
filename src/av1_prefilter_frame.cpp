@@ -172,7 +172,7 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
         Av1TileResidualReader reader(decoder,s,f,q,fh,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
         if(video){
             video->begin(reader,v);
-            reader.segment_maps(video->segments,previous?std::span<const unsigned char>(previous->segments):std::span<const unsigned char>{});
+            reader.segment_maps(video->segments,previous&&previous->raster.frame.mi_cols==f.mi_cols&&previous->raster.frame.mi_rows==f.mi_rows?std::span<const unsigned char>(previous->segments):std::span<const unsigned char>{});
         }
         Av1TileReconstruction tile(s,f,q,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
         unsigned last_row=~0u,last_col=~0u;
@@ -505,7 +505,9 @@ Av1NativeRaster av1_compact_raster(Av1PrefilterFrame frame,bool grain_pending){
     return dst;
 }
 Av1NativeRaster decode_av1_video_frame(std::span<const std::uint8_t> data,Av1VideoFrame& frame){
-    const auto input=restoration_input(data,nullptr,&frame.grain,false,&frame);
+    auto input=restoration_input(data,nullptr,&frame.grain,true,&frame);
+    if(input.cdef.frame.use_superres&&input.wiener.empty()&&input.sgr.empty())
+        return av1_compact_raster(std::move(input.cdef),frame.grain.apply!=0);
     return av1_compact_raster(av1_restored_frame(input),frame.grain.apply!=0);
 }
 static Av1NativeRaster display_grain(Av1NativeRaster raster,const Av1GrainHeader& grain);
