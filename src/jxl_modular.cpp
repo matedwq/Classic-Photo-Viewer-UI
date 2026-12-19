@@ -30,8 +30,8 @@ Tree::Tree(Bits& b){
 }
 namespace {
 int narrow(i64 x){
-    require(x>=-0x3fffffff&&x<=0x3fffffff,"JPEG XL sample overflow");
-    return int(x);
+    // Modular residuals may carry all 32 IEEE bits. Addition wraps modulo 2^32.
+    return std::bit_cast<int>(unsigned(x));
 }
 struct Around {
     i64 n,w,nw,ne,ww,nn,nee;
@@ -93,8 +93,7 @@ struct Adaptive {
         if(((n^w)|(n^l))<=0)output=std::clamp(output,8*std::min({a.n,a.w,a.ne}),8*std::max({a.n,a.w,a.ne}));
     }
     void record(unsigned x,i64 value){
-        auto& t=row[x];t.residual=output-8*value;
-        require(std::abs(t.residual)<(i64(1)<<32),"JPEG XL weighted predictor range");
+        auto& t=row[x];t.residual=narrow(output-8*value);
         for(int i=0;i<4;i++)t.costs[i]=unsigned((std::abs(est[i]-8*value)+3)>>3);
     }
 };
@@ -123,12 +122,15 @@ void samples(Planes& p,unsigned c,unsigned sid,const Tree& tree,Stream& input,un
             const auto* leaf=tree.nodes.data();
             for(unsigned step=0;leaf->property>=0;++step){
                 require(step<128,"JPEG XL MA tree depth");
-                leaf=&tree.nodes[leaf->next+(property(leaf->property)<=leaf->split)];
+                // MA properties are signed 32-bit samples, even across the
+                // sign transition of a floating-point bit pattern.
+                leaf=&tree.nodes[leaf->next+(narrow(property(leaf->property))<=leaf->split)];
             }
             i64 v=sign(input.take(leaf->context,width));
             v=leaf->bias+v*leaf->multiplier+a.predict(leaf->predictor,wp.output);
-            dst.data[size_t(y)*dst.w+x]=narrow(v);
-            if(tree.weighted)wp.record(x,v);
+            const int stored=narrow(v);
+            dst.data[size_t(y)*dst.w+x]=stored;
+            if(tree.weighted)wp.record(x,stored);
         }
     }
 }
@@ -262,14 +264,15 @@ void Modular::read(Bits& b,Planes& p,const Tree* tree,unsigned sid,unsigned grou
     for(unsigned i=0;i<end;++i)if(p[i].w&&p[i].h)samples(p,i,sid,*tree,input,width,weights);
     input.finish();
 }
-void Modular::group(Bits& bits,Planes& p,const Tree* tree,const Frame& f,unsigned index,bool lf,unsigned depth){
+void Modular::group(Bits& bits,Planes& p,const Tree* tree,const Frame& f,unsigned index,bool lf,unsigned depth,unsigned pass){
     unsigned side=lf?f.group*8:f.group,cols=lf?f.lx:f.gx;
     struct Part {unsigned c,x,y;};
     List<Part> regions;
     Planes tile;
     for(unsigned c=decoded;c<p.size();++c){
         auto& v=p[c];
-        if((v.sx>=3&&v.sy>=3)!=lf)continue;
+        auto shift=std::min(v.sx,v.sy);
+        if((shift>=3)!=lf||(!lf&&f.band[shift]!=pass))continue;
         unsigned tw=side>>v.sx,th=side>>v.sy;
         require(tw&&th,"Invalid JPEG XL group dimensions");
         if(v.data.empty())v.allocate();
@@ -279,7 +282,7 @@ void Modular::group(Bits& bits,Planes& p,const Tree* tree,const Frame& f,unsigne
     }
     if(tile.empty())return;
     Modular m;
-    m.read(bits,tile,tree,lf?1+f.lfCount()+index:18+3*f.lfCount()+index);
+    m.read(bits,tile,tree,lf?1+f.lfCount()+index:18+3*f.lfCount()+index+pass*f.count());
     m.invert(tile,depth);
     require(tile.size()==regions.size(),"JPEG XL group channel count");
     for(unsigned i=0;i<regions.size();i++){
@@ -306,6 +309,7 @@ void Modular::invert(Planes& p,unsigned depth){
                 int index=indices.at(x,y);
                 int v=0;
                 if(index<0){
+                    require(depth<=24,"JPEG XL delta palette precision");
                     // ISO/IEC 18181-1 delta palette in component-major order.
                     static constexpr int delta[3][72]={
                         {0,4,11,0,0,-10,-18,-27,-18,0,-32,-37,0,24,50,-45,-24,0,-34,-24,-45,64,-32,0,-32,-24,45,24,-45,80,64,0,0,-24,96,64,45,34,112,24,45,0,24,0,45,24,-24,0,96,128,64,144,96,-36,45,45,0,0,0,45,-128,24,-45,64,64,96,45,24,64,128,0,-24},
@@ -316,6 +320,7 @@ void Modular::invert(Planes& p,unsigned depth){
                     if(c<3)v=delta[c][(code+1)/2]*(code%2?1:-1)*(1<<std::max(0,int(depth)-8));
                 }else if(unsigned(index)<t.colors)v=table.at(unsigned(index),c);
                 else{
+                    require(depth<=24,"JPEG XL palette precision");
                     unsigned k=unsigned(index)-t.colors;
                     if(k<64)v=int(((k>>(2*c))&3)*((1u<<depth)-1)/4+(1u<<(depth>3?depth-3:0)));
                     else{k-=64;for(unsigned j=0;j<c;++j)k/=5;v=int((k%5)*((1u<<depth)-1)/4);}

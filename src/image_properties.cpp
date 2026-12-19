@@ -436,8 +436,8 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
             p.add(F::bit_depth,std::to_string(j.depth)+" bits per sample");
             p.add(F::color_model,j.gray?"Grayscale":j.xyb?"XYB":j.ycbcr?"YCbCr":"RGB");
             p.add(F::alpha,j.alpha?(j.associated?"Associated":"Straight"):"None");
-            basic(p,F::channels,(j.gray?1u:3u)+unsigned(j.alpha!=0));
-            basic(p,F::color_primaries,j.primaries);basic(p,F::transfer,j.transfer);
+            basic(p,F::channels,(j.gray?1u:3u)+j.extras);
+            if(!j.icc){basic(p,F::color_primaries,j.primaries);if(!j.gamma)basic(p,F::transfer,j.transfer);}
             basic(p,F::frame_count,j.frames);
             if(j.animated)p.add(F::loops,j.loops?std::to_string(j.loops):"Infinite");
             basic(p,F::orientation,j.orientation);

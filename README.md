@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.1.6
+# Classic Photo Viewer UI 0.1.7
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,17 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.1.7
+
+- JPEG XL opens more photographic, floating-point and animated files.
+  Independent coding groups, filter rows and spline rasterization can
+  share work across CPU cores. Explorer can use a preview or a progressive
+  level when it meets the requested resolution and aspect ratio.
+- JPEG XR includes a CMYK display approximation, more quantizer layouts
+  and associated alpha. Constant transform blocks skip the AC arithmetic.
+- All decoding still runs in the native C++23 application and thumbnail
+  provider. See the format notes below for remaining restrictions.
 
 ### Changes in 0.1.6
 
@@ -128,7 +139,7 @@ previews, size-specific SVG rasterization and indexed JPEG XR bands.
 | SVG, SVGZ | Shapes, paths, transforms, flat paint and the subset described above. Stroke caps, joins and group opacity are approximate. |
 | FITS, FIT, FTS | Uncompressed primary arrays, grayscale or three planes. 8/16/32/64-bit integer and 32/64-bit float. Min/max display stretch. |
 | XBM, XPM | X bitmap and XPM2/3 pixmaps with hexadecimal colors, transparency and selected names. |
-| JXR, WDP, HDP | JPEG XR, 8/16-bit grayscale or RGB. DC, LP, HP and flexbits. Spatial and indexed frequency ordering, all three overlap modes and uniform quantizers. 4:4:4, shifted or co-sited 4:2:0 and 4:2:2, including selected soft tiles. Additional linear fixed-point and float profiles are supported within coefficient bounds. CMYK is unsupported. For indexed streams large enough for the requested thumbnail, read only DC or DC plus LP at 1/16 or 1/4 size. |
+| JXR, WDP, HDP | JPEG XR, 8/16-bit grayscale or RGB. DC, LP, HP and flexbits. Spatial and indexed frequency ordering, all three overlap modes and selected tile and macroblock quantizers. 4:4:4, shifted or co-sited 4:2:0 and 4:2:2, including selected soft tiles. Additional linear fixed-point and float profiles are supported within coefficient bounds. Selected CMYK and CMYKDirect streams, including alpha, use an approximate ink conversion. Associated alpha is converted to straight alpha. For indexed streams large enough for the requested thumbnail, read only DC or DC plus LP at 1/16 or 1/4 size. |
 
 These additions cover selected variants. No system image codec or external
 converter is needed. HEIF and AVIF editing and re-encoding are out of scope.
@@ -371,32 +382,28 @@ unhandled mandatory opcodes. Camera RAW profiles are handled separately.
 Setup keeps prior association choices on upgrade. To add **.dng**, open
 File associations in Setup, select the extension and apply the change.
 
-### JPEG XL in 0.0.6
+### JPEG XL
 
-Open a raw JPEG XL codestream or a JXL container with one `jxlc` box or an
-ordered `jxlp` sequence. JPEG XL decoding runs in native C++ inside the
-viewer and optional thumbnail provider. The viewer needs no codec pack.
+Open raw codestreams, single jxlc boxes and ordered jxlp fragments.
+The decoder supports Modular and VarDCT, progressive AC and selected LF
+frames, common JPEG recompressions, noise synthesis, spline rendering,
+resampling, orientation and selected extra channels including alpha and
+spot color. Selected 8-bit CMYK layers are composited in ink space before
+ICC v2 Lab conversion. Floating-point patch blending supports separate
+alpha channels. Timed playback handles cropped frames, saved canvases and
+common blend modes. The viewer does not export JPEG reconstruction data.
 
-- Modular lossless RGB and grayscale, integer samples through 16 bits,
-  alpha, reversible color, palettes, squeeze transforms and tiled images.
-- XYB VarDCT, default frequency bands and restoration filters, adaptive
-  transforms, progressive AC passes for opaque images, repeated patches
-  with replace or add, and common DCT8 JPEG recompressions with raw
-  quantization tables. JPEG reconstruction metadata is not exported.
-- Orientation, first-frame previews in Explorer and playback of timed
-  full-canvas replacement frames, including finite and infinite loops.
-- 8-bit SDR display. Modular D65 inputs include sRGB, linear RGB, P3 and
-  BT.2100 primaries. PQ and HLG samples use SDR tone mapping. Full HDR
-  output and embedded ICC profiles are outside this release.
-
-The decoder rejects unsupported features including separate progressive
-LF frames, noise, splines, embedded previews, arbitrary extra channels,
-custom filters, subsampled alpha, floating-point samples, cropped frames
-and animation blending. Some encoder settings combine features outside
-this subset. Frame area is bounded to 32 Mi pixels, with an aggregate
-64 Mi pixel frame budget and up to 512 frames including reference frames.
-The thumbnail provider applies its own smaller limits. Properties report
-the encoding, original bit depth and dimensions, frame count and alpha.
+Display is 8-bit SDR. Supported floating-point samples include half and
+single precision. Grayscale and RGB matrix/TRC profiles, custom gamma,
+D65 sRGB, P3 and BT.2100 include conversion for supported inputs.
+PQ and HLG use SDR tone mapping. Some high-precision blends and restoration
+filters can differ from other decoders. Other complex ICC LUT profiles, arbitrary
+quantization matrices, some patch blends, subsampled channels and certain
+combinations of frame tools remain outside the supported subset.
+Frame area is bounded to 32 Mi pixels, with an aggregate 64 Mi pixel
+frame budget and up to 512 frames including references. Explorer uses
+additional work limits. Properties report encoding, original bit depth,
+dimensions, frame count and alpha.
 
 Upgrading preserves existing associations. To add JPEG XL after upgrading,
 open Setup, select **.jxl** in File associations and apply the change.
@@ -528,7 +535,7 @@ RGB matrix profiles and SDR base-image presentation.
 | Still HEIC / HEIF | A suitable direct HEVC thumbnail item linked to the real primary image, with its own properties; otherwise bounded native primary decoding. |
 | Camera RAW | Bounded in-camera JPEG, reduced EOS R8 CRX track or full sensor within the shell budget. Camera framing may differ from the developed image. |
 | DNG | Validated JPEG preview in a reduced image directory with matching aspect and adequate dimensions, or the sensor image within the thumbnail budget. |
-| JPEG XL | First displayed frame with orientation and alpha. A bounded native decode is resized to the requested thumbnail. |
+| JPEG XL | Suitable embedded preview or progressive LF level, otherwise the first displayed frame with orientation and alpha. |
 | Still AVIF | A suitable direct AV1 thumbnail item through the maintained native item-graph decoder, including its supported alpha and transforms; otherwise bounded native primary decoding. |
 | GIF / animated WebP | The first display frame, including the native canvas and transparency. No animation is played by the thumbnail provider. |
 | APNG | Decode the standalone IDAT image without requiring later animation frames. |
@@ -698,3 +705,39 @@ accompanies those numeric tables.
 > OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 > IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 > DEALINGS IN THE SOFTWARE.
+
+JPEG XL default resampling coefficients
+--------------------------------------
+
+The fixed default upsampling weights in src/jxl_display.cpp follow
+ISO/IEC 18181-1, with numerical values from the JPEG XL Project
+(image_metadata.cc, v0.11.2). The decoding implementation is native to
+this project.
+
+Copyright (c) the JPEG XL Project Authors.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

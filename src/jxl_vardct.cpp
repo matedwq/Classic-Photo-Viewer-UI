@@ -1,4 +1,5 @@
 #include "jxl_transform.hpp"
+#include "heif_parallel.hpp"
 namespace cpv::jxl {
 namespace {
 unsigned ceilDiv(unsigned a,unsigned b){return (a+b-1)/b;}
@@ -24,7 +25,7 @@ struct Contexts {
         for(auto v:quant)value+=q>v;
         for(unsigned c:{0u,2u,1u}){
             value*=unsigned(thresh[c].size()+1);
-            for(int limit:thresh[c])value+=p[c<2?1-c:2].at(x,y)>limit;
+            for(int limit:thresh[c])value+=p[c<2?1-c:2].at(x>>p[c<2?1-c:2].sx,y>>p[c<2?1-c:2].sy)>limit;
         }
         return value;
     }
@@ -117,8 +118,8 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
     if(global.get())tree=std::make_unique<Tree>(global);
     Modular extra;
     Planes alpha;
-    if(info.alpha){
-        alpha.push_back({f.w,f.h,{}});
+    if(info.extras){
+        alpha.resize(info.extras,Plane{f.w,f.h,{}});
         extra.read(global,alpha,tree.get(),0,f.group);
 
     }
@@ -130,10 +131,12 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
     for(unsigned k=0;k<f.lfCount();k++){
         Bits part{f.sections[single?0:k+1]};auto& b=single?global:part;
         unsigned ox=k%f.lx*256,oy=k/f.lx*256,w=std::min(bw-ox,256u),h=std::min(bh-oy,256u);
-        unsigned divisor=1u<<b.get(2);
+        unsigned divisor=f.useLF?1:1u<<b.get(2);
         Plane chroma{w>>f.subX,h>>f.subY,{},f.subX,f.subY};
-        Planes raw{{w,h,{}},chroma,chroma};modular(b,raw,tree.get(),1+k,info.depth);
-        if(info.alpha)extra.group(b,alpha,tree.get(),f,k,true,info.alpha);
+        Planes raw{{w,h,{}},chroma,chroma};
+        if(!f.useLF)modular(b,raw,tree.get(),1+k,info.depth);
+        else require(ctx.levels==1&&f.lowIn&&!f.lowIn->empty(),"JPEG XL missing LF");
+        if(info.extras)extra.group(b,alpha,tree.get(),f,k,true,info.alpha);
         unsigned n=1+b.get(std::bit_width(w*h-1));
         require(n<=w*h,"JPEG XL transform grid");
         Plane corr{ceilDiv(w,8),ceilDiv(h,8),{}};
@@ -144,8 +147,9 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
         for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
             unsigned i=(oy+y)*bw+x+ox;
             auto& l=low[i];
-            for(unsigned c=0;c<3;c++)l[c]=float(raw[c<2?1-c:2].at(c==1?x:x>>f.subX,c==1?y:y>>f.subY))*unit[c]/divisor;
-            if(!subsampled){l[0]+=lfX*l[1];l[2]+=lfB*l[1];}
+            if(f.useLF)l=f.lowIn->at((oy+y)*f.lowStride+ox+x);
+            else for(unsigned c=0;c<3;c++)l[c]=float(raw[c<2?1-c:2].at(c==1?x:x>>f.subX,c==1?y:y>>f.subY))*unit[c]/divisor;
+            if(!f.useLF&&!subsampled){l[0]+=lfX*l[1];l[2]+=lfB*l[1];}
             if(blocks[i].q)continue;
             unsigned kind=unsigned(meta[2].at(cursor,0)),q=unsigned(meta[2].at(cursor,1))+1;
             require(kind<27&&q&&q<=65536,"Invalid JPEG XL transform type or multiplier");++cursor;
@@ -162,13 +166,41 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
         }
         require(cursor==n,"JPEG XL excess transforms");
     }
-    if(!f.skipSmooth)smooth(low,bw,bh,unit);
+    if(!f.useLF&&!f.skipSmooth)smooth(low,bw,bh,unit);
     Bits hf{f.sections[single?0:1+f.lfCount()]};auto& hfb=single?global:hf;
     std::array<std::array<List<float>,3>,27> weights;
     if(!hfb.get()){
         for(unsigned k=0;k<17;k++){
             unsigned mode=hfb.get(3);
             if(!mode)continue;
+            if(mode==6){
+                // A radial DCT matrix can be shared by transposed transforms.
+                constexpr unsigned table[]{0,1,2,3,4,5,6,6,7,7,8,8,9,9,10,10,10,10,11,12,12,13,14,14,15,16,16};
+                unsigned steps=hfb.get(4);
+                for(unsigned c=0;c<3;c++){
+                    double bands[16]{};
+                    bands[0]=hfb.half()*64.;
+                    require(bands[0]>0,"JPEG XL quant base");
+                    for(unsigned i=1;i<=steps;i++){
+                        double delta=hfb.half();
+                        bands[i]=bands[i-1]*(delta<0?1/(1-delta):1+delta);
+                        require(bands[i]>=1.e-6&&bands[i]<=1.e8,"JPEG XL quantization range");
+                    }
+                    for(unsigned t=0;t<27;t++)if(table[t]==k&&std::any_of(blocks.begin(),blocks.end(),
+                            [t](const auto& block){return block.type==t;})){
+                        auto& plane=weights[t][c];
+                        unsigned w=8*shapes[t].w,h=8*shapes[t].h;
+                        plane.resize(w*h);
+                        if(!steps){std::fill(plane.begin(),plane.end(),float(1/bands[0]));continue;}
+                        for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
+                            double f=steps*std::hypot(double(x)/(w-1),double(y)/(h-1))/1.41421456;
+                            unsigned i=std::min(steps-1,unsigned(f));
+                            plane[y*w+x]=float(1/(bands[i]*std::pow(bands[i+1]/bands[i],f-i)));
+                        }
+                    }
+                }
+                continue;
+            }
             require(mode==7&&k==0,"JPEG XL custom quant matrices");
             float denominator=hfb.half();
             require(denominator>0,"JPEG XL quant denominator");
@@ -195,9 +227,26 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
     }
     if(!single)hfb.end();
     Grid grid(size_t(bw)*bh*64);
-    std::array<List<float>,3> coeff;
+    // Materialize lazy scan and quant tables before workers start.
+    // Blocks cannot cross a group boundary. Extra planes use the serial path.
+    std::array<bool,27> seen{};
+    for(const auto& block:blocks)if(block.type<27&&!seen[block.type]){
+        seen[block.type]=true;
+        auto shape=shapes[block.type];
+        unsigned w=shape.w*8,h=shape.h*8;
+        for(unsigned c=0;c<3;c++){
+            for(auto& scan:scans)scan.get(shape,c);
+            auto& weight=weights[block.type][c];
+            if(weight.empty()){
+                weight.resize(w*h);
+                for(unsigned j=0;j<w*h;j++)weight[j]=quantWeight(block.type,c,j%w,j/w);
+            }
+        }
+    }
     const Pixel gain=f.ycbcr?Pixel{1,1,1}:Pixel{std::pow(.8f,float(f.xScale)-2),1,std::pow(.8f,float(f.bScale)-2)};
-    for(unsigned g=0;g<f.count();++g){
+    heif_parallel_for(0,f.count(),f.count()>=4&&!info.extras?4:1,[&](size_t group){
+        unsigned g=unsigned(group);
+        std::array<List<float>,3> coeff;
         std::array<Bits,11> parts{};
         List<Stream> inputs;
         unsigned offsets[11]{},counts[11][3][32]{};
@@ -248,15 +297,11 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
                 }
                 if(!haveAC)continue;
                 auto& weight=weights[block.type][c];
-                if(weight.empty()){
-                    weight.resize(w*h);
-                    for(unsigned j=0;j<w*h;j++)weight[j]=quantWeight(block.type,c,j%w,j/w);
-                }
                 float mul=65536.f/(float(scale)*block.q)*gain[c];
-                constexpr float bias[]={.945349927f,.929945501f,.950064897f};
+                const auto& bias=info.quant;
                 for(unsigned j=0;j<w*h;++j){
                     float val=a[j];if(!val)continue;
-                    val=std::abs(val)==1?val*bias[c]:val-.145f/val;
+                    val=std::abs(val)==1?val*bias[c]:val-bias[3]/val;
                     a[j]=val*mul*weight[j];
                 }
             }
@@ -273,10 +318,10 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
         }
         for(unsigned pass=0;pass<f.passes;pass++){
             inputs[pass].finish();
-            if(info.alpha)extra.group(parts[pass],alpha,tree.get(),f,g,false,info.alpha);
+            if(info.extras)extra.group(parts[pass],alpha,tree.get(),f,g,false,info.alpha,pass);
             parts[pass].end();
         }
-    }
+    });
     if(f.ycbcr){
         Image out{f.w,f.h,{}};out.pixels.resize(size_t(f.w)*f.h*4);
         int cw=int(ceilDiv(f.w,1u<<f.subX)),ch=int(ceilDiv(f.h,1u<<f.subY));
@@ -297,7 +342,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
         }
         return out;
     }
-    if(info.alpha)extra.invert(alpha,info.alpha);
-    return display(grid,f,info,info.alpha?&alpha[0]:nullptr,strength);
+    if(info.extras)extra.invert(alpha,info.alpha);
+    return display(grid,f,info,info.alpha?&alpha.at(info.alphaIndex):nullptr,strength,baseX,baseB);
 }
 }

@@ -1,6 +1,7 @@
 // JPEG XR, ITU-T T.832 (2019), clauses 8, 9 and Annex A.
-// Integer, fixed-point and floating-point monochrome or RGB, including subsampled color and alpha.
+// Integer, fixed-point and floating-point monochrome, CMYK or RGB, including subsampled color and alpha.
 #include "jxr.hpp"
+#include <emmintrin.h>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -11,7 +12,7 @@
 namespace cpv {
 namespace {
 using Bytes = std::span<const std::uint8_t>;
-using Triple = std::array<int, 3>;
+using Components = std::array<int, 4>;
 void expect(bool ok) {
     if (!ok)
         throw std::runtime_error("Invalid or unsupported JPEG XR data");
@@ -132,7 +133,7 @@ struct Model {
     }
 };
 using Block = std::array<int, 16>;
-using Macro = std::array<Block, 3>;
+using Macro = std::array<Block, 4>;
 // T.832 Tables 80 and 82. Codes include a sentinel high bit.
 template <size_t N> int symbol(Bits &bits, const unsigned (&words)[N]) {
     unsigned v = 1;
@@ -293,11 +294,13 @@ struct Lowpass {
     Codes codes;
     Scan scan;
     int zero = 1, all = 1;
-    Macro read(Bits &b, bool rgb, unsigned x, bool adapt, unsigned sub) {
+    Macro read(Bits &b, bool rgb, bool ink, unsigned x, bool adapt, unsigned sub) {
         if (x % 16 == 0)
             scan.reset();
         int flags = 0;
-        if (!rgb)
+        if (ink) {
+            for(int c=0;c<4;++c)flags|=int(b.bit())<<c;
+        } else if (!rgb)
             flags = b.bit();
         else if (zero <= 0 || all < 0) {
             if(sub){
@@ -319,7 +322,7 @@ struct Lowpass {
         all = std::clamp(all + 1 - 4 * (flags == (sub?3:7)), -8, 7);
         Macro output{};
         int count[2]{};
-        for (int k = 0; k < (rgb ? 3 : 1); ++k) {
+        for (int k = 0; k < (ink ? 4 : rgb ? 3 : 1); ++k) {
             bool c = k != 0;
             if (sub && c) {
                 // T.832 8.7.16: interleaved U/V lowpass coefficients use
@@ -358,35 +361,36 @@ struct Lowpass {
                 }
         }
         model[0].update(count[0] * 12, false);
-        model[1].update(count[1] * (sub==1?37:sub==2?18:6), false);
+        model[1].update(count[1] * (sub==1?37:sub==2?18:ink?4:6), false);
         if (adapt)
             codes.adapt();
         return output;
     }
 };
 // Inverse core transform, T.832 9.9.7.
-void transform(Block &dst) {
+template<class T>
+void core(std::array<T,16>& dst){
     constexpr int permutation[]{0, 8, 4, 13, 2, 15, 3, 14, 1, 12, 5, 9, 7, 11, 6, 10};
-    Block q{};
+    std::array<T,16> q{};
     for (int i = 0; i < 16; ++i)
         q[permutation[i]] = dst[i];
     auto butterfly = [&](int i, int j, int k, int l, int round = 0) {
-        int a = q[i] + q[l], b = q[j] - q[k], m = (a - b + round) >> 1;
-        int prev = q[k];
+        T a = q[i] + q[l], b = q[j] - q[k], m = (a - b + round) >> 1;
+        T prev = q[k];
         q[k] = m - q[l];
         q[l] = m - prev;
         q[i] = a - q[l];
         q[j] = b + q[k];
     };
-    auto odd = [](int &a, int &b, int &c, int &d) {
+    auto odd = [](T &a, T &b, T &c, T &d) {
         b += d;
         a -= c;
         d -= b >> 1;
         c += (a + 1) >> 1;
-        a -= (3 * b + 4) >> 3;
-        b += (3 * a + 4) >> 3;
-        c -= (3 * d + 4) >> 3;
-        d += (3 * c + 4) >> 3;
+        a -= (b + b + b + 4) >> 3;
+        b += (a + a + a + 4) >> 3;
+        c -= (d + d + d + 4) >> 3;
+        d += (c + c + c + 4) >> 3;
         c -= (b + 1) >> 1;
         d = ((a + 1) >> 1) - d;
         b += c;
@@ -395,18 +399,18 @@ void transform(Block &dst) {
     butterfly(0, 1, 4, 5, 1);
     odd(q[2], q[3], q[6], q[7]);
     odd(q[8], q[12], q[9], q[13]);
-    int &a = q[10];
-    int &b = q[11];
-    int &c = q[14];
-    int &d = q[15];
+    T &a = q[10];
+    T &b = q[11];
+    T &c = q[14];
+    T &d = q[15];
     d += a;
     c -= b;
-    int u = d >> 1, v = c >> 1;
+    T u = d >> 1, v = c >> 1;
     a -= u;
     b += v;
-    a -= (3 * b + 3) >> 3;
-    b += (3 * a + 3) >> 2;
-    a -= (3 * b + 4) >> 3;
+    a -= (b + b + b + 3) >> 3;
+    b += (a + a + a + 3) >> 2;
+    a -= (b + b + b + 4) >> 3;
     b -= v;
     a += u;
     c += b;
@@ -418,6 +422,53 @@ void transform(Block &dst) {
     butterfly(1, 2, 13, 14);
     butterfly(4, 7, 8, 11);
     dst = q;
+}
+
+void transform(Block &dst) {
+    // With just DC, the three odd transforms vanish. The two butterfly
+    // stages round differently, so a uniform fill would lose low bits.
+    int ac=dst[1]|dst[4];
+    if(!ac)for(unsigned i=2;i<16;++i)ac|=dst[i];
+    if(!ac){
+        int a=dst[0]>>1,b=dst[0]-a;
+        int hi=a-(a>>1),lo=a>>1,p=b-(b>>1),q=b>>1;
+        dst={hi,p,q,lo,p,p,q,q,q,q,q,q,lo,q,q,lo};
+        return;
+    }
+    core(dst);
+}
+
+// Four independent 4x4 blocks share the scalar lifting order and rounding.
+struct Four {
+    __m128i v;
+    Four()=default;
+    Four(int x):v(_mm_set1_epi32(x)){}
+    Four(__m128i x):v(x){}
+    Four operator+(Four b) const {return _mm_add_epi32(v,b.v);}
+    Four operator-(Four b) const {return _mm_sub_epi32(v,b.v);}
+    Four operator-() const {return _mm_sub_epi32(_mm_setzero_si128(),v);}
+    Four operator>>(int n)const{return _mm_sra_epi32(v,_mm_cvtsi32_si128(n));}
+    Four& operator+=(Four b){return *this=*this+b;}
+    Four& operator-=(Four b){return *this=*this-b;}
+};
+void transformFour(Block* blocks){
+    std::array<Four,16> q;
+    auto transpose=[](__m128i a,__m128i b,__m128i c,__m128i d,auto store){
+        auto ab=_mm_unpacklo_epi32(a,b),cd=_mm_unpacklo_epi32(c,d);
+        auto ef=_mm_unpackhi_epi32(a,b),gh=_mm_unpackhi_epi32(c,d);
+        store(0,_mm_unpacklo_epi64(ab,cd));store(1,_mm_unpackhi_epi64(ab,cd));
+        store(2,_mm_unpacklo_epi64(ef,gh));store(3,_mm_unpackhi_epi64(ef,gh));
+    };
+    for(unsigned j=0;j<16;j+=4){
+        auto load=[&](unsigned k){return _mm_loadu_si128(reinterpret_cast<const __m128i*>(blocks[k].data()+j));};
+        transpose(load(0),load(1),load(2),load(3),[&](unsigned i,__m128i v){q[j+i]=v;});
+    }
+    core(q);
+    for(unsigned j=0;j<16;j+=4){
+        transpose(q[j].v,q[j+1].v,q[j+2].v,q[j+3].v,[&](unsigned k,__m128i v){
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(blocks[k].data()+j),v);
+        });
+    }
 }
 
 // Coded block patterns, T.832 8.7.17. Each bit names a 4x4 block.
@@ -449,11 +500,11 @@ struct Pattern {
         return p;
     }
 };
-using Tile = std::array<std::array<Block, 16>, 3>;
+using Tile = std::array<std::array<Block, 16>, 4>;
 struct Highpass {
     Selection groups{0}, blocks{0};
     Pattern patterns[2];
-    Triple left{}, above{};
+    Components left{}, above{};
     Model model[2]{{0}, {0}};
     Codes codes;
     Scan horizontal, vertical{{0, 1, 2, 5, 4, 3, 6, 9, 8, 7, 12, 15, 13, 10, 11, 14}};
@@ -465,7 +516,7 @@ struct Highpass {
         }
         return ((n == 1 || n == 3) ? 1 << b.get(2) : 0) ^ (n > 2 ? 15 : 0);
     }
-    Triple map(Bits &b, bool rgb, unsigned x, unsigned y,unsigned sub) {
+    Components map(Bits &b, bool rgb, bool ink, unsigned x, unsigned y,unsigned sub) {
         constexpr unsigned five[2][5] = {{3, 5, 9, 16, 17}, {3, 8, 9, 10, 11}};
         static constexpr Prefixes fiveTable(five);
         constexpr int change[5][1] = {{0}, {-1}, {0}, {1}, {1}};
@@ -474,8 +525,9 @@ struct Highpass {
         static constexpr Prefixes nineTable(nine);
         constexpr int delta[9][1] = {{2}, {2}, {1}, {1}, {-1}, {-2}, {-2}, {-2}, {-3}};
         constexpr unsigned pair[]{3, 5, 4}, channel[]{3, 5, 8, 9};
+        Components m{};
+        for(int channelIndex=0;channelIndex<(ink?4:1);++channelIndex){
         int flags = refine(b, groups.read(b, five, fiveTable, change));
-        Triple m{};
         for (int j = 0; j < 4; ++j)
             if (flags & (1 << j)) {
                 int kind = 1 + (rgb ? blocks.read(b, nine, nineTable, delta) : blocks.read(b, five, fiveTable, change));
@@ -488,7 +540,7 @@ struct Highpass {
                 }
                 constexpr int extra[]{0, 2, 1, 2, 2, 0}, start[]{0, 4, 2, 8, 12, 1};
                 constexpr int masks[]{0, 15, 3, 12, 1, 2, 4, 8, 5, 6, 9, 10, 7, 11, 13, 14};
-                m[0] |= masks[start[kind] + b.get(extra[kind])] << (4 * j);
+                m[channelIndex] |= masks[start[kind] + b.get(extra[kind])] << (4 * j);
                 for (int c = 1; c <= 2; ++c)
                     if (chroma & c) {
                         constexpr int shifts[]{0, 1, 4, 5};
@@ -500,7 +552,8 @@ struct Highpass {
                             m[c] |= refine(b, 1 + symbol(b, channel)) << (4 * j);
                     }
             }
-        for (int k = 0; k < (rgb ? 3 : 1); ++k) {
+        }
+        for (int k = 0; k < (ink ? 4 : rgb ? 3 : 1); ++k) {
             auto size = k ? sub : 0;
             int seed = x ? left[k] >> (size ? 1 : 5) : y ? above[k] >> (size == 1 ? 2 : size == 2 ? 6 : 10) : 1;
             m[k] = patterns[k != 0].predict(m[k], seed, size);
@@ -509,8 +562,8 @@ struct Highpass {
             above = m;
         return left = m;
     }
-    void read(Tile &tile, Bits &b, Bits &flex, int trim, bool rgb, unsigned x, unsigned y, bool adapt,
-              const Macro &lp, const Triple &scale, unsigned sub) {
+    void read(Tile &tile, Bits &b, Bits &flex, int trim, bool rgb, bool ink, unsigned x, unsigned y, bool adapt,
+              const Macro &lp, const Components &scale, unsigned sub) {
         if (x % 16 == 0) {
             horizontal.reset();
             vertical.reset();
@@ -529,9 +582,9 @@ struct Highpass {
                 }
             }
         bool west = h * 4 < v, north = v * 4 < h;
-        auto masks = map(b, rgb, x, y, sub);
+        auto masks = map(b, rgb, ink, x, y, sub);
         int count[2]{};
-        for (int k = 0; k < (rgb ? 3 : 1); ++k) {
+        for (int k = 0; k < (ink ? 4 : rgb ? 3 : 1); ++k) {
             bool c = k != 0;
             int n = model[c].bits;
             const int pitch=c&&sub?2:4;
@@ -564,7 +617,7 @@ struct Highpass {
             }
         }
         model[0].update(count[0], false);
-        model[1].update(sub?count[1]*(sub==1?2:1):count[1] >> 1, false);
+        model[1].update(sub?count[1]*(sub==1?2:1):ink?(count[1]*5)>>4:count[1] >> 1, false);
         if (adapt) {
             codes.adapt();
             groups.adapt(1);
@@ -780,7 +833,7 @@ void chromaTransform(Block &p, unsigned sub) {
 // T.832 9.10.7. Extended-range camera/display samples are linear.
 // Convert only the final raster to sRGB. Coverage is always linear.
 struct OutputEncoding {
-    unsigned kind{}, mantissa{}, bias{}, centerX{}, centerY{};
+    unsigned ink{},kind{}, mantissa{}, bias{}, centerX{}, centerY{};
     std::uint8_t linear(int sample,unsigned shift,bool alpha) const {
         if(sample<=0) return 0;
         double v;
@@ -796,8 +849,19 @@ struct OutputEncoding {
             v=power>0?1.:std::ldexp(double(sig),power);
         }
         if(v>=1) return 255;
-        if(!alpha) v=v<=.0031308?12.92*v:1.055*std::pow(v,1/2.4)-.055;
-        return std::uint8_t(255*v+.5);
+        if(alpha)return std::uint8_t(255*v+.5);
+        // Preserve rounding at sRGB boundaries. Only intervals where the
+        // endpoint bytes differ need an exact transfer evaluation.
+        auto encode=[](double x){
+            return std::uint8_t(255*(x<=.0031308?12.92*x:1.055*std::pow(x,1/2.4)-.055)+.5);
+        };
+        static const auto lut=[encode]{
+            std::array<std::uint8_t,8193> table{};
+            for(unsigned i=0;i<table.size();i++)table[i]=encode(i/8192.);
+            return table;
+        }();
+        unsigned i=unsigned(v*8192);
+        return lut[i]==lut[i+1]?lut[i]:encode(v);
     }
 };
 // Specialize the common full-size 8-bit block once per macroblock row.
@@ -811,6 +875,39 @@ void block(Image &out, unsigned x, unsigned y, const Tile &grid, bool scaled, un
         depth = 8;
         shift = 0;
         alpha = false;
+        // AMD64 guarantees SSE2. Work in signed 32-bit lanes through the
+        // complete inverse lifting sequence. Saturate only at BGRA packing.
+        if(x>=left&&y>=top&&x+16<=out.width+left&&y+16<=out.height+top){
+            auto zero=_mm_setzero_si128();
+            auto bias=_mm_set1_epi32(128);
+            auto one=_mm_set1_epi32(1);
+            auto round=_mm_set1_epi32(3);
+            auto write=[&]<bool scale>(){
+                auto bytes=[&](__m128i a){
+                    if constexpr(scale)a=_mm_srai_epi32(_mm_add_epi32(a,round),3);
+                    auto v=_mm_packs_epi32(_mm_add_epi32(a,bias),zero);
+                    return _mm_packus_epi16(v,zero);
+                };
+                for(unsigned j=0;j<16;j++){
+                    auto dst=out.pixels.data()+4*((y+j-top)*out.width+x-left);
+                    for(unsigned b=0;b<4;b++){
+                        auto channel=[&](unsigned k){
+                            auto src=grid[k][4*(j>>2)+b].data()+4*(j&3);
+                            return _mm_loadu_si128(reinterpret_cast<const __m128i*>(src));
+                        };
+                        auto l=channel(0),u=channel(1),v=channel(2);
+                        auto g=_mm_sub_epi32(l,_mm_srai_epi32(_mm_sub_epi32(zero,u),1));
+                        auto r=_mm_sub_epi32(_mm_sub_epi32(g,u),_mm_srai_epi32(_mm_add_epi32(v,one),1));
+                        auto bg=_mm_unpacklo_epi8(bytes(_mm_add_epi32(r,v)),bytes(g));
+                        auto ra=_mm_unpacklo_epi8(bytes(r),_mm_set1_epi8(-1));
+                        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst+16*b),_mm_unpacklo_epi16(bg,ra));
+                    }
+                }
+            };
+            if(scaled)write.template operator()<true>();
+            else write.template operator()<false>();
+            return;
+        }
     }
     for (unsigned j = 0; j < 16 / stride && y + j < out.height+top; ++j)
         for (unsigned i = 0; i < 16 / stride && x + i < out.width+left; ++i) {
@@ -855,6 +952,24 @@ void block(Image &out, unsigned x, unsigned y, const Tile &grid, bool scaled, un
             if(y+j<top||x+i<left)continue;
             auto p = out.pixels.data()+4*((y+j-top)*out.width+x+i-left);
             if(alpha){p[3]=byte(l);continue;}
+            if(!full8&&encoding.ink){
+                // T.832 tables 186–188. CMYK and CMYKDIRECT have different
+                // inverse transforms and different black-channel offsets.
+                int c=u,m=v,yellow=sample(3),k=l;
+                if(encoding.ink==4){
+                    const int bias=(1<<(depth-1-shift))>>1;
+                    const int offset=bias*(scaled?8:1);
+                    k=yellow+(l>>1);
+                    m=k-l-(u>>1);
+                    c=u+m+(v>>1);
+                    yellow=c-v;
+                    c-=offset;m-=offset;yellow-=offset;k-=3*offset;
+                }
+                unsigned white=255-byte(k);
+                auto subtract=[&](int value){return uint8_t(((255-byte(value))*white+127)/255);};
+                p[2]=subtract(c);p[1]=subtract(m);p[0]=subtract(yellow);p[3]=255;
+                continue;
+            }
             p[0] = byte(r + v);
             p[1] = byte(g);
             p[2] = byte(r);
@@ -871,6 +986,7 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
         return value;
     };
     expect(le(0) == 0x01bc4949);
+    bool associated=false,linearAssociated=false;
     size_t ifd = le(4);
     unsigned count = le(ifd, 2);
     expect(count && count <= 1024);
@@ -878,6 +994,15 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
     for (unsigned i = 0; i < count; ++i) {
         size_t p = ifd + 2 + i * 12;
         unsigned tag = le(p, 2);
+        if(tag==0xbc01&&le(p+2,2)==1&&le(p+4)==16){
+            const size_t start=le(p+8);
+            constexpr unsigned char wic[]{0x24,0xc3,0xdd,0x6f,3,0x4e,0xfe,0x4b,0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9};
+            auto type=le(start+15,1);
+            if(!std::memcmp(file.data()+start,wic,15)){
+                linearAssociated=type==0x1a;
+                associated=type==0x10||type==0x17||linearAssociated;
+            }
+        }
         if (tag == 0xbc02) {
             expect(le(p + 2, 2) == 4 && le(p + 4) == 1 && le(p + 8) < 8);
             orientation = le(p + 8);
@@ -911,11 +1036,13 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
         unsigned reserved = bits.get(8);
         expect((reserved & 0xf7) == 0x11);
         auto options = bits.get(8), word = bits.get(8), fmt = bits.get(8);
-        expect((options & 3) != 3 && !(word & 0xa) && ((fmt & 0xf0) == 0x70 || !(fmt & 0xf0)));
+        const bool cmyk=(fmt>>4)==4||(fmt>>4)==5;
+        expect((options & 3) != 3 && !(word & 0xa) && ((fmt & 0xf0) == 0x70 || cmyk || !(fmt & 0xf0)));
         const unsigned kind=fmt&15;
         expect(kind>=1 && kind<=7 && kind!=5);
         OutputEncoding encoding[2]{};
         for(auto &e:encoding)e.kind=kind;
+        if(cmyk){expect(kind<=2);encoding[0].ink=fmt>>4;}
         const bool interleaved = word & 1;
         expect(!interleaved || (!alpha && !alphaOffset));
         expect(!alpha || fmt < 16);
@@ -962,11 +1089,36 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
             *preview = step != 1;
         // T.832 8.2. Interleaved planes share packet cursors but have their
         // own quantizers, predictors, entropy models and overlap rows.
+        struct Quantization {
+            std::array<Components,16> table{};
+            unsigned count{};
+            bool inherit{};
+            unsigned select(Bits& input)const{
+                if(count<=1||!input.bit())return 0;
+                unsigned k=1+input.get(std::max(1u,unsigned(std::bit_width(count-2))));
+                expect(k<count);return k;
+            }
+        };
         struct Parameters {
             bool rgb{}, scaled{};
-            unsigned shift{};
-            unsigned bands{};
-            Triple scale{}, lowScale{}, highScale{};
+            unsigned shift{},bands{};
+            Quantization dc,lp,hp;
+        };
+        auto quantizers=[](Bits& input,Quantization& q,unsigned channels,unsigned count){
+            q.count=count;
+            for(unsigned i=0;i<count;++i){
+                unsigned mode=channels>1?input.get(2):0;
+                expect(mode<=2);
+                int prev=0;
+                for(unsigned c=0;c<channels;++c){
+                    if(!c||mode==2||(mode==1&&c==1))prev=input.get(8);
+                    q.table[i][c]=prev;
+                }
+            }
+        };
+        auto dequant=[](Quantization& q,bool scaled,bool hp){
+            for(unsigned i=0;i<q.count;++i)for(unsigned c=0;c<4;++c)
+                q.table[i][c]=multiplier(q.table[i][c],scaled,hp||!c);
         };
         unsigned sampling=0;
         Parameters params[2]{};
@@ -976,7 +1128,8 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
             auto &[rgb, scaled, shift, bands, scale, lowScale, highScale] = params[plane];
             rgb = !plane && fmt >= 0x70;
             unsigned internal = bits.get(3);
-            expect(rgb ? (internal >= 1 && internal <= 3) : !internal);
+            bool ink=cmyk&&!plane;
+            expect(ink ? internal==4 : rgb ? (internal >= 1 && internal <= 3) : !internal);
             if (rgb && internal != 3)
                 sampling = internal;
             scaled = bits.bit();
@@ -994,25 +1147,15 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
             }
             if(kind==2 || kind==3 || kind==6){shift=bits.get(8);expect(shift<depth);}
             if(kind==7){enc.mantissa=bits.get(8);enc.bias=bits.get(8);expect(enc.mantissa<=23);}
-            expect(bits.bit());
-            unsigned mode = rgb ? bits.get(2) : 0;
-            expect(mode <= 2);
-
-            for (unsigned i = 0; i <= mode; ++i)
-                scale[i] = int(bits.get(8));
-            for (int i = 2; i >= 0; --i)
-                scale[i] = multiplier(scale[std::min(unsigned(i), mode)], scaled, !i);
-
-            for (unsigned band = 1; band <= 2 && band < 4 - bands; ++band) {
-                expect(bits.get(2) == 1);
-                unsigned type = rgb ? bits.get(2) : 0;
-                expect(type <= 2);
-                Triple quant{};
-                for (unsigned j = 0; j <= type; ++j)
-                    quant[j] = bits.get(8);
-                for (unsigned j = 0; j < 3; ++j)
-                    (band == 1 ? lowScale : highScale)[j] =
-                        multiplier(quant[std::min(type, j)], scaled, band == 2 || j == 0);
+            unsigned channels=ink?4:rgb?3:1;
+            if(bits.bit())quantizers(bits,scale,channels,1);
+            if(bands<3){
+                bits.bit(); // RESERVED_I_BIT
+                if(bits.bit())quantizers(bits,lowScale,channels,1);
+            }
+            if(bands<2){
+                bits.bit(); // RESERVED_J_BIT
+                if(bits.bit())quantizers(bits,highScale,channels,1);
             }
             bits.align();
         }
@@ -1046,13 +1189,16 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
         const unsigned ring=delay+1+unsigned(encoding[0].centerY && !reduced);
         const bool shared = stages && !(reserved & 8);
         struct Plane {
-            std::vector<Triple> top;
+            std::vector<Components> top;
             Model luma, chroma;
             Lowpass lp;
             Highpass hp;
             std::vector<Macro> north;
-            Triple prev{}, left{};
+            Components prev{}, left{};
             Macro west{};
+            Parameters coding;
+            unsigned westQP{};
+            std::vector<unsigned> northQP;
         };
         struct Packet {
             Bits dc{}, low{}, high{}, flex{};
@@ -1103,10 +1249,30 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                             if (!frequency && (word & 16))
                                 trim = bits.get(4);
                         }
+                        // Tile headers precede coefficient data. With frequency
+                        // ordering, reduced thumbnails never enter omitted bands.
+                        for(unsigned k=0;k<planes;++k){
+                            auto& c=state[k].coding;
+                            c=params[k];
+                            unsigned count=cmyk&&!k?4:c.rgb?3:1;
+                            if(!c.dc.count)quantizers(bits,c.dc,count,1);
+                            if(c.bands<3&&!reduced&&!c.lp.count){
+                                Bits& stream=frequency?low:bits;
+                                if(stream.bit())c.lp=c.dc;
+                                else quantizers(stream,c.lp,count,1+stream.get(4));
+                            }
+                            if(c.bands<2&&step==1&&!c.hp.count){
+                                Bits& stream=frequency?high:bits;
+                                if(stream.bit()){c.hp=c.lp;c.hp.inherit=true;}
+                                else quantizers(stream,c.hp,count,1+stream.get(4));
+                            }
+                            dequant(c.dc,c.scaled,false);dequant(c.lp,c.scaled,false);dequant(c.hp,c.scaled,true);
+                        }
                         if (image)
                             for (unsigned k = 0; k < planes; ++k) {
+                                if(state[k].coding.lp.count>1)state[k].northQP.resize(xs[tx+1]-xs[tx]);
                                 state[k].top.resize(xs[tx + 1] - xs[tx]);
-                                state[k].north.resize(xs[tx + 1] - xs[tx]);
+                                if(!reduced)state[k].north.resize(xs[tx + 1] - xs[tx]);
                             }
                     }
                     if (!image)
@@ -1118,25 +1284,43 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                             auto &[bits, low, high, flex, trim, state] = tileRow[tx - first];
                             for (unsigned x = 0; x < xs[tx + 1] - xs[tx]; ++x) {
                                 for (unsigned plane = 0; plane < planes; ++plane) {
-                                    auto &[top, luma, chroma, lp, hp, north, prev, left, west] = state[plane];
-                                    auto &[rgb, scaled, shift, planeBands, scale, lowScale, highScale] = params[plane];
+                                    auto &[top, luma, chroma, lp, hp, north, prev, left, west, coding, westQP, northQP] = state[plane];
+                                    auto &[rgb, scaled, shift, planeBands, dcQ, lowQ, highQ] = coding;
+                                    auto& scale=dcQ.table[0];
+                                    unsigned li=reduced?0:lowQ.select(frequency?low:bits);
+                                    unsigned hi=step!=1?0:highQ.inherit?li:highQ.select(frequency?high:bits);
+                                    auto& lowScale=lowQ.table[li];
+                                    auto& highScale=highQ.table[hi];
                                     if (!x) {
                                         prev = {};
                                         left = {};
                                         west = {};
                                     }
                                     auto line = lineAt(plane, r) + (xs[tx] - xs[first]);
+                                    bool ink=cmyk&&!plane;
+                                    const int channels=ink?4:rgb?3:1;
                                     unsigned sub = rgb ? sampling : 0;
                                     int code = rgb ? flags(bits) : 4 * int(bits.bit());
-                                    Triple current{luma.decode(bits, code & 4), 0, 0};
+                                    Components current{luma.decode(bits, code & 4), 0, 0};
                                     if (rgb) {
                                         current[1] = chroma.decode(bits, code & 2);
                                         current[2] = chroma.decode(bits, code & 1);
                                     }
+                                    int activity=120*(bool(code&2)+bool(code&1));
+                                    if(ink){
+                                        // All four DC magnitudes share the luma VLC.
+                                        std::swap(luma.bits,chroma.bits);
+                                        for(int c=1;c<4;++c){
+                                            bool large=bits.bit();
+                                            current[c]=luma.decode(bits,large);
+                                            activity+=80*int(large);
+                                        }
+                                        std::swap(luma.bits,chroma.bits);
+                                    }
                                     bool adapt = x % 16 == 0 || x + 1 == top.size();
                                     luma.update(240 * bool(code & 4), adapt);
-                                    chroma.update(120 * (bool(code & 2) + bool(code & 1)), adapt);
-                                    auto strength = [&](Triple a) {
+                                    chroma.update(activity, adapt);
+                                    auto strength = [&](Components a) {
                                         return (sub == 1   ? 8
                                                 : sub == 2 ? 4
                                                            : 2) *
@@ -1144,8 +1328,8 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                                                std::abs(a[1] - prev[1]) + std::abs(a[2] - prev[2]);
                                     };
                                     int h = strength(left), v = strength(top[x]);
-                                    Triple pixels{};
-                                    for (int i = 0; i < 3; ++i) {
+                                    Components pixels{};
+                                    for (int i = 0; i < channels; ++i) {
                                         int a = left[i], b = top[x][i];
                                         current[i] += !y          ? a
                                                       : !x        ? b
@@ -1160,9 +1344,9 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                                     top[x] = left = current;
                                     Macro coeff{};
                                     if (!reduced && planeBands < 3) {
-                                        coeff = lp.read((options & 64) ? low : bits, rgb, x, adapt, sub);
-                                        bool useWest = x && (!y || v * 4 < h);
-                                        bool useNorth = y && (!x || h * 4 < v);
+                                        coeff = lp.read((options & 64) ? low : bits, rgb, ink, x, adapt, sub);
+                                        bool useWest = x && westQP==li && (!y || v * 4 < h);
+                                        bool useNorth = y && (northQP.empty()||northQP[x]==li) && (!x || h * 4 < v);
                                         if (sub)
                                             for (unsigned k = 1; k < 3; ++k) {
                                                 auto &p = coeff[k];
@@ -1181,26 +1365,29 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                                                     }
                                                 }
                                             }
-                                        for (unsigned k = 0; k < (sub ? 1 : 3); ++k)
+                                        for (unsigned k = 0; k < (sub ? 1u : unsigned(channels)); ++k)
                                             for (unsigned i = 1; i <= 3; ++i) {
                                                 if (useWest)
                                                     coeff[k][4 * i] += west[k][4 * i];
                                                 if (useNorth)
                                                     coeff[k][i] += north[x][k][i];
                                             }
-                                        for (const auto &ch : coeff)
-                                            for (int p : ch)
+                                        for (int k=0;k<channels;++k)
+                                            for (int p : coeff[k])
                                                 expect(std::abs(p) < (1 << 20));
                                         north[x] = west = coeff;
+                                        if(!northQP.empty())northQP[x]=westQP=li;
                                     }
                                     Tile &tile = line[x];
-                                    tile = {};
+                                    // The first pass over the ring is already zeroed.
+                                    // Lower-resolution passes have no highpass coefficients.
+                                    if(r>=ring)std::fill_n(tile.begin(),channels,Tile::value_type{});
                                     if (step == 1 && planeBands < 2)
-                                        hp.read(tile, frequency ? high : bits, frequency ? flex : bits, planeBands?15:trim, rgb, x, y,
+                                        hp.read(tile, frequency ? high : bits, frequency ? flex : bits, planeBands?15:trim, rgb, ink, x, y,
                                                 adapt, coeff, highScale, sub);
-                                    for (int k = 0; k < 3; ++k) {
+                                    for (int k = 0; k < channels; ++k) {
                                         coeff[k][0] = pixels[k];
-                                        for (int j = 1; j < 16; ++j) {
+                                        if(lowScale[k]!=1)for (int j = 1; j < 16; ++j) {
                                             auto q = std::int64_t(coeff[k][j]) * lowScale[k];
                                             expect(std::abs(q) < (1 << 20));
                                             coeff[k][j] = int(q);
@@ -1218,12 +1405,13 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                         }
                         for (unsigned plane = 0; plane < planes; ++plane) {
                             auto row = [&](unsigned i) { return lineAt(plane, i); };
+                            bool ink=cmyk&&!plane;
                             auto rgb = params[plane].rgb;
                             auto scaled = params[plane].scaled;
                             unsigned i = r;
                             if (stages == 2) {
                                 if (i <= rows) {
-                                    overlap<4>(row(i - 1), row(i), cols, rgb && !sampling ? 3 : 1);
+                                    overlap<4>(row(i - 1), row(i), cols, ink ? 4 : rgb && !sampling ? 3 : 1);
                                     if (rgb && sampling)
                                         chromaOverlap(row(i - 1), row(i), cols, sampling);
                                 }
@@ -1233,20 +1421,26 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                             }
                             if (auto ready = row(i)) {
                                 for (unsigned x = 0; x < cols; ++x)
-                                    for (int k = 0; k < (rgb ? 3 : 1); ++k)
-                                        for (int j = 0; j < (reduced ? 1 : k && sampling ? 4 * int(sampling) : 16); ++j) {
-                                            auto &data = ready[x][k][j];
-                                            expect(std::abs(data[0]) < (1 << 23));
-                                            transform(data);
-                                            if (stages)
-                                                for (int p : data)
-                                                    expect(std::abs(p) < (1 << 22));
-                                        }
+                                    for (int k = 0; k < (ink ? 4 : rgb ? 3 : 1); ++k)
+                                    {
+                                        int count=reduced?1:k&&sampling?4*int(sampling):16;
+                                        auto channel=ready[x][k].data();
+                                        for(int j=0;j<count;j++)expect(channel[j][0]>-(1<<23)&&channel[j][0]<(1<<23));
+                                        if(step!=1&&!stages&&!sampling){
+                                            for(int j=0;j<count;j++){
+                                                int half=channel[j][0]>>1;
+                                                channel[j][0]=half-(half>>1);
+                                            }
+                                        }else if(count==1)transform(*channel);
+                                        else for(int j=0;j<count;j+=4)transformFour(channel+j);
+                                        if(stages)for(int j=0;j<count;j++)
+                                            for(int p:channel[j])expect(std::abs(p)<(1<<22));
+                                    }
                             }
                             unsigned sub = rgb ? sampling : 0;
                             if (delay) {
                                 if (stages) {
-                                    overlap<16>(row(i - 1), row(i), cols, rgb && !sub ? 3 : 1);
+                                    overlap<16>(row(i - 1), row(i), cols, ink ? 4 : rgb && !sub ? 3 : 1);
                                     if (sub == 1)
                                         overlap<8>(row(i - 1), row(i), cols, 3, 1);
                                     if (sub == 2)
@@ -1256,7 +1450,7 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                                     continue;
                                 --i;
                             }
-                            const bool fast = !sub && depth == 8 && !params[plane].shift &&
+                            const bool fast = !ink && !sub && depth == 8 && !params[plane].shift &&
                                               step == 1 && !alpha && !plane;
                             auto write = fast ? block<true> : block<false>;
                             for (unsigned x = 0; x < cols; ++x)
@@ -1274,6 +1468,22 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
     decode_plane(file.subspan(offset, size), false);
     if (alphaOffset)
         decode_plane(file.subspan(alphaOffset, alphaSize), true);
+    if(associated&&image){
+        for(size_t i=0;i<image->pixels.size();i+=4){
+            auto p=image->pixels.data()+i;
+            unsigned a=p[3];
+            if(a==255)continue;
+            for(int c=0;c<3;++c){
+                if(!a){p[c]=0;continue;}
+                if(!linearAssociated){p[c]=uint8_t(std::min(255u,(p[c]*255+a/2)/a));continue;}
+                // PRGBAFloat premultiplies in linear light, before the SDR transfer.
+                double s=p[c]/255.;
+                double v=s<=.04045?s/12.92:std::pow((s+.055)/1.055,2.4);
+                v=std::min(1.,v*255/a);
+                p[c]=uint8_t(255*(v<=.0031308?12.92*v:1.055*std::pow(v,1/2.4)-.055)+.5);
+            }
+        }
+    }
     if (orientation && image) {
         const unsigned w = image->width, h = image->height;
         const bool rotate = orientation & 4;

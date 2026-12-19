@@ -5,7 +5,17 @@ struct JxlInfo {
     unsigned width{},height{},depth{8},alpha{},orientation{1};
     bool gray{},xyb{true},animated{},modular{},associated{},ycbcr{};
     unsigned transfer{13},primaries{1},tps{100},den{1},loops{};
-    bool timecodes{};
+    bool timecodes{},icc{};
+    unsigned exponent{},alphaExponent{},extras{},alphaIndex{},previewW{},previewH{};
+    bool premultiplied[8]{};
+    unsigned extraDepth[8]{},extraExponent[8]{};
+    unsigned blackIndex{8};
+    float gamma{};
+    unsigned customWeights{},spots{},spotIndex[8]{};
+    float weights[280]{},spot[8][4]{};
+    unsigned spotDepth[8]{},spotExponent[8]{};
+    bool customMatrix{};
+    float matrix[9]{},bias[3]{},quant[4]{.945349927f,.929945501f,.950064897f,.145f};
     unsigned frames{},sections{};
     std::uint64_t work{};
 };
@@ -29,5 +39,8 @@ public:
 };
 bool has_jxl_signature(std::span<const std::uint8_t>) noexcept;
 JxlInfo jxl_info(std::span<const std::uint8_t>);
+// Decode only the first useful image, preserving the shell's independent budgets.
+Image jxl_thumbnail(std::span<const uint8_t> bytes,unsigned edge,unsigned maxAxis,
+    std::uint64_t pixels,unsigned frames,JxlInfo& info,bool& preview);
 Image decode_jxl(std::span<const std::uint8_t>);
 }

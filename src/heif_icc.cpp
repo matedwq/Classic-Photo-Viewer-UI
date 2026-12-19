@@ -25,9 +25,9 @@ Triple xyz(Bytes b){
     check(b.size()==20&&be(b,0)==fourcc('X','Y','Z',' ')&&!be(b,4));
     return {fixed(b,8),fixed(b,12),fixed(b,16)};
 }
-using Curve=std::array<double,256>;
-Curve trc(Bytes b){
-    Curve table{};
+template<unsigned N=256>
+std::array<double,N> trc(Bytes b){
+    std::array<double,N> table{};
     check(!be(b,4));
     auto type=be(b,0);
     if(type==fourcc('p','a','r','a')){
@@ -38,8 +38,8 @@ Curve trc(Bytes b){
         for(unsigned i=0;i<counts[fn];++i)p[i]=fixed(b,12+4*i);
         const auto [g,a,bias,c,d,e,f]=p;
         check(g>0&&g<=10&&(!fn||a>0));
-        for(unsigned i=0;i<256;++i){
-            const double x=i/255.;
+        for(unsigned i=0;i<N;++i){
+            const double x=double(i)/(N-1);
             if(!fn)table[i]=std::pow(x,g);
             else if(fn<3)table[i]=std::pow(std::max(0.,a*x+bias),g)+c;
             else table[i]=x>=d?std::pow(a*x+bias,g)+e:c*x+f;
@@ -48,17 +48,17 @@ Curve trc(Bytes b){
         check(type==fourcc('c','u','r','v'));
         const unsigned n=be(b,8);
         check(n<=65536&&b.size()==12+2*n);
-        for(unsigned i=0;i<256;++i){
-            const double x=i/255.;
+        for(unsigned i=0;i<N;++i){
+            const double x=double(i)/(N-1);
             if(!n)table[i]=x;
             else if(n==1)table[i]=std::pow(x,be(b,12,2)/256.);
             else{
-                unsigned lo=i*(n-1)/255,hi=std::min(lo+1,n-1);
+                unsigned lo=i*(n-1)/(N-1),hi=std::min(lo+1,n-1);
                 table[i]=std::lerp(double(be(b,12+2*lo,2)),double(be(b,12+2*hi,2)),x*(n-1)-lo)/65535.;
             }
         }
     }
-    for(unsigned i=0;i<256;++i)check(table[i]>=-0.001&&table[i]<=1.001&&(!i||table[i]+1e-5>=table[i-1]));
+    for(unsigned i=0;i<N;++i)check(table[i]>=-0.001&&table[i]<=1.001&&(!i||table[i]+1e-5>=table[i-1]));
     return table;
 }
 std::uint8_t encode(double v){
@@ -73,17 +73,15 @@ std::uint8_t encode(double v){
     return lut[unsigned(std::clamp(v,0.,1.)*32768+.5)];
 }
 }
-void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned workers,bool allow_matrix_fallback){
-    if(!profile)return;
-    const auto& range=profile->profile;
-    check(range.offset<=bytes.size()&&range.size<=bytes.size()-range.offset&&range.size<=4*1024*1024);
-    auto b=bytes.subspan(range.offset,range.size);
+template<unsigned N>
+static void matrix(Bytes b,bool gray,bool allow_matrix_fallback,
+        std::array<std::array<double,N>,3>& curves,std::array<Triple,3>& columns){
     const auto size=be(b,0);
     if(size<b.size()&&b.size()-size<=3&&std::ranges::all_of(b.subspan(size),[](auto c){return c==0;}))
         b=b.first(size);
     check(b.size()>=132&&be(b,0)==b.size()&&(b[8]==2||b[8]==4)&&
         (be(b,12)==fourcc('m','n','t','r')||be(b,12)==fourcc('s','c','n','r'))&&
-        be(b,16)==fourcc('R','G','B',' ')&&be(b,20)==fourcc('X','Y','Z',' ')&&be(b,36)==fourcc('a','c','s','p'));
+        be(b,16)==(gray?fourcc('G','R','A','Y'):fourcc('R','G','B',' '))&&be(b,20)==fourcc('X','Y','Z',' ')&&be(b,36)==fourcc('a','c','s','p'));
     const unsigned n=be(b,128);
     check(n<=256&&132+12*n<=b.size());
     std::map<unsigned,Bytes> tags;
@@ -94,22 +92,40 @@ void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned wo
         check(tags.emplace(tag,b.subspan(off,len)).second);
     }
     auto get=[&](unsigned tag){auto t=tags.find(tag);check(t!=tags.end());return t->second;};
+    if(gray){
+        curves[0]=trc<N>(get(fourcc('k','T','R','C')));
+        columns[0]={1.,1.,1.};return;
+    }
     // D50 XYZ to linear sRGB, including chromatic adaptation to D65.
     constexpr double m[3][3]={{3.1338561,-1.6168667,-.4906146},{-.9787684,1.9161415,.0334540},{.0719453,-.2289914,1.4052427}};
-    std::array<std::array<Triple,256>,3> linear{};
     Triple white{};
     for(unsigned c=0;c<3;++c){
         const char key="rgb"[c];
         const auto column=xyz(get(fourcc(key,'X','Y','Z')));
-        const auto curve=trc(get(fourcc(key,'T','R','C')));
+        curves[c]=trc<N>(get(fourcc(key,'T','R','C')));
         for(unsigned j=0;j<3;++j){
             check(std::abs(column[j])<4.);
             const double v=m[j][0]*column[0]+m[j][1]*column[1]+m[j][2]*column[2];
             white[j]+=v;
-            for(unsigned i=0;i<256;++i)linear[c][i][j]=v*curve[i];
+            columns[c][j]=v;
         }
     }
     for(double x:white)check(std::abs(x-1)<.025);
+}
+void read_matrix_icc(MatrixIcc& dst,Bytes b,bool gray){
+    matrix<4097>(b,gray,false,dst.curves,dst.columns);
+}
+void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned workers,bool allow_matrix_fallback){
+    if(!profile)return;
+    const auto& range=profile->profile;
+    check(range.offset<=bytes.size()&&range.size<=bytes.size()-range.offset&&range.size<=4*1024*1024);
+    auto b=bytes.subspan(range.offset,range.size);
+    std::array<std::array<double,256>,3> curves{};
+    std::array<Triple,3> columns{};
+    matrix<256>(b,false,allow_matrix_fallback,curves,columns);
+    std::array<std::array<Triple,256>,3> linear{};
+    for(unsigned c=0;c<3;c++)for(unsigned i=0;i<256;++i)for(unsigned j=0;j<3;++j)
+        linear[c][i][j]=columns[c][j]*curves[c][i];
     check(im.pixels.size()%4==0);
     constexpr std::size_t chunk=4*65536;
     if(im.pixels.size()<4*512*1024)workers=1;
