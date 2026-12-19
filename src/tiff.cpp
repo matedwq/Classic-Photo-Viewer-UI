@@ -170,6 +170,15 @@ struct Directory {
            (photo==8&&depth!=8&&depth!=16)||(photo==6&&depth!=8))bad();
         return {w,h,photo,spp,channels,alpha,depth,format,orientation};
     }
+    void inheritMap(const Directory& parent){
+        // Reduced GeoTIFF directories normally omit the coordinate keys
+        // and missing-data marker. Both point into this same source.
+        if(!parent.entries.contains(34735))return;
+        for(unsigned tag:{34735u,42113u}){
+            auto it=parent.entries.find(tag);
+            if(it!=parent.entries.end())entries.try_emplace(tag,it->second);
+        }
+    }
     TiffLevel level() const {
         auto l=layout();
         return {ifd,l.w,l.h,l.orientation,l.alpha!=0||entries.contains(42113)};
@@ -197,6 +206,7 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
     std::set<std::uint64_t> seen;
     std::uint64_t offset=0;
     unsigned budget=65536;
+    std::uint64_t map=0;
     do{
         Directory d(r,offset,cap);
         if(!seen.insert(d.ifd).second||seen.size()>1024||d.entries.size()>budget)bad();
@@ -205,6 +215,7 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
         const unsigned flags=d.scalar(254,0);
         if(!pages.empty()&&(flags&4))continue;
         if(!pages.empty()&&flags==1){
+            if(map)d.inheritMap(Directory(r,map,cap));
             try{pages.back().levels.push_back(d.level());}catch(const std::runtime_error&){}
             continue;
         }
@@ -212,6 +223,7 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
         if(d.entries.contains(50706)||d.entries.contains(33422)||
            (!d.big&&d.entries.contains(271)&&(d.entries.contains(330)||d.entries.contains(50740))))bad();
         pages.push_back({d.level(),{},d.epsg()});
+        map=d.entries.contains(34735)?d.ifd:0;
         if(d.entries.contains(330)){
             const auto n=d.entries.at(330).count;
             if(n>64)bad();
@@ -221,6 +233,7 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
                 if(child.entries.size()>budget)bad();
                 budget-=static_cast<unsigned>(child.entries.size());
                 if(child.scalar(254,1)==1){
+                    child.inheritMap(d);
                     try{pages.back().levels.push_back(child.level());}catch(const std::runtime_error&){}
                 }
             }
@@ -919,19 +932,33 @@ Image Directory::render(TiffRegion region,double* range,bool survey) const {
 Image decode_tiff_region(TiffInput input,std::uint64_t offset,TiffRegion region){
     Reader reader(input);
     Directory d(reader,offset);
-    auto l=d.layout();
-    if(l.photo==1&&!l.alpha&&(l.format!=1||l.depth>8)&&d.entries.contains(34735)){
-        // One consistent display range for the whole map, including zoomed
-        // regions. Survey the coarsest matching overview when available.
-        double range[]{std::numeric_limits<double>::max(),std::numeric_limits<double>::lowest()};
-        for(auto& page:tiff_pages(input)){
-            if(page.full.offset!=d.ifd)continue;
+    if(d.scalar(262,0)==1&&(d.entries.contains(34735)||d.entries.contains(339)||d.scalar(254,0)==1||
+       (d.scalar(277,1)==1&&d.scalar(258,1)>16))){
+        // Use the same intensity window at every zoom, even when starting
+        // directly at a reduced IFD. Never read a huge master to set it.
+        for(const auto& page:tiff_pages(input)){
+            if(page.full.offset!=d.ifd&&!std::ranges::any_of(page.levels,[&](auto v){return v.offset==d.ifd;}))continue;
+            Directory parent(reader,page.full.offset);
+            d.inheritMap(parent);
+            const auto l=d.layout();
+            const bool geo=d.entries.contains(34735);
+            if(l.alpha||(l.format==1&&l.depth<=(geo?8u:16u)))break;
             auto v=tiff_level(page,1);
             if(std::uint64_t(v.width)*v.height>4194304)break;
             Directory low(reader,v.offset);
+            low.inheritMap(parent);
             auto layout=low.layout();
             if(layout.photo!=1||layout.format!=l.format||layout.depth!=l.depth||layout.alpha)break;
+            double range[]{std::numeric_limits<double>::max(),std::numeric_limits<double>::lowest()};
             low.render({},range,true);
+            if(range[1]<range[0])break;
+            if(!geo){
+                // Preserve ordinary full-scale imagery. Auto-window only
+                // when distinct scientific values quantize to a single tone.
+                const auto span=std::ldexp(1.,l.depth);
+                auto shade=[&](double x){return unit(l.format==3?x:(x+(l.format==2?span*.5:0))/(span-1));};
+                if(range[0]==range[1]||shade(range[0])!=shade(range[1]))break;
+            }
             if(range[0]==range[1]){range[0]=0;range[1]=1;}
             return d.render(region,range);
         }

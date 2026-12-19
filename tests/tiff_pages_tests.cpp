@@ -137,8 +137,36 @@ static void rgbWords(){
         }
     }
 }
+static void mapPyramid(){
+    Bytes b(1024);
+    put(b,0,0x002a4949);put(b,4,8);
+    directory(b,8,200,4,2,600);
+    directory(b,200,0,2,1,700,1,1);
+    auto tag=[&](unsigned p,unsigned key,unsigned n,unsigned value){
+        put(b,p,key,2);put(b,p+2,3,2);put(b,p+4,n);put(b,p+8,value);
+    };
+    for(unsigned base:{8u,200u}){
+        put(b,base,base==8?11:10,2);
+        put(b,base+2+3*12+8,16,2);
+        put(b,base+2+8*12+8,base==8?16:4);
+        tag(base+2+9*12,339,1,2);
+    }
+    tag(10+10*12,34735,8,400);
+    put(b,10+11*12,200);
+    unsigned at=400;
+    for(auto v:{1,1,0,1,3072,0,1,32618}){put(b,at,v,2);at+=2;}
+    for(unsigned i=0;i<8;++i)put(b,600+i*2,(i%4)/2,2);
+    put(b,702,1,2);
+    auto pages=tiff_pages(TiffInput(b));
+    require(pages.size()==1&&pages[0].epsg==32618&&pages[0].levels.size()==1);
+    auto thumb=decode_thumbnail(b,2);
+    require(thumb.info.path=="tiff-reduced-ifd");
+    require(thumb.bitmap.pixels==Bytes{0,0,0,255,255,255,255,255});
+    auto region=decode_tiff_region(TiffInput(b),8,{1,0,2,1});
+    require(region.pixels==thumb.bitmap.pixels);
+}
 int main()try{
-    regions();sparse();floatingPoint();rgbWords();
+    regions();sparse();floatingPoint();rgbWords();mapPyramid();
     std::cout<<"TIFF pages, SubIFDs, orientation, area reduction and sparse BigTIFF PASS\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
