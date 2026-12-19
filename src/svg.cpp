@@ -540,29 +540,41 @@ struct Canvas {
         if (y0 >= y1 || x0 >= x1)
             return;
         charge(std::uint64_t(y1 - y0) * (edges.size() * 4 + x1 - x0));
-        std::vector<std::pair<double, int>> crossings;
+        // Test each edge against the scanline once for all four subrows.
+        std::array<std::vector<std::pair<double, int>>, 4> rows;
         std::vector<unsigned> coverage(x1 - x0);
         for (int y = y0; y < y1; ++y) {
             std::fill(coverage.begin(), coverage.end(), 0u);
-            for (int sub = 0; sub < 4; ++sub) {
-                double row = y + (sub + .5) / 4;
-                crossings.clear();
-                for (auto [a, b] : edges) {
+            for (auto &row : rows)
+                row.clear();
+            for (auto [a, b] : edges) {
+                if (std::max(a.y,b.y) <= y || std::min(a.y,b.y) >= y+1)
+                    continue;
+                for (int sub = 0; sub < 4; ++sub) {
+                    double row = y + (sub + .5) / 4;
                     if ((a.y > row) == (b.y > row))
                         continue;
                     double x = a.x + (b.x - a.x) * ((row - a.y) / (b.y - a.y));
-                    crossings.emplace_back(x, a.y < b.y ? 1 : -1);
+                    rows[sub].emplace_back(x, a.y < b.y ? 1 : -1);
                 }
+            }
+            for (auto &crossings : rows) {
                 std::sort(crossings.begin(), crossings.end());
                 int previous = 4 * x0, winding = 0;
                 for (auto [x, delta] : crossings) {
                     int end = int(std::ceil(4 * std::clamp(x, double(x0), double(x1)) - .5));
                     if (even ? (winding % 2 != 0) : winding != 0) {
-                        for (int start = previous; start < end;) {
+                        // Only the two ends can have fractional coverage.
+                        int start = previous;
+                        if ((start & 3) && start < end) {
                             int stop = std::min(end, (start | 3) + 1);
                             coverage[start / 4 - x0] += stop - start;
                             start = stop;
                         }
+                        for (int i = start / 4; i < end / 4; ++i)
+                            coverage[i - x0] += 4;
+                        if (start < end && (end & 3))
+                            coverage[end / 4 - x0] += end & 3;
                     }
                     winding += delta;
                     previous = end;
@@ -571,7 +583,12 @@ struct Canvas {
             auto dst = im.pixels.data() + 4 * (std::size_t(y) * im.width + x0);
             double px=x0+.5;
             for (unsigned n : coverage) {
-                if(n&&gradient)c=gradient->sample(mapping({px,y+.5}));
+                if (!n) {
+                    ++px;
+                    dst += 4;
+                    continue;
+                }
+                if (gradient) c=gradient->sample(mapping({px,y+.5}));
                 ++px;
                 unsigned alpha = unsigned(c[3] * opacity * n / 16 + .5);
                 if (clip || mask) {
@@ -771,15 +788,25 @@ void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned
     style.clip = std::move(mask);
 }
 std::vector<Byte> base64(S src){
-    constexpr S alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    static constexpr auto digits = [] {
+        constexpr S alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::array<Byte,256> table{};
+        table.fill(255);
+        for (unsigned i = 0; i < alphabet.size(); ++i)
+            table[Byte(alphabet[i])] = Byte(i);
+        return table;
+    }();
     std::vector<Byte> result;
     result.reserve(src.size()/4*3);
     unsigned value=0,bits=0,padding=0;
     for(char c:src){
-        if(space.find(c)!=S::npos)continue;
-        if(c=='='){need(++padding<=2);continue;}
-        auto v=alphabet.find(c);
-        need(!padding&&v!=S::npos);
+        auto v = digits[Byte(c)];
+        if (v == 255) {
+            if (space.find(c) != S::npos) continue;
+            need(c == '=' && ++padding <= 2);
+            continue;
+        }
+        need(!padding);
         value=(value<<6)|unsigned(v);
         bits+=6;
         if(bits>=8){
@@ -816,6 +843,20 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style){
     m.append({sx,0,0,sy,x+(w-sx*src.width)/2,y+(h-sy*src.height)/2});
     double det=m.a*m.d-m.b*m.c;
     need(std::abs(det)>1e-14);
+    // A raster wrapped at its native size needs no interpolation.
+    if (!style.clip && style.opacity == 1 && m.a == 1 && m.d == 1 && m.b == 0 && m.c == 0 &&
+        m.e == 0 && m.f == 0 && src.width == out.width && src.height == out.height) {
+        bool opaque = true;
+        for (size_t i = 3; i < src.pixels.size(); i += 4)
+            if (src.pixels[i] != 255) {
+                opaque = false;
+                break;
+            }
+        if (opaque) {
+            out.pixels.swap(src.pixels);
+            return;
+        }
+    }
     for(unsigned row=0;row<out.height;++row)for(unsigned col=0;col<out.width;++col){
         double dx=col+.5-m.e,dy=row+.5-m.f;
         double u=(dx*m.d-dy*m.c)/det,v=(dy*m.a-dx*m.b)/det;

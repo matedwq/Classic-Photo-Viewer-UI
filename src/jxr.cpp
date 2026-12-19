@@ -1,5 +1,5 @@
 // JPEG XR, ITU-T T.832 (2019), clauses 8, 9 and Annex A.
-// 8/16-bit monochrome or 4:4:4 RGB, including separate and interleaved alpha.
+// 8/16-bit monochrome or RGB, including subsampled color and alpha.
 #include "jxr.hpp"
 #include <algorithm>
 #include <array>
@@ -20,6 +20,16 @@ struct Bits {
     size_t pos{};
     unsigned get(unsigned n) {
         expect(n <= 32 && pos + n <= 8 * data.size());
+        if (n == 1) {
+            const auto at = pos++;
+            return (data[at / 8] >> (7 - at % 8)) & 1;
+        }
+        if (n <= 9 && pos / 8 + 1 < data.size()) {
+            const auto i = pos / 8;
+            const unsigned shift = 16 - unsigned(pos % 8) - n;
+            pos += n;
+            return ((data[i] * 256u + data[i + 1]) >> shift) & ((1u << n) - 1);
+        }
         unsigned v = 0;
         while (n--) {
             v = v * 2 + ((data[pos / 8] >> (7 - pos % 8)) & 1);
@@ -127,11 +137,38 @@ template <size_t N> int symbol(Bits &bits, const unsigned (&words)[N]) {
     }
     throw std::runtime_error("Invalid JPEG XR symbol");
 }
+// Each adaptive code has at most eight bits. The sentinel marks its
+// length. Expand all suffixes at compile time, retaining the exact bit
+// reader for the final byte of a packet.
+template <size_t N, size_t M> struct Prefixes {
+    std::uint8_t entries[N][256]{};
+    consteval Prefixes(const unsigned (&words)[N][M]) {
+        static_assert(M <= 16);
+        for (unsigned i = 0; i < N; ++i)
+            for (unsigned j = 0; j < M; ++j) {
+                const unsigned n = std::bit_width(words[i][j]) - 1;
+                const unsigned first = (words[i][j] - (1u << n)) << (8 - n);
+                for (unsigned k = first; k < first + (256u >> n); ++k)
+                    entries[i][k] = std::uint8_t(n * 16 + j);
+            }
+    }
+};
 struct Selection {
     int index = 1, a = 0, b = 0;
     template <size_t N, size_t M>
-    int read(Bits &bits, const unsigned (&words)[N][M], const int (&delta)[M][N - 1]) {
-        int v = symbol(bits, words[index]);
+    int read(Bits &bits, const unsigned (&words)[N][M], const Prefixes<N,M> &table, const int (&delta)[M][N - 1]) {
+        int v;
+        const auto i = bits.pos / 8;
+        if (i + 1 < bits.data.size()) {
+            const unsigned pair = bits.data[i] * 256u + bits.data[i + 1];
+            const unsigned prefix = (pair >> (8 - bits.pos % 8)) & 255;
+            auto code = table.entries[index][prefix];
+            expect(code != 0);
+            bits.pos += code >> 4;
+            v = code & 15;
+        } else {
+            v = symbol(bits, words[index]);
+        }
         a += delta[v][std::max(0, index - 1)];
         b += delta[v][std::min(int(N) - 2, index)];
         return v;
@@ -194,13 +231,15 @@ struct Codes {
                                                 {7, 9, 128, 129, 33, 10, 130, 11, 12, 13, 131, 17},
                                                 {9, 7, 128, 33, 34, 10, 129, 11, 35, 12, 65, 13},
                                                 {10, 3, 129, 17, 130, 11, 256, 18, 131, 19, 257, 33}};
+        static constexpr Prefixes firstCodesTable(firstCodes);
         constexpr int firstDelta[12][4] = {{1, 2, -1, 0},  {1, 2, 1, 1},  {1, -1, 0, 0},  {1, -1, 2, 1},
                                            {1, -1, 0, -2}, {0, 0, 0, 0},  {0, -2, 0, -1}, {-1, -1, 0, -1},
                                            {2, 0, -2, -2}, {1, 0, 0, -1}, {0, -2, 1, -2}, {0, -1, 1, -2}};
         constexpr unsigned nextCodes[4][6] = {
             {3, 32, 9, 33, 5, 17}, {5, 16, 6, 17, 7, 9}, {16, 17, 5, 6, 7, 9}, {32, 33, 5, 3, 17, 9}};
+        static constexpr Prefixes nextCodesTable(nextCodes);
         constexpr int nextDelta[6][3] = {{-1, -2, -1}, {1, 0, -1}, {1, 0, 0}, {1, 2, 1}, {0, 0, -2}, {1, 0, 0}};
-        int code = first[chroma].read(bits, firstCodes, firstDelta);
+        int code = first[chroma].read(bits, firstCodes, firstCodesTable, firstDelta);
         int next = code >> 2, context = code & next & 1;
         auto level = [&](bool large) {
             bool negative = bits.get(1);
@@ -222,7 +261,7 @@ struct Codes {
                 pos += run(bits, 15 - pos);
             expect(pos <= 15);
             if (pos < 14)
-                code = following[chroma][context].read(bits, nextCodes, nextDelta);
+                code = following[chroma][context].read(bits, nextCodes, nextCodesTable, nextDelta);
             else if (pos == 15)
                 code = bits.get(1);
             else if (!bits.get(1))
@@ -418,16 +457,18 @@ struct Highpass {
     }
     Triple map(Bits &b, bool rgb, unsigned x, unsigned y,unsigned sub) {
         constexpr unsigned five[2][5] = {{3, 5, 9, 16, 17}, {3, 8, 9, 10, 11}};
+        static constexpr Prefixes fiveTable(five);
         constexpr int change[5][1] = {{0}, {-1}, {0}, {1}, {1}};
         constexpr unsigned nine[2][9] = {{10, 32, 18, 33, 34, 3, 11, 35, 19},
                                          {3, 9, 10, 17, 65, 11, 33, 128, 129}};
+        static constexpr Prefixes nineTable(nine);
         constexpr int delta[9][1] = {{2}, {2}, {1}, {1}, {-1}, {-2}, {-2}, {-2}, {-3}};
         constexpr unsigned pair[]{3, 5, 4}, channel[]{3, 5, 8, 9};
-        int flags = refine(b, groups.read(b, five, change));
+        int flags = refine(b, groups.read(b, five, fiveTable, change));
         Triple m{};
         for (int j = 0; j < 4; ++j)
             if (flags & (1 << j)) {
-                int kind = 1 + (rgb ? blocks.read(b, nine, delta) : blocks.read(b, five, change));
+                int kind = 1 + (rgb ? blocks.read(b, nine, nineTable, delta) : blocks.read(b, five, fiveTable, change));
                 int chroma = 0;
                 if (kind >= 6) {
                     chroma = 1 + symbol(b, pair);
@@ -488,22 +529,28 @@ struct Highpass {
                 constexpr int order[]{0, 1, 4, 5, 2, 3, 6, 7, 8, 9, 12, 13, 10, 11, 14, 15};
                 int j = c&&sub?i:order[i];
                 Block &block = tile[k][j];
-                if (masks[k] & (1 << i))
+                const bool coded = (masks[k] & (1 << i)) != 0;
+                if (coded)
                     count[c] += codes.read(b, c, block, north ? vertical : horizontal);
-                for (int pos = 1; pos < 16; ++pos) {
-                    int p = (pos % 4) * 4 + pos / 4;
-                    int &coeff = block[p];
-                    int extra = n > trim ? int(flex.get(n - trim)) << trim : 0;
-                    bool neg = coeff < 0 || (!coeff && extra && flex.get(1));
-                    expect(std::abs(coeff) < (1 << (22 - n)));
-                    auto val = std::int64_t((std::abs(coeff) << n) + extra) * scale[k];
-                    expect(val < (1 << 20));
-                    coeff = neg ? -int(val) : int(val);
-                    if (west && j % pitch && p % 4 == 0)
-                        coeff += tile[k][j - 1][p];
-                    if (north && j >= pitch && p < 4)
-                        coeff += tile[k][j - pitch][p];
-                }
+                // Without flexbits uncoded blocks are already zero. Prediction
+                // only touches three coefficients, after dequantization.
+                if (coded || n > trim)
+                    for (int pos = 1; pos < 16; ++pos) {
+                        int p = (pos % 4) * 4 + pos / 4;
+                        int &coeff = block[p];
+                        int extra = n > trim ? int(flex.get(n - trim)) << trim : 0;
+                        bool neg = coeff < 0 || (!coeff && extra && flex.get(1));
+                        expect(std::abs(coeff) < (1 << (22 - n)));
+                        auto val = std::int64_t((std::abs(coeff) << n) + extra) * scale[k];
+                        expect(val < (1 << 20));
+                        coeff = neg ? -int(val) : int(val);
+                    }
+                if (west && j % pitch)
+                    for (int p : {4, 8, 12})
+                        block[p] += tile[k][j - 1][p];
+                if (north && j >= pitch)
+                    for (int p : {1, 2, 3})
+                        block[p] += tile[k][j - pitch][p];
             }
         }
         model[0].update(count[0], false);
@@ -720,8 +767,17 @@ void chromaTransform(Block &p, unsigned sub) {
     core(p[0], p[1], p[2], p[3]);
     std::swap(p[1], p[2]);
 }
+// Specialize the common full-size 8-bit block once per macroblock row.
+template<bool full8>
 void block(Image &out, unsigned x, unsigned y, const Tile &grid, bool scaled, unsigned stride, bool alpha,
            unsigned left, unsigned top, unsigned depth, unsigned shift, unsigned sub, const Tile *next, bool right) {
+    if constexpr (full8) {
+        stride = 1;
+        sub = 0;
+        depth = 8;
+        shift = 0;
+        alpha = false;
+    }
     for (unsigned j = 0; j < 16 / stride && y + j < out.height+top; ++j)
         for (unsigned i = 0; i < 16 / stride && x + i < out.width+left; ++i) {
             auto sample = [&](unsigned c) {
@@ -1120,7 +1176,7 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                             if (auto ready = row(i)) {
                                 for (unsigned x = 0; x < cols; ++x)
                                     for (int k = 0; k < (rgb ? 3 : 1); ++k)
-                                        for (int j = 0; j < (reduced ? 1 : 16); ++j) {
+                                        for (int j = 0; j < (reduced ? 1 : k && sampling ? 4 * int(sampling) : 16); ++j) {
                                             auto &data = ready[x][k][j];
                                             expect(std::abs(data[0]) < (1 << 23));
                                             transform(data);
@@ -1142,8 +1198,11 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                                     continue;
                                 --i;
                             }
+                            const bool fast = !sub && depth == 8 && !params[plane].shift &&
+                                              step == 1 && !alpha && !plane;
+                            auto write = fast ? block<true> : block<false>;
                             for (unsigned x = 0; x < cols; ++x)
-                                block(*image, (xs[first] + x) * 16 / step, (ys[start] + i) * 16 / step, row(i)[x],
+                                write(*image, (xs[first] + x) * 16 / step, (ys[start] + i) * 16 / step, row(i)[x],
                                       scaled, step, alpha || plane, leftMargin / step, topMargin / step, depth,
                                       params[plane].shift, sub,
                                       sub == 1 && i + 1 < rows && !reduced ? row(i + 1) + x : nullptr, x + 1 < cols);

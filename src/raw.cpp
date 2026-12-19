@@ -164,7 +164,23 @@ struct Lines {
     float* line(unsigned y){return ring.data()+(y%(s.xtrans?5:s.half_pitch_x?4:3))*s.width;}
     void load(unsigned y){
         auto p=line(y);
-        if(!s.has_gains&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()){
+        if (s.emerald_gain != 1 && s.channels == 1 && s.black_w == 2 && s.black_h == 2 &&
+            s.black.size() == 4 && !s.has_gains && s.delta_h.empty() && s.delta_v.empty() && s.curves[0].empty()) {
+            // Sony RGBE uses two alternating black levels in each row.
+            // Retain the float rounding before applying the emerald gain.
+            const unsigned phase = (y - s.top) % 2;
+            const double a = s.black[2 * phase], b = s.black[2 * phase + 1];
+            const double ar = s.white[0] - a, br = s.white[0] - b;
+            verify(ar > 0 && br > 0);
+            const auto input = s.samples.data() + std::size_t(y) * s.width;
+            for (unsigned x = s.left; x < s.right; x += 2)
+                p[x] = float(std::clamp((input[x] - a) / ar, 0., 1.));
+            for (unsigned x = s.left + 1; x < s.right; x += 2)
+                p[x] = float(std::clamp((input[x] - b) / br, 0., 1.));
+            if (!phase)
+                for (unsigned x = s.left; x < s.right; x += 2)
+                    p[x] = float(p[x] * s.emerald_gain);
+        } else if(!s.has_gains&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()){
             const double black=s.black[0],range=s.white[0]-black;
             verify(range>0);
             auto input=s.samples.data()+std::size_t(y)*s.width;
