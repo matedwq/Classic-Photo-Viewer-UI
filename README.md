@@ -1,5 +1,14 @@
 # Classic Photo Viewer UI — development
 
+## 0.1.3 Stable — 2026-12-19
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.3) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/672e155e00863664dcf55fdf69dc0b551dc2b01463e585a155bf1622566d70d6)
+
+On-demand decoding for long AVIF animations, additional AV1 prediction modes,
+16-bit and subsampled JPEG XR, local SVG instances and clipping, and improved
+color rendering for Sony SRF and Sigma X3F.
+[Coverage, benchmarks and remaining limitations](docs/P5_3_NATIVE_FORMATS.md)
+
 ## 0.1.2 Stable — 2026-12-18
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/2cefc37e75a12d08ddfc37c179cfa35c78db14805a3718a14dd8adb6c0b7b609)
