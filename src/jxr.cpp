@@ -1,5 +1,5 @@
 // JPEG XR, ITU-T T.832 (2019), clauses 8, 9 and Annex A.
-// 8-bit monochrome or 4:4:4 RGB, including separate and interleaved alpha.
+// 8/16-bit monochrome or RGB, including subsampled color and alpha.
 #include "jxr.hpp"
 #include <algorithm>
 #include <array>
@@ -20,6 +20,16 @@ struct Bits {
     size_t pos{};
     unsigned get(unsigned n) {
         expect(n <= 32 && pos + n <= 8 * data.size());
+        if (n == 1) {
+            const auto at = pos++;
+            return (data[at / 8] >> (7 - at % 8)) & 1;
+        }
+        if (n <= 9 && pos / 8 + 1 < data.size()) {
+            const auto i = pos / 8;
+            const unsigned shift = 16 - unsigned(pos % 8) - n;
+            pos += n;
+            return ((data[i] * 256u + data[i + 1]) >> shift) & ((1u << n) - 1);
+        }
         unsigned v = 0;
         while (n--) {
             v = v * 2 + ((data[pos / 8] >> (7 - pos % 8)) & 1);
@@ -127,11 +137,38 @@ template <size_t N> int symbol(Bits &bits, const unsigned (&words)[N]) {
     }
     throw std::runtime_error("Invalid JPEG XR symbol");
 }
+// Each adaptive code has at most eight bits. The sentinel marks its
+// length. Expand all suffixes at compile time, retaining the exact bit
+// reader for the final byte of a packet.
+template <size_t N, size_t M> struct Prefixes {
+    std::uint8_t entries[N][256]{};
+    consteval Prefixes(const unsigned (&words)[N][M]) {
+        static_assert(M <= 16);
+        for (unsigned i = 0; i < N; ++i)
+            for (unsigned j = 0; j < M; ++j) {
+                const unsigned n = std::bit_width(words[i][j]) - 1;
+                const unsigned first = (words[i][j] - (1u << n)) << (8 - n);
+                for (unsigned k = first; k < first + (256u >> n); ++k)
+                    entries[i][k] = std::uint8_t(n * 16 + j);
+            }
+    }
+};
 struct Selection {
     int index = 1, a = 0, b = 0;
     template <size_t N, size_t M>
-    int read(Bits &bits, const unsigned (&words)[N][M], const int (&delta)[M][N - 1]) {
-        int v = symbol(bits, words[index]);
+    int read(Bits &bits, const unsigned (&words)[N][M], const Prefixes<N,M> &table, const int (&delta)[M][N - 1]) {
+        int v;
+        const auto i = bits.pos / 8;
+        if (i + 1 < bits.data.size()) {
+            const unsigned pair = bits.data[i] * 256u + bits.data[i + 1];
+            const unsigned prefix = (pair >> (8 - bits.pos % 8)) & 255;
+            auto code = table.entries[index][prefix];
+            expect(code != 0);
+            bits.pos += code >> 4;
+            v = code & 15;
+        } else {
+            v = symbol(bits, words[index]);
+        }
         a += delta[v][std::max(0, index - 1)];
         b += delta[v][std::min(int(N) - 2, index)];
         return v;
@@ -188,19 +225,21 @@ struct Codes {
         code += maximum < 7 ? 10 : maximum < 11 ? 5 : 0;
         return start[code] + bits.get(extra[code]);
     }
-    int read(Bits &bits, bool chroma, Block &out, Scan &scan) {
+    int read(Bits &bits, bool chroma, Block &out, Scan &scan, int start=1) {
         constexpr unsigned firstCodes[5][12] = {{33, 65, 128, 129, 36, 10, 37, 3, 38, 17, 39, 11},
                                                 {18, 34, 64, 65, 19, 10, 35, 7, 11, 12, 33, 13},
                                                 {7, 9, 128, 129, 33, 10, 130, 11, 12, 13, 131, 17},
                                                 {9, 7, 128, 33, 34, 10, 129, 11, 35, 12, 65, 13},
                                                 {10, 3, 129, 17, 130, 11, 256, 18, 131, 19, 257, 33}};
+        static constexpr Prefixes firstCodesTable(firstCodes);
         constexpr int firstDelta[12][4] = {{1, 2, -1, 0},  {1, 2, 1, 1},  {1, -1, 0, 0},  {1, -1, 2, 1},
                                            {1, -1, 0, -2}, {0, 0, 0, 0},  {0, -2, 0, -1}, {-1, -1, 0, -1},
                                            {2, 0, -2, -2}, {1, 0, 0, -1}, {0, -2, 1, -2}, {0, -1, 1, -2}};
         constexpr unsigned nextCodes[4][6] = {
             {3, 32, 9, 33, 5, 17}, {5, 16, 6, 17, 7, 9}, {16, 17, 5, 6, 7, 9}, {32, 33, 5, 3, 17, 9}};
+        static constexpr Prefixes nextCodesTable(nextCodes);
         constexpr int nextDelta[6][3] = {{-1, -2, -1}, {1, 0, -1}, {1, 0, 0}, {1, 2, 1}, {0, 0, -2}, {1, 0, 0}};
-        int code = first[chroma].read(bits, firstCodes, firstDelta);
+        int code = first[chroma].read(bits, firstCodes, firstCodesTable, firstDelta);
         int next = code >> 2, context = code & next & 1;
         auto level = [&](bool large) {
             bool negative = bits.get(1);
@@ -208,15 +247,21 @@ struct Codes {
             return negative ? -value : value;
         };
         int value = level(code & 2);
-        int pos = 1 + ((code & 1) ? 0 : run(bits, 14)), count = 1;
-        scan.write(out, pos, value);
+        int pos = start + ((code & 1) ? 0 : run(bits, 15 - start)), count = 1;
+        auto write = [&](int slot, int v) {
+            if (start == 1)
+                scan.write(out, slot, v);
+            else
+                out[slot - start] = v;
+        };
+        write(pos, value);
         while (next) {
             ++pos;
             if (next == 2)
                 pos += run(bits, 15 - pos);
             expect(pos <= 15);
             if (pos < 14)
-                code = following[chroma][context].read(bits, nextCodes, nextDelta);
+                code = following[chroma][context].read(bits, nextCodes, nextCodesTable, nextDelta);
             else if (pos == 15)
                 code = bits.get(1);
             else if (!bits.get(1))
@@ -227,7 +272,7 @@ struct Codes {
                 code = 1 + 2 * bits.get(1);
             next = code >> 1;
             context &= next;
-            scan.write(out, pos, level(code & 1));
+            write(pos,level(code & 1));
             ++count;
         }
         return count;
@@ -238,14 +283,16 @@ struct Lowpass {
     Codes codes;
     Scan scan;
     int zero = 1, all = 1;
-    Macro read(Bits &b, bool rgb, unsigned x, bool adapt) {
+    Macro read(Bits &b, bool rgb, unsigned x, bool adapt, unsigned sub) {
         if (x % 16 == 0)
             scan.reset();
         int flags = 0;
         if (!rgb)
             flags = b.get(1);
         else if (zero <= 0 || all < 0) {
-            if (b.get(1)) {
+            if(sub){
+                while(flags<3&&b.get(1))++flags;
+            }else if (b.get(1)) {
                 flags = 2 + b.get(1) * 4;
                 if (flags == 2 && !b.get(1))
                     flags = 1;
@@ -255,15 +302,39 @@ struct Lowpass {
                     flags += b.get(1);
             }
             if (all < zero)
-                flags = 7 - flags;
+                flags = (sub?3:7) - flags;
         } else
-            flags = b.get(3);
+            flags = b.get(sub?2:3);
         zero = std::clamp(zero + 1 - 4 * (flags == 0), -8, 7);
-        all = std::clamp(all + 1 - 4 * (flags == 7), -8, 7);
+        all = std::clamp(all + 1 - 4 * (flags == (sub?3:7)), -8, 7);
         Macro output{};
         int count[2]{};
         for (int k = 0; k < (rgb ? 3 : 1); ++k) {
             bool c = k != 0;
+            if (sub && c) {
+                // T.832 8.7.16: interleaved U/V lowpass coefficients use
+                // a fixed scan, separate from the adaptive luma scan.
+                constexpr int transpose[]{0, 2, 1, 3, 4, 6, 5, 7};
+                constexpr int remap[]{4, 1, 2, 3, 5, 6, 7};
+                int blocks = sub == 1 ? 4 : 8;
+                if (flags & 2) {
+                    Block packed{};
+                    count[1] = codes.read(b, true, packed, scan, sub == 1 ? 10 : 2);
+                    for (int j = 0; j < 2 * (blocks - 1); ++j)
+                        output[1 + (j & 1)][transpose[remap[j / 2 + (sub == 1)]]] = packed[j];
+                }
+                int n = model[1].bits;
+                if (n)
+                    for (int j = 1; j < blocks; ++j)
+                        for (int ch = 1; ch <= 2; ++ch) {
+                            auto &v = output[ch][transpose[j]];
+                            int extra = b.get(n);
+                            expect(std::abs(v) < (1 << (22 - n)));
+                            bool neg = v < 0 || (!v && extra && b.get(1));
+                            v = ((std::abs(v) << n) + extra) * (neg ? -1 : 1);
+                        }
+                break;
+            }
             if (flags & (1 << k))
                 count[c] += codes.read(b, c, output[k], scan);
             int n = model[c].bits;
@@ -277,7 +348,7 @@ struct Lowpass {
                 }
         }
         model[0].update(count[0] * 12, false);
-        model[1].update(count[1] * 6, false);
+        model[1].update(count[1] * (sub==1?37:sub==2?18:6), false);
         if (adapt)
             codes.adapt();
         return output;
@@ -342,18 +413,26 @@ void transform(Block &dst) {
 // Coded block patterns, T.832 8.7.17. Each bit names a 4x4 block.
 struct Pattern {
     int ones = -4, zeroes = 4, state = 0;
-    int predict(int p, int seed) {
+    int predict(int p, int seed, unsigned sub) {
         if (state == 0) {
             p ^= seed & 1;
             p ^= (p << 1) & 2;
-            p ^= (p << 3) & 16;
-            p ^= (p << 1) & 32;
-            p ^= (p & 0x33) << 2;
-            p ^= (p & 0xcc) << 6;
-            p ^= (p & 0x3300) << 2;
+            if (sub) {
+                p ^= (p & 3) << 2;
+                if (sub == 2) {
+                    p ^= (p & 12) << 2;
+                    p ^= (p & 48) << 2;
+                }
+            } else {
+                p ^= (p << 3) & 16;
+                p ^= (p << 1) & 32;
+                p ^= (p & 0x33) << 2;
+                p ^= (p & 0xcc) << 6;
+                p ^= (p & 0x3300) << 2;
+            }
         } else if (state == 2)
-            p ^= 65535;
-        int n = std::popcount(unsigned(p));
+            p ^= sub==1?15:sub==2?255:65535;
+        int n = std::popcount(unsigned(p))*(sub==1?4:sub==2?2:1);
         ones = std::clamp(ones + n - 3, -16, 15);
         zeroes = std::clamp(zeroes + 13 - n, -16, 15);
         state = ones < 0 ? (ones < zeroes ? 1 : 2) : zeroes < 0 ? 2 : 0;
@@ -376,18 +455,20 @@ struct Highpass {
         }
         return ((n == 1 || n == 3) ? 1 << b.get(2) : 0) ^ (n > 2 ? 15 : 0);
     }
-    Triple map(Bits &b, bool rgb, unsigned x, unsigned y) {
+    Triple map(Bits &b, bool rgb, unsigned x, unsigned y,unsigned sub) {
         constexpr unsigned five[2][5] = {{3, 5, 9, 16, 17}, {3, 8, 9, 10, 11}};
+        static constexpr Prefixes fiveTable(five);
         constexpr int change[5][1] = {{0}, {-1}, {0}, {1}, {1}};
         constexpr unsigned nine[2][9] = {{10, 32, 18, 33, 34, 3, 11, 35, 19},
                                          {3, 9, 10, 17, 65, 11, 33, 128, 129}};
+        static constexpr Prefixes nineTable(nine);
         constexpr int delta[9][1] = {{2}, {2}, {1}, {1}, {-1}, {-2}, {-2}, {-2}, {-3}};
         constexpr unsigned pair[]{3, 5, 4}, channel[]{3, 5, 8, 9};
-        int flags = refine(b, groups.read(b, five, change));
+        int flags = refine(b, groups.read(b, five, fiveTable, change));
         Triple m{};
         for (int j = 0; j < 4; ++j)
             if (flags & (1 << j)) {
-                int kind = 1 + (rgb ? blocks.read(b, nine, delta) : blocks.read(b, five, change));
+                int kind = 1 + (rgb ? blocks.read(b, nine, nineTable, delta) : blocks.read(b, five, fiveTable, change));
                 int chroma = 0;
                 if (kind >= 6) {
                     chroma = 1 + symbol(b, pair);
@@ -399,17 +480,27 @@ struct Highpass {
                 constexpr int masks[]{0, 15, 3, 12, 1, 2, 4, 8, 5, 6, 9, 10, 7, 11, 13, 14};
                 m[0] |= masks[start[kind] + b.get(extra[kind])] << (4 * j);
                 for (int c = 1; c <= 2; ++c)
-                    if (chroma & c)
-                        m[c] |= refine(b, 1 + symbol(b, channel)) << (4 * j);
+                    if (chroma & c) {
+                        constexpr int shifts[]{0, 1, 4, 5};
+                        if (sub == 1)
+                            m[c] |= 1 << j;
+                        else if (sub == 2)
+                            m[c] |= shifts[1 + symbol(b, pair)] << shifts[j];
+                        else
+                            m[c] |= refine(b, 1 + symbol(b, channel)) << (4 * j);
+                    }
             }
-        for (int k = 0; k < (rgb ? 3 : 1); ++k)
-            m[k] = patterns[k != 0].predict(m[k], x ? left[k] >> 5 : y ? above[k] >> 10 : 1);
+        for (int k = 0; k < (rgb ? 3 : 1); ++k) {
+            auto size = k ? sub : 0;
+            int seed = x ? left[k] >> (size ? 1 : 5) : y ? above[k] >> (size == 1 ? 2 : size == 2 ? 6 : 10) : 1;
+            m[k] = patterns[k != 0].predict(m[k], seed, size);
+        }
         if (!x)
             above = m;
         return left = m;
     }
     void read(Tile &tile, Bits &b, Bits &flex, int trim, bool rgb, unsigned x, unsigned y, bool adapt,
-              const Macro &lp, const Triple &scale) {
+              const Macro &lp, const Triple &scale, unsigned sub) {
         if (x % 16 == 0) {
             horizontal.reset();
             vertical.reset();
@@ -419,36 +510,51 @@ struct Highpass {
                    std::abs(lp[1][step]) + std::abs(lp[2][step]);
         };
         int h = strength(1), v = strength(4);
+        if (sub)
+            for (int k = 1; k <= 2; ++k) {
+                v += std::abs(lp[k][2]) - std::abs(lp[k][4]);
+                if (sub == 2) {
+                    v += std::abs(lp[k][6]);
+                    h += std::abs(lp[k][5]);
+                }
+            }
         bool west = h * 4 < v, north = v * 4 < h;
-        auto masks = map(b, rgb, x, y);
+        auto masks = map(b, rgb, x, y, sub);
         int count[2]{};
         for (int k = 0; k < (rgb ? 3 : 1); ++k) {
             bool c = k != 0;
             int n = model[c].bits;
-            for (int i = 0; i < 16; ++i) {
+            const int pitch=c&&sub?2:4;
+            for (int i = 0; i < (c&&sub?sub==1?4:8:16); ++i) {
                 constexpr int order[]{0, 1, 4, 5, 2, 3, 6, 7, 8, 9, 12, 13, 10, 11, 14, 15};
-                int j = order[i];
+                int j = c&&sub?i:order[i];
                 Block &block = tile[k][j];
-                if (masks[k] & (1 << i))
+                const bool coded = (masks[k] & (1 << i)) != 0;
+                if (coded)
                     count[c] += codes.read(b, c, block, north ? vertical : horizontal);
-                for (int pos = 1; pos < 16; ++pos) {
-                    int p = (pos % 4) * 4 + pos / 4;
-                    int &coeff = block[p];
-                    int extra = n > trim ? int(flex.get(n - trim)) << trim : 0;
-                    bool neg = coeff < 0 || (!coeff && extra && flex.get(1));
-                    expect(std::abs(coeff) < (1 << (22 - n)));
-                    auto val = std::int64_t((std::abs(coeff) << n) + extra) * scale[k];
-                    expect(val < (1 << 18));
-                    coeff = neg ? -int(val) : int(val);
-                    if (west && j % 4 && p % 4 == 0)
-                        coeff += tile[k][j - 1][p];
-                    if (north && j >= 4 && p < 4)
-                        coeff += tile[k][j - 4][p];
-                }
+                // Without flexbits uncoded blocks are already zero. Prediction
+                // only touches three coefficients, after dequantization.
+                if (coded || n > trim)
+                    for (int pos = 1; pos < 16; ++pos) {
+                        int p = (pos % 4) * 4 + pos / 4;
+                        int &coeff = block[p];
+                        int extra = n > trim ? int(flex.get(n - trim)) << trim : 0;
+                        bool neg = coeff < 0 || (!coeff && extra && flex.get(1));
+                        expect(std::abs(coeff) < (1 << (22 - n)));
+                        auto val = std::int64_t((std::abs(coeff) << n) + extra) * scale[k];
+                        expect(val < (1 << 20));
+                        coeff = neg ? -int(val) : int(val);
+                    }
+                if (west && j % pitch)
+                    for (int p : {4, 8, 12})
+                        block[p] += tile[k][j - 1][p];
+                if (north && j >= pitch)
+                    for (int p : {1, 2, 3})
+                        block[p] += tile[k][j - pitch][p];
             }
         }
         model[0].update(count[0], false);
-        model[1].update(count[1] >> 1, false);
+        model[1].update(sub?count[1]*(sub==1?2:1):count[1] >> 1, false);
         if (adapt) {
             codes.adapt();
             groups.adapt(1);
@@ -538,17 +644,17 @@ void interior(Block &q) {
 }
 // Only a two-sample margin crosses a macroblock row. Filter each
 // disjoint region as soon as both sides of the boundary are present.
-template <int N> void overlap(Tile *prev, Tile *cur, int columns, int channels) {
+template <int N,int H=N> void overlap(Tile *prev, Tile *cur, int columns, int channels,int first=0) {
     int width = columns * N;
-    for (int k = 0; k < channels; ++k) {
+    for (int k = first; k < channels; ++k) {
         auto pixel = [&](int col, int row) -> int & {
-            const int x = col % N, y = row < 0 ? row + N : row;
+            const int x = col % N, y = row < 0 ? row + H : row;
             std::span<Tile> line(row < 0 ? prev : cur, size_t(columns));
             auto &plane = line[unsigned(col) / N][k];
             if constexpr (N == 4)
                 return plane[y * 4 + x][0];
             else
-                return plane[y / 4 * 4 + x / 4][y % 4 * 4 + x % 4];
+                return plane[y / 4 * (N/4) + x / 4][y % 4 * 4 + x % 4];
         };
         if (!prev || !cur) {
             int y = prev ? -2 : 0;
@@ -560,7 +666,7 @@ template <int N> void overlap(Tile *prev, Tile *cur, int columns, int channels) 
             if (!cur)
                 continue;
         }
-        for (int y = prev ? -2 : 2; y < N - 2; y += 4) {
+        for (int y = prev ? -2 : 2; y < H - 2; y += 4) {
             for (int x : {0, 1, width - 2, width - 1})
                 edgeFilter(pixel(x, y), pixel(x, y + 1), pixel(x, y + 2), pixel(x, y + 3));
             for (int x = 2; x < width - 2; x += 4) {
@@ -597,16 +703,109 @@ int multiplier(int q, bool scaled, bool y) {
         return (17 + q % 16) >> 1;
     return (16 + q % 16) << ((q >> 4) - 3);
 }
-void block(Image &out, unsigned x, unsigned y, const Tile &grid, bool scaled, unsigned stride, bool alpha, unsigned left, unsigned top) {
+// Subsampled first-level overlap has a one-coefficient border. Filter
+// the top or bottom row before putting the corner differences back.
+void chromaOverlap(Tile *prev, Tile *cur, unsigned cols, unsigned sub) {
+    const unsigned height = sub == 1 ? 2 : 4;
+    const unsigned width = cols * 2;
+    expect(cols >= 2);
+    auto pair = [](int &a, int &b) {
+        b += (a + 2) >> 2;
+        a += ((b + 1) >> 1) + (b >> 5) + (b >> 9) + (b >> 13);
+        b += (a + 2) >> 2;
+    };
+    auto square = [&](int &a, int &b, int &c, int &d) {
+        a += d;
+        b += c;
+        d -= (a + 1) >> 1;
+        c -= (b + 1) >> 1;
+        pair(a, b);
+        d += (a + 1) >> 1;
+        c += (b + 1) >> 1;
+        a -= d;
+        b -= c;
+    };
+    for (unsigned k = 1; k <= 2; ++k) {
+        auto at = [&](Tile *row, unsigned x, unsigned y) -> int & { return row[x / 2][k][y * 2 + x % 2][0]; };
+        auto boundary = [&](Tile *top, unsigned y, Tile *bottom, unsigned t) {
+            for (unsigned x : {0u, width - 1})
+                pair(at(top, x, y), at(bottom, x, t));
+            for (unsigned x = 1; x + 1 < width; x += 2)
+                square(at(top, x, y), at(top, x + 1, y), at(bottom, x, t), at(bottom, x + 1, t));
+        };
+        if (prev && cur)
+            boundary(prev, height - 1, cur, 0);
+        else {
+            auto edge = [&](unsigned x) -> int & { return at(cur ? cur : prev, x, cur ? 0 : height - 1); };
+            edge(0) -= edge(1);
+            edge(width - 1) -= edge(width - 2);
+            for (unsigned x = 1; x + 1 < width; x += 2)
+                pair(edge(x), edge(x + 1));
+            edge(0) += edge(1);
+            edge(width - 1) += edge(width - 2);
+        }
+        if (cur && sub == 2)
+            boundary(cur, 1, cur, 2);
+    }
+}
+void chromaTransform(Block &p, unsigned sub) {
+    auto core = [](int &a, int &b, int &c, int &d) {
+        a += d;
+        b -= c;
+        int m = (a - b) >> 1, old = c;
+        c = m - d;
+        d = m - old;
+        a -= d;
+        b += c;
+    };
+    if (sub == 2) {
+        p[0] -= (p[4] + 1) >> 1;
+        p[4] += p[0];
+        core(p[4], p[6], p[5], p[7]);
+        std::swap(p[5], p[6]);
+    }
+    core(p[0], p[1], p[2], p[3]);
+    std::swap(p[1], p[2]);
+}
+// Specialize the common full-size 8-bit block once per macroblock row.
+template<bool full8>
+void block(Image &out, unsigned x, unsigned y, const Tile &grid, bool scaled, unsigned stride, bool alpha,
+           unsigned left, unsigned top, unsigned depth, unsigned shift, unsigned sub, const Tile *next, bool right) {
+    if constexpr (full8) {
+        stride = 1;
+        sub = 0;
+        depth = 8;
+        shift = 0;
+        alpha = false;
+    }
     for (unsigned j = 0; j < 16 / stride && y + j < out.height+top; ++j)
         for (unsigned i = 0; i < 16 / stride && x + i < out.width+left; ++i) {
             auto sample = [&](unsigned c) {
+                if (sub && c) {
+                    unsigned u = i * stride, v = j * stride;
+                    unsigned y = v >> (sub == 1);
+                    auto vertical = [&](unsigned x) {
+                        if (x == 8 && !right)
+                            x = 7;
+                        auto at = [&](const Tile &tile, unsigned t) {
+                            return (&tile)[x / 8][c][t / 4 * 2 + x % 8 / 4][t % 4 * 4 + x % 4];
+                        };
+                        int a = at(grid, y);
+                        if (sub != 1 || !(v & 1) || (y == 7 && !next))
+                            return a;
+                        return (a + (y == 7 ? at(*next, 0) : at(grid, y + 1)) + 1) >> 1;
+                    };
+                    int a = vertical(u / 2);
+                    return u & 1 ? (a + vertical(u / 2 + 1) + 1) >> 1 : a;
+                }
                 return grid[c][j * stride / 4 * 4 + i * stride / 4][j * stride % 4 * 4 + i * stride % 4];
             };
             int l = sample(0), u = sample(1), v = sample(2);
             int g = l - ((-u) >> 1), r = g - u - ((v + 1) >> 1);
             auto byte = [&](int value) {
-                return std::uint8_t(std::clamp(128 + (scaled ? (value + 3) >> 3 : value), 0, 255));
+                const int bias=1 << (depth-1-shift);
+                const int sample=bias+(scaled ? (value+3)>>3 : value);
+                return std::uint8_t((std::clamp(sample,0,2*bias-1)<<shift)>>(depth-8));
             };
             if(y+j<top||x+i<left)continue;
             auto p = out.pixels.data()+4*((y+j-top)*out.width+x+i-left);
@@ -667,10 +866,11 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
         unsigned reserved = bits.get(8);
         expect((reserved & 0xf7) == 0x11);
         auto options = bits.get(8), word = bits.get(8), fmt = bits.get(8);
-        expect((options & 3) != 3 && !(word & 0xa) && (fmt == 0x71 || fmt == 1));
+        expect((options & 3) != 3 && !(word & 0xa) && ((fmt & 0xf0) == 0x70 || !(fmt & 0xf0)) && ((fmt & 15)==1 || (fmt & 15)==2));
         const bool interleaved = word & 1;
         expect(!interleaved || (!alpha && !alphaOffset));
-        expect(!alpha || fmt == 1);
+        expect(!alpha || fmt < 16);
+        const unsigned depth=(fmt&15)*8;
         if (!orientation && !alpha)
             orientation = (options >> 3) & 7;
         unsigned length = word & 128 ? 16 : 32;
@@ -679,7 +879,7 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
         if (options & 128) {
             nx += bits.get(12);
             ny += bits.get(12);
-            expect(nx * ny <= 4096 && (options & 4) && ((reserved & 8) || !(options & 3)));
+            expect(nx * ny <= 4096 && (options & 4));
         }
         auto starts = [&](unsigned count) {
             std::vector<unsigned> v{0};
@@ -715,21 +915,27 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
         // own quantizers, predictors, entropy models and overlap rows.
         struct Parameters {
             bool rgb{}, scaled{};
+            unsigned shift{};
             unsigned bands{};
             Triple scale{}, lowScale{}, highScale{};
         };
+        unsigned sampling=0;
         Parameters params[2]{};
         const unsigned planes = interleaved ? 2 : 1;
         for (unsigned plane = 0; plane < planes; ++plane) {
 
-            auto &[rgb, scaled, bands, scale, lowScale, highScale] = params[plane];
-            rgb = !plane && fmt == 0x71;
-            expect(bits.get(3) == (rgb ? 3u : 0u));
+            auto &[rgb, scaled, shift, bands, scale, lowScale, highScale] = params[plane];
+            rgb = !plane && fmt >= 0x70;
+            unsigned internal = bits.get(3);
+            expect(rgb ? (internal >= 1 && internal <= 3) : !internal);
+            if (rgb && internal != 3)
+                sampling = internal;
             scaled = bits.get(1);
             bands = bits.get(4);
             expect(bands <= 3);
             if (rgb)
                 expect(bits.get(8) == 0);
+            if(depth==16){shift=bits.get(8);expect(shift<depth);}
             expect(bits.get(1));
             unsigned mode = rgb ? bits.get(2) : 0;
             expect(mode <= 2);
@@ -774,127 +980,180 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
             *image = {w, h, std::vector<std::uint8_t>(std::size_t(w) * h * 4)};
         if (image && alpha)
             expect(image->width == w && image->height == h);
-        for (unsigned ty = 0; ty < ny; ++ty)
-            for (unsigned tx = 0; tx < nx; ++tx) {
-                auto offsets = index.data() + (ty * nx + tx) * packetCount;
-                Bits low{}, high{}, flex{};
-                int trim = bands ? 15 : 0;
-                if (frequency && bands < 3) {
-                    expect((options & 4) && !packets.empty());
-                    Bits *cursors[]{&bits, &low, &high, &flex};
-                    for (unsigned j = 0; j < 4 - bands; ++j) {
-                        if (j == 3 && !offsets[j])
-                            break;
-                        size_t end =
-                            j + 1 < packetCount && offsets[j + 1] > offsets[j] ? offsets[j + 1] : packets.size();
-                        expect(end <= packets.size() && end >= offsets[j] + size_t(4));
-                        auto &reader = *cursors[j];
-                        reader = Bits{packets.subspan(offsets[j], end - offsets[j])};
-                        expect(reader.get(24) == 1);
-                        reader.get(8);
-                        if (reduced || (step == 4 && j == 1))
-                            break;
-                        if (j == 3 && (word & 16))
-                            trim = reader.get(4);
+        // Entropy and prediction restart per tile. For soft boundaries
+        // only, the two inverse overlap filters span tile edges. Interleave
+        // packet readers by row so the filter still needs at most 3 rows.
+        const unsigned stages = reduced ? 0 : filter;
+
+        const unsigned delay = std::max(stages, unsigned(sampling == 1 && !reduced));
+        const bool shared = stages && !(reserved & 8);
+        struct Plane {
+            std::vector<Triple> top;
+            Model luma, chroma;
+            Lowpass lp;
+            Highpass hp;
+            std::vector<Macro> north;
+            Triple prev{}, left{};
+            Macro west{};
+        };
+        struct Packet {
+            Bits dc{}, low{}, high{}, flex{};
+            int trim{};
+            Plane state[2]{};
+        };
+        for (unsigned start = 0; start < ny; start += shared ? ny : 1)
+            for (unsigned first = 0; first < nx; first += shared ? nx : 1) {
+                unsigned last = shared ? nx : first + 1;
+                unsigned end = shared ? ny : start + 1;
+                unsigned cols = xs[last] - xs[first], rows = ys[end] - ys[start];
+                std::vector<Tile> buffer[2];
+                if (image)
+                    for (unsigned p = 0; p < planes; ++p)
+                        buffer[p].resize(cols * (delay + 1));
+                auto lineAt = [&](unsigned p, unsigned i) -> Tile * {
+                    return i < rows ? buffer[p].data() + cols * (i % (delay + 1)) : nullptr;
+                };
+                for (unsigned ty = start; ty < end; ++ty) {
+                    std::vector<Packet> tileRow(last - first);
+                    for (unsigned tx = first; tx < last; ++tx) {
+                        auto offsets = index.data() + (ty * nx + tx) * packetCount;
+                        auto &[bits, low, high, flex, trim, state] = tileRow[tx - first];
+                        trim = bands ? 15 : 0;
+                        if (frequency && bands < 3) {
+                            expect((options & 4) && !packets.empty());
+                            Bits *cursors[]{&bits, &low, &high, &flex};
+                            for (unsigned j = 0; j < 4 - bands; ++j) {
+                                if (j == 3 && !offsets[j])
+                                    break;
+                                size_t end = j + 1 < packetCount && offsets[j + 1] > offsets[j] ? offsets[j + 1]
+                                                                                                : packets.size();
+                                expect(end <= packets.size() && end >= offsets[j] + size_t(4));
+                                auto &reader = *cursors[j];
+                                reader = Bits{packets.subspan(offsets[j], end - offsets[j])};
+                                expect(reader.get(24) == 1);
+                                reader.get(8);
+                                if (reduced || (step == 4 && j == 1))
+                                    break;
+                                if (j == 3 && (word & 16))
+                                    trim = reader.get(4);
+                            }
+                        } else {
+                            expect(offsets[0] < packets.size());
+                            bits = Bits{packets.subspan(offsets[0])};
+                            expect(bits.get(24) == 1);
+                            bits.get(8);
+                            if (!frequency && (word & 16))
+                                trim = bits.get(4);
+                        }
+                        if (image)
+                            for (unsigned k = 0; k < planes; ++k) {
+                                state[k].top.resize(xs[tx + 1] - xs[tx]);
+                                state[k].north.resize(xs[tx + 1] - xs[tx]);
+                            }
                     }
-                } else {
-                    expect(offsets[0] < packets.size());
-                    bits = Bits{packets.subspan(offsets[0])};
-                    expect(bits.get(24) == 1);
-                    bits.get(8);
-                    if (!frequency && (word & 16))
-                        trim = bits.get(4);
-                }
-                if (image) {
-                    unsigned cols = xs[tx + 1] - xs[tx], rows = ys[ty + 1] - ys[ty];
-                    unsigned stages = reduced ? 0 : filter;
-                    struct Plane {
-                        std::vector<Triple> top;
-                        Model luma, chroma;
-                        Lowpass lp;
-                        Highpass hp;
-                        std::vector<Macro> north;
-                        std::vector<Tile> buffer;
-                        Triple prev{}, left{};
-                        Macro west{};
-                    };
-                    Plane state[2]{};
-                    for (unsigned k = 0; k < planes; ++k) {
-                        state[k].top.resize(cols);
-                        state[k].north.resize(cols);
-                        state[k].buffer.resize(cols * (stages + 1));
-                    }
-                    auto lineAt = [&](unsigned plane, unsigned i) -> Tile * {
-                        return i < rows ? state[plane].buffer.data() + cols * (i % (stages + 1)) : nullptr;
-                    };
-                    for (unsigned r = 0; r < rows + stages; ++r) {
-                        unsigned y = r * 16;
-                        for (unsigned x = 0; r < rows && x < cols; ++x) {
-                            for (unsigned plane = 0; plane < planes; ++plane) {
-                                auto &[top, luma, chroma, lp, hp, north, buffer, prev, left, west] = state[plane];
-                                auto &[rgb, scaled, planeBands, scale, lowScale, highScale] = params[plane];
-                                if (!x) {
-                                    prev = {};
-                                    left = {};
-                                    west = {};
-                                }
-                                auto line = lineAt(plane, r);
-                                int code = rgb ? flags(bits) : 4 * int(bits.get(1));
-                                Triple current{luma.decode(bits, code & 4), 0, 0};
-                                if (rgb) {
-                                    current[1] = chroma.decode(bits, code & 2);
-                                    current[2] = chroma.decode(bits, code & 1);
-                                }
-                                bool adapt = x % 16 == 0 || x + 1 == top.size();
-                                luma.update(240 * bool(code & 4), adapt);
-                                chroma.update(120 * (bool(code & 2) + bool(code & 1)), adapt);
-                                auto strength = [&](Triple a) {
-                                    return 2 * std::abs(a[0] - prev[0]) + std::abs(a[1] - prev[1]) +
-                                           std::abs(a[2] - prev[2]);
-                                };
-                                int h = strength(left), v = strength(top[x]);
-                                Triple pixels{};
-                                for (int i = 0; i < 3; ++i) {
-                                    int a = left[i], b = top[x][i];
-                                    current[i] += !y ? a : !x ? b : h * 4 < v ? b : v * 4 < h ? a : (a + b) >> 1;
-                                    auto value = std::int64_t(current[i]) * scale[i];
-                                    expect(std::abs(value) < (1 << 20));
-                                    pixels[i] = int(value);
-                                }
-                                prev = top[x];
-                                top[x] = left = current;
-                                Macro coeff{};
-                                if (!reduced && bands < 3) {
-                                    coeff = lp.read((options & 64) ? low : bits, rgb, x, adapt);
-                                    bool useWest = x && (!y || v * 4 < h);
-                                    bool useNorth = y && (!x || h * 4 < v);
-                                    for (unsigned k = 0; k < 3; ++k)
-                                        for (unsigned i = 1; i <= 3; ++i) {
-                                            if (useWest)
-                                                coeff[k][4 * i] += west[k][4 * i];
-                                            if (useNorth)
-                                                coeff[k][i] += north[x][k][i];
-                                        }
-                                    for (const auto &ch : coeff)
-                                        for (int p : ch)
-                                            expect(std::abs(p) < (1 << 17));
-                                    north[x] = west = coeff;
-                                }
-                                Tile &tile = line[x];
-                                tile = {};
-                                if (step == 1 && bands < 2)
-                                    hp.read(tile, frequency ? high : bits, frequency ? flex : bits, trim, rgb, x, y,
-                                            adapt, coeff, highScale);
-                                for (int k = 0; k < 3; ++k) {
-                                    coeff[k][0] = pixels[k];
-                                    for (int j = 1; j < 16; ++j) {
-                                        auto q = std::int64_t(coeff[k][j]) * lowScale[k];
-                                        expect(std::abs(q) < (1 << 17));
-                                        coeff[k][j] = int(q);
+                    if (!image)
+                        continue;
+                    const unsigned stop = ys[ty + 1] - ys[start] + (ty + 1 == end ? delay : 0);
+                    for (unsigned r = ys[ty] - ys[start]; r < stop; ++r) {
+                        unsigned y = (r + ys[start] - ys[ty]) * 16;
+                        for (unsigned tx = first; r < rows && tx < last; ++tx) {
+                            auto &[bits, low, high, flex, trim, state] = tileRow[tx - first];
+                            for (unsigned x = 0; x < xs[tx + 1] - xs[tx]; ++x) {
+                                for (unsigned plane = 0; plane < planes; ++plane) {
+                                    auto &[top, luma, chroma, lp, hp, north, prev, left, west] = state[plane];
+                                    auto &[rgb, scaled, shift, planeBands, scale, lowScale, highScale] = params[plane];
+                                    if (!x) {
+                                        prev = {};
+                                        left = {};
+                                        west = {};
                                     }
-                                    transform(coeff[k]);
-                                    for (int j = 0; j < (reduced ? 1 : 16); ++j) {
-                                        tile[k][j][0] = coeff[k][j] * (scaled && k ? 2 : 1);
+                                    auto line = lineAt(plane, r) + (xs[tx] - xs[first]);
+                                    unsigned sub = rgb ? sampling : 0;
+                                    int code = rgb ? flags(bits) : 4 * int(bits.get(1));
+                                    Triple current{luma.decode(bits, code & 4), 0, 0};
+                                    if (rgb) {
+                                        current[1] = chroma.decode(bits, code & 2);
+                                        current[2] = chroma.decode(bits, code & 1);
+                                    }
+                                    bool adapt = x % 16 == 0 || x + 1 == top.size();
+                                    luma.update(240 * bool(code & 4), adapt);
+                                    chroma.update(120 * (bool(code & 2) + bool(code & 1)), adapt);
+                                    auto strength = [&](Triple a) {
+                                        return (sub == 1   ? 8
+                                                : sub == 2 ? 4
+                                                           : 2) *
+                                                   std::abs(a[0] - prev[0]) +
+                                               std::abs(a[1] - prev[1]) + std::abs(a[2] - prev[2]);
+                                    };
+                                    int h = strength(left), v = strength(top[x]);
+                                    Triple pixels{};
+                                    for (int i = 0; i < 3; ++i) {
+                                        int a = left[i], b = top[x][i];
+                                        current[i] += !y          ? a
+                                                      : !x        ? b
+                                                      : h * 4 < v ? b
+                                                      : v * 4 < h ? a
+                                                                  : (a + b + (i && sub)) >> 1;
+                                        auto value = std::int64_t(current[i]) * scale[i];
+                                        expect(std::abs(value) < (1 << 20));
+                                        pixels[i] = int(value);
+                                    }
+                                    prev = top[x];
+                                    top[x] = left = current;
+                                    Macro coeff{};
+                                    if (!reduced && bands < 3) {
+                                        coeff = lp.read((options & 64) ? low : bits, rgb, x, adapt, sub);
+                                        bool useWest = x && (!y || v * 4 < h);
+                                        bool useNorth = y && (!x || h * 4 < v);
+                                        if (sub)
+                                            for (unsigned k = 1; k < 3; ++k) {
+                                                auto &p = coeff[k];
+                                                if (useWest)
+                                                    p[2] += west[k][2];
+                                                if (useNorth)
+                                                    p[1] += north[x][k][sub == 1 ? 1 : 5];
+                                                if (sub == 2) {
+                                                    if (useWest) {
+                                                        p[4] += west[k][4];
+                                                        p[6] += west[k][6];
+                                                    }
+                                                    if (useNorth) {
+                                                        p[4] += north[x][k][4];
+                                                        p[5] += p[1];
+                                                    }
+                                                }
+                                            }
+                                        for (unsigned k = 0; k < (sub ? 1 : 3); ++k)
+                                            for (unsigned i = 1; i <= 3; ++i) {
+                                                if (useWest)
+                                                    coeff[k][4 * i] += west[k][4 * i];
+                                                if (useNorth)
+                                                    coeff[k][i] += north[x][k][i];
+                                            }
+                                        for (const auto &ch : coeff)
+                                            for (int p : ch)
+                                                expect(std::abs(p) < (1 << 20));
+                                        north[x] = west = coeff;
+                                    }
+                                    Tile &tile = line[x];
+                                    tile = {};
+                                    if (step == 1 && bands < 2)
+                                        hp.read(tile, frequency ? high : bits, frequency ? flex : bits, trim, rgb, x, y,
+                                                adapt, coeff, highScale, sub);
+                                    for (int k = 0; k < 3; ++k) {
+                                        coeff[k][0] = pixels[k];
+                                        for (int j = 1; j < 16; ++j) {
+                                            auto q = std::int64_t(coeff[k][j]) * lowScale[k];
+                                            expect(std::abs(q) < (1 << 20));
+                                            coeff[k][j] = int(q);
+                                        }
+                                        if (k && sub)
+                                            chromaTransform(coeff[k], sub);
+                                        else
+                                            transform(coeff[k]);
+                                        for (int j = 0; j < (reduced ? 1 : 16); ++j) {
+                                            tile[k][j][0] = coeff[k][j] * (scaled && k ? 2 : 1);
+                                        }
                                     }
                                 }
                             }
@@ -905,8 +1164,11 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                             auto scaled = params[plane].scaled;
                             unsigned i = r;
                             if (stages == 2) {
-                                if (i <= rows)
-                                    overlap<4>(row(i - 1), row(i), cols, rgb ? 3 : 1);
+                                if (i <= rows) {
+                                    overlap<4>(row(i - 1), row(i), cols, rgb && !sampling ? 3 : 1);
+                                    if (rgb && sampling)
+                                        chromaOverlap(row(i - 1), row(i), cols, sampling);
+                                }
                                 if (!i)
                                     continue;
                                 --i;
@@ -914,7 +1176,7 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                             if (auto ready = row(i)) {
                                 for (unsigned x = 0; x < cols; ++x)
                                     for (int k = 0; k < (rgb ? 3 : 1); ++k)
-                                        for (int j = 0; j < (reduced ? 1 : 16); ++j) {
+                                        for (int j = 0; j < (reduced ? 1 : k && sampling ? 4 * int(sampling) : 16); ++j) {
                                             auto &data = ready[x][k][j];
                                             expect(std::abs(data[0]) < (1 << 23));
                                             transform(data);
@@ -923,15 +1185,27 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                                                     expect(std::abs(p) < (1 << 22));
                                         }
                             }
-                            if (stages) {
-                                overlap<16>(row(i - 1), row(i), cols, rgb ? 3 : 1);
+                            unsigned sub = rgb ? sampling : 0;
+                            if (delay) {
+                                if (stages) {
+                                    overlap<16>(row(i - 1), row(i), cols, rgb && !sub ? 3 : 1);
+                                    if (sub == 1)
+                                        overlap<8>(row(i - 1), row(i), cols, 3, 1);
+                                    if (sub == 2)
+                                        overlap<8, 16>(row(i - 1), row(i), cols, 3, 1);
+                                }
                                 if (!i)
                                     continue;
                                 --i;
                             }
+                            const bool fast = !sub && depth == 8 && !params[plane].shift &&
+                                              step == 1 && !alpha && !plane;
+                            auto write = fast ? block<true> : block<false>;
                             for (unsigned x = 0; x < cols; ++x)
-                                block(*image, (xs[tx] + x) * 16 / step, (ys[ty] + i) * 16 / step, row(i)[x], scaled,
-                                      step, alpha || plane, leftMargin / step, topMargin / step);
+                                write(*image, (xs[first] + x) * 16 / step, (ys[start] + i) * 16 / step, row(i)[x],
+                                      scaled, step, alpha || plane, leftMargin / step, topMargin / step, depth,
+                                      params[plane].shift, sub,
+                                      sub == 1 && i + 1 < rows && !reduced ? row(i + 1) + x : nullptr, x + 1 < cols);
                         }
                     }
                 }

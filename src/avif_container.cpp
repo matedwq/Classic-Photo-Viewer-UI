@@ -122,11 +122,21 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
     out.obus=parse_av1_obus(out.data);
     if(preview){
         const auto enhancement=std::find_if(out.obus.begin(),out.obus.end(),[](const auto& o){return o.spatial_id!=0;});
-        if(enhancement==out.obus.end()||enhancement->type!=6||enhancement->spatial_id!=1||
-           enhancement->temporal_id||enhancement+1!=out.obus.end())unsupported("AVIF spatial layer layout");
+        if(enhancement==out.obus.end())unsupported("AVIF missing enhancement");
+        unsigned spatial=0;
+        bool split=false;
+        for(auto it=enhancement;it!=out.obus.end();++it){
+            if(it->temporal_id)unsupported("AVIF temporal enhancement");
+            if(it->type==4&&split&&it->spatial_id==spatial)continue;
+            if((it->type!=6&&it->type!=3)||it->spatial_id!=spatial+1)
+                unsupported("AVIF spatial layer layout");
+            ++spatial;
+            split=it->type==3;
+        }
         out.enhancement.assign(out.data.begin()+enhancement->offset,out.data.end());
         out.data.resize(enhancement->offset);
-        out.obus.pop_back();out.base_preview=true;
+        out.obus.erase(enhancement,out.obus.end());
+        out.base_preview=true;
     }
     unsigned sequence=0;bool frame=false;
     for(const auto& o:out.obus){
@@ -163,7 +173,8 @@ void validate_avif_direct_headers(const AvifPrimary& p,const Av1Sequence& s,cons
     if(p.width!=f.upscaled_width||p.height!=f.height)
         bad("AVIF ispe/visible frame geometry disagreement");
     if((f.render_width!=f.upscaled_width||f.render_height!=f.height)&&
-       !(p.base_preview&&f.render_width==2*p.width&&f.render_height==2*p.height))
+       !(p.base_preview&&f.render_width%p.width==0&&f.render_width/p.width<=8&&
+         f.render_width/p.width*p.height==f.render_height))
         unsupported("AVIF render-size scaling deferred");
     if(!p.pixel_depths.empty()&&(p.pixel_depths.size()!=(s.mono?1u:3u)||
        !std::all_of(p.pixel_depths.begin(),p.pixel_depths.end(),[&](auto d){return d==s.depth;})))

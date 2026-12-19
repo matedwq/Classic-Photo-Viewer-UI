@@ -5,6 +5,7 @@ namespace cpv {
 struct Av1FirstBlock {
     std::vector<unsigned> partition_path;
     unsigned mi_width{},mi_height{},segment{},skip{},lossless{},qindex{};
+    bool skip_mode{};
     int cdef_index{-1};
     std::array<int,4> delta_lf{};
     unsigned skip_count{},segment_count{},delta_q_count{},delta_lf_count{};

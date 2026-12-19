@@ -1,3 +1,4 @@
+#include "jpeg.hpp"
 #include "camera_codec.hpp"
 #include "cr2.hpp"
 #include "dng.hpp"
@@ -1060,5 +1061,56 @@ Image decode_camera_preview(std::span<const std::uint8_t> b,unsigned edge){
     if(half){s.w=s.right=s.width;s.h=s.bottom=s.height;}
     return raw::render(s);
 }
-Image decode_camera(std::span<const std::uint8_t> b){return raw::render(raw::unpack_camera(b));}
+// Only small baseline JPEGs and bounded RGB thumbnails can guide colour.
+// Failure of optional metadata must not prevent sensor rendering.
+static Image camera_guide(const CameraInfo &d) {
+    if (!d.rgb_preview.empty() && d.rgb_width <= 640 && d.rgb_height <= 480) {
+        Image img{d.rgb_width, d.rgb_height, {}};
+        img.pixels.resize(4 * img.width * img.height);
+        for (unsigned y = 0; y < img.height; ++y)
+            for (unsigned x = 0; x < img.width; ++x) {
+                auto p = d.rgb_preview.data() + y * d.rgb_stride + 3 * x;
+                auto dst = img.pixels.data() + 4 * (y * img.width + x);
+                dst[0] = p[2];
+                dst[1] = p[1];
+                dst[2] = p[0];
+                dst[3] = 255;
+            }
+        return img;
+    }
+    auto jpeg = !d.sigma_preview.empty() ? d.sigma_preview : !d.small_preview.empty() ? d.small_preview : d.preview;
+    if (jpeg.size() < 16 || jpeg.size() > 1024 * 1024 || jpeg[0] != 255 || jpeg[1] != 216)
+        return {};
+    for (size_t pos = 2; pos + 10 < jpeg.size();) {
+        if (jpeg[pos++] != 255)
+            break;
+        unsigned mark = jpeg[pos++];
+        auto word = [&](size_t p) { return 256u * jpeg[p] + jpeg[p + 1]; };
+        unsigned length = word(pos);
+        if (length < 2 || length > jpeg.size() - pos)
+            break;
+        if (mark == 192) {
+            unsigned h = word(pos + 3), w = word(pos + 5);
+            if (!h || !w || w > 2048 || h > 2048)
+                break;
+            try {
+                return decode_jpeg_reduced(jpeg, std::max(w, h) > 1024 ? 8 : std::max(w, h) > 512 ? 4 : 2);
+            } catch (const std::runtime_error &) {
+                break;
+            }
+        }
+        if (mark < 224 && mark != 219 && mark != 196)
+            break;
+        pos += length;
+    }
+    return {};
+}
+Image decode_camera(std::span<const std::uint8_t> b) {
+    auto s = raw::unpack_camera(b);
+    if (s.stacked_rgb || s.emerald_gain != 1) {
+        auto guide = camera_guide(camera_info(b));
+        return raw::render(s, &guide);
+    }
+    return raw::render(s);
+}
 }

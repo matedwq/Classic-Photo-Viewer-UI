@@ -135,8 +135,8 @@ Properties select_properties(Context& c,std::uint32_t id,bool opacity,bool grid)
         if(c.display&&!grid&&(box.type==fourcc('l','s','e','l')||box.type==fourcc('a','1','l','x'))){
             auto payload=c.bytes.subspan(box.payload_offset,box.payload_size);
             if(box.type==fourcc('l','s','e','l')){
-                if(payload.size()!=2||payload[0]||payload[1]>1)unsupported("AVIF layer selector");
-            }else if(payload.size()!=7||payload[0])unsupported("AVIF layer index");
+                if(payload.size()!=2||payload[0]||payload[1]>3)unsupported("AVIF layer selector");
+            }else if(!((payload.size()==7&&!payload[0])||(payload.size()==13&&payload[0]==1)))unsupported("AVIF layer index");
             out.preview=true;continue;
         }
         if(deferred_property(box.type))unsupported("AVIF selected presentation/layer property deferred");
@@ -306,11 +306,11 @@ Layer select_layer(Context& c,std::uint32_t id,bool opacity){
                 for(auto& o:stream.obus){
                     auto payload=body.subspan(o.payload_offset,o.payload_size);
                     if(o.type==1)sequence=parse_av1_sequence(payload);
-                    if(o.type!=6||!sequence)continue;
+                    if((o.type!=6&&o.type!=3)||!sequence)continue;
                     const auto frame=parse_av1_frame_prefix(payload,*sequence);
-                    const unsigned factor=props.width==frame.upscaled_width?1:2;
+                    const unsigned factor=props.width/frame.upscaled_width;
                     if(frame.upscaled_width*factor!=props.width||frame.height*factor!=props.height||
-                       (!layer.grid&&factor!=1)||(divisor&&divisor!=factor))unsupported("AVIF base scale");
+                       !factor||factor>8||(divisor&&divisor!=factor))unsupported("AVIF base scale");
                     divisor=factor;
                     coded.item.width=frame.upscaled_width;coded.item.height=frame.height;
                 }
@@ -349,6 +349,11 @@ Layer select_layer(Context& c,std::uint32_t id,bool opacity){
                "AVIF aggregate native plane work budget");
     }
     check_pixi(layer.props,layer.format);
+    if(!layer.grid&&divisor>1){
+        if(geometric(layer.props))unsupported("AVIF transformed layered item");
+        layer.scale=divisor;
+        layer.props.width/=divisor;layer.props.height/=divisor;
+    }
     if(layer.grid){
         if(divisor>1){
             if(layer.layout.width%divisor||layer.layout.height%divisor||geometric(layer.props))
@@ -589,7 +594,7 @@ Av1NativeRaster decode_layer(const Layer& layer,unsigned workers=1,bool upgrade=
     if(!layer.grid){
         const auto& coded=layer.coded.at(layer.id);
         auto raster=upgrade&&!coded.item.enhancement.empty()
-            ?enhanced(coded.item,coded.item.width,coded.item.height):decode_avif_item_raster(coded.item);
+            ?enhanced(coded.item,coded.item.width*layer.scale,coded.item.height*layer.scale):decode_avif_item_raster(coded.item);
         set_color(raster.sequence,coded.color);return raster;
     }
     const auto& first=layer.coded.at(layer.tiles.front());

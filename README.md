@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.1.2
+# Classic Photo Viewer UI 0.1.3
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,20 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.1.3
+
+- Large AVIS timelines retain the compressed source, reference pictures and a single
+  pending frame. Added frame IDs, error-resilient prediction, forced segments,
+  scaled references, nested spatial layers and normal-rate media edits.
+- The JPEG XR reader supports unsigned 16-bit monochrome, RGB and alpha input
+  converted to 8-bit display, selected subsampled streams and soft tile boundaries.
+- SVG/SVGZ adds local use instances, shape clipping in user space, class and ID
+  rules, focal radial gradients, repeating or reflecting gradients and alignment.
+  Scripts, remote resources, general text shaping, masks and filters remain unavailable.
+- On supported SRF and X3F cameras, small previews can calibrate a global color
+  matrix. Full-resolution details come from the sensor. Color and exposure remain
+  approximate. A separate reduced decoding path accelerates Explorer thumbnails.
 
 ### Changes in 0.1.2
 
@@ -53,7 +67,7 @@ previews, size-specific SVG rasterization and indexed JPEG XR bands.
 | SVG, SVGZ | Shapes, paths, transforms, flat paint and the subset described above. Stroke caps, joins and group opacity are approximate. |
 | FITS, FIT, FTS | Uncompressed primary arrays, grayscale or three planes. 8/16/32/64-bit integer and 32/64-bit float. Min/max display stretch. |
 | XBM, XPM | X bitmap and XPM2/3 pixmaps with hexadecimal colors, transparency and selected names. |
-| JXR, WDP, HDP | JPEG XR, 8-bit grayscale or 4:4:4 RGB. DC, LP, HP and flexbits. Spatial and indexed frequency ordering, all three overlap modes and uniform quantizers. No chroma subsampling or cross-tile overlap. Interleaved alpha requires matching bands. For indexed streams large enough for the requested thumbnail, read only DC or DC plus LP at 1/16 or 1/4 size. |
+| JXR, WDP, HDP | JPEG XR, 8/16-bit grayscale or RGB. DC, LP, HP and flexbits. Spatial and indexed frequency ordering, all three overlap modes and uniform quantizers. 4:4:4, co-sited 4:2:0 and 4:2:2, including selected soft tiles. Floating-point and CMYK input remain unsupported. Interleaved alpha requires matching bands. For indexed streams large enough for the requested thumbnail, read only DC or DC plus LP at 1/16 or 1/4 size. |
 
 These additions cover selected variants. No system image codec or external
 converter is needed. HEIF and AVIF editing and re-encoding are out of scope.
@@ -344,9 +358,9 @@ before presentation transforms.
 The viewer plays supported nonfragmented AVIS tracks with synchronized
 alpha, reference frames, compound prediction, overlapped motion compensation
 and local warp. It ignores audio and depth tracks. Limits include 1,024
-samples, 24 Mi pixels across displayed frames and 4 Mi pixels per predictive
-frame. Some forms of predictive resizing, segments forcing prediction, complex edits
-and arbitrary layer graphs remain unsupported. If only a poster or the base layer can be decoded, the viewer
+samples, 512 Mi pixels of playback work and 4 Mi pixels per predictive
+frame. Unsupported cases include multiple temporal layers, rate-changing edits,
+fragmented tracks and arbitrary layer graphs. If only a poster or the base layer can be decoded, the viewer
 labels that representation in the title.
 
 Supported presentation modes include additional layered grids, matrix/TRC
