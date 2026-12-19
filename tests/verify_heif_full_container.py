@@ -228,6 +228,16 @@ try:
     pinned=json.loads((pathlib.Path(__file__).parent/"heif_libheif_r4_baseline.json").read_text())
     assert pinned["run"]==48753678927
     baseline=pinned["cases"];assert len(baseline)==156
+    # Keep all R4 input, raw-sample, geometry and alpha pins. Only the
+    # differential against libheif's RGB changes with BT.2020 display mapping.
+    display=json.loads((pathlib.Path(__file__).parent/"heif_bt2020_display_baseline.json").read_text())
+    assert display["run"]==50484335615 and len(display["cases"])==16
+    for name,changes in display["cases"].items():
+        assert "-m9-" in name and name in baseline
+        fields={"rgb","native_raster_sha256"}
+        if name.startswith("known-colour-direct/"):fields.add("forced_exact_policy")
+        assert set(changes)==fields
+        baseline[name].update(changes)
     for r in rows:
         key=(r["group"],r["file"]);b=baseline["/".join(key)];e=exact[key]
         problems=[]
@@ -269,6 +279,6 @@ passed=sum(r.get("reconciliation",{}).get("status")=="PASS" for r in rows)
 ok=original_gate and not errors and passed==156
 status="PASS_RECONCILIATION" if ok else "FAIL_RECONCILIATION"
 (out/"report.json").write_text(json.dumps(dict(status=status,legacy_raw_status=legacy_status,full_qualification="PENDING",
-    baseline_run=48753678927,exact_independent_cases=passed,errors=errors,summary=summary,cases=rows),indent=2))
+    baseline_run=48753678927,bt2020_display_run=50484335615,exact_independent_cases=passed,errors=errors,summary=summary,cases=rows),indent=2))
 print("HEIF full-container reconciliation:",passed,"/156",status,"legacy raw criterion:",legacy_status,flush=True)
 if not ok:raise SystemExit(1)
