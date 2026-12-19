@@ -30,7 +30,7 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview){
         return p.image();
     }
     if(has_webp_signature(b)){
-        const auto c=parse_webp_for_display(b);
+        const auto c=parse_webp_for_display(b,true);
         if(!c.animated){
             bool partial=false;
             return decode_webp_still_for_display(b,c.frames.front(),partial);

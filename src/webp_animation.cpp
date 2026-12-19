@@ -4,7 +4,7 @@
 #include "heif_parallel.hpp"
 namespace cpv {
 static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming){
-    auto parsed=parse_webp(bytes);
+    auto parsed=streaming?parse_webp_for_display(bytes,true):parse_webp(bytes);
     if(!parsed.animated||parsed.frames.empty())throw std::runtime_error("WebP animation required");
     constexpr std::uint64_t budget=128u*1024u*1024u;
     std::uint64_t retained=0;
@@ -28,13 +28,28 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming)
         }
         return out;
     }
-    unsigned workers=retained>=2*1024*1024&&parsed.frames.size()>=3?3:1;
-    for(const auto& f:parsed.frames)if(std::uint64_t(f.width)*f.height>1024*1024)workers=1;
-    heif_parallel_for(0,parsed.frames.size(),workers,[&](std::size_t i){
+    auto decode=[&](std::size_t i){
         const auto& f=parsed.frames[i];
         out.frames[i]={decode_webp_frame(bytes,f),f.x,f.y,f.duration_ms,
                        f.dispose_background,f.no_blend,f.codec,f.alpha_hint};
-    });
+    };
+    if(parsed.partial){
+        // The last complete ANMF range may itself contain damaged entropy.
+        // Keep the decoded prefix in timeline order. Later frames can depend
+        // on the damaged rectangle, so never skip over it.
+        for(std::size_t i=0;i<parsed.frames.size();++i){
+            try{decode(i);}
+            catch(const std::runtime_error&){
+                if(!i)throw;
+                out.frames.resize(i);
+                break;
+            }
+        }
+        return out;
+    }
+    unsigned workers=retained>=2*1024*1024&&parsed.frames.size()>=3?3:1;
+    for(const auto& f:parsed.frames)if(std::uint64_t(f.width)*f.height>1024*1024)workers=1;
+    heif_parallel_for(0,parsed.frames.size(),workers,decode);
     return out;
 }
 WebpAnimation prepare_webp_playback(std::span<const std::uint8_t> bytes){return prepare(bytes,true);}

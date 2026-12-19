@@ -67,6 +67,7 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
             continue;
         }
         const auto type=box.type;
+        if(preview&&type==fourcc('a','1','o','p')&&box.payload_size==1&&!b[box.payload_offset])continue;
         if(preview&&(type==fourcc('l','s','e','l')||type==fourcc('a','1','l','x')))continue;
         if(type==fourcc('a','1','o','p')||type==fourcc('l','s','e','l')||type==fourcc('a','1','l','x'))
             unsupported("AVIF layer/operating point selection deferred");

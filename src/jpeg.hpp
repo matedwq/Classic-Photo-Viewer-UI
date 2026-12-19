@@ -26,6 +26,7 @@ struct JpegHeaderGaps {
             if (!code || (code>=0xd0 && code<=0xd7)) continue;
             if (marker!=start) {
                 const bool segment=code==0xc0 || code==0xc1 || code==0xc2 || code==0xc4 ||
+                    code==0xc9 || code==0xca || code==0xcc ||
                     code==0xda || code==0xdb || code==0xdd || (code>=0xe0 && code<=0xef) || code==0xfe;
                 if (!segment || bytes.size()-p<2) return false;
                 const unsigned length=unsigned(bytes[p])*256+bytes[p+1];

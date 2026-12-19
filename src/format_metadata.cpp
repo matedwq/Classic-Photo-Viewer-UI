@@ -113,7 +113,7 @@ void jpeg(ImageProperties& p,B b){
         if(m==1||(m>=0xd0&&m<=0xd7))continue;
         auto n=num(b,pos,2);if(n<2||n>b.size()-pos)return;
         auto d=b.subspan(pos+2,n-2);
-        if(m==0xc0||m==0xc1||m==0xc2){++sf;sof=d;}
+        if(m==0xc0||m==0xc1||m==0xc2||m==0xc9||m==0xca){++sf;sof=d;}
         if(m==0xe0&&tag(d,0,std::string_view("JFIF\0",5))){++jf;jfif=d;}
         if(m==0xee&&tag(d,0,"Adobe")){++ad;adobe=d;}
         if(m==0xe2&&tag(d,0,std::string_view("ICC_PROFILE\0",12))){

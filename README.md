@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.1.4
+# Classic Photo Viewer UI 0.1.5
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,27 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.1.5
+
+- Native JPEG adds 8-bit and 12-bit arithmetic sequential and progressive
+  coding and 12-bit Huffman DCT. Display output remains 8-bit per channel.
+  Progressive reconstruction releases coefficients component by component.
+  MPO, Ultra HDR JPEG and JPEG Motion Photo files show the primary still.
+  Additional views, gain-map rendering and video playback are outside this scope.
+- Abbreviated baseline AVI1 frames can use standard JPEG Huffman tables.
+  Thumbnails read odd Exif directory offsets and signed orientation values
+  in the valid range of 1 through 8.
+- Explorer reads the APNG default image without decoding later frames.
+  If playback fails, the viewer can show a labelled poster from intact IDAT.
+  GIF can recover a first image after stray zero padding. Truncated animated
+  WebP can play a prefix of complete frame chunks once as a partial image.
+- Added selected OS/2 and RLE BMP and DIB layouts, AVIF YCgCo variants
+  and SDR primary images in selected gain-map containers.
+- Large DNGs without a usable JPEG preview can produce a reduced thumbnail
+  directly from calibrated sensor samples, subject to a 32 Mi sample limit.
+- Setup and the viewer recognize JIF, JFI, MPO, HIF and AVIFS. HIF and
+  AVIFS use the existing HEIF and AVIF decoders with their profile limits.
 
 ### Changes in 0.1.4
 
@@ -490,7 +511,7 @@ RGB matrix profiles and SDR base-image presentation.
 | JPEG XL | First displayed frame with orientation and alpha. A bounded native decode is resized to the requested thumbnail. |
 | Still AVIF | A suitable direct AV1 thumbnail item through the maintained native item-graph decoder, including its supported alpha and transforms; otherwise bounded native primary decoding. |
 | GIF / animated WebP | The first display frame, including the native canvas and transparency. No animation is played by the thumbnail provider. |
-| APNG | The default image, using the maintained animation parser under a cap on the total retained frame/poster pixels. This path does not claim partial animation decoding. |
+| APNG | Decode the standalone IDAT image without requiring later animation frames. |
 | BMP / PNG / still WebP | Bounded native decoding followed by thumbnail resampling. |
 
 A selected preview must meet the size rules above, fit the
@@ -503,8 +524,8 @@ substituted. Unsupported preview structures leave a bounded primary path where
 one is available.
 
 Thumbnail associations cover the supported families and aliases: `.bmp`,
-`.jpg`, `.jpeg`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
-`.tf8`, `.bigtiff`, `.heic`, `.heif`, `.avif`, `.jxl`, `.dng`, `.cr2`, `.cr3`, `.nef`, `.nrw`, `.arw`,
+`.jpg`, `.jpeg`, `.jif`, `.jfi`, `.mpo`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
+`.tf8`, `.bigtiff`, `.heic`, `.heif`, `.hif`, `.avif`, `.avifs`, `.jxl`, `.dng`, `.cr2`, `.cr3`, `.nef`, `.nrw`, `.arw`,
 `.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.srf`, `.x3f`, `.svg`, `.svgz`, `.psd`, `.psb`, `.exr`, `.hdr`, `.tga`, `.dpx` and `.cin`. An extension association does
 not widen the decoder's supported profiles or permit malformed files.
 
@@ -519,7 +540,7 @@ Thumbnail extraction uses tighter admission limits than full viewing:
 | Coded JPEG, reduced professional or streamed PNG source, or an unselected primary described by metadata | 64 Mi pixels; reduction or a suitable preview must still satisfy the selected-raster limit |
 | Cumulative decode work | 256 Mi pixel work units, including progressive scans and selected item dependencies |
 | Output | Nonzero requested edge capped at 1,024 pixels; no source enlargement |
-| APNG retained images | At most 16 Mi pixels across retained frames and any separate poster; at most 64 frames |
+| APNG default image | At most 16 Mi pixels. |
 | Per-host requests | Two active decoding threads, eight queued waiters and a five-second queue timeout |
 | Cancellation/deadline | Cooperative checks, with a 15-second deadline from the COM request's entry |
 

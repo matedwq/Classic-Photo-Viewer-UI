@@ -83,7 +83,7 @@ struct Parser {
         if(!f.image.size)fail("WebP missing frame image");
         return f;
     }
-    WebpContainer run(bool display=false){
+    WebpContainer run(bool display=false,bool allowPartialAnimation=false){
         if(b.size()>limit||!has_webp_signature(b))fail("WebP RIFF size/signature");
         const auto declared=le(b,4,4);
         if(declared<4||(declared&1))fail("WebP RIFF size/signature");
@@ -93,12 +93,21 @@ struct Parser {
         const bool shortFile=declared>b.size()-8;
         const bool shortLossless=shortFile&&display&&b.size()>=26&&tag(b,12,"VP8L")&&
             12ull+le(b,16,4)+(le(b,16,4)&1)==declared;
-        if(shortFile&&!shortLossless&&(!display||declared!=b.size()-7||!tag(b,12,"VP8 ")))
+        const bool shortAnimation=display&&allowPartialAnimation&&shortFile&&declared<=limit-8&&
+            b.size()>=30&&tag(b,12,"VP8X")&&le(b,16,4)==10&&(b[20]&2);
+        if(shortFile&&!shortAnimation&&!shortLossless&&(!display||declared!=b.size()-7||!tag(b,12,"VP8 ")))
             fail("WebP RIFF size/signature");
         if(!shortFile)b=b.first(8+declared);
         WebpContainer out;WebpFrame still;bool anim=false,seen_image=false;
         std::uint8_t flags=0;std::size_t p=12;
         while(p<b.size()){
+            // Do not resynchronize inside a damaged frame. Only retain the
+            // consecutive prefix validated by next(), frame() and image().
+            if(shortAnimation&&seen_image){
+                if(b.size()-p<8)break;
+                const std::uint64_t n=le(b,p+4,4);
+                if(n+(n&1)>b.size()-p-8)break;
+            }
             Chunk c;
             if(display&&p==12&&tag(b,p,"VP8X")&&b.size()>=38&&le(b,p+4,4)==8&&
                b[20]==16&&tag(b,30,"ALPH")){
@@ -155,6 +164,11 @@ struct Parser {
             // Unknown chunks are skipped only after checked size and padding.
         }
         if(!seen_image)fail("WebP missing image");
+        if(shortAnimation){
+            out.partial=true;out.loop_count=1;
+            if(!out.exif)flags&=0xf7;
+            if(!out.xmp)flags&=0xfb;
+        }
         if(out.extended){
             if(bool(flags&32)!=out.icc.has_value()||bool(flags&8)!=out.exif.has_value()||
                bool(flags&4)!=out.xmp.has_value()||out.animated!=anim)fail("WebP VP8X feature mismatch");
@@ -172,6 +186,6 @@ struct Parser {
 bool has_webp_signature(std::span<const std::uint8_t> b) noexcept{
     return b.size()>=12&&tag(b,0,"RIFF")&&tag(b,8,"WEBP");
 }
-WebpContainer parse_webp_for_display(std::span<const std::uint8_t> b){return Parser{b}.run(true);}
+WebpContainer parse_webp_for_display(std::span<const std::uint8_t> b,bool partial){return Parser{b}.run(true,partial);}
 WebpContainer parse_webp(std::span<const std::uint8_t> b){return Parser{b}.run();}
 }
