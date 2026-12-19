@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — development
 
+## 0.1.7 Stable — 2026-12-19
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.7) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/a40e78159749ea114203d0da0a94798b9188b63b7eaa6313057c8ea02528dcc9)
+
+JPEG XL profiles, animation, progressive resolution and faster decoding.
+JPEG XR ink conversion, quantization, transparency and sparse transforms.
+[Tests, performance and limitations](docs/P5_7_NATIVE_JXL_JXR.md) · [Development roadmap](docs/ROADMAP_0.1.5-0.3.0.md)
+
 ## 0.1.6 Stable — 2026-12-19
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.6) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/c400310de79b823f846c746a224734f58fc74fc0cc7dbfb5393679d1aee633e0)

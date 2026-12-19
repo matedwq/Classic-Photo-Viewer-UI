@@ -1,52 +1,52 @@
 {
   "schema": 1,
-  "stage": "P5.6",
-  "version": "0.1.6",
+  "stage": "P5.7",
+  "version": "0.1.7",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.1.5",
-    "stable_commit": "16c48a75850707e36eea8464743852b9e9d520edb198a68bac5592bd684bb925",
-    "full_run": 50468474745,
-    "publication_run": 50477178255
+    "version": "0.1.6",
+    "stable_commit": "c400310de79b823f846c746a224734f58fc74fc0cc7dbfb5393679d1aee633e0",
+    "full_run": 50487823036,
+    "publication_run": 50495145791
   },
-  "scope": "Native HEIF intra images and sequences, HEVC sampling, overlays, HDR to SDR, linked thumbnails",
-  "focused_revision": "c314cb313938aed539414056ae18aa816a9492d057a084a0787ab25893f00f0a",
-  "focused_run": 50487823052,
+  "scope": "JPEG XL display, animation and thumbnails, JPEG XR inks, alpha, quantization and transforms",
+  "focused_revision": "4049493a98c922d928012b5b7b778e9c06f15be562106b70b826685f6f24ceaa",
+  "focused_run": 50505325998,
   "focused_status": "PASS",
-  "upgrade_run": 50487823056,
-  "full_revision": "c314cb313938aed539414056ae18aa816a9492d057a084a0787ab25893f00f0a",
-  "full_run": 50487823036,
-  "independent_audit_run": 50495004320,
-  "publication_run": 50495145791,
-  "stable_commit": "c400310de79b823f846c746a224734f58fc74fc0cc7dbfb5393679d1aee633e0",
-  "stable_tree": "f9af768c58139eeffbb18a7095c8cf4b199490147664a2e260b2f1c7b2e897da",
-  "source_manifest_sha256": "4026fa59aa1d681b4d74d93eda8670a2de2312a71ea86072e28f836df273d7f9",
-  "source_files": 381,
+  "upgrade_run": 50505325957,
+  "full_revision": "4049493a98c922d928012b5b7b778e9c06f15be562106b70b826685f6f24ceaa",
+  "full_run": 50505325991,
+  "independent_audit_run": 50515255215,
+  "publication_run": 50515420123,
+  "stable_commit": "a40e78159749ea114203d0da0a94798b9188b63b7eaa6313057c8ea02528dcc9",
+  "stable_tree": "cea74bd05df65b308c3eb6d0faea83101fd367c135280e39b24831bb727d3f98",
+  "source_manifest_sha256": "d3a50929ae86fca6e792101aa23473edc8da8a579ac02f2dcc35420373fea56e",
+  "source_files": 383,
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.1.6-windows-x64.dll",
-      "bytes": 2262528,
-      "sha256": "ef4ad14f546b4247874487961843f644de7d1da4c6d743baf58fc1897933fe07"
+      "name": "ClassicPhotoThumbnail-0.1.7-windows-x64.dll",
+      "bytes": 2355200,
+      "sha256": "4d80e2125fc9ef5084e2297498df8a00dcf5c064c6d6e8008fc39ff0e8a0bc31"
     },
     {
-      "name": "ClassicPhotoViewer-0.1.6-source.zip",
-      "bytes": 1102006,
-      "sha256": "e6728242ba8a737804c4c393dea8ed7fce82eab8f0349c34225c98b5e8ff267a"
+      "name": "ClassicPhotoViewer-0.1.7-source.zip",
+      "bytes": 1122870,
+      "sha256": "4f652bb635facb85058f6729189f0af2fde423a8781d493d9986cc604bd98ac6"
     },
     {
-      "name": "ClassicPhotoViewer-0.1.6-windows-x64.exe",
-      "bytes": 3957248,
-      "sha256": "d4a4930da1e0b27e0b57dab223283520cdc8eabe64a1a3075e790ed40365c1df"
+      "name": "ClassicPhotoViewer-0.1.7-windows-x64.exe",
+      "bytes": 4050432,
+      "sha256": "0cbfce68cfc03c4b308264e320ba5b008ce1531262b3e1aa94a4532be6329259"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 7683584,
-      "sha256": "11c5e7be790609cfeecfadf4628c7ddfeb1bc38c2445e5f0c280b40ef86407b9"
+      "bytes": 7869440,
+      "sha256": "c75eb8c722188a31c0972edbe74a4171d0d2cdf8f06ed7dcd2ecdd0ddac7fe57"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 413,
-      "sha256": "bfa167ee5f94de07e18ff3d7e78888998ef93ebb123cf42c561f8c5ccdf001fa"
+      "sha256": "1c77204e01c303d51a682a8d2ba1c83ee87e3c0b58756509185fe76f1fdcad11"
     }
   ],
   "jpeg_padding": {
@@ -61,8 +61,8 @@
     "outcomes_matched": 2736,
     "totals": {
       "files": 2736,
-      "decoded": 2461,
-      "thumbnails": 2458,
+      "decoded": 2528,
+      "thumbnails": 2525,
       "preview": 8,
       "poster": 19,
       "frames": 12123,
@@ -163,8 +163,8 @@
       },
       "jxl": {
         "files": 100,
-        "decoded": 24,
-        "thumbnails": 24
+        "decoded": 91,
+        "thumbnails": 91
       },
       "bmp": {
         "files": 100,
@@ -203,70 +203,70 @@
       "originals": 164,
       "displayed": 152,
       "thumbnails": 162,
-      "display_median_us": 122.0,
-      "display_p90_us": 1339,
-      "thumbnail_median_us": 206.0,
-      "thumbnail_p90_us": 808
+      "display_median_us": 91.5,
+      "display_p90_us": 1018,
+      "thumbnail_median_us": 168.0,
+      "thumbnail_p90_us": 761
     },
     "psb": {
       "files": 150,
       "originals": 50,
       "displayed": 142,
       "thumbnails": 144,
-      "display_median_us": 2617.5,
-      "display_p90_us": 5379,
-      "thumbnail_median_us": 2756.0,
-      "thumbnail_p90_us": 5369
+      "display_median_us": 2491.5,
+      "display_p90_us": 4563,
+      "thumbnail_median_us": 2667.0,
+      "thumbnail_p90_us": 4984
     },
     "exr": {
       "files": 252,
       "originals": 252,
       "displayed": 173,
       "thumbnails": 173,
-      "display_median_us": 2352,
-      "display_p90_us": 27839,
-      "thumbnail_median_us": 1128,
-      "thumbnail_p90_us": 18005
+      "display_median_us": 2367,
+      "display_p90_us": 27346,
+      "thumbnail_median_us": 1057,
+      "thumbnail_p90_us": 19453
     },
     "hdr": {
       "files": 115,
       "originals": 115,
       "displayed": 115,
       "thumbnails": 115,
-      "display_median_us": 9040,
-      "display_p90_us": 13119,
-      "thumbnail_median_us": 3391,
-      "thumbnail_p90_us": 5282
+      "display_median_us": 9294,
+      "display_p90_us": 13445,
+      "thumbnail_median_us": 3453,
+      "thumbnail_p90_us": 5034
     },
     "tga": {
       "files": 169,
       "originals": 69,
       "displayed": 167,
       "thumbnails": 167,
-      "display_median_us": 653,
-      "display_p90_us": 1112,
-      "thumbnail_median_us": 1162,
-      "thumbnail_p90_us": 1793
+      "display_median_us": 649,
+      "display_p90_us": 1316,
+      "thumbnail_median_us": 1244,
+      "thumbnail_p90_us": 2026
     },
     "dpx": {
       "files": 113,
       "originals": 13,
       "displayed": 109,
       "thumbnails": 109,
-      "display_median_us": 1958,
-      "display_p90_us": 4156,
-      "thumbnail_median_us": 2710,
-      "thumbnail_p90_us": 4510
+      "display_median_us": 2280,
+      "display_p90_us": 4053,
+      "thumbnail_median_us": 2841,
+      "thumbnail_p90_us": 4326
     },
     "cin": {
       "files": 108,
       "originals": 8,
       "displayed": 105,
       "thumbnails": 105,
-      "display_median_us": 4827,
-      "display_p90_us": 5918,
-      "thumbnail_median_us": 3583,
-      "thumbnail_p90_us": 4272
+      "display_median_us": 4667,
+      "display_p90_us": 6321,
+      "thumbnail_median_us": 3623,
+      "thumbnail_p90_us": 4776
     }
   },
   "sensor_replay": {
@@ -295,213 +295,199 @@
     "played": 9,
     "frames": 124
   },
-  "synthetic_jpeg_xr": 1200,
+  "synthetic_jpeg_xr": 1300,
   "synthetic_avif_animations": 313,
   "native_benchmarks": {
-    "rounds": 12,
-    "unit": "microseconds",
-    "statistic": "per-file median, arithmetic mean across files",
-    "groups": {
-      "embedded": {
-        "sha256": [
-          "e760c80eed310e4f27c092d5487693ca8e104e7cc01d25ba4828deb28f679676",
-          "d4ca85af55743c187b0be95b8c3a008108b146a910ac0fa1f05332ead05cd62a",
-          "6db4328db2fc693ab60e230abb5f97689e6b16e576461a359c1407f7e9654e38",
-          "e69347a78fed3691d50cba3d9a95f15f076752f0bd42cea1effe1128e82ed37f",
-          "426fda5df7a70d3d0072e0d655dd5ff85a33384d74641e4c0d14035a614c3b3a",
-          "ecab48ce22337ec0416f863c0ad7a458a61f920110058e1c74df69f4dc110a08"
-        ],
-        "viewer": {
-          "0.1.5": {
-            "us": [
-              324031.0,
-              516063.0,
-              533948.0,
-              372678.0,
-              291100.5,
-              284585.5
-            ],
-            "mean_us": 387067.67
-          },
-          "0.1.6": {
-            "us": [
-              325402.0,
-              481400.0,
-              516362.0,
-              406090.5,
-              282499.0,
-              263363.5
-            ],
-            "mean_us": 379186.17
-          }
-        },
-        "thumbnail256": {
-          "0.1.5": {
-            "us": [
-              9140.0,
-              12710.5,
-              12956.5,
-              12396.5,
-              10968.0,
-              10286.5
-            ],
-            "mean_us": 11409.67
-          },
-          "0.1.6": {
-            "us": [
-              8738.5,
-              10478.0,
-              10425.0,
-              10515.0,
-              10382.5,
-              9742.0
-            ],
-            "mean_us": 10046.83
-          }
-        }
+    "rounds": 6,
+    "measurements": {
+      "JXR": {
+        "files": 80,
+        "differences": [],
+        "mean_p95_max": [
+          [
+            647.97,
+            2507.5,
+            4337.5
+          ],
+          [
+            644.36,
+            2732.5,
+            4356.5
+          ],
+          [
+            13856.8,
+            13948.0,
+            13948.0
+          ],
+          [
+            616.72,
+            2486.0,
+            4705.0
+          ],
+          [
+            619.13,
+            2689.0,
+            3772.5
+          ],
+          [
+            13856.8,
+            13948.0,
+            13948.0
+          ]
+        ]
       },
-      "primary": {
-        "sha256": [
-          "ddb32064b1f0357098cd332b51b1a15f687a5156877b79a847ad0235379ebfe7",
-          "2a44295e8b115fe578aaea4563ae1f00cfccfaa92427c8d9d4cc9e600ebe33c1",
-          "cb5c7d9131931df4abd9bfe1c3de47617b68d1fae54a1c367fc5981ffea6aeed",
-          "ef941d328072a2df034adb3c3b46f41117606bfc8fcc100dff975d31f55ec028",
-          "8ab7945a2364fdbf3ecf2815bc1a3d8ee0e80aa1bbbc8c9106e8dced599d5d56"
-        ],
-        "viewer": {
-          "0.1.5": {
-            "us": [
-              363647.0,
-              352793.0,
-              119934.0,
-              134485.0,
-              71160.0
-            ],
-            "mean_us": 208403.8
-          },
-          "0.1.6": {
-            "us": [
-              363465.0,
-              345232.0,
-              112959.0,
-              135038.0,
-              65899.5
-            ],
-            "mean_us": 204518.7
-          }
-        },
-        "thumbnail256": {
-          "0.1.5": {
-            "us": [
-              704704.0,
-              645033.5,
-              200242.0,
-              253121.5,
-              77356.0
-            ],
-            "mean_us": 376091.4
-          },
-          "0.1.6": {
-            "us": [
-              714642.5,
-              627709.5,
-              204438.5,
-              254876.0,
-              75336.5
-            ],
-            "mean_us": 375400.6
-          }
-        }
+      "JXR8": {
+        "files": 3,
+        "differences": [],
+        "mean_p95_max": [
+          [
+            47771.0,
+            56209.0,
+            56209.0
+          ],
+          [
+            19851.67,
+            21097.0,
+            21097.0
+          ],
+          [
+            15908.0,
+            16888.0,
+            16888.0
+          ],
+          [
+            46946.5,
+            56186.5,
+            56186.5
+          ],
+          [
+            17203.67,
+            17973.5,
+            17973.5
+          ],
+          [
+            15908.0,
+            16888.0,
+            16888.0
+          ]
+        ]
       },
-      "both": {
-        "sha256": [
-          "e760c80eed310e4f27c092d5487693ca8e104e7cc01d25ba4828deb28f679676",
-          "d4ca85af55743c187b0be95b8c3a008108b146a910ac0fa1f05332ead05cd62a",
-          "6db4328db2fc693ab60e230abb5f97689e6b16e576461a359c1407f7e9654e38",
-          "e69347a78fed3691d50cba3d9a95f15f076752f0bd42cea1effe1128e82ed37f",
-          "426fda5df7a70d3d0072e0d655dd5ff85a33384d74641e4c0d14035a614c3b3a",
-          "ecab48ce22337ec0416f863c0ad7a458a61f920110058e1c74df69f4dc110a08",
-          "ddb32064b1f0357098cd332b51b1a15f687a5156877b79a847ad0235379ebfe7",
-          "2a44295e8b115fe578aaea4563ae1f00cfccfaa92427c8d9d4cc9e600ebe33c1",
-          "cb5c7d9131931df4abd9bfe1c3de47617b68d1fae54a1c367fc5981ffea6aeed",
-          "ef941d328072a2df034adb3c3b46f41117606bfc8fcc100dff975d31f55ec028",
-          "8ab7945a2364fdbf3ecf2815bc1a3d8ee0e80aa1bbbc8c9106e8dced599d5d56"
-        ],
-        "viewer": {
-          "0.1.5": {
-            "us": [
-              324031.0,
-              516063.0,
-              533948.0,
-              372678.0,
-              291100.5,
-              284585.5,
-              363647.0,
-              352793.0,
-              119934.0,
-              134485.0,
-              71160.0
-            ],
-            "mean_us": 305856.82
-          },
-          "0.1.6": {
-            "us": [
-              325402.0,
-              481400.0,
-              516362.0,
-              406090.5,
-              282499.0,
-              263363.5,
-              363465.0,
-              345232.0,
-              112959.0,
-              135038.0,
-              65899.5
-            ],
-            "mean_us": 299791.86
-          }
-        },
-        "thumbnail256": {
-          "0.1.5": {
-            "us": [
-              9140.0,
-              12710.5,
-              12956.5,
-              12396.5,
-              10968.0,
-              10286.5,
-              704704.0,
-              645033.5,
-              200242.0,
-              253121.5,
-              77356.0
-            ],
-            "mean_us": 177174.09
-          },
-          "0.1.6": {
-            "us": [
-              8738.5,
-              10478.0,
-              10425.0,
-              10515.0,
-              10382.5,
-              9742.0,
-              714642.5,
-              627709.5,
-              204438.5,
-              254876.0,
-              75336.5
-            ],
-            "mean_us": 176116.73
-          }
-        }
+      "JXR16": {
+        "files": 3,
+        "differences": [],
+        "mean_p95_max": [
+          [
+            99536.33,
+            107911.5,
+            107911.5
+          ],
+          [
+            23540.33,
+            24901.5,
+            24901.5
+          ],
+          [
+            16888.0,
+            16888.0,
+            16888.0
+          ],
+          [
+            74897.33,
+            85513.5,
+            85513.5
+          ],
+          [
+            18805.17,
+            20174.5,
+            20174.5
+          ],
+          [
+            16888.0,
+            16888.0,
+            16888.0
+          ]
+        ]
+      },
+      "JXL": {
+        "files": 24,
+        "differences": [],
+        "mean_p95_max": [
+          [
+            443619.94,
+            1206387.5,
+            1281514.0
+          ],
+          [
+            426462.02,
+            1135246.0,
+            1189039.5
+          ],
+          [
+            73986.08,
+            134584.0,
+            156004.0
+          ],
+          [
+            200539.1,
+            507497.0,
+            898236.0
+          ],
+          [
+            182483.94,
+            414485.0,
+            813235.0
+          ],
+          [
+            74356.75,
+            135208.0,
+            156410.0
+          ]
+        ]
+      },
+      "preview": {
+        "files": 2,
+        "differences": [],
+        "mean_p95_max": [
+          [
+            762617.25,
+            1299652.5,
+            1299652.5
+          ],
+          [
+            35837.25,
+            45341.5,
+            45341.5
+          ],
+          [
+            183188.0,
+            273458.0,
+            273458.0
+          ]
+        ]
+      },
+      "spline": {
+        "files": 1,
+        "differences": [],
+        "mean_p95_max": [
+          [
+            1975470.0,
+            1975470.0,
+            1975470.0
+          ],
+          [
+            1880179.0,
+            1880179.0,
+            1880179.0
+          ],
+          [
+            155030.0,
+            155030.0,
+            155030.0
+          ]
+        ]
       }
     },
-    "linked_read_counts": {
-      "files": 13,
-      "before": 35008381,
-      "after": 894882
-    }
+    "units": "mean, nearest-rank p95 and maximum of per-file medians. Each triple of metrics is display us, 256px thumbnail us, peak RSS KiB. Paired sets list 0.1.6 then 0.1.7. Preview and spline only list 0.1.7."
   },
   "jpeg_coding": {
     "groups": 144,
@@ -518,16 +504,29 @@
       256
     ]
   },
+  "jpeg_xl": {
+    "survey": 100,
+    "opened": 91,
+    "thumbnails": 91,
+    "previous_opened": 24,
+    "previous_thumbnails": 24,
+    "reference_files": 75,
+    "reference_frames": 79,
+    "icc_exact": 35,
+    "invalid_reference_inputs": 9,
+    "unsupported_valid": 0
+  },
   "heif_checks": {
     "survey": 187,
     "opened": 169,
     "thumbnails": 167,
-    "previous_opened": 38,
-    "previous_thumbnails": 39,
-    "exact_yuv_public": 161,
-    "exact_yuv_generated": 30,
     "seekable_pixel_comparisons": 57,
     "independent_sequences": 6,
     "frames_in_first_play": 53
+  },
+  "jpeg_xr_parity": {
+    "transforms": 1000000,
+    "bgra_tiles": 8192,
+    "cmyka": 100
   }
 }
