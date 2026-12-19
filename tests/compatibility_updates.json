@@ -29,6 +29,18 @@
       "HEIF:bmff-native-primary"
     ]
   },
+  "03cc3cdb3c9957a1c2a1b802bd005467a07a7bd9b7adeb603a3f23bbf44eda25": {
+    "result": [
+      "!JPEG XL oversubscribed lengths",
+      "!JPEG XL oversubscribed lengths"
+    ]
+  },
+  "0425d1453e3abd078b46aea07266e05ea090edce6ebd5a0461238cc2635f6796": {
+    "result": [
+      "60x105",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "0443f241d7ad943a375bfb8526320e7a1862069dbcacb94ff8605678f77b9190": {
     "result": [
       "2048x858",
@@ -77,10 +89,28 @@
       "WebP:webp-first-frame"
     ]
   },
+  "08fde5e7c0f6026621257ebcda9699bf3939170a00cb457ddd3a0a5553a12abb": {
+    "result": [
+      "3x3",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "0955c0576f2eb214482afb118248e263c4a1aeb67dfcedb002b7fe3e3a62ada0": {
+    "result": [
+      "256x128",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "0a0abfd81b3a34fa513ac8ed24c809275160d65b07e892c2eb4353b77c535a31": {
     "result": [
       "5760x3840",
       "CR3:camera-jpeg-preview"
+    ]
+  },
+  "0a7f6d78784a55b12c22e48aadba107afbcb0118836477fecdce904322223475": {
+    "result": [
+      "3x3",
+      "JPEG XL:jxl-native"
     ]
   },
   "0a8a43e60098bca790d50f119c8744c788300b6184051f765c54fae9d554694d": {
@@ -185,6 +215,12 @@
       "GIF:gif-first-frame"
     ]
   },
+  "1b425b6278681c823885a185bca09c05ffe80cf0b98d8ceef347d79a2908f314": {
+    "result": [
+      "96x96",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "1cee7deb661e45101ab3ca6c4240d24ed949b167ed423703fca15c09dd8ec176": {
     "result": [
       "5220x3912",
@@ -215,10 +251,28 @@
       "!invalid or oversized zlib/DEFLATE stream"
     ]
   },
+  "20b5cb81ca3ca781525d8d91848712ce817a5a1432809fbdb7085624ba6217fb": {
+    "result": [
+      "60x105",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "20cddadc3fdbae331a912dba0d14e6326008094d7a16d006961ccdeac2bc9950": {
+    "result": [
+      "500x606",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "2190b2d35dfd9a5a8d182854edb5ff522a6a041feb7d14ccaab12617bc8a73c9": {
     "result": [
       "5040x3384",
       "DNG:dng-sensor-reduced"
+    ]
+  },
+  "2366ff19fda931a3b46558285630213175c4cce81d0588b02771f1b3d1c7f73d": {
+    "result": [
+      "64x64",
+      "JPEG XL:jxl-native"
     ]
   },
   "23990f6493467f13a313c629dec3c98a6560b85dbfbb11bfb2ab8a6bc9850bbf": {
@@ -375,6 +429,18 @@
       "PNG:apng-default-bounded"
     ]
   },
+  "3459e7b2a0ed43bd4d04a6c8616e4e7eccd3fb062858649e217973d020230c0d": {
+    "result": [
+      "2048x2048",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "346cc92b55864b0efb9f85cdddd02b586473ff18b03718e5a02fa03cb3e86844": {
+    "result": [
+      "200x200",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "35109fc20a849026c43c47674902431ef5a2d54b09b616995263dc75df17912f": {
     "result": [
       "8280x6208",
@@ -391,6 +457,12 @@
     "result": [
       "1280x720",
       "HEIF:bmff-native-primary"
+    ]
+  },
+  "35a13d365f5eb88c3249afe073b7d8b0174d74e38f7edaa8805ca8ab46a59ab4": {
+    "result": [
+      "480x360",
+      "JPEG XL:jxl-native"
     ]
   },
   "35a82540cca9d9b38f7d6e3f304a0006696f5a9f20874d544be7ad63f6e105e6": {
@@ -465,6 +537,12 @@
       "HEIF:bmff-native-primary"
     ]
   },
+  "3d8d3847ba40844b1d829366065261f34cc4b4acc3d9006342c64127c1052a3e": {
+    "result": [
+      "1600x1096",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "3ec19bfa2bd9852cc735320dde4fa7047b14aca8281f3fbc1ad5fa3ad8215d6b": {
     "result": [
       "128x128",
@@ -506,6 +584,12 @@
       "HEIF:bmff-native-primary"
     ]
   },
+  "41ceaea54257d7cb103b45c24b730d1dfced634d75e7fdf22019c06d3ff5b834": {
+    "result": [
+      "96x96",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "433057d6ee4faf13490fd616921889eabd7194e9e1bea9748be7e941d880255e": {
     "result": [
       "300x300",
@@ -542,6 +626,12 @@
       "HEIF:bmff-native-primary"
     ]
   },
+  "47bf0228d29561a76253056da9c9ddf395e5d994dd04697bc230bb4e19004689": {
+    "result": [
+      "2268x1512",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "4b2ce727f093944975f143ba2b39c4c64511b766d94552f8d51a755916e7f983": {
     "result": [
       "451x461",
@@ -564,6 +654,12 @@
     "result": [
       "96x96",
       "HEIF:bmff-native-primary"
+    ]
+  },
+  "4d79fc3cadfce6708a43a756d97b4760b8c9ae2e9f58c3e705abda67520efcec": {
+    "result": [
+      "96x96",
+      "JPEG XL:jxl-native"
     ]
   },
   "4d9e131a9e896625348b374605d4b65d62b64178d31c938b5302fb704c2a2042": {
@@ -662,6 +758,12 @@
       "AVIF:bmff-native-primary"
     ]
   },
+  "5c25ba126e6fb3536a12ca191b92f1c3be86ee74683688ed56c94804db5d2e16": {
+    "result": [
+      "500x606",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "5c3376fe13a98baca43e8646c0bca572910ac9a4b004ca1fd93db9f576962c5c": {
     "result": [
       "10x20",
@@ -674,10 +776,28 @@
       "PNG:apng-default-bounded"
     ]
   },
+  "5e0d4da7f9832315f130b71eba72d4b386193cbae8ba969b881c36124a4527e6": {
+    "result": [
+      "96x96",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "60ffa59dd007aea3bb596cfb03853b3dad490b1ffd10471ad4fe1901ec819907": {
     "result": [
       "128x128",
       "AVIF:bmff-native-primary"
+    ]
+  },
+  "613e1142124cb8ce4b1673fa405762dce18c3d8223a86dc450edec15b196fdc0": {
+    "result": [
+      "8x8",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "61ae52b5851ab2e156aec1d22502e8e1ec0cdf6bc0d6a3956ac6d7d6d2969d5e": {
+    "result": [
+      "!Truncated JPEG XL bits",
+      "!Truncated JPEG XL bits"
     ]
   },
   "624f3bfe78b6bd75e9e12fe9b36c6132e3effaf82aa2a443f1b2a207a7d3561b": {
@@ -715,6 +835,18 @@
       "!HEVC multilayer VPS unsupported"
     ]
   },
+  "660ad0b9c5b6cd0a72f77ba37f60eb6a78dbc18daaa8eeb002aef5488d132d46": {
+    "result": [
+      "256x256",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "6617480923e1fdef555e165a1e7df9ca648068dd0bdbc41a22c0e4213392d834": {
+    "result": [
+      "924x1386",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "6625d8a5f13390134c808ac3a86f7c2f293400f2efc381383502b2910415ebc1": {
     "result": [
       "1280x720",
@@ -743,6 +875,18 @@
     "result": [
       "3024x4032",
       "AVIF:bmff-native-primary"
+    ]
+  },
+  "68b038910a551c87b49ea4893ba4455992e71ee8411a7f73ffe9a8ac17d0f804": {
+    "result": [
+      "!Invalid JPEG XL split",
+      "!Invalid JPEG XL split"
+    ]
+  },
+  "69d2f377330abc31acb28feb604b3f20df6bc52a11db19c4823c9a15399df8bd": {
+    "result": [
+      "2268x1512",
+      "JPEG XL:jxl-native"
     ]
   },
   "6a185aa94b513d966ccadde95671dfee8b1ddb9c45ec312752b830ec726d0f4d": {
@@ -775,6 +919,12 @@
       "HEIF:heif-thumbnail-item"
     ]
   },
+  "6df934e61b07779626988daa0c4a9f05f89e6142a030f915e8b8ea52c37b3fe2": {
+    "result": [
+      "128x128",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "6f06c9fb62908bff0165dcbd3e51b143cc80619f46b41b382f8cf6e634b009bd": {
     "result": [
       "1280x720",
@@ -803,6 +953,12 @@
     "result": [
       "479x159",
       "HEIF:bmff-native-primary"
+    ]
+  },
+  "72212ad74233609215e21005815dbb38d26ae58c7f2b13f635f44050a554895a": {
+    "result": [
+      "96x96",
+      "JPEG XL:jxl-native"
     ]
   },
   "73a68c3d6daad7b8298db975a00f02bca46b6c3f292eac09d3c1443d2006fab2": {
@@ -839,6 +995,12 @@
     "result": [
       "2560x1440",
       "HEIF:bmff-native-primary"
+    ]
+  },
+  "78fbbba852e99946d187dcf0bcbd7fb0e7c22be2f0852523aaae6ed91e7e3c39": {
+    "result": [
+      "200x200",
+      "JPEG XL:jxl-native"
     ]
   },
   "7919049d367eedb7c965e170309d6759660ddbfd4bb1aef9496f9d66e314846a": {
@@ -881,6 +1043,12 @@
     "result": [
       "!invalid or unsupported GIF",
       "!invalid or unsupported GIF"
+    ]
+  },
+  "7b758f1ebf60f602959dc7b7c7a4a0920ed02512e59a3e86e7ea526535d5bc71": {
+    "result": [
+      "8x8",
+      "JPEG XL:jxl-native"
     ]
   },
   "7baf5a4e786fa381ac3e7675fd8245c886dadd4ef5c006bccfc6ac7f901a39f5": {
@@ -1009,6 +1177,18 @@
       "HEIF:heif-track-poster"
     ]
   },
+  "87793cac33d05eaa380011e3b0754ff6f228967431a126fd0a0ace2106940c79": {
+    "result": [
+      "320x320",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "87e49205bbd3e86e27e49d48d1da87b28fa95c9ac590f5f848f251b5d9458696": {
+    "result": [
+      "4x1",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "8919e83c8a19502b3217c75e0a7c98be46732c2126816f8882e9bed19478ded7": {
     "result": [
       "1110x230",
@@ -1055,6 +1235,24 @@
     "result": [
       "1024x512",
       "HEIF:bmff-native-primary"
+    ]
+  },
+  "8eee7eedd3a4f8fae6f749ec25446440730a11e142c372807dd50b7db716cbe4": {
+    "result": [
+      "256x128",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "8f0a2f3609d7f5988450d038e54f09e14a0de334cb810ed625522e8379078aa4": {
+    "result": [
+      "480x160",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "8f5f653f830cde5a650449f6c5747056f02fa2466c6ccdd7b91b2db0cd039aa9": {
+    "result": [
+      "96x96",
+      "JPEG XL:jxl-native"
     ]
   },
   "929d4ab996145d06787a684154585d00b01c68240e3aead0a3193232259c1849": {
@@ -1146,6 +1344,12 @@
       "HEIF:bmff-native-primary"
     ]
   },
+  "9b193a6ee9cf1d41f9c8922ba6a75a549e113898ee47d88e5cfd51fb4a0e3541": {
+    "result": [
+      "96x96",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "9b8678d222576f834c371d9cc499854b0a5c7bb8ceecbc816cdee2d3fbed42ad": {
     "result": [
       "1280x720",
@@ -1164,16 +1368,40 @@
       "HEIF:bmff-native-primary"
     ]
   },
+  "9df0f6bef0830900473fa46d5e3b2a9cda4cdc6ee8b1f80ddbfe9b106c740cf4": {
+    "result": [
+      "480x160",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "9f094bb21cd5cf5da53b354ea22c37a059390b1c121c4eafe88f359a0623f402": {
     "result": [
       "640x360",
       "HEIF:bmff-native-primary"
     ]
   },
+  "a15560dc16d8dbc7288ace25f73ba55d28ff415d8ffbcea8c12f18ceb02f37b2": {
+    "result": [
+      "197x347",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "a295175b89aa7ab2b4265c6c734963ba1fbb3cc5512ba2d1aebae44f5eb5ae6b": {
+    "result": [
+      "60x105",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "a2b57365e6dbfdd96b20cabc12e47c02c9a137539f8313312a8841de8af6c7dc": {
     "result": [
       "1280x720",
       "HEIF:heif-track-poster"
+    ]
+  },
+  "a30abf0a98a7ca5d85e707b17014f51ca9162910abf9a0de7119085f89298409": {
+    "result": [
+      "2268x1512",
+      "JPEG XL:jxl-native"
     ]
   },
   "a3350fca6f92d8bf20bdac363813593e45682d7b33b65936d1960c20302768b6": {
@@ -1198,6 +1426,12 @@
     "result": [
       "!CTU 13,9: HEVC coefficient remainder range",
       "!CTU 13,9: HEVC coefficient remainder range"
+    ]
+  },
+  "a5a5fa6b1405497b17fa8e15a79adae322940ed98d02d044de6add8b46606f1d": {
+    "result": [
+      "256x256",
+      "JPEG XL:jxl-native"
     ]
   },
   "a5cccb3f7cb602d21d44b8e50dedec4c2aacd425da8653a053215e846e7b42db": {
@@ -1254,10 +1488,22 @@
       "PNG:apng-default-bounded"
     ]
   },
+  "b0286d7e69f8b96a2f431fb7a8f1ea641909673545c8f6b98fc15079798ec58b": {
+    "result": [
+      "96x96",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "b0ea1bcca6f4a1317b7a513bbf23f279e3b47dc6c6ba22031d8939cceb341456": {
     "result": [
       "1280x720",
       "HEIF:bmff-native-primary"
+    ]
+  },
+  "b1c6fe79167858f86a23e0f32c1c5ee7602dae6f82991c1dd53bcb89a7d78606": {
+    "result": [
+      "2880x1620",
+      "JPEG XL:jxl-native"
     ]
   },
   "b1f3c0578b52525e95d1db617286879aee76779eb2e507fc57d3ce2a3ab527f9": {
@@ -1290,6 +1536,36 @@
       "CR3:camera-crx-preview"
     ]
   },
+  "b4b0cb2586fd22a95a337db9679ca01fe1a748be078f93c460c19bdab2d53a74": {
+    "result": [
+      "256x128",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "b4fff98868fb0aef18d0270254b224fe1c63a41ae1f3ab02ca18055eaa846dfa": {
+    "result": [
+      "!Subsampled JPEG XL channel",
+      "!Subsampled JPEG XL channel"
+    ]
+  },
+  "b51205f5e9346881fa6af0386ff97f22d3b9d9fc8dd7bbd1262a4ba483aec4aa": {
+    "result": [
+      "96x96",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "b8006179d87354fda1b9a3d3f4b0d7002c709291b2983be1a6da581945ceacbb": {
+    "result": [
+      "2048x2048",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "b86339533a63364d4a8dc4e65998ab4be8a39ca88848ebbb62fad1f9d35481e2": {
+    "result": [
+      "2268x1512",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "b941427cea25c3e3b6136f143adfc514fede9854e5ab3f84a8ebacc95c4f1731": {
     "result": [
       "4992x3744",
@@ -1312,6 +1588,12 @@
     "result": [
       "80x80",
       "AVIF:bmff-native-primary"
+    ]
+  },
+  "bb4722ab780dce609a7b007fe7fe235962b351691f60ffb2cde7b4808c8601e1": {
+    "result": [
+      "4064x2704",
+      "JPEG XL:jxl-preview"
     ]
   },
   "bc9294f9ea864533a2a58e3afc7b68f921383b67f7c164406bed4b3a0224366e": {
@@ -1469,6 +1751,12 @@
       "HEIF:bmff-native-primary"
     ]
   },
+  "cb4603bd089483fc1d63a039a3b758ec510f0090b74ce245b88b1e8feb54f0eb": {
+    "result": [
+      "1280x1600",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "cbb23b2a19e314969c6da99374ae133d834d76c3f0ab9df4a7edc9334bb065e6": {
     "result": [
       "!invalid or unsupported GIF",
@@ -1485,6 +1773,12 @@
     "result": [
       "1440x960",
       "HEIF:bmff-native-primary"
+    ]
+  },
+  "ccccd62c9667eeb8820e8fd34db1254f7612855b8e03ad6edc7b8d4cc46b515b": {
+    "result": [
+      "60x105",
+      "JPEG XL:jxl-native"
     ]
   },
   "ce14515a9be842859c340f6695c3c65911f356bf292cf84d1f23a2aeaec4b028": {
@@ -1564,6 +1858,24 @@
       "GIF:gif-first-frame"
     ]
   },
+  "d65cd2612559552798d9482c8e1bb255ad0addceac3a863ad524b635f8d451dd": {
+    "result": [
+      "2268x1512",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "d67ff425fb1c0c21c6e44ee440780f3100290aaee871e8e1999f28b7313d192c": {
+    "result": [
+      "4x1",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "d732c8836bf1abeadf310d2e07387a32813ed4690d32650c1c25e541b80eed4a": {
+    "result": [
+      "!HEIF invalid or unsupported RGB ICC profile",
+      "!HEIF invalid or unsupported RGB ICC profile"
+    ]
+  },
   "d7d10d81511327da4f7ffc88870cc9022fd4d9f8e3f4813c1d260c92d5d6c409": {
     "result": [
       "64x64",
@@ -1592,6 +1904,12 @@
     "result": [
       "!invalid or unsupported PNG",
       "!invalid or unsupported PNG"
+    ]
+  },
+  "da2cbafa681942eafb9bfc91b3d9daf150e810e6ba4bfd0a3383cec62ea95ed1": {
+    "result": [
+      "256x256",
+      "JPEG XL:jxl-native"
     ]
   },
   "da82a37bd07f9d215d0e4afa201b62c8c91d6900b5ded2faae77a5584c6ff7f0": {
@@ -1630,6 +1948,12 @@
       "HEIF:bmff-native-primary"
     ]
   },
+  "decbf75d727cb3ddf923c9cee8d4399bd4bece7c88f0ed0836d9609bea5c5ceb": {
+    "result": [
+      "480x160",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "df634be2fa51f3d9a244dc9c987d7179411814e7b171bc40273a4486181c559f": {
     "result": [
       "128x128",
@@ -1648,6 +1972,24 @@
       "WebP:webp-first-frame"
     ]
   },
+  "e13140e79fe14bc1932a9a512e0e4de5874e31f539276d760c4fe4de96806d0d": {
+    "result": [
+      "!JPEG XL custom quant matrices",
+      "!JPEG XL custom quant matrices"
+    ]
+  },
+  "e1772c603a30803e549099326669597f2e02197b75b1cd3fb689b07219b3e333": {
+    "result": [
+      "2268x1512",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "e223fed907c6238622b2b6ec1c80609050c9d2db4d759cf3ca6f0db304cbb82a": {
+    "result": [
+      "606x500",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "e45fdefe5740f4ed5d1e4f9b6f7a9d87d5e69fe26d10e2a90b36c1b6aa0234c3": {
     "result": [
       "29x100",
@@ -1658,6 +2000,12 @@
     "result": [
       "127x64",
       "BMP:bmp-native"
+    ]
+  },
+  "e66f6fa37bfbc4a8a54c711e5c65e6d9c0f20f187f6e956e529b50961d762792": {
+    "result": [
+      "!JPEG XL oversubscribed lengths",
+      "!JPEG XL oversubscribed lengths"
     ]
   },
   "e75dabee0093a99b43c25994d8b0abc0792257dbcb52f6b7902f6e460dc97ca2": {
@@ -1678,10 +2026,28 @@
       "AVIF:bmff-native-primary"
     ]
   },
+  "ec3764a4241d5b7f31c3271f73f7b635cf34411fab700c3071d181b08df8e03d": {
+    "result": [
+      "257x257",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "ec52d95ddc88b95dec2e60e2e8e4116c416bb84c6ab466e0b1969b525dcc165f": {
+    "result": [
+      "128x64",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "edb1aa1895dc2d1b3647c098f18e3671fa0166355469b2d2428274a4d8fd9801": {
     "result": [
       "3024x4032",
       "HEIF:heif-thumbnail-item"
+    ]
+  },
+  "ee9122a6eb45f5c0cb0eae481970724a07eeafbc7f26e5b73e8fadd9cddddb89": {
+    "result": [
+      "72x72",
+      "JPEG XL:jxl-native"
     ]
   },
   "ee9b8544668ba71e584311be8eb590d0a92464aa24aa75ab05af92ab4c9ccf4c": {
@@ -1744,6 +2110,30 @@
       "AVIF:bmff-native-primary"
     ]
   },
+  "f48b4da15ea729de5facdf37a992577d1c7c815f7fb094a50b6a1edcaaa2c8f2": {
+    "result": [
+      "96x96",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "f4ad58f3b76ee4b7c7c791f170e27d98135e812db6310f73cfbe1e1813b722c1": {
+    "result": [
+      "96x96",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "f626d866323de87bf3469b849e1e22fc0d14f6037ae5b8af44771b14b2e6b801": {
+    "result": [
+      "2268x1512",
+      "JPEG XL:jxl-native"
+    ]
+  },
+  "f7afd6729d3525f1ea1d38d3c8de0988c64c170ca2737d7e0cfa8342209d00d3": {
+    "result": [
+      "2268x1512",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "f9e1bae9461f9c5b130a755416a49dd505a1756142235d47248e9bcf7d68a5c7": {
     "result": [
       "1280x720",
@@ -1754,6 +2144,12 @@
     "result": [
       "1x2",
       "BMP:bmp-native"
+    ]
+  },
+  "fb384dccde218f6fe38eb0f1a1afc4d91112319f067feb9292faa98ac51996b0": {
+    "result": [
+      "2048x2048",
+      "JPEG XL:jxl-native"
     ]
   },
   "fbf31cd9aa6fc4c997d7eb2ea05541627bf3dbcb4115b7d453f63dcd1ec4fb26": {
@@ -1768,6 +2164,12 @@
       "PNG:apng-default-bounded"
     ]
   },
+  "fc2f06a2c3efa27556b5e84c8278083b4446e6ca34782a5ad953ac6d9a59b177": {
+    "result": [
+      "2268x1512",
+      "JPEG XL:jxl-preview"
+    ]
+  },
   "fca673cdec6a65c8fbafc5fd6416e2c9adbc214b86ea2a0db2daea958b70ffd6": {
     "result": [
       "4104x2736",
@@ -1780,16 +2182,34 @@
       "HEIF:bmff-native-primary"
     ]
   },
+  "fde299bf7629fc2e988dbe2750a55f16c04cdad7612a6a6f0455fb7d6352aad2": {
+    "result": [
+      "96x96",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "fdece4616251c9b255a854f98867fba23e1c7fa5cce0566d866e13c01b50972a": {
     "result": [
       "96x96",
       "HEIF:bmff-native-primary"
     ]
   },
+  "fe5699cafec4bb46eeb0cec26aa16f33a2387b04517011debc18ab4e11118e0a": {
+    "result": [
+      "842x469",
+      "JPEG XL:jxl-native"
+    ]
+  },
   "fe5d894cec5d9e82e40b55ecf9c68c047bab860cc8c4496086bb151f944679de": {
     "result": [
       "5792x4352",
       "RW2:camera-jpeg-preview"
+    ]
+  },
+  "fef4f3870d7f3c77104d81ad4b03e5970cae165650bd9ffa63fd1d8ed0a5c3f0": {
+    "result": [
+      "1011x277",
+      "JPEG XL:jxl-native"
     ]
   },
   "ff369695cbb6632e5c4e9a80dede1b327847a613c768b5bca40765331fcda874": {
@@ -1801,6 +2221,12 @@
       "1",
       "0",
       "gif-first-frame"
+    ]
+  },
+  "ffb37fb41d100bd5f0e48a709671c75b1a53ebbbaa24ed5491f256b2dfdd85b4": {
+    "result": [
+      "!Unsupported JPEG XL patch blend",
+      "!Unsupported JPEG XL patch blend"
     ]
   }
 }

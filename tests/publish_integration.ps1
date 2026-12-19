@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.1.6')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.1.7')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -497,7 +497,7 @@ try {
         'src/camera_codec.cpp','src/camera_codec.hpp','src/cr2.cpp','src/cr2.hpp','src/cr2_profiles.inc',
         'src/raw_parallel.hpp','src/raw_info.hpp',
         'src/dng.cpp','src/dng.hpp','src/raw.cpp','src/raw.hpp','src/raw_jpeg.cpp','src/raw_jpeg.hpp',
-        'src/jxl.hpp','src/jxl_internal.hpp','src/jxl.cpp','src/jxl_coding.cpp','src/jxl_modular.cpp',
+        'src/jxl.hpp','src/jxl_internal.hpp','src/jxl.cpp','src/jxl_effects.cpp','src/jxl_icc.cpp','src/jxl_coding.cpp','src/jxl_modular.cpp',
         'src/jxl_vardct.cpp','src/jxl_transform.hpp','src/jxl_basis.hpp','src/jxl_transform.cpp','src/jxl_display.cpp',
         'src/avif_container.cpp','src/avif_direct.cpp','src/avif_raster.cpp','src/avif_transform.cpp',
         'src/app_icon_mesh.hpp','src/control_art.cpp','src/emit_controls.cpp','src/toolbar_shapes.hpp',
@@ -689,10 +689,10 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Native HEIC and HEIF decoding now handles more phone and camera photos, including selected 8, 10 and 12-bit HEVC, 4:2:2, 4:4:4, tiles, multiple slices, lossless coding and overlays.'
-        'Supported PQ and HLG images are tone mapped to sRGB. Display P3 and BT.2020 conversion is included. Apple and Samsung gain-map photos display the SDR base.'
-        'Independent HEVC image sequences support timed playback. Predictive sequences can show a labelled poster when a supported primary or first frame is available.'
-        'Explorer can read just the HEIF index and linked preview on compatible seekable streams. Profile and resource limits apply.'
+        'JPEG XL adds matrix and grayscale ICC profiles, floating-point samples, extra channels, progressive LF, noise, splines, cropped frames and animation blending.'
+        'Native JPEG XL thumbnails can use embedded previews and progressive resolution levels. Independent decoding groups can run in parallel.'
+        'JPEG XR adds CMYK conversion, more quantizer layouts, associated alpha handling and a sparse inverse-transform shortcut.'
+        'Profile and resource limits apply. Complex ICC LUT profiles, some JPEG XL matrices and patch blends remain unsupported. CMYK display uses an approximate conversion.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG filters and masks cover a subset. JPEG XR CMYK and arbitrary quantizer changes remain unsupported. Camera color rendering is approximate.'

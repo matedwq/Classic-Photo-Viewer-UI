@@ -119,7 +119,18 @@ struct Patch {
     int dx,dy;
     unsigned color,alpha;
 };
+struct Stroke {List<std::array<float,2>> nodes;float coeff[4][32]{};};
+struct Blend {unsigned mode{},source{};bool clamp{};};
 struct Frame {
+    List<Stroke> strokes;u64 seed{};
+    int x{},y{};
+    unsigned level{},scale{1},outputW{},outputH{};float sigma{1};
+    std::array<unsigned,3> band{10,10,10};
+    bool encoded{},useLF{},noise{},splines{};
+    Blend color,opacity;
+    Grid *lowIn{},*lowOut{};
+    unsigned lowStride{};
+    std::array<float,8> noiseLut{};
     bool reference{},patches{},ycbcr{};
     unsigned subX{},subY{},passes{1};
     std::array<unsigned,11> shifts{};
@@ -133,26 +144,36 @@ struct Frame {
     unsigned lfCount()const{return lx*ly;}
     unsigned count()const{return gx*gy;}
 };
+void readStrokes(Bits&,Frame&);
+void effects(Grid&,unsigned,const Frame&,float,float);
 struct Modular {
     struct Transform {unsigned type,begin,n{},colors{},delta{},pred{};};
     List<Transform> transforms;
     std::array<int,11> weights{16,10,7,7,7,0,0,13,12,12,12};
     unsigned meta{},decoded{};
-    void group(Bits&,Planes&,const Tree*,const Frame&,unsigned,bool,unsigned);
+    void group(Bits&,Planes&,const Tree*,const Frame&,unsigned,bool,unsigned,unsigned pass=0);
     void squeeze(Bits&,Planes&);
     void read(Bits&,Planes&,const Tree*,unsigned stream,unsigned group=0);
     void invert(Planes&,unsigned);
 };
+List<uint8_t> profile(Bits&);
 struct Reader {
+    List<uint8_t> icc;
     List<uint8_t> assembled;
     Bits bits;
     JxlInfo info;
     std::array<Reference,4> refs;
+    std::unique_ptr<Frame> previewFrame;
+    void finish();
+    std::array<Image,4> canvas;
+    std::array<Grid,5> low;
     u64 area{};
+    Image compose(const Frame&,Image);
     explicit Reader(Bytes);
     Frame frame();
     Image image(Frame&);
 };
-Image colorDisplay(const JxlInfo&,const Planes&);
+float sample(int v,unsigned depth,unsigned exponent);
+Image colorDisplay(const JxlInfo&,const Planes&,Bytes icc);
 Image vardct(const Frame&,const JxlInfo&,Bits&,const std::array<float,3>&);
 }

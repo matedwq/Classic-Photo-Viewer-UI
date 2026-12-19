@@ -1,5 +1,6 @@
 #include "jxl_transform.hpp"
 #include <numeric>
+#include "heif_parallel.hpp"
 namespace cpv {
 namespace {
 constexpr uint8_t magic[]={0,0,0,12,74,88,76,32,13,10,135,10};
@@ -42,7 +43,9 @@ Bytes unpack(Bytes b,List<uint8_t>& joined){
             require(!next&&!complete&&part.size()==1&&(part[0]==5||part[0]==10),"Invalid JPEG XL level");
         }else require(brand&&type!=0x4a584c20,"Invalid JPEG XL signature box");
     }
-    require(complete,"Incomplete JPEG XL container");
+    // Some encoders omit the final flag. Section lengths and the last
+    // frame still have to consume the complete concatenated codestream.
+    require(complete||next,"Incomplete JPEG XL container");
     return next?Bytes(joined):raw;
 }
 std::pair<unsigned,unsigned> dimensions(Bits& b){
@@ -54,13 +57,26 @@ std::pair<unsigned,unsigned> dimensions(Bits& b){
     require(w&&h&&w<=262144&&h<=262144&&u64(w)*h<=33554432,"JPEG XL image size limit");
     return {w,h};
 }
-unsigned depth(Bits& b){
-    require(!b.get(),"Unsupported floating point JPEG XL");
-    auto n=b.choice(8,10,12,{1,6});require(n<=16,"JPEG XL precision limit");return n;
+unsigned depth(Bits& b,unsigned& exponent){
+    if(b.get()){
+        auto n=b.choice(32,16,24,{1,6});
+        exponent=b.get(4)+1;
+        require(n<=32&&exponent>=2&&exponent<=8&&n>exponent+1&&n-exponent<=24,"JPEG XL floating point range");
+        return n;
+    }
+    auto n=b.choice(8,10,12,{1,6});require(n<=24,"JPEG XL precision limit");return n;
+}
+void previewSize(Bits& b,JxlInfo& j){
+    const bool blocks=b.get()!=0;
+    auto side=[&]{return blocks?8*b.choice(16,32,{1,5},{33,9}):b.choice({1,6},{65,8},{321,10},{1345,12});};
+    unsigned h=side(),ratio=b.get(3);
+    constexpr unsigned a[]={0,1,6,4,3,16,5,2},d[]={1,1,5,3,2,9,4,1};
+    j.previewW=ratio?h*a[ratio]/d[ratio]:side();j.previewH=h;
+    require(j.previewW<=4096&&j.previewH<=4096,"JPEG XL preview limit");
 }
 }
 Reader::Reader(Bytes src):bits{unpack(src,assembled)}{
-    auto& b=bits;
+    auto& b=bits;bool useIcc=false;
     require(b.get(16)==0xaff,"JPEG XL signature missing");
     auto [w,h]=dimensions(b);info.width=w;info.height=h;
     if(!b.get()){
@@ -68,33 +84,49 @@ Reader::Reader(Bytes src):bits{unpack(src,assembled)}{
         if(extra){
             info.orientation=b.get(3)+1;
             if(b.get())dimensions(b);
-            require(!b.get(),"JPEG XL embedded preview");
+            if(b.get())previewSize(b,info);
             if((info.animated=b.get()!=0)){
                 info.tps=b.choice(100,1000,{1,10},{1,30});
                 info.den=b.choice(1,1001,{1,8},{1,10});
                 info.loops=b.choice(0,{0,3},{0,16},{0,32});info.timecodes=b.get()!=0;
             }
         }
-        info.depth=depth(b);b.get();
-        auto ec=b.choice(0,1,{2,4},{1,12});
-        require(ec<=1,"Unsupported JPEG XL extra channels");
-        if(ec){
-            if(b.get())info.alpha=8;
-            else {
-                require(!b.enumeration(),"Unsupported JPEG XL channel type");
-                info.alpha=depth(b);require(!b.choice(0,3,4,{1,3}),"Subsampled JPEG XL alpha");
-                b.name();info.associated=b.get()!=0;
+        info.depth=depth(b,info.exponent);b.get();
+        info.extras=b.choice(0,1,{2,4},{1,12});
+        require(info.extras<=8,"JPEG XL extra channel limit");
+        for(unsigned i=0;i<info.extras;++i){
+            unsigned type=0,n=8,exponent=0;bool associated=false;
+            if(!b.get()){
+                type=b.enumeration();
+                n=depth(b,exponent);require(!b.choice(0,3,4,{1,3}),"Subsampled JPEG XL channel");
+                b.name();
+                if(!type)associated=b.get()!=0;
+                else if(type==2){
+                    auto c=info.spots++;
+                    info.spotIndex[c]=i;info.spotDepth[c]=n;info.spotExponent[c]=exponent;
+                    for(auto& v:info.spot[c])v=b.half();
+                }
+                else if(type==5)b.choice(1,{0,2},{3,4},{19,8});
+                else require(type==1||type==3||type==4||type==6||type==15||type==16,"JPEG XL channel type");
+            }
+            if(!type&&!info.alpha){
+                info.alpha=n;info.alphaExponent=exponent;info.associated=associated;info.alphaIndex=i;
             }
         }
         info.xyb=b.get()!=0;
         if(!b.get()){
-            require(!b.get(),"JPEG XL ICC profile");
+            useIcc=b.get()!=0;
             unsigned color=b.enumeration();require(color<=1,"Unsupported JPEG XL colour space");
-            info.gray=color==1;require(b.enumeration()==1,"JPEG XL white point");
-            if(!info.gray)info.primaries=b.enumeration();
-            require(info.primaries==1||info.primaries==9||info.primaries==11,"JPEG XL primaries");
-            require(!b.get(),"JPEG XL custom gamma");
-            info.transfer=b.enumeration();require(b.enumeration()<=3,"JPEG XL rendering intent");
+            info.gray=color==1;
+            if(!useIcc){
+                require(b.enumeration()==1,"JPEG XL white point");
+                if(!info.gray)info.primaries=b.enumeration();
+                require(info.primaries==1||info.primaries==9||info.primaries==11,"JPEG XL primaries");
+                if(b.get()){
+                    info.gamma=b.get(24)*1e-7f;require(info.gamma>0&&info.gamma<=1,"JPEG XL gamma");
+                }else info.transfer=b.enumeration();
+                require(b.enumeration()<=3,"JPEG XL rendering intent");
+            }
         }
         if(extra&&!b.get()){
             float peak=b.half(),black=b.half();b.get();float knee=b.half();
@@ -103,70 +135,131 @@ Reader::Reader(Bytes src):bits{unpack(src,assembled)}{
         b.extensions();
     }
     if(!b.get()){
-        if(info.xyb)require(b.get()!=0,"JPEG XL custom XYB matrix");
-        require(!b.get(3),"JPEG XL resampling kernels");
+        if(info.xyb&&!b.get()){
+            info.customMatrix=true;
+            for(auto& v:info.matrix)v=b.half();
+            for(auto& v:info.bias)v=b.half();
+            for(auto& v:info.quant)v=b.half();
+        }
+        info.customWeights=b.get(3);
+        for(unsigned i=0;i<280;i++)if(info.customWeights&(i<15?1:i<70?2:4))info.weights[i]=b.half();
     }
+    if(useIcc){icc=profile(b);info.icc=true;}
     b.align();
+    if(info.previewW){
+        auto saved=info;
+        info.width=info.previewW;info.height=info.previewH;info.animated=false;
+        auto preview=frame();
+        require(preview.last&&!preview.reference&&!preview.level,"JPEG XL preview frame");
+        previewFrame=std::make_unique<Frame>(std::move(preview));
+        info=saved;area=0;
+    }
+}
+void Reader::finish(){
+    // A few bare animations append their frame index outside a container.
+    bits.align();
+    auto tail=bits.data.subspan(bits.pos/8);
+    if(info.animated&&tail.size()>=9&&big(tail)==tail.size()&&big(tail.subspan(4))==0x6a786c69)
+        bits.pos=bits.data.size()*8;
+    bits.end(false);
 }
 Frame Reader::frame(){
     Frame f;f.sources=&refs;
     auto& b=bits;f.w=info.width;f.h=info.height;
     if(!b.get()){
         auto type=b.get(2);f.reference=type==2;
-        require(type!=1,"Unsupported JPEG XL LF frame");
+
         f.modular=b.get()!=0;
-        auto flags=b.wide();f.patches=(flags&2)!=0;require(!(flags&~u64(130)),"JPEG XL auxiliary frame tools");
+        auto flags=b.wide();f.patches=(flags&2)!=0;require(!(flags&~u64(179)),"JPEG XL auxiliary frame tools");
+        f.useLF=flags&32;f.noise=flags&1;f.splines=flags&16;
         f.skipSmooth=(flags&128)!=0;
-        if(!info.xyb&&(f.ycbcr=b.get()!=0)){
+        if(!f.useLF&&!info.xyb&&(f.ycbcr=b.get()!=0)){
             unsigned cb=b.get(2),y=b.get(2),cr=b.get(2);
             require(!cb&&!cr&&!f.modular&&!info.alpha,"Unsupported JPEG XL sampling");
             f.subX=y==1||y==2;f.subY=y==1||y==3;
         }
-        require(!b.get(2)&&(!info.alpha||!b.get(2)),"JPEG XL resampled frame");
+        if(!f.useLF){
+            f.scale=1u<<b.get(2);require(f.scale==1||!info.extras,"JPEG XL resampled extra planes");
+            for(unsigned c=0;c<info.extras;c++)require(!b.get(2),"JPEG XL resampled channel");
+        }
         if(f.modular)f.group=128u<<b.get(2);
         else if(info.xyb){f.xScale=b.get(3);f.bScale=b.get(3);}
         if(!f.reference)f.passes=b.choice(1,2,3,{4,3});
         if(f.passes>1){
-            require(!f.modular&&!info.alpha,"JPEG XL progressive modular layers");
             unsigned levels=b.choice(0,1,2,{3,1});
             require(levels<f.passes,"JPEG XL progressive levels");
             for(unsigned i=0;i+1<f.passes;i++)f.shifts[i]=b.get(2);
-            for(unsigned i=0;i<levels;i++)b.get(2);
-            for(unsigned i=0;i<levels;i++)require(b.choice(0,1,2,{0,3})<f.passes,"Invalid JPEG XL pass index");
+            unsigned shift[4]{};
+            for(unsigned i=0;i<levels;i++)shift[i]=b.get(2);
+            for(unsigned i=0;i<levels;i++){
+                auto pass=b.choice(0,1,2,{0,3});require(pass<f.passes,"Invalid JPEG XL pass index");
+                for(unsigned k=shift[i];k<3;k++)f.band[k]=std::min(f.band[k],pass);
+            }
         }
-        if(b.get()){
-            require(f.reference,"JPEG XL frame crop");
+        for(auto& band:f.band)band=std::min(band,f.passes-1);
+        if(type==1){
+            f.level=1+b.get(2);
+            auto skip=1u<<(3*f.level);
+            f.w=(f.w+skip-1)/skip;f.h=(f.h+skip-1)/skip;
+            f.lowOut=&low[f.level];
+        }else if(b.get()){
             auto side=[&]{return b.choice({0,8},{256,11},{2304,14},{18688,30});};
+            if(!f.reference){f.x=sign(side());f.y=sign(side());}
             f.w=side();f.h=side();
-            require(f.w&&f.h&&f.w<=262144&&f.h<=262144&&u64(f.w)*f.h<=8388608,"JPEG XL reference size");
+            require(f.w&&f.h&&f.w<=262144&&f.h<=262144&&u64(f.w)*f.h<=33554432,"JPEG XL frame size");
         }
-        if(!f.reference){
-            require(!b.choice(0,1,2,{3,2})&&(!info.alpha||!b.choice(0,1,2,{3,2})),"JPEG XL frame blending");
+        if(f.useLF){
+            require(f.level<4&&!f.modular,"JPEG XL low frequency dependency");
+            f.lowIn=&low[f.level+1];
+            f.lowStride=((f.w+63)/64)*8;
+        }
+        const bool partial=f.x>0||f.y>0||i64(f.x)+f.w<info.width||i64(f.y)+f.h<info.height;
+        if(!f.reference&&!f.level){
+            auto blend=[&]{
+                Blend v;v.mode=b.choice(0,1,2,{3,2});
+                require(v.mode<=4,"JPEG XL blend mode");
+                bool alpha=v.mode==2||v.mode==3;
+                if(alpha&&info.extras>0)require(b.choice(0,1,2,{3,3})==info.alphaIndex,"JPEG XL blend channel");
+                if((alpha&&info.extras)||v.mode==4)v.clamp=b.get()!=0;
+                if(v.mode||partial)v.source=b.get(2);
+                return v;
+            };
+            f.color=blend();
+            for(unsigned c=0;c<info.extras;c++){
+                auto v=blend();if(c==info.alphaIndex)f.opacity=v;
+            }
             if(info.animated){f.duration=b.choice(0,1,{0,8},{0,32});if(info.timecodes)b.get(32);}
             f.last=b.get()!=0;
         }else f.last=false;
-        if(!f.last){
+        if(!f.last&&!f.level){
             f.slot=b.get(2);
-            if(f.reference||!f.duration||f.slot){
-                bool encoded=b.get()!=0;
-                require(!f.reference||encoded||!info.xyb,"JPEG XL converted reference");
-            }
+            if(f.reference||((!f.duration||f.slot)&&!partial&&!f.color.mode))f.encoded=b.get()!=0;
+            require(!f.reference||f.encoded||!info.xyb,"JPEG XL converted reference");
         }
         b.name();
         if(!b.get()){
             f.gab=b.get()!=0;
             if(f.gab)require(!b.get(),"JPEG XL custom smoothing");
             f.epf=b.get(2);
-            if(f.epf)require(!f.modular&&!b.get()&&!b.get()&&!b.get(),"JPEG XL custom filtering");
+            if(f.epf){
+                require((f.modular||!b.get())&&!b.get()&&!b.get(),"JPEG XL custom filtering");
+                if(f.modular){f.sigma=b.half();require(f.sigma>0,"JPEG XL modular sigma");}
+            }
             b.extensions();
         }
         b.extensions();
     }
-    area+=u64(f.w)*f.h;
+    area+=std::max(u64(f.w)*f.h,f.reference||f.level?u64(0):u64(info.width)*info.height);
+    require(u64(f.w)*f.h*(3+info.extras)<=136314880,"JPEG XL channel budget");
     require(area<=67108864,"JPEG XL frame work limit");
-    if(!f.reference&&!info.frames){info.modular=f.modular;info.ycbcr=f.ycbcr;}
-    if(!f.reference&&(f.duration||f.last))++info.frames;
-    info.work=area;++info.sections;
+    if(!f.reference&&!f.level&&!info.frames){info.modular=f.modular;info.ycbcr=f.ycbcr;}
+    if(!f.reference&&!f.level&&(f.duration||f.last))++info.frames;
+    f.seed=u64(info.frames)<<32;info.work=area;++info.sections;
+    f.outputW=f.w;f.outputH=f.h;
+    if(f.scale>1){
+        require(info.xyb&&!f.level&&!f.reference&&!f.noise&&!f.splines,"JPEG XL resampled frame tools");
+        f.w=(f.w+f.scale-1)/f.scale;f.h=(f.h+f.scale-1)/f.scale;
+    }
     f.gx=(f.w+f.group-1)/f.group;f.gy=(f.h+f.group-1)/f.group;
     f.lx=(f.gx+7)/8;f.ly=(f.gy+7)/8;
     unsigned entries=f.count()*f.passes==1?1:2+f.count()*f.passes+f.lfCount();
@@ -203,7 +296,7 @@ Frame Reader::frame(){
 namespace {
 uint8_t normalized(int v,unsigned depth){
     auto max=(1<<depth)-1;
-    return uint8_t((std::clamp(v,0,max)*255+max/2)/max);
+    return uint8_t((u64(std::clamp(v,0,max))*255+max/2)/max);
 }
 }
 void readPatches(Bits& b,Frame& f,const JxlInfo& j){
@@ -225,7 +318,12 @@ void readPatches(Bits& b,Frame& f,const JxlInfo& j){
             if(!i){x=in.take(4);y=in.take(4);}
             else{x+=sign(in.take(6));y+=sign(in.take(6));}
             require(x>=0&&y>=0&&x+w<=f.w&&y+h<=f.h,"JPEG XL patch outside frame");
-            unsigned blend=in.take(5),alpha=j.alpha?in.take(5):0;
+            unsigned blend=in.take(5),alpha=0;
+            for(unsigned c=0;c<j.extras;c++){
+                auto mode=in.take(5);
+                require(mode<=2,"Unsupported JPEG XL patch blend");
+                if(c==j.alphaIndex)alpha=mode;
+            }
             require(blend<=2&&alpha<=2,"Unsupported JPEG XL patch blend");
             f.copies.push_back({id,sx,sy,w,h,int(x),int(y),blend,alpha});
         }
@@ -235,31 +333,36 @@ void readPatches(Bits& b,Frame& f,const JxlInfo& j){
 Image Reader::image(Frame& f){
     Bits b{f.sections[0]};
     if(f.patches)readPatches(b,f,info);
+    if(f.splines)readStrokes(b,f);
+    if(f.noise)for(auto& n:f.noiseLut)n=float(b.get(10))/1024;
     std::array<float,3> dq{1.f/32,1.f/4,1.f/2};
     if(!b.get())for(auto& v:dq){v=b.half();require(v>0,"JPEG XL dequant scale");}
     require(!f.reference||f.modular,"JPEG XL VarDCT reference");
     if(!f.modular)return vardct(f,info,b,dq);
-    require(!f.gab&&!f.epf,"JPEG XL modular filter");
+    require(!f.useLF,"JPEG XL modular LF prediction");
 
     std::unique_ptr<Tree> tree;
     if(b.get())tree=std::make_unique<Tree>(b);
-    unsigned channels=(info.gray&&!info.xyb?1:3)+unsigned(info.alpha!=0);
+    unsigned colors=info.gray&&!info.xyb?1:3,channels=colors+info.extras;
     Planes p(channels,Plane{f.w,f.h,{}});
     Modular main;
     main.read(b,p,tree.get(),0,f.group);b.end();
-    if(f.count()>1){
+    if(f.count()*f.passes>1){
         for(unsigned i=0;i<f.lfCount();++i){
             Bits lf{f.sections[1+i]};main.group(lf,p,tree.get(),f,i,true,info.depth);lf.end();
         }
         require(f.sections[1+f.lfCount()].empty(),"Unexpected JPEG XL HF section");
-        for(unsigned i=0;i<f.count();++i){
-            Bits part{f.sections[2+f.lfCount()+i]};main.group(part,p,tree.get(),f,i,false,info.depth);part.end();
-        }
+        // All groups write disjoint rectangles. Allocate before starting workers.
+        for(unsigned c=main.decoded;c<p.size();c++)if(p[c].data.empty())p[c].allocate();
+        for(unsigned pass=0;pass<f.passes;++pass)heif_parallel_for(0,f.count(),f.count()>=4?4:1,[&](size_t group){
+            unsigned i=unsigned(group);
+            Bits part{f.sections.at(2+f.lfCount()+i+pass*f.count())};main.group(part,p,tree.get(),f,i,false,info.depth,pass);part.end();
+        });
     }
     main.invert(p,info.depth);
     require(p.size()==channels,"Invalid JPEG XL color channels");
-    for(auto& plane:p)require(plane.data.size()==size_t(f.w)*f.h,"JPEG XL plane length");
-    if(f.reference){
+    for(auto& plane:p)require(plane.w==f.w&&plane.h==f.h&&plane.data.size()==size_t(f.w)*f.h,"JPEG XL plane length");
+    if(f.reference&&f.encoded){
         require(!f.patches,"JPEG XL nested patch reference");
         refs[f.slot]={std::move(p),dq};return {};
     }
@@ -269,15 +372,16 @@ Image Reader::image(Frame& f){
         Grid pixels(size_t(stride)*((f.h+7)&~7u));
         for(unsigned y=0;y<f.h;++y)for(unsigned x=0;x<f.w;++x){
             auto i=y*f.w+x;
-            pixels[y*stride+x]={p[1].data[i]*dq[0]/128,p[0].data[i]*dq[1]/128,(p[2].data[i]+p[0].data[i])*dq[2]/128};
+            pixels[y*stride+x]={p[1].data[i]*dq[0]/128,p[0].data[i]*dq[1]/128,(i64(p[2].data[i])+p[0].data[i])*dq[2]/128};
         }
-        return display(pixels,f,info,info.alpha?&p.back():nullptr,{});
+        return display(pixels,f,info,info.alpha?&p[colors+info.alphaIndex]:nullptr,
+                       f.epf?List<float>((stride/8)*((f.h+7)/8),f.sigma):List<float>{});
     }
     for(const auto& patch:f.copies){
         auto& q=refs[patch.ref].planes;
         require(q.size()==p.size(),"JPEG XL reference channels");
         for(unsigned c=0;c<channels;++c){
-            auto mode=(info.alpha&&c+1==channels)?patch.alpha:patch.color;
+            auto mode=(c>=colors)?patch.alpha:patch.color;
             if(!mode)continue;
             for(unsigned y=0;y<patch.h;++y)for(unsigned x=0;x<patch.w;++x){
                 auto& dst=p[c].at(patch.dx+x,patch.dy+y);
@@ -288,7 +392,20 @@ Image Reader::image(Frame& f){
             }
         }
     }
-    if(info.transfer!=13||info.primaries!=1)return colorDisplay(info,p);
+    if(f.gab||f.epf||f.noise||f.splines){
+        require(!info.exponent&&info.depth<=16,"JPEG XL modular filter precision");
+        unsigned stride=(f.w+7)&~7u;
+        Grid pixels(size_t(stride)*f.h);
+        for(unsigned y=0;y<f.h;++y)for(unsigned x=0;x<f.w;++x)for(unsigned c=0;c<3;c++)
+            pixels[y*stride+x][c]=sample(p[info.gray?0:c].data[y*f.w+x],info.depth,0);
+        return display(pixels,f,info,info.alpha?&p[colors+info.alphaIndex]:nullptr,
+                       f.epf?List<float>((stride/8)*((f.h+7)/8),f.sigma):List<float>{},0,1);
+    }
+    if(info.alpha&&colors+info.alphaIndex!=p.size()-1)std::swap(p.back(),p[colors+info.alphaIndex]);
+    if(info.transfer!=13||info.primaries!=1||info.gamma||info.exponent||info.alphaExponent||!icc.empty()){
+        auto local=info;local.width=f.w;local.height=f.h;
+        return colorDisplay(local,p,icc);
+    }
     Image im{f.w,f.h,{}};im.pixels.resize(size_t(f.w)*f.h*4);
     for(size_t i=0;i<p[0].data.size();++i){
         uint8_t a=info.alpha?normalized(p.back().data[i],info.alpha):255;
@@ -299,15 +416,65 @@ Image Reader::image(Frame& f){
             im.pixels[i*4+c]=uint8_t(v);
         }
     }
+    for(unsigned k=0;k<info.spots;k++){
+        auto index=colors+info.spotIndex[k];
+        if(info.alpha&&index==p.size()-1)index=colors+info.alphaIndex;
+        auto& plane=p[index];
+        auto& rgb=info.spot[k];
+        for(size_t i=0;i<plane.data.size();i++){
+            auto coverage=sample(plane.data[i],info.spotDepth[k],info.spotExponent[k])*rgb[3];
+            for(unsigned c=0;c<3;c++){
+                auto& v=im.pixels[4*i+2-c];
+                v=uint8_t(std::clamp(std::lerp(float(v),rgb[c]*255,coverage)+.5f,0.f,255.f));
+            }
+        }
+    }
     return im;
+}
+Image Reader::compose(const Frame& f,Image image){
+    const auto w=info.width,h=info.height;
+    if(f.reference){canvas[f.slot]=std::move(image);return {};}
+    if(f.color.mode||f.opacity.mode||f.x||f.y||image.width!=w||image.height!=h){
+        Image dst{w,h,{}};dst.pixels.resize(size_t(w)*h*4);
+        auto& bg=canvas[f.color.source];auto& mask=canvas[f.opacity.source];
+        require((bg.pixels.empty()||(bg.width==w&&bg.height==h))&&
+                (mask.pixels.empty()||(mask.width==w&&mask.height==h)),"JPEG XL reference geometry");
+        if(!bg.pixels.empty())dst.pixels=bg.pixels;
+        if(info.alpha && &mask!=&bg)for(size_t i=3;i<dst.pixels.size();i+=4)
+            dst.pixels[i]=mask.pixels.empty()?0:mask.pixels[i];
+        for(int y=std::max(0,f.y);y<std::min(int(h),f.y+int(image.height));++y){
+            for(int x=std::max(0,f.x);x<std::min(int(w),f.x+int(image.width));++x){
+                auto p=dst.pixels.data()+4*(y*w+x);
+                auto q=image.pixels.data()+4*((y-f.y)*image.width+x-f.x);
+                unsigned a=q[3],back=p[3]*(255-a),sum=a*255+back;
+                for(unsigned c=0;c<4;++c){
+                    unsigned v=q[c],b=p[c];
+                    switch(c==3?f.opacity.mode:f.color.mode){
+                    case 1:v+=b;break;
+                    case 2:v=c==3?(sum+127)/255:sum?(v*a*255+b*back+sum/2)/sum:0;break;
+                    case 3:v=c==3?b:b+(v*a+127)/255;break;
+                    case 4:v=(b*v+127)/255;break;
+                    }
+                    p[c]=uint8_t(std::min(255u,v));
+                }
+            }
+        }
+        if(!info.alpha)for(size_t i=3;i<dst.pixels.size();i+=4)dst.pixels[i]=255;
+        image=std::move(dst);
+    }
+    if(!f.last&&(!f.duration||f.slot)){
+        if(!f.duration){canvas[f.slot]=std::move(image);return {};}
+        canvas[f.slot]=image;
+    }
+    return image;
 }
 }
 JxlInfo jxl_info(std::span<const uint8_t> b){
     jxl::Reader r(b);
     for(unsigned n=0;n<512;++n){
         auto f=r.frame();
-        jxl::require(f.reference||r.info.animated||f.last,"JPEG XL unexpected intermediate frame");
-        if(f.last){r.bits.end(false);return r.info;}
+        jxl::require(f.reference||f.level||!f.duration||r.info.animated||f.last,"JPEG XL unexpected intermediate frame");
+        if(f.last){r.finish();return r.info;}
     }
     throw std::runtime_error("Too many JPEG XL frames");
 }
@@ -325,16 +492,52 @@ Image oriented(Image src,unsigned o){
     return dst;
 }
 }
+Image jxl_thumbnail(std::span<const uint8_t> bytes,unsigned edge,unsigned maxAxis,
+                    std::uint64_t pixels,unsigned frames,JxlInfo& info,bool& preview){
+    jxl::Reader r(bytes);
+    info=r.info;preview=false;
+    auto accepts=[&](unsigned w,unsigned h){
+        auto a=std::uint64_t(w)*info.height,b=std::uint64_t(h)*info.width;
+        return w<=maxAxis&&h<=maxAxis&&std::max(w,h)>=edge&&std::uint64_t(w)*h<=pixels&&
+            std::max(a,b)-std::min(a,b)<=std::max(info.width,info.height);
+    };
+    if(r.previewFrame&&accepts(info.previewW,info.previewH)&&!info.alpha){
+        auto& f=*r.previewFrame;
+        if(!f.x&&!f.y&&f.outputW==info.previewW&&f.outputH==info.previewH&&!f.patches){
+            info.work=std::uint64_t(f.w)*f.h;preview=true;
+            return oriented(r.image(f),info.orientation);
+        }
+    }
+    for(unsigned i=0;i<std::min(512u,frames);i++){
+        auto f=r.frame();
+        jxl::require(f.outputW<=maxAxis&&f.outputH<=maxAxis&&r.area<=pixels,"JPEG XL thumbnail work limit");
+        if(f.level==1&&!info.alpha&&info.xyb&&accepts(f.w,f.h)){
+            f.lowOut=nullptr;info.work=r.area;preview=true;
+            return oriented(r.image(f),info.orientation);
+        }
+        jxl::require(f.level||f.reference||(info.width<=maxAxis&&info.height<=maxAxis),"JPEG XL thumbnail dimensions");
+        auto im=r.image(f);
+        if(f.level||(f.encoded&&f.reference))continue;
+        im=r.compose(f,std::move(im));
+        if(!f.reference&&(f.duration||f.last)){
+            info.work=r.area;
+            return oriented(std::move(im),info.orientation);
+        }
+    }
+    throw std::runtime_error("JPEG XL thumbnail frame limit");
+}
 JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster){
     jxl::Reader r(bytes);
     const auto& j=r.info;loops_=j.loops;
     for(unsigned frame=0;;++frame){
         jxl::require(frame<512,"JPEG XL animation work limit");
         auto f=r.frame();
-        if(f.reference){if(!poster||frames_.empty())r.image(f);continue;}
-        jxl::require(j.animated||f.last,"JPEG XL reference frame");
+
         if(!poster||frames_.empty()){
             auto im=r.image(f);
+            if(f.level||(f.encoded&&f.reference))continue;
+            im=r.compose(f,std::move(im));
+            if(f.reference)continue;
             if(f.duration||f.last){
                 frames_.push_back(oriented(std::move(im),j.orientation));
                 double ms=1000.*f.duration*j.den/j.tps;
@@ -343,7 +546,7 @@ JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster){
         }
         if(f.last)break;
     }
-    r.bits.end(false);
+    r.finish();
     done_=frames_.size()==1;
 }
 bool JxlPlayback::advance()noexcept{

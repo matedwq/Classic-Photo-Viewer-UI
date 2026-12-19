@@ -1,7 +1,7 @@
 name: Native image qualification
 on:
   push:
-    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P4.2.2_native_raw, P5.6_native_heif]
+    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P4.2.2_native_raw, P5.7_native_jxl_jxr]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
@@ -1013,7 +1013,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
   portable-codec:
-    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P4.2.2_native_raw' && github.ref_name != 'P5.6_native_heif') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
+    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P4.2.2_native_raw' && github.ref_name != 'P5.7_native_jxl_jxr') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
     runs-on: ubuntu-24.04
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
@@ -1046,7 +1046,7 @@ jobs:
           fi
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
       - name: Prepare independent test tools on the disposable DNG Ubuntu runner
-        if: (github.ref_name == 'P4.2.2_native_raw' || github.ref_name == 'P5.6_native_heif') && runner.environment == 'github-hosted'
+        if: (github.ref_name == 'P4.2.2_native_raw' || github.ref_name == 'P5.7_native_jxl_jxr') && runner.environment == 'github-hosted'
         shell: bash
         run: |
           set -euo pipefail
@@ -1073,7 +1073,7 @@ jobs:
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           set -eu
-          g++ -std=c++23 -O2 -Isrc src/jxl*.cpp tests/jxl_verify.cpp -o jxl_verify
+          g++ -std=c++23 -O2 -Isrc src/jxl*.cpp src/heif_icc.cpp tests/jxl_verify.cpp -o jxl_verify
           ./jxl_verify jxl-reference
       - name: JPEG XL ASan UBSan and leak qualification
         shell: bash
@@ -1082,10 +1082,10 @@ jobs:
           set -eu
           export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
           export UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
-          g++ -std=c++23 -O1 -g -Isrc -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -c src/jxl*.cpp
-          g++ -std=c++23 -O1 -g -Isrc -fsanitize=address,undefined -fno-sanitize-recover=all jxl*.o tests/jxl_verify.cpp -o jxl_verify_san
+          g++ -std=c++23 -O1 -g -Isrc -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -c src/jxl*.cpp src/heif_icc.cpp
+          g++ -std=c++23 -O1 -g -Isrc -fsanitize=address,undefined -fno-sanitize-recover=all jxl*.o heif_icc.o tests/jxl_verify.cpp -o jxl_verify_san
           ./jxl_verify_san jxl-reference
-          g++ -std=c++23 -O1 -g -Isrc -fsanitize=address,undefined -fno-sanitize-recover=all -DCPV_JXL_CORE_ONLY jxl*.o tests/jxl_tests.cpp -o jxl_core_san
+          g++ -std=c++23 -O1 -g -Isrc -fsanitize=address,undefined -fno-sanitize-recover=all -DCPV_JXL_CORE_ONLY jxl*.o heif_icc.o tests/jxl_tests.cpp -o jxl_core_san
           ./jxl_core_san
       - uses: actions/upload-artifact@v4
         with:
@@ -1100,7 +1100,7 @@ jobs:
           set -euo pipefail
           mode=$(python3 tests/av1_ci_scope.py "$GITHUB_EVENT_NAME") || mode=full
           case "$mode" in fast|full) ;; *) mode=full ;; esac
-          if [[ "$GITHUB_REF_NAME" == P4.2.2_native_raw || "$GITHUB_REF_NAME" == P5.6_native_heif ]]; then mode=full; fi
+          if [[ "$GITHUB_REF_NAME" == P4.2.2_native_raw || "$GITHUB_REF_NAME" == P5.7_native_jxl_jxr ]]; then mode=full; fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "Qualification mode: $mode"
       - working-directory: ${{ env.CPV_SOURCE }}

@@ -1,16 +1,113 @@
 #include "jxl_transform.hpp"
+#include "heif_icc.hpp"
+#include "heif_parallel.hpp"
 namespace cpv::jxl {
 namespace {
 int edge(int i,int n){if(unsigned(i)<unsigned(n))return i;
     i=std::abs(i<0?i+1:i)%(n*2);
     return i<n?i:2*n-i-1;}
+// ISO/IEC 18181-1 default upsampling coefficients, upper triangle in
+// phase-major order. These fixed numbers are part of the bitstream definition.
+constexpr float kernel2[]={
+    -0.01716200f, -0.03452303f, -0.04022174f, -0.02921014f, -0.00624645f, 0.14111091f,
+    0.28896755f, 0.00278718f, -0.01610267f, 0.56661550f, 0.03777607f, -0.01986694f,
+    -0.03144731f, -0.01185068f, -0.00213539f,
+};
+constexpr float kernel4[]={
+    -0.02419067f, -0.03491987f, -0.03693351f, -0.03094285f, -0.00529785f, -0.01663432f,
+    -0.03556863f, -0.03888905f, -0.03516850f, -0.00989469f, 0.23651958f, 0.33392945f,
+    -0.01073543f, -0.01313181f, -0.03556694f, 0.13048175f, 0.40103025f, 0.03951150f,
+    -0.02077584f, 0.46914198f, -0.00209270f, -0.01484589f, -0.04064806f, 0.18942530f,
+    0.56279892f, 0.06674400f, -0.02335494f, -0.03551682f, -0.00754830f, -0.02267919f,
+    -0.02363578f, 0.00315804f, -0.03399098f, -0.01359519f, -0.00091653f, -0.00335467f,
+    -0.01163294f, -0.01610294f, -0.00974088f, -0.00191622f, -0.01095446f, -0.03198464f,
+    -0.04455121f, -0.02799790f, -0.00645912f, 0.06390599f, 0.22963888f, 0.00630981f,
+    -0.01897349f, 0.67537268f, 0.08483369f, -0.02534994f, -0.02205197f, -0.01667999f,
+    -0.00384443f,
+};
+constexpr float kernel8[]={
+    -0.02928613f, -0.03706353f, -0.03783812f, -0.03324558f, -0.00447632f, -0.02519406f,
+    -0.03752601f, -0.03901508f, -0.03663285f, -0.00646649f, -0.02066407f, -0.03838633f,
+    -0.04002101f, -0.03900035f, -0.00901973f, -0.01626393f, -0.03954148f, -0.04046620f,
+    -0.03979621f, -0.01224485f, 0.29895328f, 0.35757708f, -0.02447552f, -0.01081748f,
+    -0.04314594f, 0.23903219f, 0.41119301f, -0.00573046f, -0.01450239f, -0.04246845f,
+    0.17567618f, 0.45220643f, 0.02287757f, -0.01936783f, -0.03583255f, 0.11572472f,
+    0.47416733f, 0.06284440f, -0.02685066f, 0.42720050f, -0.02248939f, -0.01155273f,
+    -0.04562755f, 0.28689496f, 0.49093869f, -0.00007891f, -0.01545926f, -0.04562659f,
+    0.21238920f, 0.53980934f, 0.03369474f, -0.02070211f, -0.03866988f, 0.14229550f,
+    0.56593398f, 0.08045181f, -0.02888298f, -0.03680918f, -0.00542229f, -0.02920477f,
+    -0.02788574f, -0.02118180f, -0.03942402f, -0.00775547f, -0.02433614f, -0.03193943f,
+    -0.02030828f, -0.04044014f, -0.01074016f, -0.01930822f, -0.03620399f, -0.01974125f,
+    -0.03919545f, -0.01456093f, -0.00045072f, -0.00360110f, -0.01020207f, -0.01231907f,
+    -0.00638988f, -0.00071592f, -0.00279122f, -0.00957115f, -0.01288327f, -0.00730937f,
+    -0.00107783f, -0.00210156f, -0.00890705f, -0.01317668f, -0.00813895f, -0.00153491f,
+    -0.02128481f, -0.04173044f, -0.04831487f, -0.03293190f, -0.00525260f, -0.01720322f,
+    -0.04052736f, -0.05045706f, -0.03607317f, -0.00738030f, -0.01341764f, -0.03965629f,
+    -0.05151616f, -0.03814886f, -0.01005819f, 0.18968273f, 0.33063684f, -0.01300105f,
+    -0.01372950f, -0.04017465f, 0.13727832f, 0.36402234f, 0.01027890f, -0.01832107f,
+    -0.03365072f, 0.08734506f, 0.38194295f, 0.04338228f, -0.02525993f, 0.56408126f,
+    0.00458352f, -0.01648227f, -0.04887868f, 0.24585519f, 0.62026135f, 0.04314807f,
+    -0.02213737f, -0.04158014f, 0.16637289f, 0.65027023f, 0.09621636f, -0.03101388f,
+    -0.04082742f, -0.00904519f, -0.02790922f, -0.02117818f, 0.00798662f, -0.03995711f,
+    -0.01243427f, -0.02231705f, -0.02946266f, 0.00992055f, -0.03600283f, -0.01684920f,
+    -0.00111684f, -0.00411204f, -0.01297130f, -0.01723725f, -0.01022545f, -0.00165306f,
+    -0.00313110f, -0.01218016f, -0.01763266f, -0.01125620f, -0.00231663f, -0.01374149f,
+    -0.03797620f, -0.05142937f, -0.03117307f, -0.00581914f, -0.01064003f, -0.03608089f,
+    -0.05272168f, -0.03375670f, -0.00795586f, 0.09628104f, 0.27129991f, -0.00353779f,
+    -0.01734151f, -0.03153981f, 0.05686230f, 0.28500998f, 0.02230594f, -0.02374955f,
+    0.68214326f, 0.05018048f, -0.02320852f, -0.04383616f, 0.18459474f, 0.71517975f,
+    0.10805613f, -0.03263677f, -0.03637639f, -0.01394373f, -0.02511203f, -0.01728636f,
+    0.05407331f, -0.02867568f, -0.01893131f, -0.00240854f, -0.00446511f, -0.01636187f,
+    -0.02377053f, -0.01522848f, -0.00333334f, -0.00819975f, -0.02964169f, -0.04499287f,
+    -0.02745350f, -0.00612408f, 0.02727416f, 0.19446600f, 0.00159832f, -0.02232473f,
+    0.74982506f, 0.11452620f, -0.03348048f, -0.01605681f, -0.02070339f, -0.00458223f,
+};
+void resample(Grid& grid,unsigned& pitch,const Frame& f,const JxlInfo& info){
+    unsigned n=f.scale;
+    if(n==1)return;
+    const auto* weights=n==2?kernel2:n==4?kernel4:kernel8;
+    if(info.customWeights&(n/2))weights=info.weights+(n==2?0:n==4?15:70);
+    std::array<std::array<float,25>,64> masks{};
+    auto tap=[&](unsigned phase,unsigned p){
+        return phase<n/2?phase*5+p:(n-phase)*5-1-p;
+    };
+    for(unsigned i=0;i<n*n;i++)for(unsigned j=0;j<25;j++){
+        unsigned a=tap(i/n,j/5),b=tap(i%n,j%5);
+        if(a>b)std::swap(a,b);
+        masks[i][j]=weights[a*(5*n/2)-a*(a+1)/2+b];
+    }
+    unsigned stride=(f.outputW+7)&~7u;
+    Grid dst(size_t(stride)*f.outputH);
+    heif_parallel_for(0,f.h,u64(f.outputW)*f.outputH>=262144?4:1,[&](size_t row){
+        unsigned y=unsigned(row);
+        for(unsigned x=0;x<f.w;++x){
+            Pixel region[25],lo=grid[y*pitch+x],hi=lo;
+            for(unsigned k=0;k<25;k++){
+                const auto& p=grid[edge(int(y)+int(k/5)-2,int(f.h))*pitch+edge(int(x)+int(k%5)-2,int(f.w))];
+                region[k]=p;
+                for(int c=0;c<3;c++){lo[c]=std::min(lo[c],p[c]);hi[c]=std::max(hi[c],p[c]);}
+            }
+            for(unsigned dy=0;dy<n&&y*n+dy<f.outputH;dy++)for(unsigned dx=0;dx<n&&x*n+dx<f.outputW;dx++){
+                auto& mask=masks[dy*n+dx];
+                Pixel v{};
+                for(int k=0;k<25;k++)for(int c=0;c<3;c++)v[c]+=mask[k]*region[k][c];
+                for(int c=0;c<3;c++)v[c]=std::clamp(v[c],lo[c],hi[c]);
+                dst[(y*n+dy)*stride+x*n+dx]=v;
+            }
+        }
+    });
+    pitch=stride;grid.swap(dst);
+}
+
 void filter(Grid& grid,int w,int,const Frame& f,const List<float>& strength){
     if(!f.epf&&!f.gab)return;
     Grid next(grid.size());
     auto at=[&](int x,int y)->const Pixel&{return grid[edge(y,int(f.h))*w+edge(x,int(f.w))];};
     if(f.gab){
         constexpr float orth=.115169525f,diag=.061248592f;
-        for(int y=0;y<int(f.h);y++)for(int x=0;x<int(f.w);x++){
+        heif_parallel_for(0,f.h,grid.size()>=262144?4:1,[&](size_t row){
+          int y=int(row);
+          for(int x=0;x<int(f.w);x++){
             Pixel accum=at(x,y);
             for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx)if(dx||dy){
                 auto& pixel=at(x+dx,y+dy);
@@ -18,13 +115,16 @@ void filter(Grid& grid,int w,int,const Frame& f,const List<float>& strength){
             }
             for(auto& v:accum)v/=1+4*(orth+diag);
             next[y*w+x]=accum;
-        }
+          }
+        });
         next.swap(grid);
     }
     if(!f.epf)return;
     constexpr int offsets[][2]={{0,0},{0,-1},{0,1},{-1,0},{1,0},{0,-2},{0,2},{-2,0},{2,0},{1,1},{1,-1},{-1,1},{-1,-1}};
     for(int pass=f.epf==3?0:1;pass<=(f.epf>=2?2:1);++pass){
-        for(int y=0;y<int(f.h);y++)for(int x=0;x<int(f.w);x++){
+        heif_parallel_for(0,f.h,grid.size()>=262144?4:1,[&](size_t row){
+          int y=int(row);
+          for(int x=0;x<int(f.w);x++){
             float sigma=strength[(y/8)*(w/8)+x/8];
             Pixel center=at(x,y);
             if(sigma>=.3f){
@@ -47,7 +147,8 @@ void filter(Grid& grid,int w,int,const Frame& f,const List<float>& strength){
                 for(auto& v:center)v/=total;
             }
             next[y*w+x]=center;
-        }
+          }
+        });
         grid.swap(next);
     }
 }
@@ -55,14 +156,43 @@ uint8_t srgb(float x){
     require(std::isfinite(x),"Nonfinite JPEG XL colour");
     if(x<=0)return 0;
     if(x>=1)return 255;
-    return uint8_t(std::min(255.f,.5f+255*(x<=.0031308f?12.92f*x:1.055f*std::pow(x,1.f/2.4f)-.055f)));
+    // Monotonic transfer. Only intervals crossing an 8-bit boundary
+    // need the original power function, preserving exact rounding.
+    auto encode=[](float t){return uint8_t(std::min(255.f,.5f+255*(t<=.0031308f?12.92f*t:1.055f*std::pow(t,1.f/2.4f)-.055f)));};
+    static const auto table=[encode]{
+        std::array<uint8_t,16385> lut{};
+        for(unsigned k=0;k<lut.size();k++)lut[k]=encode(k/16384.f);
+        return lut;
+    }();
+    unsigned index=unsigned(x*16384);
+    return table[index]==table[index+1]?table[index]:encode(x);
 }
 }
 // Convert the enumerated D65 encodings to the viewer's SDR sRGB target.
 // PQ and HLG share a hue-preserving shoulder above diffuse white.
-Image colorDisplay(const JxlInfo& j,const Planes& planes){
+float sample(int v,unsigned depth,unsigned exponent){
+    if(!exponent)return std::clamp(float(v)/float((1u<<depth)-1),0.f,1.f);
+    const unsigned bits=unsigned(v);
+    if((bits>>(depth-1))&1)return 0;
+    if(depth==32){
+        auto x=std::bit_cast<float>(bits);
+        require(std::isfinite(x),"JPEG XL nonfinite component");
+        return std::min(1.f,x);
+    }
+    const unsigned m=depth-exponent-1,eMask=(1u<<exponent)-1;
+    unsigned e=(bits>>m)&eMask,mantissa=bits&((1u<<m)-1);
+    require(e!=eMask,"JPEG XL nonfinite component");
+    return std::min(1.f,std::ldexp(float(mantissa+(e?1u<<m:0u)),int(std::max(e,1u))-int(eMask/2)-int(m)));
+}
+Image colorDisplay(const JxlInfo& j,const Planes& planes,Bytes icc){
+    std::unique_ptr<MatrixIcc> profile;
+    if(!icc.empty()){
+        profile=std::make_unique<MatrixIcc>();
+        read_matrix_icc(*profile,icc,j.gray);
+    }
     Image out{j.width,j.height,{}};out.pixels.resize(size_t(j.width)*j.height*4);
     auto linear=[&](float t){
+        if(j.gamma)return std::pow(t,1.f/j.gamma);
         switch(j.transfer){
         case 8:return t;
         case 13:return t<=.04045f?t/12.92f:std::pow((t+.055f)/1.055f,2.4f);
@@ -76,14 +206,20 @@ Image colorDisplay(const JxlInfo& j,const Planes& planes){
         default:throw std::runtime_error("Unsupported JPEG XL transfer");
         }
     };
-    auto sample=[](int v,unsigned depth){return std::clamp(float(v)/float((1u<<depth)-1),0.f,1.f);};
     for(size_t i=0;i<out.pixels.size()/4;i++){
-        float alpha=j.alpha?sample(planes.back().data[i],j.alpha):1.f;
+        float alpha=j.alpha?sample(planes.back().data[i],j.alpha,j.alphaExponent):1.f;
         Pixel rgb{};
         for(unsigned c=0;c<3;c++){
-            float t=sample(planes[j.gray?0:c].data[i],j.depth);
+            float t=sample(planes[j.gray?0:c].data[i],j.depth,j.exponent);
             if(j.associated&&alpha>0)t=std::min(1.f,t/alpha);
-            rgb[c]=linear(t);
+            if(profile){
+                auto& lut=profile->curves[c];
+                double q=double(t)*4096;
+                unsigned k=std::min(unsigned(q),4095u);
+                auto value=std::lerp(lut[k],lut[k+1],q-k);
+                for(unsigned a=0;a<3;++a)rgb[a]+=float(value*profile->columns[c][a]);
+                if(j.gray)break;
+            }else rgb[c]=linear(t);
         }
         auto [r,g,b]=rgb;
         if(j.primaries==9)rgb={1.660491f*r-.587641f*g-.07285f*b,-.12455f*r+1.13290f*g-.00835f*b,-.018151f*r-.100579f*g+1.11873f*b};
@@ -99,7 +235,7 @@ Image colorDisplay(const JxlInfo& j,const Planes& planes){
     }
     return out;
 }
-Image display(Grid& grid,const Frame& f,const JxlInfo& info,const Plane* alpha,const List<float>& strength){
+Image display(Grid& grid,const Frame& f,const JxlInfo& info,const Plane* alpha,const List<float>& strength,float cx,float cb){
     unsigned w=(f.w+7)&~7u,h=(f.h+7)&~7u;
     filter(grid,int(w),int(h),f,strength);
     for(auto& patch:f.copies){
@@ -110,26 +246,43 @@ Image display(Grid& grid,const Frame& f,const JxlInfo& info,const Plane* alpha,c
         for(unsigned y=0;y<patch.h;++y)for(unsigned x=0;x<patch.w;++x){
             auto& v=grid[(patch.dy+y)*w+patch.dx+x];auto i=(patch.sy+y)*p[0].w+patch.sx+x;
             Pixel add={p[1].data.at(i)*ref.dq[0]/128,p[0].data.at(i)*ref.dq[1]/128,
-                       (p[2].data.at(i)+p[0].data.at(i))*ref.dq[2]/128};
+                       (i64(p[2].data.at(i))+p[0].data.at(i))*ref.dq[2]/128};
             for(unsigned k=0;k<3;k++)v[k]=patch.color==1?add[k]:v[k]+add[k];
         }
     }
-    Image out{f.w,f.h,{}};out.pixels.resize(size_t(f.w)*f.h*4);
+    if(f.lowOut){*f.lowOut=std::move(grid);return {};}
+    effects(grid,w,f,cx,cb);
+    resample(grid,w,f,info);
+    Image out{f.outputW,f.outputH,{}};out.pixels.resize(size_t(out.width)*out.height*4);
     constexpr float matrix[3][3]={{-3.65885129f,2.71292305f,1.94592824f},{-3.25414738f,4.41877039f,-.164623f},{11.0315669f,-9.86694392f,-.164623f}};
     auto expand=[](float v){v+=.155954201f;return v*v*v-.003793073255f;};
-    for(unsigned y=0;y<f.h;y++)for(unsigned x=0;x<f.w;x++){
+    Pixel root{};
+    if(info.customMatrix)for(int i=0;i<3;i++)root[i]=std::cbrt(info.bias[i]);
+    heif_parallel_for(0,out.height,out.pixels.size()>=1048576?4:1,[&](size_t row){
+      unsigned y=unsigned(row);
+      for(unsigned x=0;x<out.width;x++){
         auto [a,b,c]=grid[y*w+x];
         Pixel lms{expand(b+a),expand(b-a),expand(c)};
-        unsigned i=y*f.w+x;
-        float opacity=alpha?std::clamp(float(alpha->data.at(i))/((1u<<info.alpha)-1),0.f,1.f):1.f;
+        if(info.customMatrix){
+            lms={b+a,b-a,c};
+            for(int k=0;k<3;k++){float v=lms[k]-root[k];lms[k]=v*v*v+info.bias[k];}
+        }
+        unsigned i=y*out.width+x;
+        float opacity=alpha?sample(alpha->data.at(i),info.alpha,info.alphaExponent):1.f;
         auto p=out.pixels.data()+4*i;
         p[3]=uint8_t(.5f+255*opacity);
         for(unsigned channel=0;channel<3;channel++){
-            auto& m=matrix[channel];float v=m[0]*lms[0]+m[1]*lms[1]+m[2]*lms[2];
+            if(!info.xyb){
+                p[channel]=uint8_t(std::clamp(grid[y*w+x][2-channel]*255+.5f,0.f,255.f));
+                continue;
+            }
+            const float* m=info.customMatrix?info.matrix+3*(2-channel):matrix[channel];
+            float v=m[0]*lms[0]+m[1]*lms[1]+m[2]*lms[2];
             if(info.associated&&opacity>0)v/=opacity;
             p[channel]=srgb(v);
         }
-    }
+      }
+    });
     return out;
 }
 }

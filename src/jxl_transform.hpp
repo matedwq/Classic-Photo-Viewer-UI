@@ -9,5 +9,5 @@ inline constexpr Shape shapes[]={
 };
 void inverse(List<float>&,unsigned kind,unsigned channel,const Grid& low,unsigned stride,unsigned index);
 float quantWeight(unsigned kind,unsigned channel,unsigned x,unsigned y);
-Image display(Grid&,const Frame&,const JxlInfo&,const Plane*,const List<float>&);
+Image display(Grid&,const Frame&,const JxlInfo&,const Plane*,const List<float>&,float cx=0,float cb=1);
 }

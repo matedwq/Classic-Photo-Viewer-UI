@@ -52,7 +52,7 @@ jobs:
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           set -eu
-          g++ -std=c++23 -O2 -Isrc src/jxl*.cpp tests/jxl_verify.cpp -o jxl_verify
+          g++ -std=c++23 -O2 -Isrc src/jxl*.cpp src/heif_icc.cpp tests/jxl_verify.cpp -o jxl_verify
           ./jxl_verify jxl-reference
       - name: JPEG XL ASan UBSan and leak qualification
         shell: bash
@@ -61,10 +61,10 @@ jobs:
           set -eu
           export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
           export UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
-          g++ -std=c++23 -O1 -g -Isrc -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -c src/jxl*.cpp
-          g++ -std=c++23 -O1 -g -Isrc -fsanitize=address,undefined -fno-sanitize-recover=all jxl*.o tests/jxl_verify.cpp -o jxl_verify_san
+          g++ -std=c++23 -O1 -g -Isrc -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -c src/jxl*.cpp src/heif_icc.cpp
+          g++ -std=c++23 -O1 -g -Isrc -fsanitize=address,undefined -fno-sanitize-recover=all jxl*.o heif_icc.o tests/jxl_verify.cpp -o jxl_verify_san
           ./jxl_verify_san jxl-reference
-          g++ -std=c++23 -O1 -g -Isrc -fsanitize=address,undefined -fno-sanitize-recover=all -DCPV_JXL_CORE_ONLY jxl*.o tests/jxl_tests.cpp -o jxl_core_san
+          g++ -std=c++23 -O1 -g -Isrc -fsanitize=address,undefined -fno-sanitize-recover=all -DCPV_JXL_CORE_ONLY jxl*.o heif_icc.o tests/jxl_tests.cpp -o jxl_core_san
           ./jxl_core_san
       - uses: actions/upload-artifact@v4
         if: always()
