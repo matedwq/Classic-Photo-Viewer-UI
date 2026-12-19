@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — development
 
+## 0.1.6 Stable — 2026-12-19
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.6) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/c400310de79b823f846c746a224734f58fc74fc0cc7dbfb5393679d1aee633e0)
+
+HEIC and HEIF camera photos, 8–12 bit intra decoding, PQ and HLG on SDR displays,
+selected HEVC image sequences and faster linked Explorer thumbnails.
+[Tests, performance and limitations](docs/P5_6_NATIVE_HEIF.md) · [Development roadmap](docs/ROADMAP_0.1.5-0.3.0.md)
+
 ## 0.1.5 Stable — 2026-12-19
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.5) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/16c48a75850707e36eea8464743852b9e9d520edb198a68bac5592bd684bb925)
