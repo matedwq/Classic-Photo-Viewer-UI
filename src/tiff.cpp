@@ -1,4 +1,5 @@
 #include "tiff.hpp"
+#include "heif_parallel.hpp"
 #include "tiff_packbits.hpp"
 #include "tiff_lzw.hpp"
 #include "tiff_predictor.hpp"
@@ -7,7 +8,13 @@
 #include "jpeg.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <charconv>
+#include <cmath>
+#include <cstring>
+#include <set>
 #include <map>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 namespace cpv {
@@ -23,10 +30,35 @@ constexpr std::uint8_t reverseBits(std::uint8_t v){
 }
 static_assert(reverseBits(0x12)==0x48&&reverseBits(0x80)==1);
 struct Reader {
-    View b;bool little;
+    TiffInput src;
+    bool little;
+    mutable std::vector<std::uint8_t> cache;
+    mutable std::uint64_t start{};
+    void check(std::uint64_t p,std::uint64_t n) const {
+        if(p>src.length||n>src.length-p)bad();
+    }
+    View block(std::uint64_t p,std::uint64_t n,std::vector<std::uint8_t>& buffer) const {
+        check(p,n);
+        if(n>limit)bad();
+        if(!src.read)return src.memory.subspan(p,n);
+        buffer.resize(n);
+        src.read(src.context,p,buffer);
+        return buffer;
+    }
     View at(std::uint64_t p,std::uint64_t n) const {
-        if(p>b.size()||n>b.size()-p)bad();
-        return b.subspan(static_cast<std::size_t>(p),static_cast<std::size_t>(n));
+        check(p,n);
+        if(!src.read)return src.memory.subspan(p,n);
+        if(p<start||p-start>cache.size()||n>cache.size()-(p-start)){
+            start=p;
+            block(p,std::min(src.length-p,std::max<std::uint64_t>(8192,n)),cache);
+        }
+        return View(cache).subspan(p-start,n);
+    }
+    explicit Reader(TiffInput input):src(input),little(false){
+        if(src.length>1ull<<42||(!src.read&&src.memory.size()!=src.length))bad();
+        auto b=at(0,2);
+        little=b[0]=='I'&&b[1]=='I';
+        if(!little&&!(b[0]=='M'&&b[1]=='M'))bad();
     }
     std::uint16_t u16(std::uint64_t p) const {
         auto v=at(p,2);
@@ -44,113 +76,355 @@ struct Reader {
     }
 };
 struct Entry {unsigned type;std::uint64_t count;std::uint64_t value;};
-}
-Image decode_tiff(View bytes){
-    if(bytes.size()<8||bytes.size()>limit)bad();
-    const bool little=bytes[0]=='I'&&bytes[1]=='I';
-    if(!little&&!(bytes[0]=='M'&&bytes[1]=='M'))bad();
-    const Reader r{bytes,little};
-    const auto magic=r.u16(2);
-    const bool big=magic==43;
-    if(magic!=42&&!big)bad();
-    if(big&&(r.u16(4)!=8||r.u16(6)!=0))bad();
-    const std::uint64_t header=big?16:8, countBytes=big?8:2, entryBytes=big?20:12, fieldBytes=big?8:4;
-    const auto ifd=big?r.u64(8):r.u32(4);
-    // Accept even IFD offsets for interoperability; all actual ranges
-    // are checked with 64-bit arithmetic before converting to span indices.
-    if(ifd<header||ifd%2)bad();
-    const auto n=big?r.u64(ifd):r.u16(ifd);
-    if(!n||n>4096)bad();
-    (void)r.at(ifd+countBytes,n*entryBytes+fieldBytes);
+struct Directory {
+    const Reader& r;
+    bool big;
+    unsigned fieldBytes;
+    std::uint64_t ifd,next;
     std::map<unsigned,Entry> entries;
-    for(std::uint64_t i=0;i<n;++i){
-        const auto p=ifd+countBytes+i*entryBytes;
-        const auto tag=r.u16(p);
-        if(!entries.emplace(tag,Entry{r.u16(p+2),big?r.u64(p+4):r.u32(p+4),p+4+fieldBytes}).second)bad();
+    Directory(const Reader& reader,std::uint64_t offset,unsigned cap=4096):r(reader){
+        const auto magic=r.u16(2);
+        big=magic==43;
+        if(magic!=42&&!big)bad();
+        if(big&&(r.u16(4)!=8||r.u16(6)!=0))bad();
+        const std::uint64_t header=big?16:8, countBytes=big?8:2, entryBytes=big?20:12; fieldBytes=big?8:4;
+        ifd=offset?offset:big?r.u64(8):r.u32(4);
+        // Accept even IFD offsets for interoperability; all actual ranges
+        // are checked with 64-bit arithmetic before converting to span indices.
+        if(ifd<header||(big&&ifd%2))bad();
+        const auto n=big?r.u64(ifd):r.u16(ifd);
+        if(!n||n>std::min(4096u,cap))bad();
+        r.check(ifd+countBytes,n*entryBytes+fieldBytes);
+        for(std::uint64_t i=0;i<n;++i){
+            const auto p=ifd+countBytes+i*entryBytes;
+            const auto tag=r.u16(p);
+            if(tag==305||(!tag&&!r.u16(p+2)))continue; // Software is optional and sometimes duplicated by scanners.
+            if(!entries.emplace(tag,Entry{r.u16(p+2),big?r.u64(p+4):r.u32(p+4),p+4+fieldBytes}).second)bad();
+        }
+        const auto nextField=ifd+countBytes+n*entryBytes;
+        next=big?r.u64(nextField):r.u32(nextField);
+        if(next){
+            if(next<header||(big&&next%2)||next==ifd)bad();
+            r.check(next,countBytes);
+        }
     }
-    // First IFD only; validate the next directory pointer without following it.
-    const auto nextField=ifd+countBytes+n*entryBytes;
-    const auto next=big?r.u64(nextField):r.u32(nextField);
-    if(next){
-        if(next<header||next%2||next==ifd)bad();
-        (void)r.at(next,countBytes);
+    std::uint64_t data(const Entry& e,std::uint64_t total) const {
+        return total<=fieldBytes?e.value:(big?r.u64(e.value):r.u32(e.value));
     }
-    auto values64=[&](unsigned tag,std::size_t count)->std::vector<std::uint64_t>{
+    std::vector<std::uint64_t> values64(unsigned tag,std::size_t count) const {
         const auto i=entries.find(tag);
         if(i==entries.end())bad();
         const auto& e=i->second;
-        if(!count||e.count!=count||(e.type!=3&&e.type!=4&&!(big&&e.type==16)))bad();
-        const std::size_t size=e.type==3?2:e.type==4?4:8;
+        if(!count||e.count!=count||(e.type!=3&&e.type!=4&&!(big&&e.type==16)&&!(tag==330&&(e.type==13||(big&&e.type==18)))))bad();
+        const std::size_t size=e.type==3?2:(e.type==4||e.type==13)?4:8;
         if(count>limit/size)bad();
         const auto total=count*size;
         const auto p=total<=fieldBytes?e.value:(big?r.u64(e.value):r.u32(e.value));
-        (void)r.at(p,total);
+        r.check(p,total);
         std::vector<std::uint64_t> v;v.reserve(count);
         for(std::size_t k=0;k<count;++k)v.push_back(size==2?r.u16(p+k*size):size==4?r.u32(p+k*size):r.u64(p+k*size));
         return v;
-    };
-    auto values=[&](unsigned tag,std::size_t count)->std::vector<std::uint32_t>{
+    }
+    std::vector<std::uint32_t> values(unsigned tag,std::size_t count) const {
         const auto wide=values64(tag,count);
         std::vector<std::uint32_t> v;v.reserve(count);
         for(auto x:wide){if(x>0xffffffffull)bad();v.push_back(static_cast<std::uint32_t>(x));}
         return v;
-    };
-    auto scalar=[&](unsigned tag,std::uint32_t fallback,bool required=false){
+    }
+    unsigned scalar(unsigned tag,std::uint32_t fallback,bool required=false) const {
         if(!entries.contains(tag)){if(required)bad();return fallback;}
         return values(tag,1).front();
+    }
+    struct Layout { unsigned w,h,photo,spp,channels,alpha,depth,format,orientation; };
+    Layout layout() const {
+        const auto w=scalar(256,0,true),h=scalar(257,0,true);
+        if(!w||!h||w>(1u<<26)||h>(1u<<26))bad();
+        const auto photo=scalar(262,0,true),spp=scalar(277,photo==6&&scalar(259,1)==6?3:1),orientation=scalar(274,1);
+        if(!spp||spp>16||orientation<1||orientation>8)bad();
+        if(photo>3&&photo!=5&&photo!=6&&photo!=8&&photo!=32844)bad();
+        const unsigned channels=photo==5?4:photo==2||photo==6||photo==8?3:1;
+        if(photo==5&&(scalar(332,1)!=1||scalar(334,4)!=4||entries.contains(333)))bad();
+        unsigned alpha=0;
+        if(entries.contains(338)){
+            if(photo==3||spp<=channels||entries.at(338).type!=3)bad();
+            auto extra=values(338,spp-channels);
+            if(photo==1&&entries.contains(34735)&&std::ranges::all_of(extra,[](auto v){return !v;})){
+                // GeoTIFF with unspecified additional bands: display band one.
+            }else{
+                alpha=extra.front();
+                if(extra.size()!=1||(alpha!=1&&alpha!=2)||(photo==0&&alpha==1)||
+                   (photo==5&&alpha==1)||photo==6||photo==8)bad();
+            }
+        }else if(spp!=channels)bad();
+        auto common=[&](unsigned tag){
+            if(!entries.contains(tag))return 1u;
+            auto v=values(tag,spp);
+            for(auto x:v)if(x!=v.front())bad();
+            return v.front();
+        };
+        const unsigned depth=common(258),format=common(339);
+        if(!depth||(depth>16&&depth!=24&&depth!=32&&depth!=64)||
+           (channels>1&&depth<6)||(photo==3&&depth>16)||(alpha&&depth<8))bad();
+        if(!format||format>3||(format==3&&depth!=16&&depth!=32&&depth!=64)||
+           (photo>=3&&photo!=32844&&format!=1)||(photo==5&&depth!=8&&depth!=16)||
+           (photo==8&&depth!=8&&depth!=16)||(photo==6&&depth!=8))bad();
+        return {w,h,photo,spp,channels,alpha,depth,format,orientation};
+    }
+    void inheritMap(const Directory& parent){
+        // Reduced GeoTIFF directories normally omit the coordinate keys
+        // and missing-data marker. Both point into this same source.
+        if(!parent.entries.contains(34735))return;
+        for(unsigned tag:{34735u,42113u}){
+            auto it=parent.entries.find(tag);
+            if(it!=parent.entries.end())entries.try_emplace(tag,it->second);
+        }
+    }
+    TiffLevel level() const {
+        auto l=layout();
+        return {ifd,l.w,l.h,l.orientation,l.alpha!=0||entries.contains(42113)};
+    }
+    unsigned epsg() const {
+        if(!entries.contains(34735))return 0;
+        const auto& e=entries.at(34735);
+        if(e.type!=3||e.count<4||e.count>16384)return 0;
+        auto keys=values(34735,e.count);
+        unsigned code=0;
+        for(unsigned k=4;k+3<keys.size()&&k/4<=keys[3];k+=4){
+            if(keys[k+1]||keys[k+2]!=1||keys[k+3]==32767)continue;
+            if(keys[k]==3072)return keys[k+3];
+            if(keys[k]==2048)code=keys[k+3];
+        }
+        return code;
+    }
+    Image render(TiffRegion region,double* range,bool survey=false) const;
+    std::vector<std::uint8_t> jpegScan(View scan,unsigned w,unsigned h,unsigned hs,unsigned vs) const;
+};
+}
+std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
+    Reader r(input);
+    std::vector<TiffPage> pages;
+    std::set<std::uint64_t> seen;
+    std::uint64_t offset=0;
+    unsigned budget=65536;
+    std::uint64_t map=0;
+    do{
+        Directory d(r,offset,cap);
+        if(!seen.insert(d.ifd).second||seen.size()>1024||d.entries.size()>budget)bad();
+        budget-=static_cast<unsigned>(d.entries.size());
+        offset=d.next;
+        const unsigned flags=d.scalar(254,0);
+        if(!pages.empty()&&(flags&4))continue;
+        if(!pages.empty()&&flags==1){
+            if(map)d.inheritMap(Directory(r,map,cap));
+            try{pages.back().levels.push_back(d.level());}catch(const std::runtime_error&){}
+            continue;
+        }
+        if(firstOnly&&!pages.empty())break;
+        if(d.entries.contains(50706)||d.entries.contains(33422)||
+           (!d.big&&d.entries.contains(271)&&(d.entries.contains(330)||d.entries.contains(50740))))bad();
+        pages.push_back({d.level(),{},d.epsg()});
+        map=d.entries.contains(34735)?d.ifd:0;
+        if(d.entries.contains(330)){
+            const auto n=d.entries.at(330).count;
+            if(n>64)bad();
+            for(auto sub:d.values64(330,n)){
+                if(!sub||!seen.insert(sub).second||seen.size()>1024)bad();
+                Directory child(r,sub,cap);
+                if(child.entries.size()>budget)bad();
+                budget-=static_cast<unsigned>(child.entries.size());
+                if(child.scalar(254,1)==1){
+                    child.inheritMap(d);
+                    try{pages.back().levels.push_back(child.level());}catch(const std::runtime_error&){}
+                }
+            }
+        }
+    }while(offset);
+    return pages;
+}
+TiffLevel tiff_level(const TiffPage& page,unsigned edge){
+    const auto main=page.full;
+    auto best=main;
+    for(auto v:page.levels){
+        if(v.orientation!=main.orientation||v.alpha!=main.alpha||
+           v.width>=best.width||v.height>=best.height||std::max(v.width,v.height)<edge)continue;
+        auto a=std::uint64_t(v.width)*main.height,b=std::uint64_t(v.height)*main.width;
+        if(std::max(a,b)-std::min(a,b)<=std::max(main.width,main.height))best=v;
+    }
+    return best;
+}
+namespace {
+double floating(std::uint64_t bits,unsigned depth){
+    if(depth==64)return std::bit_cast<double>(bits);
+    if(depth==32)return std::bit_cast<float>(static_cast<std::uint32_t>(bits));
+    const unsigned e=(bits>>10)&31,m=bits&1023;
+    if(e==31)return std::numeric_limits<double>::quiet_NaN();
+    const double v=e?std::ldexp(double(1024+m),int(e)-25):double(m)/16777216;
+    return bits&32768?-v:v;
+}
+void restore(std::vector<std::uint8_t>& bytes,std::size_t row,unsigned depth,unsigned stride,bool little,unsigned predictor){
+    if(predictor==2&&depth<=16&&stride<=4){
+        undo_tiff_predictor2(bytes,row,depth,stride,little);
+        return;
+    }
+    const unsigned n=depth/8;
+    std::vector<std::uint8_t> shuffled;
+    if(predictor==3)shuffled.resize(row);
+    for(std::size_t p=0;p<bytes.size();p+=row){
+        auto* line=bytes.data()+p;
+        if(predictor==3){
+            // Technical Note 3: the delta chain continues across byte planes.
+            for(std::size_t i=stride;i<row;++i)line[i]+=line[i-stride];
+            for(unsigned k=0;k<n;++k)
+                for(std::size_t i=0;i<row/n;++i)shuffled[i*n+(little?n-1-k:k)]=line[k*(row/n)+i];
+            std::memcpy(line,shuffled.data(),row);
+        }else{
+            for(std::size_t i=n*stride;i<row;i+=n){
+                unsigned carry=0;
+                for(unsigned k=0;k<n;++k){
+                    const auto j=i+(little?k:n-1-k);
+                    carry+=unsigned(line[j])+line[j-n*stride];
+                    line[j]=static_cast<std::uint8_t>(carry);
+                    carry>>=8;
+                }
+            }
+        }
+    }
+}
+std::uint8_t unit(double v){
+    return !(v>0)?0:v>=1?255:static_cast<std::uint8_t>(v*255+0.5);
+}
+void lab(std::uint8_t* dst,unsigned l,unsigned a,unsigned b,unsigned depth){
+    // TIFF CIELab stores signed a*, b*. D50 XYZ to adapted linear sRGB.
+    const auto chroma=[&](unsigned v){return (v<1u<<(depth-1)?int(v):int(v)-(1<<depth))/(depth==8?1.:256.);};
+    const auto inv=[](double f){return f>6./29?f*f*f:(f-4./29)*(108./841);};
+    const double t=(100.*l/((1u<<depth)-1)+16)/116;
+    const double x=.96422*inv(t+chroma(a)/500),y=inv(t),z=.82521*inv(t-chroma(b)/200);
+    const auto encode=[](double v){return unit(v<=.0031308?12.92*v:1.055*std::pow(v,1/2.4)-.055);};
+    dst[2]=encode(3.1338561*x-1.6168667*y-.4906146*z);
+    dst[1]=encode(-.9787684*x+1.9161415*y+.033454*z);
+    dst[0]=encode(.0719453*x-.2289914*y+1.4052427*z);
+}
+// Four chunky 16-bit RGB pixels to opaque BGRA. For word = 256*h+l,
+// rounding word/257 gives h plus the nearest integer to (l-h)/257.
+// Keep both corrections in signed 16-bit lanes. The fourth load consumes
+// two bytes of the next pixel, so the last pixel always uses the scalar tail.
+template<bool little>
+void rgb16(const std::uint8_t* src,std::uint8_t* dst,unsigned count){
+    auto pair=[](const std::uint8_t* p){
+        auto a=_mm_loadl_epi64(reinterpret_cast<const __m128i*>(p));
+        auto b=_mm_loadl_epi64(reinterpret_cast<const __m128i*>(p+6));
+        auto words=_mm_unpacklo_epi64(a,b);
+        auto lo=_mm_and_si128(words,_mm_set1_epi16(255));
+        auto hi=_mm_srli_epi16(words,8);
+        if constexpr(!little)std::swap(lo,hi);
+        auto delta=_mm_sub_epi16(lo,hi);
+        auto corrected=_mm_add_epi16(hi,_mm_cmpgt_epi16(_mm_set1_epi16(-128),delta));
+        corrected=_mm_sub_epi16(corrected,_mm_cmpgt_epi16(delta,_mm_set1_epi16(128)));
+        constexpr int order=_MM_SHUFFLE(3,0,1,2);
+        return _mm_shufflehi_epi16(_mm_shufflelo_epi16(corrected,order),order);
     };
-    const auto w=scalar(256,0,true),h=scalar(257,0,true);
-    if(!w||!h||std::uint64_t(w)*h>limit/4)bad();
-    const auto photo=scalar(262,0,true),spp=scalar(277,1);
+    while(count>4){
+        auto values=_mm_packus_epi16(pair(src),pair(src+12));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst),_mm_or_si128(values,_mm_set1_epi32(-16777216)));
+        src+=24;dst+=16;count-=4;
+    }
+    while(count--){
+        for(unsigned i=0;i<3;++i,src+=2){
+            const auto word=unsigned(src[little?0:1])+256u*src[little?1:0];
+            dst[2-i]=static_cast<std::uint8_t>((word+128)/257);
+        }
+        dst[3]=255;dst+=4;
+    }
+}
+// Old-style JPEG stores the table payloads outside the entropy-coded
+// scan. Recreate a bounded baseline header for the shared JPEG decoder.
+std::vector<std::uint8_t> Directory::jpegScan(View scan,unsigned w,unsigned h,unsigned hs,unsigned vs) const {
+    if(scan.size()>limit-4096||scalar(515,0))bad();
+    std::vector<std::uint8_t> stream{255,216};
+    auto byte=[&](unsigned v){stream.push_back(static_cast<std::uint8_t>(v));};
+    auto word=[&](unsigned v){byte(v>>8);byte(v);};
+    for(unsigned tag=519;tag<=521;++tag){
+        auto positions=values64(tag,3);
+        for(unsigned i=0;i<3;++i){
+            unsigned n=64;
+            if(tag!=519){
+                n=16;
+                for(auto x:r.at(positions[i],16))n+=x;
+                if(n>272)bad();
+            }
+            word(tag==519?0xffdb:0xffc4);word(3+n);byte(i+(tag==521?16:0));
+            auto table=r.at(positions[i],n);
+            stream.insert(stream.end(),table.begin(),table.end());
+        }
+    }
+    word(0xffc0);word(17);byte(8);word(h);word(w);byte(3);
+    for(unsigned i=0;i<3;++i){byte(i+1);byte(i?17:hs*16+vs);byte(i);}
+    word(0xffda);word(12);byte(3);
+    for(unsigned i=0;i<3;++i){byte(i+1);byte(i*17);}
+    byte(0);byte(63);byte(0);
+    stream.insert(stream.end(),scan.begin(),scan.end());
+    if(scan.size()<2||scan[scan.size()-2]!=255||scan.back()!=217)word(0xffd9);
+    return stream;
+}
+// SGILog luminance uses two independently run-coded byte planes per row.
+std::vector<std::uint8_t> logLuminance(View src,unsigned w,unsigned h){
+    std::vector<std::uint8_t> out(std::size_t(w)*h*2);
+    std::size_t pos=0;
+    for(unsigned y=0;y<h;++y)for(unsigned k=0;k<2;++k){
+        unsigned x=0;
+        while(x<w){
+            if(pos==src.size())bad();
+            const unsigned op=src[pos++],n=op>=128?op-126:op;
+            if(!n||n>w-x||(op>=128?1:n)>src.size()-pos)bad();
+            for(unsigned j=0;j<n;++j)
+                out[2*(std::size_t(y)*w+x+j)+k]=src[pos+(op>=128?0:j)];
+            pos+=op>=128?1:n;x+=n;
+        }
+    }
+    if(pos!=src.size())bad();
+    return out;
+}
+Image Directory::render(TiffRegion region,double* range,bool survey) const {
+    const bool little=r.little;
+    const auto [w,h,photo,spp,channels,alpha,depth,format,orientation]=layout();
     const auto compression=scalar(259,1);
-    const bool jpeg=compression==7;
+    const bool interchange=compression==6&&entries.contains(513)&&photo==6;
+    const bool oldScan=compression==6&&!interchange&&photo==6&&scalar(512,0)==1;
+    const bool jpeg=compression==7||interchange||oldScan;
+    bool studio=false;
+    const bool logL=photo==32844&&compression==34676;
+    if((photo==32844||compression==34676)&&(!logL||spp!=1||depth!=16||format!=2))bad();
     const bool fax=compression==2||compression==3||compression==4;
     const bool cmyk=photo==5;
-    if(photo>3&&!cmyk&&!(jpeg&&photo==6))bad();
-    if(jpeg&&photo==3)bad();
-    const unsigned channels=cmyk?4:photo==2||photo==6?3:1;
-    // Conventional four-ink CMYK, not arbitrary separated spot colors.
-    if(cmyk&&(scalar(332,1)!=1||scalar(334,4)!=4||entries.contains(333)))bad();
-    unsigned alpha=0;
-    if(entries.contains(338)){
-        if(photo==3||cmyk||spp!=channels+1||entries.at(338).type!=3)bad();
-        alpha=values(338,1).front();
-        if(alpha!=1&&alpha!=2)bad();
-        // Associated WhiteIsZero has ambiguous inversion semantics for
-        // our straight BGRA contract; defer rather than guess.
-        if(photo==0&&alpha==1)bad();
-    }else if(spp!=channels)bad();
+    if(jpeg&&(photo==3||photo==8||format!=1||spp!=channels))bad();
     const auto planar=scalar(284,1);
     if(planar!=1&&planar!=2)bad();
     const bool zlibCompression=compression==8||compression==32946;
     const auto predictor=scalar(317,1);
-    const auto orientation=scalar(274,1);
-    if((compression!=1&&compression!=32773&&compression!=5&&!zlibCompression&&!jpeg&&!fax)||
-       orientation<1||orientation>8||(predictor!=1&&predictor!=2))bad();
+
+    if((compression!=1&&compression!=32773&&compression!=5&&!zlibCompression&&!jpeg&&!fax&&!logL)||
+       !predictor||predictor>3||(predictor==3&&format!=3))bad();
     const bool tiled=entries.contains(322)||entries.contains(323)||entries.contains(324)||entries.contains(325);
-    if(tiled&&(entries.contains(273)||entries.contains(279)||entries.contains(278)))bad();
-    const auto depths=entries.contains(258)?values(258,spp):std::vector<std::uint32_t>(spp,1);
-    const auto depth=depths.front();
-    for(auto bits:depths)if(bits!=depth)bad();
-    if(photo==2||cmyk){if(depth!=8&&depth!=16)bad();}
-    else if(depth!=1&&depth!=2&&depth!=4&&depth!=8&&!(photo<=1&&depth==16))bad();
-    if(alpha&&depth!=8&&depth!=16)bad();
+    const bool oldTiles=tiled&&!entries.contains(324)&&!entries.contains(325)&&
+        entries.contains(32996)&&entries.contains(32997)&&entries.contains(32998)&&scalar(278,0)==scalar(323,0);
+    if(tiled&&!oldTiles&&(entries.contains(273)||entries.contains(279)||entries.contains(278)))bad();
     if(jpeg&&(depth!=8||alpha||predictor!=1||(planar==2&&photo==6)))bad();
     if(fax&&(depth!=1||photo>1||spp!=1||alpha||predictor!=1))bad();
     const auto faxOptions=compression==3?scalar(292,0):compression==4?scalar(293,0):0u;
     if(fax&&(compression==3?(faxOptions&~5u)!=0:faxOptions!=0))bad();
-    if(predictor==2&&((depth!=8&&depth!=16)||(compression!=5&&!zlibCompression)))bad();
+    if(predictor!=1&&((depth!=8&&depth!=16&&depth!=32&&depth!=64)||(compression!=5&&!zlibCompression)))bad();
     // Normalize raw storage bytes before byte-oriented codecs.
     // Fax reads the declared bit order itself; JPEG markers stay unchanged.
     const auto fill=scalar(266,1);
     if(fill!=1&&fill!=2)bad();
     unsigned hsub=1,vsub=1;
+    std::vector<std::uint8_t> tableBuffer;
     View jpegTables{};
-    if(jpeg){
-        if(entries.contains(347)){
+    if(jpeg||photo==6){
+        if(jpeg&&entries.contains(347)){
             const auto& t=entries.at(347);
             if(t.type!=7||t.count<4||t.count>1024u*1024u)bad();
-            jpegTables=r.at(t.count<=fieldBytes?t.value:(big?r.u64(t.value):r.u32(t.value)),t.count);
+            jpegTables=r.block(data(t,t.count),t.count,tableBuffer);
         }
         if(photo==6){
             const auto sub=entries.contains(530)?values(530,2):std::vector<std::uint32_t>{2,2};
@@ -162,22 +436,39 @@ Image decode_tiff(View bytes){
                 if(t.type!=5||t.count!=expected.size())bad();
                 const auto size=t.count*8;
                 const auto p=size<=fieldBytes?t.value:(big?r.u64(t.value):r.u32(t.value));
-                (void)r.at(p,size);
+                r.check(p,size);
                 for(std::size_t i=0;i<expected.size();++i){
                     const auto a=r.u32(p+i*8),b=r.u32(p+i*8+4);
                     if(!b)bad();
                     const auto delta=double(a)/b-expected[i];
-                    if(delta< -0.00001||delta>0.00001)bad();
+                    if(delta< -0.00011||delta>0.00011)bad();
                 }
             };
             constexpr std::array<double,3> coeff{0.299,0.587,0.114};
             constexpr std::array<double,6> range{0,255,128,255,128,255};
             if(entries.contains(529))rational(529,coeff);
-            if(!entries.contains(532))bad();
-            rational(532,range);
+            if(oldScan&&entries.contains(532)&&entries.at(532).type==4){
+                if(values(532,6)!=std::vector<std::uint32_t>{16,235,128,240,128,240})bad();
+                studio=true;
+            }else if(entries.contains(532))rational(532,range);
         }
     }
-    const auto maxSample=(1u<<depth)-1;
+    const bool ycc=!jpeg&&photo==6;
+    const bool separateYcc=ycc&&planar==2;
+    if(ycc&&(predictor!=1||(separateYcc&&(compression!=1||fill!=1))))bad();
+    const unsigned maxSample=depth>=32?0xffffffffu:(1u<<depth)-1;
+    bool noData=false;
+    double missing=0;
+    if(photo<=1&&entries.contains(42113)){
+        const auto& e=entries.at(42113);
+        if(e.type==2&&e.count>1&&e.count<=128){
+            auto bytes=r.at(data(e,e.count),e.count);
+            const char* p=reinterpret_cast<const char*>(bytes.data());
+            auto result=std::from_chars(p,p+e.count,missing);
+            noData=result.ec==std::errc{}&&result.ptr==p+e.count-(bytes.back()==0);
+            if(format==3&&depth==32)missing=static_cast<float>(missing);
+        }
+    }
     std::vector<std::uint32_t> colors;
     if(photo==3){
         const auto count=3u*(1u<<depth);
@@ -185,34 +476,72 @@ Image decode_tiff(View bytes){
         if(i==entries.end()||i->second.type!=3)bad();
         colors=values(320,count);
     }
-    if(entries.contains(339))for(auto format:values(339,spp))if(format!=1)bad();
+
     const auto blockWidth=tiled?scalar(322,0,true):w;
-    const auto blockHeight=tiled?scalar(323,0,true):scalar(278,0xffffffffu);
+    auto blockHeight=tiled?scalar(323,0,true):scalar(278,0xffffffffu);
+    if(!blockHeight&&!tiled&&compression==1&&entries.contains(273)&&entries.at(273).count==1)blockHeight=h;
     if(!blockWidth||!blockHeight||(tiled&&(blockWidth%16||blockHeight%16)))bad();
+    if(oldScan&&(tiled||planar!=1||blockHeight<h))bad();
+    if(interchange&&(tiled||planar!=1||blockHeight<h||scalar(513,0,true)!=scalar(273,0,true)))bad();
     if(jpeg){
         if(tiled&&(blockWidth%(8*hsub)||blockHeight%(8*vsub)))bad();
         if(!tiled&&blockHeight<h&&blockHeight%(8*vsub))bad();
         if(blockWidth>65535||(tiled&&blockHeight>65535))bad();
     }
-    const auto rowBytes=jpeg?std::uint64_t(blockWidth)*4:(std::uint64_t(blockWidth)*(planar==2?1:spp)*depth+7)/8;
+    const auto rowBytes=separateYcc?blockWidth:ycc?((std::uint64_t(blockWidth)+hsub-1)/hsub)*(hsub*vsub+2):jpeg?std::uint64_t(blockWidth)*4:(std::uint64_t(blockWidth)*(planar==2?1:spp)*depth+7)/8;
     if(!rowBytes||rowBytes>limit)bad();
     const std::uint64_t across=(std::uint64_t(w)+blockWidth-1)/blockWidth;
     const std::uint64_t down=(std::uint64_t(h)+blockHeight-1)/blockHeight;
     const unsigned planes=planar==2?spp:1;
+    if(separateYcc&&(tiled||down!=1))bad();
     if(across*down>1048576/planes)bad();
     const std::size_t blocks=static_cast<std::size_t>(across*down);
     const auto totalBlocks=blocks*planes;
-    const auto offsets=values64(tiled?324:273,totalBlocks),counts=values64(tiled?325:279,totalBlocks);
+    const auto offsets=values64(tiled&&!oldTiles?324:273,totalBlocks),counts=values64(tiled&&!oldTiles?325:279,totalBlocks);
+    // A few planar writers record a scanline size instead of a plane
+    // size. Infer only when *every* boundary, including the IFD, agrees.
+    const auto planeBytes=rowBytes*h;
+    const bool contiguousPlanes=compression==1&&!tiled&&planes==3&&blocks==1&&
+        offsets[0]>=8&&offsets[0]<ifd&&planeBytes<limit&&offsets[0]+3*planeBytes==ifd&&
+        offsets[1]==offsets[0]+planeBytes&&offsets[2]==offsets[1]+planeBytes&&
+        counts[0]==counts[1]&&counts[1]==counts[2]&&counts[0]==std::uint64_t(w)*3;
     auto blockRows=[&](std::size_t i)->std::uint64_t{
         return tiled?blockHeight:std::min<std::uint64_t>(blockHeight,h-(i/across)*blockHeight);
     };
-    // Cap padded work as well as actual canvas size; malicious giant edge
-    // tiles must not amplify the decoded workload without bound.
+    const bool transpose=orientation>=5;
+    const unsigned width=transpose?h:w,height=transpose?w:h;
+    auto [left,top,rw,rh,ow,oh,premul]=region;
+    if(!rw&&!rh){rw=width;rh=height;}
+    if(!rw||!rh||rw>width||rh>height||left>width-rw||top>height-rh)bad();
+    if(!ow&&!oh){ow=rw;oh=rh;}
+    if(!ow||!oh||ow>rw||oh>rh)bad();
+    const bool shrink=ow!=rw||oh!=rh;
+    const auto area=std::uint64_t(rw)*rh,output=std::uint64_t(ow)*oh;
+    if(area>limit||output>(shrink?4194304:limit/4))bad();
+    const bool flipX=orientation==2||orientation==3||orientation==7||orientation==8;
+    const bool flipY=orientation==3||orientation==4||orientation==6||orientation==7;
+    const unsigned sw=transpose?rh:rw,sh=transpose?rw:rh;
+    const unsigned sx=flipX?w-sw-(transpose?top:left):(transpose?top:left);
+    const unsigned sy=flipY?h-sh-(transpose?left:top):(transpose?left:top);
+    // Only visit intersecting block groups. Include all sample planes, and
+    // charge the padded and compressed sizes before touching the payload.
     constexpr std::uint64_t workLimit=512ull*1024*1024;
-    std::uint64_t work=0,faxWork=0;
+    std::uint64_t work=0,faxWork=0,inputWork=0;
     if(fax&&blockWidth>262144)bad();
-    for(std::size_t i=0;i<totalBlocks;++i){
-        const auto nr=blockRows(i%blocks);
+    std::vector<std::size_t> selected;
+    for(unsigned by=sy/blockHeight;by<=(sy+sh-1)/blockHeight;++by)
+        for(unsigned bx=sx/blockWidth;bx<=(sx+sw-1)/blockWidth;++bx)
+            selected.push_back(by*across+bx);
+    const auto chromaWidth=(w+hsub-1)/hsub;
+    const auto chromaBytes=std::uint64_t(chromaWidth)*((h+vsub-1)/vsub);
+    const auto lines=[&](std::size_t i){return ycc&&!separateYcc?(blockRows(i)+vsub-1)/vsub:blockRows(i);};
+    for(auto s:selected)for(unsigned p=0;p<planes;++p){
+        const auto i=p*blocks+s;
+        auto nr=lines(s);
+        if(compression==1){
+            if(!contiguousPlanes&&counts[i]!=(separateYcc&&p?chromaBytes:nr*rowBytes))bad();
+            if(!ycc)nr=std::min<std::uint64_t>(nr,sh);
+        }
         if(nr>limit/rowBytes||(jpeg&&nr>65535))bad();
         const auto size=rowBytes*nr;
         if(fax){
@@ -222,13 +551,17 @@ Image decode_tiff(View bytes){
         }
         if(size>limit/planes||size>workLimit-work)bad();
         work+=size;
-        if(compression==1){
-            if(counts[i]!=size)bad();
-        }else if(!counts[i]||(zlibCompression&&size>pack::limit))bad();
-        (void)r.at(offsets[i],counts[i]);
+        if(!counts[i]||(zlibCompression&&size>pack::limit))bad();
+        if(compression!=1){
+            if(counts[i]>limit/planes||counts[i]>workLimit-inputWork)bad();
+            inputWork+=counts[i];
+        }
+        r.check(offsets[i],counts[i]);
     }
-    const bool transpose=orientation>=5;
-    Image out{transpose?h:w,transpose?w:h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
+    Image out{ow,oh,{}};
+    if(!survey)out.pixels.resize(output*4);
+    std::vector<std::array<std::uint64_t,4>> sums;
+    if(shrink&&!survey)sums.resize(output);
     // Map storage coordinates directly to display coordinates, without a
     // second full-size raster. TIFF orientation is applied exactly once.
     auto pixelAt=[&](std::uint32_t x,std::uint32_t y){
@@ -243,29 +576,72 @@ Image decode_tiff(View bytes){
             case 8:dx=y;dy=w-1-x;break;
             default:break;
         }
-        return out.pixels.data()+(std::size_t(dy)*out.width+dx)*4;
+        return std::pair{dx-left,dy-top};
+    };
+    // Each source pixel touches at most four destination cells. Accumulate
+    // exact integer overlap before the one and only rounding to BGRA8.
+    auto put=[&](unsigned x,unsigned y,const std::uint8_t* d){
+        auto [dx,dy]=pixelAt(x,y);
+        if(!shrink){
+            std::memcpy(out.pixels.data()+(std::size_t(dy)*ow+dx)*4,d,4);
+            return;
+        }
+        const auto x1=std::uint64_t(dx)*ow,y1=std::uint64_t(dy)*oh;
+        for(auto j=y1/rh;j*rh<y1+oh;++j){
+            const auto wy=std::min((j+1)*rh,y1+oh)-std::max(j*rh,y1);
+            for(auto i=x1/rw;i*rw<x1+ow;++i){
+                const auto wx=std::min((i+1)*rw,x1+ow)-std::max(i*rw,x1);
+                auto& v=sums[j*ow+i];
+                const auto a=wx*wy*d[3];
+                v[3]+=a;
+                for(unsigned c=0;c<3;++c)v[c]+=a*d[c];
+            }
+        }
     };
     auto scale=[](unsigned sample,unsigned maximum){
-        return static_cast<std::uint8_t>((sample*255u+maximum/2)/maximum);
+        return static_cast<std::uint8_t>((std::uint64_t(sample)*255+maximum/2)/maximum);
     };
-    for(std::size_t s=0;s<blocks;++s){
-        const auto x0=static_cast<std::uint32_t>((s%across)*blockWidth);
-        const auto y0=static_cast<std::uint32_t>((s/across)*blockHeight);
-        const auto nr=blockRows(s);
-        const auto visibleRows=std::min<std::uint64_t>(nr,h-y0);
-        const auto visibleWidth=std::min(blockWidth,w-x0);
+    // Expand low-bit grayscale and indexed scans with one lookup per
+    // sample. The table is immutable and shared by the block workers.
+    const bool direct=!shrink&&orientation==1&&format==1&&!noData&&!range&&!survey;
+    const bool indexed=direct&&spp==1&&depth<=8&&(photo<=1||photo==3);
+    std::array<std::uint32_t,256> palette{};
+    if(indexed){
+        const unsigned n=1u<<depth;
+        for(unsigned k=0;k<n;++k){
+            auto component=[&](unsigned c){
+                if(photo==3)return scale(colors[c*n+k],65535);
+                return scale(photo?k:n-1-k,n-1);
+            };
+            palette[k]=0xff000000u|(unsigned(component(0))<<16)|(unsigned(component(1))<<8)|component(2);
+        }
+    }
+    // Blocks write disjoint display rectangles. Reductions share sums,
+    // and external readers may have a shared seek pointer, so keep those serial.
+    const bool parallel=(!r.src.read||r.src.concurrent)&&!survey&&!shrink&&area>=512*1024&&
+        blockRows(selected.front())*rowBytes*planes<=8*1024*1024&&
+        std::ranges::all_of(counts,[](auto n){return n<=4*1024*1024;});
+    heif_parallel_for(0,selected.size(),parallel?4u:1u,[&](std::size_t index){
+        const auto s=selected[index];
+        std::vector<std::uint8_t> compressed;
+        const auto x0=static_cast<unsigned>((s%across)*blockWidth);
+        const auto y0=static_cast<unsigned>((s/across)*blockHeight);
+        const auto nr=lines(s);
+        const unsigned firstY=std::max(y0,sy)-y0,firstX=std::max(x0,sx)-x0;
+        const unsigned visibleRows=static_cast<unsigned>(std::min<std::uint64_t>(blockRows(s),sy+sh-y0));
+        const unsigned visibleWidth=std::min(blockWidth,sx+sw-x0);
         if(jpeg&&planar==2){
             // Independent monochrome JPEG per sample plane. Keep only one
             // tile/strip group in memory; TIFF determines component order.
             std::array<Image,4> samples;
             for(unsigned p=0;p<planes;++p){
                 const auto i=std::size_t(p)*blocks+s;
-                try{samples[p]=decode_jpeg_tiff(r.at(offsets[i],counts[i]),jpegTables,blockWidth,static_cast<unsigned>(nr),1,1,1);}
+                try{samples[p]=decode_jpeg_tiff(r.block(offsets[i],counts[i],compressed),jpegTables,blockWidth,static_cast<unsigned>(nr),1,1,1);}
                 catch(const std::runtime_error&){bad();}
             }
-            for(unsigned yy=0;yy<visibleRows;++yy)for(unsigned x=0;x<visibleWidth;++x){
+            for(unsigned yy=firstY;yy<visibleRows;++yy)for(unsigned x=firstX;x<visibleWidth;++x){
                 const auto pos=(std::size_t(yy)*blockWidth+x)*4;
-                auto* d=pixelAt(x0+x,y0+yy);
+                std::uint8_t d[4];
                 auto v=[&](unsigned p){return unsigned(samples[p].pixels[pos]);};
                 if(cmyk){
                     const auto k=255-v(3);
@@ -273,30 +649,50 @@ Image decode_tiff(View bytes){
                 }else if(photo==2){
                     for(unsigned c=0;c<3;++c)d[2-c]=static_cast<std::uint8_t>(v(c));
                 }else d[0]=d[1]=d[2]=static_cast<std::uint8_t>(photo==0?255-v(0):v(0));
-                d[3]=255;
+                d[3]=255;put(x0+x,y0+yy,d);
             }
-            continue;
+            return;
         }
         if(jpeg){
             Image im;
-            try{im=decode_jpeg_tiff(r.at(offsets[s],counts[s]),jpegTables,blockWidth,static_cast<unsigned>(nr),photo,hsub,vsub);}
+            try{
+                auto stream=r.block(offsets[s],counts[s],compressed);
+                std::vector<std::uint8_t> assembled;
+                if(oldScan){
+                    assembled=jpegScan(stream,w,h,hsub,vsub);
+                    stream=assembled;
+                }
+                if(interchange){
+                    auto end=stream.size();
+                    while(end>=2&&(stream[end-2]!=255||stream[end-1]!=217))--end;
+                    if(end<2)bad();
+                    stream=stream.first(end);
+                }
+                im=decode_jpeg_tiff(stream,jpegTables,blockWidth,static_cast<unsigned>(nr),photo,hsub,vsub,studio);
+            }
             catch(const std::runtime_error&){bad();}
-            for(unsigned yy=0;yy<visibleRows;++yy){
+            for(unsigned yy=firstY;yy<visibleRows;++yy){
                 const auto* p=im.pixels.data()+std::size_t(yy)*blockWidth*4;
-                if(orientation==1&&photo!=0)std::copy_n(p,std::size_t(visibleWidth)*4,pixelAt(x0,y0+yy));
-                else for(unsigned x=0;x<visibleWidth;++x){
-                    auto* d=pixelAt(x0+x,y0+yy);
-                    std::copy_n(p+std::size_t(x)*4,4,d);
+                if(orientation==1&&photo!=0&&!shrink){
+                    auto dst=out.pixels.data()+((std::size_t(y0+yy-top)*ow)+(x0+firstX-left))*4;
+                    std::memcpy(dst,p+firstX*4,(visibleWidth-firstX)*4);
+                }else for(unsigned x=firstX;x<visibleWidth;++x){
+                    std::uint8_t d[4];
+                    std::memcpy(d,p+std::size_t(x)*4,4);
                     if(photo==0)for(unsigned c=0;c<3;++c)d[c]=255-d[c];
+                    put(x0+x,y0+yy,d);
                 }
             }
-            continue;
+            return;
         }
-        std::array<View,4> raw{};
-        std::array<std::vector<std::uint8_t>,4> decoded;
+        std::array<View,16> raw{};
+        std::array<std::vector<std::uint8_t>,16> decoded;
+        const unsigned skip=compression==1&&!ycc?firstY:0;
         for(unsigned p=0;p<planes;++p){
             const auto i=std::size_t(p)*blocks+s;
-            raw[p]=r.at(offsets[i],counts[i]);
+            if(compression==1&&!ycc){
+                raw[p]=r.block(offsets[i]+skip*rowBytes,(visibleRows-skip)*rowBytes,decoded[p]);
+            }else raw[p]=r.block(offsets[i],counts[i],compression==1?decoded[p]:compressed);
             std::vector<std::uint8_t> normalized;
             if(fill==2&&!fax){
                 normalized.resize(raw[p].size());
@@ -306,33 +702,145 @@ Image decode_tiff(View bytes){
             if(fax){
                 decoded[p]=decode_tiff_fax(raw[p],blockWidth,static_cast<unsigned>(nr),compression,faxOptions,fill);
                 raw[p]=decoded[p];
+            }else if(logL){
+                decoded[p]=logLuminance(raw[p],blockWidth,static_cast<unsigned>(nr));
+                raw[p]=decoded[p];
             }else if(compression==32773){
                 decoded[p]=decode_tiff_packbits(raw[p],rowBytes,nr);
                 raw[p]=decoded[p];
             }else if(compression==5){
-                decoded[p]=decode_tiff_lzw(raw[p],rowBytes*nr);
+                try{decoded[p]=decode_tiff_lzw(raw[p],rowBytes*nr);}
+                catch(const std::runtime_error&){
+                    // Some YCbCr writers pad the final strip to RowsPerStrip.
+                    const auto padded=(std::uint64_t(blockHeight)+vsub-1)/vsub;
+                    if(!ycc||tiled||padded<=nr||padded>limit/rowBytes||padded*rowBytes>workLimit-work)throw;
+                    decoded[p]=decode_tiff_lzw(raw[p],rowBytes*padded);
+                }
                 raw[p]=decoded[p];
             }else if(zlibCompression){
                 try{decoded[p]=deflate::inflate_zlib(raw[p],rowBytes*nr);}
-                catch(const std::runtime_error&){bad();}
+                catch(const std::runtime_error&){
+                    // Complete padded last strip, or a legacy encoder that
+                    // ended at Z_SYNC_FLUSH after writing the entire raster.
+                    const auto z=raw[p];
+                    if(!tiled&&!ycc&&blockHeight<=h&&nr<blockHeight&&
+                       blockHeight<=pack::limit/rowBytes&&rowBytes*blockHeight<=workLimit-work){
+                        try{decoded[p]=deflate::inflate_zlib(z,rowBytes*blockHeight);}
+                        catch(const std::runtime_error&){bad();}
+                    }else if(compression==32946&&z.size()>6&&z[z.size()-4]==0&&z[z.size()-3]==0&&
+                             z[z.size()-2]==255&&z.back()==255&&rowBytes*nr<pack::limit){
+                        decoded[p]=deflate::inflate_zlib_prefix(z,rowBytes*nr+1);
+                        if(decoded[p].size()!=rowBytes*nr)bad();
+                    }else bad();
+                }
                 raw[p]=decoded[p];
             }else if(fill==2){
                 decoded[p]=std::move(normalized);
                 raw[p]=decoded[p];
             }
-            if(predictor==2)undo_tiff_predictor2(decoded[p],rowBytes,depth,planar==2?1:spp,little);
+            if(predictor!=1)restore(decoded[p],rowBytes,depth,planar==2?1:spp,little,predictor);
         }
-        for(unsigned yy=0;yy<visibleRows;++yy){
-            std::array<View,4> line{};
+        for(unsigned yy=firstY;yy<visibleRows;++yy){
+            if(logL){
+                auto row=raw[0].data()+yy*rowBytes;
+                for(unsigned x=firstX;x<visibleWidth;++x){
+                    const auto code=unsigned(row[2*x])*256+row[2*x+1];
+                    const auto gray=code&&code<32768?unit(std::exp2((code+.5)/512-32)):std::uint8_t(0);
+                    const std::uint8_t d[]{gray,gray,gray,255};
+                    put(x0+x,y0+yy,d);
+                }
+                continue;
+            }
+            if(separateYcc){
+                for(unsigned x=firstX;x<visibleWidth;++x){
+                    auto i=std::size_t(yy/vsub)*chromaWidth+x/hsub;
+                    double y=raw[0][std::size_t(yy)*w+x],cb=raw[1][i]-128,cr=raw[2][i]-128;
+                    std::uint8_t d[]{unit((y+1.772*cb)/255),unit((y-.344136*cb-.714136*cr)/255),unit((y+1.402*cr)/255),255};
+                    put(x0+x,y0+yy,d);
+                }
+                continue;
+            }
+            std::array<View,16> line;
             for(unsigned p=0;p<planes;++p)
-                line[p]=raw[p].subspan(std::size_t(yy)*rowBytes,rowBytes);
-            auto sample=[&](unsigned x,unsigned c)->unsigned{
+                line[p]=raw[p].subspan(std::size_t(ycc?yy/vsub:yy-skip)*rowBytes,rowBytes);
+            if(ycc){
+                for(unsigned x=firstX;x<visibleWidth;++x){
+                    auto b=line[0].data()+(x/hsub)*(hsub*vsub+2);
+                    double y=b[(yy%vsub)*hsub+x%hsub],cb=b[hsub*vsub]-128,cr=b[hsub*vsub+1]-128;
+                    std::uint8_t d[]{unit((y+1.772*cb)/255),unit((y-.344136*cb-.714136*cr)/255),unit((y+1.402*cr)/255),255};
+                    put(x0+x,y0+yy,d);
+                }
+                continue;
+            }
+            if(indexed){
+                auto* dst=out.pixels.data()+((std::size_t(y0+yy-top)*ow)+(x0+firstX-left))*4;
+                const auto* src=line[0].data();
+                auto emit=[&](unsigned index){
+                    std::memcpy(dst,&palette[index],4);dst+=4;
+                };
+                if(depth==8){
+                    for(unsigned x=firstX;x<visibleWidth;++x)emit(src[x]);
+                }else if(depth==1){
+                    unsigned x=firstX;
+                    for(;x<visibleWidth&&(x&7);++x)emit((src[x/8]>>(7-x%8))&1);
+                    for(;x+8<=visibleWidth;x+=8){
+                        const unsigned v=src[x/8];
+                        for(unsigned k=0;k<8;++k)emit((v>>(7-k))&1);
+                    }
+                    for(;x<visibleWidth;++x)emit((src[x/8]>>(7-x%8))&1);
+                }else{
+                    for(unsigned x=firstX;x<visibleWidth;++x){
+                        const unsigned bit=x*depth,shift=bit%8;
+                        unsigned value=unsigned(src[bit/8])<<8;
+                        if(shift+depth>8)value|=src[bit/8+1];
+                        emit((value>>(16-shift-depth))&maxSample);
+                    }
+                }
+                continue;
+            }
+            if(direct&&alpha!=1&&(photo<=1||photo==2)&&spp==channels+unsigned(alpha!=0)&&(depth==8||depth==16)){
+                auto* dst=out.pixels.data()+((std::size_t(y0+yy-top)*ow)+(x0+firstX-left))*4;
+                if(depth==16&&spp==3&&planar==1){
+                    auto convert=little?rgb16<true>:rgb16<false>;
+                    convert(line[0].data()+firstX*6,dst,visibleWidth-firstX);
+                    continue;
+                }
+                // (word+128)/257 is exactly round(word*255/65535).
+                auto expand=[&]<bool wide,bool separate>(){
+                    constexpr unsigned step=wide?2:1;
+                    for(unsigned x=firstX;x<visibleWidth;++x,dst+=4){
+                        auto get=[&](unsigned c)->std::uint8_t{
+                            const auto* ptr=separate?line[c].data()+x*step:line[0].data()+(x*spp+c)*step;
+                            if constexpr(!wide)return *ptr;
+                            const unsigned value=ptr[little?0:1]+256u*ptr[little?1:0];
+                            return static_cast<std::uint8_t>((value+128)/257);
+                        };
+                        if(photo==2){
+                            dst[0]=get(2);dst[1]=get(1);dst[2]=get(0);
+                        }else dst[0]=dst[1]=dst[2]=photo?get(0):255-get(0);
+                        dst[3]=alpha?get(channels):255;
+                    }
+                };
+                if(depth==16){
+                    if(planar==2)expand.operator()<true,true>();
+                    else expand.operator()<true,false>();
+                }else if(planar==2)expand.operator()<false,true>();
+                else expand.operator()<false,false>();
+                continue;
+            }
+            auto sample=[&](unsigned x,unsigned c)->std::uint64_t{
                 const auto& bytes=line[planar==2?c:0];
                 const auto i=planar==2?std::size_t(x):std::size_t(x)*spp+c;
                 if(depth==8)return bytes[i];
                 if(depth==16){
                     auto a=unsigned(bytes[2*i]),b=unsigned(bytes[2*i+1]);
                     return little?a|(b<<8):b|(a<<8);
+                }
+                if(depth>=24){
+                    const auto n=depth/8;
+                    std::uint64_t v=0;
+                    for(unsigned k=0;k<n;++k)v=(v<<8)|bytes[i*n+(little?n-1-k:k)];
+                    return v;
                 }
                 const auto bit=i*depth;
                 unsigned v=0;
@@ -342,12 +850,44 @@ Image decode_tiff(View bytes){
                 }
                 return v;
             };
-            for(unsigned x=0;x<visibleWidth;++x){
-                auto* d=pixelAt(x0+x,y0+yy);
-                const auto a=alpha?sample(x,channels):maxSample;
+            for(unsigned x=firstX;x<visibleWidth;++x){
+                std::uint8_t d[4];
+                if(format!=1||depth>16||noData||survey||range){
+                    auto numeric=[&](unsigned c){
+                        auto v=sample(x,c);
+                        if(format==3)return floating(v,depth);
+                        if(format==2){
+                            const auto sign=1ull<<(depth-1);
+                            return v&sign?-double((sign-1)-(v-sign)+1):double(v);
+                        }
+                        return double(v);
+                    };
+                    const auto v=numeric(0);
+                    if(survey){
+                        if(std::isfinite(v)&&(!noData||v!=missing)){
+                            range[0]=std::min(range[0],v);range[1]=std::max(range[1],v);
+                        }
+                        continue;
+                    }
+                    auto normalize=[&](double value){
+                        if(range&&range[1]>range[0])return (value-range[0])/(range[1]-range[0]);
+                        if(format==3)return value;
+                        const double span=std::ldexp(1.,depth);
+                        return (value+(format==2?span*.5:0))/(span-1);
+                    };
+                    const double a=alpha?normalize(numeric(channels)):1.;
+                    auto straight=[&](double value){return unit(alpha==1?(a>0?value/a:0):value);};
+                    if(photo==2){
+                        d[2]=straight(normalize(v));d[1]=straight(normalize(numeric(1)));d[0]=straight(normalize(numeric(2)));
+                    }else d[0]=d[1]=d[2]=straight(photo?normalize(v):1-normalize(v));
+                    d[3]=!std::isfinite(v)||(noData&&v==missing)?0:unit(a);
+                    put(x0+x,y0+yy,d);
+                    continue;
+                }
+                const auto a=alpha?static_cast<unsigned>(sample(x,channels)):maxSample;
                 auto straight=[&](unsigned v)->unsigned{
                     if(alpha!=1)return v;
-                    if(v>a)bad();
+                    if(v>a){if(depth==8||depth==16)bad();v=a;}
                     if(!a)return 0;
                     return static_cast<unsigned>((std::uint64_t(v)*maxSample+a/2)/a);
                 };
@@ -364,8 +904,10 @@ Image decode_tiff(View bytes){
                     d[0]=scale(straight(sample(x,2)),maxSample);
                     d[1]=scale(straight(sample(x,1)),maxSample);
                     d[2]=scale(straight(sample(x,0)),maxSample);
+                }else if(photo==8){
+                    lab(d,static_cast<unsigned>(sample(x,0)),static_cast<unsigned>(sample(x,1)),static_cast<unsigned>(sample(x,2)),depth);
                 }else if(photo==3){
-                    auto idx=sample(x,0),size=1u<<depth;
+                    auto idx=static_cast<unsigned>(sample(x,0)),size=1u<<depth;
                     d[0]=scale(colors[2*size+idx],65535);
                     d[1]=scale(colors[size+idx],65535);
                     d[2]=scale(colors[idx],65535);
@@ -373,10 +915,74 @@ Image decode_tiff(View bytes){
                     auto v=sample(x,0);if(photo==0)v=maxSample-v;
                     d[0]=d[1]=d[2]=scale(straight(v),maxSample);
                 }
-                d[3]=scale(a,maxSample);
+                d[3]=scale(a,maxSample);put(x0+x,y0+yy,d);
             }
         }
+    });
+    for(std::size_t i=0;i<sums.size();++i){
+        auto* d=out.pixels.data()+4*i;
+        const auto& v=sums[i];
+        const auto den=premul?area*255:v[3];
+        for(unsigned c=0;c<3;++c)d[c]=den?static_cast<std::uint8_t>((v[c]+den/2)/den):0;
+        d[3]=static_cast<std::uint8_t>((v[3]+area/2)/area);
     }
     return out;
+}
+}
+Image decode_tiff_region(TiffInput input,std::uint64_t offset,TiffRegion region){
+    Reader reader(input);
+    Directory d(reader,offset);
+    if(d.scalar(262,0)==1&&(d.entries.contains(34735)||d.entries.contains(339)||d.scalar(254,0)==1||
+       (d.scalar(277,1)==1&&d.scalar(258,1)>16))){
+        // Use the same intensity window at every zoom, even when starting
+        // directly at a reduced IFD. Never read a huge master to set it.
+        for(const auto& page:tiff_pages(input)){
+            if(page.full.offset!=d.ifd&&!std::ranges::any_of(page.levels,[&](auto v){return v.offset==d.ifd;}))continue;
+            Directory parent(reader,page.full.offset);
+            d.inheritMap(parent);
+            const auto l=d.layout();
+            const bool geo=d.entries.contains(34735);
+            if(l.alpha||(l.format==1&&l.depth<=(geo?8u:16u)))break;
+            auto v=tiff_level(page,1);
+            if(std::uint64_t(v.width)*v.height>4194304)break;
+            Directory low(reader,v.offset);
+            low.inheritMap(parent);
+            auto layout=low.layout();
+            if(layout.photo!=1||layout.format!=l.format||layout.depth!=l.depth||layout.alpha)break;
+            double range[]{std::numeric_limits<double>::max(),std::numeric_limits<double>::lowest()};
+            low.render({},range,true);
+            if(range[1]<range[0])break;
+            if(!geo){
+                // Preserve ordinary full-scale imagery. Auto-window only
+                // when distinct scientific values quantize to a single tone.
+                const auto span=std::ldexp(1.,l.depth);
+                auto shade=[&](double x){return unit(l.format==3?x:(x+(l.format==2?span*.5:0))/(span-1));};
+                if(range[0]==range[1]||shade(range[0])!=shade(range[1]))break;
+            }
+            if(range[0]==range[1]){range[0]=0;range[1]=1;}
+            return d.render(region,range);
+        }
+    }
+    return d.render(region,nullptr);
+}
+Image decode_tiff(View bytes){
+    if(bytes.size()>limit)bad();
+    return decode_tiff_region(bytes,0);
+}
+}
+namespace cpv {
+Image tiff_overview(TiffInput input,const TiffPage& page){
+    const auto main=page.full;
+    if(std::uint64_t(main.width)*main.height<=16ull*1024*1024)
+        return decode_tiff_region(input,main.offset);
+    const auto level=tiff_level(page,2048);
+    if(level.offset!=main.offset&&std::uint64_t(level.width)*level.height<=16ull*1024*1024){
+        try{return decode_tiff_region(input,level.offset);}
+        catch(const std::runtime_error&){}
+    }
+    const unsigned w=main.orientation>=5?main.height:main.width,h=main.orientation>=5?main.width:main.height;
+    const auto axis=std::max(w,h);
+    auto scale=[&](unsigned n){return static_cast<unsigned>(std::max<std::uint64_t>(1,(std::uint64_t(n)*2048+axis/2)/axis));};
+    return decode_tiff_region(input,main.offset,{0,0,w,h,scale(w),scale(h)});
 }
 }

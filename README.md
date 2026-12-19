@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.1.7
+# Classic Photo Viewer UI 0.1.8
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,31 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.1.8
+
+- Use **Page Up** and **Page Down** inside a multipage TIFF or BigTIFF.
+  The title shows the current page. Left and Right still switch files.
+  Reduced-resolution directories serve as zoom and Explorer previews.
+- Large TIFF files can open through a read-only seekable reader. The
+  initial view of images above 16 MiPixels uses a compatible overview or
+  area reduction. Zooming reads intersecting source tiles or strips.
+  Independent blocks can decode on up to four CPU threads.
+- New layouts include signed integers, packed samples, 16/32/64-bit
+  floating point, floating prediction, CIELab, CMYK with straight alpha,
+  legacy LZW, SGILog grayscale and additional JPEG and subsampled YCbCr scans.
+- GeoTIFF display shows a recognized EPSG identifier. For single-channel
+  maps with a small overview the viewer estimates the display range from
+  that level. Unspecified extra bands are ignored. GDAL no-data values
+  can be transparent. Output is for visual inspection in BGRA8.
+- Resource limits still apply. The reader accepts up to 1,024 directories,
+  1,048,576 blocks and a 4 TiB logical source. A requested region needs
+  to fit the work and raster budgets. Without a usable pyramid, decoding
+  a very large source can exceed these limits. Some old JPEG layouts,
+  LogLuv, arbitrary ink sets and damaged strips are unsupported. A legacy Deflate stream ending in
+  a sync flush can display if it produces the exact raster size, even
+  when no final checksum is available.
+  CMYK uses an unprofiled conversion. There is no GIS reprojection.
 
 ### Changes in 0.1.7
 
@@ -541,6 +566,10 @@ RGB matrix profiles and SDR base-image presentation.
 | APNG | Decode the standalone IDAT image without requiring later animation frames. |
 | BMP / PNG / still WebP | Bounded native decoding followed by thumbnail resampling. |
 
+Seekable TIFF streams can skip unselected data, with a 64 MiB read
+budget. A selected source up to 64 MiPixels can be reduced directly
+into an area-weighted thumbnail without allocating a full BGRA canvas.
+
 A selected preview must meet the size rules above, fit the
 limits and preserve displayed aspect within integral rounding. TIFF and
 HEIF/AVIF thumbnail selection also require a valid alpha description compatible
@@ -585,7 +614,7 @@ compressed input, animation storage and concurrent requests consume additional
 memory. JPEG retains full-resolution progressive coefficients under its
 existing 256 MiB combined allocation budget: a 48 MP progressive 4:2:0 image
 can exceed that budget even when the output is reduced. A usable embedded
-preview can avoid that path. Likewise, a large HEIF, AVIF or TIFF image without
+preview can avoid that path. Likewise, a large HEIF or AVIF image without
 a suitable preview can exceed the 16 Mi-pixel selected-raster limit. Such a
 file can open in the viewer while producing no thumbnail from this provider.
 
