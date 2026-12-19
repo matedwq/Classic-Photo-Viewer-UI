@@ -36,6 +36,13 @@ int main(){try{
         check(f.dispose_background==bool(i&1)&&f.no_blend==bool(i&2)&&f.codec==cpv::WebpCodec::vp8l);
         check(f.image.width==2&&f.image.height==2&&f.image.pixels==B({10,20,30,128,10,20,30,128,10,20,30,128,10,20,30,128}));
     }
+    auto damaged=raw;
+    const auto range=cpv::parse_webp(raw).frames.at(2).image;
+    for(std::size_t i=5;i<range.size;++i)damaged.at(range.offset+i)=255;
+    damaged.pop_back();
+    auto prefix=cpv::prepare_webp_playback(damaged);
+    check(prefix.loop_count==1&&prefix.frames.size()==2);
+    check(prefix.frames.back().image.pixels==a.frames[1].image.pixels);
     unsigned rejected=0;
     // 3 x 4096x4096 BGRA =192MiB retained; reject before entropy decode.
     for(auto b:{fixture(0),fixture(3,4096,4096,true),B{'R','I','F','F'}}){
