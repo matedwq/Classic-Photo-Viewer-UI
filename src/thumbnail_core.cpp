@@ -238,7 +238,7 @@ std::vector<std::uint8_t> x3f_preview(ThumbnailInputStream& stream,std::size_t s
 }
 }
 std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
-    const ThumbnailLimits& limits,ThumbnailCancellation cancellation){
+    const ThumbnailLimits& limits,ThumbnailCancellation cancellation,std::span<const std::uint8_t> signature){
     cancellation.check();
     if(!limits.input_bytes||limits.input_bytes>64ULL*1024*1024||
        limits.input_bytes>std::numeric_limits<std::size_t>::max())
@@ -250,8 +250,8 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
         // large layers and sensor planes into the shell process.
         if(limits.input_bytes!=64ULL*1024*1024||advertised>256ULL*1024*1024)
             fail(ThumbnailFailure::budget,"Thumbnail stream exceeds input limit");
-        stream.rewind();
         std::vector<std::uint8_t> prefix;
+
         auto read_to=[&](std::size_t end){
             auto pos=prefix.size();
             prefix.resize(end);
@@ -264,7 +264,13 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
                 pos+=got.bytes;
             }
         };
-        read_to(16);
+        if(signature.size()==16&&stream.seek(signature.size())){
+            prefix.resize(16);
+            std::copy_n(signature.data(),16,prefix.data());
+        }else{
+            stream.rewind();
+            read_to(16);
+        }
         if(camera_signature(prefix)=="X3F"&&stream.seek(advertised-4))
             return x3f_preview(stream,static_cast<std::size_t>(advertised),limits,cancellation);
         if(prefix[0]=='8'&&prefix[1]=='B'&&prefix[2]=='P'&&prefix[3]=='S'){

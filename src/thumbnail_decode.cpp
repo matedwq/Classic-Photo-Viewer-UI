@@ -836,6 +836,8 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
     // Seek directly to overviews and selected blocks. Keep the snapshot
     // fallback for RAW containers sharing the TIFF signature.
     U length=0;
+    std::array<std::uint8_t,16> b{};
+    View signature;
     if(edge&&limits.input_bytes==ThumbnailLimits{}.input_bytes&&limits.output_edge&&limits.output_edge<=1024&&
        limits.jpeg_coded_pixels==ThumbnailLimits{}.jpeg_coded_pixels&&limits.source_axis==65536&&
        limits.metadata_entries==4096&&limits.source_pixels==ThumbnailLimits{}.source_pixels&&
@@ -860,8 +862,8 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
             }
         } src{stream,cancel,limits.input_bytes};
         try{
-            std::array<std::uint8_t,16> b{};
             Source::read(&src,0,b);
+            signature=b;
             if(((starts(b,{'I','I',42,0})&&!has_cr2_signature(b))||starts(b,{'I','I',43,0})||
                 starts(b,{'M','M',0,42})||starts(b,{'M','M',0,43}))&&camera_signature(b).empty()){
                 return tiff_image({length,&src,Source::read},std::min(edge,limits.output_edge),limits,cancel);
@@ -869,8 +871,10 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
         }catch(const std::runtime_error&){cancel.check();}
     }
     try{
-        if(auto result=linked_preview(stream,std::min(edge,limits.output_edge),limits,cancel))return std::move(*result);
+        if(signature.empty()||starts(signature.subspan(4),{'f','t','y','p'})){
+            if(auto result=linked_preview(stream,std::min(edge,limits.output_edge),limits,cancel))return std::move(*result);
+        }
     }catch(const std::runtime_error&){cancel.check();}
-    return decode_thumbnail(read_thumbnail_input(stream,limits,cancel),edge,limits,cancel,host);
+    return decode_thumbnail(read_thumbnail_input(stream,limits,cancel,signature),edge,limits,cancel,host);
 }
 } // namespace cpv

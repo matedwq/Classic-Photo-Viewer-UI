@@ -70,6 +70,22 @@ Bytes tiff_reference(bool alpha=true){
 }
 }
 int main(){try{
+    // Mirror the Explorer IStream contract on all build hosts. An oversized
+    // BMP must stop after one signature read, including after the TIFF probe.
+    struct Oversized final:cpv::ThumbnailInputStream {
+        unsigned calls{};
+        bool length(std::uint64_t& size)override{size=65ull*1024*1024;return true;}
+        void rewind()override{}
+        bool seek(std::uint64_t offset)override{return offset<=16;}
+        cpv::ThumbnailReadResult read(std::span<std::uint8_t> out)override{
+            ++calls;
+            check(out.size()==16,"oversized stream reads a signature only");
+            std::fill(out.begin(),out.end(),0);out[0]='B';out[1]='M';
+            return {out.size(),false};
+        }
+    } oversized;
+    reject_budget([&]{(void)cpv::decode_thumbnail_stream(oversized,256);});
+    check(oversized.calls==1,"oversized stream signature reused");
     using namespace thumbnail_fixture;
     const auto input=bmp();const auto copy=input;
     auto result=cpv::decode_thumbnail(input,1024);

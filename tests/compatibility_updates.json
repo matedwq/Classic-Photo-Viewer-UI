@@ -86,7 +86,7 @@
   "0778e2fef05a6219b54594346270f133ad79d3637a2249ec895f1f04735a86b0": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "07cb91171df0b324b44d3fee09b1f205524652997928445b530e1c463a8c57de": {
@@ -612,7 +612,7 @@
   "33e5935fd00f454399b6c77222d4ac65ae1f628bf3d0c8573d5884dd0b1adfae": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "33f869fcf2a879913eb394982b8fc03e9a60c25831aa37622ddefa656fd39fc1": {
@@ -696,7 +696,7 @@
   "37110a8ec9c38ede3d947d8045f64529cd1e97796d1548b30574a794ed0f27e9": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "37caf0742ebc94e4ff73b822052091db543559fa96352b83a3e5f5545999c5f7": {
@@ -726,7 +726,7 @@
   "39bc5606e717806d0d7c55230b74e7f52bb7171046dcfb3bc9284468d2a77566": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "39cdbdfb7d06d64c994656b57fac9100b3a0e0380243cc8021e2e768ff576711": {
@@ -917,7 +917,7 @@
   "4d4f96402e2f7f25d0d72346881fc76169e459e2feedb5ab9548ce16844fb47f": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "4d65b9b1172d125fece197c2bf332bff9074db2b443e74d1973a14dbe45865e8": {
@@ -959,7 +959,7 @@
   "4f3a24179a704bb4e473484d2e32b384894b248e2e4f9e52a155bb8b09e6f489": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "4f95f844cfa7615150a0acfe6dd6599228bceb7f76885a305a46278b666c26c3": {
@@ -1007,7 +1007,7 @@
   "527b289ae4c83a6547af7bee997725f0c8056db4e0ad87745f84a82d9d0a14fe": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "52a9bb52c14885f384513dbfc594e944fbeb0f641dfb7232477fa2f5800755a5": {
@@ -1055,7 +1055,7 @@
   "5a969296af3db0161c621ad5bd1b4174c24d634c397b9d4e78c581485bbfb8c6": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "5b9557b7f3798bb9b511f2edad5dad330d7346f5f13440a70627488f9a53ec81": {
@@ -1127,7 +1127,7 @@
   "6153f73bdc7db68f5fa64ead1e254a1fcbbbf840507d1eaf3d87952b8ba4562d": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "61ae52b5851ab2e156aec1d22502e8e1ec0cdf6bc0d6a3956ac6d7d6d2969d5e": {
@@ -1390,7 +1390,7 @@
   "737e8bcea46d1fc35eb9a3b6657b51634a3184fb3199246546bb7a9519d07863": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "73a68c3d6daad7b8298db975a00f02bca46b6c3f292eac09d3c1443d2006fab2": {
@@ -1977,7 +1977,7 @@
   "9e9470ef28d6dbc57c58332e0225480bb03f0a727a2d3113b3a0dbbee9cca214": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "9f094bb21cd5cf5da53b354ea22c37a059390b1c121c4eafe88f359a0623f402": {
@@ -2049,7 +2049,7 @@
   "a467f13194a70a36b88e021be280ff3f5068b4db63d576104bc9148a6206c830": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "a4fbc0b2d0fd4c52f02ab0ff78e3031fcc046ad3a2695e3660f7f759ac90fa0e": {
@@ -2121,7 +2121,7 @@
   "aafdf5978cd5595dab62792b8e92a47e3ca562a817a2a0c4d5f4d9c74e165228": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "abed7163eccc4a2b46939bc7914f416bc708550ad4956e20cf74664c0b9e0b69": {
@@ -2241,7 +2241,7 @@
   "b7a7c83e56053b34d1fbcbbb34f8eecf55ed2a18d2b0d1d2434fb48559391a13": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "b8006179d87354fda1b9a3d3f4b0d7002c709291b2983be1a6da581945ceacbb": {
@@ -2277,7 +2277,7 @@
   "bad105fed9ba446158b935d9f561f5c0584e8ec23e338bf9998577a07cbea107": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "bae56368b348b1d847e2bfb662522599f0c63dfe62fb68826c9e42a300ff405d": {
@@ -2313,7 +2313,7 @@
   "bd7050aa26a03af85880378232999f7c5dc6665b1301d61b4f753069aeff500c": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "bdd5c9dfe4e730cf8ca053fcc6f3cf72d79a1ebcc221dbaec3f448a7aa5bd9fa": {
@@ -2450,7 +2450,7 @@
   "c64246769a51bb9b93df100c4ef7040730855ca6cbbf88928651c82e189b548f": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "c6a1e7cba3ff88c6ddc41b4269081dedb76ab6e82e5bb1ffac98154aa1c6da56": {
@@ -2480,7 +2480,7 @@
   "c88335bd48d6b47eed9d2ccf22befd3b63f6a54a2a19692eed97ac5b548c2d40": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "c9148149b108f5fbce7300903bd59937bfc4c677f2ce359668ad664adb18ec2f": {
@@ -2630,7 +2630,7 @@
   "d378e8ffb48496a5bd9aadcfe935b622105e92e9255c1ec51b5e8bc8a1b0ecfb": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "d3886b70e7a2c42278a8809f4c94e43f913fb67846945862578357514c48ef04": {
@@ -2653,7 +2653,7 @@
   "d3ef2f3c29250c79256756e380969eb4b4b7eb4d64f31ec8fde3289f1a2ba233": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "d3f0fd68a03e9c1c896e021828f470d9ceeb8f10e1aead230e42e55670520840": {
@@ -2881,7 +2881,7 @@
   "e82c739cd0048865b0fabe4778d9584a30e3235775ab34eff25a24c86458c4f2": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "eaf99d4f2d58abdb09bc322818ff2f3e6b5cc7b6207e4071dcbd49d25c986a67": {
@@ -3049,7 +3049,7 @@
   "f60dca00e0d890ac3c5de1f3fadc2de5810f7acc4a9fb776c2066265297390d5": {
     "result": [
       "399x566",
-      "TIFF:tiff-native"
+      "TIFF:tiff-reduced-ifd"
     ]
   },
   "f626d866323de87bf3469b849e1e22fc0d14f6037ae5b8af44771b14b2e6b801": {
