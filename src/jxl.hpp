@@ -7,6 +7,9 @@ struct JxlInfo {
     unsigned transfer{13},primaries{1},tps{100},den{1},loops{};
     bool timecodes{},icc{};
     unsigned exponent{},alphaExponent{},extras{},alphaIndex{},previewW{},previewH{};
+    bool premultiplied[8]{};
+    unsigned extraDepth[8]{},extraExponent[8]{};
+    unsigned blackIndex{8};
     float gamma{};
     unsigned customWeights{},spots{},spotIndex[8]{};
     float weights[280]{},spot[8][4]{};

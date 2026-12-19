@@ -170,21 +170,104 @@ uint8_t srgb(float x){
 }
 // Convert the enumerated D65 encodings to the viewer's SDR sRGB target.
 // PQ and HLG share a hue-preserving shoulder above diffuse white.
-float sample(int v,unsigned depth,unsigned exponent){
-    if(!exponent)return std::clamp(float(v)/float((1u<<depth)-1),0.f,1.f);
+float unbounded(int v,unsigned depth,unsigned exponent){
+    if(!exponent)return float(v)/float((1u<<depth)-1);
     const unsigned bits=unsigned(v);
-    if((bits>>(depth-1))&1)return 0;
-    if(depth==32){
+    if(depth==32&&exponent==8){
         auto x=std::bit_cast<float>(bits);
         require(std::isfinite(x),"JPEG XL nonfinite component");
-        return std::min(1.f,x);
+        return x;
     }
     const unsigned m=depth-exponent-1,eMask=(1u<<exponent)-1;
     unsigned e=(bits>>m)&eMask,mantissa=bits&((1u<<m)-1);
     require(e!=eMask,"JPEG XL nonfinite component");
-    return std::min(1.f,std::ldexp(float(mantissa+(e?1u<<m:0u)),int(std::max(e,1u))-int(eMask/2)-int(m)));
+    float x=std::ldexp(float(mantissa+(e?1u<<m:0u)),int(std::max(e,1u))-int(eMask/2)-int(m));
+    return (bits>>(depth-1))&1?-x:x;
+}
+float sample(int v,unsigned depth,unsigned exponent){
+    return std::clamp(unbounded(v,depth,exponent),0.f,1.f);
+}
+// JPEG XL stores inverted ink channels. ICC v2 printer profiles use a
+// four-dimensional AToB table and encode the PCS in D50 Lab units.
+static Image printDisplay(const JxlInfo& j,const Planes& p,Bytes profile){
+    require(j.blackIndex<j.extras&&!j.gray&&!j.exponent&&profile.size()>=132&&
+            profile[8]==2&&std::memcmp(profile.data()+16,"CMYKLab ",8)==0,
+            "Unsupported JPEG XL CMYK profile");
+    auto be=[&](size_t pos,unsigned n=2){
+        unsigned v=0;
+        while(n--)v=256*v+profile[pos++];
+        return v;
+    };
+    auto tags=be(128,4);
+    require(tags<=(profile.size()-132)/12,"JPEG XL CMYK tag count");
+    size_t start=0,size=0;
+    for(unsigned i=0;i<tags;i++){
+        size_t pos=132+i*12;
+        auto t=be(pos,4);
+        if(t==0x41324231||t==0x41324230){
+            start=be(pos+4,4);size=be(pos+8,4);
+            if(t==0x41324231)break;
+        }
+    }
+    require(start>=132&&start<=profile.size()&&size>=52&&size<=profile.size()-start&&
+            be(start,4)==0x6d667432&&be(start+8)==0x0403,"JPEG XL CMYK AToB");
+    unsigned n=profile[start+10],in=be(start+48),out=be(start+50);
+    require(n>=2&&n<=33&&in>=2&&out>=2&&52+8*in+6*n*n*n*n+6*out<=size,"JPEG XL CMYK table extent");
+    auto curve=[&](size_t offset,unsigned length,float t){
+        float x=std::clamp(t,0.f,1.f)*(length-1);
+        auto index=std::min(unsigned(x),length-2);
+        return std::lerp(float(be(offset+2*index)),float(be(offset+2*index+2)),x-index)/65535.f;
+    };
+    const size_t grid=start+52+8*in,output=grid+6*n*n*n*n;
+    Image image{j.width,j.height,{}};
+    image.pixels.resize(size_t(j.width)*j.height*4);
+    unsigned black=3+j.blackIndex;
+    if(j.alpha&&black==p.size()-1)black=3+j.alphaIndex;
+    heif_parallel_for(0,j.height,image.pixels.size()>=262144?4:1,[&](size_t y){
+        for(size_t i=y*j.width;i<(y+1)*j.width;i++){
+            float a=j.alpha?sample(p.back().data[i],j.alpha,j.alphaExponent):1;
+            size_t offset=grid;
+            float frac[4];
+            unsigned stride=6*n*n*n;
+            for(unsigned c=0;c<4;c++,stride/=n){
+                float v=sample(p[c==3?black:c].data[i],j.depth,0);
+                if(j.associated&&a>0)v/=a;
+                float pos=curve(start+52+2*c*in,in,1-v)*(n-1);
+                unsigned k=std::min(unsigned(pos),n-2);
+                offset+=k*stride;frac[c]=pos-k;
+            }
+            // Linear interpolation between two tetrahedra in adjacent C slices.
+            unsigned order[]{1,2,3},step[]{6*n*n*n,6*n*n,6*n,6};
+            if(frac[order[0]]<frac[order[1]])std::swap(order[0],order[1]);
+            if(frac[order[1]]<frac[order[2]])std::swap(order[1],order[2]);
+            if(frac[order[0]]<frac[order[1]])std::swap(order[0],order[1]);
+            float lab[3];
+            for(unsigned c=0;c<3;c++){
+                auto at=[&](size_t pos){
+                    return std::lerp(float(be(pos)),float(be(pos+step[0])),frac[0]);
+                };
+                size_t index=offset+2*c;
+                float prev=at(index),value=prev;
+                for(unsigned axis:order){
+                    index+=step[axis];
+                    float next=at(index);value+=frac[axis]*(next-prev);prev=next;
+                }
+                lab[c]=curve(output+2*c*out,out,value/65535)*65535/256;
+            }
+            float fy=(100*lab[0]/255+16)/116;
+            auto xyz=[](float v){return v>6.f/29?v*v*v:(v-4.f/29)*(108.f/841);};
+            float X=.9642f*xyz(fy+(lab[1]-128)/500),Y=xyz(fy),Z=.8249f*xyz(fy-(lab[2]-128)/200);
+            auto dst=image.pixels.data()+4*i;
+            dst[2]=srgb(3.1338561f*X-1.6168667f*Y-.4906146f*Z);
+            dst[1]=srgb(-.9787684f*X+1.9161415f*Y+.0334540f*Z);
+            dst[0]=srgb(.0719453f*X-.2289914f*Y+1.4052427f*Z);
+            dst[3]=uint8_t(a*255+.5f);
+        }
+    });
+    return image;
 }
 Image colorDisplay(const JxlInfo& j,const Planes& planes,Bytes icc){
+    if(j.blackIndex<j.extras)return printDisplay(j,planes,icc);
     std::unique_ptr<MatrixIcc> profile;
     if(!icc.empty()){
         profile=std::make_unique<MatrixIcc>();
@@ -241,13 +324,14 @@ Image display(Grid& grid,const Frame& f,const JxlInfo& info,const Plane* alpha,c
     for(auto& patch:f.copies){
         const auto& ref=f.sources->at(patch.ref);
         const auto& p=ref.planes;
-        require(p.size()>=3&&patch.alpha==0,"JPEG XL patch alpha mode");
-        if(!patch.color)continue;
+        require(p.size()>=3,"JPEG XL patch reference planes");
+        for(unsigned i=1;i<=info.extras;i++)require(!patch.ops[i].mode,"JPEG XL patch alpha mode");
+        if(!patch.ops[0].mode)continue;
         for(unsigned y=0;y<patch.h;++y)for(unsigned x=0;x<patch.w;++x){
             auto& v=grid[(patch.dy+y)*w+patch.dx+x];auto i=(patch.sy+y)*p[0].w+patch.sx+x;
             Pixel add={p[1].data.at(i)*ref.dq[0]/128,p[0].data.at(i)*ref.dq[1]/128,
                        (i64(p[2].data.at(i))+p[0].data.at(i))*ref.dq[2]/128};
-            for(unsigned k=0;k<3;k++)v[k]=patch.color==1?add[k]:v[k]+add[k];
+            for(unsigned k=0;k<3;k++)v[k]=patch.ops[0].mode==1?add[k]:v[k]+add[k];
         }
     }
     if(f.lowOut){*f.lowOut=std::move(grid);return {};}

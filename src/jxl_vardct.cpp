@@ -173,6 +173,34 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
         for(unsigned k=0;k<17;k++){
             unsigned mode=hfb.get(3);
             if(!mode)continue;
+            if(mode==6){
+                // A radial DCT matrix can be shared by transposed transforms.
+                constexpr unsigned table[]{0,1,2,3,4,5,6,6,7,7,8,8,9,9,10,10,10,10,11,12,12,13,14,14,15,16,16};
+                unsigned steps=hfb.get(4);
+                for(unsigned c=0;c<3;c++){
+                    double bands[16]{};
+                    bands[0]=hfb.half()*64.;
+                    require(bands[0]>0,"JPEG XL quant base");
+                    for(unsigned i=1;i<=steps;i++){
+                        double delta=hfb.half();
+                        bands[i]=bands[i-1]*(delta<0?1/(1-delta):1+delta);
+                        require(bands[i]>=1.e-6&&bands[i]<=1.e8,"JPEG XL quantization range");
+                    }
+                    for(unsigned t=0;t<27;t++)if(table[t]==k&&std::any_of(blocks.begin(),blocks.end(),
+                            [t](const auto& block){return block.type==t;})){
+                        auto& plane=weights[t][c];
+                        unsigned w=8*shapes[t].w,h=8*shapes[t].h;
+                        plane.resize(w*h);
+                        if(!steps){std::fill(plane.begin(),plane.end(),float(1/bands[0]));continue;}
+                        for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
+                            double f=steps*std::hypot(double(x)/(w-1),double(y)/(h-1))/1.41421456;
+                            unsigned i=std::min(steps-1,unsigned(f));
+                            plane[y*w+x]=float(1/(bands[i]*std::pow(bands[i+1]/bands[i],f-i)));
+                        }
+                    }
+                }
+                continue;
+            }
             require(mode==7&&k==0,"JPEG XL custom quant matrices");
             float denominator=hfb.half();
             require(denominator>0,"JPEG XL quant denominator");

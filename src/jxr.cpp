@@ -370,8 +370,8 @@ struct Lowpass {
 void transform(Block &dst) {
     // With just DC, the three odd transforms vanish. The two butterfly
     // stages round differently, so a uniform fill would lose low bits.
-    int ac=0;
-    for(unsigned i=1;i<16;++i)ac|=dst[i];
+    int ac=dst[1]|dst[4];
+    if(!ac)for(unsigned i=2;i<16;++i)ac|=dst[i];
     if(!ac){
         int a=dst[0]>>1,b=dst[0]-a;
         int hi=a-(a>>1),lo=a>>1,p=b-(b>>1),q=b>>1;
@@ -810,8 +810,19 @@ struct OutputEncoding {
             v=power>0?1.:std::ldexp(double(sig),power);
         }
         if(v>=1) return 255;
-        if(!alpha) v=v<=.0031308?12.92*v:1.055*std::pow(v,1/2.4)-.055;
-        return std::uint8_t(255*v+.5);
+        if(alpha)return std::uint8_t(255*v+.5);
+        // Preserve rounding at sRGB boundaries. Only intervals where the
+        // endpoint bytes differ need an exact transfer evaluation.
+        auto encode=[](double x){
+            return std::uint8_t(255*(x<=.0031308?12.92*x:1.055*std::pow(x,1/2.4)-.055)+.5);
+        };
+        static const auto lut=[encode]{
+            std::array<std::uint8_t,8193> table{};
+            for(unsigned i=0;i<table.size();i++)table[i]=encode(i/8192.);
+            return table;
+        }();
+        unsigned i=unsigned(v*8192);
+        return lut[i]==lut[i+1]?lut[i]:encode(v);
     }
 };
 // Specialize the common full-size 8-bit block once per macroblock row.
@@ -1187,9 +1198,9 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                         }
                         if (image)
                             for (unsigned k = 0; k < planes; ++k) {
-                                state[k].northQP.resize(xs[tx+1]-xs[tx]);
+                                if(state[k].coding.lp.count>1)state[k].northQP.resize(xs[tx+1]-xs[tx]);
                                 state[k].top.resize(xs[tx + 1] - xs[tx]);
-                                state[k].north.resize(xs[tx + 1] - xs[tx]);
+                                if(!reduced)state[k].north.resize(xs[tx + 1] - xs[tx]);
                             }
                     }
                     if (!image)
@@ -1263,7 +1274,7 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                                     if (!reduced && planeBands < 3) {
                                         coeff = lp.read((options & 64) ? low : bits, rgb, ink, x, adapt, sub);
                                         bool useWest = x && westQP==li && (!y || v * 4 < h);
-                                        bool useNorth = y && northQP[x]==li && (!x || h * 4 < v);
+                                        bool useNorth = y && (northQP.empty()||northQP[x]==li) && (!x || h * 4 < v);
                                         if (sub)
                                             for (unsigned k = 1; k < 3; ++k) {
                                                 auto &p = coeff[k];
@@ -1289,20 +1300,22 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                                                 if (useNorth)
                                                     coeff[k][i] += north[x][k][i];
                                             }
-                                        for (const auto &ch : coeff)
-                                            for (int p : ch)
+                                        for (int k=0;k<channels;++k)
+                                            for (int p : coeff[k])
                                                 expect(std::abs(p) < (1 << 20));
                                         north[x] = west = coeff;
-                                        northQP[x]=westQP=li;
+                                        if(!northQP.empty())northQP[x]=westQP=li;
                                     }
                                     Tile &tile = line[x];
-                                    tile = {};
+                                    // The first pass over the ring is already zeroed.
+                                    // Lower-resolution passes have no highpass coefficients.
+                                    if(r>=ring)std::fill_n(tile.begin(),channels,Tile::value_type{});
                                     if (step == 1 && planeBands < 2)
                                         hp.read(tile, frequency ? high : bits, frequency ? flex : bits, planeBands?15:trim, rgb, ink, x, y,
                                                 adapt, coeff, highScale, sub);
                                     for (int k = 0; k < channels; ++k) {
                                         coeff[k][0] = pixels[k];
-                                        for (int j = 1; j < 16; ++j) {
+                                        if(lowScale[k]!=1)for (int j = 1; j < 16; ++j) {
                                             auto q = std::int64_t(coeff[k][j]) * lowScale[k];
                                             expect(std::abs(q) < (1 << 20));
                                             coeff[k][j] = int(q);
@@ -1340,7 +1353,11 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                                         for (int j = 0; j < (reduced ? 1 : k && sampling ? 4 * int(sampling) : 16); ++j) {
                                             auto &data = ready[x][k][j];
                                             expect(data[0]>-(1<<23)&&data[0]<(1<<23));
-                                            transform(data);
+                                            if(step!=1&&!stages&&!sampling){
+                                                // The reduced raster samples only the top left.
+                                                int half=data[0]>>1;
+                                                data[0]=half-(half>>1);
+                                            }else transform(data);
                                             if (stages)
                                                 for (int p : data)
                                                     expect(std::abs(p) < (1 << 22));

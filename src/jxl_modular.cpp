@@ -122,12 +122,15 @@ void samples(Planes& p,unsigned c,unsigned sid,const Tree& tree,Stream& input,un
             const auto* leaf=tree.nodes.data();
             for(unsigned step=0;leaf->property>=0;++step){
                 require(step<128,"JPEG XL MA tree depth");
-                leaf=&tree.nodes[leaf->next+(property(leaf->property)<=leaf->split)];
+                // MA properties are signed 32-bit samples, even across the
+                // sign transition of a floating-point bit pattern.
+                leaf=&tree.nodes[leaf->next+(narrow(property(leaf->property))<=leaf->split)];
             }
             i64 v=sign(input.take(leaf->context,width));
             v=leaf->bias+v*leaf->multiplier+a.predict(leaf->predictor,wp.output);
-            dst.data[size_t(y)*dst.w+x]=narrow(v);
-            if(tree.weighted)wp.record(x,v);
+            const int stored=narrow(v);
+            dst.data[size_t(y)*dst.w+x]=stored;
+            if(tree.weighted)wp.record(x,stored);
         }
     }
 }

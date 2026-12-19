@@ -689,7 +689,7 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'JPEG XL adds matrix and grayscale ICC profiles, floating-point samples, extra channels, progressive LF, noise, splines, cropped frames and animation blending.'
+        'JPEG XL adds matrix and grayscale ICC profiles, selected CMYK printer profiles, floating-point samples, extra channels, progressive LF, noise, splines, cropped frames and animation blending.'
         'Native JPEG XL thumbnails can use embedded previews and progressive resolution levels. Independent decoding groups can run in parallel.'
         'JPEG XR adds CMYK conversion, more quantizer layouts, associated alpha handling and a sparse inverse-transform shortcut.'
         'Profile and resource limits apply. Complex ICC LUT profiles, some JPEG XL matrices and patch blends remain unsupported. CMYK display uses an approximate conversion.'

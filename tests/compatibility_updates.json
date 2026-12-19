@@ -796,8 +796,8 @@
   },
   "61ae52b5851ab2e156aec1d22502e8e1ec0cdf6bc0d6a3956ac6d7d6d2969d5e": {
     "result": [
-      "!Truncated JPEG XL bits",
-      "!Truncated JPEG XL bits"
+      "500x500",
+      "JPEG XL:jxl-native"
     ]
   },
   "624f3bfe78b6bd75e9e12fe9b36c6132e3effaf82aa2a443f1b2a207a7d3561b": {
@@ -1872,8 +1872,8 @@
   },
   "d732c8836bf1abeadf310d2e07387a32813ed4690d32650c1c25e541b80eed4a": {
     "result": [
-      "!HEIF invalid or unsupported RGB ICC profile",
-      "!HEIF invalid or unsupported RGB ICC profile"
+      "512x512",
+      "JPEG XL:jxl-native"
     ]
   },
   "d7d10d81511327da4f7ffc88870cc9022fd4d9f8e3f4813c1d260c92d5d6c409": {
@@ -1974,8 +1974,8 @@
   },
   "e13140e79fe14bc1932a9a512e0e4de5874e31f539276d760c4fe4de96806d0d": {
     "result": [
-      "!JPEG XL custom quant matrices",
-      "!JPEG XL custom quant matrices"
+      "64x64",
+      "JPEG XL:jxl-native"
     ]
   },
   "e1772c603a30803e549099326669597f2e02197b75b1cd3fb689b07219b3e333": {
@@ -2225,8 +2225,8 @@
   },
   "ffb37fb41d100bd5f0e48a709671c75b1a53ebbbaa24ed5491f256b2dfdd85b4": {
     "result": [
-      "!Unsupported JPEG XL patch blend",
-      "!Unsupported JPEG XL patch blend"
+      "35x16",
+      "JPEG XL:jxl-native"
     ]
   }
 }

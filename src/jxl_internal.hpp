@@ -117,7 +117,8 @@ struct Reference {
 struct Patch {
     unsigned ref,sx,sy,w,h;
     int dx,dy;
-    unsigned color,alpha;
+    struct Op {uint8_t mode{},channel{};bool clamp{};};
+    std::array<Op,9> ops{};
 };
 struct Stroke {List<std::array<float,2>> nodes;float coeff[4][32]{};};
 struct Blend {unsigned mode{},source{};bool clamp{};};
@@ -127,7 +128,8 @@ struct Frame {
     unsigned level{},scale{1},outputW{},outputH{};float sigma{1};
     std::array<unsigned,3> band{10,10,10};
     bool encoded{},useLF{},noise{},splines{};
-    Blend color,opacity;
+    Blend color,opacity,black;
+    bool composited{};
     Grid *lowIn{},*lowOut{};
     unsigned lowStride{};
     std::array<float,8> noiseLut{};
@@ -166,6 +168,8 @@ struct Reader {
     std::unique_ptr<Frame> previewFrame;
     void finish();
     std::array<Image,4> canvas;
+    std::array<Planes,4> channelCanvas;
+    Image composeChannels(const Frame&,Planes);
     std::array<Grid,5> low;
     u64 area{};
     Image compose(const Frame&,Image);
@@ -173,6 +177,7 @@ struct Reader {
     Frame frame();
     Image image(Frame&);
 };
+float unbounded(int v,unsigned depth,unsigned exponent);
 float sample(int v,unsigned depth,unsigned exponent);
 Image colorDisplay(const JxlInfo&,const Planes&,Bytes icc);
 Image vardct(const Frame&,const JxlInfo&,Bits&,const std::array<float,3>&);

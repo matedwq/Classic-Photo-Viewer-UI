@@ -388,14 +388,16 @@ Open raw codestreams, single jxlc boxes and ordered jxlp fragments.
 The decoder supports Modular and VarDCT, progressive AC and selected LF
 frames, common JPEG recompressions, noise synthesis, spline rendering,
 resampling, orientation and selected extra channels including alpha and
-spot color. Timed playback handles cropped frames, saved canvases and
+spot color. Selected 8-bit CMYK layers are composited in ink space before
+ICC v2 Lab conversion. Floating-point patch blending supports separate
+alpha channels. Timed playback handles cropped frames, saved canvases and
 common blend modes. The viewer does not export JPEG reconstruction data.
 
 Display is 8-bit SDR. Supported floating-point samples include half and
 single precision. Grayscale and RGB matrix/TRC profiles, custom gamma,
 D65 sRGB, P3 and BT.2100 include conversion for supported inputs.
 PQ and HLG use SDR tone mapping. Some high-precision blends and restoration
-filters can differ from other decoders. Complex ICC LUT profiles, arbitrary
+filters can differ from other decoders. Other complex ICC LUT profiles, arbitrary
 quantization matrices, some patch blends, subsampled channels and certain
 combinations of frame tools remain outside the supported subset.
 Frame area is bounded to 32 Mi pixels, with an aggregate 64 Mi pixel
