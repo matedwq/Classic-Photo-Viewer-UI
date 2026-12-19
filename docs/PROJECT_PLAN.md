@@ -1,5 +1,7 @@
 # Classic Photo Viewer UI — Project Plan
 
+Current roadmap for [0.1.5 through 0.3.0](ROADMAP_0.1.5-0.3.0.md). The versioned release reports document shipped support.
+
 Updated 2026-12-18. [0.1.0 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.0) was published at 3339cf9c3ad3fb11e53a39b2206b591c94a592a00abd5cb33d969847488939d2. See the [verification record](P5_OPTIMIZATION.md).
 
 ## Non-negotiable project requirements
