@@ -1,5 +1,14 @@
 # Classic Photo Viewer UI — development
 
+## 0.1.5 Stable — 2026-12-19
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.5) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/16c48a75850707e36eea8464743852b9e9d520edb198a68bac5592bd684bb925)
+
+Native 12-bit and arithmetic JPEG, faster APNG thumbnails, large DNG thumbnail support,
+additional AVIF and bitmap variants, damaged animation recovery and
+five new file associations.
+[Tests, performance and limitations](docs/P5_5_INTERNET_IMAGES.md) · [Development roadmap](docs/ROADMAP_0.1.5-0.3.0.md)
+
 ## 0.1.4 Stable — 2026-12-19
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.4) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/4074c6042618632092a03e86c266ecab9973ac92078ba46bc87b5452a42457a7)

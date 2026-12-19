@@ -1,52 +1,52 @@
 {
   "schema": 1,
-  "stage": "P5.4",
-  "version": "0.1.4",
+  "stage": "P5.5",
+  "version": "0.1.5",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.1.3",
-    "stable_commit": "672e155e00863664dcf55fdf69dc0b551dc2b01463e585a155bf1622566d70d6",
-    "full_run": 50438825584,
-    "publication_run": 50446294893
+    "version": "0.1.4",
+    "stable_commit": "4074c6042618632092a03e86c266ecab9973ac92078ba46bc87b5452a42457a7",
+    "full_run": 50454529596,
+    "publication_run": 50461822205
   },
-  "scope": "JPEG compatibility, AV1 timing, linear JPEG XR, SVG masks and filters, SRF and X3F tone and thumbnail handling",
-  "focused_revision": "b22a243e57d110f4e61b109ca32effe305110e14032761472d43fada49ffaa5d",
-  "focused_run": 50454529607,
+  "scope": "Internet JPEG, APNG default image, GIF and WebP recovery, BMP and DIB, AVIF SDR, DNG thumbnails and new aliases",
+  "focused_revision": "01b0b035683a607300fcd0698136d160c2b17884dc76e2cef11bb9059ce35f59",
+  "focused_run": 50468474709,
   "focused_status": "PASS",
-  "upgrade_run": 50454529510,
-  "full_revision": "b22a243e57d110f4e61b109ca32effe305110e14032761472d43fada49ffaa5d",
-  "full_run": 50454529596,
-  "independent_audit_run": 50461728262,
-  "publication_run": 50461822205,
-  "stable_commit": "4074c6042618632092a03e86c266ecab9973ac92078ba46bc87b5452a42457a7",
-  "stable_tree": "05aa5f2fb682630cfbbe26cfcc734f086113e184a1955043709f4636aa138866",
-  "source_manifest_sha256": "abf76d0de2c0a924a0b4abe845da3abb559e221e6ee29bdb17e8e33bb9d4e08d",
-  "source_files": 377,
+  "upgrade_run": 50468474761,
+  "full_revision": "01b0b035683a607300fcd0698136d160c2b17884dc76e2cef11bb9059ce35f59",
+  "full_run": 50468474745,
+  "independent_audit_run": 50477051449,
+  "publication_run": 50477178255,
+  "stable_commit": "16c48a75850707e36eea8464743852b9e9d520edb198a68bac5592bd684bb925",
+  "stable_tree": "b27ed51beabb9f1b5c1bf179706fe6fbf8e61f754d4dbdd3f4d31d230cafc3ca",
+  "source_manifest_sha256": "854d5bb92b76ea9c1b8dc1061fe6ca7693eed58680fb43f05d3c457dfac5d092",
+  "source_files": 378,
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.1.4-windows-x64.dll",
-      "bytes": 2208768,
-      "sha256": "a15a314be128b84917e3c52dda4da99480a178bfefc81e602f7186c40eba3f24"
+      "name": "ClassicPhotoThumbnail-0.1.5-windows-x64.dll",
+      "bytes": 2216448,
+      "sha256": "ae0268b37ccd4a122ffa68a3256a7259d30a5236b96393a2517543c5e14fe4db"
     },
     {
-      "name": "ClassicPhotoViewer-0.1.4-source.zip",
-      "bytes": 1081410,
-      "sha256": "b5b830d711a87226ead549820ad644c17d16c8a877b87f61c710b5d1b71f753a"
+      "name": "ClassicPhotoViewer-0.1.5-source.zip",
+      "bytes": 1088915,
+      "sha256": "f6625a32a93a9178b573bfd7a31d2543d4a923c20775b007f54913d6b20b6435"
     },
     {
-      "name": "ClassicPhotoViewer-0.1.4-windows-x64.exe",
-      "bytes": 3906560,
-      "sha256": "8670652f84ee49e855eb19213ebe2c2ace05573886a5d80618bdeb2fd3a40349"
+      "name": "ClassicPhotoViewer-0.1.5-windows-x64.exe",
+      "bytes": 3920384,
+      "sha256": "3743c8349cfaa874ed3c842faf7e0a4f0c94c21d5920161e8651942eca0167d7"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 7578112,
-      "sha256": "0a6605632dfe33c98b503313612256d6e7675f7e2e12ee2cc9c0cd52c473eca1"
+      "bytes": 7600640,
+      "sha256": "9304c132032f7e6aaf2c6c787321d4b5a149770544af9a262046ce7a9a3af0f2"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 413,
-      "sha256": "32edc810d233b94d4a1e52eb11a21a157be3083b8b0f2b618f7ec5cacc51c68d"
+      "sha256": "06fd49f3733f4db777f5cd03050eab78882c10e2d0fdbb330a2541bd799fe060"
     }
   ],
   "jpeg_padding": {
@@ -61,9 +61,10 @@
     "outcomes_matched": 2736,
     "totals": {
       "files": 2736,
-      "decoded": 2302,
-      "thumbnails": 2294,
+      "decoded": 2330,
+      "thumbnails": 2330,
       "preview": 8,
+      "poster": 19,
       "frames": 12123,
       "motion": 240
     },
@@ -121,12 +122,12 @@
       "dng": {
         "files": 104,
         "decoded": 98,
-        "thumbnails": 92,
+        "thumbnails": 99,
         "preview": 8
       },
       "jpg": {
         "files": 200,
-        "decoded": 198,
+        "decoded": 199,
         "thumbnails": 199
       },
       "png": {
@@ -136,8 +137,9 @@
       },
       "apng": {
         "files": 100,
-        "decoded": 79,
-        "thumbnails": 77
+        "decoded": 98,
+        "thumbnails": 98,
+        "poster": 19
       },
       "gif": {
         "files": 100,
@@ -166,8 +168,8 @@
       },
       "bmp": {
         "files": 100,
-        "decoded": 83,
-        "thumbnails": 83
+        "decoded": 91,
+        "thumbnails": 91
       },
       "tiff": {
         "files": 100,
@@ -201,73 +203,73 @@
       "originals": 164,
       "displayed": 152,
       "thumbnails": 162,
-      "display_median_us": 80.5,
-      "display_p90_us": 1004,
-      "thumbnail_median_us": 158.0,
-      "thumbnail_p90_us": 687
+      "display_median_us": 95.0,
+      "display_p90_us": 1108,
+      "thumbnail_median_us": 171.5,
+      "thumbnail_p90_us": 768
     },
     "psb": {
       "files": 150,
       "originals": 50,
       "displayed": 142,
       "thumbnails": 144,
-      "display_median_us": 2540.0,
-      "display_p90_us": 5039,
-      "thumbnail_median_us": 2633.5,
-      "thumbnail_p90_us": 5136
+      "display_median_us": 2501.0,
+      "display_p90_us": 4603,
+      "thumbnail_median_us": 2587.0,
+      "thumbnail_p90_us": 4826
     },
     "exr": {
       "files": 252,
       "originals": 252,
       "displayed": 173,
       "thumbnails": 173,
-      "display_median_us": 2218,
-      "display_p90_us": 26568,
-      "thumbnail_median_us": 1096,
-      "thumbnail_p90_us": 19587
+      "display_median_us": 2969,
+      "display_p90_us": 25411,
+      "thumbnail_median_us": 1077,
+      "thumbnail_p90_us": 19912
     },
     "hdr": {
       "files": 115,
       "originals": 115,
       "displayed": 115,
       "thumbnails": 115,
-      "display_median_us": 8429,
-      "display_p90_us": 9762,
-      "thumbnail_median_us": 3032,
-      "thumbnail_p90_us": 3754
+      "display_median_us": 8744,
+      "display_p90_us": 11320,
+      "thumbnail_median_us": 3190,
+      "thumbnail_p90_us": 4084
     },
     "tga": {
       "files": 169,
       "originals": 69,
       "displayed": 167,
       "thumbnails": 167,
-      "display_median_us": 594,
-      "display_p90_us": 1106,
-      "thumbnail_median_us": 1184,
-      "thumbnail_p90_us": 1699
+      "display_median_us": 685,
+      "display_p90_us": 1161,
+      "thumbnail_median_us": 1190,
+      "thumbnail_p90_us": 1822
     },
     "dpx": {
       "files": 113,
       "originals": 13,
       "displayed": 109,
       "thumbnails": 109,
-      "display_median_us": 2024,
-      "display_p90_us": 3847,
-      "thumbnail_median_us": 2582,
-      "thumbnail_p90_us": 3774
+      "display_median_us": 2209,
+      "display_p90_us": 4391,
+      "thumbnail_median_us": 2864,
+      "thumbnail_p90_us": 4417
     },
     "cin": {
       "files": 108,
       "originals": 8,
       "displayed": 105,
       "thumbnails": 105,
-      "display_median_us": 4475,
-      "display_p90_us": 5738,
-      "thumbnail_median_us": 3522,
-      "thumbnail_p90_us": 4096
+      "display_median_us": 4611,
+      "display_p90_us": 6542,
+      "thumbnail_median_us": 3530,
+      "thumbnail_p90_us": 4369
     }
   },
-  "new_raw": {
+  "sensor_replay": {
     "x3f": {
       "opened": 100,
       "thumbnails": 100
@@ -296,126 +298,180 @@
   "synthetic_jpeg_xr": 1200,
   "synthetic_avif_animations": 313,
   "native_benchmarks": {
-    "baseline": "0.1.3",
+    "baseline": "0.1.4",
     "rounds": 12,
     "edge": 256,
     "timing": {
+      "apng": {
+        "files": 25,
+        "baseline": {
+          "open_us": 212.0,
+          "thumbnail_us": 138.5
+        },
+        "qualified": {
+          "open_us": 204.0,
+          "thumbnail_us": 51.0
+        }
+      },
       "jpeg": {
         "files": 15,
         "baseline": {
-          "open_us": 6692.0,
-          "thumbnail_us": 3687.5
+          "open_us": 6956.5,
+          "thumbnail_us": 3781.0
         },
         "qualified": {
-          "open_us": 6652.5,
-          "thumbnail_us": 3722.0
+          "open_us": 7063.5,
+          "thumbnail_us": 3796.0
         }
       },
       "srf": {
         "files": 2,
         "baseline": {
-          "open_us": 71092.5,
-          "thumbnail_us": 12566.5
+          "open_us": 80016.0,
+          "thumbnail_us": 6656.0
         },
         "qualified": {
-          "open_us": 71712.0,
-          "thumbnail_us": 6475.5
+          "open_us": 78551.5,
+          "thumbnail_us": 6628.0
         }
       },
       "x3f": {
         "files": 6,
         "baseline": {
-          "open_us": 371395.0,
-          "thumbnail_us": 14327.0
+          "open_us": 393224.5,
+          "thumbnail_us": 11471.5
         },
         "qualified": {
-          "open_us": 388685.0,
-          "thumbnail_us": 10129.0
+          "open_us": 399739.0,
+          "thumbnail_us": 11584.0
         }
       },
       "svg": {
         "files": 3,
         "baseline": {
-          "open_us": 7336.5,
-          "thumbnail_us": 8090.0
+          "open_us": 6757.0,
+          "thumbnail_us": 7751.0
         },
         "qualified": {
-          "open_us": 6635.5,
-          "thumbnail_us": 7828.5
+          "open_us": 6451.0,
+          "thumbnail_us": 7787.5
         }
       },
       "jxr": {
         "files": 1,
         "baseline": {
-          "open_us": 191440.0,
-          "thumbnail_us": 77178.0
+          "open_us": 174697.5,
+          "thumbnail_us": 76149.0
         },
         "qualified": {
-          "open_us": 177599.5,
-          "thumbnail_us": 76581.5
+          "open_us": 180692.5,
+          "thumbnail_us": 75275.0
         }
       },
       "jxr4k": {
         "files": 1,
         "baseline": {
-          "open_us": 768693.5,
-          "thumbnail_us": 24016.0
+          "open_us": 730420.5,
+          "thumbnail_us": 23948.5
         },
         "qualified": {
-          "open_us": 710811.5,
-          "thumbnail_us": 23009.5
+          "open_us": 738849.5,
+          "thumbnail_us": 23428.0
         }
       },
       "avif": {
         "files": 9,
         "baseline": {
-          "open_us": 1848.5,
-          "thumbnail_us": 1758.5
+          "open_us": 1846.5,
+          "thumbnail_us": 1758.0
         },
         "qualified": {
-          "open_us": 1873.5,
-          "thumbnail_us": 1764.0
+          "open_us": 1882.0,
+          "thumbnail_us": 1697.0
         }
       },
       "playback": {
         "files": 1,
         "baseline": {
-          "first_us": 16845.5,
-          "loop_with_checksum_us": 753375.5,
-          "peak_rss_kib": 18438.0
+          "first_us": 13677.5,
+          "loop_with_checksum_us": 718217.0,
+          "peak_rss_kib": 18426.0
         },
         "qualified": {
-          "first_us": 14468.0,
-          "loop_with_checksum_us": 702960.0,
-          "peak_rss_kib": 18400.0
+          "first_us": 13463.0,
+          "loop_with_checksum_us": 725853.0,
+          "peak_rss_kib": 18394.0
         }
       }
+    }
+  },
+  "jpeg_coding": {
+    "groups": 144,
+    "variants": 576,
+    "reductions": [
+      1,
+      2,
+      4,
+      8
+    ],
+    "thumbnail_edges": [
+      13,
+      128,
+      256
+    ]
+  },
+  "internet_samples": {
+    "JPEG": {
+      "files": 4025,
+      "first_image": 4023,
+      "thumbnails": 4023
     },
-    "color": {
-      "srf": {
-        "images": 2,
-        "improved": 1,
-        "same": 1,
-        "worse": 0,
-        "baseline_mae": 9.055,
-        "qualified_mae": 6.935
-      },
-      "x3f": {
-        "images": 16,
-        "improved": 8,
-        "same": 8,
-        "worse": 0,
-        "baseline_mae": 10.34,
-        "qualified_mae": 7.779999999999999
-      },
-      "overall": {
-        "images": 18,
-        "improved": 9,
-        "same": 9,
-        "worse": 0,
-        "baseline_mae": 10.31,
-        "qualified_mae": 7.779999999999999
-      }
+    "PNG": {
+      "files": 1115,
+      "first_image": 1115,
+      "thumbnails": 1115
+    },
+    "APNG": {
+      "files": 172,
+      "first_image": 170,
+      "thumbnails": 170
+    },
+    "GIF": {
+      "files": 178,
+      "first_image": 167,
+      "thumbnails": 167
+    },
+    "WebP": {
+      "files": 424,
+      "first_image": 407,
+      "thumbnails": 407
+    },
+    "AVIF": {
+      "files": 507,
+      "first_image": 478,
+      "thumbnails": 478
+    },
+    "MPO": {
+      "files": 7,
+      "first_image": 7,
+      "thumbnails": 7
+    },
+    "AndroidX JPEG": {
+      "files": 7,
+      "first_image": 5,
+      "thumbnails": 6
+    },
+    "animated-gif": {
+      "files": 649,
+      "first_image": 649,
+      "thumbnails": 649,
+      "frames": 52858
+    },
+    "animated-webp": {
+      "files": 487,
+      "first_image": 487,
+      "thumbnails": 487,
+      "frames": 27840
     }
   }
 }
