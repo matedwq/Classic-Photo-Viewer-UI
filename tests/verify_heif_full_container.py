@@ -145,9 +145,9 @@ def check(group,path,expected_hash=None,config=None,expected_alpha=None):
                     {c:cp["depth"] for c in native_planes},ds)
             if config is not None and native_raster is not None:
                 assert set(ps)=={0,1,2} and ps[0][:2]==(nw,nh)
-                d,m,r,l=config;assert ds[0]==d
-                expect=bgra(ps,d,m,r,l)
-                if nv!=expect:expect=bgra(ps,d,m,r,l,True)
+                d,m,r,l,prim,trc=config;assert ds[0]==d
+                expect=bgra(ps,d,m,r,l,False,prim,trc)
+                if nv!=expect:expect=bgra(ps,d,m,r,l,True,prim,trc)
                 row["exact_policy" if mode=="raw" else "forced_exact_policy"]=stats(nv,expect)
         if len(reference_planes)==2:
             a,ad=reference_planes["raw"];b,bd=reference_planes["planes"]
@@ -179,7 +179,7 @@ entries=manifest("heif-color-active");assert len(entries)==24
 for e in entries:
     assert e["status"]=="PASS"
     check("known-colour-direct",build/"heif-color-active"/(e["name"]+".heic"),e["sha256"],
-          (e["depth"],e["matrix"],e["full_range"],e["location"]),0)
+          (e["depth"],e["matrix"],e["full_range"],e["location"],e["primaries"],e["transfer"]),0)
 for folder,group,count in (("heif-direct","oriented-direct",48),("heif-grid","flat-grid",12),("heif-alpha","alpha-graph",24)):
     entries=[e for e in manifest(folder)["items"] if e["expected_exit"]==0 and e["case"]!="original"]
     assert len(entries)==count

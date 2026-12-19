@@ -2253,7 +2253,7 @@ jobs:
       - name: HEIF direct selected item property and transformed raster qualification
         if: ${{ steps.scope.outputs.mode != 'fast' }}
         working-directory: ${{ env.CPV_SOURCE }}
-        run: python3 tests/verify_heif_direct.py build/heif_direct_probe build/hevc_color_probe build/heif-color-active build/heif-direct
+        run: python3 tests/verify_heif_direct.py build/heif_direct_probe build/hevc_visible_probe build/heif-color-active build/heif-direct
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.scope.outputs.mode != 'fast' }}
         with:

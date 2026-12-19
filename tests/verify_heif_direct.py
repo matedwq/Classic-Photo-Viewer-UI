@@ -6,17 +6,24 @@ import json
 import pathlib
 import subprocess
 import sys
+from hevc_color_reference import bgra
 from heif_direct_main10 import wrap_main10,be
 native,baseline,corpus,out=map(lambda p:pathlib.Path(p).resolve(),sys.argv[1:])
 out.mkdir(parents=True,exist_ok=True)
 def run(exe,p):
     return subprocess.run([str(exe),str(p)],text=True,capture_output=True,timeout=90)
-def read_bgra(p):
+def read_bgra(p,e):
     q=run(baseline,p);q.check_returncode()
     ls=q.stdout.splitlines()
-    assert len(ls)==3 and ls[0].startswith("ITEM 1 ") and ls[2]=="END 1"
-    _,_,d,ch,w,h,*cfg=ls[0].split()
-    w,h=int(w),int(h);v=list(map(int,ls[1].split()[1:]))
+    assert len(ls)==5 and ls[0].startswith("ITEM 1 ") and ls[-1]=="END 1"
+    planes={}
+    for line in ls[1:-1]:
+        c,w,h,*v=map(int,line.split()[1:])
+        assert len(v)==w*h
+        planes[c]=w,h,v
+    w,h=e["width"],e["height"]
+    assert planes[0][:2]==(w,h)
+    v=bgra(planes,e["depth"],e["matrix"],e["full_range"],e["location"],True,e["primaries"],e["transfer"])
     assert len(v)==w*h*4 and all(0<=x<=255 for x in v)
     return [[tuple(v[4*(y*w+x):4*(y*w+x+1)]) for x in range(w)] for y in range(h)]
 def pack(p):return [len(p[0]),len(p),*[v for row in p for pixel in row for v in pixel]]
@@ -35,7 +42,7 @@ for e in entries:
     assert hashlib.sha256(raw).hexdigest()==e["sha256"]
     w,h,d=e["width"],e["height"],e["depth"]
     stream=src.with_suffix(".hevc").read_bytes()
-    base=read_bgra(src)
+    base=read_bgra(src,e)
     c=(b"colr",b"nclx"+be(e["primaries"],2)+be(e["transfer"],2)+be(e["matrix"],2)+bytes([128*e["full_range"]]),True)
     wrong=(b"colr",b"nclx"+be(e["primaries"],2)+be(e["transfer"],2)+be(6 if e["matrix"]==1 else 1,2)+bytes([128*e["full_range"]]),True)
     # Crop then CCW then left-right; second order mirror then CCW.

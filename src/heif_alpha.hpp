@@ -1,7 +1,7 @@
 #pragma once
 #include "heif_grid.hpp"
 namespace cpv {
-// Ignore only a verified Apple HDR enhancement for an SDR presentation.
+// Ignore only a verified Apple or Samsung HDR enhancement for an SDR presentation.
 // A gain grid requires the original bytes for its descriptor.
 void project_heif_sdr(HeifTyped& typed,std::uint32_t master,std::span<const std::uint8_t> bytes={});
 // Validates exactly one recognized straight-alpha dependency, if present.

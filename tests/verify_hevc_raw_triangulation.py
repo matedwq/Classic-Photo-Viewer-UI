@@ -283,8 +283,8 @@ if __name__=="__main__":
                 row["alpha_differences"]=sum(a!=b for a,b in zip(alpha,pixels[3::4]))
                 assert row["alpha_differences"]==0
                 if g=="known-colour":
-                    want=bgra(f,d,e["matrix"],e["full_range"],e["location"])
-                    if want!=pixels:want=bgra(f,d,e["matrix"],e["full_range"],e["location"],True)
+                    want=bgra(f,d,e["matrix"],e["full_range"],e["location"],False,e["primaries"],e["transfer"])
+                    if want!=pixels:want=bgra(f,d,e["matrix"],e["full_range"],e["location"],True,e["primaries"],e["transfer"])
                     row["bgra_differences"]=sum(a!=b for a,b in zip(want,pixels))
                     row["bgra_pixels"]=w*h
                     assert len(want)==len(pixels) and row["bgra_differences"]==0

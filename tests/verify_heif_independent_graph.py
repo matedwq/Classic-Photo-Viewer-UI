@@ -152,7 +152,7 @@ def expected(b,exact=False):
         return composed,d,cfg,props
     p,d,cfg,props=layer(primary,False)
     w,h=p[0][:2]
-    values=raw.bgra(p,d,*cfg[:3],exact)
+    values=raw.bgra(p,d,*cfg[:3],exact,*cfg[3:])
     aid=raw.alpha_item(b,primary)
     if aid is not None:
         a,ad,_,ap=layer(aid,True)
