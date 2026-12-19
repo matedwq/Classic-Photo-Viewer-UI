@@ -68,11 +68,19 @@ void playback(){
         0,50,12,48,6,2,8,128,0,70,128,4,0,141,192,18,
         0,50,12,48,9,196,13,16,0,70,128,4,0,140,112};
     const unsigned offsets[]{0,26,42,63,79,95};
-    cpv::Av1Video video;
+    cpv::Av1Video layered,video;
     auto units=std::span<const std::uint8_t>(coded);
     for(unsigned i=0;i<5;++i){
         auto pic=video.decode(units.subspan(offsets[i],offsets[i+1]-offsets[i]));
+        // The final predictive sample is an enhancement layer. The
+        // decoder must preserve reference pictures across temporal IDs.
+        B sample(coded.begin()+offsets[i],coded.begin()+offsets[i+1]);
+        const unsigned at=i?2:13;
+        sample[at]|=4;
+        sample.insert(sample.begin()+at+1,i==4?32:0);
+        auto enhanced=layered.decode(sample);
         const auto& gray=pic->raster.planes[0];
+        check(enhanced->raster.planes[0].samples==gray.samples,"temporal ID samples");
         check(gray.width==32&&gray.height==24&&gray.samples.size()==768&&
               std::all_of(gray.samples.begin(),gray.samples.end(),[&](auto v){return v==(i<2?35:45);}),
               "AV1 predictive sample pixels");
@@ -104,7 +112,7 @@ void playback(){
     auto offset=unsigned(bytes.size()+8);
     append(bytes,box("mdat",data));
     auto words=[](std::initializer_list<unsigned> list){B b;for(auto n:list)be(b,n,4);return b;};
-    auto movie=[&](unsigned pos,bool dependent,bool wide=false,bool edited=false){
+    auto movie=[&](unsigned pos,bool dependent,bool wide=false,bool edited=false,unsigned rate=65536){
         auto track=box("stsd",words({0,1,8,0x61763031}));
         append(track,box("stsz",words({0,unsigned(master.data.size()),2})));
         append(track,wide?box("co64",words({0,1,0,pos})):box("stco",words({0,1,pos})));
@@ -122,7 +130,7 @@ void playback(){
         B moov;
         if(edited){
             append(moov,box("mvhd",words({0,0,0,2000,300})));
-            append(trak,box("edts",box("elst",words({0,2,200,100,65536,100,25,65536}))));
+            append(trak,box("edts",box("elst",words({0,2,200,100,rate,100,25,rate}))));
         }
         append(moov,box("trak",trak));
         auto blob=bytes;append(blob,box("moov",moov));
@@ -130,6 +138,12 @@ void playback(){
     };
     cpv::AvifPlayback edited(movie(offset,false,false,true));
     check(edited.delay_ms()==100&&edited.advance()&&edited.delay_ms()==50&&!edited.advance(),"AVIS ordered edits");
+    cpv::AvifPlayback fast(movie(offset,false,false,true,131072));
+    check(fast.delay_ms()==63&&fast.advance()&&fast.delay_ms()==38&&fast.advance()&&
+          fast.delay_ms()==12&&!fast.advance(),"double rate edits");
+    cpv::AvifPlayback slow(movie(offset,false,false,true,32768));
+    check(slow.delay_ms()==100&&slow.advance()&&slow.delay_ms()==50&&!slow.advance(),"half rate edits");
+    rejects([&]{cpv::AvifPlayback reverse(movie(offset,false,false,true,0xffff0000));},"reverse edits");
     auto valid=movie(offset,false);
     cpv::AvifPlayback animation(valid);
     check(animation.index()==0&&animation.delay_ms()==100,"AVIS first sample");
