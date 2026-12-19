@@ -112,8 +112,33 @@ static void floatingPoint(){
     put(b,300,0x80000000);put(b,304,0);put(b,308,0x7fffffff);put(b,10+8*12+8,12);
     require(decode_tiff(b).pixels==im.pixels);
 }
+static void rgbWords(){
+    // Every unsigned word, both byte orders and a non-vector tail.
+    for(bool little:{false,true}){
+        constexpr unsigned width=65537;
+        Bytes b(200+width*6);
+        auto write=[&](unsigned at,unsigned v,unsigned size){
+            for(unsigned i=0;i<size;++i)b.at(at+(little?i:size-1-i))=std::uint8_t(v>>(8*i));
+        };
+        write(0,little?0x4949:0x4d4d,2);write(2,42,2);write(4,8,4);write(8,7,2);
+        unsigned p=10;
+        auto tag=[&](unsigned id,unsigned value,unsigned type=4,unsigned n=1){
+            write(p,id,2);write(p+2,type,2);write(p+4,n,4);write(p+8,value,type==3&&n==1?2:4);p+=12;
+        };
+        tag(256,width);tag(257,1);tag(258,150,3,3);tag(262,2,3);
+        tag(273,200);tag(277,3,3);tag(279,width*6);
+        for(unsigned i=0;i<3;++i)write(150+i*2,16,2);
+        for(unsigned i=0;i<width*3;++i)write(200+i*2,i,2);
+        auto im=decode_tiff(b);
+        for(unsigned x=0;x<width;++x){
+            for(unsigned k=0;k<3;++k)
+                require(im.pixels[4*x+2-k]==(((3*x+k)&65535)*255+32767)/65535);
+            require(im.pixels[4*x+3]==255);
+        }
+    }
+}
 int main()try{
-    regions();sparse();floatingPoint();
+    regions();sparse();floatingPoint();rgbWords();
     std::cout<<"TIFF pages, SubIFDs, orientation, area reduction and sparse BigTIFF PASS\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

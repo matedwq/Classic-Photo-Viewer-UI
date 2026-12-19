@@ -14,6 +14,7 @@
 #include <cstring>
 #include <set>
 #include <map>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 namespace cpv {
@@ -290,6 +291,38 @@ void lab(std::uint8_t* dst,unsigned l,unsigned a,unsigned b,unsigned depth){
     dst[1]=encode(-.9787684*x+1.9161415*y+.033454*z);
     dst[0]=encode(.0719453*x-.2289914*y+1.4052427*z);
 }
+// Four chunky 16-bit RGB pixels to opaque BGRA. For word = 256*h+l,
+// rounding word/257 gives h plus the nearest integer to (l-h)/257.
+// Keep both corrections in signed 16-bit lanes. The fourth load consumes
+// two bytes of the next pixel, so the last pixel always uses the scalar tail.
+template<bool little>
+void rgb16(const std::uint8_t* src,std::uint8_t* dst,unsigned count){
+    auto pair=[](const std::uint8_t* p){
+        auto a=_mm_loadl_epi64(reinterpret_cast<const __m128i*>(p));
+        auto b=_mm_loadl_epi64(reinterpret_cast<const __m128i*>(p+6));
+        auto words=_mm_unpacklo_epi64(a,b);
+        auto lo=_mm_and_si128(words,_mm_set1_epi16(255));
+        auto hi=_mm_srli_epi16(words,8);
+        if constexpr(!little)std::swap(lo,hi);
+        auto delta=_mm_sub_epi16(lo,hi);
+        auto corrected=_mm_add_epi16(hi,_mm_cmpgt_epi16(_mm_set1_epi16(-128),delta));
+        corrected=_mm_sub_epi16(corrected,_mm_cmpgt_epi16(delta,_mm_set1_epi16(128)));
+        constexpr int order=_MM_SHUFFLE(3,0,1,2);
+        return _mm_shufflehi_epi16(_mm_shufflelo_epi16(corrected,order),order);
+    };
+    while(count>4){
+        auto values=_mm_packus_epi16(pair(src),pair(src+12));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst),_mm_or_si128(values,_mm_set1_epi32(-16777216)));
+        src+=24;dst+=16;count-=4;
+    }
+    while(count--){
+        for(unsigned i=0;i<3;++i,src+=2){
+            const auto word=unsigned(src[little?0:1])+256u*src[little?1:0];
+            dst[2-i]=static_cast<std::uint8_t>((word+128)/257);
+        }
+        dst[3]=255;dst+=4;
+    }
+}
 // Old-style JPEG stores the table payloads outside the entropy-coded
 // scan. Recreate a bounded baseline header for the shared JPEG decoder.
 std::vector<std::uint8_t> Directory::jpegScan(View scan,unsigned w,unsigned h,unsigned hs,unsigned vs) const {
@@ -555,6 +588,21 @@ Image Directory::render(TiffRegion region,double* range,bool survey) const {
     auto scale=[](unsigned sample,unsigned maximum){
         return static_cast<std::uint8_t>((std::uint64_t(sample)*255+maximum/2)/maximum);
     };
+    // Expand low-bit grayscale and indexed scans with one lookup per
+    // sample. The table is immutable and shared by the block workers.
+    const bool direct=!shrink&&orientation==1&&format==1&&!noData&&!range&&!survey;
+    const bool indexed=direct&&spp==1&&depth<=8&&(photo<=1||photo==3);
+    std::array<std::uint32_t,256> palette{};
+    if(indexed){
+        const unsigned n=1u<<depth;
+        for(unsigned k=0;k<n;++k){
+            auto component=[&](unsigned c){
+                if(photo==3)return scale(colors[c*n+k],65535);
+                return scale(photo?k:n-1-k,n-1);
+            };
+            palette[k]=0xff000000u|(unsigned(component(0))<<16)|(unsigned(component(1))<<8)|component(2);
+        }
+    }
     // Blocks write disjoint display rectangles. Reductions share sums,
     // and external readers may have a shared seek pointer, so keep those serial.
     const bool parallel=(!r.src.read||r.src.concurrent)&&!survey&&!shrink&&area>=512*1024&&
@@ -711,20 +759,60 @@ Image Directory::render(TiffRegion region,double* range,bool survey) const {
                 }
                 continue;
             }
-            if(!shrink&&orientation==1&&depth==8&&format==1&&planar==1&&!alpha&&!noData&&
-               (photo<=1||photo==2)&&spp==channels){
+            if(indexed){
                 auto* dst=out.pixels.data()+((std::size_t(y0+yy-top)*ow)+(x0+firstX-left))*4;
-                auto* src=line[0].data()+firstX*spp;
-                if(photo==2){
-                    for(unsigned x=firstX;x<visibleWidth;++x,src+=3,dst+=4){
-                        dst[0]=src[2];dst[1]=src[1];dst[2]=src[0];dst[3]=255;
+                const auto* src=line[0].data();
+                auto emit=[&](unsigned index){
+                    std::memcpy(dst,&palette[index],4);dst+=4;
+                };
+                if(depth==8){
+                    for(unsigned x=firstX;x<visibleWidth;++x)emit(src[x]);
+                }else if(depth==1){
+                    unsigned x=firstX;
+                    for(;x<visibleWidth&&(x&7);++x)emit((src[x/8]>>(7-x%8))&1);
+                    for(;x+8<=visibleWidth;x+=8){
+                        const unsigned v=src[x/8];
+                        for(unsigned k=0;k<8;++k)emit((v>>(7-k))&1);
                     }
+                    for(;x<visibleWidth;++x)emit((src[x/8]>>(7-x%8))&1);
                 }else{
-                    const unsigned mask=photo==0?255:0;
-                    for(unsigned x=firstX;x<visibleWidth;++x,++src,dst+=4){
-                        dst[0]=dst[1]=dst[2]=static_cast<std::uint8_t>(*src^mask);dst[3]=255;
+                    for(unsigned x=firstX;x<visibleWidth;++x){
+                        const unsigned bit=x*depth,shift=bit%8;
+                        unsigned value=unsigned(src[bit/8])<<8;
+                        if(shift+depth>8)value|=src[bit/8+1];
+                        emit((value>>(16-shift-depth))&maxSample);
                     }
                 }
+                continue;
+            }
+            if(direct&&alpha!=1&&(photo<=1||photo==2)&&spp==channels+unsigned(alpha!=0)&&(depth==8||depth==16)){
+                auto* dst=out.pixels.data()+((std::size_t(y0+yy-top)*ow)+(x0+firstX-left))*4;
+                if(depth==16&&spp==3&&planar==1){
+                    auto convert=little?rgb16<true>:rgb16<false>;
+                    convert(line[0].data()+firstX*6,dst,visibleWidth-firstX);
+                    continue;
+                }
+                // (word+128)/257 is exactly round(word*255/65535).
+                auto expand=[&]<bool wide,bool separate>(){
+                    constexpr unsigned step=wide?2:1;
+                    for(unsigned x=firstX;x<visibleWidth;++x,dst+=4){
+                        auto get=[&](unsigned c)->std::uint8_t{
+                            const auto* ptr=separate?line[c].data()+x*step:line[0].data()+(x*spp+c)*step;
+                            if constexpr(!wide)return *ptr;
+                            const unsigned value=ptr[little?0:1]+256u*ptr[little?1:0];
+                            return static_cast<std::uint8_t>((value+128)/257);
+                        };
+                        if(photo==2){
+                            dst[0]=get(2);dst[1]=get(1);dst[2]=get(0);
+                        }else dst[0]=dst[1]=dst[2]=photo?get(0):255-get(0);
+                        dst[3]=alpha?get(channels):255;
+                    }
+                };
+                if(depth==16){
+                    if(planar==2)expand.operator()<true,true>();
+                    else expand.operator()<true,false>();
+                }else if(planar==2)expand.operator()<false,true>();
+                else expand.operator()<false,false>();
                 continue;
             }
             auto sample=[&](unsigned x,unsigned c)->std::uint64_t{
