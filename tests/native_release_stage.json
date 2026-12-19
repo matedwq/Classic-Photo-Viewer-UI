@@ -1,54 +1,59 @@
 {
   "schema": 1,
-  "stage": "P5.3",
-  "version": "0.1.3",
+  "stage": "P5.4",
+  "version": "0.1.4",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.1.2",
-    "stable_commit": "2cefc37e75a12d08ddfc37c179cfa35c78db14805a3718a14dd8adb6c0b7b609",
-    "full_run": 50365929428,
-    "publication_run": 50379362954
+    "version": "0.1.3",
+    "stable_commit": "672e155e00863664dcf55fdf69dc0b551dc2b01463e585a155bf1622566d70d6",
+    "full_run": 50438825584,
+    "publication_run": 50446294893
   },
-  "scope": "Streaming and predictive AVIF, JPEG XR sampling and precision, SVG composition, Sony SRF and Sigma X3F color",
-  "focused_revision": "7caaa24e04a2a79aae343ca79b7b8b0dffcbabd76587123f497e4ea123810cd2",
-  "focused_run": 50438825564,
+  "scope": "JPEG compatibility, AV1 timing, linear JPEG XR, SVG masks and filters, SRF and X3F tone and thumbnail handling",
+  "focused_revision": "b22a243e57d110f4e61b109ca32effe305110e14032761472d43fada49ffaa5d",
+  "focused_run": 50454529607,
   "focused_status": "PASS",
-  "upgrade_run": 50438825547,
-  "full_revision": "7caaa24e04a2a79aae343ca79b7b8b0dffcbabd76587123f497e4ea123810cd2",
-  "full_run": 50438825584,
-  "independent_audit_run": 50446203654,
-  "publication_run": 50446294893,
-  "stable_commit": "672e155e00863664dcf55fdf69dc0b551dc2b01463e585a155bf1622566d70d6",
-  "stable_tree": "605be4aa1842685bfb9b36ee743baa1bfc0a62017c778107a25421cf779800b8",
-  "source_manifest_sha256": "9fa19f8f6dd368fd8851932d2ce2f8d8791e0700c40f9c2727959fe92e95febe",
-  "source_files": 373,
+  "upgrade_run": 50454529510,
+  "full_revision": "b22a243e57d110f4e61b109ca32effe305110e14032761472d43fada49ffaa5d",
+  "full_run": 50454529596,
+  "independent_audit_run": 50461728262,
+  "publication_run": 50461822205,
+  "stable_commit": "4074c6042618632092a03e86c266ecab9973ac92078ba46bc87b5452a42457a7",
+  "stable_tree": "05aa5f2fb682630cfbbe26cfcc734f086113e184a1955043709f4636aa138866",
+  "source_manifest_sha256": "abf76d0de2c0a924a0b4abe845da3abb559e221e6ee29bdb17e8e33bb9d4e08d",
+  "source_files": 377,
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.1.3-windows-x64.dll",
-      "bytes": 2174464,
-      "sha256": "d7026810a0eedf0070f40577bf67e7fbc24f3c493f40045ea3c64a3e35b1dc10"
+      "name": "ClassicPhotoThumbnail-0.1.4-windows-x64.dll",
+      "bytes": 2208768,
+      "sha256": "a15a314be128b84917e3c52dda4da99480a178bfefc81e602f7186c40eba3f24"
     },
     {
-      "name": "ClassicPhotoViewer-0.1.3-source.zip",
-      "bytes": 1061201,
-      "sha256": "9b2bec887d3987dec2370355e47df6d453a7a4b99017cab47b992918bb669ca7"
+      "name": "ClassicPhotoViewer-0.1.4-source.zip",
+      "bytes": 1081410,
+      "sha256": "b5b830d711a87226ead549820ad644c17d16c8a877b87f61c710b5d1b71f753a"
     },
     {
-      "name": "ClassicPhotoViewer-0.1.3-windows-x64.exe",
-      "bytes": 3875328,
-      "sha256": "84bd01b5da12efe1e11ec8982ff17e241a64e830571ac3e2ddb5c06d1beb3dee"
+      "name": "ClassicPhotoViewer-0.1.4-windows-x64.exe",
+      "bytes": 3906560,
+      "sha256": "8670652f84ee49e855eb19213ebe2c2ace05573886a5d80618bdeb2fd3a40349"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 7512576,
-      "sha256": "8560457a2c002e057f373e68ea7254e139de5293b5c31dac19d5ec5bdf23e0b2"
+      "bytes": 7578112,
+      "sha256": "0a6605632dfe33c98b503313612256d6e7675f7e2e12ee2cc9c0cd52c473eca1"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 413,
-      "sha256": "3e549d73468263b97faffb0dbdaad01108c75223ad1c10592253ef1a2a2c5510"
+      "sha256": "32edc810d233b94d4a1e52eb11a21a157be3083b8b0f2b618f7ec5cacc51c68d"
     }
   ],
+  "jpeg_padding": {
+    "sources": 100,
+    "variants": 400,
+    "exact_display_and_thumbnail": 400
+  },
   "compatibility": {
     "files": 2736,
     "bytes": 35712662275,
@@ -196,84 +201,80 @@
       "originals": 164,
       "displayed": 152,
       "thumbnails": 162,
-      "display_median_us": 112.0,
-      "display_p90_us": 1426,
-      "thumbnail_median_us": 206.5,
-      "thumbnail_p90_us": 981
+      "display_median_us": 80.5,
+      "display_p90_us": 1004,
+      "thumbnail_median_us": 158.0,
+      "thumbnail_p90_us": 687
     },
     "psb": {
       "files": 150,
       "originals": 50,
       "displayed": 142,
       "thumbnails": 144,
-      "display_median_us": 5023.5,
-      "display_p90_us": 11983,
-      "thumbnail_median_us": 4319.0,
-      "thumbnail_p90_us": 16736
+      "display_median_us": 2540.0,
+      "display_p90_us": 5039,
+      "thumbnail_median_us": 2633.5,
+      "thumbnail_p90_us": 5136
     },
     "exr": {
       "files": 252,
       "originals": 252,
       "displayed": 173,
       "thumbnails": 173,
-      "display_median_us": 3215,
-      "display_p90_us": 45437,
-      "thumbnail_median_us": 1519,
-      "thumbnail_p90_us": 23644
+      "display_median_us": 2218,
+      "display_p90_us": 26568,
+      "thumbnail_median_us": 1096,
+      "thumbnail_p90_us": 19587
     },
     "hdr": {
       "files": 115,
       "originals": 115,
       "displayed": 115,
       "thumbnails": 115,
-      "display_median_us": 10827,
-      "display_p90_us": 25132,
-      "thumbnail_median_us": 3911,
-      "thumbnail_p90_us": 7266
+      "display_median_us": 8429,
+      "display_p90_us": 9762,
+      "thumbnail_median_us": 3032,
+      "thumbnail_p90_us": 3754
     },
     "tga": {
       "files": 169,
       "originals": 69,
       "displayed": 167,
       "thumbnails": 167,
-      "display_median_us": 730,
-      "display_p90_us": 1572,
-      "thumbnail_median_us": 1349,
-      "thumbnail_p90_us": 2619
+      "display_median_us": 594,
+      "display_p90_us": 1106,
+      "thumbnail_median_us": 1184,
+      "thumbnail_p90_us": 1699
     },
     "dpx": {
       "files": 113,
       "originals": 13,
       "displayed": 109,
       "thumbnails": 109,
-      "display_median_us": 3089,
-      "display_p90_us": 7645,
-      "thumbnail_median_us": 4036,
-      "thumbnail_p90_us": 9813
+      "display_median_us": 2024,
+      "display_p90_us": 3847,
+      "thumbnail_median_us": 2582,
+      "thumbnail_p90_us": 3774
     },
     "cin": {
       "files": 108,
       "originals": 8,
       "displayed": 105,
       "thumbnails": 105,
-      "display_median_us": 5959,
-      "display_p90_us": 11201,
-      "thumbnail_median_us": 4243,
-      "thumbnail_p90_us": 6990
+      "display_median_us": 4475,
+      "display_p90_us": 5738,
+      "thumbnail_median_us": 3522,
+      "thumbnail_p90_us": 4096
     }
   },
   "new_raw": {
     "x3f": {
       "opened": 100,
-      "thumbnails": 100,
-      "sensor_arrays_exact": 14,
-      "sensor_arrays_checked": 18
+      "thumbnails": 100
     },
     "srf": {
       "opened": 2,
-      "thumbnails": 2,
-      "sensor_arrays_exact": 2,
-      "sensor_arrays_checked": 2
+      "thumbnails": 2
     }
   },
   "animated_webp": {
@@ -292,106 +293,128 @@
     "played": 9,
     "frames": 124
   },
-  "synthetic_jpeg_xr": 1134,
+  "synthetic_jpeg_xr": 1200,
   "synthetic_avif_animations": 313,
   "native_benchmarks": {
-    "baseline": "0.1.2",
-    "rounds": 5,
+    "baseline": "0.1.3",
+    "rounds": 12,
     "edge": 256,
     "timing": {
+      "jpeg": {
+        "files": 15,
+        "baseline": {
+          "open_us": 6692.0,
+          "thumbnail_us": 3687.5
+        },
+        "qualified": {
+          "open_us": 6652.5,
+          "thumbnail_us": 3722.0
+        }
+      },
       "srf": {
         "files": 2,
         "baseline": {
-          "open_us": 73190.0,
-          "thumbnail_us": 12403.5
+          "open_us": 71092.5,
+          "thumbnail_us": 12566.5
         },
         "qualified": {
-          "open_us": 75587.5,
-          "thumbnail_us": 13144.5
+          "open_us": 71712.0,
+          "thumbnail_us": 6475.5
         }
       },
       "x3f": {
         "files": 6,
         "baseline": {
-          "open_us": 566641.0,
-          "thumbnail_us": 13700.0
+          "open_us": 371395.0,
+          "thumbnail_us": 14327.0
         },
         "qualified": {
-          "open_us": 415183.5,
-          "thumbnail_us": 15964.0
+          "open_us": 388685.0,
+          "thumbnail_us": 10129.0
         }
       },
       "svg": {
         "files": 3,
         "baseline": {
-          "open_us": 15705,
-          "thumbnail_us": 12718
+          "open_us": 7336.5,
+          "thumbnail_us": 8090.0
         },
         "qualified": {
-          "open_us": 6932,
-          "thumbnail_us": 8704
+          "open_us": 6635.5,
+          "thumbnail_us": 7828.5
         }
       },
       "jxr": {
         "files": 1,
         "baseline": {
-          "open_us": 198633,
-          "thumbnail_us": 78996
+          "open_us": 191440.0,
+          "thumbnail_us": 77178.0
         },
         "qualified": {
-          "open_us": 187724,
-          "thumbnail_us": 84194
+          "open_us": 177599.5,
+          "thumbnail_us": 76581.5
+        }
+      },
+      "jxr4k": {
+        "files": 1,
+        "baseline": {
+          "open_us": 768693.5,
+          "thumbnail_us": 24016.0
+        },
+        "qualified": {
+          "open_us": 710811.5,
+          "thumbnail_us": 23009.5
         }
       },
       "avif": {
-        "files": 1,
+        "files": 9,
         "baseline": {
-          "open_us": 13414,
-          "thumbnail_us": 12103
+          "open_us": 1848.5,
+          "thumbnail_us": 1758.5
         },
         "qualified": {
-          "open_us": 13173,
-          "thumbnail_us": 12154
+          "open_us": 1873.5,
+          "thumbnail_us": 1764.0
         }
       },
       "playback": {
         "files": 1,
         "baseline": {
-          "first_us": 858390,
-          "loop_with_checksum_us": 937535,
-          "peak_rss_kib": 80012
+          "first_us": 16845.5,
+          "loop_with_checksum_us": 753375.5,
+          "peak_rss_kib": 18438.0
         },
         "qualified": {
-          "first_us": 15645,
-          "loop_with_checksum_us": 708122,
-          "peak_rss_kib": 18400
+          "first_us": 14468.0,
+          "loop_with_checksum_us": 702960.0,
+          "peak_rss_kib": 18400.0
         }
       }
     },
     "color": {
       "srf": {
         "images": 2,
-        "improved": 2,
-        "same": 0,
+        "improved": 1,
+        "same": 1,
         "worse": 0,
-        "baseline_mae": 22.965,
-        "qualified_mae": 9.055
+        "baseline_mae": 9.055,
+        "qualified_mae": 6.935
       },
       "x3f": {
         "images": 16,
-        "improved": 14,
-        "same": 2,
+        "improved": 8,
+        "same": 8,
         "worse": 0,
-        "baseline_mae": 24.235,
-        "qualified_mae": 10.34
+        "baseline_mae": 10.34,
+        "qualified_mae": 7.779999999999999
       },
       "overall": {
         "images": 18,
-        "improved": 16,
-        "same": 2,
+        "improved": 9,
+        "same": 9,
         "worse": 0,
-        "baseline_mae": 24.235,
-        "qualified_mae": 10.31
+        "baseline_mae": 10.31,
+        "qualified_mae": 7.779999999999999
       }
     }
   }

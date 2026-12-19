@@ -1,5 +1,14 @@
 # Classic Photo Viewer UI — development
 
+## 0.1.4 Stable — 2026-12-19
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.4) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/4074c6042618632092a03e86c266ecab9973ac92078ba46bc87b5452a42457a7)
+
+JPEG header compatibility for viewing and Explorer thumbnails, AV1 timing
+and temporal layers, linear JPEG XR, SVG masks and filters, and faster
+Sony SRF and Sigma X3F thumbnails.
+[Coverage, benchmarks and limitations](docs/P5_4_NATIVE_FORMATS.md)
+
 ## 0.1.3 Stable — 2026-12-19
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.3) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/672e155e00863664dcf55fdf69dc0b551dc2b01463e585a155bf1622566d70d6)
