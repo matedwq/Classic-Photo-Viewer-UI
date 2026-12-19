@@ -34,8 +34,8 @@ struct Reader{
     }
 };
 }
-HeifProperties parse_heif_properties(Bytes bytes){
-    HeifProperties out;out.items=parse_heif_items(bytes);
+HeifProperties parse_heif_properties(Bytes bytes,std::size_t stream_size){
+    HeifProperties out;out.items=parse_heif_items(bytes,stream_size);
     const auto bmff=parse_bmff(bytes);
     const BmffBox *iprp=nullptr,*iref=nullptr;
     for(const auto& b:bmff.meta_children){

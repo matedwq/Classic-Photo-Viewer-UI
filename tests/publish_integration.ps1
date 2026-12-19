@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.1.5')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.1.6')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,10 +689,10 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'JPEG now supports 12-bit and arithmetic sequential and progressive images. MPO, Ultra HDR JPEG and Motion Photo show the primary still only.'
-        'Explorer thumbnails decode the APNG default image without playing later frames. Additional large DNGs support reduced rendering directly from sensor samples.'
-        'Added selected AVIF color transforms, BMP and DIB variants, GIF padding recovery and one-play WebP prefixes. Damaged APNGs can show a labelled poster.'
-        'New associations include .jif, .jfi, .mpo, .hif and .avifs. Decoder profiles and memory limits still apply.'
+        'Native HEIC and HEIF decoding now handles more phone and camera photos, including selected 8, 10 and 12-bit HEVC, 4:2:2, 4:4:4, tiles, multiple slices, lossless coding and overlays.'
+        'Supported PQ and HLG images are tone mapped to sRGB. Display P3 and BT.2020 conversion is included. Apple and Samsung gain-map photos display the SDR base.'
+        'Independent HEVC image sequences support timed playback. Predictive sequences can show a labelled poster when a supported primary or first frame is available.'
+        'Explorer can read just the HEIF index and linked preview on compatible seekable streams. Profile and resource limits apply.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG filters and masks cover a subset. JPEG XR CMYK and arbitrary quantizer changes remain unsupported. Camera color rendering is approximate.'

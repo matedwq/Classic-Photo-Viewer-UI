@@ -11,7 +11,7 @@ constexpr std::array<int,9> reciprocal{0,4096,1638,910,630,482,390,315,256};
 }
 std::vector<int> hevc_intra_predict(unsigned log,unsigned depth,unsigned component,
     unsigned mode,int corner,std::span<const int> top,std::span<const int> left){
-    if(log<2||log>5||(depth!=8&&depth!=10)||component>2||mode>34)
+    if(log<2||log>5||(depth!=8&&depth!=10&&depth!=12)||component>2||mode>34)
         throw std::runtime_error("HEVC intra prediction configuration");
     const int n=1<<log,maximum=(1<<depth)-1;
     auto valid=[&](int v){return v>=0&&v<=maximum;};

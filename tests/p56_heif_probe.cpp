@@ -1,0 +1,49 @@
+// Compare the seekable Explorer path with an ordinary in-memory decode.
+// The fixture path is local and never included in the results.
+#include "thumbnail_decode.hpp"
+#include "heif_playback.hpp"
+#include <algorithm>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+namespace {
+struct Reader final:cpv::ThumbnailInputStream {
+    std::vector<std::uint8_t> b;
+    std::size_t pos{},total{};
+    bool length(std::uint64_t& n)override{n=b.size();return true;}
+    bool seek(std::uint64_t n)override{
+        if(n>b.size())return false;
+        pos=std::size_t(n);return true;
+    }
+    void rewind()override{pos=0;}
+    cpv::ThumbnailReadResult read(std::span<std::uint8_t> out)override{
+        const auto n=std::min({out.size(),b.size()-pos,std::size_t(8191)});
+        std::copy_n(b.data()+pos,n,out.data());pos+=n;total+=n;
+        return {n,pos==b.size()};
+    }
+};
+}
+int main(int argc,char** argv)try{
+    if(argc!=2)return 2;
+    std::ifstream f(argv[1],std::ios::binary);
+    Reader r;r.b.assign(std::istreambuf_iterator<char>(f),{});
+    for(unsigned edge:{96,256,512}){
+        r.total=0;
+        auto reference=cpv::decode_thumbnail(r.b,edge);
+        auto candidate=cpv::decode_thumbnail_stream(r,edge);
+        const auto& a=reference.bitmap;
+        const auto& b=candidate.bitmap;
+        if(a.width!=b.width||a.height!=b.height||a.has_alpha!=b.has_alpha||
+           a.pixels!=b.pixels||candidate.info.path!=reference.info.path)return 3;
+        std::cout<<edge<<" "<<r.total<<" "<<r.b.size()<<" "<<candidate.info.path<<"\n";
+    }
+    if(cpv::heif_timed(r.b)){
+        cpv::HeifPlayback play(r.b);
+        for(unsigned n=0;n<1024;++n){
+            if(!play.delay_ms()||play.image().pixels.empty())return 4;
+            std::cout<<"frame "<<play.index()<<" "<<play.delay_ms()<<"\n";
+            if(!play.advance()||play.completed_plays())break;
+        }
+    }
+    return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

@@ -33,7 +33,7 @@ void sao(HevcCabac& a,HevcCabacContext& c,HevcSaoComponent& s,unsigned depth,
 HevcFirstCtu read_hevc_ctu_prefix(HevcCabac& a,HevcIntraContexts& c,const HevcFirstCtuConfig& x,
     const HevcFirstCtu* left,const HevcFirstCtu* above,unsigned root_context){
     if(!x.width||!x.height||x.min_cb_log2<3||x.ctb_log2>6||x.min_cb_log2>x.ctb_log2||
-       x.chroma>1||(x.luma_depth!=8&&x.luma_depth!=10)||
+       x.chroma>3||(x.luma_depth!=8&&x.luma_depth!=10&&x.luma_depth!=12)||
        (x.chroma&&(x.chroma_depth!=x.luma_depth))||(!x.chroma&&x.sao_chroma))
         throw std::runtime_error("HEVC first CTU configuration");
     if(root_context>2)throw std::runtime_error("HEVC root context");

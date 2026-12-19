@@ -8,8 +8,8 @@ namespace {
 unsigned bound(HevcBits& b,unsigned max){auto v=b.ue();if(v>max)fail("HEVC slice unsigned range");return v;}
 int sb(HevcBits& b,int lo,int hi){auto v=b.se();if(v<lo||v>hi)fail("HEVC slice signed range");return v;}
 }
-HevcIdrSlice parse_hevc_idr_slice(const HevcNal& nal,const HevcSpsCore& sps,const HevcPps& p){
-    if((nal.type!=19&&nal.type!=20)||nal.layer_id||nal.temporal_id)fail("HEVC non-IDR or layered slice unsupported");
+HevcIdrSlice parse_hevc_idr_slice(const HevcNal& nal,const HevcSpsCore& sps,const HevcPps& p,bool intra_track){
+    if((nal.type!=19&&nal.type!=20&&!(intra_track&&(nal.type<=1||nal.type==21)))||nal.layer_id||nal.temporal_id)fail("HEVC non-IDR or layered slice unsupported");
     const auto& s=sps.prefix;
     if(p.sps_id!=s.id||!s.width||!s.height||s.width>65535||s.height>65535||s.ctb_log2<4||s.ctb_log2>6||
         s.luma_depth<8||s.luma_depth>16||p.id>63||p.extra_header_bits>7||p.init_qp_minus26<-74||p.init_qp_minus26>25||
@@ -17,7 +17,7 @@ HevcIdrSlice parse_hevc_idr_slice(const HevcNal& nal,const HevcSpsCore& sps,cons
     const unsigned block=1u<<s.ctb_log2,cw=(s.width+block-1)/block,ch=(s.height+block-1)/block,ctbs=cw*ch;
     if(p.columns.empty()||p.rows.empty()||p.columns.size()>cw||p.rows.size()>ch)fail("HEVC slice tile geometry");
     HevcBits b(nal.rbsp);HevcIdrSlice h;
-    h.first=b.flag();h.no_output_prior=b.flag();
+    h.first=b.flag();if(nal.type>=16)h.no_output_prior=b.flag();
     h.pps_id=bound(b,63);if(h.pps_id!=p.id)fail("HEVC slice PPS linkage");
     if(!h.first){
         if(p.dependent&&b.flag())fail("HEVC dependent slice unsupported");
@@ -28,6 +28,15 @@ HevcIdrSlice parse_hevc_idr_slice(const HevcNal& nal,const HevcSpsCore& sps,cons
     h.type=bound(b,2);if(h.type!=2)fail("HEVC non-intra slice unsupported");
     if(p.output_present)h.output=b.flag();
     if(s.separate_plane){h.colour_plane=b.read(2);if(h.colour_plane>2)fail("HEVC slice colour plane");}
+    if(nal.type!=19&&nal.type!=20){
+        // Non-IDR I pictures in image sequences still signal POC and RPS.
+        // No temporal samples are consulted by the intra decoder.
+        (void)b.read(s.poc_bits);
+        if(!b.flag()||sps.short_term.empty()||sps.long_term_present)fail("HEVC intra track reference syntax");
+        const auto count=unsigned(sps.short_term.size());
+        if(count>1&&b.read(std::bit_width(count-1))>=count)fail("HEVC RPS index");
+        if(sps.temporal_mvp)(void)b.flag();
+    }
     if(sps.sao){h.sao_luma=b.flag();if(s.chroma&&!s.separate_plane)h.sao_chroma=b.flag();}
     const int initial=26+p.init_qp_minus26;
     h.qp_delta=sb(b,-6*static_cast<int>(s.luma_depth-8)-initial,51-initial);h.qp=initial+h.qp_delta;

@@ -3,7 +3,7 @@
 #include <stdexcept>
 int main(){try{
     using namespace cpv;unsigned cases=0,bad=0;
-    for(unsigned depth:{8u,10u})for(bool full:{false,true}){
+    for(unsigned depth:{8u,10u,12u})for(bool full:{false,true}){
         unsigned s=1u<<(depth-8),max=(1u<<depth)-1,mid=1u<<(depth-1);
         unsigned black=full?0:16*s,white=full?max:235*s;
         for(unsigned matrix:{1u,2u,5u,6u,9u})for(unsigned loc=0;loc<6;++loc){
@@ -37,12 +37,24 @@ int main(){try{
     reject([&]{hevc_to_bgra(p,{1,6,2,2,false});});
     reject([&]{hevc_to_bgra(p,{9,0,9,16,false});});
     reject([&]{hevc_to_bgra(p,{9,0,9,18,false});});
-    reject([&]{auto q=p;q.bit_depth=12;hevc_to_bgra(q);});
+    reject([&]{auto q=p;q.bit_depth=14;hevc_to_bgra(q);});
     reject([&]{auto q=p;q.planes[1].samples.pop_back();hevc_to_bgra(q);});
     reject([&]{auto q=p;q.planes[0].samples[0]=256;hevc_to_bgra(q);});
     reject([&]{auto q=p;q.chroma=0;hevc_to_bgra(q);});
     reject([&]{auto q=v;q.chroma_top=1;hevc_vui_color(q);});
     reject([&]{auto q=v;q.field_seq=true;hevc_vui_color(q);});
+    // Neutral reference patches, BT.2100 to the SDR viewing surface.
+    for(auto [transfer,expected]:{std::pair{16u,186},std::pair{18u,137}}){
+        HevcVisiblePicture gray;gray.bit_depth=10;gray.chroma=1;
+        gray.planes[0]={2,2,{0,512,520,1023}};
+        gray.planes[1]=gray.planes[2]={1,1,{512}};
+        const auto img=hevc_to_bgra(gray,{9,0,9,transfer,true,true});
+        for(unsigned c=0;c<3;++c){
+            int value=img.pixels[(transfer==16?8:4)+c];
+            if(img.pixels[c]||img.pixels[12+c]<252||std::abs(value-expected)>2)
+                throw std::runtime_error("HDR patch mismatch "+std::to_string(value));
+        }
+    }
     std::cout<<"HEVC BGRA "<<cases<<" range/matrix/depth/siting cases; 10 invalid rejected PASS\n";
-    return cases==120&&bad==10?0:1;
+    return cases==180&&bad==10?0:1;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -78,8 +78,7 @@ int main(int argc,char** argv)try{
     try{
         MemoryStream stream;
         stream.bytes=bytes;
-        auto selected=read_thumbnail_input(stream);
-        auto thumb=decode_thumbnail(selected,static_cast<unsigned>(edge));
+        auto thumb=decode_thumbnail_stream(stream,static_cast<unsigned>(edge));
         if(!thumb.bitmap.width||!thumb.bitmap.height||
            std::max(thumb.bitmap.width,thumb.bitmap.height)>edge)return 6;
         std::cout<<thumb.info.format<<":"<<thumb.info.path;

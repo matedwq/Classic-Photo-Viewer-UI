@@ -84,7 +84,7 @@ for log,comp,mode,scan in combos:
         total_groups+=len(expected);total_nz+=len(nz);total_inferred+=sum(g[5] for g in expected)
         report.append({"log":log,"component":comp,"scan":scan,"last":last,"groups":len(expected),"nonzero":len(nz),"status":"PASS"})
 assert total_inferred>0 and group_contexts=={0,1,2,3}
-invalid=["22 1 0 0 0 fe80","22 6 0 0 0 fe80","22 5 1 0 0 fe80","22 2 3 0 0 fe80",
+invalid=["22 1 0 0 0 fe80","22 6 0 0 0 fe80","22 5 3 0 0 fe80","22 2 3 0 0 fe80",
          "22 2 0 35 0 fe80","22 2 0 0 16 fe80","22 2 0 0 0 ff00","22 2 0 0 0 00",
          "22 2 0 0 0 xx","22 2 0 0 0 0000"]
 for inp in invalid:

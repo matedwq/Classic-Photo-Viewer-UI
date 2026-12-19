@@ -14,7 +14,7 @@ template<class T>void once(const T*& p,const T* value){
 HeifDirectProperties select_heif_image_properties(const HeifTyped& h,std::uint32_t id,bool grid){
     const auto* item=h.graph.items.find(id);
     if(!item||!item->located)malformed("HEIF selected item missing/location");
-    if(item->type!=(grid?fourcc('g','r','i','d'):fourcc('h','v','c','1')))unsupported("HEIF selected item type");
+    if(!(grid&&item->type==fourcc('i','o','v','l'))&&item->type!=(grid?fourcc('g','r','i','d'):fourcc('h','v','c','1')))unsupported("HEIF selected item type");
     if(h.values.size()!=h.graph.properties.size())malformed("HEIF property table mismatch");
     HeifDirectProperties p;const HeifAspect* aspect=nullptr;
     bool rotation=false,mirror=false,crop=false;
@@ -53,6 +53,12 @@ HeifDirectProperties select_heif_direct(const HeifTyped& h,std::uint32_t id){
     if(h.values.size()!=h.graph.properties.size())malformed("HEIF property table mismatch");
     for(const auto& r:h.graph.references){
         const bool target=std::find(r.to.begin(),r.to.end(),id)!=r.to.end();
+        // A primary can also be an input to a separate derived image.
+        if(target&&r.from!=id&&r.type==fourcc('d','i','m','g')){
+            const auto* consumer=h.graph.items.find(r.from);
+            if(consumer&&(consumer->type==fourcc('i','o','v','l')||consumer->type==fourcc('g','r','i','d')||
+                          consumer->type==fourcc('i','d','e','n')))continue;
+        }
         if((r.type==fourcc('a','u','x','l')&&target)||
            ((r.type==fourcc('d','i','m','g')||r.type==fourcc('p','r','e','m'))&&(r.from==id||target)))
             unsupported("HEIF dependency composition pending");
@@ -64,15 +70,19 @@ HevcColorConfig resolve_heif_color(const std::optional<HevcVui>& vui,const HeifC
     if(!nclx)return out;
     if(nclx->type!=fourcc('n','c','l','x')||nclx->matrix>255||nclx->primaries>255||nclx->transfer>255)
         unsupported("HEIF unsupported colour declaration");
-    // Initial conservative policy: a specified conflicting declaration is
-    // explicitly unsupported, not silently interpreted. Unspecified CICP=2
-    // does not override a specified value. Explicit VUI range must agree.
-    if(vui&&vui->signal_present&&out.full_range!=nclx->full_range)
+    // The container declares the presentation range. Sony tiles can
+    // repeat the CICP triplet in VUI with a different range bit.
+    if(vui&&vui->signal_present&&out.full_range!=nclx->full_range&&
+       (out.matrix!=nclx->matrix||out.primaries!=nclx->primaries||out.transfer!=nclx->transfer))
         unsupported("HEIF conflicting nclx/VUI range");
     auto merge=[](unsigned a,unsigned b){
         if(a!=2&&b!=2&&a!=b)unsupported("HEIF conflicting nclx/VUI colour");
         return b==2?a:b;
     };
+    // BT.470BG and SMPTE 170M share Kr/Kb. BT.709 and SMPTE 170M
+    // likewise define the same transfer curve.
+    if((out.matrix==5||out.matrix==6)&&(nclx->matrix==5||nclx->matrix==6))out.matrix=nclx->matrix;
+    if((out.transfer==1||out.transfer==6)&&(nclx->transfer==1||nclx->transfer==6))out.transfer=nclx->transfer;
     out.matrix=merge(out.matrix,nclx->matrix);
     out.primaries=merge(out.primaries,nclx->primaries);
     out.transfer=merge(out.transfer,nclx->transfer);
@@ -88,19 +98,42 @@ void validate_heif_direct_geometry(const HeifDirectProperties& p,const HevcSpsPr
         unsupported("HEIF ispe/visible SPS geometry mismatch");
     if(p.pixel_info){
         const auto& d=p.pixel_info->depths;
+        // Some encoders write a single common channel depth in pixi.
+        // hvcC and SPS must still agree on every coded component.
+        if(d.size()==1&&d[0]==s.luma_depth&&s.chroma&&s.chroma_depth==s.luma_depth)return;
         if(d.size()!=(s.chroma?3u:1u)||d[0]!=s.luma_depth||
            (s.chroma&&(d[1]!=s.chroma_depth||d[2]!=s.chroma_depth)))
             malformed("HEIF pixi/SPS format mismatch");
     }
 }
+Image render_heif_srgb(const HevcVisiblePicture& samples,HevcColorConfig color,
+    std::span<const std::uint8_t> bytes,const HeifColor* profile,unsigned workers){
+    // Never apply an ICC transfer curve after HDR has already become sRGB.
+    const bool hdr=color.transfer==16||color.transfer==18||color.transfer==8;
+    color.display=hdr||!profile;
+    auto im=hevc_to_bgra(samples,color,workers);
+    if(!hdr)heif_icc_to_srgb(im,bytes,profile,workers);
+    return im;
+}
 Image decode_heif_direct(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,unsigned workers){
     auto p=select_heif_direct(h,id);
     auto coded=parse_hevc_picture(bytes,*h.graph.items.find(id),*p.config);
-    if(!inspect_hevc_scope(coded).initial_candidate())unsupported("HEIF HEVC scope deferred");
-    validate_heif_direct_geometry(p,coded.sps.core.prefix);
+    if(!hevc_intra_supported(coded))unsupported("HEIF HEVC scope deferred");
+    auto& s=coded.sps.core.prefix;
+    // A linked camera preview may include right/bottom CTU padding in
+    // its coded SPS. Only crop to an independently declared ispe rectangle.
+    const auto w=p.spatial->width,hgt=p.spatial->height;
+    const bool linked=std::ranges::any_of(h.graph.references,[&](const auto& r){
+        return r.type==fourcc('t','h','m','b')&&r.from==id&&r.to.size()==1&&r.to.front()==h.graph.items.primary_id;
+    });
+    if(linked&&id!=h.graph.items.primary_id&&s.width==s.display_width&&s.height==s.display_height&&
+       w<=s.width&&hgt<=s.height&&s.width-w<64&&s.height-hgt<64&&
+       !(w%2||hgt%2)&&s.ptl.general.idc==4&&s.chroma==2){
+        s.right=(s.width-w)/2;s.bottom=s.height-hgt;s.display_width=w;s.display_height=hgt;
+    }
+    validate_heif_direct_geometry(p,s);
     auto color=resolve_heif_color(coded.sps.vui,p.nclx);
-    auto im=hevc_to_bgra(reconstruct_hevc_visible(coded),color,workers);
-    heif_icc_to_srgb(im,bytes,p.icc,workers);
+    auto im=render_heif_srgb(reconstruct_hevc_visible(coded),color,bytes,p.icc,workers);
     return apply_heif_transforms(std::move(im),p);
 }
 Image apply_heif_transforms(Image im,const HeifDirectProperties& p){

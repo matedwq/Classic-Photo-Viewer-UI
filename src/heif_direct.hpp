@@ -3,6 +3,8 @@
 #include "hevc_color.hpp"
 #include <stdexcept>
 namespace cpv {
+Image render_heif_srgb(const HevcVisiblePicture& samples,HevcColorConfig color,
+    std::span<const std::uint8_t> bytes,const HeifColor* profile,unsigned workers);
 struct HeifDirectProperties {
     const HevcConfig* config{};
     const HeifSpatial* spatial{};

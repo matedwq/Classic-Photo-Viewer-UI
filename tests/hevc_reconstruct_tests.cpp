@@ -20,7 +20,7 @@ int main(){try{
     auto bad=[&](std::vector<int> p,std::vector<int> r,unsigned depth){
         try{(void)hevc_add_residual(p,r,depth);}catch(const std::runtime_error&){++rejected;}
     };
-    bad({}, {},8);bad({0},{0,1},8);bad({0},{0},12);bad({256},{0},8);
+    bad({}, {},8);bad({0},{0,1},8);bad({0},{0},14);bad({256},{0},8);
     bad({-1},{0},8);bad({0},{32768},10);bad({0},{-32769},10);
     bad(std::vector<int>(1025),{},8);
     if(rejected!=8)return 1;

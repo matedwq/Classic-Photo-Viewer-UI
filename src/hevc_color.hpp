@@ -8,6 +8,7 @@ namespace cpv {
 struct HevcColorConfig {
     unsigned matrix{2},location{},primaries{2},transfer{2};
     bool full_range{};
+    bool display{}; // Apply transfer and gamut conversion for the SDR surface.
 };
 HevcColorConfig hevc_vui_color(const std::optional<HevcVui>& vui);
 Image hevc_to_bgra(const HevcVisiblePicture& picture,const HevcColorConfig& cfg,unsigned workers=1);

@@ -40,6 +40,15 @@ std::vector<int> transform(std::span<const int> in,unsigned depth){
     // Transposed constant basis and contiguous dot products; no per-TU
     // matrix generation, no strided inner reads, and no 64-bit multiply.
     for(unsigned x=0;x<N;++x){
+        unsigned active=N;
+        if constexpr(N>=8){
+            while(active&&!in[(active-1)*N+x])--active;
+            if(active<=1){
+                const int value=rounded(64*in[x],7);
+                for(unsigned y=0;y<N;++y)tmp[y*N+x]=value;
+                continue;
+            }
+        }
         for(unsigned k=0;k<N;++k)column[k]=in[k*N+x];
         for(unsigned y=0;y<N;++y){
             int sum=0;
@@ -56,7 +65,7 @@ std::vector<int> transform(std::span<const int> in,unsigned depth){
 }
 }
 std::vector<int> hevc_inverse_transform(std::span<const int> in,unsigned log,unsigned depth,bool dst){
-    if(log<2||log>5||(depth!=8&&depth!=10)||(dst&&log!=2))
+    if(log<2||log>5||(depth!=8&&depth!=10&&depth!=12)||(dst&&log!=2))
         throw std::runtime_error("HEVC inverse transform configuration");
     const unsigned n=1u<<log;
     if(in.size()!=n*n||std::any_of(in.begin(),in.end(),[](int x){return x< -32768||x>32767;}))

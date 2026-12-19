@@ -38,7 +38,7 @@ int main(){try{
     std::vector<std::uint16_t> p(16,100);HevcSaoComponent off{};
     if(hevc_sao_region(p,4,4,0,0,4,4,8,off)!=p)return 1;
     auto bad=[&](auto f){try{f();}catch(const std::runtime_error&){++invalid;}};
-    bad([&]{hevc_sao_region(p,4,4,0,0,4,4,12,off);});
+    bad([&]{hevc_sao_region(p,4,4,0,0,4,4,14,off);});
     bad([&]{hevc_sao_region(p,4,4,3,0,2,1,8,off);});
     bad([&]{hevc_sao_region(p,4,3,0,0,1,1,8,off);});
     bad([&]{hevc_sao_region(p,4,4,0,0,1,1,8,{3,0,0,{}});});

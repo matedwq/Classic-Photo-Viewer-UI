@@ -36,6 +36,7 @@ struct Tree {
     unsigned candidate(unsigned x,unsigned y)const{auto v=get(modes,x,y);return v==255?1:v;}
     bool leaf(unsigned x,unsigned y,unsigned log,unsigned depth){
         HevcIntraCu out;out.x=x;out.y=y;out.log2_size=log;out.depth=depth;
+        out.bypass=cfg.allow_bypass&&a.regular(c.transquant_bypass);
         out.nxn=log==cfg.min_cb_log2&&!a.regular(c.part_mode);
         const auto size=1u<<log,pu=out.nxn?size/2:size,count=out.pu_count();
         std::array<bool,4> prev{};
@@ -52,8 +53,11 @@ struct Tree {
             fill(modes,px,py,pu,out.luma[i]);
         }
         if(cfg.chroma){
-            unsigned code=a.regular(c.intra_chroma)?fixed(a,2):4;
-            out.chroma_mode=hevc_intra_chroma(out.luma[0],code);
+            for(unsigned i=0;i<(cfg.chroma==3?count:1u);++i){
+                unsigned code=a.regular(c.intra_chroma)?fixed(a,2):4;
+                out.chroma_modes[i]=hevc_intra_chroma(out.luma[i],code);
+            }
+            out.chroma_mode=out.chroma_modes[0];
         }
         if(!consume(out,a,c))return false;
         fill(depths,x,y,size,depth);return true;
@@ -86,7 +90,7 @@ bool read_hevc_cu_tree(HevcCabac& a,HevcIntraContexts& c,const HevcFirstCtuConfi
     const HevcFirstCtu& prefix,const HevcCuBoundary* left,const HevcCuBoundary* above,
     HevcCuBoundary& output,const HevcCuConsumer& consume){
     if(!consume||!cfg.width||!cfg.height||cfg.min_cb_log2<3||cfg.ctb_log2>6||
-       cfg.min_cb_log2>cfg.ctb_log2||cfg.chroma>1)throw std::runtime_error("HEVC CU config");
+       cfg.min_cb_log2>cfg.ctb_log2||cfg.chroma>3)throw std::runtime_error("HEVC CU config");
     const auto min=1u<<cfg.min_cb_log2,size=1u<<cfg.ctb_log2;
     if(cfg.width%min||cfg.height%min)throw std::runtime_error("HEVC coded dimensions");
     const bool coded=size>min&&cfg.width>=size&&cfg.height>=size;

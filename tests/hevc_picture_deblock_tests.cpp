@@ -30,7 +30,7 @@ int main(){try{
     }
     auto bad=[&](auto f){try{f();}catch(const std::runtime_error&){++invalid;}};
     bad([]{HevcDeblockMap m(7,8,8);});
-    bad([]{HevcDeblockMap m(16,16,12);});
+    bad([]{HevcDeblockMap m(16,16,14);});
     bad([]{HevcDeblockMap m(16,16,8);m.validate();});
     bad([]{HevcDeblockMap m(16,16,8);m.set_cu_qp(0,0,4,0);m.set_cu_qp(0,0,3,0);});
     bad([]{HevcDeblockMap m(16,16,8);m.mark_tu(12,0,3);});

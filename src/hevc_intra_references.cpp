@@ -7,7 +7,7 @@ namespace cpv {
 HevcIntraReferences hevc_prepare_intra_references(unsigned log,unsigned depth,
     unsigned comp,unsigned mode,bool strong_enabled,bool smoothing_disabled,
     int corner,std::span<const int> top,std::span<const int> left){
-    if(log<2||log>5||(depth!=8&&depth!=10)||comp>2||mode>34)
+    if(log<2||log>5||(depth!=8&&depth!=10&&depth!=12)||comp>2||mode>34)
         throw std::runtime_error("HEVC intra reference configuration");
     const unsigned n=1u<<log,edge=2*n,len=2*edge+1;
     const int maximum=(1<<depth)-1;

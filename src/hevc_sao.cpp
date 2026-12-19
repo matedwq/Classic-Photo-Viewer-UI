@@ -1,17 +1,18 @@
 #include "hevc_sao.hpp"
 #include <algorithm>
+#include <algorithm>
 #include <stdexcept>
 namespace cpv {
 std::vector<std::uint16_t> hevc_sao_region(std::span<const std::uint16_t> source,
     unsigned width,unsigned height,unsigned x,unsigned y,unsigned rw,unsigned rh,
     unsigned depth,const HevcSaoComponent& sao){
-    if((depth!=8&&depth!=10)||!width||!height||width>30000||height>30000||
+    if((depth!=8&&depth!=10&&depth!=12)||!width||!height||width>30000||height>30000||
        std::uint64_t(width)*height>256ULL*1024*1024||
        source.size()!=std::size_t(width)*height||x>=width||y>=height||
        !rw||!rh||rw>64||rh>64||rw>width-x||rh>height-y||
        sao.type>2||sao.band>31||sao.edge>3)
         throw std::runtime_error("HEVC SAO configuration");
-    int max=(1<<depth)-1,cap=(1<<(depth-5))-1;
+    int max=(1<<depth)-1,cap=(1<<(std::min(depth,10u)-5))-1;
     for(unsigned i=0;i<4;++i){
         int v=sao.offsets[i];
         if(v< -cap||v>cap||(!sao.type&&v)||

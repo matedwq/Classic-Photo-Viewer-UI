@@ -140,12 +140,11 @@ public:
             cpv::ThumbnailLimits limits;
             if(!StreamFrame::current)permit=admission().acquire(5s,cancel);
             else limits.input_bytes=4ULL*1024*1024;
-            auto bytes=[&]{
+            auto result=[&]{
                 StreamFrame frame(this);
                 ReadStream stream(*stream_);
-                return cpv::read_thumbnail_input(stream,limits,cancel);
+                return cpv::decode_thumbnail_stream(stream,edge,limits,cancel,&admission());
             }();
-            auto result=cpv::decode_thumbnail(bytes,edge,limits,cancel,&admission());
             cancel.check();
             BITMAPINFO info{};
             info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);

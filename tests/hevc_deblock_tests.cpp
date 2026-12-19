@@ -27,7 +27,7 @@ int main(){try{
     }
     HevcDeblockPatch p{};unsigned rejected=0;
     auto bad=[&](HevcDeblockConfig c){try{(void)hevc_deblock_edge(p,c);}catch(const std::runtime_error&){++rejected;}};
-    bad({12,0,64,{1,1}});bad({8,3,64,{1,1}});bad({8,0,65,{1,1}});bad({8,0,64,{25,1}});
+    bad({14,0,64,{1,1}});bad({8,3,64,{1,1}});bad({8,0,65,{1,1}});bad({8,0,64,{25,1}});
     p[0]=-1;bad({8,0,64,{1,1}});p[0]=256;bad({8,0,64,{1,1}});
     if(rejected!=6)return 1;
     std::cout<<"HEVC deblock analytic "<<checks<<" samples; 6 invalid rejected PASS\n";return 0;

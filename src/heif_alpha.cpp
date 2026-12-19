@@ -29,11 +29,9 @@ bool alpha_type(const HeifAux& a){
 HevcVisiblePicture direct_samples(std::span<const std::uint8_t> bytes,const HeifTyped& h,
     std::uint32_t id,const HeifDirectProperties& props,bool opacity,HevcColorConfig& color){
     auto coded=parse_hevc_picture(bytes,*h.graph.items.find(id),*props.config);
-    if(!inspect_hevc_scope(coded).initial_candidate())defer("HEIF alpha/direct HEVC scope");
+    if(!hevc_intra_supported(coded))defer("HEIF alpha/direct HEVC scope");
     validate_heif_direct_geometry(props,coded.sps.core.prefix);
-    if(opacity){
-        if(coded.sps.core.prefix.chroma!=0)defer("HEIF opacity must be monochrome");
-    }else color=resolve_heif_color(coded.sps.vui,props.nclx);
+    if(!opacity)color=resolve_heif_color(coded.sps.vui,props.nclx);
     return reconstruct_hevc_visible(coded);
 }
 struct Layer {HevcVisiblePicture samples;HevcColorConfig color;HeifDirectProperties props;};
@@ -56,14 +54,14 @@ Layer layer(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t
 }
 }
 namespace {
-struct Layers {std::uint32_t alpha{},gain{},tone{};};
+struct Layers {std::uint32_t alpha{},gain{},tone{},depth{};};
 // Some HEICs describe the same gain map twice: Apple auxl and an
 // optional ISO tmap derived from [base, gain]. Neither edge is needed
 // to display SDR. Remove only the pair validated by select_layers.
 void strip_enhancement(HeifTyped& h,const Layers& layers){
-    if(!layers.gain)return;
+    if(!layers.gain&&!layers.depth)return;
     std::erase_if(h.graph.references,[&](const auto& r){
-        return (r.type==auxl&&r.from==layers.gain)||
+        return (r.type==auxl&&(r.from==layers.gain||r.from==layers.depth))||
                (layers.tone&&r.type==dimg&&r.from==layers.tone);
     });
 }
@@ -84,9 +82,11 @@ void validate_gain_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,
             std::holds_alternative<HeifAux>(view.values[a.property_index-1]);
     });
     const auto plan=select_heif_grid(bytes,view,gain);
-    unsigned depth=0;
+    const auto* aux=auxiliary(h,gain);
+    const bool samsung=aux&&aux->type=="urn:com:samsung:photo:2024:aux:hdrgainmap";
+    unsigned depth=0,channels=0;
     auto check_depth=[&](const HeifPixelInfo* pix){
-        if(pix&&(pix->depths.size()!=1||pix->depths.front()!=depth))bad("HEIF gain map pixi mismatch");
+        if(pix&&(pix->depths.size()!=channels||!std::ranges::all_of(pix->depths,[&](auto v){return v==depth;})))bad("HEIF gain map pixi mismatch");
     };
     // SDR presentation needs no gain pixels or second decoded canvas.
     std::set<std::uint32_t> seen;
@@ -95,8 +95,10 @@ void validate_gain_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,
         if(tile==master||!view.graph.items.find(tile)->total_size)bad("HEIF invalid gain map tile");
         const auto p=select_heif_image_properties(view,tile,false);
         const auto& c=*p.config;
-        if(c.chroma_format!=0||(c.luma_depth!=8&&c.luma_depth!=10))defer("HEIF gain map tile format");
+        if((c.chroma_format!=0&&!(samsung&&c.chroma_format==1))||(c.luma_depth!=8&&c.luma_depth!=10))defer("HEIF gain map tile format");
         if(depth&&depth!=c.luma_depth)bad("HEIF mixed gain map depths");
+        if(channels&&channels!=(c.chroma_format?3u:1u))bad("HEIF mixed gain map formats");
+        channels=c.chroma_format?3u:1u;
         depth=c.luma_depth;
         check_depth(p.pixel_info);
     }
@@ -106,7 +108,7 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id,std::span<const std::ui
     const auto* master=h.graph.items.find(id);
     if(!master||!master->located)bad("HEIF alpha master missing");
     if(auxiliary(h,id))defer("HEIF auxiliary image selected as master");
-    std::uint32_t alpha=0,gain=0;
+    std::uint32_t alpha=0,gain=0,depth=0;
     bool gain_grid=false;
     for(const auto& r:h.graph.references){
         if(r.type==prem&&(r.from==id||has(r,id)))defer("HEIF premultiplied alpha pending");
@@ -118,7 +120,12 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id,std::span<const std::ui
         if(!item||!item->located)bad("HEIF alpha source missing");
         const auto* aux=auxiliary(h,r.from);
         if(!aux)bad("HEIF auxiliary missing auxC");
-        if(aux->type=="urn:com:apple:photo:2020:aux:hdrgainmap"&&!aux->subtype.size){
+        // HEVC auxiliary depth is independent of the SDR presentation.
+        if(aux->type=="urn:mpeg:hevc:2015:auxid:2"&&item->type==hvc1&&item->total_size&&!depth){
+            depth=item->id;continue;
+        }
+        if((aux->type=="urn:com:apple:photo:2020:aux:hdrgainmap"||
+            aux->type=="urn:com:samsung:photo:2024:aux:hdrgainmap")&&!aux->subtype.size){
             if(gain||!item->total_size)defer("HEIF unsupported gain map layout");
             if(item->type==grid){gain=r.from;gain_grid=true;continue;}
             if(item->type!=hvc1)defer("HEIF unsupported gain map type");
@@ -140,7 +147,12 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id,std::span<const std::ui
             gain=r.from;
             continue;
         }
-        if(!alpha_type(*aux)||aux->subtype.size)defer("HEIF unsupported auxiliary type/subtype");
+        // HEVC alpha_channel_info SEI for straight, non-inverted 8-bit opacity.
+        static constexpr std::uint8_t straight[]={0,0,0,12,0,0,0,8,78,1,165,4,0,1,254,64};
+        const auto sub=aux->subtype;
+        const bool known=sub.size==sizeof straight&&sub.offset<=bytes.size()&&sub.size<=bytes.size()-sub.offset&&
+            std::ranges::equal(bytes.subspan(sub.offset,sub.size),straight);
+        if(!alpha_type(*aux)||(sub.size&&!known))defer("HEIF unsupported auxiliary type/subtype");
         if(alpha)bad("HEIF multiple alpha references");
         if(item->type!=hvc1&&item->type!=grid)defer("HEIF opacity item type");
         alpha=r.from;
@@ -172,7 +184,7 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id,std::span<const std::ui
         if(metadata_edge(h,r,tone))continue;
         if(r.from==tone||has(r,tone))defer("HEIF shared tone map dependency");
     }
-    const Layers layers{alpha,gain,tone};
+    const Layers layers{alpha,gain,tone,depth};
     if(gain_grid)validate_gain_grid(bytes,h,id,layers);
     return layers;
 }
@@ -183,11 +195,78 @@ std::uint32_t select_heif_alpha(const HeifTyped& h,std::uint32_t id,std::span<co
 void project_heif_sdr(HeifTyped& h,std::uint32_t id,std::span<const std::uint8_t> bytes){
     strip_enhancement(h,select_layers(h,id,bytes));
 }
+// Flat ImageOverlay. Bound the number of layers and their cumulative
+// work before allocating the canvas. Never retain all decoded layers.
+static Image overlay(std::span<const std::uint8_t> bytes,const HeifTyped& h,
+                     const HeifItem& root,unsigned workers){
+    const auto props=select_heif_image_properties(h,root.id,true);
+    if(props.icc||props.nclx)defer("HEIF overlay canvas colour");
+    const HeifReference* inputs=nullptr;
+    for(const auto& r:h.graph.references)if(r.from==root.id&&r.type==dimg){
+        if(inputs)bad("HEIF duplicate overlay inputs");
+        inputs=&r;
+    }
+    if(!inputs||inputs->to.empty()||inputs->to.size()>64||root.total_size>530)bad("HEIF overlay budget");
+    std::vector<std::uint8_t> payload;
+    for(const auto& e:root.extents){
+        if(e.offset>bytes.size()||e.size>bytes.size()-e.offset||e.size>530-payload.size())bad("HEIF overlay extent");
+        payload.insert(payload.end(),bytes.data()+e.offset,bytes.data()+e.offset+e.size);
+    }
+    if(payload.size()<10||payload[0]||payload[1]>1)bad("HEIF overlay header");
+    const unsigned n=payload[1]?4:2;
+    if(payload.size()!=10+2*n*(1+inputs->to.size()))bad("HEIF overlay size");
+    unsigned cursor=2;
+    auto read=[&](unsigned count){
+        unsigned value=0;
+        while(count--)value=(value<<8)|payload[cursor++];
+        return value;
+    };
+    auto byte=[&]{return std::uint8_t((read(2)+128)/257);};
+    const auto red=byte(),green=byte(),blue=byte(),alpha=byte();
+    const unsigned w=read(n),height=read(n);
+    if(w!=props.spatial->width||height!=props.spatial->height||w>30000||height>30000||
+       std::uint64_t(w)*height>64u*1024*1024)bad("HEIF overlay dimensions");
+    std::uint64_t work=0;
+    for(auto id:inputs->to){
+        auto* item=h.graph.items.find(id);
+        if(!item||item->type!=hvc1)defer("HEIF nested overlay");
+        const auto p=select_heif_image_properties(h,id,false);
+        auto pixels=std::uint64_t(p.spatial->width)*p.spatial->height;
+        if(pixels>64u*1024*1024-work)bad("HEIF overlay layer budget");
+        work+=pixels;
+    }
+    Image out{w,height,std::vector<std::uint8_t>(std::size_t(w)*height*4)};
+    for(std::size_t i=0;i<out.pixels.size();i+=4){
+        out.pixels[i]=blue;out.pixels[i+1]=green;out.pixels[i+2]=red;out.pixels[i+3]=alpha;
+    }
+    auto offset=[&]()->std::int64_t{
+        const auto v=read(n);
+        return n==2?std::int16_t(v):std::int32_t(v);
+    };
+    for(auto id:inputs->to){
+        auto im=decode_heif_image(bytes,h,id,workers);
+        const auto left=offset(),top=offset();
+        for(unsigned y=0;y<im.height;++y){
+            if(top+y<0||top+y>=height)continue;
+            for(unsigned x=0;x<im.width;++x){
+                if(left+x<0||left+x>=w)continue;
+                auto* dst=out.pixels.data()+4*(std::size_t(top+y)*w+std::size_t(left+x));
+                const auto* src=im.pixels.data()+4*(std::size_t(y)*im.width+x);
+                const unsigned a=src[3]*255u,b=dst[3]*(255u-src[3]),sum=a+b;
+                if(!sum)continue;
+                for(unsigned c=0;c<3;++c)dst[c]=std::uint8_t((a*src[c]+b*dst[c]+sum/2)/sum);
+                dst[3]=std::uint8_t((sum+127)/255);
+            }
+        }
+    }
+    return apply_heif_transforms(std::move(out),props);
+}
 Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,unsigned workers){
     const auto layers=select_layers(h,id,bytes);
     const auto alpha=layers.alpha;
-    if(!alpha&&!layers.gain){
+    if(!alpha&&!layers.gain&&!layers.depth){
         const auto* item=h.graph.items.find(id);
+        if(item->type==fourcc('i','o','v','l'))return overlay(bytes,h,*item,workers);
         if(item->type==hvc1)return decode_heif_direct(bytes,h,id,workers);
         if(item->type==grid)return decode_heif_grid(bytes,h,id,workers);
         defer("HEIF primary item type");
@@ -219,13 +298,16 @@ Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,s
     if(mp.spatial->width!=ap.spatial->width||mp.spatial->height!=ap.spatial->height)
         defer("HEIF alpha geometry mismatch");
     auto main=layer(bytes,projected,id,false,workers);
-    auto im=hevc_to_bgra(main.samples,main.color,workers);
-    heif_icc_to_srgb(im,bytes,main.props.icc,workers);
+    auto im=render_heif_srgb(main.samples,main.color,bytes,main.props.icc,workers);
     // Release color YUV before decoding auxiliary pixels.
     main.samples={};
     auto opacity=layer(bytes,projected,alpha,true,workers);
     const auto& p=opacity.samples.planes[0];
-    if(opacity.samples.chroma!=0)defer("HEIF opacity must be monochrome");
+    if(opacity.samples.chroma){
+        const unsigned neutral=1u<<(opacity.samples.bit_depth-1);
+        for(unsigned c:{1u,2u})for(auto value:opacity.samples.planes[c].samples)
+            if(value+1u<neutral||value>neutral+1)defer("HEIF non-neutral opacity chroma");
+    }
     heif_apply_alpha(im,p.samples,p.width,p.height,opacity.samples.bit_depth);
     opacity.samples={};
     return apply_heif_transforms(std::move(im),main.props);

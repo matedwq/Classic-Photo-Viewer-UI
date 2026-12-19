@@ -28,7 +28,7 @@ int main(){try{
         try{(void)hevc_intra_predict(l,d,c,m,corner,t,edge);}
         catch(const std::runtime_error&){++rejected;}
     };
-    bad(1,8,0,0,0,edge);bad(6,8,0,0,0,edge);bad(2,12,0,0,0,edge);
+    bad(1,8,0,0,0,edge);bad(6,8,0,0,0,edge);bad(2,14,0,0,0,edge);
     bad(2,8,3,0,0,edge);bad(2,8,0,35,0,edge);bad(2,8,0,0,-1,edge);
     bad(2,8,0,0,256,edge);bad(2,8,0,0,0,{});
     edge[7]=256;bad(2,8,0,0,0,edge);

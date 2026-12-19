@@ -27,7 +27,7 @@ int main(){try{
     auto bad=[&](std::vector<int> a,unsigned l,unsigned d,bool dst){
         try{(void)hevc_inverse_transform(a,l,d,dst);}catch(const std::runtime_error&){++rejected;}
     };
-    bad({},2,8,false);bad(std::vector<int>(16),1,8,false);bad(std::vector<int>(16),2,12,false);
+    bad({},2,8,false);bad(std::vector<int>(16),1,8,false);bad(std::vector<int>(16),2,14,false);
     bad(std::vector<int>(64),3,8,true);bad(std::vector<int>(16,32768),2,8,false);
     if(rejected!=5)return 1;
     std::cout<<"HEVC inverse transform analytic "<<checks<<" exact samples; "<<rejected<<" invalid rejected PASS\n";return 0;

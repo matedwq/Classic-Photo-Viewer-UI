@@ -19,10 +19,12 @@ struct HevcSaoComponent {
 struct HevcFirstCtu {
     std::array<HevcSaoComponent,3> sao;
     bool root_split{},root_split_coded{},merge_left{},merge_up{};
+    unsigned closed{}; // Closed filter neighbours, 3x3 bitmap centred on this CTU.
+    std::uint64_t lossless_cells{}; // One bit per 8x8 luma region, stride 8.
 };
 struct HevcFirstCtuConfig {
     unsigned width{},height{},min_cb_log2{},ctb_log2{},chroma{},luma_depth{},chroma_depth{};
-    bool sao_luma{},sao_chroma{};
+    bool sao_luma{},sao_chroma{},allow_bypass{};
 };
 // Local CTU geometry; neighbour pointers are available in one raster-order slice.
 HevcFirstCtu read_hevc_ctu_prefix(HevcCabac& a,HevcIntraContexts& c,const HevcFirstCtuConfig& cfg,

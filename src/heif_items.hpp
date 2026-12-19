@@ -18,5 +18,5 @@ struct HeifItems {
 // Still-item metadata subset. No external data references, protected items,
 // method 2, implicit/zero-length extents or legacy infe 0/1.
 // All resolved ranges are offsets into immutable original bytes.
-HeifItems parse_heif_items(std::span<const std::uint8_t> bytes);
+HeifItems parse_heif_items(std::span<const std::uint8_t> bytes,std::size_t stream_size=0);
 }

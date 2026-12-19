@@ -1,5 +1,6 @@
 #include "pixel_ops.hpp"
 #include "avif_playback.hpp"
+#include "heif_playback.hpp"
 #include "jxr.hpp"
 #include "svg.hpp"
 #include "avif_raster.hpp"
@@ -97,9 +98,10 @@ UINT_PTR animationTimer=0;
 // The native animation codecs expose the same playback operations. Keep a single
 // timer/rotation lifecycle, without changing either codec's loop semantics.
 class ViewerPlayback {
-    std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback,cpv::JxlPlayback,cpv::AvifPlayback,cpv::SvgPlayback> model_;
+    std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback,cpv::JxlPlayback,cpv::AvifPlayback,cpv::HeifPlayback,cpv::SvgPlayback> model_;
 public:
     explicit ViewerPlayback(cpv::SvgPlayback&& a):model_(std::move(a)){}
+    explicit ViewerPlayback(cpv::HeifPlayback&& a):model_(std::move(a)){}
     explicit ViewerPlayback(cpv::AvifPlayback&& a):model_(std::move(a)){}
     explicit ViewerPlayback(cpv::JxlPlayback&& j):model_(std::move(j)){}
     explicit ViewerPlayback(cpv::Apng a):model_(std::in_place_type<cpv::ApngPlayback>,std::move(a)){}
@@ -526,7 +528,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
         bool partialJpeg=false,partialPng=false,embeddedPng=false,cameraPreview=false;
-        bool apngPoster=false,jxrPreview=false,basePreview=false,poster=false,partialGif=false,partialWebp=false,detailsOnly=false;
+        bool heifPoster=false,apngPoster=false,jxrPreview=false,basePreview=false,poster=false,partialGif=false,partialWebp=false,detailsOnly=false;
         const auto avif=cpv::avif_kind(data);
         if((!quiet||manualNavigation)&&data.size()>=2&&data[0]==255&&data[1]==216){
             auto preview=cpv::decode_jpeg_for_display(data);
@@ -546,6 +548,10 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
             next=pending?pending->image():cpv::decode_for_viewer(data,cameraPreview);
         }else if(avif==cpv::AvifKind::still){
             next=cpv::decode_avif_for_display(data,&basePreview);
+        }else if(cpv::heif_timed(data)){
+            try{pending=std::make_unique<ViewerPlayback>(cpv::HeifPlayback(data));}
+            catch(const std::runtime_error&){heifPoster=true;}
+            next=pending?pending->image():cpv::decode_for_viewer(data,cameraPreview);
         }else if(cpv::has_jxl_signature(data)){
             cpv::JxlPlayback j(data);
             if(j.finished())next=j.release_image();
@@ -576,7 +582,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
             }else next=cpv::decode_webp_still_for_display(data,c.frames.front(),partialWebp);
         }else next=cpv::decode_for_viewer(data,cameraPreview);
         auto title=std::filesystem::path(absolutePath).filename().wstring()+
-            (apngPoster?L" [APNG poster] - ":jxrPreview?L" [JPEG XR DC preview] - ":basePreview?L" [AVIF base layer] - ":poster?L" [AVIF poster] - ":detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
+            (apngPoster?L" [APNG poster] - ":jxrPreview?L" [JPEG XR DC preview] - ":basePreview?L" [AVIF base layer] - ":heifPoster?L" [HEIF poster] - ":poster?L" [AVIF poster] - ":detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
              partialJpeg?L" [Partial JPEG] - ":embeddedPng?L" [Embedded PNG - original damaged] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
         const bool transparent=hasTransparency(next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;

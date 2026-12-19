@@ -8,7 +8,7 @@ HevcTransformContexts init_hevc_transform_contexts(int qp){
             {i(94),i(138),i(182),i(154),i(154)}};
 }
 int read_hevc_qp_delta(HevcCabac& a,HevcTransformContexts& c,unsigned depth){
-    if(depth!=8&&depth!=10)throw std::runtime_error("HEVC QP bit depth");
+    if(depth!=8&&depth!=10&&depth!=12)throw std::runtime_error("HEVC QP bit depth");
     unsigned v=0;
     while(v<5&&a.regular(c.qp[v!=0]))++v;
     if(v==5){
@@ -30,32 +30,41 @@ namespace {
 struct Tree {
     HevcCabac& a;HevcTransformContexts& c;const HevcTransformConfig& cfg;const HevcIntraCu& cu;
     HevcQpDeltaState& qp;const HevcTuConsumer& consume;
-    bool walk(unsigned x,unsigned y,unsigned log,unsigned depth,unsigned idx,bool cb,bool cr){
+    bool walk(unsigned x,unsigned y,unsigned log,unsigned depth,unsigned idx,bool cb,bool cr,bool cb2=false,bool cr2=false){
         const unsigned max_depth=cfg.intra_depth+unsigned(cu.nxn);
         bool split=log>cfg.max_log2||(cu.nxn&&!depth);
         if(!split&&log>cfg.min_log2&&depth<max_depth)split=a.regular(c.split[5-log]);
-        if(cfg.chroma&&log>2){
-            cb=cb&&a.regular(c.chroma[depth]);
-            cr=cr&&a.regular(c.chroma[depth]);
+        if(cfg.chroma==3||(cfg.chroma&&log>2)){
+            if(depth>=c.chroma.size())throw std::runtime_error("HEVC chroma transform depth");
+            const bool paired=cfg.chroma==2&&(!split||log==3);
+            const bool parent_cb=cb,parent_cr=cr;
+            cb=parent_cb&&a.regular(c.chroma[depth]);
+            cb2=paired&&parent_cb&&a.regular(c.chroma[depth]);
+            cr=parent_cr&&a.regular(c.chroma[depth]);
+            cr2=paired&&parent_cr&&a.regular(c.chroma[depth]);
         }
         if(split){
             const auto half=1u<<(log-1);
             for(unsigned k=0;k<4;++k)
-                if(!walk(x+(k%2)*half,y+(k/2)*half,log-1,depth+1,k,cb,cr))return false;
+                if(!walk(x+(k%2)*half,y+(k/2)*half,log-1,depth+1,k,cb,cr,cb2,cr2))return false;
             return true;
         }
         HevcTu t;t.x=x;t.y=y;t.log2_size=log;t.depth=depth;
         t.y_cbf=a.regular(c.luma[depth==0]);
-        if(cfg.chroma&&(log>2||idx==3)){
+        if(cfg.chroma==3){
+            t.chroma_log2=log;t.chroma_x=x;t.chroma_y=y;
+            t.cb_cbf=cb;t.cr_cbf=cr;
+        }else if(cfg.chroma&&(log>2||idx==3)){
             t.chroma_log2=log>2?log-1:2;
             t.chroma_x=log>2?x/2:(x-4)/2;
-            t.chroma_y=log>2?y/2:(y-4)/2;
+            t.chroma_y=(log>2?y:y-4)/(cfg.chroma==2?1:2);
+            t.cb_lower=cb2;t.cr_lower=cr2;
             t.cb_cbf=cb;t.cr_cbf=cr;
         }
         // At 4x4 luma, inherited chroma CBF belongs to the entire 8x8
         // group; QP syntax may precede the first luma TU even when
         // the chroma coefficients themselves are only read at index 3.
-        if(cfg.qp_delta_enabled&&!qp.coded&&(t.y_cbf||cb||cr)){
+        if(cfg.qp_delta_enabled&&!qp.coded&&(t.y_cbf||cb||cr||cb2||cr2)){
             qp.delta=read_hevc_qp_delta(a,c,cfg.bit_depth);qp.coded=true;t.qp_read=true;
         }
         t.qp_delta=qp.delta;
@@ -66,7 +75,7 @@ struct Tree {
 bool read_hevc_transform_tree(HevcCabac& a,HevcTransformContexts& c,const HevcTransformConfig& cfg,
     const HevcIntraCu& cu,HevcQpDeltaState& qp,const HevcTuConsumer& consume){
     if(!consume||cfg.min_log2<2||cfg.max_log2>5||cfg.min_log2>cfg.max_log2||
-       cfg.intra_depth>4||cfg.chroma>1||(cfg.bit_depth!=8&&cfg.bit_depth!=10)||
+       cfg.intra_depth>4||cfg.chroma>3||(cfg.bit_depth!=8&&cfg.bit_depth!=10&&cfg.bit_depth!=12)||
        cu.log2_size<3||cu.log2_size>6||cfg.min_log2>cu.log2_size||
        (cu.nxn&&cu.log2_size<=cfg.min_log2))throw std::runtime_error("HEVC TU config");
     const unsigned size=1u<<cu.log2_size;

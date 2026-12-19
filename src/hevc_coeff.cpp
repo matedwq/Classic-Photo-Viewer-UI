@@ -45,7 +45,7 @@ HevcScan hevc_intra_scan_420(unsigned log,unsigned mode,unsigned component){
 }
 unsigned hevc_last_context_index(unsigned log,unsigned component,unsigned bin){
     check_log(log);
-    if(component>2||(component&&log==5)||bin>=2*log-1)throw std::runtime_error("HEVC coefficient context");
+    if(component>2||bin>=2*log-1)throw std::runtime_error("HEVC coefficient context");
     unsigned offset=component?15:3*(log-2)+((log-1)>>2);
     unsigned shift=component?log-2:(log+1)>>2;
     return offset+(bin>>shift);

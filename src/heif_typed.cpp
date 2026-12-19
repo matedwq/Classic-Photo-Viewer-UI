@@ -98,8 +98,8 @@ HeifValue parse_heif_property(Bytes bytes,const BmffBox& box){
     default:return std::monostate{};
     }
 }
-HeifTyped parse_heif_typed(Bytes bytes){
-    HeifTyped t;t.graph=parse_heif_properties(bytes);
+HeifTyped parse_heif_typed(Bytes bytes,std::size_t stream_size){
+    HeifTyped t;t.graph=parse_heif_properties(bytes,stream_size);
     t.values.reserve(t.graph.properties.size());
     std::size_t nal_count=0;
     for(const auto& b:t.graph.properties){

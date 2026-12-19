@@ -3,7 +3,7 @@
 #include <stdexcept>
 namespace cpv {
 namespace {
-int bd_offset(unsigned depth){if(depth!=8&&depth!=10)throw std::runtime_error("HEVC QP bit depth");return 6*(int(depth)-8);}
+int bd_offset(unsigned depth){if(depth!=8&&depth!=10&&depth!=12)throw std::runtime_error("HEVC QP bit depth");return 6*(int(depth)-8);}
 void check_qp(int qp,int off){if(qp< -off||qp>51)throw std::runtime_error("HEVC luma QP");}
 std::int64_t floor_div(std::int64_t n,std::int64_t d){return n>=0?n/d:-((-n+d-1)/d);}
 }
@@ -103,6 +103,7 @@ void HevcQpState::consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,c
     constexpr int unset=1000;
     std::array<int,64> map;map.fill(unset);
     std::array<unsigned,2> origin{64,64};
+    if(ctu.reset_qp)previous_=cfg_.slice_qp=ctu.slice_qp;
     if(cfg_.wpp&&ox==0)previous_=cfg_.slice_qp;
     int prediction=previous_,current=previous_;bool coded=false;
     for(const auto& cu:ctu.cus){
@@ -124,21 +125,24 @@ void HevcQpState::consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,c
             for(unsigned comp=0;comp<3;++comp){
                 const auto& residual=tu.residual[comp];if(!residual)continue;
                 int offset=comp==1?cfg_.cb_offset:comp==2?cfg_.cr_offset:0;
-                HevcDequantBlock block{comp,ox+(comp?2*tu.syntax.chroma_x:tu.syntax.x),
-                    oy+(comp?2*tu.syntax.chroma_y:tu.syntax.y),residual->last.log2_size,
-                    unsigned(hevc_effective_qp(current,cfg_.bit_depth,comp,offset)),current,{}};
+                const unsigned scale=cfg_.full_chroma?1:2;
+                const int qp=comp&&cfg_.vertical_full?std::clamp(current+offset+bd_offset(cfg_.bit_depth),0,51+bd_offset(cfg_.bit_depth)):
+                    hevc_effective_qp(current,cfg_.bit_depth,comp,offset);
+                HevcDequantBlock block{comp,ox+(comp?scale*tu.syntax.chroma_x:tu.syntax.x),
+                    oy+(comp?(cfg_.vertical_full?1:2)*tu.syntax.chroma_y:tu.syntax.y),residual->last.log2_size,
+                    unsigned(qp),current,{}};
                 block.coefficients.reserve(residual->coefficients.size());
                 unsigned i=0;
                 for(int v:residual->coefficients){
                     // Zero stays zero for every QP and scaling matrix.
-                    if(!v)block.coefficients.push_back(0);
+                    if(c.bypass||!v)block.coefficients.push_back(v);
                     else{
                         unsigned w=cfg_.weights?cfg_.weights->weight(comp,block.log2_size,i):16;
                         block.coefficients.push_back(inverse_quant(v,block.effective_qp,block.log2_size,cfg_.bit_depth,w));
                     }
                     ++i;
                 }
-                callback(block);
+                callback(std::move(block));
             }
         }
         if(cu_qp)cu_qp(ox+c.x,oy+c.y,c.log2_size,current);
@@ -154,7 +158,7 @@ HevcSliceSummary inspect_hevc_dequant_slice(const HevcPicture& p,const HevcDequa
     const auto weights=hevc_intra_weights(p);
     HevcQpState state({h.qp,p.pps.cb_offset+h.cb_delta,p.pps.cr_offset+h.cr_delta,x.luma_depth,
                        x.ctb_log2,x.min_cb_log2,p.pps.qp_delta_depth,p.pps.cu_qp_delta,p.pps.wpp,
-                       p.sps.core.scaling_enabled?&weights:nullptr});
+                       p.sps.core.scaling_enabled?&weights:nullptr,x.chroma==3,x.chroma>=2});
     return inspect_hevc_integrated_slice(p,[&](unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu){state.consume(ox,oy,ctu,consumer);});
 }
 }

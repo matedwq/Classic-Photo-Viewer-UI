@@ -6,6 +6,8 @@ struct HevcIntraCu {
     unsigned x{},y{},log2_size{},depth{},chroma_mode{};
     bool nxn{};
     std::array<unsigned,4> luma{};
+    bool bypass{};
+    std::array<unsigned,4> chroma_modes{};
     unsigned pu_count() const noexcept {return nxn?4:1;}
 };
 std::array<unsigned,3> hevc_intra_candidates(unsigned left,unsigned above);

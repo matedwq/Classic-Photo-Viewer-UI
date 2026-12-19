@@ -72,8 +72,8 @@ for i in range(256):
     assert q.returncode==0 and lines[-1]==f"BITS {bits}" and [list(map(int,l.split())) for l in lines[:-1]]==expected,(i,q.stderr,q.stdout,expected)
     report.append({"case":i,"leaves":len(expected),"qp_reads":sum(x[10] for x in expected),"delta":delta,"status":"PASS"})
 invalid=["22 2 0 2 5 0 0 8 0 fe80","22 7 0 2 5 0 0 8 0 fe80","22 3 0 1 5 0 0 8 0 fe80",
-         "22 3 0 2 6 0 0 8 0 fe80","22 3 0 2 5 5 0 8 0 fe80","22 3 0 2 5 0 2 8 0 fe80",
-         "22 3 0 2 5 0 0 12 0 fe80","22 3 0 2 5 0 0 8 0 ff00","22 3 0 2 5 0 0 8 0 00",
+         "22 3 0 2 6 0 0 8 0 fe80","22 3 0 2 5 5 0 8 0 fe80","22 3 0 2 5 0 4 8 0 fe80",
+         "22 3 0 2 5 0 0 14 0 fe80","22 3 0 2 5 0 0 8 0 ff00","22 3 0 2 5 0 0 8 0 00",
          "22 3 0 2 5 0 0 8 0 0000"]
 for inp in invalid:
     q=run("fixture",inp=inp+"\n");assert q.returncode==1 and not q.stdout,(inp,q.stdout,q.stderr)

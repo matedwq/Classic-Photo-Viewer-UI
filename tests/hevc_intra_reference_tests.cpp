@@ -36,7 +36,7 @@ int main(){try{
         try{(void)hevc_prepare_intra_references(log,depth,comp,mode,true,false,corner,top,l);}
         catch(const std::runtime_error&){++rejected;}
     };
-    bad(1,8,0,0,0,t);bad(6,8,0,0,0,t);bad(5,12,0,0,0,t);
+    bad(1,8,0,0,0,t);bad(6,8,0,0,0,t);bad(5,14,0,0,0,t);
     bad(5,8,3,0,0,t);bad(5,8,0,35,0,t);bad(5,8,0,0,-2,t);
     bad(5,8,0,0,256,t);bad(5,8,0,0,0,{});t[0]=256;bad(5,8,0,0,0,t);
     if(rejected!=9)return 1;

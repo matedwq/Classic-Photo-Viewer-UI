@@ -18,7 +18,7 @@ int main(){try{
        !eq(8,1,51,51,1,0,0,0,0,0)||!eq(8,1,51,51,2,0,0,12,0,24)||
        !eq(8,0,28,29,2,0,0,0,20,3)||!eq(8,0,17,17,1,0,0,0,7,0))return 1;
     auto bad=[&](auto f){try{f();}catch(const std::runtime_error&){++rejected;}};
-    bad([]{hevc_deblock_thresholds(12,0,0,0,2,0,0);});
+    bad([]{hevc_deblock_thresholds(14,0,0,0,2,0,0);});
     bad([]{hevc_deblock_thresholds(8,3,0,0,2,0,0);});
     bad([]{hevc_deblock_thresholds(8,0,-1,0,2,0,0);});
     bad([]{hevc_deblock_thresholds(10,0,0,52,2,0,0);});

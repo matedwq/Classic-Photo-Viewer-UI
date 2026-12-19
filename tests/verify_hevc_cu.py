@@ -88,7 +88,7 @@ for i in range(192):
     assert q.returncode==0 and lines[-1]==f"BITS {bits}" and [list(map(int,l.split())) for l in lines[:-1]]==expected,(i,q.stderr,q.stdout,expected)
     report.append({"case":i,"leaves":len(expected),"nxn":sum(x[4] for x in expected),"split_contexts":sorted(contexts),"status":"PASS"})
 invalid=["22 0 64 3 6 1 8 8 0 0 fe80","22 33 64 3 6 1 8 8 0 0 fe80","22 64 64 3 7 1 8 8 0 0 fe80",
-         "22 64 64 3 6 2 8 8 0 0 fe80","22 64 64 3 6 1 8 8 0 0 ff00","22 64 64 3 6 1 8 8 0 0 00",
+         "22 64 64 3 6 4 8 8 0 0 fe80","22 64 64 3 6 1 8 8 0 0 ff00","22 64 64 3 6 1 8 8 0 0 00",
          "22 64 64 3 6 1 8 8 0 0 0000","22 64 64 3 6 1 8 8 0 0 xx"]
 for inp in invalid:
     q=run("fixture",inp=inp+"\n")

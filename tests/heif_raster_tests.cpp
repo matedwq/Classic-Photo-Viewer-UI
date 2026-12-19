@@ -53,7 +53,7 @@ int main(){try{
     bad([&]{compose_heif_grid(g,std::vector<Image>{p,heif_rotate(p,{1})});});
     bad([&]{auto q=p;heif_apply_alpha(q,std::vector<std::uint16_t>(5),3,2,8);});
     bad([&]{auto q=p;heif_apply_alpha(q,std::vector<std::uint16_t>(6,256),3,2,8);});
-    bad([&]{auto q=p;heif_apply_alpha(q,std::vector<std::uint16_t>(6),3,2,12);});
+    bad([&]{auto q=p;heif_apply_alpha(q,std::vector<std::uint16_t>(6),3,2,14);});
     bad([&]{auto q=p;q.pixels.pop_back();heif_rotate(q,{0});});
     std::cout<<"HEIF raster 10 geometry anchors / "<<alpha_cases<<" alpha values / "<<invalid<<" invalid rejected PASS\n";
     return alpha_cases==1280&&invalid==18?0:1;
