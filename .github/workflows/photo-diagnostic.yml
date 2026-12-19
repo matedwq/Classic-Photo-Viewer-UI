@@ -1,0 +1,138 @@
+name: Classic Photo Diagnostic Windows x64
+on:
+  push:
+    branches: [tools/photo-diagnostic]
+    paths:
+      - src/**
+      - tests/**
+      - CMakeLists.txt
+      - .github/workflows/photo-diagnostic.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: photo-diagnostic-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CPV_SOURCE: diag-${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+    - name: Checkout exact SHA-256 revision
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      env:
+        CPV_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Get-ExecutionPolicy -List | Format-Table -AutoSize | Out-Host
+        function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+        Invoke-GitChecked --version
+        New-Item -ItemType Directory -Path $env:CPV_SOURCE -Force | Out-Null
+        Invoke-GitChecked init --object-format=sha256 $env:CPV_SOURCE
+        Set-Location $env:CPV_SOURCE
+        $format = Invoke-GitChecked rev-parse --show-object-format
+        if ($format -ne 'sha256') { throw 'Expected SHA-256 object format' }
+        $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+        Write-Output "::add-mask::$auth"
+        try {
+          $env:GIT_CONFIG_COUNT = '1'
+          $env:GIT_CONFIG_KEY_0 = 'http.extraheader'
+          $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+          Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+        } finally {
+          Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+          Remove-Variable auth -ErrorAction SilentlyContinue
+        }
+        Invoke-GitChecked checkout --detach FETCH_HEAD
+        $actual = Invoke-GitChecked rev-parse HEAD
+        Write-Output "Expected: $env:GITHUB_SHA"
+        Write-Output "Actual:   $actual"
+        if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
+    - name: Discover Windows build tools
+      shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $candidates = @()
+        $existing = Get-Command cmake.exe -ErrorAction SilentlyContinue
+        if ($existing) { $candidates += $existing.Source }
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        if (Test-Path -LiteralPath $vswhere) {
+          $instances = & $vswhere -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          foreach ($instance in $instances) {
+            Write-Output "VS 2022 instance: $instance"
+            $candidates += Join-Path $instance 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+          }
+        }
+        foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+          if ($root) {
+            $candidates += Join-Path $root 'CMake\bin\cmake.exe'
+            foreach ($edition in @('BuildTools','Community','Professional','Enterprise')) {
+              $candidates += Join-Path $root "Microsoft Visual Studio\2022\$edition\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+            }
+          }
+        }
+        foreach ($path in @('C:\Tools\CMake\bin\cmake.exe','C:\cmake\bin\cmake.exe','C:\msys64\ucrt64\bin\cmake.exe','C:\msys64\mingw64\bin\cmake.exe','C:\ProgramData\chocolatey\bin\cmake.exe')) { $candidates += $path }
+        $selected = $null
+        foreach ($candidate in ($candidates | Select-Object -Unique)) {
+          if (-not $candidate -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+          $ctest = Join-Path (Split-Path -Parent $candidate) 'ctest.exe'
+          if (-not (Test-Path -LiteralPath $ctest -PathType Leaf)) { continue }
+          $output = & $candidate --version
+          if ($LASTEXITCODE -ne 0) { continue }
+          if (($output | Select-Object -First 1) -match 'cmake version (\d+\.\d+\.\d+)') {
+            if ([version]$Matches[1] -ge [version]'3.24.0') { $selected = $candidate; break }
+          }
+        }
+        if (-not $selected) { throw 'CMake >= 3.24 and CTest not found. Install the VS 2022 CMake tools or standalone CMake for all users.' }
+        $bin = Split-Path -Parent $selected
+        Write-Output "Selected CMake: $selected"
+        $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        "CPV_CMAKE=$selected" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "CPV_CTEST=$(Join-Path $bin 'ctest.exe')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        & $selected --version
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & (Join-Path $bin 'ctest.exe') --version
+        exit $LASTEXITCODE
+    - name: Build standalone native diagnostic
+      working-directory: ${{ env.CPV_SOURCE }}
+      shell: pwsh
+      env:
+        CL: /MP4
+      run: |
+        & $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        & $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoDiagnostic diagnostic_tests
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    - name: Verify diagnostics, standalone run, confidentiality and non-overwrite
+      working-directory: ${{ env.CPV_SOURCE }}
+      shell: pwsh
+      run: |
+        & $env:CPV_CTEST --test-dir build -C Release -R '^native_diagnostic$' --no-tests=error --output-on-failure
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $exe = (Resolve-Path 'build/Release/ClassicPhotoDiagnostic.exe').Path
+        $sample = Join-Path $PWD 'PRIVATE folder/вложенная'
+        New-Item -ItemType Directory -Path $sample | Out-Null
+        $png = Join-Path $sample 'PRIVATE фото.jpg'
+        $bytes = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+        [IO.File]::WriteAllBytes($png,$bytes)
+        [IO.File]::WriteAllBytes((Join-Path $sample 'PRIVATE damaged.jpg'),[byte[]](255,216,255,225,255,255))
+        $a = '--report result.txt "PRIVATE folder"'
+        $p = Start-Process -FilePath $exe -ArgumentList $a -WorkingDirectory $PWD.Path -Wait -PassThru
+        if ($p.ExitCode) { throw "Batch failed $($p.ExitCode)" }
+        $text = Get-Content -Raw result.txt
+        foreach ($line in @('Files: 2','Detected: PNG','Viewer: OK','Thumbnail 256: OK','Failed: 1','BAD_SEGMENT_LENGTH')) {
+          if (!$text.Contains($line)) { throw "Missing $line" }
+        }
+        if ($text -match 'PRIVATE|вложенная|фото|[\\/]Users') { throw 'Private data in report' }
+        $p = Start-Process -FilePath $exe -ArgumentList $a -WorkingDirectory $PWD.Path -Wait -PassThru
+        if ($p.ExitCode -ne 3 -or (Get-Content -Raw result.txt) -cne $text) { throw 'Overwrite check failed' }
+        if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($png)) -cne [Convert]::ToBase64String($bytes)) { throw 'Source modified' }
+        (Get-FileHash $exe -Algorithm SHA256).Hash
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ClassicPhotoDiagnostic-Windows-x64
+        path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoDiagnostic.exe
+        if-no-files-found: error
+        retention-days: 90
