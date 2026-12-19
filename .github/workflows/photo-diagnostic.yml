@@ -103,7 +103,7 @@ jobs:
       run: |
         & $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        & $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoDiagnostic diagnostic_tests
+        & $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoDiagnostic diagnostic_tests diagnostic_window_tests
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
     - name: Verify diagnostics, standalone run, confidentiality and non-overwrite
       working-directory: ${{ env.CPV_SOURCE }}
@@ -129,6 +129,8 @@ jobs:
         $p = Start-Process -FilePath $exe -ArgumentList $a -WorkingDirectory $PWD.Path -Wait -PassThru
         if ($p.ExitCode -ne 3 -or (Get-Content -Raw result.txt) -cne $text) { throw 'Overwrite check failed' }
         if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($png)) -cne [Convert]::ToBase64String($bytes)) { throw 'Source modified' }
+        & .\build\Release\diagnostic_window_tests.exe $exe $png (Join-Path $PWD "PRIVATE folder")
+        if ($LASTEXITCODE) { throw "Diagnostic GUI smoke test failed" }
         (Get-FileHash $exe -Algorithm SHA256).Hash
     - uses: actions/upload-artifact@v4
       with:

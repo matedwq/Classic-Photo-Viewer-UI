@@ -225,6 +225,8 @@ if(WIN32)
   add_executable(ClassicPhotoDiagnostic WIN32 src/diagnostic_windows.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/diagnostic_version.rc" "${CMAKE_CURRENT_BINARY_DIR}/app_icon.rc")
   add_dependencies(ClassicPhotoDiagnostic cpv_icon_resource)
+  add_executable(diagnostic_window_tests EXCLUDE_FROM_ALL tests/diagnostic_window_tests.cpp)
+  target_link_libraries(diagnostic_window_tests PRIVATE user32)
   target_compile_definitions(ClassicPhotoDiagnostic PRIVATE UNICODE _UNICODE WINVER=0x0601 _WIN32_WINNT=0x0601 NOMINMAX)
   target_link_libraries(ClassicPhotoDiagnostic PRIVATE cpv_diagnostic user32 gdi32 shell32 ole32 uuid)
   if(MSVC)
