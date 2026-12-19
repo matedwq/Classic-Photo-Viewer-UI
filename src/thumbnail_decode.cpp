@@ -82,8 +82,9 @@ public:
         field_=big?8:4;count_=big?8:2;entry_=big?20:12;header_=big?16:8;
         first=integer(bytes,big?8:4,field_,little);
     }
-    Directory directory(U offset,bool allow_empty=false){
-        if(offset<header_||(offset&1))invalid("Thumbnail TIFF directory offset");
+    Directory directory(U offset,bool allow_empty=false,bool exif=false){
+        // Embedded Exif offsets can be unaligned. integer() reads bytes individually.
+        if(offset<header_||(!exif&&(offset&1)))invalid("Thumbnail TIFF directory offset");
         const auto count=integer(bytes_,offset,count_,little);
         if((!count&&!allow_empty)||count>remaining_)budget("Thumbnail TIFF entry budget");
         remaining_-=static_cast<std::uint32_t>(count);
@@ -106,7 +107,7 @@ public:
             return fallback;
         }
         const auto& e=found->second;
-        const unsigned size=e.type==3?2:(e.type==4||e.type==13)?4:(big&&(e.type==16||e.type==18))?8:0;
+        const unsigned size=e.type==3?2:(e.type==4||e.type==13||(tag==274&&e.type==9))?4:(big&&(e.type==16||e.type==18))?8:0;
         if(!size||!e.count||e.count>4096||index>=e.count)invalid("Thumbnail TIFF integer tag");
         if(tag!=330&&tag!=258&&tag!=339&&e.count!=1)invalid("Thumbnail TIFF scalar count");
         const U total=e.count*size;
@@ -129,7 +130,7 @@ public:
 struct ExifInfo {unsigned orientation=1;View preview;unsigned preview_orientation=1;};
 ExifInfo exif_info(View bytes,const ThumbnailLimits& limits,bool preview){
     TiffHeader reader(bytes,limits);if(reader.big)invalid("Thumbnail Exif BigTIFF");
-    const auto primary=reader.directory(reader.first,preview);
+    const auto primary=reader.directory(reader.first,preview,true);
     ExifInfo result;result.orientation=reader.orientation(primary);
     if(preview&&primary.next){
         // A bad optional preview does not invalidate an otherwise valid

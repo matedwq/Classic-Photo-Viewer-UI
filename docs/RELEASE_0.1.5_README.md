@@ -19,6 +19,9 @@ Format detection uses the input signature, independently of the filename.
   Progressive reconstruction releases coefficients component by component.
   MPO, Ultra HDR JPEG and JPEG Motion Photo files show the primary still.
   Additional views, gain-map rendering and video playback are outside this scope.
+- Abbreviated baseline AVI1 frames can use standard JPEG Huffman tables.
+  Thumbnails read odd Exif directory offsets and signed orientation values
+  in the valid range of 1 through 8.
 - Explorer reads the APNG default image without decoding later frames.
   If playback fails, the viewer can show a labelled poster from intact IDAT.
   GIF can recover a first image after stray zero padding. Truncated animated

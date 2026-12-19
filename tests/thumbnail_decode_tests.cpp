@@ -87,6 +87,11 @@ int main(){try{
         check(result.bitmap.width==(orientation<5?17u:9u)&&result.bitmap.height==(orientation<5?9u:17u),"JPEG oriented geometry");
     }
     reject([&]{(void)cpv::decode_thumbnail(jpeg_exif(jpeg(17,9),9),17);});
+    auto signedExif=jpeg_exif(jpeg(17,9),6);
+    signedExif[24]=9; // SLONG instead of SHORT
+    check(cpv::decode_thumbnail(signedExif,17).bitmap.width==9,"JPEG signed orientation");
+    signedExif[16]=9;signedExif[5]++;signedExif.insert(signedExif.begin()+20,0);
+    check(cpv::decode_thumbnail(signedExif,17).bitmap.width==9,"Exif odd directory offset");
     auto emptyExif=jpeg_exif(jpeg(17,9),1);
     // Valid TIFF header, zero entries and no next directory.
     std::fill_n(emptyExif.begin()+20,6,0);

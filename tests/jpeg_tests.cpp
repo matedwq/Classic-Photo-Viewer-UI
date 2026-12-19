@@ -57,6 +57,17 @@ int main(){
             ++valid;
         };
         uniform(fixture(1,1),1,1,128);
+        auto avi=fixture(8,8);
+        const auto start=findMarker(avi,0xc4),stop=findMarker(avi,0xda);
+        avi.erase(avi.begin()+start,avi.begin()+stop);
+        avi[avi.size()-3]=0x2b; // standard DC zero, EOB and byte padding
+        reject(avi);
+        avi.insert(avi.begin()+2,{255,224,0,6,'A','V','I','1'});
+        check(cpv::decode_jpeg_for_display(avi).image.pixels==cpv::decode_jpeg(fixture(8,8)).pixels,"AVI1 default DHT");
+        auto paddedAvi=fixture(16,8,0x11,false,false,true);
+        paddedAvi.insert(paddedAvi.begin()+2,{255,224,0,6,'A','V','I','1'});
+        paddedAvi.insert(paddedAvi.begin()+findMarker(paddedAvi,0xd0),{255,0});
+        check(!cpv::decode_jpeg_for_display(paddedAvi).partial,"AVI1 stuffed restart padding");
         auto fill=fixture(1,1);
         fill[fill.size()-3]&=0xfe;
         uniform(fill,1,1,128);
