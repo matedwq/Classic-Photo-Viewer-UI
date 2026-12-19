@@ -55,7 +55,8 @@ int main(){try{
     auto b=fixture(512);
     for(std::size_t n=0;n<b.size();++n){reject(Bytes(b.begin(),b.begin()+n));++invalid;}
     auto bad=[&](Bytes bytes){reject(bytes);++invalid;};
-    bad(fixture(0));bad(fixture(512,false,false,true,0xc0));bad(fixture(512,false,false,true,0xc1,12));
+    bad(fixture(0));bad(fixture(512,false,false,true,0xc0));bad(fixture(512,false,false,true,0xc1,11));
+    verify(fixture(512,false,false,true,0xc1,12),uniform(132));
     auto v=b;v[6]=0x20;bad(v);
     v=b;v[6]=0x14;bad(v);
     std::cout<<"SOF1 8-bit samples: 6/6 analytical fixtures PASS (including genuine 16-bit DQT, AC and saturation); "<<invalid<<" invalid/truncated rejected\n";

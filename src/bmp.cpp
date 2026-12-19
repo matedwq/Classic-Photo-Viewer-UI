@@ -1,5 +1,6 @@
 #include "bmp.hpp"
 #include <array>
+#include <algorithm>
 #include <bit>
 #include <stdexcept>
 namespace cpv {
@@ -16,21 +17,27 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
     const bool top=(rawh&0x80000000u)!=0;
     const auto h=top?0u-rawh:rawh;
     const bool indexed=depth==1||depth==2||depth==4||depth==8;
-    const bool rle=(compression==1&&depth==8)||(compression==2&&depth==4);
+    const bool os2=depth==24&&dib==64&&compression==4;
+    const bool rle=os2||(compression==1&&depth==8)||(compression==2&&depth==4);
     const bool fields=(compression==3||compression==6)&&(depth==16||depth==32);
     const std::uint64_t stride=((std::uint64_t(w)*depth+31)/32)*4;
     const std::uint64_t pixels=std::uint64_t(w)*h;
+    // Some encoders omit only the final scanline padding. All sample
+    // bytes still have to be present before a pixel access.
+    const auto rowBytes=(std::uint64_t(w)*depth+7)/8;
     if(!w||!h||pixels>64ull*1024*1024||u16(core?22:26)!=1||
        (!indexed&&depth!=16&&depth!=24&&depth!=32)||
-       (compression&&!rle&&!fields)||(rle?top:stride>(b.size()-offset)/h))fail();
+       (compression&&!rle&&!fields)||(!rle && stride*(h-1)+rowBytes>b.size()-offset))fail();
     using Color=std::array<std::uint8_t,4>;
     std::array<Color,256> palette{};
     unsigned colors=0;
     if(indexed){
         colors=core?0:u32(46);
-        if(!colors)colors=1u<<depth;
         const unsigned step=core?3:4;
-        if(colors>(1u<<depth)||colors>(offset-14-dib)/step)fail();
+        const unsigned room=(offset-14-dib)/step;
+        if(!colors)colors=std::min(1u<<depth,room);
+        if(colors>room)fail();
+        colors=std::min(colors,1u<<depth);
         for(unsigned i=0;i<colors;++i){
             auto p=14+dib+i*step;
             palette[i]={b[p],b[p+1],b[p+2],255};
@@ -59,7 +66,9 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
     };
     if(rle){
         // Delta escapes and short lines leave pixels at palette index zero.
-        for(std::size_t i=0;i<pixels;++i)set(i,0);
+        if(os2){
+            for(std::size_t i=0;i<pixels;++i)out.pixels[4*i+3]=255;
+        }else for(std::size_t i=0;i<pixels;++i)set(i,0);
         std::size_t pos=offset;
         unsigned x=0,y=0;
         auto get=[&]() -> unsigned {if(pos>=b.size())fail();return b[pos++];};
@@ -75,11 +84,24 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
             }
             const auto length=n?n:value;
             if(length>w-x)fail();
+            auto dst=std::size_t(top?y:h-1-y)*w+x;
+            if(os2){
+                // OS/2 2.x RLE24 uses BGR triples in encoded and literal runs.
+                Color color{std::uint8_t(value),0,0,255};
+                for(unsigned i=0;i<length;++i){
+                    if(!n)color[0]=std::uint8_t(get());
+                    if(!n||!i){color[1]=std::uint8_t(get());color[2]=std::uint8_t(get());}
+                    std::copy(color.begin(),color.end(),out.pixels.data()+4*(dst+i));
+                }
+                x+=length;
+                if(!n&&(length&1))get();
+                continue;
+            }
             unsigned packed=value;
             for(unsigned i=0;i<length;++i){
                 if(!n&&(depth==8||!(i&1)))packed=get();
                 const unsigned index=depth==8?packed:(i&1?packed&15:packed>>4);
-                set(std::size_t(h-1-y)*w+x++,index);
+                set(dst+i,index);++x;
             }
             if(!n&&(((length*depth+7)/8)&1))get();
         }
@@ -87,6 +109,13 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
     for(unsigned y=0;y<h;++y){
         const auto row=offset+static_cast<std::size_t>(stride*(top?y:h-1-y));
         auto* dst=out.pixels.data()+std::size_t(y)*w*4;
+        if(depth==24&&!fields){
+            const auto* src=b.data()+row;
+            for(unsigned x=0;x<w;++x,src+=3,dst+=4){
+                dst[0]=src[0];dst[1]=src[1];dst[2]=src[2];dst[3]=255;
+            }
+            continue;
+        }
         for(unsigned x=0;x<w;++x,dst+=4){
             if(indexed){
                 unsigned bit=x*depth;

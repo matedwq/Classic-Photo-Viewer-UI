@@ -217,6 +217,7 @@ Image recover_gif_frame(View bytes,std::uint64_t pixelLimit,unsigned axis,unsign
     for(unsigned attempts=0;attempts<std::min(32u,frames)&&!c.done();){
         if(!blocks--)bad();
         const auto tag=c.byte();
+        if(tag==0)continue; // Stray sub-block terminator at a known boundary.
         if(tag==0x21){
             if(c.byte()==0xf9){
                 if(c.byte()!=4)bad();

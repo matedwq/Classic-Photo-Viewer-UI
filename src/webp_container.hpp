@@ -23,10 +23,11 @@ struct WebpContainer {
     std::uint16_t loop_count{}; // WebP total plays; 0 infinite.
     std::optional<WebpRange> icc,exif,xmp;
     std::vector<WebpFrame> frames;
+    bool partial{}; // One play of complete ANMF chunks before a truncated tail.
 };
 bool has_webp_signature(std::span<const std::uint8_t> bytes) noexcept;
 // Structural qualification only; compressed entropy/pixels are not validated.
 // Still images may have a damaged metadata tail. Entropy decoding stays strict.
-WebpContainer parse_webp_for_display(std::span<const std::uint8_t> bytes);
+WebpContainer parse_webp_for_display(std::span<const std::uint8_t> bytes,bool allowPartialAnimation=false);
 WebpContainer parse_webp(std::span<const std::uint8_t> bytes);
 }

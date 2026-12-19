@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,83> registered_formats{{
+inline constexpr std::array<RegisteredFormat,88> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -96,6 +96,11 @@ inline constexpr std::array<RegisteredFormat,83> registered_formats{{
     {L".srf",L"image/x-sony-srf",L"Sony RAW (SRF)",true},
     {L".x3f",L"image/x-sigma-x3f",L"Foveon RAW (X3F)",true},
     {L".svgz",L"image/svg+xml",L"Compressed SVG",true},
+    {L".jif",L"image/jpeg",L"JPEG image",true},
+    {L".jfi",L"image/jpeg",L"JPEG image",true},
+    {L".mpo",L"image/mpo",L"Multi-Picture JPEG",true},
+    {L".hif",L"image/heif",L"HEIF image",true},
+    {L".avifs",L"image/avif-sequence",L"AVIF sequence",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     for(const auto& entry:registered_formats){

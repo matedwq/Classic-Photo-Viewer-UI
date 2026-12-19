@@ -161,6 +161,41 @@ int main(){
             try{(void)cpv::decode_jpeg_for_display(damaged);}catch(const std::runtime_error&){refused=true;}
             check(refused,"damaged quantization table accepted");
         }
+        // Grayscale ramp 11 + 3*i encoded at quality 89 in 12-bit arithmetic
+        // sequential and progressive modes by an independent test encoder.
+        const Bytes sequential12{
+            255,216,255,224,0,16,74,70,73,70,0,1,1,0,0,1,0,1,0,0,255,219,0,67,
+            0,4,2,3,3,3,2,4,3,3,3,4,4,4,4,5,9,6,5,5,5,5,11,8,
+            8,6,9,13,11,13,13,13,11,12,12,14,16,20,17,14,15,19,15,12,12,18,24,18,
+            19,21,22,23,23,23,14,17,25,27,25,22,26,20,22,23,22,255,201,0,11,12,0,8,
+            0,8,1,1,17,0,255,204,0,6,0,16,16,5,255,218,0,8,1,1,0,0,63,0,
+            255,0,247,47,154,108,4,94,148,54,213,221,174,47,3,185,123,172,126,54,106,87,255,217};
+        const Bytes progressive12{
+            255,216,255,224,0,16,74,70,73,70,0,1,1,0,0,1,0,1,0,0,255,219,0,67,
+            0,4,2,3,3,3,2,4,3,3,3,4,4,4,4,5,9,6,5,5,5,5,11,8,
+            8,6,9,13,11,13,13,13,11,12,12,14,16,20,17,14,15,19,15,12,12,18,24,18,
+            19,21,22,23,23,23,14,17,25,27,25,22,26,20,22,23,22,255,202,0,11,12,0,8,
+            0,8,1,1,17,0,255,204,0,4,0,16,255,218,0,8,1,1,0,0,0,1,255,0,
+            238,94,255,204,0,4,16,5,255,218,0,8,1,1,0,1,5,2,22,166,62,158,225,64,
+            255,204,0,4,16,5,255,218,0,8,1,1,0,6,63,2,20,1,143,45,223,138,192,255,
+            204,0,4,16,5,255,218,0,8,1,1,0,1,63,33,168,182,4,174,10,255,218,0,8,
+            1,1,0,0,0,16,255,204,0,4,16,5,255,218,0,8,1,1,0,1,63,16,214,29,
+            237,132,248,255,217};
+        for(unsigned reduction:{1u,2u,4u,8u}){
+            const auto expected=cpv::decode_jpeg_reduced(sequential12,reduction);
+            check(expected.width==8/reduction&&expected.height==8/reduction,"JPEG arithmetic dimensions");
+            check(cpv::decode_jpeg_reduced(progressive12,reduction).pixels==expected.pixels,"JPEG arithmetic refinement");
+            if(reduction==1)for(unsigned i=0;i<64;++i)
+                check(std::abs(int(expected.pixels[4*i])-11-3*int(i))<=2,"JPEG arithmetic gradient");
+        }
+        auto dac=sequential12;
+        auto it=std::find(dac.begin(),dac.end(),0xcc);
+        check(it!=dac.end()&&dac.end()-it>4,"DAC fixture");
+        it[4]=0x0f;bad(dac);
+        Bytes multi{255,216};marker(multi,0xe2,{'M','P','F',0});
+        multi.insert(multi.end(),sequential12.begin()+2,sequential12.end());
+        multi.insert(multi.end(),progressive12.begin(),progressive12.end());
+        check(cpv::decode_jpeg_for_display(multi).image.pixels==cpv::decode_jpeg(sequential12).pixels,"MPO primary only");
         std::cout<<"Native JPEG baseline: "<<valid<<" synthetic pixel fixtures PASS; "<<invalid<<" malformed/truncated cases rejected\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

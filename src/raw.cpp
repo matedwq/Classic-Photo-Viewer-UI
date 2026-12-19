@@ -291,6 +291,76 @@ Image render_bayer_thumbnail(const Sensor& s,unsigned edge){
     });
     return out;
 }
+// A DNG thumbnail needs all sensor sites, but no full BGRA surface. Sum
+// calibrated samples over output cells, normalizing each CFA channel before
+// applying the camera transform. Use crop coordinates for odd CFA phases.
+Image render_dng_thumbnail(const Sensor& s,unsigned edge){
+    verify(s.w && s.h && edge && !s.xtrans && !s.super_ccd);
+    const unsigned step=std::max(1u,std::max(s.w,s.h)/edge);
+    const unsigned w=std::max(1u,s.w/step),h=std::max(1u,s.h/step);
+    verify(!s.bayer || (s.w/w>=2 && s.h/h>=2));
+    const bool mono=!s.bayer && s.channels==1;
+    const auto transform=mono?identity:display(s.camera);
+    const double exposure=std::exp2(s.camera.exposure);
+    Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
+    if(s.orientation>=5)std::swap(out.width,out.height);
+    // Parallelize by sensor work, even for a small requested thumbnail.
+    rows(h,unsigned(std::uint64_t(s.w)*s.h/h),[&](unsigned begin,unsigned end){
+        Lines samples(s);
+        const bool plain=s.bayer && !s.has_gains && s.black.size()==1 &&
+            s.delta_h.empty() && s.delta_v.empty() && s.curves[0].empty();
+        if(plain)verify(s.white[0]>s.black[0]);
+        for(unsigned j=begin;j<end;++j){
+            unsigned y0=s.y+unsigned(std::uint64_t(j)*s.h/h);
+            unsigned y1=s.y+unsigned(std::uint64_t(j+1)*s.h/h);
+            for(unsigned i=0;i<w;++i){
+                unsigned x0=s.x+unsigned(std::uint64_t(i)*s.w/w);
+                unsigned x1=s.x+unsigned(std::uint64_t(i+1)*s.w/w);
+                Triple sum{};
+                unsigned count[3]{};
+                if(plain){
+                    // Process equal CFA phases together. Keep the same per-site
+                    // clipping and float conversion as the generic reader.
+                    const double black=s.black[0],range=s.white[0]-black;
+                    for(unsigned y=y0;y<y1;++y){
+                        auto row=s.samples.data()+std::size_t(y)*s.width;
+                        for(unsigned a=x0;a<x0+2;++a){
+                            unsigned k=s.pattern[2*((y-s.top)&1)+((a-s.left)&1)];
+                            double acc=0;
+                            for(unsigned x=a;x<x1;x+=2)acc+=float(std::clamp((row[x]-black)/range,0.,1.));
+                            sum[k]+=acc;
+                            count[k]+=(x1-a+1)/2;
+                        }
+                    }
+                }else for(unsigned y=y0;y<y1;++y)for(unsigned x=x0;x<x1;++x){
+                    const auto phase=2*((y-s.top)&1)+((x-s.left)&1);
+                    for(unsigned c=0;c<s.channels;++c){
+                        const unsigned k=s.bayer?s.pattern[phase]:c;
+                        sum[k]+=samples.level(x,y,c);
+                        ++count[k];
+                    }
+                }
+                if(mono)sum.fill(exposure*sum[0]/count[0]);
+                else for(unsigned c=0;c<3;++c)sum[c]/=count[c];
+                if(s.inverse_radius2){
+                    double dx=(x0+x1)*.5-s.center_x,dy=(y0+y1)*.5-s.center_y;
+                    double r=(dx*dx+dy*dy)*s.inverse_radius2,gain=0;
+                    for(unsigned k=5;k;--k)gain=r*(gain+s.radial[k-1]);
+                    for(auto& v:sum)v=std::clamp(v*(1+gain),0.,1.);
+                }
+                const auto rgb=apply3(transform,sum);
+                const auto o=s.orientation;
+                unsigned u=(o==2||o==3||o==7||o==8)?w-1-i:i;
+                unsigned v=(o==3||o==4||o==6||o==7)?h-1-j:j;
+                if(o>=5)std::swap(u,v);
+                auto dst=out.pixels.data()+4*(std::size_t(v)*out.width+u);
+                for(unsigned c=0;c<3;++c)dst[2-c]=srgb(float(rgb[c]));
+                dst[3]=255;
+            }
+        }
+    });
+    return out;
+}
 Image render_rggb_thumbnail(const Sensor& s){
     verify(s.bayer&&s.pattern==std::array<unsigned,4>{0,1,1,2}&&s.width%2==0&&s.height%2==0&&
            s.black.size()==1&&s.white[0]>s.black[0]&&s.samples.size()==std::size_t(s.width)*s.height);

@@ -132,10 +132,16 @@ Properties select_properties(Context& c,std::uint32_t id,bool opacity,bool grid)
             config=true;continue;
         }
         if(c.display&&box.type==fourcc('c','l','l','i')&&box.payload_size==4)continue;
+        // Mastering-display metadata does not alter sample layout. The SDR
+        // path uses the encoded color description, including PQ or HLG.
+        if(c.display&&box.type==fourcc('m','d','c','v')&&box.payload_size==24)continue;
+        if(c.display&&!grid&&box.type==fourcc('a','1','o','p')&&box.payload_size==1&&
+           c.bytes[box.payload_offset]==0){out.preview=true;continue;}
         if(c.display&&!grid&&(box.type==fourcc('l','s','e','l')||box.type==fourcc('a','1','l','x'))){
             auto payload=c.bytes.subspan(box.payload_offset,box.payload_size);
             if(box.type==fourcc('l','s','e','l')){
-                if(payload.size()!=2||payload[0]||payload[1]>3)unsupported("AVIF layer selector");
+                // 0xffff selects all spatial layers.
+                if(payload.size()!=2||((payload[0]||payload[1]>3)&&!(payload[0]==255&&payload[1]==255)))unsupported("AVIF layer selector");
             }else if(!((payload.size()==7&&!payload[0])||(payload.size()==13&&payload[0]==1)))unsupported("AVIF layer index");
             out.preview=true;continue;
         }
@@ -693,7 +699,10 @@ void remove_avif_depth_references(Bytes bytes,HeifProperties& graph){
         auto& box=graph.properties.at(a.property_index-1);
         if(box.type!=fourcc('a','u','x','C'))continue;
         auto aux=std::get<HeifAux>(parse_heif_property(bytes,box));
-        if(aux.type=="urn:mpeg:mpegB:cicp:systems:auxiliary:depth")depth.insert(a.item_id);
+        // Depth and HDR gain maps are separate from the SDR image. Never
+        // discard an alpha reference or an ambiguous auxiliary image.
+        if(aux.type=="urn:mpeg:mpegB:cicp:systems:auxiliary:depth" ||
+           (aux.type=="urn:com:photo:aux:hdrgainmap" && !aux.subtype.size))depth.insert(a.item_id);
         else other.insert(a.item_id);
     }
     std::erase_if(graph.references,[&](auto& r){

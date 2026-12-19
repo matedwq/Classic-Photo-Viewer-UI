@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.1.4')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.1.5')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -492,7 +492,7 @@ try {
             (Digest $file.FullName) -cne $expected[$relative].sha256) { throw "Source bytes/hash mismatch: $relative" }
     }
     foreach ($required in @('CMakeLists.txt','README.md','LICENSE','.gitignore','src/main.cpp','src/image_decode.cpp',
-        'src/heif_icc.cpp','src/heif_icc.hpp','src/hevc_integrated.cpp','src/hevc_dequant.cpp','src/hevc_substreams.cpp',
+        'src/jpeg_arithmetic.inc','src/heif_icc.cpp','src/heif_icc.hpp','src/hevc_integrated.cpp','src/hevc_dequant.cpp','src/hevc_substreams.cpp',
         'src/camera_raw.cpp','src/camera_raw.hpp','src/camera_profiles.inc','src/camera_crx.cpp','src/camera_he.cpp','src/camera_raf.cpp',
         'src/camera_codec.cpp','src/camera_codec.hpp','src/cr2.cpp','src/cr2.hpp','src/cr2_profiles.inc',
         'src/raw_parallel.hpp','src/raw_info.hpp',
@@ -689,10 +689,10 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Standalone JPEG viewing and Explorer thumbnails now tolerate bounded padding between header segments, including after comments.'
-        'AV1 adds timing headers, temporal operating points and positive playback rates. JPEG XR adds fixed-point, half and float samples plus shifted chroma.'
-        'SVG and SVGZ support local alpha and luminance masks, shadows, blur, offsets, color matrices and selected compositing operations.'
-        'Sony SRF and Sigma X3F gain guarded tone correction and faster preview handling. Full-size detail comes from sensor samples.'
+        'JPEG now supports 12-bit and arithmetic sequential and progressive images. MPO, Ultra HDR JPEG and Motion Photo show the primary still only.'
+        'Explorer thumbnails decode the APNG default image without playing later frames. Additional large DNGs support reduced rendering directly from sensor samples.'
+        'Added selected AVIF color transforms, BMP and DIB variants, GIF padding recovery and one-play WebP prefixes. Damaged APNGs can show a labelled poster.'
+        'New associations include .jif, .jfi, .mpo, .hif and .avifs. Decoder profiles and memory limits still apply.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG filters and masks cover a subset. JPEG XR CMYK and arbitrary quantizer changes remain unsupported. Camera color rendering is approximate.'

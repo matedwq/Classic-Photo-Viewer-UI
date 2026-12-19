@@ -107,6 +107,9 @@ int main(int argc,char** argv){try{
     for(auto f:{missingActl,zeroCount,wrongCount,tooMany,wrongSeq,duplicateSeq,wrongRect,wrongDispose,wrongBlend,missingData,brokenStream,lateActl,duplicateActl,wrongDefault,splitIdat,extraFrame,missingFrame}){reject(fixture(false,false,false,f));++rejected;}
     auto bad=fixture(false,false,false);bad[29]^=1;reject(bad);++rejected;
     bad=fixture(false,false,false);bad.push_back(0);reject(bad);++rejected;
+    auto original=fixture(false,false,false);
+    auto tail=original;tail.resize(tail.size()-12);
+    require(cpv::decode_apng_default(tail).pixels==cpv::decode_apng_default(original).pixels,"APNG poster survives lost IEND");
     std::cout<<"Native APNG rectangle decode: "<<passed<<"/8 exact PASS; "<<rejected<<" invalid/truncated rejected\n";
     require(passed==8,"APNG fixture count");return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

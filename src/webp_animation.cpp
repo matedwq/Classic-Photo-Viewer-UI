@@ -4,7 +4,7 @@
 #include "heif_parallel.hpp"
 namespace cpv {
 static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming){
-    auto parsed=parse_webp(bytes);
+    auto parsed=streaming?parse_webp_for_display(bytes,true):parse_webp(bytes);
     if(!parsed.animated||parsed.frames.empty())throw std::runtime_error("WebP animation required");
     constexpr std::uint64_t budget=128u*1024u*1024u;
     std::uint64_t retained=0;

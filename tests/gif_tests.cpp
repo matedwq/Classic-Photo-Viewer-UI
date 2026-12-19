@@ -89,6 +89,10 @@ int main(){try{
     unsigned rejected=0;
     for(std::size_t n=0;n<b.size();++n){reject([&]{(void)cpv::decode_gif(std::span(b).first(n));});++rejected;}
     auto bad=[&](Bytes v){reject([&]{(void)cpv::decode_gif(v);});++rejected;};
+    auto padded=b;padded.insert(padded.begin()+25,0);
+    auto first=cpv::decode_gif_for_display(padded,partial);
+    auto expected=a.image.pixels;expected[9]=expected[17]=0; // Recovery zeros fully transparent RGB.
+    require(partial&&first.frames.front().image.pixels==expected,"GIF block padding recovery");
     auto v=b;v[0]='X';bad(v);v=b;v[6]=0;v[7]=0;bad(v);
     v=b;v.push_back(0);bad(v);
     v=b;v[11]=9;bad(v);

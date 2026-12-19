@@ -32,8 +32,8 @@ struct MemoryStream final:ThumbnailInputStream {
 };
 Image display(Bytes bytes,std::string_view& label){
     if(has_apng_control(bytes)){
-        ApngPlayback animation(decode_apng(bytes));
-        return animation.image();
+        try{return ApngPlayback(decode_apng(bytes)).image();}
+        catch(const std::runtime_error&){label="poster ";return decode_apng_default(bytes);}
     }
     if(bytes.size()>=2&&bytes[0]==255&&bytes[1]==216){
         auto result=decode_jpeg_for_display(bytes);

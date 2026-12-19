@@ -36,5 +36,8 @@ int main(int argc,char** argv){try{
     r.grain_pending=true;reject([&]{cpv::av1_to_bgra(r);});r.grain_pending=false;
     r.planes[0].samples[0]=256;reject([&]{cpv::av1_to_bgra(r);});r.planes[0].samples[0]=17;
     r.sequence.matrix=10;reject([&]{cpv::av1_to_bgra(r);});
+    auto re=raster(10,1,1,0,0,0,16,1,0);
+    re.planes[0].samples={102};re.planes[1].samples={487};re.planes[2].samples={662};
+    check(cpv::av1_to_bgra(re,true).pixels==std::vector<std::uint8_t>({40,90,190,255}));
     std::cout<<"AV1 SDR color conversion, identity, range and bounded rejection PASS\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -9,6 +9,8 @@ unsigned png_display_height(std::span<const std::uint8_t> bytes);
 // Recovered images contain complete rows, or complete Adam7 scanlines.
 struct PngDisplay{Image image;bool partial;bool embedded=false;};
 PngDisplay decode_png_for_display(std::span<const std::uint8_t> bytes);
+// Decode only the independently encoded APNG poster, without later frames.
+Image decode_apng_default(std::span<const std::uint8_t> bytes);
 // Large non-interlaced PNGs are reduced as complete rows arrive.
 Image decode_png_reduced(std::span<const std::uint8_t> bytes,unsigned edge);
 Image decode_png(std::span<const std::uint8_t> bytes);

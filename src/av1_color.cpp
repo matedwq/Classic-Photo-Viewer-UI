@@ -54,6 +54,10 @@ Image av1_to_bgra(const Av1NativeRaster& r,bool display,unsigned edge,unsigned w
         case 1:kr=2126;kb=722;break;
         case 4:kr=3000;kb=1100;break;
         case 7:kr=2120;kb=870;break;
+        case 8:case 16:case 17:
+            if(!display || s.mono || (s.matrix!=8 && (s.sx||s.sy||!s.full_range||d<10)))
+                throw Av1FrameUnsupported("AV1 YCgCo sampling");
+            break;
         case 12:
             if(display&&s.primaries==12){kr=2290;kb=793;break;} // Display P3
             if(!display||s.primaries!=9)throw Av1FrameUnsupported("AV1 chromaticity matrix");
@@ -116,6 +120,15 @@ Image av1_to_bgra(const Av1NativeRaster& r,bool display,unsigned edge,unsigned w
             if(s.mono){
                 if(hdr)tone(dst,double(l)/yr,double(l)/yr,double(l)/yr);
                 else dst[0]=dst[1]=dst[2]=channel(l,yr);
+            }else if(s.matrix==16||s.matrix==17){
+                // ITU-T H.273 reversible YCgCo-Re / YCgCo-Ro lifting.
+                const int center=1<<(d-1);
+                const int cg=int(r.planes[1].samples[pos])-center;
+                const int co=int(r.planes[2].samples[pos])-center;
+                const int t=l-(cg>>1), green=t+cg, blue=t-(co>>1), red=blue+co;
+                const int range=(1<<(d-(s.matrix==16?2:1)))-1;
+                if(hdr)tone(dst,double(blue)/range,double(green)/range,double(red)/range);
+                else{dst[0]=channel(blue,range);dst[1]=channel(green,range);dst[2]=channel(red,range);}
             }else if(rgb){
                 // AV1 identity orders the planes G, B, R.
                 if(hdr)tone(dst,double(int(r.planes[1].samples[pos])-ymin)/yr,double(l)/yr,
@@ -128,6 +141,15 @@ Image av1_to_bgra(const Av1NativeRaster& r,bool display,unsigned edge,unsigned w
             }else{
                 const int u=(s.sx?interp(r.planes[1],xs[x],ay):16*r.planes[1].samples[pos])-16*(1<<(d-1));
                 const int v=(s.sx?interp(r.planes[2],xs[x],ay):16*r.planes[2].samples[pos])-16*(1<<(d-1));
+                if(s.matrix==8){
+                    const auto base=std::int64_t(l)*cr*16;
+                    const auto range=std::int64_t(yr)*cr*16;
+                    const auto blue=base-std::int64_t(u+v)*yr, green=base+std::int64_t(u)*yr, red=base+std::int64_t(v-u)*yr;
+                    if(hdr)tone(dst,double(blue)/range,double(green)/range,double(red)/range);
+                    else{dst[0]=channel(blue,range);dst[1]=channel(green,range);dst[2]=channel(red,range);}
+                    dst[3]=255;
+                    continue;
+                }
                 const auto a=std::int64_t(l)*cy;
                 if(hdr)tone(dst,double(a+cb*u)/double(den),double(a-gu*u-gv*v)/double(den),double(a+cv*v)/double(den));
                 else{dst[0]=channel(a+cb*u,den);dst[1]=channel(a-gu*u-gv*v,den);dst[2]=channel(a+cv*v,den);}

@@ -526,7 +526,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
         bool partialJpeg=false,partialPng=false,embeddedPng=false,cameraPreview=false;
-        bool jxrPreview=false,basePreview=false,poster=false,partialGif=false,partialWebp=false,detailsOnly=false;
+        bool apngPoster=false,jxrPreview=false,basePreview=false,poster=false,partialGif=false,partialWebp=false,detailsOnly=false;
         const auto avif=cpv::avif_kind(data);
         if((!quiet||manualNavigation)&&data.size()>=2&&data[0]==255&&data[1]==216){
             auto preview=cpv::decode_jpeg_for_display(data);
@@ -551,7 +551,8 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
             if(j.finished())next=j.release_image();
             else {pending=std::make_unique<ViewerPlayback>(std::move(j));next=pending->image();}
         }else if(cpv::has_apng_control(data)){
-            pending=std::make_unique<ViewerPlayback>(cpv::decode_apng(data));next=pending->image();
+            try{pending=std::make_unique<ViewerPlayback>(cpv::decode_apng(data));next=pending->image();}
+            catch(const std::runtime_error&){pending.reset();next=cpv::decode_apng_default(data);apngPoster=true;}
         }else if(cpv::has_png_signature(data)){
             auto png=cpv::decode_png_for_display(data);
             next=std::move(png.image);partialPng=png.partial;embeddedPng=png.embedded;
@@ -567,14 +568,15 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
                 detailsOnly=true;
             }
         }else if(cpv::has_webp_signature(data)){
-            const auto c=cpv::parse_webp_for_display(data);
+            const auto c=cpv::parse_webp_for_display(data,true);
             if(c.animated){
+                partialWebp=c.partial;
                 pending=std::make_unique<ViewerPlayback>(cpv::prepare_webp_playback(data));next=pending->image();
                 if(pending->finished())pending.reset();
             }else next=cpv::decode_webp_still_for_display(data,c.frames.front(),partialWebp);
         }else next=cpv::decode_for_viewer(data,cameraPreview);
         auto title=std::filesystem::path(absolutePath).filename().wstring()+
-            (jxrPreview?L" [JPEG XR DC preview] - ":basePreview?L" [AVIF base layer] - ":poster?L" [AVIF poster] - ":detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
+            (apngPoster?L" [APNG poster] - ":jxrPreview?L" [JPEG XR DC preview] - ":basePreview?L" [AVIF base layer] - ":poster?L" [AVIF poster] - ":detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
              partialJpeg?L" [Partial JPEG] - ":embeddedPng?L" [Embedded PNG - original damaged] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
         const bool transparent=hasTransparency(next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;

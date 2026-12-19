@@ -44,7 +44,7 @@ unsigned png_display_height(View b){
     std::copy_n(header.data()+4,4,header.data()+8);
     return crc(header)==be32(b,29)?be32(b,16):h;
 }
-static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0){
+static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false){
     bool large=false;
     if(b.size()>pack::limit||!has_png_signature(b))bad();
     std::size_t p=8,w=0,h=0,channels=0,filterBpp=0;
@@ -59,6 +59,9 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0){
         if(b.size()-p<8){if(recover&&idat)break;bad();}
         std::size_t n=be32(b,p);
         auto t=be32(b,p+4);
+        // fdAT carries only animation data. The poster uses the consecutive
+        // IDAT chunks and its own checksums, filters and zlib end marker.
+        if(defaultOnly && idat && t!=0x49444154u){end=true;break;}
         const bool shortChunk=n+4>b.size()-p-8;
         const bool damaged=shortChunk||crc(b.subspan(p+4,n+4))!=be32(b,p+8+n);
         if(damaged){
@@ -131,7 +134,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0){
             stream.insert(stream.end(),payload.begin(),payload.end());idat=true;break;
         case 0x49454e44u:
             if(n||!idat||(!recover&&p+12!=b.size()))bad();end=true;break;
-        case 0x6163544cu:case 0x6663544cu:case 0x66644154u:bad();
+        case 0x6163544cu:case 0x6663544cu:case 0x66644154u:if(!defaultOnly)bad();break;
         default:if(!(b[p+4]&32))bad();break;
         }
         if(end||(damaged&&idat))break;
@@ -282,6 +285,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0){
     if(offset!=filtered.size())bad();
     return image;
 }
+Image decode_apng_default(View b){return parse_png(b,false,true,0,true);}
 Image decode_png(View b){return parse_png(b,false);}
 Image decode_png_reduced(View b,unsigned edge){
     if(!edge)bad();

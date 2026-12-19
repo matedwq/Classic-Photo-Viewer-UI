@@ -85,7 +85,7 @@ Text marker_class(unsigned m) {
     case 0xdb:return "DQT";
     case 0xc4:return "DHT";
     case 0xdd:return "DRI";
-    case 0xc0:case 0xc1:case 0xc2:return "SOF";
+    case 0xc0:case 0xc1:case 0xc2:case 0xc9:case 0xca:return "SOF";
     case 0xda:return "SOS";
     case 0xfe:return "COM";
     default:return "OTHER";
@@ -270,7 +270,8 @@ void first_image(Bytes b, Result& r) {
     } else if (has_jxl_signature(b)) {
         accept(JxlPlayback(b).image());
     } else if (has_apng_control(b)) {
-        accept(ApngPlayback(decode_apng(b)).image());
+        try{accept(ApngPlayback(decode_apng(b)).image());}
+        catch(const std::runtime_error&){accept(decode_apng_default(b),"POSTER");}
     } else if (has_png_signature(b)) {
         auto d=decode_png_for_display(b);
         accept(d.image,d.partial?"PARTIAL":d.embedded?"EMBEDDED":"OK");
@@ -278,8 +279,8 @@ void first_image(Bytes b, Result& r) {
         GifPlayback player(decode_gif_for_display(b,partial));
         accept(player.image(),partial?"PARTIAL":"OK");
     } else if (has_webp_signature(b)) {
-        const auto d=parse_webp_for_display(b);
-        if (d.animated) accept(WebpPlayback(prepare_webp_playback(b)).image());
+        const auto d=parse_webp_for_display(b,true);
+        if (d.animated) accept(WebpPlayback(prepare_webp_playback(b)).image(),d.partial?"PARTIAL":"OK");
         else {
             auto image=decode_webp_still_for_display(b,d.frames.front(),partial);
             accept(image,partial?"PARTIAL":"OK");

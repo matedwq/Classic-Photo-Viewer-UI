@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <memory>
 #include <stdexcept>
 #include <cstddef>
 
@@ -122,6 +123,7 @@ using Block=std::array<int,64>;
 using Progressive=std::array<std::int16_t,64>;
 using Samples=std::array<Byte,64>;
 Byte sample(double v){return static_cast<Byte>(std::lround(std::clamp(v,0.0,255.0)));}
+#include "jpeg_arithmetic.inc"
 struct Component {
     unsigned id=0,h=0,v=0,q=0,dc=0,ac=0;
     int predictor=0;
@@ -143,6 +145,36 @@ struct Decoder {
     unsigned width=0,height=0,ncomp=0,maxh=0,maxv=0,restart=0;
     int adobe=-1;
     bool jfif=false,progressive=false,extended=false;
+    unsigned precision=8;
+    bool arithmetic=false;
+    std::array<unsigned,16> dcCondition{}, acCondition{};
+    void conditioning(View payload){
+        Cursor settings{payload};
+        if(payload.empty())fail("JPEG empty DAC");
+        while(!settings.done()){
+            const auto key=settings.byte(), value=settings.byte();
+            if(key<16 && (value&15)<=(value>>4))dcCondition[key]=value;
+            else if(key>=16 && key<32 && value<64)acCondition[key-16]=value;
+            else fail("JPEG invalid DAC");
+        }
+    }
+    void arithmeticBlock(JpegArithmetic& engine,unsigned index,Progressive& block,
+                         unsigned start,unsigned end,unsigned high,unsigned low){
+        auto& p=comp[index];
+        if(!start){
+            if(high){
+                if(engine.fixed())block[0]|=std::int16_t(1<<low);
+            }else{
+                p.predictor+=engine.difference(p.dc,index,dcCondition[p.dc]);
+                if(p.predictor < -(8<<precision) || p.predictor >= (8<<precision))fail("JPEG arithmetic DC");
+                setCoefficient(block[0],p.predictor,low);
+            }
+            start=1;
+        }
+        if(start>end)return;
+        if(high)engine.refineAC(block,p.ac,start,end,low);
+        else engine.firstAC(block,p.ac,start,end,low,acCondition[p.ac]);
+    }
     unsigned scans=0;
     unsigned denominator=1;
     bool tiff=false,loadingTables=false;
@@ -151,10 +183,28 @@ struct Decoder {
     bool completeDC=false;
     unsigned tiffWidth=0,tiffHeight=0,tiffPhoto=0,tiffH=1,tiffV=1;
     unsigned globalQ=0,globalDC=0,globalAC=0;
-    explicit Decoder(View b,unsigned reduction=1):c{b},denominator(reduction){}
+    explicit Decoder(View b,unsigned reduction=1):c{b},denominator(reduction){dcCondition.fill(16);acCondition.fill(5);}
     unsigned outputWidth() const{return (width+denominator-1)/denominator;}
     unsigned outputHeight() const{return (height+denominator-1)/denominator;}
-    Samples idct(const Block& block) const{return jpeg_idct::reduced(block,denominator);}
+    Samples idct(const Block& block) const{
+        if(precision==8)return jpeg_idct::reduced(block,denominator);
+        // Keep all twelve bits through the transform. Average basis functions
+        // at thumbnail scale before conversion to the 8-bit display range.
+        const auto& a=jpeg_idct::basis();
+        const unsigned side=8/denominator;
+        jpeg_idct::Basis weights{},temp{};
+        for(unsigned u=0;u<8;++u)for(unsigned x=0;x<8;++x)
+            weights[u][x/denominator]+=a[u][x]/denominator;
+        for(unsigned v=0;v<8;++v)for(unsigned u=0;u<8;++u)if(block[v*8+u])
+            for(unsigned x=0;x<side;++x)temp[v][x]+=block[v*8+u]*weights[u][x];
+        Samples result{};
+        for(unsigned y=0;y<side;++y)for(unsigned x=0;x<side;++x){
+            double sum=0;
+            for(unsigned v=0;v<8;++v)sum+=temp[v][x]*weights[v][y];
+            result[y*side+x]=Byte(std::clamp(2048.5+sum*0.25,0.0,4095.0)/16);
+        }
+        return result;
+    }
     void planeSize(Component& p){
         p.fullw=(width*p.h+maxh-1)/maxh;p.fullh=(height*p.v+maxv-1)/maxv;
         p.sw=(p.fullw+denominator-1)/denominator;
@@ -194,7 +244,8 @@ struct Decoder {
     void frame(View payload){
         if(ncomp)fail("JPEG duplicate SOF");
         Cursor s{payload};
-        if(s.byte()!=8)fail("JPEG sample precision");
+        precision=s.byte();
+        if(precision!=8 && (precision!=12||!(extended||progressive)))fail("JPEG sample precision");
         height=s.word();width=s.word();ncomp=s.byte();
         if(!width||!height||std::uint64_t(width)*height>budget/4||(ncomp!=1&&ncomp!=3&&ncomp!=4))
             fail("JPEG frame dimensions or components");
@@ -218,10 +269,10 @@ struct Decoder {
     }
     void readBlock(Bits& b,Component& p,Samples& out){
         Block block{};
-        auto n=dc[p.dc].decode(b);if(n>11)throw ScanDamage("JPEG DC category");
+        auto n=dc[p.dc].decode(b);if(n>precision+3)throw ScanDamage("JPEG DC category");
         p.predictor+=b.receive(n);
         // Bound predictor on corrupt input before multiplication.
-        if(p.predictor< -2048||p.predictor>2047)throw ScanDamage("JPEG DC predictor range");
+        if(p.predictor< -(8<<precision)||p.predictor>=(8<<precision))throw ScanDamage("JPEG DC predictor range");
         block[0]=p.predictor*int(quant[p.q][0]);
         unsigned k=1;
         while(k<64){
@@ -232,7 +283,7 @@ struct Decoder {
                 if(run!=15||k+16>64)throw ScanDamage("JPEG invalid zero run");
                 k+=16;continue;
             }
-            if(size>10||k+run>=64)throw ScanDamage("JPEG invalid AC run");
+            if(size>precision+2||k+run>=64)throw ScanDamage("JPEG invalid AC run");
             k+=run;auto pos=zigzag[k++];
             block[pos]=b.receive(size)*int(quant[p.q][pos]);
         }
@@ -266,18 +317,21 @@ struct Decoder {
         return static_cast<Byte>((top*(ay.den-ay.weight)+bottom*ay.weight+den/2)/den);
     }
     void prepareProgressive(){
-        std::uint64_t total=std::uint64_t(outputWidth())*outputHeight()*4;
+        std::uint64_t planes=0,coefficients=0,largest=0;
         const unsigned cols=(width+maxh*8-1)/(maxh*8),rows=(height+maxv*8-1)/(maxv*8);
         for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];
             planeSize(p);
             p.bw=cols*p.h;p.bh=rows*p.v;p.approximation.fill(-1);
-            total+=std::uint64_t(p.sw)*p.sh+std::uint64_t(p.bw)*p.bh*sizeof(Progressive);
+            planes+=std::uint64_t(p.sw)*p.sh;
+            largest=std::max(largest,std::uint64_t(p.sw)*p.sh);
+            coefficients+=std::uint64_t(p.bw)*p.bh*sizeof(Progressive);
         }
-        if(total>budget)fail("JPEG progressive combined budget");
+        // Each component releases its coefficient storage before the next
+        // plane is allocated. The output follows the last such release.
+        if(coefficients+largest>budget || planes+std::uint64_t(outputWidth())*outputHeight()*4>budget)fail("JPEG progressive combined budget");
         for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];p.coefficients.resize(std::size_t(p.bw)*p.bh);
-            p.plane.resize(std::size_t(p.sw)*p.sh);
         }
     }
     static void setCoefficient(std::int16_t& dst,int value,unsigned al){
@@ -297,9 +351,9 @@ struct Decoder {
         const int step=1<<al;
         if(!ss){
             if(!ah){
-                auto n=dc[p.dc].decode(bits);if(n>11)fail("JPEG progressive DC category");
+                auto n=dc[p.dc].decode(bits);if(n>precision+3)fail("JPEG progressive DC category");
                 p.predictor+=bits.receive(n);
-                if(p.predictor < -2048 || p.predictor > 2047)fail("JPEG progressive DC predictor");
+                if(p.predictor < -(8<<precision) || p.predictor >= (8<<precision))fail("JPEG progressive DC predictor");
                 setCoefficient(block[0],p.predictor,al);
             }else if(bits.bit()){
                 // DC uses the signed coefficient's next binary bit (towards +infinity).
@@ -317,7 +371,7 @@ struct Decoder {
                     if(run==15){if(k+16>se+1)throw ScanDamage("JPEG progressive ZRL");k+=16;continue;}
                     eob=(1u<<run)+bits.get(run)-1;return;
                 }
-                if(size>10||k+run>se)throw ScanDamage("JPEG progressive AC run");
+                if(size>precision+2||k+run>se)throw ScanDamage("JPEG progressive AC run");
                 k+=run;setCoefficient(block[zigzag[k++]],bits.receive(size),al);
             }
             return;
@@ -362,7 +416,7 @@ struct Decoder {
         for(unsigned i=0;i<ns;++i){
             auto id=s.byte(),selector=s.byte();unsigned j=0;
             while(j<ncomp&&comp[j].id!=id)++j;
-            if(j==ncomp||seen[j]||(selector>>4)>3||(selector&15)>3)fail("JPEG progressive selector");
+            if(j==ncomp||seen[j]||(!arithmetic&&((selector>>4)>3||(selector&15)>3)))fail("JPEG progressive selector");
             seen[j]=true;order[i]=j;comp[j].dc=selector>>4;comp[j].ac=selector&15;
         }
         const auto ss=s.byte(),se=s.byte(),approx=s.byte(),ah=approx>>4,al=approx&15;
@@ -373,7 +427,7 @@ struct Decoder {
         if(emptyDht&&(ss||!ah))fail("JPEG empty DHT outside DC refinement");
         for(unsigned i=0;i<ns;++i){
             auto& p=comp[order[i]];
-            if(!haveQuant[p.q]||(!ss&&!ah&&!dc[p.dc].ready)||(ss&&!ac[p.ac].ready))
+            if(!haveQuant[p.q]||(!arithmetic&&((!ss&&!ah&&!dc[p.dc].ready)||(ss&&!ac[p.ac].ready))))
                 fail("JPEG progressive missing table");
             if(!p.quantLocked){p.progressiveQuant=quant[p.q];p.quantLocked=true;}
             else if(p.progressiveQuant!=quant[p.q])fail("JPEG progressive quant changed");
@@ -388,6 +442,7 @@ struct Decoder {
         const auto& single=comp[order[0]];
         const unsigned cols=interleaved?(width+maxh*8-1)/(maxh*8):(single.fullw+7)/8;
         const unsigned rows=interleaved?(height+maxv*8-1)/(maxv*8):(single.fullh+7)/8;
+        auto engine=arithmetic?std::make_unique<JpegArithmetic>(c):nullptr;
         Bits bits{c};unsigned mcu=0,rst=0,eob=0;
         for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
             if(restart&&mcu&&mcu%restart==0){
@@ -395,6 +450,7 @@ struct Decoder {
                 bits.align();
                 if(c.missingMarker())throw ScanDamage("JPEG truncated restart marker");
                 if(c.marker()!=0xd0+rst)fail("JPEG progressive restart sequence");
+                if(engine)engine->restart();
                 rst=(rst+1)&7;for(auto& p:comp)p.predictor=0;
             }
             for(unsigned i=0;i<ns;++i){
@@ -402,7 +458,8 @@ struct Decoder {
                 const unsigned h=interleaved?p.h:1,v=interleaved?p.v:1;
                 for(unsigned by=0;by<v;++by)for(unsigned bx=0;bx<h;++bx){
                     auto& block=p.coefficients[std::size_t(my*v+by)*p.bw+mx*h+bx];
-                    progressiveBlock(bits,p,block,ss,se,ah,al,eob);
+                    if(engine)arithmeticBlock(*engine,order[i],block,ss,se,ah,al);
+                    else progressiveBlock(bits,p,block,ss,se,ah,al,eob);
                 }
             }
         }
@@ -414,6 +471,7 @@ struct Decoder {
         if(!scans)fail("JPEG missing progressive scans");
         for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];if(p.approximation[0]<0||!p.quantLocked)fail("JPEG missing progressive DC");
+            p.plane.resize(std::size_t(p.sw)*p.sh);
             for(unsigned by=0;by<(p.fullh+7)/8;++by)for(unsigned bx=0;bx<(p.fullw+7)/8;++bx){
                 Block dequant;
                 const auto& raw=p.coefficients[std::size_t(by)*p.bw+bx];
@@ -458,11 +516,11 @@ struct Decoder {
         for(unsigned i=0;i<ns;++i){
             auto id=s.byte();auto selector=s.byte();unsigned j=0;
             while(j<ncomp&&comp[j].id!=id)++j;
-            if(j==ncomp||seen[j]||(selector>>4)>3||(selector&15)>3)fail("JPEG scan selector");
+            if(j==ncomp||seen[j]||(!arithmetic&&((selector>>4)>3||(selector&15)>3)))fail("JPEG scan selector");
             seen[j]=true;order[i]=j;auto& p=comp[j];
             if(p.sequentialDone)fail("JPEG duplicate sequential component");
             p.dc=selector>>4;p.ac=selector&15;p.predictor=0;
-            if(!haveQuant[p.q]||!dc[p.dc].ready||!ac[p.ac].ready)fail("JPEG missing table");
+            if(!haveQuant[p.q]||(!arithmetic&&(!dc[p.dc].ready||!ac[p.ac].ready)))fail("JPEG missing table");
             if(wideQuant[p.q]&&!extended)fail("JPEG 16-bit quantization requires supported extended sequential mode");
         }
         if(s.byte()!=0||s.byte()!=63||s.byte()!=0||!s.done())fail("JPEG non-sequential scan parameters");
@@ -470,6 +528,7 @@ struct Decoder {
         const auto& single=comp[order[0]];
         const unsigned cols=interleaved?(width+maxh*8-1)/(maxh*8):(single.fullw+7)/8;
         const unsigned rows=interleaved?(height+maxv*8-1)/(maxv*8):(single.fullh+7)/8;
+        auto engine=arithmetic?std::make_unique<JpegArithmetic>(c):nullptr;
         Bits bits{c};unsigned mcu=0,rst=0;
         for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
             if(restart&&mcu&&mcu%restart==0){
@@ -479,6 +538,7 @@ struct Decoder {
                 bits.align(display);
                 if(c.missingMarker())throw ScanDamage("JPEG truncated restart marker");
                 if(c.marker()!=0xd0+rst)fail("JPEG restart sequence");
+                if(engine)engine->restart();
                 rst=(rst+1)&7;
                 for(unsigned i=0;i<ns;++i)comp[order[i]].predictor=0;
             }
@@ -486,7 +546,14 @@ struct Decoder {
                 auto& p=comp[order[i]];
                 const unsigned h=interleaved?p.h:1,v=interleaved?p.v:1;
                 for(unsigned by=0;by<v;++by)for(unsigned bx=0;bx<h;++bx){
-                    Samples block{};readBlock(bits,p,block);
+                    Samples block{};
+                    if(engine){
+                        Progressive raw{};
+                        arithmeticBlock(*engine,order[i],raw,0,63,0,0);
+                        Block dequant;
+                        for(unsigned k=0;k<64;++k)dequant[k]=int(raw[k])*int(quant[p.q][k]);
+                        block=idct(dequant);
+                    }else readBlock(bits,p,block);
                     store(p,block,mx*h+bx,my*v+by);
                 }
             }
@@ -628,6 +695,10 @@ struct Decoder {
                     if(progressive&&p.empty())emptyDht=true;
                     else dht(p);
                     break;
+                case 0xcc:if(tiff)fail("TIFF arithmetic JPEG");conditioning(p);break;
+                case 0xc9:case 0xca:
+                    if(tiff)fail("TIFF arithmetic JPEG");
+                    arithmetic=true;extended=true;progressive=m==0xca;frame(p);break;
                 case 0xc0:frame(p);break;
                 case 0xc1:extended=true;frame(p);break;
                 case 0xc2:progressive=true;frame(p);break;

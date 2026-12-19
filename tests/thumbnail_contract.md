@@ -49,7 +49,7 @@ section and releases it with `DeleteObject`.
 | Resize work | At most 64 Mi source/output interval intersections |
 | Output | Requested edge clamped to 1–1,024; at most 4 MiB BGRA |
 | Metadata | At most 4,096 entries; TIFF at most 16 followed image directories |
-| Animation | Default 64 frames where the container is inspected; APNG retained frame/poster BGRA sum at most 16 Mi pixels |
+| Animation | Default 64 frames where the container is inspected; APNG reads only the default image with a 16 Mi pixel limit |
 | Per-host concurrency | Two active requests, eight FIFO waiters, five-second admission wait |
 | Cancellation/deadline | Cooperative checks at stream, metadata, decode boundaries and resize rows; 15 seconds from COM call entry |
 
@@ -78,12 +78,10 @@ An aligned 24 MP 4:2:0 image needs about 144 MB of coefficients plus about
 uses about 4.13 MB of logical planes/output, excluding encoded input and
 allocator/runtime overhead.
 
-APNG currently uses the maintained full animation parser with a preflight cap
-of 64 MiB **total retained BGRA**, then selects the default image. Temporary
-RGBA16 PNG inflate data can reach approximately 128 MiB; source, synthetic PNG
-and compressed copies can bring a logical peak to approximately 320 MiB per
-request before allocator/runtime overhead. Two concurrent requests can use
-several hundred MiB. The native HEIF/AVIF reconstruction limits also remain in
+APNG thumbnails decode only the default IDAT raster, stopping before later
+animation payloads. The image must pass PNG chunk and inflate checks. The
+16 Mi pixel limit applies to the default image. Temporary PNG inflate and
+filter buffers are separate from the output. The native HEIF/AVIF reconstruction limits also remain in
 force. Actual Windows client and surrogate memory must be reported from the
 Windows gates, without presenting these admission controls as a measured or
 enforced RSS cap.
@@ -100,7 +98,7 @@ covered by these implementation paths; this list does not add new formats.
 | `.bmp` | Bounded native opaque BMP | Aspect, exact authored pixels, hostile dimensions |
 | `.jpg`, `.jpeg` | Validated Exif IFD1 preview or shared reduced IDCT. Standalone JPEGs can show complete MCU rows or a complete progressive DC pass. Embedded JPEG streams remain strict. | 48 MP sequential image, embedded preview, progressive/baseline pairs, all eight orientations, malformed scans |
 | `.png` | Bounded native PNG | Exact alpha/premultiplication, all eight EXIF orientations, CRC/truncation |
-| `.apng` | Bounded maintained APNG parser; default image | First/default pixels, preserved alpha; no partial-decode performance claim |
+| `.apng` | Bounded PNG default image reader | First/default pixels, preserved alpha; no partial-decode performance claim |
 | `.gif` | Validated bounded container; decode first display frame and native canvas | Static and animated first frame, transparency, truncation |
 | `.webp` | Parse native container, decode first still/frame, use native canvas | Lossless still/animation and alpha; native lossy codec remains shared |
 | `.tif`, `.tiff`, `.btf`, `.tf8`, `.bigtiff` | First native image or smallest suitable reduced IFD with compatible declared alpha | Classic/BigTIFF, alpha/orientation, associated/unassociated preview equivalence, mismatch/malformed fallback, complete 24 MP RGBA and 48 MP gray deflate masters with reduced IFDs |

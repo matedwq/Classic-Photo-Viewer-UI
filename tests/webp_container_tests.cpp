@@ -33,6 +33,9 @@ int main(){try{
     try{(void)cpv::parse_webp_for_display(B(animated.begin(),animated.end()-1));}
     catch(const std::runtime_error&){shortFrame=true;}
     require(shortFrame,"truncated animation accepted");
+    auto prefix=cpv::parse_webp_for_display(B(animated.begin(),animated.end()-1),true);
+    require(prefix.partial&&prefix.frames.size()==1&&prefix.loop_count==1&&prefix.frames.front().duration_ms==17,"intact WebP prefix");
+    require(!cpv::parse_webp_for_display(animated,true).partial,"intact WebP marked partial");
     auto padded=animated;padded.insert(padded.end(),{255,1,2});
     require(cpv::parse_webp(padded).frames.size()==2,"external bytes after RIFF");
     for(auto* b:{&l,&v,&extended,&animated})for(std::size_t i=0;i<b->size();++i)reject(B(b->begin(),b->begin()+i));

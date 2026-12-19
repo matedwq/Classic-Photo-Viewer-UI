@@ -43,6 +43,7 @@ struct Sensor {
     Camera camera;
 };
 Image render(const Sensor& sensor,const Image* guide=nullptr);
+Image render_dng_thumbnail(const Sensor&,unsigned edge);
 Image render_bayer_thumbnail(const Sensor&,unsigned edge);
 Image render_rggb_thumbnail(const Sensor& sensor);
 Sensor unpack_dng(std::span<const std::uint8_t> bytes);
