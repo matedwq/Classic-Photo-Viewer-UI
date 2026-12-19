@@ -1,7 +1,7 @@
 name: Native image qualification
 on:
   push:
-    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P4.2.2_native_raw, P5.3_native_formats]
+    branches: [P3.3_native_avif, P6_P7_native_integration, P7_thumbnail_prequalification, P4.2.2_native_raw, P5.4_native_formats]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
@@ -1013,7 +1013,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
   portable-codec:
-    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P4.2.2_native_raw' && github.ref_name != 'P5.3_native_formats') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
+    if: ${{ (github.ref_name != 'P6_P7_native_integration' && github.ref_name != 'P7_thumbnail_prequalification' && github.ref_name != 'P4.2.2_native_raw' && github.ref_name != 'P5.4_native_formats') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full qualification]') }}
     runs-on: ubuntu-24.04
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
@@ -1046,7 +1046,7 @@ jobs:
           fi
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CPV_TOKEN auth
       - name: Prepare independent test tools on the disposable DNG Ubuntu runner
-        if: (github.ref_name == 'P4.2.2_native_raw' || github.ref_name == 'P5.3_native_formats') && runner.environment == 'github-hosted'
+        if: (github.ref_name == 'P4.2.2_native_raw' || github.ref_name == 'P5.4_native_formats') && runner.environment == 'github-hosted'
         shell: bash
         run: |
           set -euo pipefail
@@ -1100,7 +1100,7 @@ jobs:
           set -euo pipefail
           mode=$(python3 tests/av1_ci_scope.py "$GITHUB_EVENT_NAME") || mode=full
           case "$mode" in fast|full) ;; *) mode=full ;; esac
-          if [[ "$GITHUB_REF_NAME" == P4.2.2_native_raw || "$GITHUB_REF_NAME" == P5.3_native_formats ]]; then mode=full; fi
+          if [[ "$GITHUB_REF_NAME" == P4.2.2_native_raw || "$GITHUB_REF_NAME" == P5.4_native_formats ]]; then mode=full; fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "Qualification mode: $mode"
       - working-directory: ${{ env.CPV_SOURCE }}

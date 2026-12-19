@@ -1,6 +1,6 @@
 # Classic Photo Diagnostic для Windows x64
 
-Портативная утилита проверяет открытие первого изображения и отдельно строит эскиз с максимальной стороной 256 пикселей. В ней используются собственные декодеры Classic Photo Viewer UI 0.1.3 с тестовым изменением разбора JPEG и ядро поставщика эскизов. Устанавливать просмотрщик и регистрировать DLL для проверки не требуется.
+Портативная утилита проверяет открытие первого изображения и отдельно строит эскиз с максимальной стороной 256 пикселей. В ней используются собственные декодеры Classic Photo Viewer UI 0.1.4 с расширенным разбором JPEG и ядро поставщика эскизов. Устанавливать просмотрщик и регистрировать DLL для проверки не требуется.
 
 ## Как проверить файл
 
@@ -53,7 +53,7 @@
 
 ## Сборка из исходников
 
-Используйте ветку [tools/photo-diagnostic](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/tools/photo-diagnostic), Visual Studio 2022 с C++, Windows SDK и CMake от 3.24.
+Используйте ветку [P5.4_native_formats](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/P5.4_native_formats), Visual Studio 2022 с C++, Windows SDK и CMake от 3.24.
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64

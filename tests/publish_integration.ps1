@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.1.3')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.1.4')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,12 +689,13 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Long AVIF animations now decode on demand. Expanded predictive AV1, frame IDs, spatial layers and timed edits.'
-        'JPEG XR adds unsigned 16-bit input, 4:2:0 and 4:2:2 chroma and overlap across tiles. SVG adds local use, clipping, additional CSS selectors and gradient modes.'
-        'Sony SRF and Sigma X3F use camera-guided color when a suitable preview is available. Full resolution comes from the sensor.'
+        'Standalone JPEG viewing and Explorer thumbnails now tolerate bounded padding between header segments, including after comments.'
+        'AV1 adds timing headers, temporal operating points and positive playback rates. JPEG XR adds fixed-point, half and float samples plus shifted chroma.'
+        'SVG and SVGZ support local alpha and luminance masks, shadows, blur, offsets, color matrices and selected compositing operations.'
+        'Sony SRF and Sigma X3F gain guarded tone correction and faster preview handling. Full-size detail comes from sensor samples.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
-        'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG supports selected animations and embedded images. JPEG XR supports selected 8-bit and 16-bit streams including separate and interleaved alpha. Camera color rendering is approximate.'
+        'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG filters and masks cover a subset. JPEG XR CMYK and arbitrary quantizer changes remain unsupported. Camera color rendering is approximate.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')
         $qualificationText
         ('Source commit: '+$commit)

@@ -175,20 +175,25 @@ std::vector<std::uint8_t> x3f_preview(ThumbnailInputStream& stream,std::size_t s
     using Buffer=std::vector<std::uint8_t>;
     auto check=[](bool ok){if(!ok)fail(ThumbnailFailure::invalid,"Invalid X3F image directory");};
     std::size_t remaining=static_cast<std::size_t>(limits.input_bytes);
-    auto read=[&](std::size_t pos,std::size_t n){
+    auto append=[&](Buffer& out,std::size_t pos,std::size_t n){
         check(pos<=size&&n<=size-pos);
         if(n>remaining)fail(ThumbnailFailure::budget,"X3F preview budget");
         remaining-=n;
         if(!stream.seek(pos))fail(ThumbnailFailure::stream,"X3F seek");
-        Buffer out(n);
+        const auto base=out.size();
+        out.resize(base+n);
         for(std::size_t done=0;done<n;){
             cancellation.check();
             auto count=std::min<std::size_t>(n-done,65536);
-            auto got=stream.read(std::span(out).subspan(done,count));
+            auto got=stream.read(std::span(out).subspan(base+done,count));
             if(!got.bytes||got.bytes>count||(got.end&&pos+done+got.bytes!=size))
                 fail(ThumbnailFailure::stream,"X3F short read");
             done+=got.bytes;
         }
+    };
+    auto read=[&](std::size_t pos,std::size_t n){
+        Buffer out;
+        append(out,pos,n);
         return out;
     };
     auto get=[](const Buffer& b,unsigned i){
@@ -221,10 +226,7 @@ std::vector<std::uint8_t> x3f_preview(ThumbnailInputStream& stream,std::size_t s
         else continue;
         put(directory,unsigned(out.size()));put(directory,n);put(directory,get(entries,12*j+8));
         out.insert(out.end(),header.begin(),header.end());
-        if(n>28){
-            auto preview=read(pos+28,n-28);
-            out.insert(out.end(),preview.begin(),preview.end());
-        }
+        if(n>28)append(out,pos+28,n-28);
     }
     if(!large&&size<=limits.input_bytes)return {};
     check(raw&&previews);
@@ -292,6 +294,7 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
     std::vector<std::uint8_t> bytes;
     if(known)bytes.reserve(static_cast<std::size_t>(advertised));
     std::array<std::uint8_t,65536> chunk{};
+    std::size_t previewEnd=0;
     for(;;){
         cancellation.check();
         const auto remaining=(known?advertised:limits.input_bytes)-bytes.size();
@@ -301,6 +304,14 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
             fail(ThumbnailFailure::stream,"Thumbnail stream invalid read count or no progress");
         if(got.bytes>remaining)
             fail(known?ThumbnailFailure::stream:ThumbnailFailure::budget,"Thumbnail stream length changed or input budget exceeded");
+        // SRF stores the preview ahead of a fixed-size sensor payload.
+        // Verify the whole TIFF extent is in the prefix before returning it.
+        if(bytes.empty() && known && advertised>=862144+3360*2460*2 && got.bytes>=8 &&
+           (chunk[0]=='I'||chunk[0]=='M') && camera_signature(std::span(chunk).first(got.bytes))=="SRF"){
+            try {
+                previewEnd=static_cast<std::size_t>(camera_preview_end(std::span(chunk).first(got.bytes),862144));
+            }catch(const std::runtime_error&){ /* read the full file below */ }
+        }
         if(bytes.empty()&&known&&advertised>8*1024*1024&&got.bytes>=4&&!got.end&&
            chunk[0]=='F'&&chunk[1]=='O'&&chunk[2]=='V'&&chunk[3]=='b'&&stream.seek(advertised-4)){
             auto compact=x3f_preview(stream,static_cast<std::size_t>(advertised),limits,cancellation);
@@ -308,6 +319,12 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
             if(!stream.seek(got.bytes))fail(ThumbnailFailure::stream,"X3F stream position");
         }
         bytes.insert(bytes.end(),chunk.begin(),chunk.begin()+static_cast<std::ptrdiff_t>(got.bytes));
+        if(previewEnd && bytes.size()>=previewEnd){
+            try {
+                if(!embedded_camera_info(bytes).preview.empty())return bytes;
+            }catch(const std::runtime_error&){ /* sensor data may still be usable */ }
+            previewEnd=0;
+        }
         if(got.end){
             if(known&&bytes.size()!=advertised)fail(ThumbnailFailure::stream,"Thumbnail stream ended before advertised length");
             break;

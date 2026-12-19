@@ -1,10 +1,11 @@
 // JPEG XR, ITU-T T.832 (2019), clauses 8, 9 and Annex A.
-// 8/16-bit monochrome or RGB, including subsampled color and alpha.
+// Integer, fixed-point and floating-point monochrome or RGB, including subsampled color and alpha.
 #include "jxr.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 namespace cpv {
@@ -767,10 +768,34 @@ void chromaTransform(Block &p, unsigned sub) {
     core(p[0], p[1], p[2], p[3]);
     std::swap(p[1], p[2]);
 }
+// T.832 9.10.7. Extended-range camera/display samples are linear.
+// Convert only the final raster to sRGB. Coverage is always linear.
+struct OutputEncoding {
+    unsigned kind{}, mantissa{}, bias{}, centerX{}, centerY{};
+    std::uint8_t linear(int sample,unsigned shift,bool alpha) const {
+        if(sample<=0) return 0;
+        double v;
+        if(kind==3 || kind==6)
+            v=std::ldexp(double(sample),int(shift)-(kind==3?13:24));
+        else {
+            const unsigned n=kind==4?10:mantissa;
+            const unsigned e=unsigned(sample)>>n;
+            if(kind==4 && e>=31) return 255;
+            const unsigned unit=1u<<n;
+            const unsigned sig=(unsigned(sample)&(unit-1))+(e?unit:0);
+            const int power=int(std::max(1u,e))-(kind==4?15:bias<128?int(bias):int(bias)-256)-int(n);
+            v=power>0?1.:std::ldexp(double(sig),power);
+        }
+        if(v>=1) return 255;
+        if(!alpha) v=v<=.0031308?12.92*v:1.055*std::pow(v,1/2.4)-.055;
+        return std::uint8_t(255*v+.5);
+    }
+};
 // Specialize the common full-size 8-bit block once per macroblock row.
 template<bool full8>
 void block(Image &out, unsigned x, unsigned y, const Tile &grid, bool scaled, unsigned stride, bool alpha,
-           unsigned left, unsigned top, unsigned depth, unsigned shift, unsigned sub, const Tile *next, bool right) {
+           unsigned left, unsigned top, unsigned depth, unsigned shift, unsigned sub, const Tile *next, bool right,
+           const OutputEncoding &encoding, const Tile *prev, bool hasLeft) {
     if constexpr (full8) {
         stride = 1;
         sub = 0;
@@ -784,25 +809,36 @@ void block(Image &out, unsigned x, unsigned y, const Tile &grid, bool scaled, un
                 if (sub && c) {
                     unsigned u = i * stride, v = j * stride;
                     unsigned y = v >> (sub == 1);
-                    auto vertical = [&](unsigned x) {
-                        if (x == 8 && !right)
-                            x = 7;
-                        auto at = [&](const Tile &tile, unsigned t) {
-                            return (&tile)[x / 8][c][t / 4 * 2 + x % 8 / 4][t % 4 * 4 + x % 4];
+                    // T.832 tables 180-181, vertical pass first. Preserve
+                    // the preceding tile row only for shifted chroma.
+                    auto vertical = [&](int x) {
+                        if (x == 8 && !right) x=7;
+                        if (x < 0 && !hasLeft) x=0;
+                        auto at = [&](const Tile *tile,unsigned t) {
+                            const auto column=unsigned(x+8)%8;
+                            return tile[x<0?-1:x/8][c][t/4*2+column/4][t%4*4+column%4];
                         };
-                        int a = at(grid, y);
-                        if (sub != 1 || !(v & 1) || (y == 7 && !next))
-                            return a;
-                        return (a + (y == 7 ? at(*next, 0) : at(grid, y + 1)) + 1) >> 1;
+                        int a=at(&grid,y);
+                        if(sub!=1) return a;
+                        unsigned weight=(v&1)?4-encoding.centerY:encoding.centerY;
+                        if(!weight) return a;
+                        int b=(v&1)?(y!=7?at(&grid,y+1):next?at(next,0):a)
+                                   :(y?at(&grid,y-1):prev?at(prev,7):a);
+                        return (a*(8-int(weight))+b*int(weight)+4)>>3;
                     };
-                    int a = vertical(u / 2);
-                    return u & 1 ? (a + vertical(u / 2 + 1) + 1) >> 1 : a;
+                    int a=vertical(int(u/2));
+                    int weight=int(u&1?4-encoding.centerX:encoding.centerX);
+                    if(!weight) return a;
+                    int b=vertical(int(u/2)+(u&1?1:-1));
+                    return (a*(8-weight)+b*weight+4)>>3;
                 }
                 return grid[c][j * stride / 4 * 4 + i * stride / 4][j * stride % 4 * 4 + i * stride % 4];
             };
             int l = sample(0), u = sample(1), v = sample(2);
             int g = l - ((-u) >> 1), r = g - u - ((v + 1) >> 1);
             auto byte = [&](int value) {
+                if(!full8 && encoding.kind>2)
+                    return encoding.linear(scaled?(value+3)>>3:value,shift,alpha);
                 const int bias=1 << (depth-1-shift);
                 const int sample=bias+(scaled ? (value+3)>>3 : value);
                 return std::uint8_t((std::clamp(sample,0,2*bias-1)<<shift)>>(depth-8));
@@ -866,11 +902,15 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
         unsigned reserved = bits.get(8);
         expect((reserved & 0xf7) == 0x11);
         auto options = bits.get(8), word = bits.get(8), fmt = bits.get(8);
-        expect((options & 3) != 3 && !(word & 0xa) && ((fmt & 0xf0) == 0x70 || !(fmt & 0xf0)) && ((fmt & 15)==1 || (fmt & 15)==2));
+        expect((options & 3) != 3 && !(word & 0xa) && ((fmt & 0xf0) == 0x70 || !(fmt & 0xf0)));
+        const unsigned kind=fmt&15;
+        expect(kind>=1 && kind<=7 && kind!=5);
+        OutputEncoding encoding[2]{};
+        for(auto &e:encoding)e.kind=kind;
         const bool interleaved = word & 1;
         expect(!interleaved || (!alpha && !alphaOffset));
         expect(!alpha || fmt < 16);
-        const unsigned depth=(fmt&15)*8;
+        const unsigned depth=kind==1?8:kind>=6?32:16;
         if (!orientation && !alpha)
             orientation = (options >> 3) & 7;
         unsigned length = word & 128 ? 16 : 32;
@@ -933,9 +973,18 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
             scaled = bits.get(1);
             bands = bits.get(4);
             expect(bands <= 3);
-            if (rgb)
-                expect(bits.get(8) == 0);
-            if(depth==16){shift=bits.get(8);expect(shift<depth);}
+            auto &enc=encoding[plane];
+            if(rgb) {
+                auto center=[](unsigned v){
+                    expect(v<=4 || v==7);
+                    return v==7?0u:v;
+                };
+                enc.centerX=center(bits.get(4));
+                enc.centerY=center(bits.get(4));
+                expect((sampling || !enc.centerX) && (sampling==1 || !enc.centerY));
+            }
+            if(kind==2 || kind==3 || kind==6){shift=bits.get(8);expect(shift<depth);}
+            if(kind==7){enc.mantissa=bits.get(8);enc.bias=bits.get(8);expect(enc.mantissa<=23);}
             expect(bits.get(1));
             unsigned mode = rgb ? bits.get(2) : 0;
             expect(mode <= 2);
@@ -958,8 +1007,7 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
             }
             bits.align();
         }
-        const unsigned bands = params[0].bands;
-        expect(!interleaved || params[1].bands == bands);
+        const unsigned bands = interleaved ? std::min(params[0].bands,params[1].bands) : params[0].bands;
         const unsigned packetCount = (options & 64) ? 4 - bands : 1;
         std::vector<unsigned> index(nx * ny * packetCount);
         if (options & 4) {
@@ -986,6 +1034,7 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
         const unsigned stages = reduced ? 0 : filter;
 
         const unsigned delay = std::max(stages, unsigned(sampling == 1 && !reduced));
+        const unsigned ring=delay+1+unsigned(encoding[0].centerY && !reduced);
         const bool shared = stages && !(reserved & 8);
         struct Plane {
             std::vector<Triple> top;
@@ -1009,9 +1058,9 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                 std::vector<Tile> buffer[2];
                 if (image)
                     for (unsigned p = 0; p < planes; ++p)
-                        buffer[p].resize(cols * (delay + 1));
+                        buffer[p].resize(cols * ring);
                 auto lineAt = [&](unsigned p, unsigned i) -> Tile * {
-                    return i < rows ? buffer[p].data() + cols * (i % (delay + 1)) : nullptr;
+                    return i < rows ? buffer[p].data() + cols * (i % ring) : nullptr;
                 };
                 for (unsigned ty = start; ty < end; ++ty) {
                     std::vector<Packet> tileRow(last - first);
@@ -1101,7 +1150,7 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                                     prev = top[x];
                                     top[x] = left = current;
                                     Macro coeff{};
-                                    if (!reduced && bands < 3) {
+                                    if (!reduced && planeBands < 3) {
                                         coeff = lp.read((options & 64) ? low : bits, rgb, x, adapt, sub);
                                         bool useWest = x && (!y || v * 4 < h);
                                         bool useNorth = y && (!x || h * 4 < v);
@@ -1137,8 +1186,8 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                                     }
                                     Tile &tile = line[x];
                                     tile = {};
-                                    if (step == 1 && bands < 2)
-                                        hp.read(tile, frequency ? high : bits, frequency ? flex : bits, trim, rgb, x, y,
+                                    if (step == 1 && planeBands < 2)
+                                        hp.read(tile, frequency ? high : bits, frequency ? flex : bits, planeBands?15:trim, rgb, x, y,
                                                 adapt, coeff, highScale, sub);
                                     for (int k = 0; k < 3; ++k) {
                                         coeff[k][0] = pixels[k];
@@ -1205,7 +1254,9 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                                 write(*image, (xs[first] + x) * 16 / step, (ys[start] + i) * 16 / step, row(i)[x],
                                       scaled, step, alpha || plane, leftMargin / step, topMargin / step, depth,
                                       params[plane].shift, sub,
-                                      sub == 1 && i + 1 < rows && !reduced ? row(i + 1) + x : nullptr, x + 1 < cols);
+                                      sub == 1 && i + 1 < rows && !reduced ? row(i + 1) + x : nullptr, x + 1 < cols,
+                                      encoding[plane], i && encoding[plane].centerY && !reduced ? row(i-1)+x : nullptr,
+                                      x!=0);
                         }
                     }
                 }

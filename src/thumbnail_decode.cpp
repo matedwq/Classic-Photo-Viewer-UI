@@ -185,7 +185,9 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone)
         if(marker==0xda){
             if(!result.width||++result.scans>512)invalid("Thumbnail JPEG scan count");
             while(p<bytes.size()){
-                if(bytes[p]!=255){++p;continue;}
+                auto mark=static_cast<const std::uint8_t*>(std::memchr(bytes.data()+p,255,bytes.size()-p));
+                if(!mark){p=bytes.size();break;}
+                p=std::size_t(mark-bytes.data());
                 const auto start=p++;
                 while(p<bytes.size()&&bytes[p]==255)++p;
                 if(p==bytes.size()){

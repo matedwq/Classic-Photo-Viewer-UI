@@ -52,20 +52,43 @@ Av1Sequence parse_av1_sequence(std::span<const std::uint8_t> payload){
     if(s.reduced&&!s.still_picture)throw std::runtime_error("AV1 reduced requires still picture");
     if(s.reduced)s.level=b.get(5);
     else{
-        if(b.get(1))throw Av1SequenceUnsupported("AV1 timing/decoder model deferred");
+        unsigned delay_bits=0;
+        if(b.get(1)){
+            // AV1 5.5.3. Presentation times in AVIS come from the track.
+            if(!b.get(32)||!b.get(32))throw std::runtime_error("AV1 timing scale");
+            const unsigned equal=b.get(1);
+            if(equal){
+                unsigned zeros=0;
+                while(zeros<32&&!b.get(1))++zeros;
+                if(zeros==32)throw std::runtime_error("AV1 equal picture interval");
+                b.get(zeros);
+            }
+            if(b.get(1)){
+                delay_bits=b.get(5)+1;
+                if(!b.get(32))throw std::runtime_error("AV1 decoding tick");
+                s.removal_bits=b.get(5)+1;
+                const auto presentation=b.get(5)+1;
+                if(!equal)s.presentation_bits=presentation;
+            }
+        }
         const bool delay=b.get(1)!=0;
         const auto extra=b.get(5);
-        if(extra>3||(extra&&delay))throw Av1SequenceUnsupported("AV1 multiple operating points deferred");
-        // Nested spatial operating points, with a single temporal layer.
-        // Operating point zero describes the complete image.
+        if(extra && delay_bits)throw Av1SequenceUnsupported("AV1 layered decoder models");
         for(unsigned i=0;i<=extra;++i){
-            auto mask=b.get(12);
-            unsigned expected=extra?(((1u<<(extra+1-i))-1)<<8)|1u:0;
-            if(mask!=expected)throw Av1SequenceUnsupported("AV1 layer selection deferred");
+            const unsigned mask=b.get(12);
+            if((mask||extra) && ((mask&0x101)!=0x101 || (i && (mask&~s.operating_mask))))
+                throw Av1SequenceUnsupported("AV1 operating point does not include base layer");
             unsigned level=b.get(5),tier=level>7?b.get(1):0;
-            if(!i){s.level=level;s.tier=tier;}
+            if(!i){s.level=level;s.tier=tier;s.operating_mask=mask;}
+            if(delay_bits && b.get(1)){
+                s.model_present=1;
+                b.get(delay_bits);b.get(delay_bits);b.get(1);
+            }
+            if(delay&&b.get(1)){
+                const auto initial=b.get(4);
+                if(!i){s.initial_delay_present=1;s.initial_delay_minus_one=initial;}
+            }
         }
-        if(delay&&b.get(1)){s.initial_delay_present=1;s.initial_delay_minus_one=b.get(4);}
     }
     s.width_bits=b.get(4)+1;s.height_bits=b.get(4)+1;
     s.max_width=b.get(s.width_bits)+1;s.max_height=b.get(s.height_bits)+1;

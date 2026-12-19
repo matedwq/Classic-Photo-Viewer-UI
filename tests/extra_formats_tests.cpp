@@ -33,6 +33,24 @@ static char *pic[] = {
                <path d="M0,0 h1v1H0Z"/></g></svg>)svg"),{0,0,0,0,0,0,255,255});
     expect(text("<svg width='1' height='1'><image width='1' height='1' href='data:image/png;base64,"
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'/></svg>"),red);
+    expect(text("<svg width='2' height='1'><defs><mask id='m'><rect width='2' height='1' fill='white'/>"
+                "<rect width='1' height='1'/></mask></defs><g mask='url(#m)'><rect width='2' height='1' fill='red'/></g></svg>"),
+           {0,0,0,0,0,0,255,255});
+    expect(text("<svg width='2' height='1'><mask id='z' mask-type='alpha'><rect width='1' height='1' opacity='.5'/></mask>"
+                "<rect width='2' height='1' mask='url(#z)' fill='red'/></svg>"),{0,0,255,128,0,0,0,0});
+    expect(text("<svg width='2' height='1'><filter id='f'><feOffset dx='1' result='r'/><feMerge>"
+                "<feMergeNode in='SourceGraphic'/><feMergeNode in='r'/></feMerge></filter>"
+                "<rect width='1' height='1' filter='url(#f)' fill='red'/></svg>"),{0,0,255,255,0,0,255,255});
+    expect(text("<svg width='1' height='1'><filter id='f'><feColorMatrix type='saturate' values='0'/></filter>"
+                "<rect width='1' height='1' filter='url(#f)' fill='red'/></svg>"),{54,54,54,255});
+    auto blurred=text("<svg width='128' height='64'><filter id='f'><feGaussianBlur stdDeviation='4'/></filter>"
+                      "<rect x='32' width='64' height='64' filter='url(#f)' fill='red'/></svg>");
+    for(unsigned width:{128u,32u}){
+        auto im=cpv::decode_extra(blurred,width);
+        auto i=4*(width/4*width+width/4);
+        if(im.width!=width||im.pixels[i+2]!=255||!im.pixels[i+3]||im.pixels[i+3]==255)
+            throw std::runtime_error("SVG premultiplied blur");
+    }
     V svgz{31,139,8,0,0,0,0,0,2,3,179,41,46,75,87,40,203,76,45,119,202,175,176,85,55,80,48,80,48,84,48,84,183,179,41,74,77,46,81,40,207,76,41,201,176,85,55,84,87,200,72,205,76,207,40,1,51,211,50,115,114,108,213,139,82,83,212,245,237,108,244,129,218,237,0,217,107,14,136,68,0,0,0};
     expect(svgz,red);
     svgz[svgz.size()-8]^=1;
@@ -71,7 +89,8 @@ static char *pic[] = {
     auto small=cpv::decode_extra(shape,32);
     if(small.width!=32||small.height!=16||small.pixels[2]!=255||small.pixels[3]!=128)
         throw std::runtime_error("SVG direct thumbnail");
-    for(const auto& invalid:{"<svg><script/></svg>","<svg><use id='a' href='#a'/></svg>",
+    for(const auto& invalid:{"<svg><rect filter='url(http://invalid)'/></svg>",
+                             "<svg><mask id='m'><g mask='url(#m)'/></mask><g mask='url(#m)'/></svg>","<svg><script/></svg>","<svg><use id='a' href='#a'/></svg>",
                              "<svg><use href='remote.svg#id'/></svg>","<svg><g clip-path='url(#missing)'/></svg>","<svg><g></svg>","<svg><image href='local'/></svg>",
                              "<svg><path d='M0 0L'/></svg>","<svg><path d='Z'/></svg>"}){
         try{(void)cpv::decode_image(text(invalid));}catch(const std::runtime_error&){continue;}

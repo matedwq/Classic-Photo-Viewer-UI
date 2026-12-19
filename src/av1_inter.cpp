@@ -14,7 +14,7 @@ struct Bits {
     Bytes b;
     size_t offset{};
     unsigned read(unsigned n = 1) {
-        require(n <= 16 && offset + n <= b.size() * 8, "AV1 truncated prediction header");
+        require(n <= 32 && offset + n <= b.size() * 8, "AV1 truncated prediction header");
         unsigned x = 0;
         while (n--) {
             x = 2 * x + ((b[offset / 8] >> (7 - offset % 8)) & 1);
@@ -1268,22 +1268,26 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
     for (size_t u = 0; u < units.size(); ++u) {
         const auto &o = units[u];
         auto payload = bytes.subspan(o.payload_offset, o.payload_size);
-        require(!o.temporal_id && (!o.spatial_id || layered), "AV1 temporal layer");
+        require((!o.spatial_id || layered) && (!o.temporal_id || !layered), "AV1 invalid layer");
         if (o.type == 1) {
-            require(payload.size() <= 65536 && !need_key, "AV1 invalid header");
+            require(!o.temporal_id && !o.spatial_id && payload.size() <= 65536 && !need_key, "AV1 invalid header");
             header_.assign(bytes.begin() + o.offset, bytes.begin() + o.payload_offset + o.payload_size);
             need_key = true;
             continue;
         }
-        if (o.type == 2 || o.type == 15)
+        if (o.type == 2 || o.type == 15 || o.type == 5)
             continue;
         require(!header_.empty() && (o.type == 6 || o.type == 3), "AV1 missing sequence or unsupported unit");
         const auto seq = parse_av1_obus(header_).front();
         auto s = parse_av1_sequence(Bytes(header_).subspan(seq.payload_offset));
         require(!s.reduced, "AV1 video sequence flags");
+        if(s.operating_mask)
+            require((s.operating_mask & (1u << o.temporal_id)) &&
+                    (s.operating_mask & (256u << o.spatial_id)), "AV1 layer outside operating point");
         Bits bits{payload};
         if (bits.read()) {
             const auto slot = bits.read(3);
+            bits.read(s.presentation_bits);
             require(!need_key && !output && slots_[slot] && slots_[slot]->showable && o.type == 3,
                     "AV1 invalid show-existing reference");
             if (s.frame_id_present)
@@ -1295,14 +1299,12 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
             output = slots_[slot];
             continue;
         }
-        auto end = o.payload_offset + o.payload_size;
         if (o.type == 3) {
             require(u + 1 < units.size() && units[u + 1].type == 4, "AV1 missing tile group");
             while (u + 1 < units.size() && units[u + 1].type == 4) {
                 auto &group = units[++u];
                 require(group.temporal_id == o.temporal_id && group.spatial_id == o.spatial_id,
                         "AV1 tile layer mismatch");
-                end = group.payload_offset + group.payload_size;
             }
         }
         const auto type = bits.read(2);
@@ -1315,6 +1317,7 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
         } else {
             frame.inter = true;
             frame.show = bits.read();
+            if(frame.show)bits.read(s.presentation_bits);
             frame.showable = frame.show || bits.read();
             f.error_resilient=bits.read();
             f.disable_cdf = bits.read();
@@ -1325,6 +1328,7 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
             f.size_override=bits.read();
             f.order_hint = bits.read(s.order_hint_bits);
             frame.primary = f.error_resilient?7:bits.read(3);
+            if(s.removal_bits && bits.read() && s.model_present)bits.read(s.removal_bits);
             frame.refresh = bits.read(8);
             if (f.error_resilient && s.order_hint) {
                 for (auto &slot : slots_) {
@@ -1441,8 +1445,18 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
         require(pixels <= 4 * 1024 * 1024 && work_ <= 512 * 1024 * 1024, "AV1 video pixel budget");
         std::vector<std::uint8_t> data = header_;
         data.push_back(o.type==6?0x32:0x1a);
-        data.insert(data.end(), bytes.begin() + o.offset + 1 + o.extension,
-                    bytes.begin() + end);
+        // The inner decoder processes a single picture. Strip the
+        // validated layer extension from its header and each tile group.
+        data.insert(data.end(),bytes.begin()+o.offset+1+o.extension,
+                    bytes.begin()+o.payload_offset+o.payload_size);
+        if(o.type==3){
+            for(size_t k=(&o-units.data())+1;k<=u;++k){
+                const auto &group=units[k];
+                data.push_back(std::uint8_t(bytes[group.offset]&0xfbu));
+                data.insert(data.end(),bytes.begin()+group.offset+1+group.extension,
+                            bytes.begin()+group.payload_offset+group.payload_size);
+            }
+        }
         auto result = std::make_shared<Av1Picture>();
         if (frame.temporal)
             frame.project_field(s.order_hint_bits);

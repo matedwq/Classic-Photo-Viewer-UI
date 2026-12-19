@@ -74,7 +74,8 @@ Matrix display(const Camera& c){
     for(auto& x:result){x*=scale;verify(std::abs(x)<1e6);}
     return result;
 }
-std::uint8_t srgb(float value){
+using Transfer = std::array<std::uint8_t,16385>;
+const Transfer& standard_curve(){
     static const auto lut=[]{
         std::array<std::uint8_t,16385> a{};
         for(unsigned i=0;i<a.size();++i){
@@ -83,6 +84,9 @@ std::uint8_t srgb(float value){
         }
         return a;
     }();
+    return lut;
+}
+std::uint8_t srgb(float value,const Transfer& lut=standard_curve()){
     return lut[unsigned(std::clamp(value,0.f,1.f)*16384+.5f)];
 }
 using Pixel=std::array<float,3>;
@@ -346,9 +350,9 @@ static Matrix sensor_display(const Sensor& s){
     }
     return result;
 }
-// Fit only a global linear transform. Neither geometry nor detail is taken
+// Fit a global matrix and monotone display curve. Neither geometry nor detail is taken
 // from the reference. Reject a stale preview using held-out patches.
-static Matrix match_camera(const Sensor &s, const Image &guide, const Matrix &prior) {
+static Matrix match_camera(const Sensor &s, const Image &guide, const Matrix &prior, Transfer &curve) {
     const unsigned w = guide.width, h = guide.height;
     if (w < 64 || h < 48 || s.w < 128 || s.h < 96)
         return prior;
@@ -449,12 +453,61 @@ static Matrix match_camera(const Sensor &s, const Image &guide, const Matrix &pr
         before += error(patches[n], prior);
         after += error(patches[n], fit);
     }
-    return after < before * .97 && after < .12 * ((patches.size() + 3) / 4) ? fit : prior;
+    const auto matrix = after < before * .97 && after < .12 * ((patches.size()+3)/4) ? fit : prior;
+    // Estimate a single shared tone curve in display space. Regularize
+    // towards identity in poorly sampled regions and preserve both endpoints.
+    constexpr unsigned bins=16;
+    std::array<double,bins+1> residual{}, weight{}, knots{};
+    auto visit=[&](bool validation, auto sample) {
+        for(unsigned n=0;n<patches.size();++n) {
+            if((n%4==0)!=validation) continue;
+            auto rgb=apply3(matrix,patches[n].raw);
+            for(unsigned k=0;k<3;++k)
+                sample(srgb(float(rgb[k]))/255.,srgb(float(patches[n].target[k]))/255.);
+        }
+    };
+    visit(false,[&](double x,double y) {
+        if(x==0 || x==1) return;
+        const unsigned i=unsigned(x*bins);
+        for(unsigned k=i;k<=i+1;++k) {
+            const double w=(1-std::abs(x*bins-k))/std::max(1.,std::abs(x-y)*8);
+            residual[k]+=w*std::clamp(y-x,-.20,.20);
+            weight[k]+=w;
+        }
+    });
+    knots[bins]=1;
+    for(unsigned i=1;i<bins;++i){
+        double offset=(residual[i-1]+2*residual[i]+residual[i+1])/
+                      (24+weight[i-1]+2*weight[i]+weight[i+1]);
+        knots[i]=std::clamp(double(i)/bins+offset,knots[i-1]+.25/bins,1-.25*(bins-i)/bins);
+    }
+    auto mapped=[&](double v){
+        const auto i=std::min(unsigned(v*bins),bins-1);
+        return knots[i]+(knots[i+1]-knots[i])*(v*bins-i);
+    };
+    double baseline=0,corrected=0,bias=0,newBias=0;
+    visit(true,[&](double x,double y) {
+        bias+=x-y;newBias+=mapped(x)-y;
+        baseline+=std::abs(x-y);
+        corrected+=std::abs(mapped(x)-y);
+    });
+    const auto samples=3*((patches.size()+3)/4);
+    // Avoid a tonal change when the improvement is within quantization noise.
+    if(baseline-corrected>samples*2./255 && std::abs(newBias)<std::abs(bias) && corrected<baseline*.88 && corrected<.105*3*((patches.size()+3)/4)) {
+        for(unsigned i=0;i<curve.size();++i){
+            double x=double(i)/(curve.size()-1);
+            curve[i]=std::uint8_t(255*mapped(x<=.0031308?12.92*x:1.055*std::pow(x,1/2.4)-.055)+.5);
+        }
+    }
+    return matrix;
 }
 Image render(const Sensor &s, const Image *guide) {
     bool mono=!s.bayer&&s.channels==1;
     auto transform=mono?identity:(s.stacked_rgb||s.emerald_gain!=1)?sensor_display(s):display(s.camera);
-    if(guide&&(s.stacked_rgb||s.emerald_gain!=1))transform=match_camera(s,*guide,transform);
+    std::optional<Transfer> custom;
+    if(guide&&(s.stacked_rgb||s.emerald_gain!=1))
+        transform=match_camera(s,*guide,transform,custom.emplace(standard_curve()));
+    const auto &curve=custom?*custom:standard_curve();
     std::array<float,9> m{};
     for(unsigned i=0;i<9;++i)m[i]=static_cast<float>(transform[i]);
     float exposure=float(std::exp2(s.camera.exposure));
@@ -500,7 +553,7 @@ Image render(const Sensor &s, const Image *guide) {
                     }
                     v[2] = level(src[2]);
                     for (unsigned k = 0; k < 3; ++k)
-                        dst[2 - k] = srgb(m[k * 3] * v[0] + m[k * 3 + 1] * v[1] + m[k * 3 + 2] * v[2]);
+                        dst[2 - k] = srgb(m[k * 3] * v[0] + m[k * 3 + 1] * v[1] + m[k * 3 + 2] * v[2],curve);
                     dst[3] = 255;
                 }
                 continue;
@@ -514,7 +567,7 @@ Image render(const Sensor &s, const Image *guide) {
                 auto dst=out.pixels.data()+std::size_t(j)*s.w*4;
                 for(unsigned i=0;i<s.w;++i,dst+=4){
                     auto v=lines.bayer(s.x+i,y,a,b,d);
-                    for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2]);
+                    for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],curve);
                     dst[3]=255;
                 }
                 continue;
@@ -551,7 +604,7 @@ Image render(const Sensor &s, const Image *guide) {
                 unsigned t=(o==3||o==4||o==6||o==7)?height-1-j:j;
                 if(o>=5)std::swap(u,t);
                 auto p=out.pixels.data()+(std::size_t(t)*out.width+u)*4;
-                for(unsigned k=0;k<3;++k)p[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2]);
+                for(unsigned k=0;k<3;++k)p[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],curve);
                 p[3]=255;
             }
         }

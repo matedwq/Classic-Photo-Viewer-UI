@@ -21,9 +21,17 @@ Writer reduced(unsigned profile,unsigned depth,bool mono,unsigned sx,unsigned sy
     if(!mono)w.put(1,1);
     w.put(1,1);w.end();return w;
 }
-Writer ordinary(){
-    Writer w;w.put(0,3);w.put(0,1);w.put(0,1);w.put(0,1);w.put(1,1);
-    w.put(0,5);w.put(0,12);w.put(8,5);w.put(1,1);w.put(1,1);w.put(7,4);
+Writer ordinary(bool timed=false,bool model=false){
+    Writer w;w.put(0,3);w.put(0,1);w.put(0,1);w.put(timed||model,1);
+    if(timed){w.put(1,32);w.put(25,32);w.put(1,1);w.put(1,1);w.put(0,1);}
+    if(model){
+        w.put(1,32);w.put(60,32);w.put(0,1);w.put(1,1);
+        w.put(7,5);w.put(1,32);w.put(4,5);w.put(19,5);
+    }
+    w.put(1,1);w.put(timed,5);w.put(timed?0x103:0,12);w.put(8,5);w.put(1,1);
+    if(model){w.put(1,1);w.put(20,8);w.put(10,8);w.put(1,1);}
+    w.put(1,1);w.put(7,4);
+    if(timed){w.put(0x101,12);w.put(3,5);w.put(1,1);w.put(2,4);}
     w.put(7,4);w.put(5,4);w.put(129,8);w.put(47,6);
     w.put(1,1);w.put(3,4);w.put(2,3); // 5+3=8 frame ID bits
     w.put(0,1);w.put(1,1);w.put(1,1);
@@ -55,13 +63,17 @@ int main(){try{
     check(s.depth==8&&s.full_range&&s.sx&&s.sy&&s.chroma_position==1&&s.cdef&&s.restoration&&!s.film_grain);
     for(std::size_t i=0;i<w.data.size();++i)reject<std::runtime_error>(std::span<const std::uint8_t>(w.data).first(i));
     const std::uint8_t bad[]{0x08};reject<std::runtime_error>(bad);
-    const std::uint8_t timing[]{0x04};reject<cpv::Av1SequenceUnsupported>(timing);
+    const std::uint8_t timing[]{0x04};reject<std::runtime_error>(timing);
+    auto model=cpv::parse_av1_sequence(ordinary(false,true).data);
+    check(model.model_present && model.removal_bits==5 && model.presentation_bits==20);
+    auto timed=cpv::parse_av1_sequence(ordinary(true).data);
+    check(timed.operating_mask==0x103 && timed.initial_delay_minus_one==7 && timed.max_width==130);
     const std::uint8_t profile[]{0xe0};reject<cpv::Av1SequenceUnsupported>(profile);
     // Two operating points can now encode an independent spatial base.
-    // A count alone is a truncated header. Five remain out of scope.
+    // A count alone is a truncated header. Check longer truncated lists too.
     Writer truncated;truncated.put(0,7);truncated.put(1,5);
     reject<std::runtime_error>(truncated.data);
-    Writer op;op.put(0,7);op.put(4,5);reject<cpv::Av1SequenceUnsupported>(op.data);
+    Writer op;op.put(0,7);op.put(4,5);reject<std::runtime_error>(op.data);
     Writer invalidPair;invalidPair.put(0,7);invalidPair.put(1,5);invalidPair.put(0,12);
     reject<cpv::Av1SequenceUnsupported>(invalidPair.data);
     const std::uint8_t spatial[]{0x00,0x13,0x01,0x28,0x80,0x96,0x67,0xff,0xbf,0xdf,0xff,0x98,0x84};

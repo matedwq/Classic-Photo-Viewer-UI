@@ -75,6 +75,18 @@ void header_compatibility(const fs::path& path) {
     }
     auto original=unpack(thumbnail_jpeg_fixture::pairs[0].baseline);
     const auto dqt=original.find("\xff\xdb");
+    // Report 2 from the field: COM ends at offset 91, then two
+    // non-marker bytes precede DQT. No customer bytes are used.
+    check(dqt<87);
+    auto comment=original;
+    comment.insert(dqt,std::string("\xff\xfe\x00",3)+char(89-dqt)+std::string(87-dqt,'x')+"ab");
+    put(path,comment);
+    auto item=run(path);
+    check(item.opened==1 && !item.thumbnail_failures && !item.recovered);
+    check(item.text.contains("Offset: 91\r\nAfter: COM\r\nResumed at: DQT") &&
+          item.text.contains("Bytes skipped: 2") && item.text.contains("EOI: 1"));
+    check(cpv::decode_jpeg_for_display(bytes(comment)).image.pixels==cpv::decode_jpeg(bytes(original)).pixels);
+    check(cpv::decode_thumbnail(bytes(comment),5).bitmap.pixels==cpv::decode_thumbnail(bytes(original),5).bitmap.pixels);
     auto shorter=original;
     --shorter.at(5);
     put(path,shorter);

@@ -9,9 +9,10 @@ struct Av1Sequence {
     unsigned initial_delay_present{},initial_delay_minus_one{},frame_id_present{},delta_frame_id_length{},frame_id_length{};
     unsigned sb128{},filter_intra{},intra_edge_filter{},interintra{},masked_compound{},warped_motion{},dual_filter{},order_hint{},jnt_comp{},ref_frame_mvs{};
     unsigned screen_tools{2},integer_mv{2},order_hint_bits{},superres{},cdef{},restoration{};
+    unsigned operating_mask{}, presentation_bits{}, removal_bits{}, model_present{};
     unsigned depth{},mono{},color_description{},primaries{2},transfer{2},matrix{2},full_range{},sx{},sy{},chroma_position{},separate_uv_delta_q{},film_grain{};
 };
-// Single operating point (idc=0) or 0x301/0x101 base preview, no timing/decoder model. Both reduced and
+// Decode the complete first operating point. Read timing and per-point startup delays. Both reduced and
 // ordinary headers. Syntax only, not full AV1 conformance or frame admission.
 Av1Sequence parse_av1_sequence(std::span<const std::uint8_t> payload);
 }

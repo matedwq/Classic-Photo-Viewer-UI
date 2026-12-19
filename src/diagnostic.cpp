@@ -447,7 +447,7 @@ Report scan(const std::vector<fs::path>& inputs, Progress& progress) {
     s.out.exceptions(std::ios::badbit|std::ios::failbit);
     s.out<<"ClassicPhotoDiagnostic / report 2\r\nViewer core: ";
     for (auto c:version_text) if (c) s.out<<static_cast<char>(c);
-    s.out<<" + JPEG header compatibility test\r\nScope: first image and native thumbnail\r\n";
+    s.out<<"\r\nScope: first image and native thumbnail\r\n";
     for (const auto& p:inputs) {
         if (s.stop()) break;
         std::error_code ec;
