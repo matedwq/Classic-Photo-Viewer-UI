@@ -19,12 +19,15 @@ void expect(bool ok) {
 struct Bits {
     Bytes data;
     size_t pos{};
+    unsigned bit() {
+        expect(pos / 8 < data.size());
+        const auto at = pos++;
+        return (data[at / 8] >> (7 - at % 8)) & 1;
+    }
     unsigned get(unsigned n) {
+        if (n == 1)
+            return bit();
         expect(n <= 32 && pos + n <= 8 * data.size());
-        if (n == 1) {
-            const auto at = pos++;
-            return (data[at / 8] >> (7 - at % 8)) & 1;
-        }
         if (n <= 9 && pos / 8 + 1 < data.size()) {
             const auto i = pos / 8;
             const unsigned shift = 16 - unsigned(pos % 8) - n;
@@ -59,20 +62,20 @@ struct Model {
         int level = 0;
         int symbol = 0;
         if (short_codes) {
-            while (symbol < 5 && !stream.get(1))
+            while (symbol < 5 && !stream.bit())
                 ++symbol;
             if (symbol == 5)
-                symbol += stream.get(1);
+                symbol += stream.bit();
         } else {
             int start = stream.get(2);
             if (start)
                 symbol = start - 1;
-            else if (stream.get(1))
+            else if (stream.bit())
                 symbol = 3;
-            else if (stream.get(1))
+            else if (stream.bit())
                 symbol = 4;
             else
-                symbol = 5 + stream.get(1);
+                symbol = 5 + stream.bit();
         }
         score += (symbol == 0) - (symbol >= 2);
         if (symbol == 6) {
@@ -93,7 +96,7 @@ struct Model {
         int level = large ? magnitude(stream) : 0;
         expect(level < (1 << (22 - bits)));
         int v = (level << bits) + stream.get(bits);
-        return v && stream.get(1) ? -v : v;
+        return v && stream.bit() ? -v : v;
     }
     void update(int activity, bool adapt) {
         int delta = (activity - 70) >> 2;
@@ -131,7 +134,7 @@ using Macro = std::array<Block, 3>;
 template <size_t N> int symbol(Bits &bits, const unsigned (&words)[N]) {
     unsigned v = 1;
     for (int i = 0; i < 8; ++i) {
-        v = v * 2 + bits.get(1);
+        v = v * 2 + bits.bit();
         for (size_t j = 0; j < N; ++j)
             if (words[j] == v)
                 return int(j);
@@ -212,38 +215,38 @@ struct Codes {
         expect(maximum >= 1);
         if (maximum < 5) {
             int n = 1;
-            while (n < maximum && !bits.get(1))
+            while (n < maximum && !bits.bit())
                 ++n;
             return n;
         }
         int code = 0;
-        while (code < 3 && !bits.get(1))
+        while (code < 3 && !bits.bit())
             ++code;
         if (code == 3)
-            code += bits.get(1);
+            code += bits.bit();
         constexpr int start[]{1, 2, 3, 5, 7, 1, 2, 3, 5, 7, 1, 2, 3, 4, 5};
         constexpr int extra[]{0, 0, 1, 1, 3, 0, 0, 1, 1, 2, 0, 0, 0, 0, 1};
         code += maximum < 7 ? 10 : maximum < 11 ? 5 : 0;
         return start[code] + bits.get(extra[code]);
     }
     int read(Bits &bits, bool chroma, Block &out, Scan &scan, int start=1) {
-        constexpr unsigned firstCodes[5][12] = {{33, 65, 128, 129, 36, 10, 37, 3, 38, 17, 39, 11},
+        static constexpr unsigned firstCodes[5][12] = {{33, 65, 128, 129, 36, 10, 37, 3, 38, 17, 39, 11},
                                                 {18, 34, 64, 65, 19, 10, 35, 7, 11, 12, 33, 13},
                                                 {7, 9, 128, 129, 33, 10, 130, 11, 12, 13, 131, 17},
                                                 {9, 7, 128, 33, 34, 10, 129, 11, 35, 12, 65, 13},
                                                 {10, 3, 129, 17, 130, 11, 256, 18, 131, 19, 257, 33}};
         static constexpr Prefixes firstCodesTable(firstCodes);
-        constexpr int firstDelta[12][4] = {{1, 2, -1, 0},  {1, 2, 1, 1},  {1, -1, 0, 0},  {1, -1, 2, 1},
+        static constexpr int firstDelta[12][4] = {{1, 2, -1, 0},  {1, 2, 1, 1},  {1, -1, 0, 0},  {1, -1, 2, 1},
                                            {1, -1, 0, -2}, {0, 0, 0, 0},  {0, -2, 0, -1}, {-1, -1, 0, -1},
                                            {2, 0, -2, -2}, {1, 0, 0, -1}, {0, -2, 1, -2}, {0, -1, 1, -2}};
-        constexpr unsigned nextCodes[4][6] = {
+        static constexpr unsigned nextCodes[4][6] = {
             {3, 32, 9, 33, 5, 17}, {5, 16, 6, 17, 7, 9}, {16, 17, 5, 6, 7, 9}, {32, 33, 5, 3, 17, 9}};
         static constexpr Prefixes nextCodesTable(nextCodes);
-        constexpr int nextDelta[6][3] = {{-1, -2, -1}, {1, 0, -1}, {1, 0, 0}, {1, 2, 1}, {0, 0, -2}, {1, 0, 0}};
+        static constexpr int nextDelta[6][3] = {{-1, -2, -1}, {1, 0, -1}, {1, 0, 0}, {1, 2, 1}, {0, 0, -2}, {1, 0, 0}};
         int code = first[chroma].read(bits, firstCodes, firstCodesTable, firstDelta);
         int next = code >> 2, context = code & next & 1;
         auto level = [&](bool large) {
-            bool negative = bits.get(1);
+            bool negative = bits.bit();
             int value = large ? 1 + levels[context].magnitude(bits) : 1;
             return negative ? -value : value;
         };
@@ -264,13 +267,13 @@ struct Codes {
             if (pos < 14)
                 code = following[chroma][context].read(bits, nextCodes, nextCodesTable, nextDelta);
             else if (pos == 15)
-                code = bits.get(1);
-            else if (!bits.get(1))
+                code = bits.bit();
+            else if (!bits.bit())
                 code = 0;
-            else if (!bits.get(1))
+            else if (!bits.bit())
                 code = 2;
             else
-                code = 1 + 2 * bits.get(1);
+                code = 1 + 2 * bits.bit();
             next = code >> 1;
             context &= next;
             write(pos,level(code & 1));
@@ -289,18 +292,18 @@ struct Lowpass {
             scan.reset();
         int flags = 0;
         if (!rgb)
-            flags = b.get(1);
+            flags = b.bit();
         else if (zero <= 0 || all < 0) {
             if(sub){
-                while(flags<3&&b.get(1))++flags;
-            }else if (b.get(1)) {
-                flags = 2 + b.get(1) * 4;
-                if (flags == 2 && !b.get(1))
+                while(flags<3&&b.bit())++flags;
+            }else if (b.bit()) {
+                flags = 2 + b.bit() * 4;
+                if (flags == 2 && !b.bit())
                     flags = 1;
-                else if (flags == 6 && !b.get(1))
-                    flags = 4 + b.get(1);
+                else if (flags == 6 && !b.bit())
+                    flags = 4 + b.bit();
                 else
-                    flags += b.get(1);
+                    flags += b.bit();
             }
             if (all < zero)
                 flags = (sub?3:7) - flags;
@@ -331,7 +334,7 @@ struct Lowpass {
                             auto &v = output[ch][transpose[j]];
                             int extra = b.get(n);
                             expect(std::abs(v) < (1 << (22 - n)));
-                            bool neg = v < 0 || (!v && extra && b.get(1));
+                            bool neg = v < 0 || (!v && extra && b.bit());
                             v = ((std::abs(v) << n) + extra) * (neg ? -1 : 1);
                         }
                 break;
@@ -344,7 +347,7 @@ struct Lowpass {
                     int &coeff = output[k][(j % 4) * 4 + j / 4];
                     int extra = b.get(n);
                     expect(std::abs(coeff) < (1 << (22 - n)));
-                    bool neg = coeff < 0 || (!coeff && extra && b.get(1));
+                    bool neg = coeff < 0 || (!coeff && extra && b.bit());
                     coeff = ((std::abs(coeff) << n) + extra) * (neg ? -1 : 1);
                 }
         }
@@ -540,7 +543,7 @@ struct Highpass {
                         int p = (pos % 4) * 4 + pos / 4;
                         int &coeff = block[p];
                         int extra = n > trim ? int(flex.get(n - trim)) << trim : 0;
-                        bool neg = coeff < 0 || (!coeff && extra && flex.get(1));
+                        bool neg = coeff < 0 || (!coeff && extra && flex.bit());
                         expect(std::abs(coeff) < (1 << (22 - n)));
                         auto val = std::int64_t((std::abs(coeff) << n) + extra) * scale[k];
                         expect(val < (1 << 20));
@@ -683,15 +686,15 @@ template <int N,int H=N> void overlap(Tile *prev, Tile *cur, int columns, int ch
 }
 
 int flags(Bits &bits) {
-    if (bits.get(1))
-        return bits.get(1) ? 4 : 0;
-    if (bits.get(1))
-        return bits.get(1) ? 7 : 5;
-    if (bits.get(1))
+    if (bits.bit())
+        return bits.bit() ? 4 : 0;
+    if (bits.bit())
+        return bits.bit() ? 7 : 5;
+    if (bits.bit())
         return 1;
-    if (bits.get(1))
+    if (bits.bit())
         return 3;
-    return bits.get(1) ? 2 : 6;
+    return bits.bit() ? 2 : 6;
 }
 int multiplier(int q, bool scaled, bool y) {
     if (!q)
@@ -806,7 +809,7 @@ void block(Image &out, unsigned x, unsigned y, const Tile &grid, bool scaled, un
     for (unsigned j = 0; j < 16 / stride && y + j < out.height+top; ++j)
         for (unsigned i = 0; i < 16 / stride && x + i < out.width+left; ++i) {
             auto sample = [&](unsigned c) {
-                if (sub && c) {
+                if (!full8 && sub && c) {
                     unsigned u = i * stride, v = j * stride;
                     unsigned y = v >> (sub == 1);
                     // T.832 tables 180-181, vertical pass first. Preserve
@@ -970,7 +973,7 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
             expect(rgb ? (internal >= 1 && internal <= 3) : !internal);
             if (rgb && internal != 3)
                 sampling = internal;
-            scaled = bits.get(1);
+            scaled = bits.bit();
             bands = bits.get(4);
             expect(bands <= 3);
             auto &enc=encoding[plane];
@@ -985,7 +988,7 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
             }
             if(kind==2 || kind==3 || kind==6){shift=bits.get(8);expect(shift<depth);}
             if(kind==7){enc.mantissa=bits.get(8);enc.bias=bits.get(8);expect(enc.mantissa<=23);}
-            expect(bits.get(1));
+            expect(bits.bit());
             unsigned mode = rgb ? bits.get(2) : 0;
             expect(mode <= 2);
 
@@ -1118,7 +1121,7 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                                     }
                                     auto line = lineAt(plane, r) + (xs[tx] - xs[first]);
                                     unsigned sub = rgb ? sampling : 0;
-                                    int code = rgb ? flags(bits) : 4 * int(bits.get(1));
+                                    int code = rgb ? flags(bits) : 4 * int(bits.bit());
                                     Triple current{luma.decode(bits, code & 4), 0, 0};
                                     if (rgb) {
                                         current[1] = chroma.decode(bits, code & 2);
