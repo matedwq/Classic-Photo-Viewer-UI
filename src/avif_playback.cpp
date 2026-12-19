@@ -49,7 +49,7 @@ Track read_track(B bytes, B trak, B media, B mdat,unsigned movieScale) {
     auto scale = get(mdhd, mdhd[0] ? 20 : 12);
     require(scale != 0);
     auto elst = child(child(trak, "edts"), "elst");
-    struct Edit {std::uint64_t start,length;};
+    struct Edit {std::uint64_t start,length;unsigned rate=65536;};
     std::vector<Edit> edits;
     if (!elst.empty()) {
         unsigned count = get(elst, 4);
@@ -61,19 +61,24 @@ Track read_track(B bytes, B trak, B media, B mdat,unsigned movieScale) {
             unsigned offset = 8 + i * (field * 2 + 4);
             auto length = wideFields ? wide(elst, offset) : get(elst, offset);
             auto start = wideFields ? wide(elst, offset + field) : get(elst, offset + field);
-            require(length && length <= UINT64_MAX - segment && get(elst, offset + 2 * field) == 65536);
+            const unsigned rate=get(elst,offset+2*field);
+            require(length && length <= UINT64_MAX - segment && rate>=4096 && rate<=16*65536);
             segment += length;
             require(start <= (wideFields ? std::uint64_t(INT64_MAX) : INT32_MAX));
             // Media timestamps and movie durations have different scales.
             // Keep the usual complete, zero-origin track when mvhd is absent.
             if (!movieScale) {
-                require(!start && count == 1);
+                require(!start && count == 1 && rate==65536);
                 continue;
             }
             require(length <= (UINT64_MAX - movieScale / 2) / scale);
             auto ticks = (length * scale + movieScale / 2) / movieScale;
+            if(rate!=65536){
+                require(ticks <= (UINT64_MAX-32768)/rate);
+                ticks=(ticks*rate+32768)/65536;
+            }
             require(ticks && ticks <= UINT64_MAX - start);
-            edits.push_back({start, ticks});
+            edits.push_back({start, ticks,rate});
         }
         if (elst[3] & 1) {
             auto tkhd = child(trak, "tkhd");
@@ -117,9 +122,11 @@ Track read_track(B bytes, B trak, B media, B mdat,unsigned movieScale) {
     require(starts.size() == n + 1);
     if (edits.empty())
         edits.push_back({0, starts.back()});
-    std::uint64_t time = 0, previous = 0;
+    std::uint64_t previous = 0;
     for (auto edit : edits) {
         require(edit.start < starts.back());
+        std::uint64_t time=0;
+        const auto origin=previous;
         for (unsigned j = 0; j < n; ++j) {
             auto begin = std::max(edit.start, starts[j]);
             auto end = std::min(edit.start + edit.length, starts[j + 1]);
@@ -127,7 +134,7 @@ Track read_track(B bytes, B trak, B media, B mdat,unsigned movieScale) {
                 continue;
             require(track.order.size() < 1024);
             time += end - begin;
-            auto ms = (time * 1000 + scale / 2) / scale;
+            auto ms = origin + std::uint64_t(double(time)*65536000.0/(double(scale)*edit.rate)+.5);
             require(ms - previous <= 3600000);
             track.order.push_back(j);
             track.delays.push_back(std::max(1u, unsigned(ms - previous)));
@@ -164,7 +171,7 @@ Track read_track(B bytes, B trak, B media, B mdat,unsigned movieScale) {
 Av1NativeRaster key(B sample, const AvifImageInfo &info) {
     bool seq = false, frame = false;
     for (auto o : parse_av1_obus(sample)) {
-        require(o.type == 1 || o.type == 2 || o.type == 3 || o.type == 4 || o.type == 6 || o.type == 15);
+        require(o.type == 1 || o.type == 2 || o.type == 3 || o.type == 4 || o.type == 5 || o.type == 6 || o.type == 15);
         if (o.type == 1) {
             require(!seq);
             seq = true;

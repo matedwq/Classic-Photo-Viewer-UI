@@ -32,6 +32,7 @@ Av1FramePrefix parse_av1_frame_prefix(std::span<const std::uint8_t> payload,cons
         if(f.show_existing)throw Av1FrameUnsupported("AV1 show-existing frame needs reference state");
         f.frame_type=bits.take(2);
         f.show_frame=bits.take(1);
+        if(f.show_frame)bits.take(seq.presentation_bits);
         if(f.frame_type!=0||!f.show_frame)throw Av1FrameUnsupported("AV1 only displayed keyframe prefix");
     }
     // Error resilient mode and refresh all references are implicit for shown keyframes.
@@ -42,6 +43,7 @@ Av1FramePrefix parse_av1_frame_prefix(std::span<const std::uint8_t> payload,cons
     if(seq.frame_id_present)f.current_frame_id=bits.take(seq.frame_id_length);
     if(!seq.reduced)f.size_override=bits.take(1);
     f.order_hint=bits.take(seq.order_hint_bits);
+    if(seq.removal_bits && bits.take(1) && seq.model_present)bits.take(seq.removal_bits);
     f.upscaled_width=f.size_override?bits.take(seq.width_bits)+1:seq.max_width;
     f.height=f.size_override?bits.take(seq.height_bits)+1:seq.max_height;
     if(f.upscaled_width>seq.max_width||f.height>seq.max_height)throw std::runtime_error("AV1 frame exceeds sequence dimensions");

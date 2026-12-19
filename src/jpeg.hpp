@@ -5,6 +5,39 @@ namespace cpv {
 // Grayscale, RGB/YCbCr, Adobe CMYK/YCCK and named non-Adobe CMYK.
 // Returns top-down opaque BGRA; unsupported or malformed input throws.
 Image decode_jpeg(std::span<const std::uint8_t> bytes);
+// Standalone JPEG readers can skip a bounded gap *between* header markers.
+// Always stop on the first real marker: don't search past a second SOI,
+// through segment payloads, or into entropy data. Strict codecs never call this.
+struct JpegHeaderGaps {
+    static constexpr std::size_t limit = 65536;
+    std::size_t skipped{};
+    bool align(std::span<const std::uint8_t> bytes, std::size_t& pos) noexcept {
+        if (skipped>limit || pos>=bytes.size()) return false;
+        const auto start=pos;
+        auto p=start;
+        while (p<bytes.size() && p-start<=limit-skipped) {
+            if (bytes[p]!=0xff) {++p;continue;}
+            const auto marker=p;
+            while (p<bytes.size() && bytes[p]==0xff) ++p;
+            if (p==bytes.size()) break;
+            const unsigned code=bytes[p++];
+            // Some writers leave stuffed zeroes or stray restart markers in
+            // header padding. Restart markers within scans are checked separately.
+            if (!code || (code>=0xd0 && code<=0xd7)) continue;
+            if (marker!=start) {
+                const bool segment=code==0xc0 || code==0xc1 || code==0xc2 || code==0xc4 ||
+                    code==0xda || code==0xdb || code==0xdd || (code>=0xe0 && code<=0xef) || code==0xfe;
+                if (!segment || bytes.size()-p<2) return false;
+                const unsigned length=unsigned(bytes[p])*256+bytes[p+1];
+                if (length<2 || length>bytes.size()-p) return false;
+                skipped+=marker-start;
+                pos=marker;
+            }
+            return true;
+        }
+        return false;
+    }
+};
 // Standalone viewing and shell thumbnails may show intact rows or a
 // progressive image with a complete DC pass. Reduction uses the same
 // denominators as decode_jpeg_reduced. Embedded streams remain strict.

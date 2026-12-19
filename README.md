@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.1.3
+# Classic Photo Viewer UI 0.1.4
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -12,6 +12,24 @@ BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported still HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
 
+### Changes in 0.1.4
+
+- Standalone JPEG display and thumbnail extraction tolerate up to 64 KiB of
+  padding between header segments before the first scan. Embedded JPEG
+  streams remain strict. Reduced IDCT uses fixed-size kernels.
+- AV1 accepts additional timing headers and operating points. Predictive AVIS
+  handles temporal IDs and positive media edit rates from 1/16 through 16.
+- JPEG XR adds fixed-point, half and single precision grayscale and RGB
+  samples, selected alpha layouts and shifted chroma interpolation. The
+  viewer displays linear values through an 8-bit sRGB transfer curve.
+- SVG and SVGZ add local luminance and alpha masks, Gaussian blur approximation,
+  drop shadows, offsets, color matrices, flood, merge and selected compositing.
+  Effects use the requested raster size. Filter regions, color interpolation
+  and object bounds are approximate. External resources and scripts remain disabled.
+- Sony SRF and Sigma X3F can fit a monotone tone curve on top of the camera
+  matrix. Held-out samples must show a meaningful improvement. Full resolution
+  still comes from the sensor. Preview reads and allocations have been reduced.
+
 ### Changes in 0.1.3
 
 - Large AVIS timelines retain the compressed source, reference pictures and a single
@@ -21,7 +39,7 @@ Format detection uses the input signature, independently of the filename.
   converted to 8-bit display, selected subsampled streams and soft tile boundaries.
 - SVG/SVGZ adds local use instances, shape clipping in user space, class and ID
   rules, focal radial gradients, repeating or reflecting gradients and alignment.
-  Scripts, remote resources, general text shaping, masks and filters remain unavailable.
+  At this stage scripts, remote resources, general text shaping, masks and filters were unavailable.
 - On supported SRF and X3F cameras, small previews can calibrate a global color
   matrix. Full-resolution details come from the sensor. Color and exposure remain
   approximate. A separate reduced decoding path accelerates Explorer thumbnails.
@@ -67,7 +85,7 @@ previews, size-specific SVG rasterization and indexed JPEG XR bands.
 | SVG, SVGZ | Shapes, paths, transforms, flat paint and the subset described above. Stroke caps, joins and group opacity are approximate. |
 | FITS, FIT, FTS | Uncompressed primary arrays, grayscale or three planes. 8/16/32/64-bit integer and 32/64-bit float. Min/max display stretch. |
 | XBM, XPM | X bitmap and XPM2/3 pixmaps with hexadecimal colors, transparency and selected names. |
-| JXR, WDP, HDP | JPEG XR, 8/16-bit grayscale or RGB. DC, LP, HP and flexbits. Spatial and indexed frequency ordering, all three overlap modes and uniform quantizers. 4:4:4, co-sited 4:2:0 and 4:2:2, including selected soft tiles. Floating-point and CMYK input remain unsupported. Interleaved alpha requires matching bands. For indexed streams large enough for the requested thumbnail, read only DC or DC plus LP at 1/16 or 1/4 size. |
+| JXR, WDP, HDP | JPEG XR, 8/16-bit grayscale or RGB. DC, LP, HP and flexbits. Spatial and indexed frequency ordering, all three overlap modes and uniform quantizers. 4:4:4, shifted or co-sited 4:2:0 and 4:2:2, including selected soft tiles. Additional linear fixed-point and float profiles are supported within coefficient bounds. CMYK is unsupported. For indexed streams large enough for the requested thumbnail, read only DC or DC plus LP at 1/16 or 1/4 size. |
 
 These additions cover selected variants. No system image codec or external
 converter is needed. HEIF and AVIF editing and re-encoding are out of scope.
@@ -359,7 +377,7 @@ The viewer plays supported nonfragmented AVIS tracks with synchronized
 alpha, reference frames, compound prediction, overlapped motion compensation
 and local warp. It ignores audio and depth tracks. Limits include 1,024
 samples, 512 Mi pixels of playback work and 4 Mi pixels per predictive
-frame. Unsupported cases include multiple temporal layers, rate-changing edits,
+frame. Unsupported cases include layered decoder models, reverse media edits,
 fragmented tracks and arbitrary layer graphs. If only a poster or the base layer can be decoded, the viewer
 labels that representation in the title.
 

@@ -147,9 +147,11 @@ ExifInfo exif_info(View bytes,const ThumbnailLimits& limits,bool preview){
 struct JpegHeader {bool standalone{};unsigned width{},height{},scans{},orientation=1;View preview;unsigned preview_orientation=1;};
 JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone){
     if(!starts(bytes,{255,216}))invalid("Thumbnail JPEG SOI");
+    JpegHeaderGaps gaps;
     JpegHeader result;result.standalone=standalone;std::size_t p=2;bool have_exif=false,done=false;unsigned segments=0;
     while(p<bytes.size()){
         if(++segments>limits.metadata_entries)budget("Thumbnail JPEG marker budget");
+        if(standalone && !result.scans && !gaps.align(bytes,p))invalid("Thumbnail JPEG marker");
         if(bytes[p++]!=255)invalid("Thumbnail JPEG marker");
         while(p<bytes.size()&&bytes[p]==255)++p;
         if(p==bytes.size())invalid("Thumbnail JPEG marker end");
@@ -183,7 +185,9 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone)
         if(marker==0xda){
             if(!result.width||++result.scans>512)invalid("Thumbnail JPEG scan count");
             while(p<bytes.size()){
-                if(bytes[p]!=255){++p;continue;}
+                auto mark=static_cast<const std::uint8_t*>(std::memchr(bytes.data()+p,255,bytes.size()-p));
+                if(!mark){p=bytes.size();break;}
+                p=std::size_t(mark-bytes.data());
                 const auto start=p++;
                 while(p<bytes.size()&&bytes[p]==255)++p;
                 if(p==bytes.size()){

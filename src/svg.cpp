@@ -278,7 +278,7 @@ struct Style {
     Color fill{0, 0, 0, 255}, stroke{}, ink{0, 0, 0, 255};
     double width = 1, opacity = 1, fill_alpha = 1, stroke_alpha = 1;
     double dash{},offset{};
-    bool even = false, hidden = false;
+    bool even = false, hidden = false, normalized = false;
     void set(const Attributes &a) {
         matrix.transform(a.get("transform"));
         if (auto c = a.get("color"); !c.empty())
@@ -306,8 +306,6 @@ struct Style {
             dash=number(pattern);need(dash>=.01&&pattern.empty());
             offset=a.value("stroke-dashoffset");
         }
-        for (auto key : {"mask", "filter"})
-            need(a.get(key, "none") == "none");
     }
 };
 using Line = std::vector<Point>;
@@ -688,7 +686,8 @@ Attributes attributes(S& input,bool& leaf){
 struct Definitions {
     std::map<S, S> nodes;
     explicit Definitions(S input) {
-        if (input.find("<use") == S::npos && input.find("<clipPath") == S::npos)
+        if (input.find("<use") == S::npos && input.find("<clipPath") == S::npos &&
+            input.find("<mask") == S::npos && input.find("<filter") == S::npos)
             return;
         struct Open {
             S tag, id, start;
@@ -744,6 +743,249 @@ struct Definitions {
         need(it != nodes.end());
         return it->second;
     }
+};
+// Local filter chains operate in the output raster, including when Explorer
+// requests a thumbnail. Keep straight BGRA between operations and accumulate
+// premultiplied samples during blur to avoid dark transparent fringes.
+using Surface = std::vector<Byte>;
+struct Region {
+    int x, y, w, h;
+    static Region bounds(const Image &im) {
+        int x=im.width,y=im.height,r=0,b=0;
+        for(int j=0;j<int(im.height);++j)
+            for(int i=0;i<int(im.width);++i)
+                if(im.pixels[4*(j*im.width+i)+3]){
+                    x=std::min(x,i);y=std::min(y,j);r=std::max(r,i+1);b=j+1;
+                }
+        return {x,y,std::max(0,r-x),std::max(0,b-y)};
+    }
+    void crop(Canvas &canvas,const Attributes &a,S key,Matrix m,Surface &pixels) const {
+        auto units=a.get(key,"objectBoundingBox");
+        bool relative=units=="objectBoundingBox";
+        if(relative)m={double(w),0,0,double(h),double(x),double(y)};
+        else need(units=="userSpaceOnUse");
+        auto value=[&](S field,S fallback,double span){
+            auto v=a.get(field,fallback);
+            if(v.ends_with("%"))return Gradient::fraction(v)*(relative?1.:span);
+            return length(v);
+        };
+        double left=value("x","-10%",canvas.viewWidth),top=value("y","-10%",canvas.viewHeight);
+        double width=value("width","120%",canvas.viewWidth),height=value("height","120%",canvas.viewHeight);
+        need(width>=0 && height>=0);
+        auto &im=canvas.im;
+        const double det=m.a*m.d-m.b*m.c;
+        if(!det || !width || !height){
+            std::fill(pixels.begin(),pixels.end(),0);
+            return;
+        }
+        for(unsigned j=0;j<im.height;++j)
+            for(unsigned i=0;i<im.width;++i){
+                const auto p=4*(j*im.width+i);
+                if(!pixels[p+3])continue;
+                double u=i+.5-m.e,v=j+.5-m.f;
+                double dx=(m.d*u-m.c*v)/det-left,dy=(m.a*v-m.b*u)/det-top;
+                if(dx<0 || dy<0 || dx>=width || dy>=height)pixels[p+3]=0;
+            }
+    }
+};
+void composite(Surface &dst,const Surface &src) {
+    for(size_t i=0;i<src.size();i+=4){
+        unsigned a=src[i+3];
+        if(!a)continue;
+        const unsigned t=dst[i+3]*(255-a),sum=a*255+t;
+        for(unsigned k=0;k<3;++k)
+            dst[i+k]=Byte((src[i+k]*a*255+dst[i+k]*t+sum/2)/sum);
+        dst[i+3]=Byte((sum+127)/255);
+    }
+}
+S local_effect(Canvas &canvas,const Definitions &defs,S ref,S tag,Attributes &a){
+    need(take(ref,"url(") && ref.ends_with(")"));
+    auto xml=defs.find(clean(ref.substr(0,ref.size()-1)));
+    canvas.charge(xml.size());
+    need(take(xml,"<") && name(xml)==tag);
+    bool leaf=false;
+    a=attributes(xml,leaf);
+    a.style();
+    if(leaf)return {};
+    size_t end=xml.rfind("</");
+    need(end!=S::npos);
+    return xml.substr(0,end);
+}
+void blur_axis(Surface &pixels, unsigned w,unsigned h,bool vertical,double sigma){
+    if(sigma<.01)return;
+    need(sigma<=4096);
+    const unsigned stride=vertical?w:1, count=vertical?h:w, lanes=vertical?w:h;
+    std::vector<Byte> line(4*count);
+    // Three separable box passes, choosing the two nearest odd widths
+    // to match the requested Gaussian variance.
+    const int r=int((std::sqrt(4*sigma*sigma+1)-1)/2);
+    const int larger=int(std::round(1.5*(sigma*sigma/(r+1)-r)));
+    for(int pass=0;pass<3;++pass){
+        const int radius=r+(pass<larger);
+        if(!radius)continue;
+        for(unsigned lane=0;lane<lanes;++lane){
+            auto p=pixels.data()+4*lane*(vertical?1:w);
+            int sum[4]{};
+            auto add=[&](int pos,int sign){
+                if(unsigned(pos)>=count)return;
+                const auto q=p+4*pos*stride;
+                int alpha=q[3]*sign;
+                sum[3]+=alpha;
+                for(unsigned k=0;k<3;++k)sum[k]+=alpha*q[k];
+            };
+            for(int k=0;k<radius && k<int(count);++k)add(k,1);
+            for(int i=0;i<int(count);++i){
+                add(i+radius,1);
+                auto q=line.data()+i*4;
+                q[3]=Byte((sum[3]+radius)/(2*radius+1));
+                for(unsigned k=0;k<3;++k)q[k]=q[3]?Byte((sum[k]+sum[3]/2)/sum[3]):0;
+                add(i-radius,-1);
+            }
+            for(unsigned i=0;i<count;++i)std::copy_n(line.data()+i*4,4,p+i*4*stride);
+        }
+    }
+}
+void filter_layer(Canvas &canvas,const Definitions &defs,S ref,Matrix m) {
+    Attributes root;
+    auto xml=local_effect(canvas,defs,ref,"filter",root);
+    Image &im=canvas.im;
+    const auto w=im.width,h=im.height;
+    const auto size=im.pixels.size();
+    const auto pixels=size/4;
+    need(size<=64*1024*1024);
+    auto bounds=Region::bounds(im);
+    const auto original=m;
+    auto units=root.get("primitiveUnits","userSpaceOnUse");
+    if(units=="objectBoundingBox")m={double(bounds.w),0,0,double(bounds.h),0,0};
+    else need(units=="userSpaceOnUse");
+    std::map<S,Surface> saved;
+    Surface source=im.pixels;
+    auto input=[&](S id)->const Surface& {
+        if(id.empty())return im.pixels;
+        if(id=="SourceGraphic")return source;
+        if(id=="SourceAlpha" && !saved.contains(id)){
+            auto &alpha=saved[id];
+            alpha.resize(size);
+            for(size_t i=3;i<size;i+=4)alpha[i]=source[i];
+        }
+        auto it=saved.find(id);
+        need(it!=saved.end());
+        return it->second;
+    };
+    unsigned count=0;
+    for(;;){
+        trim(xml);
+        if(xml.empty())break;
+        if(take(xml,"<!--")){until(xml,"-->");continue;}
+        need(take(xml,"<") && ++count<=32);
+        S tag=name(xml);
+        bool leaf=false;
+        auto a=attributes(xml,leaf);
+        a.style();
+        canvas.charge(pixels*2);
+        Surface result=input(a.get("in"));
+        const bool shadow=tag=="feDropShadow";
+        if(shadow||tag=="feGaussianBlur"){
+            auto deviation=a.get("stdDeviation",shadow?"2":"0");
+            double x=number(deviation),y=deviation.empty()?x:number(deviation);
+            need(x>=0 && y>=0 && deviation.empty() && a.get("edgeMode","none")=="none");
+            canvas.charge(6*pixels);
+            blur_axis(result,w,h,false,std::hypot(m.a*x,m.c*y));
+            blur_axis(result,w,h,true,std::hypot(m.b*x,m.d*y));
+        }
+        if(shadow || tag=="feOffset"){
+            auto dx=a.value("dx",shadow?2:0), dy=a.value("dy",shadow?2:0);
+            int x=int(std::round(std::clamp(m.a*dx+m.c*dy,-double(w),double(w))));
+            int y=int(std::round(std::clamp(m.b*dx+m.d*dy,-double(h),double(h))));
+            Surface moved(size);
+            for(int j=std::max(0,-y);j<int(h)-std::max(y,0);++j)
+                std::copy_n(result.data()+4*(j*w+std::max(0,-x)),4*(w-std::abs(x)),
+                            moved.data()+4*((j+y)*w+std::max(0,x)));
+            result.swap(moved);
+        }
+        if(shadow||tag=="feFlood"){
+            auto c=color(a.get("flood-color","black"));
+            double a0=std::clamp(a.value("flood-opacity",1),0.,1.)*c[3];
+            for(size_t i=0;i<size;i+=4){
+                for(unsigned k=0;k<3;++k)result[i+k]=Byte(c[k]);
+                result[i+3]=Byte(a0*(shadow?result[i+3]/255.:1.)+.5);
+            }
+            if(shadow)composite(result,input(a.get("in")));
+        }else if(tag=="feColorMatrix"){
+            std::array<double,20> mat{};
+            auto values=a.get("values");
+            auto type=a.get("type","matrix");
+            if(type=="matrix"){
+                if(values.empty())mat[0]=mat[6]=mat[12]=mat[18]=1;
+                else for(auto &v:mat)v=number(values);
+            }else if(type=="luminanceToAlpha"){
+                mat[15]=.2126;mat[16]=.7152;mat[17]=.0722;
+            }else{
+                need(type=="saturate");
+                double sat=values.empty()?1:number(values);
+                constexpr double luma[]={.213,.715,.072};
+                for(unsigned i=0;i<3;++i)
+                    for(unsigned j=0;j<3;++j)mat[5*i+j]=(1-sat)*luma[j]+(i==j?sat:0);
+                mat[18]=1;
+            }
+            need(values.empty());
+            for(size_t j=0;j<size;j+=4){
+                double v[]={double(result[j+2]),double(result[j+1]),double(result[j]),double(result[j+3]),255.};
+                for(unsigned i=0;i<4;++i){
+                    double t=0;
+                    for(unsigned k=0;k<5;++k)t+=v[k]*mat[5*i+k];
+                    result[j+(i==3?3:2-i)]=Byte(std::clamp(t,0.,255.)+.5);
+                }
+            }
+        }else if(tag=="feComposite" || tag=="feBlend"){
+            auto op=a.get("operator","over");
+            need(a.get("mode","normal")=="normal");
+            auto &second=input(a.get("in2","SourceGraphic"));
+            if(op=="over"){
+                Surface back=second;
+                composite(back,result);
+                result.swap(back);
+            }else{
+                need(op=="in" || op=="out");
+                for(size_t j=3;j<size;j+=4)
+                    result[j]=Byte((result[j]*(op=="in"?second[j]:255-second[j])+127)/255);
+            }
+        }else if(tag=="feMerge"){
+            need(!leaf);
+            std::fill(result.begin(),result.end(),0);
+            for(;;){
+                trim(xml);
+                if(!xml.starts_with("<feMergeNode"))break;
+                xml.remove_prefix(12);
+                bool simple=false;
+                auto entry=attributes(xml,simple);
+                canvas.charge(pixels);
+                composite(result,input(entry.get("in")));
+                if(!simple){trim(xml);need(take(xml,"</feMergeNode>"));}
+            }
+        }else need(tag=="feGaussianBlur" || tag=="feOffset");
+        if(!leaf){
+            trim(xml);
+            need(take(xml,"</") && name(xml)==tag);
+            trim(xml);need(take(xml,">"));
+        }
+        if(auto id=a.get("result");!id.empty()){
+            need(saved.size()<8 && (saved.size()+1)*size<=96*1024*1024 && !id.starts_with("Source"));
+            saved[id]=result;
+        }
+        im.pixels.swap(result);
+    }
+    bounds.crop(canvas,root,"filterUnits",original,im.pixels);
+}
+struct Effect {
+    S mask,filter;
+    Surface background,subject;
+    Matrix matrix;
+    double opacity{};
+    bool alpha{};
+    Attributes maskRegion;
+    Region bounds{};
+    std::shared_ptr<const Surface> clip;
 };
 void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned &vertices) {
     need(take(ref, "url(") && ref.ends_with(")"));
@@ -1147,6 +1389,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
     struct Node {
         S tag;
         Style style;
+        std::unique_ptr<Effect> effect{};
     };
     std::vector<Node> stack;
     Definitions defs(output?input:S{});
@@ -1157,6 +1400,61 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
     Image dummy;
     Canvas canvas{output ? *output : dummy,{}};
     Gradient* activeGradient=nullptr;
+    std::uint64_t layerBytes=0;
+    auto close=[&](){
+        auto fx=std::move(stack.back().effect);
+        stack.pop_back();
+        if(!fx)return;
+        auto &im=canvas.im;
+        const auto bytes=im.pixels.size();
+        if(!fx->filter.empty())filter_layer(canvas,defs,fx->filter,fx->matrix);
+        if(!fx->mask.empty()){
+            // Run the mask through the same renderer and work limits as
+            // the subject. Only local references may enter the stack.
+            need(instances.size()<16 && layerBytes+bytes<=192*1024*1024);
+            Attributes attr;
+            auto xml=local_effect(canvas,defs,fx->mask,"mask",attr);
+            fx->mask=fx->filter={};
+            auto mode=attr.get("mask-type","luminance");
+            need(mode=="alpha"||mode=="luminance");
+            fx->alpha=mode=="alpha";
+            fx->bounds=Region::bounds(im);
+            fx->maskRegion=attr;
+            Style mask;
+            mask.matrix=fx->matrix;
+            auto units=attr.get("maskContentUnits","userSpaceOnUse");
+            if(units=="objectBoundingBox"){
+                auto b=fx->bounds;
+                mask.normalized=true;
+                mask.matrix={double(b.w),0,0,double(b.h),double(b.x),double(b.y)};
+            }else need(units=="userSpaceOnUse");
+            mask.set(attr);
+            layerBytes+=bytes;
+            fx->subject=std::move(im.pixels);
+            im.pixels.assign(bytes,0);
+            stack.push_back({"g",mask,std::move(fx)});
+            instances.push_back({xml,input,stack.size()});
+            input=xml;
+            return;
+        }
+        if(!fx->subject.empty()){
+            fx->bounds.crop(canvas,fx->maskRegion,"maskUnits",fx->matrix,im.pixels);
+            for(size_t i=0;i<bytes;i+=4){
+                auto q=im.pixels.data()+i;
+                unsigned l=fx->alpha?255:(54*q[2]+183*q[1]+19*q[0]+128)/256;
+                auto &a=fx->subject[i+3];
+                a=Byte((a*l*q[3]+32512)/65025);
+            }
+            im.pixels.swap(fx->subject);
+            layerBytes-=bytes;
+        }
+        if(fx->opacity!=1 || fx->clip)
+            for(size_t i=3;i<bytes;i+=4)
+                im.pixels[i]=Byte(im.pixels[i]*fx->opacity*(fx->clip?(*fx->clip)[i/4]/255.:1.)+.5);
+        composite(fx->background,im.pixels);
+        im.pixels.swap(fx->background);
+        layerBytes-=bytes;
+    };
     for (;;) {
         trim(input);
         if (input.empty()) {
@@ -1165,8 +1463,8 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             auto i = instances.back();
             instances.pop_back();
             need(stack.size() == i.depth && stack.back().tag == "g");
-            stack.pop_back();
             input = i.rest;
+            close();
             continue;
         }
         if (take(input, "<!--")) {
@@ -1189,7 +1487,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             trim(input);
             need(take(input, ">"));
             if(stack.back().tag=="linearGradient"||stack.back().tag=="radialGradient")activeGradient=nullptr;
-            stack.pop_back();
+            close();
             continue;
         }
         auto tag = name(input);
@@ -1201,7 +1499,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 until(input, "</metadata>");
             continue;
         }
-        if (tag == "clipPath" || (!stack.empty() && stack.back().tag == "defs" && tag != "linearGradient" &&
+        if (tag == "clipPath" || tag=="filter" || tag=="mask" || (!stack.empty() && stack.back().tag == "defs" && tag != "linearGradient" &&
                                   tag != "radialGradient" && tag != "style" && tag != "title" && tag != "desc")) {
             need(!stack.empty() && tag != "script" && tag != "foreignObject");
             if (!leaf) {
@@ -1322,12 +1620,28 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 bool horizontal=key.starts_with("x")||key.ends_with("x")||key=="width";
                 auto span=key=="r"?std::hypot(canvas.viewWidth,canvas.viewHeight)/std::sqrt(2.):
                           horizontal?canvas.viewWidth:canvas.viewHeight;
-                a.numeric.emplace_back(key,Gradient::fraction(v)*span);
+                a.numeric.emplace_back(key,Gradient::fraction(v)*(style.normalized?1.:span));
             }
         }
         style.set(a);
         if (auto ref = a.get("clip-path", "none"); ref != "none" && !style.hidden)
             clip(canvas, style, ref, defs, vertices);
+        std::unique_ptr<Effect> effect;
+        auto filter=a.get("filter","none"), mask=a.get("mask","none");
+        if(!style.hidden && (filter!="none" || mask!="none")){
+            auto &pixels=canvas.im.pixels;
+            layerBytes+=pixels.size();
+            need(layerBytes<=192*1024*1024);
+            canvas.charge(pixels.size());
+            effect=std::make_unique<Effect>();
+            effect->matrix=style.matrix;
+            effect->opacity=std::exchange(style.opacity,1.);
+            effect->clip=std::move(style.clip);
+            if(filter!="none")effect->filter=filter;
+            if(mask!="none")effect->mask=mask;
+            effect->background=std::move(pixels);
+            pixels.assign(effect->background.size(),0);
+        }
         if (tag == "use") {
             if (!leaf) {
                 trim(input);
@@ -1339,7 +1653,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 need(i.xml.data() != xml.data());
             canvas.charge(xml.size());
             style.matrix.append({1, 0, 0, 1, a.value("x"), a.value("y")});
-            stack.push_back({"g", style});
+            stack.push_back({"g", style,std::move(effect)});
             instances.push_back({xml, input, stack.size()});
             input = xml;
             continue;
@@ -1353,9 +1667,10 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             }else g.shape(tag, a);
             canvas.draw(g, style);
         }
-        if (!leaf) {
+        if (!leaf || effect) {
             need(stack.size() < 64);
-            stack.push_back({tag, style});
+            stack.push_back({tag, style,std::move(effect)});
+            if(leaf)close();
         }
     }
     need(stack.empty() && !info.format.empty());

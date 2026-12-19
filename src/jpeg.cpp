@@ -603,7 +603,9 @@ struct Decoder {
     Image run(){
         if(c.marker()!=0xd8)fail("JPEG missing SOI");
         bool emptyDht=false;
+        JpegHeaderGaps gaps;
         while(!c.done()){
+            if(display && !scans && !gaps.align(c.data,c.p))fail("JPEG expected marker");
             auto m=c.marker();
             if(emptyDht&&m!=0xda)fail("JPEG empty DHT without scan");
             if(m==0xd9){

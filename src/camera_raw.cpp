@@ -998,7 +998,7 @@ std::string_view camera_signature(std::span<const std::uint8_t> b)noexcept{
 std::uint64_t camera_preview_end(std::span<const std::uint8_t> header,std::uint64_t limit){
     using namespace raw::camera;
     auto format=identify(header);
-    if(format!="NEF"&&format!="NRW"&&format!="ARW"&&format!="PEF")return 0;
+    if(format!="SRF"&&format!="NEF"&&format!="NRW"&&format!="ARW"&&format!="PEF")return 0;
     auto file=tiff(header);
     unsigned count=0;
     Ifd root(file,file.get(4),count);
@@ -1099,7 +1099,7 @@ static Image camera_guide(const CameraInfo &d) {
                 break;
             }
         }
-        if (mark < 224 && mark != 219 && mark != 196)
+        if (mark < 224 && mark != 219 && mark != 196 && mark != 221 && mark != 254)
             break;
         pos += length;
     }

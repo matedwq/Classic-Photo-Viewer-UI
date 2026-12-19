@@ -92,14 +92,19 @@ Samples reduced(const Block& c,unsigned denominator){
         return result;
     }();
     const auto& a=tables[denominator==2?0:1];
-    std::array<std::array<double,4>,8> tmp{};
-    for(unsigned v=0;v<8;++v)for(unsigned x=0;x<side;++x)
-        for(unsigned u=0;u<8;++u)tmp[v][x]+=a[u][x]*c[v*8+u];
-    Samples result{};
-    for(unsigned y=0;y<side;++y)for(unsigned x=0;x<side;++x){
-        double sum=0;for(unsigned v=0;v<8;++v)sum+=a[v][y]*tmp[v][x];
-        result[y*side+x]=sample(128.0+sum*0.25);
-    }
-    return result;
+    // Keep the accumulation order, but specialize the two output sizes.
+    // This lets the compiler vectorize adjacent samples without FMA.
+    auto project=[&]<unsigned extent>(){
+        std::array<std::array<double,extent>,8> tmp{};
+        for(unsigned v=0;v<8;++v)for(unsigned x=0;x<extent;++x)
+            for(unsigned u=0;u<8;++u)tmp[v][x]+=a[u][x]*c[v*8+u];
+        Samples result{};
+        for(unsigned y=0;y<extent;++y)for(unsigned x=0;x<extent;++x){
+            double sum=0;for(unsigned v=0;v<8;++v)sum+=a[v][y]*tmp[v][x];
+            result[y*extent+x]=sample(128.0+sum*0.25);
+        }
+        return result;
+    };
+    return side==2?project.template operator()<2>():project.template operator()<4>();
 }
 }
