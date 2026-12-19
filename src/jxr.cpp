@@ -25,14 +25,17 @@ struct Bits {
         return (data[at / 8] >> (7 - at % 8)) & 1;
     }
     unsigned get(unsigned n) {
-        if (n == 1)
-            return bit();
         expect(n <= 32 && pos + n <= 8 * data.size());
-        if (n <= 9 && pos / 8 + 1 < data.size()) {
-            const auto i = pos / 8;
-            const unsigned shift = 16 - unsigned(pos % 8) - n;
+        // Unaligned word load for up to 32 bits. Keep the exact tail reader
+        // and split the right shift so that a zero-bit read is defined.
+        if (pos / 8 + 8 <= data.size()) {
+            std::uint64_t word;
+            std::memcpy(&word, data.data() + pos / 8, 8);
+            if constexpr (std::endian::native == std::endian::little)
+                word = std::byteswap(word);
+            word <<= pos % 8;
             pos += n;
-            return ((data[i] * 256u + data[i + 1]) >> shift) & ((1u << n) - 1);
+            return unsigned((word >> 32) >> (32 - n));
         }
         unsigned v = 0;
         while (n--) {
@@ -164,7 +167,10 @@ struct Selection {
         int v;
         const auto i = bits.pos / 8;
         if (i + 1 < bits.data.size()) {
-            const unsigned pair = bits.data[i] * 256u + bits.data[i + 1];
+            std::uint16_t pair;
+            std::memcpy(&pair, bits.data.data() + i, 2);
+            if constexpr (std::endian::native == std::endian::little)
+                pair = std::byteswap(pair);
             const unsigned prefix = (pair >> (8 - bits.pos % 8)) & 255;
             auto code = table.entries[index][prefix];
             expect(code != 0);
