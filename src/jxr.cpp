@@ -1,6 +1,7 @@
 // JPEG XR, ITU-T T.832 (2019), clauses 8, 9 and Annex A.
 // Integer, fixed-point and floating-point monochrome, CMYK or RGB, including subsampled color and alpha.
 #include "jxr.hpp"
+#include <emmintrin.h>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -367,38 +368,29 @@ struct Lowpass {
     }
 };
 // Inverse core transform, T.832 9.9.7.
-void transform(Block &dst) {
-    // With just DC, the three odd transforms vanish. The two butterfly
-    // stages round differently, so a uniform fill would lose low bits.
-    int ac=dst[1]|dst[4];
-    if(!ac)for(unsigned i=2;i<16;++i)ac|=dst[i];
-    if(!ac){
-        int a=dst[0]>>1,b=dst[0]-a;
-        int hi=a-(a>>1),lo=a>>1,p=b-(b>>1),q=b>>1;
-        dst={hi,p,q,lo,p,p,q,q,q,q,q,q,lo,q,q,lo};
-        return;
-    }
+template<class T>
+void core(std::array<T,16>& dst){
     constexpr int permutation[]{0, 8, 4, 13, 2, 15, 3, 14, 1, 12, 5, 9, 7, 11, 6, 10};
-    Block q{};
+    std::array<T,16> q{};
     for (int i = 0; i < 16; ++i)
         q[permutation[i]] = dst[i];
     auto butterfly = [&](int i, int j, int k, int l, int round = 0) {
-        int a = q[i] + q[l], b = q[j] - q[k], m = (a - b + round) >> 1;
-        int prev = q[k];
+        T a = q[i] + q[l], b = q[j] - q[k], m = (a - b + round) >> 1;
+        T prev = q[k];
         q[k] = m - q[l];
         q[l] = m - prev;
         q[i] = a - q[l];
         q[j] = b + q[k];
     };
-    auto odd = [](int &a, int &b, int &c, int &d) {
+    auto odd = [](T &a, T &b, T &c, T &d) {
         b += d;
         a -= c;
         d -= b >> 1;
         c += (a + 1) >> 1;
-        a -= (3 * b + 4) >> 3;
-        b += (3 * a + 4) >> 3;
-        c -= (3 * d + 4) >> 3;
-        d += (3 * c + 4) >> 3;
+        a -= (b + b + b + 4) >> 3;
+        b += (a + a + a + 4) >> 3;
+        c -= (d + d + d + 4) >> 3;
+        d += (c + c + c + 4) >> 3;
         c -= (b + 1) >> 1;
         d = ((a + 1) >> 1) - d;
         b += c;
@@ -407,18 +399,18 @@ void transform(Block &dst) {
     butterfly(0, 1, 4, 5, 1);
     odd(q[2], q[3], q[6], q[7]);
     odd(q[8], q[12], q[9], q[13]);
-    int &a = q[10];
-    int &b = q[11];
-    int &c = q[14];
-    int &d = q[15];
+    T &a = q[10];
+    T &b = q[11];
+    T &c = q[14];
+    T &d = q[15];
     d += a;
     c -= b;
-    int u = d >> 1, v = c >> 1;
+    T u = d >> 1, v = c >> 1;
     a -= u;
     b += v;
-    a -= (3 * b + 3) >> 3;
-    b += (3 * a + 3) >> 2;
-    a -= (3 * b + 4) >> 3;
+    a -= (b + b + b + 3) >> 3;
+    b += (a + a + a + 3) >> 2;
+    a -= (b + b + b + 4) >> 3;
     b -= v;
     a += u;
     c += b;
@@ -430,6 +422,53 @@ void transform(Block &dst) {
     butterfly(1, 2, 13, 14);
     butterfly(4, 7, 8, 11);
     dst = q;
+}
+
+void transform(Block &dst) {
+    // With just DC, the three odd transforms vanish. The two butterfly
+    // stages round differently, so a uniform fill would lose low bits.
+    int ac=dst[1]|dst[4];
+    if(!ac)for(unsigned i=2;i<16;++i)ac|=dst[i];
+    if(!ac){
+        int a=dst[0]>>1,b=dst[0]-a;
+        int hi=a-(a>>1),lo=a>>1,p=b-(b>>1),q=b>>1;
+        dst={hi,p,q,lo,p,p,q,q,q,q,q,q,lo,q,q,lo};
+        return;
+    }
+    core(dst);
+}
+
+// Four independent 4x4 blocks share the scalar lifting order and rounding.
+struct Four {
+    __m128i v;
+    Four()=default;
+    Four(int x):v(_mm_set1_epi32(x)){}
+    Four(__m128i x):v(x){}
+    Four operator+(Four b) const {return _mm_add_epi32(v,b.v);}
+    Four operator-(Four b) const {return _mm_sub_epi32(v,b.v);}
+    Four operator-() const {return _mm_sub_epi32(_mm_setzero_si128(),v);}
+    Four operator>>(int n)const{return _mm_sra_epi32(v,_mm_cvtsi32_si128(n));}
+    Four& operator+=(Four b){return *this=*this+b;}
+    Four& operator-=(Four b){return *this=*this-b;}
+};
+void transformFour(Block* blocks){
+    std::array<Four,16> q;
+    auto transpose=[](__m128i a,__m128i b,__m128i c,__m128i d,auto store){
+        auto ab=_mm_unpacklo_epi32(a,b),cd=_mm_unpacklo_epi32(c,d);
+        auto ef=_mm_unpackhi_epi32(a,b),gh=_mm_unpackhi_epi32(c,d);
+        store(0,_mm_unpacklo_epi64(ab,cd));store(1,_mm_unpackhi_epi64(ab,cd));
+        store(2,_mm_unpacklo_epi64(ef,gh));store(3,_mm_unpackhi_epi64(ef,gh));
+    };
+    for(unsigned j=0;j<16;j+=4){
+        auto load=[&](unsigned k){return _mm_loadu_si128(reinterpret_cast<const __m128i*>(blocks[k].data()+j));};
+        transpose(load(0),load(1),load(2),load(3),[&](unsigned i,__m128i v){q[j+i]=v;});
+    }
+    core(q);
+    for(unsigned j=0;j<16;j+=4){
+        transpose(q[j].v,q[j+1].v,q[j+2].v,q[j+3].v,[&](unsigned k,__m128i v){
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(blocks[k].data()+j),v);
+        });
+    }
 }
 
 // Coded block patterns, T.832 8.7.17. Each bit names a 4x4 block.
@@ -836,6 +875,39 @@ void block(Image &out, unsigned x, unsigned y, const Tile &grid, bool scaled, un
         depth = 8;
         shift = 0;
         alpha = false;
+        // AMD64 guarantees SSE2. Work in signed 32-bit lanes through the
+        // complete inverse lifting sequence. Saturate only at BGRA packing.
+        if(x>=left&&y>=top&&x+16<=out.width+left&&y+16<=out.height+top){
+            auto zero=_mm_setzero_si128();
+            auto bias=_mm_set1_epi32(128);
+            auto one=_mm_set1_epi32(1);
+            auto round=_mm_set1_epi32(3);
+            auto write=[&]<bool scale>(){
+                auto bytes=[&](__m128i a){
+                    if constexpr(scale)a=_mm_srai_epi32(_mm_add_epi32(a,round),3);
+                    auto v=_mm_packs_epi32(_mm_add_epi32(a,bias),zero);
+                    return _mm_packus_epi16(v,zero);
+                };
+                for(unsigned j=0;j<16;j++){
+                    auto dst=out.pixels.data()+4*((y+j-top)*out.width+x-left);
+                    for(unsigned b=0;b<4;b++){
+                        auto channel=[&](unsigned k){
+                            auto src=grid[k][4*(j>>2)+b].data()+4*(j&3);
+                            return _mm_loadu_si128(reinterpret_cast<const __m128i*>(src));
+                        };
+                        auto l=channel(0),u=channel(1),v=channel(2);
+                        auto g=_mm_sub_epi32(l,_mm_srai_epi32(_mm_sub_epi32(zero,u),1));
+                        auto r=_mm_sub_epi32(_mm_sub_epi32(g,u),_mm_srai_epi32(_mm_add_epi32(v,one),1));
+                        auto bg=_mm_unpacklo_epi8(bytes(_mm_add_epi32(r,v)),bytes(g));
+                        auto ra=_mm_unpacklo_epi8(bytes(r),_mm_set1_epi8(-1));
+                        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst+16*b),_mm_unpacklo_epi16(bg,ra));
+                    }
+                }
+            };
+            if(scaled)write.template operator()<true>();
+            else write.template operator()<false>();
+            return;
+        }
     }
     for (unsigned j = 0; j < 16 / stride && y + j < out.height+top; ++j)
         for (unsigned i = 0; i < 16 / stride && x + i < out.width+left; ++i) {
@@ -1350,18 +1422,20 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                             if (auto ready = row(i)) {
                                 for (unsigned x = 0; x < cols; ++x)
                                     for (int k = 0; k < (ink ? 4 : rgb ? 3 : 1); ++k)
-                                        for (int j = 0; j < (reduced ? 1 : k && sampling ? 4 * int(sampling) : 16); ++j) {
-                                            auto &data = ready[x][k][j];
-                                            expect(data[0]>-(1<<23)&&data[0]<(1<<23));
-                                            if(step!=1&&!stages&&!sampling){
-                                                // The reduced raster samples only the top left.
-                                                int half=data[0]>>1;
-                                                data[0]=half-(half>>1);
-                                            }else transform(data);
-                                            if (stages)
-                                                for (int p : data)
-                                                    expect(std::abs(p) < (1 << 22));
-                                        }
+                                    {
+                                        int count=reduced?1:k&&sampling?4*int(sampling):16;
+                                        auto channel=ready[x][k].data();
+                                        for(int j=0;j<count;j++)expect(channel[j][0]>-(1<<23)&&channel[j][0]<(1<<23));
+                                        if(step!=1&&!stages&&!sampling){
+                                            for(int j=0;j<count;j++){
+                                                int half=channel[j][0]>>1;
+                                                channel[j][0]=half-(half>>1);
+                                            }
+                                        }else if(count==1)transform(*channel);
+                                        else for(int j=0;j<count;j+=4)transformFour(channel+j);
+                                        if(stages)for(int j=0;j<count;j++)
+                                            for(int p:channel[j])expect(std::abs(p)<(1<<22));
+                                    }
                             }
                             unsigned sub = rgb ? sampling : 0;
                             if (delay) {
