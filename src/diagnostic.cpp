@@ -76,13 +76,41 @@ Text signature(Bytes b) {
 
 // Walk marker boundaries, including stuffed bytes and restart markers.
 // Skip all APP/COM payloads. Do not log tables, identifiers or scan bytes.
+Text marker_class(unsigned m) {
+    if (m>=0xe0 && m<=0xef) return "APP";
+    if (m>=0xd0 && m<=0xd7) return "RESTART";
+    switch (m) {
+    case 0xd8:return "SOI";
+    case 0xd9:return "EOI";
+    case 0xdb:return "DQT";
+    case 0xc4:return "DHT";
+    case 0xdd:return "DRI";
+    case 0xc0:case 0xc1:case 0xc2:return "SOF";
+    case 0xda:return "SOS";
+    case 0xfe:return "COM";
+    default:return "OTHER";
+    }
+}
+
 struct Jpeg {
     Text coding="UNKNOWN", sampling="UNKNOWN", structure="MISSING_EOI";
     unsigned width{}, height{}, precision{}, channels{}, scans{};
-    bool dqt{}, dht{}, dri{}, eoi{};
+    bool dqt{}, dht{}, dri{}, eoi{}, ends_with_eoi{};
+    Text issue{}, after{}, resumed_at{}, previous="SOI";
+    size_t offset{}, stopped_at{}, skipped{};
+    unsigned gaps{};
+    void boundary(Text kind,size_t position) {
+        if (issue.empty()) {
+            issue=kind;
+            after=previous;
+            offset=position;
+        }
+    }
 };
 Jpeg inspect_jpeg(Bytes b) {
     Jpeg j;
+    j.ends_with_eoi=b.size()>=2 && b[b.size()-2]==255 && b.back()==217;
+    JpegHeaderGaps gaps;
     bool entropy=false, frame=false;
     size_t p=2;
     auto word=[&](size_t i) {return unsigned(b[i])*256+b[i+1];};
@@ -92,7 +120,27 @@ Jpeg inspect_jpeg(Bytes b) {
             while (p<b.size() && b[p]!=255) ++p;
             if (p==b.size()) break;
         }
+        j.stopped_at=p;
+        if (!j.scans) {
+            const auto before=p;
+            const bool aligned=gaps.align(b,p);
+            if (p!=before || !aligned) {
+                size_t code=before;
+                while (code<b.size() && b[code]==255) ++code;
+                Text reason="EXPECTED_PREFIX";
+                if (code!=before) {
+                    if (code==b.size()) reason="UNFINISHED_MARKER";
+                    else if (!b[code]) reason="STUFFED_ZERO";
+                    else if (b[code]>=208 && b[code]<=215) reason="STRAY_RESTART";
+                }
+                j.boundary(reason,before);
+                if (!aligned) {j.structure="BAD_MARKER";break;}
+                ++j.gaps;
+                j.skipped=gaps.skipped;
+            }
+        }
         if (b[p]!=255) {j.structure="BAD_MARKER";break;}
+        j.stopped_at=p;
         while (p<b.size() && b[p]==255) ++p;
         if (p==b.size()) break;
         const unsigned m=b[p++];
@@ -101,7 +149,12 @@ Jpeg inspect_jpeg(Bytes b) {
         if (++markers>65536) {j.structure="MARKER_LIMIT";break;}
         if (m==217) {j.eoi=true;j.structure=!frame?"NO_FRAME":!j.scans?"NO_SCAN":"EOI_FOUND";break;}
         if (m==1) continue;
-        if (!m || (m>=208 && m<=216)) {j.structure="BAD_MARKER";break;}
+        if (!m || (m>=208 && m<=216)) {
+            j.boundary(m==216?"SECOND_SOI":m?"STRAY_RESTART":"STUFFED_ZERO",j.stopped_at);
+            j.structure="BAD_MARKER";
+            break;
+        }
+        if (j.gaps && j.resumed_at.empty()) j.resumed_at=marker_class(m);
         if (b.size()-p<2) {j.structure="SHORT_LENGTH";break;}
         const unsigned n=word(p);
         if (n<2 || n>b.size()-p) {j.structure="BAD_SEGMENT_LENGTH";break;}
@@ -129,12 +182,14 @@ Jpeg inspect_jpeg(Bytes b) {
                 }
             }
         }
+        j.previous=marker_class(m);
         if (m==218) {++j.scans;entropy=true;}
         if (m==219) j.dqt=true;
         if (m==196) j.dht=true;
         if (m==221) j.dri=true;
         p+=n;
     }
+    if (!j.eoi && j.structure=="MISSING_EOI") j.stopped_at=b.size();
     return j;
 }
 
@@ -311,10 +366,23 @@ void append(std::ostream& out, Report& stats, const Result& r, std::wstring_view
         out<<"JPEG coding: "<<j.coding<<"\r\n";
         if (j.width && j.height)
             out<<"JPEG frame: "<<j.width<<"x"<<j.height<<"\r\n";
-        out<<"JPEG precision: "<<j.precision<<"\r\nComponents: "<<j.channels
-           <<"\r\nSampling: "<<j.sampling<<"\r\nScans: "<<j.scans
-           <<"\r\nDQT: "<<j.dqt<<"\r\nDHT: "<<j.dht<<"\r\nDRI: "<<j.dri
-           <<"\r\nEOI: "<<j.eoi<<"\r\nStructure: "<<j.structure<<"\r\n";
+        if (j.coding!="UNKNOWN")
+            out<<"JPEG precision: "<<j.precision<<"\r\nComponents: "<<j.channels
+               <<"\r\nSampling: "<<j.sampling<<"\r\n";
+        const bool stopped=!j.eoi && j.structure!="MISSING_EOI";
+        const auto flag=[&](bool seen) {return seen?"1":stopped?"NOT_REACHED":"0";};
+        out<<"Scans seen: "<<j.scans
+           <<"\r\nDQT: "<<flag(j.dqt)<<"\r\nDHT: "<<flag(j.dht)<<"\r\nDRI: "<<flag(j.dri)
+           <<"\r\nEOI: "<<flag(j.eoi)<<"\r\nStructure: "<<j.structure<<"\r\n";
+        if (!j.issue.empty()) {
+            out<<"First boundary issue: "<<j.issue<<"\r\nOffset: "<<j.offset
+               <<"\r\nAfter: "<<j.after<<"\r\nResumed at: "<<(j.resumed_at.empty()?"NONE":j.resumed_at)
+               <<"\r\nHeader gaps: "<<j.gaps<<"\r\nBytes skipped: "<<j.skipped<<"\r\n";
+        }
+        if (stopped)
+            out<<"Stopped at: "<<j.stopped_at<<"\r\nLast segment: "<<j.previous<<"\r\n";
+        if (!j.eoi)
+            out<<"Ends with EOI: "<<(j.ends_with_eoi?"YES":"NO")<<"\r\n";
     }
     out<<"Viewer: "<<r.view<<"\r\n";
     if (r.width && r.height) out<<"Decoded: "<<r.width<<"x"<<r.height<<"\r\n";
@@ -377,9 +445,9 @@ Report scan(const std::vector<fs::path>& inputs, Progress& progress) {
     Scan s{progress,{},{}};
     s.out.imbue(std::locale::classic());
     s.out.exceptions(std::ios::badbit|std::ios::failbit);
-    s.out<<"ClassicPhotoDiagnostic / report 1\r\nViewer core: ";
+    s.out<<"ClassicPhotoDiagnostic / report 2\r\nViewer core: ";
     for (auto c:version_text) if (c) s.out<<static_cast<char>(c);
-    s.out<<"\r\nScope: first image and native thumbnail\r\n";
+    s.out<<" + JPEG header compatibility test\r\nScope: first image and native thumbnail\r\n";
     for (const auto& p:inputs) {
         if (s.stop()) break;
         std::error_code ec;

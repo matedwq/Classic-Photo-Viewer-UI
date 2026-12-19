@@ -1,4 +1,7 @@
 #include "diagnostic.hpp"
+#include "jpeg.hpp"
+#include "thumbnail_decode.hpp"
+#include <iterator>
 #include "format_registry.hpp"
 #include "thumbnail_jpeg_fixtures.hpp"
 #include <chrono>
@@ -38,6 +41,62 @@ Report run(const fs::path& p) {
     for (unsigned char c:result.text) check((c>=32&&c<=126) || c=='\r' || c=='\n');
     return result;
 }
+void header_compatibility(const fs::path& path) {
+    auto bytes=[](const std::string& s) {
+        return std::span(reinterpret_cast<const std::uint8_t*>(s.data()),s.size());
+    };
+    for (const auto& pair:thumbnail_jpeg_fixture::pairs) {
+        for (auto encoded:{pair.baseline,pair.progressive}) {
+            const auto original=unpack(encoded);
+            const auto pos=original.find("\xff\xdb");
+            check(pos!=std::string::npos);
+            const auto pixels=cpv::decode_jpeg(bytes(original)).pixels;
+            const auto thumb=cpv::decode_thumbnail(bytes(original),5).bitmap.pixels;
+            for (const std::string& gap:{std::string(3,'\0'),std::string("\xff\x00",2),
+                                         std::string("\xff\xd0",2),std::string("PRIVATE_91.82736")}) {
+                auto sample=original;
+                sample.insert(pos,gap);
+                auto d=cpv::decode_jpeg_for_display(bytes(sample));
+                check(!d.partial && d.image.pixels==pixels);
+                check(cpv::decode_thumbnail(bytes(sample),5).bitmap.pixels==thumb);
+                bool rejected=false;
+                try {(void)cpv::decode_jpeg(bytes(sample));}
+                catch(const std::runtime_error&) {rejected=true;}
+                check(rejected);
+                put(path,sample);
+                const auto r=run(path);
+                check(r.opened==1 && !r.thumbnail_failures && r.text.contains("Header gaps: 1"));
+                check(r.text.contains("Resumed at: DQT") && r.text.contains("After: APP"));
+                check(r.text.contains("EOI: 1") && r.text.contains("Structure: EOI_FOUND"));
+                std::ifstream unchanged(path,std::ios::binary);
+                check(std::string(std::istreambuf_iterator<char>(unchanged),std::istreambuf_iterator<char>{})==sample);
+            }
+        }
+    }
+    auto original=unpack(thumbnail_jpeg_fixture::pairs[0].baseline);
+    const auto dqt=original.find("\xff\xdb");
+    auto shorter=original;
+    --shorter.at(5);
+    put(path,shorter);
+    check(run(path).text.contains("Bytes skipped: 1"));
+    auto two=original;
+    two.insert(dqt,std::string(32768,'\0'));
+    two.insert(2,std::string(32768,'\0'));
+    put(path,two);
+    auto r=run(path);
+    check(r.opened==1 && r.text.contains("Header gaps: 2") && r.text.contains("Bytes skipped: 65536"));
+    two.insert(2,1,'\0');
+    for (const auto& bad:{two,original.substr(0,2)+original,
+                          original.substr(0,dqt)+"PRIVATE\xff\xd8"+original.substr(dqt),
+                          original.substr(0,dqt)+"PRIVATE\xff\xd9"+original.substr(dqt)}) {
+        put(path,bad);
+        auto rejected=run(path);
+        check(rejected.failed==1 && rejected.thumbnail_failures==1);
+        check(rejected.text.contains("EOI: NOT_REACHED") && rejected.text.contains("Ends with EOI: YES"));
+    }
+    put(path,original.substr(0,2)+"PRIVATE");
+    check(run(path).text.contains("Ends with EOI: NO"));
+}
 }
 int main() try {
     auto root=fs::temp_directory_path()/("PRIVATE_DIR"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -46,6 +105,7 @@ int main() try {
     auto sub=root/"PRIVATE_nested";
     check(fs::create_directory(sub));
     auto jpg=sub/"PRIVATE_one.JPG";
+    header_compatibility(jpg);
     auto data=unpack(thumbnail_jpeg_fixture::pairs[0].baseline);
     put(jpg,data);
     auto first=run(jpg);

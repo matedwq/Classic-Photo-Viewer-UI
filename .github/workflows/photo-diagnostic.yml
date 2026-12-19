@@ -95,7 +95,7 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         & (Join-Path $bin 'ctest.exe') --version
         exit $LASTEXITCODE
-    - name: Build standalone native diagnostic
+    - name: Build portable viewer, diagnostic and thumbnail provider
       working-directory: ${{ env.CPV_SOURCE }}
       shell: pwsh
       env:
@@ -103,7 +103,7 @@ jobs:
       run: |
         & $env:CPV_CMAKE -S . -B build -G "Visual Studio 17 2022" -A x64
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        & $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoDiagnostic diagnostic_tests diagnostic_window_tests
+        & $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoDiagnostic ClassicPhotoViewer ClassicPhotoThumbnail diagnostic_tests diagnostic_window_tests
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
     - name: Verify diagnostics, standalone run, confidentiality and non-overwrite
       working-directory: ${{ env.CPV_SOURCE }}
@@ -132,9 +132,12 @@ jobs:
         & .\build\Release\diagnostic_window_tests.exe $exe $png (Join-Path $PWD "PRIVATE folder")
         if ($LASTEXITCODE) { throw "Diagnostic GUI smoke test failed" }
         (Get-FileHash $exe -Algorithm SHA256).Hash
+        (Get-FileHash build/Release/ClassicPhotoViewer.exe -Algorithm SHA256).Hash
     - uses: actions/upload-artifact@v4
       with:
-        name: ClassicPhotoDiagnostic-Windows-x64
-        path: ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoDiagnostic.exe
+        name: ClassicPhoto-JPEG-test-Windows-x64
+        path: |
+          ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoDiagnostic.exe
+          ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
         if-no-files-found: error
         retention-days: 90
