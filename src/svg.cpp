@@ -278,7 +278,7 @@ struct Style {
     Color fill{0, 0, 0, 255}, stroke{}, ink{0, 0, 0, 255};
     double width = 1, opacity = 1, fill_alpha = 1, stroke_alpha = 1;
     double dash{},offset{};
-    bool even = false, hidden = false;
+    bool even = false, hidden = false, normalized = false;
     void set(const Attributes &a) {
         matrix.transform(a.get("transform"));
         if (auto c = a.get("color"); !c.empty())
@@ -759,6 +759,34 @@ struct Region {
                 }
         return {x,y,std::max(0,r-x),std::max(0,b-y)};
     }
+    void crop(Canvas &canvas,const Attributes &a,S key,Matrix m,Surface &pixels) const {
+        auto units=a.get(key,"objectBoundingBox");
+        bool relative=units=="objectBoundingBox";
+        if(relative)m={double(w),0,0,double(h),double(x),double(y)};
+        else need(units=="userSpaceOnUse");
+        auto value=[&](S field,S fallback,double span){
+            auto v=a.get(field,fallback);
+            if(v.ends_with("%"))return Gradient::fraction(v)*(relative?1.:span);
+            return length(v);
+        };
+        double left=value("x","-10%",canvas.viewWidth),top=value("y","-10%",canvas.viewHeight);
+        double width=value("width","120%",canvas.viewWidth),height=value("height","120%",canvas.viewHeight);
+        need(width>=0 && height>=0);
+        auto &im=canvas.im;
+        const double det=m.a*m.d-m.b*m.c;
+        if(!det || !width || !height){
+            std::fill(pixels.begin(),pixels.end(),0);
+            return;
+        }
+        for(unsigned j=0;j<im.height;++j)
+            for(unsigned i=0;i<im.width;++i){
+                const auto p=4*(j*im.width+i);
+                if(!pixels[p+3])continue;
+                double u=i+.5-m.e,v=j+.5-m.f;
+                double dx=(m.d*u-m.c*v)/det-left,dy=(m.a*v-m.b*u)/det-top;
+                if(dx<0 || dy<0 || dx>=width || dy>=height)pixels[p+3]=0;
+            }
+    }
 };
 void composite(Surface &dst,const Surface &src) {
     for(size_t i=0;i<src.size();i+=4){
@@ -826,6 +854,7 @@ void filter_layer(Canvas &canvas,const Definitions &defs,S ref,Matrix m) {
     const auto pixels=size/4;
     need(size<=64*1024*1024);
     auto bounds=Region::bounds(im);
+    const auto original=m;
     auto units=root.get("primitiveUnits","userSpaceOnUse");
     if(units=="objectBoundingBox")m={double(bounds.w),0,0,double(bounds.h),0,0};
     else need(units=="userSpaceOnUse");
@@ -946,6 +975,7 @@ void filter_layer(Canvas &canvas,const Definitions &defs,S ref,Matrix m) {
         }
         im.pixels.swap(result);
     }
+    bounds.crop(canvas,root,"filterUnits",original,im.pixels);
 }
 struct Effect {
     S mask,filter;
@@ -953,6 +983,8 @@ struct Effect {
     Matrix matrix;
     double opacity{};
     bool alpha{};
+    Attributes maskRegion;
+    Region bounds{};
     std::shared_ptr<const Surface> clip;
 };
 void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned &vertices) {
@@ -1386,11 +1418,14 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             auto mode=attr.get("mask-type","luminance");
             need(mode=="alpha"||mode=="luminance");
             fx->alpha=mode=="alpha";
+            fx->bounds=Region::bounds(im);
+            fx->maskRegion=attr;
             Style mask;
             mask.matrix=fx->matrix;
             auto units=attr.get("maskContentUnits","userSpaceOnUse");
             if(units=="objectBoundingBox"){
-                auto b=Region::bounds(im);
+                auto b=fx->bounds;
+                mask.normalized=true;
                 mask.matrix={double(b.w),0,0,double(b.h),double(b.x),double(b.y)};
             }else need(units=="userSpaceOnUse");
             mask.set(attr);
@@ -1403,6 +1438,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             return;
         }
         if(!fx->subject.empty()){
+            fx->bounds.crop(canvas,fx->maskRegion,"maskUnits",fx->matrix,im.pixels);
             for(size_t i=0;i<bytes;i+=4){
                 auto q=im.pixels.data()+i;
                 unsigned l=fx->alpha?255:(54*q[2]+183*q[1]+19*q[0]+128)/256;
@@ -1584,7 +1620,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 bool horizontal=key.starts_with("x")||key.ends_with("x")||key=="width";
                 auto span=key=="r"?std::hypot(canvas.viewWidth,canvas.viewHeight)/std::sqrt(2.):
                           horizontal?canvas.viewWidth:canvas.viewHeight;
-                a.numeric.emplace_back(key,Gradient::fraction(v)*span);
+                a.numeric.emplace_back(key,Gradient::fraction(v)*(style.normalized?1.:span));
             }
         }
         style.set(a);

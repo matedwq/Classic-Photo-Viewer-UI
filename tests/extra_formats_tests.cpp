@@ -38,11 +38,14 @@ static char *pic[] = {
            {0,0,0,0,0,0,255,255});
     expect(text("<svg width='2' height='1'><mask id='z' mask-type='alpha'><rect width='1' height='1' opacity='.5'/></mask>"
                 "<rect width='2' height='1' mask='url(#z)' fill='red'/></svg>"),{0,0,255,128,0,0,0,0});
-    expect(text("<svg width='2' height='1'><filter id='f'><feOffset dx='1' result='r'/><feMerge>"
+    expect(text("<svg width='2' height='1'><filter id='f' width='200%'><feOffset dx='1' result='r'/><feMerge>"
                 "<feMergeNode in='SourceGraphic'/><feMergeNode in='r'/></feMerge></filter>"
                 "<rect width='1' height='1' filter='url(#f)' fill='red'/></svg>"),{0,0,255,255,0,0,255,255});
     expect(text("<svg width='1' height='1'><filter id='f'><feColorMatrix type='saturate' values='0'/></filter>"
                 "<rect width='1' height='1' filter='url(#f)' fill='red'/></svg>"),{54,54,54,255});
+    expect(text("<svg width='4' height='1'><mask id='m' maskContentUnits='objectBoundingBox' x='0%' width='50%'>"
+                "<rect fill='white' width='100%' height='100%'/></mask><rect x='1' width='2' height='1' mask='url(#m)' fill='red'/></svg>"),
+           {0,0,0,0,0,0,255,255,0,0,0,0,0,0,0,0});
     auto blurred=text("<svg width='128' height='64'><filter id='f'><feGaussianBlur stdDeviation='4'/></filter>"
                       "<rect x='32' width='64' height='64' filter='url(#f)' fill='red'/></svg>");
     for(unsigned width:{128u,32u}){
