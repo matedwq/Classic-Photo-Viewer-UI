@@ -1,52 +1,52 @@
 {
   "schema": 1,
-  "stage": "P5.12",
-  "version": "0.2.2",
+  "stage": "P5.13",
+  "version": "0.2.3",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.2.1",
-    "stable_commit": "d3bf74126a5b468071174f2cbad9bb656477f3c9b0fc2a132f77311d59daf077",
-    "full_run": 50609124997,
-    "publication_run": 50617339438
+    "version": "0.2.2",
+    "stable_commit": "fb10cffcc756ece80f1477575f5ca1a434e7946a44536e9c1b71a6d485231813",
+    "full_run": 50619641565,
+    "publication_run": 50627963519
   },
-  "scope": "Native EXR parts, layers, deep images, HDR and film readers, linear display and fast thumbnails",
-  "focused_revision": "e4d46c620a092fd26ab66539ca88e162158576d974cbe6fa9db5b39a6939c160",
-  "focused_run": 50619641541,
+  "scope": "Native GPU and game textures, BC6H, Basis and seekable mip thumbnails",
+  "focused_revision": "28e82aa9a4037ce933ee48fd8cdb4d4029bb17bfe32f8d140e8fa6ffd8430276",
+  "focused_run": 50632485264,
   "focused_status": "PASS",
-  "upgrade_run": 50619641537,
-  "full_revision": "e4d46c620a092fd26ab66539ca88e162158576d974cbe6fa9db5b39a6939c160",
-  "full_run": 50619641565,
-  "independent_audit_run": 50627823054,
-  "publication_run": 50627963519,
-  "stable_commit": "fb10cffcc756ece80f1477575f5ca1a434e7946a44536e9c1b71a6d485231813",
-  "stable_tree": "a3c345025ebe8b3b4096136fdf0f29d2a6ae484b23442cbcacb2ba3b1c91fb9a",
-  "source_manifest_sha256": "212a3408db5a9ab3a9abb5f539fa84bd0212e16faf86dd56fcb9839ed5d09874",
-  "source_files": 397,
+  "upgrade_run": 50632485263,
+  "full_revision": "28e82aa9a4037ce933ee48fd8cdb4d4029bb17bfe32f8d140e8fa6ffd8430276",
+  "full_run": 50632485180,
+  "independent_audit_run": 50642816350,
+  "publication_run": 50642958939,
+  "stable_commit": "dd233b78e68988ec2ed8df68ad5e7f0d487c4100739960f2081a59ef3dbbf492",
+  "stable_tree": "56b7268084269a6b8eeab42eb4e9b26e4325cc8d09c26cab9719579bdcaa7a1f",
+  "source_manifest_sha256": "eb8a082472e4384d1c068f2a7612061a6dea1e470e5f6dae8ee2f84972ae0a66",
+  "source_files": 405,
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.2.2-windows-x64.dll",
-      "bytes": 3020800,
-      "sha256": "485613d9bfab83859c94e2c98c2ac20fc3f64c82e81af16be6397892f5b9d21e"
+      "name": "ClassicPhotoThumbnail-0.2.3-windows-x64.dll",
+      "bytes": 3123712,
+      "sha256": "52f122f72a49061ca0060729879902dfba5267019acf8f12e11f08a671ea1bf6"
     },
     {
-      "name": "ClassicPhotoViewer-0.2.2-source.zip",
-      "bytes": 1221555,
-      "sha256": "b390ae47ad5446a3247647241f97ca38001413099b1135aca2bf9d16a4ea1b60"
+      "name": "ClassicPhotoViewer-0.2.3-source.zip",
+      "bytes": 1252757,
+      "sha256": "0136861742d97d8a8c6a9c7af8e8af587bf170133310b83c3983f97e7a5acecb"
     },
     {
-      "name": "ClassicPhotoViewer-0.2.2-windows-x64.exe",
-      "bytes": 4718080,
-      "sha256": "63ac98506803453ba15fa519fd155006c8e276f1ee67c4dfa4e874381b412cf0"
+      "name": "ClassicPhotoViewer-0.2.3-windows-x64.exe",
+      "bytes": 4820480,
+      "sha256": "d3781d090188d717cbef380817b825ca79d4aa30d13f59a62de8f4f09cd1f283"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 9211904,
-      "sha256": "ca268133f2240021167aa93c5f2274d07388151870d06ad53ef29ce01ade10d4"
+      "bytes": 9420288,
+      "sha256": "2f1c303908608a3259f333c94395447a9a30b209ebc7b3c7e5a40edc69e13515"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 413,
-      "sha256": "fcb4dcb46d83abead880958365f30903bdb77677c0692182857ab6d29cb7e341"
+      "sha256": "43e05ba1d5c7e32abb61044ab651d41e0e7297158b4a6bbcb7b7ece879f543eb"
     }
   ],
   "jpeg_padding": {
@@ -203,70 +203,70 @@
       "originals": 164,
       "displayed": 162,
       "thumbnails": 163,
-      "display_median_us": 57.5,
-      "display_p90_us": 463,
-      "thumbnail_median_us": 160,
-      "thumbnail_p90_us": 708
+      "display_median_us": 61.0,
+      "display_p90_us": 624,
+      "thumbnail_median_us": 152,
+      "thumbnail_p90_us": 727
     },
     "psb": {
       "files": 150,
       "originals": 50,
       "displayed": 150,
       "thumbnails": 150,
-      "display_median_us": 1315.5,
-      "display_p90_us": 4051,
-      "thumbnail_median_us": 1682.0,
-      "thumbnail_p90_us": 4096
+      "display_median_us": 1256.5,
+      "display_p90_us": 3930,
+      "thumbnail_median_us": 1678.5,
+      "thumbnail_p90_us": 3792
     },
     "exr": {
       "files": 252,
       "originals": 252,
       "displayed": 230,
       "thumbnails": 230,
-      "display_median_us": 1955.0,
-      "display_p90_us": 12950,
-      "thumbnail_median_us": 655.0,
-      "thumbnail_p90_us": 13239
+      "display_median_us": 2092.0,
+      "display_p90_us": 12173,
+      "thumbnail_median_us": 629.0,
+      "thumbnail_p90_us": 12997
     },
     "hdr": {
       "files": 115,
       "originals": 115,
       "displayed": 115,
       "thumbnails": 115,
-      "display_median_us": 3384,
-      "display_p90_us": 4382,
-      "thumbnail_median_us": 1604,
-      "thumbnail_p90_us": 1976
+      "display_median_us": 3480,
+      "display_p90_us": 4876,
+      "thumbnail_median_us": 1648,
+      "thumbnail_p90_us": 2118
     },
     "tga": {
       "files": 169,
       "originals": 69,
       "displayed": 167,
       "thumbnails": 167,
-      "display_median_us": 650,
-      "display_p90_us": 1136,
-      "thumbnail_median_us": 1142,
-      "thumbnail_p90_us": 1744
+      "display_median_us": 655,
+      "display_p90_us": 1375,
+      "thumbnail_median_us": 1188,
+      "thumbnail_p90_us": 1992
     },
     "dpx": {
       "files": 113,
       "originals": 13,
       "displayed": 109,
       "thumbnails": 109,
-      "display_median_us": 864,
-      "display_p90_us": 1500,
-      "thumbnail_median_us": 1522,
-      "thumbnail_p90_us": 2144
+      "display_median_us": 950,
+      "display_p90_us": 1855,
+      "thumbnail_median_us": 1538,
+      "thumbnail_p90_us": 2966
     },
     "cin": {
       "files": 108,
       "originals": 8,
       "displayed": 105,
       "thumbnails": 105,
-      "display_median_us": 1928,
-      "display_p90_us": 2238,
-      "thumbnail_median_us": 1260,
-      "thumbnail_p90_us": 1715
+      "display_median_us": 2085,
+      "display_p90_us": 2593,
+      "thumbnail_median_us": 1342,
+      "thumbnail_p90_us": 1833
     }
   },
   "sensor_replay": {
@@ -298,88 +298,92 @@
   "synthetic_jpeg_xr": 1300,
   "synthetic_avif_animations": 313,
   "native_benchmarks": {
-    "rounds": 4,
-    "hdr_and_film": {
-      ".exr": {
-        "inputs": 252,
-        "display": {
-          "files": 173,
-          "supported": 230,
-          "before_us": 1454722.0,
-          "after_us": 584443.5,
-          "reduction": 59.8
-        },
-        "thumbnail": {
-          "files": 173,
-          "supported": 230,
-          "before_us": 985237.0,
-          "after_us": 633847.0,
-          "reduction": 35.7
-        }
+    "rounds": 6,
+    "dds": {
+      "samples": 115,
+      "matched_display": 73,
+      "authored_mips": 22,
+      "display_us": {
+        "before": 49677.0,
+        "after": 23524.5,
+        "reduction": 52.6
       },
-      ".hdr": {
-        "inputs": 115,
-        "display": {
-          "files": 115,
-          "supported": 115,
-          "before_us": 975583.0,
-          "after_us": 238453.0,
-          "reduction": 75.6
-        },
-        "thumbnail": {
-          "files": 115,
-          "supported": 115,
-          "before_us": 331963.0,
-          "after_us": 166604.0,
-          "reduction": 49.8
-        }
+      "thumbnail_us": {
+        "before": 93418.5,
+        "after": 12603.5,
+        "reduction": 86.5
       },
-      ".cin": {
-        "inputs": 108,
-        "display": {
-          "files": 105,
-          "supported": 105,
-          "before_us": 315098.0,
-          "after_us": 47919.0,
-          "reduction": 84.8
-        },
-        "thumbnail": {
-          "files": 105,
-          "supported": 105,
-          "before_us": 298613.5,
-          "after_us": 93584.5,
-          "reduction": 68.7
-        }
-      },
-      ".dpx": {
-        "inputs": 113,
-        "display": {
-          "files": 109,
-          "supported": 109,
-          "before_us": 203438.5,
-          "after_us": 66275.0,
-          "reduction": 67.4
-        },
-        "thumbnail": {
-          "files": 109,
-          "supported": 109,
-          "before_us": 223157.5,
-          "after_us": 116676.5,
-          "reduction": 47.7
-        }
+      "read_bytes": {
+        "before": 13685312.0,
+        "after": 3750172.0,
+        "reduction": 72.6
       }
     }
   },
   "documents": {
     "unchanged": 514
   },
-  "hdr_reference": {
-    "generated": 128,
-    "max_display_error": 1,
-    "parts": true,
-    "deep": true,
-    "aces": true,
-    "sanitized": 716
+  "textures": {
+    "all": {
+      "displayed": 794,
+      "files": 877,
+      "thumbnails": 794
+    },
+    "astc": {
+      "displayed": 78,
+      "files": 100,
+      "thumbnails": 78
+    },
+    "basis": {
+      "displayed": 52,
+      "files": 87,
+      "thumbnails": 52
+    },
+    "blp": {
+      "displayed": 100,
+      "files": 100,
+      "thumbnails": 100
+    },
+    "dds": {
+      "displayed": 111,
+      "files": 115,
+      "thumbnails": 111
+    },
+    "ktx": {
+      "displayed": 100,
+      "files": 104,
+      "thumbnails": 100
+    },
+    "ktx2": {
+      "displayed": 93,
+      "files": 104,
+      "thumbnails": 93
+    },
+    "pkm": {
+      "displayed": 33,
+      "files": 33,
+      "thumbnails": 33
+    },
+    "pvr": {
+      "displayed": 98,
+      "files": 104,
+      "thumbnails": 98
+    },
+    "vtf": {
+      "displayed": 104,
+      "files": 104,
+      "thumbnails": 104
+    },
+    "wad": {
+      "displayed": 14,
+      "files": 15,
+      "thumbnails": 14
+    },
+    "wal": {
+      "displayed": 11,
+      "files": 11,
+      "thumbnails": 11
+    }
   },
   "jpeg_coding": {
     "groups": 144,
@@ -411,6 +415,13 @@
   "camera_survey": {
     "files": 454,
     "unchanged": 454
+  },
+  "texture_checks": {
+    "sanitized": 877,
+    "stream_snapshot_matches": 877,
+    "bc6h_blocks": 114688,
+    "astc_ldr": 84,
+    "hdr_film_unchanged": 588
   },
   "heif_checks": {
     "survey": 187,

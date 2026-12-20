@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — development
 
+## 0.2.3 Stable — 2026-12-20
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.3) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/dd233b78e68988ec2ed8df68ad5e7f0d487c4100739960f2081a59ef3dbbf492)
+
+Open GPU and game textures including DDS BC6H, KTX, KTX2, ASTC, PKM, PVR, VTF, BLP, WAL, WAD and Basis.
+Explorer can read a smaller stored mip level for faster previews.
+[Tests, performance and limitations](docs/P5_13_NATIVE_TEXTURES.md) · [Development roadmap](docs/ROADMAP_0.1.5-0.3.0.md)
+
 ## 0.2.2 Stable — 2026-12-20
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/fb10cffcc756ece80f1477575f5ca1a434e7946a44536e9c1b71a6d485231813)
