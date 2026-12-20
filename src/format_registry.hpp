@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,102> registered_formats{{
+inline constexpr std::array<RegisteredFormat,112> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -115,6 +115,16 @@ inline constexpr std::array<RegisteredFormat,102> registered_formats{{
     {L".fff",L"image/x-hasselblad-fff",L"Hasselblad RAW (FFF)",true},
     {L".mos",L"image/x-leaf-mos",L"Leaf RAW (MOS)",true},
     {L".iiq",L"image/x-phaseone-iiq",L"Phase One RAW (IIQ)",true},
+    {L".xcf",L"image/x-xcf",L"GIMP (XCF)",true},
+    {L".kra",L"image/x-kra",L"Krita (KRA)",true},
+    {L".ora",L"image/x-ora",L"OpenRaster (ORA)",true},
+    {L".clip",L"image/x-clip",L"Clip Studio Paint preview (CLIP)",true},
+    {L".pspimage",L"image/x-pspimage",L"PaintShop Pro (PSPIMAGE)",true},
+    {L".psp",L"image/x-psp",L"PaintShop Pro (PSP)",true},
+    {L".aseprite",L"image/x-aseprite",L"Aseprite (ASEPRITE)",true},
+    {L".ase",L"image/x-ase",L"Aseprite (ASE)",true},
+    {L".afphoto",L"image/x-afphoto",L"Affinity Photo preview (AFPHOTO)",true},
+    {L".pdn",L"image/x-pdn",L"Paint.NET (PDN)",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     for(const auto& entry:registered_formats){

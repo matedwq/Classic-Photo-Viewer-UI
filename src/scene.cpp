@@ -1,4 +1,5 @@
 #include "scene.hpp"
+#include "layers.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
 #include "png.hpp"
@@ -334,6 +335,7 @@ namespace cpv {
 bool scene_signature(SceneBytes b) noexcept {
     if (b.size() < 8)
         return false;
+    if(layers::signature(b))return true;
     auto v = scene::text(b);
     if (v.starts_with("RIFF") && v.substr(8, 4) == "ACON")
         return true;
@@ -353,6 +355,7 @@ Scene parse_scene(SceneBytes b) {
     using namespace scene;
     require(scene_signature(b) && b.size() <= 128 * 1024 * 1024);
     auto sig = text(b);
+    if(layers::signature(b))return layers::parse(b);
     if (sig.starts_with("RIFF"))
         return ani(b);
     if (b[0] == 138 || b[0] == 139)
@@ -375,14 +378,14 @@ Scene parse_scene(SceneBytes b) {
         return s;
     }
     if (sig.starts_with("PK\3\4"))
-        return lottie(b, "dotLottie");
+        return layers::archive(b);
     if (le(b, 0) == 1 || le(b, 0) == 0x9ac6cdd7 || le(b, 0) == 0x90001 || le(b, 0) == 0x90002)
         return metafile(b, le(b, 0) == 1);
     return lottie(b, "Lottie");
 }
 Image Scene::poster(unsigned edge) const {
     Image im = draw(0, edge);
-    if (!edge || frames < 2 || (info.format != "TGS" && info.format != "Lottie" && info.format != "dotLottie"))
+    if (!edge || frames < 2 || (info.format != "Aseprite" && info.format != "TGS" && info.format != "Lottie" && info.format != "dotLottie"))
         return im;
     auto visible = [](const Image &image) {
         for (size_t i = 3; i < image.pixels.size(); i += 4)
@@ -409,7 +412,7 @@ ScenePlayback::ScenePlayback(SceneBytes data) {
     scene::require(data.size() <= 128 * 1024 * 1024);
     scene::require(scene_signature(data));
     // Only the indexed raster containers borrow their compressed frame bytes.
-    if (data[0] == 138 || data[0] == 139 || scene::text(data).starts_with("RIFF")) {
+    if ((data.size()>=128 && data[4]==224 && data[5]==165 && scene::le(data,0)==data.size()) || data[0] == 138 || data[0] == 139 || scene::text(data).starts_with("RIFF")) {
         source_.assign(data.begin(), data.end());
         data = source_;
     }

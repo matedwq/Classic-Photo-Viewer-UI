@@ -46,7 +46,7 @@ Text format_token(Text value) {
         "DNG","CR2","CR3","NEF","NRW","ARW","RAF","ORF","RW2","PEF","SRW","PSD","PSB",
         "EXR","HDR","TGA","DPX","CIN","PCX","DCX","ICO","CUR","ICNS","DDS","PBM","PGM",
         "PPM","PNM","PAM","PFM","QOI","farbfeld","RAS","SGI","DIB","AV1","IVF/AV1",
-        "MRW","SR2","RWL","ERF","MEF","3FR","SVG","FITS","XBM","JXR","CRW","XPM","SRF","X3F","Lottie","dotLottie","TGS","WMF","EMF","ANI","MNG","JNG","RAW","DCR","KDC","FFF","MOS","IIQ"
+        "MRW","SR2","RWL","ERF","MEF","3FR","SVG","FITS","XBM","JXR","CRW","XPM","SRF","X3F","Lottie","dotLottie","TGS","WMF","EMF","ANI","MNG","JNG","RAW","DCR","KDC","FFF","MOS","IIQ","XCF","KRA","ORA","Aseprite","PDN","CLIP","PSPIMAGE","Affinity Photo"
     };
     for (auto token : tokens) if (value == token) return token;
     return "UNKNOWN";
@@ -260,7 +260,8 @@ void first_image(Bytes b, Result& r) {
         read_jxr(b,&image,&preview);
         accept(image,preview?"PREVIEW":"OK");
     } else if (scene_signature(b)) {
-        accept(decode_extra(b));
+        auto scene=parse_scene(b);
+        accept(scene.draw(0,0),scene.preview?"PREVIEW":"OK");
     } else if (has_svg_signature(b)) {
         Image image;
         read_svg(b,&image,0);

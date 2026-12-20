@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.2.0
+# Classic Photo Viewer UI 0.2.1
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,34 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.2.1
+
+- Layered images and sprites now appear in Open, navigation, Setup and
+  Explorer. Existing installations keep their association choices.
+- Photoshop prefers the saved composite. RGB and grayscale PSD and PSB
+  with no usable composite flag can be assembled from 8 or 16 bit
+  raster layers, including supported masks, clipping, groups and RGB
+  solid fills. Row buffers and scaled column indices are reused.
+- XCF supports selected indexed, grayscale and RGB tile layouts, including
+  RLE, zlib and layer masks. PDN3 reads raster layers without executing
+  serialized objects. PSPIMAGE supports selected raster and composite
+  channels. Some older PSP files supply a labelled JPEG preview.
+- KRA and ORA read the merged PNG first, with support for simple Krita
+  paint tiles and OpenRaster PNG stacks when the composite is absent.
+  Explorer can seek straight to the ZIP directory and embedded thumbnail.
+- Aseprite and ASE support RGB, gray and indexed cels, linked frames,
+  embedded tilesets and timed playback. Tags, external resources and
+  editor-specific playback settings are outside this viewer.
+- CLIP and Affinity Photo require a supported embedded PNG preview.
+  The title shows **Document preview** when a preview is used, including
+  supported fallback paths for other project files.
+- Rendering is a subset of editor behavior. Colour management, isolated
+  groups, blend spaces and dissolve patterns may differ. Smart objects,
+  vector masks, effects, adjustments, exotic blending, duotone inks and
+  multichannel separations are not generally reconstructed. Documents
+  without supported pixels or outside the decoding budget may fail.
+  A thumbnail can be available even when the full document cannot open.
 
 ### Changes in 0.2.0
 

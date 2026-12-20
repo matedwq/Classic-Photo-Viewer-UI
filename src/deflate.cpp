@@ -236,7 +236,7 @@ Bytes dynamic(const std::vector<Token>& tokens){
     return std::move(w.b);
 }
 }
-template<class Output> static void inflate_into(View input,std::size_t expected,bool recover,Output& out,bool raw=false){
+template<class Output> static void inflate_into(View input,std::size_t expected,bool recover,Output& out,bool raw=false,bool member=false){
     if(input.size()<(raw?1u:6u)||input.size()>pack::limit+pack::limit/4+65536)bad();
     unsigned cmf=raw?120:input[0],flg=raw?1:input[1];
     if((cmf&15)!=8||(cmf>>4)>7||((cmf*256+flg)%31)||(flg&32))bad();
@@ -255,12 +255,17 @@ template<class Output> static void inflate_into(View input,std::size_t expected,
         if(!recover)throw;
     }
     if(recover)return;
-    if((r.p+7)/8!=r.b.size()||out.size()!=expected)bad();
+    if(member)input=input.first(6+(r.p+7)/8);
+    if((!member&&(r.p+7)/8!=r.b.size())||out.size()!=expected)bad();
     if(raw)return;
     std::uint32_t checksum=0;for(auto v:input.last(4))checksum=(checksum<<8)|v;
     if constexpr(std::is_same_v<Output,Bytes>){
         if(adler(out)!=checksum)bad();
     }else if(out.checksum()!=checksum)bad();
+}
+Bytes inflate_zlib_member(View data,std::size_t size){
+    if(!size||size>pack::limit)bad();
+    Bytes out;out.reserve(size);inflate_into(data,size,false,out,false,true);return out;
 }
 Bytes inflate_raw(View data,std::size_t size){
     if(!size||size>pack::limit)bad();
