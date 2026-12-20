@@ -236,7 +236,7 @@ Bytes dynamic(const std::vector<Token>& tokens){
     return std::move(w.b);
 }
 }
-template<class Output> static void inflate_into(View input,std::size_t expected,bool recover,Output& out,bool raw=false,bool member=false){
+template<class Output> static void inflate_into(View input,std::size_t expected,bool recover,Output& out,bool raw=false,bool member=false,bool bounded=false){
     if(input.size()<(raw?1u:6u)||input.size()>pack::limit+pack::limit/4+65536)bad();
     unsigned cmf=raw?120:input[0],flg=raw?1:input[1];
     if((cmf&15)!=8||(cmf>>4)>7||((cmf*256+flg)%31)||(flg&32))bad();
@@ -256,7 +256,7 @@ template<class Output> static void inflate_into(View input,std::size_t expected,
     }
     if(recover)return;
     if(member)input=input.first(6+(r.p+7)/8);
-    if((!member&&(r.p+7)/8!=r.b.size())||out.size()!=expected)bad();
+    if((!member&&(r.p+7)/8!=r.b.size())||(!bounded&&out.size()!=expected))bad();
     if(raw)return;
     std::uint32_t checksum=0;for(auto v:input.last(4))checksum=(checksum<<8)|v;
     if constexpr(std::is_same_v<Output,Bytes>){
@@ -363,6 +363,12 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
     inflate_into(input,stride*rows,false,sink);
 }
 Bytes inflate_zlib(View input,std::size_t expected){return inflate(input,expected,false);}
+Bytes inflate_zlib_bounded(View input,std::size_t limit){
+    if(limit>pack::limit)bad();
+    Bytes out;
+    inflate_into(input,limit,false,out,false,false,true);
+    return out;
+}
 Bytes inflate_zlib_prefix(View input,std::size_t limit){return inflate(input,limit,true);}
 Bytes encode_zlib(View input,unsigned depth,BlockMode mode){
     if(input.size()>pack::limit||!depth||depth>4096)bad();

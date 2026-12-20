@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.2.4
+# Classic Photo Viewer UI 0.2.5
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,28 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.2.5
+
+- Added native **page previews** for PDF, DjVu/DJV, EPS/EPSF, PS, Illustrator AI
+  (including compatible PDF content), XPS and OXPS. Use **PgUp** and **PgDn**
+  for pages. Arrow keys continue to navigate between files.
+- Added CBZ and CBR with natural page order and first-page thumbnails.
+  Explorer can seek to the archive directory and cover without loading
+  the whole book. JPEG and eligible PNG covers use reduced decoding.
+  The viewer decodes the selected comic image at its own resolution.
+- The installer now lists 157 extensions. A custom selection from an older
+  install retains its existing choices.
+- Document display is for visual reference. Supported artwork includes
+  simple paths, embedded rasters and approximate text. Some fonts, masks,
+  colors, transparency, complex layouts and procedural PostScript artwork
+  can be missing or differ. The viewer does not execute document code,
+  follow external references or install fonts.
+- The readers handle selected PDF streams, fixed pages, bundled DjVu
+  (including supported IW44, JB2 and fax layers), stored/Deflate ZIP
+  and selected RAR 4/5 data. Encrypted files, split archives, other
+  compression profiles and pages beyond resource limits may fail.
+  A thumbnail or first page does not guarantee all later pages render.
 
 ### Changes in 0.2.4
 

@@ -1,5 +1,6 @@
 #include "j2k.hpp"
 #include "scene.hpp"
+#include "documents.hpp"
 #include "layers.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
@@ -337,7 +338,7 @@ namespace cpv {
 bool scene_signature(SceneBytes b) noexcept {
     if (b.size() < 8)
         return false;
-    if(scene::motion(b)||layers::signature(b))return true;
+    if(docs::signature(b)||scene::motion(b)||layers::signature(b))return true;
     auto v = scene::text(b);
     if (v.starts_with("RIFF") && v.substr(8, 4) == "ACON")
         return true;
@@ -355,7 +356,9 @@ bool scene_signature(SceneBytes b) noexcept {
 }
 Scene parse_scene(SceneBytes b) {
     using namespace scene;
-    require(scene_signature(b) && b.size() <= 128 * 1024 * 1024);
+    require(scene_signature(b) && b.size() <= 256u * 1024 * 1024);
+    if(b.size()>128u*1024*1024)require(text(b).starts_with("PK\3\4")||text(b).starts_with("Rar!\032\007"));
+    if(docs::signature(b))return docs::parse(b);
     if(motion(b))return mj2(b);
     auto sig = text(b);
     if(layers::signature(b))return layers::parse(b);
@@ -412,16 +415,26 @@ Image Scene::poster(unsigned edge) const {
     return im;
 }
 ScenePlayback::ScenePlayback(SceneBytes data) {
-    scene::require(data.size() <= 128 * 1024 * 1024);
+    scene::require(data.size() <= 256u * 1024 * 1024);
     scene::require(scene_signature(data));
     // Only the indexed raster containers borrow their compressed frame bytes.
-    if (scene::motion(data)||(data.size()>=128 && data[4]==224 && data[5]==165 && scene::le(data,0)==data.size()) || data[0] == 138 || data[0] == 139 || scene::text(data).starts_with("RIFF")) {
+    if (docs::signature(data)||scene::text(data).starts_with("PK\3\4")||scene::motion(data)||(data.size()>=128 && data[4]==224 && data[5]==165 && scene::le(data,0)==data.size()) || data[0] == 138 || data[0] == 139 || scene::text(data).starts_with("RIFF")) {
         source_.assign(data.begin(), data.end());
         data = source_;
     }
     scene_ = parse_scene(data);
     image_ = scene_.draw(0, 0);
     done_ = scene_.frames == 1;
+}
+ScenePlayback::ScenePlayback(std::vector<std::uint8_t>&& data):source_(std::move(data)){
+    scene_=parse_scene(source_);
+    image_=scene_.draw(0,0);
+    done_=scene_.frames==1;
+    if(done_&&scene_.pages==1)scene_.draw={};
+}
+Image ScenePlayback::page(unsigned i) const{
+    scene::require(scene_.pages>1&&i<scene_.pages);
+    return scene_.draw(i,0);
 }
 bool ScenePlayback::advance() {
     if (done_)

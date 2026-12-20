@@ -1,4 +1,5 @@
 #include "scene.hpp"
+#include "documents.hpp"
 #include "layers.hpp"
 #include "extra_formats.hpp"
 #include <cstring>
@@ -753,7 +754,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         info.format=scene.info.format;info.path="native-raster";
         info.source_width=scene.info.width;info.source_height=scene.info.height;
         work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,
-            (info.format=="XCF"||info.format=="KRA"||info.format=="ORA")?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
+            (info.format=="XCF"||info.format=="KRA"||info.format=="ORA"||info.format=="DjVu")?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
         cancellation.check();image=scene.poster(edge);
     }else if(auto d=extra_info(bytes);!d.format.empty()){
         info.format=d.format;info.path="native-raster";
@@ -972,8 +973,16 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
                 cancel.check();
                 return {finish_thumbnail(std::move(image),edge,1,limits,cancel),info};
             }
-            if(starts(b,{'P','K',3,4})){
-                if(auto result=layers::archive_thumbnail({length,&src,Source::read},std::min(edge,limits.output_edge))){
+            bool rar=starts(b,{'R','a','r','!',26,7});
+            if(rar||starts(b,{'P','K',3,4})){
+                auto requested=std::min(edge,limits.output_edge);
+                auto cover=[&]() -> std::optional<layers::Quick>{
+                    TiffInput input{length,&src,Source::read};
+                    if(!rar)return layers::archive_thumbnail(input,requested);
+                    auto book=docs::rar(input);
+                    return layers::Quick{book.poster(requested),book.info.format,book.info.width,book.info.height};
+                };
+                if(auto result=cover()){
                     ThumbnailDecodeInfo info;
                     info.format=result->format;info.path="document-thumbnail";
                     info.source_width=result->width;info.source_height=result->height;

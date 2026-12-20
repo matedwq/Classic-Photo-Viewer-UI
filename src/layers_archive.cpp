@@ -1,3 +1,5 @@
+#include "documents.hpp"
+#include "document_zip.hpp"
 #include "deflate.hpp"
 #include "layers.hpp"
 #include "png.hpp"
@@ -6,84 +8,7 @@
 #include <string>
 namespace cpv::layers {
 namespace {
-// Use the same directory parser for a memory view and a seekable shell input.
-// Only the selected PNGs are read. Entry names are never file-system paths.
-struct Archive {
-    TiffInput input;
-    struct Item {
-        unsigned flags, method, crc, size, packed, offset;
-    };
-    std::map<std::string, Item, std::less<>> entries;
-    Size start{}, left = 128ull << 20;
-    Bytes read(Size offset, Size n) const {
-        require(offset <= input.length && n <= input.length - offset);
-        Bytes out(n);
-        if (input.read)
-            input.read(input.context, offset, out);
-        else
-            std::copy_n(input.memory.data() + offset, n, out.data());
-        return out;
-    }
-    explicit Archive(TiffInput source) : input(source) {
-        require(input.length >= 22);
-        auto tail = read(input.length - 22, 22);
-        if (le(tail, 0) != 0x06054b50 || le(tail, 20, 2)) {
-            auto n = std::min<Size>(input.length, 65557);
-            tail = read(input.length - n, n);
-        }
-        auto end = text(tail).rfind("PK\5\6");
-        require(end != Str::npos && end + 22 + le(tail, end + 20, 2) == tail.size() && !le(tail, end + 4));
-        unsigned count = le(tail, end + 10, 2), n = le(tail, end + 12);
-        start = le(tail, end + 16);
-        require(count && count <= 8192 && count == le(tail, end + 8, 2) && n <= 4 * 1024 * 1024 &&
-                start + n == input.length - tail.size() + end);
-        auto directory = read(start, n);
-        Reader reader{directory};
-        while (count--) {
-            auto rec = reader.take(46);
-            require(le(rec, 0) == 0x02014b50);
-            auto len = le(rec, 28, 2);
-            require(len && len <= 4096);
-            auto name = text(reader.take(len));
-            Item item{le(rec, 8, 2), le(rec, 10, 2), le(rec, 16), le(rec, 24), le(rec, 20), le(rec, 42)};
-            require(entries.emplace(name, item).second);
-            reader.take(le(rec, 30, 2) + le(rec, 32, 2));
-        }
-        require(reader.data.empty());
-    }
-    Bytes get(Str name, Size limit) {
-        auto it = entries.find(name);
-        require(it != entries.end());
-        auto e = it->second;
-        require(!(e.flags & 1) && (!e.method || e.method == 8) && e.size && e.size <= limit &&
-                e.size <= left && e.packed <= limit + 65536);
-        left -= e.size;
-        auto local = read(e.offset, 30);
-        require(le(local, 0) == 0x04034b50 && le(local, 8, 2) == e.method && le(local, 26, 2) == name.size());
-        require(text(read(Size(e.offset) + 30, name.size())) == name);
-        auto p = Size(e.offset) + 30 + name.size() + le(local, 28, 2);
-        require(p + e.packed <= start);
-        auto data = read(p, e.packed);
-        if (e.method)
-            data = deflate::inflate_raw(data, e.size);
-        require(data.size() == e.size && scene::crc(data) == e.crc);
-        return data;
-    }
-    Str format() {
-        if (entries.contains("mimetype") && entries.at("mimetype").size) {
-            auto mime = get("mimetype", 128);
-            if (text(mime) == "image/openraster")
-                return "ORA";
-            if (text(mime) == "application/x-krita")
-                return "KRA";
-        }
-        if (entries.contains("maindoc.xml"))
-            return "KRA";
-        if (entries.contains("stack.xml"))
-            return "ORA";
-        return {};
-    }
-};
+
 Str attr(Str tag, Str key, Str def = {}) {
     Size p = 0;
     while ((p = tag.find(key, p)) != Str::npos) {
@@ -370,8 +295,11 @@ std::optional<Image> preview(Archive &a, Str format, unsigned w, unsigned h, uns
 std::optional<Quick> archive_thumbnail(TiffInput input, unsigned edge) {
     Archive a(input);
     auto format = a.format();
-    if (format.empty())
-        return {};
+    if (format.empty()){
+        auto s=docs::zip(std::make_shared<Archive>(std::move(a)));
+        if(!s.pages)return {};
+        return Quick{s.poster(edge),s.info.format,s.info.width,s.info.height};
+    }
     auto d = document(a, format);
     if (auto im = preview(a, format, d.w, d.h, edge))
         return Quick{std::move(*im), format, d.w, d.h};
@@ -380,8 +308,11 @@ std::optional<Quick> archive_thumbnail(TiffInput input, unsigned edge) {
 Scene archive(B b) {
     auto a = std::make_shared<Archive>(TiffInput(b));
     auto format = a->format();
-    if (format.empty())
+    if (format.empty()){
+        auto result=docs::zip(a);
+        if(result.pages)return result;
         return scene::lottie(b, "dotLottie");
+    }
     auto d = document(*a, format);
     Scene s{{format, d.w, d.h}};
     s.preview = format == "KRA" && !a->entries.contains("mergedimage.png") &&

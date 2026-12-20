@@ -479,7 +479,7 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
             p.add(F::format,std::string(scene.info.format));
             source(p,scene.info.width,scene.info.height,dw,dh);
             if(scene.frames<=200000){
-                basic(p,F::frame_count,scene.frames);
+                if(scene.pages>1)basic(p,F::page_count,scene.pages);else basic(p,F::frame_count,scene.frames);
                 if(scene.frames>1){
                     std::uint64_t duration=0;
                     for(unsigned i=0;i<scene.frames;++i)duration+=scene.delay(i);
