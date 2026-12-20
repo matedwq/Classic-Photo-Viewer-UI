@@ -756,11 +756,14 @@ Check-Removed
 Require (!(Test-Path -LiteralPath $thumbProgId)) 'ProgID handler survived uninstall'
 Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
 Write-Output '0.1.8 to 0.1.9 PASS including Unicode directory, thumbnails and exact format selection'
+# The previous releases above take exactly their original association widths.
+$select=$select+'1111111'
+Require ($select.Length -eq 95) '0.1.9 selection width'
 Run-Setup $setup ('--install --quiet --directory "'+$custom+'" --formats '+$select+' --thumbnails')
 Check-Registration $custom
 Assert-Binary $custom 'ClassicPhotoThumbnail.dll'
 $types=(Get-Item -LiteralPath ($machine+'\Capabilities\FileAssociations')).GetValueNames()
-Require ((($types | Sort-Object) -join '|') -ceq '.3fr|.arw|.avif|.avifs|.cin|.cr2|.cr3|.crw|.dcx|.dng|.dpx|.exr|.hdr|.hif|.ico|.j2k|.jfi|.jif|.jp2|.jpg|.jxl|.jxr|.mpo|.mrw|.nef|.nrw|.orf|.pcx|.pef|.psb|.psd|.raf|.rw2|.srf|.srw|.svg|.svgz|.tga|.x3f|.xbm|.xpm') 'Camera and professional selections must match'
+Require ((($types | Sort-Object) -join '|') -ceq '.3fr|.ani|.arw|.avif|.avifs|.cin|.cr2|.cr3|.crw|.dcx|.dng|.dpx|.emf|.exr|.hdr|.hif|.ico|.j2k|.jfi|.jif|.jng|.jp2|.jpg|.jxl|.jxr|.lottie|.mng|.mpo|.mrw|.nef|.nrw|.orf|.pcx|.pef|.psb|.psd|.raf|.rw2|.srf|.srw|.svg|.svgz|.tga|.tgs|.wmf|.x3f|.xbm|.xpm') 'Camera, professional and vector selections must match'
 Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (Join-Path $custom 'ClassicPhotoThumbnail.dll')) 'Machine COM server identity'
 Run-Setup $setup '--install --quiet --directory "C:\Program Files\CPV different folder"' 2
 Remove-Item -LiteralPath (Join-Path $custom 'ClassicPhotoViewer.exe')
