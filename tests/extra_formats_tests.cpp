@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "extra_formats.hpp"
 #include "image_decode.hpp"
 #include "svg.hpp"
@@ -18,21 +19,237 @@ void expect(const V &b, const V &pixels) {
     if (im.pixels != pixels || t.bitmap.width != im.width || t.bitmap.height != im.height)
         throw std::runtime_error("Native raster mismatch");
 }
+void texture_checks() {
+    const V red{0, 0, 255, 255};
+    auto reject = [](const V &v) {
+        try {
+            (void)cpv::decode_extra(v);
+        } catch (const std::runtime_error &) {
+            return;
+        }
+        throw std::runtime_error("Bad texture accepted");
+    };
+    V astc{19,  171, 161, 92,  4,   4,   1,   1,   0,   0,   1, 0, 0, 1, 0,   0,
+           252, 253, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 255, 255};
+    expect(astc, red);
+    astc.pop_back();
+    reject(astc);
+    V pkm = text("PKM 10");
+    pkm.insert(pkm.end(), {0, 0, 0, 4, 0, 4, 0, 1, 0, 1, 0xff, 0, 0, 0, 0xff, 0xff, 0, 0});
+    expect(pkm, {0, 0, 253, 255});
+    // ETC2 planar and H modes, with distinct blue high bits.
+    pkm[4] = '2';
+    pkm[7] = 1;
+    put(pkm, 16, 0x9ef94bda);
+    put(pkm, 20, 0x374ebE5a);
+    expect(pkm, {239, 74, 182, 255});
+    put(pkm, 16, 0x833bfa03);
+    put(pkm, 20, 0x30aeb4e5);
+    expect(pkm, {215, 130, 11, 255});
+    V pvr(56);
+    put(pvr, 0, 0x03525650);
+    put(pvr, 8, 0x61626772);
+    put(pvr, 12, 0x08080808);
+    for (auto i : {24, 28, 32, 36, 40, 44})
+        put(pvr, i, 1);
+    put(pvr, 52, 0xff0000ff);
+    expect(pvr, red);
+    V vtf(68);
+    put(vtf, 0, 0x465456);
+    put(vtf, 4, 7);
+    put(vtf, 8, 1);
+    put(vtf, 12, 64);
+    put(vtf, 16, 65537);
+    put(vtf, 24, 1);
+    vtf[56] = 1;
+    put(vtf, 64, 0xff0000ff);
+    expect(vtf, red);
+    V blp(152);
+    put(blp, 0, 0x32504c42);
+    put(blp, 4, 1);
+    put(blp, 8, 3);
+    put(blp, 12, 1);
+    put(blp, 16, 1);
+    put(blp, 20, 148);
+    put(blp, 84, 4);
+    put(blp, 148, 0xffff0000);
+    expect(blp, red);
+    put(blp, 20, 0xfffffff0);
+    reject(blp);
+    V ktx{171, 75, 84, 88, 32, 49, 49, 187, 13, 10, 26, 10};
+    ktx.resize(72);
+    put(ktx, 12, 0x04030201);
+    put(ktx, 16, 0x1401);
+    put(ktx, 20, 1);
+    put(ktx, 24, 6408);
+    put(ktx, 28, 0x8058);
+    put(ktx, 32, 6408);
+    for (auto i : {36, 40, 52, 56})
+        put(ktx, i, 1);
+    put(ktx, 64, 4);
+    put(ktx, 68, 0xff0000ff);
+    expect(ktx, red);
+    V k2{171, 75, 84, 88, 32, 50, 48, 187, 13, 10, 26, 10};
+    k2.resize(196);
+    put(k2, 12, 37);
+    put(k2, 16, 1);
+    put(k2, 20, 16);
+    put(k2, 24, 16);
+    put(k2, 36, 1);
+    put(k2, 40, 1);
+    put(k2, 44, 2);
+    put(k2, 48, 104);
+    put(k2, 52, 92);
+    put(k2, 80, 196);
+    put(k2, 88, 25);
+    put(k2, 96, 1024);
+    k2[116] = 1;
+    k2.insert(k2.end(), {40, 181, 47, 253, 100, 0,   3,  93, 0,  0,   32,  255, 0,
+                         0,  255, 1,  0,   249, 175, 28, 17, 58, 133, 111, 26});
+    V plane;
+    for (int i = 0; i < 256; i++)
+        plane.insert(plane.end(), red.begin(), red.end());
+    expect(k2, plane);
+    k2.back() ^= 1;
+    reject(k2);
+    put(k2, 96, 0xffffffffu);
+    reject(k2);
+    V basis(116);
+    put(basis, 0, 0x00134273);
+    put(basis, 4, 77);
+    put(basis, 8, 39);
+    put(basis, 14, 1);
+    basis[17] = 1;
+    basis[20] = 1;
+    put(basis, 65, 77);
+    put(basis, 82, 65537);
+    put(basis, 86, 65537);
+    put(basis, 90, 100);
+    put(basis, 94, 16);
+    put(basis, 100, 23 + (255 << 5));
+    basis[103] = 224;
+    basis[104] = 31;
+    expect(basis, red);
+    V wal(185);
+    wal[0] = 't';
+    put(wal, 32, 8);
+    put(wal, 36, 8);
+    put(wal, 40, 100);
+    put(wal, 44, 164);
+    put(wal, 48, 180);
+    put(wal, 52, 184);
+    V black(256);
+    for (unsigned i = 3; i < black.size(); i += 4)
+        black[i] = 255;
+    expect(wal, black);
+    V wad(48 + 40 + 85);
+    put(wad, 0, 0x32444157);
+    put(wad, 4, 1);
+    put(wad, 8, 12);
+    put(wad, 12, 48);
+    put(wad, 16, 125);
+    put(wad, 20, 125);
+    wad[24] = 68;
+    put(wad, 64, 8);
+    put(wad, 68, 8);
+    put(wad, 72, 40);
+    put(wad, 76, 104);
+    put(wad, 80, 120);
+    put(wad, 84, 124);
+    expect(wad, black);
+    put(wad, 4, 0xffffffffu);
+    reject(wad);
+    // Explicit mip colors verify that only the requested surface is fetched.
+    V dds(128 + 524288 + 131072 + 32768);
+    put(dds, 0, 0x20534444);
+    put(dds, 4, 124);
+    put(dds, 8, 0x20000);
+    put(dds, 12, 1024);
+    put(dds, 16, 1024);
+    put(dds, 28, 3);
+    put(dds, 76, 32);
+    put(dds, 80, 4);
+    put(dds, 84, 0x31545844);
+    for (unsigned i = 128 + 524288 + 131072; i < dds.size(); i += 8)
+        put(dds, i, 0xf800);
+    struct Input {
+        const V &data;
+        size_t bytes = 0;
+    };
+    Input stream{dds};
+    auto read = [](void *c, std::uint64_t at, std::span<std::uint8_t> dst) {
+        auto &s = *static_cast<Input *>(c);
+        if (at > s.data.size() || dst.size() > s.data.size() - at)
+            throw std::runtime_error("Unexpected read");
+        s.bytes += dst.size();
+        std::copy_n(s.data.begin() + at, dst.size(), dst.begin());
+    };
+    cpv::Image im;
+    auto info = cpv::texture_thumbnail({dds.size(), &stream, read}, 256, im);
+    if (info.width != 1024 || im.width != 256 || im.height != 256 || im.pixels[2] != 255 ||
+        stream.bytes > 36864 || cpv::decode_image(dds).pixels[2] != 0)
+        throw std::runtime_error("DDS mip selection");
+
+    // Independent signed and unsigned BC6H vectors for every legal block layout.
+    struct BcCase {
+        unsigned format, header;
+        std::uint64_t hash;
+    };
+    constexpr BcCase cases[] = {{95, 168, 2548994186273181586ull},  {95, 169, 4920366510873898900ull},
+                                {95, 162, 7689888740530196864ull},  {95, 166, 7689888740530196864ull},
+                                {95, 170, 7689888740530196864ull},  {95, 174, 8458089314198997388ull},
+                                {95, 178, 1899697512659304109ull},  {95, 182, 1899697512659304109ull},
+                                {95, 186, 1899697512659304109ull},  {95, 190, 1601799132286953767ull},
+                                {95, 163, 10929877957184882073ull}, {95, 167, 7971075087806987736ull},
+                                {95, 171, 7689888740530196864ull},  {95, 175, 7689888740530196864ull},
+                                {96, 168, 6837944179790941248ull},  {96, 169, 6623143674665029367ull},
+                                {96, 162, 11231099557747796592ull}, {96, 166, 11231099557747796592ull},
+                                {96, 170, 11231099557747796592ull}, {96, 174, 16548527950289827936ull},
+                                {96, 178, 3509933894111415103ull},  {96, 182, 3509933894111415103ull},
+                                {96, 186, 3509933894111415103ull},  {96, 190, 1240704099698467514ull},
+                                {96, 163, 7674495979810548190ull},  {96, 167, 6765615725945020864ull},
+                                {96, 171, 11231099557747796592ull}, {96, 175, 11231099557747796592ull}};
+    dds.resize(148);
+    put(dds, 8, 0);
+    put(dds, 12, 4);
+    put(dds, 16, 4);
+    put(dds, 28, 1);
+    put(dds, 84, 0x30315844);
+    put(dds, 132, 3);
+    put(dds, 140, 1);
+    dds.insert(dds.end(),
+               {0, 0x6e, 0x4c, 0x53, 0xdb, 0x4f, 0x7f, 0x98, 0xe5, 0x05, 0xaa, 0x56, 0x4f, 0xef, 0x5c, 0xde});
+    for (auto entry : cases) {
+        put(dds, 128, entry.format);
+        dds[148] = std::uint8_t(entry.header);
+        auto image = cpv::decode_image(dds);
+        std::uint64_t hash = 0;
+        for (auto v : image.pixels)
+            hash = hash * 131 + v;
+        if (hash != entry.hash || cpv::decode_thumbnail(dds, 2).bitmap.width != 2)
+            throw std::runtime_error("BC6H mode mismatch");
+    }
+}
 } // namespace
 int main() {
+    texture_checks();
     V red{0, 0, 255, 255}, white{255, 255, 255, 255};
-    expect(text("! XPM2\n1 1 1 2\naa c #f00\naa\n"),red);
+    expect(text("! XPM2\n1 1 1 2\naa c #f00\naa\n"), red);
     expect(text(R"(/* XPM */
 static char *pic[] = {
 "2 1 2 1",
 "  c None",
 ". c blue",
-" ."};)"),V{0,0,0,0,255,0,0,255});
-    expect(text(R"(<svg viewBox='0 0 1 1'><rect width='1' height='1' fill='red'/></svg>)"),red);
+" ."};)"),
+           V{0, 0, 0, 0, 255, 0, 0, 255});
+    expect(text(R"(<svg viewBox='0 0 1 1'><rect width='1' height='1' fill='red'/></svg>)"), red);
     expect(text(R"svg(<svg viewBox="0 0 2 1"><g transform="translate(1 0)" style="fill:#ff0000">
-               <path d="M0,0 h1v1H0Z"/></g></svg>)svg"),{0,0,0,0,0,0,255,255});
+               <path d="M0,0 h1v1H0Z"/></g></svg>)svg"),
+           {0, 0, 0, 0, 0, 0, 255, 255});
     expect(text("<svg width='1' height='1'><image width='1' height='1' href='data:image/png;base64,"
-                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'/></svg>"),red);
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/"
+                "pLvAAAAAElFTkSuQmCC'/></svg>"),
+           red);
     expect(text("<svg width='2' height='1'><defs><mask id='m'><rect width='2' height='1' fill='white'/>"
                 "<rect width='1' height='1'/></mask></defs><g mask='url(#m)'><rect width='2' height='1' fill='red'/></g></svg>"),
            {0,0,0,0,0,0,255,255});

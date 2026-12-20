@@ -4,6 +4,8 @@ namespace cpv {
 // Native 8-bit Huffman JPEG: SOF0/SOF1 (8-bit samples) sequential single/multiple scans and SOF2 progressive scans.
 // Grayscale, RGB/YCbCr, Adobe CMYK/YCCK and named non-Adobe CMYK.
 // Returns top-down opaque BGRA; unsupported or malformed input throws.
+// BLP1 stores independent B,G,R,A planes in a JPEG frame, without CMYK conversion.
+Image decode_blp_jpeg(std::span<const std::uint8_t> bytes,unsigned width,unsigned height);
 Image decode_jpeg(std::span<const std::uint8_t> bytes);
 // Standalone JPEG readers can skip a bounded gap *between* header markers.
 // Always stop on the first real marker: don't search past a second SOI,

@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.2.2')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.2.3')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,9 +689,9 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Professional HDR images. OpenEXR gains B44, B44A, DWAA, DWAB, multipart and layer selection, and selected deep scanline and tile layouts.'
-        'View > HDR and layers offers exposure, SDR highlight compression and optional full-screen scRGB presentation on an HDR-enabled Windows display.'
-        'Faster EXR, RGBE, DPX and Cineon decoding and thumbnails. New aliases include .rgbe, .xyze and .aces. See the README for display and format limitations.'
+        'GPU and game textures. DDS adds signed and unsigned BC6H. New containers include KTX, KTX2, ASTC, PVR, PKM, VTF, BLP, WAL, WAD and Basis.'
+        'The viewer shows the first surface. Explorer can seek directly to smaller mip levels in supported layouts. Full-size display still uses the base level.'
+        'Includes native ETC1S, UASTC LDR and selected Zstandard KTX2 streams. See the README for supported compression profiles and limits.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG filters and masks cover a subset. JPEG XR CMYK and arbitrary quantizer changes remain unsupported. Camera color rendering is approximate.'

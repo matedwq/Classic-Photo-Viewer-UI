@@ -177,6 +177,7 @@ struct Decoder {
     }
     unsigned scans=0;
     unsigned denominator=1;
+    bool blp=false;
     bool tiff=false,loadingTables=false;
     bool display=false,partial=false;
     unsigned fullRows=0;
@@ -615,7 +616,8 @@ struct Decoder {
     }
     Image render(){
         const bool rgb=rgbColor();
-        if(ncomp==4&&!tiff){
+        if(blp&&(ncomp!=4||width!=tiffWidth||height!=tiffHeight))fail("BLP JPEG layout");
+        if(ncomp==4&&!tiff&&!blp){
             const bool named=comp[0].id=='C'&&comp[1].id=='M'&&comp[2].id=='Y'&&comp[3].id=='K';
             if(adobe!=0&&adobe!=2&&!(adobe==-1&&named))
                 fail("JPEG unsupported four-component color layout");
@@ -666,6 +668,7 @@ struct Decoder {
                     if(ncomp==1)d[0]=d[1]=d[2]=a;
                     else if(ncomp==4){
                         auto b=at(comp[1],x,y),z=at(comp[2],x,y),k=at(comp[3],x,y);
+                        if(blp){d[0]=a;d[1]=b;d[2]=z;d[3]=k;continue;}
                         if(tiff&&tiffPhoto==5){
                             // TIFF Separated uses normal ink amounts, independent of APP14.
                             const auto black=static_cast<Byte>(255-k);
@@ -790,6 +793,12 @@ struct Decoder {
         }
     }
 };
+}
+Image decode_blp_jpeg(std::span<const std::uint8_t> bytes,unsigned width,unsigned height){
+    if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("BLP JPEG input");
+    Decoder decoder(bytes);
+    decoder.blp=true;decoder.tiffWidth=width;decoder.tiffHeight=height;
+    return decoder.run();
 }
 Image decode_jpeg(std::span<const std::uint8_t> bytes){
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
