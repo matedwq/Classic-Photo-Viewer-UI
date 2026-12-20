@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — development
 
+## 0.2.2 Stable — 2026-12-20
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/fb10cffcc756ece80f1477575f5ca1a434e7946a44536e9c1b71a6d485231813)
+
+OpenEXR layers, multipart and deep images, ACES colour conversion, HDR presentation and faster film thumbnails.
+For EXR and Radiance, select **View > HDR and layers**. The default display remains SDR.
+[Tests, performance and limitations](docs/P5_12_NATIVE_HDR.md) · [Development roadmap](docs/ROADMAP_0.1.5-0.3.0.md)
+
 ## 0.2.1 Stable — 2026-12-20
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/d3bf74126a5b468071174f2cbad9bb656477f3c9b0fc2a132f77311d59daf077)
