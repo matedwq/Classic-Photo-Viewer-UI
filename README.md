@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — development
 
+## 0.2.1 Stable — 2026-12-20
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/d3bf74126a5b468071174f2cbad9bb656477f3c9b0fc2a132f77311d59daf077)
+
+Native layered images and timed Aseprite playback. Faster Photoshop display and Explorer thumbnails.
+CLIP and Affinity Photo require an embedded preview. The viewer marks document previews.
+[Tests, performance and limitations](docs/P5_11_NATIVE_LAYERS.md) · [Development roadmap](docs/ROADMAP_0.1.5-0.3.0.md)
+
 ## 0.2.0 Stable — 2026-12-20
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.0) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/56596bc5c12b4ce3c6e99d87be0e47b57ee445d9bc25aec14706abaeec4ccfa2)
