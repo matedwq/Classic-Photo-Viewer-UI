@@ -823,9 +823,9 @@ static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signa
         }
         info.source_width=r.rgb_width;info.source_height=r.rgb_height;
     }else{
-        if(!r.small.empty()&&r.small.size()<r.size){
+        if(!r.small_preview.empty()&&r.small_preview.size()<r.size){
             try{
-                auto h=jpeg_header(r.small,limits,false);
+                auto h=jpeg_header(r.small_preview,limits,false);
                 auto prefix=load(std::min(r.size,65536u));
                 // The ordinary shell path checks the aspect against the main JPEG.
                 auto main=jpeg_header(prefix,limits,false,true);
@@ -833,7 +833,7 @@ static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signa
                 if(std::max(h.width,h.height)>=edge&&std::min(a,b)*100>=std::max(a,b)*95){
                     h.orientation=r.orientation;
                     info.path="camera-small-jpeg";
-                    im=jpeg_image(r.small,h,edge,limits,info,false);
+                    im=jpeg_image(r.small_preview,h,edge,limits,info,false);
                     info.source_width=main.width;info.source_height=main.height;
                 }
             }catch(const std::runtime_error&){cancel.check();}

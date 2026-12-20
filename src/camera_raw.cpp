@@ -1357,7 +1357,7 @@ CameraPreviewRange camera_preview_range(std::span<const std::uint8_t> header,std
                 layout.info.entries=count;
                 layout.info.format=format;
                 layout.maker_note(root,{});
-                result.small=layout.info.small_preview;
+                result.small_preview=layout.info.small_preview;
             }
         }
     }
