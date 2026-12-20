@@ -1,0 +1,573 @@
+#include "scene.hpp"
+#include "svg.hpp"
+#include <algorithm>
+#include <bit>
+#include <charconv>
+#include <cmath>
+#include <map>
+#include <numbers>
+#include <string>
+
+namespace cpv::scene {
+namespace {
+// Interpret records as data only. Do not play a metafile through GDI, resolve
+// external objects, invoke escapes or splice record strings into XML.
+using Str = std::string;
+double i16(B r, size_t p) {
+    return int16_t(le(r, p, 2));
+}
+double i32(B r, size_t p) {
+    return int32_t(le(r, p));
+}
+double real(B r, size_t p) {
+    float x = std::bit_cast<float>(le(r, p));
+    require(std::abs(x) <= 1e7);
+    return x;
+}
+Str num(double d) {
+    require(std::abs(d) <= 1e7);
+    char buf[48];
+    auto result = std::to_chars(buf, buf + 48, d, std::chars_format::general, 10);
+    require(result.ec == std::errc{});
+    return Str(buf, result.ptr);
+}
+Str pair(double x, double y) {
+    return num(x) + " " + num(y);
+}
+Str color(unsigned v, bool argb = false) {
+    Str s = "#";
+    auto add = [&](unsigned c) {
+        s += "0123456789abcdef"[(c >> 4) & 15];
+        s += "0123456789abcdef"[c & 15];
+    };
+    if (argb) {
+        add(v >> 16);
+        add(v >> 8);
+        add(v);
+        add(v >> 24);
+    } else {
+        add(v);
+        add(v >> 8);
+        add(v >> 16);
+    }
+    return s;
+}
+struct Object {
+    int type = 0;
+    Str ink = "none";
+    double size = 1;
+};
+struct Matrix {
+    double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
+    Matrix operator*(Matrix m) const {
+        return {a * m.a + c * m.b, b * m.a + d * m.b,     a * m.c + c * m.d,
+                b * m.c + d * m.d, a * m.e + c * m.f + e, b * m.e + d * m.f + f};
+    }
+    Str svg() const { return "matrix(" + pair(a, b) + " " + pair(c, d) + " " + pair(e, f) + ")"; }
+};
+struct State {
+    Str pen = "#000000", brush = "#ffffff", text = "#000000";
+    double width = 1, size = 12, x = 0, y = 0, ox = 0, oy = 0, vx = 0, vy = 0, wx = 0, wy = 0, dx = 0, dy = 0;
+    Matrix world;
+    bool even = true;
+    Matrix matrix() const {
+        double sx = wx && dx ? dx / wx : 1, sy = wy && dy ? dy / wy : 1;
+        return Matrix{sx, 0, 0, sy, vx - ox * sx, vy - oy * sy} * world;
+    }
+};
+struct Reader {
+    State dc;
+    std::vector<State> stack;
+    std::map<unsigned, Object> objects;
+    Str body, plus, path;
+    bool recording = false;
+    double x = 0, y = 0, w = 0, h = 0;
+    unsigned count = 0;
+    Matrix transform;
+    std::map<unsigned, Str> brushes, paths;
+    std::map<unsigned, Object> pens;
+    size_t stored = 0;
+    B bitmap;
+    void raster(B header, B bits) {
+        if (!bitmap.empty() || header.size() < 40 || le(header, 0) != 40 ||
+            header.size() + bits.size() > (64u << 20))
+            return;
+        if (header.data() + header.size() == bits.data())
+            bitmap = {header.data(), header.size() + bits.size()};
+    }
+    void add(Str str, bool enhanced = false) {
+        auto &dst = enhanced ? plus : body;
+        require(dst.size() + str.size() < 8 * 1024 * 1024);
+        dst += str;
+    }
+    void shape(Str geom, bool fill = true, bool line = true) {
+        if (geom.empty())
+            return;
+        add(geom + " transform='" + dc.matrix().svg() + "' fill='" + (fill ? dc.brush : "none") + "' fill-rule='" +
+            (dc.even ? "evenodd" : "nonzero") + "' stroke='" + (line ? dc.pen : "none") + "' stroke-width='" +
+            num(dc.width) + "'/>");
+    }
+    void vector(Str d, bool fill = true, bool line = true) {
+        if (d.empty())
+            return;
+        if (recording) {
+            require(path.size() + d.size() < 4 * 1024 * 1024);
+            path += d;
+        } else
+            shape("<path d='" + d + "'", fill, line);
+    }
+    void line(double u, double v, bool move) {
+        if (!move)
+            vector((recording && !path.empty() ? "" : "M" + pair(dc.x, dc.y)) + "L" + pair(u, v), false);
+        else if (recording)
+            vector("M" + pair(u, v));
+        dc.x = u;
+        dc.y = v;
+    }
+    static Str box(double u, double v, double r, double b, bool oval) {
+        if (oval)
+            return "<ellipse cx='" + num((u + r) / 2) + "' cy='" + num((v + b) / 2) + "' rx='" +
+                   num(std::abs(r - u) / 2) + "' ry='" + num(std::abs(b - v) / 2) + "'";
+        return "<rect x='" + num(std::min(u, r)) + "' y='" + num(std::min(v, b)) + "' width='" +
+               num(std::abs(r - u)) + "' height='" + num(std::abs(b - v)) + "'";
+    }
+    void poly(B r, unsigned n, bool small, unsigned op) {
+        require(n <= 160000);
+        bool to = op == 5 || op == 6, curve = op == 2 || op == 5;
+        if (!n)
+            return;
+        auto coord = small ? i16 : i32;
+        unsigned z = small ? 2 : 4;
+        Str d = to && (!recording || path.empty()) ? "M" + pair(dc.x, dc.y) : "";
+        double u = 0, v = 0;
+        for (unsigned i = 0; i < n; ++i) {
+            u = coord(r, 2 * i * z);
+            v = coord(r, (2 * i + 1) * z);
+            d += (!i && !to) ? "M" : curve ? ((i + unsigned(to) + 2) % 3 ? " " : "C") : "L";
+            d += pair(u, v);
+        }
+        if (to) {
+            dc.x = u;
+            dc.y = v;
+        }
+        if (op == 3)
+            d += "Z";
+        vector(d, op == 3);
+    }
+    void label(B b, unsigned n, bool wide, double u, double v) {
+        require(n <= 16384);
+        Str s;
+        for (unsigned i = 0; i < n; i++) {
+            auto c = le(b, i * (wide ? 2 : 1), wide ? 2 : 1);
+            if (c >= 32 && c < 127 && c != '<' && c != '>' && c != '&')
+                s += char(c);
+            else if (wide && c >= 0x400 && c < 0x500) {
+                s += char(192 | (c >> 6));
+                s += char(128 | (c & 63));
+            } else
+                s += ' ';
+        }
+        if (!s.empty())
+            add("<text transform='" + dc.matrix().svg() + "' x='" + num(u) + "' y='" + num(v) + "' font-size='" +
+                num(dc.size) + "' fill='" + dc.text + "'>" + s + "</text>");
+    }
+    void save() {
+        require(stack.size() < 64);
+        stack.push_back(dc);
+    }
+    void restore(double level) {
+        int64_t k = level < 0 ? int64_t(stack.size()) + int64_t(level) : int64_t(level) - 1;
+        if (k >= 0 && uint64_t(k) < stack.size()) {
+            dc = stack[size_t(k)];
+            stack.resize(size_t(k));
+        }
+    }
+    void select(unsigned id, unsigned stock) {
+        if (id & stock) {
+            id &= ~stock;
+            if (id <= 5) {
+                static constexpr const char *b[] = {"white", "#c0c0c0", "#808080", "#404040", "black", "none"};
+                dc.brush = b[id];
+            } else if (id <= 8) {
+                dc.pen = id == 6 ? "white" : id == 7 ? "black" : "none";
+                dc.width = 1;
+            }
+            return;
+        }
+        auto o = objects.find(id);
+        if (o == objects.end())
+            return;
+        auto &v = o->second;
+        if (v.type == 1) {
+            dc.pen = v.ink;
+            dc.width = v.size;
+        }
+        if (v.type == 2)
+            dc.brush = v.ink;
+        if (v.type == 3)
+            dc.size = v.size;
+    }
+    void create(unsigned id, Object o) {
+        require(objects.size() < 16384);
+        objects.insert_or_assign(id, std::move(o));
+    }
+    void wmf(unsigned op, B p) {
+        auto s = [&](unsigned i) { return i16(p, i * 2); };
+        if ((op == 0xf43 || op == 0xb41) && p.size() > (op == 0xf43 ? 22 : 20)) {
+            auto dib = p.subspan(op == 0xf43 ? 22 : 20);
+            if (dib.size() >= 40 && le(dib, 0) == 40 && dib.size() <= (64u << 20))
+                bitmap = dib;
+        } else if (op == 0x20b) {
+            dc.ox = s(1);
+            dc.oy = s(0);
+        } else if (op == 0x20c) {
+            dc.wx = s(1);
+            dc.wy = s(0);
+            if (!w || !h) {
+                w = std::abs(dc.wx);
+                h = std::abs(dc.wy);
+            }
+        } else if (op == 0x20d) {
+            dc.vx = s(1);
+            dc.vy = s(0);
+        } else if (op == 0x20e) {
+            dc.dx = s(1);
+            dc.dy = s(0);
+        } else if (op == 0x104)
+            dc.even = s(0) == 1;
+        else if (op == 0x1e)
+            save();
+        else if (op == 0x127)
+            restore(s(0));
+        else if (op == 0x12d)
+            select(le(p, 0, 2), 0x8000);
+        else if (op == 0x1f0)
+            objects.erase(le(p, 0, 2));
+        else if (op == 0x2fa || op == 0x2fc || op == 0x2fb || op == 0x142 || op == 0xf7 || op == 0x6ff ||
+                 op == 0x1f9) {
+            unsigned id = 0;
+            while (objects.contains(id)) {
+                require(++count <= 2000000);
+                ++id;
+            }
+            if (op == 0x2fa)
+                create(id, {1, (le(p, 0, 2) & 15) == 5 ? "none" : color(le(p, 6)), std::max(1., std::abs(s(1)))});
+            else if (op == 0x2fc)
+                create(id, {2, s(0) == 1 ? "none" : color(le(p, 2))});
+            else if (op == 0x2fb)
+                create(id, {3, {}, std::abs(s(0))});
+            else
+                create(id, {});
+        } else if (op == 0x209)
+            dc.text = color(le(p, 0));
+        else if (op == 0x214 || op == 0x213)
+            line(s(1), s(0), op == 0x214);
+        else if (op == 0x418 || op == 0x41b)
+            shape(box(s(3), s(2), s(1), s(0), op == 0x418));
+        else if (op == 0x324 || op == 0x325) {
+            unsigned n = le(p, 0, 2);
+            poly(p.subspan(2), n, true, op == 0x324 ? 3 : 4);
+        } else if (op == 0x538) {
+            unsigned n = le(p, 0, 2);
+            size_t at = 2 + 2 * n;
+            for (unsigned i = 0; i < n; i++) {
+                auto m = le(p, 2 + 2 * i, 2);
+                poly(slice(p, at, m * 4), m, true, 3);
+                at += 4 * m;
+            }
+        } else if (op == 0xa32) {
+            unsigned n = le(p, 4, 2);
+            label(slice(p, (le(p, 6, 2) & 6) ? 16 : 8, n), n, false, s(1), s(0));
+        } else if (op == 0x521) {
+            unsigned n = le(p, 0, 2), j = 1 + (n + 1) / 2;
+            label(slice(p, 2, n), n, false, s(j + 1), s(j));
+        }
+    }
+    static Matrix matrix(B p) {
+        return {real(p, 0), real(p, 4), real(p, 8), real(p, 12), real(p, 16), real(p, 20)};
+    }
+    void extended(B records) {
+        while (!records.empty()) {
+            require(++count < 2000000);
+            unsigned op = le(records, 0, 2), flags = le(records, 2, 2), size = le(records, 4),
+                     length = le(records, 8);
+            require(size >= 12 && size <= records.size() && length <= size - 12);
+            auto p = records.subspan(12, length);
+            records = records.subspan(size);
+            if (op == 0x4008 && !(flags & 0x8000)) {
+                auto id = flags & 255;
+                brushes.erase(id);
+                pens.erase(id);
+                paths.erase(id);
+                unsigned kind = flags >> 8;
+                if (kind == 1 && le(p, 4) == 0)
+                    brushes[id] = color(le(p, 8), true);
+                if (kind == 2 && p.size() >= 32 && le(p, 8) == 0 && le(p, 24) == 0)
+                    pens[id] = {1, color(le(p, 28), true), std::max(.01, real(p, 16))};
+                if (kind == 3) {
+                    auto n = le(p, 4), format = le(p, 8, 2);
+                    if (format & 0x1800)
+                        continue;
+                    auto coord = (format & 0x4000) ? i16 : real;
+                    unsigned z = (format & 0x4000) ? 2 : 4;
+                    require(n <= 160000);
+                    auto types = slice(p, 12 + 2 * z * n, n);
+                    Str d;
+                    unsigned control = 0;
+                    for (unsigned j = 0; j < n; ++j) {
+                        unsigned type = types[j] & 7;
+                        if (type == 3) {
+                            d += control ? " " : "C";
+                            control = (control + 1) % 3;
+                        } else {
+                            require(!control);
+                            d += type ? "L" : "M";
+                        }
+                        d += pair(coord(p, 12 + 2 * z * j), coord(p, 12 + (2 * j + 1) * z));
+                        if (types[j] & 128)
+                            d += "Z";
+                    }
+                    require(!control);
+                    stored += d.size();
+                    require(stored <= 8 * 1024 * 1024);
+                    paths[id] = std::move(d);
+                }
+            }
+            if (op == 0x4014 || op == 0x4015) {
+                auto obj = paths.find(flags & 255);
+                if (obj == paths.end())
+                    continue;
+                auto source = le(p, 0);
+                Str ink;
+                if (op == 0x4014) {
+                    if (flags & 0x8000)
+                        ink = color(source, true);
+                    else if (brushes.contains(source))
+                        ink = brushes[source];
+                    else
+                        continue;
+                    ink = "fill='" + ink + "'";
+                } else {
+                    if (!pens.contains(source))
+                        continue;
+                    auto &pen = pens[source];
+                    ink = "fill='none' stroke='" + pen.ink + "' stroke-width='" + num(pen.size) + "'";
+                }
+                add("<path d='" + obj->second + "' transform='" + transform.svg() + "' " + ink + "/>", true);
+            }
+            if (op == 0x402c)
+                transform = (flags & 0x2000) ? matrix(p) * transform : transform * matrix(p);
+            if (op == 0x402a)
+                transform = matrix(p);
+            else if (op == 0x402b)
+                transform = {};
+            else if (op == 0x402d)
+                transform = transform * Matrix{1, 0, 0, 1, real(p, 0), real(p, 4)};
+            else if (op == 0x402e)
+                transform = transform * Matrix{real(p, 0), 0, 0, real(p, 4)};
+            else if (op == 0x400a || op == 0x400e || op == 0x400c) {
+                auto id = le(p, 0);
+                if (!(flags & 0x8000) && !brushes.contains(id))
+                    continue;
+                auto ink = (flags & 0x8000) ? color(id, true) : brushes[id];
+                auto coord = (flags & 0x4000) ? i16 : real;
+                auto z = (flags & 0x4000) ? 2u : 4u;
+                unsigned n = op == 0x400e ? 1 : le(p, 4);
+                require(n <= 32000);
+                auto attr = " transform='" + transform.svg() + "' fill='" + ink + "'/>";
+                if (op == 0x400c) {
+                    if (flags & 0x800)
+                        continue;
+                    Str d = "<polygon points='";
+                    for (unsigned i = 0; i < n; ++i)
+                        d += pair(coord(p, 8 + 2 * i * z), coord(p, 8 + (2 * i + 1) * z)) + " ";
+                    add(d + "'" + attr, true);
+                } else
+                    for (unsigned i = 0; i < n; ++i) {
+                        unsigned j = (op == 0x400e ? 4 : 8) + 4 * i * z;
+                        auto u = coord(p, j), v = coord(p, j + z);
+                        add(box(u, v, u + coord(p, j + 2 * z), v + coord(p, j + 3 * z), op == 0x400e) + attr, true);
+                    }
+            }
+        }
+    }
+    void emf(unsigned op, B r) {
+        auto s = [&](unsigned i) { return i32(r, i); };
+        if ((op == 81 || op == 76 || op == 77 || op == 114 || op == 80) && r.size() >= 80) {
+            unsigned offset = op == 81 || op == 80 ? 48 : 84;
+            if (offset + 16 <= r.size() && le(r, offset + 4) && le(r, offset + 12))
+                raster(slice(r, le(r, offset), le(r, offset + 4)), slice(r, le(r, offset + 8), le(r, offset + 12)));
+        } else if (op == 45 || op == 46 || op == 47 || op == 55) {
+            double left = s(8), top = s(12), right = s(16), bottom = s(20);
+            double u = (left + right) / 2, v = (top + bottom) / 2, a = std::abs(right - left) / 2,
+                   b = std::abs(bottom - top) / 2;
+            if (a <= 0 || b <= 0)
+                return;
+            auto angle = [&](unsigned i) { return std::atan2((s(i + 4) - v) / b, (s(i) - u) / a); };
+            auto start = angle(24), finish = angle(32);
+            auto pos = [&](double t) { return pair(u + a * std::cos(t), v + b * std::sin(t)); };
+            if (finish >= start)
+                finish -= 2 * std::numbers::pi;
+            Str d = "M" + pos(start) + "A" + pair(a, b) + " 0 " + (start - finish > std::numbers::pi ? "1" : "0") +
+                    " 0 " + pos(finish);
+            if (op == 47)
+                d += "L" + pair(u, v);
+            if (op == 46 || op == 47)
+                d += "Z";
+            vector(d, op == 46 || op == 47);
+        } else if (op == 9) {
+            dc.wx = s(8);
+            dc.wy = s(12);
+        } else if (op == 10) {
+            dc.ox = s(8);
+            dc.oy = s(12);
+        } else if (op == 11) {
+            dc.dx = s(8);
+            dc.dy = s(12);
+        } else if (op == 12) {
+            dc.vx = s(8);
+            dc.vy = s(12);
+        } else if (op == 19)
+            dc.even = s(8) == 1;
+        else if (op == 24)
+            dc.text = color(le(r, 8));
+        else if (op == 33)
+            save();
+        else if (op == 34)
+            restore(s(8));
+        else if (op == 35)
+            dc.world = matrix(r.subspan(8));
+        else if (op == 36) {
+            auto mode = le(r, 32);
+            auto m = matrix(r.subspan(8));
+            dc.world = mode == 1 ? Matrix{} : mode == 2 ? m * dc.world : mode == 3 ? dc.world * m : m;
+        } else if (op == 37)
+            select(le(r, 8), 0x80000000u);
+        else if (op == 40)
+            objects.erase(le(r, 8));
+        else if (op == 38 || op == 95) {
+            unsigned k = op == 38 ? 12 : 28;
+            create(le(r, 8),
+                   {1, (le(r, k) & 15) == 5 ? "none" : color(le(r, k + 12)), std::max(1., std::abs(s(k + 4)))});
+        } else if (op == 39)
+            create(le(r, 8), {2, le(r, 12) == 1 ? "none" : color(le(r, 16))});
+        else if (op == 82)
+            create(le(r, 8), {3, {}, std::abs(s(12))});
+        else if (op == 27 || op == 54)
+            line(s(8), s(12), op == 27);
+        else if (op == 42 || op == 43 || op == 44)
+            shape(box(s(8), s(12), s(16), s(20), op == 42));
+        else if (op == 59) {
+            path.clear();
+            recording = true;
+        } else if (op == 60 || op == 68)
+            recording = false;
+        else if (op == 61 && recording) {
+            require(path.size() < 4000000);
+            path += "Z";
+        } else if (op >= 62 && op <= 64) {
+            recording = false;
+            vector(path, op != 64, op != 62);
+            path.clear();
+        } else if ((op >= 2 && op <= 6) || (op >= 85 && op <= 89)) {
+            auto n = le(r, 24);
+            poly(r.subspan(28), n, op >= 85, op >= 85 ? op - 83 : op);
+        } else if (op == 7 || op == 8 || op == 90 || op == 91) {
+            auto n = le(r, 24);
+            require(n <= 32000);
+            size_t at = 32 + n * 4;
+            for (unsigned j = 0; j < n; ++j) {
+                auto m = le(r, 32 + 4 * j);
+                require(m <= 160000);
+                auto z = m * (op >= 90 ? 4 : 8);
+                poly(slice(r, at, z), m, op >= 90, op == 7 || op == 90 ? 4 : 3);
+                at += z;
+            }
+        } else if (op == 83 || op == 84) {
+            auto n = le(r, 44);
+            require(n <= 16384);
+            if (!(le(r, 52) & 16))
+                label(slice(r, le(r, 48), n * (op == 84 ? 2 : 1)), n, op == 84, s(36), s(40));
+        } else if (op == 70 && r.size() >= 16 && le(r, 12) == 0x2b464d45) {
+            auto n = le(r, 8);
+            require(n >= 4);
+            extended(slice(r, 16, n - 4));
+        }
+    }
+    Scene read(B b, bool enhanced) {
+        size_t pos = 0;
+        if (enhanced) {
+            require(b.size() >= 88 && le(b, 4) >= 88 && le(b, 48) <= b.size());
+            x = i32(b, 8);
+            y = i32(b, 12);
+            w = i32(b, 16) - x + 1;
+            h = i32(b, 20) - y + 1;
+            if (w <= 1 || h <= 1) {
+                w = (i32(b, 32) - i32(b, 24)) * 96 / 2540;
+                h = (i32(b, 36) - i32(b, 28)) * 96 / 2540;
+                x = y = 0;
+            }
+        } else {
+            if (le(b, 0) == 0x9ac6cdd7) {
+                x = i16(b, 6);
+                y = i16(b, 8);
+                w = i16(b, 10) - x;
+                h = i16(b, 12) - y;
+                pos = 22;
+            }
+            require(le(b, pos + 2, 2) == 9);
+            pos += 18;
+        }
+        bool end = false;
+        while (pos < b.size()) {
+            require(++count < 2000000);
+            size_t n = enhanced ? le(b, pos + 4) : size_t(le(b, pos)) * 2;
+            require(n >= (enhanced ? 8 : 6));
+            B r = slice(b, pos, n);
+            pos += n;
+            unsigned op = enhanced ? le(r, 0) : le(r, 4, 2);
+            if (op == (enhanced ? 14u : 0u)) {
+                end = true;
+                break;
+            }
+            if (enhanced)
+                emf(op, r);
+            else
+                wmf(op, r.subspan(6));
+        }
+        require(end);
+        if (body.empty() && plus.empty() && !bitmap.empty()) {
+            auto info = extra_info(bitmap);
+            require(info.format == "DIB");
+            Scene out{{enhanced ? "EMF" : "WMF", info.width, info.height}};
+            out.draw = [dib = V(bitmap.begin(), bitmap.end())](unsigned, unsigned edge) {
+                return decode_extra(dib, edge);
+            };
+            return out;
+        }
+        require(w > 0 && h > 0 && (!body.empty() || !plus.empty()));
+        if (!enhanced && dc.wx && dc.wy) {
+            x = 0;
+            y = 0;
+            w = std::abs(dc.dx ? dc.dx : dc.wx);
+            h = std::abs(dc.dy ? dc.dy : dc.wy);
+        }
+        double scale = std::min({1., 8192 / std::max(w, h), std::sqrt(16000000. / (w * h))});
+        unsigned width = std::max(1u, unsigned(std::ceil(w * scale))),
+                 height = std::max(1u, unsigned(std::ceil(h * scale)));
+        Str xml = "<svg width='" + num(width) + "' height='" + num(height) + "' viewBox='" + pair(x, y) + " " +
+                  pair(w, h) + "'>" + (body.empty() ? plus : body) + "</svg>";
+        Scene out{{enhanced ? "EMF" : "WMF", width, height}};
+        out.draw = [xml = std::move(xml)](unsigned, unsigned edge) {
+            Image image;
+            read_svg({reinterpret_cast<const uint8_t *>(xml.data()), xml.size()}, &image, edge);
+            return image;
+        };
+        return out;
+    }
+};
+} // namespace
+Scene metafile(B bytes, bool enhanced) {
+    return Reader{}.read(bytes, enhanced);
+}
+} // namespace cpv::scene

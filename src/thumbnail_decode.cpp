@@ -1,3 +1,4 @@
+#include "scene.hpp"
 #include "extra_formats.hpp"
 #include <cstring>
 #include "j2k.hpp"
@@ -736,6 +737,13 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                 image=decode_heif_image(bytes,typed,primary,workers);
             }
         }
+    }else if(scene_signature(bytes)){
+        cancellation.check();
+        auto scene=parse_scene(bytes);
+        info.format=scene.info.format;info.path="native-raster";
+        info.source_width=scene.info.width;info.source_height=scene.info.height;
+        work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,limits.source_pixels,limits),limits);
+        cancellation.check();image=scene.poster(edge);
     }else if(auto d=extra_info(bytes);!d.format.empty()){
         info.format=d.format;info.path="native-raster";
         info.source_width=d.width;info.source_height=d.height;

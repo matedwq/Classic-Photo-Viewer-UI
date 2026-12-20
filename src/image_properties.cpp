@@ -1,4 +1,5 @@
 #include "extra_formats.hpp"
+#include "scene.hpp"
 #include "j2k.hpp"
 #include "professional.hpp"
 #include "dng.hpp"
@@ -471,6 +472,20 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
             inspect_tiff_metadata(p,b,true,dw,dh);
         }else if(has_webp_signature(b))webp(p,b,dw,dh);
         else if(match(b,4,"ftyp"))heif(p,b,dw,dh);
+        else if(scene_signature(b)){
+            auto scene=parse_scene(b);
+            p.add(F::format,std::string(scene.info.format));
+            source(p,scene.info.width,scene.info.height,dw,dh);
+            if(scene.frames<=200000){
+                basic(p,F::frame_count,scene.frames);
+                if(scene.frames>1){
+                    std::uint64_t duration=0;
+                    for(unsigned i=0;i<scene.frames;++i)duration+=scene.delay(i);
+                    p.add(F::duration,std::to_string(duration)+" ms per play");
+                    p.add(F::loops,scene.plays?std::to_string(scene.plays)+" total plays":"Infinite");
+                }
+            }
+        }
         else if(auto d=extra_info(b);!d.format.empty()){
             p.add(F::format,std::string(d.format));source(p,d.width,d.height,dw,dh);
         }else if(professional_signature(b)){

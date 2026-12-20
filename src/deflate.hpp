@@ -4,6 +4,7 @@
 namespace cpv::deflate {
 using pack::Bytes;using pack::View;
 // RFC 1952 single member with a bounded, exact decoded length and CRC.
+Bytes inflate_raw(View input,std::size_t expected);
 Bytes inflate_gzip(View input,std::size_t limit);
 // RFC 1950 zlib stream; exact output size, bounded by pack::limit.
 Bytes inflate_zlib(View input,std::size_t expected);

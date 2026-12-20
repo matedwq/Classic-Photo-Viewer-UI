@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.1.8
+# Classic Photo Viewer UI 0.1.9
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,41 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.1.9
+
+- SVG/SVGZ gains local gradient inheritance, repeat patterns, simple markers,
+  symbols, more CSS selectors, text runs, text paths, Cyrillic, weight and slant.
+  SMIL colors and key times use the same native renderer as previews.
+  Local filters and masks support component transfer and additional blend
+  modes. Large paths use an active edge list.
+- Open WMF, EMF and selected EMF+ records through the native vector renderer.
+  The application never hands an untrusted metafile to Windows playback.
+- View ANI cursor sequences with per-step timing and ordering, MNG sequences
+  and JNG stills with separate alpha. The native photo decoders handle their
+  embedded PNG and JPEG data.
+- Lottie shape layers use keyframes, easing, paths, gradients, parenting and
+  nested compositions. The viewer recognizes JSON by content, Telegram TGS
+  by its compressed payload and dotLottie by its manifest. Use **File → Open
+  → Animation and stickers** for JSON. Setup leaves ordinary JSON documents
+  unassociated.
+- Explorer renders at the requested vector size. For a transparent first
+  Lottie frame, it tries up to three independent samples. Playback reuses
+  the parsed document and a bounded cache of embedded image assets.
+  Archive entries stay in memory. The viewer runs no scripts or expressions
+  and fetches no external fonts, images or web resources.
+
+These readers implement subsets. SVG uses built-in Latin and Cyrillic glyphs.
+Arbitrary fonts, complex shaping, full CSS, nested patterns, some filter
+primitives and advanced SMIL timing are outside this release. Metafile support
+covers common drawing, text and object records, selected EMF+ fills and paths
+and a single DIB fallback. Complex clipping, printer operations, effects and
+platform-dependent text metrics can differ. Unsupported records can leave
+elements missing. MNG covers independent PNG/JNG layers. Delta-PNG and general
+layer composition are unsupported. JNG uses 8-bit JPEG. Lottie supports common
+2D shapes and embedded PNG/JPEG/WebP. Advanced mattes, effects, 3D, animated
+text, complex path operations, interactive states and archive switching are
+incomplete. A first frame does not guarantee complete playback or fidelity.
 
 ### Changes in 0.1.8
 
@@ -582,7 +617,7 @@ one is available.
 Thumbnail associations cover the supported families and aliases: `.bmp`,
 `.jpg`, `.jpeg`, `.jif`, `.jfi`, `.mpo`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
 `.tf8`, `.bigtiff`, `.heic`, `.heif`, `.hif`, `.avif`, `.avifs`, `.jxl`, `.dng`, `.cr2`, `.cr3`, `.nef`, `.nrw`, `.arw`,
-`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.srf`, `.x3f`, `.svg`, `.svgz`, `.psd`, `.psb`, `.exr`, `.hdr`, `.tga`, `.dpx` and `.cin`. An extension association does
+`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.srf`, `.x3f`, `.svg`, `.svgz`, `.wmf`, `.emf`, `.ani`, `.mng`, `.jng`, `.lottie`, `.tgs`, `.psd`, `.psb`, `.exr`, `.hdr`, `.tga`, `.dpx` and `.cin`. An extension association does
 not widen the decoder's supported profiles or permit malformed files.
 
 ### Thumbnail admission limits
