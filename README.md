@@ -1,5 +1,12 @@
 # Classic Photo Viewer UI — development
 
+## 0.2.6 Stable — 2026-12-20
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.6) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/fb1e70df1e2bd10133d24f145810655c70ba080760e09a07818ceb551f183a5c)
+
+Use PgUp and PgDn to inspect planes in supported DICOM, NIfTI, Analyze, NRRD, MRC, FITS and CZI images. Selected PDS3 rasters and scientific TIFF variants are supported. Seekable raw volumes can supply a thumbnail without reading later slices. Visual inspection only. Unsuitable for diagnosis or measurements.
+[Tests, performance and limitations](docs/P5_16_NATIVE_SCIENTIFIC.md) · [Development roadmap](docs/ROADMAP_0.1.5-0.3.0.md)
+
 ## 0.2.5 Stable — 2026-12-20
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.5) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/f971c7113b1e36ea9a7a2f212b39cf43397bc3ac8c8f2da292424ba560d7df4b)
