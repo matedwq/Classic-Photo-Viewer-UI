@@ -6,6 +6,13 @@ struct ExtraImageInfo {
     std::string_view format;
     unsigned width{}, height{};
 };
+struct TextureStream {
+    std::uint64_t length;
+    void *context;
+    void (*read)(void *, std::uint64_t, std::span<std::uint8_t>);
+};
+// Try a bounded, independently stored mip level before reading a whole file.
+ExtraImageInfo texture_thumbnail(TextureStream, unsigned edge, Image &);
 // Signature and bounded header inspection. No raster allocation.
 ExtraImageInfo extra_info(std::span<const std::uint8_t>);
 Image decode_extra(std::span<const std::uint8_t>, unsigned edge = 0);

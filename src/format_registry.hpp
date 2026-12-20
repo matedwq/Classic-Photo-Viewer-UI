@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,115> registered_formats{{
+inline constexpr std::array<RegisteredFormat,125> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -128,6 +128,16 @@ inline constexpr std::array<RegisteredFormat,115> registered_formats{{
     {L".rgbe",L"image/vnd.radiance",L"Radiance RGBE",true},
     {L".xyze",L"image/vnd.radiance",L"Radiance XYZE",true},
     {L".aces",L"image/aces",L"ACES image container",true},
+    {L".ktx",L"image/ktx",L"Khronos texture",true},
+    {L".ktx2",L"image/ktx2",L"Khronos texture 2",true},
+    {L".astc",L"image/x-astc",L"ASTC texture",true},
+    {L".pvr",L"image/x-pvr",L"PowerVR texture",true},
+    {L".pkm",L"image/x-pkm",L"Ericsson texture",true},
+    {L".vtf",L"image/x-vtf",L"Valve texture",true},
+    {L".blp",L"image/x-blp",L"Blizzard texture",true},
+    {L".wal",L"image/x-wal",L"WAL texture",true},
+    {L".wad",L"image/x-wad",L"WAD textures",true},
+    {L".basis",L"image/x-basis",L"Basis Universal texture",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     for(const auto& entry:registered_formats){

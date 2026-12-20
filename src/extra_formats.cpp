@@ -1,3 +1,6 @@
+#include "deflate.hpp"
+#include "jpeg.hpp"
+#include "heif_parallel.hpp"
 #include "scene.hpp"
 #include "extra_formats.hpp"
 #include "av1_color.hpp"
@@ -91,12 +94,25 @@ struct Output {
     Image im;
     bool decode;
     unsigned edge;
+    const TextureStream *source{};
+    std::vector<byte> selected{};
+    size_t length(B b) const { return source ? size_t(source->length) : b.size(); }
+    B payload(B b, size_t pos, size_t n) {
+        if (!source)
+            return slice(b, pos, n);
+        check(n <= 32u * 1024 * 1024 && pos <= source->length && n <= source->length - pos);
+        selected.resize(n);
+        source->read(source->context, pos, selected);
+        return selected;
+    }
     bool init(S name, U w, U h) {
         check(w && h && w <= 65536 && h <= 65536 && std::uint64_t(w) * h <= 64 * 1024 * 1024);
         info = {name, w, h};
         return decode;
     }
-    void allocate() { im = {info.width, info.height, std::vector<byte>(size_t(info.width) * info.height * 4)}; }
+    void allocate() {
+        im = {info.width, info.height, std::vector<byte>(size_t(info.width) * info.height * 4)};
+    }
     void put(size_t i, P pixel) { std::memcpy(im.pixels.data() + 4 * i, pixel.data(), 4); }
 };
 byte scale(unsigned n, unsigned max) {
@@ -425,6 +441,21 @@ std::array<byte, 16> bc4(B block, bool snorm = false) {
         out[i] = t[(le(block, 2 + 3 * i / 8, 3 * i / 8 == 5 ? 1 : 2) >> (3 * i % 8)) & 7];
     return out;
 }
+static constexpr U subsets2[] = {
+    0x50505050u, 0x40404040u, 0x54545454u, 0x54505040u, 0x50404000u, 0x55545450u, 0x55545040u, 0x54504000u,
+    0x50400000u, 0x55555450u, 0x55544000u, 0x54400000u, 0x55555440u, 0x55550000u, 0x55555500u, 0x55000000u,
+    0x55150100u, 0x00004054u, 0x15010000u, 0x00405054u, 0x00004050u, 0x15050100u, 0x05010000u, 0x40505054u,
+    0x00404050u, 0x05010100u, 0x14141414u, 0x05141450u, 0x01155440u, 0x00555500u, 0x15014054u, 0x05414150u,
+    0x44444444u, 0x55005500u, 0x11441144u, 0x05055050u, 0x05500550u, 0x11114444u, 0x41144114u, 0x44111144u,
+    0x15055054u, 0x01055040u, 0x05041050u, 0x05455150u, 0x14414114u, 0x50050550u, 0x41411414u, 0x00141400u,
+    0x00041504u, 0x00105410u, 0x10541000u, 0x04150400u, 0x50410514u, 0x41051450u, 0x05415014u, 0x14054150u,
+    0x41050514u, 0x41505014u, 0x40011554u, 0x54150140u, 0x50505500u, 0x00555050u, 0x15151010u, 0x54540404u,
+};
+static constexpr byte anchorBC[] = {
+    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 2,  8, 2,  2, 8,
+    8,  15, 2,  8,  2,  2,  8,  8,  2,  2,  15, 15, 6,  8,  2,  8,  15, 15, 2, 8,  2, 2,
+    2,  15, 15, 6,  6,  2,  6,  8,  15, 15, 2,  2,  15, 15, 15, 15, 15, 2,  2, 15,
+};
 // BC7 per Khronos ARB_texture_compression_bptc, revision 9, tables M,
 // P2/P3 and A2/A3. Each 32-bit word packs sixteen 2-bit subset IDs.
 std::array<P, 16> bc7(B block) {
@@ -434,16 +465,7 @@ std::array<P, 16> bc7(B block) {
     static constexpr Mode modes[] = {{3, 4, 4, 0, 3, 0}, {2, 6, 6, 0, 3, 0}, {3, 6, 5, 0, 2, 0},
                                      {2, 6, 7, 0, 2, 0}, {1, 0, 5, 6, 2, 3}, {1, 0, 7, 8, 2, 2},
                                      {1, 0, 7, 7, 4, 0}, {2, 6, 5, 5, 2, 0}};
-    static constexpr U two[] = {
-        0x50505050u, 0x40404040u, 0x54545454u, 0x54505040u, 0x50404000u, 0x55545450u, 0x55545040u, 0x54504000u,
-        0x50400000u, 0x55555450u, 0x55544000u, 0x54400000u, 0x55555440u, 0x55550000u, 0x55555500u, 0x55000000u,
-        0x55150100u, 0x00004054u, 0x15010000u, 0x00405054u, 0x00004050u, 0x15050100u, 0x05010000u, 0x40505054u,
-        0x00404050u, 0x05010100u, 0x14141414u, 0x05141450u, 0x01155440u, 0x00555500u, 0x15014054u, 0x05414150u,
-        0x44444444u, 0x55005500u, 0x11441144u, 0x05055050u, 0x05500550u, 0x11114444u, 0x41144114u, 0x44111144u,
-        0x15055054u, 0x01055040u, 0x05041050u, 0x05455150u, 0x14414114u, 0x50050550u, 0x41411414u, 0x00141400u,
-        0x00041504u, 0x00105410u, 0x10541000u, 0x04150400u, 0x50410514u, 0x41051450u, 0x05415014u, 0x14054150u,
-        0x41050514u, 0x41505014u, 0x40011554u, 0x54150140u, 0x50505500u, 0x00555050u, 0x15151010u, 0x54540404u,
-    };
+
     static constexpr U three[] = {
         0xaa685050u, 0x6a5a5040u, 0x5a5a4200u, 0x5450a0a8u, 0xa5a50000u, 0xa0a05050u, 0x5555a0a0u, 0x5a5a5050u,
         0xaa550000u, 0xaa555500u, 0xaaaa5500u, 0x90909090u, 0x94949494u, 0xa4a4a4a4u, 0xa9a59450u, 0x2a0a4250u,
@@ -454,11 +476,7 @@ std::array<P, 16> bc7(B block) {
         0xaa444444u, 0x54a854a8u, 0x95809580u, 0x96969600u, 0xa85454a8u, 0x80959580u, 0xaa141414u, 0x96960000u,
         0xaaaa1414u, 0xa05050a0u, 0xa0a5a5a0u, 0x96000000u, 0x40804080u, 0xa9a8a9a8u, 0xaaaaaa44u, 0x2a4a5254u,
     };
-    static constexpr byte anchor2[] = {
-        15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 2,  8, 2,  2, 8,
-        8,  15, 2,  8,  2,  2,  8,  8,  2,  2,  15, 15, 6,  8,  2,  8,  15, 15, 2, 8,  2, 2,
-        2,  15, 15, 6,  6,  2,  6,  8,  15, 15, 2,  2,  15, 15, 15, 15, 15, 2,  2, 15,
-    };
+
     static constexpr byte anchor3a[] = {
         3,  3,  15, 15, 8, 3,  15, 15, 8,  8,  6, 6,  6, 5,  3, 3,  3,  3,  8,  15, 3,  3,
         6,  10, 5,  8,  8, 6,  8,  5,  15, 15, 8, 15, 3, 5,  6, 10, 8,  15, 15, 3,  15, 5,
@@ -486,7 +504,7 @@ std::array<P, 16> bc7(B block) {
         return (value >> shift) & ((1u << count) - 1);
     };
     const U id = read(m.partitionBits);
-    const U partition = m.sets == 1 ? 0 : m.sets == 2 ? two[id] : three[id];
+    const U partition = m.sets == 1 ? 0 : m.sets == 2 ? subsets2[id] : three[id];
     const U rotation = m.second ? read(2) : 0;
     const bool swapIndices = mode == 4 && read(1);
     const bool pbits = mode != 2 && mode != 4 && mode != 5;
@@ -513,7 +531,7 @@ std::array<P, 16> bc7(B block) {
     U primary[16];
     for (U i = 0; i < 16; ++i) {
         const bool anchor =
-            !i || (m.sets == 2 && i == anchor2[id]) || (m.sets == 3 && (i == anchor3a[id] || i == anchor3b[id]));
+            !i || (m.sets == 2 && i == anchorBC[id]) || (m.sets == 3 && (i == anchor3a[id] || i == anchor3b[id]));
         primary[i] = weights[m.index - 2][read(m.index - anchor)];
     }
     for (U i = 0; i < 16; ++i) {
@@ -532,10 +550,12 @@ std::array<P, 16> bc7(B block) {
     }
     return pixels;
 }
+#include "texture.inc"
 void dds(B b, Output &o) {
     check(le(b, 4) == 124 && le(b, 76) == 32);
     auto w = le(b, 16), h = le(b, 12), flags = le(b, 80), bits = le(b, 88);
     unsigned bc = 0;
+    texture::Codec codec{};
     bool snorm = false;
     size_t offset = 128;
     U masks[]{le(b, 100), le(b, 96), le(b, 92), (flags & 1) ? le(b, 104) : 0};
@@ -557,7 +577,23 @@ void dds(B b, Output &o) {
             offset += 20;
             snorm = dx == 81 || dx == 84;
             check((le(b, 132) == 3 || !le(b, 132)) && (le(b, 144) & 7) != 2);
-            if (dx == 70 || dx == 71 || dx == 72)
+            if (dx == 2)
+                codec = {texture::F32};
+            else if (dx == 10)
+                codec = {texture::F16};
+            else if (dx == 49)
+                codec = {texture::RG};
+            else if (dx == 57 || dx == 56)
+                codec = {texture::U16};
+            else if (dx == 61 || dx == 62)
+                codec = {texture::L};
+            else if (dx == 64)
+                codec = {texture::S8};
+            else if (dx == 65)
+                codec = {texture::A};
+            else if (dx >= 133 && dx <= 187 && dx % 4 != 0)
+                codec = texture::astcSize((dx - 133) / 4);
+            else if (dx == 70 || dx == 71 || dx == 72)
                 bc = 1;
             else if (dx == 73 || dx == 74 || dx == 75)
                 bc = 2;
@@ -567,7 +603,10 @@ void dds(B b, Output &o) {
                 bc = 4;
             else if (dx == 82 || dx == 83 || dx == 84)
                 bc = 5;
-            else if (dx >= 97 && dx <= 99)
+            else if (dx >= 94 && dx <= 96) {
+                bc = 6;
+                snorm = dx == 96;
+            } else if (dx >= 97 && dx <= 99)
                 bc = 7;
             else {
                 check(dx == 28 || dx == 29 || dx == 87 || dx == 91 || dx == 88 || dx == 93);
@@ -577,7 +616,28 @@ void dds(B b, Output &o) {
                 masks[2] = dx < 30 ? 255 : 0xff0000;
                 masks[3] = (dx == 88 || dx == 93) ? 0 : 0xff000000;
             }
-        } else
+        } else if (is(code, "AS")) {
+            for (auto &sz : texture::footprints)
+                if (code[2] == 48 + sz[0] && code[3] == 48 + sz[1])
+                    codec = {texture::ASTC, sz[0], sz[1]};
+            check(codec.type != 0);
+        } else if (is(code, "ATC "))
+            codec = {texture::ATC};
+        else if (is(code, "ATCI"))
+            codec = {texture::ATCI};
+        else if (is(code, "ATCE") || is(code, "ATCA"))
+            codec = {texture::ATCE};
+        else if (is(code, "PTC2"))
+            codec = {texture::PV2};
+        else if (is(code, "PTC4"))
+            codec = {texture::PV4};
+        else if (is(code, "ETC "))
+            codec = {texture::ETC};
+        else if (le(code, 0) == 23)
+            codec = {texture::R565};
+        else if (le(code, 0) == 25)
+            codec = {texture::B5551};
+        else
             check(false);
     } else if ((flags & 0x20000) && bits == 8 && masks[2] == 255) {
         if (!o.init("DDS", w, h))
@@ -596,11 +656,37 @@ void dds(B b, Output &o) {
         check((flags & 64) != 0);
     if (!o.init("DDS", w, h))
         return;
-    if (!bc) {
+    if (bc || codec.type) {
+        if (bc)
+            codec.type = snorm ? bc == 6 ? 16 : bc + 4 : bc;
+        U mip = 0;
+        if (o.edge && (le(b, 8) & 0x20000) && le(b, 28) <= std::bit_width(std::max(w, h)) && le(b, 28) > 1) {
+            auto selected = texture::level(w, h, le(b, 28), o.edge);
+            size_t pos = offset;
+            for (U i = 0; i < selected; i++)
+                pos += codec.size(texture::dim(w, i), texture::dim(h, i));
+            if (pos + codec.size(texture::dim(w, selected), texture::dim(h, selected)) <= o.length(b)) {
+                offset = pos;
+                mip = selected;
+            }
+        }
+        w = texture::dim(w, mip);
+        h = texture::dim(h, mip);
+        texture::surface(o, o.payload(b, offset, codec.size(w, h)), w, h, codec);
+        return;
+    }
+    {
         check((bits == 16 || bits == 24 || bits == 32) && masks[0] && masks[1] && masks[2]);
         U pitch = (le(b, 8) & 8) ? le(b, 20) : w * (bits / 8);
         check(pitch >= w * (bits / 8));
         auto data = slice(b, offset, size_t(pitch) * h);
+        if (bits == 32 && pitch == 4 * w && masks[1] == 0xff00 && (!masks[3] || masks[3] == 0xff000000) &&
+            ((masks[0] == 255 && masks[2] == 0xff0000) || (masks[2] == 255 && masks[0] == 0xff0000))) {
+            texture::surface(o, data, w, h,
+                             {masks[0] == 255 ? (masks[3] ? texture::BGRA : texture::BGRX)
+                                              : (masks[3] ? texture::RGBA : texture::RGBX)});
+            return;
+        }
         U shifts[4]{}, maxima[4]{}, used = 0;
         for (U i = 0; i < 4; i++)
             if (masks[i]) {
@@ -621,54 +707,6 @@ void dds(B b, Output &o) {
             }
         return;
     }
-    U bytes = bc == 1 || bc == 4 ? 8 : 16;
-    auto data = slice(b, offset, size_t((w + 3) / 4) * ((h + 3) / 4) * bytes);
-    o.allocate();
-    for (U y = 0; y < h; y += 4)
-        for (U x = 0; x < w; x += 4) {
-            auto block = data.first(bytes);
-            data = data.subspan(bytes);
-            if (bc == 7) {
-                auto pixels = bc7(block);
-                for (U j = 0; j < 16; ++j)
-                    if (x + j % 4 < w && y + j / 4 < h)
-                        o.put(size_t(y + j / 4) * w + x + j % 4, pixels[j]);
-                continue;
-            }
-            std::array<P, 4> pal{};
-            auto color = block.last(8);
-            auto a = le(color, 0, 2), z = le(color, 2, 2), indices = le(color, 4);
-            pal[0] = rgb565(a);
-            pal[1] = rgb565(z);
-            if (bc != 1 || a > z) {
-                for (unsigned j = 0; j < 4; j++) {
-                    pal[2][j] = byte((2 * pal[0][j] + pal[1][j]) / 3);
-                    pal[3][j] = byte((pal[0][j] + 2 * pal[1][j]) / 3);
-                }
-            } else
-                for (unsigned j = 0; j < 4; j++)
-                    pal[2][j] = byte((pal[0][j] + pal[1][j]) / 2);
-            std::array<byte, 16> first{}, second{};
-            if (bc >= 3)
-                first = bc4(block.first(8), snorm);
-            if (bc == 5)
-                second = bc4(color, snorm);
-            for (U j = 0; j < 16; j++) {
-                U u = x + j % 4, v = y + j / 4;
-                if (u >= w || v >= h)
-                    continue;
-                P p = pal[(indices >> (2 * j)) & 3];
-                if (bc == 2)
-                    p[3] = byte(((block[j / 2] >> (4 * (j % 2))) & 15) * 17);
-                if (bc == 3)
-                    p[3] = first[j];
-                if (bc == 4)
-                    p = {first[j], first[j], first[j], 255};
-                if (bc == 5)
-                    p = {byte(snorm ? 128 : 0), second[j], first[j], 255};
-                o.put(size_t(v) * w + u, p);
-            }
-        }
 }
 void av1(B b, Output &o, bool ivf) {
     if (ivf) {
@@ -1090,6 +1128,7 @@ void read(B b, Output &o) {
              (le(b, 0) == 64 || le(b, 0) == 40 || le(b, 0) == 52 || le(b, 0) == 56 || le(b, 0) == 108 || le(b, 0) == 124) &&
              le(b, 12, 2) == 1)
         dib(b, o);
+    else if(texture::read_container(b,o))return;
     else if (is(b, "DDS "))
         dds(b, o);
     else if (is(b, "qoif"))
@@ -1106,7 +1145,8 @@ void read(B b, Output &o) {
                 o.put(i, {channel(2), channel(1), channel(0), channel(3)});
             }
         }
-    } else if (b[0] == 'P' && ((b[1] >= '1' && b[1] <= '7') || b[1] == 'F' || b[1] == 'f') && Reader{b, 2}.ws())
+    } else if (b[0] == 'P' && ((b[1] >= '1' && b[1] <= '7') || b[1] == 'F' || b[1] == 'f') &&
+               Reader{b, 2}.ws())
         netpbm(b, o);
     else if (le(b, 0) == 0x3ade68b1)
         pcx(b, o, true);
@@ -1122,6 +1162,22 @@ void read(B b, Output &o) {
         av1(b, o, false);
 }
 } // namespace
+ExtraImageInfo texture_thumbnail(TextureStream source, unsigned edge, Image &image) {
+    check(source.length >= 4096 && source.length <= UINT32_MAX && edge && edge <= 1024);
+    std::array<byte, 4096> header;
+    source.read(source.context, 0, header);
+    Output o{{}, {}, true, edge, &source};
+    if (is(header, "DDS "))
+        dds(header, o);
+    else if (is(header, "BLP1") || is(header, "BLP2"))
+        texture::blp(header, o, header[3] == '2');
+    else if(is(header,"\xabKTX 11\xbb\r\n\x1a\n")||is(header,"\xabKTX 20\xbb\r\n\x1a\n"))texture::ktx(header,o,header[5]=='2');
+    else if(le(header,0)==0x465456)texture::vtf(header,o);
+    else if(le(header,0)==0x03525650)texture::pvr(header,o,false);
+    check(o.im.width&&o.im.height);
+    image=std::move(o.im);
+    return o.info;
+}
 ExtraImageInfo extra_info(B b) {
     Output o{{}, {}, false, 0};
     read(b, o);

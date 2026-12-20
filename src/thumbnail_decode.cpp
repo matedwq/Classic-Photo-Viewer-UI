@@ -953,6 +953,19 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
         try{
             Source::read(&src,0,b);
             signature=b;
+            if(starts(b,{'D','D','S',' '})||starts(b,{0xab,'K','T','X',' '})||
+               starts(b,{'P','V','R',3})||starts(b,{'V','T','F',0})||starts(b,{'B','L','P'})){
+                Image image;
+                auto d=texture_thumbnail({length,&src,Source::read},std::min(edge,limits.output_edge),image);
+                ThumbnailDecodeInfo info;
+                info.format=d.format;info.path="texture-level";
+                info.source_width=d.width;info.source_height=d.height;
+                info.decoded_width=image.width;info.decoded_height=image.height;
+                work(info.admitted_work_pixels,geometry(d.width,d.height,limits.jpeg_coded_pixels,limits),limits);
+                work(info.admitted_work_pixels,geometry(image.width,image.height,limits.source_pixels,limits),limits);
+                cancel.check();
+                return {finish_thumbnail(std::move(image),edge,1,limits,cancel),info};
+            }
             if(starts(b,{'P','K',3,4})){
                 if(auto result=layers::archive_thumbnail({length,&src,Source::read},std::min(edge,limits.output_edge))){
                     ThumbnailDecodeInfo info;

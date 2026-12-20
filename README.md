@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.2.2
+# Classic Photo Viewer UI 0.2.3
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,39 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.2.3
+
+The viewer, installer and optional Explorer provider now recognise 125
+extensions. Open the **Textures** group to select a GPU or game texture.
+The viewer displays the first surface of a cubemap, array or volume and
+the first supported texture in a WAD archive. It does not run game code,
+read neighbouring files or play texture sequences.
+
+| Input | Supported examples |
+| --- | --- |
+| DDS | BC1 through BC7 including all 14 signed and unsigned BC6H layouts, selected packed, float, ASTC, ATC, ETC and PVRTC1 surfaces |
+| KTX, KTX2 | Selected GL and Vulkan formats, KTX orientation, ETC1S with BasisLZ, UASTC LDR, 2D ASTC, zlib and single-frame dictionary-free Zstandard |
+| ASTC, PKM | 2D ASTC LDR and HDR blocks from 4×4 through 12×12, ETC1, ETC2, punch-through alpha, ETC2/EAC and selected R11/RG11 profiles |
+| PVR | v2 and v3, PVRTC1 2 and 4 bpp, selected raw, planar, BC, ETC and ASTC layouts |
+| VTF | Selected v7.x PC textures, including resource directories, BC blocks and uncompressed pixels |
+| BLP | BLP1 JPEG with separate BGRA planes, indexed BLP and BLP2 BC and BGRA data |
+| WAL, WAD | Quake II indexed WAL, selected Daikatana WAL and uncompressed WAD2/WAD3 textures |
+| Basis | ETC1S, UASTC LDR, native ASTC LDR and selected 4×4 and 6×6 ASTC HDR slices |
+
+Full display reads the base level. Explorer prefers the smallest stored
+mip level that covers the requested edge. A game artist may supply a
+different image at that level. Seekable DDS, KTX, KTX2, PVR, VTF and BLP
+layouts can avoid reading the base level. Other inputs use the bounded
+snapshot path. Large independent block rows share work across up to
+four threads for display and two for thumbnails.
+
+Texture output is SDR. HDR RGB is mapped from linear values to clipped
+sRGB. There is no interactive selection of faces, channels or mip levels.
+PVRTC2, XUASTC, intermediate HDR 6×6 coding, some legacy/vendor pixel
+formats, custom game palettes, arbitrary swizzles and external codebooks
+are outside the supported profiles. Compression or data size limits can
+prevent opening a specific texture even with a recognised extension.
 
 ### Changes in 0.2.2
 
@@ -278,7 +311,7 @@ previews, size-specific SVG rasterization and indexed JPEG XR bands.
 |---|---|
 | PCX, DCX | Packed, planar, palette and RLE data. First DCX page. |
 | ICO, CUR, ICNS | Largest directory entry. ICO and CUR use PNG or uncompressed DIB with a mask or alpha. ICNS uses embedded PNG or JPEG 2000. Cursor hotspots have no effect on display. |
-| DDS | First surface and highest resolution. Selected uncompressed, luminance, DX10, BC1–BC5 and all eight BC7 modes. No BC6H. |
+| DDS | First surface and highest resolution. Selected uncompressed, luminance, DX10 and BC1–BC7. |
 | PBM, PGM, PPM, PNM, PAM, PFM | Netpbm P1–P7, up to 16 bits per integer sample. PFM grayscale and RGB, both byte orders, linear values mapped to the SDR display range. |
 | QOI, FF, RAS | QOI, 16-bit farbfeld and Sun raster including byte runs. |
 | SGI, RGB, RGBA, BW | SGI with an image header, planar or RLE, 8/16 bits per channel. Headerless buffers lack dimensions. |
@@ -708,7 +741,7 @@ one is available.
 Thumbnail associations cover the supported families and aliases: `.bmp`,
 `.jpg`, `.jpeg`, `.jif`, `.jfi`, `.mpo`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
 `.tf8`, `.bigtiff`, `.heic`, `.heif`, `.hif`, `.avif`, `.avifs`, `.jxl`, `.dng`, `.cr2`, `.cr3`, `.nef`, `.nrw`, `.arw`,
-`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.srf`, `.x3f`, `.svg`, `.svgz`, `.wmf`, `.emf`, `.ani`, `.mng`, `.jng`, `.lottie`, `.tgs`, `.psd`, `.psb`, `.exr`, `.aces`, `.hdr`, `.rgbe`, `.xyze`, `.tga`, `.dpx` and `.cin`. An extension association does
+`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.srf`, `.x3f`, `.svg`, `.svgz`, `.wmf`, `.emf`, `.ani`, `.mng`, `.jng`, `.lottie`, `.tgs`, `.psd`, `.psb`, `.exr`, `.aces`, `.hdr`, `.rgbe`, `.xyze`, `.tga`, `.dpx`, `.cin`, `.dds`, `.ktx`, `.ktx2`, `.astc`, `.pvr`, `.pkm`, `.vtf`, `.blp`, `.wal`, `.wad` and `.basis`. An extension association does
 not widen the decoder's supported profiles or permit malformed files.
 
 ### Thumbnail admission limits
