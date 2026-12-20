@@ -37,6 +37,11 @@ struct Sensor {
     };
     std::array<GainMap,4> gain_maps;
     bool has_gains=false;
+    bool fix_constant=false,warp=false,gain_after_warp=false;
+    unsigned bad_sample{};
+    std::array<std::array<double,6>,3> distortion{};
+    double warp_x{},warp_y{};
+    GainMap rgb_gain;
     // DNG FixVignetteRadial, applied in linear light after demosaicing.
     std::array<double,5> radial{};
     double center_x{},center_y{},inverse_radius2{};

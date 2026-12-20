@@ -143,7 +143,7 @@ ExifInfo exif_info(View bytes,const ThumbnailLimits& limits,bool preview){
     return result;
 }
 struct JpegHeader {bool standalone{};unsigned width{},height{},scans{},orientation=1;View preview;unsigned preview_orientation=1;};
-JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone){
+JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone,bool dimensionsOnly=false){
     if(!starts(bytes,{255,216}))invalid("Thumbnail JPEG SOI");
     JpegHeaderGaps gaps;
     JpegHeader result;result.standalone=standalone;std::size_t p=2;bool have_exif=false,done=false;unsigned segments=0;
@@ -171,6 +171,7 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone)
         if(marker==0xc0||marker==0xc1||marker==0xc2||marker==0xc9||marker==0xca){
             if(result.width||payload.size()<6||(payload[0]!=8&&(payload[0]!=12||marker==0xc0)))invalid("Thumbnail JPEG frame");
             result.height=u16(payload,1,false);result.width=u16(payload,3,false);
+            if(dimensionsOnly&&result.width&&result.height)return result;
         }else if(marker>=0xc0&&marker<=0xcf&&marker!=0xc4&&marker!=0xc8&&marker!=0xcc){
             unsupported("Thumbnail JPEG coding mode");
         }else if(marker==0xe1&&standalone&&starts(payload,{'E','x','i','f',0,0})){
@@ -573,7 +574,9 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             preview_only=true;
         }
         info.format=!format.empty()?format:canon?"CR2":"DNG";info.source_width=d.width;info.source_height=d.height;
-        geometry(d.width,d.height,limits.jpeg_coded_pixels,limits);
+        if((format=="ORF"||format=="RAF"||format=="FFF")&&!d.preview.empty())
+            geometry(d.width,d.height,limits.decode_work_pixels,limits);
+        else geometry(d.width,d.height,limits.jpeg_coded_pixels,limits);
         if(d.entries>limits.metadata_entries)budget("RAW metadata budget");
         cancellation.check();
         if(!camera.rgb_preview.empty()){
@@ -773,6 +776,82 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
     info.decoded_width=image.width;info.decoded_height=image.height;
     return {finish_thumbnail(std::move(image),edge,info.orientation,limits,cancellation),info};
 }
+// Seekable camera streams need only the index and the selected picture.
+// Never interpret a partial sensor strip as a complete camera file.
+static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signature,unsigned edge,
+        const ThumbnailLimits& limits,ThumbnailCancellation cancel){
+    if(source.length>256ULL*1024*1024)return {};
+    bool tiff=starts(signature,{'I','I',42,0})||starts(signature,{'M','M',0,42});
+    bool phase=starts(signature.subspan(8),{'I','I','I','I','C','w','a','R'});
+    auto kind=camera_signature(signature);
+    if(!tiff&&kind!="RAF"&&kind!="ORF"&&kind!="CR3"&&!starts(signature,{'I','I',85,0}))return {};
+    std::vector<std::uint8_t> header(4096);
+    source.read(source.context,0,header);
+    if(tiff&&!phase&&!has_cr2_signature(header)&&camera_signature(header).empty()&&
+       !(source.length>limits.input_bytes&&has_dng_signature(header))){
+        // Later TIFF directories in Hasselblad FFF need a larger prefix.
+        if(!starts(header,{'M','M'})||u32(header,4,false)>=2*1024*1024||u32(header,4,false)<4096)return {};
+    }
+    if(phase)return {};
+    auto target=std::min<U>(source.length,starts(header,{'M','M'})&&u32(header,4,false)>=4096?
+        std::min<U>(2*1024*1024,u32(header,4,false)+65536ull):256*1024ull);
+    header.resize(static_cast<std::size_t>(target));
+    source.read(source.context,4096,std::span(header).subspan(4096));
+    auto r=camera_preview_range(header,source.length);
+    if(!r.size)return {};
+    ThumbnailDecodeInfo info;
+    info.format=r.format;
+    info.orientation=r.orientation;
+    Image im;
+    auto load=[&](unsigned size){
+        std::vector<std::uint8_t> data(size);
+        unsigned cached=r.offset<header.size()?std::min(unsigned(header.size()-r.offset),size):0;
+        if(cached)std::copy_n(header.data()+r.offset,cached,data.data());
+        if(cached<size)source.read(source.context,U(r.offset)+cached,std::span(data).subspan(cached));
+        return data;
+    };
+    if(r.rgb_width){
+        if(std::max(r.rgb_width,r.rgb_height)<edge)return {};
+        auto n=geometry(r.rgb_width,r.rgb_height,limits.source_pixels,limits);
+        work(info.admitted_work_pixels,n,limits);
+        auto data=load(r.size);
+        info.path="camera-rgb-preview";
+        im={r.rgb_width,r.rgb_height,std::vector<std::uint8_t>(4*n)};
+        for(std::size_t i=0;i<n;++i){
+            auto dst=im.pixels.data()+i*4;
+            dst[0]=data[i*3+2];dst[1]=data[i*3+1];dst[2]=data[i*3];dst[3]=255;
+        }
+        info.source_width=r.rgb_width;info.source_height=r.rgb_height;
+    }else{
+        if(!r.small_preview.empty()&&r.small_preview.size()<r.size){
+            try{
+                auto h=jpeg_header(r.small_preview,limits,false);
+                auto prefix=load(std::min(r.size,65536u));
+                // The ordinary shell path checks the aspect against the main JPEG.
+                auto main=jpeg_header(prefix,limits,false,true);
+                U a=U(h.width)*main.height,b=U(h.height)*main.width;
+                if(std::max(h.width,h.height)>=edge&&std::min(a,b)*100>=std::max(a,b)*95){
+                    h.orientation=r.orientation;
+                    info.path="camera-small-jpeg";
+                    im=jpeg_image(r.small_preview,h,edge,limits,info,false);
+                    info.source_width=main.width;info.source_height=main.height;
+                }
+            }catch(const std::runtime_error&){cancel.check();}
+        }
+        if(im.pixels.empty()){
+            auto data=load(r.size);
+            auto h=jpeg_header(data,limits,false);
+            if(std::max(h.width,h.height)<edge||std::min(h.width,h.height)<edge/4)return {};
+            h.orientation=r.orientation;
+            info.path=r.format=="CR2"?"cr2-jpeg-preview":r.format=="DNG"?"dng-jpeg-preview":"camera-jpeg-preview";
+            im=jpeg_image(data,h,edge,limits,info,false);
+            info.source_width=h.width;info.source_height=h.height;
+        }
+    }
+    cancel.check();
+    info.decoded_width=im.width;info.decoded_height=im.height;
+    return DecodedThumbnail{finish_thumbnail(std::move(im),edge,info.orientation,limits,cancel),info};
+}
 // Seek only for a complete front-loaded HEIF index followed by a final
 // mdat. Unselected extents remain file-relative and cannot be decoded
 // from this buffer. Any fallback starts over with a complete snapshot.
@@ -872,6 +951,8 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
         try{
             Source::read(&src,0,b);
             signature=b;
+            if(auto result=camera_stream({length,&src,Source::read},b,std::min(edge,limits.output_edge),limits,cancel))
+                return std::move(*result);
             if(((starts(b,{'I','I',42,0})&&!has_cr2_signature(b))||starts(b,{'I','I',43,0})||
                 starts(b,{'M','M',0,42})||starts(b,{'M','M',0,43}))&&camera_signature(b).empty()){
                 return tiff_image({length,&src,Source::read},std::min(edge,limits.output_edge),limits,cancel);

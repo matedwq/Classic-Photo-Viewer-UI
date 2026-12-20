@@ -89,6 +89,7 @@ struct Layout {
     raw::Sensor sensor;
     unsigned full{},span{},tail{},components{};
     bool paired{},oldColor{};
+    int bias=2;
     unsigned mcuRows{};
     std::array<int,3> multipliers{};
     Bytes stream;
@@ -121,8 +122,13 @@ struct Layout {
         if(mode==4){
             // Only admit calibrated reduced RAW layouts. These are the
             // recorded pixel dimensions, independent of the display JPEG.
-            oldColor=id==0x80000287;
-            if((oldColor&&s.width==2592&&s.height==1728)||
+            if(id==0x80000261)bias=8;
+            oldColor=id==0x80000287||id==0x80000218||id==0x80000261||id==0x80000281;
+            if((id==0x80000287&&s.width==2592&&s.height==1728)||
+               (id==0x80000218&&s.width==2808&&s.height==1872)||
+               (id==0x80000261&&s.width==2376&&s.height==1584)||
+               (id==0x80000281&&s.width==2448&&s.height==1632)||
+               (id==0x80000328&&s.width==2736&&s.height==1824)||
                ((id==0x80000382||id==0x80000401)&&s.width==4320&&s.height==2880))mcuRows=1;
             else if((id==0x80000289&&s.width==4104&&s.height==2736)||
                     (id==0x80000406&&s.width==4680&&s.height==3132))mcuRows=2;
@@ -220,7 +226,7 @@ struct Layout {
                     int l=dst[0],u=dst[1]-16384,v=dst[2]-16384;
                     int rgb[]{l+v,l+((-778*u-2048*v)>>12),l+u};
                     if(oldColor){
-                        u=4*u+2;v=4*v+2;
+                        u=4*u+bias;v=4*v+bias;
                         rgb[0]=l+((50*u+22929*v)>>14);
                         rgb[1]=l-((5640*u+11751*v+16383)>>14);
                         rgb[2]=l+((29040*u-101*v)>>14);

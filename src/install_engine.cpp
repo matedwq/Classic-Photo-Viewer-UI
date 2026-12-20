@@ -502,6 +502,9 @@ void validate_owned_state(const State& state,const fs::path& root){
     static_assert(cpv::registered_formats[27].extension==L".psd");
     static_assert(cpv::registered_formats[36].extension==L".pcx");
     static_assert(cpv::registered_formats[80].extension==L".srf");
+    static_assert(cpv::registered_formats[95].extension==L".ori");
+    if(state.version<Version{0,2,0,0})
+        for(std::size_t i=95;i<cpv::registered_formats.size();++i)expected.reset(i);
     if(state.version<Version{0,1,9,0})
         for(std::size_t i=88;i<cpv::registered_formats.size();++i)expected.reset(i);
     if(state.version<Version{0,1,2,0})

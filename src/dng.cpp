@@ -149,7 +149,55 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
     for(unsigned i=0;i<count;++i){
         auto op=r.get(p),flags=r.get(p+8),n=r.get(p+12);
         Reader body{r.slice(p+16,n),false};p+=16+U(n);
+        if(op==4&&tag==51008&&!(flags&1)){
+            require(n==8&&s.bayer&&body.get(4)<=3&&body.get(0)<=65535&&!s.fix_constant);
+            s.fix_constant=true;s.bad_sample=body.get(0);
+            continue;
+        }
+        if(op==1&&tag==51022&&!(flags&1)){
+            auto planes=body.get(0);
+            require(!s.warp&&(planes==1||planes==3)&&n==20+48*planes&&s.bayer);
+            auto real=[&](unsigned offset){
+                double v=std::bit_cast<double>((U(body.get(offset))<<32)|body.get(offset+4));
+                require(std::abs(v)<=64);
+                return v;
+            };
+            for(unsigned c=0;c<3;++c)for(unsigned j=0;j<6;++j)
+                s.distortion[c][j]=real(4+48*(c%planes)+8*j);
+            s.warp_x=real(n-16);s.warp_y=real(n-8);
+            require(s.warp_x>=0&&s.warp_x<=1&&s.warp_y>=0&&s.warp_y<=1);
+            s.warp=true;
+            continue;
+        }
+        if(op==9&&tag==51022&&!(flags&1)){
+            // A stage-three interleaved, full-frame map applies to linear RGB.
+            unsigned h=body.get(32),w=body.get(36);
+            require(s.bayer&&!s.rgb_gain.width&&!body.get(0)&&!body.get(4)&&
+                    body.get(8)==s.bottom-s.top&&body.get(12)==s.right-s.left&&
+                    !body.get(16)&&body.get(20)==3&&body.get(24)==1&&body.get(28)==1&&
+                    w&&h&&w<=512&&h<=512&&body.get(72)==3&&n==76+12*w*h);
+            auto real=[&](unsigned offset){
+                auto v=std::bit_cast<double>((U(body.get(offset))<<32)|body.get(offset+4));
+                require(std::abs(v)<=16);
+                return v;
+            };
+            auto dy=real(40),dx=real(48);
+            require(dx>=1e-9&&dy>=1e-9);
+            auto& m=s.rgb_gain;
+            m.width=w;m.height=h;
+            m.scale_x=1/(dx*body.get(12));m.scale_y=1/(dy*body.get(8));
+            m.origin_x=real(64)/dx;m.origin_y=real(56)/dy;
+            m.gains.resize(3*w*h);
+            for(unsigned j=0;j<3*w*h;++j){
+                auto g=std::bit_cast<float>(body.get(76+4*j));
+                require(g>0&&g<=64);
+                m.gains[j]=g;
+            }
+            s.gain_after_warp=s.warp;
+            continue;
+        }
         if(op==3&&tag==51022&&!(flags&1)){
+            require(!s.warp&&!s.rgb_gain.width);
             require(n==56&&!s.inverse_radius2);
             auto real=[&](unsigned offset){
                 return std::bit_cast<double>((U(body.get(offset))<<32)|body.get(offset+4));
@@ -283,11 +331,13 @@ struct Layout {
         require(b.size()<=256*Mi&&has_dng_signature(b));
         unsigned root=file.get(4);
         auto main=directory(file,root,info.entries);
-        auto& version=main.field(50706,4);require(version.type==1&&version.number()==1);
+        auto& version=main.field(50706);
+        // Some DJI writers append a single NUL to both version byte arrays.
+        require(version.type==1&&(version.n==4||(version.n==5&&!version.number(4)))&&version.number()==1);
         legacy=version.number(1)<1;
         if(main.has(50707)){
-            auto& v=main.field(50707,4);
-            require(v.type==1&&v.number()==1&&v.number(1)<=7);
+            auto& v=main.field(50707);
+            require(v.type==1&&(v.n==4||(v.n==5&&!v.number(4)))&&v.number()==1&&v.number(1)<=7);
         }
         std::vector<Ifd> dirs{main};
         std::vector<unsigned> offsets{root};
@@ -353,7 +403,8 @@ struct Layout {
             unsigned precision=s.depth,w=stride,h=rows;
             if(s.bayer&&bytes.size()>=13&&bytes[2]==255&&bytes[3]==195){
                 // iPhone stores 12-bit SOF3 data in a 16-bit DNG container.
-                if(precision==16&&s.white[0]==4095&&bytes[6]==12)precision=12;
+                if(precision==16&&(bytes[6]==12||bytes[6]==14)&&s.white[0]<(1u<<bytes[6]))
+                    precision=bytes[6];
                 // Blackmagic groups adjacent sensor rows into a single scanline.
                 if(rows%2==0&&unsigned(bytes[7])*256+bytes[8]==rows/2){
                     w*=2;h/=2;
@@ -368,7 +419,11 @@ struct Layout {
         case 5:require(size<=64*Mi);buffer=decode_tiff_lzw(bytes,size);break;
         case 32773:require(size<=64*Mi);buffer=decode_tiff_packbits(bytes,row,rows);break;
         case 8:case 32946:buffer=deflate::inflate_zlib(bytes,size);break;
-        default:require(bytes.size()==size,"DNG uncompressed byte count");
+        default:
+            // Leica includes the last partial sector in a single packed strip.
+            if(!tiled&&ny==1&&s.depth==14&&bytes.size()==((size+511)/512)*512)
+                bytes=bytes.first(static_cast<std::size_t>(size));
+            require(bytes.size()==size,"DNG uncompressed byte count");
         }
         if(predictor==2)undo_tiff_predictor2(buffer,row,s.depth,s.channels,file.le);
         if(!buffer.empty())bytes=buffer;
@@ -412,6 +467,26 @@ raw::Sensor raw::unpack_dng(B b){
     auto& s=layout.s;
     s.samples.resize(std::size_t(s.width)*s.height*s.channels);
     for(unsigned i=0;i<layout.nx*layout.ny;++i)layout.read(i);
+    if(s.fix_constant&&std::find(s.samples.begin(),s.samples.end(),s.bad_sample)!=s.samples.end()){
+        // Only measured neighbours of the same CFA colour contribute. Keep
+        // repaired sites out of subsequent estimates in a defect cluster.
+        std::vector<std::uint16_t> ring(3*s.width);
+        auto row=[&](unsigned y){return ring.data()+(y%3)*s.width;};
+        for(unsigned y=s.top;y<s.bottom;++y){
+            auto dst=s.samples.data()+y*s.width;
+            std::copy_n(dst,s.width,row(y));
+            for(unsigned x=s.left;x<s.right;++x){
+                if(dst[x]!=s.bad_sample)continue;
+                unsigned total=0,count=0;
+                auto add=[&](unsigned v){if(v!=s.bad_sample){total+=v;++count;}};
+                if(x>=s.left+2)add(row(y)[x-2]);
+                if(x+2<s.right)add(dst[x+2]);
+                if(y>=s.top+2)add(row(y-2)[x]);
+                if(y+2<s.bottom)add(dst[x+2*s.width]);
+                if(count)dst[x]=std::uint16_t((total+count/2)/count);
+            }
+        }
+    }
     if(!s.linear.empty())for(auto& v:s.samples)v=s.linear[std::min<std::size_t>(v,s.linear.size()-1)];
     return std::move(s);
 }

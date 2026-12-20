@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.1.9
+# Classic Photo Viewer UI 0.2.0
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,37 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.2.0
+
+- New camera types in Open, Explorer and Setup include Phase One IIQ,
+  Leaf MOS, Hasselblad FFF, Kodak DCR and KDC, Olympus ORI and identified
+  Panasonic and Leica RAW files. The decoder checks the camera, sensor
+  dimensions and packing. A .raw filename alone never selects a sensor.
+- Expanded coverage includes Canon CR2 reduced modes, Nikon NEF and selected
+  HE crops, Sony ARW, Olympus high resolution, Fujifilm X-Trans and GFX,
+  Hasselblad 3FR and Panasonic RW2. DNG gains selected defect, lens and
+  three-channel gain corrections and compatibility with additional DJI,
+  Leica and phone camera layouts.
+- The viewer develops sensor data on supported layouts. An explicitly
+  labelled embedded preview can still be available when development fails.
+  Camera colour, white balance and tone are approximations. In particular,
+  the GFX100RF and additional Nikon HE profiles use family calibration.
+  Matching raw samples does not reproduce a camera manufacturer's rendering.
+- Seekable Explorer streams can read the header and selected preview
+  directly. The full viewer keeps the original sensor resolution. X-Trans
+  reuses interpolation weights and line offsets. Defect correction uses
+  three rows of working memory. Selected RAF, ORF and FFF sensor geometries
+  can exceed the usual 64 Mi pixel camera limit, up to 112 Mi pixels.
+- Setup preserves existing file type choices on upgrade. New associations
+  remain selectable. The optional Explorer provider has its own resource
+  limits. An image without a suitable preview can exceed those limits.
+
+These are model and mode subsets. Unsupported files include some reduced,
+lossy and high-efficiency encodings, untagged CHDK dumps, other Phase One
+and Leaf layouts, GoPro GPR with VC-5, MDC, K25, BAY, CAP, EIP and RED R3D.
+There is no general multi-exposure Pixel Shift merge. Proprietary camera
+profiles and lens corrections can differ from the manufacturer's software.
 
 ### Changes in 0.1.9
 

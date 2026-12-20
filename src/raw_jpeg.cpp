@@ -95,7 +95,7 @@ int predict(unsigned mode,int a,int b,int c){
     }
 }
 }
-std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422,unsigned canonRows){
+std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422,unsigned canonRows,bool leaf){
     check(rows&&stride&&std::uint64_t(rows)*stride<=64u*1024*1024&&depth>=2&&depth<=16);
     Stream s{src};
     check(s.marker()==0xd8);
@@ -135,8 +135,12 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
             }
         }else if(marker==0xda){
             check(components&&p.byte()==components);
+            bool shifted=false;
             for(unsigned c=0;c<components;++c){
-                check(p.byte()==id[c]);
+                // Some Leaf MOS frames use zero-based SOF and one-based scan IDs.
+                auto scanId=p.byte();
+                if(!c)shifted=leaf&&components==2&&id[0]==0&&scanId==1;
+                check(shifted?(id[c]==c&&scanId==c+1):scanId==id[c]);
                 auto t=p.byte();check(!(t&15)&&t<64);
                 table[c]=t>>4;check(!dc[table[c]].values.empty());
             }

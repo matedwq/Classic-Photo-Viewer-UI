@@ -14,6 +14,13 @@ struct CameraInfo : RawInfo {
     bool xtrans=false,super_ccd=false;
 };
 std::string_view camera_signature(std::span<const std::uint8_t>) noexcept;
+// A single checked, file-relative extent. Only small_preview borrows the input header.
+struct CameraPreviewRange {
+    std::string_view format;
+    std::span<const std::uint8_t> small_preview;
+    unsigned offset{},size{},orientation=1,rgb_width{},rgb_height{};
+};
+CameraPreviewRange camera_preview_range(std::span<const std::uint8_t> header,std::uint64_t length);
 // End of a bounded JPEG extent referenced by a TIFF-family camera header.
 std::uint64_t camera_preview_end(std::span<const std::uint8_t> header,std::uint64_t limit);
 CameraInfo camera_info(std::span<const std::uint8_t>);

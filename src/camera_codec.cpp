@@ -110,6 +110,12 @@ void nikon(Sensor& s,const Payload& p){
                     curve.push_back(static_cast<std::uint16_t>((a*(step-j)+b*j)/step));
                 a=b;
             }
+            if(m.b[1]==0x40){
+                // The last knot is inclusive. Overflow codes beyond the
+                // quarter-range table are stored literally.
+                curve.push_back(static_cast<std::uint16_t>(a));
+                for(unsigned i=1;i<16;++i)curve.push_back(static_cast<std::uint16_t>(range+i));
+            }
         }else for(unsigned i=0;i<count;++i)curve.push_back(static_cast<std::uint16_t>(m.word(12+i*2)));
     }
     std::array<int,4> start{};
@@ -434,7 +440,7 @@ void hasselblad(Sensor& s,const Payload& p){
         }else if(marker==218){
             require(frame&&table&&length==8&&part_data.get(0,1)==1&&part_data.get(3,1)==8);
             scan=true;
-        }else unsupported();
+        }else if(marker!=254)unsupported();
     }
     // Most pairs fit in twelve prefix bits. Keep a small combined lookup
     // for the hot path and retain the single-symbol decoder for longer codes.
@@ -468,12 +474,15 @@ void hasselblad(Sensor& s,const Payload& p){
         consume(len);
         return unsigned(categories[key]);
     };
-    auto extend=[](unsigned value,unsigned n){
+    auto extend=[&](unsigned value,unsigned n){
+        // In FFF a category-16 all-ones residual resets the bias by half range.
+        if(p.version&&n==16&&value==65535)return 32768u;
         // For n == 0 both branches give zero.
         return value-((2*value<(1u<<n))?((1u<<n)-1):0u);
     };
     for(unsigned y=0;y<s.height;++y){
-        unsigned left=32768,right=32768;
+        // The H4D-60 records signed differences around a 256-code pedestal.
+        unsigned left=p.version==2?33024:32768,right=left;
         auto dst=s.samples.data()+std::size_t(y)*s.width;
         for(unsigned x=0;x<s.width;x+=2){
             refill();
