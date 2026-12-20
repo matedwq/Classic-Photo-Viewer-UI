@@ -1,52 +1,52 @@
 {
   "schema": 1,
-  "stage": "P5.9",
-  "version": "0.1.9",
+  "stage": "P5.10",
+  "version": "0.2.0",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.1.8",
-    "stable_commit": "9951bc3ba143d8deba4273532ba945195c108dd9424b610883c61ad5c5dfc6c6",
-    "full_run": 50532981153,
-    "publication_run": 50541870288
+    "version": "0.1.9",
+    "stable_commit": "a303d45a4e569330056721a5d48bf38efea203c951c528afdfb5eeeea667596f",
+    "full_run": 50587841926,
+    "publication_run": 50595484675
   },
-  "scope": "Native vector graphics, network graphics, cursor sequences, Lottie animation and Explorer thumbnails",
-  "focused_revision": "2dce1ce348219192028ef665d6af6d9a2510d41ce833a184ee10d9314105538b",
-  "focused_run": 50587841959,
+  "scope": "Native camera sensors, DNG operations, seekable RAW thumbnail streams and X-Trans rendering",
+  "focused_revision": "a3a38f3277fc6b8206ba46ab4148b9caff1b5bdfc9607427afb63353a5308de0",
+  "focused_run": 50598805485,
   "focused_status": "PASS",
-  "upgrade_run": 50587841913,
-  "full_revision": "2dce1ce348219192028ef665d6af6d9a2510d41ce833a184ee10d9314105538b",
-  "full_run": 50587841926,
-  "independent_audit_run": 50595332407,
-  "publication_run": 50595484675,
-  "stable_commit": "a303d45a4e569330056721a5d48bf38efea203c951c528afdfb5eeeea667596f",
-  "stable_tree": "558451ed6564ab7d51b66ddef842268d7728d7bc0cebfc4e2d8828310391f49d",
-  "source_manifest_sha256": "072773ca6afc3f860c0701a3e5d1a2e8c97749146bbb866835069c0c98ea470b",
+  "upgrade_run": 50598805480,
+  "full_revision": "a3a38f3277fc6b8206ba46ab4148b9caff1b5bdfc9607427afb63353a5308de0",
+  "full_run": 50598805487,
+  "independent_audit_run": 50606277452,
+  "publication_run": 50606421836,
+  "stable_commit": "56596bc5c12b4ce3c6e99d87be0e47b57ee445d9bc25aec14706abaeec4ccfa2",
+  "stable_tree": "6af0b0c397c580ae073255165410d92ffcfdc7839f76639fbed3f9c8b2757665",
+  "source_manifest_sha256": "2a4315fe16c5cafd59957cbd00a17af89586dfa6881c2960bb11b97f30bc46d4",
   "source_files": 387,
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.1.9-windows-x64.dll",
-      "bytes": 2762240,
-      "sha256": "3aa0b4b08c9cb87ec20b436447a1095f8f2963fb595bd2d7591e00ed771af9a3"
+      "name": "ClassicPhotoThumbnail-0.2.0-windows-x64.dll",
+      "bytes": 2848256,
+      "sha256": "f3af60b5e3598511a72e7305c86a6802b6d2920aee13dbec17817cbfd8af07bb"
     },
     {
-      "name": "ClassicPhotoViewer-0.1.9-source.zip",
-      "bytes": 1162762,
-      "sha256": "38211f0098fc4f636b63bbdf7d15276b82a275468ee327c060181cb389383108"
+      "name": "ClassicPhotoViewer-0.2.0-source.zip",
+      "bytes": 1177666,
+      "sha256": "361f7943fbae20777496daa9a95dd871264ac463df100c57f894dbfe85f23c46"
     },
     {
-      "name": "ClassicPhotoViewer-0.1.9-windows-x64.exe",
-      "bytes": 4453376,
-      "sha256": "bc46fe75202425362f460ecffb1e0db17fe0a9ae7326dc46d84c90969cccfca6"
+      "name": "ClassicPhotoViewer-0.2.0-windows-x64.exe",
+      "bytes": 4524032,
+      "sha256": "ab8765b69ece9a14f4da6c7acad009f434b1032b815f81649f78936df9d5fd16"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 8681472,
-      "sha256": "e093d6774700a17ff45e6a057bf2df2a4cddc5a7cda199b4ad2a433984172769"
+      "bytes": 8841216,
+      "sha256": "9ccc902fd356e7429199de83bba080e437b61106f6463ec8545ffb8698bee5cf"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 413,
-      "sha256": "3734f1e50aa5fb7c441ac9e18fd43932857eadd63008c73a9f634d41ca28dd9e"
+      "sha256": "921afb0e76e6be6b8c08f746694f6b236102d77b12a1bbb25a25227b26b7a8fd"
     }
   ],
   "jpeg_padding": {
@@ -61,9 +61,9 @@
     "outcomes_matched": 2736,
     "totals": {
       "files": 2736,
-      "decoded": 2687,
+      "decoded": 2688,
       "thumbnails": 2686,
-      "preview": 8,
+      "preview": 7,
       "poster": 19,
       "frames": 12123,
       "motion": 240
@@ -121,9 +121,9 @@
       },
       "dng": {
         "files": 104,
-        "decoded": 98,
+        "decoded": 99,
         "thumbnails": 99,
-        "preview": 8
+        "preview": 7
       },
       "jpg": {
         "files": 200,
@@ -203,70 +203,70 @@
       "originals": 164,
       "displayed": 152,
       "thumbnails": 162,
-      "display_median_us": 84.0,
-      "display_p90_us": 1019,
-      "thumbnail_median_us": 154.5,
-      "thumbnail_p90_us": 705
+      "display_median_us": 93.5,
+      "display_p90_us": 1006,
+      "thumbnail_median_us": 152.5,
+      "thumbnail_p90_us": 710
     },
     "psb": {
       "files": 150,
       "originals": 50,
       "displayed": 142,
       "thumbnails": 144,
-      "display_median_us": 2322.5,
-      "display_p90_us": 4282,
-      "thumbnail_median_us": 2464.5,
-      "thumbnail_p90_us": 4288
+      "display_median_us": 2684.0,
+      "display_p90_us": 4691,
+      "thumbnail_median_us": 2482.5,
+      "thumbnail_p90_us": 5132
     },
     "exr": {
       "files": 252,
       "originals": 252,
       "displayed": 173,
       "thumbnails": 173,
-      "display_median_us": 2253,
-      "display_p90_us": 25704,
-      "thumbnail_median_us": 1007,
-      "thumbnail_p90_us": 17359
+      "display_median_us": 2571,
+      "display_p90_us": 28198,
+      "thumbnail_median_us": 1051,
+      "thumbnail_p90_us": 18167
     },
     "hdr": {
       "files": 115,
       "originals": 115,
       "displayed": 115,
       "thumbnails": 115,
-      "display_median_us": 8854,
-      "display_p90_us": 12871,
-      "thumbnail_median_us": 3149,
-      "thumbnail_p90_us": 4354
+      "display_median_us": 8591,
+      "display_p90_us": 10091,
+      "thumbnail_median_us": 3033,
+      "thumbnail_p90_us": 4623
     },
     "tga": {
       "files": 169,
       "originals": 69,
       "displayed": 167,
       "thumbnails": 167,
-      "display_median_us": 596,
-      "display_p90_us": 1177,
-      "thumbnail_median_us": 1134,
-      "thumbnail_p90_us": 2022
+      "display_median_us": 646,
+      "display_p90_us": 1245,
+      "thumbnail_median_us": 1152,
+      "thumbnail_p90_us": 1813
     },
     "dpx": {
       "files": 113,
       "originals": 13,
       "displayed": 109,
       "thumbnails": 109,
-      "display_median_us": 2039,
-      "display_p90_us": 3879,
-      "thumbnail_median_us": 2600,
-      "thumbnail_p90_us": 3892
+      "display_median_us": 2052,
+      "display_p90_us": 4424,
+      "thumbnail_median_us": 2744,
+      "thumbnail_p90_us": 4768
     },
     "cin": {
       "files": 108,
       "originals": 8,
       "displayed": 105,
       "thumbnails": 105,
-      "display_median_us": 4373,
-      "display_p90_us": 5785,
-      "thumbnail_median_us": 3348,
-      "thumbnail_p90_us": 4193
+      "display_median_us": 4710,
+      "display_p90_us": 6009,
+      "thumbnail_median_us": 3581,
+      "thumbnail_p90_us": 4379
     }
   },
   "sensor_replay": {
@@ -298,62 +298,1141 @@
   "synthetic_jpeg_xr": 1300,
   "synthetic_avif_animations": 313,
   "native_benchmarks": {
-    "rounds": 6,
-    "all_paired": {
-      "files": 864,
-      "mean_median_p95_us": {
-        "0.1.8": [
-          [
-            118.47,
-            26.0,
-            421.5
+    "rounds": 3,
+    "memory_stream": {
+      "arw": {
+        "files": 58,
+        "thumb": {
+          "paired": 58,
+          "identical": 58,
+          "old_bytes": [
+            22581998.6,
+            21328144.0,
+            49088016
           ],
-          [
-            102.77,
-            37.0,
-            363.5
+          "new_bytes": [
+            1165551.3,
+            740366.5,
+            1489780
+          ],
+          "old_us": [
+            30013.7,
+            29453.0,
+            40932
+          ],
+          "new_us": [
+            20570.6,
+            20168.5,
+            30059
           ]
+        },
+        "viewer": {
+          "paired": 58,
+          "identical": 58,
+          "old_us": [
+            171279.6,
+            170070.5,
+            274629
+          ],
+          "new_us": [
+            181942.5,
+            172841.0,
+            320955
+          ]
+        },
+        "old_peak_kib": [
+          143136.0,
+          194360,
+          245108
         ],
-        "0.1.9": [
-          [
-            97.95,
-            26.5,
-            373.5
+        "new_peak_kib": [
+          144368.0,
+          195424,
+          245464
+        ],
+        "old_wall_us": [
+          337927.0,
+          510530,
+          532589
+        ],
+        "new_wall_us": [
+          338673.5,
+          511243,
+          747266
+        ]
+      },
+      "cr2": {
+        "files": 56,
+        "thumb": {
+          "paired": 56,
+          "identical": 56,
+          "old_bytes": [
+            24305110.2,
+            24198930.5,
+            36522451
           ],
-          [
-            85.92,
-            39.5,
-            317.5
+          "new_bytes": [
+            2450240.8,
+            2380803.0,
+            5275990
+          ],
+          "old_us": [
+            84278.5,
+            86641.5,
+            163395
+          ],
+          "new_us": [
+            71771.2,
+            74707.5,
+            147529
           ]
+        },
+        "viewer": {
+          "paired": 56,
+          "identical": 56,
+          "old_us": [
+            352824.7,
+            340518.0,
+            586771
+          ],
+          "new_us": [
+            363234,
+            374200.5,
+            577432
+          ]
+        },
+        "old_peak_kib": [
+          137784.0,
+          184112,
+          196288
+        ],
+        "new_peak_kib": [
+          141620.0,
+          190216,
+          200924
+        ],
+        "old_wall_us": [
+          561150.0,
+          914161,
+          941451
+        ],
+        "new_wall_us": [
+          589374.0,
+          868788,
+          916157
+        ]
+      },
+      "cr3": {
+        "files": 57,
+        "thumb": {
+          "paired": 57,
+          "identical": 57,
+          "old_bytes": [
+            27317605.0,
+            27165078,
+            46045546
+          ],
+          "new_bytes": [
+            3669209.5,
+            2767751,
+            7897054
+          ],
+          "old_us": [
+            101425.0,
+            94991,
+            186248
+          ],
+          "new_us": [
+            91720.7,
+            87139,
+            168852
+          ]
+        },
+        "viewer": {
+          "paired": 57,
+          "identical": 57,
+          "old_us": [
+            347968.3,
+            270200,
+            684937
+          ],
+          "new_us": [
+            357111.5,
+            280145,
+            685640
+          ]
+        },
+        "old_peak_kib": [
+          181708,
+          284216,
+          359284
+        ],
+        "new_peak_kib": [
+          184656,
+          252408,
+          336268
+        ],
+        "old_wall_us": [
+          574162,
+          1027232,
+          1648660
+        ],
+        "new_wall_us": [
+          577797,
+          978815,
+          1570957
+        ]
+      },
+      "nef": {
+        "files": 57,
+        "thumb": {
+          "paired": 57,
+          "identical": 57,
+          "old_bytes": [
+            23684259.1,
+            25733149,
+            49598992
+          ],
+          "new_bytes": [
+            6326125.6,
+            327696,
+            32942910
+          ],
+          "old_us": [
+            26764.1,
+            18485,
+            107883
+          ],
+          "new_us": [
+            20115.8,
+            6118,
+            115885
+          ]
+        },
+        "viewer": {
+          "paired": 57,
+          "identical": 57,
+          "old_us": [
+            302241.6,
+            323076,
+            647280
+          ],
+          "new_us": [
+            324178.1,
+            318055,
+            755149
+          ]
+        },
+        "old_peak_kib": [
+          156700,
+          299744,
+          309484
+        ],
+        "new_peak_kib": [
+          156896,
+          298460,
+          309660
+        ],
+        "old_wall_us": [
+          458020,
+          910514,
+          1144520
+        ],
+        "new_wall_us": [
+          490524,
+          978595,
+          1250735
+        ]
+      },
+      "nrw": {
+        "files": 35,
+        "thumb": {
+          "paired": 35,
+          "identical": 35,
+          "old_bytes": [
+            24960322.7,
+            26480912,
+            33874307
+          ],
+          "new_bytes": [
+            2109146.5,
+            2345098,
+            2925134
+          ],
+          "old_us": [
+            69695.6,
+            79608,
+            103594
+          ],
+          "new_us": [
+            57339.9,
+            69271,
+            79345
+          ]
+        },
+        "viewer": {
+          "paired": 35,
+          "identical": 35,
+          "old_us": [
+            96949.5,
+            82743,
+            194809
+          ],
+          "new_us": [
+            96323.5,
+            89973,
+            174153
+          ]
+        },
+        "old_peak_kib": [
+          101208,
+          156436,
+          156492
+        ],
+        "new_peak_kib": [
+          105008,
+          158804,
+          158928
+        ],
+        "old_wall_us": [
+          258355,
+          427968,
+          453903
+        ],
+        "new_wall_us": [
+          243395,
+          392865,
+          433126
+        ]
+      },
+      "orf": {
+        "files": 56,
+        "thumb": {
+          "paired": 56,
+          "identical": 56,
+          "old_bytes": [
+            14778179.4,
+            14186216.5,
+            22053008
+          ],
+          "new_bytes": [
+            3712502.1,
+            1163153.5,
+            14389776
+          ],
+          "old_us": [
+            46180.9,
+            41202.5,
+            91209
+          ],
+          "new_us": [
+            39660.6,
+            33429.5,
+            88551
+          ]
+        },
+        "viewer": {
+          "paired": 56,
+          "identical": 56,
+          "old_us": [
+            288644.9,
+            302381.0,
+            524865
+          ],
+          "new_us": [
+            299321.5,
+            316155.5,
+            579522
+          ]
+        },
+        "old_peak_kib": [
+          92114.0,
+          144256,
+          336012
+        ],
+        "new_peak_kib": [
+          93578.0,
+          145700,
+          337188
+        ],
+        "old_wall_us": [
+          440716.0,
+          701630,
+          1490885
+        ],
+        "new_wall_us": [
+          434363.5,
+          759336,
+          1489278
+        ]
+      },
+      "pef": {
+        "files": 56,
+        "thumb": {
+          "paired": 56,
+          "identical": 56,
+          "old_bytes": [
+            20563381.2,
+            15998676.0,
+            38386054
+          ],
+          "new_bytes": [
+            4456662.3,
+            3003635.0,
+            12360476
+          ],
+          "old_us": [
+            73594.8,
+            55799.5,
+            154672
+          ],
+          "new_us": [
+            66141.5,
+            51918.5,
+            148943
+          ]
+        },
+        "viewer": {
+          "paired": 56,
+          "identical": 56,
+          "old_us": [
+            272039.1,
+            263342.0,
+            614537
+          ],
+          "new_us": [
+            278313.5,
+            263491.5,
+            614390
+          ]
+        },
+        "old_peak_kib": [
+          108572.0,
+          195408,
+          266752
+        ],
+        "new_peak_kib": [
+          110028.0,
+          201896,
+          271756
+        ],
+        "old_wall_us": [
+          413936.5,
+          929002,
+          1205807
+        ],
+        "new_wall_us": [
+          408299.5,
+          902076,
+          1185208
+        ]
+      },
+      "raf": {
+        "files": 55,
+        "thumb": {
+          "paired": 55,
+          "identical": 55,
+          "old_bytes": [
+            25199765.2,
+            25760968,
+            33852432
+          ],
+          "new_bytes": [
+            736399.5,
+            758277,
+            920734
+          ],
+          "old_us": [
+            33128.9,
+            33103,
+            43192
+          ],
+          "new_us": [
+            22581.4,
+            22090,
+            29989
+          ]
+        },
+        "viewer": {
+          "paired": 55,
+          "identical": 55,
+          "old_us": [
+            249704.6,
+            284370,
+            458638
+          ],
+          "new_us": [
+            213755.8,
+            208990,
+            439393
+          ]
+        },
+        "old_peak_kib": [
+          125688,
+          135308,
+          197048
+        ],
+        "new_peak_kib": [
+          126912,
+          136820,
+          198216
+        ],
+        "old_wall_us": [
+          459872,
+          658054,
+          768261
+        ],
+        "new_wall_us": [
+          364046,
+          586843,
+          789480
+        ]
+      },
+      "rw2": {
+        "files": 56,
+        "thumb": {
+          "paired": 56,
+          "identical": 56,
+          "old_bytes": [
+            19246891.4,
+            19740432.0,
+            24242192
+          ],
+          "new_bytes": [
+            627419.3,
+            648976.0,
+            797200
+          ],
+          "old_us": [
+            31909.2,
+            31309.5,
+            41769
+          ],
+          "new_us": [
+            24227.2,
+            24334.0,
+            30298
+          ]
+        },
+        "viewer": {
+          "paired": 56,
+          "identical": 56,
+          "old_us": [
+            131727.4,
+            123082.0,
+            218009
+          ],
+          "new_us": [
+            133533.6,
+            128374.5,
+            223011
+          ]
+        },
+        "old_peak_kib": [
+          118058.0,
+          147172,
+          205404
+        ],
+        "new_peak_kib": [
+          119436.0,
+          148456,
+          205776
+        ],
+        "old_wall_us": [
+          268903.0,
+          408045,
+          528111
+        ],
+        "new_wall_us": [
+          259418.5,
+          415209,
+          538761
+        ]
+      },
+      "srw": {
+        "files": 49,
+        "thumb": {
+          "paired": 49,
+          "identical": 49,
+          "old_bytes": [
+            29564352.7,
+            27748982,
+            44072835
+          ],
+          "new_bytes": [
+            17383782.3,
+            20446476,
+            41403563
+          ],
+          "old_us": [
+            142018.7,
+            123399,
+            251608
+          ],
+          "new_us": [
+            138774.9,
+            125627,
+            239649
+          ]
+        },
+        "viewer": {
+          "paired": 49,
+          "identical": 49,
+          "old_us": [
+            267108.0,
+            251936,
+            649681
+          ],
+          "new_us": [
+            270162.6,
+            228814,
+            652471
+          ]
+        },
+        "old_peak_kib": [
+          151456,
+          209312,
+          216084
+        ],
+        "new_peak_kib": [
+          151568,
+          209420,
+          216252
+        ],
+        "old_wall_us": [
+          534448,
+          1060399,
+          1158519
+        ],
+        "new_wall_us": [
+          508900,
+          1122230,
+          1221981
+        ]
+      },
+      "all": {
+        "files": 535,
+        "thumb": {
+          "paired": 535,
+          "identical": 535,
+          "old_bytes": [
+            23071314.6,
+            22834592,
+            38862503
+          ],
+          "new_bytes": [
+            4174365.8,
+            1272918,
+            22170639
+          ],
+          "old_us": [
+            62583.0,
+            41873,
+            162840
+          ],
+          "new_us": [
+            54051.3,
+            33501,
+            153732
+          ]
+        },
+        "viewer": {
+          "paired": 535,
+          "identical": 535,
+          "old_us": [
+            253728.4,
+            231732,
+            549891
+          ],
+          "new_us": [
+            257791.7,
+            222381,
+            577664
+          ]
+        },
+        "old_peak_kib": [
+          130160,
+          215624,
+          359284
+        ],
+        "new_peak_kib": [
+          130696,
+          215160,
+          337188
+        ],
+        "old_wall_us": [
+          409521,
+          871706,
+          1648660
+        ],
+        "new_wall_us": [
+          395213,
+          840394,
+          1570957
         ]
       }
     },
-    "exact": {
-      "files": 825,
-      "mean_median_p95_us": {
-        "0.1.8": [
-          [
-            86.98,
-            28.0,
-            283.0
-          ],
-          [
-            80.06,
-            38.5,
-            229.0
-          ]
+    "file_stream": {
+      "all": {
+        "old_cold_us": [
+          74002,
+          266457,
+          465894
         ],
-        "0.1.9": [
-          [
-            72.14,
-            26.5,
-            258.5
-          ],
-          [
-            67.14,
-            38.0,
-            217.5
-          ]
+        "old_warm_us": [
+          45485,
+          197465,
+          378381
+        ],
+        "old_peak_kib": [
+          27256,
+          50728,
+          87236
+        ],
+        "old_bytes": [
+          22834592,
+          38862503,
+          58901520
+        ],
+        "new_cold_us": [
+          39881,
+          183082,
+          376775
+        ],
+        "new_warm_us": [
+          34429,
+          166383,
+          381483
+        ],
+        "new_peak_kib": [
+          9600,
+          40240,
+          87472
+        ],
+        "new_bytes": [
+          1272918,
+          22170639,
+          48722960
+        ]
+      },
+      "arw": {
+        "old_cold_us": [
+          66554.0,
+          196615,
+          279540
+        ],
+        "old_warm_us": [
+          29222.0,
+          50748,
+          194548
+        ],
+        "old_peak_kib": [
+          24562.0,
+          51572,
+          51988
+        ],
+        "old_bytes": [
+          21328144.0,
+          49088016,
+          49448464
+        ],
+        "new_cold_us": [
+          23529.0,
+          45803,
+          51768
+        ],
+        "new_warm_us": [
+          20234.5,
+          38915,
+          42634
+        ],
+        "new_peak_kib": [
+          9472.0,
+          9472,
+          18468
+        ],
+        "new_bytes": [
+          740366.5,
+          1489780,
+          14989316
+        ]
+      },
+      "cr2": {
+        "old_cold_us": [
+          132834.0,
+          266272,
+          411020
+        ],
+        "old_warm_us": [
+          85629.5,
+          171555,
+          378381
+        ],
+        "old_peak_kib": [
+          27764.0,
+          40648,
+          42172
+        ],
+        "old_bytes": [
+          24198930.5,
+          36522451,
+          38115568
+        ],
+        "new_cold_us": [
+          85441.0,
+          179114,
+          192311
+        ],
+        "new_warm_us": [
+          76556.5,
+          175534,
+          183786
+        ],
+        "new_peak_kib": [
+          9472.0,
+          10152,
+          12352
+        ],
+        "new_bytes": [
+          2380803.0,
+          5275990,
+          7582412
+        ]
+      },
+      "cr3": {
+        "old_cold_us": [
+          133897,
+          365714,
+          382427
+        ],
+        "old_warm_us": [
+          96708,
+          288105,
+          329042
+        ],
+        "old_peak_kib": [
+          31404,
+          50524,
+          53116
+        ],
+        "old_bytes": [
+          27165078,
+          46045546,
+          48544265
+        ],
+        "new_cold_us": [
+          92240,
+          216601,
+          291357
+        ],
+        "new_warm_us": [
+          87504,
+          183546,
+          254822
+        ],
+        "new_peak_kib": [
+          9600,
+          13296,
+          28324
+        ],
+        "new_bytes": [
+          2767751,
+          7897054,
+          21186112
+        ]
+      },
+      "nef": {
+        "old_cold_us": [
+          45879,
+          241225,
+          436816
+        ],
+        "old_warm_us": [
+          19971,
+          129497,
+          220411
+        ],
+        "old_peak_kib": [
+          31452,
+          62912,
+          63388
+        ],
+        "old_bytes": [
+          25733149,
+          49598992,
+          58901520
+        ],
+        "new_cold_us": [
+          8192,
+          157625,
+          214315
+        ],
+        "new_warm_us": [
+          6004,
+          124175,
+          224315
+        ],
+        "new_peak_kib": [
+          9600,
+          63148,
+          63408
+        ],
+        "new_bytes": [
+          327696,
+          32942910,
+          48722960
+        ]
+      },
+      "nrw": {
+        "old_cold_us": [
+          107397,
+          284366,
+          434497
+        ],
+        "old_warm_us": [
+          79847,
+          191943,
+          197465
+        ],
+        "old_peak_kib": [
+          30360,
+          37284,
+          38104
+        ],
+        "old_bytes": [
+          26480912,
+          33874307,
+          35250063
+        ],
+        "new_cold_us": [
+          72528,
+          108454,
+          166138
+        ],
+        "new_warm_us": [
+          69767,
+          89695,
+          154419
+        ],
+        "new_peak_kib": [
+          9600,
+          9600,
+          9600
+        ],
+        "new_bytes": [
+          2345098,
+          2925134,
+          2943281
+        ]
+      },
+      "orf": {
+        "old_cold_us": [
+          58452.0,
+          184061,
+          281019
+        ],
+        "old_warm_us": [
+          40359.0,
+          111435,
+          161227
+        ],
+        "old_peak_kib": [
+          18768.0,
+          65744,
+          87236
+        ],
+        "old_bytes": [
+          14186216.5,
+          22053008,
+          39442813
+        ],
+        "new_cold_us": [
+          37907.0,
+          164173,
+          308717
+        ],
+        "new_warm_us": [
+          33054.0,
+          87518,
+          97400
+        ],
+        "new_peak_kib": [
+          9600.0,
+          66176,
+          87472
+        ],
+        "new_bytes": [
+          1163153.5,
+          14389776,
+          22315152
+        ]
+      },
+      "pef": {
+        "old_cold_us": [
+          72623.5,
+          266791,
+          425547
+        ],
+        "old_warm_us": [
+          58589.0,
+          185109,
+          335716
+        ],
+        "old_peak_kib": [
+          19932.0,
+          42716,
+          53008
+        ],
+        "old_bytes": [
+          15998676.0,
+          38386054,
+          47710648
+        ],
+        "new_cold_us": [
+          58145.5,
+          153706,
+          212796
+        ],
+        "new_warm_us": [
+          49972.0,
+          142163,
+          224468
+        ],
+        "new_peak_kib": [
+          9600.0,
+          15528,
+          17112
+        ],
+        "new_bytes": [
+          3003635.0,
+          12360476,
+          13952387
+        ]
+      },
+      "raf": {
+        "old_cold_us": [
+          48876,
+          202025,
+          465894
+        ],
+        "old_warm_us": [
+          34195,
+          59006,
+          120188
+        ],
+        "old_peak_kib": [
+          28420,
+          36684,
+          52848
+        ],
+        "old_bytes": [
+          25760968,
+          33852432,
+          50575888
+        ],
+        "new_cold_us": [
+          24947,
+          34148,
+          80345
+        ],
+        "new_warm_us": [
+          23480,
+          34854,
+          58583
+        ],
+        "new_peak_kib": [
+          9600,
+          9600,
+          9600
+        ],
+        "new_bytes": [
+          758277,
+          920734,
+          1147979
+        ]
+      },
+      "rw2": {
+        "old_cold_us": [
+          43138.0,
+          164569,
+          291423
+        ],
+        "old_warm_us": [
+          33507.5,
+          103804,
+          125670
+        ],
+        "old_peak_kib": [
+          22918.0,
+          27260,
+          38692
+        ],
+        "old_bytes": [
+          19740432.0,
+          24242192,
+          35988496
+        ],
+        "new_cold_us": [
+          26914.5,
+          41533,
+          60542
+        ],
+        "new_warm_us": [
+          24930.0,
+          31751,
+          37508
+        ],
+        "new_peak_kib": [
+          9600.0,
+          9600,
+          9600
+        ],
+        "new_bytes": [
+          648976.0,
+          797200,
+          942622
+        ]
+      },
+      "srw": {
+        "old_cold_us": [
+          161200,
+          334815,
+          393128
+        ],
+        "old_warm_us": [
+          137988,
+          332665,
+          356255
+        ],
+        "old_peak_kib": [
+          31852,
+          48524,
+          55604
+        ],
+        "old_bytes": [
+          27748982,
+          44072835,
+          52001472
+        ],
+        "new_cold_us": [
+          141486,
+          346941,
+          376775
+        ],
+        "new_warm_us": [
+          128370,
+          342112,
+          381483
+        ],
+        "new_peak_kib": [
+          24708,
+          45104,
+          50920
+        ],
+        "new_bytes": [
+          20446476,
+          41403563,
+          46550622
         ]
       }
     }
@@ -381,141 +1460,275 @@
     "rejections": 237
   },
   "vector_animation": {
-    "TGS": {
-      "files": 100,
-      "display_and_thumbnail": 99,
-      "visible_thumbnail": 99,
-      "plays": 99,
-      "changes": 98,
-      "frames": 12675,
-      "thumbnail_us_median_p95_max": [
-        2945,
-        15109,
-        43613
-      ]
-    },
-    "SVG": {
-      "files": 1000,
-      "display_and_thumbnail": 929,
-      "visible_thumbnail": 925,
-      "plays": 0,
-      "changes": 0,
-      "frames": 0,
-      "thumbnail_us_median_p95_max": [
-        50,
-        567,
-        19984
-      ]
-    },
-    "EMF": {
-      "files": 100,
-      "display_and_thumbnail": 78,
-      "visible_thumbnail": 73,
-      "plays": 0,
-      "changes": 0,
-      "frames": 0,
-      "thumbnail_us_median_p95_max": [
-        267.0,
-        3204,
-        7596
-      ]
-    },
-    "ANI": {
-      "files": 100,
-      "display_and_thumbnail": 99,
-      "visible_thumbnail": 99,
-      "plays": 96,
-      "changes": 96,
-      "frames": 2973,
-      "thumbnail_us_median_p95_max": [
-        63,
-        182,
-        722
-      ]
-    },
-    "SVGZ": {
-      "files": 100,
-      "display_and_thumbnail": 64,
-      "visible_thumbnail": 64,
-      "plays": 0,
-      "changes": 0,
-      "frames": 0,
-      "thumbnail_us_median_p95_max": [
-        3357.0,
-        24626,
-        95733
-      ]
-    },
-    "WMF": {
-      "files": 100,
-      "display_and_thumbnail": 89,
-      "visible_thumbnail": 85,
-      "plays": 0,
-      "changes": 0,
-      "frames": 0,
-      "thumbnail_us_median_p95_max": [
-        180,
-        5322,
-        28014
-      ]
-    },
-    "Lottie": {
-      "files": 113,
-      "display_and_thumbnail": 112,
-      "visible_thumbnail": 112,
-      "plays": 112,
-      "changes": 98,
-      "frames": 50737,
-      "thumbnail_us_median_p95_max": [
-        1275.0,
-        12929,
-        21708
-      ]
-    },
-    "dotLottie": {
-      "files": 55,
-      "display_and_thumbnail": 55,
-      "visible_thumbnail": 55,
-      "plays": 55,
-      "changes": 52,
-      "frames": 9962,
-      "thumbnail_us_median_p95_max": [
-        3422,
-        38077,
-        64486
-      ]
-    },
-    "MNG": {
-      "files": 9,
-      "display_and_thumbnail": 7,
-      "visible_thumbnail": 7,
-      "plays": 6,
-      "changes": 6,
-      "frames": 132,
-      "thumbnail_us_median_p95_max": [
-        118,
-        279,
-        279
-      ]
-    },
-    "JNG": {
-      "files": 12,
-      "display_and_thumbnail": 12,
-      "visible_thumbnail": 12,
-      "plays": 0,
-      "changes": 0,
-      "frames": 0,
-      "thumbnail_us_median_p95_max": [
-        154.0,
-        282,
-        282
-      ]
-    }
+    "tested": 1689,
+    "unchanged": 1689,
+    "frames": 76479
   },
-  "native_playback": {
-    "native_size_sequences": 368,
-    "frames": 76479,
-    "changed_at_native_size": 350
+  "camera_survey": {
+    "3fr": {
+      "files": 6,
+      "old_sensor": 0,
+      "old_thumb": 0,
+      "sensor": 6,
+      "thumb": 6,
+      "display": 6,
+      "explicit_preview": 0,
+      "ordinary": 0,
+      "exact": 6,
+      "active": 0
+    },
+    "all": {
+      "files": 454,
+      "old_sensor": 77,
+      "old_thumb": 331,
+      "sensor": 340,
+      "thumb": 390,
+      "display": 369,
+      "explicit_preview": 17,
+      "ordinary": 12,
+      "exact": 323,
+      "active": 12
+    },
+    "arw": {
+      "files": 42,
+      "old_sensor": 4,
+      "old_thumb": 41,
+      "sensor": 40,
+      "thumb": 41,
+      "display": 41,
+      "explicit_preview": 1,
+      "ordinary": 0,
+      "exact": 39,
+      "active": 1
+    },
+    "cr2": {
+      "files": 38,
+      "old_sensor": 2,
+      "old_thumb": 35,
+      "sensor": 31,
+      "thumb": 35,
+      "display": 35,
+      "explicit_preview": 4,
+      "ordinary": 0,
+      "exact": 31,
+      "active": 0
+    },
+    "cr3": {
+      "files": 35,
+      "old_sensor": 30,
+      "old_thumb": 35,
+      "sensor": 34,
+      "thumb": 35,
+      "display": 35,
+      "explicit_preview": 1,
+      "ordinary": 0,
+      "exact": 34,
+      "active": 0
+    },
+    "crw": {
+      "files": 17,
+      "old_sensor": 1,
+      "old_thumb": 1,
+      "sensor": 1,
+      "thumb": 1,
+      "display": 1,
+      "explicit_preview": 0,
+      "ordinary": 0,
+      "exact": 1,
+      "active": 0
+    },
+    "dcr": {
+      "files": 5,
+      "old_sensor": 0,
+      "old_thumb": 0,
+      "sensor": 5,
+      "thumb": 5,
+      "display": 5,
+      "explicit_preview": 0,
+      "ordinary": 0,
+      "exact": 5,
+      "active": 0
+    },
+    "dng": {
+      "files": 24,
+      "old_sensor": 9,
+      "old_thumb": 19,
+      "sensor": 20,
+      "thumb": 22,
+      "display": 22,
+      "explicit_preview": 1,
+      "ordinary": 1,
+      "exact": 19,
+      "active": 1
+    },
+    "fff": {
+      "files": 11,
+      "old_sensor": 0,
+      "old_thumb": 0,
+      "sensor": 11,
+      "thumb": 11,
+      "display": 11,
+      "explicit_preview": 0,
+      "ordinary": 0,
+      "exact": 11,
+      "active": 0
+    },
+    "gpr": {
+      "files": 5,
+      "old_sensor": 0,
+      "old_thumb": 0,
+      "sensor": 0,
+      "thumb": 0,
+      "display": 0,
+      "explicit_preview": 0,
+      "ordinary": 0,
+      "exact": 0,
+      "active": 0
+    },
+    "iiq": {
+      "files": 35,
+      "old_sensor": 0,
+      "old_thumb": 35,
+      "sensor": 11,
+      "thumb": 35,
+      "display": 15,
+      "explicit_preview": 0,
+      "ordinary": 4,
+      "exact": 11,
+      "active": 0
+    },
+    "kdc": {
+      "files": 5,
+      "old_sensor": 0,
+      "old_thumb": 0,
+      "sensor": 5,
+      "thumb": 5,
+      "display": 5,
+      "explicit_preview": 0,
+      "ordinary": 0,
+      "exact": 5,
+      "active": 0
+    },
+    "mdc": {
+      "files": 1,
+      "old_sensor": 0,
+      "old_thumb": 0,
+      "sensor": 0,
+      "thumb": 0,
+      "display": 0,
+      "explicit_preview": 0,
+      "ordinary": 0,
+      "exact": 0,
+      "active": 0
+    },
+    "mos": {
+      "files": 4,
+      "old_sensor": 0,
+      "old_thumb": 0,
+      "sensor": 3,
+      "thumb": 3,
+      "display": 3,
+      "explicit_preview": 0,
+      "ordinary": 0,
+      "exact": 3,
+      "active": 0
+    },
+    "nef": {
+      "files": 45,
+      "old_sensor": 3,
+      "old_thumb": 39,
+      "sensor": 38,
+      "thumb": 41,
+      "display": 41,
+      "explicit_preview": 3,
+      "ordinary": 0,
+      "exact": 23,
+      "active": 10
+    },
+    "orf": {
+      "files": 24,
+      "old_sensor": 6,
+      "old_thumb": 21,
+      "sensor": 23,
+      "thumb": 24,
+      "display": 24,
+      "explicit_preview": 1,
+      "ordinary": 0,
+      "exact": 23,
+      "active": 0
+    },
+    "ori": {
+      "files": 19,
+      "old_sensor": 10,
+      "old_thumb": 19,
+      "sensor": 19,
+      "thumb": 19,
+      "display": 19,
+      "explicit_preview": 0,
+      "ordinary": 0,
+      "exact": 19,
+      "active": 0
+    },
+    "pef": {
+      "files": 6,
+      "old_sensor": 6,
+      "old_thumb": 6,
+      "sensor": 6,
+      "thumb": 6,
+      "display": 6,
+      "explicit_preview": 0,
+      "ordinary": 0,
+      "exact": 6,
+      "active": 0
+    },
+    "raf": {
+      "files": 36,
+      "old_sensor": 5,
+      "old_thumb": 35,
+      "sensor": 34,
+      "thumb": 36,
+      "display": 36,
+      "explicit_preview": 2,
+      "ordinary": 0,
+      "exact": 34,
+      "active": 0
+    },
+    "raw": {
+      "files": 49,
+      "old_sensor": 0,
+      "old_thumb": 7,
+      "sensor": 10,
+      "thumb": 18,
+      "display": 17,
+      "explicit_preview": 0,
+      "ordinary": 7,
+      "exact": 10,
+      "active": 0
+    },
+    "rw2": {
+      "files": 35,
+      "old_sensor": 1,
+      "old_thumb": 35,
+      "sensor": 34,
+      "thumb": 35,
+      "display": 35,
+      "explicit_preview": 1,
+      "ordinary": 0,
+      "exact": 34,
+      "active": 0
+    },
+    "rwl": {
+      "files": 12,
+      "old_sensor": 0,
+      "old_thumb": 3,
+      "sensor": 9,
+      "thumb": 12,
+      "display": 12,
+      "explicit_preview": 3,
+      "ordinary": 0,
+      "exact": 9,
+      "active": 0
+    }
   },
   "heif_checks": {
     "survey": 187,

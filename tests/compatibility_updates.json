@@ -783,6 +783,12 @@
       "WebP:webp-first-frame"
     ]
   },
+  "3f22a4ba373e16122e72320c4158bdf2ca2bf3d35827f26ac9a9974f375a6708": {
+    "result": [
+      "5200x3902",
+      "DNG:dng-sensor-reduced"
+    ]
+  },
   "404e751366a5294da525629c2f7d60c8515967a94e6f09fcbd05ac79a1970041": {
     "error": "",
     "playback": [
@@ -2272,6 +2278,12 @@
     "result": [
       "1280x720",
       "HEIF:bmff-native-primary"
+    ]
+  },
+  "ba35d25d521c7ddbc4feca69c8cdbe071ac65dcd6cf2c93374391bf6f3662b8d": {
+    "result": [
+      "7864x5200",
+      "DNG:dng-jpeg-preview"
     ]
   },
   "bad105fed9ba446158b935d9f561f5c0584e8ec23e338bf9998577a07cbea107": {

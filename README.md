@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — development
 
+## 0.2.0 Stable — 2026-12-20
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.0) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/56596bc5c12b4ce3c6e99d87be0e47b57ee445d9bc25aec14706abaeec4ccfa2)
+
+Camera RAW support expands to selected IIQ, FFF, MOS, DCR, KDC, ORI and Panasonic or Leica RAW layouts.
+Native C++23 sensor development, extended DNG processing, X-Trans rendering and seekable thumbnails.
+[Tests, performance and limitations](docs/P5_10_NATIVE_RAW.md) · [Development roadmap](docs/ROADMAP_0.1.5-0.3.0.md)
+
 ## 0.1.9 Stable — 2026-12-20
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.9) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/a303d45a4e569330056721a5d48bf38efea203c951c528afdfb5eeeea667596f)
