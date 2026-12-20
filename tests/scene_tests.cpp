@@ -1,0 +1,292 @@
+#include "deflate.hpp"
+#include "image_decode.hpp"
+#include "scene.hpp"
+#include "svg.hpp"
+#include "thumbnail_decode.hpp"
+#include "thumbnail_test_fixtures.hpp"
+#include <iostream>
+#include <stdexcept>
+#include <string>
+using namespace thumbnail_fixture;
+using namespace cpv;
+namespace {
+void expect(bool ok, const char *why) {
+    if (!ok)
+        throw std::runtime_error(why);
+}
+Bytes bytes(std::string_view s) {
+    return {s.begin(), s.end()};
+}
+void add(Bytes &dest, const Bytes &src) {
+    dest.insert(dest.end(), src.begin(), src.end());
+}
+void word(Bytes &dest, unsigned x, unsigned n = 4) {
+    auto i = dest.size();
+    dest.resize(i + n);
+    le(dest, i, x, n);
+}
+void rejected(const Bytes &b) {
+    try {
+        (void)decode_image(b);
+    } catch (const std::runtime_error &) {
+        return;
+    }
+    throw std::runtime_error("invalid document accepted");
+}
+Bytes gzip(const Bytes &doc) {
+    auto z = deflate::encode_zlib(doc);
+    Bytes out{31, 139, 8, 0, 0, 0, 0, 0, 0, 255};
+    out.insert(out.end(), z.begin() + 2, z.end() - 4);
+    word(out, crc(doc));
+    word(out, unsigned(doc.size()));
+    return out;
+}
+Bytes zip(const Bytes &doc) {
+    Bytes b, central;
+    auto file = [&](std::string path, const Bytes &payload) {
+        auto offset = b.size();
+        Bytes h(26);
+        le(h, 0, 20, 2);
+        le(h, 10, crc(payload));
+        le(h, 14, unsigned(payload.size()));
+        le(h, 18, unsigned(payload.size()));
+        le(h, 22, unsigned(path.size()), 2);
+        word(b, 0x04034b50);
+        add(b, h);
+        add(b, bytes(path));
+        add(b, payload);
+        word(central, 0x02014b50);
+        word(central, 20, 2);
+        add(central, h);
+        central.resize(central.size() + 10);
+        word(central, unsigned(offset));
+        add(central, bytes(path));
+    };
+    file("manifest.json", bytes(R"({"animations":[{"id":"square"}]})"));
+    file("a/square.json", doc);
+    unsigned pos = unsigned(b.size());
+    add(b, central);
+    word(b, 0x06054b50);
+    word(b, 0);
+    word(b, 0x00020002);
+    word(b, unsigned(central.size()));
+    word(b, pos);
+    word(b, 0, 2);
+    return b;
+}
+void vector_animation() {
+    auto json = bytes(
+        R"({"v":"5.8","w":8,"h":4,"ip":0,"op":2,"fr":25,"layers":[{"ty":4,"ip":0,"op":2,"ks":{"p":{"k":[{"t":0,"s":[0,0]},{"t":1,"s":[4,0]}]}},"shapes":[{"ty":"rc","s":{"k":[4,4]},"p":{"k":[2,2]}},{"ty":"fl","c":{"k":[1,0,0,1]}}]}]})");
+    for (auto &data : {json, gzip(json), zip(json)}) {
+        ScenePlayback p(data);
+        expect(!p.finished() && p.image().width == 8 && p.image().pixels[2] == 255 && p.image().pixels[19] == 0,
+               "initial square");
+        expect(p.delay_ms() == 40 && p.advance() && p.index() == 1 && p.image().pixels[3] == 0 &&
+                   p.image().pixels[18] == 255,
+               "keyframe move");
+        expect(p.advance() && p.index() == 0 && p.completed_plays() == 1, "loop");
+        auto th = decode_thumbnail(data, 4);
+        expect(th.bitmap.width == 4 && th.bitmap.height == 2 && th.bitmap.pixels[2] == 255,
+               "direct vector thumbnail");
+    }
+    auto bad = zip(json);
+    bad[47] ^= 4;
+    rejected(bad);
+    bad = gzip(json);
+    bad.back() ^= 1;
+    rejected(bad);
+    rejected(bytes(R"({"type":"application-settings"})"));
+    rejected(bytes(std::string(1024, '[')));
+}
+void riff(Bytes &b, const char *tag, const Bytes &p) {
+    add(b, bytes(tag));
+    word(b, unsigned(p.size()));
+    add(b, p);
+    if (p.size() % 2)
+        b.push_back(0);
+}
+Bytes icon(unsigned color) {
+    Bytes b(22 + 40 + 8);
+    b[2] = 2;
+    b[4] = 1;
+    b[6] = b[7] = 1;
+    le(b, 14, 48);
+    le(b, 18, 22);
+    le(b, 22, 40);
+    le(b, 26, 1);
+    le(b, 30, 2);
+    le(b, 34, 1, 2);
+    le(b, 36, 32, 2);
+    le(b, 62, color);
+    return b;
+}
+void ani() {
+    Bytes b = bytes("RIFF");
+    word(b, 0);
+    add(b, bytes("ACON"));
+    Bytes h(36);
+    le(h, 0, 36);
+    le(h, 4, 2);
+    le(h, 8, 2);
+    le(h, 32, 3);
+    riff(b, "anih", h);
+    riff(b, "rate", {3, 0, 0, 0, 6, 0, 0, 0});
+    riff(b, "seq ", {1, 0, 0, 0, 0, 0, 0, 0});
+    Bytes frames = bytes("fram");
+    riff(frames, "icon", icon(0xff0000ff));
+    riff(frames, "icon", icon(0xffff0000));
+    riff(b, "LIST", frames);
+    le(b, 4, unsigned(b.size() - 8));
+    ScenePlayback p(b);
+    expect(p.image().pixels[2] == 255 && p.delay_ms() == 50, "ANI sequence");
+    expect(p.advance() && p.delay_ms() == 100 && p.image().pixels[0] == 255, "ANI jiffies");
+    expect(decode_thumbnail(b, 256).info.format == "ANI", "ANI thumbnail");
+    b.pop_back();
+    rejected(b);
+}
+void network_graphics() {
+    Bytes j{139, 74, 78, 71, 13, 10, 26, 10}, h;
+    be(h, 1);
+    be(h, 1);
+    add(h, {12, 8, 8, 0, 8, 0, 0, 0});
+    chunk(j, "JHDR", h);
+    chunk(j, "JDAT", jpeg(1, 1));
+    chunk(j, "IDAT", deflate::encode_zlib(Bytes{0, 87}));
+    chunk(j, "IEND", {});
+    expect(decode_image(j).pixels == Bytes{128, 128, 128, 87}, "JNG alpha");
+    expect(decode_thumbnail(j, 256).bitmap.pixels[3] == 87, "JNG thumbnail");
+    j.back() ^= 1;
+    rejected(j);
+    Bytes m{138, 77, 78, 71, 13, 10, 26, 10}, hdr;
+    be(hdr, 1);
+    be(hdr, 1);
+    be(hdr, 20);
+    hdr.resize(28);
+    chunk(m, "MHDR", hdr);
+    for (auto c : {Bytes{0, 255, 0, 0}, Bytes{0, 0, 0, 255}}) {
+        chunk(m, "IHDR", {0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0});
+        chunk(m, "IDAT", deflate::encode_zlib(c));
+        chunk(m, "IEND", {});
+    }
+    chunk(m, "MEND", {});
+    ScenePlayback p(m);
+    expect(p.delay_ms() == 50 && p.image().pixels[2] == 255, "MNG first frame");
+    expect(p.advance() && p.image().pixels[0] == 255 && !p.advance() && p.finished(), "MNG sequence");
+    expect(decode_thumbnail(m, 256).bitmap.pixels[2] == 255, "MNG thumbnail");
+    m[20] ^= 1;
+    rejected(m);
+}
+void metafiles() {
+    Bytes w(18);
+    le(w, 0, 0x90001);
+    le(w, 4, 0x300, 2);
+    auto wm = [&](unsigned op, Bytes p) {
+        word(w, 3 + unsigned(p.size() / 2));
+        word(w, op, 2);
+        add(w, p);
+    };
+    wm(0x20c, {8, 0, 8, 0});
+    wm(0x2fc, {0, 0, 255, 0, 0, 0, 0, 0});
+    wm(0x12d, {0, 0});
+    wm(0x41b, {8, 0, 8, 0, 0, 0, 0, 0});
+    wm(0, {});
+    le(w, 6, unsigned(w.size() / 2));
+    expect(decode_image(w).pixels[4 * 36 + 2] == 255 && decode_thumbnail(w, 4).bitmap.width == 4,
+           "WMF object and rectangle");
+    for (bool plus : {true, false}) {
+        Bytes e(88);
+        le(e, 0, 1);
+        le(e, 4, 88);
+        le(e, 16, 7);
+        le(e, 20, 7);
+        le(e, 40, 0x464d4520);
+        if (plus) {
+            word(e, 70);
+            word(e, 52);
+            word(e, 40);
+            word(e, 0x2b464d45);
+            word(e, 0x8000400a);
+            word(e, 36);
+            word(e, 24);
+            word(e, 0xff00ff00);
+            word(e, 1);
+            word(e, 0);
+            word(e, 0);
+            word(e, 0x41000000);
+            word(e, 0x41000000);
+        } else {
+            word(e, 39);
+            word(e, 24);
+            word(e, 1);
+            word(e, 0);
+            word(e, 0xff00);
+            word(e, 0);
+            word(e, 37);
+            word(e, 12);
+            word(e, 1);
+            word(e, 43);
+            word(e, 24);
+            word(e, 0);
+            word(e, 0);
+            word(e, 8);
+            word(e, 8);
+        }
+        word(e, 14);
+        word(e, 20);
+        word(e, 0);
+        word(e, 0);
+        word(e, 20);
+        le(e, 48, unsigned(e.size()));
+        auto pixel = decode_thumbnail(e, 4).bitmap.pixels;
+        expect(pixel[40] == 0 && pixel[41] == 255 && pixel[42] == 0 && pixel[43] == 255, "EMF green rectangle");
+        e.pop_back();
+        rejected(e);
+    }
+}
+void svg() {
+    auto tile = bytes(
+        "<svg width='4' height='1'><defs><pattern id='t' patternUnits='userSpaceOnUse' width='2' height='1'><rect "
+        "fill='red' width='1' height='1'/></pattern></defs><rect width='4' height='1' fill='url(#t)'/></svg>");
+    for (auto &doc : {tile, gzip(tile)})
+        expect(decode_image(doc).pixels == Bytes{0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0},
+               "SVG repeat tile");
+    auto collapsed = bytes("<svg width='1' height='1'><linearGradient id='g'><stop stop-color='red'/></linearGradient>"
+                           "<rect transform='scale(0 1)' width='1' height='1' fill='url(#g)'/>"
+                           "<rect width='1' height='1' fill='blue'/></svg>");
+    expect(decode_image(collapsed).pixels==Bytes{255,0,0,255},"collapsed layer must not stop playback");
+    auto marker = bytes("<svg width='8' height='4'><defs><marker id='a' orient='auto'><rect width='2' height='2' "
+                        "fill='red'/></marker></defs><path marker-end='url(#a)' d='M0 1L4 1'/></svg>");
+    expect(decode_image(marker).pixels[50] == 255, "SVG marker");
+    auto gradient =
+        bytes("<svg width='1' height='1'><defs><linearGradient id='a'><stop "
+              "stop-color='red'/></linearGradient><linearGradient id='b' href='#a'/></defs><style>.outer > "
+              "rect{fill:url(#b)}</style><g class='outer'><rect width='1' height='1'/></g></svg>");
+    expect(decode_image(gradient).pixels == Bytes{0, 0, 255, 255}, "CSS child and gradient inheritance");
+    auto text = bytes(
+        "<svg width='64' height='28'><text font-size='24' y='24'><tspan font-weight='bold'>Я</tspan></text></svg>");
+    auto pixels = decode_image(text).pixels;
+    expect(std::count(pixels.begin(), pixels.end(), 255) > 8, "Cyrillic span");
+    auto smil = bytes("<svg width='1' height='1'><rect width='1' height='1'><animate attributeName='fill' "
+                      "begin='20ms' dur='100ms' values='red;lime;blue' keyTimes='0;0.25;1'/></rect></svg>");
+    Image out;
+    read_svg(smil, &out, 0, 45);
+    expect(out.pixels == Bytes{0, 255, 0, 255}, "SMIL timing");
+    auto fx =
+        bytes("<svg width='1' height='1'><filter id='x'><feComponentTransfer><feFuncA type='linear' "
+              "slope='.5'/></feComponentTransfer></filter><rect width='1' height='1' filter='url(#x)'/></svg>");
+    expect(decode_image(fx).pixels[3] == 128, "component transfer");
+    rejected(bytes("<svg><linearGradient href='https://example.org' id='bad'/></svg>"));
+    rejected(bytes("<svg><script>bad()</script></svg>"));
+}
+} // namespace
+int main() try {
+    svg();
+    ani();
+    network_graphics();
+    metafiles();
+    vector_animation();
+    std::cout << "Vector, animation and thumbnail checks PASS\n";
+} catch (const std::exception &e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

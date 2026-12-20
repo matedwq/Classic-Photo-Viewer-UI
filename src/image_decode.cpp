@@ -1,3 +1,4 @@
+#include "scene.hpp"
 #include "extra_formats.hpp"
 #include "j2k.hpp"
 #include "professional.hpp"
@@ -115,6 +116,7 @@ Image decode_image(std::span<const std::uint8_t> b){
             throw std::runtime_error("Unsupported HEIF/BMFF codec or sequence");
         return decode_heif_image_primary(b);
     }
+    if(scene_signature(b))return decode_extra(b);
     if(!extra_info(b).format.empty())return decode_extra(b);
     if(professional_signature(b))return decode_professional(b);
     throw std::runtime_error("Unsupported image signature");

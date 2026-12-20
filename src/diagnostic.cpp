@@ -1,3 +1,4 @@
+#include "scene.hpp"
 #include "diagnostic.hpp"
 #include "bmff.hpp"
 #include "apng_playback.hpp"
@@ -45,7 +46,7 @@ Text format_token(Text value) {
         "DNG","CR2","CR3","NEF","NRW","ARW","RAF","ORF","RW2","PEF","SRW","PSD","PSB",
         "EXR","HDR","TGA","DPX","CIN","PCX","DCX","ICO","CUR","ICNS","DDS","PBM","PGM",
         "PPM","PNM","PAM","PFM","QOI","farbfeld","RAS","SGI","DIB","AV1","IVF/AV1",
-        "MRW","SR2","RWL","ERF","MEF","3FR","SVG","FITS","XBM","JXR","CRW","XPM","SRF","X3F"
+        "MRW","SR2","RWL","ERF","MEF","3FR","SVG","FITS","XBM","JXR","CRW","XPM","SRF","X3F","Lottie","dotLottie","TGS","WMF","EMF","ANI","MNG","JNG"
     };
     for (auto token : tokens) if (value == token) return token;
     return "UNKNOWN";
@@ -63,6 +64,7 @@ Text signature(Bytes b) {
     if (auto camera=camera_signature(b); !camera.empty()) return format_token(camera);
     if (has_dng_signature(b)) return "DNG";
     if (b.size() >= 4 && b[0]=='I' && b[1]=='I' && b[2]==188 && b[3]==1) return "JXR";
+    if (scene_signature(b)) return format_token(extra_info(b).format);
     if (has_svg_signature(b)) return "SVG";
     if (b.size() >= 4 && ((b[0]=='I' && b[1]=='I' && (b[2]==42 || b[2]==43) && !b[3]) ||
                           (b[0]=='M' && b[1]=='M' && !b[2] && (b[3]==42 || b[3]==43)))) return "TIFF";
@@ -257,6 +259,8 @@ void first_image(Bytes b, Result& r) {
         Image image;
         read_jxr(b,&image,&preview);
         accept(image,preview?"PREVIEW":"OK");
+    } else if (scene_signature(b)) {
+        accept(decode_extra(b));
     } else if (has_svg_signature(b)) {
         Image image;
         read_svg(b,&image,0);

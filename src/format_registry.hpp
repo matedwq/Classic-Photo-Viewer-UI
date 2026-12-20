@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,88> registered_formats{{
+inline constexpr std::array<RegisteredFormat,95> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -101,6 +101,13 @@ inline constexpr std::array<RegisteredFormat,88> registered_formats{{
     {L".mpo",L"image/mpo",L"Multi-Picture JPEG",true},
     {L".hif",L"image/heif",L"HEIF image",true},
     {L".avifs",L"image/avif-sequence",L"AVIF sequence",true},
+    {L".wmf",L"image/wmf",L"Windows metafile",true},
+    {L".emf",L"image/emf",L"Enhanced metafile",true},
+    {L".ani",L"application/x-navi-animation",L"Animated cursor",true},
+    {L".mng",L"video/x-mng",L"Multiple-image Network Graphics",true},
+    {L".jng",L"image/x-jng",L"JPEG Network Graphics",true},
+    {L".lottie",L"application/zip+dotlottie",L"dotLottie animation",true},
+    {L".tgs",L"application/x-tgsticker",L"Telegram animated sticker",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     for(const auto& entry:registered_formats){

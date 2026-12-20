@@ -1,3 +1,4 @@
+#include "scene.hpp"
 #include "extra_formats.hpp"
 #include "av1_color.hpp"
 #include "av1_obu.hpp"
@@ -1062,7 +1063,11 @@ void read(B b, Output &o) {
         return;
     check(b.size() <= 256 * 1024 * 1024);
     S prefix(reinterpret_cast<const char *>(b.data()), std::min<size_t>(b.size(), 4096));
-    if (has_svg_signature(b))
+    if(scene_signature(b)){
+        auto s=parse_scene(b);
+        o.info=s.info;
+        if(o.decode)o.im=s.poster(o.edge);
+    }else if (has_svg_signature(b))
         o.info = read_svg(b, o.decode ? &o.im : nullptr, o.edge);
     else if (le(b,0)==0x01bc4949) {
         bool preview=false;

@@ -262,6 +262,10 @@ template<class Output> static void inflate_into(View input,std::size_t expected,
         if(adler(out)!=checksum)bad();
     }else if(out.checksum()!=checksum)bad();
 }
+Bytes inflate_raw(View data,std::size_t size){
+    if(!size||size>pack::limit)bad();
+    Bytes out;out.reserve(size);inflate_into(data,size,false,out,true);return out;
+}
 Bytes inflate_gzip(View data,std::size_t limit){
     if(data.size()<19||data[0]!=31||data[1]!=139||data[2]!=8||(data[3]&224))bad();
     auto crc=[](View v){

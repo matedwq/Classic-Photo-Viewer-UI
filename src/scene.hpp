@@ -1,0 +1,51 @@
+#pragma once
+#include "extra_formats.hpp"
+#include <functional>
+#include <memory>
+
+namespace cpv {
+using SceneBytes = std::span<const std::uint8_t>;
+bool scene_signature(SceneBytes) noexcept;
+struct Scene {
+    Image poster(unsigned edge) const;
+    ExtraImageInfo info{};
+    unsigned frames = 1, plays = 0;
+    std::function<Image(unsigned, unsigned)> draw;
+    std::function<unsigned(unsigned)> delay;
+};
+// Raster frames borrow the caller’s immutable input until the scene is discarded.
+Scene parse_scene(SceneBytes);
+class ScenePlayback {
+    std::vector<std::uint8_t> source_;
+    Scene scene_;
+    Image image_;
+    unsigned index_{};
+    std::uint64_t loops_{};
+    bool done_{};
+
+  public:
+    explicit ScenePlayback(SceneBytes);
+    ScenePlayback(const ScenePlayback&)=delete;
+    ScenePlayback& operator=(const ScenePlayback&)=delete;
+    ScenePlayback(ScenePlayback&&) noexcept=default;
+    ScenePlayback& operator=(ScenePlayback&&) noexcept=default;
+    Image take_still() { return std::move(image_); }
+    const Image &image() const noexcept { return image_; }
+    std::size_t index() const noexcept { return index_; }
+    std::uint64_t completed_plays() const noexcept { return loops_; }
+    bool finished() const noexcept { return done_; }
+    std::uint32_t delay_ms() const { return scene_.delay ? scene_.delay(index_) : 0; }
+    bool advance();
+};
+namespace scene {
+using B = SceneBytes;
+using V = std::vector<std::uint8_t>;
+using S = std::string_view;
+void require(bool);
+B slice(B, std::size_t, std::size_t);
+unsigned le(B, std::size_t, unsigned n = 4);
+unsigned crc(B);
+Scene lottie(B, S);
+Scene metafile(B, bool);
+} // namespace scene
+} // namespace cpv
