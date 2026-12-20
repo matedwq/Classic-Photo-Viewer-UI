@@ -1,52 +1,52 @@
 {
   "schema": 1,
-  "stage": "P5.8",
-  "version": "0.1.8",
+  "stage": "P5.9",
+  "version": "0.1.9",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.1.7",
-    "stable_commit": "a40e78159749ea114203d0da0a94798b9188b63b7eaa6313057c8ea02528dcc9",
-    "full_run": 50505325991,
-    "publication_run": 50515420123
+    "version": "0.1.8",
+    "stable_commit": "9951bc3ba143d8deba4273532ba945195c108dd9424b610883c61ad5c5dfc6c6",
+    "full_run": 50532981153,
+    "publication_run": 50541870288
   },
-  "scope": "TIFF and BigTIFF pages, sample and compression support, streaming thumbnails and visible regions",
-  "focused_revision": "e0943b780d1ec6bca806854306a00bab8470d93a8848b558c33ff7ab71fe83d4",
-  "focused_run": 50532981145,
+  "scope": "Native vector graphics, network graphics, cursor sequences, Lottie animation and Explorer thumbnails",
+  "focused_revision": "2dce1ce348219192028ef665d6af6d9a2510d41ce833a184ee10d9314105538b",
+  "focused_run": 50587841959,
   "focused_status": "PASS",
-  "upgrade_run": 50532981126,
-  "full_revision": "e0943b780d1ec6bca806854306a00bab8470d93a8848b558c33ff7ab71fe83d4",
-  "full_run": 50532981153,
-  "independent_audit_run": 50541717283,
-  "publication_run": 50541870288,
-  "stable_commit": "9951bc3ba143d8deba4273532ba945195c108dd9424b610883c61ad5c5dfc6c6",
-  "stable_tree": "4dec7f1794e39725e13acfa0c79e0bf3293a71744516324ccf44c781e8862731",
-  "source_manifest_sha256": "d56616ff7a130cce39f251c031779bba975887e8093377e32729ca2f6f1227bc",
-  "source_files": 383,
+  "upgrade_run": 50587841913,
+  "full_revision": "2dce1ce348219192028ef665d6af6d9a2510d41ce833a184ee10d9314105538b",
+  "full_run": 50587841926,
+  "independent_audit_run": 50595332407,
+  "publication_run": 50595484675,
+  "stable_commit": "a303d45a4e569330056721a5d48bf38efea203c951c528afdfb5eeeea667596f",
+  "stable_tree": "558451ed6564ab7d51b66ddef842268d7728d7bc0cebfc4e2d8828310391f49d",
+  "source_manifest_sha256": "072773ca6afc3f860c0701a3e5d1a2e8c97749146bbb866835069c0c98ea470b",
+  "source_files": 387,
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.1.8-windows-x64.dll",
-      "bytes": 2390528,
-      "sha256": "edaa67d6daacc4fa330d92f1fde6aec1f13a031e5dda58e32c342ce29b1f370e"
+      "name": "ClassicPhotoThumbnail-0.1.9-windows-x64.dll",
+      "bytes": 2762240,
+      "sha256": "3aa0b4b08c9cb87ec20b436447a1095f8f2963fb595bd2d7591e00ed771af9a3"
     },
     {
-      "name": "ClassicPhotoViewer-0.1.8-source.zip",
-      "bytes": 1135092,
-      "sha256": "2cf33b0193e3ab3eba8732e44e4aaaffd5ce2b123ffe4d1d3af69b6a7ecbfdba"
+      "name": "ClassicPhotoViewer-0.1.9-source.zip",
+      "bytes": 1162762,
+      "sha256": "38211f0098fc4f636b63bbdf7d15276b82a275468ee327c060181cb389383108"
     },
     {
-      "name": "ClassicPhotoViewer-0.1.8-windows-x64.exe",
-      "bytes": 4108288,
-      "sha256": "1fffc0bcac3f9b24af4e8d72acbabc9af8e4af9028f4b600ee04787da9d8a9df"
+      "name": "ClassicPhotoViewer-0.1.9-windows-x64.exe",
+      "bytes": 4453376,
+      "sha256": "bc46fe75202425362f460ecffb1e0db17fe0a9ae7326dc46d84c90969cccfca6"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 7962624,
-      "sha256": "6f715e63b574a0fade160d367b253323d2d41d4efed6e3ae64161ace0d7b9697"
+      "bytes": 8681472,
+      "sha256": "e093d6774700a17ff45e6a057bf2df2a4cddc5a7cda199b4ad2a433984172769"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 413,
-      "sha256": "cd44335602891d782a9d974d095fbe8c5c91dded862912f897a4c930187652ad"
+      "sha256": "3734f1e50aa5fb7c441ac9e18fd43932857eadd63008c73a9f634d41ca28dd9e"
     }
   ],
   "jpeg_padding": {
@@ -203,70 +203,70 @@
       "originals": 164,
       "displayed": 152,
       "thumbnails": 162,
-      "display_median_us": 99.5,
-      "display_p90_us": 1248,
-      "thumbnail_median_us": 169.0,
-      "thumbnail_p90_us": 798
+      "display_median_us": 84.0,
+      "display_p90_us": 1019,
+      "thumbnail_median_us": 154.5,
+      "thumbnail_p90_us": 705
     },
     "psb": {
       "files": 150,
       "originals": 50,
       "displayed": 142,
       "thumbnails": 144,
-      "display_median_us": 2572.5,
-      "display_p90_us": 4685,
-      "thumbnail_median_us": 2727.0,
-      "thumbnail_p90_us": 5980
+      "display_median_us": 2322.5,
+      "display_p90_us": 4282,
+      "thumbnail_median_us": 2464.5,
+      "thumbnail_p90_us": 4288
     },
     "exr": {
       "files": 252,
       "originals": 252,
       "displayed": 173,
       "thumbnails": 173,
-      "display_median_us": 2447,
-      "display_p90_us": 27105,
-      "thumbnail_median_us": 998,
-      "thumbnail_p90_us": 18634
+      "display_median_us": 2253,
+      "display_p90_us": 25704,
+      "thumbnail_median_us": 1007,
+      "thumbnail_p90_us": 17359
     },
     "hdr": {
       "files": 115,
       "originals": 115,
       "displayed": 115,
       "thumbnails": 115,
-      "display_median_us": 8853,
-      "display_p90_us": 13091,
-      "thumbnail_median_us": 3217,
-      "thumbnail_p90_us": 3961
+      "display_median_us": 8854,
+      "display_p90_us": 12871,
+      "thumbnail_median_us": 3149,
+      "thumbnail_p90_us": 4354
     },
     "tga": {
       "files": 169,
       "originals": 69,
       "displayed": 167,
       "thumbnails": 167,
-      "display_median_us": 621,
-      "display_p90_us": 1167,
-      "thumbnail_median_us": 1258,
-      "thumbnail_p90_us": 1907
+      "display_median_us": 596,
+      "display_p90_us": 1177,
+      "thumbnail_median_us": 1134,
+      "thumbnail_p90_us": 2022
     },
     "dpx": {
       "files": 113,
       "originals": 13,
       "displayed": 109,
       "thumbnails": 109,
-      "display_median_us": 2139,
-      "display_p90_us": 4435,
-      "thumbnail_median_us": 2830,
-      "thumbnail_p90_us": 4149
+      "display_median_us": 2039,
+      "display_p90_us": 3879,
+      "thumbnail_median_us": 2600,
+      "thumbnail_p90_us": 3892
     },
     "cin": {
       "files": 108,
       "originals": 8,
       "displayed": 105,
       "thumbnails": 105,
-      "display_median_us": 4623,
-      "display_p90_us": 6185,
-      "thumbnail_median_us": 3678,
-      "thumbnail_p90_us": 4723
+      "display_median_us": 4373,
+      "display_p90_us": 5785,
+      "thumbnail_median_us": 3348,
+      "thumbnail_p90_us": 4193
     }
   },
   "sensor_replay": {
@@ -299,94 +299,60 @@
   "synthetic_avif_animations": 313,
   "native_benchmarks": {
     "rounds": 6,
-    "measurements": {
-      "TIFF": {
-        "files": 45,
-        "mean_p95_max": [
+    "all_paired": {
+      "files": 864,
+      "mean_median_p95_us": {
+        "0.1.8": [
           [
-            1920.26,
-            11758.0,
-            14326.5
+            118.47,
+            26.0,
+            421.5
           ],
           [
-            2301.46,
-            13761.5,
-            16442.5
+            102.77,
+            37.0,
+            363.5
+          ]
+        ],
+        "0.1.9": [
+          [
+            97.95,
+            26.5,
+            373.5
           ],
           [
-            24232.0,
-            28968.0,
-            28968.0
-          ],
-          [
-            1187.7,
-            5329.0,
-            8005.0
-          ],
-          [
-            1472.42,
-            6608.5,
-            9203.0
-          ],
-          [
-            24232.0,
-            28968.0,
-            28968.0
+            85.92,
+            39.5,
+            317.5
           ]
         ]
-      },
-      "BigTIFF": {
-        "files": 14,
-        "mean_p95_max": [
+      }
+    },
+    "exact": {
+      "files": 825,
+      "mean_median_p95_us": {
+        "0.1.8": [
           [
-            86.36,
-            179.0,
-            179.0
+            86.98,
+            28.0,
+            283.0
           ],
           [
-            66.25,
-            156.5,
-            156.5
-          ],
-          [
-            28968.0,
-            28968.0,
-            28968.0
-          ],
-          [
-            59.32,
-            98.5,
-            98.5
-          ],
-          [
-            39.21,
-            72.5,
-            72.5
-          ],
-          [
-            28968.0,
-            28968.0,
-            28968.0
+            80.06,
+            38.5,
+            229.0
           ]
-        ]
-      },
-      "GeoTIFF": {
-        "files": 8,
-        "mean_p95_max": [
+        ],
+        "0.1.9": [
           [
-            211573.88,
-            369297.0,
-            369297.0
+            72.14,
+            26.5,
+            258.5
           ],
           [
-            1705.88,
-            2411.5,
-            2411.5
-          ],
-          [
-            148736.75,
-            246754.0,
-            246754.0
+            67.14,
+            38.0,
+            217.5
           ]
         ]
       }
@@ -411,13 +377,145 @@
     "survey": 220,
     "opened": 220,
     "thumbnails": 220,
-    "previous_opened": 61,
-    "previous_thumbnails": 59,
-    "exact_prior_rasters": 61,
     "dispatch_checks": 3412,
-    "rejections": 237,
-    "word_rounding_values": 65536,
-    "sparse_input_offset_gib": 8
+    "rejections": 237
+  },
+  "vector_animation": {
+    "TGS": {
+      "files": 100,
+      "display_and_thumbnail": 99,
+      "visible_thumbnail": 99,
+      "plays": 99,
+      "changes": 98,
+      "frames": 12675,
+      "thumbnail_us_median_p95_max": [
+        2945,
+        15109,
+        43613
+      ]
+    },
+    "SVG": {
+      "files": 1000,
+      "display_and_thumbnail": 929,
+      "visible_thumbnail": 925,
+      "plays": 0,
+      "changes": 0,
+      "frames": 0,
+      "thumbnail_us_median_p95_max": [
+        50,
+        567,
+        19984
+      ]
+    },
+    "EMF": {
+      "files": 100,
+      "display_and_thumbnail": 78,
+      "visible_thumbnail": 73,
+      "plays": 0,
+      "changes": 0,
+      "frames": 0,
+      "thumbnail_us_median_p95_max": [
+        267.0,
+        3204,
+        7596
+      ]
+    },
+    "ANI": {
+      "files": 100,
+      "display_and_thumbnail": 99,
+      "visible_thumbnail": 99,
+      "plays": 96,
+      "changes": 96,
+      "frames": 2973,
+      "thumbnail_us_median_p95_max": [
+        63,
+        182,
+        722
+      ]
+    },
+    "SVGZ": {
+      "files": 100,
+      "display_and_thumbnail": 64,
+      "visible_thumbnail": 64,
+      "plays": 0,
+      "changes": 0,
+      "frames": 0,
+      "thumbnail_us_median_p95_max": [
+        3357.0,
+        24626,
+        95733
+      ]
+    },
+    "WMF": {
+      "files": 100,
+      "display_and_thumbnail": 89,
+      "visible_thumbnail": 85,
+      "plays": 0,
+      "changes": 0,
+      "frames": 0,
+      "thumbnail_us_median_p95_max": [
+        180,
+        5322,
+        28014
+      ]
+    },
+    "Lottie": {
+      "files": 113,
+      "display_and_thumbnail": 112,
+      "visible_thumbnail": 112,
+      "plays": 112,
+      "changes": 98,
+      "frames": 50737,
+      "thumbnail_us_median_p95_max": [
+        1275.0,
+        12929,
+        21708
+      ]
+    },
+    "dotLottie": {
+      "files": 55,
+      "display_and_thumbnail": 55,
+      "visible_thumbnail": 55,
+      "plays": 55,
+      "changes": 52,
+      "frames": 9962,
+      "thumbnail_us_median_p95_max": [
+        3422,
+        38077,
+        64486
+      ]
+    },
+    "MNG": {
+      "files": 9,
+      "display_and_thumbnail": 7,
+      "visible_thumbnail": 7,
+      "plays": 6,
+      "changes": 6,
+      "frames": 132,
+      "thumbnail_us_median_p95_max": [
+        118,
+        279,
+        279
+      ]
+    },
+    "JNG": {
+      "files": 12,
+      "display_and_thumbnail": 12,
+      "visible_thumbnail": 12,
+      "plays": 0,
+      "changes": 0,
+      "frames": 0,
+      "thumbnail_us_median_p95_max": [
+        154.0,
+        282,
+        282
+      ]
+    }
+  },
+  "native_playback": {
+    "native_size_sequences": 368,
+    "frames": 76479,
+    "changed_at_native_size": 350
   },
   "heif_checks": {
     "survey": 187,

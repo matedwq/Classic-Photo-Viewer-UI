@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — development
 
+## 0.1.9 Stable — 2026-12-20
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.9) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/a303d45a4e569330056721a5d48bf38efea203c951c528afdfb5eeeea667596f)
+
+Native SVG/SVGZ improvements, WMF, EMF/EMF+, ANI, MNG, JNG, Lottie, dotLottie and TGS subsets.
+The viewer and Explorer share native C++23 rendering and image decoders.
+[Tests, performance and limitations](docs/P5_9_NATIVE_VECTOR.md) · [Development roadmap](docs/ROADMAP_0.1.5-0.3.0.md)
+
 ## 0.1.8 Stable — 2026-12-19
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.1.8) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/9951bc3ba143d8deba4273532ba945195c108dd9424b610883c61ad5c5dfc6c6)
