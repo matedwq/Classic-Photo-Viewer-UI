@@ -52,6 +52,21 @@ V package(const std::vector<std::pair<std::string, V>> &files) {
     return b;
 }
 void scientific_checks() {
+    for (auto kind : {"domain domain", "RGBA-color domain domain"}) {
+        bool rgba = kind[0] == 'R';
+        auto raster = text(std::string("NRRD0005\ntype: uchar\ndimension: ") + (rgba ? "3\nsizes: 4 " : "2\nsizes: ") +
+                           "37 29\nkinds: " + kind + "\nencoding: raw\n\n");
+        for (unsigned i = 0; i < 37 * 29 * (rgba ? 4u : 1u); ++i)
+            raster.push_back(std::uint8_t(37 * i + i / 19));
+        auto full = cpv::decode_image(raster);
+        for (unsigned edge : {1u, 7u, 16u, 31u}) {
+            auto direct = cpv::decode_thumbnail(raster, edge).bitmap;
+            auto reference = cpv::make_thumbnail(full, edge);
+            if (direct.width != reference.width || direct.height != reference.height ||
+                direct.pixels != reference.pixels)
+                throw std::runtime_error("Scientific thumbnail differs from full-resolution area integration");
+        }
+    }
     const V bw{0, 0, 0, 255, 255, 255, 255, 255};
     V header(348);
     put(header, 0, 348);

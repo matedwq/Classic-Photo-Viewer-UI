@@ -202,34 +202,79 @@ Image render(const Plane &p, B data, U edge) {
             std::swap(first, b);
         return {level(b), level(g), level(first), alpha};
     };
-    // Area-average complete blocks before the final shell resize. Never
-    // decimate the full-size viewer surface or skip thin bright structures.
-    U step = edge ? std::max(1u, std::max(p.w, p.h) / edge) : 1;
-    U w = (p.w + step - 1) / step, h = (p.h + step - 1) / step;
+    // Integrate source pixels over the exact output grid in one pass.
+    // Rounding an intermediate raster can shift narrow structures by a pixel.
+    const U longest = std::max(p.w, p.h);
+    if (!edge || edge >= longest || edge > 1024) {
+        Image im{p.w, p.h, V(pixels * 4)};
+        for (U y = 0; y < p.h; ++y) {
+            auto row = im.pixels.data() + size_t(p.flip ? p.h - y - 1 : y) * p.w * 4;
+            for (U x = 0; x < p.w; ++x) {
+                auto v = pixel(size_t(y) * p.w + x);
+                std::memcpy(row + size_t(p.mirror ? p.w - x - 1 : x) * 4, v.data(), 4);
+            }
+        }
+        return im;
+    }
+    U w = std::max(1u, (p.w * edge + longest / 2) / longest), h = std::max(1u, (p.h * edge + longest / 2) / longest);
+    struct Range {
+        U first, last, left, right;
+    };
+    auto span = [](U x, U n, U m) {
+        U start = x * n, end = start + n, a = start / m, b = (end - 1) / m;
+        return Range{a, b, (a + 1) * m - start, end - b * m};
+    };
+    std::vector<Range> cols(w);
+    for (U x = 0; x < w; ++x)
+        cols[x] = span(x, p.w, w);
     Image im{w, h, V(size_t(w) * h * 4)};
     for (U y = 0; y < h; ++y) {
         auto row = im.pixels.data() + size_t(p.flip ? h - y - 1 : y) * w * 4;
+        auto r = span(y, p.h, h);
         for (U x = 0; x < w; ++x) {
-            Pixel v{};
-            if (step == 1)
-                v = pixel(size_t(y) * w + x);
-            else {
-                Size sums[4]{};
-                U right = std::min((x + 1) * step, p.w), bottom = std::min((y + 1) * step, p.h);
-                for (U j = y * step; j < bottom; ++j)
-                    for (U k = x * step; k < right; ++k) {
-                        auto a = pixel(size_t(j) * p.w + k);
-                        for (U c = 0; c < 3; ++c)
-                            sums[c] += U(a[c]) * a[3];
-                        sums[3] += a[3];
-                    }
-                U n = (bottom - y * step) * (right - x * step);
-                if (sums[3])
-                    for (U c = 0; c < 3; c++)
-                        v[c] = uint8_t((sums[c] + sums[3] / 2) / sums[3]);
-                v[3] = uint8_t((sums[3] + n / 2) / n);
+            auto col = cols[x];
+            auto dst = row + size_t(p.mirror ? w - x - 1 : x) * 4;
+            if (!lut.empty()) {
+                Size sum = 0;
+                for (U j = r.first; j <= r.last; ++j) {
+                    U wy = j == r.first ? r.left : j == r.last ? r.right : h;
+                    auto at = [&](U k) {
+                        size_t i = size_t(j) * p.w + k;
+                        return lut[p.bytes == 1 ? data[i] : U(data[i * 2]) + 256u * data[i * 2 + 1]];
+                    };
+                    U inside = 0;
+                    for (U k = col.first + 1; k < col.last; ++k)
+                        inside += at(k);
+                    U line = inside * w + at(col.first) * col.left;
+                    if (col.last != col.first)
+                        line += at(col.last) * col.right;
+                    sum += Size(line) * wy;
+                }
+                dst[0] = dst[1] = dst[2] = uint8_t((sum + pixels / 2) / pixels);
+                dst[3] = 255;
+                continue;
             }
-            std::memcpy(row + size_t(p.mirror ? w - x - 1 : x) * 4, v.data(), 4);
+            Size sums[4]{};
+            for (U j = r.first; j <= r.last; ++j) {
+                U wy = j == r.first ? r.left : j == r.last ? r.right : h;
+                for (U k = col.first; k <= col.last; ++k) {
+                    U wx = k == col.first ? col.left : k == col.last ? col.right : w;
+                    auto a = pixel(size_t(j) * p.w + k);
+                    Size weight = Size(wx) * wy * a[3];
+                    sums[3] += weight;
+                    for (U c = 0; c < 3; ++c)
+                        sums[c] += weight * a[c];
+                }
+            }
+            // finish_thumbnail consumes straight alpha. Choose the byte
+            // that maps back to the exact rounded premultiplied result.
+            U alpha = U((sums[3] + pixels / 2) / pixels);
+            dst[3] = uint8_t(alpha);
+            for (U c = 0; c < 3 && alpha; ++c) {
+                Size den = pixels * 255;
+                U premul = U((sums[c] + den / 2) / den);
+                dst[c] = uint8_t((premul * 255 + alpha / 2) / alpha);
+            }
         }
     }
     return im;
