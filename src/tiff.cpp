@@ -111,6 +111,20 @@ struct Directory {
     std::uint64_t data(const Entry& e,std::uint64_t total) const {
         return total<=fieldBytes?e.value:(big?r.u64(e.value):r.u32(e.value));
     }
+    std::string_view flavor() const {
+        if(entries.contains(34412))return "LSM";
+        if(auto i=entries.find(270);i!=entries.end()&&i->second.type==2&&i->second.count){
+            const auto& e=i->second;
+            try{
+                auto bytes=r.at(data(e,e.count),std::min<std::uint64_t>(4096,e.count));
+                std::string_view desc(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+                if(desc.starts_with("Aperio"))return "SVS";
+                if(desc.find("<OME ")!=desc.npos||desc.find("<OME:OME ")!=desc.npos)return "OME-TIFF";
+            }catch(const std::runtime_error&){} // Optional description.
+        }
+        if(entries.contains(34735))return "GeoTIFF";
+        return {};
+    }
     std::vector<std::uint64_t> values64(unsigned tag,std::size_t count) const {
         const auto i=entries.find(tag);
         if(i==entries.end())bad();
@@ -200,6 +214,12 @@ struct Directory {
     std::vector<std::uint8_t> jpegScan(View scan,unsigned w,unsigned h,unsigned hs,unsigned vs) const;
 };
 }
+std::string_view tiff_format(TiffInput input) noexcept{
+    try{
+        Reader reader(input);
+        return Directory(reader,0).flavor();
+    }catch(...){return {};}
+}
 std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
     Reader r(input);
     std::vector<TiffPage> pages;
@@ -207,6 +227,7 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
     std::uint64_t offset=0;
     unsigned budget=65536;
     std::uint64_t map=0;
+    bool aperio=false;
     do{
         Directory d(r,offset,cap);
         if(!seen.insert(d.ifd).second||seen.size()>1024||d.entries.size()>budget)bad();
@@ -214,6 +235,22 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
         offset=d.next;
         const unsigned flags=d.scalar(254,0);
         if(!pages.empty()&&(flags&4))continue;
+        if(pages.empty())aperio=d.flavor()=="SVS";
+        // Aperio stores reduced levels as ordinary IFDs. Label and macro
+        // images must not replace the slide when choosing a pyramid level.
+        if(aperio&&!pages.empty()){
+            if(!(flags&8)){
+                try{
+                    auto level=d.level();
+                    const auto& full=pages.front().full;
+                    auto a=std::uint64_t(full.width)*level.height,b=std::uint64_t(full.height)*level.width;
+                    if(level.width<full.width&&level.height<full.height&&
+                       std::max(a,b)-std::min(a,b)<=std::max(full.width,full.height))
+                        pages.front().levels.push_back(level);
+                }catch(const std::runtime_error&){}
+            }
+            continue;
+        }
         if(!pages.empty()&&flags==1){
             if(map)d.inheritMap(Directory(r,map,cap));
             try{pages.back().levels.push_back(d.level());}catch(const std::runtime_error&){}
@@ -221,7 +258,7 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
         }
         if(firstOnly&&!pages.empty())break;
         if(d.entries.contains(50706)||d.entries.contains(33422)||
-           (!d.big&&d.entries.contains(271)&&(d.entries.contains(330)||d.entries.contains(50740))))bad();
+           (!d.big&&d.entries.contains(271)&&d.flavor().empty()&&(d.entries.contains(330)||d.entries.contains(50740))))bad();
         pages.push_back({d.level(),{},d.epsg()});
         map=d.entries.contains(34735)?d.ifd:0;
         if(d.entries.contains(330)){

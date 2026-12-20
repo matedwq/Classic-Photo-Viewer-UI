@@ -1,4 +1,5 @@
 #pragma once
+#include "scientific_pair.hpp"
 #include <windows.h>
 #include <commctrl.h>
 #include "dialog_style.hpp"
@@ -110,6 +111,7 @@ inline void run(const std::shared_ptr<Job>& job,const InspectionTarget& target,b
             if(actual!=target.snapshot||token.stop_requested())throw std::runtime_error("source changed or cancelled");
             PropertyFile file{utf8(target.path.filename()),utf8(target.path),utf8(target.path.extension()),
                 utc(actual.created),utc(actual.modified),actual.size};
+            science::resolve_pair(target.path,bytes,[](const auto& path){return read_image_bytes(path,image_input_limit);});
             auto properties=inspect_image_properties(bytes,file,target.width,target.height);
             if(snapshot_file(target.path)!=target.snapshot||token.stop_requested())throw std::runtime_error("source changed or cancelled");
             out.all=wide(properties.copy_all());

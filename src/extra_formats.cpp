@@ -856,96 +856,6 @@ void sgi(B b, Output &o) {
                 check(!next());
         }
 }
-// FITS primary HDU, axes 1 and 2 with an optional 3-plane RGB axis.
-// Linear display stretch is shared by the channels. The source is bottom-up.
-void fits(B b, Output &o) {
-    size_t pos = 0;
-    auto trim = [](S s) {
-        s.remove_prefix(std::min(s.size(), s.find_first_not_of(' ')));
-        return s.substr(0, s.find_last_not_of(' ') + 1);
-    };
-    int bits = 0, axes = 0, w = 0, h = 0, count = 0;
-    double zero = 0, gain = 1, blank = std::numeric_limits<double>::quiet_NaN();
-    while (true) {
-        auto bytes = slice(b, pos, 80);
-        S card(reinterpret_cast<const char *>(bytes.data()), 80);
-        pos += 80;
-        check(pos <= 1024 * 1024);
-        S key = trim(card.substr(0, 8));
-        if (key == "END")
-            break;
-        if (card[8] != '=')
-            continue;
-        S value = card.substr(10);
-        value = trim(value.substr(0, value.find('/')));
-        auto integer = [&](int &n) {
-            auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), n);
-            check(ec == std::errc{} && end == value.data() + value.size());
-        };
-        if (key == "SIMPLE")
-            check(value == "T");
-        else if (key == "BITPIX")
-            integer(bits);
-        else if (key == "NAXIS")
-            integer(axes);
-        else if (key == "NAXIS1")
-            integer(w);
-        else if (key == "NAXIS2")
-            integer(h);
-        else if (key == "NAXIS3")
-            integer(count);
-        else if (key == "BZERO" || key == "BSCALE" || key == "BLANK") {
-            std::string str(value);
-            std::replace(str.begin(), str.end(), 'D', 'E');
-            auto &result = key == "BZERO" ? zero : key == "BSCALE" ? gain : blank;
-            auto [end, ec] = std::from_chars(str.data(), str.data() + str.size(), result);
-            check(ec == std::errc{} && end == str.data() + str.size() && std::isfinite(result));
-        }
-    }
-    check(w > 0 && h > 0 && ((axes == 2 && !count) || (axes == 3 && (count == 1 || count == 3))) && gain != 0);
-    check(bits == 8 || bits == 16 || bits == 32 || bits == 64 || bits == -32 || bits == -64);
-    if (!o.init("FITS", w, h))
-        return;
-    size_t n = size_t(w) * h, channels = count == 3 ? 3 : 1, stride = std::abs(bits) / 8;
-    auto pixels = slice(b, (pos + 2879) / 2880 * 2880, n * channels * stride);
-    auto sample = [&](size_t i) {
-        auto p = pixels.data() + i * stride;
-        std::uint64_t raw = 0;
-        for (size_t j = 0; j < stride; ++j)
-            raw = raw * 256 + p[j];
-        double v = bits == -64   ? std::bit_cast<double>(raw)
-                   : bits == -32 ? double(std::bit_cast<float>(U(raw)))
-                   : bits == 8   ? double(raw)
-                                 : double(std::int64_t(raw << (64 - unsigned(bits))) >> (64 - unsigned(bits)));
-        return bits > 0 && v == blank ? std::numeric_limits<double>::quiet_NaN() : v * gain + zero;
-    };
-    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
-    for (size_t i = 0; i < n * channels; ++i) {
-        double v = sample(i);
-        if (std::isfinite(v)) {
-            lo = std::min(v, lo);
-            hi = std::max(v, hi);
-        }
-    }
-    check(std::isfinite(hi - lo));
-    o.allocate();
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) {
-            P px{0, 0, 0, 255};
-            for (size_t c = 0; c < channels; ++c) {
-                auto value = sample(c * n + size_t(h - y - 1) * w + x);
-                if (!std::isfinite(value)) {
-                    px[3] = 0;
-                    continue;
-                }
-                double fraction = hi == lo ? double(hi > 0) : (value - lo) / (hi - lo);
-                px[2 - c] = byte(255 * std::clamp(fraction, 0., 1.) + .5);
-            }
-            if (channels == 1)
-                px[0] = px[1] = px[2];
-            o.put(size_t(y) * w + x, px);
-        }
-}
 // X11 bitmap source syntax. Only explicit bytes or words are data.
 void xpm(B b, Output &o) {
     check(b.size()<=64*1024*1024);
@@ -1116,8 +1026,6 @@ void read(B b, Output &o) {
         bool preview=false;
         o.info=read_jxr(b,o.decode?&o.im:nullptr,o.edge?&preview:nullptr,o.edge);
     }
-    else if (is(b, "SIMPLE  ="))
-        fits(b, o);
     else if (is(b,"/* XPM */")||is(b,"/* XPM:")||is(b,"! XPM2"))
         xpm(b,o);
     else if (is(b, "#define") && prefix.find("_width") != S::npos)

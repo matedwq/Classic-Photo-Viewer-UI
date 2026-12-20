@@ -1,3 +1,4 @@
+#include "scientific.hpp"
 #include "scene.hpp"
 #include "documents.hpp"
 #include "layers.hpp"
@@ -705,8 +706,8 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             info.path=!format.empty()?"camera-native":canon?"cr2-native":"dng-native";info.orientation=1;info.jpeg_denominator=1;
             image=!format.empty()?decode_camera(bytes):canon?decode_cr2(bytes):decode_dng(bytes);
         }
-    }else if(starts(bytes,{'I','I',42,0})||starts(bytes,{'I','I',43,0})||
-             starts(bytes,{'M','M',0,42})||starts(bytes,{'M','M',0,43})){
+    }else if(!science::signature(bytes)&&(starts(bytes,{'I','I',42,0})||starts(bytes,{'I','I',43,0})||
+             starts(bytes,{'M','M',0,42})||starts(bytes,{'M','M',0,43}))){
         return tiff_image(bytes,edge,limits,cancellation);
     }else if(bytes.size()>=8&&starts(bytes.subspan(4),{'f','t','y','p'})){
         const auto container=parse_bmff(bytes);
@@ -754,7 +755,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         info.format=scene.info.format;info.path="native-raster";
         info.source_width=scene.info.width;info.source_height=scene.info.height;
         work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,
-            (info.format=="XCF"||info.format=="KRA"||info.format=="ORA"||info.format=="DjVu")?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
+            (info.format=="XCF"||info.format=="KRA"||info.format=="ORA"||info.format=="DjVu"||science::signature(bytes))?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
         cancellation.check();image=scene.poster(edge);
     }else if(auto d=extra_info(bytes);!d.format.empty()){
         info.format=d.format;info.path="native-raster";
@@ -972,6 +973,29 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
                 work(info.admitted_work_pixels,geometry(image.width,image.height,limits.source_pixels,limits),limits);
                 cancel.check();
                 return {finish_thumbnail(std::move(image),edge,1,limits,cancel),info};
+            }
+            // Identify scientific containers without adding a second read for
+            // ordinary images. A seekable volume needs only its selected plane.
+            if(science::signature(b)||starts(b,{92,1,0,0})||starts(b,{0,0,1,92})||
+               starts(b,{28,2,0,0})||starts(b,{0,0,2,28})||
+               std::all_of(b.begin(),b.end(),[](auto v){return !v;})||
+               ((b[0]||b[1])&&(b[4]||b[5])&&(b[8]||b[9])&&!b[2]&&!b[3]&&!b[6]&&!b[7]&&!b[10]&&!b[11])||
+               ((b[2]||b[3])&&(b[6]||b[7])&&(b[10]||b[11])&&!b[0]&&!b[1]&&!b[4]&&!b[5]&&!b[8]&&!b[9])){
+                TiffInput input{length,&src,Source::read};
+                std::array<std::uint8_t,540> header{};
+                Source::read(&src,0,header);
+                if(science::signature(header)){
+                    auto volume=science::parse(input);
+                    ThumbnailDecodeInfo info;
+                    info.format=volume.info.format;info.path="scientific-plane";
+                    info.source_width=volume.info.width;info.source_height=volume.info.height;
+                    work(info.admitted_work_pixels,geometry(volume.info.width,volume.info.height,limits.jpeg_coded_pixels,limits),limits);
+                    auto im=volume.poster(std::min(edge,limits.output_edge));
+                    info.decoded_width=im.width;info.decoded_height=im.height;
+                    work(info.admitted_work_pixels,geometry(im.width,im.height,limits.source_pixels,limits),limits);
+                    cancel.check();
+                    return {finish_thumbnail(std::move(im),edge,1,limits,cancel),info};
+                }
             }
             bool rar=starts(b,{'R','a','r','!',26,7});
             if(rar||starts(b,{'P','K',3,4})){

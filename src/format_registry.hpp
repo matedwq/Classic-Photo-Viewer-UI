@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,157> registered_formats{{
+inline constexpr std::array<RegisteredFormat,171> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -170,6 +170,20 @@ inline constexpr std::array<RegisteredFormat,157> registered_formats{{
     {L".oxps",L"application/oxps",L"OpenXPS",true},
     {L".cbz",L"application/vnd.comicbook+zip",L"Comic book ZIP",true},
     {L".cbr",L"application/vnd.comicbook-rar",L"Comic book RAR",true},
+    {L".dcm",L"application/dicom",L"DICOM",true},
+    {L".dicom",L"application/dicom",L"DICOM",true},
+    {L".ima",L"application/dicom",L"DICOM image",true},
+    {L".nii",L"application/x-nifti",L"NIfTI",true},
+    {L".img",L"application/x-analyze",L"Analyze or PDS image",true},
+    {L".nrrd",L"application/x-nrrd",L"NRRD",true},
+    {L".mrc",L"application/x-mrc",L"MRC volume",true},
+    {L".mrcs",L"application/x-mrc",L"MRC stack",true},
+    {L".map",L"application/x-mrc",L"MRC map",true},
+    {L".czi",L"image/x-czi",L"Zeiss microscopy",true},
+    {L".svs",L"image/tiff",L"Aperio slide",true},
+    {L".lsm",L"image/tiff",L"Zeiss LSM",true},
+    {L".geotiff",L"image/tiff",L"GeoTIFF",true},
+    {L".geotif",L"image/tiff",L"GeoTIFF",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     for(const auto& entry:registered_formats){

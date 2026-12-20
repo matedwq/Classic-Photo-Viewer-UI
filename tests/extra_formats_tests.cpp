@@ -3,6 +3,7 @@
 #include "image_decode.hpp"
 #include "svg.hpp"
 #include "scene.hpp"
+#include "scientific.hpp"
 #include "thumbnail_decode.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -50,6 +51,85 @@ V package(const std::vector<std::pair<std::string, V>> &files) {
     put(b, end + 16, start);
     return b;
 }
+void scientific_checks() {
+    const V bw{0, 0, 0, 255, 255, 255, 255, 255};
+    V header(348);
+    put(header, 0, 348);
+    header[40] = 3;
+    header[42] = 2;
+    header[44] = 1;
+    header[46] = 2;
+    header[70] = 2;
+    header[72] = 8;
+    const V planes{0, 255, 255, 0};
+    auto analyze = cpv::science::join(header, planes);
+    expect(analyze, bw);
+    header[344] = 'n';
+    header[345] = 'i';
+    header[346] = '1';
+    auto nii = cpv::science::join(header, planes);
+    expect(nii, bw);
+    cpv::ScenePlayback stack(std::move(nii));
+    if (!stack.finished() || stack.pages() != 2 || stack.page(1).pixels != V{255, 255, 255, 255, 0, 0, 0, 255})
+        throw std::runtime_error("NIfTI plane order");
+    analyze.pop_back();
+    bool failed = false;
+    try {
+        (void)cpv::decode_image(analyze);
+    } catch (const std::runtime_error &) {
+        failed = true;
+    }
+    if (!failed)
+        throw std::runtime_error("Accepted an incomplete volume");
+    expect(text("NRRD0004\ntype: short\ndimension: 2\nsizes: 2 1\nencoding: ASCII\n\n-21 3\n"), bw);
+    V mrc(1024);
+    put(mrc, 0, 2);
+    put(mrc, 4, 1);
+    put(mrc, 8, 1);
+    put(mrc, 12, 1);
+    put(mrc, 208, 0x2050414d);
+    mrc[212] = 0x44;
+    mrc.insert(mrc.end(), {0, 128, 255, 127});
+    expect(mrc, bw);
+    auto pds = text("PDS_VERSION_ID = PDS3\nRECORD_BYTES = 256\n^IMAGE = 2\nOBJECT = IMAGE\n"
+                    "LINES = 1\nLINE_SAMPLES = 2\nSAMPLE_TYPE = BYTE\nSAMPLE_BITS = 8\nEND_OBJECT = IMAGE\nEND\n");
+    pds.resize(256, 32);
+    pds.insert(pds.end(), {0, 255});
+    expect(pds, bw);
+    V dicom(128);
+    dicom.insert(dicom.end(), {'D', 'I', 'C', 'M'});
+    auto element = [&](unsigned group, unsigned tag, V value) {
+        unsigned n = unsigned(dicom.size());
+        dicom.resize(n + 8);
+        put(dicom, n, group | (tag << 16));
+        put(dicom, n + 4, unsigned(value.size()));
+        dicom.insert(dicom.end(), value.begin(), value.end());
+    };
+    element(40, 4, text("MONOCHROME1 "));
+    element(40, 16, {1, 0});
+    element(40, 17, {2, 0});
+    element(40, 256, {16, 0});
+    element(40, 257, {12, 0});
+    element(40, 259, {1, 0});
+    element(40, 0x1050, text("0 "));
+    element(40, 0x1051, text("10"));
+    element(0x7fe0, 0x10, {6, 0, 250, 15});
+    expect(dicom, bw);
+    V fits;
+    auto unit = [&](std::initializer_list<const char *> cards) {
+        for (auto c : cards) {
+            auto b = text(c);
+            b.resize(80, 32);
+            fits.insert(fits.end(), b.begin(), b.end());
+        }
+        fits.resize((fits.size() + 2879) / 2880 * 2880, 32);
+    };
+    unit({"SIMPLE  = T", "BITPIX  = 8", "NAXIS   = 0", "END"});
+    unit({"XTENSION= 'IMAGE   '", "BITPIX  = 8", "NAXIS   = 2", "NAXIS1  = 2", "NAXIS2  = 1", "END"});
+    fits.insert(fits.end(), {2, 6});
+    expect(fits, bw);
+}
+
 void document_checks() {
     // A constant grayscale IW44 background at half resolution, rotated clockwise.
     auto page = text("AT&TFORM");
@@ -339,6 +419,7 @@ void texture_checks() {
 }
 } // namespace
 int main() {
+    scientific_checks();
     document_checks();
     texture_checks();
     // WBMP pads each row. OTB packs across row boundaries with inverted polarity.

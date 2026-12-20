@@ -15,6 +15,7 @@ Bytes inflate_zlib_member(View input,std::size_t expected);
 void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,
                        const std::function<void(View)>& row);
 // Complete RFC 1950 stream of unknown size, with a strict output ceiling.
+Bytes inflate_raw_bounded(View input,std::size_t limit);
 Bytes inflate_zlib_bounded(View input,std::size_t limit);
 // Display recovery only. May stop at the first broken code, without Adler validation.
 Bytes inflate_zlib_prefix(View input,std::size_t limit);

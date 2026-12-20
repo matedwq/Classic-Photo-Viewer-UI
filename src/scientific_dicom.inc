@@ -1,0 +1,321 @@
+// PS3.5 data elements. Only the pixel module and transfer syntax are used.
+// The data set is never enumerated into user-facing metadata.
+struct Medical {
+    Header b;
+    size_t at = 0;
+    U visits = 0;
+    bool explicitVR = true;
+    struct Element {
+        U tag, n;
+    };
+    U tag() const { return (b.u16(at) << 16) | b.u16(at + 2); }
+    Element read() {
+        check(++visits <= 65536);
+        U key = tag(), n = 0;
+        if (!explicitVR || (key >> 16) == 65534) {
+            n = b.u32(at + 4);
+            at += 8;
+        } else {
+            auto vr = text(scene::slice(b.b, at + 4, 2));
+            if (vr == "OB" || vr == "OW" || vr == "OF" || vr == "OD" || vr == "OL" || vr == "OV" || vr == "SQ" ||
+                vr == "UC" || vr == "UN" || vr == "UR" || vr == "UT" || vr == "SV" || vr == "UV") {
+                n = b.u32(at + 8);
+                at += 12;
+            } else {
+                n = b.u16(at + 6);
+                at += 8;
+            }
+        }
+        return {key, n};
+    }
+    B take(U n) {
+        auto data = scene::slice(b.b, at, n);
+        at += n;
+        return data;
+    }
+    void skip(U stop, U depth) {
+        check(depth < 24);
+        for (;;) {
+            auto e = read();
+            if (e.tag == stop) {
+                check(!e.n);
+                return;
+            }
+            if (e.n == UINT32_MAX)
+                skip(e.tag == 0xfffee000 ? 0xfffee00d : 0xfffee0dd, depth + 1);
+            else
+                take(e.n);
+        }
+    }
+};
+S field(B bytes) {
+    auto t = text(bytes);
+    while (!t.empty() && t.back() == 0)
+        t.remove_suffix(1);
+    return trim(t.substr(0, t.find('\\')));
+}
+Image medicalRle(B b, Plane p, U edge) {
+    auto n = scene::le(b, 0);
+    check(b.size() >= 64 && n == p.channels * p.bytes && n <= 15);
+    V pixels(p.bytesPerPlane());
+    for (U i = 0; i < n; i++) {
+        auto pos = scene::le(b, 4 + i * 4);
+        size_t end = i + 1 < n ? scene::le(b, 8 + i * 4) : b.size();
+        check(pos >= 64 && end <= b.size() && pos < end);
+        U k = 0, size = p.w * p.h;
+        while (k < size) {
+            check(pos < end);
+            U op = b[pos++];
+            if (op == 128)
+                continue;
+            U run = op < 128 ? op + 1 : 257 - op;
+            check(run <= size - k && (op < 128 ? run : 1) <= end - pos);
+            for (U j = 0; j < run; j++)
+                pixels[(k++) * n + i] = b[pos + (op < 128 ? j : 0)];
+            pos += op < 128 ? run : 1;
+        }
+    }
+    p.planar = false;
+    p.big = true;
+    return render(p, pixels, edge);
+}
+Scene dicom(TiffInput input, B header, bool expanded = false) {
+    Medical m{{header}};
+    if (!expanded && header.size() >= 132 && text(header).substr(128, 4) == "DICM")
+        m.at = 132;
+    S syntax;
+    while (!expanded && (m.tag() >> 16) == 2) {
+        auto e = m.read();
+        auto value = m.take(e.n);
+        if (e.tag == 0x20010)
+            syntax = field(value);
+    }
+    if (syntax == "1.2.840.10008.1.2.1.99") {
+        V tmp;
+        auto bytes = fetch(input, m.at, input.length - m.at, tmp);
+        auto owned = std::make_shared<V>();
+        try {
+            *owned = deflate::inflate_raw_bounded(bytes, pack::limit);
+        } catch (const std::runtime_error &) {
+            // Some writers retain the gzip trailer without a gzip header.
+            if (bytes.size() > 8 && bits(bytes, bytes.size() - 4, 4) <= pack::limit) {
+                auto size = bits(bytes, bytes.size() - 4, 4);
+                *owned = deflate::inflate_raw_bounded(bytes.first(bytes.size() - 8), pack::limit);
+                check(owned->size() == size && scene::crc(*owned) == bits(bytes, bytes.size() - 8, 4));
+            } else {
+                if (bytes.empty() || bytes.back() != 0)
+                    throw;
+                *owned = deflate::inflate_raw_bounded(bytes.first(bytes.size() - 1), pack::limit);
+            }
+        }
+        auto result = dicom(TiffInput(*owned), *owned, true);
+        result.draw = [draw = std::move(result.draw), owned](U i, U edge) { return draw(i, edge); };
+        return result;
+    }
+    bool rle = syntax == "1.2.840.10008.1.2.5";
+    bool compressed = rle || syntax.starts_with("1.2.840.10008.1.2.4.");
+    m.b.big = syntax == "1.2.840.10008.1.2.2" || (syntax.empty() && !m.at && header[0] == 0 && header[1] == 8);
+    check(compressed || m.b.big || syntax.empty() || syntax == "1.2.840.10008.1.2" || syntax == "1.2.840.10008.1.2.1");
+    m.explicitVR = syntax.empty() ? (m.at + 6 <= header.size() && header[m.at + 4] >= 'A' && header[m.at + 4] <= 'Z' &&
+                                     header[m.at + 5] >= 'A' && header[m.at + 5] <= 'Z')
+                                  : syntax != "1.2.840.10008.1.2";
+    Plane p;
+    p.big = m.b.big;
+    S photo;
+    double window = 0, center = nanValue;
+    U width = 0, high = UINT32_MAX, length = 0;
+    while (true) {
+        auto e = m.read();
+        if (e.tag == 0x7fe00010 || e.tag == 0x7fe00008 || e.tag == 0x7fe00009) {
+            if (e.tag != 0x7fe00010) {
+                p.kind = Kind::floating;
+                width = e.tag == 0x7fe00008 ? 32 : 64;
+            }
+            length = e.n;
+            break;
+        }
+        if (e.n == UINT32_MAX) {
+            m.skip(0xfffee0dd, 0);
+            continue;
+        }
+        auto v = m.take(e.n);
+        if ((e.tag >> 16) != 40 || v.empty())
+            continue;
+        auto scalar = [&]() {
+            check(v.size() == 2);
+            return U(bits(v, 0, 2, p.big));
+        };
+        switch (e.tag & 65535) {
+        case 2:
+            p.channels = scalar();
+            break;
+        case 4:
+            photo = field(v);
+            break;
+        case 6:
+            p.planar = scalar() != 0;
+            break;
+        case 8:
+            p.count = number<U>(field(v));
+            break;
+        case 16:
+            p.h = scalar();
+            break;
+        case 17:
+            p.w = scalar();
+            break;
+        case 256:
+            width = scalar();
+            break;
+        case 257:
+            p.precision = scalar();
+            break;
+        case 258:
+            high = scalar();
+            break;
+        case 259:
+            p.kind = scalar() ? Kind::sint : Kind::uint;
+            break;
+        case 0x1050:
+            center = number<double>(field(v));
+            break;
+        case 0x1051:
+            window = number<double>(field(v));
+            break;
+        case 0x1052:
+            p.bias = number<double>(field(v));
+            break;
+        case 0x1053:
+            p.gain = number<double>(field(v));
+            break;
+        }
+    }
+    check(width == 1 || width == 8 || width == 16 || width == 32 || (width == 64 && p.kind == Kind::floating));
+    p.bytes = std::max(1u, width / 8);
+    if (!p.precision)
+        p.precision = width;
+    if (high == UINT32_MAX)
+        high = p.precision - 1;
+    check(high < width && high + 1 >= p.precision);
+    p.shift = high + 1 - p.precision;
+    p.offset = m.at;
+    p.validate();
+    if (p.channels == 1) {
+        check(photo.empty() || photo == "MONOCHROME1" || photo == "MONOCHROME2" || compressed);
+        p.invert = photo == "MONOCHROME1";
+        if (std::isfinite(center) && window >= 1) {
+            p.lo = center - window / 2;
+            p.hi = center + window / 2 - 1;
+            if (window == 1)
+                p.hi = std::nextafter(p.lo, std::numeric_limits<double>::infinity());
+        } else if (width == 8 && p.precision == 8 && p.kind == Kind::uint && p.gain == 1 && !p.bias) {
+            p.lo = 0;
+            p.hi = 255;
+        }
+    } else {
+        check(p.channels == 3 && (compressed || photo == "RGB" || photo == "YBR_FULL" || photo == "YBR_FULL_422"));
+        p.ybr = photo.starts_with("YBR");
+        p.lo = 0;
+        p.hi = std::ldexp(1., p.precision) - 1;
+    }
+    if (!compressed) {
+        check(length != UINT32_MAX && p.offset <= input.length && length <= input.length - p.offset);
+        auto size = p.bytesPerPlane();
+        if (width != 1 && photo != "YBR_FULL_422") {
+            check(mul(size, p.count) <= length);
+            return volume("DICOM", input, {p});
+        }
+        bool binary = width == 1;
+        check(binary ? p.channels == 1 : p.bytes == 1 && p.channels == 3 && !(p.w & 1));
+        check((binary ? (mul(size, p.count) + 7) / 8 : mul(size / 3 * 2, p.count)) <= length);
+        Scene s{{"DICOM", p.w, p.h}};
+        s.pages = p.count;
+        s.draw = [input, p, binary, size](U i, U edge) {
+            check(i < p.count);
+            V tmp, raw(size);
+            if (binary) {
+                auto start = Size(i) * size;
+                B src = fetch(input, p.offset + start / 8, (size + start % 8 + 7) / 8, tmp);
+                for (size_t j = 0; j < size; ++j) {
+                    size_t k = j + start % 8;
+                    raw[j] = (src[k / 8] >> (k % 8)) & 1;
+                }
+            } else {
+                B src = fetch(input, p.offset + (size / 3 * 2) * i, size / 3 * 2, tmp);
+                for (size_t j = 0; j < src.size(); j += 4)
+                    for (U k = 0; k < 2; k++) {
+                        auto out = raw.data() + (j / 2 + k) * 3;
+                        out[0] = src[j + k];
+                        out[1] = src[j + 2];
+                        out[2] = src[j + 3];
+                    }
+            }
+            return render(p, raw, edge);
+        };
+        return s;
+    }
+    check(length == UINT32_MAX);
+    auto table = m.read();
+    check(table.tag == 0xfffee000 && (!table.n || table.n == 4 * p.count));
+    auto offsets = m.take(table.n);
+    Size base = m.at, pos = base;
+    struct Fragment {
+        Size start;
+        U length;
+    };
+    std::vector<std::vector<Fragment>> frames;
+    V tmp;
+    for (U i = 0; i < 65536; ++i) {
+        auto chunk = fetch(input, pos, 8, tmp);
+        if (scene::le(chunk, 0) == 0xe0ddfffe)
+            break;
+        check(scene::le(chunk, 0) == 0xe000fffe);
+        auto n = scene::le(chunk, 4);
+        check(n && n <= input.length - pos - 8);
+        if (offsets.empty() ? frames.empty() || p.count > 1
+                            : frames.size() < p.count && scene::le(offsets, 4 * frames.size()) == pos - base)
+            frames.emplace_back();
+        check(!frames.empty() && frames.size() <= p.count);
+        frames.back().push_back({pos + 8, n});
+        pos += 8 + n;
+        if (input.read && frames.size() > 1)
+            break;
+    }
+    check(!frames.empty() && (input.read || frames.size() == p.count));
+    Scene s{{"DICOM", p.w, p.h}};
+    s.pages = input.read ? 1 : p.count;
+    s.draw = [input, p, rle, frames = std::move(frames)](U i, U edge) {
+        V data, tmp;
+        for (auto &f : frames.at(i)) {
+            check(f.length <= (64u << 20) - data.size());
+            auto src = fetch(input, f.start, f.length, tmp);
+            data.insert(data.end(), src.begin(), src.end());
+        }
+        B b = data;
+        if (rle)
+            return medicalRle(b, p, edge);
+        if (has_j2k_signature(b)) {
+            if (b.back() == 0)
+                b = b.first(b.size() - 1);
+            check(j2k_size(b) == std::pair{p.w, p.h});
+            return decode_j2k(b, edge);
+        }
+        check(b.size() > 4 && b[0] == 255 && b[1] == 216);
+        if (alternative_raster(b)) {
+            auto info = extra_info(b);
+            check(info.width == p.w && info.height == p.h);
+            return decode_extra(b, edge);
+        }
+        U d = 1;
+        while (edge && d < 8 && std::max(p.w, p.h) >= edge * 2 * d)
+            d *= 2;
+        auto im = decode_jpeg_reduced(b, d);
+        check(im.width == (p.w + d - 1) / d && im.height == (p.h + d - 1) / d);
+        if (p.invert)
+            for (size_t j = 0; j < im.pixels.size(); ++j)
+                if (j % 4 != 3)
+                    im.pixels[j] ^= 255;
+        return im;
+    };
+    return s;
+}

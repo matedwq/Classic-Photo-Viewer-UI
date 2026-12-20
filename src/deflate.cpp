@@ -274,11 +274,17 @@ Bytes inflate_raw(View data,std::size_t size){
 Bytes inflate_gzip(View data,std::size_t limit){
     if(data.size()<19||data[0]!=31||data[1]!=139||data[2]!=8||(data[3]&224))bad();
     auto crc=[](View v){
+        static constexpr auto table=[]{
+            std::array<unsigned,256> result{};
+            for(unsigned i=0;i<256;i++){
+                unsigned value=i;
+                for(unsigned n=0;n<8;n++)value=(value>>1)^((0u-(value&1))&0xedb88320u);
+                result[i]=value;
+            }
+            return result;
+        }();
         unsigned sum=~0u;
-        for(auto byte:v){
-            sum^=byte;
-            for(unsigned n=0;n<8;++n)sum=(sum>>1)^((0u-(sum&1))&0xedb88320u);
-        }
+        for(auto byte:v)sum=(sum>>8)^table[(sum^byte)&255];
         return ~sum;
     };
     auto le=[&](std::size_t at,unsigned n){
@@ -363,6 +369,12 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
     inflate_into(input,stride*rows,false,sink);
 }
 Bytes inflate_zlib(View input,std::size_t expected){return inflate(input,expected,false);}
+Bytes inflate_raw_bounded(View input,std::size_t limit){
+    if(limit>pack::limit)bad();
+    Bytes out;
+    inflate_into(input,limit,false,out,true,false,true);
+    return out;
+}
 Bytes inflate_zlib_bounded(View input,std::size_t limit){
     if(limit>pack::limit)bad();
     Bytes out;

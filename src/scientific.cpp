@@ -1,0 +1,342 @@
+// Read-only display of scalar planes. All source samples stay in their native
+// representation until a selected plane is mapped to the viewer's BGRA surface.
+#include "scientific.hpp"
+#include "deflate.hpp"
+#include "jpeg.hpp"
+#include "j2k.hpp"
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <charconv>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace cpv::science {
+namespace {
+using B = SceneBytes;
+using V = scene::V;
+using S = std::string_view;
+using U = unsigned;
+using Size = std::uint64_t;
+constexpr double nanValue = std::numeric_limits<double>::quiet_NaN();
+void check(bool ok) {
+    if (!ok)
+        throw std::runtime_error("Invalid or unsupported scientific image");
+}
+S text(B b) { return {reinterpret_cast<const char *>(b.data()), b.size()}; }
+S trim(S s) {
+    auto begin = s.find_first_not_of(" \r\n\t");
+    if (begin == S::npos)
+        return {};
+    return s.substr(begin, s.find_last_not_of(" \r\n\t") - begin + 1);
+}
+S next(S &s, S sep = " \t") {
+    s = trim(s);
+    auto end = s.find_first_of(sep);
+    auto v = s.substr(0, end);
+    s = end == S::npos ? S{} : s.substr(end + 1);
+    return v;
+}
+template <class T> T number(S s) {
+    s = trim(s);
+    if (s.starts_with('+'))
+        s.remove_prefix(1);
+    check(!s.empty());
+    T v{};
+    auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+    check(r.ec == std::errc{} && r.ptr == s.data() + s.size() && std::isfinite(double(v)));
+    return v;
+}
+Size mul(Size a, Size b) {
+    check(!a || b <= std::numeric_limits<Size>::max() / a);
+    return a * b;
+}
+Size bits(B b, size_t pos, U n, bool big = false) {
+    check(n <= 8 && pos <= b.size() && n <= b.size() - pos);
+    Size x = 0;
+    for (U i = 0; i < n; ++i)
+        x = (x << 8) | b[pos + (big ? i : n - 1 - i)];
+    return x;
+}
+struct Header {
+    B b;
+    bool big = false;
+    U u16(size_t p) const { return U(bits(b, p, 2, big)); }
+    U u32(size_t p) const { return U(bits(b, p, 4, big)); }
+    float real(size_t p) const { return std::bit_cast<float>(u32(p)); }
+    double wide(size_t p) const { return std::bit_cast<double>(bits(b, p, 8, big)); }
+};
+B fetch(TiffInput input, Size offset, Size n, V &storage) {
+    check(offset <= input.length && n <= input.length - offset && n <= 256u << 20);
+    if (!input.read) {
+        check(input.length == input.memory.size());
+        return input.memory.subspan(size_t(offset), size_t(n));
+    }
+    storage.resize(size_t(n));
+    if (n)
+        input.read(input.context, offset, storage);
+    return storage;
+}
+enum class Kind { uint, sint, floating, half };
+struct Plane {
+    U w{}, h{}, count = 1, bytes = 1, channels = 1, precision = 0, shift = 0;
+    Size offset = 0;
+    Kind kind = Kind::uint;
+    bool bgr = false, big = false, flip = false, mirror = false, planar = false, invert = false, ybr = false,
+         complex = false;
+    double gain = 1, bias = 0, lo = nanValue, hi = nanValue, blank = nanValue;
+    size_t bytesPerPlane() const { return size_t(w) * h * channels * bytes; }
+    void validate() const {
+        check(w && h && w <= 65536 && h <= 65536 && Size(w) * h <= 32u * 1024 * 1024 && count && count <= 65536);
+        check((bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8) && precision + shift <= bytes * 8 &&
+              channels >= 1 && channels <= 4);
+        check(std::isfinite(gain) && gain && std::isfinite(bias) && bytesPerPlane() <= 256u << 20);
+    }
+    double value(const uint8_t *src) const {
+        Size u = 0;
+        if (bytes == 1)
+            u = *src;
+        else if (bytes == 2)
+            u = big ? U(src[0]) * 256 + src[1] : U(src[1]) * 256 + src[0];
+        else if (bytes == 4) {
+            uint32_t x;
+            std::memcpy(&x, src, 4);
+            u = big ? std::byteswap(x) : x;
+        } else {
+            std::memcpy(&u, src, 8);
+            if (big)
+                u = std::byteswap(u);
+        }
+        double v;
+        if (kind == Kind::floating)
+            v = bytes == 4 ? double(std::bit_cast<float>(U(u))) : std::bit_cast<double>(u);
+        else if (kind == Kind::half) {
+            int exp = (u >> 10) & 31;
+            if (exp == 31)
+                return nanValue;
+            v = std::ldexp(double((u & 1023) + (exp ? 1024 : 0)), (exp ? exp : 1) - 25);
+            if (u & 32768)
+                v = -v;
+        } else {
+            U n = precision ? precision : 8 * bytes;
+            u >>= shift;
+            if (n < 64)
+                u &= (Size(1) << n) - 1;
+            v = kind == Kind::sint ? double(int64_t(u << (64 - n)) >> (64 - n)) : double(u);
+        }
+        return v == blank ? nanValue : v * gain + bias;
+    }
+};
+using Pixel = std::array<uint8_t, 4>;
+uint8_t byte(double v) { return std::isnan(v) ? 0 : uint8_t(std::clamp(v + .5, 0., 255.)); }
+Image render(const Plane &p, B data, U edge) {
+    p.validate();
+    check(data.size() == p.bytesPerPlane());
+    const size_t pixels = size_t(p.w) * p.h;
+    auto sample = [&](size_t i, U c) {
+        auto at = data.data() + p.bytes * (p.planar ? pixels * c + i : i * p.channels + c);
+        auto v = p.value(at);
+        if (p.complex)
+            v = std::hypot(v, p.value(at + p.bytes));
+        return v;
+    };
+    double min = p.lo, max = p.hi;
+    bool color = p.channels >= 3;
+    if (!std::isfinite(min) || !std::isfinite(max)) {
+        min = std::numeric_limits<double>::infinity();
+        max = -min;
+        for (size_t i = 0; i < pixels; ++i)
+            for (U c = 0; c < (color ? 3u : 1u); ++c) {
+                double v = sample(i, c);
+                if (std::isfinite(v)) {
+                    min = std::min(min, v);
+                    max = std::max(max, v);
+                }
+            }
+    }
+    check(std::isfinite(max - min) && max >= min);
+    auto level = [&](double v) {
+        double t = max == min ? double(max > 0) : (v - min) / (max - min);
+        return byte(255 * (p.invert ? 1 - t : t));
+    };
+    // A small lookup table eliminates rescale, window and signed conversion
+    // in the per-pixel loop for typical 8/12/16-bit scans.
+    V lut;
+    if (!color && !p.complex && p.bytes <= 2 && p.kind != Kind::half && std::isnan(p.blank) &&
+        pixels >= size_t(1) << (p.bytes * 8)) {
+        lut.resize(size_t(1) << (p.bytes * 8));
+        for (U j = 0; j < lut.size(); ++j) {
+            uint8_t raw[] = {uint8_t(j), uint8_t(j >> 8)};
+            lut[j] = level(p.value(raw));
+        }
+    }
+    auto pixel = [&](size_t i) -> Pixel {
+        if (!lut.empty()) {
+            auto v = lut[p.bytes == 1 ? data[i] : U(data[2 * i]) + 256u * data[2 * i + 1]];
+            return {v, v, v, 255};
+        }
+        double first = sample(i, 0);
+        if (!std::isfinite(first))
+            return {};
+        if (!color) {
+            auto g = level(first);
+            return {g, g, g, 255};
+        }
+        double g = sample(i, 1), b = sample(i, 2);
+        if (!std::isfinite(g) || !std::isfinite(b))
+            return {};
+        if (p.ybr) {
+            auto u = g - 128, v = b - 128;
+            return {byte(first + 1.772 * u), byte(first - .344136 * u - .714136 * v), byte(first + 1.402 * v), 255};
+        }
+        uint8_t alpha = 255;
+        if (p.channels == 4) {
+            auto a = sample(i, 3);
+            alpha = std::isfinite(a) ? byte(a) : 0;
+        }
+        if (p.bgr)
+            std::swap(first, b);
+        return {level(b), level(g), level(first), alpha};
+    };
+    // Area-average complete blocks before the final shell resize. Never
+    // decimate the full-size viewer surface or skip thin bright structures.
+    U step = edge ? std::max(1u, std::max(p.w, p.h) / edge) : 1;
+    U w = (p.w + step - 1) / step, h = (p.h + step - 1) / step;
+    Image im{w, h, V(size_t(w) * h * 4)};
+    for (U y = 0; y < h; ++y) {
+        auto row = im.pixels.data() + size_t(p.flip ? h - y - 1 : y) * w * 4;
+        for (U x = 0; x < w; ++x) {
+            Pixel v{};
+            if (step == 1)
+                v = pixel(size_t(y) * w + x);
+            else {
+                Size sums[4]{};
+                U right = std::min((x + 1) * step, p.w), bottom = std::min((y + 1) * step, p.h);
+                for (U j = y * step; j < bottom; ++j)
+                    for (U k = x * step; k < right; ++k) {
+                        auto a = pixel(size_t(j) * p.w + k);
+                        for (U c = 0; c < 3; ++c)
+                            sums[c] += U(a[c]) * a[3];
+                        sums[3] += a[3];
+                    }
+                U n = (bottom - y * step) * (right - x * step);
+                if (sums[3])
+                    for (U c = 0; c < 3; c++)
+                        v[c] = uint8_t((sums[c] + sums[3] / 2) / sums[3]);
+                v[3] = uint8_t((sums[3] + n / 2) / n);
+            }
+            std::memcpy(row + size_t(p.mirror ? w - x - 1 : x) * 4, v.data(), 4);
+        }
+    }
+    return im;
+}
+Scene volume(S format, TiffInput input, std::vector<Plane> planes, std::shared_ptr<V> storage = {}) {
+    check(!planes.empty());
+    auto &p = planes.front();
+    Scene s{{format, p.w, p.h}};
+    s.pages = 0;
+    for (auto &q : planes) {
+        q.validate();
+        check(q.count <= 65536 - s.pages);
+        s.pages += q.count;
+        check(q.offset <= input.length && mul(q.count, q.bytesPerPlane()) <= input.length - q.offset);
+    }
+    s.draw = [planes = std::move(planes), input, storage = std::move(storage)](U page, U edge) {
+        for (auto &q : planes) {
+            if (page < q.count) {
+                V tmp;
+                auto n = q.bytesPerPlane();
+                return render(q, fetch(input, q.offset + page * n, n, tmp), edge);
+            }
+            page -= q.count;
+        }
+        throw std::runtime_error("Scientific image plane");
+    };
+    return s;
+}
+#include "scientific_volume.inc"
+#include "scientific_dicom.inc"
+#include "scientific_microscopy.inc"
+} // namespace
+
+bool paired(B b) noexcept {
+    if (b.size() < 348)
+        return false;
+    if (nifti(b))
+        return bits(b, 0, 4) == 348 || bits(b, 0, 4) == 0x5c010000 ? b[345] == 'i' : b[5] == 'i';
+    Header h{b};
+    h.big = h.u32(0) != 348;
+    return h.u32(0) == 348 && h.u16(40) >= 2 && h.u16(40) <= 7 && h.u16(42) && h.u16(44) && h.u16(70) && h.u16(72);
+}
+V join(V header, V pixels) {
+    check(paired(header));
+    Header h{header};
+    h.big = h.u32(0) > 540;
+    bool v2 = h.u32(0) == 540;
+    U start = v2 ? 544 : 352;
+    Size skip = 0;
+    if (v2)
+        skip = bits(header, 168, 8, h.big);
+    else {
+        double value = h.real(108);
+        check(value >= 0 && value <= pixels.size() && std::trunc(value) == value);
+        skip = Size(value);
+    }
+    check(skip < pixels.size() && pixels.size() - skip <= (256u << 20) - start);
+    if (!nifti(header))
+        std::memcpy(header.data() + 344, "ana", 4);
+    else
+        header[v2 ? 5 : 345] = '+';
+    header.resize(v2 ? 540 : 348);
+    header.resize(start);
+    Size offset = v2 ? start : std::bit_cast<U>(float(start));
+    U bytes = v2 ? 8 : 4;
+    for (U i = 0; i < bytes; i++)
+        header[(v2 ? 168 : 108) + (h.big ? bytes - 1 - i : i)] = uint8_t(offset >> (8 * i));
+    header.insert(header.end(), pixels.begin() + size_t(skip), pixels.end());
+    return header;
+}
+bool signature(B b) noexcept {
+    if (b.size() < 8)
+        return false;
+    auto s = text(b);
+    if (s.starts_with("SIMPLE  =") || s.starts_with("NRRD000") || s.starts_with("ZISRAWFILE") ||
+        s.starts_with("PDS_VERSION_ID"))
+        return true;
+    if (s.size() >= 132 && s.substr(128, 4) == "DICM")
+        return true;
+    if (s.size() >= 212 && s.substr(208, 4) == "MAP " && (s[0] || s[1] || s[2] || s[3]))
+        return true;
+    if (s.starts_with(S("\0\x08\0\x05"
+                        "CS",
+                        6)))
+        return true;
+    if (s.starts_with(S("\x08\0\x05\0CS", 6)) || s.starts_with(S("\x08\0\x16\0UI", 6)) ||
+        s.starts_with(S("\x02\0\0\0UL", 6)))
+        return true;
+    return nifti(b) || (s.size() > 348 && s.substr(344, 4) == S("ana\0", 4) && paired(b));
+}
+Scene parse(TiffInput input) {
+    check(input.length && input.length <= Size(1) << 42);
+    V tmp;
+    auto head = fetch(input, 0, std::min<Size>(input.length, 4096), tmp);
+    auto s = text(head);
+    if (s.starts_with("SIMPLE  ="))
+        return fits(input);
+    if (s.starts_with("ZISRAWFILE"))
+        return czi(input);
+    if (s.starts_with("NRRD000"))
+        return nrrd(input, fetch(input, 0, std::min<Size>(input.length, 65536), tmp));
+    if (s.starts_with("PDS_VERSION_ID"))
+        return planetary(input, fetch(input, 0, std::min<Size>(input.length, 65536), tmp));
+    if (nifti(head) || paired(head))
+        return mri(input, head);
+    if (head.size() >= 212 && s.substr(208, 4) == "MAP ")
+        return mrc(input, head);
+    return dicom(input, fetch(input, 0, std::min<Size>(input.length, input.read ? 65536 : 8u << 20), tmp));
+}
+} // namespace cpv::science

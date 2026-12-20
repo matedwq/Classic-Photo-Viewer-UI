@@ -2,7 +2,7 @@ name: Windows Properties and all-users upgrade
 'on':
   push:
     branches:
-    - P5.15_native_documents
+    - P5.16_native_scientific
     paths:
     - .github/workflows/release-heic-machine.yml
     - CMakeLists.txt
@@ -169,9 +169,9 @@ jobs:
         . .\tests\fetch_p6_baseline.ps1
         Add-Type -AssemblyName System.Net.Http
         $pin=[pscustomobject]@{
-          browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.2.4/ClassicPhotoViewer-0.2.4-windows-x64.exe'
-          bytes=4910592
-          sha256='a92101e747909b1f5e4a275730479bca93c257c05e6605d9924fae9e58d6de37'
+          browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.2.5/ClassicPhotoViewer-0.2.5-windows-x64.exe'
+          bytes=5095424
+          sha256='200dc9ee722a241d5f54fc71cb35d1796e3bf34def01c520ec5609937d052d9c'
         }
         $handler=New-Object Net.Http.HttpClientHandler
         $handler.AllowAutoRedirect=$false
@@ -244,7 +244,7 @@ jobs:
         if-no-files-found: warn
     - uses: actions/upload-artifact@v4
       with:
-        name: ClassicPhotoViewer-0.2.5-x64-RC
+        name: ClassicPhotoViewer-0.2.6-x64-RC
         path: |-
           ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewer.exe
           ${{ env.CPV_SOURCE }}/build/Release/ClassicPhotoViewerSetup.exe
