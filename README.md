@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.2.5
+# Classic Photo Viewer UI 0.2.6
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,33 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.2.6
+
+**For visual inspection only. Do not use for diagnosis, measurements or navigation.**
+Use **PgUp** and **PgDn** to move through available planes. Pixel intensities
+are mapped to an 8-bit display. Orientation, color and contrast may differ
+from specialist software. The viewer does not reconstruct oblique volumes,
+project coordinates or assemble a series from multiple files.
+
+- DICOM supports native pixels, selected RLE, deflated and encapsulated
+  JPEG-family images. Non-image records, some photometric interpretations
+  and compressed transfer syntaxes have no display.
+- Open NIfTI 1 and 2, including supported .nii.gz files. For paired
+  Analyze or NIfTI keep the local .hdr and .img together with matching
+  names. The Explorer stream alone cannot provide the other half.
+- Attached NRRD supports raw, ASCII and gzip data. MRC supports selected
+  integer, real and complex modes. FITS reads primary images and IMAGE
+  extensions. Tables and compressed tiles are outside this release.
+- Uncompressed CZI subblocks appear individually. OME-TIFF, LSM, GeoTIFF
+  and Aperio SVS use supported TIFF encodings and available pyramid levels.
+  Satellite images include selected attached PDS3 rasters.
+- Seekable thumbnails can read a single plane from large raw volumes.
+  Compressed data may need full expansion. Size and work limits still apply.
+  Metadata cannot redirect the viewer to other files.
+- The installer offers 171 extensions and retains previous selections.
+  Generic .gz files are not registered. Enable .img and .map only if you
+  want integration for those shared extensions.
 
 ### Changes in 0.2.5
 

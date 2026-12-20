@@ -1,5 +1,6 @@
 #pragma once
 #include "bmp.hpp"
+#include <string_view>
 
 namespace cpv {
 // A memory view or an exact, random-access, read-only source. A short read
@@ -27,6 +28,7 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly=false,unsigned e
 TiffLevel tiff_level(const TiffPage& page,unsigned edge);
 // Half-open, oriented display coordinates. Zero dimensions mean full page.
 // Optional reduction uses exact area integration, including fractional edges.
+std::string_view tiff_format(TiffInput input) noexcept;
 struct TiffRegion {
     unsigned x{},y{},width{},height{},targetWidth{},targetHeight{};
     bool premultiply{};

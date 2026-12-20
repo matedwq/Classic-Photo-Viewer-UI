@@ -1,3 +1,4 @@
+#include "scientific.hpp"
 #include "j2k.hpp"
 #include "scene.hpp"
 #include "documents.hpp"
@@ -338,7 +339,7 @@ namespace cpv {
 bool scene_signature(SceneBytes b) noexcept {
     if (b.size() < 8)
         return false;
-    if(docs::signature(b)||scene::motion(b)||layers::signature(b))return true;
+    if(science::signature(b)||docs::signature(b)||scene::motion(b)||layers::signature(b))return true;
     auto v = scene::text(b);
     if (v.starts_with("RIFF") && v.substr(8, 4) == "ACON")
         return true;
@@ -357,6 +358,7 @@ bool scene_signature(SceneBytes b) noexcept {
 Scene parse_scene(SceneBytes b) {
     using namespace scene;
     require(scene_signature(b) && b.size() <= 256u * 1024 * 1024);
+    if(science::signature(b))return science::parse(TiffInput(b));
     if(b.size()>128u*1024*1024)require(text(b).starts_with("PK\3\4")||text(b).starts_with("Rar!\032\007"));
     if(docs::signature(b))return docs::parse(b);
     if(motion(b))return mj2(b);
@@ -367,7 +369,13 @@ Scene parse_scene(SceneBytes b) {
     if (b[0] == 138 || b[0] == 139)
         return mng(b, b[0] == 139);
     if (sig.starts_with("\37\213\10")) {
-        auto xml = std::make_shared<V>(deflate::inflate_gzip(b, 8 * 1024 * 1024));
+        auto xml = std::make_shared<V>(deflate::inflate_gzip(b, pack::limit));
+        if(science::signature(*xml)){
+            auto scene=science::parse(TiffInput(*xml));
+            scene.draw=[xml,draw=std::move(scene.draw)](unsigned page,unsigned edge){return draw(page,edge);};
+            return scene;
+        }
+        require(xml->size()<=8*1024*1024);
         if (!has_svg_signature(*xml))
             return lottie(*xml, "TGS");
         require(xml->front() != 31);
@@ -418,7 +426,7 @@ ScenePlayback::ScenePlayback(SceneBytes data) {
     scene::require(data.size() <= 256u * 1024 * 1024);
     scene::require(scene_signature(data));
     // Only the indexed raster containers borrow their compressed frame bytes.
-    if (docs::signature(data)||scene::text(data).starts_with("PK\3\4")||scene::motion(data)||(data.size()>=128 && data[4]==224 && data[5]==165 && scene::le(data,0)==data.size()) || data[0] == 138 || data[0] == 139 || scene::text(data).starts_with("RIFF")) {
+    if (science::signature(data)||docs::signature(data)||scene::text(data).starts_with("PK\3\4")||scene::motion(data)||(data.size()>=128 && data[4]==224 && data[5]==165 && scene::le(data,0)==data.size()) || data[0] == 138 || data[0] == 139 || scene::text(data).starts_with("RIFF")) {
         source_.assign(data.begin(), data.end());
         data = source_;
     }

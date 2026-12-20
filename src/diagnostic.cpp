@@ -1,4 +1,5 @@
 #include "scene.hpp"
+#include "scientific_pair.hpp"
 #include "diagnostic.hpp"
 #include "bmff.hpp"
 #include "apng_playback.hpp"
@@ -46,7 +47,7 @@ Text format_token(Text value) {
         "DNG","CR2","CR3","NEF","NRW","ARW","RAF","ORF","RW2","PEF","SRW","PSD","PSB",
         "EXR","HDR","TGA","DPX","CIN","PCX","DCX","ICO","CUR","ICNS","DDS","KTX","KTX2","ASTC","PVR","PKM","VTF","BLP","WAL","WAD","Basis","BPG","FLIF","JPEG-LS","JPX","JPM","MJ2","JPEG XS","WBMP","PICT","IFF PBM","ILBM","PCD","FPX","MacPaint","OTB","PDF","PS","EPS","AI","XPS","OXPS","CBZ","CBR","DjVu","PBM","PGM",
         "PPM","PNM","PAM","PFM","QOI","farbfeld","RAS","SGI","DIB","AV1","IVF/AV1",
-        "MRW","SR2","RWL","ERF","MEF","3FR","SVG","FITS","XBM","JXR","CRW","XPM","SRF","X3F","Lottie","dotLottie","TGS","WMF","EMF","ANI","MNG","JNG","RAW","DCR","KDC","FFF","MOS","IIQ","XCF","KRA","ORA","Aseprite","PDN","CLIP","PSPIMAGE","Affinity Photo"
+        "MRW","SR2","RWL","ERF","MEF","3FR","SVG","FITS","DICOM","NIfTI","Analyze","NRRD","CZI","MRC","PDS","XBM","JXR","CRW","XPM","SRF","X3F","Lottie","dotLottie","TGS","WMF","EMF","ANI","MNG","JNG","RAW","DCR","KDC","FFF","MOS","IIQ","XCF","KRA","ORA","Aseprite","PDN","CLIP","PSPIMAGE","Affinity Photo"
     };
     for (auto token : tokens) if (value == token) return token;
     return "UNKNOWN";
@@ -336,6 +337,15 @@ void check_file(const fs::path& path, Result& r) {
         std::vector<std::uint8_t> bytes(static_cast<size_t>(n));
         if (source.read(bytes).bytes!=n) r.error="READ_ERROR";
         else {
+            science::resolve_pair(path,bytes,[](const fs::path& other){
+                Source sibling(other);
+                std::uint64_t size{};
+                sibling.length(size);
+                if(size>image_input_limit)throw std::runtime_error("Read");
+                std::vector<std::uint8_t> data(static_cast<size_t>(size));
+                if(sibling.read(data).bytes!=size)throw std::runtime_error("Read");
+                return data;
+            });
             try {r.format=signature(bytes);} catch (...) {} // Failed inspection must never gate decoding.
             try {first_image(bytes,r);} catch (...) {r.error=failure();}
         }
@@ -345,8 +355,7 @@ void check_file(const fs::path& path, Result& r) {
     // shell's independent encoded byte limit and oversized RAW preview policy.
     try {
         source.rewind();
-        auto input=read_thumbnail_input(source);
-        auto t=decode_thumbnail(input,256);
+        auto t=decode_thumbnail_stream(source,256);
         if (r.format=="UNKNOWN") r.format=format_token(t.info.format);
         if (t.bitmap.width && t.bitmap.height && std::max(t.bitmap.width,t.bitmap.height)<=256)
             r.thumb="OK";

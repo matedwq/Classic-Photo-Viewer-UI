@@ -1,5 +1,6 @@
 #include "extra_formats.hpp"
 #include "scene.hpp"
+#include "tiff.hpp"
 #include "j2k.hpp"
 #include "professional.hpp"
 #include "dng.hpp"
@@ -470,7 +471,8 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
                 p.add(F::color_model,"Indexed");source(p,w,h,dw,dh);}
         }else if(b.size()>=4&&((match(b,0,"II")&&(number(b,2,2,true)==42||number(b,2,2,true)==43))||
             (match(b,0,"MM")&&(number(b,2,2)==42||number(b,2,2)==43)))){
-            p.add(F::format,(b[2]==43||b[3]==43)?"BigTIFF":"TIFF");
+            auto subtype=tiff_format(TiffInput(b));
+            p.add(F::format,subtype.empty()?((b[2]==43||b[3]==43)?"BigTIFF":"TIFF"):std::string(subtype));
             inspect_tiff_metadata(p,b,true,dw,dh);
         }else if(has_webp_signature(b))webp(p,b,dw,dh);
         else if(match(b,4,"ftyp"))heif(p,b,dw,dh);
