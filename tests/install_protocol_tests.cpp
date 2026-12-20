@@ -110,6 +110,28 @@ int main(){try{
     auto wrong=state;wrong.components|=thumbnail_component;reject([&]{encode_state(wrong);},"component missing its DLL ownership");wrong=optional;wrong.components=viewer_component;reject([&]{encode_state(wrong);},"viewer-only state owns an optional DLL");wrong=state;wrong.registry.push_back(wrong.registry[0]);reject([&]{encode_state(wrong);},"duplicate ownership value");
     Journal journal;journal.directory=state.directory;journal.nonce=state.owner;journal.files={{std::wstring(viewer_filename),state.files[0],state.files[0]}};journal.registry={{state.registry[0].key,state.registry[0].name,std::nullopt,state.registry[0].data}};
     auto jb=encode_journal(journal);auto j=decode_journal(jb);require(j.directory==journal.directory&&j.files.size()==1&&j.files[0].before==j.files[0].after&&!j.registry[0].before&&j.registry[0].after==state.registry[0].data,"recovery journal round trip");
+    {
+        auto full=allFormats;
+        auto rollback=journal;
+        full.registry.clear();
+        full.created_keys.clear();
+        rollback.registry.clear();
+        for(unsigned i=0;i<=640;++i){
+            if(i==640){
+                const auto saved=decode_state(encode_state(full));
+                const auto pending=decode_journal(encode_journal(rollback));
+                require(saved.registry==full.registry&&saved.created_keys==full.created_keys&&
+                        pending.registry.size()==640&&pending.created_keys==full.created_keys,"full registration and recovery capacity");
+            }
+            const auto key=L"Software\\Classes\\.test"+std::to_wstring(i);
+            full.registry.push_back({key,L"",state.registry.front().data});
+            full.created_keys.push_back(key);
+            rollback.registry.push_back({key,L"",std::nullopt,state.registry.front().data});
+            rollback.created_keys.push_back(key);
+        }
+        reject([&]{encode_state(full);},"ownership registry limit");
+        reject([&]{encode_journal(rollback);},"recovery registry limit");
+    }
     auto migration=journal;
     auto& entry=migration.registry.front();
     entry.key=L"Software\\matedwq\\ClassicPhotoViewer";entry.name=L"InstallState";

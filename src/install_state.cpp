@@ -7,6 +7,9 @@
 namespace cpv::install {
 namespace {
 constexpr unsigned extension_limit=128;
+// Each extension may own three association values and one thumbnail slot.
+// Leave room for shared classes, capabilities, installer keys and rollback.
+constexpr unsigned registry_entry_limit=4*extension_limit+128;
 [[noreturn]] void invalid(){throw std::invalid_argument("Invalid installer ownership state or recovery journal");}
 struct Writer {
     std::vector<std::uint8_t> b;
@@ -76,22 +79,22 @@ bool safe_leaf(std::wstring_view s) noexcept {
 }
 std::vector<std::uint8_t> encode_state(const State& s){
     validate_state(s);if(s.schema==1)invalid();Writer w;state_header(w,"CPV-INSTALL",s.schema);w.wide(s.directory);w.str(s.owner);for(auto n:s.version)w.u32(n);w.u32(s.components);w.u32(s.associations?1u:0u);
-    w.list(s.files,4,[&](const auto& f){w.file(f);});w.list(s.registry,512,[&](const auto& r){w.wide(r.key);w.wide(r.name);w.data(r.data);});w.list(s.created_keys,512,[&](const auto& k){w.wide(k);});w.list(s.thumbnail_extensions,extension_limit,[&](const auto& extension){w.wide(extension);});return w.finish();
+    w.list(s.files,4,[&](const auto& f){w.file(f);});w.list(s.registry,registry_entry_limit,[&](const auto& r){w.wide(r.key);w.wide(r.name);w.data(r.data);});w.list(s.created_keys,registry_entry_limit,[&](const auto& k){w.wide(k);});w.list(s.thumbnail_extensions,extension_limit,[&](const auto& extension){w.wide(extension);});return w.finish();
 }
 State decode_state(std::span<const std::uint8_t> bytes){
     Reader r(bytes);State s;s.schema=state_header(r,"CPV-INSTALL");if(s.schema!=1&&s.schema!=2&&s.schema!=3)invalid();s.directory=r.wide();s.owner=r.str();for(auto& n:s.version){auto x=r.u32();if(x>65535)invalid();n=static_cast<std::uint16_t>(x);}s.components=r.u32();s.associations=r.flag();
-    r.list(4,[&]{s.files.push_back(r.file());});r.list(512,[&]{RegistryRecord v;v.key=r.wide();v.name=r.wide();v.data=r.data();s.registry.push_back(std::move(v));});r.list(512,[&]{s.created_keys.push_back(r.wide());});if(s.schema>=2)r.list(extension_limit,[&]{s.thumbnail_extensions.push_back(r.wide());});r.end();validate_state(s);return s;
+    r.list(4,[&]{s.files.push_back(r.file());});r.list(registry_entry_limit,[&]{RegistryRecord v;v.key=r.wide();v.name=r.wide();v.data=r.data();s.registry.push_back(std::move(v));});r.list(registry_entry_limit,[&]{s.created_keys.push_back(r.wide());});if(s.schema>=2)r.list(extension_limit,[&]{s.thumbnail_extensions.push_back(r.wide());});r.end();validate_state(s);return s;
 }
 std::vector<std::uint8_t> encode_journal(const Journal& j){
     validate_journal(j);Writer w;state_header(w,"CPV-ROLLBACK");w.wide(j.directory);w.str(j.nonce);w.u32(j.committed?1u:0u);
     w.list(j.files,5,[&](const auto& f){w.wide(f.name);w.u32(f.before?1u:0u);if(f.before)w.file(*f.before);w.u32(f.after?1u:0u);if(f.after)w.file(*f.after);});
-    w.list(j.registry,512,[&](const auto& r){w.wide(r.key);w.wide(r.name);w.u32(r.before?1u:0u);if(r.before)w.data(*r.before,registry_limit(r.key,r.name));w.u32(r.after?1u:0u);if(r.after)w.data(*r.after,registry_limit(r.key,r.name));});
-    w.list(j.created_keys,512,[&](const auto& k){w.wide(k);});return w.finish();
+    w.list(j.registry,registry_entry_limit,[&](const auto& r){w.wide(r.key);w.wide(r.name);w.u32(r.before?1u:0u);if(r.before)w.data(*r.before,registry_limit(r.key,r.name));w.u32(r.after?1u:0u);if(r.after)w.data(*r.after,registry_limit(r.key,r.name));});
+    w.list(j.created_keys,registry_entry_limit,[&](const auto& k){w.wide(k);});return w.finish();
 }
 Journal decode_journal(std::span<const std::uint8_t> bytes){
     Reader r(bytes);if(state_header(r,"CPV-ROLLBACK")!=1)invalid();Journal j;j.directory=r.wide();j.nonce=r.str();j.committed=r.flag();
     r.list(5,[&]{FileEdit f;f.name=r.wide();if(r.flag())f.before=r.file();if(r.flag())f.after=r.file();j.files.push_back(std::move(f));});
-    r.list(512,[&]{RegistryEdit v;v.key=r.wide();v.name=r.wide();if(r.flag())v.before=r.data(registry_limit(v.key,v.name));if(r.flag())v.after=r.data(registry_limit(v.key,v.name));j.registry.push_back(std::move(v));});
-    r.list(512,[&]{j.created_keys.push_back(r.wide());});r.end();validate_journal(j);return j;
+    r.list(registry_entry_limit,[&]{RegistryEdit v;v.key=r.wide();v.name=r.wide();if(r.flag())v.before=r.data(registry_limit(v.key,v.name));if(r.flag())v.after=r.data(registry_limit(v.key,v.name));j.registry.push_back(std::move(v));});
+    r.list(registry_entry_limit,[&]{j.created_keys.push_back(r.wide());});r.end();validate_journal(j);return j;
 }
 }
