@@ -1,5 +1,12 @@
 # Classic Photo Viewer UI — development
 
+## 0.2.5 Stable — 2026-12-20
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.5) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/f971c7113b1e36ea9a7a2f212b39cf43397bc3ac8c8f2da292424ba560d7df4b)
+
+Use PgUp and PgDn to turn pages in supported PDF, DjVu, EPS, PS, AI, XPS and OXPS previews, CBZ and CBR comics. Explorer reads the cover of a supported archive without decoding later pages. The document renderer is partial. Text, colors and complex artwork may differ.
+[Tests, performance and limitations](docs/P5_15_NATIVE_DOCUMENTS.md) · [Development roadmap](docs/ROADMAP_0.1.5-0.3.0.md)
+
 ## 0.2.4 Stable — 2026-12-20
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.4) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/4ba4a83488308315a463f4d065ba0aaca444bc2cc6a9966222e2787be43c7bd7)
