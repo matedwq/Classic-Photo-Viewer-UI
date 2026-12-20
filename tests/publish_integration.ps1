@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.1.9')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.2.0')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,9 +689,9 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Native vector graphics and animation updates for SVG, SVGZ, Windows metafiles, ANI, MNG, JNG, Lottie, dotLottie and TGS.'
-        'Explorer uses a first frame or renders vectors at thumbnail size. No scripts or external resources are loaded.'
-        'These are format subsets. See the release README for unsupported records, animation and font limitations.'
+        'New native sensor layouts include selected Phase One IIQ, Hasselblad FFF, Leaf MOS, Kodak DCR and KDC, Olympus ORI and Panasonic or Leica RAW files.'
+        'Expanded camera profiles, DNG corrections and faster seekable Explorer thumbnails. The viewer develops the supported sensor data at its recorded resolution.'
+        'Support depends on the camera and recording mode. Colours are approximate. See the release README for limitations and labelled preview fallback.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG filters and masks cover a subset. JPEG XR CMYK and arbitrary quantizer changes remain unsupported. Camera color rendering is approximate.'

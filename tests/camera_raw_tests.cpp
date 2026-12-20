@@ -23,6 +23,39 @@ template<class Test>void reject(Test test){
     throw std::runtime_error("Invalid camera sample accepted");
 }
 void synthetic(){
+    {
+        // Separate the logical end of the RAW from the bounded TIFF prefix.
+        constexpr unsigned w=3088,h=2310,end=512+w*h*3/2;
+        Bytes file(end);
+        auto put=[&](unsigned pos,unsigned value,unsigned n=4){
+            for(unsigned i=0;i<n;++i)file.at(pos+i)=std::uint8_t(value>>(8*i));
+        };
+        auto item=[&](unsigned pos,unsigned tag,unsigned value,unsigned type=4,unsigned n=1){
+            put(pos,tag,2);put(pos+2,type,2);put(pos+4,n);put(pos+8,value);
+        };
+        auto ascii=[&](unsigned pos,unsigned tag,unsigned offset,std::string_view value){
+            std::copy(value.begin(),value.end(),file.begin()+offset);
+            item(pos,tag,offset,2,unsigned(value.size()+1));
+        };
+        put(0,0x002a4949);put(4,8);put(8,7,2);
+        ascii(10,271,256,"EASTMAN KODAK COMPANY");
+        ascii(22,272,300,"KODAK P712 ZOOM DIGITAL CAMERA");
+        item(34,274,6,3);item(46,330,400);item(58,513,end);item(70,514,1000);
+        item(82,0xfe00,128);put(128,2,2);
+        item(130,0xfa13,w);item(142,0xfa14,h);
+        file[512]=0x12;file[513]=0x34;file[514]=0x56;
+        auto prefix=std::span(file).first(512);
+        auto range=camera_preview_range(prefix,end+1000);
+        check(range.format=="KDC"&&range.offset==end&&range.size==1000&&range.orientation==6,"Kodak preview index");
+        check(!camera_preview_range(prefix,end+999).size,"Preview exceeds stream");
+        item(70,514,0);
+        auto image=raw::unpack_camera(file);
+        check(image.samples.size()==w*h&&image.samples[0]==0x123&&image.samples[1]==0x456,"Kodak packed RAW");
+        file.pop_back();
+        reject([&]{(void)raw::unpack_camera(file);});
+        item(130,0xfa13,0xffffffff);
+        reject([&]{(void)raw::unpack_camera(file);});
+    }
     for(std::string_view header:{"IIRO","IIU","FUJIFILMCCD-RAW ","MM","II","0000ftypcrx "}){
         Bytes b(header.begin(),header.end());
         b.resize(128);
