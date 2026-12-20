@@ -29,7 +29,7 @@ read neighbouring files or play texture sequences.
 | VTF | Selected v7.x PC textures, including resource directories, BC blocks and uncompressed pixels |
 | BLP | BLP1 JPEG with separate BGRA planes, indexed BLP and BLP2 BC and BGRA data |
 | WAL, WAD | Quake II indexed WAL, selected Daikatana WAL and uncompressed WAD2/WAD3 textures |
-| Basis | ETC1S, UASTC LDR and selected 4×4 and 6×6 ASTC HDR slices |
+| Basis | ETC1S, UASTC LDR, native ASTC LDR and selected 4×4 and 6×6 ASTC HDR slices |
 
 Full display reads the base level. Explorer prefers the smallest stored
 mip level that covers the requested edge. A game artist may supply a

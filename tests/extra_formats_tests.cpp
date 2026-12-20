@@ -130,6 +130,12 @@ void texture_checks() {
     basis[103] = 224;
     basis[104] = 31;
     expect(basis, red);
+    basis[20] = 19;
+    astc.push_back(255);
+    std::copy_n(astc.begin() + 16, 16, basis.begin() + 100);
+    expect(basis, red);
+    put(basis, 86, 0);
+    reject(basis);
     V wal(185);
     wal[0] = 't';
     put(wal, 32, 8);

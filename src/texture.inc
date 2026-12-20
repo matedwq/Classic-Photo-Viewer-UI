@@ -640,7 +640,7 @@ void ktx(B b, Output &o, bool second) {
         return le(b, i);
     };
     U entry = 80 + 24 * mip, compression = le(b, 44);
-    check(!o.source || compression != 1);
+    check(!o.source || size_t(w) * h <= 16 * 1024 * 1024);
     auto data = o.payload(b, wide(entry), wide(entry + 8));
     auto keys = slice(b, le(b, 56), le(b, 60));
     U format = le(b, 12);
@@ -648,7 +648,19 @@ void ktx(B b, Output &o, bool second) {
     check(dfd.size() >= 16);
     if (compression == 1) {
         check(!format && dfd[12] == 163);
-        B g = slice(b, wide(64), wide(72));
+        // The shared codebooks are independent of the selected level.
+        // Retain both buffers while decoding the colour and alpha slices.
+        std::vector<byte> bookBuffer;
+        B g;
+        U offset = wide(64), size = wide(72);
+        if (o.source) {
+            check(size && size <= 8u * 1024 * 1024 && offset <= o.source->length &&
+                  size <= o.source->length - offset);
+            bookBuffer.resize(size);
+            o.source->read(o.source->context, offset, bookBuffer);
+            g = bookBuffer;
+        } else
+            g = slice(b, offset, size);
         size_t at = 20 + size_t(levels) * faces * layers * 20;
         auto desc = slice(g, 20 + size_t(mip) * faces * layers * 20, 20);
         auto section = [&](U off) {
@@ -689,7 +701,10 @@ void basis(B b, Output &o) {
     if (!o.init("Basis", w, h))
         return;
     U type = b[20];
-    check(type <= 3);
+    // Standalone Basis also carries unmodified ASTC LDR surfaces. Basis
+    // numbers the 10x5 and 10x6 footprints before 8x8, unlike Vulkan.
+    constexpr U astcIndex[] = {0, 1, 2, 3, 4, 5, 6, 8, 9, 7, 10, 11, 12, 13};
+    check(type <= 3 || (type >= 19 && type < 19 + std::size(astcIndex)));
     U best = 0;
     for (U i = 0; i < count; i++) {
         auto d = list.subspan(i * 23, 23);
@@ -704,9 +719,12 @@ void basis(B b, Output &o) {
     h = dim(h, d[3]);
     check(w == le(d, 5, 2) && h == le(d, 7, 2));
     auto payload = [&](B v) { return slice(b, le(v, 13), le(v, 17)); };
-    if (type)
-        surface(o, payload(d), w, h, type == 1 ? Codec{UASTC} : astcSize(type == 2 ? 0 : 4));
-    else {
+    if (type) {
+        auto encoding = type == 1 ? Codec{UASTC} : astcSize(type >= 19 ? astcIndex[type - 19] : type == 2 ? 0 : 4);
+        check(le(d, 9, 2) == (w + encoding.x - 1) / encoding.x &&
+              le(d, 11, 2) == (h + encoding.y - 1) / encoding.y);
+        surface(o, payload(d), w, h, encoding);
+    } else {
         BasisLZ books(le(b, 39, 2), le(b, 48, 2), slice(b, le(b, 41), le(b, 45, 3)),
                       slice(b, le(b, 50), le(b, 54, 3)), slice(b, le(b, 57), le(b, 61)));
         B alpha;
