@@ -754,7 +754,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         info.format=scene.info.format;info.path="native-raster";
         info.source_width=scene.info.width;info.source_height=scene.info.height;
         work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,
-            (info.format=="XCF"||info.format=="KRA"||info.format=="ORA")?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
+            (info.format=="XCF"||info.format=="KRA"||info.format=="ORA"||info.format=="DjVu")?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
         cancellation.check();image=scene.poster(edge);
     }else if(auto d=extra_info(bytes);!d.format.empty()){
         info.format=d.format;info.path="native-raster";

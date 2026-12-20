@@ -3,6 +3,7 @@
 #include "documents.hpp"
 #include "document_zip.hpp"
 #include "image_decode.hpp"
+#include "heif_raster.hpp"
 #include "j2k.hpp"
 #include "jpeg.hpp"
 #include "png.hpp"
@@ -289,7 +290,7 @@ static Matrix matrix(S t) {
 bool signature(B b) noexcept {
     auto s = view(b);
     return s.starts_with("%PDF-") || s.starts_with("%!") || s.starts_with("\305\320\323\306") ||
-           s.starts_with("Rar!\032\007") || s.starts_with("AT&TFORM");
+           s.starts_with("Rar!\032\007") || s.starts_with("AT&TFORM") || postscriptFragment(s);
 }
 Scene parse(B b) {
     S s = view(b);

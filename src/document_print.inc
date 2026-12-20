@@ -193,21 +193,101 @@ struct File {
         }
     }
     static Bytes data(const Object &o, size_t &budget) {
-        auto filter = fieldOf(o.dict, "/Filter");
-        if (filter.starts_with('[')) {
-            auto q = array(filter);
-            filter = token(q);
-            check(token(q).empty());
-        }
+        auto filters = fieldOf(o.dict, "/Filter");
+        if (filters.starts_with('['))
+            filters = array(filters);
         charge(budget, o.dict.size());
-        if (filter.empty()) {
-            charge(budget, o.stream.size());
+        charge(budget, o.stream.size());
+        if (filters.empty())
             return {o.stream.begin(), o.stream.end()};
+        Bytes storage;
+        B src = o.stream;
+        for (U depth = 0;; depth++) {
+            auto filter = token(filters);
+            if (filter.empty())
+                break;
+            check(depth < 4);
+            Bytes next;
+            size_t limit = std::min<size_t>(budget, 32u << 20);
+            auto put = [&](U byte) {
+                check(next.size() < limit);
+                next.push_back(uint8_t(byte));
+            };
+            if (filter == "/FlateDecode" || filter == "/Fl")
+                next = deflate::inflate_zlib_bounded(src, limit);
+            else if (filter == "/ASCIIHexDecode" || filter == "/AHx") {
+                int hi = -1;
+                for (char c : view(src)) {
+                    if (space(c))
+                        continue;
+                    if (c == '>')
+                        break;
+                    int v = hex(c);
+                    check(v >= 0);
+                    if (hi < 0)
+                        hi = v;
+                    else {
+                        put(16 * hi + v);
+                        hi = -1;
+                    }
+                }
+                if (hi >= 0)
+                    put(16 * hi);
+            } else if (filter == "/ASCII85Decode" || filter == "/A85") {
+                uint64_t block = 0;
+                U n = 0;
+                auto emit = [&] {
+                    check(n > 1);
+                    for (U k = n; k < 5; ++k)
+                        block = block * 85 + 84;
+                    check(block <= UINT32_MAX);
+                    for (U k = 0; k < n - 1; ++k)
+                        put(U(block >> (24 - k * 8)));
+                    block = 0;
+                    n = 0;
+                };
+                for (char c : view(src)) {
+                    if (space(c))
+                        continue;
+                    if (c == '~')
+                        break;
+                    if (c == 'z') {
+                        check(!n);
+                        n = 5;
+                        emit();
+                        continue;
+                    }
+                    check(c >= '!' && c <= 'u');
+                    block = block * 85 + U(c - '!');
+                    if (++n == 5)
+                        emit();
+                }
+                if (n)
+                    emit();
+            } else if (filter == "/RunLengthDecode" || filter == "/RL") {
+                size_t p = 0;
+                while (p < src.size()) {
+                    U cmd = src[p++];
+                    if (cmd == 128)
+                        break;
+                    if (cmd < 128) {
+                        for (auto v : slice(src, p, cmd + 1))
+                            put(v);
+                        p += cmd + 1;
+                    } else {
+                        check(p < src.size());
+                        for (U i = 0; i < 257 - cmd; i++)
+                            put(src[p]);
+                        ++p;
+                    }
+                }
+            } else
+                check(false);
+            charge(budget, next.size());
+            storage = std::move(next);
+            src = storage;
         }
-        check(filter == "/FlateDecode" || filter == "/Fl");
-        auto v = deflate::inflate_zlib_bounded(o.stream, std::min<size_t>(budget, 32u << 20));
-        charge(budget, v.size());
-        return v;
+        return storage;
     }
     explicit File(S s) {
         check(s.find("/Encrypt") == S::npos);
@@ -364,6 +444,35 @@ void Paint::paint(S input, S resources, State st, U depth) {
     std::vector<State> stack;
     std::vector<S> args;
     std::map<S, S> aliases;
+    // Only recognize definitions of a single drawing operator in the DSC prolog.
+    // Never submit the prolog itself to the page renderer.
+    if (!file && !resources.empty()) {
+        S prolog = resources.substr(0, 2u << 20);
+        for (U i = 0; i < 8192; ++i) {
+            auto off = prolog.find('/');
+            if (off == S::npos)
+                break;
+            prolog.remove_prefix(off + 1);
+            size_t len = 0;
+            while (len < prolog.size() && len < 40 && !delimiter(prolog[len]))
+                ++len;
+            auto key = prolog.substr(0, len);
+            prolog.remove_prefix(len);
+            trim(prolog);
+            if (!len || !prolog.starts_with('{'))
+                continue;
+            prolog.remove_prefix(1);
+            trim(prolog);
+            len = 0;
+            while (len < prolog.size() && len < 40 && !delimiter(prolog[len]))
+                ++len;
+            S op = prolog.substr(0, len);
+            prolog.remove_prefix(len);
+            trim(prolog);
+            if (len && prolog.starts_with('}'))
+                aliases[key] = op;
+        }
+    }
     Str path;
     double x = 0, y = 0;
     auto v = [&](size_t i) { return i <= args.size() ? num(args[args.size() - i]) : 0.; };
@@ -583,6 +692,19 @@ static Scene pdf(S data) {
     return scene;
 }
 } // namespace printing
+static bool postscriptFragment(S s) noexcept {
+    if (s.size() < 24 || !(s.starts_with("gsave") || s.starts_with("newpath") || s.starts_with("100 ") ||
+                           s.starts_with("300 ") || s.starts_with("%%") || s.starts_with('/')))
+        return false;
+    auto head = s.substr(0, 4096);
+    if (head.find("moveto") == S::npos && head.find("setlinewidth") == S::npos && head.find("setrgbcolor") == S::npos)
+        return false;
+    for (auto c : head)
+        if ((static_cast<unsigned char>(c) < 32 && c != '\n' && c != '\r' && c != '\t') ||
+            static_cast<unsigned char>(c) > 126)
+            return false;
+    return head.find("showpage") != S::npos || head.find("lineto") != S::npos || head.find("stroke") != S::npos;
+}
 static Scene printDocument(B b) {
     using namespace printing;
     if (b[0] == 197)
@@ -590,7 +712,7 @@ static Scene printDocument(B b) {
     S s = view(b);
     if (s.starts_with("%PDF-"))
         return pdf(s);
-    check(s.starts_with("%!"));
+    check(s.starts_with("%!") || postscriptFragment(s));
     S label = s.find("Adobe Illustrator") != S::npos ? "AI" : s.substr(0, 256).find("EPSF") != S::npos ? "EPS" : "PS";
     Sheet sheet;
     auto box = s.find("%%BoundingBox:");
@@ -605,8 +727,11 @@ static Scene printDocument(B b) {
         }
     }
     auto begin = s.find("%%EndProlog");
-    if (begin != S::npos)
+    S prolog;
+    if (begin != S::npos) {
+        prolog = s.substr(0, begin);
         s.remove_prefix(begin);
+    }
     std::vector<S> sheets;
     size_t pos = 0;
     for (;;) {
@@ -622,10 +747,10 @@ static Scene printDocument(B b) {
     Scene scene{geometry(label, sheet)};
     scene.preview = true;
     scene.pages = U(sheets.size());
-    scene.draw = [sheet, sheets = std::move(sheets), info = scene.info](U i, U edge) {
+    scene.draw = [sheet, prolog, sheets = std::move(sheets), info = scene.info](U i, U edge) {
         Page out(info.width, info.height, edge);
         Paint p{out, nullptr};
-        p.paint(sheets.at(i), {}, initial(sheet));
+        p.paint(sheets.at(i), prolog, initial(sheet));
         return out.finish();
     };
     return scene;

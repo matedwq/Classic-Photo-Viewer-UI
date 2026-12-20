@@ -51,13 +51,23 @@ V package(const std::vector<std::pair<std::string, V>> &files) {
     return b;
 }
 void document_checks() {
+    // A constant grayscale IW44 background at half resolution, rotated clockwise.
+    auto page = text("AT&TFORM");
+    page.insert(page.end(),
+                {0,  0, 0,  40, 'D', 'J', 'V', 'U', 'I', 'N', 'F', 'O', 0, 0,  0,   10, 0, 16, 0, 10, 24, 0,
+                 44, 1, 22, 5,  'B', 'G', '4', '4', 0,   0,   0,   10,  0, 10, 129, 2,  0, 8,  0, 5,  0,  255});
+    auto scan = cpv::decode_image(page);
+    auto icon = cpv::decode_thumbnail(page, 8).bitmap;
+    if (scan.width != 10 || scan.height != 16 || icon.width != 5 || icon.height != 8 || scan.pixels[0] != 127 ||
+        scan.pixels[3] != 255 || icon.pixels[0] != 127)
+        throw std::runtime_error("DjVu page orientation or background");
     auto pdf = text(R"(%PDF-1.5
 1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
 2 0 obj <</Type/Pages/Kids[3 0 R 4 0 R]/MediaBox[0 0 8 5]>>endobj
 3 0 obj <</Type/Page/Contents 5 0 R>>endobj
 4 0 obj <</Type/Page/Contents 6 0 R>>endobj
-5 0 obj <<>>stream
-1 0 0 rg 0 0 8 5 re f
+5 0 obj <</Filter /ASCIIHexDecode>>stream
+312030203020726720302030203820352072652066>
 endstream
 endobj
 6 0 obj <<>>stream
@@ -76,8 +86,8 @@ endobj
         throw std::runtime_error("Document playback");
     verify(p.image(), 16, 10, 2);
     verify(p.page(1), 16, 10, 0);
-    verify(cpv::decode_image(
-               text("%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 8 5\n1 0 0 setrgbcolor 0 0 8 5 rectfill\n")),
+    verify(cpv::decode_image(text("%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 8 5\n/box {rectfill} bind "
+                                  "def\n%%EndProlog\n1 0 0 setrgbcolor 0 0 8 5 box\n")),
            16, 10, 2);
     auto x = package(
         {{"[Content_Types].xml", text("<Types/>")},
@@ -330,7 +340,7 @@ void texture_checks() {
 } // namespace
 int main() {
     document_checks();
-        texture_checks();
+    texture_checks();
     // WBMP pads each row. OTB packs across row boundaries with inverted polarity.
     const V bw{0,0,0,255,255,255,255,255,255,255,255,255,0,0,0,255};
     expect({0,0,2,2,64,128},bw);

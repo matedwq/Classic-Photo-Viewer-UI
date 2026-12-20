@@ -139,7 +139,11 @@ static Image background(const Layer &l, U edge) {
                 channels[2].decode(code);
             }
         }
-        check(code.bit + 32 >= code.input.size() * 8);
+        if (code.bit + 32 < code.input.size() * 8) {
+            // Short progressive chunks may terminate in a run of set padding bits.
+            auto tail = code.input.subspan((code.bit + 7) / 8);
+            check(std::all_of(tail.begin(), tail.end(), [](uint8_t v) { return v == 255; }));
+        }
     }
     check(step > 0);
     U scale = 1;

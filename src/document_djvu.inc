@@ -52,8 +52,8 @@ struct ZP {
         shift();
         return mps;
     }
-    bool raw() {
-        U z = 32768 + ((a * 3) >> 3);
+    bool raw(bool uniform = false) {
+        U z = 32768 + (uniform ? (a >> 1) : ((a * 3) >> 3));
         bool v = c < z;
         if (v) {
             a += 65536 - z;
@@ -64,6 +64,104 @@ struct ZP {
         return v;
     }
 };
+// BZZ for the foreground palette. The expected number of bytes comes
+// from the number of placements, never from an unbounded block length.
+static Bytes indices(B packed, size_t expected) {
+    ZP code(packed);
+    uint8_t ctx[262]{};
+    Bytes output;
+    while (output.size() < expected) {
+        U n = 0;
+        for (int i = 0; i < 24; i++)
+            n = n * 2 + code.raw(true);
+        check(n > 1 && n - 1 <= expected - output.size());
+        U shift = code.raw(true) ? (code.raw(true) ? 2 : 1) : 0;
+        U last = 3, add = 4, freq[4]{}, count[256]{}, marker = n;
+        uint8_t order[256];
+        std::iota(order, order + 256, 0);
+        std::vector<U> row(n);
+        for (U i = 0; i < n; i++) {
+            U c = std::min(2u, last);
+            if (code.read(ctx[c]))
+                last = 0;
+            else if (code.read(ctx[c + 3]))
+                last = 1;
+            else {
+                last = 256;
+                for (U base = 2; base < 256; base *= 2)
+                    if (code.read(ctx[4 + base])) {
+                        U node = 1;
+                        while (node < base)
+                            node = node * 2 + code.read(ctx[4 + base + node]);
+                        last = node;
+                        break;
+                    }
+            }
+            if (last == 256) {
+                check(marker == n);
+                marker = i;
+                continue;
+            }
+            uint8_t ch = order[last];
+            row[i] = (U(ch) << 24) | count[ch]++;
+            add += add >> shift;
+            if (add > 0x10000000) {
+                add >>= 24;
+                for (auto &f : freq)
+                    f >>= 24;
+            }
+            U rank = add + (last < 4 ? freq[last] : 0), at = std::min(3u, last);
+            while (at && rank >= freq[at - 1]) {
+                freq[at] = freq[at - 1];
+                --at;
+            }
+            freq[at] = rank;
+            std::memmove(order + at + 1, order + at, last - at);
+            order[at] = ch;
+        }
+        check(marker < n);
+        U start = 1;
+        for (auto &total : count) {
+            U next = start + total;
+            total = start;
+            start = next;
+        }
+        size_t end = output.size() + n - 1;
+        output.resize(end);
+        U at = 0;
+        for (U i = 1; i < n; i++) {
+            check(at < n && at != marker);
+            U r = row[at], ch = r >> 24;
+            output[end - i] = uint8_t(ch);
+            at = count[ch] + (r & 0xffffff);
+        }
+        check(at == marker);
+    }
+    return output;
+}
+struct Palette {
+    B colors;
+    Bytes paint;
+    size_t blit = 0;
+    void load(B b) {
+        if (b.size() < 3 || b[0] != 128)
+            return;
+        U count = be(b, 1, 2);
+        if (!count || count > 255)
+            return;
+        colors = slice(b, 3, 3 * count);
+        auto p = 3 + colors.size();
+        U n = be(b, p, 3);
+        check(n && n <= 200000);
+        auto data = indices(b.subspan(p + 3), 2 * n);
+        paint.reserve(n);
+        for (U j = 0; j < n; j++) {
+            U value = be(data, j * 2, 2);
+            check(value < count);
+            paint.push_back(uint8_t(value + 1));
+        }
+    }
+};
 struct Symbol {
     int w = 0, h = 0;
     Bytes mask;
@@ -71,6 +169,7 @@ struct Symbol {
 };
 struct JB2 {
     ZP code;
+    Palette palette;
     struct Node {
         U links[2]{};
         uint8_t ctx = 0;
@@ -166,9 +265,15 @@ struct JB2 {
             check(std::abs(x) < 1000000 && std::abs(y) < 1000000);
             right = x + s.w - 1;
         }
+        uint8_t paint = 1;
+        if (!palette.paint.empty()) {
+            check(palette.blit < palette.paint.size());
+            paint = palette.paint[palette.blit++];
+        }
         for (int j = std::max(0, -y); j < std::min(s.h, target.h - y); ++j)
             for (int i = std::max(0, -x); i < std::min(s.w, target.w - x); ++i)
-                target.mask[size_t(j + y) * target.w + (x + i)] |= s.mask[size_t(j) * s.w + i];
+                if (s.mask[size_t(j) * s.w + i])
+                    target.mask[size_t(j + y) * target.w + (x + i)] = paint;
     }
     void decode(Symbol &out, std::vector<Symbol> &lib, size_t &work) {
         int kind = number(0, 0, 11);
@@ -213,6 +318,23 @@ struct JB2 {
                 place(out, s, kind == 8, work);
             if (kind == 1 || kind == 2 || kind == 4 || kind == 5) {
                 check(lib.size() < 65536);
+                int x0 = s.w, x1 = -1, y0 = s.h, y1 = -1;
+                for (int y = 0; y < s.h; ++y)
+                    for (int x = 0; x < s.w; ++x)
+                        if (s.pixel(x, y)) {
+                            x0 = std::min(x0, x);
+                            x1 = std::max(x1, x);
+                            y0 = std::min(y0, y);
+                            y1 = std::max(y1, y);
+                        }
+                if (x0 > 0 || x1 != s.w - 1 || y0 > 0 || y1 != s.h - 1) {
+                    int w = std::max(0, x1 - x0 + 1), h = std::max(0, y1 - y0 + 1);
+                    for (int y = 0; y < h; ++y)
+                        std::memmove(s.mask.data() + y * w, s.mask.data() + (y0 + y) * s.w + x0, w);
+                    s.mask.resize(w * h);
+                    s.w = w;
+                    s.h = h;
+                }
                 lib.push_back(std::move(s));
             }
         }
@@ -220,7 +342,8 @@ struct JB2 {
     }
 };
 struct Layer {
-    B mask, dict, jpeg, fax, front;
+    B mask, dict, jpeg, fax, front, palette;
+    uint8_t turns = 0;
     std::vector<B> color, ink;
     U w = 0, h = 0;
 };
@@ -236,13 +359,56 @@ template <class F> static void chunks(B b, F f) {
     }
 }
 static Image background(const Layer &l, U edge);
+// Center the foreground and background samples on the output pixel grid.
+// Precompute horizontal weights once per page instead of dividing per channel.
+struct Plane {
+    struct Weight {
+        U a, b, t;
+    };
+    const Image &im;
+    std::vector<Weight> cols, rows;
+    static std::vector<Weight> weights(U src, U dst) {
+        std::vector<Weight> result;
+        if (!src)
+            return result;
+        result.reserve(dst);
+        for (U i = 0; i < dst; i++) {
+            auto v = std::max(uint64_t(128), uint64_t(2 * i + 1) * src * 128 / dst) - 128;
+            U a = U(v >> 8);
+            result.push_back({a, std::min(a + 1, src - 1), U(v & 255)});
+        }
+        return result;
+    }
+    Plane(const Image &image, U w, U h) : im(image), cols(weights(im.width, w)), rows(weights(im.height, h)) {}
+    U at(U x, U y, U c) const {
+        auto u = cols[x], v = rows[y];
+        auto line = [&](U j) {
+            auto p = im.pixels.data() + size_t(j) * im.width * 4 + c;
+            return p[u.a * 4] * (256 - u.t) + p[u.b * 4] * u.t;
+        };
+        return ((256 - v.t) * line(v.a) + v.t * line(v.b) + 32768) >> 16;
+    }
+};
 static Image render(const Layer &l, U edge) {
-    if (l.mask.empty() && l.fax.empty())
-        return background(l, edge);
+    if (l.mask.empty() && l.fax.empty()) {
+        auto paper = background(l, edge);
+        if ((paper.width == l.w && paper.height == l.h) || (edge && std::max(paper.width, paper.height) >= edge))
+            return paper;
+        U scale = edge ? std::max(1u, std::max(l.w, l.h) / edge) : 1;
+        U w = (l.w + scale - 1) / scale, h = (l.h + scale - 1) / scale;
+        Plane src(paper, w, h);
+        Image im{w, h, Bytes(size_t(w) * h * 4, 255)};
+        for (U y = 0; y < h; y++)
+            for (U x = 0; x < w; x++)
+                for (U c = 0; c < 3; c++)
+                    im.pixels[(size_t(y) * w + x) * 4 + c] = uint8_t(src.at(x, y, c));
+        return im;
+    }
     size_t work = 96u << 20;
     Symbol target{int(l.w), int(l.h), Bytes(size_t(l.w) * l.h)};
     std::vector<Symbol> lib;
-    if (!l.dict.empty()) {
+    Palette palette;
+    if (!l.dict.empty() && !l.mask.empty() && JB2(l.mask).number(0, 0, 11) == 9) {
         Symbol empty;
         JB2(l.dict).decode(empty, lib, work);
     }
@@ -254,8 +420,14 @@ static Image render(const Layer &l, U edge) {
             for (U x = 0; x < l.w; x++)
                 target.mask[size_t(l.h - 1 - j) * l.w + x] =
                     uint8_t(((bits[size_t(j) * ((l.w + 7) / 8) + x / 8] >> (7 - x % 8)) & 1) ^ b[3]);
-    } else
-        JB2(l.mask).decode(target, lib, work);
+    } else {
+        JB2 decoder(l.mask);
+        decoder.palette.load(l.palette);
+        decoder.decode(target, lib, work);
+        palette = std::move(decoder.palette);
+        check(palette.blit == palette.paint.size());
+        lib.clear();
+    }
     Image paper, ink;
     if (!l.color.empty() || !l.jpeg.empty())
         paper = background(l, edge);
@@ -268,24 +440,38 @@ static Image render(const Layer &l, U edge) {
     U scale = edge ? std::max(1u, std::max(l.w, l.h) / edge) : 1;
     U w = (l.w + scale - 1) / scale, h = (l.h + scale - 1) / scale;
     Image im{w, h, Bytes(size_t(w) * h * 4, 255)};
+    if (palette.colors.empty() && !paper.width && !ink.width && scale == 1) {
+        for (U y = 0; y < h; y++) {
+            auto row = target.mask.data() + size_t(h - 1 - y) * w;
+            auto dst = im.pixels.data() + size_t(y) * w * 4;
+            for (U x = 0; x < w; ++x)
+                dst[4 * x] = dst[4 * x + 1] = dst[4 * x + 2] = uint8_t(row[x] - 1);
+        }
+        return im;
+    }
+    Plane bg(paper, w, h), fg(ink, w, h);
     for (U y = 0; y < h; y++)
         for (U x = 0; x < w; x++) {
-            U black = 0, area = 0;
+            U black = 0, area = 0, pigment[3]{};
             for (U j = y * scale; j < std::min(l.h, (y + 1) * scale); ++j) {
                 auto row = target.mask.data() + size_t(l.h - j - 1) * l.w;
                 U end = std::min(l.w, (x + 1) * scale);
-                black += std::accumulate(row + x * scale, row + end, 0u);
+                if (palette.colors.empty())
+                    black += std::accumulate(row + x * scale, row + end, 0u);
+                else
+                    for (U k = x * scale; k < end; ++k)
+                        if (row[k]) {
+                            ++black;
+                            for (U c = 0; c < 3; ++c)
+                                pigment[c] += palette.colors[(row[k] - 1) * 3 + c];
+                        }
                 area += end - x * scale;
             }
-            auto sample = [&](const Image &src, U c, U empty) -> uint64_t {
-                if (!src.width)
-                    return empty;
-                return src
-                    .pixels[(size_t(uint64_t(y) * src.height / h) * src.width + uint64_t(x) * src.width / w) * 4 + c];
-            };
             for (U c = 0; c < 3; ++c)
-                im.pixels[(size_t(y) * w + x) * 4 + c] =
-                    uint8_t((sample(ink, c, 0) * black + sample(paper, c, 255) * (area - black) + area / 2) / area);
+                im.pixels[(size_t(y) * w + x) * 4 + c] = uint8_t(
+                    (pigment[c] + (black && ink.width ? uint64_t(fg.at(x, y, c)) * black : 0) +
+                     uint64_t(area - black) * (area != black && paper.width ? bg.at(x, y, c) : 255) + area / 2) /
+                    area);
         }
     return im;
 }
@@ -304,10 +490,16 @@ static Scene djvu(B b) {
             if (tag == "INFO") {
                 l.w = be(p, 0, 2);
                 l.h = be(p, 2, 2);
+                U flags = p.size() >= 10 ? p[9] & 7 : 1;
+                l.turns = flags == 6 ? 1 : flags == 2 ? 2 : flags == 5 ? 3 : 0;
             }
             if (tag == "Sjbz")
                 l.mask = p;
-            if (tag == "INCL")
+            if (tag == "FGbz")
+                l.palette = p;
+            if (tag == "Djbz")
+                l.dict = p;
+            if (tag == "INCL" && l.dict.empty())
                 l.dict = dict;
             if (tag == "BGjp")
                 l.jpeg = p;
@@ -325,7 +517,10 @@ static Scene djvu(B b) {
                 l.color.push_back(p);
             }
         });
-        dimensions(l.w, l.h);
+        if (l.color.empty() && l.jpeg.empty() && l.front.empty() && l.ink.empty() && !(l.turns & 1))
+            check(l.w && l.h && uint64_t(l.w) * l.h <= 40u * 1024 * 1024);
+        else
+            dimensions(l.w, l.h);
         list.push_back(std::move(l));
     };
     if (form == "DJVM")
@@ -345,8 +540,16 @@ static Scene djvu(B b) {
         add(data);
     check(!list.empty());
     Scene s{{"DjVu", list.front().w, list.front().h}};
+    if (list.front().turns & 1)
+        std::swap(s.info.width, s.info.height);
     s.pages = U(list.size());
     s.preview = true;
-    s.draw = [list = std::move(list)](U i, U edge) { return render(list.at(i), edge); };
+    s.draw = [list = std::move(list)](U i, U edge) {
+        auto &l = list.at(i);
+        auto im = render(l, edge);
+        if (l.turns)
+            return heif_rotate(std::move(im), {l.turns});
+        return im;
+    };
     return s;
 }
