@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — development
 
+## 0.2.4 Stable — 2026-12-20
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.4) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/4ba4a83488308315a463f4d065ba0aaca444bc2cc6a9966222e2787be43c7bd7)
+
+Open selected BPG, FLIF, JPEG-LS, JPEG XS, JPX, JPM and MJ2 images, as well as QuickDraw, IFF bitmaps, Photo CD, FlashPix, MacPaint, WBMP and Nokia OTA files.
+Explorer can read smaller Photo CD levels directly. FLIF support is experimental. JPEG AI is deferred.
+[Tests, performance and limitations](docs/P5_14_NATIVE_LEGACY.md) · [Development roadmap](docs/ROADMAP_0.1.5-0.3.0.md)
+
 ## 0.2.3 Stable — 2026-12-20
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.3) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/dd233b78e68988ec2ed8df68ad5e7f0d487c4100739960f2081a59ef3dbbf492)

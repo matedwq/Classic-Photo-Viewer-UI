@@ -1,52 +1,52 @@
 {
   "schema": 1,
-  "stage": "P5.13",
-  "version": "0.2.3",
+  "stage": "P5.14",
+  "version": "0.2.4",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.2.2",
-    "stable_commit": "fb10cffcc756ece80f1477575f5ca1a434e7946a44536e9c1b71a6d485231813",
-    "full_run": 50619641565,
-    "publication_run": 50627963519
+    "version": "0.2.3",
+    "stable_commit": "dd233b78e68988ec2ed8df68ad5e7f0d487c4100739960f2081a59ef3dbbf492",
+    "full_run": 50632485180,
+    "publication_run": 50642958939
   },
-  "scope": "Native GPU and game textures, BC6H, Basis and seekable mip thumbnails",
-  "focused_revision": "28e82aa9a4037ce933ee48fd8cdb4d4029bb17bfe32f8d140e8fa6ffd8430276",
-  "focused_run": 50632485264,
+  "scope": "Native JPEG family, motion and legacy image readers and seekable Photo CD thumbnails",
+  "focused_revision": "d221f334e3338451c7c7c7728a095ea9d1cbe5d616feb3c5c3a050b7c1ef95f2",
+  "focused_run": 50646407601,
   "focused_status": "PASS",
-  "upgrade_run": 50632485263,
-  "full_revision": "28e82aa9a4037ce933ee48fd8cdb4d4029bb17bfe32f8d140e8fa6ffd8430276",
-  "full_run": 50632485180,
-  "independent_audit_run": 50642816350,
-  "publication_run": 50642958939,
-  "stable_commit": "dd233b78e68988ec2ed8df68ad5e7f0d487c4100739960f2081a59ef3dbbf492",
-  "stable_tree": "56b7268084269a6b8eeab42eb4e9b26e4325cc8d09c26cab9719579bdcaa7a1f",
-  "source_manifest_sha256": "eb8a082472e4384d1c068f2a7612061a6dea1e470e5f6dae8ee2f84972ae0a66",
-  "source_files": 405,
+  "upgrade_run": 50646407608,
+  "full_revision": "d221f334e3338451c7c7c7728a095ea9d1cbe5d616feb3c5c3a050b7c1ef95f2",
+  "full_run": 50646407631,
+  "independent_audit_run": 50654570199,
+  "publication_run": 50654726849,
+  "stable_commit": "4ba4a83488308315a463f4d065ba0aaca444bc2cc6a9966222e2787be43c7bd7",
+  "stable_tree": "4b67e0a5ac42b21c0a406d171540623ca5f58834b13718d946cc2bd042f627b1",
+  "source_manifest_sha256": "f4fb7afeec59f650f55a3995f38edeb44fa7e8306950e4ce7501e2d3dc3dff31",
+  "source_files": 413,
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.2.3-windows-x64.dll",
-      "bytes": 3123712,
-      "sha256": "52f122f72a49061ca0060729879902dfba5267019acf8f12e11f08a671ea1bf6"
+      "name": "ClassicPhotoThumbnail-0.2.4-windows-x64.dll",
+      "bytes": 3210752,
+      "sha256": "31e13d652516c9b99de551b0d2f1b1d47617ad1385dbba36e0c9ad65d5e5ba42"
     },
     {
-      "name": "ClassicPhotoViewer-0.2.3-source.zip",
-      "bytes": 1252757,
-      "sha256": "0136861742d97d8a8c6a9c7af8e8af587bf170133310b83c3983f97e7a5acecb"
+      "name": "ClassicPhotoViewer-0.2.4-source.zip",
+      "bytes": 1276845,
+      "sha256": "a07879f7aa4cab8f1a46e47fc81255da1ffe9778e46661a5976b903e439040d8"
     },
     {
-      "name": "ClassicPhotoViewer-0.2.3-windows-x64.exe",
-      "bytes": 4820480,
-      "sha256": "d3781d090188d717cbef380817b825ca79d4aa30d13f59a62de8f4f09cd1f283"
+      "name": "ClassicPhotoViewer-0.2.4-windows-x64.exe",
+      "bytes": 4910592,
+      "sha256": "a92101e747909b1f5e4a275730479bca93c257c05e6605d9924fae9e58d6de37"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 9420288,
-      "sha256": "2f1c303908608a3259f333c94395447a9a30b209ebc7b3c7e5a40edc69e13515"
+      "bytes": 9603584,
+      "sha256": "78c73364a8a3a05b0a9c3cb2b7cde2dd4fea6270abbb7c957a503b622240d828"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 413,
-      "sha256": "43e05ba1d5c7e32abb61044ab651d41e0e7297158b4a6bbcb7b7ece879f543eb"
+      "sha256": "6ae9f79a69d9425c1de70a11e68b045a647f0d510375a04e4844b9af81430b33"
     }
   ],
   "jpeg_padding": {
@@ -203,70 +203,70 @@
       "originals": 164,
       "displayed": 162,
       "thumbnails": 163,
-      "display_median_us": 61.0,
-      "display_p90_us": 624,
-      "thumbnail_median_us": 152,
-      "thumbnail_p90_us": 727
+      "display_median_us": 68.0,
+      "display_p90_us": 516,
+      "thumbnail_median_us": 162,
+      "thumbnail_p90_us": 778
     },
     "psb": {
       "files": 150,
       "originals": 50,
       "displayed": 150,
       "thumbnails": 150,
-      "display_median_us": 1256.5,
-      "display_p90_us": 3930,
-      "thumbnail_median_us": 1678.5,
-      "thumbnail_p90_us": 3792
+      "display_median_us": 1324.0,
+      "display_p90_us": 4520,
+      "thumbnail_median_us": 1863.0,
+      "thumbnail_p90_us": 4219
     },
     "exr": {
       "files": 252,
       "originals": 252,
       "displayed": 230,
       "thumbnails": 230,
-      "display_median_us": 2092.0,
-      "display_p90_us": 12173,
-      "thumbnail_median_us": 629.0,
-      "thumbnail_p90_us": 12997
+      "display_median_us": 1959.0,
+      "display_p90_us": 12618,
+      "thumbnail_median_us": 686.0,
+      "thumbnail_p90_us": 13380
     },
     "hdr": {
       "files": 115,
       "originals": 115,
       "displayed": 115,
       "thumbnails": 115,
-      "display_median_us": 3480,
-      "display_p90_us": 4876,
-      "thumbnail_median_us": 1648,
-      "thumbnail_p90_us": 2118
+      "display_median_us": 3460,
+      "display_p90_us": 4810,
+      "thumbnail_median_us": 1657,
+      "thumbnail_p90_us": 2305
     },
     "tga": {
       "files": 169,
       "originals": 69,
       "displayed": 167,
       "thumbnails": 167,
-      "display_median_us": 655,
-      "display_p90_us": 1375,
-      "thumbnail_median_us": 1188,
-      "thumbnail_p90_us": 1992
+      "display_median_us": 651,
+      "display_p90_us": 1257,
+      "thumbnail_median_us": 1178,
+      "thumbnail_p90_us": 1925
     },
     "dpx": {
       "files": 113,
       "originals": 13,
       "displayed": 109,
       "thumbnails": 109,
-      "display_median_us": 950,
-      "display_p90_us": 1855,
-      "thumbnail_median_us": 1538,
-      "thumbnail_p90_us": 2966
+      "display_median_us": 911,
+      "display_p90_us": 1617,
+      "thumbnail_median_us": 1522,
+      "thumbnail_p90_us": 2376
     },
     "cin": {
       "files": 108,
       "originals": 8,
       "displayed": 105,
       "thumbnails": 105,
-      "display_median_us": 2085,
-      "display_p90_us": 2593,
-      "thumbnail_median_us": 1342,
-      "thumbnail_p90_us": 1833
+      "display_median_us": 2021,
+      "display_p90_us": 2431,
+      "thumbnail_median_us": 1333,
+      "thumbnail_p90_us": 1882
     }
   },
   "sensor_replay": {
@@ -299,90 +299,139 @@
   "synthetic_avif_animations": 313,
   "native_benchmarks": {
     "rounds": 6,
-    "dds": {
-      "samples": 115,
-      "matched_display": 73,
-      "authored_mips": 22,
+    "pcd": {
+      "samples": 30,
+      "matched_display": 26,
+      "stored_levels": 26,
       "display_us": {
-        "before": 49677.0,
-        "after": 23524.5,
-        "reduction": 52.6
+        "before": 46301.5,
+        "after": 48382.5,
+        "reduction": -4.5
       },
       "thumbnail_us": {
-        "before": 93418.5,
-        "after": 12603.5,
-        "reduction": 86.5
+        "before": 96170.0,
+        "after": 26510.5,
+        "reduction": 72.4
       },
       "read_bytes": {
-        "before": 13685312.0,
-        "after": 3750172.0,
-        "reduction": 72.6
+        "before": 109306272.0,
+        "after": 3940768.0,
+        "reduction": 96.4
+      }
+    },
+    "prior_release": {
+      "thumbnail": {
+        "files": 395,
+        "before": 2344711.5,
+        "after": 2200973.5,
+        "reduction": 6.1
+      },
+      "display": {
+        "files": 290,
+        "before": 2999667.5,
+        "after": 2950139.0,
+        "reduction": 1.7
       }
     }
   },
   "documents": {
     "unchanged": 514
   },
-  "textures": {
+  "legacy": {
     "all": {
-      "displayed": 794,
-      "files": 877,
-      "thumbnails": 794
+      "displayed": 298,
+      "files": 441,
+      "thumbnails": 298
     },
-    "astc": {
-      "displayed": 78,
-      "files": 100,
-      "thumbnails": 78
+    "bpg": {
+      "displayed": 24,
+      "files": 24,
+      "thumbnails": 24
     },
-    "basis": {
-      "displayed": 52,
-      "files": 87,
-      "thumbnails": 52
-    },
-    "blp": {
-      "displayed": 100,
-      "files": 100,
-      "thumbnails": 100
-    },
-    "dds": {
-      "displayed": 111,
-      "files": 115,
-      "thumbnails": 111
-    },
-    "ktx": {
-      "displayed": 100,
-      "files": 104,
-      "thumbnails": 100
-    },
-    "ktx2": {
-      "displayed": 93,
-      "files": 104,
-      "thumbnails": 93
-    },
-    "pkm": {
-      "displayed": 33,
-      "files": 33,
-      "thumbnails": 33
-    },
-    "pvr": {
-      "displayed": 98,
-      "files": 104,
-      "thumbnails": 98
-    },
-    "vtf": {
-      "displayed": 104,
-      "files": 104,
-      "thumbnails": 104
-    },
-    "wad": {
-      "displayed": 14,
+    "flif": {
+      "displayed": 1,
       "files": 15,
+      "thumbnails": 1
+    },
+    "fpx": {
+      "displayed": 44,
+      "files": 47,
+      "thumbnails": 44
+    },
+    "iff": {
+      "displayed": 63,
+      "files": 100,
+      "thumbnails": 63
+    },
+    "ilbm": {
+      "displayed": 23,
+      "files": 27,
+      "thumbnails": 23
+    },
+    "jls": {
+      "displayed": 21,
+      "files": 29,
+      "thumbnails": 21
+    },
+    "jpf": {
+      "displayed": 3,
+      "files": 3,
+      "thumbnails": 3
+    },
+    "jpm": {
+      "displayed": 1,
+      "files": 2,
+      "thumbnails": 1
+    },
+    "jpx": {
+      "displayed": 1,
+      "files": 2,
+      "thumbnails": 1
+    },
+    "jxs": {
+      "displayed": 6,
+      "files": 7,
+      "thumbnails": 6
+    },
+    "lbm": {
+      "displayed": 4,
+      "files": 4,
+      "thumbnails": 4
+    },
+    "mac": {
+      "displayed": 12,
+      "files": 14,
+      "thumbnails": 12
+    },
+    "mj2": {
+      "displayed": 1,
+      "files": 2,
+      "thumbnails": 1
+    },
+    "otb": {
+      "displayed": 0,
+      "files": 1,
+      "thumbnails": 0
+    },
+    "pcd": {
+      "displayed": 26,
+      "files": 30,
+      "thumbnails": 26
+    },
+    "pct": {
+      "displayed": 14,
+      "files": 18,
       "thumbnails": 14
     },
-    "wal": {
-      "displayed": 11,
-      "files": 11,
-      "thumbnails": 11
+    "pict": {
+      "displayed": 22,
+      "files": 64,
+      "thumbnails": 22
+    },
+    "wbmp": {
+      "displayed": 32,
+      "files": 52,
+      "thumbnails": 32
     }
   },
   "jpeg_coding": {
@@ -409,19 +458,23 @@
   },
   "vector_animation": {
     "tested": 1689,
-    "unchanged": 1689,
+    "outcomes_matched": 1689,
+    "rejection_text_changed": 1,
     "frames": 76479
   },
   "camera_survey": {
     "files": 454,
     "unchanged": 454
   },
-  "texture_checks": {
-    "sanitized": 877,
-    "stream_snapshot_matches": 877,
-    "bc6h_blocks": 114688,
-    "astc_ldr": 84,
-    "hdr_film_unchanged": 588
+  "legacy_checks": {
+    "sanitized": 441,
+    "stream_snapshot_matches": 441,
+    "textures_unchanged": 877,
+    "hdr_film_unchanged": 588,
+    "mj2_exact_frames": 200,
+    "jpeg_ls_exact": 21,
+    "jpeg_xs_exact": 6,
+    "jpeg2000_within_one": 6
   },
   "heif_checks": {
     "survey": 187,
