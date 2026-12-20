@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.2.3
+# Classic Photo Viewer UI 0.2.4
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,36 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.2.4
+
+There are now 146 selectable extensions. The **Additional image formats**
+group, Explorer thumbnails, Properties and the viewer use the same native
+readers. Upgrading preserves the existing choices. Check the new extensions
+in Setup to enable their associations.
+
+- JPEG-LS supports regular and run coding, lossless and near-lossless
+  samples and selected HP color transforms. JPEG XS accepts selected
+  single-column, full-sampling, short-packet 5/3 streams.
+- The first supported JPEG 2000 codestream can be shown in JPX/JPF.
+  JPM shows a main color image and can use a matching overview for
+  thumbnails. These readers do not composite multiple layers, page
+  objects or text. Embedded RGB profile tags do not apply a color transform.
+  MJ2/MJP2 can play supported independently coded JPEG 2000 video tracks.
+  The shell decodes only the poster frame.
+- BPG supports selected HEVC stills, including alpha, and the first
+  picture of supported animations. FLIF is experimental and limited to
+  selected non-interlaced 8-bit grayscale and RGB stills. Interlaced FLIF
+  and FLIF animation are unsupported. JPEG AI is deferred.
+- Photo CD reads the rotated 768 by 512 Base image. Smaller thumbnails
+  seek directly to Base/4 or Base/16. Higher residual layers are not
+  reconstructed. FlashPix reads supported tiled resolutions and JPEG
+  tables without running an external OLE handler.
+- QuickDraw PICT/PCT shows the first supported raster record. It cannot
+  reproduce arbitrary vector, text or mixed drawings. IFF supports bitmap
+  forms including ILBM, PBM, ByteRun1, HAM and Extra Half-Brite. Other IFF
+  media types are outside this reader. MacPaint, type 0 WBMP and
+  monochrome Nokia OTA bitmaps are also supported.
 
 ### Changes in 0.2.3
 

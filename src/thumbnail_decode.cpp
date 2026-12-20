@@ -454,7 +454,13 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         budget("Thumbnail encoded input budget");
     const auto edge=std::min(requested_edge,limits.output_edge);
     ThumbnailDecodeInfo info;Image image;
-    if(starts(bytes,{255,216})){
+    if(alternative_raster(bytes)){
+        auto d=extra_info(bytes);
+        info.format=d.format;info.path="native-raster";
+        info.source_width=d.width;info.source_height=d.height;
+        work(info.admitted_work_pixels,geometry(d.width,d.height,limits.source_pixels,limits),limits);
+        cancellation.check();image=decode_extra(bytes,edge);
+    }else if(starts(bytes,{255,216})){
         info.format="JPEG";const auto header=jpeg_header(bytes,limits,true);
         info.source_width=header.width;info.source_height=header.height;
         cancellation.check();image=jpeg_image(bytes,header,edge,limits,info,true);
@@ -953,7 +959,7 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
         try{
             Source::read(&src,0,b);
             signature=b;
-            if(starts(b,{'D','D','S',' '})||starts(b,{0xab,'K','T','X',' '})||
+            if(starts(b,{255,255,255,255,255,255,255,255})||starts(b,{'D','D','S',' '})||starts(b,{0xab,'K','T','X',' '})||
                starts(b,{'P','V','R',3})||starts(b,{'V','T','F',0})||starts(b,{'B','L','P'})){
                 Image image;
                 auto d=texture_thumbnail({length,&src,Source::read},std::min(edge,limits.output_edge),image);

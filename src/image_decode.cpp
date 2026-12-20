@@ -80,6 +80,7 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview){
     }
 }
 Image decode_image(std::span<const std::uint8_t> b){
+    if(alternative_raster(b))return decode_extra(b);
     if(has_j2k_signature(b))return decode_j2k(b);
     if(has_jxl_signature(b))return decode_jxl(b);
     if(b.size()>=2){
