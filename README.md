@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.2.1
+# Classic Photo Viewer UI 0.2.2
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,39 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.2.2
+
+- OpenEXR supports B44, B44A, DWAA and DWAB with supported layouts. The
+  reader can select multipart images, named RGB or Y layers and individual
+  auxiliary channels in data-only parts. It prefers a colour part for the
+  viewer and Explorer. A scalar pass is displayed as grayscale.
+- Deep scanline and tiled parts support uncompressed, RLE and ZIPS data.
+  Samples are composited front to back in depth order when Z is present.
+  This is a flat view. Intersecting volumes and ZBack interval splitting
+  are outside the current implementation. Selected 2×2 subsampled RY/BY
+  files use interpolated chroma. HTJ2K, Zstandard and JPEG XL chunks,
+  arbitrary sampling grids and some mixed compression profiles remain
+  unsupported. Unrecognized colour primaries may display differently.
+- EXR chromaticities for ACES AP0 and ACEScg AP1 select linear sRGB
+  conversion with white adaptation. This is a viewing transform, without
+  a film production look or a complete ACES output transform.
+- For EXR and Radiance, open **View > HDR and layers** to select the
+  part or layer, adjust exposure by up to eight stops, compress SDR
+  highlights or open an HDR view. SDR defaults to the existing clipped
+  sRGB mapping. The optional shoulder starts at 75% linear peak. In
+  full-screen HDR mode the viewer sends a separate linear FP16 scRGB
+  surface to Windows with 80 cd/m² reference white. Enable HDR on the
+  current monitor first. Use Escape or click to close. This mode needs
+  compatible Direct3D 11 and DXGI 1.6 hardware, up to 16 Mi source pixels
+  and up to 36 Mi display pixels. The normal viewer and thumbnails use SDR.
+- DPX adds selected separate RGB(A) planes, studio-range YCbCr 4:2:2 and
+  4:4:4 with optional alpha. Cineon adds line and channel interleaving
+  and packed ten-bit scans. Custom printing LUTs are outside this viewer.
+- Parallel EXR strips, mipmap selection and sampled DWA blocks reduce
+  thumbnail work. RGBE and film readers reuse transfer tables. The new
+  .rgbe, .xyze and .aces aliases join Open, navigation and optional
+  Explorer registration. Upgrades retain existing association selections.
 
 ### Changes in 0.2.1
 
@@ -309,12 +342,11 @@ checksums, optional associations and Explorer thumbnails.
 | DPX | First image element, unsigned uncompressed RGB, RGBA, ABGR or luminance, 8/10/12/16-bit. |
 | CIN | Interleaved Cineon film scans including 10-bit filled words. |
 
-The viewer presents a single SDR image. It does not render Photoshop
-layers, deep or multipart EXR, B44/DWA compression, or custom film LUTs.
+The table above records the original 0.0.9 support. See 0.2.1 and 0.2.2
+for layer composition, additional codecs and optional HDR output.
 Linear RGB uses the sRGB transfer curve clipped to display range. The
 log film approximation uses reference black 95 and white 685 at ten bits.
-Color management for custom primaries, ICC printing and HDR output is
-outside this scope. The decoded professional raster is limited to 64 Mi
+Custom ICC printing remains outside the scope of this viewer. The decoded professional raster is limited to 64 Mi
 pixels. Encoded viewer input is limited to 256 MiB. Additional per-codec
 work limits apply, including 64 MiB per inflated ZIP block.
 
@@ -676,7 +708,7 @@ one is available.
 Thumbnail associations cover the supported families and aliases: `.bmp`,
 `.jpg`, `.jpeg`, `.jif`, `.jfi`, `.mpo`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
 `.tf8`, `.bigtiff`, `.heic`, `.heif`, `.hif`, `.avif`, `.avifs`, `.jxl`, `.dng`, `.cr2`, `.cr3`, `.nef`, `.nrw`, `.arw`,
-`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.srf`, `.x3f`, `.svg`, `.svgz`, `.wmf`, `.emf`, `.ani`, `.mng`, `.jng`, `.lottie`, `.tgs`, `.psd`, `.psb`, `.exr`, `.hdr`, `.tga`, `.dpx` and `.cin`. An extension association does
+`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.srf`, `.x3f`, `.svg`, `.svgz`, `.wmf`, `.emf`, `.ani`, `.mng`, `.jng`, `.lottie`, `.tgs`, `.psd`, `.psb`, `.exr`, `.aces`, `.hdr`, `.rgbe`, `.xyze`, `.tga`, `.dpx` and `.cin`. An extension association does
 not widen the decoder's supported profiles or permit malformed files.
 
 ### Thumbnail admission limits

@@ -117,7 +117,7 @@ Image targa(B b, ProfessionalInfo &info, bool render, unsigned edge) {
     }
     return std::move(grid.image);
 }
-Image radiance(B b, ProfessionalInfo &info, bool render, unsigned edge) {
+Image radiance(B b, ProfessionalInfo &info, bool render, unsigned edge, ProfessionalView view = {}) {
     Reader r{b};
     auto line = [&]() {
         auto size = std::min<Size>(r.data.size(), 8192);
@@ -173,9 +173,23 @@ Image radiance(B b, ProfessionalInfo &info, bool render, unsigned edge) {
     if (!render)
         return {};
     Grid grid(w, h, edge);
+    Display display(grid, view);
     unsigned n = minor.length;
     auto rows = Grid::inverse(major.length, transpose ? grid.image.width : grid.image.height, major.reversed);
     auto cols = Grid::inverse(n, transpose ? grid.image.height : grid.image.width, minor.reversed);
+    const Byte *lookup = nullptr;
+    if (!xyz && !view.linear && !view.shoulder && view.exposure == 1) {
+        static const auto table = [] {
+            std::array<Byte, 65536> out{};
+            for (int e = 1; e < 256; ++e) {
+                auto scale = std::ldexp(1.f, e - 136);
+                for (unsigned x = 0; x < 256; ++x)
+                    out[e * 256 + x] = srgb(x * scale);
+            }
+            return out;
+        }();
+        lookup = table.data();
+    }
     Bytes row(n * 4);
     for (int j : rows) {
         auto tag = part(r.data, 0, 4);
@@ -221,12 +235,28 @@ Image radiance(B b, ProfessionalInfo &info, bool render, unsigned edge) {
             if (cols[k] >= 0) {
                 int i = cols[k];
                 auto dst = transpose ? grid.at(j, i) : grid.at(i, j);
-                float scale = row[3 * n + k] ? std::ldexp(1.f, int(row[3 * n + k]) - 136) : 0.f;
+                if (lookup) {
+                    const auto *curve = lookup + 256 * row[3 * n + k];
+                    dst[0] = curve[row[2 * n + k]];
+                    dst[1] = curve[row[n + k]];
+                    dst[2] = curve[row[k]];
+                    dst[3] = 255;
+                    continue;
+                }
+                static const auto scales = [] {
+                    std::array<float, 256> values{};
+                    for (int i = 1; i < 256; ++i)
+                        values[i] = std::ldexp(1.f, i - 136);
+                    return values;
+                }();
+                float scale = scales[row[3 * n + k]];
                 float x = row[k] * scale, y = row[n + k] * scale, z = row[2 * n + k] * scale;
-                dst[2] = srgb(xyz ? 3.24045f * x - 1.53714f * y - .49853f * z : x);
-                dst[1] = srgb(xyz ? -.96927f * x + 1.87601f * y + .04156f * z : y);
-                dst[0] = srgb(xyz ? .05564f * x - .20403f * y + 1.05723f * z : z);
-                dst[3] = 255;
+                if (xyz)
+                    display.store(dst, 3.24045f * x - 1.53714f * y - .49853f * z,
+                                  -.96927f * x + 1.87601f * y + .04156f * z,
+                                  .05564f * x - .20403f * y + 1.05723f * z);
+                else
+                    display.store(dst, x, y, z);
             }
     }
     return std::move(grid.image);
@@ -246,6 +276,16 @@ Image run(B b, ProfessionalInfo &info, bool render, unsigned edge) {
 } // namespace
 } // namespace cpv::pro
 namespace cpv {
+bool hdr_signature(ProfessionalBytes b) noexcept {
+    return pro::match(b, "\x76\x2f\x31\x01") || pro::match(b, "#?RADIANCE") || pro::match(b, "#?RGBE");
+}
+Image decode_hdr(ProfessionalBytes b, const ProfessionalView &view) {
+    pro::require(hdr_signature(b));
+    ProfessionalInfo info;
+    if (b[0] == '#')
+        return pro::radiance(b, info, true, 0, view);
+    return pro::exr(b, info, true, 0, view);
+}
 bool professional_signature(ProfessionalBytes b) noexcept {
     using namespace pro;
     return match(b, "8BPS") || match(b, "\x76\x2f\x31\x01") || match(b, "#?RADIANCE") || match(b, "#?RGBE") ||

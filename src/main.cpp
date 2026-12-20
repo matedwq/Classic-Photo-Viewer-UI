@@ -57,6 +57,8 @@ int checkViewerWindowIcons(HWND);
 #include "read_only_input.hpp"
 #include "zoom_model.hpp"
 #include "inspection_dialog.hpp"
+#include "professional.hpp"
+#include "hdr_window.hpp"
 
 namespace {
 constexpr wchar_t app[] = L"Classic Photo Viewer UI";
@@ -572,13 +574,117 @@ bool showGraphic(HWND hwnd,std::size_t index){
     }catch(...){MessageBoxW(hwnd,L"Cannot decode embedded graphic.",app,MB_OK|MB_ICONWARNING);return false;}
 }
 #endif
-bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigation=false) {
+constexpr unsigned HdrReset = 3000, HdrDarker = 3001, HdrBrighter = 3002, HdrShoulder = 3003,
+                   HdrOutput = 3004, HdrLayers = 3100;
+struct HdrState {
+    bool enabled = false;
+    int exposure = 0;
+    bool shoulder = false;
+    unsigned layer = 0;
+    std::vector<std::string> labels;
+    std::wstring label(unsigned n) const {
+        std::wstring out = std::to_wstring(n + 1) + L". ";
+        for (unsigned char c : labels[n]) {
+            if (c == '&')
+                out += L'&';
+            out += c >= 32 && c < 127 ? wchar_t(c) : L'_';
+        }
+        return out;
+    }
+};
+HdrState hdrView;
+void refreshHDR(HWND hwnd) {
+    HMENU parent = GetSubMenu(savedMenu ? savedMenu : GetMenu(hwnd), 1);
+    if (!parent)
+        return;
+    if (GetMenuItemCount(parent) > 4)
+        DeleteMenu(parent, 4, MF_BYPOSITION);
+    if (!hdrView.enabled)
+        return;
+    auto menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    AppendMenuW(menu, MF_STRING, HdrOutput, L"Show on HDR display (Esc to close)");
+    AppendMenuW(menu, MF_STRING | (hdrView.shoulder ? MF_CHECKED : 0), HdrShoulder,
+                L"Compress SDR highlights");
+    AppendMenuW(menu, MF_STRING | (hdrView.exposure <= -8 ? MF_GRAYED : 0), HdrDarker,
+                L"Decrease exposure by 1 EV");
+    AppendMenuW(menu, MF_STRING | (hdrView.exposure >= 8 ? MF_GRAYED : 0), HdrBrighter,
+                L"Increase exposure by 1 EV");
+    AppendMenuW(menu, MF_STRING, HdrReset, L"Reset exposure and mapping");
+    if (hdrView.labels.size() > 1) {
+        HMENU layers = CreatePopupMenu();
+        for (unsigned i = 0; i < hdrView.labels.size(); ++i)
+            AppendMenuW(layers, MF_STRING | (i == hdrView.layer ? MF_CHECKED : 0), HdrLayers + i,
+                        hdrView.label(i).c_str());
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(layers), L"EXR part or layer");
+    }
+    if (!AppendMenuW(parent, MF_POPUP, reinterpret_cast<UINT_PTR>(menu), L"HDR and layers"))
+        DestroyMenu(menu);
+}
+void changeHDR(HWND hwnd, unsigned command) {
+    if (!hdrView.enabled || current.empty() || !currentSnapshot)
+        return;
+    try {
+        auto settings = hdrView;
+        if (command >= HdrLayers)
+            settings.layer = command - HdrLayers;
+        else if (command == HdrReset) {
+            settings.shoulder = false;
+            settings.exposure = 0;
+        } else if (command == HdrShoulder)
+            settings.shoulder = !settings.shoulder;
+        else if (command == HdrDarker || command == HdrBrighter)
+            settings.exposure = std::clamp(settings.exposure + (command == HdrDarker ? -1 : 1), -8, 8);
+        cpv::FileSnapshot snap;
+        auto data = cpv::read_image_bytes(std::filesystem::path(current), cpv::image_input_limit, &snap);
+        if (snap != *currentSnapshot)
+            throw std::runtime_error("Image changed");
+        std::vector<float> linear;
+        auto frame = cpv::decode_hdr(data, {settings.layer, std::ldexp(1.f, settings.exposure),
+                                            settings.shoulder, command == HdrOutput ? &linear : nullptr});
+        if (command == HdrOutput) {
+            stopSlide(hwnd);
+            if (!cpv::hdr_window::show(hwnd, frame.width, frame.height, linear))
+                MessageBoxW(hwnd, L"HDR output is unavailable. Check Windows HDR settings for this display.",
+                            app, MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+        auto title = std::filesystem::path(current).filename().wstring();
+        if (settings.labels.size() > 1)
+            title += L" [" + settings.label(settings.layer) + L"]";
+        if (settings.exposure)
+            title += L" [" + std::to_wstring(settings.exposure) + L" EV]";
+        if (settings.shoulder)
+            title += L" [SDR highlights]";
+        title += L" - ";
+        title += app;
+        if (settings.layer != hdrView.layer || image.width != frame.width || image.height != frame.height)
+            resetView();
+        hdrView = std::move(settings);
+        resetAlphaDisplay();
+        imageHasAlpha = hasTransparency(frame);
+        image = std::move(frame);
+        originalDisplayWidth = viewWidth();
+        originalDisplayHeight = viewHeight();
+        refreshHDR(hwnd);
+        SetWindowTextW(hwnd, title.c_str());
+        invalidateView(hwnd);
+    } catch (const std::exception &) {
+        MessageBoxW(hwnd,
+                    L"Cannot render this layer or HDR surface. The image may have changed or exceeded the "
+                    L"display budget.",
+                    app, MB_OK | MB_ICONWARNING);
+    }
+}
+bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNavigation = false) {
     try {
         auto absolutePath=std::filesystem::absolute(path).wstring();
         cpv::FileSnapshot nextSnapshot;
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
         TiffDocument nextDocument;
+        HdrState nextHdr;
         const auto extension=std::filesystem::path(absolutePath).extension().wstring();
         for(auto ext:{L".tif",L".tiff",L".btf",L".tf8",L".bigtiff"}){
             if(_wcsicmp(extension.c_str(),ext)!=0)continue;
@@ -658,6 +764,10 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
                     pending=std::make_unique<ViewerPlayback>(cpv::prepare_webp_playback(data));next=pending->image();
                     if(pending->finished())pending.reset();
                 }else next=cpv::decode_webp_still_for_display(data,c.frames.front(),partialWebp);
+            }else if(cpv::hdr_signature(data)){
+                nextHdr.enabled=true;
+                if(data[0]!='#')nextHdr.labels=cpv::exr_layers(data);
+                next=cpv::decode_hdr(data,{});
             }else next=cpv::decode_for_viewer(data,cameraPreview);
         }
         auto title=std::filesystem::path(absolutePath).filename().wstring()+nextDocument.label()+
@@ -671,6 +781,7 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
         openError=false;failedPath.clear();gifDetailsOnly=detailsOnly;
         if(detailsOnly)stopSlide(hwnd);
         resetAlphaDisplay();image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);currentSnapshot=nextSnapshot;
+        hdrView=std::move(nextHdr);refreshHDR(hwnd);
         document=std::move(nextDocument);originalDisplayWidth=viewWidth();originalDisplayHeight=viewHeight();resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
         graphicsPreview=false;closeZoomPopup();
@@ -681,9 +792,10 @@ bool load(HWND hwnd,const std::wstring& path,bool quiet=false,bool manualNavigat
 #endif
         if(!quiet&&!full&&IsWindowVisible(hwnd)&&!IsZoomed(hwnd))ShowWindow(hwnd,SW_MAXIMIZE);
         InvalidateRect(hwnd,nullptr,FALSE);return true;
-    } catch(const std::exception&) {
+    } catch (const std::exception &) {
         if(!quiet){
             stopSlide(hwnd);clearAnimation(hwnd);cancelDrag(hwnd);resetAlphaDisplay();resetView();
+            hdrView={};refreshHDR(hwnd);
             current.clear();currentSnapshot.reset();document={};image={};imageHasAlpha=false;
             originalDisplayWidth=originalDisplayHeight=0;openError=true;gifDetailsOnly=false;
             try{failedPath=path;}catch(...){failedPath.clear();}
@@ -702,7 +814,7 @@ void choose(HWND hwnd) {
     const auto patterns=cpv::registered_patterns();
     std::wstring filter=L"Supported images ("+patterns+L")";filter.push_back(L'\0');
     filter+=patterns;filter.push_back(L'\0');
-    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg;*.jpe;*.jfif)\0*.jpg;*.jpeg;*.jpe;*.jfif\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG 2000 (*.jp2;*.j2k;*.jpc;*.j2c)\0*.jp2;*.j2k;*.jpc;*.j2c\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif;*.avis)\0*.avif;*.avis\0Digital Negative (*.dng)\0*.dng\0Camera RAW (*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.fff;*.mos;*.iiq)\0*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.fff;*.mos;*.iiq\0Layered images and sprites\0*.psd;*.psb;*.xcf;*.kra;*.ora;*.clip;*.pspimage;*.psp;*.aseprite;*.ase;*.afphoto;*.pdn\0OpenEXR / Radiance (*.exr;*.hdr)\0*.exr;*.hdr\0Targa (*.tga)\0*.tga\0DPX / Cineon (*.dpx;*.cin)\0*.dpx;*.cin\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0Icons and cursors\0*.ico;*.cur;*.icns\0Paintbrush and DDS\0*.pcx;*.dcx;*.dds\0Netpbm and float maps\0*.pbm;*.pgm;*.ppm;*.pnm;*.pam;*.pfm\0Other raster images\0*.qoi;*.ff;*.sgi;*.rgb;*.rgba;*.bw;*.ras;*.dib\0FITS images\0*.fits;*.fit;*.fts\0JPEG XR\0*.jxr;*.wdp;*.hdp\0X bitmap and pixmap\0*.xbm;*.xpm\0Scalable Vector Graphics\0*.svg;*.svgz;*.wmf;*.emf\0Animation and stickers\0*.ani;*.mng;*.jng;*.json;*.lottie;*.tgs\0AV1 key frames\0*.av1;*.obu;*.ivf\0All files\0*.*\0";
+    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg;*.jpe;*.jfif)\0*.jpg;*.jpeg;*.jpe;*.jfif\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG 2000 (*.jp2;*.j2k;*.jpc;*.j2c)\0*.jp2;*.j2k;*.jpc;*.j2c\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif;*.avis)\0*.avif;*.avis\0Digital Negative (*.dng)\0*.dng\0Camera RAW (*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.fff;*.mos;*.iiq)\0*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.fff;*.mos;*.iiq\0Layered images and sprites\0*.psd;*.psb;*.xcf;*.kra;*.ora;*.clip;*.pspimage;*.psp;*.aseprite;*.ase;*.afphoto;*.pdn\0OpenEXR / Radiance (*.exr;*.hdr;*.rgbe;*.xyze;*.aces)\0*.exr;*.hdr;*.rgbe;*.xyze;*.aces\0Targa (*.tga)\0*.tga\0DPX / Cineon (*.dpx;*.cin)\0*.dpx;*.cin\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0Icons and cursors\0*.ico;*.cur;*.icns\0Paintbrush and DDS\0*.pcx;*.dcx;*.dds\0Netpbm and float maps\0*.pbm;*.pgm;*.ppm;*.pnm;*.pam;*.pfm\0Other raster images\0*.qoi;*.ff;*.sgi;*.rgb;*.rgba;*.bw;*.ras;*.dib\0FITS images\0*.fits;*.fit;*.fts\0JPEG XR\0*.jxr;*.wdp;*.hdp\0X bitmap and pixmap\0*.xbm;*.xpm\0Scalable Vector Graphics\0*.svg;*.svgz;*.wmf;*.emf\0Animation and stickers\0*.ani;*.mng;*.jng;*.json;*.lottie;*.tgs\0AV1 key frames\0*.av1;*.obu;*.ivf\0All files\0*.*\0";
     filter.append(groups,std::size(groups));o.lpstrFilter=filter.c_str();
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
@@ -1213,6 +1325,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_COMMAND:
         if(inspectionActive)return 0;
+        if((LOWORD(wp)>=HdrReset&&LOWORD(wp)<=HdrOutput)||(LOWORD(wp)>=HdrLayers&&LOWORD(wp)-HdrLayers<hdrView.labels.size())){
+            changeHDR(hwnd,LOWORD(wp));return 0;
+        }
         switch(LOWORD(wp)){
         case CmdChecksums:case CmdProperties:
             if(canInspect()&&!inspectCurrent(hwnd,LOWORD(wp)==CmdChecksums))
@@ -2618,7 +2733,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
 #else
         const bool zoomInput=false;
 #endif
-        if(zoomInput||!TranslateAcceleratorW(hwnd,acc,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+        if(zoomInput||GetWindowLongPtrW(msg.hwnd,GWLP_WNDPROC)==reinterpret_cast<LONG_PTR>(cpv::hdr_window::proc)||!TranslateAcceleratorW(hwnd,acc,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
     }
     if(acc) DestroyAcceleratorTable(acc);
     return result<0?3:static_cast<int>(msg.wParam);

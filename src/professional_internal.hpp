@@ -12,9 +12,7 @@ using Byte = std::uint8_t;
 using Bytes = std::vector<Byte>;
 using Size = std::size_t;
 using Str = std::string_view;
-[[noreturn]] inline void fail(const char *reason) {
-    throw std::runtime_error(reason);
-}
+[[noreturn]] inline void fail(const char *reason) { throw std::runtime_error(reason); }
 inline void require(bool ok, const char *message = "Invalid professional image") {
     if (!ok)
         fail(message);
@@ -55,9 +53,7 @@ inline void geometry(unsigned w, unsigned h) {
     require(w && h && w <= 300000 && h <= 300000 && Size(w) * h <= 64u * 1024 * 1024,
             "Professional image geometry exceeds budget");
 }
-inline Byte unit(float v) {
-    return !(v > 0) ? 0 : v >= 1 ? 255 : Byte(v * 255.f + 0.5f);
-}
+inline Byte unit(float v) { return !(v > 0) ? 0 : v >= 1 ? 255 : Byte(v * 255.f + 0.5f); }
 Byte srgb(float v);
 // Sample at pixel centers into a bounded intermediate. The shared shell
 // resampler performs the final area reduction in premultiplied space.
@@ -91,6 +87,45 @@ struct Grid {
     }
 };
 Image photoshop(B, ProfessionalInfo &, bool, unsigned);
-Image exr(B, ProfessionalInfo &, bool, unsigned);
+struct Display {
+    ProfessionalView view;
+    Byte *origin;
+    Display(Grid &grid, ProfessionalView settings) : view(settings), origin(grid.image.pixels.data()) {
+        require(view.exposure >= 1.f / 256 && view.exposure <= 256);
+        if (view.linear) {
+            require(grid.image.pixels.size() <= 64u * 1024 * 1024, "Linear HDR buffer budget");
+            view.linear->resize(grid.image.pixels.size());
+        }
+    }
+    void store(Byte *p, float r, float g, float b, float a = 1.f) const {
+        r *= view.exposure;
+        g *= view.exposure;
+        b *= view.exposure;
+        if (view.linear) {
+            auto q = view.linear->data() + (p - origin);
+            auto finite = [](float f) { return std::isfinite(f) ? std::clamp(f, -.5f, 125.f) : 0.f; };
+            q[0] = finite(r);
+            q[1] = finite(g);
+            q[2] = finite(b);
+            q[3] = std::isfinite(a) ? std::clamp(a, 0.f, 1.f) : 0.f;
+        }
+        if (view.shoulder) {
+            // Continuous highlight shoulder. Scale all components equally
+            // to preserve chromaticity above the knee.
+            float peak = std::max({r, g, b});
+            if (peak > .75f) {
+                float scale = (1.f - .0625f / (peak - .5f)) / peak;
+                r *= scale;
+                g *= scale;
+                b *= scale;
+            }
+        }
+        p[0] = srgb(b);
+        p[1] = srgb(g);
+        p[2] = srgb(r);
+        p[3] = unit(a);
+    }
+};
+Image exr(B, ProfessionalInfo &, bool, unsigned, ProfessionalView = {});
 Image film(B, ProfessionalInfo &, bool, unsigned);
 } // namespace cpv::pro
