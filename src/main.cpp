@@ -81,6 +81,8 @@ std::wstring current;
 std::optional<cpv::FileSnapshot> currentSnapshot;
 struct TiffDocument {
     std::vector<cpv::TiffPage> pages;
+    std::unique_ptr<cpv::ScenePlayback> book;
+    std::size_t count() const {return book?book->pages():pages.size();}
     std::size_t index{};
     unsigned width{},height{},turns{};
     cpv::Image detail;
@@ -93,6 +95,7 @@ struct TiffDocument {
         height=main.orientation>=5?main.width:main.height;
     }
     std::wstring label() const {
+        if(book)return L" [Page "+std::to_wstring(index+1)+L"/"+std::to_wstring(count())+L"  PgUp/PgDn]"+(book->preview()?L" [Document preview]":L"");
         if(pages.empty())return {};
         std::wstring text;
         if(pages.size()>1)text=L" [Page "+std::to_wstring(index+1)+L"/"+std::to_wstring(pages.size())+L"  PgUp/PgDn]";
@@ -721,10 +724,13 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             }else if(data.size()>=4&&data[0]=='I'&&data[1]=='I'&&data[2]==0xbc&&data[3]==1){
                 cpv::read_jxr(data,&next,&jxrPreview);
             }else if(cpv::scene_signature(data)){
-                cpv::ScenePlayback scene(data);
-                documentPreview=scene.preview();
+                cpv::ScenePlayback scene(std::move(data));
+                documentPreview=scene.preview()&&scene.pages()==1;
                 if(!scene.finished())pending=std::make_unique<ViewerPlayback>(std::move(scene));
-                if(pending)next=pending->image();else next=scene.take_still();
+                if(pending)next=pending->image();else {
+                    next=scene.take_still();
+                    if(scene.pages()>1)nextDocument.book=std::make_unique<cpv::ScenePlayback>(std::move(scene));
+                }
             }else if(cpv::has_svg_signature(data)){
                 bool active=false;
                 cpv::read_svg(data,&next,0,0,&active);
@@ -820,7 +826,7 @@ void choose(HWND hwnd) {
     const auto patterns=cpv::registered_patterns();
     std::wstring filter=L"Supported images ("+patterns+L")";filter.push_back(L'\0');
     filter+=patterns;filter.push_back(L'\0');
-    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg;*.jpe;*.jfif)\0*.jpg;*.jpeg;*.jpe;*.jfif\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG 2000 (*.jp2;*.j2k;*.jpc;*.j2c)\0*.jp2;*.j2k;*.jpc;*.j2c\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif;*.avis)\0*.avif;*.avis\0Digital Negative (*.dng)\0*.dng\0Camera RAW (*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.fff;*.mos;*.iiq)\0*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.fff;*.mos;*.iiq\0Layered images and sprites\0*.psd;*.psb;*.xcf;*.kra;*.ora;*.clip;*.pspimage;*.psp;*.aseprite;*.ase;*.afphoto;*.pdn\0OpenEXR / Radiance (*.exr;*.hdr;*.rgbe;*.xyze;*.aces)\0*.exr;*.hdr;*.rgbe;*.xyze;*.aces\0Targa (*.tga)\0*.tga\0DPX / Cineon (*.dpx;*.cin)\0*.dpx;*.cin\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0Icons and cursors\0*.ico;*.cur;*.icns\0Paintbrush\0*.pcx;*.dcx\0Textures\0*.dds;*.ktx;*.ktx2;*.astc;*.pvr;*.pkm;*.vtf;*.blp;*.wal;*.wad;*.basis\0Additional image formats\0*.bpg;*.flif;*.jls;*.jpx;*.jpf;*.jpm;*.mj2;*.mjp2;*.jxs;*.wbmp;*.wbm;*.pict;*.pct;*.iff;*.ilbm;*.lbm;*.pcd;*.fpx;*.mac;*.macp;*.otb\0Netpbm and float maps\0*.pbm;*.pgm;*.ppm;*.pnm;*.pam;*.pfm\0Other raster images\0*.qoi;*.ff;*.sgi;*.rgb;*.rgba;*.bw;*.ras;*.dib\0FITS images\0*.fits;*.fit;*.fts\0JPEG XR\0*.jxr;*.wdp;*.hdp\0X bitmap and pixmap\0*.xbm;*.xpm\0Scalable Vector Graphics\0*.svg;*.svgz;*.wmf;*.emf\0Animation and stickers\0*.ani;*.mng;*.jng;*.json;*.lottie;*.tgs\0AV1 key frames\0*.av1;*.obu;*.ivf\0All files\0*.*\0";
+    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg;*.jpe;*.jfif)\0*.jpg;*.jpeg;*.jpe;*.jfif\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG 2000 (*.jp2;*.j2k;*.jpc;*.j2c)\0*.jp2;*.j2k;*.jpc;*.j2c\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif;*.avis)\0*.avif;*.avis\0Digital Negative (*.dng)\0*.dng\0Camera RAW (*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.fff;*.mos;*.iiq)\0*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.fff;*.mos;*.iiq\0Layered images and sprites\0*.psd;*.psb;*.xcf;*.kra;*.ora;*.clip;*.pspimage;*.psp;*.aseprite;*.ase;*.afphoto;*.pdn\0OpenEXR / Radiance (*.exr;*.hdr;*.rgbe;*.xyze;*.aces)\0*.exr;*.hdr;*.rgbe;*.xyze;*.aces\0Targa (*.tga)\0*.tga\0DPX / Cineon (*.dpx;*.cin)\0*.dpx;*.cin\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0Icons and cursors\0*.ico;*.cur;*.icns\0Paintbrush\0*.pcx;*.dcx\0Textures\0*.dds;*.ktx;*.ktx2;*.astc;*.pvr;*.pkm;*.vtf;*.blp;*.wal;*.wad;*.basis\0Additional image formats\0*.bpg;*.flif;*.jls;*.jpx;*.jpf;*.jpm;*.mj2;*.mjp2;*.jxs;*.wbmp;*.wbm;*.pict;*.pct;*.iff;*.ilbm;*.lbm;*.pcd;*.fpx;*.mac;*.macp;*.otb\0Documents and comics\0*.pdf;*.djvu;*.djv;*.eps;*.epsf;*.ps;*.ai;*.xps;*.oxps;*.cbz;*.cbr\0Netpbm and float maps\0*.pbm;*.pgm;*.ppm;*.pnm;*.pam;*.pfm\0Other raster images\0*.qoi;*.ff;*.sgi;*.rgb;*.rgba;*.bw;*.ras;*.dib\0FITS images\0*.fits;*.fit;*.fts\0JPEG XR\0*.jxr;*.wdp;*.hdp\0X bitmap and pixmap\0*.xbm;*.xpm\0Scalable Vector Graphics\0*.svg;*.svgz;*.wmf;*.emf\0Animation and stickers\0*.ani;*.mng;*.jng;*.json;*.lottie;*.tgs\0AV1 key frames\0*.av1;*.obu;*.ivf\0All files\0*.*\0";
     filter.append(groups,std::size(groups));o.lpstrFilter=filter.c_str();
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
@@ -880,16 +886,17 @@ bool navigate(HWND hwnd,int delta,bool quiet=false) {
     return false;
 }
 void changePage(HWND hwnd,bool forward){
-    if(!currentSnapshot||document.pages.empty()||
-       (forward?document.index+1>=document.pages.size():!document.index))return;
+    if(!currentSnapshot||!document.count()||
+       (forward?document.index+1>=document.count():!document.index))return;
     try{
         auto index=forward?document.index+1:document.index-1;
         TiffFile file(current);
         file.verify(current,*currentSnapshot);
-        auto next=cpv::tiff_overview(file.input(),document.pages[index]);
+        auto next=document.book?document.book->page(static_cast<unsigned>(index)):cpv::tiff_overview(file.input(),document.pages[index]);
         file.verify(current,*currentSnapshot);
         stopSlide(hwnd);resetAlphaDisplay();resetView();
-        document.select(index);image=std::move(next);imageHasAlpha=hasTransparency(image);
+        if(document.book)document.index=index;else document.select(index);
+        image=std::move(next);imageHasAlpha=hasTransparency(image);
         originalDisplayWidth=viewWidth();originalDisplayHeight=viewHeight();
         auto title=std::filesystem::path(current).filename().wstring()+document.label()+L" - "+app;
         SetWindowTextW(hwnd,title.c_str());
@@ -1238,7 +1245,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     }
     case WM_KEYDOWN:
-        if(!inspectionActive&&(wp==VK_PRIOR||wp==VK_NEXT)&&!document.pages.empty()){
+        if(!inspectionActive&&(wp==VK_PRIOR||wp==VK_NEXT)&&document.count()){
             changePage(hwnd,wp==VK_NEXT);return 0;
         }
         return DefWindowProcW(hwnd,msg,wp,lp);

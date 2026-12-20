@@ -13,6 +13,7 @@ struct Scene {
     std::function<Image(unsigned, unsigned)> draw;
     std::function<unsigned(unsigned)> delay;
     bool preview=false;
+    unsigned pages=1;
 };
 // Raster frames borrow the caller’s immutable input until the scene is discarded.
 Scene parse_scene(SceneBytes);
@@ -26,6 +27,9 @@ class ScenePlayback {
 
   public:
     explicit ScenePlayback(SceneBytes);
+    explicit ScenePlayback(std::vector<std::uint8_t>&&);
+    unsigned pages() const noexcept { return scene_.pages; }
+    Image page(unsigned i) const;
     ScenePlayback(const ScenePlayback&)=delete;
     ScenePlayback& operator=(const ScenePlayback&)=delete;
     ScenePlayback(ScenePlayback&&) noexcept=default;

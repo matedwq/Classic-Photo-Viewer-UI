@@ -1295,7 +1295,7 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
     const Image* layer=nullptr;
     if(assets&&take(ref,"#raster")){
         unsigned id=0;auto result=std::from_chars(ref.data(),ref.data()+ref.size(),id);
-        need(result.ec==std::errc{}&&result.ptr==ref.data()+ref.size()&&assets->encoded.contains(id));
+        need(result.ec==std::errc{}&&result.ptr==ref.data()+ref.size()&&(assets->decoded.contains(id)||assets->encoded.contains(id)));
         if(!assets->decoded.contains(id)){
             local=embedded_raster(assets->encoded.at(id));
             if(local.pixels.size()+assets->bytes<=64u*1024*1024){

@@ -44,7 +44,7 @@ Text format_token(Text value) {
     static constexpr Text tokens[] = {
         "JPEG","BMP","JPEG 2000","JPEG XL","PNG","APNG","GIF","WebP","TIFF","HEIF","AVIF",
         "DNG","CR2","CR3","NEF","NRW","ARW","RAF","ORF","RW2","PEF","SRW","PSD","PSB",
-        "EXR","HDR","TGA","DPX","CIN","PCX","DCX","ICO","CUR","ICNS","DDS","KTX","KTX2","ASTC","PVR","PKM","VTF","BLP","WAL","WAD","Basis","BPG","FLIF","JPEG-LS","JPX","JPM","MJ2","JPEG XS","WBMP","PICT","IFF PBM","ILBM","PCD","FPX","MacPaint","OTB","PBM","PGM",
+        "EXR","HDR","TGA","DPX","CIN","PCX","DCX","ICO","CUR","ICNS","DDS","KTX","KTX2","ASTC","PVR","PKM","VTF","BLP","WAL","WAD","Basis","BPG","FLIF","JPEG-LS","JPX","JPM","MJ2","JPEG XS","WBMP","PICT","IFF PBM","ILBM","PCD","FPX","MacPaint","OTB","PDF","PS","EPS","AI","XPS","OXPS","CBZ","CBR","DjVu","PBM","PGM",
         "PPM","PNM","PAM","PFM","QOI","farbfeld","RAS","SGI","DIB","AV1","IVF/AV1",
         "MRW","SR2","RWL","ERF","MEF","3FR","SVG","FITS","XBM","JXR","CRW","XPM","SRF","X3F","Lottie","dotLottie","TGS","WMF","EMF","ANI","MNG","JNG","RAW","DCR","KDC","FFF","MOS","IIQ","XCF","KRA","ORA","Aseprite","PDN","CLIP","PSPIMAGE","Affinity Photo"
     };

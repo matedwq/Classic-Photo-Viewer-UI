@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.2.4')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.2.5')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,9 +689,9 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'New image readers include JPEG-LS, JPEG XS, JPX/JPF, JPM, Motion JPEG 2000, BPG, QuickDraw, IFF bitmaps, FlashPix, Photo CD, MacPaint, WBMP and Nokia OTA.'
-        'Explorer reads smaller stored Photo CD levels directly. The viewer can play supported MJ2 tracks and show a poster for BPG animations.'
-        'Profile restrictions apply. FLIF is experimental and limited to selected non-interlaced stills. PICT and JPM show selected raster content. JPEG AI is deferred.'
+        'Native page previews for PDF, DjVu, EPS, PS, compatible AI, XPS and OXPS. Use PgUp and PgDn to turn pages.'
+        'CBZ and supported CBR comics use natural page order and first-page thumbnails. Large archives support selective reads.'
+        'Document rendering is partial. Fonts, complex graphics and colors can differ. Scripts are never executed. Encrypted files and some compression profiles are unsupported.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG filters and masks cover a subset. JPEG XR CMYK and arbitrary quantizer changes remain unsupported. Camera color rendering is approximate.'

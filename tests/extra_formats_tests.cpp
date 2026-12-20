@@ -2,6 +2,7 @@
 #include "extra_formats.hpp"
 #include "image_decode.hpp"
 #include "svg.hpp"
+#include "scene.hpp"
 #include "thumbnail_decode.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -18,6 +19,96 @@ void expect(const V &b, const V &pixels) {
     auto t = cpv::decode_thumbnail(b, 128);
     if (im.pixels != pixels || t.bitmap.width != im.width || t.bitmap.height != im.height)
         throw std::runtime_error("Native raster mismatch");
+}
+V package(const std::vector<std::pair<std::string, V>> &files) {
+    V b, dir;
+    for (auto &[name, data] : files) {
+        unsigned i = unsigned(b.size()), j = unsigned(dir.size());
+        b.resize(i + 30);
+        dir.resize(j + 46);
+        put(b, i, 0x04034b50);
+        put(b, i + 4, 20);
+        put(b, i + 14, cpv::scene::crc(data));
+        put(b, i + 18, unsigned(data.size()));
+        put(b, i + 22, unsigned(data.size()));
+        put(b, i + 26, unsigned(name.size()));
+        put(dir, j, 0x02014b50);
+        put(dir, j + 4, 20);
+        std::copy_n(b.begin() + i + 4, 26, dir.begin() + j + 6);
+        put(dir, j + 42, i);
+        b.insert(b.end(), name.begin(), name.end());
+        b.insert(b.end(), data.begin(), data.end());
+        dir.insert(dir.end(), name.begin(), name.end());
+    }
+    unsigned start = unsigned(b.size());
+    b.insert(b.end(), dir.begin(), dir.end());
+    unsigned end = unsigned(b.size());
+    b.resize(end + 22);
+    put(b, end, 0x06054b50);
+    put(b, end + 8, unsigned(files.size()) * 65537);
+    put(b, end + 12, unsigned(dir.size()));
+    put(b, end + 16, start);
+    return b;
+}
+void document_checks() {
+    auto pdf = text(R"(%PDF-1.5
+1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R 4 0 R]/MediaBox[0 0 8 5]>>endobj
+3 0 obj <</Type/Page/Contents 5 0 R>>endobj
+4 0 obj <</Type/Page/Contents 6 0 R>>endobj
+5 0 obj <<>>stream
+1 0 0 rg 0 0 8 5 re f
+endstream
+endobj
+6 0 obj <<>>stream
+0 0 1 rg 0 0 8 5 re f
+endstream
+endobj
+%%EOF)");
+    auto verify = [](const auto &im, unsigned w, unsigned h, unsigned channel) {
+        if (im.width != w || im.height != h || im.pixels.at((w * (h / 2) + w / 2) * 4 + channel) != 255 ||
+            im.pixels.at((w * (h / 2) + w / 2) * 4 + 1) != 0)
+            throw std::runtime_error("Page dimensions or fill");
+    };
+    verify(cpv::decode_thumbnail(pdf, 8).bitmap, 8, 5, 2);
+    cpv::ScenePlayback p(std::move(pdf));
+    if (!p.finished() || !p.preview() || p.pages() != 2 || p.advance())
+        throw std::runtime_error("Document playback");
+    verify(p.image(), 16, 10, 2);
+    verify(p.page(1), 16, 10, 0);
+    verify(cpv::decode_image(
+               text("%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 8 5\n1 0 0 setrgbcolor 0 0 8 5 rectfill\n")),
+           16, 10, 2);
+    auto x = package(
+        {{"[Content_Types].xml", text("<Types/>")},
+         {"a.fpage",
+          text(R"(<FixedPage Width="8" Height="5"><Path Fill="#ff0000" Data="M0 0 L8 0 8 5 0 5Z"/></FixedPage>)")}});
+    verify(cpv::decode_image(x), 8, 5, 2);
+    V a(58);
+    a[0] = 'B';
+    a[1] = 'M';
+    put(a, 2, 58);
+    put(a, 10, 54);
+    put(a, 14, 40);
+    put(a, 18, 1);
+    put(a, 22, 1);
+    put(a, 26, 1 + (24 << 16));
+    a[56] = 255;
+    V b = a;
+    std::swap(b[54], b[56]);
+    auto cbz = package({{"10.bmp", b}, {"2.bmp", a}});
+    cpv::ScenePlayback book(cbz);
+    if (book.pages() != 2 || book.preview())
+        throw std::runtime_error("Comic pages");
+    verify(book.image(), 1, 1, 2);
+    verify(book.page(1), 1, 1, 0);
+    cbz.resize(cbz.size() - 12);
+    try {
+        (void)cpv::decode_image(cbz);
+    } catch (const std::runtime_error &) {
+        return;
+    }
+    throw std::runtime_error("Truncated comic accepted");
 }
 void texture_checks() {
     const V red{0, 0, 255, 255};
@@ -238,7 +329,8 @@ void texture_checks() {
 }
 } // namespace
 int main() {
-    texture_checks();
+    document_checks();
+        texture_checks();
     // WBMP pads each row. OTB packs across row boundaries with inverted polarity.
     const V bw{0,0,0,255,255,255,255,255,255,255,255,255,0,0,0,255};
     expect({0,0,2,2,64,128},bw);

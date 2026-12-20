@@ -1,0 +1,632 @@
+// Passive display-list interpreter. No executable procedures, file operators,
+// external fonts, actions, annotation scripts, or recursive document loads.
+namespace printing {
+static bool delimiter(char c) { return space(c) || S("()<>[]{}/%").find(c) != S::npos; }
+static S token(S &q, U depth = 0) {
+    check(depth < 40);
+    trim(q);
+    while (q.starts_with('%')) {
+        auto n = q.find_first_of("\r\n");
+        q.remove_prefix(std::min(n, q.size()));
+        trim(q);
+    }
+    if (q.empty())
+        return {};
+    auto start = q;
+    char c = q.front();
+    q.remove_prefix(1);
+    if (c == '(') {
+        U level = 1;
+        while (level) {
+            check(!q.empty());
+            char k = q[0];
+            q.remove_prefix(1);
+            if (k == '\\' && !q.empty())
+                q.remove_prefix(1);
+            else if (k == '(')
+                level++;
+            else if (k == ')')
+                level--;
+        }
+    } else if (c == '[' || c == '{' || (c == '<' && q.starts_with('<'))) {
+        if (c == '<')
+            q.remove_prefix(1);
+        S end = c == '[' ? "]" : c == '{' ? "}" : ">>";
+        while (true) {
+            trim(q);
+            if (q.starts_with(end)) {
+                q.remove_prefix(end.size());
+                break;
+            }
+            check(!token(q, depth + 1).empty());
+        }
+    } else if (c == '<') {
+        auto end = q.find('>');
+        check(end != S::npos);
+        q.remove_prefix(end + 1);
+    } else if (c == '>' && q.starts_with('>'))
+        q.remove_prefix(1);
+    else if (c == '/' || !delimiter(c)) {
+        while (!q.empty() && !delimiter(q.front()))
+            q.remove_prefix(1);
+    }
+    return start.substr(0, start.size() - q.size());
+}
+static U integer(S k) {
+    U n = 0;
+    if (k.empty())
+        return 0;
+    auto r = std::from_chars(k.data(), k.data() + k.size(), n);
+    return r.ec == std::errc() && r.ptr == k.data() + k.size() ? n : 0;
+}
+static S value(S &s) {
+    auto t = token(s);
+    if (!t.empty() && digit(t.front())) {
+        auto q = s;
+        trim(q);
+        if (!q.empty() && digit(q.front())) {
+            token(q);
+            trim(q);
+            if (q.starts_with('R') && (q.size() == 1 || delimiter(q[1]))) {
+                q.remove_prefix(1);
+                s = q;
+                return S(t.data(), size_t(s.data() - t.data()));
+            }
+        }
+    }
+    return t;
+}
+static S fieldOf(S dict, S key) {
+    if (!dict.starts_with("<<") || dict.size() < 4)
+        return {};
+    dict = dict.substr(2, dict.size() - 4);
+    while (!dict.empty()) {
+        auto k = token(dict);
+        auto v = value(dict);
+        if (k == key)
+            return v;
+    }
+    return {};
+}
+static S array(S v) { return v.size() >= 2 && v.front() == '[' ? v.substr(1, v.size() - 2) : S{}; }
+static U ref(S v) { return v.ends_with('R') ? integer(token(v)) : 0; }
+static S content(S v) { return v.size() >= 2 ? v.substr(1, v.size() - 2) : S{}; }
+static int hex(char x) {
+    x = lower(x);
+    return digit(x) ? x - '0' : (x >= 'a' && x <= 'f') ? x - 'a' + 10 : -1;
+}
+static Str textString(S word) {
+    auto s = content(word);
+    Str result;
+    if (word.starts_with('<')) {
+        int n = -1;
+        for (auto c : s) {
+            auto h = hex(c);
+            if (h < 0)
+                continue;
+            if (n < 0)
+                n = h;
+            else {
+                result += char(n * 16 + h);
+                n = -1;
+            }
+        }
+    } else
+        while (!s.empty()) {
+            char c = s.front();
+            s.remove_prefix(1);
+            if (c == '\\' && !s.empty()) {
+                c = s.front();
+                s.remove_prefix(1);
+                if (c >= '0' && c <= '7') {
+                    U x = c - '0';
+                    for (int i = 0; i < 2 && !s.empty() && s[0] >= '0' && s[0] <= '7'; i++) {
+                        x = x * 8 + s[0] - '0';
+                        s.remove_prefix(1);
+                    }
+                    c = char(x);
+                } else if (c == 'r' || c == 'n' || c == 't')
+                    c = ' ';
+            }
+            result += c;
+        }
+    for (char &c : result)
+        if ((unsigned char)c >= 127)
+            c = '?';
+    return result;
+}
+struct Object {
+    S dict;
+    B stream;
+};
+struct Sheet {
+    S resources{}, body{};
+    double l = 0, b = 0, w = 612, h = 792;
+    U turn = 0;
+};
+struct File {
+    std::map<U, Object> objects;
+    std::vector<Bytes> storage;
+    std::vector<Sheet> pages;
+    size_t left = 64u << 20;
+    S get(S x) const {
+        auto id = ref(x);
+        if (!id)
+            return x;
+        auto it = objects.find(id);
+        return it == objects.end() ? S{} : it->second.dict;
+    }
+    void page(S node, Sheet sheet, U depth, std::set<U> &seen) {
+        check(depth < 32 && seen.size() < 16384 && pages.size() < 4096);
+        if (U id = ref(node))
+            check(seen.insert(id).second);
+        S d = get(node);
+        check(!d.empty());
+        charge(left, d.size());
+        auto res = fieldOf(d, "/Resources");
+        if (!res.empty())
+            sheet.resources = get(res);
+        auto box = array(get(fieldOf(d, "/CropBox")));
+        if (box.empty())
+            box = array(get(fieldOf(d, "/MediaBox")));
+        auto p = values(box);
+        if (p.size() == 4) {
+            sheet.l = p[0];
+            sheet.b = p[1];
+            sheet.w = p[2] - p[0];
+            sheet.h = p[3] - p[1];
+        }
+        auto rot = fieldOf(d, "/Rotate");
+        if (!rot.empty())
+            sheet.turn = U((int(num(rot)) / 90 % 4 + 4) % 4);
+        auto kids = array(get(fieldOf(d, "/Kids")));
+        if (!kids.empty()) {
+            while (true) {
+                auto t = value(kids);
+                if (t.empty())
+                    break;
+                page(t, sheet, depth + 1, seen);
+            }
+        } else {
+            sheet.body = fieldOf(d, "/Contents");
+            pages.push_back(sheet);
+        }
+    }
+    static Bytes data(const Object &o, size_t &budget) {
+        auto filter = fieldOf(o.dict, "/Filter");
+        if (filter.starts_with('[')) {
+            auto q = array(filter);
+            filter = token(q);
+            check(token(q).empty());
+        }
+        charge(budget, o.dict.size());
+        if (filter.empty()) {
+            charge(budget, o.stream.size());
+            return {o.stream.begin(), o.stream.end()};
+        }
+        check(filter == "/FlateDecode" || filter == "/Fl");
+        auto v = deflate::inflate_zlib_bounded(o.stream, std::min<size_t>(budget, 32u << 20));
+        charge(budget, v.size());
+        return v;
+    }
+    explicit File(S s) {
+        check(s.find("/Encrypt") == S::npos);
+        std::vector<U> packed;
+        while (!s.empty()) {
+            auto k = s.find_first_of("0123456789");
+            if (k == S::npos)
+                break;
+            s.remove_prefix(k);
+            auto a = s;
+            U id = integer(token(a));
+            s = a;
+            trim(a);
+            if (!id || a.empty() || !digit(a[0]))
+                continue;
+            token(a);
+            trim(a);
+            if (!a.starts_with("obj") || a.size() < 4 || !delimiter(a[3]))
+                continue;
+            a.remove_prefix(3);
+            auto t = token(a);
+            check(t.size() <= 8u << 20 && objects.size() < 65536);
+            trim(a);
+            Object o{t, {}};
+            if (a.starts_with("stream")) {
+                a.remove_prefix(6);
+                if (a.starts_with('\r'))
+                    a.remove_prefix(1);
+                if (a.starts_with('\n'))
+                    a.remove_prefix(1);
+                auto length = integer(fieldOf(t, "/Length"));
+                size_t n = length;
+                if (n > a.size() || a.substr(n, 12).find("endstream") == S::npos) {
+                    n = a.find("endstream");
+                    check(n != S::npos);
+                    if (n && a[n - 1] == '\n')
+                        n--;
+                    if (n && a[n - 1] == '\r')
+                        n--;
+                }
+                o.stream = bytes(a.substr(0, n));
+                a.remove_prefix(n);
+                trim(a);
+                check(a.starts_with("endstream"));
+                a.remove_prefix(9);
+                if (fieldOf(t, "/Type") == "/ObjStm")
+                    packed.push_back(id);
+            }
+            objects[id] = o;
+            s = a;
+        }
+        for (U id : packed) {
+            auto o = objects.at(id);
+            auto count = integer(fieldOf(o.dict, "/N")), first = integer(fieldOf(o.dict, "/First"));
+            check(count <= 8192 && objects.size() + count < 65536);
+            storage.push_back(data(o, left));
+            S raw = view(storage.back());
+            check(first <= raw.size());
+            auto hdr = raw.substr(0, first);
+            raw.remove_prefix(first);
+            for (U j = 0; j < count; j++) {
+                auto key = integer(token(hdr));
+                auto off = integer(token(hdr));
+                check(key && off < raw.size());
+                auto part = raw.substr(off);
+                auto v = token(part);
+                charge(left, v.size());
+                objects.try_emplace(key, Object{v, {}});
+            }
+        }
+        std::set<U> visited;
+        for (auto &[id, o] : objects)
+            if (fieldOf(o.dict, "/Type") == "/Catalog" && !fieldOf(o.dict, "/Pages").empty()) {
+                page(fieldOf(o.dict, "/Pages"), {}, 0, visited);
+                break;
+            }
+        if (pages.empty())
+            for (auto &[id, o] : objects)
+                if (fieldOf(o.dict, "/Type") == "/Page")
+                    page(o.dict, {}, 0, visited);
+        check(!pages.empty());
+    }
+};
+static Str cmyk(double c, double m, double y, double k) {
+    return hexColor((1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k));
+}
+struct State {
+    Matrix m;
+    Str fill = "black", stroke = "black";
+    double width = 1, font = 12, leading = 0;
+    Matrix text, line;
+};
+struct Paint {
+    Page &page;
+    const File *file;
+    size_t budget = 64u << 20, steps = 400000;
+    void object(S name, S res, State st, U depth) {
+        charge(budget, res.size());
+        auto group = file->get(fieldOf(res, "/XObject"));
+        charge(budget, group.size());
+        auto key = ref(fieldOf(group, name));
+        auto entry = file->objects.find(key);
+        if (entry == file->objects.end())
+            return;
+        auto obj = entry->second;
+        charge(budget, obj.dict.size());
+        S type = fieldOf(obj.dict, "/Subtype");
+        if (type == "/Form") {
+            auto m = fieldOf(obj.dict, "/Matrix");
+            if (!m.empty())
+                st.m = st.m * matrix(array(m));
+            auto child = file->get(fieldOf(obj.dict, "/Resources"));
+            auto decoded = File::data(obj, budget);
+            paint(view(decoded), child.empty() ? res : child, st, depth + 1);
+        } else if (type == "/Image") {
+            auto w = integer(fieldOf(obj.dict, "/Width")), h = integer(fieldOf(obj.dict, "/Height"));
+            dimensions(w, h);
+            auto filter = fieldOf(obj.dict, "/Filter");
+            Image im;
+            if (filter == "/DCTDecode" || filter == "[/DCTDecode]") {
+                auto size = rasterSize(obj.stream);
+                check(size.first == w && size.second == h);
+                charge(budget, size_t(w) * h);
+                im = raster(obj.stream, page.edge);
+            } else if (filter == "/JPXDecode") {
+                auto size = j2k_size(obj.stream);
+                check(size.first == w && size.second == h);
+                charge(budget, size_t(w) * h);
+                im = decode_j2k(obj.stream, page.edge);
+            } else {
+                auto cs = file->get(fieldOf(obj.dict, "/ColorSpace"));
+                auto bits = integer(fieldOf(obj.dict, "/BitsPerComponent"));
+                if (bits != 8 || !fieldOf(obj.dict, "/DecodeParms").empty())
+                    return;
+                U n = cs == "/DeviceRGB" ? 3 : cs == "/DeviceGray" ? 1 : cs == "/DeviceCMYK" ? 4 : 0;
+                if (!n)
+                    return;
+                auto pix = File::data(obj, budget);
+                check(pix.size() == size_t(w) * h * n);
+                im = {w, h, Bytes(size_t(w) * h * 4, 255)};
+                for (size_t i = 0; i < size_t(w) * h; i++)
+                    for (U j = 0; j < 3; j++) {
+                        U v = pix[n * i + (n == 1 ? 0 : 2 - j)];
+                        im.pixels[4 * i + j] = uint8_t(n == 4 ? ((255 - v) * (255 - pix[4 * i + 3]) + 127) / 255 : v);
+                    }
+            }
+            page.image(std::move(im), st.m * Matrix{1, 0, 0, -1, 0, 1});
+        }
+    }
+    void paint(S input, S resources, State st, U depth = 0);
+};
+void Paint::paint(S input, S resources, State st, U depth) {
+    check(depth <= 12);
+    std::vector<State> stack;
+    std::vector<S> args;
+    std::map<S, S> aliases;
+    Str path;
+    double x = 0, y = 0;
+    auto v = [&](size_t i) { return i <= args.size() ? num(args[args.size() - i]) : 0.; };
+    auto point = [&](S code, double u, double t) {
+        x = u;
+        y = t;
+        path += Str(code) + fmt(x) + " " + fmt(y) + " ";
+    };
+    auto show = [&](S s) {
+        auto text = textString(s);
+        if (text.empty())
+            return;
+        auto m = st.m * st.text * Matrix{1, 0, 0, -1};
+        page.add("<text fill=\"" + st.fill + "\" font-size=\"" + fmt(std::abs(st.font)) + "\"" + m.svg() + ">" +
+                 escaped(text) + "</text>");
+        st.text = st.text * Matrix{1, 0, 0, 1, .55 * st.font * text.size(), 0};
+    };
+    bool ps = file == nullptr;
+    while (true) {
+        auto op = token(input);
+        if (op.empty())
+            break;
+        charge(steps, 1);
+        check(path.size() <= 2u << 20);
+        if (digit(op[0]) || S("/.[(<{+-").find(op[0]) != S::npos) {
+            if (args.size() >= 256)
+                args.clear();
+            args.push_back(op);
+            continue;
+        }
+        if (ps && op == "def" && args.size() >= 2 && args.front().starts_with('/') && args.back().starts_with('{')) {
+            auto q = content(args.back());
+            auto t = token(q);
+            if (!t.empty() && t.size() <= 40 && token(q).empty() && aliases.size() < 4096)
+                aliases[args.front().substr(1)] = t;
+        } else if (ps && aliases.contains(op))
+            op = aliases[op];
+        if (ps && (op == "bind" || op == "readonly" || op == "exch" || op == "findfont" || op == "dup"))
+            continue;
+        auto setColor = [&](Str col, bool stroke) {
+            if (ps || stroke)
+                st.stroke = col;
+            if (ps || !stroke)
+                st.fill = col;
+        };
+        if (op == "q" || op == "gsave" || op == "u") {
+            check(stack.size() < 128);
+            stack.push_back(st);
+        } else if (op == "Q" || op == "grestore" || op == "U") {
+            if (!stack.empty()) {
+                st = stack.back();
+                stack.pop_back();
+            }
+        } else if (op == "cm" && args.size() >= 6)
+            st.m = st.m * Matrix{v(6), v(5), v(4), v(3), v(2), v(1)};
+        else if (op == "translate")
+            st.m = st.m * Matrix{1, 0, 0, 1, v(2), v(1)};
+        else if (op == "scale")
+            st.m = st.m * Matrix{v(2), 0, 0, v(1)};
+        else if (op == "rotate") {
+            double a = v(1) * .0174532925199433;
+            st.m = st.m * Matrix{cos(a), sin(a), -sin(a), cos(a)};
+        } else if (op == "concat" && !args.empty())
+            st.m = st.m * matrix(array(args.back()));
+        else if (op == "w" || op == "setlinewidth")
+            st.width = std::max(.1, v(1));
+        else if (op == "rg" || op == "RG" || op == "setrgbcolor" || op == "Xa" || op == "XA")
+            setColor(hexColor(v(3), v(2), v(1)), op == "RG" || op == "XA");
+        else if (op == "k" || op == "K" || op == "setcmykcolor")
+            setColor(cmyk(v(4), v(3), v(2), v(1)), op == "K");
+        else if (op == "g" || op == "G" || op == "setgray")
+            setColor(hexColor(v(1), v(1), v(1)), op == "G");
+        else if (op == "sc" || op == "SC" || op == "scn" || op == "SCN") {
+            if (args.size() == 4)
+                setColor(cmyk(v(4), v(3), v(2), v(1)), op[0] == 'S');
+            if (args.size() == 3)
+                setColor(hexColor(v(3), v(2), v(1)), op[0] == 'S');
+            if (args.size() == 1)
+                setColor(hexColor(v(1), v(1), v(1)), op[0] == 'S');
+        } else if (op == "m" || op == "moveto") {
+            point("M", v(2), v(1));
+            if (ps)
+                st.text = Matrix{1, 0, 0, 1, x, y};
+        } else if (op == "l" || op == "L" || op == "lineto")
+            point(path.empty() ? "M" : "L", v(2), v(1));
+        else if (op == "rlineto" || op == "rmoveto")
+            point(op == "rlineto" ? "L" : "M", x + v(2), y + v(1));
+        else if (op == "c" || op == "C" || op == "curveto" || op == "v" || op == "V" || op == "y" || op == "Y") {
+            bool a = op == "v" || op == "V", b = op == "y" || op == "Y";
+            if (!path.empty()) {
+                point("C", a ? x : v(b ? 4 : 6), a ? y : v(b ? 3 : 5));
+                point("", v(b ? 2 : 4), v(b ? 1 : 3));
+                point("", v(2), v(1));
+            }
+        } else if (op == "h" || op == "closepath") {
+            if (!path.empty())
+                path += 'Z';
+        } else if (op == "n" || op == "newpath")
+            path.clear();
+        else if (op == "BT") {
+            st.text = {};
+            st.line = {};
+        } else if (op == "Tf" || op == "scalefont")
+            st.font = v(1);
+        else if (op == "Tm")
+            st.line = st.text = Matrix{v(6), v(5), v(4), v(3), v(2), v(1)};
+        else if (op == "Td" || op == "TD") {
+            st.line = st.text = st.line * Matrix{1, 0, 0, 1, v(2), v(1)};
+            if (op == "TD")
+                st.leading = -v(1);
+        } else if (op == "TL")
+            st.leading = v(1);
+        else if (op == "T*")
+            st.text = st.line = st.line * Matrix{1, 0, 0, 1, 0, -st.leading};
+        else if ((op == "Tj" || op == "show" || op == "'") && !args.empty())
+            show(args.back());
+        else if (op == "TJ" && !args.empty()) {
+            auto q = array(args.back());
+            while (!q.empty()) {
+                auto item = token(q);
+                if (item.empty())
+                    break;
+                charge(steps, 1);
+                if (item[0] == '(' || item[0] == '<')
+                    show(item);
+                else
+                    st.text = st.text * Matrix{1, 0, 0, 1, -num(item) * st.font / 1000, 0};
+            }
+        } else if (op == "Do" && file && !args.empty())
+            object(args.back(), resources, st, depth);
+        else if (op == "BI")
+            break;
+        else if (ps && (op == "arc" || op == "arcn") && args.size() >= 5) {
+            double start = v(2), end = v(1), r = v(3);
+            double range = std::clamp(end - start, -360., 360.);
+            if (op == "arc" && range < 0)
+                range += 360;
+            if (op == "arcn" && range > 0)
+                range -= 360;
+            for (int j = 0; j <= 64; j++) {
+                double a = (start + range * j / 64) * .0174532925199433;
+                point(path.empty() ? "M" : "L", v(5) + r * cos(a), v(4) + r * sin(a));
+            }
+        } else {
+            if (op == "re" || op == "rectfill" || op == "rectstroke") {
+                point("M", v(4), v(3));
+                point("L", v(4) + v(2), v(3));
+                point("L", v(4) + v(2), v(3) + v(1));
+                point("L", v(4), v(3) + v(1));
+                path += 'Z';
+            }
+            bool both = op == "B" || op == "b" || op == "B*" || op == "b*";
+            bool fill =
+                both || op == "f" || op == "F" || op == "f*" || op == "fill" || op == "eofill" || op == "rectfill";
+            bool stroke = both || op == "s" || op == "S" || op == "stroke" || op == "rectstroke";
+            if ((fill || stroke) && !path.empty()) {
+                if (op == "s" || op == "b" || op == "b*")
+                    path += 'Z';
+                page.add("<path d=\"" + path + "\" fill=\"" + (fill ? st.fill : "none") + "\" fill-rule=\"" +
+                         ((op.ends_with('*') || op == "eofill") ? "evenodd" : "nonzero") + "\" stroke=\"" +
+                         (stroke ? st.stroke : "none") + "\" stroke-width=\"" + fmt(st.width) + "\"" + st.m.svg() +
+                         "/>");
+                path.clear();
+            }
+        }
+        args.clear();
+    }
+}
+static ExtraImageInfo geometry(S label, const Sheet &s) {
+    U w = roundSize(s.w * 2), h = roundSize(s.h * 2);
+    dimensions(w, h);
+    if (s.turn & 1)
+        std::swap(w, h);
+    return {label, w, h};
+}
+static State initial(const Sheet &s) {
+    State st;
+    st.m = {2, 0, 0, -2, -2 * s.l, 2 * (s.b + s.h)};
+    if (s.turn == 1)
+        st.m = Matrix{0, 1, -1, 0, s.h * 2, 0} * st.m;
+    if (s.turn == 2)
+        st.m = Matrix{-1, 0, 0, -1, s.w * 2, s.h * 2} * st.m;
+    if (s.turn == 3)
+        st.m = Matrix{0, -1, 1, 0, 0, s.w * 2} * st.m;
+    return st;
+}
+static Scene pdf(S data) {
+    auto file = std::make_shared<File>(data);
+    S label = data.find("Adobe Illustrator") != S::npos ? "AI" : "PDF";
+    Scene scene{geometry(label, file->pages[0])};
+    scene.pages = U(file->pages.size());
+    scene.preview = true;
+    scene.draw = [file, label](U i, U edge) {
+        auto sheet = file->pages.at(i);
+        auto info = geometry(label, sheet);
+        Page out(info.width, info.height, edge);
+        Paint p{out, file.get()};
+        auto contents = sheet.body;
+        auto resolved = file->get(contents);
+        if (resolved.starts_with('['))
+            contents = array(resolved);
+        Str buffer;
+        while (!contents.empty()) {
+            auto t = value(contents);
+            if (t.empty())
+                break;
+            auto id = ref(t);
+            check(id && file->objects.contains(id));
+            auto v = File::data(file->objects.at(id), p.budget);
+            check(buffer.size() + v.size() < 32u << 20);
+            buffer += view(v);
+            buffer += ' ';
+        }
+        p.paint(buffer, sheet.resources, initial(sheet));
+        return out.finish();
+    };
+    return scene;
+}
+} // namespace printing
+static Scene printDocument(B b) {
+    using namespace printing;
+    if (b[0] == 197)
+        b = slice(b, le(b, 4), le(b, 8));
+    S s = view(b);
+    if (s.starts_with("%PDF-"))
+        return pdf(s);
+    check(s.starts_with("%!"));
+    S label = s.find("Adobe Illustrator") != S::npos ? "AI" : s.substr(0, 256).find("EPSF") != S::npos ? "EPS" : "PS";
+    Sheet sheet;
+    auto box = s.find("%%BoundingBox:");
+    if (box != S::npos) {
+        auto q = s.substr(box + 14);
+        auto v = values(q.substr(0, q.find_first_of("\r\n")));
+        if (v.size() == 4 && v[2] > v[0] && v[3] > v[1]) {
+            sheet.l = v[0];
+            sheet.b = v[1];
+            sheet.w = v[2] - v[0];
+            sheet.h = v[3] - v[1];
+        }
+    }
+    auto begin = s.find("%%EndProlog");
+    if (begin != S::npos)
+        s.remove_prefix(begin);
+    std::vector<S> sheets;
+    size_t pos = 0;
+    for (;;) {
+        auto next = s.find("\n%%Page:", pos + 1);
+        if (next == S::npos)
+            break;
+        if (pos)
+            sheets.push_back(s.substr(pos, next - pos));
+        pos = next + 1;
+        check(sheets.size() < 4096);
+    }
+    sheets.push_back(s.substr(pos));
+    Scene scene{geometry(label, sheet)};
+    scene.preview = true;
+    scene.pages = U(sheets.size());
+    scene.draw = [sheet, sheets = std::move(sheets), info = scene.info](U i, U edge) {
+        Page out(info.width, info.height, edge);
+        Paint p{out, nullptr};
+        p.paint(sheets.at(i), {}, initial(sheet));
+        return out.finish();
+    };
+    return scene;
+}

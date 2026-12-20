@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,146> registered_formats{{
+inline constexpr std::array<RegisteredFormat,157> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -159,6 +159,17 @@ inline constexpr std::array<RegisteredFormat,146> registered_formats{{
     {L".mac",L"image/x-mac",L"MacPaint",true},
     {L".macp",L"image/x-macp",L"MacPaint",true},
     {L".otb",L"image/x-otb",L"Nokia bitmap",true},
+    {L".pdf",L"application/pdf",L"Portable Document Format",true},
+    {L".djvu",L"image/vnd.djvu",L"DjVu document",true},
+    {L".djv",L"image/vnd.djvu",L"DjVu document",true},
+    {L".eps",L"application/postscript",L"Encapsulated PostScript",true},
+    {L".epsf",L"application/postscript",L"Encapsulated PostScript",true},
+    {L".ps",L"application/postscript",L"PostScript",true},
+    {L".ai",L"application/postscript",L"Illustrator document",true},
+    {L".xps",L"application/vnd.ms-xpsdocument",L"XML Paper Specification",true},
+    {L".oxps",L"application/oxps",L"OpenXPS",true},
+    {L".cbz",L"application/vnd.comicbook+zip",L"Comic book ZIP",true},
+    {L".cbr",L"application/vnd.comicbook-rar",L"Comic book RAR",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     for(const auto& entry:registered_formats){
