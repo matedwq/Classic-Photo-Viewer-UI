@@ -41,7 +41,7 @@ Bytes gzip(const Bytes &doc) {
     word(out, unsigned(doc.size()));
     return out;
 }
-Bytes zip(const Bytes &doc) {
+Bytes zip(const Bytes &doc, bool krita = false) {
     Bytes b, central;
     auto file = [&](std::string path, const Bytes &payload) {
         auto offset = b.size();
@@ -62,8 +62,15 @@ Bytes zip(const Bytes &doc) {
         word(central, unsigned(offset));
         add(central, bytes(path));
     };
+    if (krita) {
+        file("maindoc.xml", bytes("<IMAGE width='1' height='1'><layer filename='x' nodetype='paintlayer'/></IMAGE>"));
+        auto tile = bytes("VERSION 2\nTILEWIDTH 64\nTILEHEIGHT 64\nPIXELSIZE 4\nDATA 1\n0,0,LZF,16385\n");
+        add(tile, doc);
+        file("test/layers/x", tile);
+    } else {
     file("manifest.json", bytes(R"({"animations":[{"id":"square"}]})"));
     file("a/square.json", doc);
+    }
     unsigned pos = unsigned(b.size());
     add(b, central);
     word(b, 0x06054b50);
@@ -285,6 +292,15 @@ int main() try {
     network_graphics();
     metafiles();
     vector_animation();
+    Bytes tile(16385);
+    tile[2] = 155;
+    tile[4] = 255;
+    auto project = zip(tile, true);
+    auto im = decode_image(project);
+    expect(im.pixels == Bytes{0,155,0,255}, "Krita BGRA tile");
+    expect(decode_thumbnail(project, 256).bitmap.pixels == im.pixels, "Krita thumbnail");
+    tile.pop_back();
+    rejected(zip(tile, true));
     std::cout << "Vector, animation and thumbnail checks PASS\n";
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

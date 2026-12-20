@@ -1,0 +1,141 @@
+#include "layers.hpp"
+#include <cstring>
+namespace cpv::layers {
+Blend blend(Str s) {
+    constexpr Str names[]{"norm", "mul ", "scrn", "over", "dark", "lite", "div ", "idiv", "hLit", "sLit",
+                          "diff", "smud", "hue ", "sat ", "colr", "lum ", "lddg", "fsub", "fdiv"};
+    constexpr Str xml[]{"src-over",   "multiply",    "screen",     "overlay",    "darken",
+                        "lighten",    "color-dodge", "color-burn", "hard-light", "soft-light",
+                        "difference", "exclusion",   "hue",        "saturation", "color",
+                        "luminosity", "plus",        "minus",      "divide"};
+    if (s.starts_with("svg:"))
+        s.remove_prefix(4);
+    if (s == "pass" || s == "normal")
+        return Blend::normal;
+    for (unsigned i = 0; i < std::size(names); ++i)
+        if (names[i] == s || xml[i] == s)
+            return Blend(i);
+    fail("Unsupported layer blend");
+}
+static int channel(int a, int b, Blend m) {
+    switch (m) {
+    case Blend::multiply:
+        return mul(a, b);
+    case Blend::screen:
+        return a + b - int(mul(a, b));
+    case Blend::overlay:
+        std::swap(a, b);
+        [[fallthrough]];
+    case Blend::hard:
+        return b < 128 ? int(mul(2 * b, a)) : 255 - int(mul(2 * (255 - b), 255 - a));
+    case Blend::darken:
+        return std::min(a, b);
+    case Blend::lighten:
+        return std::max(a, b);
+    case Blend::dodge:
+        return !a ? 0 : b == 255 ? 255 : std::min(255, 255 * a / (255 - b));
+    case Blend::burn:
+        return a == 255 ? 255 : !b ? 0 : 255 - std::min(255, (255 - a) * 255 / b);
+    case Blend::soft: {
+        double x = a / 255., z = b / 255.;
+        double f = x < .25 ? ((16 * x - 12) * x + 4) * x : std::sqrt(x);
+        return int(255 * (z < .5 ? x - (1 - 2 * z) * x * (1 - x) : x + (2 * z - 1) * (f - x)) + .5);
+    }
+    case Blend::difference:
+        return std::abs(a - b);
+    case Blend::exclusion:
+        return a + b - int(mul(a * 2, b));
+    case Blend::add:
+        return std::min(255, a + b);
+    case Blend::subtract:
+        return std::max(0, a - b);
+    case Blend::divide:
+        return b ? std::min(255, 255 * a / b) : 255;
+    case Blend::glow:
+        std::swap(a, b);
+        [[fallthrough]];
+    case Blend::reflect:
+        return b == 255 ? 255 : std::min(255, a * a / (255 - b));
+    case Blend::negation:
+        return 255 - std::abs(255 - a - b);
+    case Blend::bitxor_:
+        return a ^ b;
+    default:
+        return b;
+    }
+}
+// Nonseparable modes use the luminosity and saturation of straight RGB.
+static void hue_mix(const Byte *d, const Byte *s, Blend m, int *out) {
+    auto lum = [](const auto *v) { return .3 * v[2] + .59 * v[1] + .11 * v[0]; };
+    auto sat = [](const auto *v) { return std::max({v[0], v[1], v[2]}) - std::min({v[0], v[1], v[2]}); };
+    auto base = m == Blend::luminosity || m == Blend::saturation ? d : s;
+    double v[]{double(base[0]), double(base[1]), double(base[2])};
+    if (m == Blend::hue || m == Blend::saturation) {
+        auto low = std::min({v[0], v[1], v[2]}), range = sat(v);
+        for (auto &x : v)
+            x = range ? (x - low) * sat(m == Blend::hue ? d : s) / range : 0.;
+    }
+    double l = lum(m == Blend::luminosity ? s : d), delta = l - lum(v);
+    double low = std::min({v[0], v[1], v[2]}) + delta, high = std::max({v[0], v[1], v[2]}) + delta;
+    for (unsigned k = 0; k < 3; ++k) {
+        double x = v[k] + delta;
+        if (low < 0)
+            x = l + (x - l) * l / (l - low);
+        if (high > 255)
+            x = l + (x - l) * (255 - l) / (high - l);
+        out[k] = int(std::clamp(x, 0., 255.) + .5);
+    }
+}
+void pixel(Byte *d, const Byte *s, unsigned opacity, Blend mode) {
+    unsigned a = mul(s[3], opacity), b = d[3];
+    if (!a)
+        return;
+    if (!b || (a == 255 && mode == Blend::normal)) {
+        std::memcpy(d, s, 3);
+        d[3] = Byte(a);
+        return;
+    }
+    unsigned back = b * (255 - a), den = back + a * 255;
+    int rgb[3];
+    bool grouped = mode >= Blend::hue && mode <= Blend::luminosity;
+    if (grouped)
+        hue_mix(d, s, mode, rgb);
+    for (unsigned k = 0; k < 3; ++k) {
+        unsigned value = mode == Blend::normal
+                             ? s[k] * 255u
+                             : s[k] * (255 - b) + b * (grouped ? rgb[k] : channel(d[k], s[k], mode));
+        d[k] = Byte((d[k] * back + value * a + den / 2) / den);
+    }
+    d[3] = Byte((den + 127) / 255);
+}
+void Canvas::place(const Image &src, int left, int top, unsigned opacity, Blend mode) {
+    require(src.pixels.size() == Size(src.width) * src.height * 4 && opacity <= 255);
+    if (!opacity)
+        return;
+    if (mode == Blend::normal && opacity == 255 && !left && !top && src.width == width &&
+        src.height == height && width == image.width && height == image.height && !has_transparency(src)) {
+        image.pixels = src.pixels;
+        return;
+    }
+    visit(left, top, src.width, src.height, [&](Byte *d, unsigned i, unsigned j) {
+        pixel(d, &src.pixels[4 * (Size(j) * src.width + i)], opacity, mode);
+    });
+}
+bool signature(B b) noexcept {
+    if (b.size() < 8)
+        return false;
+    return (match(b, Str("\0\xffKA", 4)) && b.size() >= 16 && match(b.subspan(8), "nsrP#Inf")) ||
+           match(b, "gimp xcf ") || match(b, "PDN3") || match(b, "CSFCHUNK") ||
+           match(b, "Paint Shop Pro Image File") ||
+           (b.size() >= 128 && b[4] == 224 && b[5] == 165 && le(b, 0) == b.size());
+}
+Scene parse(B b) {
+    if (match(b, "gimp xcf "))
+        return xcf(b);
+    if (match(b, "PK\3\4"))
+        return archive(b);
+    if (b[4] == 224 && b[5] == 165)
+        return sprite(b);
+    return paint(b);
+}
+} // namespace cpv::layers

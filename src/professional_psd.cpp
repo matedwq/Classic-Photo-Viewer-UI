@@ -1,3 +1,4 @@
+#include "layers.hpp"
 #include "deflate.hpp"
 #include "professional_internal.hpp"
 #include "tiff_packbits.hpp"
@@ -92,16 +93,20 @@ Image photoshop(B b, ProfessionalInfo &info, bool render, unsigned edge) {
         if (size >= 2 && size <= layers.data.size())
             alpha = (layers.u16() & 0x8000) != 0;
     }
+    if(!res.composite||r.data.size()<2){
+        info.compression="Layer composite";
+        if(!render)return {};
+        return layers::photoshop_layers(layerData,w,h,depth,mode,large,edge);
+    }
     unsigned compression = r.u16();
     require(compression <= 3, "Photoshop compression");
     info.compression = std::array<Str, 4>{"Uncompressed", "PackBits", "ZIP", "ZIP prediction"}[compression];
     if (!render)
         return {};
-    require(res.composite, "Photoshop document lacks a merged composite");
     Size row = (Size(w) * depth + 7) / 8;
     Size rows = Size(h) * channels;
     require(row * rows <= 512ull * 1024 * 1024, "Photoshop composite work budget");
-    Bytes inflated;
+    Bytes inflated, unpacked;
     Reader lengths{{}};
     if (compression == 1)
         lengths.data = r.take(rows * (large ? 4 : 2));
@@ -113,14 +118,20 @@ Image photoshop(B b, ProfessionalInfo &info, bool render, unsigned edge) {
         require(r.data.size() >= row * rows, "Truncated Photoshop composite");
     Grid g(w, h, edge);
     auto ys = Grid::inverse(h, g.image.height);
+    std::vector<unsigned> xs;
+    if (w != g.image.width) {
+        xs.resize(g.image.width);
+        for (unsigned i = 0; i < xs.size(); ++i) xs[i] = g.x(i);
+    }
+    if (compression == 1) unpacked.reserve(row);
     for (unsigned c = 0; c < channels; ++c) {
         for (unsigned y = 0; y < h; ++y) {
             auto line = r.take(compression == 1 ? (large ? lengths.u32() : lengths.u16()) : row);
             if (ys[y] < 0 || c >= base + unsigned(alpha))
                 continue;
-            Bytes unpacked;
+
             if (compression == 1) {
-                unpacked = decode_tiff_packbits(line, row, 1);
+                decode_packbits_into(line, row, 1, unpacked);
                 line = unpacked;
             }
             if (compression == 3) {
@@ -136,8 +147,18 @@ Image photoshop(B b, ProfessionalInfo &info, bool render, unsigned edge) {
                     for (Size i = 1; i < row; ++i)
                         dst[i] += dst[i - 1];
             }
+            // Hoist channel dispatch and axis mapping out of the common RGB8 loop.
+            if (mode == 3 && depth == 8) {
+                auto dst = g.at(0, ys[y]);
+                unsigned channel = c == 3 ? 3 : 2 - c;
+                for (unsigned i = 0; i < g.image.width; ++i, dst += 4) {
+                    dst[channel] = line[xs.empty() ? i : xs[i]];
+                    if (!c && !alpha) dst[3] = 255;
+                }
+                continue;
+            }
             for (unsigned i = 0; i < g.image.width; ++i) {
-                auto x = g.x(i);
+                auto x = xs.empty() ? i : xs[i];
                 auto p = g.at(i, ys[y]);
                 if (!c)
                     p[3] = 255;

@@ -8,6 +8,8 @@ Bytes inflate_raw(View input,std::size_t expected);
 Bytes inflate_gzip(View input,std::size_t limit);
 // RFC 1950 zlib stream; exact output size, bounded by pack::limit.
 Bytes inflate_zlib(View input,std::size_t expected);
+// One complete zlib member, including Adler, before unrelated trailing data.
+Bytes inflate_zlib_member(View input,std::size_t expected);
 // Strict streaming sink for large static rasters. Each callback receives a
 // complete row. The caller must discard the result on any error (including Adler).
 void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,

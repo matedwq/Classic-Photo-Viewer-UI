@@ -54,6 +54,34 @@ Bytes photoshop(bool large, unsigned compression) {
     }
     return b;
 }
+Bytes layer_only(bool large) {
+    auto b = photoshop(large, 0);
+    b.resize(34);
+    auto append = [&](unsigned v, unsigned n = 4) {
+        if (n == 8) { b.resize(b.size() + 4); n = 4; }
+        b.resize(b.size() + n);
+        put(b, b.size() - n, v, n);
+    };
+    unsigned size = large ? 8 : 4;
+    append(0, size);
+    append(0, size);
+    append(1, 2);
+    for (auto v : {0, 0, 1, 2}) append(v);
+    append(3, 2);
+    for (unsigned k = 0; k < 3; ++k) {
+        append(k, 2);
+        append(4, size);
+    }
+    append(0x3842494d);
+    append(0x6e6f726d);
+    append(0xff000000);
+    append(12);
+    b.resize(b.size() + 12);
+    for (auto v : {0xff00, 0, 0xff}) append(v);
+    put(b, 34 + size - 4, unsigned(b.size()) - 34 - size);
+    put(b, 34 + 2 * size - 4, unsigned(b.size()) - 34 - 2 * size);
+    return b;
+}
 Bytes exr() {
     Bytes b;
     le32(b, 20000630);
@@ -151,6 +179,12 @@ int main(int argc, char **argv) try {
     for (unsigned mode = 0; mode <= 3; ++mode) {
         check_image(photoshop(false, mode), "PSD", output);
         check_image(photoshop(true, mode), "PSB", output);
+    }
+    for (bool large : {false, true}) {
+        auto doc = layer_only(large);
+        check_image(doc, large ? "PSB" : "PSD", {});
+        doc.insert(doc.end(), {0,0,0,0,255,255,0,0});
+        check(cpv::decode_image(doc).pixels == Bytes{0,255,0,255,0,255,0,255});
     }
     check_image(exr(), "EXR", output);
     check_image(film(true), "CIN", output);

@@ -4,11 +4,17 @@
 namespace cpv {
 std::vector<std::uint8_t> decode_tiff_packbits(std::span<const std::uint8_t> input,
     std::size_t row_bytes,std::size_t rows){
+    std::vector<std::uint8_t> result;
+    decode_packbits_into(input,row_bytes,rows,result);
+    return result;
+}
+void decode_packbits_into(std::span<const std::uint8_t> input,std::size_t row_bytes,
+                          std::size_t rows,std::vector<std::uint8_t>& out){
     constexpr std::size_t limit=256u*1024u*1024u;
     auto bad=[](){throw std::runtime_error("invalid or unsupported TIFF");};
     if(!row_bytes||!rows||row_bytes>limit/rows||input.empty()||input.size()>limit)bad();
     // Decode incrementally rather than reserve an attacker-controlled size.
-    std::vector<std::uint8_t> out;
+    out.clear();
     std::size_t p=0;
     for(std::size_t y=0;y<rows;++y){
         std::size_t remaining=row_bytes;
@@ -29,6 +35,6 @@ std::vector<std::uint8_t> decode_tiff_packbits(std::span<const std::uint8_t> inp
         }
     }
     while(p<input.size())if(input[p++]!=128)bad();
-    return out;
+
 }
 }

@@ -1,4 +1,5 @@
 #include "scene.hpp"
+#include "layers.hpp"
 #include "extra_formats.hpp"
 #include <cstring>
 #include "j2k.hpp"
@@ -745,7 +746,8 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         auto scene=parse_scene(bytes);
         info.format=scene.info.format;info.path="native-raster";
         info.source_width=scene.info.width;info.source_height=scene.info.height;
-        work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,limits.source_pixels,limits),limits);
+        work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,
+            (info.format=="XCF"||info.format=="KRA"||info.format=="ORA")?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
         cancellation.check();image=scene.poster(edge);
     }else if(auto d=extra_info(bytes);!d.format.empty()){
         info.format=d.format;info.path="native-raster";
@@ -951,6 +953,18 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
         try{
             Source::read(&src,0,b);
             signature=b;
+            if(starts(b,{'P','K',3,4})){
+                if(auto result=layers::archive_thumbnail({length,&src,Source::read},std::min(edge,limits.output_edge))){
+                    ThumbnailDecodeInfo info;
+                    info.format=result->format;info.path="document-thumbnail";
+                    info.source_width=result->width;info.source_height=result->height;
+                    info.decoded_width=result->image.width;info.decoded_height=result->image.height;
+                    work(info.admitted_work_pixels,geometry(result->width,result->height,limits.jpeg_coded_pixels,limits),limits);
+                    work(info.admitted_work_pixels,geometry(result->image.width,result->image.height,limits.source_pixels,limits),limits);
+                    cancel.check();
+                    return {finish_thumbnail(std::move(result->image),std::min(edge,limits.output_edge),1,limits,cancel),info};
+                }
+            }
             if(auto result=camera_stream({length,&src,Source::read},b,std::min(edge,limits.output_edge),limits,cancel))
                 return std::move(*result);
             if(((starts(b,{'I','I',42,0})&&!has_cr2_signature(b))||starts(b,{'I','I',43,0})||

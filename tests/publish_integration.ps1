@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.2.0')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.2.1')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,9 +689,9 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'New native sensor layouts include selected Phase One IIQ, Hasselblad FFF, Leaf MOS, Kodak DCR and KDC, Olympus ORI and Panasonic or Leica RAW files.'
-        'Expanded camera profiles, DNG corrections and faster seekable Explorer thumbnails. The viewer develops the supported sensor data at its recorded resolution.'
-        'Support depends on the camera and recording mode. Colours are approximate. See the release README for limitations and labelled preview fallback.'
+        'Layered images and sprites. Native PSD and PSB layer composition, XCF, Krita, OpenRaster, Paint.NET, PaintShop Pro and Aseprite playback.'
+        'Faster Photoshop decoding and targeted Explorer thumbnail reads for supported project archives.'
+        'CLIP and Affinity Photo support requires an embedded preview. The viewer labels document previews. See the README for supported layouts and rendering limits.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG filters and masks cover a subset. JPEG XR CMYK and arbitrary quantizer changes remain unsupported. Camera color rendering is approximate.'
