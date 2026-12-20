@@ -13,6 +13,7 @@ struct TextureStream {
 };
 // Try a bounded, independently stored mip level before reading a whole file.
 ExtraImageInfo texture_thumbnail(TextureStream, unsigned edge, Image &);
+bool alternative_raster(std::span<const std::uint8_t>) noexcept;
 // Signature and bounded header inspection. No raster allocation.
 ExtraImageInfo extra_info(std::span<const std::uint8_t>);
 Image decode_extra(std::span<const std::uint8_t>, unsigned edge = 0);

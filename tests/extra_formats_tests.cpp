@@ -239,6 +239,29 @@ void texture_checks() {
 } // namespace
 int main() {
     texture_checks();
+    // WBMP pads each row. OTB packs across row boundaries with inverted polarity.
+    const V bw{0,0,0,255,255,255,255,255,255,255,255,255,0,0,0,255};
+    expect({0,0,2,2,64,128},bw);
+    expect({0,2,2,1,144},bw);
+    V gray;
+    for (unsigned i=0;i<16;i++) {
+        auto v=std::uint8_t(17*(i%4)+79*(i/4));
+        gray.insert(gray.end(),{v,v,v,255});
+    }
+    expect({70,76,73,70,49,49,3,3,0,83,8,116,183,40,172,87,4,187,252,193,27,185,123,2,230,175,253,16,53},gray);
+    V mac(512);
+    for(int i=0;i<720;i++)mac.insert(mac.end(),{185,255});
+    auto black=cpv::decode_image(mac);
+    if(black.width!=576||black.height!=720||black.pixels[0]||black.pixels.back()!=255)
+        throw std::runtime_error("MacPaint PackBits");
+    V disc(96*2048+768*512*3/2,0xff);
+    std::copy_n("PCD_IPI",7,disc.begin()+2048);
+    disc[0xe02]=1;
+    auto photo=cpv::decode_image(disc);
+    disc.resize(4*2048+192*128*3/2);
+    auto discThumb=cpv::decode_thumbnail(disc,128);
+    if(photo.width!=512||photo.height!=768||discThumb.bitmap.width!=85||discThumb.bitmap.height!=128)
+        throw std::runtime_error("Photo CD rotation or level selection");
     V red{0, 0, 255, 255}, white{255, 255, 255, 255};
     expect(text("! XPM2\n1 1 1 2\naa c #f00\naa\n"), red);
     expect(text(R"(/* XPM */

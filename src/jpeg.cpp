@@ -492,7 +492,7 @@ struct Decoder {
             if(adobe==0)rgb=true;
             else if(adobe==1)rgb=false;
             else if(adobe!=-1)fail("JPEG unsupported Adobe transform");
-            else if(jfif||yccIds)rgb=false;
+            else if(jfif||yccIds||(comp[0].id=='Y'&&comp[1].id=='C'&&comp[2].id=='c'))rgb=false;
             else if(rgbIds)rgb=true;
             else fail("JPEG unknown color component layout");
         }

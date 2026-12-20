@@ -6,7 +6,7 @@
 
 namespace cpv::install {
 namespace {
-constexpr unsigned extension_limit=128;
+constexpr unsigned extension_limit=192;
 // Each extension may own three association values and one thumbnail slot.
 // Leave room for shared classes, capabilities, installer keys and rollback.
 constexpr unsigned registry_entry_limit=4*extension_limit+128;

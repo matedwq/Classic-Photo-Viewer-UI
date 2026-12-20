@@ -1,3 +1,4 @@
+#include "hevc_color.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
 #include "heif_parallel.hpp"
@@ -1096,11 +1097,15 @@ void xbm(B b, Output &o) {
     skip();
     check(s.starts_with("}"));
 }
+#include "jpeg_ls.inc"
+#include "legacy.inc"
 void read(B b, Output &o) {
     if (b.size() < 4)
         return;
     check(b.size() <= 256 * 1024 * 1024);
     S prefix(reinterpret_cast<const char *>(b.data()), std::min<size_t>(b.size(), 4096));
+    if (jls::signature(b))return jls::read(b,o);
+    if (legacy::read(b,o))return;
     if(scene_signature(b)){
         auto s=parse_scene(b);
         o.info=s.info;
@@ -1167,7 +1172,8 @@ ExtraImageInfo texture_thumbnail(TextureStream source, unsigned edge, Image &ima
     std::array<byte, 4096> header;
     source.read(source.context, 0, header);
     Output o{{}, {}, true, edge, &source};
-    if (is(header, "DDS "))
+    if(is(B(header).subspan(2048),"PCD_IPI"))legacy::pcd(header,o);
+    else if (is(header, "DDS "))
         dds(header, o);
     else if (is(header, "BLP1") || is(header, "BLP2"))
         texture::blp(header, o, header[3] == '2');
@@ -1177,6 +1183,9 @@ ExtraImageInfo texture_thumbnail(TextureStream source, unsigned edge, Image &ima
     check(o.im.width&&o.im.height);
     image=std::move(o.im);
     return o.info;
+}
+bool alternative_raster(B b) noexcept {
+    return jls::signature(b)||legacy::boxed(b);
 }
 ExtraImageInfo extra_info(B b) {
     Output o{{}, {}, false, 0};

@@ -406,7 +406,9 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
         unsigned d=std::gcd(dw,dh);p.add(F::aspect_ratio,std::to_string(dw/d)+":"+std::to_string(dh/d));
     }
     try{
-        if(!camera_signature(b).empty()){
+        if(alternative_raster(b)){
+            auto d=extra_info(b);p.add(F::format,std::string(d.format));source(p,d.width,d.height,dw,dh);
+        }else if(!camera_signature(b).empty()){
             auto d=camera_info(b);
             p.add(F::format,std::string(d.format));p.add(F::model,std::string(d.model));
             p.add(F::codec,d.format=="X3F"?"Foveon X3":d.format=="SRF"?"Sony RGBE":d.super_ccd?"Super CCD":d.channels==4?"YCbCr 4:2:2":!d.bayer?"Monochrome":d.xtrans?"X-Trans CFA":"Bayer CFA");

@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,125> registered_formats{{
+inline constexpr std::array<RegisteredFormat,146> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -138,6 +138,27 @@ inline constexpr std::array<RegisteredFormat,125> registered_formats{{
     {L".wal",L"image/x-wal",L"WAL texture",true},
     {L".wad",L"image/x-wad",L"WAD textures",true},
     {L".basis",L"image/x-basis",L"Basis Universal texture",true},
+    {L".bpg",L"image/x-bpg",L"Better Portable Graphics",true},
+    {L".flif",L"image/x-flif",L"FLIF image",true},
+    {L".jls",L"image/x-jls",L"JPEG-LS",true},
+    {L".jpx",L"image/x-jpx",L"JPEG 2000 extended",true},
+    {L".jpf",L"image/x-jpf",L"JPEG 2000 extended",true},
+    {L".jpm",L"image/x-jpm",L"JPEG 2000 compound",true},
+    {L".mj2",L"image/x-mj2",L"Motion JPEG 2000",true},
+    {L".mjp2",L"image/x-mjp2",L"Motion JPEG 2000",true},
+    {L".jxs",L"image/x-jxs",L"JPEG XS",true},
+    {L".wbmp",L"image/x-wbmp",L"Wireless bitmap",true},
+    {L".wbm",L"image/x-wbm",L"Wireless bitmap",true},
+    {L".pict",L"image/x-pict",L"QuickDraw picture",true},
+    {L".pct",L"image/x-pct",L"QuickDraw picture",true},
+    {L".iff",L"image/x-iff",L"IFF bitmap",true},
+    {L".ilbm",L"image/x-ilbm",L"Amiga bitmap",true},
+    {L".lbm",L"image/x-lbm",L"Amiga bitmap",true},
+    {L".pcd",L"image/x-pcd",L"Photo CD",true},
+    {L".fpx",L"image/x-fpx",L"FlashPix",true},
+    {L".mac",L"image/x-mac",L"MacPaint",true},
+    {L".macp",L"image/x-macp",L"MacPaint",true},
+    {L".otb",L"image/x-otb",L"Nokia bitmap",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     for(const auto& entry:registered_formats){
