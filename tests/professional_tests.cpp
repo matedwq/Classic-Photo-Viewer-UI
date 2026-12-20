@@ -144,6 +144,92 @@ Bytes film(bool cin, bool little = false) {
     put(b, 2052, 1023u << 2, 4, little);
     return b;
 }
+void hdr_checks() {
+    auto make = [](const std::vector<std::string> &names, unsigned codec, bool deep, const Bytes &samples) {
+        Bytes b;
+        le32(b, 20000630);
+        le32(b, deep ? 2050 : 2);
+        auto field = [&](const char *key, const char *type, const Bytes &data) {
+            text(b, key);
+            text(b, type);
+            le32(b, unsigned(data.size()));
+            b.insert(b.end(), data.begin(), data.end());
+        };
+        Bytes layout;
+        for (const auto &key : names) {
+            text(layout, key);
+            for (auto v : {1u, 0u, 1u, 1u})
+                le32(layout, v);
+        }
+        layout.push_back(0);
+        field("channels", "chlist", layout);
+        field("compression", "compression", {Byte(codec)});
+        Bytes window(16);
+        window[8] = 1;
+        field("dataWindow", "box2i", window);
+        if (deep) {
+            std::string kind = "deepscanline";
+            field("type", "string", Bytes(kind.begin(), kind.end()));
+            field("chunkCount", "int", {1, 0, 0, 0});
+        }
+        b.push_back(0);
+        le32(b, unsigned(b.size() + 8));
+        le32(b, 0);
+        le32(b, 0);
+        if (deep) {
+            for (auto v : {8u, unsigned(samples.size()), unsigned(samples.size())}) {
+                le32(b, v);
+                le32(b, 0);
+            }
+            le32(b, 2);
+            le32(b, 2);
+        } else
+            le32(b, unsigned(samples.size()));
+        b.insert(b.end(), samples.begin(), samples.end());
+        return b;
+    };
+    // Flat 4x4 blocks clipped to a 2x1 data window.
+    auto flat = make({"B", "G", "R"}, 7, false, {128, 0, 252, 128, 0, 252, 188, 0, 252});
+    const Bytes red{0, 0, 255, 255, 0, 0, 255, 255};
+    check(cpv::decode_image(flat).pixels == red);
+    check(cpv::decode_thumbnail(flat, 256).bitmap.pixels == red);
+    auto layers = make({"B", "G", "R", "light.B", "light.G", "light.R"}, 0, false,
+                       {0, 0, 0, 0, 0, 0, 0, 0, 0, 60, 0, 60, 0, 64, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0});
+    auto names = cpv::exr_layers(layers);
+    check(names.size() == 2 && names[1] == "light" && cpv::decode_image(layers).pixels == red);
+    std::vector<float> linear;
+    auto blue = cpv::decode_hdr(layers, {1, 1, true, &linear});
+    check(linear.size() == 8 && linear[2] == 2.f && blue.pixels[0] < 255 && blue.pixels[0] > 230);
+    // Half-transparent red in front of opaque blue, stored in reverse depth order.
+    auto deep = make({"A", "B", "G", "R", "Z"}, 0, true,
+                     {0, 60, 0, 56, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 56, 0, 64, 0, 60});
+    const Bytes purple{188, 0, 188, 255, 0, 0, 0, 0};
+    check(cpv::decode_image(deep).pixels == purple);
+    check(cpv::decode_thumbnail(deep, 256).bitmap.pixels == purple);
+    deep.pop_back();
+    bool rejected = false;
+    try {
+        (void)cpv::decode_image(deep);
+    } catch (const std::runtime_error &) {
+        rejected = true;
+    }
+    check(rejected);
+    auto yuv = film(false);
+    yuv.resize(2048);
+    yuv[800] = 100;
+    yuv[802] = 6;
+    yuv[803] = 8;
+    yuv.insert(yuv.end(), {128, 16, 128, 235});
+    check(cpv::decode_image(yuv).pixels == Bytes{0, 0, 0, 255, 255, 255, 255, 255});
+    auto planes = film(true);
+    planes.resize(2048);
+    planes[680] = 2;
+    for (auto value : {0xffc00000u, 0u, 0x003ff000u}) {
+        planes.resize(planes.size() + 4);
+        put(planes, planes.size() - 4, value);
+    }
+    check(cpv::decode_image(planes).pixels == Bytes{0, 0, 255, 255, 255, 0, 0, 255});
+}
 void check_image(const Bytes &bytes, const std::string &type, const std::filesystem::path &output) {
     const Bytes pixels{0, 0, 255, 255, 255, 0, 0, 255};
     bool preview = true;
@@ -186,6 +272,7 @@ int main(int argc, char **argv) try {
         doc.insert(doc.end(), {0,0,0,0,255,255,0,0});
         check(cpv::decode_image(doc).pixels == Bytes{0,255,0,255,0,255,0,255});
     }
+    hdr_checks();
     check_image(exr(), "EXR", output);
     check_image(film(true), "CIN", output);
     for (bool le : {false, true})

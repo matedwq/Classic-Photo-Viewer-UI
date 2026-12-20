@@ -1,5 +1,6 @@
 #pragma once
 #include "bmp.hpp"
+#include <string>
 #include <string_view>
 namespace cpv {
 struct ProfessionalInfo {
@@ -8,6 +9,17 @@ struct ProfessionalInfo {
     std::span<const std::uint8_t> preview{};
 };
 using ProfessionalBytes = std::span<const std::uint8_t>;
+// Only the optional scRGB surface requests a linear copy. Thumbnails
+// and normal SDR viewing keep just the output raster.
+struct ProfessionalView {
+    unsigned layer{};
+    float exposure = 1;
+    bool shoulder{};
+    std::vector<float> *linear = nullptr;
+};
+std::vector<std::string> exr_layers(ProfessionalBytes);
+Image decode_hdr(ProfessionalBytes, const ProfessionalView &);
+bool hdr_signature(ProfessionalBytes) noexcept;
 // Call after strong signatures. Older Targa files have no magic number.
 bool professional_signature(ProfessionalBytes b) noexcept;
 ProfessionalInfo professional_info(ProfessionalBytes b);
