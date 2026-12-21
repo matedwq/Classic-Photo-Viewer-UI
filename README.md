@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — development
 
+## 0.3.5 Stable — 2026-12-21
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.3.5) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/7e7b0f18290446377c67e5b60f04a1f4918a404ea2271d84c8cb85af707ab287)
+
+Open more RAW sensor images and Photoshop composites. Render additional Krita groups, OpenRaster backgrounds, compressed FITS tiles, high-depth IFF images and DDS opacity maps. Scientific and medical files are for visual inspection only.
+
+[Tests, performance and limitations](docs/P5_19_NATIVE_SPECIALIST.md) · [Three-stage plan](docs/ROADMAP_AFTER_0.2.6.md)
+
 ## 0.3.2 Stable — 2026-12-21
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.3.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/df9e8972689d87c81117b88400ead7304603374d916cd8eb20fa397b103097f1)

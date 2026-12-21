@@ -1,52 +1,52 @@
 {
   "schema": 1,
-  "stage": "P5.18",
-  "version": "0.3.2",
+  "stage": "P5.19",
+  "version": "0.3.5",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.2.9",
-    "stable_commit": "c9665f888373091e7bfabc89491edfdc849d448b07165d94c6db511993650dfb",
-    "full_run": 50734198848,
-    "publication_run": 50746009309
+    "version": "0.3.2",
+    "stable_commit": "df9e8972689d87c81117b88400ead7304603374d916cd8eb20fa397b103097f1",
+    "full_run": 50760261675,
+    "publication_run": 50773458094
   },
-  "scope": "Grouped 0.3.0 through 0.3.2. Native photo, animation and color support, PDF and FB2 previews",
-  "focused_revision": "07540df838e3f78448b138a0ba30f8a89de4540474a1cab62b5a37b968407dec",
-  "focused_run": 50760261711,
+  "scope": "Grouped 0.3.3 through 0.3.5. Camera sensors, layered graphics, scientific and legacy rasters, texture maps",
+  "focused_revision": "1606c5fc2016b5a09afbec5a06c3cd4d494c8fd58b867a0c0239cfe6f2db17ac",
+  "focused_run": 50781878640,
   "focused_status": "PASS",
-  "upgrade_run": 50760261710,
-  "full_revision": "07540df838e3f78448b138a0ba30f8a89de4540474a1cab62b5a37b968407dec",
-  "full_run": 50760261675,
-  "independent_audit_run": 50773164104,
-  "publication_run": 50773458094,
-  "stable_commit": "df9e8972689d87c81117b88400ead7304603374d916cd8eb20fa397b103097f1",
-  "stable_tree": "87b62f2fe37744cb544f8143207254b35ac55e93b2bda79ad43bd03068b600c0",
-  "source_manifest_sha256": "8f6738bdfbbc0cebe4c51e5610ff2a5d9f326123a16b918e0ff3de42cb546350",
+  "upgrade_run": 50781878637,
+  "full_revision": "1606c5fc2016b5a09afbec5a06c3cd4d494c8fd58b867a0c0239cfe6f2db17ac",
+  "full_run": 50781878632,
+  "independent_audit_run": 50796406171,
+  "publication_run": 50796691832,
+  "stable_commit": "7e7b0f18290446377c67e5b60f04a1f4918a404ea2271d84c8cb85af707ab287",
+  "stable_tree": "2a52899421c5060b8dd31363548f966660539194e6b50e2e1eaa1b06dd17ecbf",
+  "source_manifest_sha256": "e384fdee147d2b17008cc9df1f268d29450ddf70d071b043396e86a91287b4b6",
   "source_files": 434,
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.3.2-windows-x64.dll",
-      "bytes": 3649024,
-      "sha256": "d9b65b30fb78fc8f68aa99ff7aca48fdb6ef2cfb86b43b5e8b2fccc98373196b"
+      "name": "ClassicPhotoThumbnail-0.3.5-windows-x64.dll",
+      "bytes": 3686400,
+      "sha256": "584f3e4261aafa76d17a706378222f3e46664110205baffa0e3c99d18fa51993"
     },
     {
-      "name": "ClassicPhotoViewer-0.3.2-source.zip",
-      "bytes": 1353049,
-      "sha256": "95f31cef92f48e40dd7081f17579c83139d9f9f82c231e7db8e339c85f284152"
+      "name": "ClassicPhotoViewer-0.3.5-source.zip",
+      "bytes": 1361639,
+      "sha256": "72f13f4eafc2fc895a88ffa0a5b8a42b7e3e8d1864e1be7df5d5c1eaf7036ad8"
     },
     {
-      "name": "ClassicPhotoViewer-0.3.2-windows-x64.exe",
-      "bytes": 5329408,
-      "sha256": "fca40427683649563ede6c14ac68d664e03fa105a6c684ab8c236c7874dde7a3"
+      "name": "ClassicPhotoViewer-0.3.5-windows-x64.exe",
+      "bytes": 5364736,
+      "sha256": "6b0cafa9a0a065c930fffb8567944e09613e73973fe2bc75ad1d94a1f14cbe1c"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 10467840,
-      "sha256": "19fb58e79e4783175967bbea8de88cfce4cddbe9fa0ae80744e8a1239f262504"
+      "bytes": 10540544,
+      "sha256": "29fccb2f41036f000c27d5aee4a8f3d111c526ced5e8201ac61b95b529e73661"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 413,
-      "sha256": "d0e4932a8202c0a2442f7a88c4a8ee4828984ce88b6fd8d667c76a26e8068ceb"
+      "sha256": "0a7c291a4787dd761cab26f322aa71b0afbc9994fb5bfc91551046cf8d12ab3a"
     }
   ],
   "jpeg_padding": {
@@ -61,9 +61,8 @@
     "outcomes_matched": 2736,
     "totals": {
       "files": 2736,
-      "decoded": 2692,
-      "thumbnails": 2692,
-      "preview": 7,
+      "decoded": 2697,
+      "thumbnails": 2697,
       "poster": 11,
       "frames": 12123,
       "motion": 240
@@ -121,9 +120,8 @@
       },
       "dng": {
         "files": 104,
-        "decoded": 99,
-        "thumbnails": 99,
-        "preview": 7
+        "decoded": 104,
+        "thumbnails": 104
       },
       "jpg": {
         "files": 200,
@@ -203,70 +201,70 @@
       "originals": 164,
       "displayed": 162,
       "thumbnails": 163,
-      "display_median_us": 111.0,
-      "display_p90_us": 1082,
-      "thumbnail_median_us": 197,
-      "thumbnail_p90_us": 902
+      "display_median_us": 71.0,
+      "display_p90_us": 1264,
+      "thumbnail_median_us": 174,
+      "thumbnail_p90_us": 766
     },
     "psb": {
       "files": 150,
       "originals": 50,
       "displayed": 150,
       "thumbnails": 150,
-      "display_median_us": 4082.0,
-      "display_p90_us": 9815,
-      "thumbnail_median_us": 2772.5,
-      "thumbnail_p90_us": 12879
+      "display_median_us": 1338.5,
+      "display_p90_us": 3779,
+      "thumbnail_median_us": 1665.0,
+      "thumbnail_p90_us": 3846
     },
     "exr": {
       "files": 252,
       "originals": 252,
       "displayed": 230,
       "thumbnails": 230,
-      "display_median_us": 5869.5,
-      "display_p90_us": 41442,
-      "thumbnail_median_us": 1116.5,
-      "thumbnail_p90_us": 37118
+      "display_median_us": 2347.0,
+      "display_p90_us": 14503,
+      "thumbnail_median_us": 795.5,
+      "thumbnail_p90_us": 12488
     },
     "hdr": {
       "files": 115,
       "originals": 115,
       "displayed": 115,
       "thumbnails": 115,
-      "display_median_us": 8527,
-      "display_p90_us": 26483,
-      "thumbnail_median_us": 2618,
-      "thumbnail_p90_us": 11433
+      "display_median_us": 3454,
+      "display_p90_us": 4816,
+      "thumbnail_median_us": 1624,
+      "thumbnail_p90_us": 2060
     },
     "tga": {
       "files": 169,
       "originals": 69,
       "displayed": 167,
       "thumbnails": 167,
-      "display_median_us": 754,
-      "display_p90_us": 5619,
-      "thumbnail_median_us": 1698,
-      "thumbnail_p90_us": 5902
+      "display_median_us": 631,
+      "display_p90_us": 1157,
+      "thumbnail_median_us": 1129,
+      "thumbnail_p90_us": 1701
     },
     "dpx": {
       "files": 113,
       "originals": 13,
       "displayed": 109,
       "thumbnails": 109,
-      "display_median_us": 1333,
-      "display_p90_us": 6072,
-      "thumbnail_median_us": 2768,
-      "thumbnail_p90_us": 7306
+      "display_median_us": 923,
+      "display_p90_us": 1813,
+      "thumbnail_median_us": 1530,
+      "thumbnail_p90_us": 2328
     },
     "cin": {
       "files": 108,
       "originals": 8,
       "displayed": 105,
       "thumbnails": 105,
-      "display_median_us": 6532,
-      "display_p90_us": 8567,
-      "thumbnail_median_us": 2294,
-      "thumbnail_p90_us": 8890
+      "display_median_us": 2000,
+      "display_p90_us": 2396,
+      "thumbnail_median_us": 1323,
+      "thumbnail_p90_us": 1923
     }
   },
   "sensor_replay": {
@@ -299,390 +297,339 @@
   "synthetic_avif_animations": 313,
   "native_benchmarks": {
     "rounds": 6,
-    "documents": {
-      "sample": 48,
-      "windows_dib": false,
-      "linux_peak_kib": {
-        "old": [
-          197144,
-          197184,
-          197172,
-          197260,
-          197220,
-          197284
-        ],
-        "new": [
-          197200,
-          197200,
-          197324,
-          197324,
-          197464,
-          197240
-        ]
+    "results": {
+      "layers": {
+        "count": 24,
+        "old": {
+          "open": {
+            "p50": 0.043,
+            "p95": 15.281
+          },
+          "128": {
+            "p50": 0.043,
+            "p95": 3.147
+          },
+          "256": {
+            "p50": 0.024,
+            "p95": 5.865
+          },
+          "512": {
+            "p50": 0.021,
+            "p95": 17.126
+          },
+          "peakKiB": 88776
+        },
+        "new": {
+          "open": {
+            "p50": 0.039,
+            "p95": 13.87
+          },
+          "128": {
+            "p50": 0.051,
+            "p95": 3.687
+          },
+          "256": {
+            "p50": 0.028,
+            "p95": 5.579
+          },
+          "512": {
+            "p50": 0.027,
+            "p95": 25.199
+          },
+          "peakKiB": 88220
+        }
       },
-      "ms": {
-        ".pdf": {
-          "old_open": [
-            7.435,
-            14.35
-          ],
-          "old_128": [
-            0.47,
-            2.213
-          ],
-          "old_256": [
-            0.721,
-            4.285
-          ],
-          "old_512": [
-            1.956,
-            5.953
-          ],
-          "new_open": [
-            6.425,
-            14.395
-          ],
-          "new_128": [
-            0.444,
-            2.056
-          ],
-          "new_256": [
-            0.671,
-            3.0
-          ],
-          "new_512": [
-            1.528,
-            4.671
-          ]
+      "legacy": {
+        "count": 24,
+        "old": {
+          "open": {
+            "p50": 0.291,
+            "p95": 22.632
+          },
+          "128": {
+            "p50": 0.308,
+            "p95": 22.122
+          },
+          "256": {
+            "p50": 0.852,
+            "p95": 22.191
+          },
+          "512": {
+            "p50": 0.247,
+            "p95": 19.0
+          },
+          "peakKiB": 13996
         },
-        ".xps": {
-          "old_open": [
-            3.546,
-            58.837
-          ],
-          "old_128": [
-            2.262,
-            14.592
-          ],
-          "old_256": [
-            2.417,
-            17.762
-          ],
-          "old_512": [
-            3.339,
-            28.174
-          ],
-          "new_open": [
-            2.974,
-            59.334
-          ],
-          "new_128": [
-            2.044,
-            14.178
-          ],
-          "new_256": [
-            2.309,
-            16.389
-          ],
-          "new_512": [
-            3.128,
-            33.891
-          ]
+        "new": {
+          "open": {
+            "p50": 0.235,
+            "p95": 20.125
+          },
+          "128": {
+            "p50": 0.328,
+            "p95": 16.368
+          },
+          "256": {
+            "p50": 0.839,
+            "p95": 17.826
+          },
+          "512": {
+            "p50": 0.273,
+            "p95": 19.467
+          },
+          "peakKiB": 13316
+        }
+      },
+      "textures": {
+        "count": 24,
+        "old": {
+          "open": {
+            "p50": 0.073,
+            "p95": 8.542
+          },
+          "128": {
+            "p50": 0.073,
+            "p95": 2.169
+          },
+          "256": {
+            "p50": 0.073,
+            "p95": 2.156
+          },
+          "512": {
+            "p50": 0.086,
+            "p95": 2.213
+          },
+          "peakKiB": 26824
         },
-        ".ai": {
-          "old_open": [
-            35.031,
-            217.215
-          ],
-          "old_128": [
-            2.444,
-            137.839
-          ],
-          "old_256": [
-            3.862,
-            124.737
-          ],
-          "old_512": [
-            10.387,
-            140.49
-          ],
-          "new_open": [
-            29.781,
-            199.318
-          ],
-          "new_128": [
-            2.633,
-            147.498
-          ],
-          "new_256": [
-            4.989,
-            147.506
-          ],
-          "new_512": [
-            12.429,
-            129.153
-          ]
+        "new": {
+          "open": {
+            "p50": 0.074,
+            "p95": 7.954
+          },
+          "128": {
+            "p50": 0.073,
+            "p95": 2.06
+          },
+          "256": {
+            "p50": 0.07,
+            "p95": 2.075
+          },
+          "512": {
+            "p50": 0.073,
+            "p95": 2.157
+          },
+          "peakKiB": 25964
+        }
+      },
+      "scientific": {
+        "count": 24,
+        "old": {
+          "open": {
+            "p50": 0.1,
+            "p95": 37.982
+          },
+          "128": {
+            "p50": 0.105,
+            "p95": 33.6
+          },
+          "256": {
+            "p50": 0.092,
+            "p95": 32.275
+          },
+          "512": {
+            "p50": 0.092,
+            "p95": 33.483
+          },
+          "peakKiB": 25472
         },
-        ".ps": {
-          "old_open": [
-            0.86,
-            2.031
-          ],
-          "old_128": [
-            0.224,
-            0.626
-          ],
-          "old_256": [
-            0.389,
-            0.84
-          ],
-          "old_512": [
-            1.132,
-            1.357
-          ],
-          "new_open": [
-            0.871,
-            2.111
-          ],
-          "new_128": [
-            0.202,
-            0.544
-          ],
-          "new_256": [
-            0.469,
-            0.869
-          ],
-          "new_512": [
-            1.261,
-            1.339
-          ]
+        "new": {
+          "open": {
+            "p50": 0.129,
+            "p95": 31.723
+          },
+          "128": {
+            "p50": 0.157,
+            "p95": 33.084
+          },
+          "256": {
+            "p50": 0.166,
+            "p95": 36.51
+          },
+          "512": {
+            "p50": 0.126,
+            "p95": 33.188
+          },
+          "peakKiB": 24792
+        }
+      },
+      "embeddedDNG": {
+        "count": 7,
+        "old": {
+          "open": {
+            "p50": 184.236,
+            "p95": 752.155
+          },
+          "128": {
+            "p50": 30.535,
+            "p95": 224.95
+          },
+          "256": {
+            "p50": 34.289,
+            "p95": 212.72
+          },
+          "512": {
+            "p50": 43.962,
+            "p95": 199.472
+          },
+          "peakKiB": 228056
         },
-        ".eps": {
-          "old_open": [
-            2.502,
-            32.702
-          ],
-          "old_128": [
-            0.43,
-            3.228
-          ],
-          "old_256": [
-            0.608,
-            4.191
-          ],
-          "old_512": [
-            1.354,
-            8.425
-          ],
-          "new_open": [
-            2.647,
-            31.213
-          ],
-          "new_128": [
-            0.433,
-            2.631
-          ],
-          "new_256": [
-            0.622,
-            4.098
-          ],
-          "new_512": [
-            1.452,
-            7.397
-          ]
+        "new": {
+          "open": {
+            "p50": 1127.882,
+            "p95": 7507.053
+          },
+          "128": {
+            "p50": 31.566,
+            "p95": 216.025
+          },
+          "256": {
+            "p50": 32.012,
+            "p95": 195.338
+          },
+          "512": {
+            "p50": 42.538,
+            "p95": 201.073
+          },
+          "peakKiB": 739264
+        }
+      },
+      "reducedDNG": {
+        "count": 2,
+        "old": {
+          "open": {
+            "p50": 64.624,
+            "p95": 212.03
+          },
+          "128": {
+            "p50": 69.485,
+            "p95": 256.526
+          },
+          "256": {
+            "p50": 70.591,
+            "p95": 227.809
+          },
+          "512": {
+            "p50": 74.659,
+            "p95": 196.385
+          },
+          "peakKiB": 126376
         },
-        ".djvu": {
-          "old_open": [
-            29.913,
-            284.279
-          ],
-          "old_128": [
-            14.193,
-            42.147
-          ],
-          "old_256": [
-            14.556,
-            40.403
-          ],
-          "old_512": [
-            20.875,
-            43.203
-          ],
-          "new_open": [
-            32.208,
-            272.59
-          ],
-          "new_128": [
-            13.69,
-            40.227
-          ],
-          "new_256": [
-            14.101,
-            41.397
-          ],
-          "new_512": [
-            18.257,
-            52.028
-          ]
-        },
-        "all": {
-          "old_open": [
-            5.195,
-            123.007
-          ],
-          "old_128": [
-            1.139,
-            30.712
-          ],
-          "old_256": [
-            1.25,
-            28.936
-          ],
-          "old_512": [
-            2.342,
-            37.248
-          ],
-          "new_open": [
-            4.457,
-            190.075
-          ],
-          "new_128": [
-            0.968,
-            36.312
-          ],
-          "new_256": [
-            1.083,
-            33.758
-          ],
-          "new_512": [
-            2.106,
-            48.287
-          ]
+        "new": {
+          "open": {
+            "p50": 65.619,
+            "p95": 204.176
+          },
+          "128": {
+            "p50": 65.496,
+            "p95": 67.945
+          },
+          "256": {
+            "p50": 42.545,
+            "p95": 72.216
+          },
+          "512": {
+            "p50": 51.097,
+            "p95": 67.454
+          },
+          "peakKiB": 86180
         }
       }
     },
-    "prior_release": {
-      "thumbnail": {
-        "files": 395,
-        "before": 2135845.5,
-        "after": 2168521.5,
-        "reduction": -1.5
-      },
-      "display": {
-        "files": 290,
-        "before": 2847572.5,
-        "after": 2824343.0,
-        "reduction": 0.8
-      }
-    }
-  },
-  "layers": {
-    "unchanged": 514
-  },
-  "documents": {
-    ".ai": {
-      "files": 73,
-      "old": {
-        "open": 67,
-        "thumb": 68
-      },
-      "new": {
-        "open": 67,
-        "thumb": 68
-      },
-      "changed_pixels": 12,
-      "changed_thumb": 13
-    },
-    ".cbr": {
-      "files": 6,
-      "old": {
-        "open": 3,
-        "thumb": 3
-      },
-      "new": {
-        "open": 3,
-        "thumb": 3
-      },
-      "changed_pixels": 0,
-      "changed_thumb": 0
-    },
-    ".cbz": {
-      "files": 27,
-      "old": {
-        "open": 19,
-        "thumb": 19
-      },
-      "new": {
-        "open": 19,
-        "thumb": 19
-      },
-      "changed_pixels": 0,
-      "changed_thumb": 0
-    },
-    ".djvu": {
-      "files": 32,
-      "old": {
-        "open": 30,
-        "thumb": 30
-      },
-      "new": {
-        "open": 30,
-        "thumb": 30
-      },
-      "changed_pixels": 0,
-      "changed_thumb": 0
-    },
-    ".eps": {
-      "files": 100,
-      "old": {
-        "open": 68,
-        "thumb": 68
-      },
-      "new": {
-        "open": 68,
-        "thumb": 68
-      },
-      "changed_pixels": 0,
-      "changed_thumb": 0
-    },
-    ".pdf": {
-      "files": 100,
-      "old": {
-        "open": 82,
-        "thumb": 82
-      },
-      "new": {
-        "open": 83,
-        "thumb": 83
-      },
-      "changed_pixels": 4,
-      "changed_thumb": 4
-    },
-    ".ps": {
-      "files": 230,
-      "old": {
-        "open": 40,
-        "thumb": 40
-      },
-      "new": {
-        "open": 40,
-        "thumb": 40
-      },
-      "changed_pixels": 0,
-      "changed_thumb": 0
-    },
-    ".xps": {
-      "files": 100,
-      "old": {
-        "open": 88,
-        "thumb": 88
-      },
-      "new": {
-        "open": 88,
-        "thumb": 88
-      },
-      "changed_pixels": 0,
-      "changed_thumb": 1
+    "leica_m8_us": {
+      "32": [
+        [
+          511514,
+          248707,
+          398585
+        ],
+        [
+          227284,
+          248982,
+          243920
+        ],
+        [
+          275873,
+          271953,
+          479007
+        ],
+        [
+          227919,
+          233719,
+          207942
+        ],
+        [
+          219519,
+          231440,
+          231812
+        ],
+        [
+          263651,
+          221969,
+          245967
+        ],
+        [
+          196987,
+          171988,
+          165628
+        ],
+        [
+          340532,
+          163553,
+          184575
+        ]
+      ],
+      "35": [
+        [
+          70769,
+          60989,
+          62644
+        ],
+        [
+          63495,
+          60742,
+          60544
+        ],
+        [
+          88739,
+          60217,
+          61607
+        ],
+        [
+          59798,
+          45870,
+          44248
+        ],
+        [
+          63038,
+          95956,
+          156693
+        ],
+        [
+          62811,
+          59094,
+          59200
+        ],
+        [
+          51940,
+          44397,
+          36630
+        ],
+        [
+          52231,
+          61394,
+          60753
+        ]
+      ]
     }
   },
   "jpeg_coding": {
@@ -710,12 +657,628 @@
   "vector_animation": {
     "tested": 1689,
     "outcomes_matched": 1689,
-    "rejection_text_changed": 0,
     "frames": 76479
   },
   "camera_survey": {
     "files": 454,
-    "unchanged": 454
+    "full_sensor": 357,
+    "previous_sensor": 340,
+    "viewer": 369,
+    "previews": 8,
+    "rejected": 77,
+    "thumbnails": 394,
+    "previous_thumbnails": 390
+  },
+  "camera_changes": {
+    "2610": {
+      "camera": "DC-GH5S",
+      "before": [
+        "camera-jpeg-preview",
+        "preview",
+        "None"
+      ],
+      "after": [
+        "camera-jpeg-preview",
+        "viewer",
+        "31f997654475eb5a776a691e5858673eb2affbe649e5a227cd4bd240d8ba6d95"
+      ],
+      "reference": "31f997654475eb5a776a691e5858673eb2affbe649e5a227cd4bd240d8ba6d95"
+    },
+    "2764": {
+      "camera": "P65+",
+      "before": [
+        "tiff-native",
+        "viewer-error",
+        "None"
+      ],
+      "after": [
+        "tiff-native",
+        "viewer",
+        "ee8ceeb68b391ffdef286cdab53fcc452b1c35e970b1f1203b509b4a2116327a"
+      ],
+      "reference": "ee8ceeb68b391ffdef286cdab53fcc452b1c35e970b1f1203b509b4a2116327a"
+    },
+    "2765": {
+      "camera": "P65+",
+      "before": [
+        "tiff-native",
+        "viewer-error",
+        "None"
+      ],
+      "after": [
+        "tiff-native",
+        "viewer",
+        "a66db80113f47ef1e338330304c2f7ab609c8f7152a3574234c0f140ae69e698"
+      ],
+      "reference": "a66db80113f47ef1e338330304c2f7ab609c8f7152a3574234c0f140ae69e698"
+    },
+    "2956": {
+      "camera": "1 J1",
+      "before": [
+        "camera-jpeg-preview",
+        "preview",
+        "None"
+      ],
+      "after": [
+        "camera-jpeg-preview",
+        "viewer",
+        "eea5cc12d4028c1fa6201b5c45350ca3566f279a09d58c2895db1c0f9a8d9dd0"
+      ],
+      "reference": "eea5cc12d4028c1fa6201b5c45350ca3566f279a09d58c2895db1c0f9a8d9dd0"
+    },
+    "2988": {
+      "camera": "M8",
+      "before": [
+        "dng-native",
+        "viewer",
+        "59d3bf718365e4470a3302724a2b92b746252370db893f80b6caaf2e3bcdf389"
+      ],
+      "after": [
+        "dng-sensor-reduced",
+        "viewer",
+        "59d3bf718365e4470a3302724a2b92b746252370db893f80b6caaf2e3bcdf389"
+      ],
+      "reference": "59d3bf718365e4470a3302724a2b92b746252370db893f80b6caaf2e3bcdf389"
+    },
+    "2996": {
+      "camera": "D100",
+      "before": [
+        "None",
+        "viewer-error",
+        "None"
+      ],
+      "after": [
+        "camera-bayer-reduced",
+        "viewer",
+        "03442feb6fff06a73368d84eb63e2791a51cd02ebe12c54a734f572462aff8a8"
+      ],
+      "reference": "03442feb6fff06a73368d84eb63e2791a51cd02ebe12c54a734f572462aff8a8"
+    },
+    "3344": {
+      "camera": "V-Lux 5",
+      "before": [
+        "camera-jpeg-preview",
+        "preview",
+        "None"
+      ],
+      "after": [
+        "camera-jpeg-preview",
+        "viewer",
+        "7e0ccfd5120063299001cc2077633f9a869320f84a66a95c2069000610173c2f"
+      ],
+      "reference": "7e0ccfd5120063299001cc2077633f9a869320f84a66a95c2069000610173c2f"
+    },
+    "3550": {
+      "camera": "P65+",
+      "before": [
+        "tiff-native",
+        "viewer-error",
+        "None"
+      ],
+      "after": [
+        "tiff-native",
+        "viewer",
+        "3b07682159e88d6cca4af8c63725789a2705f11af2ea891867628a497cad0cde"
+      ],
+      "reference": "3b07682159e88d6cca4af8c63725789a2705f11af2ea891867628a497cad0cde"
+    },
+    "3863": {
+      "camera": "C-Lux",
+      "before": [
+        "camera-jpeg-preview",
+        "preview",
+        "None"
+      ],
+      "after": [
+        "camera-jpeg-preview",
+        "viewer",
+        "4d1b13d4b0ffc222393b35f2bb8b4715e9a05d18085c79e4a2e82b529986493b"
+      ],
+      "reference": "4d1b13d4b0ffc222393b35f2bb8b4715e9a05d18085c79e4a2e82b529986493b"
+    },
+    "4051": {
+      "camera": "Lunar",
+      "before": [
+        "None",
+        "viewer-error",
+        "None"
+      ],
+      "after": [
+        "camera-jpeg-preview",
+        "viewer",
+        "f2f5543f69aca6b43196d25ea2c4f1768aab55c72fb033924da956d9355f7961"
+      ],
+      "reference": "f2f5543f69aca6b43196d25ea2c4f1768aab55c72fb033924da956d9355f7961"
+    },
+    "4204": {
+      "camera": "D-Lux 7",
+      "before": [
+        "camera-jpeg-preview",
+        "preview",
+        "None"
+      ],
+      "after": [
+        "camera-jpeg-preview",
+        "viewer",
+        "6610b49c6f4054ce7d4430458e0a6a255eb563ce9bd5cd73b9e6117affc7d91c"
+      ],
+      "reference": "6610b49c6f4054ce7d4430458e0a6a255eb563ce9bd5cd73b9e6117affc7d91c"
+    },
+    "4439": {
+      "camera": "Blackmagic Pocket Cinema Camera 4k",
+      "before": [
+        "None",
+        "viewer-error",
+        "None"
+      ],
+      "after": [
+        "dng-native",
+        "viewer",
+        "8b75e1de9bd898de7a97f7d345c8784a6e88f9e365337c4564cc126535c4b3c2"
+      ],
+      "reference": null
+    },
+    "4497": {
+      "camera": "GFX100S",
+      "before": [
+        "camera-jpeg-preview",
+        "preview",
+        "None"
+      ],
+      "after": [
+        "camera-jpeg-preview",
+        "viewer",
+        "b0f33f4e8db18dbeb9b16dd9f0c6e402a2d7174d6afb492c1db398254d4e05dc"
+      ],
+      "reference": "b0f33f4e8db18dbeb9b16dd9f0c6e402a2d7174d6afb492c1db398254d4e05dc"
+    },
+    "4671": {
+      "camera": "EOS RP",
+      "before": [
+        "camera-jpeg-preview",
+        "preview",
+        "None"
+      ],
+      "after": [
+        "camera-jpeg-preview",
+        "viewer",
+        "55221a455137c64d5609307c3562dae09b3e67050fe5b10e993068b2d1436ff4"
+      ],
+      "reference": "55221a455137c64d5609307c3562dae09b3e67050fe5b10e993068b2d1436ff4"
+    },
+    "5004": {
+      "camera": "GFX50S II",
+      "before": [
+        "camera-jpeg-preview",
+        "preview",
+        "None"
+      ],
+      "after": [
+        "camera-jpeg-preview",
+        "viewer",
+        "af7feaaaca02e52371d74913f75902568b72b37e008bb38550f0f2b70a086288"
+      ],
+      "reference": "af7feaaaca02e52371d74913f75902568b72b37e008bb38550f0f2b70a086288"
+    },
+    "5140": {
+      "camera": "L2D-20c",
+      "before": [
+        "dng-jpeg-preview",
+        "preview",
+        "None"
+      ],
+      "after": [
+        "dng-jpeg-preview",
+        "viewer",
+        "ad41d7bb089a3d5ebfe7d790ae4f31431b0ad4496b88a056221eeb917322609b"
+      ],
+      "reference": "ad41d7bb089a3d5ebfe7d790ae4f31431b0ad4496b88a056221eeb917322609b"
+    },
+    "7280": {
+      "camera": "fp",
+      "before": [
+        "None",
+        "viewer-error",
+        "None"
+      ],
+      "after": [
+        "dng-sensor-reduced",
+        "viewer",
+        "5ca9d479751d784f4b5c6a81e16311647046d673b076062b16759cbd9cc0bafb"
+      ],
+      "reference": "5ca9d479751d784f4b5c6a81e16311647046d673b076062b16759cbd9cc0bafb"
+    },
+    "8009": {
+      "camera": "P40+",
+      "before": [
+        "tiff-native",
+        "viewer-error",
+        "None"
+      ],
+      "after": [
+        "tiff-native",
+        "viewer",
+        "d52486bf3355e3621fa058ba06f79738a20e46006c7152074d67da137106d930"
+      ],
+      "reference": "d52486bf3355e3621fa058ba06f79738a20e46006c7152074d67da137106d930"
+    }
+  },
+  "survey": {
+    "layers": {
+      "files": 514,
+      "previous": {
+        "opened": 506,
+        "thumbnails": 506
+      },
+      "current": {
+        "opened": 511,
+        "thumbnails": 511
+      },
+      "changed": 7
+    },
+    "legacy": {
+      "files": 441,
+      "previous": {
+        "opened": 298,
+        "thumbnails": 298
+      },
+      "current": {
+        "opened": 319,
+        "thumbnails": 319
+      },
+      "changed": 21
+    },
+    "textures": {
+      "files": 877,
+      "previous": {
+        "opened": 794,
+        "thumbnails": 794
+      },
+      "current": {
+        "opened": 795,
+        "thumbnails": 795
+      },
+      "changed": 1
+    },
+    "scientific": {
+      "files": 352,
+      "previous": {
+        "opened": 247,
+        "thumbnails": 247
+      },
+      "current": {
+        "opened": 252,
+        "thumbnails": 252
+      },
+      "changed": 5
+    },
+    "latest": {
+      "files": 668,
+      "previous": {
+        "opened": 398,
+        "thumbnails": 399
+      },
+      "current": {
+        "opened": 398,
+        "thumbnails": 399
+      },
+      "changed": 0
+    },
+    "hdr": {
+      "files": 588,
+      "previous": {
+        "opened": 559,
+        "thumbnails": 559
+      },
+      "current": {
+        "opened": 559,
+        "thumbnails": 559
+      },
+      "changed": 0
+    },
+    "additional_scientific": {
+      "files": 104,
+      "opened": 89,
+      "thumbnails": 89
+    }
+  },
+  "specialist_changes": {
+    "36730fdab702fbbde8f8b96451d1099186a4443d02180119542ed50aab34c88d": {
+      "format": "PSD",
+      "width": 4,
+      "height": 4,
+      "display_bgra131": "726887774899624432",
+      "thumbnail_pbgra131": "580105508312783808",
+      "status": "PASS"
+    },
+    "3909051829882337597e2a4f430c5dea3a179f9c9c97cbdb4e9e9e4a9d5fb09f": {
+      "format": "ORA",
+      "width": 3456,
+      "height": 3008,
+      "display_bgra131": "17106315993611887046",
+      "thumbnail_pbgra131": "16401110730387410568",
+      "status": "PREVIEW"
+    },
+    "4169c367a7e4698f55955901849c38b8bd284dd61f8ddcbef8bafa70e54bb19b": {
+      "format": "PSD",
+      "width": 4,
+      "height": 4,
+      "display_bgra131": "4063444139323616939",
+      "thumbnail_pbgra131": "6617237065849691957",
+      "status": "PASS"
+    },
+    "5d29b279edf5bffd0fd83764535ae828b6c86b6557018a3a75873dd7ffc24434": {
+      "format": "PSB",
+      "width": 485,
+      "height": 484,
+      "display_bgra131": "7773032405381207013",
+      "thumbnail_pbgra131": "10896256064198376613",
+      "status": "PASS"
+    },
+    "61986574a37a0851fc1d77f496bec372f4972cb6e8c30b4d0d35d11af33497a2": {
+      "format": "PSB",
+      "width": 485,
+      "height": 484,
+      "display_bgra131": "7090991625580127655",
+      "thumbnail_pbgra131": "8053097803858303644",
+      "status": "PASS"
+    },
+    "7265284d18bbee6960f35d111376b2128f1581b32f7ff11a75cd3f17e843accb": {
+      "format": "KRA",
+      "width": 1000,
+      "height": 753,
+      "display_bgra131": "18158386828331506973",
+      "thumbnail_pbgra131": "3086830885161633569",
+      "status": "PREVIEW"
+    },
+    "e70028a4ff48d7358b07f426fbd0fd2e91502607ce4f290ba7d6ed899764e037": {
+      "format": "PSB",
+      "width": 485,
+      "height": 484,
+      "display_bgra131": "3533166805957357506",
+      "thumbnail_pbgra131": "12732191987012842853",
+      "status": "PASS"
+    },
+    "058e738ee885f90ed455f403072b77fd94b11890bd278ba47922c7208710984e": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "1329285809742778762",
+      "thumbnail_pbgra131": "1329285809742778762",
+      "status": "PASS"
+    },
+    "1248f55adc5176f88a8a11d9a35fb3dff1a6d493861cf65a30eb0404572178c0": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "8823530939647241122",
+      "thumbnail_pbgra131": "8823530939647241122",
+      "status": "PASS"
+    },
+    "154ee629adc45136190b60b49d1bf1cdaa50fd289e461951cf6934c66c736f00": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "1329285809742778762",
+      "thumbnail_pbgra131": "1329285809742778762",
+      "status": "PASS"
+    },
+    "30585fab36b4aaa441651994c808129484d4cd707eb551599a8fdf05e7427e24": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "6045984799523821120",
+      "thumbnail_pbgra131": "9866603197079276779",
+      "status": "PASS"
+    },
+    "345e74a104b41037cebb889388d28fc8ad5a310c1d54010742d9e50c1cc10bf6": {
+      "format": "ILBM",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "14793907922309396599",
+      "thumbnail_pbgra131": "14793907922309396599",
+      "status": "PASS"
+    },
+    "494b246cab7967b5a2d43fd923d89f13ec5db9a1ddd78164379091bdf5266b9f": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "6045984799523821120",
+      "thumbnail_pbgra131": "9866603197079276779",
+      "status": "PASS"
+    },
+    "513efbc073c4bb22d16b06ec7b2b667e94ae9eac438af7b0c6169190ab46f159": {
+      "format": "DEEP",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "6045984799523821120",
+      "thumbnail_pbgra131": "9866603197079276779",
+      "status": "PASS"
+    },
+    "68b575e38ac67fcb380c48349cadc1fbf8dd415d2b0c6de9b2ac8bcaddaac56e": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "6045984799523821120",
+      "thumbnail_pbgra131": "9866603197079276779",
+      "status": "PASS"
+    },
+    "722fddde5f98920d946e75bcd755ee220b4054a3f676178a8d2464be5eff7aa8": {
+      "format": "DEEP",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "1329285809742778762",
+      "thumbnail_pbgra131": "1329285809742778762",
+      "status": "PASS"
+    },
+    "74c574eac9a09985c76f3b7b76bd0ffbef50179144af2cfbb247f1f2db943011": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "6045984799523821120",
+      "thumbnail_pbgra131": "9866603197079276779",
+      "status": "PASS"
+    },
+    "7d202fb6c95efbb8daa23409d523c5ff9cc78ddbe5b4e5e7636747961c308040": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "8823530939647241122",
+      "thumbnail_pbgra131": "8823530939647241122",
+      "status": "PASS"
+    },
+    "829a7af994af89338ddbafc2bb73f545d6c6df36074077e1dc9dd6608dfc6802": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "1329285809742778762",
+      "thumbnail_pbgra131": "1329285809742778762",
+      "status": "PASS"
+    },
+    "91f37b57f8e5d922f7602a6c2691cf226f48fc51447eacbe3e7997ae77308ec6": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "1329285809742778762",
+      "thumbnail_pbgra131": "1329285809742778762",
+      "status": "PASS"
+    },
+    "a4306eb033ff273a6995dd160e57d236ba8782ebcd5a0c3ee5a668a3c47926e0": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "1329285809742778762",
+      "thumbnail_pbgra131": "1329285809742778762",
+      "status": "PASS"
+    },
+    "bb37acfb48b90757b987c57821b5c2d00d4da6b7e247982779791f654d77f919": {
+      "format": "DEEP",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "14038236377528167252",
+      "thumbnail_pbgra131": "10143456534529074929",
+      "status": "PASS"
+    },
+    "c83dc2d20b6865c63d078e59aa3afb5fb9de94859d3e5d44b1ec99f8644b32e8": {
+      "format": "ILBM",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "4575724127768403956",
+      "thumbnail_pbgra131": "9087635719962362063",
+      "status": "PASS"
+    },
+    "c8d48931e8619d62dd426416717ed55dc7cfe1ac7171463c79642472685b28d9": {
+      "format": "ILBM",
+      "width": 112,
+      "height": 112,
+      "display_bgra131": "16240921740793533489",
+      "thumbnail_pbgra131": "16240921740793533489",
+      "status": "PASS"
+    },
+    "d15f301940315fe2670808a431c37d86a41dfb8d17f9e6920b9a3779e91f6d17": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "1329285809742778762",
+      "thumbnail_pbgra131": "1329285809742778762",
+      "status": "PASS"
+    },
+    "d8e08fb5010f974dcbc08206f0a6256349418647a103e2b0686efb35a899331b": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "790914854797426408",
+      "thumbnail_pbgra131": "790914854797426408",
+      "status": "PASS"
+    },
+    "e57380f78d3643345fe07a8823189bc6ade1b9c6203045b4ffd67ffdd2e32c78": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "6045984799523821120",
+      "thumbnail_pbgra131": "9866603197079276779",
+      "status": "PASS"
+    },
+    "f73b1ce835fd49aa653a0f933cf403379e145947eae3f0621294ee0bbf094228": {
+      "format": "RGFX",
+      "width": 131,
+      "height": 131,
+      "display_bgra131": "6045984799523821120",
+      "thumbnail_pbgra131": "9866603197079276779",
+      "status": "PASS"
+    },
+    "a2ef314ac8a2381d380cc08cd63ad6aa1d3c4a679cf6fde55350f8c964c4628c": {
+      "format": "DDS",
+      "width": 256,
+      "height": 256,
+      "display_bgra131": "4990752691137806336",
+      "thumbnail_pbgra131": "4990752691137806336",
+      "status": "PASS"
+    },
+    "5ecfcdac4ba05bfbdda1912b17b165eb9cd445c6f268f89fa1ca13467bb13914": {
+      "format": "FITS",
+      "width": 300,
+      "height": 300,
+      "display_bgra131": "13703482031345651204",
+      "thumbnail_pbgra131": "6386154414911424762",
+      "status": "PASS"
+    },
+    "7ab105b7695dbebd7da0bf430f58527b0da8223ea990460d22593c543f757bfc": {
+      "format": "FITS",
+      "width": 5,
+      "height": 5,
+      "display_bgra131": "2914707306369021735",
+      "thumbnail_pbgra131": "2914707306369021735",
+      "status": "PASS"
+    },
+    "bc675bd775cd526ba49e971e5257c302877efcc3aa89a9a893c10f43b0ce525a": {
+      "format": "FITS",
+      "width": 440,
+      "height": 300,
+      "display_bgra131": "15454038625655360770",
+      "thumbnail_pbgra131": "6385232070972461224",
+      "status": "PASS"
+    },
+    "dc08d7fd26b8ebda5db7d9fbd3dc889999face95fbe42af6a6f418735d3e04fe": {
+      "format": "FITS",
+      "width": 10,
+      "height": 10,
+      "display_bgra131": "13967233966281901790",
+      "thumbnail_pbgra131": "13967233966281901790",
+      "status": "PASS"
+    },
+    "de6d2f69750e11fb053c024ebe4efddbc49c4e70b5e270c3594f096a9fcdbcaa": {
+      "format": "FITS",
+      "width": 300,
+      "height": 300,
+      "display_bgra131": "13703482031345651204",
+      "thumbnail_pbgra131": "6386154414911424762",
+      "status": "PASS"
+    }
+  },
+  "sanitizer_checks": {
+    "samples": 2196,
+    "additional_scientific": 104
   },
   "extra_checks": {
     "apng_sequences": 88,
@@ -726,15 +1289,9 @@
     "pdf_pages": 718,
     "fb2_pages": 860
   },
-  "document_checks": {
-    "sanitized": 668,
-    "stream_snapshot_matches": 668,
-    "generated_exact": 900,
-    "scientific_replay": 456,
-    "textures_unchanged": 877,
-    "hdr_film_unchanged": 588,
-    "legacy_pixels_unchanged": 439,
-    "legacy_matrix_icc": 2
+  "synthetic_scientific": {
+    "files": 900,
+    "exact": 900
   },
   "heif_checks": {
     "survey": 187,
