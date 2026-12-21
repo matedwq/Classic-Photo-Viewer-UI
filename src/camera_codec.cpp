@@ -39,9 +39,9 @@ struct Prefix{
     }
 };
 void differential(Sensor& s,Bytes bytes,const Prefix& initial,const Prefix& alternate,
-                  unsigned split,std::array<int,4> seed,std::span<const std::uint16_t> curve){
+                  unsigned split,std::array<int,4> seed,std::span<const std::uint16_t> curve,unsigned masked=0){
     Bits bits(bytes);
-    for(unsigned y=0;y<s.height;++y){
+    for(unsigned y=0;y<s.height-masked;++y){
         auto& table=split&&y>=split?alternate:initial;
         auto row=s.samples.data()+std::size_t(y)*s.width;
         auto start=seed.data()+2*(y&1);
@@ -120,7 +120,10 @@ void nikon(Sensor& s,const Payload& p){
     }
     std::array<int,4> start{};
     for(unsigned i=0;i<4;++i)start[i]=int(m.word(2+2*i));
-    differential(s,p.stream,initial,alternate,split,start,curve);
+    // J1 has two trailing registration lines outside the active image.
+    // Do not entropy-decode these as photosites or use them as predictors.
+    unsigned masked=p.version==1&&s.height==2606&&s.width==3904&&s.bottom==2604?2:0;
+    differential(s,p.stream,initial,alternate,split,start,curve,masked);
 }
 void sony(Sensor& s,const Payload& p){
     const unsigned w=s.width;
@@ -505,6 +508,29 @@ void hasselblad(Sensor& s,const Payload& p){
 }
 void panasonic(Sensor& s,const Payload& p){
     if(p.version==8)return stripes(s,p);
+    if(p.version==5&&s.depth==14){
+        // Nine little-endian codes per block, with two unused high bits.
+        // The page rotation wraps inside a 16 KiB page, even on the last row.
+        require(s.width%9==0);
+        const auto blocks=s.samples.size()/9;
+        require(p.stream.size()==((blocks+1023)/1024)*16384);
+        rows(s.height,s.width,[&](unsigned begin,unsigned end){
+            for(unsigned i=begin*s.width/9;i<end*s.width/9;++i){
+                auto page=p.stream.data()+(i/1024)*16384;
+                unsigned at=(i*16+8184)&16383;
+                unsigned cache=0,left=0;
+                for(unsigned j=0;j<9;++j){
+                    while(left<14){
+                        cache|=unsigned(page[at++&16383])<<left;
+                        left+=8;
+                    }
+                    s.samples[i*9+j]=std::uint16_t(cache&16383);
+                    cache>>=14;left-=14;
+                }
+            }
+        });
+        return;
+    }
     if(p.version==6&&(s.depth==14||s.depth==12)){
         const unsigned group=s.depth==14?11:14,residual=s.depth-4;
         require(s.width%group==0);

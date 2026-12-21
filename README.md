@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.3.2
+# Classic Photo Viewer UI 0.3.5
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,19 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.3.5
+
+- Extend camera sensor support for selected Canon, Nikon, Hasselblad,
+  Panasonic, Leica, Fujifilm and Phase One models. Add more DNG
+  calibration, high-depth CinemaDNG and reduced thumbnail paths.
+  Unsupported modes can still show an embedded preview or fail.
+- Render additional Krita groups and masks and repeated OpenRaster
+  backgrounds. Multichannel color is a screen approximation. Duotone
+  proofs use the gray plate. Unsupported effects may require a preview.
+- Support more high-depth and chunky IFF rasters, DDS alpha-only maps
+  and selected 16-bit FITS image tables with Rice or gzip compression.
+  Use scientific and medical images only for visual inspection.
 
 ### Changes in 0.3.2
 

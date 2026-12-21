@@ -753,12 +753,13 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             info.path=camera.format=="CR3"?"camera-crx-preview":"camera-bayer-reduced";info.orientation=1;
             image=decode_camera_preview(bytes,edge);
         }
-        if(image.pixels.empty() && format.empty() && !canon && U(d.width)*d.height>limits.source_pixels &&
-           std::max(d.crop_width,d.crop_height)>=2*edge && U(d.width)*d.height*d.channels<=32ULL*1024*1024){
+        if(image.pixels.empty() && format.empty() && !canon &&
+           (U(d.width)*d.height>limits.source_pixels||(d.bayer&&d.depth==8)) &&
+           std::max(d.crop_width,d.crop_height)>=2*edge && (d.reduced_dng||U(d.width)*d.height*d.channels<=(d.bayer&&d.depth==10?40ULL:32ULL)*1024*1024)){
             cancellation.check();
             work(info.admitted_work_pixels,d.work_pixels*d.channels,limits);
             info.path="dng-sensor-reduced";info.orientation=1;
-            image=raw::render_dng_thumbnail(raw::unpack_dng(bytes),edge);
+            image=reduced_dng(bytes,edge);
             geometry(image.width,image.height,limits.source_pixels,limits);
         }
         if(image.pixels.empty()){

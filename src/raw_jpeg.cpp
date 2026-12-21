@@ -95,8 +95,10 @@ int predict(unsigned mode,int a,int b,int c){
     }
 }
 }
-std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422,unsigned canonRows,bool leaf){
-    check(rows&&stride&&std::uint64_t(rows)*stride<=64u*1024*1024&&depth>=2&&depth<=16);
+std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422,unsigned canonRows,bool leaf,bool reduceRgb){
+    const bool linearRgb=expected_components==3&&!sony422&&!canonRows&&!leaf;
+    check(rows&&stride&&std::uint64_t(rows)*stride<=(linearRgb?150u:64u)*1024*1024&&depth>=2&&depth<=16);
+    check(!reduceRgb||(linearRgb&&rows%4==0&&stride%12==0));
     Stream s{src};
     check(s.marker()==0xd8);
     unsigned components=0,interval=0,width=0;
@@ -167,7 +169,11 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
                 check(s.marker()==0xd9&&s.data.empty());
                 return result;
             }
-            std::vector<std::uint16_t> samples(std::size_t(rows)*stride);
+            // For a reduced linear RGB image keep one group of four rows.
+            // The previous row remains available across group boundaries.
+            std::vector<std::uint16_t> samples(std::size_t(reduceRgb?4:rows)*stride);
+            std::vector<std::uint16_t> reduced;
+            if(reduceRgb)reduced.resize(std::size_t(rows/4)*(stride/4));
             if(sony422){
                 check(!interval&&pred==1&&!shift);
                 // Each MCU carries Y0, Y1, Cb and Cr. Start each row
@@ -192,15 +198,26 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
                 if(interval&&mcus==interval){
                     check(s.marker()==0xd0+(restarts++%8));mcus=0;start=y;
                 }
+                auto row=samples.data()+std::size_t(reduceRgb?y%4:y)*stride;
+                auto above=!y?row:reduceRgb&&!(y%4)?samples.data()+3*stride:row-stride;
                 for(unsigned x=0;x<width;++x,++mcus){
                     for(unsigned c=0;c<components;++c){
-                        auto i=std::size_t(y)*stride+x*components+c;
+                        auto i=x*components+c;
                         int v=center;
-                        if(y==start){if(x)v=samples[i-components];}
-                        else if(!x)v=samples[i-stride];
-                        else v=predict(pred,samples[i-components],samples[i-stride],samples[i-stride-components]);
+                        if(y==start){if(x)v=row[i-components];}
+                        else if(!x)v=above[i];
+                        else v=predict(pred,row[i-components],above[i],above[i-components]);
                         v+=dc[table[c]].diff(s,legacy);
-                        samples[i]=static_cast<std::uint16_t>(v&(center*2-1));
+                        row[i]=static_cast<std::uint16_t>(v&(center*2-1));
+                    }
+                }
+                if(reduceRgb&&y%4==3){
+                    auto dst=reduced.data()+std::size_t(y/4)*(stride/4);
+                    for(unsigned i=0;i<stride;i+=12)for(unsigned channel=0;channel<3;++channel){
+                        unsigned total=0;
+                        for(unsigned j=0;j<4;++j)for(unsigned k=0;k<4;++k)
+                            total+=samples[j*stride+i+k*3+channel];
+                        *dst++=static_cast<std::uint16_t>(((total<<shift)+8)/16);
                     }
                 }
             }
@@ -209,6 +226,7 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
             if(!expected_components&&components==2&&depth==16&&!s.left&&
                s.data.size()==4&&s.data[0]==255&&!s.data[1])s.data=s.data.subspan(2);
             check(s.marker()==0xd9&&s.data.empty());
+            if(reduceRgb)return reduced;
             if(shift)for(auto& a:samples)a=static_cast<std::uint16_t>(a<<shift);
             return samples;
         }else if((marker>=0xe0&&marker<=0xef)||marker==0xfe)continue;

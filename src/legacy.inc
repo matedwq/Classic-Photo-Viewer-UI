@@ -112,7 +112,96 @@ bool mac(B b, Output &o) {
         mono(o, pixels, 72, false);
     return true;
 }
+// SuperView RGFX stores alpha first. IFF DEEP specifies component order
+// independently. Both use big-endian channels and interleaved scanlines.
+void deep(B b, Output &o) {
+    bool rgfx = is(b.subspan(8),"RGFX");
+    size_t length=be(b,4);
+    // SuperView omits ancillary chunk headers from FORM length. Permit
+    // only this discrepancy, with a complete, length-checked final RBOD.
+    if(rgfx && length<=b.size()-8 && b.size()-8-length<=32)length=b.size()-8;
+    Cursor r{slice(b,8,length),4};
+    B head,body,palette,layout;
+    for (unsigned i=0;r.left();++i) {
+        check(i<4096);
+        auto tag=r.take(4);
+        U size=r.word(4);
+        auto data=r.take(size);
+        if (is(tag,rgfx?"RGHD":"DGBL")) head=data;
+        else if (is(tag,rgfx?"RBOD":"DBOD")) body=data;
+        else if (is(tag,"RCOL")) palette=data;
+        else if (is(tag,"DPEL")) layout=data;
+        if ((size&1)&&r.left()) r.take(1);
+    }
+    U w,h,n,bytes,compression;
+    bool indexed=false;
+    std::array<U,4> channel{2,1,0,3};
+    if (rgfx) {
+        w=be(head,8); h=be(head,12);
+        check(w==be(head,16)&&h==be(head,20)&&!be(head,0)&&!be(head,4));
+        U type=be(head,48);
+        compression=be(head,36);
+        check(compression==0||compression==2);
+        indexed=type==1;
+        if (indexed) {
+            check(palette.size()==776);
+            palette=palette.subspan(8);
+        }
+        bool alpha=(type&0x40000000u)!=0;
+        type&=~0x40000000u;
+        check(indexed||(alpha?(type==4||type==128||type==512):(type==2||type==64||type==256)));
+        bytes=type<=4?1:type<=128?2:4;
+        n=indexed?1:alpha?4:3;
+        if (alpha) channel={3,2,1,0};
+        check(be(head,24)==8*bytes*(indexed?1:3)&&be(head,28)==8*bytes*n);
+    } else {
+        w=be(head,0,2);h=be(head,2,2);compression=be(head,4,2);
+        n=be(layout,0);
+        check(!compression&&(n==3||n==4)&&layout.size()==4+n*4);
+        bytes=be(layout,6,2)/8;
+        check(bytes==1||bytes==2);
+        U seen=0;
+        for(U j=0;j<n;++j){
+            U id=be(layout,4+j*4,2);
+            check(id>=1&&id<=n&&!(seen&(1u<<id))&&be(layout,6+j*4,2)==bytes*8);
+            seen|=1u<<id;
+            channel[j]=id==4?3:3-id;
+        }
+    }
+    if(!o.init(rgfx?"RGFX":"DEEP",w,h))return;
+    size_t count=size_t(w)*h;
+    size_t expected=count*n*bytes;
+    check(expected<=256u<<20);
+    std::vector<byte> unpacked;
+    if(compression){
+        check(be(body,0)==expected);
+        unpacked=deflate::inflate_zlib(body.subspan(4),expected);
+        body=unpacked;
+    }
+    check(body.size()==expected);
+    o.allocate();
+    for(size_t i=0;i<count;++i){
+        P color{0,0,0,255};
+        if(indexed){
+            auto p=palette.data()+3*body[i];
+            color={p[2],p[1],p[0],255};
+        }else for(U j=0;j<n;++j){
+            auto offset=(i*n+j)*bytes;
+            auto &dst=color[channel[j]];
+            if(bytes==1)dst=body[offset];
+            else if(bytes==2)dst=byte((be(body,offset,2)+128)/257);
+            else{
+                float value=std::bit_cast<float>(be(body,offset));
+                check(std::isfinite(value));
+                dst=byte(std::clamp(value,0.f,1.f)*255+.5f);
+            }
+        }
+        o.put(i,color);
+    }
+}
+
 void iff(B b, Output &o) {
+    bool contiguous = is(b.subspan(8), "ACBM");
     bool chunky = is(b.subspan(8), "PBM ");
     Cursor r{slice(b, 8, be(b, 4)), 4};
     B head, pal, body;
@@ -128,7 +217,7 @@ void iff(B b, Output &o) {
             pal = data;
         else if (is(tag, "CAMG"))
             cam = be(data, 0);
-        else if (is(tag, "BODY"))
+        else if (is(tag, contiguous ? "ABIT" : "BODY"))
             body = data;
         if ((n & 1) && r.left())
             r.take(1);
@@ -136,7 +225,8 @@ void iff(B b, Output &o) {
     check(head.size() >= 20 && !body.empty());
     U w = be(head, 0, 2), h = be(head, 2, 2), planes = head[8], mask = head[9], pack = head[10], key = be(head, 12, 2);
     check(planes && mask <= 2 && pack <= 1 &&
-          (chunky ? planes == 8 && !mask : planes <= 8 || planes == 24 || planes == 32));
+          (chunky ? planes == 8 && !mask : planes <= 8 || planes == 24 || planes == 32 || planes == 48 || planes == 64));
+    check(!contiguous || !pack);
     bool ham = (cam & 0x800) != 0, ehb = (cam & 128) != 0;
     check(!ham || planes == 6 || planes == 8);
     if (!o.init(chunky ? "IFF PBM" : "ILBM", w, h))
@@ -157,7 +247,10 @@ void iff(B b, Output &o) {
     Cursor src{body};
     o.allocate();
     for (U y = 0; y < h; y++) {
-        if (pack)
+        if (contiguous) {
+            for (U i=0;i<lines;++i)
+                std::memcpy(row.data()+i*pitch,slice(body,(size_t(i)*h+y)*pitch,pitch).data(),pitch);
+        } else if (pack)
             for (U i = 0; i < lines; i++)
                 unpack(src, std::span(row).subspan(i * pitch, pitch));
         else
@@ -166,6 +259,17 @@ void iff(B b, Output &o) {
         for (U x = 0; x < w; x++) {
             U v = 0;
             auto bit = [&](U p) { return U((row[p * pitch + x / 8] >> (7 - (x & 7))) & 1); };
+            if (planes > 32) {
+                P col{0,0,0,255};
+                for(U component=0;component<planes/16;++component){
+                    unsigned sample=0;
+                    for(U i=0;i<16;++i)sample|=bit(component*16+i)<<i;
+                    col[component==3?3:2-component]=byte((sample+128)/257);
+                }
+                if(mask==1&&!bit(planes)) col[3]=0;
+                o.put(size_t(y)*w+x,col);
+                continue;
+            }
             if (chunky)
                 v = row[x];
             else
@@ -285,7 +389,10 @@ bool read(B b, Output &o) {
     }
     if (boxed(b))
         page(b, o);
-    else if (b.size() >= 12 && is(b, "FORM") && (is(b.subspan(8), "ILBM") || is(b.subspan(8), "PBM ")))
+    else if (b.size() >= 12 && is(b, "FORM") && (is(b.subspan(8),"RGFX") || is(b.subspan(8),"DEEP")))
+        deep(b,o);
+    else if (b.size() >= 12 && is(b, "FORM") &&
+             (is(b.subspan(8), "ILBM") || is(b.subspan(8), "PBM ") || is(b.subspan(8),"ACBM")))
         iff(b, o);
     else if (b.size() >= 4096 && is(b.subspan(2048), "PCD_IPI"))
         pcd(b, o);

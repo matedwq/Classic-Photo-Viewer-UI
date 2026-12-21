@@ -13,7 +13,7 @@ std::size_t photoshop_resources_end(ProfessionalBytes b) {
 namespace cpv::pro {
 namespace {
 struct Resources {
-    B jpeg;
+    B jpeg, inks;
     int transparent = -1;
     bool composite = true;
 };
@@ -32,6 +32,8 @@ Resources resources(B data) {
             r.take(1);
         if (id == 1036 && len > 28 && dword(value, 0) == 1 && dword(value, 20) == len - 28)
             result.jpeg = value.subspan(28);
+        if (id == 1077 && len >= 4 && dword(value, 0) == 1 && (len - 4) % 13 == 0)
+            result.inks = value.subspan(4);
         if (id == 1047 && len == 2)
             result.transparent = int(word(value, 0));
         if (id == 1057 && len >= 5 && dword(value, 0) == 1)
@@ -56,11 +58,11 @@ Image photoshop(B b, ProfessionalInfo &info, bool render, unsigned edge) {
     bool large = word(b, 4) == 2;
     unsigned channels = word(b, 12), h = dword(b, 14), w = dword(b, 18), depth = word(b, 22),
              mode = word(b, 24);
-    unsigned base = mode == 3 || mode == 9 ? 3 : mode == 4 ? 4 : 1;
+    unsigned base = mode == 3 || mode == 9 ? 3 : mode == 4 ? 4 : mode == 7 ? channels : 1;
     require(channels >= base && channels <= 56 && w && h && w <= (large ? 300000u : 30000u) &&
                 h <= (large ? 300000u : 30000u),
             "Photoshop dimensions or channels");
-    require(mode <= 4 || mode == 9, "Photoshop color mode");
+    require(mode <= 4 || mode == 7 || mode == 8 || mode == 9, "Photoshop color mode");
     require(mode == 0   ? depth == 1
             : mode == 2 ? depth == 8
                         : depth == 8 || depth == 16 || depth == 32,
@@ -75,6 +77,8 @@ Image photoshop(B b, ProfessionalInfo &info, bool render, unsigned edge) {
             mode == 4   ? "CMYK"
             : mode == 3 ? "RGB"
             : mode == 2 ? "Indexed"
+            : mode == 7 ? "Multichannel"
+            : mode == 8 ? "Duotone (gray proof)"
             : mode == 9 ? "Lab"
                         : "Grayscale",
             w,
@@ -125,6 +129,29 @@ Image photoshop(B b, ProfessionalInfo &info, bool render, unsigned edge) {
     }
     if (compression == 1) unpacked.reserve(row);
     for (unsigned c = 0; c < channels; ++c) {
+        // Spot plates encode paper as white. Resolve the optional DisplayInfo
+        // swatch once per channel. Without swatches use a process-color proof.
+        Byte ink[3]{};
+        if (mode == 7) {
+            if (channels >= 3 && c < 3) {
+                std::fill_n(ink, 3, Byte(255));
+                ink[2 - c] = 0;
+            }
+            if (res.inks.size() >= 13 * (c + 1)) {
+                auto record = res.inks.subspan(13 * c, 13);
+                if (word(record, 0) == 0) {
+                    for (unsigned k = 0; k < 3; ++k)
+                        ink[2-k] = Byte((word(record, 2 + 2*k) + 128) / 257);
+                } else if (word(record, 0) == 7) {
+                    ink[2] = Byte(std::min(255u, (word(record, 2) * 255 + 5000) / 10000));
+                    for (unsigned k = 0; k < 2; ++k) {
+                        int ab = std::bit_cast<std::int16_t>(std::uint16_t(word(record, 4 + 2*k)));
+                        ink[1-k] = Byte(std::clamp(128 + ab / 100, 0, 255));
+                    }
+                    lab(ink);
+                }
+            }
+        }
         for (unsigned y = 0; y < h; ++y) {
             auto line = r.take(compression == 1 ? (large ? lengths.u32() : lengths.u16()) : row);
             if (ys[y] < 0 || c >= base + unsigned(alpha))
@@ -179,7 +206,12 @@ Image photoshop(B b, ProfessionalInfo &info, bool render, unsigned edge) {
                     float sample = std::bit_cast<float>(raw);
                     value = c == base ? unit(sample) : srgb(sample);
                 }
-                if (c == base)
+                if (mode == 7) {
+                    for (unsigned k = 0; k < 3; ++k) {
+                        auto transmittance = value + layers::mul(255 - value, ink[k]);
+                        p[k] = Byte(layers::mul(c ? p[k] : 255, transmittance));
+                    }
+                } else if (c == base)
                     p[3] = value;
                 else if (mode == 2) {
                     for (unsigned k = 0; k < 3; ++k)

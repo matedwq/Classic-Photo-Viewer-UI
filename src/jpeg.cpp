@@ -188,7 +188,8 @@ struct Decoder {
     explicit Decoder(View b,unsigned reduction=1):c{b},denominator(reduction){dcCondition.fill(16);acCondition.fill(5);}
     unsigned outputWidth() const{return (width+denominator-1)/denominator;}
     unsigned outputHeight() const{return (height+denominator-1)/denominator;}
-    Samples idct(const Block& block) const{
+    std::vector<std::uint16_t> sensor;
+    Samples idct(const Block& block,std::uint16_t* output=nullptr) const{
         if(precision==8)return jpeg_idct::reduced(block,denominator);
         // Keep all twelve bits through the transform. Average basis functions
         // at thumbnail scale before conversion to the 8-bit display range.
@@ -203,7 +204,9 @@ struct Decoder {
         for(unsigned y=0;y<side;++y)for(unsigned x=0;x<side;++x){
             double sum=0;
             for(unsigned v=0;v<8;++v)sum+=temp[v][x]*weights[v][y];
-            result[y*side+x]=Byte(std::clamp(2048.5+sum*0.25,0.0,4095.0)/16);
+            auto v=std::uint16_t(std::clamp(2048.5+sum*0.25,0.0,4095.0));
+            if(output)output[y*width+x]=v;
+            else result[y*side+x]=Byte(v>>4);
         }
         return result;
     }
@@ -250,6 +253,8 @@ struct Decoder {
         height=s.word();width=s.word();ncomp=s.byte();
         if(!width||!height||std::uint64_t(width)*height>budget/4||(ncomp!=1&&ncomp!=3&&ncomp!=4))
             fail("JPEG frame dimensions or components");
+        if(!sensor.empty()&&(width!=tiffWidth||height!=tiffHeight||precision!=12||
+           ncomp!=1||!extended||arithmetic||progressive))fail("DNG JPEG geometry");
         unsigned blocks=0;
         for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];p.id=s.byte();auto hv=s.byte();p.h=hv>>4;p.v=hv&15;p.q=s.byte();
@@ -268,7 +273,7 @@ struct Decoder {
         // Noninterleaved grayscale MCU is one block regardless of frame sampling.
         if(ncomp==1){comp[0].h=comp[0].v=maxh=maxv=1;}
     }
-    void readBlock(Bits& b,Component& p,Samples& out){
+    Block coefficients(Bits& b,Component& p){
         Block block{};
         auto n=dc[p.dc].decode(b);if(n>precision+3)throw ScanDamage("JPEG DC category");
         p.predictor+=b.receive(n);
@@ -288,7 +293,7 @@ struct Decoder {
             k+=run;auto pos=zigzag[k++];
             block[pos]=b.receive(size)*int(quant[p.q][pos]);
         }
-        out=idct(block);
+        return block;
     }
     void store(Component& p,const Samples& block,unsigned bx,unsigned by){
         const unsigned side=8/denominator;
@@ -506,7 +511,7 @@ struct Decoder {
             total+=std::uint64_t(p.sw)*p.sh;
         }
         if(total>budget)fail("JPEG combined pixel budget");
-        for(unsigned i=0;i<ncomp;++i)comp[i].plane.resize(std::size_t(comp[i].sw)*comp[i].sh);
+        if(sensor.empty())for(unsigned i=0;i<ncomp;++i)comp[i].plane.resize(std::size_t(comp[i].sw)*comp[i].sh);
     }
     void sequentialScan(View payload){
         if(!ncomp||++scans>ncomp)fail("JPEG sequential scan count");
@@ -611,7 +616,14 @@ struct Decoder {
                         for(unsigned k=0;k<64;++k)dequant[k]=int(raw[k])*int(quant[p.q][k]);
                         block=idct(dequant);
                     }else if(mcu<resume)block.fill(128);
-                    else try{readBlock(bits,p,block);}
+                    else try{
+                        auto values=coefficients(bits,p);
+                        if(!sensor.empty()){
+                            idct(values,sensor.data()+std::size_t(my)*8*width+mx*8);
+                            continue;
+                        }
+                        block=idct(values);
+                    }
                     catch(const ScanDamage&){
                         // A baseline restart resets all DC predictors. Only
                         // bridge to the exact next RST, never another scan.
@@ -636,6 +648,7 @@ struct Decoder {
         if(!scans)fail("JPEG missing sequential scans");
         for(unsigned i=0;i<ncomp;++i)
             if(!comp[i].sequentialDone)fail("JPEG missing sequential component");
+        if(!sensor.empty())return {};
         return render();
     }
     static Byte multiply(Byte a,Byte b){
@@ -820,6 +833,15 @@ struct Decoder {
         }
     }
 };
+}
+std::vector<std::uint16_t> decode_jpeg_sensor(std::span<const std::uint8_t> bytes,unsigned width,unsigned height){
+    if(!width||!height||width%8||height%8||std::uint64_t(width)*height>budget/4||bytes.size()>budget)
+        fail("DNG JPEG dimensions");
+    Decoder decoder(bytes);
+    decoder.tiffWidth=width;decoder.tiffHeight=height;
+    decoder.sensor.resize(std::size_t(width)*height);
+    decoder.run();
+    return std::move(decoder.sensor);
 }
 Image decode_blp_jpeg(std::span<const std::uint8_t> bytes,unsigned width,unsigned height){
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("BLP JPEG input");

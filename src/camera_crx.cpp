@@ -211,7 +211,8 @@ void wave_plane(Sensor& s,const std::array<Pyramid,2>& planes,const Quantization
 void wavelet(Sensor& s,const Payload& p,bool half){
     Data headers{part(p.stream,0,p.header)};
     bool modern=headers.word(0)==0xff11;
-    unsigned tiles=modern?1:2;
+    // First-generation CRX can also use a single full-width tile.
+    unsigned tiles=modern||p.tile_width==s.width?1:2;
     require(s.width>=64&&s.height>=64&&s.width%4==0&&s.height%2==0&&p.tile_width==s.width/tiles);
     if(tiles==2)require(p.tile_width%4==0);
     std::array<std::array<Pyramid,2>,4> planes{};

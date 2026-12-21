@@ -640,12 +640,14 @@ void dds(B b, Output &o) {
             codec = {texture::B5551};
         else
             check(false);
-    } else if ((flags & 0x20000) && bits == 8 && masks[2] == 255) {
+    } else if (bits == 8 && (((flags & 0x20000) && masks[2] == 255) ||
+                             ((flags & 2) && le(b,104)==255))) {
+        // Show an alpha-only texture as a visible opacity map.
         if (!o.init("DDS", w, h))
             return;
         U pitch = (le(b, 8) & 8) ? le(b, 20) : w;
         check(pitch >= w);
-        auto samples = slice(b, 128, size_t(h) * pitch);
+        auto samples = o.payload(b, 128, size_t(h) * pitch);
         o.allocate();
         for (U y = 0; y < h; y++)
             for (U x = 0; x < w; x++) {

@@ -105,36 +105,102 @@ Bytes tile(B bytes, Size size) {
 Image krita(Archive &a, const Doc &d, unsigned edge) {
     Canvas canvas(d.w, d.h, edge);
     std::vector<Str> layers;
+    // Parse groups in paint order by visiting the XML backwards. Closing
+    // tags start isolated canvases, opening tags composite the result once.
     auto xml = text(d.xml);
-    while (true) {
-        auto i = xml.find("<layer ");
-        if (i == Str::npos)
-            break;
-        xml.remove_prefix(i);
+    while (!xml.empty()) {
+        auto i = xml.find('<');
+        if (i == Str::npos) break;
+        xml.remove_prefix(i + 1);
         auto end = xml.find('>');
-        require(end != Str::npos && end < 65536 && layers.size() < 512);
-        layers.push_back(xml.substr(0, end));
+        require(end != Str::npos && end < 65536);
+        auto tag = xml.substr(0, end);
         xml.remove_prefix(end + 1);
+        if (tag.starts_with("layer ") || tag == "/layer") {
+            require(layers.size() < 1024);
+            layers.push_back(tag);
+        }
     }
     require(!layers.empty() && layers.size() * a.entries.size() <= 1000000);
     Budget budget;
+    std::vector<Canvas> groups;
+    auto target = [&]() -> Canvas & { return groups.empty() ? canvas : groups.back(); };
+    auto merge = [&](const Canvas &layer, unsigned opacity, Blend mode) {
+        auto &dst = target().image.pixels;
+        auto &src = layer.image.pixels;
+        for (Size j = 0; j < src.size(); j += 4)
+            pixel(&dst[j], &src[j], opacity, mode);
+    };
     for (auto it = layers.rbegin(); it != layers.rend(); ++it) {
         auto tag = *it;
-        require(attr(tag, "nodetype", attr(tag, "layertype")) == "paintlayer" &&
-                attr(tag, "hasmask", "0") == "0" && tag.ends_with("/"));
-        if (attr(tag, "visible") == "0")
+        if (tag == "/layer") {
+            require(groups.size() < 16 && Size(d.w)*d.h*(groups.size()+3) <= (96u << 20));
+            budget.use(d.w,d.h);
+            groups.emplace_back(d.w,d.h,edge);
             continue;
+        }
+        auto type = attr(tag, "nodetype", attr(tag, "layertype"));
+        auto opacity = number<int>(attr(tag, "opacity", "255"));
+        require(opacity >= 0 && opacity <= 255);
+        auto op = attr(tag, "compositeop", "normal");
+        auto mode = op == "burn" ? Blend::burn : blend(op);
+        int x = number<int>(attr(tag, "x", "0")), y = number<int>(attr(tag, "y", "0"));
+        if (type == "grouplayer") {
+            require(!tag.ends_with("/") && !groups.empty() && !x && !y);
+            auto group = std::move(groups.back());
+            groups.pop_back();
+            if (attr(tag,"visible") != "0") merge(group,opacity,mode);
+            continue;
+        }
+        require(tag.ends_with("/"));
+        if (attr(tag, "visible") == "0") continue;
+        bool adjustment = type == "adjustmentlayer" && attr(tag,"filtername") == "invert" && mode == Blend::normal;
+        require(type == "paintlayer" || adjustment);
         auto color = attr(tag, "colorspacename", "RGBA");
         require(color == "RGBA" || color == "GRAYAF32");
         unsigned step = color == "RGBA" ? 4 : 8;
-        auto opacity = number<int>(attr(tag, "opacity", "255"));
-        require(opacity >= 0 && opacity <= 255);
-        auto mode = blend(attr(tag, "compositeop", "normal"));
-        int x = number<int>(attr(tag, "x", "0")), y = number<int>(attr(tag, "y", "0"));
         std::string suffix = "/layers/" + std::string(attr(tag, "filename"));
+        if (adjustment) suffix += ".selection";
         auto file = std::find_if(a.entries.begin(), a.entries.end(),
                                  [&](const auto &p) { return p.first.ends_with(suffix); });
         require(file != a.entries.end());
+        bool masked = attr(tag, "hasmask", "0") == "1";
+        // Legacy Krita uses one byte for selections, two for gray/alpha masks.
+        auto applyMask = [&](const std::string &name, Canvas &layer, bool invert) {
+            auto bytes = a.get(name, 64 << 20);
+            Reader in{bytes};
+            auto integer = [&](char sep) {
+                auto t = text(in.data.first(std::min<Size>(in.data.size(), 32)));
+                auto n = t.find(sep);
+                require(n != Str::npos);
+                in.take(n+1);
+                return number<int>(t.substr(0,n));
+            };
+            int count = integer('\n');
+            require(count >= 0 && count <= 16384);
+            while (count--) {
+                budget.use(64,64);
+                int left = x + integer(','), top = y + integer(',');
+                require(integer(',') == 64 && integer('\n') == 64);
+                auto tile = in.take(invert ? 4096 : 8192);
+                layer.visit(left, top, 64, 64, [&](Byte *dst, unsigned u, unsigned v) {
+                    unsigned index = v*64+u;
+                    if (invert) {
+                        auto weight = mul(tile[index], opacity);
+                        for (unsigned k=0;k<3;++k)
+                            dst[k]=Byte((dst[k]*(255-weight)+(255-dst[k])*weight+127)/255);
+                    } else {
+                        auto gray = tile[2*index], alpha = tile[2*index+1];
+                        dst[3]=Byte(mul(dst[3],255-mul(255-gray,alpha)));
+                    }
+                });
+            }
+            require(in.data.empty());
+        };
+        if (adjustment) {
+            applyMask(file->first, target(), true);
+            continue;
+        }
         auto data = a.get(file->first, 64 << 20);
         Reader r{data};
         auto field = [&](char ch) {
@@ -172,8 +238,8 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
         if (!n && !fill[3])
             continue;
         budget.use(d.w, d.h);
-        if (!n && opacity == 255 && mode == Blend::normal && fill[3] == 255) {
-            auto &dst = canvas.image.pixels;
+        if (!masked && !n && opacity == 255 && mode == Blend::normal && fill[3] == 255) {
+            auto &dst = target().image.pixels;
             if (fill[0] == 255 && fill[1] == 255 && fill[2] == 255)
                 std::fill(dst.begin(), dst.end(), 255);
             else
@@ -205,9 +271,10 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
                 put(p, pixels.subspan(step * (v * 64 + u), step));
             });
         }
-        for (Size j = 0; j < src.size(); j += 4)
-            pixel(&canvas.image.pixels[j], &src[j], opacity, mode);
+        if (masked) applyMask(file->first + ".mask",layer,false);
+        merge(layer,opacity,mode);
     }
+    require(groups.empty());
     return std::move(canvas.image);
 }
 Image stack(Archive &a, const Doc &doc, unsigned edge) {
@@ -242,6 +309,7 @@ Image stack(Archive &a, const Doc &doc, unsigned edge) {
         Str src;
         State state;
         Blend mode;
+        bool repeat, spectral;
     };
     std::vector<Layer> list;
     for (auto tag : tags) {
@@ -260,8 +328,13 @@ Image stack(Archive &a, const Doc &doc, unsigned edge) {
             require(states.size() < 32);
             if (!tag.ends_with("/"))
                 states.push_back(s);
-        } else if (s.alpha)
-            list.push_back({attr(tag, "src"), s, blend(attr(tag, "composite-op", "svg:src-over"))});
+        } else if (s.alpha) {
+            auto op = attr(tag, "composite-op", "svg:src-over");
+            auto src = attr(tag, "src");
+            bool spectral = op == "mypaint:spectral-wgm";
+            list.push_back({src, s, spectral ? Blend::normal : blend(op),
+                            !src.empty() && attr(tag,"background_tile")==src, spectral});
+        }
     }
     require(states.size() == 1 && !list.empty());
     Canvas canvas(doc.w, doc.h, edge);
@@ -270,7 +343,23 @@ Image stack(Archive &a, const Doc &doc, unsigned edge) {
         auto data = a.get(i->src, 64 << 20);
         budget.use(dword(data, 16), dword(data, 20));
         auto im = png(data, 0);
-        canvas.place(im, i->state.x, i->state.y, i->state.alpha, i->mode);
+        // An opaque bottom tile is independent of the spectral blend.
+        // Never approximate a non-empty overlying pigment layer as RGB.
+        if (i->spectral && i != list.rbegin()) {
+            for (Size k=3;k<im.pixels.size();k+=4) require(!im.pixels[k]);
+            continue;
+        }
+        if (i->repeat) {
+            require(i == list.rbegin() && i->state.alpha == 255);
+            budget.use(doc.w,doc.h);
+            for (unsigned y=0;y<canvas.image.height;++y) {
+                unsigned v = unsigned((int(canvas.y(y))-i->state.y)%int(im.height)+int(im.height))%im.height;
+                for (unsigned x=0;x<canvas.image.width;++x) {
+                    unsigned u = unsigned((int(canvas.x(x))-i->state.x)%int(im.width)+int(im.width))%im.width;
+                    std::copy_n(im.pixels.data()+4*(Size(v)*im.width+u),4,canvas.at(x,y));
+                }
+            }
+        } else canvas.place(im, i->state.x, i->state.y, i->state.alpha, i->mode);
     }
     return std::move(canvas.image);
 }
@@ -344,8 +433,14 @@ Scene archive(B b) {
         }
         if (d.format == "KRA" && !usePreview)
             return krita(*a, d, edge);
-        if (usePreview)
+        if (usePreview) {
+            try {
+                return d.format == "KRA" ? krita(*a,d,edge) : stack(*a,d,edge);
+            } catch (const std::runtime_error &) {
+                // Unsupported compositions retain their labelled fallback.
+            }
             return png(a->get(d.format == "ORA" ? "Thumbnails/thumbnail.png" : "preview.png", 4 << 20), edge);
+        }
         return stack(*a, d, edge);
     };
     return s;

@@ -128,7 +128,7 @@ Text identify(Bytes b){
         Ifd root(f,f.get(4),n);
         if(!root.field(280)&&root.field(273)&&root.field(279)&&
            (root.str(271)=="LEICA"||root.str(271)=="Panasonic"))return "RAW";
-        return root.str(271)=="LEICA"?"RWL":"RW2";
+        return root.str(271)=="LEICA"||root.str(271)=="LEICA CAMERA AG"?"RWL":"RW2";
     }
     if(type!=42||header.substr(8,3)=="CR\x02")return {};
     unsigned count=0;
@@ -145,6 +145,7 @@ Text identify(Bytes b){
     if(make=="EASTMAN KODAK COMPANY"&&root.field(0xfe00)&&model.starts_with("KODAK "))return "KDC";
     if(make=="Kodak"&&model.starts_with("DCS"))return "DCR";
     if(make=="Hasselblad"&&!f.le&&root.field(50708))return "FFF";
+    if(make=="HASSELBLAD"&&model=="Lunar")return "ARW";
     if(make=="SONY")return model=="DSC-R1"?"SR2":"ARW";
     if(make=="SEIKO EPSON CORP."&&model.starts_with("R-D1"))return "ERF";
     if(make=="Mamiya-OP Co.,Ltd."&&model=="MAMIYA ZD")return "MEF";
@@ -583,6 +584,12 @@ struct Layout{
         if(info.format=="ORF"&&p.header&&end-start+s.width*3/2==std::size_t(s.width)*s.height*3/2+p.header)
             end+=s.width*3/2;
         p.stream=part(b,start,end-start);
+        // Early D100 firmware advertises compressed NEF even for packed
+        // 12-bit groups. Six photosites per line are outside ImageWidth.
+        if(info.format=="NEF"&&info.model=="NIKON D100"&&s.depth==12&&
+           s.width==3034&&s.height==2024&&p.packing==34713&&p.stream.size()==4864u*s.height){
+            s.width=3040;p.packing=32769;
+        }
         if(tile_offsets){
             require(tile_offsets.at()==start);
             std::vector<std::pair<unsigned,unsigned>> ranges;
@@ -653,7 +660,7 @@ struct Layout{
         if(info.format.empty())unsupported();
         if(info.format=="RAF")fuji(b);
         else if(info.format=="CR3")canon(b);
-        else if(info.format=="ORF"||info.format=="RW2")parse_tiff(b);
+        else if(info.format=="ORF"||info.format=="RW2"||info.format=="RWL")parse_tiff(b);
         else{
             auto file=tiff(b);
             Ifd root(file,file.get(4),info.entries);
@@ -812,7 +819,7 @@ struct Layout{
         info.width=s.width;info.height=s.height;info.depth=s.depth;info.channels=s.channels;info.bayer=s.bayer;
         info.orientation=s.orientation;info.preview_orientation=info.model=="FinePixS2Pro"?1:s.orientation;info.compression=p.packing;
         info.crop_width=s.w;info.crop_height=s.half_pitch_x?s.h*2:s.h;
-        if(info.format=="FFF"||info.format=="IIQ"||info.format=="DCR"||info.format=="MOS"||info.format=="RAW"||info.format=="KDC"||
+        if(info.model=="NIKON D100"||info.format=="FFF"||info.format=="IIQ"||info.format=="DCR"||info.format=="MOS"||info.format=="RAW"||info.format=="KDC"||
            info.format=="3FR"||info.format=="MEF"||info.format=="MRW"||info.format=="ERF"){
             info.reduced_width=s.width/2;info.reduced_height=s.height/2;
         }
@@ -1066,7 +1073,7 @@ void Layout::unpack(){
         }
         return;
     }
-    if(format=="ERF"){
+    if(format=="ERF"||(format=="NEF"&&p.packing==32769&&info.model=="NIKON D100")){
         require(s.depth==12&&p.packing==32769&&s.width%10==0&&data.size()==n/10*16);
         for(std::size_t i=0;i<n;i+=2){
             auto q=data.data()+i/10*16+i%10*3/2;
@@ -1129,7 +1136,10 @@ void Layout::unpack(){
     if(format=="PEF"&&p.packing==65535)return pentax(s,p);
     if(format=="NEF"&&p.packing==34713){
         if(data.size()>=4&&Data{data}.get(0)==0xff10ff50)return nikon_he(s,data);
-        if(!p.meta.b.empty())return nikon(s,p);
+        if(!p.meta.b.empty()){
+            p.version=info.model=="NIKON 1 J1"?1:0;
+            return nikon(s,p);
+        }
         const unsigned pitch=((s.width*14+127)/128)*16;
         if(s.depth!=14||!p.le||s.width%4||data.size()!=std::size_t(pitch)*s.height)unsupported();
         rows(s.height,s.width,[&](unsigned begin,unsigned end){

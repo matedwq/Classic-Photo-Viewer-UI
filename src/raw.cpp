@@ -292,6 +292,7 @@ namespace {
 // The thumbnail path stores only its reduced linear raster.
 void rgb_gain(const Sensor& s,double x,double y,Pixel& v){
     const auto& g=s.rgb_gain;
+    if(g.right&&(x<g.left||y<g.top||x>=g.right||y>=g.bottom))return;
     double u=std::clamp(x*g.scale_x-g.origin_x,0.,double(g.width-1));
     double t=std::clamp(y*g.scale_y-g.origin_y,0.,double(g.height-1));
     unsigned i=unsigned(u),j=unsigned(t);

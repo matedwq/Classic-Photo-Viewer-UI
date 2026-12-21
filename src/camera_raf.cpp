@@ -12,7 +12,12 @@ struct RiceState {
         unsigned prefix=input.zeros(24);
         if(prefix==24){
             auto more=input.zeros(24);
-            require(more<24);
+            // At Q=64 the seven-bit escape has 48 leading zeroes.
+            if(more==24){
+                auto tail=input.zeros(8);
+                require(tail<8&&48+tail+escapeBits==55);
+                more+=tail;
+            }
             prefix+=more;
         }
         unsigned code;

@@ -292,9 +292,115 @@ Scene nrrd(TiffInput input, B data) {
         check(false);
     return volume("NRRD", TiffInput(*buf), {p}, buf);
 }
+// FITS tiled images store variable-length byte arrays in a binary-table heap.
+// Rice differences are folded signed values, accumulated modulo the word size.
+V rice16(B data, U samples, U blockSize, U word) {
+    check(data.size() >= word && blockSize && blockSize <= 1024);
+    U previous = U(bits(data,0,word,true));
+    size_t pos = word*8;
+    auto read = [&](U n) {
+        check(pos+n <= data.size()*8);
+        U result = 0;
+        while (n) {
+            U available = 8 - U(pos&7), take = std::min(n,available);
+            result = (result<<take) | ((data[pos/8]>>(available-take)) & ((1u<<take)-1));
+            pos+=take;
+            n-=take;
+        }
+        return result;
+    };
+    V out(size_t(samples)*2);
+    for (U i=0;i<samples;) {
+        U code=read(word==2?4:5), end=i+std::min(blockSize,samples-i);
+        U escape=word==2?15:26;
+        check(code<=escape);
+        for (;i<end;++i) {
+            U diff=0;
+            if (code==escape) diff=read(word*8);
+            else if (code) {
+                U zeros=0;
+                while (!read(1)) check(++zeros <= (UINT32_MAX>>(code-1)));
+                diff=(zeros<<(code-1))|read(code-1);
+            }
+            previous=(previous+((diff>>1)^(0u-(diff&1))))&65535;
+            out[2*i]=uint8_t(previous>>8);
+            out[2*i+1]=uint8_t(previous);
+        }
+    }
+    check((pos+7)/8==data.size());
+    return out;
+}
+struct FitsTable {
+    bool compressed{},bytes{},column{};
+    int depth{};
+    U axes{},w{},h{},tw{},th=1,block=32,word=4;
+    Size heap=0;
+    S codec;
+    void card(S key,S value) {
+        if (key=="ZIMAGE") compressed=value=="T";
+        else if (key=="TFORM1") bytes=value.starts_with("'1PB")||value.starts_with("'PB");
+        else if (key=="TTYPE1") column=value.starts_with("'COMPRESSED_DATA");
+        else if (key=="ZCMPTYPE") codec=trim(value.substr(1,value.size()-2));
+        else if (key=="ZBITPIX") depth=number<int>(value);
+        else if (key=="ZNAXIS") axes=number<U>(value);
+        else if (key=="ZNAXIS1") w=number<U>(value);
+        else if (key=="ZNAXIS2") h=number<U>(value);
+        else if (key=="ZTILE1") tw=number<U>(value);
+        else if (key=="ZTILE2") th=number<U>(value);
+        else if (key=="THEAP") heap=number<U>(value);
+        else if (key=="ZVAL1"&&codec=="RICE_1") block=number<U>(value);
+        else if (key=="ZVAL2"&&codec=="RICE_1") word=number<U>(value);
+    }
+    Scene open(TiffInput input, Plane p, U stride, U rows, Size size) const {
+        p.w=w;p.h=h;p.bytes=2;p.kind=Kind::sint;
+        p.validate();
+        U width=tw?tw:w;
+        check(width<=w && th && th<=h && stride>=8 && size<=128u<<20);
+        U nx=(w+width-1)/width,ny=(h+th-1)/th;
+        check(rows==nx*ny && rows<=65536);
+        Size base=Size(stride)*rows,first=heap?heap:base;
+        check(first>=base && first<=size);
+        Scene result{{"FITS",w,h}};
+        result.pages=1;
+        // Never retain string views into the temporary header buffer.
+        result.draw=[input,p,width,height=th,nx,rows,stride,size,first,rice=codec=="RICE_1",
+                     group=block,wordSize=word](U page,U edge) {
+            check(page==0);
+            V storage;
+            auto table=fetch(input,p.offset,size,storage);
+            V out(p.bytesPerPlane());
+            Size work=0;
+            for(U i=0;i<rows;++i) {
+                Size off=Size(i)*stride;
+                Size n=bits(table,off,4,true),start=first+bits(table,off+4,4,true);
+                check(n && start<=size && n<=size-start && (work+=n)<=size);
+                auto data=table.subspan(size_t(start),size_t(n));
+                U x=(i%nx)*width,y=(i/nx)*height;
+                U columns=std::min(width,p.w-x),lines=std::min(height,p.h-y),count=columns*lines;
+                auto tile=rice?rice16(data,count,group,wordSize):deflate::inflate_gzip(data,4*count);
+                // Older FITS encoders compress sign-extended machine words.
+                if (!rice && tile.size()==4*count) {
+                    for(U j=0;j<count;++j) {
+                        check((tile[4*j]==0&&tile[4*j+1]==0)||
+                              (tile[4*j]==255&&tile[4*j+1]==255&&tile[4*j+2]>=128));
+                        tile[2*j]=tile[4*j+2];
+                        tile[2*j+1]=tile[4*j+3];
+                    }
+                    tile.resize(2*count);
+                }
+                check(tile.size()==2*count);
+                for (U j=0;j<lines;++j)
+                    std::memcpy(out.data()+2*((y+j)*p.w+x),tile.data()+2*j*columns,2*columns);
+            }
+            return render(p,out,edge);
+        };
+        return result;
+    }
+};
+
 Scene fits(TiffInput input) {
     Size pos = 0;
-    std::vector<Plane> images;
+    std::vector<Scene> images;
     for (U unit = 0; pos < input.length; unit++) {
         check(unit < 512);
         V tmp;
@@ -304,6 +410,7 @@ Scene fits(TiffInput input) {
         Plane p;
         p.big = true;
         p.flip = true;
+        FitsTable table;
         U axes = 0;
         int depth = 0;
         Size params = 0, groups = 1;
@@ -320,6 +427,7 @@ Scene fits(TiffInput input) {
                 continue;
             auto value = trim(card.substr(10));
             value = trim(value.substr(0, value.find('/')));
+            if (unit && !image && !value.empty()) table.card(key,value);
             if (key == "SIMPLE")
                 check(value == "T");
             else if (key == "XTENSION")
@@ -360,11 +468,29 @@ Scene fits(TiffInput input) {
             Size count = samples / p.channels / p.w / p.h;
             check(count <= 65536);
             p.count = U(count);
-            images.push_back(p);
-            if (input.read)
-                break;
+            images.push_back(volume("FITS",input,{p}));
+        } else if (!image && table.compressed && table.column && table.bytes && table.axes==2 &&
+                   table.depth==16 && depth==8 && axes==2 && groups==1 &&
+                   ((table.codec=="RICE_1"&&(table.word==2||table.word==4))||table.codec=="GZIP_1")) {
+            images.push_back(table.open(input,p,dims[1],dims[2],size));
         }
+        if (input.read && !images.empty()) break;
         pos = p.offset + (size + 2879) / 2880 * 2880;
     }
-    return volume("FITS", input, std::move(images));
+    check(!images.empty());
+    if (images.size()==1) return std::move(images.front());
+    Scene result{images.front().info};
+    result.pages=0;
+    for (auto &s:images) {
+        check(s.pages<=65536-result.pages);
+        result.pages+=s.pages;
+    }
+    result.draw=[images=std::move(images)](U page,U edge) {
+        for (auto &s:images) {
+            if (page<s.pages) return s.draw(page,edge);
+            page-=s.pages;
+        }
+        throw std::runtime_error("FITS page");
+    };
+    return result;
 }
