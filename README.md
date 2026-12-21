@@ -2,6 +2,14 @@
 
 [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
 
+## 0.4.1 Stable — 2026-12-21
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.4.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/e2bb0767118724148455baef22927a225e4365887c1c3146b75780c9dee07cac)
+
+Develop additional camera sensors including selected GoPro GPR and Minolta MDC files. Combine four in-file Pentax Pixel Shift exposures, read more Galaxy DNGs, and use the arrow keys and toolbar to turn pages in books.
+
+[Tests, performance and limitations](docs/P5_21_NATIVE_CAMERA.md) · [Roadmap](docs/ROADMAP_AFTER_0.3.5.md)
+
 ## 0.3.8 Stable — 2026-12-21
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.3.8) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/6b814be9458d85b8ac766015a67a0ae9b14b386e5b8e380370914f45ec0a4397)

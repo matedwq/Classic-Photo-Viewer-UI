@@ -6,7 +6,7 @@ Keep the classic Windows x64 UI, portable viewer, optional Explorer DLL and comp
 
 ## Stage 4 · Speed and internet images · 0.3.8
 
-Shipped in [0.3.8 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.3.8). [Results and remaining limits](P5_20_NATIVE_INTERNET.md). Stage 5 is next.
+Shipped in [0.3.8 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.3.8). [Results and remaining limits](P5_20_NATIVE_INTERNET.md).
 
 | Work | Scope |
 | --- | --- |
@@ -17,6 +17,8 @@ Shipped in [0.3.8 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/rel
 Provisional warm goals on consistent hardware, in milliseconds for 256 px thumbnails: Nikon D3/D700 5, Leica M8 15, Canon 5DS 20, 48 MP HEIC without a preview 300. For heavy DNG target median opening below 500 ms and p95 below 2 seconds. Report missed targets, source dimensions, thumbnail path and working set. A preview must never silently replace a developed photo.
 
 ## Stage 5 · Camera RAW · 0.4.1
+
+Shipped in [0.4.1 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.4.1). [Coverage and unresolved items](P5_21_NATIVE_CAMERA.md). K25, BAY, CAP, additional Phase One layouts and other unverified modes remain open. Stage 6 is next.
 
 | Work | Scope |
 | --- | --- |
