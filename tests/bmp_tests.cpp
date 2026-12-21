@@ -29,6 +29,13 @@ int main() {
         put(54,0xf800);put(58,0x07e0);put(62,0x001f);put(66,0x07e0);
         i=cpv::decode_bmp(b);check(i.pixels==std::vector<std::uint8_t>{0,255,0,255});
         put(54,0x0020);reject();put(54,0xa000);reject();put(54,0);reject();
+        put(54,0xff00);put(58,0xff);put(62,0);put(66,0x1234);
+        check(cpv::decode_bmp(b).pixels==std::vector<std::uint8_t>{0,52,18,255});
+        b.resize(62);b[28]=64;put(30,0);put(10,54);put(54,0);put(58,0x10002000);
+        check(cpv::decode_bmp(b).pixels==std::vector<std::uint8_t>{0,0,255,128});
+        b.insert(b.begin(),14,0);b[0]='B';b[1]='A';put(24,68);
+        check(cpv::decode_bmp(b).pixels==std::vector<std::uint8_t>{0,0,255,128});
+        b.pop_back();reject();
         std::cout<<"Native BMP checks passed\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -25,7 +25,10 @@ bool has_gif_signature(std::span<const std::uint8_t> b) noexcept{
     return b.size()>=6&&b[0]=='G'&&b[1]=='I'&&b[2]=='F'&&b[3]=='8'&&
            (b[4]=='7'||b[4]=='9')&&b[5]=='a';
 }
-Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview){
+static Image decode_impl(std::span<const std::uint8_t>,bool*);
+Image decode_image(std::span<const std::uint8_t> b){return decode_impl(b,nullptr);}
+Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview,bool* heif_base){
+    if(heif_base)*heif_base=false;
     camera_preview=false;
     if(has_gif_signature(b)){
         bool partial=false;
@@ -47,7 +50,7 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview){
         if(std::uint64_t(page.full.width)*page.full.height>64ull*1024*1024)
             return tiff_overview(b,page);
     }
-    try{return decode_image(b);}
+    try{return decode_impl(b,heif_base);}
     catch(const std::runtime_error&){
         if(camera_signature(b).empty()&&!has_cr2_signature(b)&&!has_dng_signature(b))throw;
         auto d=embedded_camera_info(b);
@@ -80,12 +83,12 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview){
         return out;
     }
 }
-Image decode_image(std::span<const std::uint8_t> b){
+static Image decode_impl(std::span<const std::uint8_t> b,bool* heif_base){
     if(alternative_raster(b))return decode_extra(b);
     if(has_j2k_signature(b))return decode_j2k(b);
     if(has_jxl_signature(b))return decode_jxl(b);
     if(b.size()>=2){
-        if(b[0]=='B'&&b[1]=='M')return decode_bmp(b);
+        if(b[0]=='B'&&(b[1]=='M'||b[1]=='A'))return decode_bmp(b);
         if(b[0]==0xff&&b[1]==0xd8)return decode_jpeg(b);
     }
     if(science::signature(b))return decode_extra(b);
@@ -117,7 +120,7 @@ Image decode_image(std::span<const std::uint8_t> b){
         if(container.av1_brand)return decode_avif_for_display(b);
         if(!container.heif_brand)
             throw std::runtime_error("Unsupported HEIF/BMFF codec or sequence");
-        return decode_heif_image_primary(b);
+        return decode_heif_image_primary(b,heif_base);
     }
     if(scene_signature(b))return decode_extra(b);
     if(!extra_info(b).format.empty())return decode_extra(b);

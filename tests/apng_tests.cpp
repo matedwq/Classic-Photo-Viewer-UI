@@ -105,7 +105,7 @@ int main(int argc,char** argv){try{
         ++passed;
     }
     for(auto f:{missingActl,zeroCount,wrongCount,tooMany,wrongSeq,duplicateSeq,wrongRect,wrongDispose,wrongBlend,missingData,brokenStream,lateActl,duplicateActl,wrongDefault,splitIdat,extraFrame,missingFrame}){reject(fixture(false,false,false,f));++rejected;}
-    for(auto fault:{wrongCount,wrongSeq,duplicateSeq}){
+    for(auto fault:{wrongCount,wrongSeq,duplicateSeq,duplicateActl,zeroCount,tooMany}){
         bool recovered=false;
         auto display=cpv::decode_apng_for_display(fixture(false,false,false,fault),recovered);
         require(recovered&&display.frames.size()==2,"APNG display recovery");

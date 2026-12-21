@@ -50,7 +50,9 @@ Image display(Bytes bytes,std::string_view& label){
         return animation.image();
     }
     bool preview=false;
-    auto result=decode_for_viewer(bytes,preview);
+    bool base=false;
+    auto result=decode_for_viewer(bytes,preview,&base);
+    if(base)label="base ";
     if(preview)label="preview ";
     return result;
 }

@@ -1,3 +1,5 @@
+#include "hevc_parameters.hpp"
+#include <algorithm>
 #include "heif_typed.hpp"
 #include <bit>
 #include <stdexcept>
@@ -119,6 +121,109 @@ HeifTyped parse_heif_typed(Bytes bytes,std::size_t stream_size){
     return parse(bytes,stream_size,false);
 }
 HeifTyped parse_heif_for_display(Bytes bytes,std::size_t stream_size){
-    return parse(bytes,stream_size,true);
+    // mif3 compact HEIC, small dimensions, one 8-bit 4:2:0 image,
+    // explicit hvcC, no metadata, auxiliary planes or transforms.
+    if(bytes.size()>=16&&bytes[8]=='m'&&bytes[9]=='i'&&bytes[10]=='f'&&bytes[11]=='3'&&
+       bytes[12]=='h'&&bytes[13]=='e'&&bytes[14]=='i'&&bytes[15]=='c'){
+        const auto file=parse_bmff(bytes);
+        if(file.top.size()==2&&file.top[1].type==fourcc('m','i','n','i')){
+            const auto& box=file.top[1];
+            const auto b=bytes.subspan(box.payload_offset,box.payload_size);
+            if(b.size()<8||b[0]!=8||b[1]!=8||(b[2]&128)==0||(b[3]&1)||b[4]!=16||(b[7]&1))
+                fail("HEIF mini layout");
+            const std::size_t n=b[5],size=1u+128u*b[6]+(b[7]>>1);
+            if(!n||8+n+size!=b.size())fail("HEIF mini lengths");
+            const auto offset=box.payload_offset+8;
+            BmffBox boxConfig{fourcc('h','v','c','C'),offset,n,offset,n,{}};
+            HeifTyped compact;
+            compact.graph.properties={boxConfig,BmffBox{}};
+            compact.values={property(bytes,boxConfig,true),HeifSpatial{1u+(b[2]&127u),1u+(b[3]>>1)}};
+            compact.graph.associations={{1,1,true},{1,2,false}};
+            compact.graph.items.primary_id=1;
+            auto& image=compact.graph.items.items.emplace_back();
+            image.id=1;image.located=true;image.type=fourcc('h','v','c','1');
+            image.total_size=size;image.extents.push_back({offset+n,size});
+            return compact;
+        }
+    }
+    auto t=parse(bytes,stream_size,true);
+    auto& graph=t.graph;
+    auto& id=graph.items.primary_id;
+    // Some writers include the four zero bytes at the start of
+    // the following Exif item in the HEVC sample's declared length.
+    auto& items=graph.items.items;
+    auto primary=std::find_if(items.begin(),items.end(),[&](const auto& item){return item.id==id;});
+    if(primary->type==fourcc('h','v','c','1')&&primary->extents.size()==1&&primary->total_size>8){
+        auto& e=primary->extents.front();
+        const auto end=e.offset+e.size;
+        if(end<=bytes.size()&&std::all_of(bytes.data()+end-4,bytes.data()+end,[](auto x){return !x;})){
+            for(const auto& x:items)if(x.type==fourcc('E','x','i','f')&&x.extents.size()==1&&
+                x.extents.front().offset==end-4&&x.total_size>4){
+                primary->total_size-=4;e.size-=4;break;
+            }
+        }
+    }
+    // An identity item carries no samples. Resolve its single input and
+    // append each item's local transforms in source-to-display order.
+    std::vector<std::uint32_t> chain;
+    while(graph.items.find(id)->type==fourcc('i','d','e','n')){
+        if(chain.size()>=8||std::find(chain.begin(),chain.end(),id)!=chain.end())fail("HEIF identity chain");
+        chain.push_back(id);
+        std::uint32_t source=0;
+        for(const auto& r:graph.references){
+            if(r.type==fourcc('d','i','m','g')&&r.from==id){
+                if(source||r.to.size()!=1)fail("HEIF identity dependency");
+                source=r.to.front();
+            }
+            if((r.type==fourcc('a','u','x','l')||r.type==fourcc('p','r','e','m'))&&
+               (r.from==id||std::find(r.to.begin(),r.to.end(),id)!=r.to.end()))fail("HEIF identity auxiliary");
+        }
+        if(!source)fail("HEIF missing identity input");
+        id=source;
+    }
+    std::vector<HeifAssociation> transforms;
+    for(auto it=chain.rbegin();it!=chain.rend();++it){
+        for(auto a:graph.associations)if(a.item_id==*it&&a.property_index){
+            const auto& v=t.values[a.property_index-1];
+            if(std::holds_alternative<HeifRotation>(v)||std::holds_alternative<HeifMirror>(v)||
+               std::holds_alternative<HeifAperture>(v)){
+                a.transform_owner=*it;a.item_id=id;transforms.push_back(a);
+            }else if(a.essential&&!std::holds_alternative<HeifSpatial>(v))fail("HEIF identity property");
+        }
+    }
+    graph.associations.insert(graph.associations.end(),transforms.begin(),transforms.end());
+    // An older encoder may omit ispe. Infer it only for a single
+    // unambiguous direct SPS. Normal decode revalidates the geometry.
+    if(graph.items.find(id)->type==fourcc('h','v','c','1')&&t.values.size()<65535){
+        HevcConfig* config=nullptr;
+        bool layered=false,spatial=false;
+        for(const auto& a:graph.associations)if(a.item_id==id&&a.property_index){
+            auto& v=t.values[a.property_index-1];
+            if(graph.properties[a.property_index-1].type==fourcc('l','h','v','C'))layered=true;
+            if(std::holds_alternative<HeifSpatial>(v))spatial=true;
+            if(auto* q=std::get_if<HevcConfig>(&v))config=q;
+        }
+        // A layered representation can be a separate item sharing
+        // exactly the same sample as the selected hvc1 base image.
+        auto input=graph.items.find(id);
+        if(input->extents.size()==1)for(const auto& other:items)
+            if(other.type==fourcc('l','h','v','1')&&other.extents.size()==1&&
+               other.extents.front().offset==input->extents.front().offset&&
+               other.total_size==input->total_size)layered=true;
+        if(config&&layered)config->separate_layers=true;
+        if(spatial)return t;
+        const HeifExtent* unit=nullptr;
+        if(config)for(const auto& a:config->arrays)if(a.type==33){
+            if(unit||a.units.size()!=1)return t;
+            unit=&a.units.front();
+        }
+        if(unit){
+            const auto s=parse_hevc_sps_prefix(decode_hevc_nal(bytes.subspan(unit->offset,unit->size)));
+            t.values.emplace_back(HeifSpatial{s.display_width,s.display_height});
+            graph.properties.emplace_back();
+            graph.associations.push_back({id,static_cast<std::uint16_t>(t.values.size()),false});
+        }
+    }
+    return t;
 }
 }

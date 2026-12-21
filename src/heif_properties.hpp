@@ -1,7 +1,7 @@
 #pragma once
 #include "heif_items.hpp"
 namespace cpv {
-struct HeifAssociation {std::uint32_t item_id{};std::uint16_t property_index{};bool essential{};};
+struct HeifAssociation {std::uint32_t item_id{};std::uint16_t property_index{};bool essential{};std::uint32_t transform_owner{};};
 struct HeifReference {FourCC type{};std::uint32_t from{};std::vector<std::uint32_t> to;};
 struct HeifProperties {
     HeifItems items;

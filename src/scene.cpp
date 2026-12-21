@@ -34,22 +34,7 @@ static unsigned be(B b, size_t i) {
         v = (v << 8) | c;
     return v;
 }
-unsigned crc(B bytes) {
-    static constexpr auto table = [] {
-        std::array<unsigned, 256> t{};
-        for (unsigned i = 0; i < 256; i++) {
-            unsigned x = i;
-            for (int k = 0; k < 8; ++k)
-                x = (x >> 1) ^ ((0u - (x & 1)) & 0xedb88320u);
-            t[i] = x;
-        }
-        return t;
-    }();
-    unsigned x = ~0u;
-    for (auto c : bytes)
-        x = table[(x ^ c) & 255] ^ (x >> 8);
-    return ~x;
-}
+unsigned crc(B bytes) { return image_crc32(bytes); }
 static S text(B b) {
     return {reinterpret_cast<const char *>(b.data()), b.size()};
 }

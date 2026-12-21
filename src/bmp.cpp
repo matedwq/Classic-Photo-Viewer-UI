@@ -2,14 +2,23 @@
 #include <array>
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <stdexcept>
 namespace cpv {
 Image decode_bmp(std::span<const std::uint8_t> b) {
     auto fail=[] { throw std::runtime_error("Unsupported or malformed BMP"); };
     auto u16=[&](std::size_t p){return std::uint32_t(b[p])|(std::uint32_t(b[p+1])<<8);};
     auto u32=[&](std::size_t p){return u16(p)|(u16(p+2)<<16);};
+    // The first OS/2 bitmap-array entry has a 14-byte BA header.
+    // Its BM data offset is absolute, including that header.
+    unsigned base=0;
+    if(b.size()>=14&&b[0]=='B'&&b[1]=='A'){
+        base=14;
+        b=b.subspan(base);
+    }
     if(b.size()<26||b[0]!='B'||b[1]!='M')fail();
-    const auto offset=u32(10),dib=u32(14);
+    if(u32(10)<base)fail();
+    const auto offset=u32(10)-base,dib=u32(14);
     const bool core=dib==12;
     if((!core&&dib<40)||std::uint64_t(dib)+14>offset||offset>b.size())fail();
     const auto w=core?u16(18):u32(18),rawh=core?u16(20):u32(22);
@@ -26,7 +35,7 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
     // bytes still have to be present before a pixel access.
     const auto rowBytes=(std::uint64_t(w)*depth+7)/8;
     if(!w||!h||pixels>64ull*1024*1024||u16(core?22:26)!=1||
-       (!indexed&&depth!=16&&depth!=24&&depth!=32)||
+       (!indexed&&depth!=16&&depth!=24&&depth!=32&&depth!=64)||
        (compression&&!rle&&!fields)||(!rle && stride*(h-1)+rowBytes>b.size()-offset))fail();
     using Color=std::array<std::uint8_t,4>;
     std::array<Color,256> palette{};
@@ -36,6 +45,9 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
         const unsigned step=core?3:4;
         const unsigned room=(offset-14-dib)/step;
         if(!colors)colors=std::min(1u<<depth,room);
+        // Discard impossible counts. Every index is still checked against
+        // the physically available entries, including after RLE expansion.
+        if(colors>(1u<<depth)&&room)colors=std::min(room,1u<<depth);
         if(colors>room)fail();
         colors=std::min(colors,1u<<depth);
         for(unsigned i=0;i<colors;++i){
@@ -52,6 +64,8 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
         for(unsigned i=0;i<count;++i){
             const auto mask=fields?u32(54+(i==3?3:2-i)*4):31u<<(i*5);
             if(!mask&&i==3&&compression==3)continue;
+            // Two 8-bit channels with no blue component (RGB 8-8-0).
+            if(!i&&!mask&&depth==16&&compression==3&&u32(54)==0xff00&&u32(58)==0xff)continue;
             if(!mask||(mask&used)||(depth==16&&mask>65535))fail();
             used|=mask;
             unsigned shift=std::countr_zero(mask),range=mask>>shift;
@@ -109,6 +123,23 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
     for(unsigned y=0;y<h;++y){
         const auto row=offset+static_cast<std::size_t>(stride*(top?y:h-1-y));
         auto* dst=out.pixels.data()+std::size_t(y)*w*4;
+        if(depth==64){
+            // OS/2 and GDI+ s2.13 linear BGRA, including signed headroom.
+            static const auto srgb=[]{
+                std::array<std::uint8_t,8193> table{};
+                for(unsigned i=0;i<table.size();++i){
+                    const double t=i/8192.;
+                    table[i]=std::uint8_t(0.5+255*(t<=.0031308?12.92*t:1.055*std::pow(t,1/2.4)-.055));
+                }
+                return table;
+            }();
+            for(unsigned x=0;x<w;++x,dst+=4)for(unsigned k=0;k<4;++k){
+                auto v=u16(row+8*x+2*k);
+                v=(v&32768)?0:std::min(v,8192u);
+                dst[k]=k==3?std::uint8_t((v*255+4096)/8192):srgb[v];
+            }
+            continue;
+        }
         if(depth==24&&!fields){
             const auto* src=b.data()+row;
             for(unsigned x=0;x<w;++x,src+=3,dst+=4){
@@ -125,7 +156,7 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
                 for(unsigned i=0;i<4;++i){
                     auto [shift,range]=channels[i];
                     std::uint64_t v=(pixel>>shift)&range;
-                    dst[i]=static_cast<std::uint8_t>(range?(v*255+range/2)/range:255);
+                    dst[i]=static_cast<std::uint8_t>(range?(v*255+range/2)/range:(i==3?255:0));
                 }
             }else{
                 const auto src=b.data()+row+x*(depth/8);

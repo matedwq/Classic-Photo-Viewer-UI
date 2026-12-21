@@ -181,7 +181,7 @@
   },
   "0d4f83e58c6d6c75eee9980b86349adb5f0e30308cc0741753186993d3a23232": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -275,6 +275,12 @@
       "BMP:bmp-native"
     ]
   },
+  "169723f97f11c67a8568404090fe9d54f8cf4621b51d3e01f24c4500e8090de8": {
+    "result": [
+      "1280x720",
+      "HEIF:bmff-native-primary"
+    ]
+  },
   "188ee8506950342a9a65da913bbe32aa6292992e89e59e4d433387ea36be0104": {
     "result": [
       "607x416",
@@ -357,6 +363,12 @@
     "result": [
       "5220x3912",
       "ORF:camera-jpeg-preview"
+    ]
+  },
+  "1d4b5cce1192b0961e4d8505a62099d39ee4f6f6ba516892e730b567997e5987": {
+    "result": [
+      "720x1280",
+      "HEIF:bmff-native-primary"
     ]
   },
   "1ddce96766efbfa0f6bdf634bdab26bdeff831393df8d67f4cdc7b7a7afebc67": {
@@ -705,6 +717,12 @@
       "HEIF:bmff-native-primary"
     ]
   },
+  "35c026509b3e900f445213691b3e6005c569345b4cf995453c14ba1b91cc871c": {
+    "result": [
+      "127x64",
+      "BMP:bmp-native"
+    ]
+  },
   "3665ad88566e8ff3ce98457db85aecebfad4ce4dcd0712f35d6bfd0c6c2f4260": {
     "result": [
       "479x159",
@@ -743,7 +761,7 @@
   },
   "382ad9a12422764d71eecf212ca63197a85cfb3469e729aa90ba925fb01ed3d8": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -902,6 +920,12 @@
       "AVIF:bmff-native-primary"
     ]
   },
+  "43cd906e0f04e12ceb007e683d637b68c72184f2118a69882e19f286c69f73d2": {
+    "result": [
+      "base 512x256",
+      "HEIF:bmff-native-primary"
+    ]
+  },
   "44d29ce6553faed51f62e9fa4eb1136f386021deedca5427f96ef5b35911f99d": {
     "result": [
       "2x2",
@@ -910,7 +934,7 @@
   },
   "45ad1e3a15c34fc8becb77787503d46c4f08f3206e2e5d3967426ed217743ce1": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -923,6 +947,12 @@
   "471b177609e337b85b10692cf64359225aaaa745ee41c7fd326a803e21e41972": {
     "result": [
       "480x160",
+      "HEIF:bmff-native-primary"
+    ]
+  },
+  "47bdf004cf1abb77498917dc5a91f01b18ae1b2985113585595441b57fbf4a84": {
+    "result": [
+      "128x128",
       "HEIF:bmff-native-primary"
     ]
   },
@@ -942,6 +972,12 @@
     "result": [
       "451x218",
       "TIFF:tiff-native"
+    ]
+  },
+  "4acf8abc58bd5a8f9cc4e4f05e01a3712934d2a86824dd2ff65d3c92d8060176": {
+    "result": [
+      "300x300",
+      "HEIF:bmff-native-primary"
     ]
   },
   "4b2ce727f093944975f143ba2b39c4c64511b766d94552f8d51a755916e7f983": {
@@ -1046,6 +1082,12 @@
       "TIFF:tiff-reduced-ifd"
     ]
   },
+  "507e4fe241b73e098050ac12d6cefe84efbf2acf0d7f8b0b23f23480f6911658": {
+    "result": [
+      "150x150",
+      "HEIF:bmff-native-primary"
+    ]
+  },
   "508d4aef37919636dd094392564824e493f5e39b1f0fbe7e3776005820506997": {
     "result": [
       "poster 128x64",
@@ -1114,7 +1156,7 @@
   },
   "59068aa0bfc605418e01847be21a9014ee5fc54102f4e9d85719b2a0a7e38407": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -1251,8 +1293,8 @@
   },
   "64eee419176007f0e3762e2166e68961100dad5433e8b5af29ad8958dfb54d25": {
     "result": [
-      "!HEVC multilayer VPS unsupported",
-      "!HEVC multilayer VPS unsupported"
+      "base 1024x512",
+      "HEIF:bmff-native-primary"
     ]
   },
   "657062ada721390508c93606e2d7a33295722a171be65f55aa578f4aeeb96db4": {
@@ -1621,6 +1663,12 @@
       "CR3:camera-crx-preview"
     ]
   },
+  "7d77a9492f12c264dbfd78a9a839f2dfe79b97fb3e8e0d5c86f171c71bdd6591": {
+    "result": [
+      "3072x4096",
+      "HEIF:bmff-native-primary"
+    ]
+  },
   "7d9160ff8f2e0f195c870484dee255383f549243ec782d70c3cc9431bc5ec268": {
     "result": [
       "1024x576",
@@ -1633,9 +1681,15 @@
       "TIFF:tiff-reduced-ifd"
     ]
   },
+  "7ed0abd84562c5e9eb4661dac8e1dff39b50eb011c106db6b670f28d6181ac49": {
+    "result": [
+      "127x64",
+      "BMP:bmp-native"
+    ]
+  },
   "7f3d4ea1c3f754bcd70f2f8d6f153166860eca7a0517e2ac03a9a593ce47f5bb": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -2150,7 +2204,7 @@
   },
   "a50d974cac6b8d05f0e6708133133480867d6e2f8ac6632429936f0186b009e6": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -2214,6 +2268,12 @@
       "TIFF:tiff-reduced-ifd"
     ]
   },
+  "aba934467a59cce67cf7c26736f58f1fd609c760c44275b54091b1f0cdb1b16e": {
+    "result": [
+      "127x64",
+      "BMP:bmp-native"
+    ]
+  },
   "abed7163eccc4a2b46939bc7914f416bc708550ad4956e20cf74664c0b9e0b69": {
     "result": [
       "480x160",
@@ -2252,7 +2312,7 @@
   },
   "b0227c0faf35a64e2e4f3f5b886dcdd03731fa9462fd339864fe04e059ea7b6c": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -2334,6 +2394,12 @@
       "JPEG XL:jxl-native"
     ]
   },
+  "b54244f4ef0968568e0d8255707763f6c2027238ff66a22580ae12a019c33a9f": {
+    "result": [
+      "58x79",
+      "BMP:bmp-native"
+    ]
+  },
   "b7a7c83e56053b34d1fbcbbb34f8eecf55ed2a18d2b0d1d2434fb48559391a13": {
     "result": [
       "399x566",
@@ -2400,6 +2466,12 @@
       "TIFF:tiff-native"
     ]
   },
+  "bc35013e64c70457c9ba466c5f08f140620f23fcc44783a8cbd93ea3c4c068d7": {
+    "result": [
+      "100x64",
+      "HEIF:bmff-native-primary"
+    ]
+  },
   "bc8e00ccfd8e4753e8ee0735255bff4dcca5fb8d1a1352adfa59b86806d03f44": {
     "result": [
       "3936x2608",
@@ -2408,7 +2480,7 @@
   },
   "bc9294f9ea864533a2a58e3afc7b68f921383b67f7c164406bed4b3a0224366e": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -2850,7 +2922,7 @@
   },
   "da82a37bd07f9d215d0e4afa201b62c8c91d6900b5ded2faae77a5584c6ff7f0": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },

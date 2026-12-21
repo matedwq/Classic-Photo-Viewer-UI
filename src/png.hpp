@@ -1,6 +1,8 @@
 #pragma once
 #include "bmp.hpp"
 namespace cpv {
+// IEEE CRC shared by PNG, APNG and local scene containers.
+std::uint32_t image_crc32(std::span<const std::uint8_t> data) noexcept;
 // All legal static PNG color types/depths, including Adam7, straight BGRA8 output.
 // 16-bit samples are rounded to 8-bit; transparency compared at source depth.
 bool has_png_signature(std::span<const std::uint8_t> bytes) noexcept;

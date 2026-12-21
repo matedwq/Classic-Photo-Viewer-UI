@@ -109,7 +109,9 @@ AvifPlayback::AvifPlayback(AvifPlayback &&) noexcept = default;
 AvifPlayback &AvifPlayback::operator=(AvifPlayback &&) noexcept = default;
 AvifPlayback::~AvifPlayback() = default;
 
-AvifPlayback::AvifPlayback(B b) {
+AvifPlayback::AvifPlayback(B b):AvifPlayback(b,nullptr){}
+AvifPlayback::AvifPlayback(std::vector<std::uint8_t>&& b):AvifPlayback(B(b),&b){}
+AvifPlayback::AvifPlayback(B b,std::vector<std::uint8_t>* owned) {
     auto reader=std::make_unique<Stream>();
     auto& info=reader->info;
     info=inspect_avif_for_display(b);
@@ -169,12 +171,15 @@ AvifPlayback::AvifPlayback(B b) {
         return;
     }
     require(b.size() <= 256 * 1024 * 1024);
-    reader->storage.assign(b.begin(), b.end());
+    // Validate frame zero before consuming the input. If it fails the
+    // caller still owns the original bytes for the poster fallback.
+    frames_.push_back(reader->frame(b,0));
+    if(owned)reader->storage=std::move(*owned);
+    else reader->storage.assign(b.begin(), b.end());
     for (auto track : {&color, &alpha})
         for (auto &sample : track->samples)
             sample = B(reader->storage).subspan(size_t(sample.data() - b.data()), sample.size());
     stream_ = std::move(reader);
-    frames_.push_back(stream_->frame(stream_->storage, 0));
     prefetch();
 }
 void AvifPlayback::prefetch() {

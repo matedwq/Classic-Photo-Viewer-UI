@@ -312,8 +312,12 @@ Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,s
     opacity.samples={};
     return apply_heif_transforms(std::move(im),main.props);
 }
-Image decode_heif_image_primary(std::span<const std::uint8_t> bytes){
+Image decode_heif_image_primary(std::span<const std::uint8_t> bytes,bool* base){
     auto h=parse_heif_for_display(bytes);
+    if(base){
+        *base=false;
+        for(const auto& v:h.values)if(auto* c=std::get_if<HevcConfig>(&v);c&&c->separate_layers)*base=true;
+    }
     return decode_heif_image(bytes,h,h.graph.items.primary_id,6);
 }
 }

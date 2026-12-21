@@ -55,7 +55,8 @@ HevcPps parse_hevc_pps(const HevcNal& nal,const HevcSpsCore& sps){
     p.lists_modification=b.flag();p.parallel_merge_log2=2+bound(b,s.ctb_log2-2);
     p.slice_header_extension=b.flag();p.extension_present=b.flag();
     if(p.extension_present){
-        p.range_extension=b.flag();if(b.read(7))fail("HEVC PPS extension unsupported");
+        p.range_extension=b.flag();const bool multilayer=b.flag();
+        if(b.read(6))fail("HEVC PPS extension unsupported");
         if(p.range_extension){
             if(p.transform_skip)p.transform_skip_log2=2+bound(b,s.ctb_log2-2);
             p.cross_component=b.flag();p.chroma_qp_list=b.flag();
@@ -66,6 +67,10 @@ HevcPps parse_hevc_pps(const HevcNal& nal,const HevcSpsCore& sps){
             p.sao_luma_scale=bound(b,s.luma_depth>10?s.luma_depth-10:0);
             p.sao_chroma_scale=bound(b,s.chroma_depth>10?s.chroma_depth-10:0);
         }
+        // Independent layer-zero pictures need no inferred
+        // scaling lists, reference offsets or inter-layer colour mapping.
+        if(multilayer)(void)b.flag(); // POC reset is immaterial for an isolated IDR
+        if(multilayer&&(b.flag()||b.ue()||b.flag()))fail("HEVC PPS layer dependency");
     }
     b.trailing_bits();return p;
 }
