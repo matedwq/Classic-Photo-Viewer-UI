@@ -41,9 +41,11 @@ Bytes gzip(const Bytes &doc) {
     word(out, unsigned(doc.size()));
     return out;
 }
-Bytes zip(const Bytes &doc, bool krita = false) {
+Bytes zip(const Bytes &doc, bool krita = false, bool grouped = false) {
+    unsigned count = 0;
     Bytes b, central;
     auto file = [&](std::string path, const Bytes &payload) {
+        ++count;
         auto offset = b.size();
         Bytes h(26);
         le(h, 0, 20, 2);
@@ -62,7 +64,21 @@ Bytes zip(const Bytes &doc, bool krita = false) {
         word(central, unsigned(offset));
         add(central, bytes(path));
     };
-    if (krita) {
+    if (grouped) {
+        file("maindoc.xml", bytes("<IMAGE width='1' height='1'><layer layertype='grouplayer' opacity='128'>"
+             "<LAYERS><layer layertype='adjustmentlayer' filename='i' filtername='invert'/>"
+             "<layer layertype='paintlayer' filename='x' hasmask='1'/></LAYERS></layer></IMAGE>"));
+        auto legacy = [&](std::string name, Bytes data) {
+            auto body = bytes("1\n0,0,64,64\n");
+            add(body, data);
+            file("test/layers/" + name, body);
+        };
+        legacy("x", doc);
+        Bytes mask(8192, 255);
+        mask[0] = 128;
+        legacy("x.mask", mask);
+        legacy("i.selection", Bytes(4096, 255));
+    } else if (krita) {
         file("maindoc.xml", bytes("<IMAGE width='1' height='1'><layer filename='x' nodetype='paintlayer'/></IMAGE>"));
         auto tile = bytes("VERSION 2\nTILEWIDTH 64\nTILEHEIGHT 64\nPIXELSIZE 4\nDATA 1\n0,0,LZF,16385\n");
         add(tile, doc);
@@ -75,7 +91,7 @@ Bytes zip(const Bytes &doc, bool krita = false) {
     add(b, central);
     word(b, 0x06054b50);
     word(b, 0);
-    word(b, 0x00020002);
+    word(b, count * 65537);
     word(b, unsigned(central.size()));
     word(b, pos);
     word(b, 0, 2);
@@ -299,6 +315,14 @@ int main() try {
     auto im = decode_image(project);
     expect(im.pixels == Bytes{0,155,0,255}, "Krita BGRA tile");
     expect(decode_thumbnail(project, 256).bitmap.pixels == im.pixels, "Krita thumbnail");
+    Bytes old(16384);
+    old[1] = 155;
+    old[3] = 255;
+    auto layered = zip(old, true, true);
+    // Half mask followed by half group opacity, inverted inside the group.
+    const Bytes expected{255,100,255,64};
+    expect(decode_image(layered).pixels == expected, "Krita grouped mask");
+    expect(decode_thumbnail(layered, 256).bitmap.pixels == Bytes{64,25,64,64}, "Krita grouped thumbnail");
     tile.pop_back();
     rejected(zip(tile, true));
     std::cout << "Vector, animation and thumbnail checks PASS\n";

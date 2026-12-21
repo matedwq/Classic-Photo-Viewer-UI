@@ -88,6 +88,20 @@ void lossless(){
         check(d.size()==6&&d[0]==2049&&d[1]==2050&&d[2]==2051&&d[3]==2050);
         check(d[4]==(pred==4?2052:pred==3?2050:2051)&&d[5]==(pred==4?2054:pred==3?2051:2052));
     }
+    // Four-row RGB reduction must average each plane independently,
+    // preserve the point transform and carry predictors across row groups.
+    Bytes rgb(b.begin(), b.begin()+24);
+    rgb.insert(rgb.end(), {255,195,0,17,12,0,8,0,8,3,1,17,0,2,17,0,3,17,0,
+                           255,218,0,12,3,1,0,2,0,3,0,1,0,1});
+    // Three unit differences per pixel: +1, -1, +1.
+    for(unsigned i=0;i<16;++i)rgb.insert(rgb.end(),{0x45,0x14,0x51});
+    rgb.insert(rgb.end(),{255,217});
+    auto reduced=raw::lossless_jpeg(rgb,24,8,12,false,3,false,0,false,true);
+    check(reduced.size()==12);
+    for(unsigned i=0;i<4;++i){
+        unsigned v=8*(1+i/2+i%2);
+        check(reduced[3*i]==2048+v&&reduced[3*i+1]==2048-v&&reduced[3*i+2]==2048+v);
+    }
     // A complete table (Pentax/Ricoh) is distinct from an oversubscribed one.
     auto full=b;full[5]=21;full[7]=2;full.insert(full.begin()+24,0);
     check(raw::lossless_jpeg(full,3,2,12)==raw::lossless_jpeg(b,3,2,12));
