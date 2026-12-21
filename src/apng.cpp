@@ -49,7 +49,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
     std::uint32_t declared=0;std::uint64_t nextSequence=0;
     std::size_t retained=0;
     View lastData,control;
-    bool swapped=false;
+    std::size_t pairSplit=0,pairEnd=0;
     ApngFrame frame;
     auto append=[](Bytes& out,View data){
         if(data.size()>pack::limit-out.size())bad();
@@ -89,6 +89,15 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
         const auto w=frame.image.width,h=frame.image.height;
         try{frame.image=decode(w,h,frameData);}
         catch(const std::runtime_error&){
+            // Some encoders swap sequence numbers but leave the zlib
+            // stream in correct file order. Prefer that order whenever
+            // it decodes. Retry a transposed pair at most once.
+            if(pairSplit&&pairEnd<=frameData.size()){
+                std::rotate(frameData.begin(),frameData.begin()+pairSplit,frameData.begin()+pairEnd);
+                frame.image=decode(w,h,frameData);
+                result.frames.push_back(std::move(frame));active=false;
+                return;
+            }
             // Some broken encoders declare the wrong rectangle height.
             // Only accept complete RGBA rows from a verified zlib member.
             const std::size_t stride=1+4ull*w;
@@ -156,7 +165,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
                 if(!recovery||haveIdat||active)bad();
                 *recovery=true;
             }
-            swapped=false;lastData={};
+            pairSplit=pairEnd=0;lastData={};
             sequence(data);
             if(haveIdat)finishDefault();
             if(recovery&&active&&!frameUsesIdat&&frameData.empty()){
@@ -191,13 +200,14 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
                 *recovery=true;break;
             }
             sequence(data);
-            if(recovery&&!swapped&&!lastData.empty()&&frameData.size()==lastData.size()-4&&
+            if(recovery&&!pairEnd&&!lastData.empty()&&frameData.size()==lastData.size()-4&&
                be32(lastData,0)==nextSequence-1&&be32(data,0)==nextSequence-2){
                 // A single transposed pair at the start of a frame.
                 if(n-4>pack::limit-frameData.size())bad();
-                frameData.insert(frameData.begin(),data.begin()+4,data.end());
-                *recovery=true;swapped=true;
-            }else append(frameData,data.subspan(4));
+                pairSplit=frameData.size();pairEnd=pairSplit+n-4;
+                *recovery=true;
+            }
+            append(frameData,data.subspan(4));
             lastData=data;break;
         case IEND:
             if(n||!haveActl||!haveIdat||p+12!=b.size())bad();

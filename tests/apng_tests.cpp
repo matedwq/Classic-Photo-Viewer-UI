@@ -44,7 +44,7 @@ Bytes compressed(unsigned w,unsigned h,unsigned seed,bool indexed,bool adam){
     }
     return cpv::deflate::encode_zlib(raw);
 }
-enum Fault {good,missingActl,zeroCount,wrongCount,tooMany,wrongSeq,duplicateSeq,wrongRect,wrongDispose,wrongBlend,missingData,brokenStream,lateActl,duplicateActl,wrongDefault,splitIdat,extraFrame,missingFrame};
+enum Fault {good,missingActl,zeroCount,wrongCount,tooMany,wrongSeq,duplicateSeq,swappedNumbers,swappedBlocks,wrongRect,wrongDispose,wrongBlend,missingData,brokenStream,lateActl,duplicateActl,wrongDefault,splitIdat,extraFrame,missingFrame};
 Bytes fixture(bool poster,bool indexed,bool adam,Fault fault=good){
     Bytes b{137,80,78,71,13,10,26,10},hdr;
     put32(hdr,7);put32(hdr,5);hdr.insert(hdr.end(),{static_cast<std::uint8_t>(indexed?2:8),static_cast<std::uint8_t>(indexed?3:6),0,0,static_cast<std::uint8_t>(adam)});chunk(b,"IHDR",hdr);
@@ -77,7 +77,11 @@ Bytes fixture(bool poster,bool indexed,bool adam,Fault fault=good){
         fctl(2,3,fault==wrongRect?6:4,2,7,30,fault==wrongDispose?3:2,fault==wrongBlend?2:1);
         auto z=compressed(2,3,3,indexed,adam);
         if(fault==brokenStream)z.back()^=1;
-        if(fault!=missingData){fd(View(z).first(z.size()/2));fd(View(z).subspan(z.size()/2));}
+        if(fault==swappedNumbers||fault==swappedBlocks){
+            auto a=View(z).first(z.size()/2),rest=View(z).subspan(z.size()/2);
+            if(fault==swappedBlocks)std::swap(a,rest);
+            ++seq;fd(a);seq-=2;fd(rest);
+        }else if(fault!=missingData){fd(View(z).first(z.size()/2));fd(View(z).subspan(z.size()/2));}
     }
     if(fault==extraFrame){fctl(1,1,0,0,1,1,0,0);fd(compressed(1,1,0,indexed,adam));}
     chunk(b,"IEND",{});return b;
@@ -104,11 +108,12 @@ int main(int argc,char** argv){try{
         }
         ++passed;
     }
-    for(auto f:{missingActl,zeroCount,wrongCount,tooMany,wrongSeq,duplicateSeq,wrongRect,wrongDispose,wrongBlend,missingData,brokenStream,lateActl,duplicateActl,wrongDefault,splitIdat,extraFrame,missingFrame}){reject(fixture(false,false,false,f));++rejected;}
-    for(auto fault:{wrongCount,wrongSeq,duplicateSeq,duplicateActl,zeroCount,tooMany}){
+    for(auto f:{missingActl,zeroCount,wrongCount,tooMany,wrongSeq,duplicateSeq,swappedNumbers,swappedBlocks,wrongRect,wrongDispose,wrongBlend,missingData,brokenStream,lateActl,duplicateActl,wrongDefault,splitIdat,extraFrame,missingFrame}){reject(fixture(false,false,false,f));++rejected;}
+    for(auto fault:{wrongCount,wrongSeq,duplicateSeq,swappedNumbers,swappedBlocks,duplicateActl,zeroCount,tooMany}){
         bool recovered=false;
         auto display=cpv::decode_apng_for_display(fixture(false,false,false,fault),recovered);
-        require(recovered&&display.frames.size()==2,"APNG display recovery");
+        auto original=cpv::decode_apng(fixture(false,false,false));
+        require(recovered&&display.frames.size()==2&&display.frames[1].image.pixels==original.frames[1].image.pixels,"APNG display recovery");
     }
     auto bad=fixture(false,false,false);bad[29]^=1;reject(bad);++rejected;
     bad=fixture(false,false,false);bad.push_back(0);reject(bad);++rejected;
