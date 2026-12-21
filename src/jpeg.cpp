@@ -502,7 +502,10 @@ struct Decoder {
         bool rgb=false;
         if(ncomp==3){
             const bool rgbIds=comp[0].id=='R'&&comp[1].id=='G'&&comp[2].id=='B';
-            const bool yccIds=comp[0].id==1&&comp[1].id==2&&comp[2].id==3;
+            // ISO/IEC 18477-4 includes Exif-only SOF1 base images numbered
+            // from zero. Explicit Adobe transforms still take precedence.
+            const bool yccIds=(comp[0].id==1&&comp[1].id==2&&comp[2].id==3)||
+                              (comp[0].id==0&&comp[1].id==1&&comp[2].id==2);
             if(adobe==0)rgb=true;
             else if(adobe==1)rgb=false;
             else if(adobe!=-1)fail("JPEG unsupported Adobe transform");

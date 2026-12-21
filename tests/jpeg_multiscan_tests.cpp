@@ -96,6 +96,18 @@ int main(int argc,char** argv){try{
         for(const auto* input:{&base,&multi})for(bool wide:{false,true}){
             auto ext=cpv::decode_jpeg(asExtended(*input,wide));
             require(ext.width==a.width&&ext.height==a.height&&ext.pixels==a.pixels,"SOF1 sequential parity");
+            auto xt=asExtended(*input,wide);
+            require(xt.at(3)==0xe0&&xt.at(5)==16,"fixture JFIF");
+            xt.erase(xt.begin()+2,xt.begin()+20);
+            std::size_t pos=2;
+            while(xt.at(pos+1)!=0xc1)
+                pos+=2+std::size_t(xt.at(pos+2))*256+xt.at(pos+3);
+            for(unsigned k=0;k<3;++k)--xt.at(pos+10+3*k);
+            for(auto sos:scans(xt))
+                for(unsigned k=0;k<xt.at(sos+4);++k)--xt.at(sos+5+2*k);
+            require(cpv::decode_jpeg(xt).pixels==a.pixels,"zero-based SOF1 YCbCr");
+            require(cpv::decode_jpeg_for_display(xt,2).image.pixels==
+                    cpv::decode_jpeg_for_display(*input,2).image.pixels,"zero-based reduced SOF1");
             ++extendedPassed;
         }
         std::cout<<"Sequential JPEG pair "<<i<<": "<<b.width<<"x"<<b.height<<" scans="<<offsets.size()<<" BGRA exact PASS\n";

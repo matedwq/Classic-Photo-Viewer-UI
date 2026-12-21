@@ -14,6 +14,7 @@ Format detection uses the input signature, independently of the filename.
 
 ### Changes in 0.4.4
 
+- Open the SDR base of JPEG XT images with zero-based YCbCr channels.
 - Continue past a page that cannot be rendered. Its page number stays
   visible with a message, and the next page can still be selected.
 - Add RGB input LUTs for selected ICC v2/v4 profiles (mft1, mft2, mAB),
