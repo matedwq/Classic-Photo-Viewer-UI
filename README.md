@@ -1,5 +1,7 @@
 # Classic Photo Viewer UI — development
 
+[Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
+
 ## 0.3.5 Stable — 2026-12-21
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.3.5) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/7e7b0f18290446377c67e5b60f04a1f4918a404ea2271d84c8cb85af707ab287)
