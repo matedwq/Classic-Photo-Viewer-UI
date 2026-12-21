@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — development
 
+## 0.3.2 Stable — 2026-12-21
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.3.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/df9e8972689d87c81117b88400ead7304603374d916cd8eb20fa397b103097f1)
+
+Open more phone photos and damaged APNG sequences, preview UTF-8 FB2 books, and render more embedded PDF fonts and illustrations. This release also improves JPEG 2000 samples, JPEG XR and JP2 color profiles and JPEG XL transfer conversion.
+
+[Tests, performance and limitations](docs/P5_18_NATIVE_PHOTO.md) · [Three-stage plan](docs/ROADMAP_AFTER_0.2.6.md)
+
 ## 0.2.9 Stable — 2026-12-21
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.9) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/c9665f888373091e7bfabc89491edfdc849d448b07165d94c6db511993650dfb)

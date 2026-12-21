@@ -2,7 +2,7 @@
 
 Batched development plan for the [existing roadmap](ROADMAP_0.1.5-0.3.0.md). Milestones describe work to qualify. Only a stable release report establishes shipped behavior.
 
-Stage 1 shipped in [0.2.9 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.9). See the [qualification report and remaining limits](P5_17_NATIVE_ZOOM.md). Stage 2 is next. Keep the 4K frame budget and AI/XPS thumbnail timings on the performance list.
+Stage 1 shipped in [0.2.9 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.9). See the [qualification report and remaining limits](P5_17_NATIVE_ZOOM.md). Stage 2 shipped in [0.3.2 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.3.2). See the [photo, animation and color qualification report](P5_18_NATIVE_PHOTO.md). Stage 3 is next. Keep the 4K frame budget and AI/XPS thumbnail timings on the performance list.
 
 ## Scope
 

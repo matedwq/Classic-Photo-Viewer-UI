@@ -1,52 +1,52 @@
 {
   "schema": 1,
-  "stage": "P5.17",
-  "version": "0.2.9",
+  "stage": "P5.18",
+  "version": "0.3.2",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.2.6",
-    "stable_commit": "fb1e70df1e2bd10133d24f145810655c70ba080760e09a07818ceb551f183a5c",
-    "full_run": 50671577007,
-    "publication_run": 50679814754
+    "version": "0.2.9",
+    "stable_commit": "c9665f888373091e7bfabc89491edfdc849d448b07165d94c6db511993650dfb",
+    "full_run": 50734198848,
+    "publication_run": 50746009309
   },
-  "scope": "Grouped 0.2.7 through 0.2.9. Native document zoom, scan detail and vector fidelity",
-  "focused_revision": "f276e259a0c3cea46c85f8d7ee661d85b2681ef2beecc9f724db57b1cd709b4b",
-  "focused_run": 50734198844,
+  "scope": "Grouped 0.3.0 through 0.3.2. Native photo, animation and color support, PDF and FB2 previews",
+  "focused_revision": "07540df838e3f78448b138a0ba30f8a89de4540474a1cab62b5a37b968407dec",
+  "focused_run": 50760261711,
   "focused_status": "PASS",
-  "upgrade_run": 50734198913,
-  "full_revision": "f276e259a0c3cea46c85f8d7ee661d85b2681ef2beecc9f724db57b1cd709b4b",
-  "full_run": 50734198848,
-  "independent_audit_run": 50745792623,
-  "publication_run": 50746009309,
-  "stable_commit": "c9665f888373091e7bfabc89491edfdc849d448b07165d94c6db511993650dfb",
-  "stable_tree": "2715cdf4b4c42a879375e4662008d507eadb8031534a16419aab9be04081a819",
-  "source_manifest_sha256": "10b50085177d51cb67869b0a12d4983dc741b841c6985dc26e77af76805c51e8",
-  "source_files": 432,
+  "upgrade_run": 50760261710,
+  "full_revision": "07540df838e3f78448b138a0ba30f8a89de4540474a1cab62b5a37b968407dec",
+  "full_run": 50760261675,
+  "independent_audit_run": 50773164104,
+  "publication_run": 50773458094,
+  "stable_commit": "df9e8972689d87c81117b88400ead7304603374d916cd8eb20fa397b103097f1",
+  "stable_tree": "87b62f2fe37744cb544f8143207254b35ac55e93b2bda79ad43bd03068b600c0",
+  "source_manifest_sha256": "8f6738bdfbbc0cebe4c51e5610ff2a5d9f326123a16b918e0ff3de42cb546350",
+  "source_files": 434,
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.2.9-windows-x64.dll",
-      "bytes": 3572224,
-      "sha256": "290c05f82b420f0ff1b9be6bfb9c7350b5fb2bcf0bf7d8addb8a4ec70ce7541a"
+      "name": "ClassicPhotoThumbnail-0.3.2-windows-x64.dll",
+      "bytes": 3649024,
+      "sha256": "d9b65b30fb78fc8f68aa99ff7aca48fdb6ef2cfb86b43b5e8b2fccc98373196b"
     },
     {
-      "name": "ClassicPhotoViewer-0.2.9-source.zip",
-      "bytes": 1340692,
-      "sha256": "994521628c69c2ed7b27df1f2d2275769b43ed417270c95d99aa2fbaceb714e7"
+      "name": "ClassicPhotoViewer-0.3.2-source.zip",
+      "bytes": 1353049,
+      "sha256": "95f31cef92f48e40dd7081f17579c83139d9f9f82c231e7db8e339c85f284152"
     },
     {
-      "name": "ClassicPhotoViewer-0.2.9-windows-x64.exe",
-      "bytes": 5264896,
-      "sha256": "e0b7050e49b1baca8b688193a13708e735d3549d59203a45c6d2f8c69a4cd0f8"
+      "name": "ClassicPhotoViewer-0.3.2-windows-x64.exe",
+      "bytes": 5329408,
+      "sha256": "fca40427683649563ede6c14ac68d664e03fa105a6c684ab8c236c7874dde7a3"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 10326016,
-      "sha256": "33bcab92881289e29f5bbf7748cbe9d4a5b2ea278b40bc681cb17434a9f5dc46"
+      "bytes": 10467840,
+      "sha256": "19fb58e79e4783175967bbea8de88cfce4cddbe9fa0ae80744e8a1239f262504"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 413,
-      "sha256": "bb8568f56a83f4c091e211d0dc5393ded79e943f62898f51c9f7da827058c674"
+      "sha256": "d0e4932a8202c0a2442f7a88c4a8ee4828984ce88b6fd8d667c76a26e8068ceb"
     }
   ],
   "jpeg_padding": {
@@ -61,10 +61,10 @@
     "outcomes_matched": 2736,
     "totals": {
       "files": 2736,
-      "decoded": 2688,
-      "thumbnails": 2686,
+      "decoded": 2692,
+      "thumbnails": 2692,
       "preview": 7,
-      "poster": 19,
+      "poster": 11,
       "frames": 12123,
       "motion": 240
     },
@@ -127,8 +127,8 @@
       },
       "jpg": {
         "files": 200,
-        "decoded": 199,
-        "thumbnails": 199
+        "decoded": 200,
+        "thumbnails": 200
       },
       "png": {
         "files": 100,
@@ -137,9 +137,9 @@
       },
       "apng": {
         "files": 100,
-        "decoded": 98,
-        "thumbnails": 98,
-        "poster": 19
+        "decoded": 99,
+        "thumbnails": 99,
+        "poster": 11
       },
       "gif": {
         "files": 100,
@@ -153,8 +153,8 @@
       },
       "heic": {
         "files": 187,
-        "decoded": 169,
-        "thumbnails": 167
+        "decoded": 171,
+        "thumbnails": 171
       },
       "avif": {
         "files": 100,
@@ -203,70 +203,70 @@
       "originals": 164,
       "displayed": 162,
       "thumbnails": 163,
-      "display_median_us": 79.0,
-      "display_p90_us": 486,
-      "thumbnail_median_us": 167,
-      "thumbnail_p90_us": 713
+      "display_median_us": 111.0,
+      "display_p90_us": 1082,
+      "thumbnail_median_us": 197,
+      "thumbnail_p90_us": 902
     },
     "psb": {
       "files": 150,
       "originals": 50,
       "displayed": 150,
       "thumbnails": 150,
-      "display_median_us": 1328.5,
-      "display_p90_us": 4244,
-      "thumbnail_median_us": 1750.0,
-      "thumbnail_p90_us": 4042
+      "display_median_us": 4082.0,
+      "display_p90_us": 9815,
+      "thumbnail_median_us": 2772.5,
+      "thumbnail_p90_us": 12879
     },
     "exr": {
       "files": 252,
       "originals": 252,
       "displayed": 230,
       "thumbnails": 230,
-      "display_median_us": 2151.0,
-      "display_p90_us": 12825,
-      "thumbnail_median_us": 660.0,
-      "thumbnail_p90_us": 13147
+      "display_median_us": 5869.5,
+      "display_p90_us": 41442,
+      "thumbnail_median_us": 1116.5,
+      "thumbnail_p90_us": 37118
     },
     "hdr": {
       "files": 115,
       "originals": 115,
       "displayed": 115,
       "thumbnails": 115,
-      "display_median_us": 3556,
-      "display_p90_us": 4886,
-      "thumbnail_median_us": 1680,
-      "thumbnail_p90_us": 2305
+      "display_median_us": 8527,
+      "display_p90_us": 26483,
+      "thumbnail_median_us": 2618,
+      "thumbnail_p90_us": 11433
     },
     "tga": {
       "files": 169,
       "originals": 69,
       "displayed": 167,
       "thumbnails": 167,
-      "display_median_us": 620,
-      "display_p90_us": 1081,
-      "thumbnail_median_us": 1123,
-      "thumbnail_p90_us": 1594
+      "display_median_us": 754,
+      "display_p90_us": 5619,
+      "thumbnail_median_us": 1698,
+      "thumbnail_p90_us": 5902
     },
     "dpx": {
       "files": 113,
       "originals": 13,
       "displayed": 109,
       "thumbnails": 109,
-      "display_median_us": 877,
-      "display_p90_us": 1582,
-      "thumbnail_median_us": 1436,
-      "thumbnail_p90_us": 2492
+      "display_median_us": 1333,
+      "display_p90_us": 6072,
+      "thumbnail_median_us": 2768,
+      "thumbnail_p90_us": 7306
     },
     "cin": {
       "files": 108,
       "originals": 8,
       "displayed": 105,
       "thumbnails": 105,
-      "display_median_us": 1947,
-      "display_p90_us": 2436,
-      "thumbnail_median_us": 1308,
-      "thumbnail_p90_us": 1728
+      "display_median_us": 6532,
+      "display_p90_us": 8567,
+      "thumbnail_median_us": 2294,
+      "thumbnail_p90_us": 8890
     }
   },
   "sensor_replay": {
@@ -304,259 +304,259 @@
       "windows_dib": false,
       "linux_peak_kib": {
         "old": [
-          188472,
-          188448,
-          188352,
-          188516,
-          188480,
-          188344
+          197144,
+          197184,
+          197172,
+          197260,
+          197220,
+          197284
         ],
         "new": [
-          197184,
-          197180,
-          197124,
-          197116,
-          197080,
-          197456
+          197200,
+          197200,
+          197324,
+          197324,
+          197464,
+          197240
         ]
       },
       "ms": {
         ".pdf": {
           "old_open": [
-            8.394,
-            35.039
+            7.435,
+            14.35
           ],
           "old_128": [
-            0.647,
-            8.38
+            0.47,
+            2.213
           ],
           "old_256": [
-            0.806,
-            10.094
+            0.721,
+            4.285
           ],
           "old_512": [
-            1.404,
-            11.973
+            1.956,
+            5.953
           ],
           "new_open": [
-            3.444,
-            24.799
+            6.425,
+            14.395
           ],
           "new_128": [
-            0.672,
-            10.665
+            0.444,
+            2.056
           ],
           "new_256": [
-            0.823,
-            9.814
+            0.671,
+            3.0
           ],
           "new_512": [
-            1.623,
-            11.385
+            1.528,
+            4.671
           ]
         },
         ".xps": {
           "old_open": [
-            4.217,
-            27.5
+            3.546,
+            58.837
           ],
           "old_128": [
-            0.443,
-            6.052
+            2.262,
+            14.592
           ],
           "old_256": [
-            0.57,
-            7.95
+            2.417,
+            17.762
           ],
           "old_512": [
-            1.146,
-            12.454
+            3.339,
+            28.174
           ],
           "new_open": [
-            2.931,
-            54.229
+            2.974,
+            59.334
           ],
           "new_128": [
-            1.884,
-            13.81
+            2.044,
+            14.178
           ],
           "new_256": [
-            2.075,
-            15.695
+            2.309,
+            16.389
           ],
           "new_512": [
-            2.849,
-            21.014
+            3.128,
+            33.891
           ]
         },
         ".ai": {
           "old_open": [
-            14.649,
-            166.689
+            35.031,
+            217.215
           ],
           "old_128": [
-            1.527,
-            165.396
+            2.444,
+            137.839
           ],
           "old_256": [
-            1.784,
-            127.403
+            3.862,
+            124.737
           ],
           "old_512": [
-            2.674,
-            133.346
+            10.387,
+            140.49
           ],
           "new_open": [
-            31.567,
-            178.581
+            29.781,
+            199.318
           ],
           "new_128": [
-            2.616,
-            118.615
+            2.633,
+            147.498
           ],
           "new_256": [
-            4.589,
-            139.591
+            4.989,
+            147.506
           ],
           "new_512": [
-            12.011,
-            131.903
+            12.429,
+            129.153
           ]
         },
         ".ps": {
           "old_open": [
-            6.091,
-            8.088
+            0.86,
+            2.031
           ],
           "old_128": [
-            0.187,
-            0.493
+            0.224,
+            0.626
           ],
           "old_256": [
-            0.3,
-            0.836
+            0.389,
+            0.84
           ],
           "old_512": [
-            0.825,
-            1.797
+            1.132,
+            1.357
           ],
           "new_open": [
-            0.747,
-            2.366
+            0.871,
+            2.111
           ],
           "new_128": [
-            0.21,
-            0.543
+            0.202,
+            0.544
           ],
           "new_256": [
-            0.377,
-            0.831
+            0.469,
+            0.869
           ],
           "new_512": [
-            1.155,
-            1.296
+            1.261,
+            1.339
           ]
         },
         ".eps": {
           "old_open": [
-            5.947,
-            34.694
+            2.502,
+            32.702
           ],
           "old_128": [
-            0.431,
-            2.486
+            0.43,
+            3.228
           ],
           "old_256": [
-            0.558,
-            4.019
+            0.608,
+            4.191
           ],
           "old_512": [
-            1.392,
-            7.452
+            1.354,
+            8.425
           ],
           "new_open": [
-            2.989,
-            34.386
+            2.647,
+            31.213
           ],
           "new_128": [
-            0.399,
-            3.199
+            0.433,
+            2.631
           ],
           "new_256": [
-            0.729,
-            4.756
+            0.622,
+            4.098
           ],
           "new_512": [
-            1.7,
-            8.282
+            1.452,
+            7.397
           ]
         },
         ".djvu": {
           "old_open": [
-            24.004,
-            406.411
+            29.913,
+            284.279
           ],
           "old_128": [
-            11.293,
-            38.718
+            14.193,
+            42.147
           ],
           "old_256": [
-            11.728,
-            35.475
+            14.556,
+            40.403
           ],
           "old_512": [
-            19.728,
-            43.401
+            20.875,
+            43.203
           ],
           "new_open": [
-            30.961,
-            325.267
+            32.208,
+            272.59
           ],
           "new_128": [
-            13.615,
-            36.84
+            13.69,
+            40.227
           ],
           "new_256": [
-            11.853,
-            40.221
+            14.101,
+            41.397
           ],
           "new_512": [
-            17.632,
-            47.319
+            18.257,
+            52.028
           ]
         },
         "all": {
           "old_open": [
-            7.409,
-            166.689
+            5.195,
+            123.007
           ],
           "old_128": [
-            0.5,
-            28.873
+            1.139,
+            30.712
           ],
           "old_256": [
-            0.719,
-            34.334
+            1.25,
+            28.936
           ],
           "old_512": [
-            1.542,
-            39.666
+            2.342,
+            37.248
           ],
           "new_open": [
-            4.037,
-            118.941
+            4.457,
+            190.075
           ],
           "new_128": [
-            1.119,
-            30.977
+            0.968,
+            36.312
           ],
           "new_256": [
-            1.326,
-            30.027
+            1.083,
+            33.758
           ],
           "new_512": [
-            2.302,
-            40.064
+            2.106,
+            48.287
           ]
         }
       }
@@ -564,15 +564,15 @@
     "prior_release": {
       "thumbnail": {
         "files": 395,
-        "before": 2100095.5,
-        "after": 2147973.5,
-        "reduction": -2.3
+        "before": 2135845.5,
+        "after": 2168521.5,
+        "reduction": -1.5
       },
       "display": {
         "files": 290,
-        "before": 2755075.0,
-        "after": 2781063.5,
-        "reduction": -0.9
+        "before": 2847572.5,
+        "after": 2824343.0,
+        "reduction": 0.8
       }
     }
   },
@@ -590,8 +590,8 @@
         "open": 67,
         "thumb": 68
       },
-      "changed_pixels": 14,
-      "changed_thumb": 17
+      "changed_pixels": 12,
+      "changed_thumb": 13
     },
     ".cbr": {
       "files": 6,
@@ -642,21 +642,21 @@
         "open": 68,
         "thumb": 68
       },
-      "changed_pixels": 2,
-      "changed_thumb": 2
+      "changed_pixels": 0,
+      "changed_thumb": 0
     },
     ".pdf": {
       "files": 100,
       "old": {
-        "open": 77,
-        "thumb": 77
-      },
-      "new": {
         "open": 82,
         "thumb": 82
       },
-      "changed_pixels": 13,
-      "changed_thumb": 13
+      "new": {
+        "open": 83,
+        "thumb": 83
+      },
+      "changed_pixels": 4,
+      "changed_thumb": 4
     },
     ".ps": {
       "files": 230,
@@ -681,8 +681,8 @@
         "open": 88,
         "thumb": 88
       },
-      "changed_pixels": 73,
-      "changed_thumb": 73
+      "changed_pixels": 0,
+      "changed_thumb": 1
     }
   },
   "jpeg_coding": {
@@ -717,6 +717,15 @@
     "files": 454,
     "unchanged": 454
   },
+  "extra_checks": {
+    "apng_sequences": 88,
+    "apng_frames": 893,
+    "apng_recovered": 9,
+    "apng_max_difference": 1,
+    "jp2_exact": 20,
+    "pdf_pages": 718,
+    "fb2_pages": 860
+  },
   "document_checks": {
     "sanitized": 668,
     "stream_snapshot_matches": 668,
@@ -724,12 +733,13 @@
     "scientific_replay": 456,
     "textures_unchanged": 877,
     "hdr_film_unchanged": 588,
-    "legacy_pixels_unchanged": 441
+    "legacy_pixels_unchanged": 439,
+    "legacy_matrix_icc": 2
   },
   "heif_checks": {
     "survey": 187,
-    "opened": 169,
-    "thumbnails": 167,
+    "opened": 171,
+    "thumbnails": 171,
     "seekable_pixel_comparisons": 57,
     "independent_sequences": 6,
     "frames_in_first_play": 53
