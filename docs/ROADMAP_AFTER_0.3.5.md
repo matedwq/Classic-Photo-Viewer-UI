@@ -6,6 +6,8 @@ Keep the classic Windows x64 UI, portable viewer, optional Explorer DLL and comp
 
 ## Stage 4 · Speed and internet images · 0.3.8
 
+Shipped in [0.3.8 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.3.8). [Results and remaining limits](P5_20_NATIVE_INTERNET.md). Stage 5 is next.
+
 | Work | Scope |
 | --- | --- |
 | 0.3.6 | Profile opening, navigation, cancellation, adjacent-image prefetch, memory and thumbnails across families. Prefer measured improvements in common paths. Avoid full reads and full-size intermediate surfaces where possible. Reuse buffers, decode by row, region or tile, bound worker count. Evaluate SSE2, SSSE3, SSE4.1, AVX, AVX2, FMA3, BMI2 and AVX-512 by operation with runtime CPU and OS checks and a portable reference. |
