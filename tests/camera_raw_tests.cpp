@@ -24,6 +24,21 @@ template<class Test>void reject(Test test){
 }
 void synthetic(){
     {
+        Bytes mdc(512+1482*768);
+        mdc[2]=0x21;mdc[3]=4;
+        for(unsigned i=0;i<1482;++i)
+            if(i<1476||!(i&1))std::fill_n(mdc.data()+512+i*768+1,767,std::uint8_t(50+i%100));
+        check(camera_signature(mdc)=="MDC","RD 175 signature");
+        auto x=raw::unpack_camera(mdc);
+        check(x.width==1534 && x.height==986 && x.samples[0]==268 && x.samples[1]==264 &&
+              x.samples[1534]==264 && x.samples[1535]==100 && x.samples.back()==260,"RD 175 CCD fields");
+        check(decode_thumbnail(mdc,96).bitmap.width==96,"MDC thumbnail");
+        mdc.back()=1;
+        check(camera_signature(mdc).empty(),"MDC trailer");
+        mdc.pop_back();
+        reject([&]{raw::unpack_camera(mdc);});
+    }
+    {
         // Separate the logical end of the RAW from the bounded TIFF prefix.
         constexpr unsigned w=3088,h=2310,end=512+w*h*3/2;
         Bytes file(end);

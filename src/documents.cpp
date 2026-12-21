@@ -1,6 +1,7 @@
 // Bounded page readers. Bytes never become file names, commands or external URLs.
 // A document's page index is independent of animation time.
 #include "documents.hpp"
+#include "checksums.hpp"
 #include "document_zip.hpp"
 #include "image_decode.hpp"
 #include "heif_raster.hpp"

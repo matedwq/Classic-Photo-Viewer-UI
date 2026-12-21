@@ -47,7 +47,7 @@ Text format_token(Text value) {
         "DNG","CR2","CR3","NEF","NRW","ARW","RAF","ORF","RW2","PEF","SRW","PSD","PSB",
         "EXR","HDR","TGA","DPX","CIN","PCX","DCX","ICO","CUR","ICNS","DDS","KTX","KTX2","ASTC","PVR","PKM","VTF","BLP","WAL","WAD","Basis","BPG","FLIF","JPEG-LS","JPX","JPM","MJ2","JPEG XS","WBMP","PICT","IFF PBM","ILBM","PCD","FPX","MacPaint","OTB","PDF","PS","EPS","AI","XPS","OXPS","CBZ","CBR","DjVu","PBM","PGM",
         "PPM","PNM","PAM","PFM","QOI","farbfeld","RAS","SGI","DIB","AV1","IVF/AV1",
-        "MRW","SR2","RWL","ERF","MEF","3FR","SVG","FITS","DICOM","NIfTI","Analyze","NRRD","CZI","MRC","PDS","XBM","JXR","CRW","XPM","SRF","X3F","Lottie","dotLottie","TGS","WMF","EMF","ANI","MNG","JNG","RAW","DCR","KDC","FFF","MOS","IIQ","XCF","KRA","ORA","Aseprite","PDN","CLIP","PSPIMAGE","Affinity Photo"
+        "MRW","SR2","RWL","ERF","MEF","3FR","SVG","FITS","DICOM","NIfTI","Analyze","NRRD","CZI","MRC","PDS","XBM","JXR","CRW","XPM","SRF","X3F","Lottie","dotLottie","TGS","WMF","EMF","ANI","MNG","JNG","RAW","DCR","KDC","FFF","MOS","IIQ","MDC","GPR","XCF","KRA","ORA","Aseprite","PDN","CLIP","PSPIMAGE","Affinity Photo"
     };
     for (auto token : tokens) if (value == token) return token;
     return "UNKNOWN";
@@ -64,7 +64,11 @@ Text signature(Bytes b) {
     if (b.size() >= 2 && b[0]=='B' && (b[1]=='M'||b[1]=='A')) return "BMP";
     if (has_cr2_signature(b)) return "CR2";
     if (auto camera=camera_signature(b); !camera.empty()) return format_token(camera);
-    if (has_dng_signature(b)) return "DNG";
+    if (has_dng_signature(b)) {
+        try { if (dng_info(b).compression==9) return "GPR"; }
+        catch (const std::runtime_error&) {}
+        return "DNG";
+    }
     if (b.size() >= 4 && b[0]=='I' && b[1]=='I' && b[2]==188 && b[3]==1) return "JXR";
     if (scene_signature(b)) return format_token(extra_info(b).format);
     if (has_svg_signature(b)) return "SVG";

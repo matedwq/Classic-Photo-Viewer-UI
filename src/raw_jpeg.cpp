@@ -97,7 +97,7 @@ int predict(unsigned mode,int a,int b,int c){
 }
 std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422,unsigned canonRows,bool leaf,bool reduceRgb){
     const bool linearRgb=expected_components==3&&!sony422&&!canonRows&&!leaf;
-    check(rows&&stride&&std::uint64_t(rows)*stride<=(linearRgb?150u:64u)*1024*1024&&depth>=2&&depth<=16);
+    check(rows&&stride&&std::uint64_t(rows)*stride<=(linearRgb?150u:leaf?112u:64u)*1024*1024&&depth>=2&&depth<=16);
     check(!reduceRgb||(linearRgb&&rows%4==0&&stride%12==0));
     Stream s{src};
     check(s.marker()==0xd8);

@@ -1,4 +1,5 @@
 #include "viewport.hpp"
+#include "deflate.hpp"
 #include <atomic>
 #include <chrono>
 #include <algorithm>
@@ -283,6 +284,29 @@ endobj
         throw std::runtime_error("Document playback");
     verify(p.image(), 16, 10, 2);
     verify(p.page(1), 16, 10, 0);
+    // Some print drivers count the final EOL as part of a stream.
+    auto payload = cpv::deflate::encode_zlib(text("0 0 1 rg 0 0 8 5 re f"));
+    auto padded = text("%PDF-1.6\n1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj\n"
+                       "2 0 obj <</Type/Pages/Kids[3 0 R 4 0 R 5 0 R]/MediaBox[0 0 8 5]>>endobj\n"
+                       "3 0 obj <</Type/Page/Contents 6 0 R>>endobj\n"
+                       "4 0 obj <</Type/Page>>endobj\n"
+                       "5 0 obj <</Type/Page/Contents 6 0 R>>endobj\n"
+                       "6 0 obj <</Filter/FlateDecode/Length "+std::to_string(payload.size()+2)+">>stream\n");
+    padded.insert(padded.end(),payload.begin(),payload.end());
+    auto tail=text("\r\nendstream\nendobj\n%%EOF");
+    padded.insert(padded.end(),tail.begin(),tail.end());
+    cpv::ScenePlayback paddedBook(padded);
+    verify(paddedBook.image(),16,10,0);
+    if(paddedBook.pages()!=3 || paddedBook.page(1).pixels.at(1)!=255)throw std::runtime_error("Blank page navigation");
+    verify(paddedBook.page(2),16,10,0);
+    verify(cpv::decode_thumbnail(padded,8).bitmap,8,5,0);
+    for(auto offset:{0u,2u}){
+        auto broken=padded;
+        broken[broken.size()-tail.size()-offset]^=1;
+        try{cpv::ScenePlayback invalid(broken);}
+        catch(const std::runtime_error&){continue;}
+        throw std::runtime_error("PDF invalid EOL or checksum accepted");
+    }
     auto comment = text(R"(%PDF-1.5
 1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
 2 0 obj <</Type/Pages/Kids[3 0 R]/MediaBox[0 0 8 5]>>endobj

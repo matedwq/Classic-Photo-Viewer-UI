@@ -158,7 +158,50 @@ void preview(){
     check(decode_thumbnail(b,4).info.path=="dng-native");
 }
 #endif
+void wavelet(){
+    // Flat four-channel Bayer image. Each wavelet level has three
+    // zero high-pass bands and one exact 26-bit end marker per block.
+    Writer vc{{},false};
+    vc.put(0x56432d35,4);
+    auto tag=[&](unsigned k,unsigned v){vc.put(k,2);vc.put(v,2);};
+    tag(12,4);tag(20,64);tag(21,64);tag(84,4);tag(106,2);tag(107,2);
+    tag(108,1);tag(102,12);tag(109,0x2800);tag(35,16);
+    for(unsigned c=0;c<4;++c){
+        tag(62,c);tag(48,0);tag(0xa000,8);
+        for(unsigned k=0;k<16;++k)vc.put(8192,2);
+        for(unsigned k=1;k<=9;++k){
+            auto n=16u<<(2*((k-1)/3));
+            tag(48,k);tag(53,12);tag(0xa000,(n+57)/32);
+            Bits bits;
+            for(unsigned j=0;j<n;++j)bits.put(0,1);
+            bits.put(0x3114ba3,26);bits.end();
+            while(bits.bytes.size()%4)bits.bytes.push_back(0);
+            vc.bytes.insert(vc.bytes.end(),bits.bytes.begin(),bits.bytes.end());
+        }
+    }
+    Writer w{{},true};
+    constexpr unsigned count=17,model=14+12*count;
+    w.put(0x4949,2);w.put(42,2);w.put(8,4);w.put(count,2);
+    w.field(256,64);w.field(257,64);w.field(258,16,3);w.field(259,9,3);
+    w.field(262,32803,3);w.field(274,1,3);w.field(277,1,3);
+    w.field(322,64);w.field(323,64);w.field(324,model+8);w.field(325,unsigned(vc.bytes.size()));
+    w.put(33421,2);w.put(3,2);w.put(2,4);w.put(2,2);w.put(2,2);
+    w.put(33422,2);w.put(1,2);w.put(4,4);w.put(0x02010100,4);
+    w.put(50706,2);w.put(1,2);w.put(4,4);w.put(0x0401,4);
+    w.put(50708,2);w.put(2,2);w.put(8,4);w.put(model,4);
+    w.field(50714,0);w.field(50717,16383);w.put(0,4);
+    check(w.bytes.size()==model);
+    w.bytes.insert(w.bytes.end(),{'G','o','P','r','o',' ','X',0});
+    w.bytes.insert(w.bytes.end(),vc.bytes.begin(),vc.bytes.end());
+    auto s=raw::unpack_dng(w.bytes);
+    check(s.samples.size()==4096 && s.samples.front()>1400 && s.samples.front()<1420);
+    check(std::all_of(s.samples.begin(),s.samples.end(),[&](auto v){return v==s.samples[0];}));
+    check(reduced_dng(w.bytes,8).width==8);
+    w.bytes.back()=1;reject(w.bytes);
+    w.bytes.pop_back();reject(w.bytes);
+}
 int main(){
+    wavelet();
     calibration();
     lossless();
     unsigned cases=0;

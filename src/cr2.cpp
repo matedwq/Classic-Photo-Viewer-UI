@@ -107,7 +107,9 @@ struct Layout {
         check(name.back()==0);
         std::string_view text(reinterpret_cast<const char*>(name.data()),name.size()-1);
         if(id==0x80000189&&text=="Canon EOS DIGITAL REBEL XT")text="Canon EOS 350D DIGITAL";
-        auto color=maker.field(0x4001,id<0x80000000?7:3,0);
+        // The G9 stores a GRBG white-balance table in ColorData1.
+        const bool g9=id==0x2230000;
+        auto color=g9?maker.field(0x29,1,2048):maker.field(0x4001,id<0x80000000?7:3,0);
         const auto layout=le(color,0);
         auto model=std::find_if(std::begin(profiles),std::end(profiles),[&](auto& p){
             return p.id==id&&text==p.model&&layout==p.layout&&color.size()==2*p.words;
@@ -154,7 +156,7 @@ struct Layout {
         for(unsigned i=0;i<4;++i)s.pattern[i]=model->phase[i^(s.x&1)^((s.y&1)*2)];
         s.black={double(model->black)};s.white.fill(model->white);
         auto gain=[&](unsigned i){
-            auto v=le(color,2*(model->wb+i));check(v>=64&&v<=16384);return double(v);
+            auto v=le(color,2*(model->wb+(g9?2*(i^1):i)));check(v>=64&&v<=16384);return double(v);
         };
         double green=(gain(1)+gain(2))*.5;
         s.camera.neutral={green/gain(0),1.,green/gain(3)};
@@ -164,10 +166,13 @@ struct Layout {
             s.channels=4;s.bayer=false;s.black.assign(4,0.);s.white.fill(16383);
             components=2+2*mcuRows;
         }
-        auto slices=rawDir.field(50752,3,3,id==0x80000174); // EOS-1D Mark II has no slice tag.
+        auto slices=rawDir.field(50752,3,3,id==0x80000174||id==0x80000175); // EOS-1D Mark II and EOS 20D can omit slices.
         if(slices.empty())tail=s.width;
         else {full=le(slices,0);span=le(slices,2);tail=le(slices,4);}
         check(full<=32&&(!full||span)&&tail&&span%components==0&&tail%components==0);
+        // G16/S120 advertise the unpadded single strip. SOF3 still
+        // contains the full sensor width, checked by lossless_jpeg.
+        if((id==0x3540000||id==0x3550000)&&!full&&!span&&tail==4176)tail=s.width;
         check(full*span+tail==s.width*(mcuRows?components/2:1));
         paired=components==4&&(!full||model->pairedSlices);
         stream=part(b,rawDir.number(273),rawDir.number(279));

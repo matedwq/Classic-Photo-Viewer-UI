@@ -231,8 +231,8 @@ struct Bits{
         return (data[p/8]>>(reverse?p%8:7-p%8))&1u;
     }
     void align(){while(pos%8)(void)bit();}
-    bool padding()const{
-        if(remaining()>7)return false;
+    bool padding(unsigned maxBits=7)const{
+        if(remaining()>maxBits)return false;
         auto copy=*this;while(copy.remaining())if(copy.bit())return false;
         return true;
     }
@@ -333,7 +333,7 @@ void two(Bits& b,std::span<std::uint8_t> row,unsigned width,const std::vector<un
 }
 }
 std::vector<std::uint8_t> decode_tiff_fax(std::span<const std::uint8_t> data,
-    unsigned width,unsigned rows,unsigned compression,unsigned options,unsigned fill){
+    unsigned width,unsigned rows,unsigned compression,unsigned options,unsigned fill,bool pdf){
     if(data.empty()||data.size()>256u*1024u*1024u||!width||width>262144||!rows||
        std::uint64_t(width)*rows>128u*1024u*1024u||(fill!=1&&fill!=2)||
        (compression!=2&&compression!=3&&compression!=4)||
@@ -366,7 +366,9 @@ std::vector<std::uint8_t> decode_tiff_fax(std::span<const std::uint8_t> data,
             b.eol((options&4)!=0);
             if((options&1)&&!b.bit())bad();
         }
-        if(!b.padding())bad();
+        // Some PDF producers word-align Group 4 data after EOFB.
+        const unsigned pad=pdf&&compression==4?(data.size()%4==0?31u:data.size()%2==0?15u:7u):7u;
+        if(!b.padding(pad))bad();
     }
     return result;
 }

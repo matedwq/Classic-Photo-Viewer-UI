@@ -96,9 +96,15 @@ void nikon(Sensor& s,const Payload& p){
             initial.canonical({0,1,5,1,1,1,1,1,1,2},{5,4,3,6,2,7,1,0,8,9,11,10,12,0});
             alternate.canonical({0,1,5,1,1,1,1,1,1,2},{0x39,0x5a,0x38,0x27,0x16,5,4,3,2,1,0,11,12,0});
         }
+        // DX has a 2110-byte calibration block between its version
+        // and the four predictor seeds. Retain the two-byte offset.
+        if(m.b[1]==0x58){
+            require(!high&&m.b.size()>=2122);
+            m.b=m.b.subspan(2110);
+        }
         unsigned count=m.word(10),range=1u<<s.depth;
         require(count>=2&&count<=range+1&&m.b.size()>=12+2*count);
-        if(m.b[1]==0x20||m.b[1]==0x40){
+        if(p.meta.b[1]==0x20||p.meta.b[1]==0x40){
             if(m.b[1]==0x40)range/=4;
             require(range%(count-1)==0);
             unsigned step=range/(count-1);
@@ -120,7 +126,7 @@ void nikon(Sensor& s,const Payload& p){
     }
     std::array<int,4> start{};
     for(unsigned i=0;i<4;++i)start[i]=int(m.word(2+2*i));
-    // J1 has two trailing registration lines outside the active image.
+    // J1 and V1 have two trailing registration lines outside the active image.
     // Do not entropy-decode these as photosites or use them as predictors.
     unsigned masked=p.version==1&&s.height==2606&&s.width==3904&&s.bottom==2604?2:0;
     differential(s,p.stream,initial,alternate,split,start,curve,masked);
@@ -563,7 +569,7 @@ void panasonic(Sensor& s,const Payload& p){
             for(unsigned x=0;x<blocks;++x){
                 // 16 KiB pages, rotated by 8200 bytes, reverse byte order per block.
                 unsigned pos=(y*blocks+x)*16,base=pos&~16383u;
-                unsigned index=(pos+8184)&16383;
+                unsigned index=(pos+(p.header==1?0:8184))&16383;
                 std::uint8_t block[16];
                 for(unsigned j=0;j<16;++j){
                     auto offset=base+((index+15-j)&16383);

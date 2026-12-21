@@ -110,12 +110,26 @@ bool z2(Bytes b){
         if(b[i]!=word[i%4]||b[z2_stride+i]!=word[i%4])return false;
     return true;
 }
+// The RD 175 has no TIFF directory. Check the three CCD fields, row
+// flags and alternating blank records at the end before claiming a dump.
+bool minolta_rd175(Bytes b){
+    if(b.size()!=512+1482*768||b[0]||b[1]||b[2]!=0x21||b[3]!=4)return false;
+    auto rows=b.subspan(512);
+    for(unsigned i=0;i<1482;++i)if(rows[i*768]>2)return false;
+    for(unsigned i=1476;i<1482;++i){
+        auto record=rows.subspan(i*768,768);
+        bool zero=std::all_of(record.begin(),record.end(),[](auto x){return x==0;});
+        if(zero!=bool(i&1))return false;
+    }
+    return true;
+}
 Text identify(Bytes b){
     if(b.size()<16)return {};
     auto header=text(b.first(16));
     if(header.substr(0,2)=="II"&&header.substr(6,8)=="HEAPCCDR")return "CRW";
     if(header.starts_with("FOVb"))return "X3F";
     if(z2(b))return "MRW";
+    if(minolta_rd175(b))return "MDC";
     if(header.substr(0,4)==Text("\0MRM",4))return "MRW";
     if(header=="FUJIFILMCCD-RAW ")return "RAF";
     if(header.substr(4,8)=="ftypcrx ")return "CR3";
@@ -140,7 +154,7 @@ Text identify(Bytes b){
     if(make=="SONY"&&model=="DSC-F828"&&root.num(256)==3360&&root.num(257)==2460&&
        root.num(277)==3&&root.field(258).at()==14)return "SRF";
     if(header.substr(8,8)=="IIIICwaR"&&make.starts_with("Phase One"))return "IIQ";
-    if(root.field(34310)&&root.field(324)&&text(root.field(34310).b).starts_with("PKTS"))return "MOS";
+    if(root.field(34310,true)&&root.field(324)&&text(root.field(34310,true).b).starts_with("PKTS"))return "MOS";
     if(!root.field(330))return {};
     if(make=="EASTMAN KODAK COMPANY"&&root.field(0xfe00)&&model.starts_with("KODAK "))return "KDC";
     if(make=="Kodak"&&model.starts_with("DCS"))return "DCR";
@@ -151,6 +165,7 @@ Text identify(Bytes b){
     if(make=="Mamiya-OP Co.,Ltd."&&model=="MAMIYA ZD")return "MEF";
     if(make=="Hasselblad"&&root.str(50708).starts_with("Hasselblad"))return "3FR";
     if(make=="SAMSUNG")return "SRW";
+    if(make=="Nikon"&&(model=="Nikon COOLSCAN IV ED"||model=="Nikon COOLSCAN V ED"))return "NEF";
     if(make.starts_with("NIKON"))
         return model.starts_with("COOLPIX ")&&model!="COOLPIX A"?"NRW":"NEF";
     return {};
@@ -316,6 +331,15 @@ struct Layout{
                     }
                 }
             }catch(const std::runtime_error&){}
+        }else if(format=="NEF"&&info.model=="NIKON D1X"&&!head.starts_with("Nikon")){
+            // Early D1X bodies use the outer TIFF byte order and absolute
+            // offsets. The DX predictor block is stored in tag 0x8c.
+            Ifd m(root.file,std::size_t(note.data()-root.file.b.data()),n);
+            auto curve=m.field(0x8c);
+            if(text(curve.b).starts_with("DX"))p.meta=curve;
+            auto wb=m.field(12);
+            if(wb.b.size()>=16&&wb.get(4)&&wb.get(12))
+                gains(double(wb.get(0))/wb.get(4),1.,double(wb.get(8))/wb.get(12));
         }else if(format=="PEF"){
             bool modern=head.starts_with("PENTAX");
             if(!modern&&!head.starts_with("AOC"))unsupported();
@@ -495,6 +519,22 @@ struct Layout{
         }
         preview(root);
         auto subs=root.field(330);
+        if(info.format=="NEF"&&info.model.starts_with("Nikon COOLSCAN ")){
+            // The main directory is a 320 px contact print. The RGB scan
+            // lives in a separate chunky SubIFD, without a Bayer mosaic.
+            require(subs.count()==1);
+            Ifd scan(data,subs.at(),count);
+            auto depth=scan.field(258);
+            require(depth.count()==3 && (depth.at()==8||depth.at()==16) &&
+                depth.at(1)==depth.at() && depth.at(2)==depth.at() &&
+                scan.num(259)==1 && scan.num(262)==2 && scan.num(277)==3 && scan.num(284,1)==1);
+            s.width=scan.num(256);s.height=scan.num(257);s.depth=depth.at();
+            s.orientation=scan.num(274,s.orientation);
+            p.stream=part(b,scan.num(273),scan.num(279));p.packing=1;
+            require(s.width&&s.height&&s.width<=32768&&s.height<=32768&&
+                    p.stream.size()==3ull*s.width*s.height*(s.depth/8));
+            return;
+        }
         if(info.format=="ARW"&&info.model=="DSLR-A100"){
             auto pos=root.num(330);
             require(pos&&pos<b.size());
@@ -743,6 +783,18 @@ struct Layout{
         require(b.size()<=256u*1024*1024);
         info.format=identify(b);
         if(info.format.empty())unsupported();
+        if(info.format=="MDC"){
+            info.model="RD 175";
+            info.width=info.crop_width=s.right=s.width=s.w=1534;
+            info.height=info.crop_height=s.bottom=s.height=s.h=986;
+            info.channels=s.channels=1;info.bayer=s.bayer=true;
+            info.orientation=info.preview_orientation=1;
+            info.depth=s.depth=9;info.work_pixels=s.width*s.height;
+            info.reduced_width=s.w/2;info.reduced_height=s.h/2;
+            s.pattern={1,0,2,1};s.black={0};s.white.fill(510);
+            p.stream=b.subspan(512);
+            return;
+        }
         if(info.format=="SRF"){
             require(b.size()>=862144+3360*2460*2);
             auto file=tiff(b);
@@ -770,14 +822,47 @@ struct Layout{
         else if(info.format=="CRW"){
             require(Data{b,true}.get(2)==26);
             ciff(b.subspan(26),0);
+            if(info.model=="Canon PowerShot Pro70"||info.model=="Canon PowerShot G1"){
+                const bool pro=info.model=="Canon PowerShot Pro70";
+                if(pro){
+                    require(!p.packing&&p.stream.size()==1986560);
+                    s.width=1552;s.height=1024;
+                }else require(p.packing==1&&s.width==2144&&s.height==1560);
+                info.width=s.width;info.height=s.height;
+                info.channels=s.channels=1;info.depth=s.depth=10;
+                s.left=s.x=pro?0:4;s.top=s.y=pro?0:8;
+                info.crop_width=s.w=pro?1536:2048;info.crop_height=s.h=pro?1024:1536;
+                s.right=s.x+s.w;s.bottom=s.y+s.h;
+                info.reduced_width=s.w/2;info.reduced_height=s.h/2;
+                info.orientation=info.preview_orientation=s.orientation;
+                s.black={pro?34.:31.};s.white.fill(1023);
+                info.work_pixels=s.width*s.height;
+                return;
+            }
             require(p.packing==1);
             s.depth=info.model=="Canon PowerShot S30"||info.model=="Canon PowerShot S40"||
                     info.model=="Canon PowerShot G2"?10:12;
         }
         else if(info.format=="MRW")minolta(b);
         else parse_tiff(b);
+        const bool smallNef=info.format=="NEF"&&info.model=="NIKON D810"&&s.width==3680&&
+            s.height==2456&&s.depth==12&&p.packing==34713&&p.stream.size()==3ull*s.width*s.height;
+        if(smallNef||(info.format=="NEF"&&info.model.starts_with("Nikon COOLSCAN "))){
+            require(s.orientation>=1&&s.orientation<=8&&std::uint64_t(s.width)*s.height<=32u*1024*1024);
+            info.width=info.crop_width=s.right=s.w=s.width;
+            info.height=info.crop_height=s.bottom=s.h=s.height;
+            info.orientation=info.preview_orientation=s.orientation;
+            info.channels=s.channels=3;info.depth=s.depth;info.compression=p.packing;
+            info.work_pixels=s.width*s.height;
+            s.white.fill(smallNef?16383:65535);s.black={0,0,0};
+            if(smallNef){
+                s.camera.matrix=true;
+                s.camera.color[0]={.9369,-.3195,-.0791,-.4488,1.243,.2301,-.0893,.1796,.6872};
+            }
+            return;
+        }
         require(s.width&&s.height&&s.depth>=10&&s.depth<=16&&s.orientation>=1&&s.orientation<=8);
-        const bool highRes=info.format=="RAF"||info.format=="ORF"||info.format=="FFF";
+        const bool highRes=info.format=="IIQ"||info.format=="MOS"||info.format=="RAF"||info.format=="ORF"||info.format=="FFF";
         require(!p.stream.empty()&&std::uint64_t(s.width)*s.height<=(highRes?112u:64u)*1024*1024);
         auto match=std::find_if(std::begin(profiles),std::end(profiles),[&](const Profile& a){
             return info.format==a.format&&info.model==a.model&&s.width==a.width&&s.height==a.height;
@@ -814,7 +899,7 @@ struct Layout{
             info.model=="NIKON D850"||info.model=="NIKON Z 7");
         if(variable&&s.depth==12&&a.white==16383)s.black[0]*=.25;
         s.white.fill(variable?(1u<<s.depth)-1:a.white);
-        s.camera.matrix=true;
+        s.camera.matrix=std::any_of(a.xyz.begin(),a.xyz.end(),[](int v){return v!=0;});
         for(unsigned i=0;i<9;++i)s.camera.color[0][i]=a.xyz[i]/10000.;
         info.width=s.width;info.height=s.height;info.depth=s.depth;info.channels=s.channels;info.bayer=s.bayer;
         info.orientation=s.orientation;info.preview_orientation=info.model=="FinePixS2Pro"?1:s.orientation;info.compression=p.packing;
@@ -1019,6 +1104,66 @@ void Layout::unpack(){
     const auto n=std::size_t(s.width)*s.height;
     const auto data=p.stream;
     s.samples.resize(n*s.channels);
+    if(format=="NEF"&&s.channels==3){
+        if(p.packing==1){
+            Data strip{data,p.le};
+            for(unsigned i=0;i<s.samples.size();++i)
+                s.samples[i]=uint16_t(s.depth==8?257*data[i]:strip.word(2*i));
+            return;
+        }
+        // D810 small NEF: two 12-bit luma samples followed by two
+        // signed-offset chroma codes. Interpolate only within a row.
+        // Nominal inverse response at 64-code intervals, measured against
+        // a linear D810 reference. Tonality above the measured range is approximate.
+        static const auto response=[]{
+            constexpr int knots[]{0,7,70,178,320,488,676,879,1095,1321,1558,1806,2070,2351,
+                2656,2989,3355,3758,4204,4699,5250,5868,6561,7341,8224,9228,10374,11688,13202,14954,16383};
+            std::array<uint16_t,4096> lut{};
+            for(unsigned i=0;i<lut.size();++i){
+                unsigned j=i>>6,f=i&63;
+                lut[i]=j+1<std::size(knots)?uint16_t((knots[j]*(64-f)+knots[j+1]*f+32)>>6):16383;
+            }
+            return lut;
+        }();
+        rows(s.height,s.width,[&](unsigned first,unsigned last){
+            for(unsigned y=first;y<last;++y){
+                auto q=data.data()+3*y*s.width;
+                auto dst=s.samples.data()+3*y*s.width;
+                auto cb=[](auto t){return int(t[3])+((t[4]&15)<<8)-2048;};
+                auto cr=[](auto t){return (t[4]>>4)+(t[5]<<4)-2048;};
+                for(unsigned x=0;x<s.width;x+=2,q+=6){
+                    auto next=x+2==s.width?q:q+6;
+                    for(unsigned i=0;i<2;++i){
+                        int l=i?(q[1]>>4)+(q[2]<<4):q[0]+((q[1]&15)<<8);
+                        int u=cb(q)+(i?cb(next):cb(q)),v=cr(q)+(i?cr(next):cr(q));
+                        auto code=[&](int bias){return response[std::clamp(l+((bias+16384)>>15),0,4095)];};
+                        *dst++=code(38121*v);*dst++=code(-9356*u-19417*v);*dst++=code(48183*u);
+                    }
+                }
+            }
+        });
+        return;
+    }
+    if(format=="MDC"){
+        // Two offset green sensors and one alternating blue/red sensor.
+        // Rows are grouped into six banks of 82 exposures. The final pair
+        // is in a separate trailer. Green is native, chroma half-rate.
+        for(unsigned i=0;i<493;++i){
+            unsigned bank=(i%6)*82,row=i/6;
+            auto line=[&](unsigned index){return data.data()+768*index;};
+            auto a=line(i==492?1476:984+bank+row);
+            auto b=line(i==492?1480:2*bank+row);
+            auto c=line(i==492?1478:2*bank+82+row);
+            auto even=s.samples.data()+2*i*s.width,odd=even+s.width;
+            for(unsigned j=0;j<767;++j){
+                even[2*j]=uint16_t(2*a[j+1]);
+                odd[2*j+1]=uint16_t(2*b[j+1]);
+                odd[2*j]=uint16_t(c[(j&~1u)+1]+c[(j+1)|1]);
+                even[2*j+1]=uint16_t(c[std::max(2u,(j+1)&~1u)]+c[std::min(766u,(j&~1u)+2)]);
+            }
+        }
+        return;
+    }
     if(format=="CR3")return crx(s,p);
     if(format=="RW2"||format=="RWL")return panasonic(s,p);
     if((format=="3FR"||format=="FFF")&&p.packing==7)return hasselblad(s,p);
@@ -1032,7 +1177,14 @@ void Layout::unpack(){
         return;
     }
     if(format=="MOS"&&p.packing==99){
-        s.samples=lossless_jpeg(data,s.width,s.height,16,false,0,false,0,true);
+        auto decoded=lossless_jpeg(data,s.width,s.height,16,false,0,false,0,true);
+        if(s.width==10320&&s.height==7752){
+            // AFi-II 12 records alternating lines from opposite edges.
+            for(unsigned i=0;i<s.height;++i){
+                unsigned y=i%2?s.height-1-i/2:i/2;
+                std::copy_n(decoded.data()+i*s.width,s.width,s.samples.data()+y*s.width);
+            }
+        }else s.samples=std::move(decoded);
         return;
     }
     if(format=="RAW"){
@@ -1042,6 +1194,7 @@ void Layout::unpack(){
             return;
         }
         if(p.version==3||info.model=="DMC-L10"){
+            p.header=info.model=="DMC-L10"?1:0;
             p.version=4;
             return panasonic(s,p);
         }
@@ -1058,6 +1211,18 @@ void Layout::unpack(){
                 }
             }
         });
+        return;
+    }
+    if(format=="CRW"&&info.model=="Canon PowerShot Pro70"){
+        // Packed 10-bit MSB-first codes in little-endian words.
+        for(unsigned j=0;j<n;j+=8){
+            std::uint32_t bits=0;
+            for(unsigned k=0,kb=0,left=0;k<8;++k){
+                while(left<10){bits=(bits<<8)|data[j/8*10+(kb++^1u)];left+=8;}
+                left-=10;
+                s.samples[j+k]=uint16_t((bits>>left)&1023);
+            }
+        }
         return;
     }
     if(format=="CRW")return canon_crw(s,p);
@@ -1137,7 +1302,7 @@ void Layout::unpack(){
     if(format=="NEF"&&p.packing==34713){
         if(data.size()>=4&&Data{data}.get(0)==0xff10ff50)return nikon_he(s,data);
         if(!p.meta.b.empty()){
-            p.version=info.model=="NIKON 1 J1"?1:0;
+            p.version=(info.model=="NIKON 1 J1"||info.model=="NIKON 1 V1")?1:0;
             return nikon(s,p);
         }
         const unsigned pitch=((s.width*14+127)/128)*16;
@@ -1304,7 +1469,19 @@ CameraPreviewRange camera_preview_range(std::span<const std::uint8_t> header,std
         auto f=tiff(header);
         Ifd root(f,f.get(4),count);
         result.orientation=root.num(274,1);
-        if(format=="DNG"){
+        if(format=="MOS"){
+            auto packets=root.field(34310,true).b;
+            for(unsigned i=0;i<128&&packets.size()>=52&&text(packets.first(4))=="PKTS";++i){
+                auto n=Data{packets}.get(48);
+                if(trimmed(packets.subspan(8,40))=="JPEG_preview_data"){
+                    auto offset=unsigned(packets.data()-header.data())+52;
+                    if(std::uint64_t(offset)+n<=root.num(324))offer(offset,n);
+                    break;
+                }
+                if(n>packets.size()-52)break;
+                packets=packets.subspan(52+n);
+            }
+        }else if(format=="DNG"){
             // A single-strip JPEG only. Never pass a sensor SOF3 tile or
             // a single crop tile to the ordinary JPEG decoder.
             auto photo=[&](const Ifd& dir){
@@ -1418,12 +1595,57 @@ raw::Sensor raw::unpack_camera(std::span<const std::uint8_t> b){
     layout.unpack();
     return std::move(layout.s);
 }
+// Early PowerShots have complementary filters, not a Bayer mosaic.
+// Each 2x2 cell contains green, magenta, cyan and yellow. The Pro70
+// reverses the columns on alternate row pairs. Coefficients are the
+// least-squares inverse of each normalized four-channel response.
+static Image complementary(const raw::Sensor &s,bool half){
+    const bool pro=s.width==1552;
+    constexpr float pro70[12]{-.625999f,3.137639f,-4.237014f,2.725374f,
+        .744936f,-.473743f,.085805f,.643002f,-.349292f,.772482f,1.50106f,-.924251f};
+    constexpr float g1[12]{-1.672135f,2.298441f,-2.677288f,3.050982f,
+        .59118f,-.441496f,.107078f,.743239f,.17377f,.844283f,1.170512f,-1.188564f};
+    auto m=pro?pro70:g1;
+    float white[4]{.73163f,.81072f,1.16698f,1.01958f};
+    if(pro){white[0]=.7558f;white[1]=.86563f;white[2]=1.1858f;white[3]=1.02342f;}
+    auto phase=[&](unsigned y,unsigned x){
+        return (x&1)^((y&1)*3)^(pro?(3^((y>>1)&1)):0);
+    };
+    raw::Sensor output;
+    output.right=output.w=output.width=s.w>>(half?1:0);
+    output.bottom=output.h=output.height=s.h>>(half?1:0);
+    output.channels=3;output.depth=16;output.orientation=s.orientation;
+    output.black={0,0,0};output.white.fill(65535);
+    output.samples.resize(3*output.w*output.h);
+    raw::rows(output.h,output.w,[&](unsigned first,unsigned last){
+        for(unsigned y=first;y<last;++y)for(unsigned x=0;x<output.w;++x){
+            unsigned i=s.x+(half?2*x:x),j=s.y+(half?2*y:y);
+            float v[4]{},weights[4]{};
+            for(unsigned r=half?j:std::max(s.y,j?j-1:0);r<std::min(s.bottom,j+2);++r)
+                for(unsigned t=half?i:std::max(s.x,i?i-1:0);t<std::min(s.right,i+2);++t){
+                    unsigned ch=phase(r,t);
+                    float weight=half?1.f:float((1+(r==j))*(1+(t==i)));
+                    v[ch]+=weight*(float(s.samples[r*s.width+t])-float(s.black[0]));
+                    weights[ch]+=weight;
+                }
+            for(unsigned k=0;k<4;++k)v[k]/=weights[k]*white[k]*float(1023-s.black[0]);
+            auto out=output.samples.data()+3*(y*output.w+x);
+            for(unsigned c=0;c<3;++c){
+                float sample=0;
+                for(unsigned k=0;k<4;++k)sample+=m[4*c+k]*v[k];
+                out[c]=uint16_t(std::clamp(sample,0.f,1.f)*65535+.5f);
+            }
+        }
+    });
+    return raw::render(output);
+}
 Image decode_camera_preview(std::span<const std::uint8_t> b,unsigned edge){
     raw::camera::Layout layout(b);
     const auto& d=layout.info;
     if(d.format!="CR3"&&d.reduced_width&&d.reduced_height){
         auto& s=layout.s;
         layout.unpack();
+        if(d.format=="CRW"&&!s.bayer)return complementary(s,true);
         return raw::render_bayer_thumbnail(s,edge);
     }
     if(d.format!="CR3"||(d.model!="Canon EOS R8"&&d.model!="Canon EOS R5m2")||!d.reduced_width||!d.reduced_height||
@@ -1486,6 +1708,7 @@ static Image camera_guide(const CameraInfo &d) {
 }
 Image decode_camera(std::span<const std::uint8_t> b) {
     auto s = raw::unpack_camera(b);
+    if (!s.bayer && s.channels==1 && camera_signature(b)=="CRW")return complementary(s,false);
     if (s.stacked_rgb || s.emerald_gain != 1) {
         auto guide = camera_guide(camera_info(b));
         return raw::render(s, &guide);

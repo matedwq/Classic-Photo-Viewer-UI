@@ -756,11 +756,11 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             image=decode_camera_preview(bytes,edge);
         }
         if(image.pixels.empty() && format.empty() && !canon &&
-           (U(d.width)*d.height>limits.source_pixels||(d.bayer&&d.depth==8)) &&
+           (d.compression==9||U(d.width)*d.height>limits.source_pixels||(d.bayer&&d.depth==8)) &&
            std::max(d.crop_width,d.crop_height)>=2*edge && (d.reduced_dng||U(d.width)*d.height*d.channels<=(d.bayer&&d.depth==10?40ULL:32ULL)*1024*1024)){
             cancellation.check();
             work(info.admitted_work_pixels,d.work_pixels*d.channels,limits);
-            info.path="dng-sensor-reduced";info.orientation=1;
+            info.path=d.compression==9?"gpr-wavelet":"dng-sensor-reduced";info.orientation=1;
             image=reduced_dng(bytes,edge);
             geometry(image.width,image.height,limits.source_pixels,limits);
         }
@@ -865,6 +865,16 @@ static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signa
     if(!tiff&&kind!="RAF"&&kind!="ORF"&&kind!="CR3"&&!starts(signature,{'I','I',85,0}))return {};
     std::vector<std::uint8_t> header(4096);
     source.read(source.context,0,header);
+    // Large Leaf backs store packet data after the initial TIFF directory.
+    if(source.length>limits.input_bytes&&starts(header,{'M','M',0,42})&&u32(header,4,false)==8){
+        auto n=u16(header,8,false);
+        if(n<340)for(unsigned j=0;j<n;++j)
+            if(u16(header,10+12*j,false)==34310){
+                header.resize(65536);
+                source.read(source.context,4096,std::span(header).subspan(4096));
+                break;
+            }
+    }
     if(tiff&&!phase&&!has_cr2_signature(header)&&camera_signature(header).empty()&&
        !(source.length>limits.input_bytes&&has_dng_signature(header))){
         // Later TIFF directories in Hasselblad FFF need a larger prefix.
@@ -873,8 +883,9 @@ static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signa
     if(phase)return {};
     auto target=std::min<U>(source.length,starts(header,{'M','M'})&&u32(header,4,false)>=4096?
         std::min<U>(2*1024*1024,u32(header,4,false)+65536ull):256*1024ull);
+    auto cachedBytes=header.size();
     header.resize(static_cast<std::size_t>(target));
-    source.read(source.context,4096,std::span(header).subspan(4096));
+    source.read(source.context,cachedBytes,std::span(header).subspan(cachedBytes));
     auto r=camera_preview_range(header,source.length);
     if(!r.size)return {};
     ThumbnailDecodeInfo info;
@@ -919,7 +930,7 @@ static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signa
         if(im.pixels.empty()){
             auto data=load(r.size);
             auto h=jpeg_header(data,limits,false);
-            if(std::max(h.width,h.height)<edge||std::min(h.width,h.height)<edge/4)return {};
+            if(r.format!="MOS"&&(std::max(h.width,h.height)<edge||std::min(h.width,h.height)<edge/4))return {};
             h.orientation=r.orientation;
             info.path=r.format=="CR2"?"cr2-jpeg-preview":r.format=="DNG"?"dng-jpeg-preview":"camera-jpeg-preview";
             im=jpeg_image(data,h,edge,limits,info,false);

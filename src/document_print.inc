@@ -146,9 +146,90 @@ static Str textString(S word) {
     return result;
 }
 #include "document_cff.inc"
+// ISO 32000-1, 7.6. Standard security handler V=2, R=3. Only the
+// ordinary reader's empty user password is supported. No owner access,
+// password prompts, editing, exporting or changes to document permissions.
+struct ReadAccess {
+    Bytes key;
+    static Bytes digest(B input) {
+        ChecksumStream sums;
+        sums.update(input);
+        auto md = sums.digest().md5;
+        Bytes result(16);
+        for (size_t i=0; i<16; ++i)
+            result[i]=uint8_t(hex(md[2*i])*16+hex(md[2*i+1]));
+        return result;
+    }
+    static void transform(Bytes &v, B k) {
+        check(k.size()==16);
+        std::array<uint8_t,256> state;
+        std::iota(state.begin(),state.end(),0);
+        U j=0;
+        for (U i=0; i<256; ++i) {
+            j=(j+state[i]+k[i%16])&255;
+            std::swap(state[i],state[j]);
+        }
+        U i=0;
+        j=0;
+        for (auto &b:v) {
+            i=(i+1)&255;
+            j=(j+state[i])&255;
+            std::swap(state[i],state[j]);
+            b^=state[(state[i]+state[j])&255];
+        }
+    }
+    void authenticate(S d,S identifier) {
+        check(fieldOf(d,"/Filter")=="/Standard" && fieldOf(d,"/V")=="2" &&
+              fieldOf(d,"/R")=="3" && fieldOf(d,"/Length")=="128" && fieldOf(d,"/CF").empty());
+        auto owner=textString(fieldOf(d,"/O")), user=textString(fieldOf(d,"/U"));
+        auto id=textString(identifier);
+        auto permission=fieldOf(d,"/P");
+        check(owner.size()==32 && user.size()==32 && !id.empty() && id.size()<=128 && !permission.empty());
+        int32_t flags{};
+        auto parse=std::from_chars(permission.data(),permission.data()+permission.size(),flags);
+        check(parse.ec==std::errc() && parse.ptr==permission.data()+permission.size());
+        static constexpr uint8_t padding[]{
+            0x28,0xbf,0x4e,0x5e,0x4e,0x75,0x8a,0x41,0x64,0,0x4e,0x56,0xff,0xfa,1,8,
+            0x2e,0x2e,0,0xb6,0xd0,0x68,0x3e,0x80,0x2f,0xc,0xa9,0xfe,0x64,0x53,0x69,0x7a};
+        Bytes input(std::begin(padding),std::end(padding));
+        input.insert(input.end(),owner.begin(),owner.end());
+        for (U i=0;i<4;++i) input.push_back(uint8_t(U(flags)>>(8*i)));
+        input.insert(input.end(),id.begin(),id.end());
+        auto candidate=digest(input);
+        for (U i=0;i<50;++i) candidate=digest(candidate);
+        input.resize(32);
+        input.insert(input.end(),id.begin(),id.end());
+        auto expected=digest(input);
+        for (U i=0;i<20;++i) {
+            auto round=candidate;
+            for (auto &x:round) x^=uint8_t(i);
+            transform(expected,round);
+        }
+        U mismatch=0;
+        for (size_t i=0;i<16;++i) mismatch|=expected[i]^uint8_t(user[i]);
+        check(!mismatch);
+        key=std::move(candidate);
+    }
+    void read(Bytes &stream,U number,U generation) const {
+        auto data=key;
+        for (U i=0;i<3;++i) data.push_back(uint8_t(number>>(8*i)));
+        data.push_back(uint8_t(generation));
+        data.push_back(uint8_t(generation>>8));
+        transform(stream,digest(data));
+    }
+};
 struct Object {
     S dict;
     B stream;
+    U number{},generation{};
+    const ReadAccess *reader{};
+    B plain(Bytes &buffer) const {
+        if (!reader || stream.empty())
+            return stream;
+        buffer.assign(stream.begin(),stream.end());
+        reader->read(buffer,number,generation);
+        return buffer;
+    }
 };
 struct Sheet {
     S resources{}, body{}, annotations{};
@@ -156,6 +237,7 @@ struct Sheet {
     U turn = 0;
 };
 struct File {
+    ReadAccess reader;
     std::map<U, Object> objects;
     std::vector<Bytes> storage;
     std::vector<Sheet> pages;
@@ -210,10 +292,14 @@ struct File {
             filters = array(filters);
         charge(budget, o.dict.size());
         charge(budget, o.stream.size());
-        if (filters.empty())
-            return {o.stream.begin(), o.stream.end()};
+        Bytes buffer;
+        B src = o.plain(buffer);
+        if (filters.empty()) {
+            if (o.reader)
+                return buffer;
+            return {src.begin(),src.end()};
+        }
         Bytes storage;
-        B src = o.stream;
         for (U depth = 0;; depth++) {
             auto filter = token(filters);
             if (filter.empty())
@@ -233,7 +319,7 @@ struct File {
                 next.push_back(uint8_t(byte));
             };
             if (filter == "/FlateDecode" || filter == "/Fl")
-                next = deflate::inflate_zlib_bounded(src, limit);
+                next = deflate::inflate_pdf_stream(src, limit);
             else if (filter == "/ASCIIHexDecode" || filter == "/AHx") {
                 int hi = -1;
                 for (char c : view(src)) {
@@ -309,7 +395,19 @@ struct File {
         return storage;
     }
     explicit File(S s) {
-        check(s.find("/Encrypt") == S::npos);
+        S security, identifier;
+        if (auto encryption=s.find("/Encrypt"); encryption!=S::npos) {
+            // A linearized PDF can carry the document ID only in its
+            // first trailer. Require a complete standard security dictionary.
+            auto pos=s.rfind("trailer",encryption);
+            check(pos!=S::npos);
+            auto tail=s.substr(pos+7);
+            auto trailer=token(tail);
+            security=fieldOf(trailer,"/Encrypt");
+            auto ids=array(fieldOf(trailer,"/ID"));
+            identifier=token(ids);
+            check(ref(security) && !identifier.empty());
+        }
         std::vector<U> packed;
         std::map<U, B> indirect;
         while (!s.empty()) {
@@ -323,7 +421,7 @@ struct File {
             trim(a);
             if (!id || a.empty() || !digit(a[0]))
                 continue;
-            token(a);
+            auto generation=integer(token(a));
             trim(a);
             if (!a.starts_with("obj") || a.size() < 4 || !delimiter(a[3]))
                 continue;
@@ -331,7 +429,7 @@ struct File {
             auto t = token(a);
             check(t.size() <= 8u << 20 && objects.size() < 65536);
             trim(a);
-            Object o{t, {}};
+            Object o{t, {},id,generation};
             if (a.starts_with("stream")) {
                 a.remove_prefix(6);
                 if (a.starts_with('\r'))
@@ -373,6 +471,14 @@ struct File {
                 if (suffix.empty() || suffix == "\r" || suffix == "\n" || suffix == "\r\n")
                     obj.stream = raw.first(count);
             }
+        }
+        if (!security.empty()) {
+            reader.authenticate(get(security),identifier);
+            // Defer stream reads until the page actually uses the object.
+            // XRef streams and the security dictionary are always plaintext.
+            for (auto &[id,o] : objects)
+                if (id!=ref(security) && !o.stream.empty() && fieldOf(o.dict,"/Type")!="/XRef")
+                    o.reader=&reader;
         }
         for (U id : packed) {
             auto o = objects.at(id);
@@ -548,7 +654,9 @@ struct Paint {
         auto [it, fresh] = compact.try_emplace(std::pair{cff, fieldOf(font, "/Encoding")});
         if (fresh && compact.size() <= 32) {
             auto diff = array(lookup(lookup(font, "/Encoding"), "/Differences"));
-            it->second = std::make_shared<CompactFont>(File::data(o, budget), diff);
+            auto encoding = lookup(font, "/Encoding");
+            bool winAnsi = encoding=="/WinAnsiEncoding" || fieldOf(encoding,"/BaseEncoding")=="/WinAnsiEncoding";
+            it->second = std::make_shared<CompactFont>(File::data(o, budget), diff, winAnsi);
         }
         return it->second && draw(cff, *it->second);
     }
@@ -575,22 +683,24 @@ struct Paint {
             dimensions(w, h);
             auto filter = fieldOf(obj.dict, "/Filter");
             Image im;
+            Bytes buffer;
             if (filter.find("/DCT") != S::npos) {
                 Bytes unpacked;
-                B jpeg = obj.stream;
+                B jpeg;
                 if (filter.starts_with('[')) {
                     unpacked = File::data(obj, budget, true);
                     jpeg = unpacked;
-                }
+                } else jpeg = obj.plain(buffer);
                 auto size = rasterSize(jpeg);
                 check(size.first == w && size.second == h);
                 charge(budget, size_t(w) * h);
                 im = raster(jpeg, page.edge);
             } else if (filter == "/JPXDecode") {
-                auto size = j2k_size(obj.stream);
+                auto encoded = obj.plain(buffer);
+                auto size = j2k_size(encoded);
                 check(size.first == w && size.second == h);
                 charge(budget, size_t(w) * h);
-                im = decode_j2k(obj.stream, page.edge);
+                im = decode_j2k(encoded, page.edge);
             } else {
                 auto cs = file->get(fieldOf(obj.dict, "/ColorSpace"));
                 auto bits = integer(fieldOf(obj.dict, "/BitsPerComponent"));
@@ -610,7 +720,7 @@ struct Paint {
                     auto decode = values(array(fieldOf(obj.dict, "/Decode")));
                     if (decode.size() == 2 && decode[0] > decode[1])
                         reverse = !reverse;
-                    auto pix = fax ? decode_tiff_fax(obj.stream, w, h, 4, 0, 1) : File::data(obj, budget);
+                    auto pix = fax ? decode_tiff_fax(obj.plain(buffer), w, h, 4, 0, 1, true) : File::data(obj, budget);
                     size_t stride = (w + 7) / 8;
                     check(pix.size() >= stride * h);
                     charge(budget, size_t(w) * h);
@@ -655,7 +765,49 @@ struct Paint {
                 };
                 cs = components(cs);
                 auto indexed = array(cs);
-                if (token(indexed) == "/Indexed") {
+                auto kind = token(indexed);
+                if (kind == "/Separation") {
+                    // A single tint code indexes an interpolated sampled
+                    // function. Build the RGB lookup once per image.
+                    token(indexed);
+                    auto base = file->get(value(indexed));
+                    auto fn = ref(value(indexed));
+                    if (base != "/DeviceCMYK" || !file->objects.contains(fn))
+                        return;
+                    const auto &function = file->objects.at(fn);
+                    auto d = function.dict;
+                    auto length = integer(array(fieldOf(d, "/Size")));
+                    if (fieldOf(d, "/FunctionType") != "0" || fieldOf(d, "/BitsPerSample") != "8" ||
+                        length < 2 || length > 4096 || num(fieldOf(d, "/Order"), 1) != 1)
+                        return;
+                    const std::vector<double> unit{0,1,0,1,0,1,0,1};
+                    auto decode = values(array(fieldOf(d, "/Decode")));
+                    auto encode = values(array(fieldOf(d, "/Encode")));
+                    auto map = values(array(fieldOf(obj.dict, "/Decode")));
+                    if (values(array(fieldOf(d, "/Domain"))) != std::vector<double>{0,1} ||
+                        values(array(fieldOf(d, "/Range"))) != unit || (!decode.empty() && decode != unit) ||
+                        (!encode.empty() && encode != std::vector<double>{0,double(length-1)}) ||
+                        (!map.empty() && map != std::vector<double>{0,1} && map != std::vector<double>{1,0}))
+                        return;
+                    auto samples = File::data(function, budget);
+                    check(samples.size() == 4 * length);
+                    std::array<std::array<uint8_t,4>,256> colors;
+                    for (U i = 0; i < 256; ++i) {
+                        U x = (map.empty() || !map[0] ? i : 255-i) * (length-1);
+                        U a = x/255, b = std::min(a+1,length-1), f = x%255;
+                        auto ink = [&](U c) {
+                            return (samples[4*a+c]*(255-f) + samples[4*b+c]*f + 127)/255;
+                        };
+                        for (U j=0; j<3; ++j)
+                            colors[i][j] = uint8_t(((255-ink(2-j))*(255-ink(3))+127)/255);
+                        colors[i][3] = 255;
+                    }
+                    auto pix = File::data(obj, budget);
+                    check(pix.size() == size_t(w)*h);
+                    im = {w, h, Bytes(4*pix.size())};
+                    for (size_t i=0; i<pix.size(); ++i)
+                        std::memcpy(im.pixels.data()+4*i, colors[pix[i]].data(), 4);
+                } else if (kind == "/Indexed") {
                     auto base = components(file->get(value(indexed)));
                     auto last = integer(token(indexed));
                     check(last <= 255);
@@ -685,8 +837,21 @@ struct Paint {
                     U n = cs == "/DeviceRGB" ? 3 : cs == "/DeviceGray" ? 1 : cs == "/DeviceCMYK" ? 4 : 0;
                     if (!n)
                         return;
-                    auto pix = File::data(obj, budget);
-                    check(pix.size() == size_t(w) * h * n);
+                    // Unfiltered scans can be tens of megabytes. Use a view
+                    // and validate the optional EOL counted in /Length.
+                    B pix;
+                    if (filter.empty()) {
+                        charge(budget,obj.stream.size());
+                        pix = obj.plain(buffer);
+                        size_t length = size_t(w)*h*n;
+                        check(pix.size() >= length);
+                        auto end = view(pix.subspan(length));
+                        check(end.empty() || end=="\n" || end=="\r" || end=="\r\n");
+                    } else {
+                        buffer = File::data(obj,budget);
+                        pix = buffer;
+                        check(pix.size() == size_t(w) * h * n);
+                    }
                     im = {w, h, Bytes(size_t(w) * h * 4, 255)};
                     for (size_t i = 0; i < size_t(w) * h; i++)
                         for (U j = 0; j < 3; j++) {
@@ -1050,7 +1215,8 @@ static void appearances(Paint &painter, const Sheet &sheet) {
 }
 static Scene pdf(S data) {
     auto file = std::make_shared<File>(data);
-    S label = data.find("Adobe Illustrator") != S::npos ? "AI" : "PDF";
+    // A multi-page book may include illustrations created with Illustrator.
+    S label = file->pages.size()==1 && data.find("Adobe Illustrator") != S::npos ? "AI" : "PDF";
     Scene scene{geometry(label, file->pages[0])};
     scene.pages = U(file->pages.size());
     scene.preview = true;
@@ -1075,6 +1241,10 @@ static Scene pdf(S data) {
             buffer += view(v);
             buffer += ' ';
         }
+        // A genuinely empty sheet is a valid page. A failed drawing
+        // operation must still fail instead of returning a blank success.
+        if (buffer.find_first_not_of(" \t\r\n\f") == Str::npos)
+            out.painted = true;
         p.paint(buffer, sheet.resources, initial(sheet));
         if (detailed && !sheet.annotations.empty())
             appearances(p, sheet);
