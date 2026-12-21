@@ -380,6 +380,13 @@ Scene parse_scene(SceneBytes b) {
             return lottie(*xml, "TGS");
         require(xml->front() != 31);
         Scene s{read_svg(*xml, nullptr, 0)};
+        s.prepare=[xml](unsigned,unsigned edge,std::shared_ptr<SvgPage>* selected){
+            auto page=std::make_shared<SvgPage>();
+            page->markup.assign(reinterpret_cast<const char*>(xml->data()),xml->size());
+            auto result=page->draw(edge);
+            if(selected)*selected=std::move(page);
+            return result;
+        };
         s.draw = [xml](unsigned i, unsigned edge) {
             Image im;
             read_svg(*xml, &im, edge, uint64_t(i) * 40);
@@ -436,12 +443,13 @@ ScenePlayback::ScenePlayback(SceneBytes data) {
 }
 ScenePlayback::ScenePlayback(std::vector<std::uint8_t>&& data):source_(std::move(data)){
     scene_=parse_scene(source_);
-    image_=scene_.draw(0,0);
+    image_ = scene_.prepare && scene_.frames==1 ? scene_.prepare(0,0,&prepared_) : scene_.draw(0,0);
     done_=scene_.frames==1;
-    if(done_&&scene_.pages==1)scene_.draw={};
+    if(done_&&scene_.pages==1){ scene_.draw={}; scene_.prepare={}; }
 }
-Image ScenePlayback::page(unsigned i) const{
+Image ScenePlayback::page(unsigned i,std::shared_ptr<SvgPage>* prepared) const{
     scene::require(scene_.pages>1&&i<scene_.pages);
+    if(prepared&&scene_.prepare)return scene_.prepare(i,0,prepared);
     return scene_.draw(i,0);
 }
 bool ScenePlayback::advance() {

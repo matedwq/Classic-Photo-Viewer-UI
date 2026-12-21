@@ -1,4 +1,5 @@
 #include "scene.hpp"
+#include "viewport.hpp"
 #include "scientific_pair.hpp"
 #include "pixel_ops.hpp"
 #include "avif_playback.hpp"
@@ -80,17 +81,52 @@ bool alphaDisplayFull=false;
 void resetAlphaDisplay() noexcept{std::vector<std::uint8_t>().swap(alphaDisplay);}
 std::wstring current;
 std::optional<cpv::FileSnapshot> currentSnapshot;
+cpv::viewport::Queue detailQueue;
+std::uint64_t detailEpoch = 0;
+bool detailActive = false;
+void resetDetail() {
+    ++detailEpoch;
+    detailQueue.clear();
+    detailActive = false;
+}
 struct TiffDocument {
     std::vector<cpv::TiffPage> pages;
     std::unique_ptr<cpv::ScenePlayback> book;
-    std::size_t count() const {return book?book->pages():pages.size();}
+    std::size_t count() const { return book ? book->pages() : pages.size(); }
     std::size_t index{};
-    unsigned width{},height{},turns{};
-    cpv::Image detail;
-    cpv::TiffRegion cached{};
+    unsigned width{}, height{}, turns{};
+    std::shared_ptr<cpv::SvgPage> vector;
+    std::shared_ptr<const cpv::Image> scan;
+    void retainScan(cpv::Image &raster) {
+        // DjVu masks and IW44 backgrounds are decoded once at native
+        // resolution. Keep a compact overview for immediate wheel feedback.
+        const auto w = raster.width, h = raster.height;
+        if (std::max(w, h) <= 2048)
+            return;
+        unsigned stride = (std::max(w, h) + 2047) / 2048;
+        unsigned cols = (w + stride - 1) / stride, rows = (h + stride - 1) / stride;
+        cpv::Image overview{cols, rows, std::vector<std::uint8_t>(4ull * cols * rows, 255)};
+        for (unsigned y = 0; y < rows; ++y)
+            for (unsigned x = 0; x < cols; ++x) {
+                unsigned sum[3]{}, n = 0;
+                for (unsigned j = y * stride; j < std::min(h, (y + 1) * stride); ++j)
+                    for (unsigned i = x * stride; i < std::min(w, (x + 1) * stride); ++i) {
+                        auto p = raster.pixels.data() + 4ull * (j * w + i);
+                        for (unsigned k = 0; k < 3; ++k)
+                            sum[k] += p[k];
+                        ++n;
+                    }
+                for (unsigned k = 0; k < 3; ++k)
+                    overview.pixels[4ull * (y * cols + x) + k] = std::uint8_t((sum[k] + n / 2) / n);
+            }
+        scan = std::make_shared<cpv::Image>(std::move(raster));
+        width = w;
+        height = h;
+        raster = std::move(overview);
+    }
     bool reduced() const {return width&&(width!=image.width||height!=image.height);}
     void select(std::size_t page){
-        index=page;turns=0;detail={};cached={};
+        index=page;turns=0;
         auto main=pages.at(index).full;
         width=main.orientation>=5?main.height:main.width;
         height=main.orientation>=5?main.width:main.height;
@@ -108,12 +144,14 @@ TiffDocument document;
 unsigned viewWidth(){return document.width?document.width:image.width;}
 unsigned viewHeight(){return document.height?document.height:image.height;}
 struct TiffFile {
+    std::stop_token stop;
     std::mutex positionLock;
     cpv::detail::ReadHandle handle;
     cpv::FileSnapshot snapshot;
     explicit TiffFile(const std::filesystem::path& path):handle(path),snapshot(cpv::detail::file_snapshot(handle.value)){}
     static void read(void* p,std::uint64_t offset,std::span<std::uint8_t> bytes){
         const std::lock_guard lock(static_cast<TiffFile*>(p)->positionLock);
+        if(static_cast<TiffFile*>(p)->stop.stop_requested())throw std::runtime_error("Cancelled");
         auto h=static_cast<TiffFile*>(p)->handle.value;
         LARGE_INTEGER position{};position.QuadPart=static_cast<LONGLONG>(offset);
         DWORD n=0;
@@ -574,7 +612,7 @@ bool showGraphic(HWND hwnd,std::size_t index){
     try{
         auto next=cpv::controls::preview(index);
         auto title=L"Vector graphics preview #"+std::to_wstring(index)+L" ("+std::to_wstring(next.width)+L"x"+std::to_wstring(next.height)+L") - "+app;
-        clearAnimation(hwnd);resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);openError=false;gifDetailsOnly=false;failedPath.clear();document={};graphicsPreview=true;graphicIndex=index;current.clear();currentSnapshot.reset();resetView();
+        clearAnimation(hwnd);resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);openError=false;gifDetailsOnly=false;failedPath.clear();resetDetail();document={};graphicsPreview=true;graphicIndex=index;current.clear();currentSnapshot.reset();resetView();
         SetWindowTextW(hwnd,title.c_str());refreshButtons();InvalidateRect(hwnd,nullptr,FALSE);return true;
     }catch(...){MessageBoxW(hwnd,L"Cannot decode embedded graphic.",app,MB_OK|MB_ICONWARNING);return false;}
 }
@@ -731,6 +769,8 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 if(!scene.finished())pending=std::make_unique<ViewerPlayback>(std::move(scene));
                 if(pending)next=pending->image();else {
                     next=scene.take_still();
+                    nextDocument.vector=scene.take_page();
+                    if(scene.scan())nextDocument.retainScan(next);
                     if(scene.pages()>1)nextDocument.book=std::make_unique<cpv::ScenePlayback>(std::move(scene));
                 }
             }else if(cpv::has_svg_signature(data)){
@@ -739,6 +779,9 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 if(active){
                     pending=std::make_unique<ViewerPlayback>(cpv::SvgPlayback(data,std::move(next)));
                     next=pending->image();
+                }else{
+                    nextDocument.vector=std::make_shared<cpv::SvgPage>();
+                    nextDocument.vector->markup.assign(reinterpret_cast<const char*>(data.data()),data.size());
                 }
             }else if(avif==cpv::AvifKind::sequence){
                 try{pending=std::make_unique<ViewerPlayback>(cpv::AvifPlayback(data));}
@@ -796,7 +839,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
         if(detailsOnly)stopSlide(hwnd);
         resetAlphaDisplay();image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);currentSnapshot=nextSnapshot;
         hdrView=std::move(nextHdr);refreshHDR(hwnd);
-        document=std::move(nextDocument);originalDisplayWidth=viewWidth();originalDisplayHeight=viewHeight();resetView();
+        resetDetail();document=std::move(nextDocument);originalDisplayWidth=viewWidth();originalDisplayHeight=viewHeight();resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
         graphicsPreview=false;closeZoomPopup();
 #endif
@@ -810,7 +853,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
         if(!quiet){
             stopSlide(hwnd);clearAnimation(hwnd);cancelDrag(hwnd);resetAlphaDisplay();resetView();
             hdrView={};refreshHDR(hwnd);
-            current.clear();currentSnapshot.reset();document={};image={};imageHasAlpha=false;
+            current.clear();currentSnapshot.reset();resetDetail();document={};image={};imageHasAlpha=false;
             originalDisplayWidth=originalDisplayHeight=0;openError=true;gifDetailsOnly=false;
             try{failedPath=path;}catch(...){failedPath.clear();}
 #ifdef CPV_EMBEDDED_GRAPHICS
@@ -896,10 +939,17 @@ void changePage(HWND hwnd,bool forward){
         auto index=forward?document.index+1:document.index-1;
         TiffFile file(current);
         file.verify(current,*currentSnapshot);
-        auto next=document.book?document.book->page(static_cast<unsigned>(index)):cpv::tiff_overview(file.input(),document.pages[index]);
+        std::shared_ptr<cpv::SvgPage> prepared;
+        auto next=document.book?document.book->page(static_cast<unsigned>(index),&prepared):cpv::tiff_overview(file.input(),document.pages[index]);
         file.verify(current,*currentSnapshot);
         stopSlide(hwnd);resetAlphaDisplay();resetView();
-        if(document.book)document.index=index;else document.select(index);
+        if(document.book){
+            TiffDocument pending;
+            if(document.book->scan())pending.retainScan(next);
+            document.scan=std::move(pending.scan);document.width=pending.width;document.height=pending.height;
+            document.index=index;document.turns=0;document.vector=std::move(prepared);
+        }else document.select(index);
+        resetDetail();
         image=std::move(next);imageHasAlpha=hasTransparency(image);
         originalDisplayWidth=viewWidth();originalDisplayHeight=viewHeight();
         auto title=std::filesystem::path(current).filename().wstring()+document.label()+L" - "+app;
@@ -953,9 +1003,9 @@ void rotate(HWND hwnd,bool clockwise) {
             auto to=(std::size_t(ny)*out.width+nx)*4;
             std::copy_n(image.pixels.data()+from,4,out.pixels.data()+to);
         }
-        if(document.width){
+        if(document.width||document.vector){
             document.turns=(document.turns+(clockwise?1u:3u))%4;
-            std::swap(document.width,document.height);document.detail={};
+            std::swap(document.width,document.height);
         }
         resetAlphaDisplay();image=std::move(out);if(animation)animationTurns=(animationTurns+(clockwise?1u:3u))%4;resetView();
 #ifdef CPV_EMBEDDED_GRAPHICS
@@ -1022,67 +1072,49 @@ void drawPlaceholder(HDC dc,RECT view){
     }
     RestoreDC(dc,saved);if(font)DeleteObject(font);
 }
-// Retain the overview while panning. Fetch only the visible detail, with
-// a small margin so repeated paints and small drag steps reuse the raster.
-bool drawDetail(HDC dc,RECT view,cpv::zoom_model::Rect photo){
-    if(!document.reduced()||!currentSnapshot)return false;
-    const int pw=photo.right-photo.left,ph=photo.bottom-photo.top;
-    if(pw<=int(image.width)&&ph<=int(image.height))return false;
-    auto w=document.width,h=document.height;
-    auto bounds=[](int origin,int extent,int window,unsigned size){
-        auto at=[&](double n){return std::clamp((n-origin)*size/extent,0.,double(size));};
-        return std::pair{unsigned(at(0)),unsigned(std::ceil(at(window)))};
-    };
-    auto [x,x1]=bounds(photo.left,pw,view.right,w);
-    auto [y,y1]=bounds(photo.top,ph,view.bottom,h);
-    if(x>=x1||y>=y1)return false;
-    auto& area=document.cached;
-    auto& im=document.detail;
-    if(!im.width||x<area.x||y<area.y||x1>area.x+area.width||y1>area.y+area.height||
-       (im.width<area.width&&double(im.width)*w<double(pw)*area.width)){
-        x=x>128?x-128:0;y=y>128?y-128:0;
-        cpv::TiffRegion box{x,y,std::min(w,x1+128)-x,std::min(h,y1+128)-y};
-        auto read=box;
-        for(unsigned k=0;k<document.turns;++k){
-            read={read.y,w-read.x-read.width,read.height,read.width};
-            std::swap(w,h);
-        }
-        if(std::uint64_t(read.width)*read.height>16ull*1024*1024){
-            const double factor=std::min(1.,std::max(double(pw)/document.width,double(ph)/document.height));
-            read.targetWidth=unsigned(std::ceil(read.width*factor));
-            read.targetHeight=unsigned(std::ceil(read.height*factor));
-            if(std::uint64_t(read.targetWidth)*read.targetHeight>4194304){
-                read.targetWidth=read.targetHeight=0;
+#include "viewer_detail.inc"
+void paintPhoto(HWND hwnd, HDC dc, RECT view, cpv::zoom_model::Rect photo) {
+    const int w = photo.right - photo.left, h = photo.bottom - photo.top;
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = static_cast<LONG>(image.width);
+    bi.bmiHeader.biHeight = -static_cast<LONG>(image.height);
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    int saved = SaveDC(dc);
+    IntersectClipRect(dc, 0, 0, view.right, view.bottom);
+    const bool refine =
+        (document.vector || document.scan || document.reduced()) && w > int(image.width) && h > int(image.height);
+    SetStretchBltMode(dc, refine ? COLORONCOLOR : HALFTONE);
+    SetBrushOrgEx(dc, 0, 0, nullptr);
+    const auto *display = image.pixels.data();
+    if (imageHasAlpha) {
+        try {
+            if (alphaDisplay.empty() || alphaDisplayFull != full) {
+                alphaDisplay.resize(image.pixels.size());
+                cpv::pixel_ops::convert(image.pixels.data(), alphaDisplay.data(), image.pixels.size() / 4,
+                                        full ? cpv::pixel_ops::Op::black_canvas : cpv::pixel_ops::Op::white_canvas);
+                alphaDisplayFull = full;
             }
+            display = alphaDisplay.data();
+        } catch (...) {
+            resetAlphaDisplay();
+            if (saved)
+                RestoreDC(dc, saved);
+            return;
         }
-        TiffFile file(current);
-        file.verify(current,*currentSnapshot);
-        auto next=cpv::decode_tiff_region(file.input(),document.pages[document.index].full.offset,read);
-        file.verify(current,*currentSnapshot);
-        for(unsigned k=0;k<document.turns;++k){
-            cpv::Image turned{next.height,next.width,std::vector<std::uint8_t>(next.pixels.size())};
-            for(unsigned j=0;j<next.height;++j)for(unsigned i=0;i<next.width;++i)
-                std::memcpy(turned.pixels.data()+4*(std::size_t(i)*next.height+next.height-1-j),
-                            next.pixels.data()+4*(std::size_t(j)*next.width+i),4);
-            next=std::move(turned);
-        }
-        im=std::move(next);area=box;
     }
-    auto dx=[&](unsigned n){return photo.left+int(std::lround(double(n)*pw/document.width));};
-    auto dy=[&](unsigned n){return photo.top+int(std::lround(double(n)*ph/document.height));};
-    BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
-    bi.bmiHeader.biWidth=LONG(im.width);bi.bmiHeader.biHeight=-LONG(im.height);
-    bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
-    std::vector<std::uint8_t> composite;
-    if(hasTransparency(im)){
-        composite.resize(im.pixels.size());
-        cpv::pixel_ops::convert(im.pixels.data(),composite.data(),im.pixels.size()/4,
-            full?cpv::pixel_ops::Op::black_canvas:cpv::pixel_ops::Op::white_canvas);
+    StretchDIBits(dc, photo.left, photo.top, w, h, 0, 0, image.width, image.height, display, &bi, DIB_RGB_COLORS,
+                  SRCCOPY);
+    try {
+        drawDetail(hwnd, dc, view, photo);
+    } catch (const std::exception &) { /* Keep the complete overview. */
     }
-    StretchDIBits(dc,dx(area.x),dy(area.y),dx(area.x+area.width)-dx(area.x),dy(area.y+area.height)-dy(area.y),
-                  0,0,im.width,im.height,composite.empty()?im.pixels.data():composite.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
-    return true;
+    if (saved)
+        RestoreDC(dc, saved);
 }
+
 void paintClient(HWND hwnd,HDC dc){
         RECT r{}; GetClientRect(hwnd,&r); RECT view=viewRect(hwnd);
         HBRUSH bg=CreateSolidBrush(full?RGB(0,0,0):RGB(238,243,249));FillRect(dc,&view,bg);DeleteObject(bg);
@@ -1096,27 +1128,7 @@ void paintClient(HWND hwnd,HDC dc){
         if(!RectVisible(dc,&view))return;
         if(image.width && view.bottom>0) {
             const auto photo=photoRect(hwnd);
-            const int w=photo.right-photo.left,h=photo.bottom-photo.top;
-            BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=static_cast<LONG>(image.width);
-            bi.bmiHeader.biHeight=-static_cast<LONG>(image.height);bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
-            int saved=SaveDC(dc);IntersectClipRect(dc,0,0,view.right,view.bottom);
-            SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
-            try{if(drawDetail(dc,view,photo)){if(saved)RestoreDC(dc,saved);return;}}
-            catch(const std::exception&){/* Preserve the overview if the file changed. */}
-            const auto* display=image.pixels.data();
-            if(imageHasAlpha){
-                try{
-                    if(alphaDisplay.empty()||alphaDisplayFull!=full){
-                        alphaDisplay.resize(image.pixels.size());
-                        cpv::pixel_ops::convert(image.pixels.data(),alphaDisplay.data(),image.pixels.size()/4,
-                            full?cpv::pixel_ops::Op::black_canvas:cpv::pixel_ops::Op::white_canvas);
-                        alphaDisplayFull=full;
-                    }
-                    display=alphaDisplay.data();
-                }catch(...){resetAlphaDisplay();if(saved)RestoreDC(dc,saved);return;}
-            }
-            StretchDIBits(dc,photo.left,photo.top,w,h,0,0,image.width,image.height,display,&bi,DIB_RGB_COLORS,SRCCOPY);
-            if(saved) RestoreDC(dc,saved);
+            paintPhoto(hwnd,dc,view,photo);
         } else if(!paintingStartup)drawPlaceholder(dc,view);
         return;
     }
@@ -1375,6 +1387,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 #endif
         SetFocus(hwnd);return 0;
     case WM_CLOSE:if(inspectionActive)return 0;return DefWindowProcW(hwnd,msg,wp,lp);
+    case detailReady:if(detailActive)invalidateView(hwnd);return 0;
     case WM_ERASEBKGND:return 1; // WM_PAINT supplies the complete background and image together.
     case WM_PAINT: {
         PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);
@@ -1387,7 +1400,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         closeZoomPopup();
         if(tooltipWindow){DestroyWindow(tooltipWindow);tooltipWindow=nullptr;}
 #endif
-        clientBackBuffer.reset();resetAlphaDisplay();clearAnimation(hwnd);stopSlide(hwnd);if(savedMenu&&savedMenu!=GetMenu(hwnd))DestroyMenu(savedMenu);PostQuitMessage(0);return 0;
+        resetDetail();clientBackBuffer.reset();resetAlphaDisplay();clearAnimation(hwnd);stopSlide(hwnd);if(savedMenu&&savedMenu!=GetMenu(hwnd))DestroyMenu(savedMenu);PostQuitMessage(0);return 0;
     default:return DefWindowProcW(hwnd,msg,wp,lp);
     }
 }
@@ -1501,10 +1514,92 @@ bool verifyUiContract(HWND hwnd,std::ostream& log){
     for(unsigned i=0;i<7;++i){
         if(GetDlgCtrlID(buttons[i])!=ids[i]||!checkTip(i,labels[i])){log<<"UI contract: tooltip text or control ID mismatch at "<<i<<"\n";return false;}
     }
-    zoom=1;refreshButtons();if(!checkTip(1,L"Fit to window"))return false;
-    resetView();refreshButtons();if(!checkTip(1,L"Actual size"))return false;
-    log<<"UI contract: File/View/Update/About 4/4, allowed menu commands 7/7, toolbar 7/7, English tooltips 8/8 PASS\n";
+    zoom = 1;
+    refreshButtons();
+    if (!checkTip(1, L"Fit to window"))
+        return false;
+    resetView();
+    refreshButtons();
+    if (!checkTip(1, L"Actual size"))
+        return false;
+    log << "UI contract: File/View/Update/About 4/4, allowed menu commands 7/7, toolbar 7/7, English tooltips 8/8 "
+           "PASS\n";
     return true;
+}
+// Production compositing path into two offscreen Windows DIBs. This times
+// submission and blitting, not a monitor's vsync or physical input latency.
+bool verifyDocumentZoom(HWND hwnd, const fs::path &fixture, std::ostream &log) {
+    const std::string bytes = R"(%PDF-1.5
+1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R]/MediaBox[0 0 256 144]>>endobj
+3 0 obj <</Type/Page/Contents 4 0 R>>endobj
+4 0 obj <<>>stream
+1 0 0 rg 0 0 256 144 re f 0 0 1 rg 127.9375 0 0.125 144 re f
+endstream
+endobj
+%%EOF)";
+    cpv::ScenePlayback page(std::vector<std::uint8_t>(bytes.begin(), bytes.end()));
+    auto commands = page.take_page();
+    if (!commands || !currentSnapshot)
+        return false;
+    resetDetail();
+    document = {};
+    image = page.take_still();
+    imageHasAlpha = false;
+    LARGE_INTEGER freq{};
+    QueryPerformanceFrequency(&freq);
+    auto now = [&] {
+        LARGE_INTEGER t{};
+        QueryPerformanceCounter(&t);
+        return t.QuadPart * 1000. / freq.QuadPart;
+    };
+    for (int width : {1920, 3840}) {
+        const int height = width * 9 / 16;
+        Surface buffer(width, height), screen(width, height);
+        RECT view{0, 0, width, height};
+        auto render = [&](int scale) {
+            int x = width / 2, y = height / 2;
+            paintPhoto(hwnd, buffer.dc, view, {x - 256 * scale, y - 144 * scale, x + 256 * scale, y + 144 * scale});
+            BitBlt(screen.dc, 0, 0, width, height, buffer.dc, 0, 0, SRCCOPY);
+            GdiFlush();
+            auto sample = screen.pixels + 4 * (y * width + width / 4);
+            return sample[2] > 248 && sample[0] < 8 && sample[1] < 8;
+        };
+        for (int detail : {0, 1}) {
+            resetDetail();
+            if (detail)
+                document.vector = commands;
+            else
+                document.vector.reset();
+            std::array<double, 20> times{};
+            for (unsigned i = 0; i < times.size(); ++i) {
+                auto start = now();
+                if (!render(i % 2 ? 13 : 11))
+                    return false;
+                times[i] = now() - start;
+            }
+            std::sort(times.begin(), times.end());
+            log << "PDF DIB width=" << width << " detail=" << detail << " dpi=" << dpi << " p50_ms=" << times[9]
+                << " p95_ms=" << times[18] << std::endl;
+        }
+        resetDetail();
+        auto start = now();
+        bool sharp = false;
+        while (now() - start < 10000) {
+            if (!render(16))
+                return false;
+            auto center = screen.pixels + 4 * ((height / 2) * width + width / 2);
+            if (center[0] > 248 && center[2] < 8) {
+                sharp = true;
+                break;
+            }
+            Sleep(2);
+        }
+        log<<"PDF DIB width="<<width<<" sharp_center_ms="<<now()-start<<" sharp="<<sharp<<std::endl;
+        if(!sharp)return false;
+    }
+    resetDetail();
+    return load(hwnd,fixture.wstring(),true);
 }
 bool verifyBufferedInteraction(HWND hwnd,const fs::path& fixture,std::ostream& log){
     if(!load(hwnd,fixture.wstring(),true))return false;
@@ -2551,6 +2646,7 @@ int visualProbe(HWND hwnd,const fs::path& dir){
            !SetWindowPos(hwnd,nullptr,0,0,initial.right-initial.left,initial.bottom-initial.top,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOMOVE))return 42;
         if(!verifyUiContract(hwnd,log)){log<<"UI contract FAIL\n";return 38;}
         if(!verifyBufferedInteraction(hwnd,fixture,log)){log<<"Buffered interaction FAIL\n";return 43;}
+        if(!verifyDocumentZoom(hwnd,fixture,log)){log<<"PDF viewport FAIL\n";return 46;}
         if(!verifyZoomNavigation(hwnd,dir,fixture,log)){log<<"Zoom/navigation FAIL\n";return 39;}
         if(!verifyAnchoredZoom(hwnd,fixture,log)){log<<"Anchored zoom FAIL\n";return 44;}
         if(!verifyRcZoom(hwnd,dir,fixture,log)){log<<"RC zoom FAIL\n";return 45;}

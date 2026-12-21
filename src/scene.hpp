@@ -6,6 +6,7 @@
 namespace cpv {
 using SceneBytes = std::span<const std::uint8_t>;
 bool scene_signature(SceneBytes) noexcept;
+struct SvgPage;
 struct Scene {
     Image poster(unsigned edge) const;
     ExtraImageInfo info{};
@@ -14,12 +15,14 @@ struct Scene {
     std::function<unsigned(unsigned)> delay;
     bool preview=false;
     unsigned pages=1;
+    std::function<Image(unsigned,unsigned,std::shared_ptr<SvgPage>*)> prepare;
 };
 // Raster frames borrow the caller’s immutable input until the scene is discarded.
 Scene parse_scene(SceneBytes);
 class ScenePlayback {
     std::vector<std::uint8_t> source_;
     Scene scene_;
+    std::shared_ptr<SvgPage> prepared_;
     Image image_;
     unsigned index_{};
     std::uint64_t loops_{};
@@ -29,7 +32,9 @@ class ScenePlayback {
     explicit ScenePlayback(SceneBytes);
     explicit ScenePlayback(std::vector<std::uint8_t>&&);
     unsigned pages() const noexcept { return scene_.pages; }
-    Image page(unsigned i) const;
+    Image page(unsigned i,std::shared_ptr<SvgPage>* prepared=nullptr) const;
+    std::shared_ptr<SvgPage> take_page() {return std::move(prepared_);}
+    bool scan()const noexcept{return scene_.info.format=="DjVu";}
     ScenePlayback(const ScenePlayback&)=delete;
     ScenePlayback& operator=(const ScenePlayback&)=delete;
     ScenePlayback(ScenePlayback&&) noexcept=default;

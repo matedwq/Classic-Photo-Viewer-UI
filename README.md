@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.2.6
+# Classic Photo Viewer UI 0.2.9
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,23 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.2.9
+
+- Combined 0.2.7–0.2.9 update. Zoom with the wheel as before. The viewer keeps
+  the page visible while a worker renders visible detail around the cursor.
+  Panning reuses cached regions, with a 96 MiB cap for completed tiles.
+- Supported PDF, XPS/OXPS, static SVG/SVGZ and AI/EPS/PS previews replay
+  supported paths and text at display resolution. PDF and FixedPage gain
+  embedded TrueType outlines for selected encodings, clipping and opacity.
+- Mixed PDF pages support selected bilevel scans, stencils and image soft
+  masks. Large DjVu scans retain native samples behind the overview. TIFF
+  and BigTIFF can load finer regions from the file in the background.
+- Document previews can omit or approximate unsupported content, including
+  font encodings, effects, compression and arbitrary PostScript. When
+  resource limits prevent refinement the overview can remain visible.
+  Scans cannot gain detail beyond the original. No new file associations,
+  video player, external renderer or background document downloads.
 
 ### Changes in 0.2.6
 
