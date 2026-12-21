@@ -25,7 +25,7 @@ template <unsigned Bits> const Bytes &transfer(bool log) {
 } // namespace
 // SMPTE ST 268 and Kodak Cineon. Select the first complete image element.
 // Film scans use the reference 95/685 code values at 10 bits.
-Image film(B b, ProfessionalInfo &info, bool render, unsigned edge) {
+Image film(B b, ProfessionalInfo &info, bool render, unsigned edge, ProfessionalView view) {
     const bool cin = match(b, "\x80\x2a\x5f\xd7") || match(b, "\xd7\x5f\x2a\x80");
     require(cin || match(b, "SDPX") || match(b, "XPDS"), "Unknown professional image");
     bool le = cin ? b[0] == 0xd7 : b[0] == 'X';
@@ -99,7 +99,8 @@ Image film(B b, ProfessionalInfo &info, bool render, unsigned edge) {
         auto element = u32(808);
         if (element && element != 0xffffffffu)
             offset = element;
-        require(packing <= 2 && (depth == 8 || depth == 10 || depth == 12 || depth == 16), "DPX packing");
+        require(packing <= 2 && (depth == 8 || depth == 10 || depth == 12 || depth == 16 ||
+                (depth == 32 && !packing && !planar && !yuv && b[801] == 2)), "DPX packing");
         log = b[801] == 1 || b[801] == 3;
     }
     geometry(w, h);
@@ -108,7 +109,8 @@ Image film(B b, ProfessionalInfo &info, bool render, unsigned edge) {
         padding = 0;
     Size values = Size(w) * (planar || interleave ? 1 : channels);
     bool packed = (depth == 10 || depth == 12) && !packing;
-    Size bytes = packed        ? 4 * ((values * depth + 31) / 32)
+    Size bytes = depth == 32 ? values * 4
+                 : packed        ? 4 * ((values * depth + 31) / 32)
                  : depth == 10 ? 4 * ((values + 2) / 3)
                  : depth == 8  ? values
                                : 2 * values;
@@ -144,7 +146,57 @@ Image film(B b, ProfessionalInfo &info, bool render, unsigned edge) {
     if (!render)
         return {};
     Grid g(info.width, info.height, edge);
-    unsigned maxCode = (1u << depth) - 1;
+    unsigned maxCode = depth == 32 ? 0u : (1u << depth) - 1;
+    auto read = [&](B line, unsigned i) {
+        if (depth == 8)
+            return unsigned(line[i]);
+        if (packed) {
+            unsigned bit = i * depth, shift = bit % 32;
+            Size start = 4 * (bit / 32);
+            Size q = Size(dword(line, start, le)) << 32;
+            if (shift + depth > 32)
+                q |= dword(line, start + 4, le);
+            return unsigned(q >> (64 - shift - depth)) & maxCode;
+        }
+        if (depth == 10)
+            return (dword(line, 4 * (i / 3), le) >> (20 + (packing == 1 ? 2 : 0) - 10 * (i % 3))) & 1023;
+        return (word(line, 2 * i, le) >> (depth == 12 && packing == 1 ? 4 : 0)) & maxCode;
+    };
+    // Preserve headroom through exposure and scRGB export. The normal
+    // integer SDR path below keeps its original code-to-byte tables.
+    if (depth == 32 || view.linear || view.shoulder || view.exposure != 1) {
+        require(!view.layer && !yuv && (log || b[801] == 2));
+        Display display(g, view);
+        std::vector<float> linear;
+        const auto top = maxCode;
+        if (top) {
+            const double black = std::pow(10., (95. - 685.) / 300.);
+            linear.resize(top + 1);
+            for (unsigned k = 0; k <= top; ++k) {
+                double v = double(k) / top;
+                linear[k] = float(log ? (std::pow(10., (v * 1023. - 685.) / 300.) - black) / (1. - black) : v);
+            }
+        }
+        for (unsigned j = 0; j < g.image.height; ++j)
+            for (unsigned i = 0; i < g.image.width; ++i) {
+                unsigned x = transpose ? g.y(j) : g.x(i), y = transpose ? g.x(i) : g.y(j);
+                if (orientation & (transpose ? 2 : 1)) x = w - 1 - x;
+                if (orientation & (transpose ? 1 : 2)) y = h - 1 - y;
+                auto sample = [&](unsigned c) {
+                    bool alpha = c == 3;
+                    if (alpha && channels < 4) return 1.f;
+                    if (channels == 1) c = 0;
+                    if (abgr) c = 3 - c;
+                    unsigned k = interleave ? x : x * channels + c;
+                    auto row = b.subspan(starts[c] + stride * y, bytes);
+                    if (depth == 32) return std::bit_cast<float>(dword(row, 4 * k, le));
+                    unsigned v = read(row, k);
+                    return alpha ? float(v) / top : linear[v];
+                };
+                display.store(g.at(i,j),sample(0),sample(1),sample(2),sample(3));
+            }
+        return std::move(g.image);
+    }
     const auto &lut = depth == 8    ? transfer<8>(log)
                       : depth == 10 ? transfer<10>(log)
                       : depth == 12 ? transfer<12>(log)
@@ -198,21 +250,6 @@ Image film(B b, ProfessionalInfo &info, bool render, unsigned edge) {
         }
         return std::move(g.image);
     }
-    auto read = [&](B line, unsigned i) {
-        if (depth == 8)
-            return unsigned(line[i]);
-        if (packed) {
-            unsigned bit = i * depth, shift = bit % 32;
-            Size start = 4 * (bit / 32);
-            Size q = Size(dword(line, start, le)) << 32;
-            if (shift + depth > 32)
-                q |= dword(line, start + 4, le);
-            return unsigned(q >> (64 - shift - depth)) & maxCode;
-        }
-        if (depth == 10)
-            return (dword(line, 4 * (i / 3), le) >> (20 + (packing == 1 ? 2 : 0) - 10 * (i % 3))) & 1023;
-        return (word(line, 2 * i, le) >> (depth == 12 && packing == 1 ? 4 : 0)) & maxCode;
-    };
     for (unsigned j = 0; j < g.image.height; ++j)
         for (unsigned i = 0; i < g.image.width; ++i) {
             unsigned x = transpose ? g.y(j) : g.x(i), y = transpose ? g.x(i) : g.y(j);

@@ -163,15 +163,24 @@ void decode(B b, Output &o) {
                     lift53(p + x, ny * 2, w, tmp);
         }
     }
-    o.allocate();
+    OpaqueRows rows(o);
+    rows.start(true);
     auto code = [&](U i, size_t p) {
         int v = planes[i][p];
         U max = (1u << depth) - 1;
         return scale(U(std::clamp((v + (1 << (bw - 1)) + (1 << (bw - depth - 1))) >> (bw - depth), 0, int(max))), max);
     };
-    for (size_t p = 0; p < size_t(w) * h; ++p) {
-        byte red = code(0, p);
-        o.put(p, {c == 3 ? code(2, p) : red, c == 3 ? code(1, p) : red, red, 255});
+    for (U y=0; y<h; ++y) {
+        auto dst=rows.line(y);
+        for (U x=0; x<w; ++x, dst+=4) {
+            size_t p=size_t(y)*w+x;
+            byte red=code(0,p);
+            dst[0]=c==3?code(2,p):red;
+            dst[1]=c==3?code(1,p):red;
+            dst[2]=red;
+            dst[3]=255;
+        }
+        rows.finish(y);
     }
 }
 } // namespace xs

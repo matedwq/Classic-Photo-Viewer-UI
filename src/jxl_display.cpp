@@ -308,7 +308,8 @@ Image colorDisplay(const JxlInfo& j,const Planes& planes,Bytes icc){
             }
             float t=sample(raw,j.depth,j.exponent);
             if(j.associated&&alpha>0)t=std::min(1.f,t/alpha);
-            if(profile){
+            if(profile&&profile->lut)rgb[c]=t;
+            else if(profile){
                 auto& lut=profile->curves[c];
                 double q=double(t)*4096;
                 unsigned k=std::min(unsigned(q),4095u);
@@ -316,6 +317,10 @@ Image colorDisplay(const JxlInfo& j,const Planes& planes,Bytes icc){
                 for(unsigned a=0;a<3;++a)rgb[a]+=float(value*profile->columns[c][a]);
                 if(j.gray)break;
             }else rgb[c]=linear(t);
+        }
+        if(profile&&profile->lut){
+            auto converted=profile->lookup({rgb[0],rgb[1],rgb[2]});
+            for(unsigned c=0;c<3;++c)rgb[c]=float(converted[c]);
         }
         auto [r,g,b]=rgb;
         if(j.primaries==9)rgb={1.660491f*r-.587641f*g-.07285f*b,-.12455f*r+1.13290f*g-.00835f*b,-.018151f*r-.100579f*g+1.11873f*b};

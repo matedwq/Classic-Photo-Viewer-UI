@@ -219,6 +219,7 @@ void read(B b, Output &o) {
     U w = 0, h = 0, depth = 0, count = 0, restart = 0, hp = 0, seen = 0;
     std::array<int, 5> params{};
     byte ids[4]{};
+    OpaqueRows rows(o);
     size_t pos = 2;
     for (U marker = 0; marker < 4096; ++marker) {
         check(pos < b.size() && b[pos++] == 255);
@@ -247,7 +248,7 @@ void read(B b, Output &o) {
             }
             if (!o.init("JPEG-LS", w, h))
                 return;
-            o.allocate();
+
         } else if (m == 248) {
             check(s.size() == 11 && s[0] == 1);
             for (U i = 0; i < 5; ++i)
@@ -264,6 +265,7 @@ void read(B b, Output &o) {
             check((nc == 1 || nc == count) && s.size() == 4 + 2 * nc);
             U mode = s[2 * nc + 2];
             check(mode <= 2 && (mode == 0) == (nc == 1) && s.back() == 0);
+            if (!seen) rows.start(nc == count && count != 4);
             U channel[4]{};
             Plane p[4];
             for (U i = 0; i < nc; ++i) {
@@ -291,7 +293,7 @@ void read(B b, Output &o) {
                 else
                     for (U i = 0; i < nc; ++i)
                         scan.row(p + i, w, 1);
-                byte *dst = o.im.pixels.data() + size_t(y) * w * 4;
+                byte *dst = rows.line(y);
                 for (U x = 1; x <= w; ++x, dst += 4) {
                     if (hp) {
                         int a = p[0].line[x], g = p[1].line[x], v = p[2].line[x], half = 1 << (depth - 1),
@@ -316,6 +318,7 @@ void read(B b, Output &o) {
                     if (count != 4)
                         dst[3] = 255;
                 }
+                rows.finish(y);
                 for (U i = 0; i < nc; ++i)
                     p[i].line.swap(p[i].prev);
             }

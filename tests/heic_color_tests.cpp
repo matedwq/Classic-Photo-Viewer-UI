@@ -50,6 +50,52 @@ void color(){
         check(false);
     }
 }
+void clut(){
+    // Tiny v2/v4 A2B0 profiles. Map every input channel identically to
+    // normalized XYZ, then check an interior tetrahedron and the endpoints.
+    for(unsigned kind=0;kind<3;++kind){
+        unsigned start=144, grid=kind==0?48+768:kind==1?52+12:32+36+36+20;
+        unsigned length=grid+(kind==0?24+768:kind==1?48+12:48);
+        B b(start+length);
+        put(b,0,unsigned(b.size()));b[8]=kind==2?4:2;
+        put(b,12,fourcc('m','n','t','r'));put(b,16,fourcc('R','G','B',' '));
+        put(b,20,fourcc('X','Y','Z',' '));put(b,36,fourcc('a','c','s','p'));
+        put(b,128,1);put(b,132,fourcc('A','2','B','0'));put(b,136,start);put(b,140,length);
+        put(b,start,kind==2?fourcc('m','A','B',' '):fourcc('m','f','t',kind?'2':'1'));
+        b[start+8]=b[start+9]=3;
+        if(kind==2){
+            put(b,start+12,32);put(b,start+28,68);put(b,start+24,104);
+            for(unsigned j=0;j<6;++j)put(b,start+32+12*j,fourcc('c','u','r','v'));
+            for(unsigned j=0;j<3;++j)b[start+104+j]=2;
+            b[start+120]=2;
+        }else{
+            b[start+10]=2;
+            for(unsigned i=0;i<3;++i)fixed(b,start+12+16*i,1);
+            if(kind){
+                put(b,start+48,0x00020002);
+                for(unsigned j=0;j<3;++j){
+                    put(b,start+52+4*j,65535);
+                    put(b,start+grid+48+4*j,65535);
+                }
+            }else for(unsigned j=0;j<768;++j)b[start+48+j]=b[start+grid+24+j]=std::uint8_t(j);
+        }
+        for(unsigned i=0;i<8;++i)for(unsigned c=0;c<3;++c)
+            if(i&(4>>c))b[start+grid+(3*i+c)*(kind?2:1)]=128;
+        MatrixIcc transform;
+        read_matrix_icc(transform,b,false);
+        auto v=transform.lookup({.21,.25,.17});
+        check(std::abs(v[0]-(3.1338561*.21-1.6168667*.25-.4906146*.17))<1e-6);
+        HeifColor color;color.profile={0,b.size()};
+        Image im{2,1,{0,0,0,33,255,255,255,44}};
+        heif_icc_to_srgb(im,b,&color);
+        check(im.pixels[0]==0&&im.pixels[3]==33&&im.pixels[6]==255&&im.pixels[7]==44);
+        b[start+(kind==2?104:10)]=255;
+        bool rejected=false;
+        try{read_matrix_icc(transform,b,false);}catch(const HeifUnsupported&){rejected=true;}
+        check(rejected);
+    }
+}
+
 void matrices(){
     HevcPicture pic;auto& s=pic.sps.core;s.scaling_enabled=true;
     auto def=hevc_intra_weights(pic);
@@ -70,6 +116,6 @@ void matrices(){
 }
 }
 int main(){
-    try{color();matrices();std::cout<<"ICC matrix/TRC and HEVC intra scaling PASS\n";}
+    try{color();clut();matrices();std::cout<<"ICC matrix/TRC and HEVC intra scaling PASS\n";}
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -191,8 +191,23 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
                 budget.use(im.width, im.height);
                 auto &dst = stack.back().canvas.image;
                 auto m = blend(l.mode);
-                for (Size i = 0; i < im.pixels.size(); i += 4)
-                    pixel(&dst.pixels[i], &im.pixels[i], l.opacity, m);
+                Bytes mask;
+                if (!(l.flags & 2) && l.mask.w && l.mask.h)
+                    for (auto &p : l.planes) if (p.id == -2) {
+                        budget.use(l.mask.w, l.mask.h);
+                        mask = plane(p.bytes, l.mask, depth, large);
+                    }
+                auto &parent = stack.back().canvas;
+                for (Size i = 0; i < im.pixels.size(); i += 4) {
+                    unsigned opacity = l.opacity;
+                    if (!mask.empty()) {
+                        unsigned u = parent.x(unsigned(i / 4 % im.width)) - l.mask.x;
+                        unsigned v = parent.y(unsigned(i / 4 / im.width)) - l.mask.y;
+                        unsigned a = u < l.mask.w && v < l.mask.h ? mask[Size(v) * l.mask.w + u] : l.background;
+                        opacity = mul(opacity, l.flags & 4 ? 255 - a : a);
+                    }
+                    pixel(&dst.pixels[i], &im.pixels[i], opacity, m);
+                }
             }
             continue;
         }

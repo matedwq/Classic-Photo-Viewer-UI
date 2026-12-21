@@ -116,6 +116,59 @@ struct Output {
     }
     void put(size_t i, P pixel) { std::memcpy(im.pixels.data() + 4 * i, pixel.data(), 4); }
 };
+// Stream opaque rows into the same rational box filter used by the shell.
+// Each source pixel overlaps at most two destination columns and rows.
+// Retain only one row of weighted sums and the finished thumbnail.
+struct OpaqueRows {
+    using Sum = std::array<std::uint64_t,3>;
+    Output &out;
+    std::vector<Sum> sums;
+    std::vector<byte> row;
+    explicit OpaqueRows(Output &o) : out(o) {}
+    void start(bool opaque) {
+        auto w=out.info.width, h=out.info.height, edge=out.edge;
+        auto n=std::max(w,h);
+        if (!opaque || !edge || edge>1024 || n<=edge) {
+            out.allocate();
+            return;
+        }
+        auto scale=[&](U k){return std::max(1u,(k*edge+n/2)/n);};
+        auto tw=scale(w),th=scale(h);
+        out.im={tw,th,std::vector<byte>(size_t(tw)*th*4,255)};
+        row.resize(size_t(w)*4);
+        sums.resize(tw);
+    }
+    byte *line(U y) {
+        return row.empty()?out.im.pixels.data()+size_t(y)*out.im.width*4:row.data();
+    }
+    void finish(U y) {
+        if (row.empty()) return;
+        auto w=out.info.width, h=out.info.height, tw=out.im.width, th=out.im.height;
+        for (U top=y*th;top<(y+1)*th;) {
+            U j=top/h, end=std::min((j+1)*h,(y+1)*th);
+            for (U i=0;i<tw;++i) {
+                U left=i*w, right=left+w, a=left/tw, b=(right-1)/tw;
+                auto p=row.data()+a*4;
+                for (unsigned c=0;c<3;++c) {
+                    U v=p[c]*(std::min((a+1)*tw,right)-left);
+                    for (U x=a+1;x<b;++x) v+=row[x*4+c]*tw;
+                    if (b!=a) v+=row[b*4+c]*(right-b*tw);
+                    sums[i][c]+=std::uint64_t(v)*(end-top);
+                }
+            }
+            if (end==(j+1)*h) {
+                auto dst=out.im.pixels.data()+size_t(j)*tw*4;
+                U area=w*h;
+                for (U i=0;i<tw;++i) {
+                    for (unsigned c=0;c<3;++c) dst[4*i+c]=byte((sums[i][c]+area/2)/area);
+                    sums[i]={};
+                }
+            }
+            top=end;
+        }
+    }
+};
+
 byte scale(unsigned n, unsigned max) {
     check(n <= max);
     return byte((n * 255 + max / 2) / max);

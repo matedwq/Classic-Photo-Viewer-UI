@@ -328,7 +328,7 @@ void syncZoomTrack(HWND hwnd){
 void refreshButtons(){
     for(auto b:buttons){
         const int id=GetDlgCtrlID(b);
-        const bool enabled=image.width!=0 || ((gifDetailsOnly||(openError&&!failedPath.empty()))&&(id==Previous||id==Next));
+        const bool enabled=image.width!=0 || ((document.book||gifDetailsOnly||(openError&&!failedPath.empty()))&&(id==Previous||id==Next));
         if((IsWindowEnabled(b)!=FALSE)!=enabled)EnableWindow(b,enabled?TRUE:FALSE);
         if(tooltipWindow&&GetDlgCtrlID(b)==CmdToggleFit){
             auto t=toolInfo(GetParent(b),b);
@@ -762,6 +762,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             }else if((!quiet||manualNavigation)&&data.size()>=2&&data[0]==255&&data[1]==216){
                 auto preview=cpv::decode_jpeg_for_display(data);
                 next=std::move(preview.image);partialJpeg=preview.partial;
+                nextHdr.enabled=!partialJpeg&&cpv::hdr_signature(data);
             }else if(data.size()>=4&&data[0]=='I'&&data[1]=='I'&&data[2]==0xbc&&data[3]==1){
                 cpv::read_jxr(data,&next,&jxrPreview);
             }else if(cpv::scene_signature(data)){
@@ -830,7 +831,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 }else next=cpv::decode_webp_still_for_display(data,c.frames.front(),partialWebp);
             }else if(cpv::hdr_signature(data)){
                 nextHdr.enabled=true;
-                if(data[0]!='#')nextHdr.labels=cpv::exr_layers(data);
+                if(data[0]==0x76)nextHdr.labels=cpv::exr_layers(data);
                 next=cpv::decode_hdr(data,{});
             }else next=cpv::decode_for_viewer(data,cameraPreview,&heifBase);
         }
@@ -953,7 +954,13 @@ void changePage(HWND hwnd,bool forward){
         TiffFile file(current);
         file.verify(current,*currentSnapshot);
         std::shared_ptr<cpv::SvgPage> prepared;
-        auto next=document.book?document.book->page(static_cast<unsigned>(index),&prepared):cpv::tiff_overview(file.input(),document.pages[index]);
+        cpv::Image next;
+        if(document.book){
+            // A page-local failure must not lock the cursor to its neighbour.
+            // Keep the page number, but never show pixels from a different page.
+            try{next=document.book->page(static_cast<unsigned>(index),&prepared);}
+            catch(const std::runtime_error&){prepared.reset();}
+        }else next=cpv::tiff_overview(file.input(),document.pages[index]);
         file.verify(current,*currentSnapshot);
         stopSlide(hwnd);resetAlphaDisplay();resetView();
         if(document.book){
@@ -965,6 +972,7 @@ void changePage(HWND hwnd,bool forward){
         resetDetail();
         image=std::move(next);imageHasAlpha=hasTransparency(image);
         originalDisplayWidth=viewWidth();originalDisplayHeight=viewHeight();
+        refreshButtons();
         auto title=std::filesystem::path(current).filename().wstring()+document.label()+L" - "+app;
         SetWindowTextW(hwnd,title.c_str());
         InvalidateRect(hwnd,nullptr,FALSE);
@@ -1066,6 +1074,7 @@ void drawPlaceholder(HDC dc,RECT view){
     InflateRect(&view,-pad,0);
     const wchar_t* text=gifDetailsOnly?
         L"No readable image rows in this damaged GIF.\nRight-click for Properties and Checksums.":
+        document.book?L"Cannot display this page.\nUse PgUp or PgDn to continue reading.":
         openError?openErrorText:L"Open or drop an image";
     const UINT flags=DT_CENTER|DT_WORDBREAK|DT_NOPREFIX;
     int n=std::max(9,MulDiv(px(14),cpv::ui::textScale(),100));
@@ -1927,6 +1936,35 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
         SendMessageW(hwnd,WM_DROPFILES,reinterpret_cast<WPARAM>(drop),0); // handler owns and finishes HDROP
         return true;
     };
+    {
+        auto subdir=dir/L"book-fixtures";
+        fs::create_directories(subdir);
+        auto pdf=subdir/L"page-error.pdf";
+        {std::ofstream stream(pdf,std::ios::binary);stream<<R"(%PDF-1.5
+1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R 7 0 R 4 0 R]/MediaBox[0 0 8 5]>>endobj
+3 0 obj <</Type/Page/Contents 5 0 R>>endobj
+4 0 obj <</Type/Page/Contents 6 0 R>>endobj
+5 0 obj <</Filter /ASCIIHexDecode>>stream
+312030203020726720302030203820352072652066>
+endstream
+endobj
+6 0 obj <<>>stream
+0 0 1 rg 0 0 8 5 re f
+endstream
+endobj
+7 0 obj <</Type/Page/Contents 9 0 R>>endobj
+%%EOF)";}
+        if(!check(dropFile(pdf)&&document.count()==3&&image.width,"book first page"))return false;
+        auto first=image.pixels;
+        SendMessageW(hwnd,WM_COMMAND,Next,0);
+        if(!check(document.index==1&&!image.width&&!openError,"failed page keeps cursor"))return false;
+        SendMessageW(hwnd,WM_KEYDOWN,VK_NEXT,0);
+        if(!check(document.index==2&&image.width&&image.pixels!=first,"continue after unreadable page"))return false;
+        SendMessageW(hwnd,WM_COMMAND,Previous,0);
+        SendMessageW(hwnd,WM_KEYDOWN,VK_PRIOR,0);
+        if(!check(!document.index&&image.pixels==first,"return over unreadable page"))return false;
+    }
     if(!dropFile(unicode))return false;
     auto source=sampleImage();
     if(!check(fs::path(current)==unicode&&image.pixels==source.pixels,"Unicode drag/drop handler"))return false;

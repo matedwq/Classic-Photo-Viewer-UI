@@ -127,5 +127,5 @@ struct Display {
     }
 };
 Image exr(B, ProfessionalInfo &, bool, unsigned, ProfessionalView = {});
-Image film(B, ProfessionalInfo &, bool, unsigned);
+Image film(B, ProfessionalInfo &, bool, unsigned, ProfessionalView = {});
 } // namespace cpv::pro

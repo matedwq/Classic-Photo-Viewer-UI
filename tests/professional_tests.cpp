@@ -4,6 +4,7 @@
 #include "professional.hpp"
 #include "thumbnail_decode.hpp"
 #include <algorithm>
+#include <bit>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -286,6 +287,24 @@ int main(int argc, char **argv) try {
     }
     check_image(exr(), "EXR", output);
     check_image(film(true), "CIN", output);
+    for(bool le:{true,false}){
+        auto frame=film(false,le);
+        frame[801]=2;
+        frame[803]=32;
+        put(frame,804,0,2,le);
+        frame.resize(2048+24);
+        unsigned pos=2048;
+        for(float f:{4.f,0.f,.25f,0.f,1.f,0.f}){
+            put(frame,pos,std::bit_cast<unsigned>(f),4,le);
+            pos+=4;
+        }
+        check(cpv::hdr_signature(frame));
+        std::vector<float> linear;
+        auto raster=cpv::decode_hdr(frame,{0,.5f,false,&linear});
+        check(linear.size()==8&&linear[0]==2.f&&linear[2]==.125f&&linear[5]==.5f);
+        check(raster.pixels[2]==255&&raster.pixels[3]==255);
+        check(cpv::decode_thumbnail(frame,96).bitmap.pixels==cpv::decode_image(frame).pixels);
+    }
     for (bool le : {false, true})
         check_image(film(false, le), "DPX", output);
     for (unsigned orientation : {5u, 6u}) {

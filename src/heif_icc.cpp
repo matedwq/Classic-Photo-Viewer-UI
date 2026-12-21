@@ -6,6 +6,7 @@
 #include <bit>
 #include <cmath>
 #include <map>
+#include <vector>
 
 namespace cpv {
 namespace {
@@ -112,7 +113,147 @@ static void matrix(Bytes b,bool gray,bool allow_matrix_fallback,
     }
     for(double x:white)check(std::abs(x-1)<.025);
 }
+// ICC AToB transforms. Table entries remain normalized until the PCS
+// conversion. Build the interpolation data once per profile, not per pixel.
+struct RgbLut {
+    using Tables=std::array<std::vector<double>,3>;
+    Tables input,mid,output;
+    std::array<unsigned,3> size{};
+    std::vector<Triple> grid;
+    Triple shift{};
+    std::array<Triple,3> m{{{1,0,0},{0,1,0},{0,0,1}}};
+    bool lab=false,legacy=false;
+    double xyzScale=65535./32768.;
+    static Triple apply(const Tables& t,Triple v){
+        for(unsigned i=0;i<3;++i)if(!t[i].empty()){
+            const unsigned top=unsigned(t[i].size()-1);
+            double x=std::clamp(v[i],0.,1.)*top;
+            unsigned lo=std::min(unsigned(x),top-1);
+            v[i]=std::lerp(t[i][lo],t[i][lo+1],x-lo);
+        }
+        return v;
+    }
+    Triple convert(Triple v)const{
+        v=apply(input,v);
+        if(!grid.empty()){
+            unsigned offset=0;
+            unsigned step[]{size[1]*size[2],size[2],1};
+            for(unsigned i=0;i<3;++i){
+                double q=std::clamp(v[i],0.,1.)*(size[i]-1);
+                unsigned base=std::min(unsigned(q),size[i]-2);
+                offset+=base*step[i];v[i]=q-base;
+            }
+            // Sort fractional coordinates to select the enclosing tetrahedron.
+            auto order=[&](unsigned i,unsigned j){
+                if(v[i]<v[j]){std::swap(v[i],v[j]);std::swap(step[i],step[j]);}
+            };
+            order(0,1);order(1,2);order(0,1);
+            auto& a=grid[offset];auto& b=grid[offset+step[0]];
+            auto& c=grid[offset+step[0]+step[1]];auto& d=grid[offset+step[0]+step[1]+step[2]];
+            auto [u,s,t]=v;
+            for(unsigned i=0;i<3;++i)
+                v[i]=a[i]*(1-u)+b[i]*(u-s)+c[i]*(s-t)+d[i]*t;
+        }
+        v=apply(mid,v);
+        auto pcs=shift;
+        for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j)pcs[i]+=m[i][j]*v[j];
+        pcs=apply(output,pcs);
+        if(lab){
+            if(legacy)for(auto& x:pcs)x*=65535./65280.;
+            double y=(100*pcs[0]+16)/116;
+            auto f=[](double x){return x>6./29?x*x*x:(x-4./29)*108./841;};
+            pcs={.9642*f(y+(255*pcs[1]-128)/500),f(y),.8249*f(y-(255*pcs[2]-128)/200)};
+        }else for(auto& x:pcs)x*=xyzScale;
+        auto [x,y,z]=pcs;
+        return {3.1338561*x-1.6168667*y-.4906146*z,-.9787684*x+1.9161415*y+.0334540*z,
+                .0719453*x-.2289914*y+1.4052427*z};
+    }
+    void parse(Bytes b){
+        auto type=be(b,0);
+        check(!be(b,4)&&be(b,8,2)==0x0303);
+        unsigned pos=0,bytes=0;
+        auto read=[&](){
+            double x=be(b,pos,bytes)/(bytes==1?255.:65535.);
+            pos+=bytes;return x;
+        };
+        auto cube=[&]{
+            unsigned n=1;
+            for(unsigned g:size){check(g>=2&&g<=65);n*=g;}
+            check((bytes==1||bytes==2)&&pos<=b.size()&&n*3*bytes<=b.size()-pos);
+            grid.resize(n);
+            for(auto& v:grid)for(auto& x:v)x=read();
+        };
+        if(type==fourcc('m','A','B',' ')){
+            auto section=[&](unsigned p){
+                unsigned q=be(b,p);check(!q||(q>=32&&q%4==0&&q<b.size()));return q;
+            };
+            auto curves=[&](unsigned q,Tables& tables){
+                if(!q)return;
+                for(auto& t:tables){
+                    unsigned len=0;
+                    if(be(b,q)==fourcc('p','a','r','a')){
+                        constexpr unsigned counts[]{1,3,4,5,7};
+                        auto fn=be(b,q+8,2);check(fn<=4);len=12+4*counts[fn];
+                    }else{
+                        auto n=be(b,q+8);check(n<=65536);len=12+2*n;
+                    }
+                    check(q+len<=b.size());
+                    auto values=trc<4097>(b.subspan(q,len));
+                    t.assign(values.begin(),values.end());q+=(len+3)&~3u;
+                }
+            };
+            check(section(12)&&bool(section(16))==bool(section(20))&&bool(section(24))==bool(section(28)));
+            curves(section(28),input);curves(section(20),mid);curves(section(12),output);
+            if(unsigned q=section(24)){
+                for(unsigned i=0;i<3;++i)size[i]=be(b,q+i,1);
+                bytes=be(b,q+16,1);pos=q+20;cube();
+            }
+            if(unsigned q=section(16)){
+                for(unsigned i=0;i<3;++i){
+                    for(unsigned j=0;j<3;++j)m[i][j]=fixed(b,q+4*(i*3+j));
+                    shift[i]=fixed(b,q+36+4*i);
+                }
+            }
+        }else{
+            bool small=type==fourcc('m','f','t','1');
+            check(small||type==fourcc('m','f','t','2'));
+            size.fill(be(b,10,1));bytes=small?1:2;
+            legacy=!small;pos=small?48:52;
+            if(small)xyzScale=255./128;
+            auto table=[&](Tables& tables,unsigned n){
+                check(n>=2&&n<=4096);
+                for(auto& t:tables){t.resize(n);for(auto& x:t)x=read();}
+            };
+            table(input,small?256:be(b,48,2));cube();table(output,small?256:be(b,50,2));
+        }
+    }
+};
+static std::shared_ptr<const RgbLut> readLut(Bytes b){
+    if(b.size()<132||be(b,16)!=fourcc('R','G','B',' '))return {};
+    unsigned n=be(b,128);check(n<=256&&132+12*n<=b.size());
+    unsigned selected=0;
+    for(unsigned i=0;i<n;++i){
+        unsigned p=132+12*i;
+        if(be(b,p)==fourcc('A','2','B','0')){check(!selected);selected=p;}
+    }
+    if(!selected)return {};
+    auto len=be(b,0);
+    check(len>=132+12*n&&len<=b.size()&&b.size()-len<=3&&len<=4*1024*1024&&
+          (b[8]==2||b[8]==4)&&be(b,36)==fourcc('a','c','s','p')&&
+          (be(b,12)==fourcc('m','n','t','r')||be(b,12)==fourcc('s','c','n','r')));
+    auto lut=std::make_shared<RgbLut>();
+    lut->lab=be(b,20)==fourcc('L','a','b',' ');
+    check(lut->lab||be(b,20)==fourcc('X','Y','Z',' '));
+    unsigned off=be(b,selected+4),sz=be(b,selected+8);
+    check(off>=132+12*n&&off%4==0&&off<=len&&sz<=len-off);
+    lut->parse(b.subspan(off,sz));
+    return lut;
+}
+Triple MatrixIcc::lookup(Triple v)const{return lut->convert(v);}
+
 void read_matrix_icc(MatrixIcc& dst,Bytes b,bool gray){
+    dst.lut=gray?nullptr:readLut(b);
+    if(dst.lut)return;
     matrix<4097>(b,gray,false,dst.curves,dst.columns);
 }
 void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned workers,bool allow_matrix_fallback){
@@ -122,7 +263,9 @@ void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned wo
     auto b=bytes.subspan(range.offset,range.size);
     std::array<std::array<double,256>,3> curves{};
     std::array<Triple,3> columns{};
-    matrix<256>(b,false,allow_matrix_fallback,curves,columns);
+    std::shared_ptr<const RgbLut> lut;
+    try{lut=readLut(b);}catch(const HeifUnsupported&){if(!allow_matrix_fallback)throw;}
+    if(!lut)matrix<256>(b,false,allow_matrix_fallback,curves,columns);
     std::array<std::array<Triple,256>,3> linear{};
     for(unsigned c=0;c<3;c++)for(unsigned i=0;i<256;++i)for(unsigned j=0;j<3;++j)
         linear[c][i][j]=columns[c][j]*curves[c][i];
@@ -133,6 +276,11 @@ void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned wo
         const auto end=std::min(im.pixels.size(),(part+1)*chunk);
         for(std::size_t i=part*chunk;i<end;i+=4){
             auto p=im.pixels.data()+i;
+            if(lut){
+                auto v=lut->convert({p[2]/255.,p[1]/255.,p[0]/255.});
+                for(unsigned j=0;j<3;++j)p[2-j]=encode(v[j]);
+                continue;
+            }
             const auto& r=linear[0][p[2]];const auto& g=linear[1][p[1]];const auto& blue=linear[2][p[0]];
             for(unsigned j=0;j<3;++j)p[2-j]=encode(r[j]+g[j]+blue[j]);
         }
