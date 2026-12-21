@@ -801,7 +801,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         }
     }else if(scene_signature(bytes)){
         cancellation.check();
-        auto scene=parse_scene(bytes);
+        auto scene=docs::thumbnail_scene(bytes);
         info.format=scene.info.format;info.path="native-raster";
         info.source_width=scene.info.width;info.source_height=scene.info.height;
         work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,

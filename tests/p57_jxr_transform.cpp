@@ -1,4 +1,4 @@
-// Standalone scalar/SSE2 differential test. Compile this file by itself
+// Standalone scalar/SSE2 differential test. Link with src/heif_icc.cpp
 // with the project's C++23 settings so internal kernels stay private.
 #include "../src/jxr.cpp"
 #include <iostream>

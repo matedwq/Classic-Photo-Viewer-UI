@@ -1080,7 +1080,7 @@ jobs:
         working-directory: ${{ env.CPV_SOURCE }}
         run: |
           set -eu
-          g++ -std=c++23 -O3 -Isrc tests/p57_jxr_transform.cpp -o jxr_transform_test
+          g++ -std=c++23 -O3 -Isrc tests/p57_jxr_transform.cpp src/heif_icc.cpp -pthread -o jxr_transform_test
           ./jxr_transform_test
       - name: JPEG XL ASan UBSan and leak qualification
         shell: bash

@@ -320,6 +320,11 @@ bool signature(B b) noexcept {
     return s.starts_with("%PDF-") || s.starts_with("%!") || s.starts_with("\305\320\323\306") ||
            s.starts_with("Rar!\032\007") || s.starts_with("AT&TFORM") || postscriptFragment(s) || fictionBookHeader(s);
 }
+Scene thumbnail_scene(B b) {
+    if (fictionBookHeader(view(b)))
+        return fictionBook(view(b), true);
+    return parse_scene(b);
+}
 Scene parse(B b) {
     S s = view(b);
     if (s.starts_with("Rar!"))

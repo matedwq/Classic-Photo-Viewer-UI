@@ -103,7 +103,7 @@ struct Layout {
     }
 };
 } // namespace fiction
-static Scene fictionBook(S source) {
+static Scene fictionBook(S source, bool coverOnly = false) {
     check(source.size() <= 128u << 20 && source.find("<!DOCTYPE") == S::npos);
     std::map<S, S> pictures;
     fiction::Layout layout;
@@ -141,13 +141,23 @@ static Scene fictionBook(S source) {
             auto last = s.find("</binary>");
             check(last != S::npos && !id.empty() && id.size() <= 512 && pictures.size() < 8192);
             pictures.emplace(id, s.substr(0, last));
+            if (coverOnly && closed && !layout.leaves.empty() && layout.leaves.front().image == id)
+                break;
             s.remove_prefix(last + 9);
         } else if (name == "coverpage")
             cover = true;
         else if (name == "/coverpage")
             cover = false;
-        else if (name == "body")
+        else if (name == "body") {
+            // Explorer can skip text layout when a local cover is declared.
+            // A dangling cover reference falls back to the normal first page.
+            if (coverOnly && !layout.leaves.empty() && !layout.leaves.front().image.empty()) {
+                const auto endBody = s.find("</body>");
+                check(endBody != S::npos);
+                s.remove_prefix(endBody);
+            }
             body = true;
+        }
         else if (name == "/body") {
             finish();
             body = false;
@@ -179,6 +189,8 @@ static Scene fictionBook(S source) {
     check(closed);
     auto &pages = layout.leaves;
     std::erase_if(pages, [&](auto &p) { return !p.image.empty() && !pictures.contains(p.image); });
+    if (coverOnly && pages.empty())
+        return fictionBook(source, false);
     check(!pages.empty());
     Scene scene{{"FB2", 900, 1280}};
     scene.preview = true;
