@@ -1148,7 +1148,7 @@ Require (!(Test-Path -LiteralPath $thumbProgId)) 'ProgID handler survived uninst
 Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
 Write-Output '0.3.8 to 0.4.4 PASS including Unicode directory, thumbnails and exact format selection'
 $select=$select+'11'
-Require ($select.Length -eq 174) '0.4.4 selection width'
+Require ($select.Length -eq 174) '0.4.1 selection width'
 $pin=[pscustomobject]@{
     browser_download_url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.4.1/ClassicPhotoViewerSetup.exe'
     bytes=10744832
@@ -1173,7 +1173,7 @@ $thumbProgId='HKLM:\Software\Classes\ClassicPhotoViewer.Image\shellex\{E357FCCD-
 Require ((Get-Item -LiteralPath $thumbProgId).GetValue('') -ieq '{FD222548-4EDF-4680-8A28-354F72EFD8AD}') 'Missing ProgID thumbnail registration'
 Assert-Binary $custom 'ClassicPhotoThumbnail.dll'
 $selectedProfessional=(Get-Item -LiteralPath ($machine+'\Capabilities\FileAssociations')).GetValueNames()
-Require ((($selectedProfessional | Sort-Object) -join '|') -ceq '.3fr|.aces|.afphoto|.ai|.ani|.arw|.ase|.aseprite|.astc|.avif|.avifs|.basis|.blp|.bpg|.cbr|.cbz|.cin|.clip|.cr2|.cr3|.crw|.czi|.dcm|.dcr|.dcx|.dicom|.djv|.djvu|.dng|.dpx|.emf|.eps|.epsf|.exr|.fb2|.fff|.flif|.fpx|.geotif|.geotiff|.hdr|.hif|.ico|.iff|.iiq|.ilbm|.ima|.img|.j2k|.jfi|.jif|.jls|.jng|.jp2|.jpf|.jpg|.jpm|.jpx|.jxl|.jxr|.jxs|.kdc|.kra|.ktx|.ktx2|.lbm|.lottie|.lsm|.mac|.macp|.map|.mj2|.mjp2|.mng|.mos|.mpo|.mrc|.mrcs|.mrw|.nef|.nii|.nrrd|.nrw|.ora|.orf|.ori|.otb|.oxps|.pcd|.pct|.pcx|.pdf|.pdn|.pef|.pict|.pkm|.ps|.psb|.psd|.psp|.pspimage|.pvr|.raf|.raw|.rgbe|.rw2|.srf|.srw|.svg|.svgz|.svs|.tga|.tgs|.vtf|.wad|.wal|.wbm|.wbmp|.wmf|.x3f|.xbm|.xcf|.xpm|.xps|.xyze') 'Camera and professional selections must match'
+Require ((($selectedProfessional | Sort-Object) -join '|') -ceq '.3fr|.aces|.afphoto|.ai|.ani|.arw|.ase|.aseprite|.astc|.avif|.avifs|.basis|.blp|.bpg|.cbr|.cbz|.cin|.clip|.cr2|.cr3|.crw|.czi|.dcm|.dcr|.dcx|.dicom|.djv|.djvu|.dng|.dpx|.emf|.eps|.epsf|.exr|.fb2|.fff|.flif|.fpx|.geotif|.geotiff|.gpr|.hdr|.hif|.ico|.iff|.iiq|.ilbm|.ima|.img|.j2k|.jfi|.jif|.jls|.jng|.jp2|.jpf|.jpg|.jpm|.jpx|.jxl|.jxr|.jxs|.kdc|.kra|.ktx|.ktx2|.lbm|.lottie|.lsm|.mac|.macp|.map|.mdc|.mj2|.mjp2|.mng|.mos|.mpo|.mrc|.mrcs|.mrw|.nef|.nii|.nrrd|.nrw|.ora|.orf|.ori|.otb|.oxps|.pcd|.pct|.pcx|.pdf|.pdn|.pef|.pict|.pkm|.ps|.psb|.psd|.psp|.pspimage|.pvr|.raf|.raw|.rgbe|.rw2|.srf|.srw|.svg|.svgz|.svs|.tga|.tgs|.vtf|.wad|.wal|.wbm|.wbmp|.wmf|.x3f|.xbm|.xcf|.xpm|.xps|.xyze') 'Camera and professional selections must match'
 Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (Join-Path $custom 'ClassicPhotoThumbnail.dll')) 'Professional thumbnail option must survive the Professional update'
 Run-Setup (Join-Path $custom 'ClassicPhotoViewerUninstall.exe') '--uninstall --quiet'
 Check-Removed
@@ -1181,12 +1181,12 @@ Require (!(Test-Path -LiteralPath $thumbProgId)) 'ProgID handler survived uninst
 Require (!(Test-Path -LiteralPath $custom)) 'Upgraded install cleaned'
 Write-Output '0.4.1 to 0.4.4 PASS including Unicode directory, thumbnails and exact format selection'
 $select=$select+'11'
-Require ($select.Length -eq 174) '0.4.4 selection width'
+Require ($select.Length -eq 176) '0.4.4 selection width'
 Run-Setup $setup ('--install --quiet --directory "'+$custom+'" --formats '+$select+' --thumbnails')
 Check-Registration $custom
 Assert-Binary $custom 'ClassicPhotoThumbnail.dll'
 $types=(Get-Item -LiteralPath ($machine+'\Capabilities\FileAssociations')).GetValueNames()
-Require ((($types | Sort-Object) -join '|') -ceq '.3fr|.aces|.afphoto|.ai|.ani|.arw|.ase|.aseprite|.astc|.avif|.avifs|.basis|.blp|.bpg|.cbr|.cbz|.cin|.clip|.cr2|.cr3|.crw|.czi|.dcm|.dcr|.dcx|.dicom|.djv|.djvu|.dng|.dpx|.emf|.eps|.epsf|.exr|.fb2|.fff|.flif|.fpx|.geotif|.geotiff|.gpr|.hdr|.hif|.ico|.iff|.iiq|.ilbm|.ima|.img|.j2k|.jfi|.jif|.jls|.jng|.jp2|.jpf|.jpg|.jpm|.jpx|.jxl|.jxr|.jxs|.kdc|.kra|.ktx|.ktx2|.lbm|.lottie|.lsm|.mac|.macp|.map|.mdc|.mj2|.mjp2|.mng|.mos|.mpo|.mrc|.mrcs|.mrw|.nef|.nii|.nrrd|.nrw|.ora|.orf|.ori|.otb|.oxps|.pcd|.pct|.pcx|.pdf|.pdn|.pef|.pict|.pkm|.ps|.psb|.psd|.psp|.pspimage|.pvr|.raf|.raw|.rgbe|.rw2|.srf|.srw|.svg|.svgz|.svs|.tga|.tgs|.vtf|.wad|.wal|.wbm|.wbmp|.wmf|.x3f|.xbm|.xcf|.xpm|.xps|.xyze') 'Camera, professional and vector selections must match'
+Require ((($types | Sort-Object) -join '|') -ceq '.3fr|.aces|.afphoto|.ai|.ani|.arw|.ase|.aseprite|.astc|.avif|.avifs|.basis|.blp|.bpg|.cbr|.cbz|.cin|.clip|.cr2|.cr3|.crw|.czi|.dcm|.dcr|.dcx|.dicom|.djv|.djvu|.dng|.dpx|.emf|.eps|.epsf|.exr|.fb2|.fff|.flif|.fpx|.geotif|.geotiff|.gpr|.hdr|.hif|.ico|.iff|.iiq|.ilbm|.ima|.img|.j2k|.jfi|.jhc|.jif|.jls|.jng|.jp2|.jpf|.jpg|.jph|.jpm|.jpx|.jxl|.jxr|.jxs|.kdc|.kra|.ktx|.ktx2|.lbm|.lottie|.lsm|.mac|.macp|.map|.mdc|.mj2|.mjp2|.mng|.mos|.mpo|.mrc|.mrcs|.mrw|.nef|.nii|.nrrd|.nrw|.ora|.orf|.ori|.otb|.oxps|.pcd|.pct|.pcx|.pdf|.pdn|.pef|.pict|.pkm|.ps|.psb|.psd|.psp|.pspimage|.pvr|.raf|.raw|.rgbe|.rw2|.srf|.srw|.svg|.svgz|.svs|.tga|.tgs|.vtf|.wad|.wal|.wbm|.wbmp|.wmf|.x3f|.xbm|.xcf|.xpm|.xps|.xyze') 'Camera, professional and vector selections must match'
 Require ((Get-Item -LiteralPath ($class+'\InprocServer32')).GetValue('') -ieq (Join-Path $custom 'ClassicPhotoThumbnail.dll')) 'Machine COM server identity'
 Run-Setup $setup '--install --quiet --directory "C:\Program Files\CPV different folder"' 2
 Remove-Item -LiteralPath (Join-Path $custom 'ClassicPhotoViewer.exe')

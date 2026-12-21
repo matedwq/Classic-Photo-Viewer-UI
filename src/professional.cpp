@@ -361,8 +361,8 @@ Image gainImage(B b,ProfessionalView view) {
     if(!view.linear && !view.shoulder && view.exposure==1)return src;
     auto gain=decode_jpeg(g.data);
     require(gain.width<=src.width && gain.height<=src.height);
-    Grid grid(src.width,src.height,0);
-    Display display(grid,view);
+    // All source channels are consumed before writing the output pixel.
+    Display display(src,view);
     std::array<std::array<float,256>,3> transfer{};
     std::array<std::array<double,3>,3> matrix{{{1,0,0},{0,1,0},{0,0,1}}};
     if(!g.icc.empty()){
@@ -403,10 +403,10 @@ Image gainImage(B b,ProfessionalView view) {
                 float value=(transfer[c][p[2-c]]+k.base)*std::exp2(std::lerp(k.lo,k.hi,t))-k.alternate;
                 for(unsigned j=0;j<3;++j)rgb[j]+=float(matrix[c][j])*value;
             }
-            display.store(grid.at(x,y),rgb[0],rgb[1],rgb[2]);
+            display.store(p,rgb[0],rgb[1],rgb[2]);
         }
     }
-    return std::move(grid.image);
+    return src;
 }
 
 Image run(B b, ProfessionalInfo &info, bool render, unsigned edge) {

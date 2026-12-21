@@ -27,10 +27,16 @@ Format detection uses the input signature, independently of the filename.
   composite isolated OpenRaster groups with their own opacity and mode.
 - Stream opaque JPEG XS and single-scan JPEG-LS thumbnail rows. Retain
   exact area filtering. XS still needs its wavelet coefficient planes.
-- Limits include HTJ2K entropy coding, Corel PHOTO-PAINT CPT, JPEG XT
+- Decode selected single-layer HTJ2K (.jph and .jhc) streams, with
+  cleanup, propagation and refinement passes and reduced wavelet previews.
+  Support LRCP, RLCP and co-sited RPCL. Other progression orders,
+  multiple HT sets and mixed entropy coding are unsupported.
+- Render PDF scans with an encoded line ending after the final sample
+  and dense pages with hundreds of thousands of outline coordinates.
+- Limits include Corel PHOTO-PAINT CPT, JPEG XT
   residuals, JPEG AI, proprietary CLIP and Affinity layers, unsupported
   gain metadata and other uncommon profiles. Phone HEIF gain maps
-  continue to use the SDR base. No new file extensions in this release.
+  continue to use the SDR base.
 
 ### Changes in 0.4.1
 

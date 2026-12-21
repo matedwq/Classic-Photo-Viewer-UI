@@ -691,7 +691,7 @@ try {
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
         'Render selected Ultra HDR and Apple JPEG gain maps, linear DPX and Cineon in the HDR window.'
         'Extend ICC color transforms and group compositing. Reduce thumbnail memory for JPEG-LS and JPEG XS.'
-        'Keep page navigation available after a document page fails to render.'
+        'Open HTJ2K (JPH, JHC) images. Render more PDF pages and keep navigation available after a page error.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG filters and masks cover a subset. JPEG XR CMYK and arbitrary quantizer changes remain unsupported. Camera color rendering is approximate.'

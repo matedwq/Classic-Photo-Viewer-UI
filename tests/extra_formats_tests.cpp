@@ -238,7 +238,31 @@ void viewport_checks() {
     require(queue.request({key}, render, notify).at(0).image == ready[0].image);
     queue.clear();
 }
+void ht_checks() {
+    // Independently encoded HTJ2K 5x5 ramp, including odd-edge quads.
+    V ht{
+        255,79,255,81,0,41,64,0,0,0,0,5,0,0,0,5,0,0,
+        0,0,0,0,0,0,0,0,0,5,0,0,0,5,0,0,0,0,
+        0,0,0,0,0,1,7,1,1,255,80,0,8,0,2,0,0,0,
+        1,255,82,0,12,0,2,0,1,0,1,4,4,64,1,255,92,0,
+        7,32,72,72,72,72,255,100,0,23,0,1,79,112,101,110,74,80,
+        72,32,86,101,114,32,48,46,51,51,46,48,46,255,144,0,10,0,
+        0,0,0,0,35,0,1,255,147,192,45,16,237,92,178,82,98,224,
+        113,128,0,65,11,204,0,1,120,185,0,0,255,217,
+    };
+    V ramp;
+    for(unsigned i=1;i<=25;++i){
+        auto v=std::uint8_t(9*i);
+        ramp.insert(ramp.end(),{v,v,v,255});
+    }
+    expect(ht,ramp);
+    auto boxed=V{0,0,0,12,106,80,32,32,13,10,135,10,0,0,0,20,102,116,121,112,
+                 106,112,104,32,0,0,0,0,106,112,104,32,0,0,0,0,106,112,50,99};
+    boxed.insert(boxed.end(),ht.begin(),ht.end());
+    expect(boxed,ramp);
+}
 void document_checks() {
+
     {
         auto book=text("\xEF\xBB\xBF<?xml version='1.0'?><FictionBook><body><section><title><p>"
                        "\xD0\xA2\xD0\xB5\xD1\x81\xD1\x82</p></title><p>ABC 123</p>"
@@ -284,6 +308,23 @@ endobj
         throw std::runtime_error("Document playback");
     verify(p.image(), 16, 10, 2);
     verify(p.page(1), 16, 10, 0);
+    // A final LF inside Flate is not part of the grayscale scan.
+    for(auto end:{"","\n","\r","\r\n","!"}){
+        auto data=cpv::deflate::encode_zlib(text(std::string("\x58")+end));
+        auto scan=text("%PDF-1.6\n1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj\n"
+                       "2 0 obj <</Type/Pages/Kids[3 0 R]/MediaBox[0 0 8 5]>>endobj\n"
+                       "3 0 obj <</Type/Page/Contents 4 0 R/Resources<</XObject<</Im 5 0 R>>>>>>endobj\n"
+                       "4 0 obj <<>>stream\n8 0 0 5 0 0 cm /Im Do\nendstream\nendobj\n"
+                       "5 0 obj <</Type/XObject/Subtype/Image/ColorSpace/DeviceGray/Width 1/Height 1"
+                       "/BitsPerComponent 8/Filter/FlateDecode/Length "+std::to_string(data.size())+">>stream\n");
+        scan.insert(scan.end(),data.begin(),data.end());
+        auto tail=text("\nendstream\nendobj\n%%EOF");
+        scan.insert(scan.end(),tail.begin(),tail.end());
+        V pixels;
+        try{pixels=cpv::decode_image(scan).pixels;}catch(const std::runtime_error&){}
+        if(*end=='!'?!pixels.empty():pixels.size()!=640||pixels[352]!=88)
+            throw std::runtime_error("Grayscale Flate sample count");
+    }
     // Some print drivers count the final EOL as part of a stream.
     auto payload = cpv::deflate::encode_zlib(text("0 0 1 rg 0 0 8 5 re f"));
     auto padded = text("%PDF-1.6\n1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj\n"
@@ -618,6 +659,7 @@ void texture_checks() {
 int main() {
     scientific_checks();
     viewport_checks();
+    ht_checks();
     document_checks();
     texture_checks();
     // WBMP pads each row. OTB packs across row boundaries with inverted polarity.
