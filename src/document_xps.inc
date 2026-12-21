@@ -42,6 +42,86 @@ static Str xcolor(S s) {
         return escaped(s);
     return "none";
 }
+static double xalpha(S color) {
+    if (color.size() != 9 || color.front() != '#')
+        return 1.;
+    int a = printing::hex(color[1]), b = printing::hex(color[2]);
+    return a < 0 || b < 0 ? 1. : (16 * a + b) / 255.;
+}
+// Embedded FixedPage fonts use the reverse byte order of the GUID
+// printed in the resource name for their first 32 bytes.
+static OutlineFont xfont(Bytes data, S path) {
+    if (folded(path).ends_with(".odttf")) {
+        auto file = path.substr(path.rfind('/') + 1);
+        check(file.size() == 42 && data.size() >= 32);
+        int key[16]{};
+        U n = 0;
+        for (char c : file.substr(0, 36)) {
+            if (c == '-')
+                continue;
+            auto digit = printing::hex(c);
+            check(n < 32 && digit >= 0);
+            key[n / 2] = 16 * key[n / 2] + digit;
+            ++n;
+        }
+        check(n == 32);
+        for (U i = 0; i < 32; ++i)
+            data[i] ^= uint8_t(key[15 - i % 16]);
+    }
+    return OutlineFont(std::move(data));
+}
+static Str xglyphs(OutlineFont &font, S t, Str color, Matrix m) {
+    auto text = field(t, "UnicodeString"), indices = field(t, "Indices");
+    if (text.starts_with("{}"))
+        text.remove_prefix(2);
+    check(text.find('&') == S::npos && indices.find('(') == S::npos);
+    double size = num(field(t, "FontRenderingEmSize"), 12), scale = size / font.em;
+    double x = num(field(t, "OriginX")), y = num(field(t, "OriginY"));
+    Str result;
+    for (U n = 0; !text.empty() || !indices.empty(); ++n) {
+        check(n < 4096);
+        U gid = 0;
+        if (!text.empty()) {
+            U ch = uint8_t(text.front());
+            text.remove_prefix(1);
+            if (ch >= 128) {
+                check(ch >= 194 && ch < 245);
+                U more = ch >= 240 ? 3 : ch >= 224 ? 2 : 1;
+                ch &= 63 >> more;
+                for (U i = 0; i < more; ++i) {
+                    check(!text.empty() && (text.front() & 192) == 128);
+                    ch = ch * 64 + (text.front() & 63);
+                    text.remove_prefix(1);
+                }
+            }
+            gid = font.map(ch);
+        }
+        S fields[4]{};
+        if (!indices.empty()) {
+            auto end = indices.find(';');
+            auto row = indices.substr(0, end);
+            indices = end == S::npos ? S{} : indices.substr(end + 1);
+            for (S &f : fields) {
+                auto sep = row.find(',');
+                f = row.substr(0, sep);
+                trim(f);
+                if (sep == S::npos)
+                    break;
+                row.remove_prefix(sep + 1);
+            }
+            if (!fields[0].empty())
+                gid = printing::integer(fields[0]);
+        }
+        check(gid && gid < font.glyphs);
+        auto &path = font.shape(gid);
+        auto matrix = m * Matrix{scale, 0, 0, -scale, x + num(fields[2]) * size / 100, y - num(fields[3]) * size / 100};
+        if (!path.empty())
+            result += "<path d=\"" + path + "\" fill=\"" + color + "\"" + matrix.svg() + "/>";
+        check(result.size() <= 512u * 1024);
+        x += size * (fields[1].empty() ? font.advance(gid) : num(fields[1]) / 100);
+    }
+    return result;
+}
 static Str xmlBytes(B b) {
     if (b.size() < 2 || le(b, 0, 2) != 65279)
         return Str(view(b));
@@ -128,7 +208,8 @@ static Scene xps(std::shared_ptr<Zip> a) {
     Scene scene{fixedInfo(first)};
     scene.preview = true;
     scene.pages = U(names.size());
-    scene.draw = [a, parts = std::move(parts), names = std::move(names), first = std::move(first)](U i, U edge) {
+    setDocument(scene, [a, parts = std::move(parts), names = std::move(names),
+                        first = std::move(first)](U i, U edge, bool detailed) {
         a->left = 64u << 20;
         auto &name = names.at(i);
         Str other;
@@ -136,8 +217,32 @@ static Scene xps(std::shared_ptr<Zip> a) {
             other = xmlBytes(a->get(name, 8u << 20));
         S xml = i ? other : first;
         auto info = fixedInfo(xml);
-        Page out(info.width, info.height, edge);
-        std::vector<Matrix> stack;
+        Page out(info.width, info.height, edge, detailed);
+        std::vector<std::pair<Matrix, U>> stack;
+        std::map<Str, std::shared_ptr<OutlineFont>> fonts;
+        auto groups = [&](S tag, Matrix mat, double alpha = 1.) {
+            U count = 0;
+            if (!detailed)
+                return count;
+            double opacity = std::clamp(num(field(tag, "Opacity"), 1) * alpha, 0., 1.);
+            if (opacity != 1) {
+                out.add("<g opacity=\"" + fmt(opacity) + "\">");
+                ++count;
+            }
+            auto clip = field(tag, "Clip");
+            if (!clip.empty() && clip.front() != '{') {
+                bool even = !clip.starts_with("F1");
+                if (clip.starts_with("F0") || !even)
+                    clip.remove_prefix(2);
+                out.add(out.clip(escaped(clip), mat, even));
+                ++count;
+            }
+            return count;
+        };
+        auto close = [&](U count) {
+            for (U j = 0; j < count; j++)
+                out.add("</g>");
+        };
         Matrix m;
         size_t budget = 64u << 20;
         for (U n = 0;; n++) {
@@ -148,15 +253,17 @@ static Scene xps(std::shared_ptr<Zip> a) {
             auto kind = t.substr(0, t.find_first_of(" \r\n\t"));
             if (kind == "/Canvas") {
                 if (!stack.empty()) {
-                    m = stack.back();
+                    m = stack.back().first;
+                    close(stack.back().second);
                     stack.pop_back();
                 }
                 continue;
             }
             if (kind == "Canvas" && !t.ends_with('/')) {
                 check(stack.size() < 64);
-                stack.push_back(m);
+                stack.emplace_back(m, 0);
                 m = m * matrix(field(t, "RenderTransform"));
+                stack.back().second = groups(t, m);
                 continue;
             }
             if (kind != "Glyphs" && kind != "Path" && kind != "ImageBrush")
@@ -165,6 +272,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
             auto color = xcolor(field(t, "Fill"));
             if (kind == "Path") {
                 auto path = field(t, "Data");
+                U count = groups(t, mat);
                 bool even = path.starts_with("F0");
                 if (even || path.starts_with("F1"))
                     path.remove_prefix(2);
@@ -172,17 +280,37 @@ static Scene xps(std::shared_ptr<Zip> a) {
                 if (!path.empty() && (line != "none" || color != "none"))
                     out.add("<path d=\"" + escaped(path) + "\" fill=\"" + color + "\" fill-rule=\"" +
                             (even ? "evenodd" : "nonzero") + "\" stroke=\"" + line + "\" stroke-width=\"" +
-                            fmt(num(field(t, "StrokeThickness"), 1)) + "\"" + mat.svg() + "/>");
+                            fmt(num(field(t, "StrokeThickness"), 1)) + "\" fill-opacity=\"" +
+                            fmt(xalpha(field(t, "Fill"))) + "\" stroke-opacity=\"" + fmt(xalpha(field(t, "Stroke"))) +
+                            "\"" + mat.svg() + "/>");
+                close(count);
             } else if (kind == "Glyphs") {
                 auto text = field(t, "UnicodeString");
-                if (text.empty())
-                    continue;
                 if (color == "none")
                     color = "black";
-                out.add("<text fill=\"" + color + "\" x=\"" + fmt(num(field(t, "OriginX"))) + "\" y=\"" +
-                        fmt(num(field(t, "OriginY"))) + "\" font-size=\"" +
-                        fmt(num(field(t, "FontRenderingEmSize"), 12)) + "\"" + mat.svg() + ">" + escaped(text) +
-                        "</text>");
+                U count = groups(t, mat, xalpha(field(t, "Fill")));
+                Str paths;
+                auto uri = field(t, "FontUri");
+                if (detailed && !uri.empty())
+                    try {
+                        auto key = folded(relative(name, uri));
+                        if (auto part = parts.find(key); part != parts.end()) {
+                            auto [it, fresh] = fonts.try_emplace(key);
+                            if (fresh && fonts.size() <= 16)
+                                it->second = std::make_shared<OutlineFont>(xfont(a->get(part->second, 8u << 20), key));
+                            if (it->second)
+                                paths = xglyphs(*it->second, t, color, mat);
+                        }
+                    } catch (const std::runtime_error &) {
+                    }
+                if (!paths.empty())
+                    out.add(std::move(paths));
+                else if (!text.empty())
+                    out.add("<text fill=\"" + color + "\" x=\"" + fmt(num(field(t, "OriginX"))) + "\" y=\"" +
+                            fmt(num(field(t, "OriginY"))) + "\" font-size=\"" +
+                            fmt(num(field(t, "FontRenderingEmSize"), 12)) + "\"" + mat.svg() + ">" + escaped(text) +
+                            "</text>");
+                close(count);
             } else {
                 auto ref = field(t, "ImageSource");
                 auto rect = values(field(t, "Viewport"));
@@ -204,12 +332,16 @@ static Scene xps(std::shared_ptr<Zip> a) {
                         charge(budget, size_t(w) * h);
                         bitmap = raster(data, edge);
                     }
+                    U count = groups(t, mat);
                     out.image(std::move(bitmap),
                               mat * matrix(field(t, "Transform")) * Matrix{rect[2], 0, 0, rect[3], rect[0], rect[1]});
+                    close(count);
                 }
             }
         }
+        for (auto i = stack.rbegin(); i != stack.rend(); ++i)
+            close(i->second);
         return out.finish();
-    };
+    });
     return scene;
 }

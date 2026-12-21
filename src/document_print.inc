@@ -130,9 +130,6 @@ static Str textString(S word) {
             }
             result += c;
         }
-    for (char &c : result)
-        if ((unsigned char)c >= 127)
-            c = '?';
     return result;
 }
 struct Object {
@@ -379,11 +376,72 @@ struct State {
     Str fill = "black", stroke = "black";
     double width = 1, font = 12, leading = 0;
     Matrix text, line;
+    double ca = 1, CA = 1, charSpace = 0, wordSpace = 0, textScale = 1, rise = 0;
+    U mode = 0;
+    S fontKey;
+    U clipDepth = 0;
 };
 struct Paint {
     Page &page;
     const File *file;
     size_t budget = 64u << 20, steps = 400000;
+    std::map<U, std::shared_ptr<OutlineFont>> fonts;
+    bool glyphs(S text, S res, State &st) {
+        if (!file || st.fontKey.empty() || text.size() > 4096)
+            return false;
+        auto lookup = [&](S d, S name) {
+            charge(budget, d.size());
+            return file->get(fieldOf(d, name));
+        };
+        S font = lookup(lookup(res, "/Font"), st.fontKey);
+        if (font.empty())
+            return false;
+        bool identity = fieldOf(font, "/Encoding") == "/Identity-H";
+        if (identity) {
+            auto descendants = array(lookup(font, "/DescendantFonts"));
+            font = file->get(value(descendants));
+            auto map = fieldOf(font, "/CIDToGIDMap");
+            if ((!map.empty() && map != "/Identity") || text.size() % 2)
+                return false;
+        }
+        auto desc = lookup(font, "/FontDescriptor");
+        auto id = ref(fieldOf(desc, "/FontFile2"));
+        if (!id || !file->objects.contains(id))
+            return false;
+        auto [it, fresh] = fonts.try_emplace(id);
+        if (fresh && fonts.size() <= 32)
+            it->second = std::make_shared<OutlineFont>(File::data(file->objects.at(id), budget));
+        if (!it->second)
+            return false;
+        auto &face = *it->second;
+        auto widths = values(array(lookup(font, "/Widths")), 256);
+        U first = integer(fieldOf(font, "/FirstChar"));
+        double advance = 0;
+        Str marks;
+        for (size_t i = 0; i < text.size(); i++) {
+            U code = uint8_t(text[i]);
+            if (identity)
+                code = 256 * code + uint8_t(text[++i]);
+            auto gid = identity ? code : face.map(code);
+            if (!gid || gid >= face.glyphs)
+                return false;
+            auto &shape = face.shape(gid);
+            double scale = st.font / face.em;
+            auto m = st.m * st.text * Matrix{scale * st.textScale, 0, 0, scale, advance, st.rise};
+            if (!shape.empty())
+                marks += "<path d=\"" + shape + "\" fill=\"" + st.fill + "\" opacity=\"" + fmt(st.ca) + "\"" + m.svg() +
+                         "/>";
+            if (marks.size() > 512u * 1024)
+                return false;
+            double width =
+                code >= first && code - first < widths.size() ? widths[code - first] / 1000 : face.advance(gid);
+            advance += (width * st.font + st.charSpace + (code == 32 && !identity ? st.wordSpace : 0)) * st.textScale;
+        }
+        if (!marks.empty())
+            page.add(std::move(marks));
+        st.text = st.text * Matrix{1, 0, 0, 1, advance, 0};
+        return true;
+    }
     void object(S name, S res, State st, U depth) {
         charge(budget, res.size());
         auto group = file->get(fieldOf(res, "/XObject"));
@@ -420,7 +478,50 @@ struct Paint {
             } else {
                 auto cs = file->get(fieldOf(obj.dict, "/ColorSpace"));
                 auto bits = integer(fieldOf(obj.dict, "/BitsPerComponent"));
-                if (bits != 8 || !fieldOf(obj.dict, "/DecodeParms").empty())
+                bool stencil = fieldOf(obj.dict, "/ImageMask") == "true";
+                if (stencil)
+                    bits = 1;
+                if ((bits != 8 && bits != 1))
+                    return;
+                if (bits == 1) {
+                    if (!stencil && cs != "/DeviceGray")
+                        return;
+                    auto params = file->get(fieldOf(obj.dict, "/DecodeParms"));
+                    bool fax = filter == "/CCITTFaxDecode";
+                    if (fax && num(fieldOf(params, "/K")) >= 0)
+                        return;
+                    bool reverse = fieldOf(params, "/BlackIs1") == "true";
+                    auto decode = values(array(fieldOf(obj.dict, "/Decode")));
+                    if (decode.size() == 2 && decode[0] > decode[1])
+                        reverse = !reverse;
+                    auto pix = fax ? decode_tiff_fax(obj.stream, w, h, 4, 0, 1) : File::data(obj, budget);
+                    size_t stride = (w + 7) / 8;
+                    check(pix.size() >= stride * h);
+                    charge(budget, size_t(w) * h);
+                    im = {w, h, Bytes(size_t(w) * h * 4, 255)};
+                    for (U y = 0; y < h; ++y)
+                        for (U x = 0; x < w; ++x) {
+                            bool bit = (pix[y * stride + x / 8] >> (7 - x % 8)) & 1;
+                            if (fax)
+                                bit = !bit;
+                            if (reverse)
+                                bit = !bit;
+                            auto dst = im.pixels.data() + 4ull * (y * w + x);
+                            if (stencil && bit)
+                                dst[3] = 0;
+                            else if (!bit) {
+                                for (U c = 0; c < 3; c++) {
+                                    U i = 5 - 2 * c;
+                                    dst[c] = stencil && st.fill.size() == 7
+                                                 ? uint8_t(16 * hex(st.fill[i]) + hex(st.fill[i + 1]))
+                                                 : 0;
+                                }
+                            }
+                        }
+                    page.image(std::move(im), st.m * Matrix{1, 0, 0, -1, 0, 1}, st.ca);
+                    return;
+                }
+                if (!fieldOf(obj.dict, "/DecodeParms").empty())
                     return;
                 U n = cs == "/DeviceRGB" ? 3 : cs == "/DeviceGray" ? 1 : cs == "/DeviceCMYK" ? 4 : 0;
                 if (!n)
@@ -434,7 +535,25 @@ struct Paint {
                         im.pixels[4 * i + j] = uint8_t(n == 4 ? ((255 - v) * (255 - pix[4 * i + 3]) + 127) / 255 : v);
                     }
             }
-            page.image(std::move(im), st.m * Matrix{1, 0, 0, -1, 0, 1});
+            if (auto mask = ref(fieldOf(obj.dict, "/SMask")); mask && file->objects.contains(mask)) {
+                auto &objMask = file->objects.at(mask);
+                if (integer(fieldOf(objMask.dict, "/Width")) == w && integer(fieldOf(objMask.dict, "/Height")) == h &&
+                    fieldOf(objMask.dict, "/BitsPerComponent") == "8" &&
+                    fieldOf(objMask.dict, "/ColorSpace") == "/DeviceGray" &&
+                    fieldOf(objMask.dict, "/DecodeParms").empty()) {
+                    try {
+                        auto alpha = File::data(objMask, budget);
+                        if (alpha.size() == size_t(w) * h) {
+                            for (U y = 0; y < im.height; ++y)
+                                for (U x = 0; x < im.width; ++x)
+                                    im.pixels[(size_t(y) * im.width + x) * 4 + 3] =
+                                        alpha[(size_t(y) * h / im.height) * w + size_t(x) * w / im.width];
+                        }
+                    } catch (const std::runtime_error &) {
+                    }
+                }
+            }
+            page.image(std::move(im), st.m * Matrix{1, 0, 0, -1, 0, 1}, st.ca);
         }
     }
     void paint(S input, S resources, State st, U depth = 0);
@@ -473,6 +592,13 @@ void Paint::paint(S input, S resources, State st, U depth) {
                 aliases[key] = op;
         }
     }
+    U initialClips = st.clipDepth;
+    auto closeClips = [&](U count) {
+        while (st.clipDepth > count) {
+            page.add("</g>");
+            --st.clipDepth;
+        }
+    };
     Str path;
     double x = 0, y = 0;
     auto v = [&](size_t i) { return i <= args.size() ? num(args[args.size() - i]) : 0.; };
@@ -485,10 +611,22 @@ void Paint::paint(S input, S resources, State st, U depth) {
         auto text = textString(s);
         if (text.empty())
             return;
-        auto m = st.m * st.text * Matrix{1, 0, 0, -1};
-        page.add("<text fill=\"" + st.fill + "\" font-size=\"" + fmt(std::abs(st.font)) + "\"" + m.svg() + ">" +
-                 escaped(text) + "</text>");
-        st.text = st.text * Matrix{1, 0, 0, 1, .55 * st.font * text.size(), 0};
+        if (st.mode == 3 || st.mode == 7) {
+            st.text = st.text * Matrix{1, 0, 0, 1, .55 * st.font * text.size() * st.textScale, 0};
+            return;
+        }
+        try {
+            if (page.detailed && glyphs(text, resources, st))
+                return;
+        } catch (const std::runtime_error &) {
+        }
+        for (char &c : text)
+            if (uint8_t(c) >= 127)
+                c = '?';
+        auto m = st.m * st.text * Matrix{st.textScale, 0, 0, -1, 0, st.rise};
+        page.add("<text fill=\"" + st.fill + "\" font-size=\"" + fmt(std::abs(st.font)) + "\" opacity=\"" + fmt(st.ca) +
+                 "\"" + m.svg() + ">" + escaped(text) + "</text>");
+        st.text = st.text * Matrix{1, 0, 0, 1, (.55 * st.font + st.charSpace) * text.size() * st.textScale, 0};
     };
     bool ps = file == nullptr;
     while (true) {
@@ -523,9 +661,22 @@ void Paint::paint(S input, S resources, State st, U depth) {
             stack.push_back(st);
         } else if (op == "Q" || op == "grestore" || op == "U") {
             if (!stack.empty()) {
+                closeClips(stack.back().clipDepth);
                 st = stack.back();
                 stack.pop_back();
             }
+        } else if (op == "gs" && file && !args.empty()) {
+            charge(budget, resources.size());
+            auto states = file->get(fieldOf(resources, "/ExtGState"));
+            charge(budget, states.size());
+            auto params = file->get(fieldOf(states, args.back()));
+            charge(budget, params.size());
+            st.ca = std::clamp(num(fieldOf(params, "/ca"), st.ca), 0., 1.);
+            st.CA = std::clamp(num(fieldOf(params, "/CA"), st.CA), 0., 1.);
+        } else if (page.detailed && (op == "W" || op == "W*" || op == "clip" || op == "eoclip") && !path.empty()) {
+            check(st.clipDepth < 32);
+            page.add(page.clip(path, st.m, op == "W*" || op == "eoclip"));
+            ++st.clipDepth;
         } else if (op == "cm" && args.size() >= 6)
             st.m = st.m * Matrix{v(6), v(5), v(4), v(3), v(2), v(1)};
         else if (op == "translate")
@@ -575,8 +726,20 @@ void Paint::paint(S input, S resources, State st, U depth) {
         else if (op == "BT") {
             st.text = {};
             st.line = {};
-        } else if (op == "Tf" || op == "scalefont")
+        } else if (op == "Tf" || op == "scalefont") {
             st.font = v(1);
+            if (args.size() >= 2)
+                st.fontKey = args[args.size() - 2];
+        } else if (op == "Tr")
+            st.mode = U(std::clamp(v(1), 0., 7.));
+        else if (op == "Ts")
+            st.rise = v(1);
+        else if (op == "Tz")
+            st.textScale = v(1) / 100.;
+        else if (op == "Tc")
+            st.charSpace = v(1);
+        else if (op == "Tw")
+            st.wordSpace = v(1);
         else if (op == "Tm")
             st.line = st.text = Matrix{v(6), v(5), v(4), v(3), v(2), v(1)};
         else if (op == "Td" || op == "TD") {
@@ -587,9 +750,15 @@ void Paint::paint(S input, S resources, State st, U depth) {
             st.leading = v(1);
         else if (op == "T*")
             st.text = st.line = st.line * Matrix{1, 0, 0, 1, 0, -st.leading};
-        else if ((op == "Tj" || op == "show" || op == "'") && !args.empty())
+        else if ((op == "Tj" || op == "show" || op == "'" || op == "\"") && !args.empty()) {
+            if (op == "\"" && args.size() >= 3) {
+                st.wordSpace = v(3);
+                st.charSpace = v(2);
+            }
+            if (op == "'" || op == "\"")
+                st.text = st.line = st.line * Matrix{1, 0, 0, 1, 0, -st.leading};
             show(args.back());
-        else if (op == "TJ" && !args.empty()) {
+        } else if (op == "TJ" && !args.empty()) {
             auto q = array(args.back());
             while (!q.empty()) {
                 auto item = token(q);
@@ -599,7 +768,7 @@ void Paint::paint(S input, S resources, State st, U depth) {
                 if (item[0] == '(' || item[0] == '<')
                     show(item);
                 else
-                    st.text = st.text * Matrix{1, 0, 0, 1, -num(item) * st.font / 1000, 0};
+                    st.text = st.text * Matrix{1, 0, 0, 1, -num(item) * st.font * st.textScale / 1000, 0};
             }
         } else if (op == "Do" && file && !args.empty())
             object(args.back(), resources, st, depth);
@@ -633,13 +802,14 @@ void Paint::paint(S input, S resources, State st, U depth) {
                     path += 'Z';
                 page.add("<path d=\"" + path + "\" fill=\"" + (fill ? st.fill : "none") + "\" fill-rule=\"" +
                          ((op.ends_with('*') || op == "eofill") ? "evenodd" : "nonzero") + "\" stroke=\"" +
-                         (stroke ? st.stroke : "none") + "\" stroke-width=\"" + fmt(st.width) + "\"" + st.m.svg() +
-                         "/>");
+                         (stroke ? st.stroke : "none") + "\" stroke-width=\"" + fmt(st.width) + "\" fill-opacity=\"" +
+                         fmt(st.ca) + "\" stroke-opacity=\"" + fmt(st.CA) + "\"" + st.m.svg() + "/>");
                 path.clear();
             }
         }
         args.clear();
     }
+    closeClips(initialClips);
 }
 static ExtraImageInfo geometry(S label, const Sheet &s) {
     U w = roundSize(s.w * 2), h = roundSize(s.h * 2);
@@ -665,10 +835,10 @@ static Scene pdf(S data) {
     Scene scene{geometry(label, file->pages[0])};
     scene.pages = U(file->pages.size());
     scene.preview = true;
-    scene.draw = [file, label](U i, U edge) {
+    setDocument(scene, [file, label](U i, U edge, bool detailed) {
         auto sheet = file->pages.at(i);
         auto info = geometry(label, sheet);
-        Page out(info.width, info.height, edge);
+        Page out(info.width, info.height, edge, detailed);
         Paint p{out, file.get()};
         auto contents = sheet.body;
         auto resolved = file->get(contents);
@@ -688,7 +858,7 @@ static Scene pdf(S data) {
         }
         p.paint(buffer, sheet.resources, initial(sheet));
         return out.finish();
-    };
+    });
     return scene;
 }
 } // namespace printing
@@ -747,11 +917,11 @@ static Scene printDocument(B b) {
     Scene scene{geometry(label, sheet)};
     scene.preview = true;
     scene.pages = U(sheets.size());
-    scene.draw = [sheet, prolog, sheets = std::move(sheets), info = scene.info](U i, U edge) {
-        Page out(info.width, info.height, edge);
+    setDocument(scene, [sheet, prolog, sheets = std::move(sheets), info = scene.info](U i, U edge, bool detailed) {
+        Page out(info.width, info.height, edge, detailed);
         Paint p{out, nullptr};
         p.paint(sheets.at(i), prolog, initial(sheet));
         return out.finish();
-    };
+    });
     return scene;
 }

@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.2.6')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.2.9')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,9 +689,9 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Native scientific image viewing for selected DICOM, NIfTI, Analyze, NRRD, MRC, FITS, CZI, PDS3 and scientific TIFF files. Use PgUp and PgDn for available planes.'
-        'Visual inspection only. Unsuitable for medical diagnosis or measurements. Orientation, intensity windows, colors and projection may differ from specialist software.'
-        'Seekable thumbnails read the first plane of supported uncompressed volumes. Paired images need both local files. Some compression profiles, external data, mosaics and non-image records are unsupported.'
+        'Zoom supported PDF, XPS and static SVG pages with a retained overview and background rendering of visible detail. Reuse cached regions while panning.'
+        'Keep native DjVu scan detail and read large TIFF/BigTIFF regions away from the painting thread. Improve mixed PDF images, masks, embedded TrueType outlines, clipping and opacity.'
+        'Documents are previews. Complex fonts, effects, unsupported compression and PostScript programs may be approximate or missing. Raster zoom is limited by the original samples.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG filters and masks cover a subset. JPEG XR CMYK and arbitrary quantizer changes remain unsupported. Camera color rendering is approximate.'

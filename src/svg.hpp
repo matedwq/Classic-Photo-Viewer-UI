@@ -2,6 +2,7 @@
 #include "extra_formats.hpp"
 #include <utility>
 #include <map>
+#include <stop_token>
 #include <string>
 namespace cpv {
 bool has_svg_signature(std::span<const std::uint8_t>) noexcept;
@@ -12,9 +13,20 @@ struct SvgAssets {
     std::map<unsigned, Image> decoded;
     std::size_t bytes{};
 };
+// Coordinates are in the scaled page, before rotation. Only the requested
+// rectangle owns a pixel buffer, regardless of the virtual page dimensions.
+struct SvgViewport {
+    unsigned pageWidth, pageHeight, x, y, width, height;
+    std::stop_token stop{};
+};
+struct SvgPage {
+    std::string markup;
+    SvgAssets assets;
+    Image draw(unsigned edge=0,const SvgViewport* region=nullptr);
+};
 // Standalone SVG. No scripts, external documents, fonts or system renderer.
 ExtraImageInfo read_svg(std::span<const std::uint8_t>, Image *output, unsigned edge,
-                        std::uint64_t elapsed=0,bool* animated=nullptr,SvgAssets* assets=nullptr);
+                        std::uint64_t elapsed=0,bool* animated=nullptr,SvgAssets* assets=nullptr,const SvgViewport* region=nullptr);
 class SvgPlayback {
     std::vector<std::uint8_t> bytes_;
     Image image_;

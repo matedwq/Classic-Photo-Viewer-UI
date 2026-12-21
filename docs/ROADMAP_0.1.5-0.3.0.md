@@ -24,7 +24,9 @@ Detect content by signature. Distinguish full detail, embedded preview, poster, 
 | 0.2.4 | BPG, FLIF, JPEG-LS, JPX, JPM, MJ2, JPEG XS, JPEG AI, WBMP, PICT, IFF/ILBM/LBM, PCD, FPX, MacPaint and legacy mobile images. |
 | 0.2.5 | PDF, DjVu, EPS, PS, AI, XPS/OXPS and comic archives including CBZ and CBR. Treat document rendering as a separate bounded subsystem. |
 | 0.2.6 | DICOM, NIfTI, Analyze, NRRD, MRC, FITS extensions, OME-TIFF, SVS, microscopy and satellite data for visual inspection only. |
-| 0.3.0 | Short looping WebM/VP9 and MP4/H.264 clips, including media behind GIFV links. Identify actual local containers. |
+| 0.2.7–0.2.9 | Stage 1 with one 0.2.9 release. Smooth document zoom, scan detail and rendering fidelity. See the [follow-up plan](ROADMAP_AFTER_0.2.6.md). |
+| 0.3.0–0.3.2 | Stage 2 with one 0.3.2 release. Close photo, animation and color gaps. Standalone video stays with MPC. |
+| 0.3.3–0.3.5 | Stage 3 with one 0.3.5 release. Improve RAW, layers and specialist images. |
 
 Closed or undocumented encodings require feasibility tests. For RAW, compare sensor arrays separately from rendered color. Improve Bayer and X-Trans demosaicing, dual illuminants, white balance, highlights, black levels, Foveon calibration, DNG opcodes, JPEG XL tiles and lens correction. Embedded previews are appropriate for thumbnails. Full-resolution claims require sensor detail.
 

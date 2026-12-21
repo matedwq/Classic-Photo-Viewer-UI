@@ -1335,8 +1335,8 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
         left=std::min(left,v.x);right=std::max(right,v.x);
         top=std::min(top,v.y);bottom=std::max(bottom,v.y);
     }
-    auto xEnd=std::min(out.width,unsigned(std::ceil(right)));
-    auto yEnd=std::min(out.height,unsigned(std::ceil(bottom)));
+    auto xEnd=std::min(out.width,unsigned(std::ceil(std::min(double(out.width),right))));
+    auto yEnd=std::min(out.height,unsigned(std::ceil(std::min(double(out.height),bottom))));
     for(unsigned row=unsigned(std::max(0.,top));row<yEnd;++row)
     for(unsigned col=unsigned(std::max(0.,left));col<xEnd;++col){
         double dx=col+.5-m.e,dy=row+.5-m.f;
@@ -1766,7 +1766,7 @@ bool has_svg_signature(std::span<const std::uint8_t> bytes) noexcept {
     trim(prefix);
     return prefix.starts_with("<")&&prefix.find("<svg")!=S::npos;
 }
-ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edge, std::uint64_t elapsed, bool* animated,SvgAssets* assets) {
+ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edge, std::uint64_t elapsed, bool* animated,SvgAssets* assets,const SvgViewport* region) {
     Timeline timeline{double(elapsed),{},false};
     need(bytes.size() <= 8 * 1024 * 1024);
     std::vector<Byte> xml;
@@ -1847,6 +1847,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         layerBytes-=bytes;
     };
     for (;;) {
+        if(region&&region->stop.stop_requested())throw std::runtime_error("Cancelled");
         trim(input);
         if (input.empty()) {
             if (instances.empty())
@@ -2016,7 +2017,16 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 width = std::max(1u, unsigned(width * ratio + .5));
                 height = std::max(1u, unsigned(height * ratio + .5));
             }
-            *output = {width, height, std::vector<Byte>(std::size_t(width) * height * 4)};
+            unsigned left=0,top=0;
+            if(region){
+                width=region->pageWidth;height=region->pageHeight;
+                left=region->x;top=region->y;
+                need(width<=1048576&&height<=1048576&&left<width&&top<height&&
+                     region->width&&region->height&&region->width<=width-left&&region->height<=height-top&&
+                     std::uint64_t(region->width)*region->height<=16u*1024*1024);
+            }
+            auto rw=region?region->width:width,rh=region?region->height:height;
+            *output = {rw, rh, std::vector<Byte>(std::size_t(rw) * rh * 4)};
             double sx = width / w, sy = height / h;
             auto aspect = a.get("preserveAspectRatio", "xMidYMid meet");
             double alignX=.5,alignY=.5;
@@ -2032,7 +2042,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 need(mode.empty() || mode == "slice" || mode == "meet");
                 sx = sy = aspect.ends_with("slice") ? std::max(sx, sy) : std::min(sx, sy);
             }
-            style.matrix.append({sx, 0, 0, sy, (width - w * sx)*alignX - x*sx, (height - h * sy)*alignY - y*sy});
+            style.matrix.append({sx, 0, 0, sy, (width - w * sx)*alignX - x*sx-left, (height - h * sy)*alignY - y*sy-top});
         } else {
             need(stack.back().tag == "g" || stack.back().tag == "svg");
             need(tag != "svg");
@@ -2057,7 +2067,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             clip(canvas, style, ref, defs, vertices);
         std::unique_ptr<Effect> effect;
         auto filter=a.get("filter","none"), mask=a.get("mask","none");
-        if(!style.hidden && (filter!="none" || mask!="none")){
+        if(!style.hidden && (filter!="none" || mask!="none" || (tag=="g" && style.opacity>0 && style.opacity<1))){
             auto &pixels=canvas.im.pixels;
             layerBytes+=pixels.size();
             need(layerBytes<=192*1024*1024);
@@ -2167,6 +2177,11 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
     need(stack.empty() && !info.format.empty());
     if(animated)*animated=timeline.active;
     return info;
+}
+Image SvgPage::draw(unsigned edge,const SvgViewport* region){
+    Image result;
+    read_svg({reinterpret_cast<const Byte*>(markup.data()),markup.size()},&result,edge,0,nullptr,&assets,region);
+    return result;
 }
 bool SvgPlayback::advance(){
     Image next;

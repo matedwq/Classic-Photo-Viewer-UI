@@ -1,3 +1,6 @@
+#include "viewport.hpp"
+#include <atomic>
+#include <chrono>
 #include <algorithm>
 #include "extra_formats.hpp"
 #include "image_decode.hpp"
@@ -145,6 +148,75 @@ void scientific_checks() {
     expect(fits, bw);
 }
 
+void viewport_checks() {
+    using namespace cpv::viewport;
+    using namespace std::chrono_literals;
+    auto require = [](bool ok) {
+        if (!ok)
+            throw std::runtime_error("Viewport check failed");
+    };
+    cpv::SvgPage source{R"SVG(<svg width="128" height="96" viewBox="0 0 128 96"><defs>
+<clipPath id="k"><rect x="4" y="4" width="101" height="82"/></clipPath>
+<linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs>
+<rect width="128" height="96" fill="white"/><g clip-path="url(#k)" opacity="0.8">
+<path d="M0 13H127V94H0Z" fill="url(#g)"/><path d="M0 47.75H127V48H0Z" fill="black"/>
+<circle cx="64" cy="48" r="26" fill="green"/></g></svg>)SVG"};
+    auto full = source.draw();
+    for (unsigned turn = 0; turn < 4; ++turn) {
+        cpv::SvgViewport view{512, 384, 0, 0, 512, 384};
+        auto expected = orient(source.draw(0, &view), turn);
+        auto bitmap = orient(raster_region(full, view, {}), turn);
+        auto check = [&](const cpv::Image &image, const cpv::Image &ref, Tile t) {
+            require(image.width == t.w && image.height == t.h);
+            for (U y = 0; y < t.h; y++)
+                for (U j = 0; j < 4 * t.w; j++) {
+                    auto diff =
+                        int(image.pixels[y * 4 * t.w + j]) - int(ref.pixels[((y + t.y) * ref.width + t.x) * 4 + j]);
+                    if (std::abs(diff) > 1)
+                        throw std::runtime_error("Visible crop disagrees with full page");
+                }
+        };
+        View key{1, 0, turn, 144, expected.width, expected.height, false};
+        auto tiles = visible(key, 0, 0, key.width, key.height, 5, 6, 107);
+        require(!tiles.empty() && tiles.front().x == 0 && tiles.front().y == 0);
+        for (auto t : tiles) {
+            check(orient(vector_region(source, t.region(), {}), turn), expected, t);
+            check(orient(raster_region(full, t.region(), {}), turn), bitmap, t);
+        }
+    }
+    // An enormous virtual page must still fit into one small region.
+    auto small = vector_region(source, {65536, 49152, 32512, 24576, 128, 128}, {});
+    require(small.pixels.size() == 65536);
+    std::atomic<bool> started{}, done{};
+    std::atomic<int> notices{};
+    Queue queue;
+    auto until = [&](auto condition) {
+        auto end = std::chrono::steady_clock::now() + 5s;
+        while (!condition() && std::chrono::steady_clock::now() < end)
+            std::this_thread::sleep_for(1ms);
+        require(condition());
+    };
+    Tile key{{1, 0, 0, 96, 128, 96, false}, 0, 0, 128, 96};
+    auto notify = [&] { ++notices; };
+    auto render = [&](Tile t, std::stop_token stop) {
+        if (t.view.source == 1) {
+            started = true;
+            while (!stop.stop_requested())
+                std::this_thread::sleep_for(1ms);
+        } else
+            done = true;
+        return full;
+    };
+    require(queue.request({key}, render, notify).empty());
+    until([&] { return started.load(); });
+    key.view.source++;
+    require(queue.request({key}, render, notify).empty());
+    until([&] { return done.load() && notices.load() == 1; });
+    auto ready = queue.request({key}, render, notify);
+    require(ready.size() == 1 && ready[0].key == key && ready[0].image->pixels == full.pixels);
+    require(queue.request({key}, render, notify).at(0).image == ready[0].image);
+    queue.clear();
+}
 void document_checks() {
     // A constant grayscale IW44 background at half resolution, rotated clockwise.
     auto page = text("AT&TFORM");
@@ -181,6 +253,39 @@ endobj
         throw std::runtime_error("Document playback");
     verify(p.image(), 16, 10, 2);
     verify(p.page(1), 16, 10, 0);
+    auto display = p.take_page();
+    if (!display)
+        throw std::runtime_error("Missing PDF display list");
+    verify(cpv::viewport::vector_region(*display, {160, 100, 23, 48, 17, 19}, {}), 17, 19, 2);
+    (void)p.page(1, &display);
+    verify(cpv::viewport::vector_region(*display, {160, 100, 23, 48, 17, 19}, {}), 17, 19, 0);
+    cpv::ScenePlayback layers(text(R"(%PDF-1.5
+1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R]/MediaBox[0 0 8 4]>>endobj
+3 0 obj <</Type/Page/Contents 4 0 R/Resources<</XObject<</Im 5 0 R>>/ExtGState<</Half<</ca 0.5>>>>>>>>endobj
+4 0 obj <<>>stream
+q 8 0 0 4 0 0 cm /Im Do Q
+q 4 0 2 4 re W n /Half gs 1 0 0 rg 0 0 8 4 re f Q
+endstream
+endobj
+5 0 obj <</Type/XObject/Subtype/Image/Width 8/Height 4/ColorSpace/DeviceGray/BitsPerComponent 1/Filter /ASCIIHexDecode>>stream
+0F0F0F0F>
+endstream
+endobj
+%%EOF)"));
+    auto pixels = layers.take_page();
+    if (!pixels || pixels->assets.decoded.size() != 1)
+        throw std::runtime_error("Missing bilevel scan");
+    auto detail = cpv::viewport::vector_region(*pixels, {256, 128, 0, 0, 256, 128}, {});
+    auto green = [&](unsigned x) { return detail.pixels[(64 * 256 + x) * 4 + 1]; };
+    if (green(16) != 0 || green(235) != 255 || green(163) < 125 || green(163) > 130)
+        throw std::runtime_error("Scan, clipping or transparency mismatch");
+    auto fixed =
+        package({{"[Content_Types].xml", text("<Types/>")}, {"a.fpage", text(R"(<FixedPage Width="16" Height="8">
+<Canvas Clip="M0 0 H8 V8 H0Z" Opacity="0.5"><Path Fill="#ff0000" Data="M0 0 H16 V8 H0Z"/></Canvas></FixedPage>)")}});
+    auto fixedPage = cpv::decode_image(fixed);
+    if (fixedPage.pixels[4 * 3] < 125 || fixedPage.pixels[4 * 3] > 130 || fixedPage.pixels[4 * 12] != 255)
+        throw std::runtime_error("XPS clipping or opacity");
     verify(cpv::decode_image(text("%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 8 5\n/box {rectfill} bind "
                                   "def\n%%EndProlog\n1 0 0 setrgbcolor 0 0 8 5 box\n")),
            16, 10, 2);
@@ -435,6 +540,7 @@ void texture_checks() {
 } // namespace
 int main() {
     scientific_checks();
+    viewport_checks();
     document_checks();
     texture_checks();
     // WBMP pads each row. OTB packs across row boundaries with inverted polarity.

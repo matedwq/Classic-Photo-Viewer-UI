@@ -234,7 +234,8 @@ struct Page {
     U w, h, edge, marks = 0;
     Str xml;
     SvgAssets assets;
-    Page(U x, U y, U t) : w(x), h(y), edge(t) {
+    bool detailed;
+    Page(U x, U y, U t, bool rich) : w(x), h(y), edge(t), detailed(rich) {
         dimensions(w, h);
         xml = "<svg width=\"" + fmt(w) + "\" height=\"" + fmt(h) + "\" viewBox=\"0 0 " + fmt(w) + " " + fmt(h) +
               "\"><rect width=\"100%\" height=\"100%\" fill=\"white\"/>";
@@ -243,23 +244,44 @@ struct Page {
         check(++marks <= 40000 && tag.size() + xml.size() <= 8u << 20);
         xml += tag;
     }
-    void image(Image im, Matrix m) {
+    U clips=0;
+    Str clip(Str path,Matrix m,bool even) {
+        Str name="pageClip"+std::to_string(++clips);
+        add("<defs><clipPath id=\""+name+"\"><path d=\""+path+"\" clip-rule=\""+
+            (even?"evenodd":"nonzero")+"\""+m.svg()+"/></clipPath></defs>");
+        return "<g clip-path=\"url(#"+name+")\">";
+    }
+    void image(Image im, Matrix m, double opacity=1) {
         U id = U(assets.decoded.size());
         assets.bytes += im.pixels.size();
         check(assets.bytes <= 128u << 20 && id < 512);
         assets.decoded.emplace(id, std::move(im));
         add("<image href=\"#raster" + std::to_string(id) + "\" width=\"1\" height=\"1\" preserveAspectRatio=\"none\"" +
-            m.svg() + "/>");
+            " opacity=\""+fmt(opacity)+"\""+m.svg() + "/>");
     }
-    Image finish() {
+    std::shared_ptr<SvgPage> finish() {
         check(marks != 0);
         xml += "</svg>";
-        Image im;
-        read_svg(bytes(xml), &im, edge, 0, nullptr, &assets);
-        return im;
+        return std::make_shared<SvgPage>(SvgPage{std::move(xml),std::move(assets)});
     }
 };
-static std::vector<double> values(S v) {
+// A bounded fallback retains the previous basic preview on pages where
+// outline expansion or nested clipping exhausts the rendering budget.
+// Retain the same display list for zoom as was used for the overview.
+static void setDocument(Scene& scene, auto build) {
+    scene.prepare = [build=std::move(build)](U i, U edge, std::shared_ptr<SvgPage>* selected) {
+        auto render = [&](bool detailed) {
+            auto page = build(i, edge, detailed);
+            auto image = page->draw(edge);
+            if(selected) *selected = std::move(page);
+            return image;
+        };
+        try {return render(true);}
+        catch(const std::runtime_error&) {return render(false);}
+    };
+    scene.draw = [prepare=scene.prepare](U i, U edge){return prepare(i, edge, nullptr);};
+}
+static std::vector<double> values(S v, size_t limit=16) {
     std::vector<double> a;
     while (!v.empty()) {
         if (v.front() == ',' || space(v.front())) {
@@ -270,7 +292,7 @@ static std::vector<double> values(S v) {
         auto r = std::from_chars(v.data(), v.data() + v.size(), f);
         if (r.ec != std::errc())
             break;
-        check(std::isfinite(f) && std::abs(f) < 1e7 && a.size() < 16);
+        check(std::isfinite(f) && std::abs(f) < 1e7 && a.size() < limit);
         a.push_back(f);
         v.remove_prefix(size_t(r.ptr - v.data()));
     }
@@ -285,6 +307,7 @@ static Matrix matrix(S t) {
 
 #include "document_comics.inc"
 #include "document_djvu.inc"
+#include "document_font.inc"
 #include "document_print.inc"
 #include "document_xps.inc"
 bool signature(B b) noexcept {
