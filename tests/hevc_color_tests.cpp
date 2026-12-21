@@ -22,6 +22,24 @@ int main(){try{
             ++cases;
         }
     }
+    {
+        HevcVisiblePicture ramp;ramp.bit_depth=10;ramp.chroma=1;
+        ramp.planes[0].width=12;ramp.planes[0].height=36;
+        for(unsigned k=0;k<432;++k)ramp.planes[0].samples.push_back((k*17u)%1024);
+        for(unsigned c:{1u,2u})ramp.planes[c]={6,18,std::vector<std::uint16_t>(108,c==1?432:560)};
+        for(auto transfer:{13u,16u,18u}){
+            HevcColorConfig cfg{9,0,9,transfer,false,true};
+            auto full=hevc_to_bgra(ramp,cfg);
+            auto small=hevc_to_bgra(ramp,cfg,2,4);
+            if(small.width!=3||small.height!=9)return 1;
+            for(unsigned i=0;i<27;++i)for(unsigned c=0;c<4;++c){
+                unsigned total=0;
+                for(unsigned k=0;k<16;++k)
+                    total+=full.pixels[((i/3*4+k/4)*12+i%3*4+k%4)*4+c];
+                if(small.pixels[i*4+c]!=(total+8)/16)return 1;
+            }
+        }
+    }
     HevcVisiblePicture p;p.bit_depth=8;p.chroma=1;
     p.planes[0]={4,2,{128,128,128,128,128,128,128,128}};
     p.planes[1]={2,1,{16,240}};p.planes[2]={2,1,{128,128}};

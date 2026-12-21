@@ -32,7 +32,7 @@ struct MemoryStream final:ThumbnailInputStream {
 };
 Image display(Bytes bytes,std::string_view& label){
     if(has_apng_control(bytes)){
-        try{return ApngPlayback(decode_apng(bytes)).image();}
+        try{bool recovered=false;ApngPlayback player(decode_apng_for_display(bytes,recovered));if(recovered)label="partial ";return player.image();}
         catch(const std::runtime_error&){label="poster ";return decode_apng_default(bytes);}
     }
     if(bytes.size()>=2&&bytes[0]==255&&bytes[1]==216){

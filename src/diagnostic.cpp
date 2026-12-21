@@ -281,7 +281,7 @@ void first_image(Bytes b, Result& r) {
     } else if (has_jxl_signature(b)) {
         accept(JxlPlayback(b).image());
     } else if (has_apng_control(b)) {
-        try{accept(ApngPlayback(decode_apng(b)).image());}
+        try{bool recovered=false;ApngPlayback player(decode_apng_for_display(b,recovered));accept(player.image(),recovered?"PARTIAL":"OK");}
         catch(const std::runtime_error&){accept(decode_apng_default(b),"POSTER");}
     } else if (has_png_signature(b)) {
         auto d=decode_png_for_display(b);

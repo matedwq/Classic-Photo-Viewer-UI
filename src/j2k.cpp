@@ -1,4 +1,6 @@
 #include "j2k.hpp"
+#include "heif_icc.hpp"
+#include "heif_direct.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -265,7 +267,8 @@ unsigned down(unsigned n,unsigned levels){return (n+(1u<<levels)-1)>>levels;}
 struct Decoder{
     unsigned width=0,height=0,tw=0,th=0,components=0,levels=0,bw=0,bh=0,order=0,layers=0;
     unsigned guard=0,reduce=0;
-    unsigned subX[3]{},subY[3]{};
+    unsigned subX[4]{},subY[4]{},precision=0,opacity=0;
+    View profile;
     std::array<unsigned,9> precinct{};
     bool reversible=false,mct=false;
     std::array<unsigned,25> exponent{};
@@ -275,7 +278,7 @@ struct Decoder{
     void tile(Cursor src,unsigned x,unsigned y){
         unsigned w=std::min(width-x,tw),h=std::min(height-y,th);
         using Bands=std::vector<Band>;
-        std::array<std::array<std::vector<Bands>,9>,3> bands;
+        std::array<std::array<std::vector<Bands>,9>,4> bands;
         unsigned objects=0;
         for(unsigned c=0;c<components;++c)for(unsigned r=0;r<=levels;++r){
             auto a=down(w,levels-r+subX[c]),b=down(h,levels-r+subY[c]);
@@ -313,7 +316,7 @@ struct Decoder{
         if(!src.data.empty())bad();
         const auto pitch=down(w,reduce),rows=down(h,reduce);
         std::vector<float> temp(std::max(pitch,rows)+2);
-        std::array<std::vector<float>,3> p;
+        std::array<std::vector<float>,4> p;
         for(unsigned c=0;c<components;++c){
             p[c].resize(pitch*rows);
             auto* base=p[c].data();
@@ -335,16 +338,20 @@ struct Decoder{
                 for(unsigned j=0;j<a;++j)lift(base+j,b,pitch,temp.data(),reversible);
             }
         }
-        auto sample=[](float a){return Byte(int(std::nearbyint(std::clamp(a,-128.f,127.f)))+128);};
+        const auto mid=1u<<(precision-1),maximum=2*mid-1;
+        auto sample=[&](float a){
+            const auto code=unsigned(int(std::nearbyint(std::clamp(a,-float(mid),float(mid-1))))+int(mid));
+            return Byte((code*255+maximum/2)/maximum);
+        };
         for(unsigned v=0;v<rows;++v)for(unsigned u=0;u<pitch;++u){
             auto i=v*pitch+u;
             auto* dst=out.pixels.data()+4*(((y>>reduce)+v)*out.width+(x>>reduce)+u);
             float a=p[0][i],b=a,d=a;
-            if(components==3){
+            if(components>=3){
                 unsigned ci=(v>>subY[1])*pitch+(u>>subX[1]);
                 b=p[1][ci];d=p[2][ci];
                 if(subX[1]||subY[1]){
-                    a=std::clamp(a,-128.f,127.f);b=std::clamp(b,-128.f,127.f);d=std::clamp(d,-128.f,127.f);
+                    a=std::clamp(a,-float(mid),float(mid-1));b=std::clamp(b,-float(mid),float(mid-1));d=std::clamp(d,-float(mid),float(mid-1));
                     float red=a+1.402f*d,green=a-0.344136f*b-0.714136f*d;
                     d=a+1.772f*b;a=red;b=green;
                 }
@@ -359,10 +366,15 @@ struct Decoder{
                 unsigned index=sample(a)*3;if(index+3>palette.size())bad();
                 for(unsigned j=0;j<3;++j)dst[j]=palette[index+2-j];
             }
-            dst[3]=255;
+            dst[3]=components%2?255:sample(p[components-1][i]);
+            if(opacity==2){
+                for(unsigned c=0;c<3;++c)
+                    dst[c]=dst[3]?Byte(std::min(255,(dst[c]*255+dst[3]/2)/dst[3])):0;
+            }
         }
     }
     void parse(Cursor src,unsigned edge,bool sizeOnly=false){
+        unsigned alphaIndex=0;
         if(src.data[0]!=255){
             bool map=false;
             unsigned tag=0,count=0;
@@ -381,9 +393,25 @@ struct Decoder{
                     }else if(tag==0x636d6170){
                         for(unsigned i=0;i<3;++i)if(box.big()!=256+i)bad();
                         map=true;
+                    }else if(tag==0x63646566){
+                        // Standard channel order, with optional trailing straight
+                        // or premultiplied opacity for the entire image.
+                        unsigned n=box.word();
+                        if(n>4)bad();
+                        while(n--){
+                            auto index=box.word(),kind=box.word(),association=box.word();
+                            if((kind==1||kind==2)&&!association){
+                                if(opacity||index>3)bad();
+                                opacity=kind;
+                                alphaIndex=index;
+                            }
+                        }
                     }else if(tag==0x636f6c72){
                         unsigned method=box.byte();
-                        if((method==2||method==3)&&box.data.size()>=130&&box.data[18]==82&&box.data[19]==71&&box.data[20]==66)continue;
+                        if((method==2||method==3)&&box.data.size()>=130&&box.data[18]==82&&box.data[19]==71&&box.data[20]==66){
+                            if(profile.empty())profile=box.data.subspan(2);
+                            continue;
+                        }
                         if(method!=1)bad();
                         box.take(2);auto color=box.big();if(color!=16&&color!=17)bad();
                     }
@@ -404,21 +432,24 @@ struct Decoder{
                 tw=s.big();th=s.big();
                 if(s.big()||s.big())bad();
                 components=s.word();
-                if((components!=1&&components!=3)||(!palette.empty()&&components!=1))bad();
+                if(!components||components>4||(!palette.empty()&&components!=1)||
+                   (opacity&&(components%2||alphaIndex+1!=components)))bad();
                 for(unsigned j=0;j<components;++j){
-                    if(s.byte()!=7)bad();
+                    unsigned bits=s.byte()+1;
+                    if(!j)precision=bits;
+                    if(bits!=precision||bits<8||bits>16||(!palette.empty()&&bits!=8))bad();
                     unsigned sx=s.byte(),sy=s.byte();
                     if(!sx||!sy||sx>2||sy>2||(!j&&(sx!=1||sy!=1)))bad();
                     subX[j]=sx-1;subY[j]=sy-1;
                 }
-                if(subX[1]!=subX[2]||subY[1]!=subY[2])bad();
+                if(subX[1]!=subX[2]||subY[1]!=subY[2]||subX[3]||subY[3])bad();
                 if(!width||!height||width>32768||height>32768||!tw||!th||tw>32768||th>32768||
                    width*height>32u*1024*1024)bad();
             }else if(marker==0xff52){
                 coding=s.data;auto flags=s.byte();if(!width||layers||flags>1)bad();
                 order=s.byte();layers=s.word();auto transform=s.byte();mct=transform==1;
                 levels=s.byte();auto a=s.byte(),b=s.byte();
-                if(order>1||!layers||layers>64||transform>1||(mct&&components!=3)||
+                if(order>1||!layers||layers>64||transform>1||(mct&&components<3)||
                    levels>8||a>4||b>4||s.byte())bad();
                 bw=4u<<a;bh=4u<<b;
                 auto filter=s.byte();if(filter>1)bad();
@@ -443,8 +474,8 @@ struct Decoder{
                 for(unsigned i=0;i<=3*levels;++i){
                     auto v=reversible?s.byte()<<8:s.word();
                     exponent[i]=v>>11;
-                    if(exponent[i]+guard<2||exponent[i]+guard>17)bad();
-                    step[i]=reversible?1.0f:std::ldexp(1+(v&2047)/2048.0f,8-int(exponent[i]));
+                    if(exponent[i]+guard<2||exponent[i]+guard>20)bad();
+                    step[i]=reversible?1.0f:std::ldexp(1+(v&2047)/2048.0f,int(precision)-int(exponent[i]));
                 }
             if(!s.data.empty())bad();
         }
@@ -497,6 +528,11 @@ std::pair<unsigned,unsigned> j2k_size(View b){
 Image decode_j2k(View b,unsigned edge){
     if(!has_j2k_signature(b)||b.size()>64u*1024*1024)bad();
     Decoder d;d.parse({b},edge);
+    if(!d.profile.empty()&&(d.components>=3||!d.palette.empty())){
+        HeifColor icc{};icc.profile={0,d.profile.size()};
+        try{heif_icc_to_srgb(d.out,d.profile,&icc,2);}
+        catch(const HeifUnsupported&){ /* retain the nominal RGB fallback */ }
+    }
     return std::move(d.out);
 }
 }

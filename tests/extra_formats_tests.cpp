@@ -218,6 +218,16 @@ void viewport_checks() {
     queue.clear();
 }
 void document_checks() {
+    {
+        auto book=text("\xEF\xBB\xBF<?xml version='1.0'?><FictionBook><body><section><title><p>"
+                       "\xD0\xA2\xD0\xB5\xD1\x81\xD1\x82</p></title><p>ABC 123</p>"
+                       "<image xlink:href='https://invalid.example/ignored'/></section></body></FictionBook>");
+        auto thumb=cpv::decode_thumbnail(book,64);
+        cpv::ScenePlayback player(book);
+        if(thumb.info.format!="FB2"||thumb.bitmap.height!=64||player.pages()!=1||
+           player.image().width!=900||std::ranges::all_of(player.image().pixels,[](auto c){return c==255;}))
+            throw std::runtime_error("FictionBook preview");
+    }
     // A constant grayscale IW44 background at half resolution, rotated clockwise.
     auto page = text("AT&TFORM");
     page.insert(page.end(),

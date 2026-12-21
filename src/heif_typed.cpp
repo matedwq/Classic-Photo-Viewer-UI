@@ -83,7 +83,8 @@ HeifValue parse_heif_property(Bytes bytes,const BmffBox& box){
             x.primaries=c.u16();x.transfer=c.u16();x.matrix=c.u16();auto f=c.u8();
             if(f&127)fail("HEIF nclx reserved");x.full_range=(f&128)!=0;c.done();
         }else{
-            if((x.type==fourcc('r','I','C','C')||x.type==fourcc('p','r','o','f'))&&!c.left())fail("HEIF empty ICC");
+            // Empty optional ICC records carry no colour information. The
+            // property selector still rejects essential empty profiles.
             x.profile=c.range(c.left());
         }
         return x;

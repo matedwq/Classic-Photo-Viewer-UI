@@ -28,6 +28,7 @@ HeifDirectProperties select_heif_image_properties(const HeifTyped& h,std::uint32
         else if(auto* q=std::get_if<HeifColor>(&v)){
             if(q->type==fourcc('n','c','l','x'))once(p.nclx,q);
             else if(q->type==fourcc('p','r','o','f')||q->type==fourcc('r','I','C','C')){
+                if(!q->profile.size&&!a.essential)continue;
                 if(q->profile.size<132||q->profile.size>4*1024*1024)unsupported("HEIF ICC profile size");
                 once(p.icc,q);
             }

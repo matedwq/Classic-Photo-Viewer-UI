@@ -23,4 +23,8 @@ struct Apng {
 // Signature/chunk sniff only; full validation is performed by decode_apng.
 bool has_apng_control(std::span<const std::uint8_t> bytes) noexcept;
 Apng decode_apng(std::span<const std::uint8_t> bytes);
+// Display can recover redundant counters when physical chunks, CRCs and
+// compressed rectangles agree. Validation remains strict in decode_apng.
+Apng decode_apng_for_display(std::span<const std::uint8_t> bytes,bool& recovered);
+Image apng_first_rectangle(std::span<const std::uint8_t> bytes);
 }

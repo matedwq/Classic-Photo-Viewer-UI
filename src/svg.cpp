@@ -1831,7 +1831,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
     struct Instance{ S xml,rest;size_t depth; };
     std::vector<Instance> instances;
     ExtraImageInfo info;
-    unsigned tags = 0, vertices = 200000;
+    unsigned tags = 0, vertices = assets&&assets->document ? 2500000 : 200000;
     Image dummy;
     Canvas canvas{output ? *output : dummy,{}};
     Gradient* activeGradient=nullptr;
@@ -2205,6 +2205,17 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                     need(spans.size()==1);
                 }
                 leaf=true;
+            }else if(tag=="path" && assets && assets->document && !a.get("data-outline").empty()){
+                auto ref=a.get("data-outline");
+                unsigned idx=0;
+                auto code=std::from_chars(ref.data(),ref.data()+ref.size(),idx);
+                need(code.ec==std::errc()&&idx<assets->outlines.size());
+                auto& glyph=assets->outlines[idx];
+                const auto& m=style.matrix;
+                auto dx=glyph.extent*(std::abs(m.a)+std::abs(m.c));
+                auto dy=glyph.extent*(std::abs(m.b)+std::abs(m.d));
+                if(m.e+dx>=0&&m.f+dy>=0&&m.e-dx<=canvas.im.width&&m.f-dy<=canvas.im.height)
+                    g.path(glyph.commands);
             }else g.shape(tag, a);
             for(auto id:{style.fill_id,style.stroke_id})prepare_tile(canvas,defs,g,style,id);
             canvas.draw(g, style);

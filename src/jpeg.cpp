@@ -564,12 +564,30 @@ struct Decoder {
         const unsigned rows=interleaved?(height+maxv*8-1)/(maxv*8):(single.fullh+7)/8;
         auto engine=arithmetic?std::make_unique<JpegArithmetic>(c):nullptr;
         Bits bits{c};unsigned mcu=0,rst=0;
+        unsigned resume=0;
+        // Resynchronise only within a bounded damaged entropy interval.
+        // Never cross a structural marker, another scan or a wrong RST.
+        auto recoverRestart=[&](bool consumed){
+            if(!display||extended||engine||!restart||ns!=ncomp)return false;
+            auto pos=c.p;
+            if(consumed&&pos>=2&&c.data[pos-2]==255&&c.data[pos-1]==0xd0+rst)pos-=2;
+            const auto stop=std::min(c.data.size(),pos+65536);
+            while(pos+1<stop){
+                if(c.data[pos]!=255){++pos;continue;}
+                if(c.data[pos+1]==0){pos+=2;continue;}
+                break;
+            }
+            if(pos+1>=stop||c.data[pos+1]!=0xd0+rst)return false;
+            c.p=pos;bits.left=0;partial=true;
+            return true;
+        };
+
         for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
             if(restart&&mcu&&mcu%restart==0){
                 // A few encoders pad with zeroes before RSTn. Only allow
                 // this for display at a complete restart interval, and
                 // still require the exact next marker and reset predictors.
-                bits.align(display);
+                if(avi1||c.done()||c.data[c.p]==255||!recoverRestart(false))bits.align(display);
                 // Some AVI1 encoders append a full stuffed fill byte at an
                 // aligned restart. Never search for a missing marker.
                 if(avi1&&display&&!extended&&c.data.size()-c.p>=4&&
@@ -592,7 +610,16 @@ struct Decoder {
                         Block dequant;
                         for(unsigned k=0;k<64;++k)dequant[k]=int(raw[k])*int(quant[p.q][k]);
                         block=idct(dequant);
-                    }else readBlock(bits,p,block);
+                    }else if(mcu<resume)block.fill(128);
+                    else try{readBlock(bits,p,block);}
+                    catch(const ScanDamage&){
+                        // A baseline restart resets all DC predictors. Only
+                        // bridge to the exact next RST, never another scan.
+                        if(!display||extended||!restart||ns!=ncomp||mcu+restart-mcu%restart>=cols*rows)throw;
+                        if(!recoverRestart(true))throw;
+                        resume=mcu+restart-mcu%restart;
+                        block.fill(128);
+                    }
                     store(p,block,mx*h+bx,my*v+by);
                 }
             }

@@ -181,7 +181,7 @@
   },
   "0da68015c8eb0a048ac01ebdb04717e85d3580f2086c8668d59b6cc0bd99e34c": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -371,10 +371,16 @@
       "TIFF:tiff-native"
     ]
   },
+  "1f50dc03b4743937234d6d387e265428254a74a00dcb65fb484de678cd8cad54": {
+    "result": [
+      "8064x6048",
+      "HEIF:heif-box-4"
+    ]
+  },
   "20089731e12ba9662a465ec3370e93032939f1140bfbf3230f2cde0b2f412afb": {
     "result": [
-      "!invalid or oversized zlib/DEFLATE stream",
-      "!invalid or oversized zlib/DEFLATE stream"
+      "partial 128x64",
+      "PNG:apng-first-rectangle"
     ]
   },
   "20b5cb81ca3ca781525d8d91848712ce817a5a1432809fbdb7085624ba6217fb": {
@@ -570,7 +576,7 @@
   },
   "302d05341f1b1c0ca1d659564e9a800b627ac505dd679a4e5b7495989cc0570e": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -623,7 +629,7 @@
   },
   "340c7eceb27ea6941d4883acfea3a491a626d6435e76e930661d2fb6aa3c4937": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -705,6 +711,12 @@
       "BMP:bmp-native"
     ]
   },
+  "381c81913d9f155e33b600c8af1644f1642739b794c4cb164597a7bb04b6dca7": {
+    "result": [
+      "8000x6000",
+      "HEIF:heif-box-4"
+    ]
+  },
   "382ad9a12422764d71eecf212ca63197a85cfb3469e729aa90ba925fb01ed3d8": {
     "result": [
       "poster 128x64",
@@ -745,6 +757,12 @@
     "result": [
       "128x128",
       "WebP:webp-first-frame"
+    ]
+  },
+  "3be11849d3b744c9a96e58dc22361a6f34fbb8db440326957529823cc43b5955": {
+    "result": [
+      "1280x960",
+      "HEIF:bmff-native-primary"
     ]
   },
   "3c47929c8908605e0958e105172f07a834f5cb91da70bd35489f687dfb13690c": {
@@ -798,6 +816,12 @@
       "1",
       "0",
       "gif-first-frame"
+    ]
+  },
+  "40a244d871395af15d4a799816374b7a12933e5a14376b7b484ad6b0f519ade1": {
+    "result": [
+      "!JPEG entropy padding",
+      "!JPEG entropy padding"
     ]
   },
   "40a618dc04ac7da59a35201850386c1be6cecf9f9121b3e035fa1db54038a415": {
@@ -1096,7 +1120,7 @@
   },
   "5dda3b6b1675725c14e020f9b9048472d76d7587660b309bc95025e5baa01c17": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -1287,7 +1311,7 @@
   },
   "6b97190824fe6fb92621efe716bf559e2ce079e4954ad65655e36a33f0642b0b": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -1789,6 +1813,12 @@
       "JPEG XL:jxl-native"
     ]
   },
+  "8f14e825ed613843930c6ca60835c3b971eb31499fb231050a47b4a8daf3247b": {
+    "result": [
+      "1025x900",
+      "HEIF:bmff-native-primary"
+    ]
+  },
   "8f5f653f830cde5a650449f6c5747056f02fa2466c6ccdd7b91b2db0cd039aa9": {
     "result": [
       "96x96",
@@ -1887,7 +1917,7 @@
   },
   "951961565e23de5c98c71663dfac216468d9a7f2941bde97147c596a4de2d6ab": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -2731,7 +2761,7 @@
   "d8ee2d43e7f1c50bc0685bbe9cfab24637562f6bf22730c982e68bd35fa08fa2": {
     "result": [
       "!invalid or unsupported PNG",
-      "!invalid or unsupported PNG"
+      "!invalid or unsupported APNG"
     ]
   },
   "d9608c150564eb804e4e9c76585026fbb6007515389c7f4be5d672b1c7f07c00": {
@@ -3006,7 +3036,7 @@
   },
   "f36dbc297317c54b2f89924b923dbd87e912362fa7f7ef3a06b5fb85ca68474e": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },
@@ -3120,7 +3150,7 @@
   },
   "fc20e7ebe22a864c07842eaebf868a35035daf078aa4845798d91189056957ec": {
     "result": [
-      "poster 128x64",
+      "partial 128x64",
       "PNG:apng-default-bounded"
     ]
   },

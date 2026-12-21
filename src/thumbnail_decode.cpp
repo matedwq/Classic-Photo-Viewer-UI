@@ -22,6 +22,7 @@
 #include "asset_pack.hpp"
 #include "webp_canvas.hpp"
 #include "heif_alpha.hpp"
+#include "hevc_substreams.hpp"
 #include "heif_playback.hpp"
 #include "avif_raster.hpp"
 #include "avif_transform.hpp"
@@ -129,6 +130,12 @@ public:
 struct ExifInfo {unsigned orientation=1;View preview;unsigned preview_orientation=1;};
 ExifInfo exif_info(View bytes,const ThumbnailLimits& limits,bool preview){
     TiffHeader reader(bytes,limits);if(reader.big)invalid("Thumbnail Exif BigTIFF");
+    // A truncated optional IFD table cannot supply orientation or a
+    // trustworthy preview. Still validate the independent JPEG scans.
+    if(preview&&reader.first<=bytes.size()&&bytes.size()-reader.first>=2){
+        const auto count=u16(bytes,reader.first,reader.little);
+        if(count<=limits.metadata_entries&&bytes.size()-reader.first<6u+12u*count)return {};
+    }
     const auto primary=reader.directory(reader.first,preview,true);
     ExifInfo result;result.orientation=reader.orientation(primary);
     if(preview&&primary.next){
@@ -336,7 +343,7 @@ std::size_t gif_first_end(View bytes,const ThumbnailLimits& limits,ThumbnailDeco
     work(info.admitted_work_pixels,geometry(w,h,limits.source_pixels,limits),limits);
     return first;
 }
-void bmff_budget(const HeifTyped& typed,std::uint32_t selected,const ThumbnailLimits& limits,ThumbnailDecodeInfo& info){
+void bmff_budget(const HeifTyped& typed,std::uint32_t selected,const ThumbnailLimits& limits,ThumbnailDecodeInfo& info,bool reduce=false){
     if(typed.graph.items.items.size()>limits.metadata_entries||typed.graph.associations.size()>limits.metadata_entries)
         budget("Thumbnail BMFF metadata budget");
     std::map<std::uint32_t,HeifSpatial> sizes;
@@ -363,7 +370,7 @@ void bmff_budget(const HeifTyped& typed,std::uint32_t selected,const ThumbnailLi
         const auto [id,depth]=pending[index];
         if(depth>2||pending.size()>limits.metadata_entries)budget("Thumbnail BMFF graph work budget");
         const auto found=sizes.find(id);if(found==sizes.end())invalid("Thumbnail BMFF selected geometry");
-        work(info.admitted_work_pixels,geometry(found->second.width,found->second.height,limits.source_pixels,limits),limits);
+        work(info.admitted_work_pixels,geometry(found->second.width,found->second.height,reduce&&!depth?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
         for(const auto& reference:typed.graph.references){
             if(reference.type==fourcc('d','i','m','g')&&reference.from==id)
                 for(auto child:reference.to)pending.emplace_back(child,depth+1);
@@ -439,6 +446,41 @@ std::uint32_t heif_thumbnail(std::span<const std::uint8_t> bytes,const HeifTyped
         }catch(const std::runtime_error&){ /* Ignore an unusable optional preview. */ }
     }
     return selected==primary?fallback:selected;
+}
+// Large opaque phone photos without a linked preview. Keep the normal
+// raster limit on every dependency. Only the native 4:2:0 planes of the
+// selected master may exceed it, never the shell's BGRA working surface.
+bool large_heif(const HeifTyped& h,std::uint32_t id,const ThumbnailLimits& limits,View bytes){
+    if(id!=h.graph.items.primary_id||limits.source_pixels!=ThumbnailLimits{}.source_pixels)return false;
+    const bool grid=h.graph.items.find(id)->type==fourcc('g','r','i','d');
+    auto p=select_heif_image_properties(h,id,grid);
+    auto w=p.spatial->width,y=p.spatial->height;
+    if(U(w)*y<=limits.source_pixels||U(w)*y>48u*1024*1024||w%4||y%4||p.icc||
+        select_heif_alpha(h,id,bytes))return false;
+    for(auto* v:p.transforms)if(std::holds_alternative<HeifAperture>(*v))return false;
+    return true;
+}
+Image reduced_heif(View bytes,const HeifTyped& h,std::uint32_t id,unsigned workers){
+    auto convert=[&](const HeifDirectProperties& p,const HevcVisiblePicture& pic,HevcColorConfig color){
+        color.display=true;
+        return apply_heif_transforms(hevc_to_bgra(pic,color,workers,4),p);
+    };
+    if(h.graph.items.find(id)->type==fourcc('g','r','i','d')){
+        const auto plan=select_heif_grid(bytes,h,id);
+        for(auto tile:plan.tiles){
+            auto p=select_heif_image_properties(h,tile,false);
+            if(p.config->chroma_format>1)budget("Thumbnail grid chroma");
+        }
+        auto v=decode_heif_grid_samples(bytes,h,plan,false,workers);
+        return convert(plan.properties,v.picture,v.color);
+    }
+    auto p=select_heif_direct(h,id);
+    auto coded=parse_hevc_picture(bytes,*h.graph.items.find(id),*p.config);
+    auto& s=coded.sps.core.prefix;
+    validate_heif_direct_geometry(p,s);
+    if(!hevc_intra_supported(coded)||s.chroma>1||U(s.width)*s.height>48u*1024*1024)
+        budget("Thumbnail large HEVC scope");
+    return convert(p,reconstruct_hevc_visible(coded),resolve_heif_color(coded.sps.vui,p.nclx));
 }
 } // namespace
 DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const ThumbnailLimits& limits,
@@ -528,7 +570,11 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         }
         else{
             info.path="apng-default-bounded";
-            image=decode_apng_default(bytes);
+            try{image=decode_apng_default(bytes);}
+            catch(const std::runtime_error&){
+                image=apng_first_rectangle(bytes);
+                info.path="apng-first-rectangle";
+            }
         }
     }else if(starts(bytes,{'G','I','F','8','7','a'})||starts(bytes,{'G','I','F','8','9','a'})){
         info.format="GIF";info.path="gif-first-frame";
@@ -732,14 +778,18 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             auto typed=parse_heif_typed(bytes);
             project_heif_sdr(typed,typed.graph.items.primary_id,bytes);
             info.format="HEIF";const auto selected=heif_thumbnail(bytes,typed,edge,limits);
-            bmff_budget(typed,selected,limits,info);
+            const bool reduce=large_heif(typed,selected,limits,bytes);
+            bmff_budget(typed,selected,limits,info,reduce);
             if(selected!=typed.graph.items.primary_id)info.path="heif-thumbnail-item";
             // The COM caller already owns a slot. Use a second one only
             // if immediately available, respecting the FIFO and host limit.
             ThumbnailPermit spare;
             if(host&&info.admitted_work_pixels>=512*1024)spare=host->try_acquire_spare();
             const auto workers=(!host||spare)?2u:1u;
-            try{image=decode_heif_image(bytes,typed,selected,workers);}
+            if(reduce){
+                info.path="heif-box-4";
+                image=reduced_heif(bytes,typed,selected,workers);
+            }else try{image=decode_heif_image(bytes,typed,selected,workers);}
             catch(const HeifUnsupported&){
                 // An unusable optional preview must not hide a supported master.
                 const auto primary=typed.graph.items.primary_id;
