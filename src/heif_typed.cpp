@@ -53,7 +53,7 @@ HevcConfig config(Cursor& c){
     c.done();return h;
 }
 }
-HeifValue parse_heif_property(Bytes bytes,const BmffBox& box){
+static HeifValue property(Bytes bytes,const BmffBox& box,bool display){
     if(bytes.size()>budget||box.payload_offset>bytes.size()||box.payload_size>bytes.size()-box.payload_offset)fail("HEIF property payload bounds");
     Cursor c{bytes.subspan(box.payload_offset,box.payload_size),box.payload_offset};
     switch(box.type){
@@ -85,6 +85,7 @@ HeifValue parse_heif_property(Bytes bytes,const BmffBox& box){
         }else{
             // Empty optional ICC records carry no colour information. The
             // property selector still rejects essential empty profiles.
+            if(!display&&(x.type==fourcc('r','I','C','C')||x.type==fourcc('p','r','o','f'))&&!c.left())fail("HEIF empty ICC");
             x.profile=c.range(c.left());
         }
         return x;
@@ -99,16 +100,25 @@ HeifValue parse_heif_property(Bytes bytes,const BmffBox& box){
     default:return std::monostate{};
     }
 }
-HeifTyped parse_heif_typed(Bytes bytes,std::size_t stream_size){
+HeifValue parse_heif_property(Bytes bytes,const BmffBox& box){
+    return property(bytes,box,false);
+}
+static HeifTyped parse(Bytes bytes,std::size_t stream_size,bool display){
     HeifTyped t;t.graph=parse_heif_properties(bytes,stream_size);
     t.values.reserve(t.graph.properties.size());
     std::size_t nal_count=0;
     for(const auto& b:t.graph.properties){
-        auto v=parse_heif_property(bytes,b);
+        auto v=property(bytes,b,display);
         if(const auto* c=std::get_if<HevcConfig>(&v))
             for(const auto& a:c->arrays){if(a.units.size()>65536-nal_count)fail("HEIF aggregate NAL budget");nal_count+=a.units.size();}
         t.values.push_back(std::move(v));
     }
     return t;
+}
+HeifTyped parse_heif_typed(Bytes bytes,std::size_t stream_size){
+    return parse(bytes,stream_size,false);
+}
+HeifTyped parse_heif_for_display(Bytes bytes,std::size_t stream_size){
+    return parse(bytes,stream_size,true);
 }
 }

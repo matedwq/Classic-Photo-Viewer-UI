@@ -820,8 +820,8 @@
   },
   "40a244d871395af15d4a799816374b7a12933e5a14376b7b484ad6b0f519ade1": {
     "result": [
-      "!JPEG entropy padding",
-      "!JPEG entropy padding"
+      "partial 500x500",
+      "JPEG:jpeg-partial"
     ]
   },
   "40a618dc04ac7da59a35201850386c1be6cecf9f9121b3e035fa1db54038a415": {

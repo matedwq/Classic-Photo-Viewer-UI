@@ -775,7 +775,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             info.source_width=image.width;info.source_height=image.height;
             work(info.admitted_work_pixels,geometry(image.width,image.height,limits.source_pixels,limits),limits);
         }else{
-            auto typed=parse_heif_typed(bytes);
+            auto typed=parse_heif_for_display(bytes);
             project_heif_sdr(typed,typed.graph.items.primary_id,bytes);
             info.format="HEIF";const auto selected=heif_thumbnail(bytes,typed,edge,limits);
             const bool reduce=large_heif(typed,selected,limits,bytes);
@@ -948,7 +948,7 @@ static std::optional<DecodedThumbnail> linked_preview(ThumbnailInputStream& stre
     data.resize(end);
     const auto file=parse_bmff(data);
     if(!file.heif_brand||file.av1_brand||file.sequence_brand)return {};
-    auto h=parse_heif_typed(data,std::size_t(length));
+    auto h=parse_heif_for_display(data,std::size_t(length));
     auto fetch=[&](HeifItem& item){
         if(item.method)return true;
         if(item.extents.size()>16||item.total_size>512*1024-data.size())return false;

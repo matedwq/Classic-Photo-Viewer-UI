@@ -48,7 +48,7 @@ HeifProperties parse_heif_properties(Bytes bytes,std::size_t stream_size){
     // Group IDs can also own ipma entries. Keep group metadata separate
     // from the decoded item graph, while checking its references and size.
     std::set<std::uint32_t> album;
-    for(const auto& box:bmff.meta_children)if(box.type==fourcc('g','r','p','l')){
+    for(const auto& box:bmff.meta_children)if(!bmff.av1_brand&&bmff.hevc_brand&&box.type==fourcc('g','r','p','l')){
         auto pos=box.payload_offset;const auto end=box.offset+box.size;
         while(pos<end){
             auto group=reader.next(pos,end);

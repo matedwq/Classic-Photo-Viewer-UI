@@ -251,7 +251,7 @@ void heif(ImageProperties& p,B b,unsigned dw,unsigned dh){
     auto container=parse_bmff(b);
     if(container.av1_brand){avif(p,b,dw,dh);return;}
     if(!container.heif_brand||container.av1_brand||container.sequence_brand)return;
-    auto h=parse_heif_typed(b);
+    auto h=parse_heif_for_display(b);
     auto id=h.graph.items.primary_id;auto item=h.graph.items.find(id);
     if(!item)return;
     bool grid=item->type==fourcc('g','r','i','d');
