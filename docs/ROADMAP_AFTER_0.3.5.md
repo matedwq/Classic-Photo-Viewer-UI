@@ -18,7 +18,7 @@ Provisional warm goals on consistent hardware, in milliseconds for 256 px thumbn
 
 ## Stage 5 · Camera RAW · 0.4.1
 
-Shipped in [0.4.1 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.4.1). [Coverage and unresolved items](P5_21_NATIVE_CAMERA.md). K25, BAY, CAP, additional Phase One layouts and other unverified modes remain open. Stage 6 is next.
+Shipped in [0.4.1 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.4.1). [Coverage and unresolved items](P5_21_NATIVE_CAMERA.md). K25, BAY, CAP, additional Phase One layouts and other unverified modes remain open.
 
 | Work | Scope |
 | --- | --- |
@@ -27,6 +27,8 @@ Shipped in [0.4.1 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/rel
 | 0.4.1 | Sensor geometry, black and white levels, white balance, camera matrices, demosaicing, highlight handling, Pixel Shift, Apple ProRAW, Samsung Expert RAW and other mobile DNG. Check unpacked words and rendered color separately. |
 
 ## Stage 6 · Graphics and HDR · 0.4.4
+
+Released [0.4.4 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.4.4). [Results and remaining limits](P5_22_NATIVE_GRAPHICS.md). The full scope remains open for HDR display verification, additional gain-map and ICC profiles, JPEG XT residuals, proprietary layers, CPT and further HTJ2K profiles. JPEG AI remains conditional.
 
 | Work | Scope |
 | --- | --- |

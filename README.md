@@ -2,6 +2,14 @@
 
 [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
 
+## 0.4.4 Stable — 2026-12-21
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.4.4) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/4c099e460d0dfce4a5db73876adcb9414f1187849a973a38456d0865facbb491)
+
+Open more PDF pages and keep navigating after a page error. Read selected HTJ2K streams, render supported JPEG gain maps in the HDR window and apply additional layer masks and ICC profiles. Stream JPEG-LS and JPEG XS thumbnails.
+
+[Tests, performance and limitations](docs/P5_22_NATIVE_GRAPHICS.md) · [Roadmap](docs/ROADMAP_AFTER_0.3.5.md)
+
 ## 0.4.1 Stable — 2026-12-21
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.4.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/e2bb0767118724148455baef22927a225e4365887c1c3146b75780c9dee07cac)
