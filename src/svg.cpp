@@ -7,6 +7,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <numbers>
 #include <map>
 #include <memory>
@@ -582,6 +583,30 @@ struct Canvas {
         if (y0 >= y1 || x0 >= x1)
             return;
         charge(std::uint64_t(y1 - y0) * (edges.size() * 4 + x1 - x0));
+        // Page backgrounds and solid rectangular masks often cover the
+        // entire tile. Only take the fast path for full subpixel coverage.
+        if (edges.size() == 2 && !gradient && !clip && c[3] == 255 && opacity == 1 && left <= x0 && right >= x1 &&
+            top <= y0 && bottom >= y1) {
+            auto a = edges[0], b = edges[1];
+            if (a.a.x == a.b.x && b.a.x == b.b.x && a.a.y == b.b.y && a.b.y == b.a.y && std::min(a.a.x, b.a.x) <= x0 &&
+                std::max(a.a.x, b.a.x) >= x1 && std::min(a.a.y, a.b.y) <= y0 && std::max(a.a.y, a.b.y) >= y1) {
+                auto first = im.pixels.data() + 4 * (size_t(y0) * im.width + x0);
+                for (int y = y0; y < y1; y++) {
+                    auto index = size_t(y) * im.width + x0;
+                    if (mask)
+                        std::memset(mask->data() + index, 255, x1 - x0);
+                    else if (y > y0)
+                        std::memcpy(im.pixels.data() + 4 * index, first, size_t(x1 - x0) * 4);
+                    else if (c[0] == 255 && c[1] == 255 && c[2] == 255)
+                        std::memset(first, 255, size_t(x1 - x0) * 4);
+                    else
+                        for (int x = 0; x < x1 - x0; x++)
+                            for (int k = 0; k < 4; k++)
+                                first[4 * x + k] = Byte(c[k]);
+                }
+                return;
+            }
+        }
         // Test each edge against the scanline once for all four subrows.
         std::array<std::vector<std::pair<double, int>>, 4> rows;
         std::vector<unsigned> coverage(x1 - x0);
@@ -1202,8 +1227,7 @@ void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned
     auto matrix = style.matrix;
     matrix.transform(a.get("transform"));
     auto pixels = std::size_t(canvas.im.width) * canvas.im.height;
-    canvas.charge(pixels * 3);
-    auto mask = std::make_shared<std::vector<Byte>>(pixels);
+    std::shared_ptr<std::vector<Byte>> mask;
     for (;;) {
         trim(input);
         if (take(input, "</clipPath"))
@@ -1220,6 +1244,23 @@ void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned
         local.transform(shape.get("transform"));
         Geometry g{local, {}, vertices};
         g.shape(tag, shape);
+        if (!mask) {
+            // Skip redundant full-page clips in imported artwork. Retain
+            // any inherited clip and validate the closing tag first.
+            if (leaf && clean(input).starts_with("</clipPath") && g.paths.size() == 1) {
+                const auto &p = g.paths[0];
+                if (p.size() == 4 || (p.size() == 5 && p.front().x == p.back().x && p.front().y == p.back().y)) {
+                    auto a = p[0], b = p[1], c = p[2], d = p[3];
+                    if (((a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x) ||
+                         (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y)) &&
+                        std::min(a.x, c.x) <= 0 && std::max(a.x, c.x) >= canvas.im.width && std::min(a.y, c.y) <= 0 &&
+                        std::max(a.y, c.y) >= canvas.im.height)
+                        return;
+                }
+            }
+            canvas.charge(pixels * 3);
+            mask = std::make_shared<std::vector<Byte>>(pixels);
+        }
         canvas.paint(g.paths, {0, 0, 0, 255}, 1, shape.get("clip-rule") == "evenodd", {}, local, nullptr, mask.get());
         if (!leaf) {
             trim(input);
@@ -1227,6 +1268,10 @@ void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned
             trim(input);
             need(take(input, ">"));
         }
+    }
+    if (!mask) {
+        canvas.charge(pixels * 3);
+        mask = std::make_shared<std::vector<Byte>>(pixels);
     }
     if (style.clip)
         for (size_t i = 0; i < pixels; ++i)
@@ -2067,7 +2112,8 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             clip(canvas, style, ref, defs, vertices);
         std::unique_ptr<Effect> effect;
         auto filter=a.get("filter","none"), mask=a.get("mask","none");
-        if(!style.hidden && (filter!="none" || mask!="none" || (tag=="g" && style.opacity>0 && style.opacity<1))){
+        if (!style.hidden && (filter != "none" || mask != "none" ||
+                              (assets && assets->document && tag == "g" && style.opacity > 0 && style.opacity < 1))) {
             auto &pixels=canvas.im.pixels;
             layerBytes+=pixels.size();
             need(layerBytes<=192*1024*1024);

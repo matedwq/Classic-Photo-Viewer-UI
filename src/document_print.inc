@@ -137,7 +137,7 @@ struct Object {
     B stream;
 };
 struct Sheet {
-    S resources{}, body{};
+    S resources{}, body{}, annotations{};
     double l = 0, b = 0, w = 612, h = 792;
     U turn = 0;
 };
@@ -186,6 +186,7 @@ struct File {
             }
         } else {
             sheet.body = fieldOf(d, "/Contents");
+            sheet.annotations = fieldOf(d, "/Annots");
             pages.push_back(sheet);
         }
     }
@@ -673,7 +674,8 @@ void Paint::paint(S input, S resources, State st, U depth) {
             charge(budget, params.size());
             st.ca = std::clamp(num(fieldOf(params, "/ca"), st.ca), 0., 1.);
             st.CA = std::clamp(num(fieldOf(params, "/CA"), st.CA), 0., 1.);
-        } else if (page.detailed && (op == "W" || op == "W*" || op == "clip" || op == "eoclip") && !path.empty()) {
+        } else if (page.detailed && (op == "W" || op == "W*" || op == "clip" || op == "eoclip") &&
+                   path.find_first_of("LCHV") != Str::npos) {
             check(st.clipDepth < 32);
             page.add(page.clip(path, st.m, op == "W*" || op == "eoclip"));
             ++st.clipDepth;
@@ -829,6 +831,61 @@ static State initial(const Sheet &s) {
         st.m = Matrix{0, -1, 1, 0, 0, s.w * 2} * st.m;
     return st;
 }
+// Only normal appearance streams from this PDF. Ignore actions, scripts,
+// external resources, hidden annotations and interactive state changes.
+static void appearances(Paint &painter, const Sheet &sheet) {
+    auto &file = *painter.file;
+    auto read = [&](S key) {
+        S value = file.get(key);
+        charge(painter.budget, value.size());
+        return value;
+    };
+    auto entries = array(read(sheet.annotations));
+    for (U count = 0; !entries.empty() && count < 512; ++count) {
+        auto key = value(entries);
+        if (key.empty())
+            break;
+        auto annotation = read(key);
+        if (integer(fieldOf(annotation, "/F")) & (1 | 2 | 32))
+            continue;
+        auto appearance = read(fieldOf(annotation, "/AP"));
+        auto normal = fieldOf(appearance, "/N");
+        auto state = fieldOf(annotation, "/AS");
+        if (!state.empty() && fieldOf(read(normal), "/Subtype") != "/Form")
+            normal = fieldOf(read(normal), state);
+        auto id = ref(normal);
+        auto it = file.objects.find(id);
+        if (!id || it == file.objects.end())
+            continue;
+        auto form = it->second;
+        charge(painter.budget, form.dict.size());
+        if (fieldOf(form.dict, "/Subtype") != "/Form")
+            continue;
+        auto rect = values(array(read(fieldOf(annotation, "/Rect"))));
+        auto box = values(array(read(fieldOf(form.dict, "/BBox"))));
+        if (rect.size() != 4 || box.size() != 4)
+            continue;
+        auto transform = matrix(array(read(fieldOf(form.dict, "/Matrix"))));
+        double left = 1e100, top = 1e100, right = -1e100, bottom = -1e100;
+        for (double x : {box[0], box[2]})
+            for (double y : {box[1], box[3]}) {
+                double u = transform.a * x + transform.c * y + transform.e,
+                       v = transform.b * x + transform.d * y + transform.f;
+                left = std::min(u, left);
+                right = std::max(u, right);
+                top = std::min(v, top);
+                bottom = std::max(v, bottom);
+            }
+        if (right <= left || bottom <= top || rect[2] <= rect[0] || rect[3] <= rect[1])
+            continue;
+        double sx = (rect[2] - rect[0]) / (right - left), sy = (rect[3] - rect[1]) / (bottom - top);
+        State st = initial(sheet);
+        st.m = st.m * Matrix{sx, 0, 0, sy, rect[0] - left * sx, rect[1] - top * sy} * transform;
+        auto data = File::data(form, painter.budget);
+        auto res = read(fieldOf(form.dict, "/Resources"));
+        painter.paint(view(data), res.empty() ? sheet.resources : res, st, 1);
+    }
+}
 static Scene pdf(S data) {
     auto file = std::make_shared<File>(data);
     S label = data.find("Adobe Illustrator") != S::npos ? "AI" : "PDF";
@@ -857,6 +914,8 @@ static Scene pdf(S data) {
             buffer += ' ';
         }
         p.paint(buffer, sheet.resources, initial(sheet));
+        if (detailed && !sheet.annotations.empty())
+            appearances(p, sheet);
         return out.finish();
     });
     return scene;

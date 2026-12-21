@@ -234,14 +234,18 @@ struct Page {
     U w, h, edge, marks = 0;
     Str xml;
     SvgAssets assets;
-    bool detailed;
+    bool detailed, painted = false;
     Page(U x, U y, U t, bool rich) : w(x), h(y), edge(t), detailed(rich) {
         dimensions(w, h);
+        assets.document = true;
         xml = "<svg width=\"" + fmt(w) + "\" height=\"" + fmt(h) + "\" viewBox=\"0 0 " + fmt(w) + " " + fmt(h) +
               "\"><rect width=\"100%\" height=\"100%\" fill=\"white\"/>";
     }
     void add(Str tag) {
         check(++marks <= 40000 && tag.size() + xml.size() <= 8u << 20);
+        // Opening a clip or an opacity group alone draws nothing.
+        if (!tag.starts_with("<defs>") && !tag.starts_with("<g ") && tag != "</g>")
+            painted = true;
         xml += tag;
     }
     U clips=0;
@@ -260,7 +264,7 @@ struct Page {
             " opacity=\""+fmt(opacity)+"\""+m.svg() + "/>");
     }
     std::shared_ptr<SvgPage> finish() {
-        check(marks != 0);
+        check(painted);
         xml += "</svg>";
         return std::make_shared<SvgPage>(SvgPage{std::move(xml),std::move(assets)});
     }

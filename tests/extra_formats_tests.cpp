@@ -253,6 +253,29 @@ endobj
         throw std::runtime_error("Document playback");
     verify(p.image(), 16, 10, 2);
     verify(p.page(1), 16, 10, 0);
+    auto comment = text(R"(%PDF-1.5
+1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R]/MediaBox[0 0 8 5]>>endobj
+3 0 obj <</Type/Page/Annots[5 0 R 6 0 R]/Contents 4 0 R>>endobj
+4 0 obj <<>>stream
+q 0 0 8 5 re W n Q
+endstream
+endobj
+5 0 obj <</Type/Annot/Rect[2 1 6 4]/AP<</N 7 0 R>>>>endobj
+6 0 obj <</Type/Annot/Rect[0 0 8 5]/F 2/AP<</N 7 0 R>>>>endobj
+7 0 obj <</Subtype/Form/BBox[20 10 22 13]/Matrix[1 0 0 1 -20 -10]>>stream
+1 0 0 rg 20 10 2 3 re f
+endstream
+endobj
+%%EOF)");
+    auto annotation = cpv::decode_image(comment);
+    verify(annotation, 16, 10, 2);
+    if (annotation.pixels.at(1) != 255)
+        throw std::runtime_error("Hidden annotation rendered");
+    verify(cpv::decode_thumbnail(comment, 8).bitmap, 8, 5, 2);
+    verify(cpv::decode_image(text("%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 8 5\n0 0 moveto "
+                                  "(outline) false charpath clip newpath 1 0 0 setrgbcolor 0 0 8 5 rectfill\n")),
+           16, 10, 2);
     auto display = p.take_page();
     if (!display)
         throw std::runtime_error("Missing PDF display list");
