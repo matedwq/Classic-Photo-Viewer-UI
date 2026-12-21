@@ -133,6 +133,15 @@ int main(){
         v=b;v[sos+4]=1;bad(v);
         v=b;v[v.size()-1]=0xd8;bad(v);
         v=fixture(17,9,0x11,false,false,true);v[findMarker(v,0xd0)+1]=0xd1;bad(v);
+        {
+            auto mobile=fixture(16,32,0x22,true,false,true);
+            auto expected=cpv::decode_jpeg(mobile);
+            mobile[findMarker(mobile,0xda)+12]=0;
+            mobile.insert(mobile.begin()+findMarker(mobile,0xd0),{255,0});
+            mobile.insert(mobile.end()-2,{255,0});
+            check(cpv::decode_jpeg_reduced(mobile,1).pixels==expected.pixels,"DNG row restart padding");
+            mobile[findMarker(mobile,0xd0)+1]=0xd3;bad(mobile);
+        }
         for(unsigned extra:{0u,1u}){
             auto restarted=fixture(8,32,0x11,false,false,true);
             restarted.resize(findMarker(restarted,0xd1)+extra);

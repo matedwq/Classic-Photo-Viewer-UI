@@ -24,6 +24,36 @@ template<class Test>void reject(Test test){
 }
 void synthetic(){
     {
+        raw::Sensor s;
+        s.width=s.height=6;s.bayer=true;s.channels=1;s.black={64};s.white.fill(16383);
+        s.pattern={0,1,1,2};
+        std::array<std::vector<std::uint16_t>,4> f;
+        for(auto& shot:f)for(unsigned i=0;i<36;++i)
+            shot.push_back(std::uint16_t(300+100*s.pattern[i%2+2*(i/6%2)]));
+        raw::combine_pentax(s,f);
+        check(!s.bayer&&s.channels==3&&s.samples.size()==108,"Pentax four exposures");
+        for(unsigned i=0;i<108;++i)check(s.samples[i]==300+100*(i%3),"Pentax RGB phase");
+        s.channels=1;s.bayer=true;f[2].pop_back();
+        reject([&]{raw::combine_pentax(s,f);});
+    }
+    {
+        Bytes file(3160+2864*2152);
+        auto put=[&](unsigned pos,unsigned value,unsigned n=2){
+            for(unsigned j=0;j<n;++j)file[pos+j]=std::uint8_t(value>>(8*j));
+        };
+        std::copy_n("KodakCommonInfo Hebe",20,file.begin());
+        std::copy_n("RGGB",4,file.begin()+92);std::copy_n("C603",4,file.begin()+728);
+        put(84,3160);put(88,2864);put(90,2152);put(680,2864);put(682,2152);
+        for(unsigned j=0;j<3;++j)put(100+4*j,65536,4);
+        for(unsigned j=0;j<256;++j)put(168+2*j,j*1023/255);
+        file[3160]=31;file.back()=255;
+        auto s=raw::unpack_camera(file);
+        check(s.samples.size()==2864*2152&&s.samples.front()==124&&s.samples.back()==1023,"C603 LUT");
+        check(decode_thumbnail(file,96).bitmap.width==96,"C603 thumbnail");
+        put(176,5000);reject([&]{raw::unpack_camera(file);});
+        file[728]=0;check(camera_signature(file).empty(),"C603 model signature");
+    }
+    {
         Bytes mdc(512+1482*768);
         mdc[2]=0x21;mdc[3]=4;
         for(unsigned i=0;i<1482;++i)

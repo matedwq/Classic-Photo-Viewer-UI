@@ -4,6 +4,7 @@
 #include "raw_jpeg.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
+#include "jxl.hpp"
 #include "tiff_lzw.hpp"
 #include "tiff_packbits.hpp"
 #include "tiff_predictor.hpp"
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <map>
 #include <stdexcept>
+#include <string_view>
 
 namespace cpv {
 namespace {
@@ -68,8 +70,9 @@ struct Ifd {
         for(unsigned i=0;i<a.size();++i)a[i]=f.real(i);
     }
 };
-Ifd directory(Reader r,unsigned p,unsigned& entries){
-    require(p>=8&&!(p&1));
+Ifd directory(Reader r,unsigned p,unsigned& entries,bool pentax=false){
+    // Later exposures can start immediately after an odd-sized JPEG.
+    require(p>=8&&(pentax||!(p&1)));
     unsigned n=r.get(p,2);
     require(n&&n<=4096-entries);entries+=n;
     Ifd d;d.next=r.get(U(p)+2+12*n);
@@ -600,6 +603,7 @@ struct Layout {
     Ifd raw;
     raw::Sensor s;
     DngInfo info{};
+    std::array<B,4> shift{};
     unsigned tw=0,th=0,nx=0,ny=0,predictor=1;
     bool tiled=false,legacy=false;
     B block(unsigned i)const{
@@ -636,6 +640,13 @@ struct Layout {
             auto& v=main.field(50707);
             require(v.type==1&&(v.n==4||(v.n==5&&!v.number(4)))&&v.number()==1&&v.number(1)<=7);
         }
+        std::string_view name;
+        if(main.has(50708)){
+            auto bytes=main.field(50708).r.data;
+            name={reinterpret_cast<const char*>(bytes.data()),bytes.size()};
+            name=name.substr(0,name.find(char(0)));
+        }
+        const bool pentax=name=="PENTAX K-70"||name=="PENTAX K-1"||name=="PENTAX K-1 Mark II";
         std::vector<Ifd> dirs{main};
         std::vector<unsigned> offsets{root};
         for(unsigned i=0;i<dirs.size();++i){
@@ -649,17 +660,41 @@ struct Layout {
                 auto& sub=d.field(330);require(sub.n<=31);
                 for(unsigned k=0;k<sub.n;++k)push(sub.number(k));
             }
-            while(dirs.size()<offsets.size())dirs.push_back(directory(file,offsets[dirs.size()],info.entries));
+            while(dirs.size()<offsets.size())dirs.push_back(directory(file,offsets[dirs.size()],info.entries,pentax));
         }
+        std::vector<const Ifd*> masters;
         for(auto& d:dirs){
             auto photo=d.one(262);
-            if(d.one(254)==0&&(photo==32803||photo==34892)){
-                require(raw.fields.empty(),"Ambiguous DNG master");raw=d;
+            if(d.one(254)==0&&(photo==32803||photo==34892))masters.push_back(&d);
+        }
+        require(!masters.empty(),"Missing DNG master");
+        raw=*masters.front();
+        if(masters.size()!=1){
+            require(pentax&&masters.size()==4&&dirs.size()==9,"Ambiguous DNG master");
+            // Four matching Bayer strips, each with its own independent
+            // lossless JPEG predictor. Refuse aliases and mixed layouts.
+            U end=8;
+            for(unsigned i=0;i<4;++i){
+                const auto& d=*masters[i];
+                require(d.fields.size()==raw.fields.size()&&d.one(259)==7&&d.one(262)==32803&&
+                        d.one(258)==14&&d.one(278)==d.one(257)&&!d.has(324));
+                for(const auto& [tag,value]:raw.fields){
+                    if(tag==273||tag==279)continue;
+                    const auto& other=d.field(tag,value.n);
+                    require(value.type==other.type&&std::ranges::equal(value.r.data,other.r.data));
+                }
+                U start=d.one(273),size=d.one(279);
+                require(start>=end&&size>4);
+                shift[i]=file.slice(start,size);end=start+size;
             }
         }
-        require(!raw.fields.empty(),"Missing DNG master");
         s.orientation=raw.one(274,main.one(274,1));require(s.orientation>=1&&s.orientation<=8);
         sensor(raw,s);camera(main,s.camera);
+        if(!shift[0].empty()){
+            require(U(s.width)*s.height<=40*Mi && s.linear.empty() && s.delta_h.empty()&&s.delta_v.empty()&&
+                    !s.has_gains&&!s.rgb_gain.width&&!s.warp&&!s.fix_constant&&s.bad_sites.empty()&&
+                    !raw.has(51008)&&!raw.has(51009)&&!raw.has(51022));
+        }
         info.width=s.width;info.height=s.height;info.crop_width=s.w;info.crop_height=s.h;
         info.channels=s.channels;info.orientation=s.orientation;info.depth=s.depth;info.bayer=s.bayer;
         info.compression=raw.one(259,1);predictor=raw.one(317,1);
@@ -673,6 +708,10 @@ struct Layout {
                     !s.rgb_gain.width && s.linear.empty() && s.delta_h.empty() && s.delta_v.empty());
             break;
         }
+        case 52546:
+            require(s.channels==3&&s.depth==16&&U(s.width)*s.height<=16*Mi&&
+                    !raw.has(324)&&raw.one(278,s.height)==s.height);
+            break;
         case 34892:require(s.channels==3&&s.depth==8);break;
         default:require(false,"Unsupported DNG compression");
         }
@@ -795,7 +834,16 @@ bool has_dng_signature(B bytes) noexcept{
 DngInfo dng_info(B b){return Layout(b).info;}
 static raw::Sensor unpackLayout(Layout& layout){
     auto& s=layout.s;
-    if(layout.info.compression==9){
+    if(!layout.shift[0].empty()){
+        std::array<std::vector<std::uint16_t>,4> frames;
+        raw::rows(4,s.width*s.height,[&](unsigned first,unsigned last){
+            for(unsigned i=first;i<last;++i)
+                frames[i]=raw::lossless_jpeg(layout.shift[i],s.width,s.height,s.depth);
+        });
+        raw::combine_pentax(s,frames);
+    }else if(layout.info.compression==52546){
+        s.samples=jxl_linear16(layout.block(0),s.width,s.height);
+    }else if(layout.info.compression==9){
         vc5::unpack(s,layout.block(0));
     }else if(!layout.tiled&&layout.ny==1&&s.channels==3&&layout.info.compression==7&&
        layout.info.work_pixels*3>64*Mi){
@@ -862,6 +910,9 @@ raw::Sensor raw::unpack_dng(B b){
 Image reduced_dng(B b,unsigned edge){
     Layout layout(b);
     auto &s=layout.s;
+    // The shell never allocates four full exposures. If the camera
+    // preview is unavailable, reduce the first native exposure only.
+    layout.shift={};
     if(layout.info.compression==9){
         vc5::unpack(s,layout.block(0),edge);
         return raw::render_dng_thumbnail(s,edge);

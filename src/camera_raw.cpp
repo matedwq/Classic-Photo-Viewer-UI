@@ -130,6 +130,14 @@ Text identify(Bytes b){
     if(header.starts_with("FOVb"))return "X3F";
     if(z2(b))return "MRW";
     if(minolta_rd175(b))return "MDC";
+    // Only the self-describing C603 variant carries a sensor identifier,
+    // Bayer phase and transfer table. Never dispatch on file size alone.
+    if(header=="KodakCommonInfo "&&b.size()==3160+2864*2152){
+        Data h{b,true};
+        if(text(b.subspan(16,4))=="Hebe"&&h.get(84)==3160&&h.word(88)==2864&&h.word(90)==2152&&
+           text(b.subspan(92,4))=="RGGB"&&h.word(680)==2864&&h.word(682)==2152&&
+           text(b.subspan(728,4))=="C603")return "RAW";
+    }
     if(header.substr(0,4)==Text("\0MRM",4))return "MRW";
     if(header=="FUJIFILMCCD-RAW ")return "RAF";
     if(header.substr(4,8)=="ftypcrx ")return "CR3";
@@ -783,6 +791,27 @@ struct Layout{
         require(b.size()<=256u*1024*1024);
         info.format=identify(b);
         if(info.format.empty())unsupported();
+        if(info.format=="RAW"&&b[0]=='K'){
+            Data h{b,true};
+            info.model="Kodak C603";
+            info.width=info.crop_width=s.right=s.width=s.w=2864;
+            info.height=info.crop_height=s.bottom=s.height=s.h=2152;
+            info.channels=s.channels=1;info.bayer=s.bayer=true;
+            info.orientation=info.preview_orientation=1;
+            info.depth=s.depth=10;info.work_pixels=s.width*s.height;
+            info.reduced_width=s.w/2;info.reduced_height=s.h/2;
+            s.pattern={0,1,1,2};s.black={0};s.white.fill(1023);
+            for(unsigned i=0;i<3;++i){
+                const auto gain=h.get(100+4*i);
+                require(gain>=8192 && gain<=8*65536);
+                s.camera.neutral[i]=65536./gain;
+            }
+            s.linear.resize(256);
+            for(unsigned i=0;i<256;++i)s.linear[i]=uint16_t(h.word(168+2*i));
+            require(s.linear.front()==0&&s.linear.back()==1023&&std::is_sorted(s.linear.begin(),s.linear.end()));
+            p.stream=b.subspan(3160);
+            return;
+        }
         if(info.format=="MDC"){
             info.model="RD 175";
             info.width=info.crop_width=s.right=s.width=s.w=1534;
@@ -912,6 +941,7 @@ struct Layout{
     }
     void unpack();
     void unpack_phase();
+    bool shift_pef(Bytes b);
     void unpack_kodak();
 };
 // Single-shot Canon ISOBMFF: one sample per track. Follow declared box
@@ -1098,6 +1128,47 @@ void Layout::unpack_kodak(){
     });
 }
 
+// A Pixel Shift PEF stores the first exposure in IFD0 and the next
+// three in raw SubIFDs. Only the viewer combines them. Keep the sensor
+// probe on the measured, unmodified IFD0 mosaic and the shell on its JPEG.
+bool Layout::shift_pef(Bytes b){
+    if(p.packing!=65535||s.depth!=14||s.channels!=1||!s.bayer||
+       (info.model!="PENTAX K-1"&&info.model!="PENTAX K-1 Mark II"&&info.model!="PENTAX K-3 Mark III")||
+       std::uint64_t(s.width)*s.height>40ull*1024*1024)return false;
+    Data file=tiff(b);
+    unsigned count=0;
+    Ifd root(file,file.get(4),count);
+    auto subs=root.field(330);
+    if(subs.count()!=3||root.num(262)!=32803||root.num(259)!=65535)return false;
+    std::array<Payload,4> payloads;
+    payloads[0]=p;
+    auto end=std::size_t(p.stream.data()-b.data())+p.stream.size();
+    for(unsigned i=1;i<4;++i){
+        Ifd d(file,subs.at(i-1),count);
+        require(d.str(272)==info.model&&d.num(256)==s.width&&d.num(257)==s.height&&
+                d.num(258)==14&&d.num(259)==65535&&d.num(262)==32803&&d.num(277)==1&&
+                d.num(278)==s.height&&d.num(273)>=end&&d.num(279));
+        Layout shot;
+        shot.info.format=info.format;
+        shot.maker_note(d,d);
+        payloads[i]=shot.p;
+        payloads[i].stream=part(b,d.num(273),d.num(279));
+        end=std::size_t(d.num(273))+d.num(279);
+    }
+    std::array<std::vector<std::uint16_t>,4> frames;
+    rows(4,s.width*s.height,[&](unsigned first,unsigned last){
+        for(unsigned i=first;i<last;++i){
+            Sensor shot;
+            shot.depth=s.depth;shot.width=s.width;shot.height=s.height;
+            shot.samples.resize(shot.width*shot.height);
+            pentax(shot,payloads[i]);
+            frames[i]=std::move(shot.samples);
+        }
+    });
+    combine_pentax(s,frames);
+    return true;
+}
+
 void Layout::unpack(){
     if(info.format=="SRF")return srf_samples(s,p.stream);
     const auto format=info.format;
@@ -1188,6 +1259,12 @@ void Layout::unpack(){
         return;
     }
     if(format=="RAW"){
+        if(info.model=="Kodak C603"){
+            require(data.size()==n&&s.linear.size()==256);
+            for(std::size_t i=0;i<n;++i)s.samples[i]=s.linear[data[i]];
+            s.linear.clear();
+            return;
+        }
         require(s.depth==12||s.depth==14);
         if(data.size()>=2*n&&data.size()-2*n<=512){
             for(std::size_t i=0;i<n;++i)s.samples[i]=std::uint16_t((data[2*i]|(data[2*i+1]<<8))>>4);
@@ -1707,6 +1784,11 @@ static Image camera_guide(const CameraInfo &d) {
     return {};
 }
 Image decode_camera(std::span<const std::uint8_t> b) {
+    if(camera_signature(b)=="PEF"){
+        raw::camera::Layout layout(b);
+        if(!layout.shift_pef(b))layout.unpack();
+        return raw::render(layout.s);
+    }
     auto s = raw::unpack_camera(b);
     if (!s.bayer && s.channels==1 && camera_signature(b)=="CRW")return complementary(s,false);
     if (s.stacked_rgb || s.emerald_gain != 1) {

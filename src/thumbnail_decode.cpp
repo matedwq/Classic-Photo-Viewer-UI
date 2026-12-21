@@ -875,8 +875,21 @@ static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signa
                 break;
             }
     }
-    if(tiff&&!phase&&!has_cr2_signature(header)&&camera_signature(header).empty()&&
-       !(source.length>limits.input_bytes&&has_dng_signature(header))){
+    // A linear DNG can store a small display JPEG before a much larger
+    // sensor strip. Seek straight to it even below the shell input limit.
+    bool seekDng=false;
+    if(tiff&&has_dng_signature(header)){
+        const bool little=header[0]=='I';
+        const auto root=u32(header,4,little);
+        seekDng=source.length>limits.input_bytes;
+        // has_dng_signature already checked this complete IFD span.
+        for(unsigned i=0,n=u16(header,root,little);i<n&&!seekDng;++i){
+            unsigned pos=root+2+12*i;
+            if(u16(header,pos,little)==259&&u16(header,pos+2,little)==3&&
+               u32(header,pos+4,little)==1&&u16(header,pos+8,little)==52546)seekDng=true;
+        }
+    }
+    if(tiff&&!phase&&!has_cr2_signature(header)&&camera_signature(header).empty()&&!seekDng){
         // Later TIFF directories in Hasselblad FFF need a larger prefix.
         if(!starts(header,{'M','M'})||u32(header,4,false)>=2*1024*1024||u32(header,4,false)<4096)return {};
     }

@@ -19,6 +19,11 @@ Format detection uses the input signature, independently of the filename.
   depends on the actual sensor layout. Color remains approximate.
 - Extend full sensor decoding for Canon, Nikon, Panasonic, Leica,
   Phase One, OM System and Leaf, including selected high-resolution backs.
+  Decode Kodak C603 RAW files with an identified Hebe header and tone table.
+- Merge four matched in-file Pentax Pixel Shift exposures for selected
+  PEF and DNG models. Movement can still affect detail. There is no
+  general multi-file fusion. Support single-strip modular linear RGB16
+  JPEG XL in DNG and additional Galaxy camera previews.
 - Read more PDF pages with counted stream line endings, sampled tint
   tables, WinAnsi CFF subsets and word-aligned Group 4 scans. Support
   read-only viewing of selected Standard V2/R3 PDFs that authorize
@@ -284,7 +289,7 @@ prevent opening a specific texture even with a recognised extension.
   remain selectable. The optional Explorer provider has its own resource
   limits. An image without a suitable preview can exceed those limits.
 
-These are model and mode subsets. Unsupported files include some reduced,
+These are model and mode subsets. The 0.2.0 limitations included reduced,
 lossy and high-efficiency encodings, untagged CHDK dumps, other Phase One
 and Leaf layouts, GoPro GPR with VC-5, MDC, K25, BAY, CAP, EIP and RED R3D.
 There is no general multi-exposure Pixel Shift merge. Proprietary camera
