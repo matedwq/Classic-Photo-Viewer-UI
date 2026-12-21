@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.2.9
+# Classic Photo Viewer UI 0.3.2
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,24 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.3.2
+
+- Add reduced thumbnails for selected large opaque 4:2:0 HEIC images
+  without an embedded preview. Full decoding of the coded planes can
+  still take time. Handle HEIF album metadata and empty optional ICC.
+- Recover later JPEG intervals after local damage and play additional
+  APNG sequences with damaged counters or a smaller initial rectangle.
+  Unsafe or incomplete data may still produce only a poster or an error.
+- Handle more unsigned high precision and alpha JPEG 2000 files, RGB
+  matrix profiles in JP2 and JPEG XR and reuse integer transfer values
+  in JPEG XL. The display surface remains SDR BGRA8.
+- Preview UTF-8 FictionBook (.fb2) with a local cover, paginated text and
+  illustrations. Layout, fonts, punctuation and styles are approximate.
+  No scripts, network requests, archive handlers or video registrations.
+- Improve PDF previews with embedded CFF outlines, Cyrillic font mapping,
+  indexed images, separation tints and Flate-wrapped JPEG streams.
+  Unsupported encodings, compression and graphics can still be omitted.
 
 ### Changes in 0.2.9
 

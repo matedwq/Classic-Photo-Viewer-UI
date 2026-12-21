@@ -125,13 +125,27 @@ static Str textString(S word) {
                         s.remove_prefix(1);
                     }
                     c = char(x);
-                } else if (c == 'r' || c == 'n' || c == 't')
-                    c = ' ';
+                } else if (c == 'r')
+                    c = '\r';
+                else if (c == 'n')
+                    c = '\n';
+                else if (c == 't')
+                    c = '\t';
+                else if (c == 'f')
+                    c = '\f';
+                else if (c == 'b')
+                    c = '\b';
+                else if (c == '\r' || c == '\n') {
+                    if (c == '\r' && s.starts_with('\n'))
+                        s.remove_prefix(1);
+                    continue;
+                }
             }
             result += c;
         }
     return result;
 }
+#include "document_cff.inc"
 struct Object {
     S dict;
     B stream;
@@ -190,7 +204,7 @@ struct File {
             pages.push_back(sheet);
         }
     }
-    static Bytes data(const Object &o, size_t &budget) {
+    static Bytes data(const Object &o, size_t &budget, bool dct = false) {
         auto filters = fieldOf(o.dict, "/Filter");
         if (filters.starts_with('['))
             filters = array(filters);
@@ -205,6 +219,13 @@ struct File {
             if (filter.empty())
                 break;
             check(depth < 4);
+            if (dct && (filter == "/DCTDecode" || filter == "/DCT")) {
+                trim(filters);
+                check(filters.empty());
+                if (depth)
+                    return storage;
+                return {src.begin(), src.end()};
+            }
             Bytes next;
             size_t limit = std::min<size_t>(budget, 32u << 20);
             auto put = [&](U byte) {
@@ -290,6 +311,7 @@ struct File {
     explicit File(S s) {
         check(s.find("/Encrypt") == S::npos);
         std::vector<U> packed;
+        std::map<U, B> indirect;
         while (!s.empty()) {
             auto k = s.find_first_of("0123456789");
             if (k == S::npos)
@@ -320,6 +342,8 @@ struct File {
                 size_t n = length;
                 if (n > a.size() || a.substr(n, 12).find("endstream") == S::npos) {
                     n = a.find("endstream");
+                    if (n != S::npos && ref(fieldOf(t, "/Length")))
+                        indirect[id] = bytes(a.substr(0, n));
                     check(n != S::npos);
                     if (n && a[n - 1] == '\n')
                         n--;
@@ -336,6 +360,19 @@ struct File {
             }
             objects[id] = o;
             s = a;
+        }
+        // A binary stream ending in CR followed by the LF delimiter is
+        // indistinguishable from CRLF until the indirect length is known.
+        for (auto [id, raw] : indirect) {
+            auto &obj = objects.at(id);
+            if (raw.data() != obj.stream.data())
+                continue;
+            size_t count = integer(get(fieldOf(obj.dict, "/Length")));
+            if (count <= raw.size() && raw.size() - count <= 2) {
+                S suffix = view(raw.subspan(count));
+                if (suffix.empty() || suffix == "\r" || suffix == "\n" || suffix == "\r\n")
+                    obj.stream = raw.first(count);
+            }
         }
         for (U id : packed) {
             auto o = objects.at(id);
@@ -381,12 +418,54 @@ struct State {
     U mode = 0;
     S fontKey;
     U clipDepth = 0;
+    U spot = 0, strokeSpot = 0;
 };
 struct Paint {
     Page &page;
     const File *file;
     size_t budget = 64u << 20, steps = 400000;
     std::map<U, std::shared_ptr<OutlineFont>> fonts;
+    std::map<std::pair<U, S>, std::shared_ptr<CompactFont>> compact;
+    std::map<std::pair<U, U>, U> outlines;
+    std::map<U, Bytes> tints;
+    U separation(S res, S name) {
+        if (!file)
+            return 0;
+        charge(budget, res.size());
+        auto spaces = file->get(fieldOf(res, "/ColorSpace"));
+        charge(budget, spaces.size());
+        auto desc = array(file->get(fieldOf(spaces, name)));
+        if (token(desc) != "/Separation")
+            return 0;
+        auto ink = token(desc);
+        value(desc);
+        U id = ref(value(desc));
+        if (!id || !file->objects.contains(id))
+            return 0;
+        auto &o = file->objects.at(id);
+        if (fieldOf(o.dict, "/FunctionType") != "0" || fieldOf(o.dict, "/BitsPerSample") != "8")
+            return ink == "/Black" ? UINT32_MAX : 0;
+        if (!tints.contains(id)) {
+            auto n = integer(array(fieldOf(o.dict, "/Size")));
+            if (!n || n > 4096)
+                return 0;
+            auto vals = File::data(o, budget);
+            if (vals.size() != n * 3)
+                return 0;
+            tints.emplace(id, std::move(vals));
+        }
+        return id;
+    }
+    Str tint(U spot, double v) {
+        if (!spot)
+            return hexColor(v, v, v);
+        if (spot == UINT32_MAX)
+            return hexColor(1 - v, 1 - v, 1 - v);
+        auto &b = tints.at(spot);
+        auto n = b.size() / 3;
+        size_t i = size_t(std::clamp(v, 0., 1.) * (n - 1) + .5) * 3;
+        return hexColor(b[i] / 255., b[i + 1] / 255., b[i + 2] / 255.);
+    }
     bool glyphs(S text, S res, State &st) {
         if (!file || st.fontKey.empty() || text.size() > 4096)
             return false;
@@ -407,41 +486,71 @@ struct Paint {
         }
         auto desc = lookup(font, "/FontDescriptor");
         auto id = ref(fieldOf(desc, "/FontFile2"));
-        if (!id || !file->objects.contains(id))
-            return false;
-        auto [it, fresh] = fonts.try_emplace(id);
-        if (fresh && fonts.size() <= 32)
-            it->second = std::make_shared<OutlineFont>(File::data(file->objects.at(id), budget));
-        if (!it->second)
-            return false;
-        auto &face = *it->second;
-        auto widths = values(array(lookup(font, "/Widths")), 256);
-        U first = integer(fieldOf(font, "/FirstChar"));
-        double advance = 0;
-        Str marks;
-        for (size_t i = 0; i < text.size(); i++) {
-            U code = uint8_t(text[i]);
-            if (identity)
-                code = 256 * code + uint8_t(text[++i]);
-            auto gid = identity ? code : face.map(code);
-            if (!gid || gid >= face.glyphs)
-                return false;
-            auto &shape = face.shape(gid);
-            double scale = st.font / face.em;
-            auto m = st.m * st.text * Matrix{scale * st.textScale, 0, 0, scale, advance, st.rise};
-            if (!shape.empty())
-                marks += "<path d=\"" + shape + "\" fill=\"" + st.fill + "\" opacity=\"" + fmt(st.ca) + "\"" + m.svg() +
-                         "/>";
-            if (marks.size() > 512u * 1024)
-                return false;
-            double width =
-                code >= first && code - first < widths.size() ? widths[code - first] / 1000 : face.advance(gid);
-            advance += (width * st.font + st.charSpace + (code == 32 && !identity ? st.wordSpace : 0)) * st.textScale;
+        auto draw = [&](const U key, auto &face) {
+            auto widths = values(array(lookup(font, "/Widths")), 256);
+            U first = integer(fieldOf(font, "/FirstChar"));
+            double advance = 0;
+            Str marks;
+            for (size_t i = 0; i < text.size(); i++) {
+                U code = uint8_t(text[i]);
+                if (identity)
+                    code = 256 * code + uint8_t(text[++i]);
+                auto gid = identity ? code : face.map(code);
+                if (!gid || gid >= face.glyphs)
+                    return false;
+                auto &shape = face.shape(gid);
+                double scale = st.font / face.em;
+                auto m = st.m * st.text * Matrix{scale * st.textScale, 0, 0, scale, advance, st.rise};
+                if (!shape.empty()) {
+                    auto [it, fresh] = outlines.try_emplace({key, gid}, U(page.assets.outlines.size()));
+                    if (fresh) {
+                        charge(budget, shape.size());
+                        double extent = 0;
+                        for (S q = shape; !q.empty();) {
+                            double x = 0;
+                            auto r = std::from_chars(q.data(), q.data() + q.size(), x);
+                            if (r.ec != std::errc()) {
+                                q.remove_prefix(1);
+                                continue;
+                            }
+                            extent = std::max(extent, std::abs(x));
+                            q.remove_prefix(r.ptr - q.data());
+                        }
+                        page.assets.outlines.push_back({shape, extent + 1});
+                    }
+                    marks += "<path data-outline=\"" + std::to_string(it->second) + "\" fill=\"" + st.fill +
+                             "\" opacity=\"" + fmt(st.ca) + "\"" + m.svg() + "/>";
+                }
+                if (marks.size() > 512u * 1024)
+                    return false;
+                double width =
+                    code >= first && code - first < widths.size() ? widths[code - first] / 1000 : face.advance(gid);
+                advance +=
+                    (width * st.font + st.charSpace + (code == 32 && !identity ? st.wordSpace : 0)) * st.textScale;
+            }
+            if (!marks.empty())
+                page.add(std::move(marks));
+            st.text = st.text * Matrix{1, 0, 0, 1, advance, 0};
+            return true;
+        };
+        if (id && file->objects.contains(id)) {
+            auto [it, fresh] = fonts.try_emplace(id);
+            if (fresh && fonts.size() <= 32)
+                it->second = std::make_shared<OutlineFont>(File::data(file->objects.at(id), budget));
+            return it->second && draw(id, *it->second);
         }
-        if (!marks.empty())
-            page.add(std::move(marks));
-        st.text = st.text * Matrix{1, 0, 0, 1, advance, 0};
-        return true;
+        auto cff = ref(fieldOf(desc, "/FontFile3"));
+        if (!cff || !file->objects.contains(cff) || identity)
+            return false;
+        auto &o = file->objects.at(cff);
+        if (fieldOf(o.dict, "/Subtype") != "/Type1C")
+            return false;
+        auto [it, fresh] = compact.try_emplace(std::pair{cff, fieldOf(font, "/Encoding")});
+        if (fresh && compact.size() <= 32) {
+            auto diff = array(lookup(lookup(font, "/Encoding"), "/Differences"));
+            it->second = std::make_shared<CompactFont>(File::data(o, budget), diff);
+        }
+        return it->second && draw(cff, *it->second);
     }
     void object(S name, S res, State st, U depth) {
         charge(budget, res.size());
@@ -466,11 +575,17 @@ struct Paint {
             dimensions(w, h);
             auto filter = fieldOf(obj.dict, "/Filter");
             Image im;
-            if (filter == "/DCTDecode" || filter == "[/DCTDecode]") {
-                auto size = rasterSize(obj.stream);
+            if (filter.find("/DCT") != S::npos) {
+                Bytes unpacked;
+                B jpeg = obj.stream;
+                if (filter.starts_with('[')) {
+                    unpacked = File::data(obj, budget, true);
+                    jpeg = unpacked;
+                }
+                auto size = rasterSize(jpeg);
                 check(size.first == w && size.second == h);
                 charge(budget, size_t(w) * h);
-                im = raster(obj.stream, page.edge);
+                im = raster(jpeg, page.edge);
             } else if (filter == "/JPXDecode") {
                 auto size = j2k_size(obj.stream);
                 check(size.first == w && size.second == h);
@@ -524,17 +639,62 @@ struct Paint {
                 }
                 if (!fieldOf(obj.dict, "/DecodeParms").empty())
                     return;
-                U n = cs == "/DeviceRGB" ? 3 : cs == "/DeviceGray" ? 1 : cs == "/DeviceCMYK" ? 4 : 0;
-                if (!n)
-                    return;
-                auto pix = File::data(obj, budget);
-                check(pix.size() == size_t(w) * h * n);
-                im = {w, h, Bytes(size_t(w) * h * 4, 255)};
-                for (size_t i = 0; i < size_t(w) * h; i++)
-                    for (U j = 0; j < 3; j++) {
-                        U v = pix[n * i + (n == 1 ? 0 : 2 - j)];
-                        im.pixels[4 * i + j] = uint8_t(n == 4 ? ((255 - v) * (255 - pix[4 * i + 3]) + 127) / 255 : v);
+                auto components = [&](S space) {
+                    auto def = array(space);
+                    if (token(def) == "/ICCBased") {
+                        auto profile = file->get(value(def));
+                        auto channels = integer(fieldOf(profile, "/N"));
+                        if (channels == 3)
+                            return S("/DeviceRGB");
+                        if (channels == 1)
+                            return S("/DeviceGray");
+                        if (channels == 4)
+                            return S("/DeviceCMYK");
                     }
+                    return space;
+                };
+                cs = components(cs);
+                auto indexed = array(cs);
+                if (token(indexed) == "/Indexed") {
+                    auto base = components(file->get(value(indexed)));
+                    auto last = integer(token(indexed));
+                    check(last <= 255);
+                    auto pal = value(indexed);
+                    Bytes palette;
+                    if (auto id = ref(pal); id && file->objects.contains(id))
+                        palette = File::data(file->objects.at(id), budget);
+                    else {
+                        auto t = textString(pal);
+                        palette.assign(t.begin(), t.end());
+                    }
+                    U channels = base == "/DeviceRGB" ? 3 : base == "/DeviceGray" ? 1 : base == "/DeviceCMYK" ? 4 : 0;
+                    if (!channels || !page.detailed)
+                        return;
+                    check(palette.size() >= (last + 1) * channels);
+                    auto pix = File::data(obj, budget);
+                    check(pix.size() == size_t(w) * h);
+                    im = {w, h, Bytes(size_t(w) * h * 4, 255)};
+                    for (size_t i = 0; i < pix.size(); i++) {
+                        const auto *entry = palette.data() + std::min(U(pix[i]), last) * channels;
+                        for (U j = 0; j < 3; j++) {
+                            const auto v = entry[channels == 1 ? 0 : 2 - j];
+                            im.pixels[4 * i + j] = uint8_t(channels == 4 ? ((255-v)*(255-entry[3])+127)/255 : v);
+                        }
+                    }
+                } else {
+                    U n = cs == "/DeviceRGB" ? 3 : cs == "/DeviceGray" ? 1 : cs == "/DeviceCMYK" ? 4 : 0;
+                    if (!n)
+                        return;
+                    auto pix = File::data(obj, budget);
+                    check(pix.size() == size_t(w) * h * n);
+                    im = {w, h, Bytes(size_t(w) * h * 4, 255)};
+                    for (size_t i = 0; i < size_t(w) * h; i++)
+                        for (U j = 0; j < 3; j++) {
+                            U v = pix[n * i + (n == 1 ? 0 : 2 - j)];
+                            im.pixels[4 * i + j] =
+                                uint8_t(n == 4 ? ((255 - v) * (255 - pix[4 * i + 3]) + 127) / 255 : v);
+                        }
+                }
             }
             if (auto mask = ref(fieldOf(obj.dict, "/SMask")); mask && file->objects.contains(mask)) {
                 auto &objMask = file->objects.at(mask);
@@ -698,13 +858,15 @@ void Paint::paint(S input, S resources, State st, U depth) {
             setColor(cmyk(v(4), v(3), v(2), v(1)), op == "K");
         else if (op == "g" || op == "G" || op == "setgray")
             setColor(hexColor(v(1), v(1), v(1)), op == "G");
-        else if (op == "sc" || op == "SC" || op == "scn" || op == "SCN") {
+        else if ((op == "cs" || op == "CS") && !args.empty()) {
+            (op == "cs" ? st.spot : st.strokeSpot) = separation(resources, args.back());
+        } else if (op == "sc" || op == "SC" || op == "scn" || op == "SCN") {
             if (args.size() == 4)
                 setColor(cmyk(v(4), v(3), v(2), v(1)), op[0] == 'S');
             if (args.size() == 3)
                 setColor(hexColor(v(3), v(2), v(1)), op[0] == 'S');
             if (args.size() == 1)
-                setColor(hexColor(v(1), v(1), v(1)), op[0] == 'S');
+                setColor(tint(op[0] == 'S' ? st.strokeSpot : st.spot, v(1)), op[0] == 'S');
         } else if (op == "m" || op == "moveto") {
             point("M", v(2), v(1));
             if (ps)

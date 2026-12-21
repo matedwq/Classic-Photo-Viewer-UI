@@ -3,6 +3,8 @@
 #include "jxr.hpp"
 #include <emmintrin.h>
 #include <algorithm>
+#include "heif_icc.hpp"
+#include "heif_direct.hpp"
 #include <array>
 #include <bit>
 #include <cstdlib>
@@ -986,7 +988,8 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
         return value;
     };
     expect(le(0) == 0x01bc4949);
-    bool associated=false,linearAssociated=false;
+    bool associated=false,linearAssociated=false,integerRGB=false;
+    HeifColor icc{};
     size_t ifd = le(4);
     unsigned count = le(ifd, 2);
     expect(count && count <= 1024);
@@ -1002,6 +1005,11 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                 linearAssociated=type==0x1a;
                 associated=type==0x10||type==0x17||linearAssociated;
             }
+        }
+        if(tag==0x8773&&le(p+2,2)==7&&icc.profile.size==0){
+            const size_t n=le(p+4),at=le(p+8);
+            if(n>=132&&n<=4u*1024*1024&&at<=file.size()&&n<=file.size()-at)
+                icc.profile={at,n};
         }
         if (tag == 0xbc02) {
             expect(le(p + 2, 2) == 4 && le(p + 4) == 1 && le(p + 8) < 8);
@@ -1039,6 +1047,7 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
         const bool cmyk=(fmt>>4)==4||(fmt>>4)==5;
         expect((options & 3) != 3 && !(word & 0xa) && ((fmt & 0xf0) == 0x70 || cmyk || !(fmt & 0xf0)));
         const unsigned kind=fmt&15;
+        if(!alpha)integerRGB=(fmt>>4)==7&&(kind==1||kind==2);
         expect(kind>=1 && kind<=7 && kind!=5);
         OutputEncoding encoding[2]{};
         for(auto &e:encoding)e.kind=kind;
@@ -1483,6 +1492,10 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                 p[c]=uint8_t(255*(v<=.0031308?12.92*v:1.055*std::pow(v,1/2.4)-.055)+.5);
             }
         }
+    }
+    if(image&&integerRGB&&icc.profile.size){
+        try{heif_icc_to_srgb(*image,file,&icc,2);}
+        catch(const HeifUnsupported&){ /* preserve RGB for non-matrix profiles */ }
     }
     if (orientation && image) {
         const unsigned w = image->width, h = image->height;

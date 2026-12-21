@@ -44,7 +44,7 @@ bool has_apng_control(View b) noexcept{
     }
     return false;
 }
-Apng decode_apng(View b){
+static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
     if(b.size()<sig.size()||b.size()>pack::limit||!std::equal(sig.begin(),sig.end(),b.begin()))bad();
     Apng result;
     Bytes header,palette,transparency,defaultData,frameData;
@@ -79,7 +79,7 @@ Apng decode_apng(View b){
         if(!haveIdat)bad();
         if(result.default_is_frame){
             if(!active||!frameUsesIdat)bad();
-            frame.image=decode(result.width,result.height,defaultData);
+            frame.image=decode(frame.image.width,frame.image.height,defaultData);
             result.frames.push_back(std::move(frame));active=false;
         }else result.poster=decode(result.width,result.height,defaultData);
         defaultDecoded=true;
@@ -87,13 +87,17 @@ Apng decode_apng(View b){
     auto finishFrame=[&]{
         if(!active)return;
         if(frameUsesIdat){finishDefault();return;}
-        if(result.frames.size()>=declared)bad();
+        if(result.frames.size()>=(recovery?4096u:declared))bad();
         const auto w=frame.image.width,h=frame.image.height;
         frame.image=decode(w,h,frameData);
         result.frames.push_back(std::move(frame));active=false;
     };
     auto sequence=[&](View payload){
-        if(payload.size()<4||nextSequence>0xffffffffull||be32(payload,0)!=nextSequence)bad();
+        if(payload.size()<4||nextSequence>0xffffffffull)bad();
+        if(be32(payload,0)!=nextSequence){
+            if(!recovery)bad();
+            *recovery=true;
+        }
         ++nextSequence;
     };
     for(std::size_t p=8;p<b.size();){
@@ -106,6 +110,10 @@ Apng decode_apng(View b){
         if(b[p+6]&32)bad();
         if(header.empty()&&t!=IHDR)bad();
         if(haveIdat&&t!=IDAT)idatClosed=true;
+        if(firstOnly&&idatClosed){
+            if(!result.default_is_frame)bad();
+            finishDefault();return result;
+        }
         switch(t){
         case IHDR:
             if(!header.empty()||n!=13)bad();
@@ -128,11 +136,15 @@ Apng decode_apng(View b){
             sequence(data);
             if(haveIdat)finishDefault();
             finishFrame();
-            if(result.frames.size()>=declared)bad();
+            if(result.frames.size()>=(recovery?4096u:declared))bad();
             auto w=be32(data,4),h=be32(data,8),x=be32(data,12),y=be32(data,16);
             if(!w||!h||x>result.width||y>result.height||w>result.width-x||h>result.height-y||data[24]>2||data[25]>1)bad();
             if(!haveIdat){
-                if(result.default_is_frame||x||y||w!=result.width||h!=result.height)bad();
+                if(result.default_is_frame||x||y)bad();
+                if(w!=result.width||h!=result.height){
+                    if(!recovery)bad();
+                    *recovery=true;
+                }
                 result.default_is_frame=true;
             }
             frame={};frame.image.width=w;frame.image.height=h;frame.x=x;frame.y=y;
@@ -152,7 +164,10 @@ Apng decode_apng(View b){
         case IEND:
             if(n||!haveActl||!haveIdat||p+12!=b.size())bad();
             finishDefault();finishFrame();
-            if(result.frames.size()!=declared)bad();
+            if(result.frames.size()!=declared){
+                if(!recovery||result.frames.empty())bad();
+                *recovery=true;
+            }
             ended=true;break;
         default:if(!(b[p+4]&32))bad();break;
         }
@@ -161,5 +176,21 @@ Apng decode_apng(View b){
     }
     if(!ended)bad();
     return result;
+}
+Apng decode_apng(View b){return parse_animation(b,nullptr);}
+Apng decode_apng_for_display(View b,bool& recovered){
+    recovered=false;
+    return parse_animation(b,&recovered);
+}
+Image apng_first_rectangle(View b){
+    bool recovered=false;
+    auto a=parse_animation(b,&recovered,true);
+    if(!a.default_is_frame||a.frames.empty())bad();
+    auto& frame=a.frames.front().image;
+    if(frame.width==a.width&&frame.height==a.height)return std::move(frame);
+    Image out{a.width,a.height,Bytes(std::size_t(a.width)*a.height*4)};
+    for(unsigned y=0;y<frame.height;++y)
+        std::copy_n(frame.pixels.data()+std::size_t(y)*frame.width*4,frame.width*4,out.pixels.data()+std::size_t(y)*a.width*4);
+    return out;
 }
 }

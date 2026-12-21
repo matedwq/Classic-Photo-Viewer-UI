@@ -35,9 +35,14 @@ struct OutlineFont {
         for (U i = 0; i < n; ++i) {
             U p = 4 + 8 * i, off = be(cm, p + 4);
             auto platform = be(cm, p, 2);
-            if (platform != 0 && platform != 3)
+            if (platform != 0 && platform != 3 && (platform != 1 || !cmap.empty()))
                 continue;
             U fmt = be(cm, off, 2);
+            if (fmt == 6) {
+                if (cmap.empty())
+                    cmap = slice(cm, off, be(cm, size_t(off) + 2, 2));
+                continue;
+            }
             if (fmt != 4 && fmt != 12)
                 continue;
             cmap = slice(cm, off, be(cm, size_t(off) + (fmt == 4 ? 2 : 4), fmt == 4 ? 2 : 4));
@@ -48,6 +53,10 @@ struct OutlineFont {
     U map(U ch) const {
         if (cmap.empty())
             return 0;
+        if (be(cmap, 0, 2) == 6) {
+            U start = be(cmap, 6, 2), n = be(cmap, 8, 2);
+            return ch >= start && ch - start < n ? be(cmap, 10 + 2 * (ch - start), 2) : 0;
+        }
         bool wide = be(cmap, 0, 2) == 12;
         U n = wide ? be(cmap, 12) : be(cmap, 6, 2) / 2;
         check(n && n <= 65536);

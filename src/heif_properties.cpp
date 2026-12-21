@@ -45,6 +45,23 @@ HeifProperties parse_heif_properties(Bytes bytes,std::size_t stream_size){
         if(slot){if(*slot)fail("HEIF duplicate property/reference box");*slot=&b;}
     }
     Reader reader{bytes};
+    // Group IDs can also own ipma entries. Keep group metadata separate
+    // from the decoded item graph, while checking its references and size.
+    std::set<std::uint32_t> album;
+    for(const auto& box:bmff.meta_children)if(!bmff.av1_brand&&bmff.hevc_brand&&box.type==fourcc('g','r','p','l')){
+        auto pos=box.payload_offset;const auto end=box.offset+box.size;
+        while(pos<end){
+            auto group=reader.next(pos,end);
+            if(group.type!=fourcc('a','l','b','c'))continue;
+            Cursor c{payload(bytes,group)};
+            if(c.read(4)!=0)continue;
+            auto id=static_cast<std::uint32_t>(c.read(4));
+            auto n=c.read(4);
+            if(!id||out.items.find(id)||!album.insert(id).second||n>max_entries)fail("HEIF album");
+            while(n--)if(!out.items.find(static_cast<std::uint32_t>(c.read(4))))fail("HEIF album member");
+            c.done();
+        }
+    }
     if(iprp){
         std::vector<BmffBox> tables;bool container=false;
         auto pos=iprp->payload_offset;const auto end=iprp->offset+iprp->size;
@@ -70,11 +87,11 @@ HeifProperties parse_heif_properties(Bytes bytes,std::size_t stream_size){
             Cursor c{payload(bytes,b)};const auto full=c.read(4);
             const auto version=full>>24,flags=full&0xffffffu;
             if(version>1||flags>1)fail("HEIF ipma version/flags");
-            const auto count=c.read(4);if(count>out.items.items.size())fail("HEIF ipma count");
+            const auto count=c.read(4);if(count>out.items.items.size()+album.size())fail("HEIF ipma count");
             std::uint32_t previous=0;
             for(std::uint64_t n=0;n<count;++n){
                 const auto id=static_cast<std::uint32_t>(c.read(version?4:2));
-                if(id<=previous||!out.items.find(id)||!associated.insert(id).second)fail("HEIF ipma item ID/order");
+                if(id<=previous||(!out.items.find(id)&&!album.contains(id))||!associated.insert(id).second)fail("HEIF ipma item ID/order");
                 previous=id;
                 const auto num=c.read(1);if(num>max_entries-out.associations.size())fail("HEIF association budget");
                 const unsigned mask=flags?0x8000u:0x80u;
@@ -82,6 +99,7 @@ HeifProperties parse_heif_properties(Bytes bytes,std::size_t stream_size){
                     const auto v=static_cast<unsigned>(c.read(flags?2:1));const auto index=v&(mask-1);
                     const bool essential=(v&mask)!=0;
                     if(index>out.properties.size()||(!index&&essential))fail("HEIF property index");
+                    if(album.contains(id))continue;
                     out.associations.push_back({id,static_cast<std::uint16_t>(index),essential});
                 }
             }

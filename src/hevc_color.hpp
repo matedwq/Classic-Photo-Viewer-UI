@@ -11,6 +11,6 @@ struct HevcColorConfig {
     bool display{}; // Apply transfer and gamut conversion for the SDR surface.
 };
 HevcColorConfig hevc_vui_color(const std::optional<HevcVui>& vui);
-Image hevc_to_bgra(const HevcVisiblePicture& picture,const HevcColorConfig& cfg,unsigned workers=1);
+Image hevc_to_bgra(const HevcVisiblePicture& picture,const HevcColorConfig& cfg,unsigned workers=1,unsigned reduction=1);
 Image hevc_to_bgra(const HevcVisiblePicture& picture);
 } // namespace cpv

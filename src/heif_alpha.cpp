@@ -313,7 +313,7 @@ Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,s
     return apply_heif_transforms(std::move(im),main.props);
 }
 Image decode_heif_image_primary(std::span<const std::uint8_t> bytes){
-    auto h=parse_heif_typed(bytes);
+    auto h=parse_heif_for_display(bytes);
     return decode_heif_image(bytes,h,h.graph.items.primary_id,6);
 }
 }

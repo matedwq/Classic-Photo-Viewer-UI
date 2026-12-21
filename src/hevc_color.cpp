@@ -137,7 +137,7 @@ HevcColorConfig hevc_vui_color(const std::optional<HevcVui>& v){
     }
     return c;
 }
-Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg,unsigned workers){
+Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg,unsigned workers,unsigned reduction){
     const unsigned w=p.planes[0].width,h=p.planes[0].height,d=p.bit_depth;
     if(!w||!h||w>30000||h>30000||(d!=8&&d!=10&&d!=12)||p.chroma>3||
        std::uint64_t(w)*h>256ULL*1024*1024/4)
@@ -168,11 +168,15 @@ Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg,unsign
         ax.reserve(w);
         for(unsigned x=0;x<w;++x)ax.push_back(p.chroma==3?Axis{x,x,0}:axis(x,sx[cfg.location],p.planes[1].width));
     }
-    Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
-    auto row=[&](unsigned y){
+    // Box-filter *after* chroma reconstruction and SDR conversion. Keep one
+    // line per worker rather than allocating a full BGRA image for the shell.
+    if((reduction!=1&&reduction!=4)||w%reduction||h%reduction)fail("HEVC reduction geometry");
+    const auto ow=w/reduction,oh=h/reduction;
+    Image out{ow,oh,std::vector<std::uint8_t>(std::size_t(ow)*oh*4)};
+    auto row=[&](unsigned y,std::uint8_t* line){
         Axis ay{};if(p.chroma)ay=p.chroma>=2?Axis{y,y,0}:axis(y,sy[cfg.location],p.planes[1].height);
         for(unsigned x=0;x<w;++x){
-            auto pos=std::size_t(y)*w+x;auto* dst=out.pixels.data()+4*pos;
+            auto pos=std::size_t(y)*w+x;auto* dst=line+4*x;
             auto l=(std::int64_t(p.planes[0].samples[pos])-k.ymin)*k.y;
             std::int64_t u=0,v=0;
             if(p.chroma){
@@ -193,7 +197,26 @@ Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg,unsign
     if(std::uint64_t(w)*h<512*1024)workers=1;
     heif_parallel_for(0,(h+31)/32,workers,[&](std::size_t strip){
         const unsigned first=static_cast<unsigned>(strip)*32;
-        for(unsigned y=first;y<std::min(first+32,h);++y)row(y);
+        const unsigned end=std::min(first+32,h);
+        if(reduction==1){
+            for(unsigned y=first;y<end;++y)row(y,out.pixels.data()+std::size_t(y)*w*4);
+            return;
+        }
+        std::vector<std::uint8_t> line(w*4);
+        std::vector<unsigned> sum(ow*3);
+        for(unsigned y=first;y<end;y+=4){
+            std::fill(sum.begin(),sum.end(),0u);
+            for(unsigned j=0;j<4;++j){
+                row(y+j,line.data());
+                for(unsigned x=0;x<w;++x)
+                    for(unsigned c=0;c<3;++c)sum[3*(x/4)+c]+=line[4*x+c];
+            }
+            auto* dst=out.pixels.data()+std::size_t(y/4)*ow*4;
+            for(unsigned x=0;x<ow;++x){
+                for(unsigned c=0;c<3;++c)dst[4*x+c]=std::uint8_t((sum[3*x+c]+8)/16);
+                dst[4*x+3]=255;
+            }
+        }
     });
     return out;
 }

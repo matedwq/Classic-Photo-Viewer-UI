@@ -289,11 +289,24 @@ Image colorDisplay(const JxlInfo& j,const Planes& planes,Bytes icc){
         default:throw std::runtime_error("Unsupported JPEG XL transfer");
         }
     };
+    // Reuse the exact transfer result for integer codes. Floating point
+    // and unpremultiplied values do not lie on this grid.
+    std::vector<float> transfer;
+    if(!profile&&!j.associated&&!j.exponent&&j.depth<=16&&j.transfer!=8&&
+       out.pixels.size()/4>=(1u<<j.depth)){
+        transfer.resize(1u<<j.depth);
+        for(unsigned v=0;v<transfer.size();++v)transfer[v]=linear(sample(int(v),j.depth,0));
+    }
     for(size_t i=0;i<out.pixels.size()/4;i++){
         float alpha=j.alpha?sample(planes.back().data[i],j.alpha,j.alphaExponent):1.f;
         Pixel rgb{};
         for(unsigned c=0;c<3;c++){
-            float t=sample(planes[j.gray?0:c].data[i],j.depth,j.exponent);
+            const int raw=planes[j.gray?0:c].data[i];
+            if(!transfer.empty()){
+                rgb[c]=transfer[std::clamp(raw,0,int(transfer.size())-1)];
+                continue;
+            }
+            float t=sample(raw,j.depth,j.exponent);
             if(j.associated&&alpha>0)t=std::min(1.f,t/alpha);
             if(profile){
                 auto& lut=profile->curves[c];

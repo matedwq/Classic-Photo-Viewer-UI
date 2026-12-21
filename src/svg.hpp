@@ -13,6 +13,8 @@ struct SvgAssets {
     std::map<unsigned, Image> decoded;
     std::size_t bytes{};
     bool document{};
+    struct Outline {std::string commands; double extent;};
+    std::vector<Outline> outlines;
 };
 // Coordinates are in the scaled page, before rotation. Only the requested
 // rectangle owns a pixel buffer, regardless of the virtual page dimensions.
