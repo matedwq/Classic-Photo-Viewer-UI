@@ -430,10 +430,12 @@ ImageProperties inspect_image_properties(B b,const PropertyFile& f,unsigned dw,u
             source(p,d.width,d.height,dw,dh);
             inspect_tiff_metadata(p,b,false);
         }else if(has_j2k_signature(b)){
-            p.add(F::format,b[0]?"JPEG 2000 (J2K)":"JPEG 2000 (JP2)");
-            p.add(F::codec,"JPEG 2000 Part 1");
-            p.add(F::bit_depth,"8 bits per sample");
-            source(p,dw,dh,dw,dh);
+            auto info=j2k_info(b);
+            p.add(F::format,info.highThroughput?(b[0]?"HTJ2K (JHC)":"HTJ2K (JPH)"):
+                  (b[0]?"JPEG 2000 (J2K)":"JPEG 2000 (JP2)"));
+            p.add(F::codec,info.highThroughput?"JPEG 2000 Part 15":"JPEG 2000 Part 1");
+            p.add(F::bit_depth,std::to_string(info.precision)+" bits per sample");
+            source(p,info.width,info.height,dw,dh);
         }else if(has_jxl_signature(b)){
             auto j=jxl_info(b);
             p.add(F::format,"JPEG XL");p.add(F::codec,j.modular?"Modular":"VarDCT");

@@ -90,11 +90,12 @@ Image photoshop(B, ProfessionalInfo &, bool, unsigned);
 struct Display {
     ProfessionalView view;
     Byte *origin;
-    Display(Grid &grid, ProfessionalView settings) : view(settings), origin(grid.image.pixels.data()) {
+    Display(Grid &grid, ProfessionalView settings) : Display(grid.image,settings) {}
+    Display(Image &image, ProfessionalView settings) : view(settings), origin(image.pixels.data()) {
         require(view.exposure >= 1.f / 256 && view.exposure <= 256);
         if (view.linear) {
-            require(grid.image.pixels.size() <= 64u * 1024 * 1024, "Linear HDR buffer budget");
-            view.linear->resize(grid.image.pixels.size());
+            require(image.pixels.size() <= 64u * 1024 * 1024, "Linear HDR buffer budget");
+            view.linear->resize(image.pixels.size());
         }
     }
     void store(Byte *p, float r, float g, float b, float a = 1.f) const {
@@ -127,5 +128,5 @@ struct Display {
     }
 };
 Image exr(B, ProfessionalInfo &, bool, unsigned, ProfessionalView = {});
-Image film(B, ProfessionalInfo &, bool, unsigned);
+Image film(B, ProfessionalInfo &, bool, unsigned, ProfessionalView = {});
 } // namespace cpv::pro

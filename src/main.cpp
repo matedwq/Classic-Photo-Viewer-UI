@@ -328,7 +328,7 @@ void syncZoomTrack(HWND hwnd){
 void refreshButtons(){
     for(auto b:buttons){
         const int id=GetDlgCtrlID(b);
-        const bool enabled=image.width!=0 || ((gifDetailsOnly||(openError&&!failedPath.empty()))&&(id==Previous||id==Next));
+        const bool enabled=image.width!=0 || ((document.book||gifDetailsOnly||(openError&&!failedPath.empty()))&&(id==Previous||id==Next));
         if((IsWindowEnabled(b)!=FALSE)!=enabled)EnableWindow(b,enabled?TRUE:FALSE);
         if(tooltipWindow&&GetDlgCtrlID(b)==CmdToggleFit){
             auto t=toolInfo(GetParent(b),b);
@@ -762,6 +762,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             }else if((!quiet||manualNavigation)&&data.size()>=2&&data[0]==255&&data[1]==216){
                 auto preview=cpv::decode_jpeg_for_display(data);
                 next=std::move(preview.image);partialJpeg=preview.partial;
+                nextHdr.enabled=!partialJpeg&&cpv::hdr_signature(data);
             }else if(data.size()>=4&&data[0]=='I'&&data[1]=='I'&&data[2]==0xbc&&data[3]==1){
                 cpv::read_jxr(data,&next,&jxrPreview);
             }else if(cpv::scene_signature(data)){
@@ -830,7 +831,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 }else next=cpv::decode_webp_still_for_display(data,c.frames.front(),partialWebp);
             }else if(cpv::hdr_signature(data)){
                 nextHdr.enabled=true;
-                if(data[0]!='#')nextHdr.labels=cpv::exr_layers(data);
+                if(data[0]==0x76)nextHdr.labels=cpv::exr_layers(data);
                 next=cpv::decode_hdr(data,{});
             }else next=cpv::decode_for_viewer(data,cameraPreview,&heifBase);
         }
@@ -878,7 +879,7 @@ void choose(HWND hwnd) {
     const auto patterns=cpv::registered_patterns();
     std::wstring filter=L"Supported images ("+patterns+L")";filter.push_back(L'\0');
     filter+=patterns;filter.push_back(L'\0');
-    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg;*.jpe;*.jfif)\0*.jpg;*.jpeg;*.jpe;*.jfif\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG 2000 (*.jp2;*.j2k;*.jpc;*.j2c)\0*.jp2;*.j2k;*.jpc;*.j2c\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif;*.avis)\0*.avif;*.avis\0Digital Negative (*.dng)\0*.dng\0Camera RAW (*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.fff;*.mos;*.iiq;*.gpr;*.mdc)\0*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.fff;*.mos;*.iiq;*.gpr;*.mdc\0Layered images and sprites\0*.psd;*.psb;*.xcf;*.kra;*.ora;*.clip;*.pspimage;*.psp;*.aseprite;*.ase;*.afphoto;*.pdn\0OpenEXR / Radiance (*.exr;*.hdr;*.rgbe;*.xyze;*.aces)\0*.exr;*.hdr;*.rgbe;*.xyze;*.aces\0Targa (*.tga)\0*.tga\0DPX / Cineon (*.dpx;*.cin)\0*.dpx;*.cin\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0Icons and cursors\0*.ico;*.cur;*.icns\0Paintbrush\0*.pcx;*.dcx\0Textures\0*.dds;*.ktx;*.ktx2;*.astc;*.pvr;*.pkm;*.vtf;*.blp;*.wal;*.wad;*.basis\0Additional image formats\0*.bpg;*.flif;*.jls;*.jpx;*.jpf;*.jpm;*.mj2;*.mjp2;*.jxs;*.wbmp;*.wbm;*.pict;*.pct;*.iff;*.ilbm;*.lbm;*.pcd;*.fpx;*.mac;*.macp;*.otb\0Documents and comics\0*.pdf;*.djvu;*.djv;*.eps;*.epsf;*.ps;*.ai;*.xps;*.oxps;*.cbz;*.cbr;*.fb2\0Scientific and medical images\0*.dcm;*.dicom;*.ima;*.nii;*.img;*.nrrd;*.mrc;*.mrcs;*.map;*.czi;*.svs;*.lsm;*.geotiff;*.geotif;*.nii.gz;*.hdr\0Netpbm and float maps\0*.pbm;*.pgm;*.ppm;*.pnm;*.pam;*.pfm\0Other raster images\0*.qoi;*.ff;*.sgi;*.rgb;*.rgba;*.bw;*.ras;*.dib\0FITS images\0*.fits;*.fit;*.fts\0JPEG XR\0*.jxr;*.wdp;*.hdp\0X bitmap and pixmap\0*.xbm;*.xpm\0Scalable Vector Graphics\0*.svg;*.svgz;*.wmf;*.emf\0Animation and stickers\0*.ani;*.mng;*.jng;*.json;*.lottie;*.tgs\0AV1 key frames\0*.av1;*.obu;*.ivf\0All files\0*.*\0";
+    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg;*.jpe;*.jfif)\0*.jpg;*.jpeg;*.jpe;*.jfif\0PNG / APNG images (*.png;*.apng)\0*.png;*.apng\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG 2000 (*.jp2;*.j2k;*.jpc;*.j2c;*.jph;*.jhc)\0*.jp2;*.j2k;*.jpc;*.j2c;*.jph;*.jhc\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif;*.avis)\0*.avif;*.avis\0Digital Negative (*.dng)\0*.dng\0Camera RAW (*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.fff;*.mos;*.iiq;*.gpr;*.mdc)\0*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.fff;*.mos;*.iiq;*.gpr;*.mdc\0Layered images and sprites\0*.psd;*.psb;*.xcf;*.kra;*.ora;*.clip;*.pspimage;*.psp;*.aseprite;*.ase;*.afphoto;*.pdn\0OpenEXR / Radiance (*.exr;*.hdr;*.rgbe;*.xyze;*.aces)\0*.exr;*.hdr;*.rgbe;*.xyze;*.aces\0Targa (*.tga)\0*.tga\0DPX / Cineon (*.dpx;*.cin)\0*.dpx;*.cin\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0Icons and cursors\0*.ico;*.cur;*.icns\0Paintbrush\0*.pcx;*.dcx\0Textures\0*.dds;*.ktx;*.ktx2;*.astc;*.pvr;*.pkm;*.vtf;*.blp;*.wal;*.wad;*.basis\0Additional image formats\0*.bpg;*.flif;*.jls;*.jpx;*.jpf;*.jpm;*.mj2;*.mjp2;*.jxs;*.wbmp;*.wbm;*.pict;*.pct;*.iff;*.ilbm;*.lbm;*.pcd;*.fpx;*.mac;*.macp;*.otb\0Documents and comics\0*.pdf;*.djvu;*.djv;*.eps;*.epsf;*.ps;*.ai;*.xps;*.oxps;*.cbz;*.cbr;*.fb2\0Scientific and medical images\0*.dcm;*.dicom;*.ima;*.nii;*.img;*.nrrd;*.mrc;*.mrcs;*.map;*.czi;*.svs;*.lsm;*.geotiff;*.geotif;*.nii.gz;*.hdr\0Netpbm and float maps\0*.pbm;*.pgm;*.ppm;*.pnm;*.pam;*.pfm\0Other raster images\0*.qoi;*.ff;*.sgi;*.rgb;*.rgba;*.bw;*.ras;*.dib\0FITS images\0*.fits;*.fit;*.fts\0JPEG XR\0*.jxr;*.wdp;*.hdp\0X bitmap and pixmap\0*.xbm;*.xpm\0Scalable Vector Graphics\0*.svg;*.svgz;*.wmf;*.emf\0Animation and stickers\0*.ani;*.mng;*.jng;*.json;*.lottie;*.tgs\0AV1 key frames\0*.av1;*.obu;*.ivf\0All files\0*.*\0";
     filter.append(groups,std::size(groups));o.lpstrFilter=filter.c_str();
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
@@ -953,7 +954,13 @@ void changePage(HWND hwnd,bool forward){
         TiffFile file(current);
         file.verify(current,*currentSnapshot);
         std::shared_ptr<cpv::SvgPage> prepared;
-        auto next=document.book?document.book->page(static_cast<unsigned>(index),&prepared):cpv::tiff_overview(file.input(),document.pages[index]);
+        cpv::Image next;
+        if(document.book){
+            // A page-local failure must not lock the cursor to its neighbour.
+            // Keep the page number, but never show pixels from a different page.
+            try{next=document.book->page(static_cast<unsigned>(index),&prepared);}
+            catch(const std::runtime_error&){prepared.reset();}
+        }else next=cpv::tiff_overview(file.input(),document.pages[index]);
         file.verify(current,*currentSnapshot);
         stopSlide(hwnd);resetAlphaDisplay();resetView();
         if(document.book){
@@ -965,6 +972,7 @@ void changePage(HWND hwnd,bool forward){
         resetDetail();
         image=std::move(next);imageHasAlpha=hasTransparency(image);
         originalDisplayWidth=viewWidth();originalDisplayHeight=viewHeight();
+        refreshButtons();
         auto title=std::filesystem::path(current).filename().wstring()+document.label()+L" - "+app;
         SetWindowTextW(hwnd,title.c_str());
         InvalidateRect(hwnd,nullptr,FALSE);
@@ -1066,6 +1074,7 @@ void drawPlaceholder(HDC dc,RECT view){
     InflateRect(&view,-pad,0);
     const wchar_t* text=gifDetailsOnly?
         L"No readable image rows in this damaged GIF.\nRight-click for Properties and Checksums.":
+        document.book?L"Cannot display this page.\nUse PgUp or PgDn to continue reading.":
         openError?openErrorText:L"Open or drop an image";
     const UINT flags=DT_CENTER|DT_WORDBREAK|DT_NOPREFIX;
     int n=std::max(9,MulDiv(px(14),cpv::ui::textScale(),100));
@@ -1927,6 +1936,35 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
         SendMessageW(hwnd,WM_DROPFILES,reinterpret_cast<WPARAM>(drop),0); // handler owns and finishes HDROP
         return true;
     };
+    {
+        auto subdir=dir/L"book-fixtures";
+        fs::create_directories(subdir);
+        auto pdf=subdir/L"page-error.pdf";
+        {std::ofstream stream(pdf,std::ios::binary);stream<<R"(%PDF-1.5
+1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R 7 0 R 4 0 R]/MediaBox[0 0 8 5]>>endobj
+3 0 obj <</Type/Page/Contents 5 0 R>>endobj
+4 0 obj <</Type/Page/Contents 6 0 R>>endobj
+5 0 obj <</Filter /ASCIIHexDecode>>stream
+312030203020726720302030203820352072652066>
+endstream
+endobj
+6 0 obj <<>>stream
+0 0 1 rg 0 0 8 5 re f
+endstream
+endobj
+7 0 obj <</Type/Page/Contents 9 0 R>>endobj
+%%EOF)";}
+        if(!check(dropFile(pdf)&&document.count()==3&&image.width,"book first page"))return false;
+        auto first=image.pixels;
+        SendMessageW(hwnd,WM_COMMAND,Next,0);
+        if(!check(document.index==1&&!image.width&&!openError,"failed page keeps cursor"))return false;
+        SendMessageW(hwnd,WM_KEYDOWN,VK_NEXT,0);
+        if(!check(document.index==2&&image.width&&image.pixels!=first,"continue after unreadable page"))return false;
+        SendMessageW(hwnd,WM_COMMAND,Previous,0);
+        SendMessageW(hwnd,WM_KEYDOWN,VK_PRIOR,0);
+        if(!check(!document.index&&image.pixels==first,"return over unreadable page"))return false;
+    }
     if(!dropFile(unicode))return false;
     auto source=sampleImage();
     if(!check(fs::path(current)==unicode&&image.pixels==source.pixels,"Unicode drag/drop handler"))return false;

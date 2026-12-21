@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.4.1
+# Classic Photo Viewer UI 0.4.4
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,33 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.4.4
+
+- Open the SDR base of JPEG XT images with zero-based YCbCr channels.
+- Continue past a page that cannot be rendered. Its page number stays
+  visible with a message, and the next page can still be selected.
+- Add RGB input LUTs for selected ICC v2/v4 profiles (mft1, mft2, mAB),
+  including high-precision conversion of modular JPEG XL samples.
+- Use View > HDR and layers for selected MPF JPEG gain maps with
+  ISO 21496-1 or Apple XMP, DPX and Cineon. JPEG thumbnails and default
+  viewing retain the SDR primary. Apple version 1 headroom is estimated.
+  Physical HDR display output depends on Windows and the monitor.
+- Read linear float32 DPX and apply exposure before quantization. Apply
+  group masks to PSD/PSB composites reconstructed from layers, and
+  composite isolated OpenRaster groups with their own opacity and mode.
+- Stream opaque JPEG XS and single-scan JPEG-LS thumbnail rows. Retain
+  exact area filtering. XS still needs its wavelet coefficient planes.
+- Decode selected single-layer HTJ2K (.jph and .jhc) streams, with
+  cleanup, propagation and refinement passes and reduced wavelet previews.
+  Support LRCP, RLCP and co-sited RPCL. Other progression orders,
+  multiple HT sets and mixed entropy coding are unsupported.
+- Render PDF scans with an encoded line ending after the final sample
+  and dense pages with hundreds of thousands of outline coordinates.
+- Limits include Corel PHOTO-PAINT CPT, JPEG XT
+  residuals, JPEG AI, proprietary CLIP and Affinity layers, unsupported
+  gain metadata and other uncommon profiles. Phone HEIF gain maps
+  continue to use the SDR base.
 
 ### Changes in 0.4.1
 

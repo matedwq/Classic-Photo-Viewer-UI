@@ -504,6 +504,8 @@ void validate_owned_state(const State& state,const fs::path& root){
     static_assert(cpv::registered_formats[80].extension==L".srf");
     static_assert(cpv::registered_formats[95].extension==L".ori");
     static_assert(cpv::registered_formats[102].extension==L".xcf");
+    static_assert(cpv::registered_formats[174].extension==L".jph"&&cpv::registered_formats[175].extension==L".jhc");
+    if(state.version<Version{0,4,4,0}){expected.reset(174);expected.reset(175);}
     static_assert(cpv::registered_formats[172].extension==L".gpr"&&cpv::registered_formats[173].extension==L".mdc");
     if(state.version<Version{0,4,1,0}){expected.reset(172);expected.reset(173);}
     static_assert(cpv::registered_formats[171].extension==L".fb2");

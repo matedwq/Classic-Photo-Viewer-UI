@@ -303,33 +303,46 @@ Image stack(Archive &a, const Doc &doc, unsigned edge) {
     struct State {
         int x, y;
         unsigned alpha;
+        bool isolate;
     };
-    std::vector<State> states{{0, 0, 255}};
+    std::vector<State> states{{0, 0, 255, false}};
+    enum class Action { paint, enter, leave };
     struct Layer {
         Str src;
         State state;
         Blend mode;
         bool repeat, spectral;
+        Action action = Action::paint;
     };
     std::vector<Layer> list;
     for (auto tag : tags) {
         if (tag.starts_with("/stack")) {
             require(states.size() > 1);
+            if (states.back().isolate)
+                list.push_back({{}, states.back(), Blend::normal, false, false, Action::enter});
             states.pop_back();
             continue;
         }
         auto s = states.back();
-        s.x += number<int>(attr(tag, "x", "0"));
-        s.y += number<int>(attr(tag, "y", "0"));
+        s.x = coord(unsigned(s.x) + unsigned(number<int>(attr(tag, "x", "0"))));
+        s.y = coord(unsigned(s.y) + unsigned(number<int>(attr(tag, "y", "0"))));
         auto opacity = number<double>(attr(tag, "opacity", "1"));
         require(opacity >= 0 && opacity <= 1);
         s.alpha = attr(tag, "visibility") == "hidden" ? 0 : mul(s.alpha, unsigned(opacity * 255 + .5));
+        auto op = attr(tag, "composite-op", "svg:src-over");
         if (tag.starts_with("stack")) {
             require(states.size() < 32);
-            if (!tag.ends_with("/"))
-                states.push_back(s);
+            if (tag.ends_with("/")) continue;
+            // XML is top first. Composite the group once, after its children,
+            // so overlapping siblings do not compound the group opacity.
+            s.isolate = s.alpha && (s.alpha != 255 || (states.size() > 1 && attr(tag,"isolation") == "isolate") ||
+                                     op != "svg:src-over");
+            if (s.isolate) {
+                list.push_back({{}, s, blend(op), false, false, Action::leave});
+                s.alpha = 255;
+            }
+            states.push_back(s);
         } else if (s.alpha) {
-            auto op = attr(tag, "composite-op", "svg:src-over");
             auto src = attr(tag, "src");
             bool spectral = op == "mypaint:spectral-wgm";
             list.push_back({src, s, spectral ? Blend::normal : blend(op),
@@ -339,7 +352,24 @@ Image stack(Archive &a, const Doc &doc, unsigned edge) {
     require(states.size() == 1 && !list.empty());
     Canvas canvas(doc.w, doc.h, edge);
     Budget budget;
+    std::vector<Canvas> parents;
     for (auto i = list.rbegin(); i != list.rend(); ++i) {
+        if (i->action == Action::enter) {
+            budget.use(canvas.image.width,canvas.image.height);
+            require(canvas.image.pixels.size() * (parents.size()+2) <= (384ull << 20));
+            parents.push_back(std::move(canvas));
+            canvas = Canvas(doc.w,doc.h,edge);
+            continue;
+        }
+        if (i->action == Action::leave) {
+            require(!parents.empty());
+            auto &dst = parents.back().image.pixels;
+            for (Size k=0;k<dst.size();k+=4)
+                pixel(dst.data()+k,canvas.image.pixels.data()+k,i->state.alpha,i->mode);
+            canvas=std::move(parents.back());
+            parents.pop_back();
+            continue;
+        }
         auto data = a.get(i->src, 64 << 20);
         budget.use(dword(data, 16), dword(data, 20));
         auto im = png(data, 0);

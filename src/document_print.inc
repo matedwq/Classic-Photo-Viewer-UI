@@ -529,7 +529,9 @@ struct State {
 struct Paint {
     Page &page;
     const File *file;
-    size_t budget = 64u << 20, steps = 400000;
+    // Outlined text has up to six operands per curve. Bound tokenization
+    // separately so coordinates cannot exhaust the operator budget.
+    size_t budget = 64u << 20, steps = 400000, tokens = 1200000;
     std::map<U, std::shared_ptr<OutlineFont>> fonts;
     std::map<std::pair<U, S>, std::shared_ptr<CompactFont>> compact;
     std::map<std::pair<U, U>, U> outlines;
@@ -843,15 +845,17 @@ struct Paint {
                     if (filter.empty()) {
                         charge(budget,obj.stream.size());
                         pix = obj.plain(buffer);
-                        size_t length = size_t(w)*h*n;
-                        check(pix.size() >= length);
-                        auto end = view(pix.subspan(length));
-                        check(end.empty() || end=="\n" || end=="\r" || end=="\r\n");
                     } else {
                         buffer = File::data(obj,budget);
                         pix = buffer;
-                        check(pix.size() == size_t(w) * h * n);
                     }
+                    // Some producers encode the end-of-line inside Flate.
+                    // Preserve every sample (even a final CR or LF), allowing
+                    // only one line terminator after the complete raster.
+                    size_t length = size_t(w)*h*n;
+                    check(pix.size() >= length);
+                    auto end = view(pix.subspan(length));
+                    check(end.empty() || end=="\n" || end=="\r" || end=="\r\n");
                     im = {w, h, Bytes(size_t(w) * h * 4, 255)};
                     for (size_t i = 0; i < size_t(w) * h; i++)
                         for (U j = 0; j < 3; j++) {
@@ -959,7 +963,7 @@ void Paint::paint(S input, S resources, State st, U depth) {
         auto op = token(input);
         if (op.empty())
             break;
-        charge(steps, 1);
+        charge(tokens, 1);
         check(path.size() <= 2u << 20);
         if (digit(op[0]) || S("/.[(<{+-").find(op[0]) != S::npos) {
             if (args.size() >= 256)
@@ -967,6 +971,7 @@ void Paint::paint(S input, S resources, State st, U depth) {
             args.push_back(op);
             continue;
         }
+        charge(steps, 1);
         if (ps && op == "def" && args.size() >= 2 && args.front().starts_with('/') && args.back().starts_with('{')) {
             auto q = content(args.back());
             auto t = token(q);

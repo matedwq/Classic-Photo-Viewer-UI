@@ -1,5 +1,7 @@
 #include "professional_internal.hpp"
 #include <charconv>
+#include "jpeg.hpp"
+#include "heif_icc.hpp"
 namespace cpv::pro {
 Byte srgb(float v) {
     if (!(v > 0))
@@ -261,6 +263,152 @@ Image radiance(B b, ProfessionalInfo &info, bool render, unsigned edge, Professi
     }
     return std::move(grid.image);
 }
+// Only inspect APP segments before the first scan. Never mistake an EXIF
+// thumbnail, entropy bytes or a second photo in an MPO for a gain image.
+struct Gain {
+    B data,icc;
+    struct Channel { float lo=0,hi=0,gamma=1,base=0,alternate=0; };
+    std::array<Channel,3> channels{};
+
+};
+B app(B b,unsigned tag,Str prefix) {
+    require(match(b,"\xff\xd8"));
+    for (Size p=2,n=0;n<512 && p<4*1024*1024;++n) {
+        auto marker=word(b,p);
+        if (marker==0xffda || marker==0xffd9) break;
+        require((marker>>8)==255);
+        auto len=word(b,p+2);
+        require(len>=2);
+        auto v=part(b,p+4,len-2);
+        if (marker==tag && match(v,prefix)) return v.subspan(prefix.size());
+        p+=2+len;
+    }
+    return {};
+}
+Gain gainMetadata(B b) {
+    Gain g;
+    auto mp=app(b,0xffe2,Str("MPF\0",4));
+    bool le=match(mp,"II");
+    require((le||match(mp,"MM")) && word(mp,2,le)==42);
+    Size q=dword(mp,4,le), count=word(mp,q,le);
+    require(count<=128);
+    for(Size i=0;i<count;++i){
+        Size p=q+2+12*i;
+        if(word(mp,p,le)!=0xb002)continue;
+        require(word(mp,p+2,le)==7 && dword(mp,p+4,le)>=32);
+        Size entry=dword(mp,p+8,le);
+        Size len=dword(mp,entry+20,le);
+        Size start=Size(mp.data()-b.data())+dword(mp,entry+24,le);
+        require(start>=2 && word(b,start-2)==0xffd9 && len<=64u*1024*1024);
+        g.data=part(b,start,len);
+        break;
+    }
+    require(match(g.data,"\xff\xd8"));
+    auto icc=app(b,0xffe2,Str("ICC_PROFILE\0",12));
+    if(!icc.empty()){
+        require(word(icc,0)==0x0101);
+        g.icc=icc.subspan(2);
+    }
+    auto iso=app(g.data,0xffe2,Str("urn:iso:std:iso:ts:21496:-1\0",28));
+    if(!iso.empty()){
+        Reader r{iso};
+        require(r.u16()==0);
+        r.u16();
+        unsigned flags=r.byte();
+        require(!(flags&63));
+        // A scalar gain commutes with a primary transform. Separate
+        // channel gains need an explicit base-space declaration.
+        require(!(flags&128) || (flags&64));
+        auto rational=[&](bool sign){
+            unsigned a=r.u32(),d=r.u32();
+            require(d!=0);
+            return float((sign?double(std::bit_cast<std::int32_t>(a)):double(a))/d);
+        };
+        float base=rational(false),alt=rational(false);
+        require(base==0 && alt>0 && alt<=16);
+        for (unsigned i=0;i<3;++i) {
+            if(i && !(flags&128)){g.channels[i]=g.channels[0];continue;}
+            auto& c=g.channels[i];
+            c={rational(true),rational(true),rational(false),rational(true),rational(true)};
+            require(c.lo>=-16 && c.hi<=16 && c.lo<=c.hi && c.gamma>0 && c.gamma<=16 &&
+                    std::abs(c.base)<=1 && std::abs(c.alternate)<=1);
+        }
+    }else{
+        auto xmp=app(g.data,0xffe1,Str("http://ns.adobe.com/xap/1.0/\0",29));
+        require(!xmp.empty());
+        Str xml(reinterpret_cast<const char*>(xmp.data()),xmp.size());
+        require(xml.find("urn:com:apple:photo:2020:aux:hdrgainmap")!=Str::npos);
+        constexpr Str key="<HDRGainMap:HDRGainMapHeadroom>";
+        auto at=xml.find(key);
+        // Apple stores headroom in stops. Older version 1 XMP has no
+        // explicit value. Use the conventional three-stop rendering.
+        if(at==Str::npos){
+            require(xml.find("<HDRGainMap:HDRGainMapVersion>65536</")!=Str::npos);
+            for(auto& c:g.channels)c.hi=3;
+            return g;
+        }
+        float headroom=0;
+        auto end=xml.data()+xml.size();
+        auto parsed=std::from_chars(xml.data()+at+key.size(),end,headroom);
+        require(parsed.ec==std::errc{} && parsed.ptr<end && *parsed.ptr=='<' && headroom>0 && headroom<=16);
+        for(auto& c:g.channels)c.hi=headroom;
+    }
+    return g;
+}
+Image gainImage(B b,ProfessionalView view) {
+    auto g=gainMetadata(b);
+    auto src=decode_jpeg(b);
+    if(!view.linear && !view.shoulder && view.exposure==1)return src;
+    auto gain=decode_jpeg(g.data);
+    require(gain.width<=src.width && gain.height<=src.height);
+    // All source channels are consumed before writing the output pixel.
+    Display display(src,view);
+    std::array<std::array<float,256>,3> transfer{};
+    std::array<std::array<double,3>,3> matrix{{{1,0,0},{0,1,0},{0,0,1}}};
+    if(!g.icc.empty()){
+        auto profile=std::make_unique<MatrixIcc>();
+        read_matrix_icc(*profile,g.icc,false);
+        require(!profile->lut);
+        matrix=profile->columns;
+        for(unsigned c=0;c<3;++c)for(unsigned i=0;i<256;++i){
+            double v=i*4096./255;
+            unsigned k=std::min(4095u,unsigned(v));
+            transfer[c][i]=float(std::lerp(profile->curves[c][k],profile->curves[c][k+1],v-k));
+        }
+    }else for(auto& t:transfer)for(unsigned i=0;i<256;++i){
+        float v=i/255.f;
+        t[i]=v<=.04045f?v/12.92f:std::pow((v+.055f)/1.055f,2.4f);
+    }
+    struct Sample { unsigned lo,hi; float f; };
+    auto sample=[](unsigned i,unsigned n,unsigned m){
+        double v=std::clamp((i+.5)*m/n-.5,0.,double(m-1));
+        return Sample{unsigned(v),std::min(unsigned(v)+1,m-1),float(v-unsigned(v))};
+    };
+    std::vector<Sample> columns(src.width);
+    for(unsigned x=0;x<src.width;++x)columns[x]=sample(x,src.width,gain.width);
+    for(unsigned y=0;y<src.height;++y){
+        auto v=sample(y,src.height,gain.height);
+        for(unsigned x=0;x<src.width;++x){
+            auto u=columns[x];
+            auto p=src.pixels.data()+4*(Size(y)*src.width+x);
+            float rgb[3]{};
+            for(unsigned c=0;c<3;++c){
+                auto line=[&](unsigned row){
+                    auto a=gain.pixels.data()+4*Size(row)*gain.width+2-c;
+                    return std::lerp(float(a[4*u.lo]),float(a[4*u.hi]),u.f);
+                };
+                float t=std::lerp(line(v.lo),line(v.hi),v.f)/255;
+                auto k=g.channels[c];
+                if(k.gamma!=1)t=std::pow(t,1/k.gamma);
+                float value=(transfer[c][p[2-c]]+k.base)*std::exp2(std::lerp(k.lo,k.hi,t))-k.alternate;
+                for(unsigned j=0;j<3;++j)rgb[j]+=float(matrix[c][j])*value;
+            }
+            display.store(p,rgb[0],rgb[1],rgb[2]);
+        }
+    }
+    return src;
+}
+
 Image run(B b, ProfessionalInfo &info, bool render, unsigned edge) {
     require(edge <= 1024);
     if (match(b, "8BPS"))
@@ -277,13 +425,23 @@ Image run(B b, ProfessionalInfo &info, bool render, unsigned edge) {
 } // namespace cpv::pro
 namespace cpv {
 bool hdr_signature(ProfessionalBytes b) noexcept {
-    return pro::match(b, "\x76\x2f\x31\x01") || pro::match(b, "#?RADIANCE") || pro::match(b, "#?RGBE");
+    if (pro::match(b,"\xff\xd8")) {
+        try { (void)pro::gainMetadata(b); return true; }
+        catch (const std::exception&) { return false; }
+    }
+    return pro::match(b, "\x80\x2a\x5f\xd7") || pro::match(b, "\xd7\x5f\x2a\x80") ||
+           ((pro::match(b,"SDPX") || pro::match(b,"XPDS")) && b.size() >= 1664 &&
+            b[800] >= 50 && b[800] <= 52 && b[801] >= 1 && b[801] <= 3) ||
+           pro::match(b, "\x76\x2f\x31\x01") || pro::match(b, "#?RADIANCE") || pro::match(b, "#?RGBE");
 }
 Image decode_hdr(ProfessionalBytes b, const ProfessionalView &view) {
+    if(pro::match(b,"\xff\xd8"))return pro::gainImage(b,view);
     pro::require(hdr_signature(b));
     ProfessionalInfo info;
     if (b[0] == '#')
         return pro::radiance(b, info, true, 0, view);
+    if (b[0] != 0x76)
+        return pro::film(b, info, true, 0, view);
     return pro::exr(b, info, true, 0, view);
 }
 bool professional_signature(ProfessionalBytes b) noexcept {

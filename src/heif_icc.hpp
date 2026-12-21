@@ -3,9 +3,13 @@
 #include "bmp.hpp"
 
 #include <array>
+#include <memory>
 namespace cpv {
 // Normalized source samples to linear sRGB for higher precision decoders.
+struct RgbLut;
 struct MatrixIcc {
+    std::shared_ptr<const RgbLut> lut;
+    std::array<double,3> lookup(std::array<double,3> rgb)const;
     std::array<std::array<double,3>,3> columns{};
     std::array<std::array<double,4097>,3> curves{};
 };

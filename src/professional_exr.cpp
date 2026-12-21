@@ -742,6 +742,18 @@ Image exr(B b, ProfessionalInfo &info, bool render, unsigned edge, ProfessionalV
     Grid g(width, height, edge);
     Display display(g, view);
     auto xs = Grid::inverse(width, g.image.width), ys = Grid::inverse(height, g.image.height);
+    // For sparse thumbnail requests compute the sampled column range
+    // once per tile column. Do not rescan full widths for each scanline.
+    std::vector<std::pair<unsigned,unsigned>> ranges;
+    if (edge && !hdr.deep) {
+        unsigned out=0;
+        ranges.reserve(nx);
+        for (unsigned tx=0;tx<nx;++tx) {
+            unsigned first=out;
+            while(out<g.image.width && g.x(out)<(tx+1)*tw) ++out;
+            ranges.emplace_back(first,out);
+        }
+    }
     // Independent strips share immutable header and input spans only.
     // Leave deep sample accounting serial and cap temporary storage per worker.
     const bool parallel = !hdr.deep && ny >= 4 && Size(tw) * th * hdr.stride <= 4u * 1024 * 1024 &&
@@ -772,7 +784,7 @@ Image exr(B b, ProfessionalInfo &info, bool render, unsigned edge, ProfessionalV
             require(!data.empty() && data.size() <= length);
             if (edge &&
                 (std::none_of(ys.begin() + top, ys.begin() + top + h, [](int n) { return n >= 0; }) ||
-                 std::none_of(xs.begin() + left, xs.begin() + left + w, [](int n) { return n >= 0; })))
+                 ranges[tx].first == ranges[tx].second))
                 continue;
             Bytes pixels;
             if (data.size() != length) {

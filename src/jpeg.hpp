@@ -52,7 +52,10 @@ JpegDisplay decode_jpeg_for_display(std::span<const std::uint8_t> bytes,unsigned
 // denominator is exactly 1, 2, 4 or 8; dimensions round up. All encoded
 // coefficients/scans are still validated. Progressive coefficient storage
 // retains the ordinary shared 256 MiB budget. Scale 1 is decode_jpeg exactly.
-Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominator);
+// For ambiguous component IDs 0/1/2 only, DICOM can identify true RGB.
+enum class JpegZeroBased { YCbCr, RGB };
+Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominator,
+                          JpegZeroBased layout=JpegZeroBased::YCbCr);
 // TIFF baseline segment: explicit container color/sampling and independent global tables.
 Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
                        unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub,bool studio=false);

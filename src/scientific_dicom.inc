@@ -284,7 +284,8 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     check(!frames.empty() && (input.read || frames.size() == p.count));
     Scene s{{"DICOM", p.w, p.h}};
     s.pages = input.read ? 1 : p.count;
-    s.draw = [input, p, rle, frames = std::move(frames)](U i, U edge) {
+    const auto layout = photo == "RGB" ? JpegZeroBased::RGB : JpegZeroBased::YCbCr;
+    s.draw = [input, p, rle, layout, frames = std::move(frames)](U i, U edge) {
         V data, tmp;
         for (auto &f : frames.at(i)) {
             check(f.length <= (64u << 20) - data.size());
@@ -309,7 +310,7 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
         U d = 1;
         while (edge && d < 8 && std::max(p.w, p.h) >= edge * 2 * d)
             d *= 2;
-        auto im = decode_jpeg_reduced(b, d);
+        auto im = decode_jpeg_reduced(b, d, layout);
         check(im.width == (p.w + d - 1) / d && im.height == (p.h + d - 1) / d);
         if (p.invert)
             for (size_t j = 0; j < im.pixels.size(); ++j)
