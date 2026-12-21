@@ -3,7 +3,7 @@
 #include <utility>
 #include "heif_parallel.hpp"
 namespace cpv {
-static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming){
+static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,std::vector<std::uint8_t>* owned=nullptr){
     auto parsed=streaming?parse_webp_for_display(bytes,true):parse_webp(bytes);
     if(!parsed.animated||parsed.frames.empty())throw std::runtime_error("WebP animation required");
     constexpr std::uint64_t budget=128u*1024u*1024u;
@@ -20,7 +20,8 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming)
     // large frames, and avoid thread startup for short animations.
     out.frames.resize(parsed.frames.size());
     if(retained>budget){
-        out.source=std::make_shared<const std::vector<std::uint8_t>>(bytes.begin(),bytes.end());
+        if(owned)out.source=std::make_shared<const std::vector<std::uint8_t>>(std::move(*owned));
+        else out.source=std::make_shared<const std::vector<std::uint8_t>>(bytes.begin(),bytes.end());
         out.ranges=std::move(parsed.frames);
         for(std::size_t i=0;i<out.ranges.size();++i){
             const auto& f=out.ranges[i];
@@ -53,5 +54,6 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming)
     return out;
 }
 WebpAnimation prepare_webp_playback(std::span<const std::uint8_t> bytes){return prepare(bytes,true);}
+WebpAnimation prepare_webp_playback(std::vector<std::uint8_t>&& bytes){return prepare(bytes,true,&bytes);}
 WebpAnimation decode_webp_animation(std::span<const std::uint8_t> bytes){return prepare(bytes,false);}
 }

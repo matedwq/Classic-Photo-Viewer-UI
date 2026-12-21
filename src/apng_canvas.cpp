@@ -41,17 +41,18 @@ const Image& ApngCanvas::show(const ApngFrame& f){
         throw std::runtime_error("APNG canvas frame");
     // Reserve new PREVIOUS storage before changing visible state. Only the
     // affected rectangle is saved, not an additional full canvas per frame.
-    std::vector<Byte> next;
-    if(f.dispose==ApngDispose::previous)next.resize(std::size_t(w)*h*4);
+    const auto saved=f.dispose==ApngDispose::previous?std::size_t(w)*h*4:0;
+    previous_.reserve(saved);
     dispose();
+    previous_.resize(saved);
     for(std::uint32_t y=0;y<h;++y){
         auto* dst=canvas_.pixels.data()+(std::size_t(f.y+y)*canvas_.width+f.x)*4;
         const auto* src=f.image.pixels.data()+std::size_t(y)*w*4;
-        if(!next.empty())std::copy_n(dst,std::size_t(w)*4,next.data()+std::size_t(y)*w*4);
+        if(saved)std::copy_n(dst,std::size_t(w)*4,previous_.data()+std::size_t(y)*w*4);
         if(f.blend==ApngBlend::source)std::copy_n(src,std::size_t(w)*4,dst);
         else for(std::uint32_t x=0;x<w;++x)over(dst+std::size_t(x)*4,src+std::size_t(x)*4);
     }
-    x_=f.x;y_=f.y;w_=w;h_=h;pending_=f.dispose;previous_=std::move(next);
+    x_=f.x;y_=f.y;w_=w;h_=h;pending_=f.dispose;
     return canvas_;
 }
 }

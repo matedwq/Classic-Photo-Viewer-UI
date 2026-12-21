@@ -59,6 +59,14 @@ struct Bits {
     }
     unsigned get(unsigned n){
         if(n<=left){left-=n;return (value>>left)&((1u<<n)-1);}
+        // Consume an ordinary entropy byte in one step. Stuffing, restart
+        // markers and short buffers keep the checked bit reader below.
+        if(n<=left+8 && !c.done() && c.data[c.p]!=255){
+            unsigned word=(value<<8)|c.data[c.p++];
+            left+=8-n;
+            value=word&255;
+            return (word>>left)&((1u<<n)-1);
+        }
         unsigned v=0;while(n--)v=(v<<1)|bit();return v;
     }
     int receive(unsigned n){
@@ -291,6 +299,7 @@ struct Decoder {
             }
             if(size>precision+2||k+run>=64)throw ScanDamage("JPEG invalid AC run");
             k+=run;auto pos=zigzag[k++];
+            if(denominator==8&&precision==8){b.get(size);continue;} // The 1x1 IDCT uses DC alone.
             block[pos]=b.receive(size)*int(quant[p.q][pos]);
         }
         return block;

@@ -1,3 +1,4 @@
+#include "deflate.hpp"
 #include "apng.hpp"
 #include "png.hpp"
 #include "asset_pack.hpp"
@@ -21,17 +22,12 @@ std::uint16_t be16(View b,std::size_t p){
 }
 void put32(Bytes& b,std::uint32_t v){for(int i=24;i>=0;i-=8)b.push_back(static_cast<std::uint8_t>(v>>i));}
 void set32(Bytes& b,std::size_t p,std::uint32_t v){for(unsigned i=0;i<4;++i)b[p+i]=static_cast<std::uint8_t>(v>>(24-8*i));}
-std::uint32_t crc(View b){
-    std::uint32_t c=0xffffffffu;
-    for(auto v:b){c^=v;for(unsigned i=0;i<8;++i)c=(c>>1)^((c&1)?0xedb88320u:0);}
-    return c^0xffffffffu;
-}
 constexpr std::uint32_t IHDR=0x49484452,PLTE=0x504c5445,TRNS=0x74524e53,IDAT=0x49444154,IEND=0x49454e44;
 constexpr std::uint32_t ACTL=0x6163544c,FCTL=0x6663544c,FDAT=0x66644154;
 void chunk(Bytes& b,std::uint32_t tag,View data){
     if(b.size()>pack::limit-12||data.size()>pack::limit-b.size()-12)bad();
     put32(b,static_cast<std::uint32_t>(data.size()));auto start=b.size();
-    put32(b,tag);b.insert(b.end(),data.begin(),data.end());put32(b,crc(View(b).subspan(start)));
+    put32(b,tag);b.insert(b.end(),data.begin(),data.end());put32(b,image_crc32(View(b).subspan(start)));
 }
 }
 bool has_apng_control(View b) noexcept{
@@ -52,6 +48,8 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
     bool defaultDecoded=false,active=false,frameUsesIdat=false;
     std::uint32_t declared=0;std::uint64_t nextSequence=0;
     std::size_t retained=0;
+    View lastData,control;
+    std::size_t pairSplit=0,pairEnd=0;
     ApngFrame frame;
     auto append=[](Bytes& out,View data){
         if(data.size()>pack::limit-out.size())bad();
@@ -70,8 +68,8 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
         if(havePalette)chunk(png,PLTE,palette);
         if(haveTransparency)chunk(png,TRNS,transparency);
         chunk(png,IDAT,compressed);chunk(png,IEND,{});
-        Bytes().swap(compressed);
         auto im=decode_png(png);
+        Bytes().swap(compressed);
         retained+=im.pixels.size();return im;
     };
     auto finishDefault=[&]{
@@ -89,7 +87,29 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
         if(frameUsesIdat){finishDefault();return;}
         if(result.frames.size()>=(recovery?4096u:declared))bad();
         const auto w=frame.image.width,h=frame.image.height;
-        frame.image=decode(w,h,frameData);
+        try{frame.image=decode(w,h,frameData);}
+        catch(const std::runtime_error&){
+            // Some encoders swap sequence numbers but leave the zlib
+            // stream in correct file order. Prefer that order whenever
+            // it decodes. Retry a transposed pair at most once.
+            if(pairSplit&&pairEnd<=frameData.size()){
+                std::rotate(frameData.begin(),frameData.begin()+pairSplit,frameData.begin()+pairEnd);
+                frame.image=decode(w,h,frameData);
+                result.frames.push_back(std::move(frame));active=false;
+                return;
+            }
+            // Some broken encoders declare the wrong rectangle height.
+            // Only accept complete RGBA rows from a verified zlib member.
+            const std::size_t stride=1+4ull*w;
+            if(!recovery||header[8]!=8||header[9]!=6||header[12]||stride*h>8u*1024*1024)throw;
+            const auto size=deflate::inflate_zlib_bounded(frameData,2*stride*h).size();
+            if(!size||size%stride||size/stride==h)throw;
+            frame.image=decode(w,static_cast<std::uint32_t>(size/stride),frameData);
+            if(frame.image.height>h){
+                frame.image.height=h;frame.image.pixels.resize(std::size_t(w)*h*4);
+            }
+            *recovery=true;
+        }
         result.frames.push_back(std::move(frame));active=false;
     };
     auto sequence=[&](View payload){
@@ -105,7 +125,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
         const std::size_t n=be32(b,p);
         if(n>0x7fffffffu||n>b.size()-p-12)bad();
         auto t=be32(b,p+4);auto data=b.subspan(p+8,n);
-        if(crc(b.subspan(p+4,n+4))!=be32(b,p+8+n))bad();
+        if(image_crc32(b.subspan(p+4,n+4))!=be32(b,p+8+n))bad();
         for(unsigned i=0;i<4;++i){auto c=b[p+4+i];if(!((c>='A'&&c<='Z')||(c>='a'&&c<='z')))bad();}
         if(b[p+6]&32)bad();
         if(header.empty()&&t!=IHDR)bad();
@@ -127,14 +147,30 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
             if(haveTransparency||haveIdat||!n||n>256)bad();
             haveTransparency=true;transparency.assign(data.begin(),data.end());break;
         case ACTL:
-            if(haveActl||haveIdat||n!=8)bad();
+            if(haveIdat||n!=8)bad();
+            if(haveActl){
+                if(!recovery||!std::equal(data.begin(),data.end(),control.begin()))bad();
+                *recovery=true;break;
+            }
+            control=data;
             declared=be32(data,0);result.plays=be32(data,4);
-            if(!declared||declared>4096)bad();
+            if(!declared||declared>4096){
+                if(!recovery)bad();
+                *recovery=true;declared=0;
+            }
             haveActl=true;result.frames.reserve(declared);break;
         case FCTL:{
-            if(!haveActl||n!=26)bad();
+            if(n!=26)bad();
+            if(!haveActl){
+                if(!recovery||haveIdat||active)bad();
+                *recovery=true;
+            }
+            pairSplit=pairEnd=0;lastData={};
             sequence(data);
             if(haveIdat)finishDefault();
+            if(recovery&&active&&!frameUsesIdat&&frameData.empty()){
+                active=false;*recovery=true;
+            }
             finishFrame();
             if(result.frames.size()>=(recovery?4096u:declared))bad();
             auto w=be32(data,4),h=be32(data,8),x=be32(data,12),y=be32(data,16);
@@ -160,10 +196,23 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
             append(defaultData,data);haveIdat=true;break;
         case FDAT:
             if(!haveActl||!haveIdat||!active||frameUsesIdat||n<4)bad();
-            sequence(data);append(frameData,data.subspan(4));break;
+            if(recovery&&!lastData.empty()&&std::equal(data.begin(),data.end(),lastData.begin(),lastData.end())){
+                *recovery=true;break;
+            }
+            sequence(data);
+            if(recovery&&!pairEnd&&!lastData.empty()&&frameData.size()==lastData.size()-4&&
+               be32(lastData,0)==nextSequence-1&&be32(data,0)==nextSequence-2){
+                // A single transposed pair at the start of a frame.
+                if(n-4>pack::limit-frameData.size())bad();
+                pairSplit=frameData.size();pairEnd=pairSplit+n-4;
+                *recovery=true;
+            }
+            append(frameData,data.subspan(4));
+            lastData=data;break;
         case IEND:
             if(n||!haveActl||!haveIdat||p+12!=b.size())bad();
             finishDefault();finishFrame();
+            if(result.frames.empty())bad();
             if(result.frames.size()!=declared){
                 if(!recovery||result.frames.empty())bad();
                 *recovery=true;

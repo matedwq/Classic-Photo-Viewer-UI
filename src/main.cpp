@@ -721,6 +721,7 @@ void changeHDR(HWND hwnd, unsigned command) {
     }
 }
 bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNavigation = false) {
+    cpv::prefetch_adjacent({});
     try {
         auto absolutePath=std::filesystem::absolute(path).wstring();
         cpv::FileSnapshot nextSnapshot;
@@ -748,7 +749,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             break;
         }
         bool documentPreview=false,partialJpeg=false,partialPng=false,embeddedPng=false,cameraPreview=false;
-        bool heifPoster=false,apngPoster=false,jxrPreview=false,basePreview=false,poster=false,partialGif=false,partialWebp=false,detailsOnly=false;
+        bool heifBase=false,heifPoster=false,apngPoster=false,jxrPreview=false,basePreview=false,poster=false,partialGif=false,partialWebp=false,detailsOnly=false;
         if(!next.width){
             auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
             cpv::science::resolve_pair(absolutePath,data,[](const auto& path){return cpv::read_image_bytes(path,cpv::image_input_limit);});
@@ -784,21 +785,27 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                     nextDocument.vector->markup.assign(reinterpret_cast<const char*>(data.data()),data.size());
                 }
             }else if(avif==cpv::AvifKind::sequence){
-                try{pending=std::make_unique<ViewerPlayback>(cpv::AvifPlayback(data));}
+                try{pending=std::make_unique<ViewerPlayback>(cpv::AvifPlayback(std::move(data)));}
                 catch(const std::runtime_error&){poster=true;}
-                next=pending?pending->image():cpv::decode_for_viewer(data,cameraPreview);
+                next=pending?pending->image():cpv::decode_for_viewer(data,cameraPreview,&heifBase);
             }else if(avif==cpv::AvifKind::still){
                 next=cpv::decode_avif_for_display(data,&basePreview);
             }else if(cpv::heif_timed(data)){
                 try{pending=std::make_unique<ViewerPlayback>(cpv::HeifPlayback(data));}
                 catch(const std::runtime_error&){heifPoster=true;}
-                next=pending?pending->image():cpv::decode_for_viewer(data,cameraPreview);
+                next=pending?pending->image():cpv::decode_for_viewer(data,cameraPreview,&heifBase);
             }else if(cpv::has_jxl_signature(data)){
                 cpv::JxlPlayback j(data);
                 if(j.finished())next=j.release_image();
                 else {pending=std::make_unique<ViewerPlayback>(std::move(j));next=pending->image();}
             }else if(cpv::has_apng_control(data)){
-                try{pending=std::make_unique<ViewerPlayback>(cpv::decode_apng_for_display(data,partialPng));next=pending->image();}
+                try{
+                    auto animation=cpv::decode_apng_for_display(data,partialPng);
+                    const bool single=animation.frames.size()==1;
+                    pending=std::make_unique<ViewerPlayback>(std::move(animation));
+                    next=pending->image();
+                    if(single)pending.reset();
+                }
                 catch(const std::runtime_error&){pending.reset();partialPng=false;next=cpv::decode_apng_default(data);apngPoster=true;}
             }else if(cpv::has_png_signature(data)){
                 auto png=cpv::decode_png_for_display(data);
@@ -818,17 +825,17 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 const auto c=cpv::parse_webp_for_display(data,true);
                 if(c.animated){
                     partialWebp=c.partial;
-                    pending=std::make_unique<ViewerPlayback>(cpv::prepare_webp_playback(data));next=pending->image();
+                    pending=std::make_unique<ViewerPlayback>(cpv::prepare_webp_playback(std::move(data)));next=pending->image();
                     if(pending->finished())pending.reset();
                 }else next=cpv::decode_webp_still_for_display(data,c.frames.front(),partialWebp);
             }else if(cpv::hdr_signature(data)){
                 nextHdr.enabled=true;
                 if(data[0]!='#')nextHdr.labels=cpv::exr_layers(data);
                 next=cpv::decode_hdr(data,{});
-            }else next=cpv::decode_for_viewer(data,cameraPreview);
+            }else next=cpv::decode_for_viewer(data,cameraPreview,&heifBase);
         }
         auto title=std::filesystem::path(absolutePath).filename().wstring()+nextDocument.label()+
-            (apngPoster?L" [APNG poster] - ":jxrPreview?L" [JPEG XR DC preview] - ":basePreview?L" [AVIF base layer] - ":heifPoster?L" [HEIF poster] - ":poster?L" [AVIF poster] - ":detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
+            (apngPoster?L" [APNG poster] - ":jxrPreview?L" [JPEG XR DC preview] - ":heifBase?L" [HEIF base layer] - ":basePreview?L" [AVIF base layer] - ":heifPoster?L" [HEIF poster] - ":poster?L" [AVIF poster] - ":detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
              documentPreview?L" [Document preview] - ":partialJpeg?L" [Partial JPEG] - ":embeddedPng?L" [Embedded PNG - original damaged] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
         const bool transparent=hasTransparency(next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;
@@ -927,7 +934,13 @@ bool navigate(HWND hwnd,int delta,bool quiet=false) {
             else if(index<0)index=count-1;
             // Manual navigation suppresses dialogs but still presents
             // recoverable JPEGs. Timed slides skip damaged images.
-            if(load(hwnd,(dir/list[static_cast<std::size_t>(index)]).wstring(),true,!quiet))return true;
+            if(load(hwnd,(dir/list[static_cast<std::size_t>(index)]).wstring(),true,!quiet)){
+                if(count>2&&!quiet)try{
+                    const auto following=(index+delta+count)%count;
+                    cpv::prefetch_adjacent(dir/list[static_cast<std::size_t>(following)]);
+                }catch(...){ /* optional */ }
+                return true;
+            }
         }
     } catch(const std::exception&) { if(!quiet)MessageBoxW(hwnd,L"Cannot enumerate folder.",app,MB_OK|MB_ICONWARNING); }
     return false;

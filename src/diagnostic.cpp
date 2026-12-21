@@ -61,7 +61,7 @@ Text signature(Bytes b) {
     if (has_webp_signature(b)) return "WebP";
     if (has_jxl_signature(b)) return "JPEG XL";
     if (has_j2k_signature(b)) return "JPEG 2000";
-    if (b.size() >= 2 && b[0]=='B' && b[1]=='M') return "BMP";
+    if (b.size() >= 2 && b[0]=='B' && (b[1]=='M'||b[1]=='A')) return "BMP";
     if (has_cr2_signature(b)) return "CR2";
     if (auto camera=camera_signature(b); !camera.empty()) return format_token(camera);
     if (has_dng_signature(b)) return "DNG";

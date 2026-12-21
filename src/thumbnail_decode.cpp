@@ -537,14 +537,16 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         info.source_width=j.width;info.source_height=j.height;
         work(info.admitted_work_pixels,j.work,limits);
         cancellation.check();
-    }else if(starts(bytes,{'B','M'})){
+    }else if(starts(bytes,{'B','M'})||starts(bytes,{'B','A'})){
         info.format="BMP";info.path="bmp-native";
-        const auto dib=u32(bytes,14,true);
+        if(bytes.size()<28)invalid("Thumbnail BMP header");
+        auto header=bytes.subspan(bytes[1]=='A'?14:0);
+        const auto dib=u32(header,14,true);
         U w=0,h=0;
-        if(dib==12){w=u16(bytes,18,true);h=u16(bytes,20,true);}
+        if(dib==12){w=u16(header,18,true);h=u16(header,20,true);}
         else{
-            const auto sw=std::bit_cast<std::int32_t>(u32(bytes,18,true));
-            const auto sh=std::bit_cast<std::int32_t>(u32(bytes,22,true));
+            const auto sw=std::bit_cast<std::int32_t>(u32(header,18,true));
+            const auto sh=std::bit_cast<std::int32_t>(u32(header,22,true));
             if(sw<=0||!sh)invalid("Thumbnail BMP geometry");
             w=static_cast<U>(sw);h=static_cast<U>(sh<0?-std::int64_t(sh):sh);
         }

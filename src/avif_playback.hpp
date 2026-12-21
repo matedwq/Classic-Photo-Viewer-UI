@@ -15,7 +15,9 @@ class AvifPlayback {
     std::uint64_t plays_{1};
     bool done_{};
 
+    AvifPlayback(std::span<const std::uint8_t>,std::vector<std::uint8_t>*);
   public:
+    explicit AvifPlayback(std::vector<std::uint8_t>&&);
     explicit AvifPlayback(std::span<const std::uint8_t>);
     AvifPlayback(AvifPlayback&&) noexcept;
     AvifPlayback& operator=(AvifPlayback&&) noexcept;

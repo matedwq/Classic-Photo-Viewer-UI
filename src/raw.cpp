@@ -401,6 +401,15 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge){
     if(s.orientation>=5)std::swap(out.width,out.height);
     std::vector<Pixel> linear;
     if(s.warp||s.rgb_gain.width)linear.resize(std::size_t(w)*h);
+    // Use identical per-site rounding for repeated levels in calibrated Bayer data.
+    std::vector<float> levels;
+    if(s.bayer&&!s.has_gains&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&
+       s.curves[0].empty()&&std::uint64_t(s.w)*s.h>=1024*1024){
+        const double black=s.black[0],range=s.white[0]-black;
+        verify(range>0);
+        levels.resize(65536);
+        for(unsigned i=0;i<levels.size();++i)levels[i]=float(std::clamp((i-black)/range,0.,1.));
+    }
     // Parallelize by sensor work, even for a small requested thumbnail.
     rows(h,unsigned(std::uint64_t(s.w)*s.h/h),[&](unsigned begin,unsigned end){
         Lines samples(s);
@@ -424,7 +433,9 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge){
                         for(unsigned a=x0;a<x0+2;++a){
                             unsigned k=s.pattern[2*((y-s.top)&1)+((a-s.left)&1)];
                             double acc=0;
-                            for(unsigned x=a;x<x1;x+=2)acc+=float(std::clamp((row[x]-black)/range,0.,1.));
+                            if(!levels.empty()){
+                                for(unsigned x=a;x<x1;x+=2)acc+=levels[row[x]];
+                            }else for(unsigned x=a;x<x1;x+=2)acc+=float(std::clamp((row[x]-black)/range,0.,1.));
                             sum[k]+=acc;
                             count[k]+=(x1-a+1)/2;
                         }

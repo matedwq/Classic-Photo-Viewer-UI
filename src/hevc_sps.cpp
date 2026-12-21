@@ -53,8 +53,10 @@ HevcSps parse_hevc_sps(const HevcNal& nal){
     s.extension_present=b.flag();
     if(s.extension_present){
         s.range_extension=b.flag();
-        if(b.read(7))fail("HEVC SPS extension unsupported");
+        const bool multilayer=b.flag();
+        if(b.read(6))fail("HEVC SPS extension unsupported");
         if(s.range_extension)s.range_flags=b.read(9);
+        if(multilayer)(void)b.flag(); // inter_view_mv_vert_constraint_flag
     }
     b.trailing_bits();return s;
 }

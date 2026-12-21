@@ -13,20 +13,31 @@ std::uint32_t be32(View b,std::size_t p){
     if(p>b.size()||b.size()-p<4)bad();
     return (std::uint32_t(b[p])<<24)|(std::uint32_t(b[p+1])<<16)|(std::uint32_t(b[p+2])<<8)|b[p+3];
 }
-std::uint32_t crc(View b){
-    static constexpr auto table=[]{
-        std::array<std::uint32_t,256> t{};
+}
+std::uint32_t image_crc32(View b) noexcept{
+    // Eight independent lookups per block remove the serial byte dependency.
+    static constexpr auto t=[]{
+        std::array<std::array<std::uint32_t,256>,8> a{};
         for(unsigned i=0;i<256;++i){
             unsigned v=i;
-            for(unsigned bit=0;bit<8;++bit)v=(v>>1)^((v&1)?0xedb88320u:0);
-            t[i]=v;
+            for(unsigned k=0;k<8;++k)v=(v>>1)^((v&1)?0xedb88320u:0);
+            a[0][i]=v;
         }
-        return t;
+        for(unsigned k=1;k<8;++k)for(unsigned i=0;i<256;++i){
+            auto v=a[k-1][i];a[k][i]=(v>>8)^a[0][v&255];
+        }
+        return a;
     }();
-    std::uint32_t c=0xffffffffu;
-    for(auto v:b)c=(c>>8)^table[(c^v)&255];
-    return c^0xffffffffu;
+    std::uint32_t c=~0u;
+    while(b.size()>=8){
+        c=t[7][(c^b[0])&255]^t[6][((c>>8)^b[1])&255]^t[5][((c>>16)^b[2])&255]^t[4][(c>>24)^b[3]]
+          ^t[3][b[4]]^t[2][b[5]]^t[1][b[6]]^t[0][b[7]];
+        b=b.subspan(8);
+    }
+    for(auto v:b)c=(c>>8)^t[0][(c^v)&255];
+    return ~c;
 }
+namespace {
 unsigned paeth(int a,int b,int c){
     const int p=a+b-c,pa=std::abs(p-a),pb=std::abs(p-b),pc=std::abs(p-c);
     return static_cast<unsigned>(pa<=pb&&pa<=pc?a:pb<=pc?b:c);
@@ -42,7 +53,7 @@ unsigned png_display_height(View b){
     std::array<std::uint8_t,17> header;
     std::copy_n(b.data()+12,17,header.data());
     std::copy_n(header.data()+4,4,header.data()+8);
-    return crc(header)==be32(b,29)?be32(b,16):h;
+    return image_crc32(header)==be32(b,29)?be32(b,16):h;
 }
 static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false){
     bool large=false;
@@ -63,7 +74,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         // IDAT chunks and its own checksums, filters and zlib end marker.
         if(defaultOnly && idat && t!=0x49444154u){end=true;break;}
         const bool shortChunk=n+4>b.size()-p-8;
-        const bool damaged=shortChunk||crc(b.subspan(p+4,n+4))!=be32(b,p+8+n);
+        const bool damaged=shortChunk||image_crc32(b.subspan(p+4,n+4))!=be32(b,p+8+n);
         if(damaged){
             if(!recover)bad();
             if(t==0x49444154u)n=std::min(n,b.size()-p-8);
@@ -82,7 +93,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
                 }
                 if(p+12>stop)bad();
                 const auto length=be32(b,p);
-                if(length>b.size()-p-12||crc(b.subspan(p+4,length+4))!=be32(b,p+8+length))bad();
+                if(length>b.size()-p-12||image_crc32(b.subspan(p+4,length+4))!=be32(b,p+8+length))bad();
                 continue;
             }
         }
@@ -297,7 +308,7 @@ Image decode_png_reduced(View b,unsigned edge){
 // its CRC, and strict validation of the entire nested PNG.
 static Image embedded_strip(View b){
     if(b.size()<1024||!has_png_signature(b)||be32(b,8)!=13||be32(b,12)!=0x49484452||
-       crc(b.subspan(12,17))!=be32(b,29)||be32(b,37)!=0x49444154)bad();
+       image_crc32(b.subspan(12,17))!=be32(b,29)||be32(b,37)!=0x49444154)bad();
     auto w=be32(b,16),h=be32(b,20);
     if(!h||h>256||w>16384||w/h<4||w%h||b[24]!=8||b[25]!=6)bad();
     auto le16=[&](std::size_t i){return b[i]+256u*b[i+1];};
@@ -331,7 +342,7 @@ static Image embedded_strip(View b){
                 if(!record(pos))bad();
                 start=pos+6;
             }
-            if(crc(file)!=le32(z+14))bad();
+            if(image_crc32(file)!=le32(z+14))bad();
             return decode_png(file);
         }
         break;

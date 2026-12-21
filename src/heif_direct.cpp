@@ -18,7 +18,11 @@ HeifDirectProperties select_heif_image_properties(const HeifTyped& h,std::uint32
     if(h.values.size()!=h.graph.properties.size())malformed("HEIF property table mismatch");
     HeifDirectProperties p;const HeifAspect* aspect=nullptr;
     bool rotation=false,mirror=false,crop=false;
+    std::uint32_t owner=0;
     for(const auto& a:h.graph.associations)if(a.item_id==id){
+        if(a.transform_owner!=owner){
+            owner=a.transform_owner;rotation=mirror=crop=false;
+        }
         if(!a.property_index){if(a.essential)malformed("HEIF essential zero index");continue;}
         if(a.property_index>h.values.size())malformed("HEIF selected property index");
         const auto& v=h.values[a.property_index-1];
@@ -111,6 +115,9 @@ Image render_heif_srgb(const HevcVisiblePicture& samples,HevcColorConfig color,
     std::span<const std::uint8_t> bytes,const HeifColor* profile,unsigned workers){
     // Never apply an ICC transfer curve after HDR has already become sRGB.
     const bool hdr=color.transfer==16||color.transfer==18||color.transfer==8;
+    // Older grid writers use reserved codes 0/3 alongside an RGB
+    // ICC profile and the 601 transfer. Use the matching YCbCr matrix.
+    if(profile&&color.primaries==0&&color.matrix==3&&color.transfer==6)color.matrix=6;
     color.display=hdr||!profile;
     auto im=hevc_to_bgra(samples,color,workers);
     if(!hdr)heif_icc_to_srgb(im,bytes,profile,workers);

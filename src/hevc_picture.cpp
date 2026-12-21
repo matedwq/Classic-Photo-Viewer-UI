@@ -39,7 +39,20 @@ HevcPicture parse_hevc_picture(std::span<const std::uint8_t> bytes,const HeifIte
         if(n.type==32||n.type==33||n.type==34)params.push_back(std::move(n));
         else if(n.type!=39&&n.type!=40)fail("HEVC picture config NAL unsupported");
     }
-    for(const auto& n:params)if(n.type==32){auto v=parse_hevc_vps(n);auto id=v.prefix.id;add(vps,id,std::move(v));}
+    bool baseOnly=false;
+    for(const auto& n:params)if(n.type==32){
+        HevcVps v;
+        if(config.separate_layers&&!intra_track){
+            // The base decoder consumes only the independent layer-zero
+            // IDR. No enhancement-layer VPS extension syntax is needed.
+            v.prefix=parse_hevc_vps_prefix(n);
+            if(v.prefix.layers<2||!v.prefix.base_internal||!v.prefix.base_available||!vps.empty())
+                fail("HEVC unavailable base layer");
+            v.prefix.layers=1; // project only the selected independent base
+            baseOnly=true;
+        }else v=parse_hevc_vps(n);
+        auto id=v.prefix.id;add(vps,id,std::move(v));
+    }
     for(const auto& n:params)if(n.type==33){
         auto s=parse_hevc_sps(n);const auto& p=s.core.prefix;
         auto v=vps.find(p.vps_id);
@@ -55,6 +68,7 @@ HevcPicture parse_hevc_picture(std::span<const std::uint8_t> bytes,const HeifIte
     unsigned repeated=0;
     HevcPicture out;std::size_t retained=0;bool suffix=false,seen_aud=false;
     visit_hevc_sample(bytes,item,config.length_bytes,[&](HevcNal&& n){
+        if(baseOnly&&n.layer_id)return;
         if(n.layer_id||n.temporal_id)fail("HEVC picture NAL layer/temporal unsupported");
         if(n.type>=32){
             // Some cameras repeat the complete hvcC triplet at the start

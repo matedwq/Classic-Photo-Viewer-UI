@@ -91,37 +91,43 @@ static ThumbnailBitmap resize_thumbnail(const Image& source,std::uint32_t edge,u
         return out;
     }
     ThumbnailBitmap out{size.width,size.height,std::vector<std::uint8_t>(static_cast<std::size_t>(bytes)),false};
-    if(orientation==1&&!has_transparency(source)){
+    if(!has_transparency(source)){
         // Exact box integration. Every interior column has the same
         // weight. Only the two fractional boundaries need multiplies.
+        // Integrate in storage order. Only the small output is scattered,
+        // including for a 90 degree EXIF rotation on a large camera image.
+        const auto tw=orientation>=5?size.height:size.width;
+        const auto th=orientation>=5?size.width:size.height;
+        const unsigned inverse=orientation==6?8:orientation==8?6:orientation;
         struct Span{unsigned first,last,left,right;};
         auto span=[](unsigned i,unsigned in,unsigned scaled){
             unsigned start=i*in,end=start+in,a=start/scaled,b=(end-1)/scaled;
             return Span{a,b,(a+1)*scaled-start,end-b*scaled};
         };
-        std::vector<Span> columns(size.width);
-        for(unsigned i=0;i<size.width;++i)columns[i]=span(i,w,size.width);
+        std::vector<Span> columns(tw);
+        for(unsigned i=0;i<tw;++i)columns[i]=span(i,source.width,tw);
         const auto den=std::uint64_t(w)*h;
-        for(unsigned y=0;y<size.height;++y){
+        for(unsigned y=0;y<th;++y){
             cancellation.check();
-            auto r=span(y,h,size.height);
-            auto dst=out.pixels.data()+4*y*size.width;
+            auto r=span(y,source.height,th);
+            unsigned column=0;
             for(const auto& col:columns){
                 std::uint64_t sum[3]{};
                 for(unsigned j=r.first;j<=r.last;++j){
-                    auto row=source.pixels.data()+4*(std::size_t(j)*w);
-                    auto wy=j==r.first?r.left:j==r.last?r.right:size.height;
+                    auto row=source.pixels.data()+4*(std::size_t(j)*source.width);
+                    auto wy=j==r.first?r.left:j==r.last?r.right:th;
                     unsigned middle[3]{};
                     for(auto x=col.first+1;x<col.last;++x)
                         for(unsigned c=0;c<3;++c)middle[c]+=row[4*x+c];
                     for(unsigned c=0;c<3;++c){
-                        auto line=middle[c]*size.width+row[4*col.first+c]*col.left;
+                        auto line=middle[c]*tw+row[4*col.first+c]*col.left;
                         if(col.last!=col.first)line+=row[4*col.last+c]*col.right;
                         sum[c]+=std::uint64_t(line)*wy;
                     }
                 }
+                auto dst=out.pixels.data()+source_offset(column++,y,size.width,size.height,inverse);
                 for(unsigned c=0;c<3;++c)dst[c]=std::uint8_t((sum[c]+den/2)/den);
-                dst[3]=255;dst+=4;
+                dst[3]=255;
             }
         }
         cancellation.check();

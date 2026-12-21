@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.3.5
+# Classic Photo Viewer UI 0.3.8
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,17 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.3.8
+
+- Speed up selected JPEG, PNG, RAW and rotated thumbnail paths.
+  Manual navigation warms the local file cache in the background.
+- Open more HEIF images including chained crops and rotations.
+  Selected multilayer files show the independently decoded base layer.
+  Support additional BMP pixel layouts and OS/2 bitmap arrays.
+- Recover more APNG frames without modifying files. Reuse disposal
+  buffers and avoid copying large streaming WebP inputs. Damaged
+  animations can still show only a partial sequence or a poster.
 
 ### Changes in 0.3.5
 

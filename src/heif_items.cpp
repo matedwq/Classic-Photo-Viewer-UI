@@ -105,6 +105,10 @@ HeifItems parse_heif_items(Bytes bytes,std::size_t stream_size){
         for(std::uint64_t k=0;k<num;++k){
             if(lv&&is)(void)loc.read(is); // index not used for local construction methods
             auto off=add(base,loc.read(os)),len=loc.read(ls);
+            // A zero-byte Exif placeholder at EOF has no image data.
+            if(!len&&off==limit&&num==1&&!method&&i->id!=out.primary_id&&i->type==fourcc('E','x','i','f')){
+                i->located=false;continue;
+            }
             if(!len||off>limit||len>limit-off||len>budget-aggregate)fail("HEIF extent range/budget");
             auto size=static_cast<std::size_t>(len);
             aggregate+=size;i->total_size+=size;
@@ -113,7 +117,7 @@ HeifItems parse_heif_items(Bytes bytes,std::size_t stream_size){
     }
     loc.done();
     const auto* primary=out.find(out.primary_id);
-    if(!primary||!primary->located||primary->hidden)fail("HEIF primary item unavailable");
+    if(!primary||(!primary->located&&primary->type!=fourcc('i','d','e','n'))||primary->hidden)fail("HEIF primary item unavailable");
     return out;
 }
 }

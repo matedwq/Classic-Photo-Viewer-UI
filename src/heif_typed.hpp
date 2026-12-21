@@ -24,6 +24,7 @@ struct HevcConfig {
     std::uint32_t compatibility{};std::uint64_t constraints{};
     std::uint16_t min_spatial_segmentation{},average_frame_rate{};
     std::vector<HevcNalArray> arrays;
+    bool separate_layers{};
 };
 using HeifValue=std::variant<std::monostate,HeifSpatial,HeifPixelInfo,HeifRotation,HeifMirror,HeifAperture,HeifAspect,HeifColor,HeifAux,HevcConfig>;
 // Unknown property types remain monostate. This is syntax parsing, not

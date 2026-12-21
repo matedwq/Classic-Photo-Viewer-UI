@@ -20,6 +20,7 @@ struct WebpAnimation {
 };
 // Oversized timelines keep compressed data and decode one rectangle per tick.
 WebpAnimation prepare_webp_playback(std::span<const std::uint8_t> bytes);
+WebpAnimation prepare_webp_playback(std::vector<std::uint8_t>&& bytes);
 // Decode all rectangles with a 128 MiB retained raster budget.
 // Raw timing is preserved; presentation policy and canvas are separate.
 WebpAnimation decode_webp_animation(std::span<const std::uint8_t> bytes);
