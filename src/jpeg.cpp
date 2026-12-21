@@ -186,6 +186,7 @@ struct Decoder {
     unsigned scans=0;
     unsigned denominator=1;
     bool blp=false;
+    JpegZeroBased zeroBased=JpegZeroBased::YCbCr;
     bool tiff=false,loadingTables=false;
     bool display=false,partial=false;
     unsigned fullRows=0;
@@ -504,12 +505,13 @@ struct Decoder {
             const bool rgbIds=comp[0].id=='R'&&comp[1].id=='G'&&comp[2].id=='B';
             // ISO/IEC 18477-4 includes Exif-only SOF1 base images numbered
             // from zero. Explicit Adobe transforms still take precedence.
-            const bool yccIds=(comp[0].id==1&&comp[1].id==2&&comp[2].id==3)||
-                              (comp[0].id==0&&comp[1].id==1&&comp[2].id==2);
+            const bool yccIds=comp[0].id==1&&comp[1].id==2&&comp[2].id==3;
+            const bool zeroIds=comp[0].id==0&&comp[1].id==1&&comp[2].id==2;
             if(adobe==0)rgb=true;
             else if(adobe==1)rgb=false;
             else if(adobe!=-1)fail("JPEG unsupported Adobe transform");
             else if(jfif||yccIds||(comp[0].id=='Y'&&comp[1].id=='C'&&comp[2].id=='c'))rgb=false;
+            else if(zeroIds)rgb=zeroBased==JpegZeroBased::RGB;
             else if(rgbIds)rgb=true;
             else fail("JPEG unknown color component layout");
         }
@@ -881,11 +883,13 @@ JpegDisplay decode_jpeg_for_display(std::span<const std::uint8_t> bytes,unsigned
     Decoder decoder(bytes,denominator);
     return {decoder.displayImage(),decoder.partial};
 }
-Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominator){
+Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominator,JpegZeroBased layout){
     if(denominator!=1&&denominator!=2&&denominator!=4&&denominator!=8)
         fail("JPEG reduced denominator");
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
-    return Decoder(bytes,denominator).run();
+    Decoder decoder(bytes,denominator);
+    decoder.zeroBased=layout;
+    return decoder.run();
 }
 Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
                        unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub,bool studio){

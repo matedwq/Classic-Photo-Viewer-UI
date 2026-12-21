@@ -108,6 +108,17 @@ int main(int argc,char** argv){try{
             require(cpv::decode_jpeg(xt).pixels==a.pixels,"zero-based SOF1 YCbCr");
             require(cpv::decode_jpeg_for_display(xt,2).image.pixels==
                     cpv::decode_jpeg_for_display(*input,2).image.pixels,"zero-based reduced SOF1");
+            auto rgb=xt;
+            constexpr std::array<std::uint8_t,3> ids{'R','G','B'};
+            for(unsigned k=0;k<3;++k)rgb.at(pos+10+3*k)=ids[k];
+            for(auto sos:scans(rgb))
+                for(unsigned k=0;k<rgb.at(sos+4);++k){
+                    auto& id=rgb.at(sos+5+2*k);
+                    id=ids.at(id);
+                }
+            for(auto scale:{1u,2u,4u,8u})
+                require(cpv::decode_jpeg_reduced(xt,scale,cpv::JpegZeroBased::RGB).pixels==
+                        cpv::decode_jpeg_reduced(rgb,scale).pixels,"DICOM RGB channel order");
             ++extendedPassed;
         }
         std::cout<<"Sequential JPEG pair "<<i<<": "<<b.width<<"x"<<b.height<<" scans="<<offsets.size()<<" BGRA exact PASS\n";
