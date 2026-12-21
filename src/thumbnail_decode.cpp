@@ -460,6 +460,19 @@ bool large_heif(const HeifTyped& h,std::uint32_t id,const ThumbnailLimits& limit
     if(U(w)*y<=limits.source_pixels||U(w)*y>48u*1024*1024||w%4||y%4||p.icc||
         select_heif_alpha(h,id,bytes))return false;
     for(auto* v:p.transforms)if(std::holds_alternative<HeifAperture>(*v))return false;
+    // Do not turn a rejected thumbnail relationship into expensive work
+    // on the primary. A compact grid that repeats a tile is also ineligible
+    // for this exception to the normal shell raster limit.
+    for(const auto& link:h.graph.references){
+        if(link.type==fourcc('t','h','m','b')&&
+           (link.from==id||std::ranges::find(link.to,id)!=link.to.end()))return false;
+        if(grid&&link.from==id&&link.type==fourcc('d','i','m','g')){
+            if(link.to.size()>limits.metadata_entries)return false;
+            auto tiles=link.to;
+            std::sort(tiles.begin(),tiles.end());
+            if(std::adjacent_find(tiles.begin(),tiles.end())!=tiles.end())return false;
+        }
+    }
     return true;
 }
 Image reduced_heif(View bytes,const HeifTyped& h,std::uint32_t id,unsigned workers){
