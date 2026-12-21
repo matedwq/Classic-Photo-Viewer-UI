@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.3.2')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.3.5')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,9 +689,9 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Create thumbnails for selected large HEIC photos without a full BGRA buffer. Recover JPEG restart intervals and APNG sequences with damaged counters or a short first rectangle.'
-        'Improve JPEG XL integer transfer performance, JPEG XR and JP2 matrix profiles, and JPEG 2000 high depth and opacity. Add paged UTF-8 FictionBook previews with inline illustrations and a cover thumbnail.'
-        'Improve PDF Type 2 outlines, Cyrillic text, separation tints, indexed images and chained filters. Documents remain previews. Damaged images can be partial, poster-only or unsupported.'
+        'Open more full-resolution CR3, NEF, ARW, RAF, DNG, IIQ, RW2 and RWL camera images. Use reduced sensor paths for selected Explorer thumbnails.'
+        'Add native proofs for Photoshop multichannel and duotone composites, more Krita groups and masks, and tiled OpenRaster backgrounds. Complex documents may still rely on previews.'
+        'Render additional compressed FITS images, IFF variants and DDS opacity maps. Scientific formats are for visual inspection only.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG filters and masks cover a subset. JPEG XR CMYK and arbitrary quantizer changes remain unsupported. Camera color rendering is approximate.'

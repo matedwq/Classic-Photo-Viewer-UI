@@ -31,6 +31,7 @@ struct Sensor {
     std::vector<std::uint16_t> samples,linear;
     std::array<std::vector<float>,3> curves;
     struct GainMap{
+        unsigned left{},top{},right{},bottom{};
         unsigned width{},height{};
         double scale_x{},scale_y{},origin_x{},origin_y{};
         std::vector<float> gains;
@@ -39,6 +40,8 @@ struct Sensor {
     bool has_gains=false;
     bool fix_constant=false,warp=false,gain_after_warp=false;
     unsigned bad_sample{};
+    std::vector<unsigned> bad_sites;
+    std::array<std::vector<std::uint16_t>,4> phase_tables;
     std::array<std::array<double,6>,3> distortion{};
     double warp_x{},warp_y{};
     GainMap rgb_gain;

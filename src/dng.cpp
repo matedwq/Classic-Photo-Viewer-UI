@@ -142,15 +142,40 @@ void gain_map(const Reader& body,unsigned n,raw::Sensor& s){
     s.has_gains=true;
 }
 void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
-    if(!d.has(tag))return;
+    if(!d.has(tag)||!d.fields.at(tag).n)return;
     Reader r{d.field(tag).r.data,false};
     auto count=r.get(0);require(count<=256);
     U p=4;
     for(unsigned i=0;i<count;++i){
         auto op=r.get(p),flags=r.get(p+8),n=r.get(p+12);
         Reader body{r.slice(p+16,n),false};p+=16+U(n);
+        if(op==5&&tag==51008&&!(flags&1)){
+            // FixBadPixelsList. Coordinates are absolute sensor sites.
+            auto points=body.get(4);
+            require(s.bayer&&body.get(0)<=3&&!body.get(8)&&!s.fix_constant&&s.bad_sites.empty()&&
+                    points<=65536&&n==12+points*8);
+            for(unsigned j=0;j<points;++j){
+                unsigned y=body.get(12+j*8),x=body.get(16+j*8);
+                require(x<s.width&&y<s.height);
+                s.bad_sites.push_back(y*s.width+x);
+            }
+            std::sort(s.bad_sites.begin(),s.bad_sites.end());
+            continue;
+        }
+        if(op==7&&tag==51008&&!(flags&1)){
+            // A phase-specific MapTable precedes black subtraction and gains.
+            unsigned top=body.get(0),left=body.get(4),entries=body.get(32);
+            require(s.bayer&&s.linear.empty()&&top<2&&left<2&&body.get(8)==s.height&&
+                    body.get(12)==s.width&&!body.get(16)&&body.get(20)==1&&body.get(24)==2&&
+                    body.get(28)==2&&entries&&entries<=65536&&n==36+2*entries);
+            auto &table=s.phase_tables[2*top+left];
+            require(table.empty());
+            table.resize(entries);
+            for(unsigned j=0;j<entries;++j)table[j]=std::uint16_t(body.get(36+2*j,2));
+            continue;
+        }
         if(op==4&&tag==51008&&!(flags&1)){
-            require(n==8&&s.bayer&&body.get(4)<=3&&body.get(0)<=65535&&!s.fix_constant);
+            require(n==8&&s.bayer&&body.get(4)<=3&&body.get(0)<=65535&&!s.fix_constant&&s.bad_sites.empty());
             s.fix_constant=true;s.bad_sample=body.get(0);
             continue;
         }
@@ -172,8 +197,8 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
         if(op==9&&tag==51022&&!(flags&1)){
             // A stage-three interleaved, full-frame map applies to linear RGB.
             unsigned h=body.get(32),w=body.get(36);
-            require(s.bayer&&!s.rgb_gain.width&&!body.get(0)&&!body.get(4)&&
-                    body.get(8)==s.bottom-s.top&&body.get(12)==s.right-s.left&&
+            require(s.bayer&&!s.rgb_gain.width&&body.get(0)<body.get(8)&&body.get(4)<body.get(12)&&
+                    body.get(8)<=s.bottom-s.top&&body.get(12)<=s.right-s.left&&
                     !body.get(16)&&body.get(20)==3&&body.get(24)==1&&body.get(28)==1&&
                     w&&h&&w<=512&&h<=512&&body.get(72)==3&&n==76+12*w*h);
             auto real=[&](unsigned offset){
@@ -185,7 +210,10 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
             require(dx>=1e-9&&dy>=1e-9);
             auto& m=s.rgb_gain;
             m.width=w;m.height=h;
-            m.scale_x=1/(dx*body.get(12));m.scale_y=1/(dy*body.get(8));
+            // AreaSpec clips the operation. Map spacing is relative to
+            // the entire stage-three image, including its masked margins.
+            m.top=body.get(0);m.left=body.get(4);m.bottom=body.get(8);m.right=body.get(12);
+            m.scale_x=1/(dx*(s.right-s.left));m.scale_y=1/(dy*(s.bottom-s.top));
             m.origin_x=real(64)/dx;m.origin_y=real(56)/dy;
             m.gains.resize(3*w*h);
             for(unsigned j=0;j<3*w*h;++j){
@@ -196,7 +224,7 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
             s.gain_after_warp=s.warp;
             continue;
         }
-        if(op==3&&tag==51022&&!(flags&1)){
+        if(op==3&&(tag==51022||tag==51008)&&!(flags&1)){
             require(!s.warp&&!s.rgb_gain.width);
             require(n==56&&!s.inverse_radius2);
             auto real=[&](unsigned offset){
@@ -243,7 +271,7 @@ void sensor(const Ifd& d,raw::Sensor& s){
     s.channels=d.one(277,1);
     require((s.channels==1||(!s.bayer&&s.channels==3))&&s.width&&s.height&&
             s.width<=65536&&s.height<=65536&&U(s.width)*s.height<=64*Mi&&
-            U(s.width)*s.height*s.channels<=96*Mi,"DNG sensor dimensions");
+            U(s.width)*s.height*s.channels<=150*Mi,"DNG sensor dimensions");
     auto& bits=d.field(258,s.channels);s.depth=bits.number();
     require(s.depth>=8&&s.depth<=16&&d.one(284,1)==1&&d.one(266,1)==1&&
             d.one(50975,1)==1&&!d.has(50974)&&!d.has(338));
@@ -292,7 +320,9 @@ void sensor(const Ifd& d,raw::Sensor& s){
         for(unsigned i=0;i<lut.n;++i)s.linear.push_back(static_cast<std::uint16_t>(lut.number(i)));
     }
     if(d.has(50713)){
-        auto& f=d.field(50713,2);s.black_h=f.number();s.black_w=f.number(1);
+        auto& f=d.field(50713);
+        require(f.n==2||(f.n==1&&f.number()==1&&!s.bayer&&s.channels==1));
+        s.black_h=f.number();s.black_w=f.n==1?1:f.number(1);
         require(s.black_h&&s.black_w&&s.black_h<=64&&s.black_w<=64);
     }
     s.black.resize(s.black_w*s.black_h*s.channels);d.read(50714,s.black);
@@ -303,6 +333,21 @@ void sensor(const Ifd& d,raw::Sensor& s){
         require(s.white[c]>0&&s.white[c]<=65535);
     }
     for(unsigned t:{51008,51009,51022})opcodes(d,t,s);
+}
+bool extendedFrame(B data){
+    if(data.size()<4||data[0]!=255||data[1]!=216)return false;
+    size_t pos=2;
+    while(pos<data.size()&&data[pos]==255){
+        do{++pos;}while(pos<data.size()&&data[pos]==255);
+        if(data.size()-pos<3)return false;
+        const auto id=data[pos++];
+        if(id==0xc1)return true;
+        if(id!=0xfe&&id!=0xdb&&id!=0xc4&&id!=0xdd&&(id<0xe0||id>0xef))return false;
+        size_t length=256u*data[pos]+data[pos+1];
+        if(length<2||length>data.size()-pos)return false;
+        pos+=length;
+    }
+    return false;
 }
 struct Layout {
     Reader file;
@@ -315,6 +360,12 @@ struct Layout {
         auto offset=raw.field(tiled?324:273).number(i);
         auto size=raw.field(tiled?325:279).number(i);
         require(offset>=8&&size);
+        // L2D-20c counts only the active pixels, but stores complete rows.
+        // Accept this discrepancy only on a single, final, sector-aligned strip.
+        if(!tiled&&ny==1&&info.compression==1&&s.bayer&&s.depth==16&&
+           s.width==5376&&s.height==3956&&s.left==0&&s.right==5280&&
+           size==s.right*s.height*2&&offset%512==0&&file.data.size()==offset+U(s.width)*s.height*2)
+            size=s.width*s.height*2;
         return file.slice(offset,size);
     }
     void preview(const Ifd& d){
@@ -378,9 +429,14 @@ struct Layout {
         tw=tiled?raw.one(322):s.width;th=tiled?raw.one(323):std::min(s.height,raw.one(278,s.height));
         require(tw&&th&&tw<=65536&&th<=65536);
         nx=(s.width+tw-1)/tw;ny=(s.height+th-1)/th;
-        require(U(nx)*ny<=65536&&U(tw)*th*s.channels<=96*Mi);
+        bool singleRgb=!tiled&&ny==1&&s.channels==3&&info.compression==7;
+        require(U(nx)*ny<=65536&&U(tw)*th*s.channels<=(singleRgb?150:96)*Mi);
+        info.reduced_dng=singleRgb&&s.width%4==0&&s.height%4==0&&s.width==s.w&&s.height==s.h&&
+            s.linear.empty()&&s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()&&
+            s.curves[1].empty()&&s.curves[2].empty()&&!s.warp&&!s.has_gains&&!s.rgb_gain.width&&
+            std::all_of(s.black.begin(),s.black.end(),[](double x){return x==0;});
         info.work_pixels=tiled?U(nx)*ny*tw*th:U(s.width)*s.height;
-        require(info.work_pixels*s.channels<=128*Mi);
+        require(info.work_pixels*s.channels<=(singleRgb?150:128)*Mi);
         raw.field(tiled?324:273,nx*ny);raw.field(tiled?325:279,nx*ny);
         U total=0;
         for(unsigned i=0;i<nx*ny;++i)total+=block(i).size();
@@ -410,7 +466,21 @@ struct Layout {
                     w*=2;h/=2;
                 }
             }
-            jpeg=raw::lossless_jpeg(bytes,w,h,precision,legacy);
+            // Some drone writers round a single SOF3 tile up to a sector.
+            // The decoder still verifies the exact EOI after all samples.
+            if(tiled&&nx==1&&ny==1&&s.bayer&&s.depth==16&&bytes.size()%512==0&&
+               bytes.size()>4096&&bytes[2]==255&&bytes[3]==195){
+                for(size_t j=2;j<4096;++j)
+                    if(bytes[bytes.size()-j]==255&&bytes[bytes.size()-j+1]==217){
+                        bytes=bytes.first(bytes.size()-j+2);break;
+                    }
+            }
+            // Extended sequential 12-bit CinemaDNG packs each pair of
+            // Bayer rows into a single JPEG row. Do not quantize to BGRA.
+            if(s.bayer&&tiled&&s.depth==12&&s.linear.size()==4096&&extendedFrame(bytes)){
+                require(rows%2==0);
+                jpeg=decode_jpeg_sensor(bytes,tw*2,rows/2);
+            }else jpeg=raw::lossless_jpeg(bytes,w,h,precision,legacy);
             break;
         }
         case 34892:
@@ -422,6 +492,10 @@ struct Layout {
         default:
             // Leica includes the last partial sector in a single packed strip.
             if(!tiled&&ny==1&&s.depth==14&&bytes.size()==((size+511)/512)*512)
+                bytes=bytes.first(static_cast<std::size_t>(size));
+            // Sigma fp appends an eight-byte trailer to 8-bit linearized strips.
+            if(!tiled&&ny==1&&s.bayer&&((s.depth==8&&s.linear.size()==256&&bytes.size()==size+8)||
+               (s.depth==12&&s.warp&&s.rgb_gain.width&&bytes.size()==size+12)))
                 bytes=bytes.first(static_cast<std::size_t>(size));
             require(bytes.size()==size,"DNG uncompressed byte count");
         }
@@ -462,11 +536,34 @@ bool has_dng_signature(B bytes) noexcept{
     return false;
 }
 DngInfo dng_info(B b){return Layout(b).info;}
-raw::Sensor raw::unpack_dng(B b){
-    Layout layout(b);
+static raw::Sensor unpackLayout(Layout& layout){
     auto& s=layout.s;
-    s.samples.resize(std::size_t(s.width)*s.height*s.channels);
-    for(unsigned i=0;i<layout.nx*layout.ny;++i)layout.read(i);
+    if(!layout.tiled&&layout.ny==1&&s.channels==3&&layout.info.compression==7&&
+       layout.info.work_pixels*3>64*Mi){
+        s.samples=raw::lossless_jpeg(layout.block(0),s.width*3,s.height,s.depth,layout.legacy,3);
+    }else{
+        s.samples.resize(std::size_t(s.width)*s.height*s.channels);
+        for(unsigned i=0;i<layout.nx*layout.ny;++i)layout.read(i);
+    }
+    for(unsigned i:s.bad_sites){
+        unsigned x=i%s.width,y=i/s.width,total=0,count=0;
+        auto add=[&](unsigned j){
+            if(!std::binary_search(s.bad_sites.begin(),s.bad_sites.end(),j)){total+=s.samples[j];++count;}
+        };
+        if(x>=2)add(i-2);
+        if(x+2<s.width)add(i+2);
+        if(y>=2)add(i-2*s.width);
+        if(y+2<s.height)add(i+2*s.width);
+        if(count)s.samples[i]=std::uint16_t((total+count/2)/count);
+    }
+    for(unsigned phase=0;phase<4;++phase){
+        const auto& table=s.phase_tables[phase];
+        if(!table.empty())for(unsigned y=phase/2;y<s.height;y+=2)
+            for(unsigned x=phase%2;x<s.width;x+=2){
+                auto &v=s.samples[y*s.width+x];
+                v=table[std::min<size_t>(v,table.size()-1)];
+            }
+    }
     if(s.fix_constant&&std::find(s.samples.begin(),s.samples.end(),s.bad_sample)!=s.samples.end()){
         // Only measured neighbours of the same CFA colour contribute. Keep
         // repaired sites out of subsequent estimates in a defect cluster.
@@ -489,6 +586,20 @@ raw::Sensor raw::unpack_dng(B b){
     }
     if(!s.linear.empty())for(auto& v:s.samples)v=s.linear[std::min<std::size_t>(v,s.linear.size()-1)];
     return std::move(s);
+}
+raw::Sensor raw::unpack_dng(B b){
+    Layout layout(b);
+    return unpackLayout(layout);
+}
+Image reduced_dng(B b,unsigned edge){
+    Layout layout(b);
+    auto &s=layout.s;
+    if(!layout.info.reduced_dng||layout.info.work_pixels*3<=64*Mi)
+        return raw::render_dng_thumbnail(unpackLayout(layout),edge);
+    s.samples=raw::lossless_jpeg(layout.block(0),s.width*3,s.height,s.depth,layout.legacy,3,false,0,false,true);
+    s.width=s.right=s.w=s.w/4;
+    s.height=s.bottom=s.h=s.h/4;
+    return raw::render_dng_thumbnail(s,edge);
 }
 Image decode_dng(B b){return raw::render(raw::unpack_dng(b));}
 }

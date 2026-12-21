@@ -273,6 +273,17 @@ int main(int argc, char **argv) try {
         check(cpv::decode_image(doc).pixels == Bytes{0,255,0,255,0,255,0,255});
     }
     hdr_checks();
+    for (bool large : {false, true}) {
+        auto plates = photoshop(large, 0);
+        put(plates, 24, 7, 2);
+        check_image(plates, large ? "PSB" : "PSD", {});
+        put(plates, 12, 1, 2);
+        put(plates, 24, 8, 2);
+        plates.resize(plates.size() - 4);
+        const Bytes gray{255, 255, 255, 255, 0, 0, 0, 255};
+        check(cpv::decode_image(plates).pixels == gray);
+        check(cpv::decode_thumbnail(plates, 256).bitmap.pixels == gray);
+    }
     check_image(exr(), "EXR", output);
     check_image(film(true), "CIN", output);
     for (bool le : {false, true})

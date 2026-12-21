@@ -146,6 +146,26 @@ void scientific_checks() {
     unit({"XTENSION= 'IMAGE   '", "BITPIX  = 8", "NAXIS   = 2", "NAXIS1  = 2", "NAXIS2  = 1", "END"});
     fits.insert(fits.end(), {2, 6});
     expect(fits, bw);
+    fits.clear();
+    unit({"SIMPLE  = T", "BITPIX  = 8", "NAXIS   = 0", "END"});
+    unit({"XTENSION= 'BINTABLE'", "BITPIX  = 8", "NAXIS   = 2", "NAXIS1  = 8", "NAXIS2  = 1",
+          "PCOUNT  = 4", "GCOUNT  = 1", "TTYPE1  = 'COMPRESSED_DATA'", "TFORM1  = '1PB'",
+          "ZIMAGE  = T", "ZBITPIX = 16", "ZNAXIS  = 2", "ZNAXIS1 = 2", "ZNAXIS2 = 1",
+          "ZCMPTYPE= 'RICE_1'", "ZVAL2   = 2", "END"});
+    // One heap descriptor and a Rice tile with seed 2 and deltas 0, +4.
+    fits.insert(fits.end(), {0, 0, 0, 4, 0, 0, 0, 0, 0, 2, 0x18, 0x04});
+    expect(fits, bw);
+    V alpha(128);
+    put(alpha, 0, 0x20534444);
+    put(alpha, 4, 124);
+    put(alpha, 12, 1);
+    put(alpha, 16, 2);
+    put(alpha, 76, 32);
+    put(alpha, 80, 2);
+    put(alpha, 88, 8);
+    put(alpha, 104, 255);
+    alpha.insert(alpha.end(), {0, 255});
+    expect(alpha, bw);
 }
 
 void viewport_checks() {

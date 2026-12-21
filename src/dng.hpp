@@ -6,5 +6,6 @@ using DngBytes=std::span<const std::uint8_t>;
 using DngInfo=RawInfo;
 bool has_dng_signature(DngBytes bytes) noexcept;
 DngInfo dng_info(DngBytes bytes);
+Image reduced_dng(DngBytes b,unsigned edge);
 Image decode_dng(DngBytes bytes);
 }
