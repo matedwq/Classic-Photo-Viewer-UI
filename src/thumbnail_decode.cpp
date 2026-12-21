@@ -452,7 +452,9 @@ std::uint32_t heif_thumbnail(std::span<const std::uint8_t> bytes,const HeifTyped
 // selected master may exceed it, never the shell's BGRA working surface.
 bool large_heif(const HeifTyped& h,std::uint32_t id,const ThumbnailLimits& limits,View bytes){
     if(id!=h.graph.items.primary_id||limits.source_pixels!=ThumbnailLimits{}.source_pixels)return false;
-    const bool grid=h.graph.items.find(id)->type==fourcc('g','r','i','d');
+    const auto type=h.graph.items.find(id)->type;
+    const bool grid=type==fourcc('g','r','i','d');
+    if(!grid&&type!=fourcc('h','v','c','1'))return false; // overlays require composition first
     auto p=select_heif_image_properties(h,id,grid);
     auto w=p.spatial->width,y=p.spatial->height;
     if(U(w)*y<=limits.source_pixels||U(w)*y>48u*1024*1024||w%4||y%4||p.icc||
