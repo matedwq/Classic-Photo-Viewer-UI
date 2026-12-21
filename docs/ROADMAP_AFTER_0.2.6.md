@@ -2,6 +2,8 @@
 
 Batched development plan for the [existing roadmap](ROADMAP_0.1.5-0.3.0.md). Milestones describe work to qualify. Only a stable release report establishes shipped behavior.
 
+Stage 1 shipped in [0.2.9 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.9). See the [qualification report and remaining limits](P5_17_NATIVE_ZOOM.md). Stage 2 is next. Keep the 4K frame budget and AI/XPS thumbnail timings on the performance list.
+
 ## Scope
 
 Focus on photos, graphics, scans and animated images. Leave standalone video to MPC. Do not register MP4, WebM or GIFV, fetch links or add a media player. AVIF sequences, animated WebP, GIF, APNG and still images in existing containers remain in scope. Preserve comic support and defer archive expansion.
@@ -10,7 +12,7 @@ Keep the [project contract](PROJECT_PLAN.md). Use only in-house native C++23 for
 
 ## Baseline and triage
 
-Start from the [0.2.6 qualification record](../tests/native_release_stage.json), [document survey](P5_15_NATIVE_DOCUMENTS.md) and [scientific survey](P5_16_NATIVE_SCIENTIFIC.md). Freeze a copy of each baseline in the test record by revision. A matching result can be an expected rejection. A first page or poster can conceal missing content.
+Start from the [0.2.6 qualification record](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/ac0fd105476bd321efe79044f6f136596243d1e47bef346b0f1a80b370dcd3dc/tests/native_release_stage.json), [document survey](P5_15_NATIVE_DOCUMENTS.md) and [scientific survey](P5_16_NATIVE_SCIENTIFIC.md). Freeze a copy of each baseline in the test record by revision. A matching result can be an expected rejection. A first page or poster can conceal missing content.
 
 - Record display, thumbnail and full sequence or page results independently. Track full detail, embedded preview, poster, partial decode, unsupported profile, resource limit, damaged input and non-image separately. Recheck valid rejections with independent offline references.
 - Give priority to valid files that fail, incorrect pixels, silent loss of frames, missing thumbnails and stalls. Add a reproducer and expected outcome before each fix. Do not commit personal images, metadata or document text.

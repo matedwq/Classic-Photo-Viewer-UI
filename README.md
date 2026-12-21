@@ -1,5 +1,13 @@
 # Classic Photo Viewer UI — development
 
+## 0.2.9 Stable — 2026-12-21
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.9) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/c9665f888373091e7bfabc89491edfdc849d448b07165d94c6db511993650dfb)
+
+Use the wheel to zoom supported PDF, XPS, SVG and vector previews. The viewer keeps an overview visible and refines the visible region in the background. Large DjVu scans retain native detail and TIFF pyramids load regions off the UI thread. Documents remain previews with limited fonts, effects and compression support.
+
+[Tests, performance and limitations](docs/P5_17_NATIVE_ZOOM.md) · [Three-stage plan](docs/ROADMAP_AFTER_0.2.6.md)
+
 ## 0.2.6 Stable — 2026-12-20
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.2.6) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/fb1e70df1e2bd10133d24f145810655c70ba080760e09a07818ceb551f183a5c)
