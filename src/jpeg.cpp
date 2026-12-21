@@ -571,7 +571,13 @@ struct Decoder {
             if(!haveQuant[p.q]||(!arithmetic&&(!dc[p.dc].ready||!ac[p.ac].ready)))fail("JPEG missing table");
             if(wideQuant[p.q]&&!extended)fail("JPEG 16-bit quantization requires supported extended sequential mode");
         }
-        if(s.byte()!=0||s.byte()!=63||s.byte()!=0||!s.done())fail("JPEG non-sequential scan parameters");
+        // Some Galaxy DNG previews use a zero Se in a baseline 4:2:0
+        // scan with one restart per MCU row. This is not progressive DC.
+        const bool rowRestart=!tiff&&!extended&&!arithmetic&&ns==3&&ncomp==3&&maxh==2&&maxv==2&&
+                              restart==(width+15)/16;
+        const auto first=s.byte(),last=s.byte();
+        if(first||(last!=63&&!(rowRestart&&last==0))||s.byte()!=0||!s.done())
+            fail("JPEG non-sequential scan parameters");
         const bool interleaved=ns>1;
         const auto& single=comp[order[0]];
         const unsigned cols=interleaved?(width+maxh*8-1)/(maxh*8):(single.fullw+7)/8;
@@ -602,9 +608,9 @@ struct Decoder {
                 // this for display at a complete restart interval, and
                 // still require the exact next marker and reset predictors.
                 if(avi1||c.done()||c.data[c.p]==255||!recoverRestart(false))bits.align(display);
-                // Some AVI1 encoders append a full stuffed fill byte at an
+                // AVI1 and some phone encoders append a stuffed fill byte at an
                 // aligned restart. Never search for a missing marker.
-                if(avi1&&display&&!extended&&c.data.size()-c.p>=4&&
+                if(((avi1&&display&&!extended)||rowRestart)&&c.data.size()-c.p>=4&&
                    c.data[c.p]==255&&!c.data[c.p+1]&&c.data[c.p+2]==255&&c.data[c.p+3]==0xd0+rst)
                     c.p+=2;
                 if(c.missingMarker())throw ScanDamage("JPEG truncated restart marker");
@@ -646,6 +652,9 @@ struct Decoder {
             }
             if(display&&ns==ncomp&&mx+1==cols)fullRows=std::min(height,(my+1)*maxv*8);
         }
+        // A full FF00 fill byte may also precede the EOI after all MCUs.
+        if(rowRestart&&c.data.size()-c.p>=4&&c.data[c.p]==255&&!c.data[c.p+1]&&
+           c.data[c.p+2]==255&&c.data[c.p+3]==0xd9)c.p+=2;
         // Some COOLPIX files leave non-one fill bits in the final byte.
         // Only discard them after every block of a complete standalone
         // sequential image, immediately before EOI. Restarts remain strict.

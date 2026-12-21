@@ -684,6 +684,48 @@ static Matrix match_camera(const Sensor &s, const Image &guide, const Matrix &pr
     }
     return matrix;
 }
+void combine_pentax(Sensor& s,const std::array<std::vector<std::uint16_t>,4>& frames){
+    const unsigned w=s.width,h=s.height;
+    verify(w>=4&&h>=4&&std::uint64_t(w)*h<=40ull*1024*1024&&s.bayer&&s.channels==1&&
+           s.pattern==std::array<unsigned,4>{0,1,1,2}&&!(s.left%2||s.top%2)&&
+           !s.black.empty()&&s.white[0]>s.black[0]&&
+           std::all_of(s.black.begin(),s.black.end(),[&](double b){return b==s.black.front();}));
+    for(auto& f:frames)verify(f.size()==std::size_t(w)*h);
+    s.samples.resize(std::size_t(w)*h*3);
+    // Physical sensor positions relative to exposure zero are (0,0),
+    // (0,1), (1,1), (1,0). Reflect the last site with matching CFA phase.
+    rows(h,w,[&](unsigned first,unsigned last){
+        for(unsigned y=first;y<last;++y){
+            unsigned v=y+1<h?y+1:y-1;
+            auto dst=s.samples.data()+3*y*w;
+            for(unsigned x=0;x<w;++x,dst+=3){
+                unsigned u=x+1<w?x+1:x-1;
+                unsigned q=(y%2)*2+x%2;
+                unsigned values[4];
+                values[q]=frames[0][y*w+x];
+                values[q^2]=frames[1][v*w+x];
+                values[q^3]=frames[2][v*w+u];
+                values[q^1]=frames[3][y*w+u];
+                // A disagreement between the two green measurements can
+                // indicate motion. In that case interpolate locally from
+                // the first exposure instead of averaging moving objects.
+                if(unsigned(std::abs(int(values[1])-int(values[2])))>64+(values[1]+values[2])/12){
+                    const auto& a=frames[0];
+                    unsigned l=x?x-1:1,t=y?y-1:1;
+                    values[q^1]=(a[y*w+l]+a[y*w+u]+1)/2;
+                    values[q^2]=(a[t*w+x]+a[v*w+x]+1)/2;
+                    values[q^3]=(a[t*w+l]+a[t*w+u]+a[v*w+l]+a[v*w+u]+2)/4;
+                    if(q==1||q==2)values[q^3]=values[q];
+                }
+                dst[0]=std::uint16_t(values[0]);dst[1]=std::uint16_t((values[1]+values[2]+1)/2);
+                dst[2]=std::uint16_t(values[3]);
+            }
+        }
+    });
+    s.black_w=s.black_h=1;s.black.assign(3,double(s.black.front()));
+    s.white.fill(s.white[0]);s.channels=3;s.bayer=false;
+}
+
 Image render(const Sensor &s, const Image *guide) {
     bool mono=!s.bayer&&s.channels==1;
     auto transform=mono?identity:(s.stacked_rgb||s.emerald_gain!=1)?sensor_display(s):display(s.camera);

@@ -17,6 +17,8 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,
 // Complete RFC 1950 stream of unknown size, with a strict output ceiling.
 Bytes inflate_raw_bounded(View input,std::size_t limit);
 Bytes inflate_zlib_bounded(View input,std::size_t limit);
+// PDF producers may include the stream's final EOL in /Length.
+Bytes inflate_pdf_stream(View input,std::size_t limit);
 // Display recovery only. May stop at the first broken code, without Adler validation.
 Bytes inflate_zlib_prefix(View input,std::size_t limit);
 // RFC 1951 encoder: independently selectable block types or smallest stream.

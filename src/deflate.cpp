@@ -236,7 +236,7 @@ Bytes dynamic(const std::vector<Token>& tokens){
     return std::move(w.b);
 }
 }
-template<class Output> static void inflate_into(View input,std::size_t expected,bool recover,Output& out,bool raw=false,bool member=false,bool bounded=false){
+template<class Output> static void inflate_into(View input,std::size_t expected,bool recover,Output& out,bool raw=false,bool member=false,bool bounded=false,bool pdf=false){
     if(input.size()<(raw?1u:6u)||input.size()>pack::limit+pack::limit/4+65536)bad();
     unsigned cmf=raw?120:input[0],flg=raw?1:input[1];
     if((cmf&15)!=8||(cmf>>4)>7||((cmf*256+flg)%31)||(flg&32))bad();
@@ -255,6 +255,15 @@ template<class Output> static void inflate_into(View input,std::size_t expected,
         if(!recover)throw;
     }
     if(recover)return;
+    if(pdf){
+        // Keep the exact RFC 1950 checksum position. Only a single PDF
+        // line ending is permitted after it, never another member.
+        auto end=6+(r.p+7)/8;
+        if(end>input.size())bad();
+        auto tail=input.subspan(end);
+        if(!tail.empty()&&!(tail.size()==1&&(tail[0]==10||tail[0]==13))&&
+           !(tail.size()==2&&tail[0]==13&&tail[1]==10))bad();
+    }
     if(member)input=input.first(6+(r.p+7)/8);
     if((!member&&(r.p+7)/8!=r.b.size())||(!bounded&&out.size()!=expected))bad();
     if(raw)return;
@@ -379,6 +388,12 @@ Bytes inflate_zlib_bounded(View input,std::size_t limit){
     if(limit>pack::limit)bad();
     Bytes out;
     inflate_into(input,limit,false,out,false,false,true);
+    return out;
+}
+Bytes inflate_pdf_stream(View input,std::size_t limit){
+    if(limit>pack::limit)bad();
+    Bytes out;
+    inflate_into(input,limit,false,out,false,true,true,true);
     return out;
 }
 Bytes inflate_zlib_prefix(View input,std::size_t limit){return inflate(input,limit,true);}

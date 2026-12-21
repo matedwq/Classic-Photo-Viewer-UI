@@ -175,7 +175,7 @@ struct Reader {
     Image compose(const Frame&,Image);
     explicit Reader(Bytes);
     Frame frame();
-    Image image(Frame&);
+    Image image(Frame&,Planes* sensor=nullptr);
 };
 float unbounded(int v,unsigned depth,unsigned exponent);
 float sample(int v,unsigned depth,unsigned exponent);

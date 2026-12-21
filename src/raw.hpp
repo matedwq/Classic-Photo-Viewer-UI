@@ -50,6 +50,9 @@ struct Sensor {
     double center_x{},center_y{},inverse_radius2{};
     Camera camera;
 };
+// Four in-file Pentax exposures on the same RGGB grid. The first
+// exposure supplies the crop, camera calibration and motion fallback.
+void combine_pentax(Sensor&,const std::array<std::vector<std::uint16_t>,4>&);
 Image render(const Sensor& sensor,const Image* guide=nullptr);
 Image render_dng_thumbnail(const Sensor&,unsigned edge);
 Image render_bayer_thumbnail(const Sensor&,unsigned edge);

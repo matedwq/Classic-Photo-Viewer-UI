@@ -1,16 +1,20 @@
 #include "dng.hpp"
 #include "raw.hpp"
+#include "raw_parallel.hpp"
 #include "raw_jpeg.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
+#include "jxl.hpp"
 #include "tiff_lzw.hpp"
 #include "tiff_packbits.hpp"
 #include "tiff_predictor.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <stdexcept>
+#include <string_view>
 
 namespace cpv {
 namespace {
@@ -66,8 +70,9 @@ struct Ifd {
         for(unsigned i=0;i<a.size();++i)a[i]=f.real(i);
     }
 };
-Ifd directory(Reader r,unsigned p,unsigned& entries){
-    require(p>=8&&!(p&1));
+Ifd directory(Reader r,unsigned p,unsigned& entries,bool pentax=false){
+    // Later exposures can start immediately after an odd-sized JPEG.
+    require(p>=8&&(pentax||!(p&1)));
     unsigned n=r.get(p,2);
     require(n&&n<=4096-entries);entries+=n;
     Ifd d;d.next=r.get(U(p)+2+12*n);
@@ -349,11 +354,256 @@ bool extendedFrame(B data){
     }
     return false;
 }
+// GoPro GPR, SMPTE ST 2073-1 elementary stream, Part 3 Bayer image.
+// Directory tags are big endian even when the containing DNG is little endian.
+namespace vc5 {
+struct Band { B bytes; unsigned quantizer{}; };
+using Plane=std::vector<int>;
+struct VLC {
+    struct Node { unsigned child[2]{}; int symbol{}; };
+    std::array<Node,540> tree{};
+    std::array<unsigned,1024> quick{};
+    VLC(){
+        // ST 2073-1 Tables C.1/C.2. A negative symbol represents a zero run.
+        static constexpr struct {unsigned code,length;int symbol;} words[]{
+            {0x0,1,-1},{0x1bb5,13,35},{0x2,2,1},{0x188b,13,30},{0x7,3,2},
+            {0x18bb,13,31},{0x19,5,3},{0x18bf,13,-180},{0x30,6,4},{0x1aa8,13,32},
+            {0x36,6,5},{0x1ba0,13,33},{0x6f,7,8},{0x1ba5,13,-320},{0x63,7,6},
+            {0x1ba4,13,34},{0x69,7,-12},{0x3115,14,36},{0x6b,7,7},{0x3175,14,37},
+            {0xd1,8,-20},{0x317d,14,38},{0xd4,8,9},{0x3553,14,39},{0xdc,8,10},
+            {0x3768,14,40},{0x189,9,11},{0x6e87,15,46},{0x18a,9,-32},{0x6ed3,15,47},
+            {0x1a0,9,12},{0x62e8,15,42},{0x1ab,9,13},{0x62f8,15,43},{0x377,10,18},
+            {0x6228,15,41},{0x310,10,14},{0x6aa4,15,44},{0x316,10,15},{0x6e85,15,45},
+            {0x343,10,-60},{0xc453,16,48},{0x354,10,16},{0xc5d3,16,49},{0x375,10,17},
+            {0xc5f3,16,50},{0x623,11,19},{0xdda4,16,53},{0x684,11,20},{0xdd08,16,51},
+            {0x685,11,-100},{0xdd0c,16,52},{0x6ab,11,21},{0x1bb4b,17,61},{0x6ec,11,22},
+            {0x1bb4a,17,60},{0xddb,12,29},{0x18ba5,17,55},{0xc5c,12,24},{0x18be5,17,56},
+            {0xc5e,12,25},{0x1aa95,17,57},{0xc44,12,23},{0x1aa97,17,58},{0xd55,12,26},
+            {0x188a4,17,54},{0xdd1,12,27},{0x1ba13,17,59},{0xdd3,12,28},{0x31748,18,62},
+            {0x317c8,18,63},{0x3552df,22,98},{0x35528,18,64},{0x62e933,23,102},{0x3552c,18,65},
+            {0x62295d,23,101},{0x37424,18,66},{0x6aa53d,23,103},{0x37434,18,67},{0x6aa53f,23,105},
+            {0x37436,18,68},{0x6aa53e,23,104},{0x62294,19,69},{0x6e86b9,23,106},{0x62e92,19,70},
+            {0x6e86f8,23,107},{0x62f92,19,71},{0xd54a79,24,111},{0x6aa52,19,72},{0xc5d265,24,109},
+            {0x6aa5a,19,73},{0xc452b8,24,108},{0x6e86a,19,75},{0xdd0d71,24,113},{0x6e86e,19,76},
+            {0xd54a78,24,110},{0x6e84a,19,74},{0xdd0d70,24,112},{0xc452a,20,77},{0xdd0df2,24,114},
+            {0xc5d27,20,78},{0xdd0df3,24,115},{0xc5f26,20,79},{0x188a5f6,25,225},{0xd54a6,20,80},
+            {0x188a5f5,25,189},{0xd54b6,20,81},{0x188a5f4,25,188},{0xdd096,20,82},{0x188a5f3,25,203},
+            {0xdd0d6,20,83},{0x188a5f2,25,202},{0xdd0de,20,84},{0x188a5f1,25,197},{0x188a56,21,85},
+            {0x188a5f0,25,207},{0x18ba4d,21,86},{0x188a5ef,25,169},{0x18be4e,21,87},{0x188a5ee,25,223},
+            {0x18be4f,21,88},{0x188a5ed,25,159},{0x1aa96e,21,89},{0x188a5aa,25,235},{0x1ba12e,21,90},
+            {0x188a5e3,25,152},{0x1ba12f,21,91},{0x188a5df,25,192},{0x1ba1af,21,92},{0x188a589,25,179},
+            {0x1ba1bf,21,93},{0x188a5dd,25,201},{0x37435d,22,99},{0x188a578,25,172},{0x37437d,22,100},
+            {0x188a5e0,25,149},{0x317498,22,94},{0x188a588,25,178},{0x35529c,22,95},{0x188a5d6,25,120},
+            {0x35529d,22,96},{0x188a5db,25,219},{0x3552de,22,97},{0x188a5e1,25,150},{0x188a587,25,127},
+            {0x188a57d,25,162},{0x188a59a,25,211},{0x188a5a3,25,213},{0x188a5c4,25,125},{0x188a5e8,25,165},
+            {0x188a5ec,25,158},{0x188a5a2,25,212},{0x188a586,25,247},{0x188a57c,25,227},{0x188a573,25,238},
+            {0x188a58e,25,198},{0x188a59c,25,163},{0x188a5b3,25,236},{0x188a5c8,25,228},{0x188a5b2,25,234},
+            {0x188a5fb,25,183},{0x188a5b1,25,117},{0x188a5a1,25,217},{0x188a5b0,25,215},{0x188a5eb,25,168},
+            {0x188a5af,25,124},{0x188a5a8,25,122},{0x188a5ae,25,123},{0x188a584,25,128},{0x188a5ad,25,254},
+            {0x188a5d2,25,249},{0x188a5ac,25,253},{0x188a599,25,187},{0x188a5ab,25,148},{0x188a598,25,186},
+            {0x188a5da,25,218},{0x188a583,25,136},{0x188a5e4,25,146},{0x18ba4c9,25,181},{0x188a5e5,25,147},
+            {0x188a5d0,25,255},{0x188a5d9,25,224},{0x188a594,25,230},{0x188a5b5,25,143},{0x188a582,25,135},
+            {0x188a5bc,25,184},{0x188a5cb,25,233},{0x188a5bd,25,185},{0x188a5d8,25,222},{0x188a5e9,25,166},
+            {0x188a5e7,25,145},{0x188a5cc,25,132},{0x188a581,25,134},{0x188a585,25,129},{0x188a5ea,25,167},
+            {0x188a5d3,25,250},{0x188a5a9,25,248},{0x188a5e2,25,151},{0x188a5a6,25,209},{0x188a595,25,119},
+            {0x188a580,25,243},{0x188a596,25,193},{0x188a5a0,25,216},{0x188a5b8,25,176},{0x188a59d,25,164},
+            {0x188a590,25,245},{0x188a5c3,25,140},{0x188a5c9,25,229},{0x188a57f,25,157},{0x188a5a4,25,206},
+            {0x188a5c0,25,239},{0x188a5e6,25,144},{0x188a5de,25,191},{0x188a5a5,25,208},{0x188a5d4,25,251},
+            {0x188a5ce,25,137},{0x188a57e,25,156},{0x188a5bf,25,241},{0x188a5c2,25,139},{0x188a572,25,237},
+            {0x188a592,25,242},{0x188a59b,25,190},{0x188a5cd,25,133},{0x188a5be,25,240},{0x188a5c7,25,131},
+            {0x188a5ca,25,232},{0x188a5d5,25,252},{0x188a57b,25,171},{0x188a58d,25,205},{0x188a58c,25,204},
+            {0x188a58b,25,118},{0x188a58a,25,214},{0x18ba4c8,25,180},{0x188a5c5,25,126},{0x188a5fa,25,182},
+            {0x188a5bb,25,175},{0x188a5c1,25,141},{0x188a5cf,25,138},{0x188a5b9,25,177},{0x188a5b6,25,153},
+            {0x188a597,25,194},{0x188a5fe,25,160},{0x188a5d7,25,121},{0x188a5ba,25,174},{0x188a591,25,246},
+            {0x188a5c6,25,130},{0x188a5dc,25,200},{0x188a57a,25,170},{0x188a59f,25,221},{0x188a5f9,25,196},
+            {0x188a5b4,25,142},{0x188a5a7,25,210},{0x188a58f,25,199},{0x188a5fd,25,155},{0x188a5b7,25,154},
+            {0x188a593,25,244},{0x188a59e,25,220},{0x188a5f8,25,195},{0x188a5ff,25,161},{0x188a5fc,25,231},
+            {0x188a579,25,173},{0x188a5f7,25,226},{0x3114ba2,26,116},{0x3114ba3,26,256},
+        };
+        unsigned used=1;
+        for(auto [word,length,symbol]:words){
+            unsigned node=0;
+            while(length){
+                auto& next=tree[node].child[(word>>--length)&1];
+                if(!next){require(used<tree.size());next=used++;}
+                node=next;
+            }
+            tree[node].symbol=symbol;
+        }
+        for(unsigned i=0;i<quick.size();++i){
+            unsigned node=0,n=0;
+            while(n<10&&!tree[node].symbol)node=tree[node].child[(i>>(9-n++))&1];
+            quick[i]=node*16+n;
+        }
+    }
+};
+Plane residual(Band band,size_t size){
+    static const VLC codes;
+    const auto b=band.bytes;
+    require(band.quantizer && band.quantizer<=4096 && !b.empty());
+    Plane v(size);
+    size_t pos=0,at=0;
+    auto peek=[&](){
+        auto i=pos/8;
+        require(i<b.size(),"GPR entropy length");
+        unsigned bits=0;
+        if(i+4<=b.size()){
+            bits=(unsigned(b[i])<<24)|(unsigned(b[i+1])<<16)|(unsigned(b[i+2])<<8)|b[i+3];
+        }else for(unsigned j=0;i+j<b.size();++j)bits|=unsigned(b[i+j])<<(24-8*j);
+        return bits<<(pos&7);
+    };
+    for(;;){
+        unsigned entry=codes.quick[peek()>>22];
+        unsigned node=entry/16;
+        pos+=entry%16;
+        while(!codes.tree[node].symbol){
+            node=codes.tree[node].child[peek()>>31];
+            ++pos;
+            require(node!=0);
+        }
+        int symbol=codes.tree[node].symbol;
+        if(symbol==256)break;
+        if(symbol<0){
+            require(size_t(-symbol)<=size-at,"GPR zero run");
+            at+=size_t(-symbol);
+        }else{
+            require(at<size,"GPR coefficient count");
+            auto a=unsigned(symbol);
+            int value=int((a+768ull*a*a*a/(255*255*255))*band.quantizer);
+            v[at++]=(peek()>>31)?-value:value;
+            ++pos;
+        }
+    }
+    require(at==size && pos<=b.size()*8 && b.size()*8-pos<32,"GPR band terminator");
+    while(pos<b.size()*8){require((peek()>>31)==0);++pos;}
+    return v;
+}
+// Annex A. Synthesize a pair from a three-tap neighbourhood. The two
+// edge filters extrapolate from the available side, including odd crops.
+template<class Emit> void synthesis(const int* low,const int* high,unsigned n,unsigned stride,Emit emit){
+    require(n>=3);
+    auto pair=[&](unsigned i,int even,int odd){
+        int h=high[i*stride];
+        emit(i,(((even+4)>>3)+h)>>1,(((odd+4)>>3)-h)>>1);
+    };
+    int a=low[0],b=low[stride],c=low[2*stride];
+    pair(0,11*a-4*b+c,5*a+4*b-c);
+    for(unsigned i=1;i+1<n;++i){
+        a=low[(i-1)*stride];b=low[i*stride];c=low[(i+1)*stride];
+        pair(i,8*b+a-c,8*b+c-a);
+    }
+    pair(n-1,5*c+4*b-a,11*c-4*b+a);
+}
+Plane expand(const Plane &low,const Band *bands,unsigned width,unsigned height,unsigned shift){
+    unsigned w=(width+1)/2,h=(height+1)/2;
+    size_t n=size_t(w)*h;
+    require(low.size()==n);
+    Plane lh=residual(bands[0],n),hl=residual(bands[1],n),hh=residual(bands[2],n);
+    Plane v(w*height),d(w*height),out(width*height);
+    auto vertical=[&](Plane &to,const Plane &a,const Plane &b){
+        for(unsigned x=0;x<w;++x)synthesis(a.data()+x,b.data()+x,h,w,[&](unsigned i,int even,int odd){
+            to[2*i*w+x]=even;
+            if(2*i+1<height)to[(2*i+1)*w+x]=odd;
+        });
+    };
+    vertical(v,low,hl);vertical(d,lh,hh);
+    for(unsigned y=0;y<height;++y)
+        synthesis(v.data()+y*w,d.data()+y*w,w,1,[&](unsigned i,int even,int odd){
+            out[y*width+2*i]=std::clamp(even*(1<<shift),-32768,65535);
+            if(2*i+1<width)out[y*width+2*i+1]=std::clamp(odd*(1<<shift),-32768,65535);
+        });
+    return out;
+}
+void unpack(raw::Sensor& s,B stream,unsigned edge=0){
+    Reader bits{stream,false};
+    require(bits.get(0)==0x56432d35 && s.width%2==0 && s.height%2==0 && s.width>=64 && s.height>=64);
+    Band channels[4][10]{};
+    unsigned channel=0,band=0,q=0,count=0,seen=0;
+    for(size_t p=4;p<stream.size();){
+        require(++count<=4096);
+        auto t=bits.get(p,2),value=bits.get(p+2,2);p+=4;
+        bool optional=t>=32768;
+        if(optional)t=65536-t;
+        if(t>=8192){
+            auto words=value+((t<16384||(t>>8)==0x60)?(t&255)*65536:0);
+            require(words<=(stream.size()-p)/4);
+            // Section headers contain nested tags, not a second payload.
+            if(t>=0x2000&&t<0x2500)continue;
+            if((t>>8)==0x60){
+                auto& dest=channels[channel][band];
+                require(dest.bytes.empty()&&words);
+                dest={bits.slice(p,4ull*words),q};
+            }else require(optional);
+            p+=4ull*words;
+            continue;
+        }
+        switch(t){
+        case 12: require(value==4);seen|=1;break;
+        case 20: require(value==s.width);seen|=2;break;
+        case 21: require(value==s.height);seen|=4;break;
+        case 84: require(value==4);seen|=8;break;
+        case 106:case 107: require(value==2);break;
+        case 108: require(value==1);break;
+        case 102: require(value==12);seen|=16;break;
+        case 109: require(value==0x2800);seen|=32;break;
+        case 35: require(value==16);break;
+        case 62: require(value<4);channel=value;break;
+        case 48: require(value<10);band=value;break;
+        case 53: q=value;break;
+        default:require(optional);
+        }
+    }
+    require(seen==63);
+    unsigned scale=1;
+    if(edge)while(scale<8 && std::max(s.width,s.height)>=4ull*edge*scale)scale*=2;
+    unsigned w=s.width/2,h=s.height/2;
+    unsigned cols=(w+scale-1)/scale,rows=(h+scale-1)/scale;
+    std::array<Plane,4> decoded;
+    raw::rows(4,cols*rows,[&](unsigned first,unsigned last){
+        for(unsigned c=first;c<last;++c){
+            auto bands=channels[c];
+            for(unsigned i=0;i<10;++i)require(!bands[i].bytes.empty());
+            auto& data=decoded[c];
+            auto size=((w+7)/8)*((h+7)/8);
+            data.resize(size);
+            auto low=bands[0].bytes;
+            require(low.size()==((2*size+3)&~3u));
+            for(unsigned j=0;j<size;++j)data[j]=(low[2*j]<<8)|low[2*j+1];
+            for(unsigned level=4,offset=1;level>=scale;level/=2,offset+=3)
+                data=expand(data,bands+offset,(w+level-1)/level,(h+level-1)/level,level==1?0:2);
+        }
+    });
+    if(scale>1){
+        s.width=s.w=s.right=cols*2;s.height=s.h=s.bottom=rows*2;
+        s.left=s.top=s.x=s.y=0;
+    }
+    s.samples.resize(size_t(s.width)*s.height);
+    // GPR maps its logarithmic twelve-bit components to 14-bit linear light.
+    static const auto linear=[]{
+        std::array<uint16_t,4096> lut{};
+        for(unsigned i=0;i<lut.size();++i)
+            lut[i]=uint16_t(std::lround(16383.*(std::pow(113.,i/4095.)-1.)/112.));
+        return lut;
+    }();
+    auto sample=[&](int v){return linear[std::clamp(v,0,4095)];};
+    for(unsigned y=0;y<rows;++y)for(unsigned x=0;x<cols;++x){
+        unsigned j=y*cols+x;
+        int g=decoded[0][j],rg=decoded[1][j],bg=decoded[2][j],diff=decoded[3][j];
+        // All intermediate lowpass outputs retain the first level's 4x gain.
+        if(scale>1){g>>=2;rg>>=2;bg>>=2;diff>>=2;}
+        auto out=s.samples.data()+2*(y*s.width+x);
+        out[0]=sample(g+2*(rg-2048));out[1]=sample(g+diff-2048);
+        out[s.width]=sample(g-diff+2048);out[s.width+1]=sample(g+2*(bg-2048));
+    }
+}
+} // namespace vc5
+
 struct Layout {
     Reader file;
     Ifd raw;
     raw::Sensor s;
     DngInfo info{};
+    std::array<B,4> shift{};
     unsigned tw=0,th=0,nx=0,ny=0,predictor=1;
     bool tiled=false,legacy=false;
     B block(unsigned i)const{
@@ -390,6 +640,13 @@ struct Layout {
             auto& v=main.field(50707);
             require(v.type==1&&(v.n==4||(v.n==5&&!v.number(4)))&&v.number()==1&&v.number(1)<=7);
         }
+        std::string_view name;
+        if(main.has(50708)){
+            auto bytes=main.field(50708).r.data;
+            name={reinterpret_cast<const char*>(bytes.data()),bytes.size()};
+            name=name.substr(0,name.find(char(0)));
+        }
+        const bool pentax=name=="PENTAX K-70"||name=="PENTAX K-1"||name=="PENTAX K-1 Mark II";
         std::vector<Ifd> dirs{main};
         std::vector<unsigned> offsets{root};
         for(unsigned i=0;i<dirs.size();++i){
@@ -403,22 +660,58 @@ struct Layout {
                 auto& sub=d.field(330);require(sub.n<=31);
                 for(unsigned k=0;k<sub.n;++k)push(sub.number(k));
             }
-            while(dirs.size()<offsets.size())dirs.push_back(directory(file,offsets[dirs.size()],info.entries));
+            while(dirs.size()<offsets.size())dirs.push_back(directory(file,offsets[dirs.size()],info.entries,pentax));
         }
+        std::vector<const Ifd*> masters;
         for(auto& d:dirs){
             auto photo=d.one(262);
-            if(d.one(254)==0&&(photo==32803||photo==34892)){
-                require(raw.fields.empty(),"Ambiguous DNG master");raw=d;
+            if(d.one(254)==0&&(photo==32803||photo==34892))masters.push_back(&d);
+        }
+        require(!masters.empty(),"Missing DNG master");
+        raw=*masters.front();
+        if(masters.size()!=1){
+            require(pentax&&masters.size()==4&&dirs.size()==9,"Ambiguous DNG master");
+            // Four matching Bayer strips, each with its own independent
+            // lossless JPEG predictor. Refuse aliases and mixed layouts.
+            U end=8;
+            for(unsigned i=0;i<4;++i){
+                const auto& d=*masters[i];
+                require(d.fields.size()==raw.fields.size()&&d.one(259)==7&&d.one(262)==32803&&
+                        d.one(258)==14&&d.one(278)==d.one(257)&&!d.has(324));
+                for(const auto& [tag,value]:raw.fields){
+                    if(tag==273||tag==279)continue;
+                    const auto& other=d.field(tag,value.n);
+                    require(value.type==other.type&&std::ranges::equal(value.r.data,other.r.data));
+                }
+                U start=d.one(273),size=d.one(279);
+                require(start>=end&&size>4);
+                shift[i]=file.slice(start,size);end=start+size;
             }
         }
-        require(!raw.fields.empty(),"Missing DNG master");
         s.orientation=raw.one(274,main.one(274,1));require(s.orientation>=1&&s.orientation<=8);
         sensor(raw,s);camera(main,s.camera);
+        if(!shift[0].empty()){
+            require(U(s.width)*s.height<=40*Mi && s.linear.empty() && s.delta_h.empty()&&s.delta_v.empty()&&
+                    !s.has_gains&&!s.rgb_gain.width&&!s.warp&&!s.fix_constant&&s.bad_sites.empty()&&
+                    !raw.has(51008)&&!raw.has(51009)&&!raw.has(51022));
+        }
         info.width=s.width;info.height=s.height;info.crop_width=s.w;info.crop_height=s.h;
         info.channels=s.channels;info.orientation=s.orientation;info.depth=s.depth;info.bayer=s.bayer;
         info.compression=raw.one(259,1);predictor=raw.one(317,1);
         switch(info.compression){
         case 1:case 5:case 7:case 8:case 32946:case 32773:break;
+        case 9:{
+            const auto model=main.field(50708).r.data;
+            require(model.size()>=7 && std::equal(model.begin(),model.begin()+6,"GoPro ") &&
+                    s.depth==16 && s.bayer && s.pattern==std::array<unsigned,4>{0,1,1,2} &&
+                    U(s.width)*s.height<=24*Mi && !s.warp && !s.has_gains &&
+                    !s.rgb_gain.width && s.linear.empty() && s.delta_h.empty() && s.delta_v.empty());
+            break;
+        }
+        case 52546:
+            require(s.channels==3&&s.depth==16&&U(s.width)*s.height<=16*Mi&&
+                    !raw.has(324)&&raw.one(278,s.height)==s.height);
+            break;
         case 34892:require(s.channels==3&&s.depth==8);break;
         default:require(false,"Unsupported DNG compression");
         }
@@ -429,6 +722,7 @@ struct Layout {
         tw=tiled?raw.one(322):s.width;th=tiled?raw.one(323):std::min(s.height,raw.one(278,s.height));
         require(tw&&th&&tw<=65536&&th<=65536);
         nx=(s.width+tw-1)/tw;ny=(s.height+th-1)/th;
+        if(info.compression==9)require(tiled && tw==s.width && th==s.height);
         bool singleRgb=!tiled&&ny==1&&s.channels==3&&info.compression==7;
         require(U(nx)*ny<=65536&&U(tw)*th*s.channels<=(singleRgb?150:96)*Mi);
         info.reduced_dng=singleRgb&&s.width%4==0&&s.height%4==0&&s.width==s.w&&s.height==s.h&&
@@ -511,7 +805,9 @@ struct Layout {
             }
             auto p=bytes.data()+std::size_t(y)*row;
             if(s.depth==16){
-                for(unsigned x=0;x<used;++x,p+=2)dst[x]=std::uint16_t(file.le?p[0]+256*p[1]:p[1]+256*p[0]);
+                if(file.le==(std::endian::native==std::endian::little))
+                    std::memcpy(dst,p,2ull*used);
+                else for(unsigned x=0;x<used;++x,p+=2)dst[x]=std::uint16_t(file.le?p[0]+256*p[1]:p[1]+256*p[0]);
             }else if(s.depth==8)std::copy_n(p,used,dst);
             else{
                 unsigned cache=0,left=0;
@@ -538,12 +834,32 @@ bool has_dng_signature(B bytes) noexcept{
 DngInfo dng_info(B b){return Layout(b).info;}
 static raw::Sensor unpackLayout(Layout& layout){
     auto& s=layout.s;
-    if(!layout.tiled&&layout.ny==1&&s.channels==3&&layout.info.compression==7&&
+    if(!layout.shift[0].empty()){
+        std::array<std::vector<std::uint16_t>,4> frames;
+        raw::rows(4,s.width*s.height,[&](unsigned first,unsigned last){
+            for(unsigned i=first;i<last;++i)
+                frames[i]=raw::lossless_jpeg(layout.shift[i],s.width,s.height,s.depth);
+        });
+        raw::combine_pentax(s,frames);
+    }else if(layout.info.compression==52546){
+        s.samples=jxl_linear16(layout.block(0),s.width,s.height);
+    }else if(layout.info.compression==9){
+        vc5::unpack(s,layout.block(0));
+    }else if(!layout.tiled&&layout.ny==1&&s.channels==3&&layout.info.compression==7&&
        layout.info.work_pixels*3>64*Mi){
         s.samples=raw::lossless_jpeg(layout.block(0),s.width*3,s.height,s.depth,layout.legacy,3);
     }else{
         s.samples.resize(std::size_t(s.width)*s.height*s.channels);
-        for(unsigned i=0;i<layout.nx*layout.ny;++i)layout.read(i);
+        // Each mobile DNG strip/tile owns its entropy and predictor state
+        // and writes a disjoint rectangle. Bound temporary storage per worker.
+        const auto n=layout.nx*layout.ny;
+        const U words=U(layout.tw)*layout.th*s.channels;
+        if(n>=2&&words<=2*Mi&&(layout.info.compression==7||layout.info.compression==8||
+                              layout.info.compression==32946||layout.info.compression==1)){
+            raw::rows(n,unsigned(words),[&](unsigned first,unsigned last){
+                for(unsigned i=first;i<last;++i)layout.read(i);
+            });
+        }else for(unsigned i=0;i<n;++i)layout.read(i);
     }
     for(unsigned i:s.bad_sites){
         unsigned x=i%s.width,y=i/s.width,total=0,count=0;
@@ -594,6 +910,13 @@ raw::Sensor raw::unpack_dng(B b){
 Image reduced_dng(B b,unsigned edge){
     Layout layout(b);
     auto &s=layout.s;
+    // The shell never allocates four full exposures. If the camera
+    // preview is unavailable, reduce the first native exposure only.
+    layout.shift={};
+    if(layout.info.compression==9){
+        vc5::unpack(s,layout.block(0),edge);
+        return raw::render_dng_thumbnail(s,edge);
+    }
     if(!layout.info.reduced_dng||layout.info.work_pixels*3<=64*Mi)
         return raw::render_dng_thumbnail(unpackLayout(layout),edge);
     s.samples=raw::lossless_jpeg(layout.block(0),s.width*3,s.height,s.depth,layout.legacy,3,false,0,false,true);

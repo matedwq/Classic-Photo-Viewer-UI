@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.3.8
+# Classic Photo Viewer UI 0.4.1
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,26 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.4.1
+
+- Add native GoPro GPR (selected VC-5 Bayer profiles) and Minolta
+  RD 175 MDC, with independent Explorer thumbnail paths. Camera support
+  depends on the actual sensor layout. Color remains approximate.
+- Extend full sensor decoding for Canon, Nikon, Panasonic, Leica,
+  Phase One, OM System and Leaf, including selected high-resolution backs.
+  Decode Kodak C603 RAW files with an identified Hebe header and tone table.
+- Merge four matched in-file Pentax Pixel Shift exposures for selected
+  PEF and DNG models. Movement can still affect detail. There is no
+  general multi-file fusion. Support single-strip modular linear RGB16
+  JPEG XL in DNG and additional Galaxy camera previews.
+- Read more PDF pages with counted stream line endings, sampled tint
+  tables, WinAnsi CFF subsets and word-aligned Group 4 scans. Support
+  read-only viewing of selected Standard V2/R3 PDFs that authorize
+  opening with an empty user password. Other protected PDFs can still fail.
+- In books use Left/Right, the toolbar or PgUp/PgDn for pages. Use
+  Ctrl+Left/Right or Shift+wheel to switch files. PDF rendering remains
+  a preview. Complex fonts, transparency and unsupported objects may differ.
 
 ### Changes in 0.3.8
 
@@ -102,7 +122,7 @@ project coordinates or assemble a series from multiple files.
 
 - Added native **page previews** for PDF, DjVu/DJV, EPS/EPSF, PS, Illustrator AI
   (including compatible PDF content), XPS and OXPS. Use **PgUp** and **PgDn**
-  for pages. Arrow keys continue to navigate between files.
+  for pages. In 0.4.1 use Ctrl+Left/Right to navigate between files.
 - Added CBZ and CBR with natural page order and first-page thumbnails.
   Explorer can seek to the archive directory and cover without loading
   the whole book. JPEG and eligible PNG covers use reduced decoding.
@@ -269,7 +289,7 @@ prevent opening a specific texture even with a recognised extension.
   remain selectable. The optional Explorer provider has its own resource
   limits. An image without a suitable preview can exceed those limits.
 
-These are model and mode subsets. Unsupported files include some reduced,
+These are model and mode subsets. The 0.2.0 limitations included reduced,
 lossy and high-efficiency encodings, untagged CHDK dumps, other Phase One
 and Leaf layouts, GoPro GPR with VC-5, MDC, K25, BAY, CAP, EIP and RED R3D.
 There is no general multi-exposure Pixel Shift merge. Proprietary camera

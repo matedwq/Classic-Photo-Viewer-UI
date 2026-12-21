@@ -138,7 +138,7 @@ struct CompactFont {
             return {};
         }
     }
-    CompactFont(Bytes bytes, S differences) : storage(std::move(bytes)), raw(storage) {
+    CompactFont(Bytes bytes, S differences, bool winAnsi) : storage(std::move(bytes)), raw(storage) {
         check(raw.size() >= 4 && raw[0] == 1 && raw[2] >= 4 && raw[2] <= raw.size());
         auto tail = raw.subspan(raw[2]);
         index(tail);
@@ -183,6 +183,17 @@ struct CompactFont {
                 names[name] = next;
             if (sid >= 1 && sid <= 95)
                 codes[31 + sid] = next;
+            // WinAnsi character codes 192..255 select Adobe's named
+            // Latin glyphs even when a subset has no explicit Encoding.
+            if (winAnsi) {
+                static constexpr U sidForCode[]{
+                    174,171,172,176,173,175,138,177,181,178,179,180,185,182,183,184,
+                    154,186,190,187,188,191,189,168,141,196,193,194,195,197,157,149,
+                    203,200,201,205,202,204,144,206,210,207,208,209,214,211,212,213,
+                    167,215,219,216,217,220,218,159,147,225,222,223,224,226,162,227};
+                for (U k=0; k<64; ++k)
+                    if (sidForCode[k]==sid) codes[k+192]=next;
+            }
             ++next;
         };
         size_t start = dict[15].empty() ? 0 : offset(dict[15][0]);
