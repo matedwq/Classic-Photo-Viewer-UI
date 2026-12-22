@@ -186,11 +186,17 @@ struct Budget {
 };
 using Glyph=std::shared_ptr<const Bitmap>;
 using Dictionary=std::vector<Glyph>;
+#include "jbig2_huffman.inc"
 Dictionary symbols(B b,Dictionary input,Budget& budget){
     Cursor r{b};U flags=r.word();
-    check(!(flags&0x303));
+    if(flags&1)return collective(r,flags,std::move(input),budget);
+    check(!(flags&0x300));
     Template model(r,(flags>>10)&3);
+    Refinement refinement(r,flags&2,flags&4096);
     U exported=r.word(4),total=r.word(4);
+    U bits=std::bit_width(U(input.size()+total?input.size()+total-1:0));
+    V ids(flags&2?1u<<bits:0);
+    Arithmetic::Model instances{},offsetX{},offsetY{};
     check(total<=65536&&exported<=input.size()+total);
     budget.symbols+=total;check(budget.symbols<=131072);
     Arithmetic c(b.subspan(r.pos));
@@ -207,7 +213,15 @@ Dictionary symbols(B b,Dictionary input,Budget& budget){
             check(w>0&&w<=65536&&i<total);
             budget.area+=size_t(w)*h;check(budget.area<=48u<<20);
             auto image=std::make_shared<Bitmap>(U(w),U(h));
-            model.decode(*image,c);
+            if(flags&2){
+                check(c.number(instances)==1);
+                U id=1;
+                for(U k=0;k<bits;++k)id=id*2+c.bit(ids[id]);
+                id-=1u<<bits;
+                check(id<input.size());
+                int dx=c.number(offsetX),dy=c.number(offsetY);
+                refinement.apply(c,*image,*input[id],dx,dy);
+            }else model.decode(*image,c);
             input.push_back(std::move(image));i++;
         }
         check(i>first);
@@ -226,34 +240,52 @@ void textRegion(B data,Bitmap& target,const Dictionary& dict,Budget& budget){
     Cursor r{data};
     U flags=r.word(),corner=(flags>>4)&3,lines=1u<<((flags>>2)&3);
     bool transposed=flags&64;
-    check(!(flags&1)&&!dict.empty()&&dict.size()<=131072);
+    check(!dict.empty() && dict.size()<=131072);
+    bool prefix=flags&1;
+    U choices=prefix?r.word():0;
+    check(!(choices&0xc000) && (choices&3)<2 && ((choices>>2)&3)<3 && ((choices>>4)&3)<3);
+    for(U i=6;i<=12;i+=2)check(((choices>>i)&3)<2);
     Refinement refinement(r,flags&2,flags&32768);
     U n=r.word(4);check(n<=1000000);
     if(flags&512)std::fill(target.bits.begin(),target.bits.end(),1);
+    PrefixInput huff{data.subspan(r.pos)};
+    std::optional<PrefixInput::Codes> codes;
+    if(prefix)codes=huff.symbolCodes(dict.size());
     Arithmetic c(data.subspan(r.pos));
     Arithmetic::Model dt{},fs{},ds{},it{},ri{},dw{},dh{},dx{},dy{};
     U bits=std::bit_width(U(dict.size()-1));
     V ids(1u<<bits);
     int offset=(flags>>10)&31;
     if(offset>=16)offset-=32;
-    int64_t strip=-int64_t(c.number(dt))*lines,first=0;
+    auto deltaT=[&]{return prefix?huff.number(11+((choices>>4)&3)):c.number(dt);};
+    int64_t strip=-int64_t(deltaT())*lines,first=0;
     for(U i=0;i<n;){
-        strip+=int64_t(c.number(dt))*lines;
-        first+=c.number(fs);
+        strip+=int64_t(deltaT())*lines;
+        first+=prefix?huff.number(6+(choices&3)):c.number(fs);
         int64_t s=first;
         for(;;){
-            int64_t t=strip+(lines>1?c.number(it):0);
+            int64_t t=strip+(prefix?int(huff.take((flags>>2)&3)):lines>1?c.number(it):0);
             U id=1;
-            for(U k=0;k<bits;k++)id=2*id+c.bit(ids[id]);
-            id-=1u<<bits;
+            if(prefix)id=codes->read(huff);
+            else{
+                for(U k=0;k<bits;k++)id=2*id+c.bit(ids[id]);
+                id-=1u<<bits;
+            }
             check(id<dict.size());
             auto instance=dict[id];
-            if((flags&2)&&c.number(ri)){
-                int w=c.number(dw),h=c.number(dh);
-                int ox=(w>>1)+c.number(dx),oy=(h>>1)+c.number(dy);
+            if((flags&2) && (prefix?int(huff.take(1)):c.number(ri))){
+                auto diff=[&](U k,Arithmetic::Model& model){
+                    return prefix?huff.number(14+((choices>>k)&1)):c.number(model);
+                };
+                int w=diff(6,dw),h=diff(8,dh);
+                int ox=(w>>1)+diff(10,dx),oy=(h>>1)+diff(12,dy);
                 auto adjusted=std::make_shared<Bitmap>(U(int(instance->w)+w),U(int(instance->h)+h));
                 budget.charge(adjusted->bits.size());
-                refinement.apply(c,*adjusted,*instance,ox,oy);
+                if(prefix){
+                    U length=U(huff.number(1));
+                    Arithmetic sub(huff.aligned(length));
+                    refinement.apply(sub,*adjusted,*instance,ox,oy);
+                }else refinement.apply(c,*adjusted,*instance,ox,oy);
                 instance=std::move(adjusted);
             }
             auto& g=*instance;
@@ -262,7 +294,7 @@ void textRegion(B data,Bitmap& target,const Dictionary& dict,Budget& budget){
             int64_t y=transposed?s:t-(corner&1?0:g.h-1);
             target.paint(g,x,y,(flags>>7)&3);
             ++i;
-            int delta=c.number(ds,true);
+            int delta=prefix?huff.number(8+((choices>>2)&3)):c.number(ds,true);
             if(delta==Arithmetic::stop)break;
             check(i<n);
             s+=int64_t(transposed?g.h:g.w)-1+delta+offset;

@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.6.2')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.6.5')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,9 +689,9 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Render high precision PNG with ICC or cICP, including PQ and HLG. Use supported HEIC and JPEG gain maps on explicit HDR requests.'
-        'Open tiled Corel PHOTO-PAINT CPT9 composites and CorelDRAW page previews. Generate Explorer thumbnails for both formats.'
-        'Expand layer blending, wide-gamut EXR, Cineon packing, JPEG XT transparency, JPEG XS sample depths and JPEG 2000 precinct ordering.'
+        'Read more embedded PDF fonts and CMaps, packed scans, color keys and soft masks. Render supported JBIG2 symbol dictionaries and JPEG 2000 RESET streams.'
+        'Follow XPS document sequences and numbered page fragments. Resolve shared DjVu dictionaries by component ID.'
+        'Reuse recent pages and completed zoom tiles. Keep the original page numbers when a damaged sheet cannot be displayed.'
         'Use Page Up and Page Down for document pages. Previous, Next and the left and right arrows cycle through supported files.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'

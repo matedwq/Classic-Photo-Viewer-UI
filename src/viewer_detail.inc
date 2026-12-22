@@ -32,7 +32,7 @@ void drawDetail(HWND hwnd, HDC dc, RECT view, cpv::zoom_model::Rect photo) {
         return;
     if (pw <= int(image.width) && ph <= int(image.height)) {
         if (detailActive) {
-            detailQueue.clear();
+            detailQueue.suspend();
             detailActive = false;
         }
         return;

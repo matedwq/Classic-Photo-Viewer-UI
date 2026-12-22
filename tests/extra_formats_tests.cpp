@@ -271,7 +271,21 @@ void viewport_checks() {
     auto ready = queue.request({key}, render, notify);
     require(ready.size() == 1 && ready[0].key == key && ready[0].image->pixels == full.pixels);
     require(queue.request({key}, render, notify).at(0).image == ready[0].image);
+    queue.suspend();
+    require(queue.request({key},render,notify).at(0).image==ready[0].image);
     queue.clear();
+    PageHistory history;
+    auto page=std::make_shared<cpv::SvgPage>();
+    auto expected=full.pixels.data();
+    history.remember({1,std::move(full),page});
+    require(!history.take(0).bytes);
+    auto hit=history.take(1);
+    require(hit.page==page && hit.overview.pixels.data()==expected && !history.take(1).bytes);
+    for(unsigned i=0;i<4;++i) history.remember({i,hit.overview});
+    require(!history.take(0).bytes && history.take(1).bytes);
+    page->assets.bytes=64u<<20;
+    history.remember({5,hit.overview,page});
+    require(!history.take(5).bytes);
 }
 void ht_checks() {
     // Independently encoded HTJ2K 5x5 ramp, including odd-edge quads.
@@ -433,6 +447,72 @@ endobj
     };
     checkCid(cpv::decode_image(cid));
     checkCid(cpv::decode_thumbnail(cid,20).bitmap);
+    std::string custom(cid.begin(),cid.end());
+    custom.replace(custom.find("Identity#2DH")-1,13," 10 0 R");
+    custom.replace(custom.find("012C012C"),8,"228022");
+    custom.insert(custom.find("%%EOF"),R"(10 0 obj <<>>stream
+2 begincodespacerange <00> <7f> <8000> <ffff> endcodespacerange
+1 begincidchar <22> 300 endcidchar
+1 begincidrange <8022> <8023> 300 endcidrange
+endstream
+endobj
+)");
+    checkCid(cpv::decode_image(text(custom)));
+    checkCid(cpv::decode_thumbnail(text(custom),20).bitmap);
+    auto recover=text(R"(%PDF-1.6
+1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R 20 0 R 7 0 R 2 0 R]/MediaBox[0 0 100 20]>>endobj
+3 0 obj <</Type/Page/Contents[19 0 R 4 0 R]/Resources<</Font<</F 5 0 R>>>>>>endobj
+4 0 obj <<>>stream
+BT /F 10 Tf <01020304> Tj ET
+endstream
+endobj
+5 0 obj <</Subtype/TrueType/ToUnicode 6 0 R>>endobj
+6 0 obj <<>>stream
+1 beginbfchar <01> <0416> endbfchar
+2 beginbfrange <02> <03> [<00660069> <D83DDE00>] <04> <05> <0410> endbfrange
+endstream
+endobj
+7 0 obj <</Type/Page/Contents 8 0 R/Resources<</XObject<</I 9 0 R>>>>>>endobj
+8 0 obj <<>>stream
+100 0 0 20 0 0 cm /I Do
+endstream
+endobj
+9 0 obj <</Subtype/Image/Width 2/Height 1/ColorSpace/DeviceRGB/BitsPerComponent 16/Filter/ASCIIHexDecode/SMask 10 0 R>>stream
+ffff000000000000ffff0000>
+endstream
+endobj
+10 0 obj <</Subtype/Image/Width 2/Height 1/ColorSpace/DeviceGray/BitsPerComponent 4/Filter/ASCIIHexDecode>>stream
+f0>
+endstream
+endobj
+%%EOF)");
+    std::string lostCover(recover.begin(),recover.end());
+    lostCover.replace(lostCover.find("3 0 R 20 0 R"),12,"20 0 R 3 0 R");
+    cpv::ScenePlayback skip(text(lostCover));
+    if(skip.index()!=1 || skip.pages()!=3 || !cpv::decode_thumbnail(text(lostCover),32).bitmap.width)
+        throw std::runtime_error("Cover recovery changed page numbers");
+    cpv::ScenePlayback damaged(std::move(recover));
+    auto recoveredPage=damaged.take_page();
+    if (damaged.pages()!=3 || !recoveredPage ||
+        recoveredPage->markup.find("\xd0\x96" "fi" "\xf0\x9f\x98\x80\xd0\x90")==std::string::npos)
+        throw std::runtime_error("CMap Unicode or partial page");
+    bool missing=false;
+    try { (void)damaged.page(1); } catch(const std::runtime_error &) { missing=true; }
+    auto last=damaged.page(2,&recoveredPage);
+    if (!missing || last.pixels[1]!=0 || last.pixels[2]!=255 || last.pixels[4*(last.width-1)+1]!=255 ||
+        damaged.page(0).pixels!=damaged.image().pixels)
+        throw std::runtime_error("PDF packed soft mask or recovery");
+    auto multi=package({{"[Content_Types].xml",text("<Types/>")},
+        {"book.fdseq",text("<FixedDocumentSequence><DocumentReference Source='b.fdoc'/><DocumentReference Source='a.fdoc'/></FixedDocumentSequence>")},
+        {"a.fdoc",text("<FixedDocument><PageContent Source='1.fpage'/></FixedDocument>")},
+        {"b.fdoc",text("<FixedDocument><PageContent Source='2.fpage'/></FixedDocument>")},
+        {"1.fpage",text("<FixedPage Width='5' Height='5'><Path Fill='#ff0000' Data='M0 0H5V5H0Z'/></FixedPage>")},
+        {"2.fpage/[0].piece",text("<FixedPage Width='8' Height='5'><Path Fill='#ff0000' ")},
+        {"2.fpage/[1].last.piece",text("Data='M0 0H8V5H0Z'/></FixedPage>")}});
+    cpv::ScenePlayback ordered(multi);
+    if (ordered.pages()!=2 || ordered.image().width!=8 || ordered.page(1).width!=5)
+        throw std::runtime_error("XPS document sequence or fragment order");
     auto group = cpv::decode_image(text("<svg width='4' height='2'><g opacity='0.5'>"
         "<rect width='3' height='2'/><rect x='1' width='3' height='2'/></g></svg>"));
     if (group.pixels[3]!=128 || group.pixels[7]!=128)

@@ -180,9 +180,14 @@ static S element(S &xml) {
     }
     return {};
 }
+static S localTag(S t) {
+    auto name=t.substr(0,t.find_first_of(" \r\n\t"));
+    if (auto i=name.find(':');i!=S::npos) t.remove_prefix(i+1);
+    return t;
+}
 static ExtraImageInfo fixedInfo(S xml) {
     while (true) {
-        S t = element(xml);
+        S t = localTag(element(xml));
         check(!t.empty());
         if (t.starts_with("FixedPage") && t.size() > 9 && space(t[9])) {
             auto w = roundSize(num(field(t, "Width"))), h = roundSize(num(field(t, "Height")));
@@ -193,47 +198,70 @@ static ExtraImageInfo fixedInfo(S xml) {
 }
 static Scene xps(std::shared_ptr<Zip> a) {
     std::vector<Str> names;
-    Str doc;
+    Str sequence;
+    std::vector<Str> docs;
     std::map<Str, Str> parts;
     for (auto &[path, e] : a->entries) {
-        auto k = folded(path);
-        check(parts.emplace(k, path).second);
-        if (k.ends_with(".fpage"))
-            names.push_back(path);
-        if (k.ends_with(".fdoc") && doc.empty())
-            doc = path;
+        auto k=folded(path);
+        check(parts.emplace(k,path).second);
+        if (k.ends_with(".fpage")) names.push_back(path);
+        if (k.ends_with(".fdoc")) docs.push_back(path);
+        if (k.ends_with(".fdseq") && sequence.empty()) sequence=path;
     }
-    check(!names.empty() && names.size() <= 4096);
-    std::stable_sort(names.begin(), names.end(), natural);
-    if (!doc.empty()) {
-        auto data = xmlBytes(a->get(doc, 2u << 20));
-        S q = data;
-        std::vector<Str> order;
-        for (;;) {
-            auto t = element(q);
-            if (t.empty())
-                break;
-            if (!t.starts_with("PageContent "))
-                continue;
-            auto path = relative(doc, field(t, "Source"));
-            if (auto it = parts.find(folded(path)); it != parts.end())
-                order.push_back(it->second);
-            check(order.size() <= 4096);
+    // Interleaved OPC packages keep numbered fragments of one part.
+    for (auto &[path,e]:a->entries) {
+        if (!folded(path).ends_with(".fpage/[0].piece")) continue;
+        Str base=path.substr(0,path.rfind('/'));
+        if (parts.emplace(folded(base),base).second) names.push_back(base);
+    }
+    auto pageXml=[a](const Str &path) {
+        constexpr size_t limit=8u<<20;
+        if (a->entries.contains(path)) return xmlBytes(a->get(path,limit));
+        Bytes joined;
+        for (U i=0;i<4096;++i) {
+            auto prefix=path+"/["+std::to_string(i)+"]";
+            bool last=a->entries.contains(prefix+".last.piece");
+            auto b=a->get(prefix+(last?".last.piece":".piece"),limit-joined.size());
+            joined.insert(joined.end(),b.begin(),b.end());
+            if (last) return xmlBytes(joined);
         }
-        if (order.size() == names.size())
-            names = std::move(order);
+        throw std::runtime_error("Incomplete FixedPage");
+    };
+    check(!names.empty() && names.size()<=4096 && docs.size()<=4096);
+    std::stable_sort(names.begin(),names.end(),natural);
+    std::stable_sort(docs.begin(),docs.end(),natural);
+    auto references=[&](const Str &path,S kind,std::vector<Str> &order) {
+        auto data=xmlBytes(a->get(path,2u<<20));
+        S xml=data;
+        while (!xml.empty()) {
+            auto tag=localTag(element(xml));
+            if (tag.empty()) break;
+            if (tag.substr(0,tag.find_first_of(" \t\r\n"))!=kind) continue;
+            auto it=parts.find(folded(relative(path,field(tag,"Source"))));
+            check(it!=parts.end() && order.size()<4096);
+            order.push_back(it->second);
+        }
+    };
+    try {
+        std::vector<Str> documents,order;
+        if (!sequence.empty()) references(sequence,"DocumentReference",documents);
+        for (auto &path:documents.empty()?docs:documents) references(path,"PageContent",order);
+        if (!order.empty()) names=std::move(order);
+    } catch (const std::runtime_error &) {
+        // A broken sequence still permits access to the physical parts.
     }
-    auto first = xmlBytes(a->get(names[0], 8u << 20));
+    a->left=64u<<20;
+    auto first=pageXml(names[0]);
     Scene scene{fixedInfo(first)};
     scene.preview = true;
     scene.pages = U(names.size());
-    setDocument(scene, [a, parts = std::move(parts), names = std::move(names),
+    setDocument(scene, [a, pageXml, parts = std::move(parts), names = std::move(names),
                         first = std::move(first)](U i, U edge, bool detailed) {
         a->left = 64u << 20;
         auto &name = names.at(i);
         Str other;
         if (i)
-            other = xmlBytes(a->get(name, 8u << 20));
+            other = pageXml(name);
         S xml = i ? other : first;
         auto info = fixedInfo(xml);
         Page out(info.width, info.height, edge, detailed);
@@ -265,12 +293,80 @@ static Scene xps(std::shared_ptr<Zip> a) {
         };
         Matrix m;
         size_t budget = 64u << 20;
+        std::map<Str,std::pair<Str,Str>> brushes;
+        std::map<Str,U> images;
+        auto remember=[&](S tag,S base) {
+            S id=field(tag,"x:Key");
+            if (!id.empty() && id.size()<=512 && brushes.size()<4096) {
+                charge(budget,tag.size()+base.size());
+                brushes.emplace(Str(id),std::pair{Str(tag),Str(base)});
+            }
+        };
+        auto brush=[&](S tag,S base,Matrix mat) {
+            auto ref=field(tag,"ImageSource");
+            auto rect=values(field(tag,"Viewport"));
+            if (ref.empty() || rect.size()!=4) return;
+            auto member=parts.find(folded(relative(base,ref)));
+            if (member==parts.end()) return;
+            auto it=images.find(member->second);
+            if (it==images.end()) {
+                auto data=a->get(member->second,32u<<20);
+                Image bitmap;
+                if (view(data).starts_with("II*") || view(data).starts_with(S("MM\0*",4))) {
+                    auto pages=tiff_pages(TiffInput(data));
+                    check(!pages.empty());
+                    auto main=pages[0].full;
+                    dimensions(main.width,main.height);
+                    charge(budget,size_t(main.width)*main.height);
+                    bitmap=decode_tiff(data);
+                } else {
+                    auto [w,h]=rasterSize(data);
+                    charge(budget,size_t(w)*h);
+                    bitmap=raster(data,edge);
+                }
+                it=images.emplace(member->second,out.storeImage(std::move(bitmap))).first;
+            }
+            U count=groups(tag,mat);
+            out.placeImage(it->second,mat*matrix(field(tag,"Transform"))*
+                           Matrix{rect[2],0,0,rect[3],rect[0],rect[1]},1);
+            close(count);
+        };
+        bool blank=true;
+        auto body=xml;
+        while (!body.empty()) {
+            auto t=localTag(element(body));
+            if (t.empty()) break;
+            if (!t.starts_with("FixedPage ") && !t.starts_with("/FixedPage") && !t.starts_with('?')) {
+                blank=false;
+                break;
+            }
+        }
+        if (blank && xml.find("FixedPage>")!=S::npos) out.painted=true;
         for (U n = 0;; n++) {
             S t = element(xml);
             if (t.empty())
                 break;
             check(n < 80000);
-            auto kind = t.substr(0, t.find_first_of(" \r\n\t"));
+            bool closing=t.starts_with('/');
+            t=localTag(t);
+            auto kind=t.substr(0,t.find_first_of(" \r\n\t"));
+            if (closing && kind=="Canvas") kind="/Canvas";
+            if (closing && kind!="/Canvas") continue;
+            if (kind=="ResourceDictionary" && !field(t,"Source").empty()) {
+                try {
+                    auto part=parts.find(folded(relative(name,field(t,"Source"))));
+                    if (part!=parts.end()) {
+                        auto source=xmlBytes(a->get(part->second,2u<<20));
+                        S q=source;
+                        while (!q.empty()) {
+                            S item=localTag(element(q));
+                            if (item.empty()) break;
+                            if (item.starts_with("ImageBrush ")) remember(item,part->second);
+                        }
+                    }
+                } catch (const std::runtime_error &) {}
+                continue;
+            }
             if (kind == "/Canvas") {
                 if (!stack.empty()) {
                     m = stack.back().first;
@@ -291,12 +387,41 @@ static Scene xps(std::shared_ptr<Zip> a) {
             auto mat = m * matrix(field(t, "RenderTransform"));
             auto color = xcolor(field(t, "Fill"));
             if (kind == "Path") {
-                auto path = field(t, "Data");
+                auto path=field(t,"Data");
+                // Property-element syntax for geometry and solid brushes.
+                if (!t.ends_with('/') && (path.empty() || color=="none")) {
+                    S q=xml.substr(0,65536);
+                    bool fillBrush=false;
+                    for (U j=0;j<64;++j) {
+                        if (q.find('>')==S::npos) break;
+                        S child=localTag(element(q));
+                        if (child.empty() || child.starts_with("/Path>") || child=="/Path" ||
+                            child.starts_with("Path ")) break;
+                        if (child.starts_with("PathGeometry ") && path.empty()) {
+                            path=field(child,"Figures");
+                            mat=mat*matrix(field(child,"Transform"));
+                        }
+                        if (child=="Path.Fill") fillBrush=true;
+                        if (child=="/Path.Fill") fillBrush=false;
+                        if (fillBrush && child.starts_with("SolidColorBrush ") && color=="none") color=xcolor(field(child,"Color"));
+                    }
+                }
                 U count = groups(t, mat);
                 bool even = path.starts_with("F0");
                 if (even || path.starts_with("F1"))
                     path.remove_prefix(2);
-                auto line = xcolor(field(t, "Stroke"));
+                auto line=xcolor(field(t,"Stroke"));
+                auto fill=field(t,"Fill");
+                if (fill.starts_with("{StaticResource ") && fill.ends_with('}') && !path.empty()) {
+                    charge(budget,path.size());
+                    auto found=brushes.find(Str(fill.substr(16,fill.size()-17)));
+                    if (found!=brushes.end()) {
+                        out.add(out.clip(escaped(path),mat,even));
+                        try { brush(found->second.first,found->second.second,mat); }
+                        catch (const std::runtime_error &) {}
+                        close(1);
+                    }
+                }
                 if (!path.empty() && (line != "none" || color != "none"))
                     out.add("<path d=\"" + escaped(path) + "\" fill=\"" + color + "\" fill-rule=\"" +
                             (even ? "evenodd" : "nonzero") + "\" stroke=\"" + line + "\" stroke-width=\"" +
@@ -332,30 +457,10 @@ static Scene xps(std::shared_ptr<Zip> a) {
                             "</text>");
                 close(count);
             } else {
-                auto ref = field(t, "ImageSource");
-                auto rect = values(field(t, "Viewport"));
-                if (!ref.empty() && rect.size() == 4) {
-                    auto member = parts.find(folded(relative(name, ref)));
-                    if (member == parts.end())
-                        continue;
-                    auto data = a->get(member->second, 32u << 20);
-                    Image bitmap;
-                    if (view(data).starts_with("II*") || view(data).starts_with(S("MM\0*", 4))) {
-                        auto pages = tiff_pages(TiffInput(data));
-                        check(!pages.empty());
-                        auto main = pages[0].full;
-                        dimensions(main.width, main.height);
-                        charge(budget, size_t(main.width) * main.height);
-                        bitmap = decode_tiff(data);
-                    } else {
-                        auto [w, h] = rasterSize(data);
-                        charge(budget, size_t(w) * h);
-                        bitmap = raster(data, edge);
-                    }
-                    U count = groups(t, mat);
-                    out.image(std::move(bitmap),
-                              mat * matrix(field(t, "Transform")) * Matrix{rect[2], 0, 0, rect[3], rect[0], rect[1]});
-                    close(count);
+                if (!field(t,"x:Key").empty()) remember(t,name);
+                else try { brush(t,name,mat); }
+                catch (const std::runtime_error &) {
+                    // An unreadable resource must not erase the text layer.
                 }
             }
         }

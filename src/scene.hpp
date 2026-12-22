@@ -31,6 +31,7 @@ class ScenePlayback {
     unsigned index_{};
     std::uint64_t loops_{};
     bool done_{};
+    void open_first_page();
 
   public:
     explicit ScenePlayback(SceneBytes);
