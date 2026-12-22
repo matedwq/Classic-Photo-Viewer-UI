@@ -1173,6 +1173,11 @@ void read(B b, Output &o) {
 std::vector<std::uint8_t> decompress_zstd(std::span<const std::uint8_t> b, unsigned n) {
     return texture::zstd(b,n);
 }
+Image decode_pdf_jbig2(B b, unsigned width, unsigned height, unsigned edge) {
+    auto scene = legacy::jb2::document(b,true);
+    check(scene.pages == 1 && scene.info.width == width && scene.info.height == height);
+    return scene.draw(0,edge);
+}
 bool collection_signature(B b) noexcept {return texture::indexed(b)||is(b,"\227JB2\r\n\032\n")||legacy::brushSignature(b);}
 Scene parse_collection(B b) {if(texture::indexed(b))return texture::pages(b);return is(b,"\227JB2\r\n\032\n")?legacy::jb2::document(b):legacy::brushes(b);}
 ExtraImageInfo texture_thumbnail(TextureStream source, unsigned edge, Image &image) {

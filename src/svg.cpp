@@ -293,9 +293,23 @@ Matrix inverse(const Matrix& m){
     need(std::abs(det)>1e-18);
     return {m.d/det,-m.b/det,-m.c/det,m.a/det,(m.c*m.f-m.d*m.e)/det,(m.b*m.e-m.a*m.f)/det};
 }
+// Axis-aligned page clips use the same 4x4 sample grid as Canvas::paint.
+// A table cell or text row must not allocate a full-page alpha surface.
+struct Clip {
+    std::vector<Byte> mask;
+    unsigned width{};
+    int left{}, top{}, right{}, bottom{};
+    Byte operator[](size_t i) const {
+        if (!width) return mask[i];
+        int x = int(i % width) * 4, y = int(i / width) * 4;
+        int w = std::max(0, std::min(x+4,right) - std::max(x,left));
+        int h = std::max(0, std::min(y+4,bottom) - std::max(y,top));
+        return Byte((255*w*h+8)/16);
+    }
+};
 struct Style {
     S fill_id,stroke_id;
-    std::shared_ptr<const std::vector<Byte>> clip;
+    std::shared_ptr<const Clip> clip;
     Matrix matrix;
     Color fill{0, 0, 0, 255}, stroke{}, ink{0, 0, 0, 255};
     double width = 1, opacity = 1, fill_alpha = 1, stroke_alpha = 1;
@@ -530,7 +544,7 @@ struct Canvas {
         remaining -= n;
     }
     void paint(const Paths &paths, Color c, double opacity, bool even, S id,const Matrix& matrix,
-               const std::vector<Byte>* clip=nullptr,std::vector<Byte>* mask=nullptr) {
+               const Clip* clip=nullptr,std::vector<Byte>* mask=nullptr) {
         if (!c[3] || opacity <= 0 || std::abs(matrix.a*matrix.d-matrix.b*matrix.c)<=1e-18)
             return;
         struct Edge {
@@ -1214,7 +1228,7 @@ struct Effect {
     bool alpha{};
     Attributes maskRegion;
     Region bounds{};
-    std::shared_ptr<const Surface> clip;
+    std::shared_ptr<const Clip> clip;
 };
 void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned &vertices) {
     need(take(ref, "url(") && ref.ends_with(")"));
@@ -1227,7 +1241,7 @@ void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned
     auto matrix = style.matrix;
     matrix.transform(a.get("transform"));
     auto pixels = std::size_t(canvas.im.width) * canvas.im.height;
-    std::shared_ptr<std::vector<Byte>> mask;
+    std::shared_ptr<Clip> mask;
     for (;;) {
         trim(input);
         if (take(input, "</clipPath"))
@@ -1252,16 +1266,26 @@ void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned
                 if (p.size() == 4 || (p.size() == 5 && p.front().x == p.back().x && p.front().y == p.back().y)) {
                     auto a = p[0], b = p[1], c = p[2], d = p[3];
                     if (((a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x) ||
-                         (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y)) &&
-                        std::min(a.x, c.x) <= 0 && std::max(a.x, c.x) >= canvas.im.width && std::min(a.y, c.y) <= 0 &&
-                        std::max(a.y, c.y) >= canvas.im.height)
-                        return;
+                         (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y))) {
+                        auto sample = [](double x, unsigned limit) {
+                            return int(std::ceil(4 * std::clamp(x,0.,double(limit)) - .5));
+                        };
+                        auto w = canvas.im.width, h = canvas.im.height;
+                        int x0 = sample(std::min(a.x,c.x),w), x1 = sample(std::max(a.x,c.x),w);
+                        int y0 = sample(std::min(a.y,c.y),h), y1 = sample(std::max(a.y,c.y),h);
+                        if (!x0 && !y0 && x1 == int(w*4) && y1 == int(h*4)) return;
+                        if (!style.clip) {
+                            style.clip = std::make_shared<Clip>(Clip{{}, w, x0,y0,x1,y1});
+                            return;
+                        }
+                    }
                 }
             }
             canvas.charge(pixels * 3);
-            mask = std::make_shared<std::vector<Byte>>(pixels);
+            mask = std::make_shared<Clip>();
+            mask->mask.resize(pixels);
         }
-        canvas.paint(g.paths, {0, 0, 0, 255}, 1, shape.get("clip-rule") == "evenodd", {}, local, nullptr, mask.get());
+        canvas.paint(g.paths, {0, 0, 0, 255}, 1, shape.get("clip-rule") == "evenodd", {}, local, nullptr, &mask->mask);
         if (!leaf) {
             trim(input);
             need(take(input, "</") && name(input) == tag);
@@ -1271,11 +1295,12 @@ void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned
     }
     if (!mask) {
         canvas.charge(pixels * 3);
-        mask = std::make_shared<std::vector<Byte>>(pixels);
+        mask = std::make_shared<Clip>();
+        mask->mask.resize(pixels);
     }
     if (style.clip)
         for (size_t i = 0; i < pixels; ++i)
-            (*mask)[i] = Byte(((*mask)[i] * (*style.clip)[i] + 127) / 255);
+            mask->mask[i] = Byte((mask->mask[i] * (*style.clip)[i] + 127) / 255);
     style.clip = std::move(mask);
 }
 std::vector<Byte> base64(S src){
@@ -1351,7 +1376,8 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
     }else local=embedded_raster(ref);
     auto& src=layer?*layer:local;
     auto& out=canvas.im;
-    canvas.charge(std::uint64_t(out.width)*out.height+std::uint64_t(src.width)*src.height);
+    const bool stencil = assets && assets->document && a.get("data-stencil") == "1";
+    canvas.charge(std::uint64_t(src.width)*src.height);
     auto m=style.matrix;
     double x=a.value("x"),y=a.value("y"),w=a.value("width",src.width),h=a.value("height",src.height);
     need(w>0&&h>0);
@@ -1361,7 +1387,7 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
     double det=m.a*m.d-m.b*m.c;
     if(std::abs(det)<=1e-14)return;
     // A raster wrapped at its native size needs no interpolation.
-    if (!style.clip && style.opacity == 1 && m.a == 1 && m.d == 1 && m.b == 0 && m.c == 0 &&
+    if (!stencil && !style.clip && style.opacity == 1 && m.a == 1 && m.d == 1 && m.b == 0 && m.c == 0 &&
         m.e == 0 && m.f == 0 && src.width == out.width && src.height == out.height) {
         bool opaque = true;
         for (size_t i = 3; i < src.pixels.size(); i += 4)
@@ -1380,10 +1406,15 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
         left=std::min(left,v.x);right=std::max(right,v.x);
         top=std::min(top,v.y);bottom=std::max(bottom,v.y);
     }
-    auto xEnd=std::min(out.width,unsigned(std::ceil(std::min(double(out.width),right))));
-    auto yEnd=std::min(out.height,unsigned(std::ceil(std::min(double(out.height),bottom))));
-    for(unsigned row=unsigned(std::max(0.,top));row<yEnd;++row)
-    for(unsigned col=unsigned(std::max(0.,left));col<xEnd;++col){
+    // Charge only the device pixels actually visited. Small repeated
+    // stencils should not cost an entire page on every placement.
+    if (right <= 0 || bottom <= 0 || left >= out.width || top >= out.height) return;
+    auto xBegin=unsigned(std::max(0.,left)), yBegin=unsigned(std::max(0.,top));
+    auto xEnd=unsigned(std::ceil(std::min(double(out.width),right)));
+    auto yEnd=unsigned(std::ceil(std::min(double(out.height),bottom)));
+    canvas.charge(std::uint64_t(xEnd-xBegin)*(yEnd-yBegin));
+    for(unsigned row=yBegin;row<yEnd;++row)
+    for(unsigned col=xBegin;col<xEnd;++col){
         double dx=col+.5-m.e,dy=row+.5-m.f;
         double u=(dx*m.d-dy*m.c)/det,v=(dy*m.a-dx*m.b)/det;
         if(u<0||u>=src.width||v<0||v>=src.height)continue;
@@ -1395,7 +1426,7 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
             auto p=src.pixels.data()+4*(std::size_t(std::min(y0+j,src.height-1))*src.width+std::min(x0+i,src.width-1));
             double weight=(i?u-x0:1-(u-x0))*(j?v-y0:1-(v-y0))*style.opacity*p[3];
             alpha+=weight;
-            for(unsigned k=0;k<3;++k)channels[k]+=weight*p[k];
+            for(unsigned k=0;k<3;++k)channels[k]+=weight*(stencil ? style.fill[k] : p[k]);
         }
         if (style.clip) {
             double coverage = (*style.clip)[std::size_t(row) * out.width + col] / 255.;
@@ -2113,7 +2144,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         std::unique_ptr<Effect> effect;
         auto filter=a.get("filter","none"), mask=a.get("mask","none");
         if (!style.hidden && (filter != "none" || mask != "none" ||
-                              (assets && assets->document && tag == "g" && style.opacity > 0 && style.opacity < 1))) {
+                              ((!assets || !assets->lottie) && tag == "g" && style.opacity > 0 && style.opacity < 1))) {
             auto &pixels=canvas.im.pixels;
             layerBytes+=pixels.size();
             need(layerBytes<=192*1024*1024);

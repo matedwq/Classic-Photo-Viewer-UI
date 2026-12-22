@@ -240,7 +240,10 @@ template<class Output> static void inflate_into(View input,std::size_t expected,
     if(input.size()<(raw?1u:6u)||input.size()>pack::limit+pack::limit/4+65536)bad();
     unsigned cmf=raw?120:input[0],flg=raw?1:input[1];
     if((cmf&15)!=8||(cmf>>4)>7||((cmf*256+flg)%31)||(flg&32))bad();
-    unsigned window=1u<<((cmf>>4)+8);
+    // Some PDF producers advertise an 8 KiB zlib window but encode
+    // longer distances. Accept RFC 1951 distances only for PDF, with
+    // the same output bound, history check and mandatory Adler-32.
+    unsigned window=pdf?32768u:1u<<((cmf>>4)+8);
     Reader r{raw?input:input.subspan(2,recover?input.size()-2:input.size()-6)};
     try{
     bool final=false;

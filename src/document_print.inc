@@ -95,6 +95,22 @@ static int hex(char x) {
     x = lower(x);
     return digit(x) ? x - '0' : (x >= 'a' && x <= 'f') ? x - 'a' + 10 : -1;
 }
+// PDF names may escape any byte as # followed by two hex digits.
+static bool nameIs(S name, S expected) {
+    if (name == expected) return true;
+    for (char c : expected) {
+        if (name.empty()) return false;
+        if (name.front() == '#' && name.size() >= 3) {
+            int a = hex(name[1]), b = hex(name[2]);
+            if (a < 0 || b < 0 || a * 16 + b != uint8_t(c)) return false;
+            name.remove_prefix(3);
+        } else {
+            if (name.front() != c) return false;
+            name.remove_prefix(1);
+        }
+    }
+    return name.empty();
+}
 static Str textString(S word) {
     auto s = content(word);
     Str result;
@@ -524,6 +540,9 @@ struct State {
     U mode = 0;
     S fontKey;
     U clipDepth = 0;
+    Str dash;
+    std::shared_ptr<const Str> clipShape;
+    Matrix clipMatrix;
     U spot = 0, strokeSpot = 0;
 };
 struct Paint {
@@ -536,6 +555,46 @@ struct Paint {
     std::map<std::pair<U, S>, std::shared_ptr<CompactFont>> compact;
     std::map<std::pair<U, U>, U> outlines;
     std::map<U, Bytes> tints;
+    std::map<U, Bytes> gidMaps;
+    std::map<U, U> stencils;
+    U gradients{};
+    struct Widths {
+        double fallback = 1;
+        std::map<U, double> entries;
+        Widths(S list, S dw, size_t &budget) {
+            charge(budget, list.size());
+            fallback = num(dw,1000) / 1000;
+            auto add = [&](U cid, double w) {
+                check(cid <= 65535 && entries.size() < 65536);
+                charge(budget, 48);
+                entries[cid] = w / 1000;
+            };
+            while (true) {
+                S item = token(list);
+                if (item.empty()) break;
+                U first = integer(item);
+                S next = token(list);
+                if (next.starts_with('[')) {
+                    auto group = array(next);
+                    for (;;) {
+                        S w = token(group);
+                        if (w.empty()) break;
+                        add(first++, num(w));
+                    }
+                } else {
+                    U last = integer(next);
+                    check(!next.empty() && last >= first && last <= 65535);
+                    double width = num(token(list));
+                    for (;first <= last; ++first) add(first, width);
+                }
+            }
+        }
+        double width(U code) const {
+            auto i = entries.find(code);
+            return i == entries.end() ? fallback : i->second;
+        }
+    };
+    std::map<S, Widths> cidWidths;
     U separation(S res, S name) {
         if (!file)
             return 0;
@@ -584,17 +643,28 @@ struct Paint {
         S font = lookup(lookup(res, "/Font"), st.fontKey);
         if (font.empty())
             return false;
-        bool identity = fieldOf(font, "/Encoding") == "/Identity-H";
+        bool identity = nameIs(fieldOf(font, "/Encoding"), "/Identity-H");
+        const Widths *metrics = nullptr;
+        B mapping;
         if (identity) {
             auto descendants = array(lookup(font, "/DescendantFonts"));
             font = file->get(value(descendants));
             auto map = fieldOf(font, "/CIDToGIDMap");
-            if ((!map.empty() && map != "/Identity") || text.size() % 2)
-                return false;
+            if (text.size() % 2 || font.empty()) return false;
+            if (!map.empty() && map != "/Identity") {
+                auto id = ref(map);
+                if (!id || !file->objects.contains(id)) return false;
+                auto [it, fresh] = gidMaps.try_emplace(id);
+                if (fresh) it->second = File::data(file->objects.at(id),budget);
+                mapping = it->second;
+                if (mapping.empty() || mapping.size()%2) return false;
+            }
+            auto [it, fresh] = cidWidths.try_emplace(font, array(lookup(font, "/W")), lookup(font, "/DW"), budget);
+            metrics = &it->second;
         }
         auto desc = lookup(font, "/FontDescriptor");
         auto id = ref(fieldOf(desc, "/FontFile2"));
-        auto draw = [&](const U key, auto &face) {
+        auto draw = [&](const U key, auto &face, bool cidCff = false) {
             auto widths = values(array(lookup(font, "/Widths")), 256);
             U first = integer(fieldOf(font, "/FirstChar"));
             double advance = 0;
@@ -603,7 +673,8 @@ struct Paint {
                 U code = uint8_t(text[i]);
                 if (identity)
                     code = 256 * code + uint8_t(text[++i]);
-                auto gid = identity ? code : face.map(code);
+                auto gid = !identity || cidCff ? face.map(code) :
+                    mapping.empty() ? code : be(mapping, 2 * code, 2);
                 if (!gid || gid >= face.glyphs)
                     return false;
                 auto &shape = face.shape(gid);
@@ -631,7 +702,7 @@ struct Paint {
                 }
                 if (marks.size() > 512u * 1024)
                     return false;
-                double width =
+                double width = metrics ? metrics->width(code) :
                     code >= first && code - first < widths.size() ? widths[code - first] / 1000 : face.advance(gid);
                 advance +=
                     (width * st.font + st.charSpace + (code == 32 && !identity ? st.wordSpace : 0)) * st.textScale;
@@ -648,19 +719,92 @@ struct Paint {
             return it->second && draw(id, *it->second);
         }
         auto cff = ref(fieldOf(desc, "/FontFile3"));
-        if (!cff || !file->objects.contains(cff) || identity)
+        if (!cff || !file->objects.contains(cff))
             return false;
         auto &o = file->objects.at(cff);
-        if (fieldOf(o.dict, "/Subtype") != "/Type1C")
+        if (fieldOf(o.dict, "/Subtype") != (identity ? "/CIDFontType0C" : "/Type1C"))
             return false;
         auto [it, fresh] = compact.try_emplace(std::pair{cff, fieldOf(font, "/Encoding")});
         if (fresh && compact.size() <= 32) {
             auto diff = array(lookup(lookup(font, "/Encoding"), "/Differences"));
             auto encoding = lookup(font, "/Encoding");
             bool winAnsi = encoding=="/WinAnsiEncoding" || fieldOf(encoding,"/BaseEncoding")=="/WinAnsiEncoding";
-            it->second = std::make_shared<CompactFont>(File::data(o, budget), diff, winAnsi);
+            it->second = std::make_shared<CompactFont>(File::data(o, budget), diff, winAnsi, identity);
         }
-        return it->second && draw(cff, *it->second);
+        return it->second && draw(cff, *it->second, identity);
+    }
+    // ISO 32000 Flate row predictors for byte-aligned raster and mask
+    // streams. Reconstruct in place, compacting away PNG filter bytes.
+    bool samples(Bytes &data, S dict, U w, U h, U n) {
+        auto params = file->get(fieldOf(dict,"/DecodeParms"));
+        if (params.starts_with('[')) {
+            auto list = array(params);
+            params = file->get(value(list));
+        }
+        if (params.empty() || params == "null") return true;
+        auto field = [&](S key, U fallback) {
+            auto item = fieldOf(params,key);
+            return item.empty() ? fallback : integer(item);
+        };
+        U predictor = field("/Predictor",1);
+        if (predictor == 1) return true;
+        if (field("/Columns",1)!=w || field("/Colors",1)!=n || field("/BitsPerComponent",8)!=8 ||
+            (predictor != 2 && (predictor<10 || predictor>15))) return false;
+        size_t stride = size_t(w)*n;
+        if (data.size() != (stride+(predictor!=2))*h) return false;
+        auto src = data.data();
+        auto dst = src;
+        for (U y=0; y<h; ++y) {
+            U mode = predictor==2 ? 1 : *src++;
+            if (mode>4) return false;
+            for (size_t x=0; x<stride; ++x) {
+                int a=x>=n ? *(dst-n) : 0, b=y ? *(dst-stride) : 0;
+                int v=mode==1 ? a : mode==2 ? b : mode==3 ? (a+b)/2 : 0;
+                if (mode==4) {
+                    int c=x>=n && y ? *(dst-stride-n) : 0;
+                    int da=std::abs(b-c),db=std::abs(a-c),dc=std::abs(a+b-2*c);
+                    v=da<=db && da<=dc ? a : db<=dc ? b : c;
+                }
+                *dst++ = uint8_t(*src++ + v);
+            }
+        }
+        data.resize(stride*h);
+        return true;
+    }
+    void shading(S name, S resources, const State &st) {
+        if (!st.clipShape || st.clipMatrix.svg()!=st.m.svg() || gradients>=128) return;
+        auto get = [&](S dict,S field) {
+            charge(budget,dict.size());
+            return file->get(fieldOf(dict,field));
+        };
+        auto shade = get(get(resources,"/Shading"),name);
+        if (get(shade,"/ShadingType")!="2") return;
+        auto extend = array(get(shade,"/Extend"));
+        if (token(extend)!="true" || token(extend)!="true") return;
+        auto xy = values(array(get(shade,"/Coords")));
+        if (xy.size()!=4 || (xy[0]==xy[2] && xy[1]==xy[3])) return;
+        auto cs=get(shade,"/ColorSpace");
+        if (cs!="/DeviceRGB") {
+            auto space=array(cs);
+            if (token(space)!="/ICCBased" || get(file->get(value(space)),"/N")!="3") return;
+        }
+        auto fn = get(shade,"/Function");
+        if (get(fn,"/FunctionType")=="3") {
+            auto group=array(get(fn,"/Functions"));
+            auto sub=value(group);
+            if (!token(group).empty() || values(array(get(fn,"/Encode")))!=std::vector<double>{0,1}) return;
+            fn=file->get(sub);
+        }
+        if (get(fn,"/FunctionType")!="2" || num(get(fn,"/N"))!=1 ||
+            values(array(get(fn,"/Domain")))!=std::vector<double>{0,1}) return;
+        auto a=values(array(get(fn,"/C0"))), b=values(array(get(fn,"/C1")));
+        if (a.size()!=3 || b.size()!=3) return;
+        auto id = "shade"+std::to_string(++gradients);
+        page.add("<defs><linearGradient id=\""+id+"\" gradientUnits=\"userSpaceOnUse\" x1=\""+fmt(xy[0])+
+            "\" y1=\""+fmt(xy[1])+"\" x2=\""+fmt(xy[2])+"\" y2=\""+fmt(xy[3])+"\">"+
+            "<stop offset=\"0\" stop-color=\""+hexColor(a[0],a[1],a[2])+"\"/>"+
+            "<stop offset=\"1\" stop-color=\""+hexColor(b[0],b[1],b[2])+"\"/></linearGradient></defs>");
+        page.add("<path d=\""+*st.clipShape+"\" fill=\"url(#"+id+")\" opacity=\""+fmt(st.ca)+"\""+st.m.svg()+"/>");
     }
     void object(S name, S res, State st, U depth) {
         charge(budget, res.size());
@@ -674,6 +818,7 @@ struct Paint {
         charge(budget, obj.dict.size());
         S type = fieldOf(obj.dict, "/Subtype");
         if (type == "/Form") {
+            if (obj.stream.empty()) return;
             auto m = fieldOf(obj.dict, "/Matrix");
             if (!m.empty())
                 st.m = st.m * matrix(array(m));
@@ -686,6 +831,10 @@ struct Paint {
             auto filter = fieldOf(obj.dict, "/Filter");
             Image im;
             Bytes buffer;
+            if (filter.starts_with('[')) {
+                S list = array(filter), first = token(list);
+                if (token(list).empty()) filter = first;
+            }
             if (filter.find("/DCT") != S::npos) {
                 Bytes unpacked;
                 B jpeg;
@@ -697,6 +846,29 @@ struct Paint {
                 check(size.first == w && size.second == h);
                 charge(budget, size_t(w) * h);
                 im = raster(jpeg, page.edge);
+            } else if (filter == "/JBIG2Decode") {
+                if (fieldOf(obj.dict,"/ImageMask") == "true") return;
+                auto input = obj.plain(buffer);
+                charge(budget, input.size());
+                charge(budget, size_t(w)*h);
+                auto params = file->get(fieldOf(obj.dict, "/DecodeParms"));
+                if (params.starts_with('[')) {
+                    auto list = array(params);
+                    params = file->get(value(list));
+                }
+                Bytes combined;
+                if (auto globals = ref(fieldOf(params,"/JBIG2Globals"))) {
+                    check(file->objects.contains(globals));
+                    combined = File::data(file->objects.at(globals),budget);
+                    check(combined.size()+input.size() <= (32u<<20));
+                    combined.insert(combined.end(),input.begin(),input.end());
+                    input = combined;
+                }
+                im = decode_pdf_jbig2(input,w,h,page.edge);
+                auto range = values(array(fieldOf(obj.dict,"/Decode")));
+                if (range.size()==2 && range[0]>range[1])
+                    for (size_t i=0;i<im.pixels.size();i+=4)
+                        for (U c=0;c<3;++c) im.pixels[i+c] ^= 255;
             } else if (filter == "/JPXDecode") {
                 auto encoded = obj.plain(buffer);
                 auto size = j2k_size(encoded);
@@ -714,6 +886,11 @@ struct Paint {
                 if (bits == 1) {
                     if (!stencil && cs != "/DeviceGray")
                         return;
+                    auto placement = st.m * Matrix{1, 0, 0, -1, 0, 1};
+                    if (stencil && stencils.contains(key)) {
+                        page.placeImage(stencils.at(key), placement, st.ca, st.fill);
+                        return;
+                    }
                     auto params = file->get(fieldOf(obj.dict, "/DecodeParms"));
                     bool fax = filter == "/CCITTFaxDecode";
                     if (fax && num(fieldOf(params, "/K")) >= 0)
@@ -737,19 +914,17 @@ struct Paint {
                             auto dst = im.pixels.data() + 4ull * (y * w + x);
                             if (stencil && bit)
                                 dst[3] = 0;
-                            else if (!bit) {
-                                for (U c = 0; c < 3; c++) {
-                                    U i = 5 - 2 * c;
-                                    dst[c] = stencil && st.fill.size() == 7
-                                                 ? uint8_t(16 * hex(st.fill[i]) + hex(st.fill[i + 1]))
-                                                 : 0;
-                                }
-                            }
+                            else if (!bit)
+                                dst[0] = dst[1] = dst[2] = 0;
                         }
-                    page.image(std::move(im), st.m * Matrix{1, 0, 0, -1, 0, 1}, st.ca);
+                    auto id = page.storeImage(std::move(im));
+                    if (stencil) stencils.emplace(key,id);
+                    page.placeImage(id, placement, st.ca, stencil ? S(st.fill) : S{});
                     return;
                 }
-                if (!fieldOf(obj.dict, "/DecodeParms").empty())
+                // Only expand byte predictors for the qualified Flate
+                // filters. Keep other optional image objects isolated.
+                if (!fieldOf(obj.dict,"/DecodeParms").empty() && filter!="/FlateDecode" && filter!="/Fl")
                     return;
                 auto components = [&](S space) {
                     auto def = array(space);
@@ -825,7 +1000,21 @@ struct Paint {
                     if (!channels || !page.detailed)
                         return;
                     check(palette.size() >= (last + 1) * channels);
-                    auto pix = File::data(obj, budget);
+                    Bytes pix;
+                    auto codec = filter.starts_with('[') ? array(filter) : filter;
+                    auto name = token(codec);
+                    if ((name == "/LZWDecode" || name == "/LZW") && token(codec).empty() &&
+                        fieldOf(obj.dict, "/DecodeParms").empty()) {
+                        // Indexed 8-bit PDF streams use the same MSB-first,
+                        // early-change dictionary as TIFF. Require exact output.
+                        Bytes plain;
+                        charge(budget, obj.stream.size());
+                        charge(budget, size_t(w) * h);
+                        auto input = obj.plain(plain);
+                        check(!input.empty() && input.front() == 128);
+                        pix = decode_tiff_lzw(input, size_t(w) * h);
+                    } else
+                        pix = File::data(obj, budget);
                     check(pix.size() == size_t(w) * h);
                     im = {w, h, Bytes(size_t(w) * h * 4, 255)};
                     for (size_t i = 0; i < pix.size(); i++) {
@@ -847,6 +1036,7 @@ struct Paint {
                         pix = obj.plain(buffer);
                     } else {
                         buffer = File::data(obj,budget);
+                        if (!samples(buffer,obj.dict,w,h,n)) return;
                         pix = buffer;
                     }
                     // Some producers encode the end-of-line inside Flate.
@@ -867,17 +1057,23 @@ struct Paint {
             }
             if (auto mask = ref(fieldOf(obj.dict, "/SMask")); mask && file->objects.contains(mask)) {
                 auto &objMask = file->objects.at(mask);
-                if (integer(fieldOf(objMask.dict, "/Width")) == w && integer(fieldOf(objMask.dict, "/Height")) == h &&
+                U mw = integer(fieldOf(objMask.dict, "/Width")), mh = integer(fieldOf(objMask.dict, "/Height"));
+                if (mw && mh && mw <= 65535 && mh <= 65535 && uint64_t(mw)*mh <= (32u << 20) &&
                     fieldOf(objMask.dict, "/BitsPerComponent") == "8" &&
-                    fieldOf(objMask.dict, "/ColorSpace") == "/DeviceGray" &&
-                    fieldOf(objMask.dict, "/DecodeParms").empty()) {
+                    fieldOf(objMask.dict, "/ColorSpace") == "/DeviceGray") {
                     try {
                         auto alpha = File::data(objMask, budget);
-                        if (alpha.size() == size_t(w) * h) {
-                            for (U y = 0; y < im.height; ++y)
-                                for (U x = 0; x < im.width; ++x)
-                                    im.pixels[(size_t(y) * im.width + x) * 4 + 3] =
-                                        alpha[(size_t(y) * h / im.height) * w + size_t(x) * w / im.width];
+                        auto decode = values(array(fieldOf(objMask.dict, "/Decode")));
+                        bool reverse = decode.size() == 2 && decode[0] == 1 && decode[1] == 0;
+                        if (samples(alpha,objMask.dict,mw,mh,1) && alpha.size() == size_t(mw) * mh) {
+                            for (U y = 0; y < im.height; ++y) {
+                                auto row = alpha.data() + ((2ull*y+1)*mh/(2*im.height))*mw;
+                                auto dst = im.pixels.data() + size_t(y)*im.width*4;
+                                for (U x = 0; x < im.width; ++x) {
+                                    auto a = row[mw == im.width ? x : (2ull*x+1)*mw/(2*im.width)];
+                                    dst[x*4+3] = reverse ? uint8_t(255-a) : a;
+                                }
+                            }
                         }
                     } catch (const std::runtime_error &) {
                     }
@@ -965,7 +1161,7 @@ void Paint::paint(S input, S resources, State st, U depth) {
             break;
         charge(tokens, 1);
         check(path.size() <= 2u << 20);
-        if (digit(op[0]) || S("/.[(<{+-").find(op[0]) != S::npos) {
+        if (!(ps && op == ".setopacityalpha") && (digit(op[0]) || S("/.[(<{+-").find(op[0]) != S::npos)) {
             if (args.size() >= 256)
                 args.clear();
             args.push_back(op);
@@ -1007,9 +1203,16 @@ void Paint::paint(S input, S resources, State st, U depth) {
         } else if (page.detailed && (op == "W" || op == "W*" || op == "clip" || op == "eoclip") &&
                    path.find_first_of("LCHV") != Str::npos) {
             check(st.clipDepth < 32);
+            if (file) {
+                charge(budget,path.size());
+                st.clipShape=std::make_shared<const Str>(path);
+                st.clipMatrix=st.m;
+            }
             page.add(page.clip(path, st.m, op == "W*" || op == "eoclip"));
             ++st.clipDepth;
-        } else if (op == "cm" && args.size() >= 6)
+        } else if (ps && op == ".setopacityalpha" && !args.empty())
+            st.ca = st.CA = std::clamp(v(1),0.,1.);
+        else if (op == "cm" && args.size() >= 6)
             st.m = st.m * Matrix{v(6), v(5), v(4), v(3), v(2), v(1)};
         else if (op == "translate")
             st.m = st.m * Matrix{1, 0, 0, 1, v(2), v(1)};
@@ -1020,7 +1223,16 @@ void Paint::paint(S input, S resources, State st, U depth) {
             st.m = st.m * Matrix{cos(a), sin(a), -sin(a), cos(a)};
         } else if (op == "concat" && !args.empty())
             st.m = st.m * matrix(array(args.back()));
-        else if (op == "w" || op == "setlinewidth")
+        else if (op == "sh" && file && page.detailed && !args.empty())
+            shading(args.back(),resources,st);
+        else if ((op == "d" || op == "setdash") && args.size()>=2) {
+            st.dash.clear();
+            auto pattern=array(args[args.size()-2]);
+            S a=token(pattern),b=token(pattern);
+            double on=num(a),off=b.empty()?on:num(b);
+            if (on>0 && off>0 && on+off>=.01 && token(pattern).empty())
+                st.dash=" stroke-dasharray=\""+fmt(on)+" "+fmt(off)+"\" stroke-dashoffset=\""+fmt(v(1))+"\"";
+        } else if (op == "w" || op == "setlinewidth")
             st.width = std::max(.1, v(1));
         else if (op == "rg" || op == "RG" || op == "setrgbcolor" || op == "Xa" || op == "XA")
             setColor(hexColor(v(3), v(2), v(1)), op == "RG" || op == "XA");
@@ -1120,12 +1332,22 @@ void Paint::paint(S input, S resources, State st, U depth) {
                 point(path.empty() ? "M" : "L", v(5) + r * cos(a), v(4) + r * sin(a));
             }
         } else {
-            if (op == "re" || op == "rectfill" || op == "rectstroke") {
+            bool rectClip = ps && op == "rectclip" && args.size() >= 4;
+            if (op == "re" || op == "rectfill" || op == "rectstroke" || rectClip) {
+                if (rectClip) path.clear();
                 point("M", v(4), v(3));
                 point("L", v(4) + v(2), v(3));
                 point("L", v(4) + v(2), v(3) + v(1));
                 point("L", v(4), v(3) + v(1));
                 path += 'Z';
+                if (rectClip) {
+                    if (page.detailed) {
+                        check(st.clipDepth < 32);
+                        page.add(page.clip(path, st.m, false));
+                        ++st.clipDepth;
+                    }
+                    path.clear();
+                }
             }
             bool both = op == "B" || op == "b" || op == "B*" || op == "b*";
             bool fill =
@@ -1137,7 +1359,7 @@ void Paint::paint(S input, S resources, State st, U depth) {
                 page.add("<path d=\"" + path + "\" fill=\"" + (fill ? st.fill : "none") + "\" fill-rule=\"" +
                          ((op.ends_with('*') || op == "eofill") ? "evenodd" : "nonzero") + "\" stroke=\"" +
                          (stroke ? st.stroke : "none") + "\" stroke-width=\"" + fmt(st.width) + "\" fill-opacity=\"" +
-                         fmt(st.ca) + "\" stroke-opacity=\"" + fmt(st.CA) + "\"" + st.m.svg() + "/>");
+                         fmt(st.ca) + "\" stroke-opacity=\"" + fmt(st.CA) + "\"" + (stroke ? st.dash : Str{}) + st.m.svg() + "/>");
                 path.clear();
             }
         }
@@ -1191,7 +1413,7 @@ static void appearances(Paint &painter, const Sheet &sheet) {
             continue;
         auto form = it->second;
         charge(painter.budget, form.dict.size());
-        if (fieldOf(form.dict, "/Subtype") != "/Form")
+        if (form.stream.empty() || fieldOf(form.dict, "/Subtype") != "/Form")
             continue;
         auto rect = values(array(read(fieldOf(annotation, "/Rect"))));
         auto box = values(array(read(fieldOf(form.dict, "/BBox"))));

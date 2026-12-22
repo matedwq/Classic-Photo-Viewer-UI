@@ -269,6 +269,59 @@ void textRegion(B data,Bitmap& target,const Dictionary& dict,Budget& budget){
         }
     }
 }
+// T.88 6.6 and 6.7. Arithmetic pattern dictionaries and halftone grids.
+// Adjacent gray planes share arithmetic state and adaptive probabilities.
+struct Patterns {
+    U w, h, count;
+    Bitmap atlas;
+};
+Patterns patterns(B data,Budget& budget){
+    Cursor r{data};
+    U flags=r.word(1),w=r.word(1),h=r.word(1),last=r.word(4);
+    check(flags<8 && !(flags&1) && w && w<=128 && h && last<4096 && w*(last+1)<=65536);
+    budget.charge(size_t(w)*h*(last+1));
+    Bitmap atlas(w*(last+1),h);
+    const byte offsets[]={byte(0-w),0,253,255,2,254,254,254};
+    Cursor positions{offsets};
+    Template model(positions,flags>>1);
+    Arithmetic code(data.subspan(r.pos));
+    model.decode(atlas,code);
+    return {w,h,last+1,std::move(atlas)};
+}
+void halftone(B data,Bitmap& region,const Patterns& tiles,Budget& budget){
+    Cursor r{data};
+    U flags=r.word(1),gw=r.word(4),gh=r.word(4);
+    int64_t gx=int32_t(r.word(4)),gy=int32_t(r.word(4));
+    int64_t rx=r.word(),ry=r.word();
+    U type=(flags>>1)&3,op=(flags>>4)&7;
+    check(!(flags&9) && op<=4 && gw && gh && gw<=65536 && gh<=65536);
+    U depth=std::bit_width(tiles.count-1);
+    size_t cells=size_t(gw)*gh;
+    check(cells<=4u<<20 && depth);
+    budget.charge(cells*(depth+tiles.w*tiles.h));
+    const byte offsets[]={byte(type<=1?3:2),255,253,255,2,254,254,254};
+    Cursor positions{offsets};
+    Template model(positions,type);
+    Arithmetic code(data.subspan(r.pos));
+    Bitmap plane(gw,gh);
+    std::vector<U> gray(cells);
+    for(U bit=0;bit<depth;++bit){
+        model.decode(plane,code);
+        for(size_t i=0;i<cells;++i)
+            gray[i]=(gray[i]<<1)|((gray[i]&1)^plane.bits[i]);
+    }
+    if(flags&128)std::fill(region.bits.begin(),region.bits.end(),1);
+    Bitmap tile(tiles.w,tiles.h);
+    for(U y=0;y<gh;++y)for(U x=0;x<gw;++x){
+        U index=gray[size_t(y)*gw+x];
+        check(index<tiles.count);
+        int64_t left=(gx+y*ry+x*rx)>>8,top=(gy+y*rx-x*ry)>>8;
+        if(left>=region.w || top>=region.h || left+tiles.w<=0 || top+tiles.h<=0)continue;
+        for(U j=0;j<tiles.h;++j)
+            std::memcpy(tile.bits.data()+j*tiles.w,tiles.atlas.bits.data()+size_t(j)*tiles.atlas.w+index*tiles.w,tiles.w);
+        region.paint(tile,left,top,op);
+    }
+}
 struct Segment {
     U number,type,page,size;
     std::vector<U> refs;
@@ -277,9 +330,10 @@ struct Segment {
 struct Page {
     U id,w,h,options;
 };
-Scene document(B b){
-    Cursor r{b,8};
-    U flags=r.word(1);
+Scene document(B b,bool embedded=false){
+    // PDF contains sequential segments without a standalone header.
+    Cursor r{b,embedded?0u:8u};
+    U flags=embedded?3:r.word(1);
     check(flags<=3);
     bool sequential=flags&1;
     U count=flags&2?0:r.word(4);
@@ -324,6 +378,7 @@ Scene document(B b){
         Bitmap canvas(p.w,p.h,p.options&4);
         Budget budget;
         std::map<U,Dictionary> dicts;
+        std::map<U,Patterns> grids;
         std::map<U,Bitmap> buffers;
         bool painted=false;
         for(auto& seg:list){
@@ -343,7 +398,12 @@ Scene document(B b){
                 dicts.emplace(seg.number,symbols(data,std::move(dict),budget));
                 continue;
             }
-            check(t==36||t==38||t==39||t==4||t==6||t==7||t==40||t==42||t==43);
+            if(t==16){
+                check(grids.emplace(seg.number,patterns(data,budget)).second);
+                continue;
+            }
+            bool grid=t==20||t==22||t==23;
+            check(grid||t==36||t==38||t==39||t==4||t==6||t==7||t==40||t==42||t==43);
             check(data.size()>=18);
             U w=be(data,0),h=be(data,4);
             check(w && h && w<=65536 && h<=65536);
@@ -356,7 +416,10 @@ Scene document(B b){
             std::optional<Bitmap> tile;
             if(!direct)tile.emplace(w,h);
             Bitmap &region=direct?canvas:*tile;
-            if(t>=40){
+            if(grid){
+                check(seg.refs.size()==1 && grids.contains(seg.refs.front()));
+                halftone(data.subspan(17),region,grids.at(seg.refs.front()),budget);
+            }else if(t>=40){
                 Cursor r{data,17};
                 U flags=r.word(1);
                 check(flags<=3 && seg.refs.size()<=1);

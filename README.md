@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.4.7
+# Classic Photo Viewer UI 0.5.0
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,13 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.5.0
+
+- PDF and PDF-based AI use embedded horizontal CID CFF outlines, font dictionary selection, CID widths and TrueType glyph maps. Embedded sequential JBIG2 scans can use shared dictionaries, arithmetic pattern dictionaries and regular halftone grids. Repeated one-bit stencils share a single raster. Additional indexed LZW images, row predictors, gray soft masks, dashed strokes, clipped RGB axial gradients and compressed streams work in the viewer and Explorer thumbnails.
+- Compact rectangular clips preserve subpixel edges on dense pages. During zoom, the viewer reuses the cached scale covering the largest part of the requested region. SVG groups composite opacity once. XPS supports solid opacity masks and XML character references in embedded text. EPS supports rectangular clipping and constant opacity. Monochrome DjVu thumbnails accumulate text coverage in scan order.
+- ClassicPhotoDiagnostic reports the scene indexing or drawing stage and indexed page count without copying file names or page contents. This remains a first-image and thumbnail check.
+- Documents are passive previews. Custom character maps, missing fonts, some blends, overprint, filters and executable PostScript procedures can still differ from the authoring application. The renderer retains limits on work, nesting and memory.
 
 ### Changes in 0.4.7
 

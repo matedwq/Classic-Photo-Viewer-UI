@@ -449,6 +449,27 @@ static Image render(const Layer &l, U edge) {
         }
         return im;
     }
+    // Sum a monochrome text mask in scan order. Only one row of
+    // coverage counts is needed. Include the short right and bottom cells.
+    if (palette.colors.empty() && !paper.width && !ink.width) {
+        std::vector<U> counts(w);
+        for (U y=0; y<h; ++y) {
+            auto endY = std::min(l.h,(y+1)*scale);
+            std::fill(counts.begin(),counts.end(),0u);
+            for (U j=y*scale; j<endY; ++j) {
+                auto row = target.mask.data() + size_t(l.h-j-1)*l.w;
+                for (U x=0; x<w; ++x)
+                    counts[x] += std::accumulate(row+x*scale,row+std::min(l.w,(x+1)*scale),0u);
+            }
+            for (U x=0; x<w; ++x) {
+                U n = (endY-y*scale)*std::min(scale,l.w-x*scale);
+                auto v = uint8_t((uint64_t(n-counts[x])*255+n/2)/n);
+                auto dst = im.pixels.data() + (size_t(y)*w+x)*4;
+                dst[0] = dst[1] = dst[2] = v;
+            }
+        }
+        return im;
+    }
     Plane bg(paper, w, h), fg(ink, w, h);
     for (U y = 0; y < h; y++)
         for (U x = 0; x < w; x++) {
