@@ -185,6 +185,54 @@ struct Decoder {
         else engine.firstAC(block,p.ac,start,end,low,acCondition[p.ac]);
     }
     unsigned scans=0;
+    // ISO 18477-9. Collect one ordered APP11 box instance. A missing or
+    // unsupported enhancement must leave the backwards-compatible base usable.
+    bool xt=false;
+    unsigned alphaMode=0,matte[3]{};
+    unsigned alphaSize=0,alphaId=0,sequence=1;
+    std::vector<Byte> alpha;
+    void extension(View p){
+        if(p.size()<16||p[0]!='J'||p[1]!='P'||expectedWidth||blp||!sensor.empty())return;
+        auto word=[&](unsigned i){return unsigned(256*p[i]+p[i+1]);};
+        auto longword=[&](unsigned i){return (word(i)<<16)|word(i+2);};
+        unsigned id=word(2),index=longword(4),len=longword(8),type=longword(12);
+        if(type==0x66747970&&index==1&&len>=16&&p.size()==len+8ull&&longword(16)==0x6a707874)
+            xt=true;
+        if(!xt)return;
+        if(type==0x41535043&&index==1&&p.size()>=34&&longword(16)==18&&longword(20)==0x414d554c)
+        {
+            alphaMode=p[24]>>4;
+            for(unsigned i=0;i<3;++i)matte[2-i]=word(26+2*i);
+        }
+        if(type!=0x414c4641||len<=8||len>32u*1024*1024||index!=sequence)return;
+        if(index==1){alphaSize=len-8;alphaId=id;}
+        if(len-8!=alphaSize||id!=alphaId||p.size()-16>alphaSize-alpha.size())return;
+        alpha.insert(alpha.end(),p.begin()+16,p.end());
+        ++sequence;
+    }
+    Image composite(Image image){
+        if(alphaMode<1||alphaMode>3||alphaSize!=alpha.size()||alphaSize<4||alpha[0]!=255||alpha[1]!=216||partial)
+            return image;
+        try{
+            Decoder mask(alpha,denominator);
+            mask.expectedWidth=width;mask.expectedHeight=height;
+            auto plane=mask.run();
+            if(mask.ncomp==1&&plane.width==image.width&&plane.height==image.height)
+                for(std::size_t i=0;i<image.pixels.size();i+=4){
+                    auto p=image.pixels.data()+i;
+                    int a=p[3]=plane.pixels[i];
+                    if(alphaMode==1)continue;
+                    // Convert associated SDR codes to straight BGRA. For
+                    // mode 3 remove the declared matte before division.
+                    for(unsigned j=0;j<3;++j){
+                        int bg=alphaMode==3?int(std::min(255u,matte[j])):0;
+                        int value=int(p[j])*255-bg*(255-a);
+                        p[j]=a?Byte(std::clamp((value+a/2)/a,0,255)):0;
+                    }
+                }
+        }catch(const std::runtime_error&){}
+        return image;
+    }
     unsigned denominator=1,expectedWidth=0,expectedHeight=0;
     bool blp=false;
     JpegZeroBased zeroBased=JpegZeroBased::YCbCr;
@@ -857,6 +905,7 @@ struct Decoder {
                     else sequentialScan(p);
                     emptyDht=false;
                     break;
+                case 0xeb:extension(p);break;
                 case 0xe0:
                     if(p.size()>=4&&p[0]=='A'&&p[1]=='V'&&p[2]=='I'&&p[3]=='1')avi1=true;
                     if(p.size()>=5&&p[0]=='J'&&p[1]=='F'&&p[2]=='I'&&p[3]=='F'&&p[4]==0)jfif=true;
@@ -909,14 +958,15 @@ Image decode_blp_jpeg(std::span<const std::uint8_t> bytes,unsigned width,unsigne
 }
 Image decode_jpeg(std::span<const std::uint8_t> bytes){
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
-    return Decoder(bytes).run();
+    Decoder decoder(bytes);
+    return decoder.composite(decoder.run());
 }
 JpegDisplay decode_jpeg_for_display(std::span<const std::uint8_t> bytes,unsigned denominator){
     if(denominator!=1&&denominator!=2&&denominator!=4&&denominator!=8)
         fail("JPEG reduced denominator");
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
     Decoder decoder(bytes,denominator);
-    return {decoder.displayImage(),decoder.partial,decoder.denominator};
+    return {decoder.composite(decoder.displayImage()),decoder.partial,decoder.denominator};
 }
 Image decode_bmp_jpeg(View bytes,unsigned width,unsigned height){
     if(bytes.size()>budget||!width||!height)fail("BMP JPEG extent");
@@ -930,7 +980,7 @@ Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominat
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
     Decoder decoder(bytes,denominator);
     decoder.zeroBased=layout;
-    return decoder.run();
+    return decoder.composite(decoder.run());
 }
 Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
                        unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub,bool studio){

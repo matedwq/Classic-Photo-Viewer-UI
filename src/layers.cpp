@@ -10,6 +10,16 @@ Blend blend(Str s) {
                         "luminosity", "plus",        "minus",      "divide"};
     if (s.starts_with("svg:"))
         s.remove_prefix(4);
+    if (s == "lbrn" || s == "linear-burn" || s == "linear_burn") return Blend::linearBurn;
+    if (s == "lLit" || s == "linear-light" || s == "linear_light") return Blend::linearLight;
+    if (s == "pLit" || s == "pin-light" || s == "pin_light") return Blend::pinLight;
+    if (s == "vLit" || s == "vivid-light" || s == "vivid_light") return Blend::vividLight;
+    if (s == "hMix" || s == "hard-mix" || s == "hard_mix") return Blend::hardMix;
+    if (s == "linear_dodge" || s == "addition") return Blend::add;
+    if (s == "color_dodge" || s == "dodge") return Blend::dodge;
+    if (s == "color_burn" || s == "burn") return Blend::burn;
+    if (s == "hard_light") return Blend::hard;
+    if (s == "soft_light_svg") return Blend::soft;
     if (s == "pass" || s == "normal")
         return Blend::normal;
     for (unsigned i = 0; i < std::size(names); ++i)
@@ -36,6 +46,16 @@ static int channel(int a, int b, Blend m) {
         return !a ? 0 : b == 255 ? 255 : std::min(255, 255 * a / (255 - b));
     case Blend::burn:
         return a == 255 ? 255 : !b ? 0 : 255 - std::min(255, (255 - a) * 255 / b);
+    case Blend::linearBurn:
+        return std::max(0,a+b-255);
+    case Blend::linearLight:
+        return std::clamp(a+2*b-255,0,255);
+    case Blend::pinLight:
+        return b<128?std::min(a,2*b):std::max(a,2*b-255);
+    case Blend::vividLight:
+        return b<128?channel(a,2*b,Blend::burn):channel(a,2*b-255,Blend::dodge);
+    case Blend::hardMix:
+        return channel(a,b,Blend::vividLight)>=128?255:0;
     case Blend::soft: {
         double x = a / 255., z = b / 255.;
         double f = x < .25 ? ((16 * x - 12) * x + 4) * x : std::sqrt(x);
@@ -124,7 +144,8 @@ void Canvas::place(const Image &src, int left, int top, unsigned opacity, Blend 
 bool signature(B b) noexcept {
     if (b.size() < 8)
         return false;
-    return (match(b, Str("\0\xffKA", 4)) && b.size() >= 16 && match(b.subspan(8), "nsrP#Inf")) ||
+    return match(b,"CPT9FILE") || (b.size()>=12 && match(b,"RIFF") && match(b.subspan(8),"CDR")) ||
+           (match(b, Str("\0\xffKA", 4)) && b.size() >= 16 && match(b.subspan(8), "nsrP#Inf")) ||
            match(b, "gimp xcf ") || match(b, "PDN3") || match(b, "CSFCHUNK") ||
            match(b, "Paint Shop Pro Image File") ||
            (b.size() >= 128 && b[4] == 224 && b[5] == 165 && le(b, 0) == b.size());

@@ -100,13 +100,12 @@ void decode(B b, Output &o) {
     check(header.size() == 24);
     U w = be(header, 8, 2), h = be(header, 10, 2), sliceHeight = be(header, 14, 2);
     U c = header[16], bw = header[19], fq = header[20] >> 4, dx = header[22] >> 4, dy = header[22] & 15;
-    check(!be(header, 12, 2) && sliceHeight && (c == 1 || c == 3) && header[17] == 4 && header[18] == 8 && bw == 20 &&
-          fq == 8 && !header[21] && header[23] == 64 && dx >= 1 && dx <= 5 && dy <= 2 && dy <= dx &&
+    check(!be(header, 12, 2) && sliceHeight && (c == 1 || c == 3) && header[17] == 4 && header[18] == 8 && ((bw == 20 && fq == 8) || (bw >= 8 && bw <= 16 && !fq)) && !header[21] && header[23] == 64 && dx >= 1 && dx <= 5 && dy <= 2 && dy <= dx &&
           cdt.size() == 2 * c && wgt.size() == 2 * c * (1 + dx + 2 * dy));
     U depth = cdt[0];
     for (U i = 0; i < c; i++)
         check(cdt[2 * i] == depth && cdt[2 * i + 1] == 17);
-    check(depth >= 8 && depth <= 12 && w && h && w <= 16384 && h <= 16384 && size_t(w) * h <= 16u * 1024 * 1024 &&
+    check(depth >= 8 && depth <= 16 && depth <= bw && w && h && w <= 16384 && h <= 16384 && size_t(w) * h <= 16u * 1024 * 1024 &&
           !(w % (1u << dx)) && !(h % (1u << dy)));
     if (!o.init("JPEG XS", w, h))
         return;
@@ -168,7 +167,9 @@ void decode(B b, Output &o) {
     auto code = [&](U i, size_t p) {
         int v = planes[i][p];
         U max = (1u << depth) - 1;
-        return scale(U(std::clamp((v + (1 << (bw - 1)) + (1 << (bw - depth - 1))) >> (bw - depth), 0, int(max))), max);
+        const unsigned shift=bw-depth;
+        int rounded=v+(1<<(bw-1))+(shift?(1<<(shift-1)):0);
+        return scale(U(std::clamp(rounded>>shift,0,int(max))),max);
     };
     for (U y=0; y<h; ++y) {
         auto dst=rows.line(y);

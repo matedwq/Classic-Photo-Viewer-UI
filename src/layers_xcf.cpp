@@ -383,6 +383,11 @@ struct Header {
             case 45:
                 mode = Blend::soft;
                 break;
+            case 48: mode = Blend::vividLight; break;
+            case 49: mode = Blend::pinLight; break;
+            case 50: mode = Blend::linearLight; break;
+            case 51: mode = Blend::hardMix; break;
+            case 53: mode = Blend::linearBurn; break;
             case 52:
                 mode = Blend::exclusion;
                 break;

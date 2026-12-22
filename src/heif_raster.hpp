@@ -6,7 +6,7 @@ struct HeifGrid {
     unsigned rows{},columns{},width{},height{};
 };
 // Version 0 grid payload, 16/32-bit output size; no trailing data.
-HeifGrid parse_heif_grid(std::span<const std::uint8_t> payload);
+HeifGrid parse_heif_grid(std::span<const std::uint8_t> payload,bool overview=false);
 // Equal-sized tiles in row-major dimg order; crop right/bottom edge tiles.
 // All images use straight top-down BGRA, including alpha.
 Image compose_heif_grid(const HeifGrid& grid,std::span<const Image> tiles);

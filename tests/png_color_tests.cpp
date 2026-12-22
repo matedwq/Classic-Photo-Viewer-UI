@@ -1,3 +1,5 @@
+#include "professional.hpp"
+#include <cmath>
 #include "png.hpp"
 #include "image_decode.hpp"
 #include "deflate.hpp"
@@ -59,7 +61,25 @@ Bytes fixture(Case c,bool trns=false,unsigned fault=0,bool adam=false,unsigned w
     auto z=cpv::deflate::encode_zlib(raw);chunk(b,"IDAT",z);chunk(b,"IEND",{});return b;
 }
 void reject(const Bytes& b){try{(void)cpv::decode_png(b);}catch(const std::runtime_error&){return;}throw std::runtime_error("invalid PNG accepted");}
+void hdr(){
+    for(unsigned transfer:{8,16,18}){
+        Bytes b{137,80,78,71,13,10,26,10};
+        chunk(b,"IHDR",Bytes{0,0,0,2,0,0,0,1,16,6,0,0,0});
+        chunk(b,"cICP",Bytes{9,std::uint8_t(transfer),0,1});
+        Bytes raw{0,128,0,128,0,128,0,128,1,128,1,128,1,128,1,255,255};
+        chunk(b,"IDAT",cpv::deflate::encode_zlib(raw));
+        chunk(b,"IEND",{});
+        require(cpv::hdr_signature(b),"cICP detection");
+        std::vector<float> values;
+        auto frame=cpv::decode_hdr(b,{0,1,false,&values});
+        require(values.size()==8&&values[4]>values[0]&&values[3]==32769.f/65535.f,"16 bit precision");
+        float expected=transfer==8?.5f:transfer==16?1.153f:.634f;
+        require(std::abs(values[0]-expected)<.002f,"cICP reference luminance");
+        require(cpv::decode_hdr(b,{}).pixels==cpv::decode_png(b).pixels&&frame.pixels[3]==128,"PNG display consistency");
+    }
+}
 int main(int argc,char** argv){try{
+    hdr();
     require(argc<=2,"usage: png_color_tests [export-directory]");
     if(argc==2)std::filesystem::create_directories(argv[1]);
     unsigned count=0,rejected=0,adamCount=0;

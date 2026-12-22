@@ -102,6 +102,9 @@ struct Archive {
     Str format() {
         if (entries.contains("mimetype") && entries.at("mimetype").size) {
             auto mime = get("mimetype", 128);
+            if (text(mime) == "application/x-vnd.corel.draw.document+zip" ||
+                text(mime) == "application/x-vnd.corel.zcf.draw.document+zip")
+                return "CDR";
             if (text(mime) == "image/openraster")
                 return "ORA";
             if (text(mime) == "application/x-krita")

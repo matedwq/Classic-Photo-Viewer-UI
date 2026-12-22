@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.5.9')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.6.2')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,13 +689,13 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Open TinyVG, 8-bit Autodesk FLI/FLC and supported Amiga IFF ANIM with native Explorer thumbnails.'
-        'Zoom WMF, EMF and TinyVG with background redraw. Improve SVG and SVGZ effects, masks, gradients and animation, plus EPS and Illustrator page bounds.'
-        'Read text keyframes in Lottie, dotLottie and TGS. Reuse ANI cursors and improve MNG composition, BPG playback and FLIF thumbnail memory use.'
+        'Render high precision PNG with ICC or cICP, including PQ and HLG. Use supported HEIC and JPEG gain maps on explicit HDR requests.'
+        'Open tiled Corel PHOTO-PAINT CPT9 composites and CorelDRAW page previews. Generate Explorer thumbnails for both formats.'
+        'Expand layer blending, wide-gamut EXR, Cineon packing, JPEG XT transparency, JPEG XS sample depths and JPEG 2000 precinct ordering.'
         'Use Page Up and Page Down for document pages. Previous, Next and the left and right arrows cycle through supported files.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
-        'Profile limits apply. Predictive BPG can show a poster. Interlaced and animated FLIF remain unsupported. Complex vector effects, fonts and print graphics may differ.'
+        'Profile limits apply. CLIP, Affinity and CDR rely on saved previews. JPEG XT uses the SDR base. Legacy Apple gain headroom is estimated. JPEG AI is not included.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')
         $qualificationText
         ('Source commit: '+$commit)

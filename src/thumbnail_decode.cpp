@@ -441,10 +441,15 @@ std::uint32_t heif_thumbnail(std::span<const std::uint8_t> bytes,const HeifTyped
     const auto* master=typed.graph.items.find(primary);
     if(!master)invalid("Thumbnail HEIF primary");
     const auto main=select_heif_image_properties(typed,primary,master->type==fourcc('g','r','i','d')||master->type==fourcc('i','o','v','l'));
-    (void)geometry(main.spatial->width,main.spatial->height,limits.jpeg_coded_pixels,limits);
+    // A large grid may have its own small, independently bounded thmb.
+    // Only allow its metadata here. Never admit the giant master itself.
+    const auto cap=master->type==fourcc('g','r','i','d')&&limits.jpeg_coded_pixels==ThumbnailLimits{}.jpeg_coded_pixels
+        ?limits.decode_work_pixels:limits.jpeg_coded_pixels;
+    (void)geometry(main.spatial->width,main.spatial->height,cap,limits);
 
     const bool master_alpha=select_heif_alpha(typed,primary,bytes)!=0;
     U selected_pixels=U(main.spatial->width)*main.spatial->height;std::uint32_t selected=primary;
+    const bool huge=selected_pixels>limits.jpeg_coded_pixels;
     const bool oversized=selected_pixels>limits.source_pixels;
     std::uint32_t fallback=primary;
     unsigned fallback_edge=0;
@@ -460,14 +465,20 @@ std::uint32_t heif_thumbnail(std::span<const std::uint8_t> bytes,const HeifTyped
             if(count>=selected_pixels)continue;
             const auto alpha=select_heif_alpha(typed,id);
             if((alpha!=0)!=master_alpha)continue;
-            const auto display=transformed_size(main);
+            auto display=*main.spatial;
+            if(!huge)display=transformed_size(main);
+            else for(auto v:main.transforms){
+                if(auto r=std::get_if<HeifRotation>(v)){
+                    if(r->quarter_turns_ccw&1)std::swap(display.width,display.height);
+                }else if(!std::holds_alternative<HeifMirror>(*v))unsupported("HEIF preview crop");
+            }
             const auto size=transformed_size(props);
             // Explorer requests a maximum size. If the primary exceeds
             // the shell budget, keep the largest near-size preview as a
             // fallback (e.g. a 416px iPhone preview for a 512px request).
             const auto span=std::max(size.width,size.height);
             const bool smaller=span<edge;
-            if(smaller&&(!oversized||span<=fallback_edge||4*span<3*edge))continue;
+            if(smaller&&(!oversized||span<=fallback_edge||(huge?2*span<edge:4*span<3*edge)))continue;
             if(!suitable(size.width,size.height,1,display.width,display.height,1,std::min(edge,span))){
                 // Chroma-aligned camera previews can round by two pixels (four for 4:2:2).
                 const auto a=U(size.width)*display.height,b=U(size.height)*display.width;
@@ -495,6 +506,8 @@ std::uint32_t heif_thumbnail(std::span<const std::uint8_t> bytes,const HeifTyped
             else{selected=id;selected_pixels=count;}
         }catch(const std::runtime_error&){ /* Ignore an unusable optional preview. */ }
     }
+    if(selected==primary&&fallback==primary&&selected_pixels>limits.jpeg_coded_pixels)
+        budget("HEIF master without bounded preview");
     return selected==primary?fallback:selected;
 }
 // Large opaque phone photos without a linked preview. Keep the normal

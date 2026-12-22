@@ -1048,8 +1048,8 @@
   },
   "4dd7209010986a50b1049e54de47ae2188faef6d548213a9799e11fae1a317c6": {
     "result": [
-      "!HEIF raster dimensions/budget",
-      "!Thumbnail source geometry budget"
+      "base 6120x8160",
+      "HEIF:heif-thumbnail-item"
     ]
   },
   "4ee64930d06376b793afac901cd5e808cbc666fed3ecc27fb9ac846c05c1edd6": {

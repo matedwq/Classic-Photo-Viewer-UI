@@ -94,7 +94,7 @@ struct Display {
     Display(Image &image, ProfessionalView settings) : view(settings), origin(image.pixels.data()) {
         require(view.exposure >= 1.f / 256 && view.exposure <= 256);
         if (view.linear) {
-            require(image.pixels.size() <= 64u * 1024 * 1024, "Linear HDR buffer budget");
+            require(image.pixels.size() <= 4ull * 50 * 1024 * 1024, "Linear HDR buffer budget");
             view.linear->resize(image.pixels.size());
         }
     }

@@ -1,6 +1,7 @@
 #include "professional_internal.hpp"
 #include <charconv>
 #include "jpeg.hpp"
+#include "heif_alpha.hpp"
 #include "heif_icc.hpp"
 namespace cpv::pro {
 Byte srgb(float v) {
@@ -285,6 +286,108 @@ B app(B b,unsigned tag,Str prefix) {
     }
     return {};
 }
+Gain parseGain(Gain g,B iso,B xmp){
+    if(!iso.empty()){
+        Reader r{iso};
+        require(r.u16()==0);
+        r.u16();
+        unsigned flags=r.byte();
+        require(!(flags&63));
+        // A scalar gain commutes with a primary transform. Separate
+        // channel gains need an explicit base-space declaration.
+        require(!(flags&128) || (flags&64));
+        auto rational=[&](bool sign){
+            unsigned a=r.u32(),d=r.u32();
+            require(d!=0);
+            return float((sign?double(std::bit_cast<std::int32_t>(a)):double(a))/d);
+        };
+        float base=rational(false),alt=rational(false);
+        require(base==0 && alt>0 && alt<=16);
+        for (unsigned i=0;i<3;++i) {
+            if(i && !(flags&128)){g.channels[i]=g.channels[0];continue;}
+            auto& c=g.channels[i];
+            c={rational(true),rational(true),rational(false),rational(true),rational(true)};
+            require(c.lo>=-16 && c.hi<=16 && c.lo<=c.hi && c.gamma>0 && c.gamma<=16 &&
+                    std::abs(c.base)<=1 && std::abs(c.alternate)<=1);
+        }
+    }else{
+        require(!xmp.empty());
+        Str xml(reinterpret_cast<const char*>(xmp.data()),xmp.size());
+        if(xml.find("http://ns.adobe.com/hdr-gain-map/1.0/")!=Str::npos){
+            // Adobe XMP supports both scalar attributes and RGB sequences.
+            auto field=[&](Str name){
+                std::string key="hdrgm:"+std::string(name);
+                auto at=xml.find(key);
+                if(at==Str::npos)return Str{};
+                auto v=xml.substr(at+key.size());
+                if(v.starts_with('>')){
+                    auto end=v.find("</"+key+">");
+                    require(end!=Str::npos);
+                    return v.substr(1,end-1);
+                }
+                require(v.starts_with("=\"")||v.starts_with("='"));
+                auto end=v.find(v[1],2);
+                require(end!=Str::npos);
+                return v.substr(2,end-2);
+            };
+            auto base=field("BaseRenditionIsHDR");
+            require(base.empty()||base=="False"||base=="false");
+            auto read=[&](Str name,float def,float Gain::Channel::*slot){
+                Str v=field(name);
+                bool sequence=v.find("<rdf:Seq>")!=Str::npos;
+                for(auto& c:g.channels){
+                    c.*slot=def;
+                    if(!sequence&&v.empty())continue;
+                    if(sequence){
+                        auto li=v.find("<rdf:li>");
+                        require(li!=Str::npos);
+                        v.remove_prefix(li+8);
+                    }
+                    auto end=v.data()+v.size();
+                    auto n=std::from_chars(v.data(),end,c.*slot);
+                    require(n.ec==std::errc{}&&std::isfinite(c.*slot));
+                    if(sequence){
+                        v.remove_prefix(n.ptr-v.data());
+                        require(v.starts_with("</rdf:li>"));
+                    }else require(n.ptr==end);
+                }
+            };
+            read("GainMapMin",0,&Gain::Channel::lo);
+            read("GainMapMax",1,&Gain::Channel::hi);
+            read("Gamma",1,&Gain::Channel::gamma);
+            read("OffsetSDR",1.f/64,&Gain::Channel::base);
+            read("OffsetHDR",1.f/64,&Gain::Channel::alternate);
+            for(auto c:g.channels)require(c.lo>=-16&&c.lo<=c.hi&&c.hi<=16&&c.gamma>0&&c.gamma<=16&&
+                c.base>=0&&c.base<=1&&c.alternate>=0&&c.alternate<=1);
+            return g;
+        }
+        require(xml.find("urn:com:apple:photo:2020:aux:hdrgainmap")!=Str::npos);
+        constexpr Str key="<HDRGainMap:HDRGainMapHeadroom>";
+        auto at=xml.find(key);
+        // Apple stores headroom in stops. Older version 1 XMP has no
+        // explicit value. Use the conventional three-stop rendering.
+        if(at==Str::npos){
+            require(xml.find("<HDRGainMap:HDRGainMapVersion>65536</")!=Str::npos);
+            for(auto& c:g.channels)c.hi=3;
+            return g;
+        }
+        float headroom=0;
+        auto end=xml.data()+xml.size();
+        auto parsed=std::from_chars(xml.data()+at+key.size(),end,headroom);
+        require(parsed.ec==std::errc{} && parsed.ptr<end && *parsed.ptr=='<' && headroom>0 && headroom<=16);
+        for(auto& c:g.channels)c.hi=headroom;
+    }
+    return g;
+}
+Gain phoneGain(B b,Image* gain,unsigned* maximum){
+    B iso,xmp;
+    require(heif_gain(b,gain,maximum,iso,xmp));
+    Gain g;
+    if(!iso.empty()||!xmp.empty())return parseGain(g,iso,xmp);
+    // Apple v1 files without headroom use a three-stop estimate.
+    for(auto& c:g.channels)c.hi=3;
+    return g;
+}
 Gain gainMetadata(B b) {
     Gain g;
     auto mp=app(b,0xffe2,Str("MPF\0",4));
@@ -310,56 +413,22 @@ Gain gainMetadata(B b) {
         g.icc=icc.subspan(2);
     }
     auto iso=app(g.data,0xffe2,Str("urn:iso:std:iso:ts:21496:-1\0",28));
-    if(!iso.empty()){
-        Reader r{iso};
-        require(r.u16()==0);
-        r.u16();
-        unsigned flags=r.byte();
-        require(!(flags&63));
-        // A scalar gain commutes with a primary transform. Separate
-        // channel gains need an explicit base-space declaration.
-        require(!(flags&128) || (flags&64));
-        auto rational=[&](bool sign){
-            unsigned a=r.u32(),d=r.u32();
-            require(d!=0);
-            return float((sign?double(std::bit_cast<std::int32_t>(a)):double(a))/d);
-        };
-        float base=rational(false),alt=rational(false);
-        require(base==0 && alt>0 && alt<=16);
-        for (unsigned i=0;i<3;++i) {
-            if(i && !(flags&128)){g.channels[i]=g.channels[0];continue;}
-            auto& c=g.channels[i];
-            c={rational(true),rational(true),rational(false),rational(true),rational(true)};
-            require(c.lo>=-16 && c.hi<=16 && c.lo<=c.hi && c.gamma>0 && c.gamma<=16 &&
-                    std::abs(c.base)<=1 && std::abs(c.alternate)<=1);
-        }
-    }else{
-        auto xmp=app(g.data,0xffe1,Str("http://ns.adobe.com/xap/1.0/\0",29));
-        require(!xmp.empty());
-        Str xml(reinterpret_cast<const char*>(xmp.data()),xmp.size());
-        require(xml.find("urn:com:apple:photo:2020:aux:hdrgainmap")!=Str::npos);
-        constexpr Str key="<HDRGainMap:HDRGainMapHeadroom>";
-        auto at=xml.find(key);
-        // Apple stores headroom in stops. Older version 1 XMP has no
-        // explicit value. Use the conventional three-stop rendering.
-        if(at==Str::npos){
-            require(xml.find("<HDRGainMap:HDRGainMapVersion>65536</")!=Str::npos);
-            for(auto& c:g.channels)c.hi=3;
-            return g;
-        }
-        float headroom=0;
-        auto end=xml.data()+xml.size();
-        auto parsed=std::from_chars(xml.data()+at+key.size(),end,headroom);
-        require(parsed.ec==std::errc{} && parsed.ptr<end && *parsed.ptr=='<' && headroom>0 && headroom<=16);
-        for(auto& c:g.channels)c.hi=headroom;
-    }
-    return g;
+    auto xmp=iso.empty()?app(g.data,0xffe1,Str("http://ns.adobe.com/xap/1.0/\0",29)):B{};
+    return parseGain(g,iso,xmp);
 }
 Image gainImage(B b,ProfessionalView view) {
-    auto g=gainMetadata(b);
-    auto src=decode_jpeg(b);
+    require(!view.layer);
+    bool phone=!match(b,"\xff\xd8");
+    auto g=phone?Gain{}:gainMetadata(b);
+    bool base=false;
+    auto src=phone?decode_heif_image_primary(b,&base):decode_jpeg(b);
     if(!view.linear && !view.shoulder && view.exposure==1)return src;
-    auto gain=decode_jpeg(g.data);
+    Image gain;
+    unsigned maximum=255;
+    if(phone){
+        g=phoneGain(b,&gain,&maximum);
+        if(!maximum){phone=false;maximum=255;}
+    }else gain=decode_jpeg(g.data);
     require(gain.width<=src.width && gain.height<=src.height);
     // All source channels are consumed before writing the output pixel.
     Display display(src,view);
@@ -392,15 +461,22 @@ Image gainImage(B b,ProfessionalView view) {
             auto u=columns[x];
             auto p=src.pixels.data()+4*(Size(y)*src.width+x);
             float rgb[3]{};
+            float factor=1;
             for(unsigned c=0;c<3;++c){
                 auto line=[&](unsigned row){
-                    auto a=gain.pixels.data()+4*Size(row)*gain.width+2-c;
-                    return std::lerp(float(a[4*u.lo]),float(a[4*u.hi]),u.f);
+                    auto a=gain.pixels.data()+4*Size(row)*gain.width;
+                    auto code=[&](unsigned x){
+                        return phone?float(a[4*x]+256*a[4*x+1]):float(a[4*x+2-c]);
+                    };
+                    return std::lerp(code(u.lo),code(u.hi),u.f);
                 };
-                float t=std::lerp(line(v.lo),line(v.hi),v.f)/255;
                 auto k=g.channels[c];
-                if(k.gamma!=1)t=std::pow(t,1/k.gamma);
-                float value=(transfer[c][p[2-c]]+k.base)*std::exp2(std::lerp(k.lo,k.hi,t))-k.alternate;
+                if(!phone||!c){
+                    float t=std::lerp(line(v.lo),line(v.hi),v.f)/maximum;
+                    if(k.gamma!=1)t=std::pow(t,1/k.gamma);
+                    factor=std::exp2(std::lerp(k.lo,k.hi,t));
+                }
+                float value=(transfer[c][p[2-c]]+k.base)*factor-k.alternate;
                 for(unsigned j=0;j<3;++j)rgb[j]+=float(matrix[c][j])*value;
             }
             display.store(p,rgb[0],rgb[1],rgb[2]);
@@ -424,19 +500,29 @@ Image run(B b, ProfessionalInfo &info, bool render, unsigned edge) {
 } // namespace
 } // namespace cpv::pro
 namespace cpv {
+bool png_hdr_signature(ProfessionalBytes) noexcept;
+Image decode_png_hdr(ProfessionalBytes,const ProfessionalView&);
 bool hdr_signature(ProfessionalBytes b) noexcept {
+    if(!b.empty()&&b.front()==137)return png_hdr_signature(b);
+    if(b.size()>=12&&pro::match(b.subspan(4),"ftyp")){
+        auto prefix=pro::Str(reinterpret_cast<const char*>(b.data()),std::min<pro::Size>(b.size(),4u<<20));
+        if(prefix.substr(0,72).find("heic")==pro::Str::npos&&prefix.find("aux:hdrgainmap")==pro::Str::npos)return false;
+        try{(void)pro::phoneGain(b,nullptr,nullptr);return true;}catch(const std::exception&){return false;}
+    }
     if (pro::match(b,"\xff\xd8")) {
         try { (void)pro::gainMetadata(b); return true; }
         catch (const std::exception&) { return false; }
     }
     return pro::match(b, "\x80\x2a\x5f\xd7") || pro::match(b, "\xd7\x5f\x2a\x80") ||
            ((pro::match(b,"SDPX") || pro::match(b,"XPDS")) && b.size() >= 1664 &&
-            b[800] >= 50 && b[800] <= 52 && b[801] >= 1 && b[801] <= 3) ||
+            ((b[800] >= 50 && b[800] <= 52) || b[800]==6 || (b[800]>=1 && b[800]<=4)) && b[801] >= 1 && b[801] <= 3) ||
            pro::match(b, "\x76\x2f\x31\x01") || pro::match(b, "#?RADIANCE") || pro::match(b, "#?RGBE");
 }
 Image decode_hdr(ProfessionalBytes b, const ProfessionalView &view) {
+    if(!b.empty()&&b.front()==137)return decode_png_hdr(b,view);
     if(pro::match(b,"\xff\xd8"))return pro::gainImage(b,view);
     pro::require(hdr_signature(b));
+    if(b.size()>=12&&pro::match(b.subspan(4),"ftyp"))return pro::gainImage(b,view);
     ProfessionalInfo info;
     if (b[0] == '#')
         return pro::radiance(b, info, true, 0, view);

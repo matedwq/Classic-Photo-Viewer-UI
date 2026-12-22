@@ -148,6 +148,12 @@ struct Header {
                 if (close(0, .713f) && close(1, .293f) && close(2, .165f) && close(3, .83f) &&
                     close(4, .128f) && close(5, .044f))
                     gamut = 2;
+                if (close(6,.3127f) && close(7,.329f)) {
+                    if (close(0,.680f)&&close(1,.320f)&&close(2,.265f)&&close(3,.690f)&&close(4,.15f)&&close(5,.06f))
+                        gamut=3;
+                    if (close(0,.708f)&&close(1,.292f)&&close(2,.170f)&&close(3,.797f)&&close(4,.131f)&&close(5,.046f))
+                        gamut=4;
+                }
             } else if (key == "acesImageContainerFlag" && data.size() == 4 && dword(data, 0, true) == 1)
                 gamut = 1;
             else if (key == "dataWindow") {
@@ -208,6 +214,12 @@ struct Header {
             display.store(p, 1.705051f * r - .621792f * g - .083259f * b,
                           -.130257f * r + 1.140805f * g - .010548f * b,
                           -.024003f * r - .128969f * g + 1.152972f * b, a);
+        else if(gamut==3)
+            display.store(p,1.224940f*r-.224940f*g,-.042057f*r+1.042057f*g,
+                          -.019638f*r-.078636f*g+1.098274f*b,a);
+        else if(gamut==4)
+            display.store(p,1.660491f*r-.587641f*g-.072850f*b,-.124550f*r+1.132900f*g-.008350f*b,
+                          -.018151f*r-.100579f*g+1.118730f*b,a);
         else
             display.store(p, r, g, b, a);
     }
@@ -709,6 +721,8 @@ Image exr(B b, ProfessionalInfo &info, bool render, unsigned edge, ProfessionalV
             hdr.deep         ? "Deep samples"
             : hdr.gamut == 1 ? "ACES AP0"
             : hdr.gamut == 2 ? "ACEScg"
+            : hdr.gamut == 3 ? "Linear P3"
+            : hdr.gamut == 4 ? "Linear BT.2020"
             : hdr.subsampled ? "Y RY BY"
             : hdr.gray       ? "Single channel"
                              : "Linear RGB",

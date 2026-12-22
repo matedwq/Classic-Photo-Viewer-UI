@@ -1,5 +1,10 @@
 #include "pixel_ops.hpp"
 #include "png.hpp"
+#include "professional.hpp"
+#ifdef CPV_PIXEL_OPS
+#include "professional_internal.hpp"
+#include "heif_icc.hpp"
+#endif
 #include "deflate.hpp"
 #include <algorithm>
 #include <array>
@@ -55,7 +60,98 @@ unsigned png_display_height(View b){
     std::copy_n(header.data()+4,4,header.data()+8);
     return image_crc32(header)==be32(b,29)?be32(b,16):h;
 }
-static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false){
+#ifdef CPV_PIXEL_OPS
+// PNG cICP specifies full-range RGB. Apply the EOTF before primaries
+// conversion and keep alpha linear. Untagged PNG defaults to sRGB.
+static bool supportedCicp(View c){
+    if(c.size()!=4||c[2]!=0||c[3]!=1||(c[0]!=1&&c[0]!=9&&c[0]!=12))return false;
+    switch(c[1]){
+    case 1:case 8:case 13:case 14:case 15:case 16:case 18:return true;
+    default:return false;
+    }
+}
+bool png_hdr_signature(View b) noexcept{
+    if(b.size()<33||!has_png_signature(b)||b[25]==3)return false;
+    if(b[24]==16)return true;
+    for(std::size_t p=33;p+12<=b.size()&&p<4194304;){
+        auto n=be32(b,p),type=be32(b,p+4);
+        if(n>b.size()-p-12||type==0x49444154)return false;
+        if(type==0x63494350)return supportedCicp(b.subspan(p+8,n));
+        p+=12ull+n;
+    }
+    return false;
+}
+struct PngColor {
+    pro::Display display;
+    std::unique_ptr<MatrixIcc> profile;
+    unsigned primaries=1,transfer=13;
+    double range;
+    std::vector<double> table;
+    PngColor(Image& im,ProfessionalView view,unsigned maximum,View cicp,View iccp)
+        :display(im,view),range(maximum){
+        if(!cicp.empty()){
+            primaries=cicp[0];transfer=cicp[1];
+        }else if(!iccp.empty()){
+            auto i=std::find(iccp.begin(),iccp.end(),0)-iccp.begin();
+            if(i>0&&i<=79&&std::size_t(i+2)<iccp.size()&&!iccp[i+1]){
+                try{
+                    auto bytes=deflate::inflate_zlib_bounded(iccp.subspan(i+2),4u<<20);
+                    profile=std::make_unique<MatrixIcc>();
+                    read_matrix_icc(*profile,bytes,false);
+                    return;
+                }catch(const std::runtime_error&){profile.reset();}
+            }
+        }
+        if((transfer==16||transfer==18)&&!view.linear)display.view.shoulder=true;
+        if(im.pixels.size()/4>maximum){
+            table.resize(maximum+1);
+            for(unsigned i=0;i<=maximum;++i)table[i]=linear(i/range);
+        }
+    }
+    double linear(double v)const{
+        switch(transfer){
+        case 8:return v;
+        case 13:return v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);
+        case 16:{
+            double x=std::pow(v,32./2523);
+            return 10000*std::pow(std::max(0.,x-3424./4096)/(2413./128-2392./128*x),16384./2610);
+        }
+        case 18:return v<=.5?v*v/3:(std::exp((v-.55991073)/.17883277)+.28466892)/12;
+        default:return v<.081?v/4.5:std::pow((v+.099)/1.099,1/.45);
+        }
+    }
+    void store(std::uint8_t* out,unsigned r,unsigned g,unsigned b,unsigned alpha)const{
+        std::array<double,3> rgb{};
+        if(profile){
+            std::array<double,3> v{r/range,g/range,b/range};
+            if(profile->lut)rgb=profile->lookup(v);
+            else for(unsigned c=0;c<3;++c){
+                double x=v[c]*4096;
+                auto i=std::min(4095u,unsigned(x));
+                const auto& curve=profile->curves[c];
+                double t=std::lerp(curve[i],curve[i+1],x-i);
+                for(unsigned j=0;j<3;++j)rgb[j]+=profile->columns[c][j]*t;
+            }
+        }else{
+            auto value=[&](unsigned i){return table.empty()?linear(i/range):table[i];};
+            double x=value(r),y=value(g),z=value(b);
+            rgb={x,y,z};
+            if(primaries==9)rgb={1.660491*x-.587641*y-.072850*z,
+                -.124550*x+1.132900*y-.008350*z,-.018151*x-.100579*y+1.118730*z};
+            if(primaries==12)rgb={1.224940*x-.224940*y,-.042057*x+1.042057*y,
+                -.019638*x-.078636*y+1.098274*z};
+            if(transfer==16||transfer==18){
+                double nits=1;
+                if(transfer==18)nits=1000*std::pow(std::max(0.,.2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2]),.2);
+                for(auto& v:rgb)v*=nits/(display.view.linear?80.:203.);
+            }
+        }
+        display.store(out,float(rgb[0]),float(rgb[1]),float(rgb[2]),float(alpha/range));
+    }
+};
+#endif
+static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false,[[maybe_unused]] const ProfessionalView* view=nullptr){
+    View cicp,iccp;
     bool large=false;
     if(b.size()>pack::limit||!has_png_signature(b))bad();
     std::size_t p=8,w=0,h=0,channels=0,filterBpp=0;
@@ -124,6 +220,14 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             if(large&&(!display||interlace||recover||w>65536||h>65536))bad();
             filterBpp=(channels*depth+7)/8;
             header=true;break;
+        case 0x63494350u:
+#ifdef CPV_PIXEL_OPS
+            if(!idat&&color!=3&&supportedCicp(payload))cicp=payload;
+#endif
+            break;
+        case 0x69434350u:
+            if(!idat&&depth==16&&(color==2||color==6)&&n<=(4u<<20))iccp=payload;
+            break;
         case 0x504c5445u:
             if(palette||idat||(transparent&&earlyAlpha.empty()&&!(recover&&color==2))||color==0||color==4||!n||n>768||n%3)bad();
             entryCount=n/3;
@@ -202,6 +306,12 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
     auto scaleAxis=[&](std::size_t n){return unsigned(edge?std::max<std::size_t>(1,(n*edge+maxAxis/2)/maxAxis):n);};
     Image image{scaleAxis(w),scaleAxis(h),{}};
     image.pixels.resize(std::size_t(image.width)*image.height*4);
+    bool wide=false;
+#ifdef CPV_PIXEL_OPS
+    std::unique_ptr<PngColor> converter;
+    wide=view||!cicp.empty()||!iccp.empty();
+    if(wide)converter=std::make_unique<PngColor>(image,view?*view:ProfessionalView{},maximum,cicp,iccp);
+#endif
     std::size_t offset=0;
     auto scale=[&](unsigned v){return static_cast<std::uint8_t>((v*255u+maximum/2)/maximum);};
     for(unsigned i=0;i<passCount;++i){
@@ -235,7 +345,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             return (unsigned(current[bit/8])>>(8-depth-bit%8))&maximum;
         };
 
-        if(color==6&&depth==8&&!interlace){
+        if(color==6&&depth==8&&!wide&&!interlace){
             auto dst=edge?line.data():image.pixels.data()+row*y;
 #ifdef CPV_PIXEL_OPS
             pixel_ops::convert(current.data(),dst,w,pixel_ops::Op::swap_rb);
@@ -245,7 +355,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
                 dst[k+2]=current[k];dst[k+3]=current[k+3];
             }
 #endif
-        }else if(color==2&&depth==8&&!interlace&&!transparent){
+        }else if(color==2&&depth==8&&!wide&&!interlace&&!transparent){
             auto dst=edge?line.data():image.pixels.data()+w*4*y;
             for(std::size_t k=0;k<w;++k){
                 dst[k*4]=current[k*3+2];dst[k*4+1]=current[k*3+1];
@@ -261,10 +371,16 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
                 const unsigned g=sampleAt(s);
                 out[0]=out[1]=out[2]=scale(g);
                 out[3]=color==4?scale(sampleAt(s+1)):static_cast<std::uint8_t>(transparent&&g==transparent_rgb[0]?0:255);
+#ifdef CPV_PIXEL_OPS
+                if(wide)converter->store(out,g,g,g,color==4?sampleAt(s+1):(out[3]?maximum:0));
+#endif
             }else{
                 const unsigned r=sampleAt(s),g=sampleAt(s+1),bl=sampleAt(s+2);
                 out[0]=scale(bl);out[1]=scale(g);out[2]=scale(r);
                 out[3]=color==6?scale(sampleAt(s+3)):static_cast<std::uint8_t>(transparent&&r==transparent_rgb[0]&&g==transparent_rgb[1]&&bl==transparent_rgb[2]?0:255);
+#ifdef CPV_PIXEL_OPS
+                if(wide)converter->store(out,r,g,bl,color==6?sampleAt(s+3):(out[3]?maximum:0));
+#endif
             }
             if(recover&&interlace){
                 // Adam7 progressive display: each new sample refines a cell.
@@ -303,6 +419,12 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
     if(offset!=filtered.size())bad();
     return image;
 }
+#ifdef CPV_PIXEL_OPS
+Image decode_png_hdr(View b,const ProfessionalView& view){
+    if(!png_hdr_signature(b)||view.layer)bad();
+    return parse_png(b,false,true,0,false,&view);
+}
+#endif
 Image decode_apng_default(View b){return parse_png(b,false,true,0,true);}
 Image decode_png(View b){return parse_png(b,false);}
 Image decode_png_reduced(View b,unsigned edge){

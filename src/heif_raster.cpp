@@ -29,13 +29,16 @@ unsigned crop_start(unsigned size,unsigned extent,std::int32_t offset,std::uint3
     return static_cast<unsigned>(num/den);
 }
 }
-HeifGrid parse_heif_grid(std::span<const std::uint8_t> p){
+HeifGrid parse_heif_grid(std::span<const std::uint8_t> p,bool overview){
     if(p.size()<4||p[0]!=0||(p[1]&254))fail("HEIF grid header");
     unsigned n=(p[1]&1)?4:2;
     if(p.size()!=4+2*n)fail("HEIF grid payload size");
     auto read=[&](unsigned off){unsigned v=0;for(unsigned i=0;i<n;++i)v=(v<<8)|p[off+i];return v;};
     HeifGrid g{unsigned(p[2])+1,unsigned(p[3])+1,read(4),read(4+n)};
-    (void)raster_bytes(g.width,g.height);
+    if(overview){
+        if((g.width|g.height)&3)fail("HEIF overview grid alignment");
+        (void)raster_bytes(g.width/2,g.height/2);
+    }else (void)raster_bytes(g.width,g.height);
     if(std::uint64_t(g.rows)*g.columns>4096)fail("HEIF grid tile budget");
     return g;
 }

@@ -117,10 +117,23 @@ struct Catalog {
                 }
                 if (schema && text(cols[0]) == "table" && text(cols[1]) == "CanvasPreview")
                     root = number(types[3], cols[3]);
-                if (!schema && has_png_signature(cols[6]) &&
-                    number(types[4], cols[4]) == dword(cols[6], 16) &&
-                    number(types[5], cols[5]) == dword(cols[6], 20))
-                    image.assign(cols[6].begin(), cols[6].end());
+                if(!schema){
+                    // Older records have seven columns. Later revisions may
+                    // insert fields before the width, height and preview.
+                    auto consider=[&](B blob,Size tw,B w,Size th,B h){
+                        if(blob.size()>=33&&has_png_signature(blob)&&tw>=1&&tw<=4&&th>=1&&th<=4&&
+                            number(tw,w)==dword(blob,16)&&number(th,h)==dword(blob,20))
+                            image.assign(blob.begin(),blob.end());
+                    };
+                    consider(cols[6],types[4],cols[4],types[5],cols[5]);
+                    for(unsigned c=7;c<64&&image.empty()&&!header.data.empty();++c){
+                        auto t=var(header);
+                        auto data=values.take(length(t));
+                        consider(data,types[5],cols[5],types[6],cols[6]);
+                        cols[5]=cols[6];types[5]=types[6];
+                        cols[6]=data;types[6]=t;
+                    }
+                }
             }
             if (schema ? root != 0 : !image.empty())
                 return;
@@ -147,12 +160,28 @@ Scene clip(B b) {
     return s;
 }
 Scene affinity(B b) {
-    auto at = text(b).find(Str("\xff\xff\xff\xffThmb", 8));
-    require(at != Str::npos);
-    auto n = le(b, at + 24);
-    require(n <= 16u << 20 && le(b, at + 12) == n + 13 && le(b, at + 28, 1) == 1);
-    auto png = part(b, at + 29, n);
-    require(has_png_signature(png));
+    // A saved document may contain an older thumbnail and a later one.
+    // Ignore incomplete records and prefer the largest valid canvas.
+    B png;
+    Size best=0;
+    auto bytes=text(b);
+    for(Size pos=0,k=0;k<256;++k){
+        auto at=bytes.find(Str("\xff\xff\xff\xffThmb",8),pos);
+        if(at==Str::npos||b.size()-at<29)break;
+        pos=at+8;
+        auto n=le(b,at+24);
+        if(n<33||n>16u<<20||n>b.size()-at-29||le(b,at+12)!=n+13||b[at+28]!=1)continue;
+        auto candidate=b.subspan(at+29,n);
+        if(!has_png_signature(candidate)||dword(candidate,8)!=13||dword(candidate,12)!=0x49484452||
+            image_crc32(candidate.subspan(12,17))!=dword(candidate,29))continue;
+        auto x=dword(candidate,16),y=dword(candidate,20);
+        Size area=Size(x)*y;
+        if(x&&y&&x<=300000&&y<=300000&&area<=64u*1024*1024&&area>=best){
+            png=candidate;best=area;
+        }
+        pos=at+29+n;
+    }
+    require(best!=0);
     unsigned w = dword(png, 16), h = dword(png, 20);
     geometry(w, h);
     Scene s{{"Affinity Photo", w, h}};
@@ -160,6 +189,7 @@ Scene affinity(B b) {
     s.draw = [png](unsigned, unsigned edge) { return picture(png, edge); };
     return s;
 }
+#include "corel.inc"
 struct Block {
     unsigned id;
     B data;
@@ -294,7 +324,27 @@ struct Psp {
             require(i + 36 <= meta.size());
             if (!(meta[i + 35] & 1) || !meta[i + 33])
                 continue;
-            require(meta[i] == 1 && meta[i + 34] == 0, "Unsupported PSP layer");
+            require(meta[i] == 1, "Unsupported PSP layer");
+            Blend mode=Blend::normal;
+            switch(meta[i+34]){
+            case 0: break;
+            case 1: mode=Blend::darken; break;
+            case 2: mode=Blend::lighten; break;
+            case 7: mode=Blend::multiply; break;
+            case 8: mode=Blend::screen; break;
+            case 10: mode=Blend::overlay; break;
+            case 11: mode=Blend::hard; break;
+            case 12: mode=Blend::soft; break;
+            case 13: mode=Blend::difference; break;
+            case 14: mode=Blend::dodge; break;
+            case 15: mode=Blend::burn; break;
+            case 16: mode=Blend::exclusion; break;
+            case 17: mode=Blend::hue; break;
+            case 18: mode=Blend::saturation; break;
+            case 19: mode=Blend::color; break;
+            case 20: mode=Blend::luminosity; break;
+            default: fail("Unsupported PSP blend");
+            }
             int x = coord(le(meta, i + 17)), y = coord(le(meta, i + 21));
             int width = coord(le(meta, i + 25)) - x, height = coord(le(meta, i + 29)) - y;
             if (!width || !height)
@@ -307,7 +357,7 @@ struct Psp {
                 require(extension.id == 33);
             }
             auto image = channels(data.data, width, height);
-            dst.place(image, x, y, meta[i + 33]);
+            dst.place(image, x, y, meta[i + 33],mode);
             any = true;
         }
         require(any);
@@ -327,6 +377,7 @@ Scene psp(B b) {
 } // namespace
 Scene pdn(B);
 Scene paint(B b) {
+    if(match(b,"RIFF")||match(b,"CPT9FILE"))return corel(b);
     if (match(b, "CSFCHUNK"))
         return clip(b);
     if (match(b, "PDN3"))

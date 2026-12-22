@@ -379,7 +379,7 @@ int wmain(int argc,wchar_t** argv){try{
         // The published per-user migration sample stays on P6, even after
         // the all-users P7 build. P7 itself is covered by machine_install.
         old_version=Version{0,0,5,1};
-        require(version==Version{0,5,9,0},"published P6-to-professional version boundary");
+        require(version==Version{0,6,2,0},"published P6-to-professional version boundary");
         previous_viewer_path=fs::absolute(argv[5]);previous_setup_path=fs::absolute(argv[6]);old_viewer=read_regular_file(previous_viewer_path);old_setup=read_regular_file(previous_setup_path);
     }else{
         old_version=Version{0,0,5,4};

@@ -1,3 +1,4 @@
+#include "layers.hpp"
 #include "deflate.hpp"
 #include "image_decode.hpp"
 #include "scene.hpp"
@@ -400,6 +401,21 @@ void svg() {
 }
 } // namespace
 int main() try {
+    Bytes cpt=bytes("CPT9FILE");
+    cpt.resize(176);
+    le(cpt,40,1);le(cpt,52,60);le(cpt,60,80);
+    for(auto i:{80,84,88,92,104})le(cpt,i,1);
+    le(cpt,96,24);le(cpt,140,160);le(cpt,144,16);le(cpt,160,4);
+    cpt[172]=17;cpt[173]=31;cpt[174]=91;
+    expect(decode_image(cpt).pixels==Bytes{17,31,91,255},"CPT solid tile");
+    expect(decode_thumbnail(cpt,64).bitmap.pixels==Bytes{17,31,91,255},"CPT thumbnail");
+    cpt.pop_back();
+    rejected(cpt);
+    for(auto mode:{"lbrn","lLit","pLit","vLit","hMix"}){
+        std::uint8_t dst[]={150,150,150,255},src[]={0,0,0,255};
+        layers::pixel(dst,src,255,layers::blend(mode));
+        expect(!dst[0]&&dst[3]==255,"layer black blend");
+    }
     stage11();
     svg();
     ani();

@@ -393,6 +393,36 @@ Image stack(Archive &a, const Doc &doc, unsigned edge) {
     }
     return std::move(canvas.image);
 }
+// CorelDRAW X4 and later provide passive page renders. Never interpret
+// macros or embedded documents. Select just the requested archive member.
+Scene drawing(std::shared_ptr<Archive> a){
+    bool pngPages=a->entries.contains("previews/page1.png")||a->entries.contains("previews/thumbnail.png");
+    std::string prefix=pngPages?"previews/":"metadata/thumbnails/";
+    std::string extension=pngPages?".png":".bmp";
+    auto thumb=prefix+"thumbnail"+extension;
+    std::vector<std::string> pages;
+    for(unsigned i=1;i<=4096;++i){
+        auto name=prefix+"page"+std::to_string(i)+extension;
+        if(!a->entries.contains(name))break;
+        pages.push_back(name);
+    }
+    if(pages.empty())pages.push_back(thumb);
+    auto first=a->get(pages[0],32<<20);
+    unsigned w=pngPages?dword(first,16):le(first,18);
+    unsigned h=pngPages?dword(first,20):le(first,22);
+    geometry(w,h);
+    Scene s{{"CDR",w,h}};
+    s.preview=true;
+    s.pages=unsigned(pages.size());
+    s.draw=[a,pages=std::move(pages),first=std::move(first),pngPages](unsigned i,unsigned edge){
+        auto read=[&](B b){return pngPages?png(b,edge):decode_bmp(b);};
+        if(!i)return read(first);
+        auto local=*a;
+        return read(local.get(pages.at(i),32<<20));
+    };
+    return s;
+}
+
 std::optional<Image> preview(Archive &a, Str format, unsigned w, unsigned h, unsigned edge) {
     if (!edge)
         return {};
@@ -414,6 +444,10 @@ std::optional<Image> preview(Archive &a, Str format, unsigned w, unsigned h, uns
 std::optional<Quick> archive_thumbnail(TiffInput input, unsigned edge) {
     Archive a(input);
     auto format = a.format();
+    if(format=="CDR"){
+        auto s=drawing(std::make_shared<Archive>(std::move(a)));
+        return Quick{s.poster(edge),s.info.format,s.info.width,s.info.height};
+    }
     if (format.empty()){
         auto s=docs::zip(std::make_shared<Archive>(std::move(a)));
         if(!s.pages)return {};
@@ -427,6 +461,7 @@ std::optional<Quick> archive_thumbnail(TiffInput input, unsigned edge) {
 Scene archive(B b) {
     auto a = std::make_shared<Archive>(TiffInput(b));
     auto format = a->format();
+    if(format=="CDR")return drawing(a);
     if (format.empty()){
         auto result=docs::zip(a);
         if(result.pages)return result;
