@@ -359,7 +359,10 @@ void surface(Output &o, B b, U w, U h, Codec f, U align = 1) {
     b = slice(b, 0, f.size(w, h, align));
     o.im = {w, h, std::vector<byte>(size_t(w) * h * 4)};
     if (t == PV2 || t == PV4 || t==PVII2 || t==PVII4) {
-        pvrtc(b,o,t==PV2||t==PVII2,t==PVII2||t==PVII4);
+        if(t==PV2)pvrtc<true,false>(b,o);
+        else if(t==PV4)pvrtc<false,false>(b,o);
+        else if(t==PVII2)pvrtc<true,true>(b,o);
+        else pvrtc<false,true>(b,o);
         return;
     }
     U workers = size_t(w) * h < 131072 ? 1 : o.edge ? 2 : 4;

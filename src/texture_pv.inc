@@ -1,6 +1,6 @@
 // PVRTC1. Interpolate the two low-frequency images at texel centers,
 // then apply the local modulation. The grid wraps in both dimensions.
-void pvrtc(B b, Output &o, bool two,bool second) {
+template<bool two, bool second> void pvrtc(B b, Output &o) {
     U w = o.im.width, h = o.im.height, sx = two ? 8 : 4, cols = std::max(w / sx, 2u),
       rows = std::max(h / 4, 2u);
     // PVRTC-II uses row-major rectangular block grids. Only the first
@@ -80,7 +80,7 @@ void pvrtc(B b, Output &o, bool two,bool second) {
                 t = g.mode == 1 ? (hsum + vsum + 2) / 4 : ((g.mode == 2 ? hsum : vsum) + 1) / 2;
             }
             U u = x+cols*sx-sx/2, v = y+rows*4-2;
-            const bool hard=get(u,v).hard;
+            const bool hard=second && get(u,v).hard;
             if(hard&&!two&&g.mode){
                 // In hard areas the modulation selects a local endpoint.
                 if(t==4)t=3;
