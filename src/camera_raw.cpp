@@ -4,6 +4,8 @@
 #include "dng.hpp"
 #include "raw_jpeg.hpp"
 #include "raw_parallel.hpp"
+#include <bit>
+#include <cmath>
 #include <utility>
 
 namespace cpv::raw::camera {
@@ -123,6 +125,7 @@ bool minolta_rd175(Bytes b){
     }
     return true;
 }
+#include "camera_flat.inc"
 Text identify(Bytes b){
     if(b.size()<16)return {};
     auto header=text(b.first(16));
@@ -130,8 +133,7 @@ Text identify(Bytes b){
     if(header.starts_with("FOVb"))return "X3F";
     if(z2(b))return "MRW";
     if(minolta_rd175(b))return "MDC";
-    // Only the self-describing C603 variant carries a sensor identifier,
-    // Bayer phase and transfer table. Never dispatch on file size alone.
+    // Prefer the explicit sensor identifier, CFA and transfer table.
     if(header=="KodakCommonInfo "&&b.size()==3160+2864*2152){
         Data h{b,true};
         if(text(b.subspan(16,4))=="Hebe"&&h.get(84)==3160&&h.word(88)==2864&&h.word(90)==2152&&
@@ -141,7 +143,13 @@ Text identify(Bytes b){
     if(header.substr(0,4)==Text("\0MRM",4))return "MRW";
     if(header=="FUJIFILMCCD-RAW ")return "RAF";
     if(header.substr(4,8)=="ftypcrx ")return "CR3";
-    if(!header.starts_with("II")&&!header.starts_with("MM"))return {};
+    if(!header.starts_with("II")&&!header.starts_with("MM")){
+        if(header.starts_with("BM")||header.starts_with("GIF8")||header.starts_with("RIFF")||
+           header.starts_with("%PDF")||header.substr(4,4)=="ftyp"||(b[0]==255&&b[1]==216)||
+           (b[0]==137&&header.substr(1,3)=="PNG"))return {};
+        if(const auto* f=flat_sensor(b))return f->format;
+        return {};
+    }
     Data f=tiff(b);
     auto type=f.word(2);
     if(type==0x4f52||type==0x5352)return "ORF";
@@ -161,7 +169,7 @@ Text identify(Bytes b){
         model.starts_with("SAMSUNG GX")||model=="GX-1L"))return "PEF";
     if(make=="SONY"&&model=="DSC-F828"&&root.num(256)==3360&&root.num(257)==2460&&
        root.num(277)==3&&root.field(258).at()==14)return "SRF";
-    if(header.substr(8,8)=="IIIICwaR"&&make.starts_with("Phase One"))return "IIQ";
+    if(header.substr(8,8)=="IIIICwaR"&&(make.starts_with("Phase One")||make=="Leaf"))return "IIQ";
     if(root.field(34310,true)&&root.field(324)&&text(root.field(34310,true).b).starts_with("PKTS"))return "MOS";
     if(!root.field(330))return {};
     if(make=="EASTMAN KODAK COMPANY"&&root.field(0xfe00)&&model.starts_with("KODAK "))return "KDC";
@@ -437,6 +445,13 @@ struct Layout{
         for(unsigned i=0;i<count;++i){
             auto tag=entries.get(i*16),size=entries.get(i*16+8),v=entries.get(i*16+12);
             switch(tag){
+            case 0x107:
+                if(size==12){
+                    Data wb{part(back.b,v,12),true};
+                    gains(std::bit_cast<float>(wb.get(0)),std::bit_cast<float>(wb.get(4)),
+                          std::bit_cast<float>(wb.get(8)));
+                }
+                break;
             case 0x108:s.width=v;break;
             case 0x109:s.height=v;break;
             case 0x10e:p.packing=v;break;
@@ -446,7 +461,7 @@ struct Layout{
             }
         }
         require(s.width&&s.height&&s.width<=65536&&s.height<=65536&&
-                (p.packing==3||p.packing==5)&&p.meta.b.size()==4ull*s.height);
+                (p.packing==3||p.packing==5||p.packing==6||p.packing==8)&&p.meta.b.size()==4ull*s.height);
         s.depth=16;
         s.black={double(split)};
     }
@@ -564,7 +579,7 @@ struct Layout{
         s.width=raw.num(256);s.height=raw.num(257);
         if(info.format=="ARW"&&raw.num(262)==6){
             auto depths=raw.field(258);
-            require((info.model=="DSC-RX1RM3"||info.model=="ILME-FX2")&&raw.num(259)==7&&depths.count()==3);
+            require(raw.num(259)==7&&depths.count()==3);
             for(unsigned c=0;c<3;++c)require(depths.at(c)==15);
             s.depth=16;
         }else if(info.format=="MEF"){
@@ -787,10 +802,107 @@ struct Layout{
             }
         }
     }
+    const Flat* flat=nullptr;
+    std::uint16_t flat_sample(const std::uint8_t* row,unsigned x)const{
+        const unsigned value=flat->read(row,x);
+        return s.linear.empty()?std::uint16_t(value):s.linear[value];
+    }
+    void init_flat(Bytes b){
+        const auto& a=*flat;
+        info.model=a.model;
+        s.directional=true;
+        info.width=s.width=a.width;info.height=s.height=a.height;
+        info.crop_width=s.w=a.w;info.crop_height=s.h=a.h;
+        s.left=s.x=a.x;s.top=s.y=a.y;s.right=a.x+a.w;s.bottom=a.y+a.h;
+        info.channels=s.channels=1;info.bayer=s.bayer=true;
+        info.orientation=info.preview_orientation=1;
+        info.depth=s.depth=(a.yuv()||a.packing==Storage::kodak)?16:a.packing==Storage::ten?10:a.depth;
+        info.reduced_width=s.w/2;info.reduced_height=s.h/2;
+        info.work_pixels=s.width*s.height;
+        s.black={double(a.black)};s.white.fill(a.white);
+        for(unsigned k=0;k<4;++k)s.pattern[k]=unsigned(a.phase[k]-'0');
+        p.stream=b;
+        if(a.yuv()||a.packing==Storage::kodak){
+            // C603/C643 bare 8-bit Bayer uses a linear toe then logarithmic codes.
+            s.linear.resize(256);
+            for(unsigned i=0;i<256;++i)
+                s.linear[i]=std::uint16_t(i<70?i*66.324:std::min(65535.,65536*std::exp((double(i)-255)*.0143098)));
+        }
+        if(a.yuv()){
+            s.black.assign(3,0);
+            info.bayer=s.bayer=false;info.channels=s.channels=3;
+            return;
+        }
+        if(a.xyz[0]){
+            s.camera.matrix=true;
+            for(unsigned k=0;k<9;++k)s.camera.color[0][k]=a.xyz[k]/10000.;
+        }else{
+            // There is no maker note. Estimate a neutral from unclipped
+            // complete quads. Use the same grid for the shell and the viewer.
+            Triple sum{};
+            for(unsigned y=16;y+1<s.h;y+=64)for(unsigned x=16;x+1<s.w;x+=64){
+                auto row=b.data()+(s.y+y)*a.stride();
+                unsigned q[4];bool good=true;
+                for(unsigned k=0;k<4;++k){
+                    q[k]=flat_sample(row+(k/2)*a.stride(),s.x+x+k%2);
+                    if(q[k]<=a.black||q[k]>=a.white*95/100)good=false;
+                }
+                if(good)for(unsigned k=0;k<4;++k)sum[s.pattern[k]]+=q[k]-a.black;
+            }
+            sum[1]*=.5;
+            if(sum[1]>0&&sum[0]>sum[1]/4&&sum[0]<sum[1]*4&&sum[2]>sum[1]/4&&sum[2]<sum[1]*4)
+                s.camera.neutral={sum[0]/sum[1],1.,sum[2]/sum[1]};
+        }
+    }
+    Image flat_preview(unsigned edge)const{
+        // Accumulate packed samples with only a reduced destination surface.
+        const auto& a=*flat;
+        const unsigned step=std::max(1u,std::max(s.w,s.h)/(2*std::clamp(edge,1u,4096u)));
+        auto t=s;
+        t.width=2*((s.w/2+step-1)/step);
+        t.height=2*((s.h/2+step-1)/step);
+        if(a.yuv()){
+            t.w=t.right=t.width/=2;t.h=t.bottom=t.height/=2;
+            t.samples.resize(std::size_t(t.width)*t.height*3);
+            rows(t.height,s.w*step*2,[&](unsigned first,unsigned last){
+                for(unsigned y=first;y<last;++y)for(unsigned x=0;x<t.w;++x){
+                    const auto ey=std::min(s.h,2*(y+1)*step),ex=std::min(s.w,2*(x+1)*step);
+                    std::uint64_t sum[3]{};
+                    for(unsigned r=2*y*step;r<ey;++r)for(unsigned c=2*x*step;c<ex;++c){
+                        auto v=a.rgb(p.stream,c,r,s.linear);
+                        for(unsigned k=0;k<3;++k)sum[k]+=v[k];
+                    }
+                    const auto n=(ex-2*x*step)*(ey-2*y*step);
+                    for(unsigned k=0;k<3;++k)t.samples[(y*t.w+x)*3+k]=std::uint16_t((sum[k]+n/2)/n);
+                }
+            });
+            t.linear.clear();
+            return render(t);
+        }
+        t.samples.resize(std::size_t(t.width)*t.height);
+        rows(t.height/2,s.w*step*2,[&](unsigned first,unsigned last){
+            for(unsigned y=first;y<last;++y)for(unsigned x=0;x<t.width/2;++x){
+                const auto endY=std::min(s.h/2,(y+1)*step),endX=std::min(s.w/2,(x+1)*step);
+                std::uint64_t total[4]{};
+                for(unsigned r=y*step;r<endY;++r){
+                    auto row=p.stream.data()+(s.y+2*r)*a.stride();
+                    for(unsigned c=x*step;c<endX;++c)for(unsigned k=0;k<4;++k)
+                        total[k]+=flat_sample(row+(k/2)*a.stride(),s.x+2*c+k%2);
+                }
+                const auto n=(endY-y*step)*(endX-x*step);
+                for(unsigned k=0;k<4;++k)t.samples[(2*y+k/2)*t.width+2*x+k%2]=std::uint16_t((total[k]+n/2)/n);
+            }
+        });
+        return render_bayer_thumbnail(t,std::max(t.width,t.height));
+    }
     explicit Layout(Bytes b){
         require(b.size()<=256u*1024*1024);
         info.format=identify(b);
         if(info.format.empty())unsupported();
+        if((info.format=="RAW"||info.format=="CRW"||info.format=="CR2")&&(flat=flat_sensor(b))){
+            init_flat(b);
+            return;
+        }
         if(info.format=="RAW"&&b[0]=='K'){
             Data h{b,true};
             info.model="Kodak C603";
@@ -891,13 +1003,16 @@ struct Layout{
             return;
         }
         require(s.width&&s.height&&s.depth>=10&&s.depth<=16&&s.orientation>=1&&s.orientation<=8);
-        const bool highRes=info.format=="IIQ"||info.format=="MOS"||info.format=="RAF"||info.format=="ORF"||info.format=="FFF";
-        require(!p.stream.empty()&&std::uint64_t(s.width)*s.height<=(highRes?112u:64u)*1024*1024);
+        const bool highRes=info.format=="3FR"||info.format=="RW2"||info.format=="IIQ"||info.format=="MOS"||info.format=="RAF"||info.format=="ORF"||info.format=="FFF";
+        require(!p.stream.empty()&&std::uint64_t(s.width)*s.height<=(info.format=="IIQ"?150u:highRes?112u:64u)*1024*1024);
         auto match=std::find_if(std::begin(profiles),std::end(profiles),[&](const Profile& a){
+            // The same Sony tile dimensions can contain Bayer or reduced 4:2:2.
+            if(info.format=="ARW"&&((a.phase=="422")!=(s.depth==16&&p.packing==7)))return false;
             return info.format==a.format&&info.model==a.model&&s.width==a.width&&s.height==a.height;
         });
         if(match==std::end(profiles))unsupported();
         auto& a=*match;
+        s.directional=info.format=="IIQ"||(info.format=="ARW"&&p.packing==7);
         s.left=s.x=a.x;s.top=s.y=a.y;s.w=a.w;s.h=a.h;
         s.right=s.x+s.w;s.bottom=s.y+s.h;
         require(s.w>=6&&s.h>=6&&s.right<=s.width&&s.bottom<=s.height);
@@ -927,7 +1042,9 @@ struct Layout{
             info.model=="NIKON D3"||info.model=="NIKON D700"||
             info.model=="NIKON D850"||info.model=="NIKON Z 7");
         if(variable&&s.depth==12&&a.white==16383)s.black[0]*=.25;
-        s.white.fill(variable?(1u<<s.depth)-1:a.white);
+        if(info.format=="RAF"&&info.model=="GFX 100"&&s.depth==16){
+            s.black={256};s.white.fill(65535);
+        }else s.white.fill(variable?(1u<<s.depth)-1:a.white);
         s.camera.matrix=std::any_of(a.xyz.begin(),a.xyz.end(),[](int v){return v!=0;});
         for(unsigned i=0;i<9;++i)s.camera.color[0][i]=a.xyz[i]/10000.;
         info.width=s.width;info.height=s.height;info.depth=s.depth;info.channels=s.channels;info.bayer=s.bayer;
@@ -1042,6 +1159,45 @@ void Layout::canon(Bytes b){
         p.stream=sample;
     }
 }
+// Sv2 stores a shared precision for eight sites and separate dynamic
+// ranges for the two CFA phases. State restarts at each row, so the two
+// halves of the back need no inter-thread synchronization.
+static void phase_sv2(Bits& bits,std::span<std::uint16_t> out){
+    require(bits.read(16)==3&&bits.read(16)==1);
+    unsigned range[2]{12,12};
+    for(unsigned x=0;x<out.size();x+=8){
+        const unsigned count=std::min(8u,unsigned(out.size())-x);
+        unsigned precision=0;
+        if(count==8){
+            if(x)for(auto& n:range){
+                const auto z=bits.zeros(7);
+                if(z==0)n+=bits.read(1);
+                else if(z==1)--n;
+                else if(z>=6)n=z+5;
+                else{
+                    constexpr unsigned absolute[]{6,5,4,7,9,8,3,10};
+                    n=absolute[2*(z-2)+bits.read(1)];
+                }
+                require(n>=1&&n<=12);
+            }
+            // The first group starts with a single flag, then eight absolute sites.
+            precision=(bits.read(1)||x==0)?3:4+bits.read(2);
+        }
+        for(unsigned j=0;j<count;++j){
+            const unsigned n=range[j&1];
+            int value;
+            if(count!=8||n==12)value=int(bits.read(14));
+            else{
+                // Consume the shared precision even when this phase has fewer
+                // significant bits. Dropping padding here desynchronizes the row.
+                int diff=int((bits.read(precision)<<n)>>precision)-(1<<(n-1));
+                value=int(out[x+j-2]>>2)+diff+1;
+                require(unsigned(value)<16384);
+            }
+            out[x+j]=static_cast<std::uint16_t>(4*value);
+        }
+    }
+}
 // Independent row streams of MSB-first codes stored in little-endian words.
 // Each group of eight samples selects separate even/odd residual widths.
 void Layout::unpack_phase(){
@@ -1061,6 +1217,10 @@ void Layout::unpack_phase(){
             bytes.resize(end-start);
             for(unsigned i=0;i<bytes.size();++i)bytes[i]=p.stream[start+(i^3)];
             Bits bits(bytes);
+            if(p.packing==6){
+                phase_sv2(bits,std::span(s.samples).subspan(std::size_t(y)*s.width,s.width));
+                continue;
+            }
             unsigned len[2]{};
             int prev[2]{};
             for(unsigned x=0;x<s.width;++x){
@@ -1078,7 +1238,7 @@ void Layout::unpack_phase(){
                 require(unsigned(prev[k])<=65535);
                 unsigned sample=unsigned(prev[k]);
                 if(p.packing==5&&sample<256)sample=unsigned(sample*sample/3.969+.5);
-                s.samples[y*s.width+x]=static_cast<std::uint16_t>(sample*4);
+                s.samples[y*s.width+x]=static_cast<std::uint16_t>(sample*(p.packing==8?1:4));
             }
         }
     });
@@ -1175,6 +1335,25 @@ void Layout::unpack(){
     const auto n=std::size_t(s.width)*s.height;
     const auto data=p.stream;
     s.samples.resize(n*s.channels);
+    if(flat){
+        rows(s.height,s.width,[&](unsigned first,unsigned last){
+            for(unsigned y=first;y<last;++y){
+                if(flat->yuv()){
+                    auto dst=s.samples.data()+3*y*s.width;
+                    for(unsigned x=0;x<s.width;++x){
+                        auto v=flat->rgb(data,x,y,s.linear);
+                        std::copy(v.begin(),v.end(),dst+3*x);
+                    }
+                    continue;
+                }
+                auto row=data.data()+y*flat->stride();
+                auto dst=s.samples.data()+y*s.width;
+                for(unsigned x=0;x<s.width;++x)dst[x]=flat_sample(row,x);
+            }
+        });
+        s.linear.clear();
+        return;
+    }
     if(format=="NEF"&&s.channels==3){
         if(p.packing==1){
             Data strip{data,p.le};
@@ -1398,7 +1577,7 @@ void Layout::unpack(){
         });
         return;
     }
-    if(format=="RAF"&&s.depth==14&&!p.packing&&data.size()>=16&&Data{data}.word(0)==0x4953)
+    if(format=="RAF"&&(s.depth==14||s.depth==16)&&!p.packing&&data.size()>=16&&Data{data}.word(0)==0x4953)
         return compressed_raf(s,data);
     if(format=="RAF"&&info.model=="FinePix F700"){
         require(data.size()==4*n);
@@ -1719,6 +1898,7 @@ static Image complementary(const raw::Sensor &s,bool half){
 Image decode_camera_preview(std::span<const std::uint8_t> b,unsigned edge){
     raw::camera::Layout layout(b);
     const auto& d=layout.info;
+    if(layout.flat)return layout.flat_preview(edge);
     if(d.format!="CR3"&&d.reduced_width&&d.reduced_height){
         auto& s=layout.s;
         layout.unpack();

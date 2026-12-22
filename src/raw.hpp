@@ -21,7 +21,7 @@ struct Sensor {
     bool stacked_rgb=false;
     double emerald_gain=1;
     bool subsampled_rg=false; // Quattro red and green at even sensor positions
-    bool bayer=false;
+    bool bayer=false,directional=false;
     bool xtrans=false,super_ccd=false,double_width=false,half_pitch_x=false;
     std::array<unsigned,16> diamond{};
     std::array<unsigned,36> mosaic6{};

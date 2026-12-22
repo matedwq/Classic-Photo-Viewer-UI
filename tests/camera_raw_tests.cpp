@@ -24,6 +24,47 @@ template<class Test>void reject(Test test){
 }
 void synthetic(){
     {
+        constexpr unsigned w=2888,h=2136,pitch=w*10/8;
+        Bytes b(pitch*h);
+        check(camera_signature(b).empty(),"Flat RAW cannot be identified by length");
+        for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+            unsigned sample=y<8?31:32+x/4+y%8;
+            const unsigned at=x*10/8,word=sample<<(6-x*10%8);
+            b[y*pitch+(at^1)]|=std::uint8_t(word>>8);
+            b[y*pitch+((at+1)^1)]|=std::uint8_t(word);
+        }
+        auto s=raw::unpack_camera(b);
+        check(s.samples.size()==w*h&&s.samples[8*w+44]==43&&s.samples.back()==760,"CHDK packed 10-bit words");
+        check(s.x==44&&s.y==8&&s.w==2840&&s.h==2128,"CHDK active area");
+        auto t=decode_thumbnail(b,96);
+        check(t.bitmap.width==96&&t.info.path=="camera-bayer-reduced","CHDK reduced thumbnail");
+        std::fill_n(b.data(),pitch*4,255);
+        check(camera_signature(b).empty(),"Invalid optical black border");
+        b.pop_back();
+        check(camera_signature(b).empty(),"Truncated flat RAW");
+    }
+    {
+        Bytes b(3370752);
+        for(unsigned y=0;y<1368;++y)for(unsigned x=0;x<2464;x+=4){
+            auto p=b.data()+2464*y+x;
+            p[0]=std::uint8_t(16+y%120);p[2]=std::uint8_t(p[0]+1);
+            p[1]=p[3]=128;
+        }
+        auto s=raw::unpack_camera(b);
+        check(s.channels==3&&s.samples[3*1216*32]==4244&&s.samples[0]==1061,"C330 interleaved groups and linear toe");
+        check(decode_thumbnail(b,64).bitmap.width==64,"C330 thumbnail");
+    }
+    {
+        raw::Sensor s;
+        s.width=s.w=s.right=6;s.height=s.h=s.bottom=6;
+        s.channels=1;s.bayer=s.directional=true;s.black={0};s.white.fill(4095);
+        s.pattern={0,1,1,2};s.samples.assign(36,4095);
+        s.samples[2*6+1]=s.samples[2*6+3]=0;
+        s.samples[6+2]=0;
+        auto im=raw::render(s);
+        check(im.pixels[4*(2*6+2)+1]==0&&im.pixels[4*(2*6+2)+2]==255,"Preserve saturated edge along CFA detail");
+    }
+    {
         raw::Sensor s;
         s.width=s.height=6;s.bayer=true;s.channels=1;s.black={64};s.white.fill(16383);
         s.pattern={0,1,1,2};

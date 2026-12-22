@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.5.3')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.5.6')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -684,18 +684,18 @@ try {
         [pscustomobject]@{name=[IO.Path]::GetFileName($archive);path=$archive;content_type='application/zip';sha256=$archiveHash;bytes=(Get-Item -LiteralPath $archive).Length}
         [pscustomobject]@{name='SHA256SUMS.txt';path=$checksums;content_type='text/plain';sha256=(Digest $checksums);bytes=(Get-Item -LiteralPath $checksums).Length}
     )
-    $qualificationText='Regression tests cover progressive JPEG refinement, clipped HEIC grids, parallel decoding, thumbnail admission and byte-exact SDR output. Native HEVC row decoding and inverse quantization were checked against independent FFmpeg YUV samples on both platforms. DNG sensor data, Bayer rendering, native thumbnails and installer migration passed qualification. Independent JPEG XL images and frames were compared on Linux and Windows. The released viewer, Setup and thumbnail DLL are the exact clean-source binaries used by the successful Windows FULL qualification. It includes production GUI, installation/update, COM lifetime and independent pixels, isolated Windows thumbnail cache, source read-only/ACL/ADS and PE/import/export checks. Linux FULL regression, independent image and thumbnail fixtures, production dispatch, large-image performance and AVIF ASan/UBSan gates also passed.'
+    $qualificationText='Qualification includes Windows and Linux regression tests, native camera development, Explorer thumbnails and machine installation. Sensor samples and display color are assessed separately.'
     $qualificationLinks='Qualification: '+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/actions/runs/'+$QualifiedRun
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Use Page Up and Page Down for pages. Previous, Next and the left and right arrows cycle through supported files, even from an unreadable page.'
-        'Open more JPEG, BMP, PNG and TIFF images, including grayscale lossless JPEG. Large baseline JPEGs that exceed the full decode budget can show a labeled overview.'
-        'Improve AVIF alpha, grids and presentation, HEIF and AVIF sequence tables, JPEG XL timing, JPEG XR headers and JPEG 2000 packet ordering.'
-        'Reduce unnecessary work in GIF, APNG and animated WebP. Improve Explorer thumbnails. Some profiles, dependent sequences and damaged data still require a preview or remain unsupported.'
+        'Develop more Canon reduced RAW, Sony lossless Bayer and subsampled RAW, Fujifilm 16-bit RAF, OM-1 high-resolution, Panasonic DC-S5, Hasselblad and Leaf files.'
+        'Read Phase One IIQ Sv2 and 16-bit data up to the tested IQ4 150MP. Add direct reduced thumbnails for selected bare Canon, Kodak, Pentax and action-camera layouts.'
+        'Open JPEG-based INSP, THM and JPS and PNG-based PNS as stored. Existing file type selections are preserved during upgrades.'
+        'Use Page Up and Page Down for document pages. Previous, Next and the left and right arrows cycle through supported files.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
-        'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG filters and masks cover a subset. JPEG XR CMYK and arbitrary quantizer changes remain unsupported. Camera color rendering is approximate.'
+        'Camera profiles and memory limits apply. Headerless recognition and camera color are approximate. Sony 32766 can use an explicitly labeled preview. K25, BAY and CAP are unverified.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')
         $qualificationText
         ('Source commit: '+$commit)

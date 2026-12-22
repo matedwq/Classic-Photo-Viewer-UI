@@ -116,12 +116,13 @@ int main(){try{
         full.registry.clear();
         full.created_keys.clear();
         rollback.registry.clear();
-        for(unsigned i=0;i<=896;++i){
-            if(i==896){
+        constexpr auto registryLimit=4*cpv::registered_formats.size()+128;
+        for(unsigned i=0;i<=registryLimit;++i){
+            if(i==registryLimit){
                 const auto saved=decode_state(encode_state(full));
                 const auto pending=decode_journal(encode_journal(rollback));
                 require(saved.registry==full.registry&&saved.created_keys==full.created_keys&&
-                        pending.registry.size()==896&&pending.created_keys==full.created_keys,"full registration and recovery capacity");
+                        pending.registry.size()==registryLimit&&pending.created_keys==full.created_keys,"full registration and recovery capacity");
             }
             const auto key=L"Software\\Classes\\.test"+std::to_wstring(i);
             full.registry.push_back({key,L"",state.registry.front().data});

@@ -4,24 +4,24 @@
 
 namespace cpv::raw::camera {
 namespace {
-// 14-bit RAF uses independent 768-column strips. Within each strip two
+// 14- and 16-bit RAF uses independent 768-column strips. Within each strip two
 // colour planes are coded together, with odd samples lagging by four pairs.
 struct RiceState {
     unsigned sum,count;
-    int residual(Bits& input,unsigned escapeBits){
+    int residual(Bits& input,unsigned escapeBits,unsigned limit){
         unsigned prefix=input.zeros(24);
         if(prefix==24){
             auto more=input.zeros(24);
             // At Q=64 the seven-bit escape has 48 leading zeroes.
             if(more==24){
-                auto tail=input.zeros(8);
-                require(tail<8&&48+tail+escapeBits==55);
+                auto tail=input.zeros(limit-48);
+                require(tail<limit-48&&48+tail+escapeBits==limit);
                 more+=tail;
             }
             prefix+=more;
         }
         unsigned code;
-        if(prefix+escapeBits>=55)code=1+input.read(escapeBits);
+        if(prefix+escapeBits>=limit)code=1+input.read(escapeBits);
         else{
             unsigned n=0;
             while((count<<n)<sum&&n<15)++n;
@@ -35,13 +35,13 @@ struct RiceState {
     }
 };
 struct Model {
-    int q=-1,step{},range{};
+    int q=-1,step{},range{},maximum=16383;
     unsigned bits{};
     std::array<std::array<RiceState,41>,6> history{};
     void reset(int level){
         if(level==q)return;
         q=level;step=2*q+1;
-        range=1+(16383+2*q)/step;
+        range=1+(maximum+2*q)/step;
         bits=std::bit_width(unsigned(range-1));
         for(auto& context:history)context.fill({unsigned(std::max(2,(range+32)/64)),1});
     }
@@ -57,7 +57,9 @@ struct Strip {
     using Line=std::array<int,514>;
     std::array<Line,18> lines{};
     unsigned width;
-    explicit Strip(Bytes b,bool xtrans):input(b),width(xtrans?512:384){
+    explicit Strip(Bytes b,bool xtrans,unsigned depth):input(b),width(xtrans?512:384){
+        base.maximum=(1<<depth)-1;
+        for(auto& m:fine)m.maximum=base.maximum;
         for(int i=0;i<3;++i)fine[i].reset(i);
     }
     void sample(unsigned line,unsigned x,unsigned phase,bool coded){
@@ -84,14 +86,14 @@ struct Strip {
             auto& model=local?fine[index]:base;
             int direction=(local?3:9)*model.quantize(d1)+model.quantize(d2);
             auto& state=model.history[phase][std::abs(direction)];
-            int delta=state.residual(input,model.bits);
+            int delta=state.residual(input,model.bits,model.maximum==65535?63:55);
             require(std::abs(delta)*2<=model.range);
             int span=model.range*model.step;
             prediction+=(direction<0?-delta:delta)*model.step;
             if(prediction < -model.q)prediction+=span;
-            else if(prediction>16383+model.q)prediction-=span;
+            else if(prediction>model.maximum+model.q)prediction-=span;
         }
-        dst[x]=std::clamp(prediction,0,16383);
+        dst[x]=std::clamp(prediction,0,base.maximum);
     }
     void group(Sensor& s,unsigned y,unsigned start,int level){
         base.reset(level);
@@ -139,7 +141,7 @@ void compressed_raf(Sensor& s,Bytes data){
     Data d{data};
     require(data.size()>=16&&d.word(0)==0x4953&&data[2]<=1&&data[3]==(s.xtrans?16:0));
     const auto count=(s.width+767)/768;
-    require(count&&count<=32&&data[13]==count&&s.depth==14&&data[4]==14&&
+    require(count&&count<=32&&data[13]==count&&(s.depth==14||s.depth==16)&&data[4]==s.depth&&
             d.word(5)==s.height&&d.word(7)==count*768&&d.word(9)==s.width&&
             d.word(11)==768&&d.word(14)*6==s.height&&s.bayer);
     unsigned pitch=data[2]?0:((s.height/6+15)&~15u);
@@ -154,7 +156,7 @@ void compressed_raf(Sensor& s,Bytes data){
     require(pos==data.size());
     rows(count,s.height*768,[&](unsigned begin,unsigned end){
         for(unsigned i=begin;i<end;++i){
-            Strip strip(strips[i],s.xtrans);
+            Strip strip(strips[i],s.xtrans,s.depth);
             for(unsigned y=0;y<s.height;y+=6)
                 strip.group(s,y,768*i,pitch?levels[i*pitch+y/6]:0);
         }

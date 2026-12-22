@@ -514,6 +514,24 @@ void hasselblad(Sensor& s,const Payload& p){
 }
 void panasonic(Sensor& s,const Payload& p){
     if(p.version==8)return stripes(s,p);
+    if(p.version==7&&s.depth==14){
+        // High resolution S5 frames use nine little-endian 14-bit
+        // samples per 128-bit word. The final page is padded.
+        const auto size=s.samples.size()/9*16;
+        require(s.width%9==0&&p.stream.size()>=size&&p.stream.size()-size<=65536);
+        rows(s.height,s.width,[&](unsigned begin,unsigned end){
+            for(unsigned i=begin*s.width;i<end*s.width;i+=9){
+                auto block=p.stream.data()+i/9*16;
+                for(unsigned j=0;j<9;++j){
+                    const auto bit=j*14,k=bit/8;
+                    unsigned word=block[k]+(unsigned(block[k+1])<<8);
+                    if(bit%8>2)word+=unsigned(block[k+2])<<16;
+                    s.samples[i+j]=std::uint16_t((word>>(bit%8))&16383);
+                }
+            }
+        });
+        return;
+    }
     if(p.version==5&&s.depth==14){
         // Nine little-endian codes per block, with two unused high bits.
         // The page rotation wraps inside a 16 KiB page, even on the last row.

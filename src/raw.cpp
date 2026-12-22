@@ -138,6 +138,7 @@ struct Diamond {
 struct Lines {
     const Sensor& s;
     std::vector<float> ring;
+    std::span<const float> levels;
     explicit Lines(const Sensor& sensor):s(sensor),ring(std::size_t(s.width)*(s.xtrans?5:s.half_pitch_x?4:3)){if(s.xtrans)init6();}
     float level(unsigned x,unsigned y,unsigned c)const{
         unsigned ax=x-s.left,ay=y-s.top;
@@ -168,6 +169,11 @@ struct Lines {
     float* line(unsigned y){return ring.data()+(y%(s.xtrans?5:s.half_pitch_x?4:3))*s.width;}
     void load(unsigned y){
         auto p=line(y);
+        if(!levels.empty()){
+            const auto input=s.samples.data()+std::size_t(y)*s.width;
+            for(unsigned x=s.left;x<s.right;++x)p[x]=levels[input[x]];
+            return;
+        }
         if (s.emerald_gain != 1 && s.channels == 1 && s.black_w == 2 && s.black_h == 2 &&
             s.black.size() == 4 && !s.has_gains && s.delta_h.empty() && s.delta_v.empty() && s.curves[0].empty()) {
             // Sony RGBE uses two alternating black levels in each row.
@@ -279,6 +285,18 @@ struct Lines {
         }else{
             v[1]=(b[l]+b[r]+a[x]+d[x])*.25f;
             v[2-c]=(a[l]+a[r]+d[l]+d[r])*.25f;
+            if(s.directional){
+                // Compare differences within one color. Keep the isotropic
+                // estimate in noise and at ties, so flat fields stay flat.
+                auto pair=[](float l0,float l1,float r0,float r1,float average){
+                    const float h=std::abs(l0-l1),v=std::abs(r0-r1);
+                    if(h*2+.002f<v)return (l0+l1)*.5f;
+                    if(v*2+.002f<h)return (r0+r1)*.5f;
+                    return average;
+                };
+                v[1]=pair(b[l],b[r],a[x],d[x],v[1]);
+                v[2-c]=pair(a[l],d[r],a[r],d[l],v[2-c]);
+            }
         }
         return v;
     }
@@ -359,7 +377,7 @@ Image render_bayer_thumbnail(const Sensor& s,unsigned edge){
     Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
     if(s.orientation>=5)std::swap(out.width,out.height);
     auto matrix=display(s.camera);
-    rows(h,w,[&](unsigned begin,unsigned end){
+    rows(h,s.width*step*2,[&](unsigned begin,unsigned end){
         for(unsigned y=begin;y<end;++y)for(unsigned x=0;x<w;++x){
             const unsigned r1=std::min((y+1)*step,s.height/2),c1=std::min((x+1)*step,s.width/2);
             double total[4]{};
@@ -746,8 +764,37 @@ Image render(const Sensor &s, const Image *guide) {
     if(s.warp||s.rgb_gain.width)linear.resize(std::size_t(s.w)*height);
     std::optional<Diamond> diamond;
     if(s.super_ccd)diamond.emplace(s);
+    // Amortize the exact double-to-float normalization over the frame.
+    // Keep per-site calibration for DNG gain maps, curves and RGBE.
+    std::vector<float> levels;
+    if(s.bayer&&!diamond&&s.black.size()==1&&!s.has_gains&&s.emerald_gain==1&&
+       s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()&&std::uint64_t(s.w)*s.h>=1024*1024){
+        const double black=s.black[0],range=s.white[0]-black;
+        verify(range>0);
+        levels.resize(65536);
+        for(unsigned i=0;i<levels.size();++i)levels[i]=float(std::clamp((i-black)/range,0.,1.));
+    }
+    // Linear DNG and merged Pixel Shift can have different per-channel
+    // endpoints and response curves. Tabulate the exact level() arithmetic
+    // once, leaving spatial operations and orientation in the normal path.
+    std::array<std::vector<float>,3> channels;
+    if(!s.bayer&&!s.stacked_rgb&&!s.subsampled_rg&&s.channels>=3&&s.black.size()==s.channels&&
+       s.black_w==1&&s.black_h==1&&!s.has_gains&&s.delta_h.empty()&&s.delta_v.empty()&&
+       std::uint64_t(s.w)*s.h>=1024*1024){
+        for(unsigned c=0;c<3;++c){
+            const double black=s.black[c],range=s.white[c]-black;
+            verify(range>0);
+            channels[c].resize(65536);
+            for(unsigned i=0;i<65536;++i){
+                float v=float(std::clamp((i-black)/range,0.,1.));
+                if(!s.curves[c].empty())v=s.curves[c][unsigned(v*65535+.5f)];
+                channels[c][i]=v;
+            }
+        }
+    }
     rows(height,s.w,[&](unsigned begin,unsigned end){
         Lines lines(s);
+        lines.levels=levels;
         unsigned radius=s.xtrans?2:1;
         if(s.bayer&&!s.super_ccd){
             const unsigned start=s.y+(s.half_pitch_x?begin/2:begin);
@@ -812,6 +859,10 @@ Image render(const Sensor &s, const Image *guide) {
                         v[c]=.25f*(lines.level(a,b,c)+lines.level(u,b,c)+lines.level(a,t,c)+lines.level(u,t,c));
                     }
                     v[2]=lines.level(x,y,2);
+                }
+                else if(!channels[0].empty()){
+                    const auto src=s.samples.data()+(std::size_t(y)*s.width+x)*s.channels;
+                    for(unsigned c=0;c<3;++c)v[c]=channels[c][src[c]];
                 }
                 else if(mono)v.fill(lines.level(x,y,0)*exposure);
                 else for(unsigned c=0;c<3;++c)v[c]=lines.level(x,y,c);

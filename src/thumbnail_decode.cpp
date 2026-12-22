@@ -658,7 +658,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             preview_only=true;
         }
         info.format=!format.empty()?format:canon?"CR2":"DNG";info.source_width=d.width;info.source_height=d.height;
-        if((format=="ORF"||format=="RAF"||format=="FFF")&&!d.preview.empty())
+        if((format=="ORF"||format=="RAF"||format=="FFF"||format=="IIQ"||format=="RW2"||format=="3FR")&&!d.preview.empty())
             geometry(d.width,d.height,limits.decode_work_pixels,limits);
         else geometry(d.width,d.height,limits.jpeg_coded_pixels,limits);
         if(d.entries>limits.metadata_entries)budget("RAW metadata budget");
