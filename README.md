@@ -2,6 +2,14 @@
 
 [Development plan after 0.5.0](docs/ROADMAP_AFTER_0.5.0.md) · [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
 
+## 0.5.6 Stable — 2026-12-22
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.5.6) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/52dfdc5137d05397a3cfad1f1a873d00d8f6db540da384beb26456257f65d35b)
+
+Open more Canon, Sony, Fujifilm, Olympus, Panasonic, Hasselblad, Leaf and Phase One files. View supported Insta360 X3 panoramas at full resolution. Explorer can use a matching camera preview or create a reduced image directly from supported packed pixels. Setup adds JPS, PNS, INSP and THM while preserving existing selections.
+
+[Tests, timings and limitations](docs/P5_26_NATIVE_CAMERA.md) · [Roadmap](docs/ROADMAP_AFTER_0.5.0.md)
+
 ## 0.5.3 Stable — 2026-12-22
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.5.3) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/6a6c4de85e7d5beb12c21844fa6f317e85fc94b6184407820c6b339bcc6cbf03)

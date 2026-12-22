@@ -18,6 +18,10 @@ Keep the classic Windows x64 UI, one portable executable, the optional Explorer 
 - **0.5.5** — Phase One IIQ up to 150 MP, Hasselblad, Leica, Sigma Foveon, Kodak K25, Casio BAY, CAP, Leaf, rare and mobile RAW. Verify layouts on identified samples. Investigate INSP, stereo JPS/PNS and THM.
 - **0.5.6** — High-precision demosaicing, white balance, black levels, camera matrices, highlights, Pixel Shift, high-resolution shots, Apple ProRAW and Samsung Expert RAW. Report sensor words and rendered colors separately. An embedded JPEG can supply a thumbnail but cannot silently stand in for full development.
 
+[0.5.6 Stable results, measurements and remaining limits](P5_26_NATIVE_CAMERA.md)
+
+Follow up on Kodak K25, Casio BAY and legacy CAP when verified originals are available. Sony compression 32766 remains preview-only. Track camera-specific color, multi-shot support and the last two DC-S5 rows separately from file recognition.
+
 ## Stage 11 · Vector graphics and animation · 0.5.9
 
 - **0.5.7** — SVG/SVGZ filters, masks, gradients, fonts and SMIL.
