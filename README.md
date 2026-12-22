@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI — development
 
-[Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
+[Development plan after 0.5.0](docs/ROADMAP_AFTER_0.5.0.md) · [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
 
 ## 0.5.0 Stable — 2026-12-22
 
