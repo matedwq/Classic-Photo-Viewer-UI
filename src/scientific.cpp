@@ -3,6 +3,7 @@
 #include "scientific.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
+#include "jxr.hpp"
 #include "j2k.hpp"
 #include <algorithm>
 #include <array>
@@ -82,7 +83,10 @@ B fetch(TiffInput input, Size offset, Size n, V &storage) {
     return storage;
 }
 enum class Kind { uint, sint, floating, half };
+using Pixel = std::array<uint8_t, 4>;
 struct Plane {
+    std::shared_ptr<std::vector<Pixel>> palette;
+    int firstIndex{};
     U w{}, h{}, count = 1, bytes = 1, channels = 1, precision = 0, shift = 0;
     Size offset = 0;
     Kind kind = Kind::uint;
@@ -131,7 +135,6 @@ struct Plane {
         return v == blank ? nanValue : v * gain + bias;
     }
 };
-using Pixel = std::array<uint8_t, 4>;
 uint8_t byte(double v) { return std::isnan(v) ? 0 : uint8_t(std::clamp(v + .5, 0., 255.)); }
 Image render(const Plane &p, B data, U edge) {
     p.validate();
@@ -166,7 +169,7 @@ Image render(const Plane &p, B data, U edge) {
     // A small lookup table eliminates rescale, window and signed conversion
     // in the per-pixel loop for typical 8/12/16-bit scans.
     V lut;
-    if (!color && !p.complex && p.bytes <= 2 && p.kind != Kind::half && std::isnan(p.blank) &&
+    if (!p.palette && !color && !p.complex && p.bytes <= 2 && p.kind != Kind::half && std::isnan(p.blank) &&
         pixels >= size_t(1) << (p.bytes * 8)) {
         lut.resize(size_t(1) << (p.bytes * 8));
         for (U j = 0; j < lut.size(); ++j) {
@@ -182,6 +185,8 @@ Image render(const Plane &p, B data, U edge) {
         double first = sample(i, 0);
         if (!std::isfinite(first))
             return {};
+        if (p.palette)
+            return (*p.palette)[size_t(std::clamp(first - p.firstIndex, 0., double(p.palette->size()-1)))];
         if (!color) {
             auto g = level(first);
             return {g, g, g, 255};

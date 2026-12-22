@@ -170,7 +170,18 @@ struct FlashPix {
                 V jpeg{255, 216};
                 jpeg.insert(jpeg.end(), tables.begin(), tables.end());
                 jpeg.insert(jpeg.end(), tileBytes.begin() + 2, tileBytes.end());
-                check(be(tileBytes, 2, 2) == 0xffc0 && be(tileBytes, 7, 2) == th && be(tileBytes, 9, 2) == tw);
+                // A self-contained tile may prefix SOF with APP markers and its own tables.
+                size_t at=2;
+                for (U k=0;;++k) {
+                    check(k<1024 && be(tileBytes,at,1)==255);
+                    U tag=be(tileBytes,at+1,1);
+                    if (tag==192 || tag==193 || tag==194) break;
+                    check((tag>=224 && tag<=239) || tag==219 || tag==196 || tag==254 || tag==221);
+                    U len=be(tileBytes,at+2,2);
+                    check(len>=2);
+                    at+=2+len;
+                }
+                check(be(tileBytes,at+5,2)==th && be(tileBytes,at+7,2)==tw);
                 tile = decode_jpeg(jpeg);
                 check(tile.width == tw && tile.height == th);
             } else

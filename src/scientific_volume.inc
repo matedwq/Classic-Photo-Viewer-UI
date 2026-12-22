@@ -1,3 +1,122 @@
+// Attached NRRD bzip2 streams. A single bounded inverse BWT buffer is
+// reused for each block. Validate both block and combined checksums.
+V nrrdBzip(B b,size_t expected) {
+    check(b.size()>=14 && text(b).starts_with("BZh") && b[3]>='1' && b[3]<='9');
+    size_t pos=32,capacity=100000u*(b[3]-'0');
+    auto read=[&](U n) {
+        check(pos+n<=8*b.size());
+        U v=0;
+        while(n--) {
+            v=v*2+((b[pos/8]>>(7-pos%8))&1);
+            ++pos;
+        }
+        return v;
+    };
+    V out,block;
+    std::vector<U> links;
+    out.reserve(expected);
+    U combined=0;
+    for(U blocks=0;;++blocks) {
+        U first=read(24),second=read(24);
+        if(first==0x177245 && second==0x385090) {
+            check(read(32)==combined && out.size()==expected && (pos+7)/8==b.size());
+            return out;
+        }
+        check(blocks<4096 && first==0x314159 && second==0x265359);
+        U checksum=read(32);
+        check(!read(1));
+        U origin=read(24),flags=read(16);
+        V alphabet;
+        for(U i=0;i<16;++i)if(flags&(32768>>i))
+            for(U j=0;j<16;++j)if(read(1))alphabet.push_back(uint8_t(i*16+j));
+        U n=U(alphabet.size())+2,groups=read(3),selectors=read(15);
+        check(n>=3 && groups>=2 && groups<=6 && selectors && selectors<=18002);
+        V ids{0,1,2,3,4,5},order(selectors);
+        auto front=[](V& stack,size_t k){
+            uint8_t v=stack[k];
+            for(;k;--k)stack[k]=stack[k-1];
+            return stack[0]=v;
+        };
+        for(auto &id:order) {
+            U k=0;
+            while(read(1))check(++k<groups);
+            id=front(ids,k);
+        }
+        struct Tree {
+            U start[21]{},end[21]{},offset[21]{};
+            U values[258]{};
+        } trees[6]{};
+        for(U i=0;i<groups;++i) {
+            auto &t=trees[i];
+            U len=read(5);
+            V lengths(n);
+            for(auto &l:lengths) {
+                while(read(1)) {
+                    len=read(1)?len-1:len+1;
+                    check(len && len<=20);
+                }
+                check(len && len<=20);
+                l=uint8_t(len);
+            }
+            U k=0,code=0;
+            for(U j=1;j<=20;++j) {
+                t.offset[j]=k;t.start[j]=code;
+                for(U l=0;l<n;++l)if(lengths[l]==j) {
+                    t.values[k++]=l;
+                    ++code;
+                }
+                check(code<=1u<<j);
+                t.end[j]=code;
+                code*=2;
+            }
+        }
+        block.clear();
+        U weight=1;
+        for(U i=0;;++i) {
+            check(i/50<selectors);
+            auto &t=trees[order[i/50]];
+            U code=0,len=0;
+            do {
+                check(++len<=20);
+                code=code*2+read(1);
+            }while(code>=t.end[len]);
+            check(code>=t.start[len]);
+            U sym=t.values[t.offset[len]+code-t.start[len]];
+            if(sym==n-1)break;
+            if(sym<2) {
+                size_t run=(sym+1)*weight;
+                check(run<=capacity-block.size());
+                block.insert(block.end(),run,alphabet[0]);
+                weight*=2;
+            } else {
+                check(block.size()<capacity);
+                block.push_back(front(alphabet,sym-1));
+                weight=1;
+            }
+        }
+        check(origin<block.size());
+        U offsets[257]{};
+        for(auto c:block)++offsets[c+1];
+        for(U j=1;j<=256;++j)offsets[j]+=offsets[j-1];
+        links.resize(block.size());
+        for(U j=0;j<block.size();++j)links[offsets[block[j]]++]=j;
+        U prev=256,same=0,crc=~0u;
+        for(size_t j=0;j<block.size();++j) {
+            origin=links[origin];
+            U v=block[origin],run=1;
+            if(same==4) {run=v;v=prev;same=0;prev=256;}
+            else {same=v==prev?same+1:1;prev=v;}
+            check(run<=expected-out.size());
+            for(U k=0;k<run;++k) {
+                crc^=v<<24;
+                for(U bit=0;bit<8;++bit)crc=(crc<<1)^((crc>>31)*0x04c11db7u);
+                out.push_back(uint8_t(v));
+            }
+        }
+        check(same!=4 && ~crc==checksum);
+        combined=std::rotl(combined,1)^checksum;
+    }
+}
 // MRI volumes use the fixed header only. Ignore descriptions, patient
 // information and any referenced path embedded in the file.
 bool nifti(B b) {
@@ -9,6 +128,25 @@ bool nifti(B b) {
         return magic == S("n+1\0", 4) || magic == S("ni1\0", 4);
     return b.size() >= 540 && (n == 540 || n == 0x1c020000) &&
            (text(b).substr(4, 4) == S("n+2\0", 4) || text(b).substr(4, 4) == S("ni2\0", 4));
+}
+// Continuous packed planes may share a byte at a slice boundary.
+Scene packedPlanes(S name,TiffInput input,Plane p,U depth) {
+    p.validate();
+    Size count=p.bytesPerPlane();
+    check(p.offset<=input.length && (count*p.count*depth+7)/8<=input.length-p.offset);
+    p.lo=0;p.hi=(1u<<depth)-1;
+    Scene s{{name,p.w,p.h}};
+    s.pages=p.count;
+    s.draw=[p,input,depth,count](U i,U edge) {
+        check(i<p.count);
+        Size start=count*i*depth;
+        V tmp,plane(size_t(count),0);
+        B b=fetch(input,p.offset+start/8,((start&7)+count*depth+7)/8,tmp);
+        for (size_t j=0,bit=start&7;j<count;++j,bit+=depth)
+            plane[j]=uint8_t((b[bit/8]>>(bit&7))&((1u<<depth)-1));
+        return render(p,plane,edge);
+    };
+    return s;
 }
 Scene mri(TiffInput input, B data) {
     Header b{data};
@@ -31,7 +169,9 @@ Scene mri(TiffInput input, B data) {
         check(n <= 65536 / p.count);
         p.count *= n;
     }
+    bool binary=b.u16(v2 ? 12 : 70)==1;
     switch (b.u16(v2 ? 12 : 70)) {
+    case 1:
     case 2:
         break;
     case 256:
@@ -79,7 +219,7 @@ Scene mri(TiffInput input, B data) {
     default:
         check(false);
     }
-    check(b.u16(v2 ? 14 : 72) == p.bytes * p.channels * 8);
+    check(b.u16(v2 ? 14 : 72) == (binary ? 1 : p.bytes * p.channels * 8));
     if (v2)
         p.offset = bits(data, 168, 8, b.big);
     else {
@@ -103,6 +243,7 @@ Scene mri(TiffInput input, B data) {
                 p.flip = false;
         }
     }
+    if (binary) return packedPlanes(analyze ? "Analyze" : "NIfTI",input,p,1);
     return volume(analyze ? "Analyze" : "NIfTI", input, {p});
 }
 Scene mrc(TiffInput input, B data) {
@@ -117,6 +258,8 @@ Scene mrc(TiffInput input, B data) {
     p.flip = true;
     p.offset = 1024ull + b.u32(92);
     switch (b.u32(12)) {
+    case 101:
+        return packedPlanes("MRC",input,p,4);
     case 0:
         p.kind = Kind::sint;
         break;
@@ -271,6 +414,23 @@ Scene nrrd(TiffInput input, B data) {
         check(skip <= pack::limit - n);
         *buf = deflate::inflate_gzip(payload, size_t(n) + skip);
         p.offset = skip;
+    } else if (encoding=="bzip2" || encoding=="bz2") {
+        check(skip<=pack::limit-n);
+        *buf=nrrdBzip(payload,size_t(n)+skip);
+        p.offset=skip;
+    } else if (encoding=="hex") {
+        check(skip<=payload.size());
+        p.offset=0;
+        buf->reserve(size_t(n));
+        int high=-1;
+        for (unsigned c:payload.subspan(skip)) {
+            if (c==' ' || c=='\r' || c=='\n' || c=='\t') continue;
+            int v=c>='0' && c<='9' ? int(c-'0') : int(c|32)-'a'+10;
+            check(v>=0 && v<16 && (v>=10 || (c>='0' && c<='9')) && buf->size()<n);
+            if (high<0) high=v;
+            else {buf->push_back(uint8_t(16*high+v));high=-1;}
+        }
+        check(high<0 && buf->size()==n);
     } else if (encoding == "ASCII" || encoding == "ascii" || encoding == "text" || encoding == "txt") {
         check(!skip);
         p.offset = 0;
@@ -294,7 +454,7 @@ Scene nrrd(TiffInput input, B data) {
 }
 // FITS tiled images store variable-length byte arrays in a binary-table heap.
 // Rice differences are folded signed values, accumulated modulo the word size.
-V rice16(B data, U samples, U blockSize, U word) {
+V riceSamples(B data, U samples, U blockSize, U word,U bytes) {
     check(data.size() >= word && blockSize && blockSize <= 1024);
     U previous = U(bits(data,0,word,true));
     size_t pos = word*8;
@@ -309,10 +469,10 @@ V rice16(B data, U samples, U blockSize, U word) {
         }
         return result;
     };
-    V out(size_t(samples)*2);
+    V out(size_t(samples)*bytes);
     for (U i=0;i<samples;) {
-        U code=read(word==2?4:5), end=i+std::min(blockSize,samples-i);
-        U escape=word==2?15:26;
+        U code=read(word==1?3:word==2?4:5), end=i+std::min(blockSize,samples-i);
+        U escape=word==1?7:word==2?15:26;
         check(code<=escape);
         for (;i<end;++i) {
             U diff=0;
@@ -322,9 +482,9 @@ V rice16(B data, U samples, U blockSize, U word) {
                 while (!read(1)) check(++zeros <= (UINT32_MAX>>(code-1)));
                 diff=(zeros<<(code-1))|read(code-1);
             }
-            previous=(previous+((diff>>1)^(0u-(diff&1))))&65535;
-            out[2*i]=uint8_t(previous>>8);
-            out[2*i+1]=uint8_t(previous);
+            previous+=(diff>>1)^(0u-(diff&1));
+            for (U k=0;k<bytes;++k)
+                out[bytes*i+bytes-1-k]=uint8_t(previous>>(8*k));
         }
     }
     check((pos+7)/8==data.size());
@@ -352,7 +512,8 @@ struct FitsTable {
         else if (key=="ZVAL2"&&codec=="RICE_1") word=number<U>(value);
     }
     Scene open(TiffInput input, Plane p, U stride, U rows, Size size) const {
-        p.w=w;p.h=h;p.bytes=2;p.kind=Kind::sint;
+        p.w=w;p.h=h;p.bytes=U(std::abs(depth))/8;
+        p.kind=depth<0?Kind::floating:depth==8?Kind::uint:Kind::sint;
         p.validate();
         U width=tw?tw:w;
         check(width<=w && th && th<=h && stride>=8 && size<=128u<<20);
@@ -364,7 +525,7 @@ struct FitsTable {
         result.pages=1;
         // Never retain string views into the temporary header buffer.
         result.draw=[input,p,width,height=th,nx,rows,stride,size,first,rice=codec=="RICE_1",
-                     group=block,wordSize=word](U page,U edge) {
+                     shuffle=codec=="GZIP_2",group=block,wordSize=word](U page,U edge) {
             check(page==0);
             V storage;
             auto table=fetch(input,p.offset,size,storage);
@@ -377,9 +538,21 @@ struct FitsTable {
                 auto data=table.subspan(size_t(start),size_t(n));
                 U x=(i%nx)*width,y=(i/nx)*height;
                 U columns=std::min(width,p.w-x),lines=std::min(height,p.h-y),count=columns*lines;
-                auto tile=rice?rice16(data,count,group,wordSize):deflate::inflate_gzip(data,4*count);
+                U bytes=p.bytes;
+                auto tile=rice?riceSamples(data,count,group,wordSize,bytes):
+                     deflate::inflate_gzip(data,(!shuffle && bytes==2?4:bytes)*count);
+                if (shuffle && bytes>1) {
+                    check(tile.size()==bytes*count);
+                    for (U j=0;j<lines;++j) {
+                        auto dst=out.data()+bytes*((y+j)*p.w+x);
+                        for (U k=0;k<bytes;++k)
+                            for (U t=0;t<columns;++t)
+                                dst[t*bytes+k]=tile[k*count+j*columns+t];
+                    }
+                    continue;
+                }
                 // Older FITS encoders compress sign-extended machine words.
-                if (!rice && tile.size()==4*count) {
+                if (!rice && bytes==2 && tile.size()==4*count) {
                     for(U j=0;j<count;++j) {
                         check((tile[4*j]==0&&tile[4*j+1]==0)||
                               (tile[4*j]==255&&tile[4*j+1]==255&&tile[4*j+2]>=128));
@@ -388,9 +561,9 @@ struct FitsTable {
                     }
                     tile.resize(2*count);
                 }
-                check(tile.size()==2*count);
+                check(tile.size()==bytes*count);
                 for (U j=0;j<lines;++j)
-                    std::memcpy(out.data()+2*((y+j)*p.w+x),tile.data()+2*j*columns,2*columns);
+                    std::memcpy(out.data()+bytes*((y+j)*p.w+x),tile.data()+bytes*j*columns,bytes*columns);
             }
             return render(p,out,edge);
         };
@@ -470,8 +643,11 @@ Scene fits(TiffInput input) {
             p.count = U(count);
             images.push_back(volume("FITS",input,{p}));
         } else if (!image && table.compressed && table.column && table.bytes && table.axes==2 &&
-                   table.depth==16 && depth==8 && axes==2 && groups==1 &&
-                   ((table.codec=="RICE_1"&&(table.word==2||table.word==4))||table.codec=="GZIP_1")) {
+                   depth==8 && axes==2 && groups==1 &&
+                   (table.depth==8 || table.depth==16 || table.depth==32 || table.depth==-32 || table.depth==-64) &&
+                   ((table.codec=="RICE_1" && table.depth>0 && table.word>=U(table.depth)/8 &&
+                      (table.word==1||table.word==2||table.word==4))||
+                      table.codec=="GZIP_1" || table.codec=="GZIP_2")) {
             images.push_back(table.open(input,p,dims[1],dims[2],size));
         }
         if (input.read && !images.empty()) break;

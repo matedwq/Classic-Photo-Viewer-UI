@@ -373,3 +373,47 @@ std::vector<std::uint8_t> decode_tiff_fax(std::span<const std::uint8_t> data,
     return result;
 }
 }
+
+namespace cpv {
+std::vector<std::uint8_t> read_g3(std::span<const std::uint8_t> data,unsigned& width,unsigned& rows,bool decode) {
+    if(data.empty()||data.size()>32u<<20)bad();
+    Bits b{data,false};
+    auto delimiter=[&]() {
+        auto test=b;
+        unsigned n=0;
+        while(test.remaining()&&!test.bit()) {
+            if(++n>64)return false;
+        }
+        if(n<11||test.pos==b.pos+n)return false;
+        b=test;
+        return true;
+    };
+    if(!delimiter())bad();
+    width=rows=0;
+    std::vector<std::uint8_t> result;
+    unsigned rtc=0;
+    while(!b.padding()) {
+        if(delimiter()){++rtc;continue;}
+        if(rtc)bad();
+        unsigned x=0;
+        if(decode&&rows)result.resize(result.size()+(width+7)/8);
+        std::array<std::uint8_t,8192> first{};
+        auto dst=rows&&decode?std::span(result).last((width+7)/8):std::span(first);
+        bool blackRun=false;
+        do{
+            auto n=run(b,blackRun,(width?width:65535)-x);
+            if(!n&&(x||blackRun))bad();
+            if(decode)paint(dst,x,x+n,blackRun);
+            x+=n;blackRun=!blackRun;
+        }while(!delimiter());
+        if(!rows){
+            if(!x)bad();
+            width=x;
+            if(decode)result.assign(first.begin(),first.begin()+(width+7)/8);
+        }
+        if(x!=width||++rows>65536||std::uint64_t(width)*rows>64u<<20)bad();
+    }
+    if(!rows||rtc<4||rtc>7)bad();
+    return result;
+}
+}

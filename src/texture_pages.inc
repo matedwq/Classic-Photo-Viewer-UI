@@ -1,0 +1,74 @@
+namespace texture {
+bool indexed(B b) noexcept {
+    if(b.size()<16)return false;
+    return is(b,"DDS ")||le(b,0)==0x03525650||le(b,0)==0x465456||
+        is(b,"\xabKTX 11\xbb\r\n\x1a\n")||is(b,"\xabKTX 20\xbb\r\n\x1a\n")||
+        le(b,0)==0x5ca1ab13||(is(b,"sB")&&b.size()>=77&&le(b,4,2)==77);
+}
+// Images are numbered by surface first and mip level second. Decoding
+// page zero and requesting a thumbnail preserve the normal choice of mip.
+Scene pages(B b){
+    const bool direct=is(b,"DDS ");
+    auto decode=[b,direct](Output& o){
+        if(direct)dds(b,o);
+        else check(read_container(b,o));
+    };
+    Output info{{},{},false,0};
+    decode(info);
+    U levels=1,faces=1;
+    auto name=info.info.format;
+    if(direct){
+        if(le(b,24)<=1){
+            levels=std::max(1u,le(b,28));
+            if(le(b,84)==0x30315844){
+                faces=std::max(1u,le(b,140));
+                check(faces<=4096);
+                if(le(b,136)&4)faces*=6;
+            }else if(le(b,112)&0x200)
+                faces=std::max(1u,U(std::popcount(le(b,112)&0xfc00)));
+        }
+    }else if(name=="KTX"||name=="KTX2"){
+        bool second=name=="KTX2";
+        bool big=!second&&le(b,12)==0x01020304;
+        auto field=[&](U i){return big?be(b,i):le(b,i);};
+        U base=second?28:44;
+        levels=std::max(1u,field(base+12));
+        U layers=std::max(1u,field(base+4)),sides=std::max(1u,field(base+8));
+        check(layers<=4096&&(sides==1||sides==6));
+        if(field(base)<=1)faces=layers*sides;
+    }else if(name=="PVR"){
+        if(le(b,32)==1&&(le(b,12)||le(b,8)<270)){
+            levels=le(b,44);
+            check(le(b,36)<=4096&&le(b,40)<=6);
+            faces=le(b,36)*le(b,40);
+        }
+    }else if(name=="Basis"){
+        U count=le(b,14,3);check(count<=65536);
+        auto list=slice(b,le(b,65),23*count);
+        for(U i=0;i<count;i++){
+            auto entry=list.subspan(size_t(i)*23,23);
+            levels=std::max(levels,1u+entry[3]);
+            faces=std::max(faces,1u+le(entry,0,3));
+        }
+    }else if(name=="VTF"){
+        levels=b[56];faces=le(b,24,2);
+        if(le(b,20)&0x400)faces*=le(b,8)<5&&le(b,26,2)!=65535?7:6;
+    }
+    if(!levels||levels>32||!faces||faces>65536/levels)levels=faces=1;
+    Scene s{info.info};
+    s.textureLevels=levels;
+    s.pages=levels*faces;
+    s.draw=[decode,levels,faces](U page,U edge){
+        Output out{{},{},true,edge};
+        check(page<faces*levels);
+        if(page){
+            out.face=page/levels;
+            out.mip=page%levels;
+        }
+        decode(out);
+        check(out.im.width&&out.im.height);
+        return std::move(out.im);
+    };
+    return s;
+}
+} // namespace texture

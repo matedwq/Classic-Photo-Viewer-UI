@@ -2,6 +2,7 @@
 #include "bmp.hpp"
 #include <string_view>
 namespace cpv {
+std::vector<std::uint8_t> decompress_zstd(std::span<const std::uint8_t>, unsigned);
 struct ExtraImageInfo {
     std::string_view format;
     unsigned width{}, height{};

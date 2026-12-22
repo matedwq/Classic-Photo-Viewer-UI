@@ -1,4 +1,4 @@
-// Macintosh QuickDraw pictures. Only raster records are rendered. Never
+// Macintosh QuickDraw pictures. Render simple vector records with the native path engine. Never
 // invoke QuickTime, a font service or external picture handlers.
 bool picture(B b) {
     return b.size() >= 14 && be(b, 2, 2) != be(b, 6, 2) && be(b, 4, 2) != be(b, 8, 2) &&
@@ -12,12 +12,101 @@ void pict(B b, Output &o) {
         check(n >= 2);
         r.take(n - 2);
     };
-    for (U ops = 0; ops < 8192 && r.left(); ++ops) {
+    auto num=[](int n){return std::to_string(n);};
+    auto coord=[&](){return int(int16_t(r.word()));};
+    int top=int16_t(be(b,2,2)),left=int16_t(be(b,4,2));
+    int w=int16_t(be(b,8,2))-left,h=int16_t(be(b,6,2))-top;
+    int px=0,py=0,tx=0,ty=0,pen=1,font=12;
+    std::string ink="#000000",paper="#ffffff",shapes,polygon;
+    std::array<std::string,3> bounds;
+    auto style=[&](U mode){
+        if(!mode)return " fill='none' stroke='"+ink+"' stroke-width='"+num(pen)+"'/>";
+        return " fill='"+(mode==2?paper:ink)+"'/>";
+    };
+    auto point=[&](){return num(px)+","+num(py);};
+    for (U ops = 0; ops < 65536 && r.left(); ++ops) {
         if (wide && (r.pos & 1))
             r.take(1);
         U code = r.word(wide ? 2 : 1);
-        if (code == 0xff)
-            break;
+        if (code==0xff) {
+            if (shapes.empty() || w<=0 || h<=0) break;
+            if (!o.init("PICT",U(w),U(h))) return;
+            auto markup="<svg width='"+num(w)+"' height='"+num(h)+"' viewBox='"+num(left)+" "+num(top)+" "+
+                num(w)+" "+num(h)+"'><rect x='"+num(left)+"' y='"+num(top)+"' width='"+num(w)+
+                "' height='"+num(h)+"' fill='white'/>"+shapes+"</svg>";
+            read_svg(B(reinterpret_cast<const byte*>(markup.data()),markup.size()),&o.im,o.edge);
+            return;
+        }
+        check(shapes.size()<=4u<<20);
+        if (code==0x1a || code==0x1b) {
+            auto &c=code==0x1a?ink:paper;
+            constexpr char digits[]="0123456789abcdef";
+            for (U k=0;k<3;++k) {
+                U v=r.word()>>8;
+                c[k*2+1]=digits[v>>4];c[k*2+2]=digits[v&15];
+            }
+            continue;
+        }
+        if(code==7) {
+            r.word();pen=std::clamp(coord(),0,512);
+            continue;
+        }
+        if(code==13) {font=std::clamp(coord(),1,1024);continue;}
+        if(code>=0x20 && code<=0x23) {
+            if(!(code&1)){py=coord();px=coord();}
+            auto start=point();
+            if(code&2){px+=int8_t(r.word(1));py+=int8_t(r.word(1));}
+            else {py=coord();px=coord();}
+            if(pen)shapes+="<path d='M"+start+"L"+point()+"'"+style(0);
+            continue;
+        }
+        if(code>=0x28 && code<=0x2b) {
+            if(code==0x28){ty=coord();tx=coord();}
+            if(code&1)tx+=int8_t(r.word(1));
+            if(code&2)ty+=int8_t(r.word(1));
+            auto s=r.take(r.word(1));
+            std::string label;
+            for(auto c:s) {
+                if(c=='&')label+="&amp;";
+                else if(c=='<')label+="&lt;";
+                else if(c=='>')label+="&gt;";
+                else if(c>=32 && c<127)label+=char(c);
+            }
+            if(!label.empty())shapes+="<text x='"+num(tx)+"' y='"+num(ty)+"' font-size='"+num(font)+
+                "' fill='"+ink+"'>"+label+"</text>";
+            continue;
+        }
+        if(code>=0x30 && code<0x60) {
+            auto &item=bounds[(code>>4)-3];
+            if(!(code&8)) {
+                int y=coord(),x=coord(),dy=coord()-y,dx=coord()-x;
+                item.clear();
+                if(dx>0 && dy>0) {
+                    if(code>=0x50)
+                        item="<ellipse cx='"+num(x+dx/2)+"' cy='"+num(y+dy/2)+"' rx='"+num(dx/2)+"' ry='"+num(dy/2)+"'";
+                    else
+                        item="<rect x='"+num(x)+"' y='"+num(y)+"' width='"+num(dx)+"' height='"+num(dy)+"'";
+                }
+            }
+            if(!item.empty() && (code&7)<=4)shapes+=item+style(code&7);
+            continue;
+        }
+        if(code>=0x70 && code<0x80) {
+            if(!(code&8)) {
+                U n=r.word();
+                check(n>=10 && !((n-10)&3));
+                r.take(8);
+                polygon.clear();
+                for(U i=10;i<n;i+=4) {
+                    int y=coord(),x=coord();
+                    polygon+=num(x)+","+num(y)+" ";
+                }
+            }
+            if(!polygon.empty())shapes+="<polygon points='"+polygon+"'"+style(code&7);
+            continue;
+        }
+        if(code==0x2c || code==0x2e) {r.take(r.word());continue;}
+        if(code>=0x60 && code<0x70) {r.take(code&8?4:12);continue;}
         if (code == 0x8200) {
             auto qt = r.take(r.word(4));
             // ImageDescription follows a variable-length matte and mask.
@@ -111,7 +200,7 @@ void pict(B b, Output &o) {
             }
             return;
         }
-        if (code == 1 || (code >= 0x70 && code <= 0x77) || (code >= 0x80 && code <= 0x87))
+        if (code == 1 || (code >= 0x80 && code <= 0x87))
             region();
         else if (code == 0xa1) {
             r.take(2);
@@ -134,13 +223,7 @@ void pict(B b, Output &o) {
             r.take(4);
         else if (code == 0x1a || code == 0x1b || code == 0x1d || code == 0x1f || code == 0x22)
             r.take(6);
-        else if (code >= 0x30 && code < 0x60) {
-            if ((code & 15) < 8)
-                r.take(8);
-        } else if (code >= 0x28 && code <= 0x2b) {
-            r.take(code == 0x28 ? 4 : code == 0x2b ? 2 : 1);
-            r.take(r.word(1));
-        } else
+        else
             break;
     }
     throw std::runtime_error("Unsupported QuickDraw picture");

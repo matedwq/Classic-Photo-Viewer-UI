@@ -55,6 +55,41 @@ V package(const std::vector<std::pair<std::string, V>> &files) {
     put(b, end + 16, start);
     return b;
 }
+void specialist_checks() {
+    const V bw{0,0,0,255,255,255,255,255};
+    V xv=text("P7 332\n#END_OF_COMMENTS\n2 1 255\n");
+    xv.insert(xv.end(),{0,255});
+    expect(xv,bw);
+    V cut{2,0,1,0,0,0,4,0,2,0,255,0};
+    expect(cut,bw);
+    cut[8]=3;
+    bool rejected=false;
+    try { (void)cpv::decode_image(cut); } catch(const std::exception&){rejected=true;}
+    if(!rejected)throw std::runtime_error("CUT run exceeds row");
+    V pat{0,0,0,26,0,0,0,1,0,0,0,2,0,0,0,1,0,0,0,1,'G','P','A','T','a',0,0,255};
+    expect(pat,bw);
+    V pipe=text("brush\n2 ncells:2\n");
+    for(auto c:{255,0}) {
+        V tip{0,0,0,30,0,0,0,2,0,0,0,1,0,0,0,1,0,0,0,1,'G','I','M','P',0,0,0,1,'a',0};
+        pipe.insert(pipe.end(),tip.begin(),tip.end());
+        pipe.push_back(std::uint8_t(c));
+    }
+    auto brush=cpv::parse_scene(pipe);
+    if(brush.pages!=2 || brush.draw(1,64).pixels[0]!=255 || brush.draw(0,0).pixels[0]!=0)
+        throw std::runtime_error("GIH tip selection");
+    auto nrrd=[](std::string encoding){
+        return text("NRRD0005\ntype: uchar\ndimension: 2\nsizes: 2 1\nencoding: "+encoding+"\n\n");
+    };
+    expect(nrrd("hex\n\n00 ff"),bw);
+    auto compressed=nrrd("bzip2");
+    compressed.insert(compressed.end(),{66,90,104,57,49,65,89,38,83,89,78,191,219,54,0,0,0,64,0,192,
+        0,0,0,160,0,33,0,130,177,119,36,83,133,9,4,235,253,179,96});
+    expect(compressed,bw);
+    V mrc(1025);
+    put(mrc,0,2);put(mrc,4,1);put(mrc,8,1);put(mrc,12,101);
+    put(mrc,208,0x2050414d);mrc[1024]=240;
+    expect(mrc,bw);
+}
 void scientific_checks() {
     for (auto kind : {"domain domain", "RGBA-color domain domain"}) {
         bool rgba = kind[0] == 'R';
@@ -614,6 +649,17 @@ void texture_checks() {
     if (info.width != 1024 || im.width != 256 || im.height != 256 || im.pixels[2] != 255 ||
         stream.bytes > 36864 || cpv::decode_image(dds).pixels[2] != 0)
         throw std::runtime_error("DDS mip selection");
+    auto levels=cpv::parse_scene(dds);
+    if(levels.pages!=3 || levels.textureLevels!=3 || levels.draw(2,0).pixels!=im.pixels ||
+       levels.draw(1,0).width!=512)
+        throw std::runtime_error("DDS level navigation");
+    V cube(dds.begin(),dds.begin()+128);
+    put(cube,12,4);put(cube,16,4);put(cube,28,1);put(cube,112,0xfe00);
+    cube.resize(128+6*8);
+    put(cube,128+5*8,0xf800);
+    auto faces=cpv::parse_scene(cube);
+    if(faces.pages!=6 || faces.draw(5,0).pixels[2]!=255 || faces.draw(0,0).pixels[2])
+        throw std::runtime_error("DDS cube face navigation");
 
     // Independent signed and unsigned BC6H vectors for every legal block layout.
     struct BcCase {
@@ -657,6 +703,7 @@ void texture_checks() {
 }
 } // namespace
 int main() {
+    specialist_checks();
     scientific_checks();
     viewport_checks();
     ht_checks();
