@@ -48,6 +48,8 @@ Released [0.4.7 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/relea
 
 ## Stage 8 · Coverage and performance · 0.5.0
 
+Released [0.5.0 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.5.0). [Coverage, performance, failures and next work](P5_24_NATIVE_COVERAGE.md). Further work includes missing font maps, advanced transparency, JPX and JBIG2 combinations, fast dense-page rendering and more independent inputs for the corpus goals below.
+
 | Work | Scope |
 | --- | --- |
 | 0.4.8 | Improve PDF, DjVu, SVG, XPS, AI and EPS fonts, transparency, masks and seamless visible-region rendering during zoom. |

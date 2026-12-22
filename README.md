@@ -2,6 +2,14 @@
 
 [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
 
+## 0.5.0 Stable — 2026-12-22
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.5.0) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/3eef08cfffc0ae2b3bec4f8e6ab3ddd483d6f16f6c7fcb80db3d941f6058bc74)
+
+Read more embedded fonts, text masks and scans in PDF files. Keep the visible region during zoom and render group opacity in SVG. The diagnostic tool distinguishes indexing failures from drawing failures.
+
+[Tests, performance and limitations](docs/P5_24_NATIVE_COVERAGE.md) · [Roadmap](docs/ROADMAP_AFTER_0.3.5.md)
+
 ## 0.4.7 Stable — 2026-12-22
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.4.7) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/cfd169dc79b3ac7060f0927524ed724cce0963ff95db1bbef224a86c73bdd16e)
