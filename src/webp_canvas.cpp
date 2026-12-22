@@ -38,8 +38,9 @@ const Image& WebpCanvas::show(const WebpAnimationFrame& f){
     const bool full=w==canvas_.width&&h==canvas_.height;
     const bool fresh=first_||(full&&(f.no_blend||!f.alpha_hint))||
         (pending_&&(independent_||(w_==canvas_.width&&h_==canvas_.height)));
-    if(fresh)std::fill(canvas_.pixels.begin(),canvas_.pixels.end(),std::uint8_t{0});
-    else if(pending_)for(unsigned y=0;y<h_;++y)
+    // A full replacement overwrites every byte, including hidden RGB.
+    if(fresh&&!full&&!first_)std::fill(canvas_.pixels.begin(),canvas_.pixels.end(),std::uint8_t{0});
+    else if(!fresh&&pending_)for(unsigned y=0;y<h_;++y)
         std::fill_n(canvas_.pixels.data()+4*(std::size_t(y_+y)*canvas_.width+x_),
                     std::size_t(w_)*4,std::uint8_t{0});
     for(unsigned y=0;y<h;++y){

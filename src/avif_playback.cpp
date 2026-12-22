@@ -115,8 +115,8 @@ AvifPlayback::AvifPlayback(B b,std::vector<std::uint8_t>* owned) {
     auto reader=std::make_unique<Stream>();
     auto& info=reader->info;
     info=inspect_avif_for_display(b);
-    auto movie = child(b, "moov"), data = child(b, "mdat");
-    require(!data.empty());
+    const MediaData data(b);
+    auto movie=data.movie;
     auto &color = reader->color;
     auto &alpha = reader->alpha;
     auto mvhd = child(movie, "mvhd");
@@ -136,10 +136,10 @@ AvifPlayback::AvifPlayback(B b,std::vector<std::uint8_t>* owned) {
                 kind = fourcc('a', 'u', 'x', 'v');
             if (kind == fourcc('p', 'i', 'c', 't') || kind == fourcc('v', 'i', 'd', 'e')) {
                 require(color.samples.empty());
-                color = read_track(b, trak, media, data,movieScale);
+                color = read_track(trak, media, data,movieScale);
             } else if (kind == fourcc('a', 'u', 'x', 'v') && info.alpha) {
                 require(alpha.samples.empty());
-                alpha = read_track(b, trak, media, data,movieScale);
+                alpha = read_track(trak, media, data,movieScale);
             }
         }
         movie = movie.subspan(size);

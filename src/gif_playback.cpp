@@ -52,13 +52,15 @@ const Image& GifCanvas::show(const GifFrame& f){
     }
     for(std::size_t i=3;i<f.image.pixels.size();i+=4)
         if(f.image.pixels[i]!=0&&f.image.pixels[i]!=255)throw std::runtime_error("GIF nonbinary alpha");
-    std::vector<Byte> saved;
-    if(f.dispose==GifDispose::previous)saved.resize(std::size_t(w)*h*4);
+    const auto save=f.dispose==GifDispose::previous?std::size_t(w)*h*4:0;
+    // Reserve before disposal so allocation failure preserves the old frame.
+    previous_.reserve(save);
     dispose();
+    previous_.resize(save);
     for(std::uint32_t y=0;y<h;++y){
         auto* dst=canvas_.pixels.data()+(std::size_t(f.y+y)*canvas_.width+f.x)*4;
         const auto offset=std::size_t(y)*w;
-        if(!saved.empty())std::copy_n(dst,std::size_t(w)*4,saved.data()+std::size_t(y)*w*4);
+        if(save)std::copy_n(dst,std::size_t(w)*4,previous_.data()+std::size_t(y)*w*4);
         for(std::uint32_t x=0;x<w;++x){
             const auto* pixel=indexed?f.palette[f.indices[offset+x]].data():f.image.pixels.data()+4*(offset+x);
             if(pixel[3])std::copy_n(pixel,4,dst+4*x);
@@ -70,7 +72,6 @@ const Image& GifCanvas::show(const GifFrame& f){
     // Preserve the initial screen policy: transparent animations clear to
     // transparent; opaque animations restore the GLOBAL background color.
     clear_=initial_[3]==0?Pixel{}:background_;
-    previous_=std::move(saved);
     return canvas_;
 }
 GifPlayback::GifPlayback(Gif g):gif_(std::move(g)),canvas_(gif_){

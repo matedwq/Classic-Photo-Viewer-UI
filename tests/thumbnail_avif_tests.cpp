@@ -112,9 +112,12 @@ void playback(){
     auto offset=unsigned(bytes.size()+8);
     append(bytes,box("mdat",data));
     auto words=[](std::initializer_list<unsigned> list){B b;for(auto n:list)be(b,n,4);return b;};
-    auto movie=[&](unsigned pos,bool dependent,bool wide=false,bool edited=false,unsigned rate=65536){
+    auto movie=[&](unsigned pos,bool dependent,bool wide=false,bool edited=false,unsigned rate=65536,bool compact=false){
         auto track=box("stsd",words({0,1,8,0x61763031}));
-        append(track,box("stsz",words({0,unsigned(master.data.size()),2})));
+        if(compact){
+            append(track,box("stz2",words({0,16,2,unsigned(master.data.size())*65537u})));
+            append(track,box("ctts",words({0,1,2,0})));
+        }else append(track,box("stsz",words({0,unsigned(master.data.size()),2})));
         append(track,wide?box("co64",words({0,1,0,pos})):box("stco",words({0,1,pos})));
         append(track,box("stsc",words({0,1,1,2,1})));
         append(track,box("stts",words({0,2,1,100,1,125})));
@@ -136,6 +139,32 @@ void playback(){
         auto blob=bytes;append(blob,box("moov",moov));
         return blob;
     };
+    cpv::AvifPlayback packed(movie(offset,false,false,false,65536,true));
+    check(packed.delay_ms()==100&&packed.advance()&&packed.delay_ms()==125&&!packed.advance(),"AVIS compact sizes");
+    auto fragmented=[&](bool badOffset){
+        B track=box("stsd",words({0,1,8,0x61763031}));
+        append(track,box("stsz",words({0,0,0})));
+        auto media=box("mdhd",words({0,0,0,1000,225}));
+        append(media,box("hdlr",words({0,0,0x70696374})));
+        append(media,box("minf",box("stbl",track)));
+        auto trak=box("tkhd",words({0,0,0,1,0,225}));
+        append(trak,box("mdia",media));
+        auto moov=box("trak",trak);
+        append(moov,box("mvex",box("trex",words({0,1,1,0,unsigned(master.data.size()),0}))));
+        auto blob=bytes;append(blob,box("moov",moov));
+        auto fragment=[&](unsigned delta){
+            auto traf=box("tfhd",words({0x20000,1}));
+            append(traf,box("tfdt",words({0,0})));
+            append(traf,box("trun",words({0x101,2,delta,100,125})));
+            return box("moof",box("traf",traf));
+        };
+        append(blob,fragment(unsigned(fragment(0).size()+(badOffset?4:8))));
+        append(blob,box("mdat",data));
+        return blob;
+    };
+    cpv::AvifPlayback pieces(fragmented(false));
+    check(pieces.delay_ms()==100&&pieces.advance()&&pieces.delay_ms()==125&&!pieces.advance(),"AVIS fragmented media");
+    rejects([&]{cpv::AvifPlayback bad(fragmented(true));},"fragment points into media header");
     cpv::AvifPlayback edited(movie(offset,false,false,true));
     check(edited.delay_ms()==100&&edited.advance()&&edited.delay_ms()==50&&!edited.advance(),"AVIS ordered edits");
     cpv::AvifPlayback fast(movie(offset,false,false,true,131072));

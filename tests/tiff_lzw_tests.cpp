@@ -37,6 +37,9 @@ int main(){try{
     };
     for(std::size_t i=0;i<valid.size();++i)reject(Bytes(valid.begin(),valid.begin()+i),want.size());
     reject(valid,0);reject(valid,268435457);reject(valid,want.size()-1);reject(valid,want.size()+1);
+    Bits noEnd;noEnd.put(256,9);noEnd.put(80,9);
+    auto complete=noEnd.finish();reject(complete,1);
+    require(cpv::decode_tiff_lzw(complete,1,true)==Bytes{80},"complete strip without EOI");
     auto trailing=valid;trailing.push_back(0);reject(trailing,want.size());
     for(auto codes:{std::vector<unsigned>{65,257},std::vector<unsigned>{256,258,257},
                     std::vector<unsigned>{256,65,260,257},std::vector<unsigned>{256,257}}){

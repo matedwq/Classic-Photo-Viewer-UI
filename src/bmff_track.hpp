@@ -35,8 +35,115 @@ struct Track {
     std::vector<unsigned> delays,order;
     std::uint64_t plays{1}; // zero means indefinite
 };
-// Nonfragmented AVIS and HEVC image tracks in presentation order. Sync indices are one-based.
-inline Track read_track(B bytes, B trak, B media, B mdat,unsigned movieScale,bool hevc=false,bool poster=false) {
+// Top-level media boxes need not be contiguous. A sample must fit in
+// exactly one payload, even when its offset is supplied by a fragment.
+struct MediaData {
+    B file,movie;
+    std::vector<BmffBox> media,fragments;
+    explicit MediaData(B b):file(b){
+        for(const auto& box:parse_bmff(b).top){
+            if(box.type==fourcc('m','d','a','t'))media.push_back(box);
+            if(box.type==fourcc('m','o','o','f'))fragments.push_back(box);
+            if(box.type==fourcc('m','o','o','v')){
+                require(!movie.data());
+                movie=b.subspan(box.payload_offset,box.payload_size);
+            }
+        }
+        require(!movie.empty()&&!media.empty()&&fragments.size()<=1024);
+    }
+    B sample(std::uint64_t offset,unsigned length)const{
+        auto it=std::upper_bound(media.begin(),media.end(),offset,
+            [](auto pos,const BmffBox& box){return pos<box.payload_offset;});
+        require(it!=media.begin()&&length);
+        const auto& box=*--it;
+        const auto end=box.payload_offset+box.payload_size;
+        require(offset<=end&&length<=end-offset);
+        return file.subspan(std::size_t(offset),length);
+    }
+};
+// Count nested boxes across all fragments. Support one explicit-offset
+// run per track fragment and contiguous, presentation-ordered timestamps.
+inline Track read_fragments(const MediaData& data,B trak,unsigned scale){
+    auto tkhd=child(trak,"tkhd");
+    require(!tkhd.empty()&&tkhd.front()<=1&&!child(trak,"edts").data());
+    const auto id=get(tkhd,tkhd.front()?20:12);
+    require(id!=0);
+    unsigned boxes=0;
+    auto take=[&](B& list){
+        const auto size=get(list,0);
+        require(size>=8&&size<=list.size()&&++boxes<=8192);
+        auto box=list.first(size);list=list.subspan(size);return box;
+    };
+    B defaults;
+    auto mvex=child(data.movie,"mvex");
+    while(!mvex.empty()){
+        auto box=take(mvex);
+        if(get(box,4)==fourcc('t','r','e','x')&&get(box,12)==id){
+            require(defaults.empty()&&box.size()==32&&get(box,8)==0);
+            defaults=box.subspan(8);
+        }
+    }
+    require(!defaults.empty()&&get(defaults,8)==1);
+    Track result;
+    std::uint64_t ticks=0,previous=0;
+    for(const auto& moof:data.fragments){
+        auto list=data.file.subspan(moof.payload_offset,moof.payload_size);
+        while(!list.empty()){
+            auto box=take(list);
+            if(get(box,4)!=fourcc('t','r','a','f'))continue;
+            const auto traf=box.subspan(8),header=child(traf,"tfhd");
+            if(get(header,4)!=id)continue;
+            const unsigned flags=get(header,0);
+            require((flags&~0x2003bu)==0&&((flags&0x20001)==1||(flags&0x20001)==0x20000));
+            std::size_t at=8;
+            std::uint64_t base=moof.offset;
+            if(flags&1){base=wide(header,at);at+=8;}
+            if(flags&2){require(get(header,at)==1);at+=4;}
+            auto field=[&](unsigned bit,unsigned pos){
+                if(!(flags&bit))return get(defaults,pos);
+                auto value=get(header,at);at+=4;return value;
+            };
+            const auto duration=field(8,12),size=field(16,16),sampleFlags=field(32,20);
+            require(at==header.size());
+            auto time=child(traf,"tfdt");
+            if(time.data()){
+                const auto version=get(time,0);
+                require(version==0||version==0x1000000);
+                require((version?wide(time,4):get(time,4))==ticks);
+            }
+            const auto run=child(traf,"trun");
+            const auto options=get(run,0),count=get(run,4);
+            require(!(options&~0x1000f05u)&&(options&1)&&!(options&4&&options&1024));
+            require(count&&count<=1024-result.samples.size());
+            const auto delta=get(run,8);
+            require(delta<=INT32_MAX&&base<=data.file.size());
+            auto offset=base+delta;
+            at=12;
+            auto word=[&](){auto value=get(run,at);at+=4;return value;};
+            const auto first=(options&4)?word():sampleFlags;
+            for(unsigned i=0;i<count;++i){
+                const auto dt=(options&256)?word():duration;
+                const auto len=(options&512)?word():size;
+                const auto sf=(options&1024)?word():(i?sampleFlags:first);
+                if(options&2048)require(word()==0);
+                require(dt&&(!result.samples.empty()||!(sf&0x10000)));
+                result.predictive|=(sf&0x10000)!=0;
+                result.order.push_back(unsigned(result.samples.size()));
+                result.samples.push_back(data.sample(offset,len));
+                offset+=len;ticks+=dt;
+                const auto ms=(ticks*1000+scale/2)/scale;
+                require(ms-previous<=3600000);
+                result.delays.push_back(std::max(1u,unsigned(ms-previous)));
+                previous=ms;
+            }
+            require(at==run.size());
+        }
+    }
+    require(result.samples.size()>=2);
+    return result;
+}
+// AVIS and HEVC image tracks in presentation order. Sync indices are one-based.
+inline Track read_track(B trak, B media, const MediaData& data,unsigned movieScale,bool hevc=false,bool poster=false) {
     Track track;
     auto mdhd = child(media, "mdhd");
     require(!mdhd.empty() && mdhd[0] <= 1);
@@ -87,15 +194,40 @@ inline Track read_track(B bytes, B trak, B media, B mdat,unsigned movieScale,boo
         }
     }
     auto table = child(child(media, "minf"), "stbl");
-    if(child(table, "ctts").data()){
-        require(hevc);
-        track.predictive=true; // Only expose the initial IDR as a poster.
-    }
+    const auto composition=child(table,"ctts");
     auto desc = child(table, "stsd");
     require(get(desc, 4) == 1 && get(desc, 12) == (hevc?fourcc('h','v','c','1'):fourcc('a', 'v', '0', '1')));
+    if(!data.fragments.empty()){
+        const auto sizes=child(table,"stsz");
+        require(get(sizes,8)==0&&!composition.data()&&!child(table,"stz2").data());
+        return read_fragments(data,trak,scale);
+    }
     auto sizes = child(table, "stsz"), times = child(table, "stts"), sync = child(table, "stss");
-    auto n = get(sizes, 8), fixed = get(sizes, 4);
+    const auto compact=child(table,"stz2");
+    require(bool(compact.data())!=bool(sizes.data()));
+    const auto n=get(compact.data()?compact:sizes,8);
     require(n >= (hevc?1u:2u) && n <= 1024);
+    unsigned fixed=0,field=0;
+    if(compact.data()){
+        field=get(compact,4);
+        require(get(compact,0)==0&&(field==4||field==8||field==16)&&
+                compact.size()==12+(n*field+7)/8);
+    }else fixed=get(sizes,4);
+    if(composition.data()){
+        const auto runs=get(composition,4);
+        require(composition[0]<=1&&runs<=n&&composition.size()==8+8*runs);
+        unsigned total=0;
+        for(unsigned i=0;i<runs;++i){
+            const auto count=get(composition,8+8*i);
+            require(count&&count<=n-total);
+            total+=count;
+            if(get(composition,12+8*i)){
+                require(hevc);
+                track.predictive=true;
+            }
+        }
+        require(total==n);
+    }
     if (sync.data()) {
         const auto count = get(sync, 4);
         require(count && count <= n && get(sync, 8) == 1);
@@ -147,18 +279,20 @@ inline Track read_track(B bytes, B trak, B media, B mdat,unsigned movieScale,boo
     unsigned chunks = get(offsets, 4), runs = get(map, 4);
     require(chunks && chunks <= n && runs && runs <= chunks && get(map, 8) == 1);
     unsigned run = 0;
-    auto start = size_t(mdat.data() - bytes.data());
     for (unsigned j = 1; j <= chunks; ++j) {
         if (run + 1 < runs && get(map, 20 + run * 12) == j)
             ++run;
         unsigned count = get(map, 12 + run * 12);
         require(get(map, 16 + run * 12) == 1 && count && count <= n - track.samples.size());
         size_t off = co64.data() ? wide(offsets, j * 8) : get(offsets, 4 + j * 4);
-        require(off >= start);
         for (unsigned k = 0; k < count; ++k) {
-            auto len = fixed ? fixed : get(sizes, 12 + 4 * track.samples.size());
-            require(len && off <= start + mdat.size() && len <= start + mdat.size() - off);
-            track.samples.push_back(bytes.subspan(off, len));
+            const auto i=track.samples.size();
+            unsigned len=fixed;
+            if(field==4)len=(compact[12+i/2]>>(i%2?0:4))&15u;
+            else if(field==8)len=compact[12+i];
+            else if(field==16)len=compact[12+i*2]*256u+compact[13+i*2];
+            else if(!len)len=get(sizes,12+4*i);
+            track.samples.push_back(data.sample(off,len));
             off += len;
         }
     }

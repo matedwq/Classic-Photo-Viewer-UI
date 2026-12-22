@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.5.0')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.5.3')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,9 +689,10 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Render embedded CID fonts in more PDF and Illustrator pages, including Cyrillic text. Handle additional compressed page streams and indexed images.'
-        'Improve page clipping, opacity, soft masks, XPS glyphs, DjVu thumbnails and zoom transitions.'
-        'ClassicPhotoDiagnostic distinguishes scene indexing from first-page rendering without copying document text.'
+        'Use Page Up and Page Down for pages. Previous, Next and the left and right arrows cycle through supported files, even from an unreadable page.'
+        'Open more JPEG, BMP, PNG and TIFF images, including grayscale lossless JPEG. Large baseline JPEGs that exceed the full decode budget can show a labeled overview.'
+        'Improve AVIF alpha, grids and presentation, HEIF and AVIF sequence tables, JPEG XL timing, JPEG XR headers and JPEG 2000 packet ordering.'
+        'Reduce unnecessary work in GIF, APNG and animated WebP. Improve Explorer thumbnails. Some profiles, dependent sequences and damaged data still require a preview or remain unsupported.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
         'Profile and memory limits apply. The viewer labels unsupported AVIF sequences that provide a poster or base layer. SVG filters and masks cover a subset. JPEG XR CMYK and arbitrary quantizer changes remain unsupported. Camera color rendering is approximate.'

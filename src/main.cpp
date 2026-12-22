@@ -754,7 +754,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             }
             break;
         }
-        bool documentPreview=false,partialJpeg=false,partialPng=false,embeddedPng=false,cameraPreview=false;
+        bool documentPreview=false,reducedJpeg=false,partialJpeg=false,partialPng=false,embeddedPng=false,cameraPreview=false;
         bool heifBase=false,heifPoster=false,apngPoster=false,jxrPreview=false,basePreview=false,poster=false,partialGif=false,partialWebp=false,detailsOnly=false;
         if(!next.width){
             auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
@@ -768,7 +768,8 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             }else if((!quiet||manualNavigation)&&data.size()>=2&&data[0]==255&&data[1]==216){
                 auto preview=cpv::decode_jpeg_for_display(data);
                 next=std::move(preview.image);partialJpeg=preview.partial;
-                nextHdr.enabled=!partialJpeg&&cpv::hdr_signature(data);
+                reducedJpeg=preview.reduction!=1;
+                nextHdr.enabled=!partialJpeg&&!reducedJpeg&&cpv::hdr_signature(data);
             }else if(data.size()>=4&&data[0]=='I'&&data[1]=='I'&&data[2]==0xbc&&data[3]==1){
                 cpv::read_jxr(data,&next,&jxrPreview);
             }else if(cpv::scene_signature(data)){
@@ -798,7 +799,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             }else if(avif==cpv::AvifKind::still){
                 next=cpv::decode_avif_for_display(data,&basePreview);
             }else if(cpv::heif_timed(data)){
-                try{pending=std::make_unique<ViewerPlayback>(cpv::HeifPlayback(data));}
+                try{pending=std::make_unique<ViewerPlayback>(cpv::HeifPlayback(std::move(data)));}
                 catch(const std::runtime_error&){heifPoster=true;}
                 next=pending?pending->image():cpv::decode_for_viewer(data,cameraPreview,&heifBase);
             }else if(cpv::has_jxl_signature(data)){
@@ -843,7 +844,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
         }
         auto title=std::filesystem::path(absolutePath).filename().wstring()+nextDocument.label()+
             (apngPoster?L" [APNG poster] - ":jxrPreview?L" [JPEG XR DC preview] - ":heifBase?L" [HEIF base layer] - ":basePreview?L" [AVIF base layer] - ":heifPoster?L" [HEIF poster] - ":poster?L" [AVIF poster] - ":detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
-             documentPreview?L" [Document preview] - ":partialJpeg?L" [Partial JPEG] - ":embeddedPng?L" [Embedded PNG - original damaged] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
+             documentPreview?L" [Document preview] - ":partialJpeg?L" [Partial JPEG] - ":reducedJpeg?L" [JPEG overview] - ":embeddedPng?L" [Embedded PNG - original damaged] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
         const bool transparent=hasTransparency(next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;
         if(pending&&!timer)throw std::runtime_error("Animation timer");
@@ -1415,8 +1416,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         case About:if(!cpv::show_about(hwnd))MessageBoxW(hwnd,L"Unable to open About.",app,MB_OK|MB_ICONWARNING);break;
         case Open:choose(hwnd);break;
         case Previous:case Next:
-            if(document.book&&document.count()>1&&!openError)changePage(hwnd,LOWORD(wp)==Next);
-            else navigate(hwnd,LOWORD(wp)==Next?1:-1);
+            navigate(hwnd,LOWORD(wp)==Next?1:-1);
             break;
         case Fit:resetView();invalidateView(hwnd);break;
         case Actual:if(image.width){zoom=1;pan={};invalidateView(hwnd);}break;
@@ -1956,6 +1956,9 @@ bool verifyFinalUi(HWND hwnd,const fs::path& dir,const fs::path& fixture,std::os
         SendMessageW(hwnd,WM_DROPFILES,reinterpret_cast<WPARAM>(drop),0); // handler owns and finishes HDROP
         return true;
     };
+    struct AccelGuard{HACCEL value;~AccelGuard(){if(value)DestroyAcceleratorTable(value);}} acc{createViewerAccelerators()};
+    if(!acc.value)return false;
+    auto key=[&](WPARAM vk){MSG msg{};msg.hwnd=hwnd;msg.message=WM_KEYDOWN;msg.wParam=vk;msg.lParam=1;return TranslateAcceleratorW(hwnd,acc.value,&msg)!=0;};
     {
         auto subdir=dir/L"book-fixtures";
         fs::create_directories(subdir);
@@ -1976,14 +1979,28 @@ endobj
 7 0 obj <</Type/Page/Contents 9 0 R>>endobj
 %%EOF)";}
         if(!check(dropFile(pdf)&&document.count()==3&&image.width,"book first page"))return false;
-        auto first=image.pixels;
+        const auto first=image.pixels;
+        const auto neighbor=subdir/L"photo.bmp";
+        saveBitmap(neighbor,sampleImage());
+        auto page=[&](WPARAM vk){SendMessageW(hwnd,WM_KEYDOWN,vk,0);};
+        page(VK_PRIOR);
+        if(!check(!document.index&&fs::path(current)==pdf,"PgUp at first page stays in book"))return false;
         SendMessageW(hwnd,WM_COMMAND,Next,0);
+        if(!check(fs::path(current)==neighbor&&key(VK_LEFT)&&fs::path(current)==pdf,
+                  "toolbar and arrow switch between book and photo"))return false;
+        page(VK_NEXT);
         if(!check(document.index==1&&!image.width&&!openError,"failed page keeps cursor"))return false;
-        SendMessageW(hwnd,WM_KEYDOWN,VK_NEXT,0);
+        page(VK_NEXT);
         if(!check(document.index==2&&image.width&&image.pixels!=first,"continue after unreadable page"))return false;
-        SendMessageW(hwnd,WM_COMMAND,Previous,0);
-        SendMessageW(hwnd,WM_KEYDOWN,VK_PRIOR,0);
+        page(VK_NEXT);
+        if(!check(document.index==2&&fs::path(current)==pdf,"PgDn at last page stays in book"))return false;
+        page(VK_PRIOR);
+        page(VK_PRIOR);
         if(!check(!document.index&&image.pixels==first,"return over unreadable page"))return false;
+        page(VK_NEXT);
+        SendMessageW(hwnd,WM_COMMAND,Previous,0);
+        if(!check(fs::path(current)==neighbor&&key(VK_RIGHT)&&fs::path(current)==pdf&&
+                  key(VK_RIGHT)&&fs::path(current)==neighbor,"leave unreadable page and cycle files"))return false;
     }
     if(!dropFile(unicode))return false;
     auto source=sampleImage();
@@ -2077,9 +2094,6 @@ endobj
     if(!check(image.width==source.width&&image.height==source.height&&image.pixels==source.pixels,"four rotations exact"))return false;
     SendMessageW(hwnd,WM_COMMAND,RotateBack,0);SendMessageW(hwnd,WM_COMMAND,Rotate,0);
     if(!check(image.pixels==source.pixels,"inverse rotations exact"))return false;
-    struct AccelGuard{HACCEL value;~AccelGuard(){if(value)DestroyAcceleratorTable(value);}} acc{createViewerAccelerators()};
-    if(!acc.value)return false;
-    auto key=[&](WPARAM vk){MSG msg{};msg.hwnd=hwnd;msg.message=WM_KEYDOWN;msg.wParam=vk;msg.lParam=1;return TranslateAcceleratorW(hwnd,acc.value,&msg)!=0;};
     {
         const auto folder=dir/L"cyclic-keys";fs::create_directories(folder);
         auto start=folder/L"10.bmp",middle=folder/L"20.bmp",end=folder/L"30.bmp";

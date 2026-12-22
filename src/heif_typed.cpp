@@ -64,8 +64,22 @@ static HeifValue property(Bytes bytes,const BmffBox& box,bool display){
         if(!x.width||!x.height)fail("HEIF ispe dimensions");return x;
     }
     case fourcc('p','i','x','i'):{
-        c.full();auto n=c.u8();if(!n)fail("HEIF pixi channels");HeifPixelInfo x;
-        while(n--){auto d=c.u8();if(!d)fail("HEIF pixi depth");x.depths.push_back(d);}c.done();return x;
+        const auto flags=c.u32();
+        if(flags>1)fail("HEIF pixi version/flags");
+        const auto n=c.u8();if(!n)fail("HEIF pixi channels");HeifPixelInfo x;
+        for(unsigned i=0;i<n;++i){
+            const auto d=c.u8();if(!d)fail("HEIF pixi depth");x.depths.push_back(d);
+        }
+        if(flags){
+            // Extended pixi with unsigned integer components and no
+            // channel labels. The coded sequence still defines sampling.
+            for(unsigned i=0;i<n;++i){
+                const auto type=c.u8();
+                if(type!=0&&type!=2)fail("HEIF pixi component type");
+                if(type==2)c.u8();
+            }
+        }
+        c.done();return x;
     }
     case fourcc('i','r','o','t'):{auto a=c.u8();c.done();if(a>3)fail("HEIF irot reserved");return HeifRotation{a};}
     case fourcc('i','m','i','r'):{auto a=c.u8();c.done();if(a>1)fail("HEIF imir reserved");return HeifMirror{a};}

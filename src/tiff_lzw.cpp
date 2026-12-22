@@ -4,7 +4,7 @@
 #include <stdexcept>
 
 namespace cpv {
-std::vector<std::uint8_t> decode_tiff_lzw(std::span<const std::uint8_t> input,std::size_t expected){
+std::vector<std::uint8_t> decode_tiff_lzw(std::span<const std::uint8_t> input,std::size_t expected,bool allowCompleteStrip){
     constexpr std::size_t limit=256u*1024u*1024u;
     auto bad=[](){throw std::runtime_error("invalid or unsupported TIFF");};
     if(!expected||expected>limit||input.size()<2||input.size()>limit)bad();
@@ -42,6 +42,9 @@ std::vector<std::uint8_t> decode_tiff_lzw(std::span<const std::uint8_t> input,st
     std::vector<std::uint8_t> out(expected);
     unsigned used=0;
     for(;;){
+        // Some strips end immediately after the last phrase with no
+        // explicit EOI. Never invent bytes for an incomplete raster.
+        if(allowCompleteStrip&&used==expected&&input.size()-pos<=1&&bits+8*(input.size()-pos)<width)return out;
         unsigned code=read();
         if(code==clear){width=9;next=firstFree;prev={};continue;}
         if(code==eoi){

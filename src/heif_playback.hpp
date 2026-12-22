@@ -15,6 +15,7 @@ class HeifPlayback {
     bool ended_{};
 public:
     explicit HeifPlayback(std::span<const std::uint8_t> bytes);
+    explicit HeifPlayback(std::vector<std::uint8_t>&& bytes);
     ~HeifPlayback();
     HeifPlayback(HeifPlayback&&) noexcept;
     const Image& image() const noexcept{return current_;}

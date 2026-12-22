@@ -70,6 +70,10 @@ int main(){try{
     cpv::Av1Sequence s;s.depth=8;s.sx=s.sy=1;s.max_width=33;s.max_height=17;
     cpv::Av1FramePrefix f;f.width=29;f.upscaled_width=f.render_width=33;f.height=f.render_height=17;f.use_superres=1;
     cpv::validate_avif_direct_headers(p,s,f);
+    auto unspecified=s;unspecified.level=31;unspecified.still_picture=1;
+    cpv::validate_avif_direct_headers(p,unspecified,f);
+    unspecified.still_picture=0;
+    invalid([&]{cpv::validate_avif_direct_headers(p,unspecified,f);});
     for(unsigned n=0;n<8;++n){
         auto q=p;
         switch(n){case 0:++q.config.profile;break;case 1:++q.config.level;break;case 2:q.config.tier=true;break;

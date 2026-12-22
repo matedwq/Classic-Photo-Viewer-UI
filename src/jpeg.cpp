@@ -1,4 +1,5 @@
 #include "jpeg.hpp"
+#include "raw_jpeg.hpp"
 #include "jpeg_idct.hpp"
 #include "jpeg_color.hpp"
 #include <algorithm>
@@ -184,7 +185,7 @@ struct Decoder {
         else engine.firstAC(block,p.ac,start,end,low,acCondition[p.ac]);
     }
     unsigned scans=0;
-    unsigned denominator=1;
+    unsigned denominator=1,expectedWidth=0,expectedHeight=0;
     bool blp=false;
     JpegZeroBased zeroBased=JpegZeroBased::YCbCr;
     bool tiff=false,loadingTables=false;
@@ -260,7 +261,9 @@ struct Decoder {
         precision=s.byte();
         if(precision!=8 && (precision!=12||!(extended||progressive)))fail("JPEG sample precision");
         height=s.word();width=s.word();ncomp=s.byte();
-        if(!width||!height||std::uint64_t(width)*height>budget/4||(ncomp!=1&&ncomp!=3&&ncomp!=4))
+        if(expectedWidth&&(width!=expectedWidth||height!=expectedHeight))fail("BMP JPEG geometry");
+        const auto area=std::uint64_t(width)*height;
+        if(!width||!height||(area>budget/4&&(!display||progressive||arithmetic||extended||area>budget))||(ncomp!=1&&ncomp!=3&&ncomp!=4))
             fail("JPEG frame dimensions or components");
         if(!sensor.empty()&&(width!=tiffWidth||height!=tiffHeight||precision!=12||
            ncomp!=1||!extended||arithmetic||progressive))fail("DNG JPEG geometry");
@@ -524,7 +527,13 @@ struct Decoder {
             planeSize(p);
             total+=std::uint64_t(p.sw)*p.sh;
         }
-        if(total>budget)fail("JPEG combined pixel budget");
+        if(total>budget){
+            // The actual sampling factors decide whether the full image fits.
+            // Never reduce an image that fitted the previous memory budget.
+            if(!display||extended||arithmetic||denominator>=8)fail("JPEG combined pixel budget");
+            denominator*=2;
+            return prepareSequential();
+        }
         if(sensor.empty())for(unsigned i=0;i<ncomp;++i)comp[i].plane.resize(std::size_t(comp[i].sw)*comp[i].sh);
     }
     void sequentialScan(View payload){
@@ -799,7 +808,22 @@ struct Decoder {
                 partial=true;
                 return finishProgressive();
             }
+            // A zero-length comment immediately followed by another marker
+            // has no payload. Never scan through an entropy segment for it.
+            if(display&&!scans&&m==0xfe&&c.data.size()-c.p>=4&&
+               !c.data[c.p]&&!c.data[c.p+1]&&c.data[c.p+2]==255){c.p+=2;continue;}
             auto p=c.segment();
+            if(display&&!scans&&!ncomp&&m==0xc3&&p.size()==9&&p[5]==1){
+                const unsigned bits=p[0],h=p[1]*256u+p[2],w=p[3]*256u+p[4];
+                if(!w||!h||bits<2||bits>16||std::uint64_t(w)*h>budget/6)
+                    fail("JPEG lossless geometry");
+                auto values=raw::lossless_jpeg(c.data,w,h,bits,false,1);
+                const unsigned max=(1u<<bits)-1;
+                Image image{w,h,std::vector<std::uint8_t>(values.size()*4,255)};
+                for(std::size_t i=0;i<values.size();++i)
+                    std::fill_n(image.pixels.data()+4*i,3,std::uint8_t((values[i]*255u+max/2)/max));
+                return image;
+            }
             if(tiff&&((m>=0xe0&&m<=0xef)||m==0xfe))continue;
             if(tiff&&(m==0xc1||m==0xc2))fail("TIFF JPEG nonbaseline frame");
             switch(m){
@@ -881,7 +905,13 @@ JpegDisplay decode_jpeg_for_display(std::span<const std::uint8_t> bytes,unsigned
         fail("JPEG reduced denominator");
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
     Decoder decoder(bytes,denominator);
-    return {decoder.displayImage(),decoder.partial};
+    return {decoder.displayImage(),decoder.partial,decoder.denominator};
+}
+Image decode_bmp_jpeg(View bytes,unsigned width,unsigned height){
+    if(bytes.size()>budget||!width||!height)fail("BMP JPEG extent");
+    Decoder decoder(bytes);
+    decoder.expectedWidth=width;decoder.expectedHeight=height;
+    return decoder.run();
 }
 Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominator,JpegZeroBased layout){
     if(denominator!=1&&denominator!=2&&denominator!=4&&denominator!=8)

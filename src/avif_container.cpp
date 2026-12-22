@@ -122,6 +122,18 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
     if(out.data.size()!=item->total_size)bad("AVIF assembled size");
     out.obus=parse_av1_obus(out.data);
     if(preview){
+        // A layer index with every length zero describes a single layer.
+        bool single=false;
+        for(const auto& a:graph.associations)if(a.item_id==id&&a.property_index){
+            const auto& box=graph.properties.at(a.property_index-1);
+            if(box.type==fourcc('a','1','l','x')&&(box.payload_size==7||box.payload_size==13)){
+                auto payload=b.subspan(box.payload_offset,box.payload_size);
+                single=std::all_of(payload.begin()+1,payload.end(),[](auto v){return v==0;});
+            }
+        }
+        if(single&&std::none_of(out.obus.begin(),out.obus.end(),[](auto o){return o.spatial_id!=0;}))preview=false;
+    }
+    if(preview){
         const auto enhancement=std::find_if(out.obus.begin(),out.obus.end(),[](const auto& o){return o.spatial_id!=0;});
         if(enhancement==out.obus.end())unsupported("AVIF missing enhancement");
         unsigned spatial=0;
@@ -162,7 +174,10 @@ AvifPrimary parse_avif_primary(Bytes b){
 
 void validate_avif_direct_headers(const AvifPrimary& p,const Av1Sequence& s,const Av1FramePrefix& f){
     const auto& c=p.config;
-    if(c.profile!=s.profile||c.level!=s.level||c.tier!=bool(s.tier)||c.depth!=s.depth||
+    // seq_level_idx 31 does not assert a level. Old still encoders
+    // sometimes wrote a concrete decoder level into av1C in this case.
+    const bool unspecified=s.still_picture&&s.level==31&&c.level<=23;
+    if(c.profile!=s.profile||(c.level!=s.level&&!unspecified)||c.tier!=bool(s.tier)||c.depth!=s.depth||
        c.monochrome!=bool(s.mono)||c.subsampling_x!=bool(s.sx)||c.subsampling_y!=bool(s.sy)||
        c.chroma_position!=s.chroma_position)
         bad("AVIF av1C/sequence format disagreement");

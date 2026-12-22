@@ -144,6 +144,35 @@ int main(){try{
         result.bitmap.height==32,"broken embedded JPEG falls back to oriented primary");
     cpv::ThumbnailLimits tight;tight.decode_work_pixels=5999;
     reject_budget([&]{(void)cpv::decode_thumbnail(fallback,32,tight);});
+    {
+        Bytes mono{255,216};
+        marker(mono,0xc3,Bytes{8,0,2,0,4,1,1,17,0});
+        Bytes table(18);table[1]=1;marker(mono,0xc4,table);
+        marker(mono,0xda,Bytes{1,1,0,1,0,0});mono.insert(mono.end(),{0,255,217});
+        const auto lossless=cpv::decode_thumbnail(mono,256);
+        check(lossless.bitmap.width==4&&lossless.bitmap.height==2&&lossless.bitmap.pixels[0]==128,"SOF3 grayscale");
+        auto padded=jpeg(3,2);padded.insert(padded.begin()+2,{255,254,0,0});
+        check(cpv::decode_thumbnail(padded,256).bitmap.width==3,"empty COM before marker");
+        auto os2=input;os2.erase(os2.begin()+30,os2.begin()+54);
+        le(os2,2,unsigned(os2.size()));le(os2,10,30);le(os2,14,16);le(os2,22,2);
+        check(cpv::decode_thumbnail(os2,256).bitmap.width==3,"OS/2 short header");
+        for(unsigned encoding:{4u,5u}){
+            auto bytes=input;bytes.resize(54);
+            const auto payload=encoding==4?jpeg(3,2):rgba;
+            bytes.insert(bytes.end(),payload.begin(),payload.end());
+            le(bytes,2,unsigned(bytes.size()));le(bytes,22,2);le(bytes,28,0,2);
+            le(bytes,30,encoding);le(bytes,34,unsigned(payload.size()));
+            check(cpv::decode_thumbnail(bytes,256).bitmap.pixels==cpv::decode_thumbnail(payload,256).bitmap.pixels,
+                  "embedded BMP pixels");
+            le(bytes,18,4);
+            reject([&]{(void)cpv::decode_thumbnail(bytes,256);});
+        }
+        for(auto [width,height]:{std::pair{12000,8333},std::pair{16000,12500}}){
+            auto huge=cpv::decode_thumbnail(jpeg(width,height),256);
+            check(huge.bitmap.width==256&&huge.bitmap.height==(width==16000?200u:178u)&&
+                  huge.bitmap.pixels.front()==128,"bounded 100 and 200 MP JPEG");
+        }
+    }
     auto large=jpeg(8000,6000);const auto start=std::chrono::steady_clock::now();
     result=cpv::decode_thumbnail(large,256);
     const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
@@ -216,6 +245,13 @@ int main(){try{
     check(wavelet.info.path=="j2k-wavelet"&&wavelet.bitmap.width==9&&wavelet.bitmap.height==7,"JP2 thumbnail");
     for(unsigned i=0;i<63;++i)for(unsigned j=0;j<4;++j)
         check(wavelet.bitmap.pixels[4*i+j]==(j==3?255:i*4),"lossless JPEG 2000 ramp");
+    for(unsigned progression:{3u,4u}){
+        auto variant=jp2;
+        auto cod=variant.begin()+130;
+        check(cod!=variant.end()&&cod[0]==255&&cod[1]==82,"COD location");
+        cod[5]=static_cast<std::uint8_t>(progression);
+        check(cpv::decode_thumbnail(variant,16).bitmap.pixels==wavelet.bitmap.pixels,"JP2 PCRL/CPRL");
+    }
     auto codestream=std::span(jp2).subspan(85);
     check(cpv::decode_thumbnail(codestream,16).bitmap.pixels==wavelet.bitmap.pixels,"J2K parity");
     check(cpv::decode_thumbnail(codestream,4).info.decoded_width==5,"J2K wavelet reduction");

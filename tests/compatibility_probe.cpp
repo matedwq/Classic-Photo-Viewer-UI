@@ -38,6 +38,7 @@ Image display(Bytes bytes,std::string_view& label){
     if(bytes.size()>=2&&bytes[0]==255&&bytes[1]==216){
         auto result=decode_jpeg_for_display(bytes);
         if(result.partial)label="partial ";
+        else if(result.reduction>1)label="preview ";
         return std::move(result.image);
     }
     if(has_png_signature(bytes)){
