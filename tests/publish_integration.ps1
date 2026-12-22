@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.5.6')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.5.9')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,13 +689,13 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Develop more Canon reduced RAW, Sony lossless Bayer and subsampled RAW, Fujifilm 16-bit RAF, OM-1 high-resolution, Panasonic DC-S5, Hasselblad and Leaf files.'
-        'Read Phase One IIQ Sv2 and 16-bit data up to the tested IQ4 150MP. Add direct reduced thumbnails for selected bare Canon, Kodak, Pentax and action-camera layouts.'
-        'Open JPEG-based INSP, THM and JPS and PNG-based PNS as stored. Existing file type selections are preserved during upgrades.'
+        'Open TinyVG, 8-bit Autodesk FLI/FLC and supported Amiga IFF ANIM with native Explorer thumbnails.'
+        'Zoom WMF, EMF and TinyVG with background redraw. Improve SVG and SVGZ effects, masks, gradients and animation, plus EPS and Illustrator page bounds.'
+        'Read text keyframes in Lottie, dotLottie and TGS. Reuse ANI cursors and improve MNG composition, BPG playback and FLIF thumbnail memory use.'
         'Use Page Up and Page Down for document pages. Previous, Next and the left and right arrows cycle through supported files.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'
-        'Camera profiles and memory limits apply. Headerless recognition and camera color are approximate. Sony 32766 can use an explicitly labeled preview. K25, BAY and CAP are unverified.'
+        'Profile limits apply. Predictive BPG can show a poster. Interlaced and animated FLIF remain unsupported. Complex vector effects, fonts and print graphics may differ.'
         ('Full supported scope: [README]('+$server.AbsoluteUri.TrimEnd('/')+'/'+$repository+'/blob/'+$commit+'/README.md). Original project code is licensed under MIT; see the source README and LICENSE.')
         $qualificationText
         ('Source commit: '+$commit)

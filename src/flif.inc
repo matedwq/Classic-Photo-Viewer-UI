@@ -276,34 +276,48 @@ void read(B file, Output &o) {
         return t;
     }();
     auto feed = [&](byte v) { crc = (crc >> 8) ^ lut[(crc ^ v) & 255]; };
-    o.allocate();
-    for (size_t i = 0; i < size_t(w) * h; i++) {
-        int values[4] = {0, 0, 0, 255};
-        for (U c = 0; c < channels; c++)
-            values[order[c]] = planes[c][i] + (subtract && c > 0 && c < 3 ? planes[0][i] : 0);
-        if (ycc) {
-            int yv = values[0], co = values[1], cg = values[2];
-            int blue = yv - (cg >> 1) - (co >> 1);
-            values[0] = blue + co;
-            values[1] = yv + ((cg + 1) >> 1);
-            values[2] = blue;
-        }
-        for (U c = 0; c < channels; c++) {
-            auto &v = values[c];
-            if (!compact[c].empty()) {
-                check(U(v) < compact[c].size());
-                v = compact[c][v];
+    // Keep only the final row during opaque thumbnail conversion. Reuse
+    // the consumed predictor planes for the planar checksum pass.
+    OpaqueRows rows(o);
+    rows.start(channels != 4);
+    for (U y = 0; y < h; ++y) {
+        auto dst = rows.line(y);
+        for (U x = 0; x < w; ++x) {
+            size_t i = size_t(y) * w + x;
+            int values[4] = {0, 0, 0, 255};
+            for (U c = 0; c < channels; c++)
+                values[order[c]] = planes[c][i] + (subtract && c > 0 && c < 3 ? planes[0][i] : 0);
+            if (ycc) {
+                int yv = values[0], co = values[1], cg = values[2];
+                int blue = yv - (cg >> 1) - (co >> 1);
+                values[0] = blue + co;
+                values[1] = yv + ((cg + 1) >> 1);
+                values[2] = blue;
             }
-            check(U(v) <= 255);
+            for (U c = 0; c < channels; c++) {
+                auto &v = values[c];
+                if (!compact[c].empty()) {
+                    check(U(v) < compact[c].size());
+                    v = compact[c][v];
+                }
+                check(U(v) <= 255);
+            }
+            if (channels == 1)
+                values[1] = values[2] = values[0];
+            if (checksum)
+                for (U c = 0; c < channels; ++c)
+                    planes[c][i] = int16_t(values[c]);
+            *dst++ = byte(values[2]);
+            *dst++ = byte(values[1]);
+            *dst++ = byte(values[0]);
+            *dst++ = byte(values[3]);
         }
-        if (channels == 1)
-            values[1] = values[2] = values[0];
-        o.put(i, {byte(values[2]), byte(values[1]), byte(values[0]), byte(values[3])});
+        rows.finish(y);
     }
     if (checksum) {
         for (U c = 0; c < channels; c++)
             for (size_t i = 0; i < size_t(w) * h; i++) {
-                feed(o.im.pixels[4 * i + (c == 3 ? 3 : 2 - c)]);
+                feed(byte(planes[c][i]));
                 if (c == 1 || c == 2)
                     feed(0);
             }

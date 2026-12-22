@@ -482,12 +482,38 @@ struct Renderer {
                         break;
                     }
             } else if (l["ty"].n == 5) {
-                auto &text = l["t"]["d"]["k"].at(0)["s"];
+                auto &keys = l["t"]["d"]["k"];
+                charge(keys.list.size());
+                auto key = &keys.at(0);
+                for (auto &next : keys.list) {
+                    if (next["t"].n > t)
+                        break;
+                    key = &next;
+                }
+                auto &text = (*key)["s"];
                 auto &col = text["fc"];
                 auto &str = text["t"].str;
-                require(str.size() <= 4096 && str.find_first_of("<>&") == Str::npos);
+                require(str.size() <= 4096);
                 auto ink = hex(col.at(0).n, col.at(1).n, col.at(2).n);
-                emit("<text font-size='" + num(text["s"].val(16)) + "' fill='" + ink + "'>" + str + "</text>");
+                double size = text["s"].val(16), spacing = text["lh"].val(1.2 * size);
+                auto align = text["j"].n == 1 ? "end" : text["j"].n == 2 ? "middle" : "start";
+                Str line;
+                unsigned row = 0;
+                for (size_t j = 0; j <= str.size(); ++j) {
+                    if (j == str.size() || str[j] == '\r' || str[j] == '\n') {
+                        require(row < 256);
+                        if (!line.empty())
+                            emit("<text font-size='" + num(size) + "' y='" + num(row * spacing) +
+                                 "' text-anchor='" + align + "' fill='" + ink + "'>" + line + "</text>");
+                        line.clear();
+                        ++row;
+                        if (j + 1 < str.size() && str[j] == '\r' && str[j+1] == '\n')
+                            ++j;
+                    } else if (str[j] == '&') line += "&amp;";
+                    else if (str[j] == '<') line += "&lt;";
+                    else if (str[j] == '>') line += "&gt;";
+                    else line += str[j];
+                }
             } else if (l["ty"].n == 0) {
                 charge(root["assets"].list.size());
                 for (auto &asset : root["assets"].list)

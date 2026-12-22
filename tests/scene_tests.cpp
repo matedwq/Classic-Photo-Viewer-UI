@@ -186,6 +186,7 @@ void network_graphics() {
     be(hdr, 20);
     hdr.resize(28);
     chunk(m, "MHDR", hdr);
+    chunk(m,"FRAM",{1,0,1,0,0,0,0,0,0,2});
     for (auto c : {Bytes{0, 255, 0, 0}, Bytes{0, 0, 0, 255}}) {
         chunk(m, "IHDR", {0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0});
         chunk(m, "IDAT", deflate::encode_zlib(c));
@@ -193,8 +194,8 @@ void network_graphics() {
     }
     chunk(m, "MEND", {});
     ScenePlayback p(m);
-    expect(p.delay_ms() == 50 && p.image().pixels[2] == 255, "MNG first frame");
-    expect(p.advance() && p.image().pixels[0] == 255 && !p.advance() && p.finished(), "MNG sequence");
+    expect(p.delay_ms() == 100 && p.image().pixels[2] == 255, "MNG first frame");
+    expect(p.advance() && p.delay_ms()==50 && p.image().pixels[0] == 255 && !p.advance() && p.finished(), "MNG sequence");
     expect(decode_thumbnail(m, 256).bitmap.pixels[2] == 255, "MNG thumbnail");
     m[20] ^= 1;
     rejected(m);
@@ -266,6 +267,101 @@ void metafiles() {
         rejected(e);
     }
 }
+void stage11() {
+    Bytes tvg{0x72, 0x56, 1, 64, 4, 3, 1, 255, 0, 0, 255, 2, 0, 0, 0, 0, 4, 3, 0};
+    expect(decode_image(tvg).pixels.at(2) == 255 && decode_thumbnail(tvg, 2).bitmap.width == 2, "TinyVG fill");
+    auto vector = parse_scene(tvg);
+    std::shared_ptr<SvgPage> page;
+    vector.prepare(0, 0, &page);
+    SvgViewport view{40, 30, 17, 8, 2, 3};
+    expect(page && page->draw(0, &view).pixels.at(2) == 255, "TinyVG zoom");
+    tvg.pop_back();
+    rejected(tvg);
+    Bytes flc(128);
+    le(flc, 4, 0xaf12, 2);
+    le(flc, 6, 2, 2);
+    le(flc, 8, 2, 2);
+    le(flc, 10, 1, 2);
+    le(flc, 12, 8, 2);
+    le(flc, 16, 40);
+    for (unsigned i = 0; i < 2; i++) {
+        Bytes frame(16);
+        le(frame, 4, 0xf1fa, 2);
+        le(frame, 6, i ? 1 : 2, 2);
+        if (!i) {
+            word(frame, 16);
+            word(frame, 4, 2);
+            add(frame, {1, 0, 0, 2, 255, 0, 0, 0, 0, 255});
+        }
+        word(frame, 8);
+        word(frame, 16, 2);
+        add(frame, i ? Bytes{1, 0} : Bytes{0, 1});
+        le(frame, 0, unsigned(frame.size()));
+        add(flc, frame);
+    }
+    le(flc, 0, unsigned(flc.size()));
+    for (unsigned magic : {17u, 18u}) {
+        flc[4] = uint8_t(magic);
+        ScenePlayback movie(flc);
+        expect(movie.image().pixels.at(2) == 255 && movie.advance() && movie.image().pixels.at(0) == 255,
+               "Flic frames");
+        expect(movie.advance() && movie.image().pixels.at(2) == 255, "Flic rewind");
+    }
+    flc.pop_back();
+    rejected(flc);
+    auto iff = [](Bytes &b, std::string_view name, Bytes payload) {
+        add(b, bytes(name));
+        be(b, unsigned(payload.size()));
+        add(b, payload);
+        if (payload.size() % 2)
+            b.push_back(0);
+    };
+    Bytes anim = bytes("ANIM"), ilbm = bytes("ILBM"), header(20);
+    header[1] = 8;
+    header[3] = 1;
+    header[8] = 1;
+    iff(ilbm, "BMHD", header);
+    iff(ilbm, "CMAP", {255, 0, 0, 0, 0, 255});
+    iff(ilbm, "BODY", {0, 0});
+    iff(anim, "FORM", ilbm);
+    Bytes changes = bytes("ILBM"), control(40), delta(32);
+    control[0] = 5;
+    control[17] = 3;
+    delta[3] = 32;
+    add(delta, {1, 129, 128, 0});
+    iff(changes, "ANHD", control);
+    iff(changes, "DLTA", delta);
+    iff(anim, "FORM", changes);
+    Bytes file;
+    iff(file, "FORM", anim);
+    ScenePlayback amiga(file);
+    expect(amiga.image().pixels.at(2) == 255 && amiga.advance() && amiga.image().pixels.at(0) == 255 &&
+               amiga.image().pixels.at(6) == 255 && amiga.delay_ms() == 50,
+           "ANIM byte delta");
+    auto smil = bytes("<svg width='1' height='1'><rect width='1' height='1'><animate attributeName='fill' "
+                      "dur='100ms' values='red;blue' calcMode='discrete'/></rect></svg>");
+    Image result;
+    read_svg(smil, &result, 0, 50);
+    expect(result.pixels[0] == 255, "Discrete SMIL boundary");
+    auto curve = bytes("<svg width='1' height='1'><rect width='1' height='1'><animate attributeName='fill' "
+                       "dur='100ms' values='red;blue' calcMode='spline' keySplines='0.5 0 1 0.5'/></rect></svg>");
+    read_svg(curve, &result, 0, 50);
+    expect(result.pixels[0] < 100 && result.pixels[0] > 0, "SMIL spline");
+    auto fx = bytes("<svg width='5' height='1'><filter id='m' filterUnits='userSpaceOnUse' x='0' y='0' width='5' "
+                    "height='1'><feMorphology operator='dilate' radius='1 0'/>"
+                    "<feComposite operator='xor' in2='SourceGraphic'/></filter><rect x='2' width='1' height='1' "
+                    "filter='url(#m)' fill='blue'/></svg>");
+    auto pixels = decode_image(gzip(fx)).pixels;
+    expect(pixels[4] == 255 && pixels[11] == 0 && pixels[12] == 255, "SVGZ dilation and xor");
+    auto json = bytes(
+        R"({"v":"5.8","w":40,"h":40,"ip":0,"op":2,"fr":25,"layers":[{"ty":5,"ip":0,"op":2,"ks":{"p":{"k":[0,14]}},"t":{"d":{"k":[{"t":0,"s":{"t":"A&B\r<C>","s":12,"fc":[1,0,0]}},{"t":1,"s":{"t":"B","s":12,"fc":[0,0,1]}}]}}}]})");
+    for (auto &data : {json, zip(json), gzip(json)}) {
+        ScenePlayback p(data);
+        auto first = p.image().pixels;
+        expect(p.advance() && p.image().pixels != first, "Sticker text keyframes");
+    }
+}
+
 void svg() {
     auto tile = bytes(
         "<svg width='4' height='1'><defs><pattern id='t' patternUnits='userSpaceOnUse' width='2' height='1'><rect "
@@ -273,10 +369,11 @@ void svg() {
     for (auto &doc : {tile, gzip(tile)})
         expect(decode_image(doc).pixels == Bytes{0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0},
                "SVG repeat tile");
-    auto collapsed = bytes("<svg width='1' height='1'><linearGradient id='g'><stop stop-color='red'/></linearGradient>"
-                           "<rect transform='scale(0 1)' width='1' height='1' fill='url(#g)'/>"
-                           "<rect width='1' height='1' fill='blue'/></svg>");
-    expect(decode_image(collapsed).pixels==Bytes{255,0,0,255},"collapsed layer must not stop playback");
+    auto collapsed =
+        bytes("<svg width='1' height='1'><linearGradient id='g'><stop stop-color='red'/></linearGradient>"
+              "<rect transform='scale(0 1)' width='1' height='1' fill='url(#g)'/>"
+              "<rect width='1' height='1' fill='blue'/></svg>");
+    expect(decode_image(collapsed).pixels == Bytes{255, 0, 0, 255}, "collapsed layer must not stop playback");
     auto marker = bytes("<svg width='8' height='4'><defs><marker id='a' orient='auto'><rect width='2' height='2' "
                         "fill='red'/></marker></defs><path marker-end='url(#a)' d='M0 1L4 1'/></svg>");
     expect(decode_image(marker).pixels[50] == 255, "SVG marker");
@@ -303,6 +400,7 @@ void svg() {
 }
 } // namespace
 int main() try {
+    stage11();
     svg();
     ani();
     network_graphics();
