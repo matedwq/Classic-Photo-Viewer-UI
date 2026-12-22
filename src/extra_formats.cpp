@@ -1,3 +1,4 @@
+#include "tiff_fax.hpp"
 #include "hevc_color.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
@@ -18,6 +19,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -97,6 +99,8 @@ struct Output {
     unsigned edge;
     const TextureStream *source{};
     std::vector<byte> selected{};
+    U mip=UINT32_MAX,face=0;
+    U choose(U w,U h,U count)const;
     size_t length(B b) const { return source ? size_t(source->length) : b.size(); }
     B payload(B b, size_t pos, size_t n) {
         if (!source)
@@ -605,6 +609,18 @@ std::array<P, 16> bc7(B block) {
     return pixels;
 }
 #include "texture.inc"
+U Output::choose(U w,U h,U count)const{
+    if(mip==UINT32_MAX)return texture::level(w,h,count,edge);
+    check(mip<count&&count<=32);return mip;
+}
+// Some DX10 array writers set only the legacy cube bits and leave
+// a stale row pitch. Require an exact match to all six faces per layer.
+bool ddsTightCube(B b) {
+    if(b.size()<148 || (le(b,112)&0xfe00)!=0xfe00 || le(b,28)>1 || le(b,128)!=28)return false;
+    U layers=le(b,140);
+    return layers && layers<=4096 && le(b,16)<=65536 && le(b,12)<=65536 &&
+           size_t(le(b,12))*le(b,16)*24*layers==b.size()-148;
+}
 void dds(B b, Output &o) {
     check(le(b, 4) == 124 && le(b, 76) == 32);
     auto w = le(b, 16), h = le(b, 12), flags = le(b, 80), bits = le(b, 88);
@@ -613,6 +629,22 @@ void dds(B b, Output &o) {
     bool snorm = false;
     size_t offset = 128;
     U masks[]{le(b, 100), le(b, 96), le(b, 92), (flags & 1) ? le(b, 104) : 0};
+    // DDS arrays store complete mip chains consecutively per face.
+    U count=std::max(1u,le(b,28));
+    auto select=[&](auto bytes){
+        if(o.mip==UINT32_MAX&&!o.face)return;
+        check(count<=32);
+        U mip=o.choose(w,h,count);
+        size_t chain=0;
+        for(U j=0;j<count;j++){
+            size_t n=bytes(j);
+            if(j<mip)offset+=n;
+            chain+=n;
+        }
+        offset+=chain*o.face;
+        w=texture::dim(w,mip);h=texture::dim(h,mip);
+        o.info.width=w;o.info.height=h;
+    };
     if (flags & 4) {
         auto code = slice(b, 84, 4);
         snorm = is(code, "BC4S") || is(code, "BC5S");
@@ -700,7 +732,9 @@ void dds(B b, Output &o) {
             return;
         U pitch = (le(b, 8) & 8) ? le(b, 20) : w;
         check(pitch >= w);
-        auto samples = o.payload(b, 128, size_t(h) * pitch);
+        select([&](U i){return size_t(i?texture::dim(w,i):pitch)*texture::dim(h,i);});
+        if(o.mip!=UINT32_MAX&&o.mip)pitch=w;
+        auto samples = o.payload(b, offset, size_t(h) * pitch);
         o.allocate();
         for (U y = 0; y < h; y++)
             for (U x = 0; x < w; x++) {
@@ -715,8 +749,9 @@ void dds(B b, Output &o) {
     if (bc || codec.type) {
         if (bc)
             codec.type = snorm ? bc == 6 ? 16 : bc + 4 : bc;
+        select([&](U i){return codec.size(texture::dim(w,i),texture::dim(h,i));});
         U mip = 0;
-        if (o.edge && (le(b, 8) & 0x20000) && le(b, 28) <= std::bit_width(std::max(w, h)) && le(b, 28) > 1) {
+        if (o.mip==UINT32_MAX && o.edge && (le(b, 8) & 0x20000) && le(b, 28) <= std::bit_width(std::max(w, h)) && le(b, 28) > 1) {
             auto selected = texture::level(w, h, le(b, 28), o.edge);
             size_t pos = offset;
             for (U i = 0; i < selected; i++)
@@ -734,8 +769,12 @@ void dds(B b, Output &o) {
     {
         check((bits == 16 || bits == 24 || bits == 32) && masks[0] && masks[1] && masks[2]);
         U pitch = (le(b, 8) & 8) ? le(b, 20) : w * (bits / 8);
+        if(offset==148 && ddsTightCube(b))pitch=w*4;
         check(pitch >= w * (bits / 8));
-        auto data = slice(b, offset, size_t(pitch) * h);
+        U basePitch=pitch;
+        select([&](U i){return size_t(i?texture::dim(w,i)*(bits/8):basePitch)*texture::dim(h,i);});
+        if(o.mip!=UINT32_MAX&&o.mip)pitch=w*(bits/8);
+        auto data = o.payload(b, offset, size_t(pitch) * h);
         if (bits == 32 && pitch == 4 * w && masks[1] == 0xff00 && (!masks[3] || masks[3] == 0xff000000) &&
             ((masks[0] == 255 && masks[2] == 0xff0000) || (masks[2] == 255 && masks[0] == 0xff0000))) {
             texture::surface(o, data, w, h,
@@ -1064,6 +1103,7 @@ void xbm(B b, Output &o) {
 }
 #include "jpeg_ls.inc"
 #include "legacy.inc"
+#include "texture_pages.inc"
 void read(B b, Output &o) {
     if (b.size() < 4)
         return;
@@ -1130,6 +1170,11 @@ void read(B b, Output &o) {
         av1(b, o, false);
 }
 } // namespace
+std::vector<std::uint8_t> decompress_zstd(std::span<const std::uint8_t> b, unsigned n) {
+    return texture::zstd(b,n);
+}
+bool collection_signature(B b) noexcept {return texture::indexed(b)||is(b,"\227JB2\r\n\032\n")||legacy::brushSignature(b);}
+Scene parse_collection(B b) {if(texture::indexed(b))return texture::pages(b);return is(b,"\227JB2\r\n\032\n")?legacy::jb2::document(b):legacy::brushes(b);}
 ExtraImageInfo texture_thumbnail(TextureStream source, unsigned edge, Image &image) {
     check(source.length >= 4096 && source.length <= UINT32_MAX && edge && edge <= 1024);
     std::array<byte, 4096> header;

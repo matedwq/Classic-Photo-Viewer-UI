@@ -15,10 +15,13 @@ struct Scene {
     std::function<unsigned(unsigned)> delay;
     bool preview=false;
     unsigned pages=1;
+    unsigned textureLevels=0;
     std::function<Image(unsigned,unsigned,std::shared_ptr<SvgPage>*)> prepare;
 };
 // Raster frames borrow the caller’s immutable input until the scene is discarded.
 Scene parse_scene(SceneBytes);
+bool collection_signature(SceneBytes) noexcept;
+Scene parse_collection(SceneBytes);
 class ScenePlayback {
     std::vector<std::uint8_t> source_;
     Scene scene_;
@@ -34,6 +37,7 @@ class ScenePlayback {
     unsigned pages() const noexcept { return scene_.pages; }
     Image page(unsigned i,std::shared_ptr<SvgPage>* prepared=nullptr) const;
     std::shared_ptr<SvgPage> take_page() {return std::move(prepared_);}
+    unsigned levels() const noexcept {return scene_.textureLevels;}
     bool scan()const noexcept{return scene_.info.format=="DjVu";}
     ScenePlayback(const ScenePlayback&)=delete;
     ScenePlayback& operator=(const ScenePlayback&)=delete;

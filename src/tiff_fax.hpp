@@ -8,3 +8,7 @@ namespace cpv {
 std::vector<std::uint8_t> decode_tiff_fax(std::span<const std::uint8_t> data,
     unsigned width,unsigned rows,unsigned compression,unsigned options,unsigned fill,bool pdf=false);
 }
+namespace cpv {
+// A standalone T.4 page has no container dimensions.
+std::vector<std::uint8_t> read_g3(std::span<const std::uint8_t>,unsigned&,unsigned&,bool);
+}

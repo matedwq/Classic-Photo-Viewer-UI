@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,176> registered_formats{{
+inline constexpr std::array<RegisteredFormat,190> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -189,6 +189,20 @@ inline constexpr std::array<RegisteredFormat,176> registered_formats{{
     {L".mdc",L"image/x-minolta-mdc",L"Minolta RD 175 RAW",true},
     {L".jph",L"image/jph",L"High throughput JPEG 2000",true},
     {L".jhc",L"image/jphc",L"HTJ2K codestream",true},
+    {L".wpg",L"image/x-wpg",L"WordPerfect Graphics",true},
+    {L".cut",L"image/x-cut",L"Dr Halo bitmap",true},
+    {L".viff",L"image/x-viff",L"Khoros VIFF",true},
+    {L".xv",L"image/x-xv",L"XV thumbnail",true},
+    {L".fax",L"image/g3fax",L"Group 3 fax",true},
+    {L".g3",L"image/g3fax",L"Group 3 fax",true},
+    {L".gbr",L"image/x-gbr",L"GIMP brush",true},
+    {L".gih",L"image/x-gih",L"GIMP brush pipe",true},
+    {L".pat",L"image/x-pat",L"GIMP pattern",true},
+    {L".abr",L"image/x-abr",L"Photoshop brush",true},
+    {L".jbg",L"image/jbig",L"JBIG",true},
+    {L".jbig",L"image/jbig",L"JBIG",true},
+    {L".jb2",L"image/jbig2",L"JBIG2",true},
+    {L".jbig2",L"image/jbig2",L"JBIG2",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     for(const auto& entry:registered_formats){

@@ -324,7 +324,7 @@ namespace cpv {
 bool scene_signature(SceneBytes b) noexcept {
     if (b.size() < 8)
         return false;
-    if(science::signature(b)||docs::signature(b)||scene::motion(b)||layers::signature(b))return true;
+    if(collection_signature(b)||science::signature(b)||docs::signature(b)||scene::motion(b)||layers::signature(b))return true;
     auto v = scene::text(b);
     if (v.starts_with("RIFF") && v.substr(8, 4) == "ACON")
         return true;
@@ -343,6 +343,7 @@ bool scene_signature(SceneBytes b) noexcept {
 Scene parse_scene(SceneBytes b) {
     using namespace scene;
     require(scene_signature(b) && b.size() <= 256u * 1024 * 1024);
+    if(collection_signature(b))return parse_collection(b);
     if(science::signature(b))return science::parse(TiffInput(b));
     if(b.size()>128u*1024*1024)require(text(b).starts_with("PK\3\4")||text(b).starts_with("Rar!\032\007"));
     if(docs::signature(b))return docs::parse(b);
@@ -418,7 +419,7 @@ ScenePlayback::ScenePlayback(SceneBytes data) {
     scene::require(data.size() <= 256u * 1024 * 1024);
     scene::require(scene_signature(data));
     // Only the indexed raster containers borrow their compressed frame bytes.
-    if (science::signature(data)||docs::signature(data)||scene::text(data).starts_with("PK\3\4")||scene::motion(data)||(data.size()>=128 && data[4]==224 && data[5]==165 && scene::le(data,0)==data.size()) || data[0] == 138 || data[0] == 139 || scene::text(data).starts_with("RIFF")) {
+    if (collection_signature(data)||science::signature(data)||docs::signature(data)||scene::text(data).starts_with("PK\3\4")||scene::motion(data)||(data.size()>=128 && data[4]==224 && data[5]==165 && scene::le(data,0)==data.size()) || data[0] == 138 || data[0] == 139 || scene::text(data).starts_with("RIFF")) {
         source_.assign(data.begin(), data.end());
         data = source_;
     }
@@ -430,10 +431,10 @@ ScenePlayback::ScenePlayback(std::vector<std::uint8_t>&& data):source_(std::move
     scene_=parse_scene(source_);
     image_ = scene_.prepare && scene_.frames==1 ? scene_.prepare(0,0,&prepared_) : scene_.draw(0,0);
     done_=scene_.frames==1;
-    if(done_&&scene_.pages==1){ scene_.draw={}; scene_.prepare={}; }
+    if(done_&&scene_.pages==1&&!levels()){ scene_.draw={}; scene_.prepare={}; }
 }
 Image ScenePlayback::page(unsigned i,std::shared_ptr<SvgPage>* prepared) const{
-    scene::require(scene_.pages>1&&i<scene_.pages);
+    scene::require((scene_.pages>1||levels())&&i<scene_.pages);
     if(prepared&&scene_.prepare)return scene_.prepare(i,0,prepared);
     return scene_.draw(i,0);
 }

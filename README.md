@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.4.4
+# Classic Photo Viewer UI 0.4.7
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,27 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.4.7
+
+- Open WPG bitmap records, Dr. Halo CUT, VIFF, XV 332, one-dimensional
+  Group 3 fax streams and selected standalone JBIG and JBIG2 images.
+  Browse GIMP GBR, PAT and GIH assets and sampled Photoshop ABR brushes.
+  Brush dynamics and Photoshop presets are not simulated.
+- Render additional QuickDraw geometry, Maya IFF tiles, RGB8 runs,
+  Photo CD overview images and FlashPix JPEG tiles.
+- Browse supported texture surfaces and mip levels with the page controls.
+  Ctrl+1, 2, 3 and 4 with Ctrl held show red, green, blue and alpha.
+  Ctrl+0 restores the composite. Some containers only expose the main
+  image. PVRTC2 rendering is experimental, especially local palettes.
+- Extend DICOM palettes, CZI compressed subblocks, tiled FITS, NRRD
+  and packed volume samples. For visual inspection only. Large slides
+  and microscopy datasets remain subject to size and codec limits.
+- Format support is profile-specific. QuickDraw vectors and legacy
+  palettes are approximate. Photo CD is limited to Base or a smaller
+  available image. FLIF retains limited non-interlaced support.
+  Rawzor is unsupported. JBIG2 does not cover every dictionary,
+  halftone, arithmetic and Huffman combination.
 
 ### Changes in 0.4.4
 

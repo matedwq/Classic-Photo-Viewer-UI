@@ -122,6 +122,7 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     Plane p;
     p.big = m.b.big;
     S photo;
+    B descriptors[3]{}, tables[3]{};
     double window = 0, center = nanValue;
     U width = 0, high = UINT32_MAX, length = 0;
     while (true) {
@@ -145,7 +146,10 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
             check(v.size() == 2);
             return U(bits(v, 0, 2, p.big));
         };
-        switch (e.tag & 65535) {
+        U id = e.tag & 65535;
+        if (id >= 0x1101 && id <= 0x1103) descriptors[id-0x1101] = v;
+        if (id >= 0x1201 && id <= 0x1203) tables[id-0x1201] = v;
+        switch (id) {
         case 2:
             p.channels = scalar();
             break;
@@ -200,7 +204,29 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     p.shift = high + 1 - p.precision;
     p.offset = m.at;
     p.validate();
-    if (p.channels == 1) {
+    if (photo == "PALETTE COLOR") {
+        check(p.channels == 1 && !compressed && (width == 8 || width == 16));
+        check(descriptors[0].size() == 6);
+        U n = U(bits(descriptors[0],0,2,p.big));
+        if (!n) n = 65536;
+        p.firstIndex = int(bits(descriptors[0],2,2,p.big));
+        if (p.kind == Kind::sint) p.firstIndex = int16_t(p.firstIndex);
+        p.palette = std::make_shared<std::vector<Pixel>>(n,Pixel{0,0,0,255});
+        for (U c=0;c<3;++c) {
+            check(std::ranges::equal(descriptors[0],descriptors[c]));
+            U depth = U(bits(descriptors[c],4,2,p.big));
+            check(depth==8 || depth==16);
+            bool words = tables[c].size()==2*n;
+            check(words || (depth==8 && tables[c].size()==n+(n&1)));
+            for (U i=0;i<n;++i) {
+                U v = words ? U(bits(tables[c],2*i,2,p.big)) : tables[c][i];
+                (*p.palette)[i][2-c] = uint8_t(depth==16 ? (v+128)/257 : v);
+            }
+        }
+        p.gain = 1;
+        p.bias = p.lo = 0;
+        p.hi = 255;
+    } else if (p.channels == 1) {
         check(photo.empty() || photo == "MONOCHROME1" || photo == "MONOCHROME2" || compressed);
         p.invert = photo == "MONOCHROME1";
         if (std::isfinite(center) && window >= 1) {

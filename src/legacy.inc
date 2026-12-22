@@ -200,6 +200,74 @@ void deep(B b, Output &o) {
     }
 }
 
+// Maya stores tiles from the lower left. Packed tiles contain independent
+// byte planes in descending channel order, including the optional alpha.
+void maya(B b,Output &o) {
+    Cursor file{slice(b,8,be(b,4)),4};
+    B header,tiles;
+    auto chunk=[](Cursor &r,B &id) {
+        id=r.take(4);
+        U n=r.word(4);
+        auto data=r.take(n);
+        r.take((0u-n)&3);
+        return data;
+    };
+    B id;
+    for(U i=0;file.left();++i) {
+        check(i<4096);
+        B data=chunk(file,id);
+        if(is(id,"TBHD"))header=data;
+        if(is(id,"FOR4") && is(data,"TBMP"))tiles=data.subspan(4);
+    }
+    U w=be(header,0),h=be(header,4),flags=be(header,12),bytes=be(header,16,2)+1;
+    U count=be(header,18,2),compression=be(header,20);
+    check((flags&1) && bytes<=2 && compression<=1 && count && !tiles.empty());
+    if(!o.init("CIMG",w,h))return;
+    o.allocate();
+    U channels=(flags&2)?4:3;
+    Cursor parts{tiles};
+    size_t remaining=size_t(w)*h;
+    std::vector<byte> planes;
+    for (U i=0;parts.left();++i) {
+        check(i<131072);
+        auto data=chunk(parts,id);
+        if(!is(id,"RGBA"))continue;
+        Cursor t{data};
+        U x=t.word(),y=t.word(),right=t.word(),top=t.word();
+        check(count && x<=right && right<w && y<=top && top<h);
+        --count;
+        size_t n=size_t(right+1-x)*(top+1-y);
+        check(n<=remaining && n*channels*bytes<=64u<<20);
+        remaining-=n;
+        bool packed=t.left()<n*channels*bytes;
+        if(packed) {
+            check(compression);
+            planes.resize(n*channels*bytes);
+            for(size_t k=0;k<planes.size();) {
+                U code=t.word(1),len=(code&127)+1;
+                check(len<=planes.size()-k);
+                if(code&128)std::fill_n(planes.data()+k,len,byte(t.word(1)));
+                else std::memcpy(planes.data()+k,t.take(len).data(),len);
+                k+=len;
+            }
+        }
+        size_t k=0;
+        for(U j=y;j<=top;++j)
+            for(U a=x;a<=right;++a,++k) {
+                P color{0,0,0,255};
+                for(U c=0;c<channels;++c) {
+                    U v;
+                    if(packed) {
+                        v=planes[k+c*n];
+                        if(bytes==2)v=v*256+planes[k+(c+channels)*n];
+                    } else v=t.word(bytes);
+                    color[(c+7-channels)%4]=byte(bytes==2?(v+128)/257:v);
+                }
+                o.put(size_t(h-j-1)*w+a,color);
+            }
+    }
+    check(!count && !remaining);
+}
 void iff(B b, Output &o) {
     bool contiguous = is(b.subspan(8), "ACBM");
     bool chunky = is(b.subspan(8), "PBM ");
@@ -224,11 +292,27 @@ void iff(B b, Output &o) {
     }
     check(head.size() >= 20 && !body.empty());
     U w = be(head, 0, 2), h = be(head, 2, 2), planes = head[8], mask = head[9], pack = head[10], key = be(head, 12, 2);
+    if (is(b.subspan(8),"RGB8")) {
+        check(planes==25 && pack==4);
+        if(!o.init("RGB8",w,h))return;
+        o.allocate();
+        Cursor rle{body};
+        size_t pixels=size_t(w)*h;
+        for(size_t i=0;i<pixels;) {
+            auto c=rle.take(4);
+            U run=c[3]&127;
+            if(!run)run=rle.word(1);
+            if(!run)run=rle.word(2);
+            check(run && run<=pixels-i);
+            for(U j=0;j<run;++j)o.put(i++,{c[2],c[1],c[0],byte(c[3]&128?0:255)});
+        }
+        return;
+    }
     check(planes && mask <= 2 && pack <= 1 &&
           (chunky ? planes == 8 && !mask : planes <= 8 || planes == 24 || planes == 32 || planes == 48 || planes == 64));
     check(!contiguous || !pack);
     bool ham = (cam & 0x800) != 0, ehb = (cam & 128) != 0;
-    check(!ham || planes == 6 || planes == 8);
+    check(!ham || planes == 5 || planes == 6 || planes == 8);
     if (!o.init(chunky ? "IFF PBM" : "ILBM", w, h))
         return;
     std::array<P, 256> colors{};
@@ -279,7 +363,7 @@ void iff(B b, Output &o) {
             if (planes >= 24)
                 col = {byte(v >> 16), byte(v >> 8), byte(v), planes == 32 ? byte(v >> 24) : byte(255)};
             else if (ham) {
-                U q = planes - 2, t = v >> q;
+                U q = std::max(planes,6u) - 2, t = v >> q;
                 if (!t)
                     held = colors[v];
                 else {
@@ -299,16 +383,24 @@ void iff(B b, Output &o) {
 // Photo CD stores Base/16, Base/4 and Base as two luma rows followed
 // by the corresponding pair of subsampled PhotoYCC chroma rows.
 void pcd(B b, Output &o) {
-    U rotation = b[0xe02] & 3;
+    bool overview=is(b,"PCD_OPA");
+    U rotation = overview ? 0 : b[0xe02] & 3;
     U w = 768, h = 512, offset = 96 * 2048;
+    if (overview) {
+        check(be(b,10,2)>0);
+        w=192;h=128;offset=5*2048;
+    } else {
+        if (o.length(b)<offset+w*h*3/2) {w=384;h=256;offset=23*2048;}
+        if (o.length(b)<offset+w*h*3/2) {w=192;h=128;offset=4*2048;}
+    }
     if (!o.init("PCD", rotation & 1 ? h : w, rotation & 1 ? w : h))
         return;
-    if (o.edge && o.edge <= 384) {
+    if (w>384 && o.edge && o.edge <= 384) {
         w = 384;
         h = 256;
         offset = 23 * 2048;
     }
-    if (o.edge && o.edge <= 192) {
+    if (w>192 && o.edge && o.edge <= 192) {
         w = 192;
         h = 128;
         offset = 4 * 2048;
@@ -370,10 +462,28 @@ void page(B b, Output &o) {
 #include "flif.inc"
 #include "jpeg_xs.inc"
 #include "pict.inc"
+#include "specialist.inc"
+#include "brushes.inc"
+#include "bilevel.inc"
+#include "jbig2.inc"
 bool read(B b, Output &o) {
     if (b.size() >= 512 && be(b, 0) == 0xd0cf11e0 && be(b, 4) == 0xa1b11ae1) {
         FlashPix(b).decode(o);
         return true;
+    }
+    if (jbig(b,o))return true;
+    if (is(b,"P7 332")) {xv(b,o);return true;}
+    if (be(b,0)==0xff575043) {wpg(b,o);return true;}
+    if (b.size()>=1024&&be(b,0,3)==0xab0101) {viff(b,o);return true;}
+    if (!b[0]&&b[1]&&b[1]<32&&b.size()>=12) {
+        try {
+            U w,h;
+            auto packed=read_g3(b,w,h,o.decode);
+            if(o.init("FAX",w,h))rows(o,[&](U x,U y){
+                return gray(packed[size_t(y)*((w+7)/8)+x/8]&(128>>(x%8))?0:255);
+            });
+            return true;
+        } catch(const std::runtime_error&) {}
     }
     if (is(b, "FLIF")) {
         flif::read(b, o);
@@ -387,12 +497,18 @@ bool read(B b, Output &o) {
         bpg(b, o);
         return true;
     }
-    if (boxed(b))
+    if (b.size()>=12 && is(b,"FOR4") && is(b.subspan(8),"CIMG"))
+        maya(b,o);
+    else if (b.size()>=24 && is(b,"CAT ") && is(b.subspan(12),"FORM") && is(b.subspan(20),"ILBM"))
+        iff(b.subspan(12),o);
+    else if (is(b,"PCD_OPA"))
+        pcd(b,o);
+    else if (boxed(b))
         page(b, o);
     else if (b.size() >= 12 && is(b, "FORM") && (is(b.subspan(8),"RGFX") || is(b.subspan(8),"DEEP")))
         deep(b,o);
     else if (b.size() >= 12 && is(b, "FORM") &&
-             (is(b.subspan(8), "ILBM") || is(b.subspan(8), "PBM ") || is(b.subspan(8),"ACBM")))
+             (is(b.subspan(8), "ILBM") || is(b.subspan(8), "PBM ") || is(b.subspan(8),"ACBM") || is(b.subspan(8),"RGB8")))
         iff(b, o);
     else if (b.size() >= 4096 && is(b.subspan(2048), "PCD_IPI"))
         pcd(b, o);
@@ -401,7 +517,7 @@ bool read(B b, Output &o) {
     else if (b.size() >= 526 && picture(b.subspan(512)))
         pict(b.subspan(512), o);
     else
-        return mobile(b, o) || mac(b, o);
+        return mobile(b, o) || mac(b, o) || cut(b,o);
     return true;
 }
 } // namespace legacy

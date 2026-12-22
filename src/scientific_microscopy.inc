@@ -1,7 +1,8 @@
 // CZI segments are 32-byte aligned. Expose individual full-scale subblocks,
 // retaining only the byte ranges for each channel, tile or time point.
 Scene czi(TiffInput input) {
-    std::vector<Plane> pages;
+    struct Block { Plane p; U codec; Size size; };
+    std::vector<Block> pages;
     V tmp;
     Size pos = 0;
     for (U i = 0; pos < input.length; i++) {
@@ -41,7 +42,7 @@ Scene czi(TiffInput input) {
             Size offset = std::max(256u, 48 + dims * 20) + Size(h.u32(0));
             Size n = bits(block, 8, 8);
             check(offset <= used && n <= used - offset);
-            if (!reduced && codec == 0 && p.w && p.h) {
+            if (!reduced && (codec==0 || codec==1 || codec==4 || codec==5 || codec==6) && p.w && p.h) {
                 if (type == 1)
                     p.bytes = 2;
                 else if (type == 2 || type == 13) {
@@ -57,16 +58,68 @@ Scene czi(TiffInput input) {
                     check(type == 0);
                 p.count = slices;
                 p.validate();
-                check(n == mul(p.bytesPerPlane(), slices));
+                Size required = mul(p.bytesPerPlane(), slices);
+                if (!codec) check(n==required);
+                else check(n && n<=pack::limit && required<=pack::limit && (codec>=5 || slices==1));
                 p.offset = pos + 32 + offset;
-                pages.push_back(p);
+                pages.push_back({p,codec,n});
                 if (input.read)
                     break;
             }
         }
         pos += 32 + allocated;
     }
-    return volume("CZI", input, std::move(pages));
+    check(!pages.empty());
+    Scene result{{"CZI", pages.front().p.w, pages.front().p.h}};
+    result.pages=0;
+    for (auto &block:pages) {
+        check(block.p.count<=65536-result.pages);
+        result.pages+=block.p.count;
+    }
+    result.draw=[input,pages=std::move(pages)](U page,U edge)->Image {
+        for (auto &block:pages) {
+            auto &p=block.p;
+            if (page>=p.count) {page-=p.count;continue;}
+            V storage;
+            auto n=p.bytesPerPlane();
+            if (!block.codec) return render(p,fetch(input,p.offset+page*n,n,storage),edge);
+            B src=fetch(input,p.offset,block.size,storage);
+            if (block.codec==1) {
+                U d=1;
+                while (edge && d<8 && std::max(p.w,p.h)>=Size(edge)*2*d) d*=2;
+                auto im=decode_jpeg_reduced(src,d);
+                check(im.width==(p.w+d-1)/d && im.height==(p.h+d-1)/d);
+                return im;
+            }
+            if (block.codec==4) {
+                Image im;
+                auto info=read_jxr(src,&im,nullptr,edge);
+                check(info.width==p.w && info.height==p.h);
+                return im;
+            }
+            bool split=false;
+            if (block.codec==6) {
+                check(!src.empty() && src[0]<=src.size());
+                if (src[0]==3) {
+                    check(src[1]==1 && src[2]<=1);
+                    split=src[2]!=0;
+                } else check(src[0]==1);
+                src=src.subspan(src[0]);
+            }
+            auto decoded=decompress_zstd(src,U(n*p.count));
+            if (!split) return render(p,B(decoded).subspan(page*n,n),edge);
+            // Zstd1 stores the low and high bytes of each 16-bit sample separately.
+            check(p.bytes==2);
+            V plane(n);
+            for (size_t j=0;j<n/2;++j) {
+                plane[2*j]=decoded[page*n/2+j];
+                plane[2*j+1]=decoded[decoded.size()/2+page*n/2+j];
+            }
+            return render(p,plane,edge);
+        }
+        throw std::runtime_error("CZI plane");
+    };
+    return result;
 }
 
 // Attached PDS3 labels only. Never resolve an external file from a label.

@@ -119,7 +119,11 @@ struct Directory {
                 auto bytes=r.at(data(e,e.count),std::min<std::uint64_t>(4096,e.count));
                 std::string_view desc(reinterpret_cast<const char*>(bytes.data()),bytes.size());
                 if(desc.starts_with("Aperio"))return "SVS";
-                if(desc.find("<OME ")!=desc.npos||desc.find("<OME:OME ")!=desc.npos)return "OME-TIFF";
+                for (std::string_view root:{"<OME","<OME:OME"}) {
+                    auto at=desc.find(root);
+                    if(at!=desc.npos && at+root.size()<desc.size() &&
+                       std::string_view(" \t\r\n>").find(desc[at+root.size()])!=desc.npos)return "OME-TIFF";
+                }
             }catch(const std::runtime_error&){} // Optional description.
         }
         if(entries.contains(34735))return "GeoTIFF";
@@ -236,6 +240,18 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
         const unsigned flags=d.scalar(254,0);
         if(!pages.empty()&&(flags&4))continue;
         if(pages.empty())aperio=d.flavor()=="SVS";
+        else if(aperio && (flags&1) && !d.entries.contains(324)) {
+            // A strip-based associated label can have the same aspect ratio as the slide.
+            // Keep the dedicated reduced thumbnails (NewSubfileType zero).
+            if(auto i=d.entries.find(270);i!=d.entries.end() && i->second.type==2 && i->second.count) {
+                auto &e=i->second;
+                try {
+                    auto bytes=r.at(d.data(e,e.count),std::min<std::uint64_t>(e.count,4096));
+                    std::string_view desc(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+                    if(desc.starts_with("label ") || desc.find("\nlabel ")!=desc.npos)continue;
+                } catch(const std::runtime_error&) {}
+            }
+        }
         // Aperio stores reduced levels as ordinary IFDs. Label and macro
         // images must not replace the slide when choosing a pyramid level.
         if(aperio&&!pages.empty()){
@@ -251,7 +267,7 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
             }
             continue;
         }
-        if(!pages.empty()&&flags==1){
+        if(!pages.empty() && (flags&1) && !(flags&8)){
             if(map)d.inheritMap(Directory(r,map,cap));
             try{pages.back().levels.push_back(d.level());}catch(const std::runtime_error&){}
             continue;
@@ -269,7 +285,8 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
                 Directory child(r,sub,cap);
                 if(child.entries.size()>budget)bad();
                 budget-=static_cast<unsigned>(child.entries.size());
-                if(child.scalar(254,1)==1){
+                const auto subFlags=child.scalar(254,1);
+                if((subFlags&1) && !(subFlags&12)){
                     child.inheritMap(d);
                     try{pages.back().levels.push_back(child.level());}catch(const std::runtime_error&){}
                 }
@@ -969,7 +986,7 @@ Image Directory::render(TiffRegion region,double* range,bool survey) const {
 Image decode_tiff_region(TiffInput input,std::uint64_t offset,TiffRegion region){
     Reader reader(input);
     Directory d(reader,offset);
-    if(d.scalar(262,0)==1&&(d.entries.contains(34735)||d.entries.contains(339)||d.scalar(254,0)==1||
+    if(d.scalar(262,0)==1&&(d.entries.contains(34735)||d.entries.contains(339)||(d.scalar(254,0)&1)||
        (d.scalar(277,1)==1&&d.scalar(258,1)>16))){
         // Use the same intensity window at every zoom, even when starting
         // directly at a reduced IFD. Never read a huge master to set it.

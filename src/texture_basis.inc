@@ -185,9 +185,12 @@ struct BasisLZ {
         history = t.take(13);
         check(history <= 64);
     }
-    void layer(Output &o, B data, bool alpha) const {
+    struct Block { U color,index; };
+    void layer(Output &o, B data, bool alpha, std::vector<Block>* previous=nullptr, bool key=false) const {
         Bits r{data};
         U w = o.im.width, h = o.im.height, cols = (w + 3) / 4;
+        if(previous && key)previous->resize(size_t(cols)*((h+3)/4));
+        if(previous)check(previous->size()==size_t(cols)*((h+3)/4));
         std::vector<U> last(cols), pred((cols + 1) / 2), cache(history);
         U rover = history / 2, repeat = 0, prior = 0, run = 0, endpoint = 0;
         auto vlc = [&](U n) {
@@ -218,11 +221,18 @@ struct BasisLZ {
                     group = prior;
                 }
                 U code = group & 3;
-                group >>= 2;
+                // Each predictor describes a 2x2 group. At odd widths
+                // there is no right block, but its two bits still exist.
+                group >>= (x+1==cols && !(x&1)) ? 4 : 2;
+                size_t slot=size_t(y/4)*cols+x;
+                bool copy=previous && code==2;
                 if (code == 3) {
                     U delta = models[1].next(r);
                     check(delta < colors.size());
                     endpoint = (endpoint + delta) % U(colors.size());
+                } else if(copy) {
+                    check(!key);
+                    endpoint=(*previous)[slot].color;
                 } else if (code == 2) {
                     check(x && y);
                     endpoint = diagonal;
@@ -234,7 +244,8 @@ struct BasisLZ {
                 diagonal = last[x];
                 last[x] = endpoint;
                 U count = U(selectors.size()), id = count;
-                if (run)
+                if(copy)id=(*previous)[slot].index;
+                else if (run)
                     --run;
                 else {
                     id = models[2].next(r);
@@ -250,11 +261,12 @@ struct BasisLZ {
                     check(at < history);
                     id = cache[at];
                     std::swap(cache[at], cache[at / 2]);
-                } else if (history) {
+                } else if (!copy && history) {
                     cache[rover++] = id;
                     if (rover == history)
                         rover = history / 2;
                 }
+                if(previous)(*previous)[slot]={endpoint,id};
                 auto &pal = colors[endpoint];
                 U indices = selectors[id];
                 for (U j = 0; j < 16; j++) {

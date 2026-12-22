@@ -27,6 +27,8 @@ enum Format : U {
     ATC,
     ATCE,
     ATCI,
+    PVII2,
+    PVII4,
     RGBA = 40,
     BGRA,
     RGB,
@@ -212,7 +214,7 @@ struct Codec {
             return sizes[type - RGBA];
         }
         return type == ATC || type == BC1 || type == BC4 || type == BC4S || type == ETC || type == ETC2 ||
-                       type == Punch || type == EAC || type == EACS || type == PV2 || type == PV4
+                       type == Punch || type == EAC || type == EACS || type == PV2 || type == PV4 || type==PVII2 || type==PVII4
                    ? 8
                    : 16;
     }
@@ -220,6 +222,10 @@ struct Codec {
         check(w && h && w <= 65536 && h <= 65536 && x && y);
         if (type >= RGBA)
             return size_t((w * bytes() + align - 1) & ~(align - 1)) * h;
+        if(type==PVII2||type==PVII4){
+            U sx=type==PVII2?8:4;
+            return size_t((w+sx-1)/sx)*((h+3)/4)*8;
+        }
         if (type == PV2 || type == PV4)
             return size_t(std::max(w, type == PV2 ? 16u : 8u)) * std::max(h, 8u) / (type == PV2 ? 4 : 2);
         return size_t((w + x - 1) / x) * ((h + y - 1) / y) * bytes();
@@ -352,8 +358,11 @@ void surface(Output &o, B b, U w, U h, Codec f, U align = 1) {
     check(!o.source || size_t(w) * h <= 16 * 1024 * 1024);
     b = slice(b, 0, f.size(w, h, align));
     o.im = {w, h, std::vector<byte>(size_t(w) * h * 4)};
-    if (t == PV2 || t == PV4) {
-        pvrtc(b, o, t == PV2);
+    if (t == PV2 || t == PV4 || t==PVII2 || t==PVII4) {
+        if(t==PV2)pvrtc<true,false>(b,o);
+        else if(t==PV4)pvrtc<false,false>(b,o);
+        else if(t==PVII2)pvrtc<true,true>(b,o);
+        else pvrtc<false,true>(b,o);
         return;
     }
     U workers = size_t(w) * h < 131072 ? 1 : o.edge ? 2 : 4;
@@ -460,6 +469,12 @@ Codec vk(U t) {
         return {F11};
     case 123:
         return {RGB9};
+    case 1000054002:
+    case 1000054006:
+        return {PVII2};
+    case 1000054003:
+    case 1000054007:
+        return {PVII4};
     case 1000054000:
     case 1000054004:
         return {PV2};
@@ -480,6 +495,10 @@ Codec gl(U t, U layout, U pixel) {
     if (t >= 0x8c00 && t <= 0x8c03)
         return {t & 1 ? PV2 : PV4};
     switch (t) {
+    case 0x9137:
+        return {PVII2};
+    case 0x9138:
+        return {PVII4};
     case 0x83f0:
     case 0x83f1:
     case 0x8c4c:
@@ -575,6 +594,20 @@ void orientation(B keys, Output &o, bool big = false) {
         check(++count <= 4096);
         U n = big ? be(keys, 0) : le(keys, 0);
         auto key = slice(keys, 4, n);
+        if (n>=15 && is(key,"KTXswizzle") && !key[10]) {
+            int map[4]{};
+            constexpr S swizzles="rgba01";
+            for(U j=0;j<4;j++){
+                auto pos=swizzles.find(char(key[11+j]));
+                check(pos!=S::npos);
+                map[j]=int(pos);
+            }
+            auto& pix=o.im.pixels;
+            for(size_t i=0;i<pix.size();i+=4){
+                const byte v[]={pix[i+2],pix[i+1],pix[i],pix[i+3],0,255};
+                pix[i]=v[map[2]];pix[i+1]=v[map[1]];pix[i+2]=v[map[0]];pix[i+3]=v[map[3]];
+            }
+        }
         if (is(key, "KTXorientation") && n >= 17 && key[14] == 0) {
             S value(reinterpret_cast<const char *>(key.data() + 15), n - 15);
             bool x = value[0] == 'l' || value.find("S=l") != S::npos;
@@ -606,13 +639,40 @@ void ktx(B b, Output &o, bool second) {
         auto codec = gl(word(28), word(24), word(16));
         auto keys = slice(b, 64, word(60));
         size_t at = 64 + keys.size();
-        U mip = level(w, h, std::max(word(56), 1u), o.edge);
+        U mip = o.choose(w,h,std::max(word(56),1u));
         for (U i = 0; i < mip; i++) {
             auto n = word(at);
             check(n <= o.length(b) && n <= 0xfffffffc);
-            at += 4 + size_t((n + 3) & ~3u) * (layers == 1 ? faces : 1);
+            size_t stored=(n+3)&~3u;
+            // Older KTX writers report only the active RGB bytes, but
+            // physically align each row to four bytes.
+            if(layers==1 && word(44)<=1 && n==codec.size(dim(w,i),dim(h,i))) {
+                auto aligned=codec.size(dim(w,i),dim(h,i),4);
+                if(aligned>stored && at+4+aligned*faces+4<=b.size()) {
+                    auto next=word(at+4+stored*faces);
+                    auto expected=codec.size(dim(w,i+1),dim(h,i+1));
+                    if(next!=expected && next!=codec.size(dim(w,i+1),dim(h,i+1),4) &&
+                       word(at+4+aligned*faces)==expected)stored=aligned;
+                }
+            }
+            at += 4 + stored * (layers == 1 ? faces : 1);
         }
-        auto data = o.payload(b, at + 4, word(at));
+        U size=word(at);
+        check(size&&size<=0xfffffffc);
+        size_t pitch=codec.size(dim(w,mip),dim(h,mip),4);
+        U images=layers==1&&faces==6?1:layers*faces*dim(word(44),mip);
+        if(images>1&&size%images==0)pitch=size/images;
+        if(images==1)pitch=(size+3)&~3u;
+        size_t off=at+4+pitch*o.face;
+        auto mw=dim(w,mip),mh=dim(h,mip);
+        size_t bytes=images==1?size:pitch;
+        auto padded=codec.size(mw,mh,4);
+        if(o.mip!=UINT32_MAX && images==1 && size==codec.size(mw,mh) && padded>pitch &&
+           off+padded+4<=b.size() && mip+1<word(56)) {
+            auto next=codec.size(dim(w,mip+1),dim(h,mip+1));
+            if(word(off+pitch)!=next && word(off+padded)==next)bytes=padded;
+        }
+        auto data = o.payload(b,off,bytes);
         std::vector<byte> swapped;
         if (big && word(20) > 1) {
             U n = word(20);
@@ -622,7 +682,6 @@ void ktx(B b, Output &o, bool second) {
                 std::reverse(swapped.begin() + i, swapped.begin() + i + n);
             data = swapped;
         }
-        U mw = dim(w, mip), mh = dim(h, mip);
         surface(o, data, mw, mh, codec, data.size() == codec.size(mw, mh) ? 1 : 4);
         orientation(keys, o, big);
         return;
@@ -632,7 +691,7 @@ void ktx(B b, Output &o, bool second) {
     if (!o.init("KTX2", w, h))
         return;
     check((faces == 1 || faces == 6) && layers <= 4096 && le(b, 28) <= 65536);
-    U mip = level(w, h, levels, o.edge);
+    U mip = o.choose(w,h,levels);
     w = dim(w, mip);
     h = dim(h, mip);
     auto wide = [&](U i) {
@@ -662,7 +721,7 @@ void ktx(B b, Output &o, bool second) {
         } else
             g = slice(b, offset, size);
         size_t at = 20 + size_t(levels) * faces * layers * 20;
-        auto desc = slice(g, 20 + size_t(mip) * faces * layers * 20, 20);
+        auto desc = slice(g, 20 + (size_t(mip) * faces * layers + o.face) * 20, 20);
         auto section = [&](U off) {
             U n = le(g, off);
             auto v = slice(g, at, n);
@@ -689,7 +748,8 @@ void ktx(B b, Output &o, bool second) {
             unpack = compression == 2 ? zstd(data, size) : deflate::inflate_zlib(data, size);
             data = unpack;
         }
-        surface(o, data, w, h, codec);
+        auto span=codec.size(w,h);
+        surface(o,slice(data,span*o.face,span),w,h,codec);
     }
     orientation(keys, o);
 }
@@ -708,13 +768,16 @@ void basis(B b, Output &o) {
     U best = 0;
     for (U i = 0; i < count; i++) {
         auto d = list.subspan(i * 23, 23);
-        if (le(d, 0, 3))
-            break;
-        if (d[3] < 32 && !(d[4] & 1) && d[3] > list[best + 3] && std::max(w, h) >> d[3] >= o.edge && o.edge)
+        if(o.mip!=UINT32_MAX){
+            if(le(d,0,3)==o.face&&d[3]==o.mip&&(type || !(d[4]&1))){best=i*23;break;}
+            continue;
+        }
+        if (le(d, 0, 3))break;
+        if (d[3] < 32 && (type || !(d[4] & 1)) && d[3] > list[best + 3] && std::max(w, h) >> d[3] >= o.edge && o.edge)
             best = i * 23;
     }
     auto d = list.subspan(best, 23);
-    check(d[3] < 32);
+    check(d[3] < 32 && (o.mip==UINT32_MAX||(le(d,0,3)==o.face&&d[3]==o.mip)));
     w = dim(w, d[3]);
     h = dim(h, d[3]);
     check(w == le(d, 5, 2) && h == le(d, 7, 2));
@@ -730,7 +793,21 @@ void basis(B b, Output &o) {
         B alpha;
         if (best + 46 <= list.size() && (list[best + 27] & 1) && list[best + 26] == d[3])
             alpha = payload(list.subspan(best + 23, 23));
-        basisPixels(o, w, h, books, payload(d), alpha);
+        if(b[23]==3 && o.face && alpha.empty()) {
+            // Predictive texture arrays reference the prior block at the
+            // same coordinates. Start at the nearest independent slice.
+            size_t start=best;
+            while(start && !(list[start+4]&2))start-=23;
+            check((list[start+4]&2) && (best-start)/23<512 &&
+                  size_t(w)*h*(1+(best-start)/23)<=128u<<20);
+            o.im={w,h,std::vector<byte>(size_t(w)*h*4)};
+            std::vector<BasisLZ::Block> previous;
+            for(size_t i=start;i<=best;i+=23){
+                auto frame=list.subspan(i,23);
+                check(!(frame[4]&1) && frame[3]==d[3] && le(frame,5,2)==w && le(frame,7,2)==h);
+                books.layer(o,payload(frame),false,&previous,i==start);
+            }
+        }else basisPixels(o, w, h, books, payload(d), alpha);
     }
 }
 Codec vtfCodec(U t) {
@@ -801,7 +878,7 @@ void vtf(B b, Output &o) {
     size_t offset = le(b, 12);
     check(offset >= 64 && offset <= b.size());
     auto codec = vtfCodec(le(b, 52));
-    U levels = b[56], mip = level(w, h, levels, o.edge);
+    U levels = b[56], mip = o.choose(w,h,levels);
     U depth = version >= 2 ? std::max(1u, le(b, 63, 2)) : 1;
     if (version >= 3 && le(b, 68)) {
         U n = le(b, 68);
@@ -820,16 +897,24 @@ void vtf(B b, Output &o) {
     }
     w = dim(w, mip);
     h = dim(h, mip);
-    surface(o, o.payload(b, offset, codec.size(w, h)), w, h, codec);
+    surface(o, o.payload(b, offset + size_t(o.face)*codec.size(w,h), codec.size(w, h)), w, h, codec);
+}
+U blpLevels(B b,U header,size_t length) {
+    U n=1;
+    while(n<16 && le(b,header+4*n) && le(b,header+64+4*n)) {
+        // Some BLP1 files repeat the same full JPEG at every level.
+        size_t pos=le(b,header+4*n);
+        if(pos>=length || le(b,header+64+4*n)>length-pos || pos==le(b,header+4*(n-1)))break;
+        ++n;
+    }
+    return n;
 }
 void blp(B b, Output &o, bool modern) {
     U header = modern ? 20 : 28, w = le(b, 12), h = le(b, 16);
     if (!o.init("BLP", w, h))
         return;
     U encoding = modern ? b[8] : le(b, 4), alpha = modern ? b[9] : le(b, 8) & 255;
-    U mip = level(w, h, 16, o.edge);
-    while (mip && (!le(b, header + mip * 4) || !le(b, header + 64 + mip * 4)))
-        --mip;
+    U mip = o.choose(w,h,blpLevels(b,header,o.length(b)));
     w = dim(w, mip);
     h = dim(h, mip);
     check(!o.source || size_t(w) * h <= 16 * 1024 * 1024);
@@ -884,6 +969,10 @@ Codec pvrCodec(U id, U sizes) {
     if (id >= 27 && id <= 40)
         return astcSize(id - 27);
     switch (id) {
+    case 4:
+        return {PVII2};
+    case 5:
+        return {PVII4};
     case 0:
     case 1:
         return {PV2};
@@ -924,7 +1013,7 @@ void pvr(B b, Output &o, bool legacy) {
     U w = le(b, legacy ? 8 : 28), h = le(b, legacy ? 4 : 24);
     if (!o.init("PVR", w, h))
         return;
-    U count = le(b, legacy ? 12 : 44) + unsigned(legacy), mip = level(w, h, count, o.edge);
+    U count = le(b, legacy ? 12 : 44) + unsigned(legacy), mip = o.choose(w,h,count);
     Codec codec;
     size_t offset = 52;
     U faces = 1, depth = 1;
@@ -969,7 +1058,7 @@ void pvr(B b, Output &o, bool legacy) {
     }
     w = dim(w, mip);
     h = dim(h, mip);
-    surface(o, o.payload(b, offset, codec.size(w, h)), w, h, codec);
+    surface(o, o.payload(b, offset + size_t(o.face)*codec.size(w,h), codec.size(w, h)), w, h, codec);
 }
 #include "texture_palette.inc"
 bool wal(B b) {
