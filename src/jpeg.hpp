@@ -43,6 +43,9 @@ struct JpegHeaderGaps {
         return false;
     }
 };
+// The fixed Insta360 trailer also occurs in other containers. Check the
+// surrounding JPEG structure independently before using any camera path.
+bool has_insta360_trailer(std::span<const std::uint8_t> bytes) noexcept;
 // Standalone viewing and shell thumbnails may show intact rows or a
 // progressive image with a complete DC pass. Reduction uses the same
 // denominators as decode_jpeg_reduced. Embedded streams remain strict.

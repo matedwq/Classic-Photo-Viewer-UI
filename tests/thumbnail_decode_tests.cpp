@@ -103,6 +103,23 @@ int main(){try{
         check(result.bitmap.width==(orientation<5?17u:9u)&&result.bitmap.height==(orientation<5?9u:17u),"JPEG oriented geometry");
     }
     reject([&]{(void)cpv::decode_thumbnail(jpeg_exif(jpeg(17,9),9),17);});
+    {
+        const auto overview=jpeg(512,256);
+        const auto pair=jpeg(2048,1024);
+        Bytes withPreview{255,216};
+        marker(withPreview,0xe2,Bytes(overview.begin(),overview.begin()+100));
+        marker(withPreview,0xe2,Bytes(overview.begin()+100,overview.end()));
+        withPreview.insert(withPreview.end(),pair.begin()+2,pair.end());
+        auto pano=jpeg_exif(withPreview,1);
+        constexpr std::string_view magic="8db42d694ccc418790edff439fe026bf";
+        pano.insert(pano.end(),magic.begin(),magic.end());
+        auto selected=cpv::decode_thumbnail(pano,512);
+        check(selected.info.path=="jpeg-insp-preview"&&selected.info.source_width==2048&&
+              selected.bitmap.width==512&&selected.bitmap.height==256,"INSP joined APP2 JPEG");
+        check(cpv::decode_thumbnail(pano,1024).info.path=="jpeg-reduced-idct","INSP preview too small");
+        pano.pop_back();
+        check(cpv::decode_thumbnail(pano,512).info.path=="jpeg-reduced-idct","APP2 requires INSP trailer");
+    }
     auto signedExif=jpeg_exif(jpeg(17,9),6);
     signedExif[24]=9; // SLONG instead of SHORT
     check(cpv::decode_thumbnail(signedExif,17).bitmap.width==9,"JPEG signed orientation");

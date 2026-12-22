@@ -11,6 +11,11 @@
 #include <cstddef>
 
 namespace cpv {
+bool has_insta360_trailer(std::span<const std::uint8_t> bytes) noexcept{
+    static constexpr char magic[]="8db42d694ccc418790edff439fe026bf";
+    constexpr std::size_t n=sizeof(magic)-1;
+    return bytes.size()>=n&&std::equal(magic,magic+n,bytes.end()-n);
+}
 namespace {
 using Byte=std::uint8_t;
 using View=std::span<const Byte>;
@@ -527,7 +532,12 @@ struct Decoder {
             planeSize(p);
             total+=std::uint64_t(p.sw)*p.sh;
         }
-        if(total>budget){
+        // A 72 MP 2:1 INSP needs about 410 MiB for 4:2:2 and BGRA.
+        // Only the standalone full-size camera view gets this allowance.
+        // Reduced IDCT, progressive scans and embedded JPEG keep their caps.
+        const bool panorama=display&&denominator==1&&!extended&&!arithmetic&&ncomp==3&&
+            width==2*height&&has_insta360_trailer(c.data);
+        if(total>(panorama?2*budget:budget)){
             // The actual sampling factors decide whether the full image fits.
             // Never reduce an image that fitted the previous memory budget.
             if(!display||extended||arithmetic||denominator>=8)fail("JPEG combined pixel budget");
@@ -668,6 +678,12 @@ struct Decoder {
         }
         // A full FF00 fill byte may also precede the EOI after all MCUs.
         if(rowRestart&&c.data.size()-c.p>=4&&c.data[c.p]==255&&!c.data[c.p+1]&&
+           c.data[c.p+2]==255&&c.data[c.p+3]==0xd9)c.p+=2;
+        // Insta360 X3 appends a final restart even after a short last
+        // interval. Accept only the next expected RST immediately before
+        // EOI, after decoding every MCU of a complete baseline image.
+        if(display&&restart&&!extended&&!arithmetic&&!partial&&ns==ncomp&&
+           c.data.size()-c.p>=4&&c.data[c.p]==255&&c.data[c.p+1]==0xd0+rst&&
            c.data[c.p+2]==255&&c.data[c.p+3]==0xd9)c.p+=2;
         // Some COOLPIX files leave non-one fill bits in the final byte.
         // Only discard them after every block of a complete standalone

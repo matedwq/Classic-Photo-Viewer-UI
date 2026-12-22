@@ -82,6 +82,19 @@ int main(){
             catch(const std::runtime_error&){return;}
             throw std::runtime_error("display accepted invalid JPEG");
         };
+        auto finalRst=fixture(24,8,0x11,false,false,true);
+        const auto normal=cpv::decode_jpeg(finalRst);
+        finalRst.insert(finalRst.end()-2,{255,0xd2});
+        reject(finalRst);
+        auto camera=cpv::decode_jpeg_for_display(finalRst);
+        check(!camera.partial&&camera.image.pixels==normal.pixels,"final camera restart before EOI");
+        finalRst[finalRst.size()-3]=0xd3;
+        displayReject(finalRst);
+        finalRst.insert(finalRst.end()-4,{255,0xd2});
+        displayReject(finalRst);
+        auto noDri=fixture(24,8);
+        noDri.insert(noDri.end()-2,{255,0xd0});
+        displayReject(noDri);
         displayReject(restartFill); // mixed fill is still invalid
         const auto rst=findMarker(restartFill,0xd0);
         restartFill[rst-1]=0;
