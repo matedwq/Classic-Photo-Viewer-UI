@@ -118,6 +118,15 @@ int main() try {
     check(fs::create_directory(sub));
     auto jpg=sub/"PRIVATE_one.JPG";
     header_compatibility(jpg);
+    auto book = sub/"PRIVATE.pdf";
+    put(book,"%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R/Author(PRIVATE)>>endobj\n"
+             "2 0 obj <</Type/Pages/Kids[3 0 R]/MediaBox[0 0 8 8]>>endobj\n"
+             "3 0 obj <</Type/Page/Contents 4 0 R>>endobj\n"
+             "4 0 obj <</Filter/FlateDecode>>stream\nPRIVATE\nendstream\nendobj\n%%EOF");
+    auto pdf = run(book);
+    check(pdf.failed==1 && pdf.text.contains("Detected: PDF") && pdf.text.contains("Scene stage: FIRST_PAGE")
+          && pdf.text.contains("Indexed pages: 1") && pdf.text.contains("Viewer code: DEFLATE"));
+    fs::remove(book);
     auto data=unpack(thumbnail_jpeg_fixture::pairs[0].baseline);
     put(jpg,data);
     auto first=run(jpg);

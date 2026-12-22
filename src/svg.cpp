@@ -293,9 +293,23 @@ Matrix inverse(const Matrix& m){
     need(std::abs(det)>1e-18);
     return {m.d/det,-m.b/det,-m.c/det,m.a/det,(m.c*m.f-m.d*m.e)/det,(m.b*m.e-m.a*m.f)/det};
 }
+// Axis-aligned page clips use the same 4x4 sample grid as Canvas::paint.
+// A table cell or text row must not allocate a full-page alpha surface.
+struct Clip {
+    std::vector<Byte> mask;
+    unsigned width{};
+    int left{}, top{}, right{}, bottom{};
+    Byte operator[](size_t i) const {
+        if (!width) return mask[i];
+        int x = int(i % width) * 4, y = int(i / width) * 4;
+        int w = std::max(0, std::min(x+4,right) - std::max(x,left));
+        int h = std::max(0, std::min(y+4,bottom) - std::max(y,top));
+        return Byte((255*w*h+8)/16);
+    }
+};
 struct Style {
     S fill_id,stroke_id;
-    std::shared_ptr<const std::vector<Byte>> clip;
+    std::shared_ptr<const Clip> clip;
     Matrix matrix;
     Color fill{0, 0, 0, 255}, stroke{}, ink{0, 0, 0, 255};
     double width = 1, opacity = 1, fill_alpha = 1, stroke_alpha = 1;
@@ -530,7 +544,7 @@ struct Canvas {
         remaining -= n;
     }
     void paint(const Paths &paths, Color c, double opacity, bool even, S id,const Matrix& matrix,
-               const std::vector<Byte>* clip=nullptr,std::vector<Byte>* mask=nullptr) {
+               const Clip* clip=nullptr,std::vector<Byte>* mask=nullptr) {
         if (!c[3] || opacity <= 0 || std::abs(matrix.a*matrix.d-matrix.b*matrix.c)<=1e-18)
             return;
         struct Edge {
@@ -1214,7 +1228,7 @@ struct Effect {
     bool alpha{};
     Attributes maskRegion;
     Region bounds{};
-    std::shared_ptr<const Surface> clip;
+    std::shared_ptr<const Clip> clip;
 };
 void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned &vertices) {
     need(take(ref, "url(") && ref.ends_with(")"));
@@ -1227,7 +1241,7 @@ void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned
     auto matrix = style.matrix;
     matrix.transform(a.get("transform"));
     auto pixels = std::size_t(canvas.im.width) * canvas.im.height;
-    std::shared_ptr<std::vector<Byte>> mask;
+    std::shared_ptr<Clip> mask;
     for (;;) {
         trim(input);
         if (take(input, "</clipPath"))
@@ -1252,16 +1266,26 @@ void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned
                 if (p.size() == 4 || (p.size() == 5 && p.front().x == p.back().x && p.front().y == p.back().y)) {
                     auto a = p[0], b = p[1], c = p[2], d = p[3];
                     if (((a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x) ||
-                         (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y)) &&
-                        std::min(a.x, c.x) <= 0 && std::max(a.x, c.x) >= canvas.im.width && std::min(a.y, c.y) <= 0 &&
-                        std::max(a.y, c.y) >= canvas.im.height)
-                        return;
+                         (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y))) {
+                        auto sample = [](double x, unsigned limit) {
+                            return int(std::ceil(4 * std::clamp(x,0.,double(limit)) - .5));
+                        };
+                        auto w = canvas.im.width, h = canvas.im.height;
+                        int x0 = sample(std::min(a.x,c.x),w), x1 = sample(std::max(a.x,c.x),w);
+                        int y0 = sample(std::min(a.y,c.y),h), y1 = sample(std::max(a.y,c.y),h);
+                        if (!x0 && !y0 && x1 == int(w*4) && y1 == int(h*4)) return;
+                        if (!style.clip) {
+                            style.clip = std::make_shared<Clip>(Clip{{}, w, x0,y0,x1,y1});
+                            return;
+                        }
+                    }
                 }
             }
             canvas.charge(pixels * 3);
-            mask = std::make_shared<std::vector<Byte>>(pixels);
+            mask = std::make_shared<Clip>();
+            mask->mask.resize(pixels);
         }
-        canvas.paint(g.paths, {0, 0, 0, 255}, 1, shape.get("clip-rule") == "evenodd", {}, local, nullptr, mask.get());
+        canvas.paint(g.paths, {0, 0, 0, 255}, 1, shape.get("clip-rule") == "evenodd", {}, local, nullptr, &mask->mask);
         if (!leaf) {
             trim(input);
             need(take(input, "</") && name(input) == tag);
@@ -1271,11 +1295,12 @@ void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned
     }
     if (!mask) {
         canvas.charge(pixels * 3);
-        mask = std::make_shared<std::vector<Byte>>(pixels);
+        mask = std::make_shared<Clip>();
+        mask->mask.resize(pixels);
     }
     if (style.clip)
         for (size_t i = 0; i < pixels; ++i)
-            (*mask)[i] = Byte(((*mask)[i] * (*style.clip)[i] + 127) / 255);
+            mask->mask[i] = Byte((mask->mask[i] * (*style.clip)[i] + 127) / 255);
     style.clip = std::move(mask);
 }
 std::vector<Byte> base64(S src){
@@ -2113,7 +2138,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         std::unique_ptr<Effect> effect;
         auto filter=a.get("filter","none"), mask=a.get("mask","none");
         if (!style.hidden && (filter != "none" || mask != "none" ||
-                              (assets && assets->document && tag == "g" && style.opacity > 0 && style.opacity < 1))) {
+                              (tag == "g" && style.opacity > 0 && style.opacity < 1))) {
             auto &pixels=canvas.im.pixels;
             layerBytes+=pixels.size();
             need(layerBytes<=192*1024*1024);

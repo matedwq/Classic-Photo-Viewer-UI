@@ -11,6 +11,7 @@
 #include "svg.hpp"
 #include "tiff.hpp"
 #include "tiff_fax.hpp"
+#include "tiff_lzw.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>

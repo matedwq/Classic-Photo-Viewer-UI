@@ -74,7 +74,7 @@ static Str xglyphs(OutlineFont &font, S t, Str color, Matrix m) {
     auto text = field(t, "UnicodeString"), indices = field(t, "Indices");
     if (text.starts_with("{}"))
         text.remove_prefix(2);
-    check(text.find('&') == S::npos && indices.find('(') == S::npos);
+    check(indices.find('(') == S::npos);
     double size = num(field(t, "FontRenderingEmSize"), 12), scale = size / font.em;
     double x = num(field(t, "OriginX")), y = num(field(t, "OriginY"));
     Str result;
@@ -84,7 +84,26 @@ static Str xglyphs(OutlineFont &font, S t, Str color, Matrix m) {
         if (!text.empty()) {
             U ch = uint8_t(text.front());
             text.remove_prefix(1);
-            if (ch >= 128) {
+            if (ch == '&') {
+                // Only predefined XML entities and Unicode scalar references.
+                auto end = text.find(';');
+                check(end > 0 && end <= 12);
+                S name = text.substr(0,end);
+                text.remove_prefix(end+1);
+                if (name == "lt") ch = '<';
+                else if (name == "gt") ch = '>';
+                else if (name == "amp") ch = '&';
+                else if (name == "quot") ch = '"';
+                else if (name == "apos") ch = 39;
+                else {
+                    check(name.starts_with('#'));
+                    int base = name.starts_with("#x") ? 16 : 10;
+                    name.remove_prefix(base == 16 ? 2 : 1);
+                    auto r = std::from_chars(name.data(),name.data()+name.size(),ch,base);
+                    check(r.ec == std::errc{} && r.ptr == name.data()+name.size() && ch && ch <= 0x10ffff &&
+                          (ch < 0xd800 || ch > 0xdfff));
+                }
+            } else if (ch >= 128) {
                 check(ch >= 194 && ch < 245);
                 U more = ch >= 240 ? 3 : ch >= 224 ? 2 : 1;
                 ch &= 63 >> more;
@@ -225,6 +244,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
             if (!detailed)
                 return count;
             double opacity = std::clamp(num(field(tag, "Opacity"), 1) * alpha, 0., 1.);
+            opacity *= xalpha(field(tag, "OpacityMask"));
             if (opacity != 1) {
                 out.add("<g opacity=\"" + fmt(opacity) + "\">");
                 ++count;

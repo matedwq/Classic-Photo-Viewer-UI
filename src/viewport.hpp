@@ -268,17 +268,35 @@ class Queue {
         // Never borrow from another page, orientation, DPI or canvas.
         if (previous && ready.size() != tiles.size() && !tiles.empty()) {
             const auto &v = tiles.front().view;
-            std::optional<View> old;
+            // During a rapid zoom the most recent scale may have only
+            // one finished cell. Prefer the scale covering most
+            // pixels of the requested region, using recency to break ties.
+            struct Candidate { View view; double coverage{}; };
+            std::vector<Candidate> scales;
             for (const auto &item : cache_) {
-                auto k = item.key.view;
+                const auto &t = item.key;
+                auto k = t.view;
                 if (!item.image || k == v || k.source != v.source || k.page != v.page || k.turns != v.turns ||
-                    k.dpi != v.dpi || k.dark != v.dark)
+                    k.dpi != v.dpi || k.dark != v.dark || !k.width || !k.height)
                     continue;
-                if (!old)
-                    old = k;
-                if (*old == k)
-                    previous->push_back(item);
+                double sx = double(v.width) / k.width, sy = double(v.height) / k.height;
+                double area = 0;
+                for (const auto &cell : tiles) {
+                    double w = std::min<double>(cell.x+cell.w,(t.x+t.w)*sx) - std::max<double>(cell.x,t.x*sx);
+                    double h = std::min<double>(cell.y+cell.h,(t.y+t.h)*sy) - std::max<double>(cell.y,t.y*sy);
+                    if (w > 0 && h > 0) area += w*h;
+                }
+                if (!area) continue;
+                auto match = std::find_if(scales.begin(),scales.end(),[&](const auto &a){return a.view==k;});
+                if (match == scales.end()) scales.push_back({k,area});
+                else match->coverage += area;
             }
+            auto best = std::max_element(scales.begin(),scales.end(),[](const auto &a,const auto &b){
+                return a.coverage < b.coverage;
+            });
+            if (best != scales.end())
+                for (const auto &item : cache_)
+                    if (item.image && item.key.view == best->view) previous->push_back(item);
         }
         std::reverse(next.tiles.begin(), next.tiles.end());
         work_ = std::move(next);

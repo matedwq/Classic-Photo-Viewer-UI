@@ -3,7 +3,10 @@
 struct CompactFont {
     Bytes storage;
     B raw;
-    std::vector<B> chars, global, local;
+    std::vector<B> chars, global;
+    std::vector<std::vector<B>> locals;
+    std::vector<uint8_t> selector;
+    std::map<U,U> cidGlyph;
     std::map<Str, U> names;
     std::map<U, Str> paths;
     std::array<U, 256> codes{};
@@ -138,7 +141,7 @@ struct CompactFont {
             return {};
         }
     }
-    CompactFont(Bytes bytes, S differences, bool winAnsi) : storage(std::move(bytes)), raw(storage) {
+    CompactFont(Bytes bytes, S differences, bool winAnsi, bool cid = false) : storage(std::move(bytes)), raw(storage) {
         check(raw.size() >= 4 && raw[0] == 1 && raw[2] >= 4 && raw[2] <= raw.size());
         auto tail = raw.subspan(raw[2]);
         index(tail);
@@ -151,7 +154,7 @@ struct CompactFont {
             check(pos <= raw.size());
             return raw.subspan(pos);
         };
-        check(dict[17].size() == 1 && !dict.contains(286));
+        check(dict[17].size() == 1 && dict.contains(286) == cid);
         auto seq = from(offset(dict[17][0]));
         chars = index(seq);
         glyphs = U(chars.size());
@@ -162,17 +165,61 @@ struct CompactFont {
             em = 1. / m[0];
             check(em >= 1 && em <= 65536);
         }
-        if (dict[18].size() == 2) {
-            auto pos = offset(dict[18][1]);
-            auto priv = dictionary(slice(raw, pos, offset(dict[18][0])));
+        // FDArray private dictionaries supply distinct local subroutines.
+        // Bound aggregate work even for overlapping dictionary offsets.
+        size_t left = 16u << 20;
+        auto addPrivate = [&](auto &fd) {
+            auto &local = locals.emplace_back();
+            if (fd[18].size() != 2)
+                return;
+            auto pos = offset(fd[18][1]), size = offset(fd[18][0]);
+            charge(left, size);
+            auto priv = dictionary(slice(raw, pos, size));
             if (priv[19].size() == 1) {
                 auto sub = from(pos + offset(priv[19][0]));
+                charge(left, be(sub,0,2) * sizeof(B));
                 local = index(sub);
             }
-        }
+        };
+        selector.resize(glyphs);
+        if (cid) {
+            check(dict[292].size() == 1 && dict[293].size() == 1);
+            auto fds = from(offset(dict[292][0]));
+            auto entries = index(fds);
+            check(!entries.empty() && entries.size() <= 256);
+            for (auto entry : entries) {
+                auto fd = dictionary(entry);
+                addPrivate(fd);
+            }
+            auto sel = from(offset(dict[293][0]));
+            U format = get(sel);
+            if (format == 0) {
+                for (auto &v : selector)
+                    v = uint8_t(get(sel));
+            } else {
+                check(format == 3);
+                U ranges = get(sel, 2), first = get(sel, 2);
+                check(ranges && ranges <= glyphs && !first);
+                while (ranges--) {
+                    U fd = get(sel), end = get(sel, 2);
+                    check(first < end && end <= glyphs);
+                    std::fill(selector.begin()+first, selector.begin()+end, uint8_t(fd));
+                    first = end;
+                }
+                check(first == glyphs);
+            }
+            for (auto fd : selector)
+                check(fd < locals.size());
+        } else
+            addPrivate(dict);
         U next = 1;
         auto assign = [&](U sid) {
             check(next < glyphs);
+            if (cid) {
+                check(sid <= 65535 && cidGlyph.emplace(sid, next).second);
+                ++next;
+                return;
+            }
             Str name;
             if (sid >= 391) {
                 check(sid - 391 < strings.size() && strings[sid - 391].size() <= 256);
@@ -211,6 +258,7 @@ struct CompactFont {
                     assign(sid + j);
             }
         }
+        if (cid) return;
         if (!dict[16].empty() && dict[16][0] > 1) {
             auto enc = from(offset(dict[16][0]));
             U type = get(enc) & 127, n = get(enc);
@@ -241,7 +289,7 @@ struct CompactFont {
             }
         }
     }
-    U map(U code) const { return codes.at(code); }
+    U map(U code) const { return cidGlyph.empty() ? codes.at(code) : cidGlyph.contains(code) ? cidGlyph.at(code) : 0; }
     double advance(U) const { return .55; }
     const Str &shape(U gid) {
         if (auto it = paths.find(gid); it != paths.end())
@@ -279,7 +327,7 @@ struct CompactFont {
                 };
                 if (op == 10 || op == 29) {
                     check(n);
-                    auto &table = op == 10 ? local : global;
+                    auto &table = op == 10 ? locals.at(selector.at(gid)) : global;
                     auto id = args.back() + (table.size() < 1240 ? 107 : table.size() < 33900 ? 1131 : 32768);
                     args.pop_back();
                     check(offset(id) < table.size());

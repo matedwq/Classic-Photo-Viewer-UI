@@ -47,7 +47,7 @@ Text format_token(Text value) {
         "DNG","CR2","CR3","NEF","NRW","ARW","RAF","ORF","RW2","PEF","SRW","PSD","PSB",
         "EXR","HDR","TGA","DPX","CIN","PCX","DCX","ICO","CUR","ICNS","DDS","KTX","KTX2","ASTC","PVR","PKM","VTF","BLP","WAL","WAD","Basis","BPG","FLIF","JPEG-LS","JPX","JPM","MJ2","JPEG XS","WBMP","PICT","IFF PBM","ILBM","PCD","FPX","MacPaint","OTB","PDF","PS","EPS","AI","XPS","OXPS","CBZ","CBR","DjVu","PBM","PGM",
         "PPM","PNM","PAM","PFM","QOI","farbfeld","RAS","SGI","DIB","AV1","IVF/AV1",
-        "MRW","SR2","RWL","ERF","MEF","3FR","SVG","FITS","DICOM","NIfTI","Analyze","NRRD","CZI","MRC","PDS","XBM","JXR","CRW","XPM","SRF","X3F","Lottie","dotLottie","TGS","WMF","EMF","ANI","MNG","JNG","RAW","DCR","KDC","FFF","MOS","IIQ","MDC","GPR","XCF","KRA","ORA","Aseprite","PDN","CLIP","PSPIMAGE","Affinity Photo"
+        "MRW","SR2","RWL","ERF","MEF","3FR","SVG","FITS","DICOM","NIfTI","Analyze","NRRD","CZI","MRC","PDS","XBM","JXR","CRW","XPM","SRF","X3F","Lottie","dotLottie","TGS","WMF","EMF","ANI","MNG","JNG","RAW","DCR","KDC","FFF","MOS","IIQ","MDC","GPR","XCF","KRA","ORA","Aseprite","PDN","CLIP","PSPIMAGE","Affinity Photo","FB2","WPG","CUT","VIFF","FAX","XV","GBR","GIH","PAT","ABR","JBIG","JBIG2"
     };
     for (auto token : tokens) if (value == token) return token;
     return "UNKNOWN";
@@ -204,7 +204,7 @@ Jpeg inspect_jpeg(Bytes b) {
 Text category(Text reason) {
     // Never serialize what(), even when it appears to contain a constant.
     for (const auto& [key,token] : std::initializer_list<std::pair<Text,Text>>{
-        {"budget","LIMIT"},{"limit","LIMIT"},{"too large","LIMIT"},{"precision","SAMPLE_PRECISION"},
+        {"DEFLATE","DEFLATE"},{"document","DOCUMENT"},{"static SVG","VECTOR"},{"budget","LIMIT"},{"limit","LIMIT"},{"too large","LIMIT"},{"precision","SAMPLE_PRECISION"},
         {"Huffman","HUFFMAN"},{"DHT","HUFFMAN"},{"DQT","QUANTIZATION"},{"quant","QUANTIZATION"},
         {"restart","RESTART"},{"truncated","TRUNCATED"},{"refinement","REFINEMENT"},
         {"progressive","PROGRESSIVE_SCAN"},{"entropy","ENTROPY"},{"AC run","AC_RUN"},
@@ -238,6 +238,8 @@ struct Result {
     Text format="UNKNOWN", view="FAILED", error="NONE", thumb="FAILED", thumb_error="NONE";
     unsigned width{},height{};
     Jpeg jpeg;
+    unsigned pages{};
+    Text stage{};
 };
 
 // Match explicit open in main.cpp. A first image is not a promise that
@@ -270,8 +272,13 @@ void first_image(Bytes b, Result& r) {
         read_jxr(b,&image,&preview);
         accept(image,preview?"PREVIEW":"OK");
     } else if (scene_signature(b)) {
+        r.stage="INDEX";
         auto scene=parse_scene(b);
+        r.format=format_token(scene.info.format);
+        r.pages=scene.pages;
+        r.stage="FIRST_PAGE";
         accept(scene.draw(0,0),scene.preview?"PREVIEW":"OK");
+        r.stage="COMPLETE";
     } else if (has_svg_signature(b)) {
         Image image;
         read_svg(b,&image,0);
@@ -350,7 +357,10 @@ void check_file(const fs::path& path, Result& r) {
                 if(sibling.read(data).bytes!=size)throw std::runtime_error("Read");
                 return data;
             });
-            try {r.format=signature(bytes);} catch (...) {} // Failed inspection must never gate decoding.
+            // Keep a container hint even when the PDF page tree cannot be parsed.
+            if (bytes.size()>=5 && Text(reinterpret_cast<const char*>(bytes.data()),5)=="%PDF-")
+                r.format="PDF";
+            else try {r.format=signature(bytes);} catch (...) {} // Failed inspection must never gate decoding.
             try {first_image(bytes,r);} catch (...) {r.error=failure();}
         }
     } catch (const std::bad_alloc&) {r.error="MEMORY_LIMIT";}
@@ -385,6 +395,10 @@ void append(std::ostream& out, Report& stats, const Result& r, std::wstring_view
     if (registered_ext.empty()) out<<"OTHER";
     else for (auto c : registered_ext) out<<static_cast<char>(c);
     out<<"\r\nDetected: "<<r.format<<"\r\n";
+    if (!r.stage.empty()) {
+        out<<"Scene stage: "<<r.stage<<"\r\n";
+        if (r.pages) out<<"Indexed pages: "<<r.pages<<"\r\n";
+    }
     if (r.format=="JPEG") {
         const auto& j=r.jpeg;
         out<<"JPEG coding: "<<j.coding<<"\r\n";

@@ -406,6 +406,41 @@ endobj
     verify(cpv::decode_image(text("%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 8 5\n0 0 moveto "
                                   "(outline) false charpath clip newpath 1 0 0 setrgbcolor 0 0 8 5 rectfill\n")),
            16, 10, 2);
+    // Two glyphs, sparse CID 300 -> GID 1, FDSelect format 0, 500-unit square.
+    auto cid = text(R"(%PDF-1.6
+1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R]/MediaBox[0 0 20 10]>>endobj
+3 0 obj <</Type/Page/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>/Annots[9 0 R]>>endobj
+4 0 obj <<>>stream
+BT /F 10 Tf 1 0 0 rg <012C012C> Tj ET
+endstream
+endobj
+5 0 obj <</Subtype/Type0/Encoding/Identity#2DH/DescendantFonts[6 0 R]>>endobj
+6 0 obj <</Subtype/CIDFontType0/FontDescriptor<</FontFile3 7 0 R>>/W[300[800]]>>endobj
+7 0 obj <</Subtype/CIDFontType0C/Filter/ASCIIHexDecode>>stream
+0100040100010101024100010101108b8b8b0c1ead0fb011c50c25c80c240000000000012c0002010102100e8b8b15f8888b8bf888fc888b050e0000000001010101>
+endstream
+endobj
+8 0 obj <</Subtype/Form/BBox[0 0 1 1]/Length 0/Filter/FlateDecode>>stream
+endstream
+endobj
+9 0 obj <</Rect[0 0 1 1]/AP<</N 8 0 R>>>>endobj
+%%EOF)");
+    auto checkCid = [](const auto &im) {
+        auto sample = [&](unsigned x) { return im.pixels.at((im.width*(im.height*3/4)+x*im.width/20)*4+1); };
+        if (sample(2) || sample(10) || sample(6)!=255 || sample(16)!=255)
+            throw std::runtime_error("CID charset or PDF width");
+    };
+    checkCid(cpv::decode_image(cid));
+    checkCid(cpv::decode_thumbnail(cid,20).bitmap);
+    auto group = cpv::decode_image(text("<svg width='4' height='2'><g opacity='0.5'>"
+        "<rect width='3' height='2'/><rect x='1' width='3' height='2'/></g></svg>"));
+    if (group.pixels[3]!=128 || group.pixels[7]!=128)
+        throw std::runtime_error("SVG group alpha applied twice");
+    auto eps = cpv::decode_image(text("%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 8 5\n"
+        "0 0 4 5 rectclip 0.5 .setopacityalpha 1 0 0 setrgbcolor 0 0 8 5 rectfill\n"));
+    if (eps.pixels[0]<125 || eps.pixels[0]>130 || eps.pixels[4*14]!=255)
+        throw std::runtime_error("EPS opacity or rectangular clip");
     auto display = p.take_page();
     if (!display)
         throw std::runtime_error("Missing PDF display list");
