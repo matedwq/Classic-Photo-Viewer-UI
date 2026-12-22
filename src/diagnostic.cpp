@@ -261,7 +261,7 @@ void first_image(Bytes b, Result& r) {
         {
             auto d=decode_jpeg_for_display(b);
             partial=d.partial;
-            accept(d.image,partial?"PARTIAL":"OK");
+            accept(d.image,partial?"PARTIAL":d.reduction>1?"PREVIEW":"OK");
         }
         if (partial) {
             try {(void)decode_jpeg(b);}

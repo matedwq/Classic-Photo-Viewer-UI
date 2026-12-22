@@ -64,6 +64,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
     std::array<unsigned,3> transparent_rgb{};
     std::array<std::array<std::uint8_t,4>,256> entries{};
     std::size_t entryCount=0;
+    View earlyAlpha;
     Bytes stream;
     auto word=[](View v,std::size_t i){return (unsigned(v[i])<<8)|v[i+1];};
     while(p<b.size()){
@@ -124,18 +125,24 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             filterBpp=(channels*depth+7)/8;
             header=true;break;
         case 0x504c5445u:
-            if(palette||idat||transparent||color==0||color==4||!n||n>768||n%3)bad();
+            if(palette||idat||(transparent&&earlyAlpha.empty()&&!(recover&&color==2))||color==0||color==4||!n||n>768||n%3)bad();
             entryCount=n/3;
             if(color==3&&entryCount>std::size_t(maximum)+1)bad();
             for(std::size_t i=0;i<entryCount;++i)entries[i]={payload[3*i+2],payload[3*i+1],payload[3*i],255};
+            if(earlyAlpha.size()>entryCount)bad();
+            for(std::size_t i=0;i<earlyAlpha.size();++i)entries[i][3]=earlyAlpha[i];
             palette=true;break;
         case 0x74524e53u:
             if(transparent||idat)bad();
             if(color==0||color==2){
                 const unsigned count=color==0?1:3;
                 if(n!=2*count)bad();
-                for(unsigned i=0;i<count;++i){transparent_rgb[i]=word(payload,2*i);if(transparent_rgb[i]>maximum)bad();}
+                for(unsigned i=0;i<count;++i){transparent_rgb[i]=word(payload,2*i);if(transparent_rgb[i]>maximum){
+                    if(recover&&color==0&&depth<8&&transparent_rgb[i]==255)transparent_rgb[i]=maximum;
+                    else bad();
+                }}
             }else if(color==3){
+                if(recover&&!palette&&n&&n<=256){earlyAlpha=payload;transparent=true;break;}
                 if(!palette||!n||n>entryCount)bad();
                 for(std::size_t i=0;i<n;++i)entries[i][3]=payload[i];
             }else bad();

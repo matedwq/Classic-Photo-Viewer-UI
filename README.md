@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.5.0
+# Classic Photo Viewer UI 0.5.3
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,15 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection uses the input signature, independently of the filename.
+
+### Changes in 0.5.3
+
+- Use **Page Up** and **Page Down** to turn pages in books and scanned documents. At the first and last pages these keys stay in the current file. The **Previous** and **Next** buttons and **Left** and **Right** arrows cycle through supported files in the folder, even from a page that failed to render.
+- Open additional standalone grayscale lossless JPEGs, JPEGs with empty comments, short OS/2 BMPs, embedded BMP JPEG and PNG streams, TIFF WebP strips, palette alpha and additional grayscale TIFF layouts. Recover specific PNG transparency header errors.
+- Keep full JPEG detail whenever the combined plane and output budget allows. For larger eligible baseline files up to 256 Mi pixels, reduced IDCT produces a labeled **JPEG overview**. No original is changed. The overview cannot supply original detail at high zoom.
+- Read additional AVIF alpha layouts, layer metadata and shared grid dependencies. Support extended unsigned pixel information in HEIF and AVIF, compact sample sizes, multiple media boxes and selected fragmented tracks with contiguous timing.
+- Recognize more JPEG XR dimension and orientation encodings. Decode additional JPEG 2000 packet orders and SOP/EPH markers in supported profiles. Avoid a codestream copy for single-fragment JPEG XL and accumulate fractional frame delays.
+- Reduce redundant canvas work in GIF, APNG and WebP. Reuse HEIF sequence input storage and keep poster fallback available on unsupported tracks. Predictive HEVC playback, some AV1 references, color profiles, JPEG XL features, JPEG XR and HTJ2K variants remain limited. A poster or a single readable frame does not certify complete playback.
 
 ### Changes in 0.5.0
 
@@ -83,8 +92,8 @@ Format detection uses the input signature, independently of the filename.
   tables, WinAnsi CFF subsets and word-aligned Group 4 scans. Support
   read-only viewing of selected Standard V2/R3 PDFs that authorize
   opening with an empty user password. Other protected PDFs can still fail.
-- In books use Left/Right, the toolbar or PgUp/PgDn for pages. Use
-  Ctrl+Left/Right or Shift+wheel to switch files. PDF rendering remains
+- In books use PgUp/PgDn for pages. The toolbar, Left/Right,
+  Ctrl+Left/Right and Shift+wheel switch files. PDF rendering remains
   a preview. Complex fonts, transparency and unsupported objects may differ.
 
 ### Changes in 0.3.8
@@ -177,7 +186,7 @@ project coordinates or assemble a series from multiple files.
 
 - Added native **page previews** for PDF, DjVu/DJV, EPS/EPSF, PS, Illustrator AI
   (including compatible PDF content), XPS and OXPS. Use **PgUp** and **PgDn**
-  for pages. In 0.4.1 use Ctrl+Left/Right to navigate between files.
+  for pages. Use Left/Right to navigate between files.
 - Added CBZ and CBR with natural page order and first-page thumbnails.
   Explorer can seek to the archive directory and cover without loading
   the whole book. JPEG and eligible PNG covers use reduced decoding.
@@ -965,7 +974,7 @@ Thumbnail extraction uses tighter admission limits than full viewing:
 | --- | --- |
 | Encoded bytes read | 64 MiB (including RAW and Photoshop resource prefixes) |
 | Selected decoded image or canvas | 16 Mi pixels, with either axis at most 65,536 |
-| Coded JPEG, reduced professional or streamed PNG source, or an unselected primary described by metadata | 64 Mi pixels; reduction or a suitable preview must still satisfy the selected-raster limit |
+| Coded JPEG, reduced professional or streamed PNG source, or an unselected primary described by metadata | 64 Mi pixels by default. Eligible single-scan baseline JPEGs can use the larger work budget. The selected raster must still fit after reduction or preview selection. |
 | Cumulative decode work | 256 Mi pixel work units, including progressive scans and selected item dependencies |
 | Output | Nonzero requested edge capped at 1,024 pixels; no source enlargement |
 | APNG default image | At most 16 Mi pixels. |

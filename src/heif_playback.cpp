@@ -18,13 +18,10 @@ struct Timeline {
     std::optional<HeifColor> nclx,icc;
     unsigned width{},height{};
     explicit Timeline(B b,bool poster=false)try{
-        B movie,data;
-        for(const auto& box:parse_bmff(b).top){
-            if(box.type==fourcc('m','o','o','v')){require(!movie.data());movie=b.subspan(box.payload_offset,box.payload_size);}
-            if(box.type==fourcc('m','d','a','t')){require(!data.data());data=b.subspan(box.payload_offset,box.payload_size);}
-        }
+        const MediaData data(b);
+        auto movie=data.movie;
         auto mvhd=child(movie,"mvhd");
-        require(!data.empty()&&!mvhd.empty()&&mvhd[0]<=1);
+        require(!mvhd.empty()&&mvhd[0]<=1);
         unsigned scale=get(mvhd,mvhd[0]?20:12);
         require(scale!=0);
         for(unsigned boxes=0;!movie.empty();){
@@ -38,7 +35,7 @@ struct Timeline {
                child(ref,"auxl").data()||child(ref,"thmb").data())continue;
             if(poster&&!track.samples.empty())continue;
             require(track.samples.empty());
-            track=read_track(b,trak,media,data,scale,true,poster);
+            track=read_track(trak,media,data,scale,true,poster);
             auto desc=child(child(child(media,"minf"),"stbl"),"stsd");
             require(desc.size()>=94&&get(desc,8)==desc.size()-8);
             const auto dims=get(desc,40);width=dims>>16;height=dims&65535;
@@ -78,15 +75,19 @@ Image heif_poster(B b,std::uint64_t limit,unsigned workers){
 struct HeifPlayback::Stream {
     std::vector<std::uint8_t> storage;
     Timeline timeline;
-    explicit Stream(B b):storage(b.begin(),b.end()),timeline(storage){}
+    explicit Stream(B b):timeline(b){}
     Image decode(std::size_t i)const{
         return timeline.frame(storage,timeline.track.order.at(i),64u*1024*1024,4);
     }
 };
-HeifPlayback::HeifPlayback(B b):stream_(std::make_unique<Stream>(b)){
+HeifPlayback::HeifPlayback(B b):HeifPlayback(std::vector<std::uint8_t>(b.begin(),b.end())){}
+HeifPlayback::HeifPlayback(std::vector<std::uint8_t>&& b):stream_(std::make_unique<Stream>(b)){
     const auto& t=stream_->timeline.track;
     if(t.predictive||t.order.size()<2)throw HeifUnsupported("HEIF poster only");
-    current_=stream_->decode(0);
+    // Keep the input available for the poster fallback until the first
+    // frame succeeds. Swapping the vectors preserves the sample spans.
+    current_=stream_->timeline.frame(b,t.order.front(),64u*1024*1024,4);
+    stream_->storage.swap(b);
 }
 HeifPlayback::~HeifPlayback()=default;
 HeifPlayback::HeifPlayback(HeifPlayback&&) noexcept=default;

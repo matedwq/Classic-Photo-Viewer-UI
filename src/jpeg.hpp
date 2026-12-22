@@ -46,7 +46,9 @@ struct JpegHeaderGaps {
 // Standalone viewing and shell thumbnails may show intact rows or a
 // progressive image with a complete DC pass. Reduction uses the same
 // denominators as decode_jpeg_reduced. Embedded streams remain strict.
-struct JpegDisplay { Image image; bool partial{}; };
+struct JpegDisplay { Image image; bool partial{}; unsigned reduction=1; };
+// BMP compressed payloads must match their outer geometry before allocation.
+Image decode_bmp_jpeg(std::span<const std::uint8_t>,unsigned width,unsigned height);
 JpegDisplay decode_jpeg_for_display(std::span<const std::uint8_t> bytes,unsigned denominator=1);
 // The same entropy/parser and color path with an averaged reduced IDCT.
 // denominator is exactly 1, 2, 4 or 8; dimensions round up. All encoded

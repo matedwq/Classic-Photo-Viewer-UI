@@ -1011,9 +1011,11 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
             if(n>=132&&n<=4u*1024*1024&&at<=file.size()&&n<=file.size()-at)
                 icc.profile={at,n};
         }
+        const unsigned type=le(p+2,2);
         if (tag == 0xbc02) {
-            expect(le(p + 2, 2) == 4 && le(p + 4) == 1 && le(p + 8) < 8);
-            orientation = le(p + 8);
+            expect((type==3||type==4)&&le(p+4)==1);
+            orientation=le(p+8,type==3?2:4);
+            expect(orientation<8);
         }
         if (tag != 0xbc80 && tag != 0xbc81 && (tag < 0xbcc0 || tag > 0xbcc3))
             continue;
@@ -1023,8 +1025,9 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
                           : tag == 0xbcc1 ? size
                           : tag == 0xbcc2 ? alphaOffset
                                           : alphaSize;
-        expect(!field && le(p + 2, 2) == 4 && le(p + 4) == 1);
-        field = le(p + 8);
+        const bool shortDimension=type==3&&(tag==0xbc80||tag==0xbc81);
+        expect(!field&&(type==4||shortDimension)&&le(p+4)==1);
+        field=le(p+8,shortDimension?2:4);
         expect(field != 0);
     }
     expect(offset <= file.size() && size <= file.size() - offset && size >= 20 && width && height && width <= 65536 &&

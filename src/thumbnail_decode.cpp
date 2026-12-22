@@ -152,7 +152,7 @@ ExifInfo exif_info(View bytes,const ThumbnailLimits& limits,bool preview){
     }
     return result;
 }
-struct JpegHeader {bool standalone{};unsigned width{},height{},scans{},orientation=1;View preview;unsigned preview_orientation=1;};
+struct JpegHeader {bool standalone{},lossless{},baseline{};unsigned width{},height{},scans{},orientation=1;View preview;unsigned preview_orientation=1;};
 JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone,bool dimensionsOnly=false){
     if(!starts(bytes,{255,216}))invalid("Thumbnail JPEG SOI");
     JpegHeaderGaps gaps;
@@ -176,16 +176,24 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone,
                (bytes.size()-p<2||u16(bytes,p,false)>bytes.size()-p))break;
         }
         if(marker==0||marker==0xd8||marker==1||(marker>=0xd0&&marker<=0xd7))invalid("Thumbnail JPEG unexpected marker");
-        const auto size=u16(bytes,p,false);if(size<2)invalid("Thumbnail JPEG segment length");
+        const auto size=u16(bytes,p,false);
+        if(!size&&standalone&&!result.scans&&marker==0xfe&&bytes.size()-p>=4&&bytes[p+2]==255){p+=2;continue;}
+        if(size<2)invalid("Thumbnail JPEG segment length");
         const auto payload=at(bytes,p+2,size-2);p+=size;
-        if(marker==0xc0||marker==0xc1||marker==0xc2||marker==0xc9||marker==0xca){
+        if(standalone&&marker==0xc3){
+            if(result.width||payload.size()!=9||payload[5]!=1)invalid("Thumbnail lossless JPEG frame");
+            result.lossless=true;result.height=u16(payload,1,false);result.width=u16(payload,3,false);
+        }else if(marker==0xc0||marker==0xc1||marker==0xc2||marker==0xc9||marker==0xca){
             if(result.width||payload.size()<6||(payload[0]!=8&&(payload[0]!=12||marker==0xc0)))invalid("Thumbnail JPEG frame");
             result.height=u16(payload,1,false);result.width=u16(payload,3,false);
+            result.baseline=marker==0xc0;
             if(dimensionsOnly&&result.width&&result.height)return result;
         }else if(marker>=0xc0&&marker<=0xcf&&marker!=0xc4&&marker!=0xc8&&marker!=0xcc){
             unsupported("Thumbnail JPEG coding mode");
         }else if(marker==0xe1&&standalone&&starts(payload,{'E','x','i','f',0,0})){
-            if(have_exif)invalid("Thumbnail duplicate Exif");
+            // Keep the first usable metadata block. Some cameras split APP1.
+            if(have_exif||payload.size()<14||(!starts(payload.subspan(6),{'I','I'})&&
+                                                !starts(payload.subspan(6),{'M','M'})))continue;
             have_exif=true;
             const auto exif=exif_info(payload.subspan(6),limits,true);
             result.orientation=exif.orientation;result.preview=exif.preview;
@@ -227,7 +235,9 @@ bool suitable(unsigned width,unsigned height,unsigned orientation,unsigned sourc
 }
 Image jpeg_image(View bytes,const JpegHeader& header,unsigned edge,const ThumbnailLimits& limits,
     ThumbnailDecodeInfo& info,bool allow_preview){
-    const auto count=geometry(header.width,header.height,limits.jpeg_coded_pixels,limits);
+    const bool large=header.standalone&&header.baseline&&header.scans==1&&
+        limits.jpeg_coded_pixels==ThumbnailLimits{}.jpeg_coded_pixels;
+    const auto count=geometry(header.width,header.height,large?limits.decode_work_pixels:limits.jpeg_coded_pixels,limits);
     View selected=bytes;auto chosen=header;
     if(allow_preview&&!header.preview.empty()){
         try{
@@ -240,7 +250,7 @@ Image jpeg_image(View bytes,const JpegHeader& header,unsigned edge,const Thumbna
         }catch(const ThumbnailError&){}
     }
     (void)count;
-    info.jpeg_denominator=reduction(chosen.width,chosen.height,edge);
+    info.jpeg_denominator=chosen.lossless?1:reduction(chosen.width,chosen.height,edge);
     (void)geometry((chosen.width+info.jpeg_denominator-1)/info.jpeg_denominator,
         (chosen.height+info.jpeg_denominator-1)/info.jpeg_denominator,limits.source_pixels,limits);
     const auto pixels=U(chosen.width)*chosen.height;
@@ -250,6 +260,7 @@ Image jpeg_image(View bytes,const JpegHeader& header,unsigned edge,const Thumbna
     if(info.path.empty())info.path=info.jpeg_denominator==1?"jpeg-native":"jpeg-reduced-idct";
     if(chosen.standalone){
         auto result=decode_jpeg_for_display(selected,info.jpeg_denominator);
+        if(chosen.lossless)info.path="jpeg-lossless";
         if(result.partial)info.path="jpeg-partial";
         return std::move(result.image);
     }
@@ -569,7 +580,8 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             if(starts(type,{'e','X','I','f'})){
                 if(have_exif)invalid("Thumbnail duplicate PNG Exif");
                 have_exif=true;
-                info.orientation=exif_info(payload,limits,false).orientation;
+                if(payload.size()>=8&&(starts(payload,{'I','I'})||starts(payload,{'M','M'})))
+                    info.orientation=exif_info(payload,limits,false).orientation;
             }
             if(animated&&starts(type,{'I','D','A','T'}))break;
             p+=std::size_t(n)+12;

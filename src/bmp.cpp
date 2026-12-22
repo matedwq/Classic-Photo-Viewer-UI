@@ -1,4 +1,6 @@
 #include "bmp.hpp"
+#include "jpeg.hpp"
+#include "png.hpp"
 #include <array>
 #include <algorithm>
 #include <bit>
@@ -19,10 +21,10 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
     if(b.size()<26||b[0]!='B'||b[1]!='M')fail();
     if(u32(10)<base)fail();
     const auto offset=u32(10)-base,dib=u32(14);
-    const bool core=dib==12;
-    if((!core&&dib<40)||std::uint64_t(dib)+14>offset||offset>b.size())fail();
+    const bool core=dib==12,shortOs2=dib==16;
+    if((!core&&!shortOs2&&dib<40)||std::uint64_t(dib)+14>offset||offset>b.size())fail();
     const auto w=core?u16(18):u32(18),rawh=core?u16(20):u32(22);
-    const auto depth=u16(core?24:28),compression=core?0u:u32(30);
+    const auto depth=u16(core?24:28),compression=core||shortOs2?0u:u32(30);
     const bool top=(rawh&0x80000000u)!=0;
     const auto h=top?0u-rawh:rawh;
     const bool indexed=depth==1||depth==2||depth==4||depth==8;
@@ -31,6 +33,17 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
     const bool fields=(compression==3||compression==6)&&(depth==16||depth==32);
     const std::uint64_t stride=((std::uint64_t(w)*depth+31)/32)*4;
     const std::uint64_t pixels=std::uint64_t(w)*h;
+    if(!depth&&dib>=40&&dib!=64&&(compression==4||compression==5)){
+        const auto length=u32(34);
+        if(!w||!h||top||pixels>64ull*1024*1024||u16(26)!=1||!length||length>b.size()-offset)fail();
+        auto data=b.subspan(offset,length);
+        if(compression==4)return decode_bmp_jpeg(data,w,h);
+        if(data.size()<33||!has_png_signature(data))fail();
+        auto big=[&](unsigned i){return (unsigned(data[i])<<24)|(unsigned(data[i+1])<<16)|
+                                       (unsigned(data[i+2])<<8)|data[i+3];};
+        if(big(16)!=w||big(20)!=h)fail();
+        return decode_png(data);
+    }
     // Some encoders omit only the final scanline padding. All sample
     // bytes still have to be present before a pixel access.
     const auto rowBytes=(std::uint64_t(w)*depth+7)/8;
@@ -41,7 +54,7 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
     std::array<Color,256> palette{};
     unsigned colors=0;
     if(indexed){
-        colors=core?0:u32(46);
+        colors=core||shortOs2?0:u32(46);
         const unsigned step=core?3:4;
         const unsigned room=(offset-14-dib)/step;
         if(!colors)colors=std::min(1u<<depth,room);

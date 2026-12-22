@@ -277,7 +277,7 @@ Layer select_layer(Context& c,std::uint32_t id,bool opacity){
     Layer layer;layer.id=id;layer.opacity=opacity;layer.grid=item->type==grid_type;
     layer.props=select_properties(c,id,opacity,layer.grid);
     if(opacity&&!layer.props.auxiliary)bad("AVIF alpha layer missing auxC");
-    if(opacity&&geometric(layer.props))unsupported("AVIF alpha-local transforms deferred");
+    if(opacity&&!c.display&&geometric(layer.props))unsupported("AVIF alpha-local transforms deferred");
     if(opacity)(void)validate_avif_transforms(layer.props.width,layer.props.height,layer.props.transforms);
     if(layer.grid){
         layer.layout=read_grid(c,*item);
@@ -305,7 +305,9 @@ Layer select_layer(Context& c,std::uint32_t id,bool opacity){
             c.metadata();
             CodedItem coded;coded.item=parse_avif_item(c.bytes,c.graph,tile,opacity,props.preview);
             if(c.display)reconcile(coded.item);
-            if(props.preview){
+            if(props.preview&&!coded.item.base_preview){
+                if(!layer.grid)layer.props.preview=false;
+            }else if(props.preview){
                 const auto& stream=coded.item;
                 const auto body=Bytes(stream.data);
                 std::optional<Av1Sequence> sequence;
@@ -384,7 +386,11 @@ std::uint32_t alpha_id(const HeifProperties& graph,std::uint32_t master){
     for(const auto& ref:graph.references)if(ref.type==auxl){
         if(ref.from==master)bad("AVIF primary outgoing auxiliary relation");
         if(!targets(ref,master))continue;
-        if(ref.to.size()!=1)unsupported("AVIF shared auxiliary targets deferred");
+        if(ref.to.size()!=1){
+            std::set<std::uint32_t> distinct;
+            for(auto target:ref.to)if(!distinct.insert(target).second||target==ref.from||!graph.items.find(target))
+                unsupported("AVIF invalid shared auxiliary target");
+        }
         if(alpha)bad("AVIF duplicate alpha relation");
         if(ref.from==master)bad("AVIF alpha self cycle");
         alpha=ref.from;
@@ -411,12 +417,16 @@ void validate_relations(const Context& c,const Layer& color,const std::optional<
         if(ref.type==prem)unsupported("AVIF premultiplied alpha deferred");
         if(ref.type==auxl){
             if(alpha&&!alpha->id&&alpha->coded.contains(ref.from)&&ref.to.size()==1&&color.coded.contains(ref.to[0]))continue;
-            if(alpha&&ref.from==alpha->id&&ref.to==std::vector<std::uint32_t>{color.id})continue;
+            if(alpha&&ref.from==alpha->id&&targets(ref,color.id)&&
+               (ref.to.size()==1||(c.display&&std::none_of(ref.to.begin(),ref.to.end(),
+                  [&](auto id){return id!=color.id&&selected.contains(id);}))))continue;
             bad("AVIF auxiliary chain/cycle");
         }
         if(ref.type==dimg){
             const auto* derived=c.graph.items.find(ref.from);
-            if(c.display&&derived&&derived->type==fourcc('t','m','a','p')&&!selected.contains(ref.from))continue;
+            if(c.display&&derived&&!selected.contains(ref.from)&&
+               (derived->type==fourcc('t','m','a','p')||derived->type==grid_type||
+                derived->type==fourcc('s','a','t','o')))continue;
             if(color.grid&&ref.from==color.id&&ref.to==color.tiles)continue;
             if(alpha&&alpha->grid&&ref.from==alpha->id&&ref.to==alpha->tiles)continue;
             if(color.coded.contains(ref.from)||(alpha&&alpha->coded.contains(ref.from)))
@@ -424,6 +434,9 @@ void validate_relations(const Context& c,const Layer& color,const std::optional<
             unsupported("AVIF selected tile shared with another derived graph");
         }
         const auto* source=c.graph.items.find(ref.from);
+        if(c.display&&ref.type==fourcc('b','a','s','e')&&source&&ref.to.size()==1&&
+           ref.to.front()!=ref.from&&(ref.to.front()==color.id||ref.from==color.id)&&
+           c.graph.items.find(ref.to.front()))continue;
         if(ref.type==fourcc('c','d','s','c')&&!selected.contains(ref.from)&&source&&
            (source->type==fourcc('E','x','i','f')||source->type==fourcc('m','i','m','e')))continue;
         if(thumbnail_master&&ref.type==fourcc('t','h','m','b')&&ref.from==color.id&&
@@ -556,7 +569,35 @@ Plan plan(Bytes bytes,std::uint32_t selected=0,bool display=false){
         }
     }
     if(alpha){
+        if(display){
+            // Some parallel alpha items omit ispe. Borrow only the geometry
+            // of their own master. The AV1 frame header must agree with it.
+            HeifAssociation spatial{};
+            bool hasSize=false;
+            for(auto a:c.graph.associations)if(a.property_index&&
+               c.graph.properties.at(a.property_index-1).type==fourcc('i','s','p','e')){
+                if(a.item_id==selected)spatial=a;
+                if(a.item_id==alpha)hasSize=true;
+            }
+            if(!hasSize&&spatial.property_index){
+                spatial.item_id=alpha;
+                c.graph.associations.push_back(spatial);
+            }
+        }
         p.alpha=select_layer(c,alpha,true);
+        // The master transform is applied once to the combined BGRA image.
+        if(geometric(p.alpha->props)){
+            auto transforms=[](const Properties& props){
+                std::vector<unsigned> result;
+                for(const auto& t:props.transforms){
+                    if(auto r=std::get_if<HeifRotation>(&t))result.push_back(r->quarter_turns_ccw);
+                    else if(auto m=std::get_if<HeifMirror>(&t))result.push_back(4u+m->axis);
+                    else if(std::holds_alternative<HeifAperture>(t))unsupported("AVIF alpha aperture");
+                }
+                return result;
+            };
+            if(transforms(p.alpha->props)!=transforms(p.color.props))unsupported("AVIF different alpha transform");
+        }
         if(p.alpha->props.width!=p.color.props.width||p.alpha->props.height!=p.color.props.height)
             bad("AVIF alpha image geometry disagreement");
         if(p.alpha->format.depth!=p.color.format.depth)bad("AVIF alpha/master bit depth disagreement");

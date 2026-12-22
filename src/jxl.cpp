@@ -38,7 +38,9 @@ Bytes unpack(Bytes b,List<uint8_t>& joined){
             unsigned seq=unsigned(big(part));
             require(brand&&!complete&&(seq&0x7fffffff)==next&&part.size()>4,"Invalid JPEG XL fragment order");
             ++next;complete=(seq>>31)!=0;
-            joined.insert(joined.end(),part.begin()+4,part.end());
+            // A single final fragment is already a contiguous codestream.
+            if(next==1&&complete)raw=part.subspan(4);
+            else joined.insert(joined.end(),part.begin()+4,part.end());
         }else if(type==0x6a786c6c){
             require(!next&&!complete&&part.size()==1&&(part[0]==5||part[0]==10),"Invalid JPEG XL level");
         }else require(brand&&type!=0x4a584c20,"Invalid JPEG XL signature box");
@@ -46,7 +48,7 @@ Bytes unpack(Bytes b,List<uint8_t>& joined){
     // Some encoders omit the final flag. Section lengths and the last
     // frame still have to consume the complete concatenated codestream.
     require(complete||next,"Incomplete JPEG XL container");
-    return next?Bytes(joined):raw;
+    return next&&!raw.data()?Bytes(joined):raw;
 }
 std::pair<unsigned,unsigned> dimensions(Bits& b){
     bool compact=b.get()!=0;
@@ -652,6 +654,8 @@ Image jxl_thumbnail(std::span<const uint8_t> bytes,unsigned edge,unsigned maxAxi
 JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster){
     jxl::Reader r(bytes);
     const auto& j=r.info;loops_=j.loops;
+    jxl::require(j.tps&&j.den,"Invalid JPEG XL timebase");
+    double remainder=0;
     for(unsigned frame=0;;++frame){
         jxl::require(frame<512,"JPEG XL animation work limit");
         auto f=r.frame();
@@ -663,8 +667,12 @@ JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster){
             if(f.reference)continue;
             if(f.duration||f.last){
                 frames_.push_back(oriented(std::move(im),j.orientation));
-                double ms=1000.*f.duration*j.den/j.tps;
-                delays_.push_back(uint32_t(std::clamp(ms+.5,10.,3600000.)));
+                // Carry fractional milliseconds through the timeline so
+                // 24/30/60 fps tracks do not drift by one tick per frame.
+                const double ms=std::clamp(1000.*f.duration*j.den/j.tps,10.,3600000.)+remainder;
+                const auto delay=uint32_t(ms+.5);
+                remainder=ms-delay;
+                delays_.push_back(delay);
             }
         }
         if(f.last)break;

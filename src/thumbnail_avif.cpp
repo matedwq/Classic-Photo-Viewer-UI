@@ -30,7 +30,7 @@ class Geometry {
     std::map<std::uint32_t,HeifSpatial> cache_;
 public:
     Geometry(Bytes bytes,const HeifProperties& graph):bytes_(bytes),graph_(graph){}
-    HeifSpatial get(std::uint32_t id){
+    HeifSpatial get(std::uint32_t id,std::uint32_t root=0){
         if(const auto it=cache_.find(id);it!=cache_.end())return it->second;
         const auto* item=graph_.items.find(id);
         if(!item||!item->located)invalid("Thumbnail AVIF item location");
@@ -43,6 +43,10 @@ public:
             if(result)invalid("Thumbnail AVIF duplicate ispe");
             result=std::get<HeifSpatial>(parse_heif_property(bytes_,property));
         }
+        if(!result&&root&&id!=root){
+            for(const auto& r:graph_.references)if(r.from==id&&r.type==fourcc('a','u','x','l')&&
+               std::find(r.to.begin(),r.to.end(),root)!=r.to.end())return get(root);
+        }
         if(!result)invalid("Thumbnail AVIF missing ispe");
         cache_.emplace(id,*result);return *result;
     }
@@ -54,7 +58,7 @@ Admission admit(const HeifProperties& graph,Geometry& sizes,std::uint32_t root,
     for(std::size_t at=0;at<pending.size();++at){
         const auto [id,depth]=pending[at];
         if(depth>2||pending.size()>limits.metadata_entries)budget("Thumbnail AVIF selected graph budget");
-        const auto size=sizes.get(id);
+        const auto size=sizes.get(id,root);
         const auto pixels=geometry(size.width,size.height,limits.source_pixels,limits);
         charge(result.pixels,pixels,limits.decode_work_pixels,"Thumbnail AVIF decode work budget");
         result.largest=std::max(result.largest,pixels);

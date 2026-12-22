@@ -50,7 +50,17 @@ const Image& ApngCanvas::show(const ApngFrame& f){
         const auto* src=f.image.pixels.data()+std::size_t(y)*w*4;
         if(saved)std::copy_n(dst,std::size_t(w)*4,previous_.data()+std::size_t(y)*w*4);
         if(f.blend==ApngBlend::source)std::copy_n(src,std::size_t(w)*4,dst);
-        else for(std::uint32_t x=0;x<w;++x)over(dst+std::size_t(x)*4,src+std::size_t(x)*4);
+        else{
+            // Copy opaque runs without channel arithmetic. Keep fully
+            // transparent source pixels on the normal source-over path.
+            std::size_t x=0;
+            while(x<w){
+                const auto begin=x;
+                while(x<w&&src[4*x+3]==255)++x;
+                if(x!=begin)std::copy_n(src+4*begin,4*(x-begin),dst+4*begin);
+                if(x<w){over(dst+4*x,src+4*x);++x;}
+            }
+        }
     }
     x_=f.x;y_=f.y;w_=w;h_=h;pending_=f.dispose;
     return canvas_;

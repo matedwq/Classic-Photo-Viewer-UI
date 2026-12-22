@@ -5,6 +5,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <tuple>
 #include <stdexcept>
 
 namespace cpv {
@@ -618,7 +619,7 @@ struct Decoder{
     unsigned subX[4]{},subY[4]{},precision=0,opacity=0;
     View profile;
     std::array<unsigned,9> precinct{};
-    bool reversible=false,mct=false,ht=false,cap=false;
+    bool reversible=false,mct=false,ht=false,cap=false,sop=false,eph=false;
     std::array<unsigned,25> exponent{};
     std::array<float,25> step{};
     View palette;
@@ -647,19 +648,48 @@ struct Decoder{
                 }
             }
         }
+        unsigned sequence=0;
         auto packet=[&](unsigned c,unsigned r,unsigned l,std::size_t pos){
             auto& list=bands[c][r][pos];
+            if(sop&&src.data.size()>=2&&src.data[0]==255&&src.data[1]==0x91){
+                src.take(2);
+                if(src.word()!=4||src.word()!=(sequence&65535))bad();
+            }
+            ++sequence;
             Header bits{src};
-            if(bits.read()){
+            const bool present=bits.read()!=0;
+            if(present){
                 for(auto& band:list)band.packet(bits,l,ht);
-                bits.align();
+            }
+            bits.align();
+            if(eph&&src.word()!=0xff92)bad();
+            if(present){
                 for(auto& band:list)for(auto& block:band.blocks)if(block.bytes){
                     auto segment=src.take(block.bytes);
                     if(r<=levels-reduce)block.stream.insert(block.stream.end(),segment.begin(),segment.end());
                 }
-            }else bits.align();
+            }
         };
-        if(order==2){
+        if(order>=3){
+            // PCRL and CPRL visit precinct origins on the reference grid.
+            // Restrict multiple tiles to aligned origins.
+            struct Position{unsigned x,y,c,r;std::size_t index;};
+            std::vector<Position> positions;
+            positions.reserve(objects);
+            for(unsigned c=0;c<components;++c)for(unsigned r=0;r<=levels;++r){
+                const auto dx=1u<<((precinct[r]&15)+levels-r+subX[c]);
+                const auto dy=1u<<((precinct[r]>>4)+levels-r+subY[c]);
+                if(x%dx||y%dy)bad();
+                const auto cols=(w+dx-1)/dx;
+                for(unsigned i=0;i<bands[c][r].size();++i)
+                    positions.push_back({(i%cols)*dx,(i/cols)*dy,c,r,i});
+            }
+            auto key=[&](const Position& p){
+                return order==3?std::tuple{p.y,p.x,p.c,p.r}:std::tuple{p.c,p.y,p.x,p.r};
+            };
+            std::sort(positions.begin(),positions.end(),[&](auto a,auto b){return key(a)<key(b);});
+            for(auto p:positions)for(unsigned l=0;l<layers;++l)packet(p.c,p.r,l,p.index);
+        }else if(order==2){
             // RPCL precinct positions align for equal component sampling.
             if(subX[1]||subY[1])bad();
             for(unsigned r=0;r<=levels;++r)for(std::size_t pos=0;pos<bands[0][r].size();++pos)
@@ -813,10 +843,11 @@ struct Decoder{
                 if(cap||s.big()!=0x00020000)bad();
                 s.word();cap=true;
             }else if(marker==0xff52){
-                coding=s.data;auto flags=s.byte();if(!width||layers||flags>1)bad();
+                coding=s.data;auto flags=s.byte();if(!width||layers||flags>7)bad();
+                sop=(flags&2)!=0;eph=(flags&4)!=0;
                 order=s.byte();layers=s.word();auto transform=s.byte();mct=transform==1;
                 levels=s.byte();auto a=s.byte(),b=s.byte();
-                if(order>2||!layers||layers>64||transform>1||(mct&&components<3)||
+                if(order>4||!layers||layers>64||transform>1||(mct&&components<3)||
                    levels>8||a>4||b>4)bad();
                 auto style=s.byte();
                 ht=style==64;
@@ -824,7 +855,7 @@ struct Decoder{
                 bw=4u<<a;bh=4u<<b;
                 auto filter=s.byte();if(filter>1)bad();
                 reversible=filter==1;
-                if(flags)for(unsigned i=0;i<=levels;i++){
+                if(flags&1)for(unsigned i=0;i<=levels;i++){
                     unsigned v=s.byte();
                     if(i&&(!(v&15)||!(v>>4)))bad();
                     precinct[i]=v;
