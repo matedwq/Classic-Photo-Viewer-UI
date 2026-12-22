@@ -24,6 +24,8 @@ Follow up on Kodak K25, Casio BAY and legacy CAP when verified originals are ava
 
 ## Stage 11 · Vector graphics and animation · 0.5.9
 
+[0.5.9 Stable results, measurements and remaining limits](P5_27_NATIVE_VECTOR.md)
+
 - **0.5.7** — SVG/SVGZ filters, masks, gradients, fonts and SMIL.
 - **0.5.8** — Lottie, dotLottie, TGS, MNG, BPG, FLIF and ANI.
 - **0.5.9** — WMF, EMF, TinyVG, EPS, AI, FLI/FLC and IFF ANIM. Cache geometry and fonts. Redraw visible regions without flashing. Never run scripts or fetch external assets.

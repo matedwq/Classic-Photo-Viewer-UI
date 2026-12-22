@@ -2,6 +2,14 @@
 
 [Development plan after 0.5.0](docs/ROADMAP_AFTER_0.5.0.md) · [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
 
+## 0.5.9 Stable — 2026-12-22
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.5.9) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/aff4c2c45c7f362c3e9f55849537613c7c6e8ad112e81d101f9475ee2d811926)
+
+Open TinyVG, Autodesk FLI/FLC and Amiga IFF ANIM. Zoom into WMF, EMF and TinyVG using background redraw. SVG and sticker rendering, MNG timing and ANI frame reuse have also changed. Setup lists 198 extensions and preserves existing choices on upgrade.
+
+[Tests, timings and limitations](docs/P5_27_NATIVE_VECTOR.md) · [Roadmap](docs/ROADMAP_AFTER_0.5.0.md)
+
 ## 0.5.6 Stable — 2026-12-22
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.5.6) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/52dfdc5137d05397a3cfad1f1a873d00d8f6db540da384beb26456257f65d35b)
