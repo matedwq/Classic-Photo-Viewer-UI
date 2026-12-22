@@ -345,8 +345,17 @@ Scene document(B b){
             }
             check(t==36||t==38||t==39||t==4||t==6||t==7||t==40||t==42||t==43);
             check(data.size()>=18);
-            Bitmap region(be(data,0),be(data,4));
-            budget.charge(region.bits.size());
+            U w=be(data,0),h=be(data,4);
+            check(w && h && w<=65536 && h<=65536);
+            budget.charge(size_t(w)*h);
+            U op=p.options&64?data[16]&7:(p.options>>3)&3;
+            // A first page-sized OR onto white or a replacement can be
+            // decoded directly into the canvas, including large scans.
+            bool direct=!painted && (t&3) && t<40 && w==p.w && h==p.h &&
+                        !be(data,8) && !be(data,12) && !(p.options&4) && (op==0 || op==4);
+            std::optional<Bitmap> tile;
+            if(!direct)tile.emplace(w,h);
+            Bitmap &region=direct?canvas:*tile;
             if(t>=40){
                 Cursor r{data,17};
                 U flags=r.word(1);
@@ -367,7 +376,7 @@ Scene document(B b){
                 check(buffers.emplace(seg.number,std::move(region)).second);
                 continue;
             }
-            canvas.paint(region,int32_t(be(data,8)),int32_t(be(data,12)),p.options&64?data[16]&7:(p.options>>3)&3);
+            if(!direct)canvas.paint(region,int32_t(be(data,8)),int32_t(be(data,12)),op);
             painted=true;
         }
         check(painted);
