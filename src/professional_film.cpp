@@ -54,9 +54,9 @@ Image film(B b, ProfessionalInfo &info, bool render, unsigned edge, Professional
             planePadding = 0;
         unsigned mode = b[681] & 127;
         require((depth == 10 && (mode == 5 || mode == 6 || mode == 0)) || (depth == 8 && mode <= 2) ||
-                    (depth == 16 && (mode == 0 || mode == 3 || mode == 4)),
+                    ((depth == 12 || depth == 16) && (mode == 0 || mode == 3 || mode == 4)),
                 "Cineon packing");
-        packing = mode == 0 ? 0 : mode == 6 ? 2 : 1;
+        packing = mode == 0 ? 0 : (mode == 6 || mode == 4) ? 2 : 1;
         padding = u32(684);
     } else {
         orientation = u16(768);

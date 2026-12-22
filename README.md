@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.5.9
+# Classic Photo Viewer UI 0.6.2
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,16 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection checks file signatures or validated sensor layouts independently of the filename.
+
+### Changes in 0.6.2
+
+- Decode 16-bit PNG directly to the optional linear scRGB surface with exposure controls. Read RGB ICC v2/v4 matrix and supported LUT profiles, or full-range cICP with sRGB, Display P3 and Rec.2020 primaries. PQ uses the ST 2084 curve. HLG assumes a 1000 nit reference display. SDR output uses a highlight shoulder for PQ and HLG.
+- Read supported scalar and RGB Adobe gain parameters in JPEG, plus Apple and Samsung HEIC gain maps on demand. Use ISO tone-map metadata where present. Older Apple maps without explicit headroom use an approximate three-stop expansion. The SDR base remains available independently of the enhancement. Oversized aligned HEIC grids can use a labelled half-width, half-height overview, with a separately bounded thumbnail.
+- Open RGB24 Corel PHOTO-PAINT CPT9 composites and CorelDRAW saved page images (RIFF DISP or supported ZIP previews). Explorer can request native thumbnails for both extensions. CDR, CLIP and Affinity Photo rely on stored previews. Missing previews and proprietary edits cannot be reconstructed in general.
+- Composite more Photoshop, Krita, OpenRaster, XCF and Paint Shop Pro blend modes. Unsupported effects can still require a saved composite. The layer renderer remains 8-bit.
+- Recognize linear P3 and Rec.2020 EXR chromaticities in addition to ACES AP0 and AP1. Extend Cineon to 12-bit, expose grayscale and planar RGB DPX under supported transfer functions, and support subsampled RPCL precinct traversal for single-tile JPEG 2000 and HT streams.
+- Read JPEG XT base opacity alongside the SDR base. Associated colors and matte removal are approximations in SDR. HDR residuals, refinement streams and JPEG AI remain unsupported. JPEG XS supports a subset of single-component and full-resolution RGB codestreams with 8–16 bit inputs. Profile restrictions on coding modes, transforms and layouts still apply.
+- HDR presentation needs compatible Windows hardware. Reference computations are tested separately from physical display calibration. The viewer and thumbnail provider use only project-native decoders.
 
 ### Changes in 0.5.9
 

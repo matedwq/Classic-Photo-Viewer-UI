@@ -506,7 +506,7 @@ ScenePlayback::ScenePlayback(SceneBytes data) {
     scene::require(data.size() <= 256u * 1024 * 1024);
     scene::require(scene_signature(data));
     // Only the indexed raster containers borrow their compressed frame bytes.
-    if (scene::iff_anim(data)||scene::flic_signature(data)||collection_signature(data)||science::signature(data)||docs::signature(data)||scene::text(data).starts_with("PK\3\4")||scene::motion(data)||(data.size()>=128 && data[4]==224 && data[5]==165 && scene::le(data,0)==data.size()) || data[0] == 138 || data[0] == 139 || scene::text(data).starts_with("RIFF")) {
+    if (scene::text(data).starts_with("CPT9FILE")||scene::iff_anim(data)||scene::flic_signature(data)||collection_signature(data)||science::signature(data)||docs::signature(data)||scene::text(data).starts_with("PK\3\4")||scene::motion(data)||(data.size()>=128 && data[4]==224 && data[5]==165 && scene::le(data,0)==data.size()) || data[0] == 138 || data[0] == 139 || scene::text(data).starts_with("RIFF")) {
         source_.assign(data.begin(), data.end());
         data = source_;
     }

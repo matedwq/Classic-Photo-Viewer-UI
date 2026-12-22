@@ -42,7 +42,8 @@ enum class Blend {
     split,
     colorErase,
     lchHue,
-    dissolve
+    dissolve,
+    linearBurn, linearLight, pinLight, vividLight, hardMix
 };
 Blend blend(Str);
 void pixel(Byte *dst, const Byte *src, unsigned opacity, Blend mode);

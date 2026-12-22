@@ -670,8 +670,8 @@ struct Decoder{
                 }
             }
         };
-        if(order>=3){
-            // PCRL and CPRL visit precinct origins on the reference grid.
+        if(order>=3||(order==2&&(subX[1]||subY[1]))){
+            // Subsampled RPCL, PCRL and CPRL visit precinct origins on the reference grid.
             // Restrict multiple tiles to aligned origins.
             struct Position{unsigned x,y,c,r;std::size_t index;};
             std::vector<Position> positions;
@@ -685,13 +685,13 @@ struct Decoder{
                     positions.push_back({(i%cols)*dx,(i/cols)*dy,c,r,i});
             }
             auto key=[&](const Position& p){
+                if(order==2)return std::tuple{p.r,p.y,p.x,p.c};
                 return order==3?std::tuple{p.y,p.x,p.c,p.r}:std::tuple{p.c,p.y,p.x,p.r};
             };
             std::sort(positions.begin(),positions.end(),[&](auto a,auto b){return key(a)<key(b);});
             for(auto p:positions)for(unsigned l=0;l<layers;++l)packet(p.c,p.r,l,p.index);
         }else if(order==2){
             // RPCL precinct positions align for equal component sampling.
-            if(subX[1]||subY[1])bad();
             for(unsigned r=0;r<=levels;++r)for(std::size_t pos=0;pos<bands[0][r].size();++pos)
                 for(unsigned c=0;c<components;++c)for(unsigned l=0;l<layers;++l)
                     packet(c,r,l,pos);

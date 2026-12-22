@@ -35,17 +35,17 @@ HevcVisiblePicture direct_samples(std::span<const std::uint8_t> bytes,const Heif
     return reconstruct_hevc_visible(coded);
 }
 struct Layer {HevcVisiblePicture samples;HevcColorConfig color;HeifDirectProperties props;};
-Layer layer(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,bool opacity,unsigned workers){
+Layer layer(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,bool opacity,unsigned workers,bool local=false){
     const auto* item=h.graph.items.find(id);
     if(!item)bad("HEIF alpha layer missing");
     Layer l;
     if(item->type==hvc1){
         l.props=select_heif_direct(h,id);
-        if(opacity&&!l.props.transforms.empty())defer("HEIF opacity-local transforms pending");
+        if(opacity&&!local&&!l.props.transforms.empty())defer("HEIF opacity-local transforms pending");
         l.samples=direct_samples(bytes,h,id,l.props,opacity,l.color);
     }else if(item->type==grid){
         auto p=select_heif_grid(bytes,h,id);
-        if(opacity&&!p.properties.transforms.empty())defer("HEIF opacity-local transforms pending");
+        if(opacity&&!local&&!p.properties.transforms.empty())defer("HEIF opacity-local transforms pending");
         l.props=p.properties;
         auto v=decode_heif_grid_samples(bytes,h,p,opacity,workers);
         l.samples=std::move(v.picture);l.color=v.color;
@@ -312,12 +312,78 @@ Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,s
     opacity.samples={};
     return apply_heif_transforms(std::move(im),main.props);
 }
+// The gain plane is decoded only on explicit HDR/exposure requests.
+// Keep the original 8 or 10 bit code in the low two bytes during rotation.
+bool heif_gain(std::span<const std::uint8_t> bytes,Image* result,unsigned* maximum,
+               std::span<const std::uint8_t>& iso,std::span<const std::uint8_t>& xmp){
+    auto h=parse_heif_for_display(bytes);
+    auto id=h.graph.items.primary_id;
+    auto layers=select_layers(h,id,bytes);
+    if(!layers.gain||layers.alpha)return false;
+    auto aux=auxiliary(h,layers.gain);
+    if(!aux)return false;
+    bool samsung=aux->type=="urn:com:samsung:photo:2024:aux:hdrgainmap";
+    for(const auto& item:h.graph.items.items){
+        if(item.extents.size()!=1||item.total_size>65536)continue;
+        auto span=bytes.subspan(item.extents[0].offset,item.total_size);
+        if(item.id==layers.tone&&layers.tone&&span.size()>1&&!span.front())iso=span.subspan(1);
+        if(item.type==fourcc('m','i','m','e')&&item.content_type=="application/rdf+xml"){
+            std::string_view text(reinterpret_cast<const char*>(span.data()),span.size());
+            if(text.find("hdrgm:GainMapMax")!=text.npos)xmp=span;
+        }
+    }
+    if(samsung&&iso.empty()&&xmp.empty())return false;
+    strip_enhancement(h,layers);
+    std::erase_if(h.graph.associations,[&](const auto& a){
+        return a.item_id==layers.gain&&a.property_index&&
+            std::holds_alternative<HeifAux>(h.values[a.property_index-1]);
+    });
+    auto primary=select_heif_image_properties(h,id,h.graph.items.find(id)->type==grid);
+    auto props=select_heif_image_properties(h,layers.gain,h.graph.items.find(layers.gain)->type==grid);
+    if(props.transforms.empty())props.transforms=primary.transforms;
+    for(auto t:props.transforms)
+        if(!std::holds_alternative<HeifRotation>(*t)&&!std::holds_alternative<HeifMirror>(*t))return false;
+    if(!result)return true;
+    auto gain=layer(bytes,h,layers.gain,!samsung,4,true);
+    auto& pic=gain.samples;
+    if(pic.chroma&&samsung){
+        gain.color.display=false;
+        auto im=hevc_to_bgra(pic,gain.color,4);
+        *result=apply_heif_transforms(std::move(im),props);
+        *maximum=0; // RGB map
+        return true;
+    }
+    if(pic.chroma||(pic.bit_depth!=8&&pic.bit_depth!=10))return false;
+    *maximum=(1u<<pic.bit_depth)-1;
+    auto& p=pic.planes[0];
+    Image image{p.width,p.height,{}};
+    image.pixels.resize(p.samples.size()*4);
+    for(std::size_t i=0;i<p.samples.size();++i){
+        image.pixels[4*i]=std::uint8_t(p.samples[i]);
+        image.pixels[4*i+1]=std::uint8_t(p.samples[i]>>8);
+        image.pixels[4*i+3]=255;
+    }
+    *result=apply_heif_transforms(std::move(image),props);
+    return true;
+}
 Image decode_heif_image_primary(std::span<const std::uint8_t> bytes,bool* base){
     auto h=parse_heif_for_display(bytes);
     if(base){
         *base=false;
         for(const auto& v:h.values)if(auto* c=std::get_if<HevcConfig>(&v);c&&c->separate_layers)*base=true;
     }
-    return decode_heif_image(bytes,h,h.graph.items.primary_id,6);
+    auto id=h.graph.items.primary_id;
+    auto item=h.graph.items.find(id);
+    if(base&&item&&item->type==grid){
+        auto p=select_heif_image_properties(h,id,true);
+        if(std::uint64_t(p.spatial->width)*p.spatial->height>64ull*1024*1024){
+            auto layers=select_layers(h,id,bytes);
+            if(layers.alpha)defer("HEIF overview alpha");
+            strip_enhancement(h,layers);
+            *base=true;
+            return decode_heif_grid(bytes,h,id,6,true);
+        }
+    }
+    return decode_heif_image(bytes,h,id,6);
 }
 }
