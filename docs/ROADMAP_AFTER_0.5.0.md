@@ -6,6 +6,8 @@ Keep the classic Windows x64 UI, one portable executable, the optional Explorer 
 
 ## Stage 9 · Internet images · 0.5.3
 
+[0.5.3 Stable results, measurements and remaining limits](P5_25_NATIVE_INTERNET.md)
+
 - **0.5.1** — JPEG, PNG, BMP and TIFF. Recognize content even with a misleading extension, handle unusual headers and partial input within limits and reduce work for large photos. For scanned documents and books only Page Up and Page Down change pages. Previous, Next and the corresponding arrow keys switch supported files in the folder, including at an unreadable page. Do not wrap pages into files.
 - **0.5.2** — HEIC and HEIF dependencies, grids, rotation and auxiliary data. AVIF and AV1 references, alpha and layers. JPEG XL channels, filters and composition. JPEG XR color and quantization. JPEG 2000 and HTJ2K profiles. Test 48, 100 and 200 MP sources and record resource limits separately from invalid syntax.
 - **0.5.3** — GIF disposal and transparency, APNG recovery and blending, WebP animation, animated AVIF, JPEG XL and HEIF sequences. Verify each frame, duration and loop, including malformed tails. Distinguish a full image, full animation, partial reconstruction, base layer, embedded preview, poster and rejection.

@@ -2,6 +2,14 @@
 
 [Development plan after 0.5.0](docs/ROADMAP_AFTER_0.5.0.md) · [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
 
+## 0.5.3 Stable — 2026-12-22
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.5.3) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/6a6c4de85e7d5beb12c21844fa6f317e85fc94b6184407820c6b339bcc6cbf03)
+
+Use **Page Up** and **Page Down** for pages in books and scans. The toolbar arrows and **Left** and **Right** switch supported files in the folder, even from an unreadable page. Open additional Internet images, create more Explorer thumbnails and play more AVIF and HEIF sequences. Large baseline JPEGs beyond the full memory limit may show a labeled overview.
+
+[Tests, timings and limitations](docs/P5_25_NATIVE_INTERNET.md) · [Roadmap](docs/ROADMAP_AFTER_0.5.0.md)
+
 ## 0.5.0 Stable — 2026-12-22
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.5.0) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/3eef08cfffc0ae2b3bec4f8e6ab3ddd483d6f16f6c7fcb80db3d941f6058bc74)
