@@ -40,6 +40,8 @@ Follow up on Kodak K25, Casio BAY and legacy CAP when verified originals are ava
 
 ## Stage 13 · Books and scans · 0.6.5
 
+[0.6.5 Stable results, measurements and remaining limits](P5_29_NATIVE_BOOKS.md)
+
 - **0.6.3** — PDF embedded fonts, CID, CMap, Unicode, complex images and transparency.
 - **0.6.4** — Embedded JBIG2 and JPEG 2000, DjVu, XPS and large scanned books.
 - **0.6.5** — Smooth zoom, paging, cache reuse and page recovery. Retain the stage 9 key assignments. Test both directions and compare regions with the full page.

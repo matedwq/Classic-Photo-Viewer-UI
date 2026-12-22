@@ -2,6 +2,14 @@
 
 [Development plan after 0.5.0](docs/ROADMAP_AFTER_0.5.0.md) · [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
 
+## 0.6.5 Stable — 2026-12-22
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.6.5) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/de544e494df4bf6e8b8bacaeb13a38ecea9968f3a81a1e1ec19b3ac63afa7f66)
+
+Read more PDF fonts and embedded scans, navigate multipart XPS and bundled DjVu books, and reuse recently visited pages and zoom tiles. Page Up and Page Down turn pages. Previous, Next and arrow keys change files.
+
+[Tests, timings and limits](docs/P5_29_NATIVE_BOOKS.md) · [Roadmap](docs/ROADMAP_AFTER_0.5.0.md)
+
 ## 0.6.2 Stable — 2026-12-22
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.6.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/27c50ab2d127cf74a0c9672b8757b62f53e0f99e25cb00ebe9ee9599fccb4fac)
