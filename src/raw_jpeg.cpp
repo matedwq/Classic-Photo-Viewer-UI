@@ -101,6 +101,7 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
     check(!reduceRgb||(linearRgb&&rows%4==0&&stride%12==0));
     Stream s{src};
     check(s.marker()==0xd8);
+    bool sony420=false;
     unsigned components=0,interval=0,width=0;
     std::array<Table,4> dc{};
     unsigned id[4]{},table[4]{};
@@ -129,7 +130,9 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
             for(unsigned c=0;c<components;++c){
                 id[c]=p.byte();
                 for(unsigned k=0;k<c;++k)check(id[c]!=id[k]);
-                check(p.byte()==(!c&&canonRows?32+canonRows:sony422&&!c?33u:17u));
+                const auto grid=p.byte();
+                if(sony422&&!c&&grid==34){check(rows%2==0);sony420=true;}
+                else check(grid==(!c&&canonRows?32+canonRows:sony422&&!c?33u:17u));
                 // SOF3 performs no quantization. YI DNG uses selector 1
                 // for the second component of its 16-bit lossless tiles.
                 auto selector=p.byte();
@@ -176,6 +179,31 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
             if(reduceRgb)reduced.resize(std::size_t(rows/4)*(stride/4));
             if(sony422){
                 check(!interval&&pred==1&&!shift);
+                if(sony420){
+                    // Separate Y predictors for the two rows, plus Cb and
+                    // Cr. Expand the shared chroma to the same two-pixel
+                    // layout as 4:2:2 before applying the color transform.
+                    for(unsigned y=0;y<rows;y+=2){
+                        auto row=samples.data()+y*stride;
+                        int top=y?*(row-2*stride):center;
+                        int u=y?*(row+2-2*stride):center;
+                        int v=y?*(row+3-2*stride):center;
+                        for(unsigned x=0;x<stride;x+=4){
+                            for(unsigned j=0;j<2;++j){
+                                auto q=row+x+j*stride;
+                                int predY=x?q[-3]:j?row[0]:top;
+                                q[0]=std::uint16_t(predY+dc[table[0]].diff(s,false));
+                                q[1]=std::uint16_t(q[0]+dc[table[0]].diff(s,false));
+                            }
+                            u=std::uint16_t(u+dc[table[1]].diff(s,false));
+                            v=std::uint16_t(v+dc[table[2]].diff(s,false));
+                            row[x+2]=row[stride+x+2]=std::uint16_t(u);
+                            row[x+3]=row[stride+x+3]=std::uint16_t(v);
+                        }
+                    }
+                    check(s.marker()==0xd9&&s.data.empty());
+                    return samples;
+                }
                 // Each MCU carries Y0, Y1, Cb and Cr. Start each row
                 // with the first sample of each plane on the previous row.
                 for(unsigned y=0;y<rows;++y){

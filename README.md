@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.5.3
+# Classic Photo Viewer UI 0.5.6
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -10,7 +10,17 @@ installed by `ClassicPhotoViewerSetup.exe`.
 
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
-Format detection uses the input signature, independently of the filename.
+Format detection checks file signatures or validated sensor layouts independently of the filename.
+
+### Changes in 0.5.6
+
+- Develop more camera files at sensor resolution. Tested additions include EOS 5D Mark IV sRAW and mRAW, Sony tiled Bayer and reduced 4:2:0 and 4:2:2 lossless JPEG, GFX 100 compressed 16-bit RAF, OM-1 high-resolution modes, Lumix DC-S5 high-resolution RW2 and Hasselblad X2D 100C 3FR.
+- Read additional Phase One and Leaf IIQ rows, including Sv2 and 16-bit compression, up to the tested IQ4 150MP. Use camera white balance, model-specific active areas and bounded parallel row decoding. A preview can supply an Explorer thumbnail without allocating the full sensor.
+- Recognize selected headerless Canon CHDK, Kodak C330 and C603/C643, Pentax and action camera rasters by layout and sampled structure. Detection is heuristic. Flat scenes, unknown geometries and other files of the same length may be ambiguous. Packed thumbnails accumulate in linear light without a full-resolution RGB surface.
+- Improve edge interpolation on the new bare Bayer, IIQ and tiled Sony paths. Reuse exact calibration tables for large uniform-level sensors, linear DNG and merged Pentax frames. Spatial gain maps, distortion and per-site black offsets retain their dedicated processing.
+- Recognize JPEG-based INSP, THM and JPS and PNG-based PNS. Display stereo pairs as stored. For tested 2:1 baseline INSP from the Insta360 X3, accept the final camera restart marker, use up to 512 MiB for full-size JPEG planes and output and read small or multipart previews for Explorer. This does not stitch lenses, project panoramas or generate a stereoscopic view. The new extensions can be selected in Setup. Existing selections are preserved.
+- Support is mode-specific. Sony compression 32766 still uses a labeled embedded preview where available. Kodak K25, Casio BAY and legacy CAP remain unverified. RAW color is an estimate, especially when camera metadata is absent. Multi-frame merging is limited to supported Pentax layouts. Neither a thumbnail nor a successful sensor comparison proves a match to a manufacturer's rendering.
+
 
 ### Changes in 0.5.3
 

@@ -273,6 +273,45 @@ Image jpeg_image(View bytes,const JpegHeader& header,unsigned edge,const Thumbna
         return jpeg_image(bytes,header,edge,limits,info,false);
     }
 }
+// Insta360 stores a larger 2:1 picture in consecutive APP2 segments.
+// Only join the segments immediately after Exif in a confirmed INSP.
+// A bad or undersized preview falls through to the ordinary JPEG reader.
+constexpr std::size_t inspPrefix=1024*1024;
+std::optional<DecodedThumbnail> insp_preview(View prefix,unsigned edge,
+        const ThumbnailLimits& limits,ThumbnailCancellation cancel){
+    if(prefix.size()<12||!starts(prefix,{255,216,255,225})||!starts(prefix.subspan(6),{'E','x','i','f',0,0}))return {};
+    auto main=jpeg_header(prefix,limits,true,true);
+    if(!main.baseline||main.width!=2*main.height)return {};
+    (void)geometry(main.width,main.height,limits.jpeg_coded_pixels==ThumbnailLimits{}.jpeg_coded_pixels
+        ?limits.decode_work_pixels:limits.jpeg_coded_pixels,limits);
+    auto select=[&](View encoded,unsigned orientation,std::string_view path)->std::optional<DecodedThumbnail>{
+        auto preview=jpeg_header(encoded,limits,false);
+        if(!suitable(preview.width,preview.height,orientation,main.width,main.height,main.orientation,edge))return {};
+        (void)geometry(preview.width,preview.height,limits.source_pixels,limits);
+        ThumbnailDecodeInfo info;
+        info.format="JPEG";info.path=path;info.source_width=main.width;info.source_height=main.height;
+        preview.orientation=orientation;
+        cancel.check();
+        auto image=jpeg_image(encoded,preview,edge,limits,info,false);
+        info.decoded_width=image.width;info.decoded_height=image.height;
+        cancel.check();
+        return DecodedThumbnail{finish_thumbnail(std::move(image),edge,orientation,limits,cancel),info};
+    };
+    if(!main.preview.empty())
+        if(auto result=select(main.preview,main.preview_orientation,"jpeg-exif-preview"))return result;
+    std::size_t pos=4+u16(prefix,4,false);
+    std::vector<std::uint8_t> joined;
+    while(pos+4<=prefix.size()&&prefix[pos]==255&&prefix[pos+1]==0xe2){
+        const auto size=u16(prefix,pos+2,false);
+        if(size<=2||size+2>prefix.size()-pos)return {};
+        auto part=prefix.subspan(pos+4,size-2);
+        if(joined.empty()&&!starts(part,{255,216}))return {};
+        joined.insert(joined.end(),part.begin(),part.end());
+        pos+=2+size;
+    }
+    if(joined.size()<4||!starts(View(joined).last(2),{255,217}))return {};
+    return select(joined,main.orientation,"jpeg-insp-preview");
+}
 DecodedThumbnail tiff_image(TiffInput input,unsigned edge,const ThumbnailLimits& limits,ThumbnailCancellation cancel){
     const auto pages=tiff_pages(input,true,limits.metadata_entries);
     const auto& page=pages.front();
@@ -531,6 +570,10 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         work(info.admitted_work_pixels,geometry(d.width,d.height,limits.source_pixels,limits),limits);
         cancellation.check();image=decode_extra(bytes,edge);
     }else if(starts(bytes,{255,216})){
+        if(has_insta360_trailer(bytes))try{
+            if(auto result=insp_preview(bytes.first(std::min(bytes.size(),inspPrefix)),edge,limits,cancellation))
+                return std::move(*result);
+        }catch(const std::runtime_error&){cancellation.check();}
         info.format="JPEG";const auto header=jpeg_header(bytes,limits,true);
         info.source_width=header.width;info.source_height=header.height;
         cancellation.check();image=jpeg_image(bytes,header,edge,limits,info,true);
@@ -658,7 +701,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             preview_only=true;
         }
         info.format=!format.empty()?format:canon?"CR2":"DNG";info.source_width=d.width;info.source_height=d.height;
-        if((format=="ORF"||format=="RAF"||format=="FFF")&&!d.preview.empty())
+        if((format=="ORF"||format=="RAF"||format=="FFF"||format=="IIQ"||format=="RW2"||format=="3FR")&&!d.preview.empty())
             geometry(d.width,d.height,limits.decode_work_pixels,limits);
         else geometry(d.width,d.height,limits.jpeg_coded_pixels,limits);
         if(d.entries>limits.metadata_entries)budget("RAW metadata budget");
@@ -1119,6 +1162,17 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
                     work(info.admitted_work_pixels,geometry(result->image.width,result->image.height,limits.source_pixels,limits),limits);
                     cancel.check();
                     return {finish_thumbnail(std::move(result->image),std::min(edge,limits.output_edge),1,limits,cancel),info};
+                }
+            }
+            if(length>inspPrefix&&length<=256ull*1024*1024&&
+               starts(b,{255,216,255,225})&&starts(signature.subspan(6),{'E','x','i','f',0,0,'I','I'})){
+                std::array<std::uint8_t,32> trailer{};
+                Source::read(&src,length-trailer.size(),trailer);
+                if(has_insta360_trailer(trailer)){
+                    std::vector<std::uint8_t> prefix(inspPrefix);
+                    Source::read(&src,0,prefix);
+                    if(auto result=insp_preview(prefix,std::min(edge,limits.output_edge),limits,cancel))
+                        return std::move(*result);
                 }
             }
             if(auto result=camera_stream({length,&src,Source::read},b,std::min(edge,limits.output_edge),limits,cancel))

@@ -126,13 +126,15 @@ struct Layout {
             // recorded pixel dimensions, independent of the display JPEG.
             if(id==0x80000261)bias=8;
             oldColor=id==0x80000287||id==0x80000218||id==0x80000261||id==0x80000281;
-            if((id==0x80000287&&s.width==2592&&s.height==1728)||
+            if((id==0x80000349&&s.width==3360&&s.height==2240)||
+               (id==0x80000287&&s.width==2592&&s.height==1728)||
                (id==0x80000218&&s.width==2808&&s.height==1872)||
                (id==0x80000261&&s.width==2376&&s.height==1584)||
                (id==0x80000281&&s.width==2448&&s.height==1632)||
                (id==0x80000328&&s.width==2736&&s.height==1824)||
                ((id==0x80000382||id==0x80000401)&&s.width==4320&&s.height==2880))mcuRows=1;
-            else if((id==0x80000289&&s.width==4104&&s.height==2736)||
+            else if((id==0x80000349&&s.width==5040&&s.height==3360)||
+                    (id==0x80000289&&s.width==4104&&s.height==2736)||
                     (id==0x80000406&&s.width==4680&&s.height==3132))mcuRows=2;
             else check(false);
             unsigned pos=oldColor?78:layout==11?123:128;

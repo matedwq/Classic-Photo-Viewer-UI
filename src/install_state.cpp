@@ -1,3 +1,4 @@
+#include "format_registry.hpp"
 #include "install_state.hpp"
 #include "install_payload.hpp"
 #include <algorithm>
@@ -6,7 +7,7 @@
 
 namespace cpv::install {
 namespace {
-constexpr unsigned extension_limit=192;
+constexpr unsigned extension_limit=static_cast<unsigned>(registered_formats.size());
 // Each extension may own three association values and one thumbnail slot.
 // Leave room for shared classes, capabilities, installer keys and rollback.
 constexpr unsigned registry_entry_limit=4*extension_limit+128;
