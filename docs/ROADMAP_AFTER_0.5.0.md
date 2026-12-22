@@ -32,6 +32,8 @@ Follow up on Kodak K25, Casio BAY and legacy CAP when verified originals are ava
 
 ## Stage 12 · HDR and professional graphics · 0.6.2
 
+[0.6.2 Stable results, measurements and remaining limits](P5_28_NATIVE_HDR.md)
+
 - **0.6.0** — Retain 16-bit, FP16 or FP32 precision until output, ICC v2/v4, Display P3, Adobe RGB, ProPhoto RGB, Rec.2020, HDR10, PQ, HLG, Ultra HDR and phone gain maps. Compare SDR mapping and physical HDR displays.
 - **0.6.1** — PSD/PSB, XCF, KRA, ORA, CLIP, Affinity, PSPIMAGE and Corel CPT/CDR. Reconstruct layers, masks, groups and effects where verified.
 - **0.6.2** — EXR, ACES, DPX, Cineon, JPEG XT, XS and HTJ2K. Evaluate JPEG AI only with adequate specifications, model rights and independent examples.

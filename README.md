@@ -2,6 +2,14 @@
 
 [Development plan after 0.5.0](docs/ROADMAP_AFTER_0.5.0.md) · [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
 
+## 0.6.2 Stable — 2026-12-22
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.6.2) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/27c50ab2d127cf74a0c9672b8757b62f53e0f99e25cb00ebe9ee9599fccb4fac)
+
+Display high-precision PNG and supported phone gain maps. Open Corel PHOTO-PAINT CPT9 composites and CorelDRAW previews, with native Explorer thumbnails. Expand layer blending, EXR color, Cineon, DPX, JPEG XT transparency, XS and HTJ2K profiles.
+
+[Tests, timings and limits](docs/P5_28_NATIVE_HDR.md) · [Roadmap](docs/ROADMAP_AFTER_0.5.0.md)
+
 ## 0.5.9 Stable — 2026-12-22
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.5.9) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/aff4c2c45c7f362c3e9f55849537613c7c6e8ad112e81d101f9475ee2d811926)
