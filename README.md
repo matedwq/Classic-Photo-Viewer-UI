@@ -2,6 +2,14 @@
 
 [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
 
+## 0.4.7 Stable — 2026-12-22
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.4.7) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/cfd169dc79b3ac7060f0927524ed724cce0963ff95db1bbef224a86c73bdd16e)
+
+Browse sampled brushes, texture surfaces and mip levels. Use Ctrl+1 through Ctrl+4 for individual texture channels and Ctrl+0 to restore color. Open more legacy bitmaps, bilevel scans and scientific image planes.
+
+[Tests, performance and limitations](docs/P5_23_NATIVE_SPECIALIST.md) · [Roadmap](docs/ROADMAP_AFTER_0.3.5.md)
+
 ## 0.4.4 Stable — 2026-12-21
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.4.4) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/4c099e460d0dfce4a5db73876adcb9414f1187849a973a38456d0865facbb491)

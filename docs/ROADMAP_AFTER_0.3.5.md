@@ -38,6 +38,8 @@ Released [0.4.4 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/relea
 
 ## Stage 7 · Specialist files · 0.4.7
 
+Released [0.4.7 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.4.7). [Coverage, measurements and open items](P5_23_NATIVE_SPECIALIST.md). Remaining work includes Rawzor, interlaced FLIF, additional legacy and JBIG2 profiles, vendor texture modes, clinical and scientific data variants and broader independent samples. Carry these items into the coverage survey.
+
 | Work | Scope |
 | --- | --- |
 | 0.4.5 | WPG, CUT, VIFF, FAX, XV, PICT, IFF, FlashPix, Photo CD, FLIF and Rawzor. Evaluate GBR, PAT and ABR as image collections. |
