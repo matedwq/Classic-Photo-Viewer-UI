@@ -539,6 +539,9 @@ Scene lottie(B b, S kind) {
         return unsigned(std::round((i + 1) * 1000. / fps) - std::round(i * 1000. / fps));
     };
     auto resources = std::make_shared<SvgAssets>();
+    // Generated groups carry per-shape opacity. Avoid allocating a full
+    // frame for every animated transform.
+    resources->lottie = true;
     if (doc->fields.contains("assets")) {
         auto &assets = doc->fields.at("assets").list;
         for (unsigned i = 0; i < assets.size(); ++i)

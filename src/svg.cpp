@@ -1376,7 +1376,8 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
     }else local=embedded_raster(ref);
     auto& src=layer?*layer:local;
     auto& out=canvas.im;
-    canvas.charge(std::uint64_t(out.width)*out.height+std::uint64_t(src.width)*src.height);
+    const bool stencil = assets && assets->document && a.get("data-stencil") == "1";
+    canvas.charge(std::uint64_t(src.width)*src.height);
     auto m=style.matrix;
     double x=a.value("x"),y=a.value("y"),w=a.value("width",src.width),h=a.value("height",src.height);
     need(w>0&&h>0);
@@ -1386,7 +1387,7 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
     double det=m.a*m.d-m.b*m.c;
     if(std::abs(det)<=1e-14)return;
     // A raster wrapped at its native size needs no interpolation.
-    if (!style.clip && style.opacity == 1 && m.a == 1 && m.d == 1 && m.b == 0 && m.c == 0 &&
+    if (!stencil && !style.clip && style.opacity == 1 && m.a == 1 && m.d == 1 && m.b == 0 && m.c == 0 &&
         m.e == 0 && m.f == 0 && src.width == out.width && src.height == out.height) {
         bool opaque = true;
         for (size_t i = 3; i < src.pixels.size(); i += 4)
@@ -1405,10 +1406,15 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
         left=std::min(left,v.x);right=std::max(right,v.x);
         top=std::min(top,v.y);bottom=std::max(bottom,v.y);
     }
-    auto xEnd=std::min(out.width,unsigned(std::ceil(std::min(double(out.width),right))));
-    auto yEnd=std::min(out.height,unsigned(std::ceil(std::min(double(out.height),bottom))));
-    for(unsigned row=unsigned(std::max(0.,top));row<yEnd;++row)
-    for(unsigned col=unsigned(std::max(0.,left));col<xEnd;++col){
+    // Charge only the device pixels actually visited. Small repeated
+    // stencils should not cost an entire page on every placement.
+    if (right <= 0 || bottom <= 0 || left >= out.width || top >= out.height) return;
+    auto xBegin=unsigned(std::max(0.,left)), yBegin=unsigned(std::max(0.,top));
+    auto xEnd=unsigned(std::ceil(std::min(double(out.width),right)));
+    auto yEnd=unsigned(std::ceil(std::min(double(out.height),bottom)));
+    canvas.charge(std::uint64_t(xEnd-xBegin)*(yEnd-yBegin));
+    for(unsigned row=yBegin;row<yEnd;++row)
+    for(unsigned col=xBegin;col<xEnd;++col){
         double dx=col+.5-m.e,dy=row+.5-m.f;
         double u=(dx*m.d-dy*m.c)/det,v=(dy*m.a-dx*m.b)/det;
         if(u<0||u>=src.width||v<0||v>=src.height)continue;
@@ -1420,7 +1426,7 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
             auto p=src.pixels.data()+4*(std::size_t(std::min(y0+j,src.height-1))*src.width+std::min(x0+i,src.width-1));
             double weight=(i?u-x0:1-(u-x0))*(j?v-y0:1-(v-y0))*style.opacity*p[3];
             alpha+=weight;
-            for(unsigned k=0;k<3;++k)channels[k]+=weight*p[k];
+            for(unsigned k=0;k<3;++k)channels[k]+=weight*(stencil ? style.fill[k] : p[k]);
         }
         if (style.clip) {
             double coverage = (*style.clip)[std::size_t(row) * out.width + col] / 255.;
@@ -2138,7 +2144,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         std::unique_ptr<Effect> effect;
         auto filter=a.get("filter","none"), mask=a.get("mask","none");
         if (!style.hidden && (filter != "none" || mask != "none" ||
-                              (tag == "g" && style.opacity > 0 && style.opacity < 1))) {
+                              ((!assets || !assets->lottie) && tag == "g" && style.opacity > 0 && style.opacity < 1))) {
             auto &pixels=canvas.im.pixels;
             layerBytes+=pixels.size();
             need(layerBytes<=192*1024*1024);

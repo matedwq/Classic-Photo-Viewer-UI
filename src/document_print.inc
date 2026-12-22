@@ -553,6 +553,7 @@ struct Paint {
     std::map<std::pair<U, U>, U> outlines;
     std::map<U, Bytes> tints;
     std::map<U, Bytes> gidMaps;
+    std::map<U, U> stencils;
     struct Widths {
         double fallback = 1;
         std::map<U, double> entries;
@@ -753,6 +754,10 @@ struct Paint {
             auto filter = fieldOf(obj.dict, "/Filter");
             Image im;
             Bytes buffer;
+            if (filter.starts_with('[')) {
+                S list = array(filter), first = token(list);
+                if (token(list).empty()) filter = first;
+            }
             if (filter.find("/DCT") != S::npos) {
                 Bytes unpacked;
                 B jpeg;
@@ -764,6 +769,29 @@ struct Paint {
                 check(size.first == w && size.second == h);
                 charge(budget, size_t(w) * h);
                 im = raster(jpeg, page.edge);
+            } else if (filter == "/JBIG2Decode") {
+                if (fieldOf(obj.dict,"/ImageMask") == "true") return;
+                auto input = obj.plain(buffer);
+                charge(budget, input.size());
+                charge(budget, size_t(w)*h);
+                auto params = file->get(fieldOf(obj.dict, "/DecodeParms"));
+                if (params.starts_with('[')) {
+                    auto list = array(params);
+                    params = file->get(value(list));
+                }
+                Bytes combined;
+                if (auto globals = ref(fieldOf(params,"/JBIG2Globals"))) {
+                    check(file->objects.contains(globals));
+                    combined = File::data(file->objects.at(globals),budget);
+                    check(combined.size()+input.size() <= (32u<<20));
+                    combined.insert(combined.end(),input.begin(),input.end());
+                    input = combined;
+                }
+                im = decode_pdf_jbig2(input,w,h,page.edge);
+                auto range = values(array(fieldOf(obj.dict,"/Decode")));
+                if (range.size()==2 && range[0]>range[1])
+                    for (size_t i=0;i<im.pixels.size();i+=4)
+                        for (U c=0;c<3;++c) im.pixels[i+c] ^= 255;
             } else if (filter == "/JPXDecode") {
                 auto encoded = obj.plain(buffer);
                 auto size = j2k_size(encoded);
@@ -781,6 +809,11 @@ struct Paint {
                 if (bits == 1) {
                     if (!stencil && cs != "/DeviceGray")
                         return;
+                    auto placement = st.m * Matrix{1, 0, 0, -1, 0, 1};
+                    if (stencil && stencils.contains(key)) {
+                        page.placeImage(stencils.at(key), placement, st.ca, st.fill);
+                        return;
+                    }
                     auto params = file->get(fieldOf(obj.dict, "/DecodeParms"));
                     bool fax = filter == "/CCITTFaxDecode";
                     if (fax && num(fieldOf(params, "/K")) >= 0)
@@ -804,16 +837,12 @@ struct Paint {
                             auto dst = im.pixels.data() + 4ull * (y * w + x);
                             if (stencil && bit)
                                 dst[3] = 0;
-                            else if (!bit) {
-                                for (U c = 0; c < 3; c++) {
-                                    U i = 5 - 2 * c;
-                                    dst[c] = stencil && st.fill.size() == 7
-                                                 ? uint8_t(16 * hex(st.fill[i]) + hex(st.fill[i + 1]))
-                                                 : 0;
-                                }
-                            }
+                            else if (!bit)
+                                dst[0] = dst[1] = dst[2] = 0;
                         }
-                    page.image(std::move(im), st.m * Matrix{1, 0, 0, -1, 0, 1}, st.ca);
+                    auto id = page.storeImage(std::move(im));
+                    if (stencil) stencils.emplace(key,id);
+                    page.placeImage(id, placement, st.ca, stencil ? S(st.fill) : S{});
                     return;
                 }
                 if (!fieldOf(obj.dict, "/DecodeParms").empty())

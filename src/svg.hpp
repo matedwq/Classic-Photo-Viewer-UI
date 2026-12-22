@@ -13,6 +13,7 @@ struct SvgAssets {
     std::map<unsigned, Image> decoded;
     std::size_t bytes{};
     bool document{};
+    bool lottie{};
     struct Outline {std::string commands; double extent;};
     std::vector<Outline> outlines;
 };

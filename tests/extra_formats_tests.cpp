@@ -441,6 +441,38 @@ endobj
         "0 0 4 5 rectclip 0.5 .setopacityalpha 1 0 0 setrgbcolor 0 0 8 5 rectfill\n"));
     if (eps.pixels[0]<125 || eps.pixels[0]>130 || eps.pixels[4*14]!=255)
         throw std::runtime_error("EPS opacity or rectangular clip");
+    cpv::ScenePlayback stamps(text(R"(%PDF-1.5
+1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R]/MediaBox[0 0 8 4]>>endobj
+3 0 obj <</Type/Page/Contents 4 0 R/Resources<</XObject<</Im 5 0 R>>>>>>endobj
+4 0 obj <<>>stream
+q 1 0 0 rg 4 0 0 4 0 0 cm /Im Do Q
+q 0 0 1 rg 4 0 0 4 4 0 cm /Im Do Q
+endstream
+endobj
+5 0 obj <</Subtype/Image/Width 1/Height 1/ImageMask true/Filter[/ASCIIHexDecode]>>stream
+00>
+endstream
+endobj
+%%EOF)"));
+    auto const& stamp = stamps.image();
+    if (stamp.pixels[2]!=255 || stamp.pixels[0]!=0 || stamp.pixels[60]!=255 ||
+        stamp.pixels[62]!=0 || stamps.take_page()->assets.decoded.size()!=1)
+        throw std::runtime_error("Shared stencil tint");
+    // Deliberately small RFC 1950 window. PDF still requires an exact
+    // checksum and valid in-buffer history.
+    V historyInput(1024);
+    for (unsigned i=0;i<512;i++) historyInput[i]=historyInput[512+i]=std::uint8_t((i*31)^(i>>2));
+    auto compressed = cpv::deflate::encode_zlib(historyInput);
+    compressed[0]=8;
+    compressed[1]=29;
+    if (cpv::deflate::inflate_pdf_stream(compressed,historyInput.size())!=historyInput)
+        throw std::runtime_error("PDF zlib window");
+    compressed.back() ^= 1;
+    bool rejected=false;
+    try {(void)cpv::deflate::inflate_pdf_stream(compressed,historyInput.size());}
+    catch (const std::runtime_error&) {rejected=true;}
+    if (!rejected) throw std::runtime_error("PDF checksum");
     auto display = p.take_page();
     if (!display)
         throw std::runtime_error("Missing PDF display list");

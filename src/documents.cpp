@@ -257,13 +257,21 @@ struct Page {
             (even?"evenodd":"nonzero")+"\""+m.svg()+"/></clipPath></defs>");
         return "<g clip-path=\"url(#"+name+")\">";
     }
-    void image(Image im, Matrix m, double opacity=1) {
+    U storeImage(Image im) {
         U id = U(assets.decoded.size());
         assets.bytes += im.pixels.size();
         check(assets.bytes <= 128u << 20 && id < 512);
         assets.decoded.emplace(id, std::move(im));
+        return id;
+    }
+    void placeImage(U id, Matrix m, double opacity, S tint = {}) {
+        Str paint;
+        if (!tint.empty()) paint = " data-stencil=\"1\" fill=\"" + Str(tint) + "\"";
         add("<image href=\"#raster" + std::to_string(id) + "\" width=\"1\" height=\"1\" preserveAspectRatio=\"none\"" +
-            " opacity=\""+fmt(opacity)+"\""+m.svg() + "/>");
+            paint + " opacity=\""+fmt(opacity)+"\""+m.svg() + "/>");
+    }
+    void image(Image im, Matrix m, double opacity=1) {
+        placeImage(storeImage(std::move(im)),m,opacity);
     }
     std::shared_ptr<SvgPage> finish() {
         check(painted);
