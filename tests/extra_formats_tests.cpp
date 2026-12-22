@@ -473,6 +473,39 @@ endobj
     try {(void)cpv::deflate::inflate_pdf_stream(compressed,historyInput.size());}
     catch (const std::runtime_error&) {rejected=true;}
     if (!rejected) throw std::runtime_error("PDF checksum");
+    auto softMask = text(R"(%PDF-1.6
+1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R]/MediaBox[0 0 8 4]>>endobj
+3 0 obj <</Type/Page/Contents 4 0 R/Resources<</XObject<</Im 5 0 R>>>>>>endobj
+4 0 obj <<>>stream
+8 0 0 4 0 0 cm /Im Do
+endstream
+endobj
+5 0 obj <</Subtype/Image/Width 4/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/SMask 6 0 R/Filter/ASCIIHexDecode>>stream
+00000000>
+endstream
+endobj
+6 0 obj <</Subtype/Image/Width 2/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/ASCIIHexDecode
+/DecodeParms<</Predictor 15/Columns 2>>>>stream
+0100FF>
+endstream
+endobj
+%%EOF)");
+    auto masked = cpv::decode_image(softMask);
+    if (masked.pixels[0]!=255 || masked.pixels[60]!=0) throw std::runtime_error("PDF predictor soft mask");
+    auto axial = cpv::decode_image(text(R"(%PDF-1.6
+1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R]/MediaBox[0 0 8 4]>>endobj
+3 0 obj <</Type/Page/Contents 4 0 R/Resources<</Shading<</S 5 0 R>>>>>>endobj
+4 0 obj <<>>stream
+0 0 8 4 re W n /S sh
+endstream
+endobj
+5 0 obj <</ShadingType 2/Coords[0 0 8 0]/ColorSpace/DeviceRGB/Extend[true true]
+/Function<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 0 1]/N 1>>>>endobj
+%%EOF)"));
+    if (axial.pixels[2]<230 || axial.pixels[60]<230 || axial.pixels[1])
+        throw std::runtime_error("PDF axial shading");
     auto display = p.take_page();
     if (!display)
         throw std::runtime_error("Missing PDF display list");
