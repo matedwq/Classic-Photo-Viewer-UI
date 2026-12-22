@@ -1503,15 +1503,26 @@ static Scene printDocument(B b) {
     check(s.starts_with("%!") || postscriptFragment(s));
     S label = s.find("Adobe Illustrator") != S::npos ? "AI" : s.substr(0, 256).find("EPSF") != S::npos ? "EPS" : "PS";
     Sheet sheet;
-    auto box = s.find("%%BoundingBox:");
-    if (box != S::npos) {
-        auto q = s.substr(box + 14);
-        auto v = values(q.substr(0, q.find_first_of("\r\n")));
+    for (S marker : {S("%%HiResBoundingBox:"), S("%%BoundingBox:")}) {
+        auto box = s.find(marker);
+        if (box == S::npos)
+            continue;
+        auto line = [&](size_t offset) {
+            auto q = s.substr(offset + marker.size());
+            return q.substr(0, q.find_first_of("\r\n"));
+        };
+        auto q = line(box);
+        if (q.find("(atend)") != S::npos)
+            q = line(s.rfind(marker));
+        if (q.size() > 256 || q.find('(') != S::npos)
+            continue;
+        auto v = values(q);
         if (v.size() == 4 && v[2] > v[0] && v[3] > v[1]) {
             sheet.l = v[0];
             sheet.b = v[1];
             sheet.w = v[2] - v[0];
             sheet.h = v[3] - v[1];
+            break;
         }
     }
     auto begin = s.find("%%EndProlog");

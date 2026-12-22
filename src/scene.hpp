@@ -2,6 +2,7 @@
 #include "extra_formats.hpp"
 #include <functional>
 #include <memory>
+#include <string>
 
 namespace cpv {
 using SceneBytes = std::span<const std::uint8_t>;
@@ -61,6 +62,7 @@ B slice(B, std::size_t, std::size_t);
 unsigned le(B, std::size_t, unsigned n = 4);
 unsigned crc(B);
 Scene lottie(B, S);
+Scene vector_page(S kind,unsigned w,unsigned h,std::string xml);
 Scene metafile(B, bool);
 } // namespace scene
 } // namespace cpv

@@ -2,6 +2,7 @@
 #include "extra_formats.hpp"
 #include <utility>
 #include <map>
+#include <memory>
 #include <stop_token>
 #include <string>
 namespace cpv {
@@ -16,6 +17,8 @@ struct SvgAssets {
     bool lottie{};
     struct Outline {std::string commands; double extent;};
     std::vector<Outline> outlines;
+    struct Cache;
+    std::shared_ptr<Cache> geometry;
 };
 // Coordinates are in the scaled page, before rotation. Only the requested
 // rectangle owns a pixel buffer, regardless of the virtual page dimensions.

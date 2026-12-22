@@ -213,6 +213,7 @@ Color color(S s) {
 // space until the shape's bounds and viewBox transform are known.
 struct Gradient {
     bool radial{}, user{};
+    double inner{};
     Point start{}, end{}, focus{};
     S spread;
     Matrix transform;
@@ -241,8 +242,11 @@ struct Gradient {
             need(end.x >= 0);
             focus = {pos("fx", a.get("cx", "50%"), width), pos("fy", a.get("cy", "50%"), height)};
             auto delta = focus - start;
-            if (delta.norm() >= end.x && end.x > 0)
-                focus = start + delta * (.999999 * end.x / delta.norm());
+            inner=pos("fr","0",std::hypot(width,height)/std::sqrt(2.));
+            need(inner>=0);
+            double span=end.x-inner;
+            if (delta.norm() >= span && span > 0)
+                focus = start + delta * (.999999 * span / delta.norm());
         }else{
             start={pos("x1","0%",width),pos("y1","0%",height)};
             end={pos("x2","100%",width),pos("y2","0%",height)};
@@ -265,12 +269,15 @@ struct Gradient {
         const auto v=p-start,axis=end-start;
         double t=1;
         if(radial){
-            if (end.x > 0) {
+            if (end.x > inner) {
                 auto offset = focus - start, ray = p - focus;
                 double dot = offset.x * ray.x + offset.y * ray.y;
-                double k = end.x * end.x - offset.x * offset.x - offset.y * offset.y;
+                double span=end.x-inner;
+                dot-=inner*span;
+                double k = span * span - offset.x * offset.x - offset.y * offset.y;
                 need(k > 0);
-                t = (dot + std::sqrt(dot * dot + k * (ray.x * ray.x + ray.y * ray.y))) / k;
+                double distance=ray.x * ray.x + ray.y * ray.y-inner*inner;
+                t = distance<=0 ? 0 : (dot + std::sqrt(dot * dot + k * distance)) / k;
             }
         }else{
             double len=axis.x*axis.x+axis.y*axis.y;
@@ -366,6 +373,17 @@ struct Style {
 };
 using Line = std::vector<Point>;
 using Paths = std::vector<Line>;
+} // namespace
+struct SvgAssets::Cache {
+    struct Entry {
+        Matrix matrix;
+        Paths paths;
+        unsigned cost;
+    };
+    std::map<std::string,Entry,std::less<>> curves;
+    size_t bytes{};
+};
+namespace {
 struct Geometry {
     Matrix matrix;
     Paths paths;
@@ -488,6 +506,40 @@ struct Geometry {
             trim(s);
             last = op;
         }
+    }
+    // The scale controls curve subdivision. Reuse only for translations
+    // at identical scale and charge the original vertex budget on every hit.
+    void cached(S commands,SvgAssets& owner){
+        if(commands.empty()||commands.size()>262144){path(commands);return;}
+        if(!owner.geometry)owner.geometry=std::make_shared<SvgAssets::Cache>();
+        auto& cache=*owner.geometry;
+        auto it=cache.curves.find(commands);
+        if(it!=cache.curves.end()){
+            auto& hit=it->second;
+            auto& m=hit.matrix;
+            if(m.a==matrix.a&&m.b==matrix.b&&m.c==matrix.c&&m.d==matrix.d){
+                need(budget>=hit.cost);
+                budget-=hit.cost;
+                paths=hit.paths;
+                Point delta{matrix.e-m.e,matrix.f-m.f};
+                for(auto& line:paths)for(auto& v:line){
+                    v=v+delta;
+                    need(std::abs(v.x)<=1e9&&std::abs(v.y)<=1e9);
+                }
+                return;
+            }
+        }
+        unsigned before=budget;
+        path(commands);
+        unsigned cost=before-budget;
+        size_t bytes=commands.size()+cost*sizeof(Point)+paths.size()*sizeof(Line)+160;
+        if(bytes>1024*1024)return;
+        if(cache.bytes+bytes>4*1024*1024||cache.curves.size()>=4096){
+            cache.curves.clear();
+            cache.bytes=0;
+        }
+        cache.curves.insert_or_assign(std::string(commands),SvgAssets::Cache::Entry{matrix,paths,cost});
+        cache.bytes+=bytes;
     }
     void shape(S name, const Attributes &a) {
         if (name == "path")
@@ -1168,6 +1220,50 @@ void filter_layer(Canvas &canvas,const Definitions &defs,S ref,Matrix m) {
                 }
                 for(size_t j=index;j<size;j+=4)result[j]=lut[result[j]];
             }
+        }else if(tag=="feMorphology"){
+            S radii=a.get("radius","0"),op=a.get("operator","erode");
+            double x=number(radii),y=radii.empty()?x:number(radii);
+            need(x>=0&&y>=0&&radii.empty()&&(op=="erode"||op=="dilate"));
+            bool high=op=="dilate";
+            // Separable sliding extrema in premultiplied space. Keep the
+            // products at 16 bits through both passes, even for low alpha.
+            auto rx=unsigned(std::min(double(w),std::round(std::hypot(m.a*x,m.c*y))));
+            auto ry=unsigned(std::min(double(h),std::round(std::hypot(m.b*x,m.d*y))));
+            if(rx||ry){
+                canvas.charge(16*pixels);
+                std::vector<uint16_t> plane(pixels);
+                std::vector<unsigned> queue(std::max(w,h));
+                std::vector<uint16_t> line(queue.size());
+                auto axis=[&](unsigned count,unsigned rows,unsigned stride,unsigned step,unsigned r){
+                    if(!r)return;
+                    for(unsigned j=0;j<rows;++j){
+                        auto p=plane.data()+j*step;
+                        unsigned first=0,last=0,k=0;
+                        for(unsigned i=0;i<count;++i){
+                            if(first<last&&queue[first]+r<i)++first;
+                            for(;k<count&&k<=i+r;++k){
+                                while(last>first && (high?p[queue[last-1]*stride]<=p[k*stride]:
+                                                        p[queue[last-1]*stride]>=p[k*stride]))--last;
+                                queue[last++]=k;
+                            }
+                            line[i]=(!high&&(i<r||i+r>=count))?0:p[queue[first]*stride];
+                        }
+                        for(unsigned i=0;i<count;++i)p[i*stride]=line[i];
+                    }
+                };
+                Surface dst(size);
+                for(unsigned c:{3u,0u,1u,2u}){
+                    for(size_t j=0;j<pixels;++j)
+                        plane[j]=uint16_t(result[4*j+c]*(c==3?1:result[4*j+3]));
+                    axis(w,h,1,w,rx);
+                    axis(h,w,w,1,ry);
+                    for(size_t j=0;j<pixels;++j){
+                        unsigned alpha=dst[4*j+3];
+                        dst[4*j+c]=Byte(c==3?plane[j]:alpha?(plane[j]+alpha/2)/alpha:0);
+                    }
+                }
+                result.swap(dst);
+            }
         }else if(tag=="feComposite" || tag=="feBlend"){
             auto op=a.get("operator","over");
             auto mode=a.get("mode","normal");
@@ -1188,6 +1284,21 @@ void filter_layer(Canvas &canvas,const Definitions &defs,S ref,Matrix m) {
                 Surface back=second;
                 composite(back,result);
                 result.swap(back);
+            }else if(op=="atop"||op=="xor"||op=="arithmetic"){
+                double k1=a.value("k1"),k2=a.value("k2"),k3=a.value("k3"),k4=a.value("k4");
+                for(size_t j=0;j<size;j+=4){
+                    double left=result[j+3]/255.,right=second[j+3]/255.;
+                    auto combine=[&](double u,double v){
+                        return op=="arithmetic"?k1*u*v+k2*u+k3*v+k4:
+                            u*(op=="atop"?right:1-right)+v*(1-left);
+                    };
+                    double alpha=std::clamp(combine(left,right),0.,1.);
+                    for(unsigned c=0;c<3;++c){
+                        double value=combine(result[j+c]*left/255.,second[j+c]*right/255.);
+                        result[j+c]=alpha?Byte(255*std::clamp(value/alpha,0.,1.)+.5):0;
+                    }
+                    result[j+3]=Byte(255*alpha+.5);
+                }
             }else{
                 need(op=="in" || op=="out");
                 for(size_t j=3;j<size;j+=4)
@@ -1443,7 +1554,7 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
 }
 // Small built-in outline-independent Latin fallback. No external font loading.
 double lettering(Geometry& g,S str,const Attributes& a,const Style& style,double pen,double baseline){
-    constexpr S keys="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789()-+.:/";
+    constexpr S keys="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789()-+.:/<>&,!?";
     constexpr unsigned glyphs[][7]={
         {14,17,17,31,17,17,17},{30,17,17,30,17,17,30},{15,16,16,16,16,16,15},
         {30,17,17,17,17,17,30},{31,16,16,30,16,16,31},{31,16,16,30,16,16,16},
@@ -1458,7 +1569,8 @@ double lettering(Geometry& g,S str,const Attributes& a,const Style& style,double
         {30,1,1,14,1,1,30},{2,6,10,18,31,2,2},{31,16,16,30,1,1,30},
         {14,16,16,30,17,17,14},{31,1,2,4,8,8,8},{14,17,17,14,17,17,14},
         {14,17,17,15,1,1,14},{2,4,8,8,8,4,2},{8,4,2,2,2,4,8},
-        {0,0,0,31,0,0,0},{0,4,4,31,4,4,0},{0,0,0,0,0,0,4},{0,0,4,0,0,4,0},{1,1,2,4,8,16,16}
+        {0,0,0,31,0,0,0},{0,4,4,31,4,4,0},{0,0,0,0,0,0,4},{0,0,4,0,0,4,0},{1,1,2,4,8,16,16},
+        {2,4,8,16,8,4,2},{8,4,2,1,2,4,8},{12,18,20,8,21,18,13},{0,0,0,0,0,4,8},{4,4,4,4,4,0,4},{14,17,1,2,4,0,4}
     };
     static_assert(std::size(glyphs)==keys.size());
     // Compact, deterministic Cyrillic companion to the original Latin face.
@@ -1473,6 +1585,22 @@ double lettering(Geometry& g,S str,const Attributes& a,const Style& style,double
         {16,16,16,30,17,17,30},{14,17,1,7,1,17,14},{18,21,21,29,21,21,18},{15,17,17,15,5,9,17},
         {10,0,31,16,30,16,31}
     };
+    // Each of the 32 possible glyph rows has at most three ink runs.
+    static constexpr auto runs=[]{
+        struct Row { unsigned n{},start[3]{},width[3]{}; };
+        std::array<Row,32> result{};
+        for(unsigned bits=1;bits<32;++bits){
+            auto& r=result[bits];
+            for(unsigned i=0;i<5;){
+                if(!(bits&(16>>i))){++i;continue;}
+                unsigned begin=i++;
+                while(i<5&&(bits&(16>>i)))++i;
+                r.start[r.n]=begin;
+                r.width[r.n++]=i-begin;
+            }
+        }
+        return result;
+    }();
     double size=style.fontSize,x=pen+a.value("dx"),y=baseline+a.value("dy");
     need(size>=0&&size<=4096&&str.size()<=8192);
     auto anchor=style.anchor;
@@ -1488,6 +1616,11 @@ double lettering(Geometry& g,S str,const Attributes& a,const Style& style,double
             unsigned n=ch<224?1:ch<240?2:3;ch&=(1u<<(6-n))-1;
             while(n--){need(!str.empty()&&(str.front()&192)==128);ch=ch*64+(str.front()&63);str.remove_prefix(1);}
         }
+        if(ch=='&'){
+            if(take(str,"lt;"))ch='<';
+            else if(take(str,"gt;"))ch='>';
+            else take(str,"amp;");
+        }
         bool lower=(ch>='a'&&ch<='z')||(ch>=1072&&ch<=1103)||ch==1105;
         auto k=ch<128?keys.find(char(lower?ch-32:ch)):S::npos;
         const unsigned* bits=k==S::npos?nullptr:glyphs[k];
@@ -1495,14 +1628,11 @@ double lettering(Geometry& g,S str,const Attributes& a,const Style& style,double
         if(ch==1025||ch==1105)bits=cyr[32];
         if(bits)for(unsigned row=0;row<7;++row){
             double h=lower?dy*.8:dy;
-            for(unsigned i=0;i<5;++i){
-                if(!(bits[row]&(16>>i)))continue;
-                unsigned end=i+1;
-                while(end<5&&(bits[row]&(16>>end)))++end;
-                double u=x+i*dx+(italic?(7-row)*h*.18:0),v=y-(7-row)*h;
-                double w=(end-i+(heavy?.25:0.))*dx;
+            const auto &ink=runs[bits[row]];
+            for(unsigned i=0;i<ink.n;++i){
+                double u=x+ink.start[i]*dx+(italic?(7-row)*h*.18:0),v=y-(7-row)*h;
+                double w=(ink.width[i]+(heavy?.25:0.))*dx;
                 g.move({u,v});g.line({u+w,v});g.line({u+w,v+h});g.line({u,v+h});g.close();
-                i=end-1;
             }
         }
         x+=advance;
@@ -1740,9 +1870,33 @@ struct Timeline {
                         if(phase>=previous){index=j-1;f=std::min(1.,(phase-previous)/(next-previous));}
                         previous=next;
                     }
-                    need(times.empty()&&previous==1);
+                    need(times.empty()&&(previous==1||anim.get("calcMode")=="discrete"));
                 }
-                if(anim.get("calcMode")=="discrete"&&phase<1)f=0;
+                auto mode=anim.get("calcMode");
+                if(mode=="discrete"){
+                    if(anim.get("keyTimes").empty()){
+                        size_t slot=std::min(n-1,size_t(phase*n));
+                        index=std::min(n-2,slot);
+                        f=slot==n-1?1.:0.;
+                    }else if(f<1)f=0;
+                }else if(mode=="spline"){
+                    S splines=anim.get("keySplines");
+                    for(size_t j=0;j<index;++j)until(splines,";");
+                    auto values=splines.substr(0,splines.find(';'));
+                    double x1=number(values),y1=number(values),x2=number(values),y2=number(values);
+                    need(values.empty()&&std::min({x1,y1,x2,y2})>=0&&std::max({x1,y1,x2,y2})<=1);
+                    auto cubic=[](double t,double u,double v){
+                        return t*(3*(1-t)*((1-t)*u+t*v)+t*t);
+                    };
+                    if(f>0&&f<1){
+                        double lo=0,hi=1;
+                        for(int j=0;j<22;++j){
+                            double mid=(lo+hi)*.5;
+                            if(cubic(mid,x1,x2)<f)lo=mid;else hi=mid;
+                        }
+                        f=cubic((lo+hi)*.5,y1,y2);
+                    }
+                }
                 return std::pair{index,f};
             };
             auto endpoints=[&](S fallback){
@@ -1766,7 +1920,7 @@ struct Timeline {
                     args[0]=number(v);
                     if(type=="rotate"){
                         if(!v.empty()){args[1]=number(v);args[2]=number(v);}
-                    }else{
+                    }else if(type!="skewX"&&type!="skewY"){
                         need(type=="translate"||type=="scale");
                         args[1]=v.empty()?(type=="scale"?args[0]:0):number(v);
                     }
@@ -1779,6 +1933,8 @@ struct Timeline {
                 auto [x,y,z]=from;
                 if(type=="translate")transform.append({1,0,0,1,x,y});
                 else if(type=="scale")transform.append({x,0,0,y});
+                else if(type=="skewX")transform.append({1,0,std::tan(x*pi/180),1});
+                else if(type=="skewY")transform.append({1,std::tan(x*pi/180),0,1});
                 else{
                     auto r=x*pi/180;
                     transform.append({1,0,0,1,y,z});
@@ -1793,14 +1949,20 @@ struct Timeline {
                 double total=0;
                 for(size_t j=1;j<line.size();++j)total+=(line[j]-line[j-1]).norm();
                 double distance=total*phase;
-                Point pos=line.front();
+                Point pos=line.front(),direction{1,0};
                 for(size_t j=1;j<line.size();++j){
                     auto delta=line[j]-line[j-1];
                     auto span=delta.norm();
-                    if(span>0&&distance<=span){pos=line[j-1]+delta*(distance/span);break;}
+                    if(span>0&&distance<=span){direction=delta;pos=line[j-1]+delta*(distance/span);break;}
                     pos=line[j];distance-=span;
                 }
                 transform.append({1,0,0,1,pos.x,pos.y});
+                auto rotate=anim.get("rotate","0");
+                if(rotate!="0"){
+                    double r=rotate=="auto"||rotate=="auto-reverse"?
+                        std::atan2(direction.y,direction.x)+(rotate=="auto-reverse"?pi:0):length(rotate)*pi/180;
+                    transform.append({std::cos(r),std::sin(r),-std::sin(r),std::cos(r)});
+                }
             }else{
                 need(kind=="animate");
                 auto key=anim.get("attributeName");
@@ -1881,6 +2043,11 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             Attributes attr;
             auto xml=local_effect(canvas,defs,fx->mask,"mask",attr);
             fx->mask=fx->filter={};
+            if(!timeline.css.empty()){
+                canvas.charge(timeline.css.size());
+                cascade(attr,"mask",timeline.css,{},nullptr);
+                attr.style();
+            }
             auto mode=attr.get("mask-type","luminance");
             need(mode=="alpha"||mode=="luminance");
             fx->alpha=mode=="alpha";
@@ -2246,8 +2413,10 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 auto dx=glyph.extent*(std::abs(m.a)+std::abs(m.c));
                 auto dy=glyph.extent*(std::abs(m.b)+std::abs(m.d));
                 if(m.e+dx>=0&&m.f+dy>=0&&m.e-dx<=canvas.im.width&&m.f-dy<=canvas.im.height)
-                    g.path(glyph.commands);
-            }else g.shape(tag, a);
+                    g.cached(glyph.commands,*assets);
+            }else if(tag=="path"&&assets&&!assets->lottie)
+                g.cached(a.get("d"),*assets);
+            else g.shape(tag, a);
             for(auto id:{style.fill_id,style.stroke_id})prepare_tile(canvas,defs,g,style,id);
             canvas.draw(g, style);
             markers(canvas,defs,g,style,vertices);

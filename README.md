@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.5.6
+# Classic Photo Viewer UI 0.5.9
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,14 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection checks file signatures or validated sensor layouts independently of the filename.
+
+### Changes in 0.5.9
+
+- Open TinyVG 1 (.tvg), 8-bit Autodesk Animator (.fli and .flc) and Amiga IFF ANIM (.anim). Explorer thumbnails use the first picture. Playback applies changes to the previous frame buffers as needed. IFF support covers ILBM images with up to eight planes, ByteRun1 and vertical delta methods 5, 7 and 8.
+- SVG and SVGZ support morphology, additional composite operators, CSS mask type, focal radius in radial gradients, discrete and spline timing, skew and motion rotation. Latin and Cyrillic fallback lettering remains approximate. No scripts, remote images or external fonts are loaded.
+- WMF, EMF and TinyVG reuse the viewer’s background vector redraw for zoom. A bounded page cache keeps paths and document glyphs at the current scale. EPS and PostScript-based Illustrator previews can use high-resolution and trailer bounding boxes.
+- Lottie, dotLottie and TGS support multiline text keyframes. ANI reuses repeated cursors. MNG retains the canvas for offset layers and distinguishes one-frame and default delays. Opaque FLIF thumbnails use a row filter. BPG sequences of independent supported IDR pictures use the animation time base.
+- Format coverage depends on the profile. Predictive BPG sequences retain the first supported picture. Interlaced and animated FLIF, general MNG object programs, high-color FLIC, other ANIM deltas and some vector effects remain outside this release. Complex typography, variable pens and unsupported print operators may render differently.
 
 ### Changes in 0.5.6
 
@@ -230,8 +238,8 @@ in Setup to enable their associations.
   objects or text. Embedded RGB profile tags do not apply a color transform.
   MJ2/MJP2 can play supported independently coded JPEG 2000 video tracks.
   The shell decodes only the poster frame.
-- BPG supports selected HEVC stills, including alpha, and the first
-  picture of supported animations. FLIF is experimental and limited to
+- BPG supports selected HEVC stills, including alpha, and independent
+  IDR animations. Predictive animations can show their first picture. FLIF is experimental and limited to
   selected non-interlaced 8-bit grayscale and RGB stills. Interlaced FLIF
   and FLIF animation are unsupported. JPEG AI is deferred.
 - Photo CD reads the rotated 768 by 512 Base image. Smaller thumbnails

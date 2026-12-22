@@ -557,13 +557,7 @@ struct Reader {
                  height = std::max(1u, unsigned(std::ceil(h * scale)));
         Str xml = "<svg width='" + num(width) + "' height='" + num(height) + "' viewBox='" + pair(x, y) + " " +
                   pair(w, h) + "'>" + (body.empty() ? plus : body) + "</svg>";
-        Scene out{{enhanced ? "EMF" : "WMF", width, height}};
-        out.draw = [xml = std::move(xml)](unsigned, unsigned edge) {
-            Image image;
-            read_svg({reinterpret_cast<const uint8_t *>(xml.data()), xml.size()}, &image, edge);
-            return image;
-        };
-        return out;
+        return vector_page(enhanced?"EMF":"WMF",width,height,std::move(xml));
     }
 };
 } // namespace

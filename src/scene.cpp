@@ -8,6 +8,9 @@
 #include "png.hpp"
 #include "svg.hpp"
 #include <algorithm>
+#include <charconv>
+#include <bit>
+#include <cmath>
 #include <array>
 #include <cstring>
 #include <stdexcept>
@@ -41,6 +44,21 @@ static S text(B b) {
 static void dimensions(unsigned w, unsigned h) {
     require(w && h && w <= 65536 && h <= 65536 && uint64_t(w) * h <= 32 * 1024 * 1024);
 }
+Scene vector_page(S kind,unsigned w,unsigned h,std::string xml){
+    Scene scene{{kind,w,h}};
+    auto page=std::make_shared<SvgPage>();
+    page->markup=std::move(xml);
+    scene.prepare=[page](unsigned,unsigned edge,std::shared_ptr<SvgPage>* selected){
+        auto im=page->draw(edge);
+        if(selected)*selected=page;
+        return im;
+    };
+    scene.draw=[page](unsigned,unsigned edge){return page->draw(edge);};
+    return scene;
+}
+#include "tinyvg.inc"
+#include "retro_animation.inc"
+static bool iff_anim(B b){return b.size()>=12&&text(b).starts_with("FORM")&&text(b.subspan(8)).starts_with("ANIM");}
 static Scene ani(B b) {
     // Some cursor writers include the RIFF identifier and size in cbSize.
     // Validate every subordinate chunk and the actual end of the file.
@@ -114,9 +132,24 @@ static Scene ani(B b) {
                                             : extra_info(order[0]);
     require(info.format == "ICO" || info.format == "CUR" || info.format == "PNG");
     Scene s{{"ANI", info.width, info.height}, n};
-    s.draw = [order = std::move(order)](unsigned i, unsigned edge) {
+    // Sequence entries can reference the same compressed cursor repeatedly.
+    std::map<const uint8_t*, unsigned> uses;
+    if (seq)
+        for (auto frame : order)
+            ++uses[frame.data()];
+    s.draw = [order = std::move(order), uses = std::move(uses),
+              cache = std::map<const uint8_t*, Image>{}, total = size_t{}](unsigned i, unsigned edge) mutable {
         auto frame = order.at(i);
-        return has_png_signature(frame) ? decode_png(frame) : decode_extra(frame, edge);
+        auto key = frame.data();
+        if (!edge && !cache.empty())
+            if (auto it = cache.find(key); it != cache.end())
+                return it->second;
+        auto im = has_png_signature(frame) ? decode_png(frame) : decode_extra(frame, edge);
+        if (!edge && !uses.empty() && uses.at(key) > 1 && total + im.pixels.size() <= 4 * 1024 * 1024) {
+            total += im.pixels.size();
+            cache.emplace(key, im);
+        }
+        return im;
     };
     s.delay = [v = std::move(delays)](unsigned i) { return v.at(i); };
     return s;
@@ -195,12 +228,15 @@ struct Frame {
     unsigned delay;
     bool jpeg;
     int x, y;
+    bool clear;
+    std::array<uint8_t,4> background;
 };
 static Scene mng(B b, bool single) {
     B rest = b.subspan(8);
     unsigned w = 0, h = 0, hz = 0, delay = 1, loops = 1;
     int x = 0, y = 0;
-    unsigned object = 0;
+    unsigned object = 0, defaultDelay = 1, mode = 1;
+    uint64_t remainder = 0;
     std::array<uint8_t, 4> background{};
     if (!single) {
         auto header = take(rest);
@@ -236,11 +272,17 @@ static Scene mng(B b, bool single) {
             if (p.empty())
                 continue;
             require(p[0] <= 4);
+            if (p[0])
+                mode = p[0];
+            delay = defaultDelay;
             if (p.size() > 1) {
                 auto k = text(p).find(char(0), 1);
                 require(k != S::npos && p.size() >= k + 5);
+                require(p[k + 1] <= 2);
                 if (p[k + 1])
                     delay = be(p, k + 5);
+                if (p[k + 1] == 2)
+                    defaultDelay = delay;
             }
         } else if (c.tag == "DEFI" && !single) {
             require(p.size() >= 2 && (p.size() < 3 || !p[2]));
@@ -277,9 +319,14 @@ static Scene mng(B b, bool single) {
                 }
                 require(item.tag != "IHDR" && item.tag != "JHDR" && item.tag != "MEND");
             }
-            unsigned ms =
-                hz ? unsigned(std::clamp<uint64_t>((uint64_t(delay) * 1000 + hz / 2) / hz, 1, 3600000)) : 100;
-            frames.push_back({start.first(start.size() - rest.size()), ms, c.tag == "JHDR", x, y});
+            if (frames.empty())
+                remainder = hz / 2;
+            uint64_t ticks = uint64_t(delay) * 1000 + remainder;
+            unsigned ms = hz ? unsigned(std::clamp<uint64_t>(ticks / hz, 1, 3600000)) : 100;
+            remainder = hz ? ticks % hz : 0;
+            frames.push_back({start.first(start.size() - rest.size()), ms, c.tag == "JHDR", x, y,
+                              mode >= 3, background});
+            delay = defaultDelay;
             if (single) {
                 end = true;
                 break;
@@ -291,29 +338,65 @@ static Scene mng(B b, bool single) {
     Scene s{{single ? "JNG" : "MNG", w, h}, unsigned(frames.size()), loops};
     auto list = std::make_shared<std::vector<Frame>>(std::move(frames));
     s.delay = [list](unsigned i) { return list->at(i).delay; };
-    s.draw = [list, w, h, background](unsigned i, unsigned edge) {
-        auto &f = list->at(i);
-        bool whole = be(f.stream, 8) == w && be(f.stream, 12) == h;
-        Image im;
-        if (f.jpeg)
-            im = jng(f.stream, whole ? edge : 0);
-        else {
-            V png(pngMagic.begin(), pngMagic.end());
-            append(png, f.stream);
-            bool reduce = whole && edge && edge <= 1024 && std::max(w, h) > edge && png.size() >= 29 && !png[28] &&
-                          uint64_t(w) * h >= 8388608;
-            im = reduce ? decode_png_reduced(png, edge) : decode_png(png);
+    bool overlays = std::any_of(list->begin(), list->end(), [=](const Frame &f) {
+        return !f.clear && (be(f.stream, 8) != w || be(f.stream, 12) != h || f.jpeg || f.stream.size() < 18 ||
+                            f.stream[17] == 4 || f.stream[17] == 6 || f.stream[17] == 3);
+    });
+    s.draw = [list, w, h, overlays, previous = Image{}, next = 0u](unsigned i, unsigned edge) mutable {
+        // Replay from the first layer only for a nonsequential seek.
+        if (edge || !overlays || i < next) {
+            previous = {};
+            next = 0;
         }
-        if (whole)
-            return im;
-        require(im.width + unsigned(f.x) <= w && im.height + unsigned(f.y) <= h);
-        Image result{w, h, V(size_t(w) * h * 4)};
-        if (background[3])
-            for (size_t j = 0; j < result.pixels.size(); j += 4)
-                std::memcpy(result.pixels.data() + j, background.data(), 4);
-        for (unsigned y = 0; y < im.height; y++)
-            std::memcpy(result.pixels.data() + 4 * ((y + f.y) * w + f.x), im.pixels.data() + 4 * y * im.width,
-                        4 * im.width);
+        if (!overlays)
+            next = i;
+        Image result;
+        do {
+            auto index = next;
+            auto &f = list->at(index);
+            auto background = f.background;
+            bool whole = be(f.stream, 8) == w && be(f.stream, 12) == h;
+            Image im;
+            if (f.jpeg)
+                im = jng(f.stream, whole ? edge : 0);
+            else {
+                V png(pngMagic.begin(), pngMagic.end());
+                append(png, f.stream);
+                bool reduce = whole && edge && edge <= 1024 && std::max(w, h) > edge && png.size() >= 29 &&
+                              !png[28] && uint64_t(w) * h >= 8388608;
+                im = reduce ? decode_png_reduced(png, edge) : decode_png(png);
+            }
+            if (whole && ((!overlays && !background[3]) || edge || (!index && !background[3]))) {
+                result = std::move(im);
+            } else {
+                require(im.width + unsigned(f.x) <= w && im.height + unsigned(f.y) <= h);
+                if (!f.clear && previous.width)
+                    result = std::move(previous);
+                else {
+                    result = Image{w, h, V(size_t(w) * h * 4)};
+                    if (background[3])
+                        for (size_t j = 0; j < result.pixels.size(); j += 4)
+                            std::memcpy(result.pixels.data() + j, background.data(), 4);
+                }
+                for (unsigned y = 0; y < im.height; y++) {
+                    auto dst = result.pixels.data() + 4 * ((y + f.y) * w + f.x);
+                    auto src = im.pixels.data() + 4 * y * im.width;
+                    for (unsigned x = 0; x < im.width; ++x, src += 4, dst += 4) {
+                        unsigned a = 255 * src[3], b = (255 - src[3]) * dst[3], sum = a + b;
+                        if (!sum)
+                            continue;
+                        for (unsigned c = 0; c < 3; ++c)
+                            dst[c] = uint8_t((src[c] * a + dst[c] * b + sum / 2) / sum);
+                        dst[3] = uint8_t((sum + 127) / 255);
+                    }
+                }
+            }
+            ++next;
+            if (overlays && !edge && next < list->size())
+                previous = result;
+        } while (next <= i);
+        if (edge)
+            next = 0;
         return result;
     };
     return s;
@@ -324,6 +407,7 @@ namespace cpv {
 bool scene_signature(SceneBytes b) noexcept {
     if (b.size() < 8)
         return false;
+    if(scene::le(b,0,3)==0x15672||scene::iff_anim(b)||scene::flic_signature(b))return true;
     if(collection_signature(b)||science::signature(b)||docs::signature(b)||scene::motion(b)||layers::signature(b))return true;
     auto v = scene::text(b);
     if (v.starts_with("RIFF") && v.substr(8, 4) == "ACON")
@@ -343,6 +427,9 @@ bool scene_signature(SceneBytes b) noexcept {
 Scene parse_scene(SceneBytes b) {
     using namespace scene;
     require(scene_signature(b) && b.size() <= 256u * 1024 * 1024);
+    if(iff_anim(b))return retro<Amiga>(b,"IFF ANIM");
+    if(flic_signature(b))return retro<Flic>(b,b[4]==17?"FLI":"FLC");
+    if(le(b,0,3)==0x15672)return TinyVG{b}.parse();
     if(collection_signature(b))return parse_collection(b);
     if(science::signature(b))return science::parse(TiffInput(b));
     if(b.size()>128u*1024*1024)require(text(b).starts_with("PK\3\4")||text(b).starts_with("Rar!\032\007"));
@@ -419,7 +506,7 @@ ScenePlayback::ScenePlayback(SceneBytes data) {
     scene::require(data.size() <= 256u * 1024 * 1024);
     scene::require(scene_signature(data));
     // Only the indexed raster containers borrow their compressed frame bytes.
-    if (collection_signature(data)||science::signature(data)||docs::signature(data)||scene::text(data).starts_with("PK\3\4")||scene::motion(data)||(data.size()>=128 && data[4]==224 && data[5]==165 && scene::le(data,0)==data.size()) || data[0] == 138 || data[0] == 139 || scene::text(data).starts_with("RIFF")) {
+    if (scene::iff_anim(data)||scene::flic_signature(data)||collection_signature(data)||science::signature(data)||docs::signature(data)||scene::text(data).starts_with("PK\3\4")||scene::motion(data)||(data.size()>=128 && data[4]==224 && data[5]==165 && scene::le(data,0)==data.size()) || data[0] == 138 || data[0] == 139 || scene::text(data).starts_with("RIFF")) {
         source_.assign(data.begin(), data.end());
         data = source_;
     }

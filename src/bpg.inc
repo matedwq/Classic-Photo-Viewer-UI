@@ -51,8 +51,8 @@ void bpg(B b, Output &o) {
     U flags = r.word(1), options = r.word(1), format = flags >> 5, depth = 8 + (flags & 15), color = options >> 4;
     bool alpha = (flags & 16) || (options & 4);
     U w = r.var(), h = r.var(), length = r.var();
-    check(format <= 5 && (depth == 8 || depth == 10 || depth == 12) && color <= 4 && (format || !color) && w <= 30000 &&
-          h <= 30000);
+    check(format <= 5 && (depth == 8 || depth == 10 || depth == 12) && color <= 4 && (format || !color) &&
+          w <= 30000 && h <= 30000);
     if (!o.init("BPG", w, h))
         return;
     if (options & 8)
@@ -132,4 +132,115 @@ void bpg(B b, Output &o) {
                         dst[c] = byte((dst[c] * v + 127) / 255);
             }
     }
+}
+
+// BPG extension 5 defines the time base. Keep only spans for independent
+// pictures, including the active PPS for each colour/opacity plane. Do not
+// decode any following slices for shell requests or for predictive streams.
+Scene bpgSequence(B b) {
+    Output header{{}, {}, false, 0};
+    bpg(b, header);
+    Scene poster{header.info};
+    poster.preview = true;
+    poster.draw = [b](unsigned, unsigned edge) { return decode_extra(b, edge); };
+    Cursor r{b, 6};
+    r.var();
+    r.var();
+    size_t dims = r.pos;
+    U length = r.var(), loops = 0, num = 0, den = 0;
+    if (!(b[5] & 8))
+        return poster;
+    Cursor ext{r.take(r.var())};
+    for (unsigned count = 0; ext.left(); ++count) {
+        check(count < 4096);
+        U tag = ext.var();
+        Cursor data{ext.take(ext.var())};
+        if (tag == 5) {
+            loops = data.var();
+            num = data.var();
+            den = data.var();
+        }
+    }
+    if (!num || !den || num > 65535 || den > 65535)
+        return poster;
+    bool alpha = (b[4] & 16) || (b[5] & 4);
+    Cursor stream{r.take(length ? length : r.left())};
+    if (alpha)
+        stream.take(stream.var());
+    stream.take(stream.var());
+    B sps = stream.b.first(stream.pos);
+    struct Picture {
+        std::array<B, 2> pps{};
+        std::vector<B> slices;
+        unsigned started{};
+    };
+    auto frames = std::make_shared<std::vector<Picture>>();
+    std::array<B, 2> pps{};
+    unsigned complete = alpha ? 3 : 1;
+    for (unsigned n = 0; stream.left(); ++n) {
+        if (n >= 65536 || stream.left() < 3)
+            return poster;
+        size_t end = stream.pos + 2;
+        while (end + 3 <= stream.b.size() &&
+               !(stream.b[end] == 0 && stream.b[end + 1] == 0 && stream.b[end + 2] == 1))
+            ++end;
+        bool more = end + 3 <= stream.b.size();
+        B nal = stream.take(more ? end - stream.pos : stream.left());
+        if (more)
+            stream.take(3);
+        U type = (nal[0] >> 1) & 63, layer = ((nal[0] & 1) << 5) | (nal[1] >> 3);
+        if (layer > U(alpha))
+            return poster;
+        if (type == 34)
+            pps[layer] = nal;
+        if (type > 31)
+            continue;
+        if ((type != 19 && type != 20) || nal.size() < 3 || pps[layer].empty())
+            return poster;
+        U bit = 1u << layer;
+        if (nal[2] & 128) {
+            if (frames->empty() || frames->back().started == complete) {
+                if (frames->size() >= 4096)
+                    return poster;
+                frames->emplace_back();
+            }
+            if (frames->back().started & bit)
+                return poster;
+            frames->back().started |= bit;
+            frames->back().pps[layer] = pps[layer];
+        }
+        if (frames->empty() || !(frames->back().started & bit))
+            return poster;
+        frames->back().slices.push_back(nal);
+    }
+    if (frames->size() < 2 || frames->back().started != complete)
+        return poster;
+    Scene scene{header.info, unsigned(frames->size()), loops};
+    scene.delay = [num, den](unsigned i) {
+        auto ms = [=](uint64_t j) { return (j * num * 1000 + den / 2) / den; };
+        return unsigned(std::clamp<uint64_t>(ms(i + 1) - ms(i), 1, 3600000));
+    };
+    scene.draw = [frames, b, dims, sps](unsigned i, unsigned edge) {
+        if (!i)
+            return decode_extra(b, edge);
+        auto &pic = frames->at(i);
+        std::vector<byte> file(b.begin(), b.begin() + dims);
+        file[5] &= 0xf6;
+        file.push_back(0);
+        file.insert(file.end(), sps.begin(), sps.end());
+        bool first = true;
+        auto push = [&](B part) {
+            if (!first)
+                file.insert(file.end(), {0, 0, 1});
+            first = false;
+            file.insert(file.end(), part.begin(), part.end());
+        };
+        if (!pic.pps[1].empty())
+            push(pic.pps[1]);
+        push(pic.pps[0]);
+        for (auto nal : pic.slices)
+            push(nal);
+        return decode_extra(file, edge);
+    };
+    return scene;
 }
