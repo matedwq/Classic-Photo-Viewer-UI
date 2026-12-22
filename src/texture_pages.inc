@@ -1,7 +1,7 @@
 namespace texture {
 bool indexed(B b) noexcept {
     if(b.size()<16)return false;
-    return is(b,"DDS ")||le(b,0)==0x03525650||le(b,0)==0x465456||
+    return is(b,"DDS ")||is(b,"BLP1")||is(b,"BLP2")||le(b,0)==0x03525650||le(b,0)==0x465456||
         is(b,"\xabKTX 11\xbb\r\n\x1a\n")||is(b,"\xabKTX 20\xbb\r\n\x1a\n")||
         le(b,0)==0x5ca1ab13||(is(b,"sB")&&b.size()>=77&&le(b,4,2)==77);
 }
@@ -20,10 +20,10 @@ Scene pages(B b){
     if(direct){
         if(le(b,24)<=1){
             levels=std::max(1u,le(b,28));
-            if(le(b,84)==0x30315844){
+            if((le(b,80)&4)&&le(b,84)==0x30315844){
                 faces=std::max(1u,le(b,140));
                 check(faces<=4096);
-                if(le(b,136)&4)faces*=6;
+                if((le(b,136)&4)||ddsTightCube(b))faces*=6;
             }else if(le(b,112)&0x200)
                 faces=std::max(1u,U(std::popcount(le(b,112)&0xfc00)));
         }
@@ -50,9 +50,18 @@ Scene pages(B b){
             levels=std::max(levels,1u+entry[3]);
             faces=std::max(faces,1u+le(entry,0,3));
         }
+    }else if(name=="BLP"){
+        levels=blpLevels(b,b[3]=='2'?20:28,b.size());
     }else if(name=="VTF"){
         levels=b[56];faces=le(b,24,2);
-        if(le(b,20)&0x400)faces*=le(b,8)<5&&le(b,26,2)!=65535?7:6;
+        if(le(b,20)&0x400){
+            U sides=le(b,8)<5&&le(b,26,2)!=65535?7:6;
+            if(levels==1 && le(b,12)<=b.size()) {
+                auto n=vtfCodec(le(b,52)).size(le(b,16,2),le(b,18,2));
+                if(n && (b.size()-le(b,12))/n<faces*sides)sides=1;
+            }
+            faces*=sides;
+        }
     }
     if(!levels||levels>32||!faces||faces>65536/levels)levels=faces=1;
     Scene s{info.info};

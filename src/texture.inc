@@ -640,7 +640,19 @@ void ktx(B b, Output &o, bool second) {
         for (U i = 0; i < mip; i++) {
             auto n = word(at);
             check(n <= o.length(b) && n <= 0xfffffffc);
-            at += 4 + size_t((n + 3) & ~3u) * (layers == 1 ? faces : 1);
+            size_t stored=(n+3)&~3u;
+            // Older KTX writers report only the active RGB bytes, but
+            // physically align each row to four bytes.
+            if(layers==1 && word(44)<=1 && n==codec.size(dim(w,i),dim(h,i))) {
+                auto aligned=codec.size(dim(w,i),dim(h,i),4);
+                if(aligned>stored && at+4+aligned*faces+4<=b.size()) {
+                    auto next=word(at+4+stored*faces);
+                    auto expected=codec.size(dim(w,i+1),dim(h,i+1));
+                    if(next!=expected && next!=codec.size(dim(w,i+1),dim(h,i+1),4) &&
+                       word(at+4+aligned*faces)==expected)stored=aligned;
+                }
+            }
+            at += 4 + stored * (layers == 1 ? faces : 1);
         }
         U size=word(at);
         check(size&&size<=0xfffffffc);
@@ -649,7 +661,15 @@ void ktx(B b, Output &o, bool second) {
         if(images>1&&size%images==0)pitch=size/images;
         if(images==1)pitch=(size+3)&~3u;
         size_t off=at+4+pitch*o.face;
-        auto data = o.payload(b,off,images==1?size:pitch);
+        auto mw=dim(w,mip),mh=dim(h,mip);
+        size_t bytes=images==1?size:pitch;
+        auto padded=codec.size(mw,mh,4);
+        if(o.mip!=UINT32_MAX && images==1 && size==codec.size(mw,mh) && padded>pitch &&
+           off+padded+4<=b.size() && mip+1<word(56)) {
+            auto next=codec.size(dim(w,mip+1),dim(h,mip+1));
+            if(word(off+pitch)!=next && word(off+padded)==next)bytes=padded;
+        }
+        auto data = o.payload(b,off,bytes);
         std::vector<byte> swapped;
         if (big && word(20) > 1) {
             U n = word(20);
@@ -659,7 +679,6 @@ void ktx(B b, Output &o, bool second) {
                 std::reverse(swapped.begin() + i, swapped.begin() + i + n);
             data = swapped;
         }
-        U mw = dim(w, mip), mh = dim(h, mip);
         surface(o, data, mw, mh, codec, data.size() == codec.size(mw, mh) ? 1 : 4);
         orientation(keys, o, big);
         return;
@@ -747,11 +766,11 @@ void basis(B b, Output &o) {
     for (U i = 0; i < count; i++) {
         auto d = list.subspan(i * 23, 23);
         if(o.mip!=UINT32_MAX){
-            if(le(d,0,3)==o.face&&d[3]==o.mip&&!(d[4]&1)){best=i*23;break;}
+            if(le(d,0,3)==o.face&&d[3]==o.mip&&(type || !(d[4]&1))){best=i*23;break;}
             continue;
         }
         if (le(d, 0, 3))break;
-        if (d[3] < 32 && !(d[4] & 1) && d[3] > list[best + 3] && std::max(w, h) >> d[3] >= o.edge && o.edge)
+        if (d[3] < 32 && (type || !(d[4] & 1)) && d[3] > list[best + 3] && std::max(w, h) >> d[3] >= o.edge && o.edge)
             best = i * 23;
     }
     auto d = list.subspan(best, 23);
@@ -771,7 +790,21 @@ void basis(B b, Output &o) {
         B alpha;
         if (best + 46 <= list.size() && (list[best + 27] & 1) && list[best + 26] == d[3])
             alpha = payload(list.subspan(best + 23, 23));
-        basisPixels(o, w, h, books, payload(d), alpha);
+        if(b[23]==3 && o.face && alpha.empty()) {
+            // Predictive texture arrays reference the prior block at the
+            // same coordinates. Start at the nearest independent slice.
+            size_t start=best;
+            while(start && !(list[start+4]&2))start-=23;
+            check((list[start+4]&2) && (best-start)/23<512 &&
+                  size_t(w)*h*(1+(best-start)/23)<=128u<<20);
+            o.im={w,h,std::vector<byte>(size_t(w)*h*4)};
+            std::vector<BasisLZ::Block> previous;
+            for(size_t i=start;i<=best;i+=23){
+                auto frame=list.subspan(i,23);
+                check(!(frame[4]&1) && frame[3]==d[3] && le(frame,5,2)==w && le(frame,7,2)==h);
+                books.layer(o,payload(frame),false,&previous,i==start);
+            }
+        }else basisPixels(o, w, h, books, payload(d), alpha);
     }
 }
 Codec vtfCodec(U t) {
@@ -863,14 +896,22 @@ void vtf(B b, Output &o) {
     h = dim(h, mip);
     surface(o, o.payload(b, offset + size_t(o.face)*codec.size(w,h), codec.size(w, h)), w, h, codec);
 }
+U blpLevels(B b,U header,size_t length) {
+    U n=1;
+    while(n<16 && le(b,header+4*n) && le(b,header+64+4*n)) {
+        // Some BLP1 files repeat the same full JPEG at every level.
+        size_t pos=le(b,header+4*n);
+        if(pos>=length || le(b,header+64+4*n)>length-pos || pos==le(b,header+4*(n-1)))break;
+        ++n;
+    }
+    return n;
+}
 void blp(B b, Output &o, bool modern) {
     U header = modern ? 20 : 28, w = le(b, 12), h = le(b, 16);
     if (!o.init("BLP", w, h))
         return;
     U encoding = modern ? b[8] : le(b, 4), alpha = modern ? b[9] : le(b, 8) & 255;
-    U mip = level(w, h, 16, o.edge);
-    while (mip && (!le(b, header + mip * 4) || !le(b, header + 64 + mip * 4)))
-        --mip;
+    U mip = o.choose(w,h,blpLevels(b,header,o.length(b)));
     w = dim(w, mip);
     h = dim(h, mip);
     check(!o.source || size_t(w) * h <= 16 * 1024 * 1024);

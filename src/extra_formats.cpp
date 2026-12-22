@@ -613,6 +613,14 @@ U Output::choose(U w,U h,U count)const{
     if(mip==UINT32_MAX)return texture::level(w,h,count,edge);
     check(mip<count&&count<=32);return mip;
 }
+// Some DX10 array writers set only the legacy cube bits and leave
+// a stale row pitch. Require an exact match to all six faces per layer.
+bool ddsTightCube(B b) {
+    if(b.size()<148 || (le(b,112)&0xfe00)!=0xfe00 || le(b,28)>1 || le(b,128)!=28)return false;
+    U layers=le(b,140);
+    return layers && layers<=4096 && le(b,16)<=65536 && le(b,12)<=65536 &&
+           size_t(le(b,12))*le(b,16)*24*layers==b.size()-148;
+}
 void dds(B b, Output &o) {
     check(le(b, 4) == 124 && le(b, 76) == 32);
     auto w = le(b, 16), h = le(b, 12), flags = le(b, 80), bits = le(b, 88);
@@ -761,6 +769,7 @@ void dds(B b, Output &o) {
     {
         check((bits == 16 || bits == 24 || bits == 32) && masks[0] && masks[1] && masks[2]);
         U pitch = (le(b, 8) & 8) ? le(b, 20) : w * (bits / 8);
+        if(offset==148 && ddsTightCube(b))pitch=w*4;
         check(pitch >= w * (bits / 8));
         U basePitch=pitch;
         select([&](U i){return size_t(i?texture::dim(w,i)*(bits/8):basePitch)*texture::dim(h,i);});

@@ -649,6 +649,13 @@ void texture_checks() {
     if (info.width != 1024 || im.width != 256 || im.height != 256 || im.pixels[2] != 255 ||
         stream.bytes > 36864 || cpv::decode_image(dds).pixels[2] != 0)
         throw std::runtime_error("DDS mip selection");
+    // Some writers leave a stale DX10 tag in a plain luminance texture.
+    V mono(dds.begin(),dds.begin()+128);
+    put(mono,8,0x100f);put(mono,12,1);put(mono,16,2);put(mono,20,2);
+    put(mono,28,1);put(mono,80,0x20000);put(mono,84,0x30315844);
+    put(mono,88,8);put(mono,92,255);
+    mono.insert(mono.end(),{0,255});
+    expect(mono,{0,0,0,255,255,255,255,255});
     auto levels=cpv::parse_scene(dds);
     if(levels.pages!=3 || levels.textureLevels!=3 || levels.draw(2,0).pixels!=im.pixels ||
        levels.draw(1,0).width!=512)
