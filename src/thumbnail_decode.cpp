@@ -890,8 +890,11 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         auto scene=docs::thumbnail_scene(bytes);
         info.format=scene.info.format;info.path="native-raster";
         info.source_width=scene.info.width;info.source_height=scene.info.height;
+        // Document page dimensions describe a virtual canvas. The native
+        // display list renders into the requested thumbnail directly.
+        const bool page=info.format=="PDF" || info.format=="AI" || info.format=="XPS" || info.format=="OXPS";
         work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,
-            (info.format=="XCF"||info.format=="KRA"||info.format=="ORA"||info.format=="DjVu"||info.format=="JBIG2"||science::signature(bytes))?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
+            (page||info.format=="XCF"||info.format=="KRA"||info.format=="ORA"||info.format=="DjVu"||info.format=="JBIG2"||science::signature(bytes))?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
         cancellation.check();image=scene.poster(edge);
     }else if(auto d=extra_info(bytes);!d.format.empty()){
         info.format=d.format;info.path="native-raster";

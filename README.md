@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.6.2
+# Classic Photo Viewer UI 0.6.5
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,13 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection checks file signatures or validated sensor layouts independently of the filename.
+
+### Changes in 0.6.5
+
+- PDF previews support more embedded OpenType and CID fonts, explicit character maps, UTF-16 ToUnicode sequences, packed 1/2/4/16-bit samples, color keys, soft masks and optional matte removal. Embedded glyphs take precedence over approximate fallback lettering.
+- Render supported JBIG2 Huffman symbol dictionaries and text, single-symbol arithmetic refinements, JBIG2 stencils and JPEG 2000 RESET coding. Embedded images can follow an ASCII wrapper. XPS supports multipart pages, document sequences and more brush resources. Bundled DjVu can resolve shared dictionaries by name.
+- Page Up and Page Down turn pages. Previous, Next and the arrow keys change files. Return visits reuse up to three unrotated pages with a 64 MiB history budget. Finished zoom tiles survive same-book navigation. An unreadable cover can use the next readable page among the first four. The title keeps its physical page number.
+- These are passive previews. Some fonts, CMaps, blend modes, scripts, complex refinements, custom Huffman tables, JPEG 2000 profiles, external resources and malformed pages remain limited. Large documents are subject to work and memory limits. No external renderer or codec is used.
 
 ### Changes in 0.6.2
 

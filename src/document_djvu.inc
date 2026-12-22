@@ -66,7 +66,7 @@ struct ZP {
 };
 // BZZ for the foreground palette. The expected number of bytes comes
 // from the number of placements, never from an unbounded block length.
-static Bytes indices(B packed, size_t expected) {
+static Bytes indices(B packed, size_t expected, bool directory=false) {
     ZP code(packed);
     uint8_t ctx[262]{};
     Bytes output;
@@ -74,6 +74,7 @@ static Bytes indices(B packed, size_t expected) {
         U n = 0;
         for (int i = 0; i < 24; i++)
             n = n * 2 + code.raw(true);
+        if (!n && directory) break;
         check(n > 1 && n - 1 <= expected - output.size());
         U shift = code.raw(true) ? (code.raw(true) ? 2 : 1) : 0;
         U last = 3, add = 4, freq[4]{}, count[256]{}, marker = n;
@@ -504,6 +505,7 @@ static Scene djvu(B b) {
     auto form = view(slice(data, 0, 4));
     std::vector<Layer> list;
     B dict;
+    std::map<S,B> dictionaries;
     auto add = [&](B page) {
         Layer l;
         check(list.size() < 4096);
@@ -521,7 +523,7 @@ static Scene djvu(B b) {
             if (tag == "Djbz")
                 l.dict = p;
             if (tag == "INCL" && l.dict.empty())
-                l.dict = dict;
+                l.dict = dictionaries.contains(view(p)) ? dictionaries.at(view(p)) : dict;
             if (tag == "BGjp")
                 l.jpeg = p;
             if (tag == "FGjp")
@@ -544,19 +546,64 @@ static Scene djvu(B b) {
             dimensions(l.w, l.h);
         list.push_back(std::move(l));
     };
-    if (form == "DJVM")
+    if (form == "DJVM") {
+        std::vector<B> forms;
+        B directory;
         chunks(data.subspan(4), [&](S name, B p) {
-            if (name != "FORM")
-                return;
-            auto id = view(slice(p, 0, 4));
-            if (id == "DJVI")
-                chunks(p.subspan(4), [&](S t, B d) {
-                    if (t == "Djbz")
-                        dict = d;
-                });
-            if (id == "DJVU")
-                add(p);
+            if (name=="DIRM") directory=p;
+            if (name=="FORM") {
+                check(forms.size()<16384);
+                forms.push_back(p);
+            }
         });
+        // Bundled DIRM v1 offsets are absolute. Resolve INCL by component
+        // name even when several shared dictionaries occur out of order.
+        Bytes table;
+        if (directory.size()>=3 && directory[0]==0x81) try {
+            U n=be(directory,1,2);
+            check(n && n<=16384 && directory.size()>3+4*n);
+            table=indices(directory.subspan(3+4*n),4u<<20,true);
+            check(table.size()>=4*n);
+            S strings=view(table).substr(4*n);
+            auto field=[&] {
+                auto end=strings.find(char(0));
+                check(end!=S::npos && end<=4096);
+                auto name=strings.substr(0,end);
+                strings.remove_prefix(end+1);
+                return name;
+            };
+            std::map<size_t,B> offsets;
+            for (B page:forms) offsets.emplace(size_t(page.data()-b.data())-8,page);
+            for (U i=0;i<n;++i) {
+                auto flags=table[3*n+i];
+                auto name=field();
+                if (flags&128) field();
+                if (flags&64) field();
+                auto it=offsets.find(be(directory,3+4*i));
+                if (it==offsets.end() || it->second.size()<4 || view(it->second.first(4))!="DJVI") continue;
+                auto page=it->second.subspan(4);
+                offsets.erase(it);
+                chunks(page,[&](S tag,B payload){ if (tag=="Djbz") dictionaries[name]=payload; });
+            }
+        } catch (const std::runtime_error &) {
+            dictionaries.clear();
+        }
+        for (B page:forms) {
+            if (page.size()<4) continue;
+            auto id=view(page.first(4));
+            if (id=="DJVI") {
+                dict={};
+                try {
+                    chunks(page.subspan(4),[&](S tag,B value){ if (tag=="Djbz") dict=value; });
+                } catch (const std::runtime_error &) { dict={}; }
+            }
+            if (id=="DJVU") {
+                check(list.size()<4096);
+                try { add(page); }
+                catch (const std::runtime_error &) { list.emplace_back(); }
+            }
+        }
+    }
     else if (form == "DJVU" || form == "PM44" || form == "BM44")
         add(data);
     check(!list.empty());
@@ -567,6 +614,7 @@ static Scene djvu(B b) {
     s.preview = true;
     s.draw = [list = std::move(list)](U i, U edge) {
         auto &l = list.at(i);
+        if (!l.w || !l.h) throw MissingSheet();
         auto im = render(l, edge);
         if (l.turns)
             return heif_rotate(std::move(im), {l.turns});

@@ -477,8 +477,28 @@ Scene parse_scene(SceneBytes b) {
         return metafile(b, le(b, 0) == 1);
     return lottie(b, "Lottie");
 }
+// Keep physical page numbers stable. A corrupt cover should not prevent
+// opening the book. Limit retries so Explorer never walks the whole file.
+template<class Render>
+static Image first_readable(const Scene &s,unsigned &page, Render render) {
+    auto type=s.info.format;
+    bool book=s.frames==1 && (type=="PDF" || type=="DjVu" || type=="XPS" || type=="OXPS");
+    for (page=0;;++page) {
+        try { return render(page); }
+        catch (const docs::MissingSheet &) {
+            if (!book || page+1>=s.pages || page>=3) throw;
+        }
+    }
+}
+void ScenePlayback::open_first_page() {
+    image_=first_readable(scene_,index_,[&](unsigned i){
+        return scene_.prepare && scene_.frames==1 ? scene_.prepare(i,0,&prepared_) : scene_.draw(i,0);
+    });
+    done_=scene_.frames==1;
+}
 Image Scene::poster(unsigned edge) const {
-    Image im = draw(0, edge);
+    unsigned first{};
+    Image im=first_readable(*this,first,[&](unsigned i){return draw(i,edge);});
     if (!edge || frames < 2 || (info.format != "Aseprite" && info.format != "TGS" && info.format != "Lottie" && info.format != "dotLottie"))
         return im;
     auto visible = [](const Image &image) {
@@ -511,13 +531,11 @@ ScenePlayback::ScenePlayback(SceneBytes data) {
         data = source_;
     }
     scene_ = parse_scene(data);
-    image_ = scene_.draw(0, 0);
-    done_ = scene_.frames == 1;
+    open_first_page();
 }
 ScenePlayback::ScenePlayback(std::vector<std::uint8_t>&& data):source_(std::move(data)){
     scene_=parse_scene(source_);
-    image_ = scene_.prepare && scene_.frames==1 ? scene_.prepare(0,0,&prepared_) : scene_.draw(0,0);
-    done_=scene_.frames==1;
+    open_first_page();
     if(done_&&scene_.pages==1&&!levels()){ scene_.draw={}; scene_.prepare={}; }
 }
 Image ScenePlayback::page(unsigned i,std::shared_ptr<SvgPage>* prepared) const{

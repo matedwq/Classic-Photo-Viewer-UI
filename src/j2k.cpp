@@ -101,8 +101,13 @@ struct MQ{
         if(last==255&&b>143&&b!=255)bad();
         c+=b<<(16-count);last=b;
     }
-    explicit MQ(View src):data(src){
+    void reset(){
+        std::fill_n(state,19,0u);
+        std::fill_n(sign,19,0u);
         state[0]=4;state[17]=3;state[18]=46;
+    }
+    explicit MQ(View src):data(src){
+        reset();
         last=next();c=last<<16;load();c<<=7;count-=7;
     }
     unsigned bit(unsigned context){
@@ -541,12 +546,14 @@ struct Stripe{
         p->sign=(mq.bit(a?12+b:9+b)^flip)?-1:1;
         p->value=mask;
     }
-    void decode(const Block& block,unsigned planes,unsigned w,unsigned h,float* dst,unsigned pitch,float step,bool reversible){
+    void decode(const Block& block,unsigned planes,unsigned w,unsigned h,float* dst,unsigned pitch,float step,bool reversible,bool reset){
         if(block.zero>=planes)bad();
         planes-=block.zero;
         if(block.passes>3*planes-2)bad();
         unsigned mask=1u<<(planes-1);
         for(unsigned pass=0;pass<block.passes;++pass){
+            // RESET restores probability contexts only. Keep the MQ interval.
+            if(pass && reset)mq.reset();
             auto mode=pass%3;
             if(mode==1)mask>>=1;
             for(unsigned y=0;y<h;y+=4)for(unsigned x=0;x<w;++x){
@@ -619,7 +626,7 @@ struct Decoder{
     unsigned subX[4]{},subY[4]{},precision=0,opacity=0;
     View profile;
     std::array<unsigned,9> precinct{};
-    bool reversible=false,mct=false,ht=false,cap=false,sop=false,eph=false;
+    bool reversible=false,mct=false,reset=false,ht=false,cap=false,sop=false,eph=false;
     std::array<unsigned,25> exponent{};
     std::array<float,25> step{};
     View palette;
@@ -723,7 +730,7 @@ struct Decoder{
                             Cleanup::refine(stream.subspan(block.cleanup),block.passes%3==0,planes-1-skipped,
                                             cols,lines,dst,pitch,step[q],reversible);
                         }else Stripe{{},band.kind,MQ(block.stream)}.decode(block,exponent[q]+guard-1,
-                            std::min(bw,band.w-u),std::min(bh,band.h-v),dst,pitch,step[q],reversible);
+                            std::min(bw,band.w-u),std::min(bh,band.h-v),dst,pitch,step[q],reversible,reset);
                     }
                 }
                 if(!r)continue;
@@ -850,8 +857,8 @@ struct Decoder{
                 if(order>4||!layers||layers>64||transform>1||(mct&&components<3)||
                    levels>8||a>4||b>4)bad();
                 auto style=s.byte();
-                ht=style==64;
-                if((style&&!ht)||(ht&&(!cap||layers!=1)))bad();
+                ht=style==64;reset=style==2;
+                if((style&&!ht&&!reset)||(ht&&(!cap||layers!=1)))bad();
                 bw=4u<<a;bh=4u<<b;
                 auto filter=s.byte();if(filter>1)bad();
                 reversible=filter==1;
@@ -863,6 +870,13 @@ struct Decoder{
             }else if(marker==0xff5c){
                 if(!quantization.empty()||s.data.empty())bad();
                 quantization=s.data;continue;
+            }else if(marker==0xff53 || marker==0xff5d){
+                // Some writers repeat COD/QCD for individual components.
+                if(s.byte()>=components)bad();
+                if(marker==0xff53 && (coding.size()<5 || s.byte()!=(coding.front()&1)))bad();
+                auto defaults=marker==0xff53?coding.subspan(5):quantization;
+                if(defaults.empty() || !std::equal(defaults.begin(),defaults.end(),s.data.begin(),s.data.end()))bad();
+                continue;
             }else if(marker==0xff64||marker==0xff55)continue;
             else bad();
             if(!s.data.empty())bad();
@@ -924,7 +938,7 @@ bool has_j2k_signature(View b)noexcept{
 J2kInfo j2k_info(View b){
     if(!has_j2k_signature(b)||b.size()>64u*1024*1024)bad();
     Decoder d;d.parse({b},0,true);
-    return {d.width,d.height,d.precision,d.ht};
+    return {d.width,d.height,d.precision,d.ht,d.opacity==2};
 }
 std::pair<unsigned,unsigned> j2k_size(View b){
     auto info=j2k_info(b);

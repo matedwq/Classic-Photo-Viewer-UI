@@ -1,6 +1,7 @@
 #pragma once
 #include "svg.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <condition_variable>
@@ -142,6 +143,56 @@ struct Ready {
     Tile key;
     std::shared_ptr<const Image> image;
 };
+// The viewer owns one history per open file. Use moves for the overview
+// and share the immutable drawing commands with the single tile worker.
+class PageHistory {
+  public:
+    struct Entry {
+        size_t index{};
+        Image overview;
+        std::shared_ptr<SvgPage> page;
+        std::shared_ptr<const Image> scan;
+        unsigned width{},height{};
+        size_t bytes{};
+    };
+  private:
+    static constexpr size_t limit=64u<<20;
+    std::array<Entry,3> recent{};
+  public:
+    Entry take(size_t index) {
+        for(auto &e:recent)
+            if(e.bytes && e.index==index) return std::exchange(e,Entry{});
+        return {};
+    }
+    void remember(Entry previous) {
+        if(!previous.overview.width || previous.overview.pixels.empty()) return;
+        size_t cost=previous.overview.pixels.capacity();
+        if(previous.scan) cost+=previous.scan->pixels.capacity();
+        if(previous.page) {
+            // An encoded asset can be materialized lazily on the worker.
+            // Cache only predecoded pages, reserving the curve cache ceiling.
+            const auto &assets=previous.page->assets;
+            if(!assets.encoded.empty()) return;
+            cost+=previous.page->markup.capacity()+assets.bytes+(4u<<20);
+            cost+=assets.outlines.capacity()*sizeof(SvgAssets::Outline);
+            for(const auto &line:assets.outlines) cost+=line.commands.capacity();
+        }
+        if(cost>limit) return;
+        previous.bytes=cost;
+        std::array<Entry,3> next{};
+        next[0]=std::move(previous);
+        size_t n=1;
+        for(auto &e:recent) {
+            if(!e.bytes || e.index==next.front().index) continue;
+            if(n==next.size() || e.bytes>limit-cost) break;
+            cost+=e.bytes;
+            next[n++]=std::move(e);
+        }
+        recent=std::move(next);
+    }
+};
+
+
 class Queue {
   public:
     using Render = std::function<Image(const Tile &, std::stop_token)>;
@@ -229,6 +280,14 @@ class Queue {
         wake_.notify_one();
         if (worker_.joinable())
             worker_.join();
+    }
+    // Keep completed tiles on same-file navigation. View keys include the
+    // source epoch, page, rotation, output size, DPI and display mode.
+    void suspend() {
+        std::lock_guard guard(lock_);
+        cancel_.request_stop();
+        active_.reset();
+        work_={};
     }
     void clear() {
         std::lock_guard guard(lock_);

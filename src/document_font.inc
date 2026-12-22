@@ -38,12 +38,12 @@ struct OutlineFont {
             if (platform != 0 && platform != 3 && (platform != 1 || !cmap.empty()))
                 continue;
             U fmt = be(cm, off, 2);
-            if (fmt == 6) {
+            if (fmt == 0 || fmt == 6) {
                 if (cmap.empty())
                     cmap = slice(cm, off, be(cm, size_t(off) + 2, 2));
                 continue;
             }
-            if (fmt != 4 && fmt != 12)
+            if (fmt != 4 && fmt != 12 && fmt != 13)
                 continue;
             cmap = slice(cm, off, be(cm, size_t(off) + (fmt == 4 ? 2 : 4), fmt == 4 ? 2 : 4));
             if (fmt == 12)
@@ -53,11 +53,14 @@ struct OutlineFont {
     U map(U ch) const {
         if (cmap.empty())
             return 0;
-        if (be(cmap, 0, 2) == 6) {
+        U format=be(cmap,0,2);
+        if (format==0) return ch<256 ? be(cmap,6+ch,1) : 0;
+        if (format==4 && ch>65535) return 0;
+        if (format == 6) {
             U start = be(cmap, 6, 2), n = be(cmap, 8, 2);
             return ch >= start && ch - start < n ? be(cmap, 10 + 2 * (ch - start), 2) : 0;
         }
-        bool wide = be(cmap, 0, 2) == 12;
+        bool wide = format==12 || format==13;
         U n = wide ? be(cmap, 12) : be(cmap, 6, 2) / 2;
         check(n && n <= 65536);
         U l = 0, h = n;
@@ -74,7 +77,7 @@ struct OutlineFont {
         if (ch < first)
             return 0;
         if (wide)
-            return be(cmap, 24 + 12 * l) + (ch - first);
+            return be(cmap, 24 + 12 * l) + (format==13 ? 0 : ch-first);
         U delta = be(cmap, 16 + 4 * n + 2 * l, 2), base = 16 + 6 * n + 2 * l, off = be(cmap, base, 2);
         U gid = off ? be(cmap, base + off + 2 * (ch - first), 2) : ch;
         return off && !gid ? 0 : (gid + delta) & 65535;

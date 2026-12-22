@@ -90,6 +90,7 @@ void resetDetail() {
     detailActive = false;
 }
 struct TiffDocument {
+    cpv::viewport::PageHistory history;
     std::vector<cpv::TiffPage> pages;
     std::unique_ptr<cpv::ScenePlayback> book;
     std::size_t count() const { return book ? book->pages() : pages.size(); }
@@ -780,6 +781,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 if(!scene.finished())pending=std::make_unique<ViewerPlayback>(std::move(scene));
                 if(pending)next=pending->image();else {
                     next=scene.take_still();
+                    nextDocument.index=scene.index();
                     nextDocument.vector=scene.take_page();
                     if(scene.scan())nextDocument.retainScan(next);
                     if(scene.pages()>1||scene.levels())nextDocument.book=std::make_unique<cpv::ScenePlayback>(std::move(scene));
@@ -967,11 +969,23 @@ void changePage(HWND hwnd,bool forward,int channel=-1){
         file.verify(current,*currentSnapshot);
         std::shared_ptr<cpv::SvgPage> prepared;
         cpv::Image next;
+        TiffDocument pending;
+        bool reuse=document.book && !document.book->levels();
         if(document.book){
             // A page-local failure must not lock the cursor to its neighbour.
             // Keep the page number, but never show pixels from a different page.
-            try{next=document.book->page(static_cast<unsigned>(index),&prepared);}
-            catch(const std::runtime_error&){prepared.reset();}
+            auto hit=document.history.take(index);
+            if(hit.bytes){
+                next=std::move(hit.overview);
+                prepared=std::move(hit.page);
+                pending.scan=std::move(hit.scan);
+                pending.width=hit.width;
+                pending.height=hit.height;
+            }else{
+                try{next=document.book->page(static_cast<unsigned>(index),&prepared);}
+                catch(const std::runtime_error&){prepared.reset();}
+                if(document.book->scan())pending.retainScan(next);
+            }
             if(document.book->levels()){
                 const auto selected=channel<0?document.channel:static_cast<unsigned>(channel);
                 if(selected){
@@ -986,13 +1000,15 @@ void changePage(HWND hwnd,bool forward,int channel=-1){
         file.verify(current,*currentSnapshot);
         stopSlide(hwnd);resetAlphaDisplay();resetView();
         if(document.book){
-            TiffDocument pending;
-            if(document.book->scan())pending.retainScan(next);
+            if(reuse && !document.turns)
+                document.history.remember({document.index,std::move(image),document.vector,document.scan,
+                                           document.width,document.height});
             document.scan=std::move(pending.scan);document.width=pending.width;document.height=pending.height;
             if(channel>=0)document.channel=static_cast<unsigned>(channel);
             document.index=index;document.turns=0;document.vector=std::move(prepared);
         }else document.select(index);
-        resetDetail();
+        if(reuse && next.width){detailQueue.suspend();detailActive=false;}
+        else resetDetail();
         image=std::move(next);imageHasAlpha=hasTransparency(image);
         originalDisplayWidth=viewWidth();originalDisplayHeight=viewHeight();
         refreshButtons();
@@ -1047,7 +1063,7 @@ void rotate(HWND hwnd,bool clockwise) {
             auto to=(std::size_t(ny)*out.width+nx)*4;
             std::copy_n(image.pixels.data()+from,4,out.pixels.data()+to);
         }
-        if(document.width||document.vector){
+        if(document.width||document.vector||document.book){
             document.turns=(document.turns+(clockwise?1u:3u))%4;
             std::swap(document.width,document.height);
         }
