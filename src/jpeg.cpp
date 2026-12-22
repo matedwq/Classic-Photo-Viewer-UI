@@ -11,11 +11,6 @@
 #include <cstddef>
 
 namespace cpv {
-bool has_insta360_trailer(std::span<const std::uint8_t> bytes) noexcept{
-    static constexpr char magic[]="8db42d694ccc418790edff439fe026bf";
-    constexpr std::size_t n=sizeof(magic)-1;
-    return bytes.size()>=n&&std::equal(magic,magic+n,bytes.end()-n);
-}
 namespace {
 using Byte=std::uint8_t;
 using View=std::span<const Byte>;
