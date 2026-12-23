@@ -2,7 +2,7 @@ name: Native 0.7.7 ports
 on:
   push:
     branches: ['ports/0.7.7']
-    paths-ignore: ['ports/macos-arm64/**', '.github/workflows/apple-077.yml', 'docs/**']
+    paths: ['src/**', 'tests/**', 'CMakeLists.txt', 'ports/windows-*/**', '.github/workflows/ports-077.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,7 +46,7 @@ jobs:
       - name: Compile native viewer and tests
         run: |
           set -euo pipefail
-          targets=(benchmark_tests benchmark_reference pixel_ops_tests jpeg_idct_tests jpeg_color_tests thumbnail_core_tests thumbnail_decode_tests thumbnail_admission_tests thumbnail_jpeg_reduced_tests thumbnail_avif_tests extra_formats_tests diagnostic_tests install_protocol_tests update_core_tests)
+          targets=(benchmark_tests benchmark_reference pixel_ops_tests jpeg_idct_tests jpeg_color_tests thumbnail_core_tests thumbnail_decode_tests thumbnail_admission_tests thumbnail_jpeg_reduced_tests thumbnail_avif_tests extra_formats_tests diagnostic_tests install_protocol_tests update_core_tests update_transfer_tests)
           if [[ "$RUNNER_OS" == Windows ]]; then
             export CL=-MP4
             targets+=(ClassicPhotoViewerSetup ClassicPhotoDiagnostic thumbnail_com_tests install_windows_tests install_setup_fixture update_setup_fixture update_dialog_probe benchmark_window_tests)
@@ -72,24 +72,28 @@ jobs:
           PYTHON
       - name: Check pixel equality, thumbnails, setup and updater
         run: |
-          ctest --test-dir build -C Release -V --output-on-failure --no-tests=error -R '^(port_media|native_benchmark|pixel_ops_parity|native_jpeg_(idct|color)_dispatch|native_thumbnail_.*|native_extra_formats|native_diagnostic|native_install_(protocol|windows)|native_update_(core|dialog))$'
+          ctest --test-dir build -C Release -V --output-on-failure --no-tests=error -R '^(port_media|native_benchmark|pixel_ops_parity|native_jpeg_(idct|color)_dispatch|native_thumbnail_.*|native_extra_formats|native_diagnostic|native_install_(protocol|windows)|native_update_(core|transfer|dialog))$'
       - name: Verify all CPV-2 streams and decoded pixels
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
             build/Release/benchmark_tests.exe standard.json
             build/Release/benchmark_tests.exe scalar.json 1 0 0
-            build/Release/benchmark_window_tests.exe "$(cygpath -aw build/Release/ClassicPhotoViewer.exe)"
+            # The UI test asserts its own standard.json does not exist beforehand.
+            viewer="$(cygpath -aw build/Release/ClassicPhotoViewer.exe)"
+            mkdir bench-ui
+            (cd bench-ui && ../build/Release/benchmark_window_tests.exe "$viewer")
           else
             build/benchmark_tests standard.json
             build/benchmark_tests scalar.json 1 0 0
           fi
       - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('standard.json', 'scalar.json') != ''
         with:
           name: native-0.7.7-${{ matrix.os }}
           if-no-files-found: error
           path: |
             standard.json
             scalar.json
-            benchmark.bmp
+            bench-ui/benchmark.bmp
             build/Release/ClassicPhoto*.exe
             build/Release/ClassicPhotoThumbnail.dll
