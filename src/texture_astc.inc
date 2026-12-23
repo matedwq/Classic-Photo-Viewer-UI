@@ -1,4 +1,4 @@
-// 2D ASTC, KHR_texture_compression_astc_hdr appendix C.2.
+// ASTC block modes and simplex interpolation, Khronos Data Format 1.3, section 23.
 struct Quant {
     U bits, base = 1;
     U length(U count) const {
@@ -281,7 +281,7 @@ struct Endpoints {
     }
 };
 struct Partitions {
-    U sx[4], sy[4], bias[4], parts;
+    U sx[4], sy[4], sz[4], bias[4], parts;
     Partitions(U seed, U n, bool small) : parts(n) {
         if (n == 1)
             return;
@@ -302,13 +302,15 @@ struct Partitions {
             U x = z >> (8 * i) & 15, y = z >> (8 * i + 4) & 15;
             sx[i] = ((x * x) >> a) << small;
             sy[i] = ((y * y) >> b) << small;
+            U depth=std::rotr(z,int((26+4*i)%16+16))&15;
+            sz[i]=((depth*depth)>>(seed&16?a:b))<<small;
             bias[i] = z >> (14 - 4 * i);
         }
     }
-    U choose(U x, U y) const {
+    U choose(U x, U y, U layer) const {
         U best = 0, largest = 0;
         for (U i = 0; i < parts; i++) {
-            U s = (sx[i] * x + sy[i] * y + bias[i]) & 63;
+            U s = (sx[i] * x + sy[i] * y + sz[i]*layer + bias[i]) & 63;
             if (s > largest) {
                 largest = s;
                 best = i;
@@ -317,11 +319,11 @@ struct Partitions {
         return best;
     }
 };
-void astc(B block, P *out, U w, U h) {
+void astc(B block, P *out, U w, U h, U depth=1, U layer=0) {
     Bits r{block};
     U m = r.take(11);
     if ((m & 511) == 508) {
-        check((m & 1024) && (block[1] & 8));
+        check(depth>1 || ((m & 1024) && (block[1] & 8)));
         P p;
         for (U i = 0; i < 4; i++) {
             auto v = le(block, 8 + 2 * i, 2);
@@ -333,7 +335,24 @@ void astc(B block, P *out, U w, U h) {
         return;
     }
     U a = (m >> 5) & 3, b = (m >> 7) & 3, gx, gy, dual = m >> 10, high = (m >> 9) & 1, range = (m >> 4) & 1;
-    if (m & 3) {
+    U gz=1;
+    if (depth>1) {
+        if (m&3) {
+            range|=(m&3)<<1;
+            gx=a+2; gy=b+2; gz=((m>>2)&3)+2;
+        } else {
+            range|=(m>>1)&6;
+            if (b==3) {
+                check(a<3);
+                gx=a==0?6:2; gy=a==1?6:2; gz=a==2?6:2;
+            } else {
+                gx=b==0?6:a+2;
+                gy=b==1?6:(m>>9)+2;
+                gz=b==2?6:b==1?(m>>9)+2:a+2;
+                dual=high=0;
+            }
+        }
+    } else if (m & 3) {
         range |= (m & 3) << 1;
         switch ((m >> 2) & 3) {
         case 0:
@@ -370,8 +389,8 @@ void astc(B block, P *out, U w, U h) {
     constexpr Quant ranges[] = {{1},    {0, 3}, {2},    {0, 5}, {1, 3}, {3},    {1, 5},
                                 {2, 3}, {4},    {2, 5}, {3, 3}, {5},    {3, 5}, {4, 3},
                                 {6},    {4, 5}, {5, 3}, {7},    {5, 5}, {6, 3}, {8}};
-    U count = gx * gy * (dual + 1);
-    check(range >= 2 && count <= 64 && gx <= w && gy <= h);
+    U count = gx * gy * gz * (dual + 1);
+    check(range >= 2 && count <= 64 && gx <= w && gy <= h && gz<=depth);
     auto weight = ranges[high * 6 + range - 2];
     U total = weight.length(count);
     check(total >= 24 && total <= 96);
@@ -418,21 +437,33 @@ void astc(B block, P *out, U w, U h) {
         bytes[i] = reversed[block[15 - i]];
     Bits wr{bytes};
     weight.unpack(wr, weights, count, true);
-    Partitions subsets(seed, n, w * h < 32);
+    Partitions subsets(seed, n, w * h * depth < 32);
+    U z=depth==1?0:(((1024+depth/2)/(depth-1))*layer*(gz-1)+32)>>6;
     for (U y = 0; y < h; y++)
         for (U x = 0; x < w; x++) {
             auto grid = [](U v, U size, U g) {
                 return (((1024 + size / 2) / (size - 1)) * v * (g - 1) + 32) >> 6;
             };
             U u = grid(x, w, gx), v = grid(y, h, gy), i = (u >> 4) + gx * (v >> 4);
+            i+=(z>>4)*gx*gy;
             int fx = u & 15, fy = v & 15, xy = (fx * fy + 8) >> 4;
             auto interp = [&](U offset) {
                 auto read = [&](U j) { return weights[std::min(count, (j + i) * (1 + dual) + offset)]; };
+                if (depth>1) {
+                    // Traverse the four corners of the simplex in descending
+                    // fractional order. Ties give the intervening corner zero weight.
+                    int p=fx,q=fy,t=z&15;
+                    U s=1,j=gx,k=gx*gy;
+                    if (p<q) {std::swap(p,q);std::swap(s,j);}
+                    if (q<t) {std::swap(q,t);std::swap(j,k);}
+                    if (p<q) {std::swap(p,q);std::swap(s,j);}
+                    return ((16-p)*read(0)+(p-q)*read(s)+(q-t)*read(s+j)+t*read(s+j+k)+8)>>4;
+                }
                 return ((16 - fx - fy + xy) * read(0) + (fx - xy) * read(1) + (fy - xy) * read(gx) +
                         xy * read(gx + 1) + 8) >>
                        4;
             };
             out[y * w + x] =
-                palettes[n == 1 ? 0 : subsets.choose(x, y)].mix(interp(0), dual ? interp(1) : 0, plane);
+                palettes[n == 1 ? 0 : subsets.choose(x, y, layer)].mix(interp(0), dual ? interp(1) : 0, plane);
         }
 }

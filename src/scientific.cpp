@@ -149,6 +149,23 @@ Image render(const Plane &p, B data, U edge) {
     };
     double min = p.lo, max = p.hi;
     bool color = p.channels >= 3;
+    // Find extrema in the integer domain before applying the linear
+    // calibration. No per-sample doubles, identical window endpoints.
+    if ((!std::isfinite(min) || !std::isfinite(max)) && !color && !p.complex &&
+        !p.precision && !p.shift && p.kind==Kind::uint && p.bytes<=2 && std::isnan(p.blank)) {
+        U low=65535, high=0;
+        if (p.bytes==1) {
+            for (auto x:data) {low=std::min(low,U(x));high=std::max(high,U(x));}
+        } else {
+            for (size_t i=0;i<data.size();i+=2) {
+                U x=p.big?256u*data[i]+data[i+1]:256u*data[i+1]+data[i];
+                low=std::min(low,x);high=std::max(high,x);
+            }
+        }
+        min=low*p.gain+p.bias;
+        max=high*p.gain+p.bias;
+        if (min>max) std::swap(min,max);
+    }
     if (!std::isfinite(min) || !std::isfinite(max)) {
         min = std::numeric_limits<double>::infinity();
         max = -min;
@@ -201,6 +218,8 @@ Image render(const Plane &p, B data, U edge) {
         uint8_t alpha = 255;
         if (p.channels == 4) {
             auto a = sample(i, 3);
+            if (p.kind==Kind::uint && p.bytes>1) a*=255./(std::ldexp(1.,int(p.bytes*8))-1.);
+            if (p.kind==Kind::floating) a*=255.;
             alpha = std::isfinite(a) ? byte(a) : 0;
         }
         if (p.bgr)
@@ -387,6 +406,15 @@ Scene parse(TiffInput input) {
         return mri(input, head);
     if (head.size() >= 212 && s.substr(208, 4) == "MAP ")
         return mrc(input, head);
-    return dicom(input, fetch(input, 0, std::min<Size>(input.length, input.read ? 65536 : 8u << 20), tmp));
+    auto limit=std::min<Size>(input.length,8u<<20);
+    if (input.read && limit>65536) {
+        try {
+            return dicom(input,fetch(input,0,65536,tmp));
+        } catch (const std::runtime_error&) {
+            // Large sequences may precede Pixel Data. Retry the bounded
+            // metadata region, never the entire file for a single frame.
+        }
+    }
+    return dicom(input,fetch(input,0,limit,tmp));
 }
 } // namespace cpv::science

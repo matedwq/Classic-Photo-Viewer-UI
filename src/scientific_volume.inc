@@ -164,7 +164,14 @@ Scene mri(TiffInput input, B data) {
     p.w = dim(1);
     p.h = dim(2);
     p.flip = true;
-    for (U i = 3; i <= axes; i++) {
+    // CIFTI-2 stores matrix axes in dimensions 5 and 6. Preserve
+    // contiguous rows as a scalar matrix, without guessing anatomy.
+    U start=3;
+    if (v2 && axes>=6 && p.w==1 && p.h==1 && dim(3)==1 && dim(4)==1 &&
+        b.u32(504)>=3000 && b.u32(504)<3100) {
+        p.w=dim(5);p.h=dim(6);p.flip=false;start=7;
+    }
+    for (U i = start; i <= axes; i++) {
         auto n = dim(i);
         check(n <= 65536 / p.count);
         p.count *= n;
@@ -261,7 +268,8 @@ Scene mrc(TiffInput input, B data) {
     case 101:
         return packedPlanes("MRC",input,p,4);
     case 0:
-        p.kind = Kind::sint;
+        // IMOD stamp and flags override the MRC2014 signed-byte default.
+        if (b.u32(152)!=0x444f4d49 || (b.u32(156)&1)) p.kind=Kind::sint;
         break;
     case 1:
     case 3:
@@ -292,7 +300,19 @@ Scene mrc(TiffInput input, B data) {
         p.complex = true;
         p.channels = 2;
     }
-    return volume("MRC", input, {p});
+    auto result=volume("MRC", input, {p});
+    if (b.u32(64)==2 && b.u32(68)==1 && b.u32(72)==3) {
+        std::swap(result.info.width,result.info.height);
+        result.draw=[draw=std::move(result.draw)](U page,U edge) {
+            auto a=draw(page,edge);
+            Image out{a.height,a.width,V(a.pixels.size())};
+            for (U y=0;y<a.height;y++) for (U x=0;x<a.width;x++)
+                std::memcpy(out.pixels.data()+4*(size_t(a.width-1-x)*a.height+a.height-1-y),
+                            a.pixels.data()+4*(size_t(y)*a.width+x),4);
+            return out;
+        };
+    }
+    return result;
 }
 Scene nrrd(TiffInput input, B data) {
     S header = text(data);
@@ -357,6 +377,11 @@ Scene nrrd(TiffInput input, B data) {
         p.bytes = 4;
     } else if (type == "uint" || type == "uint32" || type == "uint32_t" || type == "unsigned int")
         p.bytes = 4;
+    else if (type=="int64" || type=="int64_t" || type=="long long" || type=="long long int" ||
+             type=="signed long long" || type=="signed long long int") {
+        p.bytes=8;p.kind=Kind::sint;
+    } else if (type=="uint64" || type=="uint64_t" || type=="unsigned long long" || type=="unsigned long long int")
+        p.bytes=8;
     else if (type == "float" || type == "double") {
         p.kind = Kind::floating;
         p.bytes = type == "float" ? 4 : 8;
@@ -369,7 +394,9 @@ Scene nrrd(TiffInput input, B data) {
     };
     auto first = axis();
     auto k = next(kinds);
-    if (axes >= 3 && first <= 4 &&
+    if (axes>=3 && first==2 && k=="complex") {
+        p.complex=true;p.channels=2;p.w=axis();--axes;
+    } else if (axes >= 3 && first <= 4 &&
         (k == "RGB-color" || k == "RGBA-color" || k == "3-color" || k == "4-color" || k == "color" || k == "vector" ||
          k == "list" || first == 1)) {
         check(first != 2);
@@ -383,6 +410,17 @@ Scene nrrd(TiffInput input, B data) {
     } else
         p.w = first;
     p.h = axes == 1 ? 1 : axis();
+    if (axes==3 && p.channels==1 && !kinds.empty()) {
+        next(kinds);
+        auto last=next(kinds);
+        if (last=="RGB-color" || last=="RGBA-color" || last=="3-color" || last=="4-color") {
+            p.channels=axis();
+            check(p.channels==((last=="RGB-color" || last=="3-color")?3u:4u));
+            p.planar=true;
+            if (p.bytes==1) {p.lo=0;p.hi=255;}
+            --axes;
+        }
+    }
     for (U i = 2; i < axes; i++) {
         U n = axis();
         check(n <= 65536 / p.count);
@@ -443,6 +481,8 @@ Scene nrrd(TiffInput input, B data) {
             if (p.kind == Kind::floating)
                 v = p.bytes == 4 ? Size(std::bit_cast<U>(number<float>(token)))
                                  : std::bit_cast<Size>(number<double>(token));
+            else if (p.kind==Kind::uint && p.bytes==8)
+                v=number<Size>(token);
             else
                 v = Size(number<int64_t>(token));
             for (U j = 0; j < p.bytes; j++)
@@ -633,9 +673,9 @@ Scene fits(TiffInput input) {
         p.kind = depth < 0 ? Kind::floating : depth == 8 ? Kind::uint : Kind::sint;
         Size size = mul(mul(samples + params, groups), p.bytes);
         check(size <= input.length - p.offset);
-        if (image && axes >= 2 && samples && !params && groups == 1) {
+        if (image && axes >= 1 && samples && !params && groups == 1) {
             p.w = dims[1];
-            p.h = dims[2];
+            p.h = axes==1?1:dims[2];
             p.channels = axes == 3 && dims[3] == 3 ? 3 : 1;
             p.planar = true;
             Size count = samples / p.channels / p.w / p.h;

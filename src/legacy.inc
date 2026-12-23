@@ -382,13 +382,13 @@ void iff(B b, Output &o) {
 }
 // Photo CD stores Base/16, Base/4 and Base as two luma rows followed
 // by the corresponding pair of subsampled PhotoYCC chroma rows.
-void pcd(B b, Output &o) {
+void pcd(B b, Output &o, U index=0) {
     bool overview=is(b,"PCD_OPA");
     U rotation = overview ? 0 : b[0xe02] & 3;
     U w = 768, h = 512, offset = 96 * 2048;
     if (overview) {
-        check(be(b,10,2)>0);
-        w=192;h=128;offset=5*2048;
+        check(index<be(b,10,2));
+        w=192;h=128;offset=5*2048+index*192*128*3/2;
     } else {
         if (o.length(b)<offset+w*h*3/2) {w=384;h=256;offset=23*2048;}
         if (o.length(b)<offset+w*h*3/2) {w=192;h=128;offset=4*2048;}
@@ -421,6 +421,18 @@ void pcd(B b, Output &o) {
             o.put(i, {clip(l + 2271 * cb), clip(l - 441 * cb - 949 * cr), clip(l + 1865 * cr), 255});
         }
     }
+}
+Scene contactSheet(B b) {
+    check(b.size()>=5*2048);
+    Scene scene{{"PCD",192,128}};
+    scene.pages=std::min(be(b,10,2),U((b.size()-5*2048)/(192*128*3/2)));
+    check(scene.pages);
+    scene.draw=[b](U index,U edge) {
+        Output o{{},{},true,edge};
+        pcd(b,o,index);
+        return std::move(o.im);
+    };
+    return scene;
 }
 bool boxed(B b) noexcept {
     if (b.size() < 24 || !is(b.subspan(4), "jP  ") || !is(b.subspan(16), "ftyp"))
@@ -466,7 +478,11 @@ void page(B b, Output &o) {
 #include "brushes.inc"
 #include "bilevel.inc"
 #include "jbig2.inc"
+#include "legacy_scan.inc"
 bool read(B b, Output &o) {
+    if (be(b,0)==0x5380f634) {softimage(b,o);return true;}
+    if (is(b,"\033P") || (b[0]==144 && (b[1]==113 || (b[1]>=48 && b[1]<=59)))) {sixel(b,o);return true;}
+    if (wavefront(b)) {rla(b,o);return true;}
     if (b.size() >= 512 && be(b, 0) == 0xd0cf11e0 && be(b, 4) == 0xa1b11ae1) {
         FlashPix(b).decode(o);
         return true;

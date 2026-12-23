@@ -509,6 +509,9 @@ void validate_owned_state(const State& state,const fs::path& root){
     static_assert(cpv::registered_formats[190].extension==L".jps"&&cpv::registered_formats[193].extension==L".thm");
     static_assert(cpv::registered_formats[194].extension==L".tvg");
     static_assert(cpv::registered_formats[198].extension==L".cpt");
+    static_assert(cpv::registered_formats[200].extension==L".six");
+    if(state.version<Version{0,6,8,0})
+        for(std::size_t i=200;i<cpv::registered_formats.size();++i)expected.reset(i);
     if(state.version<Version{0,6,2,0})
         for(std::size_t i=198;i<cpv::registered_formats.size();++i)expected.reset(i);
     if(state.version<Version{0,5,9,0})

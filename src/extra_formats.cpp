@@ -631,10 +631,19 @@ void dds(B b, Output &o) {
     U masks[]{le(b, 100), le(b, 96), le(b, 92), (flags & 1) ? le(b, 104) : 0};
     // DDS arrays store complete mip chains consecutively per face.
     U count=std::max(1u,le(b,28));
+    U depth=std::max(1u,le(b,24));
+    check(depth<=65536);
     auto select=[&](auto bytes){
         if(o.mip==UINT32_MAX&&!o.face)return;
         check(count<=32);
         U mip=o.choose(w,h,count);
+        if (depth>1) {
+            check(o.face<texture::dim(depth,mip));
+            for (U i=0;i<mip;i++) offset+=bytes(i)*texture::dim(depth,i);
+            offset+=bytes(mip)*o.face;
+            w=texture::dim(w,mip);h=texture::dim(h,mip);
+            return;
+        }
         size_t chain=0;
         for(U j=0;j<count;j++){
             size_t n=bytes(j);
@@ -662,8 +671,15 @@ void dds(B b, Output &o) {
             auto dx = le(b, 128);
             offset += 20;
             snorm = dx == 81 || dx == 84;
-            check((le(b, 132) == 3 || !le(b, 132)) && (le(b, 144) & 7) != 2);
-            if (dx == 2)
+            check((le(b, 132) == 3 || le(b,132)==4 || !le(b, 132)) && (le(b, 144) & 7) != 2);
+            if (dx==6) codec={texture::RGB32F};
+            else if (dx==11) codec={texture::U16x4};
+            else if (dx==24) codec={texture::RGB10};
+            else if (dx==26) codec={texture::F11};
+            else if (dx==41) codec={texture::H32};
+            else if (dx==54) codec={texture::H16};
+            else if (dx==67) codec={texture::RGB9};
+            else if (dx == 2)
                 codec = {texture::F32};
             else if (dx == 10)
                 codec = {texture::F16};
@@ -755,7 +771,7 @@ void dds(B b, Output &o) {
             auto selected = texture::level(w, h, le(b, 28), o.edge);
             size_t pos = offset;
             for (U i = 0; i < selected; i++)
-                pos += codec.size(texture::dim(w, i), texture::dim(h, i));
+                pos += codec.size(texture::dim(w, i), texture::dim(h, i))*texture::dim(depth,i);
             if (pos + codec.size(texture::dim(w, selected), texture::dim(h, selected)) <= o.length(b)) {
                 offset = pos;
                 mip = selected;
@@ -1178,14 +1194,15 @@ Image decode_pdf_jbig2(B b, unsigned width, unsigned height, unsigned edge) {
     check(scene.pages == 1 && scene.info.width == width && scene.info.height == height);
     return scene.draw(0,edge);
 }
-bool collection_signature(B b) noexcept {return (b.size()>=6&&is(b,"BPG\373")&&(b[5]&1))||texture::indexed(b)||is(b,"\227JB2\r\n\032\n")||legacy::brushSignature(b);}
-Scene parse_collection(B b) {if(is(b,"BPG\373"))return legacy::bpgSequence(b);if(texture::indexed(b))return texture::pages(b);return is(b,"\227JB2\r\n\032\n")?legacy::jb2::document(b):legacy::brushes(b);}
+bool collection_signature(B b) noexcept {return is(b,"PCD_OPA")||(b.size()>=6&&is(b,"BPG\373")&&(b[5]&1))||texture::indexed(b)||is(b,"\227JB2\r\n\032\n")||legacy::brushSignature(b);}
+Scene parse_collection(B b) {if(is(b,"PCD_OPA"))return legacy::contactSheet(b);if(is(b,"BPG\373"))return legacy::bpgSequence(b);if(texture::indexed(b))return texture::pages(b);return is(b,"\227JB2\r\n\032\n")?legacy::jb2::document(b):legacy::brushes(b);}
 ExtraImageInfo texture_thumbnail(TextureStream source, unsigned edge, Image &image) {
     check(source.length >= 4096 && source.length <= UINT32_MAX && edge && edge <= 1024);
     std::array<byte, 4096> header;
     source.read(source.context, 0, header);
     Output o{{}, {}, true, edge, &source};
-    if(is(B(header).subspan(2048),"PCD_IPI"))legacy::pcd(header,o);
+    if(is(header,"PCD_OPA")||is(B(header).subspan(2048),"PCD_IPI"))legacy::pcd(header,o);
+    else if (is(header,"sB") && le(header,4,2)==77 && header[20])texture::basis(header,o);
     else if (is(header, "DDS "))
         dds(header, o);
     else if (is(header, "BLP1") || is(header, "BLP2"))

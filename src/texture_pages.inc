@@ -15,11 +15,12 @@ Scene pages(B b){
     };
     Output info{{},{},false,0};
     decode(info);
-    U levels=1,faces=1;
+    U levels=1,faces=1,depth=1;
     auto name=info.info.format;
     if(direct){
-        if(le(b,24)<=1){
-            levels=std::max(1u,le(b,28));
+        levels=std::max(1u,le(b,28));
+        depth=std::max(1u,le(b,24));
+        if(depth==1){
             if((le(b,80)&4)&&le(b,84)==0x30315844){
                 faces=std::max(1u,le(b,140));
                 check(faces<=4096);
@@ -35,13 +36,17 @@ Scene pages(B b){
         levels=std::max(1u,field(base+12));
         U layers=std::max(1u,field(base+4)),sides=std::max(1u,field(base+8));
         check(layers<=4096&&(sides==1||sides==6));
-        if(field(base)<=1)faces=layers*sides;
+        depth=std::max(1u,field(base));
+        faces=layers*sides;
     }else if(name=="PVR"){
-        if(le(b,32)==1&&(le(b,12)||le(b,8)<270)){
+        if(le(b,12)||le(b,8)<270){
+            depth=le(b,32);
             levels=le(b,44);
             check(le(b,36)<=4096&&le(b,40)<=6);
             faces=le(b,36)*le(b,40);
         }
+    }else if(name=="ASTC"){
+        depth=le(b,13,3);
     }else if(name=="Basis"){
         U count=le(b,14,3);check(count<=65536);
         auto list=slice(b,le(b,65),23*count);
@@ -54,6 +59,7 @@ Scene pages(B b){
         levels=blpLevels(b,b[3]=='2'?20:28,b.size());
     }else if(name=="VTF"){
         levels=b[56];faces=le(b,24,2);
+        if(le(b,8)>=2)depth=std::max(1u,le(b,63,2));
         if(le(b,20)&0x400){
             U sides=le(b,8)<5&&le(b,26,2)!=65535?7:6;
             if(levels==1 && le(b,12)<=b.size()) {
@@ -67,10 +73,28 @@ Scene pages(B b){
     Scene s{info.info};
     s.textureLevels=levels;
     s.pages=levels*faces;
-    s.draw=[decode,levels,faces](U page,U edge){
+    // A volume loses slices at every smaller mip. Number the physical
+    // planes of each level consecutively, without inventing empty faces.
+    if(depth>1) {
+        check(depth<=65536);
+        s.pages=0;
+        for(U i=0;i<levels;i++) {
+            U n=dim(depth,i);
+            check(faces<=(65536-s.pages)/n);
+            s.pages+=faces*n;
+        }
+    }
+    s.draw=[decode,levels,faces,depth,total=s.pages](U page,U edge){
         Output out{{},{},true,edge};
-        check(page<faces*levels);
-        if(page){
+        check(page<total);
+        if(page && depth>1) {
+            out.mip=0;
+            while(page>=faces*dim(depth,out.mip)) {
+                page-=faces*dim(depth,out.mip);
+                ++out.mip;
+            }
+            out.face=page;
+        } else if(page){
             out.face=page/levels;
             out.mip=page%levels;
         }

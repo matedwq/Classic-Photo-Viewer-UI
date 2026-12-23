@@ -55,6 +55,70 @@ V package(const std::vector<std::pair<std::string, V>> &files) {
     put(b, end + 16, start);
     return b;
 }
+void stage14_checks() {
+    const V bw{0,0,0,255,255,255,255,255};
+    const V red{0,0,255,255,0,0,255,255};
+    expect(text("\033Pq\"1;1;2;1#4;2;100;0;0!2@\033\\"),red);
+    expect(text("\033P0;1q\"1;1;2;1#1;1;120;50;100@$?#1@\033\\"),red);
+    V pic(104);
+    put(pic,0,0x34f68053);
+    put(pic,88,0x54434950);
+    pic[93]=2;pic[95]=1;
+    pic.insert(pic.end(),{1,8,2,224,0,8,1,16,128,0,2,255,0,0,2,255});
+    expect(pic,red);
+    V rla(744);
+    rla[3]=rla[11]=1;rla[21]=3;rla[26]=255;rla[27]=254;rla[659]=8;
+    rla[742]=2;rla[743]=232;
+    rla.insert(rla.end(),{0,2,1,255,0,2,1,0,0,2,1,0});
+    expect(rla,red);
+    rla[400]='R';rla[401]='P';rla[402]='F';
+    expect(rla,red);
+    pic.pop_back();rla.pop_back();
+    for (auto &bad:{pic,rla,text("\033Pq!65537~\033\\")}) {
+        try {(void)cpv::decode_image(bad);}
+        catch(const std::runtime_error&){continue;}
+        throw std::runtime_error("Malformed scan accepted");
+    }
+    V wpg{255,87,80,67,16,0,0,0,1,22,1,0,0,0,0,0,15,6,1,0,2,0,1,0,
+           14,7,1,0,2,0,255,0,0,1,2,1,1,2,4,0,0,1,0,7,8,0,0,0,0,2,0,1,0,16,0};
+    expect(wpg,red);
+    V sheet(5*2048+2*192*128*3/2);
+    auto sig=text("PCD_OPA");
+    std::copy(sig.begin(),sig.end(),sheet.begin());
+    sheet[11]=2;sheet[5*2048+192*128*3/2]=255;
+    auto contact=cpv::parse_scene(sheet);
+    if (contact.pages!=2 || contact.draw(0,0).pixels==contact.draw(1,0).pixels)
+        throw std::runtime_error("Photo CD index");
+    // Two 2x1 scalar slices followed by a one-pixel mip.
+    V dds(128);
+    put(dds,0,0x20534444);put(dds,4,124);put(dds,12,1);put(dds,16,2);
+    put(dds,24,2);put(dds,28,2);put(dds,76,32);put(dds,80,0x20000);put(dds,92,255);put(dds,88,8);
+    dds.insert(dds.end(),{0,255,64,128,191});
+    expect(dds,bw);
+    auto stack=cpv::parse_scene(dds);
+    if (stack.pages!=3 || stack.draw(1,0).pixels[0]!=64 || stack.draw(2,0).pixels[0]!=191)
+        throw std::runtime_error("DDS depth levels");
+    V astc{19,171,161,92,3,3,3,2,0,0,1,0,0,4,0,0};
+    for (int i=0;i<2;i++) {
+        astc.insert(astc.end(),{252,253,255,255,255,255,255,255,255,255,0,0,0,0,255,255});
+        if (i) astc[astc.size()-7]=0;
+    }
+    expect(astc,red);
+    auto volume=cpv::parse_scene(astc);
+    if (volume.pages!=4 || volume.draw(2,0).pixels!=red || volume.draw(3,0).pixels[2])
+        throw std::runtime_error("ASTC slab");
+    auto nrrd=text("NRRD0005\ntype: uchar\ndimension: 3\nsizes: 2 1 3\nkinds: domain domain RGB-color\nencoding: raw\n\n");
+    nrrd.insert(nrrd.end(),{255,255,0,0,0,0});
+    expect(nrrd,red);
+    expect(text("NRRD0005\ntype: uint64\ndimension: 2\nsizes: 2 1\nencoding: ascii\n\n0 18446744073709551615"),bw);
+    expect(text("NRRD0005\ntype: short\ndimension: 3\nsizes: 2 2 1\nkinds: complex domain domain\nencoding: ascii\n\n0 0 3 4"),bw);
+    V mrc(1024);
+    put(mrc,0,1);put(mrc,4,2);put(mrc,8,1);put(mrc,64,2);put(mrc,68,1);put(mrc,72,3);
+    put(mrc,152,0x444f4d49);put(mrc,208,0x2050414d);
+    mrc.insert(mrc.end(),{0,255});
+    expect(mrc,bw);
+}
+
 void specialist_checks() {
     const V bw{0,0,0,255,255,255,255,255};
     V xv=text("P7 332\n#END_OF_COMMENTS\n2 1 255\n");
@@ -169,6 +233,33 @@ void scientific_checks() {
     element(40, 0x1051, text("10"));
     element(0x7fe0, 0x10, {6, 0, 250, 15});
     expect(dicom, bw);
+    // Encapsulated uncompressed frames, empty BOT and 64-bit extended offsets.
+    dicom.resize(132);
+    auto vr=[&](unsigned group,unsigned tag,const char *kind,V data,bool wide=false){
+        unsigned at=unsigned(dicom.size());
+        element(group,tag,{});
+        dicom[at+4]=std::uint8_t(kind[0]);dicom[at+5]=std::uint8_t(kind[1]);
+        if (wide) {
+            dicom.resize(at+12);
+            put(dicom,at+8,unsigned(data.size()));
+        } else dicom[at+6]=std::uint8_t(data.size());
+        dicom.insert(dicom.end(),data.begin(),data.end());
+    };
+    auto uid=text("1.2.840.10008.1.2.1.98");
+    if (uid.size()&1) uid.push_back(0);
+    vr(2,16,"UI",uid);
+    vr(40,4,"CS",text("MONOCHROME2 "));
+    vr(40,8,"IS",text("2 "));
+    vr(40,16,"US",{1,0});vr(40,17,"US",{2,0});vr(40,256,"US",{8,0});
+    V offsets(16);put(offsets,8,10);
+    vr(0x7fe0,1,"OV",offsets,true);
+    vr(0x7fe0,16,"OB",{},true);
+    put(dicom,unsigned(dicom.size()-4),0xffffffff);
+    element(65534,0xe000,{});element(65534,0xe000,{0,255});element(65534,0xe000,{255,0});
+    element(65534,0xe0dd,{});
+    expect(dicom,bw);
+    auto frames=cpv::parse_scene(dicom);
+    if(frames.pages!=2 || frames.draw(1,0).pixels[0]!=255)throw std::runtime_error("DICOM extended offsets");
     V fits;
     auto unit = [&](std::initializer_list<const char *> cards) {
         for (auto c : cards) {
@@ -890,6 +981,7 @@ void texture_checks() {
 }
 } // namespace
 int main() {
+    stage14_checks();
     specialist_checks();
     scientific_checks();
     viewport_checks();

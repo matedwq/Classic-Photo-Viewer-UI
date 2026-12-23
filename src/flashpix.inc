@@ -129,7 +129,7 @@ struct FlashPix {
             return;
         U w = le(header, 32), h = le(header, 36), n = le(header, 40), tw = le(header, 44), th = le(header, 48),
           c = le(header, 52);
-        check(tw && th && tw <= 1024 && th <= 1024 && c && c <= 4 && n <= 65536 && le(header, 60) == 16);
+        check(tw && th && tw <= 65536 && th <= 65536 && c && c <= 4 && n <= 65536 && le(header, 60) == 16);
         U nx = (w + tw - 1) / tw;
         check(n == nx * ((h + th - 1) / th) && size_t(n) * tw * th <= 96u * 1024 * 1024);
         auto records = slice(header, 28ull + le(header, 56), size_t(n) * 16);
@@ -141,14 +141,23 @@ struct FlashPix {
         for (U i = 0; i < n; ++i) {
             auto rec = records.subspan(16 * i, 16);
             U type = le(rec, 8);
-            auto tileBytes = slice(data, 28ull + le(rec, 0), le(rec, 4));
+            // A zero length is emitted by some writers for a final JPEG
+            // tile. Bound it by the next offset or by the stream end.
+            size_t start=28ull+le(rec,0), len=le(rec,4);
+            if (type==2 && !len) {
+                size_t end=i+1<n?28ull+le(records,(i+1)*16):data.size();
+                check(start<end && end<=data.size());
+                len=end-start;
+            }
+            auto tileBytes=type==1?B{}:slice(data,start,len);
             work += tileBytes.size();
             check(work <= 256u * 1024 * 1024);
             U ox = i % nx * tw, oy = i / nx * th;
             Image tile;
             if (type == 2) {
-                check(!contents.empty() && tileBytes.size() >= 4 && be(tileBytes, 0, 2) == 0xffd8);
-                if (property.empty()) {
+                check(tileBytes.size() >= 4 && be(tileBytes, 0, 2) == 0xffd8);
+                if (property.empty() && rec[15]) {
+                    check(!contents.empty());
                     property = stream(contents);
                     const size_t at = le(property, 44);
                     U entries = le(property, at + 4);
@@ -166,7 +175,7 @@ struct FlashPix {
                     }
                 }
                 B tables = tablesById[rec[15]];
-                check((!rec[15] || !tables.empty()) && le(rec, 4) <= 8u * 1024 * 1024 && tables.size() <= 65536);
+                check((!rec[15] || !tables.empty()) && len <= 8u * 1024 * 1024 && tables.size() <= 65536);
                 V jpeg{255, 216};
                 jpeg.insert(jpeg.end(), tables.begin(), tables.end());
                 jpeg.insert(jpeg.end(), tileBytes.begin() + 2, tileBytes.end());
@@ -184,19 +193,21 @@ struct FlashPix {
                 check(be(tileBytes,at+5,2)==th && be(tileBytes,at+7,2)==tw);
                 tile = decode_jpeg(jpeg);
                 check(tile.width == tw && tile.height == th);
-            } else
-                check(type == 1 || (type == 0 && tileBytes.size() == size_t(tw) * th * c));
+            } else {
+                check(type==1 || (type==0 && tileBytes.size()==size_t(tw)*th*c));
+            }
+            if (type==2) {
+                for (U y=0;y<std::min(th,h-oy);y++)
+                    std::memcpy(o.im.pixels.data()+4*(size_t(oy+y)*w+ox),
+                                tile.pixels.data()+size_t(y)*tw*4,4*std::min(tw,w-ox));
+                continue;
+            }
             for (U y = 0; y < std::min(th, h - oy); y++)
                 for (U x = 0; x < std::min(tw, w - ox); x++) {
                     U at = y * tw + x;
-                    P col;
-                    if (type == 2)
-                        std::memcpy(col.data(), tile.pixels.data() + at * 4, 4);
-                    else {
-                        auto v = type == 1 ? rec.data() + 12 : tileBytes.data() + at * c;
-                        col = {c >= 3 ? v[2] : v[0], c >= 3 ? v[1] : v[0], v[0],
-                               (c == 2 || c == 4) ? v[c - 1] : byte(255)};
-                    }
+                    auto v = type == 1 ? rec.data() + 12 : tileBytes.data() + at * c;
+                    P col{c >= 3 ? v[2] : v[0], c >= 3 ? v[1] : v[0], v[0],
+                          (c == 2 || c == 4) ? v[c - 1] : byte(255)};
                     o.put(size_t(oy + y) * w + ox + x, col);
                 }
         }

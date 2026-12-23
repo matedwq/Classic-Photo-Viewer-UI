@@ -18,6 +18,7 @@ void pict(B b, Output &o) {
     int w=int16_t(be(b,8,2))-left,h=int16_t(be(b,6,2))-top;
     int px=0,py=0,tx=0,ty=0,pen=1,font=12;
     std::string ink="#000000",paper="#ffffff",shapes,polygon;
+    int arc[4]{};
     std::array<std::string,3> bounds;
     auto style=[&](U mode){
         if(!mode)return " fill='none' stroke='"+ink+"' stroke-width='"+num(pen)+"'/>";
@@ -38,8 +39,40 @@ void pict(B b, Output &o) {
             return;
         }
         check(shapes.size()<=4u<<20);
-        if (code==0x1a || code==0x1b) {
-            auto &c=code==0x1a?ink:paper;
+        if (code>=0xa2 && code<=0xaf) {r.take(r.word());continue;}
+        if (code>=0xb0 && code<=0xcf) continue;
+        if (code>=0xd0 && code<=0xfe) {r.take(r.word(4));continue;}
+        if ((code>=0x24 && code<=0x27) || code==0x2f ||
+            (code>=0x92 && code<=0x97) || (code>=0x9c && code<=0x9f)) {
+            r.take(r.word());
+            continue;
+        }
+        if (code>=0x35 && code<0x80 && (code&7)>4) {
+            if (!(code&8)) {if (code>=0x70) region(); else r.take(8);}
+            if (code>=0x60 && code<0x70) r.take(4);
+            continue;
+        }
+        if (code>=0x88 && code<=0x8f) continue;
+        if (code>=0x12 && code<=0x14) {
+            U type=r.word();
+            r.take(8);
+            if (type==0) continue;
+            if (type==1) {
+                // Indexed PixPat. A solid ink is used for the vector preview.
+                U pitch=r.word()&16383;
+                auto map=r.take(44);
+                int lines=int16_t(be(map,4,2))-int16_t(be(map,0,2));
+                check(lines>0 && lines<=8192 && pitch);
+                r.take(6);
+                r.take(8*(1+r.word()));
+                for (int i=0;i<lines;i++)
+                    r.take(pitch<8 || be(map,10,2)==1 ? pitch : r.word(pitch>250?2:1));
+                continue;
+            }
+            check(type==2);
+        }
+        if (code==0x1a || code==0x1b || (code>=0x12 && code<=0x14)) {
+            auto &c=code==0x1b || code==0x12 ? paper : ink;
             constexpr char digits[]="0123456789abcdef";
             for (U k=0;k<3;++k) {
                 U v=r.word()>>8;
@@ -106,7 +139,24 @@ void pict(B b, Output &o) {
             continue;
         }
         if(code==0x2c || code==0x2e) {r.take(r.word());continue;}
-        if(code>=0x60 && code<0x70) {r.take(code&8?4:12);continue;}
+        if(code>=0x60 && code<0x70) {
+            if (!(code&8)) {
+                for (int &value:arc) value=coord();
+            }
+            int a=coord(), delta=coord(), rx=(arc[3]-arc[1])/2, ry=(arc[2]-arc[0])/2;
+            if (rx<=0 || ry<=0 || !delta) continue;
+            int cx=arc[1]+rx, cy=arc[0]+ry;
+            auto polar=[&](int angle){
+                double t=angle*0.017453292519943295;
+                return num(cx+int(std::lround(rx*std::sin(t))))+" "+num(cy-int(std::lround(ry*std::cos(t))));
+            };
+            if (std::abs(delta)>=360)
+                shapes+="<ellipse cx='"+num(cx)+"' cy='"+num(cy)+"' rx='"+num(rx)+"' ry='"+num(ry)+"'"+style(code&7);
+            else
+                shapes+="<path d='M"+polar(a)+"A"+num(rx)+" "+num(ry)+" 0 "+num(std::abs(delta)>180)+" "+
+                    num(delta>0)+" "+polar(a+delta)+((code&7)?"L"+num(cx)+" "+num(cy)+"Z":"")+"'"+style(code&7);
+            continue;
+        }
         if (code == 0x8200) {
             auto qt = r.take(r.word(4));
             // ImageDescription follows a variable-length matte and mask.

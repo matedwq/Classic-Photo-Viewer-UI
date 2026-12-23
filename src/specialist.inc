@@ -117,13 +117,49 @@ void wpg(B b,Output &o) {
     };
     B data;
     U w=0,h=0,bits=0;
+    // WPG 1 graphics are expressed in bottom-up page units. Build only
+    // numeric geometry and palette colors, never embed document markup.
+    U pageW=0,pageH=0,pen=1;
+    std::string shapes,stroke="#000000",fill="none";
+    auto rgb=[&](U i){
+        auto v=colors[i];
+        std::string s="#000000";
+        for (U j=0;j<6;j++)
+            s[j+1]="0123456789abcdef"[(v[2-j/2]>>(j%2?0:4))&15];
+        return s;
+    };
     bool compressed=true;
     for(U count=0;r.left()&&count<65536;count++){
         if(v2)r.take(1);
         auto tag=r.word(1);
         if(v2)number();
         B rec=r.take(number());
-        if(tag==(v2?12u:14u)){
+        if (!v2 && tag==15 && rec.size()>=6) {
+            pageW=le(rec,2,2);pageH=le(rec,4,2);
+        } else if (!v2 && tag==1 && rec.size()>=2) {
+            fill=rec[0]?rgb(rec[1]):"none";
+        } else if (!v2 && tag==2 && rec.size()>=4) {
+            stroke=rec[0]?rgb(rec[1]):"none";
+            pen=std::max(1u,le(rec,2,2));
+        } else if (!v2 && pageW && pageH && tag>=5 && tag<=9) {
+            check(shapes.size()<=4u<<20);
+            auto pt=[&](U i){return int(int16_t(le(rec,2*i,2)));};
+            auto n=[](int v){return std::to_string(v);};
+            if (tag==7)
+                shapes+="<rect x='"+n(pt(0))+"' y='"+n(int(pageH)-pt(1)-pt(3))+"' width='"+n(pt(2))+"' height='"+n(pt(3))+"'";
+            else if (tag==9)
+                shapes+="<ellipse cx='"+n(pt(0))+"' cy='"+n(int(pageH)-pt(1))+"' rx='"+n(pt(2))+"' ry='"+n(pt(3))+"'";
+            else {
+                U countPoints=tag==5?2:le(rec,0,2);
+                shapes+=tag==8?"<polygon points='":"<polyline points='";
+                for (U i=0;i<countPoints;i++) {
+                    U j=2*i+U(tag!=5);
+                    shapes+=n(pt(j))+","+n(int(pageH)-pt(j+1))+" ";
+                }
+                shapes+="'";
+            }
+            shapes+=" fill='"+(tag<=6?"none":fill)+"' stroke='"+stroke+"' stroke-width='"+n(int(pen))+"'/>";
+        } else if(tag==(v2?12u:14u)){
             U first=le(rec,0,2),end=le(rec,2,2),step=v2?4:3;
             check(first<end&&end<=256&&size_t(end-first)*step<=rec.size()-4);
             for(U k=first;k<end;k++){
@@ -145,6 +181,15 @@ void wpg(B b,Output &o) {
             data=slice(rec,v2?6:10,rec.size()-(v2?6:10));
             if(!v2||depth==24)break;
         }
+    }
+    if (data.empty() && !shapes.empty()) {
+        U side=std::max(pageW,pageH),limit=std::min(4096u,side);
+        w=std::max(1u,pageW*limit/side); h=std::max(1u,pageH*limit/side);
+        if (!o.init("WPG",w,h)) return;
+        auto svg="<svg width='"+std::to_string(w)+"' height='"+std::to_string(h)+"' viewBox='0 0 "+
+            std::to_string(pageW)+" "+std::to_string(pageH)+"'>"+shapes+"</svg>";
+        read_svg(B(reinterpret_cast<const byte*>(svg.data()),svg.size()),&o.im,o.edge);
+        return;
     }
     check(!data.empty());
     if(!o.init("WPG",w,h))return;

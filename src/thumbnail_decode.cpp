@@ -1124,8 +1124,8 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
         try{
             Source::read(&src,0,b);
             signature=b;
-            if(starts(b,{255,255,255,255,255,255,255,255})||starts(b,{'D','D','S',' '})||starts(b,{0xab,'K','T','X',' '})||
-               starts(b,{'P','V','R',3})||starts(b,{'V','T','F',0})||starts(b,{'B','L','P'})){
+            if(starts(b,{255,255,255,255,255,255,255,255})||starts(b,{'P','C','D','_','O','P','A'})||starts(b,{'D','D','S',' '})||starts(b,{0xab,'K','T','X',' '})||
+               starts(b,{'s','B'})||starts(b,{'P','V','R',3})||starts(b,{'V','T','F',0})||starts(b,{'B','L','P'})){
                 Image image;
                 auto d=texture_thumbnail({length,&src,Source::read},std::min(edge,limits.output_edge),image);
                 ThumbnailDecodeInfo info;

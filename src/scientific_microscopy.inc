@@ -48,6 +48,13 @@ Scene czi(TiffInput input) {
                 else if (type == 2 || type == 13) {
                     p.kind = Kind::floating;
                     p.bytes = type == 2 ? 4 : 8;
+                } else if (type==8 || type==10) {
+                    // Bgr96Float or Gray64ComplexFloat.
+                    p.kind=Kind::floating;
+                    p.bytes=4;p.bgr=type==8;p.complex=type==10;
+                    p.channels=p.complex?2:3;
+                } else if (type==12) {
+                    p.bytes=4;
                 } else if (type == 3 || type == 4 || type == 9) {
                     p.channels = type == 9 ? 4 : 3;
                     p.bytes = type == 4 ? 2 : 1;
