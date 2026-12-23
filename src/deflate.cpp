@@ -88,7 +88,7 @@ void update_adler(View v,unsigned& a,unsigned& b){
         if(!decode_policy.scalar&&chunk.size()>=16){
 #if defined(CPV_ARM64)
 #include "arch/arm64/adler.inc"
-#else
+#elif !defined(CPV_ICON_HOST)
 #include "arch/amd64/adler.inc"
 #endif
         }

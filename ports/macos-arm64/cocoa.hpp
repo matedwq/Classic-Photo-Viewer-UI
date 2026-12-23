@@ -14,6 +14,15 @@
 namespace cpv::mac {
 template<class R=void,class... A>
 inline R send(id receiver,const char* selector,A... args){
+#if defined(CPV_MAC_TEST_HOST) && defined(__x86_64__)
+    // The Intel CI host uses hidden structure returns for large structs.
+    if constexpr(std::is_same_v<R,CGRect>){
+        CGRect out{};
+        using Indirect=void(*)(CGRect*,id,SEL,A...);
+        reinterpret_cast<Indirect>(objc_msgSend_stret)(&out,receiver,sel_registerName(selector),args...);
+        return out;
+    }
+#endif
     using Method=R(*)(id,SEL,A...);
     return reinterpret_cast<Method>(objc_msgSend)(receiver,sel_registerName(selector),args...);
 }

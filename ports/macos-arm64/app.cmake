@@ -12,7 +12,7 @@ if(NOT n EQUAL 208)
 endif()
 # Only this host-side icon generator runs during cross compilation.
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Viewer.icns"
-  COMMAND xcrun clang++ -std=c++23 -O2 -ffp-contract=off -I src "${mac}/icon.cpp"
+  COMMAND xcrun clang++ -DCPV_ICON_HOST -std=c++23 -O2 -ffp-contract=off -I src "${mac}/icon.cpp"
     src/app_icon.cpp src/ui_vector.cpp src/png.cpp src/deflate.cpp -o "${CMAKE_CURRENT_BINARY_DIR}/icon-tool"
   COMMAND "${CMAKE_CURRENT_BINARY_DIR}/icon-tool" "${CMAKE_CURRENT_BINARY_DIR}/Viewer.icns"
   DEPENDS "${mac}/icon.cpp" src/app_icon.cpp src/app_icon_mesh.hpp src/icon_encode.hpp src/ui_vector.cpp src/png.cpp src/deflate.cpp
@@ -26,5 +26,5 @@ target_link_libraries(ClassicPhotoThumbnail PRIVATE cpv_thumbnail_core "-framewo
 set_target_properties(ClassicPhotoThumbnail PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${ext}/MacOS")
 add_executable(ClassicPhotoViewer MACOSX_BUNDLE "${mac}/main.cpp" "${CMAKE_CURRENT_BINARY_DIR}/Viewer.icns")
 set_target_properties(ClassicPhotoViewer PROPERTIES MACOSX_BUNDLE_INFO_PLIST "${mac}/Info.plist.in")
-target_link_libraries(ClassicPhotoViewer PRIVATE cpv_benchmark cpv_diagnostic "-framework AppKit" "-framework Foundation" "-framework CoreGraphics" "-framework QuartzCore" objc)
+target_link_libraries(ClassicPhotoViewer PRIVATE cpv_benchmark cpv_diagnostic "-framework CoreFoundation" "-framework AppKit" "-framework Foundation" "-framework CoreGraphics" "-framework QuartzCore" objc)
 add_dependencies(ClassicPhotoViewer ClassicPhotoThumbnail)

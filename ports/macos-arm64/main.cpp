@@ -5,7 +5,8 @@
 #include "image_properties.hpp"
 #include "pixel_ops.hpp"
 #include "zoom_model.hpp"
-#include "viewport.hpp"
+#include "detail.hpp"
+#include <CoreFoundation/CoreFoundation.h>
 #include "benchmark.hpp"
 #include "version.hpp"
 #include <chrono>
@@ -24,7 +25,7 @@ enum Action:long {Open=1,Previous,Next,ZoomOut,ZoomIn,Fit,Actual,Left,Right,Full
 struct Frame{
     Picture image;
     unsigned width{},height{},page{},pages{},delay{};
-    bool animated{},vector{},hdr{};
+    bool animated{},refinable{},hdr{};
     std::string title;
 };
 struct State{
@@ -40,8 +41,9 @@ struct State{
     std::atomic_uint64_t request{},revision{};
     bool playing=true,busy=false,advancing=false,rendering=false;
     Clock::time_point deadline{},refine{};
-    Picture detail;
-    CGRect clip{};
+    struct Patch{Picture pixels;CGRect clip;};
+    std::vector<Patch> detail;
+    std::stop_source refinement;
     id report{},text{},score{},threads{},mode{},isa{},format{},tasks{},saveAs{};
     bool running=false;
     std::stop_source cancel;
@@ -66,7 +68,7 @@ void schedule(){
     if(!s.media||s.busy)return;
     auto due=Clock::time_point::max();
     if(s.front.animated&&s.playing&&!s.advancing)due=s.deadline;
-    if(s.front.vector&&!s.rendering)due=std::min(due,s.refine);
+    if(s.front.refinable&&!s.rendering)due=std::min(due,s.refine);
     if(due==Clock::time_point::max())return;
     double seconds=std::max(.001,std::chrono::duration<double>(due-Clock::now()).count());
     s.timer=send<id>(type("NSTimer"),"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:",
@@ -74,7 +76,7 @@ void schedule(){
 }
 void invalidate(){
     auto& s=ui();
-    ++s.revision;s.detail.reset();s.refine=Clock::now()+70ms;
+    ++s.revision;s.refinement.request_stop();s.detail.clear();s.refine=Clock::now()+70ms;
     redraw();schedule();
 }
 double density(){return std::max(1.,send<double>(ui().window,"backingScaleFactor"));}
@@ -114,10 +116,10 @@ void draw(id,SEL,CGRect){
     if(s.turns%2)std::swap(w,h);
     CGContextDrawImage(ctx,CGRectMake(-w/2,-h/2,w,h),s.front.image.get());
     CGContextRestoreGState(ctx);
-    if(s.detail){
+    for(const auto& patch:s.detail){
         CGContextSetRGBFillColor(ctx,1,1,1,1);
-        CGContextFillRect(ctx,s.clip);
-        CGContextDrawImage(ctx,s.clip,s.detail.get());
+        CGContextFillRect(ctx,patch.clip);
+        CGContextDrawImage(ctx,patch.clip,patch.pixels.get());
     }
 }
 Picture raster(Image im){
@@ -128,11 +130,17 @@ Frame prepare(Media& m){
     const auto& im=m.frame();
     Frame f;
     f.width=im.width;f.height=im.height;f.page=m.page;f.pages=m.pages;
-    f.vector=bool(m.vector);
+    f.refinable=bool(m.vector);
+    if(m.preview&&!m.directories.empty()){
+        const auto& level=m.directories.at(m.page).full;
+        f.width=level.width;f.height=level.height;
+        if(level.orientation>=5)std::swap(f.width,f.height);
+        f.refinable=true;
+    }
     f.title=m.path.filename().string();
     if(m.pages>1)f.title+="   "+std::to_string(m.page+1)+" / "+std::to_string(m.pages);
     if(m.partial)f.title+=" [Partial]";
-    if(m.preview)f.title+=" [Preview]";
+    if(m.preview&&!f.refinable)f.title+=" [Preview]";
     if(m.animation){
         f.animated=!m.animation->finished();
         f.delay=std::max(10u,m.animation->delay_ms());
@@ -166,7 +174,7 @@ void open_file(fs::path path,int step=0,int pageStep=0){
     const auto page=std::clamp(int(s.front.page)+pageStep,0,int(std::max(s.front.pages,1u))-1);
     const auto screen=send<id>(s.window,"screen");
     const bool edr=screen&&send<double>(screen,"maximumPotentialExtendedDynamicRangeColorComponentValue")>1.;
-    s.busy=true;s.advancing=false;status("Opening…");++s.revision;
+    s.busy=true;s.advancing=false;status("Opening…");++s.revision;s.refinement.request_stop();
     post(s.worker,[path=std::move(path),step,pageStep,page,edr,ticket,old=s.media]()mutable{
         try{
             if(step)path=adjacent(path,step);
@@ -191,22 +199,26 @@ void open_file(fs::path path,int step=0,int pageStep=0){
 void refine(){
     auto& s=ui();
     s.refine=Clock::time_point::max();
-    if(!s.media||!s.front.vector||s.turns)return;
+    if(!s.media||!s.front.refinable)return;
     Geometry g;
-    auto r=g.image;
-    int left=std::max(0,r.left),top=std::max(0,r.top);
-    int width=std::min(g.w,r.right)-left,height=std::min(g.h,r.bottom)-top;
-    if(width<=0||height<=0||std::uint64_t(width)*height>16ull*1024*1024)return;
-    SvgViewport v{unsigned(r.right-r.left),unsigned(r.bottom-r.top),unsigned(left-r.left),unsigned(top-r.top),
-        unsigned(width),unsigned(height)};
-    auto clip=CGRectMake(left/g.scale,(g.h-top-height)/g.scale,width/g.scale,height/g.scale);
+    auto tiles=regions(g.image,g.w,g.h,s.turns);
+    if(tiles.empty())return;
     s.rendering=true;
-    post(s.worker,[m=s.media,rev=s.revision.load(),v,clip]{
-        Picture detail;
-        try{if(ui().revision==rev&&m->vector)detail=raster(viewport::vector_region(*m->vector,v,{}));}catch(...){}
-        main_thread([detail=std::move(detail),clip,rev]{
+    s.refinement=std::stop_source{};
+    post(s.worker,[m=s.media,rev=s.revision.load(),g,tiles=std::move(tiles),stop=s.refinement.get_token()]{
+        std::vector<State::Patch> detail;
+        try{
+            for(auto& t:tiles){
+                auto im=detail_region(*m,t,stop);
+                if(stop.stop_requested())break;
+                double left=g.image.left+int(t.x),top=g.image.top+int(t.y);
+                auto clip=CGRectMake(left/g.scale,(g.h-top-t.h)/g.scale,t.w/g.scale,t.h/g.scale);
+                detail.push_back({raster(std::move(im)),clip});
+            }
+        }catch(...){detail.clear();}
+        main_thread([detail=std::move(detail),rev]()mutable{
             auto& s=ui();s.rendering=false;schedule();
-            if(rev==s.revision&&detail){s.clip=clip;s.detail=detail;redraw();}
+            if(rev==s.revision&&!detail.empty()){s.detail=std::move(detail);redraw();}
         });
     });
 }
@@ -476,7 +488,14 @@ void menus(){
 BOOL receive_file(id,SEL,id,id path){
     open_file(utf8(path));return true;
 }
-void resize(id,SEL,id){invalidate();}
+void resize(id,SEL,id){
+    auto& s=ui();
+    if(s.status){
+        auto bounds=send<CGRect>(s.view,"bounds");
+        send(s.status,"setFrameSize:",CGSizeMake(std::max(0.,(bounds.size.width-536.)*.5),20));
+    }
+    invalidate();
+}
 BOOL yes(id,SEL){return true;}
 BOOL close_last(id,SEL,id){return true;}
 unsigned long dragging(id,SEL,id){return 1;}
@@ -525,7 +544,7 @@ void build(){
     send(root,"addSubview:",s.view);
     button(root,"Open…",Open,CGRectMake(8,8,82,31));
     s.status=label(root,CGRectMake(94,14,238,20));
-    send(s.status,"setAutoresizingMask:",2ul);
+    send(s.status,"setAutoresizingMask:",0ul);
     status("Open or drop a photo");
     for(auto [x,title,action]:std::initializer_list<std::tuple<int,const char*,long>>{
         {336,"−",ZoomOut},{385,"Fit",Fit},{434,"+",ZoomIn},{490,"◀",Previous},{539,"▶",Next},
@@ -553,6 +572,24 @@ int main(int argc,char** argv)try{
         show(std::move(f),true);
         auto t=thumbnail(m->path,256);
         zoom(1.5);send(s.view,"display");
+        if(s.front.refinable){
+            for(unsigned turns:{0u,1u,2u,3u}){
+                s.turns=turns;invalidate();
+                auto end=Clock::now()+10s;
+                while(s.detail.empty()&&Clock::now()<end)
+                    CFRunLoopRunInMode(kCFRunLoopDefaultMode,.01,true);
+                if(s.detail.empty())return 4;
+                Geometry g;
+                auto tiles=regions(g.image,g.w,g.h,s.turns);
+                if(tiles.size()!=s.detail.size())return 5;
+                for(size_t i=0;i<tiles.size();++i){
+                    auto p=s.detail[i].pixels.get();
+                    if(CGImageGetWidth(p)!=tiles[i].w||CGImageGetHeight(p)!=tiles[i].h)return 6;
+                }
+                send(s.view,"display");
+            }
+            std::cout<<"Verified four zoom orientations on the AppKit event loop\n";
+        }
         benchmark();
         if(!s.view||!s.report||!s.front.image||!s.status||!t.width||!t.height)return 3;
         std::cout<<"AppKit viewer "<<s.front.width<<"x"<<s.front.height<<", CPV-2, thumbnail "<<t.width<<"x"<<t.height<<"\n";

@@ -35,5 +35,24 @@ int main(int argc,char** argv){
     if(!provider)return 2;
     method(provider,"provideThumbnailForFileRequest:completionHandler:",provide,"v@:@@?");
     objc_registerClassPair(provider);
+    if(argc==3&&std::string_view(argv[1])=="--self-test"){
+        Pool pool;
+        // Exercise the real provider selector and Quick Look reply class.
+        auto request=objc_allocateClassPair(objc_getClass("NSObject"),"CPVTestRequest",0);
+        static id file;
+        file=send<id>(type("NSURL"),"fileURLWithPath:",string(argv[2]));
+        method(request,"fileURL",+[](id,SEL)->id{return file;},"@@:");
+        method(request,"scale",+[](id,SEL)->double{return 2.;},"d@:");
+        method(request,"maximumSize",+[](id,SEL)->CGSize{return CGSizeMake(128,128);},"{CGSize=dd}@:");
+        objc_registerClassPair(request);
+        __block int result=3;
+        Completion callback=^(id reply,id error){
+            result=reply&&!error&&send<BOOL>(reply,"isKindOfClass:",type("QLThumbnailReply"))?0:4;
+        };
+        auto instance=create("CPVThumbnailProvider"),sample=create("CPVTestRequest");
+        send(instance,"provideThumbnailForFileRequest:completionHandler:",sample,callback);
+        send(sample,"release");send(instance,"release");
+        return result;
+    }
     return NSExtensionMain(argc,argv);
 }

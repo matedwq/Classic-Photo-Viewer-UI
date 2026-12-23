@@ -21,7 +21,7 @@ inline bool has_transparency(const Image& image) noexcept{
     std::size_t n=image.pixels.size();
 #if defined(CPV_ARM64)
 #include "arch/arm64/alpha.inc"
-#else
+#elif !defined(CPV_ICON_HOST)
 #include "arch/amd64/alpha.inc"
 #endif
     for(std::size_t i=3;i<n;i+=4)if(p[i]!=255)return true;

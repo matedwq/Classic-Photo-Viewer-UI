@@ -12,10 +12,11 @@
 #include <limits>
 #include <bit>
 #include <thread>
-#if defined(CPV_ARM64)
 #if defined(__APPLE__)
 #include <sys/sysctl.h>
-#elif defined(_WIN32)
+#endif
+#if defined(CPV_ARM64)
+#if defined(_WIN32)
 #include <winreg.h>
 #endif
 #elif defined(_MSC_VER)

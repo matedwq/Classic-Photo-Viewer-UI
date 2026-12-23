@@ -4,7 +4,54 @@
 #include "benchmark_decode.hpp"
 #include <iostream>
 namespace fs=std::filesystem;
+#include "../ports/macos-arm64/detail.hpp"
+using Bytes=std::vector<std::uint8_t>;
+Bytes fixture(bool little){
+    Bytes b{static_cast<std::uint8_t>(little?'I':'M'),static_cast<std::uint8_t>(little?'I':'M')};
+    auto put=[&](std::uint64_t v,unsigned n){
+        for(unsigned i=0;i<n;++i)b.push_back(static_cast<std::uint8_t>(v>>(8*(little?i:n-1-i))));
+    };
+    put(43,2);put(8,2);put(0,2);put(16,8);put(9,8);
+    auto field=[&](unsigned tag,unsigned type,std::uint64_t v){
+        put(tag,2);put(type,2);put(1,8);
+        auto n=type==3?2u:type==4?4u:8u;put(v,n);if(n<8)put(0,8-n);
+    };
+    field(256,4,17);field(257,4,12);field(258,3,8);field(259,3,1);
+    field(262,3,1);field(273,16,216);field(277,3,1);field(278,4,12);field(279,16,204);
+    put(0,8);while(b.size()<216)b.push_back(0);for(unsigned i=0;i<204;++i)b.push_back(i);return b;
+}
+
+void check_regions(){
+    using namespace cpv;
+    using namespace cpv::mac;
+    auto tiles=regions({-15,-26,7000,5000},6016,3384,1);
+    std::uint64_t total=0;
+    for(const auto& tile:tiles)total+=std::uint64_t(tile.w)*tile.h;
+    if(total!=6016ull*3384||tiles.size()!=6)throw std::runtime_error("Retina coverage");
+    for(bool little:{false,true}){
+        Media m;
+        m.tiff=fixture(little);
+        TiffInput input{std::span<const std::uint8_t>(m.tiff)};
+        m.directories=tiff_pages(input);
+        auto src=decode_tiff_region(input,m.directories.at(0).full.offset);
+        for(unsigned turn=0;turn<4;++turn){
+            auto expected=viewport::orient(src,turn);
+            auto tile=regions({-2,-3,int(expected.width)-2,int(expected.height)-3},8,7,turn).at(0);
+            auto actual=detail_region(m,tile,{});
+            if(actual.width!=8||actual.height!=7)throw std::runtime_error("TIFF detail bounds");
+            for(unsigned y=0;y<7;++y)
+                if(!std::equal(actual.pixels.begin()+32*y,actual.pixels.begin()+32*(y+1),
+                   expected.pixels.begin()+4*((y+3)*expected.width+2)))throw std::runtime_error("TIFF detail pixels");
+            std::stop_source cancel;cancel.request_stop();
+            try{(void)detail_region(m,tile,cancel.get_token());}
+            catch(const std::runtime_error&){continue;}
+            throw std::runtime_error("Cancelled tile returned");
+        }
+    }
+    std::cout<<"Verified Retina coverage, rotated TIFF pixels and cancellation\\n";
+}
 int main()try{
+    check_regions();
     using namespace cpv::bench;
     const auto folder=fs::temp_directory_path()/("cpv-port-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if(!fs::create_directory(folder))return 1;
