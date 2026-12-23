@@ -99,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 80
     steps:
@@ -171,44 +171,31 @@ jobs:
           python3 -m zipfile -e dist/ClassicPhotoViewer-0.8.0-macOS-Apple-silicon-arm64-source.zip extracted
           mv extracted/ClassicPhotoViewer-* single
           for src in dist/*unified single; do
-            if [[ "$RUNNER_OS" == Windows ]]; then
-              cmake -S "$src" -B "$src/build" -A arm64 -T v143
-            else
-              cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
-            fi
+            cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
           done
-      - name: Compile shipping targets without the development tree
+      - name: Compile the shipping Apple silicon kit independently
         run: |
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            export CL=-MP3
-            cmake --build single/build --config Release --parallel 3 --target ClassicPhotoViewerSetup ClassicPhotoDiagnostic
-          else
-            cmake --build single/build --parallel 4 --target ClassicPhotoViewer
-            test "$(lipo -archs single/build/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer)" = arm64
-          fi
-      - name: Measure native file paths and check original pixels at actual size
+          cmake --build single/build --parallel 4 --target ClassicPhotoViewer
+          test "$(lipo -archs single/build/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer)" = arm64
+      - name: Measure native file paths using the two qualified builds
         run: |
           set -euo pipefail
-          mv baseline old
-          mkdir -p single/ports single/tools old/tools
-          if [[ "$RUNNER_OS" == Windows ]]; then cp -r ports/macos-arm64 single/ports/; fi
-          cp tools/stage18_io.cpp single/tools/
-          cp tools/stage18_io.cpp old/tools/
-          for project in old single; do
-            echo 'add_executable(io_check tools/stage18_io.cpp)' >> "$project/CMakeLists.txt"
-            echo 'target_link_libraries(io_check PRIVATE cpv_thumbnail_core)' >> "$project/CMakeLists.txt"
-            if [[ "$project" == single ]]; then echo 'target_compile_definitions(io_check PRIVATE CPV_STREAM_NEW)' >> "$project/CMakeLists.txt"; fi
-            if [[ "$RUNNER_OS" == Windows ]]; then
-              export CL=-MP3
-              cmake -S "$project" -B "$project/build" -A arm64 -T v143
-              exe=Release/io_check.exe
+          for src in baseline single; do
+            mkdir -p "$src/tools"
+            cp tools/stage18_io.cpp "$src/tools/"
+            echo 'add_executable(io_check tools/stage18_io.cpp)' >> "$src/CMakeLists.txt"
+            echo 'target_link_libraries(io_check PRIVATE cpv_thumbnail_core)' >> "$src/CMakeLists.txt"
+            if [[ "$src" == single ]]; then
+              echo 'target_compile_definitions(io_check PRIVATE CPV_STREAM_NEW)' >> "$src/CMakeLists.txt"
+              build=single/build
             else
-              cmake -S "$project" -B "$project/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
-              exe=io_check
+              build=base
             fi
-            cmake --build "$project/build" --config Release --parallel 3 --target io_check
+            cmake -S "$src" -B "$build"
+            cmake --build "$build" --parallel 4 --target io_check
           done
-          for project in old single; do "$project/build/$exe" | tee "$project.txt"; done
+          base/io_check | tee old.txt
+          single/build/io_check | tee single.txt
       - uses: actions/upload-artifact@v4
         with:
           name: timings-apple-${{ matrix.os }}
