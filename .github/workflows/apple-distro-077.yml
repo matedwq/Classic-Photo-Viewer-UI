@@ -1,0 +1,42 @@
+name: Check 0.7.7 macOS source archive with Xcode
+on:
+  push:
+    branches: ['ports/0.7.7']
+    paths: ['.github/workflows/apple-distro-077.yml']
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - name: Generate a standalone distribution tree
+        run: |
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          python3 tools/port_sources.py stage --target arm64
+          python3 tools/port_sources.py stage --target macos-arm64
+          cmake -S stage/ClassicPhotoViewer-0.7.7-arm64 -B combined -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release
+          ditto -x -k stage/ClassicPhotoViewer-0.7.7-macos-arm64-source.zip "$RUNNER_TEMP/package"
+      - name: Build and verify the isolated Apple silicon app
+        run: |
+          cd "$RUNNER_TEMP/package/ClassicPhotoViewer-0.7.7-macos-arm64"
+          cmake -S . -B build -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4 --target ClassicPhotoViewer
+          app=build/ClassicPhotoViewer.app
+          ext="$app/Contents/PlugIns/ClassicPhotoThumbnail.appex"
+          for bin in "$app/Contents/MacOS/ClassicPhotoViewer" "$ext/Contents/MacOS/ClassicPhotoThumbnail"; do
+            test "$(lipo -archs "$bin")" = arm64
+            otool -L "$bin"
+          done
+          plutil -lint "$app/Contents/Info.plist" "$ext/Contents/Info.plist"
+          codesign --force --sign - --entitlements ports/macos-arm64/thumbnail.entitlements "$ext"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/ClassicPhotoViewer-0.7.7-macos-arm64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Apple-silicon-from-distribution
+          path: ClassicPhotoViewer-0.7.7-macos-arm64.zip
+          if-no-files-found: error
