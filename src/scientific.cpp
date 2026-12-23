@@ -152,18 +152,25 @@ Image render(const Plane &p, B data, U edge) {
     // Find extrema in the integer domain before applying the linear
     // calibration. No per-sample doubles, identical window endpoints.
     if ((!std::isfinite(min) || !std::isfinite(max)) && !color && !p.complex &&
-        !p.precision && !p.shift && p.kind==Kind::uint && p.bytes<=2 && std::isnan(p.blank)) {
+        !p.precision && !p.shift && (p.kind==Kind::uint || p.kind==Kind::sint) &&
+        p.bytes<=2 && std::isnan(p.blank)) {
+        // Flipping the sign bit orders two's complement samples as
+        // unsigned integers. Remove the bias before rescaling.
+        const U sign=p.kind==Kind::sint ? 1u<<(8*p.bytes-1) : 0u;
         U low=65535, high=0;
         if (p.bytes==1) {
-            for (auto x:data) {low=std::min(low,U(x));high=std::max(high,U(x));}
+            for (auto sampleByte:data) {
+                U x=sampleByte^sign;
+                low=std::min(low,x);high=std::max(high,x);
+            }
         } else {
             for (size_t i=0;i<data.size();i+=2) {
-                U x=p.big?256u*data[i]+data[i+1]:256u*data[i+1]+data[i];
+                U x=(p.big?256u*data[i]+data[i+1]:256u*data[i+1]+data[i])^sign;
                 low=std::min(low,x);high=std::max(high,x);
             }
         }
-        min=low*p.gain+p.bias;
-        max=high*p.gain+p.bias;
+        min=(int(low)-int(sign))*p.gain+p.bias;
+        max=(int(high)-int(sign))*p.gain+p.bias;
         if (min>max) std::swap(min,max);
     }
     if (!std::isfinite(min) || !std::isfinite(max)) {

@@ -112,6 +112,15 @@ void stage14_checks() {
     expect(nrrd,red);
     expect(text("NRRD0005\ntype: uint64\ndimension: 2\nsizes: 2 1\nencoding: ascii\n\n0 18446744073709551615"),bw);
     expect(text("NRRD0005\ntype: short\ndimension: 3\nsizes: 2 2 1\nkinds: complex domain domain\nencoding: ascii\n\n0 0 3 4"),bw);
+    // Signed extrema must straddle zero in numeric order, even on
+    // big-endian scanners. Zero is the mid-tone after calibration.
+    const V ramp{0,0,0,255,128,128,128,255,255,255,255,255};
+    auto signed8=text("NRRD0005\ntype: int8\ndimension: 2\nsizes: 3 1\nencoding: raw\n\n");
+    signed8.insert(signed8.end(),{128,0,127});
+    expect(signed8,ramp);
+    auto signed16=text("NRRD0005\ntype: short\ndimension: 2\nsizes: 3 1\nendian: big\nencoding: raw\n\n");
+    signed16.insert(signed16.end(),{128,0,0,0,127,255});
+    expect(signed16,ramp);
     V mrc(1024);
     put(mrc,0,1);put(mrc,4,2);put(mrc,8,1);put(mrc,64,2);put(mrc,68,1);put(mrc,72,3);
     put(mrc,152,0x444f4d49);put(mrc,208,0x2050414d);
