@@ -1,0 +1,59 @@
+name: Apple silicon release source and full regression
+on:
+  push:
+    branches: ['ports/0.7.7']
+    paths: ['.github/workflows/apple-source-077.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Verify the native machine and fetch the exact revision
+        run: |
+          test "$(uname -m)" = arm64
+          sysctl machdep.cpu.brand_string hw.physicalcpu hw.memsize
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Configure the main tree and build the standalone Mac source package
+        run: |
+          for target in arm64 macos-arm64; do
+            python3 tools/port_sources.py stage --target "$target"
+            cmake -S "stage/ClassicPhotoViewer-0.7.7-$target" -B "build-$target" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+          done
+          cmake --build build-macos-arm64 --parallel 4 --target ClassicPhotoViewer
+      - name: Sign and exercise the actual app and extension
+        run: |
+          app=build-macos-arm64/ClassicPhotoViewer.app
+          ext="$app/Contents/PlugIns/ClassicPhotoThumbnail.appex"
+          for bin in "$app/Contents/MacOS/ClassicPhotoViewer" "$ext/Contents/MacOS/ClassicPhotoThumbnail"; do
+            test "$(lipo -archs "$bin")" = arm64
+          done
+          codesign --force --sign - --entitlements ports/macos-arm64/thumbnail.entitlements "$ext"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/ClassicPhotoViewer" --self-test "$PWD/tests/port-test.svg"
+          "$ext/Contents/MacOS/ClassicPhotoThumbnail" --self-test "$PWD/tests/port-test.svg"
+          ditto -c -k --keepParent "$app" ClassicPhotoViewer-0.7.7-macos-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Apple-silicon-native-0.7.7
+          path: ClassicPhotoViewer-0.7.7-macos-arm64.zip
+      - name: Run the full development suite and the CPV-2 benchmark
+        run: |
+          cmake -S . -B tests-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+          cmake --build tests-build --parallel 4
+          ctest --test-dir tests-build --no-tests=error --output-on-failure --output-junit apple.xml
+          tests-build/benchmark_tests standard.json
+          tests-build/benchmark_tests scalar.json 1 0 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Apple-silicon-results
+          path: |
+            tests-build/apple.xml
+            standard.json
+            scalar.json
