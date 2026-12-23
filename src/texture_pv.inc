@@ -80,7 +80,8 @@ template<bool two, bool second> void pvrtc(B b, Output &o) {
                 t = g.mode == 1 ? (hsum + vsum + 2) / 4 : ((g.mode == 2 ? hsum : vsum) + 1) / 2;
             }
             U u = x+cols*sx-sx/2, v = y+rows*4-2;
-            const bool hard=second && get(u,v).hard;
+            const Word &nw=get(u,v), &ne=get(u+sx,v), &sw=get(u,v+4), &se=get(u+sx,v+4);
+            const bool hard=second && nw.hard;
             if(hard&&!two&&g.mode){
                 // In hard areas the modulation selects a local endpoint.
                 if(t==4)t=3;
@@ -91,10 +92,9 @@ template<bool two, bool second> void pvrtc(B b, Output &o) {
             for (int c = 0; c < 4; c++) {
                 int z[2];
                 for (U i = 0; i < 2; i++) {
-                    auto sample = [&](U a, U d) { return get(a, d).colors[i][c]; };
-                    int val = (sample(u, v) * (int(sx) - fx) + sample(u + sx, v) * fx) * (4 - fy) +
-                              (sample(u, v + 4) * (int(sx) - fx) + sample(u + sx, v + 4) * fx) * fy;
-                    if(hard)val=g.colors[i][c]*int(4*sx);
+                    int val = hard ? g.colors[i][c]*int(4*sx) :
+                        (nw.colors[i][c]*(int(sx)-fx)+ne.colors[i][c]*fx)*(4-fy)+
+                        (sw.colors[i][c]*(int(sx)-fx)+se.colors[i][c]*fx)*fy;
                     int k = (two ? 1 : 0) + (c == 3 ? 0 : 1);
                     z[i] = (val >> k) + (val >> (k + (c == 3 ? 4 : 5)));
                 }

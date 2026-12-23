@@ -127,7 +127,8 @@ struct Directory {
                 }
             }catch(const std::runtime_error&){} // Optional description.
         }
-        if(entries.contains(34735))return "GeoTIFF";
+        if(entries.contains(34735) || entries.contains(34264) ||
+           (entries.contains(33550) && entries.contains(33922)))return "GeoTIFF";
         return {};
     }
     std::vector<std::uint64_t> values64(unsigned tag,std::size_t count) const {
@@ -196,7 +197,7 @@ struct Directory {
     void inheritMap(const Directory& parent){
         // Reduced GeoTIFF directories normally omit the coordinate keys
         // and missing-data marker. Both point into this same source.
-        if(!parent.entries.contains(34735))return;
+        if(!parent.entries.contains(34735) && !parent.entries.contains(42113))return;
         for(unsigned tag:{34735u,42113u}){
             auto it=parent.entries.find(tag);
             if(it!=parent.entries.end())entries.try_emplace(tag,it->second);
@@ -236,7 +237,7 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
     std::uint64_t offset=0;
     unsigned budget=65536;
     std::uint64_t map=0;
-    bool aperio=false;
+    bool aperio=false,ome=false;
     do{
         Directory d(r,offset,cap);
         if(!seen.insert(d.ifd).second||seen.size()>1024||d.entries.size()>budget)bad();
@@ -244,7 +245,11 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
         offset=d.next;
         const unsigned flags=d.scalar(254,0);
         if(!pages.empty()&&(flags&4))continue;
-        if(pages.empty())aperio=d.flavor()=="SVS";
+        if(pages.empty()) {
+            auto flavor=d.flavor();
+            aperio=flavor=="SVS";
+            ome=flavor=="OME-TIFF";
+        }
         else if(aperio && (flags&1) && !d.entries.contains(324)) {
             // A strip-based associated label can have the same aspect ratio as the slide.
             // Keep the dedicated reduced thumbnails (NewSubfileType zero).
@@ -253,7 +258,8 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
                 try {
                     auto bytes=r.at(d.data(e,e.count),std::min<std::uint64_t>(e.count,4096));
                     std::string_view desc(reinterpret_cast<const char*>(bytes.data()),bytes.size());
-                    if(desc.starts_with("label ") || desc.find("\nlabel ")!=desc.npos)continue;
+                    if(desc.starts_with("label ") || desc.find("\nlabel ")!=desc.npos ||
+                       desc.starts_with("macro ") || desc.find("\nmacro ")!=desc.npos)continue;
                 } catch(const std::runtime_error&) {}
             }
         }
@@ -281,7 +287,7 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
         if(d.entries.contains(50706)||d.entries.contains(33422)||
            (!d.big&&d.entries.contains(271)&&d.flavor().empty()&&(d.entries.contains(330)||d.entries.contains(50740))))bad();
         pages.push_back({d.level(),{},d.epsg()});
-        map=d.entries.contains(34735)?d.ifd:0;
+        map=(d.entries.contains(34735)||d.entries.contains(42113))?d.ifd:0;
         if(d.entries.contains(330)){
             const auto n=d.entries.at(330).count;
             if(n>64)bad();
@@ -291,7 +297,9 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
                 if(child.entries.size()>budget)bad();
                 budget-=static_cast<unsigned>(child.entries.size());
                 const auto subFlags=child.scalar(254,1);
-                if((subFlags&1) && !(subFlags&12)){
+                // Some OME writers explicitly store zero in reduced
+                // SubIFDs. Geometry and orientation are checked by tiff_level.
+                if(((subFlags&1) || (ome && !subFlags)) && !(subFlags&12)){
                     child.inheritMap(d);
                     try{pages.back().levels.push_back(child.level());}catch(const std::runtime_error&){}
                 }
@@ -305,7 +313,8 @@ TiffLevel tiff_level(const TiffPage& page,unsigned edge){
     auto best=main;
     for(auto v:page.levels){
         if(v.orientation!=main.orientation||v.alpha!=main.alpha||
-           v.width>=best.width||v.height>=best.height||std::max(v.width,v.height)<edge)continue;
+           v.width>best.width||v.height>best.height||
+           (v.width==best.width && v.height==best.height)||std::max(v.width,v.height)<edge)continue;
         auto a=std::uint64_t(v.width)*main.height,b=std::uint64_t(v.height)*main.width;
         if(std::max(a,b)-std::min(a,b)<=std::max(main.width,main.height))best=v;
     }

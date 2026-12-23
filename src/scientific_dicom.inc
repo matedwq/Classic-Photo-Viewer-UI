@@ -113,7 +113,8 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
         return result;
     }
     bool rle = syntax == "1.2.840.10008.1.2.5";
-    bool compressed = rle || syntax.starts_with("1.2.840.10008.1.2.4.");
+    bool encapsulated=syntax=="1.2.840.10008.1.2.1.98";
+    bool compressed = rle || encapsulated || syntax.starts_with("1.2.840.10008.1.2.4.");
     m.b.big = syntax == "1.2.840.10008.1.2.2" || (syntax.empty() && !m.at && header[0] == 0 && header[1] == 8);
     check(compressed || m.b.big || syntax.empty() || syntax == "1.2.840.10008.1.2" || syntax == "1.2.840.10008.1.2.1");
     m.explicitVR = syntax.empty() ? (m.at + 6 <= header.size() && header[m.at + 4] >= 'A' && header[m.at + 4] <= 'Z' &&
@@ -122,7 +123,7 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     Plane p;
     p.big = m.b.big;
     S photo;
-    B descriptors[3]{}, tables[3]{};
+    B descriptors[3]{}, tables[3]{}, extended;
     double window = 0, center = nanValue;
     U width = 0, high = UINT32_MAX, length = 0;
     while (true) {
@@ -140,6 +141,7 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
             continue;
         }
         auto v = m.take(e.n);
+        if (e.tag==0x7fe00001) extended=v;
         if ((e.tag >> 16) != 40 || v.empty())
             continue;
         auto scalar = [&]() {
@@ -284,6 +286,11 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     auto table = m.read();
     check(table.tag == 0xfffee000 && (!table.n || table.n == 4 * p.count));
     auto offsets = m.take(table.n);
+    if (offsets.empty() && !extended.empty()) {
+        check(extended.size()==8*p.count);
+        offsets=extended;
+    }
+    U stride=offsets.size()==8*p.count?8:4;
     Size base = m.at, pos = base;
     struct Fragment {
         Size start;
@@ -298,9 +305,22 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
         check(scene::le(chunk, 0) == 0xe000fffe);
         auto n = scene::le(chunk, 4);
         check(n && n <= input.length - pos - 8);
-        if (offsets.empty() ? frames.empty() || p.count > 1
-                            : frames.size() < p.count && scene::le(offsets, 4 * frames.size()) == pos - base)
-            frames.emplace_back();
+        bool boundary=frames.empty();
+        if (!offsets.empty())
+            boundary=frames.size()<p.count && bits(offsets,stride*frames.size(),stride)==pos-base;
+        else if (p.count>1 && !frames.empty()) {
+            if (rle || encapsulated) boundary=true;
+            else {
+                // Empty basic offset table. A JPEG frame may span several
+                // fragments and only its final item ends in EOI (plus pad).
+                auto last=frames.back().back();
+                Size tail=std::min(last.length,3u);
+                auto bytes=fetch(input,last.start+last.length-tail,tail,tmp);
+                if (bytes.back()==0) bytes=bytes.first(bytes.size()-1);
+                boundary=bytes.size()>=2 && bytes[bytes.size()-2]==255 && bytes.back()==217;
+            }
+        }
+        if (boundary) frames.emplace_back();
         check(!frames.empty() && frames.size() <= p.count);
         frames.back().push_back({pos + 8, n});
         pos += 8 + n;
@@ -311,14 +331,25 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     Scene s{{"DICOM", p.w, p.h}};
     s.pages = input.read ? 1 : p.count;
     const auto layout = photo == "RGB" ? JpegZeroBased::RGB : JpegZeroBased::YCbCr;
-    s.draw = [input, p, rle, layout, frames = std::move(frames)](U i, U edge) {
+    s.draw = [input, p, rle, layout, encapsulated, frames = std::move(frames)](U i, U edge) {
         V data, tmp;
-        for (auto &f : frames.at(i)) {
+        B b;
+        const auto &parts=frames.at(i);
+        if (parts.size()==1) {
+            auto &f=parts.front();
+            check(f.length<=64u<<20);
+            b=fetch(input,f.start,f.length,tmp);
+        } else for (auto &f : parts) {
             check(f.length <= (64u << 20) - data.size());
             auto src = fetch(input, f.start, f.length, tmp);
             data.insert(data.end(), src.begin(), src.end());
         }
-        B b = data;
+        if (!data.empty()) b=data;
+        if (encapsulated) {
+            auto size=p.bytesPerPlane();
+            check(b.size()==size || ((size&1) && b.size()==size+1));
+            return render(p,b.first(size),edge);
+        }
         if (rle)
             return medicalRle(b, p, edge);
         if (has_j2k_signature(b)) {

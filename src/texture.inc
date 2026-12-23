@@ -700,7 +700,8 @@ void ktx(B b, Output &o, bool second) {
     };
     U entry = 80 + 24 * mip, compression = le(b, 44);
     check(!o.source || size_t(w) * h <= 16 * 1024 * 1024);
-    auto data = o.payload(b, wide(entry), wide(entry + 8));
+    B data;
+    if (compression) data=o.payload(b,wide(entry),wide(entry+8));
     auto keys = slice(b, le(b, 56), le(b, 60));
     U format = le(b, 12);
     auto dfd = slice(b, le(b, 48), le(b, 52));
@@ -737,8 +738,9 @@ void ktx(B b, Output &o, bool second) {
         if (format)
             codec = vk(format);
         else {
-            check(dfd[12] == 166);
-            codec = {UASTC};
+            // UASTC LDR and direct HDR 4x4 / 6x6 ASTC levels.
+            check(dfd[12]==166 || dfd[12]==167 || dfd[12]==168);
+            codec=dfd[12]==166?Codec{UASTC}:astcSize(dfd[12]==167?0:4);
         }
         std::vector<byte> unpack;
         if (compression) {
@@ -749,13 +751,17 @@ void ktx(B b, Output &o, bool second) {
             data = unpack;
         }
         auto span=codec.size(w,h);
-        surface(o,slice(data,span*o.face,span),w,h,codec);
+        if (!compression) {
+            check(span && o.face<wide(entry+8)/span);
+            data=o.payload(b,size_t(wide(entry))+span*o.face,span);
+        } else data=slice(data,span*o.face,span);
+        surface(o,data,w,h,codec);
     }
     orientation(keys, o);
 }
 void basis(B b, Output &o) {
     U count = le(b, 14, 3), at = le(b, 65);
-    check(count && count <= 65536 && le(b, 4, 2) >= 77 && le(b, 8) == b.size() - le(b, 4, 2));
+    check(count && count <= 65536 && le(b, 4, 2) >= 77 && le(b, 8) == o.length(b) - le(b, 4, 2));
     auto list = slice(b, at, 23 * count);
     U w = le(list, 5, 2), h = le(list, 7, 2);
     if (!o.init("Basis", w, h))
@@ -786,12 +792,14 @@ void basis(B b, Output &o) {
         auto encoding = type == 1 ? Codec{UASTC} : astcSize(type >= 19 ? astcIndex[type - 19] : type == 2 ? 0 : 4);
         check(le(d, 9, 2) == (w + encoding.x - 1) / encoding.x &&
               le(d, 11, 2) == (h + encoding.y - 1) / encoding.y);
-        surface(o, payload(d), w, h, encoding);
+        surface(o, o.payload(b,le(d,13),le(d,17)), w, h, encoding);
     } else {
+        check(!o.source);
         BasisLZ books(le(b, 39, 2), le(b, 48, 2), slice(b, le(b, 41), le(b, 45, 3)),
                       slice(b, le(b, 50), le(b, 54, 3)), slice(b, le(b, 57), le(b, 61)));
         B alpha;
-        if (best + 46 <= list.size() && (list[best + 27] & 1) && list[best + 26] == d[3])
+        if (best + 46 <= list.size() && (list[best + 27] & 1) && list[best + 26] == d[3] &&
+            le(list,best+23,3)==le(d,0,3))
             alpha = payload(list.subspan(best + 23, 23));
         if(b[23]==3 && o.face && alpha.empty()) {
             // Predictive texture arrays reference the prior block at the
@@ -1040,8 +1048,14 @@ void pvr(B b, Output &o, bool legacy) {
     if (legacy) {
         constexpr U table[] = {R4444, R5551, RGBA, R565, 0, RGB, L, LA, PV2, PV4, BGRA, A};
         U i = (le(b, 16) & 255) - 16;
-        check(i < std::size(table) && table[i]);
-        codec = {table[i]};
+        if (i<std::size(table) && table[i]) codec={table[i]};
+        else {
+            // Legacy MGL true color, luminance and PVRTC payloads.
+            constexpr U mobile[]={R4444,R5551,R565,0,RGB,RGBA,0,L,LA,0,0,0,PV2,PV4};
+            U kind=le(b,16)&255;
+            check(kind<std::size(mobile) && mobile[kind]);
+            codec={mobile[kind]};
+        }
     } else {
         codec = pvrCodec(le(b, 8), le(b, 12));
         offset += le(b, 48);
@@ -1123,7 +1137,32 @@ void wad(B b, Output &o) {
 bool read_container(B b, Output &o) {
     if (le(b, 0) == 0x5ca1ab13) {
         U w = le(b, 7, 3), h = le(b, 10, 3);
-        check(b[6] == 1 && le(b, 13, 3) == 1);
+        U z=le(b,13,3);
+        if (b[6]!=1) {
+            constexpr U grids[][3]={{3,3,3},{4,3,3},{4,4,3},{4,4,4},{5,4,4},
+                                    {5,5,4},{5,5,5},{6,5,5},{6,6,5},{6,6,6}};
+            U dx=b[4],dy=b[5],dz=b[6];
+            check(std::any_of(std::begin(grids),std::end(grids),[&](auto &g){
+                return dx==g[0] && dy==g[1] && dz==g[2];
+            }));
+            check(z && z<=65536 && o.face<z);
+            U nx=(w+dx-1)/dx,ny=(h+dy-1)/dy;
+            size_t plane=size_t(nx)*ny*16;
+            check(plane && (z+dz-1)/dz<=(b.size()-16)/plane);
+            if (o.init("ASTC",w,h)) {
+                o.allocate();
+                auto slab=slice(b,16+plane*(o.face/dz),plane);
+                P tile[36];
+                for (U y=0;y<h;y+=dy) for (U x=0;x<w;x+=dx) {
+                    astc(slab.first(16),tile,dx,dy,dz,o.face%dz);
+                    slab=slab.subspan(16);
+                    for (U j=0;j<std::min(dy,h-y);j++)
+                        std::memcpy(o.im.pixels.data()+4*(size_t(y+j)*w+x),tile+dx*j,4*std::min(dx,w-x));
+                }
+            }
+            return true;
+        }
+        check(z == 1);
         if (o.init("ASTC", w, h)) {
             bool valid = false;
             for (auto &v : footprints)

@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.6.5
+# Classic Photo Viewer UI 0.6.8
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,13 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection checks file signatures or validated sensor layouts independently of the filename.
+
+### Changes in 0.6.8
+
+- Added DEC SIXEL, Softimage PIC, Wavefront RLA color and matte channels, and compatible RPF color records. VDA, ICB and VST use the Targa header checks. Browse Photo CD overview entries separately. Added more QuickDraw operations, basic WPG 1 geometry and support for more FlashPix JPEG tiles.
+- Browse volume slices in DDS, KTX, KTX2, PVR, VTF and 3D ASTC. Select a suitable mip directly for supported standalone Basis textures. Read a single surface for uncompressed KTX2 levels. PVRTC2 reuses neighboring samples.
+- DICOM supports extended offsets, split JPEG frames and encapsulated uncompressed planes. Added single-axis FITS, more CZI pixel types, CIFTI-2 matrix display, 64-bit integer and complex NRRD, MRC axis and IMOD flags, OME-TIFF SubIFDs and additional GeoTIFF and SVS pyramid handling. Medical images are for visual inspection only.
+- Rawzor RWZ remains unsupported. RPF support is limited to RLA-compatible data and lacks independent RPF sample validation. Photo CD high-resolution residuals, exact QuickDraw patterns, complex WPG vectors, proprietary channels, some FlashPix tiles, Basis XUASTC and other supercompression, PVRTC2 local palettes and vendor-specific texture layouts remain limited. Headerless texture blocks require container information. Scientific previews do not reconstruct anatomy, stitch every mosaic, interpret all tables or support every transfer syntax.
 
 ### Changes in 0.6.5
 
