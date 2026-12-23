@@ -180,7 +180,12 @@ void hint_next(const fs::path& p,std::stop_token stop){
     struct stat st{};
     struct statfs volume{};
     if(stop.stop_requested()||lstat(p.c_str(),&st)||!S_ISREG(st.st_mode)||st.st_size<=0||
-       (st.st_flags&SF_DATALESS)||statfs(p.c_str(),&volume)||!(volume.f_flags&MNT_LOCAL))return;
+#ifdef SF_DATALESS
+       (st.st_flags&SF_DATALESS)||
+#else
+       !st.st_blocks||
+#endif
+       statfs(p.c_str(),&volume)||!(volume.f_flags&MNT_LOCAL))return;
     int fd=open(p.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
     if(fd<0)return;
     if(!stop.stop_requested()){
@@ -201,7 +206,8 @@ void open_file(fs::path path,int step=0,int pageStep=0){
     s.opening.request_stop();s.opening=std::stop_source{};
     post(s.worker,[path=std::move(path),step,pageStep,page,edr,ticket,old=s.media,stop=s.opening.get_token()]()mutable{
         try{
-            fs::path following;\n            if(step)path=adjacent(path,step,&following,stop);
+            fs::path following;
+            if(step)path=adjacent(path,step,&following,stop);
             if(ui().request!=ticket)return;
             auto m=pageStep?old:std::make_shared<Media>(path,edr,stop);
             if(pageStep)m->select(page,stop);
@@ -211,6 +217,8 @@ void open_file(fs::path path,int step=0,int pageStep=0){
                 s.busy=false;s.path=path;s.media=std::move(m);
                 show(std::move(next),true);
             });
+            if(!following.empty()&&!stop.stop_requested())
+                post(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),[following,stop]{hint_next(following,stop);});
         }catch(const std::exception& e){
             main_thread([ticket,path,why=std::string(e.what())]{
                 if(ticket!=ui().request)return;
@@ -596,7 +604,7 @@ int main(int argc,char** argv)try{
         s.media=m;s.path=m->path;
         show(std::move(f),true);
         auto t=thumbnail(m->path,256);
-        zoom(1.5);send(s.view,"display");
+        zoom(s.front.overviewEdge?-1.:1.5);send(s.view,"display");
         if(s.front.refinable){
             for(unsigned turns:{0u,1u,2u,3u}){
                 s.turns=turns;invalidate();
@@ -605,8 +613,7 @@ int main(int argc,char** argv)try{
                     CFRunLoopRunInMode(kCFRunLoopDefaultMode,.01,true);
                 if(s.detail.empty())return 4;
                 Geometry g;
-                if(s.front.overviewEdge&&unsigned(std::max(g.image.right-g.image.left,g.image.bottom-g.image.top))<=s.front.overviewEdge)return;
-    auto tiles=regions(g.image,g.w,g.h,s.turns);
+                auto tiles=regions(g.image,g.w,g.h,s.turns);
                 if(tiles.size()!=s.detail.size())return 5;
                 for(size_t i=0;i<tiles.size();++i){
                     auto p=s.detail[i].pixels.get();

@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   windows:
+    if: "!contains(github.event.head_commit.message, '[apple-only]')"
     strategy:
       fail-fast: false
       matrix:
@@ -127,6 +128,8 @@ jobs:
           codesign --force --sign - --entitlements ports/macos-arm64/thumbnail.entitlements "$ext"
           codesign --force --sign - "$app"
           bash tools/check_apple_bundle.sh "$PWD/$app"
+          { printf 'P5\n6000 4000\n255\n'; dd if=/dev/zero bs=240000 count=100; } > "$RUNNER_TEMP/large.pgm"
+          "$app/Contents/MacOS/ClassicPhotoViewer" --self-test "$RUNNER_TEMP/large.pgm"
           ditto -c -k --keepParent "$app" ClassicPhotoViewer-0.8.0-macOS-Apple-silicon-arm64.zip
           shasum -a 256 ClassicPhotoViewer*.zip
       - name: Build the 0.7.7 reference with the same toolchain
@@ -158,7 +161,60 @@ jobs:
             scalar.json
             raster.txt
             ClassicPhotoViewer-0.8.0-macOS-Apple-silicon-arm64.zip
+      - name: Export release project and select the stripped platform sources
+        run: |
+          set -euo pipefail
+          python3 tools/port_sources.py dist --target unified
+          python3 tools/port_sources.py dist
+          python3 -m zipfile -e dist/ClassicPhotoViewer-0.8.0-macOS-Apple-silicon-arm64-source.zip extracted
+          mv extracted/ClassicPhotoViewer-* single
+          for src in dist/*unified single; do
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              cmake -S "$src" -B "$src/build" -A arm64 -T v143
+            else
+              cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+            fi
+          done
+      - name: Compile shipping targets without the development tree
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export CL=-MP3
+            cmake --build single/build --config Release --parallel 3 --target ClassicPhotoViewerSetup ClassicPhotoDiagnostic
+          else
+            cmake --build single/build --parallel 4 --target ClassicPhotoViewer
+            test "$(lipo -archs single/build/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer)" = arm64
+          fi
+      - name: Measure native file paths and check original pixels at actual size
+        run: |
+          set -euo pipefail
+          mv baseline old
+          mkdir -p single/ports single/tools old/tools
+          if [[ "$RUNNER_OS" == Windows ]]; then cp -r ports/macos-arm64 single/ports/; fi
+          cp tools/stage18_io.cpp single/tools/
+          cp tools/stage18_io.cpp old/tools/
+          for project in old single; do
+            echo 'add_executable(io_check tools/stage18_io.cpp)' >> "$project/CMakeLists.txt"
+            echo 'target_link_libraries(io_check PRIVATE cpv_thumbnail_core)' >> "$project/CMakeLists.txt"
+            if [[ "$project" == single ]]; then echo 'target_compile_definitions(io_check PRIVATE CPV_STREAM_NEW)' >> "$project/CMakeLists.txt"; fi
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              export CL=-MP3
+              cmake -S "$project" -B "$project/build" -A arm64 -T v143
+              exe=Release/io_check.exe
+            else
+              cmake -S "$project" -B "$project/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+              exe=io_check
+            fi
+            cmake --build "$project/build" --config Release --parallel 3 --target io_check
+          done
+          for project in old single; do "$project/build/$exe" | tee "$project.txt"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: timings-apple-${{ matrix.os }}
+          path: |
+            old.txt
+            single.txt
   regression:
+    if: "!contains(github.event.head_commit.message, '[apple-only]')"
     strategy:
       fail-fast: false
       matrix:
