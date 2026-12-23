@@ -27,6 +27,19 @@ jobs:
           git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Check native MSVC optimizer
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VSDIR=%%i"
+          dir /b "%VSDIR%\VC\Tools\MSVC"
+          if "%RUNNER_ARCH%"=="ARM64" (call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" arm64) else (call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat")
+          if errorlevel 1 exit /b 1
+          for %%o in ("/O2 /Gy /Gw" "/O2 /Gy /Gw-" "/O2 /Qvec-" "/O1" "/O2 /Ob1" "/O2 /Ob0") do (
+            echo Check %%~o
+            cl /c /nologo /std:c++latest /EHsc /MT /utf-8 /DNDEBUG /Isrc %%~o src\thumbnail_core.cpp && echo SUCCESS %%~o
+          )
+          exit /b 0
       - name: Configure native ARM64
         run: |
           set -euo pipefail
