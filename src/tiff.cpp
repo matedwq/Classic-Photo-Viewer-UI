@@ -1,3 +1,4 @@
+#include "read_number.hpp"
 #include <cstring>
 #include "tiff.hpp"
 #include "webp_alpha.hpp"
@@ -529,7 +530,7 @@ Image Directory::render(TiffRegion region,double* range,bool survey) const {
         if(e.type==2&&e.count>1&&e.count<=128){
             auto bytes=r.at(data(e,e.count),e.count);
             const char* p=reinterpret_cast<const char*>(bytes.data());
-            auto result=std::from_chars(p,p+e.count,missing);
+            auto result=::cpv::read_number(p,p+e.count,missing);
             noData=result.ec==std::errc{}&&result.ptr==p+e.count-(bytes.back()==0);
             if(format==3&&depth==32)missing=static_cast<float>(missing);
         }

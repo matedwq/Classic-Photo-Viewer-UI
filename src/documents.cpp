@@ -1,3 +1,4 @@
+#include "read_number.hpp"
 // Bounded page readers. Bytes never become file names, commands or external URLs.
 // A document's page index is independent of animation time.
 #include "documents.hpp"
@@ -185,7 +186,7 @@ static double num(S v, double fallback = 0) {
     if (v.starts_with("+"))
         v.remove_prefix(1);
     double n = 0;
-    auto r = std::from_chars(v.data(), v.data() + v.size(), n);
+    auto r = ::cpv::read_number(v.data(), v.data() + v.size(), n);
     return r.ec == std::errc() && std::isfinite(n) && std::abs(n) < 1e8 ? n : fallback;
 }
 static Str fmt(double d) {
@@ -303,7 +304,7 @@ static std::vector<double> values(S v, size_t limit=16) {
             continue;
         }
         double f;
-        auto r = std::from_chars(v.data(), v.data() + v.size(), f);
+        auto r = ::cpv::read_number(v.data(), v.data() + v.size(), f);
         if (r.ec != std::errc())
             break;
         check(std::isfinite(f) && std::abs(f) < 1e7 && a.size() < limit);

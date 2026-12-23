@@ -1,3 +1,4 @@
+#include "read_number.hpp"
 #include "documents.hpp"
 #include "document_zip.hpp"
 #include "deflate.hpp"
@@ -31,7 +32,7 @@ template <class T> T number(Str s) {
     require(!s.empty());
     T v{};
     auto end = s.data() + s.size();
-    auto result = std::from_chars(s.data(), end, v);
+    auto result = ::cpv::read_number(s.data(), end, v);
     require(result.ec == std::errc{} && result.ptr == end && v >= -1000000 && v <= 1000000);
     return v;
 }

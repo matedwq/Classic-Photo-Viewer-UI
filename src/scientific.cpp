@@ -1,3 +1,4 @@
+#include "read_number.hpp"
 // Read-only display of scalar planes. All source samples stay in their native
 // representation until a selected plane is mapped to the viewer's BGRA surface.
 #include "scientific.hpp"
@@ -48,7 +49,7 @@ template <class T> T number(S s) {
         s.remove_prefix(1);
     check(!s.empty());
     T v{};
-    auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+    auto r = ::cpv::read_number(s.data(), s.data() + s.size(), v);
     check(r.ec == std::errc{} && r.ptr == s.data() + s.size() && std::isfinite(double(v)));
     return v;
 }

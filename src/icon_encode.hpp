@@ -39,7 +39,7 @@ inline int paeth(int a,int b,int c) {
     return x<=y && x<=z?a:y<=z?b:c;
 }
 inline Bytes png(const cpv::Image& im) {
-    require(im.width && im.height && im.width<=2048 && im.height<=512);
+    require(im.width && im.height && im.width<=2048 && im.height<=1024);
     const unsigned stride=4*im.width;
     require(im.pixels.size()==stride*im.height);
     Bytes rows,cur(stride),above(stride),best(stride+1),trial(stride+1);

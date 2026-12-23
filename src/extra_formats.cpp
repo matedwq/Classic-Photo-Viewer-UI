@@ -1,3 +1,4 @@
+#include "read_number.hpp"
 #include "tiff_fax.hpp"
 #include "hevc_color.hpp"
 #include "deflate.hpp"
@@ -82,7 +83,7 @@ struct Reader {
     U number(bool bit = false) {
         auto s = token(bit);
         U n = 0;
-        auto r = std::from_chars(s.data(), s.data() + s.size(), n);
+        auto r = ::cpv::read_number(s.data(), s.data() + s.size(), n);
         check(r.ec == std::errc{} && r.ptr == s.data() + s.size());
         return n;
     }
@@ -209,7 +210,7 @@ void netpbm(B b, Output &o) {
         h = r.number();
         if (floating) {
             auto s = r.token();
-            auto v = std::from_chars(s.data(), s.data() + s.size(), factor);
+            auto v = ::cpv::read_number(s.data(), s.data() + s.size(), factor);
             check(v.ec == std::errc{} && v.ptr == s.data() + s.size() && std::isfinite(factor) && factor != 0);
             m = 1;
             c = type == 'F' ? 3 : 1;
@@ -1002,7 +1003,7 @@ void xpm(B b, Output &o) {
     auto number=[&](){
         auto t=next(header);
         unsigned n{};
-        auto [p,error]=std::from_chars(t.data(),t.data()+t.size(),n);
+        auto [p,error]=::cpv::read_number(t.data(),t.data()+t.size(),n);
         check(error==std::errc{}&&p==t.data()+t.size());
         return n;
     };
@@ -1017,7 +1018,7 @@ void xpm(B b, Output &o) {
             P pixel{0,0,0,255};
             for(int k=2;k>=0;--k){
                 unsigned v=0;
-                auto [p,error]=std::from_chars(value.data(),value.data()+n,v,16);
+                auto [p,error]=::cpv::read_number(value.data(),value.data()+n,v,16);
                 check(error==std::errc{}&&p==value.data()+n);
                 pixel[k]=scale(v,(1u<<(n*4))-1);
                 value.remove_prefix(n);
@@ -1077,7 +1078,7 @@ void xbm(B b, Output &o) {
     };
     auto value = [&](int base) {
         U n = 0;
-        auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), n, base);
+        auto [end, ec] = ::cpv::read_number(s.data(), s.data() + s.size(), n, base);
         check(ec == std::errc{});
         s.remove_prefix(end - s.data());
         return n;
