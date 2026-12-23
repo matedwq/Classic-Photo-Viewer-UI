@@ -80,3 +80,26 @@ Warm targets on a fixed machine in ms. Measure cold calls, median, p95, bytes re
 Grow toward at least 50,000 unique real inputs across these stages. Aim for 10,000 JPEG, 5,000 PNG, 3,000 each WebP, HEIC/HEIF and AVIF, 1,000 JXL, 2,000 TIFF, 2,000 each animated GIF and WebP, 1,000 APNG, 500 each animated AVIF and JXL, 5,000 SVG/SVGZ, 500 per common RAW extension, 300 per professional format, 100 per rare format where available and 2,000 PDFs. Count overlaps only once. Report the actual coverage, known negatives, missing sources and synthetic tests.
 
 Verify dimensions, orientation, alpha, color, frame order and timings, recovery, resource limits, cancellation, read-only behavior and unchanged source hashes. Run Linux and Windows regression, GUI and Explorer tests, upgrade and uninstall. Audit the source tree and binary hashes before publishing. Verify downloads, main and tag.
+
+## Stage 16 · Classic Photo Benchmark · 0.7.4
+
+Keep all three work packages together for a single stable release. The benchmark lives in the viewer. It uses the same native project C++23 codecs and thumbnail engine as the released viewer and Explorer provider. No telemetry or external decoding tools.
+
+- **0.7.2** — Create eight deterministic scenes (landscape, city, portrait, night, graphics, transparency, high entropy and motion). Prepare a versioned, separately downloadable data set. Measure full stills from resident encoded data, excluding preparation, file access, warm-up and pixel verification. Report MPix/s or GPix/s in every performance value, median ms, p95 and peak memory. Include CPU, core count, logical processors, RAM, SIMD capabilities, viewer and data versions.
+- **0.7.3** — Use actual thumbnail decoding and animation playback. Measure thumbnails per second and composited frames per second without playback delays. Offer native automatic execution, single-thread and concurrent-image throughput, plus automatic, scalar, AVX2 and AVX-512 dispatch where available. Include timed stress testing, progress and cancellation. Check results against fixed pixels and invalidate incomplete or failing scores.
+- **0.7.4** — Add Benchmark after View and F9. Provide Standard, Extended, Stress Test and Custom modes, a selectable format list, photo, thumbnail, animation and overall ratings, local comparison and TXT, CSV and JSON export. Run regression, Windows GUI and upgrade tests, audit and verify the published release.
+
+| Family | Test images | Overall weight |
+|---|---|---:|
+| JPEG | 12, 24 and 48 MP, sequential and progressive | 20% |
+| PNG | 4 and 12 MP, RGB and RGBA | 15% |
+| WebP | 4 and 12 MP, lossless and lossy | 10% |
+| HEIC | 12 and 48 MP, 8 and 10 bit | 15% |
+| AVIF | 4 and 12 MP, 8 and 10 bit | 10% |
+| JPEG XL | 12 and 24 MP, lossy and lossless | 5% |
+| BMP | 12 and 48 MP | 5% |
+| Thumbnails | 256 px across the selected families | 10% |
+| Animations | GIF at 800 × 600, animated WebP and APNG at 1920 × 1080 | 10% |
+
+Use a fixed 10,000-point reference and weighted geometric means. Keep incomplete selections out of the overall ranking. Separate test data preparation from timed work. Keep photographs, documents, RAW, ordinary video and online score publication out of this suite.
+
