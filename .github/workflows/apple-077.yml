@@ -7,11 +7,7 @@ permissions:
   contents: read
 jobs:
   apple:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15-intel, macos-26]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - name: Check out exact source and select Xcode
@@ -44,7 +40,7 @@ jobs:
           ditto -c -k --keepParent "$app" ../ClassicPhotoViewer-0.7.7-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Apple-silicon-0.7.7-${{ matrix.os }}
+          name: Apple-silicon-0.7.7-macos-26
           path: ClassicPhotoViewer-0.7.7-macos-arm64.zip
           if-no-files-found: error
       - name: Check file loading and native thumbnails
@@ -52,8 +48,10 @@ jobs:
         run: |
           uname -m
           sysctl machdep.cpu.brand_string
-          build/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer --self-test tests/port-test.svg
-          build/ClassicPhotoViewer.app/Contents/PlugIns/ClassicPhotoThumbnail.appex/Contents/MacOS/ClassicPhotoThumbnail --self-test "$PWD/tests/port-test.svg"
+          bash tools/check_apple_bundle.sh "$PWD/build/ClassicPhotoViewer.app"
+      - name: Run native pixel comparison and CPV-2
+        if: "!cancelled()"
+        run: |
           build/pixel_ops_tests
           build/jpeg_color_tests
           build/jpeg_idct_tests
@@ -86,3 +84,14 @@ jobs:
           "$app/MacOS/ClassicPhotoViewer" --self-test tests/port-test.svg
           "$app/PlugIns/ClassicPhotoThumbnail.appex/Contents/MacOS/ClassicPhotoThumbnail" --self-test "$PWD/tests/port-test.svg"
           host/port_media_tests
+      - name: Check the provider with the distribution sandbox enabled
+        run: |
+          app="$PWD/host/ClassicPhotoViewer.app"
+          codesign --force --sign - --entitlements ports/macos-arm64/thumbnail.entitlements "$app/Contents/PlugIns/ClassicPhotoThumbnail.appex"
+          codesign --force --sign - "$app"
+          bash tools/check_apple_bundle.sh "$app"
+      - name: Run the full macOS compatibility suite
+        if: "!cancelled()"
+        run: |
+          cmake --build host --parallel 4 -- -k
+          ctest --test-dir host --no-tests=error --output-on-failure
