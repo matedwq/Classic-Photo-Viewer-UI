@@ -94,6 +94,8 @@ jobs:
             build/Release/ClassicPhoto*.exe
             build/Release/ClassicPhotoThumbnail.dll
   apple:
+    # An Apple-only qualification can retry capacity timeouts independently
+    # of the longer Windows CPV-2 comparison.
     strategy:
       fail-fast: false
       matrix:
