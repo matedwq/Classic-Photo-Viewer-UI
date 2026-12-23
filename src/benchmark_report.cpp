@@ -1,3 +1,4 @@
+#include "read_number.hpp"
 #include "benchmark.hpp"
 #include "benchmark_data.hpp"
 #include "json_reader.hpp"
@@ -22,7 +23,7 @@ double number(const json::Json& row,const char* key){
     auto& text=json::member(row,key,json::Json::Kind::number).text;
     double n=0;
     auto end=text.data()+text.size();
-    auto r=std::from_chars(text.data(),end,n);
+    auto r=::cpv::read_number(text.data(),end,n);
     if(r.ec!=std::errc{}||r.ptr!=end||!std::isfinite(n)||n<=0||n>1e10)
         throw std::runtime_error("Invalid result.");
     return n;

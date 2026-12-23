@@ -1,3 +1,4 @@
+#include "build_architecture.hpp"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -48,7 +49,7 @@ bool select(cpv::install::Request& request,const cpv::install::Environment& env,
             const std::optional<cpv::install::InstalledOptions>& prior){
     const auto narrow_version=cpv::install::version_string(cpv::install::embedded::viewer_version);
     const std::wstring version(narrow_version.begin(),narrow_version.end());
-    SetupDialog state;state.request=&request;state.previous=cpv::install::installed_options(env);if(!state.previous&&prior){state.migrating=true;state.previous=prior;}state.thumbnail=thumbnail;state.heading=L"Classic Photo Viewer "+version+L" (x64)";state.location=env.directory().native();
+    SetupDialog state;state.request=&request;state.previous=cpv::install::installed_options(env);if(!state.previous&&prior){state.migrating=true;state.previous=prior;}state.thumbnail=thumbnail;state.heading=L"Classic Photo Viewer "+version+L" ("+cpv::architecture_label+L")";state.location=env.directory().native();
     const auto bytes=cpv::install::wizard::window_template();
     const auto result=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),reinterpret_cast<const DLGTEMPLATE*>(bytes.data()),nullptr,setup_dialog,reinterpret_cast<LPARAM>(&state));
     if(result==-1||state.failed)throw std::runtime_error("Cannot create the native setup dialog");return result==IDOK||result==cpv::install::wizard::remove_id;

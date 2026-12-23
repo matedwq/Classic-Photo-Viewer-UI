@@ -138,7 +138,7 @@ public:
             // file-path fallback, source write, custom cache, or worker process.
             cpv::ThumbnailPermit permit;
             cpv::ThumbnailLimits limits;
-            if(!StreamFrame::current)permit=admission().acquire(5s,cancel);
+            if(!StreamFrame::current){permit=admission().acquire(5s,cancel);limits.large_flat_stream=true;}
             else limits.input_bytes=4ULL*1024*1024;
             auto result=[&]{
                 StreamFrame frame(this);

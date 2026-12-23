@@ -1,3 +1,4 @@
+#include "build_architecture.hpp"
 #include "install_engine.hpp"
 #include "install_cleanup.hpp"
 #ifdef _WIN32
@@ -716,7 +717,7 @@ struct BoundParent {
         if(!equal_path(canonical_local(fs::path(image)),canonical_local(fs::path(request.target)))||WaitForSingleObject(process.h,0)!=WAIT_TIMEOUT)fail("Parent process is not the requested running executable");
         auto bytes=read_file(canonical_local(fs::path(request.target)),payload_limit);if(sha256(bytes)!=request.expected_sha256)fail("Running executable hash changed");
         auto pe=inspect_pe(bytes);
-        if(pe.machine!=0x8664||pe.is_dll||pe.subsystem!=2||pe.product_name!=L"Classic Photo Viewer UI"||pe.company_name!=L"matedwq"||pe.original_filename!=(update?viewer_filename:remover)||pe.file_version!=pe.product_version)fail("Parent executable has an unexpected product identity");
+        if(pe.machine!=cpv::pe_machine||pe.is_dll||pe.subsystem!=2||pe.product_name!=L"Classic Photo Viewer UI"||pe.company_name!=L"matedwq"||pe.original_filename!=(update?viewer_filename:remover)||pe.file_version!=pe.product_version)fail("Parent executable has an unexpected product identity");
         if(update&&pe.file_version>=version)fail("Update must be newer than the running application");
         if(!valid_ready_event(request.ready_event)||!valid_ready_event(request.proceed_event)||request.ready_event==request.proceed_event)fail("Invalid update handshake");
         ready=Handle(OpenEventW(EVENT_MODIFY_STATE,FALSE,request.ready_event.c_str()));proceed=Handle(OpenEventW(SYNCHRONIZE,FALSE,request.proceed_event.c_str()));
@@ -835,7 +836,7 @@ fs::path validate_destination(const fs::path& input){
 }
 Environment Environment::machine(const fs::path& requested){
     PWSTR raw=nullptr;
-    if(FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFilesX64,KF_FLAG_DEFAULT,nullptr,&raw))||!raw)
+    if(FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFiles,KF_FLAG_DEFAULT,nullptr,&raw))||!raw)
         fail("Cannot locate Program Files");
     const fs::path program_files(raw);CoTaskMemFree(raw);
     Environment env(program_files/L"ClassicPhotoViewer",L"");env.machine_=true;

@@ -73,7 +73,7 @@ struct CompactFont {
                     }
                 }
                 double v = 0;
-                auto r = std::from_chars(number.data(), number.data() + number.size(), v);
+                auto r = ::cpv::read_number(number.data(), number.data() + number.size(), v);
                 check(r.ec == std::errc() && std::isfinite(v));
                 values.push_back(v);
             } else if (op >= 28)

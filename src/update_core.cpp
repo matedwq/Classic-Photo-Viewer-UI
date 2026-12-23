@@ -48,7 +48,7 @@ std::optional<Release> parse_latest_release(std::string_view json,Version curren
     for(const auto& asset:assets){
         const auto& name=member(asset,"name",Json::Kind::string).text;
         if(name!=setup_name)continue;
-        if(release)invalid("Duplicate Windows x64 Setup asset.");
+        if(release)invalid("Duplicate matching Windows Setup asset.");
         if(member(asset,"state",Json::Kind::string).text!="uploaded")invalid("Setup upload is not complete.");
         const auto bytes=integer(asset,"size"),id=integer(asset,"id");if(bytes<512||bytes>max_setup_bytes||id==0)invalid("Setup size or identity is invalid.");
         const auto& url=member(asset,"browser_download_url",Json::Kind::string).text;
@@ -58,7 +58,7 @@ std::optional<Release> parse_latest_release(std::string_view json,Version curren
         if(digest.size()!=71||digest.substr(0,7)!="sha256:"||!std::all_of(digest.begin()+7,digest.end(),lower_hex))invalid("Setup has no valid SHA256 digest.");
         release=Release{version,tag,url,digest.substr(7),bytes,id};
     }
-    if(!release)invalid("This newer release has no Windows x64 Setup asset.");
+    if(!release)invalid("This newer release has no matching Windows Setup asset.");
     return release;
 }
 HttpsUrl checked_url(std::string_view url,RequestKind kind){

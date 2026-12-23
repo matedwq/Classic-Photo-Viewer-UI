@@ -1,10 +1,24 @@
-# Classic Photo Viewer UI 0.7.7
+# Classic Photo Viewer UI 0.8.0
 
-Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
-The portable application is one `ClassicPhotoViewer.exe`, with a static C++
-runtime, embedded compressed graphics and native image decoders. Optional
-Windows Explorer thumbnails use a separate native `ClassicPhotoThumbnail.dll`
-installed by `ClassicPhotoViewerSetup.exe`.
+Native C++23 photo viewer by **matedwq**. [Download 0.8.0 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.8.0) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/ROADMAP_AFTER_0.7.7.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/STAGE_18.md)
+
+| System and architecture | Download | Integration |
+| --- | --- | --- |
+| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.0/ClassicPhotoViewerSetup-0.8.0-Windows-x64-AMD64.exe) | Optional Explorer thumbnails |
+| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.0/ClassicPhotoViewerSetup-0.8.0-Windows-ARM64.exe) | Optional Explorer thumbnails |
+| macOS 15+ on Apple silicon (arm64) | [ClassicPhotoViewer.app in ZIP](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.0/ClassicPhotoViewer-0.8.0-macOS-Apple-silicon-arm64.zip) | Bundled Quick Look extension |
+
+Choose the installer matching the OS architecture. The release includes identical copies named `ClassicPhotoViewerSetup.exe` and `ClassicPhotoViewerSetup-arm64.exe` for existing Windows update clients. Windows portable viewers, diagnostics, thumbnail DLLs, platform sources and SHA256SUMS.txt are on the release page. Existing installations keep their component choices during updates.
+
+The Mac bundle has an ad hoc signature. There is no Developer ID signature or Apple notarization. Gatekeeper may block a download and Finder extension activation depends on macOS policy. See the Apple silicon build steps below. The Windows setup, registry, Explorer, updater and dialog descriptions in the manual apply to Windows.
+
+## Changes in 0.8.0
+
+* One maintained decoder tree with platform-specific front ends and separate AMD64 and ARM64 kernels. Each target builds its own architecture only.
+* JPEG skips exact zero-frequency terms in eligible blocks. Thumbnail integration uses SSE2 on AMD64 and NEON on ARM64 with scalar tails and unchanged integer rounding.
+* Validated plain BMP and byte PGM/PPM images over 16 Mi pixels stream into a full-size buffer through 64 Mi pixels. Larger images use an overview and file-backed detail. Contiguous grayscale and RGB TIFF strips can stream through the same bounded reader. Existing TIFF pyramids keep their reduced levels. Full detail is requested for the visible area as you zoom.
+* On macOS the viewer also reads large TIFF directories from disk, keeps the overview visible during refinement and selects adjacent files in one directory walk. A cancellable local read hint is limited to 4 MiB.
+* Left and Right cycle files. Page Up and Page Down select document pages. F9 opens the offline CPV-2 benchmark.
 
 ## Native image support
 
@@ -1034,7 +1048,7 @@ not widen the decoder's supported profiles or permit malformed files.
 
 ### Thumbnail admission limits
 
-Thumbnail extraction uses tighter admission limits than full viewing:
+Explorer and Quick Look can opt into sequential reads of validated plain rasters with up to 2³⁰ pixels and a maximum axis of 65,536. These requests read at most 512 KiB of raster data per batch. They can still exceed the host deadline on slow storage. The general limits below apply to ordinary decoding.
 
 | Control | Limit |
 | --- | --- |
@@ -1074,8 +1088,8 @@ memory result for a particular photo collection.
 
 ## Native updates
 
-The **Update** button appears between **Benchmark** and **About**. Its native
-dialog shows the running version and AMD64 architecture. The repository URL
+On Windows the **Update** button appears between **Benchmark** and **About**. Its native
+dialog shows the running version and target architecture. The repository URL
 uses the dialog background. Select the text or use the copy icon.
 It does not navigate to a browser. Network access begins only after **Check
 for updates**. The program checks published stable releases in this repository.
@@ -1119,10 +1133,39 @@ asset store.
 
 ## Build the self-contained source
 
-Use CMake 3.24 or later and Visual Studio 2022 C++ tools with Windows SDK:
+Use CMake 3.24 or later. Build from the repository root or the matching platform source archive using a fresh build directory.
+
+### Windows on ARM64
+
+Use Windows 11 ARM64, the Visual Studio v143 C++ ARM64 tools and Windows SDK. The icon, controls and payload generators run during the build.
 
 ```powershell
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake -S . -B build -T v143 -A ARM64
+cmake --build build --config Release --parallel 2 --target ClassicPhotoViewerSetup ClassicPhotoDiagnostic
+```
+
+The binaries are in `build/Release`. The installer and updater select the ARM64-specific setup asset. The viewer and thumbnail provider retain their standard installed filenames.
+
+### Apple silicon
+
+Use Xcode with C++23 support and the macOS SDK. Build a single-architecture release and sign the nested extension before the outer bundle.
+
+```sh
+cmake -S . -B build -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 4 --target ClassicPhotoViewer
+app=build/ClassicPhotoViewer.app
+ext="$app/Contents/PlugIns/ClassicPhotoThumbnail.appex"
+codesign --force --sign - --entitlements ports/macos-arm64/thumbnail.entitlements "$ext"
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+```
+
+### Windows x64 (AMD64)
+
+Use Visual Studio 2022 C++ tools with Windows SDK.
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -T v143 -A x64
 cmake --build build --config Release --parallel --target ClassicPhotoViewerSetup
 ```
 
@@ -1142,7 +1185,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 This build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The development branch retains the test suites, independent-oracle provenance,
+The [stage 18 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage18/0.8.0) retains the test suites, independent-oracle provenance,
 reports and detailed scope documentation. Distribution includes the portable
 EXE, native Setup, thumbnail DLL, clean source tree and SHA-256 checksums. Use
 Setup to manage the optional shell component and its registration.

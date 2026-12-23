@@ -1,7 +1,12 @@
 #include "decode_policy.hpp"
 #include "deflate.hpp"
 #include <algorithm>
+#include "build_architecture.hpp"
+#if defined(CPV_ARM64)
+#include "arch/arm64/neon.hpp"
+#else
 #include <emmintrin.h>
+#endif
 #include <array>
 #include <queue>
 #include <type_traits>
@@ -81,25 +86,11 @@ void update_adler(View v,unsigned& a,unsigned& b){
         auto chunk=v.first(std::min<std::size_t>(4096,v.size()));
         v=v.subspan(chunk.size());
         if(!decode_policy.scalar&&chunk.size()>=16){
-            const auto zero=_mm_setzero_si128();
-            const auto lo=_mm_setr_epi16(16,15,14,13,12,11,10,9);
-            const auto hi=_mm_setr_epi16(8,7,6,5,4,3,2,1);
-            auto sum=zero,weighted=zero;
-            while(chunk.size()>=16){
-                auto x=_mm_loadu_si128(reinterpret_cast<const __m128i*>(chunk.data()));
-                weighted=_mm_add_epi32(weighted,_mm_slli_epi32(sum,4));
-                weighted=_mm_add_epi32(weighted,_mm_madd_epi16(_mm_unpacklo_epi8(x,zero),lo));
-                weighted=_mm_add_epi32(weighted,_mm_madd_epi16(_mm_unpackhi_epi8(x,zero),hi));
-                sum=_mm_add_epi32(sum,_mm_sad_epu8(x,zero));
-                b+=16*a;
-                chunk=chunk.subspan(16);
-            }
-            auto total=[](__m128i x){
-                x=_mm_add_epi32(x,_mm_srli_si128(x,8));
-                return unsigned(_mm_cvtsi128_si32(_mm_add_epi32(x,_mm_srli_si128(x,4))));
-            };
-            b+=total(weighted);
-            a+=total(sum);
+#if defined(CPV_ARM64)
+#include "arch/arm64/adler.inc"
+#elif !defined(CPV_ICON_HOST)
+#include "arch/amd64/adler.inc"
+#endif
         }
         for(auto x:chunk){a+=x;b+=a;}
         a%=65521;b%=65521;

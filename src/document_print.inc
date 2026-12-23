@@ -56,7 +56,7 @@ static U integer(S k) {
     U n = 0;
     if (k.empty())
         return 0;
-    auto r = std::from_chars(k.data(), k.data() + k.size(), n);
+    auto r = ::cpv::read_number(k.data(), k.data() + k.size(), n);
     return r.ec == std::errc() && r.ptr == k.data() + k.size() ? n : 0;
 }
 static S value(S &s) {
@@ -203,7 +203,7 @@ struct ReadAccess {
         auto permission=fieldOf(d,"/P");
         check(owner.size()==32 && user.size()==32 && !id.empty() && id.size()<=128 && !permission.empty());
         int32_t flags{};
-        auto parse=std::from_chars(permission.data(),permission.data()+permission.size(),flags);
+        auto parse=::cpv::read_number(permission.data(),permission.data()+permission.size(),flags);
         check(parse.ec==std::errc() && parse.ptr==permission.data()+permission.size());
         static constexpr uint8_t padding[]{
             0x28,0xbf,0x4e,0x5e,0x4e,0x75,0x8a,0x41,0x64,0,0x4e,0x56,0xff,0xfa,1,8,
@@ -684,7 +684,7 @@ struct Paint {
                     else if (name.starts_with("/u") && name.size()>=6 && name.size()<=8) name.remove_prefix(2);
                     else { ++index; continue; }
                     U v{};
-                    auto r=std::from_chars(name.data(),name.data()+name.size(),v,16);
+                    auto r=::cpv::read_number(name.data(),name.data()+name.size(),v,16);
                     if (r.ec==std::errc() && r.ptr==name.data()+name.size()) e.differences[index]=v;
                     ++index;
                 }
@@ -757,7 +757,7 @@ struct Paint {
                         double extent = 0;
                         for (S q = shape; !q.empty();) {
                             double x = 0;
-                            auto r = std::from_chars(q.data(), q.data() + q.size(), x);
+                            auto r = ::cpv::read_number(q.data(), q.data() + q.size(), x);
                             if (r.ec != std::errc()) {
                                 q.remove_prefix(1);
                                 continue;

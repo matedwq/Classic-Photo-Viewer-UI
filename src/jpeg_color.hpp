@@ -8,5 +8,9 @@ namespace cpv::jpeg_color {
 void scalar(const std::uint8_t* y,const std::uint8_t* cb,const std::uint8_t* cr,std::uint8_t* dst,std::size_t n);
 void convert(const std::uint8_t* y,const std::uint8_t* cb,const std::uint8_t* cr,std::uint8_t* dst,std::size_t n);
 // Internal kernel: caller must verify CPU/OS AVX2 support.
+#if defined(CPV_ARM64)
+void neon_kernel(const std::uint8_t* y,const std::uint8_t* cb,const std::uint8_t* cr,std::uint8_t* dst,std::size_t n);
+#else
 void avx2_kernel(const std::uint8_t* y,const std::uint8_t* cb,const std::uint8_t* cr,std::uint8_t* dst,std::size_t n);
+#endif
 }

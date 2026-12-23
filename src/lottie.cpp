@@ -1,3 +1,4 @@
+#include "read_number.hpp"
 #include "deflate.hpp"
 #include "scene.hpp"
 #include "svg.hpp"
@@ -59,7 +60,7 @@ struct Parser {
                 if (c == 'u') {
                     unsigned k = 0;
                     require(s.size() >= 4);
-                    auto r = std::from_chars(s.data(), s.data() + 4, k, 16);
+                    auto r = ::cpv::read_number(s.data(), s.data() + 4, k, 16);
                     require(r.ptr == s.data() + 4);
                     s.remove_prefix(4);
                     if (k >= 128) {
@@ -114,7 +115,7 @@ struct Parser {
             v.exists = false;
         } else {
             require(!s.empty());
-            auto r = std::from_chars(s.data(), s.data() + s.size(), v.n);
+            auto r = ::cpv::read_number(s.data(), s.data() + s.size(), v.n);
             require(r.ec == std::errc{} && std::abs(v.n) <= 1e18);
             s.remove_prefix(r.ptr - s.data());
         }

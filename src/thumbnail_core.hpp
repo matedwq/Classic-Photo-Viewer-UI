@@ -32,6 +32,9 @@ struct ThumbnailLimits {
     std::uint32_t metadata_entries=4096;
     // GIF and WebP index the container but decode only one frame.
     std::uint32_t indexed_frames=4096;
+    // Opt in only for validated opaque row-addressable images. The general
+    // compressed-input budget and nested COM requests keep their existing limits.
+    bool large_flat_stream=false;
 };
 struct ThumbnailCancellation {
     bool (*requested)(void*) noexcept=nullptr;

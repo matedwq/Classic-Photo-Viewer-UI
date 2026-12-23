@@ -13,7 +13,7 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName", "matedwq\0"
-            VALUE "FileDescription", "Classic Photo Viewer Setup - Windows x64 (AMD64)\0"
+            VALUE "FileDescription", "Classic Photo Viewer Setup - @CPV_BUILD_LABEL@\0"
             VALUE "FileVersion", "@PROJECT_VERSION@\0"
             VALUE "InternalName", "ClassicPhotoViewerSetup\0"
             VALUE "OriginalFilename", "ClassicPhotoViewerSetup.exe\0"

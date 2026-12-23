@@ -11,6 +11,7 @@ struct TiffInput {
     void* context{};
     void (*read)(void*,std::uint64_t,std::span<std::uint8_t>){};
     bool concurrent{}; // read callback serializes its own file position
+    bool contiguousOnly{}; // fail closed before any general-purpose strip decode
     TiffInput(std::span<const std::uint8_t> data):memory(data),length(data.size()){}
     TiffInput(std::uint64_t size,void* object,decltype(read) reader):length(size),context(object),read(reader){}
 };

@@ -1,3 +1,4 @@
+#include "build_architecture.hpp"
 #include "install_cleanup.hpp"
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -155,8 +156,8 @@ struct Proof {
         setup_file=open_file(setup);marker_file=open_file(marker);setup_id=identity(setup_file.h,false);marker_id=identity(marker_file.h,false);
         const auto setup_bytes=read(setup_file.h,setup,payload_limit);if(sha256(setup_bytes)!=request.setup_sha256)failure("Cleanup Setup hash differs");const auto pe=inspect_pe(setup_bytes);
         const auto self=own_module();Directories viewer_directories(self.parent_path());auto viewer_file=open_file(self);const auto viewer=inspect_pe(read(viewer_file.h,self,payload_limit));
-        if(pe.original_filename!=setup_filename||pe.product_name!=L"Classic Photo Viewer UI"||pe.company_name!=L"matedwq"||pe.machine!=0x8664||pe.subsystem!=2||pe.is_dll||pe.file_version!=pe.product_version||
-            viewer.original_filename!=viewer_filename||viewer.product_name!=pe.product_name||viewer.company_name!=pe.company_name||viewer.machine!=0x8664||viewer.subsystem!=2||viewer.is_dll||viewer.file_version!=pe.file_version||viewer.product_version!=pe.product_version)failure("Cleanup Setup/viewer product identities differ");
+        if(pe.original_filename!=setup_filename||pe.product_name!=L"Classic Photo Viewer UI"||pe.company_name!=L"matedwq"||pe.machine!=cpv::pe_machine||pe.subsystem!=2||pe.is_dll||pe.file_version!=pe.product_version||
+            viewer.original_filename!=viewer_filename||viewer.product_name!=pe.product_name||viewer.company_name!=pe.company_name||viewer.machine!=cpv::pe_machine||viewer.subsystem!=2||viewer.is_dll||viewer.file_version!=pe.file_version||viewer.product_version!=pe.product_version)failure("Cleanup Setup/viewer product identities differ");
         const auto data=read(marker_file.h,marker,1024);if(std::string(data.begin(),data.end())!=staging_marker(request.staging_token,request.setup_sha256))failure("Cleanup marker differs");
         ready=Handle(OpenEventW(EVENT_MODIFY_STATE|READ_CONTROL,FALSE,request.ready_event.c_str()));committed=Handle(OpenEventW(SYNCHRONIZE|READ_CONTROL,FALSE,request.committed_event.c_str()));
         if(!ready||!committed)failure("Cannot open private cleanup handshake",GetLastError());

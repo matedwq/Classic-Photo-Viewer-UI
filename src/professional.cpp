@@ -1,3 +1,4 @@
+#include "read_number.hpp"
 #include "professional_internal.hpp"
 #include <charconv>
 #include "jpeg.hpp"
@@ -161,7 +162,7 @@ Image radiance(B b, ProfessionalInfo &info, bool render, unsigned edge, Professi
         Axis a{spec[1], spec[0] == (spec[1] == 'X' ? '-' : '+'), 0};
         spec.remove_prefix(2);
         spaces();
-        auto [ptr, ec] = std::from_chars(spec.data(), spec.data() + spec.size(), a.length);
+        auto [ptr, ec] = ::cpv::read_number(spec.data(), spec.data() + spec.size(), a.length);
         require(ec == std::errc{});
         spec.remove_prefix(Size(ptr - spec.data()));
         return a;
@@ -344,7 +345,7 @@ Gain parseGain(Gain g,B iso,B xmp){
                         v.remove_prefix(li+8);
                     }
                     auto end=v.data()+v.size();
-                    auto n=std::from_chars(v.data(),end,c.*slot);
+                    auto n=::cpv::read_number(v.data(),end,c.*slot);
                     require(n.ec==std::errc{}&&std::isfinite(c.*slot));
                     if(sequence){
                         v.remove_prefix(n.ptr-v.data());
@@ -373,7 +374,7 @@ Gain parseGain(Gain g,B iso,B xmp){
         }
         float headroom=0;
         auto end=xml.data()+xml.size();
-        auto parsed=std::from_chars(xml.data()+at+key.size(),end,headroom);
+        auto parsed=::cpv::read_number(xml.data()+at+key.size(),end,headroom);
         require(parsed.ec==std::errc{} && parsed.ptr<end && *parsed.ptr=='<' && headroom>0 && headroom<=16);
         for(auto& c:g.channels)c.hi=headroom;
     }

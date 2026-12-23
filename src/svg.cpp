@@ -1,3 +1,4 @@
+#include "read_number.hpp"
 #include "svg.hpp"
 #include "deflate.hpp"
 #include "png.hpp"
@@ -48,7 +49,7 @@ double number(S &s) {
     trim(s, " ,\r\n\t");
     take(s, "+");
     double v = 0;
-    auto [end, err] = std::from_chars(s.data(), s.data() + s.size(), v);
+    auto [end, err] = ::cpv::read_number(s.data(), s.data() + s.size(), v);
     need(err == std::errc{} && std::isfinite(v) && std::abs(v) <= 1e7);
     s.remove_prefix(end - s.data());
     trim(s, " ,\r\n\t");
@@ -159,7 +160,7 @@ Color color(S s) {
     unsigned rgb = 0, alpha = 255;
     if (take(s, "#")) {
         need(s.size() == 3 || s.size() == 4 || s.size() == 6 || s.size() == 8);
-        auto [end, err] = std::from_chars(s.data(), s.data() + s.size(), rgb, 16);
+        auto [end, err] = ::cpv::read_number(s.data(), s.data() + s.size(), rgb, 16);
         need(err == std::errc{} && end == s.data() + s.size());
         if (s.size() <= 4) {
             unsigned full = 0;
@@ -1475,7 +1476,7 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
     Image local;
     const Image* layer=nullptr;
     if(assets&&take(ref,"#raster")){
-        unsigned id=0;auto result=std::from_chars(ref.data(),ref.data()+ref.size(),id);
+        unsigned id=0;auto result=::cpv::read_number(ref.data(),ref.data()+ref.size(),id);
         need(result.ec==std::errc{}&&result.ptr==ref.data()+ref.size()&&(assets->decoded.contains(id)||assets->encoded.contains(id)));
         if(!assets->decoded.contains(id)){
             local=embedded_raster(assets->encoded.at(id));
@@ -2406,7 +2407,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             }else if(tag=="path" && assets && assets->document && !a.get("data-outline").empty()){
                 auto ref=a.get("data-outline");
                 unsigned idx=0;
-                auto code=std::from_chars(ref.data(),ref.data()+ref.size(),idx);
+                auto code=::cpv::read_number(ref.data(),ref.data()+ref.size(),idx);
                 need(code.ec==std::errc()&&idx<assets->outlines.size());
                 auto& glyph=assets->outlines[idx];
                 const auto& m=style.matrix;

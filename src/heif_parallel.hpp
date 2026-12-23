@@ -1,5 +1,6 @@
 #pragma once
 #include "decode_policy.hpp"
+#include "build_architecture.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -8,6 +9,9 @@
 #include <thread>
 
 namespace cpv {
+#ifdef CPV_ARM64
+unsigned arm_decode_capacity() noexcept;
+#endif
 // Share spare lanes across nested image decoders and concurrent requests
 // in one module. Never queue or wait for a permit (nested calls cannot deadlock).
 class DecodeLanes {
@@ -16,7 +20,11 @@ class DecodeLanes {
 public:
     explicit DecodeLanes(unsigned wanted) noexcept {
         if(wanted<2||decode_policy.serial)return;
+#ifdef CPV_ARM64
+        static const unsigned cap=arm_decode_capacity()-1;
+#else
         static const unsigned cap=std::clamp(std::thread::hardware_concurrency(),1u,6u)-1;
+#endif
         auto n=busy.load(std::memory_order_relaxed);
         while(n<cap){
             const auto take=std::min(wanted-1,cap-n);

@@ -1,3 +1,4 @@
+#include "build_architecture.hpp"
 #include "install_payload.hpp"
 #include "checksums.hpp"
 #include <algorithm>
@@ -8,7 +9,7 @@
 
 namespace cpv::install {
 namespace {
-[[noreturn]] void invalid(){throw std::invalid_argument("Invalid AMD64 executable payload or version resource");}
+[[noreturn]] void invalid(){throw std::invalid_argument("Invalid native executable payload or version resource");}
 struct Bytes {
     std::span<const std::uint8_t> b;
     void bounds(std::size_t p,std::size_t n) const {if(p>b.size()||n>b.size()-p)invalid();}
@@ -71,7 +72,7 @@ PeIdentity inspect_pe(std::span<const std::uint8_t> bytes){
     Bytes b{bytes};
     if(b.u16(0)!=0x5a4d)invalid();
     const auto pe=std::size_t(b.u32(0x3c));b.bounds(pe,24);
-    if(pe<64||b.u32(pe)!=0x00004550||b.u16(pe+4)!=0x8664)invalid();
+    if(pe<64||b.u32(pe)!=0x00004550||b.u16(pe+4)!=cpv::pe_machine)invalid();
     const auto section_count=b.u16(pe+6),optional_size=b.u16(pe+20),characteristics=b.u16(pe+22);
     if(!section_count||section_count>96||optional_size<240||(characteristics&2)==0)invalid();
     const auto opt=pe+24;b.bounds(opt,optional_size);if(b.u16(opt)!=0x20b)invalid();
@@ -114,6 +115,6 @@ void validate_payload(const Payload& payload){
     if(!valid_sha256(payload.expected_sha256)||sha256(payload.bytes)!=payload.expected_sha256)throw std::invalid_argument("Installer payload SHA256 mismatch");
     const auto pe=inspect_pe(payload.bytes);
     const bool thumbnail=payload.filename==thumbnail_filename;
-    if((payload.filename!=viewer_filename&&payload.filename!=uninstall_filename&&!thumbnail)||pe.machine!=0x8664||pe.subsystem!=2||pe.is_dll!=thumbnail||pe.file_version!=payload.version||pe.product_version!=payload.version||pe.original_filename!=payload.filename||pe.product_name!=L"Classic Photo Viewer UI"||pe.company_name!=L"matedwq")throw std::invalid_argument("Installer payload product, architecture or version mismatch");
+    if((payload.filename!=viewer_filename&&payload.filename!=uninstall_filename&&!thumbnail)||pe.machine!=cpv::pe_machine||pe.subsystem!=2||pe.is_dll!=thumbnail||pe.file_version!=payload.version||pe.product_version!=payload.version||pe.original_filename!=payload.filename||pe.product_name!=L"Classic Photo Viewer UI"||pe.company_name!=L"matedwq")throw std::invalid_argument("Installer payload product, architecture or version mismatch");
 }
 }

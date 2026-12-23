@@ -1,3 +1,4 @@
+#include "build_architecture.hpp"
 #pragma once
 #include <array>
 #include <compare>
@@ -10,7 +11,11 @@
 namespace cpv::update {
 inline constexpr std::string_view repository_url="https://github.com/matedwq/Classic-Photo-Viewer-UI";
 inline constexpr std::string_view latest_url="https://api.github.com/repos/matedwq/Classic-Photo-Viewer-UI/releases/latest";
+#if defined(CPV_ARM64)
+inline constexpr std::string_view setup_name="ClassicPhotoViewerSetup-arm64.exe";
+#else
 inline constexpr std::string_view setup_name="ClassicPhotoViewerSetup.exe";
+#endif
 inline constexpr std::size_t max_metadata_bytes=256u*1024u;
 inline constexpr std::uint64_t max_setup_bytes=128u*1024u*1024u;
 inline constexpr unsigned max_redirects=4;

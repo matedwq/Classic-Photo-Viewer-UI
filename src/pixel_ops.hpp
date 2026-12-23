@@ -1,4 +1,5 @@
 #pragma once
+#include "build_architecture.hpp"
 #include <cstddef>
 #include <cstdint>
 
@@ -7,6 +8,7 @@ namespace cpv::pixel_ops {
 // legal only when XSAVE and OSXSAVE are both advertised.
 struct Features {
     bool sse2, ssse3, sse41, avx2, fma3, bmi2, avx512;
+    bool neon=false;
 };
 constexpr Features capabilities(unsigned d1,unsigned c1,unsigned b7,unsigned xcr0) noexcept {
     const bool sse2=(d1&(1u<<26))!=0;
@@ -20,7 +22,7 @@ const Features& features() noexcept;
 void expand_mono(const std::uint8_t* src,std::uint8_t* dst,std::size_t pixels) noexcept;
 void expand24(const std::uint8_t* src,std::uint8_t* dst,std::size_t pixels,bool rgb) noexcept;
 void sub_filter(const std::uint8_t* src,std::uint8_t* dst,std::size_t bytes,unsigned step) noexcept;
-enum class Isa { scalar,ssse3,avx2,avx512 };
+enum class Isa { scalar,ssse3,avx2,avx512,neon };
 enum class Op { swap_rb,premultiply,white_canvas,black_canvas };
 Isa best() noexcept;
 // Straight BGRA input, except RGBA for swap_rb. In-place operation allowed.

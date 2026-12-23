@@ -1,0 +1,634 @@
+#include "cocoa.hpp"
+#include "media.hpp"
+#include "checksums.hpp"
+#include "diagnostic.hpp"
+#include "image_properties.hpp"
+#include "pixel_ops.hpp"
+#include "zoom_model.hpp"
+#include "detail.hpp"
+#include <CoreFoundation/CoreFoundation.h>
+#include "benchmark.hpp"
+#include "version.hpp"
+#include <chrono>
+#include <atomic>
+#include <optional>
+#include <iostream>
+#include <cmath>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace cpv::mac {
+namespace z=cpv::zoom_model;
+using Clock=std::chrono::steady_clock;
+using namespace std::chrono_literals;
+enum Action:long {Open=1,Previous,Next,ZoomOut,ZoomIn,Fit,Actual,Left,Right,Full,Pause,PrevPage,NextPage,
+    Properties,Checksums,Diagnostic,About,Run,Cancel,Export,Compare,Bench,Quit,Reveal,Copy};
+struct Frame{
+    Picture image;
+    unsigned width{},height{},overviewEdge{},page{},pages{},delay{};
+    bool animated{},refinable{},hdr{};
+    std::string title;
+};
+struct State{
+    id app{},window{},view{},delegate{},timer{},status{},context{};
+    dispatch_queue_t worker=dispatch_queue_create("cpv.viewer",DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_t auxiliary=dispatch_queue_create("cpv.tools",DISPATCH_QUEUE_SERIAL);
+    std::shared_ptr<Media> media;
+    fs::path path;
+    Frame front;
+    unsigned turns{};
+    double zoom{};
+    z::Point pan{};
+    std::atomic_uint64_t request{},revision{};
+    bool playing=true,busy=false,advancing=false,rendering=false;
+    Clock::time_point deadline{},refine{};
+    struct Patch{Picture pixels;CGRect clip;};
+    std::vector<Patch> detail;
+    std::stop_source refinement,opening;
+    id report{},text{},score{},threads{},mode{},isa{},format{},tasks{},saveAs{};
+    bool running=false;
+    std::stop_source cancel;
+    std::optional<bench::Report> result;
+};
+// AppKit can terminate without draining worker queues. Keep process state alive
+// until the operating system tears down the application.
+State& ui(){static auto value=new State;return *value;}
+void message(const std::string& title,const std::string& body){
+    auto alert=create("NSAlert");
+    send(alert,"setMessageText:",string(title));
+    send(alert,"setInformativeText:",string(body));
+    send<long>(alert,"runModal");send(alert,"release");
+}
+void status(std::string s){send(ui().status,"setStringValue:",string(s));}
+void redraw(){send(ui().view,"setNeedsDisplay:",BOOL(true));}
+// No display polling while a still photo is idle. A one-shot timer wakes
+// only for the next frame or after a short pause in zoom/pan activity.
+void schedule(){
+    auto& s=ui();
+    if(s.timer){send(s.timer,"invalidate");s.timer=nullptr;}
+    if(!s.media||s.busy)return;
+    auto due=Clock::time_point::max();
+    if(s.front.animated&&s.playing&&!s.advancing)due=s.deadline;
+    if(s.front.refinable&&!s.rendering)due=std::min(due,s.refine);
+    if(due==Clock::time_point::max())return;
+    double seconds=std::max(.001,std::chrono::duration<double>(due-Clock::now()).count());
+    s.timer=send<id>(type("NSTimer"),"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:",
+        seconds,s.delegate,sel_registerName("tick:"),id{},BOOL(false));
+}
+void invalidate(){
+    auto& s=ui();
+    ++s.revision;s.refinement.request_stop();s.detail.clear();s.refine=Clock::now()+70ms;
+    redraw();schedule();
+}
+double density(){return std::max(1.,send<double>(ui().window,"backingScaleFactor"));}
+struct Geometry{
+    double scale=density();
+    CGRect rect=send<CGRect>(ui().view,"bounds");
+    int w=std::max(1,int(rect.size.width*scale)),h=std::max(1,int(rect.size.height*scale));
+    unsigned x=ui().turns%2?ui().front.height:ui().front.width;
+    unsigned y=ui().turns%2?ui().front.width:ui().front.height;
+    double fit=z::fit_bound(std::min(double(w)/std::max(x,1u),double(h)/std::max(y,1u)));
+    double zoom=std::max(fit,ui().zoom);
+    z::Rect image=z::draw_rect(w,h,x,y,zoom,ui().pan);
+};
+void zoom(double factor,std::optional<z::Point> anchor={}){
+    auto& s=ui();
+    if(!s.front.image)return;
+    Geometry g;
+    auto value=factor>0?std::clamp(g.zoom*factor,g.fit,z::maximum):factor==0?g.fit:1.;
+    s.pan=z::anchored_pan(g.w,g.h,g.x,g.y,g.zoom,value,s.pan,anchor);
+    s.zoom=value<=g.fit?0:value;
+    invalidate();
+}
+void draw(id,SEL,CGRect){
+    auto& s=ui();
+    auto ctx=send<CGContextRef>(send<id>(type("NSGraphicsContext"),"currentContext"),"CGContext");
+    if(!ctx)return;
+    Geometry g;
+    CGContextSetRGBFillColor(ctx,1,1,1,1);
+    CGContextFillRect(ctx,g.rect);
+    if(!s.front.image)return;
+    auto r=g.image;
+    double w=(r.right-r.left)/g.scale,h=(r.bottom-r.top)/g.scale;
+    CGContextSaveGState(ctx);
+    CGContextSetInterpolationQuality(ctx,kCGInterpolationHigh);
+    CGContextTranslateCTM(ctx,r.left/g.scale+w/2,(g.h-r.bottom)/g.scale+h/2);
+    CGContextRotateCTM(ctx,-1.5707963267948966*s.turns);
+    if(s.turns%2)std::swap(w,h);
+    CGContextDrawImage(ctx,CGRectMake(-w/2,-h/2,w,h),s.front.image.get());
+    CGContextRestoreGState(ctx);
+    for(const auto& patch:s.detail){
+        CGContextSetRGBFillColor(ctx,1,1,1,1);
+        CGContextFillRect(ctx,patch.clip);
+        CGContextDrawImage(ctx,patch.clip,patch.pixels.get());
+    }
+}
+Picture raster(Image im){
+    if(has_transparency(im))pixel_ops::convert(im.pixels.data(),im.pixels.data(),im.pixels.size()/4,pixel_ops::Op::premultiply);
+    return picture(im.width,im.height,std::move(im.pixels));
+}
+Frame prepare(Media& m){
+    const auto& im=m.frame();
+    Frame f;
+    f.width=im.width;f.height=im.height;f.page=m.page;f.pages=m.pages;
+    f.refinable=bool(m.vector);
+    if(m.flat){
+        f.width=m.flat->width;f.height=m.flat->height;
+        f.refinable=true;
+    }
+    if(m.preview&&(m.flat||!m.directories.empty()))f.overviewEdge=std::max(im.width,im.height);
+    if(m.preview&&!m.directories.empty()){
+        const auto& level=m.directories.at(m.page).full;
+        f.width=level.width;f.height=level.height;
+        if(level.orientation>=5)std::swap(f.width,f.height);
+        f.refinable=true;
+    }
+    f.title=m.path.filename().string();
+    if(m.pages>1)f.title+="   "+std::to_string(m.page+1)+" / "+std::to_string(m.pages);
+    if(m.partial)f.title+=" [Partial]";
+    if(m.preview&&!f.refinable)f.title+=" [Preview]";
+    if(m.animation){
+        f.animated=!m.animation->finished();
+        f.delay=std::max(10u,m.animation->delay_ms());
+        f.image=raster(im);
+    }else{
+        if(!m.linear.empty()){
+            try{f.image=picture(im.width,im.height,std::move(m.linear));f.hdr=true;}
+            catch(const std::exception&){m.linear.clear();}
+        }
+        if(!f.image)f.image=raster(std::move(m.still));
+        m.still={};
+    }
+    return f;
+}
+void show(Frame next,bool reset){
+    auto& s=ui();
+    s.front=std::move(next);
+    if(reset){s.zoom=0;s.pan={};s.turns=0;s.playing=true;}
+    auto now=Clock::now();
+    auto duration=std::chrono::milliseconds(s.front.delay);
+    s.deadline=reset?now+duration:std::max(now+1ms,s.deadline+duration);
+    send(s.window,"setTitle:",string(s.front.title+" — Classic Photo Viewer UI"));
+    status(std::to_string(s.front.width)+" × "+std::to_string(s.front.height)+(s.front.hdr?"    HDR":""));
+    invalidate();
+}
+// Advisory read only. Avoid external volumes, placeholders and symlinks.
+void hint_next(const fs::path& p,std::stop_token stop){
+    struct stat st{};
+    struct statfs volume{};
+    if(stop.stop_requested()||lstat(p.c_str(),&st)||!S_ISREG(st.st_mode)||st.st_size<=0||
+#ifdef SF_DATALESS
+       (st.st_flags&SF_DATALESS)||
+#else
+       !st.st_blocks||
+#endif
+       statfs(p.c_str(),&volume)||!(volume.f_flags&MNT_LOCAL))return;
+    int fd=open(p.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
+    if(fd<0)return;
+    if(!stop.stop_requested()){
+        struct radvisory hint{0,int(std::min<off_t>(st.st_size,4<<20))};
+        fcntl(fd,F_RDADVISE,&hint);
+    }
+    close(fd);
+}
+void open_file(fs::path path,int step=0,int pageStep=0){
+    if(path.empty())return;
+    auto& s=ui();
+    if(pageStep&&(!s.media||s.busy||s.front.pages<=1))return;
+    const auto ticket=++s.request;
+    const auto page=std::clamp(int(s.front.page)+pageStep,0,int(std::max(s.front.pages,1u))-1);
+    const auto screen=send<id>(s.window,"screen");
+    const bool edr=screen&&send<double>(screen,"maximumPotentialExtendedDynamicRangeColorComponentValue")>1.;
+    s.busy=true;s.advancing=false;status("Opening…");++s.revision;s.refinement.request_stop();
+    s.opening.request_stop();s.opening=std::stop_source{};
+    post(s.worker,[path=std::move(path),step,pageStep,page,edr,ticket,old=s.media,stop=s.opening.get_token()]()mutable{
+        try{
+            fs::path following;
+            if(step)path=adjacent(path,step,&following,stop);
+            if(ui().request!=ticket)return;
+            auto m=pageStep?old:std::make_shared<Media>(path,edr,stop);
+            if(pageStep)m->select(page,stop);
+            auto next=prepare(*m);
+            main_thread([ticket,path,m=std::move(m),next=std::move(next)]()mutable{
+                auto& s=ui();if(ticket!=s.request)return;
+                s.busy=false;s.path=path;s.media=std::move(m);
+                show(std::move(next),true);
+            });
+            if(!following.empty()&&!stop.stop_requested())
+                post(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),[following,stop]{hint_next(following,stop);});
+        }catch(const std::exception& e){
+            main_thread([ticket,path,why=std::string(e.what())]{
+                if(ticket!=ui().request)return;
+                ui().busy=false;schedule();status("Could not open "+path.filename().string());
+                message("Could not open "+path.filename().string(),why);
+            });
+        }
+    });
+}
+void refine(){
+    auto& s=ui();
+    s.refine=Clock::time_point::max();
+    if(!s.media||!s.front.refinable)return;
+    Geometry g;
+    if(s.front.overviewEdge&&unsigned(std::max(g.image.right-g.image.left,g.image.bottom-g.image.top))<=s.front.overviewEdge)return;
+    auto tiles=regions(g.image,g.w,g.h,s.turns);
+    if(tiles.empty())return;
+    s.rendering=true;
+    s.refinement=std::stop_source{};
+    post(s.worker,[m=s.media,rev=s.revision.load(),g,tiles=std::move(tiles),stop=s.refinement.get_token()]{
+        std::vector<State::Patch> detail;
+        try{
+            for(auto& t:tiles){
+                auto im=detail_region(*m,t,stop);
+                if(stop.stop_requested())break;
+                double left=g.image.left+int(t.x),top=g.image.top+int(t.y);
+                auto clip=CGRectMake(left/g.scale,(g.h-top-t.h)/g.scale,t.w/g.scale,t.h/g.scale);
+                detail.push_back({raster(std::move(im)),clip});
+            }
+        }catch(...){detail.clear();}
+        main_thread([detail=std::move(detail),rev]()mutable{
+            auto& s=ui();s.rendering=false;schedule();
+            if(rev==s.revision&&!detail.empty()){s.detail=std::move(detail);redraw();}
+        });
+    });
+}
+void tick(id,SEL,id){
+    auto& s=ui();s.timer=nullptr;
+    if(s.busy||!s.media)return;
+    if(!s.rendering&&Clock::now()>=s.refine)refine();
+    if(!s.front.animated||!s.playing||s.advancing||Clock::now()<s.deadline){schedule();return;}
+    s.advancing=true;
+    post(s.worker,[m=s.media,ticket=s.request.load()]{
+        Frame next;
+        try{if(ticket==ui().request&&m->animation->advance())next=prepare(*m);}catch(...){}
+        main_thread([ticket,next=std::move(next)]()mutable{
+            auto& s=ui();if(ticket!=s.request)return;
+            s.advancing=false;
+            if(next.image)show(std::move(next),false);else s.playing=false;
+        });
+    });
+}
+id window(const std::string& title,double w,double h){
+    auto win=send<id>(allocate("NSWindow"),"initWithContentRect:styleMask:backing:defer:",
+        CGRectMake(0,0,w,h),15ul,2ul,BOOL(false));
+    send(win,"setTitle:",string(title));send(win,"setReleasedWhenClosed:",BOOL(false));send(win,"center");
+    return win;
+}
+id button(id parent,const std::string& label,long action,CGRect frame,unsigned long mask=0){
+    auto b=send<id>(type("NSButton"),"buttonWithTitle:target:action:",string(label),ui().delegate,sel_registerName("perform:"));
+    send(b,"setTag:",action);send(b,"setFrame:",frame);send(b,"setAutoresizingMask:",mask);
+    send(parent,"addSubview:",b);
+    return b;
+}
+id label(id parent,CGRect frame){
+    auto l=send<id>(type("NSTextField"),"labelWithString:",string(""));
+    send(l,"setFrame:",frame);send(parent,"addSubview:",l);
+    return l;
+}
+id text_box(id parent,CGRect frame){
+    auto scroll=send<id>(allocate("NSScrollView"),"initWithFrame:",frame);
+    send(scroll,"setHasVerticalScroller:",BOOL(true));send(scroll,"setAutoresizingMask:",18ul);
+    auto size=send<CGSize>(scroll,"contentSize");
+    auto view=send<id>(allocate("NSTextView"),"initWithFrame:",CGRectMake(0,0,size.width,size.height));
+    send(view,"setEditable:",BOOL(false));send(view,"setSelectable:",BOOL(true));
+    send(view,"setVerticallyResizable:",BOOL(true));send(view,"setAutoresizingMask:",2ul);
+    send(view,"setFont:",send<id>(type("NSFont"),"monospacedSystemFontOfSize:weight:",12.,0.));
+    send(scroll,"setDocumentView:",view);send(parent,"addSubview:",scroll);
+    send(scroll,"release");send(view,"release");return view;
+}
+void inspect(long action){
+    auto& s=ui();
+    if(!s.media)return;
+    status("Reading…");
+    post(s.auxiliary,[path=s.path,w=s.front.width,h=s.front.height,action]{
+        std::string text,title;
+        try{
+            if(action==Properties){
+                title="Properties";
+                auto bytes=read_file(path);
+                PropertyFile file{path.filename().string(),path.string(),path.extension().string(),{},{},bytes.size()};
+                text=inspect_image_properties(bytes,file,w,h).copy_all();
+            }else if(action==Checksums){
+                title="Checksums";
+                std::ifstream f(path,std::ios::binary);
+                std::array<std::uint8_t,65536> chunk{};
+                ChecksumStream sum;
+                while(f.read(reinterpret_cast<char*>(chunk.data()),chunk.size())||f.gcount())
+                    sum.update(std::span(chunk).first(f.gcount()));
+                if(!f.eof())throw std::runtime_error("Could not read file");
+                auto d=sum.digest();
+                text="CRC32    "+d.crc32+"\nMD5      "+d.md5+"\nSHA-1    "+d.sha1+"\nSHA-256  "+d.sha256+"\nSHA-512  "+d.sha512;
+            }else{
+                title="Classic Photo Diagnostic";
+                diagnostic::Progress p;text=diagnostic::scan({path},p).text;
+            }
+        }catch(const std::exception& e){text=e.what();}
+        main_thread([title,text]{
+            auto win=window(title,640,520);
+            auto view=text_box(send<id>(win,"contentView"),CGRectMake(12,12,616,496));
+            send(view,"setString:",string(text));send(win,"setReleasedWhenClosed:",BOOL(true));
+            send(win,"makeKeyAndOrderFront:",id{});status("");
+        });
+    });
+}
+
+id popup(id parent,double x,double y,double w,std::initializer_list<const char*> items){
+    auto p=send<id>(allocate("NSPopUpButton"),"initWithFrame:pullsDown:",CGRectMake(x,y,w,27),BOOL(false));
+    for(auto item:items)send(p,"addItemWithTitle:",string(item));
+    send(parent,"addSubview:",p);send(p,"release");return p;
+}
+void benchmark(){
+    auto& s=ui();
+    if(!s.report){
+        s.report=window("Benchmark · CPV-2",850,590);
+        send(s.report,"setContentMinSize:",CGSizeMake(850,590));
+        auto view=send<id>(s.report,"contentView");
+        s.text=text_box(view,CGRectMake(14,121,822,454));
+        s.score=label(view,CGRectMake(18,88,812,26));
+        send(s.score,"setFont:",send<id>(type("NSFont"),"boldSystemFontOfSize:",16.));
+        send(s.score,"setStringValue:",string("CPV-2  ·  Generated locally in memory"));
+        s.mode=popup(view,14,53,140,{"Standard","Extended","Stress · 10 min","Custom"});
+        s.threads=popup(view,160,53,192,{"Auto (Viewer)","Single Thread","Multi Thread (Batch)"});
+        s.isa=popup(view,358,53,106,{"Auto","Scalar","NEON"});
+        s.format=popup(view,470,53,172,{"All formats"});
+        for(auto name:bench::formats)send(s.format,"addItemWithTitle:",string(name));
+        s.tasks=popup(view,648,53,188,{"All tasks","Photos","Thumbnails","Animation"});
+        button(view,"Run",Run,CGRectMake(12,11,100,32));
+        button(view,"Stop",Cancel,CGRectMake(113,11,100,32));
+        button(view,"Compare…",Compare,CGRectMake(220,11,130,32));
+        s.saveAs=popup(view,585,13,104,{"TXT","CSV","JSON"});
+        button(view,"Export…",Export,CGRectMake(694,11,144,32));
+        send(s.text,"setString:",string("Select Custom to restrict formats or tasks.\nAuto uses the same decoder policy as the viewer."));
+    }
+    send(s.report,"makeKeyAndOrderFront:",id{});
+}
+fs::path choose(bool save=false,const std::string& name={}){
+    auto panel=save?send<id>(type("NSSavePanel"),"savePanel"):send<id>(type("NSOpenPanel"),"openPanel");
+    if(save)send(panel,"setNameFieldStringValue:",string(name));
+    if(send<long>(panel,"runModal")!=1)return {};
+    return utf8(send<id>(send<id>(panel,"URL"),"path"));
+}
+void run_bench(){
+    auto& s=ui();
+    if(s.running)return;
+    auto selection=[](id p){return unsigned(send<long>(p,"indexOfSelectedItem"));};
+    bench::Config cfg;
+    cfg.execution=bench::Threads(selection(s.threads));
+    cfg.mode=bench::Mode(selection(s.mode));
+    auto isa=selection(s.isa);
+    cfg.isa=isa==2?bench::Simd::neon:bench::Simd(isa);
+    if(cfg.mode==bench::Mode::custom){
+        if(auto f=selection(s.format))cfg.selected=1u<<(f-1);
+        if(auto task=selection(s.tasks))cfg.tasks=1u<<(task-1);
+    }
+    s.running=true;s.cancel=std::stop_source{};s.result.reset();
+    send(s.text,"setString:",string("Preparing test inputs…"));
+    post(s.auxiliary,[cfg,stop=s.cancel.get_token()]{
+        try{
+            auto result=bench::run(cfg,stop,[](const bench::Progress& p){
+                std::string lines;
+                for(const auto& r:p.rows)lines+=bench::label(r)+"    "+bench::performance(r)+"\n";
+                main_thread([msg=p.activity+"    "+std::to_string(p.done)+" / "+std::to_string(p.total),lines]{
+                    send(ui().score,"setStringValue:",string(msg));
+                    if(!lines.empty())send(ui().text,"setString:",string(lines));
+                });
+            });
+            main_thread([result=std::move(result)]()mutable{
+                auto& s=ui();s.running=false;
+                s.result=std::move(result);
+                auto& r=*s.result;
+                send(s.text,"setString:",string(bench::serialize(r,bench::Output::text)));
+                send(s.score,"setStringValue:",string(r.scores.overall>0?
+                    "Overall    "+std::to_string(std::lround(r.scores.overall)):"Completed"));
+            });
+        }catch(...){
+            std::string reason="Stopped";
+            try{throw;}catch(const std::exception& e){reason=e.what();}catch(...){}
+            main_thread([reason]{ui().running=false;send(ui().score,"setStringValue:",string(reason));});
+        }
+    });
+}
+void perform(id,SEL,id sender)try{
+    auto& s=ui();
+    const auto action=send<long>(sender,"tag");
+    switch(action){
+    case Open:open_file(choose());break;
+    case Next:case Previous:open_file(s.path,action==Next?1:-1);break;
+    case NextPage:case PrevPage:open_file(s.path,0,action==NextPage?1:-1);break;
+    case ZoomIn:zoom(1.25);break;
+    case ZoomOut:zoom(.8);break;
+    case Fit:zoom(0);break;
+    case Actual:zoom(-1);break;
+    case Left:case Right:s.turns=(s.turns+(action==Left?3:1))%4;zoom(0);break;
+    case Full:send(s.window,"toggleFullScreen:",id{});break;
+    case Pause:s.playing=!s.playing;s.deadline=Clock::now();schedule();break;
+    case Properties:case Checksums:case Diagnostic:inspect(action);break;
+    case About:message("Classic Photo Viewer UI","0.8.0 · macOS Apple silicon (arm64)\nCPV-2 · Native C++23");break;
+    case Bench:benchmark();break;
+    case Run:run_bench();break;
+    case Cancel:s.cancel.request_stop();break;
+    case Export:if(s.result){
+        unsigned n=unsigned(send<long>(s.saveAs,"indexOfSelectedItem"));
+        auto path=choose(true,n==2?"CPV-2.json":n?"CPV-2.csv":"CPV-2.txt");
+        if(!path.empty()){
+            std::ofstream f(path,std::ios::binary);
+            if(!(f<<bench::serialize(*s.result,bench::Output(n)))||!f.flush())
+                throw std::runtime_error("Could not write report");
+        }
+    }break;
+    case Compare:if(s.result){
+        auto path=choose();
+        if(path.empty())break;
+        if(fs::file_size(path)>1024*1024)throw std::runtime_error("Report too large");
+        auto data=read_file(path);
+        auto ref=bench::read_comparison(std::string(data.begin(),data.end()),*s.result);
+        message("Overall",std::to_string(std::lround(ref.scores.overall))+" → "+
+            std::to_string(std::lround(s.result->scores.overall)));
+    }break;
+    case Reveal:if(!s.path.empty())send<BOOL>(send<id>(type("NSWorkspace"),"sharedWorkspace"),
+        "selectFile:inFileViewerRootedAtPath:",string(s.path.string()),string(""));break;
+    case Copy:if(!s.path.empty()){
+        auto paste=send<id>(type("NSPasteboard"),"generalPasteboard");
+        send<long>(paste,"clearContents");
+        auto url=send<id>(type("NSURL"),"fileURLWithPath:",string(s.path.string()));
+        send<BOOL>(paste,"writeObjects:",send<id>(type("NSArray"),"arrayWithObject:",url));
+    }break;
+    case Quit:send(s.app,"terminate:",id{});break;
+    }
+}catch(const std::exception& e){message("Classic Photo Viewer UI",e.what());}
+void key(id,SEL,id event){
+    auto& s=ui();
+    switch(send<unsigned short>(event,"keyCode")){
+    case 123:case 124:open_file(s.path,send<unsigned short>(event,"keyCode")==123?-1:1);break;
+    case 116:case 121:open_file(s.path,0,send<unsigned short>(event,"keyCode")==116?-1:1);break;
+    case 49:s.playing=!s.playing;s.deadline=Clock::now();schedule();break;
+    case 101:benchmark();break;
+    case 24:zoom(1.25);break;
+    case 27:zoom(.8);break;
+    case 53:if(send<unsigned long>(s.window,"styleMask")&(1ul<<14))send(s.window,"toggleFullScreen:",id{});
+        else zoom(0);break;
+    }
+}
+void gesture(id view,SEL selector,id event){
+    Geometry g;
+    auto point=send<CGPoint>(view,"convertPoint:fromView:",send<CGPoint>(event,"locationInWindow"),id{});
+    z::Point anchor{point.x*g.scale,g.h-point.y*g.scale};
+    if(selector==sel_registerName("magnifyWithEvent:"))zoom(std::max(.1,1.+send<double>(event,"magnification")),anchor);
+    else if(selector==sel_registerName("mouseDown:")){
+        if(send<long>(event,"clickCount")==2)zoom(ui().zoom?0:-1);
+        else send<BOOL>(ui().window,"makeFirstResponder:",view);
+    }else if(selector==sel_registerName("scrollWheel:")&&!send<BOOL>(event,"hasPreciseScrollingDeltas"))
+        zoom(std::pow(1.15,send<double>(event,"scrollingDeltaY")),anchor);
+    else{
+        auto& pan=ui().pan;
+        const bool drag=selector==sel_registerName("mouseDragged:");
+        pan.x+=send<double>(event,drag?"deltaX":"scrollingDeltaX")*g.scale;
+        pan.y+=send<double>(event,drag?"deltaY":"scrollingDeltaY")*g.scale*(drag?1:-1);
+        pan=z::clamp_pan(g.w,g.h,g.x,g.y,g.zoom,pan);invalidate();
+    }
+}
+void add(id menu,const char* title,long tag,const char* shortcut=""){
+    auto item=send<id>(menu,"addItemWithTitle:action:keyEquivalent:",string(title),sel_registerName("perform:"),string(shortcut));
+    send(item,"setTag:",tag);send(item,"setTarget:",ui().delegate);
+}
+id menu(id bar,const char* title){
+    auto parent=send<id>(bar,"addItemWithTitle:action:keyEquivalent:",string(title),SEL{},string(""));
+    auto child=send<id>(allocate("NSMenu"),"initWithTitle:",string(title));
+    send(parent,"setSubmenu:",child);send(child,"release");return child;
+}
+void menus(){
+    auto& s=ui();
+    auto bar=create("NSMenu");
+    auto app=menu(bar,"Classic Photo Viewer UI");
+    add(app,"About Classic Photo Viewer UI",About);add(app,"Quit",Quit,"q");
+    auto file=menu(bar,"File");
+    add(file,"Open…",Open,"o");add(file,"Show in Finder",Reveal);add(file,"Copy File",Copy,"c");
+    add(file,"Properties",Properties,"i");add(file,"Checksums",Checksums);add(file,"Diagnostic",Diagnostic);
+    auto view=menu(bar,"View");
+    add(view,"Previous File",Previous);add(view,"Next File",Next);
+    add(view,"Zoom In",ZoomIn,"+");add(view,"Zoom Out",ZoomOut,"-");add(view,"Actual Size",Actual,"1");add(view,"Fit",Fit,"0");
+    add(view,"Rotate Left",Left,"l");add(view,"Rotate Right",Right,"r");add(view,"Full Screen",Full,"f");add(view,"Play / Pause",Pause);
+    add(menu(bar,"Benchmark"),"CPV-2…",Bench,"b");add(menu(bar,"About"),"About…",About);
+    s.context=create("NSMenu");add(s.context,"Properties",Properties);add(s.context,"Checksums",Checksums);
+    add(s.context,"Show in Finder",Reveal);add(s.context,"Copy File",Copy);add(s.context,"Diagnostic",Diagnostic);
+    send(s.view,"setMenu:",s.context);send(s.app,"setMainMenu:",bar);
+}
+
+
+BOOL receive_file(id,SEL,id,id path){
+    open_file(utf8(path));return true;
+}
+void resize(id,SEL,id){
+    auto& s=ui();
+    if(s.status){
+        auto bounds=send<CGRect>(s.view,"bounds");
+        send(s.status,"setFrameSize:",CGSizeMake(std::max(0.,(bounds.size.width-536.)*.5),20));
+    }
+    invalidate();
+}
+BOOL yes(id,SEL){return true;}
+BOOL close_last(id,SEL,id){return true;}
+unsigned long dragging(id,SEL,id){return 1;}
+BOOL drop(id,SEL,id sender){
+    auto p=send<id>(sender,"draggingPasteboard");
+    auto url=send<id>(type("NSURL"),"URLFromPasteboard:",p);
+    if(!url||!send<BOOL>(url,"isFileURL"))return false;
+    open_file(utf8(send<id>(url,"path")));return true;
+}
+void build(){
+    auto& s=ui();
+    s.app=send<id>(type("NSApplication"),"sharedApplication");
+    send<BOOL>(s.app,"setActivationPolicy:",0L);
+    auto cls=objc_allocateClassPair(objc_getClass("NSObject"),"CPVApplicationDelegate",0);
+    method(cls,"application:openFile:",receive_file,"B@:@@");
+    method(cls,"applicationShouldTerminateAfterLastWindowClosed:",close_last,"B@:@");
+    method(cls,"perform:",perform,"v@:@");
+    method(cls,"tick:",tick,"v@:@");
+    method(cls,"windowDidResize:",resize,"v@:@");
+    method(cls,"windowDidChangeBackingProperties:",resize,"v@:@");
+    objc_registerClassPair(cls);
+    s.delegate=create("CPVApplicationDelegate");
+    send(s.app,"setDelegate:",s.delegate);
+    auto canvas=objc_allocateClassPair(objc_getClass("NSView"),"CPVPhotoSurface",0);
+    method(canvas,"drawRect:",draw,"v@:{CGRect={CGPoint=dd}{CGSize=dd}}");
+    method(canvas,"acceptsFirstResponder",yes,"B@:");
+    method(canvas,"isOpaque",yes,"B@:");
+    method(canvas,"keyDown:",key,"v@:@");
+    method(canvas,"draggingEntered:",dragging,"Q@:@");
+    method(canvas,"performDragOperation:",drop,"B@:@");
+    for(auto sel:{"scrollWheel:","magnifyWithEvent:","mouseDown:","mouseDragged:"})method(canvas,sel,gesture,"v@:@");
+    objc_registerClassPair(canvas);
+    s.window=window("Classic Photo Viewer UI",1000,710);
+    send(s.window,"setDelegate:",s.delegate);
+    send(s.window,"setContentMinSize:",CGSizeMake(680,320));
+    auto root=send<id>(s.window,"contentView");
+    s.view=send<id>(allocate("CPVPhotoSurface"),"initWithFrame:",CGRectMake(0,48,1000,662));
+    send(s.view,"setAutoresizingMask:",18ul);
+    send(s.view,"setWantsLayer:",BOOL(true));
+    auto layer=send<id>(s.view,"layer");
+    if(auto range=static_cast<id*>(dlsym(RTLD_DEFAULT,"kCADynamicRangeHigh"));range&&
+        send<BOOL>(layer,"respondsToSelector:",sel_registerName("setPreferredDynamicRange:")))
+        send(layer,"setPreferredDynamicRange:",*range);
+    auto types=send<id>(type("NSArray"),"arrayWithObject:",string("public.file-url"));
+    send(s.view,"registerForDraggedTypes:",types);
+    send(root,"addSubview:",s.view);
+    button(root,"Open…",Open,CGRectMake(8,8,82,31));
+    s.status=label(root,CGRectMake(94,14,238,20));
+    send(s.status,"setAutoresizingMask:",0ul);
+    status("Open or drop a photo");
+    for(auto [x,title,action]:std::initializer_list<std::tuple<int,const char*,long>>{
+        {336,"−",ZoomOut},{385,"Fit",Fit},{434,"+",ZoomIn},{490,"◀",Previous},{539,"▶",Next},
+        {595,"↶",Left},{644,"↷",Right}})
+        button(root,title,action,CGRectMake(x,8,49,31),5ul);
+    button(root,"Details",Properties,CGRectMake(905,8,85,31),1ul);
+    menus();
+    send<BOOL>(s.window,"makeFirstResponder:",s.view);
+    send(s.window,"makeKeyAndOrderFront:",id{});
+    send(s.app,"activateIgnoringOtherApps:",BOOL(true));
+
+}
+}
+int main(int argc,char** argv)try{
+    using namespace cpv::mac;
+    Pool pool;
+    build();
+    if(argc>1&&std::string_view(argv[1])=="--self-test"){
+        auto& s=ui();
+        send(s.app,"finishLaunching");
+        if(argc!=3)return 2;
+        auto m=std::make_shared<Media>(argv[2]);
+        auto f=prepare(*m);
+        s.media=m;s.path=m->path;
+        show(std::move(f),true);
+        auto t=thumbnail(m->path,256);
+        zoom(s.front.overviewEdge?-1.:1.5);send(s.view,"display");
+        if(s.front.refinable){
+            for(unsigned turns:{0u,1u,2u,3u}){
+                s.turns=turns;invalidate();
+                auto end=Clock::now()+10s;
+                while(s.detail.empty()&&Clock::now()<end)
+                    CFRunLoopRunInMode(kCFRunLoopDefaultMode,.01,true);
+                if(s.detail.empty())return 4;
+                Geometry g;
+                auto tiles=regions(g.image,g.w,g.h,s.turns);
+                if(tiles.size()!=s.detail.size())return 5;
+                for(size_t i=0;i<tiles.size();++i){
+                    auto p=s.detail[i].pixels.get();
+                    if(CGImageGetWidth(p)!=tiles[i].w||CGImageGetHeight(p)!=tiles[i].h)return 6;
+                }
+                send(s.view,"display");
+            }
+            std::cout<<"Verified four zoom orientations on the AppKit event loop\n";
+        }
+        benchmark();
+        if(!s.view||!s.report||!s.front.image||!s.status||!t.width||!t.height)return 3;
+        std::cout<<"AppKit viewer "<<s.front.width<<"x"<<s.front.height<<", CPV-2, thumbnail "<<t.width<<"x"<<t.height<<"\n";
+        return 0;
+    }
+    if(argc>1&&argv[1][0]!='-')open_file(fs::absolute(argv[1]));
+    send(ui().app,"run");
+    return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

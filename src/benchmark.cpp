@@ -12,7 +12,14 @@
 #include <limits>
 #include <bit>
 #include <thread>
-#ifdef _MSC_VER
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
+#if defined(CPV_ARM64)
+#if defined(_WIN32)
+#include <winreg.h>
+#endif
+#elif defined(_MSC_VER)
 #include <intrin.h>
 #else
 #include <cpuid.h>
@@ -26,6 +33,19 @@ namespace cpv::bench {
 namespace {
 using namespace detail;
 std::string brand(){
+#ifdef CPV_ARM64
+    char name[192]{};
+#if defined(_WIN32)
+    DWORD size=sizeof(name);
+    if(RegGetValueA(HKEY_LOCAL_MACHINE,"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+                    "ProcessorNameString",RRF_RT_REG_SZ,nullptr,name,&size)!=ERROR_SUCCESS)name[0]=0;
+#elif defined(__APPLE__)
+    size_t size=sizeof(name);
+    if(sysctlbyname("machdep.cpu.brand_string",name,&size,nullptr,0))name[0]=0;
+#endif
+    for(auto& ch:name)if(ch&&(ch<32||ch>126||ch=='"'||ch=='\\'))ch=' ';
+    return name[0]?name:"ARM64";
+#else
     std::array<unsigned,13> words{};
     auto query=[](unsigned leaf,unsigned* out){
 #if defined(_MSC_VER)
@@ -43,11 +63,20 @@ std::string brand(){
     for(char& ch:s)if(ch<32||ch>126||ch=='"'||ch=='\\')ch=' ';
     if(s.find_first_not_of(' ')==s.npos)return "AMD64";
     return s.substr(s.find_first_not_of(' '),s.find_last_not_of(' ')-s.find_first_not_of(' ')+1);
+#endif
 }
 std::uint64_t available_mib(){
 #ifdef _WIN32
     MEMORYSTATUSEX m{sizeof(m)};
     if(GlobalMemoryStatusEx(&m))return m.ullAvailPhys>>20;
+#elif defined(__APPLE__)
+    vm_statistics64_data_t stats{};
+    mach_msg_type_number_t count=HOST_VM_INFO64_COUNT;
+    auto host=mach_host_self();
+    const auto status=host_statistics64(host,HOST_VM_INFO64,reinterpret_cast<host_info64_t>(&stats),&count);
+    mach_port_deallocate(mach_task_self(),host);
+    if(status==KERN_SUCCESS)
+        return ((std::uint64_t(stats.free_count)+stats.inactive_count)*vm_page_size)>>20;
 #elif defined(__linux__)
     struct sysinfo s{};
     if(!sysinfo(&s))return (std::uint64_t(s.freeram)*s.mem_unit)>>20;
@@ -163,6 +192,12 @@ Machine system_info(){
         }
     }
     out.logical=GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+#elif defined(__APPLE__)
+    size_t size=sizeof(out.cores);
+    sysctlbyname("hw.physicalcpu",&out.cores,&size,nullptr,0);
+    std::uint64_t bytes=0;
+    size=sizeof(bytes);
+    if(!sysctlbyname("hw.memsize",&bytes,&size,nullptr,0))out.ram_mib=bytes>>20;
 #elif defined(__linux__)
     struct sysinfo m{};
     if(!sysinfo(&m))out.ram_mib=(std::uint64_t(m.totalram)*m.mem_unit)>>20;
@@ -171,13 +206,14 @@ Machine system_info(){
     auto add=[&](bool available,const char* name){
         if(available){if(!out.features.empty())out.features+=' ';out.features+=name;}
     };
+    add(f.neon,"NEON");
     add(f.sse2,"SSE2");add(f.ssse3,"SSSE3");add(f.sse41,"SSE4.1");
     add(f.avx2,"AVX2");add(f.fma3,"FMA3");add(f.bmi2,"BMI2");add(f.avx512,"AVX-512");
     return out;
 }
 bool supported(Simd isa){
     const auto f=pixel_ops::features();
-    return isa==Simd::automatic||isa==Simd::scalar||(isa==Simd::avx2&&f.avx2)||(isa==Simd::avx512&&f.avx512);
+    return isa==Simd::automatic||isa==Simd::scalar||(isa==Simd::neon&&f.neon)||(isa==Simd::avx2&&f.avx2)||(isa==Simd::avx512&&f.avx512);
 }
 Scores score(const std::vector<Result>& rows){
     // Equal shares within each family. Normalize each test independently

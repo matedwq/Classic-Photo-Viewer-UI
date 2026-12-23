@@ -3,26 +3,13 @@
 constexpr UINT detailReady = WM_APP + 79;
 
 cpv::Image tiffDetail(const std::wstring &path, const cpv::FileSnapshot &snapshot, const cpv::TiffPage &page,
-                      cpv::SvgViewport r) {
-    auto level = cpv::tiff_level(page, std::max(r.pageWidth, r.pageHeight));
-    auto sw = level.orientation >= 5 ? level.height : level.width;
-    auto sh = level.orientation >= 5 ? level.width : level.height;
-    double sx = double(sw) / r.pageWidth, sy = double(sh) / r.pageHeight;
-    auto begin = [](unsigned x, double scale) { return unsigned(std::max(0., std::floor(x * scale) - 2)); };
-    unsigned x = begin(r.x, sx), y = begin(r.y, sy);
-    auto w = unsigned(std::min(double(sw), std::ceil((r.x + r.width) * sx) + 2)) - x;
-    auto h = unsigned(std::min(double(sh), std::ceil((r.y + r.height) * sy) + 2)) - y;
-    cpv::TiffRegion read{x, y, w, h};
-    if (w > r.width + 4 || h > r.height + 4) {
-        read.targetWidth = std::min(w, r.width + 4);
-        read.targetHeight = std::min(h, r.height + 4);
-    }
+                      const std::optional<cpv::FlatRaster>& flat, cpv::SvgViewport r) {
     TiffFile file(path);
     file.stop = r.stop;
     file.verify(path, snapshot);
-    auto src = cpv::decode_tiff_region(file.input(), level.offset, read);
+    auto src = cpv::raster_detail(file.input(),&page,flat?&*flat:nullptr,r);
     file.verify(path, snapshot);
-    return cpv::viewport::raster_region(src, r, r.stop, x / sx, y / sy, w / sx, h / sy);
+    return src;
 }
 void drawDetail(HWND hwnd, HDC dc, RECT view, cpv::zoom_model::Rect photo) {
     if (!currentSnapshot || (!document.vector && !document.scan && !document.reduced()))
@@ -48,12 +35,12 @@ void drawDetail(HWND hwnd, HDC dc, RECT view, cpv::zoom_model::Rect photo) {
         visible(key, x(0), y(0), x(view.right), y(view.bottom), x(focus.x), y(focus.y), document.vector ? 512 : 1024);
     auto page = document.pages.empty() ? cpv::TiffPage{} : document.pages.at(document.index);
     auto render = [path = current, snapshot = *currentSnapshot, vector = document.vector, scan = document.scan,
-                   page = std::move(page)](const Tile &cell, std::stop_token stop) {
+                   flat=document.flat, page = std::move(page)](const Tile &cell, std::stop_token stop) {
         auto r = cell.region();
         r.stop = stop;
         auto pixels = vector ? vector_region(*vector, r, stop)
                       : scan ? raster_region(*scan, r, stop)
-                             : tiffDetail(path, snapshot, page, r);
+                             : tiffDetail(path, snapshot, page, flat, r);
         if(stop.stop_requested())return cpv::Image{};
         if (hasTransparency(pixels))
             cpv::pixel_ops::convert(pixels.pixels.data(), pixels.pixels.data(), pixels.pixels.size() / 4,
