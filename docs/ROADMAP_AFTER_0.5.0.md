@@ -83,6 +83,8 @@ Verify dimensions, orientation, alpha, color, frame order and timings, recovery,
 
 ## Stage 16 · Classic Photo Benchmark · 0.7.4
 
+[Shipped in 0.7.4 · protocol, measurements and regression](P5_32_NATIVE_BENCHMARK.md)
+
 Keep all three work packages together for a single stable release. The benchmark lives in the viewer. It uses the same native project C++23 codecs and thumbnail engine as the released viewer and Explorer provider. No telemetry or external decoding tools.
 
 - **0.7.2** — Create eight deterministic scenes (landscape, city, portrait, night, graphics, transparency, high entropy and motion). Prepare a versioned, separately downloadable data set. Measure full stills from resident encoded data, excluding preparation, file access, warm-up and pixel verification. Report MPix/s or GPix/s in every performance value, median ms, p95 and peak memory. Include CPU, core count, logical processors, RAM, SIMD capabilities, viewer and data versions.

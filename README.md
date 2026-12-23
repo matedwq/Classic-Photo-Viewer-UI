@@ -2,6 +2,14 @@
 
 [Development plan after 0.5.0](docs/ROADMAP_AFTER_0.5.0.md) · [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
 
+## 0.7.4 Stable — 2026-12-23
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.7.4) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/0c9b204277c19219b2fff9549471d00194c4800cbfc6a585b106389431c8a50d)
+
+Press **F9** or select **Benchmark** after **View**. Download the [CPV-1 pack](benchmarks/CPV-1.cpvbench) once to measure the native still, thumbnail and animation decoders. Compare matching local JSON reports or export TXT and CSV.
+
+[Benchmark, measurements and regression](docs/P5_32_NATIVE_BENCHMARK.md) · [Roadmap](docs/ROADMAP_AFTER_0.5.0.md)
+
 ## 0.7.1 Stable — 2026-12-23
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.7.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/9bf1b7b37281920ef97c07b464c26cd34e49f0739b614aa2a9e2edd6239dc966)

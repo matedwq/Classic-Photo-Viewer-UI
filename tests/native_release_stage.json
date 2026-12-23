@@ -1,52 +1,52 @@
 {
   "schema": 1,
-  "stage": "P5.31",
-  "version": "0.7.1",
+  "stage": "P5.32",
+  "version": "0.7.4",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.6.8",
-    "stable_commit": "6b1d33301ab100c6b900b7fc7c99f0b81450fcff21e9d1a91232d129b22c9828",
-    "full_run": 51257009004,
-    "publication_run": 51269809220
+    "version": "0.7.1",
+    "stable_commit": "9bf1b7b37281920ef97c07b464c26cd34e49f0739b614aa2a9e2edd6239dc966",
+    "full_run": 51284382633,
+    "publication_run": 51303116670
   },
-  "scope": "Grouped 0.6.9 through 0.7.1. Exact SIMD, entropy decoding, memory, thumbnails, scans and navigation.",
-  "focused_revision": "11589a202f94860f2b7f00fb038ba70565db84f3421a3b1faaa3f8b2596d6141",
-  "focused_run": 51284382680,
+  "scope": "Grouped 0.7.2 through 0.7.4. Classic Photo Benchmark, CPV-1, execution controls and local reports.",
+  "focused_revision": "74d120a1a58f932ee1b7706d67421e0d52602636bd7449128cf9dab97de6c8c1",
+  "focused_run": 51312761066,
   "focused_status": "PASS",
-  "upgrade_run": 51284382658,
-  "full_revision": "11589a202f94860f2b7f00fb038ba70565db84f3421a3b1faaa3f8b2596d6141",
-  "full_run": 51284382633,
-  "independent_audit_run": 51302608488,
-  "publication_run": 51303116670,
-  "stable_commit": "9bf1b7b37281920ef97c07b464c26cd34e49f0739b614aa2a9e2edd6239dc966",
-  "stable_tree": "2fcaa9c22f8269775acc0654c73ea5963a99117ac0d144b6a32af3eb49776b06",
-  "source_manifest_sha256": "71ec2100f48ef8a745d1cb58d9e8740e6dbff6f25824b07033ae602cafd9765f",
-  "source_files": 449,
+  "upgrade_run": 51312761078,
+  "full_revision": "74d120a1a58f932ee1b7706d67421e0d52602636bd7449128cf9dab97de6c8c1",
+  "full_run": 51312761182,
+  "independent_audit_run": 51330861426,
+  "publication_run": 51331590598,
+  "stable_commit": "0c9b204277c19219b2fff9549471d00194c4800cbfc6a585b106389431c8a50d",
+  "stable_tree": "221dd3e5aee19c9793af262aa89dbba7620882784bf4803e3c40acfe73790ed0",
+  "source_manifest_sha256": "235086232cb6eb458a68de5cc3231d64879e8ac6f25e51247be9136e4214c0c5",
+  "source_files": 461,
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.7.1-windows-x64.dll",
-      "bytes": 4282880,
-      "sha256": "5db2518f04645cfa189d6ae7a91e0c596819bdde65e212ad61ca0523b4e3997e"
+      "name": "ClassicPhotoThumbnail-0.7.4-windows-x64.dll",
+      "bytes": 4294656,
+      "sha256": "8e6c193aba91b3ca5c05758b0c58ca6d5498e7378d1de65d54ec3329b9edee2a"
     },
     {
-      "name": "ClassicPhotoViewer-0.7.1-source.zip",
-      "bytes": 1494602,
-      "sha256": "96e053237aeec0618944aaf89f3552e3e38d720a603a2a9e9c9be7e81a5547ef"
+      "name": "ClassicPhotoViewer-0.7.4-source.zip",
+      "bytes": 1519577,
+      "sha256": "3200797c7b6c8720ced7ac2e9b8bbc34a3eb1352991c9d04bf6880d10f7c6595"
     },
     {
-      "name": "ClassicPhotoViewer-0.7.1-windows-x64.exe",
-      "bytes": 5967872,
-      "sha256": "7b5fb3c96b8509ab652929572ce3d066f5bf69485cadadab83749532ef417f9c"
+      "name": "ClassicPhotoViewer-0.7.4-windows-x64.exe",
+      "bytes": 6283264,
+      "sha256": "90db88fe0e8d60e57deac9bcd456869f5f38622dc0e41e2187d50d9383055e47"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 11755008,
-      "sha256": "cb169df9c9d38e63f848b4f44dd6a6df7ef18b87096583a0e87f619732f6ae67"
+      "bytes": 12082176,
+      "sha256": "102cb4124764334df6946235f1f971b84ac88a45356e64889e425a519fdb791b"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 413,
-      "sha256": "610fc80f82b28eaad2ade9190767c6105a2dedc6afdb40ad955715a01bb4f5bb"
+      "sha256": "a2415632c8110dff807fefa556e690ad67491a99574c6b3e357567c93a5bdf6c"
     }
   ],
   "compatibility": {
@@ -202,40 +202,40 @@
       "originals": 164,
       "displayed": 162,
       "thumbnails": 163,
-      "display_median_us": 122.5,
-      "display_p90_us": 693,
-      "thumbnail_median_us": 122,
-      "thumbnail_p90_us": 501
+      "display_median_us": 104.0,
+      "display_p90_us": 830,
+      "thumbnail_median_us": 139,
+      "thumbnail_p90_us": 493
     },
     "psb": {
       "files": 150,
       "originals": 50,
       "displayed": 150,
       "thumbnails": 150,
-      "display_median_us": 1668.5,
-      "display_p90_us": 4300,
-      "thumbnail_median_us": 2068.5,
-      "thumbnail_p90_us": 5654
+      "display_median_us": 1565.5,
+      "display_p90_us": 4542,
+      "thumbnail_median_us": 1935.0,
+      "thumbnail_p90_us": 5677
     },
     "exr": {
       "files": 252,
       "originals": 252,
       "displayed": 230,
       "thumbnails": 230,
-      "display_median_us": 2372.0,
-      "display_p90_us": 14760,
-      "thumbnail_median_us": 765.0,
-      "thumbnail_p90_us": 13495
+      "display_median_us": 2334.5,
+      "display_p90_us": 16822,
+      "thumbnail_median_us": 710.0,
+      "thumbnail_p90_us": 13754
     },
     "hdr": {
       "files": 115,
       "originals": 115,
       "displayed": 115,
       "thumbnails": 115,
-      "display_median_us": 3783,
-      "display_p90_us": 5643,
-      "thumbnail_median_us": 1915,
-      "thumbnail_p90_us": 2773
+      "display_median_us": 3645,
+      "display_p90_us": 7020,
+      "thumbnail_median_us": 1890,
+      "thumbnail_p90_us": 2894
     },
     "tga": {
       "files": 169,
@@ -243,1356 +243,506 @@
       "displayed": 167,
       "thumbnails": 167,
       "display_median_us": 715,
-      "display_p90_us": 1303,
-      "thumbnail_median_us": 1242,
-      "thumbnail_p90_us": 1878
+      "display_p90_us": 1302,
+      "thumbnail_median_us": 1270,
+      "thumbnail_p90_us": 2066
     },
     "dpx": {
       "files": 113,
       "originals": 13,
       "displayed": 109,
       "thumbnails": 109,
-      "display_median_us": 1128,
-      "display_p90_us": 2448,
-      "thumbnail_median_us": 1789,
-      "thumbnail_p90_us": 3974
+      "display_median_us": 1122,
+      "display_p90_us": 1772,
+      "thumbnail_median_us": 1661,
+      "thumbnail_p90_us": 2459
     },
     "cin": {
       "files": 108,
       "originals": 8,
       "displayed": 105,
       "thumbnails": 105,
-      "display_median_us": 2318,
-      "display_p90_us": 3177,
-      "thumbnail_median_us": 1527,
-      "thumbnail_p90_us": 2346
+      "display_median_us": 2169,
+      "display_p90_us": 2742,
+      "thumbnail_median_us": 1441,
+      "thumbnail_p90_us": 2210
     }
   },
-  "native_benchmarks": {
-    "Nikon A1000": {
-      "sha256": "25bb6747f2a27e606e507aa732fa92367b83cde4164454c1ff594fc5910da3e3",
-      "bytes": 5805987,
-      "open": {
-        "stable": {
-          "first_us": 532759.5,
-          "warm_us": 499049.5,
-          "p95_us": 686961,
-          "rss_kib": 101668,
-          "read_bytes": 5805987,
-          "width": 4608,
-          "height": 3456,
-          "alpha": false,
-          "bgra_fnv64": "10112732013915685902"
-        },
-        "candidate": {
-          "first_us": 219813.5,
-          "warm_us": 193633.5,
-          "p95_us": 416443,
-          "rss_kib": 86084,
-          "read_bytes": 5805987,
-          "width": 4608,
-          "height": 3456,
-          "alpha": false,
-          "bgra_fnv64": "10112732013915685902"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 108763.5,
-          "warm_us": 99659.5,
-          "p95_us": 130871,
-          "rss_kib": 16016,
-          "read_bytes": 5806035,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "17835240098869603103"
-        },
-        "candidate": {
-          "first_us": 86597.5,
-          "warm_us": 80404.0,
-          "p95_us": 87743,
-          "rss_kib": 16072,
-          "read_bytes": 5806019,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "17835240098869603103"
-        }
-      }
+  "benchmark": {
+    "schema": 1,
+    "suite": "CPV-1",
+    "sha256": "ff12bc606e81bb93f05fb303602d1bc3f17691d6d86f6d59cadcae5a16991ad0",
+    "viewer": "0.7.4",
+    "complete": true,
+    "passes": 1,
+    "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "cores": 2,
+    "logical": 4,
+    "ram_mib": 16378,
+    "features": "SSE2 SSSE3 SSE4.1 AVX2 FMA3 BMI2 AVX-512",
+    "peak_bytes": 393052160,
+    "mode": "Standard",
+    "threads": "Native Auto",
+    "simd": "Auto",
+    "minutes": 10,
+    "formats": 1023,
+    "tasks": 7,
+    "scores": {
+      "photo": 5970.94524925906,
+      "thumbnail": 6298.52107972602,
+      "animation": 5774.42529028866,
+      "overall": 5982.8650440538
     },
-    "S23 JPEG": {
-      "sha256": "62fd5fd61a034aa0588937d5abe4f0dd669b2c23f12eb9b2913d51b9768e3044",
-      "bytes": 7635783,
-      "open": {
-        "stable": {
-          "first_us": 648531.0,
-          "warm_us": 638043.5,
-          "p95_us": 784617,
-          "rss_kib": 77200,
-          "read_bytes": 7635783,
-          "width": 4080,
-          "height": 3060,
-          "alpha": false,
-          "bgra_fnv64": "13877839438270406234"
-        },
-        "candidate": {
-          "first_us": 603505.0,
-          "warm_us": 443294.5,
-          "p95_us": 699642,
-          "rss_kib": 229508,
-          "read_bytes": 7635783,
-          "width": 8160,
-          "height": 6120,
-          "alpha": false,
-          "bgra_fnv64": "372013009624310350"
-        }
+    "results": [
+      {
+        "id": 0,
+        "category": "Photo",
+        "test": "JPEG 12 MP baseline",
+        "width": 4000,
+        "height": 3000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 86.0783999999985,
+        "p95_ms": 86.6410999998916,
+        "working_set_bytes": 64200704,
+        "rate": 139.407795683937,
+        "unit": "MPix/s",
+        "performance": "139.41 MPix/s"
       },
-      "256": {
-        "stable": {
-          "first_us": 204742.5,
-          "warm_us": 185371.0,
-          "p95_us": 326481,
-          "rss_kib": 22516,
-          "read_bytes": 7635831,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "11456368680554010298"
-        },
-        "candidate": {
-          "first_us": 176504.5,
-          "warm_us": 135163.5,
-          "p95_us": 248817,
-          "rss_kib": 22544,
-          "read_bytes": 7635815,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "11456368680554010298"
-        }
+      {
+        "id": 1,
+        "category": "Photo",
+        "test": "JPEG 24 MP progressive",
+        "width": 6000,
+        "height": 4000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 299.130999999936,
+        "p95_ms": 334.830299999914,
+        "working_set_bytes": 112214016,
+        "rate": 80.2324065376212,
+        "unit": "MPix/s",
+        "performance": "80.23 MPix/s"
+      },
+      {
+        "id": 2,
+        "category": "Photo",
+        "test": "JPEG 48 MP baseline",
+        "width": 8000,
+        "height": 6000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 248.505199999898,
+        "p95_ms": 249.417199999909,
+        "working_set_bytes": 208216064,
+        "rate": 193.154911849007,
+        "unit": "MPix/s",
+        "performance": "193.15 MPix/s"
+      },
+      {
+        "id": 3,
+        "category": "Photo",
+        "test": "PNG 4 MP RGB",
+        "width": 2000,
+        "height": 2000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 24.3357000000542,
+        "p95_ms": 24.75270000007,
+        "working_set_bytes": 32165888,
+        "rate": 164.367575208073,
+        "unit": "MPix/s",
+        "performance": "164.37 MPix/s"
+      },
+      {
+        "id": 4,
+        "category": "Photo",
+        "test": "PNG 12 MP RGBA",
+        "width": 4000,
+        "height": 3000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 68.07779999997,
+        "p95_ms": 69.3821999999927,
+        "working_set_bytes": 64139264,
+        "rate": 176.268915858111,
+        "unit": "MPix/s",
+        "performance": "176.27 MPix/s"
+      },
+      {
+        "id": 5,
+        "category": "Photo",
+        "test": "WebP 4 MP lossless",
+        "width": 2000,
+        "height": 2000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 17.8763000000035,
+        "p95_ms": 18.1597000000766,
+        "working_set_bytes": 32178176,
+        "rate": 223.759950325247,
+        "unit": "MPix/s",
+        "performance": "223.76 MPix/s"
+      },
+      {
+        "id": 6,
+        "category": "Photo",
+        "test": "WebP 12 MP lossy",
+        "width": 4000,
+        "height": 3000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 731.61109999998,
+        "p95_ms": 734.236799999955,
+        "working_set_bytes": 65167360,
+        "rate": 16.4021568289496,
+        "unit": "MPix/s",
+        "performance": "16.40 MPix/s"
+      },
+      {
+        "id": 7,
+        "category": "Photo",
+        "test": "HEIC 12 MP 8-bit",
+        "width": 4000,
+        "height": 3000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 799.585899999947,
+        "p95_ms": 801.422099999967,
+        "working_set_bytes": 65273856,
+        "rate": 15.007768396117,
+        "unit": "MPix/s",
+        "performance": "15.01 MPix/s"
+      },
+      {
+        "id": 8,
+        "category": "Photo",
+        "test": "HEIC 48 MP 10-bit",
+        "width": 8000,
+        "height": 6000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 2634.9752000001,
+        "p95_ms": 2648.03159999999,
+        "working_set_bytes": 209911808,
+        "rate": 18.2164902348979,
+        "unit": "MPix/s",
+        "performance": "18.22 MPix/s"
+      },
+      {
+        "id": 9,
+        "category": "Photo",
+        "test": "AVIF 4 MP 8-bit",
+        "width": 2000,
+        "height": 2000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 365.26820000005,
+        "p95_ms": 368.733299999963,
+        "working_set_bytes": 33460224,
+        "rate": 10.9508574795163,
+        "unit": "MPix/s",
+        "performance": "10.95 MPix/s"
+      },
+      {
+        "id": 10,
+        "category": "Photo",
+        "test": "AVIF 12 MP 10-bit",
+        "width": 4000,
+        "height": 3000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 1675.03759999992,
+        "p95_ms": 1684.37770000007,
+        "working_set_bytes": 65441792,
+        "rate": 7.16401828830621,
+        "unit": "MPix/s",
+        "performance": "7.16 MPix/s"
+      },
+      {
+        "id": 11,
+        "category": "Photo",
+        "test": "JPEG XL 12 MP lossy",
+        "width": 4000,
+        "height": 3000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 1288.58479999995,
+        "p95_ms": 1292.34459999995,
+        "working_set_bytes": 66392064,
+        "rate": 9.31254194524135,
+        "unit": "MPix/s",
+        "performance": "9.31 MPix/s"
+      },
+      {
+        "id": 12,
+        "category": "Photo",
+        "test": "JPEG XL 24 MP lossless",
+        "width": 6000,
+        "height": 4000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 2829.9199000001,
+        "p95_ms": 2839.071,
+        "working_set_bytes": 105046016,
+        "rate": 8.48080541078184,
+        "unit": "MPix/s",
+        "performance": "8.48 MPix/s"
+      },
+      {
+        "id": 16,
+        "category": "Photo",
+        "test": "BMP 12 MP",
+        "width": 4000,
+        "height": 3000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 20.1943999999203,
+        "p95_ms": 21.1311999999452,
+        "working_set_bytes": 93052928,
+        "rate": 594.224141348462,
+        "unit": "MPix/s",
+        "performance": "594.22 MPix/s"
+      },
+      {
+        "id": 17,
+        "category": "Photo",
+        "test": "BMP 48 MP",
+        "width": 8000,
+        "height": 6000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 79.1806999999098,
+        "p95_ms": 91.5937000000849,
+        "working_set_bytes": 345055232,
+        "rate": 606.208331071267,
+        "unit": "MPix/s",
+        "performance": "606.21 MPix/s"
+      },
+      {
+        "id": 0,
+        "category": "Thumbnail",
+        "test": "JPEG 256 px",
+        "width": 4000,
+        "height": 3000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 26.2258000000147,
+        "p95_ms": 26.4005000001052,
+        "working_set_bytes": 11374592,
+        "rate": 38.1303906839616,
+        "unit": "thumb/s",
+        "performance": "1.87 MPix/s"
+      },
+      {
+        "id": 4,
+        "category": "Thumbnail",
+        "test": "PNG 256 px",
+        "width": 4000,
+        "height": 3000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 77.9337999999989,
+        "p95_ms": 78.1312000000617,
+        "working_set_bytes": 14336000,
+        "rate": 12.8314030625995,
+        "unit": "thumb/s",
+        "performance": "0.631 MPix/s"
+      },
+      {
+        "id": 6,
+        "category": "Thumbnail",
+        "test": "WebP 256 px",
+        "width": 4000,
+        "height": 3000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 747.388299999991,
+        "p95_ms": 752.610500000068,
+        "working_set_bytes": 16617472,
+        "rate": 1.33799258029596,
+        "unit": "thumb/s",
+        "performance": "0.066 MPix/s"
+      },
+      {
+        "id": 7,
+        "category": "Thumbnail",
+        "test": "HEIC 256 px",
+        "width": 4000,
+        "height": 3000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 829.119000000064,
+        "p95_ms": 841.268099999987,
+        "working_set_bytes": 13365248,
+        "rate": 1.20609948632214,
+        "unit": "thumb/s",
+        "performance": "0.059 MPix/s"
+      },
+      {
+        "id": 9,
+        "category": "Thumbnail",
+        "test": "AVIF 256 px",
+        "width": 2000,
+        "height": 2000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 369.169400000013,
+        "p95_ms": 376.103099999949,
+        "working_set_bytes": 18178048,
+        "rate": 2.70878355573339,
+        "unit": "thumb/s",
+        "performance": "0.178 MPix/s"
+      },
+      {
+        "id": 11,
+        "category": "Thumbnail",
+        "test": "JPEG XL 256 px",
+        "width": 4000,
+        "height": 3000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 1292.48569999996,
+        "p95_ms": 1303.58860000002,
+        "working_set_bytes": 17641472,
+        "rate": 0.773702950833445,
+        "unit": "thumb/s",
+        "performance": "0.038 MPix/s"
+      },
+      {
+        "id": 13,
+        "category": "Thumbnail",
+        "test": "GIF 256 px",
+        "width": 800,
+        "height": 600,
+        "frames": 12,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 9.31909999996424,
+        "p95_ms": 9.4094000000041,
+        "working_set_bytes": 16191488,
+        "rate": 107.30649955509,
+        "unit": "thumb/s",
+        "performance": "5.27 MPix/s"
+      },
+      {
+        "id": 14,
+        "category": "Thumbnail",
+        "test": "Animated WebP 256 px",
+        "width": 1920,
+        "height": 1080,
+        "frames": 12,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 97.2345000000205,
+        "p95_ms": 98.201699999976,
+        "working_set_bytes": 16232448,
+        "rate": 10.2844155109533,
+        "unit": "thumb/s",
+        "performance": "0.379 MPix/s"
+      },
+      {
+        "id": 15,
+        "category": "Thumbnail",
+        "test": "APNG 256 px",
+        "width": 1920,
+        "height": 1080,
+        "frames": 12,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 18.5705999999773,
+        "p95_ms": 18.5964999999851,
+        "working_set_bytes": 16461824,
+        "rate": 53.848556320271,
+        "unit": "thumb/s",
+        "performance": "1.99 MPix/s"
+      },
+      {
+        "id": 16,
+        "category": "Thumbnail",
+        "test": "BMP 256 px",
+        "width": 4000,
+        "height": 3000,
+        "frames": 1,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 14.4739000000991,
+        "p95_ms": 14.6952999999048,
+        "working_set_bytes": 52559872,
+        "rate": 69.0898790231488,
+        "unit": "thumb/s",
+        "performance": "3.40 MPix/s"
+      },
+      {
+        "id": 13,
+        "category": "Animation",
+        "test": "GIF 800 x 600",
+        "width": 800,
+        "height": 600,
+        "frames": 12,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 77.9778999998234,
+        "p95_ms": 79.1721999997972,
+        "working_set_bytes": 29364224,
+        "rate": 153.88975594402,
+        "unit": "FPS",
+        "performance": "73.87 MPix/s"
+      },
+      {
+        "id": 14,
+        "category": "Animation",
+        "test": "Animated WebP 1080p",
+        "width": 1920,
+        "height": 1080,
+        "frames": 12,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 100.05250000034,
+        "p95_ms": 100.932399999932,
+        "working_set_bytes": 36392960,
+        "rate": 119.937033057237,
+        "unit": "FPS",
+        "performance": "248.70 MPix/s"
+      },
+      {
+        "id": 15,
+        "category": "Animation",
+        "test": "APNG 1080p",
+        "width": 1920,
+        "height": 1080,
+        "frames": 12,
+        "workers": 1,
+        "samples": 5,
+        "median_ms": 18.7990000001155,
+        "p95_ms": 18.9490000000224,
+        "working_set_bytes": 37859328,
+        "rate": 638.331826157045,
+        "unit": "FPS",
+        "performance": "1.324 GPix/s"
       }
-    },
-    "Gradient BMP": {
-      "sha256": "9966679f89c9f1641ddd177033cd393f6144b903bc3d7884f8d8cea45e26b0b5",
-      "bytes": 36000054,
-      "open": {
-        "stable": {
-          "first_us": 32903.5,
-          "warm_us": 29471.0,
-          "p95_us": 57530,
-          "rss_kib": 85136,
-          "read_bytes": 36000054,
-          "width": 4000,
-          "height": 3000,
-          "alpha": false,
-          "bgra_fnv64": "12795765322319479005"
-        },
-        "candidate": {
-          "first_us": 27104.5,
-          "warm_us": 21410.5,
-          "p95_us": 28351,
-          "rss_kib": 85240,
-          "read_bytes": 36000054,
-          "width": 4000,
-          "height": 3000,
-          "alpha": false,
-          "bgra_fnv64": "12795765322319479005"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 102554.0,
-          "warm_us": 62673.0,
-          "p95_us": 84625,
-          "rss_kib": 120372,
-          "read_bytes": 36000070,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "4204513733339211871"
-        },
-        "candidate": {
-          "first_us": 14477.0,
-          "warm_us": 13871.0,
-          "p95_us": 15448,
-          "rss_kib": 37996,
-          "read_bytes": 36000054,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "4204513733339211871"
-        }
-      },
-      "zoom": {
-        "stable": {
-          "first_us": 3381.0,
-          "warm_us": 2876.5,
-          "p95_us": 3351,
-          "rss_kib": 85424,
-          "read_bytes": 0,
-          "width": 512,
-          "height": 512,
-          "alpha": false,
-          "bgra_fnv64": "114341119928196943"
-        },
-        "candidate": {
-          "first_us": 2045.5,
-          "warm_us": 1573.0,
-          "p95_us": 2087,
-          "rss_kib": 85580,
-          "read_bytes": 0,
-          "width": 512,
-          "height": 512,
-          "alpha": false,
-          "bgra_fnv64": "114341119928196943"
-        }
-      }
-    },
-    "Gradient PNG": {
-      "sha256": "8892cdd6bd8240a227d4ed2c39e0104ed59cbb00c90cc35b2fa94054a4c9b4b4",
-      "bytes": 65709,
-      "open": {
-        "stable": {
-          "first_us": 226748.5,
-          "warm_us": 202967.0,
-          "p95_us": 226021,
-          "rss_kib": 49812,
-          "read_bytes": 65709,
-          "width": 4000,
-          "height": 3000,
-          "alpha": true,
-          "bgra_fnv64": "12617103881461080677"
-        },
-        "candidate": {
-          "first_us": 152472.5,
-          "warm_us": 137076.0,
-          "p95_us": 148326,
-          "rss_kib": 49864,
-          "read_bytes": 65709,
-          "width": 4000,
-          "height": 3000,
-          "alpha": true,
-          "bgra_fnv64": "12617103881461080677"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 307652.0,
-          "warm_us": 286468.5,
-          "p95_us": 410707,
-          "rss_kib": 50372,
-          "read_bytes": 65709,
-          "width": 256,
-          "height": 192,
-          "alpha": true,
-          "bgra_fnv64": "16991179459387277121"
-        },
-        "candidate": {
-          "first_us": 137573.5,
-          "warm_us": 148611.5,
-          "p95_us": 182005,
-          "rss_kib": 3724,
-          "read_bytes": 65709,
-          "width": 256,
-          "height": 192,
-          "alpha": true,
-          "bgra_fnv64": "16991179459387277121"
-        }
-      }
-    },
-    "PNG RGB": {
-      "sha256": "010e117db05003334a023c33f7e68fdbe3a0f47edce2b29e26a13269c2db7221",
-      "bytes": 2407211,
-      "open": {
-        "stable": {
-          "first_us": 85436.0,
-          "warm_us": 70585.5,
-          "p95_us": 162132,
-          "rss_kib": 23804,
-          "read_bytes": 2407211,
-          "width": 2048,
-          "height": 2048,
-          "alpha": false,
-          "bgra_fnv64": "2672881650935394632"
-        },
-        "candidate": {
-          "first_us": 60592.0,
-          "warm_us": 55834.0,
-          "p95_us": 66606,
-          "rss_kib": 21512,
-          "read_bytes": 2407211,
-          "width": 2048,
-          "height": 2048,
-          "alpha": false,
-          "bgra_fnv64": "2672881650935394632"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 84169.0,
-          "warm_us": 69428.0,
-          "p95_us": 76300,
-          "rss_kib": 26816,
-          "read_bytes": 2407227,
-          "width": 256,
-          "height": 256,
-          "alpha": false,
-          "bgra_fnv64": "7559845330908073640"
-        },
-        "candidate": {
-          "first_us": 59853.5,
-          "warm_us": 58101.5,
-          "p95_us": 70412,
-          "rss_kib": 8404,
-          "read_bytes": 2407211,
-          "width": 256,
-          "height": 256,
-          "alpha": false,
-          "bgra_fnv64": "7559845330908073640"
-        }
-      }
-    },
-    "PNG corpus": {
-      "sha256": "c2c298f4a889ba1026ae0786b2a39c15071eb8a0548c7e444455cf0e0b2a48ea",
-      "bytes": 5923934,
-      "open": {
-        "stable": {
-          "first_us": 104685.0,
-          "warm_us": 105273.0,
-          "p95_us": 229208,
-          "rss_kib": 35588,
-          "read_bytes": 5923934,
-          "width": 2048,
-          "height": 1641,
-          "alpha": false,
-          "bgra_fnv64": "14408897291413351550"
-        },
-        "candidate": {
-          "first_us": 118690.0,
-          "warm_us": 98685.0,
-          "p95_us": 123470,
-          "rss_kib": 35608,
-          "read_bytes": 5923934,
-          "width": 2048,
-          "height": 1641,
-          "alpha": false,
-          "bgra_fnv64": "14408897291413351550"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 120803.0,
-          "warm_us": 109233.5,
-          "p95_us": 133911,
-          "rss_kib": 41972,
-          "read_bytes": 5923950,
-          "width": 256,
-          "height": 205,
-          "alpha": false,
-          "bgra_fnv64": "9031703643878804050"
-        },
-        "candidate": {
-          "first_us": 95442.0,
-          "warm_us": 95408.0,
-          "p95_us": 103024,
-          "rss_kib": 29140,
-          "read_bytes": 5923934,
-          "width": 256,
-          "height": 205,
-          "alpha": false,
-          "bgra_fnv64": "9031703643878804050"
-        }
-      }
-    },
-    "BMP 1914": {
-      "sha256": "d47bc4156a3950b369b9ebd42b1240ed57bb9153cf8b664749fe25239e17bed9",
-      "bytes": 5186886,
-      "open": {
-        "stable": {
-          "first_us": 6003.0,
-          "warm_us": 3304.5,
-          "p95_us": 4901,
-          "rss_kib": 14924,
-          "read_bytes": 5186886,
-          "width": 1914,
-          "height": 903,
-          "alpha": false,
-          "bgra_fnv64": "14271621169427666366"
-        },
-        "candidate": {
-          "first_us": 3637.0,
-          "warm_us": 1670.0,
-          "p95_us": 2890,
-          "rss_kib": 15072,
-          "read_bytes": 5186886,
-          "width": 1914,
-          "height": 903,
-          "alpha": false,
-          "bgra_fnv64": "14271621169427666366"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 10873.5,
-          "warm_us": 6343.0,
-          "p95_us": 12844,
-          "rss_kib": 20204,
-          "read_bytes": 5186902,
-          "width": 256,
-          "height": 121,
-          "alpha": false,
-          "bgra_fnv64": "15471913781071074180"
-        },
-        "candidate": {
-          "first_us": 3081.5,
-          "warm_us": 2919.5,
-          "p95_us": 5434,
-          "rss_kib": 7848,
-          "read_bytes": 5186886,
-          "width": 256,
-          "height": 121,
-          "alpha": false,
-          "bgra_fnv64": "15471913781071074180"
-        }
-      }
-    },
-    "WebP": {
-      "sha256": "8c8b98f188d006715bd5bc60593ff2a379078f28a7fc14a51d28ae1cfb279aac",
-      "bytes": 2185502,
-      "open": {
-        "stable": {
-          "first_us": 142829.5,
-          "warm_us": 137558.5,
-          "p95_us": 165973,
-          "rss_kib": 13716,
-          "read_bytes": 2185502,
-          "width": 1686,
-          "height": 1242,
-          "alpha": true,
-          "bgra_fnv64": "6073261760050498748"
-        },
-        "candidate": {
-          "first_us": 140940.0,
-          "warm_us": 136265.0,
-          "p95_us": 160100,
-          "rss_kib": 13784,
-          "read_bytes": 2185502,
-          "width": 1686,
-          "height": 1242,
-          "alpha": true,
-          "bgra_fnv64": "6073261760050498748"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 166822.5,
-          "warm_us": 152041.0,
-          "p95_us": 189796,
-          "rss_kib": 15976,
-          "read_bytes": 2185518,
-          "width": 256,
-          "height": 189,
-          "alpha": true,
-          "bgra_fnv64": "721877755715554228"
-        },
-        "candidate": {
-          "first_us": 156808.5,
-          "warm_us": 140699.5,
-          "p95_us": 177131,
-          "rss_kib": 16008,
-          "read_bytes": 2185518,
-          "width": 256,
-          "height": 189,
-          "alpha": true,
-          "bgra_fnv64": "721877755715554228"
-        }
-      }
-    },
-    "HEIF": {
-      "sha256": "35555c641992f40db8d12b37cc3ea4264e5b45eb25e425f08ee7093b47ccffe5",
-      "bytes": 535958,
-      "open": {
-        "stable": {
-          "first_us": 72664.5,
-          "warm_us": 67107.0,
-          "p95_us": 76107,
-          "rss_kib": 13296,
-          "read_bytes": 535958,
-          "width": 1280,
-          "height": 720,
-          "alpha": false,
-          "bgra_fnv64": "120076318102126920"
-        },
-        "candidate": {
-          "first_us": 70596.0,
-          "warm_us": 61711.5,
-          "p95_us": 71113,
-          "rss_kib": 13332,
-          "read_bytes": 535958,
-          "width": 1280,
-          "height": 720,
-          "alpha": false,
-          "bgra_fnv64": "120076318102126920"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 69022.5,
-          "warm_us": 64875.0,
-          "p95_us": 89984,
-          "rss_kib": 13640,
-          "read_bytes": 552358,
-          "width": 256,
-          "height": 144,
-          "alpha": false,
-          "bgra_fnv64": "13437167839455483826"
-        },
-        "candidate": {
-          "first_us": 81803.0,
-          "warm_us": 74161.0,
-          "p95_us": 81799,
-          "rss_kib": 13684,
-          "read_bytes": 552358,
-          "width": 256,
-          "height": 144,
-          "alpha": false,
-          "bgra_fnv64": "13437167839455483826"
-        }
-      }
-    },
-    "AVIF": {
-      "sha256": "ba8b86be139f9c3a26612bdc1c0481e5ad122af6841c5dd187705d63b59676f2",
-      "bytes": 2062135,
-      "open": {
-        "stable": {
-          "first_us": 774283.0,
-          "warm_us": 710918.5,
-          "p95_us": 824866,
-          "rss_kib": 42148,
-          "read_bytes": 2062135,
-          "width": 2048,
-          "height": 858,
-          "alpha": false,
-          "bgra_fnv64": "10246678779435103476"
-        },
-        "candidate": {
-          "first_us": 772904.5,
-          "warm_us": 724110.5,
-          "p95_us": 823029,
-          "rss_kib": 42108,
-          "read_bytes": 2062135,
-          "width": 2048,
-          "height": 858,
-          "alpha": false,
-          "bgra_fnv64": "10246678779435103476"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 750888.0,
-          "warm_us": 747153.5,
-          "p95_us": 867793,
-          "rss_kib": 44100,
-          "read_bytes": 2078535,
-          "width": 256,
-          "height": 107,
-          "alpha": false,
-          "bgra_fnv64": "13920709861734675782"
-        },
-        "candidate": {
-          "first_us": 837608.0,
-          "warm_us": 739974.5,
-          "p95_us": 844839,
-          "rss_kib": 43972,
-          "read_bytes": 2078535,
-          "width": 256,
-          "height": 107,
-          "alpha": false,
-          "bgra_fnv64": "13920709861734675782"
-        }
-      }
-    },
-    "JXL": {
-      "sha256": "0ff5da49a7123867ac6428d86933db47e1e770ce286f9dd0cf5c6bbb08ec2840",
-      "bytes": 918422,
-      "open": {
-        "stable": {
-          "first_us": 148507.0,
-          "warm_us": 127006.5,
-          "p95_us": 140645,
-          "rss_kib": 64508,
-          "read_bytes": 918422,
-          "width": 2268,
-          "height": 1512,
-          "alpha": false,
-          "bgra_fnv64": "11471600089837224047"
-        },
-        "candidate": {
-          "first_us": 188561.0,
-          "warm_us": 132524.5,
-          "p95_us": 145066,
-          "rss_kib": 64360,
-          "read_bytes": 918422,
-          "width": 2268,
-          "height": 1512,
-          "alpha": false,
-          "bgra_fnv64": "11471600089837224047"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 142322.5,
-          "warm_us": 129894.5,
-          "p95_us": 136771,
-          "rss_kib": 65160,
-          "read_bytes": 918438,
-          "width": 256,
-          "height": 171,
-          "alpha": false,
-          "bgra_fnv64": "14580643810381113739"
-        },
-        "candidate": {
-          "first_us": 141218.0,
-          "warm_us": 132248.0,
-          "p95_us": 164910,
-          "rss_kib": 65144,
-          "read_bytes": 918438,
-          "width": 256,
-          "height": 171,
-          "alpha": false,
-          "bgra_fnv64": "14580643810381113739"
-        }
-      }
-    },
-    "CR2": {
-      "sha256": "3f3d190e8d586fc72ae3027b69f27d17de3c9f49b7ca27e47ffba76d25b35816",
-      "bytes": 75552522,
-      "open": {
-        "stable": {
-          "first_us": 709150.5,
-          "warm_us": 647388.5,
-          "p95_us": 910428,
-          "rss_kib": 256400,
-          "read_bytes": 75552522,
-          "width": 4480,
-          "height": 6720,
-          "alpha": false,
-          "bgra_fnv64": "8088109101857300311"
-        },
-        "candidate": {
-          "first_us": 880309.5,
-          "warm_us": 625467.0,
-          "p95_us": 767800,
-          "rss_kib": 256428,
-          "read_bytes": 75552522,
-          "width": 4480,
-          "height": 6720,
-          "alpha": false,
-          "bgra_fnv64": "8088109101857300311"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 153825.5,
-          "warm_us": 131636.0,
-          "p95_us": 150513,
-          "rss_kib": 86184,
-          "read_bytes": 6270207,
-          "width": 171,
-          "height": 256,
-          "alpha": false,
-          "bgra_fnv64": "17435205997578088807"
-        },
-        "candidate": {
-          "first_us": 115860.0,
-          "warm_us": 108098.0,
-          "p95_us": 148686,
-          "rss_kib": 86216,
-          "read_bytes": 6270207,
-          "width": 171,
-          "height": 256,
-          "alpha": false,
-          "bgra_fnv64": "17435205997578088807"
-        }
-      }
-    },
-    "SVGZ": {
-      "sha256": "56e15ac18b3b17a6b65d42355039040caa2c653144d518b960b4b9830122b421",
-      "bytes": 298858,
-      "open": {
-        "stable": {
-          "first_us": 21330.5,
-          "warm_us": 20864.0,
-          "p95_us": 23310,
-          "rss_kib": 5436,
-          "read_bytes": 298858,
-          "width": 128,
-          "height": 128,
-          "alpha": true,
-          "bgra_fnv64": "17344737348347896409"
-        },
-        "candidate": {
-          "first_us": 24070.5,
-          "warm_us": 20656.0,
-          "p95_us": 22230,
-          "rss_kib": 5428,
-          "read_bytes": 298858,
-          "width": 128,
-          "height": 128,
-          "alpha": true,
-          "bgra_fnv64": "17344737348347896409"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 29298.0,
-          "warm_us": 20394.5,
-          "p95_us": 24622,
-          "rss_kib": 6356,
-          "read_bytes": 298858,
-          "width": 128,
-          "height": 128,
-          "alpha": true,
-          "bgra_fnv64": "14098467810371454931"
-        },
-        "candidate": {
-          "first_us": 23661.0,
-          "warm_us": 21429.0,
-          "p95_us": 28958,
-          "rss_kib": 6376,
-          "read_bytes": 298858,
-          "width": 128,
-          "height": 128,
-          "alpha": true,
-          "bgra_fnv64": "14098467810371454931"
-        }
-      }
-    },
-    "PDF": {
-      "sha256": "5939e876fb5d9001111b2c29247294ad7886d80f49665474b05dc44297fdd8fe",
-      "bytes": 221902,
-      "open": {
-        "stable": {
-          "first_us": 45043.0,
-          "warm_us": 36092.0,
-          "p95_us": 47174,
-          "rss_kib": 15040,
-          "read_bytes": 221902,
-          "width": 1684,
-          "height": 1191,
-          "alpha": false,
-          "bgra_fnv64": "11337986794292909584"
-        },
-        "candidate": {
-          "first_us": 34630.0,
-          "warm_us": 30942.5,
-          "p95_us": 48889,
-          "rss_kib": 15036,
-          "read_bytes": 221902,
-          "width": 1684,
-          "height": 1191,
-          "alpha": false,
-          "bgra_fnv64": "11337986794292909584"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 26772.0,
-          "warm_us": 26130.0,
-          "p95_us": 29447,
-          "rss_kib": 6532,
-          "read_bytes": 221902,
-          "width": 256,
-          "height": 181,
-          "alpha": false,
-          "bgra_fnv64": "417675292993472136"
-        },
-        "candidate": {
-          "first_us": 22342.0,
-          "warm_us": 22307.5,
-          "p95_us": 27189,
-          "rss_kib": 6616,
-          "read_bytes": 221902,
-          "width": 256,
-          "height": 181,
-          "alpha": false,
-          "bgra_fnv64": "417675292993472136"
-        }
-      }
-    },
-    "SIXEL": {
-      "sha256": "0d7c03729cf08eb756bba0717081855ed585c3785cc810b5f06a47bb4ba8d724",
-      "bytes": 262914,
-      "open": {
-        "stable": {
-          "first_us": 7106.5,
-          "warm_us": 6214.0,
-          "p95_us": 9263,
-          "rss_kib": 4844,
-          "read_bytes": 262914,
-          "width": 600,
-          "height": 450,
-          "alpha": false,
-          "bgra_fnv64": "3977838305509580083"
-        },
-        "candidate": {
-          "first_us": 3575.0,
-          "warm_us": 3252.0,
-          "p95_us": 5946,
-          "rss_kib": 4568,
-          "read_bytes": 262914,
-          "width": 600,
-          "height": 450,
-          "alpha": false,
-          "bgra_fnv64": "3977838305509580083"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 8850.0,
-          "warm_us": 7758.0,
-          "p95_us": 8765,
-          "rss_kib": 5412,
-          "read_bytes": 262914,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "11534725865709435244"
-        },
-        "candidate": {
-          "first_us": 6056.0,
-          "warm_us": 4840.0,
-          "p95_us": 8081,
-          "rss_kib": 4648,
-          "read_bytes": 262914,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "11534725865709435244"
-        }
-      }
-    },
-    "RLA": {
-      "sha256": "c893b0b0d64f303c927a79778bf7fafb4295b7ef0398476914c895a918753e03",
-      "bytes": 106230,
-      "open": {
-        "stable": {
-          "first_us": 3216.0,
-          "warm_us": 2463.5,
-          "p95_us": 4595,
-          "rss_kib": 4508,
-          "read_bytes": 106230,
-          "width": 512,
-          "height": 512,
-          "alpha": false,
-          "bgra_fnv64": "5741546721225190424"
-        },
-        "candidate": {
-          "first_us": 3263.5,
-          "warm_us": 2476.0,
-          "p95_us": 2914,
-          "rss_kib": 4572,
-          "read_bytes": 106230,
-          "width": 512,
-          "height": 512,
-          "alpha": false,
-          "bgra_fnv64": "5741546721225190424"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 3961.5,
-          "warm_us": 3861.5,
-          "p95_us": 4559,
-          "rss_kib": 3980,
-          "read_bytes": 106230,
-          "width": 256,
-          "height": 256,
-          "alpha": false,
-          "bgra_fnv64": "2309814294741629311"
-        },
-        "candidate": {
-          "first_us": 4449.0,
-          "warm_us": 3823.0,
-          "p95_us": 4977,
-          "rss_kib": 4040,
-          "read_bytes": 106230,
-          "width": 256,
-          "height": 256,
-          "alpha": false,
-          "bgra_fnv64": "2309814294741629311"
-        }
-      }
-    },
-    "JPEG 12MP": {
-      "sha256": "75829206c8548ba7ccfec4d281327c0b70018d9681c6d566bd86b04e18f68e6e",
-      "bytes": 6992903,
-      "open": {
-        "stable": {
-          "first_us": 461520.0,
-          "warm_us": 389654.5,
-          "p95_us": 474175,
-          "rss_kib": 75028,
-          "read_bytes": 6992903,
-          "width": 4032,
-          "height": 3024,
-          "alpha": false,
-          "bgra_fnv64": "12193561762369925067"
-        },
-        "candidate": {
-          "first_us": 192321.5,
-          "warm_us": 159887.5,
-          "p95_us": 176103,
-          "rss_kib": 63100,
-          "read_bytes": 6992903,
-          "width": 4032,
-          "height": 3024,
-          "alpha": false,
-          "bgra_fnv64": "12193561762369925067"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 114848.5,
-          "warm_us": 99241.5,
-          "p95_us": 140151,
-          "rss_kib": 17784,
-          "read_bytes": 6992919,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "18198608982455402875"
-        },
-        "candidate": {
-          "first_us": 83133.5,
-          "warm_us": 81183.0,
-          "p95_us": 118729,
-          "rss_kib": 17864,
-          "read_bytes": 6992903,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "18198608982455402875"
-        }
-      }
-    },
-    "WebP 10MP": {
-      "sha256": "755a63652695d7e190f375c9c0697cd37c9b601cd54405c704ec8efc200e67fc",
-      "bytes": 474772,
-      "open": {
-        "stable": {
-          "first_us": 391148.0,
-          "warm_us": 380843.5,
-          "p95_us": 523913,
-          "rss_kib": 88808,
-          "read_bytes": 474772,
-          "width": 3648,
-          "height": 2736,
-          "alpha": false,
-          "bgra_fnv64": "5363204999072578881"
-        },
-        "candidate": {
-          "first_us": 401049.0,
-          "warm_us": 396486.5,
-          "p95_us": 459953,
-          "rss_kib": 88916,
-          "read_bytes": 474772,
-          "width": 3648,
-          "height": 2736,
-          "alpha": false,
-          "bgra_fnv64": "5363204999072578881"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 390178.0,
-          "warm_us": 382942.5,
-          "p95_us": 444649,
-          "rss_kib": 89192,
-          "read_bytes": 474772,
-          "width": 192,
-          "height": 256,
-          "alpha": false,
-          "bgra_fnv64": "7620070334996443147"
-        },
-        "candidate": {
-          "first_us": 450013.5,
-          "warm_us": 396007.5,
-          "p95_us": 438053,
-          "rss_kib": 89280,
-          "read_bytes": 474772,
-          "width": 192,
-          "height": 256,
-          "alpha": false,
-          "bgra_fnv64": "7620070334996443147"
-        }
-      }
-    },
-    "HEIC 12MP preview": {
-      "sha256": "e760c80eed310e4f27c092d5487693ca8e104e7cc01d25ba4828deb28f679676",
-      "bytes": 2182707,
-      "open": {
-        "stable": {
-          "first_us": 478355.5,
-          "warm_us": 420016.0,
-          "p95_us": 499087,
-          "rss_kib": 144912,
-          "read_bytes": 2182707,
-          "width": 3024,
-          "height": 4032,
-          "alpha": false,
-          "bgra_fnv64": "5573242899796114011"
-        },
-        "candidate": {
-          "first_us": 541341.0,
-          "warm_us": 417586.5,
-          "p95_us": 475828,
-          "rss_kib": 145064,
-          "read_bytes": 2182707,
-          "width": 3024,
-          "height": 4032,
-          "alpha": false,
-          "bgra_fnv64": "5573242899796114011"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 10491.5,
-          "warm_us": 9346.0,
-          "p95_us": 10407,
-          "rss_kib": 6800,
-          "read_bytes": 37215,
-          "width": 192,
-          "height": 256,
-          "alpha": false,
-          "bgra_fnv64": "13389608003635616526"
-        },
-        "candidate": {
-          "first_us": 11050.5,
-          "warm_us": 9183.0,
-          "p95_us": 11283,
-          "rss_kib": 6732,
-          "read_bytes": 37215,
-          "width": 192,
-          "height": 256,
-          "alpha": false,
-          "bgra_fnv64": "13389608003635616526"
-        }
-      }
-    },
-    "HEIC 16MP primary": {
-      "sha256": "c2820b3e4e0368c6f031b28b62945658a97446895cb446dfc37acdcf7109e0f5",
-      "bytes": 3019841,
-      "open": {
-        "stable": {
-          "first_us": 520740.0,
-          "warm_us": 489269.0,
-          "p95_us": 590189,
-          "rss_kib": 185960,
-          "read_bytes": 3019841,
-          "width": 3456,
-          "height": 4608,
-          "alpha": false,
-          "bgra_fnv64": "5047127110683242929"
-        },
-        "candidate": {
-          "first_us": 541001.0,
-          "warm_us": 477327.0,
-          "p95_us": 610922,
-          "rss_kib": 186224,
-          "read_bytes": 3019841,
-          "width": 3456,
-          "height": 4608,
-          "alpha": false,
-          "bgra_fnv64": "5047127110683242929"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 888952.5,
-          "warm_us": 787951.0,
-          "p95_us": 906184,
-          "rss_kib": 184052,
-          "read_bytes": 3036241,
-          "width": 192,
-          "height": 256,
-          "alpha": false,
-          "bgra_fnv64": "1966725426159402879"
-        },
-        "candidate": {
-          "first_us": 886182.5,
-          "warm_us": 760291.5,
-          "p95_us": 868013,
-          "rss_kib": 184088,
-          "read_bytes": 3036241,
-          "width": 192,
-          "height": 256,
-          "alpha": false,
-          "bgra_fnv64": "1966725426159402879"
-        }
-      }
-    },
-    "AVIF 6MP": {
-      "sha256": "120a3f26f3d6cde80869fb52bdb8fdd55b443882c98070ea938575e4790982ff",
-      "bytes": 220755,
-      "open": {
-        "stable": {
-          "first_us": 320204.5,
-          "warm_us": 259959.0,
-          "p95_us": 367029,
-          "rss_kib": 54232,
-          "read_bytes": 220755,
-          "width": 3082,
-          "height": 2048,
-          "alpha": false,
-          "bgra_fnv64": "18178030000670606466"
-        },
-        "candidate": {
-          "first_us": 309351.5,
-          "warm_us": 263133.0,
-          "p95_us": 348858,
-          "rss_kib": 54256,
-          "read_bytes": 220755,
-          "width": 3082,
-          "height": 2048,
-          "alpha": false,
-          "bgra_fnv64": "18178030000670606466"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 329177.5,
-          "warm_us": 274751.0,
-          "p95_us": 347617,
-          "rss_kib": 54176,
-          "read_bytes": 220755,
-          "width": 256,
-          "height": 170,
-          "alpha": false,
-          "bgra_fnv64": "17943399276996826218"
-        },
-        "candidate": {
-          "first_us": 376403.0,
-          "warm_us": 276818.0,
-          "p95_us": 403796,
-          "rss_kib": 54292,
-          "read_bytes": 220755,
-          "width": 256,
-          "height": 170,
-          "alpha": false,
-          "bgra_fnv64": "17943399276996826218"
-        }
-      }
-    },
-    "CR2 24MP": {
-      "sha256": "fa1c9e0a200006a4749f763523ea8a6c6c3518fb8a781ab85e03142ce04d33f2",
-      "bytes": 27004467,
-      "open": {
-        "stable": {
-          "first_us": 453032.5,
-          "warm_us": 389070.0,
-          "p95_us": 464113,
-          "rss_kib": 172356,
-          "read_bytes": 27004467,
-          "width": 6000,
-          "height": 4000,
-          "alpha": false,
-          "bgra_fnv64": "9565504020540542617"
-        },
-        "candidate": {
-          "first_us": 458638.5,
-          "warm_us": 388774.0,
-          "p95_us": 468939,
-          "rss_kib": 172276,
-          "read_bytes": 27004467,
-          "width": 6000,
-          "height": 4000,
-          "alpha": false,
-          "bgra_fnv64": "9565504020540542617"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 50849.0,
-          "warm_us": 50192.0,
-          "p95_us": 54315,
-          "rss_kib": 33280,
-          "read_bytes": 1267466,
-          "width": 256,
-          "height": 171,
-          "alpha": false,
-          "bgra_fnv64": "4020023082197230985"
-        },
-        "candidate": {
-          "first_us": 48114.0,
-          "warm_us": 46748.5,
-          "p95_us": 48608,
-          "rss_kib": 33312,
-          "read_bytes": 1267466,
-          "width": 256,
-          "height": 171,
-          "alpha": false,
-          "bgra_fnv64": "4020023082197230985"
-        }
-      }
-    },
-    "ARW 61MP": {
-      "sha256": "1e491a7070014e31d9525ebb9cd9cbe761c85f0395073f6e72347365de68fb6b",
-      "bytes": 61848576,
-      "open": {
-        "stable": {
-          "first_us": 547419.0,
-          "warm_us": 464022.5,
-          "p95_us": 696782,
-          "rss_kib": 422652,
-          "read_bytes": 61848576,
-          "width": 9568,
-          "height": 6376,
-          "alpha": false,
-          "bgra_fnv64": "13465382936784523434"
-        },
-        "candidate": {
-          "first_us": 682304.0,
-          "warm_us": 445829.5,
-          "p95_us": 489886,
-          "rss_kib": 422608,
-          "read_bytes": 61848576,
-          "width": 9568,
-          "height": 6376,
-          "alpha": false,
-          "bgra_fnv64": "13465382936784523434"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 18802.0,
-          "warm_us": 18065.0,
-          "p95_us": 20322,
-          "rss_kib": 65164,
-          "read_bytes": 637685,
-          "width": 256,
-          "height": 171,
-          "alpha": false,
-          "bgra_fnv64": "7401496056613543111"
-        },
-        "candidate": {
-          "first_us": 12919.0,
-          "warm_us": 11575.0,
-          "p95_us": 12219,
-          "rss_kib": 65296,
-          "read_bytes": 637685,
-          "width": 256,
-          "height": 171,
-          "alpha": false,
-          "bgra_fnv64": "7401496056613543111"
-        }
-      }
-    },
-    "WebP 12MP test pattern": {
-      "sha256": "a2719a9fac9eec373a97eceeb0b4c38b56d8958d96f865c9b807458d5eef261e",
-      "bytes": 370098,
-      "open": {
-        "stable": {
-          "first_us": 328245.0,
-          "warm_us": 299620.5,
-          "p95_us": 362116,
-          "rss_kib": 69320,
-          "read_bytes": 370098,
-          "width": 4000,
-          "height": 3000,
-          "alpha": false,
-          "bgra_fnv64": "11402807920510928169"
-        },
-        "candidate": {
-          "first_us": 322980.0,
-          "warm_us": 299758.0,
-          "p95_us": 351129,
-          "rss_kib": 69292,
-          "read_bytes": 370098,
-          "width": 4000,
-          "height": 3000,
-          "alpha": false,
-          "bgra_fnv64": "11402807920510928169"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 391655.0,
-          "warm_us": 326362.5,
-          "p95_us": 360246,
-          "rss_kib": 69516,
-          "read_bytes": 370098,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "5420178347631263604"
-        },
-        "candidate": {
-          "first_us": 414289.5,
-          "warm_us": 317478.5,
-          "p95_us": 381805,
-          "rss_kib": 69536,
-          "read_bytes": 370098,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "5420178347631263604"
-        }
-      }
-    },
-    "AVIF 12MP test pattern": {
-      "sha256": "cb6cccb343267c5de4685aef3d4e0708b4ce91357b9466803ed75840e7ee4920",
-      "bytes": 169782,
-      "open": {
-        "stable": {
-          "first_us": 1358434.0,
-          "warm_us": 1228721.0,
-          "p95_us": 1385996,
-          "rss_kib": 126416,
-          "read_bytes": 169782,
-          "width": 4000,
-          "height": 3000,
-          "alpha": false,
-          "bgra_fnv64": "6666875980673759704"
-        },
-        "candidate": {
-          "first_us": 1478592.5,
-          "warm_us": 1264537.0,
-          "p95_us": 1404687,
-          "rss_kib": 126440,
-          "read_bytes": 169782,
-          "width": 4000,
-          "height": 3000,
-          "alpha": false,
-          "bgra_fnv64": "6666875980673759704"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 1432619.0,
-          "warm_us": 1436254.5,
-          "p95_us": 1665144,
-          "rss_kib": 126416,
-          "read_bytes": 169782,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "1530574946821291808"
-        },
-        "candidate": {
-          "first_us": 1577899.5,
-          "warm_us": 1366290.0,
-          "p95_us": 1547037,
-          "rss_kib": 126372,
-          "read_bytes": 169782,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "1530574946821291808"
-        }
-      }
-    }
+    ]
   },
   "jpeg_coding": {
     "groups": 144,
@@ -1670,664 +820,6 @@
     "played": 9,
     "frames": 124
   },
-  "windows_performance_com": {
-    "01.jpg": {
-      "96": {
-        "prior": {
-          "median_ms": 5.73095,
-          "max_ms": 5.8974,
-          "peak_bytes": 12525568,
-          "sha256": "F845E0CE4EEDB8A718550438046A1DBFF087C912B124E83DC46C44D038132510"
-        },
-        "qualified": {
-          "median_ms": 5.0535499999999995,
-          "max_ms": 5.2975,
-          "peak_bytes": 12042240,
-          "sha256": "F845E0CE4EEDB8A718550438046A1DBFF087C912B124E83DC46C44D038132510"
-        }
-      },
-      "128": {
-        "prior": {
-          "median_ms": 6.06365,
-          "max_ms": 6.2119,
-          "peak_bytes": 12066816,
-          "sha256": "D8922D99C77DBCCFE998B163DADA965FC95B7B47600110B3F7F6BB01A418A002"
-        },
-        "qualified": {
-          "median_ms": 5.4433,
-          "max_ms": 5.5995,
-          "peak_bytes": 12075008,
-          "sha256": "D8922D99C77DBCCFE998B163DADA965FC95B7B47600110B3F7F6BB01A418A002"
-        }
-      },
-      "256": {
-        "prior": {
-          "median_ms": 134.1895,
-          "max_ms": 146.795,
-          "peak_bytes": 13365248,
-          "sha256": "A0988CE3E355042DD1D74309F8EEA05D0D261FFAB4B2D15493539D71879E2A1B"
-        },
-        "qualified": {
-          "median_ms": 91.1391,
-          "max_ms": 95.7593,
-          "peak_bytes": 13369344,
-          "sha256": "A0988CE3E355042DD1D74309F8EEA05D0D261FFAB4B2D15493539D71879E2A1B"
-        }
-      },
-      "512": {
-        "prior": {
-          "median_ms": 135.95049999999998,
-          "max_ms": 143.739,
-          "peak_bytes": 13672448,
-          "sha256": "5C457DF6EFBA93331AE1FB6C5880212944D25CC483893B114F1EB4B00AF17135"
-        },
-        "qualified": {
-          "median_ms": 92.28694999999999,
-          "max_ms": 94.9522,
-          "peak_bytes": 13705216,
-          "sha256": "5C457DF6EFBA93331AE1FB6C5880212944D25CC483893B114F1EB4B00AF17135"
-        }
-      },
-      "1024": {
-        "prior": {
-          "median_ms": 248.34300000000002,
-          "max_ms": 249.231,
-          "peak_bytes": 21037056,
-          "sha256": "06B00E41A5D944D2DE14EF0960875C72FE4DACCA88BBD3B0FC3AF1E83C096A0A"
-        },
-        "qualified": {
-          "median_ms": 143.972,
-          "max_ms": 144.665,
-          "peak_bytes": 19083264,
-          "sha256": "06B00E41A5D944D2DE14EF0960875C72FE4DACCA88BBD3B0FC3AF1E83C096A0A"
-        }
-      }
-    },
-    "02.bmp": {
-      "96": {
-        "prior": {
-          "median_ms": 64.08075,
-          "max_ms": 68.2388,
-          "peak_bytes": 89993216,
-          "sha256": "5F2F089232B10B927AF49DF04058EC0D9A36F16BC4B78B481030568AA59AB9E0"
-        },
-        "qualified": {
-          "median_ms": 21.0836,
-          "max_ms": 22.5732,
-          "peak_bytes": 6189056,
-          "sha256": "5F2F089232B10B927AF49DF04058EC0D9A36F16BC4B78B481030568AA59AB9E0"
-        }
-      },
-      "128": {
-        "prior": {
-          "median_ms": 66.85464999999999,
-          "max_ms": 70.1756,
-          "peak_bytes": 90021888,
-          "sha256": "7383C652C1F70351C0E7DE7D3D39AA2E931580A332BF2B212AA99FFEADF6EA2A"
-        },
-        "qualified": {
-          "median_ms": 21.7688,
-          "max_ms": 23.8111,
-          "peak_bytes": 6234112,
-          "sha256": "7383C652C1F70351C0E7DE7D3D39AA2E931580A332BF2B212AA99FFEADF6EA2A"
-        }
-      },
-      "256": {
-        "prior": {
-          "median_ms": 68.54905,
-          "max_ms": 70.054,
-          "peak_bytes": 90169344,
-          "sha256": "F89A8FFFDD5CA81095D5B1C5A95D399B36FF8A78923958000042F8035C8B8278"
-        },
-        "qualified": {
-          "median_ms": 23.4691,
-          "max_ms": 26.9501,
-          "peak_bytes": 6320128,
-          "sha256": "F89A8FFFDD5CA81095D5B1C5A95D399B36FF8A78923958000042F8035C8B8278"
-        }
-      },
-      "512": {
-        "prior": {
-          "median_ms": 72.58505,
-          "max_ms": 73.408,
-          "peak_bytes": 90755072,
-          "sha256": "8DC97DCFB58FFB743ED4E0FB71EA195BFCBA095CAF33CA767803FD05896219A5"
-        },
-        "qualified": {
-          "median_ms": 27.877499999999998,
-          "max_ms": 28.4897,
-          "peak_bytes": 7516160,
-          "sha256": "8DC97DCFB58FFB743ED4E0FB71EA195BFCBA095CAF33CA767803FD05896219A5"
-        }
-      },
-      "1024": {
-        "prior": {
-          "median_ms": 87.4636,
-          "max_ms": 89.2538,
-          "peak_bytes": 93114368,
-          "sha256": "549778935FFD0FBAA75119D74FDAD92CBB51F8CDC4745573F14A014B5DE1A28D"
-        },
-        "qualified": {
-          "median_ms": 38.46455,
-          "max_ms": 44.2655,
-          "peak_bytes": 12230656,
-          "sha256": "549778935FFD0FBAA75119D74FDAD92CBB51F8CDC4745573F14A014B5DE1A28D"
-        }
-      }
-    },
-    "03.png": {
-      "96": {
-        "prior": {
-          "median_ms": 424.23400000000004,
-          "max_ms": 450.687,
-          "peak_bytes": 54210560,
-          "sha256": "D62CB84D25EBC9A11B725D869E03BEB127EF2C7ACFF6478E5AD5F7E755B7030E"
-        },
-        "qualified": {
-          "median_ms": 296.278,
-          "max_ms": 303.094,
-          "peak_bytes": 6225920,
-          "sha256": "D62CB84D25EBC9A11B725D869E03BEB127EF2C7ACFF6478E5AD5F7E755B7030E"
-        }
-      },
-      "128": {
-        "prior": {
-          "median_ms": 430.7545,
-          "max_ms": 445.932,
-          "peak_bytes": 54190080,
-          "sha256": "CB5FCFEB72BDC3469FFD9A0EF83ADE0A41F55DA2A6846B6A8FEB198564562E57"
-        },
-        "qualified": {
-          "median_ms": 302.0345,
-          "max_ms": 322.433,
-          "peak_bytes": 6246400,
-          "sha256": "CB5FCFEB72BDC3469FFD9A0EF83ADE0A41F55DA2A6846B6A8FEB198564562E57"
-        }
-      },
-      "256": {
-        "prior": {
-          "median_ms": 428.31399999999996,
-          "max_ms": 431.99,
-          "peak_bytes": 54292480,
-          "sha256": "D42ADFD556A5B60547335BF9F3347243D780DDBB6084E89E812A24DF7ED1A700"
-        },
-        "qualified": {
-          "median_ms": 301.8915,
-          "max_ms": 307.778,
-          "peak_bytes": 6594560,
-          "sha256": "D42ADFD556A5B60547335BF9F3347243D780DDBB6084E89E812A24DF7ED1A700"
-        }
-      },
-      "512": {
-        "prior": {
-          "median_ms": 439.326,
-          "max_ms": 454.555,
-          "peak_bytes": 54886400,
-          "sha256": "A58CBEF743D316B92B880436C2AE092306D19A9085755D04421799085D73A4C0"
-        },
-        "qualified": {
-          "median_ms": 319.38800000000003,
-          "max_ms": 329.275,
-          "peak_bytes": 7704576,
-          "sha256": "A58CBEF743D316B92B880436C2AE092306D19A9085755D04421799085D73A4C0"
-        }
-      },
-      "1024": {
-        "prior": {
-          "median_ms": 471.546,
-          "max_ms": 519.179,
-          "peak_bytes": 57241600,
-          "sha256": "78DB328332FA33C61E9B9B1CBA8E5ED5242C66B426986A33643BE515D7378757"
-        },
-        "qualified": {
-          "median_ms": 351.766,
-          "max_ms": 358.19,
-          "peak_bytes": 12410880,
-          "sha256": "78DB328332FA33C61E9B9B1CBA8E5ED5242C66B426986A33643BE515D7378757"
-        }
-      }
-    }
-  },
-  "windows_viewer": {
-    "prior": [
-      {
-        "ready_ms": 779.387,
-        "paint_ms": 826.057,
-        "zoom_ms": 40.01,
-        "bmp_ms": 91.937,
-        "png_ms": 424.021,
-        "jpeg_wrap_ms": 747.444,
-        "back_ms": 421.036,
-        "peak_bytes": 216567808
-      },
-      {
-        "ready_ms": 773.972,
-        "paint_ms": 813.358,
-        "zoom_ms": 40.71,
-        "bmp_ms": 92.4509,
-        "png_ms": 427.964,
-        "jpeg_wrap_ms": 752.51,
-        "back_ms": 426.65,
-        "peak_bytes": 215957504
-      },
-      {
-        "ready_ms": 751.34,
-        "paint_ms": 793.903,
-        "zoom_ms": 40.8776,
-        "bmp_ms": 96.5277,
-        "png_ms": 422.486,
-        "jpeg_wrap_ms": 739.993,
-        "back_ms": 428.076,
-        "peak_bytes": 215957504
-      },
-      {
-        "ready_ms": 832.613,
-        "paint_ms": 873.399,
-        "zoom_ms": 40.423,
-        "bmp_ms": 92.5208,
-        "png_ms": 434.839,
-        "jpeg_wrap_ms": 774.783,
-        "back_ms": 430.05,
-        "peak_bytes": 215965696
-      },
-      {
-        "ready_ms": 749.954,
-        "paint_ms": 792.017,
-        "zoom_ms": 43.1443,
-        "bmp_ms": 88.8566,
-        "png_ms": 427.329,
-        "jpeg_wrap_ms": 752.844,
-        "back_ms": 425.104,
-        "peak_bytes": 215961600
-      },
-      {
-        "ready_ms": 751.577,
-        "paint_ms": 796.869,
-        "zoom_ms": 39.7195,
-        "bmp_ms": 91.4957,
-        "png_ms": 439.199,
-        "jpeg_wrap_ms": 744.068,
-        "back_ms": 424.401,
-        "peak_bytes": 216006656
-      }
-    ],
-    "qualified": [
-      {
-        "ready_ms": 265.311,
-        "paint_ms": 310.218,
-        "zoom_ms": 40.5129,
-        "bmp_ms": 90.2961,
-        "png_ms": 371.215,
-        "jpeg_wrap_ms": 261.144,
-        "back_ms": 374.924,
-        "peak_bytes": 200839168
-      },
-      {
-        "ready_ms": 250.746,
-        "paint_ms": 299.228,
-        "zoom_ms": 39.5404,
-        "bmp_ms": 87.2286,
-        "png_ms": 366.395,
-        "jpeg_wrap_ms": 277.228,
-        "back_ms": 387.293,
-        "peak_bytes": 200073216
-      },
-      {
-        "ready_ms": 259.424,
-        "paint_ms": 305.159,
-        "zoom_ms": 41.1259,
-        "bmp_ms": 93.1221,
-        "png_ms": 362.449,
-        "jpeg_wrap_ms": 257.03,
-        "back_ms": 365.183,
-        "peak_bytes": 200118272
-      },
-      {
-        "ready_ms": 255.441,
-        "paint_ms": 300.876,
-        "zoom_ms": 40.6009,
-        "bmp_ms": 91.713,
-        "png_ms": 357.826,
-        "jpeg_wrap_ms": 256.632,
-        "back_ms": 357.666,
-        "peak_bytes": 200118272
-      },
-      {
-        "ready_ms": 264.223,
-        "paint_ms": 305.784,
-        "zoom_ms": 39.6769,
-        "bmp_ms": 84.4631,
-        "png_ms": 360.899,
-        "jpeg_wrap_ms": 252.619,
-        "back_ms": 361.207,
-        "peak_bytes": 200126464
-      },
-      {
-        "ready_ms": 263.665,
-        "paint_ms": 299.816,
-        "zoom_ms": 41.0105,
-        "bmp_ms": 91.0442,
-        "png_ms": 365.404,
-        "jpeg_wrap_ms": 252.041,
-        "back_ms": 367.945,
-        "peak_bytes": 200138752
-      }
-    ]
-  },
-  "single_core_confirmation": {
-    "Nikon A1000": {
-      "sha256": "25bb6747f2a27e606e507aa732fa92367b83cde4164454c1ff594fc5910da3e3",
-      "bytes": 5805987,
-      "open": {
-        "stable": {
-          "first_us": 517071.5,
-          "warm_us": 494784.0,
-          "p95_us": 660865,
-          "rss_kib": 101640,
-          "read_bytes": 5805987,
-          "width": 4608,
-          "height": 3456,
-          "alpha": false,
-          "bgra_fnv64": "10112732013915685902"
-        },
-        "candidate": {
-          "first_us": 272508.5,
-          "warm_us": 245668.5,
-          "p95_us": 384173,
-          "rss_kib": 86140,
-          "read_bytes": 5805987,
-          "width": 4608,
-          "height": 3456,
-          "alpha": false,
-          "bgra_fnv64": "10112732013915685902"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 98911.5,
-          "warm_us": 99726.0,
-          "p95_us": 120288,
-          "rss_kib": 16000,
-          "read_bytes": 5806035,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "17835240098869603103"
-        },
-        "candidate": {
-          "first_us": 87564.5,
-          "warm_us": 79652.5,
-          "p95_us": 98207,
-          "rss_kib": 16128,
-          "read_bytes": 5806019,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "17835240098869603103"
-        }
-      }
-    },
-    "HEIF": {
-      "sha256": "35555c641992f40db8d12b37cc3ea4264e5b45eb25e425f08ee7093b47ccffe5",
-      "bytes": 535958,
-      "open": {
-        "stable": {
-          "first_us": 74241.5,
-          "warm_us": 71600.0,
-          "p95_us": 112275,
-          "rss_kib": 13296,
-          "read_bytes": 535958,
-          "width": 1280,
-          "height": 720,
-          "alpha": false,
-          "bgra_fnv64": "120076318102126920"
-        },
-        "candidate": {
-          "first_us": 95027.0,
-          "warm_us": 70899.0,
-          "p95_us": 88027,
-          "rss_kib": 13324,
-          "read_bytes": 535958,
-          "width": 1280,
-          "height": 720,
-          "alpha": false,
-          "bgra_fnv64": "120076318102126920"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 78919.0,
-          "warm_us": 74934.0,
-          "p95_us": 87094,
-          "rss_kib": 13708,
-          "read_bytes": 552358,
-          "width": 256,
-          "height": 144,
-          "alpha": false,
-          "bgra_fnv64": "13437167839455483826"
-        },
-        "candidate": {
-          "first_us": 82275.0,
-          "warm_us": 73508.5,
-          "p95_us": 119612,
-          "rss_kib": 13744,
-          "read_bytes": 552358,
-          "width": 256,
-          "height": 144,
-          "alpha": false,
-          "bgra_fnv64": "13437167839455483826"
-        }
-      }
-    },
-    "JXL": {
-      "sha256": "0ff5da49a7123867ac6428d86933db47e1e770ce286f9dd0cf5c6bbb08ec2840",
-      "bytes": 918422,
-      "open": {
-        "stable": {
-          "first_us": 351297.5,
-          "warm_us": 330668.0,
-          "p95_us": 372246,
-          "rss_kib": 64652,
-          "read_bytes": 918422,
-          "width": 2268,
-          "height": 1512,
-          "alpha": false,
-          "bgra_fnv64": "11471600089837224047"
-        },
-        "candidate": {
-          "first_us": 337681.0,
-          "warm_us": 324336.0,
-          "p95_us": 387311,
-          "rss_kib": 64540,
-          "read_bytes": 918422,
-          "width": 2268,
-          "height": 1512,
-          "alpha": false,
-          "bgra_fnv64": "11471600089837224047"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 357113.5,
-          "warm_us": 328491.0,
-          "p95_us": 420829,
-          "rss_kib": 65452,
-          "read_bytes": 918438,
-          "width": 256,
-          "height": 171,
-          "alpha": false,
-          "bgra_fnv64": "14580643810381113739"
-        },
-        "candidate": {
-          "first_us": 349968.5,
-          "warm_us": 342569.5,
-          "p95_us": 419621,
-          "rss_kib": 65352,
-          "read_bytes": 918438,
-          "width": 256,
-          "height": 171,
-          "alpha": false,
-          "bgra_fnv64": "14580643810381113739"
-        }
-      }
-    },
-    "SVGZ": {
-      "sha256": "56e15ac18b3b17a6b65d42355039040caa2c653144d518b960b4b9830122b421",
-      "bytes": 298858,
-      "open": {
-        "stable": {
-          "first_us": 24880.0,
-          "warm_us": 21283.0,
-          "p95_us": 29021,
-          "rss_kib": 5444,
-          "read_bytes": 298858,
-          "width": 128,
-          "height": 128,
-          "alpha": true,
-          "bgra_fnv64": "17344737348347896409"
-        },
-        "candidate": {
-          "first_us": 25119.0,
-          "warm_us": 21912.0,
-          "p95_us": 27754,
-          "rss_kib": 5516,
-          "read_bytes": 298858,
-          "width": 128,
-          "height": 128,
-          "alpha": true,
-          "bgra_fnv64": "17344737348347896409"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 22677.0,
-          "warm_us": 21888.0,
-          "p95_us": 36917,
-          "rss_kib": 6436,
-          "read_bytes": 298858,
-          "width": 128,
-          "height": 128,
-          "alpha": true,
-          "bgra_fnv64": "14098467810371454931"
-        },
-        "candidate": {
-          "first_us": 24175.0,
-          "warm_us": 21441.5,
-          "p95_us": 32460,
-          "rss_kib": 6388,
-          "read_bytes": 298858,
-          "width": 128,
-          "height": 128,
-          "alpha": true,
-          "bgra_fnv64": "14098467810371454931"
-        }
-      }
-    },
-    "SIXEL": {
-      "sha256": "0d7c03729cf08eb756bba0717081855ed585c3785cc810b5f06a47bb4ba8d724",
-      "bytes": 262914,
-      "open": {
-        "stable": {
-          "first_us": 7344.0,
-          "warm_us": 6994.5,
-          "p95_us": 9672,
-          "rss_kib": 4912,
-          "read_bytes": 262914,
-          "width": 600,
-          "height": 450,
-          "alpha": false,
-          "bgra_fnv64": "3977838305509580083"
-        },
-        "candidate": {
-          "first_us": 4093.5,
-          "warm_us": 3354.0,
-          "p95_us": 5602,
-          "rss_kib": 4592,
-          "read_bytes": 262914,
-          "width": 600,
-          "height": 450,
-          "alpha": false,
-          "bgra_fnv64": "3977838305509580083"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 8430.5,
-          "warm_us": 8059.0,
-          "p95_us": 12261,
-          "rss_kib": 5424,
-          "read_bytes": 262914,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "11534725865709435244"
-        },
-        "candidate": {
-          "first_us": 5137.0,
-          "warm_us": 4854.0,
-          "p95_us": 7134,
-          "rss_kib": 4648,
-          "read_bytes": 262914,
-          "width": 256,
-          "height": 192,
-          "alpha": false,
-          "bgra_fnv64": "11534725865709435244"
-        }
-      }
-    },
-    "RLA": {
-      "sha256": "c893b0b0d64f303c927a79778bf7fafb4295b7ef0398476914c895a918753e03",
-      "bytes": 106230,
-      "open": {
-        "stable": {
-          "first_us": 3335.5,
-          "warm_us": 2730.5,
-          "p95_us": 5568,
-          "rss_kib": 4512,
-          "read_bytes": 106230,
-          "width": 512,
-          "height": 512,
-          "alpha": false,
-          "bgra_fnv64": "5741546721225190424"
-        },
-        "candidate": {
-          "first_us": 3377.5,
-          "warm_us": 2794.5,
-          "p95_us": 4596,
-          "rss_kib": 4568,
-          "read_bytes": 106230,
-          "width": 512,
-          "height": 512,
-          "alpha": false,
-          "bgra_fnv64": "5741546721225190424"
-        }
-      },
-      "256": {
-        "stable": {
-          "first_us": 4046.0,
-          "warm_us": 3630.5,
-          "p95_us": 5627,
-          "rss_kib": 4036,
-          "read_bytes": 106230,
-          "width": 256,
-          "height": 256,
-          "alpha": false,
-          "bgra_fnv64": "2309814294741629311"
-        },
-        "candidate": {
-          "first_us": 4106.0,
-          "warm_us": 3838.0,
-          "p95_us": 4239,
-          "rss_kib": 4064,
-          "read_bytes": 106230,
-          "width": 256,
-          "height": 256,
-          "alpha": false,
-          "bgra_fnv64": "2309814294741629311"
-        }
-      }
-    }
-  },
   "vector_status_replay": 1689,
   "generated_avif_sequences": {
     "independent": 100,
@@ -2347,23 +839,47 @@
     ],
     "baseline": "0.5.9"
   },
-  "benchmark_conditions": "Identical resident input, separate processes per path, alternating versions, first request and warm repeats in microseconds. RSS in KiB. Windows measurements in milliseconds and bytes.",
-  "stage15": {
+  "benchmark_conditions": "CPV-1 on Windows x64. Native Auto, one warm-up followed by five samples per row, process peak in bytes. Fixed 0.7.1 reference from run 51308709353.",
+  "stage16": {
     "versions": [
-      "0.6.9",
-      "0.7.0",
-      "0.7.1"
+      "0.7.2",
+      "0.7.3",
+      "0.7.4"
     ],
-    "ctest": 159,
-    "cpu_masks": [
-      "SSE2",
-      "SSSE3",
-      "SSE4.1",
-      "AVX2",
-      "FMA3",
-      "BMI2",
-      "AVX-512F/BW"
-    ],
+    "ctest": 160,
+    "benchmark_linux": {
+      "final": [
+        "Standard",
+        "Native Auto",
+        "Auto",
+        1
+      ],
+      "extended": [
+        "Extended",
+        "Native Auto",
+        "AVX2",
+        1
+      ],
+      "single": [
+        "Standard",
+        "Single Thread",
+        "Scalar",
+        1
+      ],
+      "multi": [
+        "Standard",
+        "Multi Thread",
+        "AVX-512",
+        1
+      ],
+      "stress": [
+        "Stress Test",
+        "Native Auto",
+        "Auto",
+        1
+      ]
+    },
+    "calibration": 51308709353,
     "specialist": {
       "edge_input_rows": 1797,
       "thumbnail_hashes": 8985,
@@ -2373,34 +889,6 @@
       "full": 1717,
       "preview": 1,
       "rejected": 244
-    },
-    "raw_bgra_equal": {
-      "full_images": 7,
-      "thumbnails": 7,
-      "reference": "0.6.8 with JPEG budget raised for comparison only"
-    },
-    "s23": {
-      "previous": [
-        4080,
-        3060
-      ],
-      "current": [
-        8160,
-        6120
-      ],
-      "limit_mib": 256
-    },
-    "timing": {
-      "linux_fresh": 4,
-      "linux_repeats_per_process": 5,
-      "windows_trials": 6,
-      "thumbnail_edges": [
-        96,
-        128,
-        256,
-        512,
-        1024
-      ]
     }
   }
 }
