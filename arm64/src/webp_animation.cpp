@@ -1,0 +1,59 @@
+#include "webp_animation.hpp"
+#include <stdexcept>
+#include <utility>
+#include "heif_parallel.hpp"
+namespace cpv {
+static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,std::vector<std::uint8_t>* owned=nullptr){
+    auto parsed=streaming?parse_webp_for_display(bytes,true):parse_webp(bytes);
+    if(!parsed.animated||parsed.frames.empty())throw std::runtime_error("WebP animation required");
+    constexpr std::uint64_t budget=128u*1024u*1024u;
+    std::uint64_t retained=0;
+    // Reject oversized aggregate decoded data before decoding any frame.
+    for(const auto& f:parsed.frames){
+        const auto n=std::uint64_t(f.width)*f.height*4;
+        if(n>budget||(!streaming&&n>budget-retained))throw std::runtime_error("WebP animation rectangle budget");
+        retained+=n;
+    }
+    WebpAnimation out{parsed.width,parsed.height,parsed.background_bgra,parsed.loop_count,{}};
+    // ANMF rectangles have separate bitstreams. Retain ordering for
+    // presentation and disposal. Bound additional decoder scratch for
+    // large frames, and avoid thread startup for short animations.
+    out.frames.resize(parsed.frames.size());
+    if(retained>budget){
+        if(owned)out.source=std::make_shared<const std::vector<std::uint8_t>>(std::move(*owned));
+        else out.source=std::make_shared<const std::vector<std::uint8_t>>(bytes.begin(),bytes.end());
+        out.ranges=std::move(parsed.frames);
+        for(std::size_t i=0;i<out.ranges.size();++i){
+            const auto& f=out.ranges[i];
+            out.frames[i]={{},f.x,f.y,f.duration_ms,f.dispose_background,f.no_blend,f.codec,f.alpha_hint};
+        }
+        return out;
+    }
+    auto decode=[&](std::size_t i){
+        const auto& f=parsed.frames[i];
+        out.frames[i]={decode_webp_frame(bytes,f),f.x,f.y,f.duration_ms,
+                       f.dispose_background,f.no_blend,f.codec,f.alpha_hint};
+    };
+    if(parsed.partial){
+        // The last complete ANMF range may itself contain damaged entropy.
+        // Keep the decoded prefix in timeline order. Later frames can depend
+        // on the damaged rectangle, so never skip over it.
+        for(std::size_t i=0;i<parsed.frames.size();++i){
+            try{decode(i);}
+            catch(const std::runtime_error&){
+                if(!i)throw;
+                out.frames.resize(i);
+                break;
+            }
+        }
+        return out;
+    }
+    unsigned workers=retained>=2*1024*1024&&parsed.frames.size()>=3?3:1;
+    for(const auto& f:parsed.frames)if(std::uint64_t(f.width)*f.height>1024*1024)workers=1;
+    heif_parallel_for(0,parsed.frames.size(),workers,decode);
+    return out;
+}
+WebpAnimation prepare_webp_playback(std::span<const std::uint8_t> bytes){return prepare(bytes,true);}
+WebpAnimation prepare_webp_playback(std::vector<std::uint8_t>&& bytes){return prepare(bytes,true,&bytes);}
+WebpAnimation decode_webp_animation(std::span<const std::uint8_t> bytes){return prepare(bytes,false);}
+}

@@ -1,0 +1,92 @@
+#pragma once
+#include "professional_internal.hpp"
+#include "scene.hpp"
+#include "tiff.hpp"
+#include <optional>
+
+namespace cpv::layers {
+using namespace pro;
+using scene::le;
+inline Str text(B b) { return {reinterpret_cast<const char *>(b.data()), b.size()}; }
+inline int coord(unsigned v) {
+    auto i = std::bit_cast<std::int32_t>(v);
+    require(i >= -1000000 && i <= 1000000);
+    return i;
+}
+inline unsigned mul(unsigned x, unsigned y) { return (x * y + 127) / 255; }
+enum class Blend {
+    normal,
+    multiply,
+    screen,
+    overlay,
+    darken,
+    lighten,
+    dodge,
+    burn,
+    hard,
+    soft,
+    difference,
+    exclusion,
+    hue,
+    saturation,
+    color,
+    luminosity,
+    add,
+    subtract,
+    divide,
+    reflect,
+    glow,
+    negation,
+    bitxor_,
+    erase,
+    split,
+    colorErase,
+    lchHue,
+    dissolve,
+    linearBurn, linearLight, pinLight, vividLight, hardMix
+};
+Blend blend(Str);
+void pixel(Byte *dst, const Byte *src, unsigned opacity, Blend mode);
+struct Canvas : Grid {
+    using Grid::Grid;
+    template <class F> void visit(int left, int top, unsigned w, unsigned h, F sample) {
+        auto begin = [](int x, unsigned size, unsigned n) {
+            if (x <= 0)
+                return 0u;
+            if (unsigned(x) >= size)
+                return n;
+            return unsigned((Size(2) * unsigned(x) * n + size - 1) / (2 * size));
+        };
+        auto x0 = begin(left, width, image.width), x1 = begin(left + int(w), width, image.width);
+        auto y0 = begin(top, height, image.height), y1 = begin(top + int(h), height, image.height);
+        for (unsigned j = y0; j < y1; ++j) {
+            unsigned v = y(j) - top;
+            for (unsigned i = x0; i < x1; ++i)
+                sample(at(i, j), x(i) - left, v);
+        }
+    }
+    void place(const Image &, int left, int top, unsigned opacity = 255, Blend mode = Blend::normal);
+};
+struct Budget {
+    Size remaining = 256ull << 20;
+    void use(unsigned w, unsigned h) {
+        geometry(w, h);
+        Size n = Size(w) * h;
+        require(n <= remaining, "Layer work limit");
+        remaining -= n;
+    }
+};
+bool signature(B) noexcept;
+Scene parse(B);
+Scene archive(B);
+Scene xcf(B);
+Scene sprite(B);
+Scene paint(B);
+Image photoshop_layers(B, unsigned, unsigned, unsigned, unsigned, bool, unsigned);
+struct Quick {
+    Image image;
+    Str format;
+    unsigned width, height;
+};
+std::optional<Quick> archive_thumbnail(TiffInput, unsigned);
+} // namespace cpv::layers
