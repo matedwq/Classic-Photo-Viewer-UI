@@ -1,0 +1,85 @@
+{
+  "sha256": "ff12bc606e81bb93f05fb303602d1bc3f17691d6d86f6d59cadcae5a16991ad0",
+  "order": [
+    {
+      "name": "01.jpg",
+      "bytes": 1273300,
+      "sha256": "b0e607f87e841e69a0acb67bd51281084bcf77bf86eb44b0df047a204d9a58e0"
+    },
+    {
+      "name": "02.jpg",
+      "bytes": 2211954,
+      "sha256": "b2f0cbbcd764be92a42c1d2b663d5b2000c447d1c48c308da8c76690c746efb8"
+    },
+    {
+      "name": "03.jpg",
+      "bytes": 455592,
+      "sha256": "adf626488701b574be4bb70694bffde9d236b63d784bb51ce0b1fe84cb8a46ad"
+    },
+    {
+      "name": "04.png",
+      "bytes": 20903,
+      "sha256": "9b11f4bc194218dc1b2e62f73c3ff557e0ae710d005f4d49301803ca408423b7"
+    },
+    {
+      "name": "05.png",
+      "bytes": 1674547,
+      "sha256": "c7cdbefc6c8c2651ccfd5f419bc8fe4da6bceca8579b887305cb1ebaf50512dc"
+    },
+    {
+      "name": "06.webp",
+      "bytes": 720,
+      "sha256": "acec05e3ea7a718dfa27568a4c606382bd88974f996322a75d93c332125e57e1"
+    },
+    {
+      "name": "07.webp",
+      "bytes": 1344344,
+      "sha256": "2e9876910ea0273974187c2998261fd0edcb5eef31fe075b432961918498ad02"
+    },
+    {
+      "name": "08.heic",
+      "bytes": 465797,
+      "sha256": "21d830d7ca87087e04c79cf489df7627e9b584994a7284a9d1cb5261f818ff11"
+    },
+    {
+      "name": "09.heic",
+      "bytes": 902862,
+      "sha256": "4dd5830cf1eff7b27f2c345e2f3ff0f8e4032114f0fdc46a90790037fc1d90f8"
+    },
+    {
+      "name": "10.avif",
+      "bytes": 4559,
+      "sha256": "cafada79ccdd4b6525dafec04384a57052ce1f80a839903fdc48fdca4b8b5dad"
+    },
+    {
+      "name": "11.avif",
+      "bytes": 168754,
+      "sha256": "9b700034a9d4dd15ff53f8569273909e763c3ada1180f2648d357ba31fd160ab"
+    },
+    {
+      "name": "12.jxl",
+      "bytes": 674116,
+      "sha256": "82190528379add394530cf60491a1137a1e4744a1fe7244ff2ee5b44e49a2f43"
+    },
+    {
+      "name": "13.jxl",
+      "bytes": 569961,
+      "sha256": "5823d68ebf6ad70605b4f8a5031b451f783168267ee17b7e3e4e031db4d5733c"
+    },
+    {
+      "name": "14.gif",
+      "bytes": 2190046,
+      "sha256": "28b6bcaa1d24e82208ec7114f1b4494a87421d4a7b32343ecbae9355c9eb4f57"
+    },
+    {
+      "name": "15.webp",
+      "bytes": 27644,
+      "sha256": "d924c0843aee512c7a0f5579e789c987987257f2b7ec452261e3d26247e6b180"
+    },
+    {
+      "name": "16.png",
+      "bytes": 142317,
+      "sha256": "56b5359aba3e543625058f4fe0e8347c7bff1891756a7102181d0a51ed4fe3bf"
+    }
+  ]
+}
