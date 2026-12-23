@@ -223,15 +223,31 @@ inline constexpr std::array<RegisteredFormat,208> registered_formats{{
     {L".vst",L"image/x-tga",L"Targa VST",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
-    for(const auto& entry:registered_formats){
-        if(extension.size()!=entry.extension.size())continue;
-        bool equal=true;
-        for(std::size_t i=0;i<extension.size();++i){
+    constexpr auto bucket=[](std::wstring_view ext){
+        unsigned key=0;
+        for(auto c:ext)key=key*31+(c>=L'A'&&c<=L'Z'?c+32:c);
+        return key&511;
+    };
+    static_assert(registered_formats.size()<512);
+    static constexpr auto index=[bucket]{
+        std::array<unsigned,512> table{};
+        for(unsigned i=0;i<registered_formats.size();++i){
+            auto pos=bucket(registered_formats[i].extension);
+            while(table[pos])pos=(pos+1)&511;
+            table[pos]=i+1;
+        }
+        return table;
+    }();
+    for(auto pos=bucket(extension);index[pos];pos=(pos+1)&511){
+        auto ext=registered_formats[index[pos]-1].extension;
+        if(ext.size()!=extension.size())continue;
+        std::size_t i=0;
+        for(;i<extension.size();++i){
             auto c=extension[i];
             if(c>=L'A'&&c<=L'Z')c+=L'a'-L'A';
-            if(c!=entry.extension[i]){equal=false;break;}
+            if(c!=ext[i])break;
         }
-        if(equal)return true;
+        if(i==extension.size())return true;
     }
     return false;
 }

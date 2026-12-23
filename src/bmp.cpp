@@ -1,4 +1,5 @@
 #include "bmp.hpp"
+#include "pixel_ops.hpp"
 #include "jpeg.hpp"
 #include "png.hpp"
 #include <array>
@@ -155,9 +156,7 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
         }
         if(depth==24&&!fields){
             const auto* src=b.data()+row;
-            for(unsigned x=0;x<w;++x,src+=3,dst+=4){
-                dst[0]=src[0];dst[1]=src[1];dst[2]=src[2];dst[3]=255;
-            }
+            pixel_ops::expand24(src,dst,w,false);
             continue;
         }
         for(unsigned x=0;x<w;++x,dst+=4){

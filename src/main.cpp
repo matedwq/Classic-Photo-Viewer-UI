@@ -899,9 +899,10 @@ void choose(HWND hwnd) {
     if(GetOpenFileNameW(&o)) load(hwnd,path);
 }
 bool supportedExtension(const std::wstring& name){
-    const std::filesystem::path path(name);
-    return cpv::registered_extension(path.extension().wstring())||
-        (!_wcsicmp(path.extension().c_str(),L".gz")&&!_wcsicmp(path.stem().extension().c_str(),L".nii"));
+    const auto dot=name.rfind(L'.');
+    if(!dot||dot==std::wstring::npos)return false;
+    return cpv::registered_extension(std::wstring_view(name).substr(dot))||
+        (dot>4&&!_wcsicmp(name.c_str()+dot-4,L".nii.gz"));
 }
 bool navigate(HWND hwnd,int delta,bool quiet=false) {
     if(delta!=1&&delta!=-1)return false;
@@ -933,25 +934,34 @@ bool navigate(HWND hwnd,int delta,bool quiet=false) {
         } while(FindNextFileW(h,&fd));
         if(GetLastError()!=ERROR_NO_MORE_FILES)return false;
         if(list.empty()) return false;
-        auto less=[](const auto& a,const auto& b){return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN;};
-        std::sort(list.begin(),list.end(),[&](const auto& a,const auto& b){return less(a,b)||(!less(b,a)&&a<b);});
+        auto less=[](const auto& a,const auto& b){
+            const auto cmp=CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE);
+            return cmp==CSTR_LESS_THAN||(cmp==CSTR_EQUAL&&a<b);
+        };
         auto it=std::find(list.begin(),list.end(),name);
         if(it==list.end())it=std::find_if(list.begin(),list.end(),[&](const auto& n){return CompareStringOrdinal(n.c_str(),-1,name.c_str(),-1,TRUE)==CSTR_EQUAL;});
-        if(it==list.end()) return false;
-        const auto origin=static_cast<std::ptrdiff_t>(it-list.begin());
-        const auto count=static_cast<std::ptrdiff_t>(list.size());
-        auto index=origin;
+        if(it==list.end()||list.size()<2)return false;
+        cpv::prefetch_adjacent({});
+        // Order relative to this file, wrapping in either direction. Only
+        // the first two candidates (open and read-ahead) normally matter.
+        const auto origin=*it;
+        list.erase(it);
+        auto before=[&](const auto& a,const auto& b){return delta>0?less(a,b):less(b,a);};
+        auto order=[&](const auto& a,const auto& b){
+            bool l=before(origin,a),r=before(origin,b);
+            return l!=r?l:before(a,b);
+        };
+        auto prefix=list.begin()+std::min<std::size_t>(list.size(),2);
+        std::partial_sort(list.begin(),prefix,list.end(),order);
         // Visit each alternative once. If no other photo decodes, keep
         // the current image, zoom and rotation without reloading it.
-        for(std::ptrdiff_t attempt=0;attempt<count-1;++attempt){
-            index+=delta;
-            if(index==count)index=0;
-            else if(index<0)index=count-1;
+        for(std::size_t index=0;index<list.size();++index){
+            if(index==1)std::sort(prefix,list.end(),order);
             // Manual navigation suppresses dialogs but still presents
             // recoverable JPEGs. Timed slides skip damaged images.
             if(load(hwnd,(dir/list[static_cast<std::size_t>(index)]).wstring(),true,!quiet)){
-                if(count>2&&!quiet)try{
-                    const auto following=(index+delta+count)%count;
+                if(index+1<list.size()&&!quiet)try{
+                    const auto following=index+1;
                     cpv::prefetch_adjacent(dir/list[static_cast<std::size_t>(following)]);
                 }catch(...){ /* optional */ }
                 return true;

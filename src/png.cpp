@@ -150,7 +150,7 @@ struct PngColor {
     }
 };
 #endif
-static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false,[[maybe_unused]] const ProfessionalView* view=nullptr){
+static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false,[[maybe_unused]] const ProfessionalView* view=nullptr,const PngRow* sink=nullptr){
     View cicp,iccp;
     bool large=false;
     if(b.size()>pack::limit||!has_png_signature(b))bad();
@@ -161,7 +161,8 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
     std::array<std::array<std::uint8_t,4>,256> entries{};
     std::size_t entryCount=0;
     View earlyAlpha;
-    Bytes stream;
+    Bytes joined;
+    View stream;
     auto word=[](View v,std::size_t i){return (unsigned(v[i])<<8)|v[i+1];};
     while(p<b.size()){
         if(b.size()-p<8){if(recover&&idat)break;bad();}
@@ -253,7 +254,15 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             transparent=true;break;
         case 0x49444154u:
             if(closed||(color==3&&!palette)||n>pack::limit-stream.size())bad();
-            stream.insert(stream.end(),payload.begin(),payload.end());idat=true;break;
+            // The common single-IDAT stream is already contiguous and
+            // lives until the last scanline. Join only split streams.
+            if(stream.empty())stream=payload;
+            else if(!payload.empty()){
+                if(joined.empty())joined.assign(stream.begin(),stream.end());
+                joined.insert(joined.end(),payload.begin(),payload.end());
+                stream=joined;
+            }
+            idat=true;break;
         case 0x49454e44u:
             if(n||!idat||(!recover&&p+12!=b.size()))bad();end=true;break;
         case 0x6163544cu:case 0x6663544cu:case 0x66644154u:if(!defaultOnly)bad();break;
@@ -278,7 +287,8 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         if(pass.row>=budget||pass.h>(budget-expected)/(pass.row+1))bad();
         expected+=pass.h*(pass.row+1);
     }
-    const bool streaming=large||expected>pack::limit||
+    if(sink&&(interlace||!cicp.empty()||!iccp.empty()))bad();
+    const bool streaming=sink||large||expected>pack::limit||
         (display&&!recover&&!interlace&&expected>=1024*1024&&passes[0].row<1024*1024);
     Bytes filtered;
     if(!streaming){
@@ -299,13 +309,13 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             if(!interlace)h=passes[0].h;
             filtered.resize(valid);
         }
-        Bytes().swap(stream);
+        Bytes().swap(joined);
     }
     if(edge&&(!streaming||edge>1024))bad();
     const auto maxAxis=std::max(w,h);
     auto scaleAxis=[&](std::size_t n){return unsigned(edge?std::max<std::size_t>(1,(n*edge+maxAxis/2)/maxAxis):n);};
     Image image{scaleAxis(w),scaleAxis(h),{}};
-    image.pixels.resize(std::size_t(image.width)*image.height*4);
+    if(!sink)image.pixels.resize(std::size_t(image.width)*image.height*4);
     bool wide=false;
 #ifdef CPV_PIXEL_OPS
     std::unique_ptr<PngColor> converter;
@@ -318,11 +328,13 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
       const auto& pass=passes[i];
       if(!pass.w||!pass.h)continue;
       const auto row=pass.row;
-      Bytes prev(row),current(row),line(edge?w*4:0);
+      Bytes prev(row),current(row),line(edge||sink?w*4:0);
       // For the shell, average complete source cells with alpha weighting.
       // Only one row of output sums is live, even for a very tall diagram.
       using Cell=std::array<std::uint64_t,5>;
       std::vector<Cell> sums(edge?image.width:0);
+      std::vector<std::size_t> ends(sums.size());
+      for(unsigned x=0;x<ends.size();++x)ends[x]=((x+1)*w+image.width/2)/image.width;
       std::size_t y=0,dy=0;
       auto consume=[&](View bytes){
         const auto f=bytes[0];if(f>4)bad();
@@ -330,8 +342,12 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         else if(f==2){
             for(std::size_t x=0;x<row;++x)current[x]=std::uint8_t(bytes[x+1]+prev[x]);
         }else if(f==1){
+#ifdef CPV_PIXEL_OPS
+            pixel_ops::sub_filter(bytes.data()+1,current.data(),row,unsigned(filterBpp));
+#else
             std::copy_n(bytes.data()+1,filterBpp,current.data());
             for(auto x=filterBpp;x<row;++x)current[x]=std::uint8_t(bytes[x+1]+current[x-filterBpp]);
+#endif
         }else for(std::size_t x=0;x<row;++x){
             const unsigned a=x>=filterBpp?current[x-filterBpp]:0,bv=prev[x],c=x>=filterBpp?prev[x-filterBpp]:0;
             unsigned predictor=0;
@@ -346,7 +362,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         };
 
         if(color==6&&depth==8&&!wide&&!interlace){
-            auto dst=edge?line.data():image.pixels.data()+row*y;
+            auto dst=edge||sink?line.data():image.pixels.data()+row*y;
 #ifdef CPV_PIXEL_OPS
             pixel_ops::convert(current.data(),dst,w,pixel_ops::Op::swap_rb);
 #else
@@ -356,14 +372,23 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             }
 #endif
         }else if(color==2&&depth==8&&!wide&&!interlace&&!transparent){
-            auto dst=edge?line.data():image.pixels.data()+w*4*y;
+            auto dst=edge||sink?line.data():image.pixels.data()+w*4*y;
+#ifdef CPV_PIXEL_OPS
+            pixel_ops::expand24(current.data(),dst,w,true);
+#else
             for(std::size_t k=0;k<w;++k){
                 dst[k*4]=current[k*3+2];dst[k*4+1]=current[k*3+1];
                 dst[k*4+2]=current[k*3];dst[k*4+3]=255;
             }
+#endif
+#ifdef CPV_PIXEL_OPS
+        }else if(color==0&&depth==1&&!wide&&!interlace&&!transparent){
+            auto dst=edge||sink?line.data():image.pixels.data()+w*4*y;
+            pixel_ops::expand_mono(current.data(),dst,w);
+#endif
         }else for(std::size_t x=0;x<pass.w;++x){
-            const auto s=x*channels,d=4*(edge?x:((pass.y+y*pass.dy)*w+pass.x+x*pass.dx));
-            auto* out=(edge?line.data():image.pixels.data())+d;
+            const auto s=x*channels,d=4*(edge||sink?x:((pass.y+y*pass.dy)*w+pass.x+x*pass.dx));
+            auto* out=(edge||sink?line.data():image.pixels.data())+d;
             if(color==3){
                 const auto index=sampleAt(s);if(index>=entryCount)bad();
                 std::copy(entries[index].begin(),entries[index].end(),out);
@@ -390,12 +415,13 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
                         if(u!=left||v!=top)std::copy_n(out,4,image.pixels.data()+4*(v*w+u));
             }
         }
+        if(sink)(*sink)(line);
         if(edge){
             const bool finish=y+1==((dy+1)*h+image.height/2)/image.height;
             std::size_t x=0;
             for(unsigned dx=0;dx<image.width;++dx){
                 auto& sum=sums[dx];
-                const auto right=((dx+1)*w+image.width/2)/image.width;
+                const auto right=ends[dx];
                 for(;x<right;++x){
                     const auto p=line.data()+4*x;
                     for(unsigned c=0;c<3;++c)sum[c]+=p[c]*p[3];
@@ -427,6 +453,10 @@ Image decode_png_hdr(View b,const ProfessionalView& view){
 #endif
 Image decode_apng_default(View b){return parse_png(b,false,true,0,true);}
 Image decode_png(View b){return parse_png(b,false);}
+void png_rows(View b,const PngRow& consume){
+    if(!consume)bad();
+    parse_png(b,false,true,0,false,nullptr,&consume);
+}
 Image decode_png_reduced(View b,unsigned edge){
     if(!edge)bad();
     return parse_png(b,false,true,edge);

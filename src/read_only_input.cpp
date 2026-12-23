@@ -2,6 +2,7 @@
 #include "file_snapshot_win.hpp"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -15,7 +16,9 @@ class AdjacentReader {
     std::condition_variable_any wake_;
     std::filesystem::path pending_;
     std::atomic<std::uint64_t> epoch_{};
-    std::jthread worker_; // stopped and joined before its dependencies
+    static constexpr DWORD chunk=256u<<10;
+    std::vector<std::uint8_t> scratch;
+    std::jthread worker_; // joined before scratch is destroyed
     void warm(std::stop_token stop,const std::filesystem::path& path,std::uint64_t ticket){
         const auto root=path.root_path();
         if(root.native().size()!=3||root.native()[1]!=L':'||GetDriveTypeW(root.c_str())!=DRIVE_FIXED)return;
@@ -34,8 +37,7 @@ class AdjacentReader {
         if(file.h==INVALID_HANDLE_VALUE||GetFileType(file.h)!=FILE_TYPE_DISK||
            !GetFileInformationByHandle(file.h,&info)||(info.dwFileAttributes&(skip|FILE_ATTRIBUTE_DIRECTORY)))return;
         auto left=std::min<std::uint64_t>(detail::pair(info.nFileSizeHigh,info.nFileSizeLow),16u<<20);
-        constexpr DWORD chunk=256u<<10;
-        std::vector<std::uint8_t> scratch(chunk);
+        scratch.resize(chunk);
         while(left&&!stop.stop_requested()&&epoch_==ticket){
             DWORD got=0;
             if(!ReadFile(file.h,scratch.data(),static_cast<DWORD>(std::min<std::uint64_t>(left,chunk)),&got,nullptr)||!got)return;
@@ -50,6 +52,10 @@ class AdjacentReader {
             auto path=std::move(pending_);
             pending_.clear();
             const auto ticket=epoch_.load();
+            // Coalesce rapid keyboard repeats before opening a speculative
+            // file. Never block the caller or wait on outstanding reads.
+            if(wake_.wait_for(lock,stop,std::chrono::milliseconds(25),[&]{return epoch_!=ticket;}))continue;
+            if(stop.stop_requested())return;
             lock.unlock();
             try{warm(stop,path,ticket);}catch(...){ /* optional read-ahead */ }
         }
@@ -59,7 +65,7 @@ public:
         std::lock_guard lock(mutex_);
         ++epoch_;
         pending_=path;
-        if(path.empty())return;
+        if(path.empty()){wake_.notify_one();return;}
         if(!worker_.joinable())worker_=std::jthread([this](std::stop_token stop){run(stop);});
         wake_.notify_one();
     }

@@ -1,4 +1,5 @@
 #pragma once
+#include "heif_parallel.hpp"
 #include <algorithm>
 #include <array>
 #include <exception>
@@ -9,8 +10,9 @@ namespace cpv::raw {
 // Independent row ranges. Each worker owns its predictor/line buffers.
 // Fall back to the caller if a shell host cannot allocate a worker.
 template<class F> void rows(unsigned height, unsigned width, F process){
-    const unsigned count=std::min({4u,std::max(1u,std::thread::hardware_concurrency()),
-        1u+unsigned(std::size_t(width)*height/1500000),height});
+    DecodeLanes lanes(std::min({4u,
+        1u+unsigned(std::size_t(width)*height/1500000),height}));
+    const auto count=lanes.count();
     if(count<2){process(0,height);return;}
     std::array<std::exception_ptr,4> errors{};
     auto run=[&](unsigned i){

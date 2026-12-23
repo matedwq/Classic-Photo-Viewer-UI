@@ -1,4 +1,5 @@
 #include "jpeg.hpp"
+#include "raw_parallel.hpp"
 #include "raw_jpeg.hpp"
 #include "jpeg_idct.hpp"
 #include "jpeg_color.hpp"
@@ -86,6 +87,8 @@ struct Huffman {
     std::array<unsigned,17> first{},count{},offset{};
     std::array<Byte,256> symbols{};
     std::array<std::uint16_t,256> lookup{};
+    struct AcCode {std::uint8_t bits,run;std::int16_t value;};
+    std::vector<AcCode> fast;
     bool ready=false;
     void read(Cursor& c){
         unsigned total=0,code=0;
@@ -105,6 +108,21 @@ struct Huffman {
             std::fill_n(lookup.begin()+((first[n]+j)<<(8-n)),1u<<(8-n),entry);
         }
         ready=true;
+    }
+    void prepareAc(){
+        // Decode the Huffman code and the magnitude together if both fit.
+        // Leave ZRL, invalid runs and longer entries on the checked reader.
+        fast.assign(1024,AcCode{});
+        for(unsigned n=1;n<=10;++n)for(unsigned j=0;j<count[n];++j){
+            const unsigned symbol=symbols[offset[n]+j],bits=symbol&15;
+            if(n+bits>10||(!bits&&symbol))continue;
+            const unsigned base=(first[n]+j)<<(10-n);
+            for(unsigned i=0;i<(1u<<(10-n));++i){
+                int v=int(i>>(10-n-bits));
+                if(bits&&v<(1<<(bits-1)))v-=(1<<bits)-1;
+                fast[base+i]={Byte(n+bits),Byte(symbol>>4),std::int16_t(v)};
+            }
+        }
     }
     unsigned decode(Bits& b) const{
         if(!ready)fail("JPEG missing Huffman table");
@@ -138,6 +156,7 @@ struct Component {
     int predictor=0;
     unsigned sw=0,sh=0,fullw=0,fullh=0;
     std::vector<Byte> plane;
+    bool sharedRow=false;
     unsigned bw=0,bh=0;
     std::vector<Progressive> coefficients;
     std::array<int,64> approximation{};
@@ -301,6 +320,7 @@ struct Decoder {
             }
             auto& h=(spec&16)?ac[spec&3]:dc[spec&3];
             h.read(s);
+            h.fast.clear();
         }
     }
     void frame(View payload){
@@ -342,6 +362,39 @@ struct Decoder {
         block[0]=p.predictor*int(quant[p.q][0]);
         unsigned k=1;
         while(k<64){
+#ifndef CPV_JPEG_FORCE_SCALAR
+            const auto& table=ac[p.ac].fast;
+            if(!table.empty()&&b.c.data.size()-b.c.p>=4){
+                // Peek four ordinary bytes. Consume only complete codes
+                // and leave the cursor on the first unconsumed byte.
+                const auto* next=b.c.data.data()+b.c.p;
+                if(next[0]!=255&&next[1]!=255&&next[2]!=255&&next[3]!=255){
+                    const unsigned word=(unsigned(next[0])<<24)|(unsigned(next[1])<<16)|
+                                        (unsigned(next[2])<<8)|next[3];
+                    const auto buffer=(std::uint64_t(b.value)<<32)|word;
+                    unsigned remaining=32+b.left;
+                    bool done=false;
+                    do{
+                        const auto hit=table[(buffer>>(remaining-10))&1023];
+                        if(!hit.bits)break;
+                        remaining-=hit.bits;
+                        if(!hit.value){done=true;break;}
+                        k+=hit.run;
+                        if(k>=64)throw ScanDamage("JPEG invalid AC run");
+                        if(denominator!=8||precision!=8){
+                            auto pos=zigzag[k];
+                            block[pos]=int(hit.value)*int(quant[p.q][pos]);
+                        }
+                        ++k;
+                    }while(remaining>=10&&k<64);
+                    const auto bytes=4-remaining/8;
+                    b.left=remaining&7;
+                    if(bytes){b.c.p+=bytes;b.value=next[bytes-1];}
+                    if(done||k==64)break;
+                    if(remaining<10)continue;
+                }
+            }
+#endif
             auto sym=ac[p.ac].decode(b);
             if(!sym)break;
             auto run=sym>>4,size=sym&15;
@@ -358,9 +411,14 @@ struct Decoder {
     }
     void store(Component& p,const Samples& block,unsigned bx,unsigned by){
         const unsigned side=8/denominator;
-        for(unsigned y=0;y<side&&by*side+y<p.sh;++y)
-            for(unsigned x=0;x<side&&bx*side+x<p.sw;++x)
-                p.plane[std::size_t(by*side+y)*p.sw+bx*side+x]=block[y*side+x];
+        if(bx*side>=p.sw)return;
+        const auto pitch=std::size_t(p.sw)*(p.sharedRow?4:1);
+        const auto n=std::min(side,p.sw-bx*side);
+        for(unsigned y=0;y<side&&by*side+y<p.sh;++y){
+            auto dst=p.plane.data()+(by*side+y)*pitch+bx*side;
+            if(n==8)std::copy_n(block.data()+y*8,8,dst);
+            else std::copy_n(block.data()+y*side,n,dst);
+        }
     }
     struct Axis{unsigned a,b,weight,den;};
     static Axis axis(unsigned pos,unsigned factor,unsigned maximum,unsigned size){
@@ -539,12 +597,14 @@ struct Decoder {
         for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];if(p.approximation[0]<0||!p.quantLocked)fail("JPEG missing progressive DC");
             p.plane.resize(std::size_t(p.sw)*p.sh);
-            for(unsigned by=0;by<(p.fullh+7)/8;++by)for(unsigned bx=0;bx<(p.fullw+7)/8;++bx){
+            raw::rows((p.fullh+7)/8,p.fullw*8,[&](unsigned first,unsigned last){
+            for(unsigned by=first;by<last;++by)for(unsigned bx=0;bx<(p.fullw+7)/8;++bx){
                 Block dequant;
                 const auto& raw=p.coefficients[std::size_t(by)*p.bw+bx];
                 for(unsigned k=0;k<64;++k)dequant[k]=int(raw[k])*static_cast<int>(p.progressiveQuant[k]);
                 store(p,idct(dequant),bx,by);
             }
+            });
             std::vector<Progressive>().swap(p.coefficients);
         }
         return render();
@@ -575,6 +635,13 @@ struct Decoder {
             planeSize(p);
             total+=std::uint64_t(p.sw)*p.sh;
         }
+        // For large interleaved or planar sequential JPEGs put Y at the
+        // start of each output row. Expand in reverse chunks after all scans.
+        // This saves one byte per pixel without changing the working limit.
+        auto& first=comp[0];
+        const bool share=sensor.empty()&&ncomp==3&&first.h==maxh&&first.v==maxv&&
+            std::uint64_t(first.sw)*first.sh>=4*1024*1024;
+        if(share)total-=std::uint64_t(first.sw)*first.sh;
         // A 72 MP 2:1 INSP needs about 410 MiB for 4:2:2 and BGRA.
         // Only the standalone full-size camera view gets this allowance.
         // Reduced IDCT, progressive scans and embedded JPEG keep their caps.
@@ -587,7 +654,11 @@ struct Decoder {
             denominator*=2;
             return prepareSequential();
         }
-        if(sensor.empty())for(unsigned i=0;i<ncomp;++i)comp[i].plane.resize(std::size_t(comp[i].sw)*comp[i].sh);
+        first.sharedRow=share;
+        if(sensor.empty())for(unsigned i=0;i<ncomp;++i){
+            auto& p=comp[i];
+            p.plane.resize(std::size_t(p.sw)*p.sh*(p.sharedRow?4:1));
+        }
     }
     void sequentialScan(View payload){
         if(!ncomp||++scans>ncomp)fail("JPEG sequential scan count");
@@ -637,6 +708,9 @@ struct Decoder {
             p.dc=selector>>4;p.ac=selector&15;p.predictor=0;
             if(!haveQuant[p.q]||(!arithmetic&&(!dc[p.dc].ready||!ac[p.ac].ready)))fail("JPEG missing table");
             if(wideQuant[p.q]&&!extended)fail("JPEG 16-bit quantization requires supported extended sequential mode");
+#ifndef CPV_JPEG_FORCE_SCALAR
+            if(!arithmetic&&width*height>=16384&&ac[p.ac].fast.empty())ac[p.ac].prepareAc();
+#endif
         }
         // Some Galaxy DNG previews use a zero Se in a baseline 4:2:0
         // scan with one restart per MCU row. This is not progressive DC.
@@ -754,19 +828,28 @@ struct Decoder {
                 fail("JPEG unsupported four-component color layout");
         }
         const unsigned outw=outputWidth(),outh=outputHeight();
-        Image out{outw,outh,std::vector<Byte>(std::size_t(outw)*outh*4)};
+        const bool shared=comp[0].sharedRow;
+        Image out{outw,outh,{}};
+        if(shared)out.pixels=std::move(comp[0].plane);
+        out.pixels.resize(std::size_t(outw)*outh*4);
         if(ncomp==3&&!rgb){
             // Full-resolution planes are converted directly. Subsampled
             // planes use the existing centered interpolation in small
             // chunks, without adding full-frame allocation.
             constexpr unsigned chunk=256;
+            raw::rows(outh,outw,[&](unsigned first,unsigned last){
             std::array<std::array<Byte,chunk>,3> scratch{};
-            for(unsigned y=0;y<outh;++y)for(unsigned x=0;x<outw;){
-                const unsigned count=std::min(chunk,outw-x);
+            for(unsigned y=first;y<last;++y)for(unsigned end=outw;end;){
+                const unsigned x=(end-1)/chunk*chunk;
+                const unsigned count=end-x;
                 std::array<const Byte*,3> input{};
                 for(unsigned i=0;i<3;++i){
                     const auto& p=comp[i];
-                    if(p.h==maxh&&p.v==maxv)input[i]=p.plane.data()+std::size_t(y)*p.sw+x;
+                    if(p.sharedRow){
+                        auto src=out.pixels.data()+std::size_t(y)*outw*4+x;
+                        std::copy_n(src,count,scratch[i].data());
+                        input[i]=scratch[i].data();
+                    }else if(p.h==maxh&&p.v==maxv)input[i]=p.plane.data()+std::size_t(y)*p.sw+x;
                     else if(i!=0&&!tiff&&denominator==1&&p.sw<=2&&maxh==2*p.h&&maxv==2*p.v){
                         // Very narrow 4:2:0 chroma rows have no interior samples.
                         // Repeat the source pair on both axes, including odd edges,
@@ -774,7 +857,28 @@ struct Decoder {
                         const auto* row=p.plane.data()+std::size_t(y/2)*p.sw;
                         for(unsigned j=0;j<count;++j)scratch[i][j]=row[(x+j)/2];
                         input[i]=scratch[i].data();
-                    }else{
+                    }
+#ifndef CPV_JPEG_FORCE_SCALAR
+                    else if(maxh==2*p.h&&(maxv==p.v||maxv==2*p.v)){
+                        // At 2:1 the centered taps are exactly (1,3) or
+                        // (3,1). Keep both axes unrounded until the final shift.
+                        auto row=y*p.v/maxv;
+                        auto other=p.v==maxv?row:(y&1?std::min(row+1,p.sh-1):row?row-1:0);
+                        const auto* a=p.plane.data()+std::size_t(row)*p.sw;
+                        const auto* b=p.plane.data()+std::size_t(other)*p.sw;
+                        auto value=[&](unsigned k){return 3u*a[k]+b[k];};
+                        unsigned k=x/2;
+                        auto v=value(k),left=k?value(k-1):v;
+                        for(unsigned j=0;j<count;j+=2,++k){
+                            auto right=k+1<p.sw?value(k+1):v;
+                            scratch[i][j]=Byte((3*v+left+8)>>4);
+                            scratch[i][j+1]=Byte((3*v+right+8)>>4);
+                            left=v;v=right;
+                        }
+                        input[i]=scratch[i].data();
+                    }
+#endif
+                    else{
                         for(unsigned j=0;j<count;++j)scratch[i][j]=at(p,x+j,y);
                         input[i]=scratch[i].data();
                     }
@@ -789,13 +893,14 @@ struct Decoder {
                     }
                 }
                 jpeg_color::convert(input[0],input[1],input[2],out.pixels.data()+(std::size_t(y)*outw+x)*4,count);
-                x+=count;
+                end=x;
             }
+            });
             return out;
         }
-        for(unsigned y=0;y<outh;++y)for(unsigned x=0;x<outw;++x){
+        for(unsigned y=0;y<outh;++y)for(unsigned x=outw;x--;){
                     auto* d=out.pixels.data()+(std::size_t(y)*outw+x)*4;
-                    auto a=at(comp[0],x,y);
+                    auto a=shared?out.pixels[std::size_t(y)*outw*4+x]:at(comp[0],x,y);
                     if(ncomp==1)d[0]=d[1]=d[2]=a;
                     else if(ncomp==4){
                         auto b=at(comp[1],x,y),z=at(comp[2],x,y),k=at(comp[3],x,y);

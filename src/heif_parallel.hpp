@@ -7,14 +7,34 @@
 #include <thread>
 
 namespace cpv {
+// Share spare lanes across nested image decoders and concurrent requests
+// in one module. Never queue or wait for a permit (nested calls cannot deadlock).
+class DecodeLanes {
+    inline static std::atomic<unsigned> busy{};
+    unsigned held=0;
+public:
+    explicit DecodeLanes(unsigned wanted) noexcept {
+        if(wanted<2)return;
+        static const unsigned cap=std::clamp(std::thread::hardware_concurrency(),1u,6u)-1;
+        auto n=busy.load(std::memory_order_relaxed);
+        while(n<cap){
+            const auto take=std::min(wanted-1,cap-n);
+            if(busy.compare_exchange_weak(n,n+take,std::memory_order_relaxed)){held=take;break;}
+        }
+    }
+    DecodeLanes(const DecodeLanes&)=delete;
+    DecodeLanes& operator=(const DecodeLanes&)=delete;
+    unsigned count()const noexcept{return 1+held;}
+    ~DecodeLanes(){if(held)busy.fetch_sub(held,std::memory_order_relaxed);}
+};
 // Independent tiles or strips only. The caller participates and all helpers
 // finish before an exception escapes or the borrowed input can be released.
 template<class Function>
 void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Function task){
     constexpr unsigned limit=6;
     if(first>=end)return;
-    if(workers>1)
-        workers=std::min({workers,limit,static_cast<unsigned>(end-first),std::thread::hardware_concurrency()});
+    DecodeLanes lanes(std::min({workers,limit,static_cast<unsigned>(end-first)}));
+    workers=lanes.count();
     if(workers<2){
         for(auto i=first;i<end;++i)task(i);
         return;

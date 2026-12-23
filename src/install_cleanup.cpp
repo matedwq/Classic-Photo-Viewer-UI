@@ -184,11 +184,28 @@ void run_cleanup(const ViewerCleanupRequest& request) noexcept {
         stage="delete_marker";dispose_verified(marker,"Cannot remove exact cleanup marker");
         stage="confirm_file_removal";require_absent(proof.setup);require_absent(proof.marker);
         stage="delete_empty_directory";proof.directories.held.pop_back();
-        Handle directory(CreateFileW(proof.directory.c_str(),FILE_READ_ATTRIBUTES|READ_CONTROL|DELETE,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-        if(!directory)failure("Cannot bind empty cleanup directory",GetLastError());
-        if(!same(identity(directory.h,true),proof.directory_id)||!equal_path(final_path(directory.h),proof.directory))failure("Cleanup directory changed before removal");private_object(directory.h,SE_FILE_OBJECT,FILE_ALL_ACCESS);
+        // A scanner can still have an open directory handle after both
+        // verified files disappear. Retry sharing conflicts for at most
+        // one second per operation. Never remove a replacement or an unrelated entry.
+        Handle directory;
+        for(unsigned attempt=0;;++attempt){
+            directory=Handle(CreateFileW(proof.directory.c_str(),FILE_READ_ATTRIBUTES|READ_CONTROL|DELETE,
+                FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+            if(directory)break;
+            const auto error=GetLastError();
+            if(!retry_cleanup(error,attempt))failure("Cannot bind empty cleanup directory",error);
+        }
+        if(!same(identity(directory.h,true),proof.directory_id)||!equal_path(final_path(directory.h),proof.directory))
+            failure("Cleanup directory changed before removal");
+        private_object(directory.h,SE_FILE_OBJECT,FILE_ALL_ACCESS);
         FILE_DISPOSITION_INFO remove{TRUE};
-        if(!SetFileInformationByHandle(directory.h,FileDispositionInfo,&remove,sizeof(remove))){const auto error=GetLastError();if(error==ERROR_DIR_NOT_EMPTY){trace("unrelated_entries_preserved",error);return;}failure("Cannot remove empty cleanup directory",error);}
+        for(unsigned attempt=0;;++attempt){
+            if(SetFileInformationByHandle(directory.h,FileDispositionInfo,&remove,sizeof(remove)))break;
+            const auto error=GetLastError();
+            if(error==ERROR_DIR_NOT_EMPTY){trace("unrelated_entries_preserved",error);return;}
+            if(!retry_cleanup(error,attempt))failure("Cannot remove empty cleanup directory",error);
+        }
         directory.reset();require_absent(proof.directory);trace("complete");
     }catch(const std::exception& error){trace(stage,ERROR_INVALID_DATA,error.what());}
     catch(...){trace(stage,ERROR_INVALID_DATA,"Unexpected cleanup failure");}

@@ -74,7 +74,7 @@ public:
 // for full snapshots. Known oversized RAW and Photoshop streams allow a
 // bounded prefix through the camera JPEG or Photoshop image resources.
 // The optional 16-byte signature must have been read from this same
-// stream. Only the oversized preview path may reuse it.
+// stream. Preview and single-raster paths may reuse it.
 std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
     const ThumbnailLimits& limits={},ThumbnailCancellation cancellation={},
     std::span<const std::uint8_t> signature={});

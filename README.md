@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.6.8
+# Classic Photo Viewer UI 0.7.1
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,13 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection checks file signatures or validated sensor layouts independently of the filename.
+
+### Changes in 0.7.1
+
+- Large sequential JPEGs can share the first full-resolution component with the output buffer. This keeps more originals at full resolution within the existing limit. Short entropy codes, centered chroma interpolation and independent rows have faster paths. Unsupported layouts and oversized images retain their existing limits.
+- Explorer can read ordinary uncompressed 24/32-bit BMP files in strips and reduce non-interlaced PNG rows without retaining a full frame. Alpha is included before the final rounding step. Interlaced PNG, color-managed sources and recovery keep dedicated paths.
+- Filter reconstruction, DEFLATE checksums, 24-bit conversion and extension matching take less repeated work. Optional SIMD instructions are selected at runtime. Image decoders share a bounded helper budget.
+- Navigation selects the next two candidates before sorting further entries. Short bursts of navigation coalesce speculative reads on fixed disks. Scan zoom reuses interpolation rows and abandons obsolete tiles.
 
 ### Changes in 0.6.8
 

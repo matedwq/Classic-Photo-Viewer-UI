@@ -54,10 +54,12 @@ void drawDetail(HWND hwnd, HDC dc, RECT view, cpv::zoom_model::Rect photo) {
         auto pixels = vector ? vector_region(*vector, r, stop)
                       : scan ? raster_region(*scan, r, stop)
                              : tiffDetail(path, snapshot, page, r);
+        if(stop.stop_requested())return cpv::Image{};
         if (hasTransparency(pixels))
             cpv::pixel_ops::convert(pixels.pixels.data(), pixels.pixels.data(), pixels.pixels.size() / 4,
                                     cell.view.dark ? cpv::pixel_ops::Op::black_canvas
                                                    : cpv::pixel_ops::Op::white_canvas);
+        if(stop.stop_requested())return cpv::Image{};
         return orient(std::move(pixels), cell.view.turns);
     };
     detailActive = true;

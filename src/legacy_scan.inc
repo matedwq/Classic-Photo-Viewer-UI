@@ -137,7 +137,7 @@ void sixel(B b, Output &o) {
     auto number=[&](){
         U n=0;
         while (digit()) {
-            n=n*10+r.word(1)-48;
+            n=n*10+b[r.pos++]-48;
             check(n<=65536);
         }
         return n;
@@ -161,14 +161,14 @@ void sixel(B b, Output &o) {
         std::array<P,1024> colors{};
         constexpr U defaults[]={0,0x3333cc,0xcc2121,0x33cc33,0xcc33cc,0x33cccc,0xcccc33,0x878787,
                                 0x424242,0x545499,0x994242,0x549954,0x995499,0x549999,0x999954,0xcccccc};
-        for (U i=0;i<colors.size();i++) {
+        if(pass)for (U i=0;i<colors.size();i++) {
             U z=defaults[i%16];
             colors[i]={byte(z),byte(z>>8),byte(z>>16),255};
         }
         U x=0,y=0,id=7,work=0;
         bool data=false;
         while (r.left()) {
-            U ch=r.word(1);
+            U ch=b[r.pos++];
             if (ch==156 || (ch==27 && r.word(1)=='\\')) break;
             if (ch<=32) continue;
             if (ch=='"') {
@@ -192,16 +192,27 @@ void sixel(B b, Output &o) {
                 check(ch>=63 && ch<=126 && n<=65536-x && (work+=n)<=128u<<20);
                 U bits=ch-63;
                 if (!pass) {
+                    // Combine an uninterrupted run of data columns. The
+                    // union has exactly the same highest painted scanline.
+                    auto startColumn=r.pos;
+                    while(r.pos<b.size()&&unsigned(b[r.pos]-63)<64){
+                        bits|=b[r.pos++]-63;
+                    }
+                    const auto extra=U(r.pos-startColumn);
+                    check(extra<=65536-x-n && (work+=extra)<=128u<<20);
+                    n+=extra;
                     w=std::max(w,x+n);
                     if (bits) h=std::max(h,y+U(std::bit_width(bits)));
-                } else {
-                    while (bits) {
-                        U line=y+U(std::countr_zero(bits));
-                        check(line<h && x+n<=w);
-                        auto pos=size_t(line)*w+x;
-                        for (U i=0;i<n;i++) o.put(pos+i,colors[id]);
+                } else if(bits){
+                    check(y+U(std::bit_width(bits))<=h && x+n<=w);
+                    const auto color=colors[id];
+                    auto band=size_t(y)*w+x;
+                    do {
+                        auto pos=band+size_t(std::countr_zero(bits))*w;
+                        o.put(pos,color);
+                        for(U i=1;i<n;++i)o.put(pos+i,color);
                         bits&=bits-1;
-                    }
+                    } while(bits);
                 }
                 data=true;x+=n;
             }
