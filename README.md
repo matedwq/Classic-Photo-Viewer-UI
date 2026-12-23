@@ -1,6 +1,7 @@
 # Classic Photo Viewer UI — development
 
 [Development plan after 0.5.0](docs/ROADMAP_AFTER_0.5.0.md) · [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
+[Platform phases for 0.7.7](docs/PORTS_0.7.7.md)
 
 ## 0.7.7 Stable — 2026-12-23
 
