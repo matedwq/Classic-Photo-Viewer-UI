@@ -56,6 +56,8 @@ Follow up on Kodak K25, Casio BAY and legacy CAP when verified originals are ava
 
 ## Stage 15 · Performance and stability · 0.7.1
 
+[0.7.1 Stable results, measurements and remaining limits](P5_31_NATIVE_PERFORMANCE.md)
+
 - **0.6.9** — Profile codecs and memory. Gate SSE2, SSSE3, SSE4.1, AVX2, FMA3, BMI2 and AVX-512 by CPU and OS capabilities. Compare optimized results against scalar output.
 - **0.7.0** — Row, tile and region decoding, bounded concurrency, buffer reuse, reduced copying and reads, adjacent-file prefetch and prompt cancellation. Measure first paint, full resolution, navigation and zoom.
 - **0.7.1** — Cross-format regression, correction of new failures, Windows qualification and stable release audit.

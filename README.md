@@ -2,6 +2,14 @@
 
 [Development plan after 0.5.0](docs/ROADMAP_AFTER_0.5.0.md) · [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
 
+## 0.7.1 Stable — 2026-12-23
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.7.1) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/9bf1b7b37281920ef97c07b464c26cd34e49f0739b614aa2a9e2edd6239dc966)
+
+Open more large JPEGs at full resolution, use less thumbnail memory for common BMP and PNG files, and reuse work during navigation and scan zoom. Actual gains depend on the input. The performance report includes slower cases, peak memory and known limits.
+
+[Tests, timings and limits](docs/P5_31_NATIVE_PERFORMANCE.md) · [Roadmap](docs/ROADMAP_AFTER_0.5.0.md)
+
 ## 0.6.8 Stable — 2026-12-23
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.6.8) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/6b1d33301ab100c6b900b7fc7c99f0b81450fcff21e9d1a91232d129b22c9828)
