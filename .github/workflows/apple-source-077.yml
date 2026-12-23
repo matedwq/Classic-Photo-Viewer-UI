@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   native:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - name: Verify the native machine and fetch the exact revision
@@ -35,20 +35,22 @@ jobs:
           codesign --force --sign - --entitlements ports/macos-arm64/thumbnail.entitlements "$ext"
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
-          "$app/Contents/MacOS/ClassicPhotoViewer" --self-test "$PWD/tests/port-test.svg"
-          "$ext/Contents/MacOS/ClassicPhotoThumbnail" --self-test "$PWD/tests/port-test.svg"
+          bash tools/check_apple_bundle.sh "$PWD/$app"
           ditto -c -k --keepParent "$app" ClassicPhotoViewer-0.7.7-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: Apple-silicon-native-0.7.7
           path: ClassicPhotoViewer-0.7.7-macos-arm64.zip
       - name: Run the full development suite and the CPV-2 benchmark
+        if: "!cancelled()"
         run: |
           cmake -S . -B tests-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
-          cmake --build tests-build --parallel 4
-          ctest --test-dir tests-build --no-tests=error --output-on-failure --output-junit apple.xml
+          cmake --build tests-build --parallel 4 --target port_media_tests benchmark_tests
+          tests-build/port_media_tests
           tests-build/benchmark_tests standard.json
           tests-build/benchmark_tests scalar.json 1 0 0
+          cmake --build tests-build --parallel 4
+          ctest --test-dir tests-build --no-tests=error --output-on-failure --output-junit apple.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
