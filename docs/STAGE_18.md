@@ -37,7 +37,7 @@ Counts refer to independent suites. Some files appear in multiple suites. The pu
 | [Native Windows and portable regression](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51413306490) | Windows x64 (AMD64) 168/168 and Windows ARM64 168/168. Linux AMD64 and Linux ARM64 162/162 each. Both Windows jobs also checked the benchmark window and the machine type of the four executables and one DLL per target. The two Apple jobs in this initial run expired in the queue. |
 | [Standalone Windows source builds and file checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51413306454) | Both architectures built from the stripped source ZIPs. Exact crops and manual file cycling passed. |
 | [Apple silicon cross-build](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51415449585) | The standalone arm64 project built on an Intel Mac. Architecture and ad hoc signature checks passed for the application and Quick Look. |
-| [Apple silicon validation](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51418533445) | Native runtime qualification pending. The cross-build result covers compilation and packaging only. |
+| [Apple silicon validation](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51418533445) | macOS 15 on an Apple M1 virtual machine passed 163/163 tests. AppKit and the sandboxed Quick Look reply passed, including a 100 MP image checked in AppKit at native scale across four rotations. The native app and extension passed the arm64 and ad hoc signature checks. The separate macOS 26 runner expired in the queue. |
 | Public compatibility | 2,736 distinct samples, 35,712,662,275 bytes. All 2,736 expected results matched. Display and thumbnail each succeeded on 2,711 inputs, including 20 partial images, 3 base layers and 2 posters. The 25 known failure cases comprise 9 JXL, 6 HEIC, 5 BMP, 3 GIF, 1 APNG and 1 AVIF. |
 | Additional internet samples | All 1,002 outcomes matched, including 977 readable at five sizes. |
 | Professional survey | 1,071 inputs. Display succeeded for 1,038 and thumbnail for 1,039. |
@@ -48,6 +48,13 @@ Counts refer to independent suites. Some files appear in multiple suites. The pu
 
 The Linux corpus replays ran during development. The final Windows stream size check and choice of resident or file-backed view were exercised separately on the native builds. These changes do not alter the general in-memory thumbnail budgets. A Darwin-only type deduction error in the test input generator was corrected using an explicit size conversion after the Windows runs. All platform builds use the same production sources.
 
+## What changed in the measurements
+
+CPV-2 Overall moved **+1.3% on Windows x64 (AMD64)**, **+0.8% on Windows ARM64** and **−1.5% on macOS Apple silicon (arm64)** versus 0.7.7. Thumbnail scores rose 2.7%, 2.5% and 7.8% respectively. Windows x64 animation scored 2.5% lower. On macOS the photo score fell 3.0%, including higher median JPEG times. The two 0.7.7 Overall scores on the virtual M1 ranged from 10,886 to 12,244. Small changes need confirmation on dedicated hardware.
+
+Native regression passed on Windows x64 (168/168), Windows ARM64 (168/168) and macOS arm64 (163/163). Linux AMD64 and ARM64 each passed 162/162. The comparison with 0.7.7 matched 8,985 thumbnail hashes. Independent comparisons matched 17,740 WebP frames.
+
+For a generated 48 MP BMP, median time to prepare the full image fell from 147.32 to 117.33 ms on Windows x64, 178.72 to 143.56 ms on Windows ARM64 and 106.18 to 71.51 ms on macOS. A 256 px thumbnail of a 12 MP BMP took 9.3%, 11.8% and 13.6% less time respectively. These 11-trial measurements exclude application startup and the shell. Some operations took longer, including the sub-millisecond 48 MP crop on both Windows machines.
 
 ## Throughput on the native runners
 
@@ -59,6 +66,7 @@ Higher scores are better. Absolute values depend on available cores, host schedu
 | --- | ---: | ---: | ---: | ---: |
 | Windows ARM64 | 11418.33 → 11489.37 (+0.6%) | 10161.80 → 10412.21 (+2.5%) | 8648.64 → 8719.46 (+0.8%) | 10976.75 → 11067.23 (+0.8%) |
 | Windows x64 (AMD64) | 8377.88 → 8507.89 (+1.6%) | 8249.62 → 8474.40 (+2.7%) | 8015.78 → 7815.93 (-2.5%) | 8328.05 → 8432.70 (+1.3%) |
+| macOS Apple silicon (arm64) | 11760.48 → 11402.56 (-3.0%) | 10899.58 → 11745.65 (+7.8%) | 10732.60 → 10984.43 (+2.3%) | 11565.02 → 11393.29 (-1.5%) |
 
 ## File-backed measurements
 
@@ -90,6 +98,18 @@ The standalone kits were also tested using the same file adapter around the nati
 | Windows ARM64 | 48MP 256px | unavailable → 133.95 | unavailable → 134.25 | unavailable → 141.48 |
 | Windows ARM64 | 48MP 512px | unavailable → 170.88 | unavailable → 171.29 | unavailable → 178.55 |
 | Windows ARM64 | 48MP 1024px | unavailable → 225.62 | unavailable → 225.90 | unavailable → 233.52 |
+| macOS Apple silicon (arm64) | 12MP display | 27.41 → 22.40 (-18.3%) | 23.94 → 22.55 (-5.8%) | 33.00 → 33.10 (+0.3%) |
+| macOS Apple silicon (arm64) | 12MP crop | 0.65 → 0.56 (-14.1%) | 0.70 → 0.55 (-21.1%) | 1.24 → 0.83 (-33.2%) |
+| macOS Apple silicon (arm64) | 12MP 96px | 11.80 → 12.88 (+9.2%) | 16.69 → 14.35 (-14.1%) | 21.11 → 22.54 (+6.8%) |
+| macOS Apple silicon (arm64) | 12MP 256px | 16.46 → 16.69 (+1.4%) | 21.16 → 18.28 (-13.6%) | 29.88 → 31.10 (+4.1%) |
+| macOS Apple silicon (arm64) | 12MP 512px | 24.29 → 20.29 (-16.5%) | 27.83 → 25.39 (-8.8%) | 35.64 → 61.49 (+72.5%) |
+| macOS Apple silicon (arm64) | 12MP 1024px | 25.45 → 29.45 (+15.7%) | 33.65 → 36.11 (+7.3%) | 62.21 → 50.20 (-19.3%) |
+| macOS Apple silicon (arm64) | 48MP display | 189.67 → 76.07 (-59.9%) | 106.18 → 71.51 (-32.7%) | 189.67 → 114.00 (-39.9%) |
+| macOS Apple silicon (arm64) | 48MP crop | 1.16 → 0.62 (-46.8%) | 1.09 → 0.77 (-29.8%) | 1.95 → 2.61 (+33.5%) |
+| macOS Apple silicon (arm64) | 48MP 96px | unavailable → 47.69 | unavailable → 53.78 | unavailable → 76.81 |
+| macOS Apple silicon (arm64) | 48MP 256px | unavailable → 67.24 | unavailable → 67.24 | unavailable → 75.50 |
+| macOS Apple silicon (arm64) | 48MP 512px | unavailable → 113.00 | unavailable → 82.85 | unavailable → 113.00 |
+| macOS Apple silicon (arm64) | 48MP 1024px | unavailable → 149.93 | unavailable → 115.92 | unavailable → 149.93 |
 
 The new 48 MP file-backed thumbnail path reads the full source sequentially with a bounded scratch buffer. The 0.7.7 shell stream rejected this input. The new kit also checked a 100 MP PGM overview and a full-resolution crop against the original pixel formula.
 
@@ -192,5 +212,55 @@ Synthetic sequential 256 px thumbnail measurements with a generated 24-bit sourc
 200 MP, 600004112 bytes, peak read 480000, 256px 134.367 ms
 1000 MP, 3000004112 bytes, peak read 450000, 256px 601.603 ms
 500 MP, 1500004112 bytes, peak read 450000, 256px 297.221 ms
+Large raster tests passed
+```
+
+### macOS Apple silicon (arm64)
+
+[Actions run 51418533445](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51418533445) · Apple M1 (Virtual) · 3 logical processors · 7168 MiB · NEON
+
+Individual Overall scores in execution order were 10885.6, 11161.6, 11624.9, 12244.4.
+Peak working set in MiB for the entire benchmark in that order was 995.8, 1112.7, 1122.6, 1125.8. This includes the generated in-memory suite.
+
+Lower times are better. Each column is the average of the corresponding reported timing from the two runs, in milliseconds.
+
+| Case | Median 0.7.7 | Median 0.8.0 | Time change | p95 0.7.7 | p95 0.8.0 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| JPEG 12 MP baseline | 69.39 | 75.75 | +9.2% | 81.55 | 88.96 |
+| JPEG 24 MP progressive | 175.27 | 199.03 | +13.6% | 206.77 | 245.26 |
+| JPEG 48 MP baseline | 151.16 | 183.77 | +21.6% | 188.64 | 207.04 |
+| PNG 4 MP RGB | 11.96 | 13.79 | +15.4% | 15.12 | 17.89 |
+| PNG 12 MP RGBA | 103.74 | 113.72 | +9.6% | 112.62 | 132.84 |
+| WebP 4 MP lossless | 14.85 | 16.18 | +9.0% | 50.03 | 18.69 |
+| WebP 12 MP lossy | 208.49 | 198.08 | -5.0% | 248.51 | 233.20 |
+| HEIC 12 MP 8-bit | 273.34 | 257.33 | -5.9% | 301.35 | 298.45 |
+| HEIC 48 MP 10-bit | 1073.07 | 996.79 | -7.1% | 1173.89 | 1171.56 |
+| AVIF 4 MP 8-bit | 269.45 | 274.11 | +1.7% | 295.35 | 329.57 |
+| AVIF 12 MP 10-bit | 906.02 | 859.90 | -5.1% | 989.24 | 1071.06 |
+| JPEG XL 12 MP lossy | 286.24 | 262.26 | -8.4% | 333.06 | 306.10 |
+| JPEG XL 24 MP lossless | 782.45 | 678.97 | -13.2% | 824.09 | 797.70 |
+| BMP 12 MP | 8.38 | 8.97 | +7.1% | 9.16 | 13.33 |
+| BMP 48 MP | 55.25 | 38.60 | -30.1% | 92.45 | 70.41 |
+| JPEG 256 px | 31.08 | 25.51 | -17.9% | 35.48 | 29.25 |
+| PNG 256 px | 143.16 | 117.83 | -17.7% | 162.92 | 133.26 |
+| WebP 256 px | 241.13 | 217.12 | -10.0% | 260.82 | 229.29 |
+| HEIC 256 px | 324.91 | 284.94 | -12.3% | 354.44 | 329.67 |
+| AVIF 256 px | 291.44 | 274.15 | -5.9% | 317.58 | 284.49 |
+| JPEG XL 256 px | 301.55 | 278.58 | -7.6% | 358.78 | 294.72 |
+| GIF 256 px | 3.52 | 5.11 | +44.9% | 7.44 | 8.40 |
+| Animated WebP 256 px | 25.44 | 21.99 | -13.5% | 39.19 | 30.22 |
+| APNG 256 px | 17.18 | 14.67 | -14.6% | 22.72 | 20.74 |
+| BMP 256 px | 9.48 | 8.67 | -8.6% | 14.19 | 17.12 |
+| GIF 800 x 600 | 33.62 | 34.48 | +2.5% | 35.49 | 38.54 |
+| Animated WebP 1080p | 192.12 | 185.54 | -3.4% | 235.52 | 216.75 |
+| APNG 1080p | 153.63 | 145.20 | -5.5% | 175.57 | 155.30 |
+
+Synthetic sequential 256 px thumbnail measurements with a generated 24-bit source, excluding disk I/O, follow. Peak read is one input transfer, not process memory.
+
+```text
+100 MP, 300004112 bytes, peak read 510000, 256px 33.7327 ms
+200 MP, 600004112 bytes, peak read 480000, 256px 42.3098 ms
+1000 MP, 3000004112 bytes, peak read 450000, 256px 150.333 ms
+500 MP, 1500004112 bytes, peak read 450000, 256px 77.7034 ms
 Large raster tests passed
 ```
