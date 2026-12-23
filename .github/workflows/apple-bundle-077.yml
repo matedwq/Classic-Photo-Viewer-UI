@@ -1,0 +1,48 @@
+name: Native macOS 15 package check
+on:
+  push:
+    branches: ['ports/0.7.7']
+    paths: ['.github/workflows/apple-bundle-077.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Check out the shipping code
+        run: |
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(uname -m)" = arm64
+          sysctl machdep.cpu.brand_string
+      - uses: actions/download-artifact@v4
+        with:
+          name: Apple-silicon-0.7.7-macos-15-intel
+          run-id: 51375630014
+          github-token: ${{ github.token }}
+      - name: Verify and exercise the original arm64 bundle
+        run: |
+          echo '3165f6bae92db56a1aead3c11b28909ac126049855f4523ba370438b3045710e  ClassicPhotoViewer-0.7.7-macos-arm64.zip' | shasum -a 256 -c -
+          ditto -x -k ClassicPhotoViewer-0.7.7-macos-arm64.zip .
+          codesign --verify --deep --strict ClassicPhotoViewer.app
+          ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer --self-test tests/port-test.svg
+      - name: Check the native file loader and benchmark
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+          cmake --build build --parallel 3 --target port_media_tests benchmark_tests thumbnail_core_tests pixel_ops_tests jpeg_color_tests jpeg_idct_tests
+          build/pixel_ops_tests
+          build/jpeg_color_tests
+          build/jpeg_idct_tests
+          build/thumbnail_core_tests
+          build/port_media_tests
+          build/benchmark_tests standard.json
+          build/benchmark_tests scalar.json 1 0 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Apple-silicon-CPV-2
+          path: |
+            standard.json
+            scalar.json
