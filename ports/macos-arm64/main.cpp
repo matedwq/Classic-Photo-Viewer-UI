@@ -28,11 +28,11 @@ struct Frame{
     std::string title;
 };
 struct State{
-    id app{},window{},view{},delegate{},timer{},status{},menu{},context{};
+    id app{},window{},view{},delegate{},timer{},status{},context{};
     dispatch_queue_t worker=dispatch_queue_create("cpv.viewer",DISPATCH_QUEUE_SERIAL);
     dispatch_queue_t auxiliary=dispatch_queue_create("cpv.tools",DISPATCH_QUEUE_SERIAL);
     std::shared_ptr<Media> media;
-    fs::path path,requested;
+    fs::path path;
     Frame front;
     unsigned turns{};
     double zoom{};
@@ -58,10 +58,24 @@ void message(const std::string& title,const std::string& body){
 }
 void status(std::string s){send(ui().status,"setStringValue:",string(s));}
 void redraw(){send(ui().view,"setNeedsDisplay:",BOOL(true));}
+// No display polling while a still photo is idle. A one-shot timer wakes
+// only for the next frame or after a short pause in zoom/pan activity.
+void schedule(){
+    auto& s=ui();
+    if(s.timer){send(s.timer,"invalidate");s.timer=nullptr;}
+    if(!s.media||s.busy)return;
+    auto due=Clock::time_point::max();
+    if(s.front.animated&&s.playing&&!s.advancing)due=s.deadline;
+    if(s.front.vector&&!s.rendering)due=std::min(due,s.refine);
+    if(due==Clock::time_point::max())return;
+    double seconds=std::max(.001,std::chrono::duration<double>(due-Clock::now()).count());
+    s.timer=send<id>(type("NSTimer"),"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:",
+        seconds,s.delegate,sel_registerName("tick:"),id{},BOOL(false));
+}
 void invalidate(){
     auto& s=ui();
     ++s.revision;s.detail.reset();s.refine=Clock::now()+70ms;
-    redraw();
+    redraw();schedule();
 }
 double density(){return std::max(1.,send<double>(ui().window,"backingScaleFactor"));}
 struct Geometry{
@@ -137,7 +151,9 @@ void show(Frame next,bool reset){
     auto& s=ui();
     s.front=std::move(next);
     if(reset){s.zoom=0;s.pan={};s.turns=0;s.playing=true;}
-    s.deadline=Clock::now()+std::chrono::milliseconds(s.front.delay);
+    auto now=Clock::now();
+    auto duration=std::chrono::milliseconds(s.front.delay);
+    s.deadline=reset?now+duration:std::max(now+1ms,s.deadline+duration);
     send(s.window,"setTitle:",string(s.front.title+" — Classic Photo Viewer UI"));
     status(std::to_string(s.front.width)+" × "+std::to_string(s.front.height)+(s.front.hdr?"    HDR":""));
     invalidate();
@@ -166,7 +182,7 @@ void open_file(fs::path path,int step=0,int pageStep=0){
         }catch(const std::exception& e){
             main_thread([ticket,path,why=std::string(e.what())]{
                 if(ticket!=ui().request)return;
-                ui().busy=false;status("Could not open "+path.filename().string());
+                ui().busy=false;schedule();status("Could not open "+path.filename().string());
                 message("Could not open "+path.filename().string(),why);
             });
         }
@@ -189,16 +205,16 @@ void refine(){
         Picture detail;
         try{if(ui().revision==rev&&m->vector)detail=raster(viewport::vector_region(*m->vector,v,{}));}catch(...){}
         main_thread([detail=std::move(detail),clip,rev]{
-            auto& s=ui();s.rendering=false;
+            auto& s=ui();s.rendering=false;schedule();
             if(rev==s.revision&&detail){s.clip=clip;s.detail=detail;redraw();}
         });
     });
 }
 void tick(id,SEL,id){
-    auto& s=ui();
+    auto& s=ui();s.timer=nullptr;
     if(s.busy||!s.media)return;
     if(!s.rendering&&Clock::now()>=s.refine)refine();
-    if(!s.front.animated||!s.playing||s.advancing||Clock::now()<s.deadline)return;
+    if(!s.front.animated||!s.playing||s.advancing||Clock::now()<s.deadline){schedule();return;}
     s.advancing=true;
     post(s.worker,[m=s.media,ticket=s.request.load()]{
         Frame next;
@@ -363,7 +379,7 @@ void perform(id,SEL,id sender)try{
     case Actual:zoom(-1);break;
     case Left:case Right:s.turns=(s.turns+(action==Left?3:1))%4;zoom(0);break;
     case Full:send(s.window,"toggleFullScreen:",id{});break;
-    case Pause:s.playing=!s.playing;break;
+    case Pause:s.playing=!s.playing;s.deadline=Clock::now();schedule();break;
     case Properties:case Checksums:case Diagnostic:inspect(action);break;
     case About:message("Classic Photo Viewer UI","0.7.7 · macOS arm64 · Apple silicon\nCPV-2 · Native C++23");break;
     case Bench:benchmark();break;
@@ -403,7 +419,7 @@ void key(id,SEL,id event){
     switch(send<unsigned short>(event,"keyCode")){
     case 123:case 124:open_file(s.path,send<unsigned short>(event,"keyCode")==123?-1:1);break;
     case 116:case 121:open_file(s.path,0,send<unsigned short>(event,"keyCode")==116?-1:1);break;
-    case 49:s.playing=!s.playing;break;
+    case 49:s.playing=!s.playing;s.deadline=Clock::now();schedule();break;
     case 101:benchmark();break;
     case 24:zoom(1.25);break;
     case 27:zoom(.8);break;
@@ -520,8 +536,7 @@ void build(){
     send<BOOL>(s.window,"makeFirstResponder:",s.view);
     send(s.window,"makeKeyAndOrderFront:",id{});
     send(s.app,"activateIgnoringOtherApps:",BOOL(true));
-    s.timer=send<id>(type("NSTimer"),"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:",
-        .008,s.delegate,sel_registerName("tick:"),id{},BOOL(true));
+
 }
 }
 int main(int argc,char** argv)try{

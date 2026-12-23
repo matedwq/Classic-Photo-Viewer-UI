@@ -69,11 +69,13 @@ std::uint64_t available_mib(){
     MEMORYSTATUSEX m{sizeof(m)};
     if(GlobalMemoryStatusEx(&m))return m.ullAvailPhys>>20;
 #elif defined(__APPLE__)
-    size_t size=sizeof(out.cores);
-    sysctlbyname("hw.physicalcpu",&out.cores,&size,nullptr,0);
-    std::uint64_t bytes=0;
-    size=sizeof(bytes);
-    if(!sysctlbyname("hw.memsize",&bytes,&size,nullptr,0))out.ram_mib=bytes>>20;
+    vm_statistics64_data_t stats{};
+    mach_msg_type_number_t count=HOST_VM_INFO64_COUNT;
+    auto host=mach_host_self();
+    const auto status=host_statistics64(host,HOST_VM_INFO64,reinterpret_cast<host_info64_t>(&stats),&count);
+    mach_port_deallocate(mach_task_self(),host);
+    if(status==KERN_SUCCESS)
+        return ((std::uint64_t(stats.free_count)+stats.inactive_count)*vm_page_size)>>20;
 #elif defined(__linux__)
     struct sysinfo s{};
     if(!sysinfo(&s))return (std::uint64_t(s.freeram)*s.mem_unit)>>20;
@@ -189,6 +191,12 @@ Machine system_info(){
         }
     }
     out.logical=GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+#elif defined(__APPLE__)
+    size_t size=sizeof(out.cores);
+    sysctlbyname("hw.physicalcpu",&out.cores,&size,nullptr,0);
+    std::uint64_t bytes=0;
+    size=sizeof(bytes);
+    if(!sysctlbyname("hw.memsize",&bytes,&size,nullptr,0))out.ram_mib=bytes>>20;
 #elif defined(__linux__)
     struct sysinfo m{};
     if(!sysinfo(&m))out.ram_mib=(std::uint64_t(m.totalram)*m.mem_unit)>>20;

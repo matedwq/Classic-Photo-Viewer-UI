@@ -27,7 +27,7 @@ jobs:
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
           xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -Isrc -Ibuild/generated -fsyntax-only ports/macos-arm64/{main,thumbnail}.cpp
-          cmake --build build --parallel 4 --target ClassicPhotoViewer port_media_tests benchmark_tests -- -k
+          cmake --build build --parallel 4 --target ClassicPhotoViewer port_media_tests benchmark_tests thumbnail_core_tests pixel_ops_tests jpeg_color_tests jpeg_idct_tests -- -k
       - name: Check and sign the development bundle locally
         run: |
           cd build
@@ -50,7 +50,18 @@ jobs:
       - name: Check file loading and native thumbnails
         if: runner.arch == 'ARM64'
         run: |
+          build/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer --self-test tests/port-test.svg
+          build/pixel_ops_tests
+          build/jpeg_color_tests
+          build/jpeg_idct_tests
+          build/thumbnail_core_tests
           build/port_media_tests
           build/benchmark_tests standard.json
           build/benchmark_tests scalar.json 1 0 0
-          build/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer --self-test tests/port-test.svg
+      - uses: actions/upload-artifact@v4
+        if: runner.arch == 'ARM64'
+        with:
+          name: Apple-CPV-2
+          path: |
+            standard.json
+            scalar.json

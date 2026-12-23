@@ -80,7 +80,9 @@ static ThumbnailBitmap resize_thumbnail(const Image& source,std::uint32_t edge,u
         fail(ThumbnailFailure::budget,"Thumbnail output byte limit");
     if(orientation==1&&size.width==w&&size.height==h){
         const bool alpha=has_transparency(source);
-        ThumbnailBitmap out{w,h,owned?std::move(owned->pixels):source.pixels,alpha};
+        ThumbnailBitmap out{w,h,{},alpha};
+        if(owned)out.pixels=std::move(owned->pixels);
+        else out.pixels=source.pixels;
         if(alpha||cancellation.requested)for(unsigned y=0;y<h;++y){
             cancellation.check();
             if(alpha){
@@ -129,7 +131,11 @@ static ThumbnailBitmap resize_thumbnail(const Image& source,std::uint32_t edge,u
                     auto row=source.pixels.data()+4*(std::size_t(j)*source.width);
                     auto wy=j==r.first?r.left:j==r.last?r.right:th;
                     unsigned middle[3]{};
-                    for(auto x=col.first+1;x<col.last;++x)
+                    unsigned x=col.first+1;
+#ifdef CPV_ARM64
+                    x=pixel_ops::accumulate_row<4,false>(row,x,col.last,middle);
+#endif
+                    for(;x<col.last;++x)
                         for(unsigned c=0;c<3;++c)middle[c]+=row[4*x+c];
                     for(unsigned c=0;c<3;++c){
                         auto line=middle[c]*tw+row[4*col.first+c]*col.left;

@@ -1,3 +1,4 @@
+#include "decode_policy.hpp"
 #include "thumbnail_core.hpp"
 #include <algorithm>
 #include <array>
@@ -62,6 +63,20 @@ void orientation(){
     check(im.pixels==original,"orientation never mutates source");
     rejects([&]{cpv::make_thumbnail(im,2,0);},cpv::ThumbnailFailure::invalid,"orientation zero");
     rejects([&]{cpv::make_thumbnail(im,2,9);},cpv::ThumbnailFailure::invalid,"orientation nine");
+}
+void largeRows(){
+    cpv::Image im{2051,117,std::vector<std::uint8_t>(2051*117*4)};
+    for(bool alpha:{false,true}){
+        for(unsigned i=0;i<im.pixels.size();++i)
+            im.pixels[i]=(i%4==3&&!alpha)?255:std::uint8_t(i*67+i/23);
+        for(unsigned edge:{1u,3u,17u,63u,96u,127u,256u,1024u})for(unsigned orientation:{1u,5u,6u,8u}){
+            auto native=cpv::make_thumbnail(im,edge,orientation);
+            cpv::ScopedDecodePolicy scalar({true,true});
+            auto reference=cpv::make_thumbnail(im,edge,orientation);
+            check(native.width==reference.width&&native.height==reference.height&&
+                  native.has_alpha==reference.has_alpha&&native.pixels==reference.pixels,"large row integration");
+        }
+    }
 }
 void filtering(){
     for(unsigned w:{1u,7u,17u,79u,513u})for(unsigned h:{1u,13u,57u,256u}){
@@ -144,4 +159,4 @@ void streams(){
     check(s.reads==0&&s.rewinds==0,"cancel preserves untouched stream");
 }
 }
-int main(){try{geometry();orientation();filtering();streams();std::cout<<"thumbnail core: "<<checks<<" checks PASS\n";return 0;}catch(const std::exception& e){std::cerr<<"thumbnail core FAIL: "<<e.what()<<'\n';return 1;}}
+int main(){try{geometry();orientation();filtering();largeRows();streams();std::cout<<"thumbnail core: "<<checks<<" checks PASS\n";return 0;}catch(const std::exception& e){std::cerr<<"thumbnail core FAIL: "<<e.what()<<'\n';return 1;}}
