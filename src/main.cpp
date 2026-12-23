@@ -730,11 +730,13 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             if(file.snapshot.size>16ull*1024*1024){
                 auto flat=cpv::flat_probe(file.input());
                 if(flat&&(flat->large()||file.snapshot.size>cpv::image_input_limit)){
-                    next=cpv::flat_region(file.input(),*flat,flat->overview(4096));
+                    next=cpv::flat_region(file.input(),*flat,flat->initial());
                     file.verify(absolutePath,file.snapshot);
                     nextSnapshot=file.snapshot;
-                    nextDocument.flat=flat;
-                    nextDocument.width=flat->width;nextDocument.height=flat->height;
+                    if(flat->needs_overview()){
+                        nextDocument.flat=flat;
+                        nextDocument.width=flat->width;nextDocument.height=flat->height;
+                    }
                 }
             }
             break;

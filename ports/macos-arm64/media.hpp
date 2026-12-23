@@ -229,8 +229,11 @@ struct Media {
                 source->stop=stop;
                 auto in=source->input();
                 if(auto f=flat_probe(in);f&&(f->large()||in.length>(256ull<<20))){
-                    still=flat_region(in,*f,f->overview(4096),stop);
-                    source->verify();flat=f;preview=true;return;
+                    still=flat_region(in,*f,f->initial(),stop);
+                    source->verify();
+                    if(f->needs_overview()){flat=f;preview=true;}
+                    else source.reset();
+                    return;
                 }
                 if(tif){
                     Bytes prefix(4096);flat_read(in,0,prefix);

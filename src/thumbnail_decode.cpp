@@ -1147,9 +1147,13 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
         try{
             Source::read(&src,0,b);
             signature=b;
+            // A small declared BMP inside an oversized stream is not an
+            // eligible raster. Reject after the signature, before any seek.
+            const bool streamedBmp=starts(b,{'B','M'})&&
+                (length<=limits.input_bytes||!u32(b,2,true)||u32(b,2,true)>limits.input_bytes);
             if(limits.large_flat_stream&&limits.decode_work_pixels==ThumbnailLimits{}.decode_work_pixels&&
                limits.resize_taps==ThumbnailLimits{}.resize_taps&&length>16ull*1024*1024&&
-               (starts(b,{'B','M'})||starts(b,{'P','5'})||starts(b,{'P','6'}))){
+               (streamedBmp||starts(b,{'P','5'})||starts(b,{'P','6'}))){
                 TiffInput input{length,&src,Source::read};
                 if(auto f=flat_probe(input);f&&(f->large()||length>limits.input_bytes)){
                     src.remaining=f->stride*f->height;

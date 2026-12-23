@@ -1,6 +1,7 @@
 #pragma once
 #include "tiff.hpp"
 #include "row_sums.hpp"
+#include "pixel_ops.hpp"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -21,6 +22,10 @@ struct FlatRaster {
         return stride*(height-1)+width*step<=bytes-first;
     }
     bool large()const{return std::uint64_t(width)*height>16ull*1024*1024;}
+    // Keep the original full-frame viewing budget for medium images. Reading
+    // into the final buffer avoids both an input-sized copy and a resample.
+    bool needs_overview()const{return std::uint64_t(width)*height>64ull*1024*1024;}
+    TiffRegion initial()const{return needs_overview()?overview(4096):TiffRegion{0,0,width,height};}
     TiffRegion overview(unsigned edge)const{
         auto axis=std::max(width,height);
         auto fit=[&](unsigned n){return std::max(1u,unsigned((std::uint64_t(n)*std::min(axis,edge)+axis/2)/axis));};
@@ -88,8 +93,9 @@ inline std::optional<FlatRaster> flat_probe(TiffInput input){
 inline Image flat_region(TiffInput input,const FlatRaster& f,TiffRegion r,std::stop_token stop={}){
     using U=std::uint64_t;
     auto w=r.width,h=r.height,ow=r.targetWidth?r.targetWidth:w,oh=r.targetHeight?r.targetHeight:h;
+    const U maxOutput=(w==ow&&h==oh?64ull:16ull)*1024*1024;
     if(!f.valid(input.length)||!ow||!oh||ow>w||oh>h||w>f.width||h>f.height||
-       r.x>f.width-w||r.y>f.height-h||U(ow)*oh>16ull*1024*1024||stop.stop_requested())
+       r.x>f.width-w||r.y>f.height-h||U(ow)*oh>maxOutput||stop.stop_requested())
         throw std::runtime_error("Invalid or cancelled raster region");
     Image out{ow,oh,std::vector<std::uint8_t>(4ull*ow*oh)};
     struct Tap {unsigned a,b,left,right;};
@@ -118,9 +124,13 @@ inline Image flat_region(TiffInput input,const FlatRaster& f,TiffRegion r,std::s
             unsigned y=start+j;
             auto dst=out.pixels.data()+U(f.bottom?oh-1-dy:dy)*ow*4;
             if(taps.empty()){
-                for(unsigned i=0;i<w;++i,p+=f.step,dst+=4){
-                    dst[0]=p[f.rgb&&f.step==3?2:0];dst[1]=p[f.step==1?0:1];
-                    dst[2]=p[f.rgb||f.step==1?0:2];dst[3]=255;
+                if(f.step==3)pixel_ops::expand24(p,dst,w,f.rgb);
+                else if(f.step==1)for(unsigned i=0;i<w;++i,dst+=4){
+                    dst[0]=dst[1]=dst[2]=p[i];dst[3]=255;
+                }
+                else for(unsigned i=0;i<w;++i,p+=4,dst+=4){
+                    std::memcpy(dst,p,4);
+                    dst[3]=255;
                 }
                 ++dy;continue;
             }

@@ -128,7 +128,7 @@ jobs:
           codesign --force --sign - --entitlements ports/macos-arm64/thumbnail.entitlements "$ext"
           codesign --force --sign - "$app"
           bash tools/check_apple_bundle.sh "$PWD/$app"
-          { printf 'P5\n6000 4000\n255\n'; dd if=/dev/zero bs=240000 count=100; } > "$RUNNER_TEMP/large.pgm"
+          { printf 'P5\n10000 10000\n255\n'; dd if=/dev/zero bs=1000000 count=100; } > "$RUNNER_TEMP/large.pgm"
           "$app/Contents/MacOS/ClassicPhotoViewer" --self-test "$RUNNER_TEMP/large.pgm"
           ditto -c -k --keepParent "$app" ClassicPhotoViewer-0.8.0-macOS-Apple-silicon-arm64.zip
           shasum -a 256 ClassicPhotoViewer*.zip

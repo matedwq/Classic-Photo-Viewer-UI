@@ -46,6 +46,7 @@ static void scan(const fs::path& dir,unsigned w,unsigned h){
         auto t=Clock::now();
         Media m(file);
         open.push_back(elapsed(t));
+        if(m.still.width!=w||m.still.height!=h)throw std::runtime_error("Missing full-size image");
         unsigned x=w-1024-17*run,y=h-768-5*run;
         t=Clock::now();
         Image crop;
@@ -86,6 +87,26 @@ int main(int argc,char** argv)try{
     struct Guard{fs::path p;~Guard(){std::error_code ec;fs::remove_all(p,ec);}} guard{dir};
     scan(dir,4000,3000);
     if(argc==1)scan(dir,8000,6000);
+#ifdef CPV_STREAM_NEW
+    if(argc==1){
+        auto file=dir/"large.pgm";
+        {std::ofstream out(file,std::ios::binary);out<<"P5\n10000 10000\n255\n";
+         Bytes row(10000);for(unsigned i=0;i<row.size();++i)row[i]=std::uint8_t(i);
+         for(int j=0;j<10000;++j)out.write(reinterpret_cast<const char*>(row.data()),row.size());}
+        auto start=Clock::now();
+        Media m(file);
+        if(!m.flat||m.still.width!=4096)throw std::runtime_error("Missing 100 MP overview");
+        auto openTime=elapsed(start);
+        start=Clock::now();
+        auto tile=regions({-3563,-6401,6437,3599},1024,768,0).at(0);
+        auto im=detail_region(m,tile,{});
+        auto zoomTime=elapsed(start);
+        for(unsigned j=0;j<im.height;++j)for(unsigned i=0;i<im.width;++i)
+            if(im.pixels[4*(im.width*j+i)]!=std::uint8_t(3563+i))throw std::runtime_error("Bad file-backed pixel");
+        std::cout<<"100MP PGM overview "<<openTime<<" ms crop "<<zoomTime<<" ms\n";
+        m.source.reset();fs::remove(file);
+    }
+#endif
     for(auto name:{"A.jpg","B.bmp","C.png","D.jpg","E.png","other.ini"})std::ofstream(dir/name).put('x');
     if(adjacent(dir/"E.png",1)!=dir/"A.jpg"||adjacent(dir/"A.jpg",-1)!=dir/"E.png")
         throw std::runtime_error("Manual wraparound");

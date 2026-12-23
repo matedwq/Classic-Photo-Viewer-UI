@@ -4,11 +4,11 @@ Native C++23 photo viewer by **matedwq**. [Download 0.8.0 Stable](https://github
 
 | System and architecture | Download | Integration |
 | --- | --- | --- |
-| Windows 10/11 x64 (AMD64), Intel or AMD | [ClassicPhotoViewerSetup.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.0/ClassicPhotoViewerSetup.exe) | Optional Explorer thumbnails |
-| Windows 11 ARM64 | [ClassicPhotoViewerSetup-arm64.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.0/ClassicPhotoViewerSetup-arm64.exe) | Optional Explorer thumbnails |
+| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.0/ClassicPhotoViewerSetup-0.8.0-Windows-x64-AMD64.exe) | Optional Explorer thumbnails |
+| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.0/ClassicPhotoViewerSetup-0.8.0-Windows-ARM64.exe) | Optional Explorer thumbnails |
 | macOS 15+ on Apple silicon (arm64) | [ClassicPhotoViewer.app in ZIP](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.0/ClassicPhotoViewer-0.8.0-macOS-Apple-silicon-arm64.zip) | Bundled Quick Look extension |
 
-Choose the installer matching the OS architecture. The two Setup filenames remain compatible with 0.7.7 update clients. Windows portable viewers, diagnostics, thumbnail DLLs, platform sources and SHA256SUMS.txt are on the release page. Existing installations keep their component choices during updates.
+Choose the installer matching the OS architecture. The release includes identical copies named `ClassicPhotoViewerSetup.exe` and `ClassicPhotoViewerSetup-arm64.exe` for existing Windows update clients. Windows portable viewers, diagnostics, thumbnail DLLs, platform sources and SHA256SUMS.txt are on the release page. Existing installations keep their component choices during updates.
 
 The Mac bundle has an ad hoc signature. There is no Developer ID signature or Apple notarization. Gatekeeper may block a download and Finder extension activation depends on macOS policy. See the Apple silicon build steps below. The Windows setup, registry, Explorer, updater and dialog descriptions in the manual apply to Windows.
 
@@ -16,7 +16,7 @@ The Mac bundle has an ad hoc signature. There is no Developer ID signature or Ap
 
 * One maintained decoder tree with platform-specific front ends and separate AMD64 and ARM64 kernels. Each target builds its own architecture only.
 * JPEG skips exact zero-frequency terms in eligible blocks. Thumbnail integration uses SSE2 on AMD64 and NEON on ARM64 with scalar tails and unchanged integer rounding.
-* Large, validated plain BMP and byte PGM/PPM images use an overview and file-backed detail. Contiguous grayscale and RGB TIFF strips can stream through the same bounded reader. Existing TIFF pyramids keep their reduced levels. Full detail is requested for the visible area as you zoom.
+* Validated plain BMP and byte PGM/PPM images over 16 Mi pixels stream into a full-size buffer through 64 Mi pixels. Larger images use an overview and file-backed detail. Contiguous grayscale and RGB TIFF strips can stream through the same bounded reader. Existing TIFF pyramids keep their reduced levels. Full detail is requested for the visible area as you zoom.
 * On macOS the viewer also reads large TIFF directories from disk, keeps the overview visible during refinement and selects adjacent files in one directory walk. A cancellable local read hint is limited to 4 MiB.
 * Left and Right cycle files. Page Up and Page Down select document pages. F9 opens the offline CPV-2 benchmark.
 

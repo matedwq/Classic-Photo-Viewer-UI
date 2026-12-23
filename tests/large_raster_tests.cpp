@@ -106,6 +106,15 @@ static void sizes(){
             h=10000;
         }
     }
+    // The viewer uses one full-resolution buffer up to the original cap.
+    Generated mid(bmp(5100,3600,3,true),5100ull*3600*3);
+    auto f=flat_probe(mid.input());
+    require(f&&!f->needs_overview()&&f->large());
+    auto original=flat_region(mid.input(),*f,f->initial());
+    require(original.width==5100&&original.height==3600&&original.pixels[2]==73);
+    Generated huge(bmp(10000,10000,3,true),300000000);
+    auto desc=flat_probe(huge.input());
+    require(desc&&desc->needs_overview()&&desc->initial().targetWidth==4096);
     // One contiguous 100 MP grayscale BigTIFF strip.
     Bytes b(216);b[0]=b[1]='I';put(b,2,43,2);put(b,4,8,2);put(b,8,16,8);put(b,16,9,8);
     unsigned p=24;
