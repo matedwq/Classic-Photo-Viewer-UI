@@ -76,7 +76,7 @@ struct Generated:ThumbnailInputStream {
         if(pos>size||out.size()>size-pos)throw std::runtime_error("Read past file");
         io+=out.size();peak=std::max<U>(peak,out.size());
         std::memset(out.data(),73,out.size());
-        if(pos<header.size())std::memcpy(out.data(),header.data()+pos,std::min(header.size()-pos,out.size()));
+        if(pos<header.size())std::memcpy(out.data(),header.data()+pos,std::min(header.size()-static_cast<std::size_t>(pos),out.size()));
         pos+=out.size();return {out.size(),pos==size};
     }
     TiffInput input(){return {size,this,[](void* ctx,U n,std::span<std::uint8_t> dst){
