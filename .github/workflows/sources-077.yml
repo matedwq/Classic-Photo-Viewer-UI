@@ -27,3 +27,22 @@ jobs:
           path: |
             stage/*-source.zip
             stage/SHA256SUMS.txt
+
+  validate-windows:
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check both ARM64 source layouts on Windows
+        run: |
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          for target in windows-arm64 arm64; do
+            python tools/port_sources.py stage --target "$target"
+            cmake -S "stage/ClassicPhotoViewer-0.7.7-$target" -B "build-$target" -A ARM64 -T v143
+          done
+          export CL=-MP4
+          cmake --build build-arm64 --config Release --parallel 2 --target ClassicPhotoViewerSetup ClassicPhotoDiagnostic

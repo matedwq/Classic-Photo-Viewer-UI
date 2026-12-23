@@ -8,6 +8,40 @@ import zipfile
 profiles = ('windows-x64', 'windows-arm64', 'macos-arm64')
 
 
+def arm_build(build, profile):
+    # One native target per configure. Release trees omit all host-test and x64 targets.
+    start = build.index('if(CPV_TARGET_ARM64)')
+    finish = build.index('if(CPV_TARGET)', start)
+    config = """if(NOT CPV_TARGET_ARM64 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "Select native ARM64. Use -A ARM64 on Windows or -DCMAKE_OSX_ARCHITECTURES=arm64 on macOS.")
+endif()
+set(CPV_CPU arm64)
+set(CPV_ARCH_SOURCES src/arch/arm64/jpeg_neon.cpp src/arch/arm64/topology.cpp)
+if(MSVC)
+  set_source_files_properties(src/arch/arm64/jpeg_neon.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/fp:precise>")
+else()
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>")
+endif()
+if(APPLE AND EXISTS "${PROJECT_SOURCE_DIR}/ports/macos-arm64/target.cmake")
+  set(CPV_TARGET macos-arm64)
+  add_compile_options(-fexperimental-library -mcpu=apple-m1)
+  add_link_options(-fexperimental-library)
+elseif(WIN32 AND EXISTS "${PROJECT_SOURCE_DIR}/ports/windows-arm64/target.cmake")
+  set(CPV_TARGET windows-arm64)
+else()
+  message(FATAL_ERROR "Choose the 0.7.7 source package for this OS")
+endif()
+"""
+    build = build[:start] + config + build[finish:]
+    if profile == 'arm64':
+        for first, after in (('# Installer/updater', 'add_library(cpv_codec STATIC'),
+                             ('# Build tools and tests', '# Standalone, offline')):
+            i, j = build.index(first), build.index(after)
+            build = build[:i] + 'if(WIN32)\n' + build[i:j] + 'endif()\n' + build[j:]
+    return build
+
+
 def export(profile, dest):
     root = dest / ('ClassicPhotoViewer-0.7.7-' + profile)
     root.mkdir(parents=True)
@@ -25,9 +59,15 @@ def export(profile, dest):
         end = build.index('    if(MSVC)\n      target_compile_options(ClassicPhotoViewer PRIVATE /Gy', start)
         build = build[:start] + build[end:]
         sources = build + ' src/toolbar_shapes.hpp'
+    if arch == 'arm64':
+        build = arm_build(build, profile)
     files = {Path(x) for x in re.findall(r'\b(?:tools|src)/[\w./-]+\.(?:cpp|hpp|rc\.in|rc|in)\b', sources)}
     files.update(Path('src/arch', arch).glob('*'))
-    files.update(Path('ports', profile).glob('*'))
+    if profile == 'arm64':
+        for platform in ('macos-arm64', 'windows-arm64'):
+            files.update(Path('ports', platform).glob('*'))
+    else:
+        files.update(Path('ports', profile).glob('*'))
     files.update(map(Path, ['LICENSE', 'THIRD_PARTY_NOTICES.txt', 'src/version.hpp.in']))
     copied = set()
     while files:
@@ -47,6 +87,10 @@ def export(profile, dest):
                     files.add(local.resolve().relative_to(Path.cwd()))
                     break
     (root / 'CMakeLists.txt').write_text(build, encoding='utf-8')
+    if profile == 'arm64':
+        shutil.copyfile('docs/ARM64.md', root / 'README.md')
+        print('Combined tree:', len(copied), 'source and license files')
+        return
     if mac:
         command = ('cmake -S . -B build -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release\n'
                    'cmake --build build --parallel 4 --target ClassicPhotoViewer')
@@ -55,6 +99,8 @@ def export(profile, dest):
                    '\ncmake --build build --config Release --parallel 2 --target ClassicPhotoViewerSetup ClassicPhotoDiagnostic')
     (root / 'BUILD.md').write_text('# Classic Photo Viewer UI 0.7.7 · ' + profile + '\n\n    ' +
                                    command.replace('\n','\n    ') + '\n', encoding='utf-8')
+    if arch == 'arm64':
+        shutil.copyfile('docs/ARM64.md', root / 'README.md')
     with zipfile.ZipFile(str(root) + '-source.zip', 'x', zipfile.ZIP_DEFLATED) as package:
         for p in sorted(root.rglob('*')):
             if p.is_file():
@@ -65,7 +111,7 @@ def export(profile, dest):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('dest', type=Path)
-    parser.add_argument('--target', choices=profiles)
+    parser.add_argument('--target', choices=profiles + ('arm64',))
     args = parser.parse_args()
     for profile in ([args.target] if args.target else profiles):
         export(profile, args.dest)
