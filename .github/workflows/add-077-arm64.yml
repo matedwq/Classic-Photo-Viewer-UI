@@ -1,0 +1,95 @@
+name: Add verified ARM64 assets to release 0.7.7
+on:
+  push:
+    branches: ['ports/0.7.7']
+    paths: ['.github/workflows/add-077-arm64.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency: publish-arm64-077
+jobs:
+  publish:
+    if: github.repository == 'matedwq/Classic-Photo-Viewer-UI' && github.event.before == '55315829437b914ec8a069724514b3944150a954c52e6fc10563be9b47f4836e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51392181011
+          name: native-0.7.7-windows-11-arm
+          github-token: ${{ github.token }}
+          path: windows
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51392181078
+          name: Apple-silicon-0.7.7-macos-26
+          github-token: ${{ github.token }}
+          path: macos
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51393086811
+          name: ClassicPhotoViewer-0.7.7-sources
+          github-token: ${{ github.token }}
+          path: sources
+      - name: Assemble the seven verified files and separate checksum list
+        run: |
+          set -euo pipefail
+          mkdir arm64
+          cp windows/build/Release/ClassicPhotoViewerSetup-arm64.exe arm64/
+          for exe in ClassicPhotoViewer.exe ClassicPhotoThumbnail.dll ClassicPhotoDiagnostic.exe; do
+            cp "windows/build/Release/$exe" "arm64/${exe%.*}-0.7.7-windows-arm64.${exe##*.}"
+          done
+          cp macos/ClassicPhotoViewer-0.7.7-macos-arm64.zip sources/*-arm64-source.zip arm64/
+          cd arm64
+          cat > SHA256SUMS-arm64.txt <<'END'
+          e4077fff4e3bf4b87c70acec5d7b72665ec8242de927ea800df67b5b192e02c2  ClassicPhotoDiagnostic-0.7.7-windows-arm64.exe
+          cf7bdfd877f2a9375165a406c77d0ff12133f32b2ca8356a2643a4b533018415  ClassicPhotoThumbnail-0.7.7-windows-arm64.dll
+          69fdfee65c6fff63ed30803c3ddeab89e7404e03a7b00a77dd4186069210bddb  ClassicPhotoViewer-0.7.7-macos-arm64-source.zip
+          3751ee66306f05a7c180cf22fa376be7021226f4e7a7cea36be727d75a5f2c91  ClassicPhotoViewer-0.7.7-macos-arm64.zip
+          32ff109f115d24eed46ba7a92fe54879b5c614837246178b49ebba1e0043b9a0  ClassicPhotoViewer-0.7.7-windows-arm64-source.zip
+          16e650d20267fa9072ff0394567b0d5ede10eca47d967536bf20f00e7c8f53d4  ClassicPhotoViewer-0.7.7-windows-arm64.exe
+          13987adb53ffcec5c6b8a3db40f58af9db1f2f12bcc8dcf44eaf82379d453b00  ClassicPhotoViewerSetup-arm64.exe
+          END
+          echo '87f69a9649fc81a322d434cf113c0a6ae5785f14b539f9720b3e493db48867aa  SHA256SUMS-arm64.txt' | sha256sum -c -
+          sha256sum -c SHA256SUMS-arm64.txt
+          test "$(ls -1 |wc -l)" -eq 8
+      - name: Append only new assets and preserve the x64 release notes and tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,subprocess
+          repo=os.environ['GITHUB_REPOSITORY']
+          old={'ClassicPhotoThumbnail-0.7.7-windows-x64.dll': [928555989, 'sha256:4cd12802a3aa3bc1257446818e672b7109b746450f8df5837d939e287fc93cf1'], 'ClassicPhotoViewer-0.7.7-source.zip': [928556197, 'sha256:789002d0cb167825d8394dde7a5a367d858e90d0b60e32b6ae110c0140bddb10'], 'ClassicPhotoViewer-0.7.7-windows-x64.exe': [928555821, 'sha256:c6124928e79e6c894ac807e47a6f0b14966c5045751b6196468c50b6aadf5cdf'], 'ClassicPhotoViewerSetup.exe': [928555647, 'sha256:9c23c8fc03068360a1d7cb2cbde6a410ff3657c9d26b9dee25e47b5da00ed48f'], 'SHA256SUMS.txt': [928556304, 'sha256:583ff69d447a4a2f9313f5b7600822c80d0c517a29057f96b2ada22287e2a027']}
+          new={p.name:'sha256:'+hashlib.sha256(p.read_bytes()).hexdigest() for p in pathlib.Path('arm64').iterdir()}
+          assert len(new)==8 and set(new).isdisjoint(old)
+          api='repos/'+repo+'/'
+          def read(endpoint):
+              return json.loads(subprocess.check_output(['gh','api',api+endpoint]))
+          base='bd74e52c1aa0d4562ffd8a5a9aa43052b7863264683c3f904056ced4b66a6ee3'
+          head='0ba11cc51d332a03f59b8a2d52a871606ae79b0a21098bfc29d05e7880d70391'
+          def verify():
+              assert read('git/ref/heads/main')['object']['sha']==head
+              assert read('git/ref/tags/0.7.7')['object']['sha']==base
+              r=read('releases/tags/0.7.7')
+              assert r['id']==494730306 and not r['draft'] and not r['prerelease']
+              entries={a['name']:a for a in r['assets']}
+              for name,(expected,digest) in old.items():
+                  assert entries[name]['id']==expected and entries[name]['digest']==digest
+              for name in set(entries)-set(old):
+                  assert entries[name]['state']=='uploaded' and entries[name]['digest']==new[name]
+              return r,set(new)-set(entries)
+          r,missing=verify()
+          prefix='## Choose your platform\n\n| System | Download |\n| --- | --- |\n| Windows x64 (AMD64) | [Setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.7.7/ClassicPhotoViewerSetup.exe) · [Portable viewer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.7.7/ClassicPhotoViewer-0.7.7-windows-x64.exe) |\n| Windows 11 ARM64 | [ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.7.7/ClassicPhotoViewerSetup-arm64.exe) · [Portable ARM64 viewer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.7.7/ClassicPhotoViewer-0.7.7-windows-arm64.exe) |\n| macOS 15+ on Apple silicon | [ARM64 app with Quick Look](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.7.7/ClassicPhotoViewer-0.7.7-macos-arm64.zip) |\n\nBoth Windows installers include the optional Explorer thumbnail provider. Choose the installer for your processor. The original AMD64 files, checksums and tag are unchanged.\n\n**macOS distribution** — The viewer and sandboxed Quick Look callback were tested on virtual Apple M1 runners with macOS 15 and 26. See the [regression and CPV-2 report](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/55315829437b914ec8a069724514b3944150a954c52e6fc10563be9b47f4836e/docs/PORTS_0.7.7.md#qualification-of-the-077-arm64-release). The app and its Quick Look extension are ad hoc signed. They have no Developer ID signature or Apple notarization. Gatekeeper may block launch. Finder integration and HDR output still need confirmation on physical hardware.\n\n**ARM64 sources** — [Source and build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/0ba11cc51d332a03f59b8a2d52a871606ae79b0a21098bfc29d05e7880d70391/arm64) · [Windows](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.7.7/ClassicPhotoViewer-0.7.7-windows-arm64-source.zip) · [macOS](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.7.7/ClassicPhotoViewer-0.7.7-macos-arm64-source.zip) · [SHA-256 for ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.7.7/SHA256SUMS-arm64.txt). GitHub’s automatic source archives reflect the original tag.\n\n## Original Windows x64 release notes\n\n'
+          assert hashlib.sha256(r['body'].encode()).hexdigest()=='f2b7d6138007dc70653788aac059039269e65265b3910e0e76aba3b261b47827'
+          for name in sorted(missing,key=lambda n:(n.startswith('SHA256SUMS'),n)):
+              print('Adding',name,flush=True)
+              subprocess.run(['gh','release','upload','0.7.7','arm64/'+name,'-R',repo],check=True)
+          updated,missing=verify()
+          assert not missing and r['body']==updated['body'] and r['name']==updated['name']
+          payload={'name':'Classic Photo Viewer UI 0.7.7 Stable','body':prefix+r['body']}
+          subprocess.run(['gh','api','--method','PATCH',api+'releases/494730306','--input','-','--silent'],input=json.dumps(payload).encode(),check=True)
+          r,missing=verify()
+          assert not missing and r['name']==payload['name'] and r['body'].strip()==payload['body'].strip()
+          print('Verified main, tag, release, five original assets and eight new ARM64 assets.')
+          PY
