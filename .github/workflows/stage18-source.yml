@@ -1,0 +1,90 @@
+name: Check standalone 0.8.0 source packages and file I/O
+on:
+  push:
+    branches: ['stage18/0.8.0']
+    paths: ['.github/workflows/stage18-source.yml','tools/port_sources.py','tools/stage18_io.cpp']
+permissions:
+  contents: read
+jobs:
+  export:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-11-arm
+            arch: ARM64
+            source: Windows-ARM64
+          - os: windows-latest
+            arch: x64
+            source: Windows-x64-AMD64
+          - os: macos-15
+            arch: arm64
+            source: macOS-Apple-silicon-arm64
+          - os: macos-15-intel
+            arch: cross
+            source: macOS-Apple-silicon-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Export release project and select the stripped platform sources
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          python3 tools/port_sources.py dist --target unified
+          python3 tools/port_sources.py dist
+          python3 -m zipfile -e dist/ClassicPhotoViewer-0.8.0-${{ matrix.source }}-source.zip extracted
+          mv extracted/ClassicPhotoViewer-* single
+          for src in dist/*unified single; do
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              cmake -S "$src" -B "$src/build" -A ${{ matrix.arch }} -T v143
+            else
+              cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+            fi
+          done
+      - name: Compile shipping targets without the development tree
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export CL=-MP3
+            cmake --build single/build --config Release --parallel 3 --target ClassicPhotoViewerSetup ClassicPhotoDiagnostic
+          else
+            cmake --build single/build --parallel 4 --target ClassicPhotoViewer
+            test "$(lipo -archs single/build/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer)" = arm64
+          fi
+      - name: Measure native file paths and check original pixels at actual size
+        if: matrix.arch != 'cross'
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 old
+          git -C old fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" c4866b9c386bbac27b5666078dd172dd3c326a88bfcf66342f5ebcace6320673
+          git -C old checkout --detach FETCH_HEAD
+          mkdir -p single/ports single/tools old/tools
+          if [[ "$RUNNER_OS" == Windows ]]; then cp -r ports/macos-arm64 single/ports/; fi
+          cp tools/stage18_io.cpp single/tools/
+          cp tools/stage18_io.cpp old/tools/
+          for project in old single; do
+            echo 'add_executable(io_check tools/stage18_io.cpp)' >> "$project/CMakeLists.txt"
+            echo 'target_link_libraries(io_check PRIVATE cpv_thumbnail_core)' >> "$project/CMakeLists.txt"
+            if [[ "$project" == single ]]; then echo 'target_compile_definitions(io_check PRIVATE CPV_STREAM_NEW)' >> "$project/CMakeLists.txt"; fi
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              export CL=-MP3
+              cmake -S "$project" -B "$project/build" -A ${{ matrix.arch }} -T v143
+              exe=Release/io_check.exe
+            else
+              cmake -S "$project" -B "$project/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+              exe=io_check
+            fi
+            cmake --build "$project/build" --config Release --parallel 3 --target io_check
+          done
+          for project in old single; do "$project/build/$exe" | tee "$project.txt"; done
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch != 'cross'
+        with:
+          name: timings-${{ matrix.os }}
+          path: |
+            old.txt
+            single.txt
