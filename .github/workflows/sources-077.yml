@@ -1,0 +1,29 @@
+name: 0.7.7 platform source packages
+on:
+  push:
+    branches: ['ports/0.7.7']
+    paths: ['src/**', 'ports/**', 'tools/port_sources.py', 'CMakeLists.txt', '.github/workflows/sources-077.yml']
+permissions:
+  contents: read
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Export target sources
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 tools/port_sources.py stage
+          cd stage
+          for f in *-source.zip; do unzip -tq "$f"; done
+          sha256sum *-source.zip > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClassicPhotoViewer-0.7.7-sources
+          if-no-files-found: error
+          path: |
+            stage/*-source.zip
+            stage/SHA256SUMS.txt
