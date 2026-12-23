@@ -1,4 +1,5 @@
 #pragma once
+#include "decode_policy.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -14,7 +15,7 @@ class DecodeLanes {
     unsigned held=0;
 public:
     explicit DecodeLanes(unsigned wanted) noexcept {
-        if(wanted<2)return;
+        if(wanted<2||decode_policy.serial)return;
         static const unsigned cap=std::clamp(std::thread::hardware_concurrency(),1u,6u)-1;
         auto n=busy.load(std::memory_order_relaxed);
         while(n<cap){
@@ -41,7 +42,8 @@ void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Functi
     }
     std::atomic_size_t next{first};
     std::array<std::exception_ptr,limit> errors{};
-    auto run=[&](unsigned slot){
+    auto run=[&,policy=decode_policy](unsigned slot){
+        ScopedDecodePolicy scope(policy);
         try{
             for(;;){
                 auto i=next.fetch_add(1,std::memory_order_relaxed);

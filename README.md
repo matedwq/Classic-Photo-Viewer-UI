@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.7.1
+# Classic Photo Viewer UI 0.7.4
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -11,6 +11,17 @@ installed by `ClassicPhotoViewerSetup.exe`.
 BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection checks file signatures or validated sensor layouts independently of the filename.
+
+### Changes in 0.7.4
+
+Open **Benchmark** after **View** or press **F9**. **Download data** saves a verified [CPV-1 data pack](https://raw.githubusercontent.com/matedwq/Classic-Photo-Viewer-UI/43047224d4e8ee87f386a158955bd5bba5657be1cd03aded21e8a924b0c3d8e5/benchmarks/CPV-1.cpvbench) (11.6 MiB) in `%LOCALAPPDATA%\ClassicPhotoViewer`. You can also use **Load data** to open it for the current session. The benchmark only contacts GitHub when you click **Download data**. It reads no personal photos and uploads no results. The SHA-256 of the 12,127,416-byte file is `ff12bc606e81bb93f05fb303602d1bc3f17691d6d86f6d59cadcae5a16991ad0`.
+
+- **Standard** runs 15 full stills, 10 native 256 px thumbnails and 3 animations with a warm-up and five timed runs each. **Extended** takes 21 measurements per job. **Stress Test** repeats work for 1–1440 minutes and shows the latest verified results without a rating. **Custom** selects formats and categories. A BMP-only photo or thumbnail run works offline without the pack.
+- CPV-1 uses eight generated scenes. Compressed inputs were encoded offline with test tools. The viewer generates BMP in memory. All timings use the project's native C++23 code. Input preparation, downloads, file I/O, playback delays and pixel checks are outside decoder timings. The thumbnail test calls the same engine as the Explorer DLL and excludes the Windows cache.
+- **Native Auto** follows the viewer's normal decoder policy. **Single Thread** limits decoder helpers. **Multi Thread** runs independent jobs within the memory budget, up to eight at once. SIMD choices limit optional dispatch where supported. Scalar keeps the x64 compiler baseline. Compare results under the same power and background load conditions.
+- **Performance** shows output MPix/s or GPix/s. A half-filled bar marks the reference throughput for that test. **Rate** adds thumbnails per second or composited frames per second. Time and P95 show median and 95th percentile milliseconds per job, including a whole 12-frame sequence for animations. MiB samples the process working set with output resident. Peak covers the lifetime of the viewer process.
+- Scores normalize verified rates against a fixed 10,000-point CPV-1 reference. Photo formats account for 80% of Overall. Thumbnails and animations each contribute 10%. Scores use weighted geometric means. A partial selection receives category results only. Stop or close to cancel after the current operation.
+- **Save report** exports JSON, TXT or CSV. **Compare** reads a completed JSON run for the same suite, mode and selection. A positive change means higher throughput. Reports include the application version, CPU, capability and memory information.
 
 ### Changes in 0.7.1
 
@@ -1057,7 +1068,7 @@ memory result for a particular photo collection.
 
 ## Native updates
 
-The **Update** button appears between **View** and **About**. Its native
+The **Update** button appears between **Benchmark** and **About**. Its native
 dialog shows the running version and AMD64 architecture. The repository URL
 uses the dialog background. Select the text or use the copy icon.
 It does not navigate to a browser. Network access begins only after **Check

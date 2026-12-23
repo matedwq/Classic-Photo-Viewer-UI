@@ -15,7 +15,8 @@ template<class F> void rows(unsigned height, unsigned width, F process){
     const auto count=lanes.count();
     if(count<2){process(0,height);return;}
     std::array<std::exception_ptr,4> errors{};
-    auto run=[&](unsigned i){
+    auto run=[&,policy=decode_policy](unsigned i){
+        ScopedDecodePolicy scope(policy);
         try{process(i*height/count,(i+1)*height/count);}
         catch(...){errors[i]=std::current_exception();}
     };
