@@ -1,0 +1,32 @@
+name: Apple silicon 0.7.7
+on:
+  push:
+    branches: ['ports/0.7.7']
+    paths: ['ports/macos-arm64/**', 'src/**', 'CMakeLists.txt', '.github/workflows/apple-077.yml']
+permissions:
+  contents: read
+jobs:
+  apple:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Check out exact source and select Xcode
+        run: |
+          set -euo pipefail
+          uname -m
+          xcodebuild -version
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Build arm64
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          cmake --build build --parallel 4 --target cpv_benchmark cpv_diagnostic port_media_tests
+      - name: Check file loading and native thumbnails
+        if: runner.arch == 'ARM64'
+        run: build/port_media_tests

@@ -2,6 +2,7 @@ name: Native 0.7.7 ports
 on:
   push:
     branches: ['ports/0.7.7']
+    paths-ignore: ['ports/macos-arm64/**', '.github/workflows/apple-077.yml', 'docs/**']
   workflow_dispatch:
 permissions:
   contents: read
