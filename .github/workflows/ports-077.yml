@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm, ubuntu-24.04-arm, macos-26]
+        os: [windows-11-arm, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 70
     defaults:
@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           targets=(benchmark_tests benchmark_reference pixel_ops_tests jpeg_idct_tests jpeg_color_tests thumbnail_core_tests thumbnail_decode_tests thumbnail_admission_tests thumbnail_jpeg_reduced_tests thumbnail_avif_tests extra_formats_tests diagnostic_tests install_protocol_tests update_core_tests)
           if [[ "$RUNNER_OS" == Windows ]]; then
-            export CL=/MP4
+            export CL=-MP4
             targets+=(ClassicPhotoViewerSetup ClassicPhotoDiagnostic thumbnail_com_tests install_windows_tests install_setup_fixture update_setup_fixture update_dialog_probe benchmark_window_tests)
           fi
           cmake --build build --config Release --parallel 4 --target "${targets[@]}"
@@ -54,9 +54,11 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
             build/Release/benchmark_tests.exe standard.json
+            build/Release/benchmark_tests.exe scalar.json 1 0 0
             build/Release/benchmark_window_tests.exe "$(cygpath -aw build/Release/ClassicPhotoViewer.exe)"
           else
             build/benchmark_tests standard.json
+            build/benchmark_tests scalar.json 1 0 0
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -64,6 +66,7 @@ jobs:
           if-no-files-found: error
           path: |
             standard.json
+            scalar.json
             benchmark.bmp
             build/Release/ClassicPhoto*.exe
             build/Release/ClassicPhotoThumbnail.dll

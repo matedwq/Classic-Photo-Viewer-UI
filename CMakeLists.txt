@@ -13,7 +13,7 @@ int main() { return 0; }
 " CPV_TARGET_ARM64)
 if(CPV_TARGET_ARM64)
   set(CPV_CPU arm64)
-  set(CPV_ARCH_SOURCES src/arch/arm64/jpeg_neon.cpp)
+  set(CPV_ARCH_SOURCES src/arch/arm64/jpeg_neon.cpp src/arch/arm64/topology.cpp)
   if(MSVC)
     set_source_files_properties(src/arch/arm64/jpeg_neon.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
   endif()

@@ -14,6 +14,9 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#elif defined(__APPLE__)
+#include <mach/mach.h>
+#include <sys/resource.h>
 #elif defined(__linux__)
 #include <cstdio>
 #include <unistd.h>
@@ -68,6 +71,16 @@ inline std::uint64_t memory(bool peak){
     PROCESS_MEMORY_COUNTERS counters{sizeof(PROCESS_MEMORY_COUNTERS)};
     if(!GetProcessMemoryInfo(GetCurrentProcess(),&counters,sizeof(counters)))return 0;
     return peak?counters.PeakWorkingSetSize:counters.WorkingSetSize;
+#elif defined(__APPLE__)
+    if(peak){
+        rusage usage{};
+        if(!getrusage(RUSAGE_SELF,&usage))return usage.ru_maxrss;
+    }
+    mach_task_basic_info_data_t info{};
+    mach_msg_type_number_t count=MACH_TASK_BASIC_INFO_COUNT;
+    if(task_info(mach_task_self(),MACH_TASK_BASIC_INFO,reinterpret_cast<task_info_t>(&info),&count)==KERN_SUCCESS)
+        return info.resident_size;
+    return 0;
 #elif defined(__linux__)
     (void)peak;
     unsigned long pages=0;

@@ -44,12 +44,21 @@ namespace jpeg_color {
 void neon_kernel(const std::uint8_t* y,const std::uint8_t* cb,const std::uint8_t* cr,std::uint8_t* dst,std::size_t n){
     for(;n>=8;n-=8,y+=8,cb+=8,cr+=8,dst+=32){
         int32x2_t blue[4],green[4],red[4];
-        for(int i=0;i<4;++i){
-            auto pair=[i](const std::uint8_t* p,int delta){
-                auto lo=vdupq_n_f64(double(int(p[2*i])-delta));
-                return vsetq_lane_f64(double(int(p[2*i+1])-delta),lo,1);
+        // Load the three rows once and widen without byte extraction.
+        auto load=[](const std::uint8_t* p,short center,float64x2_t* out){
+            auto a=vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p))),vdupq_n_s16(center));
+            auto half=[](int16x4_t lanes,float64x2_t* q){
+                auto w=vmovl_s16(lanes);
+                q[0]=vcvtq_f64_s64(vmovl_s32(vget_low_s32(w)));
+                q[1]=vcvtq_f64_s64(vmovl_s32(vget_high_s32(w)));
             };
-            auto l=pair(y,0),u=pair(cb,128),v=pair(cr,128);
+            half(vget_low_s16(a),out);
+            half(vget_high_s16(a),out+2);
+        };
+        float64x2_t luminance[4],urow[4],vrow[4];
+        load(y,0,luminance);load(cb,128,urow);load(cr,128,vrow);
+        for(int i=0;i<4;++i){
+            auto l=luminance[i],u=urow[i],v=vrow[i];
             blue[i]=rounded(vaddq_f64(l,vmulq_n_f64(u,1.772)));
             green[i]=rounded(vsubq_f64(vsubq_f64(l,vmulq_n_f64(u,.344136)),vmulq_n_f64(v,.714136)));
             red[i]=rounded(vaddq_f64(l,vmulq_n_f64(v,1.402)));

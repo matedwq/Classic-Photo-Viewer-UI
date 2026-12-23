@@ -68,6 +68,12 @@ std::uint64_t available_mib(){
 #ifdef _WIN32
     MEMORYSTATUSEX m{sizeof(m)};
     if(GlobalMemoryStatusEx(&m))return m.ullAvailPhys>>20;
+#elif defined(__APPLE__)
+    size_t size=sizeof(out.cores);
+    sysctlbyname("hw.physicalcpu",&out.cores,&size,nullptr,0);
+    std::uint64_t bytes=0;
+    size=sizeof(bytes);
+    if(!sysctlbyname("hw.memsize",&bytes,&size,nullptr,0))out.ram_mib=bytes>>20;
 #elif defined(__linux__)
     struct sysinfo s{};
     if(!sysinfo(&s))return (std::uint64_t(s.freeram)*s.mem_unit)>>20;
