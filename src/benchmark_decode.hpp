@@ -14,6 +14,9 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#elif defined(__linux__)
+#include <cstdio>
+#include <unistd.h>
 #endif
 namespace cpv::bench::detail {
 inline double now(){
@@ -65,6 +68,14 @@ inline std::uint64_t memory(bool peak){
     PROCESS_MEMORY_COUNTERS counters{sizeof(PROCESS_MEMORY_COUNTERS)};
     if(!GetProcessMemoryInfo(GetCurrentProcess(),&counters,sizeof(counters)))return 0;
     return peak?counters.PeakWorkingSetSize:counters.WorkingSetSize;
+#elif defined(__linux__)
+    (void)peak;
+    unsigned long pages=0;
+    if(auto f=std::fopen("/proc/self/statm","r")){
+        if(std::fscanf(f,"%*s %lu",&pages)!=1)pages=0;
+        std::fclose(f);
+    }
+    return std::uint64_t(pages)*sysconf(_SC_PAGESIZE);
 #else
     (void)peak;
     return 0;

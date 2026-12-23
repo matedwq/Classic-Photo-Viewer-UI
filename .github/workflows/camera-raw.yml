@@ -108,7 +108,7 @@ jobs:
       id: native_build
       shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
       working-directory: ${{ env.CPV_SOURCE }}
-      run: '& $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoViewerSetup benchmark_tests cpv_visual_probe install_protocol_tests install_windows_tests update_core_tests
+      run: '& $env:CPV_CMAKE --build build --config Release --parallel --target ClassicPhotoViewerSetup benchmark_window_tests benchmark_tests cpv_visual_probe install_protocol_tests install_windows_tests update_core_tests
         update_transfer_tests update_dialog_probe format_registry_tests extra_formats_tests pixel_ops_tests thumbnail_avif_tests toolbar_dpi_tests jpeg_tests jpeg_progressive_tests jpeg_final_tests heic_color_tests hevc_intra_prediction_tests heif_alpha_tests hevc_substreams_tests hevc_dequant_tests dng_tests cr2_tests camera_raw_tests professional_tests thumbnail_com_probe compatibility_probe animated_corpus png_tests gif_tests webp_container_tests thumbnail_decode_tests jxl_tests jxl_verify; exit $LASTEXITCODE'
       env:
         CL: /MP4
@@ -191,3 +191,18 @@ jobs:
           ${{ env.CPV_SOURCE }}/build/viewer-pe.json
           ${{ env.CPV_SOURCE }}/build/integration-visual/visual_report.txt
           ${{ env.CPV_SOURCE }}/build/install-qualification/report.json
+    - name: Exercise Benchmark in the viewer and verify all CPV-1 workloads
+      shell: powershell
+      working-directory: ${{ env.CPV_SOURCE }}
+      run: |
+        & .\build\Release\benchmark_tests.exe benchmarks/CPV-1.cpvbench benchmark.json
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        & .\build\Release\benchmark_window_tests.exe (Resolve-Path .\build\Release\ClassicPhotoViewer.exe).Path
+        exit $LASTEXITCODE
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: benchmark-results
+        path: |
+          ${{ env.CPV_SOURCE }}/benchmark.json
+          ${{ env.CPV_SOURCE }}/benchmark.bmp

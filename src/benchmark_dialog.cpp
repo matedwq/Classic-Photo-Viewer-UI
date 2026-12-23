@@ -1,5 +1,6 @@
 #include "benchmark.hpp"
 #include "benchmark_data.hpp"
+#include "benchmark_reference.hpp"
 #include "benchmark_ids.h"
 #include "dialog_style.hpp"
 #include "update_network.hpp"
@@ -7,6 +8,7 @@
 #include <commdlg.h>
 #include <shlobj.h>
 #include <atomic>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -101,6 +103,45 @@ struct Dialog {
     std::optional<Report> report,previous;
     std::vector<Simd> choices;
     unsigned shown=0;
+    bool custom_colors=false;
+    std::array<double,2*cases.size()> bars{},changes{};
+    void palette(){
+        HIGHCONTRASTW hc{sizeof(hc)};
+        custom_colors=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&
+            !(hc.dwFlags&HCF_HIGHCONTRASTON)&&GetSysColor(COLOR_WINDOW)==RGB(255,255,255);
+    }
+    LRESULT draw(NMLVCUSTOMDRAW& d){
+        if(!custom_colors)return CDRF_DODEFAULT;
+        const auto& cd=d.nmcd;
+        if(cd.dwDrawStage==CDDS_PREPAINT)return CDRF_NOTIFYITEMDRAW;
+        if(cd.dwDrawStage==CDDS_ITEMPREPAINT)return CDRF_NOTIFYSUBITEMDRAW;
+        auto i=cd.dwItemSpec;
+        if(cd.dwDrawStage!=(CDDS_ITEMPREPAINT|CDDS_SUBITEM)||i>=shown||
+           ListView_GetItemState(list,int(i),LVIS_SELECTED))return CDRF_DODEFAULT;
+        if(d.iSubItem==7&&previous&&std::abs(changes[i])>=0.05)
+            d.clrText=changes[i]>0?RGB(0,104,60):RGB(172,37,37);
+        if(d.iSubItem!=1)return CDRF_DODEFAULT;
+        RECT box{};
+        if(!ListView_GetSubItemRect(list,int(i),1,LVIR_BOUNDS,&box))return CDRF_DODEFAULT;
+        wchar_t value[64]{};
+        ListView_GetItemText(list,int(i),1,value,64);
+        const auto dc=cd.hdc;
+        int saved=SaveDC(dc);
+        if(!saved)return CDRF_DODEFAULT;
+        FillRect(dc,&box,GetSysColorBrush(COLOR_WINDOW));
+        auto bar=box;
+        InflateRect(&bar,-2,-1);
+        bar.right=bar.left+int((bar.right-bar.left)*bars[i]);
+        SetDCBrushColor(dc,RGB(210,232,250));
+        FillRect(dc,&bar,reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        SelectObject(dc,reinterpret_cast<HFONT>(SendMessageW(list,WM_GETFONT,0,0)));
+        SetTextColor(dc,GetSysColor(COLOR_WINDOWTEXT));
+        SetBkMode(dc,TRANSPARENT);
+        box.right-=6;
+        DrawTextW(dc,value,-1,&box,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
+        RestoreDC(dc,saved);
+        return CDRF_SKIPDEFAULT;
+    }
     void text(int id,const std::wstring& s){SetDlgItemTextW(dlg,id,s.c_str());}
     void enable(int id,bool value){EnableWindow(GetDlgItem(dlg,id),value);}
     unsigned selection(int id)const{return unsigned(SendDlgItemMessageW(dlg,id,CB_GETCURSEL,0,0));}
@@ -140,10 +181,11 @@ struct Dialog {
         RECT bounds{};
         GetClientRect(list,&bounds);
         const int width=bounds.right-GetSystemMetrics(SM_CXVSCROLL)-6;
-        constexpr int shares[]={227,145,113,91,81,91,141,111};
+        constexpr int shares[]={216,147,137,88,80,81,144,107};
         for(int i=0;i<8;++i)ListView_SetColumnWidth(list,i,width*shares[i]/1000);
     }
     void init(){
+        palette();
         icons.apply(dlg,ui::dpi_for(dlg));
         auto m=system_info();
         text(ID_BENCH_MACHINE,wide(m.cpu)+L"     "+std::to_wstring(m.cores)+L" cores / "+
@@ -191,12 +233,16 @@ struct Dialog {
                 ListView_InsertItem(list,&item);
             }
             auto cell=[&](int col,std::wstring value){ListView_SetItemText(list,int(i),col,value.data());};
+            auto c=cases[r.index];
+            double units=r.task==photo?double(c.w)*c.h/1e6:r.task==animation?c.frames:1.;
+            double base=1000*units/detail::reference[r.index][r.task==thumb].ms;
+            bars[i]=r.rate/(base+r.rate); // 50% means equal to the frozen baseline.
             cell(1,wide(performance(r)));
-            cell(2,r.task==photo?L"—":decimal(r.rate,1)+(r.task==animation?L" FPS":L" th/s"));
+            cell(2,r.task==photo?L"—":decimal(r.rate,1)+(r.task==animation?L" FPS":L" thumb/s"));
             cell(3,decimal(r.median_ms));cell(4,decimal(r.p95_ms));cell(5,decimal(r.working_set/1048576.,1));
             if(previous){
                 auto& old=previous->rows.at(i);
-                double delta=100*(r.rate/old.rate-1);
+                double delta=changes[i]=100*(r.rate/old.rate-1);
                 cell(6,wide(performance(old)));
                 cell(7,(delta>0?L"+":L"")+decimal(delta,1)+L"%");
             }
@@ -222,6 +268,8 @@ struct Dialog {
         }
         if(id==ID_BENCH_RUN){
             cfg=options();
+            if(!cfg.tasks||!cfg.selected)
+                throw std::runtime_error("Select at least one applicable format and test.");
             if(!data&&(cfg.selected&~(1u<<6)))file=cached;
             report.reset();previous.reset();shown=0;ListView_DeleteAllItems(list);
             text(ID_BENCH_SCORE,L"Only complete, verified runs qualify for scores.");
@@ -297,7 +345,7 @@ struct Dialog {
                 rows(report->rows,true);scores();
                 status(report->config.mode==Mode::stress?
                     L"Stress test complete. Full passes: "+std::to_wstring(report->passes)+L". Last verified samples shown.":
-                    L"All selected results verified. Save JSON for comparison. Peak includes the whole viewer process.");
+                    L"Verified. Half a bar = reference speed. Peak includes the whole viewer. Save JSON for comparison.");
             }else status(completed->cached?L"Data verified and saved locally. Ready to run.":L"Data verified and loaded for this session.");
         }
         controls();
@@ -340,6 +388,12 @@ INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM w,LPARAM l)try{
         s->dlg=dlg;s->init();return TRUE;
     }
     if(!s)return FALSE;
+    if(msg==WM_SETTINGCHANGE||msg==WM_SYSCOLORCHANGE){s->palette();return FALSE;}
+    if(msg==WM_NOTIFY&&l&&reinterpret_cast<NMHDR*>(l)->hwndFrom==s->list&&
+        reinterpret_cast<NMHDR*>(l)->code==NM_CUSTOMDRAW){
+        SetWindowLongPtrW(dlg,DWLP_MSGRESULT,s->draw(*reinterpret_cast<NMLVCUSTOMDRAW*>(l)));
+        return TRUE;
+    }
     if(msg==WM_CLOSE){s->stop(true);return TRUE;}
     if(msg==WM_TIMER&&w==1){s->tick();return TRUE;}
     if(msg==ui::dpi_changed){PostMessageW(dlg,ui::refresh,0,0);return FALSE;}

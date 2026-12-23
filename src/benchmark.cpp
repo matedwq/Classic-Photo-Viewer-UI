@@ -109,14 +109,18 @@ void measure(View data,Result& r,Config cfg,std::stop_token stop,const std::func
         else{
             std::array<std::exception_ptr,8> failures{};
             std::atomic<bool> go=false;
+            std::atomic<unsigned> ready{};
             {
                 std::vector<std::jthread> pool;
                 try{
                     for(unsigned j=0;j<count;++j)pool.emplace_back([&,j](){
+                        ++ready;
+                        ready.notify_one();
                         go.wait(false);
                         try{trials[j]=one();}catch(...){failures[j]=std::current_exception();}
                     });
                 }catch(...){go.store(true);go.notify_all();throw;}
+                for(auto n=ready.load();n<count;n=ready.load())ready.wait(n);
                 go.store(true);
                 go.notify_all();
             }

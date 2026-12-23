@@ -1,0 +1,147 @@
+// Black-box exercise of the shipped viewer. Run on an isolated Windows CI machine.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#define UNICODE
+#include <windows.h>
+#include <commctrl.h>
+#include <chrono>
+#include <iostream>
+#include <fstream>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+#include "benchmark_ids.h"
+namespace fs=std::filesystem;
+using namespace std::chrono_literals;
+using Clock=std::chrono::steady_clock;
+void require(bool ok,const char* error){if(!ok)throw std::runtime_error(error);}
+template<class F> void until(F fn,const char* error,int seconds=20){
+    auto end=Clock::now()+std::chrono::seconds(seconds);
+    do{
+        if(fn())return;
+        Sleep(40);
+    }while(Clock::now()<end);
+    throw std::runtime_error(error);
+}
+struct App {
+    PROCESS_INFORMATION pi{};
+    HWND main{},dialog{};
+    ~App(){
+        if(dialog&&IsWindow(dialog))PostMessageW(dialog,WM_CLOSE,0,0);
+        if(main)PostMessageW(main,WM_CLOSE,0,0);
+        if(pi.hProcess){WaitForSingleObject(pi.hProcess,10000);CloseHandle(pi.hProcess);CloseHandle(pi.hThread);}
+    }
+    void discover(){
+        EnumWindows([](HWND w,LPARAM param)->BOOL{
+            auto& app=*reinterpret_cast<App*>(param);
+            DWORD pid=0;
+            GetWindowThreadProcessId(w,&pid);
+            if(pid==app.pi.dwProcessId&&IsWindowVisible(w)){
+                wchar_t name[128]{},title[256]{};
+                GetClassNameW(w,name,128);
+                GetWindowTextW(w,title,256);
+                if(std::wstring_view(name)==L"CPVNativeWindow")app.main=w;
+                if(std::wstring_view(title)==L"Classic Photo Benchmark")app.dialog=w;
+            }
+            return TRUE;
+        },reinterpret_cast<LPARAM>(this));
+    }
+    HWND item(int id){
+        auto win=GetDlgItem(dialog,id);
+        require(win!=nullptr,"Control missing");
+        return win;
+    }
+    LRESULT send(int id,UINT msg,WPARAM a=0,LPARAM b=0){
+        DWORD_PTR result{};
+        require(SendMessageTimeoutW(id?item(id):dialog,msg,a,b,SMTO_BLOCK|SMTO_ABORTIFHUNG,12000,&result)!=0,"Dialog unresponsive");
+        return LRESULT(result);
+    }
+    std::wstring text(int id){
+        wchar_t s[512]{};
+        send(id,WM_GETTEXT,512,reinterpret_cast<LPARAM>(s));return s;
+    }
+    void click(int id){require(IsWindowEnabled(item(id)),"Command unavailable");send(id,BM_CLICK);}
+    void select(int id,int pos){
+        require(send(id,CB_SETCURSEL,pos)!=CB_ERR,"Select");
+        send(0,WM_COMMAND,MAKEWPARAM(id,CBN_SELCHANGE),reinterpret_cast<LPARAM>(item(id)));
+    }
+    void idle(int seconds=20){
+        until([&]{return IsWindowEnabled(item(ID_BENCH_RUN));},"Job timed out",seconds);
+        std::wcout<<text(ID_BENCH_STATUS)<<std::endl;
+    }
+    void open(bool keyboard){
+        dialog=nullptr;
+        if(keyboard)PostMessageW(main,WM_KEYDOWN,VK_F9,1);
+        else PostMessageW(main,WM_COMMAND,119,0);
+        until([&]{discover();return dialog!=nullptr;},"Benchmark missing");
+        until([&]{return GetDlgItem(dialog,ID_BENCH_MODE)!=nullptr;},"Missing mode control");
+        require(send(ID_BENCH_MODE,CB_GETCOUNT)==4,"Expected four modes");
+        require(send(ID_BENCH_MODE,CB_GETCURSEL)==0,"Expected Standard");
+        require(!IsWindowEnabled(item(ID_BENCH_SAVE))&&!IsWindowEnabled(item(ID_BENCH_STOP)),"Initial command state");
+        RECT outer{};
+        GetClientRect(dialog,&outer);
+        for(int i=ID_BENCH_MACHINE;i<=ID_BENCH_FIRST+9;i++){
+            if(i>ID_BENCH_ANIM&&i<ID_BENCH_FIRST)continue;
+            RECT rect{};
+            GetWindowRect(item(i),&rect);
+            MapWindowPoints(nullptr,dialog,reinterpret_cast<LPPOINT>(&rect),2);
+            require(rect.left>=0&&rect.top>=0&&rect.right<=outer.right&&rect.bottom<=outer.bottom,"Clipped control");
+        }
+    }
+    void screenshot(const wchar_t* file){
+        RECT r{};GetClientRect(dialog,&r);
+        BITMAPINFO info{};
+        auto& h=info.bmiHeader;
+        h.biSize=sizeof(h);h.biWidth=r.right;h.biHeight=-r.bottom;h.biPlanes=1;h.biBitCount=32;h.biCompression=BI_RGB;
+        auto dc=CreateCompatibleDC(nullptr);
+        void* image=nullptr;
+        auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&image,nullptr,0);
+        require(bitmap&&image,"Capture bitmap");
+        auto old=SelectObject(dc,bitmap);
+        BOOL printed=PrintWindow(dialog,dc,PW_CLIENTONLY);
+        GdiFlush();
+        BITMAPFILEHEADER fh{};
+        fh.bfType=0x4d42;fh.bfOffBits=sizeof(fh)+sizeof(h);fh.bfSize=fh.bfOffBits+4*r.right*r.bottom;
+        std::ofstream out(file,std::ios::binary);
+        out.write(reinterpret_cast<char*>(&fh),sizeof(fh)).write(reinterpret_cast<char*>(&h),sizeof(h))
+           .write(static_cast<char*>(image),4*r.right*r.bottom);
+        SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
+        require(printed&&out.good(),"Capture failed");
+    }
+};
+int wmain(int argc,wchar_t** argv)try{
+    require(argc==2,"Viewer path required");
+    App a;
+    STARTUPINFOW start{sizeof(STARTUPINFOW)};
+    auto args=L"\""+std::wstring(argv[1])+L"\"";
+    require(CreateProcessW(argv[1],args.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&start,&a.pi)!=0,"Cannot start viewer");
+    until([&]{a.discover();return a.main!=nullptr;},"Viewer missing");
+    auto menu=GetMenu(a.main);
+    require(GetMenuItemCount(menu)==5&&GetMenuItemID(menu,2)==119,"Menu placement");
+    a.open(true);
+    a.select(ID_BENCH_MODE,3);
+    for(int i=0;i<10;i++)if(i!=6)a.click(ID_BENCH_FIRST+i);
+    a.click(ID_BENCH_PHOTOS);a.click(ID_BENCH_ANIM);
+    a.click(ID_BENCH_RUN);a.idle();
+    require(a.send(ID_BENCH_LIST,LVM_GETITEMCOUNT)==1&&IsWindowEnabled(a.item(ID_BENCH_SAVE)),"Custom BMP");
+    a.select(ID_BENCH_MODE,2);
+    require(IsWindowEnabled(a.item(ID_BENCH_MINUTES)),"Stress duration");
+    a.click(ID_BENCH_FETCH);a.idle(90);
+    require(a.text(ID_BENCH_PACK).find(L"verified")!=std::wstring::npos,"Verified data download");
+    a.click(ID_BENCH_RUN);a.click(ID_BENCH_STOP);a.idle();
+    require(!IsWindowEnabled(a.item(ID_BENCH_COMPARE))&&!IsWindowEnabled(a.item(ID_BENCH_SAVE)),"Cancelled run published a score");
+    PostMessageW(a.dialog,WM_CLOSE,0,0);
+    until([&]{return !IsWindow(a.dialog);},"Dialog close");
+    a.open(false);
+    a.click(ID_BENCH_RUN);a.idle(600);
+    require(a.send(ID_BENCH_LIST,LVM_GETITEMCOUNT)==28&&IsWindowEnabled(a.item(ID_BENCH_COMPARE)),"Standard did not complete");
+    std::wcout<<a.text(ID_BENCH_SCORE)<<std::endl;
+    a.screenshot(L"benchmark.bmp");
+    a.select(ID_BENCH_MODE,1);
+    a.click(ID_BENCH_RUN);
+    PostMessageW(a.dialog,WM_CLOSE,0,0);
+    until([&]{return !IsWindow(a.dialog);},"Close during extended run");
+    std::cout<<"Benchmark menu, F9, Custom, verified download, Stress stop, Standard, cached pack, Extended close PASS\n";
+}catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}
