@@ -11,8 +11,8 @@ int main(int argc,char**){
         p[0]=i>>8;p[1]=255-p[0];p[2]=i*157+p[0];p[3]=i;
     }
     for(auto op:{Op::premultiply,Op::swap_rb,Op::white_canvas,Op::black_canvas}){
-        for(auto isa:{Isa::scalar,Isa::ssse3,Isa::avx2,Isa::avx512}){
-            if(isa>best())continue;
+        for(auto isa:{Isa::scalar,Isa::ssse3,Isa::avx2,Isa::avx512,Isa::neon}){
+            if(isa>best()||(best()==Isa::neon&&isa!=Isa::neon&&isa!=Isa::scalar))continue;
             for(unsigned n=0;n<=33;++n){
                 auto want=in,got=in;
                 auto count=n==33?65536:n;

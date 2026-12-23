@@ -1,3 +1,4 @@
+#include "build_architecture.hpp"
 #include "dialog_style.hpp"
 #include "update_dialog.hpp"
 #include "update_network.hpp"
@@ -143,7 +144,7 @@ void validate_setup(HANDLE file,const Release& release,std::stop_token stop){
     ChecksumStream hash;for(std::size_t at=0;at<mapping.size;){checkpoint(stop);const auto size=std::min<std::size_t>(256u*1024u,mapping.size-at);hash.update(mapping.span().subspan(at,size));at+=size;}
     if(hash.digest().sha256!=release.sha256)throw std::runtime_error("Downloaded Setup SHA256 does not match the release.");
     checkpoint(stop);const auto pe=install::inspect_pe(mapping.span());
-    if(pe.machine!=0x8664||pe.subsystem!=2||pe.is_dll||pe.file_version!=release.version.components||pe.product_version!=release.version.components||
+    if(pe.machine!=cpv::pe_machine||pe.subsystem!=2||pe.is_dll||pe.file_version!=release.version.components||pe.product_version!=release.version.components||
         pe.original_filename!=install::setup_filename||pe.product_name!=L"Classic Photo Viewer UI"||pe.company_name!=L"matedwq")throw std::runtime_error("Downloaded Setup architecture, version or product identity is invalid.");
 }
 void download_setup(VerifiedSetup& result,Transport& transport,const Release& release,

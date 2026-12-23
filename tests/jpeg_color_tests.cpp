@@ -1,3 +1,9 @@
+#include "pixel_ops.hpp"
+#ifdef CPV_ARM64
+#define direct_kernel neon_kernel
+#else
+#define direct_kernel avx2_kernel
+#endif
 #include "jpeg_color.hpp"
 #include "jpeg_idct.hpp"
 #include <algorithm>
@@ -11,7 +17,7 @@ namespace color=cpv::jpeg_color;
 using Convert=void(*)(const Byte*,const Byte*,const Byte*,Byte*,std::size_t);
 void require(bool b,const char* s){if(!b)throw std::runtime_error(s);}
 int main(){try{
-    const bool avx=cpv::jpeg_idct::avx2_available();
+    const bool avx=cpv::pixel_ops::features().neon||cpv::jpeg_idct::avx2_available();
     std::array<Byte,256> y{},cb{},cr{};
     for(unsigned i=0;i<256;++i)y[i]=static_cast<Byte>(i);
     std::array<Byte,1024> expected{},actual{};
@@ -35,12 +41,12 @@ int main(){try{
         require(a==b,"color tail/guard mismatch");
         if(avx){
             std::fill(b.begin(),b.end(),0xA5);
-            color::avx2_kernel(l.data()+1,u.data()+2,v.data()+3,b.data()+3,n);
-            require(a==b,"direct AVX2 tail/guard mismatch");
+            color::direct_kernel(l.data()+1,u.data()+2,v.data()+3,b.data()+3,n);
+            require(a==b,"direct SIMD tail/guard mismatch");
         }
     }
     std::cout<<"YCbCr exhaustive automatic/scalar exact: "<<pixels<<"/"<<pixels<<" PASS\n";
-    std::cout<<"YCbCr unaligned/tail/guard: 258/258 PASS; AVX2 "<<(avx?"supported":"unavailable (scalar fallback)")<<"\n";
+    std::cout<<"YCbCr unaligned/tail/guard: 258/258 PASS; SIMD "<<(avx?"supported":"unavailable (scalar fallback)")<<"\n";
     constexpr std::size_t n=1024*1024;
     std::vector<Byte> p(n),q(n),r(n),out(n*4);
     std::uint32_t rng=20261209u;

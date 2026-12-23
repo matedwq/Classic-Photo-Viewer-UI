@@ -1,5 +1,6 @@
 #include "jpeg_color.hpp"
 #include "jpeg_idct.hpp"
+#include "pixel_ops.hpp"
 #include <algorithm>
 #include <cmath>
 namespace cpv::jpeg_color {
@@ -17,7 +18,11 @@ void scalar(const std::uint8_t* y,const std::uint8_t* cb,const std::uint8_t* cr,
 }
 void convert(const std::uint8_t* y,const std::uint8_t* cb,const std::uint8_t* cr,std::uint8_t* dst,std::size_t n){
 #ifndef CPV_JPEG_FORCE_SCALAR
+#if defined(CPV_ARM64)
+    if(n>=8&&pixel_ops::features().neon){neon_kernel(y,cb,cr,dst,n);return;}
+#else
     if(n>=4&&jpeg_idct::avx2_available()){avx2_kernel(y,cb,cr,dst,n);return;}
+#endif
 #endif
     scalar(y,cb,cr,dst,n);
 }

@@ -41,8 +41,12 @@ Samples scalar(const Block& c){
 Samples transform(const Block& c){
     if(dc_only(c))return dc(c);
 #ifndef CPV_JPEG_FORCE_SCALAR
+#if defined(CPV_ARM64)
+    if(pixel_ops::features().neon)return neon_kernel(c,basis());
+#else
     if(pixel_ops::best()==pixel_ops::Isa::avx512)return avx512_kernel(c,basis());
     if(avx2_available())return avx2_kernel(c,basis());
+#endif
 #endif
     return scalar(c);
 }

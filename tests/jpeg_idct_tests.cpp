@@ -1,3 +1,9 @@
+#include "pixel_ops.hpp"
+#ifdef CPV_ARM64
+#define direct_kernel neon_kernel
+#else
+#define direct_kernel avx2_kernel
+#endif
 #include "jpeg_idct.hpp"
 #include <chrono>
 #include <iostream>
@@ -22,7 +28,7 @@ int main(){try{
         }
         blocks.push_back(b);
     }
-    const bool supported=avx2_available();
+    const bool supported=cpv::pixel_ops::features().neon||avx2_available();
     unsigned direct=0;
     for(const auto& b:blocks){
         auto expected=scalar(b);
@@ -30,13 +36,13 @@ int main(){try{
         if(supported){
             // DC-only blocks use the common fast path in production.
             bool ac=false;for(unsigned k=1;k<64;++k)ac|=b[k]!=0;
-            if(ac){if(avx2_kernel(b,basis())!=expected)throw std::runtime_error("AVX2 IDCT pixel mismatch");++direct;}
+            if(ac){if(direct_kernel(b,basis())!=expected)throw std::runtime_error("SIMD IDCT pixel mismatch");++direct;}
         }
     }
     std::cout<<"IDCT automatic/scalar exact: "<<blocks.size()<<"/"<<blocks.size()<<" PASS\n";
-    std::cout<<"AVX2 capability: "<<(supported?"supported":"unavailable, scalar fallback")<<"\n";
+    std::cout<<"SIMD capability: "<<(supported?"supported":"unavailable, scalar fallback")<<"\n";
     if(supported){
-        std::cout<<"AVX2 direct/scalar exact: "<<direct<<"/"<<direct<<" PASS\n";
+        std::cout<<"SIMD direct/scalar exact: "<<direct<<"/"<<direct<<" PASS\n";
         using clock=std::chrono::steady_clock;
         auto measure=[&](auto fn){
             std::uint64_t checksum=0;
@@ -50,6 +56,6 @@ int main(){try{
         auto s=measure(scalar),v=measure(transform);
         if(s.second!=v.second)throw std::runtime_error("benchmark checksum");
         std::cout<<"IDCT benchmark scalar_ms="<<s.first<<" auto_ms="<<v.first<<" speedup="<<s.first/v.first<<" checksum="<<s.second<<"\n";
-    }else std::cout<<"AVX2 direct comparison: SKIP (CPU/OS unsupported)\n";
+    }else std::cout<<"SIMD direct comparison: SKIP (CPU/OS unsupported)\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

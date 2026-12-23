@@ -1,3 +1,4 @@
+#include "build_architecture.hpp"
 #include "format_registry.hpp"
 #include "install_payload.hpp"
 #include "install_protocol.hpp"
@@ -28,7 +29,7 @@ Bytes fixture(std::wstring_view filename=viewer_filename,bool is_dll=false){
     if(is_dll)u32(fixed,36,2);
     auto table=block(L"040904b0",1,{}, {block(L"OriginalFilename",1,utf16(filename)),block(L"ProductName",1,utf16(L"Classic Photo Viewer UI")),block(L"CompanyName",1,utf16(L"matedwq"))});
     auto version=block(L"VS_VERSION_INFO",0,fixed,{block(L"StringFileInfo",1,{}, {table})});
-    Bytes b(0x800);u16(b,0,0x5a4d);u32(b,0x3c,0x80);u32(b,0x80,0x4550);u16(b,0x84,0x8664);u16(b,0x86,1);u16(b,0x94,240);u16(b,0x96,is_dll?0x2022:0x22);
+    Bytes b(0x800);u16(b,0,0x5a4d);u32(b,0x3c,0x80);u32(b,0x80,0x4550);u16(b,0x84,cpv::pe_machine);u16(b,0x86,1);u16(b,0x94,240);u16(b,0x96,is_dll?0x2022:0x22);
     const std::size_t opt=0x98;u16(b,opt,0x20b);u32(b,opt+16,0x1000);u32(b,opt+56,0x2000);u32(b,opt+60,0x200);u16(b,opt+68,2);u32(b,opt+108,16);u32(b,opt+128,0x1000);u32(b,opt+132,0x600);
     const std::size_t section=opt+240;u32(b,section+8,0x600);u32(b,section+12,0x1000);u32(b,section+16,0x600);u32(b,section+20,0x200);
     const std::size_t r=0x200;u16(b,r+14,1);u32(b,r+16,16);u32(b,r+20,0x80000018);u16(b,r+0x18+14,1);u32(b,r+0x28,1);u32(b,r+0x2c,0x80000030);u16(b,r+0x30+14,1);u32(b,r+0x40,1033);u32(b,r+0x44,0x48);u32(b,r+0x48,0x1060);u32(b,r+0x4c,static_cast<std::uint32_t>(version.size()));
@@ -70,10 +71,10 @@ int main(){try{
     for(const auto& option:{L"--directory",L"--target",L"--setup-pid",L"--quiet"}){auto a=cleanup_args;a.emplace_back(option);a.emplace_back(L"anything");reject([&]{parse_viewer_cleanup_arguments(a);},"arbitrary, duplicate or unknown cleanup option accepted");}
     reject([&]{parse_arguments(cleanup_args);},"Setup cannot interpret the private viewer cleanup command");
     require(sha256({})=="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","known SHA256");
-    auto pe=fixture();const auto identity=inspect_pe(pe);require(identity.machine==0x8664&&identity.subsystem==2&&!identity.is_dll&&identity.file_version==Version{0,0,5,1}&&identity.product_version==identity.file_version&&identity.original_filename==viewer_filename,"bounded PE identity");
+    auto pe=fixture();const auto identity=inspect_pe(pe);require(identity.machine==cpv::pe_machine&&identity.subsystem==2&&!identity.is_dll&&identity.file_version==Version{0,0,5,1}&&identity.product_version==identity.file_version&&identity.original_filename==viewer_filename,"bounded PE identity");
     const auto hash=sha256(pe);validate_payload({pe,hash,{0,0,5,1},viewer_filename});++checks;
     reject([&]{validate_payload({pe,std::string(64,'0'),{0,0,5,1},viewer_filename});},"hash mismatch accepted");reject([&]{validate_payload({pe,hash,{0,0,5,2},viewer_filename});},"version mismatch accepted");reject([&]{validate_payload({pe,hash,{0,0,5,1},setup_filename});},"product filename mismatch accepted");
-    for(const auto& mutation:std::vector<std::pair<std::size_t,std::uint32_t>>{{0x3c,0xfffffffc},{0x84,0x14c},{0x98+56,1},{0x98+128,0x7fffffff},{0x98+132,0xffffffff},{0x188+20,0xffffff00},{0x200+14,0xffff},{0x200+0x4c,0xffff},{0x200+0x48,0xffffff00}}){auto b=pe;u32(b,mutation.first,mutation.second);reject([&]{inspect_pe(b);},"malformed PE accepted");}
+    for(const auto& mutation:std::vector<std::pair<std::size_t,std::uint32_t>>{{0x3c,0xfffffffc},{0x84,0x14c},{0x84,cpv::pe_machine==0xaa64?0x8664u:0xaa64u},{0x98+56,1},{0x98+128,0x7fffffff},{0x98+132,0xffffffff},{0x188+20,0xffffff00},{0x200+14,0xffff},{0x200+0x4c,0xffff},{0x200+0x48,0xffffff00}}){auto b=pe;u32(b,mutation.first,mutation.second);reject([&]{inspect_pe(b);},"malformed PE accepted");}
     for(std::size_t n:{0u,64u,128u,300u,511u,700u})reject([&]{inspect_pe(std::span(pe).first(n));},"truncated PE accepted");
     auto dll=pe;u16(dll,0x96,0x2022);const auto dh=sha256(dll);reject([&]{validate_payload({dll,dh,{0,0,5,1},viewer_filename});},"DLL accepted as viewer");
     const auto thumbnail=fixture(thumbnail_filename,true);const auto thumbnail_hash=sha256(thumbnail);validate_payload({thumbnail,thumbnail_hash,{0,0,5,1},thumbnail_filename});++checks;

@@ -6,29 +6,64 @@ on:
 permissions:
   contents: read
 jobs:
-  toolchain:
+  native:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm, macos-15, ubuntu-24.04-arm]
+        os: [windows-11-arm, ubuntu-24.04-arm, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
-    steps:
-      - name: Check native host and compiler
+    timeout-minutes: 70
+    defaults:
+      run:
         shell: bash
+    steps:
+      - name: Check out the exact SHA-256 tree
         run: |
+          set -euo pipefail
           uname -a
-          git --version
           cmake --version
           git init --object-format=sha256 .
           git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            "/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -all -property installationPath
-          elif [[ "$RUNNER_OS" == "macOS" ]]; then
+      - name: Configure native ARM64
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cmake -S . -B build -A ARM64
+          elif [[ "$RUNNER_OS" == macOS ]]; then
             xcodebuild -version
-            ls /Applications | grep Xcode
+            cmake -S . -B build -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release
           else
-            g++ --version
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           fi
+          grep 'CPV_TARGET_ARM64:INTERNAL=1' build/CMakeCache.txt
+      - name: Compile native viewer and tests
+        run: |
+          set -euo pipefail
+          targets=(benchmark_tests benchmark_reference pixel_ops_tests jpeg_idct_tests jpeg_color_tests thumbnail_core_tests thumbnail_decode_tests thumbnail_admission_tests thumbnail_jpeg_reduced_tests thumbnail_avif_tests extra_formats_tests diagnostic_tests install_protocol_tests update_core_tests)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export CL=/MP4
+            targets+=(ClassicPhotoViewerSetup ClassicPhotoDiagnostic thumbnail_com_tests install_windows_tests install_setup_fixture update_setup_fixture update_dialog_probe benchmark_window_tests)
+          fi
+          cmake --build build --config Release --parallel 4 --target "${targets[@]}"
+      - name: Check pixel equality, thumbnails, setup and updater
+        run: |
+          ctest --test-dir build -C Release -V --output-on-failure --no-tests=error -R '^(native_benchmark|pixel_ops_parity|native_jpeg_(idct|color)_dispatch|native_thumbnail_.*|native_extra_formats|native_diagnostic|native_install_(protocol|windows)|native_update_(core|dialog))$'
+      - name: Verify all CPV-2 streams and decoded pixels
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            build/Release/benchmark_tests.exe standard.json
+            build/Release/benchmark_window_tests.exe "$(cygpath -aw build/Release/ClassicPhotoViewer.exe)"
+          else
+            build/benchmark_tests standard.json
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-0.7.7-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            standard.json
+            benchmark.bmp
+            build/Release/ClassicPhoto*.exe
+            build/Release/ClassicPhotoThumbnail.dll

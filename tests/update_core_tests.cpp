@@ -9,7 +9,7 @@ unsigned checks=0;
 void require(bool condition,const char* name){++checks;if(!condition)throw std::runtime_error(name);}
 template<class F> void rejected(F&& function,const char* name){bool caught=false;try{function();}catch(const std::exception&){caught=true;}require(caught,name);}
 std::string asset(std::string tag="0.0.6.1"){
-    return "{\"id\":42,\"name\":\"ClassicPhotoViewerSetup.exe\",\"state\":\"uploaded\",\"size\":4096,\"digest\":\"sha256:"+std::string(64,'a')+"\",\"browser_download_url\":\"https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/"+tag+"/ClassicPhotoViewerSetup.exe\"}";
+    return "{\"id\":42,\"name\":\""+std::string(setup_name)+"\",\"state\":\"uploaded\",\"size\":4096,\"digest\":\"sha256:"+std::string(64,'a')+"\",\"browser_download_url\":\"https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/"+tag+"/"+std::string(setup_name)+"\"}";
 }
 std::string release(std::string tag="0.0.6.1",std::string assets=""){
     if(assets.empty())assets=asset(tag);
@@ -39,7 +39,7 @@ int main(){try{
         replace(valid,"\"size\":4096","\"size\":511"),replace(valid,"\"size\":4096","\"size\":18446744073709551616"),
         replace(valid,"\"state\":\"uploaded\"","\"state\":\"starter\""),
         replace(valid,"sha256:","SHA256:"),replace(valid,std::string(64,'a'),std::string(64,'g')),
-        replace(valid,"ClassicPhotoViewerSetup.exe","ClassicPhotoViewerSetup-arm64.exe"),
+        replace(valid,setup_name,"ClassicPhotoViewerSetup-wrong-arch.exe"),
         replace(valid,"/releases/download/0.0.6.1/","/releases/download/0.0.6.2/"),
         replace(valid,"https://github.com/","http://github.com/"),replace(valid,"matedwq/Classic-Photo-Viewer-UI/releases/tag","other/Classic-Photo-Viewer-UI/releases/tag"),
         release("0.0.6.1",asset()+","+asset()),valid+" false",valid.substr(0,valid.size()-1),
