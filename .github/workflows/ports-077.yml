@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm, ubuntu-24.04-arm, macos-latest]
+        os: [windows-11-arm, ubuntu-24.04-arm, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 70
     defaults:
@@ -29,7 +29,10 @@ jobs:
       - name: Configure native ARM64
         run: |
           set -euo pipefail
-          if [[ "$RUNNER_OS" == Windows ]]; then
+          if [[ "$RUNNER_ARCH" == X64 ]]; then
+            cmake -S . -B build -A x64
+            exit 0
+          elif [[ "$RUNNER_OS" == Windows ]]; then
             cmake -S . -B build -A ARM64
           elif [[ "$RUNNER_OS" == macOS ]]; then
             xcodebuild -version
@@ -43,13 +46,31 @@ jobs:
           set -euo pipefail
           targets=(benchmark_tests benchmark_reference pixel_ops_tests jpeg_idct_tests jpeg_color_tests thumbnail_core_tests thumbnail_decode_tests thumbnail_admission_tests thumbnail_jpeg_reduced_tests thumbnail_avif_tests extra_formats_tests diagnostic_tests install_protocol_tests update_core_tests)
           if [[ "$RUNNER_OS" == Windows ]]; then
-            export CL=-MP4
+            export CL=-MP2
             targets+=(ClassicPhotoViewerSetup ClassicPhotoDiagnostic thumbnail_com_tests install_windows_tests install_setup_fixture update_setup_fixture update_dialog_probe benchmark_window_tests)
+          else
+            targets+=(port_media_tests)
           fi
-          cmake --build build --config Release --parallel 4 --target "${targets[@]}"
+          jobs=4
+          if [[ "$RUNNER_OS" == Windows ]]; then jobs=1; fi
+          cmake --build build --config Release --parallel "$jobs" --target "${targets[@]}"
+      - name: Verify native binaries
+        if: runner.os == 'Windows'
+        run: |
+          python - <<'PYTHON'
+          import os, pathlib, struct, hashlib
+          arm=os.environ["RUNNER_ARCH"]=="ARM64"
+          folder=pathlib.Path("build/Release")
+          for name in ("ClassicPhotoViewer.exe","ClassicPhotoThumbnail.dll","ClassicPhotoDiagnostic.exe","ClassicPhotoViewerUninstall.exe",
+                       "ClassicPhotoViewerSetup"+("-arm64" if arm else "")+".exe"):
+              data=(folder/name).read_bytes()
+              machine=struct.unpack_from("<H",data,struct.unpack_from("<I",data,60)[0]+4)[0]
+              print(name,hex(machine),hashlib.sha256(data).hexdigest())
+              assert machine==(0xaa64 if arm else 0x8664)
+          PYTHON
       - name: Check pixel equality, thumbnails, setup and updater
         run: |
-          ctest --test-dir build -C Release -V --output-on-failure --no-tests=error -R '^(native_benchmark|pixel_ops_parity|native_jpeg_(idct|color)_dispatch|native_thumbnail_.*|native_extra_formats|native_diagnostic|native_install_(protocol|windows)|native_update_(core|dialog))$'
+          ctest --test-dir build -C Release -V --output-on-failure --no-tests=error -R '^(port_media|native_benchmark|pixel_ops_parity|native_jpeg_(idct|color)_dispatch|native_thumbnail_.*|native_extra_formats|native_diagnostic|native_install_(protocol|windows)|native_update_(core|dialog))$'
       - name: Verify all CPV-2 streams and decoded pixels
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then

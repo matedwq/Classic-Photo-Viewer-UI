@@ -1,3 +1,4 @@
+#include "viewer_playback.hpp"
 #include "scene.hpp"
 #include "viewport.hpp"
 #include "scientific_pair.hpp"
@@ -202,24 +203,7 @@ UINT_PTR nextSlideTimer=100; // shared monotonically increasing timer IDs
 UINT_PTR animationTimer=0;
 // The native animation codecs expose the same playback operations. Keep a single
 // timer/rotation lifecycle, without changing either codec's loop semantics.
-class ViewerPlayback {
-    std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback,cpv::JxlPlayback,cpv::AvifPlayback,cpv::HeifPlayback,cpv::SvgPlayback,cpv::ScenePlayback> model_;
-public:
-    explicit ViewerPlayback(cpv::ScenePlayback&& a):model_(std::move(a)){}
-    explicit ViewerPlayback(cpv::SvgPlayback&& a):model_(std::move(a)){}
-    explicit ViewerPlayback(cpv::HeifPlayback&& a):model_(std::move(a)){}
-    explicit ViewerPlayback(cpv::AvifPlayback&& a):model_(std::move(a)){}
-    explicit ViewerPlayback(cpv::JxlPlayback&& j):model_(std::move(j)){}
-    explicit ViewerPlayback(cpv::Apng a):model_(std::in_place_type<cpv::ApngPlayback>,std::move(a)){}
-    explicit ViewerPlayback(cpv::Gif g):model_(std::in_place_type<cpv::GifPlayback>,std::move(g)){}
-    explicit ViewerPlayback(cpv::WebpAnimation a):model_(std::in_place_type<cpv::WebpPlayback>,std::move(a)){}
-    const cpv::Image& image() const noexcept{return std::visit([](const auto& p)->const cpv::Image&{return p.image();},model_);}
-    std::size_t index() const noexcept{return std::visit([](const auto& p){return p.index();},model_);}
-    std::uint64_t completed_plays() const noexcept{return std::visit([](const auto& p){return p.completed_plays();},model_);}
-    bool finished() const noexcept{return std::visit([](const auto& p){return p.finished();},model_);}
-    std::uint32_t delay_ms() const noexcept{return std::visit([](const auto& p){return p.delay_ms();},model_);}
-    bool advance(){return std::visit([](auto& p){return p.advance();},model_);}
-};
+using cpv::ViewerPlayback;
 std::unique_ptr<ViewerPlayback> animation;
 unsigned animationTurns=0;
 cpv::zoom_model::Point pan{};
