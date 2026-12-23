@@ -1,15 +1,15 @@
-name: Native macOS 15 package check
+name: Native Apple silicon package and full regression
 on:
   push:
     branches: ['ports/0.7.7']
-    paths: ['.github/workflows/apple-bundle-077.yml']
+    paths: ['.github/workflows/apple-bundle-077.yml', 'tools/check_apple_bundle.sh']
 permissions:
   contents: read
   actions: read
 jobs:
   verify:
-    runs-on: macos-15
-    timeout-minutes: 40
+    runs-on: macos-26
+    timeout-minutes: 50
     steps:
       - name: Check out the shipping code
         run: |
@@ -20,29 +20,34 @@ jobs:
           sysctl machdep.cpu.brand_string
       - uses: actions/download-artifact@v4
         with:
-          name: Apple-silicon-0.7.7-macos-15-intel
-          run-id: 51375630014
+          name: Apple-silicon-0.7.7-macos-26
+          run-id: 51392181078
           github-token: ${{ github.token }}
       - name: Verify and exercise the original arm64 bundle
+        id: bundle
         run: |
-          echo '3165f6bae92db56a1aead3c11b28909ac126049855f4523ba370438b3045710e  ClassicPhotoViewer-0.7.7-macos-arm64.zip' | shasum -a 256 -c -
+          echo '3751ee66306f05a7c180cf22fa376be7021226f4e7a7cea36be727d75a5f2c91  ClassicPhotoViewer-0.7.7-macos-arm64.zip' | shasum -a 256 -c -
           ditto -x -k ClassicPhotoViewer-0.7.7-macos-arm64.zip .
-          codesign --verify --deep --strict ClassicPhotoViewer.app
-          ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer --self-test tests/port-test.svg
-      - name: Check the native file loader and benchmark
+          bash tools/check_apple_bundle.sh "$PWD/ClassicPhotoViewer.app"
+      - name: Compile all registered test executables
+        if: "!cancelled()"
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
-          cmake --build build --parallel 3 --target port_media_tests benchmark_tests thumbnail_core_tests pixel_ops_tests jpeg_color_tests jpeg_idct_tests
-          build/pixel_ops_tests
-          build/jpeg_color_tests
-          build/jpeg_idct_tests
-          build/thumbnail_core_tests
-          build/port_media_tests
+          cmake --build build --parallel 4 --target port_media_tests benchmark_tests pixel_ops_tests thumbnail_core_tests jpeg_idct_tests jpeg_color_tests
+          cmake --build build --parallel 4 -- -k
+      - name: Run every test
+        if: "!cancelled()"
+        run: ctest --test-dir build --no-tests=error --output-on-failure --output-junit apple.xml
+      - name: Run CPV-2 in both modes
+        if: "!cancelled()"
+        run: |
           build/benchmark_tests standard.json
           build/benchmark_tests scalar.json 1 0 0
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: Apple-silicon-CPV-2
           path: |
             standard.json
             scalar.json
+            build/apple.xml
