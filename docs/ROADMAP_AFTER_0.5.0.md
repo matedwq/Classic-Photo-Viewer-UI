@@ -105,3 +105,12 @@ Keep all three work packages together for a single stable release. The benchmark
 
 Use a fixed 10,000-point reference and weighted geometric means. Keep incomplete selections out of the overall ranking. Separate test data preparation from timed work. Keep photographs, documents, RAW, ordinary video and online score publication out of this suite.
 
+
+## Stage 17 · Autonomous Classic Photo Benchmark · 0.7.5–0.7.7
+
+Deliver the following work as one stable 0.7.7 release. Keep the project C++23 implementation independent of installed codecs, libraries and online services.
+
+- **0.7.5** · CPV-2 generates deterministic master scenes and encodes its entire selection in RAM. Use specialized project encoders for baseline and progressive JPEG, PNG, APNG, GIF, lossy and lossless WebP, animated WebP, HEIC, AVIF and JPEG XL. Build both BMP sizes locally. Preserve the 15 still jobs, 10 thumbnail jobs and 3 animation jobs. Avoid fixture downloads, embedded compressed test pictures, disk caches and temporary image files.
+- **0.7.6** · Separate input generation, encoding, verification and warm-up from measured native decoding. Verify compressed streams and output pixels across machines. Offer Auto (Viewer), Single Thread and Multi Thread (Batch) with Auto, 2, 4, 8, 16, 32 or 64 jobs subject to CPU and available memory. Record requested and effective concurrency. Keep single and batch ratings separate. Run stress tests without a score.
+- **0.7.7** · Give Overall a separate bold value. Keep F9, local reports, matching-run comparison and the four modes. Remove pack controls and network access from the benchmark. Calibrate a fixed CPV-2 reference worth 10,000 points and reject CPV-1 comparisons. Check validity with independent readers outside the product, run full regression, verify offline Windows operation and upgrades, audit the source and binaries and publish stable.
+
