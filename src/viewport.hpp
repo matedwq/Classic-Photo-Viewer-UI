@@ -76,6 +76,7 @@ inline Image vector_region(SvgPage &source, SvgViewport r, std::stop_token stop)
     clip.height += dy + std::min(pad, r.pageHeight - r.y - r.height);
     clip.stop = stop;
     auto im = source.draw(0, &clip);
+    if(stop.stop_requested())throw std::runtime_error("Cancelled");
     for (U y = 0; y < r.height; ++y) {
         auto from = im.pixels.data() + 4 * (size_t(y + dy) * im.width + dx);
         auto to = im.pixels.data() + 4 * size_t(y) * r.width;
@@ -96,10 +97,12 @@ inline Image raster_region(const Image &src, SvgViewport r, std::stop_token stop
         spanY = r.pageHeight;
     if (!src.width || !src.height || !r.width || !r.height || Wide(r.width) * r.height > 16u * 1024 * 1024)
         throw std::runtime_error("Invalid scan region");
+    if(stop.stop_requested())throw std::runtime_error("Cancelled");
     Image out{r.width, r.height, std::vector<std::uint8_t>(4 * size_t(r.width) * r.height)};
     if (src.width == spanX && src.height == spanY && x0 == std::floor(x0) && y0 == std::floor(y0) && r.x >= x0 &&
         r.y >= y0 && r.x + r.width <= x0 + spanX && r.y + r.height <= y0 + spanY) {
         for (U y = 0; y < r.height; ++y) {
+            if(stop.stop_requested())throw std::runtime_error("Cancelled");
             size_t start = size_t(r.y + y - U(y0)) * src.width + r.x - U(x0);
             std::memcpy(out.pixels.data() + 4 * size_t(y) * r.width, src.pixels.data() + 4 * start, 4 * r.width);
         }
@@ -112,29 +115,59 @@ inline Image raster_region(const Image &src, SvgViewport r, std::stop_token stop
         v = std::clamp(v - .5, 0., double(n - 1));
         return Tap{U(v), std::min(U(v) + 1, n - 1), U((v - U(v)) * 256 + .5)};
     };
+    // Wide direct requests use the same bounded workspace as viewer tiles.
+    if(r.width>4096){
+        for(U x=0;x<r.width;x+=4096){
+            auto strip=r;
+            strip.x+=x;
+            strip.width=std::min(4096u,r.width-x);
+            auto part=raster_region(src,strip,stop,x0,y0,spanX,spanY);
+            for(U y=0;y<r.height;++y)
+                std::memcpy(out.pixels.data()+4*(size_t(y)*r.width+x),
+                            part.pixels.data()+4*size_t(y)*strip.width,4*strip.width);
+        }
+        return out;
+    }
     std::vector<Tap> xs;
+    xs.reserve(r.width);
     for (U x = 0; x < r.width; ++x)
         xs.push_back(tap((r.x + x + .5 - x0) * src.width / spanX, src.width));
-    for (U y = 0; y < r.height; ++y) {
-        if (stop.stop_requested())
-            throw std::runtime_error("Cancelled");
-        auto row = tap((r.y + y + .5 - y0) * src.height / spanY, src.height);
-        auto dst = out.pixels.data() + 4 * size_t(y) * r.width;
-        for (auto col : xs) {
-            Wide sums[4]{};
-            for (U j = 0; j < 2; ++j)
-                for (U i = 0; i < 2; ++i) {
-                    auto p = src.pixels.data() + 4 * (size_t(j ? row.b : row.a) * src.width + (i ? col.b : col.a));
-                    U a = p[3] * (j ? row.k : 256 - row.k) * (i ? col.k : 256 - col.k);
-                    sums[3] += a;
-                    for (U c = 0; c < 3; ++c)
-                        sums[c] += Wide(p[c]) * a;
-                }
-            if (sums[3])
-                for (U c = 0; c < 3; ++c)
-                    dst[c] = std::uint8_t((sums[c] + sums[3] / 2) / sums[3]);
-            dst[3] = std::uint8_t((sums[3] + 32768) >> 16);
-            dst += 4;
+    // A tile enlarged from a scan often uses the same source row many
+    // times. Cache two horizontal passes without intermediate rounding.
+    // The largest channel is 255 * 255 * 256 * 256, below UINT32_MAX.
+    using Cell=std::array<U,4>;
+    std::array<std::vector<Cell>,2> lines;
+    std::array<U,2> keys{src.height,src.height};
+    auto horizontal=[&](U index)->const Cell*{
+        auto slot=index&1;
+        auto& line=lines[slot];
+        if(keys[slot]==index)return line.data();
+        keys[slot]=index;
+        line.resize(r.width);
+        const auto* base=src.pixels.data()+4*size_t(index)*src.width;
+        for(U x=0;x<r.width;++x){
+            const auto& col=xs[x];
+            auto a=base+4*col.a,b=base+4*col.b;
+            auto l=a[3]*(256-col.k),h=b[3]*col.k;
+            for(U c=0;c<3;++c)line[x][c]=a[c]*l+b[c]*h;
+            line[x][3]=l+h;
+        }
+        return line.data();
+    };
+    for(U y=0;y<r.height;++y){
+        if(stop.stop_requested())throw std::runtime_error("Cancelled");
+        auto row=tap((r.y+y+.5-y0)*src.height/spanY,src.height);
+        auto dst=out.pixels.data()+4*size_t(y)*r.width;
+        // Consecutive rows occupy opposite slots. At the bottom they coincide.
+        auto a=horizontal(row.a),b=horizontal(row.b);
+        for(U x=0;x<r.width;++x,dst+=4){
+            auto mix=[&](U c){return a[x][c]*(256-row.k)+b[x][c]*row.k;};
+            const auto alpha=mix(3);
+            if(alpha==255u*65536)
+                for(U c=0;c<3;++c)dst[c]=std::uint8_t((mix(c)+alpha/2)/(255u*65536));
+            else if(alpha)
+                for(U c=0;c<3;++c)dst[c]=std::uint8_t((mix(c)+alpha/2)/alpha);
+            dst[3]=std::uint8_t((alpha+32768)>>16);
         }
     }
     return out;

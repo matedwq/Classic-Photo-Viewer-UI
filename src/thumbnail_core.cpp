@@ -1,4 +1,5 @@
 #include "pixel_ops.hpp"
+#include "thumbnail_rows.hpp"
 #include "professional.hpp"
 #include "thumbnail_core.hpp"
 #include "cr2.hpp"
@@ -89,6 +90,17 @@ static ThumbnailBitmap resize_thumbnail(const Image& source,std::uint32_t edge,u
         }
         cancellation.check();
         return out;
+    }
+    if(orientation==1&&count>=65536){
+        ThumbnailRows rows(w,h,edge,limits,cancellation);
+        auto bytesPerRow=std::size_t(w)*4;
+        auto append=[&]<bool alpha>(){
+            for(unsigned y=0;y<h;++y)
+                rows.append<4,alpha>(std::span(source.pixels).subspan(y*bytesPerRow,bytesPerRow));
+        };
+        if(has_transparency(source))append.template operator()<true>();
+        else append.template operator()<false>();
+        return rows.finish();
     }
     ThumbnailBitmap out{size.width,size.height,std::vector<std::uint8_t>(static_cast<std::size_t>(bytes)),false};
     if(!has_transparency(source)){
@@ -302,9 +314,13 @@ std::vector<std::uint8_t> read_thumbnail_input(ThumbnailInputStream& stream,
         cancellation.check();
         return prefix;
     }
-    stream.rewind();
     std::vector<std::uint8_t> bytes;
     if(known)bytes.reserve(static_cast<std::size_t>(advertised));
+    if(known&&advertised>=signature.size()&&signature.size()==16&&
+       ((signature[0]==255&&signature[1]==216)||(signature[0]==137&&signature[1]==80))&&
+       stream.seek(signature.size()))
+        bytes.assign(signature.begin(),signature.end());
+    else stream.rewind();
     std::array<std::uint8_t,65536> chunk{};
     std::size_t previewEnd=0;
     for(;;){

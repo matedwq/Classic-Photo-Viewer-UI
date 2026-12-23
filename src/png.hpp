@@ -1,5 +1,6 @@
 #pragma once
 #include "bmp.hpp"
+#include <functional>
 namespace cpv {
 // IEEE CRC shared by PNG, APNG and local scene containers.
 std::uint32_t image_crc32(std::span<const std::uint8_t> data) noexcept;
@@ -13,6 +14,10 @@ struct PngDisplay{Image image;bool partial;bool embedded=false;};
 PngDisplay decode_png_for_display(std::span<const std::uint8_t> bytes);
 // Decode only the independently encoded APNG poster, without later frames.
 Image decode_apng_default(std::span<const std::uint8_t> bytes);
+// Strict non-interlaced BGRA scanlines. The consumer must discard all
+// rows on failure, including a final checksum error.
+using PngRow=std::function<void(std::span<const std::uint8_t>)>;
+void png_rows(std::span<const std::uint8_t> bytes,const PngRow& consume);
 // Large non-interlaced PNGs are reduced as complete rows arrive.
 Image decode_png_reduced(std::span<const std::uint8_t> bytes,unsigned edge);
 Image decode_png(std::span<const std::uint8_t> bytes);

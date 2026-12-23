@@ -12,6 +12,7 @@
 #include "camera_raw.hpp"
 #include "jxl.hpp"
 #include "thumbnail_decode.hpp"
+#include "thumbnail_rows.hpp"
 #include "thumbnail_admission.hpp"
 #include "thumbnail_avif.hpp"
 #include "jpeg.hpp"
@@ -646,6 +647,16 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             info.path="png-streamed";
             image=decode_png_reduced(bytes,edge);
         }else if(!animated){
+            if(info.orientation==1&&U(info.source_width)*info.source_height>=65536&&
+               bytes.size()>28&&bytes[28]==0&&std::max(info.source_width,info.source_height)>edge){
+                try{
+                    ThumbnailRows rows(info.source_width,info.source_height,edge,limits,cancellation);
+                    png_rows(bytes,[&](View line){rows.append<4,true>(line);});
+                    info.decoded_width=info.source_width;info.decoded_height=info.source_height;
+                    return {rows.finish(),info};
+                }catch(const ThumbnailError&){throw;}
+                catch(const std::runtime_error&){cancellation.check();} // HDR or display recovery
+            }
             auto png=decode_png_for_display(bytes);
             if(png.embedded){
                 info.path="png-embedded";
@@ -1124,6 +1135,44 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
         try{
             Source::read(&src,0,b);
             signature=b;
+            if(starts(b,{'B','M'})&&length<=limits.input_bytes&&limits.frames&&limits.frames<=4096&&
+               limits.indexed_frames&&limits.indexed_frames<=4096&&limits.decode_work_pixels&&
+               limits.decode_work_pixels<=256ull*1024*1024){
+                // Only plain BI_RGB. Read forward in bounded strips, skip the
+                // unused header gap and trailer. A partial final pad is legal.
+                std::array<std::uint8_t,54> header{};
+                std::copy(b.begin(),b.end(),header.begin());
+                Source::read(&src,16,std::span(header).subspan(16));
+                const auto dib=u32(header,14,true),offset=u32(header,10,true);
+                const auto w=u32(header,18,true),sh=u32(header,22,true);
+                const bool top=sh>>31;
+                const auto h=top?0u-sh:sh;
+                const unsigned bits=u16(header,28,true);
+                const U stride=(U(w)*bits+31)/32*4;
+                if(dib>=40&&14ull+dib<=offset&&offset<=length&&u16(header,26,true)==1&&
+                   (bits==24||bits==32)&&!u32(header,30,true)&&w&&h&&w<=limits.source_axis&&h<=limits.source_axis&&
+                   stride*(h-1)+U(w)*(bits/8)<=length-offset){
+                    ThumbnailDecodeInfo info;
+                    info.format="BMP";info.path="bmp-native";
+                    info.decoded_width=info.source_width=w;info.decoded_height=info.source_height=h;
+                    work(info.admitted_work_pixels,geometry(w,h,limits.source_pixels,limits),limits);
+                    ThumbnailRows rows(w,h,edge,limits,cancel,!top);
+                    const unsigned batch=std::max(1u,unsigned((256u<<10)/stride));
+                    std::vector<std::uint8_t> block(batch*stride);
+                    for(unsigned first=0;first<h;){
+                        auto n=std::min(batch,h-first);
+                        auto pos=offset+stride*first;
+                        Source::read(&src,pos,std::span(block).first(std::min(n*stride,length-pos)));
+                        for(unsigned i=0;i<n;++i){
+                            auto row=View(block).subspan(i*stride,w*(bits/8));
+                            if(bits==24)rows.append<3,false>(row);
+                            else rows.append<4,false>(row);
+                        }
+                        first+=n;
+                    }
+                    return {rows.finish(),info};
+                }
+            }
             if(starts(b,{255,255,255,255,255,255,255,255})||starts(b,{'P','C','D','_','O','P','A'})||starts(b,{'D','D','S',' '})||starts(b,{0xab,'K','T','X',' '})||
                starts(b,{'s','B'})||starts(b,{'P','V','R',3})||starts(b,{'V','T','F',0})||starts(b,{'B','L','P'})){
                 Image image;

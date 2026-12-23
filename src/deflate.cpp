@@ -1,5 +1,6 @@
 #include "deflate.hpp"
 #include <algorithm>
+#include <emmintrin.h>
 #include <array>
 #include <queue>
 #include <type_traits>
@@ -71,13 +72,41 @@ std::vector<unsigned> fixedLit(){std::vector<unsigned> n(288,8);for(unsigned i=1
 void fixedCode(Writer& w,unsigned s){
     if(s<144)w.code(48+s,8);else if(s<256)w.code(400+s-144,9);else if(s<280)w.code(s-256,7);else w.code(192+s-280,8);
 }
-std::uint32_t adler(View b){
-    std::uint32_t a=1,s=0;
-    while(!b.empty()){
-        auto chunk=b.first(std::min<std::size_t>(4096,b.size()));
-        for(auto v:chunk){a+=v;s+=a;}
-        a%=65521;s%=65521;b=b.subspan(chunk.size());
+// Adler-32 over whole scanlines. Within each group of 16 bytes, byte i
+// contributes (16-i) times to the second sum. Each reduction spans at most
+// 4096 bytes, so both unsigned accumulators fit even for all 0xff input.
+void update_adler(View v,unsigned& a,unsigned& b){
+    while(!v.empty()){
+        auto chunk=v.first(std::min<std::size_t>(4096,v.size()));
+        v=v.subspan(chunk.size());
+        if(chunk.size()>=16){
+            const auto zero=_mm_setzero_si128();
+            const auto lo=_mm_setr_epi16(16,15,14,13,12,11,10,9);
+            const auto hi=_mm_setr_epi16(8,7,6,5,4,3,2,1);
+            auto sum=zero,weighted=zero;
+            while(chunk.size()>=16){
+                auto x=_mm_loadu_si128(reinterpret_cast<const __m128i*>(chunk.data()));
+                weighted=_mm_add_epi32(weighted,_mm_slli_epi32(sum,4));
+                weighted=_mm_add_epi32(weighted,_mm_madd_epi16(_mm_unpacklo_epi8(x,zero),lo));
+                weighted=_mm_add_epi32(weighted,_mm_madd_epi16(_mm_unpackhi_epi8(x,zero),hi));
+                sum=_mm_add_epi32(sum,_mm_sad_epu8(x,zero));
+                b+=16*a;
+                chunk=chunk.subspan(16);
+            }
+            auto total=[](__m128i x){
+                x=_mm_add_epi32(x,_mm_srli_si128(x,8));
+                return unsigned(_mm_cvtsi128_si32(_mm_add_epi32(x,_mm_srli_si128(x,4))));
+            };
+            b+=total(weighted);
+            a+=total(sum);
+        }
+        for(auto x:chunk){a+=x;b+=a;}
+        a%=65521;b%=65521;
     }
+}
+std::uint32_t adler(View b){
+    unsigned a=1,s=0;
+    update_adler(b,a,s);
     return (s<<16)|a;
 }
 template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& dist,Output& out,std::size_t expected,unsigned window){
@@ -249,7 +278,17 @@ template<class Output> static void inflate_into(View input,std::size_t expected,
     bool final=false;
     while(!final){
         final=r.get(1)!=0;auto type=r.get(2);
-        if(type==0){r.align();unsigned n=r.get(16),inv=r.get(16);if((n^65535u)!=inv||n>expected-out.size())bad();for(unsigned i=0;i<n;++i)out.push_back(static_cast<std::uint8_t>(r.get(8)));}
+        if(type==0){
+            r.align();
+            unsigned n=r.get(16),inv=r.get(16);
+            if((n^65535u)!=inv||n>expected-out.size())bad();
+            auto available=std::min<std::size_t>(n,r.b.size()-r.p/8);
+            auto bytes=r.b.subspan(r.p/8,available);
+            if constexpr(std::is_same_v<Output,Bytes>)out.insert(out.end(),bytes.begin(),bytes.end());
+            else out.append(bytes);
+            if(available!=n)bad();
+            r.p+=8*n;
+        }
         else if(type==1){Tree lit(fixedLit()),dist(std::vector<unsigned>(32,5));decodeBlock(r,lit,dist,out,expected,window);}
         else if(type==2)dynamicBlock(r,out,expected,window);
         else bad();
@@ -339,13 +378,18 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
         std::size_t size()const{return count;}
         std::uint8_t operator[](std::size_t pos)const{return window[pos&32767];}
         void flush(){
-            // At most 4096 bytes between reductions keeps both sums in uint32.
-            for(std::size_t start=0;start<line.size();start+=4096){
-                auto end=std::min(line.size(),start+4096);
-                for(auto i=start;i<end;++i){a+=line[i];b+=a;}
-                a%=65521;b%=65521;
-            }
+            update_adler(line,a,b);
             emit(line);
+        }
+        void append(View bytes){
+            while(!bytes.empty()){
+                auto pos=count&32767;
+                auto n=std::min({bytes.size(),line.size()-x,window.size()-pos});
+                std::copy_n(bytes.data(),n,window.data()+pos);
+                std::copy_n(bytes.data(),n,line.data()+x);
+                count+=n;x+=n;bytes=bytes.subspan(n);
+                if(x==line.size()){x=0;flush();}
+            }
         }
         void push_back(std::uint8_t v){
             window[count++&32767]=v;
