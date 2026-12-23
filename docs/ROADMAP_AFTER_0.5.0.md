@@ -48,6 +48,8 @@ Follow up on Kodak K25, Casio BAY and legacy CAP when verified originals are ava
 
 ## Stage 14 · Specialist formats · 0.6.8
 
+[0.6.8 Stable results, measurements and remaining limits](P5_30_NATIVE_SPECIALIST.md)
+
 - **0.6.6** — Photo CD, FlashPix, PICT, WPG, Rawzor, SIXEL, RLA/RPF, PIC and Targa aliases VDA, ICB and VST.
 - **0.6.7** — DDS, KTX2, Basis, ASTC, PVR, PVRTC2 and proprietary textures.
 - **0.6.8** — DICOM, FITS, CZI, NIfTI, NRRD, MRC, OME-TIFF, SVS and GeoTIFF. Medical viewing remains for visual inspection only. Require real samples and trustworthy format information for obscure profiles.

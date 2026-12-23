@@ -2,6 +2,14 @@
 
 [Development plan after 0.5.0](docs/ROADMAP_AFTER_0.5.0.md) · [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
 
+## 0.6.8 Stable — 2026-12-23
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.6.8) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/6b1d33301ab100c6b900b7fc7c99f0b81450fcff21e9d1a91232d129b22c9828)
+
+View SIXEL, Softimage PIC, Wavefront RLA and more scientific images. Browse 3D ASTC slices and texture levels. Targa detection includes VDA, ICB and VST. Rawzor remains unsupported. Medical previews are for visual inspection only.
+
+[Tests, timings and limits](docs/P5_30_NATIVE_SPECIALIST.md) · [Roadmap](docs/ROADMAP_AFTER_0.5.0.md)
+
 ## 0.6.5 Stable — 2026-12-22
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.6.5) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/de544e494df4bf6e8b8bacaeb13a38ecea9968f3a81a1e1ec19b3ac63afa7f66)
