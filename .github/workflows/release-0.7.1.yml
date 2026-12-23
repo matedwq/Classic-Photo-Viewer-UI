@@ -1,0 +1,107 @@
+name: Publish verified Classic Photo Viewer 0.7.1
+on:
+  push:
+    branches: [P5.31_native_performance]
+    paths: ['.github/workflows/release-0.7.1.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: cpv-publish-0-7-1
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'matedwq/Classic-Photo-Viewer-UI' && contains(github.event.head_commit.message, '[publish 0.7.1]')
+    runs-on: windows-2022
+    timeout-minutes: 35
+    env:
+      CPV_SOURCE: release-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout exact SHA-256 revision
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-ExecutionPolicy -List | Format-Table -AutoSize | Out-Host
+          function Invoke-GitChecked { & git @args; if ($LASTEXITCODE -ne 0) { throw "Git failed with exit code $LASTEXITCODE" } }
+          Invoke-GitChecked --version
+          New-Item -ItemType Directory -Path $env:CPV_SOURCE -Force | Out-Null
+          Invoke-GitChecked init --object-format=sha256 $env:CPV_SOURCE
+          Set-Location $env:CPV_SOURCE
+          $format = Invoke-GitChecked rev-parse --show-object-format
+          if ($format -ne 'sha256') { throw 'Expected SHA-256 object format' }
+          $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CPV_TOKEN"))
+          Write-Output "::add-mask::$auth"
+          try {
+            $env:GIT_CONFIG_COUNT = '1'
+            $env:GIT_CONFIG_KEY_0 = 'http.extraheader'
+            $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+            Invoke-GitChecked fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+          } finally {
+            Remove-Item Env:GIT_CONFIG_COUNT,Env:GIT_CONFIG_KEY_0,Env:GIT_CONFIG_VALUE_0,Env:CPV_TOKEN -ErrorAction SilentlyContinue
+            Remove-Variable auth -ErrorAction SilentlyContinue
+          }
+          Invoke-GitChecked checkout --detach FETCH_HEAD
+          $actual = Invoke-GitChecked rev-parse HEAD
+          Write-Output "Expected: $env:GITHUB_SHA"
+          Write-Output "Actual:   $actual"
+          if ($actual -ne $env:GITHUB_SHA) { throw 'Checkout revision mismatch' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: ClassicPhotoViewer-qualified-source
+          run-id: 51284382633
+          github-token: ${{ github.token }}
+          path: ${{ env.CPV_SOURCE }}/qualified
+      - name: Prepare immutable plan and publish only its verified files
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+        working-directory: ${{ env.CPV_SOURCE }}
+        env:
+          CPV_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $params = @{
+            Version = '0.7.1'
+            QualifiedRun = '51284382633'
+            QualifiedRevision = '11589a202f94860f2b7f00fb038ba70565db84f3421a3b1faaa3f8b2596d6141'
+            PreviousMain = '6b1d33301ab100c6b900b7fc7c99f0b81450fcff21e9d1a91232d129b22c9828'
+            ExpectedSourceManifestSHA256 = '71ec2100f48ef8a745d1cb58d9e8740e6dbff6f25824b07033ae602cafd9765f'
+            ExpectedExeSHA256 = '7b5fb3c96b8509ab652929572ce3d066f5bf69485cadadab83749532ef417f9c'
+            ExpectedSetupSHA256 = 'cb169df9c9d38e63f848b4f44dd6a6df7ef18b87096583a0e87f619732f6ae67'
+            ExpectedThumbnailSHA256 = '5db2518f04645cfa189d6ae7a91e0c596819bdde65e212ad61ca0523b4e3997e'
+            ArtifactDirectory = (Resolve-Path .\qualified).Path
+          }
+          $result = Join-Path $env:GITHUB_WORKSPACE 'publish-stable-result.json'
+          $plan = Join-Path (Get-Location).Path 'verified-plan.json'
+          & .\tests\publish_integration.ps1 @params -PlanOnly
+          Copy-Item -LiteralPath $result -Destination $plan
+          $verified = Get-Content $plan -Raw | ConvertFrom-Json
+          if ($verified.tree -cne '2fcaa9c22f8269775acc0654c73ea5963a99117ac0d144b6a32af3eb49776b06' -or
+              $verified.source_artifact_digest -cne 'sha256:54782395c143e14615ccd63b5c533e607e318d64134a174abc17639c1aa1cd42' -or
+              $verified.source_files -ne 449) { throw 'Pinned release tree or archive mismatch' }
+          if ($verified.commit -cne '9bf1b7b37281920ef97c07b464c26cd34e49f0739b614aa2a9e2edd6239dc966') { throw 'Release commit differs from the independent audit' }
+          $expectedFiles = @{
+            'ClassicPhotoViewerSetup.exe' = 'cb169df9c9d38e63f848b4f44dd6a6df7ef18b87096583a0e87f619732f6ae67'
+            'ClassicPhotoViewer-0.7.1-windows-x64.exe' = '7b5fb3c96b8509ab652929572ce3d066f5bf69485cadadab83749532ef417f9c'
+            'ClassicPhotoThumbnail-0.7.1-windows-x64.dll' = '5db2518f04645cfa189d6ae7a91e0c596819bdde65e212ad61ca0523b4e3997e'
+            'ClassicPhotoViewer-0.7.1-source.zip' = '96e053237aeec0618944aaf89f3552e3e38d720a603a2a9e9c9be7e81a5547ef'
+            'SHA256SUMS.txt' = '610fc80f82b28eaad2ade9190767c6105a2dedc6afdb40ad955715a01bb4f5bb'
+          }
+          if ($verified.assets.Count -ne $expectedFiles.Count) { throw 'Unexpected release inventory' }
+          foreach ($item in $verified.assets) {
+            if ($expectedFiles[$item.name] -cne $item.sha256) { throw "Unexpected file digest for $($item.name)" }
+          }
+          Write-Output "Verified production tree $($verified.tree), commit $($verified.commit)"
+          & .\tests\publish_integration.ps1 @params -ExpectedPlanPath $plan
+          $published = Get-Content $result -Raw | ConvertFrom-Json
+          if ($published.status -notin @('PUBLISHED','PUBLISHED_VERIFIED')) { throw 'Release incomplete' }
+          $published.assets | Format-Table -AutoSize | Out-Host
+          Write-Output $published.release_url
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: CPV-0.7.1-publication-${{ github.run_attempt }}
+          path: |
+            ${{ env.CPV_SOURCE }}/verified-plan.json
+            publish-stable-result.json
+          if-no-files-found: warn
