@@ -1,7 +1,7 @@
-name: Calibrate CPV-1 against the previous stable codec
+name: Calibrate CPV-2 against the previous stable codec
 on:
   push:
-    branches: [P5.32_native_benchmark]
+    branches: [P5.33_autonomous_benchmark]
     paths: [.github/workflows/benchmark-reference.yml]
 permissions:
   contents: read
@@ -12,7 +12,7 @@ env:
   CPV_SOURCE: camera-${{ github.run_id }}-${{ github.run_attempt }}
 jobs:
   windows:
-    if: contains(github.event.head_commit.message, '[calibrate CPV-1]')
+    if: contains(github.event.head_commit.message, '[calibrate CPV-2]')
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -102,5 +102,5 @@ jobs:
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         & $env:CPV_CMAKE --build build --config Release --parallel --target benchmark_reference
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        & .\build\Release\benchmark_reference.exe benchmarks/CPV-1.cpvbench
+        & .\build\Release\benchmark_reference.exe
         exit $LASTEXITCODE

@@ -1,30 +1,15 @@
 // Standalone offline calibration. Never auto-tune a score to the user's PC.
-#include "benchmark_data.hpp"
+#include "benchmark_encode.hpp"
 #include "benchmark_decode.hpp"
-#include "benchmark_scene.hpp"
-#include "checksums.hpp"
-#include <fstream>
 #include <iostream>
 using namespace cpv::bench;
-int main(int argc,char** argv)try{
-    if(argc!=2)return 2;
-    std::ifstream file(argv[1],std::ios::binary);
-    Bytes raw(std::istreambuf_iterator<char>(file),{});
-    cpv::ChecksumStream sums;
-    sums.update(raw);
-    if(sums.digest().sha256!=pack_sha)return 3;
-    View rest=raw;
+int main()try{
     for(unsigned i=0;i<cases.size();++i){
         auto& c=cases[i];
-        Bytes generated;
-        View input;
-        if(i<sizes.size()){
-            input=rest.first(sizes[i]);
-            rest=rest.subspan(sizes[i]);
-        }else{
-            generated=bitmap(c.w,c.h);
-            input=generated;
-        }
+        auto input=encode::make(i);
+        detail::Digest stream;
+        stream.observe(input);
+        std::cout<<"CPV_INPUT "<<i<<" "<<input.size()<<" "<<stream.value()<<std::endl;
         for(auto op:{c.frames>1?animation:photo,thumb}){
             if(op==thumb&&!c.thumbnail)continue;
             auto hash=detail::decode(input,c,op,{}).pixels.value();
@@ -38,5 +23,5 @@ int main(int argc,char** argv)try{
             std::cout<<"CPV_REFERENCE "<<i<<" "<<op<<" "<<times[3]<<" "<<hash<<std::endl;
         }
     }
-    return rest.empty()?0:5;
+    return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}
