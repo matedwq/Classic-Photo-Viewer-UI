@@ -63,45 +63,34 @@ The portable suite includes per-pixel comparisons against the original CPV-2 fin
 
 For device measurements record CPU, memory, OS, compiler, thermal and power mode. Run Standard with Auto threads in both Scalar and Auto SIMD modes on the same device. Repeat in reversed order for final device qualification. Record the photo, thumbnail, animation and overall scores with median and p95 wall times. The benchmark measures decoding throughput. File system access, shell caches and time to first paint need separate end-to-end measurements.
 
-## Evidence from the port branch
+## Qualification of the 0.7.7 ARM64 release
 
-The product source snapshot for the candidates is [0f32a70](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/0f32a70b0660). Later CI-only changes separate console and GUI report directories. The [three source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51375631111) include their SHA-256 checksums. Unpacked packages contain one target profile and one CPU implementation each.
+The [ARM64 production sources](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/0ba11cc51d332a03f59b8a2d52a871606ae79b0a21098bfc29d05e7880d70391/arm64) derive from the [tested C++ revision](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/16faf1729aa49aa367d8d97426847dba28aaeb329e4b06df856b2851f2f65e62). The root x64 project and tag remain at `bd74e52`. Separate ARM64 source archives omit the other platform's front end. [Windows source build](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51393086811) · [Mac source build](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51394759011).
 
-The [portable Release suite](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51375788229) passed 161 of 161 tests on x86-64 Linux and 161 of 161 on AArch64 Linux. The Linux ARM64 [CPV-2 run](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51375630003/artifacts/17681395828) used four logical CPUs with Auto threads, five measured samples per task and a separate scalar run. The CPU model was unavailable. These are single-host measurements.
+| Release suite | Passed / registered | Environment |
+| --- | ---: | --- |
+| [Windows ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51392526493/job/158790596507) | 167 / 167 | Windows 11 ARM64 |
+| [Windows x64](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51392526493/job/158790596105) | 167 / 167 | Regression on the development tree |
+| [macOS 15](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51396389615) | 162 / 162 | Apple M1 virtual machine, isolated Mac source build and development suite |
+| [macOS 26](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51396310116) | 162 / 162 | Apple M1 virtual machine, exact release archive and development suite |
+| [Linux ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51392181060/job/158789399717) | 161 / 161 | Portable suite |
+| [Linux x64](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51392181060/job/158789399386) | 161 / 161 | Portable suite |
 
-| CPV-2 Standard | Scalar | Auto with NEON |
-|---|---:|---:|
-| Photo | 11,751 | 15,510 |
-| Thumbnail | 13,398 | 16,270 |
-| Animation | 9,239 | 13,208 |
-| Overall | 11,623 | 15,336 |
+There were 980 successful test executions across the six configurations. Several suites exercise the same application logic. The additional [Windows integration job](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51392181011) checked the executable machine types, setup, thumbnail COM server, updater, benchmark UI and report export. The Mac tests checked the AppKit event loop, four orientations, visible detail, rotated TIFF pixels, a 6016 × 3384 viewport, CPV-2, thumbnail output and the signed Quick Look provider.
 
-The 12 MP JPEG median was 84.18 ms in Scalar and 62.42 ms in Auto. The 12 MP PNG to 256 px thumbnail took 167.35 ms and 69.04 ms respectively. The GIF thumbnail was effectively unchanged at 3.23 ms and 3.22 ms. A single overall score cannot predict every format or device.
+A direct invocation of the sandboxed extension initially failed to read a source file outside its bundle. The check now supplies the same SVG within a test copy signed with the release entitlements. The provider returned a Quick Look reply. This exercises the callback independently of Finder's provider selection and file access grant. The unmodified archive was checked separately by SHA-256, strict code signature verification and viewer launch. It is ad hoc signed, without Developer ID or notarization. The Mac release archive SHA-256 is `3751ee66306f05a7c180cf22fa376be7021226f4e7a7cea36be727d75a5f2c91`.
 
-### Windows ARM64 measurements
+### CPV-2 Standard
 
-The [Windows ARM64 package and reports](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51381182267/artifacts/17684946324) were checked on a four-logical-processor Microsoft Cobalt 100. All five PE headers reported machine 0xAA64. Both CPV-2 console runs completed and validated the expected pixels. The [Windows jobs](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51381182267) passed all 17 selected tests on each architecture, including installer, updater and thumbnail COM tests. The interactive probe passed report exports, comparison, cancellation, benchmark launch from the menu and F9, invalid JSON and window close during Extended. The ARM64 setup SHA-256 is `b035b68cb241059a57c84715930e45824954449df089e137b734a2e8a1d916a7`.
+Each pair used Auto (Viewer) threads on the same runner, automatic SIMD first, then scalar. Each run verified the pinned results for all 28 workloads. Values below are rounded to the nearest point. Higher scores mean higher throughput.
 
-| Windows 11 ARM64 | Scalar | Auto with NEON |
-|---|---:|---:|
-| Photo | 7,766 | 11,273 |
-| Thumbnail | 8,579 | 10,043 |
-| Animation | 5,835 | 8,665 |
-| Overall | 7,622 | 10,854 |
-| JPEG 12 MP median | 166.03 ms | 76.17 ms |
-| JPEG 24 MP progressive median | 323.08 ms | 177.44 ms |
-| PNG 12 MP median | 188.31 ms | 78.07 ms |
-| PNG thumbnail 256 px median | 218.92 ms | 107.26 ms |
-| GIF thumbnail 256 px median | 5.78 ms | 5.71 ms |
+| Machine | Scalar overall | Auto overall | Change | Scalar thumbnails | Auto thumbnails |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Cobalt 100, Windows 11](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51392181011/job/158789400396) | 7,619 | 10,934 | +43.5% | 8,560 | 10,033 |
+| [M1 VM, macOS 15](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51396389615/job/158814925157) | 12,545 | 15,457 | +23.2% | 13,392 | 14,671 |
+| [M1 VM, macOS 26, first pair](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51397938092/job/158809376862) | 10,912 | 10,329 | −5.3% | 11,053 | 12,865 |
+| [M1 VM, macOS 26, second pair](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51396310116/job/158814884322) | 9,258 | 12,060 | +30.3% | 10,648 | 11,609 |
 
-These data compare explicit SIMD dispatch with the scalar setting on the same ARM64 machine. They cannot establish the speed advantage over x64 emulation on Snapdragon or over another device. Individual GIF results were flat or slightly slower.
+The two macOS 26 runners varied substantially. The first pair took 7.82 s and 3.94 s for the excluded preparation step. JPEG 12 MP took 144.42 ms in Auto and 85.52 ms in Scalar on that runner. The second runner recorded 71.68 ms and 111.37 ms respectively. Individual formats can regress even when a category improves. These virtual machine results cannot establish a guaranteed speedup or an energy budget on physical devices.
 
-### macOS build checks
-
-The [Xcode cross-build](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51375630014/artifacts/17682083392) produced a single-architecture arm64 app and Quick Look executable. Both Mach-O headers reported CPU type 0x0100000c. Both property lists passed validation, the main bundle declares 208 filename extensions, and the deployment target is macOS 15. The local signature passed deep strict verification. The app uses only macOS frameworks and system runtime libraries. The SHA-256 of the inner ClassicPhotoViewer-0.7.7-macos-arm64.zip is `3165f6bae92db56a1aead3c11b28909ac126049855f4523ba370438b3045710e`.
-
-### Candidate status
-
-The [final Windows verification](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51381182267) and [repeat portable regression](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51381182754) passed. The original main branch and 0.7.7 release are unchanged. GitHub Actions downloads are temporary development artifacts and require a signed-in GitHub session.
-
-The final package has yet to run on M-series hardware. GitHub cancelled the [macOS 26 native job](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51375630014) and both [macOS 15 package verification attempts](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51383107174) after queue timeouts caused by unavailable hosted ARM64 capacity. This leaves native AppKit launch, CPV-2 scores on Apple silicon, Finder extension selection, display color and HDR, power measurements and physical-device timing open. The Mac app currently offers local file viewing, navigation, basic inspection and benchmark controls. Hardware qualification and full parity with Windows remain open. No stable port release has been published.
+Physical display HDR and P3 output, energy use, Finder registration on a clean machine and model-specific timings on Snapdragon, NVIDIA and newer Apple silicon remain unverified.
