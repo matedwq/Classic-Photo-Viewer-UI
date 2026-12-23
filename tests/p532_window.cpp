@@ -111,6 +111,62 @@ struct App {
         require(printed&&out.good(),"Capture failed");
     }
 };
+// Only look for a common file dialog owned by this viewer on the test desktop.
+// Use the file name edit and Windows' default action just as a user would.
+void choose(App& a,int id,const fs::path& path){
+    require(IsWindowEnabled(a.item(id)),"File command disabled");
+    PostMessageW(a.dialog,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(a.item(id)));
+    HWND picker{},edit{};
+    until([&]{
+        picker=GetWindow(a.dialog,GW_ENABLEDPOPUP);
+        if(!picker||picker==a.dialog)picker=GetLastActivePopup(a.main);
+        if(picker==a.main||picker==a.dialog||!picker||!IsWindowVisible(picker))return false;
+        DWORD pid=0;
+        GetWindowThreadProcessId(picker,&pid);
+        if(pid!=a.pi.dwProcessId)return false;
+        edit=nullptr;
+        EnumChildWindows(picker,[](HWND w,LPARAM data)->BOOL{
+            if(!IsWindowVisible(w)||!IsWindowEnabled(w))return TRUE;
+            wchar_t name[64]{};
+            GetClassNameW(w,name,64);
+            if(lstrcmpiW(name,L"Edit")!=0)return TRUE;
+            // edt1 or the edit embedded in cmb13, not the address bar.
+            bool filename=GetDlgCtrlID(w)==0x480;
+            for(auto ancestor=GetParent(w);ancestor&&GetWindowLongPtrW(ancestor,GWL_STYLE)&WS_CHILD;ancestor=GetParent(ancestor))
+                filename|=GetDlgCtrlID(ancestor)==0x47c;
+            if(!filename)return TRUE;
+            *reinterpret_cast<HWND*>(data)=w;
+            return FALSE;
+        },reinterpret_cast<LPARAM>(&edit));
+        return edit&&GetDlgItem(picker,IDOK);
+    },"File name edit unavailable");
+    const auto full=fs::absolute(path);
+    DWORD_PTR result=0;
+    require(SendMessageTimeoutW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(full.c_str()),
+        SMTO_BLOCK|SMTO_ABORTIFHUNG,10000,&result)&&result,"Failed to set filename");
+    until([&]{return IsWindowEnabled(GetDlgItem(picker,IDOK));},"File dialog OK disabled");
+    PostMessageW(GetDlgItem(picker,IDOK),BM_CLICK,0,0);
+    until([&]{return !IsWindow(picker)&&IsWindowEnabled(a.dialog);},"File dialog stayed open");
+    a.idle();
+}
+void reports(App& a){
+    for(auto file:{"standard.json","standard.txt","standard.csv"}){
+        require(!fs::exists(file),"Report already exists");
+        choose(a,ID_BENCH_SAVE,file);
+        require(fs::is_regular_file(file)&&fs::file_size(file)>1024,"Missing report");
+        std::ifstream stream(file,std::ios::binary);
+        std::string s(std::istreambuf_iterator<char>(stream),{});
+        require(s.find("MPix/s")!=s.npos&&s.find("FPS")!=s.npos&&s.find("thumb/s")!=s.npos,"Missing rates");
+    }
+    choose(a,ID_BENCH_COMPARE,"standard.json");
+    require(a.text(ID_BENCH_STATUS).starts_with(L"Previous: "),"Compare failed");
+    std::ofstream("incomplete.json")<<"{\"schema\":1,";
+    choose(a,ID_BENCH_COMPARE,"incomplete.json");
+    require(a.text(ID_BENCH_STATUS).starts_with(L"Choose a completed"),"Accepted broken JSON");
+    choose(a,ID_BENCH_LOAD,"benchmarks/CPV-1.cpvbench");
+    until([&]{return a.text(ID_BENCH_STATUS).find(L"loaded for this session")!=std::wstring::npos;},"Offline data load");
+    std::cout<<"File dialogs, offline pack, three report formats, comparison and invalid JSON PASS\n";
+}
 int wmain(int argc,wchar_t** argv)try{
     require(argc==2,"Viewer path required");
     App a;
@@ -139,6 +195,7 @@ int wmain(int argc,wchar_t** argv)try{
     require(a.send(ID_BENCH_LIST,LVM_GETITEMCOUNT)==28&&IsWindowEnabled(a.item(ID_BENCH_COMPARE)),"Standard did not complete");
     std::wcout<<a.text(ID_BENCH_SCORE)<<std::endl;
     a.screenshot(L"benchmark.bmp");
+    reports(a);
     a.select(ID_BENCH_MODE,1);
     a.click(ID_BENCH_RUN);
     PostMessageW(a.dialog,WM_CLOSE,0,0);
