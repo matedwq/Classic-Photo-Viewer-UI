@@ -1,1 +1,1 @@
-set(CPV_BUILD_LABEL "macOS (Apple silicon)")
+set(CPV_BUILD_LABEL "macOS Apple silicon (arm64)")

@@ -25,7 +25,7 @@ int main(int argc,char** argv)try{
         rejected([&]{run(invalid);});
     }
     Report ref;
-    ref.complete=true;ref.machine=system_info();ref.version="0.7.7";
+    ref.complete=true;ref.machine=system_info();ref.version="0.8.0";
     for(auto op:{photo,thumb,animation})for(unsigned i=0;i<cases.size();++i){
         const auto& c=cases[i];
         if(op==thumb?!c.thumbnail:(op==photo)!=(c.frames==1))continue;

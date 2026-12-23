@@ -1,8 +1,6 @@
 #pragma once
 #include "thumbnail_core.hpp"
-#ifdef CPV_ARM64
-#include "arch/arm64/thumbnail_sums.hpp"
-#endif
+#include "row_sums.hpp"
 #include <algorithm>
 #include <array>
 #include <numeric>
@@ -61,9 +59,7 @@ public:
             };
             constexpr unsigned channels=Alpha?4:3;
             unsigned x=col.first+1;
-#ifdef CPV_ARM64
             x=pixel_ops::accumulate_row<Step,Alpha>(bytes.data(),x,col.last,line);
-#endif
             for(;x<col.last;++x)add(x,1);
             for(unsigned k=0;k<channels;++k)line[k]*=out.width;
             add(col.first,col.left);

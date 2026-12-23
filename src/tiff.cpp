@@ -1,6 +1,7 @@
 #include "read_number.hpp"
 #include <cstring>
 #include "tiff.hpp"
+#include "flat_raster.hpp"
 #include "webp_alpha.hpp"
 #include "heif_parallel.hpp"
 #include "tiff_packbits.hpp"
@@ -583,7 +584,18 @@ Image Directory::render(TiffRegion region,double* range,bool survey) const {
     if(!ow||!oh||ow>rw||oh>rh)bad();
     const bool shrink=ow!=rw||oh!=rh;
     const auto area=std::uint64_t(rw)*rh,output=std::uint64_t(ow)*oh;
-    if(area>limit||output>(shrink?4194304:limit/4))bad();
+    // Large uncompressed scans with contiguous strips need no strip-sized
+    // temporary. Validate every offset and byte count before starting I/O.
+    if((r.src.contiguousOnly||std::uint64_t(w)*h>64ull*1024*1024)&&output<=4194304&&compression==1&&!tiled&&
+       orientation==1&&planar==1&&format==1&&depth==8&&predictor==1&&fill==1&&
+       !noData&&!survey&&!range&&((photo==2&&spp==3)||(photo==1&&spp==1))){
+        FlatRaster flat{w,h,spp,offsets.front(),rowBytes,false,true};
+        bool contiguous=flat.valid(r.src.length);
+        for(std::size_t i=0;contiguous&&i<blocks;++i)
+            contiguous=offsets[i]==flat.first+i*rowBytes*blockHeight&&counts[i]==blockRows(i)*rowBytes;
+        if(contiguous)return flat_region(r.src,flat,{left,top,rw,rh,ow,oh});
+    }
+    if(r.src.contiguousOnly||area>limit||output>(shrink?4194304:limit/4))bad();
     const bool flipX=orientation==2||orientation==3||orientation==7||orientation==8;
     const bool flipY=orientation==3||orientation==4||orientation==6||orientation==7;
     const unsigned sw=transpose?rh:rw,sh=transpose?rw:rh;

@@ -8,7 +8,7 @@ foreach(line IN LISTS formats)
 endforeach()
 list(LENGTH formats n)
 if(NOT n EQUAL 208)
-  message(FATAL_ERROR "Bundle extensions differ from the 0.7.7 file registry: ${n}")
+  message(FATAL_ERROR "Bundle extensions differ from the 0.8.0 file registry: ${n}")
 endif()
 # Only this host-side icon generator runs during cross compilation.
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Viewer.icns"

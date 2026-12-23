@@ -15,12 +15,13 @@ uint8x8_t pack(int32x4_t a,int32x4_t b){
 }
 }
 namespace jpeg_idct {
-Samples neon_kernel(const Block& c,const Basis& a){
+template<int N>
+static Samples project(const Block& c,const Basis& a){
     float64x2_t tmp[8][4];
     const auto zero=vdupq_n_f64(0.);
-    for(int v=0;v<8;++v){
+    for(int v=0;v<N;++v){
         float64x2_t sum[]={zero,zero,zero,zero};
-        for(int u=0;u<8;++u){
+        for(int u=0;u<N;++u){
             auto q=vdupq_n_f64(double(c[8*v+u]));
             for(int j=0;j<4;++j)
                 sum[j]=vaddq_f64(sum[j],vmulq_f64(vld1q_f64(a[u].data()+j*2),q));
@@ -30,7 +31,7 @@ Samples neon_kernel(const Block& c,const Basis& a){
     Samples out{};
     for(int y=0;y<8;++y){
         float64x2_t sum[]={zero,zero,zero,zero};
-        for(int v=0;v<8;++v){
+        for(int v=0;v<N;++v){
             auto q=vdupq_n_f64(a[v][y]);
             for(int j=0;j<4;++j)sum[j]=vaddq_f64(sum[j],vmulq_f64(q,tmp[v][j]));
         }
@@ -38,6 +39,15 @@ Samples neon_kernel(const Block& c,const Basis& a){
         vst1_u8(out.data()+8*y,pack(vcombine_s32(pair(0),pair(1)),vcombine_s32(pair(2),pair(3))));
     }
     return out;
+}
+Samples neon_kernel(const Block& c,const Basis& a){
+    auto high=vdupq_n_u32(0);
+    for(unsigned row=0;row<8;++row){
+        auto p=c.data()+row*8;
+        high=vorrq_u32(high,vreinterpretq_u32_s32(vld1q_s32(p+4)));
+        if(row>=4)high=vorrq_u32(high,vreinterpretq_u32_s32(vld1q_s32(p)));
+    }
+    return vmaxvq_u32(high)==0?project<4>(c,a):project<8>(c,a);
 }
 }
 namespace jpeg_color {

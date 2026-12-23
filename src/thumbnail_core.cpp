@@ -130,11 +130,9 @@ static ThumbnailBitmap resize_thumbnail(const Image& source,std::uint32_t edge,u
                 for(unsigned j=r.first;j<=r.last;++j){
                     auto row=source.pixels.data()+4*(std::size_t(j)*source.width);
                     auto wy=j==r.first?r.left:j==r.last?r.right:th;
-                    unsigned middle[3]{};
+                    unsigned middle[4]{};
                     unsigned x=col.first+1;
-#ifdef CPV_ARM64
                     x=pixel_ops::accumulate_row<4,false>(row,x,col.last,middle);
-#endif
                     for(;x<col.last;++x)
                         for(unsigned c=0;c<3;++c)middle[c]+=row[4*x+c];
                     for(unsigned c=0;c<3;++c){

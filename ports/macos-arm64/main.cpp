@@ -15,6 +15,10 @@
 #include <iostream>
 #include <cmath>
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace cpv::mac {
 namespace z=cpv::zoom_model;
@@ -24,7 +28,7 @@ enum Action:long {Open=1,Previous,Next,ZoomOut,ZoomIn,Fit,Actual,Left,Right,Full
     Properties,Checksums,Diagnostic,About,Run,Cancel,Export,Compare,Bench,Quit,Reveal,Copy};
 struct Frame{
     Picture image;
-    unsigned width{},height{},page{},pages{},delay{};
+    unsigned width{},height{},overviewEdge{},page{},pages{},delay{};
     bool animated{},refinable{},hdr{};
     std::string title;
 };
@@ -43,7 +47,7 @@ struct State{
     Clock::time_point deadline{},refine{};
     struct Patch{Picture pixels;CGRect clip;};
     std::vector<Patch> detail;
-    std::stop_source refinement;
+    std::stop_source refinement,opening;
     id report{},text{},score{},threads{},mode{},isa{},format{},tasks{},saveAs{};
     bool running=false;
     std::stop_source cancel;
@@ -131,6 +135,11 @@ Frame prepare(Media& m){
     Frame f;
     f.width=im.width;f.height=im.height;f.page=m.page;f.pages=m.pages;
     f.refinable=bool(m.vector);
+    if(m.flat){
+        f.width=m.flat->width;f.height=m.flat->height;
+        f.refinable=true;
+    }
+    if(m.preview&&(m.flat||!m.directories.empty()))f.overviewEdge=std::max(im.width,im.height);
     if(m.preview&&!m.directories.empty()){
         const auto& level=m.directories.at(m.page).full;
         f.width=level.width;f.height=level.height;
@@ -166,6 +175,20 @@ void show(Frame next,bool reset){
     status(std::to_string(s.front.width)+" × "+std::to_string(s.front.height)+(s.front.hdr?"    HDR":""));
     invalidate();
 }
+// Advisory read only. Avoid external volumes, placeholders and symlinks.
+void hint_next(const fs::path& p,std::stop_token stop){
+    struct stat st{};
+    struct statfs volume{};
+    if(stop.stop_requested()||lstat(p.c_str(),&st)||!S_ISREG(st.st_mode)||st.st_size<=0||
+       (st.st_flags&SF_DATALESS)||statfs(p.c_str(),&volume)||!(volume.f_flags&MNT_LOCAL))return;
+    int fd=open(p.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
+    if(fd<0)return;
+    if(!stop.stop_requested()){
+        struct radvisory hint{0,int(std::min<off_t>(st.st_size,4<<20))};
+        fcntl(fd,F_RDADVISE,&hint);
+    }
+    close(fd);
+}
 void open_file(fs::path path,int step=0,int pageStep=0){
     if(path.empty())return;
     auto& s=ui();
@@ -175,12 +198,13 @@ void open_file(fs::path path,int step=0,int pageStep=0){
     const auto screen=send<id>(s.window,"screen");
     const bool edr=screen&&send<double>(screen,"maximumPotentialExtendedDynamicRangeColorComponentValue")>1.;
     s.busy=true;s.advancing=false;status("Opening…");++s.revision;s.refinement.request_stop();
-    post(s.worker,[path=std::move(path),step,pageStep,page,edr,ticket,old=s.media]()mutable{
+    s.opening.request_stop();s.opening=std::stop_source{};
+    post(s.worker,[path=std::move(path),step,pageStep,page,edr,ticket,old=s.media,stop=s.opening.get_token()]()mutable{
         try{
-            if(step)path=adjacent(path,step);
+            fs::path following;\n            if(step)path=adjacent(path,step,&following,stop);
             if(ui().request!=ticket)return;
-            auto m=pageStep?old:std::make_shared<Media>(path,edr);
-            if(pageStep)m->select(page);
+            auto m=pageStep?old:std::make_shared<Media>(path,edr,stop);
+            if(pageStep)m->select(page,stop);
             auto next=prepare(*m);
             main_thread([ticket,path,m=std::move(m),next=std::move(next)]()mutable{
                 auto& s=ui();if(ticket!=s.request)return;
@@ -201,6 +225,7 @@ void refine(){
     s.refine=Clock::time_point::max();
     if(!s.media||!s.front.refinable)return;
     Geometry g;
+    if(s.front.overviewEdge&&unsigned(std::max(g.image.right-g.image.left,g.image.bottom-g.image.top))<=s.front.overviewEdge)return;
     auto tiles=regions(g.image,g.w,g.h,s.turns);
     if(tiles.empty())return;
     s.rendering=true;
@@ -393,7 +418,7 @@ void perform(id,SEL,id sender)try{
     case Full:send(s.window,"toggleFullScreen:",id{});break;
     case Pause:s.playing=!s.playing;s.deadline=Clock::now();schedule();break;
     case Properties:case Checksums:case Diagnostic:inspect(action);break;
-    case About:message("Classic Photo Viewer UI","0.7.7 · macOS arm64 · Apple silicon\nCPV-2 · Native C++23");break;
+    case About:message("Classic Photo Viewer UI","0.8.0 · macOS Apple silicon (arm64)\nCPV-2 · Native C++23");break;
     case Bench:benchmark();break;
     case Run:run_bench();break;
     case Cancel:s.cancel.request_stop();break;
@@ -580,7 +605,8 @@ int main(int argc,char** argv)try{
                     CFRunLoopRunInMode(kCFRunLoopDefaultMode,.01,true);
                 if(s.detail.empty())return 4;
                 Geometry g;
-                auto tiles=regions(g.image,g.w,g.h,s.turns);
+                if(s.front.overviewEdge&&unsigned(std::max(g.image.right-g.image.left,g.image.bottom-g.image.top))<=s.front.overviewEdge)return;
+    auto tiles=regions(g.image,g.w,g.h,s.turns);
                 if(tiles.size()!=s.detail.size())return 5;
                 for(size_t i=0;i<tiles.size();++i){
                     auto p=s.detail[i].pixels.get();

@@ -1,6 +1,6 @@
 #include "viewer_playback.hpp"
 #include "scene.hpp"
-#include "viewport.hpp"
+#include "raster_detail.hpp"
 #include "scientific_pair.hpp"
 #include "pixel_ops.hpp"
 #include "avif_playback.hpp"
@@ -95,6 +95,7 @@ void resetDetail() {
 struct TiffDocument {
     cpv::viewport::PageHistory history;
     std::vector<cpv::TiffPage> pages;
+    std::optional<cpv::FlatRaster> flat;
     std::unique_ptr<cpv::ScenePlayback> book;
     std::size_t count() const { return book ? book->pages() : pages.size(); }
     std::size_t index{};
@@ -723,6 +724,21 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
         TiffDocument nextDocument;
         HdrState nextHdr;
         const auto extension=std::filesystem::path(absolutePath).extension().wstring();
+        for(auto ext:{L".bmp",L".ppm",L".pgm",L".pnm"}){
+            if(_wcsicmp(extension.c_str(),ext)!=0)continue;
+            TiffFile file(absolutePath);
+            if(file.snapshot.size>16ull*1024*1024){
+                auto flat=cpv::flat_probe(file.input());
+                if(flat&&(flat->large()||file.snapshot.size>cpv::image_input_limit)){
+                    next=cpv::flat_region(file.input(),*flat,flat->overview(4096));
+                    file.verify(absolutePath,file.snapshot);
+                    nextSnapshot=file.snapshot;
+                    nextDocument.flat=flat;
+                    nextDocument.width=flat->width;nextDocument.height=flat->height;
+                }
+            }
+            break;
+        }
         for(auto ext:{L".tif",L".tiff",L".btf",L".tf8",L".bigtiff",L".svs",L".lsm",L".geotiff",L".geotif"}){
             if(_wcsicmp(extension.c_str(),ext)!=0)continue;
             TiffFile file(absolutePath);

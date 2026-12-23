@@ -17,6 +17,7 @@
 #include "thumbnail_avif.hpp"
 #include "jpeg.hpp"
 #include "tiff.hpp"
+#include "flat_raster.hpp"
 #include "png.hpp"
 #include "apng.hpp"
 #include "gif_playback.hpp"
@@ -320,6 +321,17 @@ DecodedThumbnail tiff_image(TiffInput input,unsigned edge,const ThumbnailLimits&
     ThumbnailDecodeInfo info;
     info.format="TIFF";info.source_width=main.width;info.source_height=main.height;
     auto level=tiff_level(page,edge);
+    if(input.contiguousOnly){
+        const auto axis=std::max(main.width,main.height);
+        if(!axis||axis>65536||U(main.width)*main.height>(1ull<<30))budget("Large TIFF dimensions");
+        auto scale=[&](unsigned n){return unsigned(std::max<U>(1,(U(n)*edge+axis/2)/axis));};
+        const auto tw=scale(main.width),th=scale(main.height);
+        auto im=decode_tiff_region(input,main.offset,{0,0,main.width,main.height,tw,th,true});
+        cancel.check();
+        info.path="streamed-tiff";info.decoded_width=tw;info.decoded_height=th;
+        info.admitted_work_pixels=U(main.width)*main.height;
+        return {{tw,th,std::move(im.pixels),false},info};
+    }
     if(level.offset==main.offset||limits.jpeg_coded_pixels!=ThumbnailLimits{}.jpeg_coded_pixels)
         (void)geometry(main.width,main.height,limits.jpeg_coded_pixels,limits);
     for(;;){
@@ -1135,6 +1147,22 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
         try{
             Source::read(&src,0,b);
             signature=b;
+            if(limits.large_flat_stream&&limits.decode_work_pixels==ThumbnailLimits{}.decode_work_pixels&&
+               limits.resize_taps==ThumbnailLimits{}.resize_taps&&length>16ull*1024*1024&&
+               (starts(b,{'B','M'})||starts(b,{'P','5'})||starts(b,{'P','6'}))){
+                TiffInput input{length,&src,Source::read};
+                if(auto f=flat_probe(input);f&&(f->large()||length>limits.input_bytes)){
+                    src.remaining=f->stride*f->height;
+                    auto image=flat_region(input,*f,f->overview(std::min(edge,limits.output_edge)));
+                    cancel.check();
+                    ThumbnailDecodeInfo info;
+                    info.format=f->rgb?"PNM":"BMP";info.path="streamed-raster";
+                    info.source_width=f->width;info.source_height=f->height;
+                    info.decoded_width=image.width;info.decoded_height=image.height;
+                    info.admitted_work_pixels=U(f->width)*f->height;
+                    return {{image.width,image.height,std::move(image.pixels),false},info};
+                }
+            }
             if(starts(b,{'B','M'})&&length<=limits.input_bytes&&limits.frames&&limits.frames<=4096&&
                limits.indexed_frames&&limits.indexed_frames<=4096&&limits.decode_work_pixels&&
                limits.decode_work_pixels<=256ull*1024*1024){
@@ -1244,7 +1272,20 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
                 return std::move(*result);
             if(((starts(b,{'I','I',42,0})&&!has_cr2_signature(b))||starts(b,{'I','I',43,0})||
                 starts(b,{'M','M',0,42})||starts(b,{'M','M',0,43}))&&camera_signature(b).empty()){
-                return tiff_image({length,&src,Source::read},std::min(edge,limits.output_edge),limits,cancel);
+                TiffInput in{length,&src,Source::read};
+                const auto size=std::min(edge,limits.output_edge);
+                try{return tiff_image(in,size,limits,cancel);}
+                catch(const std::runtime_error&){
+                    cancel.check();
+                    if(!limits.large_flat_stream||length<=limits.input_bytes||
+                       limits.decode_work_pixels!=ThumbnailLimits{}.decode_work_pixels||
+                       limits.resize_taps!=ThumbnailLimits{}.resize_taps)throw;
+                    // No extension of the compressed-codec budget. Only a
+                    // verified contiguous 8-bit raster may exceed 64 MiB.
+                    src.remaining=(3ull<<30)+limits.input_bytes;
+                    in.contiguousOnly=true;
+                    return tiff_image(in,size,limits,cancel);
+                }
             }
         }catch(const std::runtime_error&){cancel.check();}
     }

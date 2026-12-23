@@ -48,7 +48,7 @@ void check_regions(){
             throw std::runtime_error("Cancelled tile returned");
         }
     }
-    std::cout<<"Verified Retina coverage, rotated TIFF pixels and cancellation\\n";
+    std::cout<<"Verified Retina coverage, rotated TIFF pixels and cancellation\n";
 }
 int main()try{
     check_regions();
