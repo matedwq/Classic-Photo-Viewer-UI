@@ -1215,7 +1215,10 @@ ExtraImageInfo texture_thumbnail(TextureStream source, unsigned edge, Image &ima
     return o.info;
 }
 bool alternative_raster(B b) noexcept {
-    return jls::signature(b)||legacy::boxed(b);
+    // Recognizable DEC control strings can go straight to the checked
+    // decoder instead of repeating its complete geometry pass in extra_info.
+    return is(b,"\033P")||(b.size()>=2&&b[0]==144&&(b[1]==113||(b[1]>=48&&b[1]<=59)))||
+        jls::signature(b)||legacy::boxed(b);
 }
 ExtraImageInfo extra_info(B b) {
     Output o{{}, {}, false, 0};

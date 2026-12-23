@@ -60,6 +60,16 @@ void stage14_checks() {
     const V red{0,0,255,255,0,0,255,255};
     expect(text("\033Pq\"1;1;2;1#4;2;100;0;0!2@\033\\"),red);
     expect(text("\033P0;1q\"1;1;2;1#1;1;120;50;100@$?#1@\033\\"),red);
+    // Raster extents include blank columns, repetitions and the
+    // highest set bit anywhere in a literal run, even before a '$'.
+    expect(text("\033Pq#2;2;100;0;0!1@@$??\033\\"),red);
+    auto bands=cpv::decode_image(text("\033Pq!2?~?@-??A?\033\\"));
+    if(bands.width!=5||bands.height!=8)throw std::runtime_error("SIXEL run geometry");
+    for(auto run:{"\033Pq!65536@?","\033Pq!65535?@@"}){
+        bool rejected=false;
+        try{(void)cpv::decode_image(text(run));}catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)throw std::runtime_error("SIXEL run exceeded row bound");
+    }
     V pic(104);
     put(pic,0,0x34f68053);
     put(pic,88,0x54434950);
