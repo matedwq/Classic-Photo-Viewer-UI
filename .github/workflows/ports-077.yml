@@ -47,13 +47,13 @@ jobs:
           set -euo pipefail
           targets=(benchmark_tests benchmark_reference pixel_ops_tests jpeg_idct_tests jpeg_color_tests thumbnail_core_tests thumbnail_decode_tests thumbnail_admission_tests thumbnail_jpeg_reduced_tests thumbnail_avif_tests extra_formats_tests diagnostic_tests install_protocol_tests update_core_tests)
           if [[ "$RUNNER_OS" == Windows ]]; then
-            export CL=-MP2
+            CL=-MP4 cmake --build build --config Release --parallel 2 --target cpv_codec
             targets+=(ClassicPhotoViewerSetup ClassicPhotoDiagnostic thumbnail_com_tests install_windows_tests install_setup_fixture update_setup_fixture update_dialog_probe benchmark_window_tests)
           else
             targets+=(port_media_tests)
           fi
           jobs=4
-          if [[ "$RUNNER_OS" == Windows ]]; then jobs=1; fi
+          if [[ "$RUNNER_OS" == Windows ]]; then jobs=2; fi
           cmake --build build --config Release --parallel "$jobs" --target "${targets[@]}"
       - name: Verify native binaries
         if: runner.os == 'Windows'
