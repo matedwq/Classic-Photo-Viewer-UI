@@ -115,6 +115,7 @@ struct App {
 // Use the file name edit and Windows' default action just as a user would.
 void choose(App& a,int id,const fs::path& path){
     require(IsWindowEnabled(a.item(id)),"File command disabled");
+    const auto before=a.text(ID_BENCH_STATUS);
     PostMessageW(a.dialog,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(a.item(id)));
     struct Search {
         HWND dialog,main,picker{},edit{},fallback{};
@@ -175,6 +176,14 @@ void choose(App& a,int id,const fs::path& path){
     until([&]{return IsWindowEnabled(GetDlgItem(picker,IDOK));},"File dialog OK disabled");
     PostMessageW(GetDlgItem(picker,IDOK),BM_CLICK,0,0);
     until([&]{return !IsWindow(picker)&&IsWindowEnabled(a.dialog);},"File dialog stayed open");
+    // The system re-enables the owner before the file API returns to the
+    // handler. Wait for its postcondition, not the already-enabled Run button.
+    if(id==ID_BENCH_SAVE){
+        until([&]{return fs::is_regular_file(full)&&a.text(ID_BENCH_STATUS)==L"Report saved.";},
+              "Report was not published");
+    }else{
+        until([&]{return a.text(ID_BENCH_STATUS)!=before;},"Comparison did not finish");
+    }
     a.idle();
 }
 void reports(App& a){
