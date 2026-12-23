@@ -13,6 +13,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <psapi.h>
 #endif
 namespace cpv::bench::detail {
 inline double now(){
@@ -59,12 +60,26 @@ struct Digest {
     }
     std::uint64_t value()const{return a^(b*0x165667b19e3779f9ULL);}
 };
+inline std::uint64_t memory(bool peak){
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS counters{sizeof(PROCESS_MEMORY_COUNTERS)};
+    if(!GetProcessMemoryInfo(GetCurrentProcess(),&counters,sizeof(counters)))return 0;
+    return peak?counters.PeakWorkingSetSize:counters.WorkingSetSize;
+#else
+    (void)peak;
+    return 0;
+#endif
+}
 struct Trial {
+    std::uint64_t resident{};
+    double began{};
+    void sample(){resident=std::max(resident,memory(false));}
     double ms{};
     Digest pixels;
     void observe(const Case& c,const Image& im){
         if(im.width!=c.w||im.height!=c.h||im.pixels.size()!=4ull*c.w*c.h)
             throw std::runtime_error("Unexpected image dimensions or preview");
+        sample();
         pixels.observe(im.pixels);
     }
     template<class Player> void play(const Case& c,Player p,double start,std::stop_token stop){
@@ -83,7 +98,7 @@ struct Trial {
 inline Trial decode(View data,const Case& c,Task task,std::stop_token stop){
     Trial t;
     check(stop);
-    const auto start=now();
+    const auto start=t.began=now();
     if(task==thumb){
         Input in;in.data=data;
         auto result=decode_thumbnail_stream(in,256);
@@ -92,6 +107,7 @@ inline Trial decode(View data,const Case& c,Task task,std::stop_token stop){
         const auto size=thumbnail_size(c.w,c.h,256);
         if(im.width!=size.width||im.height!=size.height||im.pixels.size()!=4ull*im.width*im.height)
             throw std::runtime_error("Thumbnail dimensions");
+        t.sample();
         t.pixels.observe(im.pixels);
     }else if(task==photo){
         auto im=decode_image(data);

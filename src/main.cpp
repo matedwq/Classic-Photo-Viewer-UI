@@ -63,11 +63,13 @@ int checkViewerWindowIcons(HWND);
 #include "professional.hpp"
 #include "hdr_window.hpp"
 
+namespace cpv::bench {bool show(HWND owner);}
+
 namespace {
 constexpr wchar_t app[] = L"Classic Photo Viewer UI";
-constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112, CmdZoomMenu=113, CmdToggleFit=114, About=115, CmdChecksums=116, CmdProperties=117, Update=118;
+constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112, CmdZoomMenu=113, CmdToggleFit=114, About=115, CmdChecksums=116, CmdProperties=117, Update=118, Benchmark=119;
 HACCEL createViewerAccelerators(){
-    ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY,VK_LEFT,Previous},{FVIRTKEY,VK_RIGHT,Next},{FVIRTKEY,VK_ADD,ZoomIn},{FVIRTKEY,VK_SUBTRACT,ZoomOut},{FVIRTKEY,'0',Fit},{FVIRTKEY,'1',Actual},{FVIRTKEY,VK_F5,Slide},{FVIRTKEY,VK_F11,Full},{FVIRTKEY,VK_ESCAPE,CmdExitFullscreen}};
+    ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY,VK_LEFT,Previous},{FVIRTKEY,VK_RIGHT,Next},{FVIRTKEY,VK_ADD,ZoomIn},{FVIRTKEY,VK_SUBTRACT,ZoomOut},{FVIRTKEY,'0',Fit},{FVIRTKEY,'1',Actual},{FVIRTKEY,VK_F5,Slide},{FVIRTKEY,VK_F9,Benchmark},{FVIRTKEY,VK_F11,Full},{FVIRTKEY,VK_ESCAPE,CmdExitFullscreen}};
     return CreateAcceleratorTableW(keys,static_cast<int>(sizeof(keys)/sizeof(keys[0])));
 }
 cpv::Image image;
@@ -1293,7 +1295,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         auto view=CreatePopupMenu();
         AppendMenuW(view,MF_STRING,Fit,L"&Fit to window\t0");AppendMenuW(view,MF_STRING,Actual,L"Actual size\t1");
         AppendMenuW(view,MF_STRING,Full,L"Full screen\tF11");AppendMenuW(view,MF_STRING,Slide,L"Slide show\tF5");
-        AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(view),L"&View");AppendMenuW(menu,MF_STRING,Update,L"&Update");AppendMenuW(menu,MF_STRING,About,L"&About");DrawMenuBar(hwnd);
+        AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(view),L"&View");AppendMenuW(menu,MF_STRING,Benchmark,L"&Benchmark");AppendMenuW(menu,MF_STRING,Update,L"&Update");AppendMenuW(menu,MF_STRING,About,L"&About");DrawMenuBar(hwnd);
         dpi=cpv::ui::dpi_for(hwnd);viewerIcons.apply(hwnd,dpi);
 #ifdef CPV_EMBEDDED_GRAPHICS
         const wchar_t* labels[]={L"Zoom",L"Actual size / Fit",L"Previous",L"Slide show",L"Next",L"Rotate left",L"Rotate right"};
@@ -1443,6 +1445,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         case CmdZoomMenu:toggleZoomPopup(hwnd);return 0;
         case CmdToggleFit:if(image.width){if(zoom>0)resetView();else{zoom=1;pan={};}invalidateView(hwnd);}break;
 #endif
+        case Benchmark:if(!cpv::bench::show(hwnd))MessageBoxW(hwnd,L"Unable to open Benchmark.",app,MB_OK|MB_ICONWARNING);break;
         case Update:if(!cpv::show_update(hwnd,current))MessageBoxW(hwnd,L"Unable to open Update.",app,MB_OK|MB_ICONWARNING);break;
         case About:if(!cpv::show_about(hwnd))MessageBoxW(hwnd,L"Unable to open About.",app,MB_OK|MB_ICONWARNING);break;
         case Open:choose(hwnd);break;
@@ -1558,10 +1561,11 @@ cpv::Image captureClient(HWND hwnd,unsigned mode,std::ostream& log,bool requireS
     return im;
 }
 bool verifyUiContract(HWND hwnd,std::ostream& log){
-    HMENU menu=GetMenu(hwnd);if(!menu||GetMenuItemCount(menu)!=4)return false;
-    wchar_t aboutLabel[32]{},updateLabel[32]{};
-    if(!GetMenuStringW(menu,2,updateLabel,32,MF_BYPOSITION)||std::wstring(updateLabel)!=L"&Update"||GetMenuItemID(menu,2)!=Update)return false;
-    if(!GetMenuStringW(menu,3,aboutLabel,32,MF_BYPOSITION)||std::wstring(aboutLabel)!=L"&About"||GetMenuItemID(menu,3)!=About||!cpv::show_about(hwnd,true))return false;
+    HMENU menu=GetMenu(hwnd);if(!menu||GetMenuItemCount(menu)!=5)return false;
+    wchar_t aboutLabel[32]{},updateLabel[32]{},benchmarkLabel[32]{};
+    if(!GetMenuStringW(menu,2,benchmarkLabel,32,MF_BYPOSITION)||std::wstring(benchmarkLabel)!=L"&Benchmark"||GetMenuItemID(menu,2)!=Benchmark)return false;
+    if(!GetMenuStringW(menu,3,updateLabel,32,MF_BYPOSITION)||std::wstring(updateLabel)!=L"&Update"||GetMenuItemID(menu,3)!=Update)return false;
+    if(!GetMenuStringW(menu,4,aboutLabel,32,MF_BYPOSITION)||std::wstring(aboutLabel)!=L"&About"||GetMenuItemID(menu,4)!=About||!cpv::show_about(hwnd,true))return false;
     log<<"About native dialog: version/author/MIT license/read-only text/application icon, initial OK focus and empty selection PASS\n";
     constexpr const wchar_t* top[]={L"&File",L"&View"};
     constexpr UINT commands[][4]={{Open,0,0,0},{Fit,Actual,Full,Slide}};
@@ -1600,7 +1604,7 @@ bool verifyUiContract(HWND hwnd,std::ostream& log){
     refreshButtons();
     if (!checkTip(1, L"Actual size"))
         return false;
-    log << "UI contract: File/View/Update/About 4/4, allowed menu commands 7/7, toolbar 7/7, English tooltips 8/8 "
+    log << "UI contract: File/View/Benchmark/Update/About 5/5, allowed menu commands 8/8, toolbar 7/7, English tooltips 8/8 "
            "PASS\n";
     return true;
 }

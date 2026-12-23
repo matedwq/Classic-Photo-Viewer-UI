@@ -64,10 +64,12 @@ struct Result {
     unsigned index{};
     Task task{};
     unsigned workers{},samples{};
+    std::uint64_t working_set{};
     double median_ms{},p95_ms{},rate{};
 };
 struct Scores {double photos{},thumbnails{},animations{},overall{};};
 struct Report {
+    std::string version;
     Config config;
     Machine machine;
     std::vector<Result> rows;

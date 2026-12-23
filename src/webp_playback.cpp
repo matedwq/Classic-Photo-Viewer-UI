@@ -1,3 +1,4 @@
+#include "decode_policy.hpp"
 #include "webp_playback.hpp"
 #include <algorithm>
 #include <limits>
@@ -33,9 +34,10 @@ void WebpPlayback::show(std::size_t index){
         next=0;
     }
     const auto range=animation_.ranges.at(next);
-    if(std::uint64_t(range.width)*range.height<=2*1024*1024){
+    if(!decode_policy.serial&&std::uint64_t(range.width)*range.height<=2*1024*1024){
         try{
-            upcoming_=std::async(std::launch::async,[data=animation_.source,range]{
+            upcoming_=std::async(std::launch::async,[data=animation_.source,range,policy=decode_policy]{
+                ScopedDecodePolicy scope(policy);
                 return decode_webp_frame(*data,range);
             });
         }catch(const std::system_error&){ /* Thread unavailable. Decode at presentation. */ }

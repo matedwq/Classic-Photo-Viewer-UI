@@ -1,3 +1,4 @@
+#include "decode_policy.hpp"
 #include "deflate.hpp"
 #include <algorithm>
 #include <emmintrin.h>
@@ -79,7 +80,7 @@ void update_adler(View v,unsigned& a,unsigned& b){
     while(!v.empty()){
         auto chunk=v.first(std::min<std::size_t>(4096,v.size()));
         v=v.subspan(chunk.size());
-        if(chunk.size()>=16){
+        if(!decode_policy.scalar&&chunk.size()>=16){
             const auto zero=_mm_setzero_si128();
             const auto lo=_mm_setr_epi16(16,15,14,13,12,11,10,9);
             const auto hi=_mm_setr_epi16(8,7,6,5,4,3,2,1);

@@ -1,0 +1,144 @@
+#include "benchmark.hpp"
+#include "benchmark_data.hpp"
+#include "json_reader.hpp"
+#include "thumbnail_core.hpp"
+#include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <locale>
+#include <sstream>
+
+namespace cpv::bench {
+namespace {
+std::string fixed(double value,int places=2){
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out<<std::fixed<<std::setprecision(places)<<value;
+    return out.str();
+}
+const char* unit(Task t){return t==photo?"MPix/s":t==thumb?"thumb/s":"FPS";}
+const char* kind(Task t){return t==photo?"Photo":t==thumb?"Thumbnail":"Animation";}
+double number(const json::Json& row,const char* key){
+    auto& text=json::member(row,key,json::Json::Kind::number).text;
+    double n=0;
+    auto end=text.data()+text.size();
+    auto r=std::from_chars(text.data(),end,n);
+    if(r.ec!=std::errc{}||r.ptr!=end||!std::isfinite(n)||n<=0||n>1e10)
+        throw std::runtime_error("Invalid result.");
+    return n;
+}
+const std::string& field(const json::Json& row,const char* name){
+    return json::member(row,name,json::Json::Kind::string).text;
+}
+}
+std::string label(const Result& r){
+    auto& c=cases.at(r.index);
+    return r.task==thumb?std::string(formats[c.format])+" 256 px":c.name;
+}
+std::string performance(const Result& r){
+    auto& c=cases.at(r.index);
+    double mp=r.rate;
+    if(r.task==thumb){
+        auto size=thumbnail_size(c.w,c.h,256);
+        mp*=double(size.width)*size.height/1e6;
+    }else if(r.task==animation)mp*=double(c.w)*c.h/1e6;
+    return mp>=1000?fixed(mp/1000,3)+" GPix/s":fixed(mp,mp<1?3:2)+" MPix/s";
+}
+std::string serialize(const Report& r,Output format){
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out<<std::setprecision(15);
+    auto& m=r.machine;
+    auto& cfg=r.config;
+    auto& s=r.scores;
+    auto mode=modes.at(unsigned(cfg.mode)),cpu=threads.at(unsigned(cfg.execution)),isa=simd.at(unsigned(cfg.isa));
+    const bool as_json=format==Output::json,csv=format==Output::csv;
+    if(as_json){
+        out<<"{\n  \"schema\":1,\"suite\":\"CPV-1\",\"sha256\":\""<<pack_sha
+           <<"\",\"viewer\":"<<std::quoted(r.version)<<",\"complete\":"<<(r.complete?"true":"false")
+           <<",\"passes\":"<<r.passes<<",\n  \"cpu\":"<<std::quoted(m.cpu)<<",\"cores\":"<<m.cores
+           <<",\"logical\":"<<m.logical<<",\"ram_mib\":"<<m.ram_mib<<",\"features\":"<<std::quoted(m.features)
+           <<",\"peak_bytes\":"<<r.peak_bytes<<",\n  \"mode\":\""<<mode<<"\",\"threads\":\""<<cpu
+           <<"\",\"simd\":\""<<isa<<"\",\"minutes\":"<<cfg.minutes<<",\"formats\":"<<cfg.selected
+           <<",\"tasks\":"<<cfg.tasks<<",\n  \"scores\":{\"photo\":"<<s.photos<<",\"thumbnail\":"<<s.thumbnails
+           <<",\"animation\":"<<s.animations<<",\"overall\":"<<s.overall<<"},\n  \"results\":[\n";
+    }else if(csv){
+        out<<"viewer,suite,cpu,cores,logical,ram_mib,features,mode,threads,simd,complete,passes,peak_bytes,photo_score,thumbnail_score,animation_score,overall_score,"
+              "category,test,width,height,frames,workers,samples,median_ms,p95_ms,working_set_bytes,rate,unit,performance\r\n";
+    }else{
+        out<<"Classic Photo Benchmark   CPV-1   Viewer "<<r.version<<"\r\n"<<m.cpu<<"   "<<m.cores<<" cores   "
+           <<m.logical<<" logical   "<<m.ram_mib<<" MiB RAM\r\n"<<m.features<<"\r\n"<<mode<<" / "<<cpu<<" / "<<isa
+           <<"\r\nCompleted passes "<<r.passes<<"   Peak process memory "<<fixed(r.peak_bytes/1048576.)<<" MiB\r\n"
+           <<"Photo "<<fixed(s.photos,0)<<"   Thumbnail "<<fixed(s.thumbnails,0)<<"   Animation "<<fixed(s.animations,0)
+           <<"   Overall "<<fixed(s.overall,0)<<"  (0 = unrated)\r\n\r\n";
+    }
+    for(auto& row:r.rows){
+        auto c=cases.at(row.index);
+        if(as_json){
+            if(&row!=r.rows.data())out<<",\n";
+            out<<"    {\"id\":"<<row.index<<",\"category\":\""<<kind(row.task)<<"\",\"test\":\""<<label(row)
+               <<"\",\"width\":"<<c.w<<",\"height\":"<<c.h<<",\"frames\":"<<c.frames
+               <<",\"workers\":"<<row.workers<<",\"samples\":"<<row.samples<<",\"median_ms\":"<<row.median_ms
+               <<",\"p95_ms\":"<<row.p95_ms<<",\"working_set_bytes\":"<<row.working_set<<",\"rate\":"<<row.rate
+               <<",\"unit\":\""<<unit(row.task)<<"\",\"performance\":\""<<performance(row)<<"\"}";
+        }else if(csv){
+            out<<r.version<<",CPV-1,\""<<m.cpu<<"\","<<m.cores<<','<<m.logical<<','<<m.ram_mib<<','<<m.features
+               <<','<<mode<<','<<cpu<<','<<isa<<','<<r.complete<<','<<r.passes<<','<<r.peak_bytes<<','<<s.photos
+               <<','<<s.thumbnails<<','<<s.animations<<','<<s.overall<<','<<kind(row.task)<<','<<label(row)
+               <<','<<c.w<<','<<c.h<<','<<c.frames<<','<<row.workers<<','<<row.samples<<','<<row.median_ms
+               <<','<<row.p95_ms<<','<<row.working_set<<','<<row.rate<<','<<unit(row.task)<<','<<performance(row)<<"\r\n";
+        }else{
+            out<<kind(row.task)<<" / "<<label(row)<<"   "<<performance(row);
+            if(row.task!=photo)out<<"   "<<fixed(row.rate)<<' '<<unit(row.task);
+            out<<"   median "<<fixed(row.median_ms)<<" ms   p95 "<<fixed(row.p95_ms)<<" ms   "
+               <<fixed(row.working_set/1048576.)<<" MiB   "<<row.workers<<" worker(s)   "<<row.samples<<" samples\r\n";
+        }
+    }
+    if(as_json)out<<"\n  ]\n}\n";
+    return out.str();
+}
+Report read_comparison(std::string_view text,const Report& current)try{
+    using namespace json;
+    auto root=Parser(text,128*1024).parse();
+    auto require=[](bool ok){if(!ok)throw std::runtime_error("Invalid benchmark report.");};
+    require(current.complete&&current.config.mode!=Mode::stress&&integer(root,"schema")==1&&
+        field(root,"suite")=="CPV-1"&&field(root,"sha256")==pack_sha&&member(root,"complete",Json::Kind::boolean).boolean);
+    Report r;
+    r.version=field(root,"viewer");
+    require(!r.version.empty()&&r.version.size()<24&&r.version.find_first_not_of("0123456789.")==std::string::npos);
+    auto& cfg=r.config;
+    auto choice=[&](auto& options,const char* key){
+        auto it=std::ranges::find(options,field(root,key));
+        require(it!=options.end());return unsigned(it-options.begin());
+    };
+    cfg.mode=Mode(choice(modes,"mode"));
+    cfg.execution=Threads(choice(threads,"threads"));
+    cfg.isa=Simd(choice(simd,"simd"));
+    require(cfg.mode==current.config.mode&&integer(root,"formats")==current.config.selected&&
+            integer(root,"tasks")==current.config.tasks);
+    cfg.selected=current.config.selected;cfg.tasks=current.config.tasks;
+    const auto& rows=member(root,"results",Json::Kind::array).array;
+    require(rows.size()==current.rows.size());
+    for(const auto& item:rows){
+        const auto& ref=current.rows.at(r.rows.size());
+        auto c=cases.at(ref.index);
+        require(integer(item,"id")==ref.index&&field(item,"category")==kind(ref.task)&&
+            field(item,"unit")==unit(ref.task)&&integer(item,"width")==c.w&&integer(item,"height")==c.h&&
+            integer(item,"frames")==c.frames);
+        Result row{ref.index,ref.task};
+        row.rate=number(item,"rate");
+        row.median_ms=number(item,"median_ms");
+        row.p95_ms=number(item,"p95_ms");
+        auto workers=integer(item,"workers"),samples=integer(item,"samples");
+        require(row.p95_ms>=row.median_ms&&workers>=1&&workers<=8&&
+                samples==workers*(cfg.mode==Mode::extended?21:5));
+        row.workers=unsigned(workers);row.samples=unsigned(samples);
+        r.rows.push_back(row);
+    }
+    r.complete=true;
+    r.scores=score(r.rows);
+    return r;
+}catch(const std::exception&){
+    throw std::runtime_error("Choose a completed CPV-1 JSON report with the same mode, formats and tests.");
+}
+}

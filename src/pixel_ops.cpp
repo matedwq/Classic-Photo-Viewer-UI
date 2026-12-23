@@ -1,3 +1,4 @@
+#include "decode_policy.hpp"
 #include "pixel_ops.hpp"
 #include <immintrin.h>
 #if defined(_MSC_VER)
@@ -202,7 +203,10 @@ void avx512(const std::uint8_t* s,std::uint8_t* d,std::size_t n,Op op) noexcept{
 }
 const Features& features() noexcept{
     static const auto f=detect();
-    return f;
+    static const auto limited=[](){auto copy=f;copy.avx512=false;return copy;}();
+    static constexpr Features scalar_only{};
+    if(decode_policy.scalar)return scalar_only;
+    return decode_policy.disable512?limited:f;
 }
 #if !defined(_MSC_VER)
 __attribute__((target("bmi2,sse4.1"),noinline))
