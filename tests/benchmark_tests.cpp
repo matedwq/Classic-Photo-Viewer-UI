@@ -15,17 +15,17 @@ template<class F> void rejected(F f){
     throw std::runtime_error("Invalid data accepted");
 }
 int main(int argc,char** argv)try{
-    if(argc<2||(argc>3&&argc!=6))return 2;
-    std::ifstream file(argv[1],std::ios::binary);
-    Bytes pack(std::istreambuf_iterator<char>(file),{});
-    verify_pack(pack);
-    require(pack.size()==pack_size());
-    pack[7]^=17;
-    rejected([&]{verify_pack(pack);});
-    pack[7]^=17;
-    rejected([&]{verify_pack(View(pack).first(pack.size()-1));});
+    if(argc>2&&argc!=5)return 2;
+    Config invalid{};
+    invalid.jobs=2;
+    rejected([&]{run(invalid);});
+    invalid.execution=Threads::multi;
+    for(unsigned n:{1,3,65,128}){
+        invalid.jobs=n;
+        rejected([&]{run(invalid);});
+    }
     Report ref;
-    ref.complete=true;ref.machine=system_info();ref.version="0.7.1";
+    ref.complete=true;ref.machine=system_info();ref.version="0.7.7";
     for(auto op:{photo,thumb,animation})for(unsigned i=0;i<cases.size();++i){
         const auto& c=cases[i];
         if(op==thumb?!c.thumbnail:(op==photo)!=(c.frames==1))continue;
@@ -47,7 +47,23 @@ int main(int argc,char** argv)try{
     require(serialize(ref,Output::csv).find("FPS")!=std::string::npos);
     rejected([&]{read_comparison(text+"!",ref);});
     rejected([&]{read_comparison(text.substr(0,40),ref);});
-    rejected([&]{read_comparison(text.replace(text.find(pack_sha),1,"0"),ref);});
+    for(auto key:{"CPV-2","Auto (Viewer)","\"requested_jobs\":0","\"workers\":1"}){
+        auto other=text;
+        other[other.find(key)+std::string_view(key).size()-1]='x';
+        rejected([&]{read_comparison(other,ref);});
+    }
+    auto incompatible=ref;
+    incompatible.config.execution=Threads::single;
+    rejected([&]{read_comparison(text,incompatible);});
+    incompatible=ref;
+    incompatible.config.execution=Threads::multi;
+    incompatible.config.jobs=2;
+    auto batch=serialize(incompatible,Output::json);
+    incompatible.rows[0].workers=2;
+    rejected([&]{read_comparison(batch,incompatible);});
+    incompatible.rows[0].workers=1;
+    incompatible.config.jobs=4;
+    rejected([&]{read_comparison(batch,incompatible);});
     auto row=ref.rows[0];row.rate=1000;
     require(performance(row)=="1.000 GPix/s");
     row.rate=999;
@@ -55,7 +71,7 @@ int main(int argc,char** argv)try{
     std::stop_source source;
     source.request_stop();
     bool stopped=false;
-    try{run(pack,{},source.get_token());}catch(Cancelled&){stopped=true;}
+    try{run({},source.get_token());}catch(Cancelled&){stopped=true;}
     require(stopped);
     Config cfg{Mode::custom,Threads::single,Simd::scalar,1u<<7,animation};
     auto old=cpv::pixel_ops::best();
@@ -66,25 +82,35 @@ int main(int argc,char** argv)try{
     require(cpv::pixel_ops::best()==old);
     std::stop_source during;
     stopped=false;
-    try{run(pack,cfg,during.get_token(),[&](const Progress& p){if(p.done==1)during.request_stop();});}
+    try{run(cfg,during.get_token(),[&](const Progress& p){if(p.done==1)during.request_stop();});}
+    catch(Cancelled&){stopped=true;}
+    require(stopped&&cpv::pixel_ops::best()==old);
+    std::stop_source timed;
+    stopped=false;
+    try{run(cfg,timed.get_token(),[&](const Progress& p){if(p.pass&&p.done==1)timed.request_stop();});}
     catch(Cancelled&){stopped=true;}
     require(stopped&&cpv::pixel_ops::best()==old);
     cfg.selected=1u<<6;cfg.tasks=thumb;
-    auto local=run({},cfg);
+    unsigned prepared=0;
+    auto local=run(cfg,{},[&](const Progress& p){
+        if(!p.pass){require(p.total==1);prepared=p.done;}
+    });
+    require(prepared==1&&local.preparation_ms>0);
     require(local.complete&&local.rows.size()==1&&!local.scores.overall&&local.rows[0].workers==1);
     cfg.execution=Threads::multi;
-    auto parallel=run({},cfg);
-    require(parallel.complete&&parallel.rows[0].samples==5*parallel.rows[0].workers);
-    cfg.selected=0;rejected([&]{run(pack,cfg);});
-    if(argc>2){
+    cfg.jobs=2;
+    auto parallel=run(cfg);
+    require(parallel.complete&&parallel.rows[0].workers<=2&&parallel.rows[0].samples==5*parallel.rows[0].workers);
+    cfg.selected=0;rejected([&]{run(cfg);});
+    if(argc>1){
         Config full;
-        if(argc>3){
-            full.isa=Simd(std::stoi(argv[3]));
-            full.execution=Threads(std::stoi(argv[4]));
-            full.mode=Mode(std::stoi(argv[5]));
+        if(argc>2){
+            full.isa=Simd(std::stoi(argv[2]));
+            full.execution=Threads(std::stoi(argv[3]));
+            full.mode=Mode(std::stoi(argv[4]));
             full.minutes=1;
         }
-        auto r=run(pack,full,{},[](const Progress& p){
+        auto r=run(full,{},[](const Progress& p){
             if(!p.rows.empty()&&p.rows.back().rate>0&&p.activity==label(p.rows.back()))
                 std::cout<<p.done<<"/"<<p.total<<" "<<p.activity<<" "<<performance(p.rows.back())<<std::endl;
         });
@@ -93,8 +119,8 @@ int main(int argc,char** argv)try{
             auto comparison=read_comparison(serialize(r,Output::json),r);
             require(comparison.rows.size()==r.rows.size());
         }else require(!r.scores.overall&&!r.rows.empty());
-        std::ofstream out(argv[2]);
+        std::ofstream out(argv[1]);
         out<<serialize(r,Output::json);require(out.good());
     }
-    std::cout<<"CPV-1 benchmark PASS\n";
+    std::cout<<"CPV-2 benchmark PASS\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}

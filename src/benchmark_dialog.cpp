@@ -1,12 +1,11 @@
 #include "benchmark.hpp"
-#include "benchmark_data.hpp"
 #include "benchmark_reference.hpp"
 #include "benchmark_ids.h"
 #include "dialog_style.hpp"
-#include "update_network.hpp"
 #include <commctrl.h>
 #include <commdlg.h>
-#include <shlobj.h>
+#include <memory>
+#include <utility>
 #include <atomic>
 #include <cmath>
 #include <filesystem>
@@ -20,16 +19,10 @@
 namespace cpv::bench {
 namespace {
 namespace fs=std::filesystem;
-using Data=std::shared_ptr<const Bytes>;
 using Path=fs::path;
 std::wstring wide(std::string_view s){return {s.begin(),s.end()};}
 std::wstring decimal(double n,int precision=2){
     std::wostringstream s;s<<std::fixed<<std::setprecision(precision)<<n;return s.str();
-}
-Path location(){
-    wchar_t path[MAX_PATH]{};
-    if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,path)))return {};
-    return Path(path)/L"ClassicPhotoViewer"/L"CPV-1.cpvbench";
 }
 Bytes read_file(const Path& path,std::size_t limit){
     std::ifstream f(path,std::ios::binary|std::ios::ate);
@@ -52,24 +45,6 @@ void write_file(const Path& path,View bytes){
             throw std::runtime_error("Unable to save file.");
     }catch(...){DeleteFileW(tmp);throw;}
 }
-Bytes fetch(std::stop_token stop,const Notify& notify){
-    auto transport=update::native_transport();
-    auto response=transport->get({"raw.githubusercontent.com",pack_path},update::RequestKind::asset,stop);
-    auto& head=response->head();
-    if(head.status!=200||!head.identity_encoding||head.content_length.value_or(pack_size())!=pack_size())
-        throw std::runtime_error("Cannot download CPV-1. Use Load data to open a local copy.");
-    Bytes bytes(pack_size());
-    std::size_t used=0;
-    while(used<bytes.size()){
-        auto n=response->read(std::span(bytes).subspan(used),stop);
-        if(!n)throw std::runtime_error("Incomplete CPV-1 download.");
-        used+=n;
-        notify({unsigned(used),unsigned(bytes.size()),0,"Downloading CPV-1",{}});
-    }
-    std::uint8_t extra{};
-    if(response->read({&extra,1},stop))throw std::runtime_error("Unexpected data after CPV-1.");
-    return bytes;
-}
 Path choose(HWND dlg,const wchar_t* filter,DWORD& index,bool save=false){
     wchar_t name[4096]{};
     OPENFILENAMEW ofn{sizeof(ofn)};
@@ -87,17 +62,26 @@ struct Job {
     Progress progress{};
     bool changed=false;
     std::optional<Report> result;
-    Data data;
     std::wstring error;
-    bool stopped=false,cached=false;
+    bool stopped=false;
     std::atomic<bool> finished{};
     std::jthread thread; // joins before destruction of shared fields
 };
 struct Dialog {
     HWND dlg{},list{};
     ui::Icons icons;
-    Data data;
-    Path cached;
+    HFONT bold{};
+    ~Dialog(){if(bold)DeleteObject(bold);}
+    void overall_font(){
+        LOGFONTW lf{};
+        auto normal=reinterpret_cast<HFONT>(SendDlgItemMessageW(dlg,ID_BENCH_SCORE,WM_GETFONT,0,0));
+        if(!GetObjectW(normal,sizeof(lf),&lf))return;
+        lf.lfWeight=FW_BOLD;
+        if(auto f=CreateFontIndirectW(&lf)){
+            SendDlgItemMessageW(dlg,ID_BENCH_OVERALL,WM_SETFONT,reinterpret_cast<WPARAM>(f),TRUE);
+            if(auto old=std::exchange(bold,f))DeleteObject(old);
+        }
+    }
     std::unique_ptr<Job> job;
     bool closing=false;
     std::optional<Report> report,previous;
@@ -151,6 +135,10 @@ struct Dialog {
         Config c;
         c.mode=Mode(selection(ID_BENCH_MODE));
         c.execution=Threads(selection(ID_BENCH_THREADS));
+        if(c.execution==Threads::multi){
+            constexpr std::array counts{0u,2u,4u,8u,16u,32u,64u};
+            c.jobs=counts.at(selection(ID_BENCH_JOBS));
+        }
         c.isa=choices.at(selection(ID_BENCH_SIMD));
         if(c.mode==Mode::custom){
             c.selected=0;c.tasks=0;
@@ -168,9 +156,10 @@ struct Dialog {
     void controls(){
         bool idle=!job;
         auto mode=Mode(selection(ID_BENCH_MODE));
-        for(int id:{ID_BENCH_MODE,ID_BENCH_THREADS,ID_BENCH_SIMD,ID_BENCH_RUN,ID_BENCH_FETCH,ID_BENCH_LOAD})
+        for(int id:{ID_BENCH_MODE,ID_BENCH_THREADS,ID_BENCH_SIMD,ID_BENCH_RUN})
             enable(id,idle);
         enable(ID_BENCH_STOP,!idle);
+        enable(ID_BENCH_JOBS,idle&&Threads(selection(ID_BENCH_THREADS))==Threads::multi);
         enable(ID_BENCH_MINUTES,idle&&mode==Mode::stress);
         for(int i=0;i<10;++i)enable(ID_BENCH_FIRST+i,idle&&mode==Mode::custom);
         for(int id:{ID_BENCH_PHOTOS,ID_BENCH_THUMBS,ID_BENCH_ANIM})enable(id,idle&&mode==Mode::custom);
@@ -199,6 +188,7 @@ struct Dialog {
         std::vector<const char*> names;
         for(unsigned i=0;i<simd.size();++i)if(supported(Simd(i))){choices.push_back(Simd(i));names.push_back(simd[i]);}
         combo(ID_BENCH_SIMD,names);
+        combo(ID_BENCH_JOBS,std::array{"Auto","2","4","8","16","32","64"});
         SetDlgItemInt(dlg,ID_BENCH_MINUTES,10,FALSE);
         SendDlgItemMessageW(dlg,ID_BENCH_MINUTES,EM_SETLIMITTEXT,4,0);
         for(int id=ID_BENCH_PHOTOS;id<ID_BENCH_FIRST+10;++id)CheckDlgButton(dlg,id,BST_CHECKED);
@@ -214,12 +204,10 @@ struct Dialog {
         }
         size_columns();
         SendDlgItemMessageW(dlg,ID_BENCH_PROGRESS,PBM_SETRANGE32,0,1000);
-        cached=location();
-        std::error_code ec;
-        bool installed=!cached.empty()&&fs::file_size(cached,ec)==pack_size()&&!ec;
-        text(ID_BENCH_PACK,installed?L"CPV-1   /   Local copy":L"CPV-1   /   "+decimal(pack_size()/1048576.,1)+L" MiB");
-        status(installed?L"Ready. Inputs are verified before timing.":L"Download data once or load CPV-1 from disk. A BMP-only Custom test works without the pack.");
-        text(ID_BENCH_SCORE,L"Photo     —             Thumbnail     —             Animation     —             Overall     —");
+        overall_font();
+        status(L"Ready. Inputs are generated and verified in memory before timing.");
+        text(ID_BENCH_SCORE,L"Photo     —             Thumbnail     —             Animation     —");
+        text(ID_BENCH_OVERALL,L"Overall     —");
         controls();
     }
     void rows(const std::vector<Result>& results,bool refresh=false){
@@ -253,54 +241,28 @@ struct Dialog {
     void scores(){
         auto show=[](double n){return n>0?decimal(n,0):std::wstring(L"—");};
         auto& s=report->scores;
-        text(ID_BENCH_SCORE,L"Photo    "+show(s.photos)+L"           Thumbnail    "+show(s.thumbnails)+
-            L"           Animation    "+show(s.animations)+L"           Overall    "+show(s.overall)+
-            L"           Peak    "+decimal(report->peak_bytes/1048576.,1)+L" MiB");
+        text(ID_BENCH_SCORE,L"Photo    "+show(s.photos)+L"         Thumbnail    "+show(s.thumbnails)+
+            L"         Animation    "+show(s.animations)+L"         Peak    "+decimal(report->peak_bytes/1048576.,1)+L" MiB");
+        text(ID_BENCH_OVERALL,L"Overall    "+show(s.overall));
     }
-    void start(int id){
+    void start(){
         if(job)return;
-        Config cfg;
-        Path file;
-        if(id==ID_BENCH_LOAD){
-            DWORD index=1;
-            file=choose(dlg,L"CPV-1 benchmark data\0*.cpvbench\0\0",index);
-            if(file.empty())return;
-        }
-        if(id==ID_BENCH_RUN){
-            cfg=options();
-            if(!cfg.tasks||!cfg.selected)
-                throw std::runtime_error("Select at least one applicable format and test.");
-            if(!data&&(cfg.selected&~(1u<<6)))file=cached;
-            report.reset();previous.reset();shown=0;ListView_DeleteAllItems(list);
-            text(ID_BENCH_SCORE,L"Only complete, verified runs qualify for scores.");
-        }
-        status(id==ID_BENCH_FETCH?L"Downloading CPV-1...":L"Preparing and checking inputs...");
+        auto cfg=options();
+        if(!cfg.tasks||!cfg.selected)
+            throw std::runtime_error("Select at least one applicable format and test.");
+        report.reset();previous.reset();shown=0;ListView_DeleteAllItems(list);
+        text(ID_BENCH_SCORE,L"Only complete, verified runs qualify for scores.");
+        text(ID_BENCH_OVERALL,L"Overall     —");
+        status(L"Preparing and checking inputs in RAM...");
         SendDlgItemMessageW(dlg,ID_BENCH_PROGRESS,PBM_SETPOS,0,0);
         auto next=std::make_unique<Job>();
         auto* j=next.get();
-        j->thread=std::jthread([j,id,cfg,file,cache=cached,loaded=data](std::stop_token stop){
+        j->thread=std::jthread([j,cfg](std::stop_token stop){
             try{
                 auto notify=[j](const Progress& p){
                     std::lock_guard lock(j->guard);j->progress=p;j->changed=true;
                 };
-                Data active=loaded;
-                if(id==ID_BENCH_FETCH||!file.empty()){
-                    if(id==ID_BENCH_RUN&& !fs::is_regular_file(file))
-                        throw std::runtime_error("Download data or load the CPV-1 pack before running.");
-                    auto b=id==ID_BENCH_FETCH?fetch(stop,notify):read_file(file,pack_size());
-                    verify_pack(b);
-                    if(stop.stop_requested())throw Cancelled{};
-                    if(id==ID_BENCH_FETCH&&!cache.empty()){
-                        try{
-                            fs::create_directories(cache.parent_path());
-                            write_file(cache,b);
-                            j->cached=true;
-                        }catch(const std::exception&){ /* Memory-only session remains available. */ }
-                    }
-                    active=std::make_shared<Bytes>(std::move(b));
-                    j->data=active;
-                }
-                if(id==ID_BENCH_RUN)j->result=run(active?View(*active):View{},cfg,stop,notify);
+                j->result=run(cfg,stop,notify);
             }catch(const Cancelled&){j->stopped=true;}
             catch(const std::exception& e){
                 if(stop.stop_requested())j->stopped=true;
@@ -335,7 +297,6 @@ struct Dialog {
         auto completed=std::move(job);
         completed->thread.join();
         if(closing){EndDialog(dlg,IDCANCEL);return;}
-        if(completed->data){data=completed->data;text(ID_BENCH_PACK,L"CPV-1   /   SHA-256 verified");}
         if(completed->stopped)status(L"Stopped. No score recorded.");
         else if(!completed->error.empty())status(completed->error);
         else{
@@ -345,8 +306,8 @@ struct Dialog {
                 rows(report->rows,true);scores();
                 status(report->config.mode==Mode::stress?
                     L"Stress test complete. Full passes: "+std::to_wstring(report->passes)+L". Last verified samples shown.":
-                    L"Verified. Half a bar = reference speed. Peak includes the whole viewer. Save JSON for comparison.");
-            }else status(completed->cached?L"Data verified and saved locally. Ready to run.":L"Data verified and loaded for this session.");
+                    wide(threads[unsigned(report->config.execution)])+L"     Verified. Preparation "+decimal(report->preparation_ms/1000.,1)+L" s excluded. Half a bar = reference speed.");
+            }
         }
         controls();
         SetFocus(GetDlgItem(dlg,ID_BENCH_RUN));
@@ -371,7 +332,7 @@ struct Dialog {
     }
     void compare(){
         DWORD index=1;
-        auto file=choose(dlg,L"CPV-1 JSON report\0*.json\0\0",index);
+        auto file=choose(dlg,L"CPV-2 JSON report\0*.json\0\0",index);
         if(file.empty())return;
         auto b=read_file(file,128*1024);
         previous=read_comparison({reinterpret_cast<const char*>(b.data()),b.size()},*report);
@@ -397,7 +358,7 @@ INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM w,LPARAM l)try{
     if(msg==WM_CLOSE){s->stop(true);return TRUE;}
     if(msg==WM_TIMER&&w==1){s->tick();return TRUE;}
     if(msg==ui::dpi_changed){PostMessageW(dlg,ui::refresh,0,0);return FALSE;}
-    if(msg==ui::refresh){s->icons.apply(dlg,ui::dpi_for(dlg));s->size_columns();return TRUE;}
+    if(msg==ui::refresh){s->icons.apply(dlg,ui::dpi_for(dlg));s->overall_font();s->size_columns();return TRUE;}
     if(msg==WM_COMMAND){
         int id=LOWORD(w);
         switch(id){
@@ -408,7 +369,8 @@ INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM w,LPARAM l)try{
                 s->controls();
             }
             return TRUE;
-        case ID_BENCH_FETCH:case ID_BENCH_LOAD:case ID_BENCH_RUN:s->start(id);return TRUE;
+        case ID_BENCH_THREADS:if(HIWORD(w)==CBN_SELCHANGE)s->controls();return TRUE;
+        case ID_BENCH_RUN:s->start();return TRUE;
         case ID_BENCH_STOP:s->stop(false);return TRUE;
         case IDCANCEL:s->stop(true);return TRUE;
         case ID_BENCH_SAVE:if(!s->job&&s->report)s->save();return TRUE;

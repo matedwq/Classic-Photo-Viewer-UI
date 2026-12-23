@@ -35,10 +35,10 @@ struct Cabac:Interval {
         bypass(value<0);
         if(n<3)return;
         n-=3;
-        auto bits=n>=3?std::bit_width(n-2)-1:0;
-        for(unsigned i=0;i<std::min(3u,n)+bits;++i)bypass(true);
+        auto suffix=n>=3?std::bit_width(n-2)-1:0;
+        for(unsigned i=0;i<std::min(3u,n)+suffix;++i)bypass(true);
         bypass(false);
-        while(bits)bypass(((n-2)>>--bits)&1);
+        while(suffix)bypass(((n-2)>>--suffix)&1);
     }
     void block(std::array<int,3> delta,bool end){
         bin(cu.split[0],false);

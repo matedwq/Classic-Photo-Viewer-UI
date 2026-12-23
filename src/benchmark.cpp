@@ -2,8 +2,7 @@
 #include "benchmark_data.hpp"
 #include "benchmark_decode.hpp"
 #include "benchmark_reference.hpp"
-#include "benchmark_scene.hpp"
-#include "checksums.hpp"
+#include "benchmark_encode.hpp"
 #include "decode_policy.hpp"
 #include "pixel_ops.hpp"
 #include "version.hpp"
@@ -11,7 +10,7 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
-#include <numeric>
+#include <bit>
 #include <thread>
 #ifdef _MSC_VER
 #include <intrin.h>
@@ -66,6 +65,7 @@ double units(const Result& r){
 }
 std::vector<Result> schedule(const Config& cfg){
     if(unsigned(cfg.mode)>=modes.size()||unsigned(cfg.execution)>=threads.size()||
+       (cfg.jobs&&(cfg.execution!=Threads::multi||cfg.jobs<2||cfg.jobs>64||!std::has_single_bit(cfg.jobs)))||
        !supported(cfg.isa)||!cfg.minutes||cfg.minutes>1440||
        (cfg.tasks&~all_tasks)||(cfg.selected&~all_formats))throw std::invalid_argument("Invalid benchmark settings.");
     if(cfg.mode!=Mode::custom&&(cfg.selected!=all_formats||cfg.tasks!=all_tasks))
@@ -86,7 +86,7 @@ unsigned workers(const Config& cfg,const Case& item){
     if(cfg.execution!=Threads::multi)return 1;
     auto budget=available_mib()/2;
     auto per_job=std::max<std::uint64_t>(256,(std::uint64_t(item.w)*item.h*32>>20)+128);
-    return std::max(1u,std::min({8u,std::thread::hardware_concurrency(),unsigned(budget/per_job)}));
+    return std::max(1u,std::min({cfg.jobs?cfg.jobs:64u,std::thread::hardware_concurrency(),unsigned(budget/per_job)}));
 }
 void measure(View data,Result& r,Config cfg,std::stop_token stop,const std::function<void()>& step){
     const auto& c=cases[r.index];
@@ -104,10 +104,10 @@ void measure(View data,Result& r,Config cfg,std::stop_token stop,const std::func
     std::vector<double> times,rates;
     for(unsigned sample=0;sample<repeats;++sample){
         check(stop);
-        std::array<Trial,8> trials{};
+        std::array<Trial,64> trials{};
         if(count==1)trials[0]=one();
         else{
-            std::array<std::exception_ptr,8> failures{};
+            std::array<std::exception_ptr,64> failures{};
             std::atomic<bool> go=false;
             std::atomic<unsigned> ready{};
             {
@@ -179,13 +179,6 @@ bool supported(Simd isa){
     const auto f=pixel_ops::features();
     return isa==Simd::automatic||isa==Simd::scalar||(isa==Simd::avx2&&f.avx2)||(isa==Simd::avx512&&f.avx512);
 }
-std::size_t pack_size(){return std::accumulate(sizes.begin(),sizes.end(),std::size_t{});}
-void verify_pack(View b){
-    if(b.size()!=pack_size())throw std::runtime_error("CPV-1 file size mismatch.");
-    ChecksumStream sums;
-    sums.update(b);
-    if(sums.digest().sha256!=pack_sha)throw std::runtime_error("CPV-1 SHA-256 mismatch. Download the original data pack.");
-}
 Scores score(const std::vector<Result>& rows){
     // Equal shares within each family. Normalize each test independently
     // so different pixel counts and FPS cannot dominate a category.
@@ -215,15 +208,37 @@ Scores score(const std::vector<Result>& rows){
         s.overall=10000*std::exp((photo_sum+10*sums[7]/mass[7]+10*sums[8]/mass[8])/100);
     return s;
 }
-Report run(View bytes,const Config& cfg,std::stop_token stop,const Notify& notify){
+Report run(const Config& cfg,std::stop_token stop,const Notify& notify){
     auto jobs=schedule(cfg);
     check(stop);
-    if(std::ranges::any_of(jobs,[](auto r){return r.index<sizes.size();}))verify_pack(bytes);
     Report report{};
     for(wchar_t ch:version_text)if(ch)report.version+=char(ch);
     report.machine=system_info();
     report.config=cfg;
     Progress p;
+    // Allocate only after Run. Thumbnail, photo and repeated stress jobs share
+    // immutable input. The storage never survives a run or a cancellation.
+    const double preparing=now();
+    std::array<Bytes,cases.size()> inputs;
+    std::array<bool,cases.size()> needed{};
+    for(const auto& job:jobs)needed[job.index]=true;
+    p.total=unsigned(std::ranges::count(needed,true));
+    for(unsigned i=0;i<inputs.size();++i)if(needed[i]){
+        p.activity=std::string("Preparing in RAM   /   ")+cases[i].name;
+        if(notify)notify(p);
+        auto& input=inputs[i];
+        input=encode::make(i,stop);
+        check(stop);
+        Digest stream;
+        stream.observe(input);
+        if(input.size()!=sizes[i]||stream.value()!=fingerprints[i])
+            throw std::runtime_error(std::string(cases[i].name)+" - input verification failed.");
+        ++p.done;
+        if(notify)notify(p);
+        check(stop);
+    }
+    report.preparation_ms=now()-preparing;
+    p.done=0;
     bool stress=cfg.mode==Mode::stress;
     auto started=now();
     const double duration=cfg.minutes*60000.;
@@ -241,17 +256,8 @@ Report run(View bytes,const Config& cfg,std::stop_token stop,const Notify& notif
             if(stress&&now()-started>=duration)break;
             p.activity=label(r);
             progress();
-            Bytes generated;
-            View input;
-            if(r.index>=sizes.size()){
-                generated=bitmap(cases[r.index].w,cases[r.index].h);
-                input=generated;
-            }else{
-                auto offset=std::accumulate(sizes.begin(),sizes.begin()+r.index,std::size_t{});
-                input=bytes.subspan(offset,sizes[r.index]);
-            }
             try{
-                measure(input,r,cfg,stop,[&](){if(!stress)++p.done;progress();});
+                measure(inputs[r.index],r,cfg,stop,[&](){if(!stress)++p.done;progress();});
             }catch(const std::exception& e){throw std::runtime_error(p.activity+" - "+e.what());}
             check(stop);
             auto old=std::ranges::find_if(p.rows,[&](auto a){return a.index==r.index&&a.task==r.task;});

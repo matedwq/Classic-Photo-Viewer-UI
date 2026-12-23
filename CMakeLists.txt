@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ClassicPhotoViewer VERSION 0.7.4 LANGUAGES CXX)
+project(ClassicPhotoViewer VERSION 0.7.7 LANGUAGES CXX)
 if(PROJECT_VERSION_TWEAK STREQUAL "")
   set(PROJECT_VERSION_TWEAK 0)
 endif()
@@ -255,7 +255,7 @@ if(WIN32)
 endif()
 add_executable(benchmark_tests tests/benchmark_tests.cpp)
 target_link_libraries(benchmark_tests PRIVATE cpv_benchmark)
-add_test(NAME native_benchmark COMMAND benchmark_tests "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/CPV-1.cpvbench")
+add_test(NAME native_benchmark COMMAND benchmark_tests)
 add_executable(benchmark_reference EXCLUDE_FROM_ALL tests/p532_reference.cpp)
 target_link_libraries(benchmark_reference PRIVATE cpv_thumbnail_core cpv_benchmark_inputs)
 if(WIN32)
@@ -319,7 +319,7 @@ add_executable(ui_vector_tests tests/p9_vector_tests.cpp tests/p9_scenes.cpp)
 target_link_libraries(ui_vector_tests PRIVATE cpv_app_icon)
 add_test(NAME native_ui_vector COMMAND ui_vector_tests)
 
-# Opt-in, isolated Release measurements. These developer probes are separate from the integrated CPV-1 suite.
+# Opt-in, isolated Release measurements. These developer probes are separate from the integrated CPV-2 suite.
 add_executable(p9_ui_costs EXCLUDE_FROM_ALL tests/p9_costs.cpp tests/p9_scenes.cpp)
 target_link_libraries(p9_ui_costs PRIVATE cpv_app_icon)
 add_executable(p9_baseline_costs EXCLUDE_FROM_ALL tests/p9_baseline.cpp

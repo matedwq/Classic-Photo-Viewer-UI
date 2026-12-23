@@ -1,7 +1,7 @@
 name: Native RAW and professional image development
 on:
   push:
-    branches: [P4.2.1_format_compatibility, P4.2.2_native_raw, P4.3_professional, P5.32_native_benchmark]
+    branches: [P4.2.1_format_compatibility, P4.2.2_native_raw, P4.3_professional, P5.33_autonomous_benchmark]
     paths:
       - src/**
       - tests/**
@@ -154,7 +154,7 @@ jobs:
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         python tests/cr2_menu.py build/Release/ClassicPhotoViewer.exe build/canon/RAW_CANON_EOS_5DS.CR2
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        & .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoViewer.exe -ExpectedVersion '0.7.4' -Report .\build\viewer-pe.json
+        & .\tests\verify_release_pe.ps1 -Exe .\build\Release\ClassicPhotoViewer.exe -ExpectedVersion '0.7.7' -Report .\build\viewer-pe.json
         if (!$?) { throw 'Viewer PE verification failed' }
     - name: Replay a pinned real file for each camera format
       shell: powershell
@@ -191,11 +191,11 @@ jobs:
           ${{ env.CPV_SOURCE }}/build/viewer-pe.json
           ${{ env.CPV_SOURCE }}/build/integration-visual/visual_report.txt
           ${{ env.CPV_SOURCE }}/build/install-qualification/report.json
-    - name: Exercise Benchmark in the viewer and verify all CPV-1 workloads
+    - name: Exercise Benchmark in the viewer and verify all CPV-2 workloads
       shell: powershell
       working-directory: ${{ env.CPV_SOURCE }}
       run: |
-        & .\build\Release\benchmark_tests.exe benchmarks/CPV-1.cpvbench benchmark.json
+        & .\build\Release\benchmark_tests.exe benchmark.json
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         & .\build\Release\benchmark_window_tests.exe (Resolve-Path .\build\Release\ClassicPhotoViewer.exe).Path
         exit $LASTEXITCODE

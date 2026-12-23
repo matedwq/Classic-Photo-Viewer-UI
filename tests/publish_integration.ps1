@@ -1,7 +1,7 @@
 # Publish an exact, fully qualified native-integration release. PowerShell 5.1.
 # PlanOnly prepares the complete immutable plan without remote mutations.
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('0.7.4')][string]$Version,
+    [Parameter(Mandatory=$true)][ValidateSet('0.7.7')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[1-9][0-9]*$')][string]$QualifiedRun,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualifiedRevision,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PreviousMain,
@@ -689,9 +689,9 @@ try {
     
     $body=@(
         ('Classic Photo Viewer UI '+$Version+' Stable for Windows x64 (AMD64).')
-        'Open Benchmark after View or press F9. Compare stills, Explorer thumbnails and animations using the native project decoders.'
-        'Use Download data once, or select the [CPV-1 data pack](https://raw.githubusercontent.com/matedwq/Classic-Photo-Viewer-UI/43047224d4e8ee87f386a158955bd5bba5657be1cd03aded21e8a924b0c3d8e5/benchmarks/CPV-1.cpvbench) from disk. The viewer verifies the pack before use.'
-        'Standard, Extended, Stress Test and Custom modes. Save TXT, CSV or JSON locally and compare matching JSON reports. No results are uploaded.'
+        'Press F9 and Run benchmark for the offline CPV-2 suite. Native C++ encoders generate all inputs in memory on demand. No downloads, bundled photos or benchmark caches.'
+        'Choose Auto (Viewer), Single Thread or Multi Thread (Batch) with automatic or selectable concurrency. Preparation is excluded from decoding times.'
+        'Overall is shown in bold. Export TXT, CSV or JSON locally and compare matching CPV-2 runs. Results from CPV-1 use a different reference.'
         'Use Page Up and Page Down for document pages. Previous, Next and the left and right arrows cycle through supported files.'
         'Runtime AMD64 SIMD dispatch with scalar fallback. All production image decoding is implemented in project C++23.'
         'For portable use, download the viewer EXE. For all-users installation with optional Explorer thumbnails, run ClassicPhotoViewerSetup.exe. Setup includes the thumbnail DLL. Existing folder, thumbnail and association choices are preserved on upgrade.'

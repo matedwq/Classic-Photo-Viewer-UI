@@ -191,9 +191,7 @@ void reports(App& a){
     std::ofstream("incomplete.json")<<"{\"schema\":1,";
     choose(a,ID_BENCH_COMPARE,"incomplete.json");
     require(a.text(ID_BENCH_STATUS).starts_with(L"Choose a completed"),"Accepted broken JSON");
-    choose(a,ID_BENCH_LOAD,"benchmarks/CPV-1.cpvbench");
-    until([&]{return a.text(ID_BENCH_STATUS).find(L"loaded for this session")!=std::wstring::npos;},"Offline data load");
-    std::cout<<"File dialogs, offline pack, three report formats, comparison and invalid JSON PASS\n";
+    std::cout<<"File dialogs, three report formats, comparison and invalid JSON PASS\n";
 }
 int wmain(int argc,wchar_t** argv)try{
     require(argc==2,"Viewer path required");
@@ -205,6 +203,10 @@ int wmain(int argc,wchar_t** argv)try{
     auto menu=GetMenu(a.main);
     require(GetMenuItemCount(menu)==5&&GetMenuItemID(menu,2)==119,"Menu placement");
     a.open(true);
+    require(a.text(ID_BENCH_SUITE).starts_with(L"CPV-2")&&!IsWindowEnabled(a.item(ID_BENCH_JOBS)),"Offline suite");
+    a.select(ID_BENCH_THREADS,2);
+    require(IsWindowEnabled(a.item(ID_BENCH_JOBS))&&a.send(ID_BENCH_JOBS,CB_GETCOUNT)==7,"Batch job selector");
+    a.select(ID_BENCH_JOBS,1);
     a.select(ID_BENCH_MODE,3);
     for(int i=0;i<10;i++)if(i!=6)a.click(ID_BENCH_FIRST+i);
     a.click(ID_BENCH_PHOTOS);a.click(ID_BENCH_ANIM);
@@ -212,8 +214,8 @@ int wmain(int argc,wchar_t** argv)try{
     require(a.send(ID_BENCH_LIST,LVM_GETITEMCOUNT)==1&&IsWindowEnabled(a.item(ID_BENCH_SAVE)),"Custom BMP");
     a.select(ID_BENCH_MODE,2);
     require(IsWindowEnabled(a.item(ID_BENCH_MINUTES)),"Stress duration");
-    a.click(ID_BENCH_FETCH);a.idle(90);
-    require(a.text(ID_BENCH_PACK).find(L"verified")!=std::wstring::npos,"Verified data download");
+    a.select(ID_BENCH_THREADS,1);
+    require(!IsWindowEnabled(a.item(ID_BENCH_JOBS)),"Single job selector");
     a.click(ID_BENCH_RUN);a.click(ID_BENCH_STOP);a.idle();
     require(!IsWindowEnabled(a.item(ID_BENCH_COMPARE))&&!IsWindowEnabled(a.item(ID_BENCH_SAVE)),"Cancelled run published a score");
     PostMessageW(a.dialog,WM_CLOSE,0,0);
@@ -221,12 +223,14 @@ int wmain(int argc,wchar_t** argv)try{
     a.open(false);
     a.click(ID_BENCH_RUN);a.idle(600);
     require(a.send(ID_BENCH_LIST,LVM_GETITEMCOUNT)==28&&IsWindowEnabled(a.item(ID_BENCH_COMPARE)),"Standard did not complete");
-    std::wcout<<a.text(ID_BENCH_SCORE)<<std::endl;
+    auto overall=a.text(ID_BENCH_OVERALL);
+    require(overall.starts_with(L"Overall")&&overall.find_first_of(L"123456789")!=overall.npos,"Missing Overall score");
+    std::wcout<<a.text(ID_BENCH_SCORE)<<L" "<<overall<<std::endl;
     a.screenshot(L"benchmark.bmp");
     reports(a);
     a.select(ID_BENCH_MODE,1);
     a.click(ID_BENCH_RUN);
     PostMessageW(a.dialog,WM_CLOSE,0,0);
     until([&]{return !IsWindow(a.dialog);},"Close during extended run");
-    std::cout<<"Benchmark menu, F9, Custom, verified download, Stress stop, Standard, cached pack, Extended close PASS\n";
+    std::cout<<"Benchmark menu, F9, Custom, batch jobs, Stress stop, Standard, offline CPV-2, Extended close PASS\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}
