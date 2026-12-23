@@ -1,4 +1,4 @@
-# Classic Photo Viewer UI 0.7.4
+# Classic Photo Viewer UI 0.7.7
 
 Native C++23 photo viewer for Windows x64 (AMD64), by **matedwq**.
 The portable application is one `ClassicPhotoViewer.exe`, with a static C++
@@ -12,16 +12,22 @@ BMP, JPEG (including qualified progressive and CMYK/YCCK variants), PNG,
 APNG, GIF, WebP, TIFF/BigTIFF, supported HEIC/HEIF, AVIF, JPEG XL, DNG and the camera formats below.
 Format detection checks file signatures or validated sensor layouts independently of the filename.
 
+### Changes in 0.7.7
+
+Press **F9** or choose **Benchmark** after **View**. **Run benchmark** starts the offline CPV-2 suite. Opening a photo or the benchmark dialog does not prepare inputs. The suite reads no personal images and never downloads, caches or uploads test data.
+
+- The viewer generates eight deterministic scenes and encodes 18 inputs in RAM using its own native C++ code. The complete set takes about 211 MiB of encoded storage while running. Decoder workspaces and output images use additional memory. All benchmark inputs are released on completion, cancellation or error.
+- Standard covers 15 still images, 10 native thumbnails at 256 pixels and 3 twelve-frame animations. Each test warms up once, then collects five samples. Extended collects 21. Custom selects specific tests. Stress Test repeats the suite for the selected time without scoring.
+- **Auto (Viewer)** measures one input at a time with the normal decoder policy. **Single Thread** limits project decoding to one thread. **Multi Thread (Batch)** decodes independent copies concurrently with one decoder thread per job. Choose Auto or 2, 4, 8, 16, 32 or 64 jobs. CPU and memory limits can reduce the actual number. Reports show the effective count per row.
+- Input generation, encoding, verification and warm-up are excluded from decode time. Performance shows MPix/s or GPix/s. Thumbnail rate uses output pixels. Animation rate counts displayed frames. Batch throughput spans overlapping jobs. Median and P95 show per-job latency. Peak memory includes the whole process.
+- **Overall** uses a fixed 10,000-point CPV-2 reference and a weighted geometric mean. Photos contribute 80%, thumbnails and animations 10% each. Incomplete selections have no Overall score. Compare results within one execution policy. CPV-1 scores use different inputs and are incompatible.
+- Save TXT, CSV or JSON reports locally. **Compare** accepts matching completed CPV-2 JSON runs with the same test selection, mode, SIMD, thread policy and worker counts. Obsolete CPV-1 data from earlier releases can be removed manually.
+- Synthetic workloads use fixed profiles, including intra-coded HEIC and AVIF and a restricted set of transform and prediction choices. Their scores describe this suite. Real photographs, storage, display and video workloads can have different performance.
+
 ### Changes in 0.7.4
 
-Open **Benchmark** after **View** or press **F9**. **Download data** saves a verified [CPV-1 data pack](https://raw.githubusercontent.com/matedwq/Classic-Photo-Viewer-UI/43047224d4e8ee87f386a158955bd5bba5657be1cd03aded21e8a924b0c3d8e5/benchmarks/CPV-1.cpvbench) (11.6 MiB) in `%LOCALAPPDATA%\ClassicPhotoViewer`. You can also use **Load data** to open it for the current session. The benchmark only contacts GitHub when you click **Download data**. It reads no personal photos and uploads no results. The SHA-256 of the 12,127,416-byte file is `ff12bc606e81bb93f05fb303602d1bc3f17691d6d86f6d59cadcae5a16991ad0`.
+Introduced the integrated Classic Photo Benchmark and local reports. CPV-2 supersedes the original downloadable suite.
 
-- **Standard** runs 15 full stills, 10 native 256 px thumbnails and 3 animations with a warm-up and five timed runs each. **Extended** takes 21 measurements per job. **Stress Test** repeats work for 1–1440 minutes and shows the latest verified results without a rating. **Custom** selects formats and categories. A BMP-only photo or thumbnail run works offline without the pack.
-- CPV-1 uses eight generated scenes. Compressed inputs were encoded offline with test tools. The viewer generates BMP in memory. All timings use the project's native C++23 code. Input preparation, downloads, file I/O, playback delays and pixel checks are outside decoder timings. The thumbnail test calls the same engine as the Explorer DLL and excludes the Windows cache.
-- **Native Auto** follows the viewer's normal decoder policy. **Single Thread** limits decoder helpers. **Multi Thread** runs independent jobs within the memory budget, up to eight at once. SIMD choices limit optional dispatch where supported. Scalar keeps the x64 compiler baseline. Compare results under the same power and background load conditions.
-- **Performance** shows output MPix/s or GPix/s. A half-filled bar marks the reference throughput for that test. **Rate** adds thumbnails per second or composited frames per second. Time and P95 show median and 95th percentile milliseconds per job, including a whole 12-frame sequence for animations. MiB samples the process working set with output resident. Peak covers the lifetime of the viewer process.
-- Scores normalize verified rates against a fixed 10,000-point CPV-1 reference. Photo formats account for 80% of Overall. Thumbnails and animations each contribute 10%. Scores use weighted geometric means. A partial selection receives category results only. Stop or close to cancel after the current operation.
-- **Save report** exports JSON, TXT or CSV. **Compare** reads a completed JSON run for the same suite, mode and selection. A positive change means higher throughput. Reports include the application version, CPU, capability and memory information.
 
 ### Changes in 0.7.1
 

@@ -18,7 +18,7 @@ enum class Simd { automatic,scalar,avx2,avx512 };
 enum class Output { text,csv,json };
 inline constexpr std::array formats{"JPEG","PNG","WebP","HEIC","AVIF","JPEG XL","BMP","GIF","Animated WebP","APNG"};
 inline constexpr std::array modes{"Standard","Extended","Stress Test","Custom"};
-inline constexpr std::array threads{"Native Auto","Single Thread","Multi Thread"};
+inline constexpr std::array threads{"Auto (Viewer)","Single Thread","Multi Thread (Batch)"};
 inline constexpr std::array simd{"Auto","Scalar","AVX2","AVX-512"};
 inline constexpr unsigned all_formats=(1u<<formats.size())-1;
 inline constexpr unsigned all_tasks=7;
@@ -53,7 +53,7 @@ struct Config {
     Mode mode=Mode::standard;
     Threads execution=Threads::automatic;
     Simd isa=Simd::automatic;
-    unsigned selected=all_formats,tasks=all_tasks,minutes=10;
+    unsigned selected=all_formats,tasks=all_tasks,minutes=10,jobs=0;
 };
 struct Machine {
     std::string cpu,features;
@@ -75,6 +75,7 @@ struct Report {
     std::vector<Result> rows;
     Scores scores;
     std::uint64_t peak_bytes{};
+    double preparation_ms{};
     unsigned passes{};
     bool complete{};
 };
@@ -87,9 +88,7 @@ using Notify=std::function<void(const Progress&)>;
 struct Cancelled {};
 Machine system_info();
 bool supported(Simd isa);
-std::size_t pack_size();
-void verify_pack(View bytes);
-Report run(View bytes,const Config&,std::stop_token stop={},const Notify& notify={});
+Report run(const Config&,std::stop_token stop={},const Notify& notify={});
 std::string performance(const Result&);
 std::string label(const Result&);
 std::string serialize(const Report&,Output);

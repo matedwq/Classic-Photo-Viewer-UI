@@ -54,21 +54,23 @@ std::string serialize(const Report& r,Output format){
     auto mode=modes.at(unsigned(cfg.mode)),cpu=threads.at(unsigned(cfg.execution)),isa=simd.at(unsigned(cfg.isa));
     const bool as_json=format==Output::json,csv=format==Output::csv;
     if(as_json){
-        out<<"{\n  \"schema\":1,\"suite\":\"CPV-1\",\"sha256\":\""<<pack_sha
+        out<<"{\n  \"schema\":2,\"suite\":\"CPV-2\",\"profile\":\""<<suite_id
            <<"\",\"viewer\":"<<std::quoted(r.version)<<",\"complete\":"<<(r.complete?"true":"false")
            <<",\"passes\":"<<r.passes<<",\n  \"cpu\":"<<std::quoted(m.cpu)<<",\"cores\":"<<m.cores
            <<",\"logical\":"<<m.logical<<",\"ram_mib\":"<<m.ram_mib<<",\"features\":"<<std::quoted(m.features)
            <<",\"peak_bytes\":"<<r.peak_bytes<<",\n  \"mode\":\""<<mode<<"\",\"threads\":\""<<cpu
            <<"\",\"simd\":\""<<isa<<"\",\"minutes\":"<<cfg.minutes<<",\"formats\":"<<cfg.selected
+           <<",\"requested_jobs\":"<<cfg.jobs<<",\"preparation_ms\":"<<r.preparation_ms
            <<",\"tasks\":"<<cfg.tasks<<",\n  \"scores\":{\"photo\":"<<s.photos<<",\"thumbnail\":"<<s.thumbnails
            <<",\"animation\":"<<s.animations<<",\"overall\":"<<s.overall<<"},\n  \"results\":[\n";
     }else if(csv){
-        out<<"viewer,suite,cpu,cores,logical,ram_mib,features,mode,threads,simd,complete,passes,peak_bytes,photo_score,thumbnail_score,animation_score,overall_score,"
+        out<<"viewer,suite,cpu,cores,logical,ram_mib,features,mode,threads,simd,requested_jobs,preparation_ms,complete,passes,peak_bytes,photo_score,thumbnail_score,animation_score,overall_score,"
               "category,test,width,height,frames,workers,samples,median_ms,p95_ms,working_set_bytes,rate,unit,performance\r\n";
     }else{
-        out<<"Classic Photo Benchmark   CPV-1   Viewer "<<r.version<<"\r\n"<<m.cpu<<"   "<<m.cores<<" cores   "
+        out<<"Classic Photo Benchmark   CPV-2   Viewer "<<r.version<<"\r\n"<<m.cpu<<"   "<<m.cores<<" cores   "
            <<m.logical<<" logical   "<<m.ram_mib<<" MiB RAM\r\n"<<m.features<<"\r\n"<<mode<<" / "<<cpu<<" / "<<isa
-           <<"\r\nCompleted passes "<<r.passes<<"   Peak process memory "<<fixed(r.peak_bytes/1048576.)<<" MiB\r\n"
+           <<"   Requested jobs "<<(cfg.jobs?std::to_string(cfg.jobs):cfg.execution==Threads::multi?"Auto":"1")
+           <<"\r\nPreparation in memory "<<fixed(r.preparation_ms)<<" ms\r\nCompleted passes "<<r.passes<<"   Peak process memory "<<fixed(r.peak_bytes/1048576.)<<" MiB\r\n"
            <<"Photo "<<fixed(s.photos,0)<<"   Thumbnail "<<fixed(s.thumbnails,0)<<"   Animation "<<fixed(s.animations,0)
            <<"   Overall "<<fixed(s.overall,0)<<"  (0 = unrated)\r\n\r\n";
     }
@@ -82,8 +84,8 @@ std::string serialize(const Report& r,Output format){
                <<",\"p95_ms\":"<<row.p95_ms<<",\"working_set_bytes\":"<<row.working_set<<",\"rate\":"<<row.rate
                <<",\"unit\":\""<<unit(row.task)<<"\",\"performance\":\""<<performance(row)<<"\"}";
         }else if(csv){
-            out<<r.version<<",CPV-1,\""<<m.cpu<<"\","<<m.cores<<','<<m.logical<<','<<m.ram_mib<<','<<m.features
-               <<','<<mode<<','<<cpu<<','<<isa<<','<<r.complete<<','<<r.passes<<','<<r.peak_bytes<<','<<s.photos
+            out<<r.version<<",CPV-2,\""<<m.cpu<<"\","<<m.cores<<','<<m.logical<<','<<m.ram_mib<<','<<m.features
+               <<','<<mode<<','<<cpu<<','<<isa<<','<<cfg.jobs<<','<<r.preparation_ms<<','<<r.complete<<','<<r.passes<<','<<r.peak_bytes<<','<<s.photos
                <<','<<s.thumbnails<<','<<s.animations<<','<<s.overall<<','<<kind(row.task)<<','<<label(row)
                <<','<<c.w<<','<<c.h<<','<<c.frames<<','<<row.workers<<','<<row.samples<<','<<row.median_ms
                <<','<<row.p95_ms<<','<<row.working_set<<','<<row.rate<<','<<unit(row.task)<<','<<performance(row)<<"\r\n";
@@ -101,8 +103,8 @@ Report read_comparison(std::string_view text,const Report& current)try{
     using namespace json;
     auto root=Parser(text,128*1024).parse();
     auto require=[](bool ok){if(!ok)throw std::runtime_error("Invalid benchmark report.");};
-    require(current.complete&&current.config.mode!=Mode::stress&&integer(root,"schema")==1&&
-        field(root,"suite")=="CPV-1"&&field(root,"sha256")==pack_sha&&member(root,"complete",Json::Kind::boolean).boolean);
+    require(current.complete&&current.config.mode!=Mode::stress&&integer(root,"schema")==2&&
+        field(root,"suite")=="CPV-2"&&field(root,"profile")==suite_id&&member(root,"complete",Json::Kind::boolean).boolean);
     Report r;
     r.version=field(root,"viewer");
     require(!r.version.empty()&&r.version.size()<24&&r.version.find_first_not_of("0123456789.")==std::string::npos);
@@ -114,6 +116,9 @@ Report read_comparison(std::string_view text,const Report& current)try{
     cfg.mode=Mode(choice(modes,"mode"));
     cfg.execution=Threads(choice(threads,"threads"));
     cfg.isa=Simd(choice(simd,"simd"));
+    require(cfg.execution==current.config.execution&&cfg.isa==current.config.isa&&
+            integer(root,"requested_jobs")==current.config.jobs);
+    cfg.jobs=current.config.jobs;
     require(cfg.mode==current.config.mode&&integer(root,"formats")==current.config.selected&&
             integer(root,"tasks")==current.config.tasks);
     cfg.selected=current.config.selected;cfg.tasks=current.config.tasks;
@@ -130,7 +135,7 @@ Report read_comparison(std::string_view text,const Report& current)try{
         row.median_ms=number(item,"median_ms");
         row.p95_ms=number(item,"p95_ms");
         auto workers=integer(item,"workers"),samples=integer(item,"samples");
-        require(row.p95_ms>=row.median_ms&&workers>=1&&workers<=8&&
+        require(row.p95_ms>=row.median_ms&&workers>=1&&workers<=64&&workers==ref.workers&&
                 samples==workers*(cfg.mode==Mode::extended?21:5));
         row.workers=unsigned(workers);row.samples=unsigned(samples);
         r.rows.push_back(row);
@@ -139,6 +144,6 @@ Report read_comparison(std::string_view text,const Report& current)try{
     r.scores=score(r.rows);
     return r;
 }catch(const std::exception&){
-    throw std::runtime_error("Choose a completed CPV-1 JSON report with the same mode, formats and tests.");
+    throw std::runtime_error("Choose a completed CPV-2 JSON report with the same mode, threads, worker counts, SIMD and tests.");
 }
 }
