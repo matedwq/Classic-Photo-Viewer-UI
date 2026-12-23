@@ -1,0 +1,33 @@
+name: Native 0.7.7 portable regression
+on:
+  push:
+    branches: ['ports/0.7.7']
+    paths: ['.github/workflows/ports-regression.yml','src/**','tests/**','CMakeLists.txt']
+permissions:
+  contents: read
+jobs:
+  regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - name: Reproduce exact 0.7.7 source tree
+        run: |
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Compile and run every registered portable test
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4
+          ctest --test-dir build --no-tests=error --output-on-failure --parallel 2 --output-junit regression.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regression-${{ matrix.os }}
+          path: build/regression.xml
