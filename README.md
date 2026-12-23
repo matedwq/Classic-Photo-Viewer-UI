@@ -2,11 +2,19 @@
 
 [Development plan after 0.5.0](docs/ROADMAP_AFTER_0.5.0.md) · [Roadmap from 0.3.6 through 0.5.0](docs/ROADMAP_AFTER_0.3.5.md)
 
+## 0.7.7 Stable — 2026-12-23
+
+[Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.7.7) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/bd74e52c1aa0d4562ffd8a5a9aa43052b7863264683c3f904056ced4b66a6ee3)
+
+**F9** opens Classic Photo Benchmark. Choose **Run benchmark** to generate, encode and check CPV-2 inputs in memory. Everything runs offline. Compare normal viewing, single-thread latency and concurrent batch throughput separately. The verified overall score appears in bold.
+
+[Benchmark, viewer latency and regression](docs/P5_33_AUTONOMOUS_BENCHMARK.md) · [Roadmap](docs/ROADMAP_AFTER_0.5.0.md)
+
 ## 0.7.4 Stable — 2026-12-23
 
 [Release](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.7.4) · [Clean source](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/0c9b204277c19219b2fff9549471d00194c4800cbfc6a585b106389431c8a50d)
 
-Press **F9** or select **Benchmark** after **View**. Download the [CPV-1 pack](benchmarks/CPV-1.cpvbench) once to measure the native still, thumbnail and animation decoders. Compare matching local JSON reports or export TXT and CSV.
+The original benchmark used an archived [CPV-1 pack](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/fe3d1b1086f07593ff58ec1febaeaeaa1e5ce5e9df45e0c8a3c076202befa3d9/benchmarks/CPV-1.cpvbench). Starting with 0.7.7 the viewer generates the full suite in memory.
 
 [Benchmark, measurements and regression](docs/P5_32_NATIVE_BENCHMARK.md) · [Roadmap](docs/ROADMAP_AFTER_0.5.0.md)
 

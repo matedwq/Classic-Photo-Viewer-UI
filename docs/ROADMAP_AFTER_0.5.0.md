@@ -108,6 +108,8 @@ Use a fixed 10,000-point reference and weighted geometric means. Keep incomplete
 
 ## Stage 17 · Autonomous Classic Photo Benchmark · 0.7.5–0.7.7
 
+[Shipped in 0.7.7 · measurements and regression](P5_33_AUTONOMOUS_BENCHMARK.md)
+
 Deliver the following work as one stable 0.7.7 release. Keep the project C++23 implementation independent of installed codecs, libraries and online services.
 
 - **0.7.5** · CPV-2 generates deterministic master scenes and encodes its entire selection in RAM. Use specialized project encoders for baseline and progressive JPEG, PNG, APNG, GIF, lossy and lossless WebP, animated WebP, HEIC, AVIF and JPEG XL. Build both BMP sizes locally. Preserve the 15 still jobs, 10 thumbnail jobs and 3 animation jobs. Avoid fixture downloads, embedded compressed test pictures, disk caches and temporary image files.

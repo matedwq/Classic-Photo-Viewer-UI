@@ -1,52 +1,52 @@
 {
   "schema": 1,
-  "stage": "P5.32",
-  "version": "0.7.4",
+  "stage": "P5.33",
+  "version": "0.7.7",
   "qualification": "published",
   "previous_stable": {
-    "version": "0.7.1",
-    "stable_commit": "9bf1b7b37281920ef97c07b464c26cd34e49f0739b614aa2a9e2edd6239dc966",
-    "full_run": 51284382633,
-    "publication_run": 51303116670
+    "version": "0.7.4",
+    "stable_commit": "0c9b204277c19219b2fff9549471d00194c4800cbfc6a585b106389431c8a50d",
+    "full_run": 51312761182,
+    "publication_run": 51331590598
   },
-  "scope": "Grouped 0.7.2 through 0.7.4. Classic Photo Benchmark, CPV-1, execution controls and local reports.",
-  "focused_revision": "74d120a1a58f932ee1b7706d67421e0d52602636bd7449128cf9dab97de6c8c1",
-  "focused_run": 51312761066,
+  "scope": "Grouped 0.7.5 through 0.7.7. Classic Photo Benchmark, CPV-2, execution controls and local reports.",
+  "focused_revision": "51619226522d629d2eb0d32f5e2167756903b934928b1cfd788ea441036ed227",
+  "focused_run": 51339335498,
   "focused_status": "PASS",
-  "upgrade_run": 51312761078,
-  "full_revision": "74d120a1a58f932ee1b7706d67421e0d52602636bd7449128cf9dab97de6c8c1",
-  "full_run": 51312761182,
-  "independent_audit_run": 51330861426,
-  "publication_run": 51331590598,
-  "stable_commit": "0c9b204277c19219b2fff9549471d00194c4800cbfc6a585b106389431c8a50d",
-  "stable_tree": "221dd3e5aee19c9793af262aa89dbba7620882784bf4803e3c40acfe73790ed0",
-  "source_manifest_sha256": "235086232cb6eb458a68de5cc3231d64879e8ac6f25e51247be9136e4214c0c5",
-  "source_files": 461,
+  "upgrade_run": 51339335502,
+  "full_revision": "51619226522d629d2eb0d32f5e2167756903b934928b1cfd788ea441036ed227",
+  "full_run": 51339335380,
+  "independent_audit_run": 51357304827,
+  "publication_run": 51358120949,
+  "stable_commit": "bd74e52c1aa0d4562ffd8a5a9aa43052b7863264683c3f904056ced4b66a6ee3",
+  "stable_tree": "0deba1c4ddc946c25c1438c4b25d2fdbf0a88aafe9cd62474a2191f9eac1fb5d",
+  "source_manifest_sha256": "7833c3b8dff9939e200d153f19eaf90824fcf1f7bf88e6650ad1ded9484f41ce",
+  "source_files": 470,
   "verified_assets": [
     {
-      "name": "ClassicPhotoThumbnail-0.7.4-windows-x64.dll",
+      "name": "ClassicPhotoThumbnail-0.7.7-windows-x64.dll",
       "bytes": 4294656,
-      "sha256": "8e6c193aba91b3ca5c05758b0c58ca6d5498e7378d1de65d54ec3329b9edee2a"
+      "sha256": "4cd12802a3aa3bc1257446818e672b7109b746450f8df5837d939e287fc93cf1"
     },
     {
-      "name": "ClassicPhotoViewer-0.7.4-source.zip",
-      "bytes": 1519577,
-      "sha256": "3200797c7b6c8720ced7ac2e9b8bbc34a3eb1352991c9d04bf6880d10f7c6595"
+      "name": "ClassicPhotoViewer-0.7.7-source.zip",
+      "bytes": 1533092,
+      "sha256": "789002d0cb167825d8394dde7a5a367d858e90d0b60e32b6ae110c0140bddb10"
     },
     {
-      "name": "ClassicPhotoViewer-0.7.4-windows-x64.exe",
-      "bytes": 6283264,
-      "sha256": "90db88fe0e8d60e57deac9bcd456869f5f38622dc0e41e2187d50d9383055e47"
+      "name": "ClassicPhotoViewer-0.7.7-windows-x64.exe",
+      "bytes": 6358016,
+      "sha256": "c6124928e79e6c894ac807e47a6f0b14966c5045751b6196468c50b6aadf5cdf"
     },
     {
       "name": "ClassicPhotoViewerSetup.exe",
-      "bytes": 12082176,
-      "sha256": "102cb4124764334df6946235f1f971b84ac88a45356e64889e425a519fdb791b"
+      "bytes": 12156928,
+      "sha256": "9c23c8fc03068360a1d7cb2cbde6a410ff3657c9d26b9dee25e47b5da00ed48f"
     },
     {
       "name": "SHA256SUMS.txt",
       "bytes": 413,
-      "sha256": "a2415632c8110dff807fefa556e690ad67491a99574c6b3e357567c93a5bdf6c"
+      "sha256": "583ff69d447a4a2f9313f5b7600822c80d0c517a29057f96b2ada22287e2a027"
     }
   ],
   "compatibility": {
@@ -202,96 +202,98 @@
       "originals": 164,
       "displayed": 162,
       "thumbnails": 163,
-      "display_median_us": 104.0,
-      "display_p90_us": 830,
-      "thumbnail_median_us": 139,
-      "thumbnail_p90_us": 493
+      "display_median_us": 108.0,
+      "display_p90_us": 603,
+      "thumbnail_median_us": 133,
+      "thumbnail_p90_us": 441
     },
     "psb": {
       "files": 150,
       "originals": 50,
       "displayed": 150,
       "thumbnails": 150,
-      "display_median_us": 1565.5,
-      "display_p90_us": 4542,
-      "thumbnail_median_us": 1935.0,
-      "thumbnail_p90_us": 5677
+      "display_median_us": 1483.5,
+      "display_p90_us": 4107,
+      "thumbnail_median_us": 1993.5,
+      "thumbnail_p90_us": 4731
     },
     "exr": {
       "files": 252,
       "originals": 252,
       "displayed": 230,
       "thumbnails": 230,
-      "display_median_us": 2334.5,
-      "display_p90_us": 16822,
-      "thumbnail_median_us": 710.0,
-      "thumbnail_p90_us": 13754
+      "display_median_us": 2512.0,
+      "display_p90_us": 15272,
+      "thumbnail_median_us": 816.0,
+      "thumbnail_p90_us": 14088
     },
     "hdr": {
       "files": 115,
       "originals": 115,
       "displayed": 115,
       "thumbnails": 115,
-      "display_median_us": 3645,
-      "display_p90_us": 7020,
-      "thumbnail_median_us": 1890,
-      "thumbnail_p90_us": 2894
+      "display_median_us": 4687,
+      "display_p90_us": 8265,
+      "thumbnail_median_us": 2349,
+      "thumbnail_p90_us": 5995
     },
     "tga": {
       "files": 169,
       "originals": 69,
       "displayed": 167,
       "thumbnails": 167,
-      "display_median_us": 715,
-      "display_p90_us": 1302,
-      "thumbnail_median_us": 1270,
-      "thumbnail_p90_us": 2066
+      "display_median_us": 800,
+      "display_p90_us": 1614,
+      "thumbnail_median_us": 1375,
+      "thumbnail_p90_us": 2953
     },
     "dpx": {
       "files": 113,
       "originals": 13,
       "displayed": 109,
       "thumbnails": 109,
-      "display_median_us": 1122,
-      "display_p90_us": 1772,
-      "thumbnail_median_us": 1661,
-      "thumbnail_p90_us": 2459
+      "display_median_us": 1214,
+      "display_p90_us": 2894,
+      "thumbnail_median_us": 1827,
+      "thumbnail_p90_us": 4830
     },
     "cin": {
       "files": 108,
       "originals": 8,
       "displayed": 105,
       "thumbnails": 105,
-      "display_median_us": 2169,
-      "display_p90_us": 2742,
-      "thumbnail_median_us": 1441,
-      "thumbnail_p90_us": 2210
+      "display_median_us": 2365,
+      "display_p90_us": 3952,
+      "thumbnail_median_us": 1686,
+      "thumbnail_p90_us": 3530
     }
   },
   "benchmark": {
-    "schema": 1,
-    "suite": "CPV-1",
-    "sha256": "ff12bc606e81bb93f05fb303602d1bc3f17691d6d86f6d59cadcae5a16991ad0",
-    "viewer": "0.7.4",
+    "schema": 2,
+    "suite": "CPV-2",
+    "profile": "8c7e8de2c50c32409700d2d9147925a6fd82c116dd5cebda044b7c25172319c4",
+    "viewer": "0.7.7",
     "complete": true,
     "passes": 1,
-    "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
     "cores": 2,
     "logical": 4,
     "ram_mib": 16378,
     "features": "SSE2 SSSE3 SSE4.1 AVX2 FMA3 BMI2 AVX-512",
-    "peak_bytes": 393052160,
+    "peak_bytes": 611483648,
     "mode": "Standard",
-    "threads": "Native Auto",
+    "threads": "Auto (Viewer)",
     "simd": "Auto",
     "minutes": 10,
     "formats": 1023,
+    "requested_jobs": 0,
+    "preparation_ms": 5072.84860000003,
     "tasks": 7,
     "scores": {
-      "photo": 5970.94524925906,
-      "thumbnail": 6298.52107972602,
-      "animation": 5774.42529028866,
-      "overall": 5982.8650440538
+      "photo": 11024.6722926604,
+      "thumbnail": 10404.6715789499,
+      "animation": 10349.9152196374,
+      "overall": 10892.0359989405
     },
     "results": [
       {
@@ -303,12 +305,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 86.0783999999985,
-        "p95_ms": 86.6410999998916,
-        "working_set_bytes": 64200704,
-        "rate": 139.407795683937,
+        "median_ms": 59.9417999999132,
+        "p95_ms": 60.0923000000184,
+        "working_set_bytes": 273788928,
+        "rate": 200.194188363002,
         "unit": "MPix/s",
-        "performance": "139.41 MPix/s"
+        "performance": "200.19 MPix/s"
       },
       {
         "id": 1,
@@ -319,12 +321,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 299.130999999936,
-        "p95_ms": 334.830299999914,
-        "working_set_bytes": 112214016,
-        "rate": 80.2324065376212,
+        "median_ms": 200.757300000056,
+        "p95_ms": 203.933400000096,
+        "working_set_bytes": 321802240,
+        "rate": 119.547334019701,
         "unit": "MPix/s",
-        "performance": "80.23 MPix/s"
+        "performance": "119.55 MPix/s"
       },
       {
         "id": 2,
@@ -335,12 +337,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 248.505199999898,
-        "p95_ms": 249.417199999909,
-        "working_set_bytes": 208216064,
-        "rate": 193.154911849007,
+        "median_ms": 164.124599999981,
+        "p95_ms": 166.677400000044,
+        "working_set_bytes": 417746944,
+        "rate": 292.460728007901,
         "unit": "MPix/s",
-        "performance": "193.15 MPix/s"
+        "performance": "292.46 MPix/s"
       },
       {
         "id": 3,
@@ -351,12 +353,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 24.3357000000542,
-        "p95_ms": 24.75270000007,
-        "working_set_bytes": 32165888,
-        "rate": 164.367575208073,
+        "median_ms": 15.6471999998903,
+        "p95_ms": 15.6829999999609,
+        "working_set_bytes": 241786880,
+        "rate": 255.636791248789,
         "unit": "MPix/s",
-        "performance": "164.37 MPix/s"
+        "performance": "255.64 MPix/s"
       },
       {
         "id": 4,
@@ -367,12 +369,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 68.07779999997,
-        "p95_ms": 69.3821999999927,
-        "working_set_bytes": 64139264,
-        "rate": 176.268915858111,
+        "median_ms": 70.1735999999801,
+        "p95_ms": 70.796699999948,
+        "working_set_bytes": 273801216,
+        "rate": 171.004480317433,
         "unit": "MPix/s",
-        "performance": "176.27 MPix/s"
+        "performance": "171.00 MPix/s"
       },
       {
         "id": 5,
@@ -383,12 +385,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 17.8763000000035,
-        "p95_ms": 18.1597000000766,
-        "working_set_bytes": 32178176,
-        "rate": 223.759950325247,
+        "median_ms": 28.1472000000067,
+        "p95_ms": 28.2800000000279,
+        "working_set_bytes": 241844224,
+        "rate": 142.110050022704,
         "unit": "MPix/s",
-        "performance": "223.76 MPix/s"
+        "performance": "142.11 MPix/s"
       },
       {
         "id": 6,
@@ -399,12 +401,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 731.61109999998,
-        "p95_ms": 734.236799999955,
-        "working_set_bytes": 65167360,
-        "rate": 16.4021568289496,
+        "median_ms": 352.909100000048,
+        "p95_ms": 354.099000000046,
+        "working_set_bytes": 274796544,
+        "rate": 34.0030903141868,
         "unit": "MPix/s",
-        "performance": "16.40 MPix/s"
+        "performance": "34.00 MPix/s"
       },
       {
         "id": 7,
@@ -415,12 +417,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 799.585899999947,
-        "p95_ms": 801.422099999967,
-        "working_set_bytes": 65273856,
-        "rate": 15.007768396117,
+        "median_ms": 285.875500000082,
+        "p95_ms": 287.662299999967,
+        "working_set_bytes": 275226624,
+        "rate": 41.9763148643258,
         "unit": "MPix/s",
-        "performance": "15.01 MPix/s"
+        "performance": "41.98 MPix/s"
       },
       {
         "id": 8,
@@ -431,12 +433,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 2634.9752000001,
-        "p95_ms": 2648.03159999999,
-        "working_set_bytes": 209911808,
-        "rate": 18.2164902348979,
+        "median_ms": 1085.59940000006,
+        "p95_ms": 1091.16989999998,
+        "working_set_bytes": 418148352,
+        "rate": 44.2152049826088,
         "unit": "MPix/s",
-        "performance": "18.22 MPix/s"
+        "performance": "44.22 MPix/s"
       },
       {
         "id": 9,
@@ -447,12 +449,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 365.26820000005,
-        "p95_ms": 368.733299999963,
-        "working_set_bytes": 33460224,
-        "rate": 10.9508574795163,
+        "median_ms": 293.757199999993,
+        "p95_ms": 319.562900000019,
+        "working_set_bytes": 242671616,
+        "rate": 13.6166875228934,
         "unit": "MPix/s",
-        "performance": "10.95 MPix/s"
+        "performance": "13.62 MPix/s"
       },
       {
         "id": 10,
@@ -463,12 +465,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 1675.03759999992,
-        "p95_ms": 1684.37770000007,
-        "working_set_bytes": 65441792,
-        "rate": 7.16401828830621,
+        "median_ms": 984.727499999921,
+        "p95_ms": 989.456200000015,
+        "working_set_bytes": 274456576,
+        "rate": 12.1861124016552,
         "unit": "MPix/s",
-        "performance": "7.16 MPix/s"
+        "performance": "12.19 MPix/s"
       },
       {
         "id": 11,
@@ -479,12 +481,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 1288.58479999995,
-        "p95_ms": 1292.34459999995,
-        "working_set_bytes": 66392064,
-        "rate": 9.31254194524135,
+        "median_ms": 267.999199999962,
+        "p95_ms": 275.060500000021,
+        "working_set_bytes": 275296256,
+        "rate": 44.7762530634483,
         "unit": "MPix/s",
-        "performance": "9.31 MPix/s"
+        "performance": "44.78 MPix/s"
       },
       {
         "id": 12,
@@ -495,12 +497,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 2829.9199000001,
-        "p95_ms": 2839.071,
-        "working_set_bytes": 105046016,
-        "rate": 8.48080541078184,
+        "median_ms": 794.97629999998,
+        "p95_ms": 893.876799999969,
+        "working_set_bytes": 323477504,
+        "rate": 30.1895792365138,
         "unit": "MPix/s",
-        "performance": "8.48 MPix/s"
+        "performance": "30.19 MPix/s"
       },
       {
         "id": 16,
@@ -511,12 +513,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 20.1943999999203,
-        "p95_ms": 21.1311999999452,
-        "working_set_bytes": 93052928,
-        "rate": 594.224141348462,
+        "median_ms": 7.81469999998808,
+        "p95_ms": 7.84359999990556,
+        "working_set_bytes": 275484672,
+        "rate": 1535.56758417064,
         "unit": "MPix/s",
-        "performance": "594.22 MPix/s"
+        "performance": "1.536 GPix/s"
       },
       {
         "id": 17,
@@ -527,12 +529,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 79.1806999999098,
-        "p95_ms": 91.5937000000849,
-        "working_set_bytes": 345055232,
-        "rate": 606.208331071267,
+        "median_ms": 28.420299999998,
+        "p95_ms": 35.5013999999501,
+        "working_set_bytes": 419487744,
+        "rate": 1688.93361435324,
         "unit": "MPix/s",
-        "performance": "606.21 MPix/s"
+        "performance": "1.689 GPix/s"
       },
       {
         "id": 0,
@@ -543,12 +545,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 26.2258000000147,
-        "p95_ms": 26.4005000001052,
-        "working_set_bytes": 11374592,
-        "rate": 38.1303906839616,
+        "median_ms": 21.3087000000523,
+        "p95_ms": 21.5,
+        "working_set_bytes": 228564992,
+        "rate": 46.9291885472856,
         "unit": "thumb/s",
-        "performance": "1.87 MPix/s"
+        "performance": "2.31 MPix/s"
       },
       {
         "id": 4,
@@ -559,12 +561,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 77.9337999999989,
-        "p95_ms": 78.1312000000617,
-        "working_set_bytes": 14336000,
-        "rate": 12.8314030625995,
+        "median_ms": 97.8566000000574,
+        "p95_ms": 97.9020000000019,
+        "working_set_bytes": 228581376,
+        "rate": 10.2190347917199,
         "unit": "thumb/s",
-        "performance": "0.631 MPix/s"
+        "performance": "0.502 MPix/s"
       },
       {
         "id": 6,
@@ -575,12 +577,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 747.388299999991,
-        "p95_ms": 752.610500000068,
-        "working_set_bytes": 16617472,
-        "rate": 1.33799258029596,
+        "median_ms": 368.736200000043,
+        "p95_ms": 369.546299999929,
+        "working_set_bytes": 229552128,
+        "rate": 2.71196589865569,
         "unit": "thumb/s",
-        "performance": "0.066 MPix/s"
+        "performance": "0.133 MPix/s"
       },
       {
         "id": 7,
@@ -591,12 +593,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 829.119000000064,
-        "p95_ms": 841.268099999987,
-        "working_set_bytes": 13365248,
-        "rate": 1.20609948632214,
+        "median_ms": 314.288100000005,
+        "p95_ms": 355.062299999991,
+        "working_set_bytes": 229462016,
+        "rate": 3.18179402910891,
         "unit": "thumb/s",
-        "performance": "0.059 MPix/s"
+        "performance": "0.156 MPix/s"
       },
       {
         "id": 9,
@@ -607,12 +609,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 369.169400000013,
-        "p95_ms": 376.103099999949,
-        "working_set_bytes": 18178048,
-        "rate": 2.70878355573339,
+        "median_ms": 303.481700000004,
+        "p95_ms": 308.736399999936,
+        "working_set_bytes": 228966400,
+        "rate": 3.29509159860376,
         "unit": "thumb/s",
-        "performance": "0.178 MPix/s"
+        "performance": "0.216 MPix/s"
       },
       {
         "id": 11,
@@ -623,12 +625,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 1292.48569999996,
-        "p95_ms": 1303.58860000002,
-        "working_set_bytes": 17641472,
-        "rate": 0.773702950833445,
+        "median_ms": 280.225899999961,
+        "p95_ms": 284.291399999987,
+        "working_set_bytes": 230678528,
+        "rate": 3.5685495166583,
         "unit": "thumb/s",
-        "performance": "0.038 MPix/s"
+        "performance": "0.175 MPix/s"
       },
       {
         "id": 13,
@@ -639,12 +641,12 @@
         "frames": 12,
         "workers": 1,
         "samples": 5,
-        "median_ms": 9.31909999996424,
-        "p95_ms": 9.4094000000041,
-        "working_set_bytes": 16191488,
-        "rate": 107.30649955509,
+        "median_ms": 4.91879999998491,
+        "p95_ms": 4.93510000000242,
+        "working_set_bytes": 228188160,
+        "rate": 203.301618281505,
         "unit": "thumb/s",
-        "performance": "5.27 MPix/s"
+        "performance": "9.99 MPix/s"
       },
       {
         "id": 14,
@@ -655,12 +657,12 @@
         "frames": 12,
         "workers": 1,
         "samples": 5,
-        "median_ms": 97.2345000000205,
-        "p95_ms": 98.201699999976,
-        "working_set_bytes": 16232448,
-        "rate": 10.2844155109533,
+        "median_ms": 32.1045000000158,
+        "p95_ms": 33.4435999999987,
+        "working_set_bytes": 228237312,
+        "rate": 31.1482813935587,
         "unit": "thumb/s",
-        "performance": "0.379 MPix/s"
+        "performance": "1.15 MPix/s"
       },
       {
         "id": 15,
@@ -671,12 +673,12 @@
         "frames": 12,
         "workers": 1,
         "samples": 5,
-        "median_ms": 18.5705999999773,
-        "p95_ms": 18.5964999999851,
-        "working_set_bytes": 16461824,
-        "rate": 53.848556320271,
+        "median_ms": 15.2717999999877,
+        "p95_ms": 15.5187999999616,
+        "working_set_bytes": 228237312,
+        "rate": 65.4801660577538,
         "unit": "thumb/s",
-        "performance": "1.99 MPix/s"
+        "performance": "2.41 MPix/s"
       },
       {
         "id": 16,
@@ -687,12 +689,12 @@
         "frames": 1,
         "workers": 1,
         "samples": 5,
-        "median_ms": 14.4739000000991,
-        "p95_ms": 14.6952999999048,
-        "working_set_bytes": 52559872,
-        "rate": 69.0898790231488,
+        "median_ms": 13.6017999999458,
+        "p95_ms": 15.9570999999996,
+        "working_set_bytes": 228237312,
+        "rate": 73.5196812189552,
         "unit": "thumb/s",
-        "performance": "3.40 MPix/s"
+        "performance": "3.61 MPix/s"
       },
       {
         "id": 13,
@@ -703,12 +705,12 @@
         "frames": 12,
         "workers": 1,
         "samples": 5,
-        "median_ms": 77.9778999998234,
-        "p95_ms": 79.1721999997972,
-        "working_set_bytes": 29364224,
-        "rate": 153.88975594402,
+        "median_ms": 35.5854000002146,
+        "p95_ms": 35.9025000000838,
+        "working_set_bytes": 242778112,
+        "rate": 337.216948521799,
         "unit": "FPS",
-        "performance": "73.87 MPix/s"
+        "performance": "161.86 MPix/s"
       },
       {
         "id": 14,
@@ -719,12 +721,12 @@
         "frames": 12,
         "workers": 1,
         "samples": 5,
-        "median_ms": 100.05250000034,
-        "p95_ms": 100.932399999932,
-        "working_set_bytes": 36392960,
-        "rate": 119.937033057237,
+        "median_ms": 273.432399999816,
+        "p95_ms": 273.761300000013,
+        "working_set_bytes": 339136512,
+        "rate": 43.8865328322762,
         "unit": "FPS",
-        "performance": "248.70 MPix/s"
+        "performance": "91.00 MPix/s"
       },
       {
         "id": 15,
@@ -735,12 +737,12 @@
         "frames": 12,
         "workers": 1,
         "samples": 5,
-        "median_ms": 18.7990000001155,
-        "p95_ms": 18.9490000000224,
-        "working_set_bytes": 37859328,
-        "rate": 638.331826157045,
+        "median_ms": 112.961099999957,
+        "p95_ms": 117.551400000113,
+        "working_set_bytes": 336142336,
+        "rate": 106.231260141806,
         "unit": "FPS",
-        "performance": "1.324 GPix/s"
+        "performance": "220.28 MPix/s"
       }
     ]
   },
@@ -839,24 +841,24 @@
     ],
     "baseline": "0.5.9"
   },
-  "benchmark_conditions": "CPV-1 on Windows x64. Native Auto, one warm-up followed by five samples per row, process peak in bytes. Fixed 0.7.1 reference from run 51308709353.",
-  "stage16": {
+  "benchmark_conditions": "CPV-2 on Windows x64. Auto (Viewer), one warm-up followed by five samples per row, process peak in bytes. Fixed 0.7.4 decoder reference from run 51338400512.",
+  "stage17": {
     "versions": [
-      "0.7.2",
-      "0.7.3",
-      "0.7.4"
+      "0.7.5",
+      "0.7.6",
+      "0.7.7"
     ],
     "ctest": 160,
     "benchmark_linux": {
       "final": [
         "Standard",
-        "Native Auto",
+        "Auto (Viewer)",
         "Auto",
         1
       ],
       "extended": [
         "Extended",
-        "Native Auto",
+        "Auto (Viewer)",
         "AVX2",
         1
       ],
@@ -868,18 +870,18 @@
       ],
       "multi": [
         "Standard",
-        "Multi Thread",
+        "Multi Thread (Batch)",
         "AVX-512",
         1
       ],
       "stress": [
         "Stress Test",
-        "Native Auto",
+        "Auto (Viewer)",
         "Auto",
-        1
+        2
       ]
     },
-    "calibration": 51308709353,
+    "calibration": 51338400512,
     "specialist": {
       "edge_input_rows": 1797,
       "thumbnail_hashes": 8985,
@@ -889,6 +891,280 @@
       "full": 1717,
       "preview": 1,
       "rejected": 244
+    }
+  },
+  "viewer_latency": {
+    "versions": [
+      "0.7.4",
+      "0.7.7"
+    ],
+    "median": {
+      "prior": {
+        "ready_ms": 273.7995,
+        "paint_ms": 322.6875,
+        "zoom_ms": 44.582350000000005,
+        "bmp_ms": 68.80905,
+        "png_ms": 341.0855,
+        "jpeg_wrap_ms": 273.065,
+        "back_ms": 342.078,
+        "peak_bytes": 200179712.0
+      },
+      "qualified": {
+        "ready_ms": 273.704,
+        "paint_ms": 321.589,
+        "zoom_ms": 44.813599999999994,
+        "bmp_ms": 69.36155,
+        "png_ms": 340.1585,
+        "jpeg_wrap_ms": 272.132,
+        "back_ms": 342.749,
+        "peak_bytes": 200183808.0
+      }
+    },
+    "samples": {
+      "prior": [
+        {
+          "ready_ms": 331.868,
+          "paint_ms": 374.168,
+          "zoom_ms": 44.4937,
+          "bmp_ms": 65.6905,
+          "png_ms": 341.06,
+          "jpeg_wrap_ms": 272.266,
+          "back_ms": 341.538,
+          "peak_bytes": 200835072
+        },
+        {
+          "ready_ms": 272.287,
+          "paint_ms": 317.618,
+          "zoom_ms": 44.0536,
+          "bmp_ms": 69.8185,
+          "png_ms": 341.111,
+          "jpeg_wrap_ms": 274.362,
+          "back_ms": 340.193,
+          "peak_bytes": 200159232
+        },
+        {
+          "ready_ms": 268.099,
+          "paint_ms": 320.147,
+          "zoom_ms": 44.3789,
+          "bmp_ms": 65.5009,
+          "png_ms": 347.674,
+          "jpeg_wrap_ms": 273.63,
+          "back_ms": 349.124,
+          "peak_bytes": 200167424
+        },
+        {
+          "ready_ms": 274.814,
+          "paint_ms": 324.258,
+          "zoom_ms": 44.5015,
+          "bmp_ms": 65.021,
+          "png_ms": 338.53,
+          "jpeg_wrap_ms": 273.178,
+          "back_ms": 339.537,
+          "peak_bytes": 200171520
+        },
+        {
+          "ready_ms": 267.506,
+          "paint_ms": 319.918,
+          "zoom_ms": 44.7349,
+          "bmp_ms": 69.5003,
+          "png_ms": 348.519,
+          "jpeg_wrap_ms": 269.633,
+          "back_ms": 360.419,
+          "peak_bytes": 200179712
+        },
+        {
+          "ready_ms": 284.896,
+          "paint_ms": 338.726,
+          "zoom_ms": 45.7183,
+          "bmp_ms": 65.9824,
+          "png_ms": 350.061,
+          "jpeg_wrap_ms": 273.897,
+          "back_ms": 351.72,
+          "peak_bytes": 200175616
+        },
+        {
+          "ready_ms": 266.739,
+          "paint_ms": 319.508,
+          "zoom_ms": 44.742,
+          "bmp_ms": 70.3135,
+          "png_ms": 340.633,
+          "jpeg_wrap_ms": 271.424,
+          "back_ms": 339.642,
+          "peak_bytes": 200179712
+        },
+        {
+          "ready_ms": 278.612,
+          "paint_ms": 321.124,
+          "zoom_ms": 44.6632,
+          "bmp_ms": 69.9673,
+          "png_ms": 338.482,
+          "jpeg_wrap_ms": 272.952,
+          "back_ms": 340.486,
+          "peak_bytes": 200179712
+        },
+        {
+          "ready_ms": 284.834,
+          "paint_ms": 332.496,
+          "zoom_ms": 44.0386,
+          "bmp_ms": 66.3536,
+          "png_ms": 338.488,
+          "jpeg_wrap_ms": 275.942,
+          "back_ms": 340.109,
+          "peak_bytes": 200171520
+        },
+        {
+          "ready_ms": 272.077,
+          "paint_ms": 321.661,
+          "zoom_ms": 44.2716,
+          "bmp_ms": 69.7271,
+          "png_ms": 342.917,
+          "jpeg_wrap_ms": 275.865,
+          "back_ms": 342.618,
+          "peak_bytes": 200179712
+        },
+        {
+          "ready_ms": 281.878,
+          "paint_ms": 323.714,
+          "zoom_ms": 44.7312,
+          "bmp_ms": 70.6071,
+          "png_ms": 340.247,
+          "jpeg_wrap_ms": 270.169,
+          "back_ms": 344.205,
+          "peak_bytes": 200187904
+        },
+        {
+          "ready_ms": 272.785,
+          "paint_ms": 324.22,
+          "zoom_ms": 44.7134,
+          "bmp_ms": 68.1178,
+          "png_ms": 351.06,
+          "jpeg_wrap_ms": 272.681,
+          "back_ms": 351.311,
+          "peak_bytes": 200187904
+        }
+      ],
+      "qualified": [
+        {
+          "ready_ms": 275.843,
+          "paint_ms": 321.032,
+          "zoom_ms": 44.3724,
+          "bmp_ms": 69.1482,
+          "png_ms": 339.067,
+          "jpeg_wrap_ms": 268.47,
+          "back_ms": 342.752,
+          "peak_bytes": 200863744
+        },
+        {
+          "ready_ms": 264.885,
+          "paint_ms": 318.393,
+          "zoom_ms": 44.5574,
+          "bmp_ms": 65.2641,
+          "png_ms": 347.105,
+          "jpeg_wrap_ms": 274.149,
+          "back_ms": 345.994,
+          "peak_bytes": 200089600
+        },
+        {
+          "ready_ms": 259.997,
+          "paint_ms": 314.379,
+          "zoom_ms": 45.0383,
+          "bmp_ms": 77.125,
+          "png_ms": 341.25,
+          "jpeg_wrap_ms": 276.758,
+          "back_ms": 341.708,
+          "peak_bytes": 200126464
+        },
+        {
+          "ready_ms": 272.2,
+          "paint_ms": 325.96,
+          "zoom_ms": 45.0951,
+          "bmp_ms": 70.4258,
+          "png_ms": 338.037,
+          "jpeg_wrap_ms": 269.16,
+          "back_ms": 340.298,
+          "peak_bytes": 200179712
+        },
+        {
+          "ready_ms": 275.208,
+          "paint_ms": 323.685,
+          "zoom_ms": 43.799,
+          "bmp_ms": 66.6017,
+          "png_ms": 336.678,
+          "jpeg_wrap_ms": 272.433,
+          "back_ms": 339.729,
+          "peak_bytes": 200175616
+        },
+        {
+          "ready_ms": 270.505,
+          "paint_ms": 317.946,
+          "zoom_ms": 50.9601,
+          "bmp_ms": 70.8085,
+          "png_ms": 350.701,
+          "jpeg_wrap_ms": 269.849,
+          "back_ms": 348.621,
+          "peak_bytes": 200183808
+        },
+        {
+          "ready_ms": 271.767,
+          "paint_ms": 322.146,
+          "zoom_ms": 44.5649,
+          "bmp_ms": 69.5749,
+          "png_ms": 338.516,
+          "jpeg_wrap_ms": 270.295,
+          "back_ms": 342.746,
+          "peak_bytes": 200179712
+        },
+        {
+          "ready_ms": 276.183,
+          "paint_ms": 325.219,
+          "zoom_ms": 43.9117,
+          "bmp_ms": 65.436,
+          "png_ms": 349.952,
+          "jpeg_wrap_ms": 276.28,
+          "back_ms": 344.842,
+          "peak_bytes": 200200192
+        },
+        {
+          "ready_ms": 266.411,
+          "paint_ms": 319.143,
+          "zoom_ms": 45.7498,
+          "bmp_ms": 70.0497,
+          "png_ms": 350.778,
+          "jpeg_wrap_ms": 271.831,
+          "back_ms": 348.256,
+          "peak_bytes": 200192000
+        },
+        {
+          "ready_ms": 282.533,
+          "paint_ms": 323.038,
+          "zoom_ms": 45.1517,
+          "bmp_ms": 67.0833,
+          "png_ms": 337.897,
+          "jpeg_wrap_ms": 273.032,
+          "back_ms": 341.233,
+          "peak_bytes": 200187904
+        },
+        {
+          "ready_ms": 280.588,
+          "paint_ms": 326.758,
+          "zoom_ms": 44.8561,
+          "bmp_ms": 66.2521,
+          "png_ms": 346.415,
+          "jpeg_wrap_ms": 274.466,
+          "back_ms": 349.751,
+          "peak_bytes": 200183808
+        },
+        {
+          "ready_ms": 278.434,
+          "paint_ms": 319.503,
+          "zoom_ms": 44.7711,
+          "bmp_ms": 70.9818,
+          "png_ms": 337.589,
+          "jpeg_wrap_ms": 271.211,
+          "back_ms": 339.357,
+          "peak_bytes": 200187904
+        }
+      ]
     }
   }
 }
