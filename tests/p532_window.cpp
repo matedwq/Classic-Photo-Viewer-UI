@@ -116,29 +116,57 @@ struct App {
 void choose(App& a,int id,const fs::path& path){
     require(IsWindowEnabled(a.item(id)),"File command disabled");
     PostMessageW(a.dialog,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(a.item(id)));
-    HWND picker{},edit{};
+    struct Search {
+        HWND dialog,main,picker{},edit{},fallback{};
+        DWORD pid{};
+        bool log=false;
+    } state{a.dialog,a.main};
+    state.pid=a.pi.dwProcessId;
+    auto& picker=state.picker;
+    auto& edit=state.edit;
+    auto started=Clock::now();
+    bool logged=false;
     until([&]{
-        picker=GetWindow(a.dialog,GW_ENABLEDPOPUP);
-        if(!picker||picker==a.dialog)picker=GetLastActivePopup(a.main);
-        if(picker==a.main||picker==a.dialog||!picker||!IsWindowVisible(picker))return false;
-        DWORD pid=0;
-        GetWindowThreadProcessId(picker,&pid);
-        if(pid!=a.pi.dwProcessId)return false;
-        edit=nullptr;
-        EnumChildWindows(picker,[](HWND w,LPARAM data)->BOOL{
-            if(!IsWindowVisible(w)||!IsWindowEnabled(w))return TRUE;
+        picker=nullptr;
+        edit=state.fallback=nullptr;
+        state.log=!logged&&Clock::now()-started>2s;
+        logged|=state.log;
+        EnumWindows([](HWND w,LPARAM data)->BOOL{
+            auto& st=*reinterpret_cast<Search*>(data);
+            DWORD pid=0;
+            GetWindowThreadProcessId(w,&pid);
+            if(pid!=st.pid||!IsWindowVisible(w))return TRUE;
             wchar_t name[64]{};
             GetClassNameW(w,name,64);
-            if(lstrcmpiW(name,L"Edit")!=0)return TRUE;
-            // edt1 or the edit embedded in cmb13, not the address bar.
-            bool filename=GetDlgCtrlID(w)==0x480;
-            for(auto ancestor=GetParent(w);ancestor&&GetWindowLongPtrW(ancestor,GWL_STYLE)&WS_CHILD;ancestor=GetParent(ancestor))
-                filename|=GetDlgCtrlID(ancestor)==0x47c;
-            if(!filename)return TRUE;
-            *reinterpret_cast<HWND*>(data)=w;
+            if(st.log)std::wcout<<L"Top "<<name<<L" enabled "<<IsWindowEnabled(w)<<std::endl;
+            if(w==st.dialog||w==st.main||!IsWindowEnabled(w)||lstrcmpiW(name,L"#32770"))return TRUE;
+            st.picker=w;
             return FALSE;
-        },reinterpret_cast<LPARAM>(&edit));
-        return edit&&GetDlgItem(picker,IDOK);
+        },reinterpret_cast<LPARAM>(&state));
+        if(!picker)return false;
+        EnumChildWindows(picker,[](HWND w,LPARAM data)->BOOL{
+            auto& st=*reinterpret_cast<Search*>(data);
+            if(!IsWindowVisible(w)||!IsWindowEnabled(w))return TRUE;
+            wchar_t name[64]{},parent[64]{};
+            GetClassNameW(w,name,64);
+            GetClassNameW(GetParent(w),parent,64);
+            if(st.log)std::wcout<<L"Control "<<name<<L" "<<GetDlgCtrlID(w)<<L" parent "<<parent<<L" "<<GetDlgCtrlID(GetParent(w))<<std::endl;
+            if(lstrcmpiW(name,L"Edit")!=0)return TRUE;
+            bool filename=GetDlgCtrlID(w)==0x480;
+            for(auto ancestor=GetParent(w);ancestor&&ancestor!=st.picker;ancestor=GetParent(ancestor))
+                filename|=GetDlgCtrlID(ancestor)==0x47c||GetDlgCtrlID(ancestor)==0x480;
+            if(filename)st.edit=w;
+            else if(!lstrcmpiW(parent,L"ComboBox"))st.fallback=w;
+            return TRUE;
+        },reinterpret_cast<LPARAM>(&state));
+        GUITHREADINFO gui{sizeof(gui)};
+        if(!edit&&GetGUIThreadInfo(GetWindowThreadProcessId(picker,nullptr),&gui)&&IsChild(picker,gui.hwndFocus)){
+            wchar_t name[64]{};
+            GetClassNameW(gui.hwndFocus,name,64);
+            if(!lstrcmpiW(name,L"Edit"))edit=gui.hwndFocus;
+        }
+        if(!edit)edit=state.fallback;
+        return edit&&GetDlgItem(picker,IDOK)&&Clock::now()-started>500ms;
     },"File name edit unavailable");
     const auto full=fs::absolute(path);
     DWORD_PTR result=0;
