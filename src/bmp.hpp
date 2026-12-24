@@ -27,5 +27,7 @@ inline bool has_transparency(const Image& image) noexcept{
     for(std::size_t i=3;i<n;i+=4)if(p[i]!=255)return true;
     return false;
 }
+// Recovery is restricted to display and shell paths. Embedded assets stay strict.
+Image decode_bmp_for_display(std::span<const std::uint8_t> bytes,bool& partial);
 Image decode_bmp(std::span<const std::uint8_t> bytes);
 }

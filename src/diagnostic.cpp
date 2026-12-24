@@ -69,11 +69,16 @@ Text signature(Bytes b) {
         catch (const std::runtime_error&) {}
         return "DNG";
     }
-    if (b.size() >= 4 && b[0]=='I' && b[1]=='I' && b[2]==188 && b[3]==1) return "JXR";
+    if (jxr_signature(b)) return "JXR";
     if (scene_signature(b)) return format_token(extra_info(b).format);
     if (has_svg_signature(b)) return "SVG";
     if (b.size() >= 4 && ((b[0]=='I' && b[1]=='I' && (b[2]==42 || b[2]==43) && !b[3]) ||
                           (b[0]=='M' && b[1]=='M' && !b[2] && (b[3]==42 || b[3]==43)))) return "TIFF";
+    // Distinguish the ISO/IEC 23008-12 AVC image brands from HEVC.
+    // Identification only. Do not register an unsupported video handler.
+    if(b.size()>=16&&b[4]=='f'&&b[5]=='t'&&b[6]=='y'&&b[7]=='p'&&
+       b[8]=='a'&&b[9]=='v'&&b[10]=='c'&&(b[11]=='i'||b[11]=='s'))
+        return b[11]=='i'?"AVCI":"AVCS";
     if (avif_kind(b)!=AvifKind::none) return "AVIF";
     if (b.size() >= 12 && b[4]=='f' && b[5]=='t' && b[6]=='y' && b[7]=='p')
         return parse_bmff(b).heif_brand ? "HEIF" : "UNKNOWN";
@@ -308,8 +313,10 @@ void first_image(Bytes b, Result& r) {
             accept(image,partial?"PARTIAL":"OK");
         }
     } else {
-        auto image=decode_for_viewer(b,preview);
-        accept(image,preview?"PREVIEW":"OK");
+        bool incomplete=false;
+        bool base=false;
+        auto image=decode_for_viewer(b,preview,&base,&incomplete);
+        accept(image,incomplete?"PARTIAL":(preview||base)?"PREVIEW":"OK");
     }
 }
 

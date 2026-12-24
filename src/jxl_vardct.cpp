@@ -120,6 +120,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
     Planes alpha;
     if(info.extras){
         alpha.resize(info.extras,Plane{f.w,f.h,{}});
+        sizeExtras(alpha,0,f,info);
         extra.read(global,alpha,tree.get(),0,f.group);
 
     }
@@ -342,7 +343,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
         }
         return out;
     }
-    if(info.extras)extra.invert(alpha,info.alpha);
+    if(info.extras){extra.invert(alpha,info.alpha);expandExtras(alpha,0,f,info);}
     return display(grid,f,info,info.alpha?&alpha.at(info.alphaIndex):nullptr,strength,baseX,baseB);
 }
 }

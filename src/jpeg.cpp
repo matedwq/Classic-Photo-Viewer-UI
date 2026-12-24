@@ -599,8 +599,15 @@ struct Decoder {
             p.plane.resize(std::size_t(p.sw)*p.sh);
             raw::rows((p.fullh+7)/8,p.fullw*8,[&](unsigned first,unsigned last){
             for(unsigned by=first;by<last;++by)for(unsigned bx=0;bx<(p.fullw+7)/8;++bx){
-                Block dequant;
                 const auto& raw=p.coefficients[std::size_t(by)*p.bw+bx];
+                // The 1/8 IDCT uses only DC. Match sample(128 + DC/8)
+                // exactly, including ties, without dequantizing 63 AC terms.
+                if(denominator==8&&precision==8){
+                    const int dc=int(raw[0])*int(p.progressiveQuant[0]);
+                    p.plane[std::size_t(by)*p.sw+bx]=Byte(std::clamp(128+((dc+4)>>3),0,255));
+                    continue;
+                }
+                Block dequant;
                 for(unsigned k=0;k<64;++k)dequant[k]=int(raw[k])*static_cast<int>(p.progressiveQuant[k]);
                 store(p,idct(dequant),bx,by);
             }
@@ -977,15 +984,39 @@ struct Decoder {
             if(display&&!scans&&m==0xfe&&c.data.size()-c.p>=4&&
                !c.data[c.p]&&!c.data[c.p+1]&&c.data[c.p+2]==255){c.p+=2;continue;}
             auto p=c.segment();
-            if(display&&!scans&&!ncomp&&m==0xc3&&p.size()==9&&p[5]==1){
-                const unsigned bits=p[0],h=p[1]*256u+p[2],w=p[3]*256u+p[4];
-                if(!w||!h||bits<2||bits>16||std::uint64_t(w)*h>budget/6)
-                    fail("JPEG lossless geometry");
-                auto values=raw::lossless_jpeg(c.data,w,h,bits,false,1);
-                const unsigned max=(1u<<bits)-1;
-                Image image{w,h,std::vector<std::uint8_t>(values.size()*4,255)};
-                for(std::size_t i=0;i<values.size();++i)
-                    std::fill_n(image.pixels.data()+4*i,3,std::uint8_t((values[i]*255u+max/2)/max));
+            if(display&&!scans&&!ncomp&&m==0xc3&&p.size()>=6){
+                const unsigned bits=p[0],h=p[1]*256u+p[2],w=p[3]*256u+p[4],nc=p[5];
+                if((nc!=1&&nc!=3)||p.size()!=6+3*nc||!w||!h||bits<2||bits>16||
+                   std::uint64_t(w)*h>budget/(4+2*nc))fail("JPEG lossless geometry");
+                // SOF3 has no IDCT. Decode the full predictive scan before display.
+                denominator=1;ncomp=nc;
+                for(unsigned i=0;i<nc;++i)comp[i].id=p[6+3*i];
+                const bool rgb=nc==3&&rgbColor();
+                auto values=raw::lossless_jpeg(c.data,w*nc,h,bits,false,nc);
+                const unsigned maximum=(1u<<bits)-1;
+                const int centre=1<<(bits-1);
+                Image image{w,h,std::vector<Byte>(std::size_t(w)*h*4)};
+                auto scale=[&](unsigned v){return Byte((v*255u+maximum/2)/maximum);};
+                raw::rows(h,w,[&](unsigned first,unsigned last){
+                    auto dst=image.pixels.data()+std::size_t(first)*w*4;
+                    auto src=values.data()+std::size_t(first)*w*nc;
+                    auto clip=[&](std::int64_t fixed){
+                        const auto range=std::int64_t(maximum)*65536;
+                        return Byte((std::clamp<std::int64_t>(fixed,0,range)*255+range/2)/range);
+                    };
+                    for(auto i=std::size_t(first)*w;i<std::size_t(last)*w;++i,dst+=4,src+=nc){
+                        if(nc==1)dst[0]=dst[1]=dst[2]=scale(src[0]);
+                        else if(rgb){
+                            dst[0]=scale(src[2]);dst[1]=scale(src[1]);dst[2]=scale(src[0]);
+                        }else{
+                            const std::int64_t y=std::int64_t(src[0])*65536,cb=int(src[1])-centre,cr=int(src[2])-centre;
+                            dst[0]=clip(y+116130*cb);
+                            dst[1]=clip(y-22554*cb-46802*cr);
+                            dst[2]=clip(y+91881*cr);
+                        }
+                        dst[3]=255;
+                    }
+                });
                 return image;
             }
             if(tiff&&((m>=0xe0&&m<=0xef)||m==0xfe))continue;

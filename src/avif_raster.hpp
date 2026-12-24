@@ -20,7 +20,7 @@ void remove_avif_depth_references(std::span<const std::uint8_t>,HeifProperties&)
 // Viewer policy accepts a sequence poster, nclx overrides and legacy muxers.
 AvifImageInfo inspect_avif_for_display(std::span<const std::uint8_t>);
 Image decode_avif_base(std::span<const std::uint8_t>,unsigned workers);
-Image decode_avif_for_display(std::span<const std::uint8_t>,bool* base_preview=nullptr,unsigned workers=3);
+Image decode_avif_for_display(std::span<const std::uint8_t>,bool* base_preview=nullptr,unsigned workers=3,FlatRaster* backing=nullptr);
 Image decode_avif_grid_reduced(std::span<const std::uint8_t>,unsigned edge,unsigned workers);
 AvifImageInfo inspect_avif_image(std::span<const std::uint8_t> bytes);
 // Native still AVIF: direct av01 or flat grid, optionally with an independent

@@ -22,10 +22,10 @@ struct Band {
     U component, x, y, width, lines, gtli, mode;
 };
 using Planes = std::array<std::vector<int>, 3>;
-void packet(Cursor &r, std::span<Band> bands, U line, Planes &planes, U pitch, U row, U fractional) {
-    Bitstream head{r.take(5)};
+void packet(Cursor &r, std::span<Band> bands, U line, Planes &planes, U pitch, U row, U fractional, bool longHeader) {
+    Bitstream head{r.take(longHeader?7:5)};
     bool raw = head.bits(1);
-    U len = head.bits(15), glen = head.bits(13), slen = head.bits(11);
+    U len = head.bits(longHeader?20:15), glen = head.bits(longHeader?20:13), slen = head.bits(longHeader?15:11);
     check(!slen);
     U ns = 0;
     for (auto &b : bands)
@@ -100,7 +100,7 @@ void decode(B b, Output &o) {
     check(header.size() == 24);
     U w = be(header, 8, 2), h = be(header, 10, 2), sliceHeight = be(header, 14, 2);
     U c = header[16], bw = header[19], fq = header[20] >> 4, dx = header[22] >> 4, dy = header[22] & 15;
-    check(!be(header, 12, 2) && sliceHeight && (c == 1 || c == 3) && header[17] == 4 && header[18] == 8 && ((bw == 20 && fq == 8) || (bw >= 8 && bw <= 16 && !fq)) && !header[21] && header[23] == 64 && dx >= 1 && dx <= 5 && dy <= 2 && dy <= dx &&
+    check(!be(header, 12, 2) && sliceHeight && (c == 1 || c == 3) && header[17] == 4 && header[18] == 8 && ((bw == 20 && fq == 8) || (bw >= 8 && bw <= 16 && !fq)) && !header[21] && (header[23]&127) == 64 && dx >= 1 && dx <= 5 && dy <= 2 && dy <= dx &&
           cdt.size() == 2 * c && wgt.size() == 2 * c * (1 + dx + 2 * dy));
     U depth = cdt[0];
     for (U i = 0; i < c; i++)
@@ -143,11 +143,11 @@ void decode(B b, Output &o) {
             check(!(band.mode & 1));
         }
         Cursor pr{r.take(len)};
-        packet(pr, std::span(list).first(first), 0, planes, w, y, fq);
+        packet(pr, std::span(list).first(first), 0, planes, w, y, fq, (header[23]&128)!=0);
         for (U base = first; base < list.size(); base += 3 * c)
             for (U line = 0; line < list[base].lines; ++line)
                 for (U i = 0; i < 3; i++)
-                    packet(pr, std::span(list).subspan(base + i * c, c), line, planes, w, y, fq);
+                    packet(pr, std::span(list).subspan(base + i * c, c), line, planes, w, y, fq, (header[23]&128)!=0);
     }
     check(r.word() == 0xff11);
     std::vector<int> tmp(std::max(w, h));

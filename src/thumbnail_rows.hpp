@@ -6,6 +6,10 @@
 #include <numeric>
 
 namespace cpv {
+// Only a validated grayscale plane streamed without a BGRA source
+// raster may use the larger coded-image budget.
+ThumbnailSize thumbnail_row_size(std::uint32_t w,std::uint32_t h,std::uint32_t edge,
+                                 const ThumbnailLimits& limits,bool plane);
 // Integrate one scanline at a time. Horizontal sums have a common denominator
 // of width, vertical sums of height. Do not round or premultiply to bytes
 // between passes. At most two destination rows intersect a source row.
@@ -21,9 +25,9 @@ class ThumbnailRows {
     bool flip;
 public:
     ThumbnailRows(unsigned w,unsigned h,unsigned edge,const ThumbnailLimits& limits,
-                  ThumbnailCancellation c,bool bottomUp=false)
+                  ThumbnailCancellation c,bool bottomUp=false,bool plane=false)
         :width(w),height(h),cancel(c),flip(bottomUp){
-        auto size=thumbnail_size(w,h,edge,limits);
+        auto size=thumbnail_row_size(w,h,edge,limits,plane);
         auto nx=w+size.width-std::gcd(w,size.width);
         auto ny=h+size.height-std::gcd(h,size.height);
         if(limits.resize_taps>64ull*1024*1024||Wide(nx)*ny>limits.resize_taps)

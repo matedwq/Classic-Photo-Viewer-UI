@@ -28,6 +28,7 @@ struct AvifPrimary {
 // Structural direct-primary AVIF subset. No sequence header semantics or pixels.
 // Unsupported features throw AvifUnsupported; malformed syntax throws runtime_error.
 // Shared HEIF graph parser retains its existing syntax/scope exceptions.
+AvifPrimary parse_avif_large_primary(std::span<const std::uint8_t> bytes);
 AvifPrimary parse_avif_primary(std::span<const std::uint8_t> bytes);
 // A coded av01 item from the already bounded graph for the same immutable
 // input. Hidden tiles/auxiliaries are admitted; the caller owns dependency,

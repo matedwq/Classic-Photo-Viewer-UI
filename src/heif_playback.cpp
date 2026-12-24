@@ -1,6 +1,7 @@
 #include "heif_playback.hpp"
 #include "heif_direct.hpp"
 #include "bmff_track.hpp"
+#include "hevc_cabac.hpp"
 namespace cpv {
 bool heif_timed(const BmffFile& f){
     return f.heif_brand&&f.sequence_brand&&!f.av1_brand&&
@@ -12,6 +13,47 @@ bool heif_timed(std::span<const std::uint8_t> b){
 }
 namespace {
 using namespace bmff_track;
+// An all-skip P slice with a single previous picture and no temporal
+// candidate predicts the same samples. At the top left every candidate
+// has zero motion. By induction the same is true across the coding tree.
+// Verify ALL CUs, reference linkage and termination before reusing pixels.
+void check_repeat(const HevcPicture& pic){
+    const auto& p=pic.pps;
+    const auto& s=pic.sps.core.prefix;
+    const auto& sl=pic.slices.front();
+    const auto& h=sl.header;
+    if(pic.slices.size()!=1||!h.first||h.type!=1||!h.output||h.sao_luma||h.sao_chroma||
+       p.transquant_bypass||p.tiles||p.wpp||p.extension_present||s.separate_plane||
+       !h.merge_candidates||s.min_cb_log2<3||s.ctb_log2>6||s.min_cb_log2>s.ctb_log2)
+        throw HeifUnsupported("HEIF predictive tools");
+    HevcCabac entropy(B(sl.nal.rbsp).subspan(h.data_rbsp_offset));
+    auto init=[&](unsigned v){return init_hevc_cabac(v,h.qp);};
+    HevcCabacContext split[]={init(107),init(139),init(126)};
+    HevcCabacContext skip[]={init(197),init(185),init(201)};
+    auto merge=init(122);
+    const unsigned minimum=1u<<s.min_cb_log2,ctb=1u<<s.ctb_log2;
+    if(s.width%minimum||s.height%minimum)throw HeifUnsupported("HEIF partial coding unit");
+    std::vector<unsigned char> above(s.width/minimum),left(s.height/minimum);
+    auto unit=[&](auto&& self,unsigned x,unsigned y,unsigned side,unsigned depth)->void{
+        if(x>=s.width||y>=s.height)return;
+        unsigned index=unsigned(x&&left[y/minimum]>depth)+unsigned(y&&above[x/minimum]>depth);
+        if(side>minimum&&(x+side>s.width||y+side>s.height||entropy.regular(split[index]))){
+            for(unsigned k=0;k<4;k++)self(self,x+(k%2)*(side/2),y+(k/2)*(side/2),side/2,depth+1);
+            return;
+        }
+        if(!entropy.regular(skip[unsigned(x!=0)+unsigned(y!=0)]))throw HeifUnsupported("HEIF moving or residual CU");
+        if(h.merge_candidates>1&&entropy.regular(merge)){
+            for(unsigned k=2;k<h.merge_candidates&&entropy.bypass();++k){}
+        }
+        std::fill_n(above.begin()+x/minimum,side/minimum,static_cast<unsigned char>(depth));
+        std::fill_n(left.begin()+y/minimum,side/minimum,static_cast<unsigned char>(depth));
+    };
+    for(unsigned y=0;y<s.height;y+=ctb)for(unsigned x=0;x<s.width;x+=ctb){
+        unit(unit,x,y,ctb,0);
+        if(entropy.terminate()!=(y+ctb>=s.height&&x+ctb>=s.width))
+            throw HeifUnsupported("HEIF prediction termination");
+    }
+}
 struct Timeline {
     Track track;
     HevcConfig config;
@@ -54,7 +96,7 @@ struct Timeline {
         }
         require(!track.samples.empty());
     }catch(const AvifUnsupported&){throw HeifUnsupported("HEIF unsupported sample track");}
-    Image frame(B b,unsigned i,std::uint64_t limit,unsigned workers)const{
+    HevcPicture picture(B b,unsigned i,std::uint64_t limit)const{
         const auto sample=track.samples.at(i);
         HeifItem item{};item.id=1;item.located=true;item.type=fourcc('h','v','c','1');
         item.total_size=sample.size();item.extents.push_back({std::size_t(sample.data()-b.data()),sample.size()});
@@ -63,6 +105,30 @@ struct Timeline {
         if(std::uint64_t(s.width)*s.height>limit||s.display_width!=width||s.display_height!=height||
            s.luma_depth!=config.luma_depth||s.chroma!=config.chroma_format)
             throw HeifUnsupported("HEIF sample geometry or format");
+        return pic;
+    }
+    std::vector<unsigned> sources;
+    void index_sources(B b){
+        if(track.reordered)throw HeifUnsupported("HEIF composition order");
+        unsigned poc=0,pps=0;
+        bool previous=false;
+        for(unsigned i=0;i<track.samples.size();++i){
+            auto pic=picture(b,i,64u*1024*1024);
+            const auto& sl=pic.slices.front();
+            if(!sl.header.output)throw HeifUnsupported("HEIF hidden picture");
+            if(sl.header.type==1){
+                if(!previous||pic.pps.id!=pps||
+                   sl.header.poc!=((poc+1)&((1u<<pic.sps.core.prefix.poc_bits)-1)))
+                    throw HeifUnsupported("HEIF prediction source");
+                check_repeat(pic);
+                sources.push_back(sources.back());
+            }else sources.push_back(i);
+            previous=sl.nal.type>=16||(sl.nal.type&1);
+            pps=pic.pps.id;poc=sl.header.poc;
+        }
+    }
+    Image frame(B b,unsigned i,std::uint64_t limit,unsigned workers)const{
+        auto pic=picture(b,sources.empty()?i:sources.at(i),limit);
         return render_heif_srgb(reconstruct_hevc_visible(pic),resolve_heif_color(pic.sps.vui,nclx?&*nclx:nullptr),
                                 b,icc?&*icc:nullptr,workers);
     }
@@ -83,7 +149,8 @@ struct HeifPlayback::Stream {
 HeifPlayback::HeifPlayback(B b):HeifPlayback(std::vector<std::uint8_t>(b.begin(),b.end())){}
 HeifPlayback::HeifPlayback(std::vector<std::uint8_t>&& b):stream_(std::make_unique<Stream>(b)){
     const auto& t=stream_->timeline.track;
-    if(t.predictive||t.order.size()<2)throw HeifUnsupported("HEIF poster only");
+    if(t.order.size()<2)throw HeifUnsupported("HEIF poster only");
+    if(t.predictive)stream_->timeline.index_sources(b);
     // Keep the input available for the poster fallback until the first
     // frame succeeds. Swapping the vectors preserves the sample spans.
     current_=stream_->timeline.frame(b,t.order.front(),64u*1024*1024,4);
@@ -101,7 +168,9 @@ bool HeifPlayback::advance(){
         if(t.plays&&plays_>=t.plays){ended_=true;return false;}
         next=0;
     }
-    current_=stream_->decode(next);index_=next;
+    const auto& sources=stream_->timeline.sources;
+    if(sources.empty()||sources[t.order[next]]!=sources[t.order[index_]])current_=stream_->decode(next);
+    index_=next;
     return true;
 }
 }

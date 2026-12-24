@@ -8,7 +8,7 @@
 #include <cmath>
 #include <stdexcept>
 namespace cpv {
-Image decode_bmp(std::span<const std::uint8_t> b) {
+static Image read_bmp(std::span<const std::uint8_t> b,bool* recovery) {
     auto fail=[] { throw std::runtime_error("Unsupported or malformed BMP"); };
     auto u16=[&](std::size_t p){return std::uint32_t(b[p])|(std::uint32_t(b[p+1])<<8);};
     auto u32=[&](std::size_t p){return u16(p)|(u16(p+2)<<16);};
@@ -25,9 +25,24 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
     const bool core=dib==12,shortOs2=dib==16;
     if((!core&&!shortOs2&&dib<40)||std::uint64_t(dib)+14>offset||offset>b.size())fail();
     const auto w=core?u16(18):u32(18),rawh=core?u16(20):u32(22);
-    const auto depth=u16(core?24:28),compression=core||shortOs2?0u:u32(30);
+    auto depth=u16(core?24:28);
+    const auto compression=core||shortOs2?0u:u32(30);
+    const auto planes=u16(core?22:26);
     const bool top=(rawh&0x80000000u)!=0;
     const auto h=top?0u-rawh:rawh;
+    if(planes!=1||!(depth==0||depth==1||depth==2||depth==4||depth==8||depth==16||depth==24||depth==32||depth==64)){
+        // A corrupt indexed header is recoverable only with one unambiguous
+        // layout. Require independent agreement of palette, stride and sizes.
+        if(!recovery||dib!=40||compression||!w||!h||std::uint64_t(w)*h>64ull*1024*1024||
+           u32(2)!=b.size()||u32(34)!=b.size()-offset)fail();
+        unsigned inferred=0;
+        for(unsigned bits:{1u,2u,4u,8u}){
+            if((1u<<bits)!=u32(46)||offset!=54+4*(1u<<bits))continue;
+            if(((std::uint64_t(w)*bits+31)/32)*4*h==b.size()-offset)inferred=bits;
+        }
+        if(!inferred||(planes!=1&&depth!=inferred))fail();
+        depth=inferred;*recovery=true;
+    }
     const bool indexed=depth==1||depth==2||depth==4||depth==8;
     const bool os2=depth==24&&dib==64&&compression==4;
     const bool rle=os2||(compression==1&&depth==8)||(compression==2&&depth==4);
@@ -48,7 +63,7 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
     // Some encoders omit only the final scanline padding. All sample
     // bytes still have to be present before a pixel access.
     const auto rowBytes=(std::uint64_t(w)*depth+7)/8;
-    if(!w||!h||pixels>64ull*1024*1024||u16(core?22:26)!=1||
+    if(!w||!h||pixels>64ull*1024*1024||
        (!indexed&&depth!=16&&depth!=24&&depth!=32&&depth!=64)||
        (compression&&!rle&&!fields)||(!rle && stride*(h-1)+rowBytes>b.size()-offset))fail();
     using Color=std::array<std::uint8_t,4>;
@@ -88,30 +103,57 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
         }
     }
     Image out{w,h,std::vector<std::uint8_t>(static_cast<std::size_t>(pixels*4))};
+    bool hasIndex=false;
     auto set=[&](std::size_t pos,unsigned index){
-        if(index>=colors)fail();
-        for(unsigned c=0;c<4;++c)out.pixels[4*pos+c]=palette[index][c];
+        if(index>=colors){
+            if(!recovery||!colors)fail();
+            *recovery=true;
+            return; // Invalid palette references have no source colour.
+        }
+        hasIndex=true;
+        std::copy_n(palette[index].data(),4,out.pixels.data()+4*pos);
     };
     if(rle){
         // Delta escapes and short lines leave pixels at palette index zero.
         if(os2){
             for(std::size_t i=0;i<pixels;++i)out.pixels[4*i+3]=255;
         }else for(std::size_t i=0;i<pixels;++i)set(i,0);
+        hasIndex=false;
         std::size_t pos=offset;
+        bool skipLine=false;
         unsigned x=0,y=0;
         auto get=[&]() -> unsigned {if(pos>=b.size())fail();return b[pos++];};
         for(;;){
             unsigned n=get(),value=get();
-            if(!n&&value==1)return out;
-            if(y>=h)fail();
-            if(!n&&!value){x=0;++y;continue;}
+            if(!n&&value==1){
+                if(recovery&&*recovery&&!hasIndex)fail();
+                return out;
+            }
+            if(y>=h){
+                if(!os2&&recovery&&*recovery&&hasIndex)return out;
+                fail();
+            }
+            if(!n&&!value){x=0;skipLine=false;++y;continue;}
             if(!n&&value==2){
-                x+=get();y+=get();
-                if(x>=w||y>=h)fail();
+                const auto dx=get(),dy=get();
+                if(skipLine||dx>=w-x||dy>=h-y){
+                    if(!recovery||os2)fail();
+                    *recovery=skipLine=true;
+                }else{x+=dx;y+=dy;}
                 continue;
             }
             const auto length=n?n:value;
-            if(length>w-x)fail();
+            if(skipLine){
+                // Only consume complete command payloads up to the next EOL.
+                const auto advance=n?0u:((length*depth+15)/16)*2;
+                if(advance>b.size()-pos)fail();
+                pos+=advance;
+                continue;
+            }
+            if(length>w-x){
+                if(!recovery||os2)fail();
+                *recovery=true;
+            }
             auto dst=std::size_t(top?y:h-1-y)*w+x;
             if(os2){
                 // OS/2 2.x RLE24 uses BGR triples in encoded and literal runs.
@@ -129,7 +171,7 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
             for(unsigned i=0;i<length;++i){
                 if(!n&&(depth==8||!(i&1)))packed=get();
                 const unsigned index=depth==8?packed:(i&1?packed&15:packed>>4);
-                set(dst+i,index);++x;
+                if(x<w){set(dst+i,index);++x;}
             }
             if(!n&&(((length*depth+7)/8)&1))get();
         }
@@ -176,6 +218,12 @@ Image decode_bmp(std::span<const std::uint8_t> b) {
             }
         }
     }
+    if(indexed&&!hasIndex)fail();
     return out;
+}
+Image decode_bmp(std::span<const std::uint8_t> b){return read_bmp(b,nullptr);}
+Image decode_bmp_for_display(std::span<const std::uint8_t> b,bool& partial){
+    partial=false;
+    return read_bmp(b,&partial);
 }
 }

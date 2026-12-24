@@ -56,7 +56,7 @@ std::pair<unsigned,unsigned> dimensions(Bits& b){
     unsigned h=side(),ratio=b.get(3);
     constexpr unsigned a[]={0,1,6,4,3,16,5,2},d[]={1,1,5,3,2,9,4,1};
     unsigned w=ratio?unsigned(u64(h)*a[ratio]/d[ratio]):side();
-    require(w&&h&&w<=262144&&h<=262144&&u64(w)*h<=33554432,"JPEG XL image size limit");
+    require(w&&h&&w<=262144&&h<=262144&&u64(w)*h<=67108864,"JPEG XL image size limit");
     return {w,h};
 }
 unsigned depth(Bits& b,unsigned& exponent){
@@ -100,7 +100,8 @@ Reader::Reader(Bytes src):bits{unpack(src,assembled)}{
             unsigned type=0,n=8,exponent=0;bool associated=false;
             if(!b.get()){
                 type=b.enumeration();
-                n=depth(b,exponent);require(!b.choice(0,3,4,{1,3}),"Subsampled JPEG XL channel");
+                n=depth(b,exponent);info.dimShift[i]=b.choice(0,3,4,{1,3});
+                require(info.dimShift[i]<=3,"JPEG XL extra-channel sampling ratio");
                 b.name();
                 if(!type)associated=b.get()!=0;
                 else if(type==2){
@@ -171,6 +172,7 @@ void Reader::finish(){
 Frame Reader::frame(){
     Frame f;f.sources=&refs;
     auto& b=bits;f.w=info.width;f.h=info.height;
+    for(unsigned i=0;i<info.extras;++i)f.extraShift[i]=info.dimShift[i];
     if(!b.get()){
         auto type=b.get(2);f.reference=type==2;
 
@@ -184,8 +186,11 @@ Frame Reader::frame(){
             f.subX=y==1||y==2;f.subY=y==1||y==3;
         }
         if(!f.useLF){
-            f.scale=1u<<b.get(2);require(f.scale==1||!info.extras,"JPEG XL resampled extra planes");
-            for(unsigned c=0;c<info.extras;c++)require(!b.get(2),"JPEG XL resampled channel");
+            f.scale=1u<<b.get(2);
+            for(unsigned c=0;c<info.extras;c++){
+                f.extraShift[c]+=b.get(2);
+                require(f.extraShift[c]<=3&&(1u<<f.extraShift[c])>=f.scale,"JPEG XL channel scale");
+            }
         }
         if(f.modular)f.group=128u<<b.get(2);
         else if(info.xyb){f.xScale=b.get(3);f.bScale=b.get(3);}
@@ -211,7 +216,7 @@ Frame Reader::frame(){
             auto side=[&]{return b.choice({0,8},{256,11},{2304,14},{18688,30});};
             if(!f.reference){f.x=sign(side());f.y=sign(side());}
             f.w=side();f.h=side();
-            require(f.w&&f.h&&f.w<=262144&&f.h<=262144&&u64(f.w)*f.h<=33554432,"JPEG XL frame size");
+            require(f.w&&f.h&&f.w<=262144&&f.h<=262144&&u64(f.w)*f.h<=67108864,"JPEG XL frame size");
         }
         if(f.useLF){
             require(f.level<4&&!f.modular,"JPEG XL low frequency dependency");
@@ -256,7 +261,12 @@ Frame Reader::frame(){
         b.extensions();
     }
     area+=std::max(u64(f.w)*f.h,f.reference||f.level?u64(0):u64(info.width)*info.height);
-    require(u64(f.w)*f.h*(3+info.extras)<=136314880,"JPEG XL channel budget");
+    const u64 pixels=u64(f.w)*f.h;
+    const bool simple=f.modular&&f.last&&!f.reference&&!f.level&&!info.animated&&!info.xyb&&
+                      !f.patches&&!f.gab&&!f.epf&&!f.noise&&!f.splines&&!info.icc&&
+                      !info.exponent&&info.transfer==13&&info.primaries==1&&!info.gamma;
+    require(pixels<=33554432||simple,"JPEG XL large frame tools");
+    require(pixels*((info.gray&&!info.xyb?1:3)+info.extras)<=(simple?201326592ull:136314880ull),"JPEG XL channel budget");
     require(area<=67108864,"JPEG XL frame work limit");
     if(!f.reference&&!f.level&&!info.frames){info.modular=f.modular;info.ycbcr=f.ycbcr;}
     if(!f.reference&&!f.level&&(f.duration||f.last))++info.frames;
@@ -360,6 +370,7 @@ Image Reader::image(Frame& f,Planes* sensor){
     if(b.get())tree=std::make_unique<Tree>(b);
     unsigned colors=info.gray&&!info.xyb?1:3,channels=colors+info.extras;
     Planes p(channels,Plane{f.w,f.h,{}});
+    sizeExtras(p,colors,f,info);
     Modular main;
     main.read(b,p,tree.get(),0,f.group);b.end();
     if(f.count()*f.passes>1){
@@ -376,7 +387,8 @@ Image Reader::image(Frame& f,Planes* sensor){
     }
     main.invert(p,info.depth);
     require(p.size()==channels,"Invalid JPEG XL color channels");
-    for(auto& plane:p)require(plane.w==f.w&&plane.h==f.h&&plane.data.size()==size_t(f.w)*f.h,"JPEG XL plane length");
+    for(unsigned i=0;i<colors;++i)require(p[i].w==f.w&&p[i].h==f.h&&p[i].data.size()==size_t(f.w)*f.h,"JPEG XL plane length");
+    expandExtras(p,colors,f,info);
     if(sensor){*sensor=std::move(p);return {};}
     if(f.reference&&f.encoded){
         require(!f.patches,"JPEG XL nested patch reference");
@@ -486,6 +498,20 @@ Image Reader::image(Frame& f,Planes* sensor){
         return colorDisplay(local,p,icc);
     }
     Image im{f.w,f.h,{}};im.pixels.resize(size_t(f.w)*f.h*4);
+    if(info.depth==8&&!info.alpha&&!info.spots){
+        // The dominant lossless path needs only clamping and interleaving.
+        // Work on disjoint rows and retain saturation for out-of-gamut inputs.
+        heif_parallel_for(0,f.h,u64(f.w)*f.h>=262144?4:1,[&](size_t y){
+            auto at=y*f.w;
+            auto dst=im.pixels.data()+at*4;
+            auto r=p[0].data.data()+at,g=p[info.gray?0:1].data.data()+at,b=p[info.gray?0:2].data.data()+at;
+            for(unsigned x=0;x<f.w;++x,dst+=4){
+                dst[0]=uint8_t(std::clamp(b[x],0,255));dst[1]=uint8_t(std::clamp(g[x],0,255));
+                dst[2]=uint8_t(std::clamp(r[x],0,255));dst[3]=255;
+            }
+        });
+        return im;
+    }
     for(size_t i=0;i<p[0].data.size();++i){
         uint8_t a=info.alpha?normalized(p.back().data[i],info.alpha):255;
         im.pixels[i*4+3]=a;
@@ -618,7 +644,8 @@ Image oriented(Image src,unsigned o){
 }
 }
 Image jxl_thumbnail(std::span<const uint8_t> bytes,unsigned edge,unsigned maxAxis,
-                    std::uint64_t pixels,unsigned frames,JxlInfo& info,bool& preview){
+                    std::uint64_t pixels,unsigned frames,JxlInfo& info,bool& preview,
+                    std::vector<int>& gray,std::uint64_t grayLimit){
     jxl::Reader r(bytes);
     info=r.info;preview=false;
     auto accepts=[&](unsigned w,unsigned h){
@@ -635,6 +662,21 @@ Image jxl_thumbnail(std::span<const uint8_t> bytes,unsigned edge,unsigned maxAxi
     }
     for(unsigned i=0;i<std::min(512u,frames);i++){
         auto f=r.frame();
+        // Large, single-channel sRGB pictures can be reduced directly
+        // from the integer plane, without another full-size BGRA raster.
+        if(!i&&r.area>pixels&&r.area<=grayLimit&&info.width<=maxAxis&&info.height<=maxAxis&&
+           info.gray&&!info.xyb&&!info.extras&&!info.icc&&!info.animated&&info.orientation==1&&
+           info.transfer==13&&info.depth==8&&!info.exponent&&f.modular&&f.last&&!f.reference&&
+           !f.level&&!f.ycbcr&&!f.patches&&!f.gab&&!f.epf&&!f.noise&&!f.splines&&f.scale==1&&
+           !f.x&&!f.y&&f.w==info.width&&f.h==info.height){
+            r.finish();
+            jxl::Planes channels;
+            r.image(f,&channels);
+            jxl::require(channels.size()==1,"JPEG XL grayscale channels");
+            gray=std::move(channels.front().data);
+            info.work=r.area;
+            return {};
+        }
         jxl::require(f.outputW<=maxAxis&&f.outputH<=maxAxis&&r.area<=pixels,"JPEG XL thumbnail work limit");
         if(f.level==1&&!info.alpha&&info.xyb&&accepts(f.w,f.h)){
             f.lowOut=nullptr;info.work=r.area;preview=true;

@@ -25,19 +25,38 @@ HevcIdrSlice parse_hevc_idr_slice(const HevcNal& nal,const HevcSpsCore& sps,cons
         if(!h.address||h.address>=ctbs)fail("HEVC slice address");
     }
     for(unsigned i=0;i<p.extra_header_bits;++i)if(b.flag())fail("HEVC slice reserved flag");
-    h.type=bound(b,2);if(h.type!=2)fail("HEVC non-intra slice unsupported");
+    h.type=bound(b,2);
+    const bool predictive=intra_track&&nal.type<=1&&h.type==1;
+    if(h.type!=2&&!predictive)fail("HEVC non-intra slice unsupported");
     if(p.output_present)h.output=b.flag();
     if(s.separate_plane){h.colour_plane=b.read(2);if(h.colour_plane>2)fail("HEVC slice colour plane");}
     if(nal.type!=19&&nal.type!=20){
-        // Non-IDR I pictures in image sequences still signal POC and RPS.
-        // No temporal samples are consulted by the intra decoder.
-        (void)b.read(s.poc_bits);
-        if(!b.flag()||sps.short_term.empty()||sps.long_term_present)fail("HEVC intra track reference syntax");
-        const auto count=unsigned(sps.short_term.size());
-        if(count>1&&b.read(std::bit_width(count-1))>=count)fail("HEVC RPS index");
-        if(sps.temporal_mvp)(void)b.flag();
+        h.poc=b.read(s.poc_bits);
+        if(sps.long_term_present)fail("HEVC long-term reference syntax");
+        HevcShortTerm rps;
+        if(!b.flag())rps=read_hevc_slice_rps(b,sps);
+        else{
+            const auto count=unsigned(sps.short_term.size());
+            const auto index=count>1?b.read(std::bit_width(count-1)):0u;
+            if(index>=count)fail("HEVC RPS index");
+            rps=sps.short_term[index];
+        }
+        if(predictive){
+            unsigned used=0;
+            for(auto r:rps.refs)if(r.used){
+                if(!used&&r.delta!=-1)fail("HEVC track reference distance");
+                ++used;
+            }
+            if(!used||(used>1&&p.lists_modification))fail("HEVC track reference count");
+        }
+        if(sps.temporal_mvp&&b.flag()&&predictive)fail("HEVC temporal motion candidate");
     }
     if(sps.sao){h.sao_luma=b.flag();if(s.chroma&&!s.separate_plane)h.sao_chroma=b.flag();}
+    if(predictive){
+        const auto refs=b.flag()?bound(b,14):p.ref_l0_minus1;
+        if(refs||p.weighted_pred||(p.cabac_init&&b.flag()))fail("HEVC track prediction tools");
+        h.merge_candidates=5-bound(b,4);
+    }
     const int initial=26+p.init_qp_minus26;
     h.qp_delta=sb(b,-6*static_cast<int>(s.luma_depth-8)-initial,51-initial);h.qp=initial+h.qp_delta;
     if(p.slice_chroma_offsets){

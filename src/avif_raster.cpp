@@ -1,4 +1,5 @@
 #include "avif_raster.hpp"
+#include "flat_raster.hpp"
 #include "av1_inter.hpp"
 #include "avif_transform.hpp"
 #include "av1_color.hpp"
@@ -24,10 +25,11 @@ void charge(std::uint64_t& used,std::uint64_t amount,std::uint64_t limit,const c
     if(used>limit||amount>limit-used)unsupported(message);
     used+=amount;
 }
+struct LargeRaster final:AvifUnsupported{using AvifUnsupported::AvifUnsupported;};
 std::uint64_t rgba_bytes(unsigned width,unsigned height){
     if(!width||!height)bad("AVIF empty image geometry");
     if(width>65536||height>65536||std::uint64_t(width)*height>byte_budget/4)
-        unsupported("AVIF image raster budget");
+        throw LargeRaster("AVIF image raster budget");
     return std::uint64_t(width)*height*4;
 }
 void format_context(const Av1Sequence& s){
@@ -397,8 +399,9 @@ std::uint32_t alpha_id(const HeifProperties& graph,std::uint32_t master){
     }
     return alpha;
 }
-void validate_relations(const Context& c,const Layer& color,const std::optional<Layer>& alpha,
+bool validate_relations(const Context& c,const Layer& color,const std::optional<Layer>& alpha,
                         std::uint32_t thumbnail_master=0){
+    bool associated=false;
     std::set<std::uint32_t> selected{color.id};
     for(const auto& [id,item]:color.coded){(void)item;selected.insert(id);}
     if(alpha){
@@ -414,7 +417,11 @@ void validate_relations(const Context& c,const Layer& color,const std::optional<
         bool touches=selected.contains(ref.from);
         if(!touches)for(const auto target:ref.to)if(selected.contains(target)){touches=true;break;}
         if(!touches)continue;
-        if(ref.type==prem)unsupported("AVIF premultiplied alpha deferred");
+        if(ref.type==prem){
+            if(!c.display||!alpha||!alpha->id||associated||ref.from!=color.id||
+               ref.to.size()!=1||ref.to.front()!=alpha->id)unsupported("AVIF associated alpha graph");
+            associated=true;continue;
+        }
         if(ref.type==auxl){
             if(alpha&&!alpha->id&&alpha->coded.contains(ref.from)&&ref.to.size()==1&&color.coded.contains(ref.to[0]))continue;
             if(alpha&&ref.from==alpha->id&&targets(ref,color.id)&&
@@ -447,8 +454,10 @@ void validate_relations(const Context& c,const Layer& color,const std::optional<
            (source->type==av01||source->type==grid_type)&&ref.to==std::vector<std::uint32_t>{color.id})continue;
         unsupported("AVIF selected item reference deferred");
     }
+    return associated;
 }
 struct Plan {
+    bool associated=false;
     Layer color;
     std::optional<Layer> alpha;
     AvifImageInfo info;
@@ -602,7 +611,11 @@ Plan plan(Bytes bytes,std::uint32_t selected=0,bool display=false){
             bad("AVIF alpha image geometry disagreement");
         if(p.alpha->format.depth!=p.color.format.depth)bad("AVIF alpha/master bit depth disagreement");
     }
-    validate_relations(c,p.color,p.alpha,selected==primary?0:primary);
+    p.associated=validate_relations(c,p.color,p.alpha,selected==primary?0:primary);
+    if(p.associated&&(!p.color.props.colors.empty()&&std::ranges::any_of(p.color.props.colors,
+        [](const auto& c){return c.type!=fourcc('n','c','l','x');})))unsupported("AVIF associated ICC colour");
+    if(p.associated&&(p.color.color.transfer==16||p.color.color.transfer==18))
+        unsupported("AVIF associated HDR");
     const auto& s=p.color.format;
     p.info.primary_id=primary;p.info.width=p.color.props.width;p.info.height=p.color.props.height;
     p.info.output_width=output.width;p.info.output_height=output.height;p.info.alpha_id=alpha;
@@ -686,6 +699,14 @@ Image render(const Plan& p,Bytes bytes={},unsigned workers=1,bool upgrade=false)
             for(auto& v:plane.samples)v=std::uint16_t((std::clamp(int(v)-16*step,0,range)*max+range/2)/range);
         }
         apply_avif_alpha(image,plane.samples,plane.width,plane.height,alpha.sequence.depth);
+        if(p.associated){
+            const unsigned maximum=(1u<<alpha.sequence.depth)-1;
+            for(std::size_t i=0;i<plane.samples.size();++i){
+                unsigned a=plane.samples[i];
+                auto dst=image.pixels.data()+4*i;
+                for(unsigned k=0;k<3;++k)dst[k]=a?std::uint8_t(std::min(255u,(dst[k]*maximum+a/2)/a)):0;
+            }
+        }
     }
     return apply_avif_transforms(std::move(image),p.color.props.transforms);
 }
@@ -760,7 +781,7 @@ Image decode_avif_grid_reduced(Bytes b,unsigned edge,unsigned workers){
 Image decode_avif_base(Bytes b,unsigned workers){
     return render(plan(b,0,true),b,workers);
 }
-Image decode_avif_for_display(Bytes b,bool* base_preview,unsigned workers){
+Image decode_avif_for_display(Bytes b,bool* base_preview,unsigned workers,FlatRaster* backing)try{
     auto p=plan(b,0,true);
     if(p.info.base_preview&&(!p.alpha||p.alpha->scale==p.color.scale)){
         try{
@@ -771,6 +792,13 @@ Image decode_avif_for_display(Bytes b,bool* base_preview,unsigned workers){
     }
     if(base_preview)*base_preview=p.info.base_preview;
     return render(p,b,workers);
+}catch(const LargeRaster&){
+    std::uint64_t work=0;
+    auto flat=avif_tiled_mono(b,work,64ull<<20,16ull<<20);
+    auto image=flat_region(TiffInput{b},flat,flat.initial());
+    if(backing)*backing=std::move(flat);
+    if(base_preview)*base_preview=true;
+    return image;
 }
 AvifImageInfo inspect_avif_image(Bytes bytes){return plan(bytes).info;}
 Image decode_avif_image_primary(Bytes bytes){

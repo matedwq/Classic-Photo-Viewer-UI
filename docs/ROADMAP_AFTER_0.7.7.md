@@ -2,7 +2,14 @@
 
 Every stable milestone ships the same version for **Windows x64 (AMD64)**, **Windows ARM64** and **macOS Apple silicon (arm64)**. Intermediate versions are development checkpoints. Keep earlier tags and downloads intact.
 
+## Qualification reports
+
+* [Stage 18 · 0.8.0](STAGE_18.md) covers platform integration, large rasters and performance.
+* [Stage 19 · 0.8.3](STAGE_19.md) records web and mobile image coverage, measured performance and remaining profile limits. Open items include HEVC motion, complex JPEG XL combinations and JPEG XT HDR residuals.
+
 ## Architecture and release rules
+
+* From 0.8.3 onward, publish one installer and one source archive for each supported platform. Label each download with its architecture. Keep both Windows Setup filenames compatible with the updater. Standalone viewers, shell extensions, diagnostics, manifests and benchmark files stay out of stable release attachments. Verify hashes during qualification.
 
 * One project-owned C++23 implementation of codecs, animation, color, geometry, thumbnail generation and CPV-2. Keep the classic UI. Separate OS services and UI bindings, with only the selected CPU's translation units in each binary. No linked third-party decoders, OS image decoders, external rendering engines or runtime codec downloads.
 * Test the two Windows front ends, Explorer, the AppKit application and Quick Look. Preserve opt-in associations, setup, compact uninstall and architecture-specific update routing. Keep previous/next and arrow keys for cycling files and Page Up/Down for document pages.

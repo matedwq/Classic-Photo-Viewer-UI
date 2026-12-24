@@ -858,7 +858,7 @@ struct Decoder{
                    levels>8||a>4||b>4)bad();
                 auto style=s.byte();
                 ht=style==64;reset=style==2;
-                if((style&&!ht&&!reset)||(ht&&(!cap||layers!=1)))bad();
+                if((style&&!ht&&!reset)||(ht&&!cap))bad();
                 bw=4u<<a;bh=4u<<b;
                 auto filter=s.byte();if(filter>1)bad();
                 reversible=filter==1;
@@ -903,26 +903,46 @@ struct Decoder{
         out.width=down(width,reduce);out.height=down(height,reduce);
         if(edge&&out.width*out.height>16u*1024*1024)bad();
         out.pixels.resize(out.width*out.height*4);
-        std::vector<Bytes> payload(nx*ny);
+        // Single-part tiles borrow the codestream. Only fragmented tiles
+        // need contiguous scratch for packet parsing.
+        std::vector<View> payload(nx*ny);
+        std::vector<Bytes> joined(nx*ny);
         std::vector<unsigned> parts(nx*ny);
         for(unsigned count=0;marker==0xff90;marker=src.word()){
             if(++count>65536||src.word()!=10)bad();
             auto index=src.word(),size=src.big(),part=src.byte(),total=src.byte();
+            // A zero Psot ends at the final EOC, excluding the marker.
+            if(!size){
+                if(src.data.size()<4||src.data.size()>0xfffffff0u||
+                   src.data[src.data.size()-2]!=255||src.data.back()!=0xd9)bad();
+                size=unsigned(src.data.size())+10;
+            }
             // Some encoders write the final zero-based part number in TNsot.
             // Require contiguous parts, the complete packet count and EOC.
             if(index>=payload.size()||size<14||parts[index]++!=part||(total&&part>total))bad();
             Cursor partData{src.take(size-12)};
             for(unsigned k=0;;++k){
                 auto code=partData.word();if(code==0xff93)break;
-                if(k>=32||(code!=0xff53&&code!=0xff5d))bad();
-                Cursor body{partData.take(partData.word()-2)};
+                if(k>=32)bad();
+                const auto length=partData.word();
+                if(length<2)bad();
+                Cursor body{partData.take(length-2)};
+                if(code==0xff58&&length>=3)continue; // PLT
+                if(code==0xff64&&length>=4)continue; // COM
+                if(code!=0xff53&&code!=0xff5d)bad();
                 if(body.byte()>=components)bad();
                 auto ref=code==0xff53?coding.subspan(5):quantization;
                 if(code==0xff53&&body.byte()!=coding.front())bad();
                 if(!std::equal(ref.begin(),ref.end(),body.data.begin(),body.data.end()))bad();
             }
             auto data=partData.data;
-            auto& bytes=payload[index];bytes.insert(bytes.end(),data.begin(),data.end());
+            if(!part)payload[index]=data;
+            else{
+                auto& bytes=joined[index];
+                if(part==1)bytes.assign(payload[index].begin(),payload[index].end());
+                bytes.insert(bytes.end(),data.begin(),data.end());
+                payload[index]=bytes;
+            }
         }
         if(marker!=0xffd9)bad();
         for(unsigned i=0;i<payload.size();++i)tile({payload[i]},i%nx*tw,i/nx*th);

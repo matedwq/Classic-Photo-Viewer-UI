@@ -361,7 +361,15 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             return (unsigned(current[bit/8])>>(8-depth-bit%8))&maximum;
         };
 
-        if(color==6&&depth==8&&!wide&&!interlace){
+        if(interlace&&!recover&&!wide&&!transparent&&depth==8&&(color==6||color==2)){
+            // Adam7 pass rows need only a scatter and component permutation.
+            auto base=image.pixels.data()+4*((pass.y+y*pass.dy)*w+pass.x);
+            for(std::size_t x=0;x<pass.w;++x){
+                const auto src=current.data()+x*channels;
+                auto dst=base+4*x*pass.dx;
+                dst[0]=src[2];dst[1]=src[1];dst[2]=src[0];dst[3]=color==6?src[3]:255;
+            }
+        }else if(color==6&&depth==8&&!wide&&!interlace){
             auto dst=edge||sink?line.data():image.pixels.data()+row*y;
 #ifdef CPV_PIXEL_OPS
             pixel_ops::convert(current.data(),dst,w,pixel_ops::Op::swap_rb);

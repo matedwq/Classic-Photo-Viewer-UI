@@ -62,9 +62,7 @@ constexpr float kernel8[]={
     -0.02745350f, -0.00612408f, 0.02727416f, 0.19446600f, 0.00159832f, -0.02232473f,
     0.74982506f, 0.11452620f, -0.03348048f, -0.01605681f, -0.02070339f, -0.00458223f,
 };
-void resample(Grid& grid,unsigned& pitch,const Frame& f,const JxlInfo& info){
-    unsigned n=f.scale;
-    if(n==1)return;
+auto phaseMasks(unsigned n,const JxlInfo& info){
     const auto* weights=n==2?kernel2:n==4?kernel4:kernel8;
     if(info.customWeights&(n/2))weights=info.weights+(n==2?0:n==4?15:70);
     std::array<std::array<float,25>,64> masks{};
@@ -76,6 +74,12 @@ void resample(Grid& grid,unsigned& pitch,const Frame& f,const JxlInfo& info){
         if(a>b)std::swap(a,b);
         masks[i][j]=weights[a*(5*n/2)-a*(a+1)/2+b];
     }
+    return masks;
+}
+void resample(Grid& grid,unsigned& pitch,const Frame& f,const JxlInfo& info){
+    unsigned n=f.scale;
+    if(n==1)return;
+    const auto masks=phaseMasks(n,info);
     unsigned stride=(f.outputW+7)&~7u;
     Grid dst(size_t(stride)*f.outputH);
     heif_parallel_for(0,f.h,u64(f.outputW)*f.outputH>=262144?4:1,[&](size_t row){
@@ -170,6 +174,51 @@ uint8_t srgb(float x){
 }
 // Convert the enumerated D65 encodings to the viewer's SDR sRGB target.
 // PQ and HLG share a hue-preserving shoulder above diffuse white.
+void sizeExtras(Planes& planes,unsigned first,const Frame& f,const JxlInfo& j){
+    for(unsigned c=0;c<j.extras;++c){
+        require(f.extraShift[c]<=3,"JPEG XL extra-channel shift");
+        const unsigned shift=f.extraShift[c],n=1u<<shift;
+        require(n>=f.scale&&n<=8,"JPEG XL extra-channel scale");
+        if(n==1)continue;
+        require(!f.patches&&!f.reference&&!f.useLF&&!j.extraExponent[c]&&j.extraDepth[c]<=24,
+                "JPEG XL sampled extra-channel tools");
+        auto& p=planes.at(first+c);
+        p.w=(f.outputW+n-1)/n;p.h=(f.outputH+n-1)/n;
+        p.sx=p.sy=shift-unsigned(std::countr_zero(f.scale));
+    }
+}
+void expandExtras(Planes& planes,unsigned first,const Frame& f,const JxlInfo& j){
+    for(unsigned c=0;c<j.extras;++c){
+        auto& p=planes.at(first+c);
+        const unsigned n=1u<<f.extraShift[c];
+        require(p.w==(f.outputW+n-1)/n&&p.h==(f.outputH+n-1)/n&&
+                p.data.size()==size_t(p.w)*p.h,"JPEG XL extra-channel dimensions");
+        if(n==1)continue;
+        // Same 5x5 phase weights and mirrored boundaries as the colour grid.
+        // Keep the native integer precision until the display conversion.
+        const auto masks=phaseMasks(n,j);
+        Plane out{f.outputW,f.outputH,{}};out.allocate();
+        const int maximum=(1<<j.extraDepth[c])-1;
+        heif_parallel_for(0,p.h,u64(out.w)*out.h>=262144?4:1,[&](size_t row){
+            unsigned y=unsigned(row);
+            for(unsigned x=0;x<p.w;++x){
+                int lo=maximum,hi=0;
+                float region[25];
+                for(int k=0;k<25;++k){
+                    auto v=p.at(edge(int(x)+k%5-2,int(p.w)),edge(int(y)+k/5-2,int(p.h)));
+                    v=std::clamp(v,0,maximum);
+                    region[k]=float(v);lo=std::min(lo,v);hi=std::max(hi,v);
+                }
+                for(unsigned dy=0;dy<n&&y*n+dy<out.h;++dy)for(unsigned dx=0;dx<n&&x*n+dx<out.w;++dx){
+                    float v=0;
+                    for(unsigned k=0;k<25;++k)v+=masks[dy*n+dx][k]*region[k];
+                    out.at(x*n+dx,y*n+dy)=int(std::clamp(v,float(lo),float(hi))+.5f);
+                }
+            }
+        });
+        p=std::move(out);
+    }
+}
 float unbounded(int v,unsigned depth,unsigned exponent){
     if(!exponent)return float(v)/float((1u<<depth)-1);
     const unsigned bits=unsigned(v);

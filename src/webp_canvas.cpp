@@ -48,14 +48,16 @@ const Image& WebpCanvas::show(const WebpAnimationFrame& f){
         auto* dst=canvas_.pixels.data()+4*(std::size_t(cy)*canvas_.width+f.x);
         const auto* src=f.image.pixels.data()+4*std::size_t(y)*w;
         if(fresh||f.no_blend){std::copy_n(src,std::size_t(w)*4,dst);continue;}
-        for(unsigned x=0;x<w;++x){
-            const auto cx=f.x+x;
-            // In the previous disposed rectangle use source directly,
-            // retaining hidden RGB exactly like the reference decoder.
-            if(pending_&&cx>=x_&&cx-x_<w_&&cy>=y_&&cy-y_<h_)
-                std::copy_n(src+4*x,4,dst+4*x);
-            else composite(dst+4*x,src+4*x);
+        // Split the row once at the disposed rectangle. Direct copying
+        // preserves even the hidden RGB of fully transparent source pixels.
+        unsigned left=w,right=w;
+        if(pending_&&cy>=y_&&cy-y_<h_&&x_<f.x+w&&f.x<x_+w_){
+            left=std::max(x_,f.x)-f.x;
+            right=std::min(x_+w_,f.x+w)-f.x;
         }
+        for(unsigned x=0;x<left;++x)composite(dst+4*x,src+4*x);
+        if(right>left)std::copy_n(src+4*left,4*(right-left),dst+4*left);
+        for(unsigned x=right;x<w;++x)composite(dst+4*x,src+4*x);
     }
     first_=false;independent_=fresh;pending_=f.dispose_background;
     x_=f.x;y_=f.y;w_=w;h_=h;

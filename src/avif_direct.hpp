@@ -23,5 +23,8 @@ Av1NativeRaster decode_avif_item_raster(const AvifPrimary&);
 // runtime_error for malformed input. Shared HEIF parsing retains its existing
 // exceptions for unsupported structural scope (external/protected items, etc.).
 // This is a core API, not the production format-dispatch entry point.
+struct FlatRaster;
+FlatRaster avif_tiled_mono(std::span<const std::uint8_t>,std::uint64_t& work,
+    std::uint64_t limit,std::uint64_t tileLimit,void (*poll)(const void*)=nullptr,const void* context=nullptr);
 Image decode_avif_direct_primary(std::span<const std::uint8_t> bytes);
 }

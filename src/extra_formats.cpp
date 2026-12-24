@@ -1134,7 +1134,7 @@ void read(B b, Output &o) {
         if(o.decode)o.im=s.poster(o.edge);
     }else if (has_svg_signature(b))
         o.info = read_svg(b, o.decode ? &o.im : nullptr, o.edge);
-    else if (le(b,0)==0x01bc4949) {
+    else if (jxr_signature(b)) {
         bool preview=false;
         o.info=read_jxr(b,o.decode?&o.im:nullptr,o.edge?&preview:nullptr,o.edge);
     }
