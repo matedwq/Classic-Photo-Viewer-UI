@@ -1,0 +1,43 @@
+name: Recheck all five Quick Look sizes on Apple silicon in reverse order
+on:
+  push:
+    branches: ['stage21/0.8.9']
+    paths: ['.github/workflows/stage21-macio.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Check out the qualification harness
+        run: |
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Build identical versions on another arm64 runner
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sysctl machdep.cpu.brand_string
+          build_case() {
+            git init --object-format=sha256 "$1"
+            git -C "$1" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$2"
+            git -C "$1" checkout --detach FETCH_HEAD
+            cmake -S "$1" -B "$1/build" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$1/build" --parallel 4 --target cpv_thumbnail_core cpv_benchmark_inputs
+            xcrun clang++ -std=c++23 -O3 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$1/src" -I"$1/build/generated" -I"$1/ports/macos-arm64" tools/stage20_mac_io.cpp "$1/build"/libcpv_{thumbnail_core,benchmark_inputs,codec}.a -o "$1/io"
+          }
+          build_case new 6f77d5521c225fba7b48b562f8e18fad6e90cd81f9da64edb432b8c86683ad94
+          build_case old bcdfabd5ccc0f36e15986b0666cf2b111280e524310e0d6622e5e0895665248e
+      - name: Compare warm file streams and require identical output
+        run: |
+          set -euo pipefail
+          new/io prepare
+          new/io new1
+          old/io old1
+          old/io old2
+          new/io new2
+          for file in pixels-*-old1; do
+            for run in new1 new2 old2; do cmp "$file" "${file%old1}$run"; done
+          done
