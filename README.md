@@ -1,16 +1,27 @@
-# Classic Photo Viewer UI 0.9.8
+# Classic Photo Viewer UI 1.0.0
 
-Native C++23 photo viewer by **matedwq**. [Download 0.9.8 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.9.8) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/ROADMAP_AFTER_0.7.7.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/STAGE_24.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.0.0 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.0.0) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/ROADMAP_AFTER_0.7.7.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/STAGE_25.md)
 
 | System and architecture | Download | Integration |
 | --- | --- | --- |
-| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.8/ClassicPhotoViewerSetup.exe) | Optional Explorer thumbnails |
-| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.8/ClassicPhotoViewerSetup-arm64.exe) | Optional Explorer thumbnails |
-| macOS 15+ on Apple silicon (arm64) | [Installer · macOS arm64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.8/ClassicPhotoViewer-0.9.8-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.0.0/ClassicPhotoViewerSetup.exe) | Optional Explorer thumbnails |
+| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.0.0/ClassicPhotoViewerSetup-arm64.exe) | Optional Explorer thumbnails |
+| macOS 15+ on Apple silicon (arm64) | [Installer · macOS arm64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.0.0/ClassicPhotoViewer-1.0.0-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 Choose the installer for your OS architecture. Stable downloads include one installer and one source package for each target. Windows keeps the setup filenames expected by the built-in updater. Explorer thumbnails remain an optional setup component. Existing installations keep their component choices during updates.
 
 The macOS installer places ClassicPhotoViewer.app and its Quick Look extension in /Applications. The package is unsigned. The app has an ad hoc signature without Apple notarization. Gatekeeper may block installation and Finder integration depends on macOS policy. The Windows setup, registry, Explorer, updater and dialog descriptions in the manual apply to Windows.
+
+## Changes in 1.0.0
+
+* JPEG and lossy WebP use a shared SSE2 or NEON path for centred chroma reconstruction. The scalar path uses the same integer rounding. The streaming PNG inflater reuses completed rows for its sliding history.
+* Large rotated or mirrored thumbnails can now be reduced in storage order before applying EXIF orientation. Colour and alpha integration, cancellation and output dimensions are checked independently.
+* The JPEG, HEIF and AVIF filters in the Windows Open dialog now include JIF, JFI, MPO, HIF and AVIFS. A regression test checks the individual groups against all 222 registered suffixes.
+* Added a 1,000-cycle native test, actual viewer launch measurements, executable size comparisons and an audit of six other viewers.
+
+Support varies by profile. Some raw and layered files have a preview only. ECW, MrSID and WSQ remain unsupported. The format audit distinguishes advertised suffixes from verified results.
+
+[Format audit](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/1.0.0/docs/FORMAT_AUDIT_1.0.0.md) · [Performance, memory and qualification](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/1.0.0/docs/STAGE_25.md)
 
 ## Changes in 0.9.8
 
@@ -1224,7 +1235,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 This build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 24 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage24/0.9.8) retains the test suites, independent-oracle provenance,
+The [stage 25 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage25/1.0.0) retains the test suites, independent-oracle provenance,
 reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.

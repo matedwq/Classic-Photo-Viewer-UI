@@ -1,3 +1,4 @@
+#include "chroma_pair.hpp"
 #include "jpeg.hpp"
 #ifdef CPV_PIXEL_OPS
 #include "heif_icc.hpp"
@@ -882,15 +883,7 @@ struct Decoder {
                         auto other=p.v==maxv?row:(y&1?std::min(row+1,p.sh-1):row?row-1:0);
                         const auto* a=p.plane.data()+std::size_t(row)*p.sw;
                         const auto* b=p.plane.data()+std::size_t(other)*p.sw;
-                        auto value=[&](unsigned k){return 3u*a[k]+b[k];};
-                        unsigned k=x/2;
-                        auto v=value(k),left=k?value(k-1):v;
-                        for(unsigned j=0;j<count;j+=2,++k){
-                            auto right=k+1<p.sw?value(k+1):v;
-                            scratch[i][j]=Byte((3*v+left+8)>>4);
-                            scratch[i][j+1]=Byte((3*v+right+8)>>4);
-                            left=v;v=right;
-                        }
+                        chroma::expand(a,b,p.sw,x,count,scratch[i].data());
                         input[i]=scratch[i].data();
                     }
 #endif
