@@ -144,8 +144,11 @@ void nikon_he(Sensor& sensor,Bytes stream){
         }
     });
     // Vertical synthesis crosses precinct and slice boundaries.
-    for(unsigned c:{0u,1u,3u}){
-        auto a=planes[c].data();
+    // Each component has its own vertical history. Preserve even/odd
+    // dependencies within a component and join before Star-Tetrix.
+    rows(3,w*h,[&](unsigned first,unsigned last){
+      for(unsigned slot=first;slot<last;++slot){
+        auto a=planes[slot==2?3:slot].data();
         for(unsigned y=0;y<h;y+=2){
             auto line=a+y*w;
             auto prev=y?line-w:line+w;
@@ -156,7 +159,8 @@ void nikon_he(Sensor& sensor,Bytes stream){
             auto prev=line-w,next=y+1<h?line+w:prev;
             for(unsigned x=0;x<w;++x)line[x]+=(prev[x]+next[x])>>1;
         }
-    }
+      }
+    });
     // Star-Tetrix lifting. Each phase reads only completed neighbours.
     auto& [green,red,delta,blue]=planes;
     std::vector<std::uint16_t> curve(65536);

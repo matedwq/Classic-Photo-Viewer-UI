@@ -186,7 +186,7 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
         }
         if(op==1&&tag==51022&&!(flags&1)){
             auto planes=body.get(0);
-            require(!s.warp&&(planes==1||planes==3)&&n==20+48*planes&&s.bayer);
+            require(!s.warp&&(planes==1||planes==3)&&n==20+48*planes&&(s.bayer||s.channels==3));
             auto real=[&](unsigned offset){
                 double v=std::bit_cast<double>((U(body.get(offset))<<32)|body.get(offset+4));
                 require(std::abs(v)<=64);
@@ -202,7 +202,7 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
         if(op==9&&tag==51022&&!(flags&1)){
             // A stage-three interleaved, full-frame map applies to linear RGB.
             unsigned h=body.get(32),w=body.get(36);
-            require(s.bayer&&!s.rgb_gain.width&&body.get(0)<body.get(8)&&body.get(4)<body.get(12)&&
+            require((s.bayer||s.channels==3)&&!s.rgb_gain.width&&body.get(0)<body.get(8)&&body.get(4)<body.get(12)&&
                     body.get(8)<=s.bottom-s.top&&body.get(12)<=s.right-s.left&&
                     !body.get(16)&&body.get(20)==3&&body.get(24)==1&&body.get(28)==1&&
                     w&&h&&w<=512&&h<=512&&body.get(72)==3&&n==76+12*w*h);
@@ -690,6 +690,7 @@ struct Layout {
         }
         s.orientation=raw.one(274,main.one(274,1));require(s.orientation>=1&&s.orientation<=8);
         sensor(raw,s);camera(main,s.camera);
+        s.directional=s.bayer&&s.camera.matrix&&s.depth>=12;
         if(!shift[0].empty()){
             require(U(s.width)*s.height<=40*Mi && s.linear.empty() && s.delta_h.empty()&&s.delta_v.empty()&&
                     !s.has_gains&&!s.rgb_gain.width&&!s.warp&&!s.fix_constant&&s.bad_sites.empty()&&

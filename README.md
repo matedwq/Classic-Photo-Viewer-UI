@@ -1,16 +1,22 @@
-# Classic Photo Viewer UI 0.8.3
+# Classic Photo Viewer UI 0.8.6
 
-Native C++23 photo viewer by **matedwq**. [Download 0.8.3 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.8.3) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/ROADMAP_AFTER_0.7.7.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/STAGE_19.md)
+Native C++23 photo viewer by **matedwq**. [Download 0.8.6 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.8.6) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/ROADMAP_AFTER_0.7.7.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/STAGE_20.md)
 
 | System and architecture | Download | Integration |
 | --- | --- | --- |
-| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.3/ClassicPhotoViewerSetup.exe) | Optional Explorer thumbnails |
-| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.3/ClassicPhotoViewerSetup-arm64.exe) | Optional Explorer thumbnails |
-| macOS 15+ on Apple silicon (arm64) | [Installer · macOS arm64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.3/ClassicPhotoViewer-0.8.3-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.6/ClassicPhotoViewerSetup.exe) | Optional Explorer thumbnails |
+| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.6/ClassicPhotoViewerSetup-arm64.exe) | Optional Explorer thumbnails |
+| macOS 15+ on Apple silicon (arm64) | [Installer · macOS arm64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.6/ClassicPhotoViewer-0.8.6-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 Choose the installer for your OS architecture. Stable downloads include one installer and one source package for each target. Windows keeps the setup filenames expected by the built-in updater. Explorer thumbnails remain an optional setup component. Existing installations keep their component choices during updates.
 
 The macOS installer places ClassicPhotoViewer.app and its Quick Look extension in /Applications. The package is unsigned. The app has an ad hoc signature without Apple notarization. Gatekeeper may block installation and Finder integration depends on macOS policy. The Windows setup, registry, Explorer, updater and dialog descriptions in the manual apply to Windows.
+
+## Changes in 0.8.6
+
+* Added full sensor decoding for the tested Sony ILCE-7M5 wavelet ARWs and five Kodak DCS layouts. Added camera modes for Nikon Z6III, Fujifilm GFX, Panasonic, OM System and Hasselblad. See the qualification report for exact coverage and preview-only limitations.
+* Improved Bayer interpolation, per-site black levels and neutral highlight handling. Linear DNG gain correction can run without a second full floating-point frame.
+* Quick Look and Explorer use the same thumbnail engine. Large rasters can integrate several output bands in parallel. Animated files can reuse a suitable first frame. The macOS file-path checks compare all output bytes with 0.8.3.
 
 ## Changes in 0.8.3
 
@@ -1191,7 +1197,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 This build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 19 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage19/0.8.3) retains the test suites, independent-oracle provenance,
+The [stage 20 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage20/0.8.6) retains the test suites, independent-oracle provenance,
 reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.

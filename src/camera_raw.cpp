@@ -174,6 +174,8 @@ Text identify(Bytes b){
     if(!root.field(330))return {};
     if(make=="EASTMAN KODAK COMPANY"&&root.field(0xfe00)&&model.starts_with("KODAK "))return "KDC";
     if(make=="Kodak"&&model.starts_with("DCS"))return "DCR";
+    if(make=="KODAK"&&f.le&&(model.starts_with("DCS460D ")||
+       model.starts_with("EOSDCS1B ")||model.starts_with("EOSDCS3C ")))return "DCS";
     if(make=="Hasselblad"&&!f.le&&root.field(50708))return "FFF";
     if(make=="HASSELBLAD"&&model=="Lunar")return "ARW";
     if(make=="SONY")return model=="DSC-R1"?"SR2":"ARW";
@@ -491,6 +493,24 @@ struct Layout{
         p.le=data.le;
         if(info.format=="MOS")return leaf(root);
         if(info.format=="IIQ"){preview(root);return phase_one(data);}
+        if(info.format=="DCS"){
+            // The primary TIFF plane is a monochrome contact print. DCS 4xx
+            // and EOS DCS put a 256-entry response curve just before the
+            // three small display planes and the coded sensor in SubIFD 1.
+            auto subs=root.field(330);
+            require(subs.count()==2&&data.le&&data.get(4)==768&&subs.at(1)==1280);
+            Ifd sensor(data,subs.at(1),count);
+            require(sensor.num(254)==0&&sensor.num(258)==8&&sensor.num(259,1)==1&&
+                    sensor.num(262)==1&&sensor.num(277,1)==1&&sensor.num(273)>=2048);
+            info.model=info.model.substr(0,info.model.find(' '));
+            s.width=sensor.num(256);s.height=sensor.num(257);
+            p.stream=part(b,sensor.num(273),sensor.num(279));
+            require(p.stream.size()==std::uint64_t(s.width)*s.height);
+            for(unsigned i=0;i<256;++i)s.linear.push_back(std::uint16_t(data.word(1536+2*i)));
+            require(!s.linear.front()&&s.linear.back()>255&&std::is_sorted(s.linear.begin(),s.linear.end()));
+            p.packing=1;s.depth=std::bit_width(unsigned(s.linear.back()));
+            return;
+        }
         if(info.format=="KDC"){
             Ifd maker(data,root.num(0xfe00),count);
             s.width=maker.num(0xfa13);s.height=maker.num(0xfa14);
@@ -589,6 +609,19 @@ struct Layout{
         }else s.depth=raw.num(258);
         if(info.format=="DCR"){
             if(s.orientation==9)s.orientation=1; // DCS760C has no orientation measurement.
+            if(raw.num(259)==7&&(info.model=="DCS560C"||info.model=="DCS520C")){
+                // The TIFF GrayResponseCurve describes the display. Use
+                // the sensor response curve in Kodak's private IFD.
+                Ifd maker(data,root.num(0x8290),count);
+                auto curve=maker.field(0x90d),cfa=raw.field(33422);
+                require(s.depth==12&&raw.num(277)==1&&raw.num(278)==s.height&&
+                        curve.step==2&&curve.count()==4096&&cfa.count()==4&&
+                        cfa.at()==1&&cfa.at(1)==0&&cfa.at(2)==2&&cfa.at(3)==1);
+                for(unsigned i=0;i<4096;++i)s.linear.push_back(std::uint16_t(curve.at(i)));
+                require(s.linear.back()==4095&&std::is_sorted(s.linear.begin(),s.linear.end()));
+                p.stream=part(b,raw.num(273),raw.num(279));p.packing=7;
+                return;
+            }
             require(s.depth==12&&raw.num(259)==65000&&raw.num(65000)==256&&raw.num(277)==1);
             p.packing=65000;
             // Kodak private IFD F800 supplies the code-to-linear conversion.
@@ -623,6 +656,14 @@ struct Layout{
         }
         if(info.format=="SR2")p.le=false;
         p.packing=raw.num(259);
+        if(info.format=="ARW"&&p.packing==32766){
+            auto cfa=raw.field(33422),black=raw.field(0x7310);
+            require(s.depth==14&&raw.num(0x7000)==6&&raw.num(262)==32803&&
+                    cfa.count()==4&&!cfa.at()&&cfa.at(1)==1&&cfa.at(2)==1&&cfa.at(3)==2&&
+                    raw.num(50717)==16383&&black.step==2&&black.count()==4);
+            for(unsigned i=0;i<4;++i)require(black.at(i)==black.at()&&black.at(i)<16383);
+            s.black={double(black.at())};
+        }
         if(info.format=="ARW"&&s.depth==8&&p.packing==32767)s.depth=12;
         if(info.format=="ARW"&&p.packing==7){
             if(raw.num(322)!=512||raw.num(323)!=512||s.width%512||s.height%512)unsupported();
@@ -1007,12 +1048,17 @@ struct Layout{
         require(!p.stream.empty()&&std::uint64_t(s.width)*s.height<=(info.format=="IIQ"?150u:highRes?112u:64u)*1024*1024);
         auto match=std::find_if(std::begin(profiles),std::end(profiles),[&](const Profile& a){
             // The same Sony tile dimensions can contain Bayer or reduced 4:2:2.
+            if(info.format=="ARW"&&a.model=="ILCE-7M5"&&
+               ((a.width%512!=0)!=(p.packing==32766)))return false;
             if(info.format=="ARW"&&((a.phase=="422")!=(s.depth==16&&p.packing==7)))return false;
             return info.format==a.format&&info.model==a.model&&s.width==a.width&&s.height==a.height;
         });
         if(match==std::end(profiles))unsupported();
         auto& a=*match;
-        s.directional=info.format=="IIQ"||(info.format=="ARW"&&p.packing==7);
+        s.directional=info.format=="IIQ"||info.format=="CR3"||
+            (info.format=="NEF"&&p.packing==34713&&p.stream.size()>=4&&Data{p.stream}.get(0)==0xff10ff50)||
+            (info.format=="RAF"&&info.model.starts_with("GFX"))||
+            (info.format=="ORF"&&s.width>=8000)||info.format=="DCS"||(info.format=="ARW"&&(p.packing==7||p.packing==32766));
         s.left=s.x=a.x;s.top=s.y=a.y;s.w=a.w;s.h=a.h;
         s.right=s.x+s.w;s.bottom=s.y+s.h;
         require(s.w>=6&&s.h>=6&&s.right<=s.width&&s.bottom<=s.height);
@@ -1042,15 +1088,17 @@ struct Layout{
             info.model=="NIKON D3"||info.model=="NIKON D700"||
             info.model=="NIKON D850"||info.model=="NIKON Z 7");
         if(variable&&s.depth==12&&a.white==16383)s.black[0]*=.25;
-        if(info.format=="RAF"&&info.model=="GFX 100"&&s.depth==16){
-            s.black={256};s.white.fill(65535);
-        }else s.white.fill(variable?(1u<<s.depth)-1:a.white);
+        if(info.format=="RAF"&&info.model.starts_with("GFX")&&s.depth==16){
+            if(info.model=="GFX 100")s.black={256};
+            s.white.fill(65535);
+        }else if(info.format=="DCS")s.white.fill(s.linear.back());
+        else s.white.fill(variable?(1u<<s.depth)-1:a.white);
         s.camera.matrix=std::any_of(a.xyz.begin(),a.xyz.end(),[](int v){return v!=0;});
         for(unsigned i=0;i<9;++i)s.camera.color[0][i]=a.xyz[i]/10000.;
         info.width=s.width;info.height=s.height;info.depth=s.depth;info.channels=s.channels;info.bayer=s.bayer;
         info.orientation=s.orientation;info.preview_orientation=info.model=="FinePixS2Pro"?1:s.orientation;info.compression=p.packing;
         info.crop_width=s.w;info.crop_height=s.half_pitch_x?s.h*2:s.h;
-        if(info.model=="NIKON D100"||info.format=="FFF"||info.format=="IIQ"||info.format=="DCR"||info.format=="MOS"||info.format=="RAW"||info.format=="KDC"||
+        if(info.model=="NIKON D100"||info.format=="FFF"||info.format=="IIQ"||info.format=="DCR"||info.format=="DCS"||info.format=="MOS"||info.format=="RAW"||info.format=="KDC"||
            info.format=="3FR"||info.format=="MEF"||info.format=="MRW"||info.format=="ERF"){
             info.reduced_width=s.width/2;info.reduced_height=s.height/2;
         }
@@ -1144,7 +1192,7 @@ void Layout::canon(Bytes b){
         unsigned w=cmp.get(8),h=cmp.get(12);
         // HDR PQ files have a reduced Bayer track even without a JPEG.
         // Version 1 carries predictive CRX, version 2 wavelet C-RAW.
-        const bool reducedSize=(w==1624&&h==1080)||(w==2304&&h==1536);
+        const bool reducedSize=w>=512&&h>=384&&w<=4096&&h<=3072&&!(w%4||h%4);
         if(reducedSize&&cmp.get(16)==w&&cmp.get(20)==h&&cmp.b[24]==14&&cmp.b[25]==0x40&&
            ((cmp.b[26]==3&&cmp.word(4)==0x200)||(!cmp.b[26]&&cmp.word(4)==0x100))){
             reduced.stream=sample;reduced.tile_width=w;reduced.header=cmp.get(28);
@@ -1334,6 +1382,12 @@ void Layout::unpack(){
     const auto format=info.format;
     const auto n=std::size_t(s.width)*s.height;
     const auto data=p.stream;
+    if(format=="DCR"&&p.packing==7){
+        s.samples=lossless_jpeg(data,s.width,s.height,12,false,2,false,0,false,false,true);
+        for(auto& value:s.samples)value=s.linear[value];
+        s.linear.clear();
+        return;
+    }
     s.samples.resize(n*s.channels);
     if(flat){
         rows(s.height,s.width,[&](unsigned first,unsigned last){
@@ -1418,6 +1472,11 @@ void Layout::unpack(){
     if(format=="RW2"||format=="RWL")return panasonic(s,p);
     if((format=="3FR"||format=="FFF")&&p.packing==7)return hasselblad(s,p);
     if(format=="IIQ")return unpack_phase();
+    if(format=="DCS"){
+        for(std::size_t i=0;i<n;++i)s.samples[i]=s.linear[data[i]];
+        s.linear.clear();
+        return;
+    }
     if(format=="DCR"){
         unpack_kodak();
         if(!s.linear.empty()){
@@ -1503,6 +1562,7 @@ void Layout::unpack(){
         }
         return;
     }
+    if(format=="ARW"&&p.packing==32766)return sony_wavelet(s,data);
     if(format=="ARW"&&p.packing==32767){
         if(s.depth==12&&data.size()*2==3*n&&s.width%2==0){
             // Earlier ARW2 bodies can use packed, little-endian 12-bit pairs.
@@ -1623,7 +1683,7 @@ void Layout::unpack(){
         bool le=format=="SRW"||p.le;
         unsigned shift=0;
         if(format=="NRW"&&p.packing==34713){le=false;shift=s.white[0]==4095?4:0;}
-        if(format=="ORF")shift=s.white[0]==1023?6:4;
+        if(format=="ORF")shift=s.white[0]==1023?6:s.white[0]==16383?2:4;
         if(info.model=="EX2F")shift=1;
         if(le&&!shift){std::memcpy(s.samples.data(),data.data(),data.size());return;}
         for(std::size_t i=0;i<n;++i){
@@ -1905,7 +1965,8 @@ Image decode_camera_preview(std::span<const std::uint8_t> b,unsigned edge){
         if(d.format=="CRW"&&!s.bayer)return complementary(s,true);
         return raw::render_bayer_thumbnail(s,edge);
     }
-    if(d.format!="CR3"||(d.model!="Canon EOS R8"&&d.model!="Canon EOS R5m2")||!d.reduced_width||!d.reduced_height||
+    if(d.format!="CR3"||!d.reduced_width||!d.reduced_height||!layout.s.bayer||
+       layout.s.pattern!=std::array<unsigned,4>{0,1,1,2}||
        d.reduced_width>=d.width||d.reduced_height>=d.height)raw::camera::unsupported();
     auto& s=layout.s;
     s.width=s.w=s.right=d.reduced_width;

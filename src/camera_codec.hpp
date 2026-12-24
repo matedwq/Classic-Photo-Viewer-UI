@@ -58,6 +58,7 @@ struct Payload{
 CameraInfo foveon(Bytes bytes,Sensor* sensor);
 void sony(Sensor&,const Payload&);
 void nikon(Sensor&,const Payload&);
+void sony_wavelet(Sensor&,Bytes);
 void nikon_he(Sensor&,Bytes);
 void compressed_raf(Sensor&,Bytes);
 void pentax(Sensor&,const Payload&);
