@@ -97,7 +97,7 @@ def export(profile, dest):
     shutil.copyfile('docs/RELEASE_1.0.0_README.md', root / 'README.md')
     if profile == 'unified':
         (root / 'docs').mkdir()
-        for md in ('ROADMAP_AFTER_0.7.7.md', 'STAGE_18.md', 'STAGE_19.md', 'STAGE_20.md', 'STAGE_21.md', 'STAGE_22.md', 'STAGE_23.md', 'STAGE_24.md', 'STAGE_25.md', 'FORMAT_AUDIT_1.0.0.md'):
+        for md in ('ROADMAP_AFTER_0.7.7.md', 'STAGE_18.md', 'STAGE_19.md', 'STAGE_20.md', 'STAGE_21.md', 'STAGE_22.md', 'STAGE_23.md', 'STAGE_24.md', 'STAGE_25.md', 'FORMAT_AUDIT_1.0.0.md', 'FORMAT_SOURCES_1.0.0.json'):
             shutil.copyfile(Path('docs') / md, root / 'docs' / md)
         (root / '.gitignore').write_text('/build/\n/out/\n/.vs/\n', encoding='utf-8')
         print('Combined tree:', len(copied), 'source and license files')
