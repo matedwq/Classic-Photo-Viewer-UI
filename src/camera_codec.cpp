@@ -321,7 +321,8 @@ void samsung(Sensor& s,const Payload& p){
 }
 void olympus(Sensor& s,const Payload& p){
     require(p.stream.size()>=8);
-    Bits bits(p.stream.subspan(7));
+    // OM System 14-bit high-resolution captures add one header byte.
+    Bits bits(p.stream.subspan(s.white[0]==16383?8:7));
     struct Context{int prev{},bias{},small{};};
     for(unsigned y=0;y<s.height;++y){
         auto row=s.samples.data()+y*s.width;
@@ -353,7 +354,7 @@ void olympus(Sensor& s,const Payload& p){
                 }
             }
             int sample=pred+diff*4+int(prefix&3);
-            require(unsigned(sample)<4096);
+            require(unsigned(sample)<(s.white[0]==16383?16384u:4096u));
             row[x]=static_cast<std::uint16_t>(sample);
         }
     }

@@ -139,6 +139,7 @@ struct Lines {
     const Sensor& s;
     std::vector<float> ring;
     std::span<const float> levels;
+    std::span<const float> phases;
     explicit Lines(const Sensor& sensor):s(sensor),ring(std::size_t(s.width)*(s.xtrans?5:s.half_pitch_x?4:3)){if(s.xtrans)init6();}
     float level(unsigned x,unsigned y,unsigned c)const{
         unsigned ax=x-s.left,ay=y-s.top;
@@ -172,6 +173,12 @@ struct Lines {
         if(!levels.empty()){
             const auto input=s.samples.data()+std::size_t(y)*s.width;
             for(unsigned x=s.left;x<s.right;++x)p[x]=levels[input[x]];
+            return;
+        }
+        if(!phases.empty()){
+            const auto input=s.samples.data()+std::size_t(y)*s.width;
+            const auto base=phases.data()+((y-s.top)&1)*131072;
+            for(unsigned x=s.left;x<s.right;++x)p[x]=base[65536*((x-s.left)&1)+input[x]];
             return;
         }
         if (s.emerald_gain != 1 && s.channels == 1 && s.black_w == 2 && s.black_h == 2 &&
@@ -761,7 +768,8 @@ Image render(const Sensor &s, const Image *guide) {
     if(s.orientation>=5)std::swap(out.width,out.height);
     out.pixels.resize(std::size_t(s.w)*height*4);
     std::vector<Pixel> linear;
-    if(s.warp||s.rgb_gain.width)linear.resize(std::size_t(s.w)*height);
+    // A gain map alone needs no second full-frame linear raster.
+    if(s.warp)linear.resize(std::size_t(s.w)*height);
     std::optional<Diamond> diamond;
     if(s.super_ccd)diamond.emplace(s);
     // Amortize the exact double-to-float normalization over the frame.
@@ -773,6 +781,20 @@ Image render(const Sensor &s, const Image *guide) {
         verify(range>0);
         levels.resize(65536);
         for(unsigned i=0;i<levels.size();++i)levels[i]=float(std::clamp((i-black)/range,0.,1.));
+    }
+    // Two black levels per row, alternating with CFA phase. Keep the
+    // same normalization and rounding as level() for every 16-bit input.
+    std::vector<float> phases;
+    if(s.bayer&&!diamond&&!s.has_gains&&s.emerald_gain==1&&s.black.size()==4&&
+       s.black_w==2&&s.black_h==2&&s.delta_h.empty()&&s.delta_v.empty()&&
+       s.curves[0].empty()&&std::uint64_t(s.w)*s.h>=1024*1024){
+        phases.resize(4*65536);
+        for(unsigned p=0;p<4;++p){
+            const double black=s.black[p],range=s.white[0]-black;
+            verify(range>0);
+            for(unsigned i=0;i<65536;++i)
+                phases[p*65536+i]=float(std::clamp((i-black)/range,0.,1.));
+        }
     }
     // Linear DNG and merged Pixel Shift can have different per-channel
     // endpoints and response curves. Tabulate the exact level() arithmetic
@@ -792,9 +814,26 @@ Image render(const Sensor &s, const Image *guide) {
             }
         }
     }
+    // A single saturated channel can be estimated on a neutral highlight
+    // if both surviving channels agree after white balance. Do this before
+    // the color matrix so a clipped green site cannot tint the result pink.
+    const auto& neutral=s.camera.neutral;
+    const bool highlights=s.bayer&&s.camera.matrix&&!s.has_gains&&!s.inverse_radius2&&
+        !s.warp&&!s.rgb_gain.width&&s.curves[0].empty()&&
+        std::all_of(neutral.begin(),neutral.end(),[](double n){return n>=.05&&n<=8;});
+    auto recover=[&](Pixel& v){
+        if(!highlights||std::max({v[0],v[1],v[2]})<1.f)return;
+        const unsigned c=v[0]>=1?0:v[1]>=1?1:2,l=(c+1)%3,r=(c+2)%3;
+        if(v[l]>=.995f||v[r]>=.995f)return;
+        const double a=v[l]/neutral[l],b=v[r]/neutral[r];
+        const double estimate=.5*(a+b)*neutral[c];
+        if(estimate<=1)return;
+        const double weight=std::max(0.,1-25*std::abs(a-b)/(a+b));
+        v[c]=float(1+weight*std::min(estimate-1,.25));
+    };
     rows(height,s.w,[&](unsigned begin,unsigned end){
         Lines lines(s);
-        lines.levels=levels;
+        lines.levels=levels;lines.phases=phases;
         unsigned radius=s.xtrans?2:1;
         if(s.bayer&&!s.super_ccd){
             const unsigned start=s.y+(s.half_pitch_x?begin/2:begin);
@@ -834,13 +873,14 @@ Image render(const Sensor &s, const Image *guide) {
             }
             // Ordinary Bayer rows share their interpolation neighbourhood.
             // Keep the original float operation order and the same transfer LUT.
-            if(s.bayer&&!diamond&&!s.xtrans&&!s.half_pitch_x&&!s.inverse_radius2&&linear.empty()&&s.orientation==1){
+            if(s.bayer&&!diamond&&!s.xtrans&&!s.half_pitch_x&&!s.inverse_radius2&&!s.rgb_gain.width&&linear.empty()&&s.orientation==1){
                 auto a=lines.line(y==s.top?y+1:y-1);
                 auto b=lines.line(y);
                 auto d=lines.line(y+1==s.bottom?y-1:y+1);
                 auto dst=out.pixels.data()+std::size_t(j)*s.w*4;
                 for(unsigned i=0;i<s.w;++i,dst+=4){
                     auto v=lines.bayer(s.x+i,y,a,b,d);
+                    recover(v);
                     for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],curve);
                     dst[3]=255;
                 }
@@ -866,6 +906,7 @@ Image render(const Sensor &s, const Image *guide) {
                 }
                 else if(mono)v.fill(lines.level(x,y,0)*exposure);
                 else for(unsigned c=0;c<3;++c)v[c]=lines.level(x,y,c);
+                recover(v);
                 if(s.half_pitch_x&&(j&1)&&y+1<s.bottom){
                     auto next=lines.mosaic(x,y+1);
                     for(unsigned k=0;k<3;++k)v[k]=.5f*(v[k]+next[k]);
@@ -876,6 +917,17 @@ Image render(const Sensor &s, const Image *guide) {
                     double gain=0;
                     for(unsigned k=5;k;--k)gain=r*(gain+s.radial[k-1]);
                     for(auto& channel:v)channel=std::clamp(channel*float(1+gain),0.f,1.f);
+                }
+                if(s.rgb_gain.width&&!s.warp){
+                    rgb_gain(s,x-s.left+.5,y-s.top+.5,v);
+                    const auto o=s.orientation;
+                    unsigned u=(o==2||o==3||o==7||o==8)?s.w-1-i:i,t=(o==3||o==4||o==6||o==7)?height-1-j:j;
+                    if(o>=5)std::swap(u,t);
+                    auto dst=out.pixels.data()+4*(std::size_t(t)*out.width+u);
+                    for(unsigned c=0;c<3;++c)
+                        dst[2-c]=srgb(float(transform[3*c]*v[0]+transform[3*c+1]*v[1]+transform[3*c+2]*v[2]));
+                    dst[3]=255;
+                    continue;
                 }
                 if(!linear.empty()){
                     linear[std::size_t(j)*s.w+i]=v;

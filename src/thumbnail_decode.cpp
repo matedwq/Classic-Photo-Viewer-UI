@@ -706,7 +706,10 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             const auto end=gif_first_end(bytes,limits,info);
             std::vector<std::uint8_t> selected(bytes.begin(),bytes.begin()+static_cast<std::ptrdiff_t>(end));selected.push_back(0x3b);
             auto gif=decode_gif(selected);gif.width=info.source_width;gif.height=info.source_height;
-            GifCanvas canvas(gif);image=canvas.show(gif.frames.front());
+            auto& first=gif.frames.front();
+            if(!first.x&&!first.y&&first.image.width==gif.width&&first.image.height==gif.height&&
+               !first.image.pixels.empty())image=std::move(first.image);
+            else{GifCanvas canvas(gif);image=canvas.show(first);}
         }catch(const std::runtime_error& error){
             const auto* failure=dynamic_cast<const ThumbnailError*>(&error);
             if(failure&&failure->reason()!=ThumbnailFailure::invalid)throw;
@@ -736,9 +739,13 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             if(partial)info.path="webp-partial";
         }else{
             auto first=decode_webp_frame(bytes,frame);
-            WebpCanvas canvas(container.width,container.height);
-            image=canvas.show({std::move(first),frame.x,frame.y,frame.duration_ms,
-                frame.dispose_background,frame.no_blend,frame.codec,frame.alpha_hint});
+            if(!frame.x&&!frame.y&&first.width==container.width&&first.height==container.height)
+                image=std::move(first);
+            else{
+                WebpCanvas canvas(container.width,container.height);
+                image=canvas.show({std::move(first),frame.x,frame.y,frame.duration_ms,
+                    frame.dispose_background,frame.no_blend,frame.codec,frame.alpha_hint});
+            }
         }
     }else if(auto format=camera_signature(bytes);!format.empty()||has_cr2_signature(bytes)||has_dng_signature(bytes)){
         const bool canon=has_cr2_signature(bytes);
@@ -1206,17 +1213,15 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
                     info.decoded_width=info.source_width=w;info.decoded_height=info.source_height=h;
                     work(info.admitted_work_pixels,geometry(w,h,limits.source_pixels,limits),limits);
                     ThumbnailRows rows(w,h,edge,limits,cancel,!top);
-                    const unsigned batch=std::max(1u,unsigned((256u<<10)/stride));
+                    const unsigned cap=cancel.requested||decode_policy.serial?256u<<10:2u<<20;
+                    const unsigned batch=std::min(h,std::max(1u,unsigned(cap/stride)));
                     std::vector<std::uint8_t> block(batch*stride);
                     for(unsigned first=0;first<h;){
                         auto n=std::min(batch,h-first);
                         auto pos=offset+stride*first;
                         Source::read(&src,pos,std::span(block).first(std::min(n*stride,length-pos)));
-                        for(unsigned i=0;i<n;++i){
-                            auto row=View(block).subspan(i*stride,w*(bits/8));
-                            if(bits==24)rows.append<3,false>(row);
-                            else rows.append<4,false>(row);
-                        }
+                        if(bits==24)rows.batch<3,false>(block,stride,n);
+                        else rows.batch<4,false>(block,stride,n);
                         first+=n;
                     }
                     return {rows.finish(),info};

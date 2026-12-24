@@ -95,7 +95,7 @@ int predict(unsigned mode,int a,int b,int c){
     }
 }
 }
-std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422,unsigned canonRows,bool leaf,bool reduceRgb){
+std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422,unsigned canonRows,bool leaf,bool reduceRgb,bool kodakPad){
     const bool linearRgb=expected_components==3&&!sony422&&!canonRows&&!leaf;
     check(rows&&stride&&std::uint64_t(rows)*stride<=(linearRgb?150u:leaf?112u:64u)*1024*1024&&depth>=2&&depth<=16);
     check(!reduceRgb||(linearRgb&&rows%4==0&&stride%12==0));
@@ -249,6 +249,10 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
                     }
                 }
             }
+            // DCS 520/560 can leave a single pad byte before EOI.
+            // Permit it only after the exact 12-bit two-component scan.
+            if(kodakPad&&components==2&&depth==12&&s.data.size()==3&&
+               (s.data[0]&15)==15)s.data=s.data.subspan(1);
             // A byte-aligned YI tile can have one stuffed all-ones padding
             // byte. Still require exact sample count and the final EOI.
             if(!expected_components&&components==2&&depth==16&&!s.left&&

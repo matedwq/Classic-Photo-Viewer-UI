@@ -12,10 +12,11 @@ struct RiceState {
         unsigned prefix=input.zeros(24);
         if(prefix==24){
             auto more=input.zeros(24);
-            // At Q=64 the seven-bit escape has 48 leading zeroes.
+            // On 16-bit lossy GFX the unary part can continue after
+            // 48 zeros and still be shorter than an escape.
             if(more==24){
                 auto tail=input.zeros(limit-48);
-                require(tail<limit-48&&48+tail+escapeBits==limit);
+                require(tail<limit-48&&48+tail+escapeBits<=limit);
                 more+=tail;
             }
             prefix+=more;

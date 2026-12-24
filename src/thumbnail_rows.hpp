@@ -1,6 +1,7 @@
 #pragma once
 #include "thumbnail_core.hpp"
 #include "row_sums.hpp"
+#include "heif_parallel.hpp"
 #include <algorithm>
 #include <array>
 #include <numeric>
@@ -47,10 +48,53 @@ public:
         cancel.check();
         if(y>=height||bytes.size()<std::size_t(width)*Step)
             throw ThumbnailError(ThumbnailFailure::invalid,"Invalid thumbnail row");
-        const auto bottom=(y+1)*out.height,boundary=(dy+1)*height;
-        const unsigned tail=bottom>boundary?bottom-boundary:0,weight=out.height-tail;
+        integrate<Step,Alpha>(bytes,y,dy,sums,out.has_alpha);
+        ++y;
+    }
+    // A band owns complete destination rows. At a fractional boundary
+    // both neighbours read the same source row with complementary weights.
+    // Only the last band carries an unfinished sum into the next batch.
+    template<unsigned Step,bool Alpha>
+    void batch(std::span<const std::uint8_t> bytes,std::size_t stride,unsigned count){
+        const auto used=std::size_t(width)*Step;
+        if(!count||count>height-y||stride<used||bytes.size()<used||
+           count-1>(bytes.size()-used)/stride)
+            throw ThumbnailError(ThumbnailFailure::invalid,"Invalid thumbnail batch");
+        const unsigned next=(y+count)*out.height/height;
+        const unsigned bands=std::min({4u,next-dy,unsigned(Wide(count)*width/131072)});
+        if(bands<2||cancel.requested||decode_policy.serial){
+            for(unsigned j=0;j<count;++j)append<Step,Alpha>(bytes.subspan(j*stride,used));
+            return;
+        }
+        std::array<bool,4> flags{};
+        std::vector<Cell> pending;
+        heif_parallel_for(0,bands,bands,[&](std::size_t slot){
+            const auto i=unsigned(slot);
+            auto target=dy+(next-dy)*i/bands;
+            const auto end=dy+(next-dy)*(i+1)/bands;
+            const auto first=i?target*height/out.height:y;
+            const auto last=i+1==bands?y+count:(end*height+out.height-1)/out.height;
+            std::vector<Cell> cells;
+            if(i)cells.resize(out.width);
+            else cells.swap(sums);
+            for(auto j=first;j<last;++j)
+                integrate<Step,Alpha>(bytes.subspan((j-y)*stride,used),j,target,cells,flags[i]);
+            if(i+1==bands)pending.swap(cells);
+        });
+        sums.swap(pending);
+        for(bool flag:flags)out.has_alpha|=flag;
+        y+=count;
+        dy=next;
+    }
+private:
+    template<unsigned Step,bool Alpha>
+    void integrate(std::span<const std::uint8_t> bytes,unsigned source,unsigned& target,
+                   std::vector<Cell>& cells,bool& transparent){
+        const auto bottom=(source+1)*out.height,boundary=(target+1)*height;
+        const unsigned tail=bottom>boundary?bottom-boundary:0,weight=std::min(bottom,boundary)-
+            std::max(source*out.height,target*height);
         const Wide den=Wide(width)*height,divisor=Alpha?den*255:den;
-        auto dst=out.pixels.data()+4*std::size_t(flip?out.height-1-dy:dy)*out.width;
+        auto dst=out.pixels.data()+4*std::size_t(flip?out.height-1-target:target)*out.width;
         for(unsigned i=0;i<out.width;++i){
             const auto col=columns[i];
             // 65025 * 65536 fits unsigned. Only the two fractional end
@@ -68,18 +112,18 @@ public:
             for(unsigned k=0;k<channels;++k)line[k]*=out.width;
             add(col.first,col.left);
             if(col.first!=col.last)add(col.last,col.right);
-            auto& acc=sums[i];
+            auto& acc=cells[i];
             for(unsigned k=0;k<channels;++k)acc[k]+=Wide(line[k])*weight;
             if(bottom>=boundary){
                 for(unsigned k=0;k<3;++k)dst[4*i+k]=std::uint8_t((acc[k]+divisor/2)/divisor);
                 dst[4*i+3]=Alpha?std::uint8_t((acc[3]+den/2)/den):255;
-                out.has_alpha|=dst[4*i+3]!=255;
+                transparent|=dst[4*i+3]!=255;
                 for(unsigned k=0;k<channels;++k)acc[k]=Wide(line[k])*tail;
             }
         }
-        if(bottom>=boundary)++dy;
-        ++y;
+        if(bottom>=boundary)++target;
     }
+public:
     ThumbnailBitmap finish(){
         cancel.check();
         if(y!=height||dy!=out.height)throw ThumbnailError(ThumbnailFailure::invalid,"Incomplete thumbnail");

@@ -101,8 +101,7 @@ static ThumbnailBitmap resize_thumbnail(const Image& source,std::uint32_t edge,u
         ThumbnailRows rows(w,h,edge,limits,cancellation);
         auto bytesPerRow=std::size_t(w)*4;
         auto append=[&]<bool alpha>(){
-            for(unsigned y=0;y<h;++y)
-                rows.append<4,alpha>(std::span(source.pixels).subspan(y*bytesPerRow,bytesPerRow));
+            rows.batch<4,alpha>(source.pixels,bytesPerRow,h);
         };
         if(has_transparency(source))append.template operator()<true>();
         else append.template operator()<false>();
