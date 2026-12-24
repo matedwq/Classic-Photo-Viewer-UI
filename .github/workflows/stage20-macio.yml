@@ -1,4 +1,4 @@
-name: Compare Quick Look file streams on macOS 15 Apple silicon
+name: Recheck all five Quick Look sizes on Apple silicon in reverse order
 on:
   push:
     branches: ['stage20/0.8.6']
@@ -34,10 +34,10 @@ jobs:
         run: |
           set -euo pipefail
           new/io prepare
-          old/io old1
           new/io new1
-          new/io new2
+          old/io old1
           old/io old2
+          new/io new2
           for file in pixels-*-old1; do
             for run in new1 new2 old2; do cmp "$file" "${file%old1}$run"; done
           done
