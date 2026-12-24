@@ -10,8 +10,9 @@
 int main(int argc,char** argv) {
     using namespace cpv::bench;
     using Clock=std::chrono::steady_clock;
-    if(argc!=2)return 2;
+    if(argc!=2&&argc!=3)return 2;
     for(unsigned i=0;i<cases.size();++i) {
+        if(argc==3&&i!=std::stoul(argv[2]))continue;
         if(!cases[i].thumbnail&&cases[i].frames>1)continue;
         auto path="input-"+std::to_string(i);
         if(std::string_view(argv[1])=="prepare") {
