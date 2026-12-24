@@ -1,4 +1,4 @@
-name: Recheck all five Quick Look sizes on Apple silicon in reverse order
+name: Recheck all five Quick Look sizes on Apple silicon in alternating order
 on:
   push:
     branches: ['stage21/0.8.9']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   compare:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - name: Check out the qualification harness
@@ -34,10 +34,10 @@ jobs:
         run: |
           set -euo pipefail
           new/io prepare
-          new/io new1
           old/io old1
-          old/io old2
+          new/io new1
           new/io new2
+          old/io old2
           for file in pixels-*-old1; do
             for run in new1 new2 old2; do cmp "$file" "${file%old1}$run"; done
           done
