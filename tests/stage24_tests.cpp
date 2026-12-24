@@ -32,6 +32,10 @@ static void stills(){
     z.insert(z.end(),{0,0,0,std::uint8_t(packed.size())});
     z.insert(z.end(),packed.begin(),packed.end());
     check(decode_extra(z).pixels[4]==73);
+    auto old=text("Id=ImageMagick Class=DirectClass Columns=1 Rows=1 Depth=8 Profile-icm=4 Colorspace=YCbCr\n:\032");
+    old.insert(old.end(),{0,0,0,4,77,128,128});
+    check(decode_extra(old).pixels==V({77,77,77,255}));
+    old.pop_back();rejects(old);
     V q(94);
     put(q,0,94,true);put(q,4,0x69647363,true);put(q,8,86,true);
     put(q,12,0x72617720,true);put(q,40,2,true,2);put(q,42,1,true,2);put(q,90,24,true,2);

@@ -1,4 +1,4 @@
-name: Recheck all five Quick Look sizes on Apple silicon in alternating order
+name: Recheck all five Quick Look sizes on Apple silicon in alternating order (final)
 on:
   push:
     branches: ['stage24/0.9.8']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   compare:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - name: Check out the qualification harness

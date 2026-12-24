@@ -76,8 +76,8 @@ void miff(B b,Output &o) {
     auto end=header.find(":\032");
     check(end!=S::npos);
     header=header.substr(0,end);
-    std::map<S,S> fields;
-    U profiles=0;
+    std::map<std::string,S> fields;
+    std::vector<U> profiles;
     for(U n=0;;n++) {
         auto pos=header.find_first_not_of(" \n\t\r\f");
         if(pos==S::npos)break;
@@ -89,7 +89,8 @@ void miff(B b,Output &o) {
         }
         auto eq=header.find_first_of("= \n\t\r");
         check(eq!=S::npos&&header[eq]=='=');
-        auto key=header.substr(0,eq);header.remove_prefix(eq+1);
+        std::string key(header.substr(0,eq));header.remove_prefix(eq+1);
+        for(auto& c:key)if(c>='A'&&c<='Z')c+=32;
         check(!header.empty());
         S value;
         if(header.front()=='{'){
@@ -99,7 +100,11 @@ void miff(B b,Output &o) {
             value=header.substr(0,header.find_first_of(" \n\t\r\f"));
             header.remove_prefix(value.size());
         }
-        if(key=="profile")++profiles;
+        if(key=="profile")profiles.push_back(0);
+        else if(key.starts_with("profile-")){
+            auto size=decimal(value);
+            check(size>0);profiles.push_back(size);
+        }
         fields[key]=value;
     }
     auto w=decimal(fields["columns"]),h=decimal(fields["rows"]),depth=decimal(fields["depth"]);
@@ -108,14 +113,17 @@ void miff(B b,Output &o) {
     bool alpha=fields["matte"]=="True"||fields["matte"]=="true"||
         fields["alpha-trait"]=="Blend"||fields["alpha-trait"]=="Update";
     check((indexed||fields["class"]=="DirectClass")&&(depth==8||depth==16||depth==32));
-    check(space.empty()||space=="sRGB"||space=="RGB"||grey);
+    bool ycbcr=space=="YCbCr"&&!indexed;
+    check(space.empty()||space=="sRGB"||space=="RGB"||grey||ycbcr);
     check(fields["montage"].empty()&&fields["quantum:format"]!="floating-point"&&
           (fields["number-meta-channels"].empty()||fields["number-meta-channels"]=="0"));
     bool run=mode=="RLE"||mode=="RunlengthEncoded";
-    check(mode.empty()||mode=="None"||mode=="Undefined"||run||mode=="Zip");
+    check(mode.empty()||mode=="None"||mode=="Undefined"||run||mode=="Zip"||mode=="LZW"||mode=="JPEG");
     if(!o.init("MIFF",w,h))return;
     Cursor reader{b,end+2};
-    for(U i=0;i<profiles;++i)reader.take(reader.word(4));
+    // Earlier versions place the size in the header, newer ones
+    // prefix each payload with its own big-endian length.
+    for(auto length:profiles)reader.take(length?length:reader.word(4));
     U bytes=depth/8;
     const bool little=fields["endian"]=="LSB";
     auto sample=[&] {
@@ -130,9 +138,15 @@ void miff(B b,Output &o) {
         for(auto& p:palette){auto r=channel(),g=channel(),blue=channel();p={blue,g,r,255};}
     }
     std::vector<byte> plain;
-    if(mode=="Zip"){
+    size_t expected=size_t(w)*h*bytes*((indexed||grey?1:3)+unsigned(alpha));
+    // Some MIFF writers retained a JPEG export preference on raw RGB
+    // samples. Only accept this variant with a complete exact-size raster.
+    if(mode=="JPEG")check(!indexed&&!grey&&!alpha&&reader.left()==expected&&
+                           (expected<2||be(b,reader.pos,2)!=0xffd8));
+    if(mode=="Zip"||mode=="LZW"){
+        // The historical LZW name is used for length-prefixed zlib
+        // records. The native inflater verifies the actual stream.
         std::vector<byte> stream;
-        size_t expected=size_t(w)*h*bytes*((indexed||grey?1:3)+unsigned(alpha));
         check(expected<=256ull<<20);
         while(reader.left()){
             auto size=reader.word(4);
@@ -155,7 +169,11 @@ void miff(B b,Output &o) {
         if(!remaining){
             if(indexed){auto i=sample();check(i<palette.size());p=palette[i];}
             else if(grey)p=gray(channel());
-            else{auto red=channel(),green=channel(),blue=channel();p={blue,green,red,255};}
+            else if(ycbcr){
+                double y=channel(),cb=channel()-128.,cr=channel()-128.;
+                auto clamp=[](double v){return byte(std::clamp(v+.5,0.,255.));};
+                p={clamp(y+1.772*cb),clamp(y-.344136*cb-.714136*cr),clamp(y+1.402*cr),255};
+            }else{auto red=channel(),green=channel(),blue=channel();p={blue,green,red,255};}
             if(alpha)p[3]=channel();
             remaining=run?reader.word(1)+1:1;
         }
@@ -164,7 +182,7 @@ void miff(B b,Output &o) {
     check(!remaining);
 }
 bool historical(B b,Output &o) {
-    if(is(b,"id=ImageMagick"))miff(b,o);
+    if(is(b,"id=ImageMagick")||is(b,"Id=ImageMagick"))miff(b,o);
     else if(is(b,"srcdocid:"))cals(b,o);
     else if(b.size()>=8&&(is(b.subspan(4),"idsc")||is(b.subspan(4),"idat")))qtif(b,o);
     else return false;
