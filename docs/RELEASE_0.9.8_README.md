@@ -14,6 +14,12 @@ The macOS installer places ClassicPhotoViewer.app and its Quick Look extension i
 
 ## Changes in 0.9.8
 
+* More accurate PDF and PDF-compatible AI page geometry and composite glyphs. Bounded overviews for oversized PDF and XPS pages with region rendering on zoom. Parallel transfers for large DjVu scans.
+* Two-channel high-precision textures in DDS and KTX, plus exact linear and sigmoid DICOM window functions for visual inspection.
+* New MIFF, CALS Type 1 and QuickTime still image readers and thumbnails. Improvements to Photo CD and FlashPix.
+* Page Up and Page Down switch between indexed MPO pictures, side-by-side JPS/PNS views and two seam positions on tagged 2:1 equirectangular JPEG panoramas. Live Photos and Motion Photos display the still only.
+* Faster paths for JPEG, BMP and WebP, optimised PNG filtering on ARM64 and positional thumbnail reads on macOS. See the [paired measurements and format limits](docs/STAGE_24.md).
+
 ## Changes in 0.9.5
 
 * Higher precision in common layer blends and 16-bit Photoshop reconstruction.
@@ -1076,7 +1082,7 @@ one is available.
 Thumbnail associations cover the supported families and aliases: `.bmp`,
 `.jpg`, `.jpeg`, `.jif`, `.jfi`, `.mpo`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
 `.tf8`, `.bigtiff`, `.heic`, `.heif`, `.hif`, `.avif`, `.avifs`, `.jxl`, `.dng`, `.cr2`, `.cr3`, `.nef`, `.nrw`, `.arw`,
-`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.srf`, `.x3f`, `.svg`, `.svgz`, `.wmf`, `.emf`, `.wmz`, `.emz`, `.cgm`, `.ani`, `.mng`, `.jng`, `.lottie`, `.tgs`, `.psd`, `.psb`, `.afdesign`, `.afpub`, `.procreate`, `.sai2`, `.exr`, `.aces`, `.hdr`, `.rgbe`, `.xyze`, `.tga`, `.dpx`, `.cin`, `.dds`, `.ktx`, `.ktx2`, `.astc`, `.pvr`, `.pkm`, `.vtf`, `.blp`, `.wal`, `.wad` and `.basis`. An extension association does
+`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.srf`, `.x3f`, `.svg`, `.svgz`, `.wmf`, `.emf`, `.wmz`, `.emz`, `.cgm`, `.ani`, `.mng`, `.jng`, `.lottie`, `.tgs`, `.psd`, `.psb`, `.afdesign`, `.afpub`, `.procreate`, `.sai2`, `.miff`, `.cal`, `.cals`, `.qti`, `.qtif`, `.jps`, `.pns`, `.exr`, `.aces`, `.hdr`, `.rgbe`, `.xyze`, `.tga`, `.dpx`, `.cin`, `.dds`, `.ktx`, `.ktx2`, `.astc`, `.pvr`, `.pkm`, `.vtf`, `.blp`, `.wal`, `.wad` and `.basis`. An extension association does
 not widen the decoder's supported profiles or permit malformed files.
 
 ### Thumbnail admission limits
