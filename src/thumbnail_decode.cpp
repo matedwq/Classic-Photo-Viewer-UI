@@ -1264,10 +1264,29 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
                 }
             }
             bool rar=starts(b,{'R','a','r','!',26,7});
-            if(rar||starts(b,{'P','K',3,4})){
+            // SAI2 places a small JSSF thumbnail before the layer tiles.
+            // Read only the header, directory and thumbnail when contiguous.
+            const bool sai=std::equal(b.begin(),b.end(),"SAI-CANVAS-TYPE0");
+            if(sai||rar||starts(b,{'P','K',3,4})){
                 auto requested=std::min(edge,limits.output_edge);
                 auto cover=[&]() -> std::optional<layers::Quick>{
                     TiffInput input{length,&src,Source::read};
+                    if(sai){
+                        std::vector<std::uint8_t> prefix(64);
+                        Source::read(&src,0,prefix);
+                        auto n=u32(prefix,32,true);
+                        if(n<2||n>4096)return {};
+                        prefix.resize(64+16*n);
+                        Source::read(&src,64,std::span(prefix).subspan(64));
+                        if(u32(prefix,64,true)!=0x6d756874)return {};
+                        auto end=u32(prefix,88,true);
+                        if(end<=prefix.size()||end>length||end>(16u<<20))return {};
+                        auto pos=prefix.size();
+                        prefix.resize(end);
+                        Source::read(&src,pos,std::span(prefix).subspan(pos));
+                        auto scene=layers::parse(prefix);
+                        return layers::Quick{scene.poster(requested),scene.info.format,scene.info.width,scene.info.height};
+                    }
                     if(!rar)return layers::archive_thumbnail(input,requested);
                     auto book=docs::rar(input);
                     return layers::Quick{book.poster(requested),book.info.format,book.info.width,book.info.height};

@@ -1,3 +1,4 @@
+#include "heif_parallel.hpp"
 #include "gif.hpp"
 #include "asset_pack.hpp"
 #include <algorithm>
@@ -82,7 +83,67 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
 Bytes decode_gif_lzw(View bytes,unsigned minimum,std::size_t expected){
     return lzw(bytes,minimum,expected,false);
 }
-static void parse_gif(View bytes,Gif& g){
+static void parse_gif(View bytes,Gif& g,bool batch=true){
+    // Parse in file order. Independent LZW streams can expand concurrently,
+    // but palette changes, disposal and presentation remain ordered.
+    struct Job { std::size_t index; Bytes data; unsigned minimum,flags; bool indexed; };
+    std::vector<Job> jobs;
+    std::size_t pendingBytes=0, pendingPixels=0;
+    auto flush=[&]{
+        heif_parallel_for(0,jobs.size(),pendingPixels>=256*1024?4:1,[&](std::size_t slot){
+            auto& job=jobs[slot];
+            auto& f=g.frames[job.index];
+            const auto w=f.image.width,h=f.image.height;
+            const auto count=std::size_t(w)*h;
+            auto& compressed=job.data;
+            auto min=job.minimum,flags=job.flags;
+            bool indexed=job.indexed;
+            auto indices=decode_gif_lzw(compressed,min,count);
+            auto colors=std::move(f.palette);
+            if(f.transparent_index){
+                // A transparent code needs no palette lookup. Some encoders reserve
+                // a whole range above a short table in later delta frames.
+                auto t=*f.transparent_index;
+                if(t>=colors.size()){
+                    if(job.index)colors.resize(t+1);
+                }else colors[t][3]=0;
+            }
+            const bool direct=indexed&&!(flags&64);
+            if(!indexed)f.image.pixels.resize(count*4);
+            else if(!direct)f.indices.resize(count);
+            std::size_t i=0;
+            auto row=[&](unsigned y){
+                for(unsigned x=0;x<w;++x){
+                    auto index=indices[i++];
+                    if(index>=colors.size()){
+                        if(index!=f.transparent_index)bad();
+                        colors.resize(index+1);
+                    }
+                    const auto dest=std::size_t(y)*w+x;
+                    if(indexed)f.indices[dest]=index;
+                    else std::copy_n(colors[index].data(),4,f.image.pixels.data()+4*dest);
+                }
+            };
+            if(flags&64){
+                constexpr unsigned start[]={0,4,2,1},step[]={8,8,4,2};
+                for(unsigned pass=0;pass<4;++pass)for(unsigned y=start[pass];y<h;y+=step[pass])row(y);
+            }else if(direct){
+                // LZW already produced display-order indices. Verify any
+                // unaddressable palette entries before transferring ownership.
+                if(colors.size()<256)for(auto index:indices)if(index>=colors.size()){
+                    if(index!=f.transparent_index)bad();
+                    colors.resize(index+1);
+                }
+                i=indices.size();
+                f.indices=std::move(indices);
+            }else for(unsigned y=0;y<h;++y)row(y);
+            if(i!=count)bad();
+            if(f.transparent_index&&*f.transparent_index>=colors.size())f.transparent_index.reset();
+            if(indexed)f.palette=std::move(colors);
+
+        });
+        jobs.clear();pendingBytes=pendingPixels=0;
+    };
     if(bytes.size()<13||bytes.size()>pack::limit)bad();
     Cursor c{bytes};auto sig=c.take(6);
     const std::string_view version(reinterpret_cast<const char*>(sig.data()),sig.size());
@@ -109,6 +170,7 @@ static void parse_gif(View bytes,Gif& g){
         if(tag==0x3b){
             // Orphan controls at the end have no image to affect.
             if(!c.done()||g.frames.empty())bad();
+            flush();
             return;
         }
         if(tag==0x21){
@@ -156,50 +218,14 @@ static void parse_gif(View bytes,Gif& g){
         const auto cost=indexed?count+256*sizeof(Pixel):count*4;
         if(cost>retainedLimit-retained)bad();
         auto min=c.byte();auto compressed=subblocks(c);
-        auto indices=decode_gif_lzw(compressed,min,count);
-        auto colors=palette;
-        if(f.transparent_index){
-            // A transparent code needs no palette lookup. Some encoders reserve
-            // a whole range above a short table in later delta frames.
-            auto t=*f.transparent_index;
-            if(t>=colors.size()){
-                if(!g.frames.empty())colors.resize(t+1);
-            }else colors[t][3]=0;
-        }
-        f.image.width=w;f.image.height=h;
-        const bool direct=indexed&&!(flags&64);
-        if(!indexed)f.image.pixels.resize(count*4);
-        else if(!direct)f.indices.resize(count);
-        std::size_t i=0;
-        auto row=[&](unsigned y){
-            for(unsigned x=0;x<w;++x){
-                auto index=indices[i++];
-                if(index>=colors.size()){
-                    if(index!=f.transparent_index)bad();
-                    colors.resize(index+1);
-                }
-                const auto dest=std::size_t(y)*w+x;
-                if(indexed)f.indices[dest]=index;
-                else std::copy_n(colors[index].data(),4,f.image.pixels.data()+4*dest);
-            }
-        };
-        if(flags&64){
-            constexpr unsigned start[]={0,4,2,1},step[]={8,8,4,2};
-            for(unsigned pass=0;pass<4;++pass)for(unsigned y=start[pass];y<h;y+=step[pass])row(y);
-        }else if(direct){
-            // LZW already produced display-order indices. Verify any
-            // unaddressable palette entries before transferring ownership.
-            if(colors.size()<256)for(auto index:indices)if(index>=colors.size()){
-                if(index!=f.transparent_index)bad();
-                colors.resize(index+1);
-            }
-            i=indices.size();
-            f.indices=std::move(indices);
-        }else for(unsigned y=0;y<h;++y)row(y);
-        if(i!=count)bad();
-        if(f.transparent_index&&*f.transparent_index>=colors.size())f.transparent_index.reset();
-        if(indexed)f.palette=std::move(colors);
+        f.image.width=w;f.image.height=h;f.palette=palette;
+        pendingBytes+=compressed.size();
+        jobs.push_back({g.frames.size(),std::move(compressed),min,flags,indexed});
         retained+=cost;g.frames.push_back(std::move(f));
+        pendingPixels+=count;
+        if(!batch){
+            try{flush();}catch(...){g.frames.pop_back();throw;}
+        }else if(jobs.size()==12||pendingBytes>=8u<<20||pendingPixels>=8u<<20)flush();
         g.width=width;g.height=height;
     }
     bad();
@@ -298,7 +324,13 @@ Image recover_gif_frame(View bytes,std::uint64_t pixelLimit,unsigned axis,unsign
 }
 Gif decode_gif_for_display(View bytes,bool& partial){
     Gif g;partial=false;
-    try{parse_gif(bytes,g);}
+    try{
+        try {parse_gif(bytes,g);}
+        catch(const std::runtime_error&){
+            // Retry in order to recover only the fully decoded prefix.
+            g={};parse_gif(bytes,g,false);
+        }
+    }
     catch(const std::runtime_error&){
         partial=true;
         if(g.frames.empty()){

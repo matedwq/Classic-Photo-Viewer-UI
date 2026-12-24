@@ -1,16 +1,23 @@
-# Classic Photo Viewer UI 0.9.2
+# Classic Photo Viewer UI 0.9.5
 
-Native C++23 photo viewer by **matedwq**. [Download 0.9.2 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.9.2) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/ROADMAP_AFTER_0.7.7.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/STAGE_22.md)
+Native C++23 photo viewer by **matedwq**. [Download 0.9.5 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.9.5) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/ROADMAP_AFTER_0.7.7.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/STAGE_23.md)
 
 | System and architecture | Download | Integration |
 | --- | --- | --- |
-| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.2/ClassicPhotoViewerSetup.exe) | Optional Explorer thumbnails |
-| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.2/ClassicPhotoViewerSetup-arm64.exe) | Optional Explorer thumbnails |
-| macOS 15+ on Apple silicon (arm64) | [Installer · macOS arm64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.2/ClassicPhotoViewer-0.9.2-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.5/ClassicPhotoViewerSetup.exe) | Optional Explorer thumbnails |
+| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.5/ClassicPhotoViewerSetup-arm64.exe) | Optional Explorer thumbnails |
+| macOS 15+ on Apple silicon (arm64) | [Installer · macOS arm64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.5/ClassicPhotoViewer-0.9.5-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 Choose the installer for your OS architecture. Stable downloads include one installer and one source package for each target. Windows keeps the setup filenames expected by the built-in updater. Explorer thumbnails remain an optional setup component. Existing installations keep their component choices during updates.
 
 The macOS installer places ClassicPhotoViewer.app and its Quick Look extension in /Applications. The package is unsigned. The app has an ad hoc signature without Apple notarization. Gatekeeper may block installation and Finder integration depends on macOS policy. The Windows setup, registry, Explorer, updater and dialog descriptions in the manual apply to Windows.
+
+## Changes in 0.9.5
+
+* Higher precision in common layer blends and 16-bit Photoshop reconstruction.
+* Saved composite and preview labels. Preview support for selected Affinity Designer, Affinity Publisher, Procreate and SAI2 documents.
+* OpenEXR colour and deep sample processing, DPX and Cineon updates.
+* Bounded parallel decoding of independent animation rectangles, including HD on Apple silicon.
 
 ## Changes in 0.9.2
 
@@ -93,7 +100,7 @@ Introduced the integrated Classic Photo Benchmark and local reports. CPV-2 super
 - Decode 16-bit PNG directly to the optional linear scRGB surface with exposure controls. Read RGB ICC v2/v4 matrix and supported LUT profiles, or full-range cICP with sRGB, Display P3 and Rec.2020 primaries. PQ uses the ST 2084 curve. HLG assumes a 1000 nit reference display. SDR output uses a highlight shoulder for PQ and HLG.
 - Read supported scalar and RGB Adobe gain parameters in JPEG, plus Apple and Samsung HEIC gain maps on demand. Use ISO tone-map metadata where present. Older Apple maps without explicit headroom use an approximate three-stop expansion. The SDR base remains available independently of the enhancement. Oversized aligned HEIC grids can use a labelled half-width, half-height overview, with a separately bounded thumbnail.
 - Open RGB24 Corel PHOTO-PAINT CPT9 composites and CorelDRAW saved page images (RIFF DISP or supported ZIP previews). Explorer can request native thumbnails for both extensions. CDR, CLIP and Affinity Photo rely on stored previews. Missing previews and proprietary edits cannot be reconstructed in general.
-- Composite more Photoshop, Krita, OpenRaster, XCF and Paint Shop Pro blend modes. Unsupported effects can still require a saved composite. The layer renderer remains 8-bit.
+- Composite more Photoshop, Krita, OpenRaster, XCF and Paint Shop Pro blend modes. Unsupported effects can still require a saved composite. At that release the layer renderer used 8-bit intermediates.
 - Recognize linear P3 and Rec.2020 EXR chromaticities in addition to ACES AP0 and AP1. Extend Cineon to 12-bit, expose grayscale and planar RGB DPX under supported transfer functions, and support subsampled RPCL precinct traversal for single-tile JPEG 2000 and HT streams.
 - Read JPEG XT base opacity alongside the SDR base. Associated colors and matte removal are approximations in SDR. HDR residuals, refinement streams and JPEG AI remain unsupported. JPEG XS supports a subset of single-component and full-resolution RGB codestreams with 8–16 bit inputs. Profile restrictions on coding modes, transforms and layouts still apply.
 - HDR presentation needs compatible Windows hardware. Reference computations are tested separately from physical display calibration. The viewer and thumbnail provider use only project-native decoders.
@@ -1067,7 +1074,7 @@ one is available.
 Thumbnail associations cover the supported families and aliases: `.bmp`,
 `.jpg`, `.jpeg`, `.jif`, `.jfi`, `.mpo`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
 `.tf8`, `.bigtiff`, `.heic`, `.heif`, `.hif`, `.avif`, `.avifs`, `.jxl`, `.dng`, `.cr2`, `.cr3`, `.nef`, `.nrw`, `.arw`,
-`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.srf`, `.x3f`, `.svg`, `.svgz`, `.wmf`, `.emf`, `.wmz`, `.emz`, `.cgm`, `.ani`, `.mng`, `.jng`, `.lottie`, `.tgs`, `.psd`, `.psb`, `.exr`, `.aces`, `.hdr`, `.rgbe`, `.xyze`, `.tga`, `.dpx`, `.cin`, `.dds`, `.ktx`, `.ktx2`, `.astc`, `.pvr`, `.pkm`, `.vtf`, `.blp`, `.wal`, `.wad` and `.basis`. An extension association does
+`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.srf`, `.x3f`, `.svg`, `.svgz`, `.wmf`, `.emf`, `.wmz`, `.emz`, `.cgm`, `.ani`, `.mng`, `.jng`, `.lottie`, `.tgs`, `.psd`, `.psb`, `.afdesign`, `.afpub`, `.procreate`, `.sai2`, `.exr`, `.aces`, `.hdr`, `.rgbe`, `.xyze`, `.tga`, `.dpx`, `.cin`, `.dds`, `.ktx`, `.ktx2`, `.astc`, `.pvr`, `.pkm`, `.vtf`, `.blp`, `.wal`, `.wad` and `.basis`. An extension association does
 not widen the decoder's supported profiles or permit malformed files.
 
 ### Thumbnail admission limits
@@ -1209,7 +1216,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 This build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 22 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage22/0.9.2) retains the test suites, independent-oracle provenance,
+The [stage 23 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage23/0.9.5) retains the test suites, independent-oracle provenance,
 reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.

@@ -128,6 +128,65 @@ void pixel(Byte *d, const Byte *s, unsigned opacity, Blend mode) {
     }
     d[3] = Byte((den + 127) / 255);
 }
+void Canvas::read(Size pos,double *out) const {
+    for(unsigned k=0;k<4;++k)
+        out[k]=image.pixels[pos+k]+(fraction.empty()?0.:fraction[pos+k]/256.);
+}
+void Canvas::reset_pixel(Byte* dst) {
+    if(!fraction.empty())std::fill_n(fraction.data()+(dst-image.pixels.data()),4,0);
+}
+void Canvas::merge(Byte* dst,const Canvas& layer,Size pos,unsigned opacity,Blend mode) {
+    double color[4];
+    layer.read(pos,color);
+    paint(dst,layer.image.pixels.data()+pos,opacity,mode,layer.fraction.empty()?nullptr:color);
+}
+void Canvas::paint(Byte *dst,const Byte *src,unsigned opacity,Blend mode,const double* source) {
+    if(!opacity||!(source?source[3]:src[3]))return;
+    if(!source && opacity==255 && mode==Blend::normal && src[3]==255){
+        std::copy_n(src,4,dst);
+        reset_pixel(dst);
+        return;
+    }
+    if(mode!=Blend::normal && mode!=Blend::multiply && mode!=Blend::screen &&
+       mode!=Blend::overlay && mode!=Blend::darken && mode!=Blend::lighten &&
+       mode!=Blend::difference && mode!=Blend::add && mode!=Blend::subtract){
+        pixel(dst,src,opacity,mode);
+        reset_pixel(dst);
+        return;
+    }
+    if(!source && fraction.empty() && !dst[3] && opacity==255){
+        std::copy_n(src,4,dst);
+        return;
+    }
+    const auto pos=Size(dst-image.pixels.data());
+    double d[4];
+    read(pos,d);
+    if(fraction.empty())fraction.resize(image.pixels.size());
+    auto store=[&](unsigned k,double value){
+        int fixed=int(std::clamp(value,0.,255.)*256.+.5);
+        dst[k]=Byte((fixed+128)>>8);
+        fraction[pos+k]=std::int8_t(fixed-int(dst[k])*256);
+    };
+    const double a=(source?source[3]:src[3])*opacity/(255.*255.);
+    const double b=d[3]/255.,back=b*(1-a),den=a+back;
+    for(unsigned k=0;k<3;++k){
+        const double s=source?source[k]:src[k],v=d[k];
+        double mix=s;
+        switch(mode){
+        case Blend::multiply: mix=v*s/255.;break;
+        case Blend::screen: mix=v+s-v*s/255.;break;
+        case Blend::overlay: mix=v<127.5?2*v*s/255.:255.-2*(255.-v)*(255.-s)/255.;break;
+        case Blend::darken: mix=std::min(v,s);break;
+        case Blend::lighten: mix=std::max(v,s);break;
+        case Blend::difference: mix=std::abs(v-s);break;
+        case Blend::add: mix=std::min(255.,v+s);break;
+        case Blend::subtract: mix=std::max(0.,v-s);break;
+        default: break;
+        }
+        store(k,(v*back+a*(s+b*(mix-s)))/den);
+    }
+    store(3,den*255.);
+}
 void Canvas::place(const Image &src, int left, int top, unsigned opacity, Blend mode) {
     require(src.pixels.size() == Size(src.width) * src.height * 4 && opacity <= 255);
     if (!opacity)
@@ -135,16 +194,17 @@ void Canvas::place(const Image &src, int left, int top, unsigned opacity, Blend 
     if (mode == Blend::normal && opacity == 255 && !left && !top && src.width == width &&
         src.height == height && width == image.width && height == image.height && !has_transparency(src)) {
         image.pixels = src.pixels;
+        fraction.clear();
         return;
     }
     visit(left, top, src.width, src.height, [&](Byte *d, unsigned i, unsigned j) {
-        pixel(d, &src.pixels[4 * (Size(j) * src.width + i)], opacity, mode);
+        paint(d, &src.pixels[4 * (Size(j) * src.width + i)], opacity, mode);
     });
 }
 bool signature(B b) noexcept {
     if (b.size() < 8)
         return false;
-    return match(b,"CPT9FILE") || (b.size()>=12 && match(b,"RIFF") && match(b.subspan(8),"CDR")) ||
+    return match(b,"SAI-CANVAS-TYPE0") || match(b,"CPT9FILE") || (b.size()>=12 && match(b,"RIFF") && match(b.subspan(8),"CDR")) ||
            (match(b, Str("\0\xffKA", 4)) && b.size() >= 16 && match(b.subspan(8), "nsrP#Inf")) ||
            match(b, "gimp xcf ") || match(b, "PDN3") || match(b, "CSFCHUNK") ||
            match(b, "Paint Shop Pro Image File") ||

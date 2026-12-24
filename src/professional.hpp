@@ -25,6 +25,10 @@ bool hdr_signature(ProfessionalBytes) noexcept;
 // Call after strong signatures. Older Targa files have no magic number.
 bool professional_signature(ProfessionalBytes b) noexcept;
 ProfessionalInfo professional_info(ProfessionalBytes b);
+inline bool saved_photoshop_composite(ProfessionalBytes b) {
+    return b.size()>=6&&b[0]=='8'&&b[1]=='B'&&b[2]=='P'&&b[3]=='S'&&
+           professional_info(b).compression!="Layer composite";
+}
 Image decode_professional(ProfessionalBytes b, unsigned edge = 0);
 // End of the Photoshop image resources section, without the layer data.
 std::size_t photoshop_resources_end(ProfessionalBytes prefix);

@@ -159,6 +159,51 @@ Scene clip(B b) {
     s.draw = [data = std::move(raw)](unsigned, unsigned edge) { return picture(data, edge); };
     return s;
 }
+// SAI2 JSSF stores one independent baseline scan per eight rows. Restore
+// JPEG framing in memory and reuse the same strict entropy and IDCT path.
+Scene sai2(B b) {
+    geometry(le(b,20),le(b,24));
+    const unsigned n=le(b,32);
+    require(n&&n<=65536&&64+16*Size(n)<=b.size());
+    Size begin=0,end=b.size(),last=64+16*Size(n);
+    for(unsigned i=0;i<n;++i){
+        Size offset=64+16*i,pos=le(b,offset+8);
+        require(!le(b,offset+12)&&pos>=last&&pos<=b.size());
+        if(begin){end=pos;break;}
+        if(match(b.subspan(offset),"thum"))begin=pos;
+        last=pos;
+    }
+    require(begin&&end-begin>=146&&end-begin<=(16u<<20));
+    auto t=b.subspan(begin,end-begin);
+    unsigned w=le(t,0),h=le(t,4);
+    require(w&&h&&w<=4096&&h<=4096&&match(t.subspan(8),"jssf")&&
+            le(t,12,2)==w&&le(t,14,2)==h&&le(t,16,2)==3);
+    Bytes jpg{255,216,255,219,0,132,0};
+    auto be=[&](unsigned v){jpg.push_back(Byte(v>>8));jpg.push_back(Byte(v));};
+    jpg.insert(jpg.end(),t.begin()+18,t.begin()+82);
+    jpg.push_back(1);
+    jpg.insert(jpg.end(),t.begin()+82,t.begin()+146);
+    auto tables=jpeg_standard_tables();
+    be(0xffc4);be(unsigned(tables.size())+2);
+    jpg.insert(jpg.end(),tables.begin(),tables.end());
+    be(0xffc0);be(17);jpg.push_back(8);be(h);be(w);
+    jpg.insert(jpg.end(),{3,1,17,0,2,17,1,3,17,1});
+    be(0xffdd);be(4);be((w+7)/8);
+    jpg.insert(jpg.end(),{255,218,0,12,3,1,0,2,17,3,17,0,63,0});
+    Reader strips{t.subspan(146)};
+    for(unsigned y=0;y<h;y+=8){
+        if(y)be(0xffd0+((y/8-1)&7));
+        auto row=strips.take(strips.u16(true));
+        require(!row.empty());
+        jpg.insert(jpg.end(),row.begin(),row.end());
+    }
+    require(strips.data.size()<=3);
+    be(0xffd9);
+    Scene s{{"SAI2",w,h}};
+    s.preview=true;
+    s.draw=[data=std::move(jpg)](unsigned,unsigned edge){return picture(data,edge);};
+    return s;
+}
 Scene affinity(B b) {
     // A saved document may contain an older thumbnail and a later one.
     // Ignore incomplete records and prefer the largest valid canvas.
@@ -184,7 +229,7 @@ Scene affinity(B b) {
     require(best!=0);
     unsigned w = dword(png, 16), h = dword(png, 20);
     geometry(w, h);
-    Scene s{{"Affinity Photo", w, h}};
+    Scene s{{"Affinity", w, h}};
     s.preview = true;
     s.draw = [png](unsigned, unsigned edge) { return picture(png, edge); };
     return s;
@@ -367,6 +412,7 @@ struct Psp {
 Scene psp(B b) {
     Psp p(b);
     Scene s{{"PSPIMAGE", p.w, p.h}};
+    s.savedComposite=!p.composite.empty();
     if (p.composite.empty() && !p.full.empty()) {
         s.preview = true;
         s.draw = [p](unsigned, unsigned edge) { return picture(edge ? p.preview : p.full, edge); };
@@ -377,6 +423,7 @@ Scene psp(B b) {
 } // namespace
 Scene pdn(B);
 Scene paint(B b) {
+    if(match(b,"SAI-CANVAS-TYPE0"))return sai2(b);
     if(match(b,"RIFF")||match(b,"CPT9FILE"))return corel(b);
     if (match(b, "CSFCHUNK"))
         return clip(b);

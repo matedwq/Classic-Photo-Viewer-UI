@@ -123,7 +123,7 @@ struct Media {
     std::unique_ptr<FileRaster> source;
     TiffInput raster_input(){return source?source->input():TiffInput{std::span<const std::uint8_t>(tiff)};}
     unsigned page=0,pages=1;
-    bool partial=false,preview=false;
+    bool partial=false,preview=false,savedComposite=false;
     const Image& frame()const{return animation?animation->image():still;}
     template<class T>void play(T&& a){
         animation=std::make_unique<ViewerPlayback>(std::forward<T>(a));
@@ -170,6 +170,7 @@ struct Media {
             if(!s->finished())play(std::move(*s));
             else{
                 still=s->take_still();vector=s->take_page();
+                savedComposite=s->saved_composite();
                 pages=s->pages();page=s->index();preview=s->preview()&&pages==1;
                 if(pages>1||s->levels())book=std::move(s);
             }
@@ -222,6 +223,7 @@ struct Media {
         }else{
             still=decode_for_viewer(data,camera,&base,&partial);
             preview=camera||base;
+            savedComposite=saved_photoshop_composite(data);
         }
         if(!frame().width||!frame().height)throw std::runtime_error("No image");
     }

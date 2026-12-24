@@ -28,7 +28,7 @@ struct Layer {
     bool visible{}, clip{};
     std::optional<std::array<Byte, 4>> solid;
 };
-Bytes plane(B b, const Rect &r, unsigned depth, bool large) {
+Bytes plane(B b, const Rect &r, unsigned depth, bool large, bool raw=false) {
     Reader input{b};
     auto method = input.u16();
     require(method <= 3);
@@ -63,7 +63,7 @@ Bytes plane(B b, const Rect &r, unsigned depth, bool large) {
         auto bytes = input.take(n);
         data.assign(bytes.begin(), bytes.end());
     }
-    if (depth == 16) {
+    if (depth == 16 && !raw) {
         for (Size i = 0; i < n / 2; ++i)
             data[i] = Byte((word(data, 2 * i) + 128) / 257);
         data.resize(n / 2);
@@ -185,7 +185,8 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
         }
         if (l.kind == 1 || l.kind == 2) {
             require(stack.size() > 1);
-            auto im = std::move(stack.back().canvas.image);
+            auto layer = std::move(stack.back().canvas);
+            auto &im=layer.image;
             stack.pop_back();
             if (l.visible) {
                 budget.use(im.width, im.height);
@@ -206,7 +207,7 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
                         unsigned a = u < l.mask.w && v < l.mask.h ? mask[Size(v) * l.mask.w + u] : l.background;
                         opacity = mul(opacity, l.flags & 4 ? 255 - a : a);
                     }
-                    pixel(&dst.pixels[i], &im.pixels[i], opacity, m);
+                    parent.merge(&dst.pixels[i],layer,i,opacity,m);
                 }
             }
             continue;
@@ -232,7 +233,7 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
             } else if (!fill && (p.id == -1 || (p.id >= 0 && p.id < (mode == 3 ? 3 : 1)))) {
                 auto &c = channels[p.id == -1 ? 3 : p.id];
                 require(c.empty());
-                c = plane(p.bytes, box, depth, large);
+                c = plane(p.bytes, box, depth, large, true);
             }
         }
         if (!fill)
@@ -248,6 +249,14 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
                                            channels[0][pos],
                                            channels[3].empty() ? Byte(255) : channels[3][pos]};
             auto s = color.data();
+            double precise[4]{};
+            if(!fill&&depth==16){
+                for(unsigned k=0;k<4;++k){
+                    auto& line=channels[k==3?3:mode==1?0:2-k];
+                    precise[k]=line.empty()?255.:word(line,pos*2)/257.;
+                    s[k]=Byte(precise[k]+.5);
+                }
+            }
             if (!mask.empty()) {
                 unsigned u = x + box.x - l.mask.x, v = y + box.y - l.mask.y;
                 unsigned a = u < l.mask.w && v < l.mask.h ? mask[Size(v) * l.mask.w + u] : l.background;
@@ -260,7 +269,10 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
                 else
                     a = Byte(mul(s[3], l.opacity));
             }
-            pixel(dst, s, l.opacity, m);
+            if(!fill&&depth==16){
+                if(!mask.empty()||!g.clip.empty())precise[3]=s[3];
+                g.canvas.paint(dst,s,l.opacity,m,precise);
+            }else g.canvas.paint(dst,s,l.opacity,m);
         });
     }
     require(stack.size() == 1 && raster, "No visible Photoshop raster layers");

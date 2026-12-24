@@ -18,6 +18,9 @@ struct Scene {
     unsigned pages=1;
     unsigned textureLevels=0;
     std::function<Image(unsigned,unsigned,std::shared_ptr<SvgPage>*)> prepare;
+    bool savedComposite=false;
+    enum class Projection { layers, merged, thumbnail };
+    std::shared_ptr<Projection> projection;
 };
 // Raster frames borrow the caller’s immutable input until the scene is discarded.
 Scene parse_scene(SceneBytes);
@@ -45,7 +48,10 @@ class ScenePlayback {
     ScenePlayback& operator=(const ScenePlayback&)=delete;
     ScenePlayback(ScenePlayback&&) noexcept=default;
     ScenePlayback& operator=(ScenePlayback&&) noexcept=default;
-    bool preview() const noexcept { return scene_.preview; }
+    bool saved_composite() const noexcept {return scene_.savedComposite||
+        (scene_.projection&&*scene_.projection==Scene::Projection::merged);}
+    bool preview() const noexcept { return scene_.projection?
+        *scene_.projection==Scene::Projection::thumbnail:scene_.preview; }
     Image take_still() { return std::move(image_); }
     const Image &image() const noexcept { return image_; }
     std::size_t index() const noexcept { return index_; }

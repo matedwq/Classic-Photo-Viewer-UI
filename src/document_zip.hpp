@@ -100,6 +100,8 @@ struct Archive {
         return data;
     }
     Str format() {
+        if(entries.contains("Document.archive")&&entries.contains("QuickLook/Thumbnail.png"))
+            return "Procreate";
         if (entries.contains("mimetype") && entries.at("mimetype").size) {
             auto mime = get("mimetype", 128);
             if (text(mime) == "application/x-vnd.corel.draw.document+zip" ||

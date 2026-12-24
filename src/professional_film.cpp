@@ -87,7 +87,7 @@ Image film(B b, ProfessionalInfo &info, bool render, unsigned edge, Professional
                 Size q = 72 * i;
                 unsigned id = b[800 + q];
                 require(id >= 1 && id <= channels && !starts[id - 1] && !u32(780 + q) && !u16(806 + q) &&
-                        b[803 + q] == depth && u16(804 + q) == packing && u32(812 + q) == padding);
+                        (depth!=32||b[801+q]==2) && b[803 + q] == depth && u16(804 + q) == packing && u32(812 + q) == padding);
                 auto start = u32(808 + q);
                 if (i == 0 && (!start || start == 0xffffffffu))
                     start = offset;
@@ -100,7 +100,7 @@ Image film(B b, ProfessionalInfo &info, bool render, unsigned edge, Professional
         if (element && element != 0xffffffffu)
             offset = element;
         require(packing <= 2 && (depth == 8 || depth == 10 || depth == 12 || depth == 16 ||
-                (depth == 32 && !packing && !planar && !yuv && b[801] == 2)), "DPX packing");
+                (depth == 32 && !packing && !yuv && b[801] == 2)), "DPX packing");
         log = b[801] == 1 || b[801] == 3;
     }
     geometry(w, h);
@@ -167,16 +167,23 @@ Image film(B b, ProfessionalInfo &info, bool render, unsigned edge, Professional
     if (depth == 32 || view.linear || view.shoulder || view.exposure != 1) {
         require(!view.layer && !yuv && (log || b[801] == 2));
         Display display(g, view);
-        std::vector<float> linear;
-        const auto top = maxCode;
-        if (top) {
-            const double black = std::pow(10., (95. - 685.) / 300.);
-            linear.resize(top + 1);
-            for (unsigned k = 0; k <= top; ++k) {
-                double v = double(k) / top;
-                linear[k] = float(log ? (std::pow(10., (v * 1023. - 685.) / 300.) - black) / (1. - black) : v);
-            }
-        }
+        // Log lookup tables are immutable for each bit depth. Linear
+        // integer samples need no table, even for 16-bit thumbnails.
+        const auto top=maxCode;
+        auto curve=[]<unsigned bits>() -> const float* {
+            static const auto table=[] {
+                const unsigned maxValue=(1u<<bits)-1;
+                const double black=std::pow(10.,(95.-685.)/300.);
+                std::vector<float> data(maxValue+1);
+                for(unsigned k=0;k<=maxValue;++k)
+                    data[k]=float((std::pow(10.,(double(k)/maxValue*1023.-685.)/300.)-black)/(1.-black));
+                return data;
+            }();
+            return table.data();
+        };
+        auto linear=!log?nullptr:depth==8?curve.template operator()<8>():
+            depth==10?curve.template operator()<10>():depth==12?curve.template operator()<12>():
+            curve.template operator()<16>();
         for (unsigned j = 0; j < g.image.height; ++j)
             for (unsigned i = 0; i < g.image.width; ++i) {
                 unsigned x = transpose ? g.y(j) : g.x(i), y = transpose ? g.x(i) : g.y(j);
@@ -187,11 +194,11 @@ Image film(B b, ProfessionalInfo &info, bool render, unsigned edge, Professional
                     if (alpha && channels < 4) return 1.f;
                     if (channels == 1) c = 0;
                     if (abgr) c = 3 - c;
-                    unsigned k = interleave ? x : x * channels + c;
+                    unsigned k = (interleave || planar) ? x : x * channels + c;
                     auto row = b.subspan(starts[c] + stride * y, bytes);
                     if (depth == 32) return std::bit_cast<float>(dword(row, 4 * k, le));
                     unsigned v = read(row, k);
-                    return alpha ? float(v) / top : linear[v];
+                    return alpha ? float(v) / top : linear ? linear[v] : float(double(v)/top);
                 };
                 display.store(g.at(i,j),sample(0),sample(1),sample(2),sample(3));
             }

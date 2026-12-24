@@ -34,6 +34,7 @@ struct Header {
     Str partName;
     bool gray = false, multi = false, deep = false, subsampled = false;
     unsigned gamut = 0;
+    bool acesContainer=false;
     void layout(B data) {
         Reader list{data};
         require(channels.empty());
@@ -154,9 +155,15 @@ struct Header {
                         gamut=3;
                     if (close(0,.708f)&&close(1,.292f)&&close(2,.170f)&&close(3,.797f)&&close(4,.131f)&&close(5,.046f))
                         gamut=4;
+                    if(close(0,.64f)&&close(1,.33f)&&close(2,.21f)&&close(3,.71f)&&close(4,.15f)&&close(5,.06f))
+                        gamut=5; // linear Adobe RGB (1998) primaries
+                }
+                if(close(6,.3457f)&&close(7,.3585f)&&close(0,.7347f)&&close(1,.2653f)&&
+                   close(2,.1596f)&&close(3,.8404f)&&close(4,.0366f)&&close(5,.0001f)){
+                    gamut=6; // linear ProPhoto primaries with D50 white
                 }
             } else if (key == "acesImageContainerFlag" && data.size() == 4 && dword(data, 0, true) == 1)
-                gamut = 1;
+                acesContainer=true;
             else if (key == "dataWindow") {
                 require(!w && type == "box2i" && data.size() == 16);
                 auto numberAt = [&](unsigned pos) { return std::bit_cast<int>(dword(data, pos, true)); };
@@ -182,6 +189,7 @@ struct Header {
                         (levelMode & 3) != 3);
             }
         }
+        if(!gamut && acesContainer)gamut=1;
         deep = kind == "deepscanline" || kind == "deeptile";
         if (multi || deep)
             tiled = kind == "tiledimage" || kind == "deeptile";
@@ -221,6 +229,12 @@ struct Header {
         else if(gamut==4)
             display.store(p,1.660491f*r-.587641f*g-.072850f*b,-.124550f*r+1.132900f*g-.008350f*b,
                           -.018151f*r-.100579f*g+1.118730f*b,a);
+        else if(gamut==5)
+            display.store(p,1.398355f*r-.398355f*g,g,1.042929f*b-.042929f*g,a);
+        else if(gamut==6)
+            display.store(p,2.03408f*r-.72733f*g-.30675f*b,
+                          -.22881f*r+1.23173f*g-.00292f*b,
+                          -.00857f*r-.15329f*g+1.16186f*b,a);
         else
             display.store(p, r, g, b, a);
     }
@@ -646,19 +660,30 @@ void deepBlock(Reader &block, const Header &hdr, unsigned w, unsigned h, unsigne
             auto end = count(x);
             require(end >= begin && end <= n && end - begin <= 65536, "OpenEXR deep sample count");
             if (xs[left + x] >= 0 && ys[top + y] >= 0 && end != begin) {
-                order.clear();
-                for (unsigned k = begin; k < end; ++k)
-                    order.push_back(k);
-                if (hdr.z >= 0 && order.size() > 1) {
-                    auto depth = [&](unsigned k) {
-                        float z = get(hdr.z, k);
-                        return std::isnan(z) ? std::numeric_limits<float>::infinity() : z;
-                    };
-                    std::stable_sort(order.begin(), order.end(),
-                                     [&](unsigned a, unsigned b) { return depth(a) < depth(b); });
+                // Deep scanlines are often already front-to-back. Avoid
+                // materialising a permutation until an inversion is found.
+                auto depth = [&](unsigned k) {
+                    float z=get(hdr.z,k);
+                    return std::isnan(z)?std::numeric_limits<float>::infinity():z;
+                };
+                bool sorted=true;
+                if(hdr.z>=0 && end-begin>1){
+                    float prev=depth(begin);
+                    for(unsigned k=begin+1;k<end;++k){
+                        const float next=depth(k);
+                        if(next<prev){sorted=false;break;}
+                        prev=next;
+                    }
+                    if(!sorted){
+                        order.clear();
+                        for(unsigned k=begin;k<end;++k)order.push_back(k);
+                        std::stable_sort(order.begin(),order.end(),
+                                         [&](unsigned a,unsigned b){return depth(a)<depth(b);});
+                    }
                 }
                 float r = 0, g = 0, b = 0, trans = 1;
-                for (auto k : order) {
+                for(unsigned i=begin;i<end;++i){
+                    const auto k=sorted?i:order[i-begin];
                     r += trans * get(hdr.red, k);
                     g += trans * get(hdr.green, k);
                     b += trans * get(hdr.blue, k);
@@ -703,6 +728,8 @@ Image exr(B b, ProfessionalInfo &info, bool render, unsigned edge, ProfessionalV
             : hdr.gamut == 2 ? "ACEScg"
             : hdr.gamut == 3 ? "Linear P3"
             : hdr.gamut == 4 ? "Linear BT.2020"
+            : hdr.gamut == 5 ? "Linear Adobe RGB"
+            : hdr.gamut == 6 ? "Linear ProPhoto"
             : hdr.subsampled ? "Y RY BY"
             : hdr.gray       ? "Single channel"
                              : "Linear RGB",
