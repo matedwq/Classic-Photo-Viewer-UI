@@ -9,6 +9,8 @@ Every stable milestone ships the same version for **Windows x64 (AMD64)**, **Win
 
 ## Architecture and release rules
 
+* From 0.8.3 onward, publish one installer and one source archive for each supported platform. Label each download with its architecture. Keep both Windows Setup filenames compatible with the updater. Standalone viewers, shell extensions, diagnostics, manifests and benchmark files stay out of stable release attachments. Verify hashes during qualification.
+
 * One project-owned C++23 implementation of codecs, animation, color, geometry, thumbnail generation and CPV-2. Keep the classic UI. Separate OS services and UI bindings, with only the selected CPU's translation units in each binary. No linked third-party decoders, OS image decoders, external rendering engines or runtime codec downloads.
 * Test the two Windows front ends, Explorer, the AppKit application and Quick Look. Preserve opt-in associations, setup, compact uninstall and architecture-specific update routing. Keep previous/next and arrow keys for cycling files and Page Up/Down for document pages.
 * Compare against the last stable build on each machine. Separate startup, first preview, full detail, navigation, zoom, frame deadlines, file I/O and peak memory. Measure cold and warm runs, median and p95, each thumbnail size and cancellation. Keep CPV-2 inputs, fingerprints and scoring compatible. Report variability and regressions.

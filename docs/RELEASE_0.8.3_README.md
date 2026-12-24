@@ -4,13 +4,13 @@ Native C++23 photo viewer by **matedwq**. [Download 0.8.3 Stable](https://github
 
 | System and architecture | Download | Integration |
 | --- | --- | --- |
-| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.3/ClassicPhotoViewerSetup-0.8.3-Windows-x64-AMD64.exe) | Optional Explorer thumbnails |
-| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.3/ClassicPhotoViewerSetup-0.8.3-Windows-ARM64.exe) | Optional Explorer thumbnails |
-| macOS 15+ on Apple silicon (arm64) | [ClassicPhotoViewer.app in ZIP](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.3/ClassicPhotoViewer-0.8.3-macOS-Apple-silicon-arm64.zip) | Bundled Quick Look extension |
+| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.3/ClassicPhotoViewerSetup.exe) | Optional Explorer thumbnails |
+| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.3/ClassicPhotoViewerSetup-arm64.exe) | Optional Explorer thumbnails |
+| macOS 15+ on Apple silicon (arm64) | [Installer · macOS arm64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.8.3/ClassicPhotoViewer-0.8.3-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
-Choose the installer matching the OS architecture. The release includes identical copies named `ClassicPhotoViewerSetup.exe` and `ClassicPhotoViewerSetup-arm64.exe` for existing Windows update clients. Windows portable viewers, diagnostics, thumbnail DLLs, platform sources and SHA256SUMS.txt are on the release page. Existing installations keep their component choices during updates.
+Choose the installer for your OS architecture. Stable downloads include one installer and one source package for each target. Windows keeps the setup filenames expected by the built-in updater. Explorer thumbnails remain an optional setup component. Existing installations keep their component choices during updates.
 
-The Mac bundle has an ad hoc signature. There is no Developer ID signature or Apple notarization. Gatekeeper may block a download and Finder extension activation depends on macOS policy. See the Apple silicon build steps below. The Windows setup, registry, Explorer, updater and dialog descriptions in the manual apply to Windows.
+The macOS installer places ClassicPhotoViewer.app and its Quick Look extension in /Applications. The package is unsigned. The app has an ad hoc signature without Apple notarization. Gatekeeper may block installation and Finder integration depends on macOS policy. The Windows setup, registry, Explorer, updater and dialog descriptions in the manual apply to Windows.
 
 ## Changes in 0.8.3
 
@@ -1192,9 +1192,7 @@ This build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
 The [stage 19 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage19/0.8.3) retains the test suites, independent-oracle provenance,
-reports and detailed scope documentation. Distribution includes the portable
-EXE, native Setup, thumbnail DLL, clean source tree and SHA-256 checksums. Use
-Setup to manage the optional shell component and its registration.
+reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.
 
