@@ -1,4 +1,5 @@
 #pragma once
+#include "color_precision.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -12,13 +13,29 @@
 // sRGB are complete before this window is created.
 namespace cpv::hdr_window {
 using Microsoft::WRL::ComPtr;
-inline unsigned short half(float f) {
-    if (!(f > 0))
-        return 0;
-    auto bits = std::bit_cast<unsigned>(std::min(f, 125.f));
-    if (bits < 0x38800000u)
-        return static_cast<unsigned short>(std::nearbyint(f * 16777216.f));
-    return static_cast<unsigned short>((bits - 0x38000000u + 4095 + ((bits >> 13) & 1)) >> 13);
+// Query only when HDR output is requested. Follow the main window to
+// the correct monitor, even when the desktop spans multiple adapters.
+inline float headroom(HWND owner) {
+    static HMODULE library=LoadLibraryExW(L"dxgi.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if(!library)return 0;
+    auto create=reinterpret_cast<decltype(&CreateDXGIFactory1)>(GetProcAddress(library,"CreateDXGIFactory1"));
+    ComPtr<IDXGIFactory1> factory;
+    if(!create||FAILED(create(IID_PPV_ARGS(&factory))))return 0;
+    auto screen=MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST);
+    for(UINT i=0;;++i){
+        ComPtr<IDXGIAdapter1> adapter;
+        if(FAILED(factory->EnumAdapters1(i,&adapter)))break;
+        for(UINT n=0;;++n){
+            ComPtr<IDXGIOutput> output;
+            if(FAILED(adapter->EnumOutputs(n,&output)))break;
+            ComPtr<IDXGIOutput6> display;
+            DXGI_OUTPUT_DESC1 info{};
+            if(SUCCEEDED(output.As(&display))&&SUCCEEDED(display->GetDesc1(&info))&&
+               info.Monitor==screen&&info.MaxLuminance>80.f)
+                return std::min(info.MaxLuminance/80.f,125.f);
+        }
+    }
+    return 0;
 }
 struct Surface {
     ComPtr<IDXGISwapChain3> chain;
@@ -95,7 +112,7 @@ struct Surface {
                 auto dst = screen.data() +
                            4ull * ((y + (size.Height - h) / 2) * size.Width + x + (size.Width - w) / 2);
                 for (unsigned c = 0; c < 3; ++c)
-                    dst[c] = half(float(rgb[c] / ((x1 - x0) * (y1 - y0))));
+                    dst[c] = color::scRGB(float(rgb[c] / ((x1 - x0) * (y1 - y0))));
                 dst[3] = 0x3c00;
             }
         }

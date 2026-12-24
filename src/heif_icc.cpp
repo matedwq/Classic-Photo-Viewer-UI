@@ -231,11 +231,13 @@ struct RgbLut {
 static std::shared_ptr<const RgbLut> readLut(Bytes b){
     if(b.size()<132||be(b,16)!=fourcc('R','G','B',' '))return {};
     unsigned n=be(b,128);check(n<=256&&132+12*n<=b.size());
-    unsigned selected=0;
+    unsigned selected=0,relative=0;
     for(unsigned i=0;i<n;++i){
         unsigned p=132+12*i;
         if(be(b,p)==fourcc('A','2','B','0')){check(!selected);selected=p;}
+        if(be(b,p)==fourcc('A','2','B','1')){check(!relative);relative=p;}
     }
+    if(!selected)selected=relative;
     if(!selected)return {};
     auto len=be(b,0);
     check(len>=132+12*n&&len<=b.size()&&b.size()-len<=3&&len<=4*1024*1024&&
@@ -285,5 +287,42 @@ void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned wo
             for(unsigned j=0;j<3;++j)p[2-j]=encode(r[j]+g[j]+blue[j]);
         }
     });
+}
+
+std::vector<std::uint8_t> jpeg_profile(Bytes b){
+    if(b.size()<4||b[0]!=255||b[1]!=216)return {};
+    std::array<Bytes,255> chunks;
+    unsigned count=0,found=0;
+    std::size_t size=0;
+    for(std::size_t i=2;i+4<=b.size()&&i<(8u<<20)&&b[i]==255;){
+        while(i<b.size()&&b[i]==255)++i;
+        if(b.size()-i<3||b[i]==218||b[i]==217)break;
+        auto marker=b[i++];
+        unsigned n=unsigned(b[i])*256+b[i+1];
+        if(n<2||n>b.size()-i)break;
+        auto body=b.subspan(i+2,n-2);i+=n;
+        if(marker!=226||body.size()<=14||
+           !std::equal(body.begin(),body.begin()+12,"ICC_PROFILE"))continue;
+        const unsigned index=body[12],total=body[13];
+        if(!index||index>total||(count&&count!=total)||!chunks[index-1].empty())return {};
+        count=total;
+        chunks[index-1]=body.subspan(14);
+        size+=body.size()-14;
+        if(size>(4u<<20))return {};
+        ++found;
+    }
+    if(!count||found!=count)return {};
+    std::vector<std::uint8_t> profile;
+    profile.reserve(size);
+    for(unsigned i=0;i<count;++i)profile.insert(profile.end(),chunks[i].begin(),chunks[i].end());
+    return profile;
+}
+void manage_jpeg(Image& image,Bytes bytes){
+    auto data=jpeg_profile(bytes);
+    if(data.empty())return;
+    HeifColor profile{};
+    profile.profile.size=data.size();
+    try{heif_icc_to_srgb(image,data,&profile,4,true);}
+    catch(const HeifUnsupported&){/* Invalid optional color metadata. */}
 }
 }

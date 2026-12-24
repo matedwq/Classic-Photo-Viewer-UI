@@ -1,3 +1,5 @@
+#include "color_precision.hpp"
+#include "heif_parallel.hpp"
 #include "read_number.hpp"
 #include "professional_internal.hpp"
 #include <charconv>
@@ -268,7 +270,9 @@ Image radiance(B b, ProfessionalInfo &info, bool render, unsigned edge, Professi
 // Only inspect APP segments before the first scan. Never mistake an EXIF
 // thumbnail, entropy bytes or a second photo in an MPO for a gain image.
 struct Gain {
-    B data,icc;
+    B data;
+    Bytes icc;
+    float minimum=0,maximum=0;
     struct Channel { float lo=0,hi=0,gamma=1,base=0,alternate=0; };
     std::array<Channel,3> channels{};
 
@@ -304,6 +308,7 @@ Gain parseGain(Gain g,B iso,B xmp){
         };
         float base=rational(false),alt=rational(false);
         require(base==0 && alt>0 && alt<=16);
+        g.maximum=alt;
         for (unsigned i=0;i<3;++i) {
             if(i && !(flags&128)){g.channels[i]=g.channels[0];continue;}
             auto& c=g.channels[i];
@@ -331,6 +336,18 @@ Gain parseGain(Gain g,B iso,B xmp){
                 require(end!=Str::npos);
                 return v.substr(2,end-2);
             };
+            auto capacity=[&](Str name){
+                auto v=field(name);
+                if(v.empty())return 0.f;
+                float f{};
+                auto result=::cpv::read_number(v.data(),v.data()+v.size(),f);
+                require(result.ec==std::errc{}&&result.ptr==v.data()+v.size()&&
+                        std::isfinite(f)&&f>=0&&f<=16);
+                return f;
+            };
+            g.minimum=capacity("HDRCapacityMin");
+            g.maximum=capacity("HDRCapacityMax");
+            require(!g.maximum||g.maximum>=g.minimum);
             auto base=field("BaseRenditionIsHDR");
             require(base.empty()||base=="False"||base=="false");
             auto read=[&](Str name,float def,float Gain::Channel::*slot){
@@ -408,22 +425,55 @@ Gain gainMetadata(B b) {
         break;
     }
     require(match(g.data,"\xff\xd8"));
-    auto icc=app(b,0xffe2,Str("ICC_PROFILE\0",12));
-    if(!icc.empty()){
-        require(word(icc,0)==0x0101);
-        g.icc=icc.subspan(2);
-    }
+    g.icc=jpeg_profile(b);
     auto iso=app(g.data,0xffe2,Str("urn:iso:std:iso:ts:21496:-1\0",28));
     auto xmp=iso.empty()?app(g.data,0xffe1,Str("http://ns.adobe.com/xap/1.0/\0",29)):B{};
     return parseGain(g,iso,xmp);
 }
+// Wide-gamut JPEGs have no gain plane. Preserve negative primary
+// contributions through the float surface and clip only in the SDR copy.
+Image profileImage(B b,ProfessionalView view) {
+    require(view.layer==0);
+    auto profile=std::make_unique<MatrixIcc>();
+    read_matrix_icc(*profile,jpeg_profile(b),false);
+    auto image=decode_jpeg(b);
+    Display display(image,view);
+    std::array<std::array<std::array<float,3>,256>,3> table{};
+    if(!profile->lut)for(unsigned c=0;c<3;++c)for(unsigned i=0;i<256;++i){
+        const auto x=i*4096./255;
+        unsigned k=std::min(4095u,unsigned(x));
+        const auto& curve=profile->curves[c];
+        double t=std::lerp(curve[k],curve[k+1],x-k);
+        for(unsigned j=0;j<3;++j)table[c][i][j]=float(t*profile->columns[c][j]);
+    }
+    heif_parallel_for(0,image.height,image.pixels.size()>=1048576?4:1,[&](Size row){
+        auto p=image.pixels.data()+4*row*image.width;
+        for(unsigned x=0;x<image.width;++x,p+=4){
+            if(profile->lut){
+                auto v=profile->lookup({p[2]/255.,p[1]/255.,p[0]/255.});
+                display.store(p,float(v[0]),float(v[1]),float(v[2]),p[3]/255.f);
+            }else{
+                const auto &r=table[0][p[2]],&g=table[1][p[1]],&blue=table[2][p[0]];
+                display.store(p,r[0]+g[0]+blue[0],r[1]+g[1]+blue[1],r[2]+g[2]+blue[2],p[3]/255.f);
+            }
+        }
+    });
+    return image;
+}
 Image gainImage(B b,ProfessionalView view) {
     require(!view.layer);
     bool phone=!match(b,"\xff\xd8");
-    auto g=phone?Gain{}:gainMetadata(b);
+    Gain g;
+    if(!phone){
+        try{g=gainMetadata(b);}
+        catch(const std::runtime_error&){return profileImage(b,view);}
+    }
     bool base=false;
     auto src=phone?decode_heif_image_primary(b,&base):decode_jpeg(b);
-    if(!view.linear && !view.shoulder && view.exposure==1)return src;
+    if(!view.linear && !view.shoulder && view.exposure==1){
+        if(!phone&&!g.icc.empty())manage_jpeg(src,b);
+        return src;
+    }
     Image gain;
     unsigned maximum=255;
     if(phone){
@@ -456,8 +506,12 @@ Image gainImage(B b,ProfessionalView view) {
     };
     std::vector<Sample> columns(src.width);
     for(unsigned x=0;x<src.width;++x)columns[x]=sample(x,src.width,gain.width);
-    for(unsigned y=0;y<src.height;++y){
-        auto v=sample(y,src.height,gain.height);
+    if(!g.maximum)for(auto c:g.channels)g.maximum=std::max(g.maximum,c.hi);
+    const float weight=color::gainWeight(view.headroom,g.minimum,g.maximum);
+    if(weight==0)gain.pixels.clear();
+    heif_parallel_for(0,src.height,Size(src.width)*src.height>=262144?4:1,[&](Size rowIndex){
+        const unsigned y=unsigned(rowIndex);
+        auto v=weight==0?Sample{}:sample(y,src.height,gain.height);
         for(unsigned x=0;x<src.width;++x){
             auto u=columns[x];
             auto p=src.pixels.data()+4*(Size(y)*src.width+x);
@@ -472,17 +526,17 @@ Image gainImage(B b,ProfessionalView view) {
                     return std::lerp(code(u.lo),code(u.hi),u.f);
                 };
                 auto k=g.channels[c];
-                if(!phone||!c){
+                if(weight>0&&(!phone||!c)){
                     float t=std::lerp(line(v.lo),line(v.hi),v.f)/maximum;
                     if(k.gamma!=1)t=std::pow(t,1/k.gamma);
-                    factor=std::exp2(std::lerp(k.lo,k.hi,t));
+                    factor=std::exp2(weight*std::lerp(k.lo,k.hi,t));
                 }
-                float value=(transfer[c][p[2-c]]+k.base)*factor-k.alternate;
+                float value=weight==0?transfer[c][p[2-c]]:(transfer[c][p[2-c]]+k.base)*factor-k.alternate;
                 for(unsigned j=0;j<3;++j)rgb[j]+=float(matrix[c][j])*value;
             }
             display.store(p,rgb[0],rgb[1],rgb[2]);
         }
-    }
+    });
     return src;
 }
 
@@ -512,7 +566,15 @@ bool hdr_signature(ProfessionalBytes b) noexcept {
     }
     if (pro::match(b,"\xff\xd8")) {
         try { (void)pro::gainMetadata(b); return true; }
-        catch (const std::exception&) { return false; }
+        catch (const std::exception&) {
+            try{
+                auto icc=jpeg_profile(b);
+                if(icc.empty())return false;
+                auto profile=std::make_unique<MatrixIcc>();
+                read_matrix_icc(*profile,icc,false);
+                return true;
+            }catch(const std::exception&){return false;}
+        }
     }
     return pro::match(b, "\x80\x2a\x5f\xd7") || pro::match(b, "\xd7\x5f\x2a\x80") ||
            ((pro::match(b,"SDPX") || pro::match(b,"XPDS")) && b.size() >= 1664 &&

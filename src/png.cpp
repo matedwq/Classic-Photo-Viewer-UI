@@ -71,11 +71,12 @@ static bool supportedCicp(View c){
     }
 }
 bool png_hdr_signature(View b) noexcept{
-    if(b.size()<33||!has_png_signature(b)||b[25]==3)return false;
+    if(b.size()<33||!has_png_signature(b))return false;
     if(b[24]==16)return true;
     for(std::size_t p=33;p+12<=b.size()&&p<4194304;){
         auto n=be32(b,p),type=be32(b,p+4);
         if(n>b.size()-p-12||type==0x49444154)return false;
+        if(type==0x69434350&&n>2&&n<=(4u<<20))return true;
         if(type==0x63494350)return supportedCicp(b.subspan(p+8,n));
         p+=12ull+n;
     }
@@ -87,7 +88,7 @@ struct PngColor {
     unsigned primaries=1,transfer=13;
     double range;
     std::vector<double> table;
-    PngColor(Image& im,ProfessionalView view,unsigned maximum,View cicp,View iccp)
+    PngColor(Image& im,ProfessionalView view,unsigned maximum,View cicp,View iccp,bool gray)
         :display(im,view),range(maximum){
         if(!cicp.empty()){
             primaries=cicp[0];transfer=cicp[1];
@@ -97,7 +98,7 @@ struct PngColor {
                 try{
                     auto bytes=deflate::inflate_zlib_bounded(iccp.subspan(i+2),4u<<20);
                     profile=std::make_unique<MatrixIcc>();
-                    read_matrix_icc(*profile,bytes,false);
+                    read_matrix_icc(*profile,bytes,gray);
                     return;
                 }catch(const std::runtime_error&){profile.reset();}
             }
@@ -223,11 +224,11 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             header=true;break;
         case 0x63494350u:
 #ifdef CPV_PIXEL_OPS
-            if(!idat&&color!=3&&supportedCicp(payload))cicp=payload;
+            if(!idat&&supportedCicp(payload))cicp=payload;
 #endif
             break;
         case 0x69434350u:
-            if(!idat&&depth==16&&(color==2||color==6)&&n<=(4u<<20))iccp=payload;
+            if(!idat&&n<=(4u<<20))iccp=payload;
             break;
         case 0x504c5445u:
             if(palette||idat||(transparent&&earlyAlpha.empty()&&!(recover&&color==2))||color==0||color==4||!n||n>768||n%3)bad();
@@ -287,7 +288,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         if(pass.row>=budget||pass.h>(budget-expected)/(pass.row+1))bad();
         expected+=pass.h*(pass.row+1);
     }
-    if(sink&&(interlace||!cicp.empty()||!iccp.empty()))bad();
+    if(sink&&interlace)bad();
     const bool streaming=sink||large||expected>pack::limit||
         (display&&!recover&&!interlace&&expected>=1024*1024&&passes[0].row<1024*1024);
     Bytes filtered;
@@ -320,7 +321,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
 #ifdef CPV_PIXEL_OPS
     std::unique_ptr<PngColor> converter;
     wide=view||!cicp.empty()||!iccp.empty();
-    if(wide)converter=std::make_unique<PngColor>(image,view?*view:ProfessionalView{},maximum,cicp,iccp);
+    if(wide)converter=std::make_unique<PngColor>(image,view?*view:ProfessionalView{},color==3?255u:maximum,cicp,iccp,color==0||color==4);
 #endif
     std::size_t offset=0;
     auto scale=[&](unsigned v){return static_cast<std::uint8_t>((v*255u+maximum/2)/maximum);};
@@ -400,6 +401,9 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             if(color==3){
                 const auto index=sampleAt(s);if(index>=entryCount)bad();
                 std::copy(entries[index].begin(),entries[index].end(),out);
+#ifdef CPV_PIXEL_OPS
+                if(wide)converter->store(out,out[2],out[1],out[0],out[3]);
+#endif
             }else if(color==0||color==4){
                 const unsigned g=sampleAt(s);
                 out[0]=out[1]=out[2]=scale(g);

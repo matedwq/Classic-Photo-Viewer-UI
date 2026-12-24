@@ -7,6 +7,9 @@
 namespace cpv {
 // Normalized source samples to linear sRGB for higher precision decoders.
 struct RgbLut;
+// Assemble complete, ordered APP2 ICC chunks, including out-of-order streams.
+std::vector<std::uint8_t> jpeg_profile(std::span<const std::uint8_t> bytes);
+void manage_jpeg(Image& image,std::span<const std::uint8_t> bytes);
 struct MatrixIcc {
     std::shared_ptr<const RgbLut> lut;
     std::array<double,3> lookup(std::array<double,3> rgb)const;

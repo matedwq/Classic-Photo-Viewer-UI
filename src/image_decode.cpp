@@ -8,6 +8,7 @@
 #include "jxl.hpp"
 #include "image_decode.hpp"
 #include "jpeg.hpp"
+#include "heif_icc.hpp"
 #include "tiff.hpp"
 #include "scientific.hpp"
 #include "png.hpp"
@@ -96,7 +97,11 @@ static Image decode_impl(std::span<const std::uint8_t> b,bool* heif_base){
     if(has_jxl_signature(b))return decode_jxl(b);
     if(b.size()>=2){
         if(b[0]=='B'&&(b[1]=='M'||b[1]=='A'))return decode_bmp(b);
-        if(b[0]==0xff&&b[1]==0xd8)return decode_jpeg(b);
+        if(b[0]==0xff&&b[1]==0xd8){
+            auto image=decode_jpeg(b);
+            manage_jpeg(image,b);
+            return image;
+        }
     }
     if(science::signature(b))return decode_extra(b);
     if(has_cr2_signature(b))return decode_cr2(b);

@@ -113,6 +113,43 @@ Image av1_to_bgra(const Av1NativeRaster& r,bool display,unsigned edge,unsigned w
     };
     auto convert=[&](unsigned y,std::uint8_t* line){
         Axis ay{};if(!s.mono&&!rgb)ay=locate(y,s.sy,oy,r.planes[1].height);
+        // A constant divisor lets the compiler replace three 64-bit
+        // divisions per pixel by exact multiply and shift operations.
+        // Precompute both chroma row addresses outside the pixel loop.
+        if(!hdr&&!s.mono&&!rgb&&s.sx&&d==8&&
+           (s.matrix==1||s.matrix==2||s.matrix==5||s.matrix==6)){
+            auto fast=[&]<std::int64_t divisor>(){
+                const auto stride=r.planes[1].width;
+                const auto a=std::size_t(ay.a)*stride,b=std::size_t(ay.b)*stride;
+                const auto* yrow=r.planes[0].samples.data()+std::size_t(y)*w;
+                const auto* urow=r.planes[1].samples.data();
+                const auto* vrow=r.planes[2].samples.data();
+                for(unsigned x=0;x<w;++x){
+                    const auto ix=xs[x];
+                    auto chroma=[&](auto p){
+                        auto v=[&](unsigned j){
+                            return (4-int(ay.frac))*int(p[a+j])+int(ay.frac)*int(p[b+j]);
+                        };
+                        return (4-int(ix.frac))*v(ix.a)+int(ix.frac)*v(ix.b)-2048;
+                    };
+                    const auto u=chroma(urow),v=chroma(vrow);
+                    const auto l=(int(yrow[x])-ymin)*cy;
+                    auto dst=line+4*x;
+                    dst[0]=channel(l+cb*u,divisor);
+                    dst[1]=channel(l-gu*u-gv*v,divisor);
+                    dst[2]=channel(l+cv*v,divisor);
+                    dst[3]=255;
+                }
+            };
+            if(s.matrix==1){
+                if(s.full_range)fast.template operator()<255ll*16*255*10000*7152>();
+                else fast.template operator()<219ll*16*224*10000*7152>();
+            }else{
+                if(s.full_range)fast.template operator()<255ll*16*255*10000*5870>();
+                else fast.template operator()<219ll*16*224*10000*5870>();
+            }
+            return;
+        }
         for(unsigned x=0;x<w;++x){
             const auto pos=std::size_t(y)*w+x;
             auto* dst=line+4*x;

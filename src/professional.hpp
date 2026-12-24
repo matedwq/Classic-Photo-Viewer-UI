@@ -16,6 +16,8 @@ struct ProfessionalView {
     float exposure = 1;
     bool shoulder{};
     std::vector<float> *linear = nullptr;
+    // Zero keeps the full alternate rendition for export and numeric probes.
+    float headroom = 0;
 };
 std::vector<std::string> exr_layers(ProfessionalBytes);
 Image decode_hdr(ProfessionalBytes, const ProfessionalView &);

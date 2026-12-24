@@ -104,7 +104,7 @@ struct Display {
         b *= view.exposure;
         if (view.linear) {
             auto q = view.linear->data() + (p - origin);
-            auto finite = [](float f) { return std::isfinite(f) ? std::clamp(f, -.5f, 125.f) : 0.f; };
+            auto finite = [](float f) { return std::isfinite(f) ? std::clamp(f, -125.f, 125.f) : 0.f; };
             q[0] = finite(r);
             q[1] = finite(g);
             q[2] = finite(b);
