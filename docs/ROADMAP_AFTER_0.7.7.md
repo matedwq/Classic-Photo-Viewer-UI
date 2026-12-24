@@ -11,6 +11,7 @@ Every stable milestone ships the same version for **Windows x64 (AMD64)**, **Win
 * [Stage 22 · 0.9.2](STAGE_22.md) covers motion, vector graphics and legacy image formats.
 * [Stage 23 · 0.9.5](STAGE_23.md) covers professional graphics and animation performance.
 * [Stage 24 · 0.9.8](STAGE_24.md) covers specialist formats and photo performance.
+* [Stage 25 · 1.0.0](STAGE_25.md) covers startup, long sessions, performance and the [format audit](FORMAT_AUDIT_1.0.0.md).
 
 
 ## Architecture and release rules

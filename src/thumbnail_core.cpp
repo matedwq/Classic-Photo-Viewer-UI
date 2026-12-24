@@ -97,15 +97,27 @@ static ThumbnailBitmap resize_thumbnail(const Image& source,std::uint32_t edge,u
         cancellation.check();
         return out;
     }
-    if(orientation==1&&count>=65536){
-        ThumbnailRows rows(w,h,edge,limits,cancellation);
-        auto bytesPerRow=std::size_t(w)*4;
+    // Box weights are separable and symmetric. Reduce in storage order,
+    // then orient only the small bitmap. Limit the extra output to 1 MiB.
+    if(count>=65536&&(orientation==1||(bytes<=1048576&&bytes<count))){
+        ThumbnailRows rows(source.width,source.height,edge,limits,cancellation);
+        auto bytesPerRow=std::size_t(source.width)*4;
         auto append=[&]<bool alpha>(){
-            rows.batch<4,alpha>(source.pixels,bytesPerRow,h);
+            rows.batch<4,alpha>(source.pixels,bytesPerRow,source.height);
         };
         if(has_transparency(source))append.template operator()<true>();
         else append.template operator()<false>();
-        return rows.finish();
+        auto bitmap=rows.finish();
+        if(orientation==1)return bitmap;
+        ThumbnailBitmap rotated{size.width,size.height,std::vector<std::uint8_t>(std::size_t(bytes)),bitmap.has_alpha};
+        for(unsigned y=0;y<size.height;++y){
+            cancellation.check();
+            for(unsigned x=0;x<size.width;++x){
+                auto src=source_offset(x,y,bitmap.width,bitmap.height,orientation);
+                std::copy_n(bitmap.pixels.data()+src,4,rotated.pixels.data()+4*(y*size.width+x));
+            }
+        }
+        return rotated;
     }
     ThumbnailBitmap out{size.width,size.height,std::vector<std::uint8_t>(static_cast<std::size_t>(bytes)),false};
     if(!has_transparency(source)){

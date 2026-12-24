@@ -21,6 +21,7 @@ int main(){try{
     const auto current=parse_version("0.0.5.1");
     require(parse_version("0.0.5")==parse_version("0.0.5.0"),"normalize old three-component version");
     require(parse_version("0.0.5.9")<parse_version("0.0.5.10"),"numeric revision ordering");
+    require(parse_version("0.9.8")<parse_version("1.0.0")&&parse_version("1.0.0")==parse_version("1.0.0.0"),"major release boundary");
     require(parse_version("0.9.99")<parse_version("0.10.0"),"numeric minor ordering");
     require(version_string(parse_version("65535.65535.65535.65535"))=="65535.65535.65535.65535","version upper bound");
     for(const auto* text:{"","1","1.2","1.2.3.","1.2.3.4.5","01.2.3","1.02.3","1.2.-3","v1.2.3","1.2.3-rc1","1.2.3+build","65536.0.0","1.2.3.0000"," 1.2.3","1.2.3\n"})rejected([&]{parse_version(text);},"invalid numeric version");

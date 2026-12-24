@@ -1,3 +1,4 @@
+#include <cstring>
 #include "decode_policy.hpp"
 #include "deflate.hpp"
 #include <algorithm>
@@ -363,57 +364,57 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
     if(!stride||stride>1024*1024||!rows||rows>257u*1024*1024/stride||!row)bad();
     struct Sink{
         const std::function<void(View)>& emit;
-        Bytes line;
-        std::array<std::uint8_t,32768> window{};
-        std::size_t count{},x{};
+        // The completed scanlines double as LZ history. Move the last
+        // 32 KiB only when another complete row would not fit. A match
+        // crossing a row may resume after compaction with the same distance.
+        Bytes buffer;
+        std::size_t stride,count{},pos{},end;
         unsigned a=1,b=0;
+        Sink(const std::function<void(View)>& fn,std::size_t width,std::size_t total)
+            :emit(fn),buffer(std::min(total,width+65536)),stride(width),end(width){}
         std::size_t size()const{return count;}
-        std::uint8_t operator[](std::size_t pos)const{return window[pos&32767];}
-        void flush(){
+        void advance(std::size_t n){
+            pos+=n;count+=n;
+            if(pos!=end)return;
+            View line(buffer.data()+pos-stride,stride);
             update_adler(line,a,b);
             emit(line);
+            if(pos+stride>buffer.size()&&pos>32768){
+                std::memmove(buffer.data(),buffer.data()+pos-32768,32768);
+                pos=32768;
+            }
+            end=pos+stride;
         }
         void append(View bytes){
             while(!bytes.empty()){
-                auto pos=count&32767;
-                auto n=std::min({bytes.size(),line.size()-x,window.size()-pos});
-                std::copy_n(bytes.data(),n,window.data()+pos);
-                std::copy_n(bytes.data(),n,line.data()+x);
-                count+=n;x+=n;bytes=bytes.subspan(n);
-                if(x==line.size()){x=0;flush();}
+                const auto n=std::min(bytes.size(),end-pos);
+                std::copy_n(bytes.data(),n,buffer.data()+pos);
+                advance(n);bytes=bytes.subspan(n);
             }
         }
         void push_back(std::uint8_t v){
-            window[count++&32767]=v;
-            line[x++]=v;
-            if(x==line.size()){x=0;flush();}
+            buffer[pos]=v;
+            advance(1);
         }
         void repeat(unsigned distance,unsigned n){
-            // Long flat runs are common in screen captures and diagrams.
-            if(distance==1){
-                auto v=window[(count-1)&32767];
-                while(n){
-                    auto pos=count&32767;
-                    auto amount=std::min({std::size_t(n),line.size()-x,window.size()-pos});
-                    std::fill_n(window.data()+pos,amount,v);
-                    std::fill_n(line.data()+x,amount,v);
-                    count+=amount;x+=amount;n-=unsigned(amount);
-                    if(x==line.size()){x=0;flush();}
+            while(n){
+                const auto amount=std::min<std::size_t>(n,end-pos);
+                auto* dst=buffer.data()+pos;
+                if(distance==1)std::fill_n(dst,amount,dst[-1]);
+                else{
+                    // Double the available match on each non-overlapping copy.
+                    std::size_t valid=distance,left=amount;
+                    while(left){
+                        const auto step=std::min(valid,left);
+                        std::copy_n(dst-valid,step,dst);
+                        dst+=step;valid+=step;left-=step;
+                    }
                 }
-            }else while(n){
-                auto pos=count&32767,from=(count-distance)&32767;
-                auto amount=std::min({std::size_t(n),std::size_t(distance),line.size()-x,
-                                      window.size()-pos,window.size()-from});
-                // Stage in the scanline so wrapped source and destination
-                // regions of the sliding window may overlap.
-                std::copy_n(window.data()+from,amount,line.data()+x);
-                std::copy_n(line.data()+x,amount,window.data()+pos);
-                count+=amount;x+=amount;n-=unsigned(amount);
-                if(x==line.size()){x=0;flush();}
+                advance(amount);n-=unsigned(amount);
             }
         }
         unsigned checksum()const{return ((b%65521)<<16)|(a%65521);}
-    } sink{row,Bytes(stride)};
+    } sink{row,stride,stride*rows};
     inflate_into(input,stride*rows,false,sink);
 }
 Bytes inflate_zlib(View input,std::size_t expected){return inflate(input,expected,false);}
