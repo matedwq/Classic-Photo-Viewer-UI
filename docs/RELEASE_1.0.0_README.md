@@ -14,6 +14,15 @@ The macOS installer places ClassicPhotoViewer.app and its Quick Look extension i
 
 ## Changes in 1.0.0
 
+* JPEG and lossy WebP use a shared SSE2 or NEON path for centred chroma reconstruction. The scalar path uses the same integer rounding. The streaming PNG inflater reuses completed rows for its sliding history.
+* Large rotated or mirrored thumbnails can now be reduced in storage order before applying EXIF orientation. Colour and alpha integration, cancellation and output dimensions are checked independently.
+* The JPEG, HEIF and AVIF filters in the Windows Open dialog now include JIF, JFI, MPO, HIF and AVIFS. A regression test checks the individual groups against all 222 registered suffixes.
+* Added a 1,000-cycle native test, actual viewer launch measurements, executable size comparisons and an audit of six other viewers.
+
+Support varies by profile. Some raw and layered files have a preview only. ECW, MrSID and WSQ remain unsupported. The format audit distinguishes advertised suffixes from verified results.
+
+[Format audit](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/1.0.0/docs/FORMAT_AUDIT_1.0.0.md) · [Performance, memory and qualification](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/1.0.0/docs/STAGE_25.md)
+
 ## Changes in 0.9.8
 
 * More accurate PDF and PDF-compatible AI page geometry and composite glyphs. Bounded overviews for oversized PDF and XPS pages with region rendering on zoom. Parallel transfers for large DjVu scans.
