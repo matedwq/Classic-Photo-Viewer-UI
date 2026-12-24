@@ -14,8 +14,9 @@ The macOS installer places ClassicPhotoViewer.app and its Quick Look extension i
 
 ## Changes in 0.8.6
 
-* Native sensor development for additional Kodak DCS cameras and more accurate calibration for RAW photographs. See the qualification report for tested models and preview-only modes.
-* Parallel area reduction for large thumbnails and fewer temporary animation buffers. Windows Explorer and macOS Quick Look use the same image core.
+* Added full sensor decoding for the tested Sony ILCE-7M5 wavelet ARWs and five Kodak DCS layouts. Added camera modes for Nikon Z6III, Fujifilm GFX, Panasonic, OM System and Hasselblad. See the qualification report for exact coverage and preview-only limitations.
+* Improved Bayer interpolation, per-site black levels and neutral highlight handling. Linear DNG gain correction can run without a second full floating-point frame.
+* Quick Look and Explorer use the same thumbnail engine. Large rasters can integrate several output bands in parallel. Animated files can reuse a suitable first frame. The macOS file-path checks compare all output bytes with 0.8.3.
 
 ## Changes in 0.8.3
 
