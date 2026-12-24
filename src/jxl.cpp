@@ -708,7 +708,13 @@ JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster){
             im=r.compose(f,std::move(im));
             if(f.reference)continue;
             if(f.duration||f.last){
-                frames_.push_back(oriented(std::move(im),j.orientation));
+                // Keep distinct adjacent rasters under the reader's existing
+                // canvas budget. Never collapse the per-frame timing entries.
+                auto picture=oriented(std::move(im),j.orientation);
+                if(frames_.empty()||picture.width!=frames_.back().width||
+                   picture.height!=frames_.back().height||picture.pixels!=frames_.back().pixels)
+                    frames_.push_back(std::move(picture));
+                presentation_.push_back(frames_.size()-1);
                 // Carry fractional milliseconds through the timeline so
                 // 24/30/60 fps tracks do not drift by one tick per frame.
                 const double ms=std::clamp(1000.*f.duration*j.den/j.tps,10.,3600000.)+remainder;
@@ -720,11 +726,11 @@ JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster){
         if(f.last)break;
     }
     r.finish();
-    done_=frames_.size()==1;
+    done_=presentation_.size()==1;
 }
 bool JxlPlayback::advance()noexcept{
     if(done_)return false;
-    if(current_+1<frames_.size()){++current_;return true;}
+    if(current_+1<presentation_.size()){++current_;return true;}
     ++plays_;
     if(loops_&&plays_>=loops_){done_=true;return false;}
     current_=0;return true;

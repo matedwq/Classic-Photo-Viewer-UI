@@ -8,6 +8,7 @@ public:
     WebpCanvas(unsigned width,unsigned height);
     const Image& image() const noexcept{return canvas_;}
     const Image& show(const WebpAnimationFrame& frame);
+    const Image& show(WebpAnimationFrame&& frame);
     void reset() noexcept;
 private:
     Image canvas_;

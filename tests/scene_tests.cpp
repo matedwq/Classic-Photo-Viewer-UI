@@ -198,6 +198,17 @@ void network_graphics() {
     expect(p.delay_ms() == 100 && p.image().pixels[2] == 255, "MNG first frame");
     expect(p.advance() && p.delay_ms()==50 && p.image().pixels[0] == 255 && !p.advance() && p.finished(), "MNG sequence");
     expect(decode_thumbnail(m, 256).bitmap.pixels[2] == 255, "MNG thumbnail");
+    Bytes grouped{138,77,78,71,13,10,26,10};
+    chunk(grouped,"MHDR",hdr);
+    chunk(grouped,"FRAM",{2});
+    for(auto color:{Bytes{0,255,0,0,255},Bytes{0,0,0,255,0}}){
+        chunk(grouped,"IHDR",{0,0,0,1,0,0,0,1,8,6,0,0,0});
+        chunk(grouped,"IDAT",deflate::encode_zlib(color));
+        chunk(grouped,"IEND",{});
+    }
+    chunk(grouped,"MEND",{});
+    expect(parse_scene(grouped).frames==1&&decode_image(grouped).pixels[2]==255&&
+           decode_thumbnail(grouped,16).bitmap.pixels[2]==255,"MNG grouped presentation");
     m[20] ^= 1;
     rejected(m);
 }
@@ -218,6 +229,8 @@ void metafiles() {
     le(w, 6, unsigned(w.size() / 2));
     expect(decode_image(w).pixels[4 * 36 + 2] == 255 && decode_thumbnail(w, 4).bitmap.width == 4,
            "WMF object and rectangle");
+    expect(decode_image(gzip(w)).pixels==decode_image(w).pixels &&
+           decode_thumbnail(gzip(w),4).bitmap.pixels==decode_thumbnail(w,4).bitmap.pixels,"WMZ image and thumbnail");
     for (bool plus : {true, false}) {
         Bytes e(88);
         le(e, 0, 1);
@@ -263,6 +276,8 @@ void metafiles() {
         word(e, 20);
         le(e, 48, unsigned(e.size()));
         auto pixel = decode_thumbnail(e, 4).bitmap.pixels;
+        expect(decode_thumbnail(gzip(e),4).bitmap.pixels==pixel&&
+               decode_image(gzip(e)).pixels==decode_image(e).pixels,"EMZ image and thumbnail");
         expect(pixel[40] == 0 && pixel[41] == 255 && pixel[42] == 0 && pixel[43] == 255, "EMF green rectangle");
         e.pop_back();
         rejected(e);

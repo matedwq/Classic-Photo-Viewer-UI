@@ -169,7 +169,12 @@ bool HeifPlayback::advance(){
         next=0;
     }
     const auto& sources=stream_->timeline.sources;
-    if(sources.empty()||sources[t.order[next]]!=sources[t.order[index_]])current_=stream_->decode(next);
+    // Repeated independent samples can share a byte range. Keep each
+    // presentation and delay without reconstructing the same picture.
+    const auto a=t.samples[t.order[index_]],b=t.samples[t.order[next]];
+    const bool same=sources.empty()?(!t.predictive&&a.data()==b.data()&&a.size()==b.size()):
+        sources[t.order[next]]==sources[t.order[index_]];
+    if(!same)current_=stream_->decode(next);
     index_=next;
     return true;
 }

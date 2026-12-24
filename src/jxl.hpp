@@ -21,6 +21,7 @@ struct JxlInfo {
 };
 class JxlPlayback {
     std::vector<Image> frames_;
+    std::vector<std::size_t> presentation_;
     std::vector<std::uint32_t> delays_;
     std::size_t current_{};
     std::uint64_t plays_{};
@@ -28,10 +29,10 @@ class JxlPlayback {
     bool done_{};
 public:
     explicit JxlPlayback(std::span<const std::uint8_t> bytes,bool poster=false);
-    const Image& image()const noexcept{return frames_[current_];}
-    Image release_image(){return std::move(frames_[current_]);}
+    const Image& image()const noexcept{return frames_[presentation_[current_]];}
+    Image release_image(){return std::move(frames_[presentation_[current_]]);}
     std::size_t index()const noexcept{return current_;}
-    std::size_t count()const noexcept{return frames_.size();}
+    std::size_t count()const noexcept{return presentation_.size();}
     std::uint64_t completed_plays()const noexcept{return plays_;}
     bool finished()const noexcept{return done_;}
     std::uint32_t delay_ms()const noexcept{return delays_[current_];}

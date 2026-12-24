@@ -29,6 +29,19 @@ void WebpCanvas::reset() noexcept{
     std::fill(canvas_.pixels.begin(),canvas_.pixels.end(),std::uint8_t{0});
     first_=true;pending_=false;independent_=false;x_=y_=w_=h_=0;
 }
+const Image& WebpCanvas::show(WebpAnimationFrame&& f){
+    // A decoded full replacement can become the canvas directly. Partial
+    // rectangles and blended frames still need the exact disposal path.
+    if(f.x||f.y||f.image.width!=canvas_.width||f.image.height!=canvas_.height||
+       f.image.pixels.size()!=canvas_.pixels.size()||
+       !(first_||f.no_blend||!f.alpha_hint||
+         (pending_&&(independent_||(w_==canvas_.width&&h_==canvas_.height)))))
+        return show(static_cast<const WebpAnimationFrame&>(f));
+    canvas_.pixels.swap(f.image.pixels);
+    x_=y_=0;w_=canvas_.width;h_=canvas_.height;
+    first_=false;independent_=true;pending_=f.dispose_background;
+    return canvas_;
+}
 const Image& WebpCanvas::show(const WebpAnimationFrame& f){
     const unsigned w=f.image.width,h=f.image.height;
     if(!w||!h||f.x>canvas_.width||f.y>canvas_.height||

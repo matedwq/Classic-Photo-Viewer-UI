@@ -461,16 +461,58 @@ struct Renderer {
             }
             for (auto p = chain.rbegin(); p != chain.rend(); ++p)
                 emit(transform((**p)["ks"], t, *p == &l));
-            bool mask = false;
-            if (auto &m = l["masksProperties"].at(0); m.exists && m["mode"].str == "a" && !m["inv"].n) {
-                auto d = path(sample(m["pt"], t));
-                if (!d.empty()) {
-                    auto id = "mask" + num(++serial);
-                    emit("<clipPath id='" + id + "'><path d='" + d + "'/></clipPath><g clip-path='url(#" + id +
-                         ")'>");
-                    mask = true;
-                }
+            unsigned groups=0;
+            // Layer effects are translated into bounded local SVG primitives.
+            auto& effects=l["ef"].list;
+            charge(effects.size());
+            Str filters;
+            unsigned primitives=0;
+            for(auto& effect:effects){
+                if(!effect["en"].val(1))continue;
+                auto param=[&](size_t i){return sample(effect["ef"].at(i)["v"],t);};
+                if(effect["ty"].n==29||effect["mn"].str=="ADBE Gaussian Blur 2"){
+                    auto radius=std::clamp(param(0).get()*.5,0.,64.);
+                    if(radius==0)continue;
+                    filters+="<feGaussianBlur stdDeviation='"+num(radius)+"'/>";
+                }else if(effect["ty"].n==25||effect["mn"].str=="ADBE Drop Shadow"){
+                    auto c=param(0);
+                    double angle=param(2).get()*3.141592653589793/180,dist=param(3).get();
+                    filters+="<feDropShadow dx='"+num(std::sin(angle)*dist)+"' dy='"+num(-std::cos(angle)*dist)+
+                        "' flood-color='"+hex(c.get(),c.get(1),c.get(2))+"' flood-opacity='"+
+                        num(std::clamp(param(1).get()/255.,0.,1.))+"' stdDeviation='"+
+                        num(std::clamp(param(4).get()*.5,0.,64.))+"'/>";
+                }else continue;
+                require(++primitives<=16);
             }
+            if(!filters.empty()){
+                auto id="fx"+num(++serial);
+                emit("<defs><filter id='"+id+"'>"+filters+"</filter></defs><g filter='url(#"+id+")'>");
+                ++groups;
+            }
+            auto& masks=l["masksProperties"].list;
+            charge(masks.size());
+            Str content;
+            const Str cover="M-65536 -65536H65536V65536H-65536Z";
+            auto apply=[&](){
+                if(content.empty())return;
+                auto id="mask"+num(++serial);
+                emit("<defs><mask id='"+id+"' mask-type='luminance'>"+content+"</mask></defs><g mask='url(#"+id+")'>");
+                content.clear();
+                require(++groups<=12);
+            };
+            for(auto& m:masks){
+                const auto& mode=m["mode"].str;
+                if(mode!="a"&&mode!="s"&&mode!="i")continue;
+                auto d=path(sample(m["pt"],t));
+                if(d.empty())continue;
+                auto opacity=std::clamp(sample(m["o"],t).get(0,100)*.01,0.,1.);
+                if(mode=="i")apply();
+                if(mode=="s"&&content.empty())content="<path d='"+cover+"' fill='white'/>";
+                content+="<path fill-rule='evenodd' fill='"+Str(mode=="s"?"black":"white")+
+                    "' fill-opacity='"+num(opacity)+"' d='"+(m["inv"].n?cover:"")+d+"'/>";
+                require(content.size()<=8u<<20);
+            }
+            apply();
             if (l["ty"].n == 4)
                 group(l["shapes"], t, 0);
             else if (l["ty"].n == 2) {
@@ -498,14 +540,19 @@ struct Renderer {
                 auto ink = hex(col.at(0).n, col.at(1).n, col.at(2).n);
                 double size = text["s"].val(16), spacing = text["lh"].val(1.2 * size);
                 auto align = text["j"].n == 1 ? "end" : text["j"].n == 2 ? "middle" : "start";
+                auto& sc=text["sc"];
+                Str attributes=" letter-spacing='"+num(text["tr"].n*size/1000)+"'";
+                if(sc.list.size()>=3&&text["sw"].n>0)
+                    attributes+=" stroke='"+hex(sc.at(0).n,sc.at(1).n,sc.at(2).n)+
+                        "' stroke-width='"+num(text["sw"].n)+"'";
                 Str line;
                 unsigned row = 0;
                 for (size_t j = 0; j <= str.size(); ++j) {
                     if (j == str.size() || str[j] == '\r' || str[j] == '\n') {
                         require(row < 256);
                         if (!line.empty())
-                            emit("<text font-size='" + num(size) + "' y='" + num(row * spacing) +
-                                 "' text-anchor='" + align + "' fill='" + ink + "'>" + line + "</text>");
+                            emit("<text font-size='" + num(size) + "' y='" + num(row * spacing-text["ls"].n) +
+                                 "' text-anchor='" + align + "' fill='" + ink + "'" + attributes + ">" + line + "</text>");
                         line.clear();
                         ++row;
                         if (j + 1 < str.size() && str[j] == '\r' && str[j+1] == '\n')
@@ -530,8 +577,7 @@ struct Renderer {
                         c.find_first_not_of("abcdefABCDEF0123456789", 1) == Str::npos);
                 emit("<rect width='" + num(l["sw"].n) + "' height='" + num(l["sh"].n) + "' fill='" + c + "'/>");
             }
-            if (mask)
-                emit("</g>");
+            for(unsigned i=0;i<groups;++i)emit("</g>");
             for (size_t j = 0; j < chain.size(); j++)
                 emit("</g>");
         }

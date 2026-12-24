@@ -50,8 +50,11 @@ const Image& GifCanvas::show(const GifFrame& f){
         for(const auto& color:f.palette)if(color[3]!=0&&color[3]!=255)
             throw std::runtime_error("GIF nonbinary palette alpha");
     }
-    for(std::size_t i=3;i<f.image.pixels.size();i+=4)
-        if(f.image.pixels[i]!=0&&f.image.pixels[i]!=255)throw std::runtime_error("GIF nonbinary alpha");
+    bool opaque=true;
+    for(std::size_t i=3;i<f.image.pixels.size();i+=4){
+        if(f.image.pixels[i]==0)opaque=false;
+        else if(f.image.pixels[i]!=255)throw std::runtime_error("GIF nonbinary alpha");
+    }
     const auto save=f.dispose==GifDispose::previous?std::size_t(w)*h*4:0;
     // Reserve before disposal so allocation failure preserves the old frame.
     previous_.reserve(save);
@@ -61,6 +64,10 @@ const Image& GifCanvas::show(const GifFrame& f){
         auto* dst=canvas_.pixels.data()+(std::size_t(f.y+y)*canvas_.width+f.x)*4;
         const auto offset=std::size_t(y)*w;
         if(save)std::copy_n(dst,std::size_t(w)*4,previous_.data()+std::size_t(y)*w*4);
+        if(!indexed&&opaque){
+            std::copy_n(f.image.pixels.data()+4*offset,4*w,dst);
+            continue;
+        }
         for(std::uint32_t x=0;x<w;++x){
             const auto* pixel=indexed?f.palette[f.indices[offset+x]].data():f.image.pixels.data()+4*(offset+x);
             if(pixel[3])std::copy_n(pixel,4,dst+4*x);

@@ -42,6 +42,13 @@ const Image& ApngCanvas::show(const ApngFrame& f){
     // Reserve new PREVIOUS storage before changing visible state. Only the
     // affected rectangle is saved, not an additional full canvas per frame.
     const auto saved=f.dispose==ApngDispose::previous?std::size_t(w)*h*4:0;
+    if(!saved&&f.blend==ApngBlend::source&&w==canvas_.width&&h==canvas_.height){
+        // SOURCE replaces even hidden RGB. No stale rectangle survives.
+        previous_.clear();
+        std::copy(f.image.pixels.begin(),f.image.pixels.end(),canvas_.pixels.begin());
+        pending_=f.dispose;x_=y_=0;w_=w;h_=h;
+        return canvas_;
+    }
     previous_.reserve(saved);
     dispose();
     previous_.resize(saved);

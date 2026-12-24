@@ -82,6 +82,9 @@ struct TinyVG {
         for (auto &s : sizes)
             s = count();
         Str d;
+        // Most segments produce a command and two decimal coordinates.
+        // Bound the hint by the encoded stream, independent of declared counts.
+        d.reserve(std::min<size_t>(bytes.size(),65536));
         for (auto size : sizes) {
             auto x = num(unit()), y = num(unit());
             auto startX = x, startY = y;

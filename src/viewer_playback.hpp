@@ -26,6 +26,12 @@ public:
     std::uint64_t completed_plays() const noexcept{return std::visit([](const auto& p){return p.completed_plays();},model_);}
     bool finished() const noexcept{return std::visit([](const auto& p){return p.finished();},model_);}
     std::uint32_t delay_ms() const noexcept{return std::visit([](const auto& p){return p.delay_ms();},model_);}
+    // Retain fractional APNG durations until the OS timer is armed.
+    std::uint64_t presentation_ns() const noexcept {
+        if(const auto* apng=std::get_if<ApngPlayback>(&model_))return apng->presentation_ns();
+        const auto ms=delay_ms();
+        return std::uint64_t(ms<10?10:ms)*1000000;
+    }
     bool advance(){return std::visit([](auto& p){return p.advance();},model_);}
 };
 }
