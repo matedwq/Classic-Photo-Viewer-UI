@@ -97,7 +97,7 @@ def export(profile, dest):
     shutil.copyfile('docs/RELEASE_0.8.3_README.md', root / 'README.md')
     if profile == 'unified':
         (root / 'docs').mkdir()
-        for md in ('ROADMAP_AFTER_0.7.7.md', 'STAGE_19.md'):
+        for md in ('ROADMAP_AFTER_0.7.7.md', 'STAGE_18.md', 'STAGE_19.md'):
             shutil.copyfile(Path('docs') / md, root / 'docs' / md)
         (root / '.gitignore').write_text('/build/\n/out/\n/.vs/\n', encoding='utf-8')
         print('Combined tree:', len(copied), 'source and license files')

@@ -2,6 +2,11 @@
 
 Every stable milestone ships the same version for **Windows x64 (AMD64)**, **Windows ARM64** and **macOS Apple silicon (arm64)**. Intermediate versions are development checkpoints. Keep earlier tags and downloads intact.
 
+## Qualification reports
+
+* [Stage 18 · 0.8.0](STAGE_18.md) covers platform integration, large rasters and performance.
+* [Stage 19 · 0.8.3](STAGE_19.md) records web and mobile image coverage, measured performance and remaining profile limits. Open items include HEVC motion, complex JPEG XL combinations and JPEG XT HDR residuals.
+
 ## Architecture and release rules
 
 * One project-owned C++23 implementation of codecs, animation, color, geometry, thumbnail generation and CPV-2. Keep the classic UI. Separate OS services and UI bindings, with only the selected CPU's translation units in each binary. No linked third-party decoders, OS image decoders, external rendering engines or runtime codec downloads.
