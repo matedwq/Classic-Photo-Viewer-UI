@@ -46,6 +46,24 @@ const Array& basis(unsigned n,bool forward){
     return matrices.at(std::countr_zero(n)+(forward?9:0));
 }
 void cosine(Array& a,unsigned w,unsigned h,bool forward=false){
+    // Common 8x8 blocks need no heap scratch. Skip only trailing
+    // zero coefficients and keep the summation order for nonzero terms.
+    if(!forward&&w==8&&h==8){
+        const auto& mat=basis(8,false);
+        auto pass=[&](const float* src,float* dst){
+            for(unsigned r=0;r<8;++r,src+=8){
+                unsigned count=8;
+                while(count>1&&src[count-1]==0.f)--count;
+                if(count==1){
+                    for(unsigned x=0;x<8;++x)dst[8*x+r]=src[0];
+                }else for(unsigned x=0;x<8;++x)
+                    dst[8*x+r]=std::inner_product(src,src+count,mat.data()+8*x,0.f);
+            }
+        };
+        float scratch[64];
+        pass(a.data(),scratch);pass(scratch,a.data());
+        return;
+    }
     Array tmp(w*h);
     auto pass=[&](const Array& src,Array& dst,unsigned n,unsigned rows){
         const auto& mat=basis(n,forward);

@@ -1,3 +1,4 @@
+#include "color_precision.hpp"
 #include "deflate.hpp"
 #include "heif_parallel.hpp"
 #include "professional_internal.hpp"
@@ -443,29 +444,8 @@ struct Plane {
         }
     }
 };
-float halfValue(unsigned v) {
-    auto exp = (v >> 10) & 31;
-    if (exp == 31)
-        return 0;
-    if (exp == 0)
-        return float(v & 1023) * (v & 32768 ? -0x1p-24f : 0x1p-24f);
-    return std::bit_cast<float>(((v & 32768) << 16) | ((exp + 112) << 23) | ((v & 1023) << 13));
-}
-unsigned toHalf(float x) {
-    auto raw = std::bit_cast<unsigned>(x);
-    unsigned sign = (raw >> 16) & 32768;
-    int e = int(raw >> 23 & 255) - 112;
-    auto m = raw & 0x7fffff;
-    if (e >= 31)
-        return sign | 0x7bff;
-    if (e < -10)
-        return sign;
-    if (e <= 0)
-        m |= 1 << 23;
-    unsigned shift = 13 + std::max(0, 1 - e);
-    auto n = m >> shift, tail = m & ((1u << shift) - 1), mid = 1u << (shift - 1);
-    return sign | ((unsigned(std::max(0, e)) << 10) + n + unsigned(tail > mid || (tail == mid && (n & 1))));
-}
+using color::halfValue;
+using color::toHalf;
 Bytes b44(B input, const Header &hdr, unsigned w, unsigned h) {
     Reader r{input};
     Bytes out(decodedSize(hdr, w, h));

@@ -146,11 +146,20 @@ struct Media {
         vector=std::move(prepared);
         page=n;
     }
-    void decode(Bytes data,bool edr=false){
+    void decode(Bytes data,float edr=0){
         const auto avif=avif_kind(data);
         bool camera=false,base=false;
         if(alternative_raster(data)||(data.size()>=6&&data[0]=='B'&&data[1]=='P'&&
             data[2]=='G'&&data[3]==0xfb&&!(data[5]&1)))still=decode_extra(data);
+        else if(edr>0&&avif!=AvifKind::sequence&&data.size()>=12&&
+                ((data[4]=='f'&&data[5]=='t'&&!heif_timed(data))||
+                 (has_png_signature(data)&&!has_apng_control(data))||
+                 (data[0]==255&&data[1]==216))&&hdr_signature(data)){
+            // Decode once on the EDR path. A malformed optional gain map
+            // must not hide the still image or leave a partial float buffer.
+            try{still=decode_hdr(data,{0,1,false,&linear,edr});}
+            catch(const std::runtime_error&){linear.clear();decode(std::move(data),0);return;}
+        }
         else if(data.size()>1&&data[0]==255&&data[1]==216){
             auto j=decode_jpeg_for_display(data);
             partial=j.partial;preview=j.reduction!=1;still=std::move(j.image);
@@ -208,20 +217,15 @@ struct Media {
             if(pages==1&&!preview)Bytes().swap(tiff);
         }else if(hdr_signature(data)&&!(data.size()>=12&&data[4]=='f'&&data[5]=='t')){
             ProfessionalView options;
-            if(edr)options.linear=&linear;
+            if(edr){options.linear=&linear;options.headroom=edr;}
             still=decode_hdr(data,options);
         }else{
             still=decode_for_viewer(data,camera,&base,&partial);
             preview=camera||base;
         }
-        if(edr&&!partial&&!preview&&!animation&&linear.empty()&&!data.empty()&&
-           (has_png_signature(data)||(data.size()>=2&&data[0]==255&&data[1]==216))&&hdr_signature(data)){
-            ProfessionalView view;view.linear=&linear;
-            try{still=decode_hdr(data,view);}catch(const std::exception&){linear.clear();}
-        }
         if(!frame().width||!frame().height)throw std::runtime_error("No image");
     }
-    explicit Media(fs::path file,bool edr=false,std::stop_token stop={}):path(std::move(file)){
+    explicit Media(fs::path file,float edr=0,std::stop_token stop={}):path(std::move(file)){
         if(fs::is_regular_file(path)&&fs::file_size(path)>(16ull<<20)){
             auto suffix=path.extension().string();
             for(auto& c:suffix)if(c>='A'&&c<='Z')c+=32;

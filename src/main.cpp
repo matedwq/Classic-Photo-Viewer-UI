@@ -679,7 +679,8 @@ void changeHDR(HWND hwnd, unsigned command) {
             throw std::runtime_error("Image changed");
         std::vector<float> linear;
         auto frame = cpv::decode_hdr(data, {settings.layer, std::ldexp(1.f, settings.exposure),
-                                            settings.shoulder, command == HdrOutput ? &linear : nullptr});
+                                            settings.shoulder, command == HdrOutput ? &linear : nullptr,
+                                            command == HdrOutput ? cpv::hdr_window::headroom(hwnd) : 0.f});
         if (command == HdrOutput) {
             stopSlide(hwnd);
             if (!cpv::hdr_window::show(hwnd, frame.width, frame.height, linear))

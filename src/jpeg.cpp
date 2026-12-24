@@ -1,4 +1,7 @@
 #include "jpeg.hpp"
+#ifdef CPV_PIXEL_OPS
+#include "heif_icc.hpp"
+#endif
 #include "raw_parallel.hpp"
 #include "raw_jpeg.hpp"
 #include "jpeg_idct.hpp"
@@ -1102,7 +1105,11 @@ JpegDisplay decode_jpeg_for_display(std::span<const std::uint8_t> bytes,unsigned
         fail("JPEG reduced denominator");
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
     Decoder decoder(bytes,denominator);
-    return {decoder.composite(decoder.displayImage()),decoder.partial,decoder.denominator};
+    auto image=decoder.composite(decoder.displayImage());
+#ifdef CPV_PIXEL_OPS
+    manage_jpeg(image,bytes);
+#endif
+    return {std::move(image),decoder.partial,decoder.denominator};
 }
 Image decode_bmp_jpeg(View bytes,unsigned width,unsigned height){
     if(bytes.size()>budget||!width||!height)fail("BMP JPEG extent");
@@ -1116,7 +1123,11 @@ Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominat
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
     Decoder decoder(bytes,denominator);
     decoder.zeroBased=layout;
-    return decoder.composite(decoder.run());
+    auto image=decoder.composite(decoder.run());
+#ifdef CPV_PIXEL_OPS
+    manage_jpeg(image,bytes);
+#endif
+    return image;
 }
 Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
                        unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub,bool studio){

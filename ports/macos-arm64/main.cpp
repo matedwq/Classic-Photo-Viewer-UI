@@ -201,7 +201,11 @@ void open_file(fs::path path,int step=0,int pageStep=0){
     const auto ticket=++s.request;
     const auto page=std::clamp(int(s.front.page)+pageStep,0,int(std::max(s.front.pages,1u))-1);
     const auto screen=send<id>(s.window,"screen");
-    const bool edr=screen&&send<double>(screen,"maximumPotentialExtendedDynamicRangeColorComponentValue")>1.;
+    // Use current display headroom when available. A newly attached layer
+    // can report unity until its first extended range frame is submitted.
+    const double potential=screen?send<double>(screen,"maximumPotentialExtendedDynamicRangeColorComponentValue"):1.;
+    const double currentRange=potential>1?send<double>(screen,"maximumExtendedDynamicRangeColorComponentValue"):1.;
+    const float edr=potential>1?float(currentRange>1?currentRange:potential):0.f;
     s.busy=true;s.advancing=false;status("Opening…");++s.revision;s.refinement.request_stop();
     s.opening.request_stop();s.opening=std::stop_source{};
     post(s.worker,[path=std::move(path),step,pageStep,page,edr,ticket,old=s.media,stop=s.opening.get_token()]()mutable{
