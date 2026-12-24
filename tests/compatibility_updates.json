@@ -980,6 +980,12 @@
       "HEIF:bmff-native-primary"
     ]
   },
+  "4afb091efbf48b154170c0d4e58304fb11ca6f23fa7ee3b39fabb5f691412c87": {
+    "result": [
+      "partial 127x64",
+      "BMP:bmp-partial"
+    ]
+  },
   "4b2ce727f093944975f143ba2b39c4c64511b766d94552f8d51a755916e7f983": {
     "result": [
       "451x461",
@@ -1124,6 +1130,12 @@
       "TIFF:tiff-reduced-ifd"
     ]
   },
+  "536bdf4c6db6f1067343aaeef4e6322417cf152551c3a901257390a78a5cc78f": {
+    "result": [
+      "partial 127x64",
+      "BMP:bmp-partial"
+    ]
+  },
   "546ee3abafcb6d04ede0390e6419cae61e02846d40ac3ddf38cda63a4e5a1dda": {
     "result": [
       "1596x1064",
@@ -1134,6 +1146,12 @@
     "result": [
       "3040x6080",
       "DNG:dng-sensor-reduced"
+    ]
+  },
+  "550443448520e724af11734f86d51e50a8e42e3f4b5ed47debc2c5d25fdb3190": {
+    "result": [
+      "base 1280x720",
+      "HEIF:heif-reference-poster"
     ]
   },
   "55c9b42a335d2790056c293056fef7288363099c9ec14b82c4725ff021853aa5": {
@@ -1206,6 +1224,12 @@
     "result": [
       "96x96",
       "JPEG XL:jxl-native"
+    ]
+  },
+  "5e27aa644c3e53cc3c23e0958c000a181ead9fda33edbc5fe0092fc2619c7a1c": {
+    "result": [
+      "partial 127x64",
+      "BMP:bmp-partial"
     ]
   },
   "5f5f1a7e8e170a89e314d550e0f6d6d237c1c129813fd280d34335027c597da8": {
@@ -2011,6 +2035,12 @@
       "RAF:camera-jpeg-preview"
     ]
   },
+  "941a764a5a9c99e6fee025f31b64bc0856504fac6755aa883fa53d4eff3223a9": {
+    "result": [
+      "partial 127x64",
+      "BMP:bmp-partial"
+    ]
+  },
   "944952d316c9b1681afe67b2ad6a60bda53c9413ece54fe6a04f003b0cf5fd7d": {
     "result": [
       "1920x1440",
@@ -2062,6 +2092,12 @@
       "1",
       "0",
       "gif-first-frame"
+    ]
+  },
+  "98fc16f4ee1c4980073cd398d74a4b2bff931cff32c3606e4bcdcd187b1f1e7a": {
+    "result": [
+      "base 4096x4096",
+      "AVIF:bmff-native-primary"
     ]
   },
   "994a0697070526d6539d9d37b8f83a96be8059f0e5153f33e7004bae7d72df46": {
@@ -2494,6 +2530,12 @@
     "result": [
       "399x566",
       "TIFF:tiff-reduced-ifd"
+    ]
+  },
+  "bdb1eff2635f1eb02ce53bc99172b3df46ac39006b7f28bb3c76fdf83e5d858d": {
+    "result": [
+      "partial 127x64",
+      "BMP:bmp-partial"
     ]
   },
   "bdd5c9dfe4e730cf8ca053fcc6f3cf72d79a1ebcc221dbaec3f448a7aa5bd9fa": {

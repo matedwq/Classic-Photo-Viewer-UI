@@ -366,10 +366,45 @@ bool heif_gain(std::span<const std::uint8_t> bytes,Image* result,unsigned* maxim
     *result=apply_heif_transforms(std::move(image),props);
     return true;
 }
+bool select_heif_prediction_poster(HeifTyped& h,std::span<const std::uint8_t> bytes){
+    auto& g=h.graph;const auto id=g.items.primary_id;
+    const auto master=g.items.find(id);
+    if(!master||master->type!=hvc1)return false;
+    constexpr auto pred=fourcc('p','r','e','d');
+    unsigned target=0;
+    for(const auto& r:g.references)if(r.from==id&&r.type==pred){
+        if(target||r.to.size()!=1||!r.to[0]||r.to[0]==id)bad("HEIF prediction relation");
+        target=r.to[0];
+    }
+    if(!target)return false;
+    const auto ref=g.items.find(target);
+    if(!ref||ref->type!=hvc1||!ref->located||!master->located)bad("HEIF missing prediction source");
+    for(const auto& r:g.references){
+        if(r.type==pred&&r.from==id)continue;
+        if(r.from==target||r.from==id||has(r,target)||has(r,id))
+            defer("HEIF chained prediction or composition");
+    }
+    // RequiredReferenceTypesProperty, version 0, one required type 'pred'.
+    constexpr std::array<std::uint8_t,12> required{0,0,0,0,0,0,0,1,'p','r','e','d'};
+    auto removed=std::erase_if(g.associations,[&](const auto& a){
+        if(a.item_id!=id||!a.essential||!a.property_index)return false;
+        const auto& box=g.properties.at(a.property_index-1);
+        return box.type==fourcc('r','r','e','f')&&box.payload_size==required.size()&&
+               box.payload_offset<=bytes.size()&&box.payload_size<=bytes.size()-box.payload_offset&&
+               std::ranges::equal(bytes.subspan(box.payload_offset,box.payload_size),required);
+    });
+    if(removed!=1)defer("HEIF required prediction type");
+    const auto m=select_heif_direct(h,id),p=select_heif_direct(h,target);
+    if(m.config!=p.config||m.spatial->width!=p.spatial->width||m.spatial->height!=p.spatial->height||
+       m.transforms.size()||p.transforms.size()||m.icc!=p.icc||m.nclx!=p.nclx)
+        defer("HEIF prediction presentation mismatch");
+    g.items.primary_id=target;
+    return true;
+}
 Image decode_heif_image_primary(std::span<const std::uint8_t> bytes,bool* base){
     auto h=parse_heif_for_display(bytes);
     if(base){
-        *base=false;
+        *base=select_heif_prediction_poster(h,bytes);
         for(const auto& v:h.values)if(auto* c=std::get_if<HevcConfig>(&v);c&&c->separate_layers)*base=true;
     }
     auto id=h.graph.items.primary_id;

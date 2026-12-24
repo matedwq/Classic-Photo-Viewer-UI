@@ -12,14 +12,15 @@
 namespace cpv {
 namespace {
 [[noreturn]] void fail(ThumbnailFailure reason,const char* message){throw ThumbnailError(reason,message);}
-std::uint64_t pixels(std::uint32_t w,std::uint32_t h,const ThumbnailLimits& limits){
+std::uint64_t pixels(std::uint32_t w,std::uint32_t h,const ThumbnailLimits& limits,bool plane=false){
     if(!w||!h)fail(ThumbnailFailure::invalid,"Thumbnail has empty geometry");
     if(!limits.source_axis||limits.source_axis>65536||!limits.source_pixels||
        limits.source_pixels>16ULL*1024*1024||!limits.output_edge||
        limits.output_edge>1024||w>limits.source_axis||h>limits.source_axis)
         fail(ThumbnailFailure::budget,"Thumbnail geometry exceeds admission limit");
     const auto count=std::uint64_t(w)*h;
-    if(count>limits.source_pixels||count>std::numeric_limits<std::size_t>::max()/4)
+    const auto cap=plane?std::min<std::uint64_t>(limits.jpeg_coded_pixels,64ULL*1024*1024):limits.source_pixels;
+    if(count>cap||count>std::numeric_limits<std::size_t>::max()/4)
         fail(ThumbnailFailure::budget,"Thumbnail source raster exceeds admission limit");
     // A weighted channel sum is bounded by 255*255*source_pixel_count.
     if(count>std::numeric_limits<std::uint64_t>::max()/65025)
@@ -50,7 +51,10 @@ void ThumbnailCancellation::check() const{
     if(requested&&requested(context))fail(ThumbnailFailure::cancelled,"Thumbnail request cancelled");
 }
 ThumbnailSize thumbnail_size(std::uint32_t w,std::uint32_t h,std::uint32_t edge,const ThumbnailLimits& limits){
-    (void)pixels(w,h,limits);
+    return thumbnail_row_size(w,h,edge,limits,false);
+}
+ThumbnailSize thumbnail_row_size(std::uint32_t w,std::uint32_t h,std::uint32_t edge,const ThumbnailLimits& limits,bool plane){
+    (void)pixels(w,h,limits,plane);
     if(!edge)fail(ThumbnailFailure::invalid,"Thumbnail requested edge is zero");
     edge=std::min(edge,limits.output_edge);
     if(w<=edge&&h<=edge)return {w,h};

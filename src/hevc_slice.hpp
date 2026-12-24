@@ -6,12 +6,12 @@ struct HevcIdrSlice {
     unsigned pps_id{},address{},colour_plane{},type{};
     int qp_delta{},qp{},cb_delta{},cr_delta{},beta_div2{},tc_div2{};
     bool deblock_override{},deblock_disabled{},across_slices{};
-    unsigned entry_width{};
+    unsigned entry_width{},poc{},merge_candidates{};
     std::vector<std::uint64_t> entry_sizes_ebsp;
     std::vector<std::uint8_t> extension;
     std::size_t data_rbsp_offset{},data_ebsp_offset{};
 };
-// Independent IDR I slice only, layer/temporal ID zero. Entry sizes are
+// Direct IDR or qualified track I/P slices, layer/temporal ID zero. Entry sizes are
 // encoded EBSP byte counts, not RBSP offsets. CABAC data is not decoded.
 HevcIdrSlice parse_hevc_idr_slice(const HevcNal& nal,const HevcSpsCore& sps,const HevcPps& pps,bool intra_track=false);
 }

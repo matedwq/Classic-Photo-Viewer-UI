@@ -52,7 +52,9 @@ Image display(Bytes bytes,std::string_view& label){
     }
     bool preview=false;
     bool base=false;
-    auto result=decode_for_viewer(bytes,preview,&base);
+    bool incomplete=false;
+    auto result=decode_for_viewer(bytes,preview,&base,&incomplete);
+    if(incomplete)label="partial ";
     if(base)label="base ";
     if(preview)label="preview ";
     return result;

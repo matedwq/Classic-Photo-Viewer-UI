@@ -167,7 +167,9 @@ static void parse_gif(View bytes,Gif& g){
             }else colors[t][3]=0;
         }
         f.image.width=w;f.image.height=h;
-        if(indexed)f.indices.resize(count);else f.image.pixels.resize(count*4);
+        const bool direct=indexed&&!(flags&64);
+        if(!indexed)f.image.pixels.resize(count*4);
+        else if(!direct)f.indices.resize(count);
         std::size_t i=0;
         auto row=[&](unsigned y){
             for(unsigned x=0;x<w;++x){
@@ -184,6 +186,15 @@ static void parse_gif(View bytes,Gif& g){
         if(flags&64){
             constexpr unsigned start[]={0,4,2,1},step[]={8,8,4,2};
             for(unsigned pass=0;pass<4;++pass)for(unsigned y=start[pass];y<h;y+=step[pass])row(y);
+        }else if(direct){
+            // LZW already produced display-order indices. Verify any
+            // unaddressable palette entries before transferring ownership.
+            if(colors.size()<256)for(auto index:indices)if(index>=colors.size()){
+                if(index!=f.transparent_index)bad();
+                colors.resize(index+1);
+            }
+            i=indices.size();
+            f.indices=std::move(indices);
         }else for(unsigned y=0;y<h;++y)row(y);
         if(i!=count)bad();
         if(f.transparent_index&&*f.transparent_index>=colors.size())f.transparent_index.reset();

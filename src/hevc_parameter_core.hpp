@@ -33,6 +33,7 @@ struct HevcSpsCore {
 // VPS single-layer base syntax, HRD and extensions explicitly unsupported.
 // SPS core ends immediately after vui_parameters_present_flag.
 // No scaling matrix expansion, VUI, SPS extensions or pixel decode yet.
+HevcShortTerm read_hevc_slice_rps(HevcBits&,const HevcSpsCore&);
 HevcVps parse_hevc_vps(const HevcNal& nal);
 HevcSpsCore parse_hevc_sps_core(const HevcNal& nal);
 }

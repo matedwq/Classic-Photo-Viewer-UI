@@ -949,12 +949,13 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
             value = value * 256 + file[p + --n];
         return value;
     };
-    expect(le(0) == 0x01bc4949);
+    expect(jxr_signature(file));
+    const bool bare=file[0]=='W';
     bool associated=false,linearAssociated=false,integerRGB=false;
     HeifColor icc{};
-    size_t ifd = le(4);
-    unsigned count = le(ifd, 2);
-    expect(count && count <= 1024);
+    size_t ifd = bare ? 0 : le(4);
+    unsigned count = bare ? 0 : le(ifd, 2);
+    expect(bare || (count && count <= 1024));
     unsigned offset = 0, size = 0, width = 0, height = 0, alphaOffset = 0, alphaSize = 0, orientation = 0;
     for (unsigned i = 0; i < count; ++i) {
         size_t p = ifd + 2 + i * 12;
@@ -991,6 +992,16 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
         expect(!field&&(type==4||shortDimension)&&le(p+4)==1);
         field=le(p+8,shortDimension?2:4);
         expect(field != 0);
+    }
+    if (bare) {
+        // Standalone JPEG XR codestream. The image header carries the
+        // coded extent, orientation and interleaved alpha flag itself.
+        expect(file.size()<=0xffffffffu);
+        size=unsigned(file.size());
+        Bits dimensions{file,96};
+        const unsigned n=file[10]&128?16:32;
+        width=dimensions.get(n)+1;
+        height=dimensions.get(n)+1;
     }
     expect(offset <= file.size() && size <= file.size() - offset && size >= 20 && width && height && width <= 65536 &&
            height <= 65536 && std::uint64_t(width) * height <= 64 * 1024 * 1024);

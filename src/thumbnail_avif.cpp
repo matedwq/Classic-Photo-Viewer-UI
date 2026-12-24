@@ -1,5 +1,6 @@
 #include "thumbnail_avif.hpp"
 #include "avif_raster.hpp"
+#include "flat_raster.hpp"
 #include <algorithm>
 #include <map>
 #include <optional>
@@ -122,6 +123,19 @@ AvifThumbnailImage decode_avif_thumbnail(Bytes bytes,std::uint32_t requested_edg
         charge(entries,1+reference.to.size(),limits.metadata_entries,"Thumbnail AVIF metadata budget");
     Geometry sizes(bytes,graph);const auto primary_id=graph.items.primary_id;
     const auto declared=sizes.get(primary_id);
+    if(U(declared.width)*declared.height>(64ull<<20)&&limits.jpeg_coded_pixels>=(64ull<<20)){
+        (void)geometry(declared.width,declared.height,1ull<<30,limits);
+        AvifThumbnailImage result;result.primary_id=result.selected_id=primary_id;
+        result.source_width=declared.width;result.source_height=declared.height;
+        auto flat=avif_tiled_mono(bytes,result.admitted_work_pixels,
+            std::min<U>(limits.decode_work_pixels,64ull<<20),std::min<U>(source_cap,limits.source_pixels),
+            [](const void* c){static_cast<const ThumbnailCancellation*>(c)->check();},&cancellation);
+        const auto region=flat.overview(edge);
+        const U cost=flat.gray->solid>=0?U(region.targetWidth)*region.targetHeight:U(flat.width)*flat.height;
+        charge(result.admitted_work_pixels,cost,limits.decode_work_pixels,"AVIF tile output work");
+        result.image=flat_region(TiffInput{bytes},flat,region);
+        cancellation.check();return result;
+    }
     (void)geometry(declared.width,declared.height,limits.jpeg_coded_pixels,limits);
     // Reuse complete native header/presentation validation, including primary
     // alpha and ordered transforms, without decoding its entropy payload.

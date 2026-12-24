@@ -1442,7 +1442,17 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
         need_key = false;
         const auto pixels = std::uint64_t(f.upscaled_width) * f.height;
         work_ += pixels;
-        require(pixels <= 4 * 1024 * 1024 && work_ <= 512 * 1024 * 1024, "AV1 video pixel budget");
+        // Count distinct live references, not refresh slots. A key frame
+        // can populate all eight. Keep the former 9 x 4 Mi aggregate cap.
+        auto live = pixels;
+        for (auto it = slots_.begin(); it != slots_.end(); ++it) {
+            if (!*it || std::find(slots_.begin(), it, *it) != it)
+                continue;
+            const auto& ref = (*it)->raster.frame;
+            live += std::uint64_t(ref.upscaled_width) * ref.height;
+        }
+        require(pixels <= 12 * 1024 * 1024 && live <= 36 * 1024 * 1024 &&
+                work_ <= 512 * 1024 * 1024, "AV1 video pixel budget");
         std::vector<std::uint8_t> data = header_;
         data.push_back(o.type==6?0x32:0x1a);
         // The inner decoder processes a single picture. Strip the

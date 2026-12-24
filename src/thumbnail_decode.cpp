@@ -183,7 +183,8 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone,
         if(size<2)invalid("Thumbnail JPEG segment length");
         const auto payload=at(bytes,p+2,size-2);p+=size;
         if(standalone&&marker==0xc3){
-            if(result.width||payload.size()!=9||payload[5]!=1)invalid("Thumbnail lossless JPEG frame");
+            if(result.width||payload.size()<6||(payload[5]!=1&&payload[5]!=3)||
+               payload.size()!=6u+3u*payload[5])invalid("Thumbnail lossless JPEG frame");
             result.lossless=true;result.height=u16(payload,1,false);result.width=u16(payload,3,false);
         }else if(marker==0xc0||marker==0xc1||marker==0xc2||marker==0xc9||marker==0xca){
             if(result.width||payload.size()<6||(payload[0]!=8&&(payload[0]!=12||marker==0xc0)))invalid("Thumbnail JPEG frame");
@@ -611,12 +612,25 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         cancellation.check();image=decode_j2k(bytes,edge);
     }else if(has_jxl_signature(bytes)){
         JxlInfo j;bool preview=false;
+        std::vector<int> gray;
         image=jxl_thumbnail(bytes,edge,limits.source_axis,std::min(limits.source_pixels,limits.decode_work_pixels),
-                            limits.frames,j,preview);
+                            limits.frames,j,preview,gray,std::min(limits.jpeg_coded_pixels,limits.decode_work_pixels));
         info.format="JPEG XL";info.path=preview?"jxl-preview":"jxl-native";
         info.source_width=j.width;info.source_height=j.height;
         work(info.admitted_work_pixels,j.work,limits);
         cancellation.check();
+        if(!gray.empty()){
+            info.decoded_width=j.width;info.decoded_height=j.height;
+            ThumbnailRows rows(j.width,j.height,edge,limits,cancellation,false,true);
+            std::vector<std::uint8_t> rgb(3*j.width);
+            for(unsigned y=0;y<j.height;++y){
+                const auto* src=gray.data()+std::size_t(y)*j.width;
+                for(unsigned x=0;x<j.width;++x)
+                    rgb[3*x]=rgb[3*x+1]=rgb[3*x+2]=std::uint8_t(std::clamp(src[x],0,255));
+                rows.append<3,false>(rgb);
+            }
+            return {rows.finish(),info};
+        }
     }else if(starts(bytes,{'B','M'})||starts(bytes,{'B','A'})){
         info.format="BMP";info.path="bmp-native";
         if(bytes.size()<28)invalid("Thumbnail BMP header");
@@ -631,7 +645,9 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             w=static_cast<U>(sw);h=static_cast<U>(sh<0?-std::int64_t(sh):sh);
         }
         work(info.admitted_work_pixels,geometry(w,h,limits.source_pixels,limits),limits);
-        info.source_width=static_cast<unsigned>(w);info.source_height=static_cast<unsigned>(h);image=decode_bmp(bytes);
+        info.source_width=static_cast<unsigned>(w);info.source_height=static_cast<unsigned>(h);
+        bool partial=false;image=decode_bmp_for_display(bytes,partial);
+        if(partial)info.path="bmp-partial";
     }else if(starts(bytes,{137,80,78,71,13,10,26,10})){
         info.format="PNG";info.path="png-default-image";
         info.source_width=u32(bytes,16,false);info.source_height=png_display_height(bytes);
@@ -885,6 +901,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             work(info.admitted_work_pixels,geometry(image.width,image.height,limits.source_pixels,limits),limits);
         }else{
             auto typed=parse_heif_for_display(bytes);
+            if(select_heif_prediction_poster(typed,bytes))info.path="heif-reference-poster";
             project_heif_sdr(typed,typed.graph.items.primary_id,bytes);
             info.format="HEIF";const auto selected=heif_thumbnail(bytes,typed,edge,limits);
             const bool reduce=large_heif(typed,selected,limits,bytes);

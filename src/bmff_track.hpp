@@ -30,7 +30,7 @@ inline B child(B b, std::string_view type) {
     return found;
 }
 struct Track {
-    bool predictive{};
+    bool predictive{},reordered{};
     std::vector<B> samples;
     std::vector<unsigned> delays,order;
     std::uint64_t plays{1}; // zero means indefinite
@@ -223,7 +223,7 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
             total+=count;
             if(get(composition,12+8*i)){
                 require(hevc);
-                track.predictive=true;
+                track.predictive=track.reordered=true;
             }
         }
         require(total==n);

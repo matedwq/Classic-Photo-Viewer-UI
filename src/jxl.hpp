@@ -8,7 +8,7 @@ struct JxlInfo {
     bool timecodes{},icc{};
     unsigned exponent{},alphaExponent{},extras{},alphaIndex{},previewW{},previewH{};
     bool premultiplied[8]{};
-    unsigned extraDepth[8]{},extraExponent[8]{};
+    unsigned extraDepth[8]{},extraExponent[8]{},dimShift[8]{};
     unsigned blackIndex{8};
     float gamma{};
     unsigned customWeights{},spots{},spotIndex[8]{};
@@ -41,7 +41,8 @@ bool has_jxl_signature(std::span<const std::uint8_t>) noexcept;
 JxlInfo jxl_info(std::span<const std::uint8_t>);
 // Decode only the first useful image, preserving the shell's independent budgets.
 Image jxl_thumbnail(std::span<const uint8_t> bytes,unsigned edge,unsigned maxAxis,
-    std::uint64_t pixels,unsigned frames,JxlInfo& info,bool& preview);
+    std::uint64_t pixels,unsigned frames,JxlInfo& info,bool& preview,
+    std::vector<int>& gray,std::uint64_t grayLimit);
 // One full-resolution modular linear RGB16 DNG strip, without display conversion.
 std::vector<std::uint16_t> jxl_linear16(std::span<const std::uint8_t>,unsigned width,unsigned height);
 Image decode_jxl(std::span<const std::uint8_t>);

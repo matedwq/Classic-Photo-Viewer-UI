@@ -22,7 +22,11 @@ int main() {
         put(46,1);reject();put(46,2);
         b[28]=4;put(30,2);b[62]=4;b[63]=0x10;b[65]=1;
         i=cpv::decode_bmp(b);check(i.pixels[1]==253&&i.pixels[4]==9);
-        b[62]=5;reject();b[62]=4;b[65]=0;reject();
+        b[62]=5;reject();
+        bool partial=false;
+        i=cpv::decode_bmp_for_display(b,partial);
+        check(partial&&i.width==4&&i.pixels[1]==253&&i.pixels[13]==0);
+        b[62]=4;b[65]=0;reject();
         b[28]=8;put(30,1);b[63]=1;b[65]=1;
         i=cpv::decode_bmp(b);check(i.pixels[13]==253);
         b.resize(70);b[28]=16;put(30,3);put(18,1);put(10,66);

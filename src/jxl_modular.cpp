@@ -255,7 +255,7 @@ void Modular::read(Bits& b,Planes& p,const Tree* tree,unsigned sid,unsigned grou
     unsigned end=0,width=0;
     u64 samplesTotal=0;
     for(const auto& ch:p)samplesTotal+=u64(ch.w)*ch.h;
-    require(samplesTotal<=136314880,"JPEG XL Modular sample budget");
+    require(samplesTotal<=201326592,"JPEG XL Modular sample budget");
     while(end<p.size()&&(!group||end<meta||(p[end].w<=group&&p[end].h<=group))){
         width=std::max(width,p[end].w);++end;
     }

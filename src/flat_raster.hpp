@@ -6,16 +6,23 @@
 #include <array>
 #include <cstring>
 #include <optional>
+#include <memory>
 #include <stdexcept>
 #include <stop_token>
 
 namespace cpv {
 // Opaque byte rasters with independently addressable rows. A descriptor never
 // owns an open file. The caller supplies a checked snapshot for each operation.
+struct GrayRows {
+    int solid=-1;
+    virtual ~GrayRows()=default;
+    virtual void read(std::uint64_t,std::span<std::uint8_t>)const=0;
+};
 struct FlatRaster {
     unsigned width{},height{},step{};
     std::uint64_t first{},stride{};
     bool bottom{},rgb{};
+    std::shared_ptr<const GrayRows> gray{};
     bool valid(std::uint64_t bytes)const{
         if(!width||!height||width>65536||height>65536||std::uint64_t(width)*height>(1ull<<30)||
            (step!=1&&step!=3&&step!=4)||stride<width*step||stride>262144||first>bytes)return false;
@@ -94,10 +101,18 @@ inline Image flat_region(TiffInput input,const FlatRaster& f,TiffRegion r,std::s
     using U=std::uint64_t;
     auto w=r.width,h=r.height,ow=r.targetWidth?r.targetWidth:w,oh=r.targetHeight?r.targetHeight:h;
     const U maxOutput=(w==ow&&h==oh?64ull:16ull)*1024*1024;
+    if(f.gray)input=TiffInput{U(f.width)*f.height,nullptr,nullptr};
     if(!f.valid(input.length)||!ow||!oh||ow>w||oh>h||w>f.width||h>f.height||
        r.x>f.width-w||r.y>f.height-h||U(ow)*oh>maxOutput||stop.stop_requested())
         throw std::runtime_error("Invalid or cancelled raster region");
     Image out{ow,oh,std::vector<std::uint8_t>(4ull*ow*oh)};
+    if(f.gray&&f.gray->solid>=0){
+        const auto c=std::uint8_t(f.gray->solid);
+        for(std::size_t i=0;i<out.pixels.size();i+=4){
+            out.pixels[i]=out.pixels[i+1]=out.pixels[i+2]=c;out.pixels[i+3]=255;
+        }
+        return out;
+    }
     struct Tap {unsigned a,b,left,right;};
     std::vector<Tap> taps;
     std::vector<std::array<U,3>> sums;
@@ -118,7 +133,10 @@ inline Image flat_region(TiffInput input,const FlatRaster& f,TiffRegion r,std::s
         if(stop.stop_requested())throw std::runtime_error("Cancelled");
         unsigned n=std::min(batch,h-start);
         auto fileRow=(f.bottom?f.height-r.y-h:r.y)+start;
-        flat_read(input,f.first+f.stride*fileRow+r.x*f.step,std::span(buffer).first((n-1)*f.stride+row));
+        const auto offset=f.first+f.stride*fileRow+r.x*f.step;
+        auto block=std::span(buffer).first((n-1)*f.stride+row);
+        if(f.gray)f.gray->read(offset,block);
+        else flat_read(input,offset,block);
         for(unsigned j=0;j<n;++j){
             auto p=buffer.data()+j*f.stride;
             unsigned y=start+j;

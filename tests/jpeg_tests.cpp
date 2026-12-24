@@ -51,6 +51,21 @@ std::size_t findMarker(const Bytes& b,unsigned m){
 int main(){
     try{
         unsigned valid=0,invalid=0;
+        for(unsigned bits:{8u,12u,16u}){
+            // One RGB predictor row. R rises by one quarter of the range,
+            // B falls by the same amount. G and the second pixel use zero.
+            Bytes b{255,216},table(17);
+            table[1]=1;table[2]=1;table.push_back(0);table.push_back(std::uint8_t(bits-1));
+            marker(b,0xc4,table);
+            marker(b,0xc3,{std::uint8_t(bits),0,1,0,2,3,'R',17,0,'G',17,0,'B',17,0});
+            marker(b,0xda,{3,'R',0,'G',0,'B',0,1,0,0});
+            Writer writer{b};writer.put(2,2);writer.put(1u<<(bits-2),bits-1);writer.bit(0);
+            writer.put(2,2);writer.put((1u<<(bits-2))-1,bits-1);writer.put(0,3);writer.align();
+            b.insert(b.end(),{255,217});
+            auto rgb=cpv::decode_jpeg_for_display(b);
+            auto red=std::uint8_t(bits==8?192:191);
+            check(!rgb.partial&&rgb.image.pixels==Bytes{64,128,red,255,64,128,red,255},"predictive RGB SOF3");
+        }
         auto uniform=[&](Bytes b,unsigned w,unsigned h,unsigned v){
             auto im=cpv::decode_jpeg(b);check(im.width==w&&im.height==h&&im.pixels.size()==std::size_t(w)*h*4,"dimensions");
             for(std::size_t i=0;i<im.pixels.size();i+=4)check(im.pixels[i]==v&&im.pixels[i+1]==v&&im.pixels[i+2]==v&&im.pixels[i+3]==255,"uniform pixel");

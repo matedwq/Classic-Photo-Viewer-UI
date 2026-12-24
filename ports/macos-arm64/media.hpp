@@ -154,7 +154,7 @@ struct Media {
         else if(data.size()>1&&data[0]==255&&data[1]==216){
             auto j=decode_jpeg_for_display(data);
             partial=j.partial;preview=j.reduction!=1;still=std::move(j.image);
-        }else if(data.size()>=4&&data[0]=='I'&&data[1]=='I'&&data[2]==0xbc&&data[3]==1)
+        }else if(jxr_signature(data))
             read_jxr(data,&still,&preview);
         else if(scene_signature(data)){
             auto s=std::make_unique<ScenePlayback>(std::move(data));
@@ -180,7 +180,11 @@ struct Media {
                 if(data.empty())data=read_file(path);
                 still=decode_for_viewer(data,camera,&base);preview=true;
             }
-        }else if(avif==AvifKind::still)still=decode_avif_for_display(data,&preview);
+        }else if(avif==AvifKind::still){
+            FlatRaster descriptor{};
+            still=decode_avif_for_display(data,&preview,3,&descriptor);
+            if(descriptor.gray)flat=std::move(descriptor);
+        }
         else if(has_jxl_signature(data)){
             JxlPlayback p(data);
             if(p.finished())still=p.release_image();else play(std::move(p));
@@ -207,7 +211,7 @@ struct Media {
             if(edr)options.linear=&linear;
             still=decode_hdr(data,options);
         }else{
-            still=decode_for_viewer(data,camera,&base);
+            still=decode_for_viewer(data,camera,&base,&partial);
             preview=camera||base;
         }
         if(edr&&!partial&&!preview&&!animation&&linear.empty()&&!data.empty()&&

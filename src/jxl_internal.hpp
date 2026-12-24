@@ -135,6 +135,7 @@ struct Frame {
     std::array<float,8> noiseLut{};
     bool reference{},patches{},ycbcr{};
     unsigned subX{},subY{},passes{1};
+    std::array<unsigned,8> extraShift{};
     std::array<unsigned,11> shifts{};
     unsigned slot{};
     std::array<Reference,4>* sources{};
@@ -146,6 +147,8 @@ struct Frame {
     unsigned lfCount()const{return lx*ly;}
     unsigned count()const{return gx*gy;}
 };
+void sizeExtras(Planes&,unsigned,const Frame&,const JxlInfo&);
+void expandExtras(Planes&,unsigned,const Frame&,const JxlInfo&);
 void readStrokes(Bits&,Frame&);
 void effects(Grid&,unsigned,const Frame&,float,float);
 struct Modular {

@@ -1,5 +1,7 @@
 #include "avif_direct.hpp"
 #include "av1_color.hpp"
+#include "av1_grain_header.hpp"
+#include "flat_raster.hpp"
 #include <algorithm>
 #include <set>
 namespace cpv {
@@ -107,6 +109,113 @@ AvifDisplayColor resolve_avif_direct_color(const AvifPrimary& primary,const Av1S
         unsupported("AVIF identity color with subsampling deferred");
     return out;
 }
+
+// A still AV1 tile starts with the same independent entropy state as every
+// other tile. With all cross-tile filters off, a local origin and the same
+// clipped right/bottom geometry also preserve prediction availability.
+namespace {
+struct MonoTiles final:GrayRows {
+    struct Tile{unsigned x,y,w,h;std::shared_ptr<std::vector<std::uint8_t>> samples;};
+    unsigned width{};
+    std::vector<Tile> tiles;
+    void read(std::uint64_t pos,std::span<std::uint8_t> dst)const override{
+        while(!dst.empty()){
+            const unsigned x=unsigned(pos%width),y=unsigned(pos/width);
+            const auto n=std::min<std::size_t>(dst.size(),width-x);
+            std::size_t written=0;
+            for(const auto& t:tiles){
+                if(y<t.y||y-t.y>=t.h||x>=t.x+t.w||x+n<=t.x)continue;
+                const auto a=std::max(x,t.x),end=std::min(x+unsigned(n),t.x+t.w);
+                const auto at=std::size_t(y-t.y)*t.w+(a-t.x);
+                std::copy_n(t.samples->data()+at,end-a,dst.data()+(a-x));
+                written+=end-a;
+            }
+            if(written!=n)bad("AVIF tile coverage");
+            dst=dst.subspan(n);pos+=n;
+        }
+    }
+};
+}
+FlatRaster avif_tiled_mono(Bytes bytes,std::uint64_t& work,std::uint64_t limit,
+                           std::uint64_t tileLimit,void (*poll)(const void*),const void* context){
+    const auto a=parse_avif_large_primary(bytes);
+    validate_direct_scope(bytes,a);
+    validate_item_scope(a);
+    auto [s,f]=inspect_avif_direct_headers(a);
+    const auto color=resolve_avif_direct_color(a,s);
+    if(!s.mono||s.depth!=8||!s.still_picture||f.intrabc||f.use_superres||
+       !color.full_range||(color.transfer!=13&&color.transfer!=2)||
+       !a.transforms.empty()||!s.reduced)
+        unsupported("AVIF tiled monochrome scope");
+    const auto data=Bytes(a.data);
+    auto frame=std::find_if(a.obus.begin(),a.obus.end(),[](const auto& obu){return obu.type==3||obu.type==6;});
+    if(frame==a.obus.end())bad("AVIF tiled frame");
+    const auto payload=data.subspan(frame->payload_offset,frame->payload_size);
+    const auto layout=parse_av1_tile_layout(payload,s,f);
+    const auto q=parse_av1_quantization(payload,s,f,layout);
+    const auto filter=parse_av1_filter_header(payload,s,f,q);
+    const auto grain=parse_av1_grain_header(payload,s,f,filter,frame->type);
+    if(grain.apply||filter.levels[0]||filter.levels[1]||filter.restoration_type[0]||
+       q.delta_lf_present||q.segmentation||
+       std::ranges::any_of(filter.cdef_y_primary,[](auto x){return x!=0;})||
+       std::ranges::any_of(filter.cdef_y_secondary,[](auto x){return x!=0;}))
+        unsupported("AVIF tiled frame needs global filtering");
+    const auto groups=collect_av1_tile_groups(data,layout,grain.header_bytes);
+    auto rows=std::make_shared<MonoTiles>();rows->width=f.width;
+    std::vector<Bytes> packets;
+    bool uniform=true;
+    int value=-1;
+    for(auto& group:groups)for(auto& v:group.tiles){
+        if(poll)poll(context);
+        if(rows->tiles.size()>=128)unsupported("AVIF tiled count");
+        const unsigned x=v.mi_x0*4,y=v.mi_y0*4;
+        if(x>=f.width||y>=f.height)bad("AVIF tile origin");
+        auto local=f;
+        local.mi_cols=v.mi_x1-v.mi_x0;local.mi_rows=v.mi_y1-v.mi_y0;
+        const auto w=std::min(local.mi_cols*4,f.width-x),h=std::min(local.mi_rows*4,f.height-y);
+        local.width=local.upscaled_width=local.render_width=w;
+        local.height=local.render_height=h;
+        const auto packet=data.subspan(v.offset,v.size);
+        std::shared_ptr<std::vector<std::uint8_t>> pixels;
+        for(std::size_t i=0;i<packets.size();++i){
+            const auto& other=rows->tiles[i];
+            if(other.w==w&&other.h==h&&std::ranges::equal(packet,packets[i])){
+                pixels=other.samples;break;
+            }
+        }
+        if(!pixels){
+            const auto count=std::uint64_t(w)*h;
+            if(!count||count>tileLimit||work>limit||count>limit-work)unsupported("AVIF tile work budget");
+            work+=count;
+            Av1RangeDecoder decoder(packet,!local.disable_cdf);
+            Av1TileResidualReader reader(decoder,s,local,q,filter,0,local.mi_rows,0,local.mi_cols);
+            Av1TileReconstruction tile(s,local,q,0,local.mi_rows,0,local.mi_cols);
+            while(reader.next([&](const Av1LeafPrefix& leaf,const Av1ResidualUnit& unit){
+                tile.write(leaf,unit);
+            },{})){if(poll)poll(context);}
+            tile.finish();decoder.finish();
+            auto p=tile.plane(0);
+            pixels=std::make_shared<std::vector<std::uint8_t>>(std::size_t(count));
+            if(value<0)value=p.pixels[0];
+            for(unsigned j=0;j<h;++j){
+                const auto src=p.pixels.data()+j*p.stride;
+                auto dst=pixels->data()+j*w;
+                for(unsigned i=0;i<w;++i)dst[i]=std::uint8_t(src[i]);
+                if(uniform&&!std::all_of(dst,dst+w,[&](auto c){return c==value;}))uniform=false;
+            }
+        }
+        packets.push_back(packet);
+        rows->tiles.push_back({x,y,w,h,std::move(pixels)});
+    }
+    if(rows->tiles.empty())bad("AVIF missing tiles");
+    if(uniform){rows->solid=value;rows->tiles.clear();}
+    FlatRaster out{};
+    out.width=f.width;out.height=f.height;out.stride=f.width;out.step=1;
+    out.gray=std::move(rows);
+    return out;
+}
+
+
 Image decode_avif_direct_primary(Bytes bytes){
     const auto primary=parse_avif_primary(bytes);
     validate_direct_scope(bytes,primary);

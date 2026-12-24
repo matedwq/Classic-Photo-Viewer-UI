@@ -258,7 +258,10 @@ void graph_tests(){
     f=alpha_file();f.items[1].depth=10;reject("alpha bit depth disagreement",f,false);
     f=alpha_file();f.items[1].width=95;reject("alpha geometry disagreement",f,false);
     f=alpha_file();f.items[1].properties.push_back({"irot",{0},false});reject("alpha-local transform",f,true);
-    f=alpha_file();f.references.push_back({"prem",1,{2}});reject("premultiplied alpha",f,true);
+    f=alpha_file();f.references.push_back({"prem",1,{2}});reject("strict premultiplied alpha",f,true);
+    check(cpv::inspect_avif_for_display(fixture(f)).alpha,"display associated alpha");
+    f.references.push_back({"prem",1,{2}});
+    rejects("duplicate associated alpha",true,[&]{(void)cpv::inspect_avif_for_display(fixture(f));});
     f=alpha_file();f.references.push_back({"prem",2,{1}});reject("reverse prem",f,true);
     f=alpha_file();f.references={{"auxl",1,{2}}};reject("outgoing primary auxl",f,false);
     f=alpha_file();f.references={{"auxl",2,{1,1}}};reject("shared alpha targets",f,true);

@@ -38,7 +38,7 @@ Av1Config parse_av1_config(Bytes b){
     return c;
 }
 static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uint32_t id,
-    bool graph_scope,bool opacity,bool preview=false){
+    bool graph_scope,bool opacity,bool preview=false,bool tiled=false){
     const auto file=parse_bmff(b);
     if(!file.av1_brand||(!graph_scope&&file.sequence_brand)||file.top.empty()||file.top.front().type!=fourcc('f','t','y','p'))
         unsupported("AVIF still brand/first ftyp required");
@@ -101,7 +101,7 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
     if(pixi&&(out.pixel_depths.size()!=(out.config.monochrome?1u:3u)||
        !std::all_of(out.pixel_depths.begin(),out.pixel_depths.end(),[&](auto d){return d==out.config.depth;})))
         bad("AVIF pixi/config disagreement");
-    if(std::uint64_t(out.width)*out.height>budget/4)unsupported("AVIF raster budget");
+    if(std::uint64_t(out.width)*out.height>(tiled?1ull<<30:budget/4))unsupported("AVIF raster budget");
     // The graph provides checked local extents in their declared order.
     // For construction method 0 this subset only admits mdat payload ranges.
     out.extents=item->extents;
@@ -163,6 +163,12 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
 
 AvifPrimary parse_avif_item(Bytes b,const HeifProperties& graph,std::uint32_t id,bool opacity,bool preview){
     return parse_coded_item(b,graph,id,true,opacity,preview);
+}
+AvifPrimary parse_avif_large_primary(Bytes b){
+    auto graph=parse_heif_properties(b);
+    auto out=parse_coded_item(b,graph,graph.items.primary_id,false,false,false,true);
+    if(std::uint64_t(out.width)*out.height<=budget/4)unsupported("AVIF normal raster scope");
+    return out;
 }
 AvifPrimary parse_avif_primary(Bytes b){
     const auto file=parse_bmff(b);

@@ -22,13 +22,14 @@ std::vector<HevcScalingSyntax> scaling(HevcBits& b){
     }
     return out;
 }
-HevcShortTerm short_term(HevcBits& b,const std::vector<HevcShortTerm>& previous){
+HevcShortTerm short_term(HevcBits& b,const std::vector<HevcShortTerm>& previous,bool in_slice=false){
     HevcShortTerm x;
     x.predicted=!previous.empty()&&b.flag();
     if(x.predicted){
+        const auto index=in_slice?bound(b,unsigned(previous.size()-1)):0u;
         const bool sign=b.flag();const int magnitude=1+static_cast<int>(bound(b,32767));
         x.shift=sign?-magnitude:magnitude;
-        const auto& ref=previous.back().refs;
+        const auto& ref=previous[previous.size()-1-index].refs;
         for(std::size_t i=0;i<=ref.size();++i){
             const bool used=b.flag();const bool keep=used||b.flag();
             if(!keep)continue;
@@ -52,6 +53,9 @@ HevcShortTerm short_term(HevcBits& b,const std::vector<HevcShortTerm>& previous)
 }
 }
 std::vector<HevcScalingSyntax> read_hevc_scaling_lists(HevcBits& bits){return scaling(bits);}
+HevcShortTerm read_hevc_slice_rps(HevcBits& b,const HevcSpsCore& s){
+    return short_term(b,s.short_term,true);
+}
 HevcVps parse_hevc_vps(const HevcNal& nal){
     HevcVps v;v.prefix=parse_hevc_vps_prefix(nal);
     HevcBits b(nal.rbsp);skip(b,v.prefix.consumed_bits);
