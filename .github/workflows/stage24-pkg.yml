@@ -1,0 +1,36 @@
+name: Verify macOS Apple silicon installer for 0.9.8
+on:
+  push:
+    branches: ['stage24/0.9.8']
+    paths: ['.github/workflows/stage24-pkg.yml', 'tools/package_macos.sh']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - name: Read packaging script
+        run: |
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51604284377
+          name: stage24-macos-latest
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Package and verify the qualified app and Quick Look extension
+        run: |
+          set -euo pipefail
+          bundle=verified/ClassicPhotoViewer-0.9.8-macOS-Apple-silicon-arm64.zip
+          echo "adec1aa52ef5aae96cd266756113a17f1603213063eb9c5a438b8414fbed8070  $bundle" | shasum -a 256 -c -
+          ditto -x -k "$bundle" extracted
+          bash tools/package_macos.sh extracted/ClassicPhotoViewer.app 0.9.8 ClassicPhotoViewer-0.9.8-macOS-Apple-silicon-arm64.pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage24-apple-installer
+          path: ClassicPhotoViewer-0.9.8-macOS-Apple-silicon-arm64.pkg
+          if-no-files-found: error
