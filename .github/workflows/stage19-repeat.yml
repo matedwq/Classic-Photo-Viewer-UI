@@ -1,0 +1,40 @@
+name: Repeat 0.8.3 Apple silicon comparison in reversed order
+on:
+  push:
+    branches: ['stage19/0.8.3']
+    paths: ['.github/workflows/stage19-repeat.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Build identical versions on another arm64 runner
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sysctl machdep.cpu.brand_string
+          build_case() {
+            git init --object-format=sha256 "$1"
+            git -C "$1" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$2"
+            git -C "$1" checkout --detach FETCH_HEAD
+            cmake -S "$1" -B "$1/build" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$1/build" --parallel 4 --target benchmark_tests
+          }
+          build_case new 12bf36794bc0ba9984b5c0e4d9c205e640c5ad9710154affc0559cc026c243b7
+          build_case old 90d43efdd602af82c94d75d0391cb764cdc61f0d1e7a81a7f98dd6aa64f59099
+      - name: CPV-2 Standard with reversed order
+        run: |
+          set -euo pipefail
+          new/build/benchmark_tests new1.json
+          old/build/benchmark_tests old1.json
+          old/build/benchmark_tests old2.json
+          new/build/benchmark_tests new2.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpv2-apple-reversed
+          path: |
+            new*.json
+            old*.json
+          if-no-files-found: error
