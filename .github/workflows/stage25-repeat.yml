@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   repeat:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - name: Build the two benchmark binaries
