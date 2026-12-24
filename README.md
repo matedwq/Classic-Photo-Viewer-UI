@@ -1,16 +1,24 @@
-# Classic Photo Viewer UI 0.9.5
+# Classic Photo Viewer UI 0.9.8
 
-Native C++23 photo viewer by **matedwq**. [Download 0.9.5 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.9.5) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/ROADMAP_AFTER_0.7.7.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/STAGE_23.md)
+Native C++23 photo viewer by **matedwq**. [Download 0.9.8 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/0.9.8) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/ROADMAP_AFTER_0.7.7.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/STAGE_24.md)
 
 | System and architecture | Download | Integration |
 | --- | --- | --- |
-| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.5/ClassicPhotoViewerSetup.exe) | Optional Explorer thumbnails |
-| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.5/ClassicPhotoViewerSetup-arm64.exe) | Optional Explorer thumbnails |
-| macOS 15+ on Apple silicon (arm64) | [Installer · macOS arm64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.5/ClassicPhotoViewer-0.9.5-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.8/ClassicPhotoViewerSetup.exe) | Optional Explorer thumbnails |
+| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.8/ClassicPhotoViewerSetup-arm64.exe) | Optional Explorer thumbnails |
+| macOS 15+ on Apple silicon (arm64) | [Installer · macOS arm64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/0.9.8/ClassicPhotoViewer-0.9.8-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 Choose the installer for your OS architecture. Stable downloads include one installer and one source package for each target. Windows keeps the setup filenames expected by the built-in updater. Explorer thumbnails remain an optional setup component. Existing installations keep their component choices during updates.
 
 The macOS installer places ClassicPhotoViewer.app and its Quick Look extension in /Applications. The package is unsigned. The app has an ad hoc signature without Apple notarization. Gatekeeper may block installation and Finder integration depends on macOS policy. The Windows setup, registry, Explorer, updater and dialog descriptions in the manual apply to Windows.
+
+## Changes in 0.9.8
+
+* More accurate PDF and PDF-compatible AI page geometry and composite glyphs. Bounded overviews for oversized PDF and XPS pages with region rendering on zoom. Parallel transfers for large DjVu scans.
+* Two-channel high-precision textures in DDS and KTX, plus exact linear and sigmoid DICOM window functions for visual inspection.
+* New MIFF, CALS Type 1 and QuickTime still image readers and thumbnails. Improvements to Photo CD and FlashPix.
+* Page Up and Page Down switch between indexed MPO pictures, side-by-side JPS/PNS views and two seam positions on tagged 2:1 equirectangular JPEG panoramas. Live Photos and Motion Photos display the still only.
+* Faster paths for JPEG, BMP and WebP, optimised PNG filtering on ARM64 and positional thumbnail reads on macOS. See the [paired measurements and format limits](docs/STAGE_24.md).
 
 ## Changes in 0.9.5
 
@@ -1074,7 +1082,7 @@ one is available.
 Thumbnail associations cover the supported families and aliases: `.bmp`,
 `.jpg`, `.jpeg`, `.jif`, `.jfi`, `.mpo`, `.png`, `.apng`, `.gif`, `.webp`, `.tif`, `.tiff`, `.btf`,
 `.tf8`, `.bigtiff`, `.heic`, `.heif`, `.hif`, `.avif`, `.avifs`, `.jxl`, `.dng`, `.cr2`, `.cr3`, `.nef`, `.nrw`, `.arw`,
-`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.srf`, `.x3f`, `.svg`, `.svgz`, `.wmf`, `.emf`, `.wmz`, `.emz`, `.cgm`, `.ani`, `.mng`, `.jng`, `.lottie`, `.tgs`, `.psd`, `.psb`, `.afdesign`, `.afpub`, `.procreate`, `.sai2`, `.exr`, `.aces`, `.hdr`, `.rgbe`, `.xyze`, `.tga`, `.dpx`, `.cin`, `.dds`, `.ktx`, `.ktx2`, `.astc`, `.pvr`, `.pkm`, `.vtf`, `.blp`, `.wal`, `.wad` and `.basis`. An extension association does
+`.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.srf`, `.x3f`, `.svg`, `.svgz`, `.wmf`, `.emf`, `.wmz`, `.emz`, `.cgm`, `.ani`, `.mng`, `.jng`, `.lottie`, `.tgs`, `.psd`, `.psb`, `.afdesign`, `.afpub`, `.procreate`, `.sai2`, `.miff`, `.cal`, `.cals`, `.qti`, `.qtif`, `.jps`, `.pns`, `.exr`, `.aces`, `.hdr`, `.rgbe`, `.xyze`, `.tga`, `.dpx`, `.cin`, `.dds`, `.ktx`, `.ktx2`, `.astc`, `.pvr`, `.pkm`, `.vtf`, `.blp`, `.wal`, `.wad` and `.basis`. An extension association does
 not widen the decoder's supported profiles or permit malformed files.
 
 ### Thumbnail admission limits
@@ -1216,7 +1224,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 This build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 23 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage23/0.9.5) retains the test suites, independent-oracle provenance,
+The [stage 24 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage24/0.9.8) retains the test suites, independent-oracle provenance,
 reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.

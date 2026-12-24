@@ -31,9 +31,9 @@ unsigned le(B b, size_t i, unsigned n) {
         v = (v << 8) | p[--n];
     return v;
 }
-static unsigned be(B b, size_t i) {
+static unsigned be(B b, size_t i, unsigned width=4) {
     unsigned v = 0;
-    for (auto c : slice(b, i, 4))
+    for (auto c : slice(b, i, width))
         v = (v << 8) | c;
     return v;
 }
@@ -420,6 +420,7 @@ static Scene mng(B b, bool single) {
 }
 } // namespace cpv::scene
 #include "mj2.inc"
+#include "photo_views.inc"
 namespace cpv {
 bool scene_signature(SceneBytes b) noexcept {
     if (b.size() < 8)

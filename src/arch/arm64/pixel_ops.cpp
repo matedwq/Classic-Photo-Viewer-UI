@@ -1,3 +1,4 @@
+#include <array>
 #include "neon.hpp"
 #include "pixel_scalar.hpp"
 #include "decode_policy.hpp"
@@ -51,15 +52,24 @@ namespace {
 template<int Step>
 std::size_t sub(const std::uint8_t* src,std::uint8_t* dst,std::size_t n){
     const auto zero=vdupq_n_u8(0);
+    // Form each block's prefix independently. Only the final add and
+    // table lookup depend on the preceding block (even for RGB triples).
+    static constexpr auto repeat=[]{
+        std::array<std::uint8_t,16> index{};
+        for(int i=0;i<16;++i)index[i]=16-Step+i%Step;
+        return index;
+    }();
+    const auto lanes=vld1q_u8(repeat.data());
     auto carry=zero;
     std::size_t x=0;
     for(;x+16<=n;x+=16){
-        auto a=vaddq_u8(vld1q_u8(src+x),carry);
+        auto a=vld1q_u8(src+x);
         a=vaddq_u8(a,vextq_u8(zero,a,16-Step));
         if constexpr(Step*2<16)a=vaddq_u8(a,vextq_u8(zero,a,16-2*Step));
         if constexpr(Step*4<16)a=vaddq_u8(a,vextq_u8(zero,a,16-4*Step));
         if constexpr(Step*8<16)a=vaddq_u8(a,vextq_u8(zero,a,16-8*Step));
-        carry=vextq_u8(a,zero,16-Step);
+        a=vaddq_u8(a,carry);
+        carry=vqtbl1q_u8(a,lanes);
         vst1q_u8(dst+x,a);
     }
     return x;

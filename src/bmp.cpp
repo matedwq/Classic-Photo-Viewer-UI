@@ -1,4 +1,7 @@
 #include "bmp.hpp"
+#ifdef CPV_PIXEL_OPS
+#include "raw_parallel.hpp"
+#endif
 #include "pixel_ops.hpp"
 #include "jpeg.hpp"
 #include "png.hpp"
@@ -176,6 +179,17 @@ static Image read_bmp(std::span<const std::uint8_t> b,bool* recovery) {
             if(!n&&(((length*depth+7)/8)&1))get();
         }
     }
+#ifdef CPV_PIXEL_OPS
+    if(depth==24&&!fields&&std::uint64_t(w)*h>=1500000){
+        raw::rows(h,w,[&](unsigned first,unsigned end){
+            for(auto y=first;y<end;++y){
+                auto row=offset+std::size_t(stride)*(top?y:h-1-y);
+                pixel_ops::expand24(b.data()+row,out.pixels.data()+std::size_t(y)*w*4,w,false);
+            }
+        });
+        return out;
+    }
+#endif
     for(unsigned y=0;y<h;++y){
         const auto row=offset+static_cast<std::size_t>(stride*(top?y:h-1-y));
         auto* dst=out.pixels.data()+std::size_t(y)*w*4;

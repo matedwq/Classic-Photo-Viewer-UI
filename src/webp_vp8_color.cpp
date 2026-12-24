@@ -1,4 +1,5 @@
 #include "webp_vp8.hpp"
+#include "raw_parallel.hpp"
 #include <algorithm>
 #include <stdexcept>
 namespace cpv {
@@ -31,7 +32,8 @@ Image vp8_to_bgra(const Vp8Yuv& p){
         throw std::runtime_error("VP8 color raster budget");
     check(p.y,w,h);check(p.u,(w+1)/2,(h+1)/2);check(p.v,(w+1)/2,(h+1)/2);
     Image result{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
-    for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+    raw::rows(h,w,[&](unsigned first,unsigned last){
+      for(unsigned y=first;y<last;++y)for(unsigned x=0;x<w;++x){
         const int l=scaled(p.y.pixels[std::size_t(y)*p.y.stride+x],19077);
         const int u=chroma(p.u,x,y),v=chroma(p.v,x,y);
         // Fixed-point limited-range BT.601 conversion with per-product
@@ -41,7 +43,8 @@ Image vp8_to_bgra(const Vp8Yuv& p){
         dst[1]=channel(l-scaled(u,6419)-scaled(v,13320)+8708);
         dst[2]=channel(l+scaled(v,26149)-14234);
         dst[3]=255;
-    }
+      }
+    });
     return result;
 }
 Image decode_vp8(std::span<const std::uint8_t> payload){

@@ -58,7 +58,7 @@ enum Format : U {
     RGB9,
     RGB10,
     F11,
-    S8
+    S8, RG16, RG16F, RG32F
 };
 byte clamp8(int n) { return byte(std::clamp(n, 0, 255)); }
 byte srgb(float x) {
@@ -209,7 +209,7 @@ struct Codec {
     U bytes() const {
         if (type >= RGBA) {
             constexpr U sizes[] = {4, 4, 3, 3, 4,  4, 4, 4, 1, 2, 2,  1, 2, 2, 2,
-                                   2, 2, 2, 8, 16, 2, 4, 2, 8, 6, 12, 4, 4, 4, 1};
+                                   2, 2, 2, 8, 16, 2, 4, 2, 8, 6, 12, 4, 4, 4, 1, 4, 4, 8};
             check(type - RGBA < std::size(sizes));
             return sizes[type - RGBA];
         }
@@ -296,6 +296,12 @@ P raw(B b, U t) {
     }
     case U16:
         return {b[1], b[1], b[1], 255};
+    case RG16:
+        return {0,byte((le(b,2,2)+128)/257),byte((le(b,0,2)+128)/257),255};
+    case RG16F:
+        return {0,halfCode(le(b,2,2)),halfCode(le(b,0,2)),255};
+    case RG32F:
+        return {0,srgb(std::bit_cast<float>(le(b,4))),srgb(std::bit_cast<float>(le(b,0))),255};
     case U16x4:
         return {b[5], b[3], b[1], b[7]};
     case RGB9: {
@@ -451,6 +457,9 @@ Codec vk(U t) {
         return {RGB10};
     case 70:
         return {U16};
+    case 77: return {RG16};
+    case 83: return {RG16F};
+    case 103: return {RG32F};
     case 76:
         return {H16};
     case 90:
@@ -547,9 +556,10 @@ Codec gl(U t, U layout, U pixel) {
     if (pixel == 0x8034)
         return {R5551};
     if (pixel == 0x140b)
-        return {layout == 6408 ? F16 : layout == 6407 ? RGB16F : H16};
+        return {layout == 33319 ? RG16F : layout == 6408 ? F16 : layout == 6407 ? RGB16F : H16};
     if (pixel == 0x1406)
-        return {layout == 6408 ? F32 : layout == 6407 ? RGB32F : H32};
+        return {layout == 33319 ? RG32F : layout == 6408 ? F32 : layout == 6407 ? RGB32F : H32};
+    if (pixel == 0x1403 && layout == 33319)return {RG16};
     if (pixel == 0x1403 && layout == 6403)
         return {U16};
     if (!pixel) {

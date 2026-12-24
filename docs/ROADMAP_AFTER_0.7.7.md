@@ -10,6 +10,7 @@ Every stable milestone ships the same version for **Windows x64 (AMD64)**, **Win
 * [Stage 21 · 0.8.9](STAGE_21.md) covers color, gain maps, HDR output and thumbnail processing.
 * [Stage 22 · 0.9.2](STAGE_22.md) covers motion, vector graphics and legacy image formats.
 * [Stage 23 · 0.9.5](STAGE_23.md) covers professional graphics and animation performance.
+* [Stage 24 · 0.9.8](STAGE_24.md) covers specialist formats and photo performance.
 
 
 ## Architecture and release rules
