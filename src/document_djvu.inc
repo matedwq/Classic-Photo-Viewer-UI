@@ -399,10 +399,12 @@ static Image render(const Layer &l, U edge) {
         U w = (l.w + scale - 1) / scale, h = (l.h + scale - 1) / scale;
         Plane src(paper, w, h);
         Image im{w, h, Bytes(size_t(w) * h * 4, 255)};
-        for (U y = 0; y < h; y++)
-            for (U x = 0; x < w; x++)
-                for (U c = 0; c < 3; c++)
-                    im.pixels[(size_t(y) * w + x) * 4 + c] = uint8_t(src.at(x, y, c));
+        raw::rows(h,w,[&](U first,U end){
+            for(U y=first;y<end;++y)
+                for (U x = 0; x < w; x++)
+                    for (U c = 0; c < 3; c++)
+                        im.pixels[(size_t(y) * w + x) * 4 + c] = uint8_t(src.at(x, y, c));
+        });
         return im;
     }
     size_t work = 96u << 20;
@@ -442,12 +444,14 @@ static Image render(const Layer &l, U edge) {
     U w = (l.w + scale - 1) / scale, h = (l.h + scale - 1) / scale;
     Image im{w, h, Bytes(size_t(w) * h * 4, 255)};
     if (palette.colors.empty() && !paper.width && !ink.width && scale == 1) {
-        for (U y = 0; y < h; y++) {
+        raw::rows(h,w,[&](U first,U end){
+        for (U y = first; y < end; y++) {
             auto row = target.mask.data() + size_t(h - 1 - y) * w;
             auto dst = im.pixels.data() + size_t(y) * w * 4;
             for (U x = 0; x < w; ++x)
                 dst[4 * x] = dst[4 * x + 1] = dst[4 * x + 2] = uint8_t(row[x] - 1);
         }
+        });
         return im;
     }
     // Sum a monochrome text mask in scan order. Only one row of

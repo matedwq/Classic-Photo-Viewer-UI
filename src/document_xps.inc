@@ -185,12 +185,15 @@ static S localTag(S t) {
     if (auto i=name.find(':');i!=S::npos) t.remove_prefix(i+1);
     return t;
 }
-static ExtraImageInfo fixedInfo(S xml) {
+static ExtraImageInfo fixedInfo(S xml,double* scale=nullptr) {
     while (true) {
         S t = localTag(element(xml));
         check(!t.empty());
         if (t.starts_with("FixedPage") && t.size() > 9 && space(t[9])) {
-            auto w = roundSize(num(field(t, "Width"))), h = roundSize(num(field(t, "Height")));
+            double x=num(field(t,"Width")),y=num(field(t,"Height"));
+            double k=overviewScale(x,y,1);
+            if(scale)*scale=k;
+            auto w=roundSize(x*k),h=roundSize(y*k);
             dimensions(w, h);
             return {t.find("openxps") != S::npos ? "OXPS" : "XPS", w, h};
         }
@@ -263,7 +266,8 @@ static Scene xps(std::shared_ptr<Zip> a) {
         if (i)
             other = pageXml(name);
         S xml = i ? other : first;
-        auto info = fixedInfo(xml);
+        double scale=1;
+        auto info = fixedInfo(xml,&scale);
         Page out(info.width, info.height, edge, detailed);
         std::vector<std::pair<Matrix, U>> stack;
         std::map<Str, std::shared_ptr<OutlineFont>> fonts;
@@ -291,7 +295,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
             for (U j = 0; j < count; j++)
                 out.add("</g>");
         };
-        Matrix m;
+        Matrix m{scale,0,0,scale,0,0};
         size_t budget = 64u << 20;
         std::map<Str,std::pair<Str,Str>> brushes;
         std::map<Str,U> images;

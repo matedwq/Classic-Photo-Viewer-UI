@@ -35,8 +35,11 @@ class ScenePlayback {
     std::uint64_t loops_{};
     bool done_{};
     void open_first_page();
+    ScenePlayback()=default;
 
   public:
+    static std::unique_ptr<ScenePlayback> photo_views(std::vector<std::uint8_t>&,
+        const Image&,std::string_view suffix,std::string_view& description);
     explicit ScenePlayback(SceneBytes);
     explicit ScenePlayback(std::vector<std::uint8_t>&&);
     unsigned pages() const noexcept { return scene_.pages; }

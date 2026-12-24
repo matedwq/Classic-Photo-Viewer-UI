@@ -16,42 +16,63 @@
 #include "thumbnail_decode.hpp"
 #include <filesystem>
 #include <fstream>
+#include <cerrno>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace cpv::mac {
 namespace fs=std::filesystem;
 using Bytes=std::vector<std::uint8_t>;
-inline Bytes read_file(const fs::path& path){
-    if(!fs::is_regular_file(path))throw std::runtime_error("Expected a local file");
-    const auto n=fs::file_size(path);
-    if(!n||n>256ull*1024*1024)throw std::runtime_error("File outside the viewer input limit");
-    Bytes data(n);
-    std::ifstream input(path,std::ios::binary);
-    if(!input.read(reinterpret_cast<char*>(data.data()),n)||input.peek()!=EOF)
-        throw std::runtime_error("File changed or unavailable");
-    return data;
-}
+// Seekable local file, one descriptor and a logical cursor. Keep the
+// validated snapshot in owned memory so truncation cannot fault a mapping.
 class Stream final: public ThumbnailInputStream {
-    std::ifstream input;
-    std::uint64_t size;
+    int fd;
+    std::uint64_t size=0,pos=0;
 public:
-    explicit Stream(const fs::path& file):input(file,std::ios::binary),size(fs::file_size(file)){
-        if(!input)throw std::runtime_error("Thumbnail input unavailable");
+    explicit Stream(const fs::path& file):fd(::open(file.c_str(),O_RDONLY|O_NONBLOCK|O_CLOEXEC)){
+        struct stat info{};
+        if(fd<0||::fstat(fd,&info)||!S_ISREG(info.st_mode)||info.st_size<0){
+            if(fd>=0)::close(fd);
+            throw std::runtime_error("Expected a local file");
+        }
+        size=std::uint64_t(info.st_size);
     }
+    Stream(const Stream&)=delete;
+    Stream& operator=(const Stream&)=delete;
+    ~Stream() override{::close(fd);}
     bool length(std::uint64_t& n)override{n=size;return true;}
     bool seek(std::uint64_t offset)override{
         if(offset>size)return false;
-        input.clear();return bool(input.seekg(offset));
+        pos=offset;return true;
     }
-    void rewind()override{if(!seek(0))throw std::runtime_error("Cannot rewind");}
+    void rewind()override{pos=0;}
     ThumbnailReadResult read(std::span<std::uint8_t> dst)override{
-        input.read(reinterpret_cast<char*>(dst.data()),dst.size());
-        if(input.bad())throw std::runtime_error("Thumbnail read failed");
-        return {std::size_t(input.gcount()),input.eof()};
+        ssize_t n;
+        do{n=::pread(fd,dst.data(),dst.size(),off_t(pos));}while(n<0&&errno==EINTR);
+        if(n<0)throw std::runtime_error("Image read failed");
+        pos+=std::size_t(n);
+        return {std::size_t(n),n==0};
     }
 };
+inline Bytes read_file(const fs::path& path){
+    Stream stream(path);
+    std::uint64_t length=0;
+    stream.length(length);
+    if(!length||length>256ull*1024*1024)throw std::runtime_error("File outside the viewer input limit");
+    Bytes data(length);
+    std::span<std::uint8_t> tail(data);
+    while(!tail.empty()){
+        auto part=stream.read(tail);
+        if(!part.bytes)throw std::runtime_error("Short image read");
+        tail=tail.subspan(part.bytes);
+    }
+    std::uint8_t extra;
+    if(stream.read({&extra,1}).bytes)throw std::runtime_error("File changed");
+    return data;
+}
 inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
     static ThumbnailAdmission admission;
-    if(!fs::is_regular_file(file))throw std::runtime_error("Invalid thumbnail request");
     Stream stream(file);
     ThumbnailLimits limits;
     limits.large_flat_stream=true;
@@ -113,6 +134,7 @@ struct FileRaster {
 struct Media {
     fs::path path;
     Image still;
+    std::string_view photoType;
     std::vector<float> linear;
     std::unique_ptr<ViewerPlayback> animation;
     std::unique_ptr<ScenePlayback> book;
@@ -224,6 +246,10 @@ struct Media {
             still=decode_for_viewer(data,camera,&base,&partial);
             preview=camera||base;
             savedComposite=saved_photoshop_composite(data);
+        }
+        if(!animation&&!book&&!partial&&!preview&&!data.empty()){
+            book=ScenePlayback::photo_views(data,still,path.extension().string(),photoType);
+            if(book)pages=book->pages();
         }
         if(!frame().width||!frame().height)throw std::runtime_error("No image");
     }

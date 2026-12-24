@@ -93,6 +93,7 @@ struct Plane {
     Kind kind = Kind::uint;
     bool bgr = false, big = false, flip = false, mirror = false, planar = false, invert = false, ybr = false,
          complex = false;
+    bool sigmoid=false;
     double gain = 1, bias = 0, lo = nanValue, hi = nanValue, blank = nanValue;
     size_t bytesPerPlane() const { return size_t(w) * h * channels * bytes; }
     void validate() const {
@@ -189,6 +190,7 @@ Image render(const Plane &p, B data, U edge) {
     check(std::isfinite(max - min) && max >= min);
     auto level = [&](double v) {
         double t = max == min ? double(max > 0) : (v - min) / (max - min);
+        if(p.sigmoid)t=1./(1.+std::exp(4.*(.5-t)));
         return byte(255 * (p.invert ? 1 - t : t));
     };
     // A small lookup table eliminates rescale, window and signed conversion

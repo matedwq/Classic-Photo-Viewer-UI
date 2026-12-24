@@ -1,4 +1,9 @@
 #include "pixel_ops.hpp"
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)
+#include <arm_acle.h>
+#include <cstring>
+#include "decode_policy.hpp"
+#endif
 #include "png.hpp"
 #include "professional.hpp"
 #ifdef CPV_PIXEL_OPS
@@ -20,6 +25,21 @@ std::uint32_t be32(View b,std::size_t p){
 }
 }
 std::uint32_t image_crc32(View b) noexcept{
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)
+    // Apple silicon has the IEEE CRC instructions (not Castagnoli).
+    // memcpy permits arbitrary chunk alignment without aliasing violations.
+    if(!decode_policy.scalar){
+        std::uint32_t state=~0u;
+        while(b.size()>=8){
+            std::uint64_t word;
+            std::memcpy(&word,b.data(),8);
+            state=__crc32d(state,word);
+            b=b.subspan(8);
+        }
+        for(auto v:b)state=__crc32b(state,v);
+        return ~state;
+    }
+#endif
     // Eight independent lookups per block remove the serial byte dependency.
     static constexpr auto t=[]{
         std::array<std::array<std::uint32_t,256>,8> a{};
@@ -45,7 +65,8 @@ std::uint32_t image_crc32(View b) noexcept{
 namespace {
 unsigned paeth(int a,int b,int c){
     const int p=a+b-c,pa=std::abs(p-a),pb=std::abs(p-b),pc=std::abs(p-c);
-    return static_cast<unsigned>(pa<=pb&&pa<=pc?a:pb<=pc?b:c);
+    const bool preferLeft=pa<=pb;
+    return unsigned(std::min(pa,pb)<=pc?(preferLeft?a:b):c);
 }
 }
 bool has_png_signature(View b) noexcept{

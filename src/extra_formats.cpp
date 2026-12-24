@@ -675,6 +675,9 @@ void dds(B b, Output &o) {
             check((le(b, 132) == 3 || le(b,132)==4 || !le(b, 132)) && (le(b, 144) & 7) != 2);
             if (dx==6) codec={texture::RGB32F};
             else if (dx==11) codec={texture::U16x4};
+            else if (dx==16) codec={texture::RG32F};
+            else if (dx==34) codec={texture::RG16F};
+            else if (dx==35) codec={texture::RG16};
             else if (dx==24) codec={texture::RGB10};
             else if (dx==26) codec={texture::F11};
             else if (dx==41) codec={texture::H32};

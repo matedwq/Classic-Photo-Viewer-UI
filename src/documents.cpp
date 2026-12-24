@@ -2,6 +2,7 @@
 // Bounded page readers. Bytes never become file names, commands or external URLs.
 // A document's page index is independent of animation time.
 #include "documents.hpp"
+#include "raw_parallel.hpp"
 #include "checksums.hpp"
 #include "document_zip.hpp"
 #include "image_decode.hpp"
@@ -55,6 +56,14 @@ static void dimensions(U w, U h) { check(w && h && w <= 65535 && h <= 65535 && u
 static void charge(size_t &left, size_t cost) {
     check(left >= cost);
     left -= cost;
+}
+// Bound the initial canvas of engineering drawings. Glyphs, paths and
+// image resources remain in the display list for visible-region zoom.
+static double overviewScale(double w,double h,double scale) {
+    check(w>0&&h>0&&w<=1e8&&h<=1e8);
+    if(w*scale<=65535&&h*scale<=65535&&
+       std::ceil(w*scale)*std::ceil(h*scale)<=32u*1024*1024)return scale;
+    return std::min(scale,4096./std::max(w,h));
 }
 static U roundSize(double v) {
     check(v > 0 && v <= 65535);

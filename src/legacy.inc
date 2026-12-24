@@ -405,6 +405,8 @@ void pcd(B b, Output &o, U index=0) {
         h = 128;
         offset = 4 * 2048;
     }
+    // All three Photo CD base levels store pairs of Y rows with one
+    // Cb and Cr row. Check the full extent before fetching the selected one.
     auto src = o.payload(b, offset, size_t(w) * h * 3 / 2);
     U outW = rotation & 1 ? h : w, outH = rotation & 1 ? w : h;
     o.im = {outW, outH, std::vector<byte>(size_t(w) * h * 4)};
@@ -412,13 +414,17 @@ void pcd(B b, Output &o, U index=0) {
     for (U y = 0; y < h; y++) {
         auto row = src.data() + (y / 2) * 3 * w;
         auto chroma = row + 2 * w;
-        for (U x = 0; x < w; x++) {
-            int l = row[(y & 1) * w + x] * 1390, cb = chroma[x / 2] - 156, cr = chroma[w / 2 + x / 2] - 137;
+        for (U pair=0;pair<w/2;++pair){
+          int cb=chroma[pair]-156,cr=chroma[w/2+pair]-137;
+          int blue=2271*cb,green=-441*cb-949*cr,red=1865*cr;
+          for(U x=2*pair;x<2*pair+2;++x){
+            int l=row[(y&1)*w+x]*1390;
             U i = rotation == 1   ? (w - 1 - x) * h + y
                   : rotation == 2 ? (h - 1 - y) * w + w - 1 - x
                   : rotation == 3 ? x * h + h - 1 - y
                                   : y * w + x;
-            o.put(i, {clip(l + 2271 * cb), clip(l - 441 * cb - 949 * cr), clip(l + 1865 * cr), 255});
+            o.put(i,{clip(l+blue),clip(l+green),clip(l+red),255});
+          }
         }
     }
 }
@@ -479,7 +485,9 @@ void page(B b, Output &o) {
 #include "bilevel.inc"
 #include "jbig2.inc"
 #include "legacy_scan.inc"
+#include "historical.inc"
 bool read(B b, Output &o) {
+    if(historical(b,o))return true;
     if (be(b,0)==0x5380f634) {softimage(b,o);return true;}
     if (is(b,"\033P") || (b[0]==144 && (b[1]==113 || (b[1]>=48 && b[1]<=59)))) {sixel(b,o);return true;}
     if (wavefront(b)) {rla(b,o);return true;}

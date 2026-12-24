@@ -149,6 +149,7 @@ Frame prepare(Media& m){
         f.refinable=true;
     }
     f.title=m.path.filename().string();
+    if(!m.photoType.empty())f.title+=" ["+std::string(m.photoType)+"]";
     if(m.pages>1)f.title+="   "+std::to_string(m.page+1)+" / "+std::to_string(m.pages);
     if(m.partial)f.title+=" [Partial]";
     if(m.preview&&!f.refinable)f.title+=" [Preview]";

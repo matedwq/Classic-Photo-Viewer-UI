@@ -130,6 +130,14 @@ struct OutlineFont {
                     t.c = scale();
                     t.d = scale();
                 }
+                // TrueType composite glyph placement uses the component
+                // matrix only when SCALED_COMPONENT_OFFSET is specified.
+                if(flags&0x0800){
+                    check(!(flags&0x1000));
+                    double x=t.e,y=t.f;
+                    t.e=t.a*x+t.c*y;t.f=t.b*x+t.d*y;
+                }
+                if(flags&4){t.e=std::round(t.e);t.f=std::round(t.f);}
                 outline(child, path, m * t, depth + 1);
             } while (flags & 32);
             return;

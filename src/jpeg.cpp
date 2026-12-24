@@ -147,13 +147,15 @@ struct Huffman {
     void prepareAc(){
         // Decode the Huffman code and the magnitude together if both fit.
         // Leave ZRL, invalid runs and longer entries on the checked reader.
-        fast.assign(1024,AcCode{});
-        for(unsigned n=1;n<=10;++n)for(unsigned j=0;j<count[n];++j){
+        // Combine more complete run/magnitude pairs without speculatively
+        // reading across a marker or accepting an oversized AC category.
+        fast.assign(4096,AcCode{});
+        for(unsigned n=1;n<=12;++n)for(unsigned j=0;j<count[n];++j){
             const unsigned symbol=symbols[offset[n]+j],bits=symbol&15;
-            if(n+bits>10||(!bits&&symbol))continue;
-            const unsigned base=(first[n]+j)<<(10-n);
-            for(unsigned i=0;i<(1u<<(10-n));++i){
-                int v=int(i>>(10-n-bits));
+            if(bits>10||n+bits>12||(!bits&&symbol))continue;
+            const unsigned base=(first[n]+j)<<(12-n);
+            for(unsigned i=0;i<(1u<<(12-n));++i){
+                int v=int(i>>(12-n-bits));
                 if(bits&&v<(1<<(bits-1)))v-=(1<<bits)-1;
                 fast[base+i]={Byte(n+bits),Byte(symbol>>4),std::int16_t(v)};
             }
@@ -410,7 +412,7 @@ struct Decoder {
                     unsigned remaining=32+b.left;
                     bool done=false;
                     do{
-                        const auto hit=table[(buffer>>(remaining-10))&1023];
+                        const auto hit=table[(buffer>>(remaining-12))&4095];
                         if(!hit.bits)break;
                         remaining-=hit.bits;
                         if(!hit.value){done=true;break;}
@@ -421,12 +423,12 @@ struct Decoder {
                             block[pos]=int(hit.value)*int(quant[p.q][pos]);
                         }
                         ++k;
-                    }while(remaining>=10&&k<64);
+                    }while(remaining>=12&&k<64);
                     const auto bytes=4-remaining/8;
                     b.left=remaining&7;
                     if(bytes){b.c.p+=bytes;b.value=next[bytes-1];}
                     if(done||k==64)break;
-                    if(remaining<10)continue;
+                    if(remaining<12)continue;
                 }
             }
 #endif

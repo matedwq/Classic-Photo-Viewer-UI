@@ -124,6 +124,7 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     p.big = m.b.big;
     S photo;
     B descriptors[3]{}, tables[3]{}, extended;
+    S voi;
     double window = 0, center = nanValue;
     U width = 0, high = UINT32_MAX, length = 0;
     while (true) {
@@ -182,6 +183,9 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
         case 259:
             p.kind = scalar() ? Kind::sint : Kind::uint;
             break;
+        case 0x1056:
+            voi = field(v);
+            break;
         case 0x1050:
             center = number<double>(field(v));
             break;
@@ -231,7 +235,13 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     } else if (p.channels == 1) {
         check(photo.empty() || photo == "MONOCHROME1" || photo == "MONOCHROME2" || compressed);
         p.invert = photo == "MONOCHROME1";
-        if (std::isfinite(center) && window >= 1) {
+        if(std::isfinite(center)&&window>0&&(voi=="LINEAR_EXACT"||voi=="SIGMOID")) {
+            // PS3.3 C.11.2. The exact and sigmoid functions have no
+            // half-sample displacement or width-minus-one correction.
+            p.lo=center-window/2;
+            p.hi=center+window/2;
+            p.sigmoid=voi=="SIGMOID";
+        } else if (std::isfinite(center) && window >= 1) {
             p.lo = center - window / 2;
             p.hi = center + window / 2 - 1;
             if (window == 1)

@@ -253,6 +253,9 @@ struct Sheet {
     double l = 0, b = 0, w = 612, h = 792;
     U turn = 0;
     bool missing{};
+    double units=1;
+    std::array<double,4> media{0,0,612,792},crop{};
+    bool hasMedia=false,hasCrop=false;
 };
 struct File {
     ReadAccess reader;
@@ -282,19 +285,30 @@ struct File {
         auto res = fieldOf(d, "/Resources");
         if (!res.empty())
             sheet.resources = get(res);
-        auto box = array(get(fieldOf(d, "/CropBox")));
-        if (box.empty())
-            box = array(get(fieldOf(d, "/MediaBox")));
-        auto p = values(box);
-        if (p.size() == 4) {
-            sheet.l = p[0];
-            sheet.b = p[1];
-            sheet.w = p[2] - p[0];
-            sheet.h = p[3] - p[1];
+        // A child's MediaBox must not discard an inherited CropBox.
+        // Keep the two rectangles independent until resolving this page.
+        auto inherit=[&](S key,auto& box,bool& present) {
+            auto v=values(array(get(fieldOf(d,key))));
+            if(v.size()!=4||v[0]==v[2]||v[1]==v[3])return;
+            box={std::min(v[0],v[2]),std::min(v[1],v[3]),std::max(v[0],v[2]),std::max(v[1],v[3])};
+            present=true;
+        };
+        inherit("/MediaBox",sheet.media,sheet.hasMedia);
+        inherit("/CropBox",sheet.crop,sheet.hasCrop);
+        auto box=sheet.hasCrop?sheet.crop:sheet.media;
+        if(sheet.hasCrop&&sheet.hasMedia) {
+            for(U i:{0u,1u}){
+                box[i]=std::max(box[i],sheet.media[i]);
+                box[i+2]=std::min(box[i+2],sheet.media[i+2]);
+            }
+            if(box[0]>=box[2]||box[1]>=box[3])box=sheet.media;
         }
-        auto rot = fieldOf(d, "/Rotate");
+        sheet.l=box[0];sheet.b=box[1];sheet.w=box[2]-box[0];sheet.h=box[3]-box[1];
+        auto units=num(get(fieldOf(d,"/UserUnit")),1);
+        sheet.units=units>0&&units<=75000?units:1;
+        auto rot = get(fieldOf(d, "/Rotate"));
         if (!rot.empty())
-            sheet.turn = U((int(num(rot)) / 90 % 4 + 4) % 4);
+            sheet.turn = U((int(std::fmod(num(rot),360.)) / 90 % 4 + 4) % 4);
         auto kids = array(get(fieldOf(d, "/Kids")));
         if (!kids.empty()) {
             while (true) {
@@ -1548,22 +1562,23 @@ void Paint::paint(S input, S resources, State st, U depth) {
     }
     closeClips(initialClips);
 }
+static double pageScale(const Sheet& s) {
+    return overviewScale(s.w,s.h,2*s.units);
+}
 static ExtraImageInfo geometry(S label, const Sheet &s) {
-    U w = roundSize(s.w * 2), h = roundSize(s.h * 2);
-    dimensions(w, h);
-    if (s.turn & 1)
-        std::swap(w, h);
-    return {label, w, h};
+    auto scale=pageScale(s);
+    U w=roundSize(s.w*scale), h=roundSize(s.h*scale);
+    dimensions(w,h);
+    if(s.turn&1)std::swap(w,h);
+    return {label,w,h};
 }
 static State initial(const Sheet &s) {
     State st;
-    st.m = {2, 0, 0, -2, -2 * s.l, 2 * (s.b + s.h)};
-    if (s.turn == 1)
-        st.m = Matrix{0, 1, -1, 0, s.h * 2, 0} * st.m;
-    if (s.turn == 2)
-        st.m = Matrix{-1, 0, 0, -1, s.w * 2, s.h * 2} * st.m;
-    if (s.turn == 3)
-        st.m = Matrix{0, -1, 1, 0, 0, s.w * 2} * st.m;
+    auto k=pageScale(s);
+    st.m = {k,0,0,-k,-k*s.l,k*(s.b+s.h)};
+    if(s.turn==1)st.m=Matrix{0,1,-1,0,s.h*k,0}*st.m;
+    if(s.turn==2)st.m=Matrix{-1,0,0,-1,s.w*k,s.h*k}*st.m;
+    if(s.turn==3)st.m=Matrix{0,-1,1,0,0,s.w*k}*st.m;
     return st;
 }
 // Only normal appearance streams from this PDF. Ignore actions, scripts,

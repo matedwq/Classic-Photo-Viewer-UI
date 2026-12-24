@@ -192,14 +192,16 @@ struct FlashPix {
                 }
                 check(be(tileBytes,at+5,2)==th && be(tileBytes,at+7,2)==tw);
                 tile = decode_jpeg(jpeg);
-                check(tile.width == tw && tile.height == th);
+                // Some encoders trim the final JPEG at the right/bottom edge.
+                check((tile.width==tw||tile.width==std::min(tw,w-ox))&&
+                      (tile.height==th||tile.height==std::min(th,h-oy)));
             } else {
                 check(type==1 || (type==0 && tileBytes.size()==size_t(tw)*th*c));
             }
             if (type==2) {
                 for (U y=0;y<std::min(th,h-oy);y++)
                     std::memcpy(o.im.pixels.data()+4*(size_t(oy+y)*w+ox),
-                                tile.pixels.data()+size_t(y)*tw*4,4*std::min(tw,w-ox));
+                                tile.pixels.data()+size_t(y)*tile.width*4,4*std::min(tw,w-ox));
                 continue;
             }
             for (U y = 0; y < std::min(th, h - oy); y++)
