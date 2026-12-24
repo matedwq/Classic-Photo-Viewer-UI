@@ -25,7 +25,7 @@ void WebpPlayback::show(std::size_t index){
     auto frame=f;
     if(!animation_.source)throw std::runtime_error("WebP missing source");
     frame.image=upcoming_.valid()?upcoming_.get():decode_webp_frame(*animation_.source,animation_.ranges.at(index));
-    canvas_.show(frame);
+    canvas_.show(std::move(frame));
     // Only predecode the next independent rectangle. Never dispatch canvas
     // updates or borrow this object's storage across a move or a window close.
     auto next=index+1;

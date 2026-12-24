@@ -29,7 +29,9 @@ struct Flic {
         h = le(b, 10, 2);
         dimensions(w, h);
         depth = le(b, 12, 2);
-        require(depth == 0 || depth == 8);
+        require(depth==0||depth==8||depth==15||depth==16||depth==24);
+        bytesPerPixel=(depth+7)/8;
+        if(!bytesPerPixel)bytesPerPixel=1;
         unsigned count = le(b, 6, 2), speed = le(b, 16, b[4] == 17 ? 2 : 4);
         if (!speed)
             speed = b[4] == 17 ? 5 : 70;
@@ -55,6 +57,48 @@ struct Flic {
             times.push_back(delay);
         }
     }
+    unsigned bytesPerPixel=1;
+    void packed(Packet data,unsigned op){
+        const unsigned stride=w*bytesPerPixel;
+        if(op==16||op==26){
+            // DTA_COPY may pad odd-width scanlines to a word or DWORD.
+            auto pitch=data.bytes.size()/h;
+            if(pitch<stride||pitch>stride+3)throw std::runtime_error("FLIC row size");
+            for(unsigned y=0;y<h;++y)
+                std::copy_n(data.bytes.data()+y*pitch,stride,pixels.data()+y*stride);
+            return;
+        }
+        require(op==15||op==25||op==27);
+        const bool delta=op==27;
+        const unsigned unit=op==15?1:bytesPerPixel;
+        unsigned y=0,rows=delta?data.get(2):h;
+        while(rows--){
+            unsigned packets=0;
+            if(delta){
+                packets=data.get(2);
+                while(packets&0x8000){
+                    y+=65536-packets;
+                    require(y<h);
+                    packets=data.get(2);
+                }
+            }else data.get();
+            require(y<h);
+            unsigned x=0;
+            for(unsigned j=0;delta?j<packets:x<stride;++j){
+                if(delta)x+=data.get()*unit;
+                int n=int(int8_t(data.get()));
+                unsigned count=unsigned(std::abs(n))*unit;
+                require(n&&x<=stride&&count<=stride-x);
+                auto* dst=pixels.data()+size_t(y)*stride+x;
+                if(delta?n<0:n>0){
+                    for(unsigned k=0;k<unit;++k)dst[k]=uint8_t(data.get());
+                    for(unsigned k=unit;k<count;++k)dst[k]=dst[k-unit];
+                }else for(unsigned k=0;k<count;++k)dst[k]=uint8_t(data.get());
+                x+=count;
+            }
+            ++y;
+        }
+    }
     void apply(B block) {
         auto parts = le(block, 6, 2);
         size_t off = 16;
@@ -63,6 +107,10 @@ struct Flic {
             require(length >= 6);
             Packet data{slice(block, off + 6, length - 6)};
             off += length;
+            if(bytesPerPixel>1&&op!=13&&op!=18&&op!=0){
+                packed(data,op);
+                continue;
+            }
             if (op == 4 || op == 11) {
                 unsigned start = 0;
                 for (unsigned p = data.get(2); p; p--) {
@@ -134,7 +182,7 @@ struct Flic {
     Image draw(unsigned frame) {
         if (!index || index > frame + 1) {
             index = 0;
-            pixels.assign(size_t(w) * h, 0);
+            pixels.assign(size_t(w) * h * bytesPerPixel, 0);
             palette.fill({0, 0, 0, 255});
         }
         try {
@@ -146,9 +194,21 @@ struct Flic {
             index = 0;
             throw;
         }
-        Image result{w, h, V(pixels.size() * 4)};
-        for (size_t j = 0; j < pixels.size(); ++j)
-            std::memcpy(result.pixels.data() + 4 * j, palette[pixels[j]].data(), 4);
+        Image result{w,h,V(size_t(w)*h*4)};
+        auto* dst=result.pixels.data();
+        for(size_t j=0;j<pixels.size();j+=bytesPerPixel,dst+=4){
+            if(bytesPerPixel==1)std::memcpy(dst,palette[pixels[j]].data(),4);
+            else if(bytesPerPixel==3){
+                std::memcpy(dst,pixels.data()+j,3);dst[3]=255;
+            }else{
+                const unsigned v=pixels[j]|(unsigned(pixels[j+1])<<8);
+                auto five=[](unsigned q){q&=31;return uint8_t((q<<3)|(q>>2));};
+                dst[0]=five(v);
+                dst[1]=depth==15?five(v>>5):uint8_t(((v>>3)&252)|((v>>9)&3));
+                dst[2]=five(v>>(depth==15?10:11));
+                dst[3]=255;
+            }
+        }
         return result;
     }
 };
@@ -239,8 +299,14 @@ struct Amiga {
         for (unsigned y = 0; y < h; ++y)
             for (unsigned p = 0; p < bits + (mask == 1); p++) {
                 auto start = (size_t(p) * h + y) * stride;
+                if(!compression){
+                    require(data.bytes.size()>=stride);
+                    std::copy_n(data.bytes.data(),stride,out.data()+start);
+                    data.bytes=data.bytes.subspan(stride);
+                    continue;
+                }
                 for (unsigned x = 0; x < stride;) {
-                    int run = compression ? int8_t(data.get()) : 0;
+                    int run = int8_t(data.get());
                     if (run == -128)
                         continue;
                     unsigned n = unsigned(std::abs(run)) + 1;

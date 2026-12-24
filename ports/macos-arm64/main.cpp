@@ -28,11 +28,13 @@ enum Action:long {Open=1,Previous,Next,ZoomOut,ZoomIn,Fit,Actual,Left,Right,Full
     Properties,Checksums,Diagnostic,About,Run,Cancel,Export,Compare,Bench,Quit,Reveal,Copy};
 struct Frame{
     Picture image;
-    unsigned width{},height{},overviewEdge{},page{},pages{},delay{};
+    unsigned width{},height{},overviewEdge{},page{},pages{};
+    std::uint64_t delayNS{};
     bool animated{},refinable{},hdr{};
     std::string title;
 };
 struct State{
+    bool suspended{};
     id app{},window{},view{},delegate{},timer{},status{},context{};
     dispatch_queue_t worker=dispatch_queue_create("cpv.viewer",DISPATCH_QUEUE_SERIAL);
     dispatch_queue_t auxiliary=dispatch_queue_create("cpv.tools",DISPATCH_QUEUE_SERIAL);
@@ -69,7 +71,7 @@ void redraw(){send(ui().view,"setNeedsDisplay:",BOOL(true));}
 void schedule(){
     auto& s=ui();
     if(s.timer){send(s.timer,"invalidate");s.timer=nullptr;}
-    if(!s.media||s.busy)return;
+    if(!s.media||s.busy||s.suspended)return;
     auto due=Clock::time_point::max();
     if(s.front.animated&&s.playing&&!s.advancing)due=s.deadline;
     if(s.front.refinable&&!s.rendering)due=std::min(due,s.refine);
@@ -152,7 +154,7 @@ Frame prepare(Media& m){
     if(m.preview&&!f.refinable)f.title+=" [Preview]";
     if(m.animation){
         f.animated=!m.animation->finished();
-        f.delay=std::max(10u,m.animation->delay_ms());
+        f.delayNS=m.animation->presentation_ns();
         f.image=raster(im);
     }else{
         if(!m.linear.empty()){
@@ -169,7 +171,7 @@ void show(Frame next,bool reset){
     s.front=std::move(next);
     if(reset){s.zoom=0;s.pan={};s.turns=0;s.playing=true;}
     auto now=Clock::now();
-    auto duration=std::chrono::milliseconds(s.front.delay);
+    auto duration=std::chrono::nanoseconds(s.front.delayNS);
     s.deadline=reset?now+duration:std::max(now+1ms,s.deadline+duration);
     send(s.window,"setTitle:",string(s.front.title+" — Classic Photo Viewer UI"));
     status(std::to_string(s.front.width)+" × "+std::to_string(s.front.height)+(s.front.hdr?"    HDR":""));
@@ -261,7 +263,7 @@ void refine(){
 }
 void tick(id,SEL,id){
     auto& s=ui();s.timer=nullptr;
-    if(s.busy||!s.media)return;
+    if(s.busy||!s.media||s.suspended)return;
     if(!s.rendering&&Clock::now()>=s.refine)refine();
     if(!s.front.animated||!s.playing||s.advancing||Clock::now()<s.deadline){schedule();return;}
     s.advancing=true;
@@ -525,6 +527,15 @@ void menus(){
 BOOL receive_file(id,SEL,id,id path){
     open_file(utf8(path));return true;
 }
+void visibility(id,SEL,id){
+    auto& s=ui();
+    const bool hidden=send<BOOL>(s.window,"isMiniaturized")||
+                      !(send<unsigned long>(s.window,"occlusionState")&2ul);
+    if(hidden==s.suspended)return;
+    s.suspended=hidden;
+    if(!hidden)s.deadline=Clock::now()+std::chrono::nanoseconds(s.front.delayNS);
+    schedule();
+}
 void resize(id,SEL,id){
     auto& s=ui();
     if(s.status){
@@ -551,6 +562,7 @@ void build(){
     method(cls,"applicationShouldTerminateAfterLastWindowClosed:",close_last,"B@:@");
     method(cls,"perform:",perform,"v@:@");
     method(cls,"tick:",tick,"v@:@");
+    method(cls,"windowDidChangeOcclusionState:",visibility,"v@:@");
     method(cls,"windowDidResize:",resize,"v@:@");
     method(cls,"windowDidChangeBackingProperties:",resize,"v@:@");
     objc_registerClassPair(cls);

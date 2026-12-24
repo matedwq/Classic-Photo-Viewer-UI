@@ -304,9 +304,13 @@ void read(B file, Output &o) {
             }
             if (channels == 1)
                 values[1] = values[2] = values[0];
-            if (checksum)
-                for (U c = 0; c < channels; ++c)
+            // The first plane is already in checksum order. In grayscale
+            // this eliminates the entire second pass.
+            if (checksum){
+                feed(byte(values[0]));
+                for (U c = 1; c < channels; ++c)
                     planes[c][i] = int16_t(values[c]);
+            }
             *dst++ = byte(values[2]);
             *dst++ = byte(values[1]);
             *dst++ = byte(values[0]);
@@ -315,7 +319,7 @@ void read(B file, Output &o) {
         rows.finish(y);
     }
     if (checksum) {
-        for (U c = 0; c < channels; c++)
+        for (U c = 1; c < channels; c++)
             for (size_t i = 0; i < size_t(w) * h; i++) {
                 feed(byte(planes[c][i]));
                 if (c == 1 || c == 2)

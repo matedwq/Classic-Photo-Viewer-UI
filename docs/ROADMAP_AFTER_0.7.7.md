@@ -8,6 +8,7 @@ Every stable milestone ships the same version for **Windows x64 (AMD64)**, **Win
 * [Stage 19 · 0.8.3](STAGE_19.md) records web and mobile image coverage, measured performance and remaining profile limits. Open items include HEVC motion, complex JPEG XL combinations and JPEG XT HDR residuals.
 * [Stage 20 · 0.8.6](STAGE_20.md) records camera profiles, sensor and thumbnail comparisons, and native benchmarks.
 * [Stage 21 · 0.8.9](STAGE_21.md) covers color, gain maps, HDR output and thumbnail processing.
+* [Stage 22 · 0.9.2](STAGE_22.md) covers motion, vector graphics and legacy image formats.
 
 
 ## Architecture and release rules

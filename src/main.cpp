@@ -1,4 +1,5 @@
 #include "viewer_playback.hpp"
+#include <chrono>
 #include "scene.hpp"
 #include "raster_detail.hpp"
 #include "scientific_pair.hpp"
@@ -202,6 +203,9 @@ UINT_PTR slideTimer=0;
 constexpr UINT slideIntervalMs=3000;
 UINT_PTR nextSlideTimer=100; // shared monotonically increasing timer IDs
 UINT_PTR animationTimer=0;
+using AnimationClock=std::chrono::steady_clock;
+std::chrono::time_point<AnimationClock,std::chrono::nanoseconds> animationDeadline{};
+bool animationSuspended=false;
 // The native animation codecs expose the same playback operations. Keep a single
 // timer/rotation lifecycle, without changing either codec's loop semantics.
 using cpv::ViewerPlayback;
@@ -467,7 +471,7 @@ void stopAnimationTimer(HWND hwnd) noexcept{
     animationTimer=0;
 }
 void clearAnimation(HWND hwnd) noexcept{
-    stopAnimationTimer(hwnd);animation.reset();animationTurns=0;
+    stopAnimationTimer(hwnd);animationSuspended=false;animation.reset();animationTurns=0;
 }
 cpv::Image oriented(const cpv::Image& source,unsigned turns){
     turns%=4;if(!turns)return source;
@@ -480,14 +484,32 @@ cpv::Image oriented(const cpv::Image& source,unsigned turns){
     }
     return out;
 }
+// Only one frame can be pending. Accumulate the intended presentation
+// times, including decode time, but never replay a backlog after a stall.
+void animationVisibility(HWND hwnd,bool minimized){
+    if(!animation||animation->finished())return;
+    if(minimized){
+        if(animationTimer){stopAnimationTimer(hwnd);animationSuspended=true;}
+    }else if(animationSuspended){
+        animationSuspended=false;
+        animationDeadline=AnimationClock::now()+std::chrono::nanoseconds(animation->presentation_ns());
+        animationTimer=newViewerTimer(hwnd,animation->delay_ms());
+    }
+}
 void advanceAnimation(HWND hwnd){
+    if(IsIconic(hwnd)){animationVisibility(hwnd,true);return;}
     stopAnimationTimer(hwnd);
     if(!animation)return;
     try{
         if(!animation->advance())return;
         auto next=oriented(animation->image(),animationTurns);
         resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);
-        animationTimer=newViewerTimer(hwnd,animation->delay_ms());
+        using namespace std::chrono;
+        const auto now=AnimationClock::now();
+        const auto target=animationDeadline+nanoseconds(animation->presentation_ns());
+        animationDeadline=target>now?target:now;
+        const auto wait=ceil<milliseconds>(animationDeadline-now).count();
+        animationTimer=newViewerTimer(hwnd,wait>10?UINT(wait):10u);
         invalidateView(hwnd);
     }catch(const std::exception&){
         // Retain last displayed pixels if allocation or composition fails.
@@ -867,6 +889,10 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
         if(pending&&!timer)throw std::runtime_error("Animation timer");
         // No state changes until decoding, title, first frame and timer succeed.
         clearAnimation(hwnd);animation=std::move(pending);animationTimer=timer;
+        if(animation){
+            animationDeadline=AnimationClock::now()+std::chrono::nanoseconds(animation->presentation_ns());
+            if(IsIconic(hwnd))animationVisibility(hwnd,true);
+        }
         openError=false;failedPath.clear();gifDetailsOnly=detailsOnly;
         if(detailsOnly)stopSlide(hwnd);
         resetAlphaDisplay();image=std::move(next);imageHasAlpha=transparent;current=std::move(absolutePath);currentSnapshot=nextSnapshot;
@@ -903,7 +929,7 @@ void choose(HWND hwnd) {
     const auto patterns=cpv::registered_patterns();
     std::wstring filter=L"Supported images ("+patterns+L")";filter.push_back(L'\0');
     filter+=patterns;filter.push_back(L'\0');
-    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg;*.jpe;*.jfif;*.jps;*.insp;*.thm)\0*.jpg;*.jpeg;*.jpe;*.jfif;*.jps;*.insp;*.thm\0PNG / APNG images (*.png;*.apng;*.pns)\0*.png;*.apng;*.pns\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG 2000 (*.jp2;*.j2k;*.jpc;*.j2c;*.jph;*.jhc)\0*.jp2;*.j2k;*.jpc;*.j2c;*.jph;*.jhc\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif;*.avis)\0*.avif;*.avis\0Digital Negative (*.dng)\0*.dng\0Camera RAW (*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.dcs;*.drf;*.fff;*.mos;*.iiq;*.gpr;*.mdc)\0*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.dcs;*.drf;*.fff;*.mos;*.iiq;*.gpr;*.mdc\0Layered images and sprites\0*.psd;*.psb;*.xcf;*.kra;*.ora;*.clip;*.pspimage;*.psp;*.aseprite;*.ase;*.afphoto;*.pdn;*.cpt;*.cdr\0OpenEXR / Radiance (*.exr;*.hdr;*.rgbe;*.xyze;*.aces)\0*.exr;*.hdr;*.rgbe;*.xyze;*.aces\0Targa (*.tga;*.vda;*.icb;*.vst)\0*.tga;*.vda;*.icb;*.vst\0SIXEL, PIC, RLA and RPF\0*.six;*.sixel;*.pic;*.rla;*.rpf\0DPX / Cineon (*.dpx;*.cin)\0*.dpx;*.cin\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0Icons and cursors\0*.ico;*.cur;*.icns\0Paintbrush\0*.pcx;*.dcx\0Textures\0*.dds;*.ktx;*.ktx2;*.astc;*.pvr;*.pkm;*.vtf;*.blp;*.wal;*.wad;*.basis\0Additional image formats\0*.bpg;*.flif;*.jls;*.jpx;*.jpf;*.jpm;*.mj2;*.mjp2;*.jxs;*.wbmp;*.wbm;*.pict;*.pct;*.iff;*.ilbm;*.lbm;*.pcd;*.fpx;*.mac;*.macp;*.otb\0Documents and comics\0*.pdf;*.djvu;*.djv;*.eps;*.epsf;*.ps;*.ai;*.xps;*.oxps;*.cbz;*.cbr;*.fb2\0Scientific and medical images\0*.dcm;*.dicom;*.ima;*.nii;*.img;*.nrrd;*.mrc;*.mrcs;*.map;*.czi;*.svs;*.lsm;*.geotiff;*.geotif;*.nii.gz;*.hdr\0Netpbm and float maps\0*.pbm;*.pgm;*.ppm;*.pnm;*.pam;*.pfm\0Other raster images\0*.qoi;*.ff;*.sgi;*.rgb;*.rgba;*.bw;*.ras;*.dib\0FITS images\0*.fits;*.fit;*.fts\0JPEG XR\0*.jxr;*.wdp;*.hdp\0X bitmap and pixmap\0*.xbm;*.xpm\0Scalable Vector Graphics\0*.svg;*.svgz;*.wmf;*.emf;*.tvg\0Animation and stickers\0*.ani;*.fli;*.flc;*.anim;*.mng;*.jng;*.json;*.lottie;*.tgs\0AV1 key frames\0*.av1;*.obu;*.ivf\0Brushes, legacy images and bilevel scans\0*.wpg;*.cut;*.viff;*.xv;*.fax;*.g3;*.gbr;*.gih;*.pat;*.abr;*.jbg;*.jbig;*.jb2;*.jbig2\0All files\0*.*\0";
+    const wchar_t groups[]=L"JPEG images (*.jpg;*.jpeg;*.jpe;*.jfif;*.jps;*.insp;*.thm)\0*.jpg;*.jpeg;*.jpe;*.jfif;*.jps;*.insp;*.thm\0PNG / APNG images (*.png;*.apng;*.pns)\0*.png;*.apng;*.pns\0GIF images (*.gif)\0*.gif\0WebP images (*.webp)\0*.webp\0HEIC / HEIF images (*.heic;*.heif)\0*.heic;*.heif\0JPEG 2000 (*.jp2;*.j2k;*.jpc;*.j2c;*.jph;*.jhc)\0*.jp2;*.j2k;*.jpc;*.j2c;*.jph;*.jhc\0JPEG XL images (*.jxl)\0*.jxl\0AVIF images (*.avif;*.avis)\0*.avif;*.avis\0Digital Negative (*.dng)\0*.dng\0Camera RAW (*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.dcs;*.drf;*.fff;*.mos;*.iiq;*.gpr;*.mdc)\0*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.dcs;*.drf;*.fff;*.mos;*.iiq;*.gpr;*.mdc\0Layered images and sprites\0*.psd;*.psb;*.xcf;*.kra;*.ora;*.clip;*.pspimage;*.psp;*.aseprite;*.ase;*.afphoto;*.pdn;*.cpt;*.cdr\0OpenEXR / Radiance (*.exr;*.hdr;*.rgbe;*.xyze;*.aces)\0*.exr;*.hdr;*.rgbe;*.xyze;*.aces\0Targa (*.tga;*.vda;*.icb;*.vst)\0*.tga;*.vda;*.icb;*.vst\0SIXEL, PIC, RLA and RPF\0*.six;*.sixel;*.pic;*.rla;*.rpf\0DPX / Cineon (*.dpx;*.cin)\0*.dpx;*.cin\0TIFF / BigTIFF (*.tif;*.tiff;*.btf;*.tf8;*.bigtiff)\0*.tif;*.tiff;*.btf;*.tf8;*.bigtiff\0Bitmap images (*.bmp)\0*.bmp\0Icons and cursors\0*.ico;*.cur;*.icns\0Paintbrush\0*.pcx;*.dcx\0Textures\0*.dds;*.ktx;*.ktx2;*.astc;*.pvr;*.pkm;*.vtf;*.blp;*.wal;*.wad;*.basis\0Additional image formats\0*.bpg;*.flif;*.jls;*.jpx;*.jpf;*.jpm;*.mj2;*.mjp2;*.jxs;*.wbmp;*.wbm;*.pict;*.pct;*.iff;*.ilbm;*.lbm;*.pcd;*.fpx;*.mac;*.macp;*.otb\0Documents and comics\0*.pdf;*.djvu;*.djv;*.eps;*.epsf;*.ps;*.ai;*.xps;*.oxps;*.cbz;*.cbr;*.fb2\0Scientific and medical images\0*.dcm;*.dicom;*.ima;*.nii;*.img;*.nrrd;*.mrc;*.mrcs;*.map;*.czi;*.svs;*.lsm;*.geotiff;*.geotif;*.nii.gz;*.hdr\0Netpbm and float maps\0*.pbm;*.pgm;*.ppm;*.pnm;*.pam;*.pfm\0Other raster images\0*.qoi;*.ff;*.sgi;*.rgb;*.rgba;*.bw;*.ras;*.dib\0FITS images\0*.fits;*.fit;*.fts\0JPEG XR\0*.jxr;*.wdp;*.hdp\0X bitmap and pixmap\0*.xbm;*.xpm\0Scalable Vector Graphics\0*.svg;*.svgz;*.wmf;*.wmz;*.emz;*.cgm;*.emf;*.tvg\0Animation and stickers\0*.ani;*.fli;*.flc;*.anim;*.mng;*.jng;*.json;*.lottie;*.tgs\0AV1 key frames\0*.av1;*.obu;*.ivf\0Brushes, legacy images and bilevel scans\0*.wpg;*.cut;*.viff;*.xv;*.fax;*.g3;*.gbr;*.gih;*.pat;*.abr;*.jbg;*.jbig;*.jb2;*.jbig2\0All files\0*.*\0";
     filter.append(groups,std::size(groups));o.lpstrFilter=filter.c_str();
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
@@ -1369,6 +1395,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     case WM_SYSCOLORCHANGE:case WM_SETTINGCHANGE:
     case WM_SIZE:
+        if(msg==WM_SIZE)animationVisibility(hwnd,wp==SIZE_MINIMIZED);
 #ifdef CPV_EMBEDDED_GRAPHICS
         closeZoomPopup();
 #endif

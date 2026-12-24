@@ -323,7 +323,8 @@ struct Style {
     double width = 1, opacity = 1, fill_alpha = 1, stroke_alpha = 1;
     double dash{},gap{},offset{},pathLength{};
     S fontWeight,fontStyle,fontFamily,anchor,markerStart,markerEnd,markerMid;
-    double fontSize=16;
+    double fontSize=16,tracking=0,wordGap=0,baselineShift=0;
+    S baselineMode;
     S nodeId,classes;
     bool even = false, hidden = false, normalized = false;
     void set(const Attributes &a) {
@@ -340,6 +341,18 @@ struct Style {
             else fontSize=length(fs);
             need(fontSize>=0&&fontSize<=4096);
         }
+        auto distance=[&](S val,double current){
+            if(val.empty()||val=="inherit")return current;
+            if(val=="normal"||val=="baseline")return 0.;
+            if(val.ends_with("%"))return fontSize*Gradient::fraction(val);
+            if(val.ends_with("em")||val.ends_with("ex"))return length(val)*fontSize/16;
+            return length(val);
+        };
+        tracking=distance(a.get("letter-spacing"),tracking);
+        wordGap=distance(a.get("word-spacing"),wordGap);
+        baselineMode=a.get("dominant-baseline",baselineMode);
+        auto shift=a.get("baseline-shift");
+        baselineShift=shift=="super"?fontSize*.4:shift=="sub"?-fontSize*.2:distance(shift,baselineShift);
         markerStart=a.get("marker-start",a.get("marker",markerStart));
         markerMid=a.get("marker-mid",a.get("marker",markerMid));
         markerEnd=a.get("marker-end",a.get("marker",markerEnd));
@@ -1554,6 +1567,41 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
     }
 }
 // Small built-in outline-independent Latin fallback. No external font loading.
+// Consume one XML character. Never resolve a DTD, a custom entity or a URI.
+unsigned nextGlyph(S& str){
+    unsigned ch=static_cast<unsigned char>(str.front());str.remove_prefix(1);
+    if(ch>=192){
+        unsigned n=ch<224?1:ch<240?2:3;ch&=(1u<<(6-n))-1;
+        while(n--){need(!str.empty()&&(str.front()&192)==128);ch=ch*64+(str.front()&63);str.remove_prefix(1);}
+    }else if(ch=='&'){
+        if(take(str,"lt;"))return '<';
+        if(take(str,"gt;"))return '>';
+        if(take(str,"amp;"))return '&';
+        if(take(str,"quot;"))return '"';
+        if(take(str,"apos;"))return 39;
+        if(take(str,"#")){
+            const unsigned radix=take(str,"x")?16:10;
+            unsigned v=0,n=0;
+            while(!str.empty()&&str.front()!=';'){
+                auto c=str.front();
+                unsigned digit=(c>='0'&&c<='9')?c-'0':(c>='a'&&c<='f')?c-'a'+10:
+                               (c>='A'&&c<='F')?c-'A'+10:16;
+                need(digit<radix&&++n<=8);
+                v=v*radix+digit;need(v<=0x10ffff);
+                str.remove_prefix(1);
+            }
+            need(n&&take(str,";")&&(v<0xd800||v>0xdfff));
+            return v;
+        }
+    }
+    return ch;
+}
+struct TextMetrics{
+    unsigned count=0,spaces=0;
+    explicit TextMetrics(S text){
+        while(!text.empty()){++count;spaces+=nextGlyph(text)==' ';}
+    }
+};
 double lettering(Geometry& g,S str,const Attributes& a,const Style& style,double pen,double baseline){
     constexpr S keys="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789()-+.:/<>&,!?";
     constexpr unsigned glyphs[][7]={
@@ -1608,20 +1656,23 @@ double lettering(Geometry& g,S str,const Attributes& a,const Style& style,double
     double dx=size/10,dy=size/9;
     bool heavy=style.fontWeight=="bold"||style.fontWeight=="700"||style.fontWeight=="800"||style.fontWeight=="900";
     bool italic=style.fontStyle=="italic"||style.fontStyle=="oblique";
-    double advance=dx*(style.fontFamily=="monospace"?6.25:6)+a.value("letter-spacing");
-    auto count=std::count_if(str.begin(),str.end(),[](unsigned char c){return (c&192)!=128;});
-    x-=(anchor=="middle"?.5:anchor=="end"?1.:0.)*double(count)*advance;
+    const TextMetrics metrics(str);
+    double advance=dx*(style.fontFamily=="monospace"?6.25:6)+style.tracking;
+    double span=metrics.count*advance+metrics.spaces*style.wordGap;
+    if(!a.get("textLength").empty()&&span>0&&metrics.count){
+        const auto requested=a.value("textLength");
+        need(requested>=0&&requested<=1000000);
+        if(a.get("lengthAdjust")=="spacingAndGlyphs"){
+            dx*=requested/span;advance=(requested-metrics.spaces*style.wordGap)/metrics.count;
+        }else if(metrics.count>1)advance+=(requested-span)/(metrics.count-1);
+        span=requested;
+    }
+    x-=(anchor=="middle"?.5:anchor=="end"?1.:0.)*span;
+    y-=style.baselineShift;
+    if(style.baselineMode=="middle"||style.baselineMode=="central")y+=3.5*dy;
+    else if(style.baselineMode=="hanging"||style.baselineMode=="text-before-edge")y+=7*dy;
     while(!str.empty()){
-        unsigned ch=static_cast<unsigned char>(str.front());str.remove_prefix(1);
-        if(ch>=192){
-            unsigned n=ch<224?1:ch<240?2:3;ch&=(1u<<(6-n))-1;
-            while(n--){need(!str.empty()&&(str.front()&192)==128);ch=ch*64+(str.front()&63);str.remove_prefix(1);}
-        }
-        if(ch=='&'){
-            if(take(str,"lt;"))ch='<';
-            else if(take(str,"gt;"))ch='>';
-            else take(str,"amp;");
-        }
+        auto ch=nextGlyph(str);
         bool lower=(ch>='a'&&ch<='z')||(ch>=1072&&ch<=1103)||ch==1105;
         auto k=ch<128?keys.find(char(lower?ch-32:ch)):S::npos;
         const unsigned* bits=k==S::npos?nullptr:glyphs[k];
@@ -1636,7 +1687,7 @@ double lettering(Geometry& g,S str,const Attributes& a,const Style& style,double
                 g.move({u,v});g.line({u+w,v});g.line({u+w,v+h});g.line({u,v+h});g.close();
             }
         }
-        x+=advance;
+        x+=advance+(ch==' '?style.wordGap:0.);
     }
     return x;
 }
@@ -1668,18 +1719,19 @@ void text_on_path(Canvas &canvas,const Definitions& defs,S text,const Attributes
         }
         need(!level);text=plain;
     }
-    auto advance=run.fontSize*(run.fontFamily=="monospace"?.625:.6);
-    offset-=(run.anchor=="middle"?.5:run.anchor=="end"?1.:0.)*text.size()*advance;
+    auto advance=run.fontSize*(run.fontFamily=="monospace"?.625:.6)+run.tracking;
+    const TextMetrics metrics(text);
+    offset-=(run.anchor=="middle"?.5:run.anchor=="end"?1.:0.)*(metrics.count*advance+metrics.spaces*run.wordGap);
     run.anchor={};
     size_t k=1;
     double position=0;
     Geometry glyphs{run.matrix,{},vertices};
     need(text.size()<=4096);
     while(!text.empty()){
-        size_t n=1;
-        while(n<text.size()&&(text[n]&192)==128)++n;
-        auto glyph=text.substr(0,n);text.remove_prefix(n);
-        auto center=offset+.5*advance;offset+=advance;
+        auto before=text;
+        auto ch=nextGlyph(text);
+        auto glyph=before.substr(0,before.size()-text.size());
+        auto center=offset+.5*advance;offset+=advance+(ch==' '?run.wordGap:0.);
         if(center<0)continue;
         while(k<line.size()){
             auto delta=line[k]-line[k-1];auto len=delta.norm();

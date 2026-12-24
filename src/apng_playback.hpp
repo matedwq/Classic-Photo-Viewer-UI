@@ -11,6 +11,12 @@ public:
     std::uint64_t completed_plays() const noexcept{return completed_;}
     bool finished() const noexcept{return finished_;}
     std::uint32_t delay_ms() const noexcept;
+    std::uint64_t presentation_ns() const noexcept {
+        const auto& f=animation_.frames[index_];
+        const auto den=f.delay_den?f.delay_den:100u;
+        const auto ns=(1000000000ull*f.delay_num+den/2)/den;
+        return ns<10000000ull?10000000ull:ns;
+    }
     bool advance();
 private:
     Apng animation_;

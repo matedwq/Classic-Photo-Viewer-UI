@@ -1,4 +1,5 @@
 #include "bmff_track.hpp"
+#include "decode_policy.hpp"
 #include "avif_playback.hpp"
 #include "av1_color.hpp"
 #include "av1_inter.hpp"
@@ -183,6 +184,9 @@ AvifPlayback::AvifPlayback(B b,std::vector<std::uint8_t>* owned) {
     prefetch();
 }
 void AvifPlayback::prefetch() {
+    // Do not occupy a worker for long holds, serial requests or large
+    // decoded frames. The synchronous path uses the same reference state.
+    if(decode_policy.serial||delays_[current_]>=1000||frames_[0].pixels.size()>(32u<<20))return;
     auto state = stream_.get();
     size_t next = current_ + 1;
     if (next == delays_.size()) {
@@ -191,7 +195,10 @@ void AvifPlayback::prefetch() {
         next = 0;
     }
     try {
-        state->pending = std::async(std::launch::async, [state, next] { return state->frame(state->storage, next); });
+        state->pending = std::async(std::launch::async, [state, next, policy=decode_policy] {
+            ScopedDecodePolicy scope(policy);
+            return state->frame(state->storage, next);
+        });
     } catch (const std::system_error &) { /* synchronous fallback in advance */
     }
 }

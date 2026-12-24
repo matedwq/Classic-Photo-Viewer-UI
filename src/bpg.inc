@@ -224,7 +224,11 @@ Scene bpgSequence(B b) {
         if (!i)
             return decode_extra(b, edge);
         auto &pic = frames->at(i);
-        std::vector<byte> file(b.begin(), b.begin() + dims);
+        size_t capacity=dims+1+sps.size()+pic.pps[0].size()+pic.pps[1].size()+6;
+        for(auto nal:pic.slices)capacity+=nal.size()+3;
+        std::vector<byte> file;
+        file.reserve(capacity);
+        file.insert(file.end(),b.begin(),b.begin()+dims);
         file[5] &= 0xf6;
         file.push_back(0);
         file.insert(file.end(), sps.begin(), sps.end());

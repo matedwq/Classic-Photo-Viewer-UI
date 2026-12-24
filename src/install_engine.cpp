@@ -495,6 +495,9 @@ AssociationSet owned_associations(const State& state){
 void validate_owned_state(const State& state,const fs::path& root){
     const auto selected=owned_associations(state);
     auto expected=all_associations();
+    static_assert(cpv::registered_formats[210].extension==L".wmz");
+    if(state.version<Version{0,9,2,0})
+        for(std::size_t i=210;i<cpv::registered_formats.size();++i)expected.reset(i);
     // Extension positions are append-only across installation state versions.
     static_assert(cpv::registered_formats[15].extension==L".jxl"&&cpv::registered_formats[16].extension==L".dng");
     if(state.version<Version{0,0,6,0})expected.reset(15);

@@ -57,6 +57,7 @@ Scene vector_page(S kind,unsigned w,unsigned h,std::string xml){
     return scene;
 }
 #include "tinyvg.inc"
+#include "cgm.inc"
 #include "retro_animation.inc"
 static bool iff_anim(B b){return b.size()>=12&&text(b).starts_with("FORM")&&text(b.subspan(8)).starts_with("ANIM");}
 static Scene ani(B b) {
@@ -236,6 +237,9 @@ static Scene mng(B b, bool single) {
     unsigned w = 0, h = 0, hz = 0, delay = 1, loops = 1;
     int x = 0, y = 0;
     unsigned object = 0, defaultDelay = 1, mode = 1;
+    // FRAM modes 2 and 4 present a group of layers as one timed frame.
+    std::vector<unsigned> ends;
+    bool firstLayer=true;
     uint64_t remainder = 0;
     std::array<uint8_t, 4> background{};
     if (!single) {
@@ -269,6 +273,7 @@ static Scene mng(B b, bool single) {
             } else
                 require(p[0] == 0);
         } else if (c.tag == "FRAM" && !single) {
+            firstLayer=true;
             if (p.empty())
                 continue;
             require(p[0] <= 4);
@@ -319,14 +324,22 @@ static Scene mng(B b, bool single) {
                 }
                 require(item.tag != "IHDR" && item.tag != "JHDR" && item.tag != "MEND");
             }
-            if (frames.empty())
-                remainder = hz / 2;
-            uint64_t ticks = uint64_t(delay) * 1000 + remainder;
-            unsigned ms = hz ? unsigned(std::clamp<uint64_t>(ticks / hz, 1, 3600000)) : 100;
-            remainder = hz ? ticks % hz : 0;
-            frames.push_back({start.first(start.size() - rest.size()), ms, c.tag == "JHDR", x, y,
-                              mode >= 3, background});
-            delay = defaultDelay;
+            const bool group=mode==2||mode==4;
+            unsigned ms=0;
+            if(!group||firstLayer){
+                if(frames.empty())remainder=hz/2;
+                uint64_t ticks=uint64_t(delay)*1000+remainder;
+                ms=hz?unsigned(std::clamp<uint64_t>(ticks/hz,1,3600000)):100;
+                remainder=hz?ticks%hz:0;
+                ends.push_back(unsigned(frames.size()));
+                delay=defaultDelay;
+            }else{
+                ms=frames.back().delay;
+                ends.back()=unsigned(frames.size());
+            }
+            frames.push_back({start.first(start.size()-rest.size()),ms,c.tag=="JHDR",x,y,
+                              mode==3||(mode==4&&firstLayer),background});
+            firstLayer=false;
             if (single) {
                 end = true;
                 break;
@@ -335,14 +348,16 @@ static Scene mng(B b, bool single) {
             require(!single && ((c.tag[0] & 32) || c.tag == "BACK"));
     }
     require(end && rest.empty() && !frames.empty());
-    Scene s{{single ? "JNG" : "MNG", w, h}, unsigned(frames.size()), loops};
+    Scene s{{single ? "JNG" : "MNG", w, h}, unsigned(ends.size()), loops};
     auto list = std::make_shared<std::vector<Frame>>(std::move(frames));
-    s.delay = [list](unsigned i) { return list->at(i).delay; };
-    bool overlays = std::any_of(list->begin(), list->end(), [=](const Frame &f) {
+    s.delay = [list,ends](unsigned i) { return list->at(ends.at(i)).delay; };
+    bool overlays = ends.size()!=list->size() || std::any_of(list->begin(), list->end(), [=](const Frame &f) {
         return !f.clear && (be(f.stream, 8) != w || be(f.stream, 12) != h || f.jpeg || f.stream.size() < 18 ||
                             f.stream[17] == 4 || f.stream[17] == 6 || f.stream[17] == 3);
     });
-    s.draw = [list, w, h, overlays, previous = Image{}, next = 0u](unsigned i, unsigned edge) mutable {
+    s.draw = [list, ends=std::move(ends), w, h, overlays, previous = Image{}, next = 0u](unsigned i, unsigned edge) mutable {
+        i=ends.at(i);
+        const unsigned reduced=overlays?0:edge;
         // Replay from the first layer only for a nonsequential seek.
         if (edge || !overlays || i < next) {
             previous = {};
@@ -358,15 +373,15 @@ static Scene mng(B b, bool single) {
             bool whole = be(f.stream, 8) == w && be(f.stream, 12) == h;
             Image im;
             if (f.jpeg)
-                im = jng(f.stream, whole ? edge : 0);
+                im = jng(f.stream, whole ? reduced : 0);
             else {
                 V png(pngMagic.begin(), pngMagic.end());
                 append(png, f.stream);
-                bool reduce = whole && edge && edge <= 1024 && std::max(w, h) > edge && png.size() >= 29 &&
+                bool reduce = whole && reduced && edge <= 1024 && std::max(w, h) > edge && png.size() >= 29 &&
                               !png[28] && uint64_t(w) * h >= 8388608;
                 im = reduce ? decode_png_reduced(png, edge) : decode_png(png);
             }
-            if (whole && ((!overlays && !background[3]) || edge || (!index && !background[3]))) {
+            if (whole && (!overlays || !index || f.clear) && !background[3]) {
                 result = std::move(im);
             } else {
                 require(im.width + unsigned(f.x) <= w && im.height + unsigned(f.y) <= h);
@@ -392,7 +407,9 @@ static Scene mng(B b, bool single) {
                 }
             }
             ++next;
-            if (overlays && !edge && next < list->size())
+            if (overlays && next<=i)
+                previous=std::move(result);
+            else if (overlays && !edge && next < list->size())
                 previous = result;
         } while (next <= i);
         if (edge)
@@ -407,7 +424,7 @@ namespace cpv {
 bool scene_signature(SceneBytes b) noexcept {
     if (b.size() < 8)
         return false;
-    if(scene::le(b,0,3)==0x15672||scene::iff_anim(b)||scene::flic_signature(b))return true;
+    if(scene::Cgm::signature(b)||scene::le(b,0,3)==0x15672||scene::iff_anim(b)||scene::flic_signature(b))return true;
     if(collection_signature(b)||science::signature(b)||docs::signature(b)||scene::motion(b)||layers::signature(b))return true;
     auto v = scene::text(b);
     if (v.starts_with("RIFF") && v.substr(8, 4) == "ACON")
@@ -427,6 +444,7 @@ bool scene_signature(SceneBytes b) noexcept {
 Scene parse_scene(SceneBytes b) {
     using namespace scene;
     require(scene_signature(b) && b.size() <= 256u * 1024 * 1024);
+    if(Cgm::signature(b))return Cgm{b}.parse();
     if(iff_anim(b))return retro<Amiga>(b,"IFF ANIM");
     if(flic_signature(b))return retro<Flic>(b,b[4]==17?"FLI":"FLC");
     if(le(b,0,3)==0x15672)return TinyVG{b}.parse();
@@ -447,6 +465,16 @@ Scene parse_scene(SceneBytes b) {
             auto scene=science::parse(TiffInput(*xml));
             scene.draw=[xml,draw=std::move(scene.draw)](unsigned page,unsigned edge){return draw(page,edge);};
             return scene;
+        }
+        if(xml->size()>=8){
+            const auto sig32=le(*xml,0);
+            const bool emf=sig32==1&&xml->size()>=88&&text(*xml).substr(40,4)==" EMF";
+            if(emf||sig32==0x9ac6cdd7||sig32==0x90001||sig32==0x90002){
+                require(xml->size()<=64u*1024*1024);
+                auto result=metafile(*xml,emf);
+                result.info.format=emf?"EMZ":"WMZ";
+                return result;
+            }
         }
         require(xml->size()<=8*1024*1024);
         if (!has_svg_signature(*xml))
