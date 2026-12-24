@@ -2,6 +2,8 @@
 #include "bmp.hpp"
 #include <algorithm>
 namespace cpv {
+// ITU T.81 example Huffman tables for abbreviated baseline streams.
+std::span<const std::uint8_t> jpeg_standard_tables() noexcept;
 // Native 8-bit Huffman JPEG: SOF0/SOF1 (8-bit samples) sequential single/multiple scans and SOF2 progressive scans.
 // Grayscale, RGB/YCbCr, Adobe CMYK/YCCK and named non-Adobe CMYK.
 // Returns top-down opaque BGRA; unsupported or malformed input throws.

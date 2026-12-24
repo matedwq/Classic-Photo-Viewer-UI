@@ -92,6 +92,7 @@ Scene corel(B b){
     if(match(b,"CPT9FILE")){
         PaintRaster raster(b);
         Scene s{{"CPT",raster.w,raster.h}};
+        s.savedComposite=true;
         s.draw=[raster](unsigned,unsigned edge){return raster.draw(edge);};
         return s;
     }

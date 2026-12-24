@@ -9,6 +9,7 @@ Every stable milestone ships the same version for **Windows x64 (AMD64)**, **Win
 * [Stage 20 · 0.8.6](STAGE_20.md) records camera profiles, sensor and thumbnail comparisons, and native benchmarks.
 * [Stage 21 · 0.8.9](STAGE_21.md) covers color, gain maps, HDR output and thumbnail processing.
 * [Stage 22 · 0.9.2](STAGE_22.md) covers motion, vector graphics and legacy image formats.
+* [Stage 23 · 0.9.5](STAGE_23.md) covers professional graphics and animation performance.
 
 
 ## Architecture and release rules

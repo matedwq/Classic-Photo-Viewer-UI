@@ -1,3 +1,4 @@
+#include "heif_parallel.hpp"
 #include "deflate.hpp"
 #include "apng.hpp"
 #include "png.hpp"
@@ -40,7 +41,7 @@ bool has_apng_control(View b) noexcept{
     }
     return false;
 }
-static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
+static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batch=true){
     if(b.size()<sig.size()||b.size()>pack::limit||!std::equal(sig.begin(),sig.end(),b.begin()))bad();
     Apng result;
     Bytes header,palette,transparency,defaultData,frameData;
@@ -58,10 +59,10 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
     // Reuse the already qualified static PNG path rather than implement a
     // second inflate/filter/color/Adam7 decoder. Only a frame-sized synthetic
     // PNG is assembled in memory; nothing is written to the source.
-    auto decode=[&](std::uint32_t w,std::uint32_t h,Bytes& compressed){
+    auto expand=[&](std::uint32_t w,std::uint32_t h,Bytes& compressed){
         if(!w||!h||compressed.empty())bad();
         const auto count=std::uint64_t(w)*h;
-        if(count>pack::limit/4||count>(retainedLimit-retained)/4)bad();
+        if(count>pack::limit/4||count>retainedLimit/4)bad();
         Bytes png(sig.begin(),sig.end()),ihdr=header;
         set32(ihdr,0,w);set32(ihdr,4,h);
         chunk(png,IHDR,ihdr);
@@ -70,7 +71,23 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
         chunk(png,IDAT,compressed);chunk(png,IEND,{});
         auto im=decode_png(png);
         Bytes().swap(compressed);
+        return im;
+    };
+    auto decode=[&](std::uint32_t w,std::uint32_t h,Bytes& compressed){
+        if(std::uint64_t(w)*h>(retainedLimit-retained)/4)bad();
+        auto im=expand(w,h,compressed);
         retained+=im.pixels.size();return im;
+    };
+    struct Job {std::size_t index; Bytes data;};
+    std::vector<Job> jobs;
+    std::size_t buffered=0;
+    auto flush=[&]{
+        heif_parallel_for(0,jobs.size(),3,[&](std::size_t i){
+            auto& job=jobs[i];
+            auto& im=result.frames[job.index].image;
+            im=expand(im.width,im.height,job.data);
+        });
+        jobs.clear();buffered=0;
     };
     auto finishDefault=[&]{
         if(defaultDecoded)return;
@@ -87,6 +104,20 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
         if(frameUsesIdat){finishDefault();return;}
         if(result.frames.size()>=(recovery?4096u:declared))bad();
         const auto w=frame.image.width,h=frame.image.height;
+        // Charge the full retained size before starting any worker. Leave
+        // exceptional frame layouts and prefix recovery on the serial path.
+        const auto pixels=std::uint64_t(w)*h;
+        if(batch&&!pairSplit&&!firstOnly&&pixels>=65536&&pixels<=2097152&&frameData.size()<=8u<<20){
+            if(pixels>(retainedLimit-retained)/4)bad();
+            if(buffered+frameData.size()>12u<<20)flush();
+            retained+=pixels*4;
+            buffered+=frameData.size();
+            jobs.push_back({result.frames.size(),std::move(frameData)});
+            frameData.clear();
+            result.frames.push_back(std::move(frame));active=false;
+            if(jobs.size()==6)flush();
+            return;
+        }
         try{frame.image=decode(w,h,frameData);}
         catch(const std::runtime_error&){
             // Some encoders swap sequence numbers but leave the zlib
@@ -224,12 +255,17 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false){
         p+=n+12;
     }
     if(!ended)bad();
+    flush();
     return result;
 }
 Apng decode_apng(View b){return parse_animation(b,nullptr);}
 Apng decode_apng_for_display(View b,bool& recovered){
     recovered=false;
-    return parse_animation(b,&recovered);
+    try{return parse_animation(b,&recovered);}
+    catch(const std::runtime_error&){
+        recovered=false;
+        return parse_animation(b,&recovered,false,false);
+    }
 }
 Image apng_first_rectangle(View b){
     bool recovered=false;

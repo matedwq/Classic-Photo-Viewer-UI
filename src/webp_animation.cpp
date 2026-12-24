@@ -49,7 +49,9 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
         return out;
     }
     unsigned workers=retained>=2*1024*1024&&parsed.frames.size()>=3?3:1;
-    for(const auto& f:parsed.frames)if(std::uint64_t(f.width)*f.height>1024*1024)workers=1;
+    // Keep large rectangles serial. Three HD rectangles stay below
+    // 24 MiB of simultaneous output within the existing 128 MiB budget.
+    for(const auto& f:parsed.frames)if(std::uint64_t(f.width)*f.height>2*1024*1024)workers=1;
     heif_parallel_for(0,parsed.frames.size(),workers,decode);
     return out;
 }

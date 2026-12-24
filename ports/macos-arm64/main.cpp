@@ -152,6 +152,7 @@ Frame prepare(Media& m){
     if(m.pages>1)f.title+="   "+std::to_string(m.page+1)+" / "+std::to_string(m.pages);
     if(m.partial)f.title+=" [Partial]";
     if(m.preview&&!f.refinable)f.title+=" [Preview]";
+    else if(m.savedComposite)f.title+=" [Saved composite]";
     if(m.animation){
         f.animated=!m.animation->finished();
         f.delayNS=m.animation->presentation_ns();

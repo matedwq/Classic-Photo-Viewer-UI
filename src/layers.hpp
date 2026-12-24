@@ -49,6 +49,13 @@ Blend blend(Str);
 void pixel(Byte *dst, const Byte *src, unsigned opacity, Blend mode);
 struct Canvas : Grid {
     using Grid::Grid;
+    // Eight fractional bits per displayed channel. Allocate only on the
+    // first fractional blend, never for a copied opaque background.
+    std::vector<std::int8_t> fraction;
+    void paint(Byte*, const Byte*, unsigned, Blend, const double* source=nullptr);
+    void reset_pixel(Byte*);
+    void merge(Byte*, const Canvas&, Size, unsigned, Blend);
+    void read(Size, double*) const;
     template <class F> void visit(int left, int top, unsigned w, unsigned h, F sample) {
         auto begin = [](int x, unsigned size, unsigned n) {
             if (x <= 0)

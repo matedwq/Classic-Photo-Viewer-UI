@@ -130,7 +130,7 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
         auto &dst = target().image.pixels;
         auto &src = layer.image.pixels;
         for (Size j = 0; j < src.size(); j += 4)
-            pixel(&dst[j], &src[j], opacity, mode);
+            target().merge(&dst[j],layer,j,opacity,mode);
     };
     for (auto it = layers.rbegin(); it != layers.rend(); ++it) {
         auto tag = *it;
@@ -241,6 +241,7 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
         budget.use(d.w, d.h);
         if (!masked && !n && opacity == 255 && mode == Blend::normal && fill[3] == 255) {
             auto &dst = target().image.pixels;
+            target().fraction.clear();
             if (fill[0] == 255 && fill[1] == 255 && fill[2] == 255)
                 std::fill(dst.begin(), dst.end(), 255);
             else
@@ -366,7 +367,7 @@ Image stack(Archive &a, const Doc &doc, unsigned edge) {
             require(!parents.empty());
             auto &dst = parents.back().image.pixels;
             for (Size k=0;k<dst.size();k+=4)
-                pixel(dst.data()+k,canvas.image.pixels.data()+k,i->state.alpha,i->mode);
+                parents.back().merge(dst.data()+k,canvas,k,i->state.alpha,i->mode);
             canvas=std::move(parents.back());
             parents.pop_back();
             continue;
@@ -424,6 +425,17 @@ Scene drawing(std::shared_ptr<Archive> a){
     return s;
 }
 
+Scene procreate(Archive& a){
+    auto bytes=a.get("QuickLook/Thumbnail.png",16u<<20);
+    require(has_png_signature(bytes)&&bytes.size()>=33&&dword(bytes,8)==13&&dword(bytes,12)==0x49484452);
+    unsigned w=dword(bytes,16),h=dword(bytes,20);
+    geometry(w,h);
+    require(Size(w)*h<=16u*1024*1024);
+    Scene s{{"Procreate",w,h}};
+    s.preview=true;
+    s.draw=[data=std::move(bytes)](unsigned,unsigned edge){return png(data,edge);};
+    return s;
+}
 std::optional<Image> preview(Archive &a, Str format, unsigned w, unsigned h, unsigned edge) {
     if (!edge)
         return {};
@@ -445,6 +457,10 @@ std::optional<Image> preview(Archive &a, Str format, unsigned w, unsigned h, uns
 std::optional<Quick> archive_thumbnail(TiffInput input, unsigned edge) {
     Archive a(input);
     auto format = a.format();
+    if(format=="Procreate"){
+        auto s=procreate(a);
+        return Quick{s.poster(edge),format,s.info.width,s.info.height};
+    }
     if(format=="CDR"){
         auto s=drawing(std::make_shared<Archive>(std::move(a)));
         return Quick{s.poster(edge),s.info.format,s.info.width,s.info.height};
@@ -462,6 +478,7 @@ std::optional<Quick> archive_thumbnail(TiffInput input, unsigned edge) {
 Scene archive(B b) {
     auto a = std::make_shared<Archive>(TiffInput(b));
     auto format = a->format();
+    if(format=="Procreate")return procreate(*a);
     if(format=="CDR")return drawing(a);
     if (format.empty()){
         auto result=docs::zip(a);
@@ -484,8 +501,9 @@ Scene archive(B b) {
             s.preview = dword(data,16)!=d.w || dword(data,20)!=d.h;
         }
     }
+    s.projection=std::make_shared<Scene::Projection>(Scene::Projection::layers);
     bool usePreview = s.preview;
-    s.draw = [a, usePreview, d = std::move(d)](unsigned, unsigned edge) {
+    s.draw = [a, source=s.projection, usePreview, d = std::move(d)](unsigned, unsigned edge) {
         a->left = 128ull << 20;
         if (auto im = preview(*a, d.format, d.w, d.h, edge))
             return std::move(*im);
@@ -493,7 +511,9 @@ Scene archive(B b) {
             try {
                 auto data = a->get("mergedimage.png", 64 << 20);
                 require(dword(data, 16) == d.w && dword(data, 20) == d.h);
-                return png(data, edge);
+                auto merged=png(data,edge);
+                if(!edge)*source=Scene::Projection::merged;
+                return merged;
             } catch (const std::runtime_error &) {
             }
         }
@@ -505,6 +525,7 @@ Scene archive(B b) {
             } catch (const std::runtime_error &) {
                 // Unsupported compositions retain their labelled fallback.
             }
+            if(!edge)*source=Scene::Projection::thumbnail;
             return png(a->get(d.format == "ORA" ? "Thumbnails/thumbnail.png" : "preview.png", 4 << 20), edge);
         }
         return stack(*a, d, edge);

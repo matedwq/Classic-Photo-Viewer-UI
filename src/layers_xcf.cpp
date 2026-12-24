@@ -235,7 +235,17 @@ struct Header {
                         s[3] = sample(src.last(step), false);
                     if (!mask.empty())
                         s[3] = Byte(mul(s[3], mask[d - dst.image.pixels.data() + 3]));
-                    mix(d, s, alpha, m, tx + u, ty + v);
+                    if(m>=Blend::erase && m<=Blend::dissolve){
+                        mix(d,s,alpha,m,tx+u,ty+v);
+                        dst.reset_pixel(d);
+                    }else if(p==2 && precision%100!=0 && type<4){
+                        double precise[4];
+                        for(unsigned k=0;k<3;++k)
+                            precise[k]=word(src,type<2?(2-k)*step:0)/257.;
+                        precise[3]=(type&1)?word(src,bytes-step)/257.:255.;
+                        if(!mask.empty())precise[3]*=mask[d-dst.image.pixels.data()+3]/255.;
+                        dst.paint(d,s,alpha,m,precise);
+                    }else dst.paint(d,s,alpha,m);
                 });
             }
     }
