@@ -87,8 +87,10 @@ std::unique_ptr<ScenePlayback> ScenePlayback::photo_views(std::vector<std::uint8
     s.pages=!pictures.empty()?unsigned(pictures.size()):pair?3u:2u;
     views->done_=true;
     s.draw=[data,pictures=std::move(pictures),pair,png](unsigned index,unsigned){
-        if(!pictures.empty())return decode_jpeg(pictures.at(index));
-        auto im=png?decode_png(data):decode_jpeg(data);
+        // Match the first opening, including ICC conversion on a return
+        // to page zero and when isolating an eye or moving the seam.
+        if(!pictures.empty())return decode_jpeg_for_display(pictures.at(index)).image;
+        auto im=png?decode_png_for_display(data).image:decode_jpeg_for_display(data).image;
         if(index==0)return im;
         auto w=im.width,h=im.height;
         require(w>=2&&!(w&1));

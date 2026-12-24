@@ -1,4 +1,4 @@
-name: Check standalone 0.9.8 source packages (final)
+name: Check standalone 0.9.8 source packages (colour verification)
 on:
   push:
     branches: ['stage24/0.9.8']
