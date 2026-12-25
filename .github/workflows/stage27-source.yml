@@ -2,7 +2,7 @@ name: Check standalone 1.0.6 source packages
 on:
   push:
     branches: ['stage27/1.0.6']
-    paths: ['.github/workflows/stage27-source.yml','tools/port_sources.py','src/install_cleanup.cpp','src/setup_main.cpp','src/setup_dialog.hpp']
+    paths: ['.github/workflows/stage27-source.yml','tools/port_sources.py','src/raw.cpp','src/install_cleanup.cpp','src/setup_main.cpp','src/setup_dialog.hpp']
 permissions:
   contents: read
 jobs:

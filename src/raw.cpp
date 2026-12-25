@@ -280,10 +280,17 @@ struct Lines {
             auto sum=[&](unsigned c){
                 unsigned i=c?k.count[c-1]:0,end=k.count[c];
                 float result=0;
-                // Keep the same tap order and round once per addition.
+                // Ordinary X-Trans filters use exactly 4, 5, 6 or 14
+                // samples. Keep the accumulation order, including on
+                // uncommon CFA layouts which take the counted loop.
                 auto add=[&](){const auto& t=k.taps[i++];result+=t.weight*base[t.delta];};
-                while(end-i>=4){add();add();add();add();}
-                while(i<end)add();
+                switch(end-i){
+                case 14: add();add();add();add();add();add();add();add(); [[fallthrough]];
+                case 6: add(); [[fallthrough]];
+                case 5: add(); [[fallthrough]];
+                case 4: add();add();add();add();break;
+                default: while(i<end)add();break;
+                }
                 return result/k.denominator[c];
             };
             if(measured!=0)v[0]=sum(0);
@@ -908,39 +915,73 @@ Image render(const Sensor &s, const Image *guide) {
                 const float black = float(s.black[0]), scale = 1.f / float(s.white[0] - black);
                 auto row = [&](unsigned r) { return pixels + 3 * std::size_t(r) * s.width; };
                 auto level = [&](unsigned v) { return std::clamp((float(v) - black) * scale, 0.f, 1.f); };
-                auto a = row(y & ~1u), b = row(std::min((y & ~1u) + 2 * (y & 1u), s.height - 2));
-                auto src = row(y) + s.x * 3;
-                const unsigned threshold=std::max(4u,unsigned((s.white[0]-black)/32));
-                for (unsigned x = s.x; x < s.x + s.w; ++x,src+=3) {
-                    Pixel v{level(src[0]),level(src[1]),level(src[2])};
-                    if (s.subsampled_rg && ((x|y)&1)) {
-                        unsigned l = 3 * (x & ~1u), r = 3 * std::min((x & ~1u) + 2 * (x & 1u), s.width - 2);
-                        // Quattro has full-density blue. On strong edges use
-                        // it to choose the matching side for the two sparse
-                        // layers. Require separation in each sparse layer
-                        // too, so a blue-only edge cannot invent contrast.
-                        auto distance=[&](const auto* p){return unsigned(std::abs(int(p[2])-int(src[2])));};
-                        const auto p=a+l,q=a+r,u=b+l,z=b+r;
-                        const auto dp=distance(p),dq=distance(q),du=distance(u),dz=distance(z);
-                        const auto nearValue=std::min({dp,dq,du,dz});
-                        const auto farValue=std::max({dp,dq,du,dz});
-                        const bool edge=nearValue*4+threshold<farValue;
-                        for(unsigned c=0;c<2;++c){
-                            const float average=.25f*(level(p[c])+level(q[c])+level(u[c])+level(z[c]));
-                            v[c]=average;
-                            if(edge){
-                                const auto cutoff=nearValue+threshold/2;
-                                float total=0;unsigned n=0;
-                                auto include=[&](const auto* sample,unsigned diff){
-                                    if(diff<=cutoff){total+=level(sample[c]);++n;}
-                                };
-                                include(p,dp);include(q,dq);include(u,du);include(z,dz);
-                                const auto guided=total/float(n);
-                                if(std::abs(guided-average)>.015625f)v[c]=guided;
-                            }
-                        }
+                auto src=row(y)+3*s.x;
+                if(!s.subsampled_rg){
+                    for(unsigned i=0;i<s.w;++i,src+=3)
+                        write(i,{level(src[0]),level(src[1]),level(src[2])});
+                    continue;
+                }
+                // Quattro stores red and green on an even two-pixel grid.
+                // Carry the right column into the next pair. At a horizontal
+                // or vertical midpoint there are only two different sites.
+                struct Site { float r,g; int blue; };
+                auto load=[&](const std::uint16_t* p){return Site{level(p[0]),level(p[1]),p[2]};};
+                const int threshold=std::max(4,int((s.white[0]-black)/32));
+                auto guide=[](float average,float nearest){
+                    return std::abs(nearest-average)>.015625f?nearest:average;
+                };
+                auto midpoint=[&](Site a,Site b,int blue,bool horizontal){
+                    // Keep the order of the four-tap sum for exact rounding.
+                    auto mean=[&](float l,float r){
+                        return horizontal?.25f*(l+r+l+r):.25f*(l+l+r+r);
+                    };
+                    Pixel v{mean(a.r,b.r),mean(a.g,b.g),level(blue)};
+                    const auto left=std::abs(a.blue-blue),right=std::abs(b.blue-blue);
+                    if(4*std::min(left,right)+threshold<std::max(left,right)){
+                        const auto& nearest=left<right?a:b;
+                        v[0]=guide(v[0],nearest.r);v[1]=guide(v[1],nearest.g);
                     }
-                    write(x-s.x,v);
+                    return v;
+                };
+                auto center=[&](Site a,Site b,Site c,Site d,int blue){
+                    Pixel v{.25f*(a.r+b.r+c.r+d.r),.25f*(a.g+b.g+c.g+d.g),level(blue)};
+                    auto l=std::abs(a.blue-blue),r=std::abs(b.blue-blue);
+                    auto u=std::abs(c.blue-blue),z=std::abs(d.blue-blue);
+                    int nearValue=std::min({l,r,u,z}),farValue=std::max({l,r,u,z});
+                    if(4*nearValue+threshold<farValue){
+                        // Require contrast in the sparse layer too. A
+                        // blue-only edge must not invent red or green.
+                        float red=0,green=0,n=0;
+                        auto include=[&](Site site,int distance){
+                            if(distance<=nearValue+threshold/2){red+=site.r;green+=site.g;n+=1;}
+                        };
+                        include(a,l);include(b,r);include(c,u);include(d,z);
+                        v[0]=guide(v[0],red/n);v[1]=guide(v[1],green/n);
+                    }
+                    return v;
+                };
+                // The X3F reader checks even origins and storage dimensions.
+                auto top=row(y&~1u)+3*s.x;
+                auto l=load(top);
+                if(!(y&1)){
+                    for(unsigned i=0;i<s.w;i+=2){
+                        write(i,{l.r,l.g,level(l.blue)});
+                        if(i+1==s.w)break;
+                        auto r=s.x+i+2<s.width?load(top+3*i+6):l;
+                        write(i+1,midpoint(l,r,src[3*i+5],true));
+                        l=r;
+                    }
+                }else{
+                    auto bottom=row(std::min(y+1,s.height-2))+3*s.x;
+                    auto u=load(bottom);
+                    for(unsigned i=0;i<s.w;i+=2){
+                        write(i,midpoint(l,u,src[3*i+2],false));
+                        if(i+1==s.w)break;
+                        auto r=s.x+i+2<s.width?load(top+3*i+6):l;
+                        auto z=s.x+i+2<s.width?load(bottom+3*i+6):u;
+                        write(i+1,center(l,r,u,z,src[3*i+5]));
+                        l=r;u=z;
+                    }
                 }
                 continue;
             }
@@ -957,6 +998,16 @@ Image render(const Sensor &s, const Image *guide) {
                 auto a=lines.line(y==s.top?y+1:y-1);
                 auto b=lines.line(y);
                 auto d=lines.line(y+1==s.bottom?y-1:y+1);
+                if(orientation==1){
+                    auto dst=first;
+                    for(unsigned i=0;i<s.w;++i,dst+=4){
+                        auto v=lines.bayer(s.x+i,y,a,b,d);
+                        recover(v);
+                        for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],curve);
+                        dst[3]=255;
+                    }
+                    continue;
+                }
                 // The chromatic site and its horizontal green neighbour
                 // always alternate, including odd active-area offsets.
                 const unsigned phase=((y-s.top)&1)*2+((s.x-s.left)&1);
