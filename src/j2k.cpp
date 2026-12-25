@@ -894,6 +894,11 @@ struct Decoder{
                 for(unsigned i=0;i<=3*levels;++i){
                     auto v=reversible?s.byte()<<8:s.word();
                     exponent[i]=v>>11;
+                    // Single-resolution bilevel HT writers may signal
+                    // zero magnitude bits in QCD even for a nonempty
+                    // cleanup pass. There is just one possible plane.
+                    if(ht&&reversible&&precision==1&&!levels&&!exponent[i]&&guard==1)
+                        exponent[i]=1;
                     if(exponent[i]+guard<2||exponent[i]+guard>(ht?25u:20u))bad();
                     step[i]=reversible?1.0f:std::ldexp(1+(v&2047)/2048.0f,int(precision)-int(exponent[i]));
                 }

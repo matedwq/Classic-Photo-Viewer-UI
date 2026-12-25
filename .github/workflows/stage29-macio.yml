@@ -1,4 +1,4 @@
-name: Recheck all five Quick Look sizes on Apple silicon in alternating order
+name: Compare all five Quick Look sizes on Apple silicon in alternating order
 on:
   push:
     branches: ['stage29/1.1.2']

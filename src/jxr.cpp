@@ -828,7 +828,7 @@ struct OutputEncoding {
         const unsigned n=kind==4?10:mantissa, e=bits>>n, unit=1u<<n;
         const unsigned sig=(bits&(unit-1))+(e?unit:0);
         const int biasValue=kind==4?15:bias<128?int(bias):int(bias)-256;
-        const int power=int(std::max(1u,e))-biasValue-int(n);
+        const int power=int(std::clamp(e,1u,256u))-biasValue-int(n);
         // The display surface has finite headroom. Saturate oversized
         // exponents before converting to float, preserving the sign.
         double magnitude=(kind==4 && e>=31)||power>64?1.e30:std::ldexp(double(sig),power);

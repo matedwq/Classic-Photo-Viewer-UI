@@ -309,7 +309,7 @@ struct Xt {
 Xt readXt(B b){
     Xt xt;
     bool brand=false,configured=false;
-    unsigned remaining=0,id=0;
+    unsigned remaining=0,id=0,total=0;
     for(Size p=2,n=0;p<b.size()&&n<2048;++n){
         unsigned marker=word(b,p);
         if(marker==0xffda||marker==0xffd9)break;
@@ -323,9 +323,9 @@ Xt readXt(B b){
         if(match(type,"RESI")){
             if(xt.segments.empty()){
                 require(size>8&&size<=32u*1024*1024);
-                remaining=size-8;id=word(v,2);
+                total=size;remaining=size-8;id=word(v,2);
             }
-            require(word(v,2)==id&&seq==xt.segments.size()+1&&!payload.empty()&&payload.size()<=remaining);
+            require(size==total&&word(v,2)==id&&seq==xt.segments.size()+1&&!payload.empty()&&payload.size()<=remaining);
             remaining-=unsigned(payload.size());
             xt.segments.push_back(payload);
             continue;
@@ -647,7 +647,7 @@ Image gainImage(B b,ProfessionalView view) {
     for(unsigned x=0;x<columns.size();++x)columns[x]=sample(x,src.width,gain.width);
     // One gain sample and exponent per pixel when the map and
     // the three transfer functions are identical.
-    const bool shared=std::all_of(g.channels.begin()+1,g.channels.end(),[&](auto k){
+    const bool shared=weight!=0&&std::all_of(g.channels.begin()+1,g.channels.end(),[&](auto k){
         auto a=g.channels[0];return k.lo==a.lo&&k.hi==a.hi&&k.gamma==a.gamma;
     })&&(phone||(!g.data.empty()&&[&]{
         for(unsigned tag:{0xffc0u,0xffc1u,0xffc2u}){
