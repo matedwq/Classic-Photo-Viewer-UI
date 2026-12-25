@@ -3,7 +3,7 @@
 namespace cpv {
 // Only the display path may use an independently decodable reference as a poster.
 bool select_heif_prediction_poster(HeifTyped&,std::span<const std::uint8_t>);
-// Ignore only a verified Apple or Samsung HDR enhancement for an SDR presentation.
+// Project verified HDR enhancement, depth and camera matte links for SDR.
 // A gain grid requires the original bytes for its descriptor.
 void project_heif_sdr(HeifTyped& typed,std::uint32_t master,std::span<const std::uint8_t> bytes={});
 // Validates exactly one recognized straight-alpha dependency, if present.

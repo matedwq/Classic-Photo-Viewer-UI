@@ -7,8 +7,8 @@
 #include <numeric>
 
 namespace cpv {
-// Only a validated grayscale plane streamed without a BGRA source
-// raster may use the larger coded-image budget.
+// The larger coded-image budget requires validated scanlines without
+// a full BGRA allocation (grayscale plane or opaque HEVC strips).
 ThumbnailSize thumbnail_row_size(std::uint32_t w,std::uint32_t h,std::uint32_t edge,
                                  const ThumbnailLimits& limits,bool plane);
 // Integrate one scanline at a time. Horizontal sums have a common denominator
@@ -133,12 +133,22 @@ private:
     // A complete destination row can be reduced vertically first. The SIMD
     // pass uses regular loads, even for fractional box boundaries. Retain
     // the exact integer numerator until both directions have been integrated.
-    template<unsigned Step>
-    void vertical(const std::uint8_t* rows,std::size_t stride,unsigned first,unsigned last,
-                  unsigned target,std::vector<unsigned>& scratch){
+    template<unsigned Step,bool CheckAlpha=false,bool Alpha=false>
+    bool vertical(const std::uint8_t* rows,std::size_t stride,unsigned first,unsigned last,
+                  unsigned target,std::vector<unsigned>& scratch,[[maybe_unused]] bool* transparent=nullptr){
         const unsigned top=(first+1)*out.height-target*height;
         const unsigned bottom=(target+1)*height-last*out.height;
         scratch.resize(width*4);
+#ifdef CPV_ARM64
+        if constexpr(Alpha){
+            static_assert(Step==4&&!CheckAlpha);
+            pixel_ops::vertical_alpha(rows,stride,width,last-first,top,bottom,out.height,scratch.data());
+        }else if constexpr(CheckAlpha){
+            static_assert(Step==4);
+            if(!pixel_ops::vertical_bgra<true>(rows,stride,width,last-first,top,bottom,out.height,scratch.data()))
+                return false;
+        }else
+#endif
         pixel_ops::vertical_sums<Step>(rows,stride,width,last-first,top,bottom,out.height,scratch.data());
         auto dst=out.pixels.data()+4*std::size_t(flip?out.height-1-target:target)*out.width;
         for(const auto& c:columns){
@@ -154,8 +164,11 @@ private:
             };
             auto lo=finish(vget_low_u32(a),vget_low_u32(b),vget_low_u32(interior));
             auto hi=finish(vget_high_u32(a),vget_high_u32(b),vget_high_u32(interior));
-            dst[0]=opaque(vgetq_lane_u64(lo,0));dst[1]=opaque(vgetq_lane_u64(lo,1));
-            dst[2]=opaque(vgetq_lane_u64(hi,0));dst[3]=255;
+            const auto& divide=Alpha?weighted:opaque;
+            dst[0]=divide(vgetq_lane_u64(lo,0));dst[1]=divide(vgetq_lane_u64(lo,1));
+            dst[2]=divide(vgetq_lane_u64(hi,0));
+            dst[3]=Alpha?opaque(vgetq_lane_u64(hi,1)):255;
+            if constexpr(Alpha)*transparent|=dst[3]!=255;
 #else
             // The batch limit bounds each final numerator to 255 * 2^24.
             const auto* p=scratch.data()+Step*c.first;
@@ -169,6 +182,7 @@ private:
 #endif
             dst+=4;
         }
+        return true;
     }
     template<unsigned Step,bool Alpha>
     void integrate(std::span<const std::uint8_t> bytes,unsigned source,unsigned& target,
@@ -232,6 +246,40 @@ private:
         if(bottom>=boundary)++target;
     }
 public:
+#ifdef CPV_ARM64
+    // A band switches to weighted filtering at its first non-opaque row.
+    // If the column sum would exceed 32 bits, the caller redoes the whole
+    // raster with the general integrator. No partial sums are committed.
+    bool try_bgra(std::span<const std::uint8_t> bytes){
+        if(y||dy||cancel.requested||decode_policy.scalar||width>16384||
+           width<4*out.width||height<4*out.height||height>256*out.height||
+           bytes.size()!=Wide(width)*height*4||Wide(width)*height>16777216)
+            return false;
+        const auto bands=std::min({4u,out.height,1+unsigned(Wide(width)*height/262144)});
+        // The sum of whole interior columns is at most
+        // floor(width / out.width) * height * 65025.
+        const bool fits=Wide(width/out.width)*height<=65536;
+        std::array<bool,4> done{},transparent{};
+        heif_parallel_for(0,bands,bands,[&](std::size_t i){
+            std::vector<unsigned> scratch;
+            bool alpha=false;
+            const auto stop=unsigned((i+1)*out.height/bands);
+            for(unsigned target=unsigned(i*out.height/bands);target<stop;++target){
+                const auto a=target*height/out.height,b=((target+1)*height-1)/out.height;
+                const auto* start=bytes.data()+std::size_t(a)*width*4;
+                if(!alpha&&vertical<4,true>(start,width*4,a,b,target,scratch))continue;
+                if(!fits)return;
+                alpha=true;
+                vertical<4,false,true>(start,width*4,a,b,target,scratch,&transparent[i]);
+            }
+            done[i]=true;
+        });
+        if(std::find(done.begin(),done.begin()+bands,false)!=done.begin()+bands)return false;
+        for(auto flag:transparent)out.has_alpha|=flag;
+        y=height;dy=out.height;
+        return true;
+    }
+#endif
     ThumbnailBitmap finish(){
         cancel.check();
         if(y!=height||dy!=out.height)throw ThumbnailError(ThumbnailFailure::invalid,"Incomplete thumbnail");

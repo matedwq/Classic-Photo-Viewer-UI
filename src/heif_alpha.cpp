@@ -2,6 +2,8 @@
 #include "heif_icc.hpp"
 #include "hevc_substreams.hpp"
 #include <algorithm>
+#include <array>
+#include <string_view>
 #include <utility>
 #include <set>
 namespace cpv {
@@ -54,14 +56,51 @@ Layer layer(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t
 }
 }
 namespace {
-struct Layers {std::uint32_t alpha{},gain{},tone{},depth{};};
+// Auxiliary images used for camera editing are neither opacity nor gain.
+// Keep exact roles, one source per role. Never treat unknown URNs as masks.
+constexpr std::array<std::string_view,7> camera_roles{
+    "urn:mpeg:hevc:2015:auxid:2",
+    "urn:com:apple:photo:2018:aux:portraiteffectsmatte",
+    "urn:com:apple:photo:2019:aux:semanticskinmatte",
+    "urn:com:apple:photo:2019:aux:semantichairmatte",
+    "urn:com:apple:photo:2019:aux:semanticteethmatte",
+    "urn:com:apple:photo:2020:aux:semanticglassesmatte",
+    "urn:com:apple:photo:2020:aux:semanticskymatte"
+};
+struct Layers {
+    std::uint32_t alpha{},gain{},tone{};
+    std::array<std::uint32_t,camera_roles.size()> camera{};
+    bool any_camera()const{
+        return std::ranges::any_of(camera,[](auto id){return id!=0;});
+    }
+    bool has_camera(std::uint32_t id)const{
+        return id&&std::ranges::find(camera,id)!=camera.end();
+    }
+};
+void validate_camera_aux(const HeifTyped& h,const HeifItem& item){
+    if(item.type!=hvc1||!item.total_size)defer("HEIF camera auxiliary layout");
+    const HevcConfig* config=nullptr;
+    const HeifSpatial* size=nullptr;
+    for(const auto& a:h.graph.associations)if(a.item_id==item.id&&a.property_index){
+        const auto& value=h.values[a.property_index-1]; // checked by auxiliary()
+        if(auto* c=std::get_if<HevcConfig>(&value)){
+            if(config)bad("HEIF duplicate camera auxiliary codec");
+            config=c;
+        }else if(auto* s=std::get_if<HeifSpatial>(&value)){
+            if(size)bad("HEIF duplicate camera auxiliary geometry");
+            size=s;
+        }
+    }
+    if(!config||config->chroma_format||!size||!size->width||!size->height)
+        defer("HEIF camera auxiliary format");
+}
 // Some HEICs describe the same gain map twice: Apple auxl and an
 // optional ISO tmap derived from [base, gain]. Neither edge is needed
-// to display SDR. Remove only the pair validated by select_layers.
+// to display SDR. Project only the edges validated by select_layers.
 void strip_enhancement(HeifTyped& h,const Layers& layers){
-    if(!layers.gain&&!layers.depth)return;
+    if(!layers.gain&&!layers.any_camera())return;
     std::erase_if(h.graph.references,[&](const auto& r){
-        return (r.type==auxl&&(r.from==layers.gain||r.from==layers.depth))||
+        return (r.type==auxl&&(r.from==layers.gain||layers.has_camera(r.from)))||
                (layers.tone&&r.type==dimg&&r.from==layers.tone);
     });
 }
@@ -108,22 +147,29 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id,std::span<const std::ui
     const auto* master=h.graph.items.find(id);
     if(!master||!master->located)bad("HEIF alpha master missing");
     if(auxiliary(h,id))defer("HEIF auxiliary image selected as master");
-    std::uint32_t alpha=0,gain=0,depth=0;
+    Layers layers;
+    auto& alpha=layers.alpha;
+    auto& gain=layers.gain;
     bool gain_grid=false;
     for(const auto& r:h.graph.references){
         if(r.type==prem&&(r.from==id||has(r,id)))defer("HEIF premultiplied alpha pending");
         if(r.type!=auxl)continue;
         if(r.from==id)bad("HEIF master has outgoing auxl");
         if(!has(r,id))continue;
-        if(r.to.size()!=1)defer("HEIF shared/duplicate auxiliary targets pending");
         const auto* item=h.graph.items.find(r.from);
         if(!item||!item->located)bad("HEIF alpha source missing");
         const auto* aux=auxiliary(h,r.from);
         if(!aux)bad("HEIF auxiliary missing auxC");
-        // HEVC auxiliary depth is independent of the SDR presentation.
-        if(aux->type=="urn:mpeg:hevc:2015:auxid:2"&&item->type==hvc1&&item->total_size&&!depth){
-            depth=item->id;continue;
+        auto role=std::ranges::find(camera_roles,aux->type);
+        if(role!=camera_roles.end()){
+            auto& slot=layers.camera[role-camera_roles.begin()];
+            if(slot||(role!=camera_roles.begin()&&aux->subtype.size))
+                defer("HEIF duplicate or unsupported camera auxiliary");
+            validate_camera_aux(h,*item);
+            slot=item->id;
+            continue; // Validate destinations after resolving the ISO tone map.
         }
+        if(r.to.size()!=1)defer("HEIF shared/duplicate auxiliary targets pending");
         if((aux->type=="urn:com:apple:photo:2020:aux:hdrgainmap"||
             aux->type=="urn:com:samsung:photo:2024:aux:hdrgainmap")&&!aux->subtype.size){
             if(gain||!item->total_size)defer("HEIF unsupported gain map layout");
@@ -163,7 +209,7 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id,std::span<const std::ui
             bad("HEIF alpha chain/cycle");
         if(r.type==dimg&&has(r,alpha))defer("HEIF alpha used as derived tile");
     }
-    std::uint32_t tone=0;
+    auto& tone=layers.tone;
     if(gain)for(const auto& r:h.graph.references){
         if(gain_grid&&r.type==dimg&&r.from==gain)continue;
         if(r.type==auxl&&r.from==gain&&r.to.size()==1&&r.to.front()==id)continue;
@@ -178,13 +224,22 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id,std::span<const std::ui
         }
         if(r.from==gain||has(r,gain))defer("HEIF shared gain map dependency");
     }
-    if(tone)for(const auto& r:h.graph.references){
+    if(tone||layers.any_camera())for(const auto& r:h.graph.references){
+        // The only permitted second destination is the tone map derived
+        // from this exact primary/gain pair. Never hide tile dependencies.
+        if(layers.has_camera(r.from)){
+            if(r.type==auxl&&has(r,id)&&(r.to.size()==1||
+               (r.to.size()==2&&tone&&has(r,tone))))continue;
+            defer("HEIF unexpected camera auxiliary target");
+        }
+        for(auto target:r.to)if(layers.has_camera(target)&&!metadata_edge(h,r,target))
+            defer("HEIF camera auxiliary dependency");
+        if(!tone)continue;
         // Reject additional inputs, cycles or other consumers of the tmap.
         if(r.from==tone&&r.type==dimg&&has(r,gain))continue;
         if(metadata_edge(h,r,tone))continue;
         if(r.from==tone||has(r,tone))defer("HEIF shared tone map dependency");
     }
-    const Layers layers{alpha,gain,tone,depth};
     if(gain_grid)validate_gain_grid(bytes,h,id,layers);
     return layers;
 }
@@ -264,7 +319,7 @@ static Image overlay(std::span<const std::uint8_t> bytes,const HeifTyped& h,
 Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,unsigned workers){
     const auto layers=select_layers(h,id,bytes);
     const auto alpha=layers.alpha;
-    if(!alpha&&!layers.gain&&!layers.depth){
+    if(!alpha&&!layers.gain&&!layers.any_camera()){
         const auto* item=h.graph.items.find(id);
         if(item->type==fourcc('i','o','v','l'))return overlay(bytes,h,*item,workers);
         if(item->type==hvc1)return decode_heif_direct(bytes,h,id,workers);

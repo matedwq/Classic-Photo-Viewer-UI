@@ -23,7 +23,13 @@ At each stable milestone run the regression suites and compare with the last sta
 | 32 | 1.1.9–1.2.1 | Missing photographic and specialist formats. Verify aliases, sample provenance and implementable specifications first. |
 | 33 | 1.2.2–1.2.4 | CPU, memory, startup, navigation and thumbnail performance, especially Apple silicon and large rasters. |
 | 34 | 1.2.5–1.2.7 | GIF playback and presentation on Apple silicon, folder navigation on Windows, cross-platform interoperability, package verification and native hardware comparisons. |
-| 34 follow-up | 1.2.8–1.3.0 | Extend physical device coverage, address remaining format limitations, continue release hardening and sign with verified publisher identities where available. |
+| 35 | 1.2.8–1.3.0 | HEIC depth, portrait mattes and gain maps, exact thumbnail reduction, Apple silicon throughput, native device coverage and release verification. Use publisher signing where verified identities are available. |
+
+## Stage 35
+
+* 1.2.8 — support HEIC depth and portrait auxiliaries shared by SDR and HDR renditions. Preserve native resolution and the existing alpha and tone map checks.
+* 1.2.9 — handle larger HEIC indexes and odd image dimensions. Optimise ARM64 area filtering and avoid reading later APNG frames for a complete poster.
+* 1.3.0 — compare with 1.2.7 on the same hosts. Check pixels, resource bounds, installer contents, architecture selection and source exports. Publish the [test results and remaining limits](STAGE_35.md).
 
 ## Corpus target
 

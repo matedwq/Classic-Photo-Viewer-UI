@@ -111,16 +111,28 @@ void validate_heif_direct_geometry(const HeifDirectProperties& p,const HevcSpsPr
             malformed("HEIF pixi/SPS format mismatch");
     }
 }
-Image render_heif_srgb(const HevcVisiblePicture& samples,HevcColorConfig color,
-    std::span<const std::uint8_t> bytes,const HeifColor* profile,unsigned workers){
+static const HeifColor* display_profile(HevcColorConfig& color,const HeifColor* profile){
     // Never apply an ICC transfer curve after HDR has already become sRGB.
     const bool hdr=color.transfer==16||color.transfer==18||color.transfer==8;
     // Older grid writers use reserved codes 0/3 alongside an RGB
     // ICC profile and the 601 transfer. Use the matching YCbCr matrix.
     if(profile&&color.primaries==0&&color.matrix==3&&color.transfer==6)color.matrix=6;
     color.display=hdr||!profile;
+    return hdr?nullptr:profile;
+}
+void render_heif_srgb_strips(const HevcVisiblePicture& samples,HevcColorConfig color,
+    std::span<const std::uint8_t> bytes,const HeifColor* profile,unsigned workers,const HevcStripSink& sink){
+    profile=display_profile(color,profile);
+    hevc_bgra_strips(samples,color,workers,[&](Image& strip){
+        if(profile)heif_icc_to_srgb(strip,bytes,profile,workers);
+        sink(strip);
+    });
+}
+Image render_heif_srgb(const HevcVisiblePicture& samples,HevcColorConfig color,
+    std::span<const std::uint8_t> bytes,const HeifColor* profile,unsigned workers){
+    profile=display_profile(color,profile);
     auto im=hevc_to_bgra(samples,color,workers);
-    if(!hdr)heif_icc_to_srgb(im,bytes,profile,workers);
+    if(profile)heif_icc_to_srgb(im,bytes,profile,workers);
     return im;
 }
 Image decode_heif_direct(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,unsigned workers){

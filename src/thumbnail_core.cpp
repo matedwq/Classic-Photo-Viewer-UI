@@ -105,8 +105,13 @@ static ThumbnailBitmap resize_thumbnail(const Image& source,std::uint32_t edge,u
         auto append=[&]<bool alpha>(){
             rows.batch<4,alpha>(source.pixels,bytesPerRow,source.height);
         };
-        if(has_transparency(source))append.template operator()<true>();
-        else append.template operator()<false>();
+#ifdef CPV_ARM64
+        if(!rows.try_bgra(source.pixels))
+#endif
+        {
+            if(has_transparency(source))append.template operator()<true>();
+            else append.template operator()<false>();
+        }
         auto bitmap=rows.finish();
         if(orientation==1)return bitmap;
         ThumbnailBitmap rotated{size.width,size.height,std::vector<std::uint8_t>(std::size_t(bytes)),bitmap.has_alpha};

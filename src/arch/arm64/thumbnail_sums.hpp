@@ -4,11 +4,90 @@
 #include "../../decode_policy.hpp"
 
 namespace cpv::pixel_ops {
+// Keep BGRA interleaved throughout. Each 16-byte load supplies four
+// columns. AND detects any non-opaque alpha while those bytes are hot.
+// No intermediate rounding, including at shared fractional boundaries.
+template<bool CheckAlpha>
+inline bool vertical_bgra(const std::uint8_t* src,std::size_t stride,unsigned width,
+                          unsigned end,unsigned top,unsigned bottom,unsigned scale,unsigned* out){
+    auto all=vdupq_n_u8(255);
+    unsigned x=0;
+    for(;x+4<=width;x+=4){
+        const auto* row=src+4*x;
+        auto first=vld1q_u8(row),last=vld1q_u8(row+end*stride);
+        if constexpr(CheckAlpha)all=vandq_u8(all,vandq_u8(first,last));
+        auto lo=vdupq_n_u16(0),hi=vdupq_n_u16(0);
+        for(unsigned j=1;j<end;++j){
+            auto v=vld1q_u8(row+j*stride);
+            if constexpr(CheckAlpha)all=vandq_u8(all,v);
+            lo=vaddw_u8(lo,vget_low_u8(v));
+            hi=vaddw_u8(hi,vget_high_u8(v));
+        }
+        auto store=[&](unsigned* dst,uint8x8_t a,uint8x8_t b,uint16x8_t sum){
+            const auto l=vmovl_u8(a),r=vmovl_u8(b);
+            auto total=[&](uint16x4_t u,uint16x4_t v,uint16x4_t s){
+                auto edges=vmlal_n_u16(vmull_n_u16(u,std::uint16_t(top)),v,std::uint16_t(bottom));
+                return vmlal_n_u16(edges,s,std::uint16_t(scale));
+            };
+            vst1q_u32(dst,total(vget_low_u16(l),vget_low_u16(r),vget_low_u16(sum)));
+            vst1q_u32(dst+4,total(vget_high_u16(l),vget_high_u16(r),vget_high_u16(sum)));
+        };
+        store(out+4*x,vget_low_u8(first),vget_low_u8(last),lo);
+        store(out+4*x+8,vget_high_u8(first),vget_high_u8(last),hi);
+    }
+    if constexpr(CheckAlpha)if(vminvq_u32(vreinterpretq_u32_u8(all))<0xff000000u)return false;
+    for(;x<width;++x){
+        const auto* p=src+4*x;
+        if constexpr(CheckAlpha)for(unsigned j=0;j<=end;++j)if(p[j*stride+3]!=255)return false;
+        for(unsigned k=0;k<3;++k){
+            unsigned v=p[k]*top+p[end*stride+k]*bottom;
+            for(unsigned j=1;j<end;++j)v+=p[j*stride+k]*scale;
+            out[4*x+k]=v;
+        }
+    }
+    return true;
+}
+
+// Four 32-bit channels per source column. RGB accumulates colour * alpha
+// before weighting. Alpha alone uses the same weights as opaque colour.
+inline void vertical_alpha(const std::uint8_t* src,std::size_t stride,unsigned width,
+                           unsigned end,unsigned top,unsigned bottom,unsigned scale,unsigned* out){
+    unsigned x=0;
+    for(;x+8<=width;x+=8){
+        uint32x4x4_t lo{},hi{};
+        for(unsigned j=0;j<=end;++j){
+            const auto p=vld4_u8(src+j*stride+4*x);
+            const auto w=std::uint16_t(!j?top:j==end?bottom:scale);
+            for(unsigned k=0;k<4;++k){
+                auto v=k==3?vmovl_u8(p.val[3]):vmull_u8(p.val[k],p.val[3]);
+                lo.val[k]=vmlal_n_u16(lo.val[k],vget_low_u16(v),w);
+                hi.val[k]=vmlal_n_u16(hi.val[k],vget_high_u16(v),w);
+            }
+        }
+        vst4q_u32(out+4*x,lo);
+        vst4q_u32(out+4*x+16,hi);
+    }
+    for(;x<width;++x){
+        auto* dst=out+4*x;
+        dst[0]=dst[1]=dst[2]=dst[3]=0;
+        for(unsigned j=0;j<=end;++j){
+            const auto* p=src+j*stride+4*x;
+            const auto w=(!j?top:j==end?bottom:scale)*p[3];
+            for(unsigned k=0;k<3;++k)dst[k]+=w*p[k];
+            dst[3]+=w;
+        }
+    }
+}
+
 // Eight adjacent columns at a time. At most 256 whole rows contribute
 // to a 16-bit partial sum. A weighted column fits 32 bits (255 * height).
 template<unsigned Step>
 inline void vertical_sums(const std::uint8_t* src,std::size_t stride,unsigned width,
                           unsigned end,unsigned top,unsigned bottom,unsigned scale,unsigned* out){
+    if constexpr(Step==4){
+        vertical_bgra<false>(src,stride,width,end,top,bottom,scale,out);
+        return;
+    }
     auto load=[](const std::uint8_t* p){
         if constexpr(Step==3)return vld3_u8(p);
         else return vld4_u8(p);
