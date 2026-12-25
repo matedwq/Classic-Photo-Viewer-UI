@@ -131,8 +131,11 @@ void precision(){
     }
 }
 void rows(){
-    for(unsigned edge:{31u,64u,89u,97u,173u,257u}){
-        const unsigned w=307,h=193;
+    // Large alpha divisors exercise exact correction at half-byte
+    // thresholds. Horizontal and vertical scales are both fractional.
+    for(unsigned edge:{0u,31u,64u,89u,97u,173u,257u}){
+        const unsigned w=edge?307:2039,h=edge?193:1801;
+        if(!edge)edge=193;
         Image source{w,h,Bytes(4*w*h)};
         for(unsigned i=0;i<source.pixels.size();++i)source.pixels[i]=std::uint8_t((i*13)^(i>>5));
         for(bool alpha:{true,false}){

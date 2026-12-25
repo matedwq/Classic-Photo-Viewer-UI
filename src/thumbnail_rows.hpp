@@ -24,14 +24,16 @@ class ThumbnailRows {
     std::vector<Cell> sums;
     ThumbnailCancellation cancel;
     bool flip;
-    // Area <= 2^26, divisor <= 255 * area, result <= 255. Rounding
-    // the reciprocal up introduces less than 1/divisor error for any
-    // admitted numerator. The product fits in 57 bits.
+    // Area <= 2^26, divisor < 2^34. The rounded numerator is below
+    // 2^42, so the upward reciprocal can overshoot by at most one
+    // integer. Correct against the original divisor before narrowing.
     struct Divider {
-        Wide half,multiplier;
-        explicit Divider(Wide n):half(n/2),multiplier(((Wide(1)<<48)+n-1)/n){}
+        Wide divisor,half,multiplier;
+        explicit Divider(Wide n):divisor(n),half(n/2),multiplier(((Wide(1)<<48)+n-1)/n){}
         std::uint8_t operator()(Wide sum) const{
-            return std::uint8_t(((sum+half)*multiplier)>>48);
+            const auto numerator=sum+half;
+            const auto q=(numerator*multiplier)>>48;
+            return std::uint8_t(q-(q*divisor>numerator));
         }
     };
     Divider opaque,weighted;
