@@ -53,13 +53,11 @@ template<class F>void post(dispatch_queue_t queue,F f){
 }
 template<class F>void main_thread(F f){post(dispatch_get_main_queue(),std::move(f));}
 using Picture=std::shared_ptr<std::remove_pointer_t<CGImageRef>>;
-template<class T>Picture picture(unsigned w,unsigned h,std::vector<T>&& pixels){
+template<class T,class Data>Picture make_picture(unsigned w,unsigned h,std::unique_ptr<Data> owner,const T* bytes,std::size_t count){
     constexpr bool hdr=std::is_same_v<T,float>;
-    if(!w||!h||pixels.size()!=4ull*w*h)throw std::runtime_error("Invalid surface");
-    using Data=std::vector<T>;
-    auto owner=std::make_unique<Data>(std::move(pixels));
-    auto provider=CGDataProviderCreateWithData(owner.get(),owner->data(),owner->size()*sizeof(T),
-        [](void* info,const void*,size_t){delete static_cast<Data*>(info);});
+    if(!w||!h||count!=4ull*w*h)throw std::runtime_error("Invalid surface");
+    auto provider=CGDataProviderCreateWithData(owner.get(),bytes,count*sizeof(T),
+        [](void* info,const void*,size_t){std::unique_ptr<Data> release(static_cast<typename std::unique_ptr<Data>::pointer>(info));});
     if(!provider)throw std::bad_alloc();
     owner.release();
     auto color=CGColorSpaceCreateWithName(hdr?kCGColorSpaceExtendedLinearSRGB:kCGColorSpaceSRGB);
@@ -70,5 +68,11 @@ template<class T>Picture picture(unsigned w,unsigned h,std::vector<T>&& pixels){
     CGDataProviderRelease(provider);CGColorSpaceRelease(color);
     if(!image)throw std::runtime_error("Cannot create native surface");
     return Picture(image,CGImageRelease);
+}
+template<class T>Picture picture(unsigned w,unsigned h,std::vector<T>&& pixels){
+    auto owner=std::make_unique<std::vector<T>>(std::move(pixels));
+    const auto* data=owner->data();
+    auto count=owner->size();
+    return make_picture(w,h,std::move(owner),data,count);
 }
 }

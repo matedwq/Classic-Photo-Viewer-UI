@@ -12,6 +12,13 @@ Image decode_blp_jpeg(std::span<const std::uint8_t> bytes,unsigned width,unsigne
 Image decode_jpeg(std::span<const std::uint8_t> bytes);
 // Single-component SOF1 DNG tiles. Keep codes at sensor precision.
 std::vector<std::uint16_t> decode_jpeg_sensor(std::span<const std::uint8_t> bytes,unsigned width,unsigned height);
+// JPEG XT sequential, full sampling. Planar unsigned codes before
+// colour conversion, preserving the extra four bits of SOF1.
+struct JpegResidual {
+    unsigned precision{},channels{};
+    std::vector<std::uint16_t> codes;
+};
+JpegResidual decode_jpeg_residual(std::span<const std::uint8_t>,unsigned width,unsigned height);
 // Standalone JPEG readers can skip a bounded gap *between* header markers.
 // Always stop on the first real marker: don't search past a second SOI,
 // through segment payloads, or into entropy data. Strict codecs never call this.

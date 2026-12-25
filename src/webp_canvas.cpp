@@ -32,6 +32,14 @@ void composite(std::uint8_t* dst,const std::uint8_t* src) noexcept{
 }
 void blend_row(std::uint8_t* dst,const std::uint8_t* src,unsigned n) noexcept{
     unsigned x=0;
+#if defined(CPV_ARM64)
+    for(;x+16<=n;x+=16){
+        auto chunk=vld4q_u8(src+4*x);
+        if(vminvq_u8(chunk.val[3])==255)vst4q_u8(dst+4*x,chunk);
+        else if(vmaxvq_u8(chunk.val[3])!=0)
+            for(unsigned j=x;j<x+16;++j)composite(dst+4*j,src+4*j);
+    }
+#endif
     if constexpr(std::endian::native==std::endian::little){
         for(;x+4<=n;x+=4){
             if(alpha_block(src+4*x,~std::uint64_t{0}))std::memcpy(dst+4*x,src+4*x,16);

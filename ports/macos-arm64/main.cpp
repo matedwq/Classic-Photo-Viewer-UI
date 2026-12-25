@@ -157,7 +157,13 @@ Frame prepare(Media& m){
     if(m.animation){
         f.animated=!m.animation->finished();
         f.delayNS=m.animation->presentation_ns();
-        f.image=raster(im);
+        // The animation needs its straight-alpha canvas for disposal.
+        // Write the provider-owned copy in a single pass, keeping the
+        // previous frame alive until Core Graphics releases its handle.
+        auto surface=std::make_unique_for_overwrite<std::uint8_t[]>(im.pixels.size());
+        auto* bytes=surface.get();
+        pixel_ops::convert(im.pixels.data(),bytes,im.pixels.size()/4,pixel_ops::Op::premultiply);
+        f.image=make_picture(im.width,im.height,std::move(surface),bytes,im.pixels.size());
     }else{
         if(!m.linear.empty()){
             try{f.image=picture(im.width,im.height,std::move(m.linear));f.hdr=true;}

@@ -836,9 +836,14 @@ struct Decoder{
                 if(!components||components>4||(!palette.empty()&&components!=1)||
                    (opacity&&(components%2||alphaIndex+1!=components)))bad();
                 for(unsigned j=0;j<components;++j){
-                    unsigned bits=s.byte()+1;
+                    // The inverse wavelet already delivers centred values.
+                    // Level-shift both signed and unsigned components into
+                    // the display range only after the colour transform.
+                    const unsigned descriptor=s.byte();
+                    unsigned bits=(descriptor&127)+1;
+                    if((descriptor&128)&&(!palette.empty()||(opacity&&j==alphaIndex)))bad();
                     if(!j)precision=bits;
-                    if(bits!=precision||bits<8||bits>16||(!palette.empty()&&bits!=8))bad();
+                    if(bits!=precision||bits>16||(!palette.empty()&&bits!=8))bad();
                     unsigned sx=s.byte(),sy=s.byte();
                     if(!sx||!sy||sx>2||sy>2||(!j&&(sx!=1||sy!=1)))bad();
                     subX[j]=sx-1;subY[j]=sy-1;
@@ -889,6 +894,11 @@ struct Decoder{
                 for(unsigned i=0;i<=3*levels;++i){
                     auto v=reversible?s.byte()<<8:s.word();
                     exponent[i]=v>>11;
+                    // Single-resolution bilevel HT writers may signal
+                    // zero magnitude bits in QCD even for a nonempty
+                    // cleanup pass. There is just one possible plane.
+                    if(ht&&reversible&&precision==1&&!levels&&!exponent[i]&&guard==1)
+                        exponent[i]=1;
                     if(exponent[i]+guard<2||exponent[i]+guard>(ht?25u:20u))bad();
                     step[i]=reversible?1.0f:std::ldexp(1+(v&2047)/2048.0f,int(precision)-int(exponent[i]));
                 }

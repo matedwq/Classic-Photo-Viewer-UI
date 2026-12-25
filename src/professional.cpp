@@ -4,6 +4,7 @@
 #include "professional_internal.hpp"
 #include <charconv>
 #include "jpeg.hpp"
+#include "jxr.hpp"
 #include "heif_alpha.hpp"
 #include "heif_icc.hpp"
 namespace cpv::pro {
@@ -273,6 +274,12 @@ struct Gain {
     B data;
     Bytes icc;
     float minimum=0,maximum=0;
+    bool reverse=false;
+    float weight(float headroom) const {
+        float top=maximum;
+        if(!top)for(auto c:channels)top=std::max(top,c.hi);
+        return color::gainWeight(headroom,minimum,top)-(reverse?1.f:0.f);
+    }
     struct Channel { float lo=0,hi=0,gamma=1,base=0,alternate=0; };
     std::array<Channel,3> channels{};
 
@@ -291,6 +298,113 @@ B app(B b,unsigned tag,Str prefix) {
     }
     return {};
 }
+// ISO 18477 parts 6 and 7 profile C. Only the simple additive
+// configuration is invertible here. Refinements, custom matrices,
+// nonlinear residuals and unsupported boxes stay on the SDR path.
+struct Xt {
+    B tone;
+    std::vector<B> segments;
+    bool floating=false;
+};
+Xt readXt(B b){
+    Xt xt;
+    bool brand=false,configured=false;
+    unsigned remaining=0,id=0,total=0;
+    for(Size p=2,n=0;p<b.size()&&n<2048;++n){
+        unsigned marker=word(b,p);
+        if(marker==0xffda||marker==0xffd9)break;
+        unsigned length=word(b,p+2);
+        require((marker>>8)==255&&length>=2);
+        B v=part(b,p+4,length-2);
+        p+=length+2;
+        if(marker!=0xffeb||!match(v,"JP"))continue;
+        auto seq=dword(v,4),size=dword(v,8);
+        auto type=part(v,12,4),payload=v.subspan(16);
+        if(match(type,"RESI")){
+            if(xt.segments.empty()){
+                require(size>8&&size<=32u*1024*1024);
+                total=size;remaining=size-8;id=word(v,2);
+            }
+            require(size==total&&word(v,2)==id&&seq==xt.segments.size()+1&&!payload.empty()&&payload.size()<=remaining);
+            remaining-=unsigned(payload.size());
+            xt.segments.push_back(payload);
+            continue;
+        }
+        require(seq==1&&size==8+payload.size());
+        if(match(type,"ftyp")){
+            require(!brand&&payload.size()==12&&match(payload,"jpxt"));
+            auto code=payload.subspan(8);
+            xt.floating=match(code,"xrad");
+            require(xt.floating||match(code,"irfp"));
+            brand=true;
+        }else if(match(type,"TONE")){
+            require(xt.tone.empty()&&payload.size()==513&&payload[0]==8);
+            xt.tone=payload.subspan(1);
+        }else if(match(type,"SPEC")){
+            require(brand&&!configured);
+            Reader specs{payload};
+            unsigned seen=0;
+            while(!specs.data.empty()){
+                unsigned len=specs.u32();
+                auto key=specs.take(4);
+                require(len>=8);
+                auto data=specs.take(len-8);
+                unsigned flag=0;
+                if(match(key,"LTRF")||match(key,"RTRF")){
+                    require(data.size()==1&&data.front()==0x20);
+                    flag=match(key,"LTRF")?4:8;
+                }else if(match(key,"LPTS")){
+                    require(data.size()==2&&word(data,0)==0);
+                    flag=1;
+                }else if(match(key,"OCON")){
+                    require(data.size()==3&&data[0]==(xt.floating?0x86:0x82)&&word(data,1)==0);
+                    flag=2;
+                }else fail("JPEG XT transform");
+                require(!(seen&flag));seen|=flag;
+            }
+            require(seen==3||seen==15);
+            configured=true;
+        }else require(match(type,"LCHK"));
+    }
+    require(brand&&configured&&!xt.tone.empty()&&!xt.segments.empty()&&!remaining);
+    return xt;
+}
+Image xtImage(B b,const Xt& xt,ProfessionalView view){
+    require(!view.layer);
+    auto image=decode_jpeg(b);
+    const Size area=Size(image.width)*image.height;
+    require(area<=32ull*1024*1024);
+    Bytes joined;
+    B data=xt.segments.front();
+    if(xt.segments.size()>1){
+        for(auto segment:xt.segments)joined.insert(joined.end(),segment.begin(),segment.end());
+        data=joined;
+    }
+    const auto layer=decode_jpeg_residual(data,image.width,image.height);
+    const int middle=1<<(layer.precision-1),scale=1<<(16-layer.precision);
+    std::array<int,256> tone{};
+    for(unsigned i=0;i<256;++i)tone[i]=int(word(xt.tone,2*i));
+    Display display(image,view);
+    heif_parallel_for(0,image.height,area>=262144?4:1,[&](Size y){
+        for(Size i=y*image.width;i<(y+1)*image.width;++i){
+            auto p=image.pixels.data()+4*i;
+            int l=layer.codes[i]-middle,u=0,v=0;
+            if(layer.channels==3){
+                u=layer.codes[i+area]-middle;v=layer.codes[i+2*area]-middle;
+            }
+            auto channel=[&](Byte sample,int chroma){
+                int code=std::clamp(tone[sample]+l*scale+int((std::int64_t(chroma)*scale+32768)>>16),0,65535);
+                if(!xt.floating)return code/65535.f;
+                const unsigned bits=unsigned(std::min(code,0x7bff));
+                if(bits<1024)return bits*0x1p-24f;
+                return std::bit_cast<float>((bits<<13)+(112u<<23));
+            };
+            display.store(p,channel(p[2],91881*v),channel(p[1],-22554*u-46802*v),channel(p[0],116130*u));
+        }
+    });
+    return image;
+}
+
 Gain parseGain(Gain g,B iso,B xmp){
     if(!iso.empty()){
         Reader r{iso};
@@ -307,8 +421,10 @@ Gain parseGain(Gain g,B iso,B xmp){
             return float((sign?double(std::bit_cast<std::int32_t>(a)):double(a))/d);
         };
         float base=rational(false),alt=rational(false);
-        require(base==0 && alt>0 && alt<=16);
-        g.maximum=alt;
+        require(base<=16 && alt<=16 && base!=alt);
+        g.reverse=base>alt;
+        g.minimum=std::min(base,alt);
+        g.maximum=std::max(base,alt);
         for (unsigned i=0;i<3;++i) {
             if(i && !(flags&128)){g.channels[i]=g.channels[0];continue;}
             auto& c=g.channels[i];
@@ -319,22 +435,38 @@ Gain parseGain(Gain g,B iso,B xmp){
     }else{
         require(!xmp.empty());
         Str xml(reinterpret_cast<const char*>(xmp.data()),xmp.size());
-        if(xml.find("http://ns.adobe.com/hdr-gain-map/1.0/")!=Str::npos){
-            // Adobe XMP supports both scalar attributes and RGB sequences.
+        constexpr Str uri="http://ns.adobe.com/hdr-gain-map/1.0/";
+        if(auto pos=xml.find(uri);pos!=Str::npos){
+            constexpr Str spaces=" \t\r\n";
+            auto trim=[&](Str v){
+                const auto start=v.find_first_not_of(spaces);
+                return start==Str::npos?Str{}:v.substr(start,v.find_last_not_of(spaces)-start+1);
+            };
+            Str prefix="hdrgm";
+            auto decl=xml.rfind("xmlns:",pos);
+            if(decl!=Str::npos){
+                auto attr=xml.substr(decl+6,pos-decl-6);
+                auto eq=attr.find('=');
+                if(eq!=Str::npos && (trim(attr.substr(eq+1))=="\""||trim(attr.substr(eq+1))=="'"))
+                    prefix=trim(attr.substr(0,eq));
+            }
+            require(!prefix.empty()&&prefix.size()<=64);
             auto field=[&](Str name){
-                std::string key="hdrgm:"+std::string(name);
+                std::string key=std::string(prefix)+":"+std::string(name);
                 auto at=xml.find(key);
                 if(at==Str::npos)return Str{};
-                auto v=xml.substr(at+key.size());
+                auto v=trim(xml.substr(at+key.size()));
                 if(v.starts_with('>')){
                     auto end=v.find("</"+key+">");
                     require(end!=Str::npos);
-                    return v.substr(1,end-1);
+                    return trim(v.substr(1,end-1));
                 }
-                require(v.starts_with("=\"")||v.starts_with("='"));
-                auto end=v.find(v[1],2);
+                require(v.starts_with('='));
+                v=trim(v.substr(1));
+                require(v.starts_with('"')||v.starts_with('\''));
+                auto end=v.find(v[0],1);
                 require(end!=Str::npos);
-                return v.substr(2,end-2);
+                return trim(v.substr(1,end-1));
             };
             auto capacity=[&](Str name){
                 auto v=field(name);
@@ -349,7 +481,8 @@ Gain parseGain(Gain g,B iso,B xmp){
             g.maximum=capacity("HDRCapacityMax");
             require(!g.maximum||g.maximum>=g.minimum);
             auto base=field("BaseRenditionIsHDR");
-            require(base.empty()||base=="False"||base=="false");
+            g.reverse=base=="True"||base=="true"||base=="1";
+            require(g.reverse||base.empty()||base=="False"||base=="false"||base=="0");
             auto read=[&](Str name,float def,float Gain::Channel::*slot){
                 Str v=field(name);
                 bool sequence=v.find("<rdf:Seq>")!=Str::npos;
@@ -359,13 +492,13 @@ Gain parseGain(Gain g,B iso,B xmp){
                     if(sequence){
                         auto li=v.find("<rdf:li>");
                         require(li!=Str::npos);
-                        v.remove_prefix(li+8);
+                        v=trim(v.substr(li+8));
                     }
                     auto end=v.data()+v.size();
                     auto n=::cpv::read_number(v.data(),end,c.*slot);
                     require(n.ec==std::errc{}&&std::isfinite(c.*slot));
                     if(sequence){
-                        v.remove_prefix(n.ptr-v.data());
+                        v=trim(v.substr(n.ptr-v.data()));
                         require(v.starts_with("</rdf:li>"));
                     }else require(n.ptr==end);
                 }
@@ -375,6 +508,7 @@ Gain parseGain(Gain g,B iso,B xmp){
             read("Gamma",1,&Gain::Channel::gamma);
             read("OffsetSDR",1.f/64,&Gain::Channel::base);
             read("OffsetHDR",1.f/64,&Gain::Channel::alternate);
+            if(g.reverse)for(auto& c:g.channels)std::swap(c.base,c.alternate);
             for(auto c:g.channels)require(c.lo>=-16&&c.lo<=c.hi&&c.hi<=16&&c.gamma>0&&c.gamma<=16&&
                 c.base>=0&&c.base<=1&&c.alternate>=0&&c.alternate<=1);
             return g;
@@ -435,7 +569,8 @@ Gain gainMetadata(B b) {
 Image profileImage(B b,ProfessionalView view) {
     require(view.layer==0);
     auto profile=std::make_unique<MatrixIcc>();
-    read_matrix_icc(*profile,jpeg_profile(b),false);
+    auto icc=jpeg_profile(b);
+    read_matrix_icc(*profile,icc,gray_icc(icc));
     auto image=decode_jpeg(b);
     Display display(image,view);
     std::array<std::array<std::array<float,3>,256>,3> table{};
@@ -466,7 +601,10 @@ Image gainImage(B b,ProfessionalView view) {
     Gain g;
     if(!phone){
         try{g=gainMetadata(b);}
-        catch(const std::runtime_error&){return profileImage(b,view);}
+        catch(const std::runtime_error&){
+            if(!app(b,0xffeb,"JP").empty())return xtImage(b,readXt(b),view);
+            return profileImage(b,view);
+        }
     }
     bool base=false;
     auto src=phone?decode_heif_image_primary(b,&base):decode_jpeg(b);
@@ -479,7 +617,7 @@ Image gainImage(B b,ProfessionalView view) {
     if(phone){
         g=phoneGain(b,&gain,&maximum);
         if(!maximum){phone=false;maximum=255;}
-    }else gain=decode_jpeg(g.data);
+    }else if(g.weight(view.headroom)!=0)gain=decode_jpeg(g.data);
     require(gain.width<=src.width && gain.height<=src.height);
     // All source channels are consumed before writing the output pixel.
     Display display(src,view);
@@ -487,7 +625,7 @@ Image gainImage(B b,ProfessionalView view) {
     std::array<std::array<double,3>,3> matrix{{{1,0,0},{0,1,0},{0,0,1}}};
     if(!g.icc.empty()){
         auto profile=std::make_unique<MatrixIcc>();
-        read_matrix_icc(*profile,g.icc,false);
+        read_matrix_icc(*profile,g.icc,gray_icc(g.icc));
         require(!profile->lut);
         matrix=profile->columns;
         for(unsigned c=0;c<3;++c)for(unsigned i=0;i<256;++i){
@@ -504,16 +642,25 @@ Image gainImage(B b,ProfessionalView view) {
         double v=std::clamp((i+.5)*m/n-.5,0.,double(m-1));
         return Sample{unsigned(v),std::min(unsigned(v)+1,m-1),float(v-unsigned(v))};
     };
-    std::vector<Sample> columns(src.width);
-    for(unsigned x=0;x<src.width;++x)columns[x]=sample(x,src.width,gain.width);
-    if(!g.maximum)for(auto c:g.channels)g.maximum=std::max(g.maximum,c.hi);
-    const float weight=color::gainWeight(view.headroom,g.minimum,g.maximum);
-    if(weight==0)gain.pixels.clear();
+    const float weight=g.weight(view.headroom);
+    std::vector<Sample> columns(weight==0?0:src.width);
+    for(unsigned x=0;x<columns.size();++x)columns[x]=sample(x,src.width,gain.width);
+    // One gain sample and exponent per pixel when the map and
+    // the three transfer functions are identical.
+    const bool shared=weight!=0&&std::all_of(g.channels.begin()+1,g.channels.end(),[&](auto k){
+        auto a=g.channels[0];return k.lo==a.lo&&k.hi==a.hi&&k.gamma==a.gamma;
+    })&&(phone||(!g.data.empty()&&[&]{
+        for(unsigned tag:{0xffc0u,0xffc1u,0xffc2u}){
+            auto frame=app(g.data,tag,{});
+            if(frame.size()>=6)return frame[5]==1;
+        }
+        return false;
+    }()));
     heif_parallel_for(0,src.height,Size(src.width)*src.height>=262144?4:1,[&](Size rowIndex){
         const unsigned y=unsigned(rowIndex);
         auto v=weight==0?Sample{}:sample(y,src.height,gain.height);
         for(unsigned x=0;x<src.width;++x){
-            auto u=columns[x];
+            auto u=weight==0?Sample{}:columns[x];
             auto p=src.pixels.data()+4*(Size(y)*src.width+x);
             float rgb[3]{};
             float factor=1;
@@ -526,7 +673,7 @@ Image gainImage(B b,ProfessionalView view) {
                     return std::lerp(code(u.lo),code(u.hi),u.f);
                 };
                 auto k=g.channels[c];
-                if(weight>0&&(!phone||!c)){
+                if(weight!=0&&(!shared||!c)){
                     float t=std::lerp(line(v.lo),line(v.hi),v.f)/maximum;
                     if(k.gamma!=1)t=std::pow(t,1/k.gamma);
                     factor=std::exp2(weight*std::lerp(k.lo,k.hi,t));
@@ -558,6 +705,7 @@ namespace cpv {
 bool png_hdr_signature(ProfessionalBytes) noexcept;
 Image decode_png_hdr(ProfessionalBytes,const ProfessionalView&);
 bool hdr_signature(ProfessionalBytes b) noexcept {
+    if(jxr_signature(b))return jxr_hdr(b);
     if(!b.empty()&&b.front()==137)return png_hdr_signature(b);
     if(b.size()>=12&&pro::match(b.subspan(4),"ftyp")){
         auto prefix=pro::Str(reinterpret_cast<const char*>(b.data()),std::min<pro::Size>(b.size(),4u<<20));
@@ -568,10 +716,11 @@ bool hdr_signature(ProfessionalBytes b) noexcept {
         try { (void)pro::gainMetadata(b); return true; }
         catch (const std::exception&) {
             try{
+                if(!pro::app(b,0xffeb,"JP").empty()){(void)pro::readXt(b);return true;}
                 auto icc=jpeg_profile(b);
                 if(icc.empty())return false;
                 auto profile=std::make_unique<MatrixIcc>();
-                read_matrix_icc(*profile,icc,false);
+                read_matrix_icc(*profile,icc,gray_icc(icc));
                 return true;
             }catch(const std::exception&){return false;}
         }
@@ -582,6 +731,7 @@ bool hdr_signature(ProfessionalBytes b) noexcept {
            pro::match(b, "\x76\x2f\x31\x01") || pro::match(b, "#?RADIANCE") || pro::match(b, "#?RGBE");
 }
 Image decode_hdr(ProfessionalBytes b, const ProfessionalView &view) {
+    if(jxr_signature(b))return decode_jxr_hdr(b,view);
     if(!b.empty()&&b.front()==137)return decode_png_hdr(b,view);
     if(pro::match(b,"\xff\xd8"))return pro::gainImage(b,view);
     pro::require(hdr_signature(b));

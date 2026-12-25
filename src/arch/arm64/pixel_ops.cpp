@@ -101,7 +101,7 @@ void convert(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,Op op,Isa i
             auto p=vld4q_u8(src);
             if(op==Op::swap_rb){
                 auto r=p.val[0];p.val[0]=p.val[2];p.val[2]=r;
-            }else{
+            }else if(vminvq_u8(p.val[3])!=255){
                 for(unsigned i=0;i<3;++i){
                     auto base=op==Op::white_canvas?bg[i]:0;
                     p.val[i]=vcombine_u8(composite(vget_low_u8(p.val[i]),vget_low_u8(p.val[3]),base),

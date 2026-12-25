@@ -1,8 +1,34 @@
 #pragma once
 #include "neon.hpp"
+#include <cstring>
 #include "../../decode_policy.hpp"
 
 namespace cpv::pixel_ops {
+template<bool Alpha>
+inline uint32x4_t weighted_span(const std::uint8_t* row,unsigned first,unsigned last,
+                               unsigned left,unsigned right,unsigned scale) noexcept{
+    auto term=[&](unsigned x){
+        std::uint32_t bits;
+        std::memcpy(&bits,row+x*4,4);
+        auto bytes=vreinterpret_u8_u32(vdup_n_u32(bits));
+        auto values=vget_low_u16(vmovl_u8(bytes));
+        if constexpr(Alpha){
+            // Each channel times A. Lane 3 carries A itself.
+            return vmull_n_u16(vset_lane_u16(1,values,3),std::uint16_t(bits>>24));
+        }
+        return vmovl_u16(values);
+    };
+    auto v=vmulq_n_u32(term(first),left);
+    if(first!=last){
+        v=vmlaq_n_u32(v,term(last),right);
+        if(first+1<last){
+            auto sum=term(first+1);
+            for(auto i=first+2;i<last;++i)sum=vaddq_u32(sum,term(i));
+            v=vmlaq_n_u32(v,sum,scale);
+        }
+    }
+    return v;
+}
 // Integrate only full interior pixels. Boundary weights remain exact in the
 // caller. Each component sum is bounded by 65536 * 255 * 255 < 2^32.
 template<unsigned Step,bool Alpha>

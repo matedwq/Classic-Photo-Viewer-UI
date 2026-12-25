@@ -806,6 +806,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 nextHdr.enabled=!partialJpeg&&!reducedJpeg&&cpv::hdr_signature(data);
             }else if(cpv::jxr_signature(data)){
                 cpv::read_jxr(data,&next,&jxrPreview);
+                nextHdr.enabled=!jxrPreview&&cpv::jxr_hdr(data);
             }else if(cpv::scene_signature(data)){
                 const bool animatedBpg=data.size()>=6&&data[0]=='B'&&data[1]=='P'&&data[2]=='G'&&data[3]==0xfb;
                 cpv::ScenePlayback scene(std::move(data));
