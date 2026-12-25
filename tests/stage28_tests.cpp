@@ -14,6 +14,11 @@ void vectors(){
     auto draw=[](std::string content){
         return decode_image(bytes("<svg width='8' height='8'>"+content+"</svg>"));
     };
+    auto eyes=draw("<style>svg {background-color:black} .eyes {visibility:visible}</style>"
+                   "<g visibility='hidden'><rect class='eyes' width='1' height='1' fill='white'/></g>"
+                   "<g display='none'><rect class='eyes' x='1' width='1' height='1' fill='white'/></g>");
+    check(eyes.pixels[0]==255&&eyes.pixels[3]==255&&eyes.pixels[4]==0&&eyes.pixels[7]==255,
+          "SVG inherited visibility and root backdrop");
     auto link=draw("<a href='https://example.invalid'><rect width='8' height='8' fill='pOwDeRbLuE'/></a>");
     check(link.pixels[0]==230&&link.pixels[1]==224&&link.pixels[2]==176,"passive SVG link");
     auto hsl=draw("<rect width='8' height='8' fill='hsl(120 100% 50% / 50%)'/>");

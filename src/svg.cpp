@@ -391,7 +391,7 @@ struct Style {
     double fontSize=16,tracking=0,wordGap=0,baselineShift=0;
     S baselineMode;
     S nodeId,classes;
-    bool even = false, hidden = false, normalized = false;
+    bool even = false, hidden = false, normalized = false, undisplayed = false;
     std::optional<Color> contextStroke,contextFill;
     void set(const Attributes &a) {
         matrix.transform(a.get("transform"));
@@ -446,7 +446,12 @@ struct Style {
         fill_alpha = std::clamp(a.value("fill-opacity", fill_alpha), 0., 1.);
         stroke_alpha = std::clamp(a.value("stroke-opacity", stroke_alpha), 0., 1.);
         even = a.get("fill-rule", even ? "evenodd" : "nonzero") == "evenodd";
-        hidden |= a.get("display") == "none" || a.get("visibility") == "hidden";
+        // Visibility can be restored by a descendant. Display suppression
+        // removes the entire subtree, including locally referenced symbols.
+        undisplayed |= a.get("display")=="none";
+        auto visibility=a.get("visibility");
+        if(visibility=="visible")hidden=false;
+        hidden |= undisplayed || visibility=="hidden" || visibility=="collapse";
         if(auto pattern=a.get("stroke-dasharray","none");pattern!="none"){
             dash=number(pattern);gap=pattern.empty()?dash:number(pattern);need(dash>=0&&gap>=0&&dash+gap>=.01&&pattern.empty());
             offset=a.value("stroke-dashoffset");
@@ -2259,6 +2264,8 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
     unsigned tags = 0, vertices = assets&&assets->document ? 2500000 : 200000;
     Image dummy;
     Canvas canvas{output ? *output : dummy,{}};
+    Attributes rootSelector;
+    S backgroundColor,inlineBackground;
     Gradient* activeGradient=nullptr;
     std::uint64_t layerBytes=0;
     auto close=[&](){
@@ -2406,6 +2413,11 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 timeline.css.remove_suffix(3);
             }
             need(timeline.css.size() <= 32768);
+            if(timeline.css.find("background-color")!=S::npos){
+                auto rule=rootSelector;
+                cascade(rule,"svg",timeline.css);
+                backgroundColor=rule.get("background-color",backgroundColor);
+            }
             for (auto refs = timeline.css; refs.find("url(") != S::npos;) {
                 until(refs, "url(");
                 need(refs.starts_with("#"));
@@ -2471,6 +2483,9 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         Style style;
         if (stack.empty()) {
             need(info.format.empty() && tag == "svg");
+            for(auto key:{"id","class"})
+                if(auto value=a.get(key);!value.empty())rootSelector.add(key,value);
+            inlineBackground=a.get("background-color");
             auto view = a.get("viewBox");
             double x = 0, y = 0, w = 0, h = 0;
             if (!view.empty()) {
@@ -2673,6 +2688,26 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         }
     }
     need(stack.empty() && !info.format.empty());
+    // Paint the CSS canvas behind the final surface, outside the root
+    // viewBox and effects. Keep transparent SVGs on the zero-cost path.
+    if(!inlineBackground.empty())backgroundColor=inlineBackground;
+    if(output && !backgroundColor.empty()){
+        Color bg{};
+        try{bg=color(backgroundColor);}
+        catch(const std::runtime_error&){ /* Ignore invalid CSS colours. */ }
+        if(bg[3]){
+            auto &pixels=output->pixels;
+            canvas.charge(pixels.size());
+            for(size_t i=0;i<pixels.size();i+=4){
+                const unsigned a=pixels[i+3];
+                if(a==255)continue;
+                const unsigned t=bg[3]*(255-a),sum=a*255+t;
+                for(unsigned k=0;k<3;++k)
+                    pixels[i+k]=Byte((pixels[i+k]*a*255+bg[k]*t+sum/2)/sum);
+                pixels[i+3]=Byte((sum+127)/255);
+            }
+        }
+    }
     if(animated)*animated=timeline.active;
     return info;
 }
