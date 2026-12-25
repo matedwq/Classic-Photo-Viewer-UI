@@ -1,0 +1,60 @@
+// One source for the old and new builds. Frames stay in memory. Hashing,
+// setup and the first round are outside the timed intervals.
+#include "gif_playback.hpp"
+#include "apng_canvas.hpp"
+#include "webp_canvas.hpp"
+#include "svg.hpp"
+#include <chrono>
+#include <algorithm>
+#include <iostream>
+#include <string>
+#include <stdexcept>
+using namespace cpv;
+namespace {
+template<class F> void measure(const char* name,F render){
+    std::uint64_t hash=0;
+    std::vector<long long> times;
+    for(int sample=0;sample<10;++sample){
+        auto start=std::chrono::steady_clock::now();
+        const auto& image=render();
+        auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();
+        std::uint64_t value=0;
+        for(auto p:image.pixels)value=value*31+p;
+        if(sample&&value!=hash)throw std::runtime_error("unstable animation pixels");
+        hash=value;
+        if(sample)times.push_back(ns);
+    }
+    std::sort(times.begin(),times.end());
+    std::cout<<name<<" "<<times[times.size()/2]<<" "<<hash<<"\n";
+}
+constexpr unsigned w=1280,h=720,n=w*h;
+}
+int main(){
+    Gif g;g.width=w;g.height=h;g.frames.emplace_back();
+    auto& f=g.frames.front();f.image={w,h,{}};
+    for(unsigned j=0;j<256;++j)f.palette.push_back({std::uint8_t(j),std::uint8_t(255-j),43,255});
+    for(unsigned i=0;i<n;++i)f.indices.push_back(std::uint8_t(i*7));
+    GifCanvas gif(g);
+    measure("GIF",[&]()->const Image&{return gif.show(f);});
+    ApngCanvas a(w,h);
+    ApngFrame patch;
+    patch.image={w,h,std::vector<std::uint8_t>(4*n,91)};
+    patch.dispose=ApngDispose::previous;patch.blend=ApngBlend::source;
+    measure("APNG",[&]()->const Image&{return a.show(patch);});
+    WebpCanvas web(w,h);
+    WebpAnimationFrame base;base.image=patch.image;base.no_blend=true;
+    WebpAnimationFrame delta=base;delta.no_blend=false;delta.alpha_hint=true;
+    for(unsigned i=0;i<n;++i)delta.image.pixels[4*i+3]=(i%256<96?0:i%256<248?255:117);
+    measure("WebP",[&]()->const Image&{web.show(base);return web.show(delta);});
+    std::string svg="<svg width='512' height='512'><rect fill='blue' width='512' height='512'/><g>";
+    for(unsigned j=0;j<16;++j)svg+="<path fill='red' transform='translate(0 "+std::to_string(j*32)+
+        ")' d='M0 0 Q200 64 512 0 L512 10 Q180 72 0 10Z'/>";
+    svg+="</g></svg>";
+    // A repeating motion with equal positions keeps the workload deterministic.
+    svg.insert(svg.find("<g>")+3,"<animateTransform attributeName='transform' type='translate' from='0 0' to='0 0' dur='1s' repeatCount='indefinite'/>");
+    std::span<const std::uint8_t> input{reinterpret_cast<const std::uint8_t*>(svg.data()),svg.size()};
+    Image first;read_svg(input,&first,0);
+    SvgPlayback motion(input,std::move(first));
+    measure("SVG",[&]()->const Image&{if(!motion.advance())throw std::runtime_error("SVG motion");return motion.image();});
+    measure("Thumbnail",[&](){Image thumb;read_svg(input,&thumb,128);return thumb;});
+}

@@ -79,7 +79,9 @@ static Scene ani(B b) {
     };
     chunks(b.subspan(12), [&](S tag, B data) {
         if (tag == "anih") {
-            require(head.empty());
+            // Some RIFF writers repeat anih after LIST. Only a bit-exact
+            // duplicate can be ignored, never a conflicting directory.
+            require(head.empty() || std::equal(head.begin(),head.end(),data.begin(),data.end()));
             head = data;
         }
         if (tag == "rate")
@@ -103,6 +105,7 @@ static Scene ani(B b) {
             (rates.empty() || rates.size() == n * 4));
     std::vector<B> order;
     std::vector<unsigned> delays;
+    std::vector<std::uint64_t> duration;
     uint64_t ticks = 0;
     for (unsigned i = 0; i < n; ++i) {
         unsigned id = seq ? le(sequence, 4 * i) : i;
@@ -114,6 +117,7 @@ static Scene ani(B b) {
         require(rate <= 3600000);
         auto ms = [](uint64_t x) { return (x * 1000 + 30) / 60; };
         delays.push_back(unsigned(ms(ticks + rate) - ms(ticks)));
+        duration.push_back((std::uint64_t(rate)*1000000000+30)/60);
         ticks += rate;
     }
     // Some ANI encoders store the Windows display size in CUR but a
@@ -133,6 +137,7 @@ static Scene ani(B b) {
                                             : extra_info(order[0]);
     require(info.format == "ICO" || info.format == "CUR" || info.format == "PNG");
     Scene s{{"ANI", info.width, info.height}, n};
+    s.durationNS=std::move(duration);
     // Sequence entries can reference the same compressed cursor repeatedly.
     std::map<const uint8_t*, unsigned> uses;
     if (seq)
@@ -239,6 +244,8 @@ static Scene mng(B b, bool single) {
     unsigned object = 0, defaultDelay = 1, mode = 1;
     // FRAM modes 2 and 4 present a group of layers as one timed frame.
     std::vector<unsigned> ends;
+    std::vector<std::uint64_t> duration;
+    bool incomplete=false;
     bool firstLayer=true;
     uint64_t remainder = 0;
     std::array<uint8_t, 4> background{};
@@ -289,6 +296,19 @@ static Scene mng(B b, bool single) {
                 if (p[k + 1] == 2)
                     defaultDelay = delay;
             }
+        } else if(!single && !frames.empty() && (c.tag=="DHDR" || c.tag=="MAGN" || c.tag=="SHOW")){
+            // Stop before object manipulation we cannot represent. Retain
+            // only complete independent PNG/JNG layers. Check every chunk
+            // boundary and CRC through MEND, without treating it as a loop.
+            incomplete=true;
+            while(!rest.empty()){
+                require(++count<=65536);
+                auto next=take(rest);
+                if(next.tag=="MEND"){
+                    require(next.data.empty());end=true;break;
+                }
+            }
+            break;
         } else if (c.tag == "DEFI" && !single) {
             require(p.size() >= 2 && (p.size() < 3 || !p[2]));
             object = unsigned(p[0]) * 256 + p[1];
@@ -331,6 +351,8 @@ static Scene mng(B b, bool single) {
                 uint64_t ticks=uint64_t(delay)*1000+remainder;
                 ms=hz?unsigned(std::clamp<uint64_t>(ticks/hz,1,3600000)):100;
                 remainder=hz?ticks%hz:0;
+                duration.push_back(hz?std::clamp<std::uint64_t>((std::uint64_t(delay)*1000000000+hz/2)/hz,
+                                    1000000,3600000000000ULL):100000000);
                 ends.push_back(unsigned(frames.size()));
                 delay=defaultDelay;
             }else{
@@ -349,6 +371,8 @@ static Scene mng(B b, bool single) {
     }
     require(end && rest.empty() && !frames.empty());
     Scene s{{single ? "JNG" : "MNG", w, h}, unsigned(ends.size()), loops};
+    s.durationNS=std::move(duration);
+    if(incomplete){s.preview=true;s.plays=1;}
     auto list = std::make_shared<std::vector<Frame>>(std::move(frames));
     s.delay = [list,ends](unsigned i) { return list->at(ends.at(i)).delay; };
     bool overlays = ends.size()!=list->size() || std::any_of(list->begin(), list->end(), [=](const Frame &f) {
@@ -397,6 +421,8 @@ static Scene mng(B b, bool single) {
                     auto dst = result.pixels.data() + 4 * ((y + f.y) * w + f.x);
                     auto src = im.pixels.data() + 4 * y * im.width;
                     for (unsigned x = 0; x < im.width; ++x, src += 4, dst += 4) {
+                        if(!src[3])continue;
+                        if(src[3]==255 || !dst[3]){std::memcpy(dst,src,4);continue;}
                         unsigned a = 255 * src[3], b = (255 - src[3]) * dst[3], sum = a + b;
                         if (!sum)
                             continue;
@@ -489,9 +515,10 @@ Scene parse_scene(SceneBytes b) {
             if(selected)*selected=std::move(page);
             return result;
         };
-        s.draw = [xml](unsigned i, unsigned edge) {
+        s.svgActive=std::make_shared<bool>(true);
+        s.draw = [xml,active=s.svgActive,assets=std::make_shared<SvgAssets>()](unsigned i, unsigned edge) {
             Image im;
-            read_svg(*xml, &im, edge, uint64_t(i) * 40);
+            read_svg(*xml, &im, edge, uint64_t(i) * 40,edge?nullptr:active.get(),assets.get());
             return im;
         };
         auto a = text(*xml);
@@ -572,7 +599,14 @@ Image ScenePlayback::page(unsigned i,std::shared_ptr<SvgPage>* prepared) const{
     if(prepared&&scene_.prepare)return scene_.prepare(i,0,prepared);
     return scene_.draw(i,0);
 }
+std::uint64_t ScenePlayback::presentation_ns() const {
+    if(index_<scene_.durationNS.size())return scene_.durationNS[index_];
+    if(scene_.framesPerSecond>0)
+        return std::uint64_t(1000000000./scene_.framesPerSecond+.5);
+    return std::uint64_t(std::max(10u,delay_ms()))*1000000;
+}
 bool ScenePlayback::advance() {
+    if(scene_.svgActive && !*scene_.svgActive){done_=true;return false;}
     if (done_)
         return false;
     auto next = index_ + 1;

@@ -119,6 +119,14 @@ int main(int argc,char** argv){try{
     bad=fixture(false,false,false);bad.push_back(0);reject(bad);++rejected;
     auto original=fixture(false,false,false);
     auto tail=original;tail.resize(tail.size()-12);
+    bool prefix=false;
+    auto complete=cpv::decode_apng_for_display(tail,prefix);
+    require(prefix&&complete.plays==1&&complete.frames.size()==2,"missing IEND prefix");
+    auto broken=fixture(false,false,false,brokenStream);
+    prefix=false;
+    auto kept=cpv::decode_apng_for_display(broken,prefix);
+    require(prefix&&kept.plays==1&&kept.frames.size()==1&&
+            kept.frames[0].image.pixels==complete.frames[0].image.pixels,"APNG damaged frame prefix");
     require(cpv::decode_apng_default(tail).pixels==cpv::decode_apng_default(original).pixels,"APNG poster survives lost IEND");
     std::cout<<"Native APNG rectangle decode: "<<passed<<"/8 exact PASS; "<<rejected<<" invalid/truncated rejected\n";
     require(passed==8,"APNG fixture count");return 0;

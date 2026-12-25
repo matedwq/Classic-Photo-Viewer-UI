@@ -296,8 +296,14 @@ Image recover_gif_frame(View bytes,std::uint64_t pixelLimit,unsigned axis,unsign
         catch(const std::runtime_error&){continue;}
         auto end=std::find_if(indices.begin(),indices.end(),[&](unsigned v){return v>=palette.size()&&v!=skip;});
         const unsigned rows=static_cast<unsigned>((end-indices.begin())/w);
-        if(!rows)continue;
-        const unsigned height=(flags&64)?h:rows;
+        if(!rows){
+            // A truncated first scanline has a known origin, including
+            // interlaced GIFs. Only expose the contiguous decoded pixels.
+            if(end==indices.begin())continue;
+            w=static_cast<unsigned>(end-indices.begin());
+            h=1;
+        }
+        const unsigned height=(flags&64)?h:std::max(1u,rows);
         Image image{w,height,Bytes(std::size_t(w)*height*4)};
         std::size_t i=0;
         auto row=[&](unsigned r){
@@ -310,14 +316,14 @@ Image recover_gif_frame(View bytes,std::uint64_t pixelLimit,unsigned axis,unsign
         if(flags&64){
             constexpr unsigned start[]={0,4,2,1},step[]={8,8,4,2};
             for(unsigned j=0;j<4;++j)for(unsigned r=start[j];r<h;r+=step[j]){
-                if(i>=std::size_t(rows)*w)return image;
+                if(i>=std::size_t(std::max(1u,rows))*w)return image;
                 row(r);
                 // Refine only the lines represented by this pass.
                 auto first=image.pixels.data()+std::size_t(r)*w*4;
                 for(unsigned k=1;k<(j?step[j]/2:8)&&r+k<h;++k)
                     std::copy_n(first,w*4,first+k*w*4);
             }
-        }else for(unsigned r=0;r<rows;++r)row(r);
+        }else for(unsigned r=0;r<height;++r)row(r);
         return image;
     }
     bad();

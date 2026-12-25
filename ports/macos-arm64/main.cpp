@@ -174,7 +174,7 @@ void show(Frame next,bool reset){
     if(reset){s.zoom=0;s.pan={};s.turns=0;s.playing=true;}
     auto now=Clock::now();
     auto duration=std::chrono::nanoseconds(s.front.delayNS);
-    s.deadline=reset?now+duration:std::max(now+1ms,s.deadline+duration);
+    s.deadline=reset?now+duration:frame_deadline(s.deadline,now,duration);
     send(s.window,"setTitle:",string(s.front.title+" — Classic Photo Viewer UI"));
     status(std::to_string(s.front.width)+" × "+std::to_string(s.front.height)+(s.front.hdr?"    HDR":""));
     invalidate();

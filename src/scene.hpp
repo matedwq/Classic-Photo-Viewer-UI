@@ -21,6 +21,9 @@ struct Scene {
     bool savedComposite=false;
     enum class Projection { layers, merged, thumbnail };
     std::shared_ptr<Projection> projection;
+    double framesPerSecond{};
+    std::vector<std::uint64_t> durationNS;
+    std::shared_ptr<bool> svgActive;
 };
 // Raster frames borrow the caller’s immutable input until the scene is discarded.
 Scene parse_scene(SceneBytes);
@@ -61,6 +64,7 @@ class ScenePlayback {
     std::uint64_t completed_plays() const noexcept { return loops_; }
     bool finished() const noexcept { return done_; }
     std::uint32_t delay_ms() const { return scene_.delay ? scene_.delay(index_) : 0; }
+    std::uint64_t presentation_ns() const;
     bool advance();
 };
 namespace scene {

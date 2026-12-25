@@ -43,14 +43,16 @@ const Image& GifCanvas::show(const GifFrame& f){
     if(!w||!h||f.x>canvas_.width||f.y>canvas_.height||w>canvas_.width-f.x||h>canvas_.height-f.y||
        (indexed?f.indices.size()!=count:f.image.pixels.size()!=count*4)||static_cast<unsigned>(f.dispose)>3)
         throw std::runtime_error("GIF canvas frame");
+    bool opaque=true;
     if(indexed){
         if(!f.image.pixels.empty()||f.palette.empty()||f.palette.size()>256||
            *std::max_element(f.indices.begin(),f.indices.end())>=f.palette.size())
             throw std::runtime_error("GIF indexed rectangle");
-        for(const auto& color:f.palette)if(color[3]!=0&&color[3]!=255)
-            throw std::runtime_error("GIF nonbinary palette alpha");
+        for(const auto& color:f.palette){
+            if(!color[3])opaque=false;
+            else if(color[3]!=255)throw std::runtime_error("GIF nonbinary palette alpha");
+        }
     }
-    bool opaque=true;
     for(std::size_t i=3;i<f.image.pixels.size();i+=4){
         if(f.image.pixels[i]==0)opaque=false;
         else if(f.image.pixels[i]!=255)throw std::runtime_error("GIF nonbinary alpha");
@@ -64,8 +66,12 @@ const Image& GifCanvas::show(const GifFrame& f){
         auto* dst=canvas_.pixels.data()+(std::size_t(f.y+y)*canvas_.width+f.x)*4;
         const auto offset=std::size_t(y)*w;
         if(save)std::copy_n(dst,std::size_t(w)*4,previous_.data()+std::size_t(y)*w*4);
-        if(!indexed&&opaque){
-            std::copy_n(f.image.pixels.data()+4*offset,4*w,dst);
+        if(opaque){
+            if(indexed){
+                const auto* index=f.indices.data()+offset;
+                const auto* table=f.palette.data();
+                for(std::uint32_t x=0;x<w;++x)std::copy_n(table[index[x]].data(),4,dst+4*x);
+            }else std::copy_n(f.image.pixels.data()+4*offset,4*w,dst);
             continue;
         }
         for(std::uint32_t x=0;x<w;++x){

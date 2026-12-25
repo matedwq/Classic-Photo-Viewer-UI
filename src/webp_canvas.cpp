@@ -1,9 +1,19 @@
 #include "webp_canvas.hpp"
 #include <algorithm>
+#include <cstring>
+#include <bit>
 #include <stdexcept>
 namespace cpv {
 namespace {
 constexpr std::uint64_t budget=256u*1024u*1024u;
+// Four opaque or transparent samples need no divisions. Use memcpy to
+// avoid alignment and aliasing assumptions on x64 and arm64.
+bool alpha_block(const std::uint8_t* p,std::uint64_t alpha) noexcept{
+    std::uint64_t a,b;
+    std::memcpy(&a,p,8);std::memcpy(&b,p+8,8);
+    constexpr std::uint64_t mask=0xff000000ff000000ULL;
+    return ((a^alpha)|(b^alpha))&mask ? false : true;
+}
 // WebPAnimDecoder-compatible fixed-point source-over on straight BGRA.
 // Arithmetic compatibility reference (BSD libwebp, anim_decode.c);
 // implementation uses byte channels and a single retained canvas.
@@ -19,6 +29,17 @@ void composite(std::uint8_t* dst,const std::uint8_t* src) noexcept{
         dst[c]=static_cast<std::uint8_t>(std::uint64_t(weighted)*reciprocal/16777216u);
     }
     dst[3]=static_cast<std::uint8_t>(total);
+}
+void blend_row(std::uint8_t* dst,const std::uint8_t* src,unsigned n) noexcept{
+    unsigned x=0;
+    if constexpr(std::endian::native==std::endian::little){
+        for(;x+4<=n;x+=4){
+            if(alpha_block(src+4*x,~std::uint64_t{0}))std::memcpy(dst+4*x,src+4*x,16);
+            else if(!alpha_block(src+4*x,0))
+                for(unsigned j=x;j<x+4;++j)composite(dst+4*j,src+4*j);
+        }
+    }
+    for(;x<n;++x)composite(dst+4*x,src+4*x);
 }
 }
 WebpCanvas::WebpCanvas(unsigned w,unsigned h){
@@ -68,9 +89,9 @@ const Image& WebpCanvas::show(const WebpAnimationFrame& f){
             left=std::max(x_,f.x)-f.x;
             right=std::min(x_+w_,f.x+w)-f.x;
         }
-        for(unsigned x=0;x<left;++x)composite(dst+4*x,src+4*x);
+        blend_row(dst,src,left);
         if(right>left)std::copy_n(src+4*left,4*(right-left),dst+4*left);
-        for(unsigned x=right;x<w;++x)composite(dst+4*x,src+4*x);
+        if(right<w)blend_row(dst+4*right,src+4*right,w-right);
     }
     first_=false;independent_=fresh;pending_=f.dispose_background;
     x_=f.x;y_=f.y;w_=w;h_=h;

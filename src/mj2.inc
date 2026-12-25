@@ -57,11 +57,14 @@ static Scene mj2(B b) {
     }
     require(frames.size() == count);
     std::vector<unsigned> delays;
+    std::vector<std::uint64_t> times;
     auto runs = be(time, 4);
     require(runs <= count);
     for (unsigned i = 0; i < runs; ++i) {
         unsigned n = be(time, 8 + 8 * i), delta = be(time, 12 + 8 * i);
         require(delta && n && n <= count - delays.size());
+        times.insert(times.end(),n,std::clamp<std::uint64_t>(
+            (std::uint64_t(delta)*1000000000+scale/2)/scale,1000000,60000000000ULL));
         delays.insert(delays.end(), n,
                       unsigned(std::clamp<uint64_t>((uint64_t(delta) * 1000 + scale / 2) / scale, 1, 60000)));
     }
@@ -69,6 +72,7 @@ static Scene mj2(B b) {
     auto [w, h] = j2k_size(frames.front());
     Scene s{{"MJ2", w, h}};
     s.frames = count;
+    s.durationNS=std::move(times);
     s.draw = [frames = std::move(frames), w, h](unsigned index, unsigned edge) {
         auto frame = frames.at(index);
         require(j2k_size(frame) == std::pair{w, h});

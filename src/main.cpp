@@ -513,8 +513,7 @@ void advanceAnimation(HWND hwnd){
         resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);
         using namespace std::chrono;
         const auto now=AnimationClock::now();
-        const auto target=animationDeadline+nanoseconds(animation->presentation_ns());
-        animationDeadline=target>now?target:now;
+        animationDeadline=cpv::frame_deadline(animationDeadline,now,nanoseconds(animation->presentation_ns()));
         const auto wait=ceil<milliseconds>(animationDeadline-now).count();
         animationTimer=newViewerTimer(hwnd,wait>10?UINT(wait):10u);
         invalidateView(hwnd);
@@ -877,8 +876,9 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             }else if(cpv::has_webp_signature(data)){
                 const auto c=cpv::parse_webp_for_display(data,true);
                 if(c.animated){
-                    partialWebp=c.partial;
-                    pending=std::make_unique<ViewerPlayback>(cpv::prepare_webp_playback(std::move(data)));next=pending->image();
+                    auto decoded=cpv::prepare_webp_playback(std::move(data));
+                    partialWebp=decoded.partial;
+                    pending=std::make_unique<ViewerPlayback>(std::move(decoded));next=pending->image();
                     if(pending->finished())pending.reset();
                 }else next=cpv::decode_webp_still_for_display(data,c.frames.front(),partialWebp);
             }else if(cpv::hdr_signature(data)){

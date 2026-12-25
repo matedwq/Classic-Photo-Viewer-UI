@@ -229,7 +229,10 @@ struct Media {
         }else if(has_gif_signature(data))play(decode_gif_for_display(data,partial));
         else if(has_webp_signature(data)){
             auto webp=parse_webp_for_display(data,true);
-            if(webp.animated){partial=webp.partial;play(prepare_webp_playback(std::move(data)));}
+            if(webp.animated){
+                auto decoded=prepare_webp_playback(std::move(data));
+                partial=decoded.partial;play(std::move(decoded));
+            }
             else still=decode_webp_still_for_display(data,webp.frames.front(),partial);
         }else if(data.size()>=4&&((data[0]=='I'&&data[1]=='I'&&(data[2]==42||data[2]==43)&&!data[3])||
             (data[0]=='M'&&data[1]=='M'&&!data[2]&&(data[3]==42||data[3]==43)))&&

@@ -39,6 +39,13 @@ int main(){try{
     auto damaged=raw;
     const auto range=cpv::parse_webp(raw).frames.at(2).image;
     for(std::size_t i=5;i<range.size;++i)damaged.at(range.offset+i)=255;
+    auto exhausted=cpv::prepare_webp_playback(damaged);
+    check(exhausted.partial&&exhausted.loop_count==1&&exhausted.frames.size()==2);
+    check(exhausted.frames[0].image.pixels==a.frames[0].image.pixels&&
+          exhausted.frames[1].image.pixels==a.frames[1].image.pixels);
+    bool strict=false;
+    try{(void)cpv::decode_webp_animation(damaged);}catch(const std::runtime_error&){strict=true;}
+    check(strict);
     damaged.pop_back();
     auto prefix=cpv::prepare_webp_playback(damaged);
     check(prefix.loop_count==1&&prefix.frames.size()==2);

@@ -17,6 +17,7 @@ struct WebpAnimation {
     // Only populated for streaming playback. Ranges index this owned input.
     std::shared_ptr<const std::vector<std::uint8_t>> source{};
     std::vector<WebpFrame> ranges{};
+    bool partial{};
 };
 // Oversized timelines keep compressed data and decode one rectangle per tick.
 WebpAnimation prepare_webp_playback(std::span<const std::uint8_t> bytes);
