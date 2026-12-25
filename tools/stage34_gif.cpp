@@ -7,6 +7,7 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 namespace replay {
 using Bytes=std::span<const std::uint8_t>;
@@ -57,7 +58,17 @@ void test(std::string hash,unsigned order){
     check(f&&f.tellg()>0&&f.tellg()<=64*1024*1024);
     std::vector<std::uint8_t> input(static_cast<std::size_t>(f.tellg()));
     f.seekg(0);check(bool(f.read(reinterpret_cast<char*>(input.data()),input.size())));
-    auto a=old_version(input),b=new_version(input);
+    // The compatibility manifest also contains malformed inputs that
+    // deliberately exercise the decoder's rejection path.
+    std::unique_ptr<Stream> a,b;
+    std::string oldError,newError;
+    try{a=old_version(input);}catch(const std::runtime_error& e){oldError=e.what();}
+    try{b=new_version(input);}catch(const std::runtime_error& e){newError=e.what();}
+    if(!a||!b){
+        check(!a&&!b&&!oldError.empty()&&oldError==newError);
+        std::cout<<hash<<" 0 0 0 0 REJECT"<<std::endl;
+        return;
+    }
     const auto count=a->count;
     const bool partial=a->partial;
     for(std::size_t i=0;i<=count;++i){

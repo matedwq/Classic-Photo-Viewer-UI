@@ -98,6 +98,18 @@ jobs:
             gtest/compare <files >frames.txt
           fi
           wc -l frames.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          updates=json.loads(Path('tests/compatibility_updates.json').read_text())
+          expected=set()
+          for r in map(json.loads,open('tests/compatibility_corpus.jsonl')):
+              if r['group']!='gif':continue
+              r.update(updates.get(r['sha256'],{}))
+              if r['result'][0].startswith('!'):expected.add(r['sha256'])
+          rows=Path('frames.txt').read_text().splitlines()
+          assert {r.split()[0] for r in rows if r.endswith(' REJECT')}==expected.intersection(Path('files').read_text().splitlines())
+          PY
           diff <(tr -d '\r' <files) <(cut -d' ' -f1 frames.txt)
       - uses: actions/upload-artifact@v4
         if: always()
