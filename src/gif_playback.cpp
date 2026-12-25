@@ -1,6 +1,7 @@
 #include "gif_playback.hpp"
 #include "asset_pack.hpp"
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -46,7 +47,7 @@ const Image& GifCanvas::show(const GifFrame& f){
     bool opaque=true;
     if(indexed){
         if(!f.image.pixels.empty()||f.palette.empty()||f.palette.size()>256||
-           *std::max_element(f.indices.begin(),f.indices.end())>=f.palette.size())
+           (f.palette.size()<256&&*std::max_element(f.indices.begin(),f.indices.end())>=f.palette.size()))
             throw std::runtime_error("GIF indexed rectangle");
         for(const auto& color:f.palette){
             if(!color[3])opaque=false;
@@ -70,7 +71,15 @@ const Image& GifCanvas::show(const GifFrame& f){
             if(indexed){
                 const auto* index=f.indices.data()+offset;
                 const auto* table=f.palette.data();
-                for(std::uint32_t x=0;x<w;++x)std::copy_n(table[index[x]].data(),4,dst+4*x);
+                // Independent palette loads, one contiguous store. No alignment
+                // requirement on a subrectangle or the palette.
+                unsigned x=0;
+                for(;x+4<=w;x+=4){
+                    std::array<std::array<Byte,4>,4> colors{
+                        table[index[x]],table[index[x+1]],table[index[x+2]],table[index[x+3]]};
+                    std::memcpy(dst+4*x,colors.data(),16);
+                }
+                for(;x<w;++x)std::memcpy(dst+4*x,table[index[x]].data(),4);
             }else std::copy_n(f.image.pixels.data()+4*offset,4*w,dst);
             continue;
         }

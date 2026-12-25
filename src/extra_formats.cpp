@@ -1124,11 +1124,117 @@ void xbm(B b, Output &o) {
 #include "jpeg_ls.inc"
 #include "legacy.inc"
 #include "texture_pages.inc"
+// PGX stores a single JPEG 2000 component in whole 1, 2 or 4 byte
+// words. Precision describes the significant low bits, not the stride.
+void pgx(B b,Output& o){
+    Reader r{b};
+    check(r.token()=="PG");
+    auto order=r.token();
+    check(order=="ML"||order=="LM");
+    while(r.ws())++r.pos;
+    check(r.pos<b.size());
+    const bool negative=b[r.pos]=='-';
+    if(negative||b[r.pos]=='+')++r.pos;
+    auto bits=r.number(),w=r.number(),h=r.number();
+    r.separator();
+    check(bits&&bits<=32);
+    const unsigned step=bits<=8?1:bits<=16?2:4;
+    bool decode=o.init("PGX",w,h);
+    B bytes=slice(b,r.pos,size_t(w)*h*step);
+    if(!decode)return;
+    const U mask=UINT32_MAX>>(32-bits);
+    const U bias=negative?(1u<<(bits-1)):0;
+    OpaqueRows image(o);
+    image.start(true);
+    size_t pos=0;
+    for(U y=0;y<h;++y){
+        auto dst=image.line(y);
+        for(U x=0;x<w;++x,pos+=step,dst+=4){
+            U v=step==1?bytes[pos]:order=="ML"?be(bytes,pos,step):le(bytes,pos,step);
+            auto value=(v&mask)^bias;
+            dst[0]=dst[1]=dst[2]=byte((std::uint64_t(value)*255+mask/2)/mask);
+            dst[3]=255;
+        }
+        image.finish(y);
+    }
+}
+
+// Casio QV directory, big-endian lengths. A type 2 record is a small
+// preview, never the primary photo. QV-10 series stores three independent
+// entropy scans with two quantizers and the standard Huffman tables.
+void casio(B b,Output& o){
+    auto n=be(b,4,2);
+    check(n&&n<=64);
+    size_t offset=6+n*16;
+    B jpeg,scans;
+    bool qv10=false;
+    for(unsigned i=0;i<n;++i){
+        auto entry=slice(b,6+16*i,16);
+        auto item=slice(b,offset,be(entry,2));
+        offset+=item.size();
+        switch(be(entry,0,2)){
+        case 1:qv10=item.size()>=23&&is(item.subspan(11),"QV-10 series");break;
+        case 3:check(scans.empty());scans=item;break;
+        case 12:check(jpeg.empty());jpeg=item;break;
+        }
+    }
+    if(!jpeg.empty()){
+        check(scans.empty()&&be(jpeg,0,2)==0xffd8);
+        size_t at=2;
+        while(at<jpeg.size()){
+            check(jpeg[at++]==255);
+            while(at<jpeg.size()&&jpeg[at]==255)++at;
+            check(at<jpeg.size());
+            auto marker=jpeg[at++];
+            auto len=be(jpeg,at,2);
+            check(len>=2);
+            auto segment=slice(jpeg,at,len);
+            if(marker==192||marker==193||marker==194){
+                U w=be(segment,5,2),h=be(segment,3,2);
+                if(!o.init("CAM",w,h))return;
+                unsigned scale=1;
+                while(o.edge&&scale<8&&std::max(w,h)>=2*scale*o.edge)scale*=2;
+                o.im=decode_jpeg_reduced(jpeg,scale);
+                check(o.im.width==(w+scale-1)/scale&&o.im.height==(h+scale-1)/scale);
+                return;
+            }
+            check(marker!=218&&marker!=217);
+            at+=len;
+        }
+        check(false);
+    }
+    check(qv10&&be(scans,0,2)==3);
+    auto y=be(scans,2,2),u=be(scans,4,2),v=be(scans,6,2);
+    check(y&&u&&v&&scans.size()==136+y+u+v);
+    if(!o.init("CAM",480,240))return;
+    std::vector<byte> stream{255,216,255,219,0,132,0};
+    stream.reserve(scans.size()+512);
+    stream.insert(stream.end(),scans.begin()+8,scans.begin()+72);
+    stream.push_back(1);
+    stream.insert(stream.end(),scans.begin()+72,scans.begin()+136);
+    stream.insert(stream.end(),{255,192,0,17,8,0,240,1,224,3,1,0x32,0,2,17,1,3,17,1});
+    auto tables=jpeg_standard_tables();
+    stream.insert(stream.end(),{255,196,byte((tables.size()+2)>>8),byte(tables.size()+2)});
+    stream.insert(stream.end(),tables.begin(),tables.end());
+    size_t pos=136;
+    for(unsigned i=1;i<=3;++i){
+        auto scan=slice(scans,pos,be(scans,2*i,2));
+        stream.insert(stream.end(),{255,218,0,8,1,byte(i),byte(i==1?0:17),0,63,0});
+        stream.insert(stream.end(),scan.begin(),scan.end());
+        pos+=scan.size();
+    }
+    stream.insert(stream.end(),{255,217});
+    o.im=decode_bmp_jpeg(stream,480,240);
+}
+
+
 void read(B b, Output &o) {
     if (b.size() < 4)
         return;
     check(b.size() <= 256 * 1024 * 1024);
     S prefix(reinterpret_cast<const char *>(b.data()), std::min<size_t>(b.size(), 4096));
+    if (prefix.starts_with("\x07 MM"))return casio(b,o);
+    if (prefix.starts_with("PG ")||prefix.starts_with("PG\t"))return pgx(b,o);
     if (jls::signature(b))return jls::read(b,o);
     if (legacy::read(b,o))return;
     if(scene_signature(b)){

@@ -18,6 +18,8 @@ std::string_view camera_signature(std::span<const std::uint8_t>) noexcept;
 // matching fixed-size Bayer block before using the seek shortcut.
 unsigned broadcom_preview_size(std::span<const std::uint8_t> header,std::uint64_t length,
                                 std::span<const std::uint8_t> block={}) noexcept;
+struct TiffInput;
+Image sinar_thumbnail(TiffInput,unsigned root,unsigned edge,CameraInfo&);
 // A single checked, file-relative extent. Only small_preview borrows the input header.
 struct CameraPreviewRange {
     std::string_view format;

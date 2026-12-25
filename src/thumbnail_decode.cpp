@@ -1000,6 +1000,22 @@ static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signa
     if(!tiff&&kind!="RAF"&&kind!="ORF"&&kind!="CR3"&&!starts(signature,{'I','I',85,0}))return {};
     std::vector<std::uint8_t> header(4096);
     source.read(source.context,0,header);
+    if(starts(header,{'M','M',0,42})&&u32(header,4,false)>=2*1024*1024&&
+       limits.decode_work_pixels==ThumbnailLimits{}.decode_work_pixels){
+        CameraInfo camera;
+        Image im;
+        try{im=sinar_thumbnail(source,u32(header,4,false),edge,camera);}
+        catch(const std::runtime_error&){cancel.check();return {};}
+        ThumbnailDecodeInfo info;
+        info.format=camera.format;
+        info.source_width=camera.width;info.source_height=camera.height;
+        info.path=camera.rgb_width==im.width&&camera.rgb_height==im.height?"camera-rgb-preview":"camera-bayer-reduced";
+        info.orientation=camera.rgb_orientation;
+        info.decoded_width=im.width;info.decoded_height=im.height;
+        work(info.admitted_work_pixels,camera.work_pixels,limits);
+        cancel.check();
+        return DecodedThumbnail{finish_thumbnail(std::move(im),edge,info.orientation,limits,cancel),info};
+    }
     // Large Leaf backs store packet data after the initial TIFF directory.
     if(source.length>limits.input_bytes&&starts(header,{'M','M',0,42})&&u32(header,4,false)==8){
         auto n=u16(header,8,false);

@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,222> registered_formats{{
+inline constexpr std::array<RegisteredFormat,229> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -235,6 +235,13 @@ inline constexpr std::array<RegisteredFormat,222> registered_formats{{
     {L".cals",L"image/x-cals",L"CALS Group 4 scan",true},
     {L".qtif",L"image/x-quicktime",L"QuickTime still image",true},
     {L".qti",L"image/x-quicktime",L"QuickTime still image",true},
+    {L".ari",L"image/x-arriflex-ari",L"ARRI packed camera frame",true},
+    {L".sti",L"image/x-sinar-sti",L"Sinar camera RAW",true},
+    {L".cam",L"image/x-casio-cam",L"Casio QV image",true},
+    {L".acr",L"application/dicom",L"ACR-NEMA image",true},
+    {L".pgx",L"image/x-pgx",L"PGX component",true},
+    {L".sun",L"image/x-cmu-raster",L"Sun raster",true},
+    {L".iw44",L"image/vnd.djvu",L"IW44 wavelet image",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     constexpr auto bucket=[](std::wstring_view ext){

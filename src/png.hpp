@@ -12,6 +12,9 @@ unsigned png_display_height(std::span<const std::uint8_t> bytes);
 // Recovered images contain complete rows, or complete Adam7 scanlines.
 struct PngDisplay{Image image;bool partial;bool embedded=false;};
 PngDisplay decode_png_for_display(std::span<const std::uint8_t> bytes);
+// APNG validates the source chunks and supplies the concatenated frame
+// stream separately. The small PNG envelope contains a single empty IDAT.
+Image decode_png_frame(std::span<const std::uint8_t> envelope,std::span<const std::uint8_t> stream);
 // Decode only the independently encoded APNG poster, without later frames.
 Image decode_apng_default(std::span<const std::uint8_t> bytes);
 // Strict non-interlaced BGRA scanlines. The consumer must discard all

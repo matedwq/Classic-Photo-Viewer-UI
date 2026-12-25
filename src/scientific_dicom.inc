@@ -123,6 +123,7 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     Plane p;
     p.big = m.b.big;
     S photo;
+    bool libido=false,acr=false;
     B descriptors[3]{}, tables[3]{}, extended;
     S voi;
     double window = 0, center = nanValue;
@@ -142,6 +143,10 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
             continue;
         }
         auto v = m.take(e.n);
+        if (e.tag==0x80010){
+            libido=text(v).starts_with("ACRNEMA_LIBIDO_1.");
+            acr=text(v).starts_with("ACR-NEMA ");
+        }
         if (e.tag==0x7fe00001) extended=v;
         if ((e.tag >> 16) != 40 || v.empty())
             continue;
@@ -170,6 +175,9 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
             break;
         case 17:
             p.w = scalar();
+            break;
+        case 18:
+            if(libido)p.count=scalar();
             break;
         case 256:
             width = scalar();
@@ -200,6 +208,18 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
             break;
         }
     }
+    if(libido){
+        check(!compressed);
+        std::swap(p.w,p.h);
+        if(width==24 && p.channels==1 && p.precision==24 && high==23){
+            p.channels=3;
+            width=p.precision=8;
+            high=7;
+            photo="RGB";
+        }
+    }
+    const bool packed=acr&&!compressed&&!p.big&&p.channels==1&&width==12&&p.precision==12;
+    if(packed)width=16;
     check(width == 1 || width == 8 || width == 16 || width == 32 || (width == 64 && p.kind == Kind::floating));
     p.bytes = std::max(1u, width / 8);
     if (!p.precision)
@@ -259,9 +279,29 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     if (!compressed) {
         check(length != UINT32_MAX && p.offset <= input.length && length <= input.length - p.offset);
         auto size = p.bytesPerPlane();
+        if(packed){
+            check(!(size%4) && size<=pack::limit);
+            const Size stride=size/4*3;
+            check(mul(stride,p.count)<=length);
+            Scene s{{"ACR",p.w,p.h}};
+            s.pages=p.count;
+            s.draw=[input,p,size,stride](U i,U edge){
+                check(i<p.count);
+                V tmp,raw(size);
+                auto src=fetch(input,p.offset+i*stride,stride,tmp);
+                for(size_t j=0,k=0;j<src.size();j+=3,k+=4){
+                    raw[k]=src[j];
+                    raw[k+1]=src[j+1]&15;
+                    raw[k+2]=static_cast<std::uint8_t>((src[j+1]>>4)|(src[j+2]<<4));
+                    raw[k+3]=src[j+2]>>4;
+                }
+                return render(p,raw,edge);
+            };
+            return s;
+        }
         if (width != 1 && photo != "YBR_FULL_422") {
             check(mul(size, p.count) <= length);
-            return volume("DICOM", input, {p});
+            return volume(acr||libido?"ACR":"DICOM", input, {p});
         }
         bool binary = width == 1;
         check(binary ? p.channels == 1 : p.bytes == 1 && p.channels == 3 && !(p.w & 1));

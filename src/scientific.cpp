@@ -386,6 +386,15 @@ bool signature(B b) noexcept {
     if (s.starts_with("SIMPLE  =") || s.starts_with("NRRD000") || s.starts_with("ZISRAWFILE") ||
         s.starts_with("PDS_VERSION_ID"))
         return true;
+    // ACR-NEMA and preamble-free data sets. Require a second group 8
+    // tag immediately after the group length, in the same byte order.
+    if (s.size() >= 16 &&
+        (((s.starts_with(S("\x08\0\0\0\4\0\0\0",8)) || s.starts_with(S("\x08\0\0\0UL\4\0",8))) &&
+          s.substr(12,2)==S("\x08\0",2)) ||
+         (s.starts_with(S("\0\x08\0\0\0\0\0\4",8)) && s.substr(12,2)==S("\0\x08",2)) ||
+         s.starts_with(S("\x08\0\5\0\n\0\0\0ISO ",12)) ||
+         s.starts_with(S("\x08\0\x08\0\26\0\0\0DERIVED",15))))
+        return true;
     if (s.size() >= 132 && s.substr(128, 4) == "DICM")
         return true;
     if (s.size() >= 212 && s.substr(208, 4) == "MAP " && (s[0] || s[1] || s[2] || s[3]))

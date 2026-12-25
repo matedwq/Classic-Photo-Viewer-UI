@@ -43,10 +43,21 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
     Phrase previous{};
     Bytes out(expected);
     std::size_t written=0;
-    std::size_t pos=0;unsigned bits=0;std::uint32_t acc=0;
+    std::size_t pos=0;unsigned bits=0;std::uint64_t acc=0;
     auto code=[&]{
-        while(bits<width){if(pos==bytes.size())bad();acc|=std::uint32_t(bytes[pos++])<<bits;bits+=8;}
-        auto v=acc&((1u<<width)-1);acc>>=width;bits-=width;return v;
+        if(bits<width){
+            // All supported hosts are little-endian. A refill starts with
+            // at most 11 residual bits and never reads past a substream.
+            if(bytes.size()-pos>=4){
+                std::uint32_t word;
+                std::memcpy(&word,bytes.data()+pos,4);
+                acc|=std::uint64_t(word)<<bits;bits+=32;pos+=4;
+            }else while(bits<width){
+                if(pos==bytes.size())bad();
+                acc|=std::uint64_t(bytes[pos++])<<bits;bits+=8;
+            }
+        }
+        unsigned v=unsigned(acc)&((1u<<width)-1);acc>>=width;bits-=width;return v;
     };
     try{
     // Some encoders start with a literal. The initial dictionary is
@@ -73,7 +84,14 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
             const bool pending=in==next;
             const auto phrase=pending?previous:phrases[in];
             if(phrase.length+unsigned(pending)>expected-written)bad();
-            std::memcpy(out.data()+written,out.data()+phrase.offset,phrase.length);
+            // Short strings dominate many camera and web palettes. Read
+            // first, then store, since the extra bytes can overlap. No
+            // dictionary entry refers to the uncommitted suffix.
+            if(phrase.length<=8&&expected-written>=8){
+                std::uint64_t word;
+                std::memcpy(&word,out.data()+phrase.offset,8);
+                std::memcpy(out.data()+written,&word,8);
+            }else std::memcpy(out.data()+written,out.data()+phrase.offset,phrase.length);
             written+=phrase.length;
             if(pending)out[written++]=out[phrase.offset];
         }
