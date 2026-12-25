@@ -114,11 +114,11 @@ jobs:
             cmake --build navbuild --config Release
             navbuild/Release/nav.exe | tee folder.txt
           else
-            cmake -S . -B navbuild -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release
+            cmake -S . -B navbuild -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_CXX_FLAGS=-fexperimental-library -DCMAKE_BUILD_TYPE=Release
             cmake --build navbuild
             navbuild/nav | tee folder.txt
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: stage33-folder-${{ matrix.arch }}
+          name: stage33-folder-${{ matrix.os }}
           path: folder.txt
