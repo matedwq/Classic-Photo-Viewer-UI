@@ -647,10 +647,12 @@ struct Renderer {
             paintLayer(paintLayer,i,0);
         }
     }
-    Image draw(double t, unsigned edge) {
+    void commands(double t) {
         emit("<svg width='" + num(root["w"].n) + "' height='" + num(root["h"].n) + "'>");
         layers(root["layers"], t);
         emit("</svg>");
+    }
+    Image raster(unsigned edge) {
         Image im;
         read_svg({reinterpret_cast<const uint8_t *>(svg.data()), svg.size()}, &im, edge, 0, nullptr, &resources);
         return im;
@@ -687,8 +689,23 @@ Scene lottie(B b, S kind) {
                 resources->encoded.emplace(i, std::move(assets[i].fields.at("p").str));
     }
     s.draw = [doc, start, resources](unsigned i, unsigned edge) {
-        return Renderer{*doc, *resources}.draw(start + i, edge);
+        Renderer frame{*doc,*resources};
+        frame.commands(start+i);
+        return frame.raster(edge);
     };
+    if(s.frames>1){
+        s.present=[doc,start,resources,last=Str{}](unsigned i, Image& output) mutable {
+            Renderer frame{*doc,*resources};
+            frame.commands(start+i);
+            // Embedded resources are immutable for this composition. Compare
+            // the exact commands (no digest collisions), commit only after
+            // successful rasterisation and never keep a second bitmap.
+            if(!output.pixels.empty() && frame.svg==last)return;
+            output=frame.raster(0);
+            if(frame.svg.capacity()<=256u*1024)last=std::move(frame.svg);
+            else last.clear();
+        };
+    }
     return s;
 }
 } // namespace cpv::scene

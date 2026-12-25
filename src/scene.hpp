@@ -24,6 +24,9 @@ struct Scene {
     double framesPerSecond{};
     std::vector<std::uint64_t> durationNS;
     std::shared_ptr<bool> svgActive;
+    // Sequential playback may keep an unchanged surface. Random-access
+    // drawing and thumbnail extraction remain independent.
+    std::function<void(unsigned, Image&)> present;
 };
 // Raster frames borrow the caller’s immutable input until the scene is discarded.
 Scene parse_scene(SceneBytes);

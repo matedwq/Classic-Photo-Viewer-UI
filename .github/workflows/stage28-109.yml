@@ -287,3 +287,13 @@ jobs:
         with:
           name: regression-${{ matrix.os }}
           path: build/regression.xml
+      - name: Prepare the Linux x64 playback probe for the offline corpus replay
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          c++ -std=c++23 -O2 -Isrc tests/p59_vector_probe.cpp build/libcpv_thumbnail_core.a build/libcpv_codec.a -pthread -o vector-probe
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-24.04'
+        with:
+          name: stage28-vector-probe
+          path: vector-probe
+          if-no-files-found: error

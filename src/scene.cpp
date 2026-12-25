@@ -547,6 +547,11 @@ static Image first_readable(const Scene &s,unsigned &page, Render render) {
     }
 }
 void ScenePlayback::open_first_page() {
+    if(scene_.present){
+        scene_.present(0,image_);
+        done_=scene_.frames==1;
+        return;
+    }
     image_=first_readable(scene_,index_,[&](unsigned i){
         return scene_.prepare && scene_.frames==1 ? scene_.prepare(i,0,&prepared_) : scene_.draw(i,0);
     });
@@ -618,8 +623,8 @@ bool ScenePlayback::advance() {
         }
         next = 0;
     }
-    auto im = scene_.draw(next, 0);
-    image_ = std::move(im);
+    if(scene_.present)scene_.present(next,image_);
+    else image_=scene_.draw(next,0);
     index_ = next;
     return true;
 }

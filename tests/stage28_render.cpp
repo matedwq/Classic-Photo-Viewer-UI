@@ -4,6 +4,7 @@
 #include "apng_canvas.hpp"
 #include "webp_canvas.hpp"
 #include "svg.hpp"
+#include "scene.hpp"
 #include <chrono>
 #include <algorithm>
 #include <iostream>
@@ -46,6 +47,9 @@ int main(){
     WebpAnimationFrame delta=base;delta.no_blend=false;delta.alpha_hint=true;
     for(unsigned i=0;i<n;++i)delta.image.pixels[4*i+3]=(i%256<96?0:i%256<248?255:117);
     measure("WebP",[&]()->const Image&{web.show(base);return web.show(delta);});
+    std::string held=R"({"w":512,"h":512,"ip":0,"op":60,"fr":30,"layers":[{"ty":1,"sw":512,"sh":512,"sc":"#dd8833"}]})";
+    ScenePlayback hold(std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t*>(held.data()),held.size()});
+    measure("Hold",[&]()->const Image&{if(!hold.advance())throw std::runtime_error("Lottie hold");return hold.image();});
     std::string svg="<svg width='512' height='512'><rect fill='blue' width='512' height='512'/><g>";
     for(unsigned j=0;j<16;++j)svg+="<path fill='red' transform='translate(0 "+std::to_string(j*32)+
         ")' d='M0 0 Q200 64 512 0 L512 10 Q180 72 0 10Z'/>";

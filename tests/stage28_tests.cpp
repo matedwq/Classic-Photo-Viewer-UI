@@ -49,6 +49,17 @@ void tracks(){
         check(scene.presentation_ns()==33333333&&scene.advance()&&scene.presentation_ns()==33333333,
               "unrounded Lottie interval");
     }
+    auto hold=bytes(R"({"w":8,"h":4,"ip":0,"op":4,"fr":30,"layers":[{"ty":1,"ip":0,"op":2,"sw":8,"sh":4,"sc":"#ff0000"},{"ty":1,"ip":2,"op":4,"sw":8,"sh":4,"sc":"#00ff00"}]})");
+    ScenePlayback playback(hold);
+    auto direct=parse_scene(hold);
+    for(unsigned i=0;i<8;++i){
+        auto previous=playback.image().pixels.data();
+        if(i)check(playback.advance(),"held frame advance");
+        check(playback.index()==i%4 && playback.image().pixels==direct.draw(i%4,0).pixels,
+              "held frame pixels and loop");
+        if(i%2)check(previous==playback.image().pixels.data(),"reuse held surface");
+        check(playback.image().pixels[(i%4<2)?2:1]==255,"change after hold");
+    }
     auto path=bytes(R"({"w":12,"h":12,"ip":0,"op":3,"fr":25,"layers":[{"ty":1,"sw":2,"sh":2,"sc":"#ffffff","ks":{"p":{"k":[{"t":0,"s":[0,0],"to":[0,8],"ti":[0,8]},{"t":2,"s":[8,0]}]}}}]})");
     ScenePlayback curve(path);
     check(curve.advance()&&curve.image().pixels[(6*12+4)*4+3]==255,"cubic position");
