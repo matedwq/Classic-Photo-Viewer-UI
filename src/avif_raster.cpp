@@ -359,14 +359,19 @@ Layer select_layer(Context& c,std::uint32_t id,bool opacity){
                "AVIF aggregate native plane work budget");
     }
     check_pixi(layer.props,layer.format);
+    // A quarter turn or a reflection has identical semantics at all
+    // spatial resolutions. Aperture coordinates require rescaling.
+    const bool aperture=std::ranges::any_of(layer.props.transforms,[](const auto& t){
+        return std::holds_alternative<HeifAperture>(t);
+    });
     if(!layer.grid&&divisor>1){
-        if(geometric(layer.props))unsupported("AVIF transformed layered item");
+        if(aperture)unsupported("AVIF layered aperture");
         layer.scale=divisor;
         layer.props.width/=divisor;layer.props.height/=divisor;
     }
     if(layer.grid){
         if(divisor>1){
-            if(layer.layout.width%divisor||layer.layout.height%divisor||geometric(layer.props))
+            if(layer.layout.width%divisor||layer.layout.height%divisor||aperture)
                 unsupported("AVIF fractional layered grid");
             layer.scale=divisor;
             layer.layout.width=layer.props.width/=divisor;

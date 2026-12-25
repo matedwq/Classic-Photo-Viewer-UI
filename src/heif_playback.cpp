@@ -13,16 +13,15 @@ bool heif_timed(std::span<const std::uint8_t> b){
 }
 namespace {
 using namespace bmff_track;
-// An all-skip P slice with a single previous picture and no temporal
-// candidate predicts the same samples. At the top left every candidate
-// has zero motion. By induction the same is true across the coding tree.
-// Verify ALL CUs, reference linkage and termination before reusing pixels.
-void check_repeat(const HevcPicture& pic){
+// Accept only all-skip slices whose possible spatial and temporal
+// candidates have zero motion and point at the same reconstructed image.
+// Check even the last CU before allowing a repeat or a weighted transition.
+void check_prediction(const HevcPicture& pic){
     const auto& p=pic.pps;
     const auto& s=pic.sps.core.prefix;
     const auto& sl=pic.slices.front();
     const auto& h=sl.header;
-    if(pic.slices.size()!=1||!h.first||h.type!=1||!h.output||h.sao_luma||h.sao_chroma||
+    if(pic.slices.size()!=1||!h.first||h.type>1||!h.output||pic.sps.extension_present||
        p.transquant_bypass||p.tiles||p.wpp||p.extension_present||s.separate_plane||
        !h.merge_candidates||s.min_cb_log2<3||s.ctb_log2>6||s.min_cb_log2>s.ctb_log2)
         throw HeifUnsupported("HEIF predictive tools");
@@ -30,7 +29,8 @@ void check_repeat(const HevcPicture& pic){
     auto init=[&](unsigned v){return init_hevc_cabac(v,h.qp);};
     HevcCabacContext split[]={init(107),init(139),init(126)};
     HevcCabacContext skip[]={init(197),init(185),init(201)};
-    auto merge=init(122);
+    auto merge=init(h.b_context?137:122);
+    auto saoMerge=init(153),saoType=init(h.b_context?160:185);
     const unsigned minimum=1u<<s.min_cb_log2,ctb=1u<<s.ctb_log2;
     if(s.width%minimum||s.height%minimum)throw HeifUnsupported("HEIF partial coding unit");
     std::vector<unsigned char> above(s.width/minimum),left(s.height/minimum);
@@ -49,6 +49,11 @@ void check_repeat(const HevcPicture& pic){
         std::fill_n(left.begin()+y/minimum,side/minimum,static_cast<unsigned char>(depth));
     };
     for(unsigned y=0;y<s.height;y+=ctb)for(unsigned x=0;x<s.width;x+=ctb){
+        if(h.sao_luma||h.sao_chroma){
+            const bool merged=(x&&entropy.regular(saoMerge))||(y&&entropy.regular(saoMerge));
+            if(!merged&&((h.sao_luma&&entropy.regular(saoType))||(h.sao_chroma&&entropy.regular(saoType))))
+                throw HeifUnsupported("HEIF predictive SAO offsets");
+        }
         unit(unit,x,y,ctb,0);
         if(entropy.terminate()!=(y+ctb>=s.height&&x+ctb>=s.width))
             throw HeifUnsupported("HEIF prediction termination");
@@ -108,28 +113,79 @@ struct Timeline {
         return pic;
     }
     std::vector<unsigned> sources;
+    struct Transition {unsigned parent;std::array<HevcWeight,3> weights;};
+    std::vector<Transition> transitions;
     void index_sources(B b){
-        if(track.reordered)throw HeifUnsupported("HEIF composition order");
-        unsigned poc=0,pps=0;
-        bool previous=false;
+        struct Ref {int poc;unsigned source;};
+        std::vector<Ref> refs;
+        unsigned pps=0;
+        int last=0;
+        std::uint64_t work=0;
         for(unsigned i=0;i<track.samples.size();++i){
             auto pic=picture(b,i,64u*1024*1024);
             const auto& sl=pic.slices.front();
-            if(!sl.header.output)throw HeifUnsupported("HEIF hidden picture");
-            if(sl.header.type==1){
-                if(!previous||pic.pps.id!=pps||
-                   sl.header.poc!=((poc+1)&((1u<<pic.sps.core.prefix.poc_bits)-1)))
-                    throw HeifUnsupported("HEIF prediction source");
-                check_repeat(pic);
-                sources.push_back(sources.back());
-            }else sources.push_back(i);
-            previous=sl.nal.type>=16||(sl.nal.type&1);
-            pps=pic.pps.id;poc=sl.header.poc;
+            const auto& h=sl.header;
+            const auto& s=pic.sps.core.prefix;
+            if(!h.output)throw HeifUnsupported("HEIF hidden picture");
+            if(sl.nal.type>=16){refs.clear();last=0;}
+            const int range=1<<s.poc_bits;
+            int delta=int(h.poc)-(last&(range-1));
+            if(delta<0&&delta<=-range/2)delta+=range;
+            else if(delta>range/2)delta-=range;
+            const int poc=last+delta;
+            unsigned source=i;
+            if(h.type<2){
+                if(pic.pps.id!=pps||h.reference_deltas.empty())
+                    throw HeifUnsupported("HEIF prediction configuration");
+                for(int d:h.reference_deltas){
+                    auto r=std::ranges::find(refs,poc+d,&Ref::poc);
+                    if(r==refs.end()||(source!=i&&source!=r->source))
+                        throw HeifUnsupported("HEIF different prediction sources");
+                    source=r->source;
+                }
+                check_prediction(pic);
+            }else if(i&&sl.nal.type<16)refs.clear();
+            transitions.push_back({source,h.weights});
+            if(std::ranges::any_of(h.weights,[](auto w){return !w.identity();}))source=i;
+            if(sl.nal.type>=16||(sl.nal.type&1)){
+                if(refs.size()>=16)refs.erase(refs.begin());
+                refs.push_back({poc,source});
+                last=poc;
+            }
+            sources.push_back(source);
+            pps=pic.pps.id;
+            // Include replay of the chain in the work bound for random access.
+            for(auto j=source;transitions[j].parent!=j;j=transitions[j].parent){
+                work+=std::uint64_t(width)*height;
+                if(work>(512ull<<20))throw HeifUnsupported("HEIF prediction work");
+            }
         }
     }
     Image frame(B b,unsigned i,std::uint64_t limit,unsigned workers)const{
-        auto pic=picture(b,sources.empty()?i:sources.at(i),limit);
-        return render_heif_srgb(reconstruct_hevc_visible(pic),resolve_heif_color(pic.sps.vui,nclx?&*nclx:nullptr),
+        std::vector<unsigned> chain;
+        if(!sources.empty()){
+            i=sources.at(i);
+            while(transitions[i].parent!=i){
+                chain.push_back(i);
+                i=transitions[i].parent;
+            }
+        }
+        auto pic=picture(b,i,limit);
+        if(pic.slices.front().header.type!=2)throw HeifUnsupported("HEIF dependent poster");
+        auto image=reconstruct_hevc_visible(pic);
+        // Integer sample prediction commutes with cropping. Stay in native
+        // YCbCr and round and clip at every reference boundary, before RGB.
+        for(auto it=chain.rbegin();it!=chain.rend();++it){
+            for(unsigned c=0;c<3;++c){
+                const auto w=transitions[*it].weights[c];
+                if(w.identity())continue;
+                const int max=(1<<image.bit_depth)-1;
+                const int off=w.offset*(1<<(image.bit_depth-8)),round=(1<<w.shift)/2;
+                for(auto& v:image.planes[c].samples)
+                    v=std::uint16_t(std::clamp(((int(v)*w.scale+round)>>w.shift)+off,0,max));
+            }
+        }
+        return render_heif_srgb(image,resolve_heif_color(pic.sps.vui,nclx?&*nclx:nullptr),
                                 b,icc?&*icc:nullptr,workers);
     }
 };

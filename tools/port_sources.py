@@ -30,7 +30,7 @@ if(APPLE AND EXISTS "${PROJECT_SOURCE_DIR}/ports/macos-arm64/target.cmake")
 elseif(WIN32 AND EXISTS "${PROJECT_SOURCE_DIR}/ports/windows-arm64/target.cmake")
   set(CPV_TARGET windows-arm64)
 else()
-  message(FATAL_ERROR "Choose the 1.0.0 source package for this OS")
+  message(FATAL_ERROR "Choose the 1.0.3 source package for this OS")
 endif()
 """
     build = build[:start] + config + build[finish:]
@@ -40,7 +40,7 @@ endif()
 def export(profile, dest):
     suffix = {'windows-x64':'Windows-x64-AMD64','windows-arm64':'Windows-ARM64',
               'macos-arm64':'macOS-Apple-silicon-arm64','unified':'unified'}[profile]
-    root = dest / ('ClassicPhotoViewer-1.0.0-' + suffix)
+    root = dest / ('ClassicPhotoViewer-1.0.3-' + suffix)
     root.mkdir(parents=True)
     mac = profile == 'macos-arm64'
     arch = 'both' if profile == 'unified' else 'amd64' if profile.endswith('x64') else 'arm64'
@@ -94,10 +94,10 @@ def export(profile, dest):
                     files.add(local.resolve().relative_to(Path.cwd()))
                     break
     (root / 'CMakeLists.txt').write_text(build, encoding='utf-8')
-    shutil.copyfile('docs/RELEASE_1.0.0_README.md', root / 'README.md')
+    shutil.copyfile('docs/RELEASE_1.0.3_README.md', root / 'README.md')
     if profile == 'unified':
         (root / 'docs').mkdir()
-        for md in ('ROADMAP_AFTER_0.7.7.md', 'STAGE_18.md', 'STAGE_19.md', 'STAGE_20.md', 'STAGE_21.md', 'STAGE_22.md', 'STAGE_23.md', 'STAGE_24.md', 'STAGE_25.md', 'FORMAT_AUDIT_1.0.0.md', 'FORMAT_SOURCES_1.0.0.json'):
+        for md in ('ROADMAP_AFTER_0.7.7.md', 'STAGE_18.md', 'STAGE_19.md', 'STAGE_20.md', 'STAGE_21.md', 'STAGE_22.md', 'STAGE_23.md', 'STAGE_24.md', 'STAGE_25.md', 'ROADMAP_AFTER_1.0.0.md', 'STAGE_26.md', 'FORMAT_AUDIT_1.0.0.md', 'FORMAT_SOURCES_1.0.0.json'):
             shutil.copyfile(Path('docs') / md, root / 'docs' / md)
         (root / '.gitignore').write_text('/build/\n/out/\n/.vs/\n', encoding='utf-8')
         print('Combined tree:', len(copied), 'source and license files')
@@ -108,7 +108,7 @@ def export(profile, dest):
     else:
         command = ('cmake -S . -B build -T v143 -A ' + ('x64' if arch == 'amd64' else 'ARM64') +
                    '\ncmake --build build --config Release --parallel 2 --target ClassicPhotoViewerSetup ClassicPhotoDiagnostic')
-    (root / 'BUILD.md').write_text('# Classic Photo Viewer UI 1.0.0 · ' + suffix + '\n\n    ' +
+    (root / 'BUILD.md').write_text('# Classic Photo Viewer UI 1.0.3 · ' + suffix + '\n\n    ' +
                                    command.replace('\n','\n    ') + '\n', encoding='utf-8')
 
     with zipfile.ZipFile(str(root) + '-source.zip', 'x', zipfile.ZIP_DEFLATED) as package:

@@ -245,7 +245,11 @@ Frame Reader::frame(){
         if(!f.last&&!f.level){
             f.slot=b.get(2);
             if(f.reference||((!f.duration||f.slot)&&!partial&&!f.color.mode))f.encoded=b.get()!=0;
-            require(!f.reference||f.encoded||!info.xyb,"JPEG XL converted reference");
+            // Converted references go through the normal colour pipeline
+            // and are retained by compose(), separate from patch planes.
+            if(f.reference&&!f.encoded&&info.xyb)
+                require(!f.patches&&!info.extras&&f.w==info.width&&f.h==info.height,
+                        "JPEG XL converted reference");
         }
         b.name();
         if(!b.get()){
@@ -273,7 +277,9 @@ Frame Reader::frame(){
     f.seed=u64(info.frames)<<32;info.work=area;++info.sections;
     f.outputW=f.w;f.outputH=f.h;
     if(f.scale>1){
-        require(info.xyb&&!f.level&&!f.reference&&!f.noise&&!f.splines,"JPEG XL resampled frame tools");
+        const bool direct=f.modular&&!f.ycbcr&&!f.patches&&!info.extras&&!info.icc&&!info.exponent&&
+                          info.depth<=16&&!info.gamma&&info.transfer==13&&info.primaries==1;
+        require((info.xyb||direct)&&!f.level&&!f.reference&&!f.noise&&!f.splines,"JPEG XL resampled frame tools");
         f.w=(f.w+f.scale-1)/f.scale;f.h=(f.h+f.scale-1)/f.scale;
     }
     f.gx=(f.w+f.group-1)/f.group;f.gy=(f.h+f.group-1)/f.group;
@@ -361,7 +367,7 @@ Image Reader::image(Frame& f,Planes* sensor){
     if(f.noise)for(auto& n:f.noiseLut)n=float(b.get(10))/1024;
     std::array<float,3> dq{1.f/32,1.f/4,1.f/2};
     if(!b.get())for(auto& v:dq){v=b.half();require(v>0,"JPEG XL dequant scale");}
-    require(!f.reference||f.modular,"JPEG XL VarDCT reference");
+    require(!f.reference||f.modular||(!f.encoded&&info.xyb),"JPEG XL encoded VarDCT reference");
     if(info.blackIndex<info.extras)require(f.modular&&!f.reference&&!info.xyb,"JPEG XL CMYK frame type");
     if(!f.modular)return vardct(f,info,b,dq);
     require(!f.useLF,"JPEG XL modular LF prediction");
@@ -479,10 +485,10 @@ Image Reader::image(Frame& f,Planes* sensor){
         require(!f.gab&&!f.epf&&!f.noise&&!f.splines,"JPEG XL layered filters");
         return composeChannels(f,std::move(p));
     }
-    if(f.gab||f.epf||f.noise||f.splines){
+    if(f.scale>1||f.gab||f.epf||f.noise||f.splines){
         require(!floatPatches&&!info.exponent&&info.depth<=16,"JPEG XL modular filter precision");
         unsigned stride=(f.w+7)&~7u;
-        Grid pixels(size_t(stride)*f.h);
+        Grid pixels(size_t(stride)*((f.h+7)&~7u));
         for(unsigned y=0;y<f.h;++y)for(unsigned x=0;x<f.w;++x)for(unsigned c=0;c<3;c++)
             pixels[y*stride+x][c]=sample(p[info.gray?0:c].data[y*f.w+x],info.depth,0);
         return display(pixels,f,info,info.alpha?&p[colors+info.alphaIndex]:nullptr,
@@ -498,16 +504,17 @@ Image Reader::image(Frame& f,Planes* sensor){
         return colorDisplay(local,p,icc);
     }
     Image im{f.w,f.h,{}};im.pixels.resize(size_t(f.w)*f.h*4);
-    if(info.depth==8&&!info.alpha&&!info.spots){
+    if(info.depth==8&&(!info.alpha||(info.alpha==8&&!info.associated))&&!info.spots){
         // The dominant lossless path needs only clamping and interleaving.
         // Work on disjoint rows and retain saturation for out-of-gamut inputs.
         heif_parallel_for(0,f.h,u64(f.w)*f.h>=262144?4:1,[&](size_t y){
             auto at=y*f.w;
             auto dst=im.pixels.data()+at*4;
             auto r=p[0].data.data()+at,g=p[info.gray?0:1].data.data()+at,b=p[info.gray?0:2].data.data()+at;
+            const int* alpha=info.alpha?p.back().data.data()+at:nullptr;
             for(unsigned x=0;x<f.w;++x,dst+=4){
                 dst[0]=uint8_t(std::clamp(b[x],0,255));dst[1]=uint8_t(std::clamp(g[x],0,255));
-                dst[2]=uint8_t(std::clamp(r[x],0,255));dst[3]=255;
+                dst[2]=uint8_t(std::clamp(r[x],0,255));dst[3]=alpha?uint8_t(std::clamp(alpha[x],0,255)):255;
             }
         });
         return im;

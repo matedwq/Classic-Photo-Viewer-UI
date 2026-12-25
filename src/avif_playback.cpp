@@ -71,37 +71,42 @@ struct AvifPlayback::Stream {
             ++decoded;
         }
         ++decoded;
-        auto decode = [&](Av1Video &video, const Track &track, size_t index) -> Av1NativeRaster {
-            if (!track.predictive)
-                return key(track.samples[index], info);
-            auto picture = video.decode(track.samples[index]);
-            const auto &r = picture->raster;
-            require(r.sequence.depth == info.depth && r.planes[0].width == info.width &&
-                    r.planes[0].height == info.height);
-            return present_av1_picture(*picture);
+        // Hold the reference slot alive during conversion. Only film grain
+        // or limited-range alpha needs a mutable copy of the samples.
+        auto decode = [&](Av1Video &video,const Track &track,auto&& consume) {
+            if(!track.predictive)return consume(key(track.samples[i],info));
+            auto picture=video.decode(track.samples[i]);
+            const auto& r=picture->raster;
+            require(r.sequence.depth==info.depth&&r.planes[0].width==info.width&&r.planes[0].height==info.height);
+            if(picture->grain.apply)return consume(present_av1_picture(*picture));
+            return consume(r);
         };
-        auto raster = decode(colors, color, i);
-        auto &s = raster.sequence;
-        require(s.mono == info.mono && s.sx == info.sx && s.sy == info.sy);
-        s.primaries = info.color.primaries;
-        s.transfer = info.color.transfer;
-        s.matrix = info.color.matrix;
-        s.full_range = info.color.full_range;
-        auto out = av1_to_bgra(raster, true);
+        auto out=decode(colors,color,[&](const Av1NativeRaster& r){
+            const auto& s=r.sequence;
+            require(s.mono==info.mono&&s.sx==info.sx&&s.sy==info.sy);
+            const Av1DisplayColor metadata{info.color.primaries,info.color.transfer,info.color.matrix,
+                                           unsigned(info.color.full_range)};
+            return av1_to_bgra(r,true,0,3,&metadata);
+        });
         for (auto &c : profiles)
             if (c.type == fourcc('p', 'r', 'o', 'f') || c.type == fourcc('r', 'I', 'C', 'C')) {
                 heif_icc_to_srgb(out, b, &c, 2, true);
                 break;
             }
         if (info.alpha) {
-            auto mask = decode(masks, alpha, i);
-            require(mask.sequence.mono);
-            if (!mask.sequence.full_range) {
-                const int step = 1 << (info.depth - 8), range = 219 * step, maximum = 256 * step - 1;
-                for (auto &v : mask.planes[0].samples)
-                    v = std::uint16_t((std::clamp(int(v) - 16 * step, 0, range) * maximum + range / 2) / range);
-            }
-            apply_avif_alpha(out, mask.planes[0].samples, info.width, info.height, info.depth);
+            decode(masks,alpha,[&](const Av1NativeRaster& mask){
+                require(mask.sequence.mono);
+                std::span<const std::uint16_t> samples=mask.planes[0].samples;
+                std::vector<std::uint16_t> expanded;
+                if(!mask.sequence.full_range){
+                    const int step=1<<(info.depth-8),range=219*step,maximum=256*step-1;
+                    expanded.reserve(samples.size());
+                    for(auto v:samples)
+                        expanded.push_back(std::uint16_t((std::clamp(int(v)-16*step,0,range)*maximum+range/2)/range));
+                    samples=expanded;
+                }
+                apply_avif_alpha(out,samples,info.width,info.height,info.depth);
+            });
         }
         return apply_avif_transforms(std::move(out), info.transforms);
     }

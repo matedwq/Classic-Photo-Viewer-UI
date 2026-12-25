@@ -26,7 +26,9 @@ HevcIdrSlice parse_hevc_idr_slice(const HevcNal& nal,const HevcSpsCore& sps,cons
     }
     for(unsigned i=0;i<p.extra_header_bits;++i)if(b.flag())fail("HEVC slice reserved flag");
     h.type=bound(b,2);
-    const bool predictive=intra_track&&nal.type<=1&&h.type==1;
+    const bool predictive=intra_track&&nal.type<=1&&h.type<2;
+    const bool bi=h.type==0;
+    bool temporal=false;
     if(h.type!=2&&!predictive)fail("HEVC non-intra slice unsupported");
     if(p.output_present)h.output=b.flag();
     if(s.separate_plane){h.colour_plane=b.read(2);if(h.colour_plane>2)fail("HEVC slice colour plane");}
@@ -42,19 +44,48 @@ HevcIdrSlice parse_hevc_idr_slice(const HevcNal& nal,const HevcSpsCore& sps,cons
             rps=sps.short_term[index];
         }
         if(predictive){
-            unsigned used=0;
-            for(auto r:rps.refs)if(r.used){
-                if(!used&&r.delta!=-1)fail("HEVC track reference distance");
-                ++used;
-            }
-            if(!used||(used>1&&p.lists_modification))fail("HEVC track reference count");
+            for(auto r:rps.refs)if(r.used)h.reference_deltas.push_back(r.delta);
+            if(h.reference_deltas.empty()||(h.reference_deltas.size()>1&&p.lists_modification))
+                fail("HEVC track reference count");
         }
-        if(sps.temporal_mvp&&b.flag()&&predictive)fail("HEVC temporal motion candidate");
+        temporal=sps.temporal_mvp&&b.flag();
     }
     if(sps.sao){h.sao_luma=b.flag();if(s.chroma&&!s.separate_plane)h.sao_chroma=b.flag();}
     if(predictive){
-        const auto refs=b.flag()?bound(b,14):p.ref_l0_minus1;
-        if(refs||p.weighted_pred||(p.cabac_init&&b.flag()))fail("HEVC track prediction tools");
+        const bool override_refs=b.flag();
+        unsigned n0=1+(override_refs?bound(b,14):p.ref_l0_minus1);
+        unsigned n1=bi?1+(override_refs?bound(b,14):p.ref_l1_minus1):0;
+        if(n0>15||n1>15)fail("HEVC active reference count");
+        if(bi)(void)b.flag(); // mvd_l1_zero_flag
+        h.b_context=bi!=(p.cabac_init&&b.flag());
+        if(temporal){
+            const bool from0=!bi||b.flag();
+            const unsigned n=from0?n0:n1;
+            if(n>1)(void)bound(b,n-1);
+        }
+        // L0 with one active entry uses the nearest negative reference.
+        // For multiple entries, accept only proven identical predictions.
+        if(!bi&&n0==1)h.reference_deltas.resize(1);
+        if(bi?p.weighted_bipred:p.weighted_pred){
+            const int y=int(bound(b,7)),c=s.chroma?y+sb(b,-y,7-y):0;
+            unsigned flags=0;
+            for(auto count:{n0,n1}){
+                bool luma[15]{},chroma[15]{};
+                for(unsigned i=0;i<count;++i)if((luma[i]=b.flag()))++flags;
+                if(s.chroma)for(unsigned i=0;i<count;++i)if((chroma[i]=b.flag()))flags+=2;
+                if(flags>24)fail("HEVC excess weight flags");
+                for(unsigned i=0;i<count;++i){
+                    if(!luma[i]&&!chroma[i])continue;
+                    if(bi||n0!=1)fail("HEVC multi-reference weights");
+                    if(luma[i])h.weights[0]={(1<<y)+sb(b,-128,127),sb(b,-128,127),unsigned(y)};
+                    if(chroma[i])for(unsigned k=1;k<=2;++k){
+                        const int w=(1<<c)+sb(b,-128,127);
+                        const int off=sb(b,-512,511)+128-((128*w)>>c);
+                        h.weights[k]={w,std::clamp(off,-128,127),unsigned(c)};
+                    }
+                }
+            }
+        }
         h.merge_candidates=5-bound(b,4);
     }
     const int initial=26+p.init_qp_minus26;
