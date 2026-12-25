@@ -83,13 +83,19 @@ jobs:
               assert len(sha)==64 and all(c in '0123456789abcdef'for c in sha)
               assert 0<r['bytes']<=64*1024*1024
               f=Path('gifs')/sha
-              if subprocess.run(['curl','-fsSL','--proto','=https','--max-time','40','--max-filesize',str(r['bytes']),'--retry','1','-o',f,url]).returncode:return None
+              if subprocess.run(['curl','-fsSL','--proto','=https','--max-time','40','--max-filesize',str(r['bytes']),'--retry','3','--retry-all-errors','-o',f,url]).returncode:return None
               if f.stat().st_size!=r['bytes'] or hashlib.sha256(f.read_bytes()).hexdigest()!=sha:return None
               return sha
           with ThreadPoolExecutor(3) as pool:
               hashes=[s for s in pool.map(get,rows) if s]
           print(len(hashes),'verified GIF files')
-          assert hashes
+          if len(hashes)!=len(rows):
+              verified=set(hashes)
+              for row in rows:
+                  if row['sha256'] not in verified:
+                      assert get(row)==row['sha256'], row['sha256']
+              hashes=[row['sha256'] for row in rows]
+          assert len(hashes)==235
           Path('files').write_text(''.join(h+'\n' for h in hashes))
           PY
           if [[ "$RUNNER_OS" == Windows ]]; then
