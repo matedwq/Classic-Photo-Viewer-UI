@@ -111,7 +111,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 80
     steps:
@@ -261,6 +261,33 @@ jobs:
           name: stage32-order
           path: 'interleaved/*.json'
           if-no-files-found: error
+      - name: Compare forward-order streams and require identical output
+        run: |
+          set -euo pipefail
+          mkdir forward
+          cd forward
+          ../interleaved/build-io prepare
+          for i in {0..17}; do
+            ../interleaved/base-io old1 "$i" >> old1.txt
+            ../interleaved/build-io new1 "$i" >> new1.txt
+            ../interleaved/build-io new2 "$i" >> new2.txt
+            ../interleaved/base-io old2 "$i" >> old2.txt
+          done
+          for file in pixels-*-old1; do
+            for run in new1 new2 old2; do cmp "$file" "${file%old1}$run"; done
+          done
+
+          test "$(grep -c '^photo-ms' old1.txt)" = 15
+          test "$(grep -c '^edge-ms' old1.txt)" = 50
+          for run in new1 new2 old2; do
+            diff <(awk '/^photo-ms/ {print $3,$6}' old1.txt) <(awk '/^photo-ms/ {print $3,$6}' "$run.txt")
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage32-file-io
+          path: |
+            forward/old*.txt
+            forward/new*.txt
   regression:
     if: "!contains(github.event.head_commit.message, '[apple-only]') && !contains(github.event.head_commit.message, '[windows-only]')"
     strategy:
