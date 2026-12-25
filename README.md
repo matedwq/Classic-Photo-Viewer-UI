@@ -1,16 +1,24 @@
-# Classic Photo Viewer UI 1.0.6
+# Classic Photo Viewer UI 1.0.9
 
-Native C++23 photo viewer by **matedwq**. [Download 1.0.6 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.0.6) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/ROADMAP_AFTER_1.0.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/1.0.6/docs/STAGE_27.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.0.9 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.0.9) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/ROADMAP_AFTER_1.0.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/1.0.9/docs/STAGE_28.md)
 
 | System and architecture | Download | Integration |
 | --- | --- | --- |
-| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.0.6/ClassicPhotoViewerSetup.exe) | Optional Explorer thumbnails |
-| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.0.6/ClassicPhotoViewerSetup-arm64.exe) | Optional Explorer thumbnails |
-| macOS 15+ on Apple silicon (arm64) | [Installer · macOS arm64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.0.6/ClassicPhotoViewer-1.0.6-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.0.9/ClassicPhotoViewerSetup.exe) | Optional Explorer thumbnails |
+| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.0.9/ClassicPhotoViewerSetup-arm64.exe) | Optional Explorer thumbnails |
+| macOS 15+ on Apple silicon (arm64) | [Installer · macOS arm64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.0.9/ClassicPhotoViewer-1.0.9-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 Choose the installer for your OS architecture. Stable downloads include one installer and one source package for each target. Windows keeps the setup filenames expected by the built-in updater. Explorer thumbnails remain an optional setup component. Existing installations keep their component choices during updates.
 
 The macOS installer places ClassicPhotoViewer.app and its Quick Look extension in /Applications. The package is unsigned. The app has an ad hoc signature without Apple notarization. Gatekeeper may block installation and Finder integration depends on macOS policy. The Windows setup, registry, Explorer, updater and dialog descriptions in the manual apply to Windows.
+
+## Changes in 1.0.9
+
+* Improved SVG paints and filters, Lottie motion and compositing.
+* Keep verified frames from damaged animations. Optimised GIF, APNG and WebP canvas operations.
+* Improved frame scheduling across Windows and macOS.
+
+[Results and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/1.0.9/docs/STAGE_28.md)
 
 ## Changes in 1.0.6
 
@@ -1253,7 +1261,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 This build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 27 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage27/1.0.6) retains the test suites, independent-oracle provenance,
+The [stage 28 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage28/1.0.9) retains the test suites, independent-oracle provenance,
 reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.

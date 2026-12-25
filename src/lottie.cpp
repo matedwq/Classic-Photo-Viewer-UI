@@ -237,6 +237,7 @@ Str hex(double r, double g, double b) {
 struct Tween {
     const Value &a, &b;
     double t;
+    const Value* spatial{};
     double blend(double x, double y) const { return std::lerp(x, y, t); }
     double get(size_t i = 0, double fallback = 0) const {
         auto get = [&](const Value &v) { return v.list.empty() ? v.val(fallback) : v.at(i).val(fallback); };
@@ -280,7 +281,7 @@ Tween sample(const Value &prop, double t) {
         }
         f = cubic((lo + hi) * .5, key["o"]["y"].val(), key["i"]["y"].val());
     }
-    return {a, b, f};
+    return {a, b, f, key["to"].exists&&key["ti"].exists?&key:nullptr};
 }
 struct Renderer {
     const Value &root;
@@ -295,16 +296,45 @@ struct Renderer {
         require(s.size() + svg.size() <= 8 << 20);
         svg += s;
     }
-    Str transform(const Value &tr, double t, bool opacity = true) {
+    // Split spatial interpolation from temporal easing. Bodymovin stores
+    // the two tangent vectors relative to their respective key positions.
+    static void position(const Tween& p,double& x,double& y){
+        if(!p.spatial || p.t<=0 || p.t>=1)return;
+        const auto& out=(*p.spatial)["to"];
+        const auto& in=(*p.spatial)["ti"];
+        if(out.list.size()<2||in.list.size()<2)return;
+        if(!(out.at(0).n||out.at(1).n||in.at(0).n||in.at(1).n))return;
+        auto value=[&](unsigned i,double t){
+            double a=p.a.at(i).n,b=p.b.at(i).n,u=1-t;
+            return u*u*(u*a+3*t*(a+out.at(i).n))+t*t*(3*u*(b+in.at(i).n)+t*b);
+        };
+        // Invert arc length using a bounded chord table, then evaluate
+        // the original cubic at that parameter, never a polyline vertex.
+        constexpr unsigned steps=48;
+        double distance[steps+1]{},px=value(0,0),py=value(1,0);
+        for(unsigned j=1;j<=steps;++j){
+            double f=double(j)/steps,cx=value(0,f),cy=value(1,f);
+            distance[j]=distance[j-1]+std::hypot(cx-px,cy-py);
+            px=cx;py=cy;
+        }
+        if(!distance[steps])return;
+        auto target=distance[steps]*p.t;
+        for(unsigned j=1;j<=steps;++j)if(distance[j]>=target&&distance[j]>distance[j-1]){
+            double t=(j-1+(target-distance[j-1])/(distance[j]-distance[j-1]))/steps;
+            x=value(0,t);y=value(1,t);return;
+        }
+    }
+    Str transform(const Value &tr, double t, bool opacity = true, bool layer = false) {
         auto p = sample(tr["p"], t), a = sample(tr["a"], t), scale = sample(tr["s"], t);
         double x = p.get(), y = p.get(1);
+        position(p,x,y);
         if (tr["p"]["s"].n) {
             x = sample(tr["p"]["x"], t).get();
             y = sample(tr["p"]["y"], t).get();
         }
         auto r = sample(tr["r"].exists ? tr["r"] : tr["rz"], t).get();
         double alpha = opacity ? sample(tr["o"], t).get(0, 100) : 100;
-        return "<g opacity='" + num(alpha * .01) + "' transform='translate(" + pair(x, y) + ") rotate(" + num(r) +
+        return Str(layer && alpha<100?"<g data-isolate='1'":"<g")+" opacity='" + num(alpha * .01) + "' transform='translate(" + pair(x, y) + ") rotate(" + num(r) +
                ") scale(" + pair(scale.get(0, 100) * .01, scale.get(1, 100) * .01) + ") translate(" +
                pair(-a.get(), -a.get(1)) + ")'>";
     }
@@ -447,10 +477,23 @@ struct Renderer {
         std::map<double, const Value *> parents;
         for (auto &l : layers.list)
             parents[l["ind"].n] = &l;
-        for (auto it = layers.list.rbegin(); it != layers.list.rend(); ++it) {
-            auto &l = *it;
+        // Matte sources are rendered in composition coordinates, outside
+        // the target's transform. They never become visible layers themselves.
+        auto matte=[&](size_t i)->const Value*{
+            const auto& target=layers.list[i];
+            if(!target["tt"].n)return nullptr;
+            if(target["tp"].exists){
+                auto it=parents.find(target["tp"].n);
+                return it==parents.end()?nullptr:it->second;
+            }
+            return i?&layers.list[i-1]:nullptr;
+        };
+        std::vector<bool> source(layers.list.size());
+        for(size_t i=0;i<source.size();++i)
+            if(auto m=matte(i))source[size_t(m-layers.list.data())]=true;
+        auto drawLayer=[&](const Value& l){
             if (l["hd"].n || l["ty"].n == 3 || t < l["ip"].val(-1e9) || t >= l["op"].val(1e9))
-                continue;
+                return;
             std::vector<const Value *> chain{&l};
             while (chain.back()->operator[]("parent").exists) {
                 auto p = parents.find((*chain.back())["parent"].n);
@@ -460,7 +503,7 @@ struct Renderer {
                 chain.push_back(p->second);
             }
             for (auto p = chain.rbegin(); p != chain.rend(); ++p)
-                emit(transform((**p)["ks"], t, *p == &l));
+                emit(transform((**p)["ks"], t, *p == &l,true));
             unsigned groups=0;
             // Layer effects are translated into bounded local SVG primitives.
             auto& effects=l["ef"].list;
@@ -568,7 +611,9 @@ struct Renderer {
                     if (l["refId"].str == asset["id"].str) {
                         double scale = l["sr"].val(1);
                         require(std::abs(scale) >= .000001);
-                        this->layers(asset["layers"], (t - l["st"].n) / scale, depth + 1);
+                        const double time=l["tm"].exists?sample(l["tm"],t).get()*root["fr"].n:
+                            (t-l["st"].n)/scale;
+                        this->layers(asset["layers"],time,depth+1);
                         break;
                     }
             } else if (l["ty"].n == 1) {
@@ -580,12 +625,34 @@ struct Renderer {
             for(unsigned i=0;i<groups;++i)emit("</g>");
             for (size_t j = 0; j < chain.size(); j++)
                 emit("</g>");
+        };
+        for(size_t i=layers.list.size();i--;){
+            const auto& target=layers.list[i];
+            if(source[i]||target["td"].n||target["hd"].n||
+               t<target["ip"].val(-1e9)||t>=target["op"].val(1e9))continue;
+            auto paintLayer=[&](auto& recurse,size_t k,unsigned nesting)->void{
+                auto m=matte(k);
+                if(!m){drawLayer(layers.list[k]);return;}
+                require(nesting<12);
+                auto mode=layers.list[k]["tt"].n;
+                require(mode==1||mode==2||mode==3||mode==4);
+                auto id="track"+num(++serial);
+                emit("<defs><mask id='"+id+"' mask-type='"+(mode<=2?"alpha":"luminance")+
+                     "' data-invert='"+((mode==2||mode==4)?"1":"0")+"'>");
+                recurse(recurse,size_t(m-layers.list.data()),nesting+1);
+                emit("</mask></defs><g mask='url(#"+id+")'>");
+                drawLayer(layers.list[k]);
+                emit("</g>");
+            };
+            paintLayer(paintLayer,i,0);
         }
     }
-    Image draw(double t, unsigned edge) {
+    void commands(double t) {
         emit("<svg width='" + num(root["w"].n) + "' height='" + num(root["h"].n) + "'>");
         layers(root["layers"], t);
         emit("</svg>");
+    }
+    Image raster(unsigned edge) {
         Image im;
         read_svg({reinterpret_cast<const uint8_t *>(svg.data()), svg.size()}, &im, edge, 0, nullptr, &resources);
         return im;
@@ -608,12 +675,12 @@ Scene lottie(B b, S kind) {
     require(w >= 1 && h >= 1 && w <= 16384 && h <= 16384 && w * h <= 16777216 && n > 0 && n <= 200000 && fps >= 1 &&
             fps <= 240 && !v["layers"].list.empty());
     Scene s{{kind, unsigned(std::ceil(w)), unsigned(std::ceil(h))}, unsigned(std::ceil(n))};
+    s.framesPerSecond=fps;
     s.delay = [fps](unsigned i) {
         return unsigned(std::round((i + 1) * 1000. / fps) - std::round(i * 1000. / fps));
     };
     auto resources = std::make_shared<SvgAssets>();
-    // Generated groups carry per-shape opacity. Avoid allocating a full
-    // frame for every animated transform.
+    // Isolate translucent layers, while structural transform groups stay cheap.
     resources->lottie = true;
     if (doc->fields.contains("assets")) {
         auto &assets = doc->fields.at("assets").list;
@@ -622,8 +689,23 @@ Scene lottie(B b, S kind) {
                 resources->encoded.emplace(i, std::move(assets[i].fields.at("p").str));
     }
     s.draw = [doc, start, resources](unsigned i, unsigned edge) {
-        return Renderer{*doc, *resources}.draw(start + i, edge);
+        Renderer frame{*doc,*resources};
+        frame.commands(start+i);
+        return frame.raster(edge);
     };
+    if(s.frames>1){
+        s.present=[doc,start,resources,last=Str{}](unsigned i, Image& output) mutable {
+            Renderer frame{*doc,*resources};
+            frame.commands(start+i);
+            // Embedded resources are immutable for this composition. Compare
+            // the exact commands (no digest collisions), commit only after
+            // successful rasterisation and never keep a second bitmap.
+            if(!output.pixels.empty() && frame.svg==last)return;
+            output=frame.raster(0);
+            if(frame.svg.capacity()<=256u*1024)last=std::move(frame.svg);
+            else last.clear();
+        };
+    }
     return s;
 }
 } // namespace cpv::scene

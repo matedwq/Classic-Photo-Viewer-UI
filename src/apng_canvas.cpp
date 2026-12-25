@@ -50,12 +50,20 @@ const Image& ApngCanvas::show(const ApngFrame& f){
         return canvas_;
     }
     previous_.reserve(saved);
-    dispose();
+    const bool same=saved && pending_==ApngDispose::previous &&
+        x_==f.x && y_==f.y && w_==w && h_==h;
+    // Two consecutive PREVIOUS rectangles have the same underlying
+    // pixels. SOURCE overwrites every byte, so neither copy is needed.
+    if(!same)dispose();
     previous_.resize(saved);
     for(std::uint32_t y=0;y<h;++y){
         auto* dst=canvas_.pixels.data()+(std::size_t(f.y+y)*canvas_.width+f.x)*4;
         const auto* src=f.image.pixels.data()+std::size_t(y)*w*4;
-        if(saved)std::copy_n(dst,std::size_t(w)*4,previous_.data()+std::size_t(y)*w*4);
+        if(saved){
+            auto* background=previous_.data()+std::size_t(y)*w*4;
+            if(!same)std::copy_n(dst,std::size_t(w)*4,background);
+            else if(f.blend==ApngBlend::over)std::copy_n(background,std::size_t(w)*4,dst);
+        }
         if(f.blend==ApngBlend::source)std::copy_n(src,std::size_t(w)*4,dst);
         else{
             // Copy opaque runs without channel arithmetic. Keep fully

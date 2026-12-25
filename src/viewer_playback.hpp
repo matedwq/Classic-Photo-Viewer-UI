@@ -8,8 +8,20 @@
 #include "gif_playback.hpp"
 #include "webp_playback.hpp"
 #include <variant>
+#include <chrono>
 
 namespace cpv {
+// Anchor the next deadline to presentation time, not decode completion.
+// Absorb normal jitter. Rebase after a missed interval rather than flashing
+// through the backlog, keeping the newly displayed frame for its duration.
+template<class Clock,class D,class N>
+auto frame_deadline(std::chrono::time_point<Clock,D> previous,
+                    std::chrono::time_point<Clock,N> now,std::chrono::nanoseconds duration){
+    auto target=previous+duration;
+    if(target>now)return target;
+    if(now-target>=duration)return now+duration;
+    return decltype(target){now};
+}
 class ViewerPlayback {
     std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback,cpv::JxlPlayback,cpv::AvifPlayback,cpv::HeifPlayback,cpv::SvgPlayback,cpv::ScenePlayback> model_;
 public:
@@ -26,9 +38,10 @@ public:
     std::uint64_t completed_plays() const noexcept{return std::visit([](const auto& p){return p.completed_plays();},model_);}
     bool finished() const noexcept{return std::visit([](const auto& p){return p.finished();},model_);}
     std::uint32_t delay_ms() const noexcept{return std::visit([](const auto& p){return p.delay_ms();},model_);}
-    // Retain fractional APNG durations until the OS timer is armed.
+    // Preserve sub-millisecond durations until the platform timer is armed.
     std::uint64_t presentation_ns() const noexcept {
         if(const auto* apng=std::get_if<ApngPlayback>(&model_))return apng->presentation_ns();
+        if(const auto* scene=std::get_if<ScenePlayback>(&model_))return scene->presentation_ns();
         const auto ms=delay_ms();
         return std::uint64_t(ms<10?10:ms)*1000000;
     }

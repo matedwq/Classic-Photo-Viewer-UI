@@ -151,6 +151,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         }
         ++nextSequence;
     };
+    try{
     for(std::size_t p=8;p<b.size();){
         if(b.size()-p<12)bad();
         const std::size_t n=be32(b,p);
@@ -256,6 +257,18 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
     }
     if(!ended)bad();
     flush();
+    }catch(const std::runtime_error&){
+        // Only the display retry is serial. Every rectangle in its vector
+        // has passed PNG decoding, including the zlib checksum. Never expose
+        // placeholders from a failed parallel batch or replay a broken loop.
+        if(!recovery||batch||firstOnly||!haveActl||!haveIdat)throw;
+        if(active && (frameUsesIdat||!frameData.empty())){
+            try{finishFrame();}catch(const std::runtime_error&){}
+        }
+        if(result.frames.empty())throw;
+        result.plays=1;
+        *recovery=true;
+    }
     return result;
 }
 Apng decode_apng(View b){return parse_animation(b,nullptr);}

@@ -38,12 +38,14 @@ class SvgPlayback {
     std::vector<std::uint8_t> bytes_;
     Image image_;
     std::uint64_t index_{};
+    SvgAssets assets_;
+    bool active_=true;
 public:
     SvgPlayback(std::span<const std::uint8_t> bytes,Image&& first):bytes_(bytes.begin(),bytes.end()),image_(std::move(first)){}
     const Image& image()const noexcept{return image_;}
     std::size_t index()const noexcept{return index_;}
     std::uint64_t completed_plays()const noexcept{return 0;}
-    bool finished()const noexcept{return false;}
+    bool finished()const noexcept{return !active_;}
     std::uint32_t delay_ms()const noexcept{return 40;}
     bool advance();
 };

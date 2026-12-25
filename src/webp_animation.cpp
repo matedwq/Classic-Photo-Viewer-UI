@@ -18,6 +18,7 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
     // ANMF rectangles have separate bitstreams. Retain ordering for
     // presentation and disposal. Bound additional decoder scratch for
     // large frames, and avoid thread startup for short animations.
+    out.partial=parsed.partial;
     out.frames.resize(parsed.frames.size());
     if(retained>budget){
         if(owned)out.source=std::make_shared<const std::vector<std::uint8_t>>(std::move(*owned));
@@ -52,7 +53,20 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
     // Keep large rectangles serial. Three HD rectangles stay below
     // 24 MiB of simultaneous output within the existing 128 MiB budget.
     for(const auto& f:parsed.frames)if(std::uint64_t(f.width)*f.height>2*1024*1024)workers=1;
-    heif_parallel_for(0,parsed.frames.size(),workers,decode);
+    try{
+        heif_parallel_for(0,parsed.frames.size(),workers,decode);
+    }catch(const std::runtime_error&){
+        // A valid RIFF directory does not guarantee valid entropy. Workers
+        // join before the exception escapes. A missing rectangle terminates
+        // the sequence even if a later worker has already produced pixels.
+        if(!streaming||out.frames.front().image.pixels.empty())throw;
+        auto stop=std::find_if(out.frames.begin(),out.frames.end(),
+            [](const auto& f){return f.image.pixels.empty();});
+        if(stop==out.frames.end())throw;
+        out.frames.erase(stop,out.frames.end());
+        out.partial=true;
+        out.loop_count=1;
+    }
     return out;
 }
 WebpAnimation prepare_webp_playback(std::span<const std::uint8_t> bytes){return prepare(bytes,true);}
