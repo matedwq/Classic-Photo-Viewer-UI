@@ -263,6 +263,7 @@ struct File {
     std::vector<Bytes> storage;
     std::vector<Sheet> pages;
     size_t left = 64u << 20;
+    U visits=0;
     S get(S x) const {
         auto id = ref(x);
         if (!id)
@@ -271,11 +272,14 @@ struct File {
         return it == objects.end() ? S{} : it->second.dict;
     }
     void page(S node, Sheet sheet, U depth, std::set<U> &seen) {
-        check(depth < 32 && seen.size() < 16384 && pages.size() < 4096);
-        if (U id = ref(node))
-            if (!seen.insert(id).second) return; // Broken page tree cycle
+        check(depth < 32 && ++visits<=16384 && pages.size()<4096);
+        // A page may be referenced twice. Only an ancestor constitutes
+        // a cycle. Keep a separate work bound on repeated subtrees.
+        U id=ref(node);
+        if(id && !seen.insert(id).second)return;
         S d = get(node);
-        if (d.empty() && depth) {
+        if ((d.empty() || d=="null") && depth) {
+            if(id)seen.erase(id);
             sheet.missing=true;
             pages.push_back(sheet);
             return;
@@ -309,8 +313,9 @@ struct File {
         auto rot = get(fieldOf(d, "/Rotate"));
         if (!rot.empty())
             sheet.turn = U((int(std::fmod(num(rot),360.)) / 90 % 4 + 4) % 4);
-        auto kids = array(get(fieldOf(d, "/Kids")));
-        if (!kids.empty()) {
+        auto children=get(fieldOf(d,"/Kids"));
+        auto kids=array(children);
+        if(children.starts_with('[')){
             while (true) {
                 auto t = value(kids);
                 if (t.empty())
@@ -319,9 +324,11 @@ struct File {
             }
         } else {
             sheet.body = fieldOf(d, "/Contents");
+            if(sheet.body=="null")sheet.body={};
             sheet.annotations = fieldOf(d, "/Annots");
             pages.push_back(sheet);
         }
+        if(id)seen.erase(id);
     }
     static Bytes data(const Object &o, size_t &budget, bool imageStream = false) {
         auto filters = fieldOf(o.dict, "/Filter");
@@ -337,13 +344,16 @@ struct File {
             return {src.begin(),src.end()};
         }
         Bytes storage;
+        auto parms=fieldOf(o.dict,"/DecodeParms");
+        auto list=array(parms);
         for (U depth = 0;; depth++) {
             auto filter = token(filters);
             if (filter.empty())
                 break;
             check(depth < 4);
+            auto params=parms.starts_with('[')?value(list):parms;
             if (imageStream && (filter == "/DCTDecode" || filter == "/DCT" ||
-                                filter == "/JBIG2Decode" || filter == "/JPXDecode")) {
+                                filter == "/JBIG2Decode" || filter == "/JPXDecode" || filter == "/CCITTFaxDecode" || filter == "/CCF")) {
                 trim(filters);
                 check(filters.empty());
                 if (depth)
@@ -358,7 +368,11 @@ struct File {
             };
             if (filter == "/FlateDecode" || filter == "/Fl")
                 next = deflate::inflate_pdf_stream(src, limit);
-            else if (filter == "/ASCIIHexDecode" || filter == "/AHx") {
+            else if (filter == "/LZWDecode" || filter == "/LZW") {
+                auto early=fieldOf(params,"/EarlyChange");
+                check(early.empty() || early=="0" || early=="1");
+                next=decode_pdf_lzw(src,limit,early!="0");
+            } else if (filter == "/ASCIIHexDecode" || filter == "/AHx") {
                 int hi = -1;
                 for (char c : view(src)) {
                     if (space(c))
@@ -434,6 +448,14 @@ struct File {
     }
     explicit File(S s) {
         S security, identifier;
+        // Incremental saves may leave an older, lower-numbered catalog
+        // in the file. Prefer the active trailer over map iteration order.
+        U root=0;
+        if(auto pos=s.rfind("trailer");pos!=S::npos){
+            auto tail=s.substr(pos+7);
+            try{root=ref(fieldOf(token(tail),"/Root"));}
+            catch(const std::runtime_error&){ /* damaged trailer */ }
+        }
         if (auto encryption=s.find("/Encrypt"); encryption!=S::npos) {
             // A linearized PDF can carry the document ID only in its
             // first trailer. Require a complete standard security dictionary.
@@ -496,6 +518,8 @@ struct File {
                 if (fieldOf(t, "/Type") == "/ObjStm")
                     packed.push_back(id);
             }
+            if(fieldOf(t,"/Type")=="/XRef" && ref(fieldOf(t,"/Root")) && !root)
+                root=ref(fieldOf(t,"/Root"));
             objects[id] = o;
             s = a;
         }
@@ -540,7 +564,13 @@ struct File {
             }
         }
         std::set<U> visited;
-        for (auto &[id, o] : objects)
+        if(root && objects.contains(root)){
+            auto d=objects.at(root).dict;
+            auto pagesRef=fieldOf(d,"/Pages");
+            if(fieldOf(d,"/Type")=="/Catalog" && !get(pagesRef).empty())
+                page(pagesRef,{},0,visited);
+        }
+        if(pages.empty())for (auto &[id, o] : objects)
             if (fieldOf(o.dict, "/Type") == "/Catalog" && !fieldOf(o.dict, "/Pages").empty()) {
                 page(fieldOf(o.dict, "/Pages"), {}, 0, visited);
                 break;
@@ -696,7 +726,21 @@ struct Paint {
                     if (index>255) continue;
                     if (name.starts_with("/uni") && name.size()==8) name.remove_prefix(4);
                     else if (name.starts_with("/u") && name.size()>=6 && name.size()<=8) name.remove_prefix(2);
-                    else { ++index; continue; }
+                    else {
+                        // Common Cyrillic Differences in older Type 1 and
+                        // TrueType subsets without a ToUnicode stream.
+                        if(name.starts_with("/afii")){
+                            U id=integer(name.substr(5));
+                            if(id>=10017 && id<=10049)
+                                e.differences[index]=id==10023?0x401:0x410+id-10017-(id>10023);
+                            if(id>=10065 && id<=10097)
+                                e.differences[index]=id==10071?0x451:0x430+id-10065-(id>10071);
+                            if(id==61352)e.differences[index]=0x2116;
+                        }else if(name.size()==2 && ((name[1]>='A'&&name[1]<='Z')||(name[1]>='a'&&name[1]<='z')))
+                            e.differences[index]=U(name[1]);
+                        else if(name=="/space")e.differences[index]=32;
+                        ++index;continue;
+                    }
                     U v{};
                     auto r=::cpv::read_number(name.data(),name.data()+name.size(),v,16);
                     if (r.ec==std::errc() && r.ptr==name.data()+name.size()) e.differences[index]=v;
@@ -749,6 +793,7 @@ struct Paint {
             U first = integer(fieldOf(font, "/FirstChar"));
             double advance = 0;
             Str marks;
+            SvgPage::TextRun run;
             for (auto unit:units) {
                 U code=unit.id, gid=0;
                 if (!identity || cidCff) gid=face.map(code);
@@ -768,19 +813,9 @@ struct Paint {
                     auto [it, fresh] = outlines.try_emplace({key, gid}, U(page.assets.outlines.size()));
                     if (fresh) {
                         charge(budget, shape.size());
-                        double extent = 0;
-                        for (S q = shape; !q.empty();) {
-                            double x = 0;
-                            auto r = ::cpv::read_number(q.data(), q.data() + q.size(), x);
-                            if (r.ec != std::errc()) {
-                                q.remove_prefix(1);
-                                continue;
-                            }
-                            extent = std::max(extent, std::abs(x));
-                            q.remove_prefix(r.ptr - q.data());
-                        }
-                        page.assets.outlines.push_back({shape, extent + 1});
+                        page.outline(shape);
                     }
+                    page.includeGlyph(run,it->second,m);
                     marks += "<path data-outline=\"" + std::to_string(it->second) + "\" fill=\"" + st.fill +
                              "\" opacity=\"" + fmt(st.ca) + "\"" + m.svg() + "/>";
                 }
@@ -792,7 +827,7 @@ struct Paint {
                     (width * st.font + st.charSpace + (unit.space ? st.wordSpace : 0)) * st.textScale;
             }
             if (!marks.empty() && st.mode!=3 && st.mode!=7)
-                page.add(std::move(marks));
+                page.addText(std::move(marks),run);
             st.text = st.text * Matrix{1, 0, 0, 1, advance, 0};
             return true;
         };
@@ -846,7 +881,7 @@ struct Paint {
         auto params = file->get(fieldOf(dict,"/DecodeParms"));
         if (params.starts_with('[')) {
             auto list = array(params);
-            params = file->get(value(list));
+            for (S next=value(list);!next.empty();next=value(list)) params=file->get(next);
         }
         if (params.empty() || params == "null") return true;
         auto field = [&](S key, U fallback) {
@@ -945,7 +980,25 @@ struct Paint {
                 st.m = st.m * matrix(array(m));
             auto child = file->get(fieldOf(obj.dict, "/Resources"));
             auto decoded = File::data(obj, budget);
+            U close=0;
+            if(page.detailed){
+                auto box=values(array(file->get(fieldOf(obj.dict,"/BBox"))));
+                if(box.size()==4 && box[0]<box[2] && box[1]<box[3]){
+                    Str path="M"+fmt(box[0])+" "+fmt(box[1])+"H"+fmt(box[2])+"V"+fmt(box[3])+"H"+fmt(box[0])+"Z";
+                    page.add(page.clip(path,st.m,false));
+                    ++close;
+                }
+                auto attributes=file->get(fieldOf(obj.dict,"/Group"));
+                if(fieldOf(attributes,"/S")=="/Transparency" && fieldOf(attributes,"/I")=="true" && st.ca!=1){
+                    // Composite the isolated group once. Applying the
+                    // parent's alpha to each mark darkens overlaps.
+                    page.add("<g opacity=\""+fmt(st.ca)+"\">");
+                    st.ca=st.CA=1;
+                    ++close;
+                }
+            }
             paint(view(decoded), child.empty() ? res : child, st, depth + 1);
+            for(U j=0;j<close;++j)page.add("</g>");
         } else if (type == "/Image") {
             auto w = integer(file->get(fieldOf(obj.dict, "/Width"))), h = integer(file->get(fieldOf(obj.dict, "/Height")));
             dimensions(w, h);
@@ -1024,7 +1077,8 @@ struct Paint {
                     bits = 1;
                 if (!bits || bits>16 || (bits&(bits-1)))
                     return;
-                if (bits == 1 && (stencil || filter=="/CCITTFaxDecode")) {
+                bool fax=filter.find("/CCITTFaxDecode")!=S::npos || filter.find("/CCF")!=S::npos;
+                if (bits == 1 && (stencil || fax)) {
                     if (!stencil && cs != "/DeviceGray")
                         return;
                     auto placement = st.m * Matrix{1, 0, 0, -1, 0, 1};
@@ -1035,16 +1089,24 @@ struct Paint {
                     auto params = file->get(fieldOf(obj.dict, "/DecodeParms"));
                     if (params.starts_with('[')) {
                         S list=array(params);
-                        params=file->get(value(list));
+                        for (S next=value(list);!next.empty();next=value(list)) params=file->get(next);
                     }
-                    bool fax = filter == "/CCITTFaxDecode";
-                    if (fax && num(fieldOf(params, "/K")) >= 0)
-                        return;
+                    auto k=num(fieldOf(params,"/K"));
                     bool reverse = fieldOf(params, "/BlackIs1") == "true";
                     auto decode = values(array(fieldOf(obj.dict, "/Decode")));
                     if (decode.size() == 2 && decode[0] > decode[1])
                         reverse = !reverse;
-                    auto pix = fax ? decode_tiff_fax(obj.plain(buffer), w, h, 4, 0, 1, true) : File::data(obj, budget);
+                    Bytes pix;
+                    if(fax){
+                        auto input=payload();
+                        charge(budget,input.size());
+                        pix=k<0?decode_tiff_fax(input,w,h,4,0,1,true):
+                            decode_pdf_t4(input,w,h,k>0,fieldOf(params,"/EndOfLine")=="true",
+                                          fieldOf(params,"/EncodedByteAlign")=="true");
+                    }else{
+                        pix=File::data(obj,budget);
+                        if(!samples(pix,obj.dict,w,h,1,bits))return;
+                    }
                     size_t stride = (w + 7) / 8;
                     check(pix.size() >= stride * h);
                     charge(budget, size_t(w) * h);
@@ -1067,9 +1129,8 @@ struct Paint {
                     page.placeImage(id, placement, st.ca, stencil ? S(st.fill) : S{});
                     return;
                 }
-                // Only expand byte predictors for the qualified Flate
-                // filters. Keep other optional image objects isolated.
-                if (!fieldOf(obj.dict,"/DecodeParms").empty() && filter!="/FlateDecode" && filter!="/Fl")
+                if (!fieldOf(obj.dict,"/DecodeParms").empty() && filter.find("/Fl")==S::npos &&
+                    filter.find("/LZW")==S::npos)
                     return;
                 auto components = [&](S space) {
                     auto def = array(space);
@@ -1146,23 +1207,8 @@ struct Paint {
                     if (!channels || bits>8)
                         return;
                     check(palette.size() >= (last + 1) * channels);
-                    Bytes pix;
-                    auto codec = filter.starts_with('[') ? array(filter) : filter;
-                    auto name = token(codec);
-                    if ((name == "/LZWDecode" || name == "/LZW") && token(codec).empty() &&
-                        fieldOf(obj.dict, "/DecodeParms").empty()) {
-                        // Indexed 8-bit PDF streams use the same MSB-first,
-                        // early-change dictionary as TIFF. Require exact output.
-                        Bytes plain;
-                        charge(budget, obj.stream.size());
-                        charge(budget, size_t(w) * h);
-                        auto input = obj.plain(plain);
-                        check(!input.empty() && input.front() == 128);
-                        pix = decode_tiff_lzw(input, ((size_t(w)*bits+7)/8)*h);
-                    } else {
-                        pix = File::data(obj, budget);
-                        if (!samples(pix,obj.dict,w,h,1,bits)) return;
-                    }
+                    auto pix=File::data(obj,budget);
+                    if (!samples(pix,obj.dict,w,h,1,bits)) return;
                     if (bits<8) {
                         size_t stride=(size_t(w)*bits+7)/8;
                         check(pix.size()==stride*h);
@@ -1244,7 +1290,19 @@ struct Paint {
                     bits && bits<=16 && !(bits&(bits-1)) &&
                     (soft?fieldOf(o.dict,"/ColorSpace")=="/DeviceGray":fieldOf(o.dict,"/ImageMask")=="true")) {
                     try {
-                        auto alpha=File::data(o,budget);
+                        Bytes alpha;
+                        auto maskFilter=fieldOf(o.dict,"/Filter");
+                        if(soft && bits==8 && (maskFilter=="/DCTDecode"||maskFilter=="/DCT")){
+                            Bytes temp;
+                            auto jpeg=o.plain(temp);
+                            auto size=rasterSize(jpeg);
+                            check(size.first==mw && size.second==mh);
+                            charge(budget,jpeg.size());
+                            charge(budget,size_t(mw)*mh);
+                            auto plane=raster(jpeg,0);
+                            alpha.resize(size_t(mw)*mh);
+                            for(size_t j=0;j<alpha.size();++j)alpha[j]=plane.pixels[4*j];
+                        }else alpha=File::data(o,budget);
                         auto decode=values(array(fieldOf(o.dict,"/Decode")));
                         auto matte=values(array(fieldOf(o.dict,"/Matte")));
                         bool reverse=(decode.size()==2 && decode[0]>decode[1])!=(!soft);
@@ -1265,7 +1323,9 @@ struct Paint {
                                     a=U(std::lerp(std::lerp(double(at(i,j)),double(at(ix,j)),u-i),
                                                   std::lerp(double(at(i,jy)),double(at(ix,jy)),u-i),v-j)+.5);
                                 } else a=at(mw==im.width?x:U((2ull*x+1)*mw/(2*im.width)),row);
-                                if (reverse) a=255-a;
+                                if(soft && decode.size()==2)
+                                    a=U(255*std::clamp(std::lerp(decode[0],decode[1],a/255.),0.,1.)+.5);
+                                else if(reverse)a=255-a;
                                 dst[3]=uint8_t(a);
                                 if (a && a<255 && (matte.size()==3 || matte.size()==1)) for (U k=0;k<3;++k) {
                                     double v=matte[matte.size()==1?0:2-k]*255;

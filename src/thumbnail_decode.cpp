@@ -553,6 +553,24 @@ bool large_heif(const HeifTyped& h,std::uint32_t id,const ThumbnailLimits& limit
     }
     return true;
 }
+struct PreviewWorkers {
+    ThumbnailPermit spare;
+    unsigned count=1;
+#if defined(__APPLE__) && defined(CPV_ARM64)
+    ThumbnailPermit second;
+#endif
+    PreviewWorkers(ThumbnailAdmission* host,bool large){
+        if(host && large)spare=host->try_acquire_spare();
+        if(host && !spare)return;
+        count=2;
+#if defined(__APPLE__) && defined(CPV_ARM64)
+        // Quick Look's calling thread does not occupy a COM slot. Borrow
+        // up to two idle helper slots, subject to the global CPU lane cap.
+        if(host)second=host->try_acquire_spare();
+        if(!host || second)count=3;
+#endif
+    }
+};
 Image reduced_heif(View bytes,const HeifTyped& h,std::uint32_t id,unsigned workers){
     auto convert=[&](const HeifDirectProperties& p,const HevcVisiblePicture& pic,HevcColorConfig color){
         color.display=true;
@@ -897,9 +915,8 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         cancellation.check();
         if(container.av1_brand){
             info.format="AVIF";
-            ThumbnailPermit spare;
-            if(host&&bytes.size()>=128*1024)spare=host->try_acquire_spare();
-            auto result=decode_avif_thumbnail(bytes,edge,limits,cancellation,(!host||spare)?2u:1u);
+            PreviewWorkers slots(host,bytes.size()>=128*1024);
+            auto result=decode_avif_thumbnail(bytes,edge,limits,cancellation,slots.count);
             info.source_width=result.source_width;info.source_height=result.source_height;
             info.admitted_work_pixels=result.admitted_work_pixels;
             if(result.embedded)info.path="avif-thumbnail-item";
@@ -917,11 +934,8 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             const bool reduce=large_heif(typed,selected,limits,bytes);
             bmff_budget(typed,selected,limits,info,reduce);
             if(selected!=typed.graph.items.primary_id)info.path="heif-thumbnail-item";
-            // The COM caller already owns a slot. Use a second one only
-            // if immediately available, respecting the FIFO and host limit.
-            ThumbnailPermit spare;
-            if(host&&info.admitted_work_pixels>=512*1024)spare=host->try_acquire_spare();
-            const auto workers=(!host||spare)?2u:1u;
+            PreviewWorkers slots(host,info.admitted_work_pixels>=512*1024);
+            const auto workers=slots.count;
             if(reduce){
                 info.path="heif-box-4";
                 image=reduced_heif(bytes,typed,selected,workers);

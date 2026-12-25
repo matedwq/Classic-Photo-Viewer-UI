@@ -408,7 +408,7 @@ static Image render(const Layer &l, U edge) {
         return im;
     }
     size_t work = 96u << 20;
-    Symbol target{int(l.w), int(l.h), Bytes(size_t(l.w) * l.h)};
+    Symbol target{int(l.w), int(l.h), {}};
     std::vector<Symbol> lib;
     Palette palette;
     if (!l.dict.empty() && !l.mask.empty() && JB2(l.mask).number(0, 0, 11) == 9) {
@@ -419,11 +419,37 @@ static Image render(const Layer &l, U edge) {
         auto b = l.fax;
         check(view(b).starts_with("MMR") && be(b, 4, 2) == l.w && be(b, 6, 2) == l.h && b[3] <= 1);
         auto bits = decode_tiff_fax(b.subspan(8), l.w, l.h, 4, 0, 1);
+        if(l.color.empty() && l.jpeg.empty() && l.ink.empty() && l.front.empty()){
+            // Render bilevel scans directly from packed bits. One byte per
+            // source pixel for an intermediate JB2 mask is unnecessary.
+            const U stride=(l.w+7)/8;
+            const U scale=edge?std::max(1u,std::max(l.w,l.h)/edge):1;
+            const U w=(l.w+scale-1)/scale,h=(l.h+scale-1)/scale;
+            Image im{w,h,Bytes(size_t(w)*h*4,255)};
+            raw::rows(h,w,[&](U first,U end){
+                for(U y=first;y<end;++y){
+                    auto dst=im.pixels.data()+size_t(y)*w*4;
+                    for(U x=0;x<w;++x,dst+=4){
+                        U left=x*scale,right=std::min(l.w,left+scale),bottom=std::min(l.h,(y+1)*scale);
+                        U sum=0,area=(bottom-y*scale)*(right-left);
+                        for(U j=y*scale;j<bottom;++j){
+                            auto row=bits.data()+size_t(j)*stride;
+                            for(U i=left;i<right;++i)sum+=(row[i/8]>>(7-i%8))&1;
+                        }
+                        auto white=b[3]?sum:area-sum;
+                        dst[0]=dst[1]=dst[2]=uint8_t((uint64_t(white)*255+area/2)/area);
+                    }
+                }
+            });
+            return im;
+        }
+        target.mask.resize(size_t(l.w)*l.h);
         for (U j = 0; j < l.h; j++)
             for (U x = 0; x < l.w; x++)
                 target.mask[size_t(l.h - 1 - j) * l.w + x] =
                     uint8_t(((bits[size_t(j) * ((l.w + 7) / 8) + x / 8] >> (7 - x % 8)) & 1) ^ b[3]);
     } else {
+        target.mask.resize(size_t(l.w)*l.h);
         JB2 decoder(l.mask);
         decoder.palette.load(l.palette);
         decoder.decode(target, lib, work);
@@ -563,6 +589,7 @@ static Scene djvu(B b) {
         // Bundled DIRM v1 offsets are absolute. Resolve INCL by component
         // name even when several shared dictionaries occur out of order.
         Bytes table;
+        std::vector<B> ordered;
         if (directory.size()>=3 && directory[0]==0x81) try {
             U n=be(directory,1,2);
             check(n && n<=16384 && directory.size()>3+4*n);
@@ -584,6 +611,18 @@ static Scene djvu(B b) {
                 if (flags&128) field();
                 if (flags&64) field();
                 auto it=offsets.find(be(directory,3+4*i));
+                // Type 1 is a logical page. DIRM order need not match the
+                // physical order of FORM chunks. Leave holes numbered.
+                if((flags&63)==1){
+                    check(ordered.size()<4096);
+                    if(it==offsets.end()||it->second.size()<4||view(it->second.first(4))!="DJVU"){
+                        ordered.emplace_back();
+                    }else{
+                        ordered.push_back(it->second);
+                        offsets.erase(it);
+                    }
+                    continue;
+                }
                 if (it==offsets.end() || it->second.size()<4 || view(it->second.first(4))!="DJVI") continue;
                 auto page=it->second.subspan(4);
                 offsets.erase(it);
@@ -591,8 +630,18 @@ static Scene djvu(B b) {
             }
         } catch (const std::runtime_error &) {
             dictionaries.clear();
+            ordered.clear();
         }
-        for (B page:forms) {
+        // An incomplete index cannot supersede intact physical pages.
+        auto count=std::count_if(forms.begin(),forms.end(),[](B f){return view(f).starts_with("DJVU");});
+        if(count && count==std::count_if(ordered.begin(),ordered.end(),[](B f){return !f.empty();})){
+            for(auto page:ordered){
+                if(page.empty()){list.emplace_back();continue;}
+                try{add(page);}
+                catch(const std::runtime_error&){list.emplace_back();}
+            }
+        }
+        if(list.empty())for (B page:forms) {
             if (page.size()<4) continue;
             auto id=view(page.first(4));
             if (id=="DJVI") {
@@ -611,8 +660,10 @@ static Scene djvu(B b) {
     else if (form == "DJVU" || form == "PM44" || form == "BM44")
         add(data);
     check(!list.empty());
-    Scene s{{"DjVu", list.front().w, list.front().h}};
-    if (list.front().turns & 1)
+    auto first=std::find_if(list.begin(),list.end(),[](const Layer& l){return l.w && l.h;});
+    check(first!=list.end());
+    Scene s{{"DjVu", first->w, first->h}};
+    if (first->turns & 1)
         std::swap(s.info.width, s.info.height);
     s.pages = U(list.size());
     s.preview = true;

@@ -267,6 +267,39 @@ struct Page {
             (even?"evenodd":"nonzero")+"\""+m.svg()+"/></clipPath></defs>");
         return "<g clip-path=\"url(#"+name+")\">";
     }
+    void outline(const Str& shape) {
+        double extent = 0;
+        for (S q = shape; !q.empty();) {
+            double x = 0;
+            auto r = ::cpv::read_number(q.data(), q.data() + q.size(), x);
+            if (r.ec != std::errc()) {
+                q.remove_prefix(1);
+                continue;
+            }
+            extent = std::max(extent, std::abs(x));
+            q.remove_prefix(r.ptr - q.data());
+        }
+        assets.outlines.push_back({shape, extent + 1});
+    }
+    std::vector<SvgPage::TextRun> text;
+    void includeGlyph(SvgPage::TextRun& run,U id,Matrix m) const {
+        double extent=assets.outlines.at(id).extent;
+        // Include the rounding error of matrix serialization (9 digits).
+        double dx=extent*(std::abs(m.a)+std::abs(m.c));
+        double dy=extent*(std::abs(m.b)+std::abs(m.d));
+        dx+=1e-7*(1+dx+std::abs(m.e));
+        dy+=1e-7*(1+dy+std::abs(m.f));
+        run.left=std::min(run.left,m.e-dx);
+        run.top=std::min(run.top,m.f-dy);
+        run.right=std::max(run.right,m.e+dx);
+        run.bottom=std::max(run.bottom,m.f+dy);
+    }
+    void addText(Str tag,SvgPage::TextRun run){
+        run.begin=xml.size();
+        add(std::move(tag));
+        run.end=xml.size();
+        text.push_back(run);
+    }
     U storeImage(Image im) {
         U id = U(assets.decoded.size());
         assets.bytes += im.pixels.size();
@@ -286,7 +319,7 @@ struct Page {
     std::shared_ptr<SvgPage> finish() {
         check(painted);
         xml += "</svg>";
-        return std::make_shared<SvgPage>(SvgPage{std::move(xml),std::move(assets)});
+        return std::make_shared<SvgPage>(SvgPage{std::move(xml),std::move(assets),std::move(text),w,h});
     }
 };
 // A bounded fallback retains the previous basic preview on pages where

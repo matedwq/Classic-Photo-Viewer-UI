@@ -332,6 +332,35 @@ void two(Bits& b,std::span<std::uint8_t> row,unsigned width,const std::vector<un
     }
 }
 }
+// Some PDF writers leave the little-endian TIFF directory immediately
+// after the single G4 strip. Accept only a matching, complete directory.
+static bool strip_directory(std::span<const std::uint8_t> data,unsigned w,unsigned h,std::size_t bytes){
+    if(bytes>=data.size())return false;
+    auto dir=data.subspan(bytes);
+    if(dir.size()<6)return false;
+    auto get=[&](std::size_t offset,unsigned n=2){
+        unsigned v=0;
+        for(unsigned k=0;k<n;++k)v|=unsigned(dir[offset+k])<<(8*k);
+        return v;
+    };
+    const unsigned count=get(0);
+    if(count>64||dir.size()!=6+12*count||get(dir.size()-4,4))return false;
+    unsigned seen=0;
+    for(unsigned i=0;i<count;++i){
+        const auto p=2+12*i;
+        unsigned type=get(p+2);
+        if((type!=3&&type!=4)||get(p+4,4)!=1)return false;
+        auto value=get(p+8,type==3?2:4);
+        switch(get(p)){
+            case 256:if(value!=w)return false;seen|=1;break;
+            case 257:if(value!=h)return false;seen|=2;break;
+            case 259:if(value!=4)return false;seen|=4;break;
+            case 273:if(value!=8)return false;seen|=8;break;
+            case 279:if(value!=bytes)return false;seen|=16;break;
+        }
+    }
+    return seen==31;
+}
 std::vector<std::uint8_t> decode_tiff_fax(std::span<const std::uint8_t> data,
     unsigned width,unsigned rows,unsigned compression,unsigned options,unsigned fill,bool pdf){
     if(data.empty()||data.size()>256u*1024u*1024u||!width||width>262144||!rows||
@@ -368,7 +397,11 @@ std::vector<std::uint8_t> decode_tiff_fax(std::span<const std::uint8_t> data,
         }
         // Some PDF producers word-align Group 4 data after EOFB.
         const unsigned pad=pdf&&compression==4?(data.size()%4==0?31u:data.size()%2==0?15u:7u):7u;
-        if(!b.padding(pad))bad();
+        if(!b.padding(pad)){
+            if(!pdf||compression!=4)bad();
+            while(b.pos%8)if(b.bit())bad();
+            if(!strip_directory(data,width,rows,b.pos/8))bad();
+        }
     }
     return result;
 }
@@ -415,5 +448,54 @@ std::vector<std::uint8_t> read_g3(std::span<const std::uint8_t> data,unsigned& w
     }
     if(!rows||rtc<4||rtc>7)bad();
     return result;
+}
+}
+
+
+// T.4 in a PDF can omit the end-of-line sync words and can independently
+// byte-align the rows. A K-positive mixed stream carries a row mode bit.
+namespace cpv {
+std::vector<std::uint8_t> decode_pdf_t4(std::span<const std::uint8_t> data,unsigned width,unsigned rows,
+                                        bool mixed,bool eol,bool aligned){
+    if(!width||width>65535||!rows||std::uint64_t(width)*rows>32u*1024u*1024u||
+       data.empty()||data.size()>64u*1024u*1024u)bad();
+    const unsigned stride=(width+7)/8;
+    std::vector<std::uint8_t> output(std::size_t(stride)*rows);
+    std::vector<unsigned> reference;
+    Bits bits{data,false};
+    auto sync=[&](){
+        auto copy=bits;
+        for(unsigned zeros=0;copy.remaining()&&zeros<=18;++zeros){
+            if(copy.bit()){
+                if(zeros<11)return false;
+                bits=copy;
+                return true;
+            }
+        }
+        return false;
+    };
+    for(unsigned y=0;y<rows;++y){
+        if(!sync()&&eol)bad();
+        auto row=std::span(output).subspan(std::size_t(y)*stride,stride);
+        if(!mixed||bits.bit())one(bits,row,width);
+        else{
+            if(!y)bad();
+            two(bits,row,width,reference);
+        }
+        if(aligned)bits.align();
+        if(mixed){
+            reference.clear();
+            bool previous=false;
+            for(unsigned x=0;x<width;++x){
+                bool black=(row[x/8]&(128u>>(x%8)))!=0;
+                if(black!=previous){reference.push_back(x);previous=black;}
+            }
+        }
+    }
+    if(!bits.padding()){
+        for(unsigned i=0;i<6;++i)if(!sync()||(mixed&&!bits.bit()))bad();
+        if(!bits.padding())bad();
+    }
+    return output;
 }
 }

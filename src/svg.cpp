@@ -2836,7 +2836,30 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
 }
 Image SvgPage::draw(unsigned edge,const SvgViewport* region){
     Image result;
-    read_svg({reinterpret_cast<const Byte*>(markup.data()),markup.size()},&result,edge,0,nullptr,&assets,region);
+    std::string filtered;
+    std::string_view source=markup;
+    if(region && assets.document && originalWidth && originalHeight && !text.empty()){
+        // Document pages use xMidYMid meet. Preserve group boundaries,
+        // image commands and clipping. Omit offscreen text before parsing.
+        double scale=std::min(double(region->pageWidth)/originalWidth,double(region->pageHeight)/originalHeight);
+        double x=(region->pageWidth-originalWidth*scale)*.5-region->x;
+        double y=(region->pageHeight-originalHeight*scale)*.5-region->y;
+        std::size_t start=0;
+        for(const auto& run:text){
+            if(region->stop.stop_requested())throw std::runtime_error("Cancelled");
+            if(x+run.right*scale < -1 || x+run.left*scale > region->width+1. ||
+               y+run.bottom*scale < -1 || y+run.top*scale > region->height+1.){
+                need(run.begin>=start&&run.end<=markup.size()&&run.begin<run.end);
+                filtered.append(markup,start,run.begin-start);
+                start=run.end;
+            }
+        }
+        if(start){
+            filtered.append(markup,start);
+            source=filtered;
+        }
+    }
+    read_svg({reinterpret_cast<const Byte*>(source.data()),source.size()},&result,edge,0,nullptr,&assets,region);
     return result;
 }
 bool SvgPlayback::advance(){

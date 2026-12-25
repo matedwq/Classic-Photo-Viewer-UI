@@ -15,7 +15,7 @@ jobs:
           git init --object-format=sha256 .
           git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
-      - name: Build identical versions on another arm64 runner
+      - name: Build both versions on the same arm64 runner
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
