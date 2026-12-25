@@ -91,7 +91,38 @@ public:
             std::vector<Cell> cells;
             if(i)cells.resize(out.width);
             else cells.swap(sums);
-            for(auto j=first;j<last;++j)
+            auto j=first;
+#ifdef CPV_ARM64
+            if constexpr(!Alpha){
+                // Adjacent bands may share an input row, never an output
+                // row. Keep the streaming integrator for incomplete boxes.
+                if(!decode_policy.scalar && width<=16384 && Wide(width)*height<=16777216 &&
+                   width>=4*out.width && height>=4*out.height && height<=256*out.height){
+                    if(!i && Wide(y)*out.height>Wide(target)*height){
+                        const auto start=target;
+                        while(j<last && target==start){
+                            integrate<Step,false>(bytes.subspan((j-y)*stride,used),j,target,cells,flags[i]);
+                            ++j;
+                        }
+                        // If the first box straddled a row it already holds
+                        // the tail for the next one. The vertical pass reads
+                        // that row directly, so discard the saved tail only
+                        // when replacing a complete destination row.
+                    }
+                    const unsigned stop=end-(i+1==bands && (y+count)*out.height%height ? 1u : 0u);
+                    if(target<stop){
+                        std::vector<unsigned> scratch;
+                        for(;target<stop;++target){
+                            auto a=target*height/out.height,b=((target+1)*height-1)/out.height;
+                            vertical<Step>(bytes.data()+(a-y)*stride,stride,a,b,target,scratch);
+                        }
+                        std::fill(cells.begin(),cells.end(),Cell{});
+                        j=target==end?last:target*height/out.height;
+                    }
+                }
+            }
+#endif
+            for(;j<last;++j)
                 integrate<Step,Alpha>(bytes.subspan((j-y)*stride,used),j,target,cells,flags[i]);
             if(i+1==bands)pending.swap(cells);
         });
@@ -101,6 +132,36 @@ public:
         dy=next;
     }
 private:
+#ifdef CPV_ARM64
+    // A complete destination row can be reduced vertically first. The NEON
+    // pass uses regular loads, even for fractional box boundaries. Retain
+    // the exact integer numerator until both directions have been integrated.
+    template<unsigned Step>
+    void vertical(const std::uint8_t* rows,std::size_t stride,unsigned first,unsigned last,
+                  unsigned target,std::vector<unsigned>& scratch){
+        const unsigned top=(first+1)*out.height-target*height;
+        const unsigned bottom=(target+1)*height-last*out.height;
+        scratch.resize(width*4);
+        pixel_ops::vertical_sums<Step>(rows,stride,width,last-first,top,bottom,out.height,scratch.data());
+        auto dst=out.pixels.data()+4*std::size_t(flip?out.height-1-target:target)*out.width;
+        for(const auto& c:columns){
+            const auto* p=scratch.data()+4*c.first;
+            auto a=vld1q_u32(p),b=vld1q_u32(scratch.data()+4*c.last);
+            auto interior=vdupq_n_u32(0);
+            for(unsigned x=c.first+1;x<c.last;++x)
+                interior=vaddq_u32(interior,vld1q_u32(scratch.data()+4*x));
+            auto finish=[&](uint32x2_t l,uint32x2_t r,uint32x2_t mid){
+                auto pair=vmlal_n_u32(vmull_n_u32(l,c.left),r,c.right);
+                return vmlal_n_u32(pair,mid,out.width);
+            };
+            auto lo=finish(vget_low_u32(a),vget_low_u32(b),vget_low_u32(interior));
+            auto hi=finish(vget_high_u32(a),vget_high_u32(b),vget_high_u32(interior));
+            dst[0]=opaque(vgetq_lane_u64(lo,0));dst[1]=opaque(vgetq_lane_u64(lo,1));
+            dst[2]=opaque(vgetq_lane_u64(hi,0));dst[3]=255;
+            dst+=4;
+        }
+    }
+#endif
     template<unsigned Step,bool Alpha>
     void integrate(std::span<const std::uint8_t> bytes,unsigned source,unsigned& target,
                    std::vector<Cell>& cells,bool& transparent){
@@ -125,7 +186,7 @@ private:
             // Quick Look sizes. Accumulate all four channels in parallel,
             // including the partial edges. Never load beyond a row.
             if constexpr(Step==4){
-                if(col.last-col.first<9&&!decode_policy.scalar){
+                if((Alpha||col.last-col.first<9)&&!decode_policy.scalar){
                     auto v=pixel_ops::weighted_span<Alpha>(bytes.data(),col.first,col.last,
                                                             col.left,col.right,out.width);
                     auto& acc=cells[i];
