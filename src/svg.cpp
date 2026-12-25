@@ -673,11 +673,20 @@ struct Geometry {
 };
 // Four subrows and four horizontal samples per output pixel. Intersections
 // are accumulated as spans so a thumbnail never needs a large source canvas.
+// Device-space bounds of pixels written into an isolated layer.
+struct Painted {
+    unsigned x0=~0u,y0=~0u,x1=0,y1=0;
+    void include(unsigned l,unsigned t,unsigned r,unsigned b){
+        x0=std::min(x0,l);y0=std::min(y0,t);
+        x1=std::max(x1,r);y1=std::max(y1,b);
+    }
+};
 struct Canvas {
     Image &im;
     std::map<S,Gradient> gradients;
     double viewWidth{},viewHeight{};
     std::uint64_t remaining = 160000000;
+    Painted painted{};
     void charge(std::uint64_t n) {
         need(n <= remaining);
         remaining -= n;
@@ -735,6 +744,7 @@ struct Canvas {
         int y0 = int(std::floor(std::max(0., top))), y1 = int(std::ceil(std::min(double(im.height), bottom)));
         if (y0 >= y1 || x0 >= x1)
             return;
+        if(!mask)painted.include(x0,y0,x1,y1);
         charge(std::uint64_t(y1 - y0) * (edges.size() * 4 + x1 - x0));
         // Page backgrounds and solid rectangular masks often cover the
         // entire tile. Only take the fast path for full subpixel coverage.
@@ -1037,15 +1047,34 @@ struct Region {
             }
     }
 };
-void composite(Surface &dst,const Surface &src) {
-    for(size_t i=0;i<src.size();i+=4){
+void composite(std::span<Byte> dst,std::span<const Byte> src,double opacity=1.) {
+    // A layer often occupies only a fraction of the viewport. Fold its
+    // opacity into source-over so empty spans never need a second write.
+    const auto blend=[&](size_t i){
         unsigned a=src[i+3];
-        if(!a)continue;
+        if(!a)return;
+        if(opacity!=1.){
+            a=Byte(a*opacity+.5);
+            if(!a)return;
+        }
+        if(a==255 || dst[i+3]==0){
+            std::copy_n(src.data()+i,3,dst.data()+i);
+            dst[i+3]=Byte(a);
+            return;
+        }
         const unsigned t=dst[i+3]*(255-a),sum=a*255+t;
         for(unsigned k=0;k<3;++k)
             dst[i+k]=Byte((src[i+k]*a*255+dst[i+k]*t+sum/2)/sum);
         dst[i+3]=Byte((sum+127)/255);
+    };
+    size_t i=0;
+    for(;i+32<=src.size();i+=32){
+        std::uint64_t words[4];
+        std::memcpy(words,src.data()+i,sizeof words);
+        if(words[0]|words[1]|words[2]|words[3])
+            for(size_t k=i;k<i+32;k+=4)blend(k);
     }
+    for(;i<src.size();i+=4)blend(i);
 }
 S local_effect(Canvas &canvas,const Definitions &defs,S ref,S tag,Attributes &a){
     need(take(ref,"url(") && ref.ends_with(")"));
@@ -1179,10 +1208,11 @@ void markers(Canvas& canvas,const Definitions& defs,const Geometry& g,const Styl
     }
 }
 
-void blur_axis(Surface &pixels, unsigned w,unsigned h,bool vertical,double sigma){
+void blur_axis(Surface &pixels,unsigned w,Region area,bool vertical,double sigma){
     if(sigma<.01)return;
     need(sigma<=4096);
-    const unsigned stride=vertical?w:1, count=vertical?h:w, lanes=vertical?w:h;
+    const unsigned stride=vertical?w:1, count=vertical?area.h:area.w, lanes=vertical?area.w:area.h;
+    auto first=pixels.data()+4*(size_t(area.y)*w+area.x);
     std::vector<Byte> line(4*count);
     // Three separable box passes, choosing the two nearest odd widths
     // to match the requested Gaussian variance.
@@ -1192,7 +1222,7 @@ void blur_axis(Surface &pixels, unsigned w,unsigned h,bool vertical,double sigma
         const int radius=r+(pass<larger);
         if(!radius)continue;
         for(unsigned lane=0;lane<lanes;++lane){
-            auto p=pixels.data()+4*lane*(vertical?1:w);
+            auto p=first+4*lane*(vertical?1:w);
             int sum[4]{};
             auto add=[&](int pos,int sign){
                 if(unsigned(pos)>=count)return;
@@ -1213,7 +1243,7 @@ void blur_axis(Surface &pixels, unsigned w,unsigned h,bool vertical,double sigma
         }
     }
 }
-void filter_layer(Canvas &canvas,const Definitions &defs,S ref,Matrix m,const Surface& background) {
+void filter_layer(Canvas &canvas,const Definitions &defs,S ref,Matrix m,const Surface& background,bool lottie) {
     Attributes root;
     auto xml=local_effect(canvas,defs,ref,"filter",root);
     Image &im=canvas.im;
@@ -1264,9 +1294,25 @@ void filter_layer(Canvas &canvas,const Definitions &defs,S ref,Matrix m,const Su
             auto deviation=a.get("stdDeviation",shadow?"2":"0");
             double x=number(deviation),y=deviation.empty()?x:number(deviation);
             need(x>=0 && y>=0 && deviation.empty() && a.get("edgeMode","none")=="none");
-            canvas.charge(6*pixels);
-            blur_axis(result,w,h,false,std::hypot(m.a*x,m.c*y));
-            blur_axis(result,w,h,true,std::hypot(m.b*x,m.d*y));
+            const double sx=std::hypot(m.a*x,m.c*y),sy=std::hypot(m.b*x,m.d*y);
+            need(sx<=4096 && sy<=4096);
+            Region area{0,0,int(w),int(h)};
+            if(lottie && count==1 && a.get("in").empty()){
+                // The first local blur reads only the original layer. Each
+                // of its three passes reaches at most ceil(sigma) pixels.
+                // Include that halo before clipping to the canvas.
+                const int dx=3*int(std::ceil(sx)),dy=3*int(std::ceil(sy));
+                area.x=std::max(0,bounds.x-dx);
+                area.y=std::max(0,bounds.y-dy);
+                area.w=std::min(int(w),bounds.x+bounds.w+dx)-area.x;
+                area.h=std::min(int(h),bounds.y+bounds.h+dy)-area.y;
+                if(!bounds.w || !bounds.h)area={};
+            }
+            canvas.charge(6ull*area.w*area.h);
+            if(area.w && area.h){
+                blur_axis(result,w,area,false,sx);
+                blur_axis(result,w,area,true,sy);
+            }
         }
         if(shadow || tag=="feOffset"){
             auto dx=a.value("dx",shadow?2:0), dy=a.value("dy",shadow?2:0);
@@ -1514,6 +1560,7 @@ struct Effect {
     Matrix matrix;
     double opacity{};
     bool alpha{},inverse{};
+    std::optional<Painted> parent;
     Attributes maskRegion;
     Region bounds{};
     std::shared_ptr<const Clip> clip;
@@ -1718,6 +1765,7 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
     auto xEnd=unsigned(std::ceil(std::min(double(out.width),right)));
     auto yEnd=unsigned(std::ceil(std::min(double(out.height),bottom)));
     canvas.charge(std::uint64_t(xEnd-xBegin)*(yEnd-yBegin));
+    canvas.painted.include(xBegin,yBegin,xEnd,yEnd);
     for(unsigned row=yBegin;row<yEnd;++row)
     for(unsigned col=xBegin;col<xEnd;++col){
         double dx=col+.5-m.e,dy=row+.5-m.f;
@@ -2267,6 +2315,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
     Attributes rootSelector;
     S backgroundColor,inlineBackground;
     Gradient* activeGradient=nullptr;
+    Surface spare;
     std::uint64_t layerBytes=0;
     auto close=[&](){
         auto fx=std::move(stack.back().effect);
@@ -2274,7 +2323,31 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         if(!fx)return;
         auto &im=canvas.im;
         const auto bytes=im.pixels.size();
-        if(!fx->filter.empty())filter_layer(canvas,defs,fx->filter,fx->matrix,fx->background);
+        if(fx->parent){
+            // Reuse one zeroed surface across sibling opacity groups. All
+            // drawing, blending and clearing is charged to the frame budget.
+            const auto area=canvas.painted;
+            canvas.painted=*fx->parent;
+            if(area.x0<area.x1 && area.y0<area.y1){
+                const auto rowBytes=size_t(area.x1-area.x0)*4;
+                // One fused BGRA blend and one clear per touched pixel.
+                canvas.charge(2ull*(area.x1-area.x0)*(area.y1-area.y0));
+                canvas.painted.include(area.x0,area.y0,area.x1,area.y1);
+                for(auto y=area.y0;y<area.y1;++y){
+                    const size_t off=(size_t(y)*im.width+area.x0)*4;
+                    auto row=std::span(im.pixels).subspan(off,rowBytes);
+                    composite(std::span(fx->background).subspan(off,rowBytes),row,fx->opacity);
+                    std::fill(row.begin(),row.end(),0);
+                }
+            }
+            spare=std::move(im.pixels);
+            im.pixels=std::move(fx->background);
+            layerBytes-=bytes;
+            return;
+        }
+        // Filters and masks can affect pixels outside their source geometry.
+        canvas.painted.include(0,0,im.width,im.height);
+        if(!fx->filter.empty())filter_layer(canvas,defs,fx->filter,fx->matrix,fx->background,assets && assets->lottie);
         if(!fx->mask.empty()){
             // Run the mask through the same renderer and work limits as
             // the subject. Only local references may enter the stack.
@@ -2302,6 +2375,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 mask.matrix={double(b.w),0,0,double(b.h),double(b.x),double(b.y)};
             }else need(units=="userSpaceOnUse");
             mask.set(attr);
+            if(!spare.empty())Surface{}.swap(spare);
             layerBytes+=bytes;
             fx->subject=std::move(im.pixels);
             im.pixels.assign(bytes,0);
@@ -2323,10 +2397,10 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             im.pixels.swap(fx->subject);
             layerBytes-=bytes;
         }
-        if(fx->opacity!=1 || fx->clip)
+        if(fx->clip)
             for(size_t i=3;i<bytes;i+=4)
-                im.pixels[i]=Byte(im.pixels[i]*fx->opacity*(fx->clip?(*fx->clip)[i/4]/255.:1.)+.5);
-        composite(fx->background,im.pixels);
+                im.pixels[i]=Byte(im.pixels[i]*fx->opacity*((*fx->clip)[i/4]/255.)+.5);
+        composite(fx->background,im.pixels,fx->clip?1.:fx->opacity);
         im.pixels.swap(fx->background);
         layerBytes-=bytes;
     };
@@ -2571,7 +2645,6 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             auto &pixels=canvas.im.pixels;
             layerBytes+=pixels.size();
             need(layerBytes<=192*1024*1024);
-            canvas.charge(pixels.size());
             effect=std::make_unique<Effect>();
             effect->matrix=style.matrix;
             effect->opacity=std::exchange(style.opacity,1.);
@@ -2579,7 +2652,14 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             if(filter!="none")effect->filter=filter;
             if(mask!="none")effect->mask=mask;
             effect->background=std::move(pixels);
-            pixels.assign(effect->background.size(),0);
+            const bool local=assets && assets->lottie && filter=="none" && mask=="none" && !effect->clip;
+            if(local)effect->parent=std::exchange(canvas.painted,Painted{});
+            if(local && spare.size()==effect->background.size())pixels=std::move(spare);
+            else{
+                if(!spare.empty())Surface{}.swap(spare);
+                canvas.charge(effect->background.size());
+                pixels.assign(effect->background.size(),0);
+            }
         }
         if (tag == "use") {
             if (!leaf) {

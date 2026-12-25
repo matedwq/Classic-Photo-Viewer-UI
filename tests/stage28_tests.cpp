@@ -1,4 +1,5 @@
 #include "viewer_playback.hpp"
+#include "svg.hpp"
 #include "image_decode.hpp"
 #include "thumbnail_decode.hpp"
 #include <chrono>
@@ -48,6 +49,30 @@ void tracks(){
         check(decode_thumbnail(data,4).bitmap.width==4,"matte thumbnail");
         check(scene.presentation_ns()==33333333&&scene.advance()&&scene.presentation_ns()==33333333,
               "unrounded Lottie interval");
+    }
+    // Fifty small translucent siblings used to consume 50 full canvases
+    // from the work budget. Overlaps need the original straight-alpha math.
+    std::string small=R"({"w":1024,"h":1024,"ip":0,"op":2,"fr":25,"layers":[)";
+    for(unsigned i=0;i<50;++i){
+        if(i)small+=",";
+        small+=R"({"ty":1,"sw":3,"sh":2,"sc":"#ff0000","ks":{"o":{"k":50},"p":{"k":[)"+
+            std::to_string(i*2)+",0]}}}";
+    }
+    auto siblings=decode_image(bytes(small+"]}"));
+    check(siblings.pixels[3]==128 && siblings.pixels[11]==192 &&
+          siblings.pixels[4*100+3]==128 && siblings.pixels[4*101+3]==0 &&
+          siblings.pixels[4*2048+3]==0,"isolated sparse layer bounds");
+    for(auto sigma:{"0.4","1.8","3.2 1.3","8"}){
+        auto doc=bytes(std::string("<svg width='128' height='96'><filter id='b' filterUnits='userSpaceOnUse'"
+            " x='0' y='0' width='128' height='96'><feGaussianBlur stdDeviation='")+sigma+
+            "'/></filter><g filter='url(#b)'><rect fill='red' x='36' y='29' width='12' height='9'/></g></svg>");
+        SvgAssets local;
+        local.lottie=true;
+        Image cropped,reference;
+        read_svg(doc,&reference,0);
+        read_svg(doc,&cropped,0,0,nullptr,&local);
+        check(reference.pixels==cropped.pixels && cropped.pixels[4*(33*128+40)+3]>0,
+              "local blur and full canvas must agree");
     }
     auto hold=bytes(R"({"w":8,"h":4,"ip":0,"op":4,"fr":30,"layers":[{"ty":1,"ip":0,"op":2,"sw":8,"sh":4,"sc":"#ff0000"},{"ty":1,"ip":2,"op":4,"sw":8,"sh":4,"sc":"#00ff00"}]})");
     ScenePlayback playback(hold);
