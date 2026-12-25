@@ -1576,7 +1576,7 @@ struct Effect {
     Region bounds{};
     std::shared_ptr<const Clip> clip;
 };
-void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned &vertices) {
+void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned &vertices, bool document) {
     need(take(ref, "url(") && ref.ends_with(")"));
     auto input = defs.find(clean(ref.substr(0, ref.size() - 1)));
     canvas.charge(input.size());
@@ -1637,7 +1637,17 @@ void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned
                         int x0 = sample(std::min(a.x,c.x),w), x1 = sample(std::max(a.x,c.x),w);
                         int y0 = sample(std::min(a.y,c.y),h), y1 = sample(std::max(a.y,c.y),h);
                         if (!x0 && !y0 && x1 == int(w*4) && y1 == int(h*4)) return;
-                        if (!style.clip) {
+                        // A PDF form can nest its BBox inside the page's
+                        // current rectangular clip. Intersect in sample
+                        // space, keeping fractional edges and avoiding a
+                        // page-sized mask for each nested rectangle.
+                        if (document && style.clip && style.clip->width==w) {
+                            x0=std::max(x0,style.clip->left);
+                            x1=std::min(x1,style.clip->right);
+                            y0=std::max(y0,style.clip->top);
+                            y1=std::min(y1,style.clip->bottom);
+                        }
+                        if (!style.clip || (document && style.clip->width==w)) {
                             style.clip = std::make_shared<Clip>(Clip{{}, w, x0,y0,x1,y1});
                             return;
                         }
@@ -2679,7 +2689,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         }
         style.set(a);style.nodeId=a.get("id");style.classes=a.get("class");
         if (auto ref = a.get("clip-path", "none"); ref != "none" && !style.hidden)
-            clip(canvas, style, ref, defs, vertices);
+            clip(canvas, style, ref, defs, vertices, assets && assets->document);
         std::unique_ptr<Effect> effect;
         auto filter=a.get("filter","none"), mask=a.get("mask","none");
         if (!style.hidden && (filter != "none" || mask != "none" ||
@@ -2836,7 +2846,30 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
 }
 Image SvgPage::draw(unsigned edge,const SvgViewport* region){
     Image result;
-    read_svg({reinterpret_cast<const Byte*>(markup.data()),markup.size()},&result,edge,0,nullptr,&assets,region);
+    std::string filtered;
+    std::string_view source=markup;
+    if(region && assets.document && originalWidth && originalHeight && !text.empty()){
+        // Document pages use xMidYMid meet. Preserve group boundaries,
+        // image commands and clipping. Omit offscreen text before parsing.
+        double scale=std::min(double(region->pageWidth)/originalWidth,double(region->pageHeight)/originalHeight);
+        double x=(region->pageWidth-originalWidth*scale)*.5-region->x;
+        double y=(region->pageHeight-originalHeight*scale)*.5-region->y;
+        std::size_t start=0;
+        for(const auto& run:text){
+            if(region->stop.stop_requested())throw std::runtime_error("Cancelled");
+            if(x+run.right*scale < -1 || x+run.left*scale > region->width+1. ||
+               y+run.bottom*scale < -1 || y+run.top*scale > region->height+1.){
+                need(run.begin>=start&&run.end<=markup.size()&&run.begin<run.end);
+                filtered.append(markup,start,run.begin-start);
+                start=run.end;
+            }
+        }
+        if(start){
+            filtered.append(markup,start);
+            source=filtered;
+        }
+    }
+    read_svg({reinterpret_cast<const Byte*>(source.data()),source.size()},&result,edge,0,nullptr,&assets,region);
     return result;
 }
 bool SvgPlayback::advance(){

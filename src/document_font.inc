@@ -6,12 +6,19 @@ struct OutlineFont {
     U em{}, glyphs{}, metrics{}, stride{};
     std::map<U, Str> outlines;
     size_t remaining = 200000;
-    explicit OutlineFont(Bytes data) : file(std::move(data)) {
-        U count = be(file, 4, 2);
+    explicit OutlineFont(Bytes data,U face=0) : file(std::move(data)) {
+        U start=0;
+        if(view(file).starts_with("ttcf")){
+            U faces=be(file,8);
+            check(faces<=1024 && face<faces);
+            start=be(file,12+face*4);
+            check(start<=file.size());
+        }else check(face==0);
+        U count = be(file, start+4, 2);
         check(count && count <= 256);
         auto table = [&](S name) -> B {
             for (U i = 0; i < count; ++i) {
-                U p = 12 + 16 * i;
+                U p = start + 12 + 16 * i;
                 if (view(slice(file, p, 4)) == name)
                     return slice(file, be(file, p + 8), be(file, p + 12));
             }
@@ -43,7 +50,7 @@ struct OutlineFont {
                     cmap = slice(cm, off, be(cm, size_t(off) + 2, 2));
                 continue;
             }
-            if (fmt != 4 && fmt != 12 && fmt != 13)
+            if (fmt != 4 && fmt != 10 && fmt != 12 && fmt != 13)
                 continue;
             cmap = slice(cm, off, be(cm, size_t(off) + (fmt == 4 ? 2 : 4), fmt == 4 ? 2 : 4));
             if (fmt == 12)
@@ -59,6 +66,10 @@ struct OutlineFont {
         if (format == 6) {
             U start = be(cmap, 6, 2), n = be(cmap, 8, 2);
             return ch >= start && ch - start < n ? be(cmap, 10 + 2 * (ch - start), 2) : 0;
+        }
+        if(format==10){
+            U base=be(cmap,12),count=be(cmap,16);
+            return ch>=base && ch-base<count ? be(cmap,20+2*(ch-base),2) : 0;
         }
         bool wide = format==12 || format==13;
         U n = wide ? be(cmap, 12) : be(cmap, 6, 2) / 2;

@@ -32,7 +32,42 @@ static Str relative(S base, S target) {
     }
     return Str(path) + Str(target);
 }
+// scRGB components are linear. Keep alpha independent of the sRGB curve.
+// For an unsupported ContextColor profile use the component fallback.
+static std::optional<std::pair<Str,double>> extendedColor(S s){
+    bool linear=s.starts_with("sc#");
+    if(linear)s.remove_prefix(3);
+    else if(s.starts_with("ContextColor ")){
+        s.remove_prefix(13);
+        trim(s);
+        auto pos=s.find_first_of(" \t");
+        if(pos==S::npos)return {};
+        s.remove_prefix(pos);
+    }else return {};
+    auto a=values(s);
+    auto srgb=[](double c){
+        c=std::clamp(c,0.,1.);
+        return c<=.0031308?12.92*c:1.055*std::pow(c,1./2.4)-.055;
+    };
+    Str rgb="none";
+    double opacity=1;
+    if(linear && (a.size()==3 || a.size()==4)){
+        auto n=a.size()-3;
+        if(n)opacity=a[0];
+        rgb=hexColor(srgb(a[n]),srgb(a[n+1]),srgb(a[n+2]));
+    }else if(!linear && !a.empty()){
+        opacity=a[0];
+        if(a.size()==2)rgb=hexColor(a[1],a[1],a[1]);
+        if(a.size()==4)rgb=hexColor(a[1],a[2],a[3]);
+        if(a.size()==5)rgb=printing::cmyk(a[1],a[2],a[3],a[4]);
+    }
+    return std::pair{rgb,std::clamp(opacity,0.,1.)};
+}
+static S resourceKey(S ref){
+    return ref.starts_with("{StaticResource ") && ref.ends_with('}') ? ref.substr(16,ref.size()-17) : S{};
+}
 static Str xcolor(S s) {
+    if(auto c=extendedColor(s))return c->first;
     if (s.size() == 9 && s.front() == '#') {
         if (s.substr(1, 2) == "00")
             return "none";
@@ -43,6 +78,7 @@ static Str xcolor(S s) {
     return "none";
 }
 static double xalpha(S color) {
+    if(auto c=extendedColor(color))return c->second;
     if (color.size() != 9 || color.front() != '#')
         return 1.;
     int a = printing::hex(color[1]), b = printing::hex(color[2]);
@@ -50,7 +86,7 @@ static double xalpha(S color) {
 }
 // Embedded FixedPage fonts use the reverse byte order of the GUID
 // printed in the resource name for their first 32 bytes.
-static OutlineFont xfont(Bytes data, S path) {
+static OutlineFont xfont(Bytes data, S path,U face) {
     if (folded(path).ends_with(".odttf")) {
         auto file = path.substr(path.rfind('/') + 1);
         check(file.size() == 42 && data.size() >= 32);
@@ -68,20 +104,38 @@ static OutlineFont xfont(Bytes data, S path) {
         for (U i = 0; i < 32; ++i)
             data[i] ^= uint8_t(key[15 - i % 16]);
     }
-    return OutlineFont(std::move(data));
+    return OutlineFont(std::move(data),face);
 }
-static Str xglyphs(OutlineFont &font, S t, Str color, Matrix m) {
+using XGlyphs=std::map<std::pair<const OutlineFont*,U>,U>;
+static Str xglyphs(OutlineFont &font, S t, Str color, Matrix m,Page& page,XGlyphs& outlines,size_t& budget,SvgPage::TextRun& run) {
     auto text = field(t, "UnicodeString"), indices = field(t, "Indices");
     if (text.starts_with("{}"))
         text.remove_prefix(2);
-    check(indices.find('(') == S::npos);
+    const bool rtl=(printing::integer(field(t,"BidiLevel"))&1)!=0;
+    U remaining=0;
     double size = num(field(t, "FontRenderingEmSize"), 12), scale = size / font.em;
     double x = num(field(t, "OriginX")), y = num(field(t, "OriginY"));
     Str result;
     for (U n = 0; !text.empty() || !indices.empty(); ++n) {
         check(n < 4096);
         U gid = 0;
-        if (!text.empty()) {
+        // Cluster headers count UTF-16 code units, not UTF-8 bytes.
+        trim(indices);
+        U units=remaining?0:1;
+        bool cluster=indices.starts_with('(');
+        if(cluster){
+            check(!remaining);
+            auto end=indices.find(')');
+            check(end>1&&end<16);
+            auto counts=indices.substr(1,end-1);
+            auto colon=counts.find(':');
+            units=printing::integer(counts.substr(0,colon));
+            remaining=colon==S::npos?1:printing::integer(counts.substr(colon+1));
+            check(units && units<=4096 && remaining && remaining<=4096);
+            indices.remove_prefix(end+1);
+        }
+        if(remaining)--remaining;
+        while(units && !text.empty()){
             U ch = uint8_t(text.front());
             text.remove_prefix(1);
             if (ch == '&') {
@@ -113,8 +167,12 @@ static Str xglyphs(OutlineFont &font, S t, Str color, Matrix m) {
                     text.remove_prefix(1);
                 }
             }
-            gid = font.map(ch);
+            if(!gid)gid=font.map(ch);
+            auto width=ch>65535 && cluster?2u:1u;
+            check(width<=units);
+            units-=width;
         }
+        check(!cluster || !units);
         S fields[4]{};
         if (!indices.empty()) {
             auto end = indices.find(';');
@@ -133,30 +191,43 @@ static Str xglyphs(OutlineFont &font, S t, Str color, Matrix m) {
         }
         check(gid && gid < font.glyphs);
         auto &path = font.shape(gid);
-        auto matrix = m * Matrix{scale, 0, 0, -scale, x + num(fields[2]) * size / 100, y - num(fields[3]) * size / 100};
-        if (!path.empty())
-            result += "<path d=\"" + path + "\" fill=\"" + color + "\"" + matrix.svg() + "/>";
+        double advance=size*(fields[1].empty()?font.advance(gid):num(fields[1])/100);
+        double offset=num(fields[2])*size/100;
+        auto matrix=m*Matrix{scale,0,0,-scale,rtl?x-offset-size*font.advance(gid):x+offset,
+                             y-num(fields[3])*size/100};
+        if(!path.empty()){
+            auto it=outlines.find({&font,gid});
+            if(it==outlines.end()){
+                charge(budget,path.size());
+                auto id=U(page.assets.outlines.size());
+                page.outline(path);
+                it=outlines.emplace(std::pair{&font,gid},id).first;
+            }
+            page.includeGlyph(run,it->second,matrix);
+            result+="<path data-outline=\""+std::to_string(it->second)+"\" fill=\""+color+"\""+matrix.svg()+"/>";
+        }
         check(result.size() <= 512u * 1024);
-        x += size * (fields[1].empty() ? font.advance(gid) : num(fields[1]) / 100);
+        x+=rtl?-advance:advance;
     }
+    check(!remaining);
     return result;
 }
 static Str xmlBytes(B b) {
-    if (b.size() < 2 || le(b, 0, 2) != 65279)
-        return Str(view(b));
+    if(b.size()<2 || (be(b,0,2)!=0xfffe && be(b,0,2)!=0xfeff))return Str(view(b));
+    const bool little=b.front()==255;
+    auto word=[&](size_t i){return little?le(b,i,2):be(b,i,2);};
+    check(!(b.size()%2));
     Str s;
-    for (size_t i = 2; i + 1 < b.size(); i += 2) {
-        U c = le(b, i, 2);
-        if (c < 128)
-            s += char(c);
-        else {
-            if (c > 2047) {
-                s += char(224 | (c >> 12));
-                s += char(128 | ((c >> 6) & 63));
-            } else
-                s += char(192 | (c >> 6));
-            s += char(128 | (c & 63));
+    for(size_t i=2;i<b.size();i+=2){
+        U c=word(i);
+        if(c>=0xd800 && c<0xdc00){
+            i+=2;
+            auto low=word(i);
+            check(low>=0xdc00 && low<0xe000);
+            c=65536+((c-0xd800)<<10)+(low-0xdc00);
         }
+        if(c<128)s+=char(c);
+        else printing::CharacterMap::append(s,c);
     }
     return s;
 }
@@ -185,6 +256,48 @@ static S localTag(S t) {
     if (auto i=name.find(':');i!=S::npos) t.remove_prefix(i+1);
     return t;
 }
+// Only package-local resources are resolved. Generated SVG IDs never
+// contain arbitrary part names or user-supplied XAML expressions.
+static Str gradient(S tag,S body,const Str& id,bool radial){
+    auto pair=[](S text,double x,double y) {
+        auto p=values(text);
+        return p.size()==2?std::pair{p[0],p[1]}:std::pair{x,y};
+    };
+    Str kind=radial?"radialGradient":"linearGradient";
+    Str xml="<defs><"+kind+" id=\""+id+"\"";
+    if(field(tag,"MappingMode")=="Absolute")xml+=" gradientUnits=\"userSpaceOnUse\"";
+    Matrix m=matrix(field(tag,"Transform"));
+    if(radial){
+        auto [x,y]=pair(field(tag,"Center"),.5,.5);
+        auto [u,v]=pair(field(tag,"GradientOrigin"),.5,.5);
+        double rx=num(field(tag,"RadiusX"),.5),ry=num(field(tag,"RadiusY"),.5);
+        if(rx<=0 || ry<=0)return {};
+        m=m*Matrix{rx,0,0,ry,x,y};
+        xml+=" cx=\"0\" cy=\"0\" r=\"1\" fx=\""+fmt((u-x)/rx)+"\" fy=\""+fmt((v-y)/ry)+"\"";
+    }else{
+        auto [x,y]=pair(field(tag,"StartPoint"),0,0);
+        auto [u,v]=pair(field(tag,"EndPoint"),1,1);
+        xml+=" x1=\""+fmt(x)+"\" y1=\""+fmt(y)+"\" x2=\""+fmt(u)+"\" y2=\""+fmt(v)+"\"";
+    }
+    auto method=field(tag,"SpreadMethod");
+    if(method=="Reflect")xml+=" spreadMethod=\"reflect\"";
+    if(method=="Repeat")xml+=" spreadMethod=\"repeat\"";
+    xml+=" gradientTransform=\"matrix("+fmt(m.a)+" "+fmt(m.b)+" "+fmt(m.c)+" "+fmt(m.d)+" "+fmt(m.e)+" "+fmt(m.f)+")\">";
+    unsigned stops=0;
+    double opacity=std::clamp(num(field(tag,"Opacity"),1),0.,1.);
+    for(unsigned j=0;j<256;++j){
+        auto t=localTag(element(body));
+        if(t.empty() || t=="/RadialGradientBrush" || t=="/LinearGradientBrush")break;
+        if(!t.starts_with("GradientStop "))continue;
+        auto c=field(t,"Color");
+        auto rgb=xcolor(c);
+        if(rgb=="none")rgb="#"+Str(c.size()==9?c.substr(3):"000000");
+        xml+="<stop offset=\""+fmt(std::clamp(num(field(t,"Offset")),0.,1.))+
+             "\" stop-color=\""+rgb+"\" stop-opacity=\""+fmt(xalpha(c)*opacity)+"\"/>";
+        ++stops;
+    }
+    return stops?xml+"</"+kind+"></defs>":Str{};
+}
 static ExtraImageInfo fixedInfo(S xml,double* scale=nullptr) {
     while (true) {
         S t = localTag(element(xml));
@@ -198,6 +311,17 @@ static ExtraImageInfo fixedInfo(S xml,double* scale=nullptr) {
             return {t.find("openxps") != S::npos ? "OXPS" : "XPS", w, h};
         }
     }
+}
+// The optional XPS fill-rule prefix allows XML whitespace between
+// the command and its value. It is not part of SVG path syntax.
+static bool takeFillRule(S& path,bool defaultEven) {
+    trim(path);
+    if (!path.starts_with('F')) return defaultEven;
+    auto rest=path.substr(1);
+    trim(rest);
+    if (rest.empty() || (rest[0]!='0' && rest[0]!='1')) return defaultEven;
+    path=rest.substr(1);
+    return rest[0]=='0';
 }
 static Scene xps(std::shared_ptr<Zip> a) {
     std::vector<Str> names;
@@ -270,6 +394,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
         auto info = fixedInfo(xml,&scale);
         Page out(info.width, info.height, edge, detailed);
         std::vector<std::pair<Matrix, U>> stack;
+        XGlyphs outlines;
         std::map<Str, std::shared_ptr<OutlineFont>> fonts;
         auto groups = [&](S tag, Matrix mat, double alpha = 1.) {
             U count = 0;
@@ -283,9 +408,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
             }
             auto clip = field(tag, "Clip");
             if (!clip.empty() && clip.front() != '{') {
-                bool even = !clip.starts_with("F1");
-                if (clip.starts_with("F0") || !even)
-                    clip.remove_prefix(2);
+                bool even = takeFillRule(clip,true);
                 out.add(out.clip(escaped(clip), mat, even));
                 ++count;
             }
@@ -299,6 +422,29 @@ static Scene xps(std::shared_ptr<Zip> a) {
         size_t budget = 64u << 20;
         std::map<Str,std::pair<Str,Str>> brushes;
         std::map<Str,U> images;
+        std::map<Str,Str,std::less<>> geometries,fills;
+        U gradientId=0;
+        auto resource=[&](S tag,S body){
+            auto key=field(tag,"x:Key");
+            if(key.empty()||key.size()>512||geometries.size()+fills.size()>=4096)return;
+            if(tag.starts_with("PathGeometry ")){
+                auto figures=field(tag,"Figures");
+                if(!figures.empty()){
+                    charge(budget,figures.size());
+                    geometries.emplace(Str(key),Str(figures));
+                }
+            }
+            if(tag.starts_with("SolidColorBrush "))fills.emplace(Str(key),Str(field(tag,"Color")));
+            bool radial=tag.starts_with("RadialGradientBrush ");
+            if(radial || tag.starts_with("LinearGradientBrush ")){
+                auto id="xpsPaint"+std::to_string(++gradientId);
+                auto definition=gradient(tag,body.substr(0,65536),id,radial);
+                if(!definition.empty()){
+                    out.add(std::move(definition));
+                    fills.emplace(Str(key),"url(#"+id+")");
+                }
+            }
+        };
         auto remember=[&](S tag,S base) {
             S id=field(tag,"x:Key");
             if (!id.empty() && id.size()<=512 && brushes.size()<4096) {
@@ -366,6 +512,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
                             S item=localTag(element(q));
                             if (item.empty()) break;
                             if (item.starts_with("ImageBrush ")) remember(item,part->second);
+                            else resource(item,q);
                         }
                     }
                 } catch (const std::runtime_error &) {}
@@ -386,12 +533,21 @@ static Scene xps(std::shared_ptr<Zip> a) {
                 stack.back().second = groups(t, m);
                 continue;
             }
-            if (kind != "Glyphs" && kind != "Path" && kind != "ImageBrush")
+            if (kind != "Glyphs" && kind != "Path" && kind != "ImageBrush"){
+                resource(t,xml);
                 continue;
+            }
             auto mat = m * matrix(field(t, "RenderTransform"));
-            auto color = xcolor(field(t, "Fill"));
+            auto fill=field(t,"Fill");
+            if(auto it=fills.find(resourceKey(fill));it!=fills.end())fill=it->second;
+            auto color = fill.starts_with("url(#xpsPaint") ? escaped(fill) : xcolor(fill);
             if (kind == "Path") {
                 auto path=field(t,"Data");
+                if(path.starts_with('{')){
+                    auto it=geometries.find(resourceKey(path));
+                    path=it==geometries.end()?S{}:S(it->second);
+                }
+                S imageBrush,afterPath;
                 // Property-element syntax for geometry and solid brushes.
                 if (!t.ends_with('/') && (path.empty() || color=="none")) {
                     S q=xml.substr(0,65536);
@@ -399,7 +555,13 @@ static Scene xps(std::shared_ptr<Zip> a) {
                     for (U j=0;j<64;++j) {
                         if (q.find('>')==S::npos) break;
                         S child=localTag(element(q));
-                        if (child.empty() || child.starts_with("/Path>") || child=="/Path" ||
+                        if(child=="/Path"){
+                            // q is bounded lookahead. Advance the original page
+                            // past the closing tag, preserving all later bytes.
+                            afterPath=xml.substr(std::size_t(q.data()-xml.data()));
+                            break;
+                        }
+                        if (child.empty() || child.starts_with("/Path>") ||
                             child.starts_with("Path ")) break;
                         if (child.starts_with("PathGeometry ") && path.empty()) {
                             path=field(child,"Figures");
@@ -407,15 +569,22 @@ static Scene xps(std::shared_ptr<Zip> a) {
                         }
                         if (child=="Path.Fill") fillBrush=true;
                         if (child=="/Path.Fill") fillBrush=false;
-                        if (fillBrush && child.starts_with("SolidColorBrush ") && color=="none") color=xcolor(field(child,"Color"));
+                        if(fillBrush && child.starts_with("ImageBrush "))imageBrush=child;
+                        if(fillBrush && child.starts_with("SolidColorBrush ") && color=="none"){
+                            fill=field(child,"Color");
+                            color=xcolor(fill);
+                        }
                     }
                 }
                 U count = groups(t, mat);
-                bool even = path.starts_with("F0");
-                if (even || path.starts_with("F1"))
-                    path.remove_prefix(2);
+                bool even = takeFillRule(path,false);
                 auto line=xcolor(field(t,"Stroke"));
-                auto fill=field(t,"Fill");
+                if(!imageBrush.empty() && afterPath.data() && !path.empty()){
+                    out.add(out.clip(escaped(path),mat,even));
+                    try{brush(imageBrush,name,mat);}catch(const std::runtime_error&){}
+                    close(1);
+                    xml=afterPath;
+                }
                 if (fill.starts_with("{StaticResource ") && fill.ends_with('}') && !path.empty()) {
                     charge(budget,path.size());
                     auto found=brushes.find(Str(fill.substr(16,fill.size()-17)));
@@ -430,30 +599,33 @@ static Scene xps(std::shared_ptr<Zip> a) {
                     out.add("<path d=\"" + escaped(path) + "\" fill=\"" + color + "\" fill-rule=\"" +
                             (even ? "evenodd" : "nonzero") + "\" stroke=\"" + line + "\" stroke-width=\"" +
                             fmt(num(field(t, "StrokeThickness"), 1)) + "\" fill-opacity=\"" +
-                            fmt(xalpha(field(t, "Fill"))) + "\" stroke-opacity=\"" + fmt(xalpha(field(t, "Stroke"))) +
+                            fmt(xalpha(fill)) + "\" stroke-opacity=\"" + fmt(xalpha(field(t, "Stroke"))) +
                             "\"" + mat.svg() + "/>");
                 close(count);
             } else if (kind == "Glyphs") {
                 auto text = field(t, "UnicodeString");
                 if (color == "none")
                     color = "black";
-                U count = groups(t, mat, xalpha(field(t, "Fill")));
+                U count = groups(t, mat, xalpha(fill));
                 Str paths;
+                SvgPage::TextRun run;
                 auto uri = field(t, "FontUri");
                 if (detailed && !uri.empty())
                     try {
-                        auto key = folded(relative(name, uri));
+                        auto pos=uri.rfind('#');
+                        U face=pos==S::npos?0:printing::integer(uri.substr(pos+1));
+                        auto key = folded(relative(name, uri.substr(0,pos)));
                         if (auto part = parts.find(key); part != parts.end()) {
-                            auto [it, fresh] = fonts.try_emplace(key);
+                            auto [it, fresh] = fonts.try_emplace(key+"#"+std::to_string(face));
                             if (fresh && fonts.size() <= 16)
-                                it->second = std::make_shared<OutlineFont>(xfont(a->get(part->second, 8u << 20), key));
+                                it->second = std::make_shared<OutlineFont>(xfont(a->get(part->second, 8u << 20), key,face));
                             if (it->second)
-                                paths = xglyphs(*it->second, t, color, mat);
+                                paths = xglyphs(*it->second, t, color, mat,out,outlines,budget,run);
                         }
                     } catch (const std::runtime_error &) {
                     }
                 if (!paths.empty())
-                    out.add(std::move(paths));
+                    out.addText(std::move(paths),run);
                 else if (!text.empty())
                     out.add("<text fill=\"" + color + "\" x=\"" + fmt(num(field(t, "OriginX"))) + "\" y=\"" +
                             fmt(num(field(t, "OriginY"))) + "\" font-size=\"" +
