@@ -183,6 +183,10 @@ Bytes vector_mask(const Layer& layer,const Canvas& canvas,Budget& budget){
     auto w=canvas.image.width,h=canvas.image.height;
     budget.use(w,h);
     Reader r{layer.path.subspan(8)};
+    // Adobe writers may include word padding in the block's declared
+    // length to end on a 32-bit boundary. It is not an eighth path record.
+    if(r.data.size()%26==2 && !word(r.data,r.data.size()-2))
+        r.data=r.data.first(r.data.size()-2);
     require(r.data.size()%26==0 && r.data.size()/26<=32768);
     std::string markup="<svg width='"+std::to_string(w)+"' height='"+std::to_string(h)+
         "'><path fill-rule='evenodd' d='";

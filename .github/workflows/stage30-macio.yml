@@ -55,3 +55,4 @@ jobs:
           path: |
             old*.txt
             new*.txt
+# Repeat the file matrix on the build with aligned PSB paths.

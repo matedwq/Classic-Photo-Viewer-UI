@@ -61,6 +61,62 @@ Bytes zip(const std::vector<std::pair<std::string,Bytes>>& items) {
     word(b, 0, 2);
     return b;
 }
+void ora(){
+    for(auto maskin:{false,true}){
+        std::string op=maskin?"dst-in":"dst-out";
+        auto doc=zip({{"mimetype",bytes("image/openraster")},
+          {"stack.xml",bytes("<image w='3' h='2'><stack><layer src='top.png' x='1' composite-op='svg:"+op+"'/><layer src='base.png'/></stack></image>")},
+          {"top.png",png()},{"base.png",png()}});
+        auto im=decode_image(doc);
+        auto th=decode_thumbnail(doc,256);
+        expect(im.width==3&&im.height==2,"ORA size");
+        expect(th.bitmap.width==3&&th.bitmap.height==2,"ORA thumbnail");
+        expect(im.pixels[3]==(maskin?0:255)&&im.pixels[11]==(maskin?0:128),"ORA clipped mask");
+        expect(im.pixels[19]==(maskin?128:127),"ORA soft mask");
+    }
+}
+void mask(){
+    for(unsigned inv=0;inv<=1;++inv){
+        Bytes path;
+        be(path,3);be(path,inv);
+        path.resize(34);path[11]=4;
+        for(auto coord:{0,1,3,2}){
+            add(path,{0,1});
+            for(unsigned k=0;k<3;++k){be(path,(coord&2)?1<<24:0);be(path,(coord&1)?1<<23:0);}
+        }
+        if(inv)add(path,{0,0}); // Padded path records in a tagged block.
+        Bytes extra(12);
+        add(extra,bytes("8BIMvmsk"));be(extra,unsigned(path.size()));add(extra,path);
+        Bytes record{0,1};
+        for(auto v:{0,0,2,4})be(record,v);
+        add(record,{0,3});
+        for(unsigned i=0;i<3;++i){add(record,{0,std::uint8_t(i)});be(record,10);}
+        add(record,bytes("8BIMnorm"));add(record,{255,0,0,0});
+        be(record,unsigned(extra.size()));add(record,extra);
+        for(unsigned i=0;i<3;++i){add(record,{0,0});record.resize(record.size()+8,255);}
+        Bytes section;be(section,unsigned(record.size()));add(section,record);be(section,0);
+        auto im=layers::photoshop_layers(section,4,2,8,3,false,0);
+        for(unsigned i=0;i<8;++i)expect(im.pixels[i*4+3]==((i%4<2)^inv?255:0),"PSD vector mask");
+    }
+}
+void smil(){
+    for(std::string mode:{"linear","discrete"})for(auto repeat:{"indefinite","2.5"})for(auto start:{"0s","147ms","-60ms"}){
+        for(auto k:{""," keyTimes='0;0.1;0.6;1'"}){
+            auto data=bytes("<svg width='16' height='8'><g><animateTransform type='translate' attributeName='transform' begin='"+std::string(start)+
+                "' values='0;0;4;8' dur='337ms' calcMode='"+mode+"' fill='freeze' repeatCount='"+repeat+"'"+k+"/>"
+                "<rect width='3' height='8' fill='black'/></g></svg>");
+            Image im;read_svg(data,&im,0);
+            SvgPlayback play(data,std::move(im));
+            for(unsigned i=1;i<=37;++i){
+                Image frame;
+                bool active;
+                read_svg(data,&frame,0,i*40,&active);
+                expect(play.advance()&&play.image().pixels==frame.pixels&&play.finished()!=active,"SVG phase");
+                if(!active)break;
+            }
+        }
+    }
+}
 void timeline(){
     Apng a;a.width=2;a.height=1;a.plays=2;
     for(unsigned i=0;i<3;++i){
@@ -174,7 +230,7 @@ void corel(){
 }
 }
 int main()try{
-    timeline();archive();photoshop();corel();
+    timeline();archive();photoshop();corel();ora();mask();smil();
     return 0;
 }catch(const std::exception& e){
     std::cerr<<e.what()<<'\n';
