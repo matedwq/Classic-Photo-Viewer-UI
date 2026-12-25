@@ -1,4 +1,5 @@
 #pragma once
+#include "pixel_ops.hpp"
 #include <algorithm>
 #include <cstdint>
 
@@ -12,7 +13,7 @@ struct Row {
     std::uint8_t* out;
 
     template<int depth,bool full,bool hd>
-    void convert()const{
+    void convert(unsigned begin=0,unsigned end=~0u)const{
         using Wide=std::int64_t;
         constexpr Wide k=10000,kr=hd?2126:2990,kb=hd?722:1140,kg=k-kr-kb;
         constexpr int step=1<<(depth-8),base=full?0:16*step;
@@ -37,8 +38,8 @@ struct Row {
             constexpr int mid=1<<(depth+1);
             return Pair{(4-t)*u0[i]+t*u1[i]-mid,(4-t)*v0[i]+t*v1[i]-mid};
         };
-        auto prev=load(0),cur=prev;
-        for(unsigned x=0;x<width;x+=2){
+        auto cur=load(begin/2),prev=begin?load(begin/2-1):cur;
+        for(unsigned x=begin;x<std::min(width,end);x+=2){
             const auto next=x+2<width?load(x/2+1):cur;
             if(horizontal){
                 pixel(x,prev.u+3*cur.u,prev.v+3*cur.v);
@@ -60,11 +61,21 @@ struct Row {
     }
 };
 
+#ifdef CPV_AMD64
+void avx2_8bit(const Row&,bool full,bool hd);
+#endif
+
 template<class Planes>
 void subsampled(const Planes& planes,unsigned width,unsigned y,unsigned a,unsigned b,
                 unsigned vertical,unsigned horizontal,unsigned depth,bool full,bool hd,std::uint8_t* dst){
     auto line=[&](unsigned c,unsigned j){return planes[c].samples.data()+std::size_t(j)*planes[c].width;};
     const Row row{line(0,y),line(1,a),line(1,b),line(2,a),line(2,b),width,vertical,horizontal,dst};
+#ifdef CPV_AMD64
+    if(depth==8&&width>=32&&pixel_ops::features().avx2){
+        avx2_8bit(row,full,hd);
+        return;
+    }
+#endif
     if(depth==8)row.dispatch<8>(full,hd);
     else if(depth==10)row.dispatch<10>(full,hd);
     else row.dispatch<12>(full,hd);

@@ -52,6 +52,31 @@ inline unsigned accumulate_row(const std::uint8_t* row,unsigned x,unsigned end,u
     if(end<=x||end-x<8||decode_policy.scalar)return x;
     auto total=_mm_setzero_si128();
     const auto zero=_mm_setzero_si128();
+    if constexpr(Step==3){
+        // A 48-byte block contains sixteen exact BGR triples. Rotate
+        // the component masks across the three unaligned loads.
+        if(end-x>=16){
+            const auto b=_mm_setr_epi8(-1,0,0,-1,0,0,-1,0,0,-1,0,0,-1,0,0,-1);
+            const auto r=_mm_srli_si128(b,1),g=_mm_srli_si128(b,2);
+            auto sumB=zero,sumG=zero,sumR=zero;
+            do{
+                auto p=reinterpret_cast<const __m128i*>(row+3*x);
+                auto a=_mm_loadu_si128(p),c=_mm_loadu_si128(p+1),d=_mm_loadu_si128(p+2);
+                auto group=[&](__m128i u,__m128i v,__m128i w){
+                    auto bytes=_mm_or_si128(_mm_and_si128(a,u),
+                              _mm_or_si128(_mm_and_si128(c,v),_mm_and_si128(d,w)));
+                    return _mm_sad_epu8(bytes,zero);
+                };
+                sumB=_mm_add_epi32(sumB,group(b,r,g));
+                sumG=_mm_add_epi32(sumG,group(g,b,r));
+                sumR=_mm_add_epi32(sumR,group(r,g,b));
+                x+=16;
+            }while(end-x>=16);
+            auto join=[](__m128i v){return unsigned(_mm_cvtsi128_si32(_mm_add_epi32(v,_mm_srli_si128(v,8))));};
+            sum[0]+=join(sumB);sum[1]+=join(sumG);sum[2]+=join(sumR);
+            if(end-x<4)return x;
+        }
+    }
     do{
         const auto* p=row+Step*x;
         __m128i bytes;
@@ -68,15 +93,15 @@ inline unsigned accumulate_row(const std::uint8_t* row,unsigned x,unsigned end,u
         auto low=_mm_unpacklo_epi8(bytes,zero),high=_mm_unpackhi_epi8(bytes,zero);
         __m128i pairs;
         if constexpr(Alpha){
-            const auto keep=_mm_set_epi16(0,-1,-1,-1,0,-1,-1,-1);
-            const auto unit=_mm_set_epi16(1,0,0,0,1,0,0,0);
-            auto products=[&](__m128i v){
-                auto factors=_mm_shufflehi_epi16(_mm_shufflelo_epi16(v,255),255);
-                return _mm_mullo_epi16(_mm_or_si128(_mm_and_si128(factors,keep),unit),v);
+            // Pair two pixels by component for PMADDWD. Each sample
+            // and weight is an unsigned byte widened to a positive short.
+            auto products=[](__m128i v){
+                auto weights=_mm_shuffle_epi32(v,255);
+                weights=_mm_unpacklo_epi64(weights,_mm_unpacklo_epi32(weights,_mm_set1_epi16(1)));
+                return _mm_madd_epi16(v,weights);
             };
-            auto a=products(low),b=products(high);
-            pairs=_mm_add_epi32(_mm_add_epi32(_mm_unpacklo_epi16(a,zero),_mm_unpackhi_epi16(a,zero)),
-                                _mm_add_epi32(_mm_unpacklo_epi16(b,zero),_mm_unpackhi_epi16(b,zero)));
+            pairs=_mm_add_epi32(products(_mm_unpacklo_epi16(low,high)),
+                                products(_mm_unpackhi_epi16(low,high)));
         }else{
             auto half=_mm_add_epi16(low,high);
             pairs=_mm_unpacklo_epi16(_mm_add_epi16(half,_mm_srli_si128(half,8)),zero);

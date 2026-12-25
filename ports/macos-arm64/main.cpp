@@ -132,7 +132,7 @@ Picture raster(Image im){
     if(has_transparency(im))pixel_ops::convert(im.pixels.data(),im.pixels.data(),im.pixels.size()/4,pixel_ops::Op::premultiply);
     return picture(im.width,im.height,std::move(im.pixels));
 }
-Frame prepare(Media& m){
+Frame prepare(Media& m,bool advancing=false){
     const auto& im=m.frame();
     Frame f;
     f.width=im.width;f.height=im.height;f.page=m.page;f.pages=m.pages;
@@ -148,12 +148,14 @@ Frame prepare(Media& m){
         if(level.orientation>=5)std::swap(f.width,f.height);
         f.refinable=true;
     }
-    f.title=m.path.filename().string();
-    if(!m.photoType.empty())f.title+=" ["+std::string(m.photoType)+"]";
-    if(m.pages>1)f.title+="   "+std::to_string(m.page+1)+" / "+std::to_string(m.pages);
-    if(m.partial)f.title+=" [Partial]";
-    if(m.preview&&!f.refinable)f.title+=" [Preview]";
-    else if(m.savedComposite)f.title+=" [Saved composite]";
+    if(!advancing){
+        f.title=m.path.filename().string();
+        if(!m.photoType.empty())f.title+=" ["+std::string(m.photoType)+"]";
+        if(m.pages>1)f.title+="   "+std::to_string(m.page+1)+" / "+std::to_string(m.pages);
+        if(m.partial)f.title+=" [Partial]";
+        if(m.preview&&!f.refinable)f.title+=" [Preview]";
+        else if(m.savedComposite)f.title+=" [Saved composite]";
+    }
     if(m.animation){
         f.animated=!m.animation->finished();
         f.delayNS=m.animation->presentation_ns();
@@ -176,13 +178,15 @@ Frame prepare(Media& m){
 }
 void show(Frame next,bool reset){
     auto& s=ui();
+    const bool geometryChanged=next.width!=s.front.width||next.height!=s.front.height||next.hdr!=s.front.hdr;
+    if(!reset)next.title=std::move(s.front.title);
     s.front=std::move(next);
     if(reset){s.zoom=0;s.pan={};s.turns=0;s.playing=true;}
     auto now=Clock::now();
     auto duration=std::chrono::nanoseconds(s.front.delayNS);
     s.deadline=reset?now+duration:frame_deadline(s.deadline,now,duration);
-    send(s.window,"setTitle:",string(s.front.title+" — Classic Photo Viewer UI"));
-    status(std::to_string(s.front.width)+" × "+std::to_string(s.front.height)+(s.front.hdr?"    HDR":""));
+    if(reset)send(s.window,"setTitle:",string(s.front.title+" — Classic Photo Viewer UI"));
+    if(reset||geometryChanged)status(std::to_string(s.front.width)+" × "+std::to_string(s.front.height)+(s.front.hdr?"    HDR":""));
     invalidate();
 }
 // Advisory read only. Avoid external volumes, placeholders and symlinks.
@@ -277,7 +281,7 @@ void tick(id,SEL,id){
     s.advancing=true;
     post(s.worker,[m=s.media,ticket=s.request.load()]{
         Frame next;
-        try{if(ticket==ui().request&&m->animation->advance())next=prepare(*m);}catch(...){}
+        try{if(ticket==ui().request&&m->animation->advance())next=prepare(*m,true);}catch(...){}
         main_thread([ticket,next=std::move(next)]()mutable{
             auto& s=ui();if(ticket!=s.request)return;
             s.advancing=false;

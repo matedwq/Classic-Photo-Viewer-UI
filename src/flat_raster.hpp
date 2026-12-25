@@ -125,9 +125,30 @@ inline Image flat_region(TiffInput input,const FlatRaster& f,TiffRegion r,std::s
         }
     }
     const unsigned row=w*f.step;
-    const unsigned batch=row*2<f.stride?1:unsigned((512u<<10)/f.stride);
+    const unsigned batch=std::min(h,row*2<f.stride?1u:unsigned((512u<<10)/f.stride));
+    // A top-down, tightly packed BGRX region already has the output
+    // layout. Populate the final storage in bounded, cancellable blocks.
+    if(taps.empty()&&!f.gray&&!f.bottom&&f.step==4&&row==f.stride){
+        for(unsigned y=0;y<h;){
+            if(stop.stop_requested())throw std::runtime_error("Cancelled");
+            const auto n=std::min(batch,h-y);
+            auto region=std::span(out.pixels).subspan(U(y)*row,U(n)*row);
+            flat_read(input,f.first+f.stride*(r.y+y),region);
+            for(std::size_t i=3;i<region.size();i+=4)region[i]=255;
+            y+=n;
+        }
+        return out;
+    }
     std::vector<std::uint8_t> buffer((batch-1)*f.stride+row);
     const U den=U(w)*h;
+    // At most 2^30 source pixels. The rounded numerator is < 2^38
+    // and the product fits 56 bits. A rounded-up reciprocal can only
+    // overestimate by one, corrected using the original denominator.
+    const U reciprocal=((U(1)<<48)+den-1)/den;
+    auto divide=[&](U value){
+        auto n=value+den/2,q=(n*reciprocal)>>48;
+        return std::uint8_t(q-(q*den>n));
+    };
     unsigned dy=0;
     for(unsigned start=0;start<h;){
         if(stop.stop_requested())throw std::runtime_error("Cancelled");
@@ -166,7 +187,7 @@ inline Image flat_region(TiffInput input,const FlatRaster& f,TiffRegion r,std::s
                     auto& acc=sums[i][k];
                     acc+=U(value)*(oh-tail);
                     if(end>=boundary){
-                        dst[4*i+(f.rgb&&channels==3?2-k:k)]=std::uint8_t((acc+den/2)/den);
+                        dst[4*i+(f.rgb&&channels==3?2-k:k)]=divide(acc);
                         acc=U(value)*tail;
                     }
                 }

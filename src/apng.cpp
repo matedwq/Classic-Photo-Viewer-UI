@@ -89,13 +89,35 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         });
         jobs.clear();buffered=0;
     };
+    // A first IDAT frame is independent too. Include it in the initial
+    // batch so parsing the rest need not wait for a full serial decode.
+    auto enqueue=[&](Bytes& compressed){
+        const auto w=frame.image.width,h=frame.image.height;
+        // Charge the full retained size before starting any worker. Leave
+        // exceptional frame layouts and prefix recovery on the serial path.
+        const auto pixels=std::uint64_t(w)*h;
+        if(batch&&!firstOnly&&pixels>=65536&&pixels<=2097152&&compressed.size()<=8u<<20){
+            if(pixels>(retainedLimit-retained)/4)bad();
+            if(buffered+compressed.size()>12u<<20)flush();
+            retained+=pixels*4;
+            buffered+=compressed.size();
+            jobs.push_back({result.frames.size(),std::move(compressed)});
+            compressed.clear();
+            result.frames.push_back(std::move(frame));active=false;
+            if(jobs.size()==6)flush();
+            return true;
+        }
+        return false;
+    };
     auto finishDefault=[&]{
         if(defaultDecoded)return;
         if(!haveIdat)bad();
         if(result.default_is_frame){
             if(!active||!frameUsesIdat)bad();
-            frame.image=decode(frame.image.width,frame.image.height,defaultData);
-            result.frames.push_back(std::move(frame));active=false;
+            if(!enqueue(defaultData)){
+                frame.image=decode(frame.image.width,frame.image.height,defaultData);
+                result.frames.push_back(std::move(frame));active=false;
+            }
         }else result.poster=decode(result.width,result.height,defaultData);
         defaultDecoded=true;
     };
@@ -104,20 +126,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         if(frameUsesIdat){finishDefault();return;}
         if(result.frames.size()>=(recovery?4096u:declared))bad();
         const auto w=frame.image.width,h=frame.image.height;
-        // Charge the full retained size before starting any worker. Leave
-        // exceptional frame layouts and prefix recovery on the serial path.
-        const auto pixels=std::uint64_t(w)*h;
-        if(batch&&!pairSplit&&!firstOnly&&pixels>=65536&&pixels<=2097152&&frameData.size()<=8u<<20){
-            if(pixels>(retainedLimit-retained)/4)bad();
-            if(buffered+frameData.size()>12u<<20)flush();
-            retained+=pixels*4;
-            buffered+=frameData.size();
-            jobs.push_back({result.frames.size(),std::move(frameData)});
-            frameData.clear();
-            result.frames.push_back(std::move(frame));active=false;
-            if(jobs.size()==6)flush();
-            return;
-        }
+        if(!pairSplit&&enqueue(frameData))return;
         try{frame.image=decode(w,h,frameData);}
         catch(const std::runtime_error&){
             // Some encoders swap sequence numbers but leave the zlib

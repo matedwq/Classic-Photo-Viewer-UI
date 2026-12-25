@@ -261,7 +261,11 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
                 // Grow a contiguous run from the already emitted prefix.
                 // Double the usable source each time without overlapping.
                 auto dst=out.pixels.data()+4*pos;
-                for(unsigned done=0;done<count;){
+                if(dist==1){
+                    std::uint32_t pixel;
+                    std::memcpy(&pixel,dst-4,4);
+                    for(unsigned i=0;i<count;++i)std::memcpy(dst+4*i,&pixel,4);
+                }else for(unsigned done=0;done<count;){
                     unsigned n=std::min(dist+done,count-done);
                     std::memcpy(dst+4*done,dst-4*dist,4*n);
                     done+=n;
