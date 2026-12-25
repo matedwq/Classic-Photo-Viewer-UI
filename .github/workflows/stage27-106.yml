@@ -111,7 +111,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15]
+        os: [macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 80
     steps:
@@ -200,6 +200,67 @@ jobs:
         run: |
           cmake --build single/build --parallel 4 --target ClassicPhotoViewer
           test "$(lipo -archs single/build/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer)" = arm64
+      - name: Package and verify the qualified app and Quick Look extension
+        run: |
+          set -euo pipefail
+          bundle=ClassicPhotoViewer-1.0.6-macOS-Apple-silicon-arm64.zip
+          shasum -a 256 "$bundle"
+          ditto -x -k "$bundle" pkg-input
+          bash tools/package_macos.sh pkg-input/ClassicPhotoViewer.app 1.0.6 ClassicPhotoViewer-1.0.6-macOS-Apple-silicon-arm64.pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage27-apple-installer
+          path: ClassicPhotoViewer-1.0.6-macOS-Apple-silicon-arm64.pkg
+          if-no-files-found: error
+      - name: Build both versions of the file comparison
+        run: |
+          set -euo pipefail
+          mkdir interleaved
+          for dir in base build; do
+            tree=.
+            test "$dir" = base && tree=baseline
+            cmake --build "$dir" --parallel 4 --target cpv_thumbnail_core cpv_benchmark_inputs
+            xcrun clang++ -std=c++23 -O3 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$dir/generated" -I"$tree/ports/macos-arm64" tools/stage25_mac_io.cpp "$dir"/libcpv_{thumbnail_core,benchmark_inputs,codec}.a -o "interleaved/$dir-io"
+          done
+      - name: Compare warm file streams and require identical output
+        run: |
+          set -euo pipefail
+          cd interleaved
+          ./build-io prepare
+          for i in {0..17}; do
+            ./build-io new1 "$i" >> new1.txt
+            ./base-io old1 "$i" >> old1.txt
+            ./base-io old2 "$i" >> old2.txt
+            ./build-io new2 "$i" >> new2.txt
+          done
+          for file in pixels-*-old1; do
+            for run in new1 new2 old2; do cmp "$file" "${file%old1}$run"; done
+          done
+
+          test "$(grep -c '^photo-ms' old1.txt)" = 15
+          test "$(grep -c '^edge-ms' old1.txt)" = 50
+          for run in new1 new2 old2; do
+            diff <(awk '/^photo-ms/ {print $3,$6}' old1.txt) <(awk '/^photo-ms/ {print $3,$6}' "$run.txt")
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage27-file-reverse
+          path: |
+            interleaved/old*.txt
+            interleaved/new*.txt
+      - name: Repeat the Standard suite in the same order
+        run: |
+          set -euo pipefail
+          cd interleaved
+          ../build/benchmark_tests new1.json
+          ../base/benchmark_tests old1.json
+          ../base/benchmark_tests old2.json
+          ../build/benchmark_tests new2.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage27-order
+          path: 'interleaved/*.json'
+          if-no-files-found: error
   regression:
     if: "!contains(github.event.head_commit.message, '[apple-only]') && !contains(github.event.head_commit.message, '[windows-only]')"
     strategy:
