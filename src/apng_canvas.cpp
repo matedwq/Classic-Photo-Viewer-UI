@@ -10,6 +10,10 @@ void over(Byte* d,const Byte* s) noexcept{
     const unsigned sa=s[3],da=d[3];
     if(!sa)return;
     if(sa==255||!da){std::copy_n(s,4,d);return;}
+    if(da==255){
+        for(unsigned k=0;k<3;++k)d[k]=Byte((s[k]*sa+d[k]*(255-sa)+127)/255);
+        return;
+    }
     const unsigned sw=sa*255,dw=da*(255-sa),den=sw+dw;
     for(unsigned k=0;k<3;++k)d[k]=static_cast<Byte>((unsigned(s[k])*sw+unsigned(d[k])*dw+den/2)/den);
     d[3]=static_cast<Byte>((den+127)/255);
@@ -66,9 +70,17 @@ const Image& ApngCanvas::show(const ApngFrame& f){
         }
         if(f.blend==ApngBlend::source)std::copy_n(src,std::size_t(w)*4,dst);
         else{
-            // Copy opaque runs without channel arithmetic. Keep fully
-            // transparent source pixels on the normal source-over path.
-            std::size_t x=0;
+            // Skip transparent spans and copy opaque spans. Mixed
+            // blocks retain the exact straight-alpha source-over rules.
+            unsigned x=0;
+#if defined(CPV_ARM64)
+            for(;x+16<=w;x+=16){
+                auto chunk=vld4q_u8(src+4*x);
+                if(vminvq_u8(chunk.val[3])==255)vst4q_u8(dst+4*x,chunk);
+                else if(vmaxvq_u8(chunk.val[3])!=0)
+                    for(unsigned j=x;j<x+16;++j)over(dst+4*j,src+4*j);
+            }
+#endif
             while(x<w){
                 const auto begin=x;
                 while(x<w&&src[4*x+3]==255)++x;

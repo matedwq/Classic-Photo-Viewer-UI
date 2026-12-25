@@ -303,8 +303,9 @@ struct Decoder {
     explicit Decoder(View b,unsigned reduction=1):c{b},denominator(reduction){dcCondition.fill(16);acCondition.fill(5);}
     unsigned outputWidth() const{return (width+denominator-1)/denominator;}
     unsigned outputHeight() const{return (height+denominator-1)/denominator;}
+    JpegResidual* residual{};
     std::vector<std::uint16_t> sensor;
-    Samples idct(const Block& block,std::uint16_t* output=nullptr) const{
+    Samples idct(const Block& block,std::uint16_t* output=nullptr,unsigned stride=0) const{
         if(precision==8)return jpeg_idct::reduced(block,denominator);
         // Keep all twelve bits through the transform. Average basis functions
         // at thumbnail scale before conversion to the 8-bit display range.
@@ -320,7 +321,7 @@ struct Decoder {
             double sum=0;
             for(unsigned v=0;v<8;++v)sum+=temp[v][x]*weights[v][y];
             auto v=std::uint16_t(std::clamp(2048.5+sum*0.25,0.0,4095.0));
-            if(output)output[y*width+x]=v;
+            if(output)output[y*stride+x]=v;
             else result[y*side+x]=Byte(v>>4);
         }
         return result;
@@ -381,6 +382,12 @@ struct Decoder {
             maxh=std::max(maxh,p.h);maxv=std::max(maxv,p.v);blocks+=p.h*p.v;
         }
         if(!s.done()||blocks>10)fail("JPEG frame layout");
+        if(residual){
+            if(arithmetic||progressive||maxh!=1||maxv!=1||ncomp>3||area>budget/(2*ncomp))
+                fail("JPEG XT residual layout");
+            residual->precision=precision;residual->channels=ncomp;
+            residual->codes.resize(std::size_t(area)*ncomp);
+        }
         if(tiff){
             const unsigned expectedComponents=tiffPhoto==5?4:tiffPhoto==2||tiffPhoto==6?3:1;
             if(width!=tiffWidth||height!=tiffHeight||ncomp!=expectedComponents)fail("TIFF JPEG frame mismatch");
@@ -700,7 +707,7 @@ struct Decoder {
             return prepareSequential();
         }
         first.sharedRow=share;
-        if(sensor.empty())for(unsigned i=0;i<ncomp;++i){
+        if(sensor.empty()&&!residual)for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];
             p.plane.resize(std::size_t(p.sw)*p.sh*(p.sharedRow?4:1));
         }
@@ -791,8 +798,18 @@ struct Decoder {
                     }else if(mcu<resume)block.fill(128);
                     else try{
                         auto values=coefficients(bits,p);
+                        if(residual){
+                            std::uint16_t wide[64];
+                            if(precision==12)idct(values,wide,8);
+                            else block=idct(values);
+                            auto plane=residual->codes.data()+std::size_t(order[i])*width*height;
+                            for(unsigned y=0;y<8&&my*8+y<height;++y)
+                                for(unsigned x=0;x<8&&mx*8+x<width;++x)
+                                    plane[(my*8+y)*width+mx*8+x]=precision==12?wide[8*y+x]:block[8*y+x];
+                            continue;
+                        }
                         if(!sensor.empty()){
-                            idct(values,sensor.data()+std::size_t(my)*8*width+mx*8);
+                            idct(values,sensor.data()+std::size_t(my)*8*width+mx*8,width);
                             continue;
                         }
                         block=idct(values);
@@ -830,7 +847,7 @@ struct Decoder {
         if(!scans)fail("JPEG missing sequential scans");
         for(unsigned i=0;i<ncomp;++i)
             if(!comp[i].sequentialDone)fail("JPEG missing sequential component");
-        if(!sensor.empty())return {};
+        if(!sensor.empty()||residual)return {};
         return render();
     }
     static Byte multiply(Byte a,Byte b){
@@ -1078,6 +1095,16 @@ struct Decoder {
         }
     }
 };
+}
+JpegResidual decode_jpeg_residual(View bytes,unsigned width,unsigned height){
+    if(!width||!height||bytes.size()>budget)fail("JPEG XT extent");
+    Decoder decoder(bytes);
+    decoder.expectedWidth=width;decoder.expectedHeight=height;
+    JpegResidual residual;
+    decoder.residual=&residual;
+    decoder.run();
+    if(residual.codes.empty())fail("JPEG XT residual data");
+    return residual;
 }
 std::vector<std::uint16_t> decode_jpeg_sensor(std::span<const std::uint8_t> bytes,unsigned width,unsigned height){
     if(!width||!height||width%8||height%8||std::uint64_t(width)*height>budget/4||bytes.size()>budget)

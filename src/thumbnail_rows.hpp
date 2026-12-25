@@ -24,10 +24,22 @@ class ThumbnailRows {
     std::vector<Cell> sums;
     ThumbnailCancellation cancel;
     bool flip;
+    // Area <= 2^26, divisor <= 255 * area, result <= 255. Rounding
+    // the reciprocal up introduces less than 1/divisor error for any
+    // admitted numerator. The product fits in 57 bits.
+    struct Divider {
+        Wide half,multiplier;
+        explicit Divider(Wide n):half(n/2),multiplier(((Wide(1)<<48)+n-1)/n){}
+        std::uint8_t operator()(Wide sum) const{
+            return std::uint8_t(((sum+half)*multiplier)>>48);
+        }
+    };
+    Divider opaque,weighted;
 public:
     ThumbnailRows(unsigned w,unsigned h,unsigned edge,const ThumbnailLimits& limits,
                   ThumbnailCancellation c,bool bottomUp=false,bool plane=false)
-        :width(w),height(h),cancel(c),flip(bottomUp){
+        :width(w),height(h),cancel(c),flip(bottomUp),
+         opaque(std::max(Wide(1),Wide(w)*h)),weighted(std::max(Wide(1),Wide(w)*h*255)){
         auto size=thumbnail_row_size(w,h,edge,limits,plane);
         auto nx=w+size.width-std::gcd(w,size.width);
         auto ny=h+size.height-std::gcd(h,size.height);
@@ -93,7 +105,7 @@ private:
         const auto bottom=(source+1)*out.height,boundary=(target+1)*height;
         const unsigned tail=bottom>boundary?bottom-boundary:0,weight=std::min(bottom,boundary)-
             std::max(source*out.height,target*height);
-        const Wide den=Wide(width)*height,divisor=Alpha?den*255:den;
+        const auto& divide=Alpha?weighted:opaque;
         auto dst=out.pixels.data()+4*std::size_t(flip?out.height-1-target:target)*out.width;
         for(unsigned i=0;i<out.width;++i){
             const auto col=columns[i];
@@ -106,6 +118,31 @@ private:
                 for(unsigned k=0;k<3;++k)line[k]+=wx*p[k];
             };
             constexpr unsigned channels=Alpha?4:3;
+#ifdef CPV_ARM64
+            // Small BGRA footprints dominate reduced JPEG and common
+            // Quick Look sizes. Accumulate all four channels in parallel,
+            // including the partial edges. Never load beyond a row.
+            if constexpr(Step==4){
+                if(col.last-col.first<9&&!decode_policy.scalar){
+                    auto v=pixel_ops::weighted_span<Alpha>(bytes.data(),col.first,col.last,
+                                                            col.left,col.right,out.width);
+                    auto& acc=cells[i];
+                    auto lo=vmlal_n_u32(vld1q_u64(acc.data()),vget_low_u32(v),weight);
+                    auto hi=vmlal_n_u32(vld1q_u64(acc.data()+2),vget_high_u32(v),weight);
+                    if(bottom>=boundary){
+                        auto p=dst+4*i;
+                        p[0]=divide(vgetq_lane_u64(lo,0));p[1]=divide(vgetq_lane_u64(lo,1));
+                        p[2]=divide(vgetq_lane_u64(hi,0));
+                        p[3]=Alpha?opaque(vgetq_lane_u64(hi,1)):255;
+                        transparent|=p[3]!=255;
+                        lo=vmull_n_u32(vget_low_u32(v),tail);
+                        hi=vmull_n_u32(vget_high_u32(v),tail);
+                    }
+                    vst1q_u64(acc.data(),lo);vst1q_u64(acc.data()+2,hi);
+                    continue;
+                }
+            }
+#endif
             unsigned x=col.first+1;
             x=pixel_ops::accumulate_row<Step,Alpha>(bytes.data(),x,col.last,line);
             for(;x<col.last;++x)add(x,1);
@@ -115,8 +152,8 @@ private:
             auto& acc=cells[i];
             for(unsigned k=0;k<channels;++k)acc[k]+=Wide(line[k])*weight;
             if(bottom>=boundary){
-                for(unsigned k=0;k<3;++k)dst[4*i+k]=std::uint8_t((acc[k]+divisor/2)/divisor);
-                dst[4*i+3]=Alpha?std::uint8_t((acc[3]+den/2)/den):255;
+                for(unsigned k=0;k<3;++k)dst[4*i+k]=divide(acc[k]);
+                dst[4*i+3]=Alpha?opaque(acc[3]):255;
                 transparent|=dst[4*i+3]!=255;
                 for(unsigned k=0;k<channels;++k)acc[k]=Wide(line[k])*tail;
             }

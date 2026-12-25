@@ -176,7 +176,7 @@ struct Media {
         else if(edr>0&&avif!=AvifKind::sequence&&data.size()>=12&&
                 ((data[4]=='f'&&data[5]=='t'&&!heif_timed(data))||
                  (has_png_signature(data)&&!has_apng_control(data))||
-                 (data[0]==255&&data[1]==216))&&hdr_signature(data)){
+                 jxr_signature(data)||(data[0]==255&&data[1]==216))&&hdr_signature(data)){
             // Decode once on the EDR path. A malformed optional gain map
             // must not hide the still image or leave a partial float buffer.
             try{still=decode_hdr(data,{0,1,false,&linear,edr});}

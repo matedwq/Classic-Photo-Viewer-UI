@@ -253,6 +253,9 @@ static std::shared_ptr<const RgbLut> readLut(Bytes b){
 }
 Triple MatrixIcc::lookup(Triple v)const{return lut->convert(v);}
 
+bool gray_icc(Bytes b) noexcept{
+    return b.size()>=20&&be(b,16)==fourcc('G','R','A','Y');
+}
 void read_matrix_icc(MatrixIcc& dst,Bytes b,bool gray){
     dst.lut=gray?nullptr:readLut(b);
     if(dst.lut)return;
@@ -266,8 +269,9 @@ void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned wo
     std::array<std::array<double,256>,3> curves{};
     std::array<Triple,3> columns{};
     std::shared_ptr<const RgbLut> lut;
-    try{lut=readLut(b);}catch(const HeifUnsupported&){if(!allow_matrix_fallback)throw;}
-    if(!lut)matrix<256>(b,false,allow_matrix_fallback,curves,columns);
+    bool gray=gray_icc(b);
+    try{if(!gray)lut=readLut(b);}catch(const HeifUnsupported&){if(!allow_matrix_fallback)throw;}
+    if(!lut)matrix<256>(b,gray,allow_matrix_fallback,curves,columns);
     std::array<std::array<Triple,256>,3> linear{};
     for(unsigned c=0;c<3;c++)for(unsigned i=0;i<256;++i)for(unsigned j=0;j<3;++j)
         linear[c][i][j]=columns[c][j]*curves[c][i];

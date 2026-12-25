@@ -16,6 +16,7 @@ struct MatrixIcc {
     std::array<std::array<double,3>,3> columns{};
     std::array<std::array<double,4097>,3> curves{};
 };
+bool gray_icc(std::span<const std::uint8_t>) noexcept;
 void read_matrix_icc(MatrixIcc& dst,std::span<const std::uint8_t> profile,bool gray);
 // HEIF RGB matrix/TRC profiles with D50 XYZ connection space. Convert
 // straight BGRA in place, leaving opacity untouched.

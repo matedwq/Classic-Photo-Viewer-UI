@@ -1,0 +1,296 @@
+name: Stage 29 native release qualification
+on:
+  push:
+    branches: ['stage29/1.1.2']
+    paths: ['.github/workflows/stage29-112.yml','src/**','tests/**','ports/**','CMakeLists.txt']
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: "!contains(github.event.head_commit.message, '[apple-only]')"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-11-arm
+            target: ARM64
+          - os: windows-latest
+            target: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 85
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Configure the full suite
+        run: |
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          cmake -S . -B build -A ${{ matrix.target }} -T v143
+      - name: Build the application and every executable referenced by CTest
+        run: |
+          python - <<'PY'
+          import re, pathlib
+          text = pathlib.Path('build/CTestTestfile.cmake').read_text(encoding='utf-8')
+          names = set(re.findall(r'/Release/([\w-]+)\.exe',text))
+          names.update(['stage28_render','ClassicPhotoViewerSetup','ClassicPhotoDiagnostic','ClassicPhotoThumbnail','benchmark_window_tests'])
+          names.discard('ClassicPhotoViewerSetup-arm64')
+          assert len(names)>150,len(names)
+          with open("CMakeLists.txt","a") as out:
+              out.write('\nadd_custom_target(regression_targets DEPENDS ' + ' '.join(sorted(names)) + ')\n')
+          PY
+          cmake -S . -B build
+          export CL=-MP3
+          cmake --build build --config Release --parallel 3 --target regression_targets
+      - name: Run all Windows tests
+        run: ctest --test-dir build -C Release --no-tests=error --output-on-failure --output-junit regression.xml
+      - name: Verify native binaries
+        if: runner.os == 'Windows'
+        run: |
+          python - <<'PYTHON'
+          import os, pathlib, struct, hashlib
+          arm=os.environ["RUNNER_ARCH"]=="ARM64"
+          folder=pathlib.Path("build/Release")
+          for name in ("ClassicPhotoViewer.exe","ClassicPhotoThumbnail.dll","ClassicPhotoDiagnostic.exe","ClassicPhotoViewerUninstall.exe",
+                       "ClassicPhotoViewerSetup"+("-arm64" if arm else "")+".exe"):
+              data=(folder/name).read_bytes()
+              machine=struct.unpack_from("<H",data,struct.unpack_from("<I",data,60)[0]+4)[0]
+              print(name,hex(machine),hashlib.sha256(data).hexdigest())
+              assert machine==(0xaa64 if arm else 0x8664)
+          PYTHON
+      - name: Build the 1.0.9 reference with the same toolchain
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 2c4a5ef1d8b8ce2f61f614f9a4a638f654f17737605b17f8c961c99fc9c83331
+          git -C baseline checkout --detach FETCH_HEAD
+          cmake -S baseline -B base -A ${{ matrix.target }} -T v143
+          export CL=-MP3
+          cmake --build base --target benchmark_tests stage28_render ClassicPhotoViewer --config Release --parallel 3
+      - name: CPV-2 before and after on this CPU, followed by scalar verification
+        run: |
+          set -euo pipefail
+          build/Release/stage25_tests.exe > session.txt
+          python tools/stage25_startup.py > startup.json
+          base/Release/benchmark_tests.exe old1.json
+          build/Release/benchmark_tests.exe new1.json
+          build/Release/benchmark_tests.exe new2.json
+          base/Release/benchmark_tests.exe old2.json
+          build/Release/benchmark_tests.exe scalar.json 1 0 0
+          build/Release/large_raster_tests.exe | tee raster.txt
+          base/Release/stage28_render.exe > render0.txt
+          build/Release/stage28_render.exe > render1.txt
+          build/Release/stage28_render.exe > render2.txt
+          base/Release/stage28_render.exe > render3.txt
+          viewer="$(cygpath -aw build/Release/ClassicPhotoViewer.exe)"
+          mkdir bench-ui
+          (cd bench-ui && ../build/Release/benchmark_window_tests.exe "$viewer")
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage29-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            build/regression.xml
+            old*.json
+            new*.json
+            scalar.json
+            raster.txt
+            session.txt
+            startup.json
+            render*.txt
+            build/Release/ClassicPhoto*.exe
+            build/Release/ClassicPhotoThumbnail.dll
+  apple:
+    if: "!contains(github.event.head_commit.message, '[windows-only]')"
+    # An Apple-only qualification can retry capacity timeouts independently
+    # of the longer Windows CPV-2 comparison.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 80
+    steps:
+      - name: Configure Apple silicon
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sysctl machdep.cpu.brand_string
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          cmake -S . -B build -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -Isrc -Ibuild/generated -fsyntax-only ports/macos-arm64/{main,thumbnail}.cpp
+      - name: Build and run all registered tests
+        run: |
+          cmake --build build --parallel 4
+          ctest --test-dir build --no-tests=error --output-on-failure --output-junit regression.xml
+      - name: Verify native bundle, Quick Look and AppKit
+        run: |
+          set -euo pipefail
+          app=build/ClassicPhotoViewer.app
+          ext="$app/Contents/PlugIns/ClassicPhotoThumbnail.appex"
+          for binary in "$app/Contents/MacOS/ClassicPhotoViewer" "$ext/Contents/MacOS/ClassicPhotoThumbnail"; do
+            test "$(lipo -archs "$binary")" = arm64
+            otool -L "$binary"
+          done
+          plutil -lint "$app/Contents/Info.plist" "$ext/Contents/Info.plist"
+          codesign --force --sign - --entitlements ports/macos-arm64/thumbnail.entitlements "$ext"
+          codesign --force --sign - "$app"
+          bash tools/check_apple_bundle.sh "$PWD/$app"
+          { printf 'P5\n10000 10000\n255\n'; dd if=/dev/zero bs=1000000 count=100; } > "$RUNNER_TEMP/large.pgm"
+          "$app/Contents/MacOS/ClassicPhotoViewer" --self-test "$RUNNER_TEMP/large.pgm"
+          ditto -c -k --keepParent "$app" ClassicPhotoViewer-1.1.2-macOS-Apple-silicon-arm64.zip
+          shasum -a 256 ClassicPhotoViewer*.zip
+      - name: Build the 1.0.9 reference with the same toolchain
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 2c4a5ef1d8b8ce2f61f614f9a4a638f654f17737605b17f8c961c99fc9c83331
+          git -C baseline checkout --detach FETCH_HEAD
+          cmake -S baseline -B base -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          cmake --build base --target benchmark_tests stage28_render ClassicPhotoViewer --parallel 4
+      - name: CPV-2 before and after on this CPU, followed by scalar verification
+        run: |
+          set -euo pipefail
+          build/stage25_tests > session.txt
+          python3 tools/stage25_startup.py > startup.json
+          base/benchmark_tests old1.json
+          build/benchmark_tests new1.json
+          build/benchmark_tests new2.json
+          base/benchmark_tests old2.json
+          build/benchmark_tests scalar.json 1 0 0
+          build/large_raster_tests | tee raster.txt
+          base/stage28_render > render0.txt
+          build/stage28_render > render1.txt
+          build/stage28_render > render2.txt
+          base/stage28_render > render3.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage29-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            build/regression.xml
+            old*.json
+            new*.json
+            scalar.json
+            raster.txt
+            session.txt
+            startup.json
+            render*.txt
+            ClassicPhotoViewer-1.1.2-macOS-Apple-silicon-arm64.zip
+      - name: Export release project and select the stripped platform sources
+        run: |
+          set -euo pipefail
+          python3 tools/port_sources.py dist --target unified
+          python3 tools/port_sources.py dist
+          python3 -m zipfile -e dist/ClassicPhotoViewer-1.1.2-macOS-Apple-silicon-arm64-source.zip extracted
+          mv extracted/ClassicPhotoViewer-* single
+          for src in dist/*unified single; do
+            cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+          done
+      - name: Compile the shipping Apple silicon kit independently
+        run: |
+          cmake --build single/build --parallel 4 --target ClassicPhotoViewer
+          test "$(lipo -archs single/build/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer)" = arm64
+      - name: Package and verify the qualified app and Quick Look extension
+        run: |
+          set -euo pipefail
+          bundle=ClassicPhotoViewer-1.1.2-macOS-Apple-silicon-arm64.zip
+          shasum -a 256 "$bundle"
+          ditto -x -k "$bundle" pkg-input
+          bash tools/package_macos.sh pkg-input/ClassicPhotoViewer.app 1.1.2 ClassicPhotoViewer-1.1.2-macOS-Apple-silicon-arm64.pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage29-apple-installer
+          path: ClassicPhotoViewer-1.1.2-macOS-Apple-silicon-arm64.pkg
+          if-no-files-found: error
+      - name: Build both versions of the file comparison
+        run: |
+          set -euo pipefail
+          mkdir interleaved
+          for dir in base build; do
+            tree=.
+            test "$dir" = base && tree=baseline
+            cmake --build "$dir" --parallel 4 --target cpv_thumbnail_core cpv_benchmark_inputs
+            xcrun clang++ -std=c++23 -O3 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$dir/generated" -I"$tree/ports/macos-arm64" tools/stage25_mac_io.cpp "$dir"/libcpv_{thumbnail_core,benchmark_inputs,codec}.a -o "interleaved/$dir-io"
+          done
+      - name: Compare warm file streams and require identical output
+        run: |
+          set -euo pipefail
+          cd interleaved
+          ./build-io prepare
+          for i in {0..17}; do
+            ./build-io new1 "$i" >> new1.txt
+            ./base-io old1 "$i" >> old1.txt
+            ./base-io old2 "$i" >> old2.txt
+            ./build-io new2 "$i" >> new2.txt
+          done
+          for file in pixels-*-old1; do
+            for run in new1 new2 old2; do cmp "$file" "${file%old1}$run"; done
+          done
+
+          test "$(grep -c '^photo-ms' old1.txt)" = 15
+          test "$(grep -c '^edge-ms' old1.txt)" = 50
+          for run in new1 new2 old2; do
+            diff <(awk '/^photo-ms/ {print $3,$6}' old1.txt) <(awk '/^photo-ms/ {print $3,$6}' "$run.txt")
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage29-file-reverse
+          path: |
+            interleaved/old*.txt
+            interleaved/new*.txt
+      - name: Repeat the Standard suite in the same order
+        run: |
+          set -euo pipefail
+          cd interleaved
+          ../build/benchmark_tests new1.json
+          ../base/benchmark_tests old1.json
+          ../base/benchmark_tests old2.json
+          ../build/benchmark_tests new2.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage29-order
+          path: 'interleaved/*.json'
+          if-no-files-found: error
+  regression:
+    if: "!contains(github.event.head_commit.message, '[apple-only]') && !contains(github.event.head_commit.message, '[windows-only]')"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - name: Reproduce exact 1.1.2 source tree
+        run: |
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Compile and run every registered portable test
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4
+          ctest --test-dir build --no-tests=error --output-on-failure --parallel 2 --output-junit regression.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regression-${{ matrix.os }}
+          path: build/regression.xml
+      - name: Prepare the Linux x64 playback probe for the offline corpus replay
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          c++ -std=c++23 -O2 -Isrc tests/p59_vector_probe.cpp build/libcpv_thumbnail_core.a build/libcpv_codec.a -pthread -o vector-probe
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-24.04'
+        with:
+          name: stage29-vector-probe
+          path: vector-probe
+          if-no-files-found: error
+# Requeue the Apple silicon job after the hosted runner allocation timeout.

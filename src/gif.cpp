@@ -2,6 +2,7 @@
 #include "gif.hpp"
 #include "asset_pack.hpp"
 #include <algorithm>
+#include <cstring>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -33,10 +34,15 @@ std::vector<Pixel> table(Cursor& c,unsigned packed){
 static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
     if(minimum<2||minimum>11||!expected||expected>pack::limit/4||bytes.size()>pack::limit)bad();
     const unsigned clear=1u<<minimum,eoi=clear+1;
-    unsigned next=eoi+1,width=minimum+1,old=4096,first=0;
-    std::array<std::uint16_t,4096> prefix{};
-    std::array<std::uint8_t,4096> suffix{},stack{};
-    Bytes out;out.reserve(expected);
+    // Each phrase is the preceding phrase followed by the first
+    // literal of the next one, already contiguous in the output. Only
+    // the pending dictionary entry can overlap the write position.
+    unsigned next=eoi+1,width=minimum+1;
+    struct Phrase {std::uint32_t offset,length;};
+    std::array<Phrase,4096> phrases;
+    Phrase previous{};
+    Bytes out(expected);
+    std::size_t written=0;
     std::size_t pos=0;unsigned bits=0;std::uint32_t acc=0;
     auto code=[&]{
         while(bits<width){if(pos==bytes.size())bad();acc|=std::uint32_t(bytes[pos++])<<bits;bits+=8;}
@@ -44,39 +50,42 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
     };
     try{
     // Some encoders start with a literal. The initial dictionary is
-    // already empty and the old==4096 check rejects dictionary references.
+    // already empty and the empty previous phrase rejects dictionary references.
     for(;;){
         // Some encoders emit EOI at the previous width if the very last
         // pixel grows the dictionary. Accept only an exact terminal code.
-        if(out.size()==expected&&width>minimum+1&&next==(1u<<(width-1))&&
+        if(written==expected&&width>minimum+1&&next==(1u<<(width-1))&&
            (bytes.size()-pos)*8+bits==width-1){
             while(pos<bytes.size()){acc|=std::uint32_t(bytes[pos++])<<bits;bits+=8;}
             if(acc==eoi)return out;
             bad();
         }
         const unsigned in=code();
-        if(in==clear){next=eoi+1;width=minimum+1;old=4096;continue;}
-        if(in==eoi){if(out.size()!=expected)bad();return out;}
-        if(in>next||in>=4096||(old==4096&&in>=clear))bad();
-        unsigned n=0,k=in;
-        if(k==next){if(old==4096||next==4096)bad();stack[n++]=static_cast<std::uint8_t>(first);k=old;}
-        while(k>=clear){
-            if(k<=eoi||k>=next||n>=stack.size())bad();
-            stack[n++]=suffix[k];k=prefix[k];
+        if(in==clear){next=eoi+1;width=minimum+1;previous={};continue;}
+        if(in==eoi){if(written!=expected)bad();return out;}
+        if(in>next||in>=4096||written==expected)bad();
+        const unsigned start=unsigned(written);
+        if(in<clear){
+            if(in>255)bad();
+            out[written++]=std::uint8_t(in);
+        }else{
+            if(!previous.length)bad();
+            const bool pending=in==next;
+            const auto phrase=pending?previous:phrases[in];
+            if(phrase.length+unsigned(pending)>expected-written)bad();
+            std::memcpy(out.data()+written,out.data()+phrase.offset,phrase.length);
+            written+=phrase.length;
+            if(pending)out[written++]=out[phrase.offset];
         }
-        if(k>255||n>=stack.size())bad();
-        first=k;stack[n++]=static_cast<std::uint8_t>(k);
-        if(n>expected-out.size())bad();
-        while(n)out.push_back(stack[--n]);
-        if(old!=4096&&next<4096){
-            prefix[next]=static_cast<std::uint16_t>(old);
-            suffix[next]=static_cast<std::uint8_t>(first);
-            ++next;if(next==(1u<<width)&&width<12)++width;
+        if(previous.length&&next<4096){
+            phrases[next++]={previous.offset,previous.length+1};
+            if(next==(1u<<width)&&width<12)++width;
         }
-        old=in;
+        previous={start,unsigned(written)-start};
     }
     }catch(const std::runtime_error&){
-        if(!recover||out.empty())throw;
+        if(!recover||!written)throw;
+        out.resize(written);
         return out;
     }
 }

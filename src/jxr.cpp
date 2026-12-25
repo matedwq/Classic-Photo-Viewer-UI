@@ -1,6 +1,7 @@
 // JPEG XR, ITU-T T.832 (2019), clauses 8, 9 and Annex A.
 // Integer, fixed-point and floating-point monochrome, CMYK or RGB, including subsampled color and alpha.
 #include "jxr.hpp"
+#include "professional_internal.hpp"
 #include "build_architecture.hpp"
 #if defined(CPV_ARM64)
 #include "arch/arm64/neon.hpp"
@@ -819,20 +820,23 @@ void chromaTransform(Block &p, unsigned sub) {
 // Convert only the final raster to sRGB. Coverage is always linear.
 struct OutputEncoding {
     unsigned ink{},kind{}, mantissa{}, bias{}, centerX{}, centerY{};
-    std::uint8_t linear(int sample,unsigned shift,bool alpha) const {
-        if(sample<=0) return 0;
-        double v;
+    float* rgba{};
+    double value(int sample,unsigned shift) const {
         if(kind==3 || kind==6)
-            v=std::ldexp(double(sample),int(shift)-(kind==3?13:24));
-        else {
-            const unsigned n=kind==4?10:mantissa;
-            const unsigned e=unsigned(sample)>>n;
-            if(kind==4 && e>=31) return 255;
-            const unsigned unit=1u<<n;
-            const unsigned sig=(unsigned(sample)&(unit-1))+(e?unit:0);
-            const int power=int(std::max(1u,e))-(kind==4?15:bias<128?int(bias):int(bias)-256)-int(n);
-            v=power>0?1.:std::ldexp(double(sig),power);
-        }
+            return std::ldexp(double(sample),int(shift)-(kind==3?13:24));
+        const unsigned bits=sample<0?0u-unsigned(sample):unsigned(sample);
+        const unsigned n=kind==4?10:mantissa, e=bits>>n, unit=1u<<n;
+        const unsigned sig=(bits&(unit-1))+(e?unit:0);
+        const int biasValue=kind==4?15:bias<128?int(bias):int(bias)-256;
+        const int power=int(std::max(1u,e))-biasValue-int(n);
+        // The display surface has finite headroom. Saturate oversized
+        // exponents before converting to float, preserving the sign.
+        double magnitude=(kind==4 && e>=31)||power>64?1.e30:std::ldexp(double(sig),power);
+        return sample<0?-magnitude:magnitude;
+    }
+    std::uint8_t linear(int sample,unsigned shift,bool alpha) const {
+        if(sample<=0)return 0;
+        const double v=value(sample,shift);
         if(v>=1) return 255;
         if(alpha)return std::uint8_t(255*v+.5);
         // Preserve rounding at sRGB boundaries. Only intervals where the
@@ -915,6 +919,13 @@ void block(Image &out, unsigned x, unsigned y, const Tile &grid, bool scaled, un
             };
             if(y+j<top||x+i<left)continue;
             auto p = out.pixels.data()+4*((y+j-top)*out.width+x+i-left);
+            if(!full8 && encoding.rgba){
+                auto q=encoding.rgba+(p-out.pixels.data());
+                auto real=[&](int n){return float(encoding.value(scaled?(n+3)>>3:n,shift));};
+                if(alpha)q[3]=encoding.kind>2?std::clamp(real(l),0.f,1.f):byte(l)/255.f;
+                else {q[0]=real(r);q[1]=real(g);q[2]=real(r+v);q[3]=1;}
+                continue;
+            }
             if(alpha){p[3]=byte(l);continue;}
             if(!full8&&encoding.ink){
                 // T.832 tables 186–188. CMYK and CMYKDIRECT have different
@@ -941,7 +952,10 @@ void block(Image &out, unsigned x, unsigned y, const Tile &grid, bool scaled, un
         }
 }
 } // namespace
-ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) {
+static ExtraImageInfo read_xr(Bytes file, Image *image, bool *preview, unsigned edge,
+                              const ProfessionalView* view,bool* probe) {
+    std::vector<float> scratch;
+    auto& rgba=view&&view->linear?*view->linear:scratch;
     auto le = [&](size_t p, unsigned n = 4) {
         expect(p <= file.size() && n <= file.size() - p);
         unsigned value = 0;
@@ -1012,6 +1026,12 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
             alphaSize -= std::min(alphaSize, alphaOffset);
         expect(alphaOffset >= offset + size && alphaOffset <= file.size() && alphaSize >= 20 &&
                alphaSize <= file.size() - alphaOffset);
+    }
+    if(probe){
+        unsigned kind=file[offset+11]&15;
+        *probe=!std::memcmp(file.data()+offset,"WMPHOTO\0",8)&&
+            (kind==3||kind==4||kind==6||kind==7)&&std::uint64_t(width)*height<=50ull*1024*1024;
+        return {"JXR",width,height};
     }
     auto decode_plane = [&](Bytes stream, bool alpha) {
         const auto size = stream.size();
@@ -1165,6 +1185,11 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
             *image = {w, h, std::vector<std::uint8_t>(std::size_t(w) * h * 4)};
         if (image && alpha)
             expect(image->width == w && image->height == h);
+        if(view){
+            expect((alpha||kind>2)&&std::uint64_t(w)*h<=50ull*1024*1024);
+            if(!alpha)rgba.resize(image->pixels.size());
+            for(auto &e:encoding)e.rgba=rgba.data();
+        }
         // Entropy and prediction restart per tile. For soft boundaries
         // only, the two inverse overlap filters span tile edges. Interleave
         // packet readers by row so the filter still needs at most 3 rows.
@@ -1453,6 +1478,28 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
     decode_plane(file.subspan(offset, size), false);
     if (alphaOffset)
         decode_plane(file.subspan(alphaOffset, alphaSize), true);
+    if(view){
+        // Work in source linear light until unassociation, orientation
+        // and exposure are complete. Reuse the caller's float surface.
+        Image oriented;
+        if(orientation)oriented={orientation&4?height:width,orientation&4?width:height,
+                                std::vector<std::uint8_t>(image->pixels.size())};
+        auto& target=orientation?oriented:*image;
+        std::vector<float> source;
+        if(orientation&&view->linear)source.swap(rgba);
+        const auto& samples=source.empty()?rgba:source;
+        pro::Display display(target,*view);
+        for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x){
+            unsigned u=orientation&4?height-1-y:x,v=orientation&4?x:y;
+            if(orientation&2)u=target.width-1-u;
+            if(orientation&1)v=target.height-1-v;
+            auto q=samples.data()+4*(y*width+x);
+            float factor=associated?(q[3]>0?1/q[3]:0):1;
+            display.store(target.pixels.data()+4*(v*target.width+u),q[0]*factor,q[1]*factor,q[2]*factor,q[3]);
+        }
+        if(orientation)*image=std::move(oriented);
+        return {"JXR",image->width,image->height};
+    }
     if(associated&&image){
         for(size_t i=0;i<image->pixels.size();i+=4){
             auto p=image->pixels.data()+i;
@@ -1491,5 +1538,20 @@ ExtraImageInfo read_jxr(Bytes file, Image *image, bool *preview, unsigned edge) 
     if (orientation & 4)
         std::swap(width, height);
     return {"JXR", width, height};
+}
+ExtraImageInfo read_jxr(Bytes file,Image* image,bool* preview,unsigned edge){
+    return read_xr(file,image,preview,edge,nullptr,nullptr);
+}
+bool jxr_hdr(Bytes file) noexcept{
+    bool linear=false;
+    try{read_xr(file,nullptr,nullptr,0,nullptr,&linear);}catch(...){return false;}
+    return linear;
+}
+Image decode_jxr_hdr(Bytes file,const ProfessionalView& view){
+    Image image;
+    expect(!view.layer);
+    if(!view.linear&&!view.shoulder&&view.exposure==1)read_jxr(file,&image);
+    else read_xr(file,&image,nullptr,0,&view,nullptr);
+    return image;
 }
 } // namespace cpv

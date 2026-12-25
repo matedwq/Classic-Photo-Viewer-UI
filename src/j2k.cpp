@@ -836,9 +836,14 @@ struct Decoder{
                 if(!components||components>4||(!palette.empty()&&components!=1)||
                    (opacity&&(components%2||alphaIndex+1!=components)))bad();
                 for(unsigned j=0;j<components;++j){
-                    unsigned bits=s.byte()+1;
+                    // The inverse wavelet already delivers centred values.
+                    // Level-shift both signed and unsigned components into
+                    // the display range only after the colour transform.
+                    const unsigned descriptor=s.byte();
+                    unsigned bits=(descriptor&127)+1;
+                    if((descriptor&128)&&(!palette.empty()||(opacity&&j==alphaIndex)))bad();
                     if(!j)precision=bits;
-                    if(bits!=precision||bits<8||bits>16||(!palette.empty()&&bits!=8))bad();
+                    if(bits!=precision||bits>16||(!palette.empty()&&bits!=8))bad();
                     unsigned sx=s.byte(),sy=s.byte();
                     if(!sx||!sy||sx>2||sy>2||(!j&&(sx!=1||sy!=1)))bad();
                     subX[j]=sx-1;subY[j]=sy-1;
