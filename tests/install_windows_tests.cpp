@@ -468,7 +468,15 @@ int wmain(int argc,wchar_t** argv){try{
         require(capture(staging.path,update_command(request)).first==2&&WaitForSingleObject(events.ready.h,0)==WAIT_TIMEOUT&&WaitForSingleObject(parent.process.h,0)==WAIT_TIMEOUT,"production staging marker rejection before readiness");
         require(fs::exists(staging.path)&&sha256(read_regular_file(target))==old_hash,"bad staging marker leaves package and viewer intact");write(staging.marker,{reinterpret_cast<const std::uint8_t*>(original_marker.data()),original_marker.size()});
         require(capture(setup_path,update_command(request)).first==2&&sha256(read_regular_file(setup_path))==setup_hash,"production refuses cleanup of a manual/nonstaged setup");pass("production_staging_identity_rejections");
-        CleanupLog cleanup_log;auto installer=start(staging.path,update_command(request),false,cleanup_log.output.h);require(WaitForSingleObject(events.ready.h,25000)==WAIT_OBJECT_0,"production setup ready");require(sha256(read_regular_file(target))==old_hash,"production setup waits for proceed");require(SetEvent(events.proceed.h)!=FALSE,"production setup proceed");require(close_viewer(parent.pid),"bound parent closes through WM_CLOSE");const auto installer_exit=wait(installer,60000);cleanup_log.finish();require(installer_exit==0,"production setup applied");installer.thread=Handle();installer.process=Handle();
+        // Simulate a scanner retaining the marker briefly after Setup exits.
+        // Allow deletion, while delaying removal of the directory entry.
+        Handle observer(CreateFileW(staging.marker.c_str(),FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        require(observer.h!=INVALID_HANDLE_VALUE,"observe shared staging marker");
+        CleanupLog cleanup_log;auto installer=start(staging.path,update_command(request),false,cleanup_log.output.h);require(WaitForSingleObject(events.ready.h,25000)==WAIT_OBJECT_0,"production setup ready");require(sha256(read_regular_file(target))==old_hash,"production setup waits for proceed");require(SetEvent(events.proceed.h)!=FALSE,"production setup proceed");require(close_viewer(parent.pid),"bound parent closes through WM_CLOSE");const auto installer_exit=wait(installer,60000);
+        Sleep(300);
+        observer=Handle();
+        cleanup_log.finish();require(installer_exit==0,"production setup applied");installer.thread=Handle();installer.process=Handle();
         const auto reopened=find_viewer(target);require(reopened&&photo_reopened(reopened,photo)&&sha256(read_regular_file(target))==viewer_hash,"production setup exact update and photo relaunch");
         const auto cleanup_deadline=GetTickCount64()+15000;while((staging_pending(staging.path)||staging_pending(staging.marker)||staging_pending(staging.directory))&&GetTickCount64()<cleanup_deadline)Sleep(25);
         describe_cleanup_path("setup",staging.path);describe_cleanup_path("marker",staging.marker);describe_cleanup_path("directory",staging.directory);
