@@ -297,3 +297,4 @@ jobs:
           name: stage28-vector-probe
           path: vector-probe
           if-no-files-found: error
+# Requeue the Apple silicon job after the hosted runner allocation timeout.
