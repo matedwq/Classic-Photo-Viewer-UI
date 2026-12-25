@@ -28,7 +28,7 @@ jobs:
             cmake --build "$1/build" --parallel 4 --target cpv_thumbnail_core cpv_benchmark_inputs benchmark_tests
             xcrun clang++ -std=c++23 -O3 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$1/src" -I"$1/build/generated" -I"$1/ports/macos-arm64" tools/stage25_mac_io.cpp "$1/build"/libcpv_{thumbnail_core,benchmark_inputs,codec}.a -o "$1/io"
           }
-          build_case new 0a45d7e062b65b27bf5e684bde09be917f650915756bb266a519aa697d903d5f
+          build_case new b341eced1a15947f2d00e09d70e4c4aa023be8b9affca16e6cc62989da90905d
           build_case old 5c3a4df617370d128f5b37446b7e28040e16c53aaada46aa8731aff5b475d66e
       - name: Compare warm file streams and require identical output
         run: |
