@@ -102,6 +102,7 @@ Image photoshop(B b, ProfessionalInfo &info, bool render, unsigned edge) {
         if(!render)return {};
         return layers::photoshop_layers(layerData,w,h,depth,mode,large,edge);
     }
+    auto merged=[&]() -> Image {
     unsigned compression = r.u16();
     require(compression <= 3, "Photoshop compression");
     info.compression = std::array<Str, 4>{"Uncompressed", "PackBits", "ZIP", "ZIP prediction"}[compression];
@@ -240,5 +241,15 @@ Image photoshop(B b, ProfessionalInfo &info, bool render, unsigned edge) {
         }
     }
     return std::move(g.image);
+    };
+    try{return merged();}
+    catch(const std::runtime_error&){
+        // Some editors write a valid layer section but omit or truncate
+        // the compatibility image. Never accept an empty layer stack.
+        if(!render || layerData.empty())throw;
+        auto result=layers::photoshop_layers(layerData,w,h,depth,mode,large,edge);
+        info.compression="Layer composite";
+        return result;
+    }
 }
 } // namespace cpv::pro

@@ -1,5 +1,7 @@
 #include "deflate.hpp"
 #include "layers.hpp"
+#include "svg.hpp"
+#include <charconv>
 #include "tiff_packbits.hpp"
 namespace cpv::layers {
 namespace {
@@ -26,6 +28,20 @@ struct Layer {
     Str mode;
     unsigned opacity{}, kind{}, background = 255, flags{};
     bool visible{}, clip{};
+    unsigned density=255,vectorDensity=255;
+    B path;
+    std::array<Byte,4> overlay{};
+    Blend overlayMode{};
+    unsigned weight(unsigned alpha)const{
+        return 255-mul(density,(flags&4)?alpha:255-alpha);
+    }
+    void effect(Byte* s)const{
+        if(!overlay[3])return;
+        auto a=s[3];
+        s[3]=255;
+        pixel(s,overlay.data(),255,overlayMode);
+        s[3]=a;
+    }
     std::optional<std::array<Byte, 4>> solid;
 };
 Bytes plane(B b, const Rect &r, unsigned depth, bool large, bool raw=false) {
@@ -91,6 +107,12 @@ Layer record(Reader &r, bool large) {
         l.mask.read(mask);
         l.background = mask.byte();
         l.flags = mask.byte();
+        if((l.flags&16) && !mask.data.empty()){
+            auto parameters=mask.byte();
+            if(parameters&1)l.density=mask.byte();
+            if(parameters&2)mask.take(8);
+            if(parameters&4)l.vectorDensity=mask.byte();
+        }
         if (l.flags & 1) {
             l.mask.x += l.box.x;
             l.mask.y += l.box.y;
@@ -128,12 +150,85 @@ Layer record(Reader &r, bool large) {
             }
             l.solid = fill;
         }
+        if((key=="vmsk" || key=="vsms") && block.size()>=8 && dword(block,0)==3 && !(dword(block,4)&4))
+            l.path=block;
+        if(key=="lrFX" && block.size()>=4 && !word(block,0)){
+            // Legacy solid colour overlay, RGB colour space. Native colour
+            // follows the RGB fallback, which is independent of document mode.
+            Reader effects{block.subspan(2)};
+            auto count=effects.u16();
+            require(count<=64);
+            while(count--){
+                if(text(effects.take(4))!="8BIM")break;
+                auto name=text(effects.take(4));
+                auto item=effects.take(effects.u32());
+                if(name=="sofi" && item.size()>=24 && item[23] && !word(item,12)
+                    && text(item.subspan(4,4))=="8BIM"){
+                    l.overlayMode=blend(text(item.subspan(8,4)));
+                    l.overlay={item[18],item[16],item[14],item[22]};
+                }
+            }
+        }
         if (key == "iOpa" && !block.empty())
             l.opacity = mul(l.opacity, block[0]);
         if (block.size() % 2 && !extra.data.empty())
             extra.take(1);
     }
     return l;
+}
+// Closed 8.24 Bezier contours use document-normalised vertical/horizontal
+// coordinates. Reuse the native antialiased path rasteriser at output scale.
+Bytes vector_mask(const Layer& layer,const Canvas& canvas,Budget& budget){
+    if(layer.path.empty()||!layer.vectorDensity)return {};
+    auto w=canvas.image.width,h=canvas.image.height;
+    budget.use(w,h);
+    Reader r{layer.path.subspan(8)};
+    require(r.data.size()%26==0 && r.data.size()/26<=32768);
+    std::string markup="<svg width='"+std::to_string(w)+"' height='"+std::to_string(h)+
+        "'><path fill-rule='evenodd' d='";
+    bool inverse=(dword(layer.path,4)&1)!=0,have=false;
+    auto point=[&](B data){
+        auto value=[&](unsigned offset,unsigned axis){
+            double n=std::bit_cast<std::int32_t>(dword(data,offset))*(axis/16777216.);
+            char buf[48];
+            auto result=std::to_chars(buf,buf+48,n,std::chars_format::general,15);
+            require(result.ec==std::errc{});
+            markup.append(buf,result.ptr);
+            markup+=' ';
+        };
+        value(4,w);value(0,h);
+    };
+    while(!r.data.empty()){
+        auto rec=r.take(26);
+        unsigned kind=word(rec,0);
+        if(kind==8){inverse^=word(rec,2)!=0;continue;}
+        if(kind==6||kind==7)continue;
+        require(kind==0,"Unsupported open Photoshop mask contour");
+        unsigned n=word(rec,2);
+        if(!n)continue;
+        auto first=r.data,prev=first;
+        for(unsigned i=0;i<n;++i){
+            auto knot=r.take(26);
+            require(word(knot,0)==1||word(knot,0)==2);
+            if(!i)markup+='M';
+            else{markup+='C';point(prev.subspan(18));point(knot.subspan(2));}
+            point(knot.subspan(10));
+            prev=knot;
+        }
+        markup+='C';point(prev.subspan(18));point(first.subspan(2));point(first.subspan(10));
+        markup+='Z';have=true;
+    }
+    if(!have)return {};
+    markup+="'/></svg>";
+    Image mask;
+    read_svg(B{reinterpret_cast<const Byte*>(markup.data()),markup.size()},&mask,0);
+    require(mask.width==w && mask.height==h);
+    Bytes coverage(Size(w)*h);
+    for(Size i=0;i<coverage.size();++i){
+        unsigned a=mask.pixels[i*4+3];
+        coverage[i]=Byte(255-mul(layer.vectorDensity,inverse?a:255-a));
+    }
+    return coverage;
 }
 } // namespace
 Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mode, bool large,
@@ -199,13 +294,19 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
                         mask = plane(p.bytes, l.mask, depth, large);
                     }
                 auto &parent = stack.back().canvas;
+                auto shape=mask.empty()?vector_mask(l,parent,budget):Bytes{};
                 for (Size i = 0; i < im.pixels.size(); i += 4) {
                     unsigned opacity = l.opacity;
                     if (!mask.empty()) {
                         unsigned u = parent.x(unsigned(i / 4 % im.width)) - l.mask.x;
                         unsigned v = parent.y(unsigned(i / 4 / im.width)) - l.mask.y;
                         unsigned a = u < l.mask.w && v < l.mask.h ? mask[Size(v) * l.mask.w + u] : l.background;
-                        opacity = mul(opacity, l.flags & 4 ? 255 - a : a);
+                        opacity = mul(opacity, l.weight(a));
+                    }
+                    if(!shape.empty())opacity=mul(opacity,shape[i/4]);
+                    if(l.overlay[3]){
+                        l.effect(&im.pixels[i]);
+                        layer.reset_pixel(&im.pixels[i]);
                     }
                     parent.merge(&dst.pixels[i],layer,i,opacity,m);
                 }
@@ -238,6 +339,8 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
         }
         if (!fill)
             require(!channels[0].empty() && (mode == 1 || (!channels[1].empty() && !channels[2].empty())));
+        // A rendered -2 channel already includes the vector coverage.
+        auto shape=mask.empty()?vector_mask(l,g.canvas,budget):Bytes{};
         raster = true;
         if (!l.clip && &l != &list.back() && std::next(&l)->clip)
             g.clip.resize(g.canvas.image.pixels.size() / 4);
@@ -260,8 +363,10 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
             if (!mask.empty()) {
                 unsigned u = x + box.x - l.mask.x, v = y + box.y - l.mask.y;
                 unsigned a = u < l.mask.w && v < l.mask.h ? mask[Size(v) * l.mask.w + u] : l.background;
-                s[3] = Byte(mul(s[3], l.flags & 4 ? 255 - a : a));
+                s[3] = Byte(mul(s[3], l.weight(a)));
             }
+            if(!shape.empty())s[3]=Byte(mul(s[3],shape[(dst-g.canvas.image.pixels.data())/4]));
+            l.effect(s);
             if (!g.clip.empty()) {
                 auto &a = g.clip[(dst - g.canvas.image.pixels.data()) / 4];
                 if (l.clip)
@@ -270,7 +375,8 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
                     a = Byte(mul(s[3], l.opacity));
             }
             if(!fill&&depth==16){
-                if(!mask.empty()||!g.clip.empty())precise[3]=s[3];
+                if(!mask.empty()||!g.clip.empty()||!shape.empty())precise[3]=s[3];
+                if(l.overlay[3])for(unsigned k=0;k<3;++k)precise[k]=s[k];
                 g.canvas.paint(dst,s,l.opacity,m,precise);
             }else g.canvas.paint(dst,s,l.opacity,m);
         });

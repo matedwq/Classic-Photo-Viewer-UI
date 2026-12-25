@@ -2,6 +2,7 @@
 // setup and the first round are outside the timed intervals.
 #include "gif_playback.hpp"
 #include "apng_canvas.hpp"
+#include "apng_playback.hpp"
 #include "webp_canvas.hpp"
 #include "svg.hpp"
 #include "scene.hpp"
@@ -61,4 +62,36 @@ int main(){
     SvgPlayback motion(input,std::move(first));
     measure("SVG",[&]()->const Image&{if(!motion.advance())throw std::runtime_error("SVG motion");return motion.image();});
     measure("Thumbnail",[&](){Image thumb;read_svg(input,&thumb,128);return thumb;});
+    // Change the input pixels/positions on every step. Hash the complete
+    // sequence outside the timed region for cross-version verification.
+    auto track=[](const char* name,auto& playback){
+        std::vector<long long> times;
+        std::uint64_t hash=0;
+        for(int i=0;i<32;++i){
+            auto begin=std::chrono::steady_clock::now();
+            if(!playback.advance())throw std::runtime_error("timeline ended");
+            auto& im=playback.image();
+            auto end=std::chrono::steady_clock::now();
+            if(i)times.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(end-begin).count());
+            for(auto p:im.pixels)hash=hash*31+p;
+        }
+        std::sort(times.begin(),times.end());
+        std::cout<<name<<" "<<times[times.size()/2]<<" "<<hash<<"\n";
+    };
+    Apng movie;movie.width=w;movie.height=h;
+    movie.frames={patch,patch,patch};
+    for(unsigned j=0;j<n;++j){
+        movie.frames[1].image.pixels[j*4]=std::uint8_t(j);
+        movie.frames[2].image.pixels[j*4+1]=std::uint8_t(255-j);
+    }
+    ApngPlayback flip(std::move(movie));
+    track("APNGPlay",flip);
+    auto pos=svg.find("to='0 0'");
+    svg.replace(pos,8,"to='40 0'");
+    read_svg(input={reinterpret_cast<const std::uint8_t*>(svg.data()),svg.size()},&first,0);
+    SvgPlayback slide(input,std::move(first));
+    track("SVGMotion",slide);
+    std::string tween=R"({"w":512,"h":512,"ip":0,"op":60,"fr":30,"layers":[{"ty":1,"ks":{"p":{"k":[{"t":0,"s":[0,0]},{"t":59,"s":[256,256]}]}},"sw":256,"sh":256,"sc":"#dd8833"}]})";
+    ScenePlayback move(std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t*>(tween.data()),tween.size()});
+    track("LottieMotion",move);
 }

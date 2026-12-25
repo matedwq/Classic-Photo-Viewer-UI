@@ -19,6 +19,8 @@ struct SvgAssets {
     std::vector<Outline> outlines;
     struct Cache;
     std::shared_ptr<Cache> geometry;
+    // Exclusive upper bound for the last rendered timeline sample.
+    double unchangedUntil{};
 };
 // Coordinates are in the scaled page, before rotation. Only the requested
 // rectangle owns a pixel buffer, regardless of the virtual page dimensions.
