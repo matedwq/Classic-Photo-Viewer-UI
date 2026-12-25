@@ -1,0 +1,57 @@
+name: Recheck all five Quick Look sizes on Apple silicon in alternating order
+on:
+  push:
+    branches: ['stage27/1.0.6']
+    paths: ['.github/workflows/stage27-macio.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Check out the qualification harness
+        run: |
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Build identical versions on another arm64 runner
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sysctl machdep.cpu.brand_string
+          build_case() {
+            git init --object-format=sha256 "$1"
+            git -C "$1" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$2"
+            git -C "$1" checkout --detach FETCH_HEAD
+            cmake -S "$1" -B "$1/build" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$1/build" --parallel 4 --target cpv_thumbnail_core cpv_benchmark_inputs
+            xcrun clang++ -std=c++23 -O3 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$1/src" -I"$1/build/generated" -I"$1/ports/macos-arm64" tools/stage25_mac_io.cpp "$1/build"/libcpv_{thumbnail_core,benchmark_inputs,codec}.a -o "$1/io"
+          }
+          build_case new "$GITHUB_SHA"
+          build_case old 5c3a4df617370d128f5b37446b7e28040e16c53aaada46aa8731aff5b475d66e
+      - name: Compare warm file streams and require identical output
+        run: |
+          set -euo pipefail
+          new/io prepare
+          for i in {0..17}; do
+            old/io old1 "$i" >> old1.txt
+            new/io new1 "$i" >> new1.txt
+            new/io new2 "$i" >> new2.txt
+            old/io old2 "$i" >> old2.txt
+          done
+          for file in pixels-*-old1; do
+            for run in new1 new2 old2; do cmp "$file" "${file%old1}$run"; done
+          done
+
+          test "$(grep -c '^photo-ms' old1.txt)" = 15
+          test "$(grep -c '^edge-ms' old1.txt)" = 50
+          for run in new1 new2 old2; do
+            diff <(awk '/^photo-ms/ {print $3,$6}' old1.txt) <(awk '/^photo-ms/ {print $3,$6}' "$run.txt")
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage27-file-io
+          path: |
+            old*.txt
+            new*.txt

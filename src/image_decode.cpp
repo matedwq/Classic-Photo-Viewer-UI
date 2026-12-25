@@ -98,6 +98,7 @@ static Image decode_impl(std::span<const std::uint8_t> b,bool* heif_base){
     if(b.size()>=2){
         if(b[0]=='B'&&(b[1]=='M'||b[1]=='A'))return decode_bmp(b);
         if(b[0]==0xff&&b[1]==0xd8){
+            if(!camera_signature(b).empty())return decode_camera(b);
             auto image=decode_jpeg(b);
             manage_jpeg(image,b);
             return image;

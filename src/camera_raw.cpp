@@ -126,10 +126,104 @@ bool minolta_rd175(Bytes b){
     return true;
 }
 #include "camera_flat.inc"
+// The legacy Raspberry Pi still camera writes a complete JPEG, then a
+// fixed-size BRCM block. The JPEG dimensions can be a resized crop.
+struct Module {
+    Text name;
+    unsigned w,h,bits,pitch,rows,black;
+    std::array<unsigned,4> phase;
+    std::array<int,9> matrix;
+    unsigned size()const{return 32768+pitch*rows;}
+};
+constexpr Module modules[]{
+    {"RP_imx477",4056,3040,12,6112,3056,256,{2,1,1,0},{5603,-1351,-600,-2872,11180,2132,600,453,5821}},
+    {"RP_imx219",3280,2464,10,4128,2480,66,{2,1,1,0},{5302,1083,-728,-5320,14112,1699,-863,2371,5136}},
+    {"RP_ov5647",2592,1944,10,3264,1952,16,{1,2,0,1},{12782,-4059,-379,-478,9066,1413,1340,1513,5176}}
+};
+const Module* module(Bytes b,std::uint64_t length){
+    if(length<=6404096||length>256ull*1024*1024||b.size()<16||
+       text(b.first(4))!="\xff\xd8\xff\xe1"||text(b.subspan(6,6))!=Text("Exif\0\0",6))return nullptr;
+    const auto end=4+Data{b}.word(4);
+    if(end<26||end>=length)return nullptr;
+    auto d=tiff(b.first(std::min<std::size_t>(end,b.size())).subspan(12));
+    if(d.word(2)!=42)return nullptr;
+    unsigned entries=0;
+    Ifd root(d,d.get(4),entries);
+    if(root.str(271)!="RaspberryPi")return nullptr;
+    auto model=root.str(272);
+    for(auto& m:modules)if(model==m.name&&length>m.size()+end)return &m;
+    return nullptr;
+}
+bool module_header(const Module& m,Bytes b){
+    if(b.size()<274||text(b.first(4))!="BRCM")return false;
+    Data d{b,true};
+    return d.word(208)==m.w&&d.word(210)==m.h&&d.word(246)==m.bits&&
+           d.word(270)==m.w&&d.word(272)==m.h;
+}
+CameraInfo broadcom(const Module& m,Bytes b,Sensor* sensor){
+    require(b.size()>m.size());
+    auto block=b.last(m.size());
+    require(module_header(m,block));
+    CameraInfo info;
+    info.format="RAW";info.model=m.name;
+    info.width=info.crop_width=m.w;info.height=info.crop_height=m.h;
+    info.depth=m.bits;info.bayer=true;info.channels=1;info.work_pixels=m.w*m.h;
+    info.orientation=info.preview_orientation=1;
+    info.preview=b.first(b.size()-block.size());
+    auto tags=tiff(part(b,12,Data{b}.word(4)-8));
+    Ifd root(tags,tags.get(4),info.entries);
+    info.preview_width=root.num(256);info.preview_height=root.num(257);
+    const auto o=root.num(274,1);
+    if(o>=1&&o<=8)info.orientation=info.preview_orientation=o;
+    if(!sensor)return info;
+    auto& s=*sensor;
+    s.width=s.w=s.right=m.w;s.height=s.h=s.bottom=m.h;
+    s.orientation=info.orientation;s.depth=m.bits;s.channels=1;s.bayer=true;s.directional=true;
+    s.black={double(m.black)};s.white.fill((1u<<m.bits)-1);
+    s.pattern=m.phase;s.camera.matrix=true;
+    for(unsigned i=0;i<9;++i)s.camera.color[0][i]=m.matrix[i]/10000.;
+    // The ASCII capture record lives inside APP1. A missing record
+    // leaves the calibrated daylight default in effect.
+    auto gain=[&](Text name){
+        auto t=text(tags.b);
+        auto at=t.find(name);
+        if(at==Text::npos)return 0.;
+        t.remove_prefix(at+name.size());
+        auto digit=[](char c){return c>='0'&&c<='9';};
+        if(t.size()<5||!digit(t[0])||t[1]!='.'||!digit(t[2])||!digit(t[3])||!digit(t[4]))return 0.;
+        return (1000*(t[0]-'0')+100*(t[2]-'0')+10*(t[3]-'0')+t[4]-'0')/1000.;
+    };
+    const double red=gain(" gain_r="),blue=gain(" gain_b=");
+    if(red>=.125&&blue>=.125)s.camera.neutral={1/red,1.,1/blue};
+    s.samples.resize(std::size_t(m.w)*m.h);
+    // MIPI RAW10/12 put the high bytes first, then the low bits of
+    // the group in increasing pixel order. Ignore line and frame padding.
+    rows(m.h,m.w,[&](unsigned first,unsigned last){
+        for(unsigned y=first;y<last;++y){
+            auto p=block.data()+32768+y*m.pitch;
+            auto out=s.samples.data()+y*m.w;
+            if(m.bits==12){
+                for(unsigned x=0;x<m.w;x+=2,p+=3){
+                    out[x]=std::uint16_t((p[0]<<4)|(p[2]&15));
+                    out[x+1]=std::uint16_t((p[1]<<4)|(p[2]>>4));
+                }
+            }else{
+                for(unsigned x=0;x<m.w;x+=4,p+=5)
+                    for(unsigned k=0;k<4;++k)out[x+k]=std::uint16_t((p[k]<<2)|((p[4]>>(2*k))&3));
+            }
+        }
+    });
+    return info;
+}
+
 Text identify(Bytes b){
     if(b.size()<16)return {};
     auto header=text(b.first(16));
     if(header.substr(0,2)=="II"&&header.substr(6,8)=="HEAPCCDR")return "CRW";
+    if(b[0]==255&&b[1]==216){
+        if(auto m=module(b,b.size());m&&module_header(*m,b.last(m->size())))return "RAW";
+        return {};
+    }
     if(header.starts_with("FOVb"))return "X3F";
     if(z2(b))return "MRW";
     if(minolta_rd175(b))return "MDC";
@@ -263,6 +357,7 @@ struct Layout{
     Sensor s;
     Payload p,reduced;
     Field tile_offsets,tile_sizes;
+    unsigned sony_origin{};
     void preview(Bytes b){
         // Read only bounded JPEG header segments for shell size selection.
         if(b.size()<4||b.size()>64*1024*1024||b[0]!=255||b[1]!=216)return;
@@ -554,7 +649,7 @@ struct Layout{
             p.stream=b.subspan(pos);
             if(p.version==8){
                 p.header=pos;p.stream=b;
-                for(unsigned i=0;i<p.stripes.size();++i)if(i!=3)p.stripes[i]=root.field(0x40+i);
+                for(unsigned i=0;i<p.stripes.size();++i)p.stripes[i]=root.field(0x40+i);
             }
             gains(root.num(36),root.num(37),root.num(38));
             preview(root.field(46).b);
@@ -598,6 +693,10 @@ struct Layout{
         }
         s.width=raw.num(256);s.height=raw.num(257);
         if(info.format=="ARW"&&raw.num(262)==6){
+            if(info.model=="ILCE-1M2"&&s.width==4608&&s.height==3072){
+                auto xy=raw.field(50719);
+                if(xy.count()==2&&xy.at()==xy.at(1)&&(xy.at()==6||xy.at()==8))sony_origin=xy.at();
+            }
             auto depths=raw.field(258);
             require(raw.num(259)==7&&depths.count()==3);
             for(unsigned c=0;c<3;++c)require(depths.at(c)==15);
@@ -1045,7 +1144,10 @@ struct Layout{
         }
         require(s.width&&s.height&&s.depth>=10&&s.depth<=16&&s.orientation>=1&&s.orientation<=8);
         const bool highRes=info.format=="3FR"||info.format=="RW2"||info.format=="IIQ"||info.format=="MOS"||info.format=="RAF"||info.format=="ORF"||info.format=="FFF";
-        require(!p.stream.empty()&&std::uint64_t(s.width)*s.height<=(info.format=="IIQ"?150u:highRes?112u:64u)*1024*1024);
+        const bool lumixMulti=info.format=="RW2"&&info.model=="DC-S1RM2"&&p.version==8&&
+            s.width==16296&&s.height==10856&&s.depth==14;
+        const auto ceiling=lumixMulti?169u:info.format=="IIQ"?150u:highRes?112u:64u;
+        require(!p.stream.empty()&&std::uint64_t(s.width)*s.height<=ceiling*1024*1024);
         auto match=std::find_if(std::begin(profiles),std::end(profiles),[&](const Profile& a){
             // The same Sony tile dimensions can contain Bayer or reduced 4:2:2.
             if(info.format=="ARW"&&a.model=="ILCE-7M5"&&
@@ -1055,11 +1157,11 @@ struct Layout{
         });
         if(match==std::end(profiles))unsupported();
         auto& a=*match;
-        s.directional=info.format=="IIQ"||info.format=="CR3"||
-            (info.format=="NEF"&&p.packing==34713&&p.stream.size()>=4&&Data{p.stream}.get(0)==0xff10ff50)||
-            (info.format=="RAF"&&info.model.starts_with("GFX"))||
-            (info.format=="ORF"&&s.width>=8000)||info.format=="DCS"||(info.format=="ARW"&&(p.packing==7||p.packing==32766));
+        s.directional=a.phase.size()==4;
         s.left=s.x=a.x;s.top=s.y=a.y;s.w=a.w;s.h=a.h;
+        // Same storage geometry, two different margins on the reduced
+        // 4:2:2 stream. Only these known even origins are admitted.
+        if(sony_origin)s.x=s.y=s.left=s.top=sony_origin;
         s.right=s.x+s.w;s.bottom=s.y+s.h;
         require(s.w>=6&&s.h>=6&&s.right<=s.width&&s.bottom<=s.height);
         s.bayer=true;s.channels=1;
@@ -1092,6 +1194,7 @@ struct Layout{
             if(info.model=="GFX 100")s.black={256};
             s.white.fill(65535);
         }else if(info.format=="DCS")s.white.fill(s.linear.back());
+        else if(info.format=="ARW"&&info.model=="ILME-FX2"&&p.packing==32767)s.white.fill(16380);
         else s.white.fill(variable?(1u<<s.depth)-1:a.white);
         s.camera.matrix=std::any_of(a.xyz.begin(),a.xyz.end(),[](int v){return v!=0;});
         for(unsigned i=0;i<9;++i)s.camera.color[0][i]=a.xyz[i]/10000.;
@@ -1621,6 +1724,22 @@ void Layout::unpack(){
             p.version=(info.model=="NIKON 1 J1"||info.model=="NIKON 1 V1")?1:0;
             return nikon(s,p);
         }
+        // Some Z fc files carry Compression=34713 but no predictor
+        // metadata. Validate their exact packed 12-bit row footprint.
+        if(info.model=="NIKON Z fc"&&s.depth==12&&p.le&&s.width%2==0&&
+           data.size()==std::size_t(s.width/2)*3*s.height){
+            rows(s.height,s.width,[&](unsigned begin,unsigned end){
+                for(unsigned y=begin;y<end;++y){
+                    auto q=data.data()+std::size_t(y)*s.width/2*3;
+                    auto dst=s.samples.data()+y*s.width;
+                    for(unsigned x=0;x<s.width;x+=2,q+=3){
+                        dst[x]=std::uint16_t(q[0]|((q[1]&15)<<8));
+                        dst[x+1]=std::uint16_t((q[1]>>4)|(q[2]<<4));
+                    }
+                }
+            });
+            return;
+        }
         const unsigned pitch=((s.width*14+127)/128)*16;
         if(s.depth!=14||!p.le||s.width%4||data.size()!=std::size_t(pitch)*s.height)unsupported();
         rows(s.height,s.width,[&](unsigned begin,unsigned end){
@@ -1897,7 +2016,16 @@ CameraInfo embedded_camera_info(std::span<const std::uint8_t> b){
     layout.embedded(b);
     return layout.info;
 }
+unsigned broadcom_preview_size(std::span<const std::uint8_t> header,std::uint64_t length,
+                                std::span<const std::uint8_t> block)noexcept{
+    try{
+        if(auto m=raw::camera::module(header,length);m&&(block.empty()||raw::camera::module_header(*m,block)))
+            return static_cast<unsigned>(length-m->size());
+    }catch(...){}
+    return 0;
+}
 CameraInfo camera_info(std::span<const std::uint8_t> b){
+    if(auto m=raw::camera::module(b,b.size()))return raw::camera::broadcom(*m,b,nullptr);
     if(camera_signature(b)=="X3F"){
         auto info=raw::camera::foveon(b,nullptr);
         info.sigma_preview=raw::camera::sigma_preview(info.preview);
@@ -1906,6 +2034,7 @@ CameraInfo camera_info(std::span<const std::uint8_t> b){
     return raw::camera::Layout(b).info;
 }
 raw::Sensor raw::unpack_camera(std::span<const std::uint8_t> b){
+    if(auto m=camera::module(b,b.size())){Sensor s;camera::broadcom(*m,b,&s);return s;}
     if(camera_signature(b)=="X3F"){Sensor s;camera::foveon(b,&s);return s;}
     camera::Layout layout(b);
     layout.unpack();

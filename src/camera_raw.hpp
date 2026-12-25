@@ -14,6 +14,10 @@ struct CameraInfo : RawInfo {
     bool xtrans=false,super_ccd=false;
 };
 std::string_view camera_signature(std::span<const std::uint8_t>) noexcept;
+// First obtain a candidate JPEG extent from APP1, then confirm its
+// matching fixed-size Bayer block before using the seek shortcut.
+unsigned broadcom_preview_size(std::span<const std::uint8_t> header,std::uint64_t length,
+                                std::span<const std::uint8_t> block={}) noexcept;
 // A single checked, file-relative extent. Only small_preview borrows the input header.
 struct CameraPreviewRange {
     std::string_view format;

@@ -55,7 +55,7 @@ Text format_token(Text value) {
 
 Text signature(Bytes b) {
     if(alternative_raster(b))return format_token(extra_info(b).format);
-    if (b.size() >= 2 && b[0] == 255 && b[1] == 216) return "JPEG";
+    if (b.size() >= 2 && b[0] == 255 && b[1] == 216) return camera_signature(b).empty()?"JPEG":"RAW";
     if (has_png_signature(b)) return has_apng_control(b) ? "APNG" : "PNG";
     if (has_gif_signature(b)) return "GIF";
     if (has_webp_signature(b)) return "WebP";
@@ -260,7 +260,7 @@ void first_image(Bytes b, Result& r) {
         accept(decode_extra(b));
     }else if (r.format=="BPG"&&b.size()>=6&&(b[5]&1)) {
         accept(decode_extra(b),"POSTER");
-    }else if (b.size()>=2 && b[0]==255 && b[1]==216) {
+    }else if (b.size()>=2 && b[0]==255 && b[1]==216 && camera_signature(b).empty()) {
         r.format="JPEG";
         r.jpeg=inspect_jpeg(b);
         {
