@@ -23,6 +23,23 @@ int main(){try{
     }
     // A two-symbol green tree consumes one bit per pixel. Remove the
     // last byte and retain only fully decodable rows in the display path.
+    // Exercise every final bit offset in the table path, including
+    // codes shorter than the lookup width at physical end of input.
+    for(unsigned width=256;width<264;++width){
+        Writer f;f.header(width,3);
+        f.bits(1,1);f.bits(1,1);f.bits(0,1);f.bits(0,1);f.bits(1,8);
+        f.single(31);f.single(74);f.single(255);f.single(0);
+        for(unsigned i=0;i<3*width;++i)f.bits(i&1,1);
+        auto result=cpv::decode_webp_lossless(f.b);
+        for(unsigned i=0;i<3*width;++i)
+            require(result.pixels[4*i+1]==(i&1),"VP8L short prefix");
+        f.b.pop_back();
+        reject(f.b);
+        bool partial=false;
+        auto cut=cpv::decode_webp_lossless_for_display(f.b,partial);
+        result.pixels.resize(width*8);
+        require(partial&&cut.height==2&&cut.pixels==result.pixels,"VP8L truncated table lookahead");
+    }
     Writer rows;rows.header(8,4);
     rows.bits(1,1);rows.bits(1,1);rows.bits(0,1);rows.bits(0,1);rows.bits(1,8);
     rows.single(0);rows.single(0);rows.single(255);rows.single(0);

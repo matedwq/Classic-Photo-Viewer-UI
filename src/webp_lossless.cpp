@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <cstring>
+#include <bit>
 #include <utility>
 #include <stdexcept>
 namespace cpv {
@@ -12,14 +14,40 @@ constexpr std::size_t limit=256u*1024u*1024u;
 class Bits {
     Bytes data_;
     std::size_t pos_{};
+    std::uint64_t reservoir_{};
+    unsigned available_{};
+    void refill(unsigned n){
+        if(data_.size()-pos_>=4){
+            std::uint32_t word;
+            std::memcpy(&word,data_.data()+pos_,4);
+            if constexpr(std::endian::native==std::endian::big)word=std::byteswap(word);
+            reservoir_|=std::uint64_t(word)<<available_;
+            available_+=32;
+            pos_+=4;
+        }else while(available_<n&&pos_<data_.size()){
+            reservoir_|=std::uint64_t(data_[pos_++])<<available_;
+            available_+=8;
+        }
+    }
 public:
     bool* recovered;
     explicit Bits(Bytes d,bool* status=nullptr):data_(d),recovered(status){}
+    // At the final byte the high bits of a lookup may be zero. Only
+    // consume the actual code length, checked against the physical input.
+    unsigned peek9(){
+        if(available_<9)refill(9);
+        return unsigned(reservoir_)&511;
+    }
+    void consume(unsigned n){
+        if(n>available_)bad("VP8L truncated bits");
+        reservoir_>>=n;available_-=n;
+    }
     unsigned read(unsigned n){
-        if(n>24||pos_>data_.size()*8||n>data_.size()*8-pos_)bad("VP8L truncated bits");
-        unsigned v=0;
-        for(unsigned i=0;i<n;++i,++pos_)v|=unsigned((data_[pos_/8]>>(pos_%8))&1u)<<i;
-        return v;
+        if(n>24)bad("VP8L bit width");
+        if(available_<n)refill(n);
+        auto value=unsigned(reservoir_)&((1u<<n)-1);
+        consume(n);
+        return value;
     }
 };
 // Canonical binary codes: bit arrival order is MSB-first for the code,
@@ -27,6 +55,7 @@ public:
 class Prefix {
     std::array<unsigned,16> count_{},first_{},offset_{};
     std::vector<unsigned> symbols_;
+    std::vector<std::uint16_t> short_;
     int single_=-1;
 public:
     explicit Prefix(const std::vector<unsigned>& lengths){
@@ -54,8 +83,22 @@ public:
         for(unsigned n=1;n<=15;++n)for(unsigned i=0;i<lengths.size();++i)
             if(lengths[i]==n)symbols_.push_back(i);
     }
+    void accelerate(){
+        if(single_>=0)return;
+        short_.resize(512);
+        for(unsigned n=1;n<=9;++n)for(unsigned i=0;i<count_[n];++i){
+            unsigned code=first_[n]+i,lsb=0;
+            for(unsigned j=0;j<n;++j)lsb=(lsb<<1)|((code>>j)&1);
+            const auto entry=std::uint16_t(symbols_[offset_[n]+i]*16+n);
+            for(unsigned k=lsb;k<512;k+=1u<<n)short_[k]=entry;
+        }
+    }
     unsigned get(Bits& bits) const{
         if(single_>=0)return static_cast<unsigned>(single_);
+        if(!short_.empty()){
+            const auto entry=short_[bits.peek9()];
+            if(entry){bits.consume(entry&15);return entry>>4;}
+        }
         unsigned code=0;
         for(unsigned n=1;n<=15;++n){
             code=2*code+bits.read(1);
@@ -182,6 +225,12 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
     std::vector<PrefixGroup> groups;
     groups.reserve(group_count);
     for(unsigned i=0;i<group_count;++i)groups.emplace_back(bits,cache_size);
+    // Cap the additional tables at 320 KiB. Preserve the canonical
+    // decoder for longer codes, small maps and highly partitioned images.
+    if(group_count<=64&&total>=group_count*256)for(auto& group:groups){
+        group.green.accelerate();group.red.accelerate();group.blue.accelerate();
+        group.alpha.accelerate();group.distances.accelerate();
+    }
     std::vector<std::uint32_t> cache(cache_size);
     Image out{w,h,std::vector<std::uint8_t>(total*4)};
     std::size_t pos=0;
@@ -208,7 +257,17 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
             const auto count=prefix_value(bits,g-256);
             const auto dist=distance(prefix_value(bits,group.distances.get(bits)),w);
             if(dist>pos||count>total-pos)bad("VP8L backward reference bounds");
-            for(unsigned i=0;i<count;++i)emit(previous(pos-dist));
+            if(!cache_bits&&count>=4){
+                // Grow a contiguous run from the already emitted prefix.
+                // Double the usable source each time without overlapping.
+                auto dst=out.pixels.data()+4*pos;
+                for(unsigned done=0;done<count;){
+                    unsigned n=std::min(dist+done,count-done);
+                    std::memcpy(dst+4*done,dst-4*dist,4*n);
+                    done+=n;
+                }
+                pos+=count;
+            }else for(unsigned i=0;i<count;++i)emit(previous(pos-dist));
         }else{
             const auto i=g-280;
             if(i>=cache.size())bad("VP8L cache index");

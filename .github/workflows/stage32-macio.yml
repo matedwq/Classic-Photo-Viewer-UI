@@ -1,4 +1,4 @@
-name: Verify all five Quick Look sizes on Apple silicon in alternating order
+name: Verify all five Quick Look sizes with the final VP8L decoder on Apple silicon
 on:
   push:
     branches: ['stage32/1.2.1']
