@@ -369,24 +369,38 @@ static void stripes(Sensor& s,const Payload& p){
         require(!a[1].word(2+2*i));
         table.add(a[0].word(4+4*i),a[0].word(2+4*i),i);
     }
-    unsigned count=a[2].word(0),right=0;
-    require(count&&count<=12);
+    const unsigned columns=a[2].word(0),bands=a[3].b.empty()?1:a[3].word(0);
+    require(columns&&columns<=12&&bands&&bands<=12/columns);
+    const unsigned count=columns*bands;
+    unsigned right=0,top=0,height=0;
     for(unsigned j=4;j<=8;++j)require(a[j].word(0)==count);
-    std::size_t limit=p.header;
+    // A stripe origin packs x in the low word and y in the high
+    // word. Validate a complete raster of non-overlapping bands before
+    // allowing the workers to write into the shared sensor buffer.
+    std::array<Bytes,12> stripes{};
     for(unsigned i=0;i<count;++i){
-        unsigned x=a[5].get(2+i*4),w=a[7].word(2+i*2);
-        require(x==right&&w&&w%2==0&&w<=s.width-x&&a[8].word(2+2*i)==s.height);
+        unsigned x=a[5].word(2+i*4),y=a[5].word(4+i*4);
+        unsigned w=a[7].word(2+i*2),h=a[8].word(2+i*2);
+        if(right==s.width){top+=height;right=0;}
+        if(!right)height=h;
+        require(x==right&&w&&w%2==0&&w<=s.width-x&&y==top&&
+                h==height&&h&&h%2==0&&h<=s.height-y);
         right+=w;
+        require((right==s.width)==((i+1)%columns==0));
         auto offset=a[4].get(2+i*4),length=a[6].get(2+i*4);
-        require(offset>=limit&&length&&length<=std::size_t(w)*s.height*26);
-        limit=offset+(std::size_t(length)+7)/8;
-        require(limit<=p.stream.size());
+        require(offset>=p.header&&length&&length<=std::size_t(w)*h*26);
+        const std::size_t end=i+1<count?a[4].get(6+i*4):p.stream.size();
+        require(offset<end&&end<=p.stream.size());
+        // Some S5 II/S9 bit lengths include up to a word of trailer
+        // beyond the next aligned start. Never consume the next stripe.
+        const auto size=(std::size_t(length)+7)/8;
+        require(size<=end-offset+8);
+        stripes[i]=part(p.stream,offset,std::min(size,end-offset));
     }
-    require(right==s.width);
+    require(right==s.width&&top+height==s.height);
     rows(count,s.width*s.height/count,[&](unsigned first,unsigned last){
         for(unsigned i=first;i<last;++i){
-            auto length=a[6].get(2+i*4);
-            auto source=part(p.stream,a[4].get(2+i*4),(length+7)/8);
+            auto source=stripes[i];
             std::vector<std::uint8_t> buf(source.size());
             std::transform(source.begin(),source.end(),buf.begin(),[](unsigned x){
                 x=((x&85)<<1)|((x>>1)&85);
@@ -394,9 +408,10 @@ static void stripes(Sensor& s,const Payload& p){
                 return static_cast<std::uint8_t>((x<<4)|(x>>4));
             });
             Bits bits(buf);
-            unsigned start=a[5].get(2+i*4),width=a[7].word(2+i*2);
+            unsigned start=a[5].word(2+i*4),width=a[7].word(2+i*2);
+            unsigned row=a[5].word(4+i*4),bottom=row+a[8].word(2+i*2);
             std::array<int,4> seed{};
-            for(unsigned y=0;y<s.height;y+=2){
+            for(unsigned y=row;y<bottom;y+=2){
                 auto pred=seed;
                 auto dst=s.samples.data()+y*s.width+start;
                 for(unsigned x=0;x<width;x+=2){

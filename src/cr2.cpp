@@ -154,7 +154,7 @@ struct Layout {
         s.orientation=main.number(274,3);
         check(s.orientation>=1&&s.orientation<=8);
         components=model->components;
-        s.channels=1;s.bayer=true;s.depth=model->depth;
+        s.channels=1;s.bayer=true;s.directional=true;s.depth=model->depth;
         for(unsigned i=0;i<4;++i)s.pattern[i]=model->phase[i^(s.x&1)^((s.y&1)*2)];
         s.black={double(model->black)};s.white.fill(model->white);
         auto gain=[&](unsigned i){

@@ -1,5 +1,6 @@
 #include "raw.hpp"
 #include "raw_parallel.hpp"
+#include <cstddef>
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -212,6 +213,16 @@ struct Lines {
     struct Interior {
         struct Entry { int delta; float weight; };
         std::array<Entry,24> taps{};
+        struct Axis {
+            int lo{},hi{};
+            float leftWeight{},inverseDistance{};
+            float estimate(const float* base,float& gradient) const {
+                const float a=base[lo],b=base[hi];
+                gradient=std::abs(a-b)*inverseDistance;
+                return b+(a-b)*leftWeight;
+            }
+        };
+        Axis horizontal{},vertical{};
         unsigned count[3]{};
         Pixel denominator{};
     };
@@ -230,6 +241,19 @@ struct Lines {
             }
             for(int row=0;row<5;++row){
                 auto& fast=interior[row*36+phase];
+                // A red/blue photosite can have asymmetric green brackets
+                // (one step on one side, two on the other). Find both
+                // brackets once per phase, including ring wrap.
+                if(s.mosaic6[phase]!=1){
+                    auto bracket=[&](int dx,int dy,Interior::Axis& axis){
+                        auto green=[&](int i){return s.mosaic6[((y+dy*i+6)%6)*6+(x+dx*i+6)%6]==1;};
+                        int l=green(-1)?1:2,r=green(1)?1:2;
+                        if(!green(-l)||!green(r))return;
+                        auto delta=[&](int i){return ((row+5+dy*i)%5)*int(s.width)+dx*i;};
+                        axis={delta(-l),delta(r),float(r)/float(l+r),1.f/float(l+r)};
+                    };
+                    bracket(1,0,fast.horizontal);bracket(0,1,fast.vertical);
+                }
                 unsigned next=0;
                 for(unsigned c=0;c<3;++c){
                     for(unsigned i=0;i<kernel.count;++i){
@@ -253,11 +277,35 @@ struct Lines {
         if(x>=s.left+2&&x+2<s.right&&y>=s.top+2&&y+2<s.bottom){
             const auto& k=interior[(y%5)*36+phase];
             auto base=ring.data()+x;
-            unsigned i=0;
-            for(unsigned c=0;c<3;++c)if(c!=measured){
-                float sum=0;
-                for(;i<k.count[c];++i)sum+=k.taps[i].weight*base[k.taps[i].delta];
-                v[c]=sum/k.denominator[c];
+            auto sum=[&](unsigned c){
+                unsigned i=c?k.count[c-1]:0,end=k.count[c];
+                float result=0;
+                // Ordinary X-Trans filters use exactly 4, 5, 6 or 14
+                // samples. Keep the accumulation order, including on
+                // uncommon CFA layouts which take the counted loop.
+                auto add=[&](){const auto& t=k.taps[i++];result+=t.weight*base[t.delta];};
+                switch(end-i){
+                case 14: add();add();add();add();add();add();add();add(); [[fallthrough]];
+                case 6: add(); [[fallthrough]];
+                case 5: add(); [[fallthrough]];
+                case 4: add();add();add();add();break;
+                default: while(i<end)add();break;
+                }
+                return result/k.denominator[c];
+            };
+            if(measured!=0)v[0]=sum(0);
+            if(measured!=2)v[2]=sum(2);
+            if(measured!=1){
+                // Use a linear estimate along a clear edge. Weak texture,
+                // ties and unusual mosaics keep the full 5x5 estimate.
+                if(k.horizontal.inverseDistance&&k.vertical.inverseDistance){
+                    float h,g;
+                    const auto across=k.horizontal.estimate(base,h),along=k.vertical.estimate(base,g);
+                    if(h+g<.003f&&std::abs(across-along)<.003f)v[1]=.5f*(across+along);
+                    else if(h*3+.015f<g)v[1]=across;
+                    else if(g*3+.015f<h)v[1]=along;
+                    else v[1]=sum(1);
+                }else v[1]=sum(1);
             }
             return v;
         }
@@ -274,11 +322,12 @@ struct Lines {
         }
         return v;
     }
+    template<int color=-1,int across=-1>
     Pixel bayer(unsigned x,unsigned y,const float* a,const float* b,const float* d){
         // Reflect borders without changing CFA phase. Interpolate in linear light.
         unsigned l=x==s.left?x+1:x-1,r=x+1==s.right?x-1:x+1;
         unsigned phase=((y-s.top)%2)*2+(x-s.left)%2;
-        unsigned c=s.pattern[phase];
+        unsigned c=color<0?s.pattern[phase]:unsigned(color);
         Pixel v{};v[c]=b[x];
         if(c==1){
             if(s.emerald_gain!=1){
@@ -287,7 +336,7 @@ struct Lines {
                 // a visible checkerboard even in a uniform color patch.
                 v[1]=.5f*b[x]+.125f*(a[l]+a[r]+d[l]+d[r]);
             }
-            auto h=s.pattern[phase^1];
+            auto h=across<0?s.pattern[phase^1]:unsigned(across);
             v[h]=(b[l]+b[r])*.5f;v[2-h]=(a[x]+d[x])*.5f;
         }else{
             v[1]=(b[l]+b[r]+a[x]+d[x])*.25f;
@@ -846,44 +895,133 @@ Image render(const Sensor &s, const Image *guide) {
             if(s.half_pitch_x&&y+2<s.bottom)lines.load(y+2);
             // Foveon storage is interleaved with a constant black level.
             // Avoid the generic per-site DNG calibration and modulo work.
-            if (s.stacked_rgb && s.orientation == 1) {
+            // Hoist the orientation transform out of each camera row.
+            // Offset each pixel from the row origin so reversed scans
+            // never create a pointer before the beginning of the image.
+            const auto orientation=s.orientation;
+            const bool reverse=orientation==2||orientation==3||orientation==7||orientation==8;
+            const bool bottom=orientation==3||orientation==4||orientation==6||orientation==7;
+            const unsigned start=reverse?s.w-1:0,destination=bottom?height-1-j:j;
+            const std::ptrdiff_t step=(reverse?-4:4)*(orientation>=5?std::ptrdiff_t(out.width):1);
+            auto first=out.pixels.data()+4*(orientation>=5?std::size_t(start)*out.width+destination:
+                                                          std::size_t(destination)*out.width+start);
+            auto write=[&](unsigned i,const Pixel& v){
+                auto dst=first+step*i;
+                for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],curve);
+                dst[3]=255;
+            };
+            if (s.stacked_rgb) {
                 const auto pixels = s.samples.data();
                 const float black = float(s.black[0]), scale = 1.f / float(s.white[0] - black);
                 auto row = [&](unsigned r) { return pixels + 3 * std::size_t(r) * s.width; };
                 auto level = [&](unsigned v) { return std::clamp((float(v) - black) * scale, 0.f, 1.f); };
-                auto a = row(y & ~1u), b = row(std::min((y & ~1u) + 2 * (y & 1u), s.height - 2));
-                auto src = row(y) + s.x * 3;
-                auto dst = out.pixels.data() + std::size_t(j) * s.w * 4;
-                for (unsigned x = s.x; x < s.x + s.w; ++x, src += 3, dst += 4) {
-                    Pixel v;
-                    if (s.subsampled_rg) {
-                        unsigned l = 3 * (x & ~1u), r = 3 * std::min((x & ~1u) + 2 * (x & 1u), s.width - 2);
-                        for (unsigned c = 0; c < 2; ++c)
-                            v[c] = .25f * (level(a[l + c]) + level(a[r + c]) + level(b[l + c]) + level(b[r + c]));
-                    } else {
-                        v[0] = level(src[0]);
-                        v[1] = level(src[1]);
+                auto src=row(y)+3*s.x;
+                if(!s.subsampled_rg){
+                    for(unsigned i=0;i<s.w;++i,src+=3)
+                        write(i,{level(src[0]),level(src[1]),level(src[2])});
+                    continue;
+                }
+                // Quattro stores red and green on an even two-pixel grid.
+                // Carry the right column into the next pair. At a horizontal
+                // or vertical midpoint there are only two different sites.
+                struct Site { float r,g; int blue; };
+                auto load=[&](const std::uint16_t* p){return Site{level(p[0]),level(p[1]),p[2]};};
+                const int threshold=std::max(4,int((s.white[0]-black)/32));
+                auto guide=[](float average,float nearest){
+                    return std::abs(nearest-average)>.015625f?nearest:average;
+                };
+                auto midpoint=[&](Site a,Site b,int blue,bool horizontal){
+                    // Keep the order of the four-tap sum for exact rounding.
+                    auto mean=[&](float l,float r){
+                        return horizontal?.25f*(l+r+l+r):.25f*(l+l+r+r);
+                    };
+                    Pixel v{mean(a.r,b.r),mean(a.g,b.g),level(blue)};
+                    const auto left=std::abs(a.blue-blue),right=std::abs(b.blue-blue);
+                    if(4*std::min(left,right)+threshold<std::max(left,right)){
+                        const auto& nearest=left<right?a:b;
+                        v[0]=guide(v[0],nearest.r);v[1]=guide(v[1],nearest.g);
                     }
-                    v[2] = level(src[2]);
-                    for (unsigned k = 0; k < 3; ++k)
-                        dst[2 - k] = srgb(m[k * 3] * v[0] + m[k * 3 + 1] * v[1] + m[k * 3 + 2] * v[2],curve);
-                    dst[3] = 255;
+                    return v;
+                };
+                auto center=[&](Site a,Site b,Site c,Site d,int blue){
+                    Pixel v{.25f*(a.r+b.r+c.r+d.r),.25f*(a.g+b.g+c.g+d.g),level(blue)};
+                    auto l=std::abs(a.blue-blue),r=std::abs(b.blue-blue);
+                    auto u=std::abs(c.blue-blue),z=std::abs(d.blue-blue);
+                    int nearValue=std::min({l,r,u,z}),farValue=std::max({l,r,u,z});
+                    if(4*nearValue+threshold<farValue){
+                        // Require contrast in the sparse layer too. A
+                        // blue-only edge must not invent red or green.
+                        float red=0,green=0,n=0;
+                        auto include=[&](Site site,int distance){
+                            if(distance<=nearValue+threshold/2){red+=site.r;green+=site.g;n+=1;}
+                        };
+                        include(a,l);include(b,r);include(c,u);include(d,z);
+                        v[0]=guide(v[0],red/n);v[1]=guide(v[1],green/n);
+                    }
+                    return v;
+                };
+                // The X3F reader checks even origins and storage dimensions.
+                auto top=row(y&~1u)+3*s.x;
+                auto l=load(top);
+                if(!(y&1)){
+                    for(unsigned i=0;i<s.w;i+=2){
+                        write(i,{l.r,l.g,level(l.blue)});
+                        if(i+1==s.w)break;
+                        auto r=s.x+i+2<s.width?load(top+3*i+6):l;
+                        write(i+1,midpoint(l,r,src[3*i+5],true));
+                        l=r;
+                    }
+                }else{
+                    auto bottom=row(std::min(y+1,s.height-2))+3*s.x;
+                    auto u=load(bottom);
+                    for(unsigned i=0;i<s.w;i+=2){
+                        write(i,midpoint(l,u,src[3*i+2],false));
+                        if(i+1==s.w)break;
+                        auto r=s.x+i+2<s.width?load(top+3*i+6):l;
+                        auto z=s.x+i+2<s.width?load(bottom+3*i+6):u;
+                        write(i+1,center(l,r,u,z,src[3*i+5]));
+                        l=r;u=z;
+                    }
                 }
                 continue;
             }
             // Ordinary Bayer rows share their interpolation neighbourhood.
             // Keep the original float operation order and the same transfer LUT.
-            if(s.bayer&&!diamond&&!s.xtrans&&!s.half_pitch_x&&!s.inverse_radius2&&!s.rgb_gain.width&&linear.empty()&&s.orientation==1){
+            if(s.bayer&&!diamond&&!s.half_pitch_x&&!s.inverse_radius2&&!s.rgb_gain.width&&linear.empty()){
+                if(s.xtrans){
+                    for(unsigned i=0;i<s.w;++i){
+                        auto v=lines.fuji(s.x+i,y);
+                        recover(v);write(i,v);
+                    }
+                    continue;
+                }
                 auto a=lines.line(y==s.top?y+1:y-1);
                 auto b=lines.line(y);
                 auto d=lines.line(y+1==s.bottom?y-1:y+1);
-                auto dst=out.pixels.data()+std::size_t(j)*s.w*4;
-                for(unsigned i=0;i<s.w;++i,dst+=4){
-                    auto v=lines.bayer(s.x+i,y,a,b,d);
-                    recover(v);
-                    for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],curve);
-                    dst[3]=255;
+                if(orientation==1){
+                    auto dst=first;
+                    for(unsigned i=0;i<s.w;++i,dst+=4){
+                        auto v=lines.bayer(s.x+i,y,a,b,d);
+                        recover(v);
+                        for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],curve);
+                        dst[3]=255;
+                    }
+                    continue;
                 }
+                // The chromatic site and its horizontal green neighbour
+                // always alternate, including odd active-area offsets.
+                const unsigned phase=((y-s.top)&1)*2+((s.x-s.left)&1);
+                auto pair=[&]<int c>(){
+                    unsigned i=0;
+                    auto green=[&](){auto v=lines.bayer<1,c>(s.x+i,y,a,b,d);recover(v);write(i++,v);};
+                    auto color=[&](){auto v=lines.bayer<c>(s.x+i,y,a,b,d);recover(v);write(i++,v);};
+                    if(s.pattern[phase]==1)green();
+                    while(i+1<s.w){color();green();}
+                    if(i<s.w)color();
+                };
+                const auto c=s.pattern[phase]==1?s.pattern[phase^1]:s.pattern[phase];
+                if(!c)pair.template operator()<0>();
+                else pair.template operator()<2>();
                 continue;
             }
             for(unsigned i=0;i<s.w;++i){
@@ -891,15 +1029,6 @@ Image render(const Sensor &s, const Image *guide) {
                 Pixel v{};
                 if(diamond)v=diamond->sample(i,j);
                 else if(s.bayer)v=s.xtrans?lines.fuji(x,y):lines.mosaic(x,y);
-                else if(s.subsampled_rg){
-                    // Interpolate the two half-resolution layers in linear light.
-                    for(unsigned c=0;c<2;++c){
-                        unsigned a=x&~1u,b=y&~1u;
-                        unsigned u=std::min(a+2*(x&1),s.width-2),t=std::min(b+2*(y&1),s.height-2);
-                        v[c]=.25f*(lines.level(a,b,c)+lines.level(u,b,c)+lines.level(a,t,c)+lines.level(u,t,c));
-                    }
-                    v[2]=lines.level(x,y,2);
-                }
                 else if(!channels[0].empty()){
                     const auto src=s.samples.data()+(std::size_t(y)*s.width+x)*s.channels;
                     for(unsigned c=0;c<3;++c)v[c]=channels[c][src[c]];

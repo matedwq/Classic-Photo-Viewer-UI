@@ -182,7 +182,7 @@ struct Media {
             try{still=decode_hdr(data,{0,1,false,&linear,edr});}
             catch(const std::runtime_error&){linear.clear();decode(std::move(data),0);return;}
         }
-        else if(data.size()>1&&data[0]==255&&data[1]==216){
+        else if(data.size()>1&&data[0]==255&&data[1]==216&&camera_signature(data).empty()){
             auto j=decode_jpeg_for_display(data);
             partial=j.partial;preview=j.reduction!=1;still=std::move(j.image);
         }else if(jxr_signature(data))

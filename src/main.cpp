@@ -800,7 +800,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             }else if(data.size()>=6&&data[0]=='B'&&data[1]=='P'&&data[2]=='G'&&data[3]==0xfb&&!(data[5]&1)){
                 next=cpv::decode_extra(data);
                 poster=(data[5]&1)!=0;
-            }else if((!quiet||manualNavigation)&&data.size()>=2&&data[0]==255&&data[1]==216){
+            }else if((!quiet||manualNavigation)&&data.size()>=2&&data[0]==255&&data[1]==216&&cpv::camera_signature(data).empty()){
                 auto preview=cpv::decode_jpeg_for_display(data);
                 next=std::move(preview.image);partialJpeg=preview.partial;
                 reducedJpeg=preview.reduction!=1;

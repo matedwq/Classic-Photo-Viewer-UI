@@ -601,7 +601,9 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             if(auto result=insp_preview(bytes.first(std::min(bytes.size(),inspPrefix)),edge,limits,cancellation))
                 return std::move(*result);
         }catch(const std::runtime_error&){cancellation.check();}
-        info.format="JPEG";const auto header=jpeg_header(bytes,limits,true);
+        const bool pi=!camera_signature(bytes).empty();
+        if(pi)bytes=camera_info(bytes).preview;
+        info.format=pi?"RAW":"JPEG";const auto header=jpeg_header(bytes,limits,true);
         info.source_width=header.width;info.source_height=header.height;
         cancellation.check();image=jpeg_image(bytes,header,edge,limits,info,true);
     }else if(has_j2k_signature(bytes)){
@@ -1171,6 +1173,24 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
         try{
             Source::read(&src,0,b);
             signature=b;
+            if(length>6404096&&starts(b,{255,216,255,225})&&
+               starts(signature.subspan(6),{'E','x','i','f',0,0,'M','M'})){
+                std::array<std::uint8_t,512> prefix{};
+                Source::read(&src,0,prefix);
+                const auto n=broadcom_preview_size(prefix,length);
+                if(n>=prefix.size()&&n<=src.remaining){
+                    std::array<std::uint8_t,274> block{};
+                    Source::read(&src,n,block);
+                    if(broadcom_preview_size(prefix,length,block)==n){
+                        std::vector<std::uint8_t> jpeg(n);
+                        std::copy(prefix.begin(),prefix.end(),jpeg.begin());
+                        Source::read(&src,prefix.size(),std::span(jpeg).subspan(prefix.size()));
+                        auto result=decode_thumbnail(jpeg,edge,limits,cancel,host);
+                        result.info.format="RAW";result.info.path="camera-jpeg-preview";
+                        return result;
+                    }
+                }
+            }
             // A small declared BMP inside an oversized stream is not an
             // eligible raster. Reject after the signature, before any seek.
             const bool streamedBmp=starts(b,{'B','M'})&&
