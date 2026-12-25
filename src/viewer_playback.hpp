@@ -33,6 +33,7 @@ public:
     explicit ViewerPlayback(cpv::Apng a):model_(std::in_place_type<cpv::ApngPlayback>,std::move(a)){}
     explicit ViewerPlayback(cpv::Gif g):model_(std::in_place_type<cpv::GifPlayback>,std::move(g)){}
     explicit ViewerPlayback(cpv::WebpAnimation a):model_(std::in_place_type<cpv::WebpPlayback>,std::move(a)){}
+    const cpv::GifPlayback* gif() const noexcept{return std::get_if<cpv::GifPlayback>(&model_);}
     const cpv::Image& image() const noexcept{return std::visit([](const auto& p)->const cpv::Image&{return p.image();},model_);}
     std::size_t index() const noexcept{return std::visit([](const auto& p){return p.index();},model_);}
     std::uint64_t completed_plays() const noexcept{return std::visit([](const auto& p){return p.completed_plays();},model_);}

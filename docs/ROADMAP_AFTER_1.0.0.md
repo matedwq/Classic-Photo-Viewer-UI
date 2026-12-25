@@ -22,7 +22,8 @@ At each stable milestone run the regression suites and compare with the last sta
 | 31 | 1.1.6–1.1.8 | PDF, DjVu, XPS and scans. Fonts, page traversal, image compression, transparency and visible-region redraw. |
 | 32 | 1.1.9–1.2.1 | Missing photographic and specialist formats. Verify aliases, sample provenance and implementable specifications first. |
 | 33 | 1.2.2–1.2.4 | CPU, memory, startup, navigation and thumbnail performance, especially Apple silicon and large rasters. |
-| 34 | 1.2.5–1.3.0 | Broad interoperability, real hardware, remaining limitations, release hardening and signing where identities are available. |
+| 34 | 1.2.5–1.2.7 | GIF playback and presentation on Apple silicon, folder navigation on Windows, cross-platform interoperability, package verification and native hardware comparisons. |
+| 34 follow-up | 1.2.8–1.3.0 | Extend physical device coverage, address remaining format limitations, continue release hardening and sign with verified publisher identities where available. |
 
 ## Corpus target
 

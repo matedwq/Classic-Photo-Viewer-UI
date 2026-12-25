@@ -1,5 +1,6 @@
 #include "heif_parallel.hpp"
 #include "gif.hpp"
+#include "gif_palette.hpp"
 #include "asset_pack.hpp"
 #include <algorithm>
 #include <cstring>
@@ -21,6 +22,15 @@ struct Cursor{
 };
 Bytes subblocks(Cursor& c){
     Bytes out;
+    // Walk long sub-block chains once to reserve the exact payload. The
+    // checked cursor still enforces every block and the terminator.
+    if(!c.done()&&c.b[c.p]==255){
+        auto probe=c;
+        std::size_t size=0;
+        while(auto n=probe.byte()){probe.take(n);size+=n;}
+        if(size>pack::limit)bad();
+        out.reserve(size);
+    }
     for(;;){auto n=c.byte();if(!n)return out;auto v=c.take(n);
         if(n>pack::limit-out.size())bad();out.insert(out.end(),v.begin(),v.end());}
 }
@@ -91,6 +101,10 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
                 std::uint64_t word;
                 std::memcpy(&word,out.data()+phrase.offset,8);
                 std::memcpy(out.data()+written,&word,8);
+            }else if(phrase.length<=16&&expected-written>=16){
+                std::array<std::uint8_t,16> word;
+                std::memcpy(word.data(),out.data()+phrase.offset,16);
+                std::memcpy(out.data()+written,word.data(),16);
             }else std::memcpy(out.data()+written,out.data()+phrase.offset,phrase.length);
             written+=phrase.length;
             if(pending)out[written++]=out[phrase.offset];
@@ -151,7 +165,10 @@ static void parse_gif(View bytes,Gif& g,bool batch=true){
                     else std::copy_n(colors[index].data(),4,f.image.pixels.data()+4*dest);
                 }
             };
-            if(flags&64){
+            if(!(flags&64)&&!indexed&&colors.size()==256){
+                gif_detail::expand(indices.data(),f.image.pixels.data(),count,colors);
+                i=count;
+            }else if(flags&64){
                 constexpr unsigned start[]={0,4,2,1},step[]={8,8,4,2};
                 for(unsigned pass=0;pass<4;++pass)for(unsigned y=start[pass];y<h;y+=step[pass])row(y);
             }else if(direct){

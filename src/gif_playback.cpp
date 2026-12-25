@@ -1,4 +1,8 @@
 #include "gif_playback.hpp"
+#include "gif_palette.hpp"
+#ifdef CPV_ARM64
+#include "arch/arm64/gif_blend.hpp"
+#endif
 #include "asset_pack.hpp"
 #include <algorithm>
 #include <cstring>
@@ -45,16 +49,31 @@ const Image& GifCanvas::show(const GifFrame& f){
        (indexed?f.indices.size()!=count:f.image.pixels.size()!=count*4)||static_cast<unsigned>(f.dispose)>3)
         throw std::runtime_error("GIF canvas frame");
     bool opaque=true;
+#ifdef CPV_ARM64
+    const bool neon=w>=16&&!decode_policy.scalar;
+    unsigned clearEntries=0;
+    std::uint8_t skip=0;
+#endif
     if(indexed){
         if(!f.image.pixels.empty()||f.palette.empty()||f.palette.size()>256||
            (f.palette.size()<256&&*std::max_element(f.indices.begin(),f.indices.end())>=f.palette.size()))
             throw std::runtime_error("GIF indexed rectangle");
         for(const auto& color:f.palette){
-            if(!color[3])opaque=false;
+            if(!color[3]){
+#ifdef CPV_ARM64
+                ++clearEntries;
+                skip=static_cast<std::uint8_t>(&color-f.palette.data());
+#endif
+                opaque=false;
+            }
             else if(color[3]!=255)throw std::runtime_error("GIF nonbinary palette alpha");
         }
     }
-    for(std::size_t i=3;i<f.image.pixels.size();i+=4){
+#ifdef CPV_ARM64
+    if(neon&&!indexed)opaque=gif_detail::binary_opaque(f.image.pixels);
+    else
+#endif
+    if(!indexed&&!gif_detail::opaque(f.image.pixels))for(std::size_t i=3;i<f.image.pixels.size();i+=4){
         if(f.image.pixels[i]==0)opaque=false;
         else if(f.image.pixels[i]!=255)throw std::runtime_error("GIF nonbinary alpha");
     }
@@ -69,21 +88,22 @@ const Image& GifCanvas::show(const GifFrame& f){
         if(save)std::copy_n(dst,std::size_t(w)*4,previous_.data()+std::size_t(y)*w*4);
         if(opaque){
             if(indexed){
-                const auto* index=f.indices.data()+offset;
-                const auto* table=f.palette.data();
-                // Independent palette loads, one contiguous store. No alignment
-                // requirement on a subrectangle or the palette.
-                unsigned x=0;
-                for(;x+4<=w;x+=4){
-                    std::array<std::array<Byte,4>,4> colors{
-                        table[index[x]],table[index[x+1]],table[index[x+2]],table[index[x+3]]};
-                    std::memcpy(dst+4*x,colors.data(),16);
-                }
-                for(;x<w;++x)std::memcpy(dst+4*x,table[index[x]].data(),4);
+                gif_detail::expand(f.indices.data()+offset,dst,w,f.palette);
             }else std::copy_n(f.image.pixels.data()+4*offset,4*w,dst);
             continue;
         }
-        for(std::uint32_t x=0;x<w;++x){
+        unsigned x=0;
+#ifdef CPV_ARM64
+        if(neon){
+            if(!indexed){
+                const auto* src=f.image.pixels.data()+4*offset;
+                for(;x+16<=w;x+=16)gif_detail::overlay16(src+4*x,dst+4*x);
+            }else if(clearEntries==1){
+                x=gif_detail::indexed_overlay(f.indices.data()+offset,dst,w,f.palette,skip);
+            }
+        }
+#endif
+        for(;x<w;++x){
             const auto* pixel=indexed?f.palette[f.indices[offset+x]].data():f.image.pixels.data()+4*(offset+x);
             if(pixel[3])std::copy_n(pixel,4,dst+4*x);
         }
@@ -96,8 +116,39 @@ const Image& GifCanvas::show(const GifFrame& f){
     clear_=initial_[3]==0?Pixel{}:background_;
     return canvas_;
 }
-GifPlayback::GifPlayback(Gif g):gif_(std::move(g)),canvas_(gif_){
-    canvas_.show(gif_.frames.front());
+namespace {
+// No previous pixels can affect a full-screen opaque replacement. Validate
+// the complete sequence once before bypassing canvas disposal and resets.
+bool independent(const Gif& g){
+    const auto pixels=std::uint64_t(g.width)*g.height;
+    if(!pixels||pixels>pack::limit/4||g.frames.empty())return false;
+    return std::all_of(g.frames.begin(),g.frames.end(),[&](const GifFrame& f){
+        if(f.x||f.y||f.image.width!=g.width||f.image.height!=g.height||
+           static_cast<unsigned>(f.dispose)>3)return false;
+        if(f.indices.empty())return f.image.pixels.size()==pixels*4&&gif_detail::opaque(f.image.pixels);
+        if(!f.image.pixels.empty()||f.indices.size()!=pixels||f.palette.empty()||f.palette.size()>256)
+            return false;
+        if(f.palette.size()<256&&*std::max_element(f.indices.begin(),f.indices.end())>=f.palette.size())
+            return false;
+        return std::all_of(f.palette.begin(),f.palette.end(),[](auto p){return p[3]==255;});
+    });
+}
+}
+void GifPlayback::present(std::size_t i){
+    const auto& f=gif_.frames[i];
+    if(canvas_)canvas_->show(f);
+    else if(!f.indices.empty()){
+        if(expanded_.pixels.empty()){
+            expanded_.width=gif_.width;expanded_.height=gif_.height;
+            expanded_.pixels.resize(f.indices.size()*4);
+        }
+        gif_detail::expand(f.indices.data(),expanded_.pixels.data(),f.indices.size(),f.palette);
+    }
+    index_=i;
+}
+GifPlayback::GifPlayback(Gif g):gif_(std::move(g)){
+    if(!independent(gif_))canvas_.emplace(gif_);
+    present(0);
     // Single-frame GIF is static even with an explicit infinite loop.
     if(gif_.frames.size()==1)finished_=true;
 }
@@ -110,7 +161,7 @@ std::uint32_t GifPlayback::delay_ms() const noexcept{
 bool GifPlayback::advance(){
     if(finished_)return false;
     if(index_+1<gif_.frames.size()){
-        canvas_.show(gif_.frames[index_+1]);++index_;return true;
+        present(index_+1);return true;
     }
     if(completed_!=std::numeric_limits<std::uint64_t>::max())++completed_;
     const auto count=gif_.loop_count;
@@ -118,6 +169,7 @@ bool GifPlayback::advance(){
     if(!count||(*count&&completed_>=std::uint64_t(*count)+1)){
         finished_=true;return false;
     }
-    canvas_.reset();canvas_.show(gif_.frames.front());index_=0;return true;
+    if(canvas_)canvas_->reset();
+    present(0);return true;
 }
 }
