@@ -98,6 +98,38 @@ int main(){try{
     view=iso;project_heif_sdr(view,1,bytes);
     if(view.graph.references.size()!=3||view.graph.references.back().to.size()!=2||
        view.graph.references[0].from!=2||iso.graph.references.size()!=5)return 1;
+    // The auxiliary edges can precede their ISO tone map. Depth and
+    // editing mattes may describe both renditions, in either order.
+    auto portrait=iso;
+    const auto auxl=fourcc('a','u','x','l');
+    auto add_mask=[&](unsigned id,const char* type){
+        HeifItem t;t.type=fourcc('h','v','c','1');t.id=id;t.total_size=1;
+        t.located=true;t.extents={{8,1}};
+        portrait.graph.items.items.push_back(t);
+        portrait.values.push_back(HeifAux{type,{}});
+        portrait.graph.properties.resize(portrait.values.size());
+        auto& props=portrait.graph.associations;
+        props.push_back({id,std::uint16_t(portrait.values.size()),true});
+        props.push_back({id,3,true});props.push_back({id,5,true});
+        portrait.graph.references.insert(portrait.graph.references.begin(),{auxl,id,{1,17}});
+    };
+    add_mask(18,"urn:mpeg:hevc:2015:auxid:2");
+    add_mask(19,"urn:com:apple:photo:2018:aux:portraiteffectsmatte");
+    add_mask(20,"urn:com:apple:photo:2019:aux:semantichairmatte");
+    portrait.graph.references[1].to={17,1};
+    portrait.graph.references.push_back({fourcc('c','d','s','c'),16,{18}});
+    view=portrait;project_heif_sdr(view,1,bytes);
+    if(view.graph.references.size()!=4||select_heif_alpha(view,1,bytes))return 1;
+    view=portrait;view.graph.references[0].to={1,1};must_fail(view);
+    view=portrait;view.graph.references[0].to={1,4};must_fail(view);
+    view=portrait;view.graph.references[0].to={1,17,17};must_fail(view);
+    view=portrait;view.graph.references.push_back({dimg,1,{18}});must_fail(view);
+    view=portrait;view.graph.references.push_back({auxl,20,{3}});must_fail(view);
+    view=portrait;view.graph.references.push_back({auxl,3,{1,17}});must_fail(view);
+    view=portrait;view.graph.references.erase(view.graph.references.begin()+6);must_fail(view);
+    view=portrait;view.graph.associations.pop_back();must_fail(view);
+    view=portrait;view.values.back()=HeifAux{"urn:unknown",{}};must_fail(view);
+    view=portrait;view.values.back()=HeifAux{"urn:mpeg:hevc:2015:auxid:2",{}};must_fail(view);
     view=iso;view.graph.references[3].to={2,1};must_fail(view);
     view=iso;view.graph.references[3].to={3,2};must_fail(view);
     view=iso;view.graph.references[3].to.push_back(3);must_fail(view);

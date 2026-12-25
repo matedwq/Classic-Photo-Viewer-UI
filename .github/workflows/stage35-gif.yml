@@ -1,0 +1,123 @@
+name: Stage 35 native GIF corpus comparison
+on:
+  push:
+    branches: ['stage35/1.3.0']
+    paths: ['.github/workflows/stage35-gif.yml','tools/stage34_gif.cpp','src/gif*.cpp','src/arch/arm64/gif_blend.hpp']
+permissions:
+  contents: read
+jobs:
+  export:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: ARM64
+          - os: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Build the previous and candidate GIF paths in one native process
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 04c95cc32c06cfb2d855fa0e00690ae35c5cf45c9381d9941b93d40873f0ecd4
+          mkdir baseline pairgif gifs
+          git archive FETCH_HEAD src | tar -xf - -C baseline
+          cp tools/stage34_gif.cpp pairgif/driver.cpp
+          cat > pairgif/CMakeLists.txt <<'CMAKE'
+          cmake_minimum_required(VERSION 3.24)
+          project(GifComparison LANGUAGES CXX)
+          set(CMAKE_CXX_STANDARD 23)
+          function(pair name source)
+            add_library(${name} STATIC driver.cpp ${source}/gif.cpp ${source}/gif_playback.cpp)
+            target_include_directories(${name} PRIVATE ${source})
+            if(CMAKE_SYSTEM_PROCESSOR MATCHES "(aarch64|arm64|ARM64)" OR CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64" OR APPLE)
+              target_sources(${name} PRIVATE ${source}/arch/arm64/topology.cpp)
+            endif()
+          endfunction()
+          pair(reference ../baseline/src)
+          target_compile_definitions(reference PRIVATE CPV_REFERENCE=1 cpv=cpv127)
+          add_executable(compare driver.cpp ../src/gif.cpp ../src/gif_playback.cpp)
+          target_include_directories(compare PRIVATE ../src)
+          target_link_libraries(compare PRIVATE reference)
+          if(CMAKE_SYSTEM_PROCESSOR MATCHES "(aarch64|arm64|ARM64)" OR CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64" OR APPLE)
+            target_sources(compare PRIVATE ../src/arch/arm64/topology.cpp)
+          endif()
+          if(APPLE)
+            target_compile_options(reference PRIVATE -fexperimental-library)
+            target_compile_options(compare PRIVATE -fexperimental-library)
+            target_link_options(compare PRIVATE -fexperimental-library)
+          endif()
+          CMAKE
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cmake -S pairgif -B gtest -A ${{ matrix.arch }} -T v143
+            cmake --build gtest --config Release
+          else
+            cmake -S pairgif -B gtest -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_BUILD_TYPE=Release
+            cmake --build gtest -j3
+          fi
+      - name: Verify each sample and compare every displayed frame
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          import hashlib,json,subprocess
+          rows=[r for r in map(json.loads,open('tests/compatibility_corpus.jsonl')) if r['group'] in ('gif','animated-gif')]
+          assert len(rows)==235 and len(set(r['sha256']for r in rows))==235
+          def get(r):
+              url=r['url']
+              sha=r['sha256']
+              assert url.startswith(('https://fonts.gstatic.com/','https://raw.githubusercontent.com/','https://media.githubusercontent.com/'))
+              assert len(sha)==64 and all(c in '0123456789abcdef'for c in sha)
+              assert 0<r['bytes']<=64*1024*1024
+              f=Path('gifs')/sha
+              if subprocess.run(['curl','-fsSL','--proto','=https','--max-time','40','--max-filesize',str(r['bytes']),'--retry','3','--retry-all-errors','-o',f,url]).returncode:return None
+              if f.stat().st_size!=r['bytes'] or hashlib.sha256(f.read_bytes()).hexdigest()!=sha:return None
+              return sha
+          with ThreadPoolExecutor(3) as pool:
+              hashes=[s for s in pool.map(get,rows) if s]
+          print(len(hashes),'verified GIF files')
+          if len(hashes)!=len(rows):
+              verified=set(hashes)
+              for row in rows:
+                  if row['sha256'] not in verified:
+                      assert get(row)==row['sha256'], row['sha256']
+              hashes=[row['sha256'] for row in rows]
+          assert len(hashes)==235
+          Path('files').write_text(''.join(h+'\n' for h in hashes))
+          PY
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            gtest/Release/compare.exe <files >frames.txt
+          else
+            gtest/compare <files >frames.txt
+          fi
+          wc -l frames.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          updates=json.loads(Path('tests/compatibility_updates.json').read_text())
+          expected=set()
+          for r in map(json.loads,open('tests/compatibility_corpus.jsonl')):
+              if r['group']!='gif':continue
+              r.update(updates.get(r['sha256'],{}))
+              if r['result'][0].startswith('!'):expected.add(r['sha256'])
+          rows=Path('frames.txt').read_text().splitlines()
+          assert {r.split()[0] for r in rows if r.endswith(' REJECT')}==expected.intersection(Path('files').read_text().splitlines())
+          PY
+          diff <(tr -d '\r' <files) <(cut -d' ' -f1 frames.txt)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage35-frames-${{ matrix.os }}
+          path: frames.txt
+          if-no-files-found: error

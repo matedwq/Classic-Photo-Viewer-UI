@@ -535,7 +535,7 @@ bool large_heif(const HeifTyped& h,std::uint32_t id,const ThumbnailLimits& limit
     if(!grid&&type!=fourcc('h','v','c','1'))return false; // overlays require composition first
     auto p=select_heif_image_properties(h,id,grid);
     auto w=p.spatial->width,y=p.spatial->height;
-    if(U(w)*y<=limits.source_pixels||U(w)*y>48u*1024*1024||w%4||y%4||p.icc||
+    if(U(w)*y<=limits.source_pixels||U(w)*y>48u*1024*1024||
         select_heif_alpha(h,id,bytes))return false;
     for(auto* v:p.transforms)if(std::holds_alternative<HeifAperture>(*v))return false;
     // Do not turn a rejected thumbnail relationship into expensive work
@@ -571,8 +571,22 @@ struct PreviewWorkers {
 #endif
     }
 };
-Image reduced_heif(View bytes,const HeifTyped& h,std::uint32_t id,unsigned workers){
+Image reduced_heif(View bytes,const HeifTyped& h,std::uint32_t id,unsigned workers,
+                   unsigned edge,const ThumbnailLimits& limits,ThumbnailCancellation cancel,ThumbnailDecodeInfo& info){
     auto convert=[&](const HeifDirectProperties& p,const HevcVisiblePicture& pic,HevcColorConfig color){
+        const auto w=pic.planes[0].width,hgt=pic.planes[0].height;
+        if(w%4||hgt%4||p.icc){
+            // Preserve every fractional edge and apply ICC before reduction.
+            // Only rotation and mirroring commute with this area filter.
+            info.path="heif-strips";
+            ThumbnailRows rows(w,hgt,edge,limits,cancel,false,true);
+            render_heif_srgb_strips(pic,color,bytes,p.icc,workers,[&](const Image& band){
+                cancel.check();
+                rows.batch<4,false>(band.pixels,4u*w,band.height);
+            });
+            auto t=rows.finish();
+            return apply_heif_transforms({t.width,t.height,std::move(t.pixels)},p);
+        }
         color.display=true;
         return apply_heif_transforms(hevc_to_bgra(pic,color,workers,4),p);
     };
@@ -676,13 +690,14 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         const bool large=!animated&&U(info.source_width)*info.source_height>16ULL*1024*1024;
         work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,
             large?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
-        bool have_exif=false;unsigned chunks=0;
+        bool have_exif=false,transparency=false;unsigned chunks=0;
         for(std::size_t p=8;p<bytes.size();){
             if(++chunks>limits.metadata_entries)budget("Thumbnail PNG chunk budget");
             if(!animated&&bytes.size()-p<12)break;
             const auto n=u32(bytes,p,false);const auto type=at(bytes,p+4,4);
             if(!animated&&n>bytes.size()-p-12)break;
             const auto payload=at(bytes,p+8,U(n)+4).first(n);
+            if(starts(type,{'t','R','N','S'}))transparency=true;
             if(starts(type,{'e','X','I','f'})){
                 if(have_exif)invalid("Thumbnail duplicate PNG Exif");
                 have_exif=true;
@@ -700,7 +715,9 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                bytes.size()>28&&bytes[28]==0&&std::max(info.source_width,info.source_height)>edge){
                 try{
                     ThumbnailRows rows(info.source_width,info.source_height,edge,limits,cancellation);
-                    png_rows(bytes,[&](View line){rows.append<4,true>(line);});
+                    if(!transparency&&(bytes[25]==0||bytes[25]==2))
+                        png_rows(bytes,[&](View line){rows.append<4,false>(line);});
+                    else png_rows(bytes,[&](View line){rows.append<4,true>(line);});
                     info.decoded_width=info.source_width;info.decoded_height=info.source_height;
                     return {rows.finish(),info};
                 }catch(const ThumbnailError&){throw;}
@@ -938,7 +955,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             const auto workers=slots.count;
             if(reduce){
                 info.path="heif-box-4";
-                image=reduced_heif(bytes,typed,selected,workers);
+                image=reduced_heif(bytes,typed,selected,workers,edge,limits,cancellation,info);
             }else try{image=decode_heif_image(bytes,typed,selected,workers);}
             catch(const HeifUnsupported&){
                 // An unusable optional preview must not hide a supported master.
@@ -1131,8 +1148,11 @@ static std::optional<DecodedThumbnail> linked_preview(ThumbnailInputStream& stre
     std::size_t end=0;
     while(end+8<=data.size()&&u32(data,end+4,false)!=fourcc('m','d','a','t')){
         const auto size=u32(data,end,false);
-        if(size<8||size>data.size()-end)return {};
+        if(size<8||size>256u*1024-end)return {};
+        // Portrait HEICs can carry many auxiliary images and a larger
+        // front index. Fetch only the declared box and the next header.
         end+=size;
+        if(end+16>data.size())append(end+16-data.size());
     }
     if(end+8>data.size())return {};
     const auto size=u32(data,end,false);
@@ -1204,6 +1224,37 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
         try{
             Source::read(&src,0,b);
             signature=b;
+            // The default APNG image ends at the first non-IDAT header.
+            // A complete valid poster needs no later fdAT payload. Keep
+            // seeking bounded and leave any recovery to the full snapshot.
+            if(length<=limits.input_bytes&&starts(b,{137,80,78,71,13,10,26,10})){
+                std::vector<std::uint8_t> prefix(1024);
+                Source::read(&src,0,prefix);
+                if(has_apng_control(prefix)){
+                    const U cap=std::min<U>(length,8u<<20);
+                    auto fetch=[&](U end){
+                        if(end>cap)return false;
+                        const auto pos=prefix.size();
+                        if(end>pos){
+                            prefix.resize(static_cast<std::size_t>(std::min<U>(cap,std::max<U>(end,pos*2))));
+                            Source::read(&src,pos,std::span(prefix).subspan(pos));
+                        }
+                        return true;
+                    };
+                    bool idat=false;
+                    U pos=8;
+                    for(unsigned n=0;n<limits.metadata_entries&&fetch(pos+8);++n){
+                        const auto kind=u32(prefix,pos+4,false);
+                        if(kind==fourcc('I','D','A','T'))idat=true;
+                        else if(idat){
+                            auto result=decode_thumbnail(View(prefix).first(pos+8),edge,limits,cancel,host);
+                            if(result.info.path=="apng-default-bounded")return result;
+                            break;
+                        }
+                        pos+=12ull+u32(prefix,pos,false);
+                    }
+                }
+            }
             if(length>6404096&&starts(b,{255,216,255,225})&&
                starts(signature.subspan(6),{'E','x','i','f',0,0,'M','M'})){
                 std::array<std::uint8_t,512> prefix{};

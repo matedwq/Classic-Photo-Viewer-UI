@@ -5,6 +5,8 @@
 namespace cpv {
 Image render_heif_srgb(const HevcVisiblePicture& samples,HevcColorConfig color,
     std::span<const std::uint8_t> bytes,const HeifColor* profile,unsigned workers);
+void render_heif_srgb_strips(const HevcVisiblePicture&,HevcColorConfig,std::span<const std::uint8_t>,
+    const HeifColor*,unsigned workers,const HevcStripSink&);
 struct HeifDirectProperties {
     const HevcConfig* config{};
     const HeifSpatial* spatial{};

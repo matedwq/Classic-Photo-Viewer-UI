@@ -7,8 +7,8 @@
 #include <numeric>
 
 namespace cpv {
-// Only a validated grayscale plane streamed without a BGRA source
-// raster may use the larger coded-image budget.
+// The larger coded-image budget requires validated scanlines without
+// a full BGRA allocation (grayscale plane or opaque HEVC strips).
 ThumbnailSize thumbnail_row_size(std::uint32_t w,std::uint32_t h,std::uint32_t edge,
                                  const ThumbnailLimits& limits,bool plane);
 // Integrate one scanline at a time. Horizontal sums have a common denominator
@@ -133,12 +133,19 @@ private:
     // A complete destination row can be reduced vertically first. The SIMD
     // pass uses regular loads, even for fractional box boundaries. Retain
     // the exact integer numerator until both directions have been integrated.
-    template<unsigned Step>
-    void vertical(const std::uint8_t* rows,std::size_t stride,unsigned first,unsigned last,
+    template<unsigned Step,bool CheckAlpha=false>
+    bool vertical(const std::uint8_t* rows,std::size_t stride,unsigned first,unsigned last,
                   unsigned target,std::vector<unsigned>& scratch){
         const unsigned top=(first+1)*out.height-target*height;
         const unsigned bottom=(target+1)*height-last*out.height;
         scratch.resize(width*4);
+#ifdef CPV_ARM64
+        if constexpr(CheckAlpha){
+            static_assert(Step==4);
+            if(!pixel_ops::vertical_bgra<true>(rows,stride,width,last-first,top,bottom,out.height,scratch.data()))
+                return false;
+        }else
+#endif
         pixel_ops::vertical_sums<Step>(rows,stride,width,last-first,top,bottom,out.height,scratch.data());
         auto dst=out.pixels.data()+4*std::size_t(flip?out.height-1-target:target)*out.width;
         for(const auto& c:columns){
@@ -169,6 +176,7 @@ private:
 #endif
             dst+=4;
         }
+        return true;
     }
     template<unsigned Step,bool Alpha>
     void integrate(std::span<const std::uint8_t> bytes,unsigned source,unsigned& target,
@@ -232,6 +240,31 @@ private:
         if(bottom>=boundary)++target;
     }
 public:
+#ifdef CPV_ARM64
+    // Full immutable rasters only. Each lane owns whole output rows. If
+    // opacity fails, y, dy and sums remain untouched so the ordinary alpha
+    // path will overwrite every destination pixel with the weighted result.
+    bool try_opaque_bgra(std::span<const std::uint8_t> bytes){
+        if(y||dy||cancel.requested||decode_policy.scalar||width>16384||
+           width<4*out.width||height<4*out.height||height>256*out.height||
+           bytes.size()!=Wide(width)*height*4||Wide(width)*height>16777216)
+            return false;
+        const auto bands=std::min({4u,out.height,1+unsigned(Wide(width)*height/262144)});
+        std::array<bool,4> done{};
+        heif_parallel_for(0,bands,bands,[&](std::size_t i){
+            std::vector<unsigned> scratch;
+            const auto stop=unsigned((i+1)*out.height/bands);
+            for(unsigned target=unsigned(i*out.height/bands);target<stop;++target){
+                const auto a=target*height/out.height,b=((target+1)*height-1)/out.height;
+                if(!vertical<4,true>(bytes.data()+std::size_t(a)*width*4,width*4,a,b,target,scratch))return;
+            }
+            done[i]=true;
+        });
+        if(std::find(done.begin(),done.begin()+bands,false)!=done.begin()+bands)return false;
+        y=height;dy=out.height;
+        return true;
+    }
+#endif
     ThumbnailBitmap finish(){
         cancel.check();
         if(y!=height||dy!=out.height)throw ThumbnailError(ThumbnailFailure::invalid,"Incomplete thumbnail");

@@ -138,7 +138,7 @@ HevcColorConfig hevc_vui_color(const std::optional<HevcVui>& v){
     }
     return c;
 }
-Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg,unsigned workers,unsigned reduction){
+static Image convert_picture(const HevcVisiblePicture& p,const HevcColorConfig& cfg,unsigned workers,unsigned reduction,const HevcStripSink* sink){
     const unsigned w=p.planes[0].width,h=p.planes[0].height,d=p.bit_depth;
     if(!w||!h||w>30000||h>30000||(d!=8&&d!=10&&d!=12)||p.chroma>3||
        std::uint64_t(w)*h>256ULL*1024*1024/4)
@@ -174,7 +174,6 @@ Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg,unsign
     // line per worker rather than allocating a full BGRA image for the shell.
     if((reduction!=1&&reduction!=4)||w%reduction||h%reduction)fail("HEVC reduction geometry");
     const auto ow=w/reduction,oh=h/reduction;
-    Image out{ow,oh,std::vector<std::uint8_t>(std::size_t(ow)*oh*4)};
     auto row=[&](unsigned y,std::uint8_t* line){
         Axis ay{};if(p.chroma)ay=p.chroma>=2?Axis{y,y,0}:axis(y,sy[cfg.location],p.planes[1].height);
         if(pairs){
@@ -201,6 +200,23 @@ Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg,unsign
         }
     };
     if(std::uint64_t(w)*h<512*1024)workers=1;
+    if(sink){
+        // Cap the shared BGRA staging buffer at 8 MiB even for wide grids.
+        const auto lines=std::min({h,512u,2097152u/w});
+        Image band{w,lines,{}};
+        for(unsigned first=0;first<h;first+=lines){
+            band.height=std::min(lines,h-first);
+            band.pixels.resize(std::size_t(band.height)*w*4);
+            heif_parallel_for(0,(band.height+15)/16,workers,[&](std::size_t index){
+                const auto begin=unsigned(index)*16;
+                for(auto i=begin;i<std::min(begin+16,band.height);++i)
+                    row(first+i,band.pixels.data()+std::size_t(i)*w*4);
+            });
+            (*sink)(band);
+        }
+        return {};
+    }
+    Image out{ow,oh,std::vector<std::uint8_t>(std::size_t(ow)*oh*4)};
     heif_parallel_for(0,(h+31)/32,workers,[&](std::size_t strip){
         const unsigned first=static_cast<unsigned>(strip)*32;
         const unsigned end=std::min(first+32,h);
@@ -225,6 +241,12 @@ Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg,unsign
         }
     });
     return out;
+}
+void hevc_bgra_strips(const HevcVisiblePicture& p,const HevcColorConfig& cfg,unsigned workers,const HevcStripSink& sink){
+    convert_picture(p,cfg,workers,1,&sink);
+}
+Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg,unsigned workers,unsigned reduction){
+    return convert_picture(p,cfg,workers,reduction,nullptr);
 }
 Image hevc_to_bgra(const HevcVisiblePicture& p){return hevc_to_bgra(p,hevc_vui_color(p.vui));}
 } // namespace cpv
