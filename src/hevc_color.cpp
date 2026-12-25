@@ -1,3 +1,4 @@
+#include "yuv_pairs.hpp"
 #include "hevc_color.hpp"
 #include "heif_parallel.hpp"
 #include <algorithm>
@@ -164,7 +165,8 @@ Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg,unsign
     // CICP siting in half-luma-sample units: left/center, top/center/bottom.
     constexpr unsigned sx[]{0,1,0,1,0,1},sy[]{1,1,0,0,2,2};
     std::vector<Axis> ax;
-    if(p.chroma){
+    const bool pairs=!map&&(p.chroma==1||p.chroma==2)&&cfg.matrix!=9;
+    if(p.chroma&&!pairs){
         ax.reserve(w);
         for(unsigned x=0;x<w;++x)ax.push_back(p.chroma==3?Axis{x,x,0}:axis(x,sx[cfg.location],p.planes[1].width));
     }
@@ -175,6 +177,10 @@ Image hevc_to_bgra(const HevcVisiblePicture& p,const HevcColorConfig& cfg,unsign
     Image out{ow,oh,std::vector<std::uint8_t>(std::size_t(ow)*oh*4)};
     auto row=[&](unsigned y,std::uint8_t* line){
         Axis ay{};if(p.chroma)ay=p.chroma>=2?Axis{y,y,0}:axis(y,sy[cfg.location],p.planes[1].height);
+        if(pairs){
+            yuv::subsampled(p.planes,w,y,ay.a,ay.b,ay.w,sx[cfg.location],d,cfg.full_range,cfg.matrix==1,line);
+            return;
+        }
         for(unsigned x=0;x<w;++x){
             auto pos=std::size_t(y)*w+x;auto* dst=line+4*x;
             auto l=(std::int64_t(p.planes[0].samples[pos])-k.ymin)*k.y;

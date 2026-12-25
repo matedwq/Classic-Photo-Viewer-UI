@@ -1451,7 +1451,15 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
             const auto& ref = (*it)->raster.frame;
             live += std::uint64_t(ref.upscaled_width) * ref.height;
         }
-        require(pixels <= 12 * 1024 * 1024 && live <= 36 * 1024 * 1024 &&
+        // Up to 16 Mi pixels for monochrome and 4:2:0. The same live
+        // reference budget applies to all layers. A shown lower layer
+        // that was not refreshed can otherwise pin another full raster.
+        if(output&&std::find(slots_.begin(),slots_.end(),output)==slots_.end()){
+            const auto& lower=output->raster.frame;
+            live+=std::uint64_t(lower.upscaled_width)*lower.height;
+        }
+        const unsigned limit=s.mono||(s.sx&&s.sy)?16:12;
+        require(pixels <= limit * 1024 * 1024 && live <= 36 * 1024 * 1024 &&
                 work_ <= 512 * 1024 * 1024, "AV1 video pixel budget");
         std::vector<std::uint8_t> data = header_;
         data.push_back(o.type==6?0x32:0x1a);

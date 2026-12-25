@@ -126,8 +126,18 @@ void dispose_verified(Handle& file,const char* message){
     }
 }
 void require_absent(const fs::path& path){
-    if(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)failure("Cleanup object remained after disposal");
-    const auto error=GetLastError();if(error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND)failure("Cannot confirm cleanup object absence",error);
+    // Disposition is asynchronous while another reader holds a shared
+    // handle. Only observe the name here. Never delete by path on retry.
+    for(unsigned attempt=0;;++attempt){
+        if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES){
+            const auto error=GetLastError();
+            if(error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND)return;
+            if(!retry_cleanup(error,attempt))failure("Cannot confirm cleanup object absence",error);
+        }else{
+            if(attempt>=20)failure("Cleanup object remained after disposal");
+            Sleep(50);
+        }
+    }
 }
 std::vector<std::uint8_t> read(HANDLE file,const fs::path& path,std::size_t limit){
     const auto before=identity(file,false);LARGE_INTEGER length{},zero{};
@@ -204,7 +214,12 @@ void run_cleanup(const ViewerCleanupRequest& request) noexcept {
         for(unsigned attempt=0;;++attempt){
             if(SetFileInformationByHandle(directory.h,FileDispositionInfo,&remove,sizeof(remove)))break;
             const auto error=GetLastError();
-            if(error==ERROR_DIR_NOT_EMPTY){trace("unrelated_entries_preserved",error);return;}
+            if(error==ERROR_DIR_NOT_EMPTY){
+                // An entry can remain pending deletion for a short time.
+                // Retry only on the verified directory handle, never its contents.
+                if(attempt<20){Sleep(50);continue;}
+                trace("unrelated_entries_preserved",error);return;
+            }
             if(!retry_cleanup(error,attempt))failure("Cannot remove empty cleanup directory",error);
         }
         directory.reset();require_absent(proof.directory);trace("complete");

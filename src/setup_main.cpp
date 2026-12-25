@@ -37,12 +37,15 @@ void default_choices(const cpv::install::AssociationSet& selected){
         try{cpv::install::open_default_apps();}
         catch(const std::exception&){launched=false;}
     },[&](const std::wstring& pending,const std::wstring& unknown){
-        std::wstring message=launched?L"Choose Classic Photo Viewer in Windows Settings for the file types you want.":
-            L"Open Windows Settings > Apps > Default apps to choose Classic Photo Viewer.";
-        if(!pending.empty())message+=L"\n\nOther default apps:"+pending;
-        if(!unknown.empty())message+=L"\n\nDefault not verified:"+unknown;
-        message+=L"\n\nSelect Retry to check again or Cancel to finish setup.";
-        return MessageBoxW(nullptr,message.c_str(),title,MB_RETRYCANCEL|MB_ICONINFORMATION)==IDRETRY;
+        const bool russian=PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_RUSSIAN;
+        return finish_defaults(russian,launched,pending,unknown,[](const TASKDIALOGCONFIG& dialog){
+            int choice=0;
+            if(FAILED(TaskDialogIndirect(&dialog,&choice,nullptr,nullptr))){
+                MessageBoxW(nullptr,dialog.pszContent,title,MB_OK|MB_ICONINFORMATION);
+                return done_id;
+            }
+            return choice;
+        });
     });
 }
 bool select(cpv::install::Request& request,const cpv::install::Environment& env,bool thumbnail,

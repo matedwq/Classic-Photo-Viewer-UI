@@ -213,6 +213,7 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
         require(get(compact,0)==0&&(field==4||field==8||field==16)&&
                 compact.size()==12+(n*field+7)/8);
     }else fixed=get(sizes,4);
+    std::vector<std::int64_t> shifts(n);
     if(composition.data()){
         const auto runs=get(composition,4);
         require(composition[0]<=1&&runs<=n&&composition.size()==8+8*runs);
@@ -220,8 +221,10 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
         for(unsigned i=0;i<runs;++i){
             const auto count=get(composition,8+8*i);
             require(count&&count<=n-total);
+            const auto offset=get(composition,12+8*i);
+            std::fill_n(shifts.begin()+total,count,composition[0]?std::int64_t(std::int32_t(offset)):std::int64_t(offset));
             total+=count;
-            if(get(composition,12+8*i)){
+            if(offset){
                 require(hevc);
                 track.predictive=track.reordered=true;
             }
@@ -249,8 +252,23 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
             starts.push_back(starts.back() + delta);
     }
     require(starts.size() == n + 1);
+    std::vector<unsigned> display(n);
+    for(unsigned i=0;i<n;++i)display[i]=i;
+    if(track.reordered&&!poster){
+        // Decode dependencies in storage order. Apply edits and durations
+        // only after sorting a contiguous composition timeline.
+        auto pts=[&](unsigned i){return std::int64_t(starts[i])+shifts[i];};
+        std::ranges::sort(display,{},pts);
+        require(pts(display.front())>=0);
+        std::vector<std::uint64_t> ordered{std::uint64_t(pts(display.front()))};
+        for(unsigned i:display){
+            require(pts(i)==std::int64_t(ordered.back()));
+            ordered.push_back(ordered.back()+(starts[i+1]-starts[i]));
+        }
+        starts.swap(ordered);
+    }
     if (edits.empty())
-        edits.push_back({0, starts.back()});
+        edits.push_back({starts.front(), starts.back()-starts.front()});
     std::uint64_t previous = 0;
     for (auto edit : edits) {
         require(edit.start < starts.back());
@@ -265,7 +283,7 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
             time += end - begin;
             auto ms = origin + std::uint64_t(double(time)*65536000.0/(double(scale)*edit.rate)+.5);
             require(ms - previous <= 3600000);
-            track.order.push_back(j);
+            track.order.push_back(display[j]);
             track.delays.push_back(std::max(1u, unsigned(ms - previous)));
             previous = ms;
         }

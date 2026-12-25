@@ -21,6 +21,45 @@ inline void initialize_controls(){
 
 inline constexpr wchar_t title[]=L"Classic Photo Viewer Setup";
 enum class DefaultChoice { viewer, other, unknown };
+// Setup has already succeeded. Closing this window must be equivalent
+// to Done, even if the system did not accept every requested default.
+inline constexpr int done_id=1001,check_id=1002;
+template<class Show>
+bool finish_defaults(bool russian,bool launched,const std::wstring& other,
+                     const std::wstring& unknown,Show show){
+    const TASKDIALOG_BUTTON buttons[]{
+        {done_id,russian?L"Готово":L"Done"},
+        {check_id,russian?L"Проверить ещё раз":L"Check again"}
+    };
+    std::wstring details;
+    if(!other.empty()){
+        details=russian?L"Назначены другие приложения:":L"Other apps are the default for:";
+        details+=other;
+    }
+    if(!unknown.empty()){
+        if(!details.empty())details+=L"\n\n";
+        details+=russian?L"Не удалось проверить:":L"Could not verify:";
+        details+=unknown;
+    }
+    TASKDIALOGCONFIG dialog{};
+    dialog.cbSize=sizeof(dialog);
+    dialog.dwFlags=TDF_ALLOW_DIALOG_CANCELLATION;
+    dialog.pszWindowTitle=title;
+    dialog.pszMainInstruction=russian?L"Classic Photo Viewer установлен":L"Classic Photo Viewer is installed";
+    dialog.pszContent=launched
+        ?(russian?L"В параметрах Windows можно выбрать нужные типы файлов. Остальные можно оставить как есть."
+                 :L"Choose the file types you want in Windows Settings. You can leave the others unchanged.")
+        :(russian?L"При желании выберите типы файлов в разделе «Параметры» → «Приложения» → «Приложения по умолчанию»."
+                 :L"To choose file types later, open Settings > Apps > Default apps.");
+    dialog.pszExpandedInformation=details.c_str();
+    dialog.pszCollapsedControlText=russian?L"Показать типы файлов":L"Show file types";
+    dialog.pszExpandedControlText=russian?L"Скрыть типы файлов":L"Hide file types";
+    dialog.pButtons=buttons;
+    dialog.cButtons=2;
+    dialog.nDefaultButton=done_id;
+    return show(dialog)==check_id;
+}
+
 // Query only selected formats in the original process. Retry rechecks the
 // effective defaults without reopening Settings or changing UserChoice.
 template<class Query,class Open,class Retry>
