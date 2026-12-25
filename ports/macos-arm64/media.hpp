@@ -147,7 +147,7 @@ struct Media {
     Image still;
     std::string_view photoType;
     std::vector<float> linear;
-    std::unique_ptr<ViewerPlayback> animation;
+    std::shared_ptr<ViewerPlayback> animation;
     std::unique_ptr<ScenePlayback> book;
     std::shared_ptr<SvgPage> vector;
     std::vector<TiffPage> directories;
@@ -159,7 +159,7 @@ struct Media {
     bool partial=false,preview=false,savedComposite=false;
     const Image& frame()const{return animation?animation->image():still;}
     template<class T>void play(T&& a){
-        animation=std::make_unique<ViewerPlayback>(std::forward<T>(a));
+        animation=std::make_shared<ViewerPlayback>(std::forward<T>(a));
         if(animation->finished()){still=animation->image();animation.reset();}
     }
     void select(unsigned n,std::stop_token stop={}){

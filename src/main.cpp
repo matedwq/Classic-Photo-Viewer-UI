@@ -56,6 +56,7 @@ int checkViewerWindowIcons(HWND);
 #include "update_dialog.hpp"
 #include "install_cleanup.hpp"
 #include "format_registry.hpp"
+#include "windows_folder.hpp"
 #include "file_dialog_groups.hpp"
 #include <memory>
 #include <mutex>
@@ -951,12 +952,8 @@ void choose(HWND hwnd) {
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
 }
-bool supportedExtension(std::wstring_view name){
-    const auto dot=name.rfind(L'.');
-    if(!dot||dot==std::wstring::npos)return false;
-    return cpv::registered_extension(std::wstring_view(name).substr(dot))||
-        (dot>4&&name.size()==dot+3&&!_wcsnicmp(name.data()+dot-4,L".nii.gz",7));
-}
+using cpv::folder::supportedExtension;
+cpv::folder::Index folderIndex;
 bool navigate(HWND hwnd,int delta,bool quiet=false) {
     if(delta!=1&&delta!=-1)return false;
     #ifdef CPV_EMBEDDED_GRAPHICS
@@ -973,48 +970,12 @@ bool navigate(HWND hwnd,int delta,bool quiet=false) {
     try {
         auto path=std::filesystem::absolute(anchor);
         auto dir=path.parent_path();
-        WIN32_FIND_DATAW fd{};
-        const auto pattern=dir/L"*";
-        // No 8.3 aliases are needed. Ask the file system for a larger
-        // enumeration buffer where supported, preserving the old fallback.
-        HANDLE h=FindFirstFileExW(pattern.c_str(),FindExInfoBasic,&fd,FindExSearchNameMatch,
-                                  nullptr,FIND_FIRST_EX_LARGE_FETCH);
-        if(h==INVALID_HANDLE_VALUE)h=FindFirstFileW(pattern.c_str(),&fd);
-        if(h==INVALID_HANDLE_VALUE) return false;
-        struct Guard { HANDLE h; ~Guard(){FindClose(h);} } guard{h};
-        std::vector<std::wstring> list;
-        const auto name=path.filename().wstring();
-        do {
-            if(!(fd.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)){
-                std::wstring_view candidate=fd.cFileName;
-                if(supportedExtension(candidate)||candidate==name)list.emplace_back(candidate);
-            }
-        } while(FindNextFileW(h,&fd));
-        if(GetLastError()!=ERROR_NO_MORE_FILES)return false;
-        if(list.empty()) return false;
-        auto less=[](const auto& a,const auto& b){
-            const auto cmp=CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE);
-            return cmp==CSTR_LESS_THAN||(cmp==CSTR_EQUAL&&a<b);
-        };
-        auto it=std::find(list.begin(),list.end(),name);
-        if(it==list.end())it=std::find_if(list.begin(),list.end(),[&](const auto& n){return CompareStringOrdinal(n.c_str(),-1,name.c_str(),-1,TRUE)==CSTR_EQUAL;});
-        if(it==list.end()||list.size()<2)return false;
+        const auto list=folderIndex.select(dir,path.filename().wstring(),delta);
+        if(!list.size())return false;
         cpv::prefetch_adjacent({});
-        // Order relative to this file, wrapping in either direction. Only
-        // the first two candidates (open and read-ahead) normally matter.
-        const auto origin=*it;
-        list.erase(it);
-        auto before=[&](const auto& a,const auto& b){return delta>0?less(a,b):less(b,a);};
-        auto order=[&](const auto& a,const auto& b){
-            bool l=before(origin,a),r=before(origin,b);
-            return l!=r?l:before(a,b);
-        };
-        auto prefix=list.begin()+std::min<std::size_t>(list.size(),2);
-        std::partial_sort(list.begin(),prefix,list.end(),order);
         // Visit each alternative once. If no other photo decodes, keep
         // the current image, zoom and rotation without reloading it.
         for(std::size_t index=0;index<list.size();++index){
-            if(index==1)std::sort(prefix,list.end(),order);
             // Manual navigation suppresses dialogs but still presents
             // recoverable JPEGs. Timed slides skip damaged images.
             if(load(hwnd,(dir/list[static_cast<std::size_t>(index)]).wstring(),true,!quiet)){
@@ -1534,6 +1495,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     }
     case WM_PRINTCLIENT:paintClient(hwnd,reinterpret_cast<HDC>(wp));return 0;
     case WM_DESTROY:
+        folderIndex.clear();
 #ifdef CPV_EMBEDDED_GRAPHICS
         closeZoomPopup();
         if(tooltipWindow){DestroyWindow(tooltipWindow);tooltipWindow=nullptr;}

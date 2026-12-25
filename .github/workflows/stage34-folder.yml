@@ -1,0 +1,162 @@
+name: Stage 34 folder selection comparison
+on:
+  push:
+    branches: ['stage34/1.2.7']
+    paths: ['.github/workflows/stage34-folder.yml']
+permissions:
+  contents: read
+jobs:
+  export:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-11-arm
+            arch: ARM64
+            source: Windows-ARM64
+          - os: windows-latest
+            arch: x64
+            source: Windows-x64-AMD64
+          - os: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the next file and read-ahead selection
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" fbdac8011b9ec6344462bed205cd1dcbe405cb82944c2eca5959685bebe7231d
+          python3 - <<'PY'
+          from pathlib import Path
+          import os,subprocess
+          def source(path,old):
+           return (subprocess.check_output(['git','show','FETCH_HEAD:'+path]).decode() if old else Path(path).read_text())
+          with open("selection.hpp","w") as h:
+           for old in [True,False]:
+            print('namespace '+('baseline' if old else 'candidate')+' {',file=h)
+            if os.name=='nt' and not old:
+             print('''inline cpv::folder::Index directory;
+          bool pick(const fs::path& anchor,int delta,Pair& out){
+              const auto path=fs::absolute(anchor);
+              auto dir=path.parent_path();
+              auto list=directory.select(dir,path.filename().wstring(),delta);
+              if(list.size()<2)return false;
+              out={dir/list[0],dir/list[1]};return true;
+          }''',file=h)
+            elif os.name=='nt':
+             s=source('src/main.cpp',old)
+             print(s[s.index('bool supportedExtension('):s.index('bool navigate(HWND',s.index('bool supportedExtension('))],file=h)
+             print('bool pick(const fs::path& anchor,int delta,Pair& found){',file=h)
+             a=s.index('auto path=std::filesystem::absolute(anchor);',s.index('bool supportedExtension('))
+             print(s[a:s.index('std::partial_sort(list.begin(),prefix,list.end(),order);',a)].replace('cpv::prefetch_adjacent({});',''),file=h)
+             print('std::partial_sort(list.begin(),prefix,list.end(),order);found={dir/list.at(0),dir/list.at(1)};return true;}',file=h)
+            else:
+             s=source('ports/macos-arm64/media.hpp',old)
+             print(s[s.index('inline bool supported('):s.index('struct FileRaster')],file=h)
+             print('bool pick(const fs::path& anchor,int delta,Pair& found){found[0]=adjacent(anchor,delta,&found[1]);return true;}',file=h)
+            print('}',file=h)
+          PY
+          cat > neighbor.cpp <<'CPP'
+          #include <algorithm>
+          #include <chrono>
+          #include <filesystem>
+          #include <fstream>
+          #include <iostream>
+          #include <stop_token>
+          #include <vector>
+          #include "format_registry.hpp"
+          #ifdef _WIN32
+          #define NOMINMAX
+          #include <windows.h>
+          #include "windows_folder.hpp"
+          #endif
+          namespace fs=std::filesystem;
+          using cpv::registered_extension;
+          using Pair=std::array<fs::path,2>;
+          #include "selection.hpp"
+          int main(){
+              const auto dir=fs::absolute("test-nav");
+              fs::create_directory(dir);
+              std::vector<fs::path> paths;
+              for(int i=0;i<2048;i++){
+                  auto ext=std::array{".jpg",".PNG",".heic",".GIF"}[(i/4)%4];
+                  auto file=dir/("camera-source-image-"+std::to_string(10000+i)+(i%4==0?ext:".missing-format"));
+                  if(!std::ofstream(file))return 1;
+                  if(i%4==0)paths.push_back(file);
+              }
+              fs::create_directory(dir/"camera-source-image-10002.png");
+              auto n=paths.size();
+              for(int cold=0;cold<=1;++cold){
+              std::vector<double> time[2];
+              for(int i=-2;i<24;i++){
+                  int delta=i%2?1:-1;
+                  std::size_t j=i<2?(delta==1?n-1:0):i*17;
+                  Pair check{paths[(j+n+delta)%n],paths[(j+n+2*delta)%n]};
+                  for(auto k:{(i&2)>>1,1-((i&2)>>1)}){
+          #ifdef _WIN32
+                      if(cold&&k)candidate::directory.clear();
+          #endif
+                      auto start=std::chrono::steady_clock::now();
+                      Pair picked;
+                      bool ok=(k?candidate::pick:baseline::pick)(paths[j],delta,picked);
+                      auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                      if(!ok||picked!=check)return 2;
+                      if(i>=0)time[k].push_back(ms);
+                  }
+              }
+              for(auto& samples:time){
+                  std::sort(samples.begin(),samples.end());
+                  std::cout<<(samples[11]+samples[12])/2<<" "<<samples[22]<<std::endl;
+              }
+              }
+          #ifdef _WIN32
+              Pair out;
+              auto changed=[&](const fs::path& expected){
+                  for(unsigned attempt=0;attempt<50;++attempt){
+                      if(candidate::pick(paths[0],1,out)&&out[0]==expected)return true;
+                      Sleep(10);
+                  }
+                  return false;
+              };
+              if(!changed(paths[1]))return 3;
+              const auto extra=dir/"camera-source-image-10001.AVIF";
+              const auto moved=dir/"camera-source-image-10003.HEIC";
+              if(!std::ofstream(extra)||!changed(extra))return 4;
+              fs::rename(extra,moved);
+              if(!changed(moved))return 5;
+              fs::remove(moved);
+              if(!changed(paths[1]))return 6;
+              auto saved=candidate::directory.select(dir,paths[0].filename().wstring(),-1);
+              candidate::directory.clear();
+              if(saved.size()!=511||saved[0]!=paths.back().filename())return 7;
+              if(!cpv::folder::supportedExtension(L"photo.NII.GZ")||
+                 cpv::folder::supportedExtension(L"doc.nii.gz2"))return 8;
+          #endif
+          }
+          CPP
+          cat > CMakeLists.txt <<'CMAKE'
+          cmake_minimum_required(VERSION 3.22)
+          project(Navigation LANGUAGES CXX)
+          add_executable(nav neighbor.cpp)
+          target_compile_features(nav PRIVATE cxx_std_23)
+          target_include_directories(nav PRIVATE src)
+          CMAKE
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cmake -S . -B navbuild -A ${{ matrix.arch }} -T v143
+            cmake --build navbuild --config Release
+            navbuild/Release/nav.exe | tee folder.txt
+          else
+            cmake -S . -B navbuild -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_CXX_FLAGS=-fexperimental-library -DCMAKE_BUILD_TYPE=Release
+            cmake --build navbuild
+            navbuild/nav | tee folder.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage34-folder-${{ matrix.os }}
+          path: folder.txt

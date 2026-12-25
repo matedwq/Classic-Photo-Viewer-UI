@@ -19,7 +19,13 @@ private:
 class GifPlayback {
 public:
     explicit GifPlayback(Gif gif);
-    const Image& image() const noexcept{return canvas_.image();}
+    const Image& image() const noexcept{
+        if(canvas_)return canvas_->image();
+        const auto& f=gif_.frames[index_];
+        return f.indices.empty()?f.image:expanded_;
+    }
+    bool opaque_sequence() const noexcept{return !canvas_;}
+    bool retained_opaque() const noexcept{return !canvas_&&gif_.frames[index_].indices.empty();}
     std::size_t index() const noexcept{return index_;}
     std::uint64_t completed_plays() const noexcept{return completed_;}
     bool finished() const noexcept{return finished_;}
@@ -27,7 +33,9 @@ public:
     bool advance();
 private:
     Gif gif_;
-    GifCanvas canvas_;
+    std::optional<GifCanvas> canvas_;
+    Image expanded_;
+    void present(std::size_t index);
     std::size_t index_{};
     std::uint64_t completed_{};
     bool finished_{};
