@@ -2,7 +2,7 @@ name: Stage 35 native area filter comparison
 on:
   push:
     branches: ['stage35/1.3.0']
-    paths: ['.github/workflows/stage35-area.yml','tools/stage35_area.cpp']
+    paths: ['.github/workflows/stage35-area.yml','tools/stage35_area.cpp','src/arch/arm64/thumbnail_sums.hpp']
 permissions:
   contents: read
 jobs:

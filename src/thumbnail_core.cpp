@@ -106,7 +106,7 @@ static ThumbnailBitmap resize_thumbnail(const Image& source,std::uint32_t edge,u
             rows.batch<4,alpha>(source.pixels,bytesPerRow,source.height);
         };
 #ifdef CPV_ARM64
-        if(!rows.try_opaque_bgra(source.pixels))
+        if(!rows.try_bgra(source.pixels))
 #endif
         {
             if(has_transparency(source))append.template operator()<true>();

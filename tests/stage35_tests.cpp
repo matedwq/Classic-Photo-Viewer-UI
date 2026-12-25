@@ -32,6 +32,12 @@ void area(){
             }
             if(position<im.pixels.size())im.pixels[position]=255;
         }
+        for(std::size_t i=3;i<im.pixels.size();i+=4)im.pixels[i]=std::uint8_t((i/4)*43);
+        for(unsigned edge:{4,17,128,192}){
+            auto native=make_thumbnail(im,edge);
+            ScopedDecodePolicy scalar({true,true});
+            compare(native,make_thumbnail(im,edge));
+        }
     }
 }
 void strips(){

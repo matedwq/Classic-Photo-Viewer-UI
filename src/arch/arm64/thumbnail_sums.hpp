@@ -48,6 +48,37 @@ inline bool vertical_bgra(const std::uint8_t* src,std::size_t stride,unsigned wi
     return true;
 }
 
+// Four 32-bit channels per source column. RGB accumulates colour * alpha
+// before weighting. Alpha alone uses the same weights as opaque colour.
+inline void vertical_alpha(const std::uint8_t* src,std::size_t stride,unsigned width,
+                           unsigned end,unsigned top,unsigned bottom,unsigned scale,unsigned* out){
+    unsigned x=0;
+    for(;x+8<=width;x+=8){
+        uint32x4x4_t lo{},hi{};
+        for(unsigned j=0;j<=end;++j){
+            const auto p=vld4_u8(src+j*stride+4*x);
+            const auto w=std::uint16_t(!j?top:j==end?bottom:scale);
+            for(unsigned k=0;k<4;++k){
+                auto v=k==3?vmovl_u8(p.val[3]):vmull_u8(p.val[k],p.val[3]);
+                lo.val[k]=vmlal_n_u16(lo.val[k],vget_low_u16(v),w);
+                hi.val[k]=vmlal_n_u16(hi.val[k],vget_high_u16(v),w);
+            }
+        }
+        vst4q_u32(out+4*x,lo);
+        vst4q_u32(out+4*x+16,hi);
+    }
+    for(;x<width;++x){
+        auto* dst=out+4*x;
+        dst[0]=dst[1]=dst[2]=dst[3]=0;
+        for(unsigned j=0;j<=end;++j){
+            const auto* p=src+j*stride+4*x;
+            const auto w=(!j?top:j==end?bottom:scale)*p[3];
+            for(unsigned k=0;k<3;++k)dst[k]+=w*p[k];
+            dst[3]+=w;
+        }
+    }
+}
+
 // Eight adjacent columns at a time. At most 256 whole rows contribute
 // to a 16-bit partial sum. A weighted column fits 32 bits (255 * height).
 template<unsigned Step>

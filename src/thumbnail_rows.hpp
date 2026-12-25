@@ -133,14 +133,17 @@ private:
     // A complete destination row can be reduced vertically first. The SIMD
     // pass uses regular loads, even for fractional box boundaries. Retain
     // the exact integer numerator until both directions have been integrated.
-    template<unsigned Step,bool CheckAlpha=false>
+    template<unsigned Step,bool CheckAlpha=false,bool Alpha=false>
     bool vertical(const std::uint8_t* rows,std::size_t stride,unsigned first,unsigned last,
-                  unsigned target,std::vector<unsigned>& scratch){
+                  unsigned target,std::vector<unsigned>& scratch,[[maybe_unused]] bool* transparent=nullptr){
         const unsigned top=(first+1)*out.height-target*height;
         const unsigned bottom=(target+1)*height-last*out.height;
         scratch.resize(width*4);
 #ifdef CPV_ARM64
-        if constexpr(CheckAlpha){
+        if constexpr(Alpha){
+            static_assert(Step==4&&!CheckAlpha);
+            pixel_ops::vertical_alpha(rows,stride,width,last-first,top,bottom,out.height,scratch.data());
+        }else if constexpr(CheckAlpha){
             static_assert(Step==4);
             if(!pixel_ops::vertical_bgra<true>(rows,stride,width,last-first,top,bottom,out.height,scratch.data()))
                 return false;
@@ -161,8 +164,11 @@ private:
             };
             auto lo=finish(vget_low_u32(a),vget_low_u32(b),vget_low_u32(interior));
             auto hi=finish(vget_high_u32(a),vget_high_u32(b),vget_high_u32(interior));
-            dst[0]=opaque(vgetq_lane_u64(lo,0));dst[1]=opaque(vgetq_lane_u64(lo,1));
-            dst[2]=opaque(vgetq_lane_u64(hi,0));dst[3]=255;
+            const auto& divide=Alpha?weighted:opaque;
+            dst[0]=divide(vgetq_lane_u64(lo,0));dst[1]=divide(vgetq_lane_u64(lo,1));
+            dst[2]=divide(vgetq_lane_u64(hi,0));
+            dst[3]=Alpha?opaque(vgetq_lane_u64(hi,1)):255;
+            if constexpr(Alpha)*transparent|=dst[3]!=255;
 #else
             // The batch limit bounds each final numerator to 255 * 2^24.
             const auto* p=scratch.data()+Step*c.first;
@@ -241,26 +247,35 @@ private:
     }
 public:
 #ifdef CPV_ARM64
-    // Full immutable rasters only. Each lane owns whole output rows. If
-    // opacity fails, y, dy and sums remain untouched so the ordinary alpha
-    // path will overwrite every destination pixel with the weighted result.
-    bool try_opaque_bgra(std::span<const std::uint8_t> bytes){
+    // A band switches to weighted filtering at its first non-opaque row.
+    // If the column sum would exceed 32 bits, the caller redoes the whole
+    // raster with the general integrator. No partial sums are committed.
+    bool try_bgra(std::span<const std::uint8_t> bytes){
         if(y||dy||cancel.requested||decode_policy.scalar||width>16384||
            width<4*out.width||height<4*out.height||height>256*out.height||
            bytes.size()!=Wide(width)*height*4||Wide(width)*height>16777216)
             return false;
         const auto bands=std::min({4u,out.height,1+unsigned(Wide(width)*height/262144)});
-        std::array<bool,4> done{};
+        // The sum of whole interior columns is at most
+        // floor(width / out.width) * height * 65025.
+        const bool fits=Wide(width/out.width)*height<=65536;
+        std::array<bool,4> done{},transparent{};
         heif_parallel_for(0,bands,bands,[&](std::size_t i){
             std::vector<unsigned> scratch;
+            bool alpha=false;
             const auto stop=unsigned((i+1)*out.height/bands);
             for(unsigned target=unsigned(i*out.height/bands);target<stop;++target){
                 const auto a=target*height/out.height,b=((target+1)*height-1)/out.height;
-                if(!vertical<4,true>(bytes.data()+std::size_t(a)*width*4,width*4,a,b,target,scratch))return;
+                const auto* start=bytes.data()+std::size_t(a)*width*4;
+                if(!alpha&&vertical<4,true>(start,width*4,a,b,target,scratch))continue;
+                if(!fits)return;
+                alpha=true;
+                vertical<4,false,true>(start,width*4,a,b,target,scratch,&transparent[i]);
             }
             done[i]=true;
         });
         if(std::find(done.begin(),done.begin()+bands,false)!=done.begin()+bands)return false;
+        for(auto flag:transparent)out.has_alpha|=flag;
         y=height;dy=out.height;
         return true;
     }
