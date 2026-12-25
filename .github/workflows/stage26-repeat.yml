@@ -1,0 +1,37 @@
+name: Repeat Apple silicon CPV-2 with reversed run order
+on:
+  push:
+    branches: ['stage26/1.0.3']
+    paths: ['.github/workflows/stage26-repeat.yml']
+permissions:
+  contents: read
+jobs:
+  repeat:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Build the two benchmark binaries
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          build_case() {
+            git init --object-format=sha256 "$1"
+            git -C "$1" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$2"
+            git -C "$1" checkout --detach FETCH_HEAD
+            cmake -S "$1" -B "$1/build" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$1/build" --parallel 4 --target benchmark_tests
+          }
+          build_case old 802f4823cd833529fdacec135cdd73be1a14e8ba722282ea9b8c45b86d644fb9
+          build_case new ce034d604be96c0ecaccba0a0b9961aa91032f33942d2e66431fa72db2c8cde8
+      - name: CPV-2 balanced repeat
+        run: |
+          set -euo pipefail
+          new/build/benchmark_tests new1.json
+          old/build/benchmark_tests old1.json
+          old/build/benchmark_tests old2.json
+          new/build/benchmark_tests new2.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage26-order
+          path: '*.json'
+          if-no-files-found: error
