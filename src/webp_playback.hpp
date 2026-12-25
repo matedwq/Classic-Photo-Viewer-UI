@@ -1,13 +1,14 @@
 #pragma once
 #include "webp_canvas.hpp"
 #include <future>
+#include <optional>
 namespace cpv {
 // OS-independent presentation state. Raw ANMF timing is retained in frames.
 // Nonzero loop_count means total plays; zero means infinite.
 class WebpPlayback {
 public:
     explicit WebpPlayback(WebpAnimation animation);
-    const Image& image() const noexcept{return canvas_.image();}
+    const Image& image() const noexcept{return canvas_?canvas_->image():animation_.frames[index_].image;}
     std::size_t index() const noexcept{return index_;}
     std::uint64_t completed_plays() const noexcept{return completed_;}
     bool finished() const noexcept{return finished_;}
@@ -16,7 +17,7 @@ public:
 private:
     void show(std::size_t index);
     WebpAnimation animation_;
-    WebpCanvas canvas_;
+    std::optional<WebpCanvas> canvas_;
     std::future<Image> upcoming_;
     std::size_t index_{};
     std::uint64_t completed_{};

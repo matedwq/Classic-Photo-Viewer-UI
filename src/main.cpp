@@ -951,11 +951,11 @@ void choose(HWND hwnd) {
     o.lpstrFile=path; o.nMaxFile=32768; o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
     if(GetOpenFileNameW(&o)) load(hwnd,path);
 }
-bool supportedExtension(const std::wstring& name){
+bool supportedExtension(std::wstring_view name){
     const auto dot=name.rfind(L'.');
     if(!dot||dot==std::wstring::npos)return false;
     return cpv::registered_extension(std::wstring_view(name).substr(dot))||
-        (dot>4&&!_wcsicmp(name.c_str()+dot-4,L".nii.gz"));
+        (dot>4&&name.size()==dot+3&&!_wcsnicmp(name.data()+dot-4,L".nii.gz",7));
 }
 bool navigate(HWND hwnd,int delta,bool quiet=false) {
     if(delta!=1&&delta!=-1)return false;
@@ -974,15 +974,20 @@ bool navigate(HWND hwnd,int delta,bool quiet=false) {
         auto path=std::filesystem::absolute(anchor);
         auto dir=path.parent_path();
         WIN32_FIND_DATAW fd{};
-        HANDLE h=FindFirstFileW((dir/L"*").c_str(),&fd);
+        const auto pattern=dir/L"*";
+        // No 8.3 aliases are needed. Ask the file system for a larger
+        // enumeration buffer where supported, preserving the old fallback.
+        HANDLE h=FindFirstFileExW(pattern.c_str(),FindExInfoBasic,&fd,FindExSearchNameMatch,
+                                  nullptr,FIND_FIRST_EX_LARGE_FETCH);
+        if(h==INVALID_HANDLE_VALUE)h=FindFirstFileW(pattern.c_str(),&fd);
         if(h==INVALID_HANDLE_VALUE) return false;
         struct Guard { HANDLE h; ~Guard(){FindClose(h);} } guard{h};
         std::vector<std::wstring> list;
         const auto name=path.filename().wstring();
         do {
             if(!(fd.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)){
-                std::wstring candidate=fd.cFileName;
-                if(supportedExtension(candidate)||candidate==name)list.emplace_back(std::move(candidate));
+                std::wstring_view candidate=fd.cFileName;
+                if(supportedExtension(candidate)||candidate==name)list.emplace_back(candidate);
             }
         } while(FindNextFileW(h,&fd));
         if(GetLastError()!=ERROR_NO_MORE_FILES)return false;

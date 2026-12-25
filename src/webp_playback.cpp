@@ -5,10 +5,18 @@
 #include <stdexcept>
 #include <utility>
 namespace cpv {
-WebpPlayback::WebpPlayback(WebpAnimation a):animation_(std::move(a)),
-    canvas_(animation_.width,animation_.height){
+WebpPlayback::WebpPlayback(WebpAnimation a):animation_(std::move(a)){
     if(animation_.frames.empty())throw std::runtime_error("WebP playback no frames");
-    show(0);
+    // A complete sequence of independent, retained frames needs no second
+    // canvas. Replacement overwrites every pixel after disposal, including
+    // hidden RGB. Streaming and partial rectangles still use WebpCanvas.
+    const auto w=animation_.width,h=animation_.height;
+    const bool direct=animation_.ranges.empty()&&w&&h&&std::uint64_t(w)*h<=(64u<<20)&&
+        std::all_of(animation_.frames.begin(),animation_.frames.end(),[&](const auto& f){
+            return !f.x&&!f.y&&f.image.width==w&&f.image.height==h&&
+                   f.image.pixels.size()==std::size_t(w)*h*4&&(f.no_blend||!f.alpha_hint);
+        });
+    if(!direct){canvas_.emplace(w,h);show(0);}
     // One displayed frame is static, even when the loop field is zero.
     finished_=animation_.frames.size()==1;
 }
@@ -17,15 +25,16 @@ std::uint32_t WebpPlayback::delay_ms() const noexcept{
     return std::max(10u,animation_.frames[index_].duration_ms);
 }
 void WebpPlayback::show(std::size_t index){
+    if(!canvas_)return;
     const auto& f=animation_.frames[index];
     if(animation_.ranges.empty()){
-        canvas_.show(f);
+        canvas_->show(f);
         return;
     }
     auto frame=f;
     if(!animation_.source)throw std::runtime_error("WebP missing source");
     frame.image=upcoming_.valid()?upcoming_.get():decode_webp_frame(*animation_.source,animation_.ranges.at(index));
-    canvas_.show(std::move(frame));
+    canvas_->show(std::move(frame));
     // Only predecode the next independent rectangle. Never dispatch canvas
     // updates or borrow this object's storage across a move or a window close.
     auto next=index+1;
@@ -53,6 +62,7 @@ bool WebpPlayback::advance(){
         // Preserve the last visible canvas, including pending disposal.
         finished_=true;return false;
     }
-    canvas_.reset();show(0);index_=0;return true;
+    if(canvas_)canvas_->reset();
+    show(0);index_=0;return true;
 }
 }

@@ -314,7 +314,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
     }
     if(sink&&interlace)bad();
     const bool streaming=sink||large||expected>pack::limit||
-        (display&&!recover&&!interlace&&expected>=1024*1024&&passes[0].row<1024*1024);
+        ((display||!frame.empty())&&!recover&&!interlace&&expected>=256*1024&&passes[0].row<1024*1024);
     Bytes filtered;
     if(!streaming){
         filtered=recover?deflate::inflate_zlib_prefix(stream,expected):deflate::inflate_zlib(stream,expected);

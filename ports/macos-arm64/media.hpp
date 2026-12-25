@@ -79,9 +79,16 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
     return decode_thumbnail_stream(stream,edge,limits,{},&admission).bitmap;
 }
 inline bool supported(const fs::path& path){
-    auto ext=path.extension().string();
-    if(ext.size()>32||std::any_of(ext.begin(),ext.end(),[](unsigned char c){return c>=128;}))return false;
-    return registered_extension(std::wstring(ext.begin(),ext.end()));
+    const std::string_view name=path.native();
+    const auto dot=name.rfind('.');
+    if(dot==name.npos||!dot||name[dot-1]=='/'||name.size()-dot>32)return false;
+    wchar_t ext[32];
+    for(std::size_t i=dot;i<name.size();++i){
+        const auto c=static_cast<unsigned char>(name[i]);
+        if(c>=128||c=='/')return false;
+        ext[i-dot]=wchar_t(c);
+    }
+    return registered_extension(std::wstring_view(ext,name.size()-dot));
 }
 inline fs::path adjacent(const fs::path& file,int delta,fs::path* following=nullptr,std::stop_token stop={}){
     // Order relative to the current path, with one wrap. Retain two entries
@@ -96,9 +103,13 @@ inline fs::path adjacent(const fs::path& file,int delta,fs::path* following=null
     for(auto& entry:fs::directory_iterator(file.parent_path(),fs::directory_options::skip_permission_denied)){
         if(stop.stop_requested())throw std::runtime_error("Cancelled");
         const auto& name=entry.path();
-        if(name==file||!supported(name)||!entry.is_regular_file(ec))continue;
-        if(earlier(name,first)){second=std::move(first);first=name;}
-        else if(earlier(name,second))second=name;
+        if(name==file||!supported(name))continue;
+        const bool lead=earlier(name,first);
+        if(!lead&&(!following||!earlier(name,second)))continue;
+        // Only candidates for the two closest positions need a stat.
+        if(!entry.is_regular_file(ec))continue;
+        if(lead){second=std::move(first);first=name;}
+        else second=name;
     }
     if(following)*following=second;
     return first.empty()?file:first;

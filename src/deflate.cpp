@@ -1,4 +1,5 @@
 #include <cstring>
+#include <bit>
 #include "decode_policy.hpp"
 #include "deflate.hpp"
 #include <algorithm>
@@ -104,13 +105,52 @@ std::uint32_t adler(View b){
 }
 template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& dist,Output& out,std::size_t expected,unsigned window){
     for(;;){
-        unsigned s=lit.read(r);
-        if(s<256){if(out.size()==expected)bad();out.push_back(static_cast<std::uint8_t>(s));continue;}
-        if(s==256)return;
-        if(s>285)bad();
-        unsigned n=lb[s-257]+r.get(le[s-257]);
-        unsigned d=dist.read(r);if(d>=30)bad();
-        d=db[d]+r.get(de[d]);
+        unsigned n,d;
+        // One unaligned read covers both short codes and their extra bits
+        // (7 + 9 + 5 + 9 + 13 <= 64). Commit only complete tokens.
+        const auto byte=r.p/8;
+        std::uint64_t bits=0;
+        if(byte+8<=r.b.size()){
+            std::memcpy(&bits,r.b.data()+byte,8);
+            if constexpr(std::endian::native==std::endian::big)bits=std::byteswap(bits);
+            bits>>=r.p%8;
+        }
+        auto entry=byte+8<=r.b.size()?unsigned(lit.short_codes[bits&511]):0u;
+        if(entry){
+            const unsigned symbol=entry>>4;
+            unsigned used=entry&15;
+            if(symbol<256){
+                if(out.size()==expected)bad();
+                out.push_back(static_cast<std::uint8_t>(symbol));
+                r.p+=used;
+                continue;
+            }
+            if(symbol==256){r.p+=used;return;}
+            if(symbol>285)bad();
+            const unsigned l=symbol-257;
+            n=lb[l]+(unsigned(bits>>used)&((1u<<le[l])-1));
+            used+=le[l];
+            auto code=dist.short_codes[(bits>>used)&511];
+            r.p+=used;
+            if(code){
+                const unsigned index=code>>4;
+                if(index>=30)bad();
+                used+=code&15;
+                d=db[index]+(unsigned(bits>>used)&((1u<<de[index])-1));
+                r.p+=(code&15)+de[index];
+            }else{
+                d=dist.read(r);if(d>=30)bad();
+                d=db[d]+r.get(de[d]);
+            }
+        }else{
+            unsigned s=lit.read(r);
+            if(s<256){if(out.size()==expected)bad();out.push_back(static_cast<std::uint8_t>(s));continue;}
+            if(s==256)return;
+            if(s>285)bad();
+            n=lb[s-257]+r.get(le[s-257]);
+            d=dist.read(r);if(d>=30)bad();
+            d=db[d]+r.get(de[d]);
+        }
         if(d>window||d>out.size()||n>expected-out.size())bad();
         if constexpr(std::is_same_v<Output,Bytes>){
             // 'inflate' reserves the entire checked output. Copy complete
@@ -371,7 +411,7 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
         std::size_t stride,count{},pos{},end;
         unsigned a=1,b=0;
         Sink(const std::function<void(View)>& fn,std::size_t width,std::size_t total)
-            :emit(fn),buffer(std::min(total,width+65536)),stride(width),end(width){}
+            :emit(fn),buffer(std::min(total,width+131072)),stride(width),end(width){}
         std::size_t size()const{return count;}
         void advance(std::size_t n){
             pos+=n;count+=n;
@@ -400,8 +440,15 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             while(n){
                 const auto amount=std::min<std::size_t>(n,end-pos);
                 auto* dst=buffer.data()+pos;
-                if(distance==1)std::fill_n(dst,amount,dst[-1]);
-                else{
+                if(distance>=amount)std::memcpy(dst,dst-distance,amount);
+                else if(distance==1)std::memset(dst,dst[-1],amount);
+                else if(distance==4){
+                    std::uint32_t pattern;
+                    std::memcpy(&pattern,dst-4,4);
+                    std::size_t j=0;
+                    for(;j+4<=amount;j+=4)std::memcpy(dst+j,&pattern,4);
+                    if(j<amount)std::memcpy(dst+j,&pattern,amount-j);
+                }else{
                     // Double the available match on each non-overlapping copy.
                     std::size_t valid=distance,left=amount;
                     while(left){

@@ -47,12 +47,24 @@ std::size_t sub_blocks(const std::uint8_t* src,std::uint8_t* dst,std::size_t n) 
     auto carry=_mm_setzero_si128();
     std::size_t x=0;
     for(;x+16<=n;x+=16){
-        auto v=_mm_add_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(src+x)),carry);
+        // Calculate the in-block prefix independently. Only the final
+        // addition depends on the previous block, even for 24-bit RGB.
+        auto v=_mm_loadu_si128(reinterpret_cast<const __m128i*>(src+x));
         v=_mm_add_epi8(v,_mm_slli_si128(v,Step));
         if constexpr(Step<=4)v=_mm_add_epi8(v,_mm_slli_si128(v,Step*2));
-        if constexpr(Step<=2)v=_mm_add_epi8(v,_mm_slli_si128(v,Step*4));
+        if constexpr(Step<=3)v=_mm_add_epi8(v,_mm_slli_si128(v,Step*4));
         if constexpr(Step==1)v=_mm_add_epi8(v,_mm_slli_si128(v,8));
-        carry=_mm_srli_si128(v,16-Step);
+        v=_mm_add_epi8(v,carry);
+        if constexpr(Step==4)carry=_mm_shuffle_epi32(v,255);
+        if constexpr(Step==8)carry=_mm_unpackhi_epi64(v,v);
+        if constexpr(Step==2)carry=_mm_shuffle_epi32(_mm_shufflehi_epi16(v,255),255);
+        if constexpr(Step==1)carry=_mm_set1_epi8(char(_mm_cvtsi128_si32(_mm_srli_si128(v,15))));
+        if constexpr(Step==3){
+            auto last=_mm_srli_si128(v,13);
+            auto six=_mm_or_si128(last,_mm_slli_si128(last,3));
+            auto twelve=_mm_or_si128(six,_mm_slli_si128(six,6));
+            carry=_mm_or_si128(twelve,_mm_slli_si128(twelve,12));
+        }
         _mm_storeu_si128(reinterpret_cast<__m128i*>(dst+x),v);
     }
     return x;
@@ -244,6 +256,7 @@ void sub_filter(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,unsigned
     if(n>=16&&features().sse2)switch(step){
     case 1:x=sub_blocks<1>(src,dst,n);break;
     case 2:x=sub_blocks<2>(src,dst,n);break;
+    case 3:x=sub_blocks<3>(src,dst,n);break;
     case 4:x=sub_blocks<4>(src,dst,n);break;
     case 8:x=sub_blocks<8>(src,dst,n);break;
     }
