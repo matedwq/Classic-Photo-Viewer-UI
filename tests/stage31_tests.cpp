@@ -39,7 +39,7 @@ void book(){
 5 0 obj <</Type/Pages/Kids[6 0 R 5 0 R 3 0 R 6 0 R]/MediaBox[0 0 100 50]>>endobj
 6 0 obj <</Type/Page/Resources<</ExtGState<</G<</ca 0.5>>>>/XObject<</Paint 8 0 R>>>>/Contents 7 0 R>>endobj
 7 0 obj <<>>stream
-/G gs /Paint Do
+0 0 75 50 re W n /G gs /Paint Do
 endstream
 endobj
 8 0 obj <</Subtype/Form/BBox[5 0 90 50]/Group<</S/Transparency/I true>>>>stream
@@ -51,7 +51,7 @@ trailer <</Root 4 0 R>>
     ScenePlayback play{SceneBytes(pdf)};
     check(play.pages()==3 && play.page(1).width==40,"active catalog, cycle and repeated page");
     const auto& m=play.image();
-    check(m.width==200 && channel(m,2,50)==255 && channel(m,195,50)==255,"form bounds");
+    check(m.width==200 && channel(m,2,50)==255 && channel(m,160,50)==255 && channel(m,195,50)==255,"nested form bounds");
     check(channel(m,30,50)>=127 && channel(m,30,50)<=128 &&
           channel(m,100,50)==channel(m,30,50),"group opacity");
     check(play.page(2).pixels==m.pixels,"repeat traversal");
@@ -83,6 +83,14 @@ void xps(){
     check(channel(image,80,40,2)==188 && channel(image,80,40)==0,"linear scRGB");
     tile(*play.take_page());
     check(decode_thumbnail(doc,96).bitmap.width==96,"XPS thumbnail");
+    // Inline image handling consumes the whole path. The rest of the page
+    // can extend beyond the scanner's 64 KiB lookahead.
+    auto longPage=zip({{"[Content_Types].xml",bytes("<Types/>")},
+        {"p.fpage",bytes(std::string(R"(<FixedPage Width="40" Height="30">
+<Path Data="M0 0H5V5H0Z"><Path.Fill><ImageBrush ImageSource="missing.png"/></Path.Fill></Path>)")+
+            std::string(68000,' ')+R"(<Path Data="M0 0H40V30H0Z" Fill="#FF0000"/></FixedPage>)")}});
+    auto last=parse_scene(longPage).draw(0,0);
+    check(channel(last,20,10,2)==255 && channel(last,20,10)==0,"long XPS page tail");
 }
 Bytes packed(std::string bits){
     Bytes b((bits.size()+7)/8);

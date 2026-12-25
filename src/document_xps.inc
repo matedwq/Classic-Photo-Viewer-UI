@@ -546,7 +546,12 @@ static Scene xps(std::shared_ptr<Zip> a) {
                     for (U j=0;j<64;++j) {
                         if (q.find('>')==S::npos) break;
                         S child=localTag(element(q));
-                        if(child=="/Path"){afterPath=q;break;}
+                        if(child=="/Path"){
+                            // q is bounded lookahead. Advance the original page
+                            // past the closing tag, preserving all later bytes.
+                            afterPath=xml.substr(std::size_t(q.data()-xml.data()));
+                            break;
+                        }
                         if (child.empty() || child.starts_with("/Path>") ||
                             child.starts_with("Path ")) break;
                         if (child.starts_with("PathGeometry ") && path.empty()) {

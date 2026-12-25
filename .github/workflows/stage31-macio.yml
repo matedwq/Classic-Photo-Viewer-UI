@@ -57,3 +57,4 @@ jobs:
             new*.txt
 # Repeat the file matrix on the build with aligned PSB paths.
 # Retry runner allocation for the forward-order comparison.
+# Repeat both file orders after document regression fixes.
