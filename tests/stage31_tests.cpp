@@ -74,7 +74,7 @@ void xps(){
 </LinearGradientBrush>
 </ResourceDictionary></FixedPage.Resources>
 <Path Data="{StaticResource Box}" Fill="{StaticResource Ink}"/>
-<Path Data="M 40,20 H120 V60 H40 Z" Fill="sc#1,0.5,0,0"/>
+<Path Clip="F 0 M 0,0 H160 V80 H0 Z" Data="F 1 M 40,20 H120 V60 H40 Z" Fill="sc#1,0.5,0,0"/>
 </FixedPage>)")}});
     ScenePlayback play{SceneBytes(doc)};
     auto& image=play.image();

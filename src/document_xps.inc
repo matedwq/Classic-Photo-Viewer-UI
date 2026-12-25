@@ -312,6 +312,17 @@ static ExtraImageInfo fixedInfo(S xml,double* scale=nullptr) {
         }
     }
 }
+// The optional XPS fill-rule prefix allows XML whitespace between
+// the command and its value. It is not part of SVG path syntax.
+static bool takeFillRule(S& path,bool defaultEven) {
+    trim(path);
+    if (!path.starts_with('F')) return defaultEven;
+    auto rest=path.substr(1);
+    trim(rest);
+    if (rest.empty() || (rest[0]!='0' && rest[0]!='1')) return defaultEven;
+    path=rest.substr(1);
+    return rest[0]=='0';
+}
 static Scene xps(std::shared_ptr<Zip> a) {
     std::vector<Str> names;
     Str sequence;
@@ -397,9 +408,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
             }
             auto clip = field(tag, "Clip");
             if (!clip.empty() && clip.front() != '{') {
-                bool even = !clip.starts_with("F1");
-                if (clip.starts_with("F0") || !even)
-                    clip.remove_prefix(2);
+                bool even = takeFillRule(clip,true);
                 out.add(out.clip(escaped(clip), mat, even));
                 ++count;
             }
@@ -568,9 +577,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
                     }
                 }
                 U count = groups(t, mat);
-                bool even = path.starts_with("F0");
-                if (even || path.starts_with("F1"))
-                    path.remove_prefix(2);
+                bool even = takeFillRule(path,false);
                 auto line=xcolor(field(t,"Stroke"));
                 if(!imageBrush.empty() && afterPath.data() && !path.empty()){
                     out.add(out.clip(escaped(path),mat,even));
