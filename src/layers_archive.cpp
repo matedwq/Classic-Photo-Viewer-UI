@@ -308,7 +308,7 @@ Image stack(Archive &a, const Doc &doc, unsigned edge) {
         bool isolate;
     };
     std::vector<State> states{{0, 0, 255, false}};
-    enum class Action { paint, enter, leave };
+    enum class Action { paint, enter, leave, maskIn, maskOut };
     struct Layer {
         Str src;
         State state;
@@ -347,8 +347,10 @@ Image stack(Archive &a, const Doc &doc, unsigned edge) {
         } else if (s.alpha) {
             auto src = attr(tag, "src");
             bool spectral = op == "mypaint:spectral-wgm";
-            list.push_back({src, s, spectral ? Blend::normal : blend(op),
-                            !src.empty() && attr(tag,"background_tile")==src, spectral});
+            if(op=="svg:dst-in" || op=="svg:dst-out")
+                list.push_back({src,s,Blend::normal,false,false,op=="svg:dst-in"?Action::maskIn:Action::maskOut});
+            else list.push_back({src, s, spectral ? Blend::normal : blend(op),
+                                !src.empty() && attr(tag,"background_tile")==src, spectral});
         }
     }
     require(states.size() == 1 && !list.empty());
@@ -375,6 +377,23 @@ Image stack(Archive &a, const Doc &doc, unsigned edge) {
         auto data = a.get(i->src, 64 << 20);
         budget.use(dword(data, 16), dword(data, 20));
         auto im = png(data, 0);
+        if(i->action==Action::maskIn || i->action==Action::maskOut){
+            budget.use(canvas.image.width,canvas.image.height);
+            for(unsigned y=0;y<canvas.image.height;++y){
+                unsigned v=canvas.y(y)-i->state.y;
+                for(unsigned x=0;x<canvas.image.width;++x){
+                    unsigned u=canvas.x(x)-i->state.x;
+                    unsigned a=u<im.width && v<im.height?im.pixels[(Size(v)*im.width+u)*4+3]:0;
+                    auto dst=canvas.at(x,y);
+                    auto factor=255-mul(i->state.alpha,i->action==Action::maskIn?255-a:a);
+                    if(factor==255)continue;
+                    dst[3]=Byte(mul(dst[3],factor));
+                    if(!dst[3])dst[0]=dst[1]=dst[2]=0;
+                    canvas.reset_pixel(dst);
+                }
+            }
+            continue;
+        }
         // An opaque bottom tile is independent of the spectral blend.
         // Never approximate a non-empty overlying pigment layer as RGB.
         if (i->spectral && i != list.rbegin()) {
@@ -425,6 +444,7 @@ Scene drawing(std::shared_ptr<Archive> a){
     return s;
 }
 
+#include "procreate.inc"
 Scene procreate(Archive& a){
     auto bytes=a.get("QuickLook/Thumbnail.png",16u<<20);
     require(has_png_signature(bytes)&&bytes.size()>=33&&dword(bytes,8)==13&&dword(bytes,12)==0x49484452);
@@ -458,8 +478,13 @@ std::optional<Quick> archive_thumbnail(TiffInput input, unsigned edge) {
     Archive a(input);
     auto format = a.format();
     if(format=="Procreate"){
-        auto s=procreate(a);
-        return Quick{s.poster(edge),format,s.info.width,s.info.height};
+        try{
+            auto s=procreate(a);
+            return Quick{s.poster(edge),format,s.info.width,s.info.height};
+        }catch(const std::runtime_error&){
+            auto s=procreate_canvas(std::make_shared<Archive>(std::move(a)));
+            return Quick{s.poster(edge),format,s.info.width,s.info.height};
+        }
     }
     if(format=="CDR"){
         auto s=drawing(std::make_shared<Archive>(std::move(a)));
@@ -478,7 +503,10 @@ std::optional<Quick> archive_thumbnail(TiffInput input, unsigned edge) {
 Scene archive(B b) {
     auto a = std::make_shared<Archive>(TiffInput(b));
     auto format = a->format();
-    if(format=="Procreate")return procreate(*a);
+    if(format=="Procreate"){
+        try{return procreate_canvas(a);}
+        catch(const std::runtime_error&){return procreate(*a);}
+    }
     if(format=="CDR")return drawing(a);
     if (format.empty()){
         auto result=docs::zip(a);

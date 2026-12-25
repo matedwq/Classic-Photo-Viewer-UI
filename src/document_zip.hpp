@@ -100,7 +100,12 @@ struct Archive {
         return data;
     }
     Str format() {
-        if(entries.contains("Document.archive")&&entries.contains("QuickLook/Thumbnail.png"))
+        if(entries.contains("Document.archive") &&
+           (entries.contains("QuickLook/Thumbnail.png") ||
+            std::any_of(entries.begin(),entries.end(),[](const auto& entry){
+                auto& name=entry.first;
+                return name.ends_with(".lz4")||name.ends_with(".chunk");
+            })))
             return "Procreate";
         if (entries.contains("mimetype") && entries.at("mimetype").size) {
             auto mime = get("mimetype", 128);

@@ -659,6 +659,13 @@ struct Renderer {
     }
 };
 } // namespace
+// With no keyframes or nested clocks, visibility boundaries are the only
+// times a layer can change. Unknown time-bearing nodes disable this shortcut.
+static bool constant_properties(const Value& v){
+    if(v.fields.contains("t") || v.fields.contains("tm"))return false;
+    for(auto& field:v.fields)if(!constant_properties(field.second))return false;
+    return std::all_of(v.list.begin(),v.list.end(),constant_properties);
+}
 Scene lottie(B b, S kind) {
     require(kind == "dotLottie" || b.size() <= (8u << 20));
     auto doc = std::make_shared<Value>(kind == "dotLottie" ? unpack(b) : Parser{text(b)}.parse());
@@ -694,7 +701,25 @@ Scene lottie(B b, S kind) {
         return frame.raster(edge);
     };
     if(s.frames>1){
-        s.present=[doc,start,resources,last=Str{}](unsigned i, Image& output) mutable {
+        std::vector<double> changes;
+        bool holds=constant_properties(v["layers"]);
+        for(const auto& l:v["layers"].list){
+            if(!holds || l["ty"].n==0 || l["refId"].exists){holds=false;break;}
+            changes.push_back(l["ip"].val(-1e9));
+            changes.push_back(l["op"].val(1e9));
+        }
+        if(holds)std::sort(changes.begin(),changes.end());
+        s.present=[doc,start,resources,last=Str{},holds,changes=std::move(changes),
+                   previous=std::ptrdiff_t(-1)](unsigned i, Image& output) mutable {
+            if(holds){
+                auto interval=std::upper_bound(changes.begin(),changes.end(),start+i)-changes.begin();
+                if(interval==previous && !output.pixels.empty())return;
+                Renderer frame{*doc,*resources};
+                frame.commands(start+i);
+                output=frame.raster(0);
+                previous=interval;
+                return;
+            }
             Renderer frame{*doc,*resources};
             frame.commands(start+i);
             // Embedded resources are immutable for this composition. Compare

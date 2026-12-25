@@ -1,3 +1,4 @@
+#include "svg.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
 #include "layers.hpp"
@@ -204,6 +205,7 @@ Scene sai2(B b) {
     s.draw=[data=std::move(jpg)](unsigned,unsigned edge){return picture(data,edge);};
     return s;
 }
+#include "affinity.inc"
 Scene affinity(B b) {
     // A saved document may contain an older thumbnail and a later one.
     // Ignore incomplete records and prefer the largest valid canvas.
@@ -226,6 +228,27 @@ Scene affinity(B b) {
         }
         pos=at+29+n;
     }
+    try{
+        AffinityShapes layout(b);
+        require(best<=1024*1024);
+        Scene native{{"Affinity",layout.w,layout.h}};
+        native.projection=std::make_shared<Scene::Projection>(Scene::Projection::layers);
+        native.draw=[layout=std::move(layout),png,source=native.projection](unsigned,unsigned edge){
+            if(png.empty())return layout.draw(edge);
+            auto stored=picture(png,edge);
+            if(edge)return stored;
+            try{
+                if(layout.agrees(stored)){
+                    auto rendered=layout.draw(0);
+                    *source=Scene::Projection::layers;
+                    return rendered;
+                }
+            }catch(const std::runtime_error&){}
+            *source=Scene::Projection::thumbnail;
+            return stored;
+        };
+        return native;
+    }catch(const std::runtime_error&){}
     require(best!=0);
     unsigned w = dword(png, 16), h = dword(png, 20);
     geometry(w, h);

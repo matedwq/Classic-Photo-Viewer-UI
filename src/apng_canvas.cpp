@@ -59,6 +59,15 @@ const Image& ApngCanvas::show(const ApngFrame& f){
     // Two consecutive PREVIOUS rectangles have the same underlying
     // pixels. SOURCE overwrites every byte, so neither copy is needed.
     if(!same)dispose();
+    // Spanning rows share the same stride. Save the original only once,
+    // then copy the whole patch in a single operation, including hidden RGB.
+    if(saved && f.blend==ApngBlend::source && w==canvas_.width){
+        auto first=canvas_.pixels.begin()+std::size_t(f.y)*w*4;
+        if(!same)previous_.assign(first,first+saved);
+        std::copy(f.image.pixels.begin(),f.image.pixels.end(),first);
+        x_=0;y_=f.y;w_=w;h_=h;pending_=f.dispose;
+        return canvas_;
+    }
     previous_.resize(saved);
     for(std::uint32_t y=0;y<h;++y){
         auto* dst=canvas_.pixels.data()+(std::size_t(f.y+y)*canvas_.width+f.x)*4;

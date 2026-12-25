@@ -228,7 +228,7 @@ inline constexpr std::array<RegisteredFormat,222> registered_formats{{
     {L".cgm",L"image/cgm",L"Computer Graphics Metafile",true},
     {L".afdesign",L"image/x-afdesign",L"Affinity Designer preview",true},
     {L".afpub",L"image/x-afpub",L"Affinity Publisher preview",true},
-    {L".procreate",L"image/x-procreate",L"Procreate preview",true},
+    {L".procreate",L"image/x-procreate",L"Procreate artwork",true},
     {L".sai2",L"image/x-sai2",L"PaintTool SAI 2 preview",true},
     {L".miff",L"image/x-miff",L"MIFF image",true},
     {L".cal",L"image/x-cals",L"CALS Group 4 scan",true},

@@ -806,6 +806,7 @@ struct Canvas {
                     rows[sub].emplace_back(x, a.y < b.y ? 1 : -1);
                 }
             }
+            int firstPixel=x1,lastPixel=x0;
             for (auto &crossings : rows) {
                 std::sort(crossings.begin(), crossings.end());
                 int previous = 4 * x0, winding = 0;
@@ -814,6 +815,8 @@ struct Canvas {
                     if (even ? (winding % 2 != 0) : winding != 0) {
                         // Only the two ends can have fractional coverage.
                         int start = previous;
+                        firstPixel=std::min(firstPixel,start/4);
+                        lastPixel=std::max(lastPixel,(end+3)/4);
                         if ((start & 3) && start < end) {
                             int stop = std::min(end, (start | 3) + 1);
                             coverage[start / 4 - x0] += stop - start;
@@ -828,9 +831,17 @@ struct Canvas {
                     previous = end;
                 }
             }
-            auto dst = im.pixels.data() + 4 * (std::size_t(y) * im.width + x0);
-            double px=x0+.5;
-            for (unsigned n : coverage) {
+            if(firstPixel>=lastPixel)continue;
+            auto dst = im.pixels.data() + 4 * (std::size_t(y) * im.width + firstPixel);
+            double px=firstPixel+.5;
+            const bool solid=!gradient && !mask && !clip && opacity==1 && c[3]==255;
+            const Byte packed[4]={Byte(c[0]),Byte(c[1]),Byte(c[2]),255};
+            for(int x=firstPixel;x<lastPixel;++x){
+                unsigned n=coverage[x-x0];
+                if(solid && n==16){
+                    std::memcpy(dst,packed,4);
+                    dst+=4;++px;continue;
+                }
                 if (!n) {
                     ++px;
                     dst += 4;
@@ -2088,10 +2099,12 @@ struct Timeline {
     S css;
     bool active{};
     std::string animatedFill,animatedStroke;
+    double unchangedUntil=1.e18;
     void apply(Attributes& a,S tag,S& input,bool leaf,Matrix& transform,unsigned& vertices){
         if(!css.empty()){
             auto action=a.get("animation");
             if(!action.empty()){
+                unchangedUntil=0;
                 auto id=until(action," ");trim(action);
                 double duration=clock_ms(until(action," "));
                 auto key=css.find("@keyframes "+std::string(id));
@@ -2130,19 +2143,34 @@ struct Timeline {
             double start=number(begin);
             need(begin.empty()||begin=="s"||begin=="ms");
             if(begin!="ms")start*=1000;
-            if(ms<start){active=true;continue;}
+            if(ms<start){
+                unchangedUntil=std::min(unchangedUntil,start);
+                active=true;continue;
+            }
             double phase=(ms-start)/period;
             auto repeat=anim.get("repeatCount","1");
             const auto repeats=repeat=="indefinite"?0.:length(repeat);
-            if(repeat=="indefinite"||phase<repeats){
+            const bool running=repeat=="indefinite"||phase<repeats;
+            // Keep a conservative margin at all interval boundaries. Nested
+            // animations constrain the same deadline, including delayed ones.
+            double untilChange=0;
+            if(running){
+                if(std::abs(start)<1e10 && period<1e10 && ms<1e10)
+                    untilChange=start+std::min(std::floor(phase)+1,
+                        repeat=="indefinite"?phase+1:repeats)*period-1;
                 phase-=std::floor(phase);
                 active=true;
             }else if(anim.get("fill")=="freeze"){
                 phase=repeats-std::floor(repeats);
                 if(!phase)phase=1;
             }else continue;
+            auto hold=[&](bool equal){
+                if(running)unchangedUntil=std::min(unchangedUntil,equal?untilChange:0.);
+            };
+            bool discrete=false;
             auto interval=[&](size_t n){
                 need(n>=2);
+                const double cycle=phase;
                 double t=phase*(n-1);
                 auto index=std::min(n-2,size_t(t));
                 double f=t-index;
@@ -2157,7 +2185,17 @@ struct Timeline {
                     }
                     need(times.empty()&&(previous==1||anim.get("calcMode")=="discrete"));
                 }
+                // A key list can change inside a cycle even when the current
+                // two endpoints are identical.
                 auto mode=anim.get("calcMode");
+                if(!anim.get("keyTimes").empty()){
+                    if(n>2 || mode=="discrete")untilChange=0;
+                }else if(mode=="discrete" || n>2){
+                    auto slots=mode=="discrete"?n:n-1;
+                    auto next=(std::floor(cycle*slots)+1)/slots;
+                    untilChange=std::min(untilChange,ms+(next-cycle)*period-1);
+                    discrete=mode=="discrete";
+                }
                 if(mode=="discrete"){
                     if(anim.get("keyTimes").empty()){
                         size_t slot=std::min(n-1,size_t(phase*n));
@@ -2214,6 +2252,7 @@ struct Timeline {
                 };
                 auto [lhs,rhs]=endpoints(type=="scale"?"1":"0");
                 auto from=vector(lhs),to=vector(rhs);
+                hold(discrete || from==to);
                 for(unsigned j=0;j<3;++j)from[j]+=(to[j]-from[j])*phase;
                 auto [x,y,z]=from;
                 if(type=="translate")transform.append({1,0,0,1,x,y});
@@ -2227,6 +2266,7 @@ struct Timeline {
                     transform.append({1,0,0,1,-y,-z});
                 }
             }else if(kind=="animateMotion"){
+                hold(false);
                 Geometry route{{},{},vertices};
                 route.path(anim.get("path"));
                 need(route.paths.size()==1&&!route.paths.front().empty());
@@ -2254,6 +2294,7 @@ struct Timeline {
                 if(key=="fill"||key=="stroke"){
                     auto [lhs,rhs]=endpoints(a.get(key,"black"));
                     auto l=color(lhs),r=color(rhs);
+                    hold(discrete || l==r);
                     auto& out=key=="fill"?animatedFill:animatedStroke;
                     out="#";
                     for(auto ch:{2,1,0,3}){
@@ -2275,6 +2316,7 @@ struct Timeline {
                 }
                 need(values.size()>=2);
                 auto [index,f]=interval(values.size());
+                hold(discrete || values[index]==values[index+1]);
                 a.numeric.emplace_back(key,std::lerp(values[index],values[index+1],f));
             }
         }
@@ -2789,6 +2831,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         }
     }
     if(animated)*animated=timeline.active;
+    if(assets&&animated)assets->unchangedUntil=timeline.unchangedUntil;
     return info;
 }
 Image SvgPage::draw(unsigned edge,const SvgViewport* region){
@@ -2799,6 +2842,7 @@ Image SvgPage::draw(unsigned edge,const SvgViewport* region){
 bool SvgPlayback::advance(){
     Image next;
     if(!active_)return false;
+    if(double((index_+1)*40)<assets_.unchangedUntil){++index_;return true;}
     read_svg(bytes_,&next,0,(index_+1)*40,&active_,&assets_);
     image_=std::move(next);
     ++index_;

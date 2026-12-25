@@ -2,19 +2,20 @@
 // absolute. Tile predictors restart independently, including at the edges.
 struct PaintRaster {
     B bytes;
-    unsigned w,h,tw,th,nx,ny,stride;
+    unsigned w,h,tw,th,nx,ny,stride,channels;
     Size directory;
-    explicit PaintRaster(B data):bytes(data){
+    explicit PaintRaster(B data,unsigned index=0,unsigned kind=1):bytes(data){
         require(match(bytes,"CPT9FILE") && le(bytes,40)>0 && le(bytes,40)<=16384);
         Size offset=le(bytes,52);
-        require(offset>=60&&le(bytes,offset+4)==0);
-        Size plane=le(bytes,offset);
+        require(index<le(bytes,40)&&offset>=60&&le(bytes,offset+index*8+4)==0);
+        Size plane=le(bytes,offset+index*8);
+        channels=kind==4?1:3;
         require(plane>=offset+Size(le(bytes,40))*8);
         w=le(bytes,plane);h=le(bytes,plane+4);
         geometry(w,h);
         tw=le(bytes,plane+8);th=le(bytes,plane+12);
-        require(tw&&th&&tw<=65536&&th<=65536&&le(bytes,plane+16)==24&&le(bytes,plane+24)==1);
-        stride=(3*tw+3)&~3u;
+        require(tw&&th&&tw<=65536&&th<=65536&&le(bytes,plane+16)==8*channels&&le(bytes,plane+24)==kind);
+        stride=(channels*tw+3)&~3u;
         require(Size(stride)*th<=65536);
         nx=(w+tw-1)/tw;ny=(h+th-1)/th;
         require(Size(nx)*ny<=65536&&Size(nx)*ny*stride*th<=(384ull<<20));
@@ -29,7 +30,7 @@ struct PaintRaster {
         if(tag==4){
             require(size==16);
             for(unsigned y=0;y<th;++y)
-                for(unsigned i=0;i<3*tw;++i)out[y*stride+i]=data[12+i%3];
+                for(unsigned i=0;i<channels*tw;++i)out[y*stride+i]=data[12+i%channels];
             return;
         }
         require(tag==0x30005,"Unsupported CPT compression");
@@ -60,9 +61,9 @@ struct PaintRaster {
                 if(i<out.size())out[i++]=Byte((value^sign)-sign);
             }
         }
-        for(unsigned x=3;x<3*tw;++x)out[x]+=out[x-3];
+        for(unsigned x=channels;x<channels*tw;++x)out[x]+=out[x-channels];
         for(unsigned y=1;y<th;++y)
-            for(unsigned x=0;x<3*tw;++x)out[y*stride+x]+=out[(y-1)*stride+x];
+            for(unsigned x=0;x<channels*tw;++x)out[y*stride+x]+=out[(y-1)*stride+x];
     }
     Image draw(unsigned edge)const{
         Grid grid(w,h,edge);
@@ -80,7 +81,8 @@ struct PaintRaster {
                     auto row=buffer.data()+(y-lo)*stride;
                     for(auto x=left;x<right;++x)if(xs[x]>=0){
                         auto dst=grid.at(unsigned(xs[x]),unsigned(ys[y]));
-                        std::copy_n(row+3*(x-left),3,dst);dst[3]=255;
+                        if(channels==1)dst[3]=row[x-left];
+                        else{std::copy_n(row+3*(x-left),3,dst);dst[3]=255;}
                     }
                 }
             }
@@ -88,12 +90,61 @@ struct PaintRaster {
         return std::move(grid.image);
     }
 };
+// PHOTO-PAINT object records pair a bottom-up RGB plane (8) with a
+// separate coverage plane (4). Keep the saved projection when valid.
+Image object_stack(B data,unsigned w,unsigned h,unsigned edge){
+    Size dir=le(data,52);
+    unsigned count=le(data,40);
+    require(count<=4096);
+    Canvas canvas(w,h,edge);
+    Budget budget;
+    bool painted=false;
+    for(unsigned i=1;i<count;++i){
+        Size pos=le(data,dir+i*8);
+        if(le(data,pos+24)!=8)continue;
+        auto meta=part(data,pos+60,le(data,pos+32));
+        require(le(meta,4)==8 && match(part(meta,12,4),"fnio"));
+        int left=coord(le(meta,16)),top=int(h)-1-coord(le(meta,20));
+        unsigned opacity=le(meta,52);
+        require(opacity<=100 && le(meta,56)==0);
+        PaintRaster rgb(data,i,8);
+        bool mask=i+1<count && le(data,Size(le(data,dir+(i+1)*8))+24)==4;
+        if(mask)++i;
+        if(le(meta,64)||!opacity)continue;
+        budget.use(rgb.w,rgb.h);
+        auto image=rgb.draw(0);
+        if(mask){
+            PaintRaster alpha(data,i,4);
+            require(alpha.w==rgb.w && alpha.h==rgb.h);
+            auto coverage=alpha.draw(0);
+            for(Size k=3;k<image.pixels.size();k+=4)image.pixels[k]=coverage.pixels[k];
+        }
+        canvas.place(image,left,top,(opacity*255+50)/100,Blend::normal);
+        painted=true;
+    }
+    require(painted);
+    return std::move(canvas.image);
+}
 Scene corel(B b){
     if(match(b,"CPT9FILE")){
-        PaintRaster raster(b);
-        Scene s{{"CPT",raster.w,raster.h}};
-        s.savedComposite=true;
-        s.draw=[raster](unsigned,unsigned edge){return raster.draw(edge);};
+        auto count=le(b,40);
+        Size offset=le(b,52),first=le(b,offset);
+        require(count && count<=16384 && offset>=60 && first>=offset+Size(count)*8);
+        unsigned w=le(b,first),h=le(b,first+4);
+        geometry(w,h);
+        Scene s{{"CPT",w,h}};
+        s.projection=std::make_shared<Scene::Projection>(Scene::Projection::merged);
+        s.draw=[b,w,h,source=s.projection](unsigned,unsigned edge){
+            try{
+                auto image=PaintRaster(b).draw(edge);
+                if(!edge)*source=Scene::Projection::merged;
+                return image;
+            }catch(const std::runtime_error&){
+                auto image=object_stack(b,w,h,edge);
+                if(!edge)*source=Scene::Projection::layers;
+                return image;
+            }
+        };
         return s;
     }
     require(match(b,"RIFF")&&match(part(b,8,4),"CDR"));
