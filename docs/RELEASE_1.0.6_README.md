@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI 1.0.6
 
-Native C++23 photo viewer by **matedwq**. [Download 1.0.6 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.0.6) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/ROADMAP_AFTER_1.0.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/STAGE_26.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.0.6 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.0.6) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/main/docs/ROADMAP_AFTER_1.0.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/1.0.6/docs/STAGE_27.md)
 
 | System and architecture | Download | Integration |
 | --- | --- | --- |
