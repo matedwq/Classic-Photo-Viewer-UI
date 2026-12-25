@@ -1,5 +1,8 @@
 #include "gif_playback.hpp"
 #include "gif_palette.hpp"
+#ifdef CPV_ARM64
+#include "arch/arm64/gif_blend.hpp"
+#endif
 #include "asset_pack.hpp"
 #include <algorithm>
 #include <cstring>
@@ -46,15 +49,30 @@ const Image& GifCanvas::show(const GifFrame& f){
        (indexed?f.indices.size()!=count:f.image.pixels.size()!=count*4)||static_cast<unsigned>(f.dispose)>3)
         throw std::runtime_error("GIF canvas frame");
     bool opaque=true;
+#ifdef CPV_ARM64
+    const bool neon=w>=16&&!decode_policy.scalar;
+    unsigned clearEntries=0;
+    std::uint8_t skip=0;
+#endif
     if(indexed){
         if(!f.image.pixels.empty()||f.palette.empty()||f.palette.size()>256||
            (f.palette.size()<256&&*std::max_element(f.indices.begin(),f.indices.end())>=f.palette.size()))
             throw std::runtime_error("GIF indexed rectangle");
         for(const auto& color:f.palette){
-            if(!color[3])opaque=false;
+            if(!color[3]){
+#ifdef CPV_ARM64
+                ++clearEntries;
+                skip=static_cast<std::uint8_t>(&color-f.palette.data());
+#endif
+                opaque=false;
+            }
             else if(color[3]!=255)throw std::runtime_error("GIF nonbinary palette alpha");
         }
     }
+#ifdef CPV_ARM64
+    if(neon&&!indexed)opaque=gif_detail::binary_opaque(f.image.pixels);
+    else
+#endif
     if(!indexed&&!gif_detail::opaque(f.image.pixels))for(std::size_t i=3;i<f.image.pixels.size();i+=4){
         if(f.image.pixels[i]==0)opaque=false;
         else if(f.image.pixels[i]!=255)throw std::runtime_error("GIF nonbinary alpha");
@@ -74,7 +92,18 @@ const Image& GifCanvas::show(const GifFrame& f){
             }else std::copy_n(f.image.pixels.data()+4*offset,4*w,dst);
             continue;
         }
-        for(std::uint32_t x=0;x<w;++x){
+        unsigned x=0;
+#ifdef CPV_ARM64
+        if(neon){
+            if(!indexed){
+                const auto* src=f.image.pixels.data()+4*offset;
+                for(;x+16<=w;x+=16)gif_detail::overlay16(src+4*x,dst+4*x);
+            }else if(clearEntries==1){
+                x=gif_detail::indexed_overlay(f.indices.data()+offset,dst,w,f.palette,skip);
+            }
+        }
+#endif
+        for(;x<w;++x){
             const auto* pixel=indexed?f.palette[f.indices[offset+x]].data():f.image.pixels.data()+4*(offset+x);
             if(pixel[3])std::copy_n(pixel,4,dst+4*x);
         }

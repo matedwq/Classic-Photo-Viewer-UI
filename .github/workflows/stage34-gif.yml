@@ -2,7 +2,7 @@ name: Stage 34 native GIF corpus comparison
 on:
   push:
     branches: ['stage34/1.2.7']
-    paths: ['.github/workflows/stage34-gif.yml','tools/stage34_gif.cpp']
+    paths: ['.github/workflows/stage34-gif.yml','tools/stage34_gif.cpp','src/gif*.cpp','src/arch/arm64/gif_blend.hpp']
 permissions:
   contents: read
 jobs:

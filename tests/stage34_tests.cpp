@@ -71,6 +71,29 @@ void compare(const Gif& g,bool direct){
     const auto last=player.image().pixels;
     check(!player.advance()&&player.finished()&&last==player.image().pixels);
 }
+void overlay(){
+    for(unsigned w:{15,16,17,31,32,33,64,127,256})for(unsigned kind=0;kind<3;++kind){
+        Gif g;g.width=w+3;g.height=7;
+        for(unsigned frame=0;frame<9;++frame){
+            auto& f=g.frames.emplace_back();
+            f.x=1;f.y=frame%4;f.image.width=w;f.image.height=3;
+            f.dispose=GifDispose(frame%4);
+            if(kind){
+                f.palette={{11,12,13,255},{53,99,47,0},{0,55,41,255},{9,9,9,std::uint8_t(kind==2?0:255)}};
+            }
+            for(unsigned j=0;j<w*3;++j){
+                auto value=std::uint8_t(j<w?1:j<2*w?0:(j+frame)%4);
+                if(kind)f.indices.push_back(value);
+                else f.image.pixels.insert(f.image.pixels.end(),{8,29,77,std::uint8_t(value==1?0:255)});
+            }
+        }
+        GifCanvas ref(g),native(g);
+        for(const auto& frame:g.frames){
+            {ScopedDecodePolicy scalar({false,true});ref.show(frame);}
+            check(native.show(frame).pixels==ref.image().pixels);
+        }
+    }
+}
 void sequences(){
     auto g=mixed();
     compare(g,true);
@@ -96,6 +119,6 @@ void sequences(){
 }
 }
 int main(){
-    palettes();sequences();
+    palettes();overlay();sequences();
     std::cout<<"Stage 34 GIF palettes, disposal, timing and loop equivalence PASS\n";
 }
