@@ -14,6 +14,7 @@ The macOS installer places ClassicPhotoViewer.app and its Quick Look extension i
 
 ## Changes in 1.0.3
 
+* Windows Setup now finishes with **Done** (Готово). Checking the remaining default apps is optional. The extension list stays collapsed until requested.
 * HEIF playback now handles more zero-motion HEVC sequences, including weighted fades and reordered B pictures whose prediction candidates yield identical samples. Motion vectors with displacement, coded residuals and unsupported filtering still require a poster fallback.
 * AVIF playback avoids copying unchanged prediction planes. Selected 4:2:0 and monochrome AV1 pictures can reach 16 Mi pixels under the existing aggregate budget. Layered images can retain rotations and reflections when switching resolution.
 * JPEG XL supports additional modular sRGB upsampling and selected full-frame converted XYB references. Straight 8-bit RGBA can be packed directly.
