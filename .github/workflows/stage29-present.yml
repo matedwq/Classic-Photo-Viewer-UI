@@ -1,0 +1,29 @@
+name: Verify animation frame handoff on Apple silicon
+on:
+  push:
+    branches: ['stage29/1.1.2']
+    paths: ['.github/workflows/stage29-present.yml', 'tools/stage29_present.cpp']
+permissions:
+  contents: read
+jobs:
+  handoff:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Measure and verify the contents of the Core Graphics providers
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sysctl machdep.cpu.brand_string
+          build() {
+            git init --object-format=sha256 "$1"
+            git -C "$1" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$2"
+            git -C "$1" checkout --detach FETCH_HEAD
+            xcrun clang++ -std=c++23 -arch arm64 -mmacosx-version-min=15.0 -fblocks -mcpu=apple-m1 -O3 -I"$1/src" -I"$1/ports/macos-arm64" "$1/src/arch/arm64/pixel_ops.cpp" new/tools/stage29_present.cpp "$3" -framework CoreGraphics -framework CoreFoundation -lobjc -o "$1/test"
+          }
+          build new "$GITHUB_SHA" -DCPV_PRESENT
+          build old 2c4a5ef1d8b8ce2f61f614f9a4a638f654f17737605b17f8c961c99fc9c83331 -DCPV_PREVIOUS
+          for version in old new new old new old old new; do
+            echo "Testing $version"
+            "$version/test"
+          done
