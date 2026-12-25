@@ -109,9 +109,36 @@ inline void check_defaults(){
     if(queries!=2||opens!=2||prompts!=2)throw std::runtime_error("Dismissal reopened Settings");
 }
 
+inline HRESULT CALLBACK finish_action(HWND w,UINT event,WPARAM,LPARAM,LONG_PTR data){
+    if(event==TDN_CREATED)PostMessageW(w,TDM_CLICK_BUTTON,static_cast<WPARAM>(data),0);
+    return S_OK;
+}
+
+inline void check_finish(){
+    for(bool russian:{false,true})for(int button:{done_id,check_id,IDCANCEL}){
+        bool retry=finish_defaults(russian,button!=IDCANCEL,L" .jpg",L" .avif",[&](TASKDIALOGCONFIG& dialog){
+            std::wstring text=dialog.pszExpandedInformation;
+            if(dialog.nDefaultButton!=done_id||dialog.cButtons!=2||dialog.pButtons[0].nButtonID!=done_id||
+               std::wstring(dialog.pButtons[0].pszButtonText)!=(russian?L"Готово":L"Done")||
+               text.find(L".jpg")==text.npos||text.find(L".avif")==text.npos||
+               (dialog.dwFlags&TDF_EXPANDED_BY_DEFAULT)||!(dialog.dwFlags&TDF_ALLOW_DIALOG_CANCELLATION))
+                throw std::runtime_error("Completion dialog defaults");
+            if(button==IDCANCEL)return IDCANCEL;
+            dialog.pfCallback=finish_action;
+            dialog.lpCallbackData=button;
+            int chosen{};
+            if(FAILED(TaskDialogIndirect(&dialog,&chosen,nullptr,nullptr))||chosen!=button)
+                throw std::runtime_error("Completion dialog button");
+            return chosen;
+        });
+        if(retry!=(button==check_id))throw std::runtime_error("Unexpected default-app recheck");
+    }
+}
+
 inline void run(){
     check_defaults();
     initialize_controls();
+    check_finish();
     const auto bytes=window_template();
     for(bool cancel:{false,true}){
         Request request;
