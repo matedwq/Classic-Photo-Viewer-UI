@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   handoff:
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - name: Measure and verify the contents of the Core Graphics providers
