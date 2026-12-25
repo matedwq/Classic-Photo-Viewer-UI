@@ -1,5 +1,9 @@
 #include "webp_canvas.hpp"
 #include <algorithm>
+#include "build_architecture.hpp"
+#ifdef CPV_AMD64
+#include <emmintrin.h>
+#endif
 #include <cstring>
 #include <bit>
 #include <stdexcept>
@@ -38,6 +42,30 @@ void blend_row(std::uint8_t* dst,const std::uint8_t* src,unsigned n) noexcept{
         if(vminvq_u8(chunk.val[3])==255)vst4q_u8(dst+4*x,chunk);
         else if(vmaxvq_u8(chunk.val[3])!=0)
             for(unsigned j=x;j<x+16;++j)composite(dst+4*j,src+4*j);
+    }
+#elif defined(CPV_AMD64)
+    // Sixteen pixels in uniformly opaque/clear spans. Mixed groups
+    // retain the exact four-pixel path and the scalar WebP rounding.
+    for(;x+16<=n;x+=16){
+        auto p=reinterpret_cast<const __m128i*>(src+4*x);
+        auto a=_mm_loadu_si128(p),b=_mm_loadu_si128(p+1);
+        auto c=_mm_loadu_si128(p+2),d=_mm_loadu_si128(p+3);
+        auto all=_mm_and_si128(_mm_and_si128(a,b),_mm_and_si128(c,d));
+        if((_mm_movemask_epi8(_mm_cmpeq_epi8(all,_mm_set1_epi8(-1)))&0x8888)==0x8888){
+            std::memcpy(dst+4*x,src+4*x,64);
+            continue;
+        }
+        auto any=_mm_or_si128(_mm_or_si128(a,b),_mm_or_si128(c,d));
+        if((_mm_movemask_epi8(_mm_cmpeq_epi8(any,_mm_setzero_si128()))&0x8888)==0x8888)continue;
+        for(unsigned j=x;j<x+16;++j)composite(dst+4*j,src+4*j);
+    }
+    for(;x+4<=n;x+=4){
+        auto v=_mm_loadu_si128(reinterpret_cast<const __m128i*>(src+4*x));
+        auto a=_mm_srli_epi32(v,24);
+        if(_mm_movemask_epi8(_mm_cmpeq_epi32(a,_mm_set1_epi32(255)))==65535)
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(dst+4*x),v);
+        else if(_mm_movemask_epi8(_mm_cmpeq_epi32(a,_mm_setzero_si128()))!=65535)
+            for(unsigned j=x;j<x+4;++j)composite(dst+4*j,src+4*j);
     }
 #endif
     if constexpr(std::endian::native==std::endian::little){

@@ -1,4 +1,5 @@
 #include "jpeg.hpp"
+#include "tiff.hpp"
 #include "camera_codec.hpp"
 #include "cr2.hpp"
 #include "dng.hpp"
@@ -34,9 +35,9 @@ Data tiff(Bytes b){
 }
 struct Ifd{
     Data file{},items{};
-    unsigned next{};
+    unsigned next{},base{};
     Ifd()=default;
-    Ifd(Data f,std::size_t pos,unsigned& budget):file(f){
+    Ifd(Data f,std::size_t pos,unsigned& budget,unsigned origin=0):file(f),base(origin){
         auto n=f.word(pos);
         require(n<=4096-budget);
         budget+=n;
@@ -56,7 +57,8 @@ struct Ifd{
                 len=std::min(len,file.b.size()-items.get(p+8));
                 require(len>4);
             }
-            Bytes b=len<=4?items.b.subspan(p+8,len):part(file.b,items.get(p+8),len);
+            require(len<=4||items.get(p+8)>=base);
+            Bytes b=len<=4?items.b.subspan(p+8,len):part(file.b,items.get(p+8)-base,len);
             found={{b,file.le},step};
         }
         return found;
@@ -216,6 +218,131 @@ CameraInfo broadcom(const Module& m,Bytes b,Sensor* sensor){
     return info;
 }
 
+// ARRI image frames and Sinar capture files have no JPEG dependency.
+// Only admit the packed sensor representation described by the header.
+CameraInfo capture(Bytes b,Text format,Sensor* sensor,TiffInput* source=nullptr,
+                   unsigned origin=0,unsigned rootOffset=0,unsigned edge=0,Image* thumb=nullptr){
+    CameraInfo info;
+    info.format=format;info.bayer=true;info.channels=1;info.compression=1;
+    unsigned w,h;
+    const bool arri=format=="ARI";
+    Bytes data;
+    auto geometry=[&]{
+        require(w>=4&&h>=4&&!(w&1)&&!(h&1)&&w<=16384&&h<=16384&&
+                std::uint64_t(w)*h<=40u*1024*1024);
+        info.width=info.crop_width=w;info.height=info.crop_height=h;
+        info.work_pixels=w*h;
+        info.reduced_width=w/2;info.reduced_height=h/2;
+    };
+    if(arri){
+        Data file{b,true};
+        w=file.get(20);h=file.get(24);
+        geometry();
+        require(file.get(12)==3&&file.get(28)==66&&file.get(32)==1&&
+                file.get(8)>=4096&&file.get(68)==file.get(8)&&file.get(72)==w*h/2*3);
+        data=part(b,file.get(68),file.get(72));
+        info.orientation=1;info.depth=12;
+        if(!sensor)return info;
+        auto& s=*sensor;
+        s.pattern={2,1,1,0};
+        const unsigned black=file.get(120);
+        require(black<4095);
+        s.black={double(black)};s.white.fill(4095);
+        for(unsigned i=0;i<3;++i){
+            float gain=std::bit_cast<float>(file.get(100+i*4));
+            require(gain>=.125f&&gain<=8);
+            s.camera.neutral[i]=1./gain;
+        }
+    }else{
+        Data file{b,false};
+        Ifd root(file,source?rootOffset-origin:file.get(4),info.entries,origin);
+        info.model=root.str(272);
+        require(root.str(271)=="Sinar AG"&&info.model.starts_with("Sinarback")&&root.next>origin&&root.field(50453));
+        Ifd frame(file,root.next-origin,info.entries,origin);
+        w=frame.num(256);h=frame.num(257);
+        geometry();
+        require(!file.le&&frame.num(258)==16&&frame.num(259)==1&&frame.num(277)==1&&
+                frame.num(262)==32803&&frame.num(322)==w&&frame.num(323)==h&&
+                frame.num(325)==2*w*h);
+        const auto offset=frame.num(324);
+        if(source)require(std::uint64_t(offset)+2*w*h<=source->length);
+        else data=part(b,offset,2*w*h);
+        auto phase=frame.field(33422);
+        require(phase.count()==4&&phase.at(0)==1&&phase.at(1)==0&&phase.at(2)==2&&phase.at(3)==1);
+        info.depth=16;info.orientation=frame.num(274,1);
+        require(info.orientation>=1&&info.orientation<=8);
+        if(!sensor||source){
+            unsigned pw=root.num(256),ph=root.num(257),po=root.num(274,1);
+            auto bits=root.field(258);
+            // eVolution writes the three external SHORTs little-endian
+            // even in an MM directory. Require three equal widths and
+            // verify the uncompressed strip length independently.
+            bool rgb8=bits.step==2&&bits.count()==3&&(bits.at()==8||bits.at()==0x800)&&
+                      bits.at(1)==bits.at()&&bits.at(2)==bits.at();
+            if(pw&&ph&&pw<=4096&&ph<=4096&&po>=1&&po<=8&&root.num(259)==1&&
+               root.num(262)==2&&root.num(277)==3&&root.num(284,1)==1&&rgb8&&
+               root.num(279)==pw*ph*3){
+                const unsigned rgb=root.num(273);
+                info.rgb_width=pw;info.rgb_height=ph;info.rgb_orientation=po;
+                if(!source)info.rgb_preview=part(b,rgb,pw*ph*3);
+                else if(std::max(pw,ph)>=edge && po<=4 && info.orientation<=4 &&
+                        std::min(pw*h,ph*w)*100ull>=std::max(pw*h,ph*w)*98ull &&
+                        std::uint64_t(rgb)+3*pw*ph<=source->length){
+                    std::vector<std::uint8_t> pixels(3*pw*ph);
+                    source->read(source->context,rgb,pixels);
+                    *thumb={pw,ph,std::vector<std::uint8_t>(4*pw*ph,255)};
+                    for(unsigned i=0;i<pw*ph;++i)
+                        for(unsigned c=0;c<3;++c)thumb->pixels[4*i+c]=pixels[3*i+2-c];
+                    info.work_pixels=pw*ph;
+                    return info;
+                }
+            }
+            if(!sensor)return info;
+        }
+        if(source){
+            // A large shell request may need the sensor itself. Read into
+            // the final sample array. The stream enforces the total byte cap.
+            require(2*w*h<=64u*1024*1024);
+            sensor->samples.resize(w*h);
+            std::span bytes(reinterpret_cast<std::uint8_t*>(sensor->samples.data()),2*w*h);
+            source->read(source->context,offset,bytes);
+            data=bytes;
+        }
+        sensor->pattern={1,0,2,1};
+        sensor->black={50};sensor->white.fill(65535);
+    }
+    auto& s=*sensor;
+    s.width=s.right=s.w=w;s.height=s.bottom=s.h=h;
+    s.orientation=info.orientation;s.depth=info.depth;s.channels=1;s.bayer=s.directional=true;
+    s.samples.resize(w*h);
+    rows(h,w,[&](unsigned first,unsigned last){
+        for(unsigned y=first;y<last;++y){
+            auto dst=s.samples.data()+y*w;
+            if(arri){
+                auto p=data.data()+y*w/2*3;
+                for(unsigned x=0;x<w;x+=2,p+=3){
+                    dst[x]=std::uint16_t(p[0]|((p[1]&15)<<8));
+                    dst[x+1]=std::uint16_t((p[1]>>4)|(p[2]<<4));
+                }
+            }else{
+                auto p=data.data()+y*w*2;
+                for(unsigned x=0;x<w;++x,p+=2)dst[x]=std::uint16_t(p[0]*256+p[1]);
+            }
+        }
+    });
+    // Unknown exposure, and a 16-bit storage range on the Sinar that
+    // substantially exceeds the useful signal. Use a robust highlight
+    // level without modifying any sensor code. Same mapping for thumbnails.
+    std::array<unsigned,4096> histogram{};
+    const unsigned shift=s.depth-12;
+    for(auto v:s.samples)++histogram[v>>shift];
+    unsigned tail=0,bin=4095;
+    while(bin>0&&(tail+=histogram[bin])<=w*h/1000)--bin;
+    double level=double(((bin+1)<<shift)-1)-s.black[0];
+    if(level>0)s.camera.exposure=std::min(6.,std::log2((s.white[0]-s.black[0])/level));
+    return info;
+}
+
 Text identify(Bytes b){
     if(b.size()<16)return {};
     auto header=text(b.first(16));
@@ -224,6 +351,7 @@ Text identify(Bytes b){
         if(auto m=module(b,b.size());m&&module_header(*m,b.last(m->size())))return "RAW";
         return {};
     }
+    if(header.starts_with("ARRI\x12\x34\x56\x78"))return "ARI";
     if(header.starts_with("FOVb"))return "X3F";
     if(z2(b))return "MRW";
     if(minolta_rd175(b))return "MDC";
@@ -259,6 +387,7 @@ Text identify(Bytes b){
     Ifd root(f,f.get(4),count);
     if(root.field(50706))return {};
     auto make=root.str(271),model=root.str(272);
+    if(make=="Sinar AG"&&model.starts_with("Sinarback")&&root.next&&root.field(50453))return "STI";
     if((root.num(262)==32803||root.num(262)==34892)&&(make.starts_with("PENTAX")||make.starts_with("RICOH")||
         model.starts_with("SAMSUNG GX")||model=="GX-1L"))return "PEF";
     if(make=="SONY"&&model=="DSC-F828"&&root.num(256)==3360&&root.num(257)==2460&&
@@ -1854,6 +1983,21 @@ namespace cpv {
 std::string_view camera_signature(std::span<const std::uint8_t> b)noexcept{
     try{return raw::camera::identify(b);}catch(...){return {};}
 }
+Image sinar_thumbnail(TiffInput source,unsigned root,unsigned edge,CameraInfo& info){
+    // The directory and its strings are after the image data. Keep
+    // offsets file-relative while borrowing just this metadata window.
+    raw::camera::require(root>=65536&&root<source.length);
+    const auto start=root-65536;
+    std::vector<std::uint8_t> index(std::min<std::uint64_t>(131072,source.length-start));
+    source.read(source.context,start,index);
+    Image thumbnail;
+    raw::Sensor sensor;
+    info=raw::camera::capture(index,"STI",&sensor,&source,start,root,edge,&thumbnail);
+    info.model={};
+    if(!thumbnail.pixels.empty())return thumbnail;
+    info.rgb_orientation=1;
+    return raw::render_bayer_thumbnail(sensor,edge);
+}
 CameraPreviewRange camera_preview_range(std::span<const std::uint8_t> header,std::uint64_t length){
     using namespace raw::camera;
     CameraPreviewRange result;
@@ -2026,7 +2170,9 @@ unsigned broadcom_preview_size(std::span<const std::uint8_t> header,std::uint64_
 }
 CameraInfo camera_info(std::span<const std::uint8_t> b){
     if(auto m=raw::camera::module(b,b.size()))return raw::camera::broadcom(*m,b,nullptr);
-    if(camera_signature(b)=="X3F"){
+    const auto format=camera_signature(b);
+    if(format=="ARI"||format=="STI")return raw::camera::capture(b,format,nullptr);
+    if(format=="X3F"){
         auto info=raw::camera::foveon(b,nullptr);
         info.sigma_preview=raw::camera::sigma_preview(info.preview);
         return info;
@@ -2035,7 +2181,9 @@ CameraInfo camera_info(std::span<const std::uint8_t> b){
 }
 raw::Sensor raw::unpack_camera(std::span<const std::uint8_t> b){
     if(auto m=camera::module(b,b.size())){Sensor s;camera::broadcom(*m,b,&s);return s;}
-    if(camera_signature(b)=="X3F"){Sensor s;camera::foveon(b,&s);return s;}
+    const auto format=camera_signature(b);
+    if(format=="ARI"||format=="STI"){Sensor s;camera::capture(b,format,&s);return s;}
+    if(format=="X3F"){Sensor s;camera::foveon(b,&s);return s;}
     camera::Layout layout(b);
     layout.unpack();
     return std::move(layout.s);
@@ -2085,6 +2233,8 @@ static Image complementary(const raw::Sensor &s,bool half){
     return raw::render(output);
 }
 Image decode_camera_preview(std::span<const std::uint8_t> b,unsigned edge){
+    const auto format=camera_signature(b);
+    if(format=="ARI"||format=="STI")return raw::render_bayer_thumbnail(raw::unpack_camera(b),edge);
     raw::camera::Layout layout(b);
     const auto& d=layout.info;
     if(layout.flat)return layout.flat_preview(edge);

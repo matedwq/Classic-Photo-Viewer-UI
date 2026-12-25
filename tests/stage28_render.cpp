@@ -6,6 +6,7 @@
 #include "webp_canvas.hpp"
 #include "svg.hpp"
 #include "scene.hpp"
+#include "thumbnail_rows.hpp"
 #include <chrono>
 #include <algorithm>
 #include <iostream>
@@ -94,4 +95,19 @@ int main(){
     std::string tween=R"({"w":512,"h":512,"ip":0,"op":60,"fr":30,"layers":[{"ty":1,"ks":{"p":{"k":[{"t":0,"s":[0,0]},{"t":59,"s":[256,256]}]}},"sw":256,"sh":256,"sc":"#dd8833"}]})";
     ScenePlayback move(std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t*>(tween.data()),tween.size()});
     track("LottieMotion",move);
+    // Identical 12 MP inputs and band boundaries on both revisions.
+    auto shrink=[]<unsigned step>(const char* label){
+        constexpr unsigned width=4000,height=3000,pitch=step*width+7;
+        std::vector<std::uint8_t> data(pitch*height);
+        unsigned state=17;
+        for(auto& byte:data){state=state*1664525+1013904223;byte=std::uint8_t(state>>24);}
+        measure(label,[&]{
+            ThumbnailRows rows(width,height,256,{},{},true);
+            for(unsigned y=0;y<height;y+=256)
+                rows.batch<step,false>(std::span(data).subspan(y*pitch),pitch,std::min(256u,height-y));
+            return rows.finish();
+        });
+    };
+    shrink.operator()<3>("BGR");
+    shrink.operator()<4>("BGRX");
 }

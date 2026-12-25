@@ -92,7 +92,6 @@ public:
             if(i)cells.resize(out.width);
             else cells.swap(sums);
             auto j=first;
-#ifdef CPV_ARM64
             if constexpr(!Alpha){
                 // Adjacent bands may share an input row, never an output
                 // row. Keep the streaming integrator for incomplete boxes.
@@ -121,7 +120,6 @@ public:
                     }
                 }
             }
-#endif
             for(;j<last;++j)
                 integrate<Step,Alpha>(bytes.subspan((j-y)*stride,used),j,target,cells,flags[i]);
             if(i+1==bands)pending.swap(cells);
@@ -132,8 +130,7 @@ public:
         dy=next;
     }
 private:
-#ifdef CPV_ARM64
-    // A complete destination row can be reduced vertically first. The NEON
+    // A complete destination row can be reduced vertically first. The SIMD
     // pass uses regular loads, even for fractional box boundaries. Retain
     // the exact integer numerator until both directions have been integrated.
     template<unsigned Step>
@@ -145,6 +142,7 @@ private:
         pixel_ops::vertical_sums<Step>(rows,stride,width,last-first,top,bottom,out.height,scratch.data());
         auto dst=out.pixels.data()+4*std::size_t(flip?out.height-1-target:target)*out.width;
         for(const auto& c:columns){
+#ifdef CPV_ARM64
             const auto* p=scratch.data()+4*c.first;
             auto a=vld1q_u32(p),b=vld1q_u32(scratch.data()+4*c.last);
             auto interior=vdupq_n_u32(0);
@@ -158,10 +156,20 @@ private:
             auto hi=finish(vget_high_u32(a),vget_high_u32(b),vget_high_u32(interior));
             dst[0]=opaque(vgetq_lane_u64(lo,0));dst[1]=opaque(vgetq_lane_u64(lo,1));
             dst[2]=opaque(vgetq_lane_u64(hi,0));dst[3]=255;
+#else
+            // The batch limit bounds each final numerator to 255 * 2^24.
+            const auto* p=scratch.data()+Step*c.first;
+            const auto* q=scratch.data()+Step*c.last;
+            unsigned b=0,g=0,r=0;
+            for(auto t=p+Step;t<q;t+=Step){b+=t[0];g+=t[1];r+=t[2];}
+            dst[0]=opaque(p[0]*c.left+q[0]*c.right+b*out.width);
+            dst[1]=opaque(p[1]*c.left+q[1]*c.right+g*out.width);
+            dst[2]=opaque(p[2]*c.left+q[2]*c.right+r*out.width);
+            dst[3]=255;
+#endif
             dst+=4;
         }
     }
-#endif
     template<unsigned Step,bool Alpha>
     void integrate(std::span<const std::uint8_t> bytes,unsigned source,unsigned& target,
                    std::vector<Cell>& cells,bool& transparent){

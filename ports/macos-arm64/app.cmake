@@ -7,8 +7,8 @@ foreach(line IN LISTS formats)
   string(APPEND CPV_EXTENSIONS "<string>${CMAKE_MATCH_1}</string>")
 endforeach()
 list(LENGTH formats n)
-if(NOT n EQUAL 222)
-  message(FATAL_ERROR "Bundle extensions differ from the 0.8.0 file registry: ${n}")
+if(NOT n EQUAL 229)
+  message(FATAL_ERROR "Bundle extensions differ from the file registry: ${n}")
 endif()
 # Only this host-side icon generator runs during cross compilation.
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Viewer.icns"

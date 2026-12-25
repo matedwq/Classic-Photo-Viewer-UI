@@ -172,7 +172,7 @@ struct PngColor {
     }
 };
 #endif
-static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false,[[maybe_unused]] const ProfessionalView* view=nullptr,const PngRow* sink=nullptr){
+static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false,[[maybe_unused]] const ProfessionalView* view=nullptr,const PngRow* sink=nullptr,View frame={}){
     View cicp,iccp;
     bool large=false;
     if(b.size()>pack::limit||!has_png_signature(b))bad();
@@ -278,7 +278,10 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             if(closed||(color==3&&!palette)||n>pack::limit-stream.size())bad();
             // The common single-IDAT stream is already contiguous and
             // lives until the last scanline. Join only split streams.
-            if(stream.empty())stream=payload;
+            if(!frame.empty()){
+                if(idat||n)bad();
+                stream=frame;
+            }else if(stream.empty())stream=payload;
             else if(!payload.empty()){
                 if(joined.empty())joined.assign(stream.begin(),stream.end());
                 joined.insert(joined.end(),payload.begin(),payload.end());
@@ -484,6 +487,10 @@ Image decode_png_hdr(View b,const ProfessionalView& view){
     return parse_png(b,false,true,0,false,&view);
 }
 #endif
+Image decode_png_frame(View envelope,View stream){
+    if(stream.empty()||envelope.size()>pack::limit||stream.size()>pack::limit-envelope.size())bad();
+    return parse_png(envelope,false,false,0,false,nullptr,nullptr,stream);
+}
 Image decode_apng_default(View b){return parse_png(b,false,true,0,true);}
 Image decode_png(View b){return parse_png(b,false);}
 void png_rows(View b,const PngRow& consume){

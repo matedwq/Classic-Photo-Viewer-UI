@@ -56,9 +56,9 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         if(data.size()>pack::limit-out.size())bad();
         out.insert(out.end(),data.begin(),data.end());
     };
-    // Reuse the already qualified static PNG path rather than implement a
-    // second inflate/filter/color/Adam7 decoder. Only a frame-sized synthetic
-    // PNG is assembled in memory; nothing is written to the source.
+    // The original IDAT and fdAT CRCs were checked on input. Let PNG
+    // borrow the compressed frame, avoiding a second copy and two more
+    // CRC passes. The zlib checksum and scanline validation are unchanged.
     auto expand=[&](std::uint32_t w,std::uint32_t h,Bytes& compressed){
         if(!w||!h||compressed.empty())bad();
         const auto count=std::uint64_t(w)*h;
@@ -68,8 +68,8 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         chunk(png,IHDR,ihdr);
         if(havePalette)chunk(png,PLTE,palette);
         if(haveTransparency)chunk(png,TRNS,transparency);
-        chunk(png,IDAT,compressed);chunk(png,IEND,{});
-        auto im=decode_png(png);
+        chunk(png,IDAT,{});chunk(png,IEND,{});
+        auto im=decode_png_frame(png,compressed);
         Bytes().swap(compressed);
         return im;
     };

@@ -1,6 +1,10 @@
 #include "apng_canvas.hpp"
 #include "asset_pack.hpp"
 #include <algorithm>
+#include "build_architecture.hpp"
+#ifdef CPV_AMD64
+#include <emmintrin.h>
+#endif
 #include <stdexcept>
 #include <utility>
 namespace cpv {
@@ -88,6 +92,15 @@ const Image& ApngCanvas::show(const ApngFrame& f){
                 if(vminvq_u8(chunk.val[3])==255)vst4q_u8(dst+4*x,chunk);
                 else if(vmaxvq_u8(chunk.val[3])!=0)
                     for(unsigned j=x;j<x+16;++j)over(dst+4*j,src+4*j);
+            }
+#elif defined(CPV_AMD64)
+            for(;x+4<=w;x+=4){
+                auto v=_mm_loadu_si128(reinterpret_cast<const __m128i*>(src+4*x));
+                auto a=_mm_srli_epi32(v,24);
+                if(_mm_movemask_epi8(_mm_cmpeq_epi32(a,_mm_set1_epi32(255)))==65535)
+                    _mm_storeu_si128(reinterpret_cast<__m128i*>(dst+4*x),v);
+                else if(_mm_movemask_epi8(_mm_cmpeq_epi32(a,_mm_setzero_si128()))!=65535)
+                    for(unsigned j=x;j<x+4;++j)over(dst+4*j,src+4*j);
             }
 #endif
             while(x<w){

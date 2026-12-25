@@ -5,6 +5,45 @@
 #include <cstring>
 
 namespace cpv::pixel_ops {
+// Keep BGR and BGRX packed, including across vector boundaries. Between
+// the fractional edges there are at most 255 rows, so each intermediate
+// lane fits uint16_t. Expand *before* adding the weighted contributions.
+template<unsigned Step>
+inline void vertical_sums(const std::uint8_t* row,std::size_t stride,unsigned width,
+                          unsigned last,unsigned top,unsigned bottom,unsigned middle,unsigned* out) noexcept{
+    const auto zero=_mm_setzero_si128();
+    unsigned x=0;
+    for(;x+16<=width*Step;x+=16){
+        auto load=[&](unsigned j){return _mm_loadu_si128(reinterpret_cast<const __m128i*>(row+j*stride+x));};
+        auto lo=zero,hi=zero;
+        for(unsigned j=1;j<last;++j){
+            const auto v=load(j);
+            lo=_mm_add_epi16(lo,_mm_unpacklo_epi8(v,zero));
+            hi=_mm_add_epi16(hi,_mm_unpackhi_epi8(v,zero));
+        }
+        auto store=[&](unsigned* dst,__m128i first,__m128i mid,__m128i end){
+            auto a=zero,b=zero;
+            auto add=[&](__m128i v,unsigned weight){
+                auto k=_mm_set1_epi16(static_cast<short>(weight));
+                auto l=_mm_mullo_epi16(v,k),h=_mm_mulhi_epu16(v,k);
+                a=_mm_add_epi32(a,_mm_unpacklo_epi16(l,h));
+                b=_mm_add_epi32(b,_mm_unpackhi_epi16(l,h));
+            };
+            add(first,top);add(mid,middle);add(end,bottom);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(dst),a);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(dst+4),b);
+        };
+        auto a=load(0),b=load(last);
+        store(out+x,_mm_unpacklo_epi8(a,zero),lo,_mm_unpacklo_epi8(b,zero));
+        store(out+x+8,_mm_unpackhi_epi8(a,zero),hi,_mm_unpackhi_epi8(b,zero));
+    }
+    for(;x<width*Step;++x){
+        unsigned sum=0;
+        for(unsigned j=1;j<last;++j)sum+=row[j*stride+x];
+        out[x]=row[x]*top+sum*middle+row[last*stride+x]*bottom;
+    }
+}
+
 // Interior samples have unit weights. Keep four 32-bit totals per lane.
 // Load a 24-bit group as exactly 8+4 bytes, including at the end of a row.
 template<unsigned Step,bool Alpha>
