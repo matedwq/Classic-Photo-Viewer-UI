@@ -284,10 +284,9 @@ struct Media {
             if(edr){options.linear=&linear;options.headroom=edr;}
             still=decode_hdr(data,options);
         }else{
-            still=decode_for_viewer(data,camera,&base,&partial);
+            still=decode_for_viewer(data,camera,&base,&partial,&savedComposite);
             preview=camera||base;
             if(base)photoSource=heif_overview_detail(data,still);
-            savedComposite=saved_photoshop_composite(data);
         }
         if(!animation&&!book&&!partial&&!preview&&!data.empty()){
             book=ScenePlayback::photo_views(data,still,path.extension().string(),photoType);

@@ -40,6 +40,13 @@ public:
         word=reservoir_;
         return available_>=27;
     }
+    // The common four-channel literal can cross the 32-bit refill by
+    // one bit. Never shift a refill past the 64-bit reservoir.
+    std::uint64_t literal_window(){
+        if(available_<=32&&data_.size()-pos_>=4)refill(32);
+        return reservoir_;
+    }
+    unsigned available()const{return available_;}
     unsigned peek9(){
         if(available_<9)refill(9);
         return unsigned(reservoir_)&511;
@@ -270,6 +277,26 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
     while(pos<total){
         const unsigned id=group_map.empty()?0:group_map[(pos/w>>prefix_bits)*map_width+((pos%w)>>prefix_bits)];
         const auto& group=groups[id];
+        if(byteChannels && accelerated){
+            auto window=bits.literal_window();
+            unsigned used=0,green;
+            if(group.green.short_symbol(window,used,green) && green<256 && used+24<=bits.available()){
+                unsigned v=unsigned(window>>used);
+                bits.consume(used+24);
+#if defined(__clang__) && defined(__aarch64__)
+                // RBIT reverses both bit order and lane order. Restore
+                // the BGRA byte order when inserting the green literal.
+                auto reversed=__builtin_bitreverse32(v);
+                emit(((reversed&0xff00)<<16)|((reversed>>8)&0xff0000)|(green<<8)|((reversed>>16)&255));
+#else
+                v=((v&0x555555)<<1)|((v>>1)&0x555555);
+                v=((v&0x333333)<<2)|((v>>2)&0x333333);
+                v=((v&0x0f0f0f)<<4)|((v>>4)&0x0f0f0f);
+                emit(((v&0xff0000)<<8)|((v&255)<<16)|(green<<8)|((v>>8)&255));
+#endif
+                continue;
+            }
+        }
         const auto g=group.green.get(bits);
         if(g<256){
             std::uint64_t word;

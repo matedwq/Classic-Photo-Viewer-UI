@@ -1,4 +1,5 @@
 #include "webp_vp8.hpp"
+#include "heif_parallel.hpp"
 #include <algorithm>
 #include <numeric>
 #include <stdexcept>
@@ -7,7 +8,7 @@ namespace {
 [[noreturn]] void fail(const char* why){throw std::runtime_error(why);}
 using Wide=std::int64_t;
 using Line=std::array<Wide,4>;
-Wide floor_shift(Wide x,unsigned n){const Wide d=Wide(1)<<n;return x>=0?x/d:-((-x+d-1)/d);}
+Wide floor_shift(Wide x,unsigned n){return x>>n;}
 std::uint8_t clip(Wide x){return static_cast<std::uint8_t>(std::clamp<Wide>(x,0,255));}
 Line dct_line(const Line& x){
     const auto even0=x[0]+x[2],even1=x[0]-x[2];
@@ -56,22 +57,39 @@ void predict_whole(Vp8Plane& p,unsigned x,unsigned y,unsigned n,Vp8Mode m){
         if(x){for(unsigned i=0;i<n;++i)sum+=left(p,x,y+i);count+=n;}
         if(count)dc=static_cast<int>((sum+count/2)/count);
     }
-    std::array<int,16> t{},l{};
-    for(unsigned i=0;i<n;++i){t[i]=top(p,x+i,y);l[i]=left(p,x,y+i);}
     const int c=corner(p,x,y);
-    for(unsigned j=0;j<n;++j)for(unsigned i=0;i<n;++i){
-        int v;
+    auto *start=p.pixels.data()+std::size_t(y)*p.stride+x;
+    for(unsigned j=0;j<n;++j){
+        auto* row=start+j*p.stride;
         switch(m){
-        case Vp8Mode::dc:v=dc;break;
-        case Vp8Mode::vertical:v=t[i];break;
-        case Vp8Mode::horizontal:v=l[j];break;
-        case Vp8Mode::true_motion:v=t[i]+l[j]-c;break;
+        case Vp8Mode::dc:std::fill_n(row,n,std::uint8_t(dc));break;
+        case Vp8Mode::vertical:
+            if(y)std::copy_n(start-p.stride,n,row);
+            else std::fill_n(row,n,127);
+            break;
+        case Vp8Mode::horizontal:std::fill_n(row,n,std::uint8_t(x?row[-1]:129));break;
+        case Vp8Mode::true_motion:{
+            int offset=(x?row[-1]:129)-c;
+            for(unsigned i=0;i<n;++i)row[i]=clip(offset+(y?(start-p.stride)[i]:127));
+            break;
+        }
         default:fail("VP8 whole predictor");
         }
-        put(p,x+i,y+j,v);
     }
 }
 void add(Vp8Plane& p,unsigned x,unsigned y,const Vp8TransformBlock& coeff){
+    // DC propagates unchanged through both separable transforms.
+    std::int32_t ac=0;
+    for(unsigned i=1;i<16;++i)ac|=coeff[i];
+    if(!ac){
+        const auto delta=(Wide(coeff[0])+4)>>3;
+        if(!delta)return;
+        for(unsigned j=0;j<4;++j){
+            auto* row=p.pixels.data()+std::size_t(y+j)*p.stride+x;
+            for(unsigned i=0;i<4;++i)row[i]=clip(row[i]+delta);
+        }
+        return;
+    }
     const auto v=vp8_inverse_dct(coeff);
     for(unsigned j=0;j<4;++j)for(unsigned i=0;i<4;++i)
         p.pixels[std::size_t(y+j)*p.stride+x+i]=clip(Wide(get(p,x+i,y+j))+v[j*4+i]);
@@ -131,42 +149,49 @@ Vp8Yuv reconstruct_vp8(const Vp8ResidualFrame& f){
     Vp8Yuv out{plane(w,h,m.mb_width*16,m.mb_height*16),
         plane((w+1)/2,(h+1)/2,m.mb_width*8,m.mb_height*8),
         plane((w+1)/2,(h+1)/2,m.mb_width*8,m.mb_height*8)};
-    for(unsigned my=0;my<m.mb_height;++my)for(unsigned mx=0;mx<m.mb_width;++mx){
-        const auto index=std::size_t(my)*m.mb_width+mx;
-        const auto& mb=m.macroblocks[index];const auto& r=f.residuals[index];
-        if(mb.segment>=4||r.has_y2!=(mb.y!=Vp8Mode::blocks))fail("VP8 reconstruction mode");
-        const auto& q=f.quant[mb.segment];const unsigned x=mx*16,y=my*16;
-        Vp8TransformBlock ydc{};
-        if(r.has_y2){
-            predict_whole(out.y,x,y,16,mb.y);
-            ydc=vp8_inverse_wht(vp8_dequantize(r.blocks[0],q.y2_dc,q.y2_ac));
-        }
-        std::array<std::uint8_t,4> right{};
-        for(unsigned i=0;i<4;++i)right[i]=static_cast<std::uint8_t>(top(out.y,x+16+i,y));
-        for(unsigned sy=0;sy<4;++sy)for(unsigned sx=0;sx<4;++sx){
-            unsigned bx=x+sx*4,by=y+sy*4,k=sy*4+sx;
-            if(!r.has_y2){
-                std::array<std::uint8_t,8> t{};std::array<std::uint8_t,4> l{};
-                for(unsigned i=0;i<4;++i){
-                    t[i]=static_cast<std::uint8_t>(top(out.y,bx+i,by));
-                    t[4+i]=sx==3?right[i]:static_cast<std::uint8_t>(top(out.y,bx+4+i,by));
-                    l[i]=static_cast<std::uint8_t>(left(out.y,bx,by+i));
+    // Preserve all intra dependencies in raster order within each plane.
+    const bool split=std::uint64_t(w)*h>=524288 && !decode_policy.serial;
+    heif_parallel_for(0,split?2:1,2,[&](std::size_t lane){
+        for(unsigned my=0;my<m.mb_height;++my)for(unsigned mx=0;mx<m.mb_width;++mx){
+            const auto index=std::size_t(my)*m.mb_width+mx;
+            const auto& mb=m.macroblocks[index];const auto& r=f.residuals[index];
+            if(mb.segment>=4||r.has_y2!=(mb.y!=Vp8Mode::blocks))fail("VP8 reconstruction mode");
+            const auto& q=f.quant[mb.segment];const unsigned x=mx*16,y=my*16;
+            if(!lane){
+                Vp8TransformBlock ydc{};
+                if(r.has_y2){
+                    predict_whole(out.y,x,y,16,mb.y);
+                    ydc=vp8_inverse_wht(vp8_dequantize(r.blocks[0],q.y2_dc,q.y2_ac));
                 }
-                const auto p=vp8_predict4(mb.subblock[k],t,l,static_cast<std::uint8_t>(corner(out.y,bx,by)));
-                for(unsigned j=0;j<4;++j)for(unsigned i=0;i<4;++i)put(out.y,bx+i,by+j,p[j*4+i]);
+                std::array<std::uint8_t,4> right{};
+                for(unsigned i=0;i<4;++i)right[i]=static_cast<std::uint8_t>(top(out.y,x+16+i,y));
+                for(unsigned sy=0;sy<4;++sy)for(unsigned sx=0;sx<4;++sx){
+                    unsigned bx=x+sx*4,by=y+sy*4,k=sy*4+sx;
+                    if(!r.has_y2){
+                        std::array<std::uint8_t,8> t{};std::array<std::uint8_t,4> l{};
+                        for(unsigned i=0;i<4;++i){
+                            t[i]=static_cast<std::uint8_t>(top(out.y,bx+i,by));
+                            t[4+i]=sx==3?right[i]:static_cast<std::uint8_t>(top(out.y,bx+4+i,by));
+                            l[i]=static_cast<std::uint8_t>(left(out.y,bx,by+i));
+                        }
+                        const auto p=vp8_predict4(mb.subblock[k],t,l,static_cast<std::uint8_t>(corner(out.y,bx,by)));
+                        for(unsigned j=0;j<4;++j)for(unsigned i=0;i<4;++i)put(out.y,bx+i,by+j,p[j*4+i]);
+                    }
+                    auto coeff=vp8_dequantize(r.blocks[1+k],q.y_dc,q.y_ac);
+                    if(r.has_y2)coeff[0]=ydc[k];
+                    add(out.y,bx,by,coeff);
+                }
+                if(split)continue;
             }
-            auto coeff=vp8_dequantize(r.blocks[1+k],q.y_dc,q.y_ac);
-            if(r.has_y2)coeff[0]=ydc[k];
-            add(out.y,bx,by,coeff);
+            auto chroma=[&](Vp8Plane& p,unsigned start){
+                const unsigned cx=mx*8,cy=my*8;
+                predict_whole(p,cx,cy,8,mb.uv);
+                for(unsigned sy=0;sy<2;++sy)for(unsigned sx=0;sx<2;++sx)
+                    add(p,cx+sx*4,cy+sy*4,vp8_dequantize(r.blocks[start+sy*2+sx],q.uv_dc,q.uv_ac));
+            };
+            chroma(out.u,17);chroma(out.v,21);
         }
-        auto chroma=[&](Vp8Plane& p,unsigned start){
-            const unsigned cx=mx*8,cy=my*8;
-            predict_whole(p,cx,cy,8,mb.uv);
-            for(unsigned sy=0;sy<2;++sy)for(unsigned sx=0;sx<2;++sx)
-                add(p,cx+sx*4,cy+sy*4,vp8_dequantize(r.blocks[start+sy*2+sx],q.uv_dc,q.uv_ac));
-        };
-        chroma(out.u,17);chroma(out.v,21);
-    }
+    });
     return out;
 }
 Vp8Yuv decode_vp8_unfiltered(std::span<const std::uint8_t> payload){return reconstruct_vp8(read_vp8_residuals(payload));}

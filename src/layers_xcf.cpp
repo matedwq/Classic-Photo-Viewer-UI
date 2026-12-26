@@ -393,6 +393,8 @@ struct Header {
             case 45:
                 mode = Blend::soft;
                 break;
+            case 20: case 46: mode=Blend::grainExtract; break;
+            case 21: case 47: mode=Blend::grainMerge; break;
             case 48: mode = Blend::vividLight; break;
             case 49: mode = Blend::pinLight; break;
             case 50: mode = Blend::linearLight; break;

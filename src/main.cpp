@@ -896,8 +896,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                     next=cpv::decode_for_viewer(data,cameraPreview,&heifBase);
                 else next=cpv::decode_hdr(data,{});
             }else {
-                next=cpv::decode_for_viewer(data,cameraPreview,&heifBase,&partialBmp);
-                savedComposite=cpv::saved_photoshop_composite(data);
+                next=cpv::decode_for_viewer(data,cameraPreview,&heifBase,&partialBmp,&savedComposite);
             }
             if(heifBase&&!pending&&!nextDocument.book){
                 if(auto source=cpv::heif_overview_detail(data,next)){

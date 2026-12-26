@@ -43,7 +43,7 @@ enum class Blend {
     colorErase,
     lchHue,
     dissolve,
-    linearBurn, linearLight, pinLight, vividLight, hardMix
+    linearBurn, linearLight, pinLight, vividLight, hardMix, darkerColor, lighterColor, grainExtract, grainMerge
 };
 Blend blend(Str);
 void pixel(Byte *dst, const Byte *src, unsigned opacity, Blend mode);
@@ -86,6 +86,7 @@ struct Budget {
 bool signature(B) noexcept;
 Scene parse(B);
 Scene archive(B);
+Scene medibang(B);
 Scene xcf(B);
 Scene sprite(B);
 Scene paint(B);
@@ -95,5 +96,7 @@ struct Quick {
     Str format;
     unsigned width, height;
 };
+Quick mdi_thumbnail(B);
+Quick pdn_thumbnail(B);
 std::optional<Quick> archive_thumbnail(TiffInput, unsigned);
 } // namespace cpv::layers
