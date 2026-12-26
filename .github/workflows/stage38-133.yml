@@ -128,7 +128,7 @@ jobs:
             build/Release/ClassicPhotoThumbnail.dll
   apple:
     if: "!contains(github.event.head_commit.message, '[windows-only]')"
-    # An Apple-only qualification can retry capacity timeouts independently
+    # A separate Apple qualification can retry capacity timeouts independently
     # of the longer Windows CPV-2 comparison.
     strategy:
       fail-fast: false

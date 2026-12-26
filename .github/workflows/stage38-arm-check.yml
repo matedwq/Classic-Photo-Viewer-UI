@@ -40,9 +40,9 @@ jobs:
           Path('CMakeLists.txt').open('a').write('''
           foreach(t probe trace strict)
             if(t STREQUAL probe)
-              add_executable(${t} probe.cpp src/raw.cpp)
+              add_executable(${t} probe.cpp src/raw.cpp src/arch/arm64/topology.cpp)
             else()
-              add_executable(${t} trace.cpp src/raw.cpp)
+              add_executable(${t} trace.cpp src/raw.cpp src/arch/arm64/topology.cpp)
             endif()
             target_include_directories(${t} PRIVATE src)
           endforeach()
