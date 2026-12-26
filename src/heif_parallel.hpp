@@ -67,12 +67,14 @@ void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Functi
         }
     };
 #ifdef __APPLE__
-    // Use the system worker pool for disjoint image rows. The synchronous
-    // call joins every task before stack-backed input or errors are read.
-    dispatch_apply_f(workers,DISPATCH_APPLY_AUTO,&run,[](void* p,std::size_t i){
-        (*static_cast<decltype(run)*>(p))(unsigned(i));
-    });
-#else
+    // Many small row jobs amortize pool scheduling. For short runs of
+    // expensive frames keep the calling thread and dedicated helpers.
+    if(end-first>=64){
+        dispatch_apply_f(workers,DISPATCH_APPLY_AUTO,&run,[](void* p,std::size_t i){
+            (*static_cast<decltype(run)*>(p))(unsigned(i));
+        });
+    }else
+#endif
     {
         std::array<std::jthread,limit-1> helpers;
         for(unsigned i=1;i<workers;++i){
@@ -81,7 +83,6 @@ void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Functi
         }
         run(0);
     }
-#endif
     for(const auto& error:errors)if(error)std::rethrow_exception(error);
 }
 }

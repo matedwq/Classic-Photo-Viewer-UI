@@ -50,6 +50,15 @@ public:
         pos=offset;return true;
     }
     void rewind()override{pos=0;}
+#ifdef __APPLE__
+    void read_ahead()const noexcept{
+        if(size<(4u<<20))return;
+        // This path already needs the entire file. Overlap a bounded
+        // advisory read with allocation, preserving checked pread below.
+        struct radvisory hint{0,int(std::min<std::uint64_t>(size,8u<<20))};
+        (void)::fcntl(fd,F_RDADVISE,&hint);
+    }
+#endif
     ThumbnailReadResult read(std::span<std::uint8_t> dst)override{
         ssize_t n;
         do{n=::pread(fd,dst.data(),dst.size(),off_t(pos));}while(n<0&&errno==EINTR);
@@ -63,6 +72,9 @@ inline Bytes read_file(const fs::path& path){
     std::uint64_t length=0;
     stream.length(length);
     if(!length||length>256ull*1024*1024)throw std::runtime_error("File outside the viewer input limit");
+#ifdef __APPLE__
+    stream.read_ahead();
+#endif
     Bytes data(length);
     std::span<std::uint8_t> tail(data);
     while(!tail.empty()){

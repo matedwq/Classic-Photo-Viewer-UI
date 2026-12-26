@@ -37,7 +37,8 @@ struct Frame{
 struct State{
     bool suspended{};
     id app{},window{},view{},delegate{},timer{},status{},context{};
-    dispatch_queue_t worker=dispatch_queue_create("cpv.viewer",DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_t worker=dispatch_queue_create("cpv.viewer",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));
     dispatch_queue_t auxiliary=dispatch_queue_create("cpv.tools",DISPATCH_QUEUE_SERIAL);
     std::shared_ptr<Media> media;
     fs::path path;
