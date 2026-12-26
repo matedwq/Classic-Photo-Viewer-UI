@@ -99,6 +99,22 @@ Bytes zip(const Bytes &doc, bool krita = false, bool grouped = false) {
     return b;
 }
 void vector_animation() {
+    auto tilted=bytes(
+        R"({"v":"5.8","w":16,"h":8,"fr":60,"ip":0,"op":2,"layers":[{"ty":4,"ip":0,"op":2,"ks":{"p":{"k":[8,0]},"sk":{"k":[{"t":0,"s":[0]},{"t":1,"s":[45]}]},"sa":{"k":0}},"shapes":[{"ty":"rc","s":{"k":[4,8]},"p":{"k":[2,4]}},{"ty":"fl","c":{"k":[1,0,0,1]}}]}]})");
+    for(auto& data:{tilted,gzip(tilted),zip(tilted)}){
+        ScenePlayback p(data);
+        expect(p.image().pixels==decode_thumbnail(data,16).bitmap.pixels,"skew poster");
+        expect(p.image().pixels[4*(16*6+3)+3]==0&&p.advance()&&
+               p.image().pixels[4*(16*6+3)+3]==255,"animated skew");
+        expect(p.advance()&&p.completed_plays()==1,"skew loop");
+    }
+    auto origin=bytes("<svg width='16' height='8'><style>.turn {transform-origin: center; transform: rotate(.5turn);}</style>"
+                      "<rect class='turn' width='4' height='8' fill='red'/></svg>");
+    auto ref=decode_image(bytes("<svg width='16' height='8'><rect x='12' width='4' height='8' fill='red'/></svg>"));
+    for(auto& data:{origin,gzip(origin)}){
+        expect(decode_image(data).pixels==ref.pixels,"SVGZ rotation");
+        expect(decode_thumbnail(data,16).bitmap.pixels==ref.pixels,"SVGZ poster");
+    }
     auto json = bytes(
         R"({"v":"5.8","w":8,"h":4,"ip":0,"op":2,"fr":25,"layers":[{"ty":4,"ip":0,"op":2,"ks":{"p":{"k":[{"t":0,"s":[0,0]},{"t":1,"s":[4,0]}]}},"shapes":[{"ty":"rc","s":{"k":[4,4]},"p":{"k":[2,2]}},{"ty":"fl","c":{"k":[1,0,0,1]}}]}]})");
     for (auto &data : {json, gzip(json), zip(json)}) {
