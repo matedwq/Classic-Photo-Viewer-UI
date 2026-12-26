@@ -29,8 +29,8 @@ inline Image detail_region(Media& m,const viewport::Tile& tile,std::stop_token s
         return viewport::orient(viewport::vector_region(*m.vector,r,stop),tile.view.turns);
     if(m.source){m.source->stop=stop;m.source->verify();}
     r.stop=stop;
-    auto result=raster_detail(m.raster_input(),(m.flat||m.jpeg)?nullptr:&m.directories.at(m.page),
-        m.flat?&*m.flat:nullptr,r,m.jpeg.get());
+    auto result=raster_detail(m.raster_input(),(m.flat||m.photoSource)?nullptr:&m.directories.at(m.page),
+        m.flat?&*m.flat:nullptr,r,m.photoSource.get());
     if(m.source)m.source->verify();
     return viewport::orient(std::move(result),tile.view.turns);
 }

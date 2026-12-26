@@ -1,7 +1,9 @@
 #include "benchmark_encode.hpp"
 #include "diagnostic.hpp"
 #include "jpeg.hpp"
-#include "jpeg_detail.hpp"
+#include "photo_detail.hpp"
+#include "heif_detail.hpp"
+#include <iterator>
 #include "raster_detail.hpp"
 #include "png.hpp"
 #include "thumbnail_decode.hpp"
@@ -67,7 +69,7 @@ void stills(){
 void zoom(){
     auto bytes=bench::encode::make(0);
     auto full=decode_jpeg_for_display(bytes).image;
-    std::shared_ptr<const JpegDetail> detail;
+    std::shared_ptr<const PhotoDetail> detail;
     auto reduced=open_jpeg_view(bytes,detail,2);
     require(detail&&detail->width==full.width&&detail->height==full.height&&
             reduced.image.width==full.width/2,"index dimensions");
@@ -123,7 +125,26 @@ void diagnostic_test(){
             s.contains("Unit: FRAME")&&s.contains("Checked: 12\r\n")&&!s.contains("PRIVATE"),"GIF full report");
 }
 }
-int main()try{
+// Optional real-file replay. The public HEIC is pinned by SHA-256 in the
+// stage report. No external fixtures are needed for the standard suite.
+int main(int argc,char** argv)try{
+    if(argc==2){
+        std::ifstream in(argv[1],std::ios::binary);
+        Bytes bytes((std::istreambuf_iterator<char>(in)),{});
+        bool base=false;
+        const auto preview=decode_heif_image_primary(bytes,&base);
+        auto grid=heif_overview_detail(bytes,preview);
+        require(base&&grid&&grid->width==12240&&grid->height==16320,"200 MP HEIC grid");
+        for(auto [x,y]:{std::pair{0u,0u},{11535u,15701u},{6121u,8145u},{476u,511u}}){
+            const auto a=grid->region(x,y,705,619),b=grid->region(x,y,288,311);
+            require(a.width==705&&a.height==619&&b.width==288&&b.height==311,"HEIC detail size");
+            for(unsigned j=0;j<b.height;++j)
+                require(std::equal(b.pixels.begin()+j*4*b.width,b.pixels.begin()+(j+1)*4*b.width,
+                                   a.pixels.begin()+j*4*a.width),"HEIC detail seams");
+        }
+        std::cout<<"200 MP HEIC zoom PASS\n";
+        return 0;
+    }
     stills();png_rows_test();diagnostic_test();zoom();
     std::cout<<"Stage 36 display recovery, thumbnail parity and full diagnostic PASS\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

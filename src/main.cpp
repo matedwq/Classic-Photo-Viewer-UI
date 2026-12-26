@@ -2,6 +2,7 @@
 #include <chrono>
 #include "scene.hpp"
 #include "raster_detail.hpp"
+#include "heif_detail.hpp"
 #include "scientific_pair.hpp"
 #include "pixel_ops.hpp"
 #include "avif_playback.hpp"
@@ -99,7 +100,7 @@ struct TiffDocument {
     cpv::viewport::PageHistory history;
     std::vector<cpv::TiffPage> pages;
     std::optional<cpv::FlatRaster> flat;
-    std::shared_ptr<const cpv::JpegDetail> jpeg;
+    std::shared_ptr<const cpv::PhotoDetail> photoSource;
     std::unique_ptr<cpv::ScenePlayback> book;
     std::string_view photoType;
     std::size_t count() const { return book ? book->pages() : pages.size(); }
@@ -802,10 +803,10 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 next=cpv::decode_extra(data);
                 poster=(data[5]&1)!=0;
             }else if((!quiet||manualNavigation)&&data.size()>=2&&data[0]==255&&data[1]==216&&cpv::camera_signature(data).empty()){
-                auto preview=cpv::open_jpeg_view(data,nextDocument.jpeg);
-                if(nextDocument.jpeg){
-                    nextDocument.width=nextDocument.jpeg->width;
-                    nextDocument.height=nextDocument.jpeg->height;
+                auto preview=cpv::open_jpeg_view(data,nextDocument.photoSource);
+                if(nextDocument.photoSource){
+                    nextDocument.width=nextDocument.photoSource->width;
+                    nextDocument.height=nextDocument.photoSource->height;
                 }
                 next=std::move(preview.image);partialJpeg=preview.partial;
                 reducedJpeg=preview.reduction!=1;
@@ -897,6 +898,13 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             }else {
                 next=cpv::decode_for_viewer(data,cameraPreview,&heifBase,&partialBmp);
                 savedComposite=cpv::saved_photoshop_composite(data);
+            }
+            if(heifBase&&!pending&&!nextDocument.book){
+                if(auto source=cpv::heif_overview_detail(data,next)){
+                    nextDocument.width=source->width;
+                    nextDocument.height=source->height;
+                    nextDocument.photoSource=std::move(source);
+                }
             }
             if(!pending&&!nextDocument.book&&next.width&&!partialJpeg&&!partialPng&&!reducedJpeg&&!data.empty()){
                 auto ext=std::filesystem::path(absolutePath).extension().wstring();

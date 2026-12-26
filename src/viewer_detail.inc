@@ -35,12 +35,12 @@ void drawDetail(HWND hwnd, HDC dc, RECT view, cpv::zoom_model::Rect photo) {
         visible(key, x(0), y(0), x(view.right), y(view.bottom), x(focus.x), y(focus.y), document.vector ? 512 : 1024);
     auto page = document.pages.empty() ? cpv::TiffPage{} : document.pages.at(document.index);
     auto render = [path = current, snapshot = *currentSnapshot, vector = document.vector, scan = document.scan,
-                   jpeg=document.jpeg, flat=document.flat, page = std::move(page)](const Tile &cell, std::stop_token stop) {
+                   photoSource=document.photoSource, flat=document.flat, page = std::move(page)](const Tile &cell, std::stop_token stop) {
         auto r = cell.region();
         r.stop = stop;
         auto pixels = vector ? vector_region(*vector, r, stop)
                       : scan ? raster_region(*scan, r, stop)
-                      : jpeg ? cpv::raster_detail(cpv::TiffInput{std::span<const std::uint8_t>{}},nullptr,nullptr,r,jpeg.get())
+                      : photoSource ? cpv::raster_detail(cpv::TiffInput{std::span<const std::uint8_t>{}},nullptr,nullptr,r,photoSource.get())
                              : tiffDetail(path, snapshot, page, flat, r);
         if(stop.stop_requested())return cpv::Image{};
         if (hasTransparency(pixels))

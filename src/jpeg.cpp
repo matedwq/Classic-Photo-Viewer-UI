@@ -1,6 +1,6 @@
 #include "chroma_pair.hpp"
 #include "jpeg.hpp"
-#include "jpeg_detail.hpp"
+#include "photo_detail.hpp"
 #include <cstring>
 #ifdef CPV_PIXEL_OPS
 #include "heif_icc.hpp"
@@ -210,7 +210,7 @@ struct RowStart {
     unsigned value,left,rst;
     std::array<int,3> dc{};
 };
-struct IndexedJpeg final:JpegDetail {
+struct IndexedJpeg final:PhotoDetail {
     std::vector<Byte> bytes;
     std::vector<RowStart> rows;
     unsigned mw{},mh{},stride{64},perRow{};
@@ -1209,7 +1209,7 @@ Image IndexedJpeg::region(unsigned x,unsigned y,unsigned w,unsigned h,std::stop_
     return im;
 }
 }
-JpegDisplay open_jpeg_view(std::vector<std::uint8_t>& input,std::shared_ptr<const JpegDetail>& detail,
+JpegDisplay open_jpeg_view(std::vector<std::uint8_t>& input,std::shared_ptr<const PhotoDetail>& detail,
                            unsigned reduction){
     detail.reset();
     if(input.size()<4||input.size()>budget||(reduction!=1&&reduction!=2&&reduction!=4&&reduction!=8))

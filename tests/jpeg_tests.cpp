@@ -1,4 +1,4 @@
-#include "jpeg_detail.hpp"
+#include "photo_detail.hpp"
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
@@ -179,7 +179,7 @@ int main(){
             filled.insert(filled.begin()+findMarker(filled,0xd0),{255,0});
             auto decoded=cpv::decode_jpeg_for_display(filled);
             check(!decoded.partial&&decoded.image.pixels==expected.pixels,"Galaxy short restart");
-            std::shared_ptr<const cpv::JpegDetail> detail;
+            std::shared_ptr<const cpv::PhotoDetail> detail;
             cpv::open_jpeg_view(filled,detail,2);
             check(bool(detail),"restart index");
             auto crop=detail->region(2283,23,219,45);

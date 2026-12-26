@@ -1,22 +1,22 @@
 #pragma once
 #include "flat_raster.hpp"
 #include "viewport.hpp"
-#include "jpeg_detail.hpp"
+#include "photo_detail.hpp"
 #include <cmath>
 
 namespace cpv {
 // Both front ends ask for backing pixels in unrotated page coordinates.
 // Include the interpolation footprint and map it back at the original origin.
 inline Image raster_detail(TiffInput in,const TiffPage* page,const FlatRaster* flat,SvgViewport r,
-                           const JpegDetail* jpeg=nullptr){
+                           const PhotoDetail* photoSource=nullptr){
     if(r.stop.stop_requested()||!r.pageWidth||!r.pageHeight||!r.width||!r.height||
        r.width>r.pageWidth||r.height>r.pageHeight||r.x>r.pageWidth-r.width||r.y>r.pageHeight-r.height||
-       (!page&&!flat&&!jpeg))throw std::runtime_error("Invalid raster viewport");
-    auto level=jpeg?TiffLevel{0,jpeg->width,jpeg->height,1,false}:flat?TiffLevel{0,flat->width,flat->height,1,false}:tiff_level(*page,std::max(r.pageWidth,r.pageHeight));
+       (!page&&!flat&&!photoSource))throw std::runtime_error("Invalid raster viewport");
+    auto level=photoSource?TiffLevel{0,photoSource->width,photoSource->height,1,false}:flat?TiffLevel{0,flat->width,flat->height,1,false}:tiff_level(*page,std::max(r.pageWidth,r.pageHeight));
     const auto sw=level.orientation>=5?level.height:level.width;
     const auto sh=level.orientation>=5?level.width:level.height;
     auto read=[&](TiffRegion region){
-        if(jpeg)return jpeg->region(region.x,region.y,region.width,region.height,r.stop);
+        if(photoSource)return photoSource->region(region.x,region.y,region.width,region.height,r.stop);
         return flat?flat_region(in,*flat,region,r.stop):decode_tiff_region(in,level.offset,region);
     };
     if(sw==r.pageWidth&&sh==r.pageHeight)return read({r.x,r.y,r.width,r.height});
