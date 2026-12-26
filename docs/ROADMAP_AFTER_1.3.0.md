@@ -2,7 +2,7 @@
 
 [1.3.0 qualification](STAGE_35.md) · [Previous roadmap](ROADMAP_AFTER_1.0.0.md) · [Development archive](../README.md)
 
-**One stage equals one version.** Starting with stage 36, each stage has a single stable release shared by Windows x64 (AMD64), Windows ARM64 and macOS on Apple silicon (arm64). Development, optimisation and regression testing all use that stage's version. The numbering of earlier releases stays intact.
+**One stage equals one version.** Starting with stage 36, each stage has a single stable release shared by Windows x64 (AMD64), Windows ARM64 and macOS on Apple silicon (arm64). Development, optimisation and regression testing all use that stage's version. Use a separate branch for every stage, named `stage<number>-<version>` (for example `stage36-1.3.1`). Start it from the latest qualified development tree on `archive`. Keep its tests, qualification and release report together. After qualification, preserve the stage branch, advance `archive` to the completed work and export the verified production sources to `main`. The numbering of earlier releases stays intact.
 
 ## Release plan
 
