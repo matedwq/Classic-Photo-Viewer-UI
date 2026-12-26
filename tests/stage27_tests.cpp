@@ -114,6 +114,17 @@ void edges(){
     auto image=raw::render(s);
     check(!std::memcmp(image.pixels.data()+14*4,image.pixels.data()+15*4,4),"Quattro edge");
     orientations(s);
+    for(bool sparse:{false,true}){
+        s.subsampled_rg=sparse;
+        s.black={128};
+        auto shared=raw::render(s);
+        s.black={128,128,128};
+        check(raw::render(s).pixels==shared.pixels,"shared stacked black level");
+        s.black={128,128};
+        rejects([&]{raw::render(s);});
+        s.black.clear();
+        rejects([&]{raw::render(s);});
+    }
 }
 }
 int main(){

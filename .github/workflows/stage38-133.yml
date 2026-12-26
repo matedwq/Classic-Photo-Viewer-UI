@@ -45,6 +45,8 @@ jobs:
           cmake --build build --config Release --parallel 3 --target regression_targets
       - name: Run all Windows tests
         run: ctest --test-dir build -C Release --no-tests=error --output-on-failure --output-junit regression.xml
+      - name: Stress the RAW orientation and black level checks
+        run: ctest --test-dir build -C Release -R native_camera_stage27 --no-tests=error --repeat until-fail:100 --output-on-failure
       - name: Test the diagnostic window and private report export
         run: |
           set -euo pipefail

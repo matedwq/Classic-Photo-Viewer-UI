@@ -580,6 +580,9 @@ Image render_rggb_thumbnail(const Sensor& s){
 // aligned. Only the rendering matrix changes, never the unpacked samples.
 static Matrix sensor_display(const Sensor& s){
     const bool sony=s.emerald_gain!=1;
+    // RGBE has four phase offsets. Stacked sensors may report a single
+    // common black level instead of repeating it once per channel.
+    verify(sony?s.black.size()==4:(s.black.size()==1||s.black.size()==3));
     const unsigned step=std::max(2u,(std::max(s.w,s.h)/256u)&~1u);
     std::array<std::vector<unsigned>,3> levels;
     for(unsigned y=s.y;y+1<s.y+s.h;y+=step){
@@ -603,7 +606,7 @@ static Matrix sensor_display(const Sensor& s){
         verify(!data.empty());
         auto high=data.begin()+data.size()*98/100;
         std::nth_element(data.begin(),high,data.end());
-        double black=s.black[sony?rgbSites[c]:c];
+        const double black=s.black[s.black.size()==1?0:(sony?rgbSites[c]:c)];
         double scale=std::clamp((sony?.90:.72)*(s.white[c]-black)/std::max(1.,*high-black),.25,sony?2.4:24.);
         for(unsigned j=0;j<3;++j)result[j*3+c]*=scale;
     }
