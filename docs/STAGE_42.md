@@ -762,3 +762,18 @@ Each cell shows 1.3.6 → 1.3.7 in milliseconds. A dash means the operation is o
 | BMP 48 MP | 51.90 → 53.56 | — | — | — | — | — |
 
 This run used the final code on the Apple silicon qualification runner. Individual timings depend on host load.
+
+## Published packages
+
+[Production tag](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/1.3.7) · [Publication checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/51991121871)
+
+The release job compared the production tree with the tag, verified each source package and checked the downloaded installers against the digests from qualification. All six published files matched. The Windows updater selected the corresponding setup file for each architecture from 1.3.6 and skipped the update from 1.3.7.
+
+| Package | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [ClassicPhotoViewer-1.3.7-Windows-ARM64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.7/ClassicPhotoViewer-1.3.7-Windows-ARM64-source.zip) | 1691653 | `46224dc55f300c2030381cc0817494debab4111be7138eda77683be1ef0f2678` |
+| [ClassicPhotoViewer-1.3.7-Windows-x64-AMD64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.7/ClassicPhotoViewer-1.3.7-Windows-x64-AMD64-source.zip) | 1693808 | `951cba924caa24e3b7efce1abfdfc4a42ebe03d9721b76ef6234d4da66930654` |
+| [ClassicPhotoViewer-1.3.7-macOS-Apple-silicon-arm64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.7/ClassicPhotoViewer-1.3.7-macOS-Apple-silicon-arm64-source.zip) | 1536005 | `b626c537bec0a3aa8218351734d57c8371ec541be5e1e2f3fa4e01c9e0096eb8` |
+| [ClassicPhotoViewer-1.3.7-macOS-Apple-silicon-arm64.pkg](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.7/ClassicPhotoViewer-1.3.7-macOS-Apple-silicon-arm64.pkg) | 5914146 | `94049bd4abf5c72364969c5a94973a0f95d37e81557f806b06cea8186779060d` |
+| [ClassicPhotoViewerSetup-arm64.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.7/ClassicPhotoViewerSetup-arm64.exe) | 12499456 | `bef8211649f48355103e86a2e7d67e41f360c9177524d8b1bb506358fa30d27a` |
+| [ClassicPhotoViewerSetup.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.7/ClassicPhotoViewerSetup.exe) | 13413376 | `8a2de75481bd4b373527ca81b19977bcc521e6e06d90262db0a281e0b5fc5992` |
