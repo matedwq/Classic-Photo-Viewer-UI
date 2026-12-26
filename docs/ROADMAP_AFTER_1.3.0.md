@@ -10,7 +10,7 @@
 | ---: | :--- | --- |
 | 36 | [1.3.1](STAGE_36.md) | Everyday photos, phone cameras, thumbnails and Classic Photo Diagnostic 2 |
 | 37 | [1.3.2](STAGE_37.md) | HEIC, HEIF, AVIF and JPEG XL layers, references and sequences |
-| 38 | 1.3.3 | Professional camera RAW, sensor decoding and colour calibration |
+| 38 | [1.3.3](STAGE_38.md) | Professional camera RAW, sensor decoding and colour calibration |
 | 39 | 1.3.4 | SVG, vector animation and animated image playback |
 | 40 | 1.3.5 | Colour management, HDR and high-precision images |
 | 41 | 1.3.6 | Layered artwork and full-resolution compositing |
@@ -40,6 +40,8 @@ Classic Photo Diagnostic 2 should report the codec, profile, compression, reject
 Extend HEVC motion compensation and residual decoding for HEIF P and B pictures. Handle AV1 spatial and temporal layers, transparency and animated AVIF reference frames within bounded memory. Extend JPEG XL VarDCT and modular decoding, extra channels, patches, references and progressive display. Present the first available frame promptly and prepare later frames in the background.
 
 ### 38 · Professional cameras
+
+[Implementation, tests, performance and limits](STAGE_38.md) · [Camera audit](stage38-cameras.csv) · [Stage branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage38-1.3.3)
 
 Expand Canon CR2 and CR3, Nikon NEF and NRW, Sony ARW, Fujifilm X-Trans, Panasonic, Leica, OM System, Pentax, Hasselblad, Phase One and Sigma Foveon coverage. Include DNG, Apple ProRAW, Samsung Expert RAW and JPEG XL tiles in DNG. Verify black levels, white balance, demosaicing and colour matrices by camera and capture mode. Track sensor output separately from embedded JPEG previews.
 
