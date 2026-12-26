@@ -21,16 +21,18 @@ constexpr std::int64_t clamp_bits(std::int64_t x,unsigned n){
 // Preserve both rotations, rectangular scaling, the row shift and each
 // clipping point. The scalar policy retains the full transform as an oracle.
 // Call only after validating coefficient precision and both spans.
-bool dc_block(unsigned depth,bool rect2,unsigned shift,std::span<const std::int32_t> c,
-              std::span<std::int32_t> dst){
-    if(decode_policy.scalar||std::any_of(c.begin()+1,c.end(),[](auto x){return x!=0;}))return false;
+std::int32_t rotate_dc(unsigned depth,bool rect2,unsigned shift,std::int64_t term){
     const unsigned cb=std::max(16u,depth+6);
-    std::int64_t term=c.front();
     if(rect2)term=rnd(term*2896,12);
     term=clamp_bits(rnd(term*2896,12),depth+8);
     term=clamp_bits(shift?rnd(term,shift):term,cb);
     term=clamp_bits(rnd(term*2896,12),cb);
-    std::fill(dst.begin(),dst.end(),static_cast<std::int32_t>(rnd(term,4)));
+    return static_cast<std::int32_t>(rnd(term,4));
+}
+bool dc_block(unsigned depth,bool rect2,unsigned shift,std::span<const std::int32_t> c,
+              std::span<std::int32_t> dst){
+    if(decode_policy.scalar||std::any_of(c.begin()+1,c.end(),[](auto x){return x!=0;}))return false;
+    std::fill(dst.begin(),dst.end(),rotate_dc(depth,rect2,shift,c.front()));
     return true;
 }
 // AV1 specification 7.13: staged integer rotations, not a floating DCT.
@@ -309,6 +311,12 @@ void full_axis(Vec64& v,unsigned n,unsigned bits){
     Vec32 x{};std::copy_n(v.begin(),n,x.begin());
     large_axis(x,n,D,bits);std::copy_n(x.begin(),n,v.begin());
 }
+}
+std::int32_t av1_inverse_dc(unsigned depth,unsigned w,unsigned h,std::int32_t value){
+    const bool rect=w==2*h||h==2*w;
+    const unsigned side=std::max(w,h);
+    const unsigned shift=side<=8?(w==8&&h==8?1u:0u):side==16&&w!=h?1u:rect?1u:2u;
+    return rotate_dc(depth,rect,shift,value);
 }
 std::array<std::int32_t,16> av1_inverse_transform4(
     unsigned depth,unsigned size,unsigned type,bool lossless,

@@ -6,6 +6,7 @@
 #include "heif_parallel.hpp"
 #include "scene.hpp"
 #include "extra_formats.hpp"
+#include "lz4_block.hpp"
 #include "av1_color.hpp"
 #include "av1_obu.hpp"
 #include "j2k.hpp"
@@ -674,6 +675,15 @@ void dds(B b, Output &o) {
             snorm = dx == 81 || dx == 84;
             check((le(b, 132) == 3 || le(b,132)==4 || !le(b, 132)) && (le(b, 144) & 7) != 2);
             if (dx==6) codec={texture::RGB32F};
+            else if (dx==13) codec={texture::RGBA16S};
+            else if (dx==31) codec={texture::RGBA8S};
+            else if (dx==37) codec={texture::RG16S};
+            else if (dx==51) codec={texture::RG8S};
+            else if (dx==58) codec={texture::R16S};
+            else if (dx==63) codec={texture::S8};
+            else if (dx==85) codec={texture::R565};
+            else if (dx==86) codec={texture::B5551};
+            else if (dx==115) codec={texture::B4444};
             else if (dx==11) codec={texture::U16x4};
             else if (dx==16) codec={texture::RG32F};
             else if (dx==34) codec={texture::RG16F};
@@ -1341,6 +1351,11 @@ bool alternative_raster(B b) noexcept {
     // decoder instead of repeating its complete geometry pass in extra_info.
     return is(b,"\033P")||(b.size()>=2&&b[0]==144&&(b[1]==113||(b[1]>=48&&b[1]<=59)))||
         jls::signature(b)||legacy::boxed(b);
+}
+void decode_jls_plane(B b,std::span<byte> words,unsigned precision,unsigned width){
+    check(!words.empty()&&jls::signature(b));
+    Output out{{},{},true,0};
+    jls::read(b,out,words,precision,width);
 }
 ExtraImageInfo extra_info(B b) {
     Output o{{}, {}, false, 0};

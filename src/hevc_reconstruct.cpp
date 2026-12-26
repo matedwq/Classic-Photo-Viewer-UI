@@ -76,24 +76,6 @@ HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcRecon
                 auto& plane=out.planes[c];
                 if(px+n>plane.width||py+n>plane.height)throw std::runtime_error("HEVC reconstruction block bounds");
                 unsigned mode=c?tu.chroma_mode:tu.luma_mode;
-                std::array<int,64> topStorage,leftStorage;
-                auto top=std::span(topStorage).first(2*n),left=std::span(leftStorage).first(2*n);
-                auto reference=[&](int i,int j){
-                    if(ctu.unavailable){
-                        const int dx=(i*int(scale)-int(ox))>>x.ctb_log2;
-                        const int dy=(j*int(sy)-int(oy))>>x.ctb_log2;
-                        if(ctu.unavailable&(1u<<(4+dy*3+dx)))return -1;
-                    }
-                    return sample_at(plane,i,j);
-                };
-                for(unsigned i=0;i<2*n;++i){
-                    top[i]=reference(int(px+i),int(py)-1);
-                    left[i]=reference(int(px)-1,int(py+i));
-                }
-                int corner=reference(int(px)-1,int(py)-1);
-                auto refs=hevc_prepare_intra_references(log,x.luma_depth,x.chroma==3?0:c,mode,
-                    !c&&p.sps.core.strong_smoothing,bool(p.sps.range_flags&8u),corner,top,left);
-                auto prediction=hevc_intra_predict(log,x.luma_depth,c,mode,refs.corner,refs.top,refs.left);
                 bool coded=tu.residual[c].has_value();
                 bool constant=false;
                 int offset=0;
@@ -121,6 +103,61 @@ HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcRecon
                     }else residual=hevc_inverse_transform(z.coefficients,log,x.luma_depth,c==0&&log==2);
                     ++out.coded_blocks;
                 }
+                // With both edges available, DC uses only the first n
+                // references on either side. No ring substitution, reference
+                // smoothing or intermediate prediction raster is required.
+                if(mode==1&&!consume&&!decode_policy.scalar&&(!coded||constant)&&
+                   px&&py&&!ctu.unavailable){
+                    const auto stride=plane.width;
+                    auto* start=plane.samples.data()+std::size_t(py)*stride+px;
+                    auto* above=start-stride;
+                    auto* side=start-1;
+                    unsigned sum=n;
+                    bool complete=true;
+                    for(unsigned i=0;i<n;++i){
+                        complete&=above[i]!=unavailable&&side[i*stride]!=unavailable;
+                        sum+=above[i]+side[i*stride];
+                    }
+                    if(complete){
+                        const int dc=int(sum>>(log+1));
+                        auto clip=[&](int v){
+                            return static_cast<std::uint16_t>(std::clamp(v+offset,0,(1<<x.luma_depth)-1));
+                        };
+                        for(unsigned j=0;j<n;++j){
+                            auto* line=start+j*stride;
+                            if(std::any_of(line,line+n,[](auto v){return v!=unavailable;}))
+                                throw std::runtime_error("HEVC reconstructed sample overlap");
+                            std::fill_n(line,n,clip(dc));
+                        }
+                        if(!c&&n<32){
+                            start[0]=clip((side[0]+above[0]+2*dc+2)/4);
+                            for(unsigned i=1;i<n;++i){
+                                start[i]=clip((above[i]+3*dc+2)/4);
+                                start[i*stride]=clip((side[i*stride]+3*dc+2)/4);
+                            }
+                        }
+                        ++out.blocks;out.samples+=n*n;
+                        continue;
+                    }
+                }
+                std::array<int,64> topStorage,leftStorage;
+                auto top=std::span(topStorage).first(2*n),left=std::span(leftStorage).first(2*n);
+                auto reference=[&](int i,int j){
+                    if(ctu.unavailable){
+                        const int dx=(i*int(scale)-int(ox))>>x.ctb_log2;
+                        const int dy=(j*int(sy)-int(oy))>>x.ctb_log2;
+                        if(ctu.unavailable&(1u<<(4+dy*3+dx)))return -1;
+                    }
+                    return sample_at(plane,i,j);
+                };
+                for(unsigned i=0;i<2*n;++i){
+                    top[i]=reference(int(px+i),int(py)-1);
+                    left[i]=reference(int(px)-1,int(py+i));
+                }
+                int corner=reference(int(px)-1,int(py)-1);
+                auto refs=hevc_prepare_intra_references(log,x.luma_depth,x.chroma==3?0:c,mode,
+                    !c&&p.sps.core.strong_smoothing,bool(p.sps.range_flags&8u),corner,top,left);
+                auto prediction=hevc_intra_predict(log,x.luma_depth,c,mode,refs.corner,refs.top,refs.left);
                 // Preserve the prediction only for an explicit trace consumer.
                 auto pixels=consume?hevc_add_residual(prediction,residual,x.luma_depth):std::move(prediction);
                 if(constant){

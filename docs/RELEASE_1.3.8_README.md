@@ -1,0 +1,167 @@
+# Classic Photo Viewer UI 1.3.8
+
+Native C++23 photo viewer by **matedwq**. [Download 1.3.8 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.3.8) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.3.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage43-1.3.8/docs/STAGE_43.md)
+
+| System and architecture | Download | Integration |
+| --- | --- | --- |
+| Windows 10/11 x64 (AMD64), Intel or AMD | [Setup · Windows-x64-AMD64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.8/ClassicPhotoViewerSetup.exe) | Optional Explorer thumbnails |
+| Windows 11 ARM64 | [Setup · Windows-ARM64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.8/ClassicPhotoViewerSetup-arm64.exe) | Optional Explorer thumbnails |
+| macOS 15+ on Apple silicon (arm64) | [Installer · macOS arm64](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.8/ClassicPhotoViewer-1.3.8-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+
+Choose the installer for your OS architecture. Stable downloads include one installer and one source package for each target. Windows keeps the setup filenames expected by the built-in updater. Explorer thumbnails remain an optional setup component. Existing installations keep their component choices during updates.
+
+The macOS installer places ClassicPhotoViewer.app and its Quick Look extension in /Applications. The package is unsigned. The app has an ad hoc signature without Apple notarization. Gatekeeper may block installation and Finder integration depends on macOS policy. The Windows setup, registry, Explorer, updater and dialog descriptions in the manual apply to Windows.
+
+## Scientific images and textures
+
+Open monolithic XISF 1.0 grayscale and RGB images with inline or attached samples. Attached images can use LZ4, LZ4HC, zlib or Zstandard with optional byte shuffling. Inspect spectral FITS planes, selected tiled FITS cubes, NIfTI RGB and RGBA vectors and complex BGR microscope subblocks. Grayscale JPEG-LS in DICOM retains the stored sample precision for windowing. The viewer is intended for visual reference and has no diagnostic certification.
+
+Texture support includes signed normalized DDS and KTX2 channels, ASTC 3D slices in KTX2 and Basis images with different mip chains. ECW, MrSID and WSQ are unsupported.
+
+## Layered artwork
+
+The viewer can combine supported layers in Photoshop, MediBang Paint (.mdp), Krita, OpenRaster, Paint.NET, GIMP and Aseprite files. A saved merged image or a smaller preview may be the only usable representation of a document. The window title identifies these alternatives. Viewing does not modify the original artwork.
+
+## Camera, image and drawing support
+
+Kodak DC25 K25 files use the sensor samples for display. Their colours are approximate. HEICS and HEIFS use the same decoding rules as HEIC and HEIF sequences. The viewer reads QOIR tiles, the first supported Seattle FilmWorks image and monochrome SFF fax pages. HP-GL and ASCII DXF support basic 2D geometry. Text, hatching, dimensions and 3D models can be absent. Check drawings in their original design software before relying on measurements.
+
+## Photo compatibility and diagnostics
+
+Supported RAW captures can be developed from the sensor. Embedded previews can speed up thumbnail display. DNG support includes Bayer and selected X-Trans patterns, linear RGB, and independently encoded lossless modular JPEG XL tiles. The camera model, resolution and compression mode determine which sensor paths are available. Camera rendering can differ from the manufacturer’s JPEG.
+
+Large sequential JPEG photos can start with an overview. When you zoom in, the viewer uses an index of the original compressed data to recover visible detail at source resolution. This path covers complete single-scan baseline grayscale and three-component JPEG files. Partial files, progressive scans and JPEG XT use the existing display path.
+
+Very large HEIC images with supported flat HEVC grids also start with an overview. Zooming in reads source tiles around the visible area, including the samples needed for colour interpolation. The viewer keeps the overview visible while the detailed region is prepared. This feature displays the SDR image and respects supported rotation and mirroring. It does not add HDR gain-map reconstruction, alpha or arbitrary layer support to large grids.
+
+Open Diagnostic from the File menu. On Windows, choose files or a folder, or drop them into the window. On macOS, open a file and use Diagnostic for the current image. The default report checks the first display image and the native 256-pixel thumbnail independently. Select the all-frames and pages option for a longer pass through the document or one animation cycle.
+
+Reports include coding details, dimensions, timing in microseconds and the process peak working set in KiB. The peak includes earlier work in the process. File names, paths, free-form metadata and file contents are excluded. Use the standalone Windows build target with `--report` or `--report-all` followed by a new output TXT path and input paths.
+
+## Build the self-contained source
+
+Use CMake 3.24 or later. Build from the repository root or the matching platform source archive using a fresh build directory.
+
+### Windows on ARM64
+
+Use Windows 11 ARM64, the Visual Studio v143 C++ ARM64 tools and Windows SDK. The icon, controls and payload generators run during the build.
+
+```powershell
+cmake -S . -B build -T v143 -A ARM64
+cmake --build build --config Release --parallel 2 --target ClassicPhotoViewerSetup ClassicPhotoDiagnostic
+```
+
+The binaries are in `build/Release`. The installer and updater select the ARM64-specific setup asset. The viewer and thumbnail provider retain their standard installed filenames.
+
+### Apple silicon
+
+Use Xcode with C++23 support and the macOS SDK. Build a single-architecture release and sign the nested extension before the outer bundle.
+
+```sh
+cmake -S . -B build -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 4 --target ClassicPhotoViewer
+app=build/ClassicPhotoViewer.app
+ext="$app/Contents/PlugIns/ClassicPhotoThumbnail.appex"
+codesign --force --sign - --entitlements ports/macos-arm64/thumbnail.entitlements "$ext"
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+```
+
+### Windows x64 (AMD64)
+
+Use Visual Studio 2022 C++ tools with Windows SDK.
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -T v143 -A x64
+cmake --build build --config Release --parallel --target ClassicPhotoViewerSetup ClassicPhotoDiagnostic
+```
+
+The setup target builds four components from the same source tree. The additional ClassicPhotoDiagnostic target builds the standalone diagnostic utility for local use.
+
+- `build/Release/ClassicPhotoViewer.exe` — viewer executable.
+- `build/Release/ClassicPhotoThumbnail.dll` — optional native Windows thumbnail
+  provider.
+- `build/Release/ClassicPhotoViewerUninstall.exe` — standalone native remover.
+- `build/Release/ClassicPhotoViewerSetup.exe` — native installer embedding
+  the other three components.
+
+The build renders the landscape icon from C++ geometry into 50 losslessly
+compressed RGBA sizes. The viewer and Setup embed the resulting resource.
+The standalone icon generator is a build tool. Windows loads the requested
+sizes directly, with system scaling for custom sizes outside the set.
+This build targets AMD64 on Windows 10 and 11.
+Building the binaries does not install or register the thumbnail provider.
+
+The [stage 43 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage43-1.3.8) retains the test suites, independent-oracle provenance,
+reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
+
+Original project code is distributed under the included MIT license.
+
+### JPEG XL numerical tables
+
+The native C++ decoder implements JPEG XL in this project. The fixed AFV
+basis and delta palette numbers specified by the format were transcribed
+and reordered with reference to [jxl-oxide](
+https://github.com/tirr-c/jxl-oxide/tree/672a9466247b5591097215ac64ecbe72c7ebc9a6/crates).
+The reference decoder is not built or linked. The following MIT notice
+accompanies those numeric tables.
+
+> Permission is hereby granted, free of charge, to any
+> person obtaining a copy of this software and associated
+> documentation files (the "Software"), to deal in the
+> Software without restriction, including without
+> limitation the rights to use, copy, modify, merge,
+> publish, distribute, sublicense, and/or sell copies of
+> the Software, and to permit persons to whom the Software
+> is furnished to do so, subject to the following
+> conditions:
+>
+> The above copyright notice and this permission notice
+> shall be included in all copies or substantial portions
+> of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+> ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+> TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+> PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+> SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+> CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+> OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+> IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+> DEALINGS IN THE SOFTWARE.
+
+JPEG XL default resampling coefficients
+--------------------------------------
+
+The fixed default upsampling weights in src/jxl_display.cpp follow
+ISO/IEC 18181-1, with numerical values from the JPEG XL Project
+(image_metadata.cc, v0.11.2). The decoding implementation is native to
+this project.
+
+Copyright (c) the JPEG XL Project Authors.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

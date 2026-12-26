@@ -215,7 +215,7 @@ struct Scan {
         }
     }
 };
-void read(B b, Output &o) {
+void read(B b, Output &o, std::span<byte> words={}, U precision=0, U width=0) {
     U w = 0, h = 0, depth = 0, count = 0, restart = 0, hp = 0, seen = 0;
     std::array<int, 5> params{};
     byte ids[4]{};
@@ -241,11 +241,13 @@ void read(B b, Output &o) {
             h = be(s, 1, 2);
             w = be(s, 3, 2);
             count = s[5];
-            check((count == 1 || count == 3 || count == 4) && s.size() == 6 + 3 * count && depth >= 2 && depth <= 16);
+            check(count>=1 && count<=4 && s.size() == 6 + 3 * count && depth >= 2 && depth <= 16);
             for (U i = 0; i < count; ++i) {
                 ids[i] = s[6 + 3 * i];
                 check(s[7 + 3 * i] == 17 && !s[8 + 3 * i]);
             }
+            if(!words.empty())check(count==1&&depth>=precision&&depth<=width*8&&
+                                    (width==1||width==2)&&words.size()==size_t(w)*h*width);
             if (!o.init("JPEG-LS", w, h))
                 return;
 
@@ -265,7 +267,7 @@ void read(B b, Output &o) {
             check((nc == 1 || nc == count) && s.size() == 4 + 2 * nc);
             U mode = s[2 * nc + 2];
             check(mode <= 2 && (mode == 0) == (nc == 1) && s.back() == 0);
-            if (!seen) rows.start(nc == count && count != 4);
+            if (!seen&&words.empty()) rows.start(nc == count && (count&1));
             U channel[4]{};
             Plane p[4];
             for (U i = 0; i < nc; ++i) {
@@ -293,6 +295,16 @@ void read(B b, Output &o) {
                 else
                     for (U i = 0; i < nc; ++i)
                         scan.row(p + i, w, 1);
+                if(!words.empty()){
+                    auto dst=words.data()+size_t(y)*w*width;
+                    for(U x=1;x<=w;++x,dst+=width){
+                        const U v=U(p[0].line[x]);
+                        dst[0]=byte(v);
+                        if(width==2)dst[1]=byte(v>>8);
+                    }
+                    p[0].line.swap(p[0].prev);
+                    continue;
+                }
                 byte *dst = rows.line(y);
                 for (U x = 1; x <= w; ++x, dst += 4) {
                     if (hp) {
@@ -310,12 +322,18 @@ void read(B b, Output &o) {
                         dst[2] = scale(a, mask);
                         dst[1] = scale(g, mask);
                         dst[0] = scale(v, mask);
+                    } else if(count==2){
+                        for(U i=0;i<nc;++i){
+                            auto v=scale(p[i].line[x],scan.maxv);
+                            if(channel[i])dst[3]=v;
+                            else dst[0]=dst[1]=dst[2]=v;
+                        }
                     } else if (count == 1)
                         dst[0] = dst[1] = dst[2] = scale(p[0].line[x], scan.maxv);
                     else
                         for (U i = 0; i < nc; ++i)
                             dst[channel[i] == 3 ? 3 : 2 - channel[i]] = scale(p[i].line[x], scan.maxv);
-                    if (count != 4)
+                    if (count==1||count==3)
                         dst[3] = 255;
                 }
                 rows.finish(y);

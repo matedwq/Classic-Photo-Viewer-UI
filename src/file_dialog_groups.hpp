@@ -29,7 +29,7 @@ inline constexpr wchar_t file_dialog_groups[] =
     L"Scientific and medical images\0*.dcm;*.acr;*.dicom;*.ima;*.nii;*.img;*.nrrd;*.mrc;*.mrcs;*.map;*.czi;*.svs;*.lsm;*.geotiff;*.geotif;*.nii.gz;*.hdr\0"
     L"Netpbm and float maps\0*.pbm;*.pgm;*.pgx;*.ppm;*.pnm;*.pam;*.pfm\0"
     L"Other raster images\0*.qoi;*.ff;*.sgi;*.rgb;*.rgba;*.bw;*.ras;*.sun;*.dib\0"
-    L"FITS images\0*.fits;*.fit;*.fts\0"
+    L"FITS and XISF images\0*.fits;*.fit;*.fts;*.xisf\0"
     L"JPEG XR\0*.jxr;*.wdp;*.hdp\0"
     L"X bitmap and pixmap\0*.xbm;*.xpm\0"
     L"Scalable Vector Graphics\0*.svg;*.svgz;*.wmf;*.wmz;*.emz;*.cgm;*.emf;*.tvg;*.hpgl;*.plt;*.dxf\0"

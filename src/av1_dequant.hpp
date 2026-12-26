@@ -11,6 +11,9 @@ struct Av1DequantParams {
 };
 Av1DequantParams av1_dequant_params(const Av1Sequence&,const Av1Quantization&,
                                    const Av1FirstBlock&,unsigned plane,unsigned tx_size,unsigned tx_type);
+// Internal reconstruction shortcut after checking the TX extent and zero AC.
+std::int32_t av1_dequant_dc(const Av1Sequence&,const Av1Quantization&,const Av1FirstBlock&,
+                             unsigned plane,const Av1SignedCoefficients&);
 // Returns signed dequantized coefficients, in the same capped raster as
 // Av1SignedCoefficients; expansion to the nominal TX belongs to inverse TX.
 std::vector<std::int32_t> av1_dequantize(const Av1Sequence&,const Av1Quantization&,

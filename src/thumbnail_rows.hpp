@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <numeric>
+#include <memory>
 
 namespace cpv {
 // The larger coded-image budget requires validated scanlines without
@@ -27,6 +28,41 @@ class ThumbnailRows {
 #ifdef CPV_ARM64
     std::vector<std::uint8_t> strip;
     std::vector<unsigned> columnScratch;
+#ifdef __APPLE__
+    // Overlap inflate/unfilter with one independent NEON reduction. Only
+    // the producer touches y, dy and strip. Drain before reusing the second
+    // buffer or unwinding the PNG decoder (including CRC and cancel errors).
+    struct Pending {
+        DecodeLanes lane{2};
+        dispatch_group_t group=lane.count()>1?dispatch_group_create():nullptr;
+        std::vector<std::uint8_t> data;
+        ThumbnailRows* owner{};
+        unsigned first{},last{},target{};
+        void join(){
+            if(group)dispatch_group_wait(group,DISPATCH_TIME_FOREVER);
+        }
+        ~Pending(){
+            join();
+            if(group)dispatch_release(group);
+        }
+    };
+    std::unique_ptr<Pending> pending;
+    template<unsigned Step,bool Alpha>
+    void enqueue(unsigned first,unsigned last){
+        auto& job=*pending;
+        job.join();
+        job.data.swap(strip);
+        job.owner=this;job.first=first;job.last=last;job.target=dy;
+        dispatch_group_async_f(job.group,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),
+                               &job,[](void* argument){
+            auto& current=*static_cast<Pending*>(argument);
+            auto& r=*current.owner;
+            // All storage, including the column sums, is preallocated.
+            r.vertical<Step,false,Alpha>(current.data.data(),r.width*Step,current.first,
+                current.last,current.target,r.columnScratch,&r.out.has_alpha);
+        });
+    }
+#endif
 #endif
     // Area <= 2^26, divisor < 2^34. The rounded numerator is below
     // 2^42, so the upward reciprocal can overshoot by at most one
@@ -42,6 +78,9 @@ class ThumbnailRows {
     };
     Divider opaque,weighted;
 public:
+#if defined(CPV_ARM64) && defined(__APPLE__)
+    ~ThumbnailRows(){ pending.reset(); }
+#endif
     ThumbnailRows(unsigned w,unsigned h,unsigned edge,const ThumbnailLimits& limits,
                   ThumbnailCancellation c,bool bottomUp=false,bool plane=false)
         :width(w),height(h),cancel(c),flip(bottomUp),
@@ -83,11 +122,27 @@ public:
             cancel.check();
             if(y>=height||dy>=out.height||line.size()!=stride)
                 throw ThumbnailError(ThumbnailFailure::invalid,"Invalid PNG row");
-            if(strip.empty())strip.resize(capacity*stride);
+            if(strip.empty()){
+                strip.resize(capacity*stride);
+#ifdef __APPLE__
+                if(!decode_policy.serial&&Wide(width)*height>=2097152&&
+                   capacity*stride<=maxStrip/2){
+                    pending=std::make_unique<Pending>();
+                    if(pending->group){
+                        pending->data.resize(strip.size());
+                        columnScratch.resize(width*4);
+                    }
+                }
+#endif
+            }
             const auto first=dy*height/out.height,last=((dy+1)*height-1)/out.height;
             auto* dest=strip.data()+(y-first)*stride;
             std::copy_n(line.data(),stride,dest);
             if(y==last){
+#ifdef __APPLE__
+                if(pending&&pending->group)enqueue<Step,Alpha>(first,last);
+                else
+#endif
                 vertical<Step,false,Alpha>(strip.data(),stride,first,last,dy,columnScratch,&out.has_alpha);
                 ++dy;
                 if(dy<out.height && dy*height/out.height==y)
@@ -321,6 +376,9 @@ public:
     }
 #endif
     ThumbnailBitmap finish(){
+#if defined(CPV_ARM64) && defined(__APPLE__)
+        if(pending)pending->join();
+#endif
         cancel.check();
         if(y!=height||dy!=out.height)throw ThumbnailError(ThumbnailFailure::invalid,"Incomplete thumbnail");
         return std::move(out);

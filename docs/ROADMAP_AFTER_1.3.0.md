@@ -15,7 +15,7 @@
 | 40 | [1.3.5](STAGE_40.md) | Colour management, HDR and high-precision images |
 | 41 | [1.3.6](STAGE_41.md) | Layered artwork and full-resolution compositing |
 | 42 | [1.3.7](STAGE_42.md) | Rare camera, still image and 2D drawing formats |
-| 43 | 1.3.8 | Scientific images, medical images and textures |
+| 43 | [1.3.8](STAGE_43.md) | Scientific images, medical images and textures |
 | 44 | 1.3.9 | Documents, scanned pages and sharp zoom |
 | 45 | 1.4.0 | CPU and memory optimisation, navigation and [optional CPV-3](#benchmark-suite-selection) |
 
@@ -70,6 +70,8 @@ Improve PSD and PSB masks, groups, blend modes, effects and adjustment layers. E
 Investigate EIP, K25, BAY, CAP, OBM, PTX, PXN and RWZ using verified camera samples and format specifications. Check HEICS, HEIFS, FLIF, BPG, SFW, SFF and QOIR, plus EMF, WMF, HPGL and basic 2D DXF. Assess JPEG AI feasibility under the native implementation constraints. Document unresolved formats and missing samples explicitly.
 
 ### 43 · Specialist images
+
+[Implementation, tests, performance and limits](STAGE_43.md) · [Stage branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage43-1.3.8)
 
 Extend FITS and XISF for astrophotography, DICOM, NIfTI, microscopy and JPEG-LS for multidimensional images, and DDS, ASTC, KTX2 and Basis Universal for textures. Investigate ECW, MrSID and WSQ specifications, sample availability and implementation rights before committing to support.
 

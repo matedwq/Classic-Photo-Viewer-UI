@@ -16,6 +16,7 @@ Scene pages(B b){
     Output info{{},{},false,0};
     decode(info);
     U levels=1,faces=1,depth=1;
+    std::vector<std::pair<U,U>> slices;
     auto name=info.info.format;
     if(direct){
         levels=std::max(1u,le(b,28));
@@ -52,9 +53,15 @@ Scene pages(B b){
         auto list=slice(b,le(b,65),23*count);
         for(U i=0;i<count;i++){
             auto entry=list.subspan(size_t(i)*23,23);
+            if(!b[20]&&(entry[4]&1))continue;
+            check(entry[3]<32);
+            slices.emplace_back(le(entry,0,3),entry[3]);
             levels=std::max(levels,1u+entry[3]);
             faces=std::max(faces,1u+le(entry,0,3));
         }
+        std::sort(slices.begin(),slices.end());
+        slices.erase(std::unique(slices.begin(),slices.end()),slices.end());
+        check(!slices.empty()&&slices.front()==std::pair{0u,0u});
     }else if(name=="BLP"){
         levels=blpLevels(b,b[3]=='2'?20:28,b.size());
     }else if(name=="VTF"){
@@ -84,10 +91,16 @@ Scene pages(B b){
             s.pages+=faces*n;
         }
     }
-    s.draw=[decode,levels,faces,depth,total=s.pages](U page,U edge){
+    if(!slices.empty()){
+        s.pages=U(slices.size());
+        if(s.pages!=faces*levels)s.textureLevels=1;
+    }
+    s.draw=[decode,levels,faces,depth,total=s.pages,slices=std::move(slices)](U page,U edge){
         Output out{{},{},true,edge};
         check(page<total);
-        if(page && depth>1) {
+        if(page&&!slices.empty()){
+            out.face=slices[page].first;out.mip=slices[page].second;
+        }else if(page && depth>1) {
             out.mip=0;
             while(page>=faces*dim(depth,out.mip)) {
                 page-=faces*dim(depth,out.mip);
