@@ -56,7 +56,8 @@ HevcIdrSlice parse_hevc_idr_slice(const HevcNal& nal,const HevcSpsCore& sps,cons
         unsigned n0=1+(override_refs?bound(b,14):p.ref_l0_minus1);
         unsigned n1=bi?1+(override_refs?bound(b,14):p.ref_l1_minus1):0;
         if(n0>15||n1>15)fail("HEVC active reference count");
-        if(bi)(void)b.flag(); // mvd_l1_zero_flag
+        h.active0=n0;h.active1=n1;h.temporal_mvp=temporal;
+        if(bi)h.mvd_l1_zero=b.flag();
         h.b_context=bi!=(p.cabac_init&&b.flag());
         if(temporal){
             const bool from0=!bi||b.flag();

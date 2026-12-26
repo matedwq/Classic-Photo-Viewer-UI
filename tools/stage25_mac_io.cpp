@@ -35,6 +35,7 @@ int main(int argc,char** argv) {
                 auto value=cpv::image_crc32(im.pixels);
                 if(j&&digest!=value)return 8;
                 if(j)samples.push_back(elapsed);
+                else std::cout<<"first-ms "<<argv[1]<<" "<<i<<" "<<elapsed<<" "<<value<<std::endl;
                 digest=value;
             }
             std::ranges::sort(samples);

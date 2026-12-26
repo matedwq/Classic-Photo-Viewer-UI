@@ -388,6 +388,19 @@ Image colorDisplay(const JxlInfo& j,const Planes& planes,Bytes icc){
 Image display(Grid& grid,const Frame& f,const JxlInfo& info,const Plane* alpha,const List<float>& strength,float cx,float cb){
     unsigned w=(f.w+7)&~7u,h=(f.h+7)&~7u;
     filter(grid,int(w),int(h),f,strength);
+    if(!f.modular&&f.reference&&f.encoded){
+        // Keep filtered XYB values before output conversion. Re-quantizing
+        // these to modular integers would lose detail in repeated patches.
+        require(info.xyb&&!f.patches&&!f.splines&&!f.noise&&!info.extras,"JPEG XL complex VarDCT reference");
+        Planes planes(3,Plane{f.w,f.h,{}});
+        for(unsigned c=0;c<3;c++){
+            planes[c].allocate();
+            for(unsigned y=0;y<f.h;y++)for(unsigned x=0;x<f.w;x++)
+                planes[c].at(x,y)=std::bit_cast<int>(grid[y*w+x][c]);
+        }
+        f.sources->at(f.slot)={std::move(planes),{},true};
+        return {};
+    }
     for(auto& patch:f.copies){
         const auto& ref=f.sources->at(patch.ref);
         const auto& p=ref.planes;
@@ -396,7 +409,8 @@ Image display(Grid& grid,const Frame& f,const JxlInfo& info,const Plane* alpha,c
         if(!patch.ops[0].mode)continue;
         for(unsigned y=0;y<patch.h;++y)for(unsigned x=0;x<patch.w;++x){
             auto& v=grid[(patch.dy+y)*w+patch.dx+x];auto i=(patch.sy+y)*p[0].w+patch.sx+x;
-            Pixel add={p[1].data.at(i)*ref.dq[0]/128,p[0].data.at(i)*ref.dq[1]/128,
+            Pixel add=ref.nativeXYB?Pixel{std::bit_cast<float>(p[0].data.at(i)),
+                std::bit_cast<float>(p[1].data.at(i)),std::bit_cast<float>(p[2].data.at(i))}:Pixel{p[1].data.at(i)*ref.dq[0]/128,p[0].data.at(i)*ref.dq[1]/128,
                        (i64(p[2].data.at(i))+p[0].data.at(i))*ref.dq[2]/128};
             for(unsigned k=0;k<3;k++)v[k]=patch.ops[0].mode==1?add[k]:v[k]+add[k];
         }

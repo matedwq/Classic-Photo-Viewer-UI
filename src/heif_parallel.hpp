@@ -7,6 +7,9 @@
 #include <exception>
 #include <system_error>
 #include <thread>
+#ifdef __APPLE__
+#include <dispatch/dispatch.h>
+#endif
 
 namespace cpv {
 #ifdef CPV_ARM64
@@ -63,6 +66,13 @@ void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Functi
             next.store(end,std::memory_order_relaxed);
         }
     };
+#ifdef __APPLE__
+    // Use the system worker pool for disjoint image rows. The synchronous
+    // call joins every task before stack-backed input or errors are read.
+    dispatch_apply_f(workers,DISPATCH_APPLY_AUTO,&run,[](void* p,std::size_t i){
+        (*static_cast<decltype(run)*>(p))(unsigned(i));
+    });
+#else
     {
         std::array<std::jthread,limit-1> helpers;
         for(unsigned i=1;i<workers;++i){
@@ -71,6 +81,7 @@ void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Functi
         }
         run(0);
     }
+#endif
     for(const auto& error:errors)if(error)std::rethrow_exception(error);
 }
 }

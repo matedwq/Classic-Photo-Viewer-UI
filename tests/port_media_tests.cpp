@@ -1,5 +1,6 @@
 #include "../ports/macos-arm64/media.hpp"
 #include "benchmark_encode.hpp"
+#include "thumbnail_test_fixtures.hpp"
 #include "benchmark_reference.hpp"
 #include "benchmark_decode.hpp"
 #include <iostream>
@@ -56,6 +57,24 @@ int main()try{
     const auto folder=fs::temp_directory_path()/("cpv-port-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if(!fs::create_directory(folder))return 1;
     struct Guard{fs::path p;~Guard(){std::error_code ec;fs::remove_all(p,ec);}} guard{folder};
+    {
+        auto path=folder/"recent.jpg";
+        auto replace=[&](unsigned w){
+            auto bytes=thumbnail_fixture::jpeg(w,32);
+            bytes.resize(65536);
+            std::ofstream out(path,std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+            if(!out)throw std::runtime_error("Cache test file");
+        };
+        replace(64);
+        auto stamp=fs::last_write_time(path);
+        cpv::mac::Media first(path),again(path);
+        if(!first.sharedStill||again.sharedStill!=first.sharedStill||first.frame().width!=64)return 11;
+        replace(128);
+        fs::last_write_time(path,stamp);
+        cpv::mac::Media changed(path);
+        if(changed.frame().width!=128||first.frame().width!=64||changed.sharedStill==first.sharedStill)return 12;
+    }
     unsigned checks=0;
     for(unsigned i=0;i<cases.size();++i){
         const auto& c=cases[i];

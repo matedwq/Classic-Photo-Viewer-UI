@@ -1,5 +1,6 @@
 #include "jxl_transform.hpp"
 #include <numeric>
+#include <future>
 #include "heif_parallel.hpp"
 namespace cpv {
 namespace {
@@ -352,7 +353,8 @@ void readPatches(Bits& b,Frame& f,const JxlInfo& j){
                     op.channel=uint8_t(a);
                 }
                 if(mode>=3)op.clamp=in.take(9)!=0;
-                if(mode>2)require(f.modular&&!j.xyb&&j.depth==32&&j.exponent==8,
+                if(mode>2)require(f.modular&&!j.xyb&&j.blackIndex>=j.extras&&!j.spots&&
+                                  ((j.depth==32&&j.exponent==8)||(!j.exponent&&j.depth<=16)),
                                   "Unsupported JPEG XL patch blend");
             }
             f.copies.push_back(patch);
@@ -367,7 +369,7 @@ Image Reader::image(Frame& f,Planes* sensor){
     if(f.noise)for(auto& n:f.noiseLut)n=float(b.get(10))/1024;
     std::array<float,3> dq{1.f/32,1.f/4,1.f/2};
     if(!b.get())for(auto& v:dq){v=b.half();require(v>0,"JPEG XL dequant scale");}
-    require(!f.reference||f.modular||(!f.encoded&&info.xyb),"JPEG XL encoded VarDCT reference");
+    require(!f.reference||f.modular||info.xyb,"JPEG XL encoded VarDCT reference");
     if(info.blackIndex<info.extras)require(f.modular&&!f.reference&&!info.xyb,"JPEG XL CMYK frame type");
     if(!f.modular)return vardct(f,info,b,dq);
     require(!f.useLF,"JPEG XL modular LF prediction");
@@ -411,7 +413,11 @@ Image Reader::image(Frame& f,Planes* sensor){
         return display(pixels,f,info,info.alpha?&p[colors+info.alphaIndex]:nullptr,
                        f.epf?List<float>((stride/8)*((f.h+7)/8),f.sigma):List<float>{});
     }
-    const bool floatPatches=!f.copies.empty()&&(info.exponent||info.alphaExponent);
+    const bool blended=std::ranges::any_of(f.copies,[&](const Patch& patch){
+        for(unsigned i=0;i<=info.extras;i++)if(patch.ops[i].mode>2)return true;
+        return false;
+    });
+    const bool floatPatches=!f.copies.empty()&&(info.exponent||info.alphaExponent||blended);
     auto patchSample=[&](int v,unsigned c){
         if(c<colors)return unbounded(v,info.depth,info.exponent);
         return unbounded(v,info.extraDepth[c-colors],info.extraExponent[c-colors]);
@@ -476,7 +482,7 @@ Image Reader::image(Frame& f,Planes* sensor){
     const bool ink=info.blackIndex<info.extras;
     // Signed modular samples may lie outside the display gamut. Retain the
     // original channels when flattening high-depth RGB layers as well.
-    bool deep=!info.animated&&!info.gray&&info.extras==1&&info.depth==info.alpha&&
+    bool deep=!floatPatches&&!info.animated&&!info.gray&&info.extras==1&&info.depth==info.alpha&&
               !info.associated&&!info.alphaExponent&&!info.exponent&&info.depth>8&&info.depth<=16;
     bool saved=deep&&!channelCanvas[f.color.source].empty();
     if(ink||saved||(deep&&!f.last&&!f.reference&&!f.color.mode&&!f.opacity.mode&&
@@ -495,7 +501,7 @@ Image Reader::image(Frame& f,Planes* sensor){
                        f.epf?List<float>((stride/8)*((f.h+7)/8),f.sigma):List<float>{},0,1);
     }
     if(info.alpha&&colors+info.alphaIndex!=p.size()-1)std::swap(p.back(),p[colors+info.alphaIndex]);
-    if(info.transfer!=13||info.primaries!=1||info.gamma||info.exponent||info.alphaExponent||!icc.empty()){
+    if(floatPatches||info.transfer!=13||info.primaries!=1||info.gamma||info.exponent||info.alphaExponent||!icc.empty()){
         auto local=info;local.width=f.w;local.height=f.h;
         if(floatPatches){
             local.depth=32;local.exponent=8;
@@ -700,7 +706,33 @@ Image jxl_thumbnail(std::span<const uint8_t> bytes,unsigned edge,unsigned maxAxi
     }
     throw std::runtime_error("JPEG XL thumbnail frame limit");
 }
-JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster){
+struct JxlPlayback::Stream {
+    std::vector<uint8_t> input;
+    std::unique_ptr<jxl::Reader> reader;
+    std::future<Image> pending; // joined before the reader and input are destroyed
+    explicit Stream(std::span<const uint8_t> bytes):input(bytes.begin(),bytes.end()){}
+    Image next(bool rewind){
+        if(rewind||!reader){
+            reader.reset();
+            reader=std::make_unique<jxl::Reader>(input);
+        }
+        auto& r=*reader;
+        for(unsigned i=0;i<512;++i){
+            auto f=r.frame();
+            auto im=r.image(f);
+            if(f.level||(f.reference&&f.encoded))continue;
+            im=r.compose(f,std::move(im));
+            if(f.reference||(!f.duration&&!f.last))continue;
+            if(f.last)r.finish();
+            return oriented(std::move(im),r.info.orientation);
+        }
+        throw std::runtime_error("JPEG XL presentation limit");
+    }
+};
+JxlPlayback::~JxlPlayback()=default;
+JxlPlayback::JxlPlayback(JxlPlayback&&) noexcept=default;
+JxlPlayback& JxlPlayback::operator=(JxlPlayback&&) noexcept=default;
+JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster,bool progressive){
     jxl::Reader r(bytes);
     const auto& j=r.info;loops_=j.loops;
     jxl::require(j.tps&&j.den,"Invalid JPEG XL timebase");
@@ -708,39 +740,68 @@ JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster){
     for(unsigned frame=0;;++frame){
         jxl::require(frame<512,"JPEG XL animation work limit");
         auto f=r.frame();
-
-        if(!poster||frames_.empty()){
+        const bool visible=!f.reference&&!f.level&&(f.duration||f.last);
+        if(visible){
+            jxl::require(j.animated||f.last,"JPEG XL unexpected intermediate frame");
+            const double ms=std::clamp(1000.*f.duration*j.den/j.tps,10.,3600000.)+remainder;
+            const auto delay=uint32_t(ms+.5);
+            remainder=ms-delay;
+            delays_.push_back(delay);
+        }
+        if(!j.animated||poster||(visible&&f.last&&frame==0)){
+            const auto area=std::uint64_t(j.width)*j.height;
+            refining_=progressive&&!decode_policy.serial&&!poster&&!j.animated&&!frame&&f.last&&
+                !f.modular&&f.passes>1&&j.xyb&&!j.extras&&!f.patches&&!f.noise&&!f.splines&&
+                area>=(1u<<18)&&area<=(8u<<20)&&bytes.size()<=(32u<<20);
+            f.firstPassOnly=refining_;
             auto im=r.image(f);
-            if(f.level||(f.encoded&&f.reference))continue;
-            im=r.compose(f,std::move(im));
-            if(f.reference)continue;
-            if(f.duration||f.last){
-                // Keep distinct adjacent rasters under the reader's existing
-                // canvas budget. Never collapse the per-frame timing entries.
-                auto picture=oriented(std::move(im),j.orientation);
-                if(frames_.empty()||picture.width!=frames_.back().width||
-                   picture.height!=frames_.back().height||picture.pixels!=frames_.back().pixels)
-                    frames_.push_back(std::move(picture));
-                presentation_.push_back(frames_.size()-1);
-                // Carry fractional milliseconds through the timeline so
-                // 24/30/60 fps tracks do not drift by one tick per frame.
-                const double ms=std::clamp(1000.*f.duration*j.den/j.tps,10.,3600000.)+remainder;
-                const auto delay=uint32_t(ms+.5);
-                remainder=ms-delay;
-                delays_.push_back(delay);
+            if(!f.level&&!(f.reference&&f.encoded)){
+                im=r.compose(f,std::move(im));
+                if(visible){
+                    frame_=oriented(std::move(im),j.orientation);
+                    if(poster){if(f.last)r.finish();done_=true;return;}
+                }
             }
         }
         if(f.last)break;
     }
     r.finish();
-    done_=presentation_.size()==1;
+    jxl::require(!delays_.empty(),"Missing JPEG XL display frame");
+    done_=delays_.size()==1&&!refining_;
+    if((j.animated&&!frame_.width)||refining_){
+        jxl::require(bytes.size()<=(256u<<20),"JPEG XL playback input limit");
+        stream_=std::make_unique<Stream>(bytes);
+        if(!refining_)frame_=stream_->next(true);
+        if(done_)stream_.reset();
+        else prepare();
+    }
 }
-bool JxlPlayback::advance()noexcept{
+void JxlPlayback::prepare(){
+    if(decode_policy.serial||delay_ms()>=1000||frame_.pixels.size()>(32u<<20))return;
+    bool rewind=current_+1==count();
+    if(rewind&&!refining_&&loops_&&plays_+1>=loops_)return;
+    auto* state=stream_.get();
+    try{
+        state->pending=std::async(std::launch::async,[state,rewind,policy=decode_policy]{
+            ScopedDecodePolicy scope(policy);
+            return state->next(rewind);
+        });
+    }catch(const std::system_error&){}
+}
+bool JxlPlayback::advance(){
     if(done_)return false;
-    if(current_+1<presentation_.size()){++current_;return true;}
-    ++plays_;
-    if(loops_&&plays_>=loops_){done_=true;return false;}
-    current_=0;return true;
+    const bool rewind=current_+1==count();
+    if(rewind&&!refining_){
+        ++plays_;
+        if(loops_&&plays_>=loops_){done_=true;return false;}
+    }
+    try{
+        frame_=stream_->pending.valid()?stream_->pending.get():stream_->next(rewind);
+        if(refining_){done_=true;refining_=false;stream_.reset();return true;}
+        current_=rewind?0:current_+1;
+        prepare();
+        return true;
+    }catch(...){done_=true;throw;}
 }
 std::vector<uint16_t> jxl_linear16(std::span<const uint8_t> bytes,unsigned w,unsigned h){
     jxl::Reader r(bytes);

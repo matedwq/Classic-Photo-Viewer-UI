@@ -229,7 +229,10 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
     if(!single)hfb.end();
     Grid grid(size_t(bw)*bh*64);
     // Materialize lazy scan and quant tables before workers start.
-    // Blocks cannot cross a group boundary. Extra planes use the serial path.
+    // Blocks and extra channel groups write disjoint rectangles.
+    // Allocate every lazy destination before starting the workers.
+    for(unsigned c=extra.decoded;c<alpha.size();c++)if(alpha[c].data.empty())alpha[c].allocate();
+    const unsigned passes=f.firstPassOnly?1:f.passes;
     std::array<bool,27> seen{};
     for(const auto& block:blocks)if(block.type<27&&!seen[block.type]){
         seen[block.type]=true;
@@ -245,13 +248,13 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
         }
     }
     const Pixel gain=f.ycbcr?Pixel{1,1,1}:Pixel{std::pow(.8f,float(f.xScale)-2),1,std::pow(.8f,float(f.bScale)-2)};
-    heif_parallel_for(0,f.count(),f.count()>=4&&!info.extras?4:1,[&](size_t group){
+    heif_parallel_for(0,f.count(),f.count()>=4?4:1,[&](size_t group){
         unsigned g=unsigned(group);
         std::array<List<float>,3> coeff;
         std::array<Bits,11> parts{};
         List<Stream> inputs;
         unsigned offsets[11]{},counts[11][3][32]{};
-        for(unsigned pass=0;pass<f.passes;++pass){
+        for(unsigned pass=0;pass<passes;++pass){
             auto& b=parts[pass];
             b=single?global:Bits{f.sections.at(2+f.lfCount()+g+pass*f.count())};
             unsigned id=b.get(std::bit_width(presets-1));require(id<presets,"JPEG XL HF preset");
@@ -273,7 +276,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
                 unsigned cls=ctx.ids.at((13*p+shape.order)*ctx.levels*(ctx.quant.size()+1)+block.category);
                 auto& a=coeff[c];a.assign(64*num,0);
                 bool haveAC=false;
-                for(unsigned pass=0;pass<f.passes;++pass){
+                for(unsigned pass=0;pass<passes;++pass){
                     auto& prior=counts[pass];
                     auto& in=inputs[pass];auto offset=offsets[pass];
                     auto& orders=scans[pass];
@@ -317,7 +320,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
                 }
             }
         }
-        for(unsigned pass=0;pass<f.passes;pass++){
+        for(unsigned pass=0;pass<passes;pass++){
             inputs[pass].finish();
             if(info.extras)extra.group(parts[pass],alpha,tree.get(),f,g,false,info.alpha,pass);
             parts[pass].end();

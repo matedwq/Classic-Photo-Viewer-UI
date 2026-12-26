@@ -17,6 +17,7 @@
 #include "thumbnail_admission.hpp"
 #include "thumbnail_decode.hpp"
 #include <filesystem>
+#include <mutex>
 #include <fstream>
 #include <cerrno>
 #include <sys/stat.h>
@@ -160,7 +161,18 @@ struct Media {
     TiffInput raster_input(){return source?source->input():TiffInput{std::span<const std::uint8_t>(tiff)};}
     unsigned page=0,pages=1;
     bool partial=false,preview=false,savedComposite=false;
-    const Image& frame()const{return animation?animation->image():still;}
+    // File opens run on a serial queue which can migrate between threads.
+    // Keep two small immutable surfaces for back/forward. Compressed bytes
+    // are compared outside the lock, including for in-place replacements.
+    struct Recent {
+        fs::path name;
+        float headroom;
+        Bytes input;
+        std::shared_ptr<const Image> surface;
+        size_t size()const{return input.size()+surface->pixels.size();}
+    };
+    std::shared_ptr<const Image> sharedStill;
+    const Image& frame()const{return animation?animation->image():sharedStill?*sharedStill:still;}
     template<class T>void play(T&& a){
         animation=std::make_shared<ViewerPlayback>(std::forward<T>(a));
         if(animation->finished()){still=animation->image();animation.reset();}
@@ -182,7 +194,7 @@ struct Media {
         vector=std::move(prepared);
         page=n;
     }
-    void decode(Bytes data,float edr=0){
+    void decode(Bytes&& data,float edr=0){
         const auto avif=avif_kind(data);
         bool camera=false,base=false;
         if(alternative_raster(data)||(data.size()>=6&&data[0]=='B'&&data[1]=='P'&&
@@ -232,7 +244,7 @@ struct Media {
             if(descriptor.gray)flat=std::move(descriptor);
         }
         else if(has_jxl_signature(data)){
-            JxlPlayback p(data);
+            JxlPlayback p(data,false,true);
             if(p.finished())still=p.release_image();else play(std::move(p));
         }else if(has_apng_control(data)){
             try{play(decode_apng_for_display(data,partial));}
@@ -272,13 +284,14 @@ struct Media {
         if(!frame().width||!frame().height)throw std::runtime_error("No image");
     }
     explicit Media(fs::path file,float edr=0,std::stop_token stop={}):path(std::move(file)){
-        if(fs::is_regular_file(path)&&fs::file_size(path)>(16ull<<20)){
+        {
             auto suffix=path.extension().string();
             for(auto& c:suffix)if(c>='A'&&c<='Z')c+=32;
             bool tif=false;
             for(auto ext:{".tif",".tiff",".btf",".tf8",".bigtiff",".svs",".lsm",".geotiff",".geotif"})
                 if(suffix==ext)tif=true;
-            if(tif||suffix==".bmp"||suffix==".pgm"||suffix==".ppm"||suffix==".pnm"){
+            if((tif||suffix==".bmp"||suffix==".pgm"||suffix==".ppm"||suffix==".pnm")&&
+               fs::is_regular_file(path)&&fs::file_size(path)>(16ull<<20)){
                 source=std::make_unique<FileRaster>(path);
                 source->stop=stop;
                 auto in=source->input();
@@ -311,7 +324,39 @@ struct Media {
         if(stop.stop_requested())throw std::runtime_error("Cancelled");
         auto bytes=read_file(path);
         science::resolve_pair(path,bytes,read_file);
+        if(stop.stop_requested())throw std::runtime_error("Cancelled");
+        static std::mutex guard;
+        static std::array<std::shared_ptr<const Recent>,2> recent;
+        constexpr size_t budget=64u<<20;
+        if(bytes.size()<budget){
+            std::shared_ptr<const Recent> match;
+            {
+                std::lock_guard lock(guard);
+                for(auto& entry:recent)if(entry&&entry->name==path&&entry->headroom==edr){
+                    match=entry;
+                    break;
+                }
+            }
+            if(match&&match->input==bytes){sharedStill=match->surface;return;}
+        }
         decode(std::move(bytes),edr);
+        if(!bytes.empty()&&!partial&&!preview&&!animation&&!book&&!vector&&!flat&&!photoSource&&
+           !savedComposite&&photoType.empty()&&linear.empty()&&directories.empty()&&pages==1&&
+           still.pixels.size()+bytes.size()<=budget&&!stop.stop_requested()){
+            // Never retain mutable timelines, documents or external resources.
+            if(!has_png_signature(bytes)&&!has_webp_signature(bytes)&&!has_jxl_signature(bytes)&&
+               !(bytes.size()>=2&&bytes[0]==255&&bytes[1]==216)&&
+               !(bytes.size()>=12&&bytes[4]=='f'&&bytes[5]=='t'))return;
+            auto item=std::make_shared<Recent>();
+            item->name=path;
+            item->headroom=edr;
+            item->input=std::move(bytes);
+            item->surface=sharedStill=std::make_shared<const Image>(std::move(still));
+            std::lock_guard lock(guard);
+            if(recent[0]&&recent[0]->name!=path)recent[1]=std::move(recent[0]);
+            if(recent[1]&&(recent[1]->name==path||recent[1]->size()+item->size()>budget))recent[1].reset();
+            recent[0]=std::move(item);
+        }
     }
     Media()=default;
 };

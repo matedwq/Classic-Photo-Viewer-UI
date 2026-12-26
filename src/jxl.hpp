@@ -1,5 +1,6 @@
 #pragma once
 #include "bmp.hpp"
+#include <memory>
 namespace cpv {
 struct JxlInfo {
     unsigned width{},height{},depth{8},alpha{},orientation{1};
@@ -20,23 +21,29 @@ struct JxlInfo {
     std::uint64_t work{};
 };
 class JxlPlayback {
-    std::vector<Image> frames_;
-    std::vector<std::size_t> presentation_;
+    struct Stream;
+    std::unique_ptr<Stream> stream_;
+    Image frame_;
+    void prepare();
+    bool refining_{};
     std::vector<std::uint32_t> delays_;
     std::size_t current_{};
     std::uint64_t plays_{};
     unsigned loops_{};
     bool done_{};
 public:
-    explicit JxlPlayback(std::span<const std::uint8_t> bytes,bool poster=false);
-    const Image& image()const noexcept{return frames_[presentation_[current_]];}
-    Image release_image(){return std::move(frames_[presentation_[current_]]);}
+    explicit JxlPlayback(std::span<const std::uint8_t> bytes,bool poster=false,bool progressive=false);
+    JxlPlayback(JxlPlayback&&) noexcept;
+    JxlPlayback& operator=(JxlPlayback&&) noexcept;
+    ~JxlPlayback();
+    const Image& image()const noexcept{return frame_;}
+    Image release_image(){return std::move(frame_);}
     std::size_t index()const noexcept{return current_;}
-    std::size_t count()const noexcept{return presentation_.size();}
+    std::size_t count()const noexcept{return delays_.size();}
     std::uint64_t completed_plays()const noexcept{return plays_;}
     bool finished()const noexcept{return done_;}
-    std::uint32_t delay_ms()const noexcept{return delays_[current_];}
-    bool advance()noexcept;
+    std::uint32_t delay_ms()const noexcept{return refining_?16:delays_[current_];}
+    bool advance();
 };
 bool has_jxl_signature(std::span<const std::uint8_t>) noexcept;
 JxlInfo jxl_info(std::span<const std::uint8_t>);

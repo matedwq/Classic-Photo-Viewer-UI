@@ -170,7 +170,13 @@ Frame prepare(Media& m,bool advancing=false){
             try{f.image=picture(im.width,im.height,std::move(m.linear));f.hdr=true;}
             catch(const std::exception&){m.linear.clear();}
         }
-        if(!f.image)f.image=raster(std::move(m.still));
+        if(m.sharedStill){
+            if(has_transparency(im))f.image=raster(im);
+            else {
+                auto owner=std::make_unique<std::shared_ptr<const Image>>(m.sharedStill);
+                f.image=make_picture(im.width,im.height,std::move(owner),im.pixels.data(),im.pixels.size());
+            }
+        }else if(!f.image)f.image=raster(std::move(m.still));
         m.still={};
     }
     return f;
