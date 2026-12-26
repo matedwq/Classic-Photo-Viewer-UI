@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.6/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.6/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.6/ClassicPhotoViewer-1.3.6-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.7/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.7/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.7/ClassicPhotoViewer-1.3.7-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -39,7 +39,7 @@ Choose the installer for your operating system and processor. On Windows, use De
 
 ## Supported files
 
-The [format registry](src/format_registry.hpp) lists **230 extensions** for opening files and requesting thumbnails. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json` and compressed NIfTI volumes in `.nii.gz`.
+The [format registry](src/format_registry.hpp) lists **239 extensions** for opening files and requesting thumbnails. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json` and compressed NIfTI volumes in `.nii.gz`.
 
 ### What to expect
 
@@ -55,7 +55,7 @@ The [format registry](src/format_registry.hpp) lists **230 extensions** for open
 | JPEG, stereo pairs, camera thumbnails and Insta360 | `.jpg` `.jpeg` `.jpe` `.jfif` `.jif` `.jfi` `.mpo` `.jps` `.thm` `.insp` |
 | PNG, animated PNG and stereo PNG | `.png` `.apng` `.pns` |
 | GIF and WebP | `.gif` `.webp` |
-| HEIF and HEIC | `.heif` `.heic` `.hif` |
+| HEIF and HEIC | `.heif` `.heic` `.hif` `.heics` `.heifs` |
 | AVIF stills and sequences | `.avif` `.avis` `.avifs` |
 | JPEG XL and JPEG XR | `.jxl` `.jxr` `.wdp` `.hdp` |
 | TIFF and BigTIFF | `.tif` `.tiff` `.btf` `.tf8` `.bigtiff` |
@@ -80,7 +80,7 @@ Supported DNG layouts include Bayer and selected Fujifilm X-Trans mosaics, linea
 | Panasonic and Leica | `.rw2` `.raw` `.rwl` |
 | Pentax and Samsung | `.pef` `.srw` |
 | Sigma and Foveon | `.x3f` |
-| Kodak | `.kdc` `.dcr` `.dcs` `.drf` |
+| Kodak | `.kdc` `.k25` `.dcr` `.dcs` `.drf` |
 | Minolta and Epson | `.mrw` `.mdc` `.erf` |
 | Hasselblad and Mamiya | `.3fr` `.fff` `.mef` |
 | Phase One, Leaf and Sinar | `.iiq` `.mos` `.sti` |
@@ -93,6 +93,7 @@ The viewer can combine supported layers and masks at document resolution, includ
 | Format or family | Extensions |
 | --- | --- |
 | SVG and TinyVG | `.svg` `.svgz` `.tvg` |
+| HP-GL plots and 2D DXF drawings | `.hpgl` `.plt` `.dxf` |
 | Windows metafiles and CGM | `.wmf` `.emf` `.wmz` `.emz` `.cgm` |
 | Lottie packages and Telegram stickers | `.lottie` `.tgs` |
 | MNG, JNG, Autodesk Animator and Amiga ANIM | `.mng` `.jng` `.fli` `.flc` `.anim` |
@@ -146,7 +147,8 @@ The viewer reads embedded RGB and grayscale profiles and supports CMYK printer p
 
 | Format or family | Extensions |
 | --- | --- |
-| QOI, farbfeld and MIFF | `.qoi` `.ff` `.miff` |
+| Seattle FilmWorks and Structured Fax File | `.sfw` `.sff` |
+| QOI, QOIR, farbfeld and MIFF | `.qoi` `.qoir` `.ff` `.miff` |
 | Paintbrush and multipage Paintbrush | `.pcx` `.dcx` |
 | Sun raster and SGI | `.ras` `.sun` `.sgi` `.rgb` `.rgba` `.bw` |
 | X bitmap, X pixmap and SIXEL | `.xbm` `.xpm` `.six` `.sixel` |
@@ -156,6 +158,8 @@ The viewer reads embedded RGB and grayscale profiles and supports CMYK printer p
 | Wireless and Nokia bitmaps | `.wbmp` `.wbm` `.otb` |
 | WordPerfect, Dr. Halo, Khoros and XV thumbnails | `.wpg` `.cut` `.viff` `.xv` |
 
+Kodak DC25 K25 files use the sensor samples for display. Their colours are approximate. HEICS and HEIFS use the same decoding rules as HEIC and HEIF sequences. The viewer reads QOIR tiles, the first supported Seattle FilmWorks image and monochrome SFF fax pages. HP-GL and ASCII DXF support basic 2D geometry. Text, hatching, dimensions and 3D models can be absent. Check drawings in their original design software before relying on measurements.
+
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.3.6_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage41-1.3.6/docs/STAGE_41.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.3.7_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage42-1.3.7/docs/STAGE_42.md) · [License](LICENSE)

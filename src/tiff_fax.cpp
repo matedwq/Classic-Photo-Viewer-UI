@@ -284,12 +284,12 @@ void paint(std::span<std::uint8_t> row,unsigned begin,unsigned end,bool blackRun
     while(end-begin>=8){row[begin/8]=255;begin+=8;}
     while(begin<end){row[begin/8]|=std::uint8_t(128u>>(begin%8));++begin;}
 }
-void one(Bits& b,std::span<std::uint8_t> row,unsigned width){
+void one(Bits& b,std::span<std::uint8_t> row,unsigned width,bool sff=false){
     unsigned x=0;bool color=false;
     for(unsigned steps=0;x<width;++steps){
         if(steps>width+1)bad();
         auto n=run(b,color,width-x);
-        if(!n&&steps!=0)bad();
+        if(!n&&steps!=0&&!sff)bad();
         paint(row,x,x+n,color);x+=n;color=!color;
     }
 }
@@ -360,6 +360,15 @@ static bool strip_directory(std::span<const std::uint8_t> data,unsigned w,unsign
         }
     }
     return seen==31;
+}
+// Some SFF writers split a long white run with a zero-length black
+// run. Preserve the strict TIFF rules and the transition cap in both paths.
+void decode_sff_line(std::span<const std::uint8_t> data,unsigned width,std::span<std::uint8_t> row){
+    if(!width||width>8192||data.size()>65535||row.size()!=(width+7u)/8)bad();
+    std::fill(row.begin(),row.end(),0);
+    Bits bits{data,true};
+    one(bits,row,width,true);
+    if(bits.remaining()>=8)bad();
 }
 std::vector<std::uint8_t> decode_tiff_fax(std::span<const std::uint8_t> data,
     unsigned width,unsigned rows,unsigned compression,unsigned options,unsigned fill,bool pdf){

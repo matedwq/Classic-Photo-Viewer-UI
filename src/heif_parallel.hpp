@@ -67,14 +67,15 @@ void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Functi
         }
     };
 #ifdef __APPLE__
-    // Reuse the system worker pool for independent animation frames.
-    // Synchronous completion also keeps borrowed buffers live until join.
-    if(frameBatch||end-first>=64){
+    // Also reuse the pool for short strip, tile and thumbnail batches.
+    // Spawning fresh threads for each stage dominates small jobs. The
+    // lane reservation above bounds concurrency across nested batches.
+    {
         dispatch_apply_f(workers,DISPATCH_APPLY_AUTO,&run,[](void* p,std::size_t i){
             (*static_cast<decltype(run)*>(p))(unsigned(i));
         });
-    }else
-#endif
+    }
+#else
     {
         std::array<std::jthread,limit-1> helpers;
         for(unsigned i=1;i<workers;++i){
@@ -83,6 +84,7 @@ void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Functi
         }
         run(0);
     }
+#endif
     for(const auto& error:errors)if(error)std::rethrow_exception(error);
 }
 }

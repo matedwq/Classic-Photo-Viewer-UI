@@ -190,8 +190,14 @@ private:
             const auto* p=scratch.data()+4*c.first;
             auto a=vld1q_u32(p),b=vld1q_u32(scratch.data()+4*c.last);
             auto interior=vdupq_n_u32(0);
-            for(unsigned x=c.first+1;x<c.last;++x)
+            auto other=vdupq_n_u32(0);
+            unsigned x=c.first+1;
+            for(;x+1<c.last;x+=2){
                 interior=vaddq_u32(interior,vld1q_u32(scratch.data()+4*x));
+                other=vaddq_u32(other,vld1q_u32(scratch.data()+4*x+4));
+            }
+            interior=vaddq_u32(interior,other);
+            if(x<c.last)interior=vaddq_u32(interior,vld1q_u32(scratch.data()+4*x));
             auto finish=[&](uint32x2_t l,uint32x2_t r,uint32x2_t mid){
                 auto pair=vmlal_n_u32(vmull_n_u32(l,c.left),r,c.right);
                 return vmlal_n_u32(pair,mid,out.width);

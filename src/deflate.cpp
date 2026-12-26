@@ -462,6 +462,17 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
         void repeat(unsigned distance,unsigned n){
             // Avoid a second bounds calculation and split loop for the
             // common in-row match. Preserve the original scanline history.
+#ifdef CPV_ARM64
+            // A full vector copy is safe when the entire read is already
+            // history and the extra bytes stay in the current row. Only n
+            // bytes become visible to the checksum and to future matches.
+            if(distance>=16 && n<=16 && end-pos>=16 && !decode_policy.scalar){
+                auto* dst=buffer.data()+pos;
+                vst1q_u8(dst,vld1q_u8(dst-distance));
+                advance(n);
+                return;
+            }
+#endif
             if(distance>=n&&n<=end-pos){
                 std::memcpy(buffer.data()+pos,buffer.data()+pos-distance,n);
                 advance(n);

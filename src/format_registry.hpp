@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,230> registered_formats{{
+inline constexpr std::array<RegisteredFormat,239> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -243,6 +243,15 @@ inline constexpr std::array<RegisteredFormat,230> registered_formats{{
     {L".sun",L"image/x-cmu-raster",L"Sun raster",true},
     {L".iw44",L"image/vnd.djvu",L"IW44 wavelet image",true},
     {L".mdp",L"image/x-mdp",L"MediBang Paint (MDP)",true},
+    {L".k25",L"image/x-kodak-k25",L"Kodak DC25 RAW",true},
+    {L".heics",L"image/heic-sequence",L"HEIC sequence",true},
+    {L".heifs",L"image/heif-sequence",L"HEIF sequence",true},
+    {L".qoir",L"image/qoir",L"QOIR image",true},
+    {L".sfw",L"image/x-sfw",L"Seattle FilmWorks image",true},
+    {L".sff",L"image/x-sff",L"Structured Fax File",true},
+    {L".hpgl",L"application/vnd.hp-hpgl",L"HP-GL plot",true},
+    {L".plt",L"application/vnd.hp-hpgl",L"HP-GL plot",true},
+    {L".dxf",L"image/vnd.dxf",L"DXF drawing",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     constexpr auto bucket=[](std::wstring_view ext){

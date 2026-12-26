@@ -1,0 +1,414 @@
+// A plot is a sequence of coloured strokes in drawing units, Y up. Resolve
+// the extents first. Rasterise at the requested size even for shell previews.
+namespace plot {
+constexpr double pi=3.14159265358979323846;
+struct Point {
+    double x=0,y=0;
+    Point operator+(Point b) const {return {x+b.x,y+b.y};}
+    Point operator-(Point b) const {return {x-b.x,y-b.y};}
+    Point operator*(double s) const {return {x*s,y*s};}
+    Point normal() const {return {-y,x};}
+    double length() const {return std::hypot(x,y);}
+};
+struct Transform {
+    Point origin{},u{1,0},v{0,1};
+    Point operator()(Point p)const {return origin+u*p.x+v*p.y;}
+};
+constexpr U pens[]={0,0,0xcc2020,0x008040,0x163ec8,0x008c9c,0xa4269d,0x444444};
+constexpr U cad[]={0,0xdb2020,0xa88b00,0x009000,0x009caa,0x163ec8,0xbd30b4,0,0x707070,0x888888};
+struct Drawing {
+    struct Stroke {Point a,b;U ink;};
+    std::vector<Stroke> lines;
+    Point low{1e16,1e16},high{-1e16,-1e16};
+    Transform matrix;
+    U ink=0;
+    void line(Point a,Point b) {
+        check(lines.size()<500000);
+        a=matrix(a);b=matrix(b);
+        for (Point p:{a,b}) {
+            check(std::abs(p.x)<1e15 && std::abs(p.y)<1e15);
+            low.x=std::min(low.x,p.x); low.y=std::min(low.y,p.y);
+            high.x=std::max(high.x,p.x); high.y=std::max(high.y,p.y);
+        }
+        lines.push_back({a,b,ink});
+    }
+    Point arc(Point center, Point axis, double start,double sweep,double ratio=1,bool stroke=true) {
+        check(std::abs(sweep)<=200 && std::abs(ratio)<=10000);
+        U segments=std::max(2u,U(std::ceil(std::abs(sweep)*40)));
+        auto at=[&](double t){return center+axis*std::cos(t)+axis.normal()*(ratio*std::sin(t));};
+        Point a=at(start);
+        for (U i=1;i<=segments;++i) {
+            Point b=at(start+sweep*i/segments);
+            if (stroke) line(a,b);
+            a=b;
+        }
+        return a;
+    }
+    void segment(Point a,Point b,double bulge) {
+        if (std::abs(bulge)<1e-7) line(a,b);
+        else {
+            Point c=(a+b)*.5+(b-a).normal()*((1/bulge-bulge)*.25);
+            arc(c,a-c,0,4*std::atan(bulge));
+        }
+    }
+    void rectangle(Point a,Point b) {
+        Point p{a.x,b.y},q{b.x,a.y};
+        line(a,p);line(p,b);line(b,q);line(q,a);
+    }
+    void paint(Output &o,S name)const {
+        double w=high.x-low.x,h=high.y-low.y,span=std::max(w,h);
+        check(!lines.empty() && span>=1e-12);
+        auto side=[&](double d){return 48u+U(std::round(2000*d/span));};
+        if (!o.init(name,side(w),side(h)))return;
+        U edge=o.edge?std::min(2048u,o.edge):2048;
+        auto size=[&](U d){return std::max(1u,(d*edge+1024)/2048);};
+        U width=size(o.info.width),height=size(o.info.height);
+        o.im={width,height,std::vector<byte>(4*width*height,255)};
+        const double scale=2000.0*edge/(2048*span);
+        const double pad=24.0*edge/2048;
+        auto map=[&](Point p){return Point{(p.x-low.x)*scale+pad,(high.y-p.y)*scale+pad};};
+        auto mark=[&](int x,int y,U rgb,double intensity){
+            if(U(x)>=width||U(y)>=height)return;
+            U coverage=U(std::clamp(intensity,0.,1.)*255+.5);
+            auto pixel=o.im.pixels.data()+4*(U(y)*width+U(x));
+            for(U c=0;c<3;++c,rgb>>=8)pixel[c]=byte(((rgb&255)*coverage+pixel[c]*(255-coverage)+127)/255);
+        };
+        std::uint64_t steps=0;
+        for (auto& s:lines) {
+            Point a=map(s.a),b=map(s.b);
+            bool flip=std::abs(a.x-b.x)<std::abs(a.y-b.y);
+            if (flip) {std::swap(a.x,a.y);std::swap(b.x,b.y);}
+            if (a.x>b.x)std::swap(a,b);
+            double slope=b.x==a.x?0:(b.y-a.y)/(b.x-a.x);
+            int first=int(std::round(a.x)),last=int(std::round(b.x));
+            steps+=unsigned(last-first+1);
+            check(steps<=64000000);
+            for (int x=first;x<=last;++x) {
+                double y=a.y+(double(x)-a.x)*slope;
+                int j=int(std::floor(y));
+                if (flip) {mark(j,x,s.ink,1-(y-j));mark(j+1,x,s.ink,y-j);}
+                else {mark(x,j,s.ink,1-(y-j));mark(x,j+1,s.ink,y-j);}
+            }
+        }
+    }
+};
+bool space(char c){return c==' '||c=='\r'||c=='\n'||c=='\t';}
+S trim(S x) {
+    while (!x.empty() && space(x.front())) x.remove_prefix(1);
+    while (!x.empty() && space(x.back())) x.remove_suffix(1);
+    return x;
+}
+double number(S &v) {
+    if (v.starts_with('+'))v.remove_prefix(1);
+    check(!v.empty());
+    double n=0;
+    auto r=cpv::read_number(v.data(),v.data()+v.size(),n);
+    check(r.ec==std::errc{} && std::abs(n)<1e14);
+    v.remove_prefix(size_t(r.ptr-v.data()));
+    return n;
+}
+char upper(char x){return x>='a' && x<='z'?char(x-32):x;}
+bool hpSignature(S b) {
+    b=trim(b);
+    if (b.size()<6)return false;
+    const char op[2]={upper(b[0]),upper(b[1])};
+    S q(op,2);
+    if (!(q=="IN"||q=="SP"||q=="PA"||q=="PU"||q=="PD"||q=="DF"||q=="BP"||q=="OP"||
+          q=="SC"||q=="IP"||b.starts_with("\033.")||b.starts_with(";\nCO")))return false;
+    if (b.find_first_of(";\r\n")==S::npos)return false;
+    // Require an actual pen-up/down token. In particular PDS_VERSION_ID
+    // starts with the same two letters as pen-down.
+    for (size_t i=0;i+2<b.size();++i) {
+        if (i && b[i-1]!=';' && !space(b[i-1]))continue;
+        if (upper(b[i])!='P' || (upper(b[i+1])!='D' && upper(b[i+1])!='U'))continue;
+        char c=b[i+2];
+        if (space(c) || c==';' || c==',' || c=='+' || c=='-' || c=='.' ||
+            (c>='0' && c<='9'))return true;
+        if (upper(c)=='P' && i+3<b.size() && S("ARUD").find(upper(b[i+3]))!=S::npos)return true;
+    }
+    return false;
+}
+void hpgl(S input,Output& out) {
+    Drawing d;
+    Point here{},ip1{},ip2{},factor{1,1},offset{};
+    bool down=false,relative=false;
+    U commands=0;
+    auto map=[&](Point v,bool delta) {
+        Point p{v.x*factor.x,v.y*factor.y};
+        return delta?p+here:p+offset;
+    };
+    auto consume=[&](char end) {
+        auto n=input.find(end);
+        S t=input.substr(0,n);
+        input.remove_prefix(n==S::npos?input.size():n+1);
+        return t;
+    };
+    while (!input.empty()) {
+        check(++commands<1000000);
+        if (space(input[0])||input[0]==';'||!input[0]) {input.remove_prefix(1);continue;}
+        if(input[0]=='\033') {consume(';');continue;}
+        if (input.size()<2)break;
+        const char op[2]={upper(input[0]),upper(input[1])};
+        S k(op,2);
+        input.remove_prefix(2);
+        if (k=="LB") {consume(input.find(char(3))==S::npos?';':char(3));continue;}
+        if (k=="CO") {consume(';');continue;}
+        // A new opcode can terminate a numeric command without a semicolon.
+        auto letter=[](char c){return upper(c)>='A' && upper(c)<='Z';};
+        size_t n=0;
+        while (n<input.size() && input[n]!=';') {
+            if (n+1<input.size() && letter(input[n]) && letter(input[n+1]))break;
+            ++n;
+        }
+        S args=input.substr(0,n);
+        input.remove_prefix(n);
+        if(k=="SC" && !args.empty() && letter(args[0]))continue;
+        bool move=k=="PU"||k=="PD"||k=="PA"||k=="PR";
+        if (k=="IN"||k=="DF") {
+            down=relative=false;factor={1,1};offset={};
+            if(k=="IN"){here={};d.ink=0;}
+            continue;
+        }
+        if (!move && k!="SP"&&k!="CI"&&k!="AA"&&k!="AR"&&k!="EA"&&k!="ER"&&
+            k!="RA"&&k!="RR"&&k!="IP"&&k!="SC"&&k!="BZ"&&k!="BR")continue;
+        if (k=="PU"||k=="PD")down=k=="PD";
+        if (k=="PA"||k=="PR")relative=k=="PR";
+        auto skip=[&] {
+            while(!args.empty() && (space(args[0])||args[0]==','))args.remove_prefix(1);
+            return !args.empty();
+        };
+        if(k=="SP"){
+            if(skip() && args.front()>='0' && args.front()<='9') {
+                double pen=number(args);
+                if (pen>=0 && pen<256)d.ink=pens[U(pen)%8];
+            }
+            continue;
+        }
+        if(k=="SC"){factor={1,1};offset={};}
+        while(skip()) {
+            double x=number(args);
+            if(k=="CI"){d.arc(here,{x*factor.x,0},0,2*pi);break;}
+            if(!skip())break;
+            double y=number(args);
+            if (move) {
+                Point p=map({x,y},relative);
+                if (down)d.line(here,p);
+                here=p;
+            } else if(k=="AA"||k=="AR") {
+                auto center=map({x,y},k=="AR");
+                check(skip());
+                here=d.arc(center,here-center,0,number(args)*pi/180,1,down);
+                break;
+            } else if (k=="IP"||k=="SC") {
+                if(!skip())break;
+                double a=number(args);
+                check(skip());
+                double b=number(args);
+                if(k=="IP"){ip1={x,y};ip2={a,b};}
+                else if(ip1.x!=ip2.x && ip1.y!=ip2.y && x!=y && a!=b) {
+                    factor={(ip2.x-ip1.x)/(y-x),(ip2.y-ip1.y)/(b-a)};
+                    offset={ip1.x-factor.x*x,ip1.y-factor.y*a};
+                }
+                break;
+            } else if(k=="BZ"||k=="BR") {
+                auto next=[&]{check(skip());double v=number(args);check(skip());return map({v,number(args)},k=="BR");};
+                Point a=here,b=map({x,y},k=="BR"),c=next(),e=next();
+                for(int i=1;i<=32;++i){
+                    double t=i/32.,u=1-t;
+                    Point p=a*(u*u*u)+b*(3*u*u*t)+c*(3*u*t*t)+e*(t*t*t);
+                    if(down)d.line(here,p);
+                    here=p;
+                }
+            } else {d.rectangle(here,map({x,y},k[1]=='R'));break;}
+        }
+    }
+    d.paint(out,"HPGL");
+}
+
+struct Pair {unsigned code; S value;};
+using Fields=std::span<const Pair>;
+S line(S &text) {
+    size_t n=text.find_first_of("\r\n");
+    auto v=trim(text.substr(0,n));
+    if (n==S::npos)text={};
+    else {
+        bool cr=text[n]=='\r';
+        text.remove_prefix(n+1);
+        if (cr && text.starts_with('\n'))text.remove_prefix(1);
+    }
+    return v;
+}
+bool dxfSignature(S text) {
+    if (text.starts_with("\xef\xbb\xbf"))text.remove_prefix(3);
+    text=trim(text);
+    if (!text.starts_with('0') && !text.starts_with("999"))return false;
+    while (!text.empty()) {
+        auto code=line(text),value=line(text);
+        if (code!="999") return code=="0" && value=="SECTION";
+    }
+    return false;
+}
+S field(Fields a,U id){
+    for (auto p:a)if (p.code==id)return p.value;
+    return {};
+}
+double value(Fields a,U id,double fallback=0){
+    auto t=field(a,id);
+    if(t.empty())return fallback;
+    double v=number(t);
+    check(t.empty());
+    return v;
+}
+int integer(Fields a,U id) {
+    double n=value(a,id);
+    check(std::abs(n)<=2147483647.);
+    return int(n);
+}
+Point point(Fields a,U id=10){return {value(a,id),value(a,id+10)};}
+struct Vertex {Point p;double bulge;};
+void poly(Drawing &d,const std::vector<Vertex> &v,bool close) {
+    if(v.size()<2)return;
+    for (size_t i=1;i<v.size()+size_t(close);++i)
+        d.segment(v[i-1].p,v[i%v.size()].p,v[i-1].bulge);
+}
+void spline(Drawing& d,Fields a) {
+    auto degree=integer(a,71);
+    if(degree<1 || degree>10)return;
+    std::vector<double> k,weights;
+    std::vector<Point> p;
+    for (auto f:a) {
+        if (f.code==40)k.push_back(number(f.value));
+        if (f.code==41)weights.push_back(number(f.value));
+        if (f.code==10)p.push_back({number(f.value),0});
+        if (f.code==20&&!p.empty())p.back().y=number(f.value);
+    }
+    auto n=unsigned(degree);
+    if(p.size()<=n||k.size()!=p.size()+n+1||!std::is_sorted(k.begin(),k.end()))return;
+    if(weights.empty())weights.resize(p.size(),1);
+    check(weights.size()==p.size());
+    struct H{Point p;double w;};
+    for (U i=n;i<p.size();++i) {
+        if(k[i+1]<=k[i])continue;
+        Point last;
+        for (unsigned j=0;j<=24;++j) {
+            double t=k[i]+(k[i+1]-k[i])*j/24.;
+            H q[11];
+            for (U r=0;r<=n;++r) {
+                auto index=i-n+r;
+                q[r]={p[index]*weights[index],weights[index]};
+            }
+            for(U b=1;b<=n;++b)for(U r=n;r>=b;--r) {
+                auto lo=i-n+r,hi=i+r+1-b;
+                check(k[hi]>k[lo]);
+                double mix=(t-k[lo])/(k[hi]-k[lo]);
+                q[r]={q[r-1].p*(1-mix)+q[r].p*mix,q[r-1].w*(1-mix)+q[r].w*mix};
+            }
+            check(q[n].w>0);
+            auto cur=q[n].p*(1/q[n].w);
+            if(j)d.line(last,cur);
+            last=cur;
+        }
+    }
+}
+struct DXF {
+    struct Block {Point base;std::vector<Fields> items;};
+    std::map<S,Block> blocks;
+    std::map<S,int> layer;
+    Drawing d;
+    size_t work=0;
+    void draw(const Block& block,U depth) {
+        check(depth<16);
+        std::vector<Vertex> vertices;
+        bool closed=false;
+        auto transform=d.matrix;
+        U inherited=d.ink;
+        for(auto a:block.items){
+            work+=a.size();check(work<=4000000);
+            auto kind=a[0].value;
+            if(integer(a,60)==1 || integer(a,67)==1)continue;
+            auto color=integer(a,62);
+            auto i=layer.find(field(a,8));
+            if(i!=layer.end() && i->second<0)continue;
+            if(!color||color==256)color=i==layer.end()?0:i->second;
+            d.ink=color>=1&&color<10?cad[color]:inherited;
+            if(!field(a,420).empty())d.ink=U(integer(a,420))&0xffffff;
+            d.matrix=transform;
+            if (value(a,230)==-1)d.matrix.u=d.matrix.u*(-1);
+            auto origin=point(a);
+            if(kind=="LINE")d.line(origin,point(a,11));
+            else if(kind=="POINT")d.line(origin,origin);
+            else if(kind=="ARC"||kind=="CIRCLE"||kind=="ELLIPSE"){
+                bool ellipse=kind=="ELLIPSE";
+                double start=ellipse?value(a,41):value(a,50)*pi/180;
+                double end=ellipse?value(a,42,2*pi):value(a,51,360)*pi/180;
+                if(end<start)end+=2*pi;
+                d.arc(origin,ellipse?point(a,11):Point{value(a,40),0},start,end-start,ellipse?value(a,40):1.);
+            } else if(kind=="LWPOLYLINE") {
+                std::vector<Vertex> path;
+                for(auto field:a){
+                    if(field.code==10)path.push_back({{number(field.value),0},0});
+                    if(field.code==20&&!path.empty())path.back().p.y=number(field.value);
+                    if(field.code==42&&!path.empty())path.back().bulge=number(field.value);
+                }
+                poly(d,path,(integer(a,70)&1)!=0);
+            } else if(kind=="POLYLINE") {
+                vertices.clear();closed=(integer(a,70)&1)!=0;
+            } else if(kind=="VERTEX")vertices.push_back({origin,value(a,42)});
+            else if(kind=="SEQEND"){poly(d,vertices,closed);vertices.clear();}
+            else if(kind=="SPLINE")spline(d,a);
+            else if(kind=="INSERT") {
+                auto it=blocks.find(field(a,2));
+                if(it==blocks.end())continue;
+                auto old=d.matrix;
+                double angle=value(a,50)*pi/180;
+                Point axis{std::cos(angle),std::sin(angle)};
+                auto x=axis*value(a,41,1),y=axis.normal()*value(a,42,1);
+                Point base=origin-x*it->second.base.x-y*it->second.base.y;
+                d.matrix={old(base),old(base+x)-old(base),old(base+y)-old(base)};
+                draw(it->second,depth+1);
+            } else if(kind=="SOLID" || kind=="TRACE" || kind=="3DFACE") {
+                auto b=point(a,11),c=point(a,12),e=point(a,13);
+                if(kind!="3DFACE")std::swap(c,e);
+                d.line(origin,b);d.line(b,c);d.line(c,e);d.line(e,origin);
+            }
+        }
+        d.matrix=transform;
+        d.ink=inherited;
+    }
+    void read(S data,Output& o){
+        if(data.starts_with("\xef\xbb\xbf"))data.remove_prefix(3);
+        data=trim(data);
+        std::vector<Pair> pairs;
+        while(!data.empty()){
+            auto key=line(data);
+            if(key.empty())continue;
+            U code=0;
+            auto result=std::from_chars(key.data(),key.data()+key.size(),code);
+            check(result.ec==std::errc{} && result.ptr==key.data()+key.size() && code<=1071);
+            auto v=line(data);
+            check(pairs.size()<1200000);
+            if(code!=999)pairs.push_back({code,v});
+            if(!code && v=="EOF")break;
+        }
+        Block main;
+        Block *current=nullptr;
+        S section;
+        for(size_t i=0;i<pairs.size();) {
+            size_t start=i++;
+            while(i<pairs.size() && pairs[i].code)++i;
+            Fields a(pairs.data()+start,i-start);
+            S k=a[0].value;
+            if (k=="SECTION") {section=field(a,2);current=section=="ENTITIES"?&main:nullptr;}
+            else if (k=="ENDSEC"){section={};current=nullptr;}
+            else if (k=="LAYER"&&section=="TABLES")layer[field(a,2)]=integer(a,62);
+            else if (k=="BLOCK" && section=="BLOCKS"){
+                current=&blocks[field(a,2)];
+                current->base=point(a);
+            } else if(k=="ENDBLK")current=nullptr;
+            else if(current)current->items.push_back(a);
+        }
+        draw(main,0);
+        d.paint(o,"DXF");
+    }
+};
+} // namespace plot

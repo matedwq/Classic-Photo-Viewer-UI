@@ -14,7 +14,7 @@ namespace cpv {
 // Count physical cores by efficiency class once, outside inner loops. Give
 // interactive decodes priority on the faster cluster without pinning threads
 // or relying on a particular SoC name. Reserve capacity on low-memory PCs.
-unsigned arm_decode_capacity() noexcept {
+static unsigned detect_capacity() noexcept {
     unsigned cores=std::max(1u,std::thread::hardware_concurrency()),fast=0;
     std::uint64_t ram=0;
 #if defined(_WIN32)
@@ -51,5 +51,9 @@ unsigned arm_decode_capacity() noexcept {
     unsigned capacity=cores;
     if(fast&&fast<cores)capacity=fast+(cores-fast+1)/2;
     return std::clamp(capacity,1u,ram&&ram<=(4ull<<30)?3u:6u);
+}
+unsigned arm_decode_capacity() noexcept {
+    static const unsigned capacity=detect_capacity();
+    return capacity;
 }
 }

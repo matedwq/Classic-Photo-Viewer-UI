@@ -277,10 +277,13 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
     while(pos<total){
         const unsigned id=group_map.empty()?0:group_map[(pos/w>>prefix_bits)*map_width+((pos%w)>>prefix_bits)];
         const auto& group=groups[id];
+        unsigned g=0;
+        bool haveGreen=false;
         if(byteChannels && accelerated){
             auto window=bits.literal_window();
             unsigned used=0,green;
-            if(group.green.short_symbol(window,used,green) && green<256 && used+24<=bits.available()){
+            bool found=group.green.short_symbol(window,used,green);
+            if(found && green<256 && used+24<=bits.available()){
                 unsigned v=unsigned(window>>used);
                 bits.consume(used+24);
 #if defined(__clang__) && defined(__aarch64__)
@@ -296,8 +299,15 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
 #endif
                 continue;
             }
+            // Matches and cache hits use the same green alphabet. Do not
+            // perform a second tree traversal after a successful look-up.
+            if(found && used<=bits.available()){
+                g=green;
+                bits.consume(used);
+                haveGreen=true;
+            }
         }
-        const auto g=group.green.get(bits);
+        if(!haveGreen)g=group.green.get(bits);
         if(g<256){
             std::uint64_t word;
             unsigned used=0,r,b,a;
@@ -318,7 +328,7 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
             const auto count=prefix_value(bits,g-256);
             const auto dist=distance(prefix_value(bits,group.distances.get(bits)),w);
             if(dist>pos||count>total-pos)bad("VP8L backward reference bounds");
-            if(!cache_bits&&count>=4){
+            if(!cache_bits&&(count>=4||dist==1)){
                 // Grow a contiguous run from the already emitted prefix.
                 // Double the usable source each time without overlapping.
                 auto dst=out.pixels.data()+4*pos;
