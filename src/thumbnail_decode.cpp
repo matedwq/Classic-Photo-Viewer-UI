@@ -918,7 +918,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             image=decode_camera_preview(bytes,edge);
         }
         if(image.pixels.empty() && format.empty() && !canon &&
-           (d.compression==9||U(d.width)*d.height>limits.source_pixels||(d.bayer&&d.depth==8)) &&
+           (d.compression==9||d.compression==52546||U(d.width)*d.height>limits.source_pixels||(d.bayer&&d.depth==8)) &&
            std::max(d.crop_width,d.crop_height)>=2*edge && (d.reduced_dng||U(d.width)*d.height*d.channels<=(d.bayer&&d.depth==10?40ULL:32ULL)*1024*1024)){
             cancellation.check();
             work(info.admitted_work_pixels,d.work_pixels*d.channels,limits);

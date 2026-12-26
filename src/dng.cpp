@@ -286,15 +286,27 @@ void sensor(const Ifd& d,raw::Sensor& s){
     }
     if(s.bayer){
         const auto& size=d.field(33421,2);
-        require(size.number()==2&&size.number(1)==2&&d.one(50711,1)==1);
-        const auto& pattern=d.field(33422,4);
+        const unsigned side=size.number();
+        require((side==2||side==6)&&size.number(1)==side&&d.one(50711,1)==1);
+        const auto& pattern=d.field(33422,side*side);
         unsigned counts[3]{};
-        for(unsigned i=0;i<4;++i){
+        for(unsigned i=0;i<side*side;++i){
             auto a=pattern.number(i);require(a<3);
             if(d.has(50710))a=d.field(50710,3).number(a);
-            require(a<3);s.pattern[i]=a;++counts[a];
+            require(a<3);++counts[a];
+            if(side==6)s.mosaic6[i]=a;else s.pattern[i]=a;
         }
-        require(counts[0]==1&&counts[2]==1&&((s.pattern[0]==1&&s.pattern[3]==1)||
+        if(side==6){
+            // CFAPattern is relative to ActiveArea. Accept translated X-Trans
+            // phases only. Bayer-only repair and gain opcodes assume a 2x2 grid.
+            constexpr char xtrans[]="110112112110201021112110110112021201";
+            for(unsigned y=0;y<6&&!s.xtrans;++y)for(unsigned x=0;x<6&&!s.xtrans;++x){
+                unsigned i=0;
+                while(i<36&&s.mosaic6[i]==unsigned(xtrans[((y+i/6)%6)*6+(x+i%6)%6]-'0'))++i;
+                s.xtrans=i==36;
+            }
+            require(s.xtrans,"Unsupported 6x6 CFA");
+        }else require(counts[0]==1&&counts[2]==1&&((s.pattern[0]==1&&s.pattern[3]==1)||
             (s.pattern[1]==1&&s.pattern[2]==1)),"Unsupported CFA");
     }
     s.right=s.width;s.bottom=s.height;
@@ -338,6 +350,8 @@ void sensor(const Ifd& d,raw::Sensor& s){
         require(s.white[c]>0&&s.white[c]<=65535);
     }
     for(unsigned t:{51008,51009,51022})opcodes(d,t,s);
+    if(s.xtrans)require(aw>=6&&ah>=6&&!s.fix_constant&&s.bad_sites.empty()&&!s.has_gains&&
+                        std::ranges::all_of(s.curves,[](auto& c){return c.empty();})&&!s.warp&&!s.rgb_gain.width,"X-Trans DNG opcodes");
 }
 bool extendedFrame(B data){
     if(data.size()<4||data[0]!=255||data[1]!=216)return false;
@@ -692,7 +706,7 @@ struct Layout {
         sensor(raw,s);camera(main,s.camera);
         s.directional=s.bayer&&s.camera.matrix&&s.depth>=12;
         if(!shift[0].empty()){
-            require(U(s.width)*s.height<=40*Mi && s.linear.empty() && s.delta_h.empty()&&s.delta_v.empty()&&
+            require(!s.xtrans&&U(s.width)*s.height<=40*Mi && s.linear.empty() && s.delta_h.empty()&&s.delta_v.empty()&&
                     !s.has_gains&&!s.rgb_gain.width&&!s.warp&&!s.fix_constant&&s.bad_sites.empty()&&
                     !raw.has(51008)&&!raw.has(51009)&&!raw.has(51022));
         }
@@ -710,8 +724,9 @@ struct Layout {
             break;
         }
         case 52546:
-            require(s.channels==3&&s.depth==16&&U(s.width)*s.height<=16*Mi&&
-                    !raw.has(324)&&raw.one(278,s.height)==s.height);
+            // Each strip or tile has a complete, independent codestream.
+            // Validate the segment and padded image budgets after reading the grid.
+            require(predictor==1);
             break;
         case 34892:require(s.channels==3&&s.depth==8);break;
         default:require(false,"Unsupported DNG compression");
@@ -731,7 +746,10 @@ struct Layout {
             s.curves[1].empty()&&s.curves[2].empty()&&!s.warp&&!s.has_gains&&!s.rgb_gain.width&&
             std::all_of(s.black.begin(),s.black.end(),[](double x){return x==0;});
         info.work_pixels=tiled?U(nx)*ny*tw*th:U(s.width)*s.height;
-        require(info.work_pixels*s.channels<=(singleRgb?150:128)*Mi);
+        if(info.compression==52546){
+            require(U(tw)*th<=16*Mi&&U(nx)*ny<=4096&&info.work_pixels*s.channels<=150*Mi,
+                    "DNG JPEG XL tile budget");
+        }else require(info.work_pixels*s.channels<=(singleRgb?150:128)*Mi);
         raw.field(tiled?324:273,nx*ny);raw.field(tiled?325:279,nx*ny);
         U total=0;
         for(unsigned i=0;i<nx*ny;++i)total+=block(i).size();
@@ -750,6 +768,9 @@ struct Layout {
         std::vector<std::uint16_t> jpeg;
         Image lossy;
         switch(info.compression){
+        case 52546:
+            jpeg=jxl_sensor(bytes,tw,rows,s.channels,s.depth);
+            break;
         case 7:{
             unsigned precision=s.depth,w=stride,h=rows;
             if(s.bayer&&bytes.size()>=13&&bytes[2]==255&&bytes[3]==195){
@@ -842,8 +863,8 @@ static raw::Sensor unpackLayout(Layout& layout){
                 frames[i]=raw::lossless_jpeg(layout.shift[i],s.width,s.height,s.depth);
         });
         raw::combine_pentax(s,frames);
-    }else if(layout.info.compression==52546){
-        s.samples=jxl_linear16(layout.block(0),s.width,s.height);
+    }else if(layout.info.compression==52546&&layout.tw==s.width&&layout.th==s.height){
+        s.samples=jxl_sensor(layout.block(0),s.width,s.height,s.channels,s.depth);
     }else if(layout.info.compression==9){
         vc5::unpack(s,layout.block(0));
     }else if(!layout.tiled&&layout.ny==1&&s.channels==3&&layout.info.compression==7&&
@@ -855,7 +876,7 @@ static raw::Sensor unpackLayout(Layout& layout){
         // and writes a disjoint rectangle. Bound temporary storage per worker.
         const auto n=layout.nx*layout.ny;
         const U words=U(layout.tw)*layout.th*s.channels;
-        if(n>=2&&words<=2*Mi&&(layout.info.compression==7||layout.info.compression==8||
+        if(n>=2&&words<=2*Mi&&(layout.info.compression==52546||layout.info.compression==7||layout.info.compression==8||
                               layout.info.compression==32946||layout.info.compression==1)){
             raw::rows(n,unsigned(words),[&](unsigned first,unsigned last){
                 for(unsigned i=first;i<last;++i)layout.read(i);

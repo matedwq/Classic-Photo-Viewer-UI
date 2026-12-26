@@ -2,6 +2,7 @@
 #include "av1_color.hpp"
 #include <algorithm>
 #include <cmath>
+#include "plane_range.hpp"
 #include "heif_parallel.hpp"
 #include <stdexcept>
 namespace cpv {
@@ -48,7 +49,7 @@ Image av1_to_bgra(const Av1NativeRaster& r,bool display,unsigned edge,unsigned w
         }
         const unsigned sx=p?s.sx:0,sy=p?s.sy:0;
         if(a.width!=((w+sx)>>sx)||a.height!=((h+sy)>>sy)||a.samples.size()!=std::size_t(a.width)*a.height||
-           std::any_of(a.samples.begin(),a.samples.end(),[&](auto v){return v>max;}))
+           plane_exceeds(a.samples,max))
             throw std::runtime_error("AV1 color plane geometry/sample");
     }
     const bool rgb=s.matrix==0&&!s.mono;

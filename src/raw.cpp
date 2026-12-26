@@ -464,9 +464,10 @@ Image render_bayer_thumbnail(const Sensor& s,unsigned edge){
 // calibrated samples over output cells, normalizing each CFA channel before
 // applying the camera transform. Use crop coordinates for odd CFA phases.
 Image render_dng_thumbnail(const Sensor& s,unsigned edge){
-    verify(s.w && s.h && edge && !s.xtrans && !s.super_ccd);
-    const unsigned step=std::max(1u,std::max(s.w,s.h)/edge);
+    verify(s.w && s.h && edge && !s.super_ccd);
+    const unsigned step=std::max(s.xtrans?6u:1u,std::max(s.w,s.h)/edge);
     const unsigned w=std::max(1u,s.w/step),h=std::max(1u,s.h/step);
+    if(s.xtrans&&(s.w/w<6||s.h/h<6))return render(s);
     verify(!s.bayer || (s.w/w>=2 && s.h/h>=2));
     const bool mono=!s.bayer && s.channels==1;
     const auto transform=mono?identity:display(s.camera);
@@ -487,7 +488,7 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge){
     // Parallelize by sensor work, even for a small requested thumbnail.
     rows(h,unsigned(std::uint64_t(s.w)*s.h/h),[&](unsigned begin,unsigned end){
         Lines samples(s);
-        const bool plain=s.bayer && !s.has_gains && s.black.size()==1 &&
+        const bool plain=s.bayer && !s.xtrans && !s.has_gains && s.black.size()==1 &&
             s.delta_h.empty() && s.delta_v.empty() && s.curves[0].empty();
         if(plain)verify(s.white[0]>s.black[0]);
         for(unsigned j=begin;j<end;++j){
@@ -517,7 +518,8 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge){
                 }else for(unsigned y=y0;y<y1;++y)for(unsigned x=x0;x<x1;++x){
                     const auto phase=2*((y-s.top)&1)+((x-s.left)&1);
                     for(unsigned c=0;c<s.channels;++c){
-                        const unsigned k=s.bayer?s.pattern[phase]:c;
+                        const unsigned k=s.xtrans?s.mosaic6[6*((y-s.top)%6)+(x-s.left)%6]:
+                            s.bayer?s.pattern[phase]:c;
                         sum[k]+=samples.level(x,y,c);
                         ++count[k];
                     }
@@ -578,6 +580,9 @@ Image render_rggb_thumbnail(const Sensor& s){
 // aligned. Only the rendering matrix changes, never the unpacked samples.
 static Matrix sensor_display(const Sensor& s){
     const bool sony=s.emerald_gain!=1;
+    // RGBE has four phase offsets. Stacked sensors may report a single
+    // common black level instead of repeating it once per channel.
+    verify(sony?s.black.size()==4:(s.black.size()==1||s.black.size()==3));
     const unsigned step=std::max(2u,(std::max(s.w,s.h)/256u)&~1u);
     std::array<std::vector<unsigned>,3> levels;
     for(unsigned y=s.y;y+1<s.y+s.h;y+=step){
@@ -601,7 +606,7 @@ static Matrix sensor_display(const Sensor& s){
         verify(!data.empty());
         auto high=data.begin()+data.size()*98/100;
         std::nth_element(data.begin(),high,data.end());
-        double black=s.black[sony?rgbSites[c]:c];
+        const double black=s.black[s.black.size()==1?0:(sony?rgbSites[c]:c)];
         double scale=std::clamp((sony?.90:.72)*(s.white[c]-black)/std::max(1.,*high-black),.25,sony?2.4:24.);
         for(unsigned j=0;j<3;++j)result[j*3+c]*=scale;
     }

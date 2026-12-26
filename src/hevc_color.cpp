@@ -1,3 +1,4 @@
+#include "plane_range.hpp"
 #include "yuv_pairs.hpp"
 #include "hevc_color.hpp"
 #include "heif_parallel.hpp"
@@ -152,7 +153,7 @@ static Image convert_picture(const HevcVisiblePicture& p,const HevcColorConfig& 
         }
         if(q.width!=(w+s-1)/s||q.height!=(c&&p.chroma==1?(h+1)/2:h)||
            q.samples.size()!=std::size_t(q.width)*q.height||
-           std::any_of(q.samples.begin(),q.samples.end(),[&](auto v){return v>max;}))
+           plane_exceeds(q.samples,max))
             fail("HEVC BGRA plane");
     }
     const auto k=coefficients(d,cfg);

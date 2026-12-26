@@ -85,8 +85,10 @@ void Av1TileReconstruction::write(const Av1LeafPrefix& l,const Av1ResidualUnit& 
         for(unsigned j=0;j<h;j+=4)for(unsigned i=0;i<w;i+=4)
             if(a.ready[std::size_t((y+j)/4)*(a.w/4)+(x+i)/4])
                 throw std::runtime_error("AV1 reconstruction overlapping TX");
-        std::array<std::uint16_t,4096> prediction{};
+        // Clear only the active rectangle, including the nominal edge padding.
+        std::array<std::uint16_t,4096> prediction;
         auto dst=std::span(prediction).first(w*h);
+        std::fill(dst.begin(),dst.end(),0);
         if(l.reference){
             av1_predict_reference(s_,f_,l,t,dst);
             if(l.blend_mode>=0)av1_blend_reference(plane(t.plane),s_,l,t,dst);
@@ -106,7 +108,8 @@ void Av1TileReconstruction::write(const Av1LeafPrefix& l,const Av1ResidualUnit& 
         }
         if(c.eob){
             const auto dq=av1_dequantize(s_,q_,l.block,t.plane,c);
-            std::array<std::int32_t,4096> residual{};
+            // All inverse transforms overwrite the full destination span.
+            std::array<std::int32_t,4096> residual;
             auto r=std::span(residual).first(w*h);
             const unsigned side=std::max(w,h);
             if(side==4){const auto a=av1_inverse_transform4(s_.depth,t.size,c.tx_type,l.block.lossless!=0,dq);std::copy(a.begin(),a.end(),r.begin());}

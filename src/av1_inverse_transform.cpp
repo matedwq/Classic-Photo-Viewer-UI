@@ -1,4 +1,5 @@
 #include "av1_inverse_transform.hpp"
+#include "decode_policy.hpp"
 #include <algorithm>
 #include <stdexcept>
 namespace cpv {
@@ -15,6 +16,22 @@ constexpr std::int64_t rnd(std::int64_t x,unsigned n){
 constexpr std::int64_t clamp_bits(std::int64_t x,unsigned n){
     const auto l=std::int64_t{1}<<(n-1);
     return std::clamp(x,-l,l-1);
+}
+// DCT_DCT with only a DC term has identical output at every position.
+// Preserve both rotations, rectangular scaling, the row shift and each
+// clipping point. The scalar policy retains the full transform as an oracle.
+// Call only after validating coefficient precision and both spans.
+bool dc_block(unsigned depth,bool rect2,unsigned shift,std::span<const std::int32_t> c,
+              std::span<std::int32_t> dst){
+    if(decode_policy.scalar||std::any_of(c.begin()+1,c.end(),[](auto x){return x!=0;}))return false;
+    const unsigned cb=std::max(16u,depth+6);
+    std::int64_t term=c.front();
+    if(rect2)term=rnd(term*2896,12);
+    term=clamp_bits(rnd(term*2896,12),depth+8);
+    term=clamp_bits(shift?rnd(term,shift):term,cb);
+    term=clamp_bits(rnd(term*2896,12),cb);
+    std::fill(dst.begin(),dst.end(),static_cast<std::int32_t>(rnd(term,4)));
+    return true;
 }
 // AV1 specification 7.13: staged integer rotations, not a floating DCT.
 Vec apply(Vec v,Axis a,unsigned bits,unsigned shift){
@@ -301,6 +318,8 @@ std::array<std::int32_t,16> av1_inverse_transform4(
         throw std::runtime_error("AV1 inverse 4x4 parameters");
     const auto lim=std::int64_t{1}<<(depth+7);
     for(auto x:c)if(x< -lim||x>=lim)throw std::runtime_error("AV1 inverse coefficient range");
+    std::array<std::int32_t,16> dc;
+    if(!type&&!lossless&&dc_block(depth,false,0,c,dc))return dc;
     const auto row_bits=depth+8,col_bits=std::max(depth+6,16u);
     std::array<Vec,4> rows{};
     for(unsigned y=0;y<4;++y){
@@ -329,6 +348,7 @@ void av1_inverse_transform8(unsigned depth,unsigned size,unsigned type,
     for(auto x:c)if(x< -lim||x>=lim)throw std::runtime_error("AV1 inverse coefficient range");
     const auto rb=depth+8,cb=std::max(depth+6,16u);
     const bool rect=w!=h;
+    if(!type&&dc_block(depth,rect,rect?0:1,c,out))return;
     std::array<Vec8,8> rows{};
     for(unsigned y=0;y<h;++y){
         Vec8 v{};
@@ -362,6 +382,7 @@ void av1_inverse_transform16(unsigned depth,unsigned size,unsigned type,
     const auto rb=depth+8,cb=std::max(depth+6,16u);
     const bool rect2=w==2*h||h==2*w;
     const unsigned shift=size==2?2:1;
+    if(!type&&dc_block(depth,rect2,shift,c,out))return;
     std::array<Vec16,16> rows{};
     for(unsigned y=0;y<h;++y){
         Vec16 v{};
@@ -395,6 +416,7 @@ void av1_inverse_transform32(unsigned depth,unsigned size,unsigned type,
     const auto rb=depth+8,cb=std::max(depth+6,16u);
     const bool rect2=w==2*h||h==2*w;
     const unsigned shift=rect2?1:2;
+    if(!type&&dc_block(depth,rect2,shift,c,out))return;
     std::array<Vec32,32> rows{};
     const auto axis=type==0?D:I;
     for(unsigned y=0;y<h;++y){
@@ -430,6 +452,7 @@ void av1_inverse_transform64(unsigned depth,unsigned size,unsigned type,
     const auto rb=depth+8,cb=std::max(depth+6,16u);
     const bool rect2=w==2*h||h==2*w;
     const unsigned shift=rect2?1:2;
+    if(!type&&dc_block(depth,rect2,shift,c,out))return;
     // Only the first ch rows contain frequency data; the other rows
     // are identically zero before the vertical transform.
     std::array<Vec64,32> rows{};

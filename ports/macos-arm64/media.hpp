@@ -302,12 +302,18 @@ struct Media {
             bool tif=false;
             for(auto ext:{".tif",".tiff",".btf",".tf8",".bigtiff",".svs",".lsm",".geotiff",".geotif"})
                 if(suffix==ext)tif=true;
-            if((tif||suffix==".bmp"||suffix==".pgm"||suffix==".ppm"||suffix==".pnm")&&
+            if((tif||suffix.empty()||suffix==".bmp"||suffix==".pgm"||suffix==".ppm"||suffix==".pnm")&&
                fs::is_regular_file(path)&&fs::file_size(path)>(16ull<<20)){
                 source=std::make_unique<FileRaster>(path);
                 source->stop=stop;
                 auto in=source->input();
-                if(auto f=flat_probe(in);f&&(f->large()||in.length>(256ull<<20))){
+                // Stream ordinary 24-bit BMPs directly into the final surface.
+                // This also handles extensionless camera exports. Do not change
+                // the overview threshold or bypass other formats' decoders.
+                auto f=flat_probe(in);
+                const bool bgr=f&&f->step==3&&!f->rgb&&f->first==54&&
+                    f->first+f->stride*f->height==in.length&&!f->needs_overview();
+                if(f&&(bgr||(!suffix.empty()&&(f->large()||in.length>(256ull<<20))))){
                     still=flat_region(in,*f,f->initial(),stop);
                     source->verify();
                     if(f->needs_overview()){flat=f;preview=true;}

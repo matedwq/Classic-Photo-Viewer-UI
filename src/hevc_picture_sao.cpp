@@ -1,3 +1,4 @@
+#include "plane_range.hpp"
 #include "hevc_picture_sao.hpp"
 #include <algorithm>
 #include <cstdlib>
@@ -74,7 +75,7 @@ HevcPictureSaoStats hevc_sao_picture(HevcReconstruction& image,unsigned log,
         const auto& p=image.planes[c];unsigned s=c&&image.chroma!=3?2:1;
         if(c>=comps){if(p.width||p.height||!p.samples.empty())fail("HEVC picture SAO unexpected plane");continue;}
         if(p.width!=w/s||p.height!=h/(c&&image.chroma==1?2:1)||p.samples.size()!=std::size_t(p.width)*p.height||
-           std::any_of(p.samples.begin(),p.samples.end(),[&](auto v){return v>max;}))
+           plane_exceeds(p.samples,max))
             fail("HEVC picture SAO plane");
     }
     HevcPictureSaoStats stats;
