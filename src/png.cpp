@@ -379,6 +379,15 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             for(std::size_t x=0;x<row;++x)current[x]=std::uint8_t(bytes[x+1]+prev[x]);
         }else if(f==1){
 #ifdef CPV_PIXEL_OPS
+#ifdef CPV_ARM64
+            if(!edge&&!native&&!interlace&&!wide&&!transparent&&depth==8&&
+               (color==2||color==6)&&pixel_ops::features().neon){
+                auto dst=sink?line.data():image.pixels.data()+4*w*y;
+                pixel_ops::png_sub_bgra(bytes.data()+1,current.data(),dst,row,unsigned(filterBpp));
+                if(sink)(*sink)(line);
+                ++y;prev.swap(current);return;
+            }else
+#endif
             pixel_ops::sub_filter(bytes.data()+1,current.data(),row,unsigned(filterBpp));
 #else
             std::copy_n(bytes.data()+1,filterBpp,current.data());

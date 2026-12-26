@@ -41,7 +41,7 @@ public:
 };
 // Independent tiles or strips only. The caller participates and all helpers
 // finish before an exception escapes or the borrowed input can be released.
-template<class Function>
+template<bool frameBatch=false,class Function>
 void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Function task){
     constexpr unsigned limit=6;
     if(first>=end)return;
@@ -67,9 +67,9 @@ void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Functi
         }
     };
 #ifdef __APPLE__
-    // Many small row jobs amortize pool scheduling. For short runs of
-    // expensive frames keep the calling thread and dedicated helpers.
-    if(end-first>=64){
+    // Reuse the system worker pool for independent animation frames.
+    // Synchronous completion also keeps borrowed buffers live until join.
+    if(frameBatch||end-first>=64){
         dispatch_apply_f(workers,DISPATCH_APPLY_AUTO,&run,[](void* p,std::size_t i){
             (*static_cast<decltype(run)*>(p))(unsigned(i));
         });

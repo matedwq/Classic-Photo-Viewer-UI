@@ -437,12 +437,26 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             advance(1);
         }
         void repeat(unsigned distance,unsigned n){
+            // Avoid a second bounds calculation and split loop for the
+            // common in-row match. Preserve the original scanline history.
+            if(distance>=n&&n<=end-pos){
+                std::memcpy(buffer.data()+pos,buffer.data()+pos-distance,n);
+                advance(n);
+                return;
+            }
             while(n){
                 const auto amount=std::min<std::size_t>(n,end-pos);
                 auto* dst=buffer.data()+pos;
                 if(distance>=amount)std::memcpy(dst,dst-distance,amount);
                 else if(distance==1)std::memset(dst,dst[-1],amount);
-                else if(distance==4){
+                else if(distance==3&&amount>=12){
+                    // Repeat an RGB triple without a chain of tiny copies.
+                    std::array<std::uint8_t,12> pattern;
+                    for(unsigned i=0;i<12;i+=3)std::memcpy(pattern.data()+i,dst-3,3);
+                    std::size_t j=0;
+                    for(;j+12<=amount;j+=12)std::memcpy(dst+j,pattern.data(),12);
+                    if(j<amount)std::memcpy(dst+j,pattern.data(),amount-j);
+                }else if(distance==4){
                     std::uint32_t pattern;
                     std::memcpy(&pattern,dst-4,4);
                     std::size_t j=0;

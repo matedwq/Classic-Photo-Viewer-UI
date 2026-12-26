@@ -7,6 +7,8 @@ namespace cpv {
 class ApngPlayback {
 public:
     explicit ApngPlayback(Apng animation);
+    // Only full retained replacements survive an advance unchanged.
+    bool immutable_frame() const noexcept{return !canvas_;}
     const Image& image() const noexcept{return canvas_?canvas_->image():animation_.frames[index_].image;}
     std::size_t index() const noexcept{return index_;}
     std::uint64_t completed_plays() const noexcept{return completed_;}

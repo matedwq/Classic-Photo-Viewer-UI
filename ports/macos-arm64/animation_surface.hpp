@@ -1,6 +1,7 @@
 #pragma once
 #include "cocoa.hpp"
 #include "viewer_playback.hpp"
+#include "gif_palette.hpp"
 #include "pixel_ops.hpp"
 #include <cstring>
 
@@ -10,7 +11,7 @@ inline Picture animation_surface(const std::shared_ptr<ViewerPlayback>& playback
     const auto* gif=playback->gif();
     // Only a retained, immutable opaque frame can outlive the next advance
     // without a copy. Keep the owner alive until Core Graphics releases it.
-    if(gif&&gif->retained_opaque()){
+    if(playback->immutable_frame()&&(gif||gif_detail::opaque(im.pixels))){
         auto owner=std::make_unique<std::shared_ptr<const ViewerPlayback>>(playback);
         return make_picture(im.width,im.height,std::move(owner),im.pixels.data(),im.pixels.size());
     }

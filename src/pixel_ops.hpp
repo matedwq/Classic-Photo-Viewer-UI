@@ -21,6 +21,9 @@ constexpr Features capabilities(unsigned d1,unsigned c1,unsigned b7,unsigned xcr
 const Features& features() noexcept;
 void expand_mono(const std::uint8_t* src,std::uint8_t* dst,std::size_t pixels) noexcept;
 void expand24(const std::uint8_t* src,std::uint8_t* dst,std::size_t pixels,bool rgb) noexcept;
+#ifdef CPV_ARM64
+void png_sub_bgra(const std::uint8_t* src,std::uint8_t* row,std::uint8_t* dst,std::size_t bytes,unsigned step) noexcept;
+#endif
 void sub_filter(const std::uint8_t* src,std::uint8_t* dst,std::size_t bytes,unsigned step) noexcept;
 enum class Isa { scalar,ssse3,avx2,avx512,neon };
 enum class Op { swap_rb,premultiply,white_canvas,black_canvas };

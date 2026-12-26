@@ -41,7 +41,28 @@ Image vp8_to_bgra(const Vp8Yuv& p){
                 };
                 expand(p.u,blue);expand(p.v,red);
                 // BT.601 with per-product truncation and the original rounding bias.
-                for(unsigned i=0;i<count;++i){
+                unsigned i=0;
+#ifdef CPV_ARM64
+                // All scaled terms are nonnegative and the largest biased
+                // sum fits 16 bits. Saturate only after the separate shifts.
+                if(!decode_policy.scalar)for(;i+8<=count;i+=8){
+                    auto mul=[](uint16x8_t a,std::uint16_t c){
+                        return vcombine_u16(vshrn_n_u32(vmull_n_u16(vget_low_u16(a),c),8),
+                                            vshrn_n_u32(vmull_n_u16(vget_high_u16(a),c),8));
+                    };
+                    const auto l=mul(vmovl_u8(vld1_u8(luma+x+i)),19077);
+                    const auto u=vmovl_u8(vld1_u8(blue.data()+i));
+                    const auto v=vmovl_u8(vld1_u8(red.data()+i));
+                    auto clip=[](uint16x8_t a,uint16x8_t b){return vqshrn_n_u16(vqsubq_u16(a,b),6);};
+                    uint8x8x4_t result8;
+                    result8.val[0]=clip(vaddq_u16(l,mul(u,33050)),vdupq_n_u16(17685));
+                    result8.val[1]=clip(vaddq_u16(l,vdupq_n_u16(8708)),vaddq_u16(mul(u,6419),mul(v,13320)));
+                    result8.val[2]=clip(vaddq_u16(l,mul(v,26149)),vdupq_n_u16(14234));
+                    result8.val[3]=vdup_n_u8(255);
+                    vst4_u8(dst+4*(x+i),result8);
+                }
+#endif
+                for(;i<count;++i){
                     const int l=scaled(luma[x+i],19077),u=blue[i],v=red[i];
                     auto* q=dst+4*(x+i);
                     q[0]=channel(l+scaled(u,33050)-17685);
