@@ -9,7 +9,7 @@
 | Stage | Version | Planned work |
 | ---: | :--- | --- |
 | 36 | [1.3.1](STAGE_36.md) | Everyday photos, phone cameras, thumbnails and Classic Photo Diagnostic 2 |
-| 37 | 1.3.2 | HEIC, HEIF, AVIF and JPEG XL layers, references and sequences |
+| 37 | [1.3.2](STAGE_37.md) | HEIC, HEIF, AVIF and JPEG XL layers, references and sequences |
 | 38 | 1.3.3 | Professional camera RAW, sensor decoding and colour calibration |
 | 39 | 1.3.4 | SVG, vector animation and animated image playback |
 | 40 | 1.3.5 | Colour management, HDR and high-precision images |
@@ -34,6 +34,8 @@ Improve JPEG, PNG, TIFF and WebP header handling, colour variants, safe partial 
 Classic Photo Diagnostic 2 should report the codec, profile, compression, rejection reason, elapsed time and peak memory. Check opening and thumbnail generation independently. Offer an opt-in pass over every frame or page. Exclude paths, filenames, embedded metadata and file contents from reports.
 
 ### 37 · Modern codecs
+
+[Implementation, tests, performance and limits](STAGE_37.md) · [Stage branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage37-1.3.2)
 
 Extend HEVC motion compensation and residual decoding for HEIF P and B pictures. Handle AV1 spatial and temporal layers, transparency and animated AVIF reference frames within bounded memory. Extend JPEG XL VarDCT and modular decoding, extra channels, patches, references and progressive display. Present the first available frame promptly and prepare later frames in the background.
 
