@@ -48,6 +48,7 @@ public:
     // Preserve sub-millisecond durations until the platform timer is armed.
     std::uint64_t presentation_ns() const noexcept {
         if(const auto* apng=std::get_if<ApngPlayback>(&model_))return apng->presentation_ns();
+        if(const auto* webp=std::get_if<WebpPlayback>(&model_))return webp->presentation_ns();
         if(const auto* scene=std::get_if<ScenePlayback>(&model_))return scene->presentation_ns();
         const auto ms=delay_ms();
         return std::uint64_t(ms<10?10:ms)*1000000;

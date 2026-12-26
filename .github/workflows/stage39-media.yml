@@ -29,7 +29,7 @@ jobs:
         run: |
           cmake --build current/build --target stage39_pixels --parallel 4
           current/build/stage39_pixels
-      - name: Check source hashes and require identical output for both orders
+      - name: Verify first opens and pixel identity with the final entropy readers
         run: |
           python3 - <<'PY'
           from pathlib import Path

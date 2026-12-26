@@ -1,15 +1,32 @@
 #pragma once
 #include "webp_container.hpp"
 #include "bmp.hpp"
+#include <bit>
+#include <stdexcept>
 namespace cpv {
 // RFC 6386 boolean arithmetic decoder, bounded to one partition.
 class Vp8Bool {
     std::span<const std::uint8_t> bytes_;
-    std::size_t bit_{8};
-    unsigned range_{255},value_{};
+    std::size_t next_{};
+    unsigned range_{255},value_{},available_{};
+    void refill();
 public:
     explicit Vp8Bool(std::span<const std::uint8_t> bytes);
-    bool read(unsigned probability=128);
+    bool read(unsigned probability=128){
+        if(probability>255)throw std::runtime_error("VP8 probability");
+        const unsigned split=1+((range_-1)*probability>>8);
+        const bool one=value_>=(split<<24);
+        value_-=one?split<<24:0;
+        range_=one?range_-split:split;
+        // Keep the active byte at the top. Renormalization consumes
+        // at most seven bits, including at the last partition byte.
+        const unsigned shift=8-std::bit_width(range_);
+        range_<<=shift;
+        value_<<=shift;
+        available_-=shift;
+        if(available_<8)refill();
+        return one;
+    }
     unsigned literal(unsigned bits);
     int signed_literal(unsigned bits);
 };

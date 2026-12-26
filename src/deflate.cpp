@@ -71,6 +71,21 @@ struct Tree{
                 r.p+=entry&15;return entry>>4;
             }
         }
+        // A short-code miss with at least 15 available bits starts
+        // at length ten. Reverse one window instead of fetching each bit.
+        if(pos+2<r.b.size()){
+            unsigned v=(unsigned(r.b[pos])|(unsigned(r.b[pos+1])<<8)|
+                        (unsigned(r.b[pos+2])<<16))>>(r.p%8);
+            v=((v&0x5555)<<1)|((v&0xaaaa)>>1);
+            v=((v&0x3333)<<2)|((v&0xcccc)>>2);
+            v=((v&0x0f0f)<<4)|((v&0xf0f0)>>4);
+            v=((v&255)<<8)|(v>>8);
+            for(unsigned n=10;n<=max;++n){
+                const unsigned j=(v>>(16-n))-first[n];
+                if(j<count[n]){r.p+=n;return symbols[offset[n]+j];}
+            }
+            bad();
+        }
         unsigned code=0;
         for(unsigned n=1;n<=max;++n){code=(code<<1)|r.get(1);if(code>=first[n]&&code-first[n]<count[n])return symbols[offset[n]+code-first[n]];}
         bad();
@@ -122,6 +137,14 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
             if(symbol<256){
                 if(out.size()==expected)bad();
                 out.push_back(static_cast<std::uint8_t>(symbol));
+                // Reuse the same checked window on literal-heavy streams.
+                // A match, end marker or long prefix remains unconsumed.
+                for(unsigned j=1;j<5&&out.size()<expected;++j){
+                    const unsigned next=lit.short_codes[(bits>>used)&511];
+                    if(!next||next>=4096)break;
+                    out.push_back(static_cast<std::uint8_t>(next>>4));
+                    used+=next&15;
+                }
                 r.p+=used;
                 continue;
             }

@@ -15,6 +15,10 @@ public:
     std::uint64_t completed_plays() const noexcept{return completed_;}
     bool finished() const noexcept{return finished_;}
     std::uint32_t delay_ms() const noexcept;
+    std::uint64_t presentation_ns() const noexcept{
+        const auto ms=animation_.frames[index_].duration_ms;
+        return ms==0?10000000ull:ms<5?4166667ull:ms*1000000ull;
+    }
     bool advance();
 private:
     void show(std::size_t index);

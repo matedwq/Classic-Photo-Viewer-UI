@@ -18,7 +18,8 @@ public:
         const auto& f=animation_.frames[index_];
         const auto den=f.delay_den?f.delay_den:100u;
         const auto ns=(1000000000ull*f.delay_num+den/2)/den;
-        return ns<10000000ull?10000000ull:ns;
+        // Keep zero-delay recovery while honouring high-rate APNGs.
+        return ns==0?10000000ull:ns<4166667ull?4166667ull:ns;
     }
     bool advance();
 private:
