@@ -71,7 +71,7 @@ namespace cpv::bench {bool show(HWND owner);}
 
 namespace {
 constexpr wchar_t app[] = L"Classic Photo Viewer UI";
-constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112, CmdZoomMenu=113, CmdToggleFit=114, About=115, CmdChecksums=116, CmdProperties=117, Update=118, Benchmark=119;
+constexpr int Open=101, Previous=102, Next=103, Fit=104, ZoomIn=105, ZoomOut=106, Rotate=107, RotateBack=108, Slide=109, Full=110, Actual=111, CmdExitFullscreen=112, CmdZoomMenu=113, CmdToggleFit=114, About=115, CmdChecksums=116, CmdProperties=117, Update=118, Benchmark=119, CmdDiagnostic=120;
 HACCEL createViewerAccelerators(){
     ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY,VK_LEFT,Previous},{FVIRTKEY,VK_RIGHT,Next},{FVIRTKEY,VK_ADD,ZoomIn},{FVIRTKEY,VK_SUBTRACT,ZoomOut},{FVIRTKEY,'0',Fit},{FVIRTKEY,'1',Actual},{FVIRTKEY,VK_F5,Slide},{FVIRTKEY,VK_F9,Benchmark},{FVIRTKEY,VK_F11,Full},{FVIRTKEY,VK_ESCAPE,CmdExitFullscreen}};
     return CreateAcceleratorTableW(keys,static_cast<int>(sizeof(keys)/sizeof(keys[0])));
@@ -1308,6 +1308,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_CREATE: {
         auto menu=CreateMenu(); auto file=CreatePopupMenu();
         AppendMenuW(file,MF_STRING,Open,L"&Open...\tCtrl+O");
+#ifdef CPV_VIEWER_DIAGNOSTIC
+        AppendMenuW(file,MF_STRING,CmdDiagnostic,L"Diagnostic...");
+#endif
         AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(file),L"&File"); SetMenu(hwnd,menu);
         auto view=CreatePopupMenu();
         AppendMenuW(view,MF_STRING,Fit,L"&Fit to window\t0");AppendMenuW(view,MF_STRING,Actual,L"Actual size\t1");
@@ -1462,6 +1465,21 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 #ifdef CPV_EMBEDDED_GRAPHICS
         case CmdZoomMenu:toggleZoomPopup(hwnd);return 0;
         case CmdToggleFit:if(image.width){if(zoom>0)resetView();else{zoom=1;pan={};}invalidateView(hwnd);}break;
+#endif
+#ifdef CPV_VIEWER_DIAGNOSTIC
+        case CmdDiagnostic:{
+            // Isolate the report worker, peak working set and lifetime from
+            // ordinary viewing. Always launch this exact installed executable.
+            std::wstring exe(32768,0);
+            const auto n=GetModuleFileNameW(nullptr,exe.data(),DWORD(exe.size()));
+            STARTUPINFOW si{};si.cb=sizeof(si);
+            PROCESS_INFORMATION pi{};
+            wchar_t command[]=L"ClassicPhotoViewer.exe --diagnostic";
+            if(n&&n<exe.size()&&CreateProcessW(exe.c_str(),command,nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi)){
+                CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
+            }else MessageBoxW(hwnd,L"Unable to open Diagnostic.",app,MB_OK|MB_ICONWARNING);
+            break;
+        }
 #endif
         case Benchmark:if(!cpv::bench::show(hwnd))MessageBoxW(hwnd,L"Unable to open Benchmark.",app,MB_OK|MB_ICONWARNING);break;
         case Update:if(!cpv::show_update(hwnd,current))MessageBoxW(hwnd,L"Unable to open Update.",app,MB_OK|MB_ICONWARNING);break;
@@ -2818,7 +2836,13 @@ int visualProbe(HWND hwnd,const fs::path& dir){
 #ifdef CPV_PACK_PROBE
 int verifyEmbeddedAssets(const wchar_t* source) noexcept;
 #endif
-int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show) {
+#ifdef CPV_VIEWER_DIAGNOSTIC
+int run_diagnostic(HINSTANCE,int);
+#endif
+int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR commandLine,int show) {
+#ifdef CPV_VIEWER_DIAGNOSTIC
+    if(commandLine&&lstrcmpW(commandLine,L"--diagnostic")==0)return run_diagnostic(inst,show);
+#endif
 #ifdef CPV_PACK_PROBE
     int probeCount=0;auto probeArgs=CommandLineToArgvW(GetCommandLineW(),&probeCount);
     if(!probeArgs)return 20;

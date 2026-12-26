@@ -136,7 +136,12 @@ int main() try {
     marker+=char(note.size()+2);
     data.insert(2,marker+note);
     put(jpg,data);
-    check(run(jpg).text==first.text);
+    auto stable=[](const std::string& text){return text.substr(0,text.find("Viewer decode us:"));};
+    auto withNote=run(jpg);
+    check(stable(withNote.text)==stable(first.text));
+    check(withNote.text.contains("Profile: BASELINE")&&withNote.text.contains("Compression: HUFFMAN"));
+    check(withNote.text.contains("Thumbnail us:")&&withNote.text.contains("Process peak KiB:"));
+    check(!withNote.text.contains("Full check:"));
     auto other=sub/"PRIVATE_two.unknown";
     put(other,data);
     check(run(other).opened==1 && run(other).text.contains("Detected: JPEG"));

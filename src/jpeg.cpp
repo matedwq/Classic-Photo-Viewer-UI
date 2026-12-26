@@ -991,6 +991,9 @@ struct Decoder {
                 if(tiff&&!c.done())fail("TIFF JPEG trailing segment data");
                 return progressive?finishProgressive():finishSequential();
             }
+            // TEM is a standalone marker with no length field. Tolerate it
+            // only in a standalone display header, never in scan data.
+            if(display&&!scans&&m==1)continue;
             if(m==0xd8||(m>=0xd0&&m<=0xd7)||m==1)fail("JPEG unexpected marker");
             // An interrupted next scan header or Huffman table leaves
             // the previous, fully decoded progressive pass available.

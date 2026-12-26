@@ -26,7 +26,7 @@ namespace z=cpv::zoom_model;
 using Clock=std::chrono::steady_clock;
 using namespace std::chrono_literals;
 enum Action:long {Open=1,Previous,Next,ZoomOut,ZoomIn,Fit,Actual,Left,Right,Full,Pause,PrevPage,NextPage,
-    Properties,Checksums,Diagnostic,About,Run,Cancel,Export,Compare,Bench,Quit,Reveal,Copy};
+    Properties,Checksums,Diagnostic,About,Run,Cancel,Export,Compare,Bench,Quit,Reveal,Copy,DiagnosticAll};
 struct Frame{
     Picture image;
     unsigned width{},height{},overviewEdge{},page{},pages{};
@@ -335,8 +335,9 @@ void inspect(long action){
                 auto d=sum.digest();
                 text="CRC32    "+d.crc32+"\nMD5      "+d.md5+"\nSHA-1    "+d.sha1+"\nSHA-256  "+d.sha256+"\nSHA-512  "+d.sha512;
             }else{
-                title="Classic Photo Diagnostic";
-                diagnostic::Progress p;text=diagnostic::scan({path},p).text;
+                title="Classic Photo Diagnostic 2";
+                diagnostic::Progress p;
+                text=diagnostic::scan({path},p,action==DiagnosticAll?diagnostic::Scope::all:diagnostic::Scope::first).text;
             }
         }catch(const std::exception& e){text=e.what();}
         main_thread([title,text]{
@@ -438,7 +439,7 @@ void perform(id,SEL,id sender)try{
     case Left:case Right:s.turns=(s.turns+(action==Left?3:1))%4;zoom(0);break;
     case Full:send(s.window,"toggleFullScreen:",id{});break;
     case Pause:s.playing=!s.playing;s.deadline=Clock::now();schedule();break;
-    case Properties:case Checksums:case Diagnostic:inspect(action);break;
+    case Properties:case Checksums:case Diagnostic:case DiagnosticAll:inspect(action);break;
     case About:message("Classic Photo Viewer UI","0.8.0 · macOS Apple silicon (arm64)\nCPV-2 · Native C++23");break;
     case Bench:benchmark();break;
     case Run:run_bench();break;
@@ -520,6 +521,7 @@ void menus(){
     auto file=menu(bar,"File");
     add(file,"Open…",Open,"o");add(file,"Show in Finder",Reveal);add(file,"Copy File",Copy,"c");
     add(file,"Properties",Properties,"i");add(file,"Checksums",Checksums);add(file,"Diagnostic",Diagnostic);
+    add(file,"Diagnostic — All Frames and Pages",DiagnosticAll);
     auto view=menu(bar,"View");
     add(view,"Previous File",Previous);add(view,"Next File",Next);
     add(view,"Zoom In",ZoomIn,"+");add(view,"Zoom Out",ZoomOut,"-");add(view,"Actual Size",Actual,"1");add(view,"Fit",Fit,"0");

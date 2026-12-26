@@ -120,6 +120,14 @@ int main(){try{
     portrait.graph.references.push_back({fourcc('c','d','s','c'),16,{18}});
     view=portrait;project_heif_sdr(view,1,bytes);
     if(view.graph.references.size()!=4||select_heif_alpha(view,1,bytes))return 1;
+    view=portrait;
+    auto& stripped=view.graph.items.items.back();
+    stripped.located=false;stripped.total_size=0;stripped.extents.clear();
+    auto strippedView=view;
+    project_heif_sdr(strippedView,1,bytes);
+    if(select_heif_alpha(strippedView,1,bytes))return 1;
+    view.values.back()=HeifAux{"urn:mpeg:hevc:2015:auxid:1",{}};
+    must_fail(view);
     view=portrait;view.graph.references[0].to={1,1};must_fail(view);
     view=portrait;view.graph.references[0].to={1,4};must_fail(view);
     view=portrait;view.graph.references[0].to={1,17,17};must_fail(view);

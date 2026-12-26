@@ -35,6 +35,8 @@ struct TiffRegion {
     bool premultiply{};
 };
 Image decode_tiff_region(TiffInput input,std::uint64_t directory,TiffRegion region={});
+struct TiffCoding {unsigned compression,photometric,depth;};
+TiffCoding tiff_coding(TiffInput input);
 Image decode_tiff(std::span<const std::uint8_t> bytes);
 }
 namespace cpv {

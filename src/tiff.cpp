@@ -546,7 +546,11 @@ Image Directory::render(TiffRegion region,double* range,bool survey) const {
 
     const auto blockWidth=tiled?scalar(322,0,true):w;
     auto blockHeight=tiled?scalar(323,0,true):scalar(278,0xffffffffu);
-    if(!blockHeight&&!tiled&&compression==1&&entries.contains(273)&&entries.at(273).count==1)blockHeight=h;
+    // RowsPerStrip=0 occurs in single-strip exports. The only strip must
+    // cover the entire page and still pass the codec's exact output checks.
+    if(!blockHeight&&!tiled&&entries.contains(273)&&entries.at(273).count==1&&
+       (compression==1||(planar==1&&entries.contains(279)&&entries.at(279).count==1&&
+        (compression==5||compression==8||compression==32946||compression==32773))))blockHeight=h;
     if(!blockWidth||!blockHeight||(tiled&&(blockWidth%16||blockHeight%16)))bad();
     if(oldScan&&(tiled||planar!=1||blockHeight<h))bad();
     if(interchange&&(tiled||planar!=1||blockHeight<h||scalar(513,0,true)!=scalar(273,0,true)))bad();
@@ -1018,6 +1022,12 @@ Image Directory::render(TiffRegion region,double* range,bool survey) const {
     }
     return out;
 }
+}
+TiffCoding tiff_coding(TiffInput input){
+    Reader reader(input);
+    Directory d(reader,0);
+    auto layout=d.layout();
+    return {d.scalar(259,1),layout.photo,layout.depth};
 }
 Image decode_tiff_region(TiffInput input,std::uint64_t offset,TiffRegion region){
     Reader reader(input);

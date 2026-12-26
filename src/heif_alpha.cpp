@@ -78,7 +78,7 @@ struct Layers {
     }
 };
 void validate_camera_aux(const HeifTyped& h,const HeifItem& item){
-    if(item.type!=hvc1||!item.total_size)defer("HEIF camera auxiliary layout");
+    if(item.type!=hvc1)defer("HEIF camera auxiliary layout");
     const HevcConfig* config=nullptr;
     const HeifSpatial* size=nullptr;
     for(const auto& a:h.graph.associations)if(a.item_id==item.id&&a.property_index){
@@ -157,7 +157,7 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id,std::span<const std::ui
         if(r.from==id)bad("HEIF master has outgoing auxl");
         if(!has(r,id))continue;
         const auto* item=h.graph.items.find(r.from);
-        if(!item||!item->located)bad("HEIF alpha source missing");
+        if(!item)bad("HEIF alpha source missing");
         const auto* aux=auxiliary(h,r.from);
         if(!aux)bad("HEIF auxiliary missing auxC");
         auto role=std::ranges::find(camera_roles,aux->type);
@@ -165,10 +165,15 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id,std::span<const std::ui
             auto& slot=layers.camera[role-camera_roles.begin()];
             if(slot||(role!=camera_roles.begin()&&aux->subtype.size))
                 defer("HEIF duplicate or unsupported camera auxiliary");
+            // An editor may strip the depth/matte payload but retain its
+            // descriptor. Never read that item. Validate its role, geometry
+            // and all links, including dependencies on the master, as usual.
+            if(item->located&&!item->total_size)bad("HEIF empty camera payload");
             validate_camera_aux(h,*item);
             slot=item->id;
             continue; // Validate destinations after resolving the ISO tone map.
         }
+        if(!item->located)bad("HEIF alpha source missing");
         if(r.to.size()!=1)defer("HEIF shared/duplicate auxiliary targets pending");
         if((aux->type=="urn:com:apple:photo:2020:aux:hdrgainmap"||
             aux->type=="urn:com:samsung:photo:2024:aux:hdrgainmap")&&!aux->subtype.size){

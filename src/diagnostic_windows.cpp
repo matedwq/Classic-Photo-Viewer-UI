@@ -10,8 +10,8 @@ namespace {
 namespace fs=std::filesystem;
 using namespace cpv::diagnostic;
 using Paths=std::vector<fs::path>;
-constexpr wchar_t title[]=L"Classic Photo Diagnostic";
-constexpr int idFile=101,idFolder=102,idAction=103;
+constexpr wchar_t title[]=L"Classic Photo Diagnostic 2";
+constexpr int idFile=101,idFolder=102,idAction=103,idAll=104;
 constexpr UINT complete=WM_APP+1;
 
 // No overwrites, even when a file changed since the save dialog closed.
@@ -57,7 +57,7 @@ fs::path choose(HWND owner,int kind) {
 }
 
 struct Window {
-    HWND hwnd{},headline{},body{},status{},file{},folder{},action{};
+    HWND hwnd{},headline{},body{},all{},status{},file{},folder{},action{};
     HFONT normal{},bold{};
     int dpi=96;
     Progress progress;
@@ -72,7 +72,7 @@ struct Window {
     }
     int scale(int x) const {return MulDiv(x,dpi,96);}
     HWND control(const wchar_t* type,const wchar_t* text,int x,int y,int w,int h,int id=0) {
-        HWND c=CreateWindowExW(0,type,text,WS_CHILD|WS_VISIBLE|(id?WS_TABSTOP|BS_PUSHBUTTON:SS_LEFT),
+        HWND c=CreateWindowExW(0,type,text,WS_CHILD|WS_VISIBLE|(id?WS_TABSTOP|(id==idAll?BS_AUTOCHECKBOX:BS_PUSHBUTTON):SS_LEFT),
                                scale(x),scale(y),scale(w),scale(h),hwnd,
                                reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
         if (!c) throw std::runtime_error("Control");
@@ -92,7 +92,8 @@ struct Window {
         body=control(L"STATIC",L"Проверка открытия и эскизов выполняется на компьютере.\r\n"
                     L"TXT содержит типы, размеры изображений и коды проверки.\r\n"
                     L"Имена, пути, пиксели и метаданные в отчёт не записываются.",22,62,536,80);
-        status=control(L"STATIC",L"Папки проверяются вместе с подпапками.",22,151,530,86);
+        all=control(L"BUTTON",L"Проверить все кадры и страницы (дольше)",22,143,530,25,idAll);
+        status=control(L"STATIC",L"Папки проверяются вместе с подпапками.",22,174,530,68);
         file=control(L"BUTTON",L"Выбрать файл",22,243,143,38,idFile);
         folder=control(L"BUTTON",L"Выбрать папку",174,243,152,38,idFolder);
         action=control(L"BUTTON",L"Сохранить TXT…",352,243,188,38,idAction);
@@ -104,12 +105,14 @@ struct Window {
         report={};
         progress.cancel=false;
         progress.processed=0;
-        worker=std::thread([this,paths=std::move(inputs)] {
-            try {report=scan(paths,progress);}
+        const auto scope=SendMessageW(all,BM_GETCHECK,0,0)==BST_CHECKED?Scope::all:Scope::first;
+        worker=std::thread([this,scope,paths=std::move(inputs)] {
+            try {report=scan(paths,progress,scope);}
             catch (...) {report={};}
             PostMessageW(hwnd,complete,0,0);
         });
         DragAcceptFiles(hwnd,FALSE);
+        EnableWindow(all,FALSE);
         EnableWindow(file,FALSE);
         EnableWindow(folder,FALSE);
         EnableWindow(action,TRUE);
@@ -135,6 +138,7 @@ struct Window {
         worker.join();
         KillTimer(hwnd,1);
         if (closing) {DestroyWindow(hwnd);return;}
+        EnableWindow(all,TRUE);
         EnableWindow(file,TRUE);
         EnableWindow(folder,TRUE);
         EnableWindow(action,!report.text.empty());
@@ -214,12 +218,16 @@ int run(HINSTANCE instance,int show) {
     auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     if (!argv) return 2;
     Paths args;
+#ifdef CPV_VIEWER_DIAGNOSTIC
+    for (int i=2;i<argc;++i) args.emplace_back(argv[i]);
+#else
     for (int i=1;i<argc;++i) args.emplace_back(argv[i]);
+#endif
     LocalFree(argv);
-    if (!args.empty() && args.front()==L"--report") {
+    if (!args.empty() && (args.front()==L"--report"||args.front()==L"--report-all")) {
         if (args.size()<3) return 2;
         Progress p;
-        auto report=scan(Paths(args.begin()+2,args.end()),p);
+        auto report=scan(Paths(args.begin()+2,args.end()),p,args.front()==L"--report-all"?Scope::all:Scope::first);
         if (!save(args[1],report)) return 3;
         return !report.files || report.stopped || report.skipped ? 4 : 0;
     }
@@ -252,7 +260,11 @@ int run(HINSTANCE instance,int show) {
 }
 } // namespace
 
+#ifdef CPV_VIEWER_DIAGNOSTIC
+int run_diagnostic(HINSTANCE instance,int show) try {
+#else
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) try {
+#endif
     return run(instance,show);
 } catch (...) {
     return 2;

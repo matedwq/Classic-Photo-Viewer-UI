@@ -86,7 +86,12 @@ struct Parser {
     WebpContainer run(bool display=false,bool allowPartialAnimation=false){
         if(b.size()>limit||!has_webp_signature(b))fail("WebP RIFF size/signature");
         const auto declared=le(b,4,4);
-        if(declared<4||(declared&1))fail("WebP RIFF size/signature");
+        // Some still-image encoders omit the final alignment byte. Only
+        // accept an odd, physically complete single payload ending at EOF.
+        const bool unpadded=display&&b.size()>=20&&(b.size()&1)&&
+            (declared==b.size()-8||declared==b.size()-7)&&
+            (tag(b,12,"VP8 ")||tag(b,12,"VP8L"))&&le(b,16,4)==b.size()-20;
+        if(declared<4||((declared&1)&&!unpadded))fail("WebP RIFF size/signature");
         // A short simple VP8L may contain a decodable prefix. Require
         // consistent declared sizes and never use the missing byte count
         // to allocate storage or to locate another chunk.
@@ -95,7 +100,7 @@ struct Parser {
             12ull+le(b,16,4)+(le(b,16,4)&1)==declared;
         const bool shortAnimation=display&&allowPartialAnimation&&shortFile&&declared<=limit-8&&
             b.size()>=30&&tag(b,12,"VP8X")&&le(b,16,4)==10&&(b[20]&2);
-        if(shortFile&&!shortAnimation&&!shortLossless&&(!display||declared!=b.size()-7||!tag(b,12,"VP8 ")))
+        if(shortFile&&!unpadded&&!shortAnimation&&!shortLossless&&(!display||declared!=b.size()-7||!tag(b,12,"VP8 ")))
             fail("WebP RIFF size/signature");
         if(!shortFile)b=b.first(8+declared);
         WebpContainer out;WebpFrame still;bool anim=false,seen_image=false;
@@ -114,7 +119,7 @@ struct Parser {
                 // A 10-byte extended header mislabeled as 8. Require the
                 // alpha chunk at its exact boundary and verify canvas below.
                 ++chunks;c={12,{20,10}};p=30;
-            }else if(shortLossless&&p==12){
+            }else if((shortLossless||unpadded)&&p==12){
                 // Pass only physically present bytes to the entropy decoder.
                 ++chunks;c={12,{20,b.size()-20}};p=b.size();
             }else if(shortFile&&p==12&&tag(b,p,"VP8 ")){

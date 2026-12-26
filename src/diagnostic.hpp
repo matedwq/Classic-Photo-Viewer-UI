@@ -19,5 +19,6 @@ struct Report {
 
 // Names are used for opening files only. The caller never needs a map
 // between report numbers and input names.
-Report scan(const std::vector<std::filesystem::path>& inputs, Progress& progress);
+enum class Scope { first, all };
+Report scan(const std::vector<std::filesystem::path>& inputs, Progress& progress, Scope scope=Scope::first);
 }

@@ -178,6 +178,7 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone,
             if((marker==0xc4||marker==0xda)&&
                (bytes.size()-p<2||u16(bytes,p,false)>bytes.size()-p))break;
         }
+        if(standalone&&!result.scans&&marker==1)continue; // standalone JPEG TEM
         if(marker==0||marker==0xd8||marker==1||(marker>=0xd0&&marker<=0xd7))invalid("Thumbnail JPEG unexpected marker");
         const auto size=u16(bytes,p,false);
         if(!size&&standalone&&!result.scans&&marker==0xfe&&bytes.size()-p>=4&&bytes[p+2]==255){p+=2;continue;}
@@ -715,11 +716,20 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                bytes.size()>28&&bytes[28]==0&&std::max(info.source_width,info.source_height)>edge){
                 try{
                     ThumbnailRows rows(info.source_width,info.source_height,edge,limits,cancellation);
-                    if(!transparency&&(bytes[25]==0||bytes[25]==2))
-                        png_rows(bytes,[&](View line){rows.append<4,false>(line);});
-                    else png_rows(bytes,[&](View line){rows.append<4,true>(line);});
+                    // Integrate in source channel order. Only the small
+                    // thumbnail needs a red/blue swap after area filtering.
+                    bool rgb=false;
+                    png_thumbnail_rows(bytes,[&](View line,unsigned channels){
+                        rgb=channels!=0;
+                        if(channels==3)rows.append<3,false>(line);
+                        else if(!channels&&!transparency&&(bytes[25]==0||bytes[25]==2))rows.append<4,false>(line);
+                        else rows.append<4,true>(line);
+                    });
+                    auto result=rows.finish();
+                    if(rgb)for(std::size_t i=0;i<result.pixels.size();i+=4)
+                        std::swap(result.pixels[i],result.pixels[i+2]);
                     info.decoded_width=info.source_width;info.decoded_height=info.source_height;
-                    return {rows.finish(),info};
+                    return {std::move(result),info};
                 }catch(const ThumbnailError&){throw;}
                 catch(const std::runtime_error&){cancellation.check();} // HDR or display recovery
             }
@@ -1156,8 +1166,10 @@ static std::optional<DecodedThumbnail> linked_preview(ThumbnailInputStream& stre
     }
     if(end+8>data.size())return {};
     const auto size=u32(data,end,false);
+    // A final top-level mdat with size zero extends to EOF. The parser
+    // checks the item extents against the actual seekable stream length.
     const unsigned header=size==1?16:8;
-    if(end+header>data.size()||(size==1?integer(data,end+8,8,false):size)!=length-end)return {};
+    if(end+header>data.size()||(size&&(size==1?integer(data,end+8,8,false):size)!=length-end))return {};
     data.resize(end);
     const auto file=parse_bmff(data);
     if(!file.heif_brand||file.av1_brand||file.sequence_brand)return {};
