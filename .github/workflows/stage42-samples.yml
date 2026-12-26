@@ -1,0 +1,61 @@
+name: Stage 42 Apple silicon PNG and WebP corpus comparison
+on:
+  push:
+    branches: ['stage42-1.3.7']
+    paths: ['.github/workflows/stage42-samples.yml','tools/stage41_mac.cpp','src/medibang.inc','src/thumbnail_decode.cpp']
+permissions:
+  contents: read
+jobs:
+  files:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Build the native macOS media probe for both revisions
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sysctl machdep.cpu.brand_string
+          for version in current reference; do
+            ref="$GITHUB_SHA"
+            test "$version" = current || ref=02b85e1637706a8a864080ccec28bad1a05c9c63e2c31ea252c4f4c2ce02ee8d
+            git init --object-format=sha256 "$version"
+            git -C "$version" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$ref"
+            git -C "$version" checkout --detach FETCH_HEAD
+            cmake -S "$version" -B "$version/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$version/build" --parallel 4 --target cpv_thumbnail_core
+            xcrun clang++ -std=c++23 -O3 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$version/src" -I"$version/build/generated" -I"$version/ports/macos-arm64" current/tools/stage41_mac.cpp "$version"/build/libcpv_{thumbnail_core,codec}.a -o "$version/probe"
+          done
+      - name: Exercise native image, drawing and PNG filter tests
+        run: |
+          cmake --build current/build --target stage42_tests --parallel 4
+          current/build/stage42_tests
+      - name: Verify 100 PNG thumbnails and 100 WebP first opens
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess as sp, json, hashlib, urllib.parse
+          rows=Path('current/tests/compatibility_corpus.jsonl').read_text().splitlines()
+          def sha(path):
+              h=hashlib.sha256()
+              with path.open('rb') as f:
+                  for chunk in iter(lambda:f.read(1<<20),b''):h.update(chunk)
+              return h.hexdigest()
+          counts={'png':0,'webp':0}
+          for line,row in enumerate(rows,1):
+              r=json.loads(row)
+              if r['group'] not in counts:continue
+              counts[r['group']]+=1
+              assert urllib.parse.urlsplit(r['url']).hostname in ('media.githubusercontent.com','raw.githubusercontent.com')
+              f=Path('photo.'+r['group'])
+              sp.run(['curl','-fsSL','--retry','3','--max-time','90','--proto','=https','--max-filesize',str(r['bytes']),'-o',str(f),r['url']],check=True)
+              assert sha(f)==r['sha256']
+              expected=None
+              out=Path('pixels')
+              for v in ['reference','current','current','reference','current','reference','reference','current']:
+                  w,h,ms=sp.check_output([v+'/probe',f],text=True,timeout=120).split()
+                  result=(w,h,sha(out))
+                  if expected is None:expected=result
+                  assert result==expected,(line,result,expected)
+                  print('sample',line,r['group'],v,w,h,ms,result[2],flush=True)
+          assert counts=={'png':100,'webp':100}
+          PY

@@ -58,7 +58,12 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
         if(bits<width){
             // All supported hosts are little-endian. A refill starts with
             // at most 11 residual bits and never reads past a substream.
-            if(bytes.size()-pos>=4){
+            if(bytes.size()-pos>=8){
+                std::uint64_t word;
+                std::memcpy(&word,bytes.data()+pos,8);
+                // Consume exactly six bytes so all residual bits still fit.
+                acc|=(word&0xffffffffffffULL)<<bits;bits+=48;pos+=6;
+            }else if(bytes.size()-pos>=4){
                 std::uint32_t word;
                 std::memcpy(&word,bytes.data()+pos,4);
                 acc|=std::uint64_t(word)<<bits;bits+=32;pos+=4;

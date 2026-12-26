@@ -75,6 +75,7 @@ struct Ifd{
         return trimmed(data);
     }
 };
+#include "kodak_dc25.inc"
 // The camera JPEG may include an intermediate preview in its Sigma
 // MakerNote. Both offsets are TIFF-relative, bounded to this APP1 segment.
 Bytes sigma_preview(Bytes jpeg){
@@ -395,6 +396,7 @@ Text identify(Bytes b){
     if(header.substr(8,8)=="IIIICwaR"&&(make.starts_with("Phase One")||make=="Leaf"))return "IIQ";
     if(root.field(34310,true)&&root.field(324)&&text(root.field(34310,true).b).starts_with("PKTS"))return "MOS";
     if(!root.field(330))return {};
+    if(make=="Eastman Kodak Company"&&model=="KODAK DC25 DIGITAL CAMERA")return "K25";
     if(make=="EASTMAN KODAK COMPANY"&&root.field(0xfe00)&&model.starts_with("KODAK "))return "KDC";
     if(make=="Kodak"&&model.starts_with("DCS"))return "DCR";
     if(make=="KODAK"&&f.le&&(model.starts_with("DCS460D ")||
@@ -2242,6 +2244,7 @@ unsigned broadcom_preview_size(std::span<const std::uint8_t> header,std::uint64_
 CameraInfo camera_info(std::span<const std::uint8_t> b){
     if(auto m=raw::camera::module(b,b.size()))return raw::camera::broadcom(*m,b,nullptr);
     const auto format=camera_signature(b);
+    if(format=="K25")return raw::camera::DC25(b).info;
     if(format=="ARI"||format=="STI")return raw::camera::capture(b,format,nullptr);
     if(format=="X3F"){
         auto info=raw::camera::foveon(b,nullptr);
@@ -2305,6 +2308,7 @@ static Image complementary(const raw::Sensor &s,bool half){
 }
 Image decode_camera_preview(std::span<const std::uint8_t> b,unsigned edge){
     const auto format=camera_signature(b);
+    if(format=="K25")return raw::camera::DC25(b).render();
     if(format=="ARI"||format=="STI")return raw::render_bayer_thumbnail(raw::unpack_camera(b),edge);
     raw::camera::Layout layout(b);
     const auto& d=layout.info;
@@ -2377,6 +2381,7 @@ static Image camera_guide(const CameraInfo &d) {
 }
 Image decode_camera(std::span<const std::uint8_t> b) {
     const auto format=camera_signature(b);
+    if(format=="K25")return raw::camera::DC25(b).render();
     if(format=="PEF"||format=="IIQ"){
         raw::camera::Layout layout(b);
         if(format!="PEF"||!layout.shift_pef(b))layout.unpack();

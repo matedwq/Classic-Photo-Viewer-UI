@@ -1228,11 +1228,23 @@ void casio(B b,Output& o){
 }
 
 
+#include "qoir.inc"
+#include "plot.inc"
+#include "film_fax.inc"
 void read(B b, Output &o) {
     if (b.size() < 4)
         return;
     check(b.size() <= 256 * 1024 * 1024);
     S prefix(reinterpret_cast<const char *>(b.data()), std::min<size_t>(b.size(), 4096));
+    if (prefix.starts_with("QOIR"))return qoir::decode(b,o);
+    if (prefix.starts_with("SFW9"))return filmWorks(b,o);
+    if (plot::hpSignature(prefix)||plot::dxfSignature(prefix)) {
+        check(b.size()<=32u*1024*1024);
+        S file(reinterpret_cast<const char*>(b.data()),b.size());
+        if (plot::dxfSignature(prefix))plot::DXF{}.read(file,o);
+        else plot::hpgl(file,o);
+        return;
+    }
     if (prefix.starts_with("\x07 MM"))return casio(b,o);
     if (prefix.starts_with("PG ")||prefix.starts_with("PG\t"))return pgx(b,o);
     if (jls::signature(b))return jls::read(b,o);
@@ -1304,8 +1316,8 @@ Image decode_pdf_jbig2(B b, unsigned width, unsigned height, unsigned edge) {
     check(scene.pages == 1 && scene.info.width == width && scene.info.height == height);
     return scene.draw(0,edge);
 }
-bool collection_signature(B b) noexcept {return is(b,"PCD_OPA")||(b.size()>=6&&is(b,"BPG\373")&&(b[5]&1))||texture::indexed(b)||is(b,"\227JB2\r\n\032\n")||legacy::brushSignature(b);}
-Scene parse_collection(B b) {if(is(b,"PCD_OPA"))return legacy::contactSheet(b);if(is(b,"BPG\373"))return legacy::bpgSequence(b);if(texture::indexed(b))return texture::pages(b);return is(b,"\227JB2\r\n\032\n")?legacy::jb2::document(b):legacy::brushes(b);}
+bool collection_signature(B b) noexcept {return is(b,"Sfff")||is(b,"PCD_OPA")||(b.size()>=6&&is(b,"BPG\373")&&(b[5]&1))||texture::indexed(b)||is(b,"\227JB2\r\n\032\n")||legacy::brushSignature(b);}
+Scene parse_collection(B b) {if(is(b,"Sfff"))return faxPages(b);if(is(b,"PCD_OPA"))return legacy::contactSheet(b);if(is(b,"BPG\373"))return legacy::bpgSequence(b);if(texture::indexed(b))return texture::pages(b);return is(b,"\227JB2\r\n\032\n")?legacy::jb2::document(b):legacy::brushes(b);}
 ExtraImageInfo texture_thumbnail(TextureStream source, unsigned edge, Image &image) {
     check(source.length >= 4096 && source.length <= UINT32_MAX && edge && edge <= 1024);
     std::array<byte, 4096> header;
