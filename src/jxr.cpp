@@ -820,6 +820,7 @@ void chromaTransform(Block &p, unsigned sub) {
 // Convert only the final raster to sRGB. Coverage is always linear.
 struct OutputEncoding {
     unsigned ink{},kind{}, mantissa{}, bias{}, centerX{}, centerY{};
+    CmykIcc profile;
     float* rgba{};
     double value(int sample,unsigned shift) const {
         if(kind==3 || kind==6)
@@ -940,6 +941,16 @@ void block(Image &out, unsigned x, unsigned y, const Tile &grid, bool scaled, un
                     yellow=c-v;
                     c-=offset;m-=offset;yellow-=offset;k-=3*offset;
                 }
+                if(encoding.profile){
+                    auto coverage=[&](int value){
+                        const int bias=1<<(depth-1-shift);
+                        const int code=bias+(scaled?(value+3)>>3:value);
+                        return (std::clamp(code,0,2*bias-1)<<shift)/double((1<<depth)-1);
+                    };
+                    encoding.profile.store(p,coverage(c),coverage(m),coverage(yellow),coverage(k));
+                    p[3]=255;
+                    continue;
+                }
                 unsigned white=255-byte(k);
                 auto subtract=[&](int value){return uint8_t(((255-byte(value))*white+127)/255);};
                 p[2]=subtract(c);p[1]=subtract(m);p[0]=subtract(yellow);p[3]=255;
@@ -965,7 +976,7 @@ static ExtraImageInfo read_xr(Bytes file, Image *image, bool *preview, unsigned 
     };
     expect(jxr_signature(file));
     const bool bare=file[0]=='W';
-    bool associated=false,linearAssociated=false,integerRGB=false;
+    bool associated=false,linearAssociated=false,integerColour=false;
     HeifColor icc{};
     size_t ifd = bare ? 0 : le(4);
     unsigned count = bare ? 0 : le(ifd, 2);
@@ -1043,11 +1054,17 @@ static ExtraImageInfo read_xr(Bytes file, Image *image, bool *preview, unsigned 
         const bool cmyk=(fmt>>4)==4||(fmt>>4)==5;
         expect((options & 3) != 3 && !(word & 0xa) && ((fmt & 0xf0) == 0x70 || cmyk || !(fmt & 0xf0)));
         const unsigned kind=fmt&15;
-        if(!alpha)integerRGB=(fmt>>4)==7&&(kind==1||kind==2);
+        if(!alpha&&icc.profile.size&&kind<=2){
+            const bool gray=gray_icc(file.subspan(icc.profile.offset,icc.profile.size));
+            integerColour=gray?(fmt>>4)==0:(fmt>>4)==7;
+        }
         expect(kind>=1 && kind<=7 && kind!=5);
         OutputEncoding encoding[2]{};
         for(auto &e:encoding)e.kind=kind;
-        if(cmyk){expect(kind<=2);encoding[0].ink=fmt>>4;}
+        if(cmyk){
+            expect(kind<=2);encoding[0].ink=fmt>>4;
+            if(image&&icc.profile.size)encoding[0].profile=read_cmyk_icc(file.subspan(icc.profile.offset,icc.profile.size));
+        }
         const bool interleaved = word & 1;
         expect(!interleaved || (!alpha && !alphaOffset));
         expect(!alpha || fmt < 16);
@@ -1516,7 +1533,7 @@ static ExtraImageInfo read_xr(Bytes file, Image *image, bool *preview, unsigned 
             }
         }
     }
-    if(image&&integerRGB&&icc.profile.size){
+    if(image&&integerColour&&icc.profile.size){
         try{heif_icc_to_srgb(*image,file,&icc,2);}
         catch(const HeifUnsupported&){ /* preserve RGB for non-matrix profiles */ }
     }

@@ -8,25 +8,10 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include "stage40_patterns.hpp"
 using namespace cpv;
+using namespace patterns;
 namespace {
-using Bytes=std::vector<std::uint8_t>;
-void check(bool ok,const char* what){if(!ok)throw std::runtime_error(what);}
-void append(Bytes& b,std::string_view s){b.insert(b.end(),s.begin(),s.end());}
-void put(Bytes& b,unsigned v,unsigned n=4){while(n)b.push_back(std::uint8_t(v>>(8*--n)));}
-void set(Bytes& b,unsigned pos,unsigned v){for(unsigned i=0;i<4;++i)b.at(pos+i)=std::uint8_t(v>>(24-8*i));}
-void marker(Bytes& b,unsigned tag,const Bytes& body){
-    put(b,0xff00|tag,2);put(b,unsigned(body.size()+2),2);
-    b.insert(b.end(),body.begin(),body.end());
-}
-Bytes jpeg(Bytes b={255,216},bool plusOne=false){
-    Bytes q(65,1);q[0]=0;marker(b,219,q);
-    marker(b,192,{8,0,8,0,8,1,1,17,0});
-    Bytes h(36);h[1]=h[19]=1;h[17]=plusOne?4:0;h[18]=16;
-    marker(b,196,h);marker(b,218,{1,1,0,0,63,0});
-    put(b,plusOne?0x43:0x3f,1);put(b,0xffd9,2);
-    return b;
-}
 float sample(const Bytes& data,float headroom=0){
     check(hdr_signature(data),"HDR detection");
     std::vector<float> f;
@@ -34,18 +19,6 @@ float sample(const Bytes& data,float headroom=0){
     check(f.size()==256&&im.width==8&&im.height==8,"linear geometry");
     for(unsigned i=0;i<256;i+=4)check(f[i]==f[0]&&f[i+1]==f[0]&&f[i+2]==f[0]&&f[i+3]==1,"uniform gray");
     return f[0];
-}
-Bytes mpf(const Bytes& metadata,unsigned tag){
-    Bytes mp(54);
-    mp[0]=mp[1]='M';mp[3]=42;mp[7]=8;mp[9]=1;
-    mp[10]=176;mp[11]=2;mp[13]=7;mp[17]=32;mp[21]=22;
-    Bytes layer{255,216};marker(layer,tag,metadata);layer=jpeg(layer);
-    set(mp,42,unsigned(layer.size()));
-    Bytes app{'M','P','F',0};app.insert(app.end(),mp.begin(),mp.end());
-    Bytes b{255,216};marker(b,226,app);b=jpeg(b);
-    set(b,56,unsigned(b.size()-10));
-    b.insert(b.end(),layer.begin(),layer.end());
-    return b;
 }
 void maps(){
     auto iso=[](unsigned base,unsigned alt){
@@ -67,6 +40,10 @@ void maps(){
         "x:GainMapMin='2' x:GainMapMax='2' x:OffsetHDR='0.25' x:OffsetSDR='0.0625'>"
         "<x:HDRCapacityMax> 2 </x:HDRCapacityMax></rdf:Description>");
     check(std::abs(sample(mpf(m,225),1)-base/4)<1e-5,"inverse Adobe gain");
+    const auto padded=mpf(m,225,24);
+    check(std::abs(sample(padded,1)-base/4)<1e-5,"padded gain");
+    check(decode_hdr(padded,{}).pixels[0]==66,"HDR base to SDR");
+    check(!hdr_signature(mpf(m,225,4097)),"gap limit");
 }
 void extension(){
     Bytes b{255,216};
@@ -74,7 +51,7 @@ void extension(){
         Bytes body{'J','P',0,1};put(body,seq);put(body,8+(size?size:unsigned(data.size())));
         append(body,name);body.insert(body.end(),data.begin(),data.end());marker(b,235,body);
     };
-    Bytes f;append(f,"jpxt");put(f,0);append(f,"irfp");box("ftyp",f);
+    Bytes f;append(f,"jpxt");put(f,0);append(f,"jpxt");append(f,"irfp");box("ftyp",f);
     Bytes table{8};for(unsigned i=0;i<256;++i)put(table,256*i,2);
     box("TONE",table);
     Bytes spec;put(spec,10);append(spec,"LPTS");put(spec,0,2);put(spec,11);append(spec,"OCON");put(spec,0x820000,3);
@@ -126,6 +103,18 @@ void precision(){
         242,0,66,52,0,103,195,1,1,116,0,236,0,1,116,0,255,217};
     for(auto input:{jp,ht}){
         auto image=decode_j2k(input);
+        Bytes profile(160);
+        set(profile,0,160);profile[8]=4;set(profile,12,0x6d6e7472);set(profile,16,0x47524159);
+        set(profile,20,0x58595a20);set(profile,36,0x61637370);
+        set(profile,128,1);set(profile,132,0x6b545243);set(profile,136,144);set(profile,140,14);
+        set(profile,144,0x63757276);set(profile,152,1);profile[156]=1;
+        Bytes file{0,0,0,12,106,80,32,32,13,10,135,10};
+        put(file,20);append(file,"ftypjp2 ");put(file,0);append(file,"jp2 ");
+        put(file,179);append(file,"jp2h");put(file,171);append(file,"colr");
+        file.insert(file.end(),{2,0,0});file.insert(file.end(),profile.begin(),profile.end());
+        put(file,unsigned(input.size()+8));append(file,"jp2c");file.insert(file.end(),input.begin(),input.end());
+        auto managed=decode_j2k(file);
+        check(managed.pixels[0]==188&&managed.pixels[3]==255,"JP2/JPH gray profile");
         const int values[]={0,1,-3,127,-128,-39,-1,113};
         for(unsigned i=0;i<8;++i)check(image.pixels.at(4*i)==128+values[i],"signed wavelet");
     }

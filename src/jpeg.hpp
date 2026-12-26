@@ -76,6 +76,7 @@ enum class JpegZeroBased { YCbCr, RGB };
 Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominator,
                           JpegZeroBased layout=JpegZeroBased::YCbCr);
 // TIFF baseline segment: explicit container color/sampling and independent global tables.
+struct CmykIcc;
 Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
-                       unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub,bool studio=false);
+                       unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub,bool studio=false,const CmykIcc* ink=nullptr);
 }

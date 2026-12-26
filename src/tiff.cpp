@@ -10,6 +10,9 @@
 #include "tiff_fax.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
+#ifdef CPV_PIXEL_OPS
+#include "heif_icc.hpp"
+#endif
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -454,6 +457,21 @@ Image Directory::render(TiffRegion region,double* range,bool survey) const {
     if((photo==32844||compression==34676)&&(!logL||spp!=1||depth!=16||format!=2))bad();
     const bool fax=compression==2||compression==3||compression==4;
     const bool cmyk=photo==5;
+    const CmykIcc* ink=nullptr;
+#ifdef CPV_PIXEL_OPS
+    CmykIcc profile;
+    if(cmyk&&entries.contains(34675)){
+        const auto& e=entries.at(34675);
+        if(e.type==7&&e.count>=132&&e.count<=4u*1024*1024){
+            auto pos=data(e,e.count);
+            if(pos<=r.src.length&&e.count<=r.src.length-pos){
+                std::vector<std::uint8_t> buffer;
+                profile=read_cmyk_icc(r.block(pos,e.count,buffer));
+                if(profile)ink=&profile;
+            }
+        }
+    }
+#endif
     if(jpeg&&(photo==3||photo==8||format!=1||spp!=channels))bad();
     const auto planar=scalar(284,1);
     if(planar!=1&&planar!=2)bad();
@@ -726,6 +744,10 @@ Image Directory::render(TiffRegion region,double* range,bool survey) const {
                 const auto pos=(std::size_t(yy)*blockWidth+x)*4;
                 std::uint8_t d[4];
                 auto v=[&](unsigned p){return unsigned(samples[p].pixels[pos]);};
+#ifdef CPV_PIXEL_OPS
+                if(ink)ink->store(d,v(0)/255.,v(1)/255.,v(2)/255.,v(3)/255.);
+                else
+#endif
                 if(cmyk){
                     const auto k=255-v(3);
                     for(unsigned c=0;c<3;++c)d[2-c]=static_cast<std::uint8_t>(((255-v(c))*k+127)/255);
@@ -757,7 +779,7 @@ Image Directory::render(TiffRegion region,double* range,bool survey) const {
                        container.frames.size()!=1||(spp==3&&container.alpha_flag))bad();
                     im=decode_webp_frame(stream,container.frames.front());
                     if(im.width!=blockWidth||im.height!=nr)bad();
-                }else im=decode_jpeg_tiff(stream,jpegTables,blockWidth,static_cast<unsigned>(nr),photo,hsub,vsub,studio);
+                }else im=decode_jpeg_tiff(stream,jpegTables,blockWidth,static_cast<unsigned>(nr),photo,hsub,vsub,studio,ink);
             }
             catch(const std::runtime_error&){bad();}
             for(unsigned yy=firstY;yy<visibleRows;++yy){
@@ -985,9 +1007,14 @@ Image Directory::render(TiffRegion region,double* range,bool survey) const {
                     if(!a)return 0;
                     return static_cast<unsigned>((std::uint64_t(v)*maxSample+a/2)/a);
                 };
+#ifdef CPV_PIXEL_OPS
+                if(ink){
+                    const double den=maxSample;
+                    ink->store(d,sample(x,0)/den,sample(x,1)/den,sample(x,2)/den,sample(x,3)/den);
+                }else
+#endif
                 if(cmyk){
                     // Unprofiled subtractive conversion, at source precision.
-                    // ICC color management is a separate feature.
                     const auto k=maxSample-sample(x,3);
                     auto channel=[&](unsigned c){
                         const auto denominator=std::uint64_t(maxSample)*maxSample;

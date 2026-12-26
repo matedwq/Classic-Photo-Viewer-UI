@@ -5,6 +5,7 @@
 #include "thumbnail_decode.hpp"
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -83,7 +84,7 @@ Bytes layer_only(bool large) {
     put(b, 34 + 2 * size - 4, unsigned(b.size()) - 34 - 2 * size);
     return b;
 }
-Bytes exr() {
+Bytes exr(bool custom=false) {
     Bytes b;
     le32(b, 20000630);
     le32(b, 2);
@@ -100,6 +101,12 @@ Bytes exr() {
             le32(layout, i);
     }
     layout.push_back(0);
+    if(custom){
+        // DCI-P3 cinema white, distinct from D65 Display P3.
+        Bytes xy;
+        for(float v:{.68f,.32f,.265f,.69f,.15f,.06f,.314f,.351f})le32(xy,std::bit_cast<unsigned>(v));
+        field("chromaticities","chromaticities",xy);
+    }
     field("channels", "chlist", layout);
     field("compression", "compression", {0});
     Bytes window(16);
@@ -286,6 +293,17 @@ int main(int argc, char **argv) try {
         check(cpv::decode_thumbnail(plates, 256).bitmap.pixels == gray);
     }
     check_image(exr(), "EXR", output);
+    {
+        auto file=exr(true);
+        check(cpv::professional_info(file).model=="Custom linear RGB");
+        std::vector<float> linear;
+        cpv::decode_hdr(file,{0,1,false,&linear});
+        check(linear.size()==8&&linear[0]>1.1f&&linear[1]<0&&linear[2]<0&&linear[3]==1);
+        // Half-float white should stay neutral after adaptation.
+        for(auto pos:{file.size()-10,file.size()-6,file.size()-2})file[pos+1]=60;
+        cpv::decode_hdr(file,{0,1,false,&linear});
+        for(unsigned c=0;c<3;++c)check(std::abs(linear[4+c]-1)<1e-5f);
+    }
     check_image(film(true), "CIN", output);
     for(bool le:{true,false}){
         auto frame=film(false,le);

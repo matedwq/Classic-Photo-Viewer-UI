@@ -625,6 +625,8 @@ struct Decoder{
     unsigned guard=0,reduce=0;
     unsigned subX[4]{},subY[4]{},precision=0,opacity=0;
     View profile;
+    bool sycc=false,separated=false;
+    CmykIcc ink;
     std::array<unsigned,9> precinct{};
     bool reversible=false,mct=false,reset=false,ht=false,cap=false,sop=false,eph=false;
     std::array<unsigned,25> exponent{};
@@ -751,7 +753,7 @@ struct Decoder{
             if(components>=3){
                 unsigned ci=(v>>subY[1])*pitch+(u>>subX[1]);
                 b=p[1][ci];d=p[2][ci];
-                if(subX[1]||subY[1]){
+                if((sycc&&!mct)||subX[1]||subY[1]){
                     a=std::clamp(a,-float(mid),float(mid-1));b=std::clamp(b,-float(mid),float(mid-1));d=std::clamp(d,-float(mid),float(mid-1));
                     float red=a+1.402f*d,green=a-0.344136f*b-0.714136f*d;
                     d=a+1.772f*b;a=red;b=green;
@@ -761,6 +763,17 @@ struct Decoder{
                     float red=reversible?g+d:a+1.402f*d;
                     d=reversible?g+b:a+1.772f*b;a=red;b=g;
                 }
+            }
+            if(separated){
+                auto coverage=[&](float value){
+                    return (std::nearbyint(std::clamp(value,-float(mid),float(mid-1)))+mid)/double(maximum);
+                };
+                const double k=coverage(p[3][i]);
+                if(ink)ink.store(dst,coverage(a),coverage(b),coverage(d),k);
+                else for(unsigned c=0;c<3;++c)
+                    dst[2-c]=Byte(255*(1-coverage(p[c][i]))*(1-k)+.5);
+                dst[3]=255;
+                continue;
             }
             if(palette.empty()){dst[0]=sample(d);dst[1]=sample(b);dst[2]=sample(a);}
             else{
@@ -809,12 +822,24 @@ struct Decoder{
                         }
                     }else if(tag==0x636f6c72){
                         unsigned method=box.byte();
-                        if((method==2||method==3)&&box.data.size()>=130&&box.data[18]==82&&box.data[19]==71&&box.data[20]==66){
-                            if(profile.empty())profile=box.data.subspan(2);
+                        if((method==2||method==3)&&box.data.size()>=130){
+                            const auto bytes=box.data.subspan(2);
+                            Cursor space{bytes.subspan(16)};
+                            auto signature=space.big();
+                            if(signature!=0x52474220&&signature!=0x47524159&&signature!=0x434d594b)bad();
+                            if(profile.empty()){
+                                profile=bytes;
+                                separated=signature==0x434d594b;
+                            }
                             continue;
                         }
                         if(method!=1)bad();
-                        box.take(2);auto color=box.big();if(color!=16&&color!=17)bad();
+                        box.take(2);auto color=box.big();
+                        if(color!=12&&color!=16&&color!=17&&color!=18)bad();
+                        if(profile.empty()){
+                            sycc=color==18;
+                            separated=color==12;
+                        }
                     }
                 }
             }
@@ -886,6 +911,11 @@ struct Decoder{
             else bad();
             if(!s.data.empty())bad();
         }
+        if(separated){
+            if(components!=4||opacity||!palette.empty()||mct||subX[1]||subY[1])bad();
+            if(!sizeOnly&&!profile.empty())ink=read_cmyk_icc(profile);
+        }
+        if(sycc&&components<3)bad();
         if(!layers||quantization.empty()||((subX[1]||subY[1])&&(tw<width||th<height||mct)))bad();
         {
             Cursor s{quantization};
@@ -977,7 +1007,7 @@ std::pair<unsigned,unsigned> j2k_size(View b){
 Image decode_j2k(View b,unsigned edge){
     if(!has_j2k_signature(b)||b.size()>64u*1024*1024)bad();
     Decoder d;d.parse({b},edge);
-    if(!d.profile.empty()&&(d.components>=3||!d.palette.empty())){
+    if(!d.separated&&!d.profile.empty()&&gray_icc(d.profile)==(d.components<3&&d.palette.empty())){
         HeifColor icc{};icc.profile={0,d.profile.size()};
         try{heif_icc_to_srgb(d.out,d.profile,&icc,2);}
         catch(const HeifUnsupported&){ /* retain the nominal RGB fallback */ }

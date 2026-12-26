@@ -62,7 +62,7 @@ std::array<double,N> trc(Bytes b){
     for(unsigned i=0;i<N;++i)check(table[i]>=-0.001&&table[i]<=1.001&&(!i||table[i]+1e-5>=table[i-1]));
     return table;
 }
-std::uint8_t encode(double v){
+const auto& encoding(){
     static const auto lut=[]{
         std::array<std::uint8_t,32769> a{};
         for(unsigned i=0;i<a.size();++i){
@@ -71,6 +71,9 @@ std::uint8_t encode(double v){
         }
         return a;
     }();
+    return lut;
+}
+inline std::uint8_t encode(double v,const std::array<std::uint8_t,32769>& lut){
     return lut[unsigned(std::clamp(v,0.,1.)*32768+.5)];
 }
 }
@@ -103,7 +106,10 @@ static void matrix(Bytes b,bool gray,bool allow_matrix_fallback,
     for(unsigned c=0;c<3;++c){
         const char key="rgb"[c];
         const auto column=xyz(get(fourcc(key,'X','Y','Z')));
-        curves[c]=trc<N>(get(fourcc(key,'T','R','C')));
+        const auto curve=get(fourcc(key,'T','R','C'));
+        const auto red=get(fourcc('r','T','R','C'));
+        if(c&&curve.data()==red.data()&&curve.size()==red.size())curves[c]=curves[0];
+        else curves[c]=trc<N>(curve);
         for(unsigned j=0;j<3;++j){
             check(std::abs(column[j])<4.);
             const double v=m[j][0]*column[0]+m[j][1]*column[1]+m[j][2]*column[2];
@@ -117,27 +123,32 @@ static void matrix(Bytes b,bool gray,bool allow_matrix_fallback,
 // conversion. Build the interpolation data once per profile, not per pixel.
 struct RgbLut {
     using Tables=std::array<std::vector<double>,3>;
-    Tables input,mid,output;
-    std::array<unsigned,3> size{};
+    Tables mid,output;
+    std::array<std::vector<double>,4> input;
+    std::array<unsigned,4> size{};
+    bool cmyk=false;
     std::vector<Triple> grid;
     Triple shift{};
     std::array<Triple,3> m{{{1,0,0},{0,1,0},{0,0,1}}};
     bool lab=false,legacy=false;
     double xyzScale=65535./32768.;
-    static Triple apply(const Tables& t,Triple v){
-        for(unsigned i=0;i<3;++i)if(!t[i].empty()){
-            const unsigned top=unsigned(t[i].size()-1);
-            double x=std::clamp(v[i],0.,1.)*top;
-            unsigned lo=std::min(unsigned(x),top-1);
-            v[i]=std::lerp(t[i][lo],t[i][lo+1],x-lo);
-        }
+    static double interpolate(const std::vector<double>& t,double v){
+        if(t.empty())return v;
+        const unsigned top=unsigned(t.size()-1);
+        const double x=std::clamp(v,0.,1.)*top;
+        unsigned lo=std::min(unsigned(x),top-1);
+        return std::lerp(t[lo],t[lo+1],x-lo);
+    }
+    static Triple apply(const auto& t,Triple v){
+        for(unsigned i=0;i<3;++i)v[i]=interpolate(t[i],v[i]);
         return v;
     }
-    Triple convert(Triple v)const{
+    Triple convert(Triple v,double black=0)const{
         v=apply(input,v);
         if(!grid.empty()){
+            const unsigned stride=cmyk?size[3]:1;
             unsigned offset=0;
-            unsigned step[]{size[1]*size[2],size[2],1};
+            unsigned step[]{size[1]*size[2]*stride,size[2]*stride,stride};
             for(unsigned i=0;i<3;++i){
                 double q=std::clamp(v[i],0.,1.)*(size[i]-1);
                 unsigned base=std::min(unsigned(q),size[i]-2);
@@ -148,11 +159,25 @@ struct RgbLut {
                 if(v[i]<v[j]){std::swap(v[i],v[j]);std::swap(step[i],step[j]);}
             };
             order(0,1);order(1,2);order(0,1);
-            auto& a=grid[offset];auto& b=grid[offset+step[0]];
-            auto& c=grid[offset+step[0]+step[1]];auto& d=grid[offset+step[0]+step[1]+step[2]];
             auto [u,s,t]=v;
-            for(unsigned i=0;i<3;++i)
-                v[i]=a[i]*(1-u)+b[i]*(u-s)+c[i]*(s-t)+d[i]*t;
+            auto slice=[&](unsigned p){
+                auto& a=grid[p];auto& b=grid[p+step[0]];
+                auto& c=grid[p+step[0]+step[1]];auto& d=grid[p+step[0]+step[1]+step[2]];
+                Triple result;
+                for(unsigned i=0;i<3;++i)
+                    result[i]=a[i]*(1-u)+b[i]*(u-s)+c[i]*(s-t)+d[i]*t;
+                return result;
+            };
+            if(cmyk){
+                // K varies fastest. Both slices share the same CMY tetrahedron.
+                double k=std::clamp(interpolate(input[3],black),0.,1.)*(stride-1);
+                unsigned lo=std::min(unsigned(k),stride-2);
+                v=slice(offset+lo);
+                if(k!=lo){
+                    const auto hi=slice(offset+lo+1);
+                    for(unsigned j=0;j<3;++j)v[j]=std::lerp(v[j],hi[j],k-lo);
+                }
+            }else v=slice(offset);
         }
         v=apply(mid,v);
         auto pcs=shift;
@@ -170,7 +195,8 @@ struct RgbLut {
     }
     void parse(Bytes b){
         auto type=be(b,0);
-        check(!be(b,4)&&be(b,8,2)==0x0303);
+        const unsigned channels=cmyk?4:3;
+        check(!be(b,4)&&be(b,8,1)==channels&&be(b,9,1)==3);
         unsigned pos=0,bytes=0;
         auto read=[&](){
             double x=be(b,pos,bytes)/(bytes==1?255.:65535.);
@@ -178,7 +204,8 @@ struct RgbLut {
         };
         auto cube=[&]{
             unsigned n=1;
-            for(unsigned g:size){check(g>=2&&g<=65);n*=g;}
+            for(unsigned i=0;i<channels;++i){auto g=size[i];check(g>=2&&g<=65);n*=g;}
+            check(n<=1024*1024);
             check((bytes==1||bytes==2)&&pos<=b.size()&&n*3*bytes<=b.size()-pos);
             grid.resize(n);
             for(auto& v:grid)for(auto& x:v)x=read();
@@ -187,9 +214,9 @@ struct RgbLut {
             auto section=[&](unsigned p){
                 unsigned q=be(b,p);check(!q||(q>=32&&q%4==0&&q<b.size()));return q;
             };
-            auto curves=[&](unsigned q,Tables& tables){
+            auto curves=[&](unsigned q,auto& tables){
                 if(!q)return;
-                for(auto& t:tables){
+                for(auto& t:std::span(tables).first(std::min<std::size_t>(channels,tables.size()))){
                     unsigned len=0;
                     if(be(b,q)==fourcc('p','a','r','a')){
                         constexpr unsigned counts[]{1,3,4,5,7};
@@ -205,7 +232,7 @@ struct RgbLut {
             check(section(12)&&bool(section(16))==bool(section(20))&&bool(section(24))==bool(section(28)));
             curves(section(28),input);curves(section(20),mid);curves(section(12),output);
             if(unsigned q=section(24)){
-                for(unsigned i=0;i<3;++i)size[i]=be(b,q+i,1);
+                for(unsigned i=0;i<channels;++i)size[i]=be(b,q+i,1);
                 bytes=be(b,q+16,1);pos=q+20;cube();
             }
             if(unsigned q=section(16)){
@@ -220,16 +247,17 @@ struct RgbLut {
             size.fill(be(b,10,1));bytes=small?1:2;
             legacy=!small;pos=small?48:52;
             if(small)xyzScale=255./128;
-            auto table=[&](Tables& tables,unsigned n){
+            auto table=[&](auto& tables,unsigned n){
                 check(n>=2&&n<=4096);
-                for(auto& t:tables){t.resize(n);for(auto& x:t)x=read();}
+                for(auto& t:std::span(tables).first(std::min<std::size_t>(channels,tables.size()))){t.resize(n);for(auto& x:t)x=read();}
             };
             table(input,small?256:be(b,48,2));cube();table(output,small?256:be(b,50,2));
         }
     }
 };
-static std::shared_ptr<const RgbLut> readLut(Bytes b){
-    if(b.size()<132||be(b,16)!=fourcc('R','G','B',' '))return {};
+static std::shared_ptr<const RgbLut> readLut(Bytes b,bool cmyk=false){
+    const auto space=cmyk?fourcc('C','M','Y','K'):fourcc('R','G','B',' ');
+    if(b.size()<132||be(b,16)!=space)return {};
     unsigned n=be(b,128);check(n<=256&&132+12*n<=b.size());
     unsigned selected=0,relative=0;
     for(unsigned i=0;i<n;++i){
@@ -242,14 +270,25 @@ static std::shared_ptr<const RgbLut> readLut(Bytes b){
     auto len=be(b,0);
     check(len>=132+12*n&&len<=b.size()&&b.size()-len<=3&&len<=4*1024*1024&&
           (b[8]==2||b[8]==4)&&be(b,36)==fourcc('a','c','s','p')&&
-          (be(b,12)==fourcc('m','n','t','r')||be(b,12)==fourcc('s','c','n','r')));
+          (be(b,12)==fourcc('m','n','t','r')||be(b,12)==fourcc('s','c','n','r')||be(b,12)==fourcc('p','r','t','r')));
     auto lut=std::make_shared<RgbLut>();
+    lut->cmyk=cmyk;
     lut->lab=be(b,20)==fourcc('L','a','b',' ');
     check(lut->lab||be(b,20)==fourcc('X','Y','Z',' '));
     unsigned off=be(b,selected+4),sz=be(b,selected+8);
     check(off>=132+12*n&&off%4==0&&off<=len&&sz<=len-off);
     lut->parse(b.subspan(off,sz));
+    check(!cmyk||!lut->grid.empty());
     return lut;
+}
+CmykIcc read_cmyk_icc(Bytes b){
+    try{return {readLut(b,true)};}
+    catch(const HeifUnsupported&){return {};}
+}
+void CmykIcc::store(std::uint8_t* dst,double c,double m,double y,double k)const{
+    const auto colour=lut->convert({c,m,y},k);
+    const auto& table=encoding();
+    for(unsigned i=0;i<3;++i)dst[2-i]=encode(colour[i],table);
 }
 Triple MatrixIcc::lookup(Triple v)const{return lut->convert(v);}
 
@@ -275,6 +314,7 @@ void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned wo
     std::array<std::array<Triple,256>,3> linear{};
     for(unsigned c=0;c<3;c++)for(unsigned i=0;i<256;++i)for(unsigned j=0;j<3;++j)
         linear[c][i][j]=columns[c][j]*curves[c][i];
+    const auto& table=encoding();
     check(im.pixels.size()%4==0);
     constexpr std::size_t chunk=4*65536;
     if(im.pixels.size()<4*512*1024)workers=1;
@@ -284,11 +324,11 @@ void heif_icc_to_srgb(Image& im,Bytes bytes,const HeifColor* profile,unsigned wo
             auto p=im.pixels.data()+i;
             if(lut){
                 auto v=lut->convert({p[2]/255.,p[1]/255.,p[0]/255.});
-                for(unsigned j=0;j<3;++j)p[2-j]=encode(v[j]);
+                for(unsigned j=0;j<3;++j)p[2-j]=encode(v[j],table);
                 continue;
             }
             const auto& r=linear[0][p[2]];const auto& g=linear[1][p[1]];const auto& blue=linear[2][p[0]];
-            for(unsigned j=0;j<3;++j)p[2-j]=encode(r[j]+g[j]+blue[j]);
+            for(unsigned j=0;j<3;++j)p[2-j]=encode(r[j]+g[j]+blue[j],table);
         }
     });
 }
