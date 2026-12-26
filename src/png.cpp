@@ -68,6 +68,20 @@ unsigned paeth(int a,int b,int c){
     const bool preferLeft=pa<=pb;
     return unsigned(std::min(pa,pb)<=pc?(preferLeft?a:b):c);
 }
+// Process all channels of a pixel together. The next pixel depends on the
+// reconstructed left pixel, but its channels are independent of each other.
+template<unsigned N,bool Paeth>
+void predict(const std::uint8_t* src,const std::uint8_t* prev,std::uint8_t* dst,std::size_t row){
+    unsigned left[N]{},corner[N]{};
+    for(std::size_t i=0;i<row;i+=N){
+        for(unsigned k=0;k<N;++k){
+            unsigned up=prev[i+k];
+            unsigned prediction=Paeth?paeth(left[k],up,corner[k]):(left[k]+up)/2;
+            corner[k]=up;
+            left[k]=dst[i+k]=std::uint8_t(src[i+k]+prediction);
+        }
+    }
+}
 }
 bool has_png_signature(View b) noexcept{
     constexpr std::array<std::uint8_t,8> sig{137,80,78,71,13,10,26,10};
@@ -379,11 +393,24 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             for(std::size_t x=0;x<row;++x)current[x]=std::uint8_t(bytes[x+1]+prev[x]);
         }else if(f==1){
 #ifdef CPV_PIXEL_OPS
+#ifdef CPV_ARM64
+            if(!edge&&!native&&!interlace&&!wide&&!transparent&&depth==8&&
+               (color==2||color==6)&&pixel_ops::features().neon){
+                auto dst=sink?line.data():image.pixels.data()+4*w*y;
+                pixel_ops::png_sub_bgra(bytes.data()+1,current.data(),dst,row,unsigned(filterBpp));
+                if(sink)(*sink)(line);
+                ++y;prev.swap(current);return;
+            }else
+#endif
             pixel_ops::sub_filter(bytes.data()+1,current.data(),row,unsigned(filterBpp));
 #else
             std::copy_n(bytes.data()+1,filterBpp,current.data());
             for(auto x=filterBpp;x<row;++x)current[x]=std::uint8_t(bytes[x+1]+current[x-filterBpp]);
 #endif
+        }else if(filterBpp==3||filterBpp==4){
+            auto fn=filterBpp==3?(f==4?predict<3,true>:predict<3,false>):
+                                 (f==4?predict<4,true>:predict<4,false>);
+            fn(bytes.data()+1,prev.data(),current.data(),row);
         }else for(std::size_t x=0;x<row;++x){
             const unsigned a=x>=filterBpp?current[x-filterBpp]:0,bv=prev[x],c=x>=filterBpp?prev[x-filterBpp]:0;
             unsigned predictor=0;

@@ -126,21 +126,39 @@ struct Matrix {
             need(std::abs(v) <= 1e9);
     }
     void transform(S s) {
-        trim(s);
+        s=clean(s);
+        if (s=="none") return;
         while (!s.empty()) {
             auto cmd = clean(until(s, "("));
             auto args = until(s, ")");
-            double x = number(args);
-            if (cmd == "translate")
-                append({1, 0, 0, 1, x, args.empty() ? 0 : number(args)});
-            else if (cmd == "scale")
-                append({x, 0, 0, args.empty() ? x : number(args)});
-            else if (cmd == "skewX")append({1,0,std::tan(x*pi/180),1});
-            else if (cmd == "skewY")append({1,std::tan(x*pi/180),0,1});
-            else if (cmd == "matrix")
-                append({x, number(args), number(args), number(args), number(args), number(args)});
-            else if (cmd == "rotate") {
-                double angle = x * pi / 180, u = 0, v = 0;
+            auto argument=[&](S kind){
+                double v=number(args);
+                if(kind=="angle"){
+                    if(take(args,"turn"))v*=360;
+                    else if(take(args,"grad"))v*=.9;
+                    else if(take(args,"rad"))v*=180/pi;
+                    else take(args,"deg");
+                } else if(kind=="length")take(args,"px");
+                else if(kind=="scale"&&take(args,"%"))v/=100;
+                trim(args," ,\n\t\r");
+                return v;
+            };
+            if (cmd=="translate" || cmd=="translateX" || cmd=="translateY"){
+                double t=argument("length");
+                append({1,0,0,1,cmd=="translateY"?0:t,cmd=="translateY"?t:
+                    cmd=="translate"&&!args.empty()?argument("length"):0});
+            } else if(cmd=="scale" || cmd=="scaleX" || cmd=="scaleY"){
+                double t=argument("scale");
+                append({cmd=="scaleY"?1:t,0,0,cmd=="scaleX"?1:
+                    cmd=="scale"&&!args.empty()?argument("scale"):t});
+            } else if(cmd=="skewX" || cmd=="skewY" || cmd=="skew"){
+                double t=std::tan(argument("angle")*pi/180);
+                append({1,cmd=="skewY"?t:cmd=="skew"&&!args.empty()?std::tan(argument("angle")*pi/180):0,
+                        cmd=="skewY"?0:t,1});
+            } else if (cmd == "matrix")
+                append({number(args), number(args), number(args), number(args), number(args), number(args)});
+            else if (cmd == "rotate" || cmd=="rotateZ") {
+                double angle = argument("angle") * pi / 180, u = 0, v = 0;
                 if (!args.empty()) {
                     u = number(args);
                     v = number(args);
@@ -285,6 +303,7 @@ struct Gradient {
     Matrix transform;
     Image tile;
     std::vector<std::pair<double,Color>> stops;
+    S ink;
     static double fraction(S s){
         auto v=number(s);
         if(take(s,"%"))v/=100;
@@ -292,6 +311,7 @@ struct Gradient {
         return v;
     }
     Gradient(const Attributes& a,bool circle,double width,double height):radial(circle){
+        ink=a.get("color","black");
         auto units=a.get("gradientUnits","objectBoundingBox");
         user=units=="userSpaceOnUse";
         spread=a.get("spreadMethod","pad");
@@ -320,7 +340,9 @@ struct Gradient {
     }
     void stop(const Attributes& a){
         need(stops.size()<256);
-        auto c=color(a.get("stop-color","black"));
+        auto paint=a.get("stop-color","black");
+        if(paint=="currentColor"||paint=="currentcolor")paint=a.get("color",ink);
+        auto c=color(paint=="currentColor"||paint=="currentcolor"?S("black"):paint);
         c[3]=unsigned(c[3]*std::clamp(fraction(a.get("stop-opacity","1")),0.,1.)+.5);
         auto t=std::clamp(fraction(a.get("offset","0")),stops.empty()?0.:stops.back().first,1.);
         stops.emplace_back(t,c);
@@ -389,7 +411,7 @@ struct Style {
     double dash{},gap{},offset{},pathLength{};
     S fontWeight,fontStyle,fontFamily,anchor,markerStart,markerEnd,markerMid;
     double fontSize=16,tracking=0,wordGap=0,baselineShift=0;
-    S baselineMode;
+    S baselineMode,textCase;
     S nodeId,classes;
     bool even = false, hidden = false, normalized = false, undisplayed = false;
     std::optional<Color> contextStroke,contextFill;
@@ -416,7 +438,8 @@ struct Style {
         };
         tracking=distance(a.get("letter-spacing"),tracking);
         wordGap=distance(a.get("word-spacing"),wordGap);
-        baselineMode=a.get("dominant-baseline",baselineMode);
+        baselineMode=a.get("alignment-baseline",a.get("dominant-baseline",baselineMode));
+        textCase=a.get("text-transform",textCase);
         auto shift=a.get("baseline-shift");
         baselineShift=shift=="super"?fontSize*.4:shift=="sub"?-fontSize*.2:distance(shift,baselineShift);
         markerStart=a.get("marker-start",a.get("marker",markerStart));
@@ -1343,6 +1366,42 @@ void filter_layer(Canvas &canvas,const Definitions &defs,S ref,Matrix m,const Su
                 result[i+3]=Byte(a0*(shadow?result[i+3]/255.:1.)+.5);
             }
             if(shadow)composite(result,input(a.get("in")));
+        }else if(tag=="feDisplacementMap"){
+            auto channel=[](S id){
+                auto k=S("BGRA").find(id);
+                need(id.size()==1&&k<4);
+                return k;
+            };
+            const auto xc=channel(a.get("xChannelSelector","A"));
+            const auto yc=channel(a.get("yChannelSelector","A"));
+            const auto& map=input(a.get("in2"));
+            const double scale=a.value("scale");
+            if(scale!=0){
+                // Read the displacement from straight channels. Interpolate
+                // premultiplied samples so transparent edges have no matte.
+                canvas.charge(pixels*8);
+                Surface moved(size);
+                for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+                    auto j=4*(y*w+x);
+                    double u=scale*(map[j+xc]/255.-.5),v=scale*(map[j+yc]/255.-.5);
+                    double sx=x+m.a*u+m.c*v,sy=y+m.b*u+m.d*v;
+                    if(sx<=-1||sx>=w||sy<=-1||sy>=h)continue;
+                    int ix=int(std::floor(sx)),iy=int(std::floor(sy));
+                    double dx=sx-ix,dy=sy-iy,alpha=0,rgb[3]{};
+                    for(int row=0;row<=1;++row)for(int col=0;col<=1;++col){
+                        if(unsigned(ix+col)>=w||unsigned(iy+row)>=h)continue;
+                        auto i=4*((iy+row)*w+(ix+col));
+                        double weight=(row?dy:1-dy)*(col?dx:1-dx)*result[i+3];
+                        alpha+=weight;
+                        for(unsigned k=0;k<3;++k)rgb[k]+=weight*result[i+k];
+                    }
+                    if(alpha>0){
+                        moved[j+3]=Byte(alpha+.5);
+                        for(unsigned k=0;k<3;++k)moved[j+k]=Byte(rgb[k]/alpha+.5);
+                    }
+                }
+                result.swap(moved);
+            }
         }else if(tag=="feSpecularLighting"||tag=="feDiffuseLighting"){
             const bool spec=tag=="feSpecularLighting";
             const double exponent=a.value("specularExponent",1);
@@ -1566,7 +1625,7 @@ void filter_layer(Canvas &canvas,const Definitions &defs,S ref,Matrix m,const Su
     bounds.crop(canvas,root,"filterUnits",original,im.pixels);
 }
 struct Effect {
-    S mask,filter;
+    S mask,filter,maskMode;
     Surface background,subject;
     Matrix matrix;
     double opacity{};
@@ -1927,6 +1986,8 @@ double lettering(Geometry& g,S str,const Attributes& a,const Style& style,double
         const unsigned* bits=k==S::npos?nullptr:glyphs[k];
         if(ch>=1040&&ch<=1103)bits=cyr[(ch-1040)%32];
         if(ch==1025||ch==1105)bits=cyr[32];
+        if(style.textCase=="uppercase")lower=false;
+        if(style.textCase=="lowercase"&&((ch>='A'&&ch<='Z')||(ch>=1040&&ch<=1071)||ch==1025))lower=true;
         if(bits)for(unsigned row=0;row<7;++row){
             double h=lower?dy*.8:dy;
             const auto &ink=runs[bits[row]];
@@ -2100,9 +2161,23 @@ void cascade(Attributes &a,S tag,S css,S parent={},const Style* inherited=nullpt
         parsed.add("style", rule.declarations);
         parsed.style();
         for (auto [key, val] : parsed.entries)
-            if (key != "style" && key != "transform")
+            if (key != "style")
                 a.add(key, val);
     }
+}
+Point transform_origin(S s,Point offset,Point extent){
+    if(s.empty())return {};
+    auto first=s.substr(0,s.find_first_of(space));
+    auto second=clean(s.substr(first.size()));
+    if(first=="top"||first=="bottom"||second=="left"||second=="right")
+        std::swap(first,second);
+    auto coordinate=[](S value,double start,double span,bool horizontal){
+        if(value.empty()||value=="center")return start+span*.5;
+        if(value==(horizontal?"left":"top"))return start;
+        if(value==(horizontal?"right":"bottom"))return start+span;
+        return start+(value.ends_with("%")?Gradient::fraction(value)*span:length(value));
+    };
+    return {coordinate(first,offset.x,extent.x,true),coordinate(second,offset.y,extent.y,false)};
 }
 struct Timeline {
     double ms{};
@@ -2110,6 +2185,7 @@ struct Timeline {
     bool active{};
     std::string animatedFill,animatedStroke;
     double unchangedUntil=1.e18;
+    Point viewOffset{},viewExtent{};
     void apply(Attributes& a,S tag,S& input,bool leaf,Matrix& transform,unsigned& vertices){
         if(!css.empty()){
             auto action=a.get("animation");
@@ -2126,8 +2202,7 @@ struct Timeline {
                         return number(degrees);
                     };
                     auto from=angle(),to=angle();
-                    auto anchor=a.get("transform-origin","0 0");
-                    auto x=length(until(anchor," ")),y=length(clean(anchor));
+                    auto [x,y]=transform_origin(a.get("transform-origin"),viewOffset,viewExtent);
                     double t=ms/duration;
                     t=action.find("infinite")!=S::npos?t-std::floor(t):std::min(1.,t);
                     double r=(from+t*(to-from))*pi/180;
@@ -2412,7 +2487,8 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 cascade(attr,"mask",timeline.css,{},nullptr);
                 attr.style();
             }
-            auto mode=attr.get("mask-type","luminance");
+            auto mode=fx->maskMode;
+            if(mode.empty()||mode=="match-source")mode=attr.get("mask-type","luminance");
             need(mode=="alpha"||mode=="luminance");
             fx->alpha=mode=="alpha";
             fx->inverse=assets&&assets->lottie&&attr.get("data-invert")=="1";
@@ -2588,7 +2664,12 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                                 bool single=false;attributes(inheritedStops,single);need(single);trim(inheritedStops);continue;
                             }
                             need(take(inheritedStops,"<stop"));
-                            bool stopLeaf=false;auto stop=attributes(inheritedStops,stopLeaf);stop.style();
+                            bool stopLeaf=false;auto stop=attributes(inheritedStops,stopLeaf);
+                            if(!timeline.css.empty()){
+                                canvas.charge(timeline.css.size());
+                                cascade(stop,"stop",timeline.css,tag);
+                            }
+                            stop.style();
                             it->second.stop(stop);
                             if(!stopLeaf)until(inheritedStops,"</stop>");
                             trim(inheritedStops);
@@ -2637,6 +2718,8 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 h = height;
             }
             canvas.viewWidth=w;canvas.viewHeight=h;
+            timeline.viewOffset={x,y};
+            timeline.viewExtent={w,h};
             if (edge && edge < std::max(width, height)) {
                 double ratio = double(edge) / std::max(width, height);
                 width = std::max(1u, unsigned(width * ratio + .5));
@@ -2687,7 +2770,14 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 a.numeric.emplace_back(key,Gradient::fraction(v)*(style.normalized?1.:span));
             }
         }
-        style.set(a);style.nodeId=a.get("id");style.classes=a.get("class");
+        auto pivot=a.get("transform-origin");
+        if(!pivot.empty()&&!a.get("transform").empty()&&a.get("transform-box","view-box")=="view-box"){
+            auto [x,y]=transform_origin(pivot,timeline.viewOffset,timeline.viewExtent);
+            style.matrix.append({1,0,0,1,x,y});
+            style.set(a);
+            style.matrix.append({1,0,0,1,-x,-y});
+        }else style.set(a);
+        style.nodeId=a.get("id");style.classes=a.get("class");
         if (auto ref = a.get("clip-path", "none"); ref != "none" && !style.hidden)
             clip(canvas, style, ref, defs, vertices, assets && assets->document);
         std::unique_ptr<Effect> effect;
@@ -2702,7 +2792,10 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             effect->opacity=std::exchange(style.opacity,1.);
             effect->clip=std::move(style.clip);
             if(filter!="none")effect->filter=filter;
-            if(mask!="none")effect->mask=mask;
+            if(mask!="none"){
+                effect->mask=mask;
+                effect->maskMode=a.get("mask-mode");
+            }
             effect->background=std::move(pixels);
             const bool local=assets && assets->lottie && filter=="none" && mask=="none" && !effect->clip;
             if(local)effect->parent=std::exchange(canvas.painted,Painted{});

@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.3/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.3/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.3/ClassicPhotoViewer-1.3.3-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.4/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.4/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.4/ClassicPhotoViewer-1.3.4-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -18,7 +18,7 @@ Choose the installer for your operating system and processor. On Windows, use De
 
 - **Browse photos.** Move through supported files in either direction, wrap around at the ends of a folder, zoom, pan, rotate the view and switch to full screen. On Windows, start a slideshow with **F5**.
 - **Zoom into large photos.** For supported baseline JPEGs and large HEIC grids, the viewer reads source detail for the visible area while keeping the overview on screen.
-- **Play animations.** Open GIF, APNG, animated WebP, animated JPEG XL and supported AVIF and HEIF sequences. The viewer also handles selected SVG, Lottie, sticker, cursor and sprite animations.
+- **Play animations.** Open GIF, APNG, animated WebP, animated JPEG XL and supported AVIF and HEIF sequences. The viewer also handles selected SVG, SVGZ, Lottie, dotLottie, TGS, MNG, cursor and sprite animations. SVG rendering works offline with scripts and external resource loading disabled.
 - **Inspect camera images.** View supported sensor data, HEIC photos with depth or portrait masks, embedded previews, exposure settings and other available metadata. The viewer applies orientation and supported colour profiles and maps selected HDR images to SDR.
 - **Read documents.** Turn pages independently of folder navigation. For supported PDF and XPS content, zooming redraws visible detail from the page description. A scan retains the resolution of its source pixels.
 - **Check a file.** Open Properties or Checksums from the context menu. Calculate CRC32, MD5, SHA-1, SHA-256 and SHA-512 on demand. Viewing, rotating the view and inspecting a file leave the original unchanged.
@@ -152,4 +152,4 @@ Supported DNG layouts include Bayer and selected Fujifilm X-Trans mosaics, linea
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.3.3_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage38-1.3.3/docs/STAGE_38.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.3.4_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage39-1.3.4/docs/STAGE_39.md) · [License](LICENSE)

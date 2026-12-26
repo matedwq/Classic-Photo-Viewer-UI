@@ -334,8 +334,16 @@ struct Renderer {
         }
         auto r = sample(tr["r"].exists ? tr["r"] : tr["rz"], t).get();
         double alpha = opacity ? sample(tr["o"], t).get(0, 100) : 100;
+        Str shear;
+        if(tr["sk"].exists){
+            double skew=sample(tr["sk"],t).get();
+            if(skew!=0){
+                double axis=sample(tr["sa"],t).get();
+                shear=" rotate("+num(-axis)+") skewX("+num(-skew)+") rotate("+num(axis)+")";
+            }
+        }
         return Str(layer && alpha<100?"<g data-isolate='1'":"<g")+" opacity='" + num(alpha * .01) + "' transform='translate(" + pair(x, y) + ") rotate(" + num(r) +
-               ") scale(" + pair(scale.get(0, 100) * .01, scale.get(1, 100) * .01) + ") translate(" +
+               ")"+shear+" scale(" + pair(scale.get(0, 100) * .01, scale.get(1, 100) * .01) + ") translate(" +
                pair(-a.get(), -a.get(1)) + ")'>";
     }
     Str path(Tween tween) {

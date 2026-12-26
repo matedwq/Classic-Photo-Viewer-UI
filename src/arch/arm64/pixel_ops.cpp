@@ -82,6 +82,49 @@ uint8x8_t composite(uint8x8_t channel,uint8x8_t alpha,unsigned background){
     return vshrn_n_u16(vaddq_u16(biased,vshrq_n_u16(biased,8)),8);
 }
 }
+// Preserve the native RGB(A) row for the next filter, but emit its BGRA
+// surface in the same pass. For RGB each vector consumes 12 of 16 bytes.
+// The four lookahead bytes are inside the row and are overwritten below.
+template<unsigned step>
+static void png_sub(const std::uint8_t* src,std::uint8_t* row,std::uint8_t* dst,std::size_t n){
+    constexpr unsigned stride=step*4;
+    constexpr auto repeat=[]{
+        std::array<std::uint8_t,16> index{};
+        for(unsigned i=0;i<16;++i)index[i]=std::uint8_t(stride-step+i%step);
+        return index;
+    }();
+    constexpr auto exchange=[]{
+        std::array<std::uint8_t,16> index{};
+        for(unsigned i=0;i<16;i+=4){
+            index[i]=std::uint8_t(i/4*step+2);index[i+1]=index[i]-1;
+            index[i+2]=index[i]-2;index[i+3]=step==4?std::uint8_t(i+3):255;
+        }
+        return index;
+    }();
+    const auto lanes=vld1q_u8(repeat.data()),order=vld1q_u8(exchange.data());
+    auto carry=vdupq_n_u8(0);
+    const auto zero=carry;
+    std::size_t x=0;
+    for(;x+16<=n;x+=stride,dst+=16){
+        auto a=vld1q_u8(src+x);
+        a=vaddq_u8(a,vextq_u8(zero,a,16-step));
+        a=vaddq_u8(a,vextq_u8(zero,a,16-2*step));
+        a=vaddq_u8(a,carry);
+        carry=vqtbl1q_u8(a,lanes);
+        vst1q_u8(row+x,a);
+        auto pixels=vqtbl1q_u8(a,order);
+        if constexpr(step==3)pixels=vorrq_u8(pixels,vreinterpretq_u8_u32(vdupq_n_u32(0xff000000u)));
+        vst1q_u8(dst,pixels);
+    }
+    for(;x<n;x+=step,dst+=4){
+        for(unsigned c=0;c<step;++c)row[x+c]=std::uint8_t(src[x+c]+(x?row[x+c-step]:0));
+        dst[0]=row[x+2];dst[1]=row[x+1];dst[2]=row[x];dst[3]=step==4?row[x+3]:255;
+    }
+}
+void png_sub_bgra(const std::uint8_t* src,std::uint8_t* row,std::uint8_t* dst,std::size_t n,unsigned step) noexcept{
+    if(step==4)png_sub<4>(src,row,dst,n);
+    else png_sub<3>(src,row,dst,n);
+}
 void sub_filter(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,unsigned step) noexcept{
     std::size_t x=0;
     if(features().neon)switch(step){

@@ -12,20 +12,16 @@ unsigned little(std::span<const std::uint8_t> b,std::size_t at,unsigned n){
 }
 Vp8Bool::Vp8Bool(std::span<const std::uint8_t> bytes):bytes_(bytes){
     if(bytes.empty()||bytes.size()>256u*1024u*1024u)fail("VP8 boolean partition size");
-    value_=bytes.front();
+    // The initial code must lie inside the half-open interval [0,255).
+    if(bytes.front()==255)fail("VP8 boolean code out of range");
+    refill();
 }
-bool Vp8Bool::read(unsigned probability){
-    if(probability>255)fail("VP8 probability");
-    const unsigned split=1+((range_-1)*probability>>8);
-    const bool one=value_>=split;
-    if(one){value_-=split;range_-=split;}else range_=split;
-    while(range_<128){
-        if(bit_/8>=bytes_.size())fail("VP8 truncated boolean partition");
-        range_*=2;
-        value_=2*value_+((bytes_[bit_/8]>>(7-bit_%8))&1u);
-        ++bit_;
+void Vp8Bool::refill(){
+    while(available_<=24&&next_<bytes_.size()){
+        value_|=unsigned(bytes_[next_++])<<(24-available_);
+        available_+=8;
     }
-    return one;
+    if(available_<8)fail("VP8 truncated boolean partition");
 }
 unsigned Vp8Bool::literal(unsigned n){
     if(n>24)fail("VP8 literal width");

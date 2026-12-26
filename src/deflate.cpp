@@ -71,6 +71,21 @@ struct Tree{
                 r.p+=entry&15;return entry>>4;
             }
         }
+        // A short-code miss with at least 15 available bits starts
+        // at length ten. Reverse one window instead of fetching each bit.
+        if(pos+2<r.b.size()){
+            unsigned v=(unsigned(r.b[pos])|(unsigned(r.b[pos+1])<<8)|
+                        (unsigned(r.b[pos+2])<<16))>>(r.p%8);
+            v=((v&0x5555)<<1)|((v&0xaaaa)>>1);
+            v=((v&0x3333)<<2)|((v&0xcccc)>>2);
+            v=((v&0x0f0f)<<4)|((v&0xf0f0)>>4);
+            v=((v&255)<<8)|(v>>8);
+            for(unsigned n=10;n<=max;++n){
+                const unsigned j=(v>>(16-n))-first[n];
+                if(j<count[n]){r.p+=n;return symbols[offset[n]+j];}
+            }
+            bad();
+        }
         unsigned code=0;
         for(unsigned n=1;n<=max;++n){code=(code<<1)|r.get(1);if(code>=first[n]&&code-first[n]<count[n])return symbols[offset[n]+code-first[n]];}
         bad();
@@ -122,6 +137,14 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
             if(symbol<256){
                 if(out.size()==expected)bad();
                 out.push_back(static_cast<std::uint8_t>(symbol));
+                // Reuse the same checked window on literal-heavy streams.
+                // A match, end marker or long prefix remains unconsumed.
+                for(unsigned j=1;j<5&&out.size()<expected;++j){
+                    const unsigned next=lit.short_codes[(bits>>used)&511];
+                    if(!next||next>=4096)break;
+                    out.push_back(static_cast<std::uint8_t>(next>>4));
+                    used+=next&15;
+                }
                 r.p+=used;
                 continue;
             }
@@ -437,12 +460,26 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             advance(1);
         }
         void repeat(unsigned distance,unsigned n){
+            // Avoid a second bounds calculation and split loop for the
+            // common in-row match. Preserve the original scanline history.
+            if(distance>=n&&n<=end-pos){
+                std::memcpy(buffer.data()+pos,buffer.data()+pos-distance,n);
+                advance(n);
+                return;
+            }
             while(n){
                 const auto amount=std::min<std::size_t>(n,end-pos);
                 auto* dst=buffer.data()+pos;
                 if(distance>=amount)std::memcpy(dst,dst-distance,amount);
                 else if(distance==1)std::memset(dst,dst[-1],amount);
-                else if(distance==4){
+                else if(distance==3&&amount>=12){
+                    // Repeat an RGB triple without a chain of tiny copies.
+                    std::array<std::uint8_t,12> pattern;
+                    for(unsigned i=0;i<12;i+=3)std::memcpy(pattern.data()+i,dst-3,3);
+                    std::size_t j=0;
+                    for(;j+12<=amount;j+=12)std::memcpy(dst+j,pattern.data(),12);
+                    if(j<amount)std::memcpy(dst+j,pattern.data(),amount-j);
+                }else if(distance==4){
                     std::uint32_t pattern;
                     std::memcpy(&pattern,dst-4,4);
                     std::size_t j=0;

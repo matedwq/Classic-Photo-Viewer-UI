@@ -80,9 +80,16 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
     };
     struct Job {std::size_t index; Bytes data;};
     std::vector<Job> jobs;
+    // Align batches with the available performance cores on Apple silicon.
+    // Compressed data, retained bytes and the per-frame cap remain bounded.
+#ifdef __APPLE__
+    const unsigned lanes=std::min(4u,arm_decode_capacity());
+#else
+    constexpr unsigned lanes=3;
+#endif
     std::size_t buffered=0;
     auto flush=[&]{
-        heif_parallel_for(0,jobs.size(),3,[&](std::size_t i){
+        heif_parallel_for<true>(0,jobs.size(),lanes,[&](std::size_t i){
             auto& job=jobs[i];
             auto& im=result.frames[job.index].image;
             im=expand(im.width,im.height,job.data);
@@ -104,7 +111,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
             jobs.push_back({result.frames.size(),std::move(compressed)});
             compressed.clear();
             result.frames.push_back(std::move(frame));active=false;
-            if(jobs.size()==6)flush();
+            if(jobs.size()==lanes*2)flush();
             return true;
         }
         return false;

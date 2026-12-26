@@ -8,11 +8,17 @@ namespace cpv {
 class WebpPlayback {
 public:
     explicit WebpPlayback(WebpAnimation animation);
+    // Only full retained replacements survive an advance unchanged.
+    bool immutable_frame() const noexcept{return !canvas_;}
     const Image& image() const noexcept{return canvas_?canvas_->image():animation_.frames[index_].image;}
     std::size_t index() const noexcept{return index_;}
     std::uint64_t completed_plays() const noexcept{return completed_;}
     bool finished() const noexcept{return finished_;}
     std::uint32_t delay_ms() const noexcept;
+    std::uint64_t presentation_ns() const noexcept{
+        const auto ms=animation_.frames[index_].duration_ms;
+        return ms==0?10000000ull:ms<5?4166667ull:ms*1000000ull;
+    }
     bool advance();
 private:
     void show(std::size_t index);

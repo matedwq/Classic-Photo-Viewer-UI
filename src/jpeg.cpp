@@ -557,6 +557,30 @@ struct Decoder {
         if(!ah){
             if(eob){--eob;return;}
             while(k<=se){
+#ifndef CPV_JPEG_FORCE_SCALAR
+                // First AC passes share the sequential short-code table.
+                // Entry zero means a long code or a progressive EOB run.
+                // Leave both to the full reader, including marker stuffing.
+                const auto& table=ac[p.ac].fast;
+                if(!table.empty()&&bits.c.data.size()-bits.c.p>=2){
+                    const auto* src=bits.c.data.data()+bits.c.p;
+                    if(src[0]!=255&&src[1]!=255){
+                        const auto word=(bits.value<<16)|(unsigned(src[0])<<8)|src[1];
+                        const auto hit=table[(word>>(bits.left+4))&4095];
+                        if(hit.bits){
+                            const auto rest=bits.left+16-hit.bits;
+                            const auto bytes=2-rest/8;
+                            bits.left=rest&7;
+                            if(bytes){bits.c.p+=bytes;bits.value=src[bytes-1];}
+                            if(!hit.value)return;
+                            k+=hit.run;
+                            if(k>se)throw ScanDamage("JPEG progressive AC run");
+                            setCoefficient(block[zigzag[k++]],hit.value,al);
+                            continue;
+                        }
+                    }
+                }
+#endif
                 const auto symbol=ac[p.ac].decode(bits);
                 const unsigned run=symbol>>4,size=symbol&15;
                 if(!size){
@@ -624,6 +648,10 @@ struct Decoder {
             if(!p.quantLocked){p.progressiveQuant=quant[p.q];p.quantLocked=true;}
             else if(p.progressiveQuant!=quant[p.q])fail("JPEG progressive quant changed");
             if(ss&&p.approximation[0]<0)fail("JPEG AC before DC");
+#ifndef CPV_JPEG_FORCE_SCALAR
+            if(ss&&!ah&&!arithmetic&&!decode_policy.scalar&&width*height>=16384&&ac[p.ac].fast.empty())
+                ac[p.ac].prepareAc();
+#endif
             for(unsigned k=ss;k<=se;++k){
                 if(p.approximation[k]!=(ah?static_cast<int>(ah):-1))fail("JPEG progressive scan order");
                 p.approximation[k]=static_cast<int>(al);
@@ -672,6 +700,14 @@ struct Decoder {
                 if(denominator==8&&precision==8){
                     const int dc=int(raw[0])*int(p.progressiveQuant[0]);
                     p.plane[std::size_t(by)*p.sw+bx]=Byte(std::clamp(128+((dc+4)>>3),0,255));
+                    continue;
+                }
+                if(denominator==1&&precision==8&&std::all_of(raw.begin()+1,raw.end(),[](auto c){return !c;})){
+                    // Use exact integer rounding only for the full DC kernel.
+                    const int dc=int(raw[0])*int(p.progressiveQuant[0]);
+                    Samples uniform;
+                    uniform.fill(Byte(std::clamp(128+((dc+4)>>3),0,255)));
+                    store(p,uniform,bx,by);
                     continue;
                 }
                 Block dequant;

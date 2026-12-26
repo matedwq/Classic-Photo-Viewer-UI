@@ -34,6 +34,12 @@ public:
     explicit Bits(Bytes d,bool* status=nullptr):data_(d),recovered(status){}
     // At the final byte the high bits of a lookup may be zero. Only
     // consume the actual code length, checked against the physical input.
+    bool window(std::uint64_t& word){
+        // Three nine-bit prefixes fit after a single 32-bit refill.
+        if(available_<27&&data_.size()-pos_>=4)refill(27);
+        word=reservoir_;
+        return available_>=27;
+    }
     unsigned peek9(){
         if(available_<9)refill(9);
         return unsigned(reservoir_)&511;
@@ -83,6 +89,7 @@ public:
         for(unsigned n=1;n<=15;++n)for(unsigned i=0;i<lengths.size();++i)
             if(lengths[i]==n)symbols_.push_back(i);
     }
+    bool byte_symbols() const noexcept{return count_[8]==256&&symbols_.size()==256;}
     void accelerate(){
         if(single_>=0)return;
         short_.resize(512);
@@ -92,6 +99,15 @@ public:
             const auto entry=std::uint16_t(symbols_[offset_[n]+i]*16+n);
             for(unsigned k=lsb;k<512;k+=1u<<n)short_[k]=entry;
         }
+    }
+    // Zero denotes a long code. A single-symbol tree consumes no bits.
+    bool short_symbol(std::uint64_t word,unsigned& used,unsigned& result) const{
+        if(single_>=0){result=unsigned(single_);return true;}
+        const auto entry=short_[(word>>used)&511];
+        if(!entry)return false;
+        used+=entry&15;
+        result=entry>>4;
+        return true;
     }
     unsigned get(Bits& bits) const{
         if(single_>=0)return static_cast<unsigned>(single_);
@@ -227,10 +243,15 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
     for(unsigned i=0;i<group_count;++i)groups.emplace_back(bits,cache_size);
     // Cap the additional tables at 320 KiB. Preserve the canonical
     // decoder for longer codes, small maps and highly partitioned images.
-    if(group_count<=64&&total>=group_count*256)for(auto& group:groups){
+    const bool accelerated=group_count<=64&&total>=group_count*256;
+    if(accelerated)for(auto& group:groups){
         group.green.accelerate();group.red.accelerate();group.blue.accelerate();
         group.alpha.accelerate();group.distances.accelerate();
     }
+    // A complete 8-bit channel codebook maps the reversed wire byte
+    // directly to a literal. Reverse three byte lanes together.
+    const bool byteChannels=group_count==1&&groups[0].red.byte_symbols()&&
+        groups[0].blue.byte_symbols()&&groups[0].alpha.byte_symbols();
     std::vector<std::uint32_t> cache(cache_size);
     Image out{w,h,std::vector<std::uint8_t>(total*4)};
     std::size_t pos=0;
@@ -251,7 +272,20 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
         const auto& group=groups[id];
         const auto g=group.green.get(bits);
         if(g<256){
-            const auto r=group.red.get(bits),b=group.blue.get(bits),a=group.alpha.get(bits);
+            std::uint64_t word;
+            unsigned used=0,r,b,a;
+            if(byteChannels){
+                unsigned codes=bits.read(24);
+                codes=((codes&0x555555)<<1)|((codes>>1)&0x555555);
+                codes=((codes&0x333333)<<2)|((codes>>2)&0x333333);
+                codes=((codes&0x0f0f0f)<<4)|((codes>>4)&0x0f0f0f);
+                r=codes&255;b=(codes>>8)&255;a=codes>>16;
+            }else if(accelerated&&bits.window(word)&&group.red.short_symbol(word,used,r)
+                &&group.blue.short_symbol(word,used,b)&&group.alpha.short_symbol(word,used,a)){
+                bits.consume(used);
+            }else{
+                r=group.red.get(bits);b=group.blue.get(bits);a=group.alpha.get(bits);
+            }
             emit((a<<24)|(r<<16)|(g<<8)|b);
         }else if(g<280){
             const auto count=prefix_value(bits,g-256);

@@ -131,7 +131,7 @@ static void parse_gif(View bytes,Gif& g,bool batch=true){
     std::vector<Job> jobs;
     std::size_t pendingBytes=0, pendingPixels=0;
     auto flush=[&]{
-        heif_parallel_for(0,jobs.size(),pendingPixels>=256*1024?4:1,[&](std::size_t slot){
+        heif_parallel_for<true>(0,jobs.size(),pendingPixels>=256*1024?4:1,[&](std::size_t slot){
             auto& job=jobs[slot];
             auto& f=g.frames[job.index];
             const auto w=f.image.width,h=f.image.height;
