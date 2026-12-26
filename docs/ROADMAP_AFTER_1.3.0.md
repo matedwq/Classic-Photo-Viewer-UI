@@ -11,8 +11,8 @@
 | 36 | [1.3.1](STAGE_36.md) | Everyday photos, phone cameras, thumbnails and Classic Photo Diagnostic 2 |
 | 37 | [1.3.2](STAGE_37.md) | HEIC, HEIF, AVIF and JPEG XL layers, references and sequences |
 | 38 | [1.3.3](STAGE_38.md) | Professional camera RAW, sensor decoding and colour calibration |
-| 39 | 1.3.4 | SVG, vector animation and animated image playback |
-| 40 | 1.3.5 | Colour management, HDR and high-precision images |
+| 39 | [1.3.4](STAGE_39.md) | SVG, vector animation and animated image playback |
+| 40 | [1.3.5](STAGE_40.md) | Colour management, HDR and high-precision images |
 | 41 | 1.3.6 | Layered artwork and full-resolution compositing |
 | 42 | 1.3.7 | Rare camera, still image and 2D drawing formats |
 | 43 | 1.3.8 | Scientific images, medical images and textures |
@@ -52,6 +52,8 @@ Expand Canon CR2 and CR3, Nikon NEF and NRW, Sony ARW, Fujifilm X-Trans, Panason
 Improve SVG and SVGZ styling, filters, masks, text, gradients and transforms. Cover animated SVG, Lottie, dotLottie, TGS, MNG and ANI. Check GIF, APNG and WebP compositing, disposal, timing, looping and recovery. Test presentation on 60–240 Hz displays while respecting source frame durations. Keep rendering offline with scripts and external resource loads disabled.
 
 ### 40 · Colour and HDR
+
+[Implementation, tests, performance and limits](STAGE_40.md) · [Stage branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage40-1.3.5)
 
 Validate ICC transforms for Display P3, Adobe RGB, ProPhoto RGB, Rec. 2020 and CMYK. Test Ultra HDR JPEG, gain maps, PQ and HLG on Windows HDR and Apple EDR displays with a consistent SDR rendering path. Extend JPEG XR, JPEG XT, JPEG 2000, HTJ2K and OpenEXR coverage.
 
