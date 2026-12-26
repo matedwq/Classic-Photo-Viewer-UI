@@ -1,5 +1,8 @@
 #pragma once
 #include "pixel_ops.hpp"
+#if defined(__APPLE__) && defined(CPV_ARM64)
+#include "arch/arm64/neon.hpp"
+#endif
 #include <algorithm>
 #include <cstdint>
 
@@ -65,6 +68,9 @@ struct Row {
 void avx2_8bit(const Row&,bool full,bool hd);
 #endif
 
+#if defined(__APPLE__) && defined(CPV_ARM64)
+#include "arch/arm64/yuv_neon.inc"
+#endif
 template<class Planes>
 void subsampled(const Planes& planes,unsigned width,unsigned y,unsigned a,unsigned b,
                 unsigned vertical,unsigned horizontal,unsigned depth,bool full,bool hd,std::uint8_t* dst){
@@ -73,6 +79,14 @@ void subsampled(const Planes& planes,unsigned width,unsigned y,unsigned a,unsign
 #ifdef CPV_AMD64
     if(depth==8&&width>=32&&pixel_ops::features().avx2){
         avx2_8bit(row,full,hd);
+        return;
+    }
+#endif
+#if defined(__APPLE__) && defined(CPV_ARM64)
+    if(width>=32&&pixel_ops::features().neon){
+        if(depth==8)neon_row<8>(row,full,hd);
+        else if(depth==10)neon_row<10>(row,full,hd);
+        else neon_row<12>(row,full,hd);
         return;
     }
 #endif

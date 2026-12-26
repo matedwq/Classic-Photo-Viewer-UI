@@ -18,19 +18,20 @@ void yuv_rows(){
     struct Plane {std::size_t width;std::vector<std::uint16_t> samples;};
     // Test clipped values, every luma code, both ranges, both matrices,
     // odd tails, both horizontal phases and all vertical phases.
-    for(unsigned w:{31,32,33,39,47,67,1009,4096}){
+    for(unsigned depth:{8u,10u,12u})for(unsigned w:{31,32,33,39,47,67,1009,4096}){
+        const unsigned mask=(1u<<depth)-1;
         const unsigned c=(w+1)/2;
         std::array<Plane,3> p{};
         p[0].width=w;p[1].width=p[2].width=c;
         for(auto& plane:p)plane.samples.resize(plane.width*2);
         Bytes reference(4*w),fast(4*w);
         for(unsigned test=0;test<12;++test){
-            for(auto& plane:p)for(auto& x:plane.samples)x=std::uint16_t(rng()&255);
-            if(!test)for(unsigned i=0;i<w;++i)p[0].samples[i]=i&255;
+            for(auto& plane:p)for(auto& x:plane.samples)x=std::uint16_t(rng()&mask);
+            if(!test)for(unsigned i=0;i<w;++i)p[0].samples[i]=i&mask;
             for(unsigned vert=0;vert<=4;++vert)for(unsigned mode=0;mode<8;++mode){
                 auto run=[&](bool scalar,Bytes& out){
                     ScopedDecodePolicy policy({false,scalar,false});
-                    yuv::subsampled(p,w,0,0,1,vert,mode&1,8,mode&2,mode&4,out.data());
+                    yuv::subsampled(p,w,0,0,1,vert,mode&1,depth,mode&2,mode&4,out.data());
                 };
                 run(true,reference);run(false,fast);
                 require(reference==fast);
