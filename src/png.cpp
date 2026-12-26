@@ -172,7 +172,7 @@ struct PngColor {
     }
 };
 #endif
-static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false,[[maybe_unused]] const ProfessionalView* view=nullptr,const PngRow* sink=nullptr,View frame={}){
+static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false,[[maybe_unused]] const ProfessionalView* view=nullptr,const PngRow* sink=nullptr,View frame={},const PngNativeRow* direct=nullptr){
     View cicp,iccp;
     bool large=false;
     if(b.size()>pack::limit||!has_png_signature(b))bad();
@@ -203,6 +203,16 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             }else{
                 if(idat)break;
                 if(!header||!(b[p+4]&32)||t==0x6163544cu||t==0x74524e53u)bad();
+                // A bad text/time checksum must not skip PLTE, tRNS, colour
+                // or animation chunks. Try the exact following boundary
+                // first, including for text larger than the resync window.
+                if(!shortChunk&&(t==0x74455874u||t==0x69545874u||t==0x7a545874u||t==0x74494d45u)){
+                    const auto next=p+n+12;
+                    if(b.size()-next>=12&&be32(b,next)<=b.size()-next-12){
+                        p=next;
+                        continue;
+                    }
+                }
                 // Resynchronize across damaged ancillary data only. Do not
                 // cross an image boundary or accept an unchecked candidate.
                 const auto stop=std::min(b.size(),p+65536);
@@ -353,7 +363,8 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
       const auto& pass=passes[i];
       if(!pass.w||!pass.h)continue;
       const auto row=pass.row;
-      Bytes prev(row),current(row),line(edge||sink?w*4:0);
+      const bool native=direct&&depth==8&&!wide&&!transparent&&(color==2||color==6);
+      Bytes prev(row),current(row),line(edge||(sink&&!native)?w*4:0);
       // For the shell, average complete source cells with alpha weighting.
       // Only one row of output sums is live, even for a very tall diagram.
       using Cell=std::array<std::uint64_t,5>;
@@ -378,6 +389,12 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             unsigned predictor=0;
             switch(f){case 1:predictor=a;break;case 3:predictor=(a+bv)/2;break;case 4:predictor=paeth(a,bv,c);break;default:break;}
             current[x]=static_cast<std::uint8_t>(unsigned(bytes[1+x])+predictor);
+        }
+        if(native){
+            (*direct)(current,channels);
+            ++y;
+            prev.swap(current);
+            return;
         }
         auto sampleAt=[&](std::size_t i)->unsigned{
             if(depth==8)return current[i];
@@ -496,6 +513,11 @@ Image decode_png(View b){return parse_png(b,false);}
 void png_rows(View b,const PngRow& consume){
     if(!consume)bad();
     parse_png(b,false,true,0,false,nullptr,&consume);
+}
+void png_thumbnail_rows(View b,const PngNativeRow& consume){
+    if(!consume)bad();
+    PngRow fallback=[&](View row){consume(row,0);};
+    parse_png(b,false,true,0,false,nullptr,&fallback,{},&consume);
 }
 Image decode_png_reduced(View b,unsigned edge){
     if(!edge)bad();

@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.0/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.0/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.0/ClassicPhotoViewer-1.3.0-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.1/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.1/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.1/ClassicPhotoViewer-1.3.1-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -17,11 +17,12 @@ Choose the installer for your operating system and processor. On Windows, use De
 ## What you can do
 
 - **Browse photos.** Move through supported files in either direction, wrap around at the ends of a folder, zoom, pan, rotate the view and switch to full screen. On Windows, start a slideshow with **F5**.
+- **Zoom into large photos.** For supported baseline JPEGs and large HEIC grids, the viewer reads source detail for the visible area while keeping the overview on screen.
 - **Play animations.** Open GIF, APNG, animated WebP and supported AVIF sequences. The viewer also handles selected SVG, Lottie, sticker, cursor and sprite animations.
 - **Inspect camera images.** View supported sensor data, HEIC photos with depth or portrait masks, embedded previews, exposure settings and other available metadata. The viewer applies orientation and supported colour profiles and maps selected HDR images to SDR.
 - **Read documents.** Turn pages independently of folder navigation. For supported PDF and XPS content, zooming redraws visible detail from the page description. A scan retains the resolution of its source pixels.
 - **Check a file.** Open Properties or Checksums from the context menu. Calculate CRC32, MD5, SHA-1, SHA-256 and SHA-512 on demand. Viewing, rotating the view and inspecting a file leave the original unchanged.
-- **Diagnose compatibility.** The diagnostic report records format structure and results for the first image and thumbnail without including the picture, file path or personal metadata. The Windows diagnostic utility is a separate build target.
+- **Diagnose compatibility.** Use **File → Diagnostic** to test opening and thumbnail generation separately. Classic Photo Diagnostic 2 can also check the pages of supported documents or a full animation cycle. Its text report includes format details, timings and process peak memory. It excludes file paths, names, embedded metadata and image contents.
 - **Measure performance offline.** CPV-2 generates and compresses its test images in memory when you start the benchmark. Compare photo decoding, thumbnail generation and animation with automatic scheduling, a single thread or a multithreaded batch. Export results as text, CSV or JSON.
 
 ## Controls
@@ -149,4 +150,4 @@ The [format registry](src/format_registry.hpp) lists **229 extensions** for open
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.3.0_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/STAGE_35.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.3.1_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage36-1.3.1/docs/STAGE_36.md) · [License](LICENSE)

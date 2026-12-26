@@ -769,7 +769,10 @@ void remove_avif_depth_references(Bytes bytes,HeifProperties& graph){
         // Depth and HDR gain maps are separate from the SDR image. Never
         // discard an alpha reference or an ambiguous auxiliary image.
         if(aux.type=="urn:mpeg:mpegB:cicp:systems:auxiliary:depth" ||
-           (aux.type=="urn:com:photo:aux:hdrgainmap" && !aux.subtype.size))depth.insert(a.item_id);
+           (aux.type=="urn:mpeg:hevc:2015:auxid:2" && !aux.subtype.size) ||
+           (!aux.subtype.size && (aux.type=="urn:com:photo:aux:hdrgainmap" ||
+             aux.type=="urn:com:apple:photo:2020:aux:hdrgainmap" ||
+             aux.type=="urn:com:samsung:photo:2024:aux:hdrgainmap")))depth.insert(a.item_id);
         else other.insert(a.item_id);
     }
     std::erase_if(graph.references,[&](auto& r){

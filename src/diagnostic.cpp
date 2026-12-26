@@ -1,6 +1,10 @@
 #include "scene.hpp"
 #include "scientific_pair.hpp"
 #include "diagnostic.hpp"
+#include "heif_playback.hpp"
+#include "heif_typed.hpp"
+#include "tiff.hpp"
+#include <chrono>
 #include "bmff.hpp"
 #include "apng_playback.hpp"
 #include "avif_playback.hpp"
@@ -31,6 +35,9 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <psapi.h>
+#else
+#include <sys/resource.h>
 #endif
 
 namespace cpv::diagnostic {
@@ -246,7 +253,117 @@ struct Result {
     Jpeg jpeg;
     unsigned pages{};
     Text stage{};
+    Text profile="UNKNOWN",compression="UNKNOWN";
+    unsigned depth{},checked{};
+    Text unit="IMAGE",detail="NOT_RUN";
+    std::uint64_t viewer_us{},thumb_us{},detail_us{};
 };
+
+using Clock=std::chrono::steady_clock;
+std::uint64_t elapsed(Clock::time_point start){
+    return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count();
+}
+
+// High water mark for the process, including earlier files in a folder.
+std::uint64_t peak_kib(){
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS counters{};
+    if(GetProcessMemoryInfo(GetCurrentProcess(),&counters,sizeof(counters)))
+        return counters.PeakWorkingSetSize/1024;
+#else
+    rusage usage{};
+    if(!getrusage(RUSAGE_SELF,&usage)){
+#ifdef __APPLE__
+        return usage.ru_maxrss/1024;
+#else
+        return usage.ru_maxrss;
+#endif
+    }
+#endif
+    return 0;
+}
+
+// Only fixed coding tokens and validated sample precision leave the parser.
+void coding(Bytes b,Result& r){
+    if(r.format=="JPEG"){
+        r.profile=r.jpeg.coding;
+        r.depth=r.jpeg.precision;
+        if(r.jpeg.coding=="ARITHMETIC")r.compression="ARITHMETIC";
+        else if(r.jpeg.dht)r.compression="HUFFMAN";
+    }else if((r.format=="PNG"||r.format=="APNG")&&b.size()>=33){
+        if(b[26]==0)r.compression="DEFLATE";
+        switch(b[24]){case 1:case 2:case 4:case 8:case 16:r.depth=b[24];}
+        switch(b[25]){
+        case 0:r.profile="GRAY";break;
+        case 2:r.profile="RGB";break;
+        case 3:r.profile="INDEXED";break;
+        case 4:r.profile="GRAY_ALPHA";break;
+        case 6:r.profile="RGBA";break;
+        }
+    }else if(r.format=="WebP"){
+        const auto c=parse_webp_for_display(b,true);
+        r.profile=c.animated?"ANIMATED":c.extended?"EXTENDED":"SIMPLE";
+        for(const auto& frame:c.frames){
+            Text method=frame.codec==WebpCodec::vp8?"VP8":"VP8L";
+            if(r.compression!="UNKNOWN"&&r.compression!=method){r.compression="MIXED";break;}
+            r.compression=method;
+        }
+        r.depth=8;
+    }else if(r.format=="TIFF"){
+        const auto t=tiff_coding(b);
+        r.depth=t.depth;
+        switch(t.photometric){
+        case 0:case 1:r.profile="GRAY";break;
+        case 2:r.profile="RGB";break;
+        case 3:r.profile="PALETTE";break;
+        case 5:r.profile="SEPARATED";break;
+        case 6:r.profile="YCBCR";break;
+        case 8:r.profile="LAB";break;
+        }
+        switch(t.compression){
+        case 1:r.compression="NONE";break;
+        case 2:case 3:case 4:r.compression="CCITT";break;
+        case 5:r.compression="LZW";break;
+        case 6:case 7:r.compression="JPEG";break;
+        case 8:case 32946:r.compression="DEFLATE";break;
+        case 32773:r.compression="PACKBITS";break;
+        }
+    }else if(r.format=="AVIF"){
+        r.compression="AV1";
+        auto info=inspect_avif_for_display(b);
+        r.depth=info.depth;
+        r.profile=info.profile==0?"MAIN":info.profile==1?"HIGH":info.profile==2?"PROFESSIONAL":"UNKNOWN";
+    }else if(r.format=="HEIF"){
+        auto h=parse_heif_for_display(b);
+        auto id=h.graph.items.primary_id;
+        for(const auto& ref:h.graph.references)
+            if(ref.from==id&&ref.type==fourcc('d','i','m','g')&&!ref.to.empty()){id=ref.to.front();break;}
+        for(const auto& a:h.graph.associations)if(a.item_id==id&&a.property_index){
+            if(auto* c=std::get_if<HevcConfig>(&h.values.at(a.property_index-1))){
+                r.depth=c->luma_depth;
+                r.compression="HEVC";
+                r.profile=c->profile_idc==1?"MAIN":c->profile_idc==2?"MAIN_10":
+                          c->profile_idc==3?"MAIN_STILL":"OTHER";
+                break;
+            }
+        }
+    }else if(r.format=="GIF"){
+        r.compression="LZW";
+        r.profile="INDEXED";
+    }else if(r.format=="JPEG XL"){
+        r.compression="JPEG_XL";
+    }else if(r.format=="BMP"&&b.size()>=34&&b[14]==40&&b[15]==0&&b[16]==0&&b[17]==0){
+        r.profile="BITMAPINFOHEADER";
+        if(!b[31]&&!b[32]&&!b[33]){
+            switch(b[30]){
+            case 0:r.compression="NONE";break;
+            case 1:r.compression="RLE8";break;
+            case 2:r.compression="RLE4";break;
+            case 3:r.compression="BITFIELDS";break;
+            }
+        }
+    }
+}
 
 // Match explicit open in main.cpp. A first image is not a promise that
 // every frame of an animation or every page of a document is decodable.
@@ -321,6 +438,71 @@ void first_image(Bytes b, Result& r) {
     }
 }
 
+// One presentation cycle, including compositing. Do not count a loop back
+// to frame zero. A later error must not hide a usable first image or poster.
+void check_all(Bytes b,Result& r,const Progress& progress){
+    std::uint64_t pixels=0;
+    auto more=[&]{
+        if(progress.cancel){r.detail="CANCELLED";return false;}
+        if(r.checked>=10000||pixels>=(1ull<<34)){r.detail="LIMIT";return false;}
+        return true;
+    };
+    auto count=[&](const Image& im){
+        if(!im.width||!im.height||im.pixels.size()!=std::uint64_t(im.width)*im.height*4)
+            throw std::runtime_error("Invalid dimensions");
+        pixels+=std::uint64_t(im.width)*im.height;
+        ++r.checked;
+    };
+    auto frames=[&](auto player){
+        r.unit="FRAME";
+        count(player.image());
+        while(!player.finished()&&more()){
+            if(!player.advance()||player.completed_plays()||!player.index())break;
+            count(player.image());
+        }
+    };
+    r.detail=r.view=="OK"?"OK":r.view;
+    if(!more())return;
+    if(r.format=="TIFF"){
+        r.unit="PAGE";
+        auto pages=tiff_pages(b);
+        r.pages=unsigned(pages.size());
+        for(auto& page:pages){
+            if(!more())break;
+            if(std::uint64_t(page.full.width)*page.full.height>64ull*1024*1024){
+                count(tiff_overview(b,page));
+                r.detail="OVERVIEW";
+            }else count(decode_tiff_region(b,page.full.offset));
+        }
+    }else if(scene_signature(b)&&!alternative_raster(b)){
+        ScenePlayback doc(b);
+        if(doc.pages()>1){
+            r.unit="PAGE";
+            for(unsigned i=0;i<doc.pages()&&more();++i)count(doc.page(i));
+        }else if(!doc.finished())frames(std::move(doc));
+        else count(doc.image());
+    }else if(has_gif_signature(b)){
+        bool partial=false;
+        frames(GifPlayback(decode_gif_for_display(b,partial)));
+    }else if(has_apng_control(b)){
+        bool partial=false;
+        frames(ApngPlayback(decode_apng_for_display(b,partial)));
+    }else if(has_webp_signature(b)&&parse_webp_for_display(b,true).animated){
+        auto webp=prepare_webp_playback(b);
+        if(webp.partial)r.detail="PARTIAL";
+        frames(WebpPlayback(std::move(webp)));
+    }else if(has_jxl_signature(b))frames(JxlPlayback(b));
+    else if(avif_kind(b)==AvifKind::sequence)frames(AvifPlayback(b));
+    else if(r.format=="HEIF"&&heif_timed(b))frames(HeifPlayback(b));
+    else if(has_svg_signature(b)){
+        bool active=false;
+        Image first;
+        read_svg(b,&first,0,0,&active);
+        if(active)frames(SvgPlayback(b,std::move(first)));
+        else count(first);
+    }else r.checked=1;
+}
+
 class Source final : public ThumbnailInputStream {
     std::ifstream file;
     std::uint64_t size{};
@@ -346,7 +528,7 @@ public:
     }
 };
 
-void check_file(const fs::path& path, Result& r) {
+void check_file(const fs::path& path, Result& r,Scope scope,const Progress& progress) {
     Source source(path);
     std::uint64_t n;
     source.length(n);
@@ -369,12 +551,22 @@ void check_file(const fs::path& path, Result& r) {
             if (bytes.size()>=5 && Text(reinterpret_cast<const char*>(bytes.data()),5)=="%PDF-")
                 r.format="PDF";
             else try {r.format=signature(bytes);} catch (...) {} // Failed inspection must never gate decoding.
+            auto start=Clock::now();
             try {first_image(bytes,r);} catch (...) {r.error=failure();}
+            r.viewer_us=elapsed(start);
+            try {coding(bytes,r);} catch (...) {} // inspection is independent of decoding
+            if(scope==Scope::all&&r.view!="FAILED"){
+                start=Clock::now();
+                try {check_all(bytes,r,progress);} catch (...) {r.detail=failure();}
+                r.detail_us=elapsed(start);
+            }
         }
     } catch (const std::bad_alloc&) {r.error="MEMORY_LIMIT";}
       catch (...) {r.error="READ_ERROR";}
     // Rewind the same handle after releasing the display raster. Retain the
     // shell's independent encoded byte limit and oversized RAW preview policy.
+    if(progress.cancel){r.thumb_error="CANCELLED";return;}
+    const auto start=Clock::now();
     try {
         source.rewind();
         auto t=decode_thumbnail_stream(source,256);
@@ -383,6 +575,7 @@ void check_file(const fs::path& path, Result& r) {
             r.thumb="OK";
         else r.thumb_error="INVALID_OUTPUT";
     } catch (...) {r.thumb_error=failure();}
+    r.thumb_us=elapsed(start);
 }
 
 std::wstring_view registered(const fs::path& path) {
@@ -403,6 +596,8 @@ void append(std::ostream& out, Report& stats, const Result& r, std::wstring_view
     if (registered_ext.empty()) out<<"OTHER";
     else for (auto c : registered_ext) out<<static_cast<char>(c);
     out<<"\r\nDetected: "<<r.format<<"\r\n";
+    out<<"Profile: "<<r.profile<<"\r\nCompression: "<<r.compression<<"\r\n";
+    if(r.depth)out<<"Sample bits: "<<r.depth<<"\r\n";
     if (!r.stage.empty()) {
         out<<"Scene stage: "<<r.stage<<"\r\n";
         if (r.pages) out<<"Indexed pages: "<<r.pages<<"\r\n";
@@ -435,6 +630,11 @@ void append(std::ostream& out, Report& stats, const Result& r, std::wstring_view
     if (r.error!="NONE") out<<"Viewer code: "<<r.error<<"\r\n";
     out<<"Thumbnail 256: "<<r.thumb<<"\r\n";
     if (r.thumb_error!="NONE") out<<"Thumbnail code: "<<r.thumb_error<<"\r\n";
+    if(r.detail!="NOT_RUN"){
+        out<<"Full check: "<<r.detail<<"\r\nUnit: "<<r.unit<<"\r\nChecked: "<<r.checked
+           <<"\r\nFull check us: "<<r.detail_us<<"\r\n";
+    }
+    out<<"Viewer decode us: "<<r.viewer_us<<"\r\nThumbnail us: "<<r.thumb_us<<"\r\n";
 }
 
 bool available(const fs::path& p) {
@@ -455,6 +655,7 @@ struct Scan {
     Progress& progress;
     Report stats;
     std::ostringstream out;
+    Scope scope;
     bool stop() {
         if (progress.cancel || stats.files>=10000) stats.stopped=true;
         return stats.stopped;
@@ -479,7 +680,7 @@ struct Scan {
         auto hint=registered(p);
         if (depth && hint.empty()) return;
         Result r;
-        try {check_file(p,r);}
+        try {check_file(p,r,scope,progress);}
         catch (...) {r.error=r.thumb_error="READ_ERROR";}
         append(out,stats,r,hint);
         progress.processed=stats.files;
@@ -487,13 +688,14 @@ struct Scan {
 };
 } // namespace
 
-Report scan(const std::vector<fs::path>& inputs, Progress& progress) {
-    Scan s{progress,{},{}};
+Report scan(const std::vector<fs::path>& inputs, Progress& progress,Scope scope) {
+    Scan s{progress,{},{},scope};
     s.out.imbue(std::locale::classic());
     s.out.exceptions(std::ios::badbit|std::ios::failbit);
-    s.out<<"ClassicPhotoDiagnostic / report 2\r\nViewer core: ";
+    s.out<<"ClassicPhotoDiagnostic 2 / report 3\r\nViewer core: ";
     for (auto c:version_text) if (c) s.out<<static_cast<char>(c);
-    s.out<<"\r\nScope: first image and native thumbnail\r\n";
+    s.out<<(scope==Scope::all?"\r\nScope: all frames or pages and native thumbnail\r\n":
+                              "\r\nScope: first image and native thumbnail\r\n");
     for (const auto& p:inputs) {
         if (s.stop()) break;
         std::error_code ec;
@@ -506,6 +708,7 @@ Report scan(const std::vector<fs::path>& inputs, Progress& progress) {
          <<"\r\nPartial or preview: "<<r.recovered<<"\r\nFailed: "<<r.failed
          <<"\r\nThumbnail failures: "<<r.thumbnail_failures<<"\r\nSkipped or inaccessible: "<<r.skipped
          <<"\r\nStopped early: "<<(r.stopped?"YES":"NO")<<"\r\n";
+    if(auto peak=peak_kib())s.out<<"Process peak KiB: "<<peak<<"\r\n";
     r.text=std::move(s.out).str();
     return std::move(r);
 }

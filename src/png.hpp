@@ -21,6 +21,10 @@ Image decode_apng_default(std::span<const std::uint8_t> bytes);
 // rows on failure, including a final checksum error.
 using PngRow=std::function<void(std::span<const std::uint8_t>)>;
 void png_rows(std::span<const std::uint8_t> bytes,const PngRow& consume);
+// Deliver unfiltered RGB/RGBA directly when no colour or transparency
+// conversion is required. Otherwise use the ordinary BGRA consumer.
+using PngNativeRow=std::function<void(std::span<const std::uint8_t>,unsigned)>;
+void png_thumbnail_rows(std::span<const std::uint8_t>,const PngNativeRow&);
 // Large non-interlaced PNGs are reduced as complete rows arrive.
 Image decode_png_reduced(std::span<const std::uint8_t> bytes,unsigned edge);
 Image decode_png(std::span<const std::uint8_t> bytes);

@@ -6,6 +6,8 @@
 #include "dng.hpp"
 #include "image_decode.hpp"
 #include "jpeg.hpp"
+#include "heif_detail.hpp"
+#include "photo_detail.hpp"
 #include "jxr.hpp"
 #include "png.hpp"
 #include "professional.hpp"
@@ -153,6 +155,7 @@ struct Media {
     std::vector<TiffPage> directories;
     Bytes tiff;
     std::optional<FlatRaster> flat;
+    std::shared_ptr<const PhotoDetail> photoSource;
     std::unique_ptr<FileRaster> source;
     TiffInput raster_input(){return source?source->input():TiffInput{std::span<const std::uint8_t>(tiff)};}
     unsigned page=0,pages=1;
@@ -194,7 +197,7 @@ struct Media {
             catch(const std::runtime_error&){linear.clear();decode(std::move(data),0);return;}
         }
         else if(data.size()>1&&data[0]==255&&data[1]==216&&camera_signature(data).empty()){
-            auto j=decode_jpeg_for_display(data);
+            auto j=open_jpeg_view(data,photoSource);
             partial=j.partial;preview=j.reduction!=1;still=std::move(j.image);
         }else if(jxr_signature(data))
             read_jxr(data,&still,&preview);
@@ -259,6 +262,7 @@ struct Media {
         }else{
             still=decode_for_viewer(data,camera,&base,&partial);
             preview=camera||base;
+            if(base)photoSource=heif_overview_detail(data,still);
             savedComposite=saved_photoshop_composite(data);
         }
         if(!animation&&!book&&!partial&&!preview&&!data.empty()){

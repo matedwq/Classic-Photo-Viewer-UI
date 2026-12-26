@@ -1,5 +1,7 @@
 #include "chroma_pair.hpp"
 #include "jpeg.hpp"
+#include "photo_detail.hpp"
+#include <cstring>
 #ifdef CPV_PIXEL_OPS
 #include "heif_icc.hpp"
 #endif
@@ -201,7 +203,27 @@ struct Component {
     std::array<unsigned,64> progressiveQuant{};
     bool quantLocked=false,sequentialDone=false;
 };
+// At most 65536 checkpoints across and down the image. Store the reader's
+// bit reservoir as well as the byte offset, restart number and DC predictors.
+struct RowStart {
+    std::size_t pos;
+    unsigned value,left,rst;
+    std::array<int,3> dc{};
+};
+struct IndexedJpeg final:PhotoDetail {
+    std::vector<Byte> bytes;
+    std::vector<RowStart> rows;
+    unsigned mw{},mh{},stride{64},perRow{};
+    Image region(unsigned,unsigned,unsigned,unsigned,std::stop_token)const override;
+};
+struct Window {
+    const IndexedJpeg& index;
+    unsigned firstX,firstY,endX,endY;
+    std::stop_token stop;
+};
 struct Decoder {
+    IndexedJpeg* indexing{};
+    const Window* crop{};
     Cursor c;
     std::array<std::array<unsigned,64>,4> quant{};
     std::array<bool,4> haveQuant{},wideQuant{};
@@ -714,7 +736,22 @@ struct Decoder {
     }
     void sequentialScan(View payload){
         if(!ncomp||++scans>ncomp)fail("JPEG sequential scan count");
-        if(scans==1)prepareSequential();
+        if(crop){
+            // The crop includes one MCU of context on each side. This
+            // preserves centred chroma taps across adjacent display tiles.
+            if(scans!=1||precision!=8||arithmetic||extended||ncomp>3||
+               width!=crop->index.width||height!=crop->index.height)fail("JPEG detail layout");
+            const auto w=std::min(width,crop->endX*maxh*8)-crop->firstX*maxh*8;
+            const auto h=std::min(height,crop->endY*maxv*8)-crop->firstY*maxv*8;
+            if(!w||!h||std::uint64_t(w)*h>budget/8)fail("JPEG detail budget");
+            for(unsigned i=0;i<ncomp;++i){
+                auto& p=comp[i];
+                planeSize(p); // retain full scan dimensions for the grayscale MCU grid
+                p.sw=(w*p.h+maxh-1)/maxh;
+                p.sh=(h*p.v+maxv-1)/maxv;
+                p.plane.resize(std::size_t(p.sw)*p.sh);
+            }
+        }else if(scans==1)prepareSequential();
         Cursor s{payload};const auto ns=s.byte();
         if(!ns||ns>ncomp)fail("JPEG sequential scan components");
         if(avi1&&display&&!extended&&!seenDht&&scans==1){
@@ -741,7 +778,15 @@ struct Decoder {
         const bool rowRestart=!tiff&&!extended&&!arithmetic&&ns==3&&ncomp==3&&maxh==2&&maxv==2&&
                               restart==(width+15)/16;
         const auto first=s.byte(),last=s.byte();
-        if(first||(last!=63&&!(rowRestart&&last==0))||s.byte()!=0||!s.done())
+        // Galaxy S23 Ultra 200 MP photos use the same zero Se convention
+        // with DRI=4. Restrict it to standalone interleaved 8-bit 4:2:0
+        // with real restarts. Still decode and validate all 63 AC positions.
+        const bool shortRestart=display&&!tiff&&!extended&&!arithmetic&&precision==8&&
+            ns==3&&ncomp==3&&restart==4&&width>64&&
+            comp[0].h==2&&comp[0].v==2&&comp[1].h==1&&comp[1].v==1&&
+            comp[2].h==1&&comp[2].v==1&&last==0;
+        const bool phoneFill=rowRestart||shortRestart;
+        if(first||(last!=63&&!(phoneFill&&last==0))||s.byte()!=0||!s.done())
             fail("JPEG non-sequential scan parameters");
         const bool interleaved=ns>1;
         const auto& single=comp[order[0]];
@@ -767,7 +812,33 @@ struct Decoder {
             return true;
         };
 
-        for(unsigned my=0;my<rows;++my)for(unsigned mx=0;mx<cols;++mx,++mcu){
+        const bool capture=indexing&&denominator>1&&ns==ncomp&&ncomp<=3&&
+            !extended&&!arithmetic&&precision==8&&scans==1;
+        if(capture){
+            indexing->mw=maxh*8;indexing->mh=maxv*8;
+            while(((cols-1)/indexing->stride+1)*rows>65536)indexing->stride*=2;
+            indexing->perRow=(cols-1)/indexing->stride+1;
+            indexing->rows.reserve(rows*indexing->perRow);
+        }
+        const unsigned x0=crop?crop->firstX:0,y0=crop?crop->firstY:0;
+        const unsigned x1=crop?crop->endX:cols,y1=crop?crop->endY:rows;
+        if(crop&&(ns!=ncomp||x1>cols||y1>rows))fail("JPEG detail bounds");
+        const unsigned checkpoint=crop?x0/crop->index.stride:0;
+        const unsigned startX=crop?checkpoint*crop->index.stride:0;
+        for(unsigned my=y0;my<y1;++my){
+          if(crop){
+              if(crop->stop.stop_requested())fail("JPEG detail cancelled");
+              const auto& row=crop->index.rows.at(my*crop->index.perRow+checkpoint);
+              c.p=row.pos;bits.value=row.value;bits.left=row.left;rst=row.rst;
+              mcu=my*cols+startX;
+              for(unsigned i=0;i<ncomp;++i)comp[i].predictor=row.dc[i];
+          }
+          for(unsigned mx=startX;mx<x1;++mx,++mcu){
+            if(capture&&!(mx&(indexing->stride-1))){
+                RowStart row{c.p,bits.value,bits.left,rst};
+                for(unsigned i=0;i<ncomp;++i)row.dc[i]=comp[i].predictor;
+                indexing->rows.push_back(row);
+            }
             if(restart&&mcu&&mcu%restart==0){
                 // A few encoders pad with zeroes before RSTn. Only allow
                 // this for display at a complete restart interval, and
@@ -775,7 +846,7 @@ struct Decoder {
                 if(avi1||c.done()||c.data[c.p]==255||!recoverRestart(false))bits.align(display);
                 // AVI1 and some phone encoders append a stuffed fill byte at an
                 // aligned restart. Never search for a missing marker.
-                if(((avi1&&display&&!extended)||rowRestart)&&c.data.size()-c.p>=4&&
+                if(((avi1&&display&&!extended)||phoneFill)&&c.data.size()-c.p>=4&&
                    c.data[c.p]==255&&!c.data[c.p+1]&&c.data[c.p+2]==255&&c.data[c.p+3]==0xd0+rst)
                     c.p+=2;
                 if(c.missingMarker())throw ScanDamage("JPEG truncated restart marker");
@@ -798,6 +869,9 @@ struct Decoder {
                     }else if(mcu<resume)block.fill(128);
                     else try{
                         auto values=coefficients(bits,p);
+                        // Consume the entropy prefix for DC prediction but
+                        // never transform or allocate off-screen blocks.
+                        if(mx<x0)continue;
                         if(residual){
                             std::uint16_t wide[64];
                             if(precision==12)idct(values,wide,8);
@@ -822,13 +896,21 @@ struct Decoder {
                         resume=mcu+restart-mcu%restart;
                         block.fill(128);
                     }
-                    store(p,block,mx*h+bx,my*v+by);
+                    if(mx>=x0)store(p,block,(mx-x0)*h+bx,(my-y0)*v+by);
                 }
             }
             if(display&&ns==ncomp&&mx+1==cols)fullRows=std::min(height,(my+1)*maxv*8);
+          }
+        }
+        if(crop){
+            if(partial)fail("JPEG detail damaged");
+            width=std::min(width,x1*maxh*8)-x0*maxh*8;
+            height=std::min(height,y1*maxv*8)-y0*maxv*8;
+            for(unsigned i=0;i<ncomp;++i)comp[i].sequentialDone=true;
+            return;
         }
         // A full FF00 fill byte may also precede the EOI after all MCUs.
-        if(rowRestart&&c.data.size()-c.p>=4&&c.data[c.p]==255&&!c.data[c.p+1]&&
+        if(phoneFill&&c.data.size()-c.p>=4&&c.data[c.p]==255&&!c.data[c.p+1]&&
            c.data[c.p+2]==255&&c.data[c.p+3]==0xd9)c.p+=2;
         // Insta360 X3 appends a final restart even after a short last
         // interval. Accept only the next expected RST immediately before
@@ -991,6 +1073,9 @@ struct Decoder {
                 if(tiff&&!c.done())fail("TIFF JPEG trailing segment data");
                 return progressive?finishProgressive():finishSequential();
             }
+            // TEM is a standalone marker with no length field. Tolerate it
+            // only in a standalone display header, never in scan data.
+            if(display&&!scans&&m==1)continue;
             if(m==0xd8||(m>=0xd0&&m<=0xd7)||m==1)fail("JPEG unexpected marker");
             // An interrupted next scan header or Huffman table leaves
             // the previous, fully decoded progressive pass available.
@@ -1058,6 +1143,7 @@ struct Decoder {
                 case 0xda:
                     if(progressive)progressiveScan(p,emptyDht);
                     else sequentialScan(p);
+                    if(crop)return finishSequential();
                     emptyDht=false;
                     break;
                 case 0xeb:extension(p);break;
@@ -1095,6 +1181,52 @@ struct Decoder {
         }
     }
 };
+Image IndexedJpeg::region(unsigned x,unsigned y,unsigned w,unsigned h,std::stop_token stop)const{
+    if(stop.stop_requested()||!w||!h||w>width||h>height||x>width-w||y>height-h)
+        fail("JPEG detail bounds");
+    const unsigned x0=x/mw,y0=y/mh;
+    Window region{*this,x0?x0-1:0,y0?y0-1:0,
+        std::min((x+w+mw-1)/mw+1,(width+mw-1)/mw),
+        std::min((y+h+mh-1)/mh+1,(height+mh-1)/mh),stop};
+    Decoder decoder(bytes);
+    decoder.display=true;
+    decoder.crop=&region;
+    auto im=decoder.run();
+    const unsigned left=x-region.firstX*mw,top=y-region.firstY*mh;
+    if(left+w>im.width||top+h>im.height)fail("JPEG detail size");
+    if(left||top||w!=im.width){
+        for(unsigned i=0;i<h;++i){
+            auto source=im.pixels.data()+4ull*((top+i)*im.width+left);
+            auto dest=im.pixels.data()+4ull*i*w;
+            if(source!=dest)std::memmove(dest,source,4ull*w);
+        }
+    }
+    im.width=w;im.height=h;
+    im.pixels.resize(4ull*w*h);
+#ifdef CPV_PIXEL_OPS
+    manage_jpeg(im,bytes);
+#endif
+    return im;
+}
+}
+JpegDisplay open_jpeg_view(std::vector<std::uint8_t>& input,std::shared_ptr<const PhotoDetail>& detail,
+                           unsigned reduction){
+    detail.reset();
+    if(input.size()<4||input.size()>budget||(reduction!=1&&reduction!=2&&reduction!=4&&reduction!=8))
+        fail("JPEG display input");
+    IndexedJpeg index;
+    Decoder decoder(input,reduction);
+    decoder.indexing=&index;
+    auto im=decoder.composite(decoder.displayImage());
+#ifdef CPV_PIXEL_OPS
+    manage_jpeg(im,input);
+#endif
+    if(!index.rows.empty()&&!decoder.partial&&!decoder.xt&&decoder.scans==1){
+        index.width=decoder.width;index.height=decoder.height;
+        index.bytes=std::move(input);
+        detail=std::make_shared<IndexedJpeg>(std::move(index));
+    }
+    return {std::move(im),decoder.partial,decoder.denominator};
 }
 JpegResidual decode_jpeg_residual(View bytes,unsigned width,unsigned height){
     if(!width||!height||bytes.size()>budget)fail("JPEG XT extent");
