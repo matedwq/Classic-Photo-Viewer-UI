@@ -464,9 +464,10 @@ Image render_bayer_thumbnail(const Sensor& s,unsigned edge){
 // calibrated samples over output cells, normalizing each CFA channel before
 // applying the camera transform. Use crop coordinates for odd CFA phases.
 Image render_dng_thumbnail(const Sensor& s,unsigned edge){
-    verify(s.w && s.h && edge && !s.xtrans && !s.super_ccd);
-    const unsigned step=std::max(1u,std::max(s.w,s.h)/edge);
+    verify(s.w && s.h && edge && !s.super_ccd);
+    const unsigned step=std::max(s.xtrans?6u:1u,std::max(s.w,s.h)/edge);
     const unsigned w=std::max(1u,s.w/step),h=std::max(1u,s.h/step);
+    if(s.xtrans&&(s.w/w<6||s.h/h<6))return render(s);
     verify(!s.bayer || (s.w/w>=2 && s.h/h>=2));
     const bool mono=!s.bayer && s.channels==1;
     const auto transform=mono?identity:display(s.camera);
@@ -487,7 +488,7 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge){
     // Parallelize by sensor work, even for a small requested thumbnail.
     rows(h,unsigned(std::uint64_t(s.w)*s.h/h),[&](unsigned begin,unsigned end){
         Lines samples(s);
-        const bool plain=s.bayer && !s.has_gains && s.black.size()==1 &&
+        const bool plain=s.bayer && !s.xtrans && !s.has_gains && s.black.size()==1 &&
             s.delta_h.empty() && s.delta_v.empty() && s.curves[0].empty();
         if(plain)verify(s.white[0]>s.black[0]);
         for(unsigned j=begin;j<end;++j){
@@ -517,7 +518,8 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge){
                 }else for(unsigned y=y0;y<y1;++y)for(unsigned x=x0;x<x1;++x){
                     const auto phase=2*((y-s.top)&1)+((x-s.left)&1);
                     for(unsigned c=0;c<s.channels;++c){
-                        const unsigned k=s.bayer?s.pattern[phase]:c;
+                        const unsigned k=s.xtrans?s.mosaic6[6*((y-s.top)%6)+(x-s.left)%6]:
+                            s.bayer?s.pattern[phase]:c;
                         sum[k]+=samples.level(x,y,c);
                         ++count[k];
                     }

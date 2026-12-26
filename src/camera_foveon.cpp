@@ -159,12 +159,31 @@ CameraInfo foveon(Bytes bytes,Sensor* sensor){
     require(angle%90==0&&angle<360);
     constexpr unsigned orientation[]{1,6,3,8};
     info.orientation=info.preview_orientation=orientation[angle/90];
+    std::string_view model;
     Section a;
     unsigned small=~0u;
     for(unsigned i=0;i<info.entries;++i){
         auto entry=offset+12+i*12;
         auto at=f.get(entry),size=f.get(entry+4);
         require(at>=40&&at<=offset&&size<=offset-at&&size>=4);
+        if(f.get(at)==0x70434553&&size>=24){
+            // Only recognize known literal CAMMODEL values. SECp offsets
+            // count UTF-16 code units from the end of the entry table.
+            Data props{part(bytes,at,size),true};
+            const auto count=props.get(8);
+            if(count>1024||24+8*count>size)continue;
+            const unsigned start=24+8*count,words=(size-start)/2;
+            auto matches=[&](unsigned index,std::string_view value){
+                if(index>=words||value.size()>=words-index)return false;
+                for(char c:value)if(props.word(start+2*index++)!=unsigned(c))return false;
+                return props.word(start+2*index)==0;
+            };
+            for(unsigned j=0;j<count;++j)if(matches(props.get(24+8*j),"CAMMODEL")){
+                for(std::string_view name:{"SIGMA SD14","SIGMA SD15","SIGMA DP1","SIGMA DP1S"})
+                    if(matches(props.get(28+8*j),name))model=name;
+                break;
+            }
+        }
         if(f.get(at)!=0x69434553)continue;
         require(size>=28);
         auto type=f.get(at+8);
@@ -212,6 +231,11 @@ CameraInfo foveon(Bytes bytes,Sensor* sensor){
     }else if(a.width==2688&&a.height==1792){
         info.model="Sigma Foveon";crop(18,12,2651,1767);
         white=a.format==6?14000:2200;
+        if(!model.empty()){
+            info.model=model;
+            if(model.starts_with("SIGMA SD"))black=15;
+            white=model=="SIGMA SD14"?14000:model=="SIGMA SD15"?2900:model=="SIGMA DP1"?2100:2200;
+        }
     }else if(a.width==4928&&a.height==3264){
         info.model="Sigma Merrill";crop(12,0,4807,3205);black=31;white=3900;
     }else if(a.width==5888&&(a.height==3672||a.height==3776)){

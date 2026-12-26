@@ -20,7 +20,7 @@ Text trimmed(Bytes b){
     return s;
 }
 struct Field:Data{
-    unsigned step=0;
+    unsigned step=0,type=0;
     explicit operator bool()const{return !b.empty();}
     unsigned count()const{return step?unsigned(b.size()/step):0;}
     unsigned at(unsigned index=0)const{
@@ -59,7 +59,7 @@ struct Ifd{
             }
             require(len<=4||items.get(p+8)>=base);
             Bytes b=len<=4?items.b.subspan(p+8,len):part(file.b,items.get(p+8)-base,len);
-            found={{b,file.le},step};
+            found={{b,file.le},step,type};
         }
         return found;
     }
@@ -486,6 +486,8 @@ struct Layout{
     Sensor s;
     Payload p,reduced;
     Field tile_offsets,tile_sizes;
+    Data row_black{},column_black{};
+    unsigned split_x{},split_y{};
     unsigned sony_origin{};
     void preview(Bytes b){
         // Read only bounded JPEG header segments for shell size selection.
@@ -530,6 +532,14 @@ struct Layout{
             if(size)preview(part(d.file.b,d.num(off),size));
         }catch(const std::runtime_error&){}
     }
+    // Pentax and Olympus store R, G1, G2, B, even on BGGR sensors.
+    // Retain the common pedestal for the four-exposure Pentax merger.
+    void site_levels(Field field,bool merged=false){
+        if(field.count()!=4)return;
+        s.black={double(field.at())};
+        if(!merged&&field.step==2&&(field.at(1)!=field.at()||field.at(2)!=field.at()||field.at(3)!=field.at()))
+            s.black={double(field.at()),double(field.at(1)),double(field.at(2)),double(field.at(3))};
+    }
     void gains(double red,double green,double blue){
         if(red>0&&green>0&&blue>0&&green/red>.05&&green/red<8&&green/blue>.05&&green/blue<8)
             s.camera.neutral={green/red,1.,green/blue};
@@ -560,6 +570,19 @@ struct Layout{
             auto wb=m.field(12);
             if(wb.b.size()>=16&&wb.get(4)&&wb.get(12))
                 gains(double(wb.get(0))/wb.get(4),1.,double(wb.get(8))/wb.get(12));
+            else if(format=="NRW"){
+                // NRW stores the two green gains separately and halves red and blue.
+                auto block=m.field(0x14).b;
+                if(block.size()>=8){
+                    auto version=text(block.first(8));
+                    const unsigned pos=version=="NRW 0100"?1556:
+                        (version=="NRW 0101"||version=="NRW 0102")?56:0;
+                    if(pos&&block.size()>=pos+16){
+                        Data v{block.subspan(pos,16),true};
+                        gains(2.*v.get(0),v.get(4),2.*v.get(12));
+                    }
+                }
+            }
             p.meta=m.field(0x96);
             // Nikon PreviewIFD offsets are relative to its private TIFF,
             // not the outer file. A broken optional JPEG must not prevent RAW development.
@@ -590,7 +613,7 @@ struct Layout{
             p.meta=m.field(0x220);
             auto wb=m.field(0x201),black=m.field(0x200);
             if(wb.count()==4)gains(wb.at(),wb.at(1),wb.at(3));
-            if(black.count()==4)s.black={double(black.at())};
+            site_levels(black,root.field(330).count()==3);
             for(unsigned pos=root.next,i=0;pos&&i<3;++i){
                 Ifd other(root.file,pos,n);preview(other);pos=other.next;
             }
@@ -602,7 +625,7 @@ struct Layout{
                 auto wb=processing.field(256);
                 if(wb.count()>=2)gains(wb.at(),wb.count()>2?wb.at(2):256,wb.at(1));
                 auto black=processing.field(0x600);
-                if(black.count()==4)s.black={double(black.at())};
+                site_levels(black);
             }
             if(auto pos=m.num(0x2020)){
                 Ifd settings(oly,pos,n);
@@ -684,12 +707,43 @@ struct Layout{
             case 0x10f:p.stream=part(back.b,v,size);break;
             case 0x21c:p.meta={part(back.b,v,size),true};break;
             case 0x21d:split=v;break;
+            case 0x222:split_x=v;break;
+            case 0x224:split_y=v;break;
+            case 0x223:case 0x225:
+                if(entries.get(i*16+4)==2&&size<=4*65536&&v<=back.b.size()&&size<=back.b.size()-v)
+                    (tag==0x223?row_black:column_black)=Data{back.b.subspan(v,size),true};
+                break;
             }
         }
         require(s.width&&s.height&&s.width<=65536&&s.height<=65536&&
                 (p.packing==3||p.packing==5||p.packing==6||p.packing==8)&&p.meta.b.size()==4ull*s.height);
         s.depth=16;
         s.black={double(split)};
+    }
+    // Keep unpacked IIQ codes intact for sensor inspection. The two halves
+    // of each row and column have independent signed offsets in sensor units.
+    void correct_phase(){
+        const bool horizontal=split_x&&split_x<s.width&&row_black.b.size()==4ull*s.height;
+        const bool vertical=split_y&&split_y<s.height&&column_black.b.size()==4ull*s.width;
+        if(!horizontal&&!vertical)return;
+        auto offset=[](Data d,unsigned index){
+            return int(std::bit_cast<std::int16_t>(std::uint16_t(d.word(index*2))));
+        };
+        std::vector<int> columns(2*s.width);
+        if(vertical)for(unsigned x=0;x<s.width;++x){
+            columns[x]=offset(column_black,2*x);
+            columns[x+s.width]=offset(column_black,2*x+1);
+        }
+        rows(s.height,s.width,[&](unsigned first,unsigned last){
+            for(unsigned y=first;y<last;++y){
+                const int left=horizontal?offset(row_black,2*y):0;
+                const int right=horizontal?offset(row_black,2*y+1):0;
+                const auto* col=columns.data()+(y>=split_y?s.width:0);
+                auto* line=s.samples.data()+std::size_t(y)*s.width;
+                for(unsigned x=0;x<s.width;++x)
+                    line[x]=std::uint16_t(std::clamp(int(line[x])-col[x]-(x<split_x?left:right),0,65535));
+            }
+        });
     }
     void leaf(const Ifd& root){
         info.model="Leaf";
@@ -867,6 +921,20 @@ struct Layout{
             return;
         }
         if(info.format=="3FR"||info.format=="FFF"){
+            auto balance=[&](unsigned tag,Triple& out){
+                auto field=root.field(tag);
+                if(field.type!=5||field.count()!=3)return;
+                Triple v{};
+                for(unsigned i=0;i<3;++i){
+                    const auto den=field.get(i*8+4);
+                    if(!den)return;
+                    v[i]=double(field.get(i*8))/den;
+                    if(v[i]<.05||v[i]>8)return;
+                }
+                out=v;
+            };
+            balance(50728,s.camera.neutral);
+            balance(50727,s.camera.analog);
             if(info.format=="3FR"){
                 info.model=root.str(50708);
                 if(info.model=="Hasselblad H4D"&&s.width==9044)p.version=2;
@@ -1312,10 +1380,17 @@ struct Layout{
             require(a.phase.size()==4);
             for(unsigned i=0;i<4;++i)s.pattern[i]=unsigned(a.phase[i]-'0');
         }
+        if((info.format=="PEF"||info.format=="ORF")&&s.black.size()==4){
+            const auto levels=s.black;
+            if((a.phase=="0112"||a.phase=="2110")&&std::ranges::all_of(levels,[&](double b){return b<a.white;})){
+                s.black_w=s.black_h=2;
+                if(a.phase=="2110")std::swap(s.black[0],s.black[3]);
+            }else s.black={double(a.black)};
+        }
         if(s.black.empty())s.black={double(a.black)};
         s.half_pitch_x=info.format=="NEF"&&info.model=="NIKON D1X";
         // These bodies alternate between 12- and 14-bit samples at identical geometry.
-        const bool variable=info.format=="NEF"&&(info.model=="NIKON D800"||
+        const bool variable=info.format=="NEF"&&(info.model=="NIKON D800"||info.model=="NIKON D300"||
             info.model=="NIKON D3"||info.model=="NIKON D700"||
             info.model=="NIKON D850"||info.model=="NIKON Z 7");
         if(variable&&s.depth==12&&a.white==16383)s.black[0]*=.25;
@@ -1409,7 +1484,9 @@ void Layout::canon(Bytes b){
                     auto color=Ifd(t,t.get(4),info.entries).field(0x4001);
                     if(color.count()>=109){
                         unsigned idx=color.at()>=34?105:color.at()>=32?85:71;
-                        gains(color.at(idx),color.at(idx+1),color.at(idx+3));
+                        const double g1=color.at(idx+1),g2=color.at(idx+2);
+                        const double green=(g2>.8*g1&&g2<1.2*g1)?(g1+g2)*.5:g1;
+                        gains(color.at(idx),green,color.at(idx+3));
                     }
                     break;
                 }
@@ -2241,6 +2318,7 @@ Image decode_camera_preview(std::span<const std::uint8_t> b,unsigned edge){
     if(d.format!="CR3"&&d.reduced_width&&d.reduced_height){
         auto& s=layout.s;
         layout.unpack();
+        if(d.format=="IIQ")layout.correct_phase();
         if(d.format=="CRW"&&!s.bayer)return complementary(s,true);
         return raw::render_bayer_thumbnail(s,edge);
     }
@@ -2304,9 +2382,11 @@ static Image camera_guide(const CameraInfo &d) {
     return {};
 }
 Image decode_camera(std::span<const std::uint8_t> b) {
-    if(camera_signature(b)=="PEF"){
+    const auto format=camera_signature(b);
+    if(format=="PEF"||format=="IIQ"){
         raw::camera::Layout layout(b);
-        if(!layout.shift_pef(b))layout.unpack();
+        if(format!="PEF"||!layout.shift_pef(b))layout.unpack();
+        if(format=="IIQ")layout.correct_phase();
         return raw::render(layout.s);
     }
     auto s = raw::unpack_camera(b);

@@ -1,4 +1,5 @@
 #include "hevc_reconstruct.hpp"
+#include "decode_policy.hpp"
 #include "hevc_picture_deblock.hpp"
 #include "hevc_substreams.hpp"
 #include "hevc_intra_prediction.hpp"
@@ -94,6 +95,8 @@ HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcRecon
                     !c&&p.sps.core.strong_smoothing,bool(p.sps.range_flags&8u),corner,top,left);
                 auto prediction=hevc_intra_predict(log,x.luma_depth,c,mode,refs.corner,refs.top,refs.left);
                 bool coded=tu.residual[c].has_value();
+                bool constant=false;
+                int offset=0;
                 std::vector<int> residual;
                 if(coded){
                     if(cursor>=dequant.size())throw std::runtime_error("HEVC missing dequant block");
@@ -107,12 +110,22 @@ HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcRecon
                         residual.reserve(z.coefficients.size());
                         for(int value:z.coefficients)
                             residual.push_back(shift>0?(value+(1<<(shift-1)))>>shift:value);
+                    }else if(!consume&&!decode_policy.scalar&&(c||log!=2)&&z.coefficients.size()==n*n&&
+                             z.coefficients[0]>=-32768&&z.coefficients[0]<=32767&&
+                             std::all_of(z.coefficients.begin()+1,z.coefficients.end(),[](int v){return !v;})){
+                        // A constant inverse DCT needs no residual raster. The
+                        // horizontal and vertical integer rounding stay separate.
+                        const auto shift=20-x.luma_depth;
+                        offset=(((z.coefficients[0]+1)>>1)*64+(1<<(shift-1)))>>shift;
+                        constant=true;
                     }else residual=hevc_inverse_transform(z.coefficients,log,x.luma_depth,c==0&&log==2);
                     ++out.coded_blocks;
                 }
                 // Preserve the prediction only for an explicit trace consumer.
                 auto pixels=consume?hevc_add_residual(prediction,residual,x.luma_depth):std::move(prediction);
-                if(coded&&!consume){
+                if(constant){
+                    for(auto& pixel:pixels)pixel=std::clamp(pixel+offset,0,(1<<x.luma_depth)-1);
+                }else if(coded&&!consume){
                     if(residual.size()!=pixels.size())throw std::runtime_error("HEVC residual size");
                     for(std::size_t i=0;i<pixels.size();++i)
                         pixels[i]=std::clamp(pixels[i]+residual[i],0,(1<<x.luma_depth)-1);

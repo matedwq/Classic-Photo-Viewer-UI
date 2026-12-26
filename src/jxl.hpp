@@ -51,7 +51,9 @@ JxlInfo jxl_info(std::span<const std::uint8_t>);
 Image jxl_thumbnail(std::span<const uint8_t> bytes,unsigned edge,unsigned maxAxis,
     std::uint64_t pixels,unsigned frames,JxlInfo& info,bool& preview,
     std::vector<int>& gray,std::uint64_t grayLimit);
-// One full-resolution modular linear RGB16 DNG strip, without display conversion.
-std::vector<std::uint16_t> jxl_linear16(std::span<const std::uint8_t>,unsigned width,unsigned height);
+// Read one independent modular DNG segment at the original precision.
+// Sensor codes must never go through the 8-bit display transform.
+std::vector<std::uint16_t> jxl_sensor(std::span<const std::uint8_t>,unsigned width,unsigned height,
+                                      unsigned channels,unsigned depth);
 Image decode_jxl(std::span<const std::uint8_t>);
 }

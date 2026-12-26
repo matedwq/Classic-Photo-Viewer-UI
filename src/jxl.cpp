@@ -803,12 +803,13 @@ bool JxlPlayback::advance(){
         return true;
     }catch(...){done_=true;throw;}
 }
-std::vector<uint16_t> jxl_linear16(std::span<const uint8_t> bytes,unsigned w,unsigned h){
+std::vector<uint16_t> jxl_sensor(std::span<const uint8_t> bytes,unsigned w,unsigned h,
+                                 unsigned channels,unsigned depth){
     jxl::Reader r(bytes);
     const auto& i=r.info;
     jxl::require(i.width==w&&i.height==h&&uint64_t(w)*h<=16u*1024*1024&&
-                 !i.animated&&i.orientation==1&&!i.gray&&!i.xyb&&!i.extras&&!i.icc&&
-                 i.transfer==8&&i.depth==16&&!i.exponent,"DNG linear JPEG XL header");
+                 !i.animated&&i.orientation==1&&channels==(i.gray?1u:3u)&&!i.xyb&&!i.extras&&!i.icc&&
+                 i.transfer==8&&i.depth==depth&&depth>=8&&depth<=16&&!i.exponent,"DNG linear JPEG XL header");
     auto f=r.frame();
     jxl::require(f.modular&&f.last&&!f.reference&&!f.level&&!f.ycbcr&&!f.patches&&
                  !f.gab&&!f.epf&&!f.noise&&!f.splines&&f.scale==1&&!f.x&&!f.y&&
@@ -816,14 +817,15 @@ std::vector<uint16_t> jxl_linear16(std::span<const uint8_t> bytes,unsigned w,uns
     r.finish();
     jxl::Planes planes;
     r.image(f,&planes);
-    jxl::require(planes.size()==3,"DNG linear JPEG XL channels");
-    std::vector<uint16_t> rgb(size_t(w)*h*3);
-    for(size_t j=0;j<size_t(w)*h;++j)for(unsigned c=0;c<3;++c){
-        int value=planes[c].data[j];
-        jxl::require(unsigned(value)<=65535,"DNG linear JPEG XL sample");
-        rgb[3*j+c]=uint16_t(value);
+    jxl::require(planes.size()==channels,"DNG linear JPEG XL channels");
+    const unsigned limit=1u<<depth;
+    std::vector<uint16_t> result(size_t(w)*h*channels);
+    for(size_t j=0;j<size_t(w)*h;++j)for(unsigned c=0;c<channels;++c){
+        const auto value=unsigned(planes[c].data[j]);
+        jxl::require(value<limit,"DNG linear JPEG XL sample");
+        result[channels*j+c]=uint16_t(value);
     }
-    return rgb;
+    return result;
 }
 Image decode_jxl(std::span<const uint8_t> b){
     return JxlPlayback(b,true).release_image();
