@@ -32,6 +32,27 @@ struct Layer {
     B path;
     std::array<Byte,4> overlay{};
     Blend overlayMode{};
+    std::array<Byte,4> shadow{};
+    Blend shadowMode{};
+    int dx{},dy{};
+    bool pass=false;
+    Str adjustment;
+    unsigned amount{};
+    std::array<Byte,256> curve{};
+    void adjust(Byte* dst, unsigned opacity, Blend blendMode)const{
+        if(!dst[3]||!opacity)return;
+        std::array<Byte,4> result{};
+        result[3]=255;
+        if(adjustment=="thrs"){
+            unsigned luma=(299*dst[2]+587*dst[1]+114*dst[0]+500)/1000;
+            result[0]=result[1]=result[2]=luma>=amount?255:0;
+        }else for(unsigned k=0;k<3;++k)result[k]=curve[dst[k]];
+        // An adjustment modifies existing colour without painting into holes.
+        auto alpha=dst[3];
+        dst[3]=255;
+        pixel(dst,result.data(),opacity,blendMode);
+        dst[3]=alpha;
+    }
     unsigned weight(unsigned alpha)const{
         return 255-mul(density,(flags&4)?alpha:255-alpha);
     }
@@ -152,6 +173,26 @@ Layer record(Reader &r, bool large) {
         }
         if((key=="vmsk" || key=="vsms") && block.size()>=8 && dword(block,0)==3 && !(dword(block,4)&4))
             l.path=block;
+        if(key=="nvrt" || key=="thrs" || key=="post" || key=="levl"){
+            l.adjustment=key;
+            if(key=="post"||key=="thrs"){
+                l.amount=word(block,0);
+                require(l.amount>=(key=="post"?2u:1u) && l.amount<=(key=="post"?256u:255u));
+            }
+            if(key=="levl"){
+                require(word(block,0)==2);
+                unsigned low=word(block,2),high=word(block,4);
+                unsigned black=word(block,6),white=word(block,8),gamma=word(block,10);
+                require(low<high&&high<=255&&black<=255&&white<=255&&gamma>=10&&gamma<=999);
+                for(unsigned i=0;i<256;++i){
+                    double u=std::clamp((double(i)-low)/(high-low),0.,1.);
+                    l.curve[i]=Byte(black+(double(white)-black)*std::pow(u,100./gamma)+.5);
+                }
+            }else if(key!="thrs"){
+                for(unsigned i=0;i<256;++i)
+                    l.curve[i]=key=="nvrt"?Byte(255-i):Byte(((i*(l.amount-1)+127)/255*255+(l.amount-1)/2)/(l.amount-1));
+            }
+        }
         if(key=="lrFX" && block.size()>=4 && !word(block,0)){
             // Legacy solid colour overlay, RGB colour space. Native colour
             // follows the RGB fallback, which is independent of document mode.
@@ -162,6 +203,16 @@ Layer record(Reader &r, bool large) {
                 if(text(effects.take(4))!="8BIM")break;
                 auto name=text(effects.take(4));
                 auto item=effects.take(effects.u32());
+                // Legacy hard-edged RGB drop shadow with a local light angle.
+                if(name=="dsdw" && item.size()>=41 && !dword(item,4) && !dword(item,8) &&
+                   !word(item,20) && match(item.subspan(30),"8BIM") && item[38] && !item[39]){
+                    const auto angle=coord(dword(item,12))*3.141592653589793/180.;
+                    const auto distance=coord(dword(item,16));
+                    l.dx=-int(std::round(distance*std::cos(angle)));
+                    l.dy=int(std::round(distance*std::sin(angle)));
+                    l.shadow={item[26],item[24],item[22],item[40]};
+                    l.shadowMode=blend(text(item.subspan(34,4)));
+                }
                 if(name=="sofi" && item.size()>=24 && item[23] && !word(item,12)
                     && text(item.subspan(4,4))=="8BIM"){
                     l.overlayMode=blend(text(item.subspan(8,4)));
@@ -265,6 +316,20 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
             p.bytes = r.take(p.size);
     // The first record is the bottom layer. Group dividers precede their
     // children and the folder record carries visibility and opacity.
+    // Full-strength pass-through folders share their parent's backdrop.
+    // Pair markers before painting, so a hidden or masked folder stays isolated.
+    std::vector<Layer*> dividers;
+    for(auto& l:list){
+        if(l.kind==3)dividers.push_back(&l);
+        if(l.kind==1||l.kind==2){
+            require(!dividers.empty());
+            if(l.mode=="pass" && l.visible && l.opacity==255 && !l.clip && !l.overlay[3] &&
+               l.path.empty() && (!l.mask.w||!l.mask.h||(l.flags&2)))
+                l.pass=dividers.back()->pass=true;
+            dividers.pop_back();
+        }
+    }
+    require(dividers.empty());
     Budget budget;
     struct Group {
         Canvas canvas;
@@ -278,6 +343,7 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
     push();
     bool raster = false;
     for (auto &l : list) {
+        if(l.pass)continue;
         if (l.kind == 3) {
             push();
             continue;
@@ -322,7 +388,8 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
             g.clip.clear();
         auto box = l.box;
         bool fill = l.solid && !box.w && !box.h;
-        if (fill)
+        const bool adjustment=!l.adjustment.empty();
+        if (fill || adjustment)
             box = {0, 0, w, h};
         if (!box.w || !box.h || !l.visible || !l.opacity)
             continue;
@@ -335,20 +402,50 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
             if (p.id == -2 && !(l.flags & 2) && l.mask.w && l.mask.h) {
                 budget.use(l.mask.w, l.mask.h);
                 mask = plane(p.bytes, l.mask, depth, large);
-            } else if (!fill && (p.id == -1 || (p.id >= 0 && p.id < (mode == 3 ? 3 : 1)))) {
+            } else if (!fill && !adjustment && (p.id == -1 || (p.id >= 0 && p.id < (mode == 3 ? 3 : 1)))) {
                 auto &c = channels[p.id == -1 ? 3 : p.id];
                 require(c.empty());
                 c = plane(p.bytes, box, depth, large, true);
             }
         }
-        if (!fill)
+        if (!fill && !adjustment)
             require(!channels[0].empty() && (mode == 1 || (!channels[1].empty() && !channels[2].empty())));
         // A rendered -2 channel already includes the vector coverage.
         auto shape=mask.empty()?vector_mask(l,g.canvas,budget):Bytes{};
-        raster = true;
+        if(!adjustment)raster=true;
         if (!l.clip && &l != &list.back() && std::next(&l)->clip)
             g.clip.resize(g.canvas.image.pixels.size() / 4);
+        auto coverage=[&](Byte* dst,unsigned x,unsigned y,unsigned alpha){
+            if(!mask.empty()){
+                unsigned u=x+box.x-l.mask.x,v=y+box.y-l.mask.y;
+                unsigned a=u<l.mask.w&&v<l.mask.h?mask[Size(v)*l.mask.w+u]:l.background;
+                alpha=mul(alpha,l.weight(a));
+            }
+            if(!shape.empty())alpha=mul(alpha,shape[(dst-g.canvas.image.pixels.data())/4]);
+            return alpha;
+        };
+        if(l.shadow[3] && !adjustment && !l.clip && shape.empty()){
+            budget.use(box.w,box.h);
+            g.canvas.visit(box.x+l.dx,box.y+l.dy,box.w,box.h,[&](Byte* dst,unsigned x,unsigned y){
+                const auto pos=Size(y)*box.w+x;
+                auto a=channels[3].empty()?255u:depth==16?(word(channels[3],pos*2)+128)/257:channels[3][pos];
+                g.canvas.paint(dst,l.shadow.data(),mul(l.opacity,coverage(dst,x,y,a)),l.shadowMode);
+            });
+        }
         g.canvas.visit(box.x, box.y, box.w, box.h, [&](Byte *dst, unsigned x, unsigned y) {
+            if(adjustment){
+                auto alpha=coverage(dst,x,y,l.opacity);
+                if(!g.clip.empty()){
+                    auto& clip=g.clip[(dst-g.canvas.image.pixels.data())/4];
+                    if(l.clip)alpha=mul(alpha,clip);
+                    else clip=Byte(alpha);
+                }
+                if(alpha && dst[3]){
+                    l.adjust(dst,alpha,m);
+                    g.canvas.reset_pixel(dst);
+                }
+                return;
+            }
             auto pos = Size(y) * box.w + x;
             std::array<Byte, 4> color =
                 fill ? *l.solid
@@ -364,12 +461,7 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
                     s[k]=Byte(precise[k]+.5);
                 }
             }
-            if (!mask.empty()) {
-                unsigned u = x + box.x - l.mask.x, v = y + box.y - l.mask.y;
-                unsigned a = u < l.mask.w && v < l.mask.h ? mask[Size(v) * l.mask.w + u] : l.background;
-                s[3] = Byte(mul(s[3], l.weight(a)));
-            }
-            if(!shape.empty())s[3]=Byte(mul(s[3],shape[(dst-g.canvas.image.pixels.data())/4]));
+            s[3]=Byte(coverage(dst,x,y,s[3]));
             l.effect(s);
             if (!g.clip.empty()) {
                 auto &a = g.clip[(dst - g.canvas.image.pixels.data()) / 4];

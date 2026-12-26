@@ -14,7 +14,7 @@ inline constexpr wchar_t file_dialog_groups[] =
     L"AVIF images (*.avif;*.avis;*.avifs)\0*.avif;*.avis;*.avifs\0"
     L"Digital Negative (*.dng)\0*.dng\0"
     L"Camera RAW (*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.dcs;*.drf;*.fff;*.mos;*.iiq;*.gpr;*.mdc;*.ari;*.sti;*.cam)\0*.cr2;*.cr3;*.nef;*.nrw;*.arw;*.raf;*.orf;*.rw2;*.pef;*.srw;*.crw;*.mrw;*.sr2;*.rwl;*.erf;*.mef;*.3fr;*.srf;*.x3f;*.ori;*.raw;*.kdc;*.dcr;*.dcs;*.drf;*.fff;*.mos;*.iiq;*.gpr;*.mdc;*.ari;*.sti;*.cam\0"
-    L"Layered images and sprites\0*.psd;*.psb;*.xcf;*.kra;*.ora;*.clip;*.pspimage;*.psp;*.aseprite;*.ase;*.afphoto;*.afdesign;*.afpub;*.procreate;*.sai2;*.miff;*.cal;*.cals;*.qtif;*.qti;*.pdn;*.cpt;*.cdr\0"
+    L"Layered images and sprites\0*.psd;*.psb;*.xcf;*.kra;*.ora;*.clip;*.pspimage;*.psp;*.aseprite;*.ase;*.afphoto;*.afdesign;*.afpub;*.procreate;*.sai2;*.miff;*.cal;*.cals;*.qtif;*.qti;*.mdp;*.pdn;*.cpt;*.cdr\0"
     L"OpenEXR / Radiance (*.exr;*.hdr;*.rgbe;*.xyze;*.aces)\0*.exr;*.hdr;*.rgbe;*.xyze;*.aces\0"
     L"Targa (*.tga;*.vda;*.icb;*.vst)\0*.tga;*.vda;*.icb;*.vst\0"
     L"SIXEL, PIC, RLA and RPF\0*.six;*.sixel;*.pic;*.rla;*.rpf\0"

@@ -417,7 +417,8 @@ Image stack(Archive &a, const Doc &doc, unsigned edge) {
 // CorelDRAW X4 and later provide passive page renders. Never interpret
 // macros or embedded documents. Select just the requested archive member.
 Scene drawing(std::shared_ptr<Archive> a){
-    bool pngPages=a->entries.contains("previews/page1.png")||a->entries.contains("previews/thumbnail.png");
+    bool pngPages=a->entries.contains("previews/page1.png")||
+        (!a->entries.contains("metadata/thumbnails/page1.bmp")&&a->entries.contains("previews/thumbnail.png"));
     std::string prefix=pngPages?"previews/":"metadata/thumbnails/";
     std::string extension=pngPages?".png":".bmp";
     auto thumb=prefix+"thumbnail"+extension;
@@ -430,7 +431,7 @@ Scene drawing(std::shared_ptr<Archive> a){
     if(pages.empty())pages.push_back(thumb);
     auto first=a->get(pages[0],32<<20);
     unsigned w=pngPages?dword(first,16):le(first,18);
-    unsigned h=pngPages?dword(first,20):le(first,22);
+    unsigned h=pngPages?dword(first,20):unsigned(std::abs(coord(le(first,22))));
     geometry(w,h);
     Scene s{{"CDR",w,h}};
     s.preview=true;
@@ -545,18 +546,47 @@ Scene archive(B b) {
             } catch (const std::runtime_error &) {
             }
         }
-        if (d.format == "KRA" && !usePreview)
-            return krita(*a, d, edge);
-        if (usePreview) {
+        if (usePreview || d.format=="KRA") {
             try {
                 return d.format == "KRA" ? krita(*a,d,edge) : stack(*a,d,edge);
             } catch (const std::runtime_error &) {
+                if(d.format=="KRA"&&!a->entries.contains("preview.png"))throw;
                 // Unsupported compositions retain their labelled fallback.
             }
             if(!edge)*source=Scene::Projection::thumbnail;
             return png(a->get(d.format == "ORA" ? "Thumbnails/thumbnail.png" : "preview.png", 4 << 20), edge);
         }
         return stack(*a, d, edge);
+    };
+    return s;
+}
+} // namespace cpv::layers
+
+namespace cpv::layers {
+namespace {
+#include "medibang.inc"
+}
+Quick mdi_thumbnail(B prefix){
+    MdiPack doc(prefix,true);
+    return {doc.thumb(),"MDP",doc.width,doc.height};
+}
+Scene medibang(B b){
+    MdiPack doc(b);
+    Scene s{{"MDP",doc.width,doc.height}};
+    s.projection=std::make_shared<Scene::Projection>(Scene::Projection::layers);
+    s.draw=[source=s.projection,doc=std::move(doc)](unsigned,unsigned edge){
+        if(edge){
+            try{
+                auto thumb=doc.thumb();
+                if(std::max(thumb.width,thumb.height)>=edge)return thumb;
+            }catch(const std::runtime_error&){}
+        }
+        try{return doc.render(edge);}
+        catch(const std::runtime_error&){
+            auto thumb=doc.thumb();
+            if(!edge)*source=Scene::Projection::thumbnail;
+            return thumb;
+        }
     };
     return s;
 }

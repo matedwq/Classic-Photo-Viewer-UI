@@ -73,7 +73,9 @@ struct ArtPlist {
 
 // A chunk is one independent LZO1X stream or raw LZ4 block. Both allow
 // overlapping matches. Reject missing bytes, extra pixels and bad distances.
-Bytes art_tile(B data,Size expected,bool lz4){
+Bytes art_tile(B data,Size expected,bool lz4,Size padded=0){
+    const auto compact=expected;
+    expected=std::max(expected,padded);
     Reader r{data};
     Bytes out;
     out.reserve(expected);
@@ -168,7 +170,7 @@ Bytes art_tile(B data,Size expected,bool lz4){
             state=tail;
         }
     }
-    require(out.size()==expected);
+    require(out.size()==compact||out.size()==expected);
     return out;
 }
 
@@ -210,8 +212,11 @@ struct ArtComposite {
             Size size=4*Size(width)*height;
             if(std::all_of(xs.begin()+x,xs.begin()+x+width,[](int i){return i<0;}) ||
                std::all_of(ys.begin()+y,ys.begin()+y+height,[](int i){return i<0;}))continue;
-            auto bytes=a.get(lz4?base+".lz4":base+".chunk",size+size/8+1024);
-            auto rgba=art_tile(bytes,size,lz4);
+            // Producers can retain full tile pitch on a partial right/bottom edge.
+            Size padded=4*Size(tile)*tile;
+            auto bytes=a.get(lz4?base+".lz4":base+".chunk",padded+padded/8+1024);
+            auto rgba=art_tile(bytes,size,lz4,padded);
+            auto pitch=rgba.size()==size?width:tile;
             ++found;
             for(unsigned j=0;j<height;++j)if(ys[y+j]>=0)
                 for(unsigned i=0;i<width;++i)if(xs[x+i]>=0){
@@ -220,7 +225,7 @@ struct ArtComposite {
                     if(flipX!=(rotation==2||rotation==3))u=grid.image.width-1-u;
                     if(flipY!=(rotation==1||rotation==3))v=grid.image.height-1-v;
                     auto dst=grid.at(u,v);
-                    auto src=rgba.data()+4*(j*width+i);
+                    auto src=rgba.data()+4*(j*pitch+i);
                     unsigned alpha=dst[3]=src[3];
                     if(alpha==255){dst[0]=src[2];dst[1]=src[1];dst[2]=src[0];}
                     else if(alpha)for(unsigned k=0;k<3;++k)
@@ -249,7 +254,6 @@ Scene procreate_canvas(std::shared_ptr<Archive> a){
             if(!edge)*source=Scene::Projection::merged;
             return im;
         }catch(const std::runtime_error&){
-            if(edge)throw;
             auto fallback=*a;
             auto preview=procreate(fallback).poster(0);
             *source=Scene::Projection::thumbnail;

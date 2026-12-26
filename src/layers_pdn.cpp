@@ -265,11 +265,26 @@ struct Document {
     }
 };
 } // namespace
+Quick pdn_thumbnail(B prefix){
+    auto xml=text(part(prefix,7,le(prefix,4,3)));
+    require(xml.starts_with("<pdnImage "));
+    auto width=integer(xml,"width=\""),height=integer(xml,"height=\"");
+    geometry(width,height);
+    return {decode_png(thumb(xml)),"PDN",width,height};
+}
 Scene pdn(B b) {
     try {
         auto doc = std::make_shared<Document>(b);
         Scene s{{"PDN", doc->w, doc->h}};
-        s.draw = [doc](unsigned, unsigned edge) { return doc->draw(edge); };
+        s.projection=std::make_shared<Scene::Projection>(Scene::Projection::layers);
+        s.draw = [doc,source=s.projection](unsigned, unsigned edge) {
+            try{return doc->draw(edge);}
+            catch(const std::runtime_error&){
+                auto image=decode_png(thumb(doc->xml));
+                if(!edge)*source=Scene::Projection::thumbnail;
+                return image;
+            }
+        };
         return s;
     } catch (const std::runtime_error &) {
         auto xml = text(part(b, 7, le(b, 4, 3)));

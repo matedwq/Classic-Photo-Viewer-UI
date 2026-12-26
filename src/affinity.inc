@@ -77,11 +77,15 @@ struct AffinityShapes {
             double x=real(node,rect),y=real(node,rect+8);
             double dx=real(node,rect+16)-x,dy=real(node,rect+24)-y;
             require(dx>0&&dy>0);
+            std::string matrix;
             auto tr=node.find("(mrfX");
             if(tr!=Str::npos){
                 tr+=5;
-                require(real(node,tr)==1&&!real(node,tr+8)&&!real(node,tr+24)&&real(node,tr+32)==1);
-                x+=real(node,tr+16);y+=real(node,tr+40);
+                // The two stored matrix rows map to SVG's column order.
+                matrix=" transform='matrix(";
+                for(auto offset:{0,24,8,32,16,40})
+                    matrix+=std::to_string(real(node,tr+offset))+" ";
+                matrix+=")'";
             }
             auto p=find(node,"1liFB");
             unsigned id=le(bytes(node),p+1);
@@ -100,7 +104,7 @@ struct AffinityShapes {
             }else require(kind==2 && fills.contains(id));
             shapes.push_back("<rect x='"+std::to_string(x)+"' y='"+std::to_string(y)+
                 "' width='"+std::to_string(dx)+"' height='"+std::to_string(dy)+
-                "' fill='"+fills.at(id)+"' opacity='"+std::to_string(opacity(node))+"'/>");
+                "'"+matrix+" fill='"+fills.at(id)+"' opacity='"+std::to_string(opacity(node))+"'/>");
         }
         for(auto it=shapes.rbegin();it!=shapes.rend();++it)svg+=*it;
         svg+="</g></svg>";

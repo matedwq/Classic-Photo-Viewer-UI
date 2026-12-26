@@ -721,9 +721,9 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                     bool rgb=false;
                     png_thumbnail_rows(bytes,[&](View line,unsigned channels){
                         rgb=channels!=0;
-                        if(channels==3)rows.append<3,false>(line);
-                        else if(!channels&&!transparency&&(bytes[25]==0||bytes[25]==2))rows.append<4,false>(line);
-                        else rows.append<4,true>(line);
+                        if(channels==3)rows.png_row<3,false>(line);
+                        else if(!channels&&!transparency&&(bytes[25]==0||bytes[25]==2))rows.png_row<4,false>(line);
+                        else rows.png_row<4,true>(line);
                     });
                     auto result=rows.finish();
                     if(rgb)for(std::size_t i=0;i<result.pixels.size();i+=4)
@@ -1381,10 +1381,37 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
             // SAI2 places a small JSSF thumbnail before the layer tiles.
             // Read only the header, directory and thumbnail when contiguous.
             const bool sai=std::equal(b.begin(),b.end(),"SAI-CANVAS-TYPE0");
-            if(sai||rar||starts(b,{'P','K',3,4})){
+            const bool mdi=starts(b,{'m','d','i','p','a','c','k',0});
+            const bool pdn=starts(b,{'P','D','N','3'});
+            if(pdn||mdi||sai||rar||starts(b,{'P','K',3,4})){
                 auto requested=std::min(edge,limits.output_edge);
                 auto cover=[&]() -> std::optional<layers::Quick>{
                     TiffInput input{length,&src,Source::read};
+                    if(pdn){
+                        const unsigned lengthXml=b[4]+256u*b[5]+65536u*b[6];
+                        if(lengthXml>(4u<<20)||length<7+lengthXml)return {};
+                        std::vector<std::uint8_t> prefix(7+lengthXml);
+                        Source::read(&src,0,prefix);
+                        auto result=layers::pdn_thumbnail(prefix);
+                        if(std::max(result.image.width,result.image.height)<std::min(128u,requested))return {};
+                        return result;
+                    }
+                    if(mdi){
+                        std::vector<std::uint8_t> prefix(20);
+                        Source::read(&src,0,prefix);
+                        auto xml=u32(prefix,12,true);
+                        if(xml>(8u<<20)||length<20+xml+132)return {};
+                        prefix.resize(20+xml+132);
+                        Source::read(&src,20,std::span(prefix).subspan(20));
+                        auto n=u32(prefix,20+xml+4,true);
+                        if(n<132||n>(4u<<20)||length<20+xml+n)return {};
+                        auto pos=prefix.size();
+                        prefix.resize(20+xml+n);
+                        Source::read(&src,pos,std::span(prefix).subspan(pos));
+                        auto result=layers::mdi_thumbnail(prefix);
+                        if(std::max(result.image.width,result.image.height)<requested)return {};
+                        return result;
+                    }
                     if(sai){
                         std::vector<std::uint8_t> prefix(64);
                         Source::read(&src,0,prefix);

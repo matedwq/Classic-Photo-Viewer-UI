@@ -141,6 +141,12 @@ void archive(){
         expect(player.image().pixels==Bytes{0,0,64,128,0,127,0,255},"tile colour or alpha");
         expect(decode_thumbnail(doc,64).bitmap.width==2,"tile thumbnail");
     }
+    Bytes padded=bytes("bv4-");word(padded,256*256*4);
+    padded.insert(padded.end(),lzo.begin()+1,lzo.end()-3);
+    padded.resize(8+256*256*4);add(padded,bytes("bv4$"));
+    auto edge=zip({{"Document.archive",plist},{id+"/0~0.lz4",padded}});
+    ScenePlayback compact(edge);
+    expect(compact.image().pixels==Bytes{0,0,64,128,0,127,0,255},"padded Procreate edge");
     auto doc=zip({{"Document.archive",plist},{id+"/0~0.lz4",{0,0,0}},{"QuickLook/Thumbnail.png",png()}});
     expect(ScenePlayback(doc).preview(),"bad LZ4 must retain preview status");
 }

@@ -4,12 +4,14 @@ struct PaintRaster {
     B bytes;
     unsigned w,h,tw,th,nx,ny,stride,channels;
     Size directory;
+    bool coverage{};
     explicit PaintRaster(B data,unsigned index=0,unsigned kind=1):bytes(data){
         require(match(bytes,"CPT9FILE") && le(bytes,40)>0 && le(bytes,40)<=16384);
         Size offset=le(bytes,52);
         require(index<le(bytes,40)&&offset>=60&&le(bytes,offset+index*8+4)==0);
         Size plane=le(bytes,offset+index*8);
-        channels=kind==4?1:3;
+        channels=kind==4?1:kind==1&&le(bytes,plane+16)==8?1:3;
+        coverage=kind==4;
         require(plane>=offset+Size(le(bytes,40))*8);
         w=le(bytes,plane);h=le(bytes,plane+4);
         geometry(w,h);
@@ -81,7 +83,8 @@ struct PaintRaster {
                     auto row=buffer.data()+(y-lo)*stride;
                     for(auto x=left;x<right;++x)if(xs[x]>=0){
                         auto dst=grid.at(unsigned(xs[x]),unsigned(ys[y]));
-                        if(channels==1)dst[3]=row[x-left];
+                        if(coverage)dst[3]=row[x-left];
+                        else if(channels==1){std::fill_n(dst,3,row[x-left]);dst[3]=255;}
                         else{std::copy_n(row+3*(x-left),3,dst);dst[3]=255;}
                     }
                 }
@@ -156,11 +159,11 @@ Scene corel(B b){
             // CF_DIB inside a RIFF display chunk, no BITMAPFILEHEADER.
             require(le(payload,0)==8&&len<=32u<<20);
             auto dib=payload.subspan(4);
-            auto w=le(dib,4),h=le(dib,8),depth=le(dib,14,2);
+            auto w=le(dib,4),h=unsigned(std::abs(coord(le(dib,8)))),depth=le(dib,14,2);
             geometry(w,h);
-            require(le(dib,0)==40 && !le(dib,16) && (depth==8||depth==24||depth==32));
+            require(le(dib,0)==40 && !le(dib,16) && (depth==1||depth==4||depth==8||depth==24||depth==32));
             auto colors=le(dib,32);
-            if(!colors&&depth==8)colors=256;
+            if(!colors&&depth<=8)colors=1u<<depth;
             require(colors<=256);
             Bytes bmp(14);
             bmp[0]='B';bmp[1]='M';

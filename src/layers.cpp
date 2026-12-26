@@ -10,6 +10,15 @@ Blend blend(Str s) {
                         "luminosity", "plus",        "minus",      "divide"};
     if (s.starts_with("svg:"))
         s.remove_prefix(4);
+    if (s == "dkCl" || s == "darker_color") return Blend::darkerColor;
+    if (s == "lgCl" || s == "lighter_color") return Blend::lighterColor;
+    if (s == "grain_extract" || s == "grain-extract") return Blend::grainExtract;
+    if (s == "grain_merge" || s == "grain-merge") return Blend::grainMerge;
+    if (s == "negation") return Blend::negation;
+    if (s == "reflect") return Blend::reflect;
+    if (s == "glow") return Blend::glow;
+    if (s == "subtract") return Blend::subtract;
+    if (s == "xor") return Blend::bitxor_;
     if (s == "lbrn" || s == "linear-burn" || s == "linear_burn") return Blend::linearBurn;
     if (s == "lLit" || s == "linear-light" || s == "linear_light") return Blend::linearLight;
     if (s == "pLit" || s == "pin-light" || s == "pin_light") return Blend::pinLight;
@@ -46,6 +55,10 @@ static int channel(int a, int b, Blend m) {
         return !a ? 0 : b == 255 ? 255 : std::min(255, 255 * a / (255 - b));
     case Blend::burn:
         return a == 255 ? 255 : !b ? 0 : 255 - std::min(255, (255 - a) * 255 / b);
+    case Blend::grainExtract:
+        return std::clamp(a-b+128,0,255);
+    case Blend::grainMerge:
+        return std::clamp(a+b-128,0,255);
     case Blend::linearBurn:
         return std::max(0,a+b-255);
     case Blend::linearLight:
@@ -120,6 +133,12 @@ void pixel(Byte *d, const Byte *s, unsigned opacity, Blend mode) {
     bool grouped = mode >= Blend::hue && mode <= Blend::luminosity;
     if (grouped)
         hue_mix(d, s, mode, rgb);
+    if(mode==Blend::darkerColor || mode==Blend::lighterColor){
+        const int delta=(s[0]+s[1]+s[2])-(d[0]+d[1]+d[2]);
+        const bool replace=mode==Blend::darkerColor?delta<0:delta>0;
+        std::copy_n(replace?s:d,3,rgb);
+        grouped=true;
+    }
     for (unsigned k = 0; k < 3; ++k) {
         unsigned value = mode == Blend::normal
                              ? s[k] * 255u
@@ -204,13 +223,14 @@ void Canvas::place(const Image &src, int left, int top, unsigned opacity, Blend 
 bool signature(B b) noexcept {
     if (b.size() < 8)
         return false;
-    return match(b,"SAI-CANVAS-TYPE0") || match(b,"CPT9FILE") || (b.size()>=12 && match(b,"RIFF") && match(b.subspan(8),"CDR")) ||
+    return match(b,Str("mdipack\0",8)) || match(b,"SAI-CANVAS-TYPE0") || match(b,"CPT9FILE") || (b.size()>=12 && match(b,"RIFF") && match(b.subspan(8),"CDR")) ||
            (match(b, Str("\0\xffKA", 4)) && b.size() >= 16 && match(b.subspan(8), "nsrP#Inf")) ||
            match(b, "gimp xcf ") || match(b, "PDN3") || match(b, "CSFCHUNK") ||
            match(b, "Paint Shop Pro Image File") ||
            (b.size() >= 128 && b[4] == 224 && b[5] == 165 && le(b, 0) == b.size());
 }
 Scene parse(B b) {
+    if(match(b,Str("mdipack\0",8)))return medibang(b);
     if (match(b, "gimp xcf "))
         return xcf(b);
     if (match(b, "PK\3\4"))

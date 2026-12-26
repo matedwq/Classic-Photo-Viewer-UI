@@ -773,8 +773,10 @@ ProfessionalInfo professional_info(ProfessionalBytes b) {
     pro::run(b, info, false, 0);
     return info;
 }
-Image decode_professional(ProfessionalBytes b, unsigned edge) {
+Image decode_professional(ProfessionalBytes b, unsigned edge, bool* saved_composite) {
     ProfessionalInfo info;
-    return pro::run(b, info, true, edge);
+    auto image=pro::run(b, info, true, edge);
+    if(saved_composite)*saved_composite=pro::match(b,"8BPS") && info.compression!="Layer composite";
+    return image;
 }
 } // namespace cpv

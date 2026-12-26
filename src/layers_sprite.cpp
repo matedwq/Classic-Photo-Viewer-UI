@@ -7,6 +7,7 @@ using Color = std::array<Byte, 4>;
 struct Layer {
     bool visible, background;
     unsigned alpha, kind, mode, tileset{};
+    std::vector<unsigned> parents;
 };
 struct Cel {
     unsigned layer, opacity, type, w{}, h{};
@@ -43,6 +44,7 @@ struct Sprite {
         channels = depth / 8;
         key = header[28];
         bool opacity = (le(header, 14) & 1) != 0;
+        bool isolate = (le(header,14)&2)!=0;
         std::vector<unsigned> groups;
         unsigned chunks = 0;
         bool modern = false;
@@ -80,12 +82,12 @@ struct Sprite {
                     auto enabled = (flags & 1) && (groups.empty() || layers[groups.back()].visible);
                     if (!opacity)
                         alpha = 255;
-                    if (!groups.empty())
+                    if (!isolate && !groups.empty())
                         alpha = mul(alpha, layers[groups.back()].alpha);
-                    if (kind == 1)
-                        groups.push_back(unsigned(layers.size()));
-                    layers.push_back(
-                        {enabled, bool(flags & 8), alpha, kind, mode, kind == 2 ? c.u32(true) : 0});
+                    require(!isolate||groups.size()<24);
+                    layers.push_back({enabled, bool(flags & 8), alpha, kind, mode,
+                                      kind == 2 ? c.u32(true) : 0, isolate?groups:std::vector<unsigned>{}});
+                    if(kind==1)groups.push_back(unsigned(layers.size()-1));
                 } else if (tag == 0x2005) {
                     auto id = c.u16(true);
                     require(id < layers.size());
@@ -164,13 +166,39 @@ struct Sprite {
     }
     Image draw(unsigned index, unsigned edge) {
         auto &frame = frames.at(index);
-        Canvas canvas(w, h, edge);
+        std::vector<Canvas> targets;
+        targets.emplace_back(w,h,edge);
+        std::vector<unsigned> path;
         Budget budget;
+        // In files with group blending, apply group opacity exactly once
+        // to the isolated result, even when sibling cels overlap.
+        auto unwind=[&](Size keep){
+            while(path.size()>keep){
+                const auto& group=layers[path.back()];
+                auto& dst=targets[targets.size()-2].image.pixels;
+                auto& src=targets.back().image.pixels;
+                require(group.mode<=18);
+                for(Size i=0;i<dst.size();i+=4)
+                    pixel(dst.data()+i,src.data()+i,group.alpha,Blend(group.mode));
+                targets.pop_back();
+                path.pop_back();
+            }
+        };
         for (auto &cel : frame.cels) {
-            auto l = layers[cel.layer];
+            const auto& l = layers[cel.layer];
             if (!l.visible || !l.alpha || !cel.opacity)
                 continue;
             require(l.mode <= 18 && l.kind != 1);
+            Size common=0;
+            while(common<path.size() && common<l.parents.size() && path[common]==l.parents[common])++common;
+            unwind(common);
+            for(;common<l.parents.size();++common){
+                require(Size(w)*h*(targets.size()+1)<=(80ull<<20));
+                budget.use(w,h);
+                targets.emplace_back(w,h,edge);
+                path.push_back(l.parents[common]);
+            }
+            auto& canvas=targets.back();
             auto alpha = mul(l.alpha, cel.opacity);
             auto put = [&](Byte *dst, const Byte *p) {
                 Color v;
@@ -235,7 +263,8 @@ struct Sprite {
                 });
             }
         }
-        return std::move(canvas.image);
+        unwind(0);
+        return std::move(targets.front().image);
     }
 };
 } // namespace

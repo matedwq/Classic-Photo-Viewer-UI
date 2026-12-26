@@ -13,7 +13,7 @@
 | 38 | [1.3.3](STAGE_38.md) | Professional camera RAW, sensor decoding and colour calibration |
 | 39 | [1.3.4](STAGE_39.md) | SVG, vector animation and animated image playback |
 | 40 | [1.3.5](STAGE_40.md) | Colour management, HDR and high-precision images |
-| 41 | 1.3.6 | Layered artwork and full-resolution compositing |
+| 41 | [1.3.6](STAGE_41.md) | Layered artwork and full-resolution compositing |
 | 42 | 1.3.7 | Rare camera, still image and 2D drawing formats |
 | 43 | 1.3.8 | Scientific images, medical images and textures |
 | 44 | 1.3.9 | Documents, scanned pages and sharp zoom |
@@ -58,6 +58,8 @@ Improve SVG and SVGZ styling, filters, masks, text, gradients and transforms. Co
 Validate ICC transforms for Display P3, Adobe RGB, ProPhoto RGB, Rec. 2020 and CMYK. Test Ultra HDR JPEG, gain maps, PQ and HLG on Windows HDR and Apple EDR displays with a consistent SDR rendering path. Extend JPEG XR, JPEG XT, JPEG 2000, HTJ2K and OpenEXR coverage.
 
 ### 41 · Layered artwork
+
+[Implementation, tests, performance and limits](STAGE_41.md) · [Stage branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage41-1.3.6)
 
 Improve PSD and PSB masks, groups, blend modes, effects and adjustment layers. Extend coverage for Affinity, Procreate, Clip Studio Paint, CorelDRAW, PHOTO-PAINT, Krita, GIMP, Paint.NET, Aseprite and MediBang MDP. Render supported layers at full resolution and identify any saved composite or preview used for display.
 

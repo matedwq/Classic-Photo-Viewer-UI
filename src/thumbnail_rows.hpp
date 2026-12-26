@@ -24,6 +24,10 @@ class ThumbnailRows {
     std::vector<Cell> sums;
     ThumbnailCancellation cancel;
     bool flip;
+#ifdef CPV_ARM64
+    std::vector<std::uint8_t> strip;
+    std::vector<unsigned> columnScratch;
+#endif
     // Area <= 2^26, divisor < 2^34. The rounded numerator is below
     // 2^42, so the upward reciprocal can overshoot by at most one
     // integer. Correct against the original divisor before narrowing.
@@ -64,6 +68,36 @@ public:
             throw ThumbnailError(ThumbnailFailure::invalid,"Invalid thumbnail row");
         integrate<Step,Alpha>(bytes,y,dy,sums,out.has_alpha);
         ++y;
+    }
+    // Native PNG rows arrive in order. Hold just one vertical footprint
+    // (including the shared boundary scanline), never a second full raster.
+    template<unsigned Step,bool Alpha>
+    void png_row(std::span<const std::uint8_t> line){
+#ifdef CPV_ARM64
+        constexpr unsigned maxStrip=2u<<20;
+        const auto stride=width*Step;
+        const auto capacity=(height+out.height-1)/out.height+1;
+        if(!decode_policy.scalar && width>=4*out.width && height>=4*out.height &&
+           height<=256*out.height && Wide(capacity)*stride<=maxStrip &&
+           Wide(width/out.width)*height<=(Alpha?65536u:16777216u) && height<=65536){
+            cancel.check();
+            if(y>=height||dy>=out.height||line.size()!=stride)
+                throw ThumbnailError(ThumbnailFailure::invalid,"Invalid PNG row");
+            if(strip.empty())strip.resize(capacity*stride);
+            const auto first=dy*height/out.height,last=((dy+1)*height-1)/out.height;
+            auto* dest=strip.data()+(y-first)*stride;
+            std::copy_n(line.data(),stride,dest);
+            if(y==last){
+                vertical<Step,false,Alpha>(strip.data(),stride,first,last,dy,columnScratch,&out.has_alpha);
+                ++dy;
+                if(dy<out.height && dy*height/out.height==y)
+                    std::copy_n(dest,stride,strip.data());
+            }
+            ++y;
+            return;
+        }
+#endif
+        append<Step,Alpha>(line);
     }
     // A band owns complete destination rows. At a fractional boundary
     // both neighbours read the same source row with complementary weights.

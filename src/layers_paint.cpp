@@ -110,34 +110,35 @@ struct Catalog {
                 require(len <= bytes.size() && len >= bytes.size() - header.data.size());
                 header.data = header.data.first(len - (bytes.size() - header.data.size()));
                 Reader values{B(bytes).subspan(len)};
-                std::array<B, 7> cols{};
-                std::array<Size, 7> types{};
-                for (unsigned c = 0; c < 7 && !header.data.empty(); ++c) {
-                    types[c] = var(header);
-                    cols[c] = values.take(length(types[c]));
-                }
-                if (schema && text(cols[0]) == "table" && text(cols[1]) == "CanvasPreview")
-                    root = number(types[3], cols[3]);
-                if(!schema){
-                    // Older records have seven columns. Later revisions may
-                    // insert fields before the width, height and preview.
-                    auto consider=[&](B blob,Size tw,B w,Size th,B h){
-                        if(blob.size()>=33&&has_png_signature(blob)&&tw>=1&&tw<=4&&th>=1&&th<=4&&
-                            number(tw,w)==dword(blob,16)&&number(th,h)==dword(blob,20))
-                            image.assign(blob.begin(),blob.end());
-                    };
-                    consider(cols[6],types[4],cols[4],types[5],cols[5]);
-                    for(unsigned c=7;c<64&&image.empty()&&!header.data.empty();++c){
-                        auto t=var(header);
-                        auto data=values.take(length(t));
-                        consider(data,types[5],cols[5],types[6],cols[6]);
-                        cols[5]=cols[6];types[5]=types[6];
-                        cols[6]=data;types[6]=t;
+                // Column positions vary across CLIP versions. Match the
+                // consecutive width/height/blob tuple, including older short
+                // rows. A catalog can retain more than one preview size.
+                B previous[2]{};
+                Size types[2]{};
+                bool table=false,preview=false;
+                for(unsigned c=0;c<64&&!header.data.empty();++c){
+                    auto type=var(header);
+                    auto value=values.take(length(type));
+                    if(schema){
+                        if(c==0)table=text(value)=="table";
+                        if(c==1)preview=text(value)=="CanvasPreview";
+                        if(c==3 && table && preview){
+                            root=number(type,value);
+                            return;
+                        }
+                    }else if(value.size()>=33 && has_png_signature(value) &&
+                             types[0]>=1&&types[0]<=4&&types[1]>=1&&types[1]<=4){
+                        auto w=dword(value,16),h=dword(value,20);
+                        if(w==number(types[0],previous[0]) && h==number(types[1],previous[1]) &&
+                           w&&h&&Size(w)*h<=(64u<<20) &&
+                           (image.empty()||Size(w)*h>Size(dword(image,16))*dword(image,20)))
+                            image.assign(value.begin(),value.end());
                     }
+                    previous[0]=previous[1];previous[1]=value;
+                    types[0]=types[1];types[1]=type;
                 }
             }
-            if (schema ? root != 0 : !image.empty())
-                return;
+            if(schema&&root)return;
         }
         if (kind == 5)
             walk(dword(p, start + 8), schema, depth + 1);
@@ -151,7 +152,8 @@ Scene clip(B b) {
     Reader db{b.subspan(pos + 8)};
     Catalog catalog(db.take(db.u64()));
     catalog.walk(1, true);
-    catalog.walk(catalog.root, false);
+    try{catalog.walk(catalog.root, false);}
+    catch(const std::runtime_error&){if(catalog.image.empty())throw;}
     auto &raw = catalog.image;
     unsigned w = dword(raw, 16), h = dword(raw, 20);
     geometry(w, h);

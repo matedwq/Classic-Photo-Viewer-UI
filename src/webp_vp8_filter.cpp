@@ -1,4 +1,5 @@
 #include "webp_vp8.hpp"
+#include "heif_parallel.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
@@ -90,18 +91,21 @@ void vp8_loop_filter(Vp8Yuv& yuv,const Vp8ResidualFrame& f){
     if(!h.filter_level)return;
     // Prediction has already finished on unfiltered neighbors.
     // Process each macroblock in raster order, vertical edges before horizontal.
-    for(unsigned y=0;y<m.mb_height;++y)for(unsigned x=0;x<m.mb_width;++x){
-        const auto i=std::size_t(y)*m.mb_width+x;
-        const auto& mb=m.macroblocks[i];const bool intra4=mb.y==Vp8Mode::blocks;
-        const auto st=vp8_filter_strength(h,mb.segment,intra4);
-        if(!st.level)continue;
-        const bool inner=intra4||(!mb.skip&&has_residual(f.residuals[i]));
-        filter_block(yuv.y,x*16,y*16,16,st,inner,h.simple_filter);
-        if(!h.simple_filter){
-            filter_block(yuv.u,x*8,y*8,8,st,inner,false);
-            filter_block(yuv.v,x*8,y*8,8,st,inner,false);
+    const bool split=!h.simple_filter && std::uint64_t(h.width)*h.height>=524288 && !decode_policy.serial;
+    heif_parallel_for(0,split?2:1,2,[&](std::size_t lane){
+        for(unsigned y=0;y<m.mb_height;++y)for(unsigned x=0;x<m.mb_width;++x){
+            const auto i=std::size_t(y)*m.mb_width+x;
+            const auto& mb=m.macroblocks[i];const bool intra4=mb.y==Vp8Mode::blocks;
+            const auto st=vp8_filter_strength(h,mb.segment,intra4);
+            if(!st.level)continue;
+            const bool inner=intra4||(!mb.skip&&has_residual(f.residuals[i]));
+            if(!lane)filter_block(yuv.y,x*16,y*16,16,st,inner,h.simple_filter);
+            if(!h.simple_filter && (lane || !split)){
+                filter_block(yuv.u,x*8,y*8,8,st,inner,false);
+                filter_block(yuv.v,x*8,y*8,8,st,inner,false);
+            }
         }
-    }
+    });
 }
 Vp8Yuv decode_vp8_filtered(std::span<const std::uint8_t> payload){
     auto frame=read_vp8_residuals(payload);
