@@ -1,3 +1,4 @@
+#include "plane_range.hpp"
 #include "hevc_picture_deblock.hpp"
 #include "hevc_deblock.hpp"
 #include <algorithm>
@@ -74,7 +75,7 @@ HevcPictureDeblockStats hevc_deblock_planes(HevcReconstruction& image,const Hevc
         if(c>=comps){if(p.width||p.height||!p.samples.empty())fail("HEVC unexpected chroma");continue;}
         if(p.width!=map.width()/scale||p.height!=map.height()/(c&&image.chroma==1?2:1)||
            p.samples.size()!=std::size_t(p.width)*p.height||
-           std::any_of(p.samples.begin(),p.samples.end(),[&](auto v){return v>max;}))
+           plane_exceeds(p.samples,max))
             fail("HEVC deblock plane geometry/range");
     }
     HevcPictureDeblockStats stats;

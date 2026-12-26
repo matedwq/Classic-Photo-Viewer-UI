@@ -1387,19 +1387,13 @@ struct Layout{
                 if(a.phase=="2110")std::swap(s.black[0],s.black[3]);
             }else s.black={double(a.black)};
         }
-        if(s.black.empty())s.black={double(a.black)};
+        capture_levels(s,info.format,info.model,a.black,a.white);
         s.half_pitch_x=info.format=="NEF"&&info.model=="NIKON D1X";
-        // These bodies alternate between 12- and 14-bit samples at identical geometry.
-        const bool variable=info.format=="NEF"&&(info.model=="NIKON D800"||info.model=="NIKON D300"||
-            info.model=="NIKON D3"||info.model=="NIKON D700"||
-            info.model=="NIKON D850"||info.model=="NIKON Z 7");
-        if(variable&&s.depth==12&&a.white==16383)s.black[0]*=.25;
         if(info.format=="RAF"&&info.model.starts_with("GFX")&&s.depth==16){
             if(info.model=="GFX 100")s.black={256};
             s.white.fill(65535);
         }else if(info.format=="DCS")s.white.fill(s.linear.back());
         else if(info.format=="ARW"&&info.model=="ILME-FX2"&&p.packing==32767)s.white.fill(16380);
-        else s.white.fill(variable?(1u<<s.depth)-1:a.white);
         s.camera.matrix=std::any_of(a.xyz.begin(),a.xyz.end(),[](int v){return v!=0;});
         for(unsigned i=0;i<9;++i)s.camera.color[0][i]=a.xyz[i]/10000.;
         info.width=s.width;info.height=s.height;info.depth=s.depth;info.channels=s.channels;info.bayer=s.bayer;

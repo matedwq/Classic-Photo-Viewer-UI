@@ -2,26 +2,11 @@
 #include "av1_color.hpp"
 #include <algorithm>
 #include <cmath>
-#include <span>
+#include "plane_range.hpp"
 #include "heif_parallel.hpp"
 #include <stdexcept>
 namespace cpv {
 namespace {
-bool out_of_range(std::span<const std::uint16_t> samples,unsigned maximum){
-#if defined(__APPLE__) && defined(CPV_ARM64)
-    if(samples.size()>=32&&pixel_ops::features().neon){
-        // Validate an entire row group without a conditional branch per code.
-        auto lo=vdupq_n_u16(0),hi=lo;
-        while(samples.size()>=16){
-            lo=vmaxq_u16(lo,vld1q_u16(samples.data()));
-            hi=vmaxq_u16(hi,vld1q_u16(samples.data()+8));
-            samples=samples.subspan(16);
-        }
-        if(vmaxvq_u16(vmaxq_u16(lo,hi))>maximum)return true;
-    }
-#endif
-    return std::any_of(samples.begin(),samples.end(),[&](auto v){return v>maximum;});
-}
 struct Axis{unsigned a,b,frac;};
 Axis locate(unsigned x,unsigned sub,unsigned offset,unsigned n){
     if(!sub)return {x,x,0};
@@ -64,7 +49,7 @@ Image av1_to_bgra(const Av1NativeRaster& r,bool display,unsigned edge,unsigned w
         }
         const unsigned sx=p?s.sx:0,sy=p?s.sy:0;
         if(a.width!=((w+sx)>>sx)||a.height!=((h+sy)>>sy)||a.samples.size()!=std::size_t(a.width)*a.height||
-           out_of_range(a.samples,max))
+           plane_exceeds(a.samples,max))
             throw std::runtime_error("AV1 color plane geometry/sample");
     }
     const bool rgb=s.matrix==0&&!s.mono;

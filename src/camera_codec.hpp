@@ -13,6 +13,23 @@ inline Bytes part(Bytes data,std::size_t pos,std::size_t n){
     require(pos<=data.size()&&n<=data.size()-pos);
     return data.subspan(pos,n);
 }
+// Camera profiles specify sensor units. A maker note may instead use
+// the ADC scale of the ordinary exposure, even on a high-resolution shot.
+inline void capture_levels(Sensor& s,std::string_view format,std::string_view model,
+                           unsigned profile_black,unsigned profile_white){
+    if(s.black.empty())s.black={double(profile_black)};
+    else if(format=="ORF"&&(model=="OM-3"||model=="OM-1MarkII")&&
+            s.depth==16&&profile_white==16383&&profile_black>=1000&&
+            std::all_of(s.black.begin(),s.black.end(),[](double v){return v>0&&v<512;})){
+        for(auto& v:s.black)v*=4;
+    }
+    // Alternate 12- and 14-bit NEFs can have identical geometry.
+    const bool variable=format=="NEF"&&(model=="NIKON D800"||model=="NIKON D300"||
+        model=="NIKON D3"||model=="NIKON D700"||model=="NIKON D850"||model=="NIKON Z 7"||
+        model=="NIKON D5300"||model=="NIKON Z fc");
+    if(variable&&s.depth==12&&profile_white==16383)s.black[0]*=.25;
+    s.white.fill(variable?(1u<<s.depth)-1:profile_white);
+}
 struct Data{
     Bytes b;
     bool le=false;

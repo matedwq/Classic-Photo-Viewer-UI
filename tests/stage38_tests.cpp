@@ -1,5 +1,7 @@
 #include "av1_inverse_transform.hpp"
 #include "decode_policy.hpp"
+#include "camera_codec.hpp"
+#include "plane_range.hpp"
 #include "raw.hpp"
 #include "jxl.hpp"
 #include <algorithm>
@@ -16,6 +18,42 @@ void check(bool ok,const char* what){
 template<class F> void rejected(F run){
     try{run();}catch(const std::runtime_error&){return;}
     throw std::runtime_error("bad tile accepted");
+}
+void plane_limits(){
+    for(unsigned n:{1,15,16,31,32,33,47,48,65,127})for(unsigned limit:{255,1023,4095,32768,65534}){
+        std::vector<std::uint16_t> storage(n+1,std::uint16_t(limit));
+        auto samples=std::span(storage).subspan(1);
+        check(!cpv::plane_exceeds(samples,limit),"valid plane");
+        for(auto& v:samples){
+            v=std::uint16_t(limit+1);
+            check(cpv::plane_exceeds(samples,limit),"range check missed a sample");
+            v=std::uint16_t(limit);
+        }
+    }
+}
+void capture_ranges(){
+    using namespace cpv::raw;
+    for(unsigned depth:{12u,14u}){
+        Sensor s;
+        s.depth=depth;
+        camera::capture_levels(s,"NEF","NIKON Z fc",1008,16383);
+        check(s.black[0]==(depth==12?252:1008)&&s.white[0]==(1u<<depth)-1,"Z fc levels");
+        s.black.clear();
+        camera::capture_levels(s,"NEF","NIKON D5300",600,16383);
+        check(s.black[0]==(depth==12?150:600)&&s.white[0]==(1u<<depth)-1,"D5300 levels");
+    }
+    Sensor s;
+    s.depth=16;
+    s.black={255,254,254,255};
+    camera::capture_levels(s,"ORF","OM-1MarkII",255,4095);
+    check(s.black[1]==254&&s.white[0]==4095,"ordinary OM exposure");
+    camera::capture_levels(s,"ORF","OM-1MarkII",1020,16383);
+    check(s.black==std::vector<double>{1020,1016,1016,1020}&&s.white[0]==16383,"high-res OM exposure");
+    camera::capture_levels(s,"ORF","OM-1MarkII",1020,16383);
+    check(s.black[0]==1020,"already scaled OM exposure");
+    s.black.clear();
+    camera::capture_levels(s,"ORF","OM-3",1016,16383);
+    check(s.black[0]==1016,"missing OM maker levels");
 }
 void transforms(){
     constexpr unsigned widths[]{4,8,16,32,64,4,8,8,16,16,32,32,64,4,16,8,32,16,64};
@@ -98,6 +136,6 @@ void tiles(){
 }
 }
 int main()try{
-    transforms();tiles();
+    plane_limits();capture_ranges();transforms();tiles();
     std::cout<<"AV1 transforms, lossless DNG tiles, X-Trans and malformed inputs passed\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

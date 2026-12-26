@@ -1,3 +1,4 @@
+#include "plane_range.hpp"
 #include "hevc_visible.hpp"
 #include <algorithm>
 #include <stdexcept>
@@ -27,7 +28,7 @@ HevcVisiblePicture hevc_conformance_crop(HevcReconstruction image,const HevcSps&
         }
         if(p.width!=w/scale||p.height!=h/(c?uy:1)||
            p.samples.size()!=std::size_t(p.width)*p.height||
-           std::any_of(p.samples.begin(),p.samples.end(),[&](auto v){return v>maximum;}))
+           plane_exceeds(p.samples,maximum))
             throw std::runtime_error("HEVC visible plane");
     }
     // Compact in place: destination is never later than its source sample.
