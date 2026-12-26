@@ -8,7 +8,7 @@
 
 | Stage | Version | Planned work |
 | ---: | :--- | --- |
-| 36 | 1.3.1 | Everyday photos, phone cameras, thumbnails and Classic Photo Diagnostic 2 |
+| 36 | [1.3.1](STAGE_36.md) | Everyday photos, phone cameras, thumbnails and Classic Photo Diagnostic 2 |
 | 37 | 1.3.2 | HEIC, HEIF, AVIF and JPEG XL layers, references and sequences |
 | 38 | 1.3.3 | Professional camera RAW, sensor decoding and colour calibration |
 | 39 | 1.3.4 | SVG, vector animation and animated image playback |
@@ -26,6 +26,8 @@ In the [1.3.0 compatibility run](STAGE_35.md), 2,718 of 2,736 files produced bot
 ## Stage scope
 
 ### 36 · Everyday photos and diagnostics
+
+[Implementation, tests, performance and limits](STAGE_36.md) · [Stage branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage36-1.3.1)
 
 Improve JPEG, PNG, TIFF and WebP header handling, colour variants, safe partial recovery and large panoramas. Test HEIC, HEIF and AVIF from recent iPhone, Samsung, Xiaomi and Google Pixel cameras, including 48–200 MP photos. Handle additional container layouts and isolate damaged optional auxiliaries while validating essential references and alpha. Keep thumbnails fast and full detail available at zoom.
 

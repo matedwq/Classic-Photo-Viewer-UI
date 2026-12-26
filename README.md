@@ -1,15 +1,15 @@
 # Classic Photo Viewer UI · Development archive
 
-This branch keeps the full development tree for 1.3.0 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
+This branch keeps the full development tree for 1.3.1 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
 
 ## Roadmap after 1.3.0
 
-[Stages 36–45](docs/ROADMAP_AFTER_1.3.0.md) follow one version per stage on all three platforms. Stage 36 starts with 1.3.1. Stage 45 targets 1.4.0 and adds a [benchmark suite dropdown](docs/ROADMAP_AFTER_1.3.0.md#benchmark-suite-selection). CPV-2 stays unchanged and selected by default. CPV-3 is optional.
+[Stages 36–45](docs/ROADMAP_AFTER_1.3.0.md) follow one version per stage on all three platforms. [Stage 36](docs/STAGE_36.md) covers 1.3.1. The next stage is 37, version 1.3.2. Stage 45 targets 1.4.0 and adds a [benchmark suite dropdown](docs/ROADMAP_AFTER_1.3.0.md#benchmark-suite-selection). CPV-2 stays unchanged and selected by default. CPV-3 is optional.
 
 ## Continue development
 
-1. Start a dedicated branch for each stage from this archive, for example `git switch -c stage36-1.3.1 origin/archive`. Keep each completed stage branch. Use a Git client with SHA-256 repository support.
-2. Read the [current roadmap](docs/ROADMAP_AFTER_1.3.0.md), [1.3.0 qualification report](docs/STAGE_35.md) and [build instructions](docs/RELEASE_1.3.0_README.md#build-the-self-contained-source). The [previous roadmap](docs/ROADMAP_AFTER_1.0.0.md) and [1.0.0 format audit](docs/FORMAT_AUDIT_1.0.0.md) describe earlier snapshots.
+1. Start a dedicated branch for each stage from this archive, for example `git switch -c stage37-1.3.2 origin/archive`. Keep each completed stage branch. Use a Git client with SHA-256 repository support.
+2. Read the [current roadmap](docs/ROADMAP_AFTER_1.3.0.md), [1.3.1 qualification report](docs/STAGE_36.md) and [build instructions](docs/RELEASE_1.3.1_README.md#build-the-self-contained-source). The [previous roadmap](docs/ROADMAP_AFTER_1.0.0.md) and [1.0.0 format audit](docs/FORMAT_AUDIT_1.0.0.md) describe earlier snapshots.
 3. Keep the application and codecs in native C++23. The shared code lives in `src`, CPU-specific paths in `src/arch` and platform integration in `ports`. Keep reference decoders and test dependencies outside the shipping targets.
 4. Configure a native build with tests enabled. Use the corresponding native generator and architecture from the build instructions. The example below runs the portable suite on a Linux development machine.
 

@@ -1,0 +1,191 @@
+[
+  {
+    "url": "https://img.photographyblog.com/reviews/samsung_galaxy_s23_ultra/sample_images/samsung_galaxy_s23_ultra_01.jpg",
+    "sha256": "4d2ddd6434c8d36819dd8e9b178780e26f38623a2ef82377a10eb477680580bb",
+    "bytes": 3299448,
+    "initial_display": "4000x3000",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://img.photographyblog.com/reviews/samsung_galaxy_s23_ultra/sample_images/samsung_galaxy_s23_ultra_02.jpg",
+    "sha256": "808552af1a648332d39960e2f14745ac9bed442fd0711f127648efb4637277e6",
+    "bytes": 3672490,
+    "initial_display": "4000x3000",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://img.photographyblog.com/reviews/samsung_galaxy_s23_ultra/sample_images/samsung_galaxy_s23_ultra_03.jpg",
+    "sha256": "f8b5e67753c8734206b5b77ffca7ac7dac25df6c0bda7e69615f795154f7c0dc",
+    "bytes": 3331641,
+    "initial_display": "4000x3000",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://img.photographyblog.com/reviews/samsung_galaxy_s23_ultra/sample_images/samsung_galaxy_s23_ultra_34.jpg",
+    "sha256": "9fbc161f1e9360dd872a4b66c2837d34a9ba90bdaa68f959add493989a0def9a",
+    "bytes": 37618279,
+    "initial_display": "preview 8160x6120",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://img.photographyblog.com/reviews/samsung_galaxy_s23_ultra/sample_images/samsung_galaxy_s23_ultra_35.jpg",
+    "sha256": "8e068f58ab9b4ffcb139e21fcc7de4a6fb31a85a97ba4ead2feff2bad0e0d7bf",
+    "bytes": 14377730,
+    "initial_display": "8160x6120",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://img.photographyblog.com/reviews/samsung_galaxy_s23_ultra/sample_images/samsung_galaxy_s23_ultra_36.jpg",
+    "sha256": "9ed319493828fac017cda5feffc488c490478e332336b7c3a6be5545f6408f78",
+    "bytes": 12732598,
+    "initial_display": "8160x6120",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://img.photographyblog.com/reviews/samsung_galaxy_s23_ultra/sample_images/samsung_galaxy_s23_ultra_61.jpg",
+    "sha256": "db8c33ffe0d27c09e5bda741398c80e6129d1bd009872c40c38ff3a1a8213dc9",
+    "bytes": 34857373,
+    "initial_display": "preview 8160x6120",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://img.photographyblog.com/reviews/samsung_galaxy_s23_ultra/sample_images/samsung_galaxy_s23_ultra_62.jpg",
+    "sha256": "6176b0a232ccd62eb8df1425dc797d81b114f2fb82ede51cf60a341d416dfa45",
+    "bytes": 12154560,
+    "initial_display": "8160x6120",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://img.photographyblog.com/reviews/samsung_galaxy_s23_ultra/sample_images/samsung_galaxy_s23_ultra_77.jpg",
+    "sha256": "4fdf869fa2699c5e9819c8491d9ee3a26b73f4b991d2d891179a89cc6ddd3dd9",
+    "bytes": 3778051,
+    "initial_display": "4000x3000",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/bigcat88/pillow_heif/43c45d46a2f8d1fa89a47bedf9a988b3a684cc4e/tests/images/heif_special/200MP.heic",
+    "sha256": "4dd7209010986a50b1049e54de47ae2188faef6d548213a9799e11fae1a317c6",
+    "bytes": 2407522,
+    "initial_display": "base 6120x8160",
+    "thumbnail_256": "HEIF:heif-thumbnail-item"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/bigcat88/pillow_heif/43c45d46a2f8d1fa89a47bedf9a988b3a684cc4e/tests/images/heif_special/xiaomi.heic",
+    "sha256": "cb5c7d9131931df4abd9bfe1c3de47617b68d1fae54a1c367fc5981ffea6aeed",
+    "bytes": 896013,
+    "initial_display": "2592x1944",
+    "thumbnail_256": "HEIF:bmff-native-primary"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/google/skia/ed53657fbdf540530b1acbdb8e50031f6f346263/resources/images/iphone_13_pro.jpeg",
+    "sha256": "4021e18069f452dae99f0b374a2a8cdcc2d6148344b46dd1ad526d1af0f02197",
+    "bytes": 2275549,
+    "initial_display": "3024x4032",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/google/skia/ed53657fbdf540530b1acbdb8e50031f6f346263/resources/images/iphone_15.jpeg",
+    "sha256": "51a64d8078491d66c834c7ee1b732e38263ff441ec4ac1304bdcd8834f098b5c",
+    "bytes": 2164710,
+    "initial_display": "4032x3024",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/heic/mobile/iphone_13_pro_max.HEIC",
+    "sha256": "e760c80eed310e4f27c092d5487693ca8e104e7cc01d25ba4828deb28f679676",
+    "bytes": 2182707,
+    "initial_display": "3024x4032",
+    "thumbnail_256": "HEIF:heif-thumbnail-item"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/hdr/iphone_hdr_NO.jpg",
+    "sha256": "eb81d33a9b1d1bea5d133483f918c2cc927161c0dda44c9fedfa4da87c8b1cc3",
+    "bytes": 1957448,
+    "initial_display": "3264x2448",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/hdr/iphone_hdr_YES.jpg",
+    "sha256": "5125870f6f4a94a2329bc9f53482680772d3277399aed71c2f0636cb07870533",
+    "bytes": 1976579,
+    "initial_display": "3264x2448",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/imazen/codec-corpus/370c70db1afef36792b0234814801e5d9a0968b4/ultrahdr-conformance/valid/jpeg/pixel-ultrahdr/Ultra_HDR_Samples_Originals_01.jpg",
+    "sha256": "b52c5f4b9f7c8e831ebe78c3338d6ed1b9a4d3aa4b6c30be7a1851294e094403",
+    "bytes": 2746718,
+    "initial_display": "4080x3072",
+    "thumbnail_256": "JPEG:jpeg-exif-preview"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/imazen/codec-corpus/370c70db1afef36792b0234814801e5d9a0968b4/ultrahdr-conformance/valid/jpeg/pixel-ultrahdr/Ultra_HDR_Samples_Originals_02.jpg",
+    "sha256": "dacf902fbcfb32b1ab29afbfba21e8880d2da205c76bb2a3678773c1f79c1359",
+    "bytes": 2915755,
+    "initial_display": "4080x3072",
+    "thumbnail_256": "JPEG:jpeg-exif-preview"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/imazen/codec-corpus/370c70db1afef36792b0234814801e5d9a0968b4/ultrahdr-conformance/valid/jpeg/pixel-ultrahdr/Ultra_HDR_Samples_Originals_05.jpg",
+    "sha256": "9db9e5476c9075dfcdb2ba88843c3f81ceba1b515db2ad7cef415828026ba852",
+    "bytes": 2290959,
+    "initial_display": "4080x3072",
+    "thumbnail_256": "JPEG:jpeg-exif-preview"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/immich-app/test-assets/ee92ed3e9e209a07a8a6ed5e7f78e58f73f04034/formats/motionphoto/pixel-6-pro.jpg",
+    "sha256": "4944eb4bb29ebf15dc342ab6d56399ab32efdfa78612bf08a9f53b1338c324bc",
+    "bytes": 7851495,
+    "initial_display": "4080x3072",
+    "thumbnail_256": "JPEG:jpeg-exif-preview"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/immich-app/test-assets/ee92ed3e9e209a07a8a6ed5e7f78e58f73f04034/formats/motionphoto/pixel-8a.jpg",
+    "sha256": "c0f8317d1c2fca83df19aa2108d4754faf70d60a1baab60f7220a5d463dad1d0",
+    "bytes": 6061475,
+    "initial_display": "3472x4624",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/immich-app/test-assets/ee92ed3e9e209a07a8a6ed5e7f78e58f73f04034/formats/motionphoto/samsung-one-ui-5.jpg",
+    "sha256": "abfa7937af1c3dc2e4321dd713c7041c6871c21772d671d065b059ec07779537",
+    "bytes": 7216890,
+    "initial_display": "4128x3096",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/immich-app/test-assets/ee92ed3e9e209a07a8a6ed5e7f78e58f73f04034/formats/motionphoto/samsung-one-ui-6.heic",
+    "sha256": "4a604f5f28dee41565f766585ab4b29026e0031389504a0d2152a3b844a7e19c",
+    "bytes": 3678952,
+    "initial_display": "3000x4000",
+    "thumbnail_256": "HEIF:heif-thumbnail-item"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/immich-app/test-assets/ee92ed3e9e209a07a8a6ed5e7f78e58f73f04034/formats/motionphoto/samsung-one-ui-6.jpg",
+    "sha256": "d193cbfc1967b8c319569fdb3c6e0c3ec5a5ebbe4f47080e9c6a86e8c6d327b3",
+    "bytes": 8212778,
+    "initial_display": "4000x3000",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/photoprism/photoprism/57fd77f28290c2959f168ae3eb2de22019630eb3/assets/samples/iphone_15_pro.heic",
+    "sha256": "c68e438f92341da271a731a059113db9395366f4c2f78ead5ded64deba7de463",
+    "bytes": 886825,
+    "initial_display": "3024x4032",
+    "thumbnail_256": "HEIF:heif-thumbnail-item"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/photoprism/photoprism/57fd77f28290c2959f168ae3eb2de22019630eb3/assets/samples/iphone_xr.jpg",
+    "sha256": "23625329b880becc36859d7098eba957a94d43685eeead5cc6eb1cc6294249e9",
+    "bytes": 158624,
+    "initial_display": "1024x768",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/photoprism/photoprism/57fd77f28290c2959f168ae3eb2de22019630eb3/assets/samples/samsung-motion-photo.jpg",
+    "sha256": "da782324b7d867ef8f45989f7b52b5643e77c82fa114ea127f7b81a511036c0f",
+    "bytes": 7221645,
+    "initial_display": "4032x3024",
+    "thumbnail_256": "JPEG:jpeg-reduced-idct"
+  }
+]

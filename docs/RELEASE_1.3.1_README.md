@@ -14,8 +14,9 @@ The macOS installer places ClassicPhotoViewer.app and its Quick Look extension i
 
 ## Photo compatibility and diagnostics
 
-Large sequential JPEG photos can start with an overview. When you zoom in, the viewer uses an index of the original compressed rows to recover visible detail at source resolution. This path covers complete single-scan baseline grayscale and three-component JPEG files. Partial files, progressive scans and JPEG XT use the existing display path.
+Large sequential JPEG photos can start with an overview. When you zoom in, the viewer uses an index of the original compressed data to recover visible detail at source resolution. This path covers complete single-scan baseline grayscale and three-component JPEG files. Partial files, progressive scans and JPEG XT use the existing display path.
 
+Very large HEIC images with supported flat HEVC grids also start with an overview. Zooming in reads source tiles around the visible area, including the samples needed for colour interpolation. The viewer keeps the overview visible while the detailed region is prepared. This feature displays the SDR image and respects supported rotation and mirroring. It does not add HDR gain-map reconstruction, alpha or arbitrary layer support to large grids.
 
 Open Diagnostic from the File menu. On Windows, choose files or a folder, or drop them into the window. On macOS, open a file and use Diagnostic for the current image. The default report checks the first display image and the native 256-pixel thumbnail independently. Select the all-frames and pages option for a longer pass through the document or one animation cycle.
 
@@ -56,12 +57,12 @@ Use Visual Studio 2022 C++ tools with Windows SDK.
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -T v143 -A x64
-cmake --build build --config Release --parallel --target ClassicPhotoViewerSetup
+cmake --build build --config Release --parallel --target ClassicPhotoViewerSetup ClassicPhotoDiagnostic
 ```
 
-The target builds these four components from the same clean source tree.
+The setup target builds four components from the same source tree. The additional ClassicPhotoDiagnostic target builds the standalone diagnostic utility for local use.
 
-- `build/Release/ClassicPhotoViewer.exe` — standalone portable viewer.
+- `build/Release/ClassicPhotoViewer.exe` — viewer executable.
 - `build/Release/ClassicPhotoThumbnail.dll` — optional native Windows thumbnail
   provider.
 - `build/Release/ClassicPhotoViewerUninstall.exe` — standalone native remover.
@@ -75,7 +76,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 This build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 35 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage35/1.3.0) retains the test suites, independent-oracle provenance,
+The [stage 36 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage36-1.3.1) retains the test suites, independent-oracle provenance,
 reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.
