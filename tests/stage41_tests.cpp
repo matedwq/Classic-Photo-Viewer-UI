@@ -2,6 +2,7 @@
 #include "image_decode.hpp"
 #include "layers.hpp"
 #include "thumbnail_rows.hpp"
+#include "thumbnail_decode.hpp"
 #include <iostream>
 #include <stdexcept>
 using namespace cpv;
@@ -67,6 +68,12 @@ void medibang(){
     le(b,16,unsigned(b.size()-20-markup.size()));
     ScenePlayback clipped(b);
     expect(clipped.image().pixels==Bytes{32,6,0,255,0,0,0,255,0,0,0,0,0,0,0,255},"clipping stack");
+    markup=bytes("<Mdiapp width='4150' height='4800'><Layers>"
+        "<Layer id='1' width='4150' height='4800' binType='2' type='32bpp' bin='a'/>"
+        "</Layers></Mdiapp>");
+    b.resize(12);word(b,unsigned(markup.size()));word(b,0);add(b,markup);
+    packet(b,"a",tiles);le(b,16,unsigned(b.size()-20-markup.size()));
+    expect(decode_thumbnail(b,512).bitmap.height==512,"sparse canvas above full raster limit");
 }
 Bytes psd(bool large,std::string_view operation,Bytes params){
     Bytes records{0,4};
@@ -93,6 +100,30 @@ Bytes psd(bool large,std::string_view operation,Bytes params){
     add(file,{0,3});be(file,1);be(file,1);add(file,{0,8,0,3});
     be(file,0);be(file,0);size(file,unsigned(section.size()));add(file,section);add(file,{0,0});
     return file;
+}
+void sprite_group(){
+    Bytes data(144);
+    le(data,4,0xa5e0,2);
+    for(auto p:{6,8,10})le(data,p,1,2);
+    le(data,12,32,2);le(data,14,3);
+    le(data,132,0xf1fa,2);le(data,134,5,2);le(data,136,50,2);
+    auto chunk=[&](unsigned type,const Bytes& body){
+        word(data,unsigned(body.size()+6));word(data,type,2);add(data,body);
+    };
+    for(auto i:{0,1,2}){
+        Bytes layer(18);
+        layer[0]=1;layer[2]=i==0;layer[4]=i!=0;layer[12]=i?255:128;
+        chunk(0x2004,layer);
+    }
+    for(unsigned i:{1,2}){
+        Bytes cel(24);
+        cel[0]=std::uint8_t(i);cel[6]=255;cel[16]=cel[18]=1;
+        cel[19+i]=cel[23]=255;
+        chunk(0x2005,cel);
+    }
+    le(data,0,unsigned(data.size()));le(data,128,unsigned(data.size()-128));
+    auto image=parse_scene(data).poster(0);
+    expect(image.pixels==Bytes{0,255,0,128},"isolated group opacity");
 }
 void photoshop(){
     for(auto large:{false,true}){
@@ -128,7 +159,7 @@ void area(unsigned w,unsigned h,unsigned edge){
 }
 }
 int main()try{
-    medibang();photoshop();
+    medibang();photoshop();sprite_group();
     for(unsigned edge:{96,128,256,512,1024}){
         area<4,true>(1283,1097,edge);
         area<4,false>(1155,1131,edge);

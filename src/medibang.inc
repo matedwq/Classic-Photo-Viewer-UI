@@ -136,7 +136,7 @@ struct MdiPack {
             require(entry.first==-1 || (ids.contains(entry.first)&&ids.at(entry.first)));
         Canvas canvas(width,height,edge);
         Budget budget;
-        unsigned seen=0;
+        unsigned seen=0,liveCanvases=1;
         auto draw=[&](auto&& self,int parent,Canvas& target,unsigned depth,bool visible)->void{
             require(depth<=24);
             auto it=children.find(parent);
@@ -165,7 +165,9 @@ struct MdiPack {
                     continue;
                 }
                 budget.use(width,height);
-                require(Size(target.image.width)*target.image.height*(depth+2)<=(80ull<<20));
+                // Pass-through folders borrow the parent. Only count actual
+                // offscreen canvases against the simultaneous memory limit.
+                require(Size(target.image.width)*target.image.height*(++liveCanvases)<=(80ull<<20));
                 Canvas group(width,height,edge);
                 if(ids.at(id))self(self,id,group,depth+1,true);
                 else raster(group,tag,Blend::normal,255,budget);
@@ -177,8 +179,11 @@ struct MdiPack {
                     require(opacity<=255 && attr(paint,"masking")!="true");
                     raster(group,paint,operation(attr(paint,"mode","normal")),opacity,budget,true);
                 }
-                for(Size k=0;k<group.image.pixels.size();k+=4)
+                for(Size k=0;k<group.image.pixels.size();k+=4){
+                    if(!group.image.pixels[k+3] && group.fraction.empty())continue;
                     target.merge(target.image.pixels.data()+k,group,k,alpha,mode);
+                }
+                --liveCanvases;
             }
         };
         draw(draw,-1,canvas,0,true);
