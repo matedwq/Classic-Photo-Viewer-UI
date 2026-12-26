@@ -14,7 +14,7 @@
 | 39 | [1.3.4](STAGE_39.md) | SVG, vector animation and animated image playback |
 | 40 | [1.3.5](STAGE_40.md) | Colour management, HDR and high-precision images |
 | 41 | [1.3.6](STAGE_41.md) | Layered artwork and full-resolution compositing |
-| 42 | 1.3.7 | Rare camera, still image and 2D drawing formats |
+| 42 | [1.3.7](STAGE_42.md) | Rare camera, still image and 2D drawing formats |
 | 43 | 1.3.8 | Scientific images, medical images and textures |
 | 44 | 1.3.9 | Documents, scanned pages and sharp zoom |
 | 45 | 1.4.0 | CPU and memory optimisation, navigation and [optional CPV-3](#benchmark-suite-selection) |
@@ -64,6 +64,8 @@ Validate ICC transforms for Display P3, Adobe RGB, ProPhoto RGB, Rec. 2020 and C
 Improve PSD and PSB masks, groups, blend modes, effects and adjustment layers. Extend coverage for Affinity, Procreate, Clip Studio Paint, CorelDRAW, PHOTO-PAINT, Krita, GIMP, Paint.NET, Aseprite and MediBang MDP. Render supported layers at full resolution and identify any saved composite or preview used for display.
 
 ### 42 · Less common formats
+
+[Implementation, tests, performance and limits](STAGE_42.md) · [Stage branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage42-1.3.7)
 
 Investigate EIP, K25, BAY, CAP, OBM, PTX, PXN and RWZ using verified camera samples and format specifications. Check HEICS, HEIFS, FLIF, BPG, SFW, SFF and QOIR, plus EMF, WMF, HPGL and basic 2D DXF. Assess JPEG AI feasibility under the native implementation constraints. Document unresolved formats and missing samples explicitly.
 
