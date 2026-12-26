@@ -1,4 +1,5 @@
 #include "av1_reconstruct.hpp"
+#include "decode_policy.hpp"
 #include "av1_inter.hpp"
 #include "av1_cfl_prediction.hpp"
 #include "av1_palette_prediction.hpp"
@@ -106,7 +107,16 @@ void Av1TileReconstruction::write(const Av1LeafPrefix& l,const Av1ResidualUnit& 
         }else{
             av1_predict_decoded_intra(plane(t.plane),s_,l,t,dst);
         }
-        if(c.eob){
+        // DC-only DCTs need a single quantizer and two rounded rotations.
+        // Validate the entire coefficient tail even for synthetic callers.
+        if(c.eob==1&&!l.block.lossless&&!c.tx_type&&!decode_policy.scalar&&
+           std::none_of(c.values.begin()+1,c.values.end(),[](auto v){return v!=0;})){
+            const auto delta=av1_inverse_dc(s_.depth,w,h,av1_dequant_dc(s_,q_,l.block,t.plane,c));
+            const int maximum=(1<<s_.depth)-1;
+            if(*std::max_element(dst.begin(),dst.end())>maximum)
+                throw std::runtime_error("AV1 reconstruction prediction range");
+            for(auto& v:dst)v=static_cast<std::uint16_t>(std::clamp(v+delta,0,maximum));
+        }else if(c.eob){
             const auto dq=av1_dequantize(s_,q_,l.block,t.plane,c);
             // All inverse transforms overwrite the full destination span.
             std::array<std::int32_t,4096> residual;

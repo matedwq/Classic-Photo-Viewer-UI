@@ -470,7 +470,7 @@ bool scene_signature(SceneBytes b) noexcept {
 }
 Scene parse_scene(SceneBytes b) {
     using namespace scene;
-    require(scene_signature(b) && b.size() <= 256u * 1024 * 1024);
+    require(scene_signature(b) && science::within_viewer_limit(b));
     if(Cgm::signature(b))return Cgm{b}.parse();
     if(iff_anim(b))return retro<Amiga>(b,"IFF ANIM");
     if(flic_signature(b))return retro<Flic>(b,b[4]==17?"FLI":"FLC");
@@ -592,7 +592,7 @@ Image Scene::poster(unsigned edge) const {
     return im;
 }
 ScenePlayback::ScenePlayback(SceneBytes data) {
-    scene::require(data.size() <= 256u * 1024 * 1024);
+    scene::require(science::within_viewer_limit(data));
     scene::require(scene_signature(data));
     // Only the indexed raster containers borrow their compressed frame bytes.
     if (scene::text(data).starts_with(scene::S("\0\xffKA",4))||scene::text(data).starts_with("CPT9FILE")||scene::iff_anim(data)||scene::flic_signature(data)||collection_signature(data)||science::signature(data)||docs::signature(data)||scene::text(data).starts_with("PK\3\4")||scene::motion(data)||(data.size()>=128 && data[4]==224 && data[5]==165 && scene::le(data,0)==data.size()) || data[0] == 138 || data[0] == 139 || scene::text(data).starts_with("RIFF")) {

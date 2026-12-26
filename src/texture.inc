@@ -58,7 +58,7 @@ enum Format : U {
     RGB9,
     RGB10,
     F11,
-    S8, RG16, RG16F, RG32F
+    S8, RG16, RG16F, RG32F, RG8S, RGBA8S, R16S, RG16S, RGBA16S
 };
 byte clamp8(int n) { return byte(std::clamp(n, 0, 255)); }
 byte srgb(float x) {
@@ -209,7 +209,7 @@ struct Codec {
     U bytes() const {
         if (type >= RGBA) {
             constexpr U sizes[] = {4, 4, 3, 3, 4,  4, 4, 4, 1, 2, 2,  1, 2, 2, 2,
-                                   2, 2, 2, 8, 16, 2, 4, 2, 8, 6, 12, 4, 4, 4, 1, 4, 4, 8};
+                                   2, 2, 2, 8, 16, 2, 4, 2, 8, 6, 12, 4, 4, 4, 1, 4, 4, 8, 2, 4, 2, 4, 8};
             check(type - RGBA < std::size(sizes));
             return sizes[type - RGBA];
         }
@@ -264,6 +264,20 @@ P raw(B b, U t) {
         return {b[1], b[2], b[3], b[0]};
     case ARGB:
         return {b[3], b[2], b[1], b[0]};
+    case RG8S: case RGBA8S: case R16S: case RG16S: case RGBA16S: {
+        // Visualize signed-normalized channels in [-1,1]. The most
+        // negative two codes both represent -1 (DXGI and Vulkan).
+        auto channel=[&](U i){
+            bool wide=t>=R16S;
+            int v=wide?int(std::bit_cast<int16_t>(uint16_t(le(b,2*i,2)))):int(std::bit_cast<int8_t>(b[i]));
+            int m=wide?32767:127;
+            return byte(((std::max(v,-m)+m)*255+m)/(2*m));
+        };
+        auto r=channel(0);
+        if(t==R16S)return {r,r,r,255};
+        if(t==RG8S||t==RG16S)return {0,channel(1),r,255};
+        return {channel(2),channel(1),r,channel(3)};
+    }
     case S8: {
         byte c = b[0] ^ 128;
         return {c, c, c, 255};
@@ -409,6 +423,14 @@ void surface(Output &o, B b, U w, U h, Codec f, U align = 1) {
 }
 #include "texture_zstd.inc"
 Codec vk(U t) {
+    switch(t){
+    case 10:return {S8};
+    case 17:return {RG8S};
+    case 38:return {RGBA8S};
+    case 71:return {R16S};
+    case 78:return {RG16S};
+    case 92:return {RGBA16S};
+    }
     if (t >= 157 && t <= 184)
         return astcSize((t - 157) / 2);
     if (t >= 1000066000 && t < 1000066014)
@@ -636,6 +658,19 @@ void orientation(B keys, Output &o, bool big = false) {
         keys = keys.subspan(skip);
     }
 }
+inline constexpr U grids[][3]={{3,3,3},{4,3,3},{4,4,3},{4,4,4},{5,4,4},
+                                    {5,5,4},{5,5,5},{6,5,5},{6,6,5},{6,6,6}};
+void astcSlab(Output& o,B slab,U w,U h,U dx,U dy,U dz){
+    o.info.width=w;o.info.height=h;
+    o.allocate();
+    P tile[36];
+    for (U y=0;y<h;y+=dy) for (U x=0;x<w;x+=dx) {
+        astc(slab.first(16),tile,dx,dy,dz,o.face%dz);
+        slab=slab.subspan(16);
+        for (U j=0;j<std::min(dy,h-y);j++)
+            std::memcpy(o.im.pixels.data()+4*(size_t(y+j)*w+x),tile+dx*j,4*std::min(dx,w-x));
+    }
+}
 void ktx(B b, Output &o, bool second) {
     if (!second) {
         bool big = le(b, 12) == 0x01020304;
@@ -716,7 +751,27 @@ void ktx(B b, Output &o, bool second) {
     U format = le(b, 12);
     auto dfd = slice(b, le(b, 48), le(b, 52));
     check(dfd.size() >= 16);
-    if (compression == 1) {
+    // VK_EXT_texture_compression_astc_3d. Only the slab containing
+    // the requested Z slice needs to be read for a raw level.
+    if(format>=1000288000&&format<1000288030){
+        const auto& shape=grids[(format-1000288000)/3];
+        auto dx=shape[0],dy=shape[1],dz=shape[2];
+        check(le(b,28)&&layers==1&&faces==1&&o.face<dim(le(b,28),mip));
+        auto z=dim(le(b,28),mip);
+        const size_t plane=size_t((w+dx-1)/dx)*((h+dy-1)/dy)*16;
+        const auto total=plane*((z+dz-1)/dz),pos=plane*(o.face/dz);
+        std::vector<byte> unpack;
+        if(compression){
+            check((compression==2||compression==3)&&wide(entry+16)==total&&
+                  total<=(size_t(o.edge?64:128)<<20));
+            unpack=compression==2?zstd(data,U(total)):deflate::inflate_zlib(data,total);
+            data=slice(unpack,pos,plane);
+        }else{
+            check(wide(entry+8)==total);
+            data=o.payload(b,size_t(wide(entry))+pos,plane);
+        }
+        astcSlab(o,data,w,h,dx,dy,dz);
+    }else if (compression == 1) {
         check(!format && dfd[12] == 163);
         // The shared codebooks are independent of the selected level.
         // Retain both buffers while decoding the colour and alpha slices.
@@ -794,8 +849,15 @@ void basis(B b, Output &o) {
     }
     auto d = list.subspan(best, 23);
     check(d[3] < 32 && (o.mip==UINT32_MAX||(le(d,0,3)==o.face&&d[3]==o.mip)));
-    w = dim(w, d[3]);
-    h = dim(h, d[3]);
+    // Standalone Basis can bundle unrelated images. A later image
+    // has its own dimensions, independent of the first mip chain.
+    if(o.face){
+        w=le(d,5,2);h=le(d,7,2);
+        check(o.init("Basis",w,h));
+    }else{
+        w = dim(w, d[3]);
+        h = dim(h, d[3]);
+    }
     check(w == le(d, 5, 2) && h == le(d, 7, 2));
     auto payload = [&](B v) { return slice(b, le(v, 13), le(v, 17)); };
     if (type) {
@@ -1149,8 +1211,6 @@ bool read_container(B b, Output &o) {
         U w = le(b, 7, 3), h = le(b, 10, 3);
         U z=le(b,13,3);
         if (b[6]!=1) {
-            constexpr U grids[][3]={{3,3,3},{4,3,3},{4,4,3},{4,4,4},{5,4,4},
-                                    {5,5,4},{5,5,5},{6,5,5},{6,6,5},{6,6,6}};
             U dx=b[4],dy=b[5],dz=b[6];
             check(std::any_of(std::begin(grids),std::end(grids),[&](auto &g){
                 return dx==g[0] && dy==g[1] && dz==g[2];
@@ -1160,15 +1220,7 @@ bool read_container(B b, Output &o) {
             size_t plane=size_t(nx)*ny*16;
             check(plane && (z+dz-1)/dz<=(b.size()-16)/plane);
             if (o.init("ASTC",w,h)) {
-                o.allocate();
-                auto slab=slice(b,16+plane*(o.face/dz),plane);
-                P tile[36];
-                for (U y=0;y<h;y+=dy) for (U x=0;x<w;x+=dx) {
-                    astc(slab.first(16),tile,dx,dy,dz,o.face%dz);
-                    slab=slab.subspan(16);
-                    for (U j=0;j<std::min(dy,h-y);j++)
-                        std::memcpy(o.im.pixels.data()+4*(size_t(y+j)*w+x),tile+dx*j,4*std::min(dx,w-x));
-                }
+                astcSlab(o,slice(b,16+plane*(o.face/dz),plane),w,h,dx,dy,dz);
             }
             return true;
         }

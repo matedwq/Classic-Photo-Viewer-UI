@@ -271,8 +271,10 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
             p.hi = 255;
         }
     } else {
-        check(p.channels == 3 && (compressed || photo == "RGB" || photo == "YBR_FULL" || photo == "YBR_FULL_422"));
+        check(p.channels == 3 && (compressed || photo == "RGB" || photo == "YBR_FULL" || photo == "YBR_FULL_422" || photo=="YBR_PARTIAL_422"));
         p.ybr = photo.starts_with("YBR");
+        p.partialYbr=photo=="YBR_PARTIAL_422";
+        if(p.partialYbr)check(!p.planar&&width==8&&p.precision==8);
         p.lo = 0;
         p.hi = std::ldexp(1., p.precision) - 1;
     }
@@ -299,7 +301,7 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
             };
             return s;
         }
-        if (width != 1 && photo != "YBR_FULL_422") {
+        if (width != 1 && photo != "YBR_FULL_422" && !p.partialYbr) {
             check(mul(size, p.count) <= length);
             return volume(acr||libido?"ACR":"DICOM", input, {p});
         }
@@ -402,28 +404,36 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
         }
         if (rle)
             return medicalRle(b, p, edge);
+        auto polarity=[&](Image im){
+            if(p.invert)for(size_t j=0;j<im.pixels.size();j+=4)
+                for(U k=0;k<3;++k)im.pixels[j+k]^=255;
+            return im;
+        };
         if (has_j2k_signature(b)) {
             if (b.back() == 0)
                 b = b.first(b.size() - 1);
             check(j2k_size(b) == std::pair{p.w, p.h});
-            return decode_j2k(b, edge);
+            return polarity(decode_j2k(b, edge));
         }
         check(b.size() > 4 && b[0] == 255 && b[1] == 216);
         if (alternative_raster(b)) {
             auto info = extra_info(b);
             check(info.width == p.w && info.height == p.h);
-            return decode_extra(b, edge);
+            if(info.format=="JPEG-LS"&&p.channels==1&&p.bytes<=2&&!p.shift){
+                // VOI and rescale must operate on the stored precision.
+                V words(p.bytesPerPlane());
+                decode_jls_plane(b,words,p.precision,p.bytes);
+                auto q=p;q.big=false;
+                return render(q,words,edge);
+            }
+            return polarity(decode_extra(b, edge));
         }
         U d = 1;
         while (edge && d < 8 && std::max(p.w, p.h) >= edge * 2 * d)
             d *= 2;
         auto im = decode_jpeg_reduced(b, d, layout);
         check(im.width == (p.w + d - 1) / d && im.height == (p.h + d - 1) / d);
-        if (p.invert)
-            for (size_t j = 0; j < im.pixels.size(); ++j)
-                if (j % 4 != 3)
-                    im.pixels[j] ^= 255;
-        return im;
+        return polarity(std::move(im));
     };
     return s;
 }

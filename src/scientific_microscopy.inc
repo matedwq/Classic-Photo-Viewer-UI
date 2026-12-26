@@ -53,6 +53,9 @@ Scene czi(TiffInput input) {
                     p.kind=Kind::floating;
                     p.bytes=4;p.bgr=type==8;p.complex=type==10;
                     p.channels=p.complex?2:3;
+                } else if (type==11) {
+                    // Bgr192ComplexFloat: three interleaved complex pairs.
+                    p.kind=Kind::floating;p.bytes=4;p.bgr=true;p.complex=true;p.channels=6;
                 } else if (type==12) {
                     p.bytes=4;
                 } else if (type == 3 || type == 4 || type == 9) {

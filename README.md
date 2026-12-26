@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.7/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.7/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.7/ClassicPhotoViewer-1.3.7-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.8/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.8/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.8/ClassicPhotoViewer-1.3.8-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -39,7 +39,7 @@ Choose the installer for your operating system and processor. On Windows, use De
 
 ## Supported files
 
-The [format registry](src/format_registry.hpp) lists **239 extensions** for opening files and requesting thumbnails. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json` and compressed NIfTI volumes in `.nii.gz`.
+The [format registry](src/format_registry.hpp) lists **240 extensions** for opening files and requesting thumbnails. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json` and compressed NIfTI volumes in `.nii.gz`.
 
 ### What to expect
 
@@ -140,8 +140,10 @@ The viewer reads embedded RGB and grayscale profiles and supports CMYK printer p
 | NIfTI, Analyze, PDS and NRRD | `.nii` `.img` `.nrrd` |
 | MRC volumes and stacks | `.mrc` `.mrcs` `.map` |
 | Zeiss microscopy and Aperio slides | `.czi` `.lsm` `.svs` |
-| FITS and GeoTIFF | `.fits` `.fit` `.fts` `.geotiff` `.geotif` |
+| FITS, XISF and GeoTIFF | `.fits` `.fit` `.fts` `.xisf` `.geotiff` `.geotif` |
 | Netpbm, portable float maps and PGX | `.pbm` `.pgm` `.ppm` `.pnm` `.pam` `.pfm` `.pgx` |
+
+Use **Page Up** and **Page Down** to browse slices in supported volumes, including spectral FITS cubes and XISF arrays. XISF support covers monolithic grayscale and RGB files with inline, embedded or attached pixels. The viewer handles selected DICOM transfer syntaxes, including grayscale JPEG-LS with windowing. Medical images are for visual reference only.
 
 ### Other raster and legacy formats
 
@@ -162,4 +164,4 @@ Kodak DC25 K25 files use the sensor samples for display. Their colours are appro
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.3.7_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage42-1.3.7/docs/STAGE_42.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.3.8_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage43-1.3.8/docs/STAGE_43.md) · [License](LICENSE)

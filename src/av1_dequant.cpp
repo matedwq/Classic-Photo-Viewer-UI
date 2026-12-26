@@ -162,6 +162,24 @@ Av1DequantParams av1_dequant_params(const Av1Sequence& s,const Av1Quantization& 
                   av1_quant_step(s.depth,false,static_cast<int>(index)+ac),
                   level,denominator[size]};
 }
+static std::int32_t dequant_term(std::int64_t v,unsigned i,bool coded,const Av1DequantParams& d,
+                                 const auto* m,std::int64_t limit){
+    if(v< -1048575||v>1048575||(!coded&&v))throw std::runtime_error("AV1 dequant coefficient magnitude");
+    if(!v)return 0;
+    const unsigned step=i?d.ac:d.dc;
+    const unsigned weighted=m?(step*unsigned(m[i])+16u)>>5:step;
+    // AV1 mandates low 24 bits of absolute product, then truncation
+    // toward zero and asymmetric clipping. Use 64 bits before masking.
+    const auto magnitude=((v<0?-v:v)*weighted)&0xffffff;
+    const auto scaled=magnitude/d.denom;
+    return static_cast<std::int32_t>(std::clamp(v<0?-scaled:scaled,-limit,limit-1));
+}
+std::int32_t av1_dequant_dc(const Av1Sequence& s,const Av1Quantization& q,
+                            const Av1FirstBlock& b,unsigned p,const Av1SignedCoefficients& c){
+    const auto d=av1_dequant_params(s,q,b,p,c.tx_size,c.tx_type);
+    return dequant_term(c.values.front(),0,true,d,matrix(d.matrix_level,p,c.tx_size),
+                        std::int64_t{1}<<(7+s.depth));
+}
 std::vector<std::int32_t> av1_dequantize(const Av1Sequence& s,const Av1Quantization& q,
                                         const Av1FirstBlock& b,unsigned p,const Av1SignedCoefficients& c){
     const auto g=av1_coeff_geometry(c.tx_size);
@@ -172,15 +190,7 @@ std::vector<std::int32_t> av1_dequantize(const Av1Sequence& s,const Av1Quantizat
     std::vector<std::int32_t> out(g.count);
     for(unsigned i=0;i<g.count;++i){
         const std::int64_t v=c.values[i];
-        if(v< -1048575||v>1048575||(!c.eob&&v))throw std::runtime_error("AV1 dequant coefficient magnitude");
-        if(!v)continue;
-        const unsigned step=i?d.ac:d.dc;
-        const unsigned weighted=m?(step*unsigned(m[i])+16u)>>5:step;
-        // AV1 mandates low 24 bits of absolute product, then truncation
-        // toward zero and asymmetric clipping. Use 64 bits before masking.
-        const auto magnitude=((v<0?-v:v)*weighted)&0xffffff;
-        const auto scaled=magnitude/d.denom;
-        out[i]=static_cast<std::int32_t>(std::clamp(v<0?-scaled:scaled,-limit,limit-1));
+        out[i]=dequant_term(v,i,c.eob!=0,d,m,limit);
     }
     return out;
 }

@@ -2,6 +2,7 @@
 // Read-only display of scalar planes. All source samples stay in their native
 // representation until a selected plane is mapped to the viewer's BGRA surface.
 #include "scientific.hpp"
+#include "lz4_block.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
 #include "jxr.hpp"
@@ -93,14 +94,14 @@ struct Plane {
     Kind kind = Kind::uint;
     bool bgr = false, big = false, flip = false, mirror = false, planar = false, invert = false, ybr = false,
          complex = false;
-    bool sigmoid=false;
+    bool sigmoid=false, astroPlane=false, partialYbr=false;
     double gain = 1, bias = 0, lo = nanValue, hi = nanValue, blank = nanValue;
     size_t bytesPerPlane() const { return size_t(w) * h * channels * bytes; }
     void validate() const {
-        check(w && h && w <= 65536 && h <= 65536 && Size(w) * h <= 32u * 1024 * 1024 && count && count <= 65536);
+        check(w && h && w <= 65536 && h <= 65536 && Size(w) * h <= (astroPlane?64u:32u) * 1024 * 1024 && count && count <= 65536);
         check((bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8) && precision + shift <= bytes * 8 &&
-              channels >= 1 && channels <= 4);
-        check(std::isfinite(gain) && gain && std::isfinite(bias) && bytesPerPlane() <= 256u << 20);
+              channels >= 1 && (channels <= 4 || (complex && channels==6 && !planar)));
+        check(std::isfinite(gain) && gain && std::isfinite(bias) && bytesPerPlane() <= (astroPlane&&channels==3&&bytes==4?384u:256u) << 20);
     }
     double value(const uint8_t *src) const {
         Size u = 0;
@@ -143,7 +144,7 @@ Image render(const Plane &p, B data, U edge) {
     check(data.size() == p.bytesPerPlane());
     const size_t pixels = size_t(p.w) * p.h;
     auto sample = [&](size_t i, U c) {
-        auto at = data.data() + p.bytes * (p.planar ? pixels * c + i : i * p.channels + c);
+        auto at = data.data() + p.bytes * (p.planar ? pixels * c + i : i * p.channels + (p.complex?2*c:c));
         auto v = p.value(at);
         if (p.complex)
             v = std::hypot(v, p.value(at + p.bytes));
@@ -196,7 +197,7 @@ Image render(const Plane &p, B data, U edge) {
     // A small lookup table eliminates rescale, window and signed conversion
     // in the per-pixel loop for typical 8/12/16-bit scans.
     V lut;
-    if (!p.palette && !color && !p.complex && p.bytes <= 2 && p.kind != Kind::half && std::isnan(p.blank) &&
+    if (!p.palette && p.channels==1 && !p.complex && p.bytes <= 2 && p.kind != Kind::half && std::isnan(p.blank) &&
         pixels >= size_t(1) << (p.bytes * 8)) {
         lut.resize(size_t(1) << (p.bytes * 8));
         for (U j = 0; j < lut.size(); ++j) {
@@ -216,13 +217,17 @@ Image render(const Plane &p, B data, U edge) {
             return (*p.palette)[size_t(std::clamp(first - p.firstIndex, 0., double(p.palette->size()-1)))];
         if (!color) {
             auto g = level(first);
-            return {g, g, g, 255};
+            return {g, g, g, p.channels==2&&!p.complex?level(sample(i,1)):uint8_t(255)};
         }
         double g = sample(i, 1), b = sample(i, 2);
         if (!std::isfinite(g) || !std::isfinite(b))
             return {};
         if (p.ybr) {
             auto u = g - 128, v = b - 128;
+            if(p.partialYbr){
+                first=(first-16)*(255./219);
+                u*=255./224;v*=255./224;
+            }
             return {byte(first + 1.772 * u), byte(first - .344136 * u - .714136 * v), byte(first + 1.402 * v), 255};
         }
         uint8_t alpha = 255;
@@ -340,6 +345,7 @@ Scene volume(S format, TiffInput input, std::vector<Plane> planes, std::shared_p
 #include "scientific_volume.inc"
 #include "scientific_dicom.inc"
 #include "scientific_microscopy.inc"
+#include "scientific_xisf.inc"
 } // namespace
 
 bool paired(B b) noexcept {
@@ -383,7 +389,7 @@ bool signature(B b) noexcept {
     if (b.size() < 8)
         return false;
     auto s = text(b);
-    if (s.starts_with("SIMPLE  =") || s.starts_with("NRRD000") || s.starts_with("ZISRAWFILE") ||
+    if (s.starts_with("XISF0100") || s.starts_with("SIMPLE  =") || s.starts_with("NRRD000") || s.starts_with("ZISRAWFILE") ||
         s.starts_with("PDS_VERSION_ID"))
         return true;
     // ACR-NEMA and preamble-free data sets. Require a second group 8
@@ -408,11 +414,14 @@ bool signature(B b) noexcept {
         return true;
     return nifti(b) || (s.size() > 348 && s.substr(344, 4) == S("ana\0", 4) && paired(b));
 }
-Scene parse(TiffInput input) {
+Scene parse(TiffInput input,bool* flat16) {
+    if(flat16)*flat16=false;
     check(input.length && input.length <= Size(1) << 42);
     V tmp;
     auto head = fetch(input, 0, std::min<Size>(input.length, 4096), tmp);
     auto s = text(head);
+    if (s.starts_with("XISF0100"))
+        return xisf(input,flat16);
     if (s.starts_with("SIMPLE  ="))
         return fits(input);
     if (s.starts_with("ZISRAWFILE"))

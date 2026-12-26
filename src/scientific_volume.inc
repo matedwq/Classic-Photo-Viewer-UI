@@ -250,6 +250,32 @@ Scene mri(TiffInput input, B data) {
                 p.flip = false;
         }
     }
+    // NIfTI RGB_VECTOR / RGBA_VECTOR: component is dimension five,
+    // after both slices and time points. Read just the requested frame.
+    U intent=v2?b.u32(504):b.u16(68);
+    if(!analyze&&axes>=5&&(intent==2003||intent==2004)){
+        const U components=intent==2003?3:4;
+        check(dim(5)==components&&!binary&&p.channels==1&&p.kind==Kind::uint&&p.bytes<=2);
+        const U frames=dim(3)*dim(4);
+        p.channels=components;p.planar=true;p.count/=components;
+        p.gain=1;p.bias=p.lo=0;p.hi=p.bytes==1?255:65535;
+        p.validate();
+        const Size size=p.bytesPerPlane()/components;
+        check(size*components*p.count<=input.length-p.offset);
+        Scene result{{"NIfTI",p.w,p.h}};
+        result.pages=p.count;
+        result.draw=[input,p,size,frames](U page,U edge){
+            check(page<p.count);
+            V pixels(p.bytesPerPlane()),tmp;
+            for(U c=0;c<p.channels;++c){
+                Size index=(page/frames*p.channels+c)*frames+page%frames;
+                auto part=fetch(input,p.offset+size*index,size,tmp);
+                std::memcpy(pixels.data()+c*size,part.data(),size);
+            }
+            return render(p,pixels,edge);
+        };
+        return result;
+    }
     if (binary) return packedPlanes(analyze ? "Analyze" : "NIfTI",input,p,1);
     return volume(analyze ? "Analyze" : "NIfTI", input, {p});
 }
@@ -533,7 +559,7 @@ V riceSamples(B data, U samples, U blockSize, U word,U bytes) {
 struct FitsTable {
     bool compressed{},bytes{},column{};
     int depth{};
-    U axes{},w{},h{},tw{},th=1,block=32,word=4;
+    U axes{},w{},h{},z{},tw{},th=1,tz=1,block=32,word=4;
     Size heap=0;
     S codec;
     void card(S key,S value) {
@@ -545,6 +571,8 @@ struct FitsTable {
         else if (key=="ZNAXIS") axes=number<U>(value);
         else if (key=="ZNAXIS1") w=number<U>(value);
         else if (key=="ZNAXIS2") h=number<U>(value);
+        else if (key=="ZNAXIS3") z=number<U>(value);
+        else if (key=="ZTILE3") tz=number<U>(value);
         else if (key=="ZTILE1") tw=number<U>(value);
         else if (key=="ZTILE2") th=number<U>(value);
         else if (key=="THEAP") heap=number<U>(value);
@@ -552,30 +580,32 @@ struct FitsTable {
         else if (key=="ZVAL2"&&codec=="RICE_1") word=number<U>(value);
     }
     Scene open(TiffInput input, Plane p, U stride, U rows, Size size) const {
+        check(tz==1);
+        p.count=axes==3?z:1;
         p.w=w;p.h=h;p.bytes=U(std::abs(depth))/8;
         p.kind=depth<0?Kind::floating:depth==8?Kind::uint:Kind::sint;
         p.validate();
         U width=tw?tw:w;
         check(width<=w && th && th<=h && stride>=8 && size<=128u<<20);
         U nx=(w+width-1)/width,ny=(h+th-1)/th;
-        check(rows==nx*ny && rows<=65536);
+        check(rows==Size(nx)*ny*p.count && rows<=65536);
         Size base=Size(stride)*rows,first=heap?heap:base;
         check(first>=base && first<=size);
         Scene result{{"FITS",w,h}};
-        result.pages=1;
+        result.pages=p.count;
         // Never retain string views into the temporary header buffer.
-        result.draw=[input,p,width,height=th,nx,rows,stride,size,first,rice=codec=="RICE_1",
+        result.draw=[input,p,width,height=th,nx,perPlane=nx*ny,stride,size,first,rice=codec=="RICE_1",
                      shuffle=codec=="GZIP_2",group=block,wordSize=word](U page,U edge) {
-            check(page==0);
-            V storage;
-            auto table=fetch(input,p.offset,size,storage);
+            check(page<p.count);
+            V storage,packed;
+            auto table=fetch(input,p.offset+Size(page)*perPlane*stride,Size(perPlane)*stride,storage);
             V out(p.bytesPerPlane());
             Size work=0;
-            for(U i=0;i<rows;++i) {
+            for(U i=0;i<perPlane;++i) {
                 Size off=Size(i)*stride;
                 Size n=bits(table,off,4,true),start=first+bits(table,off+4,4,true);
                 check(n && start<=size && n<=size-start && (work+=n)<=size);
-                auto data=table.subspan(size_t(start),size_t(n));
+                auto data=fetch(input,p.offset+start,n,packed);
                 U x=(i%nx)*width,y=(i/nx)*height;
                 U columns=std::min(width,p.w-x),lines=std::min(height,p.h-y),count=columns*lines;
                 U bytes=p.bytes;
@@ -628,7 +658,7 @@ Scene fits(TiffInput input) {
         int depth = 0;
         Size params = 0, groups = 1;
         std::array<U, 10> dims{};
-        bool image = !unit, end = false;
+        bool image = !unit, end = false, spectral = false;
         size_t i = 0;
         for (; i + 80 <= block.size(); i += 80) {
             S card = text(block.subspan(i, 80)), key = trim(card.substr(0, 8));
@@ -651,6 +681,8 @@ Scene fits(TiffInput input) {
                 axes = number<U>(value);
             else if (key.size() == 6 && key.starts_with("NAXIS") && key[5] >= '1' && key[5] <= '9')
                 dims[key[5] - '0'] = number<U>(value);
+            else if (key=="CTYPE3")
+                spectral=!value.starts_with("'RGB")&&!value.starts_with("'COLOR")&&value!="''";
             else if (key == "PCOUNT")
                 params = number<U>(value);
             else if (key == "GCOUNT")
@@ -676,13 +708,13 @@ Scene fits(TiffInput input) {
         if (image && axes >= 1 && samples && !params && groups == 1) {
             p.w = dims[1];
             p.h = axes==1?1:dims[2];
-            p.channels = axes == 3 && dims[3] == 3 ? 3 : 1;
+            p.channels = !spectral && axes == 3 && dims[3] == 3 ? 3 : 1;
             p.planar = true;
             Size count = samples / p.channels / p.w / p.h;
             check(count <= 65536);
             p.count = U(count);
             images.push_back(volume("FITS",input,{p}));
-        } else if (!image && table.compressed && table.column && table.bytes && table.axes==2 &&
+        } else if (!image && table.compressed && table.column && table.bytes && (table.axes==2||table.axes==3) &&
                    depth==8 && axes==2 && groups==1 &&
                    (table.depth==8 || table.depth==16 || table.depth==32 || table.depth==-32 || table.depth==-64) &&
                    ((table.codec=="RICE_1" && table.depth>0 && table.word>=U(table.depth)/8 &&

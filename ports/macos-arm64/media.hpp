@@ -71,7 +71,13 @@ inline Bytes read_file(const fs::path& path){
     Stream stream(path);
     std::uint64_t length=0;
     stream.length(length);
-    if(!length||length>256ull*1024*1024)throw std::runtime_error("File outside the viewer input limit");
+    if(!length||length>science::xisf_limit)throw std::runtime_error("File outside the viewer input limit");
+    if(length>(256ull<<20)){
+        std::uint8_t head[8];
+        if(stream.read(head).bytes!=8||!science::xisf_header(head))
+            throw std::runtime_error("File outside the viewer input limit");
+        stream.rewind();
+    }
 #ifdef __APPLE__
     stream.read_ahead();
 #endif

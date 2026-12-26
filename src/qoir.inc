@@ -1,36 +1,6 @@
 // QOIR File Format, doc/qoir_file_format.md. The VM and its colour history
 // restart for every 64 x 64 tile. No dictionary or whole-frame LZ buffer.
 namespace qoir {
-B expand(B src, std::span<byte> out) {
-    size_t p=0, n=0;
-    auto length=[&](U nibble) {
-        size_t k=nibble;
-        if (k==15) {
-            U more;
-            do {
-                check(p<src.size());
-                more=src[p++];
-                k+=more;
-            } while (more==255);
-        }
-        return k;
-    };
-    while (p<src.size()) {
-        auto token=src[p++];
-        size_t count=length(token>>4);
-        check(count<=out.size()-n && count<=src.size()-p);
-        std::memcpy(out.data()+n,src.data()+p,count);
-        p+=count;
-        n+=count;
-        if (p==src.size()) break;
-        auto distance=le(src,p,2);
-        p+=2;
-        count=length(token&15)+4;
-        check(distance && distance<=n && count<=out.size()-n);
-        for (size_t i=0;i<count;++i,++n) out[n]=out[n-distance];
-    }
-    return out.first(n);
-}
 void unpack(B src, std::span<P> pixels) {
     P prev{0,0,0,255};
     std::array<P,64> cache;
@@ -129,7 +99,7 @@ void decode(B b,Output &o) {
             tiles=tiles.subspan(4+len);
             if (kind&2) {
                 if (scratch.empty()) scratch.resize(65536);
-                src=expand(src,scratch);
+                src=lz4_block(src,scratch);
             }
             if (kind&1) unpack(src,std::span(decoded).first(tw*th));
             else {

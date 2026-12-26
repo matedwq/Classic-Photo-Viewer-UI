@@ -1366,9 +1366,12 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
                 std::array<std::uint8_t,540> header{};
                 Source::read(&src,0,header);
                 if(science::signature(header)){
-                    auto volume=science::parse(input);
+                    bool flat16=false;
+                    auto volume=science::parse(input,&flat16);
+                    if(flat16&&limits.large_flat_stream&&limits.decode_work_pixels==ThumbnailLimits{}.decode_work_pixels)
+                        src.remaining=128ull<<20; // One validated raw plane, no compressed payloads.
                     ThumbnailDecodeInfo info;
-                    info.format=volume.info.format;info.path="scientific-plane";
+                    info.format=volume.info.format;info.path=volume.preview?"scientific-thumbnail":"scientific-plane";
                     info.source_width=volume.info.width;info.source_height=volume.info.height;
                     work(info.admitted_work_pixels,geometry(volume.info.width,volume.info.height,limits.jpeg_coded_pixels,limits),limits);
                     auto im=volume.poster(std::min(edge,limits.output_edge));

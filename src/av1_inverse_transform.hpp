@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <span>
 namespace cpv {
+// Non-lossless DCT_DCT, with validated nominal TX dimensions and precision.
+std::int32_t av1_inverse_dc(unsigned depth,unsigned w,unsigned h,std::int32_t value);
 // First reconstruction kernel: 4x4 only. Input is dequantized row-major
 // coefficients; output is signed residual in final spatial orientation.
 // Type numbering follows AV1; lossless selects WHT with type 0.
