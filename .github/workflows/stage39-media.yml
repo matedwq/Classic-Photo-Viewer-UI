@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   files:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - name: Build the native macOS media probe for both revisions
